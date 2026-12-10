@@ -1,5 +1,4 @@
 import { useMemo } from 'react';
-import { formatDateTime, formatRelativeTime, formatShortDateTime, formatZonedDateTime } from '../lib/format/datetime';
 import { useHostSeam } from '../lib/host/host-seam';
 
 const MISSING = '—';
@@ -7,20 +6,16 @@ type At = string | null | undefined;
 
 /**
  * Instant text through the host's Kernel notation (kernel.md §6.3), for places that need a string rather than an element.
- * A seam without `time` (standalone app, tests) falls back to the feature formatters; a missing instant is `—`.
+ * A seam without `time` has no notation available.
  */
 export function useFeatureTime() {
   const { time } = useHostSeam();
   return useMemo(() => ({
     /** The host's instant-input adapter (same zone as `list`); absent without a host notation. */
     input: time?.input,
-    list: (at: At, options?: { timeZone?: string }): string => {
-      if (!at) return MISSING;
-      if (time) return time.list(at, options);
-      return options?.timeZone ? formatZonedDateTime(at, options.timeZone) : formatDateTime(at);
-    },
-    summary: (at: At): string => at ? (time?.summary(at) ?? formatShortDateTime(at)) : MISSING,
-    feed: (at: At): { text: string; title?: string } => at ? (time?.feed(at) ?? { text: formatRelativeTime(at), title: formatDateTime(at) }) : { text: MISSING },
+    list: (at: At, options?: { timeZone?: string }): string => at ? (time?.list(at, options) ?? MISSING) : MISSING,
+    summary: (at: At): string => at ? (time?.summary(at) ?? MISSING) : MISSING,
+    feed: (at: At): { text: string; title?: string } => at ? (time?.feed(at) ?? { text: MISSING }) : { text: MISSING },
   }), [time]);
 }
 

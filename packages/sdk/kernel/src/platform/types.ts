@@ -1,3 +1,4 @@
+import type { WriteAttemptStore } from './write-attempts';
 import type { CarryProof } from './return-origin';
 import type { LucideIcon } from 'lucide-react';
 import type { ComponentType, ReactNode } from 'react';
@@ -15,9 +16,9 @@ export type ScopeState = { scopeId: string | null; status: 'none' | 'validating'
 export type Recent = { menuId: string; url: string; at: number };
 export type ToastAction = { label: string; onAction: () => void };
 export type Toast = { id: number; text: string; tone: 'info' | 'warning' | 'danger'; detail?: string; action?: ToastAction };
-/** Options of `toast`; every field is optional. `tone` defaults to `'info'`; an action toast without `durationMs` stays until dismissed, others leave after 5 s. */
+/** `tone` defaults to `'info'`. Auto-dismiss defaults to 5 s for a plain toast. Without `durationMs`, an action toast has no timer but is still subject to overflow. */
 export type ToastOptions = { tone?: Toast['tone']; detail?: string; action?: ToastAction; durationMs?: number };
-/** The undo window: an action toast without `durationMs` stays until dismissed (06 Toast), so an undo passes this essential time limit (#946 Q8). */
+/** The essential auto-dismiss window while an undo toast remains visible (#946 Q8). */
 export const UNDO_WINDOW_MS = 8000;
 /**
  * Feature entry the shell draws for one space (ADR-0028, ADR-0072 decision 5). The app supplies the icon; `key` is only a React key,
@@ -129,7 +130,20 @@ export type AccessRequestState = {
   requestHref?: string | null;
   /** The same capability was approved for a different Managed System, while this target remains blocked. */
   approvedPartial?: boolean;
+  /**
+   * The admin console's grant form for this target, prefilled for the reader (#3764 owner decision). Pass it only to an admin the
+   * server lets grant the target to themself, and only once that read has settled: the place draws «운영 콘솔에서 직접 부여» beside its
+   * request. Omit it and the place renders as before.
+   */
+  grantHref?: string;
   missing?: { permission: string; system?: string };
+  /** The role the reader needs, shown as «필요한 역할» in place of the missing block. Omit to keep the standard permission display. */
+  requiredRole?: string;
+  /**
+   * The place's own explanation for a wall that offers no request, shown in place of the generic «관리자에게 요청하세요» (for a permission that
+   * cannot be requested, so «ask someone» would be a dead end). Plain text, already in the reader's language. Omit to keep the generic sentence.
+   */
+  note?: string;
   /**
    * Why `pending` is null, when the app knows (#1933): `checking` = the read is running, `error` = it failed (`retry` re-reads it). Absent = unknown for
    * another reason (a mock, a session not ready, a place with no mapping): the plain request entry, as before. Set `checking` only while a read really runs.
@@ -269,6 +283,12 @@ export type HostPlatform = {
     replace?: boolean; focus?: PageFocus;
     /** Keep selection undo through a display-only page replacement. */
     preserveSelectionUndo?: boolean;
+    /**
+     * Runs once when this write reaches the address: at once for a free write, after the confirm for one the unsaved-edit
+     * guard holds. Never for a write the person keeps out («머무르기»), one dropped while another is held, a refused write, or
+     * one that changes nothing. Ties what a move does on the screen (close a panel, open the next) to the write itself.
+     */
+    onWritten?: () => void;
   }) => void;
   resetContext: () => void;
   /** `resolveLink(...).href` as a string, for a destination the assembly guarantees (a menu of the same package, `linkTargets.required`). Throws `RegistryError` for an unregistered id (06 §22). */
@@ -300,6 +320,8 @@ export type HostPlatform = {
   isCurrentGeneration: () => boolean;
   /** App-wide refresh counters per endpoint: a write bumps what it invalidates and mounted queries refetch (ADR-0054). */
   refreshEpochs: RefreshEpochs;
+  /** Provider-owned write attempts for host hooks. */
+  writeAttempts: WriteAttemptStore;
   can: (permission: Permission | ModuleScopedId) => boolean;
   /** Menu permission ∧ space entry, independent of URL generation and route parameters. False for an id this assembly does not register. */
   canOpen: (menuId: string) => boolean;
@@ -333,9 +355,10 @@ export type HostPlatform = {
   toggleFavorite: (menuId: string) => void;
   /** Latest recent visits at call time (a stable function, ADR-0076 supplement #824). Read it in an event handler; render with `useRecentVisits()`. */
   readRecent: () => readonly Recent[];
+  /** An allocated ID can belong to a toast omitted by the stack's overflow policy. */
   toast: (text: string, options?: ToastOptions) => number;
   dismissToast: (id: number) => void;
-  /** Pauses (`true`) or restarts (`false`) a toast's auto-dismiss while focus or the pointer is inside it. */
+  /** Pauses (`true`) or resumes (`false`) a toast's remaining auto-dismiss time. */
   holdToast: (id: number, held: boolean) => void;
   defaultRangeTo: string | null;
   slots: PlatformSlots;

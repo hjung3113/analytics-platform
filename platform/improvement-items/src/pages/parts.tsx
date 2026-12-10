@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import { StatusBadge, Label } from '@ap/ui';
 import type { Status } from '../endpoints';
-import { useCopy } from '../copy';
+import { useCopy } from '../messages';
 export function ItemStatus({ status }: { status: Status }) {
   const c = useCopy();
   return <StatusBadge tone={status === 'verified' ? 'success' : status === 'done' ? 'warning' : status === 'in_progress' ? 'info' : 'neutral'}>{c.statuses[status]}</StatusBadge>;

@@ -35,7 +35,7 @@ whose kind has no registered reader is denied (403 `permission.denied`). Linking
 `logLifecycle.roundEvidenceAttach` action ([log-lifecycle.md](log-lifecycle.md)), not an attachments endpoint; only
 unlinked, non-archived uploads of the caller can be linked, and a linked row never moves to another parent.
 Links to VOCs, comments and validation rounds accept files up to 32 MiB. Links to validation issues and 지식 Items accept only files stored by the data-file upload intake (`intake_profile = 'data-file'`, which always carries a SHA-256 hash); any other file is refused, hashed or not.
-A `validation_issue` attachment (person-attached log evidence, [ADR-0182](../../../adr/0182-person-attached-log-evidence-files.md))
+A `validation_issue` attachment (an item attachment, 항목 첨부, [ADR-0182](../../../adr/0182-person-attached-log-evidence-files.md))
 is readable by an Actor who holds `platform:view` and may read the issue in the Actor's workspace (the issue detail's
 visibility rule), and by nobody else; linking it is the `logLifecycle.validationIssueAttachFiles` action. Every download
 of such a file first writes one `attachment_read` audit row (attachment id, parent kind, issue id, `via: download`;
@@ -43,6 +43,7 @@ never the filename); if that row cannot be written the download fails. A `knowle
 #3808) follows the same rule with the Item's read right (`platform:view` and the Item detail's visibility rule in the
 Actor's workspace; an archived Item's files stay readable) and the Item id as parent id; linking it is the
 `logKnowledge.itemAttachFiles` action ([log-knowledge.md](log-knowledge.md#item-files-3808-f)). Other kinds write no read audit.
+A `validation_round_log` attachment (a Round's received log archive, [ADR-0184](../../../adr/0184-received-logs-stored-as-archive-attachments.md), #3933, **not built**) follows the Round's visibility (`platform:view`, Round in the actor's workspace) and writes one `attachment_read` row before every download, preview or worker read; a `development_project` attachment (project materials) follows the project's visibility and writes none. Both are linked by log-lifecycle actions ([log-lifecycle.md](log-lifecycle.md#received-round-logs-3933)), never by an attachments endpoint.
 A preview of a validation issue's file is the `logLifecycle.issueAttachmentPreview` read
 ([log-lifecycle.md](log-lifecycle.md#file-preview-3807-c1)), not an attachments endpoint; it writes the same row with
 `via: preview` and the requested row window.
@@ -69,7 +70,6 @@ uploads are never claimed.
 
 The same job erases the bytes of deleted files (#3807 h): a row whose owning module
 requested the erase (`erase_requested_at`, set with `archived_at` by
-`eraseLinkedAttachment` in that module's transaction, today the admin file delete of
-a validation issue) loses its object, and the job marks it `bytes_erased_at`. The row
+`deleteParentFile` in that module's transaction, for an admin-deleted validation issue or 지식 Item file) loses its object, and the job marks it `bytes_erased_at`. The row
 stays, because the owner's deletion record and citations reference it. A storage
 failure leaves the request for the next run; nothing without a request is erased.

@@ -51,7 +51,7 @@ function row(itemId: string, overrides: Partial<VfRow> = {}): VfRow {
     roundId: ID, requestId: ID, attemptId: ID, projectId: ID, modelId: ID, modelCode: 'SYN-300', softwareLabel: null, roundSeq: 3,
     itemId, itemKind: 'single', reviewKind: 'defect_candidate', reviewState: 'decidable', stale: false, pending: true,
     waitingReason: 'undecided', currentDecision: null, previousDecision: null, decisionVersion: 0, validationIssueId: null, issueLink: 'none',
-    confirmedDefect: false, staleReconfirmEligible: false, applyState: 'unapplied',
+    confirmedDefect: false, staleReconfirmEligible: false, applyState: 'unapplied', reasonReentryRequired: false,
     ...overrides,
   };
 }
@@ -270,7 +270,7 @@ describe('VF follow-ups, C3 and #3477 on the real Kernel host (#3426 part c)', (
 
       // On reconnect, the paused read runs and surfaces the forbidden denied state.
       network(true);
-      await waitFor(() => expect(document.body.textContent).toContain('읽기 권한이 없습니다'));
+      await waitFor(() => expect(document.body.textContent).toContain('이 Scope에 접근 권한이 없습니다'));
       expect(host.queries.filter(q => q.endpoint === 'logLifecycle.vfReviewItems').length).toBeGreaterThan(before);
       expect(document.body.textContent).not.toContain('오프라인 보호 검토자');
     } finally {
@@ -549,8 +549,12 @@ describe('VF after-save scan on the real Kernel host — review-final F1 (#3426 
     act(() => button('다음 항목 다시 찾기', drawerHost()).click());
     await waitFor(() => expect(heldReads.length).toBeGreaterThan(0));
     await act(async () => {});
-    // The fresh scan answered 0 while the list re-read is held: no contradiction with a stale count, no second failure.
-    expect(drawerHost().textContent).not.toContain('다음 항목 다시 찾기');
+    // The fresh scan answered 0 while the list re-read is held: no contradiction with a stale count, no second failure. The
+    // drawer keeps the item it drew hidden behind the detail's loading (SDK `regions.reading`): only what shows counts.
+    const shown = drawerHost().cloneNode(true) as HTMLElement;
+    for (const node of shown.querySelectorAll('[hidden]')) node.remove();
+    expect(shown.textContent).not.toContain('다음 항목 다시 찾기');
+    expect(shown.textContent).toContain('불러오는 중…');
     await act(async () => { for (const release of heldReads.splice(0)) release(); });
     await waitFor(() => expect(drawerHost().textContent).toContain('결정을 기록했습니다. 이 시도에서 결정할 항목을 모두 처리했습니다.'));
     expect(host.actions).toHaveLength(1);

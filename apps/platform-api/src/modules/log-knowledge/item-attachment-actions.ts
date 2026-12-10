@@ -7,16 +7,20 @@
 import { KNOWLEDGE_ITEM_FILES_PER_ATTACH, type KnowledgeItemAttachFilesResult } from '@ap/feature-shared';
 import { z } from 'zod';
 
+import { currentAuthContext } from '../../lib/auth-context.js';
+import { HttpError } from '../../lib/errors.js';
 import { attachmentIdList } from '../../lib/input/attachment-ids.js';
 import { REQUIRED, uuid } from '../../lib/input/fields.js';
+import { fileDeleteReason } from '../../lib/input/file-delete-reason.js';
 import { createAuditService } from '../core/audit/audit-service.js';
-import { type FieldError, type MenuActionDeclaration, MenuActionInvalidError } from '../menu-dispatch/types.js';
+import { type FieldError, type MenuActionDeclaration, MenuActionForbiddenError, MenuActionInvalidError } from '../menu-dispatch/types.js';
+import { holdsPlatformPermission } from '../platform-port/permissions.js';
 import { LOG_KNOWLEDGE_ITEMS_MENU_ID } from './catalog-menu.js';
 import { ITEM_MENU_PERMISSION, type ItemActionDeps, authorizeItemPublish } from './item-actions.js';
 import { ITEM_ACTIVITY_ID } from './item-endpoints.js';
 import { viewerOf } from './repositories/access-visibility.js';
-import { attachItemFiles } from './repositories/item-attachments.js';
-import { lockItemForComment } from './repositories/item-comment.js';
+import { attachItemFiles, deleteItemFile } from './repositories/item-attachments.js';
+import { lockVisibleItem } from './repositories/item-comment.js';
 
 const fields = z.object({
   id: uuid.transform((id) => id.toLowerCase()),
@@ -54,7 +58,7 @@ export function itemAttachFilesAction(deps: ItemActionDeps): MenuActionDeclarati
       const { id: itemId, attachmentIds } = parsed.value;
       const viewer = viewerOf(actor);
       // The comment's lock (LKN-04): owner chain and Item for share, visibility re-judged after the wait.
-      const item = await lockItemForComment(tx, viewer, itemId);
+      const item = await lockVisibleItem(tx, viewer, itemId);
       if (!item) throw invalid('id', 'not_found');
       if (item.publicationState === 'archived') throw invalid('id', 'archived');
       await attachItemFiles(tx, viewer, { itemId, attachmentIds });
@@ -68,6 +72,53 @@ export function itemAttachFilesAction(deps: ItemActionDeps): MenuActionDeclarati
         detail: { attachmentIds },
       });
       return { data: { id: itemId, count: attachmentIds.length } satisfies KnowledgeItemAttachFilesResult, version: null };
+    },
+  };
+}
+
+const deleteFields = z.object({ id: z.string().uuid(), attachmentId: z.string().uuid(), reason: fileDeleteReason }).strict();
+
+export function itemDeleteFileAction(deps: ItemActionDeps): MenuActionDeclaration {
+  const authorize: MenuActionDeclaration['authorize'] = async (actor, tx) =>
+    currentAuthContext().kind === 'session' && holdsPlatformPermission(deps.checkService, actor, 'console:access', { tx });
+
+  return {
+    spec: {
+      id: 'logKnowledge.itemDeleteFile',
+      menuId: LOG_KNOWLEDGE_ITEMS_MENU_ID,
+      inputKeys: ['id', 'attachmentId', 'reason'],
+      permission: 'console:access',
+      requiresScope: false,
+      concurrency: 'none',
+      invalidates: [ITEM_ACTIVITY_ID, 'logKnowledge.itemDetail'],
+    },
+    authorize,
+    authorizeAtCommit: authorize,
+    validate(input) {
+      const parsed = deleteFields.safeParse(input);
+      return parsed.success ? [] : parsed.error.issues.map(e => ({ path: e.path.map(String), code: e.code === 'custom' ? e.message : 'malformed' }));
+    },
+    async canReplay(tx, actor, input) {
+      const { id } = deleteFields.parse(input);
+      return (await lockVisibleItem(tx, viewerOf(actor), id, 'update')) !== null;
+    },
+    async handle(tx, actor, input) {
+      const { id: itemId, attachmentId, reason } = deleteFields.parse(input);
+      const viewer = viewerOf(actor);
+      const item = await lockVisibleItem(tx, viewer, itemId, 'update');
+      if (!item) throw invalid('id', 'not_found');
+      if (!await authorize(actor, tx, input)) throw new MenuActionForbiddenError();
+      if (item.publicationState === 'archived') throw invalid('id', 'archived');
+      try {
+        const deleted = await deleteItemFile(tx, viewer, { itemId, attachmentId, reason });
+        if (!deleted) throw invalid('attachmentId', 'not_found');
+        return { data: { id: deleted.eventId, itemId: itemId.toLowerCase() }, version: null };
+      } catch (error) {
+        if (error instanceof HttpError && error.code === 'validation.failed' && error.detail && 'fields' in error.detail) {
+          throw new MenuActionInvalidError(error.detail.fields.map(f => ({ path: f.path.map(String), code: f.code })));
+        }
+        throw error;
+      }
     },
   };
 }

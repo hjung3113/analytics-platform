@@ -78,7 +78,7 @@ describe('dispatch session identity', () => {
     const sessionService = stubSessionService();
     sessionService.ensureCsrfToken = async () => 'csrf';
     const resolve = vi.fn(async () => ['platform:view', 'test:view']);
-    const permissions = { resolve } as unknown as PlatformPermissionResolver;
+    const permissions = { resolve, order: () => ['platform:view', 'test:view'] } as unknown as PlatformPermissionResolver;
     const checkService = stubCheckService(false);
     const db = stubDb().db;
     const snapshot = createSessionSnapshot({ permissions, checkService });
@@ -102,7 +102,7 @@ describe('dispatch session identity', () => {
       });
     }, null);
     const bootstrap = (await app.inject({ url: '/api/v1/platform/bootstrap', headers: COOKIE })).json();
-    expect(bootstrap.session).toEqual({ user: { id: expect.any(String), name: 'A', title: { ko: '관리자', en: 'Admin' }, permissions: ['platform:view', 'test:view'] }, scopes: [] });
+    expect(bootstrap.session).toEqual({ user: { id: expect.any(String), name: 'A', title: { ko: '관리자', en: 'Admin' }, permissions: ['platform:view', 'test:view'] }, scopes: [], grantablePermissions: ['platform:view', 'test:view'] });
     const send = () => app?.inject({ method: 'POST', url: '/api/v1/menu-query', headers: COOKIE,
       payload: { endpoint: 'test.rows', context: {}, params: {} } });
     expect((await send())?.json().outcome).toBe('ok');

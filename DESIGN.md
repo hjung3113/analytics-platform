@@ -148,7 +148,7 @@ components:
 
 ### Typography roles
 
-[tokens.css](packages/sdk/ui/src/styles/tokens.css)가 크기를, [index.css](packages/sdk/ui/src/styles/index.css)가 역할을 정의한다. 라틴·한글은 `--font-sans`(Inter + Pretendard)를, 기술 문자열은 `--font-mono`를 쓴다. 한국어 UI 문구는 단어 단위로 줄을 바꾼다(`break-keep`, #1167).
+[tokens.css](packages/sdk/ui/src/styles/tokens.css)가 크기를, [index.css](packages/sdk/ui/src/styles/index.css)가 역할을 정의한다. 라틴·한글은 `--font-sans`(Inter + Pretendard)를, 기술 문자열은 `--font-mono`를 쓴다. 한국어 UI 문구는 단어 단위로 줄을 바꾼다(`break-keep`, #1167). 사람이 쓴 평문은 `@ap/ui`의 `user-text`가 줄바꿈 보존·낱말 단위·긴 낱말 줄바꿈을 한 번에 준다([components §13](docs/contract/components.md#richeditor--richcontentrenderer-decided-adr-0127)).
 
 | 역할 | 크기 / 굵기 | 글자색 | 사용 |
 | --- | --- | --- | --- |
@@ -223,7 +223,7 @@ label 행은 #210(공유 원본 값), 나머지 행은 #193/#194 UI/UX 리뷰의
 - hover는 공유 row-hover, focus는 opaque 2px outline과 offset을 사용한다. hover/selected 안의 작은 필수 글자(‘예정’, Scope 상태·room, 언어)는 secondary 또는 허용 label로 유지한다.
 - 접으면 사이드바 전체가 사라지고 레일만 남는다(06 §7). Scope 선택·검증 상태는 페이지 제목 줄의 Scope 칩이 늘 보인다. 칩의 Tooltip과 accessible description은 이름·상태·room을 보존하고 live announcement는 상태 문자열만 전달한다.
 - 펼친 사이드바는 즐겨찾기·최근 section과 빈 안내를 유지한다. 빈 안내는 가짜 링크가 아니다.
-- 한 줄 50px 머리는 머리 컨테이너 폭(뷰포트 아님)이 줄면 이 순서로 양보한다. 설명이 먼저 접혀 제목 옆 정보 아이콘의 툴팁으로 남고, 다음은 Data Trust 요약이 아이콘·축약(이름은 tooltip·aria)으로, 그다음 잠정 배지다. 제목은 말줄임하되 최소 폭을 지켜 0이 되지 않고, 전체 이름은 제목 툴팁과 `title`로 남는다. 주 동작은 줄지 않는다. 보조 동작은 있으면 ⋯ 메뉴에 두며 없으면 ⋯도 없다. 다시 넓어지면 설명·요약·배지만 돌아오고 보조 동작은 메뉴에 남는다. 접힌 단계는 경계보다 넓은 폭에서 되돌려 진동하지 않게 한다. 줄바꿈은 쓰지 않는다. 모든 양보 뒤에도 들어가지 않을 때(예: 1024px + 펼친 사이드바 + 상세 패널)만 머리가 가로로 스크롤된다. 주 동작은 Tab 포커스나 스크롤로 닿으며, 포커스한 컨트롤은 머리의 보이는 범위로 스크롤된다. 시각 스크롤바는 감추지 않는다. 정상 폭(1280px 이상 + 상세 패널)에서는 스크롤이 생기지 않는다. 제목·즐겨찾기는 스크롤 위치에 따라 보이는 영역을 벗어날 수 있다([ADR-0035](docs/adr/0035-page-header-yield-order.md)).
+- 한 줄 50px 머리는 머리 컨테이너 폭(뷰포트 아님)이 줄면 이 순서로 양보한다. 설명이 먼저 접혀 제목 옆 정보 아이콘의 툴팁으로 남고, 다음은 Data Trust 요약이 아이콘·축약(이름은 tooltip·aria)으로, 그다음 잠정 배지다. Scope 칩은 세 단계가 모두 양보할 때까지 전체 이름을 지킨다. 제목은 말줄임하되 최소 폭을 지켜 0이 되지 않고, 전체 이름은 제목 툴팁과 `title`로 남는다. 주 동작은 줄지 않는다. 보조 동작은 있으면 ⋯ 메뉴에 두며 없으면 ⋯도 없다. 다시 넓어지면 설명·요약·배지만 돌아오고 보조 동작은 메뉴에 남는다. 접힌 단계는 경계보다 넓은 폭에서 되돌려 진동하지 않게 한다. 줄바꿈은 쓰지 않는다. 모든 양보 뒤에도 들어가지 않을 때(예: 1024px + 펼친 사이드바 + 상세 패널)만 머리가 가로로 스크롤된다. 주 동작은 Tab 포커스나 스크롤로 닿으며, 포커스한 컨트롤은 머리의 보이는 범위로 스크롤된다. 시각 스크롤바는 감추지 않는다. 정상 폭(1280px 이상 + 상세 패널)에서는 스크롤이 생기지 않는다. 제목·즐겨찾기는 스크롤 위치에 따라 보이는 영역을 벗어날 수 있다([ADR-0035](docs/adr/0035-page-header-yield-order.md)).
 - 언어 동작의 접근성 이름은 현재 언어와 다음 전환 목적을 함께 전달한다. 번역 범위와 Context 보존은 06 §23을 따른다.
 
 ## Layout and analysis composition
@@ -236,13 +236,30 @@ label 행은 #210(공유 원본 값), 나머지 행은 #193/#194 UI/UX 리뷰의
 - `FloatingWindow`의 `window`와 `fill`은 `h-10` 제목줄, `text-sm` 제목과 호출자가 건넨 동작을 공유한다 (#2950).
 - 제목 서식을 지원하지 않는 `RichEditor`의 기본 도구줄은 `surface-band` 바탕과 아래 `border-chrome` 선의 한 줄이다 (#2950).
 
-페이지 제목은 화면 제목 역할로 표시해 50px 헤더 안에서 위계를 구분한다. 최상위 카드와 분석 패널은 `elevation-panel`(`shadow-sm`)로 캔버스와 분리하며, 카드·상세 표면(`surface-card`·`surface-detail`)이나 도킹 패널 안에서는 그림자를 겹치지 않는다. 목록 선택은 selected surface와 2px `border-selected` 막대(`RowSelectionBar`)를 함께 써서 색과 형태로 현재 행을 표시한다. 캔버스 띠는 카드 밖에서 캔버스 표면 위에 놓인 가로 컨트롤 줄(조회·Context 막대, 도구줄)이다. 띠 소유자가 자기 요소에 `data-canvas-band`를 단다(셸의 Context·조회 막대, 페이지·보드 머리, 목록 도구줄, 리치 에디터 도구줄, 화면이 직접 그린 도구줄: 설문 빌더·결과 머리, 모델 프로필 섹션 이동). 카드 안 캔버스색 우물, sticky 아래 줄, 페이지 셸처럼 띠가 아닌 캔버스색 영역은 표식이 없어 그 안 컨트롤이 제 면을 유지한다. 캔버스 띠 위의 컨트롤은 `on-canvas-band:` variant로 띠의 표면색을 따른다. 도킹 패널 사이 간격은 캔버스 표면색을 쓴다.
+페이지 제목은 화면 제목 역할로 표시해 50px 헤더 안에서 위계를 구분한다. 최상위 카드와 분석 패널은 `elevation-panel`(`shadow-sm`)로 캔버스와 분리하며, 카드·상세 표면(`surface-card`·`surface-detail`)이나 도킹 패널 안에서는 그림자를 겹치지 않는다. 목록 선택은 selected surface와 2px `border-selected` 막대(`RowSelectionBar`)를 함께 써서 색과 형태로 현재 행을 표시한다. 표의 분석 선택 칸도 같은 표식이며(직각 테두리 없음), 붙은 선택 칸의 막대는 행 구분선을 넘어 한 줄로 이어지고 키보드 포커스는 칸 안쪽 포커스 링으로 따로 보인다(#3764). 칸 전체에 tone 바탕이 있는 격자(`TreeMatrix`, 페이지 소유 칸 선택)는 선택 바탕 + 안쪽 2px `border-selected` 링을 유지한다: 선택 바탕이 «값 차이» tone 바탕과 거의 같아 막대만으로는 고른 칸이 보이지 않는다(#3764 rq17 Q68). 캔버스 띠는 카드 밖에서 캔버스 표면 위에 놓인 가로 컨트롤 줄(조회·Context 막대, 도구줄)이다. 띠 소유자가 자기 요소에 `data-canvas-band`를 단다(셸의 Context·조회 막대, 페이지·보드 머리, 목록 도구줄, 리치 에디터 도구줄, 화면이 직접 그린 도구줄: 설문 빌더·결과 머리, 모델 프로필 섹션 이동). 카드 안 캔버스색 우물, sticky 아래 줄, 페이지 셸처럼 띠가 아닌 캔버스색 영역은 표식이 없어 그 안 컨트롤이 제 면을 유지한다. 캔버스 띠 위의 컨트롤은 `on-canvas-band:` variant로 띠의 표면색을 따른다. 도킹 패널 사이 간격은 캔버스 표면색을 쓴다.
 
 ### 표면·선·그림자 v3 — Decided (#2722)
 
 캔버스 `#eceff3`, 크롬(사이드바·레일·캔버스 띠) 흰색 `surface-band`·`surface-sidebar`, 크롬과 캔버스가 만나는 선 `border-chrome` `#e3e7ec`(페이지 sticky 머리 아래 포함). 최상위 카드와 도킹 그룹은 `elevation-panel`이 `border-card` `#dce1e7`·`radius-card` 10px·두 겹 `shadow-sm`을 주고, 카드 안 보조 면은 `surface-sunken` `#f6f8fa`다(`elevation-panel`·도킹 그룹이 `surface-sunken`을 `surface-sunken-in-card`로 바꾼다). 카드 안 선 `border-subtle` `#e5eaf0`, 표 행 선 `border-row` `#eef1f5`, 열린 상세 서랍과 팝오버는 L3 `shadow-xl`/`shadow-md`, 그 표면은 흰색이다. `text-muted` `#5b6678`은 캔버스에서 5.03:1. 입력 경계 `border-control`은 3:1 하한 때문에 프로토타입의 `#cbd5e1`(1.48:1) 대신 기존 값을 유지한다.
 
 **강조색 테마 (#2723).** 기본은 파랑이다. 루트에 `data-theme="violet"`을 달면 `accent-primary`가 `#635bce`로 바뀐다. hover·soft, `text-link`, 선택 행·선택 경계·focus도 강조색 테마를 따르며 표면·상태·차트 계열 색은 그대로다. 정의는 `@ap/ui/styles/themes.css`. 캔버스에 토큰 색을 직접 그리는 부품은 `useThemeRevision()`(`@ap/ui/theme`)을 다시 그리는 의존성에 넣는다.
+
+### 입력 폼 화면
+
+입력 폼 화면은 `@ap/ui`의 `FormLayout`을 쓴다. 기본은 가운데 한 열(최대 896px, 간격 단위 224)이다. 주 입력이 긴 선택 목록이면 본문 전체 폭에 목록과 요약을 나눈다. 열 비율·고정 위치·읽기 순서는 [입력 폼 배치](docs/contract/layout.md#129-입력-폼-배치)를 따른다.
+
+- 카드 한 장에 `elevation-panel`·`surface-card`·`radius-card`. 간격 단위는 4px. 카드 안 여백·필드와 섹션 사이 4단위, 라벨과 입력 사이 2단위.
+- 폼 안 선택 목록은 안 여백 4단위, `GroupedSelectionList`의 `comfortable` 밀도. 행 위아래 여백 각각 3단위, 행 사이 2단위.
+- 기본 폼은 마지막 동작 줄 위에 `border-subtle`. 선과 동작 사이 4단위, 동작은 오른쪽 정렬. 긴 목록 폼의 동작은 요약 열 끝에 배치.
+- 요약 열은 `surface-sunken`, 안 여백 4단위와 항목 간격 2단위. 권한 그룹처럼 한 줄짜리 내부 섹션도 `surface-sunken`, 안 여백 3단위와 항목 간격 2단위.
+
+입력·수정의 동작 규칙(제자리 편집, 저장 시점, 서식 문서, 되돌리기·확인, 저장하지 않은 변경, 키보드, 제출·검증)은 [입력·수정 계약](docs/contract/components.md#입력수정-계약-decided-adr-0183-3764)이 소유한다. 이 문서는 그 규칙의 모양만 정한다.
+
+- **면 고르기:** 있는 값 고치기는 제자리, 짧은 만들기는 대화상자, 긴 글이 있는 만들기는 비모달 상세 패널의 «새로 만들기» 상태나 `FormLayout` 화면, 입력이 필요한 결정은 그 자리의 인라인 패널. 대화상자 위 대화상자, 드로어 위 드로어는 그리지 않는다.
+- **필수 표시:** 필수 칸에 글자 «필수»(`requiredMark="text"`), 선택 칸에는 표시가 없다. 별표는 쓰지 않는다.
+- **제자리 편집의 모양:** 읽기 모양과 편집 모양은 같은 상자 치수를 써서 화면이 움직이지 않는다. 편집 권한이 없으면 마우스를 올려도 상자와 연필이 나오지 않는다. 연필·테두리의 표현은 실제 화면 시안으로 정한 안을 따른다.
+- **토스트:** 성공 토스트는 약 4초 뒤(되돌리기가 있으면 8초) 스스로 닫히고, 동시에 두 개까지 보인다. 오류는 입력 가까이에 두고 토스트에만 두지 않는다.
+- **제출 단추:** 저장 중이 아니면 늘 누를 수 있다. 막는 이유는 단추 옆 글로 보인다.
 
 ### Compact analysis — Decided (#1141)
 
@@ -311,7 +328,7 @@ cellPadding: 4px 16px
 
 [SeverityIndicator 사용 규칙](docs/contract/components.md#ui-primitive)
 
-`StatusBadge` vocabulary는 **success / warning / danger / neutral / info**다. 실제 데이터 판정은 [06 §19](docs/contract/components.md#19-loading--empty--error-taxonomy)의 원천·관측 시각에 근거한다. success는 확인된 긍정, warning은 확인된 주의, danger는 확인된 실패, neutral은 미평가/보조, info는 정보 전달의 시각 역할이다. unknown·permission 제한·미수집을 화면 임의로 success/failure로 바꾸지 않는다.
+`StatusBadge` vocabulary는 **success / warning / danger / neutral / info**다. 실제 데이터 판정은 [06 §19](docs/contract/components.md#19-loading--empty--error-taxonomy)의 원천·관측 시각에 근거한다. success는 확인된 긍정, warning은 확인된 주의, danger는 확인된 실패, neutral은 미평가/보조, info는 정보 전달의 시각 역할이다. unknown·permission 제한·미수집을 화면 임의로 success/failure로 바꾸지 않는다. 업무 흐름 상태 배지(`StatusBadgeFrame`, 마일스톤·설문·군집·Finding)는 이 vocabulary에 `internal-*` tone을 더한 같은 tone 표에서 라벨·점 색을 받는다(`muted` = neutral); 배경은 배지마다 다르다(#3764 rq17 Q67).
 
 작은 badge text는 공유 `text-text-*-label`, neutral은 secondary이며 soft fill/dot은 별도 vivid accent를 쓴다. text+icon/shape로 의미를 함께 전달한다. 평범한 label에 새 상태 색을 만들지 않는다. 범주/제품 milestone label은 성공 판정과 다르다. 새로운 Tone은 플랫폼 디자인 결정으로 다룬다.
 

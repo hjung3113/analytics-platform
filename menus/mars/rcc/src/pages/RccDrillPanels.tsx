@@ -56,6 +56,10 @@ export function RccDrillPanels({ units, unit, usage, step, targets, days, struct
   const unitText = m('seconds');
   const baselineLabel = baseline ?? m('median');
   const numberText = (value: number) => formatNumber(value, lang, { maximumFractionDigits: 2 });
+  // PPID and the Layer number in cohort labels (PPID-204 · L2) are read beside these charts (#3764 UX-06).
+  const cohortTerms = <><p>{m('abbrPpid')}</p><p>{m('abbrLayer')}</p></>;
+  // The title's L1 is the Process level, not the Layer number; the total counts every Layer of the cohort (#3764 UX-06 C2).
+  const totalTerms = <><p>{m('abbrL1Total')}</p>{cohortTerms}</>;
   const metric = days.length === 1 ? m('dailyMetric') : `${m('dailyMetric')} · ${m('periodMetric', { count: days.length })}`;
   const drillTo = (patch: Record<string, string | null>) => setPage(patch, { focus: 'drill' });
 
@@ -75,7 +79,7 @@ export function RccDrillPanels({ units, unit, usage, step, targets, days, struct
         { id: 'l1-total', name: m('comparable'), color: COLORS[0], points: rows.map(item => [item.id, item.held ? null : item.total]) },
         { id: 'l1-held', name: m('held'), color: 'chart-remainder', points: rows.filter(item => item.held).map(item => [item.id, item.total]) },
       ];
-      return <AnalysisChartFrame {...commonBars} chartId={`rcc-${id}`} title={m('l1')} series={bars}
+      return <AnalysisChartFrame {...commonBars} chartId={`rcc-${id}`} title={m('l1')} series={bars} description={totalTerms}
         legendPlacement="top" referenceMarks={numericBaseline === null ? undefined : [{ type: 'line', axis: 'x', value: numericBaseline, label: '' }]}
         toolbarStart={numericBaseline === null ? undefined : <span className="t-caption text-text-secondary">{baselineLabel} · {numberText(numericBaseline)} {unitText}</span>}
         pointActivation={previous ? undefined : { on: 'dblclick', onActivate: point => drillTo({ unit: unit.id, equipment: point.x }) }}
@@ -98,7 +102,7 @@ export function RccDrillPanels({ units, unit, usage, step, targets, days, struct
         header: m('structure'),
         byCategory: new Map(targets.map(item => [item.id, { group: item.structure === structure ? structure : `${item.structure} · ${m('held')}` }])),
       };
-      return <AnalysisChartFrame {...commonBars} chartId="rcc-layers" title={m('layerTimes')} series={series}
+      return <AnalysisChartFrame {...commonBars} chartId="rcc-layers" title={m('layerTimes')} series={series} description={cohortTerms}
         emphasisFocus="none" legendPlacement="top" stacked horizontal={{ ...commonBars.horizontal, startAlign: lanes, rowGroups, emptyCategoryLabel: m('held'), valueLabels }}
         reaggregation="sum"
         toolbarStart={lanes ? <span className="t-caption text-text-secondary">{m('startAlign')}</span> : undefined}

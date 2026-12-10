@@ -1,6 +1,23 @@
 export const TASK_LINK_MISSING_MESSAGE =
   '요청한 Task를 찾을 수 없습니다. 삭제되었거나 현재 권한·범위 밖일 수 있습니다.';
 
+export const MILESTONE_LABEL = '마일스톤';
+
+export const MILESTONE_COPY = {
+  listTitle: `${MILESTONE_LABEL} 목록`,
+  listError: `${MILESTONE_LABEL} 목록을 불러오지 못했습니다`,
+  listDenied: `${MILESTONE_LABEL} 목록을 볼 권한이 없습니다.`,
+  emptyTitle: `표시할 ${MILESTONE_LABEL}이 없습니다.`,
+  emptyBody: `생성된 ${MILESTONE_LABEL}이 여기에 표시됩니다.`,
+  filteredEmpty: `현재 조건에 맞는 ${MILESTONE_LABEL}이 없습니다`,
+  detailTitle: `${MILESTONE_LABEL} 상세`,
+  detailLoading: `${MILESTONE_LABEL}을 불러오는 중…`,
+  detailDenied: `이 ${MILESTONE_LABEL}을 볼 권한이 없습니다.`,
+  detailError: `${MILESTONE_LABEL} 상세를 불러오지 못했습니다.`,
+  childTasksDenied: `이 ${MILESTONE_LABEL}의 Task를 볼 권한이 없습니다.`,
+  sourceUnlinked: `근거 Finding이 연결되어 있지 않습니다. 단독 ${MILESTONE_LABEL}으로 운영 중입니다.`,
+} as const;
+
 export const MILESTONE_CREATE_COPY = {
   titleRequired: '제목을 입력해 주세요.',
   whyRequired: '사유를 입력해 주세요.',
@@ -8,8 +25,24 @@ export const MILESTONE_CREATE_COPY = {
   systemUnavailable: '선택한 시스템을 사용할 수 없습니다. 다시 선택해 주세요.',
   startDateRequired: '시작일을 선택해 주세요.',
   targetDateRequired: '목표일을 선택해 주세요.',
-  submitting: 'Milestone을 만드는 중입니다.',
+  submitting: `${MILESTONE_LABEL}을 만드는 중입니다.`,
 } as const;
+
+const invalidMilestoneDate = '올바른 날짜를 입력해 주세요.';
+const milestoneDateRejections = { custom: invalidMilestoneDate, invalid_format: invalidMilestoneDate };
+
+export const MILESTONE_CREATE_SERVER_FIELD_COPY: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+  title: { too_small: MILESTONE_CREATE_COPY.titleRequired },
+  why: { too_small: MILESTONE_CREATE_COPY.whyRequired },
+  primary_managed_system_id: { parent_archived: MILESTONE_CREATE_COPY.systemUnavailable },
+  analytics_area_id: {
+    out_of_scope: '선택한 시스템의 분석 영역을 선택해 주세요.',
+    parent_archived: '선택한 분석 영역이 보관되었습니다. 다른 분석 영역을 선택하거나 비워 두세요.',
+  },
+  owner_actor_id: { out_of_scope: '선택한 시스템의 마일스톤을 맡을 수 있는 담당자를 선택해 주세요.' },
+  start_date: milestoneDateRejections,
+  target_date: milestoneDateRejections,
+};
 
 export const RESPONSIBILITY_COPY = {
   modes: { automatic: '자동 배정', unassigned: '미배정', actor: '사용자 지정', team: '팀 지정' },
@@ -38,14 +71,15 @@ export const RESPONSIBILITY_COPY = {
 // #1181 Task detail Milestone row: inline assign/move/clear editor.
 export const TASK_MILESTONE_COPY = {
   edit: '수정',
-  editAriaLabel: 'Milestone 수정',
-  select: 'Milestone 선택',
-  none: 'Milestone 없음',
+  editAriaLabel: `${MILESTONE_LABEL} 수정`,
+  select: `${MILESTONE_LABEL} 선택`,
+  present: `${MILESTONE_LABEL} 있음`,
+  none: `${MILESTONE_LABEL} 없음`,
   save: '저장',
-  saved: 'Milestone을 저장했습니다.',
+  saved: `${MILESTONE_LABEL}을 저장했습니다.`,
   // Choices read barrier (mirrors the Task Request conversion picker): a
   // settled read error hides retained options; a held pick stays identity-free.
-  choicesUnavailable: 'Milestone 목록을 불러올 수 없습니다.',
+  choicesUnavailable: `${MILESTONE_LABEL} 목록을 불러올 수 없습니다.`,
   choiceUnavailable: '확인할 수 없음',
   current: (label: string | null) =>
     label === null ? `현재: ${TASK_MILESTONE_COPY.none}` : `현재: ${label}`,

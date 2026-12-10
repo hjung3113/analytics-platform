@@ -29,8 +29,10 @@ const forbidden: ApiResponse<never> = {
   outcome: 'forbidden', data: null, assessments: [], trust: null, correlationId: 'fixture',
 } as ApiResponse<never>;
 
+// A timeout answer is always retryable: the http adapter marks every client timeout `recovery.retryable` (calls.ts).
 const errorResponse = (message: string, outcome: 'error' | 'timeout' = 'error'): ApiResponse<never> => ({
   outcome, data: null, message, assessments: [], trust: null, correlationId: 'fixture',
+  ...(outcome === 'timeout' ? { recovery: { retryable: true } } : {}),
 }) as ApiResponse<never>;
 
 function makeDefect(overrides: Partial<VfDefectRow> = {}): VfDefectRow {
@@ -198,7 +200,7 @@ function mount(
   });
   const queries: MenuQuery<Record<string, unknown>>[] = [];
   const listeners = new Set<() => void>();
-  const session = testSession(permissions, { user: { id: ACTOR_1 } });
+  let session = testSession(permissions, { user: { id: ACTOR_1 } });
   const adapter = testAdapter({
     session: () => session,
     subscribe: l => { listeners.add(l); return () => listeners.delete(l); },
@@ -224,7 +226,9 @@ function mount(
       </PlatformProvider>
     </I18nProvider>,
   ));
-  return { queries, registry, triggerRefresh: () => triggerRefresh() };
+  // A fresh session of the same user, as the server issues after a granted right.
+  const renewSession = () => act(() => { session = testSession(permissions, { user: { id: ACTOR_1 } }); listeners.forEach(l => l()); });
+  return { queries, registry, triggerRefresh: () => triggerRefresh(), renewSession };
 }
 
 function element(selector: string, parent: ParentNode = document): HTMLElement {
@@ -523,9 +527,9 @@ describe('DefectsPage', () => {
     expect(document.querySelector('[role="table"]')).toBeNull();
   });
 
-  it('withdraws every surface on forbidden after a prior ok read until retry answers ok', async () => {
+  it('withdraws every surface on forbidden after a prior ok read until a new session reads ok', async () => {
     let denied = false;
-    mount(q => {
+    const host = mount(q => {
       if (denied) return forbidden;
       return ok(makeResponse({
         rows: [makeDefect({ itemId: q.params.cursor ? 'VF-002' : 'VF-001', reason: '민감 확인 사유' })],
@@ -540,7 +544,7 @@ describe('DefectsPage', () => {
 
     denied = true;
     click(button('다음', element('[data-testid="vf-defects-table"]')));
-    await waitFor(() => expect(document.body.textContent).toContain('읽기 권한이 없습니다'));
+    await waitFor(() => expect(document.body.textContent).toContain('이 Scope에 접근 권한이 없습니다'));
     expect(document.body.textContent).not.toContain('민감 확인 사유');
     expect(document.body.textContent).not.toContain('VF-001');
     expect(document.body.textContent).not.toContain('VF-004');
@@ -548,8 +552,10 @@ describe('DefectsPage', () => {
     expect(document.body.textContent).not.toContain('근거 변경으로 재확인 대기');
     expect(document.body.textContent).not.toContain('확인된 결함이 없습니다.');
 
+    // A refusal offers no Retry (SDK outcome contract); the list reads again in the session a granted right brings.
+    expect(() => button('다시 시도')).toThrow('Missing button');
     denied = false;
-    click(button('다시 시도'));
+    host.renewSession();
     await waitFor(() => expect(document.body.textContent).toContain('민감 확인 사유'));
   });
 
@@ -579,7 +585,7 @@ describe('DefectsPage', () => {
       expect(host.queries).toHaveLength(before);
 
       network(true);
-      await waitFor(() => expect(document.body.textContent).toContain('읽기 권한이 없습니다'));
+      await waitFor(() => expect(document.body.textContent).toContain('이 Scope에 접근 권한이 없습니다'));
       expect(host.queries).toHaveLength(before + 1);
       expect(document.body.textContent).not.toContain('1페이지 사유');
     } finally {
@@ -604,7 +610,7 @@ describe('DefectsPage', () => {
     // Timeout on page 2 keeps page 2 cursor and retries page 2
     mode = 'timeout';
     click(button('다음', element('[data-testid="vf-defects-table"]')));
-    await waitFor(() => expect(document.body.textContent).toContain('데이터를 불러오지 못했습니다.'));
+    await waitFor(() => expect(document.body.textContent).toContain('조회 시간이 초과되었습니다'));
     expect(document.body.textContent).not.toContain('확인된 결함이 없습니다.');
     expect(host.queries.map(q => q.params.cursor)).toEqual([undefined, 'page-2']);
 
@@ -729,7 +735,7 @@ describe('DefectsPage', () => {
 
     mode = 'firstFails';
     click(button('다음', element('[data-testid="vf-defects-table"]')));
-    await waitFor(() => expect(document.body.textContent).toContain('데이터를 불러오지 못했습니다.'));
+    await waitFor(() => expect(document.body.textContent).toContain('조회 시간이 초과되었습니다'));
     expect(document.body.textContent).not.toContain('목록 기준이 바뀌어');
     expect(host.queries.map(q => q.params.cursor)).toEqual([undefined, 'page-2', undefined]);
 
@@ -777,7 +783,7 @@ describe('DefectsPage', () => {
       expect(document.querySelector('[role="combobox"][aria-label="모델"]')).toBeNull();
 
       network(true);
-      await waitFor(() => expect(document.body.textContent).toContain('읽기 권한이 없습니다'));
+      await waitFor(() => expect(document.body.textContent).toContain('이 Scope에 접근 권한이 없습니다'));
       expect(host.queries).toHaveLength(before + 1);
       expect(document.body.textContent).not.toContain('오프라인 보호 사유');
     } finally {

@@ -1,0 +1,89 @@
+import { PeopleNamesScope, useI18n, usePlatform, useScopeValidationId, useTimeNotation } from '@ap/kernel';
+import { MenuQueryHost, sharedText, useVfAccess, useVfWriteController, vfText, type VfBlock } from '@ap/feature-screens/operator-screens/log-lifecycle';
+import { useCallback, useLayoutEffect, useRef, useState } from 'react';
+import { ISSUE_CONTRIBUTE, ISSUE_LINK, isUuid, isVfItemId } from '../../endpoints';
+import { adapterEpoch, lifecycleApi, lifecycleIds } from '../lifecycleApi';
+import { VfItemDetail } from './VfItemDetail';
+import type { VfItemSelection, VfItemViewProps } from './VfItemView';
+
+const NO_LABELS: Record<string, string> = {};
+// The native Lifecycle host currently uses the default workspace (LifecyclePage).
+const WORKSPACE = 'default';
+
+function validTarget(selection: VfItemSelection): VfItemSelection | null {
+  const { projectId, roundId, requestId, attemptId, itemId } = selection;
+  return [projectId, roundId, requestId, attemptId].every(isUuid) && isVfItemId(itemId) ? selection : null;
+}
+
+type SelectionState = { session: string; input: VfItemSelection | null; target: VfItemSelection | null };
+
+export default function VfItemViewBody(props: VfItemViewProps) {
+  const { selection, onClose } = props;
+  const { adapter, revision, user, global } = usePlatform();
+  const validation = useScopeValidationId();
+  const session = JSON.stringify([adapterEpoch(adapter), revision, user.id, global.scopeId, validation]);
+  const { lang } = useI18n();
+  const time = useTimeNotation();
+  const committedSession = useRef(session);
+  useLayoutEffect(() => {
+    if (committedSession.current === session) return;
+    committedSession.current = session;
+    if (selection !== null) onClose();
+  }, [session, selection, onClose]);
+
+  // Closing retains the target. A session/Scope change retires the old selection until a fresh queue interaction.
+  const [held, setHeld] = useState<SelectionState>(() => ({
+    session, input: selection, target: selection && validTarget(selection),
+  }));
+  if (held.session !== session) {
+    setHeld({ session, input: selection, target: null });
+  } else if (held.input !== selection) {
+    const target = selection === null ? held.target : validTarget(selection);
+    setHeld({ session, input: selection, target });
+  }
+  if (held.session !== session || held.input !== selection || !held.target) return null;
+
+  return <MenuQueryHost lang={lang} time={time} ids={lifecycleIds}><PeopleNamesScope>
+    <VfItemGeneration key={JSON.stringify([session, held.target])} {...props} target={held.target} sessionGeneration={session} />
+  </PeopleNamesScope></MenuQueryHost>;
+}
+
+function VfItemGeneration({ target, selection, sessionGeneration, onClose, returnFocusRef }:
+  VfItemViewProps & { target: VfItemSelection; sessionGeneration: string }) {
+  const { projectId, roundId, requestId, attemptId, itemId } = target;
+  const { can, navigate, resolveLink, toast } = usePlatform();
+  const { tx } = useI18n();
+  const open = selection !== null;
+  const access = useVfAccess(itemId, open);
+  const { withdraw } = access;
+  const onWithdraw = useCallback((reason: VfBlock) => {
+    withdraw(reason);
+    if (open) {
+      toast(tx(reason === 'denied' ? sharedText.denied : vfText.notFound), { tone: 'warning' });
+      onClose();
+    }
+  }, [withdraw, open, toast, tx, onClose]);
+  const writes = useVfWriteController({
+    api: lifecycleApi, target, sessionGeneration, workspaceId: WORKSPACE, epoch: access.epoch, onWithdraw, afterSave: 'settle',
+  });
+  function roundLink(page: Record<string, string>, options?: { returnTo: true }) {
+    const link = resolveLink('log-model-round', {
+      params: { projectId, roundId }, page: { request: requestId, attempt: attemptId, ...page }, ...options,
+    });
+    return link.kind === 'link' && link.allowed ? link.href : undefined;
+  }
+
+  function openInRound(key: 'rule' | 'issue', id: string) {
+    if (!isUuid(id)) return;
+    const href = roundLink({ [key]: id }, { returnTo: true });
+    if (href) navigate(href);
+  }
+
+  return <>{writes.slot}{open && !access.withdrawn ? <VfItemDetail
+    api={lifecycleApi} issueRights={{ create: can(ISSUE_CONTRIBUTE), link: can(ISSUE_LINK) }}
+    target={{ roundId, requestId, attemptId }} itemId={itemId} writes={writes} onWithdraw={onWithdraw}
+    fullPageHref={roundLink({ vfItem: itemId })} ruleLabels={NO_LABELS} issueLabels={NO_LABELS}
+    onOpenRule={id => openInRound('rule', id)} onOpenIssue={id => openInRound('issue', id)}
+    onClose={onClose} returnFocusRef={returnFocusRef}
+  /> : null}</>;
+}

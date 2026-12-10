@@ -152,8 +152,6 @@ const INLINE_SPECS: AnyEndpointSpec[] = [
   serverSpec('logKnowledge.searchIndexStatus', 'log-knowledge-access', 'knowledge:access-manage', []),
   serverSpec('logExplorer.evidenceLinks', 'log-explorer', 'platform:view', ['fileRef', 'line', 'fileSha256', 'page', 'pageSize']),
   serverSpec('logExplorer.usage', 'log-explorer', 'console:access', ['day']),
-  // #3807 c1: the issue file preview; the log-dev menu declares it with the file evidence screen (#3807 g).
-  serverSpec('logLifecycle.issueAttachmentPreview', 'log-models', 'platform:view', ['attachmentId', 'sheet', 'from', 'limit', 'encoding', 'delimiter', 'issueId']),
 ];
 /** Reads only an admin session passes (`console:access` is the workspace-admin rule); the pool's developers cannot. */
 const ADMIN_ONLY_ENDPOINTS: readonly string[] = ['logExplorer.usage'];
@@ -223,6 +221,7 @@ const MENU_PARAMS: Record<string, Record<string, unknown>> = {
   'logKnowledge.searchSuggest': { q: 'STEP' },
   'logKnowledge.itemDetail': { itemId: NO_ROW },
   'logKnowledge.itemActivity': { itemId: NO_ROW },
+  'logKnowledge.itemAttachmentPreview': { itemId: NO_ROW, attachmentId: NO_ROW_2, from: 1, limit: 10 },
   'logKnowledge.modelSpec': { modelId: NO_ROW },
   'logKnowledge.specCoverage': { modelId: NO_ROW },
   'logKnowledge.modelSpecRevisions': { modelId: NO_ROW, ...pagedList },
@@ -378,6 +377,7 @@ const IMPLEMENTED: readonly PortMethod[] = [
   'listNotices',
   'saveNotice',
   'deleteNotice',
+  'restoreNotice',
   'uploadFile',
   'fileDownloadHref',
 ];
@@ -404,6 +404,8 @@ const SERVED_PARTIAL: readonly PortMethod[] = ['menuQuery', 'menuAction'];
  */
 const GATE_ONLY: readonly PortMethod[] = ['listAnnotations', 'saveAnnotation', 'deleteAnnotation'];
 
+const INJECT_ORIGIN = 'http://platform-api.test';
+
 /**
  * A browser-shaped `fetch` over `app.inject`: a per-account cookie jar sends the session cookie on
  * every request and keeps what `Set-Cookie` changes, so the adapter's own CSRF header (from
@@ -417,7 +419,7 @@ function injectFetch(app: FastifyInstance, jar: Map<string, string>): typeof fet
     const signal = init.signal ?? undefined;
     const aborted = () => new DOMException('The operation was aborted.', 'AbortError');
     if (signal?.aborted) throw aborted();
-    const url = new URL(String(input), 'http://platform-api.test');
+    const url = new URL(String(input), INJECT_ORIGIN);
     const headers = Object.fromEntries(new Headers(init.headers));
     const cookie = [...jar].map(([name, value]) => `${name}=${value}`).join('; ');
     if (cookie) headers.cookie = cookie;
@@ -425,7 +427,7 @@ function injectFetch(app: FastifyInstance, jar: Map<string, string>): typeof fet
     let payload: string | Buffer | undefined;
     if (typeof init.body === 'string') payload = init.body;
     else if (init.body instanceof FormData) {
-      const encoded = new Request('http://platform-api.test', { method: 'POST', body: init.body });
+      const encoded = new Request(INJECT_ORIGIN, { method: 'POST', body: init.body });
       headers['content-type'] = encoded.headers.get('content-type') ?? '';
       payload = Buffer.from(await encoded.arrayBuffer());
     }
@@ -468,6 +470,59 @@ function injectFetch(app: FastifyInstance, jar: Map<string, string>): typeof fet
   };
 }
 
+/** Drive the upload's XHR events through the same app.inject and cookie jar as the Fetch requests. */
+function injectHttpOptions(fetch: typeof globalThis.fetch) {
+  return {
+    fetch,
+    base: INJECT_ORIGIN,
+    createUploadXhr: () => {
+      const headers = new Headers();
+      const controller = new AbortController();
+      let url = '';
+      let method = '';
+      let responseHeaders = new Headers();
+      const xhr = {
+        upload: { onprogress: null },
+        timeout: 0,
+        status: 0,
+        responseURL: '',
+        responseText: '',
+        onload: undefined as (() => void) | undefined,
+        onerror: undefined as (() => void) | undefined,
+        ontimeout: undefined as (() => void) | undefined,
+        onabort: undefined as (() => void) | undefined,
+        open(verb: string, target: string) { method = verb; url = target; },
+        setRequestHeader(name: string, value: string) { headers.set(name, value); },
+        getResponseHeader(name: string) { return responseHeaders.get(name); },
+        send(body: FormData) {
+          const timer = setTimeout(() => {
+            controller.abort();
+            xhr.ontimeout?.();
+          }, xhr.timeout);
+          void (async () => {
+            try {
+              const response = await fetch(url, { method, headers, body, signal: controller.signal });
+              xhr.responseText = await response.text();
+              if (controller.signal.aborted) return;
+              xhr.status = response.status;
+              xhr.responseURL = url;
+              responseHeaders = response.headers;
+              xhr.onload?.();
+            } catch {
+              if (!controller.signal.aborted) xhr.onerror?.();
+            } finally {
+              clearTimeout(timer);
+            }
+          })();
+        },
+        abort() { controller.abort(); xhr.onabort?.(); },
+      };
+      // The adapter only uses the XHR members implemented by this test double.
+      return xhr as unknown as XMLHttpRequest;
+    },
+  };
+}
+
 type RouteProbe = { method: 'GET' | 'POST'; url: string };
 
 /**
@@ -480,13 +535,13 @@ async function adapterRoutes(app: FastifyInstance, jar: Map<string, string>) {
   const real = injectFetch(app, jar);
   let log: RouteProbe[] = [];
   const recording: typeof fetch = async (input, init = {}) => {
-    const url = new URL(String(input), 'http://platform-api.test');
+    const url = new URL(String(input), INJECT_ORIGIN);
     const method = (init.method ?? 'GET') as 'GET' | 'POST';
     log.push({ method, url: `${url.pathname}${url.search}` });
     if (url.pathname === '/api/v1/platform/bootstrap') return real(input, init);
     return new Response(null, { status: 503 });
   };
-  const boot = await bootstrapHttpAdapter({ fetch: recording, pollMs: 0 });
+  const boot = await bootstrapHttpAdapter({ ...injectHttpOptions(recording), pollMs: 0 });
   if (boot.kind !== 'ready') throw new Error(`route probe bootstrap: ${boot.kind}`);
   const bootstrap = log;
   const routes = new Map<PortMethod, RouteProbe[]>();
@@ -612,7 +667,7 @@ describe.skipIf(!runIntegration)('platform port server conformance (#674)', () =
     });
     actorIds.push(id);
     const jar = new Map([[SESSION_COOKIE_NAME, await loginAs(app, externalId)]]);
-    const boot = await bootstrapHttpAdapter({ fetch: injectFetch(app, jar) });
+    const boot = await bootstrapHttpAdapter(injectHttpOptions(injectFetch(app, jar)));
     if (boot.kind !== 'ready') throw new Error(`bootstrap as ${label}: ${boot.kind}`);
     return { id, jar, adapter: boot.adapter, store: boot.store, shareSnapshots: boot.shareSnapshots, addressStates: boot.addressStates };
   }
@@ -779,18 +834,24 @@ describe.skipIf(!runIntegration)('platform port server conformance (#674)', () =
       await q('delete from voc.vocs where primary_managed_system_id = $1', [msId]);
     }
     if (actorIds.length > 0) {
+      for (const table of ['saved_view_deletion_people', 'saved_view_deletion_group_shares', 'saved_view_deletion_defaults']) {
+        await q(`delete from platform.${table} where view_id in (select id from platform.saved_view_deletions where owner_id = any($1))`, [actorIds]);
+      }
       // audit_log needs the migrate role; children before parents (apps/platform-api/AGENTS.md).
       for (const [table, column] of [
         // Saved-view rows first: their FKs to core.actors have no cascade (#1131 suite writes them).
         ['platform.saved_view_defaults', 'actor_id'],
         ['platform.saved_view_group_members', 'actor_id'],
         ['platform.saved_view_people', 'actor_id'],
+        ['platform.saved_view_deletions', 'owner_id'],
         ['platform.saved_views', 'owner_id'],
         ['platform.share_snapshots', 'issuer_id'],
         ['platform.saved_view_groups', 'created_by'],
         ['platform.usage_events', 'actor_id'],
         ['platform.client_errors', 'actor_id'],
         ['platform.preferences', 'actor_id'],
+        ['platform.notice_deletions', 'author_actor_id'],
+        ['platform.notice_deletions', 'deleted_by'],
         ['platform.notices', 'author_actor_id'],
         // Uploads of the generic file port (#1741): the uploader FK has no cascade.
         ['voc.voc_attachments', 'uploaded_by_actor_id'],
@@ -855,8 +916,11 @@ describe.skipIf(!runIntegration)('platform port server conformance (#674)', () =
       // A snapshot endpoint no module registers is answered `Unknown endpoint`; once one is registered it needs a case.
       expect(registered.filter((id) => NOT_REGISTERED.includes(id))).toEqual([]);
       expect(registered.filter((id) => registry.endpoint(id)?.spec.requiresScope)).toEqual([]);
-      // Check inline server specs and the EQV and VF review contracts backed by the SDK snapshot.
-      for (const spec of [...INLINE_SPECS, ...menuSpecs.filter((s) => s.id.startsWith('eqv.') || s.id.startsWith('logLifecycle.vf'))]) {
+      // Compare inline specs and the EQV, VF review and attachment preview declarations from the SDK snapshot.
+      const snapshotChecks = menuSpecs.filter(({ id }) =>
+        id.startsWith('eqv.') || id.startsWith('logLifecycle.vf')
+        || id === 'logLifecycle.issueAttachmentPreview' || id === 'logKnowledge.itemAttachmentPreview');
+      for (const spec of [...INLINE_SPECS, ...snapshotChecks]) {
         const declared = registry.endpoint(spec.id)?.spec;
         expect({ id: spec.id, permission: declared?.permission, paramKeys: [...(declared?.paramKeys ?? [])].sort() }).toEqual({
           id: spec.id,

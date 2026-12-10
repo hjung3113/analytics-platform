@@ -133,7 +133,9 @@ it('renders the denied panel instead of empty state on log-my-queue for viewer w
   );
 
   // #3728: the denial is a neutral notice (`status`), not an error.
-  const notice = (await screen.findByText('로그 검증 항목 결정 권한이 없습니다.')).closest('[role="status"]');
+  // L-03: the card names the denial in its heading and announces the explanation, as the shell's menu denial does.
+  expect(await screen.findByRole('heading', { level: 2, name: '로그 검증 항목 결정 권한이 없습니다.' })).toBeVisible();
+  const notice = screen.getByText(/‘로그 검증 항목 결정’ 권한을 요청해 주세요/).closest('[role="status"]');
   expect(notice).not.toBeNull();
   expect(notice?.textContent).toContain('로그 검증 항목 결정');
   expect(document.querySelector('[role="alert"]')).toBeNull();

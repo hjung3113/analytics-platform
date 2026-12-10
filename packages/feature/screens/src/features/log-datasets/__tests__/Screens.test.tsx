@@ -5,9 +5,10 @@ import { DatasetsScreen } from '../DatasetsScreen';
 import { BaselinePanel } from '../BaselinePanel';
 import { ComparisonPanel } from '../ComparisonPanel';
 import { RequestDrawer, RunsPanel } from '../RunsPanel';
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
+import { MenuQueryHost } from '../../../lib/host/MenuQueryHost';
 import { ReadView, DatasetBadge } from '../presentation';
-import type { Baseline, Comparison, Dataset, DatasetApi, Run, Params, Presentation, ScreenProps, SuiteDetail, WriteResult } from '../contracts';
+import type { Baseline, Comparison, Dataset, DatasetApi, DatasetListParts, Page, Run, Params, Presentation, ScreenProps, SuiteDetail, WriteResult } from '../contracts';
 
 beforeAll(() => {
   Element.prototype.hasPointerCapture ??= () => false;
@@ -27,23 +28,13 @@ const dataset: Dataset = { id: 'ds', name: '전원 복구 경계 01', purpose: '
 const baseline: Baseline = { id: 'b', datasetId: 'ds', datasetRevisionId: 'rev', revisionSeq: 3, seq: 2, status: 'draft', profilePin: {}, expectationCount: 1, scopeCount: 1, author: dataset.owner, approvedBy: null, approvedAt: null, version: '4', stale: null, expectedScope: ['R-01'], expectations: [{ ruleId: 'R-01', expected: 'PASS', evidence: [{ fileRef: 'file-1', line: 120 }] }], events: [] };
 const suite: SuiteDetail = { id: 'suite', name: '회귀 묶음', engineProfileRef: 'ep-8', items: [{ ordinal: 1, restricted: false, datasetId: 'ds', datasetName: dataset.name, datasetRevisionId: 'rev', baselineId: 'b', resolvesTo: { ok: true, revisionId: 'rev', revisionSeq: 3, baselineId: 'b', baselineSeq: 2 } }], version: '1' };
 const comparison: Comparison = { run: { id: 'run', suiteId: 'suite', state: 'succeeded', createdAt: at }, items: [{ ordinal: 1, restricted: false, datasetId: 'ds', datasetName: dataset.name, datasetRevisionId: 'rev', revisionSeq: 3, baselineId: 'b', baselineSeq: 2, requestState: 'succeeded', baselineStale: null, observed: { attemptId: 'attempt', attemptNo: 1, ruleSetRevision: 'rs-12' }, counts: { regressed: 0, new: 0, fixed: 0, not_comparable: 1, missing: 0, unchanged: 0 }, coverage: { scopeCount: 1, executedCount: 0, notExecutedCount: 1, requiredGapCount: 1, ratio: 0, notExecuted: [{ ruleId: 'R-01', reason: 'not_checked', required: true }] }, labelCount: 0 }], rules: { total: 1, rows: [{ ordinal: 1, ruleId: 'R-01', expected: 'PASS', observed: 'NOT_CHECKED', classification: 'not_comparable', required: true, label: null }] }, labels: { total: 0 } };
-function props(data: Record<string, unknown> = {}, result: WriteResult = { outcome: 'ok', data: {}, version: null, fieldErrors: [] }): ScreenProps {
+function props(data: Record<string, unknown> = {}, result: WriteResult = { outcome: 'ok', data: {}, version: null, fieldErrors: [] }): ScreenProps & { renderList(parts: DatasetListParts): ReactNode } {
   const run = vi.fn().mockResolvedValue(result);
   const api: DatasetApi = { useRead: <T,>(name: string) => ({ status: 'done', data: (data[name] ?? null) as T | null, completedAt: Date.parse(at), retry: vi.fn() }), useAction: () => ({ pending: false, run }) };
-  return { api, ui, actorId: 'me', canManage: true, canApprove: true, canRun: true, navigate: vi.fn() };
+  const renderList = (parts: DatasetListParts) => ui.table({ ...parts, rows: (data.datasets as Page<Dataset> | undefined)?.rows ?? [] });
+  return { api, ui, renderList, actorId: 'me', canManage: true, canApprove: true, canRun: true, navigate: vi.fn() };
 }
 describe('log dataset captured states', () => {
-  it('uses a matching empty title and explanation', () => {
-    render(<DatasetsScreen {...props({ datasets: { rows: [], total: 0 } })} />);
-    expect(screen.getByText('등록된 테스트 데이터셋이 없습니다.')).toBeVisible();
-    expect(screen.getByText(/샘플 목록과 기대 결과를 준비한 뒤/)).toBeVisible();
-  });
-  it.each(['loading', 'error', 'denied'] as const)('shows %s separately from a successful empty list', state => {
-    const p = props(); p.api.useRead = () => ({ status: state === 'loading' ? 'loading' : 'error', denied: state === 'denied', data: null, retry: vi.fn() });
-    render(<DatasetsScreen {...p} />);
-    expect(screen.getByText(state === 'loading' ? '불러오는 중…' : state === 'denied' ? '읽기 권한이 없습니다. 관리자에게 요청해 주세요.' : '데이터를 불러오지 못했습니다.')).toBeVisible();
-    expect(screen.queryByText('등록된 테스트 데이터셋이 없습니다.')).toBeNull();
-  });
   it('shows synthetic data inline', () => {
     render(<DatasetsScreen {...props({ datasets: { rows: [dataset], total: 1 } })} />);
     expect(screen.getByText('합성')).toBeVisible();
@@ -116,6 +107,18 @@ describe('log dataset captured states', () => {
     expect(screen.getByText(/사용자당 동시 회귀 실행 한도 3건/)).toBeVisible();
     await userEvent.setup().click(screen.getByRole('button', { name: '회귀 실행 요청 등록' }));
     expect(await screen.findByText(state === 'queued' ? '검증 실행 요청: 대기' : /동시 실행 한도 3건에 도달했습니다/)).toBeVisible();
+  });
+  it('shows the queue note only for an exact non-null profile in the suite-run drawer', () => {
+    const note = '이 프로파일을 처리하는 작업자가 최근 요청을 가져가지 않았습니다. 프로파일 이름과 작업자 배포를 확인하세요.';
+    const drawer = (engineProfileRef: string | null) => <RequestDrawer {...props({ queueStatus: { unclaimedProfiles: ['ep-8'] } })} suite={{ ...suite, engineProfileRef }} datasetId="ds" onClose={vi.fn()} />;
+    const view = render(drawer('ep-8'));
+    expect(screen.getByText(note)).toBeVisible();
+    view.rerender(<MenuQueryHost lang="en">{drawer('ep-8')}</MenuQueryHost>);
+    expect(screen.getByText('No worker has recently picked up a request for this profile. Check the profile name and worker deployment.')).toBeVisible();
+    view.rerender(drawer('ep-8 '));
+    expect(screen.queryByText(note)).not.toBeInTheDocument();
+    view.rerender(drawer(null));
+    expect(screen.queryByText(note)).not.toBeInTheDocument();
   });
 });
 
@@ -222,12 +225,6 @@ it('names review controls with the Rule identity', () => {
   expect(screen.getByRole('button', { name: 'R-01 검토 전' })).toBeVisible();
 });
 
-it('preserves the loading table contract instead of returning a status paragraph', () => {
-  const p = props(); const table = vi.fn();
-  p.api.useRead = () => ({ status: 'loading', data: null, retry: vi.fn() });
-  render(<DatasetsScreen {...p} ui={{ ...ui, table: parts => { table(parts); return ui.table(parts); } }} />);
-  expect(table).toHaveBeenCalledWith(expect.objectContaining({ loading: true, title: '테스트 데이터셋 목록', rows: [] }));
-});
 it('reveals all evidence locations and exception scope with the keyboard', async () => {
   const b = { ...baseline, expectations: [{ ...baseline.expectations[0], exception: { reason: '입력 예외', scope: '전체 시나리오의 길고 자세한 범위' }, evidence: [{ fileRef: 'synthetic/very-long-evidence-location.log', line: 120 }, { fileRef: 'synthetic/second-evidence.log', line: 240 }] }] };
   render(<BaselinePanel {...props({ baselines: { rows: [b] }, baselineDetail: b })} dataset={dataset} revisionId="rev" />);

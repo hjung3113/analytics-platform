@@ -40,6 +40,7 @@ export { useDetailPanelContent } from './layout/useDetailPanelContent';
 
 export { FieldLabel, RequiredMark, type FieldLabelProps, type RequiredMarkProps } from './forms/FieldLabel';
 export { FormField, type FormFieldControl, type FormFieldProps } from './forms/FormField';
+export { FormLayout, type FormLayoutProps } from './forms/FormLayout';
 export { DECISION_RULE_KINDS, DecisionImpactConfirmDialog, DecisionReasonField, createDecisionUndoToastAction, requiredDecisionReasonError, type CreateDecisionUndoToastActionOptions, type DecisionImpactConfirmDialogProps, type DecisionReasonFieldProps, type DecisionRuleKind, type DecisionUndoToastAction } from './decision-rules/DecisionRules';
 export { useValidatedSubmit, type UseValidatedSubmitOptions, type UseValidatedSubmitResult, type ValidationErrors } from './forms/useValidatedSubmit';
 export { LineErrorList, validateLines, type LineErrorListMessages, type LineErrorListProps, type LineValidationError, type LineValidationRule, type ValidateLinesOptions } from './forms/LineErrors';
@@ -56,6 +57,7 @@ export { EmptyState, type EmptyStateProps } from './feedback/EmptyState';
 
 export { ActiveFilterBar, type ActiveFilterBarProps } from './toolbar/ActiveFilterBar.js';
 export { ListToolbar, type ListToolbarProps, type ListToolbarTab } from './toolbar/ListToolbar';
+export { ToolbarSearchSizeProvider } from './toolbar/ToolbarSearchSizeProvider';
 export { ListTabs, type ListTabsProps } from './toolbar/ListTabs';
 export {
   ListFilterButton,
@@ -99,10 +101,12 @@ export { richContentPlainText } from './rich-content/plain-text';
 export { COMMENT_BODY_MAX } from './rich-content/comment-limit';
 export { SeverityIndicator, type SeverityIndicatorProps, type SeverityEnum } from './indicators/SeverityIndicator';
 export { ProgressMeter, type ProgressMeterProps } from './indicators/ProgressMeter';
+export { Stepper, type StepperProps, type StepperStepId } from './indicators/Stepper';
 export { UserAvatar, type UserAvatarProps, type AvatarUser } from './identity/UserAvatar';
 export { UserChip, type UserChipProps } from './identity/UserChip';
 export { ObjectRow, type ObjectRowProps, type ObjectRowDensity, type ObjectRowSeverity } from './data/ObjectRow';
 export { RowSelectionBar } from './data/RowSelectionBar';
+export { ShortHash, type ShortHashProps } from './data/ShortHash';
 export { PermissionBlockedPanel, type PermissionBlockedPanelProps, type PermissionState } from './permissions/PermissionBlockedPanel';
 
 // Feature-screen consumption surface (#466, ADR-0046): names the feature screens' `@ap/feature-ui` exports that the platform itself does not use yet.
@@ -137,3 +141,6 @@ export { isToastTarget } from './utils/toast-target';
 export { TransientOverlayScope } from './components/TransientOverlayScope';
 
 export { navRowVariants, NavCurrentMarker, navDrillAffordance } from './components/NavRow';
+
+export { FormSurfaceHost, FormSurfaceSubmit, useFormSurface, type FormSurfaceGuardProps, type FormSurfaceOptions } from './forms/FormSurface';
+export { FORM_SURFACE_MESSAGES } from './forms/formSurfaceMessages';

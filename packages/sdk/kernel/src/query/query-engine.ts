@@ -1,5 +1,14 @@
-import { QueryClient, type QueryKey } from '@tanstack/react-query';
+import { QueryCache, QueryClient, type QueryKey } from '@tanstack/react-query';
+import type { ApiResponse, EntityAuditPage } from '@ap/contracts';
+import type { CursorMore, CursorMoreError } from '../audit/cursor-pages';
 import { jsonHash } from '../json-hash';
+
+export type ReadResult<T> = { response: ApiResponse<T>; notSent?: true };
+export type QueryAnswer<T> = ReadResult<T> & { request: number };
+
+type AuditRead =
+  | { status: 'denied'; after: number; more: CursorMore }
+  | { status: 'reopened'; after: number };
 
 /**
  * The Kernel's internal query client (ADR-0086). One per `PlatformProvider`, never recreated: a mounted observer stays
@@ -10,10 +19,60 @@ export type QueryEngine = {
   client: QueryClient;
   /** `${adapterEpoch}:${revision}:${userId}` — index 1 of every Kernel query key. */
   gen: string;
+  auditReads: ReturnType<typeof createAuditReads>;
 };
 
+export function createQueryEngine(client: QueryClient, gen: string): QueryEngine {
+  return { client, gen, auditReads: createAuditReads(client) };
+}
+
+const committedEngines = new WeakMap<QueryClient, QueryEngine>();
+
+export function commitQueryEngine(engine: QueryEngine): void {
+  committedEngines.set(engine.client, engine);
+  removeOtherGenerations(engine.client, engine.gen);
+}
+
+/** One store per session generation, independent of observer lifetime and query cache GC. */
+function createAuditReads(client: QueryClient) {
+  const reads = new Map<string, AuditRead>();
+  const listeners = new Set<() => void>();
+  const cache = client.getQueryCache();
+  const notify = () => listeners.forEach(listener => listener());
+  return {
+    get: (hash: string) => reads.get(hash),
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    },
+    deny(hash: string, after: number, error: CursorMoreError) {
+      if (reads.get(hash)?.status === 'denied') return;
+      const more = Object.freeze<CursorMore>({ status: 'error', load: () => undefined, error, last: null });
+      reads.set(hash, { status: 'denied', after, more });
+      // Reset in place to discard cached pages and cancel an older first-page read without a refetch.
+      cache.get(hash)?.reset();
+      notify();
+    },
+    accept(hash: string, answer: QueryAnswer<EntityAuditPage>) {
+      const read = reads.get(hash);
+      if (read?.status !== 'denied' || answer.request <= read.after || answer.response.outcome !== 'ok') return;
+      // Keep only the request boundary so paused observers cannot replay a pre-denial answer on recovery.
+      reads.set(hash, { status: 'reopened', after: read.after });
+      notify();
+    },
+  };
+}
+
 export function createQueryClient(): QueryClient {
-  return new QueryClient({
+  const client = new QueryClient({
+    queryCache: new QueryCache({
+      // Fetch success keeps reaching the committed store while Suspense hides the Provider.
+      onSuccess(data, query) {
+        if (query.queryKey[0] !== 'audit') return;
+        const engine = committedEngines.get(client);
+        if (engine && query.queryKey[1] === engine.gen) engine.auditReads.accept(query.queryHash, data as QueryAnswer<EntityAuditPage>);
+      },
+    }),
     defaultOptions: {
       queries: {
         staleTime: 0,
@@ -27,6 +86,7 @@ export function createQueryClient(): QueryClient {
       },
     },
   });
+  return client;
 }
 
 /** Drops every query of another session generation, so old data leaves memory in the commit that renders the new one. */

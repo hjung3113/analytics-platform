@@ -3,7 +3,8 @@ import { and, asc, desc, eq, inArray, isNull, or, sql } from 'drizzle-orm';
 import { executionAttempts, executionRequests, ruleResults, validationRounds, vfReviewItems, vfReviewSnapshots } from '../../../db/schema/log-lifecycle.js';
 import type { Tx } from '../../../db/tx.js';
 import { ref, type Viewer } from '../../log-knowledge/index.js';
-import type { VfReviewSnapshotBody } from '../domain/vf-review-snapshot.js';
+import type { SampleSet } from '../domain/sample-set.js';
+import { vfStableKey, type VfReviewSnapshotBody } from '../domain/vf-review-snapshot.js';
 import { requestVisibleSql, workerRequestVisibleSql } from './access-visibility.js';
 
 const snapshots = vfReviewSnapshots;
@@ -104,6 +105,19 @@ export async function vfSnapshotRuleLinks(tx: Tx, workspaceId: string, attemptId
   ));
 }
 
+/** Validate pointers against the pinned Round sample, without reading log bodies. */
+export async function vfSnapshotLogRefs(
+  tx: Tx, workspaceId: string, roundId: string, body: VfReviewSnapshotBody,
+) {
+  if (!body.items.some(item => item.logRefs?.length)) return [];
+  const [round] = await tx.select({ sampleSet: validationRounds.sampleSet }).from(validationRounds)
+    .where(and(eq(validationRounds.workspaceId, workspaceId), eq(validationRounds.id, roundId)));
+  const fileRefs = new Set((round?.sampleSet as SampleSet | undefined)?.files.map(file => file.fileRef));
+  return body.items.flatMap((item, i) => item.logRefs?.flatMap(({ fileRef }, j) =>
+    fileRefs.has(fileRef) ? [] : [{ path: ['items', i, 'logRefs', j, 'fileRef'], code: 'not_in_sample' }],
+  ) ?? []);
+}
+
 export async function insertVfReviewSnapshot(
   tx: Tx,
   key: { workspaceId: string; requestId: string; attemptId: string; predecessorVerdictRevision?: string; followupId?: string },
@@ -118,9 +132,18 @@ export async function insertVfReviewSnapshot(
   if (body.items.length === 0) return;
 
   // `waiting_since` is intentionally omitted so `vf_review_item_set_waiting_since` (BEFORE INSERT trigger) computes it.
-  await tx.insert(items).values(body.items.map((item, ordinal) => ({
+  await tx.insert(items).values(body.items.map(({ stableKey, reviewKind, ...item }, ordinal) => ({
     ...publication,
     ...item,
+    reviewKind: item.recommendation
+      ? recommendationReviewKind(item.recommendation.recommendedClass)
+      : reviewKind ?? 'review_candidate',
+    stableKey: stableKey && vfStableKey(stableKey),
     ordinal,
   })));
+}
+
+
+function recommendationReviewKind(recommendedClass: NonNullable<VfReviewItemRow['recommendation']>['recommendedClass']) {
+  return recommendedClass === 'defect' ? 'defect_candidate' : 'review_candidate';
 }

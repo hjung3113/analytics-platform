@@ -1,7 +1,7 @@
 import { viewerOf } from '../log-knowledge/index.js';
-// The validation request write actions (#1445 d, design §5, ADR-0117 decisions 2, 8, 9): register and cancel a request
+// The validation request write actions (#1445 d, design §5, ADR-0117 decisions 2, 8, 9): register, cancel and restore a request
 // (`lifecycle.round.manage`, human session or token), plus the two admin settings of the queue: `queueSettingsUpdate`
-// (run window, lease, immediate limit, excerpt retention), `excerptDelete` (erase excerpt and diagnostic bodies of a Round or attempt) and `excerptAccessSet` (who may read the excerpts of a source
+// (run window, lease, immediate limit, excerpt retention, engine profiles), `excerptDelete` (erase excerpt and diagnostic bodies of a Round or attempt) and `excerptAccessSet` (who may read the excerpts of a source
 // owner, the right `lifecycle.excerpt.read`). Every write is one transaction: row change + `core.audit_log` row.
 // Audit detail is body-free (packages/feature/shared/src/audit/log-lifecycle.ts).
 
@@ -19,6 +19,7 @@ import { type CheckService, applyAdminModuleBypass } from '../permissions/check-
 import { type PlatformActor, holdsPlatformPermission } from '../platform-port/permissions.js';
 import { DEFAULT_MAX_ATTEMPTS, parseQueueInput, QUEUE_INPUT_KEYS, type QueueOp, validateQueueInput } from './domain/queue-input.js';
 import { readOpinionScale } from './domain/opinion-input.js';
+import { canRestoreRequest } from './domain/request-states.js';
 import { parseRunWindow } from './domain/run-window.js';
 import { LOG_VALIDATION_REQUESTS_MENU_ID } from './menu.js';
 import { LIFECYCLE_ROUND_MENU_PERMISSION, LIFECYCLE_ROUND_PERMISSION } from './round-actions.js';
@@ -35,14 +36,31 @@ import {
   lockQueueSettings,
   lockRequest,
   putQueueSettings,
+  restoreRequest,
   setExcerptReader,
 } from './repositories/queue-write.js';
 import { actorInWorkspace } from './repositories/lifecycle-write.js';
 
 const INVALIDATES = ['logLifecycle.requests', 'logLifecycle.requestDetail'] as const;
 const invalid = (...errors: FieldError[]) => new MenuActionInvalidError(errors);
+const unknownProfile = (field: 'engineProfileRef' | 'defaultEngineProfile') => invalid({ path: [field], code: 'unknown_engine_profile' });
+const profileIsKnown = (profiles: readonly string[], ref: string | null) => ref === null || profiles.includes(ref);
 /** Queue-local field code of the per-user immediate limit (ADR-0117 decision 8). */
 export const IMMEDIATE_LIMIT_CODE = 'queue.immediate_limit';
+
+/** The count and the write that follows share a per-workspace, per-requester advisory lock. */
+async function reserveImmediateSlot(tx: Tx, workspaceId: string, requesterId: string): Promise<void> {
+  await lockImmediateQuota(tx, workspaceId, requesterId);
+  const settings = await getQueueSettings(tx, workspaceId);
+  if ((await countActiveImmediate(tx, workspaceId, requesterId)) >= settings.immediateLimit) {
+    throw invalid({ path: ['immediate'], code: IMMEDIATE_LIMIT_CODE });
+  }
+}
+
+const roundRequestVersion: NonNullable<MenuActionDeclaration['currentVersion']> = async (tx, actor, input) => {
+  const row = await lockRequest(tx, actor.workspace_id, input.id as string, viewerOf(actor));
+  return row && row.roundId !== null ? String(row.rowVersion) : null;
+};
 
 export interface RequestActionDeps {
   checkService: CheckService;
@@ -72,7 +90,7 @@ export function requestActions(deps: RequestActionDeps): MenuActionDeclaration[]
     permission: admin ? 'console:access' : LIFECYCLE_ROUND_MENU_PERMISSION,
     requiresScope: false,
     concurrency,
-    invalidates: INVALIDATES,
+    invalidates: op === 'queueSettingsUpdate' ? [...INVALIDATES, 'logLifecycle.queueStatus'] : INVALIDATES,
   });
 
   const requestCreate: MenuActionDeclaration = {
@@ -89,15 +107,14 @@ export function requestActions(deps: RequestActionDeps): MenuActionDeclaration[]
       if (!round) throw invalid({ path: ['roundId'], code: 'not_found' });
       if (round.status !== 'open') throw invalid({ path: ['roundId'], code: 'round_closed' });
       const immediate = v.immediate === true;
-      if (immediate) {
-        // The per-user count and the insert that follows it are one critical section (advisory lock per workspace + user).
-        await lockImmediateQuota(tx, ws, actor.actor_id);
-        const settings = await getQueueSettings(tx, ws);
-        if ((await countActiveImmediate(tx, ws, actor.actor_id)) >= settings.immediateLimit) {
-          throw invalid({ path: ['immediate'], code: IMMEDIATE_LIMIT_CODE });
-        }
+      // The per-user count and the insert that follows it are one critical section (advisory lock per workspace + user).
+      if (immediate) await lockImmediateQuota(tx, ws, actor.actor_id);
+      const settings = await getQueueSettings(tx, ws);
+      const engineProfileRef = v.engineProfileRef === undefined ? settings.defaultEngineProfile : v.engineProfileRef;
+      if (!profileIsKnown(settings.engineProfiles, engineProfileRef)) throw unknownProfile('engineProfileRef');
+      if (immediate && (await countActiveImmediate(tx, ws, actor.actor_id)) >= settings.immediateLimit) {
+        throw invalid({ path: ['immediate'], code: IMMEDIATE_LIMIT_CODE });
       }
-      const engineProfileRef = v.engineProfileRef === undefined || v.engineProfileRef === null || v.engineProfileRef.trim() === '' ? null : v.engineProfileRef.trim();
       const maxAttempts = v.maxAttempts ?? DEFAULT_MAX_ATTEMPTS;
       const row = await insertRequest(tx, {
         workspaceId: ws,
@@ -128,20 +145,17 @@ export function requestActions(deps: RequestActionDeps): MenuActionDeclaration[]
     authorize: authorizeManage,
     authorizeAtCommit: authorizeManage,
     validate: (input) => validateQueueInput('requestCancel', input),
-    async currentVersion(tx, actor, input) {
-      const row = await lockRequest(tx, actor.workspace_id, input.id as string, viewerOf(actor));
-      // A suite subject's request belongs to its suite run, not to a Round: this action does not see it (cancelling a suite run is backlog).
-      return row && row.roundId !== null ? String(row.rowVersion) : null;
-    },
+    currentVersion: roundRequestVersion,
     async handle(tx, actor, input): Promise<ActionHandlerResult> {
       const ws = actor.workspace_id;
       const parsed = parseQueueInput('requestCancel', input);
       if (!parsed.ok) throw new Error('action requestCancel: validate passed but parse failed');
       const row = await lockRequest(tx, ws, parsed.value.id, viewerOf(actor));
       if (!row || row.roundId === null) throw new Error('action requestCancel: currentVersion judged not_found first');
-      // Terminal states never move again; a finished request is cancelled by a new request, not by this action.
       if (row.state !== 'queued' && row.state !== 'claimed') throw invalid({ path: ['id'], code: 'illegal_transition' });
-      const version = await cancelRequest(tx, ws, row.id, parsed.value.reason);
+      const reason = parsed.value.reason ?? null;
+      if (row.state === 'claimed' && reason === null) throw invalid({ path: ['reason'], code: 'required' });
+      const version = String(await cancelRequest(tx, ws, row.id, reason));
       await audit.record(tx, {
         workspace_id: ws,
         actor_id: actor.actor_id,
@@ -151,7 +165,39 @@ export function requestActions(deps: RequestActionDeps): MenuActionDeclaration[]
         summary: 'validation request cancelled',
         detail: { roundId: row.roundId, from: row.state },
       });
-      return { data: { version: String(version) }, version: String(version) };
+      return { data: { requestId: row.id, version }, version };
+    },
+  };
+
+  const requestRestore: MenuActionDeclaration = {
+    spec: spec('requestRestore', 'version', false),
+    authorize: authorizeManage,
+    authorizeAtCommit: authorizeManage,
+    validate: (input) => validateQueueInput('requestRestore', input),
+    currentVersion: roundRequestVersion,
+    async handle(tx, actor, input): Promise<ActionHandlerResult> {
+      const ws = actor.workspace_id;
+      const viewer = viewerOf(actor);
+      const parsed = parseQueueInput('requestRestore', input);
+      if (!parsed.ok) throw new Error('action requestRestore: validate passed but parse failed');
+      const row = await lockRequest(tx, ws, parsed.value.id, viewer);
+      if (!row || row.roundId === null) throw new Error('action requestRestore: currentVersion judged not_found first');
+      if (!canRestoreRequest(row.state, row.cancelledFrom)) throw invalid({ path: ['id'], code: 'illegal_transition' });
+      const round = await getRound(tx, ws, row.roundId, viewer);
+      if (round?.status !== 'open') throw invalid({ path: ['roundId'], code: 'round_closed' });
+      if (row.immediate) await reserveImmediateSlot(tx, ws, row.requestedByActorId);
+
+      const version = String(await restoreRequest(tx, ws, row.id, row.rowVersion));
+      await audit.record(tx, {
+        workspace_id: ws,
+        actor_id: actor.actor_id,
+        event_type: 'lifecycle.request.restored',
+        subject_type: 'execution_request',
+        subject_id: row.id,
+        summary: 'validation request restored',
+        detail: { roundId: row.roundId },
+      });
+      return { data: { requestId: row.id, version }, version };
     },
   };
 
@@ -172,7 +218,10 @@ export function requestActions(deps: RequestActionDeps): MenuActionDeclaration[]
         immediateLimit: v.immediateLimit ?? current.immediateLimit,
         excerptRetentionDays: v.excerptRetentionDays ?? current.excerptRetentionDays,
         opinionScale: v.opinionScale === undefined ? current.opinionScale : readOpinionScale(v.opinionScale),
+        engineProfiles: v.engineProfiles ?? current.engineProfiles,
+        defaultEngineProfile: v.defaultEngineProfile === undefined ? current.defaultEngineProfile : v.defaultEngineProfile,
       };
+      if (!profileIsKnown(next.engineProfiles, next.defaultEngineProfile)) throw unknownProfile('defaultEngineProfile');
       const changed = (Object.keys(next) as (keyof typeof next)[]).filter((k) => JSON.stringify(next[k]) !== JSON.stringify(current[k]));
       if (changed.length === 0) return { data: { changed: [] }, version: null };
       await putQueueSettings(tx, ws, actor.actor_id, next);
@@ -260,5 +309,5 @@ export function requestActions(deps: RequestActionDeps): MenuActionDeclaration[]
     },
   };
 
-  return [requestCreate, requestCancel, queueSettingsUpdate, excerptAccessSet, excerptDelete];
+  return [requestCreate, requestCancel, requestRestore, queueSettingsUpdate, excerptAccessSet, excerptDelete];
 }

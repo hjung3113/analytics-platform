@@ -1,6 +1,6 @@
 import { HeaderOverflowItem } from '@ap/components';
 import { usePlatform, type AnalysisActionsProps, type AnalysisActionsSlot } from '@ap/kernel';
-import { useCopy } from './copy';
+import { useCopy } from './messages';
 import { IMPROVEMENT_ITEMS_MENU_ID, MANAGE_PERMISSION } from './endpoints';
 
 /** App-injected analysis action; source page keys never share the destination's control namespace. */

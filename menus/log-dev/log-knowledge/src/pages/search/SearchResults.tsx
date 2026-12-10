@@ -1,11 +1,12 @@
-import { useState } from 'react';
-import { PlatformLink, useI18n, useMenuQuery, usePlatform } from '@ap/kernel';
-import { Button, Callout, ObjectRow, StatusBadge } from '@ap/ui';
+import { useState, type ReactNode } from 'react';
+import { ServerCrash } from 'lucide-react';
+import type { ApiResponse } from '@ap/contracts';
+import { errorGuidance, PlatformLink, useI18n, useMenuQuery, usePlatform } from '@ap/kernel';
+import { OutcomeView, StateMessage } from '@ap/components';
+import { Button, ObjectRow, StatusBadge } from '@ap/ui';
 import { searchEndpoint, type KnowledgeSearchData, type KnowledgeSearchItem, type KnowledgeSearchParams } from '../../endpoints';
 import { OwnerChip, StateBadges, TypeBadge } from '../items/ItemBadges';
 import { commonMessages as k, searchMessages as s } from '../../messages';
-import { isAnswered } from '@ap/contracts';
-
 
 const REASON = s.reasons;
 export function SearchRows({ items, lag }: { items: KnowledgeSearchItem[]; lag: boolean }) {
@@ -22,17 +23,25 @@ export function SearchRows({ items, lag }: { items: KnowledgeSearchItem[]; lag: 
         {lag && <StatusBadge tone="warning">{tx(s.indexLag)}</StatusBadge>}
         {item.relatedCount > 0 && <PlatformLink href={href} className="text-accent-primary hover:underline">{tx(s.relatedItems(item.relatedCount))}</PlatformLink>}
       </div>
-      <p className="break-words text-sm text-text-secondary">{item.excerpt}</p>
+      <p className="user-text text-sm text-text-secondary">{item.excerpt}</p>
     </ObjectRow>;
   })}</>;
 }
 
-export function SearchFailure({ retry, fromFirstPage = false }: { retry: () => void; fromFirstPage?: boolean }) {
+export function SearchOutcome({ response, onRetry, emptyText, restartFromFirstPage, children }: {
+  response: ApiResponse<KnowledgeSearchData>; onRetry: () => void; emptyText: string; restartFromFirstPage?: boolean; children: (data: KnowledgeSearchData) => ReactNode;
+}) {
   const { t, tx } = useI18n();
-  return <div className="p-3"><Callout tone="red" title={tx(s.searchFailed)}
-    action={<Button type="button" size="sm" variant="secondary" onClick={retry}>{fromFirstPage ? tx(s.restartSearch) : t('retry')}</Button>}>
-    {fromFirstPage ? tx(s.restartNote) : tx(s.retryNote)}
-  </Callout></div>;
+  const guide = errorGuidance(response.message);
+  // The search service can reject a continuation cursor. Keep the established search recovery
+  // for legacy errors without recovery metadata, including restarting without that cursor.
+  if (response.outcome === 'error' && response.recovery === undefined && !guide.blocked) {
+    return <StateMessage compact tone="danger" icon={<ServerCrash className="size-4" aria-hidden />} title={t('stateError')}
+      body={restartFromFirstPage ? tx(s.restartNote) : `${t(guide.cause)} ${t(guide.action)}`}
+      correlationId={response.correlationId} detail={response.message}
+      action={<Button type="button" size="sm" variant="secondary" onClick={onRetry}>{restartFromFirstPage ? tx(s.restartSearch) : t('retry')}</Button>} />;
+  }
+  return <OutcomeView response={response} onRetry={onRetry} emptyText={emptyText} compact>{children}</OutcomeView>;
 }
 
 /** Each continuation uses the Kernel lifecycle, so a permission/session change also hides previously loaded pages. */
@@ -40,8 +49,9 @@ function Continuation({ params, cursor, restart }: { params: KnowledgeSearchPara
   const { tx } = useI18n(), query = useMenuQuery(searchEndpoint, { ...params, cursor });
   const response = query.response;
   if (!response) return <p role="status" className="p-4 text-sm text-text-secondary">{tx(s.searching)}</p>;
-  if (!isAnswered(response.outcome) || !response.data) return <SearchFailure retry={restart} fromFirstPage />;
-  return <><SearchRows items={response.data.items} lag={response.data.indexLag.lagSeconds !== null} /><SearchMore key={cursor} params={params} data={response.data} restart={restart} /></>;
+  return <SearchOutcome response={response} onRetry={restart} emptyText={tx(s.noMoreMatches)} restartFromFirstPage>{data => data
+    && <><SearchRows items={data.items} lag={data.indexLag.lagSeconds !== null} /><SearchMore key={cursor} params={params} data={data} restart={restart} /></>}
+  </SearchOutcome>;
 }
 export function SearchMore({ params, data, restart }: { params: KnowledgeSearchParams; data: KnowledgeSearchData; restart: () => void }) {
   const { tx } = useI18n(), [expanded, setExpanded] = useState(false);

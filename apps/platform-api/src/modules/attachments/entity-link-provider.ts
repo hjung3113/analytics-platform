@@ -10,16 +10,17 @@ import type { Db } from '../../db/client.js';
 import { HttpError } from '../../lib/errors.js';
 import type { EntityLinkProvider } from '../entity-links/provider-types.js';
 import type { AttachmentParentReader } from './parent-kinds.js';
+import { attachmentArchivedSql } from './repo-read.js';
 
 async function resolveAttachment(db: Db, workspaceId: string, id: string) {
   const res = await db.execute<{ parent_id: string }>(sql`
-    select parent_id
-      from voc.voc_attachments
-     where id = ${id}
-       and parent_kind = 'validation_round'
-       and parent_id is not null
-       and archived_at is null
-       and storage_key like ${`${workspaceId}/%`}
+    select a.parent_id
+      from voc.voc_attachments a
+     where a.id = ${id}
+       and a.parent_kind = 'validation_round'
+       and a.parent_id is not null
+       and not (${attachmentArchivedSql(sql`a`)})
+       and a.storage_key like ${`${workspaceId}/%`}
      limit 1
   `);
   const row = res.rows[0];

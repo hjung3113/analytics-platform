@@ -48,7 +48,7 @@ function row(itemId: string, overrides: Partial<VfRow> = {}): VfRow {
     roundId: ID, requestId: ID, attemptId: ID, projectId: ID, modelId: ID, modelCode: 'SYN-300', softwareLabel: null, roundSeq: 3,
     itemId, itemKind: 'single', reviewKind: 'defect_candidate', reviewState: 'decidable', stale: false, pending: true,
     waitingReason: 'undecided', currentDecision: null, previousDecision: null, decisionVersion: 0, validationIssueId: null, issueLink: 'none',
-    confirmedDefect: false, staleReconfirmEligible: false, applyState: 'unapplied',
+    confirmedDefect: false, staleReconfirmEligible: false, applyState: 'unapplied', reasonReentryRequired: false,
     ...overrides,
   };
 }
@@ -254,6 +254,29 @@ describe('VF item decisions on the real Kernel host (#3426 part b)', () => {
     expect(host.actions).toHaveLength(1);
   });
 
+  it('withdraws the item and shows the SDK refusal, with no Retry, when only the item detail read is refused', async () => {
+    let refuseDetail = false;
+    mountRound(
+      `&request=${ID}&attempt=${ID}&vfItem=VF-002`,
+      q => {
+        if (q.params.itemId && refuseDetail) return forbidden;
+        const current = detail('VF-002', { decisionVersion: 0 });
+        return ok(review({ rows: [current], selected: q.params.itemId ? current : null }));
+      },
+      () => ({ outcome: 'ok', data: {}, version: null, fieldErrors: [], replayed: false, correlationId: 'c1' }),
+    );
+    await waitFor(() => expect(button('결정 기록')).toBeTruthy());
+    refuseDetail = true;
+    // Opening the item again starts a fresh read instance of its detail.
+    activateTab('결과·결함');
+    activateTab('로그 검증 항목');
+    await waitFor(() => expect(button('VF-002')).toBeTruthy());
+    act(() => button('VF-002').click());
+    await waitFor(() => expect(document.body.textContent).toContain('이 Scope에 접근 권한이 없습니다'));
+    expect(() => button('결정 기록')).toThrow();
+    expect(() => button('다시 시도')).toThrow();
+  });
+
   it('retains draft across tab switch, drops on session change and forbidden, and re-reads explicitly on conflict with a new idempotencyKey', async () => {
     let phase: 'initial' | 'conflict' | 'saved' | 'forbidden' = 'initial';
     const host = mountRound(
@@ -325,9 +348,11 @@ describe('VF item decisions on the real Kernel host (#3426 part b)', () => {
     phase = 'forbidden';
     activateTab('결과·결함');
     activateTab('로그 검증 항목');
-    await waitFor(() => expect(document.body.textContent).toContain('읽기 권한이 없습니다'));
+    await waitFor(() => expect(document.body.textContent).toContain('이 Scope에 접근 권한이 없습니다'));
     phase = 'saved';
-    act(() => button('다시 시도').click());
+    // A refusal offers no Retry (SDK outcome contract); opening the tab again starts a fresh read.
+    activateTab('결과·결함');
+    activateTab('로그 검증 항목');
     await waitFor(() => expect(button('VF-002')).toBeTruthy());
     act(() => button('VF-002').click());
     await waitFor(() => expect(button('결정 바꾸기')).toBeTruthy());
@@ -609,7 +634,8 @@ describe('VF item decisions on the real Kernel host — review 4 (#3426 part b)'
     let saved = false;
     let mode: 'answer' | 'hold' = 'answer';
     const held: ((response: ApiResponse<never>) => void)[] = [];
-    const failed = { outcome: 'unknown', data: null, assessments: [], trust: null, correlationId: 'read-timeout', message: 'timeout' } as unknown as ApiResponse<never>;
+    // A read that times out, as the http adapter answers it (`calls.ts`: timeout, `client_timeout`, retryable).
+    const failed = { outcome: 'timeout', data: null, assessments: [], trust: null, correlationId: 'read-timeout', message: 'client_timeout', recovery: { retryable: true } } as unknown as ApiResponse<never>;
     const savedDecision = { decisionId: ID, choice: 'confirm', actor: { id: ID, displayName: '김개발' }, recordedAt: AT, version: 1 } as const;
     // The server's history always holds the current decision, with its reason, newest first.
     const current = () => saved
@@ -628,16 +654,17 @@ describe('VF item decisions on the real Kernel host — review 4 (#3426 part b)'
     setInput(reasonInput(), '저장한 사유');
     act(() => button('결정 기록').click());
 
-    // Held: the drawer stays, with its loading inside.
+    // Held: the drawer stays, with its loading inside. The item it drew stays mounted behind the loading, hidden (SDK
+    // `regions.reading`), so no item content shows.
     await waitFor(() => expect(held.length).toBeGreaterThan(0));
     await waitFor(() => expect(drawerHost().textContent).toContain('불러오는 중…'));
     expect(detailTitle()).toBe('VF-002');
-    expect(drawerHost().querySelector('[data-testid="vf-review-drawer"]')).toBeNull();
+    expect([...drawerHost().querySelectorAll('[data-testid="vf-review-drawer"]')].filter(node => !node.closest('[hidden]'))).toEqual([]);
 
     // Failed: the read error and its retry stay inside the same drawer.
     mode = 'answer';
     await act(async () => { held.splice(0).forEach(resolve => resolve(failed)); });
-    await waitFor(() => expect(drawerHost().textContent).toContain('데이터를 불러오지 못했습니다.'));
+    await waitFor(() => expect(drawerHost().textContent).toContain('조회 시간이 초과되었습니다'));
     expect(detailTitle()).toBe('VF-002');
     act(() => button('다시 시도', drawerHost()).click());
     await waitFor(() => expect(button('결정 바꾸기', drawerHost())).toBeTruthy());

@@ -1,7 +1,8 @@
+import { PREVIEW_DELIMITERS, PREVIEW_ENCODINGS, PREVIEW_ERROR_CODES, type FilePreviewErrorCode, type FilePreviewRequest, type FilePreviewWindow } from '@ap/contracts';
 // Type equivalence between the Zod sources and the hand-written @ap/contracts types (ADR-0096). `tsc --noEmit` (the package's
 // `typecheck`) proves it; `vitest run` only loads the file, because `expectTypeOf` is a no-op at runtime.
-import type { CreateNoticeInput, DeleteNoticeInput, GroupMember, JsonValue, Notice, NoticeListPage, PreferencesImport, PreferencesPatch, PreferencesSnapshot, SaveNoticeInput, UpdateNoticeInput, UploadedFile, ApiResponse, Capability, Assessment, AssessmentKind, AnyEndpointSpec, ColumnFilter, ColumnFilterSpec, MenuQuery, MenuQueryContext, Outcome, Trust } from '@ap/contracts';
-import { describe, expectTypeOf, it } from 'vitest';
+import type { CreateNoticeInput, DeleteNoticeInput, GroupMember, JsonValue, Notice, NoticeListPage, PreferencesImport, PreferencesPatch, PreferencesSnapshot, RestoreNoticeInput, SaveNoticeInput, UpdateNoticeInput, UploadedFile, ApiResponse, Capability, Assessment, AssessmentKind, AnyEndpointSpec, ColumnFilter, ColumnFilterSpec, MenuQuery, MenuQueryContext, Outcome, Trust } from '@ap/contracts';
+import { describe, expect, expectTypeOf, it } from 'vitest';
 import { z } from 'zod/v4';
 import {
   apiResponseSchema,
@@ -16,6 +17,7 @@ import {
   trustSchema,
   createNoticeInputSchema,
   deleteNoticeInputSchema,
+  restoreNoticeInputSchema,
   groupMemberSchema,
   jsonValueSchema,
   noticeListPageSchema,
@@ -30,6 +32,7 @@ import {
   updateNoticeInputSchema,
   uploadedFileSchema,
 } from '../index.ts';
+import { ATTACHMENT_PREVIEW_DELIMITERS, ATTACHMENT_PREVIEW_ERROR_CODES, attachmentPreviewRequestSchema, attachmentPreviewSchema, type AttachmentPreviewErrorCode } from '../attachment-preview.ts';
 import { contextCapabilitySchema } from '../menu-query.ts';
 import { APPLIED_CAPABILITIES } from '../vocab.ts';
 import type { ChartConfig, MenuView, MenuViewDraft, MenuViewPanels, SavedViewPatch, ShareSnapshotStore, TableViewState } from '@ap/contracts';
@@ -121,6 +124,7 @@ describe('schemas and @ap/contracts types are the same type', () => {
     expectTypeOf<Wire<z.infer<typeof updateNoticeInputSchema>>>().toEqualTypeOf<Wire<UpdateNoticeInput>>();
     expectTypeOf<Wire<z.infer<typeof saveNoticeInputSchema>>>().toEqualTypeOf<Wire<SaveNoticeInput>>();
     expectTypeOf<Wire<z.infer<typeof deleteNoticeInputSchema>>>().toEqualTypeOf<Wire<DeleteNoticeInput>>();
+    expectTypeOf<Wire<z.infer<typeof restoreNoticeInputSchema>>>().toEqualTypeOf<Wire<RestoreNoticeInput>>();
     expectTypeOf<Wire<z.infer<typeof uploadedFileSchema>>>().toEqualTypeOf<Wire<UploadedFile>>();
   });
 
@@ -136,5 +140,27 @@ describe('schemas and @ap/contracts types are the same type', () => {
     expectTypeOf<Wire<number[]>>().not.toEqualTypeOf<Wire<[number, number]>>();
     type Pair = Extract<z.infer<typeof columnFilterSchema>, { op: 'between'; value: [number, number] }>;
     expectTypeOf<Pair['value']>().toEqualTypeOf<[number, number]>();
+  });
+});
+
+describe('attachment preview contracts', () => {
+  it('keeps the request, both response formats and error union equivalent to Zod', () => {
+    expectTypeOf<Wire<z.infer<typeof attachmentPreviewRequestSchema>>>().toEqualTypeOf<Wire<FilePreviewRequest>>();
+    expectTypeOf<Wire<z.infer<typeof attachmentPreviewSchema>>>().toEqualTypeOf<Wire<FilePreviewWindow>>();
+    expectTypeOf<AttachmentPreviewErrorCode>().toEqualTypeOf<FilePreviewErrorCode>();
+  });
+
+  it('allows an optional resume on requests and a nullable resume only on text windows', () => {
+    type TextWindow = Extract<FilePreviewWindow, { format: 'text' }>;
+    type SheetWindow = Extract<FilePreviewWindow, { format: 'sheet' }>;
+    expectTypeOf<Pick<FilePreviewRequest, 'resume'>>().toEqualTypeOf<{ resume?: string }>();
+    expectTypeOf<Pick<TextWindow, 'resume'>>().toEqualTypeOf<{ resume?: string | null }>();
+    expectTypeOf<Extract<'resume', keyof SheetWindow>>().toEqualTypeOf<never>();
+  });
+
+  it('keeps the preview SDK vocabulary equal to the schema vocabulary', () => {
+    expect(PREVIEW_ENCODINGS).toEqual(attachmentPreviewRequestSchema.shape.encoding.unwrap().options);
+    expect(PREVIEW_DELIMITERS).toEqual(ATTACHMENT_PREVIEW_DELIMITERS);
+    expect(PREVIEW_ERROR_CODES).toEqual(ATTACHMENT_PREVIEW_ERROR_CODES);
   });
 });

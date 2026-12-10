@@ -1,4 +1,5 @@
 import { Node, mergeAttributes } from '@tiptap/core';
+import { attachmentLabel } from '../node-labels';
 
 export interface AttachmentRefAttrs {
   id: string;
@@ -50,7 +51,7 @@ export const AttachmentRef = Node.create({
         HTMLAttributes,
       ),
       ['span', { class: 'attachment-icon' }, '📎'],
-      ['span', { class: 'attachment-id' }, label ?? (name || id || 'attachment')],
+      ['span', { class: 'attachment-id' }, label ?? attachmentLabel(name, id)],
     ];
   },
 });

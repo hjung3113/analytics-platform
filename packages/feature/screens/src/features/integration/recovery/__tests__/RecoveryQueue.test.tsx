@@ -12,7 +12,7 @@ import {
   createRoute,
   createRouter,
 } from '@tanstack/react-router';
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, it, onTestFinished, vi } from 'vitest';
 
 const ID = 'r1_abcdefghijklmnopqrstuvw';
@@ -309,6 +309,32 @@ it.each([403, 404, 500])(
     expect(screen.queryByRole('link', { name: /다운로드 오류/ })).toBeNull();
   },
 );
+it.each([403, 404])('shows a retryable detail error when the cached session refresh returns %s', async (status) => {
+  let failing = false;
+  setup({
+    me: () => failing ? response({ code: 'internal.unexpected' }, status) : undefined,
+  });
+  const { client } = await mount(`/integration?selected=${ID}`);
+  await screen.findByRole('button', { name: '내 화면에서 1일 숨기기' });
+  const session = client.getQueryData(['me']);
+
+  failing = true;
+  await act(async () => {
+    await client.refetchQueries({ queryKey: ['me'], exact: true });
+  });
+
+  expect(client.getQueryData(['me'])).toBe(session);
+  await waitFor(() => {
+    const panel = within(screen.getByTestId('recovery-panel'));
+    expect(panel.getByText('항목을 불러오지 못했습니다.')).toBeInTheDocument();
+  });
+  const panel = within(screen.getByTestId('recovery-panel'));
+  expect(panel.queryByText('이 항목을 볼 권한이 없습니다.')).toBeNull();
+  expect(panel.queryByText('선택한 항목을 찾을 수 없습니다.')).toBeNull();
+  failing = false;
+  fireEvent.click(panel.getByRole('button', { name: '다시 시도' }));
+  expect(await screen.findByRole('button', { name: '내 화면에서 1일 숨기기' })).toBeInTheDocument();
+});
 it('late PATCH does not overwrite a newer selection', async () => {
   let settle!: (r: Response) => void;
   setup({

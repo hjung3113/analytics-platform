@@ -1,11 +1,11 @@
-import { parseFilterParams, type ColumnFilter, type ColumnFilterSpec } from '@ap/contracts';
+import { shortUuidsIn, parseFilterParams, type ColumnFilter, type ColumnFilterSpec } from '@ap/contracts';
 import { useMemo, useState } from 'react';
 import { formatText, useI18n, useMenuFetch, useMenuQuery, usePlatform } from '@ap/kernel';
 import { TableUrlWarning, useTableUrlState, type PlatformColumn, type TableFilterField, type FilterValueCheck } from '@ap/components';
 import { Button, Input, useImeEnterGuard } from '@ap/ui';
 import { RULE_SORT_IDS, SUPPORTS, ruleFilterSpecs, rulesEndpoint, ruleSetsEndpoint, type RuleRow } from '../endpoints';
 import { rulesMessages } from '../messages';
-import { Original, ScopeText, SupportBadge } from './presentation';
+import { IdLabel, ScopeText, SupportBadge } from './presentation';
 import { SnapshotTable } from './SnapshotTable';
 import { usePageWriter } from './usePageWriter';
 
@@ -50,30 +50,36 @@ export function RulesTable({ onOpen, activeRule }: { onOpen: () => void; activeR
   const q = pageParam('q');
   const rules = useMenuFetch(rulesEndpoint);
   const sets = useMenuQuery(ruleSetsEndpoint, { page: 0, pageSize: 200 });
+  const setResponse = sets.response;
+  const setData = setResponse?.outcome === 'ok' ? setResponse.data : null;
   const chosen = pageParams('filter').join('\n');
   const specs = useMemo(() => {
-    const options = new Set(sets.response?.data?.rows.map(r => r.ruleSetKey) ?? []);
+    const options = new Set(setData?.rows.map(r => r.ruleSetKey) ?? []);
     // Dynamic options retain ids already chosen by the URL, using the shared codec.
     const parsed = parseFilterParams(chosen ? chosen.split('\n') : [], ruleFilterSpecs);
     if (parsed.ok) for (const filter of parsed.filters) if (filter.id === 'ruleSetKey' && (filter.op === 'in' || filter.op === 'notIn')) for (const id of filter.value) options.add(id);
     return { ...ruleFilterSpecs, support: { ...ruleFilterSpecs.support, options: SUPPORTS.map(value => ({ value, label: m.support[value][lang] })) }, ruleSetKey: { ...ruleFilterSpecs.ruleSetKey, options: [...options].map(value => ({ value, label: value })) } };
-  }, [sets.response, chosen, lang]);
+  }, [setData, chosen, lang]);
   const filters = useMemo(() => ({ key: 'filter', specs, labels: fieldLabels, validate }), [specs, fieldLabels]);
   const url = useTableUrlState(RULE_SORT_IDS, { filters });
   const columns = useMemo<PlatformColumn<RuleRow>[]>(() => [
-    { id: 'ruleSetKey', header: 'RuleSet', size: 130, filter: specs.ruleSetKey, filterPinned: 1, cell: r => <Button type="button" variant="link" size="sm" aria-label={formatText(m.ruleSetHistoryOf(r.ruleSetKey), lang)} onClick={() => { onOpen(); setPage({ ruleSetKey: r.ruleSetKey, ruleKey: null }); }}>{r.ruleSetKey}</Button> },
-    { id: 'ruleKey', header: 'Rule', size: 110, cell: r => <Button type="button" variant="link" size="sm" aria-label={formatText(m.viewDetailOf(r.ruleKey), lang)} onClick={() => { onOpen(); setPage({ ruleSetKey: r.ruleSetKey, ruleKey: r.ruleKey }); }}>{r.ruleKey}</Button> },
+    { id: 'ruleSetKey', header: 'RuleSet', size: 130, filter: specs.ruleSetKey, filterPinned: 1,
+      ...(setResponse ? { filterOptionsAnswer: { response: setResponse, retry: sets.refetch } } : {}),
+      cell: r => <Button type="button" variant="link" size="sm" title={r.ruleSetKey} aria-label={formatText(m.ruleSetHistoryOf(shortUuidsIn(r.ruleSetKey)), lang)} onClick={() => { onOpen(); setPage({ ruleSetKey: r.ruleSetKey, ruleKey: null }); }}>{shortUuidsIn(r.ruleSetKey)}</Button> },
+    { id: 'ruleKey', header: 'Rule', size: 110, cell: r => <Button type="button" variant="link" size="sm" title={r.ruleKey} aria-label={formatText(m.viewDetailOf(shortUuidsIn(r.ruleKey)), lang)} onClick={() => { onOpen(); setPage({ ruleSetKey: r.ruleSetKey, ruleKey: r.ruleKey }); }}>{shortUuidsIn(r.ruleKey)}</Button> },
     { id: 'title', header: m.colShortName[lang], size: 180, cell: r => <span className="block truncate break-keep">{r.title}</span> },
     { id: 'support', header: m.colSupport[lang], size: COL_SIZE.support[lang], filter: specs.support, filterPinned: 2, cell: r => <SupportBadge value={r.support} /> },
     { id: 'scopeSummary', header: m.colScopeSummary[lang], size: COL_SIZE.scopeSummary[lang], sortable: false, cell: r => <ScopeText scope={r.scope} summary lang={lang} /> },
     { id: 'targetCount', header: m.colDeclaredTargets[lang], size: 250, filter: specs.targetCount, filterPinned: 4, filterLabel: m.field.targetText[lang], cell: r => r.firstTarget ? <span className="t-mono block truncate">{r.firstTarget.format} · {r.firstTarget.target}{r.targetCount > 1 ? m.moreTargets(r.targetCount - 1)[lang] : ''}</span> : m.noneDeclared[lang] },
     { id: 'requirementIdCount', header: m.colRequirementIdCount[lang], size: COL_SIZE.requirementIdCount[lang], align: 'right' },
-    { id: 'revision', header: 'Revision', size: 110, cell: r => <Original>{r.revision}</Original> },
-  ], [specs, setPage, onOpen, lang]);
+    { id: 'revision', header: 'Revision', size: 110, cell: r => <IdLabel value={r.revision} /> },
+  ], [specs, setResponse, sets.refetch, setPage, onOpen, lang]);
   const fields = useMemo<TableFilterField[]>(() => (['scope', 'requirementIds'] as const).map((id, i) => ({ id, label: FIELD_LABELS[id], spec: specs[id], pinned: id === 'requirementIds' ? 3 : false, order: i })), [specs]);
   const search = <CommittedSearch pageKey="q" placeholder={m.searchPlaceholder[lang]} />;
   if (url.invalid) return <TableUrlWarning search={search} sentences={url.sentences} recoverKeys={url.recoverKeys} cause={url.cause} />;
-  return <>{sets.response?.data && sets.response.data.total > 200 && <p className="text-xs text-text-secondary">{m.ruleSetLimit[lang]}</p>}<SnapshotTable<RuleRow> title={m.catalogTitle[lang]} ariaLabel={m.catalogTitle[lang]} columns={columns} getRowId={r => JSON.stringify([r.ruleSetKey, r.ruleKey])}
+  return <>
+    {setData && setData.total > 200 && <p className="text-xs text-text-secondary">{m.ruleSetLimit[lang]}</p>}
+    <SnapshotTable<RuleRow> title={m.catalogTitle[lang]} ariaLabel={m.catalogTitle[lang]} columns={columns} getRowId={r => JSON.stringify([r.ruleSetKey, r.ruleKey])}
     preferenceKey="log-rules:v1" filterKey={JSON.stringify([q])} pageSize={50} urlState={url.urlState} filterFields={fields}
     activeRowId={activeRule?.ruleKey ? JSON.stringify([activeRule.ruleSetKey, activeRule.ruleKey]) : null}
     loadPage={async (query, signal) => {

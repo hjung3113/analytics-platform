@@ -10,6 +10,8 @@
       "items": {
         "minLength": 1,
         "maxLength": 200,
+        "pattern": "^[^\\u0000]*$",
+        "description": "Exact engine profile reference. NUL and lone UTF-16 surrogates are invalid.",
         "type": "string"
       }
     }

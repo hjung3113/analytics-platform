@@ -3,6 +3,8 @@ import { useMemo } from 'react';
 import { toast } from 'sonner';
 
 import type { HostLinkProps, HostSeam } from '../../../../lib/host/host-seam';
+import { testTime } from '../../../test-support/time';
+import { contractsIds } from '../../../test-support/id-display';
 import { sonnerDismiss, sonnerNotify } from './sonner-notify';
 
 function TanstackHostLink({ to, ...rest }: HostLinkProps) {
@@ -59,6 +61,8 @@ function useTanstackHere() {
 
 /** The test-local TanStack Router host: router links and sonner toasts. */
 export const tanstackHost: HostSeam = {
+  time: testTime,
+  ids: contractsIds,
   canLink: () => true,
   Link: TanstackHostLink,
   notifyError: (message) => {

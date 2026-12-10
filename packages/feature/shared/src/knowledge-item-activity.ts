@@ -37,7 +37,7 @@ export type KnowledgeItemActivityEntry = ActivityEntry & (
   | { kind: 'comment'; body: string; bodyRichContent: TipTapDoc; correctsCommentId: string | null; references: RowReferenceRead[] }
   | { kind: 'assessment'; axis: 'verification' | 'processing'; from: string; to: string; rationale: string }
   | { kind: 'revision'; revisionNo: number }
-  | { kind: 'attachment'; attachmentId: string; fileName: string; sizeBytes: number; action: 'attached' }
+  | { kind: 'attachment'; attachmentId: string; fileName: string | null; sizeBytes: number; action: 'attached' | 'deleted'; reason?: string | null; deleted?: true }
 );
 
 export const KNOWLEDGE_ITEM_ACTIVITY_CATEGORIES = ['comment', 'history', 'attachment'] as const;

@@ -174,12 +174,12 @@ describe('model reads (menu log-knowledge-models) vs the server', () => {
   });
 });
 
-// The three item reads of the `log-knowledge-items` menu (#1197 s2); the model reads are node s1's block.
+// The four item reads of the `log-knowledge-items` menu (#1197 s2); the model reads are node s1's block.
 describe('log knowledge item reads vs the server', () => {
   const serverItemReads = (server.endpoints ?? []).filter((e) => e.spec.menuId === LOG_KNOWLEDGE_ITEMS_MENU_ID && !isDraft(e.spec.id));
 
-  it('declares the same three reads on the same menu in the same order', () => {
-    expect(serverItemReads).toHaveLength(3);
+  it('declares the same four reads on the same menu in the same order', () => {
+    expect(serverItemReads).toHaveLength(4);
     expect(itemEndpointSpecs.map((s) => s.id)).toEqual(serverItemReads.map((e) => e.spec.id));
     itemEndpointSpecs.forEach((menu, i) => {
       const spec = serverItemReads[i]?.spec;
@@ -254,8 +254,8 @@ describe('log knowledge model spec writes vs the server', () => {
   });
 });
 
-// The six item writes of the `log-knowledge-items` menu (#1197 s3a): ids, menu, input keys, concurrency, permission,
-// scope and the reads they invalidate. The server lists them in create, revise, assess, derive, set-archived, comment order.
+// The item writes of the `log-knowledge-items` menu: ids, menu, input keys, concurrency, permission,
+// scope and the reads they invalidate.
 describe('log knowledge item writes vs the server', () => {
   const serverItemActions = (server.actions ?? []).filter((a) => a.spec.menuId === LOG_KNOWLEDGE_ITEMS_MENU_ID && !isDraft(a.spec.id));
 
@@ -263,8 +263,8 @@ describe('log knowledge item writes vs the server', () => {
     expect(ITEM_PUBLISH_PERMISSION).toBe(ITEM_MENU_PERMISSION);
   });
 
-  it('declares the same seven writes on the same menu in the same order', () => {
-    expect(serverItemActions).toHaveLength(7);
+  it('declares the same eight writes on the same menu in the same order', () => {
+    expect(serverItemActions).toHaveLength(8);
     expect(itemActionSpecs.map((s) => s.id)).toEqual(serverItemActions.map((a) => a.spec.id));
     itemActionSpecs.forEach((menu, i) => {
       const spec = serverItemActions[i]?.spec;
@@ -278,11 +278,12 @@ describe('log knowledge item writes vs the server', () => {
   });
 
   it('invalidates reads that are endpoints of the same menu', () => {
-    const itemReadIds = itemEndpointSpecs.map((s) => s.id);
+    const itemReadIds = itemEndpointSpecs.map((s) => s.id).filter(id => id !== 'logKnowledge.itemAttachmentPreview');
     const activityId = 'logKnowledge.itemActivity';
     const narrowerInvalidations: Record<string, readonly string[]> = {
       'logKnowledge.itemComment': [activityId],
       'logKnowledge.itemAttachFiles': [activityId],
+      'logKnowledge.itemDeleteFile': [activityId, 'logKnowledge.itemDetail'],
       'logKnowledge.itemSetArchived': itemReadIds.filter((id) => id !== activityId),
     };
     for (const menu of itemActionSpecs) {

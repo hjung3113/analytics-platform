@@ -1,10 +1,11 @@
+import { shortId } from '@ap/contracts';
 import { useMemo, useState } from 'react';
 import { DetailDrawer, QueryView, TableUrlWarning, useTableUrlState, type PlatformColumn } from '@ap/components';
 import { formatText, PlatformLink, useI18n, useMenuFetch, useMenuQuery, usePlatform } from '@ap/kernel';
 import { Button } from '@ap/ui';
 import { COVERAGE_STATES, coverageEndpoint, coverageSummaryEndpoint, ruleDetailEndpoint, type CoverageData, type DeclaringRule, type RequirementRow } from '../endpoints';
 import { rulesMessages } from '../messages';
-import { CoverageBadge, EmptyNote, Original, ReasonState, Section, SupportBadge } from './presentation';
+import { CoverageBadge, EmptyNote, IdLabel, Original, ReasonState, Section, SupportBadge } from './presentation';
 import { CoveragePicker } from './CoveragePicker';
 import { MissingDrawer } from './RuleDrawer';
 import { SnapshotTable } from './SnapshotTable';
@@ -33,7 +34,7 @@ export function CoverageTab({ modelId, softwareId, onOpenRule }: { modelId: stri
     </div>}
     </CoverageSelector>
     {url.invalid ? <TableUrlWarning sentences={url.sentences} recoverKeys={url.recoverKeys} cause={url.cause} /> : !modelId ? <EmptyNote title={m.chooseModelTitle[lang]} body={m.chooseModelBody[lang]} /> : <QueryView query={query}>{data => <>
-      {data && !data.computable && data.specPin && <div className="text-xs text-text-muted"><Original>spec_pin: {data.specPin.revisionId} · {data.specPin.changeSetDigest}</Original></div>}
+      {data && !data.computable && data.specPin && <div className="text-xs text-text-muted"><Original title={data.specPin.revisionId}>spec_pin: {shortId(data.specPin.revisionId)} · {data.specPin.changeSetDigest}</Original></div>}
       {!data ? <ReasonState reason="model_unknown" /> : !data.computable ? <ReasonState reason={data.reason} /> : <ComputedCoverage key={JSON.stringify([data.coverageDigest, query.completedAt])} onRefresh={query.refetch} onOpenRule={onOpenRule} data={data} modelId={modelId} softwareId={softwareId} urlState={url.urlState} />}
     </>}</QueryView>}
     {pageParam('focus') && !modelId && <Button type="button" variant="link" size="sm" onClick={() => setPage({ focus: null })}>{m.clearRequirementFocus[lang]}</Button>}
@@ -59,7 +60,7 @@ function ComputedCoverage({ onRefresh, onOpenRule, data, modelId, softwareId, ur
     <Button type="button" variant="secondary" size="toolbar" onClick={onRefresh}>{m.refreshCoverage[lang]}</Button>
   </div>;
   return <div className="grid min-w-0 grid-cols-1 gap-3">
-    <div className="text-xs text-text-muted"><Original>spec_pin: {data.specPin.revisionId} · {data.specPin.changeSetDigest}</Original></div>
+    <div className="text-xs text-text-muted"><Original title={data.specPin.revisionId}>spec_pin: {shortId(data.specPin.revisionId)} · {data.specPin.changeSetDigest}</Original></div>
     <div className="flex flex-wrap items-center gap-3 text-xs">{COVERAGE_STATES.map(state => <span key={state} className="inline-flex items-center gap-1.5"><CoverageBadge value={state} /><span className="tabular">{data.counts[state]}</span></span>)}</div>
     <p className="text-xs text-text-secondary">{m.compositionInfo(percentage)[lang]}</p>
     <SnapshotTable<RequirementRow> title={m.requirement[lang]} ariaLabel={m.requirement[lang]} columns={columns} getRowId={r => r.key} pageSize={50} urlState={urlState} activeRowId={focus}
@@ -83,8 +84,8 @@ function RequirementDrawer({ row, onClose, onOpenRule }: { row: RequirementRow; 
   return <DetailDrawer id={row.key} onClose={onClose} tabs={[{ id: 'requirement', label: m.requirement[lang], content: <div className="grid min-w-0 gap-5 break-keep text-xs">
     <Section title={m.requirement[lang]}><Original>{row.key}</Original><div><CoverageBadge value={row.state} /></div></Section>
     <Section title={m.declaringRules(row.declaredCount)[lang]}>{row.declaredBy.length === 0 ? <p>{m.noDeclaringRule[lang]}</p> : row.declaredBy.map(rule => <div key={JSON.stringify([rule.ruleSetKey, rule.revision, rule.ruleKey])} className="grid min-w-0 gap-1">
-      <Button type="button" variant="link" size="sm" onClick={() => { onOpenRule(); setPage({ tab: 'rules', focus: null, page: null, ruleSetKey: rule.ruleSetKey, ruleKey: rule.ruleKey }); }}><Original>{rule.ruleSetKey} / {rule.ruleKey}</Original></Button>
-      <div className="flex flex-wrap items-center gap-2"><Original>{rule.revision}</Original><SupportBadge value={rule.support} /></div>
+      <Button type="button" variant="link" size="sm" onClick={() => { onOpenRule(); setPage({ tab: 'rules', focus: null, page: null, ruleSetKey: rule.ruleSetKey, ruleKey: rule.ruleKey }); }}><IdLabel value={`${rule.ruleSetKey} / ${rule.ruleKey}`} /></Button>
+      <div className="flex flex-wrap items-center gap-2"><IdLabel value={rule.revision} /><SupportBadge value={rule.support} /></div>
       <DeclarationTargets rule={rule} requirementKey={row.key} />
     </div>)}
     {row.declaredCount > row.declaredBy.length && <p>{m.firstDeclaringRules(row.declaredBy.length)[lang]}</p>}</Section>

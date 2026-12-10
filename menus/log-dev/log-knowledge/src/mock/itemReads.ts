@@ -8,7 +8,7 @@
 import { validateFilters, type ColumnFilter, type PageResult } from '@ap/contracts';
 import { defineMockEndpoint, type AnyMockEndpoint } from '@ap/mock-server';
 import { isUuid, ITEM_SORT_IDS, itemDetailEndpoint, itemFilterSpecs, itemsEndpoint, specSubjectItemsEndpoint, type CatalogPageParams, type ItemDetail, type ItemDetailParams, type ItemRow, type SpecSubjectItemRow } from '../endpoints';
-import { allItems, allLinks, itemById, latestRevision, ownerOf, type ItemRec } from './items';
+import { activeItemFiles, allItems, allLinks, itemById, latestRevision, ownerOf, type ItemRec } from './items';
 import { resolvedSubjects } from './subjectLinks';
 import { relationsForRead } from './itemRelations';
 
@@ -121,7 +121,8 @@ function detail(params: ItemDetailParams): ItemDetail | null {
     return [{ kind: l.kind, direction: outgoing ? ('outgoing' as const) : ('incoming' as const), itemId: other.id, itemNo: other.itemNo, title: latestRevision(other).title, owner: ownerOf(other), sourceRevisionNo: l.sourceRevisionNo }];
   });
   // #3808 f: an `attachment` pointer also names its file while it is the Item's; a pointer naming no file of the Item reads as gone (`item-read.ts`).
-  const fileOf = new Map(rec.attachments.map(file => [file.attachmentId, file]));
+  const files = activeItemFiles(rec);
+  const fileOf = new Map(files.map(file => [file.attachmentId, file]));
   const evidence = rev.evidence.map(e => {
     if (e.sourceKind !== 'attachment') return e;
     const file = fileOf.get(e.sourceRef);
@@ -135,7 +136,8 @@ function detail(params: ItemDetailParams): ItemDetail | null {
     links: linkRows,
     subjects: resolvedSubjects(rec, rev.revisionNo),
     relations: relationsForRead(rec, rev),
-    files: rec.attachments.map(file => ({ id: file.attachmentId, fileName: file.fileName, sizeBytes: file.sizeBytes, uploadedBy: file.actorId, uploadedAt: file.at })),
+    files: files.map(file => ({ id: file.attachmentId, fileName: file.fileName, sizeBytes: file.sizeBytes, uploadedBy: file.actorId, uploadedAt: file.at })),
+    archivedAttachmentIds: rec.attachments.filter(file => file.archived).map(file => file.attachmentId),
   };
 }
 

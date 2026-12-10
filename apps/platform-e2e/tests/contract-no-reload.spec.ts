@@ -81,7 +81,8 @@ test.describe('탭·카드·버전 전환은 바뀐 부분만 다시 그린다 (
 
     test('위쪽 카드를 누르면 주요 추세만 새로 읽고, 이전 차트는 새 결과가 올 때까지 남는다', async ({ page }) => {
       const before = await textOf(page, 'main section[aria-label="주요 추세"]');
-      await page.getByRole('button', { name: /비Process 체류/ }).first().click();
+      // The card, not the page description: at this width the header folds the description (which names every KPI) into an info button (#3764 C-09).
+      await page.getByRole('region', { name: '지표 요약' }).getByRole('button', { name: /^비Process 체류/ }).click();
       await expect(page).toHaveURL(/kpi=dwell/);
       await pendingSeen(page);
       expect(await skeletonsSeen(page)).toBe(0);

@@ -48,6 +48,10 @@ export const NOTICE_VOC_MESSAGES = {
   noticeDialogsReloadDiscardConfirm: { ko: '버리고 불러오기', en: 'Discard and reload' },
   noticeDialogsSave: { ko: '저장', en: 'Save' },
   noticeDialogsNoticeDeleted: { ko: '공지를 삭제했습니다.', en: 'Notice deleted.' },
+  noticeDialogsNoticeRestored: { ko: '공지를 되돌렸습니다.', en: 'Notice restored.' },
+  noticeDialogsRestoreChangedElsewhere: { ko: '다른 곳에서 먼저 바뀌어 공지를 되돌리지 못했습니다.', en: 'The notice changed elsewhere first, so it was not restored.' },
+  noticeDialogsRestoreForbidden: { ko: '공지를 관리할 권한이 없어 되돌리지 못했습니다.', en: 'No permission to manage notices, so it was not restored.' },
+  noticeDialogsRestoreRecordGone: { ko: '삭제 기록이 없어 공지를 되돌리지 못했습니다.', en: 'The deletion record is gone, so the notice was not restored.' },
   noticeDialogsClose2: { ko: '닫기', en: 'Close' },
   noticeDialogsDeleteNotice: { ko: '공지 삭제', en: 'Delete notice' },
   noticeDialogsDeleteThisCannotBeUndone: { ko: '「{titleKo}」 공지를 삭제합니다. 되돌릴 수 없습니다.', en: 'Delete “{titleEn}”. This cannot be undone.' },
@@ -56,6 +60,8 @@ export const NOTICE_VOC_MESSAGES = {
 
   // Notices
   noticesNoticeNotFound: { ko: '찾을 수 없는 공지입니다', en: 'Notice not found' },
+  noticesDeleteFailed: { ko: '공지 삭제 실패', en: 'Notice delete failed' },
+  noticesDeleteUnconfirmed: { ko: '공지 삭제 결과 미확인', en: 'Notice delete unconfirmed' },
   noticesTheNoticeInTheAddress: { ko: '주소의 공지 「{value}」를 목록에서 찾지 못했습니다. 삭제되었거나 볼 수 없는 공지일 수 있습니다.', en: 'The notice “{value}” in the address is not in the list. It may be deleted or not visible to you.' },
   noticesClearValue: { ko: '값 지우기', en: 'Clear value' },
   noticesAll: { ko: '전체', en: 'All' },

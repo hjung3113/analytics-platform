@@ -49,7 +49,7 @@
 //     aether-blue; in Pack 17 use bg-accent-primary/10 per PROTOTYPE-TO-PACK17 §1 notes)
 
 import { ATTACHMENT_FALLBACK_LABEL } from '../../../../lib/copy/attachments';
-import { formatDate } from '../../../../lib/format/datetime';
+import { FeatureTimestamp } from '../../../../components/FeatureTimestamp';
 import { type VocDetailEnvelope, isTipTapDocStructurallyEmpty } from '@ap/feature-shared';
 import { RichContentRenderer } from '@ap/ui';
 import type { TipTapDoc } from '@ap/ui';
@@ -101,7 +101,7 @@ export function ComposerReplyPreview({
           </div>
           <div className="flex-1 min-w-0 bg-surface-card rounded-md p-2.5 text-sm">
             <div className="text-xs text-text-muted mb-1">
-              {reporter.display_name} · {formatDate(voc.created_at)}
+              {reporter.display_name} · <FeatureTimestamp at={voc.created_at} notation="summary" />
             </div>
             <span className="text-text-secondary">
               {descExcerpt.length > 140 ? `${descExcerpt.slice(0, 140)}…` : descExcerpt}

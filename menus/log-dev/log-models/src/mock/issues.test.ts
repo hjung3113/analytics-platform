@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { emptyGlobal, KERNEL_PERMISSIONS } from '@ap/contracts';
 import { logModelsActionsMock as logLifecycleActionsMock, logLifecycleMock, ATTEMPT_ID, PROJECT_ID, ROUND_ID, REQUEST_ID, fixtureId, resetLifecycle, stageLifecycleFixture, stageValidationIssue } from './index';
 import { rounds } from './fixtures';
-import { recordIssueFileDeletion } from './issues';
+import { archiveIssueFile, recordIssueFileDeletion } from './issues';
 import { createMockAdapter, getRole, setRole, type RoleId } from '@ap/mock-server';
 import { FOLLOWUP_REQUEST, GATE_DECIDE, ISSUE_CONTRIBUTE, ISSUE_LINK, ISSUE_TRIAGE, ITEM_DECIDE, PROJECT_MANAGE, ROUND_MANAGE, type CursorPage, type DiscussionComment, type IssueActivityPage, type RequestDetail, type RoundDetail, type ValidationIssueDetail, type ValidationIssueRow } from '../endpoints';
 
@@ -307,6 +307,19 @@ describe('comment row references (#3807 d)', () => {
     const before = comments(String(target.issueId)).length;
     expect(refusal(target)).toEqual([error]);
     expect(comments(String(target.issueId))).toHaveLength(before);
+  });
+
+  it('hides an archived file and refuses new citations without a deletion event', () => {
+    const reference = text();
+    write('validationIssueComment', { issueId, body: 'Synthetic citation', references: [reference] });
+    archiveIssueFile(active);
+
+    const activity = read('validationIssueActivity', { issueId, categories: ['attachment'] }) as IssueActivityPage;
+    expect.soft(activity.rows.filter(row => row.kind === 'attachment' && row.attachmentId === active))
+      .toMatchObject([{ action: 'attached', fileName: null }]);
+    expect.soft(comments().at(-1)?.references).toEqual([{ ...reference, deleted: true, fileName: null }]);
+    expect(refusal({ issueId, references: [reference] }))
+      .toEqual([{ path: ['references', '0', 'attachmentId'], code: 'not_found' }]);
   });
 
   it('gives a correction its own references and reads a deleted file’s citation as deleted, without its name', () => {

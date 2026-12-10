@@ -1,29 +1,16 @@
 // VOC Cluster presentation helpers shared by the list shell and detail panel.
-// Feature-local on purpose: the labels and test ids are cluster-status specific.
-// Extract to a shared lib only when a second feature needs them.
-
+import { StatusBadgeFrame } from '@ap/ui';
 import type * as React from 'react';
-
-import { OutlineBadge } from '../../../ui/index';
 
 export function clusterStatusLabel(status: string): string {
   return status === 'confirmed' ? '확정' : '초안';
 }
 
-export function ClusterStatusBadge({
-  status,
-  surface,
-}: {
-  status: string;
-  surface: 'list' | 'detail';
-}): React.ReactElement {
+/** Same lifecycle badge as Milestone and Survey (#3764 C-10): a draft cluster is not confirmed yet. */
+export function ClusterStatusBadge({ status }: { status: string }): React.ReactElement {
   return (
-    <OutlineBadge
-      data-testid={
-        surface === 'detail' ? 'cluster-detail-status-badge' : `cluster-status-badge-${status}`
-      }
-    >
+    <StatusBadgeFrame appearance="compact" tone={status === 'confirmed' ? 'internal-done' : 'internal-todo'} dot>
       {clusterStatusLabel(status)}
-    </OutlineBadge>
+    </StatusBadgeFrame>
   );
 }

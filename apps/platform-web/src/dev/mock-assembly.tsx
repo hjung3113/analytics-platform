@@ -1,3 +1,4 @@
+import { WP8_GRANTS_MOCK_PATH } from './wp8-grants-mock-path';
 import { EQUIPMENT_AXES } from '../equipmentAxes';
 // <gen:menu-mock-imports>
 import { analyticsMock } from '@ap/menu-analytics/mock';
@@ -17,6 +18,7 @@ import { logMyWorkMock } from '@ap/menu-log-my-work/mock';
 import { topviewMock } from '@ap/menu-topview/mock';
 import { topviewStudioMock } from '@ap/menu-topview-studio/mock';
 import { configurationMock } from '@ap/menu-configuration/mock';
+import { waferRunsMock } from '@ap/menu-wafer-runs/mock';
 // </gen:menu-mock-imports>
 // Mock actions and write samples of generated menus (ADR-0054) — written by `pnpm gen:menu`.
 // <gen:menu-mock-action-imports>
@@ -26,13 +28,17 @@ import { improvementItemsActionsMock, improvementItemsWriteSamples } from '@ap/m
 import { logModelsActionsMock, logModelsWriteSamples } from '@ap/menu-log-models/mock';
 import { logRulesActionsMock, logRulesWriteSamples } from '@ap/menu-log-rules/mock';
 import { topviewStudioActionsMock, topviewStudioWriteSamples } from '@ap/menu-topview-studio/mock';
+import { waferRunsActionsMock, waferRunsWriteSamples } from '@ap/menu-wafer-runs/mock';
 // </gen:menu-mock-action-imports>
 // Audit seeds of menu-owned destinations (ADR-0048) — hand-wired, outside the generator's import region.
 import { metricsAuditEvents } from '@ap/menu-metrics/mock';
 // Fixture people of menu mocks for the one mock people list (MNU-01) — hand-wired, outside the generator's import regions.
-import { logKnowledgePeople } from '@ap/menu-log-knowledge/mock';
-import { logModelsPeople } from '@ap/menu-log-models/mock';
-export { setConformanceDataFiles, stagedImport, specFixture } from '@ap/menu-log-knowledge/mock';
+import { setVfDefectsMockSoftwareLookup } from '@ap/menu-log-cross/mock';
+import { setVfMyQueueMockSoftwareLookup } from '@ap/menu-log-my-work/mock';
+import { logKnowledgePeople, mockSoftwareLabel, mockSoftwareVersions, registerLifecycleMockCatalog } from '@ap/menu-log-knowledge/mock';
+import { logModelsPeople, setProjectMockSoftwareCatalog } from '@ap/menu-log-models/mock';
+export { setConformanceDataFiles, setConformanceItemFilesToDelete, stagedImport, specFixture } from '@ap/menu-log-knowledge/mock';
+export { setConformanceIssueFilesToDelete, setConformanceIssueUploads } from '@ap/menu-log-models/mock';
 export { setConformanceUpload } from '@ap/menu-topview-studio/mock';
 import { setTopviewMockSource } from '@ap/menu-topview/mock';
 import { setSampleWindowImport } from '@ap/menu-topview-studio/mock';
@@ -69,6 +75,7 @@ export const MOCK_ENDPOINTS: readonly AnyMockEndpoint[] = [
   ...topviewMock,
   ...topviewStudioMock,
   ...configurationMock,
+  ...waferRunsMock,
   // </gen:menu-mock-spreads>
 ];
 
@@ -76,6 +83,11 @@ export const MOCK_ENDPOINTS: readonly AnyMockEndpoint[] = [
 setSampleWindowImport({ check: checkSampleWindowImport, inventory: buildInventory });
 // Top View viewer (#801, #1659): the mock answers its three reads from the synthetic fixture.
 setTopviewMockSource({ equipmentOptions: eqvMockEquipmentOptions, context: eqvMockContext, events: eqvMockEvents });
+// Project writes resolve the chosen version from the same catalog that serves the picker.
+registerLifecycleMockCatalog();
+setProjectMockSoftwareCatalog(mockSoftwareVersions);
+setVfDefectsMockSoftwareLookup(mockSoftwareLabel);
+setVfMyQueueMockSoftwareLookup(mockSoftwareLabel);
 
 /**
  * Every menu mock action the app registers (ADR-0054); `pnpm gen:menu` writes the marker region. The mock adapter below and the conformance test read it.
@@ -88,6 +100,7 @@ export const MOCK_ACTIONS: readonly AnyMockAction[] = [
   ...logModelsActionsMock,
   ...logRulesActionsMock,
   ...topviewStudioActionsMock,
+  ...waferRunsActionsMock,
   // </gen:menu-mock-action-spreads>
 ];
 
@@ -103,6 +116,7 @@ export const MOCK_WRITE_SAMPLES: readonly Readonly<Record<string, () => Record<s
   logModelsWriteSamples,
   logRulesWriteSamples,
   topviewStudioWriteSamples,
+  waferRunsWriteSamples,
   // </gen:menu-mock-sample-entries>
 ];
 
@@ -169,6 +183,10 @@ export const createAssembly: CreateAssembly = ({ registry }) => {
       performance.mark('platform:mock-menu-query', { detail: { endpoint: request.endpoint } });
       return adapter.menuQuery(request, signal);
     } },
+    ...(import.meta.env.DEV && import.meta.env.VITE_AP_WP8_MOCK === '1'
+      && window.location.pathname.endsWith('/operations/permission-grants')
+      ? { featureApi: { basePath: WP8_GRANTS_MOCK_PATH, onSessionLost: () => {} } }
+      : {}),
     topBarTools: <DevTools />,
     sidebarNotice: <MockNotice />,
     savedViews,
@@ -191,6 +209,9 @@ function configurationLendingDenialEnabled() {
   try { return localStorage.getItem('platform:test:configuration-lending-denial') === '1'; }
   catch { return false; /* The optional fixture is unavailable if browser storage is blocked. */ }
 }
+
+/** The Host starts this assembly with the mock-only sample menus (`startupDeclarations`), which only this assembly serves. */
+createAssembly.includesMockOnlyMenus = true;
 
 createAssembly.configureDeclarations = input => {
   if (!configurationLendingDenialEnabled()) return input;

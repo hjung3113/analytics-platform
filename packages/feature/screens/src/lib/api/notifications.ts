@@ -44,8 +44,8 @@ export async function fetchNotifications(
   return response.data;
 }
 
-export async function markNotificationRead(id: string): Promise<NotificationDto> {
-  const response = await apiRequest('POST', apiPath`/notifications/${id}/read`, notificationDtoSchema);
+export async function markNotificationRead(id: string, signal?: AbortSignal): Promise<NotificationDto> {
+  const response = await apiRequest('POST', apiPath`/notifications/${id}/read`, notificationDtoSchema, signal ? { signal } : {});
   return response.data;
 }
 

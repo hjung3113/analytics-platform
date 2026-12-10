@@ -119,6 +119,9 @@ importers:
       pino:
         specifier: 9.5.0
         version: 9.5.0
+      saxes:
+        specifier: 5.0.1
+        version: 5.0.1
       zod:
         specifier: 3.25.76
         version: 3.25.76
@@ -309,6 +312,9 @@ importers:
       '@ap/menu-voc':
         specifier: workspace:*
         version: link:../../platform/voc
+      '@ap/menu-wafer-runs':
+        specifier: workspace:*
+        version: link:../../menus/mars/wafer-runs
       '@ap/menu-wpt':
         specifier: workspace:*
         version: link:../../menus/mars/wpt
@@ -1187,6 +1193,55 @@ importers:
         specifier: ^5.1.2
         version: 5.1.2(@types/node@26.6.10)(happy-dom@20.14.6)(jsdom@26.1.0)(vite@8.4.1(@types/node@26.6.10)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
 
+  menus/mars/wafer-runs:
+    dependencies:
+      '@ap/components':
+        specifier: workspace:*
+        version: link:../../../packages/sdk/components
+      '@ap/contracts':
+        specifier: workspace:*
+        version: link:../../../packages/sdk/contracts
+      '@ap/kernel':
+        specifier: workspace:*
+        version: link:../../../packages/sdk/kernel
+      '@ap/mock-server':
+        specifier: workspace:*
+        version: link:../../../packages/host/mock-server
+      '@ap/ui':
+        specifier: workspace:*
+        version: link:../../../packages/sdk/ui
+      lucide-react:
+        specifier: ^1.87.0
+        version: 1.87.0(@types/react@19.3.3)(react@19.3.1)
+    devDependencies:
+      '@ap/eslint-config':
+        specifier: workspace:*
+        version: link:../../../tooling/eslint
+      '@ap/tsconfig':
+        specifier: workspace:*
+        version: link:../../../tooling/tsconfig
+      '@types/react':
+        specifier: ^19.3.3
+        version: 19.3.3
+      '@types/react-dom':
+        specifier: ^19.3.0
+        version: 19.3.0(@types/react@19.3.3)
+      eslint:
+        specifier: ^10.16.0
+        version: 10.16.0(jiti@2.7.0)
+      react:
+        specifier: ^19.3.1
+        version: 19.3.1
+      react-dom:
+        specifier: ^19.3.1
+        version: 19.3.1(react@19.3.1)
+      typescript:
+        specifier: ^5.9.3
+        version: 5.9.3
+      vitest:
+        specifier: ^5.1.2
+        version: 5.1.2(@types/node@26.6.11)(happy-dom@20.14.6)(jsdom@26.1.0)(vite@8.4.1(@types/node@26.6.11)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
+
   menus/mars/wpt:
     dependencies:
       '@ap/contracts':
@@ -1884,6 +1939,9 @@ importers:
         specifier: 3.25.76
         version: 3.25.76
     devDependencies:
+      '@ap/contracts':
+        specifier: workspace:*
+        version: link:../../sdk/contracts
       '@ap/eslint-config':
         specifier: workspace:*
         version: link:../../../tooling/eslint
@@ -1948,6 +2006,9 @@ importers:
         specifier: 3.25.76
         version: 3.25.76
     devDependencies:
+      '@ap/contracts':
+        specifier: workspace:*
+        version: link:../../sdk/contracts
       '@ap/eslint-config':
         specifier: workspace:*
         version: link:../../../tooling/eslint
@@ -3524,6 +3585,19 @@ importers:
       vitest:
         specifier: ^5.1.2
         version: 5.1.2(@types/node@26.6.10)(happy-dom@20.14.6)(jsdom@26.1.0)(vite@8.4.1(@types/node@26.6.10)(esbuild@0.28.2)(jiti@2.7.0)(yaml@2.9.1))
+
+  tooling/menu-spec:
+    dependencies:
+      micromark:
+        specifier: 4.0.3
+        version: 4.0.3
+    devDependencies:
+      '@ap/eslint-config':
+        specifier: workspace:*
+        version: link:../eslint
+      eslint:
+        specifier: ^10.16.0
+        version: 10.16.0(jiti@2.7.0)
 
   tooling/storybook:
     devDependencies:

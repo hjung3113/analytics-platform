@@ -70,22 +70,41 @@ _Avoid_: 과제 — «과제» 단독은 Quest 전용이다. 모델 카탈로그
 개발 건이 놓인 닫힌 단계 집합 `registered → kickoff → alpha → beta → completed`와 어느 단계에서든 `cancelled`. 되돌림은 reopen 한 동작만, 이력에 남긴다.
 
 **Round** (검증 Round, 코드 `validation_round`):
-한 개발 건 안에서 샘플 목록과 명세 고정값(`spec_pin`)을 고정하고 검증 실행 요청을 거는 한 회차. Round를 열 때 샘플 목록과 명세 고정값이 고정되고(삽입 뒤 불변), 바꾸려면 새 Round를 연다. Round는 만들 때 개발 건의 모델·SW(`owner_model_id`·`owner_software_id`)를 불변으로 기록하고, 읽기·쓰기·Gate 권한은 개발 건의 현재 SW가 아니라 이 기록으로 판정한다. 소유를 알 수 없는 옛 Round는 관리자만 본다([log-lifecycle API](docs/architecture/platform-api/api/log-lifecycle.md#immutable-round-ownership-2111)).
+한 개발 건 안에서 샘플 목록과 명세 고정값(`spec_pin`)을 고정하고 검증 실행 요청을 거는 한 회차. 화면에서는 «N차»(«1차 로그»·«다음 차수»)로 쓴다. Round를 열 때 샘플 목록과 명세 고정값이 고정되고(삽입 뒤 불변), 바꾸려면 새 Round를 연다. Round는 만들 때 개발 건의 모델·SW(`owner_model_id`·`owner_software_id`)를 불변으로 기록하고, 읽기·쓰기·Gate 권한은 개발 건의 현재 SW가 아니라 이 기록으로 판정한다. 소유를 알 수 없는 옛 Round는 관리자만 본다([log-lifecycle API](docs/architecture/platform-api/api/log-lifecycle.md#immutable-round-ownership-2111)).
 
 **샘플 목록** (코드 `sample_set`):
-순서 있는 파일 참조(`fileRef`)·순서·해시와 Source 소유자. 사용자가 확정한 순서를 시간순으로 다시 정렬하지 않는다. 모양 정의는 log-lifecycle 설계 §3 한 곳이고 다른 설계는 링크한다.
+순서 있는 파일 참조(`fileRef`)·순서·해시와 Source 소유자. 사용자가 확정한 순서를 시간순으로 다시 정렬하지 않는다. 모양 정의는 log-lifecycle 설계 §3 한 곳이고 다른 설계는 링크한다. Source에 있는 원본을 가리키는 참조와 **받은 로그**의 차수 로그 파일을 가리키는 참조가 같은 모양이다.
 _Avoid_: 조사 세트, SampleSet
 
+**받은 로그** (코드 첨부 올리기 프로필 `log-archive`):
+개발 담당자가 장비 등에서 받아 파일로 가진 로그(`.gz`·`.zip`)를 Round의 검증 입력으로 플랫폼에 올린 것. 압축 그대로 첨부로 보관하고, 읽기 권한은 Round의 것이고 열람마다 기록한다([ADR-0184](docs/adr/0184-received-logs-stored-as-archive-attachments.md)). 사람 등록 항목에 붙이는 **항목 첨부**(ADR-0182), Round에 붙이는 `수동 검증 첨부`(검증 결과를 뒷받침하는 사람의 기록), Source에 있는 원본과는 다른 것이다: 받은 로그는 Round의 검증 입력이고 열 때 고정된다. (#3933 설계, 구현 전)
+_Avoid_: 원본 로그, 업로드 로그 — «원본»은 Source 소유자가 가진 본문이다.
+
+**차수 로그 파일** (코드 `round_log_file`):
+받은 로그 중 Round 하나에 속한 파일 하나. `.gz`는 올린 파일 하나, `.zip`은 그 안의 항목 하나다. 풀어낸 본문의 해시·줄 수를 가지고 «파일, 줄»로 참조하며, Round를 열 때 목록이 고정된다. «차수»는 Round의 화면 이름이다(Round 항목). 자동 검증 결과는 파일에 저장하지 않고 규칙 결과에서 읽을 때 정한다.
+_Avoid_: 샘플 — 샘플 목록은 Round의 파일 참조 목록 전체다. «차수 로그»·«로그 파일» 단독 — 화면 이름은 «N차 로그»(그 Round의 파일 전체)와 «파일»(하나)로 구분한다.
+
+**작업 시작판**:
+표준 로그 개발 공간의 첫 화면. 사람이 하려는 일(새 모델 등록·검증 시작, 받은 로그 올리기, 내가 검수할 것)에 주 버튼 하나씩을 둔다([ADR-0065](docs/adr/0065-log-dev-and-improvement-spaces-work-queue-first.md#개정-2026-12-09-3933-작업-시작판과-네-메뉴)). 개발 건 상세(단계 표시와 다음 할 일)가 아니고, 대기열 목록도 아니다.
+_Avoid_: 대시보드, 홈 — 홈은 플랫폼 전역 첫 화면이다.
+
 **Source** (Source 소유자, 코드 `sourceOwner`):
-원본 로그와 Parser 결과를 가진 사내 시스템. 플랫폼은 원본을 저장하지 않고 위치·해시만 두며, 열람은 요청마다 Source 소유자의 ACL을 따른다. 로그 탐색은 서버의 `SourceReadPort`로 읽는다.
+원본 로그와 Parser 결과를 가진 사내 시스템. 플랫폼은 Source의 원본을 저장하지 않고 위치·해시만 두며, 열람은 요청마다 Source 소유자의 ACL을 따른다. 로그 탐색은 서버의 `SourceReadPort`로 읽는다. 사람이 올린 **받은 로그**는 Source에 있지 않고 그 `sourceOwner`는 고정값 `platform-attachment`가 된다(#3933, 구현 전).
 _Avoid_: 수집 Source — 이 말은 데이터 수집 원천이며 이 항목이 아니다.
 
 **Validator** (검증 엔진):
-사내에서 따로 개발 중인 스크립트 검증 엔진. 규칙 판정 로직은 이쪽이 소유하고 플랫폼은 다시 구현하지 않는다. 어떤 엔진·버전으로 돌릴지는 **실행 프로파일**(`engine_profile_ref`) 하나로 가리킨다.
+사내에서 따로 개발 중인 스크립트 검증 엔진. 규칙 판정 로직은 이쪽이 소유하고 플랫폼은 다시 구현하지 않는다. 어떤 엔진·버전으로 돌릴지는 실행 프로파일 하나로 가리킨다.
+
+**실행 프로파일** (Engine profile, `engine_profile_ref`)
+검증 실행 요청이 사용할 엔진·버전의 이름. Round 요청은 워크스페이스가 등록한 목록에서 고르며 기본값이나 «프로파일 없음»을 사용할 수 있다. 작업자는 claim에 자신이 실행하는 프로파일을 밝힌다.
 _Avoid_: 검사 프로파일, validator_profile
 
 **검증 작업자**:
-서비스 토큰의 `validation.worker` scope로 검증 실행 요청을 가져가 Validator를 돌리고 결과를 제출하는 외부 프로세스. `validation.worker`는 서비스 토큰 전용 scope다.
+서비스 토큰의 `validation.worker` scope로 검증 실행 요청을 가져가 Validator를 돌리고 결과를 제출하는 외부 프로세스. `validation.worker`는 서비스 토큰 전용 scope다. 받은 로그를 읽는다면 자기가 lease를 쥔 요청의 Round 것만 읽는다(#3933, 구현 전).
+
+**검증 작업자 종류** (코드 `execution_attempt.worker_kind`):
+검증 작업자가 claim 때 밝히는 자기 종류(`kind`)와 표시 이름(`name`). 어느 작업자(스크립트 Validator, 에이전트를 쓰는 VF 등)가 검증했는지 화면에 보이기 위한 값이고, 판정(verdict)·Gate·의견·VF 검토 스냅샷 접수는 이 값을 읽지 않는다([ADR-0117 개정 4](docs/adr/0117-validation-request-queue-claim-lease-heartbeat.md#개정-4-2026-12-09-3933)). 실행 프로파일(`engine_profile_ref`)은 요청 쪽이 고르는 것이고 종류는 작업자 쪽이 밝히는 것이다.
+_Avoid_: 작업자 유형, validator 종류 — 코드 이름은 `kind`다.
 
 **검증 실행 요청** (`execution_request`) · **시도** (`execution_attempt`) · **lease**:
 검증 실행 요청은 Round(또는 회귀 실행 항목) 하나에 대한 한 번의 실행 의뢰다. 작업자가 요청을 가져가면(claim) 시도가 하나 생기고, 시도는 lease(기한 있는 점유)를 하트비트로 연장한다. lease가 끊기면 요청은 대기로 돌아가 다음 시도가 생긴다.
@@ -113,11 +132,11 @@ _Avoid_: 단독 «진단 리포트» — 사내 리포트 파일(첨부)과 이 
 _Avoid_: 작업자 요약을 시도 진단과 같은 이름으로 부르는 것 — 요약은 `platform:view`로 읽히고 진단 본문은 Source ACL로만 읽힌다.
 
 **근거 위치** (`EvidenceRef`: 파일·줄·해시):
-원본 로그의 한 줄을 가리키는 참조. 규칙 결과와 로그 탐색이 **같은 타입**을 쓰고 본문을 담지 않는다. 같은 이름 계열이지만 다른 항목: Finding에 붙는 근거 조각(Evidence Highlight), 로그 지식 허브의 지식 근거(Evidence Ref). 사람이 Round에 올린 파일은 `수동 검증 첨부`로 부른다. 사람 등록 항목·지식 Item에 올린 파일은 **항목 첨부**다(아래). **발췌**는 근거 위치에 딸린 짧은 로그 본문으로 별도 상한·권한·보관 기한을 갖는다.
+원본 로그는 TSV 형식의 `.txt`이며 미리보기에서 탭으로 열을 나눈다. 원본 로그의 한 줄을 가리키는 참조. 규칙 결과와 로그 탐색이 **같은 타입**을 쓰고 본문을 담지 않는다. 같은 이름 계열이지만 다른 항목: Finding에 붙는 근거 조각(Evidence Highlight), 로그 지식 허브의 지식 근거(Evidence Ref). Round에 사람이 올린 검증 기록 파일은 `수동 검증 첨부`로 부른다(검증 입력으로 올린 압축 로그는 **받은 로그**다). 사람 등록 항목·지식 Item에 올린 파일은 **항목 첨부**다(아래). **발췌**는 근거 위치에 딸린 짧은 로그 본문으로 별도 상한·권한·보관 기한을 갖는다.
 _Avoid_: 증거(화면 문구), 근거 위치를 첨부와 같은 이름으로 부르는 것
 
 **항목 첨부** (Decided, 소유자 2026-12-08; 코드 `attachment`, 부모 종류 `validation_issue`·`knowledge_item`):
-사람이 사람 등록 항목이나 지식 Item에 올린 파일(`data-file` 올리기로 받은 표·텍스트 로그 등, [ADR-0182](docs/adr/0182-person-attached-log-evidence-files.md)). 항목의 읽기 권한을 따르고 열람마다 본문 없는 감사를 남긴다. 화면 문구는 «첨부». Round에 올린 `수동 검증 첨부`와 다른 첨부다. «근거»는 근거 위치(`EvidenceRef`)와 지식 근거에만 쓴다.
+사람이 사람 등록 항목이나 지식 Item에 올린 파일(`data-file` 올리기로 받은 표·텍스트 로그 등, [ADR-0182](docs/adr/0182-person-attached-log-evidence-files.md)). 항목의 읽기 권한을 따르고 열람마다 본문 없는 감사를 남긴다. 화면 문구는 «첨부». Round에 올린 `수동 검증 첨부`, Round의 **받은 로그**와 다른 첨부다. «근거»는 근거 위치(`EvidenceRef`)와 지식 근거에만 쓴다.
 _Avoid_: 파일 근거, 로그 근거 파일
 
 #### 검증 설계의 후보 용어 (Candidate)
@@ -149,13 +168,67 @@ VF는 내부 용어이고 화면 이름은 «로그 검증»이다: «내 로그
 VF 검토 스냅샷에 있는 단일 검사 또는 검사 그룹 단위의 검토 대상으로, 결함 후보와 기타 검토 후보를 포함한다. 보류 중에는 사람이 결정할 수 없으며, 사람 등록 항목(ValidationIssue)은 별도 기록이다.
 
 **VF 검토 항목 결정**:
-한 VF 검토 항목에 대해 사람이 사유와 함께 남긴 확인·거절·미확인 종료 기록. 결정의 효력은 판단할 때 본 항목의 내용과 근거에 매인다. Gate 결정은 개발 단계에 대한 승인이고, 의견은 검증 작업자가 시도에 덧붙이는 평가다.
+한 VF 검토 항목에 대해 남긴 분류(결함·관행·오탐·미확인 종료)와 사유의 기록. 결정의 효력은 판단할 때 본 항목의 내용과 근거에 매인다. 출처가 **사람**인 결정은 사람이 직접 남기고, **판단 규칙**·**자동 분류**에서 온 결정은 플랫폼 시스템 행위자가 같은 저장소에 쓴다([ADR-0186](docs/adr/0186-decision-reuse-rules-and-auto-classification.md)). VF 계약의 확인·거절·미확인 종료 값은 분류에서 유도된다([ADR-0185](docs/adr/0185-vf-review-item-classes-recommendation-stable-key.md)). Gate 결정은 개발 단계에 대한 승인이고, 의견은 검증 작업자가 시도에 덧붙이는 평가다.
+_Avoid_: 자동 분류 행을 사람 결정과 같은 이름으로 부르는 것 — 출처를 함께 말한다.
+
+**항목 binding** (코드 `claimDigest`·`membershipDigest`·`evidenceDigest`·`ruleDigest`):
+사람이 로그 검증 항목을 보고 결정할 때 본 것을 가리키는 항목 단위 digest 넷. 현재 판의 같은 `item_id`에서 넷이 모두 같으면 결정은 판이 바뀌어도 유효하고, 하나라도 다르면 `stale`(«근거 변경 · 다시 결정»)이다. 판 단위 `snapshotDigest`·기록된 revision·추천·안정 키는 효력 조건이 아니다. 새 결정을 제출할 때의 `binding_stale` 검사만 revision과 다섯 digest(`snapshotDigest`와 항목 digest 넷) 전부를 비교한다([ADR-0185](docs/adr/0185-vf-review-item-classes-recommendation-stable-key.md) 결정 14).
+_Avoid_: 항목 digest 넷과 제출 binding(revision + 다섯 digest)을 같은 말로 쓰는 것.
+
+**이어진 결정** (영문 `carried decision`):
+이전 판에 기록된 결정이 현재 판에서도 항목 binding이 같아 유효한 것. 행·결정 digest·`ReviewDecision`(접수 때의 `verdict_revision`·`snapshot_digest`)은 고치지 않고 그대로 읽고 보낸다. 이어진 결정이 든 적용은 능력 선언 `carriedDecisions`를 한 작업자에게만 넘긴다. 사람 행뿐 아니라 판단 규칙·자동 행에도 같은 규칙이다.
+_Avoid_: 안정 키로 차수(Round)를 잇는 것과 섞는 것 — 이어진 결정은 한 Round 안의 판 사이이고 차수 상태는 Round 사이다. 판단 규칙의 «재사용»과 섞는 것 — 재사용은 사람이 범위를 고른 규칙이 다음 차수·다른 모델의 항목에 적용되는 일이다.
 
 **VF 후속 처리 요청**:
 원 검증 실행 요청에 대해 사람이 검증 작업자에게 검토 묶음 적용 또는 재병합을 의뢰한 기록. 검증 실행 요청의 시도는 규칙 실행 작업을 전달하는 단위다.
 
 **검토 묶음 적용**:
 사람의 명시적 요청 시점에 결정 가능한 VF 검토 항목의 유효한 현재 결정 집합을 작업자가 내보내기 산출물과 보고서에 반영하는 작업.
+
+아래 용어는 [ADR-0185](docs/adr/0185-vf-review-item-classes-recommendation-stable-key.md)·[ADR-0186](docs/adr/0186-decision-reuse-rules-and-auto-classification.md)(Decided, #3933)의 개념이다. 화면 이름은 «로그 검증»을 앞에 둔다(예: «로그 검증 항목 추천»).
+
+**결함·관행·오탐·미확인 종료** (코드 `classification`: `defect`·`practice`·`false_positive`·`close_unverified`):
+로그 검증 항목의 최종 분류 넷. 관행은 설비의 정상 동작이고, 오탐은 정상인데 불필요하게 보고된 것이며, 미확인 종료는 확인하지 못하고 끝내는 것이다. 결함과 미확인 종료는 사람만 정한다. 옛 거절 결정은 «결함 아님 (구분 전)»으로 보인다.
+_Avoid_: 확인·거절을 분류 이름으로 쓰는 것(VF 계약 값이다), «설비사 확인 필요»를 분류로 세는 것(대기 상태다), 정상 오탐·False Positive를 다른 뜻으로 쓰는 것. 회귀 비교의 «오탐» 라벨(`false_positive`, [결과 검토 라벨](#표준-로그-개발-log-dev))은 규칙 결과에 붙는 판단이고 다른 객체다.
+
+**설비사 확인 대기** (코드 `vendor_wait`, 사건 표 `vf_item_vendor_check`):
+결정할 수 있는 로그 검증 항목에 설비사에게 보낼 질문이 달려 답을 기다리는 상태. 최종 분류가 아니다. 사람이 결함 또는 관행으로 결정하면(사유가 설비사의 답) 닫히고, 열린 대기는 다음 차수의 같은 항목으로 옮겨 간다. «결정 필요»에 넣지 않고 적용 집합에서 뺀다. 지금 범위는 질문 목록 내보내기까지다. «내 로그 검증 대기»의 대기(내가 결정할 것)와 방향이 반대라서 그 목록에는 보이지 않는다. 질문 목록과 시트의 이름은 «설비사 질문»이다.
+_Avoid_: 설비사 확인 필요(분류처럼 들린다), 보류(작업자가 결정 불가능하게 낸 `hold`다), 사람 등록 항목의 `vendor_inquiry` 상태(토론의 축이다), 설비사 질의(의견의 질의 텍스트 화면 이름이고 시도에 붙는 별도 축이다).
+
+**추천** (코드 `recommendation`):
+작업자가 스냅샷을 제출할 때 항목마다 붙이는 추천 분류(결함·관행·오탐)·판단 이유·과거 유사 사례 참조·확인 항목별 기대와 관측. 항목에 저장되고 결정과 별개다. 자기 확신도 숫자는 없다. 작업자가 보내지 않으면 «추천 없음»이다.
+_Avoid_: 추천을 결정·의견과 같은 이름으로 부르는 것 — 의견은 시도에 붙는 별도 축이고, 추천은 결정의 근거가 될 뿐이다.
+
+**일치율** (코드 `vfCheckAgreement`):
+검사 ID마다 추천과 사람 결정이 같은 비율. 추천이 있는 항목의 최신 유효 결정 가운데 결함·관행·오탐만 세고 자동 분류 행은 세지 않는다. «n건 중 m건 일치»로 보이고 백분율은 5건부터 보인다.
+
+**안정 키** (코드 `stable_key`):
+작업자가 로그 검증 항목마다 보내는 `검사 ID|대상` 값. 차수를 가로질러 같은 항목을 잇는 유일한 수단이고 저장된 그대로 정확히 비교한다. 키가 없는 항목의 차수 상태는 «—»다.
+_Avoid_: Event 관계 기록의 안정 키(`moduleKey/eventKey`, 명세를 가리킨다)와 섞는 것, 대상 이름이 비슷하면 같은 항목으로 보는 것.
+
+**차수 상태** (코드 `roundState`):
+안정 키로 정하는 로그 검증 항목의 차수 안 위치: 새로 생김·계속·해결됨·재발. 저장하지 않고 읽을 때 정한다. «차수»는 Round다.
+_Avoid_: Round의 열림·닫힘 상태, 대기 사유(`undecided`·`binding_changed`)와 섞는 것.
+
+**재발** (코드 `roundState: regressed`):
+더 이전 차수에 있었고 직전 차수에 없었으며 지금 다시 있는 안정 키의 차수 상태.
+_Avoid_: 사람 등록 항목 발생 기록의 «재발»(`IssueOccurrence`, Candidate)과 섞는 것.
+
+**판단 규칙** (코드 `vf_decision_rule`):
+사람이 관행·오탐로 결정할 때 «같은 조건이면 앞으로도»로 남기는 규칙. 안정 키·분류·범위(모델·SW 버전·설비사)·사유·만료·결정자를 담고, 범위 안의 같은 키 항목이 다음 차수나 다른 모델에 들어오면 적용된 채로 온다.
+_Avoid_: 규칙(Rule, Validator의 검사 하나)과 같은 이름으로 단독 부르는 것.
+
+**자동 분류** (코드 `source: auto`):
+같은 모델·같은 안정 키에 사람 결정이 연속 5번 쌓이고 모두 추천과 같을 때, 추천이 같은 분류인 새 항목에 시스템이 쓰는 관행·오탐 결정. 결함·미확인 종료는 자동으로 쓰지 않는다. 접힌 «자동 분류» 목록에 근거와 함께 보이고 행에서 한 번에 정정한다.
+_Avoid_: 자동 검증(작업자가 검증 실행 요청을 돌리는 일), 자동 의견 생성, Gate 자동 결정과 섞는 것.
+
+**연속 횟수** (코드 `streak`):
+(모델, 안정 키) 단위에서 서로 다른 항목에 달린 출처가 사람인 최종 결정이 최신 순으로 이어지며, 각각 그 항목의 추천과 같고 한 분류인 개수. 불일치나 정정에서 0으로 돌아가고, 저장하지 않고 접수 때 센다. 5 이상이면 자동 분류의 자격이 된다.
+_Avoid_: 일치율과 섞는 것(검사 ID 단위의 비율이고 연속 조건이 없다).
+
+**표본 확인** (코드 `vf_item_auto_class.sampled`):
+자동 분류 자격이 있어도 정해진 비율(Workspace 설정, 기본 10%)로 뽑혀 결정을 쓰지 않고 «결정 필요»에 남는 항목. 자동 분류가 미리 제안되고 사람이 확인한다.
+_Avoid_: 샘플(샘플 목록·샘플 위치는 Round의 파일 목록이다)과 섞는 것.
 
 #### 표준 로그 개발의 기존 용어 (계속)
 
@@ -277,6 +350,9 @@ _Avoid_: 모듈 타입(단독 한글).
 Module이 수행하는 동작 한 종류(예: Chuck·Dechuck·Pump·Vent·Transfer)로, 동작시간분석 드릴의 두 번째 단계다. Module 타입 → Motion → Module 순으로 좁히고, 어떤 Module이 기록하지 않는 Motion은 그 Module에서 값이 없다.
 _Avoid_: 동작(단독) — CLAS의 `설비 동작시간` 메뉴와 섞인다.
 
+**LL · TM · CH** (Module 이름 약어):
+CLAS 합성 동작 흐름에 쓰는 Module 행 이름의 약어. LL은 Load Lock(대기압 ↔ 진공 전환실), TM은 Transfer Module(이송 로봇실), CH는 Chamber(공정실)이고 뒤 숫자는 같은 종류 Module의 순번이다(LL1·LL2, CH1–CH3). 실데이터의 Module 이름이 다르면 이 항목을 그에 맞춘다(#3764 소유자 확인).
+
 **HTM**:
 Motion 동작 1회 소요시간의 상·하한 기준. 기준은 Motion에만 두며 키는 Maker + Model + PPID + Recipe + Module + Motion이다. 판정은 서버가 정상/상한 초과/하한 미달/판정 불가로 제공한다(판정 `HtmStatus`: normal·over·under·unjudgeable). 화면 문구는 `HTM` 그대로 쓴다.
 
@@ -326,6 +402,12 @@ _Avoid_: Job — Lot과 Job은 다른 개념이다(아래 Job 참고). Carrier�
 
 **Job**:
 한 Lot이 **특정 시점에** 수행하는 작업(실행 인스턴스). 한 Lot이 하나의 Operation을 수행할 때도 여러 Job으로 나뉠 수 있다 — Lot:Job은 1:1이 아니다. XFR/FNC/PRC 동작의 시간 기반 생산성 분석은 이 Job 단위로 이뤄진다.
+
+**비Process 체류**:
+Job이 설비 안에 있었지만 Process(PRC)를 실행하지 않은 시간(큐 대기). 생산성 개요는 체류 시간 합을 완료 Job 수로 나눈 Job 1건당 시간으로 보인다(#3764 소유자 확인).
+
+**P50 · P95**:
+완료 Job 사이클타임의 50번째·95번째 백분위수(#3764 소유자 확인).
 
 **Occurrence** (`equipmentId`, `entityType`, `anchor`):
 파서가 완료한 실행 한 건을 가리키는 식별 키이며 세 값의 조합이다. Lot ID로 대체하지 않는다. anchor는 파서의 RecordSequence를 담은 불투명 숫자 문자열로 시각이 아니며 한 설비 안에서만 같음을 비교한다. 시작 시각은 키와 별도 표시 필드다([ADR-0094](docs/adr/0094-occurrence-anchor-is-record-sequence.md)). 분석 Context와 별개인 목적지 객체 ID로 전달한다([06 §6.1](docs/contract/kernel.md#61-식별자와-url-소유-상태-decided)).
@@ -1206,6 +1288,10 @@ _Avoid_: Draft VOC, automatic duplicate decision, join mutation
 A **VOC** selected as a target of a cluster-scoped bulk action; bulk actions apply individually to each candidate rather than to the cluster as a single record.
 _Avoid_: Cluster member as a single bulk target, merged record, bare "candidate" (the code also uses it for a candidate peer in the cluster membership picker, a similar-VOC recommendation candidate, and a Public Update review candidate created when a linked **Task** is released; name which one)
 
+**쓰기 시도 (write attempt)**
+
+누른 쓰기의 종류와 대상 ID별로 Provider가 보관하는 진행 또는 실패 기록. 알 수 없는 답을 같은 입력으로 재시도할 때 같은 멱등 키를 쓴다. 확정 성공은 기록을 끝내고 읽기 갱신 번호를 올린다. [입력·수정 계약](docs/contract/components.md#되돌리기와-확인).
+
 ## Relationships
 
 - 개발 건 하나는 여러 Round를 갖고, Round는 샘플 목록 하나와 여러 검증 실행 요청을 가지며, 검증 실행 요청은 시도마다 규칙 결과를 남긴다. Gate 결정은 최근 시도의 verdict를 근거로 개발 단계를 옮긴다.
@@ -1257,7 +1343,7 @@ _Avoid_: Cluster member as a single bulk target, merged record, bare "candidate"
 - **VOC** description, **Reporter Reply**, **Public Update**, and **Internal Comment** should use a **Rich Content Editor** when rich input is needed.
 - **Rich Content Editor** user experience must be WYSIWYG-first; Markdown or HTML may be internal formats or optional shortcuts, but must not be required from users.
 - MVP **Rich Content Editor** must support inline images for VOC description and preserve reporter-safe rendering for public-facing fields.
-- **Rich Content Editor** uses one shared editor foundation across VOC description, **Reporter Reply**, **Public Update**, and **Internal Comment**, plus the domain-free SDK surface `comment` (the Internal Comment set without mentions and attachments) that the Human-reported item and knowledge Item comment threads use (#3763, #3808).
+- **Rich Content Editor** uses one shared editor foundation across VOC description, **Reporter Reply**, **Public Update**, and **Internal Comment**.
 - Each rich-content surface may restrict toolbar actions, embeds, and rendering according to visibility and safety needs.
 - Images pasted or dropped into **Rich Content Editor** should appear inline to the user.
 - Inline images are stored as **Inline Attachments** and referenced from rich content rather than embedded as base64 body data.

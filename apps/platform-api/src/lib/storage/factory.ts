@@ -183,7 +183,7 @@ export function getStorage(
   // expect Promise-shaped failure.
   const proxy: StorageBackend = {
     put: async (input) => materialize().put(input),
-    get: async (key) => materialize().get(key),
+    get: async (key, range, signal) => materialize().get(key, range, signal),
     delete: async (key) => materialize().delete(key),
     exists: async (key) => materialize().exists(key),
     ping: async () => materialize().ping?.(),

@@ -68,7 +68,7 @@ const cases = [
     sections: MILESTONE_SECTIONS,
     expected: [
       ['overview', '요약'],
-      ['tasks', 'Tasks'],
+      ['tasks', 'Task'],
       ['evidence', '근거'],
       ['activity', '이력'],
     ],

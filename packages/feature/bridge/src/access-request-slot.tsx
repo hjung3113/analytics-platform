@@ -2,7 +2,7 @@ import { lazy, Suspense, useState, type ComponentProps, type ReactNode } from 'r
 import { useQuery, type QueryKey } from '@tanstack/react-query';
 import type { PermissionRequestTarget, Text } from '@ap/contracts';
 import { useI18n, usePlatform, type AccessRequestSlot, type AccessRequestState } from '@ap/kernel';
-import { fetchPermissionRequestsMine, isRequestablePermissionState, meBridgeQueryOptions, meCanOpenGrantedScreen, managedSystemsCatalogQuery, permissionCheckQueryOptions, permissionRequestProgress, permissionRequestsMineAllKey, permissionRequestsMineKey } from '@ap/feature-screens/global-screens/core';
+import { fetchPermissionGrantOptions, fetchPermissionRequestsMine, grantTargetRefusal, isCapability, workspaceAdminApproved, permissionGrantOptionsKey, type GrantTarget, isRequestablePermissionState, managedSystemScopeOf, managedSystemsCatalogQuery, meBridgeQueryOptions, meCanOpenGrantedScreen, permissionCheckQueryOptions, permissionRequestProgress, permissionRequestsMineAllKey, permissionRequestsMineKey, roleLevelMayHold } from '@ap/feature-screens/global-screens/core';
 import { isPendingFor } from './feature/access-request-match';
 import { isReachable } from './feature/reachable';
 import { featureQueryClient, useFeatureSession } from './feature/session';
@@ -10,8 +10,16 @@ import { featureQueryClient, useFeatureSession } from './feature/session';
 /** Where the user reads their requests: 내 활동 › 권한 요청 (`/permission-requests`). */
 const STATUS_MENU_ID = 'permission-requests';
 
-/** Kernel permissions the requester page cannot ask for. */
-const NOT_REQUESTABLE_PERMISSIONS: ReadonlySet<string> = new Set(['console:access']);
+/**
+ * Kernel permissions the requester page cannot ask for, each with the wall's own explanation (`AccessRequestState.note`) instead of a bare
+ * «관리자에게 요청하세요». `console:access` follows `workspace.admin`: the admin role, or a governed admin grant at a lower Role Level.
+ */
+const NOT_REQUESTABLE_NOTES: Readonly<Record<string, Text>> = {
+  'console:access': {
+    ko: '이 화면은 플랫폼 관리자이거나 관리자 권한을 받은 사람만 열 수 있습니다. 이 권한은 요청으로 받을 수 없으니 플랫폼 관리자에게 문의하세요.',
+    en: 'Only platform administrators, or people granted administrator access, can open this screen. This access cannot be requested; ask a platform administrator.',
+  },
+};
 
 /**
  * Why a scoped place's state is unknown (#1933): `checking` only while a fetch really runs, `error` once it failed and nothing re-runs it.
@@ -23,6 +31,44 @@ export function requestRead(input: { enabled: boolean; hasData: boolean; isError
   if (input.isError) return input.fetchStatus === 'fetching' ? 'checking' : 'error';
   if (input.hasData) return undefined;
   return input.fetchStatus === 'fetching' ? 'checking' : undefined;
+}
+
+/** The console menu a self-approving admin's link opens: 운영 콘솔 › 부여 목록, the direct-grant form prefilled with the target. */
+const GRANTS_MENU_ID = 'permission-grants';
+
+/**
+ * The console link of a blocked place (#3764 owner decision): only for an admin (`workspace.admin`) whose workspace allows self approval
+ * and whose own grant options offer the target. Nothing while a read runs or after one failed: the place keeps its request as it is.
+ * The admin check comes first, so a reader who is not an admin never reads the grant options (an admin-only route).
+ */
+function useDirectGrantHref(target: GrantTarget | null): string | undefined {
+  const session = useFeatureSession();
+  const { registry, resolveLink } = usePlatform();
+  const ready = session.status === 'ready' && target !== null && isReachable(registry, { menuId: GRANTS_MENU_ID });
+  const admin = useQuery({ ...permissionCheckQueryOptions({ capability: 'workspace.admin' }), enabled: ready, retry: false }, featureQueryClient);
+  const isAdmin = ready && admin.isSuccess && workspaceAdminApproved(admin.data);
+  const me = useQuery({ ...meBridgeQueryOptions(), enabled: isAdmin, retry: false }, featureQueryClient);
+  const meId = isAdmin ? me.data?.actor.id : undefined;
+  const options = useQuery({
+    queryKey: permissionGrantOptionsKey(meId ?? ''),
+    queryFn: ({ signal }) => fetchPermissionGrantOptions(meId ?? '', signal),
+    enabled: meId !== undefined,
+    retry: false,
+  }, featureQueryClient);
+  if (target === null || meId === undefined || !options.isSuccess || grantTargetRefusal(target, options.data) !== null) return undefined;
+  const page: Record<string, string> = { grantCapability: target.capability };
+  if (target.managedSystemId !== null) page.grantSystem = target.managedSystemId;
+  if (target.scope !== null) {
+    page.grantSite = target.scope.site;
+    if (target.scope.kind === 'site_room') page.grantRoom = target.scope.room;
+  }
+  const link = resolveLink(GRANTS_MENU_ID, { page, returnTo: true });
+  return link.allowed && link.droppedPageKeys.length === 0 ? link.href : undefined;
+}
+
+/** A Site or 공정 place's grant target: `scope.read` of that site or room. */
+function scopeGrantTarget(target: Exclude<PermissionRequestTarget, { kind: 'permission' }>): GrantTarget {
+  return { capability: 'scope.read', managedSystemId: null, scope: target.kind === 'site_room' ? { kind: 'site_room', site: target.site, room: target.room } : { kind: 'site', site: target.site, room: '' } };
 }
 
 function Pending({ target, children }: { target: PermissionRequestTarget; children: (state: AccessRequestState) => ReactNode }) {
@@ -50,17 +96,21 @@ function ScopePending({ target, children }: { target: Exclude<PermissionRequestT
     void refetch();
   };
   const readKey = JSON.stringify([session.status === 'ready' ? session.epoch : null, target]);
-  return <>{children({ pending, statusHref, readKey, ...(read === undefined ? {} : { read, retry }) })}</>;
+  const grantHref = useDirectGrantHref(scopeGrantTarget(target));
+  return <>{children({ pending, statusHref, readKey, ...(read === undefined ? {} : { read, retry }), ...(grantHref === undefined ? {} : { grantHref }) })}</>;
 }
 
 function MenuPending({ permission, children }: { permission: string; children: (state: AccessRequestState) => ReactNode }) {
   const { registry, resolveLink, route } = usePlatform();
+  const { tx } = useI18n();
   const declaration = route?.menu.requiredCapability;
-  if (permission === 'features:access' && declaration?.requestOnMenuDenial !== undefined) {
+  if (declaration?.requestOnMenuDenial !== undefined && permission === route?.menu.permission) {
     return <CapabilityPending capability={declaration.id} copy={declaration.requestOnMenuDenial}>{children}</CapabilityPending>;
   }
-  const link = permission !== 'features:access' && !NOT_REQUESTABLE_PERMISSIONS.has(permission)
-    && isReachable(registry, { menuId: STATUS_MENU_ID }) ? resolveLink(STATUS_MENU_ID) : null;
+  const note = NOT_REQUESTABLE_NOTES[permission];
+  if (note !== undefined) return <>{children({ pending: null, statusHref: null, requestHref: null, note: tx(note) })}</>;
+  const link = permission !== 'features:access'
+    && isReachable(registry, { menuId: STATUS_MENU_ID }) ? resolveLink(STATUS_MENU_ID, { returnTo: true }) : null;
   const href = link?.allowed ? link.href : null;
   return <>{children({ pending: null, statusHref: href, requestHref: href })}</>;
 }
@@ -91,18 +141,24 @@ function CapabilityPending({ capability, copy, children }: {
   const ready = session.status === 'ready';
   const meOptions = meBridgeQueryOptions();
   const me = useQuery({ ...meOptions, enabled: ready, retry: false }, featureQueryClient);
-  const enabled = ready && me.isSuccess && meCanOpenGrantedScreen(capability, me.data.actor.role_level);
-  const managedSystem = pageParam('managedSystem');
+  const platformCapability = isCapability(capability) ? capability : null;
+  const systemScope = platformCapability === null ? 'none' : managedSystemScopeOf(platformCapability) ?? 'none';
+  const takesSystem = systemScope !== 'none';
+  const role = me.data?.actor.role_level;
+  const enabled = ready && me.isSuccess && role !== undefined && meCanOpenGrantedScreen(capability, role)
+    && (platformCapability === null || roleLevelMayHold(platformCapability, role));
+  const managedSystem = takesSystem ? pageParam('managedSystem') : null;
+  const systemsEnabled = enabled && takesSystem;
   const systemsOptions = managedSystemsCatalogQuery();
-  const systems = useQuery({ ...systemsOptions, enabled, retry: false }, featureQueryClient);
-  const activeSystems = enabled ? systems.data?.items.filter(item => item.archived_at === null) ?? [] : [];
+  const systems = useQuery({ ...systemsOptions, enabled: systemsEnabled, retry: false }, featureQueryClient);
+  const activeSystems = systemsEnabled ? systems.data?.items.filter(item => item.archived_at === null) ?? [] : [];
   const platformSystem = activeSystems.find(item => item.external_key === 'platform');
   const selected = activeSystems.find(item => item.id === managedSystem)
     ?? (managedSystem === null || managedSystem === 'all' ? platformSystem : undefined);
   const checkOptions = permissionCheckQueryOptions({ capability, ...(selected ? { managedSystemId: selected.id } : {}) });
-  const checkEnabled = enabled && selected !== undefined;
+  const checkEnabled = enabled && (!takesSystem || selected !== undefined);
   const check = useQuery({ ...checkOptions, enabled: checkEnabled }, featureQueryClient);
-  const current = enabled && selected !== undefined && check.isSuccess && !check.isFetching && !check.data.decision.allow
+  const current = checkEnabled && check.isSuccess && !check.isFetching && !check.data.decision.allow
     ? check.data.state
     : null;
   const pending = current === null ? null : current === 'pending_request';
@@ -113,7 +169,7 @@ function CapabilityPending({ capability, copy, children }: {
     enabled: requestable,
     retry: false,
   }, featureQueryClient);
-  const systemsRead = requestRead({ enabled, hasData: systems.data !== undefined, isError: systems.isError, fetchStatus: systems.fetchStatus });
+  const systemsRead = requestRead({ enabled: systemsEnabled, hasData: systems.data !== undefined, isError: systems.isError, fetchStatus: systems.fetchStatus });
   const permissionRead = requestRead({ enabled: checkEnabled, hasData: check.data !== undefined && !check.isFetching, isError: check.isError, fetchStatus: check.fetchStatus });
   const historyRead = requestRead({ enabled: requestable, hasData: mine.data !== undefined && !mine.isFetching, isError: mine.isError, fetchStatus: mine.fetchStatus });
   const roleRead = requestRead({ enabled: ready, hasData: me.data !== undefined, isError: me.isError, fetchStatus: me.fetchStatus });
@@ -136,12 +192,15 @@ function CapabilityPending({ capability, copy, children }: {
   const reachable = isReachable(registry, { menuId: STATUS_MENU_ID });
   const link = reachable ? resolveLink(STATUS_MENU_ID) : null;
   const statusHref = link?.allowed ? link.href : null;
-  const missing = {
-    permission: ready && me.isSuccess && !enabled ? copy.roleRequired[lang] : copy.label[lang],
-    ...(selected ? { system: selected.name } : {}),
-  };
+  // The menu's own capability, on the route's System when the capability takes one (#3764): unknown System → no link.
+  const grantSystem = takesSystem ? selected?.id ?? null : null;
+  const grantHref = useDirectGrantHref(takesSystem && grantSystem === null ? null : { capability, managedSystemId: grantSystem, scope: null });
+  const grant = grantHref === undefined ? {} : { grantHref };
+  const requirement = ready && me.isSuccess && !enabled
+    ? { requiredRole: copy.roleRequired[lang] }
+    : { missing: { permission: copy.label[lang], ...(selected ? { system: selected.name } : {}) } };
   if (read !== undefined) {
-    return <>{children({ pending: null, statusHref: null, missing, read, readKey, retry })}</>;
+    return <>{children({ pending: null, statusHref: null, ...requirement, read, readKey, retry, ...grant })}</>;
   }
   const progress = requestable && mine.isSuccess ? permissionRequestProgress(
     mine.data.requests, capability, selected?.id, { pending: false },
@@ -153,7 +212,8 @@ function CapabilityPending({ capability, copy, children }: {
   return <>{children({
     pending, readKey, statusHref: enabled ? statusHref : null, requestHref: requestLink?.allowed ? requestLink.href : null,
     approvedPartial: progress === 'approved-partial',
-    missing,
+    ...requirement,
+    ...grant,
   })}</>;
 }
 

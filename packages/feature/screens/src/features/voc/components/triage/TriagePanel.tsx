@@ -44,7 +44,7 @@ import {
   VOC_ALREADY_POSTPONED_LABEL,
   VOC_POSTPONE_INVALID_STATE_LABEL,
 } from '../../../../lib/copy/voc-views';
-import { formatDate } from '../../../../lib/format/datetime';
+import { FeatureTimestamp } from '../../../../components/FeatureTimestamp';
 import type { TriageQueueOutcome } from '../../hooks/useTriageQueue';
 import type { TriageInput } from '../../lib/triage-types';
 import { VocHeaderActions } from '../detail/DetailHeader';
@@ -194,7 +194,7 @@ export function TriagePanel({
           <div className="flex items-center gap-2 text-xs text-text-muted mb-4">
             <ReporterStatusBadge status={voc.reporter_facing_status} />
             <span aria-hidden="true">·</span>
-            <span>{formatDate(voc.created_at)}</span>
+            <span><FeatureTimestamp at={voc.created_at} notation="summary" /></span>
           </div>
           <div data-testid="triage-description-region">
             {vocDetailQuery.isLoading && !vocDetailQuery.data ? (

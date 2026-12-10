@@ -1,6 +1,6 @@
-import type { ContextKey } from './menu';
-import type { AnyEndpointSpec } from './menu-query';
-import type { Text } from '../i18n';
+import type { ContextKey } from './menu.js';
+import type { AnyEndpointSpec } from './menu-query.js';
+import type { Text } from '../i18n.js';
 
 export type PanelContextKey = ContextKey | 'scopeId';
 

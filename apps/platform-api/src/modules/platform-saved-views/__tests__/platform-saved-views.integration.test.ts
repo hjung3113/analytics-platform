@@ -13,6 +13,7 @@ import { SESSION_COOKIE_NAME } from '../../../middleware/require-session.js';
 import { buildServer } from '../../../server.js';
 import { insertActorRow } from '../../../test-support/actor-fixtures.js';
 import { loginAs } from '../../../test-support/auth.js';
+import { defined } from '../../../test-support/defined.js';
 import { randomUUID, uid } from '../../../test-support/ids.js';
 
 const APP_URL = process.env.DATABASE_URL ?? '';
@@ -307,10 +308,163 @@ describe.skipIf(!runIntegration)('platform saved views (#1105a, ADR-0099)', () =
     await q('delete from core.rate_limits');
   });
 
+  it('acknowledges a legacy delete with null while moving the row to a tombstone', async () => {
+    const { id, version } = await save(alice);
+    expect(await call(alice, 'remove', { id })).toEqual({ ok: true, value: null });
+    expect(await call(alice, 'get', { id })).toBeNull();
+    expect((await q('select version from platform.saved_view_deletions where id = $1', [id])).rows)
+      .toEqual([{ version: version + 1 }]);
+  });
+
+  it('moves a shared view, both audiences, and a default out and back', async () => {
+    const view = await save(alice);
+    const group = (await call(alice, 'createGroup', { name: 'Undo audience', memberIds: [carol.id] })).value.group;
+    const { id } = view;
+    const shared = (await call(alice, 'setVisibility', {
+      id, expectedVersion: view.version, visibility: { kind: 'groups', groupIds: [group.id] },
+    })).value.view;
+    // The product edits one audience kind at a time. Exercise preservation of both real child tables.
+    await q('insert into platform.saved_view_people (view_id, actor_id) values ($1, $2)', [id, bob.id]);
+    expect(await call(carol, 'setDefault', { key: KEY, id })).toEqual({ ok: true, value: null });
+    expect(await call(alice, 'remove', { id, expectedVersion: shared.version, idempotencyKey: randomUUID() })).toEqual({
+      ok: true, value: { id, version: shared.version + 1 },
+    });
+    for (const [live, tombstone] of [
+      ['saved_view_people', 'saved_view_deletion_people'],
+      ['saved_view_group_shares', 'saved_view_deletion_group_shares'],
+      ['saved_view_defaults', 'saved_view_deletion_defaults'],
+    ]) {
+      expect((await q(`select view_id from platform.${live} where view_id = $1`, [id])).rows).toEqual([]);
+      expect((await q(`select view_id from platform.${tombstone} where view_id = $1`, [id])).rows).toEqual([{ view_id: id }]);
+    }
+    expect(await call(carol, 'get', { id })).toBeNull();
+    expect(await call(alice, 'restore', { id, expectedVersion: shared.version + 1, idempotencyKey: randomUUID() })).toEqual({
+      ok: true, value: { id, version: shared.version + 2, notRestored: 0 },
+    });
+    expect((await q('select actor_id from platform.saved_view_people where view_id = $1', [id])).rows).toEqual([{ actor_id: bob.id }]);
+    expect((await q('select group_id from platform.saved_view_group_shares where view_id = $1', [id])).rows).toEqual([{ group_id: group.id }]);
+    expect(await call(carol, 'getDefaultId', { key: KEY })).toBe(id);
+    expect((await audits(['saved_view_restored'])).filter(row => row.subject_id === id).map(row => row.detail)).toEqual([
+      { view_id: id, version: shared.version + 2, visibility: 'groups', not_restored: 0 },
+    ]);
+  });
+
+  it('keeps the tombstone when a same-name condition set occupies its null menu', async () => {
+    const view = await save(alice, condDraft('Undo name collision'));
+    const { id } = view;
+    const deleted = await call(alice, 'remove', { id, idempotencyKey: randomUUID() });
+    const replacement = await save(alice, condDraft(view.name));
+    const cmd = { id, expectedVersion: deleted.value.version, idempotencyKey: randomUUID() };
+    expect(await call(alice, 'restore', cmd)).toEqual({ ok: false, reason: 'conflict', detail: 'name-collision' });
+    expect((await q('select id, version from platform.saved_view_deletions where id = $1', [id])).rows).toEqual([{ id, version: deleted.value.version }]);
+    expect(await call(alice, 'get', { id })).toBeNull();
+    expect(await call(alice, 'get', { id: replacement.id })).toMatchObject({ view: { id: replacement.id } });
+    expect((await q('select key from core.idempotency_keys where actor_id = $1 and key = $2', [alice.id, cmd.idempotencyKey])).rows).toEqual([]);
+  });
+
+  it.each(['occupied default', 'deleted group'] as const)('counts and discards skipped children for a %s', async (scenario) => {
+    const view = await save(alice);
+    const { id } = view;
+    const group = (await call(alice, 'createGroup', { name: scenario, memberIds: [bob.id] })).value.group;
+    await call(alice, 'setVisibility', { id, expectedVersion: view.version, visibility: { kind: 'groups', groupIds: [group.id] } });
+    expect(await call(bob, 'setDefault', { key: KEY, id })).toEqual({ ok: true, value: null });
+    const deleted = await call(alice, 'remove', { id, idempotencyKey: randomUUID() });
+    let newerDefault: string | null = null;
+    if (scenario === 'deleted group') {
+      await q('delete from platform.saved_view_groups where id = $1', [group.id]);
+    } else {
+      newerDefault = (await save(bob)).id;
+      expect(await call(bob, 'setDefault', { key: KEY, id: newerDefault })).toEqual({ ok: true, value: null });
+    }
+    expect(await call(alice, 'restore', { id, expectedVersion: deleted.value.version, idempotencyKey: randomUUID() })).toEqual({
+      ok: true, value: { id, version: deleted.value.version + 1, notRestored: scenario === 'deleted group' ? 2 : 1 },
+    });
+    expect(await call(bob, 'getDefaultId', { key: KEY })).toBe(newerDefault);
+    expect((await q('select view_id from platform.saved_view_defaults where view_id = $1', [id])).rows).toEqual([]);
+    expect((await q('select view_id from platform.saved_view_deletion_defaults where view_id = $1', [id])).rows).toEqual([]);
+    expect((await q('select view_id from platform.saved_view_deletion_group_shares where view_id = $1', [id])).rows).toEqual([]);
+  });
+
+  it('restores a recipient default after its replacement is explicitly unshared', async () => {
+    const view = await save(alice);
+    const visibility = { kind: 'people', userIds: [bob.id] };
+    const shared = (await call(alice, 'setVisibility', { id: view.id, expectedVersion: view.version, visibility })).value.view;
+    expect(await call(bob, 'setDefault', { key: KEY, id: shared.id })).toEqual({ ok: true, value: null });
+    const deleted = await call(alice, 'remove', { id: shared.id, idempotencyKey: randomUUID() });
+    const replacement = await save(alice);
+    const newer = (await call(alice, 'setVisibility', { id: replacement.id, expectedVersion: replacement.version, visibility })).value.view;
+    expect(await call(bob, 'setDefault', { key: KEY, id: newer.id })).toEqual({ ok: true, value: null });
+    expect((await call(alice, 'setVisibility', { id: newer.id, expectedVersion: newer.version, visibility: { kind: 'private' } })).ok).toBe(true);
+    expect(await call(alice, 'restore', { id: shared.id, expectedVersion: deleted.value.version, idempotencyKey: randomUUID() })).toEqual({
+      ok: true, value: { id: shared.id, version: deleted.value.version + 1, notRestored: 0 },
+    });
+    expect(await call(bob, 'getDefaultId', { key: KEY })).toBe(shared.id);
+  });
+
+  it.each([
+    ['owner', 'matching', 0],
+    ['owner', 'stale', -1],
+    ['workspace', 'matching', 0],
+    ['workspace', 'stale', -1],
+  ] as const)('hides a tombstone outside the caller’s %s with a %s version', async (boundary, _version, offset) => {
+    const { id } = await save(alice);
+    const deleted = await call(alice, 'remove', { id, idempotencyKey: randomUUID() });
+    if (boundary === 'workspace') {
+      await q('update platform.saved_view_deletions set workspace_id = $1 where id = $2', [foreignWorkspaceId, id]);
+    }
+    const caller = boundary === 'owner' ? admin : alice;
+    expect(await call(caller, 'restore', {
+      id, expectedVersion: deleted.value.version + offset, idempotencyKey: randomUUID(),
+    })).toEqual({ ok: false, reason: 'invalid', detail: 'not-found' });
+  });
+
+  it.each(['remove', 'restore'] as const)('returns conflict when the destination id is occupied on %s', async (op) => {
+    const { id, version } = await save(alice);
+    await q(`insert into platform.saved_view_deletions
+      (id, workspace_id, owner_id, kind, menu_id, my_menu, name, content, version, updated_at_ms, visibility_kind, approval, approval_note, pending, created_at, deleted_at, deleted_by)
+      select v.id, v.workspace_id, v.owner_id, v.kind, v.menu_id, v.my_menu, v.name, v.content, v.version,
+        v.updated_at_ms, v.visibility_kind, v.approval, v.approval_note, v.pending, v.created_at, now(), v.owner_id
+      from platform.saved_views v where v.id = $1`, [id]);
+    if (op === 'remove') {
+      expect(await call(alice, 'setDefault', { key: KEY, id })).toEqual({ ok: true, value: null });
+      await q('insert into platform.saved_view_deletion_defaults select view_id, workspace_id, actor_id, menu_key from platform.saved_view_defaults where view_id = $1', [id]);
+    }
+    expect(await call(alice, op, { id, expectedVersion: version, idempotencyKey: randomUUID() })).toEqual({ ok: false, reason: 'conflict' });
+    expect((await q('select version from platform.saved_view_deletions where id = $1', [id])).rows).toEqual([{ version }]);
+    expect(await call(alice, 'get', { id })).toMatchObject({ view: { id, version } });
+    if (op === 'remove') expect(await call(alice, 'getDefaultId', { key: KEY })).toBe(id);
+  });
+
+  it('checks versions on both moves and replays unversioned delete and restore receipts', async () => {
+    const { id, version } = await save(alice);
+    const remove = { id, idempotencyKey: randomUUID() };
+    expect(await call(alice, 'remove', { ...remove, expectedVersion: version + 1 })).toEqual({ ok: false, reason: 'conflict', detail: 'view-changed' });
+    const deleted = { ok: true, value: { id, version: version + 1 } };
+    expect(await call(alice, 'remove', remove)).toEqual(deleted);
+    expect(await call(alice, 'remove', { ...remove, idempotencyKey: remove.idempotencyKey.toUpperCase() })).toEqual(deleted);
+    const restore = { id, expectedVersion: version + 1, idempotencyKey: randomUUID() };
+    expect(await call(alice, 'restore', { ...restore, expectedVersion: version })).toEqual({ ok: false, reason: 'conflict', detail: 'view-changed' });
+    const restored = { ok: true, value: { id, version: version + 2, notRestored: 0 } };
+    expect(await call(alice, 'restore', restore)).toEqual(restored);
+    expect(await call(alice, 'restore', restore)).toEqual(restored);
+    expect(await call(alice, 'remove', remove)).toEqual(deleted);
+    expect(await call(alice, 'get', { id })).toMatchObject({ view: { version: version + 2 } });
+    for (const [key, receipt] of [[remove.idempotencyKey, deleted], [restore.idempotencyKey, restored]]) {
+      expect((await q('select response_body from core.idempotency_keys where actor_id = $1 and key = $2', [alice.id, key])).rows)
+        .toEqual([{ response_body: receipt }]);
+    }
+    expect((await audits(['saved_view_restored'])).filter(row => row.subject_id === id)).toEqual([]);
+  });
+
   afterAll(async () => {
     if (actorIds.length > 0) {
+      for (const table of ['saved_view_deletion_people', 'saved_view_deletion_group_shares', 'saved_view_deletion_defaults']) {
+        await q(`delete from platform.${table} where view_id in (select id from platform.saved_view_deletions where owner_id = any($1))`, [actorIds]);
+      }
       for (const [table, column] of [
         ['platform.saved_view_imports', 'actor_id'],
+        ['platform.saved_view_deletions', 'owner_id'],
+        ['core.idempotency_keys', 'actor_id'],
         ['platform.saved_view_defaults', 'actor_id'],
         ['platform.saved_views', 'owner_id'],
         ['platform.saved_view_groups', 'created_by'],
@@ -395,7 +549,7 @@ describe.skipIf(!runIntegration)('platform saved views (#1105a, ADR-0099)', () =
           .items.map((i: Any) => i.userId)
           .sort(),
       ).toEqual([alice.id, bob.id].sort());
-      expect(lookup.json().items.every((i: Any) => i.affiliation === '')).toBe(true);
+      expect(lookup.json().items.every((i: Any) => i.affiliation === 'Mock Department')).toBe(true);
       const found = await call(alice, 'searchPeople', { query: 'Bob Lee' });
       expect(found.map((p: Any) => p.userId)).toContain(bob.id);
       const shared = await call(alice, 'setVisibility', {
@@ -1338,6 +1492,72 @@ describe.skipIf(!runIntegration)('platform saved views (#1105a, ADR-0099)', () =
   });
 
   describe('people', () => {
+    describe('department affiliation', () => {
+      const displayName = `${PREFIX} Directory Colleague`;
+      const members: { userId: string; displayName: string; affiliation: string }[] = [];
+      const excludedIds: string[] = [];
+
+      beforeAll(async () => {
+        const rows = [
+          { department: '  Platform  ', affiliation: 'Platform' },
+          { department: 'Operations', affiliation: 'Operations' },
+          { department: null, affiliation: '' },
+          { department: '  ', affiliation: '' },
+          { department: 'External', workspaceId: foreignWorkspaceId },
+          { department: 'Automation', actorType: 'system' },
+        ];
+        for (const [index, row] of rows.entries()) {
+          const externalId = `${PREFIX}-directory-${index}`;
+          const { rows: inserted } = await migrate.pool.query<{ id: string }>(
+            `insert into core.actors (workspace_id, external_id, email, display_name, role_level, actor_type, department)
+             values ($1, $2, $3, $4, 'user', $5, $6) returning id`,
+            [
+              row.workspaceId ?? WORKSPACE_ID,
+              externalId,
+              `${externalId}@local`,
+              displayName,
+              row.actorType ?? 'internal_member',
+              row.department,
+            ],
+          );
+          const { id } = defined(inserted[0], 'directory actor');
+          actorIds.push(id);
+          if (row.affiliation === undefined) excludedIds.push(id);
+          else members.push({ userId: id, displayName, affiliation: row.affiliation });
+        }
+      });
+
+      it('distinguishes same-named members by department in search and excludes other workspaces and system actors', async () => {
+        const found = await call(alice, 'searchPeople', { query: displayName });
+        expect(found).toEqual(expect.arrayContaining(members));
+        expect(found).toHaveLength(members.length);
+      });
+
+      it('returns each department on exact lookup and omits other-workspace and system ids', async () => {
+        const lookup = await send(alice, '/api/v1/platform/people/lookup', {
+          ids: [...members.map((member) => member.userId), ...excludedIds],
+        });
+        expect(lookup.statusCode).toBe(200);
+        expect(lookup.json().items).toEqual(expect.arrayContaining(members));
+        expect(lookup.json().items).toHaveLength(members.length);
+      });
+
+      it('includes the directory affiliation when listing group members', async () => {
+        const created = await call(alice, 'createGroup', {
+          name: `${PREFIX} Directory Group`,
+          memberIds: members.map((member) => member.userId),
+        });
+        expect(created.ok).toBe(true);
+        const groups = await call(alice, 'listGroups');
+        const listed = defined(
+          groups.find((entry: Any) => entry.group.id === created.value.group.id),
+          'directory group',
+        );
+        expect(listed.members).toEqual(expect.arrayContaining(members));
+        expect(listed.members).toHaveLength(members.length);
+      });
+    });
+
     it('lookup is exact: unknown, non-uuid, system and other-workspace ids are omitted; 200 ids are accepted; a search keeps an exact id hit', async () => {
       const system = await q(
         `insert into core.actors (workspace_id, external_id, email, display_name, role_level, actor_type) values ($1, $2, $3, $4, 'user', 'system') returning id`,

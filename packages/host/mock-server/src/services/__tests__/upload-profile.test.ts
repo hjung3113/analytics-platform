@@ -8,6 +8,24 @@ const upload = (file: Blob, name: string, profile?: 'data-file') =>
 afterEach(resetUploads);
 
 describe('uploadFile profiles', () => {
+  it('reports intermediate upload bytes before completion', async () => {
+    vi.useFakeTimers();
+    try {
+      const onProgress = vi.fn();
+      const pending = uploadFile({
+        file: new Blob(['abcdefgh']), name: 'capture.log', profile: 'data-file',
+        idempotencyKey: '00000000-0000-4000-8000-000000000001', onProgress,
+      }, undefined, { role: 'engineer', latency: 80 });
+      await vi.advanceTimersByTimeAsync(79);
+      expect(onProgress.mock.calls).toEqual([[2, 8], [4, 8], [6, 8]]);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(await pending).toMatchObject({ outcome: 'ok' });
+      expect(onProgress).toHaveBeenLastCalledWith(8, 8);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('accepts an uppercase evidence extension with an empty declared type and hashes the bytes', async () => {
     const result = await upload(new Blob(['abc']), 'capture.LOG', 'data-file');
     expect(result).toMatchObject({

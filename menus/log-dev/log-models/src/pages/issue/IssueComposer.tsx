@@ -1,7 +1,7 @@
-import { COMMENT_BODY_MAX } from '@ap/contracts';
-import { RichCommentComposer, useCommentFieldErrorText, useCommentSends } from '@ap/components';
+import { COMMENT_BODY_MAX, type RowReference } from '@ap/contracts';
+import { RichCommentComposer, attachmentReferenceError, useCommentFieldErrorText, useCommentSends, type FileCitationDraft, type FileAttachmentsOptions } from '@ap/components';
 import { useI18n, usePlatform } from '@ap/kernel';
-import { useLayoutEffect, useRef, type RefObject } from 'react';
+import { useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import type { LifecycleApi } from '@ap/feature-screens/operator-screens/log-lifecycle';
 import type { TipTapDoc } from '../../endpoints';
 import { issueText } from '../../messages';
@@ -18,6 +18,8 @@ function useSendErrorText() {
   const fieldText = useCommentFieldErrorText();
   return (result: Result) => {
     if (result.outcome === 'forbidden') return tx(issueText.sendDenied);
+    const citation = attachmentReferenceError(result.fieldErrors);
+    if (citation) return tx(citation);
     const field = result.fieldErrors.find(error => error.path[0] === 'body' || error.path[0] === 'bodyRichContent');
     return field ? fieldText(field.code) : tx(issueText.sendError);
   };
@@ -28,17 +30,45 @@ export function useIssueComments(api: LifecycleApi) {
   const { toast } = usePlatform();
   const { tx } = useI18n();
   const action = api.useAction('validationIssueComment');
-  const sends = useCommentSends<Result>({ errorText: useSendErrorText(), onPosted: () => toast(tx(issueText.commentPosted)) });
-  return { ...sends, run: (id: string, doc: TipTapDoc) => action.run({ issueId: id, bodyRichContent: doc }) };
+  const [citations, setCitations] = useState<Record<string, FileCitationDraft>>({});
+  function updateCitations(id: string, update: Parameters<FileAttachmentsOptions['updateDraft']>[0]) {
+    setCitations(current => {
+      const draft = current[id] ?? null;
+      const next = update(draft);
+      if (next === draft) return current;
+      const updated = { ...current };
+      if (next) updated[id] = next;
+      else delete updated[id];
+      return updated;
+    });
+  }
+  const sends = useCommentSends<Result>({ errorText: useSendErrorText(), onPosted: id => {
+    updateCitations(id, () => null);
+    toast(tx(issueText.commentPosted));
+  } });
+  return {
+    ...sends,
+    citationDraft: (id: string): Pick<FileAttachmentsOptions, 'draft' | 'updateDraft'> => ({
+      draft: citations[id] ?? null,
+      updateDraft: update => updateCitations(id, update),
+    }),
+    run: (id: string, doc: TipTapDoc, references: readonly RowReference[] = []) =>
+      action.run({ issueId: id, bodyRichContent: doc, ...(references.length ? { references } : {}) }),
+  };
 }
 
-export type IssueComments = ReturnType<typeof useIssueComments>;
+export type IssueComments = Pick<ReturnType<typeof useIssueComments>, 'busy' | 'state' | 'composer' | 'run'>;
 
-export function IssueComposer({ issueId, comments, refreshFocus }: {
-  issueId: string; comments: IssueComments; refreshFocus: RefObject<HTMLElement | null>;
+export function IssueComposer({ issueId, comments, references, referenceChips, submitBlockedReason }: {
+  issueId: string; comments: IssueComments;
+  references?: readonly RowReference[]; referenceChips?: ReactNode; submitBlockedReason?: string | undefined;
 }) {
   const { tx } = useI18n();
   const root = useRef<HTMLDivElement>(null);
+  // The drawer a send left focus on, until the editor takes it back after the re-read the send causes. A ref of this
+  // composer: the drawer keeps it mounted behind that re-read's loading (SDK `regions.reading`), with the props it had,
+  // so the answer reaches it once the activity shows again.
+  const refreshFocus = useRef<HTMLElement | null>(null);
   const send = comments.state(issueId);
   const pending = comments.busy;
   let result: Result | undefined;
@@ -53,7 +83,7 @@ export function IssueComposer({ issueId, comments, refreshFocus }: {
       return;
     }
     const restore = () => {
-      // The drawer parks focus on itself when the protected region is removed.
+      // The drawer parks focus on itself when the protected region is hidden.
       if (document.activeElement !== drawer && document.activeElement !== document.body) {
         refreshFocus.current = null;
         observer.disconnect();
@@ -69,13 +99,14 @@ export function IssueComposer({ issueId, comments, refreshFocus }: {
     observer.observe(node, { childList: true, subtree: true, attributes: true, attributeFilter: ['contenteditable'] });
     restore();
     return () => observer.disconnect();
-  }, [pending, refreshFocus, result]);
+  }, [pending, result]);
 
-  // A write recreates the protected activity region while the drawer stays open. Record the intent before a send or a
-  // replay leaves: it turns the editor read-only first, so by the time the region goes, focus has already left it.
-  const { key, props } = comments.composer(issueId, doc => comments.run(issueId, doc), { beforeSend: () => rememberCommentFocus(root.current, refreshFocus) });
+  // A send re-reads the protected detail, and the drawer hides the activity behind the loading meanwhile. Record the intent
+  // before a send or a replay leaves: it turns the editor read-only first, so by the time the region hides, focus has left it.
+  const { key, props } = comments.composer(issueId, doc => comments.run(issueId, doc, references), { beforeSend: () => rememberCommentFocus(root.current, refreshFocus) });
   return <div ref={root} className="grid gap-2">
     <RichCommentComposer key={key} {...props} surface="comment" label={tx(issueText.commentEditor)}
-      placeholder={tx(issueText.commentPlaceholder)} limit={COMMENT_BODY_MAX} submitLabel={tx(issueText.postComment)} />
+      references={referenceChips} submitBlockedReason={submitBlockedReason} placeholder={tx(issueText.commentPlaceholder)}
+      limit={COMMENT_BODY_MAX} submitLabel={tx(issueText.postComment)} />
   </div>;
 }

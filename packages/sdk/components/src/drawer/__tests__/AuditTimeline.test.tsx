@@ -202,7 +202,64 @@ describe('AuditTimeline older pages (ADR-0085)', () => {
   it('offers no button when older changes are forbidden', () => {
     mount(FIRST, more({ status: 'error', error: { outcome: 'forbidden', message: 'No permission', correlationId: 'c' } }));
     expect(screen.queryByRole('button')).toBeNull();
-    expect(screen.getByText('이전 변경 이력을 볼 권한이 없습니다.')).toBeInTheDocument();
+    expect(screen.getByText('변경 이력을 볼 권한이 없습니다.')).toBeInTheDocument();
+  });
+
+  it('shows none of the changes already read once access is withdrawn', () => {
+    mount(FIRST, more({ status: 'error', error: { outcome: 'forbidden', message: 'No permission', correlationId: 'c' } }));
+    expect(screen.queryAllByRole('listitem')).toHaveLength(0);
+    expect(screen.queryByRole('list')).toBeNull();
+  });
+
+  it('announces the denial in the same status region and moves focus from the gone button to the notice', () => {
+    const view = mount(FIRST, more());
+    const region = screen.getByRole('status');
+    screen.getByRole('button', { name: BUTTON }).focus();
+    again(view, [], more({ status: 'error', error: { outcome: 'forbidden', message: 'No permission', correlationId: 'c' } }));
+    expect(screen.getByRole('status')).toBe(region);
+    expect(region).toHaveTextContent('변경 이력을 볼 권한이 없습니다.');
+    expect(document.activeElement).toBe(region);
+  });
+
+  it('does not move focus on a second denial if the new paging button never held focus', () => {
+    const view = mount(FIRST, more());
+    const firstButton = screen.getByRole('button', { name: BUTTON });
+    firstButton.focus();
+    const denied = more({ status: 'error', error: { outcome: 'forbidden', message: 'No permission', correlationId: 'c' } });
+    again(view, [], denied);
+    expect(screen.getByRole('status')).toHaveFocus();
+    again(view, FIRST, more());
+    expect(screen.getByRole('button', { name: BUTTON })).not.toBe(firstButton);
+    const row = screen.getAllByRole('listitem')[0]!;
+    row.focus();
+    row.blur();
+    expect(document.body).toHaveFocus();
+    again(view, [], denied);
+    expect(document.body).toHaveFocus();
+  });
+
+  it('draws the denial as the same forbidden state message other panels use', () => {
+    mount(FIRST, more({ status: 'error', error: { outcome: 'forbidden', message: 'No permission', correlationId: 'c' } }));
+    const region = screen.getByRole('status');
+    expect(region).toHaveTextContent('변경 이력을 볼 권한이 없습니다.');
+    expect(region).toHaveTextContent('권한이 필요하면 관리자에게 요청하세요.');
+    expect(region.querySelector('svg')).not.toBeNull();
+    expect(region).toHaveClass('rounded-md');
+  });
+
+  it('uses the shared warning surface and icon colour for a denial', () => {
+    mount(FIRST, more({ status: 'error', error: { outcome: 'forbidden', message: 'No permission', correlationId: 'c' } }));
+    const region = screen.getByRole('status');
+    expect.soft(region).toHaveClass('bg-accent-warn-soft', 'text-text-warning-label');
+    expect(region.querySelector('svg')?.parentElement).toHaveClass('text-text-warning');
+  });
+
+  it('says the denial in English under the en language', () => {
+    vi.stubGlobal('localStorage', { getItem: () => 'en', setItem: () => undefined });
+    try {
+      mount(FIRST, more({ status: 'error', error: { outcome: 'forbidden', message: 'No permission', correlationId: 'c' } }));
+      expect(screen.getByRole('status')).toHaveTextContent('You do not have permission to view the change history.');
+    } finally { vi.unstubAllGlobals(); }
   });
 
   it('uses the English copy under the en language', () => {

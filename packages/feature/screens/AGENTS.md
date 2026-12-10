@@ -54,7 +54,6 @@ Feature-folder guides under `src/features/` describe semantic screen intents. Ru
 
 ## Visual verification
 
-- Browser/E2E and platform captures belong to the conductor when the worker brief prohibits them.
 
 ## Invariants
 
@@ -63,3 +62,5 @@ Feature-folder guides under `src/features/` describe semantic screen intents. Ru
 - **FSC-03** · `packages/feature/screens/src/components/request-access-button.tsx` · The card's «권한 요청», «내 권한 요청 보기» and «홈으로» links go through the host seam's `follow`, never a full app reload · a reload loses the list context the user was working in · check: `packages/feature/screens/src/features/admin/permissions/__tests__/request-access-button.test.tsx`
 - **FSC-04** · `packages/feature/screens/src/components/ScopedListDenialCard.tsx` · The denial card names the Managed System, and its archive, from the shared catalog once it arrives, without reading the catalog itself · a card naming a UUID cannot be acted on · check: `packages/feature/screens/src/components/__tests__/PermissionDeniedCard.test.tsx`
 - **FSC-05** · `packages/feature/screens/src/operator-screens/scope-picker/ManagedSystemScopeControl.tsx` · A failed catalog read shows an error with a retry instead of an empty scope, and the selector appears only after a successful read · an empty scope would send the user to a list with nothing in it · check: `packages/feature/screens/src/operator-screens/scope-picker/__tests__/ManagedSystemScopeControl.error.test.tsx`
+- **FSC-06** · `packages/feature/screens/src/features/home/permission-requests/PermissionRequestsScreen.tsx` · Announce each rejected write once where the user can act on it · an inline alert plus a toast repeats the same failure · check: `packages/feature/screens/src/features/home/permission-requests/__tests__/PermissionRequestsScreen.test.tsx`
+- Browser/E2E and platform captures belong to the conductor when the worker brief prohibits them.

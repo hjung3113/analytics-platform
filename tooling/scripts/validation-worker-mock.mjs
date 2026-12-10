@@ -3,13 +3,17 @@
 // Validator and no LLM. It is not evidence that any in-house Validator is connected; the integration tests and the dev
 // seed use it to drive claim -> heartbeat -> result against the real server.
 //
+// Follow-up claim: --claim-followup [--carried-decisions]
 // Library use (transport-agnostic): `runMockWorker({ send })` with `send(method, path, body) -> { status, body }`.
 // Command line (a running server, a service token holding the scope `validation.worker`):
 //   node tooling/scripts/validation-worker-mock.mjs --base-url http://localhost:3000 --token ap_… [--mode pass|fail|incomplete] [--heartbeats 1]
-//     [--engine-profiles a,b]   (the engine profiles it declares on claim, #3521; none = only unprofiled requests)
+//     [--engine-profiles a,b] [--publish-review]   (the engine profiles it declares on claim, #3521; none = only unprofiled requests)
 
+import { createHash } from 'node:crypto';
 import { realpathSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
+
+const MAX_SNAPSHOT_ITEMS = 500;
 export const MOCK_QUEUE_PREFIX = '/api/v1/validation-queue';
 export const MODES = ['pass', 'fail', 'incomplete'];
 
@@ -59,6 +63,39 @@ export function syntheticResult(claim, mode = 'pass') {
   };
 }
 
+const syntheticDigest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+
+export function syntheticReviewSnapshot(claim, resultBody) {
+  const { request, attempt } = claim;
+  const items = resultBody.results.filter(rule => rule.result === 'FAIL').map(rule => {
+    const itemId = `item-${rule.ruleId}`;
+    const logRefs = rule.evidence.map(({ fileRef, line }) => ({
+      fileRef, lineRange: { start: line, end: line }, role: 'defect',
+    }));
+    const artifact = {
+      artifactId: itemId, locator: `artifact:${itemId}`, sha256: syntheticDigest(logRefs),
+      mediaType: 'application/json', contentClass: 'synthetic',
+    };
+    return {
+      itemId, itemKind: 'single', memberCount: 1, reviewState: 'decidable', checkIds: [rule.ruleId],
+      stableKey: { checkId: rule.ruleId, target: 'synthetic-module' },
+      recommendation: {
+        recommendedClass: 'defect', rationale: 'Synthetic mismatch',
+        checks: [{ checkId: rule.ruleId, expected: 'synthetic rule holds', observed: 'synthetic mismatch' }],
+      },
+      logRefs, contentRef: artifact, membersRef: artifact, evidenceRefs: [artifact],
+      claimDigest: syntheticDigest({ observed: rule.observed }), membershipDigest: syntheticDigest([itemId]),
+      evidenceDigest: artifact.sha256, ruleDigest: syntheticDigest({ ruleId: rule.ruleId, expected: rule.expected }),
+    };
+  });
+  if (items.length > MAX_SNAPSHOT_ITEMS) throw new Error('synthetic review exceeds the snapshot item limit');
+  return {
+    schemaVersion: 1, verdictRevision: `synthetic-${attempt.attemptNo}`,
+    snapshotDigest: syntheticDigest({ sample: request.sampleManifestDigest, executor: resultBody.executorVersion }),
+    items,
+  };
+}
+
 /**
  * One pass of the worker loop: claim, heartbeat, submit. Returns `{ claimed: false }` on a 204. `engineProfiles` are the
  * engine profiles it declares on claim (#3521); without them it is handed only unprofiled requests.
@@ -69,6 +106,7 @@ export async function runMockWorker({
   heartbeats = 1,
   build = syntheticResult,
   engineProfiles,
+  publishReview = false,
 }) {
   const claim = await send('POST', `${MOCK_QUEUE_PREFIX}/claim`, engineProfiles ? { engineProfiles } : {});
   if (claim.status === 204) return { claimed: false };
@@ -82,7 +120,15 @@ export async function runMockWorker({
   }
   const body = build(claim.body, mode);
   const result = await send('POST', `${MOCK_QUEUE_PREFIX}/requests/${request.id}/result`, body);
-  return { claimed: true, request, attempt, resultBody: body, result };
+  const run = { claimed: true, request, attempt, resultBody: body, result };
+  if (!publishReview || result.status !== 200 || !request.roundId) return run;
+  const snapshot = await send('POST', `${MOCK_QUEUE_PREFIX}/requests/${request.id}/attempts/${attempt.attemptNo}/vf-review-snapshots`,
+    syntheticReviewSnapshot(claim.body, body));
+  return { ...run, snapshot };
+}
+
+export function claimMockVfFollowup({ send, carriedDecisions = false }) {
+  return send('POST', `${MOCK_QUEUE_PREFIX}/vf-followups/claim`, carriedDecisions === true ? { carriedDecisions: true } : {});
 }
 
 async function main(argv) {
@@ -104,11 +150,16 @@ async function main(argv) {
     const text = await res.text();
     return { status: res.status, body: text ? JSON.parse(text) : null };
   };
+  if (argv.includes('--claim-followup')) {
+    const claim = await claimMockVfFollowup({ send, carriedDecisions: argv.includes('--carried-decisions') });
+    process.stdout.write(`${JSON.stringify(claim, null, 2)}\n`);
+    return;
+  }
   const profiles = arg('engine-profiles');
   const engineProfiles = profiles ? profiles.split(',') : undefined;
-  const out = await runMockWorker({ send, mode, heartbeats: Number(arg('heartbeats', '1')), engineProfiles });
+  const out = await runMockWorker({ send, mode, heartbeats: Number(arg('heartbeats', '1')), engineProfiles, publishReview: argv.includes('--publish-review') });
   process.stdout.write(
-    `${JSON.stringify(out.claimed ? { claimed: true, requestId: out.request?.id, result: out.result?.body ?? null } : out, null, 2)}\n`,
+    `${JSON.stringify(out.claimed ? { claimed: true, requestId: out.request?.id, result: out.result?.body ?? null, ...(out.snapshot && { snapshot: out.snapshot.body }) } : out, null, 2)}\n`,
   );
 }
 

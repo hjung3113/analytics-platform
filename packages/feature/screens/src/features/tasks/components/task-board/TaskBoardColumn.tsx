@@ -21,6 +21,7 @@ export function TaskBoardColumn({
   selectedId,
   selectTask,
   names,
+  unknownActorLabel,
   enabled,
 }: {
   id: string;
@@ -40,6 +41,7 @@ export function TaskBoardColumn({
     actors: ReadonlyMap<string, string>;
     teams?: ReadonlyMap<string, string>;
   };
+  unknownActorLabel?: string | undefined;
   enabled: boolean;
 }) {
   const droppable = useDroppable({ id, disabled: groupBy !== 'status' });
@@ -72,6 +74,7 @@ export function TaskBoardColumn({
                 selected={task.id === selectedId}
                 onSelect={() => selectTask(task.id)}
                 enabled={enabled}
+                unknownActorLabel={unknownActorLabel}
                 managedSystemName={
                   names.systems.get(task.primary_managed_system_id) ?? '시스템'
                 }

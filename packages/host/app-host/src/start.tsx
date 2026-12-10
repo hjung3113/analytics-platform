@@ -22,40 +22,54 @@ const STARTUP_PENDING_DELAY_MS = 1000;
  */
 export async function startAppHost<A extends HostAssembly = HostAssembly>(options: StartAppHostOptions<A>): Promise<void> {
   const root = createRoot(options.container);
+  let retired = false;
+  const render = (node: ReactNode) => { if (!retired) root.render(node); };
   installStaleChunkNotice();
   let pendingShown = false;
   const showPending = () => {
     pendingShown = true;
     // Its own boundary key: a pending node that threw must not leave a failed boundary for the outcome that replaces it.
-    root.render(<StrictMode><StartupBoundary key="pending" onStartupError={options.onStartupError}>{options.pendingScreen}</StartupBoundary></StrictMode>);
+    render(<StrictMode><StartupBoundary key="pending" onStartupError={options.onStartupError}>{options.pendingScreen}</StartupBoundary></StrictMode>);
   };
   const pending = options.pendingScreen === undefined ? undefined : setTimeout(showPending, STARTUP_PENDING_DELAY_MS);
-  await startOrFail(root, async () => {
+  const retireApp = () => {
+    if (retired) return;
+    retired = true;
+    clearTimeout(pending);
+    root.unmount();
+  };
+  await startOrFail({ render }, async () => {
     const settle = async () => {
       try {
         const registry = buildRegistry(options.declarations);
-        return { registry, outcome: await options.createAssembly({ registry, basePath: options.basePath ?? '/' }) };
+        return { registry, outcome: await options.createAssembly({ registry, basePath: options.basePath ?? '/', retireApp }) };
+      } catch (error) {
+        if (!retired) throw error;
+        // The retiring session already owns the next screen. Its late bootstrap failure is obsolete.
+        return undefined;
       } finally {
         // Settled either way (a synchronous throw included): the pending screen must never paint over what renders next.
         clearTimeout(pending);
       }
     };
-    const { registry, outcome } = await settle();
+    const settled = await settle();
+    if (retired || settled === undefined) return;
+    const { registry, outcome } = settled;
     if ('redirect' in outcome) {
       // A redirect leaves the root empty, also when the pending screen already showed.
-      if (pendingShown) root.render(null);
+      if (pendingShown) render(null);
       (options.redirect ?? ((url: string) => window.location.replace(url)))(outcome.redirect);
       return;
     }
     if ('screen' in outcome) {
-      root.render(<StrictMode><StartupBoundary onStartupError={options.onStartupError}>{outcome.screen}</StartupBoundary></StrictMode>);
+      render(<StrictMode><StartupBoundary onStartupError={options.onStartupError}>{outcome.screen}</StartupBoundary></StrictMode>);
       return;
     }
     const assembly = outcome;
     options.onAssembly?.(assembly, registry);
     const base = options.basePath;
     const location = base === undefined || base === '/' ? undefined : createBasePathLocation(base);
-    root.render(
+    render(
       <StrictMode>
         <StartupBoundary onStartupError={options.onStartupError}>
           <I18nProvider>

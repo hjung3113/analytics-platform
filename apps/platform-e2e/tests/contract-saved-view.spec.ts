@@ -214,6 +214,28 @@ test.describe('HW Time saved views and shared conditions', () => {
   });
 });
 
+test.describe('06 §21 저장된 뷰 삭제 Undo', () => {
+  test('삭제한 뷰를 되돌리면 목록에 다시 나타난다', async ({ page }, testInfo) => {
+    await signInAs(page, 'engineer');
+    await openCycle(page);
+    const name = 'E2E 삭제 되돌리기';
+    await savePrivate(page, name);
+
+    const list = await openList(page);
+    const row = rowOf(list, name);
+    await row.getByRole('button', { name: `${name} 동작` }).click();
+    await page.getByRole('menuitem', { name: '삭제', exact: true }).click();
+    await page.getByRole('dialog', { name: '뷰 삭제' }).getByRole('button', { name: '삭제', exact: true }).click();
+    await expect(row).toHaveCount(0);
+    await page.keyboard.press('Escape');
+    await expect(list).toBeHidden();
+    await page.getByRole('button', { name: '되돌리기', exact: true }).click();
+    await expect(rowOf(await openList(page), name)).toBeVisible();
+    await expect(trigger(page)).not.toHaveAccessibleName(`저장된 뷰: ${name}`);
+    await evidence(page, testInfo, 'saved-view-delete-undo');
+  });
+});
+
 test.describe('06 §21 저장된 뷰', () => {
   test('메뉴 뷰가 원본 표의 열 묶음을 복원하고 묶음 편집을 수정됨으로 표시한다', async ({ page }, testInfo) => {
     // Cycle time is a saved-view menu whose slow-executions table opts into editable column groups.

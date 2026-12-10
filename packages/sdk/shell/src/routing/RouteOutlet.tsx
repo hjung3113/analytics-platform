@@ -41,7 +41,7 @@ export function RouteOutlet() {
  * chain for that pane's menu, so a denied pane shows its own permission state.
  */
 export function ScreenOutlet() {
-  const { route, platformScreen, contractError, can, url, global, metricInit, setGlobal, currentSpace, reportError } = useHostPlatform();
+  const { route, platformScreen, contractError, can, session, url, global, metricInit, setGlobal, currentSpace, reportError } = useHostPlatform();
   const sessionKey = useSessionKey();
   const { t, tx } = useI18n();
   const m = useMessages(SHELL_MESSAGES);
@@ -55,6 +55,12 @@ export function ScreenOutlet() {
     return <KernelMessage heading={tx(currentSpace.label)} tone="warning" icon={<Ban className="size-4" aria-hidden />} title={t('spaceDenied')}
       body={<>{tx(currentSpace.label)}. {t('askAccessOwner')}</>} />;
   }
+  // A requirement this server never gives (ADR-0069) decides the wall before the metric pair is judged: clearing the pair would only reveal a menu that cannot open.
+  const missingAll = menuPermissions(route.menu).filter(permission => !can(permission));
+  const grantable = session.grantablePermissions;
+  if (grantable !== undefined && missingAll.some(permission => !grantable.includes(permission))) return <KernelStatePage title={tx(route.menu.label)}>
+    <MenuUnavailable key={`${route.menu.id}|${sessionKey}`} />
+  </KernelStatePage>;
   if (metricInit.phase === 'confirm') {
     // This is a transient URL-stamping step; the final menu owns the pending arrival focus.
     return <div className="p-6"><StateMessage icon={<Link2Off className="size-4" aria-hidden />} title={m('metricConfirmingTitle')}
@@ -71,7 +77,7 @@ export function ScreenOutlet() {
       action={<Button size="sm" variant="secondary" onClick={event => { focusPageFallback(event.currentTarget); setGlobal({ metricId: null, metricVersion: null }, { replace: true }); }}>{m('metricClearPair')}</Button>} /></div>;
   }
   // Direct URL to a menu hidden by permission: the server check still answers (§17), distinct from "no data".
-  const missing = menuPermissions(route.menu).find(permission => !can(permission));
+  const missing = missingAll[0];
   if (missing !== undefined) return <KernelStatePage title={tx(route.menu.label)}>
     <MenuPermissionBlocked key={`${route.menu.id}|${sessionKey}`} permission={missing} heading={tx(route.menu.label)} />
   </KernelStatePage>;
@@ -140,6 +146,14 @@ function OpenPaletteButton() {
   return <Button type="button" size="sm" variant="secondary" aria-haspopup="dialog" aria-keyshortcuts="Meta+K Control+K" onClick={() => setPaletteOpen(true)}>{t('paletteName')} ({shortcutLabel('K')})</Button>;
 }
 
+/** The server never gives this menu's permission (ADR-0069 before site and room grants): say so and offer no request, which could never succeed. */
+function MenuUnavailable() {
+  const { t, lang } = useI18n();
+  const homeHref = useHomeHref();
+  return <PermissionBlockedPanel layout="card" headingLevel={2} announceBody lang={lang} state="blocked_not_requestable" category={t('menuUnavailable')} description={t('menuUnavailableBody')}
+    exitAction={homeHref ? <Button asChild size="sm" variant="secondary"><PlatformLink href={homeHref}>{t('goToHome')}</PlatformLink></Button> : undefined} />;
+}
+
 function MenuPermissionBlocked({ permission, heading }: { permission: Permission; heading: string }) {
   const { slots } = useHostPlatform();
   const Pending = slots.accessRequest?.Pending;
@@ -160,19 +174,25 @@ function MenuPermissionCard({ heading, state }: { heading: string; state: Access
     <PlatformLink href={href} {...request.focusProps}>{request.label}</PlatformLink>
   </Button> : null;
   const exitAction = homeHref ? <Button asChild size="sm" variant="secondary"><PlatformLink href={homeHref}>{t('goToHome')}</PlatformLink></Button> : null;
-  const explanation = shown.pending || href || checking ? undefined : t('askAccessOwner');
+  const explanationKey = shown.requiredRole === undefined ? 'askAccessOwner' : 'askAdministratorToChangeRole';
+  const explanation = shown.pending || href || checking ? undefined : shown.note ?? t(explanationKey);
   const action = checking ? <Button type="button" size="sm" variant="primary" {...request.focusProps} {...request.busyProps}>
     <Loader2 className="mr-1.5 size-3.5 animate-spin motion-reduce:animate-none" aria-hidden />{request.label}
   </Button> : requestAction;
   const retryAction = request.showRetry
     ? <Button type="button" size="sm" variant="secondary" {...request.focusProps} {...request.retryProps}>{request.retryLabel}</Button>
     : null;
+  // An admin who may grant the permission to themself also gets the console's prefilled grant form (#3764).
+  const grantAction = shown.grantHref !== undefined
+    ? <Button asChild size="sm" variant="secondary"><PlatformLink href={shown.grantHref}>{t('accessRequestDirectGrant')}</PlatformLink></Button>
+    : null;
   return <div ref={card} className="contents"><PermissionBlockedPanel layout="card" headingLevel={2} announceBody lang={lang} state={href || checking ? 'request_access' : 'blocked_not_requestable'} category={t('menuDenied')}
     description={request.readMessage ?? explanation}
     reason={request.readMessage && explanation}
     missing={shown.missing}
+    requiredRole={shown.requiredRole}
     requestStatus={request.requestStatus}
-    requestAction={retryAction ? <>{action}{retryAction}</> : action}
+    requestAction={retryAction || grantAction ? <>{action}{retryAction}{grantAction}</> : action}
     exitAction={exitAction}
   /></div>;
 }

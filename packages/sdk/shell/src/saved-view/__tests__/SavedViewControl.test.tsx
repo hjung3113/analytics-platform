@@ -3,10 +3,10 @@ import userEvent from '@testing-library/user-event';
 import { House } from 'lucide-react';
 import { useLayoutEffect, useState, type ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { groupId, spaceId, type SavedViewSupport, type UsageEvent } from '@ap/contracts';
+import { groupId, spaceId, type SavedViewStore, type SavedViewSupport, type UsageEvent } from '@ap/contracts';
 import { I18nProvider, PlatformProvider, createRegistry, diagnoseSavedView, useSavedViewPanels, useSavedViewSupport, useUnsavedGuard } from '@ap/kernel';
 import { PaneQueryDraftProvider, PaneScreenProvider, useHostPlatform, useLeaveRequest } from '@ap/kernel/host';
-import { ToastProbe, createFakeSavedViewStore as createFakeViewStore, memoryStorage, noContext, testAdapter, testSavedView as viewOf, testSession, testSpace, testViewCapabilities as ALL, useTestSavedViewTableSlots, type FakeSavedViewStore as FakeViewStore } from '@ap/kernel/testing';
+import { ToastProbe, createFakeSavedViewStore as createFakeViewStore, memoryStorage, noContext, testAdapter, testSavedView as viewOf, testSession, testSpace, testViewCapabilities as ALL, useTestSavedViewTableSlots, useToastsForTest, type FakeSavedViewStore as FakeViewStore } from '@ap/kernel/testing';
 import { AppSidebar } from '../../frame/AppSidebar';
 import { GlobalContextBar } from '../../context/GlobalContextBar';
 import { AppShell } from '../../frame/AppShell';
@@ -48,6 +48,142 @@ const toasts = () => Array.from(screen.getByRole('list', { name: 'toasts', hidde
 const gateOf = () => { let release: () => void = () => {}; const promise = new Promise<void>(resolve => { release = resolve; }); return { promise, release }; };
 beforeEach(() => { support = baseSupport; vi.stubGlobal('localStorage', memoryStorage()); localStorage.setItem('platform:query-bar-collapsed:v1:u1:home', 'false'); /* these tests drive the open editor; the arrival default is pinned in QueryBar.test.tsx (#1892) */ vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} }); window.sessionStorage.clear(); });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); window.history.replaceState(null, '', '/'); });
+
+describe('saved view delete Undo', () => {
+  const deleted = { id: L1.id, version: 4 };
+  const uuidV4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+  function DeleteSurface() {
+    const [shown, setShown] = useState(true);
+    const toasts = useToastsForTest();
+    return <>
+      {shown && <GlobalContextBar />}
+      <button type="button" onClick={() => setShown(false)}>선택기 닫기</button>
+      {toasts.map(toast => toast.action && <button type="button" key={toast.id} onClick={toast.action.onAction}>{toast.action.label}</button>)}
+    </>;
+  }
+
+  async function pressDelete(user: ReturnType<typeof userEvent.setup>) {
+    if (!screen.queryByRole('list', { name: '뷰 목록' })) await user.click(selector());
+    await user.click(await screen.findByRole('button', { name: '포토 뷰 동작' }));
+    await user.click(await screen.findByRole('menuitem', { name: '삭제' }));
+    const dialog = await screen.findByRole('dialog', { name: '뷰 삭제' });
+    await user.click(within(dialog).getByRole('button', { name: '삭제' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: '뷰 삭제' })).toBeNull());
+  }
+
+  function openDelete() {
+    const store = createFakeViewStore([L1]);
+    const remove = vi.spyOn(store, 'remove').mockImplementation(async id => {
+      store.rows.delete(id);
+      return { ok: true, value: deleted };
+    });
+    const restore = vi.fn<NonNullable<SavedViewStore['restore']>>(async () => {
+      store.rows.set(L1.id, { ...L1, version: deleted.version + 1 });
+      return { ok: true, value: { id: L1.id, version: deleted.version + 1, notRestored: 0 } };
+    });
+    mount(Object.assign(store, { restore }), `/?scopeId=MEM&${period}&roomNames=PHOTO`, <DeleteSurface />);
+    return { user: userEvent.setup(), remove, restore };
+  }
+
+  async function pressUndo(user: ReturnType<typeof userEvent.setup>) {
+    await user.click(await screen.findByRole('button', { name: '되돌리기' }));
+  }
+
+  it('offers Undo and restores with the deletion version and a fresh UUIDv4', async () => {
+    const { user, remove, restore } = openDelete();
+    await pressDelete(user);
+    expect(toasts()).toContain('뷰를 삭제했습니다.');
+    await pressUndo(user);
+    expect(restore).toHaveBeenCalledExactlyOnceWith(L1.id, {
+      expectedVersion: deleted.version, idempotencyKey: expect.stringMatching(uuidV4),
+    });
+    const deleteKey = remove.mock.calls[0]?.[1]?.idempotencyKey;
+    expect(deleteKey).toMatch(uuidV4);
+    expect(restore.mock.calls[0]?.[1].idempotencyKey).not.toBe(deleteKey);
+    await waitFor(() => expect(toasts()).toContain('뷰를 되돌렸습니다.'));
+  });
+
+  it('sends only once when Delete is confirmed twice while sending', async () => {
+    const { user, remove } = openDelete();
+    const held = gateOf();
+    remove.mockImplementationOnce(async () => {
+      await held.promise;
+      return { ok: true, value: deleted };
+    });
+    try {
+      await pressDelete(user);
+      expect(remove).toHaveBeenCalledTimes(1);
+      await pressDelete(user);
+      expect(remove).toHaveBeenCalledTimes(1);
+    } finally {
+      await act(async () => { held.release(); });
+    }
+  });
+
+  it('warns after an unknown delete and retries with the same key', async () => {
+    const { user, remove } = openDelete();
+    remove.mockResolvedValueOnce({ ok: false, reason: 'unavailable' });
+    await pressDelete(user);
+    const warning = await screen.findByText('지금은 저장할 수 없습니다. 입력은 그대로이니 다시 시도하세요.');
+    expect(warning).toHaveAttribute('data-tone', 'warning');
+    expect(screen.queryByRole('button', { name: '되돌리기' })).toBeNull();
+    await pressDelete(user);
+    expect(remove).toHaveBeenCalledTimes(2);
+    const firstKey = remove.mock.calls[0]?.[1]?.idempotencyKey;
+    expect(firstKey).toMatch(uuidV4);
+    expect(remove.mock.calls[1]?.[1]?.idempotencyKey).toBe(firstKey);
+    expect(await screen.findByRole('button', { name: '되돌리기' })).toBeVisible();
+  });
+
+  it('announces a legacy null receipt without offering Undo', async () => {
+    const { user, remove } = openDelete();
+    remove.mockResolvedValueOnce({ ok: true, value: null });
+    await pressDelete(user);
+    expect(await screen.findByText('뷰를 삭제했습니다.')).toBeVisible();
+    expect(screen.queryByRole('button', { name: '되돌리기' })).toBeNull();
+  });
+
+  it.each([
+    ['conflict', 'name-collision', '같은 이름의 뷰가 이미 있어 되돌리지 못했습니다.'],
+    ['conflict', 'view-changed', '다른 곳에서 바뀌어 되돌리지 못했습니다.'],
+    ['invalid', 'not-found', '삭제한 기록이 더 이상 없습니다.'],
+    ['forbidden', undefined, '되돌릴 권한이 없습니다.'],
+  ] as const)('reports an Undo refusal for %s (%s)', async (reason, detail, message) => {
+    const { user, restore } = openDelete();
+    restore.mockResolvedValueOnce({ ok: false, reason, detail });
+    await pressDelete(user);
+    await pressUndo(user);
+    expect(await screen.findByText(`${message} 변경은 그대로 남아 있습니다.`)).toBeVisible();
+  });
+
+  it.each(['unavailable', 'throw'] as const)('reports unconfirmed Undo (%s)', async failure => {
+    const { user, restore } = openDelete();
+    if (failure === 'throw') restore.mockRejectedValueOnce(new Error('lost reply'));
+    else restore.mockResolvedValueOnce({ ok: false, reason: failure });
+    await pressDelete(user);
+    await pressUndo(user);
+    expect(await screen.findByText('되돌렸는지 확인하지 못했습니다. 화면을 새로 고쳐 확인해 주세요.')).toBeVisible();
+  });
+
+  it('announces the number of shares and defaults the restore skipped', async () => {
+    const { user, restore } = openDelete();
+    restore.mockResolvedValueOnce({ ok: true, value: { id: L1.id, version: 5, notRestored: 2 } });
+    await pressDelete(user);
+    await pressUndo(user);
+    expect(await screen.findByText('뷰를 되돌렸습니다. 공유·기본값 2건은 되돌리지 못했습니다.')).toBeVisible();
+  });
+
+  it('restores after the saved-view selector unmounts', async () => {
+    const { user, restore } = openDelete();
+    await pressDelete(user);
+    await user.click(screen.getByRole('button', { name: '선택기 닫기' }));
+    expect(screen.queryByRole('button', { name: /^저장된 뷰:/ })).toBeNull();
+    await pressUndo(user);
+    expect(restore).toHaveBeenCalledTimes(1);
+    expect(await screen.findByText('뷰를 되돌렸습니다.')).toBeVisible();
+  });
+});
 
 describe('saved view save blocks', () => {
   const reason = { ko: '패널 연결을 확인하세요.', en: 'Check the panel mapping.' };
@@ -1073,6 +1209,7 @@ describe('cancelled save attempts (#3627)', () => {
     }
     expect(save).toHaveBeenCalledTimes(1);
     await user.keyboard('{Escape}');
+    if (visibility === 'private') await user.click(within(await screen.findByRole('alertdialog', { name: '작성 중인 내용을 버릴까요?' })).getByRole('button', { name: '버리기' }));
     expect(screen.queryByRole('dialog')).toBeNull();
 
     await user.click(await screen.findByRole('button', { name: '저장' }));
@@ -1150,6 +1287,7 @@ describe('cancelled save attempts (#3627)', () => {
     await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: '저장' }));
     expect(save).toHaveBeenCalledTimes(1);
     await user.keyboard('{Escape}');
+    await user.click(within(await screen.findByRole('alertdialog', { name: '작성 중인 내용을 버릴까요?' })).getByRole('button', { name: '버리기' }));
     expect(screen.queryByRole('dialog')).toBeNull();
 
     // Save and switch awaits openSave. Its destination can only be selected after B's own save.
@@ -1865,5 +2003,104 @@ describe('My Menus sidebar', () => {
     await user.click(within(section()).getByRole('link', { name: /공유 뷰.*home/ }));
     await user.click(await screen.findByRole('button', { name: '버리고 이동' }));
     await waitFor(() => expect(selector()).toHaveAccessibleName('저장된 뷰: 공유 뷰'));
+  });
+});
+
+describe('renaming a saved view (#3764 UX-05)', () => {
+  async function openRename(rows: Parameters<typeof createFakeViewStore>[0], name: string) {
+    const user = userEvent.setup();
+    const store = createFakeViewStore(rows);
+    mount(store, `/?scopeId=MEM&${period}`);
+    await user.click(await screen.findByRole('button', { name: /^저장된 뷰:/ }));
+    await user.click(await screen.findByRole('button', { name: `${name} 동작` }));
+    await user.click(await screen.findByRole('menuitem', { name: '이름 바꾸기' }));
+    const dialog = await screen.findByRole('dialog', { name: '뷰 이름 바꾸기' });
+    const field = within(dialog).getByRole('textbox', { name: '뷰 이름' });
+    await user.clear(field);
+    return { user, store, dialog, field };
+  }
+
+  it('renames through the store at the listed version, keeps the conditions and audience, and says so', async () => {
+    const shared = { ...L1, visibility: { kind: 'groups', groupIds: ['g1'] } } as never;
+    const { user, store, dialog, field } = await openRename([shared], '포토 뷰');
+    await user.type(field, '포토 주간 뷰');
+    await user.click(within(dialog).getByRole('button', { name: '이름 바꾸기' }));
+    await waitFor(() => expect(store.rows.get('l1')).toMatchObject({ name: '포토 주간 뷰', visibility: { kind: 'groups', groupIds: ['g1'] }, context: L1.context }));
+    expect(await screen.findByRole('button', row('포토 주간 뷰'))).toBeVisible();
+    await waitFor(() => expect(toasts().join(' ')).toContain('"포토 주간 뷰"로 이름을 바꿨습니다'));
+  });
+
+  it('keeps the dialog and the typed name when the view changed elsewhere first', async () => {
+    const { user, store, dialog, field } = await openRename([L1], '포토 뷰');
+    store.rows.set('l1', { ...store.rows.get('l1')!, version: 9 } as never);
+    await user.type(field, '포토 새 이름');
+    await user.click(within(dialog).getByRole('button', { name: '이름 바꾸기' }));
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('다른 곳에서 먼저 바뀌었습니다');
+    expect(field).toHaveValue('포토 새 이름');
+    expect(store.rows.get('l1')).toMatchObject({ name: '포토 뷰' });
+  });
+
+  // C4: the Kernel rereads the list after a conflict without waiting for it; the dialog holds the retry until a newer version is listed.
+  function conflictElsewhere(store: FakeViewStore, name: string) {
+    store.rows.set('l1', { ...store.rows.get('l1')!, name, version: 9 } as never);
+    const sent: number[] = [];
+    const update = store.update;
+    store.update = async (id, patch, opts) => { sent.push(opts.expectedVersion); return update(id, patch, opts); };
+    let reread: { gate: ReturnType<typeof gateOf>; fail: boolean } | null = { gate: gateOf(), fail: true };
+    const list = store.list;
+    store.list = async key => {
+      const held = reread;
+      if (held) { await held.gate.promise; if (held.fail) throw new Error('offline'); }
+      return list(key);
+    };
+    return { sent, answerReread: async (next: null) => { const held = reread!; reread = next; await act(async () => { held.gate.release(); }); } };
+  }
+
+  it('after a conflict, holds the retry through a slow and a failed reread, then writes at the newly listed version', async () => {
+    const { user, store, dialog, field } = await openRename([L1], '포토 뷰');
+    const { sent, answerReread } = conflictElsewhere(store, '포토 다른 이름');
+    await user.type(field, '포토 새 이름');
+    const submit = within(dialog).getByRole('button', { name: '이름 바꾸기' });
+    await user.click(submit);
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('저장본을 다시 읽는 중');
+    expect(submit).toBeDisabled();
+    fireEvent.submit(field.closest('form')!);
+    expect(sent).toEqual([1]);
+    await answerReread(null);
+    expect(await within(dialog).findByText('뷰 목록을 불러오지 못했습니다.')).toBeVisible();
+    expect(submit).toBeDisabled();
+    expect(field).toHaveValue('포토 새 이름');
+    await user.click(within(dialog).getByRole('button', { name: '다시 시도' }));
+    expect(await within(dialog).findByText(/저장된 이름: 포토 다른 이름/)).toBeVisible();
+    expect(submit).toBeEnabled();
+    await user.click(submit);
+    await waitFor(() => expect(store.rows.get('l1')).toMatchObject({ name: '포토 새 이름' }));
+    expect(sent).toEqual([1, 9]);
+    await waitFor(() => expect(toasts().join(' ')).toContain('"포토 새 이름"로 이름을 바꿨습니다'));
+  });
+
+  it('after a conflict, a reread that already holds the typed name closes without writing or announcing (C5)', async () => {
+    const { user, store, dialog, field } = await openRename([L1], '포토 뷰');
+    const { sent, answerReread } = conflictElsewhere(store, '포토 새 이름');
+    await user.type(field, '포토 새 이름');
+    await user.click(within(dialog).getByRole('button', { name: '이름 바꾸기' }));
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('저장본을 다시 읽는 중');
+    await answerReread(null);
+    await user.click(within(dialog).getByRole('button', { name: '다시 시도' }));
+    expect(await within(dialog).findByText(/저장된 이름: 포토 새 이름/)).toBeVisible();
+    await user.click(within(dialog).getByRole('button', { name: '이름 바꾸기' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: '뷰 이름 바꾸기' })).toBeNull());
+    expect(sent).toEqual([1]);
+    expect(toasts().join(' ')).not.toContain('이름을 바꿨습니다');
+  });
+
+  it('a renamed official view that still waits for approval reads as a request, not as renamed', async () => {
+    const official = { ...L1, visibility: { kind: 'official' }, approval: 'pending' } as never;
+    const { user, store, dialog, field } = await openRename([official], '포토 뷰');
+    await user.type(field, '포토 공식 뷰');
+    await user.click(within(dialog).getByRole('button', { name: '이름 바꾸기' }));
+    await waitFor(() => expect(toasts().join(' ')).toContain('이름 변경 "포토 공식 뷰"을 승인 요청으로 보냈습니다'));
+    expect(toasts().join(' ')).not.toContain('로 이름을 바꿨습니다');
+    expect(store.rows.get('l1')).toMatchObject({ name: '포토 뷰' });
   });
 });

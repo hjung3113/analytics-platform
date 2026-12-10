@@ -55,7 +55,30 @@ it('keeps FAIL and fixed column widths while appending the opinion column', () =
   expect(within(grid).getByText('실패')).toBeVisible();
   expect(within(grid).getByRole('button', { name: 'R-FAIL 의견 이력' })).toBeVisible();
   const parts = table.mock.calls.map(([p]) => p).find(p => p.title === '규칙 결과');
-  expect(parts?.columns.map(c => [c.header, c.size])).toEqual([['규칙 · 상세', 300], ['판정', 100], ['관측 요약', 210], ['의견', 100]]);
+  expect(parts?.columns.map(c => [c.header, c.size])).toEqual([['규칙 · 상세', 240], ['판정', 100], ['관측 요약', 136], ['의견', 196]]);
+});
+/** The table beside an open detail drawer has about this much room (a 1440px window); more declared width scrolls the last column out of view. */
+const ROOM_BESIDE_DRAWER = 680;
+/** Grade, mark and «설비사 질의» chips in one row, with the cell padding. */
+const OPINION_CHIPS_ROW = 190;
+it('declares an opinion column wide enough for its chips in one row, and widths that fit beside the open drawer', () => {
+  const { table } = setup();
+  const sizes = (table.mock.calls.map(([p]) => p).find(p => p.title === '규칙 결과')?.columns ?? []).map(c => c.size ?? 0);
+  expect(sizes).toHaveLength(4);
+  expect(sizes.at(-1)).toBeGreaterThanOrEqual(OPINION_CHIPS_ROW);
+  expect(sizes.reduce((sum, size) => sum + size, 0)).toBeLessThanOrEqual(ROOM_BESIDE_DRAWER);
+});
+it('shortens the opinion link and preserves the full key and revision in history', async () => {
+  const itemKey = 'af038e23-68bd-4da9-b2f3-43cbe63a256c';
+  const inputRevision = 'd837a419-1833-4fe3-9e36-058c8730bed9';
+  const { read } = setup({ unlinkedRows: [{ ...summary, itemKey }], history: history.slice(0, 1).map(o => ({ ...o, itemKey, inputRevision, ruleResultId: null })) });
+  const link = screen.getByRole('button', { name: 'af038e23… 의견 이력' });
+  expect(link).toHaveAttribute('title', itemKey);
+  await userEvent.setup().click(link);
+  const drawer = within(screen.getByRole('dialog', { name: '의견 이력' }));
+  expect(drawer.getByText(itemKey)).toHaveClass('break-all');
+  expect(drawer.getByText(new RegExp(inputRevision))).toHaveClass('break-all');
+  expect(read).toHaveBeenCalledWith('opinions', expect.objectContaining({ itemKey }), true);
 });
 it('filters only rule rows in scale order, preserving result chips, summary and the unlinked list', async () => {
   const user = userEvent.setup(); const { read } = setup();

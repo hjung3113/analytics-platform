@@ -84,6 +84,13 @@ describe('Top View section resolution', () => {
     expect(screen.queryByTestId('drawing')).toBeNull();
   });
 
+  it('shortens the layout UUID in the applied TopView label', async () => {
+    const layoutId = 'c0b75f16-9f03-4344-97be-373b68c05522';
+    answer = () => linked({ resolved: resolved({ layoutId }) });
+    mount();
+    expect(await screen.findByText('c0b75f16…')).toBeTruthy();
+    expect(screen.getByTestId('drawing').textContent).toBe(`${layoutId}|${REV}`);
+  });
   it('linked model default: header line names the default, Layout and short hash; the slot gets the Revision', async () => {
     answer = () => linked();
     mount();
@@ -334,10 +341,10 @@ describe('Revision choice and options states', () => {
 
   it('a failed read says so and the retry reads again', async () => {
     let calls = 0;
-    optionsAnswer = () => (++calls === 1 ? ({ outcome: 'error', data: null, message: 'x', assessments: [], trust: null, correlationId: 'e' } as never) : ok({ rows: revisionRows }));
+    optionsAnswer = () => (++calls === 1 ? ({ outcome: 'error', data: null, message: 'network_error', assessments: [], trust: null, correlationId: 'e', recovery: { retryable: true } } as never) : ok({ rows: revisionRows }));
     mount();
     const dialog = await openLink();
-    expect(await within(dialog).findByText(/Revision 목록을 불러오지 못했습니다/, {}, slow)).toBeTruthy();
+    expect(await within(dialog).findByText('데이터를 불러오지 못했습니다', {}, slow)).toBeTruthy();
     expect(within(dialog).queryByText('게시된 Revision이 없습니다')).toBeNull();
     fireEvent.click(within(dialog).getByRole('button', { name: '다시 시도' }));
     await waitFor(() => expect(calls).toBe(2));
@@ -376,5 +383,18 @@ describe('MEN-8 unlinked model', () => {
     expect(await within(section).findByText('미연결', { exact: true }, slow)).toBeTruthy();
     expect(within(section).getByText('연결된 Top View가 없습니다', { exact: true })).toBeTruthy();
     expect(within(section).queryByTestId('model-topview-slot')).toBeNull();
+  });
+});
+
+describe('Top View Revision sibling outcomes', () => {
+  it.each([...[['forbidden', '이 Scope에 접근 권한이 없습니다'], ['too_large', '조회 범위가 너무 큽니다']], ['empty', '게시된 Revision이 없습니다']] as const)('shows %s and keeps the dialog closable', async (outcome, title) => {
+    optionsAnswer = () => ({ ...ok(null), outcome });
+    mount();
+    fireEvent.click(await screen.findByRole('button', { name: 'Top View 연결' }, slow));
+    const dialog = await screen.findByRole('dialog');
+    expect((await within(dialog).findByText(title)).closest('[role=status]')).toBeTruthy();
+    expect(within(dialog).queryByRole('button', { name: '다시 시도' })).toBeNull();
+    fireEvent.click(within(dialog).getByRole('button', { name: '취소' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
   });
 });

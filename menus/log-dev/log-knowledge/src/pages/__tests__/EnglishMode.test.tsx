@@ -126,7 +126,7 @@ describe('unified search in English mode (#3761)', () => {
     const failing = testAdapter({ session: () => viewer, menuQuery: async (req: MenuQuery) => (req.endpoint === 'logKnowledge.search' ? { ...ok(null), outcome: 'error' } : ok({ rows: [], total: 0 })) });
     window.history.replaceState(null, '', '/log/knowledge/search?q=STEP_PROCESS');
     const { container } = render(treeWith({ registry: searchRegistry, adapter: failing, ui: <KnowledgeSearch /> }));
-    expect(await screen.findByText('Search failed')).toBeTruthy();
+    expect(await screen.findByText('Unable to load data')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy();
     expect(hangulIn(document.body)).toEqual([]);
     expect(hangulIn(container)).toEqual([]);
@@ -259,7 +259,7 @@ describe('catalog management in English mode (#3761)', () => {
     for (const name of ['Maker', 'Process', 'Model', 'SW version']) expect(within(tabs).getByRole('tab', { name: new RegExp(name) })).toBeTruthy();
     expect(screen.getByRole('table', { name: 'Model list' })).toBeTruthy();
     for (const header of ['Code', 'Status', 'Name', 'Maker', 'Process', 'SW version', 'Modified']) expect(screen.getByRole('columnheader', { name: header })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Add model' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'New model' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Import' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Edit B-30' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'View 2 SW versions of Beta 30' })).toBeTruthy();
@@ -271,7 +271,7 @@ describe('catalog management in English mode (#3761)', () => {
     const { container } = mount(`&tab=vendor`);
     expect(await screen.findByText('Alpha Semicap', {}, { timeout: 8000 })).toBeTruthy();
     expect(screen.getByRole('table', { name: 'Maker list' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Add maker' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'New maker' })).toBeTruthy();
     expect(hangulIn(container)).toEqual([]);
   });
   it('uses the plain Korean filter label after a count link to a Maker outside the bounded options', async () => {
@@ -302,7 +302,7 @@ describe('catalog management in English mode (#3761)', () => {
     const { container } = mount('&tab=model');
     expect(await screen.findByText('Beta 30', {}, { timeout: 8000 })).toBeTruthy();
     expect(screen.getByRole('table', { name: 'Model list' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Add model' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'New model' })).toBeTruthy();
     fireEvent.click(document.querySelector('[data-filter-body="vendorId"]') as HTMLElement);
     const editor = document.querySelector('[data-filter-editor="vendorId"]') as HTMLElement;
     expect(await within(editor).findByText('Zeta Corp (inactive)')).toBeTruthy();
@@ -313,7 +313,7 @@ describe('catalog management in English mode (#3761)', () => {
   it('names the new-row drawer and its fields in English', async () => {
     const { container } = mount('&tab=model&focus=new');
     const dialog = await screen.findByRole('dialog', {}, { timeout: 8000 });
-    expect(within(dialog).getByText('Add model')).toBeTruthy();
+    expect(within(dialog).getByText('New model')).toBeTruthy();
     expect(within(dialog).getByRole('combobox', { name: 'Maker' })).toBeTruthy();
     expect(within(dialog).getByRole('textbox', { name: /Code/ })).toBeTruthy();
     expect(within(dialog).getByRole('textbox', { name: 'Name' })).toBeTruthy();

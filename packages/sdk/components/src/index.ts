@@ -21,12 +21,21 @@ export { heatmapMinCanvasHeight, rowPitchChartHeight } from './chart/analysisCha
 export { AuditTimeline, type AuditTimelineProps, type AuditFieldDisplay } from './drawer/AuditTimeline';
 export { ActivityStream, type ActivityStreamEntry, type ActivityStreamProps } from './activity/ActivityStream';
 export { RichCommentComposer, useCommentFieldErrorText, type RichCommentComposerProps } from './activity/RichCommentComposer';
+export { FileAttachButton, type FileAttachButtonProps } from './file-attach/FileAttachButton';
+export { FileAttachmentRegion, FileAttachmentEntry, type FileAttachmentRegionProps } from './file-attach/FileAttachmentRegion';
+export { useFileAttachments, attachmentReferenceError, type AttachmentFileRow, type FileAttachmentsOptions, type FileCitationDraft } from './file-attach/useFileAttachments';
+export { FileLink, type FileLinkProps } from './file-attach/FileLink';
+export { FilePreview, type FilePreviewProps } from './file-preview/FilePreview';
+export { RowReferenceChip, type RowReferenceChipProps } from './file-preview/RowReferenceChip';
+export type { FilePreviewErrorCode, FilePreviewRequest, FilePreviewWindow } from '@ap/contracts';
+export type { FilePreviewFetch } from './file-preview/usePreviewWindows';
+export type { FilePreviewInitialRange, FilePreviewRange } from './file-preview/rowRange';
 export { useCommentSends, type CommentSend, type CommentSendComposerProps, type CommentSendResult, type CommentSends, type CommentSendsOptions } from './activity/useCommentSends';
 export { copyText, useCopyLink } from './state/copyText';
 export * from './state/DataTrustIndicator';
 export type { ChartTrust } from './state/trustFormat';
 export * from './drawer/DetailDrawer';
-export { DetailRegions } from './drawer/DetailRegions';
+export { DetailRegions, useDetailPartLoading, useDetailReading } from './drawer/DetailRegions';
 export { PanelSettingsDrawer, type PanelSettingsDrawerProps, type PanelSettingsMapping, type PanelSettingsSection } from './workspace/PanelSettingsDrawer';
 // Explicit: strokeToken·baseTextStyle stay package-internal (chart plumbing and tests only).
 /** @deprecated use '@ap/components/host'; removed next SDK minor */
@@ -45,6 +54,7 @@ export { PageConditionCategories, type PageConditionCategoriesProps, type PageCo
 export { PageConditionTree, type PageConditionTreeProps } from './filters/PageConditionTree';
 export { usePageConditionOptionsLoader, PageConditionOptionsError } from './filters/usePageConditionOptionsLoader';
 export * from './table/PlatformDataTable';
+export { PastedRowsInput, type PastedRowsColumn, type PastedRowError, type PastedRowsInputHandle, type PastedRowsInputProps } from './table/PastedRowsInput';
 export type { PlatformColumnGroup } from './table/PlatformDataTable';
 export * from './table/tableUrlWarning';
 export { TableQuickSearch, type TableQuickSearchProps } from './table/TableQuickSearch';
@@ -57,7 +67,7 @@ export type { TableFilterDeclaration, TableFilterColumnProps } from './table/use
 export { useClearFiltersAction } from './table/useClearFiltersAction';
 export type { ClearFiltersActionOptions } from './table/useClearFiltersAction';
 export { RecoverButton } from './state/RecoverButton';
-export { AccessRequestEntry, scopeRequestTarget, useScopeAccessRequest } from './state/AccessRequestEntry';
+export { AccessRequestEntry, scopeRequestTarget, useAccessRequestSlot, useScopeAccessRequest, type AccessRequestEntryRead } from './state/AccessRequestEntry';
 export { useAccessRequestRead, useAccessRequestState } from './state/useAccessRequestState';
 export { focusPageFallback } from './state/pageFocus';
 export { useCursorWalk, type CursorWalk, type CursorWalkOptions, type CursorWalkPage, type CursorWalkRead } from './state/useCursorWalk';
@@ -68,9 +78,11 @@ export * from './archetypes/PlatformPage';
 export * from './RadioGroup';
 export { RowAction, type RowActionProps } from './drawer/RowAction';
 export { StatusChangeControl, type StatusChangeControlProps, type StatusChangeFields, type StatusChangeMessages, type StatusChangeResult, type StatusChangeTarget, type StatusChangeValues } from './status-change/StatusChangeControl';
+export { ACTION_OUTCOME_DURATION_MS, useActionOutcome, type ActionOutcome, type ActionOutcomeError, type ActionOutcomeOpen, type ActionOutcomeSpec, type ActionOutcomeUndo } from './action-outcome/useActionOutcome';
+export { useWriteAttempts, type WriteAttempt, type WriteAttemptSpec, type WriteAttempts } from './action-outcome/useWriteAttempts';
 export * from './state/StatCard';
 // Explicit: OutcomeContent stays package-internal (QueryView and PlatformDataTable draw through it; no new public contract).
-export { LoadingBlock, OutcomeView, QueryView, StateMessage } from './StateView';
+export { LoadingBlock, OutcomeView, QueryView, StateMessage, useOutcomeLabel } from './StateView';
 export type { QueryPanelOptions } from './state/QueryPanel';
 
 export { ManagementLayout, type ManagementLayoutProps } from './archetypes/ManagementLayout';
@@ -108,7 +120,11 @@ export { summarizeContext as summarizeSavedViewContext } from './saved-view/text
 export { failureText } from './saved-view/text';
 export { ShareTargetPicker, type ShareGroupsState, type ShareMode, type ShareTargetDraft, type ShareTargetPickerProps } from './saved-view/ShareTargetPicker';
 export { GroupEditor, type GroupEditorProps } from './saved-view/GroupEditor';
-export { personLabel, toggleMember, usePeopleSearch, type PeopleSearch, type PeopleSearchState } from './saved-view/people';
+export { ActorName, type ActorNameProps } from './people/ActorName';
+export { EntityPicker, type EntityOption, type EntityPickerProps } from './people/EntityPicker';
+export { PersonPicker, type PersonPickerProps } from './people/PersonPicker';
+export { personLabel, usePeopleSearch, type PeopleSearch, type PeopleSearchState } from './people/people';
+export { toggleMember } from './saved-view/people';
 export { ViewManagement, type ViewManagementFilter, type ViewManagementProps } from './saved-view/ViewManagement';
 export { ApprovalQueue, type ApprovalQueueProps, type ApprovalQueueStatus } from './saved-view/ApprovalQueue';
 export type { ApprovalRequestInfo, ViewActionOutcome, ViewDecideHandler, ViewDiagnosis, ViewRevokeHandler } from './saved-view/viewInfo';
@@ -129,3 +145,7 @@ export type { FacetedSetFacet, FacetedSetItem, FacetedSetValue } from './filters
 export { ApprovalReviewPanel, type ApprovalReviewPanelProps } from './saved-view/ApprovalReviewPanel';
 
 export { OUTCOME_OPEN_CONDITIONS } from './messages';
+
+export { KernelFormSurfaceHost } from './forms/FormSurface';
+export { BatchActionBar, type BatchAction, type BatchActionBarProps, type BatchRowOutcome } from './table/BatchActionBar';
+export { useTableSelection } from './table/useTableSelection';

@@ -22,7 +22,7 @@ import { toCodeKey, viewerOf } from '../../log-knowledge/index.js';
 import type { QueryAnswer } from '../../menu-dispatch/query.js';
 import { sameVfReviewBinding, vfDecisionSetDigest } from '../domain/vf-followup.js';
 import { compareVfItemId, deriveVfReviewItem } from '../domain/vf-review-derive.js';
-import type { VfReviewItem } from '../domain/vf-review-snapshot.js';
+import type { VfReviewItem as WireVfReviewItem } from '../domain/vf-review-snapshot.js';
 import { vfQueueReconfirmation } from '../domain/vf-workspace-queue.js';
 import { insertVfDecision } from '../repositories/vf-item-decisions.js';
 import {
@@ -49,6 +49,8 @@ const artifact = {
 } as const;
 const reason = 'synthetic 3698 decision';
 const migrationSqlPath = resolve(import.meta.dirname, '../../../../migrations/0150_vf_review_item_waiting_since.sql');
+
+type VfReviewItem = Omit<WireVfReviewItem, 'reviewKind' | 'stableKey'> & { reviewKind: NonNullable<WireVfReviewItem['reviewKind']> };
 
 type Headers = Record<string, string>;
 type Queue = 'vfDefects' | 'vfMyQueue';
@@ -102,17 +104,18 @@ function referenceWaitingSince(
   }[],
   targetIndex: number,
   itemId: string,
+  { includeSnapshotDigest = true } = {},
 ): Date {
   const currentSnap = defined(chain[targetIndex]);
   const currentItem = defined(currentSnap.items.find(i => i.itemId === itemId));
   let since = currentSnap.recordedAt;
   if (currentItem.reviewState !== 'decidable') return since;
-  const currentBinding = { snapshotDigest: currentSnap.snapshotDigest, ...currentItem };
   for (let idx = targetIndex - 1; idx >= 0; idx--) {
     const ancestorSnap = defined(chain[idx]);
     const ancestorItem = ancestorSnap.items.find(i => i.itemId === itemId);
     if (!ancestorItem || ancestorItem.reviewState !== 'decidable' ||
-        !sameVfReviewBinding(ancestorSnap, ancestorItem, currentBinding)) break;
+        (includeSnapshotDigest && ancestorSnap.snapshotDigest !== currentSnap.snapshotDigest) ||
+        !sameVfReviewBinding(ancestorItem, currentItem)) break;
     since = ancestorSnap.recordedAt;
   }
   return since;
@@ -357,9 +360,8 @@ describe.skipIf(!appUrl || !migrateUrl || !workspaceId)('VF workspace queue SQL 
     expect(byId.get('missing-break')).toBe(r2.toISOString());
     expect(byId.get('decided-then-changed')).toBe(r1.toISOString());
 
-    // Now test snapshotDigest break (5th digest): even with unchanged item digests, changing snapshotDigest resets waiting_since.
-    await new Promise(resolveDelay => setTimeout(resolveDelay, 5));
-    const r3 = await publishViaRepo(t, [
+    // Publication metadata alone preserves the existing waiting time.
+    await publishViaRepo(t, [
       makeItem('continuous'),
       makeItem('decided-then-changed', { ruleDigest: digestB }),
     ], { revision: 'r3', predecessor: 'r2', snapshotDigest: digestB });
@@ -368,14 +370,15 @@ describe.skipIf(!appUrl || !migrateUrl || !workspaceId)('VF workspace queue SQL 
       'select item_id, waiting_since from log_lifecycle.vf_review_item where workspace_id = $1 and request_id = $2 and verdict_revision = $3',
       [workspaceId, t.requestId, 'r3'],
     );
-    for (const row of r3Rows) {
-      expect(new Date(row.waiting_since as string | Date).toISOString(), row.item_id as string).toBe(r3.toISOString());
-    }
+    expect(Object.fromEntries(r3Rows.map(row => [row.item_id, new Date(row.waiting_since as string | Date).toISOString()]))).toEqual({
+      continuous: r0.toISOString(),
+      'decided-then-changed': r1.toISOString(),
+    });
 
     // Verify decided-then-changed surfaces in vfMyQueue with waitingReason = binding_changed.
     const queue = okPage<QueuePage>(await queryQueue('vfMyQueue'));
     const staleEntry = queue.rows.find(row => row.itemId === 'decided-then-changed');
-    expect(staleEntry).toMatchObject({ waitingReason: 'binding_changed', waitingSince: r3.toISOString() });
+    expect(staleEntry).toMatchObject({ waitingReason: 'binding_changed', waitingSince: r1.toISOString() });
   });
 
   it('backfills waiting_since identically to the ancestor-walk oracle across non-monotonic timestamps, hold, gap, and digest breaks', async () => {
@@ -471,7 +474,7 @@ describe.skipIf(!appUrl || !migrateUrl || !workspaceId)('VF workspace queue SQL 
     }
   });
 
-  it('stores identical millisecond-precision waiting_since across publish, platform_app rollback trigger, and backfill', async () => {
+  it('matches live publication and trigger at millisecond precision and preserves the historical backfill rule', async () => {
     const fixture = [
       {
         verdictRevision: 'p0',
@@ -537,7 +540,7 @@ describe.skipIf(!appUrl || !migrateUrl || !workspaceId)('VF workspace queue SQL 
         ],
       },
       {
-        // 5th digest (snapshotDigest) change resets items whose item-level digests stayed identical.
+        // A changed publication digest distinguishes live inserts from the historical backfill.
         verdictRevision: 'p4',
         snapshotDigest: digestC,
         recordedAtSql: '2026-11-07T11:45:00.321789Z',
@@ -695,13 +698,14 @@ describe.skipIf(!appUrl || !migrateUrl || !workspaceId)('VF workspace queue SQL 
       for (const item of snap.items) {
         const key = `${snap.verdictRevision}:${item.itemId}`;
         // Oracle returns JS Date (ms precision); format with 000 microseconds so any leaked µs fails comparison.
-        const expectedMicros = referenceWaitingSince(oracleChain, snapIdx, item.itemId).toISOString().replace('Z', '000Z');
+        const liveMicros = referenceWaitingSince(oracleChain, snapIdx, item.itemId, { includeSnapshotDigest: false }).toISOString().replace('Z', '000Z');
+        const historicalMicros = referenceWaitingSince(oracleChain, snapIdx, item.itemId).toISOString().replace('Z', '000Z');
         const publishVal = defined(fromPublish.get(key), `publish ${key}`);
         const triggerVal = defined(fromTrigger.get(key), `trigger ${key}`);
         const backfillVal = defined(fromBackfill.get(key), `backfill ${key}`);
-        expect(publishVal, `publish ${key}`).toBe(expectedMicros);
+        expect(publishVal, `publish ${key}`).toBe(liveMicros);
         expect(triggerVal, `trigger ${key}`).toBe(publishVal);
-        expect(backfillVal, `backfill ${key}`).toBe(publishVal);
+        expect(backfillVal, `backfill ${key}`).toBe(historicalMicros);
       }
     }
 
@@ -774,6 +778,8 @@ describe.skipIf(!appUrl || !migrateUrl || !workspaceId)('VF workspace queue SQL 
       roundStatus: 'open' | 'closed';
       pointerMode: (typeof pointerModes)[number];
       choice: (typeof choices)[number] | null;
+      classification: 'defect' | 'practice' | 'false_positive' | 'close_unverified' | null;
+      decidedReviewKind?: 'defect_candidate' | 'review_candidate' | null;
     }[] = [];
 
     for (const reviewState of reviewStates) {
@@ -783,13 +789,13 @@ describe.skipIf(!appUrl || !migrateUrl || !workspaceId)('VF workspace queue SQL 
             if (pointerMode === 'none') {
               cases.push({
                 caseId: `${reviewState}:${reviewKind}:${roundStatus}:none`,
-                reviewState, reviewKind, roundStatus, pointerMode, choice: null,
+                reviewState, reviewKind, roundStatus, pointerMode, choice: null, classification: null,
               });
             } else {
               for (const choice of choices) {
                 cases.push({
                   caseId: `${reviewState}:${reviewKind}:${roundStatus}:${pointerMode}:${choice}`,
-                  reviewState, reviewKind, roundStatus, pointerMode, choice,
+                  reviewState, reviewKind, roundStatus, pointerMode, choice, classification: null,
                 });
               }
             }
@@ -797,6 +803,18 @@ describe.skipIf(!appUrl || !migrateUrl || !workspaceId)('VF workspace queue SQL 
         }
       }
     }
+
+    // A legacy decision is judged by the raw kind of the item row at the decision's own revision (null: no such row).
+    const decidedKinds = [...reviewKinds, null] as const;
+    cases.splice(0, cases.length, ...cases.flatMap(testCase => testCase.pointerMode === 'none'
+      ? [{ ...testCase, decidedReviewKind: null }]
+      : decidedKinds.map(decidedReviewKind => ({ ...testCase, caseId: `${testCase.caseId}:decided=${decidedReviewKind}`, decidedReviewKind }))));
+
+    const classCases = [
+      ['defect', 'confirm'], ['practice', 'reject'], ['false_positive', 'reject'], ['close_unverified', 'close_unverified'],
+    ] as const;
+    cases.push(...cases.flatMap(testCase => classCases.filter(([, choice]) => choice === testCase.choice)
+      .map(([classification]) => ({ ...testCase, caseId: `${testCase.caseId}:${classification}`, classification }))));
 
     const rowsInput = cases.map(c => ({
       case_id: c.caseId,
@@ -810,6 +828,8 @@ describe.skipIf(!appUrl || !migrateUrl || !workspaceId)('VF workspace queue SQL 
       rule_digest: digestA,
       decision_id: c.pointerMode === 'none' ? null : '00000000-0000-4000-8000-000000000001',
       choice: c.choice,
+      classification: c.classification,
+      dec_review_kind: c.decidedReviewKind ?? null,
       dec_snapshot_digest: c.pointerMode === 'none' ? null : (c.pointerMode === 'snapshotDigest' ? digestB : digestA),
       dec_claim_digest: c.pointerMode === 'none' ? null : (c.pointerMode === 'claimDigest' ? digestB : digestA),
       dec_membership_digest: c.pointerMode === 'none' ? null : (c.pointerMode === 'membershipDigest' ? digestB : digestA),
@@ -819,7 +839,6 @@ describe.skipIf(!appUrl || !migrateUrl || !workspaceId)('VF workspace queue SQL 
 
     const itemRefs: VfSqlItemRefs = {
       reviewState: drizzleSql`c.review_state`,
-      reviewKind: drizzleSql`c.review_kind`,
       claimDigest: drizzleSql`c.claim_digest`,
       membershipDigest: drizzleSql`c.membership_digest`,
       evidenceDigest: drizzleSql`c.evidence_digest`,
@@ -828,7 +847,8 @@ describe.skipIf(!appUrl || !migrateUrl || !workspaceId)('VF workspace queue SQL 
     const decisionRefs: VfSqlDecisionRefs = {
       decisionId: drizzleSql`c.decision_id`,
       choice: drizzleSql`c.choice`,
-      snapshotDigest: drizzleSql`c.dec_snapshot_digest`,
+      classification: drizzleSql`c.classification`,
+      decidedReviewKind: drizzleSql`c.dec_review_kind`,
       claimDigest: drizzleSql`c.dec_claim_digest`,
       membershipDigest: drizzleSql`c.dec_membership_digest`,
       evidenceDigest: drizzleSql`c.dec_evidence_digest`,
@@ -838,10 +858,10 @@ describe.skipIf(!appUrl || !migrateUrl || !workspaceId)('VF workspace queue SQL 
     const sqlResult = await runtime.db.execute(drizzleSql`
       select
         c.case_id,
-        ${vfPendingSql(drizzleSql`c.snapshot_digest`, itemRefs, decisionRefs)} as pending,
-        ${vfStaleSql(drizzleSql`c.snapshot_digest`, itemRefs, decisionRefs)} as stale,
-        ${vfConfirmedDefectSql(drizzleSql`c.snapshot_digest`, itemRefs, decisionRefs)} as confirmed_defect,
-        ${vfStaleReconfirmEligibleSql(drizzleSql`c.snapshot_digest`, itemRefs, decisionRefs)} as stale_reconfirm_eligible,
+        ${vfPendingSql(itemRefs, decisionRefs)} as pending,
+        ${vfStaleSql(itemRefs, decisionRefs)} as stale,
+        ${vfConfirmedDefectSql(itemRefs, decisionRefs)} as confirmed_defect,
+        ${vfStaleReconfirmEligibleSql(itemRefs, decisionRefs)} as stale_reconfirm_eligible,
         (c.round_status = 'closed') as round_closed
       from jsonb_to_recordset(${JSON.stringify(rowsInput)}::jsonb) as c(
         case_id text,
@@ -855,6 +875,8 @@ describe.skipIf(!appUrl || !migrateUrl || !workspaceId)('VF workspace queue SQL 
         rule_digest text,
         decision_id uuid,
         choice text,
+        classification text,
+        dec_review_kind text,
         dec_snapshot_digest text,
         dec_claim_digest text,
         dec_membership_digest text,
@@ -879,6 +901,8 @@ describe.skipIf(!appUrl || !migrateUrl || !workspaceId)('VF workspace queue SQL 
         decisionVersion: 1,
         decisionDigest: digestA,
         choice: defined(c.choice),
+        classification: c.classification,
+        decidedReviewKind: c.decidedReviewKind ?? null,
         snapshotDigest: c.pointerMode === 'snapshotDigest' ? digestB : digestA,
         claimDigest: c.pointerMode === 'claimDigest' ? digestB : digestA,
         membershipDigest: c.pointerMode === 'membershipDigest' ? digestB : digestA,
@@ -890,7 +914,6 @@ describe.skipIf(!appUrl || !migrateUrl || !workspaceId)('VF workspace queue SQL 
           itemId: 'item-1', itemKind: 'single', reviewKind: c.reviewKind, reviewState: c.reviewState,
           claimDigest: digestA, membershipDigest: digestA, evidenceDigest: digestA, ruleDigest: digestA,
         },
-        { verdictRevision: 'rev-1', snapshotDigest: digestA },
         pointer,
         c.roundStatus,
       );
@@ -1216,7 +1239,7 @@ describe.skipIf(!appUrl || !migrateUrl || !workspaceId)('VF workspace queue SQL 
       return new Date(defined(rows[0]).waiting_since as string | Date).toISOString();
     }
 
-    it.each(['snapshotDigest', 'claimDigest', 'membershipDigest', 'evidenceDigest', 'ruleDigest'] as const)(
+    it.each(['claimDigest', 'membershipDigest', 'evidenceDigest', 'ruleDigest'] as const)(
       'starts again when %s changes, even if the same binding appeared earlier',
       async field => {
         const t = await createTarget();
@@ -1225,8 +1248,7 @@ describe.skipIf(!appUrl || !migrateUrl || !workspaceId)('VF workspace queue SQL 
           {
             revision: 'parent',
             recordedAtSql: parentAt,
-            snapshotDigest: field === 'snapshotDigest' ? digestB : digestA,
-            items: [makeItem('a', field === 'snapshotDigest' ? {} : { [field]: digestB })],
+            items: [makeItem('a', { [field]: digestB })],
           },
           { revision: 'tip', recordedAtSql: tipAt, items: [makeItem('a')] },
         ]);
@@ -1238,7 +1260,7 @@ describe.skipIf(!appUrl || !migrateUrl || !workspaceId)('VF workspace queue SQL 
       const t = await createTarget();
       await publishChainViaTrigger(t, [
         { revision: 'root', recordedAtSql: rootAt, items: [makeItem('a')] },
-        { revision: 'parent', recordedAtSql: parentAt, items: [makeItem('a')] },
+        { revision: 'parent', recordedAtSql: parentAt, snapshotDigest: digestB, items: [makeItem('a')] },
         { revision: 'tip', recordedAtSql: tipAt, items: [makeItem('a')] },
       ]);
       expect(await readWaitingSinceIso(t.requestId, 'tip', 'a')).toBe(rootAt);
@@ -1272,7 +1294,7 @@ describe.skipIf(!appUrl || !migrateUrl || !workspaceId)('VF workspace queue SQL 
         ...baseDigests, itemId: 'a', verdictRevision: 'root',
         decisionId: 'd', decisionVersion: 1, decisionDigest: 'd', choice: 'confirm' as const,
       };
-      expect(deriveVfReviewItem(changed, { verdictRevision: 'tip', snapshotDigest: digestA }, confirm, 'open'))
+      expect(deriveVfReviewItem(changed, confirm, 'open'))
         .toMatchObject({ pending: true, waitingReason: 'binding_changed' });
       expect(await readWaitingSinceIso(t.requestId, 'tip', 'a')).toBe(parentAt);
     });

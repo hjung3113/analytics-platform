@@ -40,7 +40,7 @@ it('retains Alpha and a stable empty selection when every group member is held o
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 50)); });
   expect(screen.getByRole('combobox', { name: /시스템/ })).toHaveTextContent('Alpha');
   expect(checks).toHaveLength(2);
-  const picker = screen.getByLabelText('기능', { selector: 'div[tabindex="-1"]' });
+  const picker = screen.getByRole('group', { name: '요청할 기능 선택 목록' });
   expect(within(picker).getAllByRole('checkbox').filter(item => item.hasAttribute('aria-labelledby') && item.getAttribute('aria-checked') === 'true')).toHaveLength(0);
 });
 it('catalog fills the existing picker, shows only missing capabilities and sends a one-item group batch', async () => {
@@ -58,7 +58,7 @@ it('catalog fills the existing picker, shows only missing capabilities and sends
   mount(<PermissionRequestsScreen />);
   fireEvent.click(await screen.findByRole('radio', { name: /조회 권한/ }));
   await screen.findByText(/빠짐:.*관리자.*신청할 수 없음.*이미 가짐/);
-  const picker = screen.getByLabelText('기능', { selector: 'div[tabindex="-1"]' });
+  const picker = screen.getByRole('group', { name: '요청할 기능 선택 목록' });
   expect(within(picker).getAllByRole('checkbox').filter(item => item.hasAttribute('aria-labelledby') && item.getAttribute('aria-checked') === 'true')).toHaveLength(1);
   fireEvent.change(screen.getByLabelText(/사유.*필수/), { target: { value: '업무에 필요합니다' } });
   fireEvent.click(screen.getByRole('button', { name: '요청 보내기' }));
@@ -186,4 +186,19 @@ it('keeps requester batch members separate with per-row withdrawal and answers o
   fireEvent.click(send);
   await waitFor(() => expect(screen.queryByLabelText('추가 정보')).not.toBeInTheDocument());
   expect(calls.find(call => call.url.endsWith('/submit-more-info'))?.body).toEqual({ note: '전체 요청의 답변입니다', expected_revisions: { [first.id]: 7, [second.id]: 8 } });
+});
+it('names the personal group create action and its dialog with the GLOSSARY verb «생성» (#3764 C-02)', async () => {
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.includes('declared-capabilities')) return json({ items: [] });
+    if (url.startsWith('/managed-systems')) return json({ items: [], total: 0 });
+    if (url === '/permission-groups') return json({ items: [group] });
+    if (url.startsWith('/me/permissions/check')) return json({ state: 'request_access', decision: { allow: true } });
+    if (url === '/permission-requests/mine?status=all') return json({ requests: [] });
+    throw new Error(`Unexpected ${url}`);
+  }));
+  mount(<PermissionRequestsScreen />);
+  fireEvent.click(await screen.findByRole('button', { name: '내 권한 그룹 생성' }));
+  expect(await screen.findByRole('dialog', { name: '내 권한 그룹 생성' })).toBeInTheDocument();
+  expect(screen.queryByText(/권한 그룹 만들기/)).toBeNull();
 });

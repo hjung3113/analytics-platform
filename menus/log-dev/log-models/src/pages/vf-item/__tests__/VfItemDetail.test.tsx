@@ -20,7 +20,7 @@ function detail(overrides: Partial<VfDetail> = {}): VfDetail {
     roundId: ID, requestId: ID, attemptId: ID, projectId: ID, modelId: ID, modelCode: 'SYN-300', softwareLabel: null, roundSeq: 3,
     itemId: 'VF-002', itemKind: 'single', reviewKind: 'defect_candidate', reviewState: 'decidable', stale: false, pending: true,
     waitingReason: 'undecided', currentDecision: null, previousDecision: null, decisionVersion: 0, validationIssueId: null, issueLink: 'none',
-    confirmedDefect: false, staleReconfirmEligible: false, applyState: 'unapplied',
+    confirmedDefect: false, staleReconfirmEligible: false, applyState: 'unapplied', reasonReentryRequired: false,
     binding, reason: null, candidateReasonCode: 'end_event_missing', evidenceRefs: [], ruleResultIds: ['rule-1'], checkIds: ['VF-002'],
     memberCount: 1, decisions: [], hasMoreDecisions: false, ...overrides,
   };
@@ -40,6 +40,13 @@ const region = (name: 'body' | 'properties' | 'activity') => {
   if (!node) throw new Error(`no ${name} region`);
   return within(node);
 };
+/** Text a person can see: text under a `hidden` element is out of the page. */
+function visibleText(root: Element): string {
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  let text = '';
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) if (!node.parentElement?.closest('[hidden]')) text += node.textContent;
+  return text;
+}
 /** The value of one property row, read by its label. */
 const property = (label: string) => region('properties').getByText(label, { selector: 'dt' }).nextElementSibling as HTMLElement;
 
@@ -47,6 +54,16 @@ beforeEach(() => installVfDom());
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 describe('VF 검토 항목 detail in the item detail frame (#3809)', () => {
+  it('uses a short UUID in the drawer title while reading the full item ID', async () => {
+    const itemId = 'af038e23-68bd-4da9-b2f3-43cbe63a256c';
+    const artifactId = 'c0b75f16-9f03-4344-97be-373b68c05522';
+    mount(detail({ itemId, contentRef: ref(`artifact:${artifactId}`) }), { itemId });
+    const drawer = await screen.findByRole('dialog');
+    expect(drawer).not.toHaveTextContent(itemId);
+    expect(within(drawer).getByText('af038e23…')).toBeVisible();
+    expect(within(drawer).getByText(`artifact:${artifactId}`)).toBeVisible();
+    expect(within(drawer).getByTestId('vf-review-drawer')).toHaveAttribute('data-vf-item', itemId);
+  });
   it('opens the Round tab\'s item in the frame with body, properties and activity regions', () => {
     mount(detail({ decisions: [decision('confirm', 1, '검토자 A')], currentDecision: decision('confirm', 1, '검토자 A'), decisionVersion: 1, pending: false, reason: '사유 1', applyState: 'applied' }));
     const dialog = vfDialog() as HTMLElement;
@@ -54,12 +71,12 @@ describe('VF 검토 항목 detail in the item detail frame (#3809)', () => {
 
     expect(region('body').getByText('분류').nextElementSibling).toHaveTextContent('결함 후보');
     expect(region('body').getByText('설명').nextElementSibling).toHaveTextContent('end_event_missing');
-    expect(region('body').getByRole('button', { name: 'rule-1 열기' })).toBeVisible();
+    expect(region('body').getByRole('button', { name: '규칙 결과 열기' })).toBeVisible();
     expect(region('body').getByRole('button', { name: '결정 바꾸기' })).toBeVisible();
 
     expect(property('종류')).toHaveTextContent('단일');
     expect(property('결정 가능 여부')).toHaveTextContent('결정 가능');
-    expect(property('현재 결정')).toHaveTextContent(/^확인$/);
+    expect(visibleText(property('현재 결정'))).toBe('확인검토자 A');
     expect(property('적용 상태')).toHaveTextContent('적용됨');
     expect(property('Round · 시도')).toHaveTextContent('Round 3 · 시도 #1');
     expect(property('사람 등록 항목')).toHaveTextContent('없음');
@@ -71,11 +88,11 @@ describe('VF 검토 항목 detail in the item detail frame (#3809)', () => {
   it.each([
     { label: '현재 결정', state: { currentDecision: decision('confirm', 1, '검토자 A'), pending: false } },
     { label: '이전 결정', state: { previousDecision: decision('confirm', 1, '검토자 A'), stale: true, waitingReason: 'binding_changed' as const } },
-  ])('shows only the decision chip in the $label property; who, when and why are the activity entry (one value per property)', ({ label, state }) => {
+  ])('shows the decision and actor in the $label property and keeps the time and reason in activity', ({ label, state }) => {
     mount(detail({ ...state, decisions: [decision('confirm', 1, '검토자 A')], decisionVersion: 1, reason: '사유 1' }));
     const cell = property(label);
     expect(cell).toHaveTextContent(/^확인/);
-    expect(cell).not.toHaveTextContent('검토자 A');
+    expect(cell).toHaveTextContent('검토자 A');
     expect(cell).not.toHaveTextContent('사유 1');
     expect(cell.querySelector('time')).toBeNull();
 
@@ -125,9 +142,29 @@ describe('VF 검토 항목 detail in the item detail frame (#3809)', () => {
     expect(reason()).toHaveValue('');
   });
 
+  it('shows and copies each UUID locator exactly', () => {
+    const content = 'artifact:af038e23-68bd-4da9-b2f3-43cbe63a256c';
+    const members = 'artifact:c0b75f16-9f03-4344-97be-373b68c05522';
+    const evidence = 'artifact:bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+    mount(detail({ contentRef: ref(content), membersRef: ref(members), evidenceRefs: [ref(content), ref(evidence)] }));
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal('isSecureContext', true);
+    const original = navigator;
+    vi.stubGlobal('navigator', new Proxy(original, {
+      get(target, key) { return key === 'clipboard' ? { writeText } : Reflect.get(target, key, target); },
+    }));
+    for (const locator of [content, members, evidence]) {
+      expect(region('body').getByText(locator)).toHaveClass('break-all');
+      fireEvent.click(region('body').getByRole('button', { name: `산출물 위치 복사 · ${locator}` }));
+      expect(writeText).toHaveBeenLastCalledWith(locator);
+    }
+  });
+
   it('shows VF references as de-duplicated locator text with no source opener', () => {
     mount(detail({ contentRef: ref('artifact:vf.content'), membersRef: ref('artifact:vf.members'), evidenceRefs: [ref('artifact:vf.content'), ref('artifact:vf.evidence')] }));
-    expect(region('body').getByText('산출물 위치').nextElementSibling).toHaveTextContent(/^artifact:vf\.content · artifact:vf\.members · artifact:vf\.evidence$/);
+    for (const locator of ['artifact:vf.content', 'artifact:vf.members', 'artifact:vf.evidence']) {
+      expect(region('body').getByText(locator)).toBeVisible();
+    }
     expect(region('body').queryByRole('link')).toBeNull();
     expect(region('body').queryByRole('button', { name: /원본에서 보기/ })).toBeNull();
   });
@@ -259,5 +296,31 @@ describe('사람 등록 항목 row of a VF item (#3809)', () => {
     await waitFor(() => expect(row().getByText('제목이 글자 수 제한을 넘었습니다.')).toBeVisible());
     expect(row().getByRole('textbox', { name: /새 항목 제목/ })).toHaveValue('긴 제목');
     expect(row().getByRole('textbox', { name: /새 항목 제목/ })).toHaveFocus();
+  });
+});
+
+describe('decision names are plain text (#3764)', () => {
+  it('names the current decider without a tab stop or accessible id', () => {
+    const decided = decision('confirm', 1, '검토자 A');
+    mount(detail({ decisions: [decided], currentDecision: decided, decisionVersion: 1, pending: false }));
+    const row = property('현재 결정');
+    const name = within(row).getByText('검토자 A');
+    expect(name).not.toHaveAttribute('tabindex');
+    expect(name).not.toHaveAttribute('title');
+    expect(name).not.toHaveAccessibleDescription();
+    expect(row.textContent).not.toContain(ID);
+  });
+
+  it('names both decisions in the activity without a tab stop or accessible id', () => {
+    const decisions = [decision('confirm', 1, '검토자 A'), decision('reject', 2, '검토자 A')];
+    mount(detail({ decisions, currentDecision: decisions[1], decisionVersion: 2, pending: false }));
+    const activity = region('activity');
+    const names = activity.getAllByText('검토자 A');
+    expect(names).toHaveLength(2);
+    for (const name of names) {
+      expect(name).not.toHaveAttribute('tabindex');
+      expect(name).not.toHaveAttribute('title');
+      expect(name).not.toHaveAccessibleDescription();
+    }
   });
 });

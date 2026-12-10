@@ -59,3 +59,9 @@ Layer boundaries live in `docs/agents/feature-implementation.md` → Implementat
   - Boot Fastify via `buildServer`, exercise routes through `app.inject`, assert the wire envelope plus resulting DB state (audit rows, row mutations, idempotency cache, permission grants).
   - A test that passes without Postgres or without observable DB state is not a real test — convert or delete it.
   - If a DB-dependent scenario is unreachable from the harness (e.g. mid-tx concurrency), document the gap explicitly rather than substituting a mock.
+
+## Invariants
+
+- **API-01** · `apps/platform-api/src/config.ts` · Every `envSchema` key is an active assignment in `ops/platform-api/.env.example`, empty where an empty value means unset · a commented-out key hides a setting from operators who copy the example · check: `apps/platform-api/src/__tests__/env-example-completeness.test.ts`
+- **API-02** · `apps/platform-api/src/server.ts` · No app token is signed with an IdP credential: the attachments service gets its preview resume key only from `ATTACHMENT_PREVIEW_RESUME_KEY` (absent = a per-process key), checked through `buildServer` · reusing the OIDC client secret ties IdP secret rotation and exposure to app tokens · check: `apps/platform-api/src/modules/log-lifecycle/__tests__/validation-issue-preview.integration.test.ts`
+- **API-03** · `apps/platform-api/src/modules/platform-port/__tests__/platform-conformance.integration.test.ts` · When a declaration moves from the inline list to the SDK snapshot, keep it in the registered permission and parameter-key comparison · a request sample can miss optional key drift · check: `pnpm --filter @ap/platform-api test:integration src/modules/platform-port/__tests__/platform-conformance.integration.test.ts`

@@ -2,7 +2,7 @@
 // data files (validation issue comment #3807 d, 지식 Item comment #3808 f). Whether each cited file is an active file of
 // the commented parent with the cited hash is judged against the database by that parent's module.
 import { ATTACHMENT_PREVIEW_DELIMITERS, ATTACHMENT_PREVIEW_SHEET_NAME_MAX } from '@ap/contract-schemas';
-import { type RowReference, ROW_REFERENCE_LIMITS as LIMITS } from '@ap/feature-shared';
+import { ROW_REFERENCE_LIMITS as LIMITS, type RowReference } from '@ap/contract-schemas/row-reference';
 import { z } from 'zod';
 
 const SHA256 = /^[0-9a-f]{64}$/;

@@ -5,13 +5,12 @@
 // (one public_update, one reporter_reply, one internal_comment). Two VOCs
 // carry a linkedFinding permission decision in voc_permission_decisions_seed_fixture.
 //
-// Idempotency: delete-and-recreate all seed rows scoped by workspace +
-// display_id LIKE 'VOC-SEED-%' on each invocation. ON DELETE cascade from
-// vocs clears conversation + fixture rows automatically. display_id is
-// server-generated so user input can never produce the 'VOC-SEED-' prefix.
+// Reconcile current fixtures by workspace and reserved display ID. Retain
+// existing VOC scope, workflow and conversation, including retired fixtures
+// that may be referenced by other records.
 //
-// Stable UUIDs: sha1('fops-slice3-voc:<label>') → UUID v5-style (bits set
-// per RFC 4122 §4.3 — version nibble = 5, variant bits = 10xx).
+// Stable UUIDs for new rows are derived from the workspace UUID and fixture
+// label using SHA-1 with the version and variant bits set per RFC 4122.
 
 import { createHash } from 'node:crypto';
 
@@ -159,15 +158,6 @@ export interface VocSeedResult {
 
 export async function seedSlice3Vocs(handle: DbHandle, workspaceId: string): Promise<VocSeedResult> {
   return handle.db.transaction(async (tx) => {
-    // ── Idempotency: delete seed rows by display_id prefix ───────────────
-    // display_id is server-generated ('VOC-SEED-NN'); user input cannot
-    // reproduce this prefix. Filtering by title would risk wiping real VOCs.
-    // ON DELETE cascade clears voc_public_updates, voc_reporter_replies,
-    // voc_internal_comments, voc_attachments, and voc_permission_decisions_seed_fixture.
-    await tx
-      .delete(vocs)
-      .where(and(eq(vocs.workspaceId, workspaceId), sql`${vocs.displayId} like 'VOC-SEED-%'`));
-
     // ── Resolve first managed system ──────────────────────────────────────
     const [ms] = await tx
       .select({ id: managedSystems.id })
@@ -222,24 +212,29 @@ export async function seedSlice3Vocs(handle: DbHandle, workspaceId: string): Pro
     }
     const seedTeamId = existingTeam.id;
 
+    const seedWorkspaceId = workspaceId.toLowerCase();
+    let vocsInserted = 0;
     let convRows = 0;
     let fixtureRows = 0;
 
     for (const row of SEED_ROWS) {
-      const vocId = stableUuid(workspaceId, row.label);
+      const seedId = stableUuid(seedWorkspaceId, row.label);
+      const displayId = `VOC-SEED-${row.displayNum}`;
+      const title = `[seed] ${row.label} ${row.status}`;
+      const identity = and(eq(vocs.workspaceId, workspaceId), eq(vocs.displayId, displayId));
+      const storedColumns = { id: vocs.id, reporterId: vocs.reporterId, title: vocs.title };
 
-      // ── Insert VOC ──────────────────────────────────────────────────────
-      await tx.insert(vocs).values({
-        id: vocId,
+      const [inserted] = await tx.insert(vocs).values({
+        id: seedId,
         workspaceId,
         // Bypass next_voc_display_id() — fixture rows use deterministic slugs
         // so seed is stable across DB resets. Production CREATE route still
         // calls next_voc_display_id().
-        displayId: `VOC-SEED-${row.displayNum}`,
+        displayId,
         primaryManagedSystemId: ms.id,
         analyticsAreaId: aa?.id ?? null,
         reporterId: reporter.id,
-        title: `[seed] ${row.label} ${row.status}`,
+        title,
         descriptionRichContent: RICH_EMPTY,
         severity: row.severity,
         reporterFacingStatus: row.status,
@@ -247,45 +242,71 @@ export async function seedSlice3Vocs(handle: DbHandle, workspaceId: string): Pro
         ownerUserId: row.owner === 'user' ? reporter.id : null,
         ownerTeamId: row.owner === 'team' ? seedTeamId : null,
         sourceContext: row.source,
-      });
+      }).onConflictDoNothing({ target: [vocs.workspaceId, vocs.displayId] }).returning(storedColumns);
+      if (inserted) vocsInserted += 1;
 
-      // ── Insert three conversation rows ──────────────────────────────────
-      // public_update (any actor) — use the natural predecessor as statusBefore
-      // so the seed exercises real transitions (e.g. received → reviewing for
-      // voc-02). voc-01 (received) keeps the degenerate received → received
-      // because there is no prior state.
-      const before = PRIOR_STATUS[row.status] ?? row.status;
-      await tx.insert(vocPublicUpdates).values({
-        id: stableUuid(workspaceId, `${row.label}:public-update-1`),
-        vocId,
-        actorId: reporter.id,
-        bodyRichContent: RICH_EMPTY,
-        reporterFacingStatusBefore: before,
-        reporterFacingStatusAfter: row.status,
-      });
-      // reporter_reply (trigger enforces actor = reporter)
-      // MUST equal vocs.reporter_id — enforced by trigger
-      // voc_reporter_reply_actor_must_be_reporter. Refactors that swap the
-      // actor source will fail the trigger at insert time.
-      await tx.insert(vocReporterReplies).values({
-        id: stableUuid(workspaceId, `${row.label}:reporter-reply-1`),
-        vocId,
-        actorId: reporter.id,
-        bodyRichContent: RICH_EMPTY,
-      });
-      // internal_comment (any actor)
-      await tx.insert(vocInternalComments).values({
-        id: stableUuid(workspaceId, `${row.label}:internal-comment-1`),
-        vocId,
-        actorId: reporter.id,
-        bodyRichContent: RICH_EMPTY,
-      });
-      convRows += 3;
+      // Lock retained VOCs to serialize conversation repairs and fixture decisions.
+      const voc = inserted ?? (await tx.select(storedColumns).from(vocs).where(identity).for('update'))[0];
+      if (!voc) throw new Error(`seedSlice3Vocs: could not resolve ${displayId} in workspace ${workspaceId}`);
+      if (voc.title !== title) {
+        await tx.update(vocs).set({ title }).where(eq(vocs.id, voc.id));
+      }
+      const vocId = voc.id;
+
+      // Legacy UUIDs may have been hashed from a differently cased workspace
+      // ID. Their exact empty document identifies seed entries: conversation
+      // commands reject empty documents, and skipped updates store SQL NULL.
+      const emptyDoc = sql`${JSON.stringify(RICH_EMPTY)}::jsonb`;
+      const legacyHistory = vocId === seedId ? undefined : (await tx.execute<{
+        public_update: boolean;
+        reporter_reply: boolean;
+        internal_comment: boolean;
+      }>(sql`
+        SELECT
+          EXISTS (SELECT 1 FROM voc.voc_public_updates
+                  WHERE voc_id = ${vocId} AND body_rich_content = ${emptyDoc}) AS public_update,
+          EXISTS (SELECT 1 FROM voc.voc_reporter_replies
+                  WHERE voc_id = ${vocId} AND body_rich_content = ${emptyDoc}) AS reporter_reply,
+          EXISTS (SELECT 1 FROM voc.voc_internal_comments
+                  WHERE voc_id = ${vocId} AND body_rich_content = ${emptyDoc}) AS internal_comment
+      `)).rows[0];
+
+      if (!legacyHistory?.public_update) {
+        const publicUpdates = await tx.insert(vocPublicUpdates).values({
+          id: stableUuid(seedWorkspaceId, `${row.label}:public-update-1`),
+          vocId,
+          actorId: voc.reporterId,
+          bodyRichContent: RICH_EMPTY,
+          reporterFacingStatusBefore: PRIOR_STATUS[row.status] ?? row.status,
+          reporterFacingStatusAfter: row.status,
+        }).onConflictDoNothing().returning({ id: vocPublicUpdates.id });
+        convRows += publicUpdates.length;
+      }
+      if (!legacyHistory?.reporter_reply) {
+        // The Reporter Reply trigger requires the VOC's stored Reporter.
+        const reporterReplies = await tx.insert(vocReporterReplies).values({
+          id: stableUuid(seedWorkspaceId, `${row.label}:reporter-reply-1`),
+          vocId,
+          actorId: voc.reporterId,
+          bodyRichContent: RICH_EMPTY,
+        }).onConflictDoNothing().returning({ id: vocReporterReplies.id });
+        convRows += reporterReplies.length;
+      }
+      if (!legacyHistory?.internal_comment) {
+        const internalComments = await tx.insert(vocInternalComments).values({
+          id: stableUuid(seedWorkspaceId, `${row.label}:internal-comment-1`),
+          vocId,
+          actorId: voc.reporterId,
+          bodyRichContent: RICH_EMPTY,
+        }).onConflictDoNothing().returning({ id: vocInternalComments.id });
+        convRows += internalComments.length;
+      }
 
       // ── Insert permission decision fixture (voc-11, voc-12 only) ────────
+      await tx.execute(sql`DELETE FROM voc.voc_permission_decisions_seed_fixture WHERE voc_id = ${vocId}`);
       if (row.decision) {
         const linkedFinding: Record<string, unknown> = {
-          decision_id: stableUuid(workspaceId, `${row.label}:decision:linkedFinding`),
+          decision_id: stableUuid(seedWorkspaceId, `${row.label}:decision:linkedFinding`),
           state: row.decision.state,
           category: row.decision.category,
           evaluated_at: SEED_EVALUATED_AT,
@@ -306,7 +327,7 @@ export async function seedSlice3Vocs(handle: DbHandle, workspaceId: string): Pro
     }
 
     return {
-      vocsInserted: SEED_ROWS.length,
+      vocsInserted,
       conversationRowsInserted: convRows,
       permissionFixturesInserted: fixtureRows,
     };

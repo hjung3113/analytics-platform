@@ -18,7 +18,7 @@
     "sdk:consumer-check": "node tooling/sdk/sdk-consumer-check.mjs",
     "sdk:changelog": "node tooling/sdk/sdk-changelog.mjs",
     "menu:changelog": "node tooling/changes/menus.mjs",
-    "menu:status": "node tooling/scripts/menu-spec-status.mjs",
+    "menu:status": "node tooling/menu-spec/menu-spec-status.mjs",
     "sdk:api": "node tooling/sdk/sdk-api-snapshot.mjs",
     "check:lazy-chunks": "node tooling/scripts/check-lazy-chunks.mjs",
     "quality:report": "node tooling/scripts/quality-report.mjs",

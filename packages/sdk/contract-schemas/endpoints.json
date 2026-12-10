@@ -1741,6 +1741,25 @@
     "mergeTimeDomain": false
   },
   {
+    "id": "logKnowledge.itemAttachmentPreview",
+    "menuId": "log-knowledge-items",
+    "paramKeys": [
+      "itemId",
+      "attachmentId",
+      "from",
+      "limit",
+      "sheet",
+      "encoding",
+      "delimiter",
+      "resume"
+    ],
+    "permission": "platform:view",
+    "requiresScope": false,
+    "context": {},
+    "kinds": [],
+    "mergeTimeDomain": false
+  },
+  {
     "id": "logKnowledge.itemDetail",
     "menuId": "log-knowledge-items",
     "paramKeys": [
@@ -2049,6 +2068,25 @@
       "query",
       "cursor",
       "limit"
+    ],
+    "permission": "platform:view",
+    "requiresScope": false,
+    "context": {},
+    "kinds": [],
+    "mergeTimeDomain": false
+  },
+  {
+    "id": "logLifecycle.issueAttachmentPreview",
+    "menuId": "log-models",
+    "paramKeys": [
+      "issueId",
+      "attachmentId",
+      "from",
+      "limit",
+      "sheet",
+      "encoding",
+      "delimiter",
+      "resume"
     ],
     "permission": "platform:view",
     "requiresScope": false,
@@ -2551,6 +2589,54 @@
     "context": {},
     "kinds": [
       "processing_delay"
+    ],
+    "mergeTimeDomain": false
+  },
+  {
+    "id": "waferRuns.equipment",
+    "menuId": "wafer-run-count",
+    "paramKeys": [],
+    "permission": "analytics:view",
+    "requiresScope": true,
+    "context": {
+      "time": "apply",
+      "roomNames": "apply",
+      "line": "apply",
+      "prcGroup": "apply",
+      "condition": "apply",
+      "selection": "apply"
+    },
+    "requiredContext": [
+      "time"
+    ],
+    "kinds": [
+      "collection",
+      "coverage"
+    ],
+    "mergeTimeDomain": true
+  },
+  {
+    "id": "waferRuns.modules",
+    "menuId": "wafer-run-count",
+    "paramKeys": [
+      "drillEquipment"
+    ],
+    "permission": "analytics:view",
+    "requiresScope": true,
+    "context": {
+      "time": "apply",
+      "roomNames": "apply",
+      "line": "apply",
+      "prcGroup": "apply",
+      "condition": "apply",
+      "selection": "apply"
+    },
+    "requiredContext": [
+      "time"
+    ],
+    "kinds": [
+      "collection",
+      "coverage"
     ],
     "mergeTimeDomain": false
   }

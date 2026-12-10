@@ -3,6 +3,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { createFeatureQueryClient } from '../../query/query-client';
 import { resolveActors } from '../actors';
 import { configureApiClient } from '../client';
 import { UnauthenticatedError } from '../unauthenticated';
@@ -94,6 +95,33 @@ describe('resolveActors with a base path', () => {
     const error = await resolveActors({ actorIds: ['a1'] }).catch((e: unknown) => e);
     expect(error).not.toBeInstanceOf(UnauthenticatedError);
     expect((error as Error).message).toBe('/actors/resolve failed: 500');
+  });
+
+  it('retries a transport 429 once after the server wait', async () => {
+    vi.useFakeTimers();
+    const client = createFeatureQueryClient();
+    const fetchMock = vi.fn(async () => new Response(
+      JSON.stringify({ code: 'rate_limited.actor', message: 'slow down' }),
+      { status: 429, headers: { 'retry-after': '7' } },
+    ));
+    global.fetch = fetchMock;
+    try {
+      const result = client.fetchQuery({
+        queryKey: ['actors', 'resolve', 'teams'],
+        queryFn: () => resolveActors({ teamIds: ['t1'] }),
+      }).catch((error: unknown) => error);
+
+      await vi.advanceTimersByTimeAsync(6999);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      await vi.advanceTimersByTimeAsync(7000);
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(await result).toMatchObject({ name: 'ApiError', status: 429, retryAfterSeconds: 7 });
+    } finally {
+      client.clear();
+      vi.useRealTimers();
+    }
   });
 
   it('rejects a malformed body', async () => {

@@ -307,10 +307,10 @@ function ManagedSystemOverview({
               미해결 VOC
             </th>
             <th scope="col" className="px-3 py-2 text-right font-medium">
-              Findings
+              {GLOSSARY.finding}
             </th>
             <th scope="col" className="px-3 py-2 text-right font-medium">
-              Tasks
+              {GLOSSARY.task}
             </th>
             <th scope="col" className="px-3 py-2 text-right font-medium">
               미배정

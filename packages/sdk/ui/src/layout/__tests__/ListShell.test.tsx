@@ -1,6 +1,7 @@
-import { render } from '@testing-library/react';
+import { render, screen } from '@testing-library/react';
 import { createPortal } from 'react-dom';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { SearchInput } from '../../forms/SearchInput';
 import { ListShell } from '../ListShell';
 import { ShellHeader } from '../ShellHeader';
 
@@ -13,6 +14,12 @@ const header = (container: HTMLElement) => container.querySelector('[data-shell-
 
 // #2455: a host that owns the page title leaves the toolbar with portaled actions only, which drew an empty 50px row.
 describe('ListShell toolbar', () => {
+  it('defaults the toolbar action search to toolbar size', () => {
+    render(<ListShell toolbar={{ actions: <SearchInput aria-label="List search" onValueChange={vi.fn()} /> }} list={<p>rows</p>} />);
+
+    expect(screen.getByRole('searchbox', { name: 'List search' })).toHaveAttribute('data-size', 'toolbar');
+  });
+
   it('collapses an actions-only toolbar whose actions render nothing in place', () => {
     const { container } = render(<ListShell toolbar={{ actions: <PortaledAction /> }} list={<p>rows</p>} />);
     expect(header(container)).toHaveClass('has-[[data-shell-header-actions]:empty]:hidden');

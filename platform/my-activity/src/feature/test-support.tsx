@@ -46,26 +46,59 @@ const homeTodoMenus = [
 
 export const registry = createRegistry({ spaces: SPACES, groups: GROUPS, menus: MENUS });
 export const eqvView = menuPermission('eqv:view');
+export const catalogManage = menuPermission('knowledge:catalog-manage');
 export const findingAccessRegistry = createRegistry({
   spaces: SPACES, groups: GROUPS,
-  permissions: [eqvView],
+  permissions: [eqvView, catalogManage],
   menus: [
     ...MENUS,
     { ...inbox, id: 'findings', path: '/findings', pageKeys: ['managedSystem'], requiredCapability: {
       id: 'finding.read',
       requestOnMenuDenial: {
         label: { ko: 'Finding 조회', en: 'Read Findings' },
-        roleRequired: { ko: 'Developer 이상 역할 필요', en: 'Developer role or higher required' },
+        roleRequired: { ko: 'Developer 이상', en: 'Developer or higher' },
       },
     } },
     { ...inbox, id: 'declared-capability', path: '/declared-capability', pageKeys: ['managedSystem'], requiredCapability: {
       id: 'survey.read',
       requestOnMenuDenial: {
         label: { ko: '설문 조회', en: 'Read Surveys' },
-        roleRequired: { ko: '상위 역할 필요', en: 'Higher role required' },
+        roleRequired: { ko: 'User 이상', en: 'User or higher' },
       },
     } },
     { ...inbox, id: 'eqv-topview', path: '/eqv/topview', permission: eqvView },
+    { ...inbox, id: 'equipment-view', path: '/equipment-view', permission: eqvView, pageKeys: ['equipment'], requiredCapability: {
+      id: 'eqv.view',
+      requestOnMenuDenial: {
+        label: { ko: '설비 시각화 Layout 조회', en: 'View equipment layouts' },
+        roleRequired: { ko: 'User 이상', en: 'User or higher' },
+      },
+    } },
+    { ...inbox, id: 'catalog-management', path: '/catalog-management', permission: catalogManage, requiredCapability: {
+      id: 'knowledge.catalog.manage',
+      requestOnMenuDenial: {
+        label: { ko: '카탈로그 관리', en: 'Manage the catalog' },
+        roleRequired: { ko: 'Developer 이상', en: 'Developer or higher' },
+      },
+    } },
+    { ...inbox, id: 'equipment-with-extra-gate', path: '/equipment-extra', permission: eqvView,
+      additionalPermissions: ['features:access'], requiredCapability: {
+        id: 'eqv.view',
+        requestOnMenuDenial: {
+          label: { ko: '설비 시각화 Layout 조회', en: 'View equipment layouts' },
+          roleRequired: { ko: 'User 이상', en: 'User or higher' },
+        },
+      } },
+  ],
+});
+
+/** `findingAccessRegistry` plus the console's grants page, the destination of a blocked place's «운영 콘솔에서 직접 부여» link (#3764). */
+export const findingGrantRegistry = createRegistry({
+  spaces: SPACES, groups: GROUPS,
+  permissions: [eqvView, catalogManage],
+  menus: [
+    ...findingAccessRegistry.menus,
+    { ...filler, primary: false, id: 'permission-grants', path: '/operations/permission-grants', pageKeys: ['tab', 'focus', 'grantCapability', 'grantSystem', 'grantSite', 'grantRoom', 'returnTo'] } as MenuEntry,
   ],
 });
 
@@ -107,12 +140,12 @@ export const listOf = (...items: unknown[]) => json({ items, page: { has_more: f
 export type Call = { path: string; method: string; credentials: RequestCredentials | undefined };
 
 /** Stubs `fetch`: `handle` answers by path; every request is recorded. */
-export function stubFetch(handle: (path: string, method: string, calls: Call[]) => Response | Promise<Response>) {
+export function stubFetch(handle: (path: string, method: string, calls: Call[], init: RequestInit | undefined) => Response | Promise<Response>) {
   const calls: Call[] = [];
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const call = { path: String(input), method: init?.method ?? 'GET', credentials: init?.credentials };
     calls.push(call);
-    return handle(call.path, call.method, calls);
+    return handle(call.path, call.method, calls, init);
   }));
   return calls;
 }

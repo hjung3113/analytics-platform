@@ -9,11 +9,20 @@ import { bounded, uuid } from '../../../lib/input/fields.js';
 import type { FieldError } from '../../menu-dispatch/types.js';
 import { MAX_ATTEMPTS_DEFAULT, MAX_ATTEMPTS_LIMIT, PRIORITY_MAX, PRIORITY_MIN } from './request-states.js';
 import { REASON_MAX } from './lifecycle-input.js';
+import { isCanonicalEngineProfileRef, parseEngineProfiles } from './claim-filter.js';
 import { parseOpinionScale } from './opinion-input.js';
 import { parseRunWindow } from './run-window.js';
 
 const NON_NUMBER = { required_error: 'required', invalid_type_error: 'malformed' } as const;
 const intIn = (min: number, max: number) => z.number(NON_NUMBER).int('malformed').min(min, 'malformed').max(max, 'malformed');
+const engineProfileList = z.unknown().transform((raw, ctx): string[] => {
+  const parsed = parseEngineProfiles(raw, { allowEmpty: true, requireCanonical: true });
+  if (!parsed.ok) {
+    ctx.addIssue({ code: 'custom', path: parsed.field.path.slice(1), message: parsed.field.code });
+    return z.NEVER;
+  }
+  return parsed.profiles;
+});
 const reasonText = bounded(REASON_MAX).refine((v) => v.trim() !== '', { message: 'required' }).transform((v) => v.trim());
 
 export const QUEUE_INPUT_SCHEMAS = {
@@ -24,7 +33,8 @@ export const QUEUE_INPUT_SCHEMAS = {
     engineProfileRef: bounded(ENGINE_PROFILE_REF_MAX).nullable().optional(),
     maxAttempts: intIn(1, MAX_ATTEMPTS_LIMIT).optional(),
   }),
-  requestCancel: z.object({ id: uuid, reason: reasonText }),
+  requestCancel: z.object({ id: uuid, reason: reasonText.optional() }),
+  requestRestore: z.object({ id: uuid }),
   queueSettingsUpdate: z
     .object({
       runWindow: z.unknown().optional(),
@@ -32,9 +42,11 @@ export const QUEUE_INPUT_SCHEMAS = {
       immediateLimit: intIn(0, 50).optional(),
       excerptRetentionDays: intIn(1, 3650).optional(),
       opinionScale: z.unknown().optional(),
+      engineProfiles: engineProfileList.optional(),
+      defaultEngineProfile: bounded(ENGINE_PROFILE_REF_MAX).refine(isCanonicalEngineProfileRef, 'malformed').nullable().optional(),
     })
     .superRefine((v, ctx) => {
-      if (v.runWindow === undefined && v.leaseSeconds === undefined && v.immediateLimit === undefined && v.excerptRetentionDays === undefined && v.opinionScale === undefined) {
+      if (Object.values(v).every(value => value === undefined)) {
         ctx.addIssue({ code: 'custom', path: ['runWindow'], message: 'required' });
       }
       if (v.runWindow !== undefined && parseRunWindow(v.runWindow) === null) ctx.addIssue({ code: 'custom', path: ['runWindow'], message: 'malformed' });
@@ -58,14 +70,15 @@ export type QueueInput<Op extends QueueOp> = z.infer<(typeof QUEUE_INPUT_SCHEMAS
 export const QUEUE_INPUT_KEYS = {
   requestCreate: ['roundId', 'priority', 'immediate', 'engineProfileRef', 'maxAttempts'],
   requestCancel: ['id', 'reason'],
-  queueSettingsUpdate: ['runWindow', 'leaseSeconds', 'immediateLimit', 'excerptRetentionDays', 'opinionScale'],
+  requestRestore: ['id'],
+  queueSettingsUpdate: ['runWindow', 'leaseSeconds', 'immediateLimit', 'excerptRetentionDays', 'opinionScale', 'engineProfiles', 'defaultEngineProfile'],
   excerptAccessSet: ['sourceOwner', 'actorId', 'allowed'],
   excerptDelete: ['scope', 'id', 'reason'],
 } as const satisfies Record<QueueOp, readonly string[]>;
 
 export const DEFAULT_MAX_ATTEMPTS = MAX_ATTEMPTS_DEFAULT;
 
-const KNOWN = ['required', 'too_long', 'malformed', 'duplicate_key', 'too_many'];
+const KNOWN = ['required', 'too_long', 'malformed', 'duplicate', 'duplicate_key', 'too_many'];
 function fieldErrors(error: z.ZodError): FieldError[] {
   const seen = new Set<string>();
   const out: FieldError[] = [];

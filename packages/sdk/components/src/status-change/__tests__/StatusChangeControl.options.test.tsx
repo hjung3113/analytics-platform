@@ -1,3 +1,4 @@
+import { StrictMode } from 'react';
 import { afterAll, afterEach, beforeAll, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -6,7 +7,7 @@ import { House } from 'lucide-react';
 import { createRegistry, I18nProvider, PlatformProvider, usePlatform } from '@ap/kernel';
 import { useLeaveRequest } from '@ap/kernel/host';
 import { noContext, testAdapter, testSession, testSpace } from '@ap/kernel/testing';
-import { StatusChangeControl, type StatusChangeControlProps, type StatusChangeResult } from '../../index';
+import { KernelFormSurfaceHost, StatusChangeControl, type StatusChangeControlProps, type StatusChangeResult } from '../../index';
 
 afterEach(cleanup);
 beforeAll(() => {
@@ -94,7 +95,7 @@ describe('StatusChangeControl confirmDiscard', () => {
 
     expect(confirmDialog()).not.toBeNull();
     expect(panel()).not.toBeNull();
-    expect(screen.getByRole('alertdialog', { name: '작성 중인 상태 변경을 버릴까요?' })).toBeVisible();
+    expect(screen.getByRole('alertdialog', { name: '작성 중인 내용을 버릴까요?' })).toBeVisible();
     await user.click(screen.getByRole('button', { name: '버리기' }));
     await dialogFocusReturn();
 
@@ -140,8 +141,8 @@ describe('StatusChangeControl confirmDiscard', () => {
     expect(trigger()).toHaveFocus();
   });
 
-  it.each(CLOSE_METHODS)('without the prop, %s discards input at once', async (method) => {
-    const { user } = renderControl();
+  it.each(CLOSE_METHODS)('with confirmDiscard false, %s discards input at once', async (method) => {
+    const { user } = renderControl({ confirmDiscard: false });
     await openTarget(user, 'Accept');
     await user.type(reasonField(), 'Discard me');
     await close(user, method);
@@ -199,7 +200,7 @@ describe('StatusChangeControl confirmDiscard', () => {
     await user.click(screen.getByRole('button', { name: 'Change status' }));
     await user.click(screen.getByRole('radio', { name: 'Return' }));
     await user.click(screen.getByRole('button', { name: 'Cancel' }));
-    expect(screen.getByRole('alertdialog', { name: 'Discard this status change?' })).toBeVisible();
+    expect(screen.getByRole('alertdialog', { name: 'Discard what you were writing?' })).toBeVisible();
     expect(screen.getByRole('button', { name: 'Discard' })).toBeVisible();
     expect(screen.getByRole('button', { name: 'Keep editing' })).toBeVisible();
   });
@@ -237,11 +238,27 @@ describe('StatusChangeControl confirmDiscard and the address (rq12 Q48)', () => 
     const props: StatusChangeControlProps = { current: { label: 'Pending review', tone: 'neutral' }, targets, onSubmit: vi.fn().mockResolvedValue('ok'), ...overrides };
     const user = userEvent.setup();
     render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}>
-      <StatusChangeControl {...props} /><OtherRow /><LeaveQuestion />
+      <KernelFormSurfaceHost><StatusChangeControl {...props} /><OtherRow /><LeaveQuestion /></KernelFormSurfaceHost>
     </PlatformProvider></I18nProvider>);
     return { user };
   }
   const leaveQuestion = () => screen.queryByRole('dialog', { name: 'Leave question' });
+
+  it('keeps document protection and allows address changes without an installed presenter', async () => {
+    window.history.replaceState(null, '', START);
+    onTestFinished(() => window.history.replaceState(null, '', '/'));
+    const user = userEvent.setup();
+    render(<StrictMode><I18nProvider><PlatformProvider adapter={adapter} registry={registry}>
+      <StatusChangeControl current={{ label: 'Pending review', tone: 'neutral' }} targets={targets} onSubmit={vi.fn()} />
+      <OtherRow />
+    </PlatformProvider></I18nProvider></StrictMode>);
+    await openTarget(user, 'Accept');
+    await user.type(reasonField(), 'Half-written reason');
+    expect(window.dispatchEvent(new Event('beforeunload', { cancelable: true }))).toBe(false);
+    await user.click(screen.getByRole('button', { name: 'Other row' }));
+    expect(address()).toBe(OTHER_ROW);
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+  });
 
   it('holds an address change while a target is chosen and asks; staying keeps the reason, leaving discards it', async () => {
     const { user } = renderInPlatform({ confirmDiscard: true });
@@ -308,8 +325,8 @@ describe('StatusChangeControl confirmDiscard and the address (rq12 Q48)', () => 
     expect(address()).toBe(OTHER_ROW);
   });
 
-  it('without the prop, an address change never asks', async () => {
-    const { user } = renderInPlatform();
+  it('with confirmDiscard false, an address change never asks', async () => {
+    const { user } = renderInPlatform({ confirmDiscard: false });
     await openTarget(user, 'Accept');
     await user.type(reasonField(), 'Unguarded reason');
     await user.click(screen.getByRole('button', { name: 'Other row' }));

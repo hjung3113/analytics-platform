@@ -1,7 +1,7 @@
 import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { useMenuFetch, useMenuQuery, usePlatform } from '@ap/kernel';
 import { Button, Input, SearchInput, useImeEnterGuard } from '@ap/ui';
-import { useCopy } from '../copy';
+import { useCopy } from '../messages';
 import { questEndpoint, questSearchEndpoint, type Quest } from '../endpoints';
 import { questPresentation } from '../model';
 import { Field } from './parts';

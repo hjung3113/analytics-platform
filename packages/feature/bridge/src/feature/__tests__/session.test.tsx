@@ -6,7 +6,7 @@ import { setFeatureApi } from '../../feature-api';
 const platform = { adapter: {} as PlatformAdapter, revision: 1, user: { id: 'u1' } as { id: string } | null };
 vi.mock('@ap/kernel', () => ({ usePlatform: () => platform }));
 
-const { featureQueryClient, unauthorizedReporter, useFeatureSession, resetFeatureSessionForTests } = await import('../session');
+const { featureQueryClient, retireFeatureSession, unauthorizedReporter, useFeatureSession, resetFeatureSessionForTests } = await import('../session');
 const { registerSessionDraft, takeSessionDraft } = await import('@ap/feature-screens/global-screens/core');
 
 const identity = () => [platform.adapter, platform.revision, platform.user?.id ?? null] as const;
@@ -119,5 +119,29 @@ describe('session-expiry drafts (#1887)', () => {
     expect(takeSessionDraft('voc-compose')).toBeNull();
     signInAgain(hook, 'u1'); // deleted, not only hidden from u2
     expect(takeSessionDraft('voc-compose')).toBeNull();
+  });
+
+  it('host-confirmed loss saves only the matching session’s mounted drafts and clears its feature data once', () => {
+    const onSessionLost = withApi();
+    const hook = renderHook(() => useFeatureSession());
+    const read = vi.fn(() => ({ title: 'typed' }));
+    unregister = registerSessionDraft('voc-compose', read);
+    featureQueryClient.setQueryData(['rows'], 1);
+
+    act(() => retireFeatureSession({} as PlatformAdapter));
+    expect(hook.result.current.status).toBe('ready');
+    expect(read).not.toHaveBeenCalled();
+    expect(featureQueryClient.getQueryData(['rows'])).toBe(1);
+
+    act(() => {
+      retireFeatureSession(platform.adapter);
+      retireFeatureSession(platform.adapter);
+    });
+    expect(hook.result.current.status).toBe('retired');
+    expect(read).toHaveBeenCalledOnce();
+    expect(featureQueryClient.getQueryCache().getAll()).toHaveLength(0);
+    expect(onSessionLost).not.toHaveBeenCalled();
+    signInAgain(hook, 'u1');
+    expect(takeSessionDraft('voc-compose')).toEqual({ title: 'typed' });
   });
 });

@@ -1,7 +1,7 @@
 import type { AddressStateStore, PlatformAdapter, SavedViewStore, ShareSnapshotStore } from '@ap/contracts';
 import { createHttpAdapter } from '../adapter.js';
 import { newRequestId } from '../calls/correlation.js';
-import { createSessionStore, readBootstrap } from './session.js';
+import { createSessionStore, readBootstrap, type SessionLossDetails } from './session.js';
 import { createTransport } from '../calls/transport.js';
 import { createHttpSavedViews, type ImportLocal } from '../saved-views/store.js';
 import { createHttpAddressStates } from '../address-states/store.js';
@@ -9,6 +9,8 @@ import { createHttpShareSnapshots } from '../share-snapshots/store.js';
 
 export type HttpAdapterOptions = {
   fetch?: typeof fetch;
+  /** Override the browser XHR factory for upload transport tests. */
+  createUploadXhr?: () => XMLHttpRequest;
   /** Origin prefix of every request; `''` (default) is the same origin. */
   base?: string;
   /** `session-state` poll interval while someone is subscribed. Default 5 min. */
@@ -17,16 +19,18 @@ export type HttpAdapterOptions = {
   timeoutMs?: number;
   /** `recordUsage`, `reportClientError`. Default 10 s. */
   fireAndForgetTimeoutMs?: number;
-  /** The session is gone and a re-bootstrap answered 401: the host sends the person to log in. */
-  onSessionLost?: () => void;
+  /** Re-bootstrap or the host confirmed session loss. The host signs in again, with optional recovery guidance. */
+  onSessionLost?: (details?: SessionLossDetails) => void;
 };
 
 export type BootstrapResult =
   /**
    * `store` and `importLocal` share the adapter's transport, session and CSRF token (ADR-0099). `importLocal` is not part of the
    * `SavedViewStore` port: only the real assembly's one-time browser-local import calls it.
+   * `bootstrapHttpAdapter` provides `confirmSessionLoss` so the host can report an independent authentication failure
+   * through the same session store. Other injected bootstrap implementations may omit it.
    */
-  | { kind: 'ready'; adapter: PlatformAdapter; store: SavedViewStore; importLocal: ImportLocal; shareSnapshots: ShareSnapshotStore; addressStates: AddressStateStore }
+  | { kind: 'ready'; adapter: PlatformAdapter; store: SavedViewStore; importLocal: ImportLocal; shareSnapshots: ShareSnapshotStore; addressStates: AddressStateStore; confirmSessionLoss?: () => void }
   | { kind: 'login' }
   | { kind: 'unavailable'; correlationId: string }
   /** 429: the rate limit is full. `retryAfterSeconds` is the server's `Retry-After` when it sent a parseable delay in seconds (#1179). */
@@ -39,7 +43,11 @@ export type BootstrapResult =
 export async function bootstrapHttpAdapter(options: HttpAdapterOptions = {}): Promise<BootstrapResult> {
   const timeoutMs = options.timeoutMs ?? 30_000;
   try {
-    const transport = createTransport({ fetch: options.fetch ?? ((input, init) => globalThis.fetch(input, init)), base: options.base ?? '' });
+    const transport = createTransport({
+      fetch: options.fetch ?? ((input, init) => globalThis.fetch(input, init)),
+      base: options.base ?? '',
+      createUploadXhr: options.createUploadXhr,
+    });
     const read = await readBootstrap(transport, timeoutMs);
     if (read.kind === 'login') return { kind: 'login' };
     if (read.kind === 'throttled') {
@@ -55,6 +63,7 @@ export async function bootstrapHttpAdapter(options: HttpAdapterOptions = {}): Pr
       kind: 'ready', adapter, store: savedViews.store, importLocal: savedViews.importLocal,
       shareSnapshots: createHttpShareSnapshots(context),
       addressStates: createHttpAddressStates(context),
+      confirmSessionLoss: store.confirmSessionLoss,
     };
   } catch {
     return { kind: 'unavailable', correlationId: newRequestId() };

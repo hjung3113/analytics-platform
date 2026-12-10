@@ -79,7 +79,7 @@ Exception: a change to how a menu screen presents its information needs 2–3 va
 
 Bug fixes and moving an already confirmed look are exempt. A confirmed variant is the spec; a departure needs the owner's OK in the PR body. Discard prototype code and keep the decision in the issue or ADR.
 
-The procedure for designing a new screen (Requirements → IA → Screen Spec → Wireframe → Open Decisions) is `.agents/skills/analysis-platform-wireframe/SKILL.md`.
+The procedure for building a new read-only analysis menu screen, from its questions and data to its look, is the `menu-dev` skill (`.agents/skills/menu-dev/SKILL.md`); it records every decision in the menu spec.
 
 ## Agent assets
 

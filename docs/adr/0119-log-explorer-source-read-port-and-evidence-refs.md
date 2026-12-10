@@ -2,7 +2,7 @@
 
 상태: **Decided (2026-11-07, 소유자 답 반영 — 토큰 호출·내보내기 허용, 근거 위치 넘기기 이번 릴리스).** 결정자: 소유자(2026-11-07). 초안: 설계 레인, 근거 [#1344](https://github.com/hjung3113/analytics-platform/issues/1344), 설계 [`log-explorer`](../design/features/log-explorer/README.md).
 
-개정: 결정 1·3은 사람 등록 항목에 사람이 올린 로그 파일에 한해 [ADR-0182](0182-person-attached-log-evidence-files.md)가 바꾼다(2026-12-08): 그 파일은 첨부로 보관하고 항목의 읽기 권한으로 열며 열람마다 감사한다. Source 근거 위치는 그대로다.
+개정: 결정 1·3은 사람 등록 항목에 사람이 올린 로그 파일에 한해 [ADR-0182](0182-person-attached-log-evidence-files.md)가 바꾼다(2026-12-08): 그 파일은 첨부로 보관하고 항목의 읽기 권한으로 열며 열람마다 감사한다. 같은 결정 1·3은 Round에 사람이 올린 받은 로그에 한해 [ADR-0184](0184-received-logs-stored-as-archive-attachments.md)가 더 바꾼다(2026-12-09): 압축 첨부로 보관하고 Round의 읽기 권한으로 열며 열람마다 감사한다. Source 근거 위치는 그대로다.
 
 ## 배경
 

@@ -1,15 +1,15 @@
 import { useEffect, useId, useMemo, useState } from 'react';
 import { X } from 'lucide-react';
 import { PlatformLink, useI18n, useMenuFetch, useMenuQuery, usePlatform, usePlatformQuery, useRecentVisits } from '@ap/kernel';
-import { PageKeyWarning, PlatformPage, usePageKeyRules } from '@ap/components';
+import { OutcomeView, PageKeyWarning, PlatformPage, usePageKeyRules } from '@ap/components';
 import { Button, Callout, Checkbox, EmptyState, ListToolbar, ObjectRow, RadioGroup, RadioGroupItem, SearchInput, Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue, useImeEnterGuard } from '@ap/ui';
-import { isAnswered, type ApiResponse } from '@ap/contracts';
+import type { ApiResponse } from '@ap/contracts';
 import { isUuid, itemDetailEndpoint, modelProfileEndpoint, searchEndpoint, searchSuggestEndpoint, type ItemDetail, type ModelProfileData, type SearchDirection, type SearchKind, type SearchRelation } from '../../endpoints';
 import { EventKeyPicker } from '../items/EventKeyPicker';
 import { OwnerChip, StateBadges, TypeBadge } from '../items/ItemBadges';
 import { searchMessages as s } from '../../messages';
 import { parseSearchAddress, plainQuery, recentKnowledgeTargets, SEARCH_KEY_RULES, SEARCH_KIND_LABEL } from './searchModel';
-import { SearchFailure, SearchMore, SearchRows } from './SearchResults';
+import { SearchMore, SearchOutcome, SearchRows } from './SearchResults';
 function useSuggestions(text: string) {
   const [debounced, setDebounced] = useState('');
   useEffect(() => { const timer = setTimeout(() => setDebounced(text.trim().slice(0, 200)), 200); return () => clearTimeout(timer); }, [text]);
@@ -46,11 +46,10 @@ type RecentOverview = { items: ItemDetail[]; models: ModelProfileData[] };
 function apiFailure(response: ApiResponse<unknown>): ApiResponse<RecentOverview> {
   return { ...response, data: null } as ApiResponse<RecentOverview>;
 }
-function RecentSections({ data, loading, failed }: { data: RecentOverview | null; loading: boolean; failed: boolean }) {
+function RecentSections({ data, loading }: { data: RecentOverview | null; loading: boolean }) {
   const { tx } = useI18n(), { linkTo } = usePlatform();
   return <div className="grid gap-4">
     {loading && <p role="status" className="text-sm text-text-secondary">{tx(s.recentLoading)}</p>}
-    {failed && <p role="alert" className="text-sm text-text-danger-label">{tx(s.recentFailed)}</p>}
     {data && data.items.length > 0 && <section aria-label={tx(s.recentItems)} className="overflow-clip rounded-md border border-border-subtle bg-surface-card">
       <ListToolbar title={tx(s.recentItems)} />
       {data.items.slice(0, 5).map(detail => <ObjectRow key={detail.item.id} density="default"
@@ -111,7 +110,7 @@ export default function KnowledgeSearch() {
   const ime = useImeEnterGuard();
   if (draft.applied !== q) setDraft({ applied: q, text: q });
   const query = useMenuQuery(searchEndpoint, address.params, address.active && !keys.invalid);
-  const response = query.response, data = response && isAnswered(response.outcome) ? response.data : null;
+  const response = query.response, data = response?.outcome === 'ok' ? response.data : null;
   const interpretationKey = JSON.stringify([q, relation, kind]);
   const [interpretation, setInterpretation] = useState<{ key: string; direction: SearchDirection | null }>({ key: '', direction: null });
   if (data && (interpretation.key !== interpretationKey || JSON.stringify(interpretation.direction) !== JSON.stringify(data.interpretation.direction))) {
@@ -151,7 +150,9 @@ export default function KnowledgeSearch() {
         <Button type="button" variant="ghost" size="icon-xs" aria-label={tx(s.turnOffDirection)} onClick={clearDirection}><X className="size-3" aria-hidden /></Button>
         </span><Button type="button" variant="link" size="sm" onClick={reset}>{tx(s.resetFilters)}</Button></div>}
       {keys.invalid ? <PageKeyWarning sentences={keys.sentences} onRecover={keys.recover} /> : !address.active ? <>
-        <RecentSections data={history.response?.outcome === 'ok' ? history.response.data : null} loading={hasHistoryTargets && history.status === 'loading'} failed={hasHistoryTargets && history.response !== null && history.response.outcome !== 'ok'} />
+        {hasHistoryTargets && history.response
+          ? <OutcomeView compact response={history.response} onRetry={history.refetch}>{data => <RecentSections data={data} loading={false} />}</OutcomeView>
+          : <RecentSections data={null} loading={hasHistoryTargets && history.status === 'loading'} />}
         <section aria-label={tx(s.modelBrowser)} className="rounded-md border border-border-subtle bg-surface-card p-4">
           <p className="text-sm text-text-secondary">{tx(s.browseByModel)}</p>
           <Button asChild variant="link" size="sm"><PlatformLink href={linkTo('log-knowledge-models')}>{tx(s.modelBrowser)}</PlatformLink></Button>
@@ -165,9 +166,10 @@ export default function KnowledgeSearch() {
         </div>} />
         {filtersOpen && <div id={`${uid}-filters`} className="flex flex-wrap items-end gap-3 border-b border-border-subtle p-3"><div className="w-28"><KindSelect compact value={address.params.kind ?? 'all'} onChange={next => setPage({ kind: next })} /></div>{!direction && <Button type="button" size="sm" variant="link" onClick={reset}>{tx(s.resetFilters)}</Button>}</div>}
         {!response ? <p role="status" className="p-6 text-center text-sm text-text-secondary">{tx(s.searching)}</p>
-          : !data ? <SearchFailure retry={query.refetch} />
-          : data.items.length === 0 ? <EmptyState size="sm" title={tx(s.noMatch)} body={tx(s.noMatchBody)} />
-          : <><SearchRows items={data.items} lag={lag} />{query.status === 'done' && <SearchMore key={JSON.stringify([address.params, query.completedAt])} params={address.params} data={data} restart={query.refetch} />}</>}
+          : <SearchOutcome response={response} onRetry={query.refetch} emptyText={tx(s.noMatch)}>{result =>
+            !result?.items.length ? <EmptyState size="sm" title={tx(s.noMatch)} body={tx(s.noMatchBody)} />
+              : <><SearchRows items={result.items} lag={lag} />{query.status === 'done' && <SearchMore key={JSON.stringify([address.params, query.completedAt])} params={address.params} data={result} restart={query.refetch} />}</>
+          }</SearchOutcome>}
       </section>
       {direction && address.params.includeOpposite && data?.opposite && <section aria-label={tx(s.opposite)} className="overflow-clip rounded-md border border-border-subtle bg-surface-card">
         <ListToolbar title={tx(s.opposite)} />

@@ -179,7 +179,7 @@ describe('TaskListRoute My Tasks view', () => {
 
   it.each([
     { view: 'my' as const, title: '내 Task' },
-    { view: 'backlog' as const, title: 'Tasks' },
+    { view: 'backlog' as const, title: '전체 Task' },
   ])('shows the $title toolbar with a count', async ({ view, title }) => {
     renderWithClient(<TasksRouteView search={{ view }} />);
 

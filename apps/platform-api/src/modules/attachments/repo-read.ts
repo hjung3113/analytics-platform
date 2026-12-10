@@ -3,12 +3,15 @@
 // workspace_id column) and to active rows unless `includeArchived` (a reader that must show a cited file as gone). No
 // storage key is returned.
 
-import { sql } from 'drizzle-orm';
+import { type SQL, sql } from 'drizzle-orm';
 
 import type { Db } from '../../db/client.js';
 import type { Tx } from '../../db/tx.js';
 import type { AttachmentParentKind } from './parent-kinds.js';
 import type { UploadIntakeProfile } from './upload-part.js';
+
+/** A linked file is deleted when its attachment row is archived. */
+export const attachmentArchivedSql = (row: SQL) => sql`${row}.archived_at is not null`;
 
 export interface ParentAttachmentRow {
   id: string;
@@ -39,11 +42,11 @@ export async function listAttachmentsByParent(
     archived: boolean;
   }>(sql`
     select id, name, size_bytes, mime_type, uploaded_by_actor_id, linked_at, sha256, intake_profile,
-           archived_at is not null as archived
-      from voc.voc_attachments
+           ${attachmentArchivedSql(sql`a`)} as archived
+      from voc.voc_attachments a
      where parent_kind = ${input.parentKind}
        and parent_id = ${input.parentId}
-       ${input.includeArchived ? sql`` : sql`and archived_at is null`}
+       ${input.includeArchived ? sql`` : sql`and not (${attachmentArchivedSql(sql`a`)})`}
        and storage_key like ${`${input.workspaceId}/%`}
      order by linked_at asc, id asc
   `);

@@ -1,3 +1,5 @@
+import type { ApiResponse } from '../adapter/response.js';
+
 /** Dynamic data nodes are never Registry entries (ADR-0118). Targets carry stable object ids only. */
 export type HierarchyNode = {
   id: string;
@@ -19,9 +21,17 @@ export type HierarchySource = {
 
 /** Adapters may reject with the equivalent plain object across package copies. */
 export class HierarchyFailure extends Error {
-  constructor(readonly kind: 'forbidden' | 'deleted' | 'error', message: string = kind) {
+  /** Optional failed read envelope. HierarchyNav uses the shared outcome state when supplied. */
+  declare readonly response?: ApiResponse<unknown>;
+
+  constructor(
+    readonly kind: 'forbidden' | 'deleted' | 'error',
+    message: string = kind,
+    response?: ApiResponse<unknown>,
+  ) {
     super(message);
     this.name = 'HierarchyFailure';
+    if (response) this.response = response;
   }
 }
 

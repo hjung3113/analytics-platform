@@ -53,7 +53,7 @@ export function ReporterVocDetail({
 }: ReporterVocDetailProps): React.ReactElement {
   const { data, isLoading, isError, error } = useVocDetail(vocId);
   const me = useSignedInActor();
-  // The composer takes the full session read; the flat `useSignedInActor()` result above keeps the ownership guard.
+  // The composer and ownership guard use two projections of the same session read.
   const session = useMeBridge();
   const { actors } = useWorkspaceActors();
   const actorNamesById = React.useMemo(

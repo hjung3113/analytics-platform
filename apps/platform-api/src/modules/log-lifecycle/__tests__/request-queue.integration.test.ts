@@ -20,6 +20,7 @@ import { buildServer } from '../../../server.js';
 import { insertActorRow } from '../../../test-support/actor-fixtures.js';
 import { loginAs } from '../../../test-support/auth.js';
 import { hashToken } from '../../api-tokens/token-format.js';
+import { AUDIT_ACTION_BY_EVENT_TYPE } from '../../platform-port/audit-actions.js';
 import { toCodeKey } from '../../log-knowledge/index.js';
 import { purgeExpiredExcerpts } from '../excerpt-purge-job.js';
 import { sampleManifestDigest } from '../domain/sample-set.js';
@@ -103,7 +104,7 @@ describe.skipIf(!runIntegration)('validation request queue (#1445 d)', { timeout
     return { id, cookie, csrf: boot.json<{ csrfToken: string }>().csrfToken };
   }
 
-  async function act(action: string, input: Record<string, unknown>, opts: { who?: Person; token?: string; expectedVersion?: string } = {}): Promise<Answer> {
+  async function act(action: string, input: Record<string, unknown>, opts: { who?: Person; token?: string; expectedVersion?: string; key?: string } = {}): Promise<Answer> {
     const who = opts.who ?? admin;
     const headers = opts.token
       ? { 'content-type': 'application/json', ...bearer(opts.token) }
@@ -112,7 +113,7 @@ describe.skipIf(!runIntegration)('validation request queue (#1445 d)', { timeout
       method: 'POST',
       url: '/api/v1/menu-action',
       headers,
-      payload: JSON.stringify({ action: `logLifecycle.${action}`, context: {}, input, idempotencyKey: randomUUID(), ...(opts.expectedVersion === undefined ? {} : { expectedVersion: opts.expectedVersion }) }),
+      payload: JSON.stringify({ action: `logLifecycle.${action}`, context: {}, input, idempotencyKey: opts.key ?? randomUUID(), ...(opts.expectedVersion === undefined ? {} : { expectedVersion: opts.expectedVersion }) }),
     });
     expect(res.statusCode, res.body).toBe(200);
     return res.json<Answer>();
@@ -333,6 +334,156 @@ describe.skipIf(!runIntegration)('validation request queue (#1445 d)', { timeout
     });
   });
 
+  describe('unclaimed execution profiles (#3524)', () => {
+    let profile: string;
+    const openWindow = { timezone: 'UTC', weekday: { fromHour: 0, toHour: 24 }, weekendAllDay: true };
+
+    async function seedQueued(roundId: string, ref: string | null, ageSeconds = 601, delaySeconds = 0) {
+      return (await sql(`
+        insert into log_lifecycle.execution_request
+          (workspace_id, round_id, requested_by_actor_id, idempotency_key, priority, request_digest, engine_profile_ref,
+           created_at, updated_at, not_before)
+        values ($1, $2, $3, $4, 1, $5, $6, now() - make_interval(secs => $7),
+          now() - make_interval(secs => $7), now() + make_interval(secs => $8))
+        returning id
+      `, [WORKSPACE_ID, roundId, admin.id, randomUUID(), H('a'), ref, ageSeconds, delaySeconds])).rows[0].id as string;
+    }
+
+    async function status() {
+      return (await read('queueStatus', {}, user)).data.unclaimedProfiles;
+    }
+
+    beforeEach(async () => {
+      profile = `${TAG} VF ${n++}`;
+      expect(await act('queueSettingsUpdate', { runWindow: openWindow, leaseSeconds: 300 })).toMatchObject({ outcome: 'ok' });
+    });
+
+    it('lists an old eligible request with no prior claim', async () => {
+      const { roundId } = await makeRound();
+      await seedQueued(roundId, profile);
+      expect(await status()).toEqual([profile]);
+    });
+
+    it('suppresses the exact profile of a recent worker claim', async () => {
+      const { roundId } = await makeRound();
+      const id = await seedQueued(roundId, profile, 900);
+      await seedQueued(roundId, profile);
+      const claimed = await post(workerA, '/claim', { engineProfiles: [profile] });
+      expect(claimed.statusCode, claimed.body).toBe(200);
+      expect(claimed.json().request.id).toBe(id);
+      expect(await status()).toEqual([]);
+    });
+
+    // A request of the profile that failed after its worker started it `minutesAgo` minutes ago: no lease left, only the attempt remains.
+    async function seedFinishedAttempt(roundId: string, minutesAgo: number) {
+      await sql(`
+        with historical_request as (
+          insert into log_lifecycle.execution_request
+            (workspace_id, round_id, requested_by_actor_id, idempotency_key, priority, request_digest,
+             engine_profile_ref, state, attempt_count, created_at, updated_at, ended_at)
+          values ($1, $2, $3, $4, 1, $5, $6, 'failed', 1, now() - make_interval(mins => $8 + 1), now(), now())
+          returning id
+        )
+        insert into log_lifecycle.execution_attempt
+          (workspace_id, request_id, attempt_no, worker_actor_id, input_manifest_digest, outcome, started_at, ended_at)
+        select $1, id, 1, $7, $5, 'failed', now() - make_interval(mins => $8), now() from historical_request
+      `, [WORKSPACE_ID, roundId, admin.id, randomUUID(), H('a'), profile, systemA, minutesAgo]);
+    }
+
+    it('suppresses the profile while the most recent finished claim is inside the lookback', async () => {
+      const { roundId } = await makeRound();
+      await seedQueued(roundId, profile);
+      await seedFinishedAttempt(roundId, 9);
+      expect(await status()).toEqual([]);
+    });
+
+    it('lists the profile again after the most recent claim ages out', async () => {
+      const { roundId } = await makeRound();
+      await seedQueued(roundId, profile);
+      await seedFinishedAttempt(roundId, 11);
+      expect(await status()).toEqual([profile]);
+    });
+
+    it('stays quiet while a worker holds a live lease on the profile, but not once the lease is gone', async () => {
+      const { roundId } = await makeRound();
+      await seedQueued(roundId, profile);
+      // A long run: the attempt started before the lookback but the lease is still being renewed.
+      const seedLeased = async (leaseSeconds: number) => sql(`
+        with leased as (
+          insert into log_lifecycle.execution_request
+            (workspace_id, round_id, requested_by_actor_id, idempotency_key, priority, request_digest, engine_profile_ref,
+             state, attempt_count, claimed_by_actor_id, lease_expires_at, created_at, updated_at)
+          values ($1, $2, $3, $4, 1, $5, $6, 'claimed', 1, $7, now() + make_interval(secs => $8),
+            now() - interval '40 minutes', now())
+          returning id
+        )
+        insert into log_lifecycle.execution_attempt
+          (workspace_id, request_id, attempt_no, worker_actor_id, input_manifest_digest, started_at)
+        select $1, id, 1, $7, $5, now() - interval '30 minutes' from leased
+      `, [WORKSPACE_ID, roundId, admin.id, randomUUID(), H('a'), profile, systemA, leaseSeconds]);
+      await seedLeased(120);
+      expect(await status()).toEqual([]);
+      await sql(`update log_lifecycle.execution_request set lease_expires_at = now() - interval '1 minute', row_version = row_version + 1
+        where workspace_id = $1 and engine_profile_ref = $2 and state = 'claimed'`, [WORKSPACE_ID, profile]);
+      expect(await status()).toEqual([profile]);
+    });
+
+    it('allows a new request time to be claimed', async () => {
+      await seedQueued((await makeRound()).roundId, profile, 450);
+      expect(await status()).toEqual([]);
+    });
+
+    it('suppresses a request outside the run window', async () => {
+      expect(await act('queueSettingsUpdate', { runWindow: { ...openWindow, weekday: { fromHour: 0, toHour: 0 }, weekendAllDay: false } })).toMatchObject({ outcome: 'ok' });
+      await seedQueued((await makeRound()).roundId, profile);
+      expect(await status()).toEqual([]);
+    });
+
+    it('suppresses a request before its due time', async () => {
+      await seedQueued((await makeRound()).roundId, profile, 900, 300);
+      expect(await status()).toEqual([]);
+    });
+
+    it('suppresses a request whose round is closed', async () => {
+      const { roundId } = await makeRound();
+      await seedQueued(roundId, profile);
+      expect((await act('roundClose', { id: roundId }, { expectedVersion: '1' })).outcome).toBe('ok');
+      expect(await status()).toEqual([]);
+    });
+
+    it('does not disclose the profile of a Round the viewer cannot see', async () => {
+      const { roundId, modelId } = await makeRound();
+      await seedQueued(roundId, profile);
+      expect(await status()).toEqual([profile]);
+      await sql("update knowledge.equipment_model set access_mode = 'restricted' where id = $1", [modelId]);
+      expect(await status()).toEqual([]);
+    });
+
+    it('excludes unprofiled requests', async () => {
+      await seedQueued((await makeRound()).roundId, null);
+      expect(await status()).toEqual([]);
+    });
+
+    it('compares profile case and whitespace exactly', async () => {
+      const { roundId } = await makeRound();
+      await seedQueued(roundId, profile);
+      const claimed = await post(workerA, '/claim', { engineProfiles: [profile] });
+      expect(claimed.statusCode, claimed.body).toBe(200);
+      await seedQueued(roundId, profile.toLowerCase());
+      await seedQueued(roundId, ` ${profile} `);
+      const result = await status();
+      expect(result).toHaveLength(2);
+      expect(result).toEqual(expect.arrayContaining([profile.toLowerCase(), ` ${profile} `]));
+    });
+
+    it('caps distinct profiles and keeps the longest waits first', async () => {
+      const { roundId } = await makeRound();
+      await Promise.all(Array.from({ length: 51 }, (_, index) => seedQueued(roundId, `${profile}-${index}`, 1_200 - 10 * index)));
+      await seedQueued(roundId, `${profile}-0`, 1_201);
+      expect(await status()).toEqual(Array.from({ length: 50 }, (_, index) => `${profile}-${index}`));
+    });
+  });
+
   describe('Round validation summaries (SER-25)', () => {
     async function summaries(round: Awaited<ReturnType<typeof makeRound>>, expected: string) {
       const models = await read('models', { filters: [{ id: 'id', op: 'in', value: [round.modelId] }] });
@@ -450,6 +601,182 @@ describe.skipIf(!runIntegration)('validation request queue (#1445 d)', { timeout
       expect(late.statusCode).toBe(409);
       expect(late.json().code).toBe('queue.lease_lost');
       expect((await attempts(request.id))[0]?.outcome).toBe('lease_expired');
+    });
+  });
+
+  describe('restore', () => {
+    async function cancelQueued(id: string, expectedVersion: string, reason?: string) {
+      const answer = await act('requestCancel', { id, ...(reason === undefined ? {} : { reason }) }, { expectedVersion });
+      expect(answer).toMatchObject({ outcome: 'ok', version: '2', data: { requestId: id, version: '2' } });
+      return '2';
+    }
+
+    it('records queued cancellation and allows an omitted reason but rejects a blank reason', async () => {
+      const { roundId } = await makeRound();
+      const { id, version } = await makeRequest(roundId);
+      expect(fe(await act('requestCancel', { id, reason: '  ' }, { expectedVersion: version }))).toEqual(['reason:required']);
+      await cancelQueued(id, version);
+      expect(await requestRow(id)).toMatchObject({ state: 'cancelled', cancelled_from: 'queued', cancel_reason: null });
+    });
+
+    it('requires the post-claim version and a reason, then records claimed cancellation and refuses restore', async () => {
+      const { roundId } = await makeRound();
+      const { id, version } = await makeRequest(roundId);
+      expect((await claim()).json()).toMatchObject({ request: { id } });
+      const claimedVersion = String((await requestRow(id)).row_version);
+      expect(await act('requestCancel', { id }, { expectedVersion: version })).toMatchObject({ outcome: 'conflict', version: claimedVersion });
+      expect(fe(await act('requestCancel', { id }, { expectedVersion: claimedVersion }))).toEqual(['reason:required']);
+      const cancelled = await act('requestCancel', { id, reason: 'stop' }, { expectedVersion: claimedVersion });
+      expect(cancelled).toMatchObject({ outcome: 'ok', version: '3', data: { requestId: id, version: '3' } });
+      const before = await requestRow(id);
+      expect(before).toMatchObject({ state: 'cancelled', cancelled_from: 'claimed', cancel_reason: 'stop' });
+      expect(fe(await act('requestRestore', { id }, { expectedVersion: '3' }))).toEqual(['id:illegal_transition']);
+      expect(await requestRow(id)).toEqual(before);
+      expect((await audit(id)).map((e) => e.event_type)).not.toContain('lifecycle.request.restored');
+    });
+
+    it('restores queue position, clears cancellation fields, and makes the original request claimable again', async () => {
+      const { roundId } = await makeRound();
+      const { id, version } = await makeRequest(roundId, { priority: 2, maxAttempts: 4 });
+      const original = await requestRow(id);
+      const cancelledVersion = await cancelQueued(id, version, 'sample replaced');
+      expect(await requestRow(id)).toMatchObject({ cancelled_from: 'queued', cancel_reason: 'sample replaced', ended_at: expect.any(Date) });
+      expect((await claim()).statusCode).toBe(204);
+      await makeRequest(roundId, { priority: 2 });
+      expect(await act('requestRestore', { id }, { expectedVersion: cancelledVersion })).toMatchObject({
+        outcome: 'ok', data: { requestId: id, version: '3' }, version: '3',
+      });
+      expect(await requestRow(id)).toMatchObject({
+        state: 'queued', cancelled_from: null, cancel_reason: null, ended_at: null, row_version: 3,
+        attempt_count: original.attempt_count, created_at: original.created_at, priority: original.priority,
+        not_before: original.not_before, max_attempts: original.max_attempts,
+      });
+      expect((await claim()).json()).toMatchObject({ request: { id } });
+    });
+
+    it('keeps the engine profile and needs no catalog entry', async () => {
+      const { roundId } = await makeRound();
+      const profile = 'VF stable', otherProfile = 'VF canary';
+      expect((await act('queueSettingsUpdate', { engineProfiles: [profile, otherProfile] })).outcome).toBe('ok');
+      const { id, version } = await makeRequest(roundId, { engineProfileRef: profile });
+      const cancelledVersion = await cancelQueued(id, version);
+      expect((await act('queueSettingsUpdate', { engineProfiles: [otherProfile] })).outcome).toBe('ok');
+      expect(await act('requestRestore', { id }, { expectedVersion: cancelledVersion })).toMatchObject({ outcome: 'ok', version: '3' });
+      expect(await requestRow(id)).toMatchObject({ state: 'queued', engine_profile_ref: profile });
+      expect((await audit(id)).map((e) => e.event_type)).toEqual(['lifecycle.request.created', 'lifecycle.request.cancelled', 'lifecycle.request.restored']);
+      const claimFor = (engineProfiles: string[]) => post(workerA, '/claim', { engineProfiles });
+      expect((await claimFor([otherProfile])).statusCode).toBe(204);
+      const claimed = await claimFor([profile]);
+      expect(claimed.statusCode, claimed.body).toBe(200);
+      expect(claimed.json().request.id).toBe(id);
+    });
+
+    it('refuses restore of a legacy cancellation with NULL provenance', async () => {
+      const { roundId } = await makeRound();
+      const { id } = await makeRequest(roundId);
+      await dbHandle.pool.query("update log_lifecycle.execution_request set state = 'cancelled', ended_at = now(), row_version = row_version + 1 where id = $1", [id]);
+      const before = await requestRow(id);
+      expect(before).toMatchObject({ state: 'cancelled', cancelled_from: null });
+      expect(fe(await act('requestRestore', { id }, { expectedVersion: '2' }))).toEqual(['id:illegal_transition']);
+      expect(await requestRow(id)).toEqual(before);
+      expect((await audit(id)).map((e) => e.event_type)).toEqual(['lifecycle.request.created']);
+    });
+
+    it('judges a stale version before state and rejects a second restore at the matching version', async () => {
+      const { roundId } = await makeRound();
+      const { id, version } = await makeRequest(roundId);
+      const cancelledVersion = await cancelQueued(id, version);
+      expect(await act('requestRestore', { id }, { expectedVersion: version })).toMatchObject({ outcome: 'conflict', version: cancelledVersion });
+      expect((await act('requestRestore', { id }, { expectedVersion: cancelledVersion })).outcome).toBe('ok');
+      expect(fe(await act('requestRestore', { id }, { expectedVersion: '3' }))).toEqual(['id:illegal_transition']);
+    });
+
+    it('refuses restore after the Round closes', async () => {
+      const { roundId } = await makeRound();
+      const { id, version } = await makeRequest(roundId);
+      const cancelledVersion = await cancelQueued(id, version);
+      expect((await act('roundClose', { id: roundId }, { expectedVersion: '1' })).outcome).toBe('ok');
+      expect(fe(await act('requestRestore', { id }, { expectedVersion: cancelledVersion }))).toEqual(['roundId:round_closed']);
+    });
+
+    it('charges the original requester when a different manager restores an immediate request', async () => {
+      const { roundId } = await makeRound();
+      expect((await act('queueSettingsUpdate', { immediateLimit: 1 })).outcome).toBe('ok');
+      const cancelled = await makeRequest(roundId, { immediate: true }, manager);
+      const cancelledVersion = await cancelQueued(cancelled.id, cancelled.version);
+      const replacement = await makeRequest(roundId, { immediate: true }, manager);
+      const restore = () => act('requestRestore', { id: cancelled.id }, { expectedVersion: cancelledVersion });
+      expect(fe(await restore())).toEqual(['immediate:queue.immediate_limit']);
+      await cancelQueued(replacement.id, replacement.version);
+      expect((await restore()).outcome).toBe('ok');
+    });
+
+    it('requires the Round manage right and hides an inaccessible Round', async () => {
+      const { roundId, modelId } = await makeRound();
+      const { id, version } = await makeRequest(roundId);
+      const expectedVersion = await cancelQueued(id, version);
+      for (const who of [user, reader]) {
+        expect((await act('requestRestore', { id }, { who, expectedVersion })).outcome).toBe('forbidden');
+      }
+      await sql("update knowledge.equipment_model set access_mode = 'restricted' where id = $1", [modelId]);
+      expect((await act('requestRestore', { id }, { who: manager, expectedVersion })).outcome).toBe('not_found');
+      expect(await requestRow(id)).toMatchObject({ state: 'cancelled', row_version: 2 });
+    });
+
+    it('treats a cancelled suite-subject request as missing', async () => {
+      const id = randomUUID();
+      const sample = SAMPLE();
+      const digest = sampleManifestDigest(sample);
+      // Suite item and run identities are external to the request table and have no cross-schema FK.
+      await dbHandle.pool.query(
+        `insert into log_lifecycle.execution_request (
+          id, workspace_id, suite_run_item_id, suite_run_id, subject_sample_set, subject_sample_manifest_digest,
+          priority, state, request_digest, requested_by_actor_id, idempotency_key, cancelled_from, ended_at
+        ) values ($1, $2, $3, $4, $5, $6, 0, 'cancelled', $6, $7, $8, 'queued', now())`,
+        [id, WORKSPACE_ID, randomUUID(), randomUUID(), sample, digest, admin.id, randomUUID()],
+      );
+      expect((await act('requestRestore', { id }, { expectedVersion: '1' })).outcome).toBe('not_found');
+      expect(await requestRow(id)).toMatchObject({ state: 'cancelled', cancelled_from: 'queued', row_version: 1 });
+    });
+
+    it('restores with a token carrying lifecycle.round.manage', async () => {
+      const { roundId } = await makeRound();
+      const { id, version } = await makeRequest(roundId);
+      const expectedVersion = await cancelQueued(id, version);
+      expect(await act('requestRestore', { id }, { token: noScopeToken, expectedVersion })).toMatchObject({ outcome: 'ok', version: '3' });
+    });
+
+    it('replays the same receipt once and rejects a reused key for another id', async () => {
+      const { roundId } = await makeRound();
+      const { id, version } = await makeRequest(roundId);
+      const other = await makeRequest(roundId);
+      const expectedVersion = await cancelQueued(id, version);
+      await cancelQueued(other.id, other.version);
+      const opts = { expectedVersion, key: randomUUID() };
+      const answer = { outcome: 'ok', version: '3', data: { requestId: id, version: '3' } };
+      expect(await act('requestRestore', { id }, opts)).toMatchObject({ ...answer, replayed: false });
+      expect(await act('requestRestore', { id }, opts)).toMatchObject({ ...answer, replayed: true });
+      expect(await act('requestRestore', { id: other.id }, opts)).toMatchObject({ outcome: 'error', message: 'idempotency_key_reuse' });
+      expect(await requestRow(id)).toMatchObject({ row_version: 3 });
+      expect(await requestRow(other.id)).toMatchObject({ state: 'cancelled', row_version: 2 });
+      expect((await audit(id)).filter((e) => e.event_type === 'lifecycle.request.restored')).toHaveLength(1);
+    });
+
+    it('records the restore in request audit history and keeps it outside the admin projection', async () => {
+      const { roundId } = await makeRound();
+      const { id, version } = await makeRequest(roundId);
+      const expectedVersion = await cancelQueued(id, version);
+      expect((await act('requestRestore', { id }, { expectedVersion })).outcome).toBe('ok');
+      const trail = await audit(id);
+      expect(trail.map((e) => e.event_type)).toEqual(['lifecycle.request.created', 'lifecycle.request.cancelled', 'lifecycle.request.restored']);
+      expect(trail[2]).toEqual({ event_type: 'lifecycle.request.restored', subject_type: 'execution_request', actor_id: admin.id, detail: { roundId } });
+      const { rows } = await dbHandle.pool.query(
+        `select audit_id, total from core.platform_audit_events($1, null, $2, null, null, null, null, null, $3::jsonb, 'at', true, 200, 0)`,
+        [WORKSPACE_ID, id, JSON.stringify(AUDIT_ACTION_BY_EVENT_TYPE)],
+      );
+      // An empty projection still answers one all-null row carrying `total`.
+      expect(rows.filter((r) => r.audit_id !== null)).toEqual([]);
+      expect(Number(rows[0]?.total ?? 0)).toBe(0);
     });
   });
 
@@ -641,9 +968,107 @@ describe.skipIf(!runIntegration)('validation request queue (#1445 d)', { timeout
       return res.json().request.id as string;
     };
 
+    const profile = 'VF stable';
+    const otherProfile = 'VF canary';
+
+    it('reads the catalog and default, through the audited admin action (#3952)', async () => {
+      expect((await read('queueStatus', {}, manager)).data).toMatchObject({ engineProfiles: [], defaultEngineProfile: null });
+      const input = { engineProfiles: [profile, otherProfile], defaultEngineProfile: profile };
+      expect((await act('queueSettingsUpdate', input, { who: manager })).outcome).toBe('forbidden');
+      expect(await act('queueSettingsUpdate', input)).toMatchObject({ outcome: 'ok', data: { changed: ['engineProfiles', 'defaultEngineProfile'] } });
+      expect((await read('queueStatus', {}, manager)).data).toMatchObject(input);
+      expect((await audit(WORKSPACE_ID)).filter(e => e.event_type === 'lifecycle.queue_settings.updated').at(-1)?.detail).toMatchObject({ changed: ['engineProfiles', 'defaultEngineProfile'] });
+      expect(fe(await act('queueSettingsUpdate', { engineProfiles: [] }))).toEqual(['defaultEngineProfile:unknown_engine_profile']);
+      expect(await act('queueSettingsUpdate', { engineProfiles: [], defaultEngineProfile: null })).toMatchObject({ outcome: 'ok' });
+    });
+
+    it.each([
+      { list: ['duplicate', 'duplicate'], defaultRef: null },
+      { list: [''], defaultRef: null },
+      { list: [null], defaultRef: null },
+      { list: ['p'.repeat(201)], defaultRef: null },
+      { list: Array.from({ length: 21 }, (_, i) => String(i)), defaultRef: null },
+      { list: [profile], defaultRef: otherProfile },
+    ])('enforces the migrated catalog check in Postgres ($list)', async ({ list, defaultRef }) => {
+      expect((await act('queueSettingsUpdate', { immediateLimit: 1 })).outcome).toBe('ok');
+      expect((await sql('select engine_profiles, default_engine_profile from log_lifecycle.queue_settings where workspace_id = $1', [WORKSPACE_ID])).rows).toEqual([{ engine_profiles: [], default_engine_profile: null }]);
+      await expect(sql('update log_lifecycle.queue_settings set engine_profiles = $2, default_engine_profile = $3 where workspace_id = $1', [WORKSPACE_ID, list, defaultRef])).rejects.toMatchObject({ code: '23514' });
+    });
+
+    it('stores and reads exact, default and null profiles with the resolved digest (#3952)', async () => {
+      const round = await makeRound();
+      expect((await act('queueSettingsUpdate', { engineProfiles: [profile, otherProfile], defaultEngineProfile: otherProfile })).outcome).toBe('ok');
+      const listed = await makeRequest(round.roundId, { engineProfileRef: profile });
+      const inherited = await makeRequest(round.roundId);
+      const plain = await makeRequest(round.roundId, { engineProfileRef: null });
+      const digests = new Set<string>();
+      for (const [id, ref] of [[listed.id, profile], [inherited.id, otherProfile], [plain.id, null]] as const) {
+        const stored = await requestRow(id);
+        expect(stored.engine_profile_ref).toBe(ref);
+        expect(stored.request_digest).toMatch(/^[0-9a-f]{64}$/);
+        digests.add(String(stored.request_digest));
+        expect((await read('requestDetail', { requestId: id })).data).toMatchObject({ engineProfileRef: ref });
+      }
+      expect(digests.size).toBe(3);
+      expect((await read('requests', { roundId: round.roundId })).data.rows).toEqual(expect.arrayContaining([
+        expect.objectContaining({ id: listed.id, engineProfileRef: profile }),
+        expect.objectContaining({ id: plain.id, engineProfileRef: null }),
+      ]));
+    });
+
+    it('replays the original request after removing the default profile from the catalog (#3952)', async () => {
+      const { roundId } = await makeRound();
+      const input = { roundId, priority: 1 };
+      const key = randomUUID();
+      expect((await act('queueSettingsUpdate', { engineProfiles: [profile], defaultEngineProfile: profile })).outcome).toBe('ok');
+      const original = await act('requestCreate', input, { key });
+      expect(original.outcome).toBe('ok');
+      const id = original.data.requestId as string;
+      const before = await requestRow(id);
+      expect(before).toMatchObject({ engine_profile_ref: profile, idempotency_key: key });
+      expect(before.request_digest).toMatch(/^[0-9a-f]{64}$/);
+
+      expect((await act('queueSettingsUpdate', { engineProfiles: [otherProfile], defaultEngineProfile: otherProfile })).outcome).toBe('ok');
+      expect(await act('requestCreate', input, { key })).toMatchObject({ outcome: 'ok', data: { requestId: id } });
+      expect(await requestRow(id)).toMatchObject({ engine_profile_ref: profile, request_digest: before.request_digest, idempotency_key: key });
+      expect((await read('requests', { roundId })).data.rows).toHaveLength(1);
+      expect((await audit(id)).filter(event => event.event_type === 'lifecycle.request.created')).toHaveLength(1);
+    });
+
+    it('refuses an unknown profile with and without a catalog (#3952)', async () => {
+      const round = await makeRound();
+      const input = { roundId: round.roundId, priority: 1, engineProfileRef: ` ${profile} ` };
+      expect(fe(await act('requestCreate', input))).toEqual(['engineProfileRef:unknown_engine_profile']);
+      expect((await act('queueSettingsUpdate', { engineProfiles: [profile] })).outcome).toBe('ok');
+      expect(fe(await act('requestCreate', input))).toEqual(['engineProfileRef:unknown_engine_profile']);
+      expect((await read('requests', { roundId: round.roundId })).data.rows).toEqual([]);
+    });
+
+    it('routes a profiled Round request only to a worker declaring the exact profile (#3952)', async () => {
+      const round = await makeRound();
+      expect((await act('queueSettingsUpdate', { engineProfiles: [profile, otherProfile], defaultEngineProfile: profile })).outcome).toBe('ok');
+      const paddedProfile = ` ${profile} `;
+      expect(fe(await act('queueSettingsUpdate', { engineProfiles: [paddedProfile] }))).toEqual(['engineProfiles.0:malformed']);
+      const profiled = await makeRequest(round.roundId, { engineProfileRef: profile });
+      expect((await claim()).statusCode).toBe(204);
+      expect((await claimFor([otherProfile])).statusCode).toBe(204);
+      expect((await claimFor([paddedProfile])).statusCode).toBe(204);
+      const plain = await makeRequest(round.roundId, { engineProfileRef: null });
+      const send = async (method: 'POST', path: string, body: unknown) => {
+        const res = await app.inject({ method, url: path, headers: bearer(workerA), payload: body as object });
+        return { status: res.statusCode, body: res.statusCode === 204 ? null : res.json() };
+      };
+      const vfWorker = await runMockWorker({ send, engineProfiles: [profile] });
+      expect(vfWorker.request?.id).toBe(profiled.id);
+      expect(vfWorker.result?.status).toBe(200);
+      expect((await claimFor([profile, otherProfile])).statusCode).toBe(204);
+      expect(await claimedId(await claim())).toBe(plain.id);
+    });
+
     it('a worker gets only the profiles it declares, by priority then age; without a declaration only unprofiled requests', async () => {
       const A = `${TAG}-engine-a`;
       const B = `${TAG}-engine-b`;
+      expect((await act('queueSettingsUpdate', { engineProfiles: [A, B] })).outcome).toBe('ok');
       const round = await makeRound();
       const a1 = await makeRequest(round.roundId, { priority: 0, engineProfileRef: A });
       const b1 = await makeRequest(round.roundId, { priority: 1, engineProfileRef: B });
@@ -667,6 +1092,7 @@ describe.skipIf(!runIntegration)('validation request queue (#1445 d)', { timeout
 
     it('takes the boundary values: 20 profiles, a 200-character profile; an unknown body field keeps today\'s handling', async () => {
       const long = 'p'.repeat(200);
+      expect((await act('queueSettingsUpdate', { engineProfiles: [long] })).outcome).toBe('ok');
       const round = await makeRound();
       const request = await makeRequest(round.roundId, { engineProfileRef: long });
       expect((await post(workerA, '/claim', { other: 1 })).statusCode).toBe(204);
@@ -694,6 +1120,7 @@ describe.skipIf(!runIntegration)('validation request queue (#1445 d)', { timeout
 
     it('the 합성 fixture reference worker declares the profiles it is given', async () => {
       const round = await makeRound();
+      expect((await act('queueSettingsUpdate', { engineProfiles: [`${TAG}-engine-mock`] })).outcome).toBe('ok');
       const request = await makeRequest(round.roundId, { engineProfileRef: `${TAG}-engine-mock` });
       const send = async (method: 'POST', path: string, body: unknown) => {
         const res = await app.inject({ method, url: path, headers: bearer(workerA), payload: body as object });
@@ -711,11 +1138,14 @@ describe.skipIf(!runIntegration)('validation request queue (#1445 d)', { timeout
       ['null', null, 'engineProfiles:malformed'],
       ['a non-string entry', ['engine-a', 7], 'engineProfiles.1:malformed'],
       ['an empty entry', [''], 'engineProfiles.0:malformed'],
+      ['a NUL entry', ['engine-a', 'bad\u0000ref'], 'engineProfiles.1:malformed'],
+      ['a lone-surrogate entry', ['engine-a', 'bad\ud800ref'], 'engineProfiles.1:malformed'],
       ['a duplicate entry', ['engine-a', 'engine-b', 'engine-a'], 'engineProfiles.2:duplicate'],
       ['21 entries', Array.from({ length: 21 }, (_v, i) => `engine-${i}`), 'engineProfiles:too_many'],
       ['a 201-character entry', ['x'.repeat(201)], 'engineProfiles.0:too_long'],
     ])('refuses %s with 422 validation.failed and claims nothing', async (_label, engineProfiles, field) => {
       const round = await makeRound();
+      expect((await act('queueSettingsUpdate', { engineProfiles: ['engine-a'] })).outcome).toBe('ok');
       const request = await makeRequest(round.roundId, { engineProfileRef: 'engine-a' });
       const res = await claimFor(engineProfiles);
       expect(res.statusCode, res.body).toBe(422);
@@ -1649,6 +2079,43 @@ describe.skipIf(!runIntegration)('validation request queue (#1445 d)', { timeout
   });
 
   describe('DB walls', () => {
+    const updateRequestAsApp = (id: string, assignments: string) => dbHandle.pool.query(
+      `update log_lifecycle.execution_request set ${assignments}, row_version = row_version + 1 where id = $1`, [id],
+    );
+
+    it.each([null, 'claimed'] as const)('rejects a direct restore with %s cancellation provenance', async (cancelledFrom) => {
+      const { roundId } = await makeRound();
+      const { id } = await makeRequest(roundId);
+      if (cancelledFrom === 'claimed') {
+        expect((await claim()).json()).toMatchObject({ request: { id } });
+        expect((await act('requestCancel', { id, reason: 'stop' }, { expectedVersion: '2' })).outcome).toBe('ok');
+      } else {
+        await updateRequestAsApp(id, "state = 'cancelled'");
+      }
+      expect(await requestRow(id)).toMatchObject({ cancelled_from: cancelledFrom });
+      await expect(updateRequestAsApp(id, "state = 'queued', cancelled_from = null")).rejects.toThrow(/cannot move from cancelled to queued/);
+    });
+
+    it.each([
+      ["state = 'cancelled', cancelled_from = 'claimed'", /cancelled_from must match the previous state/],
+      ["cancelled_from = 'queued'", /execution_request_cancelled_from_check/],
+    ] as const)('rejects %s on a queued request', async (assignments, error) => {
+      const { roundId } = await makeRound();
+      const { id } = await makeRequest(roundId);
+      await expect(updateRequestAsApp(id, assignments)).rejects.toThrow(error);
+    });
+
+    it.each([
+      ["cancelled_from = 'claimed'", /cancelled_from cannot change while cancelled/],
+      ["state = 'queued', cancelled_from = null, attempt_count = attempt_count + 1", /cannot move from cancelled to queued/],
+      ["state = 'queued'", /cannot move from cancelled to queued/],
+    ] as const)('rejects %s on a queued-cancelled request', async (assignments, error) => {
+      const { roundId } = await makeRound();
+      const { id, version } = await makeRequest(roundId);
+      expect((await act('requestCancel', { id }, { expectedVersion: version })).outcome).toBe('ok');
+      await expect(updateRequestAsApp(id, assignments)).rejects.toThrow(error);
+    });
+
     it('the runtime role cannot edit a rule result, delete a request, or move a terminal request', async () => {
       const round = await makeRound();
       const request = await makeRequest(round.roundId);

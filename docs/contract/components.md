@@ -77,6 +77,8 @@ The workspace writes its `version: 2` local preference to the v2 key (#3548, [AD
 
 Decided (#1448, [ADR-0118](../adr/0118-dynamic-hierarchy-navigation-sdk-piece.md)). `@ap/components`의 `HierarchyNav`는 메뉴가 준 `HierarchySource`를 지연 로딩·가상화하는 동적 사이드바 조각이다. `menuId`, `label`, `source`, 선택 `mode`(기본 `drill`), `currentNodeId`, `levelIcon`, `pageSize`, `state`, `onNavigate`를 받는다. `useHierarchyNavState(menuId)`가 만든 `HierarchyNavState`를 셸이 보유해 펼친 구역과 접힌 팝오버가 같은 페이지·조상·검색·확장 상태를 읽는다. 키는 메뉴 ID + 사용자 ID + Kernel revision이며 세대가 바뀐 렌더에서 이전 노드는 숨긴다. 저장소·URL에 이 탐색 상태를 쓰지 않는다. 페이지 규칙은 페이지 조건 트리와 같다(#2360): 한 커서 체인에서 노드 id는 유일하고(사이드바는 페이지 사이 중복 id를 걸러 내고, 값을 모으는 페이지 조건 트리는 오류로 본다), 요청한 `limit`을 넘는 응답·반복되거나 순환하는 커서·바뀐 `totalCount`·마지막 페이지가 총개수와 다른 목록은 «끝»이 아니라 `error`다.
 
+`HierarchySource`가 조회 실패를 `HierarchyFailure(kind, message, response)`로 전달하면 `HierarchyNav`는 해당 조회 위치에 §19 상태를 표시한다. 접근 권한이 거부된 페이지의 이전 노드는 가리며, 거부·과대 응답에는 같은 요청의 재시도 버튼을 두지 않는다. 깊은 링크의 조상 응답에 같은 요청의 재시도가 없으면 검색 결과를 우선 표시한다. 검색어만 지우면 복원 안내로 돌아오고, 결과를 펼치면 현재 노드가 바뀔 때까지 펼친 분기를 탐색할 수 있다. 응답을 생략하면 기존 계층 탐색 상태와 재시도 동작을 유지한다.
+
 `HierarchyNav`의 항목 라벨은 `TooltipProvider` 밖에서 렌더링하면 오류가 난다.
 
 - 순수 계약은 `@ap/contracts`의 `HierarchyNode`(`id`, `parentId?`, `kind`, `label`, `hasChildren`, 선택 `target: { menuId, params?, page? }`), `HierarchyPage`(`nodes`, `nextCursor?`, `totalCount?`), `HierarchySource`다. `listChildren({ parentId, cursor?, limit?, signal? })`, `resolveAncestors(nodeId, signal?)`, 선택 `searchNodes({ query, cursor?, limit?, signal? })`를 받는다. 조상은 루트부터 바로 위 부모까지이며 요청 노드는 제외한다. 개수 생략은 알 수 없음이고 0이 아니다.
@@ -97,11 +99,13 @@ Decided (#1448, [ADR-0118](../adr/0118-dynamic-hierarchy-navigation-sdk-piece.md
 
 ### PermissionBlockedPanel (#2534)
 
-`PermissionBlockedPanel`(`@ap/ui`)에 `layout="card"`를 주면 잠금 아이콘과 설명을 가운데 카드에 표시한다. `layout="panel"`(기본값)은 기존 배치·상태별 아이콘·요청 버튼·`requiredScope` 출력과 문구를 그대로 쓴다. 카드의 `missing={{ permission, system? }}`에는 사람이 읽는 권한명과 시스템명을 넣는다. 카드에서는 `requiredScope`를 표시하지 않는다. `lang`은 `ko`(기본값) 또는 `en`이다.
+`PermissionBlockedPanel`(`@ap/ui`)에 `layout="card"`를 주면 잠금 아이콘과 설명을 가운데 카드에 표시한다. `layout="panel"`(기본값)은 기존 배치·상태별 아이콘·요청 버튼·`requiredScope` 출력과 문구를 그대로 쓴다. 카드는 `requiredRole?: string`을 주면 역할명을 «필요한 역할»로, `requiredRole`을 생략하고 `missing?: { permission: string; system?: string }`을 주면 권한명과 선택 시스템명을 «필요한 권한»으로 표시한다. 카드에서는 `requiredScope`를 표시하지 않는다. `lang`은 `ko`(기본값) 또는 `en`이다.
 
-카드의 `missing` 블록에는 «필요한 권한»을 표시한다. 소비자는 `requestStatus`에 맞춰 `requestAction`에 요청 또는 상태 버튼을, `exitAction`에 허용된 이동 버튼을 전달한다. 카드는 본문과 왼쪽을 맞춘 한 줄에 `requestAction`, `exitAction` 순서로 놓는다. 메뉴·Scope 게이트에서는 `none`일 때 기본 강조 버튼 «권한 요청», `pending`일 때 상태 주소가 있으면 보조 버튼 «내 권한 요청 보기»를 먼저 놓는다. `approved-partial`은 승인 아이콘·«승인됨 · 아직 필요한 것»과 «남은 권한 요청» 버튼을 쓴다. `not-requestable`이면 요청 버튼을 생략한다. 열 수 있는 홈이 있으면 각 상태에서 같은 보조 버튼 «홈으로»를 `exitAction`으로 전달한다. 페이지 이동은 `Button asChild`와 `PlatformLink`를 조합해 버튼 모양의 링크로 표시한다. 제자리에서 요청 대화상자를 여는 동작은 버튼으로 표시한다.
+소비자는 `requestStatus`에 맞춰 `requestAction`에 요청 또는 상태 버튼을, `exitAction`에 허용된 이동 버튼을 전달한다. 카드는 본문과 왼쪽을 맞춘 한 줄에 `requestAction`, `exitAction` 순서로 놓는다. 메뉴·Scope 게이트에서는 `none`일 때 기본 강조 버튼 «권한 요청», `pending`일 때 상태 주소가 있으면 보조 버튼 «내 권한 요청 보기»를 먼저 놓는다. `approved-partial`은 승인 아이콘·«승인됨 · 아직 필요한 것»과 «남은 권한 요청» 버튼을 쓴다. `not-requestable`이면 요청 버튼을 생략한다. 열 수 있는 홈이 있으면 각 상태에서 같은 보조 버튼 «홈으로»를 `exitAction`으로 전달한다. 페이지 이동은 `Button asChild`와 `PlatformLink`를 조합해 버튼 모양의 링크로 표시한다. 제자리에서 요청 대화상자를 여는 동작은 버튼으로 표시한다.
 
 `description`을 생략하면 카드가 상태에 맞는 설명을 표시한다. `pending`은 «검토 중» 배지 없이 본문으로 알리며, 본문에 `role="status"`를 둔다. 페이지 게이트는 `headingLevel={2}`와 `announceBody`를 쓰며 버튼은 알림 영역 밖에 둔다. 요청 대상과 제출 자격은 소비자와 서버가 판정한다. 카드는 조회·권한 판정·신청을 실행하지 않는다. 요약과 감사 메타데이터에는 기존 `summary`, `decisionId`, `evaluatedRelative` props를 쓴다.
+
+메뉴가 자기 화면 안에서 권한 거부를 그릴 때는 공개 훅 `useAccessRequestSlot()`(앱이 꽂은 요청 슬롯, 없으면 `null`)과 `AccessRequestEntry kind="link"`에 `{ kind: 'permission', permission }` 대상을 주어 셸 메뉴 거부와 같은 «권한 요청»(원래 주소 포함)과 «홈으로»를 둔다(L-03, #3764). `kind="link"`는 대화상자를 그리지 않고 앱의 요청 폼 링크만 따른다: 상태를 읽는 동안은 자리를 지킨 busy 버튼, 읽기에 실패하면 요청 없이 «다시 시도»만 두고, children의 셋째 인자 `readMessage`로 그 사유를 카드에 쓴다. 기본값 `dialog`는 지금 동작 그대로다. Site·room 자리는 `useScopeAccessRequest()`를 쓰며, 이 훅은 세션에 Scope 요청 데이터(`requestableScopes`)가 있을 때만 슬롯을 준다.
 
 #2640의 `useAccessRequestState`(`@ap/components`)는 메뉴·Scope 게이트와 기능의 페이지 링크형 요청 입구에 같은 확인 상태와 문구를 제공한다. 기능 다리는 이 훅을 기능 화면에 전달한다. 확인 중에는 요청 버튼을 포커스할 수 있지만 실행할 수 없고 `aria-busy`를 붙인다. 각 대상의 확인은 최대 8초이며, 실패하면 상태를 알리고 다시 읽을 수 있을 때 «다시 시도»를 표시한다. 메뉴와 Scope 슬롯은 원본 확인 상태, 재시도 함수, 세션·대상을 담은 `readKey`를 넘긴다. `useAccessRequestRead`가 제한 시간과 재시도를 한 곳에서 관리하고, 대상이 바뀌면 새로 시작한다. 확인이나 재시도 중 포커스한 버튼이 사라지면 남은 동작이나 페이지로 포커스를 옮긴다.
 
@@ -112,6 +116,10 @@ shadcn/ui + Radix 조합은 [04 프론트엔드 기술 스택](../architecture/f
 `ListTabs`·`ListToolbar`(`@ap/ui`)의 선택 prop `maxVisible?: number`(`ListToolbar`는 `tabsMaxVisible`로 넘긴다, #1291)는 `TabsList overflow="menu"`와 별개인 개수 기준 접기다. 값이 없으면(기본) 지금과 같다. 값이 있고 탭이 그보다 많으면 앞 N개만 탭 줄에 두고 나머지는 「더보기 ‹숨은 수›」 메뉴 버튼 하나에 담는다(메뉴 항목은 아이콘·라벨·tip·숫자를 그대로 싣는다). 더보기 버튼은 마지막으로 보이는 탭 바로 뒤에 둔다. 선택된 탭이 숨은 쪽이면 마지막 보이는 자리에 올리고 밀려난 탭이 메뉴로 간다(선택 필터는 항상 보인다). 탭 목록의 화살표 키는 그대로이고, 메뉴 버튼은 Tab으로 닿아 Enter·Space·↓로 열며 Esc로 닫으면 포커스가 그 버튼으로 돌아온다. 이유: 한 줄 툴바가 빠른 필터 몇 개만 보여 주고 나머지를 접을 수 있어야 메뉴마다 같은 방식으로 쓴다(도메인을 모르는 조각, [ADR-0052](../adr/0052-rich-content-stays-in-the-sdk.md)). `ListToolbar`는 `tabs`이나 `title`이 주어질 때만 탭·제목 블록(`data-list-toolbar-main`, `basis-[22rem]`)을 그리고, 둘 다 없으면 액션만의 한 줄(액션도 없으면 `min-h-toolbar`의 빈 막대)이다(#1364).
 
 `InfoTip`(`@ap/ui`, #2300): props `{ label: string; children: ReactNode; descriptionId?: string }`. 24px ⓘ 버튼(`<button type="button" aria-label={label}>`)이고, hover·포커스로 tooltip(`TooltipContent portal size="sm"`, 최대 18rem)이 열리며 Esc로 닫힌다. 같은 글은 늘 있는 `sr-only` 설명 칸(`div`라 목록 같은 블록 설명도 올바르게 담는다) 하나에 두고 버튼이 `aria-describedby`로 가리킨다(`descriptionId`를 주면 그 id, 섹션도 같은 칸을 가리킬 수 있다). 정적 안내 문장에만 쓴다: 경고·부분 데이터·미완료 상태·권한 안내·상태 배지는 ⓘ로 숨기지 않고 보이는 글로 둔다(첫 화면 점검 원칙). 표 툴바 ⓘ(`ToolbarDescription`)는 이 조각에 기본 라벨 「설명」만 채운다. 차트 머리의 ⓘ(compact 차트의 `description`, 라벨 「차트 설명」)와 `LaneTimeline`의 「조작 방법」 ⓘ도 이 조각이다(#2364).
+
+`Stepper`(`@ap/ui`, #3933)는 소비자가 선언한 `steps`(`{ id, label }` 배열)를 원·라벨·연결선이 있는 읽기 전용 순서 목록으로 표시한다. ID는 목록 안에서 고유해야 한다. `aria-label`은 목록의 이름이며 `completedLabel`은 완료한 항목의 보조 기술용 문구다. `current`와 `completed`는 독립적으로 선언한다. 현재 항목에는 `aria-current="step"`과 번호를 유지해 진행 위치를 보여 준다. 현재 항목도 완료 목록에 있으면 완료 문구를 함께 읽는다. 그 밖의 완료 항목은 `accent-primary-soft`로 채운 원 안의 체크로, 대기 항목은 `border-control` 테두리의 번호로 표시하고, 완료 항목 뒤 연결선만 `accent-primary`로 칠해 어디까지 왔는지 색으로 읽힌다. 마친 흐름은 `current`를 생략하거나 `null`로 두고 마지막 단계까지 `completed`에 넣어 완료를 표시할 수 있다. 건너뛴 단계의 완료 여부는 소비자가 정한다.
+
+`ShortHash`(`@ap/ui`, #3933)는 `value` 앞 8자를 고정폭 글꼴로 한 줄에 표시한다. `prefixLength`는 양의 정수로 바꿀 수 있다. 버튼을 누르면 공유 `copyText`가 원본 전체를 복사하고 `role="status"`로 성공(「복사했습니다」) 또는 실패를 알린다. 줄인 값에는 포인터 hover와 키보드 포커스에서 전체 값이 담긴 공유 Tooltip이 열리고, 보조 기술에는 같은 값이 버튼의 설명으로 제공된다. 원래 길이가 표시 길이 이하면 Tooltip을 붙이지 않는다. 복사 문구는 `lang`(`ko` 기본, `en` 지원)을 따른다.
 
 `FieldList layout="inline"`(#2300, 선택): 객체 메타를 한 줄로 둔다. `dl`이 `flex flex-wrap`이 되고 안의 `FieldRow`는 라벨(muted, `text-xs`)·값(`text-sm`) 가로 쌍이 되며 `dt`/`dd`는 그대로다. 넘치면 줄을 바꾸고 값을 자르지 않는다. 행의 `layout`이 목록 값보다 우선하고, `FieldRow layout="inline"`은 목록 밖에서도 `span` 쌍으로 쓴다. stepper·Gate·경고 같은 배지는 `dl` 밖 형제로 둔다. 값을 주지 않은 `FieldList`·`FieldRow`는 바뀌지 않는다.
 
@@ -127,9 +135,11 @@ shadcn/ui + Radix 조합은 [04 프론트엔드 기술 스택](../architecture/f
 - Tabs
 - Badge
 - `SeverityIndicator`는 심각도를 막대로 표시할 때 쓰며, 옆에 심각도 라벨을 이미 표시하면 `decorative`로 접근 이름이 중복되지 않게 한다.
-- `EmptyState`는 목록이나 패널에 표시할 항목이 없을 때 쓰며, 제목에 비어 있는 상태나 다음 할 일을 적고, 필요하면 설명이나 다음 동작을 함께 표시한다.
+- SDK 기본은 목록·표·패널의 빈 조회 결과에 왼쪽 정렬 `StateMessage` 카드, 첫 사용으로 화면 전체가 비었을 때 가운데 정렬 `EmptyState`다. 기능 화면의 목록 빈 상태에는 같은 카드(아이콘·제목, 다음 단계가 있으면 본문)를 그리는 `ListStateMessage align="start"`를 쓴다. 표의 첫 사용 안내는 [§19 선언한 빈 문구](#19-loading--empty--error-taxonomy)를 따른다.
 
 `Badge variant="secondary"`의 바탕·테두리·hover는 [DESIGN의 배지 규칙](../../DESIGN.md#status--badges)을 따른다. `SeverityIndicator`에 `severity={null}`을 주면 막대 폭에 맞춰 가운데에 줄표(—)를 표시한다. 기본 접근 이름은 「심각도 미지정」이며 `label`로 지정할 수 있다. `decorative`를 주면 보조 기술에서 숨긴다.
+
+`StatusBadgeFrame`(`@ap/ui`, #3764)은 소비자가 고른 `tone`으로 글자색과 12% 배경색을 정한다. `dot`을 주면 같은 tone의 장식용 점을 라벨 앞에 표시하며, `indicator`를 주면 그 표시를 우선한다. `tone`과 `token`을 함께 주면 그 token으로 배경을 칠한다. 호출자가 `token` 없이 `tintClassName`을 주면 앞점이 있어도 그 배경을 쓴다. `token`과 `tintClassName`을 모두 생략하고 앞점이 그려질 때(`tone`과 `dot`이 있고 `indicator`가 없을 때)는 앞점의 tone token으로 배경과 `data-token`을 정한다. 그 밖에는 `data-token`에 명시한 `token`을 적고, `token`을 생략했으면 `data-token`이 없다. `muted`는 배경에 muted 색을 쓰고 라벨에는 `text-text-secondary`를 써서 선택 행에서도 읽을 수 있게 한다. 라벨과 점의 색은 `StatusBadge`와 같은 tone 표(`statusTone.ts`, `muted` = `StatusBadge`의 `neutral`)에서 오고, 배경만 배지마다 다르다(`StatusBadge`는 `accent-*-soft`, Frame은 tone 12%) (#3764 rq17 Q67).
 
 **Dialog 닫은 뒤 포커스 (#1169):** `DialogContent`·`DialogContentBare`·`AlertDialogContent`는 열릴 때 `document.activeElement`를 기억하고, 닫을 때 Radix 기본 처리 뒤에도 포커스가 `body`에 있으면(`DialogTrigger`가 없어 Radix가 null 트리거에 포커스를 보낸 경우) 그 요소가 연결돼 있을 때 되돌린다. Escape·닫기 버튼 모두 같다. 트리거가 있는 대화상자는 Radix가 트리거로 보내므로 달라지지 않는다. 소비자의 `onCloseAutoFocus`가 `preventDefault`하면 소비자가 이긴다(다른 요소로 보내거나 되돌리지 않을 때). 오버레이 scope가 숨겨져 `useScopedAutofocus`가 이벤트를 막은 경로는 소비자 호출도 복원도 하지 않는다. 화면은 이 동작을 손으로 되풀이하지 않고, 열기 요소와 다른 대상(행 트리거·목록 제목 등)으로 보낼 때만 `onCloseAutoFocus`를 쓴다.
 
@@ -139,15 +149,45 @@ shadcn/ui + Radix 조합은 [04 프론트엔드 기술 스택](../architecture/f
 
 ### RichEditor / RichContentRenderer (Decided, ADR-0127)
 
-SDK `@ap/ui`는 도메인을 모르는 Tiptap JSON 편집·읽기를 제공한다([ADR-0052](../adr/0052-rich-content-stays-in-the-sdk.md), [ADR-0127](../adr/0127-sdk-rich-editor-extensions-and-inline-attachment-images.md)). `surface`의 capability 집합이 편집 확장·툴바·슬래시 메뉴·선택 서식·블록 손잡이를 함께 선택한다. 기본 공개 진입점 `RichEditor` 안에서 편집 구현을 지연 로딩한다. 제목 서식을 지원하는 표면의 기본 툴바와 편집 조작은 [ADR-0127의 2026-11-08 개정](../adr/0127-sdk-rich-editor-extensions-and-inline-attachment-images.md#amendment--toolbar-layout-1529-2026-11-08)의 A안을 따른다. `toolbar`를 생략한 표면에 제목 서식 capability가 없으면 굵게·기울임·글머리 목록·번호 목록·링크 중 허용된 항목을 한 줄에 둔다 (#2950). 호스트는 선택 `toolbarStickyOffset`(숫자는 px, 문자열은 CSS 길이) 또는 `--rich-editor-toolbar-offset`으로 sticky 위치를 준다(기본 0). `RichContentRenderer`는 편집 인스턴스와 편집 플러그인 없이 같은 노드를 정적으로 읽고 코드 강조·제목 목차를 계산한다. 본문 링크는 `text-link` 색을 쓰고 hover에서 밑줄을 긋는다. 띄어쓰기 없는 긴 낱말(로그 경로·URL·해시)은 편집기와 읽기 모두 상자 폭 안에서 줄을 바꾼다(`overflow-wrap: anywhere`); 넘친 낱말이 상세 서랍 같은 좁은 부모를 가로로 밀지 않게 하려는 것이다.
+서식 집합이 `surface`로 갈리는 기준은 읽는 사람이다. 어디서 쓰는지로 가르지 않는다: 내부 본문과 댓글은 한 `document` 집합이고 작업 그룹 밖 독자만 좁다. 집합, 표현 선언, 저장, 스프레드시트 붙여넣기는 [입력·수정 계약](#입력수정-계약-decided-adr-0183-3764)이 소유한다. 아래 문단은 편집기 구현 세부다.
+
+SDK `@ap/ui`는 도메인을 모르는 Tiptap JSON 편집·읽기를 제공한다([ADR-0052](../adr/0052-rich-content-stays-in-the-sdk.md), [ADR-0127](../adr/0127-sdk-rich-editor-extensions-and-inline-attachment-images.md)). `surface`의 capability 집합이 편집 확장·툴바·슬래시 메뉴·선택 서식·블록 손잡이를 함께 선택한다. 기본 공개 진입점 `RichEditor` 안에서 편집 구현을 지연 로딩한다. 제목 서식을 지원하는 표면의 기본 툴바와 편집 조작은 [ADR-0127의 2026-11-08 개정](../adr/0127-sdk-rich-editor-extensions-and-inline-attachment-images.md#amendment--toolbar-layout-1529-2026-11-08)의 A안을 따른다. `toolbar`를 생략한 표면에 제목 서식 capability가 없으면 굵게·기울임·글머리 목록·번호 목록·링크 중 허용된 항목을 한 줄에 둔다 (#2950). 호스트는 선택 `toolbarStickyOffset`(숫자는 px, 문자열은 CSS 길이) 또는 `--rich-editor-toolbar-offset`으로 sticky 위치를 준다(기본 0). `RichContentRenderer`는 편집 인스턴스와 편집 플러그인 없이 같은 노드를 정적으로 읽고 코드 강조·제목 목차를 계산한다. 본문 링크는 `text-link` 색을 쓰고 hover에서 밑줄을 긋는다. 띄어쓰기 없는 긴 낱말(로그 경로·URL·해시)은 편집기와 읽기 모두 상자 폭 안에서 줄을 바꾼다(`overflow-wrap: anywhere`); 넘친 낱말이 상세 서랍 같은 좁은 부모를 가로로 밀지 않게 하려는 것이다. 읽기와 편집기 모두 모든 서식면에서 한국어를 낱말 단위로 바꾼다(`break-keep`, [DESIGN](../../DESIGN.md) #1167; 편집기는 Tiptap의 `white-space: break-spaces`를 그대로 두어 입력한 줄바꿈·끝 공백·커서·선택은 바뀌지 않는다). 서식 없이 사람이 쓴 글(댓글 평문, 설명, 사유, 메모)은 `@ap/ui` 유틸리티 `user-text` 하나로 읽는다: 줄바꿈을 지키고(`white-space: pre-wrap`), 한국어는 낱말 단위로(`word-break: keep-all`), 긴 낱말은 상자 안에서(`overflow-wrap: anywhere`) 바꾼다. 메뉴는 이 세 속성을 손으로 조합하지 않는다. 메뉴가 직접 그리지 않는 칸(`FieldRow`의 `dd`)에는 `[&>dd]:user-text`처럼 변형으로 준다.
 
 `onAttach(file)`는 소비자가 업로드한 첨부 envelope를 반환한다. 선택 `resolveAttachmentUrl?: (id: string) => string | null`은 두 부품이 첨부 이미지를 그릴 때만 사용하며 JSON에 URL을 넣지 않는다. 생략하거나 null을 반환하면 기존 첨부 칩으로 읽는다. 선택 `resolveMentionLabel?: (actorId: string) => string | null | undefined`은 두 부품이 멘션 칩에 보일 이름을 구한다. 멘션 JSON은 `actor_id`만 가지며, 생략하거나 이름을 못 구하면 `@멘션`을 보이고 id는 보이지 않는다. 이미 그린 편집기 멘션 칩은 resolver 결과가 바뀌어도 갱신되지 않으므로 소비자는 마운트 전에 이름을 준비해야 한다. 편집기가 내보내는 값은 모든 surface에서 서버가 받는 문서다: surface 허용 목록에 없는 속성 키와 null 속성을 빼고, href가 없거나 서버 URL 검사를 통과하지 못하는 링크는 글자를 남기고 링크 mark만 뺀다. 링크 입력·HTML 붙여넣기도 같은 검사를 적용해 이메일·허용 밖 프로토콜·상대 href는 글자로 유지하며, 주소만 입력한 `example.com`은 기존처럼 `http://` 자동 링크가 된다(링크 capability가 있는 surface). 그 밖의 노드·글자와 글자 수·노드 수·깊이 한도를 넘은 내용은 지우지 않는다. 번호 목록은 `start`를 저장하지 않아 늘 1부터 시작한다(허용 목록과 서버에 `orderedList.start`가 생기면 다시 연다). 한도를 넘으면 편집기가 경고 문구를 보이고, 서버가 저장을 거절한다. 부모가 그 값을 되돌려 줘도 정리된 속성 차이만으로는 문서를 바꾸지 않는다(커서 유지). `toolbar` render-prop의 선택 `api.renderControls({ hideAttach?, onAttachError? })`는 SDK capability 툴바를 소비자 어댑터에서 재사용한다. 준비되지 않았거나 비활성인 편집기에 대한 `api.attach(file)` 호출은 업로드 전에 실패한다. 편집 중 시작한 업로드가 비활성 상태에서 완료되면 결과를 보관했다가 다시 활성화할 때 한 번 삽입한다. 서버 권한·첨부와 부모 연결·전송 필드·목록은 소비자 책임이다. surface별 노드·속성·허용 동작의 원본은 [VOC §5.7](../../packages/feature/screens/docs/specs/voc.md#57-richeditor-per-surface-contract)이며 SDK 사본과 원본·서버 사이의 전체 schema 동등성을 테스트한다.
+
+표 capability가 있는 surface에서 스프레드시트와 오가는 규칙은 다음과 같다. 이유: 사용자는 Excel과 편집기를 오가고, 표 평문은 이미 TSV다(셀 사이 탭, 행 사이 줄바꿈).
+- **붙여넣기:** 표만 든 붙여넣기는 HTML 표(`<table>`)를 기본 삽입 규칙으로 붙이고 짧은 행을 빈 칸으로 채운다. 표와 다른 내용이 섞이면 기본 붙여넣기를 따른다. 표가 없는 붙여넣기에서 탭이 든 평문(TSV)은 같은 모양의 표가 되며 HTML 표와 같은 붙여넣기 규칙을 적용한다. 큰따옴표로 감싼 칸의 탭·줄바꿈·`""`는 Excel처럼 읽는다. 머리글은 짐작하지 않으므로 머리 행 없이 붙는다. 탭 없는 한 줄은 표가 아니라 글이다. 커서가 표 칸 안이면 기본 붙여넣기다. Ctrl/Cmd+Shift+V는 늘 평문으로 붙인다.
+- **한도 초과:** 표만 든 HTML과 TSV 모두, 붙인 결과(편집기가 뒤에 덧붙이는 문단 포함)가 글자 수·노드 수·깊이 한도를 넘기면 — 표 자체가 한도를 넘는 게 확실하면 칸을 채우기 전에 — 아무것도 넣지 않고 편집기 아래 알림(`role="alert"`)이 행 수와 함께 묻는다. HTML의 행 수와 첨부에 쓰는 TSV는 HTML 표의 셀에서 얻는다. 격자 또는 빈 칸 생성·확장·반복 한도로 HTML 표를 거절하면, 두 동작 모두 빈 칸을 채우지 않고 원래 셀의 텍스트를 행 순서로 내보낸다는 설명을 표시한다. HTML에서 만든 TSV가 UTF-8 기준 25 MiB를 넘으면 붙이거나 첨부하지 않고 범위를 나눠 복사하라고 안내한다. `파일로 첨부`(`pasted-table.tsv`, MIME `text/plain`, `onAttach`가 있고 surface에 `attachmentRef`가 있을 때만)와 `일반 텍스트로 붙여넣기`(한 줄을 한 문단으로)가 있고, 다음 문서 변경이나 Esc에서 닫힌다.
+- **표 편집 한도:** 편집 트랜잭션 한 번에 바뀐 표의 격자 칸 수(행 × 열)를 합산해, 합이 10만 칸을 넘으면서 바뀌기 전 표의 합보다 커지는 편집을 막는다(실행 취소·다시 실행은 합을 세지 않는다). 그래서 한도를 넘는 병합 표가 이미 저장돼 있어도 입력·행 삭제·축소·실행 취소·다시 실행은 되고, 행 추가처럼 칸이 늘어나는 편집만 막힌다. 예외: 한도를 넘는 저장된 표에서 큰 병합 칸이 걸친 행을 지우면, 엔진이 지우기 전에 더 큰 중간 표를 만들어 막힌다(백로그에 있음). 편집기가 표를 보정하려고 새로 만드는 셀(빈 칸 채움, 겹친 병합의 복구)과 선택 영역에 붙인 내용을 반복하는 셀 참조는 한 번에 10만 개까지 허용한다. 보정 셀은 편집기의 표 지도(`TableMap`)가 알리는 값으로 세며 실행 취소·다시 실행도 같다. 행이 문서 노드 한도(5,000)를 넘는 표는 만들지 않는다. 기존 표 안에 붙일 때는 표를 확장하거나 내용을 반복하기 전에 한도를 확인한다. 붙여넣기 HTML의 셀 태그가 2,500개를 넘으면 HTML을 읽기 전에 버리고 클립보드의 평문을 사용한다. 평문이 없거나 표와 다른 내용이 섞인 붙여넣기, 드롭, 삭제 등 편집이 한도를 넘어 막히면 기존 길이 초과 알림을 표시한다.
+- **복사:** 편집기에서 표 칸만 고른 복사(칸 선택·표 전체·일부)는 `text/plain`이 TSV(탭·줄바꿈·따옴표가 든 칸은 따옴표로 감싼다)이고 `text/html`은 표 그대로다. 읽기(`RichContentRenderer`)도 두 칸 이상을 고른 복사에서 같게 하며, 한 칸 안의 글·표 밖의 글·글과 표가 섞인 선택은 기본 복사다. 표마다 `표 복사` 단추(마우스를 올리거나 포커스가 있을 때 보인다)가 표 전체를 TSV로 `copyText` 규칙으로 복사해 `복사됨`을 잠시 보인다. 편집기 표 막대에도 `첫 행을 머리글로`(눌림 상태)와 `표 복사`가 있다. 셀의 문단과 빈 줄, 멘션 이름, 첨부 이름을 문서 순서로 복사하며 첨부 아이콘은 생략한다. 읽기 복사는 `=`·`+`·`-`·`@`·탭·CR로 시작하는 셀 앞에 작은따옴표를 붙인다(TSV와 선택 복사의 HTML). 편집기 복사는 셀 값을 그대로 왕복한다.
 
 멘션을 허용하는 표면에서도 `actor_id`가 UUID 형식이 아니거나 빠진 멘션은 편집기와 렌더러의 허용 목록 검사에서 제거된다.
 
 ### Platform Component
 
 여러 도메인에서 동일한 플랫폼 의미를 갖는 컴포넌트다.
+
+#### FileAttachButton (#3807)
+
+`FileAttachButton`의 호출자는 `profile: UploadFileProfile`, 허용하는 확장자 목록 `accept`(`['.csv', '.batch.json']` 등), 서버가 보관한 파일을 받을 `onUploaded(file: UploadedFile)`을 선언한다. 호출자가 업로드 권한과 저장한 파일을 레코드에 연결하는 동작을 맡는다. `multiple`을 켜면 여러 파일을 한 번에 고를 수 있고 각 파일은 자기 멱등 키로 전송한다. 선택 `label`의 기본값은 «파일 첨부»/«Attach file»이다. `disabled`는 새 선택과 재시도를 막고, `disabledReason`은 버튼 옆과 접근성 설명에 표시한다.
+
+`children({ button, rows })`로 배치한다. 첨부 섹션 머리의 동작 슬롯에는 `button`, 목록 자리에는 `rows`를 둔다. 행이 없으면 `rows`가 `null`이다. `uploadFile` 포트가 없는 환경에서는 버튼 자리에 사유를 표시한다. 활성 버튼은 Enter와 Space로 파일 선택 창을 연다. 같은 화면에서 첨부 대상을 바꿀 수 있는 호출자는 대상이 바뀔 때 `generation`도 바꾼다. 세션, Scope, 화면 또는 첨부 대상이 바뀌거나 섹션이 사라지면 업로드를 중단하고 대기 행을 지운다.
+
+#### 업로드 행 (#3807)
+
+행마다 파일 이름과 크기를 표시한다. 프로필 상한 초과와 허용 확장자 불일치는 전송 전 사유를 표시한다. 업로드 중에는 취소 버튼과 파일 이름으로 식별할 수 있는 진행 막대를 표시한다. 어댑터가 바이트 수를 보고하면 진행률을 표시하고, 보고하지 않으면 진행률 숫자 없이 막대를 표시한다. 취소는 요청을 중단하고 행을 치운다. 실패는 보조 기술에도 알린다. `upload_relogin_required`는 «다시 로그인한 뒤 파일을 다시 골라 올리세요.»로 안내하고 «다시 시도»를 두지 않는다(소유자 결정 2026-12-08). 실서버 호스트가 세션 종료로 로그인 화면에 보낼 때는 같은 안내를 확인 창에 표시하고 확인 후 이동한다. 어댑터가 파일 자체를 거절한 응답(`invalid`의 `file` 필드 오류 `too_large`·`unsupported_type`·`type_mismatch`·`invalid_filename`; 서버 정책이나 HTTP 어댑터의 전송 전 검사)은 같은 파일을 다시 보내도 성공할 수 없으므로 고칠 방법을 안내하고 «다시 시도»를 두지 않는다. `unsupported_type`은 확장자 목록이 아니라 이 형식은 올릴 수 없다고 알리고, `type_mismatch`는 CSV·텍스트는 UTF-8로, Excel 파일은 `.xlsx` 통합 문서로 새로 저장해 다시 고르게 한다(서버가 판단한 확장자는 줄인 이름 기준일 수 있어 한 문장에 둘 다 둔다). 그 밖의 실패는 «다시 시도»에서 같은 파일과 멱등 키를 쓴다. 성공한 행은 목록에서 빠지고 호출자가 `onUploaded`로 받은 파일을 표시한다. 취소, 지우기, 재시도 시 해당 행에 있던 포커스는 활성 첨부 버튼으로 돌아간다.
+
+#### FileAttachmentRegion / useFileAttachments (#3808)
+
+- `FileAttachmentRegion`은 데이터 파일의 «첨부» 섹션에 `FileAttachButton`과 업로드 행, 파일 링크·크기·미리보기·삭제를 배치한다. 호출자는 파일 목록과 읽기 수명, `canAttach`·`canDelete`, 업로드 차단 사유, 삭제 안내와 연결 실패 문구를 넘긴다. `renderMetadata`는 파일별 작성자·시각 표시 자리다. `status`에는 목록의 읽기·오류·더 보기 상태를 넣는다. `appearance="card"`는 테두리와 제목 옆 파일 수를 표시한다.
+- `useFileAttachments`는 업로드가 끝난 순서로 `linkFile(id)`를 한 번에 하나씩 호출한다. 연결에 실패하면 파일별 재시도를 표시한다. 응답이 같은 요청의 `retry`를 제공하면 그 요청을 다시 보낸다. 연결 성공 시 선택 `onLinked`를 호출한다. 목록 재조회 중에도 훅을 살려 두고 대상·세션·Scope가 바뀌면 새로 마운트한다. `deleteFile(id, reason)`은 사유를 입력한 뒤 호출하고, 서버의 `reason` 오류는 입력 칸에 표시한다.
+- `fetchPreview`는 미리보기 조회의 계약 응답을 반환한다. `canCite`가 참이면 새 파일 미리보기에서 행을 고를 수 있다. 훅은 `ROW_REFERENCE_LIMITS`의 행 수와 댓글당 개수 상한을 적용하고 `composer(locked)`에 제거 가능한 칩을, `references`에 전송할 값을 제공한다. 호출자는 `draft`·`updateDraft`로 인용 초안을 댓글 본문과 같은 수명에 두고 전송 성공 시 함께 비운다. `attachmentReferenceError`는 전송의 인용 필드 오류 문구를 제공한다.
+- 호출자는 권한을 확인한 조회에서 삭제가 확인된 파일 ID를 `archivedAttachmentIds`에 넘긴다. 목록의 한 페이지에 파일이 없는 것만으로 삭제를 판정하지 않는다. 삭제가 확인된 초안 인용은 `file: null`로 저장한다. 이 칩은 이름과 미리보기 없이 행 범위와 제거 버튼을 표시한다. `citationCheckPending` 중에는 확인을 기다리는 칩을 숨긴다. 호출자는 훅의 `submitBlockedReason`을 `RichCommentComposer`에 넘긴다. 작성기는 사유를 안내하고 새 전송을 막으며 본문 편집과 표시된 인용의 제거를 허용한다.
+- 활동의 첨부 행은 `FileAttachmentEntry`로 파일 링크·크기와 선택 미리보기를 표시한다. 삭제된 파일은 이름을 감추고 삭제 항목에 사유를 표시한다. 게시된 인용은 훅의 `readChip`으로 저장된 범위를 열며, 삭제된 파일의 인용은 비활성 칩이다.
+
+#### FileLink (#3807)
+
+호출자가 `id`, `name`과 선택 `deleted`를 넘긴다. 활성 파일은 보조 기술에서 숨긴 파일 아이콘과 이름을 표시하고, 어댑터의 `fileDownloadHref(id)`가 URL을 주면 이름을 내려받기 링크로 표시한다. URL을 얻을 수 없으면 이름을 평문으로 표시한다. `deleted` 값이 참이면 id와 이름을 생략할 수 있으며 «삭제된 파일»/«Deleted file»만 표시한다.
 
 `AnalysisSelectionChipZone` (`@ap/components`, #2733)은 현재 화면의 [분석 선택 모델](chart.md#분석-선택-전달-decided-adr-0175-2732)을 읽어 차원·값과 출력 패널 이름을 표시한다. 패널 이름에 미해결 치환자가 있으면 칩 라벨을 접근성 이름으로 쓰고 툴팁을 생략한다. 값이 가용하지 않으면 «해당 없음»을 붙인다. 수신 전용 키를 읽는 조회·표시 패널이 하나도 없으면 Kernel이 `applied: false`를 반환한다(#2876). 이때 칩에 같은 흐린 스타일과 «적용 안 됨»을 적용하고, 접근성 설명으로 화면이 이 선택을 조회에 쓰지 않는다고 안내한다. `applied`가 생략되면 적용된 것으로 본다. 칩 본문은 편집 팝오버를 열고, «적용»은 해당 선택의 값 묶음이나 범위를 바꾼다. 칩의 ×는 해당 선택을, «모두 지우기»는 분석 선택 전체를 지운다. 접힌 줄 배치는 [Layout §12.2](layout.md#122-analysis-workspace)를 따른다.
 
@@ -177,10 +217,11 @@ SDK `@ap/ui`는 도메인을 모르는 Tiptap JSON 편집·읽기를 제공한�
 - `PlatformPageBodyBoundary`는 호스트가 마운트된 `PlatformPage`의 본문을 감싸는 Context다. 본문을 받아 렌더할 노드를 돌려준다. 셸은 여기서 오류를 받아 머리와 조회 조건을 유지한다([Kernel §4](kernel.md#4-platform-kernel-responsibilities)). 제공하지 않으면 페이지가 본문을 직접 렌더한다.
 - StatCard / Panel (icon chip 팔레트와 deprecated 값의 이전 규칙: [DESIGN — KPI tiles](../../DESIGN.md#kpi-tiles-and-supporting-copy))
   `StatCard`는 `secondary`를 `value`와 `unit` 사이에 표시하므로 `secondary`에 같은 단위를 넣으면 화면에 두 번 나온다.
+  컴팩트 타일(`comparison`·`trend`가 있거나 아이콘이 없는 `StatCard`)에서 `value`·`secondary`·`unit`은 한 묶음이라 한 줄에 같이 놓이고, 비교 칩과 한 줄에 다 들어가지 않으면 칩이 묶음 아래 줄로 내려와 전체 문구를 보인다. 타일 높이는 최소값(`min-h-26`, 각주가 있으면 `min-h-30`)이라 칩이 내려오면 타일이 커지고, 한 줄에 놓인 이웃 타일(`QueryView` kpi 패널처럼 칸을 늘리는 격자)이 같이 늘어난다. 묶음 하나가 한 줄 전체보다 넓을 때만 묶음 안에서 값이 말줄임되고, 칩 하나가 한 줄 전체보다 넓을 때만 칩의 변화량이 말줄임된다. 이유: 숫자도 변화량도 잘리면 읽을 수 없다(«39.5»→«3…», «▲ P…»).
   - `comparison`은 `delta`와 둘 중 하나를 쓴다. 플랫폼 셸 밖에서 `comparison`을 쓰는 카드는 `@ap/kernel`의 `I18nProvider`로 감싼다. `current`·`previous`에 숫자나 `null`을 넘긴다. `kind`는 값 옆 알약에 이전 값(`value`), 절대 변화량(`absolute`), 상대 변화율(`percent`) 중 무엇을 표시할지 정한다. 메뉴가 `formatValue`로 이전 값을, `formatChange`로 부호 없는 절대 변화량을 단위와 함께 표기한다. 상대 변화율은 현재 값과 이전 값의 차이를 이전 값의 절댓값으로 나눈 뒤 백분율로 표시한다. 이전 값이 0이거나 계산한 백분율을 유한한 수로 표현할 수 없으면 절대 변화량을 표시한다. 비교에 필요한 값이 `null`·`NaN`·`±Infinity`이거나 차이가 유한하지 않으면 알약에 «—»를 표시한다. 비교 줄의 문구는 «이전 {값} · 전기 대비»이다. 줄이 넘치면 끝에서 줄이므로 값을 앞에 두고, 줄 전체를 툴팁(`title`)으로 남긴다(#2743 ②). `value`에서 알약에 «이전 {값}»을 표시할 때는 화살표와 비교 줄을 생략한다.
   - 좋은 방향은 `good: 'up' | 'down'`으로 선언한다. 생략하면 알약 색은 중립이다. 변화량의 절댓값이 `noChangeBand`(지표의 단위) 이하면 알약은 화살표와 숫자 없이 중립색 «변화 없음»만 표시한다. 양수 범위의 경계는 관측값과 범위 크기에 따른 부동소수점 오차를 허용한다. 범위를 생략하거나 음수·비유한 값을 넘기면 0으로 처리한다. 범위를 벗어난 변화는 `absolute`·`percent`에서 화살표로 표시하고, 모든 `kind`에서 접근성 텍스트로 «증가» 또는 «감소»를 알린다. 좋은 방향을 선언한 카드는 성공·위험 색과 «좋아짐» 또는 «나빠짐» 접근성 텍스트도 쓴다. 알약 폭이 부족하면 숫자만 말줄임한다.
   - `trend`는 오른쪽에 80×28 추세선을 그리는 읽기 전용 숫자 배열이다. `null`에서 선이 끊기며 마지막 관측값을 점으로 표시한다. 관측값이 없으면 선을 그리지 않는다. 추세선은 보조 시각 요소(`aria-hidden`)이므로 메뉴는 추세선이 전달하는 정보를 텍스트로도 제공한다.
-  - `comparison`·`trend`를 사용하거나 `icon`을 생략하면 높이가 고정된 카드(104px, `footnote`가 있으면 120px)를 쓴다. `icon`을 생략하면 아이콘 칸을 그리지 않는다. 기준·분모 `caption`은 한 줄에 남기고 넘치는 부분은 말줄임한다. 서식은 한 줄 인라인만 허용한다. 텍스트는 전체 내용을 `title`에 표시하며, 서식 있는 `caption`은 메뉴가 `captionTitle`로 전체 문구를 제공한다. `onClick`을 넘기면 버튼이 되고, 선택 상태(`active`)는 `accent-primary` 색의 1.5px 안쪽 선으로 표시한다.
+  - `comparison`·`trend`를 사용하거나 `icon`을 생략하면 최소 높이가 정해진 카드(104px, `footnote`가 있으면 120px)를 쓴다. 비교 칩이 값 아래 줄로 내려오면 카드가 그만큼 커진다. `icon`을 생략하면 아이콘 칸을 그리지 않는다. 기준·분모 `caption`은 한 줄에 남기고 넘치는 부분은 말줄임한다. 서식은 한 줄 인라인만 허용한다. 텍스트는 전체 내용을 `title`에 표시하며, 서식 있는 `caption`은 메뉴가 `captionTitle`로 전체 문구를 제공한다. `onClick`을 넘기면 버튼이 되고, 선택 상태(`active`)는 `accent-primary` 색의 1.5px 안쪽 선으로 표시한다.
 - DrillPath / DrillLayout (드릴다운 경로 바, 대안 기준 표시, 복구 안내와 단계 본문, [§12.7](layout.md#127-드릴다운-레이아웃-decided-adr-0025))
 - Inspector (분석 화면 보조 섹션을 한 번 선언해 `stack`·`rail` 두 형태로 보인다, [ADR-0080](../adr/0080-inspector-forms.md))
 - HeaderOverflowItem (`@ap/components`, 페이지 머리 `⋯` 메뉴의 항목 한 줄. `allowed: false`면 숨기지 않고 비활성 + `reason`을 보인다. 셸 슬롯 `analysisActions`의 `Actions`가 이것으로 항목을 그린다, [layout.md](layout.md) 슬롯, §22, #1424)
@@ -211,7 +252,7 @@ SDK `@ap/ui`는 도메인을 모르는 Tiptap JSON 편집·읽기를 제공한�
 
 로드한 옵션에 없는 값은 `이 화면에서 쓸 수 없는 값: <원문>`으로 남겨 개별 제거할 수 있다. 로딩·실패 중에는 부재를 단정하지 않고 `현재 값: <원문>`으로 표시한다. S1 codec이 오류 범주를 반환하지 않으므로 호출자는 `issues`와 원래 `rawPairs`를 함께 전달해 입력 원문·사유를 보존한다. 상한은 S1 인코더로 검사해 사유와 함께 거부하며 자르지 않는다. 범주 선언 순서를 지키고 `sections`는 제목 있는 접기로만 묶는다(비연속 범주는 순서를 유지한 연속 구간별 접기). 컨트롤·그룹은 라벨과 사유 설명을 가지며 선택 토글은 라이브 알림을 만들지 않는다. 자체 overlay·portal·고정 폭·scroll layer·적용 수단은 없고 `PageFilterBar` 내용과 ADR-0160 팝오버의 폭을 따른다.
 
-저장된 뷰 선택 조각은 `ViewSelector`로 공개돼 있다(`@ap/components`, §21 Decided, #1011). 기존 버튼 대신 다른 도구 동작에서 선택기를 열려면 `picker?: { open, onOpenChange, anchorRef, note? }`를 넘긴다(#2539). 선택기와 저장 메뉴는 그 앵커에 열리고 닫힐 때 포커스를 돌려준다. `note`는 선택기에 뷰의 상태와 함께 표시하는 선택 설명이다. `picker`를 생략하면 선택·저장 버튼을 기존 위치에 그린다. 저장소 구현과 실서버 검증 범위는 §21 및 `.planning/README.md`를 따른다.
+저장된 뷰 선택 조각은 `ViewSelector`로 공개돼 있다(`@ap/components`, §21 Decided, #1011). 기존 버튼 대신 다른 도구 동작에서 선택기를 열려면 `picker?: { open, onOpenChange, anchorRef, note? }`를 넘긴다(#2539). 선택기와 저장 메뉴는 그 앵커에 열리고 닫힐 때 포커스를 돌려준다. `note`는 선택기에 뷰의 상태와 함께 표시하는 선택 설명이다. `picker`를 생략하면 선택·저장 버튼을 기존 위치에 그린다. 선택 prop `onRename?(id, name)`은 편집할 수 있는 뷰의 행 동작에 `이름 바꾸기` 대화상자를 더한다. 실패한 `Result`는 대화상자에 사유로 남고 입력은 유지되며, 생략하면 행 동작은 지금과 같다(Kernel §21, #3764). 저장소 구현과 실서버 검증 범위는 §21 및 `.planning/README.md`를 따른다.
 
 `FacetedSetDialog`의 `applyMode?: 'manual' | 'direct'`는 기본 `manual`이다. `direct`는 편집 후 표의 규칙 결과가 준비될 때까지 기본 버튼을 진행 중으로 표시한다. 준비되면 적용 버튼 한 번으로 선택을 제출한다. 규칙 모드의 `조건 적용 · N대`는 현재 규칙에 맞는 결과 수를, 고정 모드의 `고정 N대 적용`은 체크한 ID 수를 표시한다. 고정 모드의 수에는 현재 규칙 밖에 남겨 둔 체크 ID도 포함된다. 별도 조회 단계 없이 결과 표를 계속 표시한다. Escape는 마지막으로 연 분류를 먼저 닫고 대화창은 다음 Escape에서 닫는다. `initialFacet?: string`으로 기존 facet id를 넘기면 열 때 그 분류를 펼친다. 생략하거나 알 수 없는 id면 기존 선택에 따라 펼친다(#2539). `selectAllResults?: boolean`(기본 `false`, `allowFixed`와 함께)을 켜면 결과 표 머리글에 3상태 체크박스 «조회된 {kind} {count} 전체 선택»과 «조회된 {kind} 선택 해제»가 생긴다. 둘은 그려진 행이 아니라 조회 결과 전체에 적용하고, 결과를 고정 ID로 담거나 결과 안 고정 ID만 뺀다. 조건 밖 고정 ID는 남는다. 결과가 낡았거나 불러오는 중이면 둘 다 막는다. 분류 축의 «전체»와 이름이 구별된다. 체크 없이 적용하면 지금처럼 규칙이다([ADR-0164](../adr/0164-target-picker-dialog-and-custom-groups.md), #3199).
 
@@ -231,7 +272,7 @@ SDK `@ap/ui`는 도메인을 모르는 Tiptap JSON 편집·읽기를 제공한�
 
 선택 `fields?: Readonly<Record<string, { label: Text; format?: (value: unknown) => string }>>`는 원본 감사 기록을 바꾸지 않고 필드명과 전후 값(null 포함)의 표시만 바꾼다(#2444). 선언하지 않은 키·값은 기존 그대로이며 접근 이름에도 같은 번역 라벨을 쓴다. 작업자 이름은 선택 동기 resolver `actorName(actor): string | undefined`의 반환값 → 이벤트의 `actorLabel` → 원본 `actor` ID 순으로 표시한다. 표시 이름이 원본 ID와 다르면 `title`에 원본 ID를 남긴다. 타임라인에는 별도의 내보내기·복사 동작이 없다.
 
-`AuditTimeline`의 페이지 계약([ADR-0085](../adr/0085-entity-audit-cursor-pages.md), #826): 목적지 감사(`entityAudit`)는 서버가 쪽 크기를 정하고(상한 `ENTITY_AUDIT_PAGE_MAX` = 50, 클라이언트 `limit` 없음) `at` 내림차순(instant)·같으면 `id` 오름차순으로 keyset 커서(`nextCursor`, 불투명 문자열)를 준다. 마지막 쪽은 `nextCursor: null`이고 키가 없는 응답은 끝으로 읽는다. `AuditTimeline({ events, more? })`의 `more`는 Kernel `useEntityAudit`이 만든 `AuditMore`(`status` idle·loading·error·end, `load()`, `error`, `last`)다. 첫 쪽이 끝이면 버튼도 캡션도 없고(지금 모양), 더 있으면 목록 끝에 `이전 변경 이력 더 보기` 버튼(secondary·sm)을 둔다. 불러오는 동안은 `aria-disabled`·`aria-busy`로 라벨·폭을 유지하고, 성공하면 포커스가 아직 그 버튼에 있을 때만 붙인 첫 항목(없으면 끝 캡션)으로 옮기며 polite 상태 영역이 `변경 이력 N건을 더 불러왔습니다.`를 알린다. 끝에는 캡션 `더 이전 변경 이력이 없습니다.`, 실패는 목록을 그대로 둔 채 같은 버튼이 `다시 시도`로 바뀌고 `role=alert`(+ Correlation ID)가 뜬다. `forbidden`이면 버튼 없이 권한 안내 문장이다(첫 쪽 §19 배너에는 넣지 않는다). 붙인 쪽 수는 URL에 두지 않고, ref·Scope·세션이 바뀌거나 같은 대상을 다시 조회하면 첫 쪽부터 다시 읽는다.
+`AuditTimeline`의 페이지 계약([ADR-0085](../adr/0085-entity-audit-cursor-pages.md), #826): 목적지 감사(`entityAudit`)는 서버가 쪽 크기를 정하고(상한 `ENTITY_AUDIT_PAGE_MAX` = 50, 클라이언트 `limit` 없음) `at` 내림차순(instant)·같으면 `id` 오름차순으로 keyset 커서(`nextCursor`, 불투명 문자열)를 준다. 마지막 쪽은 `nextCursor: null`이고 키가 없는 응답은 끝으로 읽는다. `AuditTimeline({ events, more? })`의 `more`는 Kernel `useEntityAudit`이 만든 `AuditMore`(`status` idle·loading·error·end, `load()`, `error`, `last`)다. 첫 쪽이 끝이면 버튼도 캡션도 없고(지금 모양), 더 있으면 목록 끝에 `이전 변경 이력 더 보기` 버튼(secondary·sm)을 둔다. 불러오는 동안은 `aria-disabled`·`aria-busy`로 라벨·폭을 유지하고, 성공하면 포커스가 아직 그 버튼에 있을 때만 붙인 첫 항목(없으면 끝 캡션)으로 옮기며 polite 상태 영역이 `변경 이력 N건을 더 불러왔습니다.`를 알린다. 끝에는 캡션 `더 이전 변경 이력이 없습니다.`, 실패는 목록을 그대로 둔 채 같은 버튼이 `다시 시도`로 바뀌고 `role=alert`(+ Correlation ID)가 뜬다. `forbidden`이면 권한 철회로 처리한다. Kernel은 같은 대상·Scope·세션 세대의 모든 `useEntityAudit`에서 `timeline.events`와 `query.response`의 첫 쪽 데이터를 비우고 `query.previousResult`를 숨긴다. 거절 전에 잡아 둔 `load`도 요청을 보내지 않는다. 첫 쪽 공유 캐시를 초기화하며, 거절만으로 새 요청을 보내지는 않는다. 거절 이후 시작한 첫 쪽 요청의 `ok` 응답을 받아야 다시 표시한다. 다시 조회가 대기·실패·취소되거나 다른 대상을 보다가 돌아와도 거절 상태를 유지하고, 세션 세대가 바뀌면 이전 세대의 거절 상태를 버린다. `AuditTimeline`은 목록과 버튼을 제거하고 기존 상태 영역을 다른 패널의 권한 없음과 같은 `StateMessage` 모양(금지 아이콘, 제목 `변경 이력을 볼 권한이 없습니다.`, 본문 `권한이 필요하면 관리자에게 요청하세요.`)으로 바꿔 한 번 알린다. 감사 이력의 `forbidden`에는 권한 요청 대상(`deniedScope`)이 없어 요청 링크는 두지 않는다. 사라진 버튼에 포커스가 있었고 다른 요소로 옮겨 가지 않았을 때만 안내 문장으로 포커스를 옮긴다(첫 쪽 §19 배너에는 넣지 않는다, #3807 — 파일 미리보기의 `preview.not_found`와 같은 규칙). 시간 초과·전송 오류·세션 만료(`session_expired`, 호스트가 다시 확인하고 로그인으로 보낸다)는 읽은 쪽을 그대로 둔다. 붙인 쪽 수는 URL에 두지 않고, ref·Scope·세션이 바뀌거나 같은 대상을 다시 조회하면 첫 쪽부터 다시 읽는다.
 
 ### TreeMatrix — 서버 윈도 트리 행렬 (Decided, ADR-0169, #1768)
 
@@ -243,7 +284,7 @@ SDK `@ap/ui`는 도메인을 모르는 Tiptap JSON 편집·읽기를 제공한�
 - **윈도·접기:** 앞뒤 가상 여백으로 전체 보이는 트리의 스크롤 길이를 유지한다. 스크롤·윈도 밖 키보드 이동은 `onWindowChange(offset)`만 호출하며, 소비자가 조회·취소·응답 세대를 관리한다. 접기·펼치기는 `onToggle(nodeId)`이며 서버가 새 평탄화 순서와 합계를 돌려준다. 열 수는 소비자가 정한다. 열 가상화는 제공하지 않는다.
 - **가로 맞춤:** 고정하지 않은 `compact` 열은 컨테이너 폭을 나눠 쓰며 spacing 16단계까지 줄어든다. 고정 열과 다른 프리셋은 선언 폭을 유지한다. 더 줄일 수 없을 때는 가로 스크롤과 방향별 표면 그라데이션을 표시한다 (#2950).
 - **톤·범례:** `cellTone`은 `info`, `danger`, `missing`, `muted` 또는 없음이다. 기존 primary-soft + semibold, danger-soft, `surface-hatched`, muted 글자 토큰으로 옮긴다. 색의 업무 의미와 색 외 표식·문구는 소비자 책임이다. `MatrixToneLegend`는 소비자 문구로 같은 표본을 그린다. 결측 빗금 유틸리티는 기존 테마 색만 사용한다.
-- **선택·키보드·활성화:** 제어형 `selectedCell: { row, column } | null`과 `onSelectCell`을 쓴다. 선택은 row-selected 표면 + 안쪽 2px selected ring이다. 셀은 2차원 roving focus이며 화살표, 행 Home/End, Ctrl+Home/End, 가시 행 수만큼 PageUp/PageDown을 지원한다(PlatformDataTable 셀 선택과 같은 키 표, #2549). 윈도 밖 이동은 요청을 유지하고 해당 응답이 온 뒤 포커스·선택을 옮긴다. 식별 셀/펼침 버튼의 오른쪽·왼쪽 화살표는 닫힌 그룹을 펼치고 열린 그룹을 접는다. `onActivate(node, column)`의 포인터 제스처는 소비자가 `activateOn: 'enter' | 'click' | 'doubleClick'`으로 선언한다(기본 `enter`). **수식키 없는 Enter는 포인터 제스처 선언과 관계없이 항상 활성화**한다. 포인터 선택을 쓰는 소비자도 동등한 키보드 경로가 필요하기 때문이다. Ctrl·Alt·Shift·Meta와 함께 누른 Enter와 펼침 화살표는 아무 일도 하지 않는다(PlatformDataTable과 같은 규칙, #2549). 클릭은 Global Context를 바꾸지 않는다. 중첩 버튼·입력의 키/클릭은 자기 기능으로 남는다. `keepSelectionInView`(기본 꺼짐)를 켜면 뷰포트 크기가 바뀔 때(예: 아래 패널이 열려 행렬이 줄 때) 선택한 행을 행렬 안에서만 세로로 스크롤해 고정 머리 아래에 다시 보이고, 이미 보이면 그대로 둔다(페이지는 스크롤하지 않음, #2518).
+- **선택·키보드·활성화:** 제어형 `selectedCell: { row, column } | null`과 `onSelectCell`을 쓴다. 선택은 row-selected 표면 + 안쪽 2px selected ring이다. 칸 전체에 tone 바탕이 있는 격자라 분석 선택 칸의 막대 표식(모양 C)을 쓰지 않는다: 선택 바탕이 «값 차이» tone 바탕과 거의 같아 막대만으로는 고른 칸이 보이지 않는다(#3764 rq17 Q68). 셀은 2차원 roving focus이며 화살표, 행 Home/End, Ctrl+Home/End, 가시 행 수만큼 PageUp/PageDown을 지원한다(PlatformDataTable 셀 선택과 같은 키 표, #2549). 윈도 밖 이동은 요청을 유지하고 해당 응답이 온 뒤 포커스·선택을 옮긴다. 식별 셀/펼침 버튼의 오른쪽·왼쪽 화살표는 닫힌 그룹을 펼치고 열린 그룹을 접는다. `onActivate(node, column)`의 포인터 제스처는 소비자가 `activateOn: 'enter' | 'click' | 'doubleClick'`으로 선언한다(기본 `enter`). **수식키 없는 Enter는 포인터 제스처 선언과 관계없이 항상 활성화**한다. 포인터 선택을 쓰는 소비자도 동등한 키보드 경로가 필요하기 때문이다. Ctrl·Alt·Shift·Meta와 함께 누른 Enter와 펼침 화살표는 아무 일도 하지 않는다(PlatformDataTable과 같은 규칙, #2549). 클릭은 Global Context를 바꾸지 않는다. 중첩 버튼·입력의 키/클릭은 자기 기능으로 남는다. `keepSelectionInView`(기본 꺼짐)를 켜면 뷰포트 크기가 바뀔 때(예: 아래 패널이 열려 행렬이 줄 때) 선택한 행을 행렬 안에서만 세로로 스크롤해 고정 머리 아래에 다시 보이고, 이미 보이면 그대로 둔다(페이지는 스크롤하지 않음, #2518).
 - **서버 탐색과 reveal:** 다음/이전 항목의 의미·목적지·조상 펼침·목적 윈도 조회는 소비자가 소유한다. 소비자가 `reveal: { row, column? }`을 넘기면 해당 윈도가 도착하고 busy가 풀린 뒤 셀을 고정 머리/열 안쪽으로 드러낸다. SDK는 알 수 없는 행의 위치를 추측하지 않는다.
 - **단계 순서:** `MatrixLevelOrder`는 소비자 `levels: { id, label }[]`, `value`, `defaultValue`, `onChange`를 받는다. 순서 있는 부분집합이며 최소 한 단계다. 체크박스와 이름 있는 위/아래 버튼, «기본값으로»를 표 «컬럼» 팝오버와 같은 primitive·간격으로 제공한다. 소비자가 page key에 저장하고 서버가 재그룹한다.
   팝오버는 `open`, `defaultOpen`, `onOpenChange`를 받는다. 생략하면 닫힌 채 시작하고 사용자 동작으로 열린 상태가 바뀐다.
@@ -263,7 +304,7 @@ SDK `@ap/ui`는 도메인을 모르는 Tiptap JSON 편집·읽기를 제공한�
 - `mode: 'single'`은 `value: string | null`과 `onChange(id)`를 받는다. RadioGroup/RadioGroupItem을 사용하고 선택한 행 이름을 표시한다. 프리셋은 다중 선택 전용으로 타입에서도 금지하며 그룹 전체 선택·개수를 보이지 않는다.
 - 프리셋의 선택 옵션 `onApply?()`는 프리셋 적용의 `onChange` 다음에 실행한다. 소비자가 선택 출처를 기록할 수 있으며 수동 행 선택에는 실행하지 않는다. 생략하면 기존 동작 그대로다.
 - 검색은 그룹 이름·항목 이름·설명·id를 대소문자 구분 없이 찾는다. 검색과 프리셋 머리는 소비자가 소유한 한 스크롤 층 안에서 sticky다(단일 모드 `header="field"` 제외, 아래 표시 옵션). 목록은 자체 높이 제한이나 스크롤 층을 만들지 않는다.
-- 비활성 항목은 설명 아래 이유를 표시하고 조작·프리셋·그룹 선택으로 바꾸지 않는다. 배지는 SDK가 StatusBadge로 렌더링한다. 키보드와 포커스는 공유 Checkbox·RadioGroup primitive를 따른다.
+- 비활성 항목은 설명 아래 이유를 표시하고 조작·프리셋·그룹 선택으로 바꾸지 않는다. 배지는 SDK가 StatusBadge로 렌더링한다. 키보드와 포커스는 공유 Checkbox·RadioGroup primitive를 따른다. 기본 행의 라벨과 설명은 공백 없는 긴 문자열도 행 너비 안에서 줄바꿈한다.
 - 선택 수는 기본 `role=status`로 알린다. `announceSelection={false}`는 수를 그대로 보이되 라이브 알림만 끈다(페이지 조건 편집기 등 소유 폼이 선택 표시를 맡는 경우).
 - 표시 옵션(#2405, 모두 옵트인, 생략하면 위 기본 모양 그대로):
   - `density: 'compact'`: 행 한 줄. 설명은 행 끝 ⓘ 툴팁(`InfoTip`과 같은 모양)으로 옮기되 ⓘ는 Tab 순서에서 빼고 체크박스·radio의 접근성 설명이 설명과 비활성 이유를 갖는다(행마다 Tab 정지점 하나). 키보드로 그 체크박스·radio에 오면 같은 툴팁이 열리고 Esc로 닫힌다(마우스 클릭으로는 열지 않음, hover는 ⓘ에서). 비활성 행의 이유는 툴팁에만 두지 않고 라벨 아래 글로 보인다.
@@ -287,20 +328,21 @@ SDK `@ap/ui`는 도메인을 모르는 Tiptap JSON 편집·읽기를 제공한�
 - 렌더 대상은 셸 소유 오른쪽 고정 상세 슬롯이다. 이름 있는 `aside` landmark 안에 제목으로 이름 붙인 비모달 상세 dialog를 둔다. 기본 도킹 상태에서는 본문이 폭을 양보하며 목록을 계속 조작할 수 있고 scrim·본문 inert·overlay를 쓰지 않는다. **상세 패널 크게 보기**([ADR-0126](../adr/0126-detail-panel-content-region-expansion.md), #1459)는 같은 패널을 실제 sticky 페이지 머리 아래의 본문 영역으로 펼친다. 셸이 본문 영역과 머리의 경계를 측정해 fixed 배치하고, 사이드바·레일·머리는 계속 보이고 사용할 수 있다. 덮인 본문만 `PlatformPage`가 `inert`로 만든다. scrim·포커스 trap은 없다.
 - 폭은 §7 Baseline을 따른다. 열림/닫힘은 페이지가 등록한 `focus` 키로 결정하고 `tab`으로 탭을 복원한다. 닫기 버튼·패널 안 Esc는 페이지의 `onClose`를 호출해 `focus`를 지운다. 딥링크·새로고침·Back/Forward 복원을 유지한다.
 - 기본 머리는 `h-toolbar` 높이에서 제목을 한 줄로 표시한다. 소비자는 표시용 `id`와 `title`을 따로 넘긴다. 모노 ID 뒤에 `t-section-title` 제목을 놓고 `fullPageHref`가 있으면 제목에서 전체 화면으로 이동한다. 링크는 hover 밑줄과 키보드 포커스를 표시한다. 목적지가 같은 탭을 지원하면 소비자가 링크에 `tab`을 넘긴다. 오른쪽에는 링크 복사·크게 보기·닫기 순으로 `icon-sm` 버튼과 `size-4` 아이콘, 툴팁을 둔다. `focus`가 있으면 적용된 Context와 등록된 페이지 상태를 공유 링크로 복사한다. 숨은 키도 포함하며 `expand`·`returnTo`·미등록 키는 제외한다. `copyPage`로 복사할 등록 키의 값을 바꿀 수 있다. `{}`는 `focus` 없이 복사를 표시하고 `null`은 복사를 숨긴다.
+- `DetailDrawer` 머리의 UUID 형식 `id`는 `shortId(id)`로 줄여 표시한다. 원본은 ID 요소의 `title`과 서랍 dialog의 접근 가능한 설명으로 제공한다. 다른 형식의 ID는 그대로 표시한다.
 - 긴 제목이 본문과 겹치지 않도록 `DetailDrawer`와 `DetailPanelHeader`에 `titleLines={2}`를 넘기면 제목을 최대 두 줄로 표시하고 머리는 `min-h-toolbar`에서 내용에 맞춰 높이를 늘린다. 이때 종류 표시와 보조 글자(`subtitle`·`metadata`)는 제목 옆이 아니라 제목 아래 줄에 둔다. 기본값 `1`은 고정 높이에서 한 줄 말줄임을 적용한다.
 - 확정된 목록 결과에 선택 ID가 없으면 소비자가 `isInList={false}`를 넘긴다. 조회 중이거나 결과를 확인할 수 없으면 생략한다. 서랍은 자동 닫기에 `onListLeave`를 쓰고 생략되면 `onClose`를 호출한다. 소비자는 적용한 필터를 유지하고 `focus`를 지운다. 서랍은 닫힌 뒤 `listFocusRef`의 목록에 포커스를 옮기고 셸 토스트 «열린 항목이 목록에서 빠져 닫았습니다»로 알린다.
 - 삭제 또는 조회 권한 없음이 확인된 경우 소비자는 `missing`과 요청한 `id`를 넘긴다. 서랍은 모노 ID 제목과 닫기 버튼, 공유 `StateMessage` «이 항목을 찾을 수 없습니다 — 삭제되었거나 볼 권한이 없습니다»를 표시한다. «선택 해제»는 `onClose`로 선택을 지운다.
 - 닫기 왼쪽 `@ap/ui` `Button` `ghost`·`icon-sm`은 «크게 보기»/«원래 크기로» 접근 이름과 아이콘 툴팁을 갖는다(ko/en). 펼쳐도 입력·리치 에디터·본문 스크롤 DOM을 다시 마운트하지 않는다. `DetailPanelReadingColumn`은 `regions`를 선언하지 않은 펼친 내용과 모든 footer를 가운데 48rem 이내로 맞추고 하단 조작은 고정한다. 버튼으로 펼치거나 줄이면 같은 버튼에 포커스가 남고, Escape로 줄이면 그 버튼으로 복귀한다. 열린 팝업·메뉴가 Escape를 먼저 처리하고, 다음 Escape는 크게 보기를 해제하며, 그다음 Escape는 기존 `onClose`를 부른다. 닫기 버튼은 바로 `onClose`를 부른다(미저장 가드 유지). `전체 화면`은 목적지 이동이고 크게 보기는 같은 패널의 배치 변경이다.
 - `DetailPanelFullscreenToggle`은 `AppShell`이나 `@ap/ui`의 `DetailPanelSlotProvider`가 제공하는 크게 보기 Context 밖에서는 아무것도 그리지 않는다.
-- 열리면 닫기 버튼으로 포커스를 옮긴다. URL 도착(링크·팔레트·공간 전환·복귀·첫 로드·새로고침)으로 함께 열린 패널은 포커스를 가져가지 않고 §26의 제목 규칙을 따른다([ADR-0032](../adr/0032-arrival-focus-wins-over-restored-detail-panel.md)). 닫힐 때 패널에 포커스가 남아 있으면 연결된 트리거로 복귀하고, 트리거가 없거나 제거됐으면 main으로 복귀한다. 사용자가 이미 목록으로 옮긴 포커스는 빼앗지 않는다. 포커스 trap은 없으며 패널 밖 Esc는 상세를 닫지 않는다. 탭 전환으로 포커스된 컨트롤이 사라지면(§26) 선택된 탭 트리거로, 트리거가 없으면 패널로 옮긴다. 탭이 하나뿐이면 탭 줄을 그리지 않고 그 내용만 그린다 — 고를 것이 없고, 상세 안의 내용이 자기 탭을 가지면 탭 줄이 두 겹이 된다(사용자 결정 2026-10-26, #886 UX-8). 내용은 tabpanel처럼 키보드로 스크롤할 수 있는 영역(`role="region"`, 패널 제목으로 이름, Tab 정지점)이다. 탭 수가 둘에서 하나로 줄면 탭 줄이 함께 사라지고 포커스는 위 규칙대로 패널로 간다. 탭 수가 1과 2 사이에서 바뀌면 보이던 내용이 다시 마운트되어 그 안의 입력 상태는 남지 않는다(탭 전환이 비활성 내용을 내리는 것과 같다).
+- 열릴 때 FormSurface가 첫 입력 칸에 포커스를 두면 그 포커스를 유지하고, 패널 안에 포커스가 없으면 닫기 버튼으로 옮긴다. URL 도착(링크·팔레트·공간 전환·복귀·첫 로드·새로고침)으로 함께 열린 패널은 포커스를 가져가지 않고 §26의 제목 규칙을 따른다([ADR-0032](../adr/0032-arrival-focus-wins-over-restored-detail-panel.md)). 닫힐 때 패널에 포커스가 남아 있으면 연결된 트리거로 복귀하고, 트리거가 없거나 제거됐으면 main으로 복귀한다. 사용자가 이미 목록으로 옮긴 포커스는 빼앗지 않는다. 포커스 trap은 없으며 패널 밖 Esc는 상세를 닫지 않는다. 탭 전환으로 포커스된 컨트롤이 사라지면(§26) 선택된 탭 트리거로, 트리거가 없으면 패널로 옮긴다. 탭이 하나뿐이면 탭 줄을 그리지 않고 그 내용만 그린다 — 고를 것이 없고, 상세 안의 내용이 자기 탭을 가지면 탭 줄이 두 겹이 된다(사용자 결정 2026-10-26, #886 UX-8). 내용은 tabpanel처럼 키보드로 스크롤할 수 있는 영역(`role="region"`, 패널 제목으로 이름, Tab 정지점)이다. 탭 수가 둘에서 하나로 줄면 탭 줄이 함께 사라지고 포커스는 위 규칙대로 패널로 간다. 탭 수가 1과 2 사이에서 바뀌면 보이던 내용이 다시 마운트되어 그 안의 입력 상태는 남지 않는다(탭 전환이 비활성 내용을 내리는 것과 같다).
 - **선택 영역 선언(Decided, #1530, [ADR-0126 개정](../adr/0126-detail-panel-content-region-expansion.md#개정--폭별-배치)):** 각 `DetailDrawerTab`은 기존 `{ id, label, content }` 또는 `{ id, label, regions: DetailDrawerRegions }`다. `content`와 `regions`를 함께 주는 것은 타입 오류다. `regions`는 필수 `body: ReactNode`와 선택 `properties`·`activity`를 받는다. 영역이 없는 기존 호출은 DOM·포커스·읽기 폭·탭 테스트를 그대로 유지한다.
 - 선언한 패널의 named container `detail-panel` 자체 폭이 **960px(60rem) 미만**이면 한 열·한 스크롤이며 순서는 **본문 → 속성 → 대화**다. **960px 이상**이면 왼쪽은 본문 다음 대화, 오른쪽은 고정 **18rem 속성 track**이다. 뷰포트 media query를 쓰지 않는다. 오른쪽은 sticky·독립 세로 스크롤이고 왼쪽 본문·대화는 하나의 바깥 스크롤을 공유한다. 속성은 그 안에 중첩된 스크롤 영역이므로 좁은 배치의 DOM 순서와 같은 노드를 유지한다. 속성 안 wheel은 넓은 배치에서 바깥으로 이어지지 않는다. 좁을 때 속성은 별도 스크롤을 만들지 않는다.
 - 선언한 본문에는 48rem 중앙 읽기 폭을 적용하지 않는다. 본문·속성·대화의 가로 여백은 제목과 같은 `px-5` 한 번이며 소비자는 추가 가로 inset·스크롤 frame을 넣지 않는다. `footer`는 기존 읽기 폭·고정 위치를 유지한다. 열 경계·펼침·접힘에서 입력·편집기·스크롤 노드를 복제하거나 다시 마운트하지 않는다.
 - 본문·대화 스크롤과 속성 스크롤은 `role="region"`, Kernel i18n의 `detailBodyActivity`(본문 및 대화 / Body and activity)·`detailProperties`(속성 / Properties), `tabIndex={0}`, 공유 focus-visible ring(2px, inset, offset 0)을 쓴다. 본문·대화 section도 `detailBody`·`detailActivity`로 이름 붙인다. 좁을 때도 같은 이름·Tab 정지점을 유지한다. DOM·보조기술·Tab 순서는 본문 → 속성 → 대화이므로 넓을 때는 왼쪽 → 오른쪽 → 왼쪽으로 이동하며 양수 tabindex로 바꾸지 않는다.
 - `properties`가 `undefined`·`null`·`false`면 속성 section·18rem track을 만들지 않고 본문·대화가 전체 폭을 쓴다. `activity`도 같은 생략 규칙이다. `body` 키는 필수이며 로딩·실패·권한 제한 상태 컴포넌트를 줄 수 있다. 속성·대화의 상태 컴포넌트는 그 영역을 유지한다. 렌더 결과가 빈 컴포넌트를 SDK가 추측하지 않으므로 영역을 생략하려면 메뉴가 없는 값으로 선언한다.
 - **선택 `navigation` 슬롯(Decided, #1570):** `regions.navigation?: (scrollRoot: RefObject<HTMLElement | null>) => ReactNode`. 메뉴가 좁은 폭의 섹션 이동(예: `DetailPanelSectionNav`)을 선언하면 `DetailDrawer`가 본문·대화 스크롤 영역 **위** 형제로 놓고 그 영역(모든 영역의 anchor를 담은 공유 scroll root)의 ref를 넘긴다. 같은 container query(`@[60rem]/detail-panel:hidden`)로 두 열 폭에서 숨기므로 폭만이 결정하고 메뉴는 배치·폭을 정하지 않는다. 두 열에서는 속성 열이 따로 스크롤되어 anchor가 갈리기 때문에 좁을 때만 둔다. 선언하지 않으면 DOM이 늘지 않아 기존 소비자의 출력은 그대로다.
-- **선택 `reading` 표시(Decided, #3809):** `regions.reading?: boolean`. 메뉴가 상세를 (다시) 읽는 동안 영역 자리에 로딩 같은 대리 내용을 두면 `true`로 알린다. 대리 내용은 짧아서 브라우저가 스크롤 위치를 깎으므로, 서랍은 그 직전까지 사용자가 있던 위치(본문·대화 스크롤과 두 열 폭의 속성 열 스크롤)를 스크롤 이벤트로 기록해 두고, 값이 `false`로 돌아오면 새 내용이 가진 범위 안에서(넘으면 최대값으로) 되돌린다. 새 내용이 자라는 동안(따로 읽는 영역이 늦게 오는 경우 포함) 최대 1초 동안 매 프레임 따라가고, 영역마다 그 영역의 사용자 입력(휠·터치·키·포인터)이나 내용이 그 영역으로 옮긴 포커스에서 멈춘다. 두 열 폭에서 따로 스크롤되는 속성 열의 포커스는 본문·대화 스크롤의 따라가기를 멈추지 않는다. 되돌리는 동안의 중간 위치는 기록하지 않는다. 되돌리기는 내용의 layout effect보다 먼저 일어나므로 도착한 내용이 포커스를 옮기면 되돌린 위치에서 가장 가까운 만큼만 스크롤한다. `identity`가 바뀐 대상은 기록을 물려받지 않고 맨 위에서 시작한다. 생략하거나 `false`면 기존 동작 그대로다. 페이지 형태 `DetailRegions`는 스크롤 주인이 페이지이므로 받지 않는다(타입 오류).
-- **페이지 형태 `DetailRegions`(Decided, #3808):** 자기 경로를 가진 상세 페이지는 같은 영역 선언을 `PlatformPage` 본문(flow)에 `<DetailRegions regions={…} />`로 둔다. 영역 이름·접근 이름·`data-detail-regions`·`data-detail-region` 표식·DOM과 Tab 순서(본문 → 속성 → 대화)·생략 규칙·60rem 전환과 18rem 속성 track은 위 서랍 규칙과 같고, 기준은 이 부품 자신의 폭이다(부품의 가장 바깥 요소가 named container `detail-panel`이다). 다른 점은 스크롤 주인이다. 페이지에서는 부품이 스크롤 영역을 만들지 않아 본문·대화가 sticky 페이지 머리 아래에서 페이지와 함께 스크롤되고 `detailBodyActivity` 영역도 없다. 넓은 배치의 속성 열은 `--page-sticky-offset` 아래에 붙고, 높이는 그 머리를 뺀 페이지 스크롤 영역의 보이는 높이(`visibleArea`)를 넘지 않으며 넘치면 따로 스크롤한다. 페이지 본문이 이미 페이지 여백을 가지므로 영역은 가로 여백 없이 영역 사이 간격만 둔다. 페이지에는 넘길 자체 스크롤 영역이 없으므로 `navigation`은 받지 않는다(타입 오류). `DetailDrawer`는 같은 영역 격자를 내부 서랍 형태로 그려 위 서랍 배치(자체 scrollport·크기 containment·`100cqh` 속성 상한)를 지킨다. 서랍 형태는 `detail-panel` 컨테이너와 높이가 정해진 패널이 있어야 하므로 공개하지 않는다.
+- **선택 `reading` 표시(Decided, #3809):** `regions.reading?: boolean`. 메뉴가 상세를 (다시) 읽는 동안 선언한 영역이 로딩 같은 대리 내용이면 `true`로 알린다. 서랍은 대리 내용을 보이고, 읽기 전에 마지막으로 그린 영역을 그 뒤에 마운트한 채 `hidden`·`inert`로 둔다. 그래서 영역 안의 상태(입력 중인 값, 열린 폼, 진행 중인 쓰기)가 다시 읽기를 지나도 남고, 사람과 보조기술에는 이전 답이 보이지 않는다. 붙든 영역이 연 팝오버·메뉴는 영역 밖 portal에 있으므로 다시 읽기가 시작될 때 닫힌다(`TransientOverlayScope`, 숨은 화면과 같은 규칙). 그 주인의 다른 상태는 남는다. 붙든 영역은 마지막으로 그린 요소 그대로이므로 그 안의 컴포넌트는 자기 상태와 Context는 받지만 새 props는 다시 읽기가 끝날 때 받는다. 값이 `false`가 되면 그때 선언한 영역이 같은 자리를 이어받는다. 새 답이면 남은 상태 위에 새 내용을 그리고, 거부·권한 없음·찾을 수 없음·실패를 선언하면 붙든 영역이 내려가 이전 답이 남지 않는다(CMP-16). 첫 답 전에는 붙들 영역이 없어 대리 내용만 보인다. 대리 내용의 `navigation`이 그 동안의 섹션 이동이다. 붙든 영역 안의 내용은 `useDetailReading()`으로 지금 숨겨져 있는지 안다. 숨겨지면 브라우저가 포커스를 영역 밖으로 옮기므로, 그 사이에 답을 받아 포커스를 옮기려던 내용은 이 값이 `false`가 될 때 옮긴다. 대리 내용은 짧아서 브라우저가 스크롤 위치를 깎으므로, 서랍은 그 직전까지 사용자가 있던 위치(본문·대화 스크롤과 두 열 폭의 속성 열 스크롤)를 스크롤 이벤트로 기록해 두고, 값이 `false`로 돌아오면 새 내용이 가진 범위 안에서(넘으면 최대값으로) 되돌린다. 새 내용이 자라는 동안(따로 읽는 영역이 늦게 오는 경우 포함) 최대 1초 동안 매 프레임 따라가고(한 프레임은 최대 50ms로 세므로 주 스레드가 멈춘 시간은 1초를 쓰지 않고, 프레임마다 끝내기 전에 한 번 더 쓴다), 영역 안에서 따로 읽는 부분(`useDetailPartLoading(loading)`으로 알린다. `ActivityStream`은 스스로 알린다)이 아직 읽는 동안에는 1초를 쓰지 않고 따라가고, 모두 답한 뒤 1초가 시작된다. 이 기다림은 되돌리기가 시작된 때부터 시계로 30초까지다. 프레임이 멈췄다가 그 뒤에 온 첫 프레임에서도 끝난다. 30초가 다 지나고 그 뒤의 1초도 저절로 다 지나도록 자리에 닿지 못하면 셸 안내(toast)로 «읽던 위치로 돌아가지 못했습니다. 내용이 아직 다 오지 않았습니다.»(en: «Could not return to where you were reading: the content has not all arrived yet.»)를 한 번 알린다. 그 사이 사람이 그 영역을 직접 스크롤(휠·터치·키·포인터)하거나 영역이 문서에서 빠지면 알리지 않는다. 상세가 먼저 답하고 활동이 나중에 답해도 자리가 돌아온다. 상세 안에서 연 다른 서랍(`DetailDrawer`)의 부분은 그 서랍의 영역에만 알리고 바깥 상세의 되돌리기를 붙들지 않는다(서랍은 따로 스크롤된다). 영역마다 그 영역의 사용자 입력(휠·터치·키·포인터)에서 멈춘다. 내용이 스스로 옮긴 포커스(자기 쓰기의 답 뒤 트리거로 돌아가는 포커스 등)는 따라가기를 멈추지 않는다. 사람이 자리를 떠난 것이 아니고, 되돌린 자리는 사람이 그 컨트롤을 쓰던 곳이기 때문이다. 다만 써 넣은 자리(브라우저가 그때의 범위로 깎은 실제 위치)가 그 스크롤 영역에서 포커스를 가진 요소를 완전히 가리면, 그 요소가 보이는 가장 가까운 위치(`revealFocused`와 같은 계산)까지만 옮기고 그 영역의 따라가기를 끝낸다. 깎인 자리에서 포커스가 보이는 동안에는 범위가 자라는 대로 계속 따라간다. 영역 밖에서 Tab으로 들어온 포커스와 키·포인터 입력 없이 옮긴 포커스(보조기술)도 같다. 두 열 폭에서 속성 열의 포커스는 속성 열 안에서 이렇게 지키고, 본문·대화는 계속 따라간다. 되돌리는 동안의 중간 위치는 기록하지 않는다. 되돌리기는 내용의 layout effect보다 먼저 일어나므로 도착한 내용이 포커스를 옮기면 되돌린 위치에서 가장 가까운 만큼만 스크롤한다. `identity`가 바뀐 대상은 붙든 영역과 기록을 물려받지 않고 맨 위에서 시작한다. 생략하거나 `false`면 기존 동작 그대로다(선언한 영역이 그린 영역을 바로 바꾼다). 페이지 형태 `DetailRegions`도 같은 규칙으로 받는다. 그때 본문·대화 스크롤은 페이지의 스크롤 영역이다. 다른 대상은 메뉴가 `key`로 다시 마운트해 붙든 영역과 자리 기록을 버린다. `key`는 바깥 스크롤 영역을 건드리지 않으므로 페이지의 스크롤 위치는 경로나 그 스크롤 영역의 주인이 되돌린다. 문서만 스크롤되는 페이지에서는 `scrollContainerOf`가 `null`이므로 본문·대화 자리 되돌리기를 하지 않고 따로 스크롤되는 속성 열만 되돌린다. Kernel `useMenuQuery`로 읽는 상세는 같은 대상의 다시 읽기 동안 이전 답을 `refreshing`으로 보여 주므로 영역이 내려가지 않아 이 표시가 필요 없다. 읽는 동안 아무것도 보이지 않는 보호된 읽기가 이 표시를 쓴다.
+- **페이지 형태 `DetailRegions`(Decided, #3808):** 자기 경로를 가진 상세 페이지는 같은 영역 선언을 `PlatformPage` 본문(flow)에 `<DetailRegions regions={…} />`로 둔다. 영역 이름·접근 이름·`data-detail-regions`·`data-detail-region` 표식·DOM과 Tab 순서(본문 → 속성 → 대화)·생략 규칙·60rem 전환과 18rem 속성 track은 위 서랍 규칙과 같고, 기준은 이 부품 자신의 폭이다(부품의 가장 바깥 요소가 named container `detail-panel`이다). 다른 점은 스크롤 주인이다. 페이지에서는 부품이 스크롤 영역을 만들지 않아 본문·대화가 sticky 페이지 머리 아래에서 페이지와 함께 스크롤되고 `detailBodyActivity` 영역도 없다. 넓은 배치의 속성 열은 `--page-sticky-offset` 아래에 붙고, 높이는 그 머리를 뺀 페이지 스크롤 영역의 보이는 높이(`visibleArea`)를 넘지 않으며 넘치면 따로 스크롤한다. 페이지 본문이 이미 페이지 여백을 가지므로 영역은 가로 여백 없이 영역 사이 간격만 둔다. 페이지에는 넘길 자체 스크롤 영역이 없으므로 `navigation`은 받지 않는다(타입 오류). `reading`은 서랍과 같다(위 `reading` 항목). `DetailDrawer`는 같은 영역 격자를 내부 서랍 형태로 그려 위 서랍 배치(자체 scrollport·크기 containment·`100cqh` 속성 상한)를 지킨다. 서랍 형태는 `detail-panel` 컨테이너와 높이가 정해진 패널이 있어야 하므로 공개하지 않는다.
 - 선택 `identity?: string | number`는 지금 보여 주는 대상(행 id·레코드 키)이다(#1890). 열린 채 `identity`가 바뀌면 탭 내용을 새로 마운트해 스크롤은 맨 위, 비제어 탭은 첫 탭으로 돌아간다. 서랍 자체(머리·펼침·포커스 요청·footer)는 다시 마운트하지 않고, 제어 `tab`은 페이지 값을 따른다. 생략하면 대상이 바뀌어도 스크롤·탭이 그대로다(기존 동작). 메뉴가 `key`로 서랍 전체를 다시 마운트하던 우회는 이 prop으로 대체할 수 있다.
 - 선택 `returnFocusRef`는 열릴 때 비활성화되거나 열린 동안 교체되어 사라질 수 있는 트리거를 명시한다. 닫기 commit에서 원래 열었던 버튼이 비활성화되었거나 사라졌으면 `returnFocusRef.current`를 다시 확인해 공유 포커스 복귀 경로로 옮기며, 그 사이 사용자가 옮긴 포커스는 유지한다. 생략하면 기존 opener 감지와 복귀 동작을 유지한다. 접힌 목록을 펼치는 등 복귀에 별도 동작이 필요하면 `returnFocus?: () => boolean`으로 복귀를 맡길 수 있고, 콜백이 `false`를 반환하면 일반 복귀 규칙을 따른다.
 - 선택 `footer?: ReactNode`는 단일·다중 탭 모두 스크롤 본문 뒤의 `shrink-0` 영역에 렌더한다. 저장·확인 같은 범용 조작이 본문을 스크롤해도 보이며, 키보드는 본문 다음 footer 조작으로 이동한다. 생략하면 DOM·동작·닫기 포커스 복귀는 그대로다.
@@ -317,10 +359,29 @@ SDK `@ap/ui`는 도메인을 모르는 Tiptap JSON 편집·읽기를 제공한�
 - 메뉴는 분류와 선택값, 조회 상태, 항목별 아이콘·제목·작성자·본문·참조를 선언한다. 발생 시각은 오프셋을 포함한 ISO 문자열로 넘긴다. [Kernel §6.3](kernel.md#ctx-time)의 활동 피드 표기를 쓰고, 같은 요소의 `title`에 전체 로컬 시각을 표시한다. 잘못된 시각은 `—`로 표시한다.
 - 목록은 오래된 항목부터 표시한다. 메뉴가 «이전 활동»으로 읽은 항목을 앞에 붙이면 기존 항목의 스크롤 위치를 유지한다. 버튼에 포커스가 있으면 그 자리에 두고, 마지막 페이지로 버튼이 사라지면 새로 표시한 첫 항목으로 옮긴다. 포커스 대상이 가려지면 보이는 데 필요한 만큼만 스크롤한다. 이 보정은 결과를 붙이기 직전에 포커스가 있는 버튼이 일부라도 보였을 때만 적용한다. 페이지 고정 헤더와 접힌 조회 조건 줄이 덮는 부분은 보이는 범위에서 제외한다.
 - 이전 활동 읽기가 실패하면 메뉴는 읽은 항목을 유지하고 `olderError`를 넘겨 «이전 활동» 버튼 옆에 오류를 알리며, 같은 버튼으로 다시 시도한다.
-- «이전 활동»의 읽기 상태는 `@ap/components`의 `useCursorWalk({ binding, first, useNext, select, accept?, newestFirst? })`가 맡는다(#3808). 메뉴는 첫 페이지 읽기와, 커서로 다음 페이지를 읽는 자기 읽기 훅(`useNext(cursor)`, 커서가 없으면 읽지 않음)을 같은 모양(`status`·`data`·`denied`·`code`·`retry`)으로 넘긴다. 다음 페이지들은 한 첫 페이지 답과 한 `binding`(필터·쓰기 세대)에 매달려, 둘 중 하나가 바뀌면 첫 페이지부터 다시 읽는다. 서버가 커서를 더 받지 않으면(`cursor_invalid`) 첫 페이지부터 다시 읽고, 다음 페이지가 권한 없음·볼 수 없음으로 답하거나 `accept`가 거절하면(예: 다른 대상의 페이지) 걷기를 `blocked`로 끝내 메뉴가 스트림의 권한 없음·볼 수 없음 상태를 보인다. 그 밖의 실패는 `error`·`retry`다.
+- `ActivityStream`의 선택 속성 `firstFailure`·`olderFailure`에 실패 응답을 넘기면 해당 페이지 자리에 §19 안내와 복구 동작을 표시한다. 권한 거절·조회 과대에는 다시 시도 버튼을 두지 않는다. 이전 활동 버튼에 포커스가 있으면 다시 시도 버튼이나 안내 영역으로 옮긴다. 재시도할 때는 읽는 중인 이전 활동 버튼으로, 마지막 페이지에 도달하면 새로 붙인 첫 항목으로 옮긴다. 생략하면 기존 상태와 이전 활동 버튼을 사용한다.
+- «이전 활동»의 읽기 상태는 `@ap/components`의 `useCursorWalk({ binding, first, useNext, select, accept?, newestFirst? })`가 맡는다(#3808). 메뉴는 첫 페이지 읽기와, 커서로 다음 페이지를 읽는 자기 읽기 훅(`useNext(cursor)`, 커서가 없으면 읽지 않음)을 같은 모양(`status`·`data`·`denied`·`code`·`retry`)으로 넘긴다. 다음 페이지들은 한 첫 페이지 답과 한 `binding`(필터·쓰기 세대)에 매달려, 둘 중 하나가 바뀌면 첫 페이지부터 다시 읽는다. 서버가 커서를 더 받지 않으면(`cursor_invalid`) 첫 페이지부터 다시 읽고, 다음 페이지가 권한 없음·볼 수 없음으로 답하거나 `accept`가 거절하면(예: 다른 대상의 페이지) 걷기를 `blocked`로 끝내 메뉴가 스트림의 권한 없음·볼 수 없음 상태를 보인다. 그 밖의 실패는 `error`·`retry`다. 읽기 훅이 선택 필드 `response`를 넘기면 실패하거나 차단된 후속 페이지의 응답을 `failureResponse`로 돌려줘 메뉴가 §19 상태를 표시할 수 있다.
 - 작성기는 `surface="comment"`만 지원하고, `label`을 화면에 보이는 제목과 편집기의 접근성 이름으로 쓴다. 글자 수는 `richContentPlainText(doc)`의 유니코드 코드 포인트 수로 세고, 전송 버튼은 글자 수와 같은 행 끝에 놓는다. 내용이 비었거나 제한을 넘으면 전송을 막는다. Ctrl/Cmd+Enter로 전송할 수 있으며 IME 조합 중에는 전송하지 않는다. 제출 중에는 편집기가 읽기 전용이고 전송 버튼은 포커스를 유지하면서 중복 전송을 막는다. 성공하면 본문, 실행 취소 이력, 내장 링크 주소 경고를 초기화하고 메뉴가 `toolbar` 슬롯에 넣은 도구의 상태는 유지한다. 성공할 때 작성기 안에 포커스가 있으면 새 편집기로 옮긴다. 실패하면 오류, 초안, 포커스를 유지한다. 작성 대상이 바뀌면 메뉴에서 `key`를 바꿔 새로 마운트한다. 선택 속성 `initialDraft`는 새로 마운트할 때 초안을 복원하고, `onDraftChange`는 편집할 때 문서를, 전송에 성공하면 `null`을 전달한다.
 - 메뉴는 `onSubmit`에서 성공을 확인하면 셸 토스트로 전송 완료를 알린다.
 - 답을 받지 못한 전송(`unknown`)은 `@ap/components`의 `useCommentSends({ errorText, onPosted })`가 맡는다(#3808). 대상 id마다 `composer(id, run)`이 주는 `key`와 `props`를 작성기에 펼친다. 답이 없으면 초안을 잠그고 작성기가 «같은 요청 다시 보내기»(`unconfirmed`)만 내밀어, 같은 댓글이 새 키로 두 번 저장되지 않게 한다. 다시 보낸 답이 또 `unknown`·`error`거나 전달이 거절되면(화면 해제·세션 교체) 잠금을 유지하고, `ok`면 초안을 비우며, 그 밖의 확정 거절은 메뉴의 문구(`errorText`)를 상태 줄(`sendStatus`)에 보이고 잠금을 푼다. 전송은 모든 대상을 통틀어 한 번에 하나다(Kernel 액션이 동시 호출을 합치므로 다른 대상의 다시 보내기는 그동안 비활성). 서랍을 닫아도 초안과 미확정 전송을 지키려면 훅을 작성기보다 오래 사는 곳(화면·세션 호스트)에 둔다. 두 선택 prop(`unconfirmed`·`sendStatus`)이 없으면 작성기 동작은 그대로다.
+
+### FilePreview (#3807)
+
+- 소비자는 `file: { id, name, sizeBytes }`, `open`과 `onOpenChange`, `fetchWindow(request, signal)`을 선언한다. 조회 함수는 현재 세션·Scope의 권한을 적용하고 `@ap/contracts`의 미리보기 응답 또는 오류 코드를 반환한다. 로더가 접근 거부를 확정한 경우 `forbidden` 또는 `preview.not_found`를 반환한다. 세션·Scope·조회 대상이 바뀌면 소비자가 미리보기를 닫거나 React `key`를 바꾼다. 파일·시트·읽기 설정을 바꾸거나 닫으면 진행 중인 요청을 취소하고 늦은 응답을 버린다.
+- 직전 텍스트 응답에 `resume`이 있으면 `FilePreview`는 `from: nextFrom`으로 바로 이어 읽는 요청에만 토큰을 붙인다. 인용 위치로 처음 열기, 읽은 구간 다시 읽기, 실패한 구간 재시도에는 `resume`을 생략한다. 로더는 토큰을 요청 본문으로 그대로 전달하고 URL·저장소·로그에는 남기지 않는다.
+- 대화상자는 파일 이름과 용량을 보이고, 높이는 최대 80vh로 제한한다. 행 영역에서만 표가 스크롤된다. 원본 번호는 1부터 시작한다. 첫 행은 높이가 고정 띠의 한도 안에 있고 다음 행을 볼 공간이 있을 때 고정한다. 그보다 높으면 다른 행과 함께 스크롤하며 행 번호로 선택할 수 있다. 열 너비와 가로 스크롤 위치는 세로로 이동하거나 읽은 구간을 다시 불러올 때 유지한다. 보이는 행 주변만 마운트하고, 보관 한도를 넘긴 구간은 필요할 때 원래 커서로 다시 읽는다. 아래 끝에 이르거나 받은 구간에 행이 없으면 `nextFrom`으로 다음 구간을 한 번 요청한다. `nextFrom`이 `null`이면 조회를 마쳤음을 뜻한다. 원본 1행부터 끝까지 읽은 경우에만 도구 모음에 전체 행 수를 표시한다.
+- 셀은 원본의 줄 단위를 유지한다. 열 너비를 넘는 값은 말줄임으로 표시하며, 셀을 클릭하거나 포커스를 둔 상태에서 Enter/Space를 누르면 팝오버에서 읽어 온 값 전체를 볼 수 있다. 행을 선택할 수 있는 미리보기에서는 행 번호에서 →로 첫 잘린 셀에 들어가고, ←/→로 잘린 셀 사이를 이동한다. 첫 잘린 셀에서 ←를 누르면 행 번호로 돌아간다. 보조 키를 함께 누른 좌우 화살표에는 기본 동작을 적용한다. 선택 가능한 행이 있으면 범위 선택 여부와 관계없이 이 키 안내를 표시하고, 행 번호 버튼의 접근성 설명으로도 제공한다. 읽기 전용 미리보기에서는 Tab으로 잘린 셀에 이동한다. 팝오버는 대화상자 안의 가용 공간에 맞추고 긴 값은 팝오버 안에서 스크롤한다. Escape로 닫으면 셀로 돌아간다. 전체 값 팝오버는 모달이다. 원본 여러 줄로 표보다 높아진 셀은 셀 전체가 아니라 보이는 부분(고정된 첫 행 아래)의 위쪽 가장자리에 붙여, 팝오버가 대화상자 안에 놓이게 한다. 열린 동안 셀의 크기나 자리가 바뀌면 팝오버도 따라 옮긴다. 열려 있는 동안 뒤의 표는 스크롤도 포인터 입력도 받지 않아 셀이 팝오버 아래에서 밀려나지 않는다. 바깥을 클릭해도 닫힌다. 행 번호 열은 가로로 스크롤해도 왼쪽에 고정하며, 읽은 원본 행 번호의 최대 자릿수에 맞춰 넓어진다. 데이터 열이 생기기 전에는 빈 열이 나머지 너비를 채운다.
+- 통합 문서는 시트 탭에서 바꾸고, 공간이 부족하면 «시트 더보기»로 나머지 시트에 접근한다. 텍스트는 인코딩과 구분자를 바꿔 다시 읽는다. 구분자를 지정하지 않은 `.txt`·`.log`는 파일 앞부분에서 탭으로 나뉜 열 구성이 일정할 때 탭을 쓴다. 첫 읽기가 `preview.unsupported`이면 텍스트 미리보기의 읽기 설정을 표시한다. 초기 형식은 파일 확장자에서 알아내며 소비자가 `formatHint: 'text' | 'sheet'`로 지정할 수 있다.
+- 불러오는 중, 행이 없는 조회 완료, 열 생략·셀 잘림·문자 치환을 글로 알린다. 시간 초과나 통신 실패는 앞서 읽은 구간을 유지하며 실패한 구간을 다시 요청할 수 있다. 용량 초과는 다시 시도 버튼 없이 안내한다. 복사용 첫 행 조회를 포함해 `preview.not_found`나 `forbidden`을 받으면 행·형식·선택·복사 상태·대기 중인 포커스 이동을 지우고, 파일명과 시트명 대신 파일을 열 수 없다는 안내를 보여 주며 «인용»을 비활성화한다.
+- 행 복사는 기본으로 켜져 있다. 소비자가 `copyRows={false}`를 넘기면 끈다. «행 복사» 또는 행 영역의 Cmd/Ctrl+C로 선택한 행을 복사한다. 파일이나 시트의 첫 행을 머리글로 한 번만 넣고, 선택한 행은 한 번에 100개까지 복사한다. 한도를 넘으면 한 행도 복사하지 않으며, «원본 내려받기»가 있으면 그 링크를 안내한다.
+- 미리보기를 읽었고 어댑터가 `fileDownloadHref`를 제공하면 «원본 내려받기»를 표시한다. 검증 이슈와 지식 Item 첨부의 내려받기에도 원본 읽기와 같은 권한·가시성 검사와 `attachment_read` 감사가 적용된다.
+- 행 인용을 제공할 때 `rowPicking: { maxRows, onCite }`를 넘긴다. 행 번호를 클릭하거나 Enter/Space로 선택하고, Shift+클릭으로 범위를 늘린다. 행 번호에 포커스가 있을 때 ↑/↓로 이동하고 Shift+↑/↓로 범위를 조정한다. Tab 또는 Shift+Tab으로 행 영역에 돌아오면 마지막으로 포커스한 행이 보이는 경우 그 행으로 돌아온다. 행 버튼은 선택 상태를 읽어 주며, 범위가 다른 구간으로 이어지면 필요한 구간을 읽어 연다. 양 끝을 포함한 원본 행 수가 `maxRows`를 넘으면 안내를 표시하고 «인용»을 비활성화한다. `onCite(range, source)`는 위치 `{ sheet, rowFrom, rowTo, delimiter }`와 같은 조회 응답에서 얻은 `{ attachmentId, sha256 }`를 넘긴다. 위치는 `@ap/contracts`의 `RowReference`에서 고른 필드이며, 시트 또는 구분자 중 하나만 값을 갖는다. 저장과 닫기는 소비자가 맡는다.
+- `initialRange`를 넘기면 저장된 시트 또는 구분자로 인용의 시작 행부터 읽고 범위를 표시한다. 시트와 구분자가 모두 `null`이면 시작 행부터 서버 기본 설정으로 읽고, 이어 읽을 때는 서버가 답한 설정을 쓴다. 끝 행까지 필요한 구간을 이어 읽는다. 저장한 위치로 읽지 못하면 «처음부터 열기»로 선택과 읽기 설정을 비우고 1행부터 다시 읽는다. 행 선택을 제공하지 않는 미리보기에도 인용 범위를 표시할 수 있다. 열릴 때 포커스는 대화상자에 두고, Escape로 닫으면 연 버튼으로 돌려준다.
+
+### RowReferenceChip (#3807)
+
+- 소비자는 파일 이름(`fileName`), 삭제 상태(`deleted`), 시트(`sheet`), 원본 시작·끝 행(`rowFrom`, `rowTo`), `onOpen`을 넘긴다. 파일, 시트가 있을 때는 시트, 행 범위를 한 줄에 보인다. 공간이 부족하면 파일명과 시트명만 줄여 표시한다. 버튼의 접근성 이름은 파일명·시트명·행 범위 전체를 읽는다. 클릭하거나 Enter/Space를 누르면 `onOpen`을 호출한다. 소비자는 이 콜백에서 `FilePreview`를 해당 `initialRange`로 연다.
+- 삭제된 파일은 이름과 시트를 감추고 «삭제된 파일 · 3–7행»처럼 범위만 남긴다. 칩은 흐린 글자로 보이며 포커스를 받거나 열리지 않는다. 작성기의 `RichCommentComposer.references`와 활동 항목의 `ActivityStreamEntry.references`에 칩을 넣을 수 있다.
 
 ### PanelSettingsDrawer (Decided, #2762)
 
@@ -345,6 +406,217 @@ SDK `@ap/ui`는 도메인을 모르는 Tiptap JSON 편집·읽기를 제공한�
 초안 편집 시 `createChartPanel`로 같은 ID의 소스·출력을 다시 만들며 입력을 유지한다. 종류를 바꾼 뒤 기준을 쓸 수 없으면 칸의 값을 보존하고 흐리게 표시하며 검사 사유를 보여 준다. 미완성·무효 초안으로 연결 편집을 시도하면 «연결»에 사유를 표시한다. 저장 후보에 출력의 차원이나 모양이 바뀌거나 출력이 사라졌는데 이를 받는 패널이 남아 있으면 연결을 먼저 해제하도록 안내한다. 검사를 통과한 후보만 `onChange`로 전달한다.
 
 별도 저장 버튼을 제공하는 소비자는 `onValidationChange?: (reason: Text | undefined) => void`를 받아 사유가 있는 동안 저장을 막는다. 초안이 받아들여지거나 서랍을 닫는 등 초안을 버리면 `undefined`로 사유를 지운다. «연결»의 선택 출력 이름은 `outputLabel`, `mapping.fields.breakdowns`에서 출력 차원이 일치하는 기준 이름, 차원 ID 순으로 찾는다. `mapping`을 생략하거나 선언형 패널을 열면 «연결»만 표시한다.
+
+### 입력·수정 계약 (Decided, [ADR-0183](../adr/0183-input-edit-contract.md), #3764)
+
+사람이 값을 쓰고 고치는 모든 화면이 따르는 규칙이다. 규칙마다 이유와, 그것을 지키게 하는 SDK 조각을 적는다. 조각 중 «신규»는 아직 없고 이 계약이 이름과 동작을 정한 것이며, 만든 조각은 이 절의 해당 항목에 공개 API를 덧붙인다. 새 화면은 아래 규칙을 직접 구현하지 않고 조각을 쓴다.
+
+| # | 규칙 | 이유 | 조각 |
+| --- | --- | --- | --- |
+| 1 | 이미 있는 값은 **읽는 자리에서** 고친다. «수정» 단추가 기록의 사본을 드로어·모달로 여는 방식은 쓰지 않고, 폼은 새로 만들 때만 쓴다. | 기록·댓글·근거가 보이는 채로 고치고, 수정마다 한 번 덜 누른다. | `InlineEdit` 계열(신규) |
+| 2 | 짧은 값은 **스스로 저장**하고 긴 글은 **저장하라고 할 때** 저장한다. 글자·숫자·날짜는 Enter나 포커스 이탈로 저장하고 Esc로 취소, 선택·사람·토글은 고르는 즉시 저장, 서식 본문은 «저장»·«취소»와 Ctrl/Cmd+Enter로 저장하며 포커스 이탈은 저장도 닫기도 하지 않는다. 한 폼 안에 자동 저장과 명시 저장을 섞지 않는다. | 긴 글을 포커스 이탈로 저장하면 쓰다 만 글이 공개되거나 사라진다. 단일 선택에 저장 단추는 헛클릭이다. | `InlineEditField`·`InlineEditBody`(신규) |
+| 3 | 사람이 쓰는 모든 글(본문·댓글)은 **한 문서 형식**이다. 표·제목·목록·체크리스트·인용·코드 블록·링크·이미지·첨부 참조·멘션을 같은 집합으로 쓴다. 더 좁은 집합은 읽는 사람이 작업 그룹 밖인 곳에만 두고, 계약이 그 이유를 적는다. | 이유 없는 제한은 사용자가 어디서 표가 살아남는지 예측하지 못하게 한다. SDK 제약은 보안·무결성·접근성 이유가 있을 때만 둔다. | `document` 서식 집합(아래, 확장) |
+| 4 | 스프레드시트는 **원본이자 목적지**다. 셀을 붙이면(탭·줄바꿈 텍스트, HTML 표) 표가 되거나 행이 채워지고, 표나 선택 행을 복사하면 Excel에 칸마다 붙는 TSV가 나오며, Ctrl/Cmd+Shift+V는 평문으로 붙인다. 표가 되기엔 큰 붙여넣기는 오류가 아니라 미리보기가 되는 첨부 파일이 된다. | 원본 로그는 TSV이고 사용자는 Excel과 제품을 오간다. | `RichEditor` 표 붙여넣기(확장), `PastedRowsInput`(신규), `FilePreview`·`PlatformDataTable` 복사(확장) |
+| 5 | 시스템이 아는 것을 **사람이 입력하지 않는다.** UUID·Actor ID·SW ID·슬러그·해시·경로·구분자를 손으로 쓰지 않는다. 사람은 이름으로, 객체는 이름으로, 파일은 첨부로 고르고, 해시는 계산하고, 슬러그는 이름에서 만들어 고칠 수 있게 한다. 라벨·접근성 이름은 id 대신 사람이 읽는 이름을 쓴다. 표시값 안의 id는 [선택기 표시 규칙](#entitypicker-3764)을 따른다. | 손으로 쓴 키는 형식에서 틀리고 기억할 수 없으며 저장 방식을 화면에 새게 한다. | `PersonPicker`·`EntityPicker`·`FileSourceInput`·`DerivedKeyField`(신규) |
+| 6 | 시스템이 **알아낼 수 있는 것은 묻지 않는다.** 현재 Scope·Context·연 곳에서 미리 고르고, 선택지가 하나면 고르고, 날짜는 기본을 주며, 선택지가 4개 이하면 select가 아닌 라디오 카드로 둔다. | 만들기 흐름의 클릭 대부분이 화면이 이미 가진 값을 다시 고르는 데 쓰인다. | `FormSurface`의 `defaults` 계약과 리뷰 규칙 |
+| 7 | **죽은 조작이 없다.** 주 단추는 눌러도 아무 일 없는 일이 없다: 누르면 검증하고, 처음 고칠 곳으로 포커스를 옮기며, 그 칸 옆에 말한다. 상태로 막힌 조작은 누르기 전에 이유를 글로 보이고, 막힌 선택지는 자기 이유를 가진다. 사용자가 쓸 수 없는 조작은 숨기되, 접근을 요청할 수 있으면 그 자리에서 요청을 내민다. 서버 거절은 칸에 닿고, 클라이언트가 서버가 거절할 것을 먼저 확인한다. | 같은 제품 안에서 한 단추는 말없이 멈추고 다른 단추는 서버 오류로 실패한다. `disabled`는 키보드로 닿지 않고 이유를 말하지 않는다. | `useValidatedSubmit`·`Button.disabledReason`(있음, 제출 단추는 `aria-disabled`), `AccessRequestEntry`(있음) |
+| 8 | **되돌릴 수 있으면 실행 취소, 되돌릴 수 없을 때만 확인**한다. 되돌릴 수 있는 동작은 바로 하고 «되돌리기»로 알린다. 확인 대화상자는 되돌릴 수 없거나 다른 사람에게 영향이 가는 동작에만 두고, 대상과 결과를 말하며 단추를 결과로 이름 붙인다. 한 동작에 관문은 하나다: 필수 사유가 곧 확인이고, 사유와 대화상자, 체크박스와 대화상자를 겹치지 않는다. | 일상 작업의 확인은 «예»를 습관으로 만들고, 침묵은 실수를 못 알아채게 한다. | `useActionOutcome`(신규, Kernel 토스트 위 — `UndoToast`는 독립 실행 호스트용), `AlertDialog` |
+| 9 | **모든 쓰기는 한 가지 방식으로 한 번 답한다.** 저장 중에는 누른 조작이 진행을 보이고 두 번 나가지 않으며, 성공은 스스로 닫히는 토스트 하나(해당하면 «되돌리기»·«열기»), 실패는 입력을 유지하고 고칠 수 있는 자리에 오류를 둔다. 오류는 토스트에만 두지 않는다. 만든 뒤에는 있던 자리에 남는다. | 저장이 1.5–3초 걸리는데 신호가 없고, 토스트가 쌓이거나 없으며, 만들면 다른 화면으로 던져진다. | `FormSurface`(저장 중 상태), `useActionOutcome`(토스트 정책) |
+| 10 | **쓰다 만 것을 조용히 잃지 않고, 한 가지 방식으로 묻는다.** 깨끗한 면은 Esc·✕·바깥 클릭·이동으로 바로 닫힌다. 고친 폼은 모든 나가는 길에서 같은 질문 하나를 한다. 모든 저장은 기준 버전을 싣고, 낡은 저장은 글을 남긴 채 거절한다. | 닫는 동작이 화면마다 달라 조용히 버려지고, 반대로 Esc가 안 먹는 곳이 있다. 기준 버전 없는 로컬 초안은 남이 고친 최신을 덮는다. | `FormSurface`(`useUnsavedGuard`·`DirtyConfirmation` 합성; 긴 글 초안은 WP-1b) |
+| 11 | **키보드 약속은 모든 쓰기 면에서 같다.** 입력 면을 열면 첫 칸에 포커스가 간다. Enter는 한 줄 폼을 제출하고(IME 조합 중은 제외), Ctrl/Cmd+Enter는 여러 줄 칸에서 제출하며, Esc는 가장 위 층만 취소한다. 단축키는 제출 조작에 보인다. | Ctrl/Cmd+Enter가 어디서도 안 되고 첫 포커스가 ✕에 간다. | `FormSurface`, `RichCommentComposer`, `InlineEditBody`, `StatusChangeControl` |
+| 12 | **사유는 사유가 곧 기록일 때만 요구한다.** 거절·취소·회수·다시 열기·이견·본인 승인에는 필수, 일상적인 앞 단계와 내용 수정에는 선택(접힌 한 줄)이며 시스템이 누가·언제·무엇을 바꿨는지 묻지 않고 기록한다. 여러 행에 같은 일을 하면 선택 하나, 동작 하나, 사유 하나다. | 일상 단계마다 필수 사유를 받으면 동작당 비용의 가장 큰 몫이 된다. | `StatusChangeControl`의 `reason: 'required' \| 'optional' \| 'forbidden'`(있음), `BatchActionBar`(신규) |
+
+규칙 3·5·7·10·11은 `pnpm lint`의 디자인 시스템 규칙과 쓰기 면 계약 시험이 지키게 한다.
+
+#### 면 고르기
+
+- 있는 값 고치기: 상세(페이지 또는 상세 패널)에서 **제자리**.
+- 짧은 칸 약 5개 이하로 찾아볼 것이 없는 만들기: **대화상자**. 한두 칸이면 팝오버나 인라인 행.
+- 긴 글이 있거나 뒤의 화면을 읽어야 하는 만들기: 비모달 **상세 패널의 «새로 만들기» 상태**, 여러 단계거나 링크가 되어야 하면 `FormLayout` 화면.
+- 입력이 필요한 결정(사유가 있는 거절, 메모가 있는 상태 변경): 그 자리에 붙는 **인라인 패널**(`StatusChangeControl`). 드로어도, 드로어 위의 대화상자도 아니다.
+- 되돌릴 수 없는 확인: `AlertDialog`.
+- 대화상자 위 대화상자, 드로어 위 드로어는 쓰지 않는다. 한 작업은 어디서든 한 면이다.
+
+#### InlineEdit
+
+세 형태가 한 조각이다. `InlineEditField`(짧은 값), `InlineEditBody`(서식 본문), `InlineEditList`(목록의 행을 그 자리에서 추가·수정·삭제, 예 근거 행). 조각은 `canEdit`, 읽기 렌더러, `onSave(value, { baseVersion })`를 받는다. 감사와 버전 관리는 메뉴의 기존 쓰기 경로에 그대로 있다. 기본 동작을 바꾸지 않는 선택 조각이며 메뉴가 쓸 때만 켜진다.
+
+- 들어가기: 값을 누른다(링크·멘션·첨부를 누른 경우와 글자를 선택하는 중은 제외). 포커스가 있을 때 Enter·F2, 또는 마우스를 올리거나 포커스를 두면 보이는 연필. 읽기 모양과 편집 모양은 같은 상자 치수를 써서 화면이 움직이지 않는다.
+- 편집 권한이 없으면 일반 글이다. 마우스를 올려도 상자와 연필이 없다.
+- 본문: 명시 저장, Ctrl/Cmd+Enter 저장, 포커스 이탈은 열어 둔다. Esc는 바뀐 게 없으면 바로 닫고 바뀌었으면 «변경 내용을 버릴까요? [계속 작성] [버리기]»를 묻는다. 로컬 초안을 복원하면 «이전에 작성하던 내용을 불러왔습니다. [버리기]»를 알린다.
+- 충돌: 글을 남기고 «다른 사람이 먼저 수정했습니다.»와 «최신 내용 보기»(나란히), «내 내용 복사», «내 내용으로 저장»(새 버전 기준 명시 재저장)을 낸다.
+
+기록 종류별 면은 메뉴 문서가 정한다. 기술 Item과 VOC는 제목과 본문 칸을 제자리에서 고치고 등록은 폼으로 한다.
+
+#### 서식 문서 (`document`)
+
+서식 표면은 **읽는 사람**으로 나뉘고 어디서 쓰는지로 나뉘지 않는다.
+
+- `document`: 작업 그룹 안의 독자. 제목 1–3, 목록, 체크리스트, 인용, 구분선, 코드 블록, 표, 접기, 목차, 이미지, 첨부 참조, 굵게·기울임·밑줄·취소선·코드·링크·강조·색, 그리고 멘션. 모든 본문과 내부 댓글에 쓴다. `voc-description`·`internal-comment`·`comment`는 이 집합으로 풀리되, 멘션·첨부 참조·이미지는 그것을 검증하는 쓰기 경로(`mentions[]` 확인, 첨부 연결)가 있는 면의 허용 목록에만 있다(`comment`에는 없다). 이유: 허용 목록은 보안 경계라 검증되지 않는 노드를 싣지 않는다.
+- `external`: 작업 그룹 밖의 독자(`public-update`, `reporter-reply`). 멘션은 내부 사람의 이름이 나가므로 없고, 첨부·링크는 기존 공개 본문 정책을 따른다. 표와 코드 블록은 허용한다. 허용 목록에는 표(표·행·머리 셀·셀과 셀 속성)와 코드 블록(언어는 32자 이하 문자열)이 들어 있다. 이유: 외부 독자에게 보이는 표와 코드도 내부와 같은 속성 한도로 막는다.
+- 허용 목록은 보안 경계이고 하나다. 자리마다 다른 것은 **표현**이며 메뉴가 선언한다: `toolbar: 'full' | 'compact'`(댓글은 B·I·코드·목록·링크·표·첨부·@를 보이고 나머지는 마크다운 단축과 `/` 메뉴로 닿는다), 그리고 공급자가 필요한 capability(`mention`은 사람 출처와 알림 경로, `image`·`attachmentRef`는 첨부 처리기). 공급자가 없으면 단추가 없을 뿐 구조 형식(제목·인용·구분선·체크리스트·표·접기·목차·밑줄·취소선·강조·색)은 좁혀지지 않는다. 공급자 검증이 필요한 노드(`mention`, `attachmentRef`, `image`)는 그 검증을 쓰는 면의 허용 목록에만 둔다. 코드 블록의 언어는 강조 표시용 이름표라 32자 이하의 임의 문자열이고(없어도 된다) 편집기가 아는 언어 목록은 강조에만 쓴다. 이유: 닫힌 목록은 저장된 문서를 거절할 이유가 없다.
+- 편집기는 모든 표면에서 마크다운 단축, `/` 삽입 메뉴, 선택 위에 주소를 붙이면 링크, 이미지 붙여넣기·끌어놓기·고르기(한도를 말함), 스프레드시트 붙여넣기를 지원한다.
+- 한도(글자 50KB·노드 5000·깊이 32)는 서비스 거부 방지 이유로 그대로다. 한도를 넘는 붙여넣기는 첨부로 권한다.
+- 저장: 서식 칸마다 jsonb `*_rich` 열을 두고 기존 `text` 열은 모든 쓰기에서 채우는 **평문 추출본**으로 남겨, 검색 색인·발췌·유도 초안이 그대로 동작한다. 열이 비어 있는 옛 행과 옛 리비전은 문단 문서로 읽는다. 평문 추출은 표 셀 사이에 **탭**, 행 사이에 **줄바꿈**을 쓴다(추출본이 그대로 TSV다). 한 셀은 한 줄로 남는다: 셀 안의 문단 나눔·줄바꿈·탭은 한 칸 띄어쓰기로 바뀌고, 비어 있는 첫·끝 셀의 탭은 남긴다. 이유: 추출본이 어떤 표에서도 열이 어긋나지 않는 TSV여야 한다. 이 열 쌍과 두 헬퍼를 서식 본문을 얻는 모든 기록이 같게 쓴다.
+- 멘션: 검증은 `apps/platform-api/src/lib/rich-content/mentions.ts`를 쓴다. 고르는 목록에는 그 기록을 읽을 수 있는 사람만 나오고 그들만 알림을 받는다(읽을 수 없는 사람에게 알리면 제목이 샌다).
+- 댓글: 자기 댓글은 메뉴에서 수정·삭제하고, 수정하면 «수정됨»과 이력, Ctrl/Cmd+Enter, 초안 보존을 갖는다.
+
+#### 스프레드시트 오가기
+
+- 서식 칸에 붙이기: 표만 든 HTML이나 탭으로 구분된 평문은 표가 된다. 들쭉날쭉한 행은 채우고 머리글은 짐작하지 않는다(표 막대의 «첫 행을 머리글로»). 탭이 없는 한 줄은 글자로 둔다. Ctrl/Cmd+Shift+V는 평문으로 붙인다.
+- 한도를 넘으면 «붙여넣은 표가 큽니다(1,240행). 파일로 첨부할까요? [파일로 첨부] [일반 텍스트로 붙여넣기]». 파일은 `.tsv` 첨부로 `FilePreview`에 보이고 행을 `RowReferenceChip`으로 인용한다.
+- 내보내기: 그려진 표의 셀 선택, 표의 «표 복사», `PlatformDataTable`·`FilePreview`의 선택 행이 `text/plain`에 TSV를(그리고 HTML 표를) 넣어 Excel이 칸으로 받는다.
+
+#### PastedRowsInput — 여러 행 입력
+
+- `@ap/components`의 한 줄 셀 격자. 탭·줄바꿈 텍스트(TSV 인용 포함)와 HTML 표 붙여넣기, 직접 입력, 행 추가와 «N행 삭제»를 지원한다. Ctrl/Cmd+Shift+V는 평문 붙여넣기다. HTML 셀의 `<br>`과 셀 안 줄바꿈은 공백이 된다. 병합 셀(`rowspan`, `colspan`)은 초안을 보존하고 거절한다.
+- `columns`의 `label`, `required`, `validate`, `parse`로 열을 선언한다. 한 열이라도 `headerAliases`를 선언하면 모든 열에서 별칭과 `label`을 머리글로 쓸 수 있다. 비교는 NFKC와 앞뒤 공백 제거를 거치고 대소문자를 구분한다. 별칭 선언이 없으면 포커스한 셀부터 위치대로 붙인다.
+- **H1.** 첫 행에서 알려진 머리글이 하나라도 나오면 머리글 행으로 본다. 비어 있지 않은 각 셀은 한 열에 대응해야 하고, 같은 열을 두 번 지정할 수 없으며, 모든 필수 열이 있어야 한다. 머리글 아래 값은 포커스한 행부터 대응하는 열에 쓰고 지정하지 않은 열의 기존 값은 보존한다. 대응하는 열이 없는 값이나 누락된 필수 열이 있으면 이름을 안내하고 초안과 콜백을 그대로 둔다.
+- 격자 밖에서만 지원하는 머리글은 `unsupportedHeaders.aliases`로 선언한다. 붙여넣은 첫 행이나 단일 셀에 이 별칭이 있으면 초안을 보존하고 `unsupportedHeaders.message(header)`로 다음 동작을 안내한다.
+- `maxRows`는 데이터 행 한도다. 머리글을 쓰는 격자는 포커스한 행부터 남은 행 수에 머리글 한 줄을 더해 읽는다. 한도를 넘으면 초안을 보존하고 파일 첨부를 안내한다.
+- **H2.** 별칭을 선언한 격자에서는 어느 행이든 비어 있지 않은 셀 하나의 키(NFKC + 앞뒤 공백 제거, 대소문자 구분)가 머리글 어휘(모든 열의 라벨·별칭과 격자 밖 별칭)에 속하면 행 오류다. 같은 행에도 붙여넣은 셀, 기존 셀, 직접 편집한 셀이 섞일 수 있어 셀 단위로 판정한다. 오류는 그 행의 첫 일치 셀에 표시하며 셀을 고치거나 행을 삭제할 수 있다. `onChange(validRows, errors)`는 유효한 행과 오류를 돌려준다. `reportErrors()`는 행 오류가 있으면 첫 오류 셀에 포커스를 보내고 오류가 있는 행 수를 알린다. 행 오류나 해결되지 않은 머리글 거절이 있으면 `true`를 돌려주므로 제출을 막을 수 있다.
+- 모델 카탈로그에서 이 규칙이 적용되는 어휘는 서버 별칭 15개와 영문 라벨 3개(`Maker name`, `Process name`, `Model name`)다. 정규화한 셀 전체가 이 어휘와 일치하는 실제 이름은 CSV 파일로 가져온다.
+- `initialRows`로 격자를 다시 열 때 원래 초안을 복원한다. `onDraftChange`는 오류 행을 포함한 원래 셀을 돌려준다. `focusFirstCell()`은 첫 셀에 포커스를 둔다. `label`과 `describedBy`는 격자의 접근성 이름과 설명을 연결하고 `disabled`는 격자 편집을 잠근다.
+
+
+#### 변경 사유
+
+- 칸을 저장하면 리비전이 생긴다. «변경 사유 (선택)»은 «저장» 옆의 접힌 한 줄이고, 비워 두면 리비전에 자동 요약(«관찰 사실 수정», «표 1개 추가»)이 기록된다. 누가·언제·차이는 늘 기록한다. 이력 보기는 같은 사람의 가까운 연속 리비전을 읽기용으로 한 항목으로 묶고, 저장된 리비전은 불변이다.
+- 사유가 **필수**인 것: 반려, 거절·명시적 거부, 권한 회수, 개발 건 취소, 요청 취소, 다시 열기·단계 되돌리기, «이견 있음», 본인 승인. **선택**인 것: 앞으로 가는 단계 이동, «관찰됨»·«조사 중»·«해결됨», 보류, 조치 불필요(선택 사유와 실행 취소).
+- `BatchActionBar`에는 선택 ID, 현재 목록, 행 이름과 동작을 넘긴다. 동작의 `label`은 문자열 또는 선택 수를 받는 함수다. 위험 동작은 `tone: 'danger'`를 지정한다. 필수 사유를 비우면 입력 칸에 포커스를 옮기고 «사유를 입력해 주세요.»를 표시한다.
+- 미확정 요청을 재확인할 때를 제외하고, 전송 직전에 현재 선택과 목록을 확인한 뒤 `canSend(row)`를 호출한다. `canSend`는 전송 가능하면 `null`, 불가능하면 사유, 목록에서 사라졌으면 `'gone'`을 반환한다. `prepare(row, reason)`은 시도마다 한 번 호출한다. 이때 만든 요청에는 멱등 키, 공통 사유와 권한 경계를 담는다. `send(request, { signal, attempt })`에서 권한 경계를 확인하고 취소 신호를 전달한다. `attempt`는 SDK가 정한다. `first`는 첫 전송, `after-unapplied`는 앞선 전송이 모두 미적용인 재전송, `after-unknown`은 같은 키로 미확정 결과를 재확인하는 전송이다.
+- `BatchRowOutcome`의 `done`은 즉시 `onRowsSucceeded`에, `gone`은 `onRowsUnavailable`에 ID를 넘긴다. 소비자는 해당 ID를 선택에서 뺀다. `gone`은 실패와 다시 시도에서 제외한다. `refused`는 적용되지 않았음이 확정된 실패다. 명시적으로 다시 시도하면 같은 사유로 새 요청을 만든다. `retry-after`는 이번 전송이 적용되지 않았음을 뜻한다. `seconds` 뒤 원래 요청으로 이어서 처리하고, 미적용 행이 대기 중 목록을 벗어나면 `gone`으로 처리한다. 취소하거나 선택을 해제하면 미적용 요청을 버리고 다음에 새로 준비할 수 있다. `unknown`은 전송 뒤 적용 여부를 확인하지 못한 결과다. 막대가 유지되는 동안 동작과 행별로 요청을 확정까지 보관한다. 한 실행의 결과는 그 실행이 계획한 행만 센다. 다른 실행에서 보관한 미확정 결과는 별도로 표시하고, 해당 행을 다시 선택하면 원래 요청으로 재확인할 수 있다. 이미 재확인할 행으로 계획했다면 대기 중 목록에서 사라져도 이어서 확인한다.
+- 소비자는 `onRunChange`의 신호가 있는 동안 체크박스와 범위 선택을 잠근다. 선택 수는 목록에 남은 선택 행 수, 대기 수는 현재 실행에서 전송할 행 수다. «선택 해제»는 예약과 선택을 지우고 확정 결과를 남긴다. 대기 중 화면이 닫히면 `onLeaveDuringWait`로 확정 결과를 전달한다. 소비자는 현재 세션과 권한 경계에서 결과를 알린다. `onSuccess`는 실행에서 새로 완료한 행이 있으면 한 번 호출한다.
+- **로그 검증 항목 결정**([ADR-0185](../adr/0185-vf-review-item-classes-recommendation-stable-key.md)): **필수**인 것은 추천 분류와 다르게 결정할 때, 추천이 없을 때, 미확인 종료, 설비사 확인 대기를 닫는 결정(사유가 설비사의 답이다), 자동·판단 규칙 결정을 정정할 때, «같은 조건이면 앞으로도»(`reuse`)를 고를 때(그 사유가 판단 규칙의 사유다). **선택**인 것은 분류가 추천과 같을 때(쓰지 않으면 서버가 고정 문구를 저장한다). 서버가 판정한다. 이유: 추천을 따르는 결정마다 같은 글을 쓰면 사유가 형식이 되고, 추천과 다른 판단과 설비사의 답은 그 자체가 기록이다.
+
+#### 되돌리기와 확인
+
+- 즉시 실행하고 «되돌리기» 토스트: 상태·담당·우선순위·날짜 변경, 보드 끌기, 보류, 조치 불필요, 반복 VOC 확정·VOC 제거, 숨기기, 알림 읽음·보관, 즐겨찾기. 공지 삭제, 나만 보는 저장된 뷰 삭제, 대기 중 검증 요청 취소, 내 권한 요청 철회는 서버가 복원을 받는 실행 취소다(클라이언트가 쓰기를 미루는 방식은 탭을 닫으면 쓰기가 사라지므로 쓰지 않는다).
+- 확인 대화상자를 두는 것: 공유된 뷰 삭제, 토큰 폐기, 설문 시작·종료, Revision 게시, EV Template 승격, Round 열기. 단추는 결과로 이름 붙인다(«Round 열고 샘플 고정»). 권한 회수·반려·거절·개발 건 취소는 필수 사유가 유일한 관문이고, 단추는 «돌아가기» / «권한 회수»처럼 쓴다.
+- 토스트: 성공은 약 4초(되돌리기가 있으면 8초) 뒤 스스로 닫히고 마우스·포커스를 두면 멈춘다. 동시에 최대 두 개. [Kernel 토스트 규칙](kernel.md#4-platform-kernel-responsibilities)에 따라 동작이 있는 토스트도 밀려날 수 있다. 계속 남는 오류 두 개가 자리를 차지하면 새 안내·경고는 자리가 날 때까지 표시되지 않는다. Kernel이 돌려준 id는 표시를 보장하지 않는다. 오류는 토스트에만 두지 않는다.
+- 쓰기의 결과는 `useActionOutcome`(`@ap/components`) 한 곳에서 말한다. `const outcome = useActionOutcome(); outcome.report(result, spec)`에 `result`는 쓰기의 `Result`, `spec`은 `{ success, onError, undo? | open? }`이다.
+    - `success`는 문구 또는 쓴 데이터를 받는 함수다. 성공은 토스트 하나다: 4초(`ACTION_OUTCOME_DURATION_MS`) 뒤 스스로 닫히고, 셸이 포인터·포커스가 안에 있는 동안 멈춘다. 자동 닫힘과 표시 한도는 Kernel이 관리한다.
+    - `undo: { label?, done?, run }`을 주면 «되돌리기» 단추 하나를 단 토스트가 된다. 표시 목록에 남아 있는 동안 8초(`UNDO_WINDOW_MS`)의 자동 닫힘 시간이 적용된다. 누르면 토스트를 먼저 닫은 뒤 `run()`을 한 번만 실행한다(두 번 누름도 한 번). 되돌리기가 성공하면 `done` 문구로 안내 토스트(4초, 단추 없음)를 올린다. `done`이 없거나 공백이면 «되돌렸습니다»를 쓴다. `run()`이 실패(`ok: false`)를 돌려주면 그 사유와 «변경은 그대로 남아 있습니다»를 담은 위험 토스트 하나다(확정된 거절이라 변경이 남은 것이 맞다). `run()`이 던지거나 거절하면 되돌려졌는지 알 수 없으므로 «되돌렸는지 확인하지 못했습니다. 화면을 새로 고쳐 확인해 주세요.» 위험 토스트다. 되돌리기 실패에는 고칠 입력이 없으므로 토스트가 맞는 자리다.
+    - `open: { label?, run }`을 주면 «열기» 단추를 단 4초 토스트가 되고, 누르면 `run()`을 실행한다. `open`은 결과를 화면이 다른 곳에도 보여 줄 때만 쓴다: 4초 뒤 토스트가 닫히면 «열기»로는 더 못 간다. 만든 뒤에는 있던 자리(목록·상세)에 결과가 남으므로, 그곳에서 열 수 없는 결과에 `open`을 두지 않는다.
+    - 한 토스트에 동작은 하나다: `undo`와 `open`은 타입에서 동시에 쓸 수 없다. Kernel 토스트는 단추 하나이고, 둘을 두면 420px 스택이 좁아서다.
+    - `onError(error)`는 필수다. `report`는 실패한 쓰기에 토스트를 올리지 않고 `onError`에 실패(`ActionOutcomeError`)만 넘긴다. 호출자가 입력을 유지한 자리에 오류를 그린다(규칙 9).
+    - `result`는 쓰기의 `Result`다. `useMenuAction`·`ModuleHost.act`는 `ActionResult`(`outcome`·`data`, 칸 오류, 버전, 재시도)를 주므로 호출자가 `Result`로 바꿔 넘긴다. 확정된 성공·거절만 `ok: true`·`ok: false`로 바꾸고, 알 수 없음(`unknown`)이나 재시도가 남은 결과를 성공이나 확정 거절로 접어 넣지 않는다. 되돌리기의 `run()`도 같다: 서버가 거절을 확인한 때만 `ok: false`, 답을 받지 못한 때는 던진다.
+    - 기본 문구는 «되돌리기»·«열기»·«되돌렸습니다»이고 언어를 따른다. `label`이 비었거나 공백만이면 기본 문구를 쓴다(단추에 이름이 없으면 안 된다). `I18nProvider` 아래에서 쓴다. `PlatformProvider`가 없으면 성공은 아무것도 그리지 않고 실패는 `onError`로만 간다.
+    - 동작의 수명: 표시 중인 토스트는 화면을 떠난 뒤에도 셸에 남을 수 있다. 콜백은 떠난 화면의 상태나 그 화면과 함께 사라지는 포트에 기대지 않는다. 세션 세대가 바뀌거나(사용자 전환) `PlatformProvider`가 사라지면 남아 있던 동작은 실행하지도, 뒤따르는 토스트를 올리지도 않는다.
+    - `UndoToast`(`@ap/ui`)는 독립 실행 호스트용이고 운영 셸은 Kernel 토스트를 쓴다. 운영 셸의 화면은 sonner나 `UndoToast`로 토스트를 올리지 않는다.
+
+**쓰기 시도.** 목록의 즉시 실행·되돌리기에는 `useWriteAttempts(kind)`(`@ap/components`)를 쓴다. `PlatformProvider`의 저장소 하나가 쓰기 종류와 대상 ID마다 시도 한 건을 관리한다. 화면을 떠나거나 다시 열어도 같은 Provider 아래에서는 진행 중인 시도를 함께 본다.
+
+- 누름 핸들러에서 `run(id, { fingerprint, send, success, undo? })`을 호출한다. `fingerprint`는 대상 버전 등 같은 쓰기 입력을 식별하는 문자열이다. 같은 대상의 진행 중 재입력은 보내지 않고, 다른 대상은 보낼 수 있다. 답을 알 수 없는 시도를 같은 입력으로 다시 누르면 같은 멱등 키를 쓴다. 확정된 성공·거절 뒤에는 새 키를 쓴다. `send`와 되돌리기 콜백은 누를 때의 대상 값과 화면이 떠나도 살아 있는 포트만 쓴다.
+- `of(id, fingerprint?)`는 진행 중인 시도를 바로 보여 준다. 재시도 중이면 `prior`로 직전 실패를 알려 같은 단추를 유지할 수 있다. `refused`(확정 거절)와 `unknown`(서버 오류·응답 유실·예외 포함)은 행의 현재 `fingerprint`와 일치할 때 보인다. `failed`의 ID는 현재 목록과 `of`로 대조한다. 선택을 바꿔도 기록은 유지된다. 행이 없거나 버전이 바뀌면 실패를 그리지 않고 새 시도가 기록을 대체한다. `dismiss(id)`는 실패를 치우며 진행 중인 시도는 계속된다. 실패는 규칙 9에 따라 고칠 수 있는 자리에 한 번 표시한다.
+- 확정 성공이면 기록을 지우고 `useActionOutcome`으로 성공을 한 번 알린다. 되돌리기를 주면 토스트가 그 실행 창과 한 번 실행을 맡는다. 확정된 쓰기 및 되돌리기의 성공마다 `epoch`가 오른다. 읽기 훅의 `refreshEpoch`에 연결한다. 실패는 다시 읽기를 시작하지 않는다. `done = { id, seq }`는 마지막 쓰기 성공이다. 화면은 마운트 때의 `seq`를 기준으로 새 완료만 처리하고, 완료한 대상이 여전히 선택돼 있을 때 선택과 포커스를 옮긴다.
+- 세션 세대가 바뀌는 렌더에서 이전 기록은 바로 숨겨지고, Provider가 이전 기록을 지운다. 이전 세대의 답은 기록·카운터·토스트를 바꾸지 않는다. 종류별 `epoch`와 `done.seq`는 Provider 수명 동안 유지되며 증가한다. 빌린 패널은 `epoch`로 읽기를 갱신하고 쓰거나 실패 기록을 표시하지 않는다.
+
+#### 저장하지 않은 변경
+
+- 고친 폼은 모든 나가는 길(Esc·✕·바깥 클릭·행 전환·주소 이동)에서 같은 질문 «작성 중인 내용을 버릴까요?» [계속 작성] [버리기]를 한다. 새로고침과 탭 닫기는 `beforeunload`를 쓴다. 깨끗한 면은 Esc로 바로 닫는다. Esc가 아무것도 안 하는 면은 없다.
+- 긴 글은 로컬 초안으로도 남아, 질문은 폼에 대한 것이고 새로고침으로 본문이나 댓글을 잃지 않는다.
+
+#### FormSurface
+
+Dialog·Sheet·상세 패널·페이지의 쓰기 폼은 `@ap/ui`의 `useFormSurface`와 `FormSurfaceSubmit`을 쓴다. 플랫폼 셸이 Kernel 이동 가드와 확인 대화상자를 함께 연결한다. 독립 폼도 같은 닫기 질문과 새로고침·탭 닫기 보호를 쓴다. 자체 라우터를 가진 호스트는 떠나기 질문을 표시하는 경우에만 주소 가드를 연결한다. 페이지 배치는 `@ap/ui`의 `FormLayout`에 맡긴다.
+
+- `values`에 현재 입력, `defaults`에 Scope·Context·진입점으로 알아낸 초깃값을 넘긴다. 훅은 최상위 칸을 비교한다. 배열·문서·폼 라이브러리의 변경 여부는 `dirty`로 선언한다. 항목이 바뀌면 해당 항목의 폼으로 다시 연다.
+- 실제 `form`에 `formProps`를 놓고 `FormSurfaceSubmit`에 `submitProps`와 단추 라벨을 넘긴다. 폼과 함께 `surface.confirmation`을 렌더링해 닫기 질문과 가드를 연결한다. `onSubmitAttempt`에서 이전 쓰기 결과를 비우고 `validate(values)`는 칸별 메시지를 돌려준다. `errors`는 `FormField`에, 서버의 칸 거절은 `setServerErrors`에 넘긴다. `disabledReason` 문자열은 단추 옆에 보이며, 기존 안내를 연결할 때는 `{ describedBy }`를 넘긴다. 단추를 누르면 검증이 실행된다. 앱이 쓰기를 할 수 없는 사유는 유효한 입력의 전송만 막는다.
+- `onSubmit(values)`에서 쓰기를 실행하고 저장이 끝나는 Promise를 돌려준다. `pending` 동안에는 전송한 입력을 바꿀 수 없게 하고, 제출 단추는 포커스를 유지한 채 진행 상태를 알린다. 실패 메시지는 입력 곁 한 곳에서 알린다. 성공 결과는 필요할 때 `useActionOutcome`에 넘긴다. 저장 성공 뒤 주소를 바꾸기 직전 `markSaved()`를 호출한다. 저장 뒤에도 폼을 열어 두면 입력을 초기화하거나 저장된 값을 변경 여부의 새 기준으로 삼는다.
+- FormSurface는 초안을 복원하지 않는다; 긴 글 초안은 WP-1b
+
+| 나가는 길 | 연결 |
+| --- | --- |
+| Dialog·Sheet의 Esc·✕·바깥 클릭 | `modal: true`와 `onClose`를 선언한다. Radix Root의 `onOpenChange`, Content의 `onOpenAutoFocus`를 훅 반환값에 연결한다. |
+| 상세 패널 Esc·✕, 행 교체, 취소 | 패널의 닫기 및 교체 콜백을 `requestExit(proceed)`에 넘긴다. 확장 패널은 패널의 기존 Esc 우선순위를 따른다. |
+| 페이지 폼의 Esc | `onClose`에서 취소 동작을 선언한다. 요청 페이지처럼 머무르는 페이지는 입력을 초기화한다. |
+| Kernel 주소 이동 | `useUnsavedGuard`가 푸시와 뒤로·앞으로를 보류하고 셸이 같은 질문을 하나 올린다. Kernel이 확정한 이동을 다시 실행하기 전에 `onRouteDiscard`로 폼 상태를 정리한다. 생략하면 `onClose`를 쓴다. `onClose`가 URL을 쓰는 폼은 URL을 쓰지 않는 `onRouteDiscard`를 따로 연결한다. 주소 교체와 보드 칸 이동은 [Kernel 이동 가드](kernel.md#64-url-계약-decided-필드명enum-문자열은-candidate)를 따른다. |
+| 새로고침·탭 닫기 | `beforeunload`를 등록한다. 브라우저가 질문과 단추를 그린다. |
+
+쓰기 대화상자 연결 예시
+
+```tsx
+import { useState } from 'react';
+import {
+  Dialog, DialogContent, DialogDescription, DialogTitle,
+  FormField, FormSurfaceSubmit, Input, useFormSurface,
+} from '@ap/ui';
+
+function NameDialog({ close, save }: {
+  close: () => void;
+  save: (name: string) => Promise<boolean>;
+}) {
+  const [name, setName] = useState('');
+  const [failed, setFailed] = useState(false);
+  const surface = useFormSurface({
+    modal: true,
+    values: { name },
+    defaults: { name: '' },
+    onClose: close,
+    onSubmitAttempt: () => setFailed(false),
+    validate: ({ name }) => name.trim() ? {} : { name: '이름을 입력하세요.' },
+    onSubmit: async ({ name }) => {
+      let saved: boolean;
+      try {
+        saved = await save(name.trim());
+      } catch {
+        saved = false;
+      }
+      if (!saved) {
+        setFailed(true);
+        return;
+      }
+      surface.markSaved();
+      close();
+    },
+  });
+  return (
+    <Dialog open onOpenChange={surface.onOpenChange}>
+      <DialogContent onOpenAutoFocus={surface.onOpenAutoFocus}>
+        <DialogTitle>이름 입력</DialogTitle>
+        <DialogDescription>저장할 이름을 입력하세요.</DialogDescription>
+        <form {...surface.formProps}>
+          <FormField label="이름" error={surface.errors.name}>
+            {control => <Input {...control} value={name} readOnly={surface.pending}
+              onChange={event => {
+                setName(event.target.value);
+                surface.clearError('name');
+              }} />}
+          </FormField>
+          {failed && <p role="alert">이름을 저장하지 못했습니다.</p>}
+          <FormSurfaceSubmit {...surface.submitProps}>저장</FormSurfaceSubmit>
+        </form>
+      </DialogContent>
+      {surface.confirmation}
+    </Dialog>
+  );
+}
+```
+
+첫 입력 칸에 포커스를 두고, 한 줄 칸의 Enter는 브라우저 폼 제출을 따른다. Ctrl/Cmd+Enter는 폼의 제출 단추를 실행하며, IME 조합 입력은 제출하지 않는다. Esc는 가장 위 층이 받는다. 메뉴는 자체 버리기 질문, 자체 제출 단축키, 제출 단추의 `disabled`, 브라우저 검증을 붙이지 않는다.
+
+#### 제출·검증·표시
+
+- 제출 단추는 저장 중이 아니면 늘 누를 수 있다. 누르면 검증하고 처음 잘못된 칸으로 포커스를 옮기며 그 칸 아래에 칸 이름과 고칠 일을 말한다(«종료 일시를 선택하세요»이지 «필수 항목입니다»가 아니다). 오류가 셋 이상이면 요약도 낸다. 브라우저 검증은 끈다. 한 줄 작성기는 비었을 때 보내기를 흐리게 할 수 있지만 포커스는 받고, 누르면 편집기로 포커스가 가서 말한다.
+- 제출이 아닌 조작이 상태로 막히면 `disabledReason`을 글로 보이고 키보드로 닿는다. 목록에서 막힌 선택지는 각자 이유를 가진다.
+- 필수 표시는 한 가지, 필수 칸에 글자 «필수»이고 선택 칸은 표시가 없으며 `aria-required`는 늘 둔다. 검증은 제출 때 하고, 한 번 잘못된 칸은 고치는 동안 다시 검증해 입력하면 오류가 지워진다.
+
+#### 사람이 입력하던 키의 대체
+
+| 전 | 대체 |
+| --- | --- |
+| 담당·귀속 Actor ID(UUID) | `PersonPicker`: 이름으로 찾고 이름·부서를 보이며 선택지가 하나면 미리 고른다 |
+| SW ID | `EntityPicker`(SW 버전 이름) |
+| 개선 아이템 대상 «외부 키» | 기존 `TargetPicker` 출처로 대상 검색. 원시 키 입력은 없앤다 |
+| 슬러그·EV Template ID·카탈로그 코드 | `DerivedKeyField`: 이름에서 만들고 «고급»에서 고칠 수 있으며 규칙 위반은 그 칸에 말한다. 비 ASCII 이름은 생성된 키를 쓴다 |
+| 샘플 위치와 SHA-256, «경로⇥SHA» 텍스트 | `FileSourceInput`: 파일을 첨부·끌어놓고 해시는 시스템이 계산한다. 등록된 Source에 남아야 하는 파일은 그 Source 목록에서 고른다 |
+| 행 라벨·접근성 이름의 원시 id | 사람이 읽는 식별자(이름 또는 «모델 · Round · 요청 시각») |
+| 브라우저 기본 날짜 입력 | `@ap/ui`의 `DatePicker`(YYYY-MM-DD)와 «+1일 / +7일 / +30일» 칩 |
+
+### FormLayout — 입력 폼 배치
+
+`@ap/ui`의 `FormLayout({ header?, children, actions, summary? })`을 화면의 `form` 안에 둔다. `header`에는 전체 폭의 제목이나 공통 입력, `children`에는 주 입력을 넣는다. 기본은 **주 입력 → 동작** 순서다. `summary`를 넘기면 주 입력 뒤에 요약 열(`data-form-layout-summary`)을 두고 동작을 그 열 끝에 넣는다. `GroupedSelectionList`가 페이지와 함께 스크롤되면 목록을 감싼 요소에 `--grouped-selection-sticky-top`으로 고정 시작점을 지정할 수 있다(기본 0). 화면이 제출과 검증을 맡는다. [레이아웃 §12.9](layout.md#129-입력-폼-배치)
 
 ### FormField — 라벨·입력·도움말·오류 (Decided, #1890, [ADR-0161](../adr/0161-form-field-hint-always-visible-render-function.md))
 
@@ -373,7 +645,31 @@ SDK `@ap/ui`는 도메인을 모르는 Tiptap JSON 편집·읽기를 제공한�
 
 제출 중에는 조작을 잠근다. 명령은 제출 한 번에 한 번 호출하고, `onSubmit`이 Promise를 돌려주기 전에 던진 예외도 명령 실패로 처리한다. `conflict`, `fieldErrors`, 명령 실패는 유효한 선택의 입력값을 유지한다. 대상 오류는 `targetError`로 전달한다. `fieldErrors`는 `reason`을 뺀 키를 메뉴 필드의 `errors`로 그대로 넘긴다. 컨트롤이 대상 오류를 라디오 그룹과 선택 라디오에 연결하고 선택 라디오로 포커스를 옮긴다. `fieldErrors.reason`은 사유 입력에 연결한다. 연결 여부는 오류를 그린 렌더에 `aria-invalid="true"`인 활성 입력이 있는지로 판단한다. 빈 문자열이거나 공백뿐인 오류 문구는 없는 것으로 본다. 남은 문구가 없거나 연결된 입력이 없는 거절에는 폼 오류를 한 번 표시한다.
 
-취소, Escape, 열린 트리거로 닫으면 포커스가 어디 있든 트리거로 돌아간다. 선택 prop `confirmDiscard`를 주면 이 세 닫기가 입력을 담은 폼(대상을 골랐으면 입력이 있는 것으로 본다)을 닫기 전에 `DirtyConfirmation`으로 묻는다. «버리기»는 위와 같이 닫고 트리거로 포커스를 돌리며, «계속 작성»은 폼·초안·묻기 전 포커스를 그대로 둔다. 입력이 없으면 바로 닫는다. 제출 중의 닫기, 대상 철회와 비활성화로 초안을 버리는 경우는 묻지 않는다(#3808). 같은 prop은 주소를 떠날 때도 묻는다. 대상을 고른 동안 Kernel 가드 `useUnsavedGuard(…, { leaves: 'address' })`를 등록해 쿼리만 바뀌는 이동(서랍 닫기, 다른 행)과 뒤로 가기도 셸의 떠나기 확인을 거치고, 떠나기를 확정하면 고른 대상과 입력을 버린다. 같은 가드라 새로고침과 탭 닫기도 브라우저의 확인을 거친다. 제출 중에는 닫기처럼 떠나기도 묻지 않는다(#3763). 응답으로 닫히거나 오류가 붙을 때는 사용자가 컨트롤 밖으로 옮긴 포커스를 유지한다. 트리거가 사라지면 현재 상태 표시로 돌아간다. 실패 후 폼에 남고 잠긴 입력에서 포커스를 잃었다면 활성 오류 입력이나 다시 제출할 버튼으로 옮긴다. 메뉴가 명령의 권한 검사와 성공 후 현재 상태 갱신을 소유한다.
+취소, Escape, 열린 트리거로 닫으면 포커스가 어디 있든 트리거로 돌아간다. 이 세 닫기가 입력을 담은 폼(대상을 골랐으면 입력이 있는 것으로 본다)을 닫기 전에 FormSurface로 묻는다. 이 동작이 필요 없는 호출은 `confirmDiscard={false}`를 선언한다. «버리기»는 위와 같이 닫고 트리거로 포커스를 돌리며, «계속 작성»은 폼·초안·묻기 전 포커스를 그대로 둔다. 입력이 없으면 바로 닫는다. 제출 중의 닫기, 대상 철회와 비활성화로 초안을 버리는 경우는 묻지 않는다(#3808). Kernel 이동 가드와 떠나기 대화상자를 함께 연결한 셸에서는 주소를 떠날 때도 같은 질문을 쓴다. 컨트롤은 이 셸에서 대상을 고른 동안 Kernel 가드 `useUnsavedGuard(…, { leaves: 'address' })`를 등록해 쿼리만 바뀌는 이동(서랍 닫기, 다른 행)과 뒤로 가기도 셸의 떠나기 확인을 거치고, 떠나기를 확정하면 고른 대상과 입력을 버린다. 같은 가드라 새로고침과 탭 닫기도 브라우저의 확인을 거친다. 제출 중에는 닫기처럼 떠나기도 묻지 않는다(#3763). 응답으로 닫히거나 오류가 붙을 때는 사용자가 컨트롤 밖으로 옮긴 포커스를 유지한다. 트리거가 사라지면 현재 상태 표시로 돌아간다. 실패 후 폼에 남고 잠긴 입력에서 포커스를 잃었다면 활성 오류 입력이나 다시 제출할 버튼으로 옮긴다. 메뉴가 명령의 권한 검사와 성공 후 현재 상태 갱신을 소유한다.
+
+### ActorName (#3763)
+
+`@ap/components`의 `ActorName`은 사람 id 하나를 Kernel `useActorLabels` 규칙으로 표시한다. 조회한 이름, 없으면 세션 사용자는 «나», 그 밖은 «사용자 <id 앞 8자>»를 쓴다([Kernel §4](kernel.md#4-platform-kernel-responsibilities)). 목록을 `PeopleNamesScope`로 감싸면 행의 이름 조회를 하나로 묶는다. `id`가 `null`·`undefined`·빈 문자열이면 «—»를 표시한다. 읽기에 표시 이름이 있으면 `name`으로 넘겨 조회를 건너뛴다. 공백만 있는 `name`은 Kernel 규칙을 따른다. 전달받거나 조회한 이름은 앞뒤 공백을 걷어 내고, 전체 id와 같으면 «이름 확인 불가»로 표시한다. UUID는 대소문자 차이도 같은 값으로 본다. Kernel의 대체 표기가 전체 id를 포함할 때도 «이름 확인 불가»를 쓴다.
+
+이름은 주변 문장이나 컨트롤의 일부인 평문이다. 이름에 별도 Tab 정지나 id 툴팁·`title`·접근성 설명을 두지 않는다. 목록과 버튼 안에서도 `<ActorName id={id} />`를 쓰고, 글자 스타일은 감싼 자리와 `className`으로 정한다.
+
+### EntityPicker (#3764)
+
+`@ap/components`의 `EntityPicker`는 이름으로 한 항목을 고르는 콤보박스다. 소비자가 `label`, `search(query, signal)`, `value: EntityOption | null`, `onChange`를 넘긴다. 검색 응답은 `{ id, label, detail? }` 배열이다. 검색과 쓰기 권한은 호스트가 판정하고, 쓰기에는 선택한 항목의 `id`를 전달한다. 지우면 `onChange(null)`이 호출된다.
+
+검색칸과 콤보박스의 접근성 이름은 필드 라벨이다. 목록과 선택값은 같은 한 줄 형식인 «이름 (상세)»를 쓴다.
+
+1. 선택기와 이름 컴포넌트는 `id` 자체를 이름 대신 쓰거나 본문·툴팁·`title`·접근성 이름이나 설명에 넣지 않는다.
+2. `label`과 `detail`은 원천이 준 글에서 앞뒤 공백만 빼고 표시한다. 부분 문자열, 토큰, 괄호, 대체 문구는 판정하지 않는다.
+3. 앞뒤 공백을 뺀 이름이 비어 있거나 그 전체가 앞뒤 공백을 뺀 자기 `id`와 같으면 «이름 확인 불가»를 표시한다. 상세도 같은 기준으로 비어 있거나 일치하면 생략한다. UUID는 대소문자 차이도 같은 값으로 본다.
+4. `ActorName`은 Kernel 표시 규칙에 따라 미확인 UUID에 «사용자 <id 앞 8자>»를 쓴다. [ActorName](#actorname-3763).
+5. 원천은 사람이 읽을 수 있는 이름을 주고 이름이 없으면 빈 문자열을 준다. SDK는 임의의 id를 일반 텍스트와 구분할 수 없으므로 이름이나 상세 안에서 id를 찾지 않는다. 예를 들어 `v2.3-1`의 `1`은 버전명의 일부다.
+
+선택 전 빈 상자 문구는 기본 «항목 선택»이며 `placeholder`로 무엇을 고르는지 이름 붙인다(예: «SW 버전 선택»). `initialOptions`는 입력 전 후보를 표시한다. 검색은 입력이 잠시 멈춘 뒤 시작한다. 검색어나 검색 함수가 바뀌면 이전 후보를 즉시 숨기고 이전 요청을 중단한다. 호스트가 `maxSearchLength`를 넘기면 앞뒤 공백을 뺀 검색어가 한도를 넘을 때 입력을 그대로 두고 검색 요청을 막는다. 팝업이 열려 있는 동안 하나의 라이브 영역이 길이 초과 시 검색어를 줄이라는 안내와 조회 중, 실패, 빈 결과를 알린다. 길이 초과에는 같은 입력으로 재시도하는 동작이 없다. 검색 실행 후 실패 시 «다시 시도»를 누르면 검색칸으로 포커스가 돌아간다. 화살표로 이동하고 Enter로 고른다. Escape로 목록을 접고, 빈 검색칸의 Backspace나 선택 해제 버튼으로 선택을 비운다. 비활성화하면 열린 목록을 닫고 값 변경을 막는다. `required`와 `error`는 `FormField`의 필수 표시, 오류 연결과 `aria-invalid`에 반영한다.
+
+### PersonPicker (#3764)
+
+`@ap/components`의 `PersonPicker`는 `label`, 호스트의 `search: PeopleSearch`, `value: GroupMember | null`과 `onChange`를 받는 단일 사람 선택 필드다. 선택값의 `userId`는 소비자가 쓰기 명령에 전달한다. 목록과 선택값은 `EntityPicker`와 같은 한 줄 형식으로 «이름 (부서)»를 표시해 동명이인을 구분한다. 부서까지 같으면 디렉터리가 제공한 표기가 같다. 검색, 값 지우기, 입력 전 후보, 오류의 규칙은 `EntityPicker`를 따른다.
 
 ### Domain Component
 
@@ -395,6 +691,7 @@ Domain Component를 억지로 Platform Component로 승격하지 않는다.
 `focus=` 이외의 식별자로 상세를 복원하는 소비자는 `DetailDrawer`의 선택 prop `focusOnOpen`으로 도착(`false`)과 사용자가 연 상세(`true`)를 전달한다. 생략하면 Kernel의 기존 `focus=` 도착 판정을 따른다. 포커스 이동과 닫힐 때 복귀는 서랍이 소유한다. 선택 prop `reveal`(`@ap/ui` `useDetailPanelSlot`의 선택 `reveal`)은 사용자가 같은 상세를 다시 연 것을 알린다. 슬롯이 그 시점의 등록 목록으로 판단해, 다른 등록자가 앞에 있으면 새로 넘겨받고 이미 앞에 있으면 아무 일도 하지 않는다(다시 그리거나 다시 읽지 않음, #3662).
 
 목록 행에서 페이지를 떠나지 않고 상세를 여는 메뉴(예: 큐의 VF 항목)는 `@ap/components`의 `useInPlaceDetail<S>({ rows, enabled, refresh? })`를 쓴다(#3809). 메뉴는 행의 여는 링크·버튼에 `control(list, rowKey, value)`를 펼치고, 페이지 수명 동안 마운트된 상세에 `selected`·`close`·`refresh`·`returnFocusRef`를 넘긴다. 일반 클릭만 그 자리에서 열고 수정 키·가운데 클릭은 브라우저에 맡긴다. `enabled`가 false면 `control`은 아무것도 더하지 않아 링크는 원래 이동을 지킨다. 닫히거나 다시 읽은 뒤 포커스는 같은 행, 연 때 목록의 다음 행, 이전 행, 지금 그 자리의 행, 페이지 제목 순으로 돌아가며, 늦게 마운트되는 가상 행을 기다리고 사용자가 다른 곳으로 옮긴 포커스는 가져오지 않는다. 행 키는 메뉴의 표 행 id를 그대로 넘긴다. 세부는 `useInPlaceDetail.test.tsx`가 고정한다.
+열린 행을 강조할 메뉴는 훅의 `activeRowId(list)`를 표의 `activeRowId`에 넘긴다. 상세가 닫혔거나 해당 목록의 현재 `rows`에 열린 행이 없으면 `null`을 반환한다.
 
 **소유 표면 중지(Decided, [ADR-0088](../adr/0088-surface-pause-detail-slot.md)):** 등록자를 소유한 화면이 잠시 가려졌지만 마운트는 남아 있으면(`@ap/ui` `SurfacePauseScope`, 예: 최소화된 보드) 그 등록자는 상세 슬롯의 자리를 지키되 보이지 않는다. 슬롯은 닫힌 것으로 보고(`open` false, 셸 aside 숨김), `activation`을 올리지 않고, `onSuperseded`·`onClose`를 부르지 않는다 — 중지는 종료가 아니다. 더 새 등록자가 슬롯을 가져가면 위 규칙대로 기존 등록자는 종료되고, 재개했을 때 여전히 승자인 등록자만 다시 보이며 그때 `activation`이 +1이라 VOC 드로어는 새로 보이는 상세에게 자리를 내준다. 중지된 상태로 새로 등록하는 등록자는 보이는 상세를 밀어내지 않는다. 중지된 `DetailDrawer`는 자기 transient UI를 닫고 포커스를 가져오거나 앞 화면으로 돌려주지 않는다. 최소화·복원 때 상세 우선권은 [ADR-0088](../adr/0088-surface-pause-detail-slot.md)의 표(①–④)가 정한다.
 
@@ -454,7 +751,7 @@ The static header uses the same tokens as `PlatformDataTable`: `t-table-header`,
 ### PlatformDataTable features
 
 - **페이지 소유 도구행 (#2498):** `pageOwnedToolbar?: { columnVisibility?: Record<string, boolean> }`을 주면 표 내부 도구행과 결과 줄을 생략한다. 페이지가 조회 조작, 결과 요약, 열 보이기를 제공한다. 빠진 열 id는 보인다. 기본 도구행·열 환경설정은 이 옵션을 생략하면 그대로 쓴다. 페이지가 창 전체를 공급해 `externalPagination.controls`도 비우면 빈 페이지 이동 줄을 그리지 않는다.
-- **셀 톤·선택 (#2498):** `PlatformColumn.cellTone`은 TreeMatrix와 같은 토큰을 셀 전체에 적용한다. `cellLabel`로 업무 의미를 접근 이름에도 전달하고 `headerLabel`로 짧은 표시 제목에 전체 열 이름을 연결할 수 있다. `selectedCell: { row, column } | null`(`TableCell` = contracts `MatrixCell`)과 `onSelectCell`을 쓰면 현재 창의 보이는 데이터 셀을 TreeMatrix와 같은 격자 키(내부 순수 함수 `gridKeyTarget`, #2549)로 탐색한다: 화살표, 행 Home/End, Ctrl+Home/End, 보이는 행 수만큼 PageUp/PageDown. `selectableCell: false`인 열과 내부 제어 열은 건너뛴다. 다른 페이지의 행은 위치를 알 수 없어 넘겨 탐색하지 않는다. `onActivateCell`은 더블클릭과 Enter를 함께 지원한다. 중첩 조작은 그 조작에 남기고 기본 표에는 셀 포커스를 넣지 않는다.
+- **셀 톤·선택 (#2498):** `PlatformColumn.cellTone`은 TreeMatrix와 같은 토큰을 셀 전체에 적용한다. `cellLabel`로 업무 의미를 접근 이름에도 전달하고 `headerLabel`로 짧은 표시 제목에 전체 열 이름을 연결할 수 있다. `selectedCell: { row, column } | null`(`TableCell` = contracts `MatrixCell`)과 `onSelectCell`을 쓰면 현재 창의 보이는 데이터 셀을 TreeMatrix와 같은 격자 키(내부 순수 함수 `gridKeyTarget`, #2549)로 탐색한다: 화살표, 행 Home/End, Ctrl+Home/End, 보이는 행 수만큼 PageUp/PageDown. `selectableCell: false`인 열과 내부 제어 열은 건너뛴다. 다른 페이지의 행은 위치를 알 수 없어 넘겨 탐색하지 않는다. `onActivateCell`은 더블클릭과 Enter를 함께 지원한다. 중첩 조작은 그 조작에 남기고 기본 표에는 셀 포커스를 넣지 않는다. 고른 칸은 TreeMatrix와 같은 row-selected 표면 + 안쪽 2px selected ring이다: `cellTone`으로 칸 전체 바탕이 칠해지는 격자라, 바탕 없는 분석 선택 칸의 막대 표식(모양 C)으로는 고른 칸이 tone 칸과 구별되지 않는다(#3764 rq17 Q68).
 - **선언 고정 (#2498):** `PlatformColumn.initialPin: 'left'`는 사용자 설정이 없을 때 적용되며, 저장된 빈 목록도 사용자 결정으로 우선한다. `pinnedRowId`는 읽은 행 한 개를 머리글 바로 아래에 고정하고 스크롤 목록에서 제외한다. 현재 창에 없거나 행 그룹이 있는 경우에는 적용하지 않는다. 추가 조회나 그룹 순서 변경을 일으키지 않기 위해서다.
 
 기본 기능:
@@ -497,8 +794,8 @@ The static header uses the same tokens as `PlatformDataTable`: `t-table-header`,
 
   Blank = `null | undefined | ''` for text, `null | undefined` otherwise (an enum spec with `cell: 'many'`: `null | undefined | []`). An enum spec's optional `cell?: 'scalar' | 'many'` (absent = `'scalar'`, ADR-0105 amendment) declares whether the row value is one option value or an ARRAY of them; the wire `ColumnFilter` and the URL codec are the same. With `'many'`, `in` matches when ANY element is in the filter value (server: EXISTS element ∈ values), `notIn` when the row has at least one element and NONE is in it, `isEmpty` when there is no element, `isNotEmpty` otherwise; a blank row (`[]`) is excluded by `in`/`notIn` like any blank, and `filterRows` treats a bare non-array value as a one-element array. Positive operators never match a blank; the negated ones (`notContains` `notEquals` `neq` `notIn`) exclude blanks too (SQL `NOT x` with NULL is not true) — ask for blanks with `isEmpty`/`isNotEmpty`. A spec's `requires: string[]` makes its condition valid only when the listed fields have a condition. A `between` must run forward (`betweenOrdered(kind, value)`): date and instant `from` strictly before `to` (the window is half-open, so equal ends are empty), number `min <= max` (inclusive, so equal is one value); a one-ended range is always ordered; a reversed one is `bad-value` in `validateFilters`, the URL codec and the editor. `validateFilters(filters, specs)` returns `{ ok: true } | { ok: false, reason, filter }` (`invalid-id` `undeclared-field` `duplicate-field` `op-not-allowed` `bad-value` `multiple-not-allowed` `requires-unmet`); mocks and servers reject with it, while `filterRows` stays permissive. The wire shape is mirrored for non-TS servers by `@ap/contract-schemas` (`columnFilter`, `columnFilterSpec`).
 - Highlighted rows (opt-in): `PlatformDataTable.highlightedRowIds?: readonly string[]`. A row whose `getRowId` value is listed gets a one-spacing-unit accent edge at the start of its first data cell, from the same accent family as the [chart §16](chart.md#분석-선택-전달-decided-adr-0175-2732) highlight. The surfaces under text and status cells keep their colors, and screen readers hear «분석 선택에 포함» (SDK message). Omitted or empty = no highlight.
-- Analysis selection from cells (#2748, opt-in): `PlatformColumn.analysisSelectionOutput = { panelId, key }` references a panel's declared `set` output ([chart §16](chart.md#분석-선택-전달-decided-adr-0175-2732)). The accessor returns the non-blank string in the output's dimension. Click, Enter or Space replaces the set with that value. ⌘ or Shift toggles membership. The Context Menu key, Shift+F10 and right-click open «이 값으로 좁히기» and «선택에 추가» / «선택에서 빼기». Esc returns focus to the cell. Cells follow the table's roving navigation. A Context change drops pending cell navigation. If a grid cell owned focus, focus moves to the new grid tab stop or to the scrollport when no cell is available. Leaving grid mode also drops pending navigation and returns cell focus to the scrollport when it is present. Focus outside the grid stays with its owner. An output cell's selection gesture takes precedence over row selection or opening. The other cells and the action column keep their row actions, and the column's header filter remains independent. The page key, undo history, receiving panels and analysis-selection chip use the existing analysis-selection model.
-  A table leaves output availability unknown because its rows represent a view of the dimension. A selected cell has the `surface-row-selected` surface and inset `border-selected` ring. A highlighted row uses the accent edge described above and retains its own surface. If both apply to the first cell, the selected cell's visual takes precedence and the row's accessible highlight description remains.
+- Analysis selection from cells (#2748, opt-in): `PlatformColumn.analysisSelectionOutput = { panelId, key }` references a panel's declared `set` output ([chart §16](chart.md#분석-선택-전달-decided-adr-0175-2732)). The accessor returns the non-blank string in the output's dimension. A selected cell shows the selected surface and the 2px `RowSelectionBar` on its left edge, like a selected list row; the bars of adjacent selected cells join across the row divider, and keyboard focus adds the inset focus ring (owner decision #3764, look C). Click, Enter or Space replaces the set with that value. Ctrl, ⌘ or Shift toggles membership, by the same rule as the shared chart ([chart §16](chart.md#16-analysis-chart-contract)): Windows has no ⌘ key. macOS sends Ctrl+click as a `contextmenu` (a primary press); the cell reads it as Ctrl+click, changes the set once per press and opens no menu. The Context Menu key, Shift+F10 and right-click open «이 값으로 좁히기» and «선택에 추가» / «선택에서 빼기». Esc returns focus to the cell. Cells follow the table's roving navigation. A Context change drops pending cell navigation. If a grid cell owned focus, focus moves to the new grid tab stop or to the scrollport when no cell is available. Leaving grid mode also drops pending navigation and returns cell focus to the scrollport when it is present. Focus outside the grid stays with its owner. An output cell's selection gesture takes precedence over row selection or opening. The other cells and the action column keep their row actions, and the column's header filter remains independent. The page key, undo history, receiving panels and analysis-selection chip use the existing analysis-selection model.
+  A table leaves output availability unknown because its rows represent a view of the dimension. A selected cell has the `surface-row-selected` surface and the `RowSelectionBar` (no selection ring; the keyboard focus ring above still shows). A highlighted row uses the accent edge described above and retains its own surface. If both apply to the first cell, the selected cell's visual takes precedence and the row's accessible highlight description remains.
 - Selected rows: a checked row uses `aria-selected` and the selected-row surface independently of cell selection. Analysis selections published from table cells and their chips (#2748) stay distinct from passive highlight. When a highlighted row is selected or becomes the active row, the selected or active surface wins and the edge is dropped; the keyboard focus ring stays.
 
 - Muted rows (opt-in): `PlatformDataTable.isRowMuted?: (row: T) => boolean`. A row it accepts has `data-muted="true"` and its data cells take `text-text-muted` at rest and `text-text-secondary` while hovered, selected (`aria-selected`) or active (`activeRowId`) — muted text is below the required contrast on those surfaces (DESIGN.md §색). `_select` and `_action` cells and content that carries its own colour class (badges, links) are untouched. Visual only: selection, focus, row action and export are unchanged, so the meaning (e.g. 비활성) must also be in a visible cell such as a status badge. Absent = no row is muted. Verified by `table/__tests__/PlatformDataTable.mutedRows.test.tsx`.
@@ -508,13 +805,14 @@ The static header uses the same tokens as `PlatformDataTable`: `t-table-header`,
 - Filter line and editor (ADR-0105, `src/table/filterLine.tsx` · `filterEditor.tsx` · `filterFields.ts`).
   **Declaration:** a column is filterable with `PlatformColumn.filter?: ColumnFilterSpec` (wire meaning only) plus the display options `filterPinned?: boolean | number` and `filterLabel?: string` (default = `header`); a field that is not a column is `PlatformDataTable.filterFields?: TableFilterField[]`, `TableFilterField = { id; label: Text; spec: ColumnFilterSpec; pinned?: boolean | number }` (a components type, not a contract).
   Ids are unique across columns and `filterFields` and contain no `:`; a clash throws at render.
+  `TableFilterField.optionsAnswer?: { response: ApiResponse<unknown>; retry: () => void }` (column: `filterOptionsAnswer`) takes the read supplying the choices. A non-ok answer adds its short outcome to the filter line and the field list, replaces the value controls with the compact SDK outcome and its recovery, and disables Apply while allowing Clear. A `forbidden` answer names the list instead of the Scope («설비사 목록을 볼 권한이 없습니다» — the reader still sees the table), keeps the shared recovery (a request for the denied site or room), folds the trace under 기술 정보 and shows no 지우기/적용 footer: an active condition is cleared from its chip ×.
   The label (`filterLabel` ?? header, or the field's `label`) is the one name for the line, the editor, the funnel and the XLSX 조회 정보 row.
   **Filter line** (the left part of the result line, only when at least one field is filterable): pinned fields as `상태 ▾` buttons in pinned order (a number is the pinned position, 1 first; unnumbered `true` pins follow in column order, then `filterFields` order — so a menu can match its approved order without reordering its columns; the same order groups 고정 in `+ 필터`) that become the chip `상태: 사용중 ×` in the same slot (the body button is the same element, so focus stays); every other active condition as a chip after them in condition order (never collapsed into `+n`, they wrap); `+ 필터` (a list of every filterable field grouped 고정 / 열 / 기타, a field search once there are more than 8, a set field shows ✓ and its value, a field whose `requires` has no condition is listed `aria-disabled` with 「먼저 ‹label› 조건이 필요합니다」, ArrowUp/Down move through the items, choosing one turns the same popover into that field's editor); `모두 지우기` when any condition exists.
   A chip is 24px (`accent-primary-soft`, `border-subtle`); its text reads 「필드: 값, 값」 for a set (`in`) and 「필드 값-문구」 otherwise (table below), its body button edits and the × (24px, named 「‹label› 필터 지우기」) removes.
   **Outside a table (#2334):** `FilterLine({ fields: readonly TableFilterField[], filters: readonly ColumnFilter[], onChange(next: ColumnFilter[]), validate?: FilterValueCheck, scopeLabel?: Text, 'aria-label'? })` (`@ap/components`) is the same line — pinned buttons and chips, `+ 필터`, 모두 지우기, the one editor and the codec caps — for a screen without a table (a chart panel). It is controlled: every gesture calls `onChange` with the next whole list, and a removal drops the conditions whose `requires` field lost its condition and says so on the line, as in the table. `validate` is the page's value check (the editor refuses inline). `scopeLabel` draws a scope marker before the conditions (e.g. 「이 패널만」); `aria-label` names the group (default 「필터」). It knows no table or chart: what the conditions narrow, and keeping a panel's conditions inside an inherited menu filter (pinned chips or leaving fields out), is the consumer's. A list the consumer sets from elsewhere (a restored view) clears a removal note that no longer holds. The table's own line is the same component with its defaults, so its output is unchanged (`table/__tests__/PlatformDataTable.filterEditor.test.tsx` pins its markup against the base). Verified by `filters/__tests__/FilterLine.test.tsx`.
   **Header funnel:** an icon button in each filterable column header (`aria-label` 「‹label› 필터」, `aria-pressed` while the column is filtered; quiet until the header is hovered or focused, always visible while filtered).
   **One editor** (a dialog named by the field label; the entry points are `+ 필터`, a chip body, a pinned button and the funnel): a header row — the field label (left) and the operator `@ap/ui` Select (right, compact; no native `<select>`) listing only the field's `ops` (else every operator of its kind) in the `FILTER_OP_LABELS` words —, then the value control; a value control per kind — text input; number input(s) (`between` takes two, sorted); date input(s) (wall-clock; 「~부터」 / 「~까지 (포함)」 sent as an exclusive +1 day; `before`/`after` take one date); instant range (`datetime-local` in the viewer's zone sent as ISO instants, 「시작 (이상)」 / 「끝 (미만)」); enum checklist as a group with a value search (from 6 options) and the operators 다음 중 하나 / 다음 중 아님, a radio choice when `multiple: false`; no value control for `isEmpty`/`isNotEmpty`.
-  Footer after a divider: `지우기` (left, ghost; clears this field) and `적용` (right, primary; disabled while the draft is incomplete).
+  Footer after a divider: `지우기` (left, ghost; clears this field) and `적용` (right, primary; disabled while the draft is incomplete). Exception: a field whose `optionsAnswer` is `forbidden` shows no footer; its active condition is cleared from the chip ×.
   A reopened instant condition keeps its full ISO bounds (seconds, milliseconds) until the user edits that bound.
   **Instant entry (opt-in display options):** `PlatformColumn.filterEntry` / `TableFilterField.entry` = `InstantEntry { timeZone?: string (IANA); precision?: 'minute' | 'second' }`.
   Absent = unchanged (the browser's zone, minutes).
@@ -542,7 +840,7 @@ The static header uses the same tokens as `PlatformDataTable`: `t-table-header`,
   Workspace panels use two bands by default. With `compact`, the table-owned toolbar merges into one band. A subtitle keeps its visible ⓘ in both layouts (`useInWorkspacePanel` keeps the `h2` screen-reader only).
   **Page controls slot (#2299)** — `PlatformDataTable.pageControls?: ReactNode` places screen keys that lie outside the table filter model (a view switch, a range) in the toolbar line: after the quick search and before the filter line (the band still merges when it fits; its width fit subtracts the measured controls before reserving the filter basis). No width cap; the controls wrap.
   Boundary: column conditions belong in `filterFields` ([ADR-0105](../adr/0105-one-table-filter-model.md)). The page owns its keys and actions, their link state and their behaviour. Without the prop the markup is unchanged.
-  **Quick search slot** — `PlatformDataTable.search?: ReactNode` (chosen over a declared config because the page already owns the field, its page key and its IME handling; the table only places it, max 20rem wide, shrinkable).
+  **Quick search slot** — `PlatformDataTable.search?: ReactNode` (chosen over a declared config because the page already owns the field, its page key and its IME handling). The slot is shrinkable and at most 20rem wide. This slot, `ListToolbar.action` and `ShellHeader` toolbar actions (including `ListShell.toolbar.actions`) set only the default field size of `SearchInput` to 32px (`toolbar`). An explicit `SearchInput.size` takes precedence. Without the toolbar sizing context the default is 40px. An explicit `size="toolbar"` enables the custom clear button and suppresses the native search cancel control.
   `ManagementLayout` carries no search: the page puts its field on this prop.
   그 조각으로 `TableQuickSearch`(`src/table/TableQuickSearch.tsx`, #1232)이 있다: 메뉴가 자기 page key(`pageKey`, 예: `q`)와 `label`(접근 이름이자 기본 placeholder; 선택 `placeholder`·`resetKeys`, `resetKeys` 기본 `['page']`)을 주면 적용값을 `pageParam(pageKey)`로 읽고 `setPage` 한 번으로 쓴다(빈 문자열은 `null`로, `resetKeys`도 함께 지운다).
   초안은 Enter에만 적용되고, 비우면(네이티브 × 포함) 곧바로 적용되며, 밖에서(뒤로/앞으로·지우기) 적용값이 바뀌면 초안을 다시 맞추고, 조합 Enter(isComposing·keyCode 229·compositionend 직후의 Safari Enter)는 적용하지 않는다(가드는 ui 패키지의 `useImeEnterGuard`).
@@ -770,8 +1068,10 @@ Unknown
   같은 페이지의 조회 바가 지금 모든 누락 항목(같은 `key`)의 사유를 그리고 있으면 목록을 빼고 “위 조회 조건의 안내를 확인하세요.” 한 줄만 둔다(칸의 바도 같다).
   바가 일부만 덮거나(초안은 고쳤지만 적용 전이라 적용값 기준 누락이 남는 경우), 바가 없으면 목록을 그대로 둔다(#1170).
   이전 결과·시각을 즉시 가리고 진행 요청을 취소하며 늦은 응답을 버린다.
+- `refetch()`와 `usePlatformQuery`의 `refreshEpoch` 변경은 비활성화·idle 게이트에서 요청을 보내지 않는다. 사용자가 조회를 취소한 상태에서는 둘 다 조회를 재개한다.
+- `usePlatformQuery`의 `refreshEpoch`는 조회 신원에 포함되지 않는다. 값이 바뀔 때 진행 중인 요청이 있으면 끝까지 기다린 뒤 새 요청을 한 번 시작한다. 같은 요청이 진행되는 동안 값이 여러 번 바뀌어도 후속 요청은 하나다.
+  같은 신원에 표시할 응답이 있으면, 마지막 값 변경 이후 시작한 요청의 응답이 올 때까지 `refreshing`으로 보인다.
 - 첫 조회 로딩 표면: 페이지 바탕(캔버스·목록 바탕) 위의 `QueryView`는 로딩 뼈대를 카드 표면에 그리고, 이미 칠한 표면(`Card`, `Panel`, 대화상자, 시트, 팝오버 등) 안에서는 그 표면을 그대로 써 카드를 겹치지 않는다. 표면의 배경이 반투명이어도 같다. Dock 엔진을 불러오는 동안의 대기도 카드 표면에 뼈대로 표시한다.
-  refetch·refreshEpoch도 닫힌 게이트를 열지 않는다.
   **예외(opt-in, ADR-0114):** `useMenuQuery(spec, params, { keepPrevious: true })`는 같은 훅이 받아들인 마지막 `ok`·`empty` 결과를, *그 엔드포인트의 페이지 입력 `params`만* 바뀌고 세션 세대·투영 Context(Scope·기간 포함)·엔드포인트·게이트(열림, idle 아님)가 같은 동안, 새 응답이 올 때까지 `refreshing`으로 남긴다.
   `params`가 또 바뀌면 그 사이 요청의 응답은 보이지 않고 마지막 요청만 받아들인다.
   새 `params`의 응답이 오면 오류·금지·시간 초과·너무 큼을 포함해 `response`를 바로 대체한다. `QueryView`의 선언 패널은 아래 규칙에 따라 별도 `previousResult`를 표시할 수 있다.
@@ -790,10 +1090,10 @@ Unknown
   같은 키(메뉴 조회는 엔드포인트·투영 Context·입력, 목적지는 ref)의 열린 인스턴스는 요청 하나를 나눈다. Scope 검증으로 보호하는 메뉴 조회는 현재 검증 세대도 키에 포함한다. 조회 컴포넌트를 다시 마운트해도 이전 검증 세대의 결과는 보이지 않는다. 조회 중(오프라인 대기 포함)에 같은 키의 열린 인스턴스가 하나도 남지 않으면 진행 요청을 취소한다.
   쓰기 `invalidates`는 그 엔드포인트의 진행 중 읽기(첫 읽기 포함)를 취소하고 다시 읽는다(ADR-0054·0086).
 - **갱신 표시 띠(ADR-0114, #2381):** `QueryView`는 `status=refreshing`인 동안에만(남긴 결과 `showingPrevious=true`와 같은 `params` 재조회 모두) 조회 구역 아래쪽 가장자리에 **겹쳐 띄우는 전체 폭 띠** 하나를 그린다(`absolute inset-x-0 bottom-0`, 24px 고정 높이, `pointer-events-none`이라 아래 결과의 클릭을 막지 않는다). 문구는 「이전 선택의 결과 · 갱신 중」 또는 「같은 조건으로 갱신 중」이고 `text-xs`·secondary 글자·sunken 배경·위 경계선을 쓰며 글자 대비는 4.5:1 이상이다. 긴 문구는 한 줄 말줄임하되 전체 문구를 접근 가능한 이름으로 유지한다. 띠는 흐름 밖이라 평상시에도 갱신 중에도 행·padding·차트 트랙을 예약하거나 더하지 않는다: 본문 위치, 차트 크기, 제목 줄과 차트 도구 줄은 갱신 전후로 같고 띠가 제목·도구 줄 위에 놓이지 않는다. 화면 밀도(compact)·분석 구역 종류(차트·KPI·breakdown)·패널에 따라 위치를 바꾸지 않는다. 띠는 보이는 결과의 맨 아래 24px(표의 마지막 행·pagination 일부)를 갱신 동안 덮을 수 있다. 남긴 본문에만 옅은 tint를 겹친다. 옵션이 꺼진 조회(`showingPrevious=undefined`)는 결과 감싸개를 더하지 않고 기존처럼 본문을 바로 그린다. 옵션이 켜진 조회(`showingPrevious=false | true`)만 실제 레이아웃 상자인 결과 컨테이너를 유지해 라이브↔이전 결과 전환에 본문을 재마운트하지 않으며, `display: contents`를 쓰지 않아 부모의 형제 간격을 유지한다. **옵션은 첫 렌더부터 켠다(turn the option on from the first render).** 나중에 켜거나 끄면(`undefined`↔정의된 메타데이터) 결과 컨테이너가 생기거나 사라져 본문이 한 번 재마운트되고 본문 로컬 상태·포커스가 초기화될 수 있다. 나중에 켜도 Kernel은 이미 받아들인 결과를 첫 `params` 전환부터 남긴다. `refreshNotice?: 'visible' | 'hidden'`(기본 `visible`)은 같은 전환을 다른 구역이 이미 알릴 때 중복 띠만 숨기며 `aria-busy`·tint를 없애지 않는다. 띠에는 `role=status`와 문구 전체의 접근 가능한 이름을 주고 spinner는 reduced-motion에서 정지한다.
-- **선언 패널 (#2746):** `QueryView`의 `panel`에 `title`, 본문 `height`(px), `kind`(`kpi`·`chart`·`table`·`chart-table`)를 선언한다. `kpi`는 상태 화면에도 남길 `columns` 이름을 받는다. 제목과 메뉴, 본문, 원천 푸터를 같은 순서로 유지한다. 선언 높이는 본문 최솟값이다. 더 큰 결과는 페이지 흐름에서 본문을 늘린다. 조회 중에는 종류별 중립 뼈대를 사용한다. 갱신 안내는 제목 옆에 두고 3초부터 경과 시간, 10초부터 「조건 좁히기」와 조회가 지원할 때 「취소」를 보여준다. 머리 폭이 좁으면 두 동작은 패널 더보기에 둔다. `refreshNotice="hidden"`은 갱신 중 제목 안내를 숨기고, 지원되는 「취소」는 10초부터 더보기에 둔다. 첫 오류의 복구 동작도 머리 폭이 좁으면 더보기에 둔다. 오류명은 머리의 오류 상세 버튼에 남긴다. `emptyAction`은 빈 결과에서 표시한다. `cancel`은 이 조회 관찰을 멈추고 같은 요청을 보는 다른 관찰자가 없으면 전송을 취소한다. `refetch`는 정지한 관찰을 다시 시작한다.
+- **선언 패널 (#2746):** `QueryView`의 `panel`에 `title`, 본문 `height`(px), `kind`(`kpi`·`chart`·`table`·`chart-table`)를 선언한다. `kpi`는 상태 화면에도 남길 `columns` 이름을 받는다. 제목과 메뉴, 본문, 원천 푸터를 같은 순서로 유지한다. 선언 높이는 본문 최솟값이다. 더 큰 결과는 페이지 흐름에서 본문을 늘린다. `kpi`는 결과를 그린 뒤 이 최솟값을 두지 않고 KPI 줄의 자기 높이를 쓴다. 조회 중·빈 결과·오류처럼 결과가 없는 상태는 선언 높이를 유지한다(#3764). 페이지 흐름에서만 `fill: true`를 선언한 패널은 부모가 준 높이까지 늘어나고, `height`를 본문 최솟값으로 두면서 `size="fill"` 차트와 조회 중·빈 결과·오류 화면에 남은 높이를 넘긴다. 조회 중에는 종류별 중립 뼈대를 사용한다. 갱신 안내는 제목 옆에 두고 3초부터 경과 시간, 10초부터 「조건 좁히기」와 조회가 지원할 때 「취소」를 보여준다. 머리 폭이 좁으면 두 동작은 패널 더보기에 둔다. `refreshNotice="hidden"`은 갱신 중 제목 안내를 숨기고, 지원되는 「취소」는 10초부터 더보기에 둔다. 첫 오류의 복구 동작도 머리 폭이 좁으면 더보기에 둔다. 오류명은 머리의 오류 상세 버튼에 남긴다. `emptyAction`은 빈 결과에서 표시한다. `cancel`은 이 조회 관찰을 멈추고 같은 요청을 보는 다른 관찰자가 없으면 전송을 취소한다. `refetch`는 정지한 관찰을 다시 시작한다.
 - 오류·시간 초과에서만 `previousResult`를 쓸 수 있다. 그 값은 같은 세션과 조회 신원에서 받아들인 마지막 `ok` 응답과 완료 시각을 담는다. `keepPrevious`를 켠 메뉴 조회는 기존 투영 Context 범위 안에서 보존하며 해당 결과의 `params`도 제공한다. 게이트 닫힘, 권한 거부, 송신 전 차단은 이 기록을 비운다. 게이트가 열린 뒤 시작한 요청부터 다시 수락한다. 취소한 관찰자도 현재 키의 권한 거부와 송신 전 차단을 반영하고 수락한 결과를 폐기한다. 선언 패널은 이전 결과를 회색으로 낮추고 제목 옆에 시각을 표시한다. 값과 표는 계속 읽을 수 있다. 렌더 함수의 세 번째 인자 `{ stale }`로 이전 결과에 대한 내보내기·드릴·쓰기 동작을 막고, 현재 조회 입력은 `panel.controls`로 결과 바깥에 둔다. 일반 조회 화면은 현재 `response`를 표시한다.
 - 선언 패널의 `DataTrustIndicator`는 현재 조회를 직접 받아 「확인 중」·「확인 불가」·「결과 없음」을 표시한다. 정상 응답에 Trust가 있으면 기존 신뢰 요약을 그린다. 0건의 원인이 선택임이 확인된 호출만 `panel.selection`에 선택 이름과 지우기 동작을 제공한다. 공유 안내는 원인별 한 줄로 묶으며 이름 버튼으로 해당 패널에 포커스를 옮기고 「모두 다시 시도」를 제공한다. 공유 안내가 있을 때만 본문 상단에 띠 공간을 쓴다.
-- `QueryView.panel`은 페이지 흐름에서 패널 프레임을 소유한다. 작업 영역에서는 패널 하나의 본문에 선언 조회 하나를 둘 수 있다(#3027). 탭 제목은 `PanelWorkspacePanel.title`을 쓰고, 상태 칩과 너비에 맞춘 복구 동작은 활성 패널의 머리와 기존 더보기에 둔다. 같은 조건을 다시 조회할 때도 남긴 결과를 흐리게 표시한다. 본문은 작업 영역이 할당한 높이를 쓰며, `panel.height`는 페이지 흐름의 최솟값으로 쓰인다. 작업 영역에서는 원천 푸터에 Data Trust를 함께 표시한다. 차트 원천 줄 합치기와 도킹 머리의 확대 잠금은 [차트 계약](chart.md)의 도킹 차트 머리·차트 도구 줄이 정한다(#3094). `panel`을 생략한 일반 `QueryView`에는 기존 조회 화면을 표시한다.
+- `QueryView.panel`은 페이지 흐름에서 패널 프레임을 소유한다. 작업 영역에서는 패널 하나의 본문에 선언 조회 하나를 둘 수 있다(#3027). 탭 제목은 `PanelWorkspacePanel.title`을 쓰고, 상태 칩과 너비에 맞춘 복구 동작은 활성 패널의 머리와 기존 더보기에 둔다. 같은 조건을 다시 조회할 때도 남긴 결과를 흐리게 표시한다. 본문은 작업 영역이 할당한 높이를 쓴다(페이지 흐름의 `panel.height`는 위 선언 패널 문단). 작업 영역에서는 원천 푸터에 Data Trust를 함께 표시한다. 차트 원천 줄 합치기와 도킹 머리의 확대 잠금은 [차트 계약](chart.md)의 도킹 차트 머리·차트 도구 줄이 정한다(#3094). `panel`을 생략한 일반 `QueryView`에는 기존 조회 화면을 표시한다.
 - completedAt은 현재 identity에 수락한 모든 종결 응답(오류·timeout·클라이언트 합성 오류 포함)의 클라이언트 epoch ms이며 trust.updatedAt(원천 갱신 시각)과 다르다. 동일 identity refresh는 이전 결과·시각을 유지하고 완료 때 갱신한다. 다시 마운트한 인스턴스가 메모리에 남은 같은 신원의 결과를 보일 때도 그 결과의 `completedAt`(원래 수락 시각)을 보이고 다시 읽은 응답으로 갱신한다. identity 교체·idle에서는 둘 다 null이고 취소·stale 응답은 시각을 찍지 않는다. 초안 편집만으로 적용 결과·시각을 무효화하지 않는다.
 - `Not collected`, `Processing delayed`, `Insufficient coverage` 등 원인을 주장하는 상태는 Backend/status source가 현재 요청 Context에 대해 그 원인을 확인한 경우에만 표시한다. 상태 원천과 관측 기준시각을 연결할 수 있어야 하며, UI가 행 수만으로 원인을 추론하지 않는다.
 - 성공한 조회가 0건이라는 사실만 확인되면 `No matching result`를 표시한다. 원인/가용성 상태를 확인할 수 없으면 `Unknown`으로 표시한다. **0건 ≠ 수집 중단·미수집·파서 지연**이다. 권한 제한 역시 서버가 확인한 경우에만 그 사유를 표시한다.
@@ -809,6 +1109,8 @@ Unknown
 - 집계 불가·서버 오류·시간 초과는 danger, 조회 전 막힘(`customGroup blocked:`)·0건은 neutral/sunken, 권한 없음·조회 한도는 warning이다. scope의 assertive·polite 채널이 그룹별 요약과 갱신을 한 번 안내한다. 그룹의 개별 위젯은 이름 있는 일반 group으로 표시한다. [DESIGN](../../DESIGN.md#shared-outcome-banner-and-compact-widget-state).
 - 띠 또는 카드마다 원인을 해결하는 주 동작을 하나까지 둔다. 조건 열기·초기화·재시도는 보조 동작이다. 검증한 설비 제외와 기간 단축을 모두 제공할 때는 설비 제외를 강조한다. 기술 정보와 띠의 「자세히」는 계속 열 수 있다.
 - 응답이나 전송 계층이 일시 오류를 확인해 `retryable: true`를 보낸 경우에만 재시도를 제공한다. 응답이 영구 실패, 입력 오류, 권한 거부 또는 집계·조회 한도를 확인하면 원인에 맞는 동작을 제공한다. 그룹 재시도 버튼은 구성 위젯 전체를 재조회한다. 갱신 동안 버튼의 아이콘·busy·중복 실행 방지와 포커스를 유지한다. 띠가 사라지면 그 띠나 자체 Popover에 남은 포커스를 상세 패널 또는 페이지 본문으로 옮긴다. 이미 다른 곳으로 옮긴 포커스는 유지한다. 빈 결과에는 적용된 조건을 열 수 있는 동작을 두고, 명시적 설비 공집합에서는 필터 초기화도 제공한다.
+- 선언한 빈 문구(#3772): 일반 문구보다 그 읽기의 0건을 더 정확히 말하는 문장이 있으면(예: 조건이 없는 읽기의 «새 공지가 없습니다.»·«등록된 지표가 없습니다.», 조건을 적용하는 선택지 읽기의 «선택한 범위에 설비사가 없습니다.»), 메뉴는 `QueryView`·`OutcomeView`·`PlatformDataTable`의 선택 prop `emptyText`에 그 문장을 준다. 표는 선택 prop `emptyBody`에 다음 단계 안내를 넘겨 문장 바로 아래에 표시할 수 있다. 표의 안내는 조회가 끝난 뒤에 표시한다. 이때 `empty` 응답은 선언한 문구를 보이고 일반 제목·본문(«조건에 맞는 결과가 없습니다 · 조회는 성공했고 결과가 0건입니다.»)과 접힌 「기술 정보」를 그리지 않으며 공유 띠에 묶이지 않는다. 원천이 확정한 0건 근거가 있으면 근거 문구가 이긴다. 복구 동작(`emptyAction`, 필터 초기화, 조건 열기)은 그대로다. 선언 패널(`panel`)은 `panel.emptyNote`를 쓴다. 생략하면 기존 빈 결과 화면이다.
+- 짧은 결과 이름(#3764): 한 구절만 들어가는 자리(요약 줄, 필터 칩)는 `useOutcomeLabel(response)`가 돌려주는 결과의 짧은 이름(«0건»·«조회 과대»·«권한 없음»·«시간 초과»·실패의 이름, `ok`·답 없음은 `null`)을 보이고, 전체 안내와 복구는 그 읽기의 데이터 자리(또는 그 자리가 여는 곳)에 둔다. 이름은 렌더할 때의 언어로 읽는다.
 
 **조회 응답 복구 값 (#2535)**
 
@@ -865,8 +1167,10 @@ Unknown
 사용:
 
 - Table row 상세
-- Context를 유지한 조회/수정
+- Context를 유지한 조회
 - Audit/History 확인
+
+이미 있는 값의 수정은 드로어에 사본 폼을 열지 않고 상세 안에서 제자리로 한다([입력·수정 계약](#입력수정-계약-decided-adr-0183-3764)). 드로어는 새로 만들기의 «새로 만들기» 상태로 쓸 수 있다.
 
 ### Modal
 
@@ -894,7 +1198,7 @@ Unknown
 > 디자인 시스템 원본은 SDK `@ap/ui`가 소유한다([ADR-0043](../adr/0043-platform-sdk-is-the-app-contract-and-unified-framework.md), [ADR-0046](../adr/0046-design-system-source-moves-to-platform-whole-package.md)). 기능 화면은 SDK 부품을 `@ap/ui`에서 직접 소비하고, `src/ui`는 기능 도메인 표현 부품을 소유한다.
 
 
-**한/영 지원 범위(Decided, 2026-09-24):** UI 문구와 정적 본문만 번역한다. VOC·공지의 사용자 입력 본문, EquipmentID·room_name·분임조 이름 등 마스터 값과 식별자는 번역하지 않는다. 언어 설정은 `PlatformProvider.serverPreferences`를 켠 조립에서 사용자 설정 포트로 서버에 저장한다. 해당 옵션이 없는 조립은 브라우저 localStorage를 사용한다. 저장 포트와 이전 범위는 [Kernel §4](kernel.md)와 ADR-0098을 따른다. 언어 변경이 Context 값이나 URL 식별자를 바꾸지 않는다. CJK 폰트는 FO ADR-0058의 Inter + Pretendard Variable 소비 계약을 따른다.
+**한/영 지원 범위(Decided, 2026-09-24):** UI 문구와 정적 본문만 번역한다. VOC·공지의 사용자 입력 본문, EquipmentID·room_name·분임조 이름 등 마스터 값과 식별자는 번역하지 않는다. 언어 설정은 `PlatformProvider.serverPreferences`를 켠 조립에서 사용자 설정 포트로 서버에 저장한다. 해당 옵션이 없는 조립은 브라우저 localStorage를 사용한다. 저장 포트와 이전 범위는 [Kernel §4](kernel.md#4-platform-kernel-responsibilities)와 ADR-0098을 따른다. 언어 변경이 Context 값이나 URL 식별자를 바꾸지 않는다. CJK 폰트는 FO ADR-0058의 Inter + Pretendard Variable 소비 계약을 따른다.
 
 **문구 표 (Decided, 2026-11-14, #2174):** 화면에 보이는 한·영 문구는 문구 표에 둔다. SDK 화면이 같이 쓰는 말은 Kernel 사전(`useI18n().t`), 한 패키지(SDK 패키지·메뉴·플랫폼 기능)만 쓰는 문구는 그 패키지의 `messages.ts`(키 → `Text` = `{ ko, en }`)에 두고 `useMessages(표)`나 `formatText(문구, lang, 값)`로 읽는다. 값을 끼우는 자리는 `{name}`으로 적는다. 한 파일로 모으지 않는 이유는 Kernel이 메뉴를 알게 되어 의존 방향을 깨기 때문이다. `@ap/ui`는 Kernel을 모르므로 문구를 prop으로 받고 ko/en 표를 내보낸다. 코드 안의 `lang === 'ko' ? '…' : '…'` 삼항은 lint `ap/no-lang-copy-ternary`가 막는다(한 말이 파일마다 다르게 번역되고, 영문 누락을 찾을 수 없으며, 문구를 한곳에서 검수할 수 없다). 문구가 아닌 분기(한국어 조사, 날짜 형식)는 사유를 붙인 `eslint-disable-next-line`으로 남긴다. 시험 파일은 두 언어의 기대 문구를 쓸 수 있다. 규칙은 kernel·shell·components, 모든 메뉴·플랫폼 기능 패키지와 앱(`apps/platform-web`)에 켜져 있다.
 

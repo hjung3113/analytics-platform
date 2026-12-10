@@ -56,9 +56,11 @@ function mount({ rowAction, highlightedRowIds, bulkActions }: { rowAction?: () =
 }
 
 const selected = () => new URLSearchParams(window.location.search).getAll(output.key);
+/** The decorative `RowSelectionBar` inside a cell, or null. */
+const selectionBar = (cell: HTMLElement) => cell.querySelector<HTMLElement>(':scope > [aria-hidden="true"].bg-border-selected');
 const equipment = (value: string) => screen.getByRole('gridcell', { name: value });
 
-it.each([{ metaKey: true }, { shiftKey: true }])('replaces on click and toggles with %o', async modifier => {
+it.each([{ metaKey: true }, { ctrlKey: true }, { shiftKey: true }])('replaces on click and toggles with %o', async modifier => {
   mount();
   await screen.findByText('E-1');
   fireEvent.click(equipment('E-1'));
@@ -72,7 +74,7 @@ it.each([{ metaKey: true }, { shiftKey: true }])('replaces on click and toggles 
   expect(selected()).toEqual(['E-1']);
 });
 
-it.each([['{Enter}', '{Shift>}{Enter}{/Shift}'], [' ', '{Meta>} {/Meta}']])('selects from a focused cell with %s and supports a modifier', async (key, modified) => {
+it.each([['{Enter}', '{Shift>}{Enter}{/Shift}'], [' ', '{Meta>} {/Meta}'], ['{Enter}', '{Control>}{Enter}{/Control}']])('selects from a focused cell with %s and supports %s', async (key, modified) => {
   mount();
   await screen.findByText('E-1');
   const user = userEvent.setup();
@@ -86,6 +88,37 @@ it.each([['{Enter}', '{Shift>}{Enter}{/Shift}'], [' ', '{Meta>} {/Meta}']])('sel
   expect(equipment('E-2')).toHaveAttribute('aria-selected', 'false');
   await user.keyboard(modified);
   expect(selected()).toEqual(['E-1', 'E-2']);
+});
+
+// macOS sends Ctrl + primary click as a `contextmenu`: button 0 alone (Chromium), button 0 then a Ctrl `click` (Safari),
+// or button 2 with only the primary button pressed (Firefox release). The cell reads it as Ctrl+click, once per press.
+it.each([
+  ['Chromium', { button: 0, buttons: 1 }, null],
+  ['Safari', { button: 0, buttons: 1 }, 'ctrl'],
+  ['Safari, Ctrl released before the button', { button: 0, buttons: 1 }, 'plain'],
+  ['Firefox release', { button: 2, buttons: 1 }, null],
+] as const)('adds once and opens no menu for a macOS Ctrl+click (%s)', async (_, press, thenClick) => {
+  mount();
+  await screen.findByText('E-1');
+  fireEvent.click(equipment('E-1'));
+  const target = equipment('E-2');
+  fireEvent.mouseDown(target, { ctrlKey: true, ...press });
+  expect(fireEvent.contextMenu(target, { ctrlKey: true, ...press })).toBe(false);
+  if (thenClick) fireEvent.click(target, { ctrlKey: thenClick === 'ctrl' });
+  expect(selected()).toEqual(['E-1', 'E-2']);
+  expect(screen.queryByRole('button', { name: '이 값으로 좁히기' })).toBeNull();
+  // The next press (a Windows Ctrl click) toggles again.
+  fireEvent.mouseDown(target, { ctrlKey: true, button: 0, buttons: 1 });
+  fireEvent.click(target, { ctrlKey: true });
+  expect(selected()).toEqual(['E-1']);
+});
+
+it('keeps the cell menu for a Ctrl + right click', async () => {
+  mount();
+  await screen.findByText('E-1');
+  fireEvent.contextMenu(equipment('E-2'), { ctrlKey: true, button: 2, buttons: 2 });
+  expect(await screen.findByRole('button', { name: '이 값으로 좁히기' })).toBeInTheDocument();
+  expect(selected()).toEqual([]);
 });
 
 it.each(['Shift+F10', 'ContextMenu', 'right click'])('opens the same menu with %s, executes its items and restores focus', async gesture => {
@@ -119,10 +152,30 @@ it('distinguishes a selected cell from a highlighted row', async () => {
   mount({ highlightedRowIds: ['r2'] });
   await screen.findByText('E-1');
   fireEvent.click(equipment('E-1'));
-  expect(equipment('E-1')).toHaveClass('bg-surface-row-selected', 'ring-border-selected');
+  expect(equipment('E-1')).toHaveClass('bg-surface-row-selected');
+  expect(selectionBar(equipment('E-1'))).not.toBeNull();
   const highlighted = equipment('E-2 분석 선택에 포함');
   expect(highlighted).toHaveClass('from-accent-primary');
-  expect(highlighted).not.toHaveClass('ring-border-selected', 'bg-surface-row-selected');
+  expect(highlighted).not.toHaveClass('bg-surface-row-selected');
+  expect(selectionBar(highlighted)).toBeNull();
+});
+
+// Owner decision #3764 (C): a selected cell is the list-row selection mark — selected surface plus the 2px left bar —
+// not a square ring, so keyboard focus (a full inset ring) stays visible on it and adjacent bars join across the divider.
+it('marks selected cells with the row selection bar, joined across rows, and keeps the ring for focus only', async () => {
+  mount();
+  await screen.findByText('E-1');
+  fireEvent.click(equipment('E-1'));
+  fireEvent.click(equipment('E-2'), { ctrlKey: true });
+  for (const value of ['E-1', 'E-2']) {
+    const cell = equipment(value);
+    expect(cell).toHaveClass('bg-surface-row-selected', 'focus-visible:ring-2');
+    for (const ring of ['ring-2', 'ring-inset', 'ring-border-selected']) expect(cell).not.toHaveClass(ring);
+    expect(selectionBar(cell)).toHaveClass('-bottom-px');
+  }
+  fireEvent.click(equipment('E-2'), { ctrlKey: true });
+  expect(selectionBar(equipment('E-2'))).toBeNull();
+  expect(equipment('E-2')).not.toHaveClass('bg-surface-row-selected');
 });
 
 it('reserves output-cell interactions for selection and preserves the other cells and action control', async () => {

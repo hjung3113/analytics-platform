@@ -136,7 +136,7 @@ POST /api/v1/validation-catalog/report   { sourceSystem, validatorVersion, ruleS
 
 쓰기 액션은 없다.
 
-## 6. 화면 IA (analysis-platform-wireframe)
+## 6. 화면 IA
 
 ### 6.1 Requirements
 
@@ -178,7 +178,7 @@ log-dev > 기준 (logRules)
 
 **구현(#1495, 시안 A):** 기존 `log-rules`를 lazy 화면으로 바꾸고 `log-rule` 상세 별칭(`/log/rules/:ruleSetKey/:ruleKey`) 하나만 navHidden으로 둔다. Registry의 정규 경로는 각각 `/log-dev/log-rules`, `/log-dev/log-rule/:ruleSetKey/:ruleKey`이며 기존 경로는 별칭으로 유지된다. `tab=rules|coverage`, `q`·`sort`·`page`와 숨은 반복 `filter`는 공용 표 URL 계약이다. `q`는 Rule·이름·요약 검색이고, 대상 범위 원문은 `filter=targetCount:contains:<원문>`으로 보존하여 기존 서버 `targetQ` 인자로 보낸다. `ruleSetKey`만 있으면 RuleSet 이력, `ruleKey`가 함께 있으면 규칙 서랍, 커버리지의 `focus=<요구사항 키>`는 현재 표 페이지의 요구사항 서랍이다.
 
-모델·SW 선택은 R-f(#1496)에서 `logRules.modelOptions`(검색 `q`·서버 페이징)와 `logRules.softwareOptions`(모델의 SW 버전, 릴리스 순) 선택기가 되었다. `KnowledgeLookup.listModels|listSoftware`를 log-rules 메뉴가 선언하며 id와 코드·이름·설비사만 돌려주고 권한은 `platform:view`뿐이다(log-knowledge에 모델 단위 ACL이 없다). 주소 키는 그대로 `modelId`·`softwareId` UUID이고, 목록이 이름을 붙이지 못하는 주소의 id는 오류 없이 id 그대로 보인다. `coverageSummary`는 선택한 모델의 모델 기준 요약을 조회하며 목록을 발견하는 API로 사용하지 않는다. 모델 명세 링크는 `log-knowledge-spec`의 기존 ID·module/event 계약을 따른다. 규칙 서랍은 선택한 모델의 커버리지 전체 페이지에서 정확한 키 집합을 읽고, 모든 페이지의 digest가 같을 때만 «명세에 없는 요구사항 ID»를 표시한다. 모델 미선택·읽기 실패·계산 불가는 미확인 안내로 남긴다.
+모델·SW 선택은 R-f(#1496)에서 `logRules.modelOptions`(검색 `q`·서버 페이징)와 `logRules.softwareOptions`(모델의 SW 버전, 릴리스 순) 선택기가 되었다. `KnowledgeLookup.listModels|listSoftware`를 log-rules 메뉴가 선언하며 id와 코드·이름·설비사만 돌려주고 권한은 `platform:view`뿐이다(log-knowledge에 모델 단위 ACL이 없다). 주소 키는 그대로 `modelId`·`softwareId` UUID이고, 목록에서 이름을 찾지 못하면 UUID의 첫 8자와 줄임표를 표시한다. `coverageSummary`는 선택한 모델의 모델 기준 요약을 조회하며 목록을 발견하는 API로 사용하지 않는다. 모델 명세 링크는 `log-knowledge-spec`의 기존 ID·module/event 계약을 따른다. 규칙 서랍은 선택한 모델의 커버리지 전체 페이지에서 정확한 키 집합을 읽고, 모든 페이지의 digest가 같을 때만 «명세에 없는 요구사항 ID»를 표시한다. 모델 미선택·읽기 실패·계산 불가는 미확인 안내로 남긴다.
 
 표는 SDK 기본 크기를 사용하며 내부 높이를 덮어쓰지 않는다. #1473의 선택 `fill`이 병합되면 `menus/log-dev/log-rules/src/pages/SnapshotTable.tsx`에서 한 prop으로 적용한다.
 

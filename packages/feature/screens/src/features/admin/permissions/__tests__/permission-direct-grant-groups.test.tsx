@@ -69,3 +69,25 @@ it.each([false, true])('expands operator preset for a system, shows missing item
   if (!manual) expect(mutations.batch).toHaveBeenCalledWith(expect.objectContaining({ body: expect.objectContaining({ permission_group_id: group.id, items: [{ capability: 'workspace.read' }, { capability: 'voc.read', managed_system_id: system }] }) }));
   else expect(mutations.single.mock.calls[0]?.[0].body).not.toHaveProperty('permission_group_id');
 });
+
+it('a Site·공정 draft from a blocked place opens on that scope with the site and room chosen (#3764)', async () => {
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.startsWith('/actors')) return json({ actors: [{ id: actor, display_name: '관리자', actor_type: 'human', role_level: 'admin', email: '' }] });
+    if (url.startsWith('/permission-groups')) return json({ items: [] });
+    if (url.includes('grant-options')) return json({ recipient: { id: actor, display_name: '관리자', role_level: 'admin' }, self_policy: 'allowed', self_approval_required: true, candidates: [
+      { capability: 'scope.read', managed_system_id: null, scope_kinds: ['site', 'site_room'], governance_required: false, preflight: { state: 'available' } },
+    ] });
+    if (url.startsWith('/permission-requests/scope-candidates')) return json({ sites: [{ site: 'SITE-B', label: 'SITE-B', siteGranted: false, rooms: [{ room: 'RB3', granted: false }, { room: 'RB4', granted: false }] }] });
+    throw new Error(url);
+  }));
+  const client = new QueryClient();
+  const form = (open: boolean) => <QueryClientProvider client={client}><PermissionDirectGrantForm open={open} selectionContext="test" draft={{ actorId: actor, capability: 'scope.read', managedSystemId: null, scope: { kind: 'site_room', site: 'SITE-B', room: 'RB4' }, reason: '', expirationDate: '' }} managedSystemNames={{}} activeGrants={[]} cacheReturnedGrant={vi.fn()} onOpenChange={vi.fn()} onCreated={vi.fn()} /></QueryClientProvider>;
+  // The screen opens the form with the draft set, as it does for the read follow-up.
+  const view = render(form(false));
+  view.rerender(form(true));
+  expect(await screen.findByRole('combobox', { name: '범위 종류' })).toHaveTextContent('Site·공정');
+  expect(await screen.findByRole('combobox', { name: 'Site' })).toHaveTextContent('SITE-B');
+  expect(screen.getByRole('combobox', { name: '공정' })).toHaveTextContent('RB4');
+  expect(mutations.single).not.toHaveBeenCalled();
+});

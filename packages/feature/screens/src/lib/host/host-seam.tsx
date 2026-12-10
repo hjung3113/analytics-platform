@@ -76,12 +76,18 @@ export type HostSeam = HostPermissionLinks & {
   useFollowHostHref?: () => (href: string) => boolean;
   canLink(to: string): boolean;
   lang?: 'ko' | 'en';
+  /** SDK ID shape and display functions for native menu hosts. */
+  ids?: {
+    isUuid(value: string): boolean;
+    shortId(id: string, options?: { style: 'prefix' }): string;
+    shortUuidsIn(text: string): string;
+  };
   /** Kernel instant notation (kernel.md §6.3). `list` takes a zone for a value shown beside a wall-clock setting in that zone (#2587). */
   time?: {
     /**
      * Instant inputs (`datetime-local`, `YYYY-MM-DDTHH:mm`) in the zone `list` renders in; the host builds it from the SDK
      * zoned-instant helpers, which refuse a DST gap or fold instead of moving or guessing (components §15, #2587).
-     * Absent = the screen falls back to the list fallback's fixed +09:00.
+     * Absent = legacy inputs use fixed +09:00.
      */
     input?: {
       /** The local minute of a zoned instant, or null when it cannot be shown. */
@@ -173,6 +179,12 @@ export function useHostSeam(): HostSeam {
 
 export function useHostLang(): 'ko' | 'en' {
   return (useContext(HostSeamContext) ?? defaultHost)?.lang ?? 'ko';
+}
+
+export function useHostIds(): NonNullable<HostSeam['ids']> {
+  const ids = useContext(HostSeamContext)?.ids ?? defaultHost?.ids;
+  if (!ids) throw new Error('Host ID functions are missing');
+  return ids;
 }
 
 const useNoPermissionLinks = () => undefined;

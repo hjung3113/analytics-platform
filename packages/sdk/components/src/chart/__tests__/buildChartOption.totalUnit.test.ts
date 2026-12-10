@@ -90,3 +90,60 @@ it('reserves right gutter width from the full and partial label strings', () => 
   expect(measured.map(({ font }) => font)).toEqual([`bold ${sizeAndFamily}`, `italic 400 ${sizeAndFamily}`]);
   expect(gridRight(option)).toBe(20 + 88 + 4 + 8);
 });
+
+it('measures drawn row labels with the display font and reserves room for the widest', () => {
+  const byCategory = new Map([['R1', '800 · 8%'], ['R3', '200 · 20%'], ['outside', 'outside the plot']]);
+  const measured: { text: string; font: string }[] = [];
+  setChartTextMeasurer((text, font) => {
+    measured.push({ text, font });
+    return text === '800 · 8%' ? 105 : 78;
+  });
+  const option = build({ stacked: false, valueLabels: undefined, rowLabels: { name: 'Runs and share', byCategory } });
+  const font = `bold ${chartMarkFontSize()}px ${chartFontFamily()}`;
+  expect(measured).toEqual([{ text: '800 · 8%', font }, { text: '200 · 20%', font }]);
+  expect(gridRight(option)).toBeGreaterThanOrEqual(20 + 105 + 4);
+});
+
+it('bounds an oversized bar-end label to a narrow chart', () => {
+  setChartTextMeasurer(() => 1000);
+  const option = build({ stacked: false, valueLabels: undefined, chartWidth: 320,
+    rowLabels: { name: 'Runs and share', byCategory: new Map([['R1', 'Long text']]) },
+  });
+  expect(gridRight(option)).toBeLessThan(320);
+  expect(option.series).toContainEqual(expect.objectContaining({ label: expect.objectContaining({ overflow: 'truncate' }) }));
+});
+
+function grid({ grid: value }: ReturnType<typeof build>) {
+  if (typeof value !== 'object' || value === null || !('left' in value) || !('right' in value)) throw new Error('Expected a chart grid with both gutters');
+  return { left: Number(value.left), right: Number(value.right) };
+}
+const longEndLabel = { name: 'Runs and share', byCategory: new Map([['R1', 'Long text']]) };
+
+it('gives the grouped row columns and the minimum plot their room before a long bar-end label (#3771)', () => {
+  setChartTextMeasurer(text => (text === 'Long text' ? 1000 : 40));
+  const rowGroups = { header: 'Tool', byCategory: new Map(['R1', 'R2', 'R3', 'R4'].map(row => [row, { group: 'GROUP-A' }])) };
+  const option = build({ stacked: false, valueLabels: undefined, chartWidth: 320, rowGroups, rowLabels: longEndLabel });
+  const { left, right } = grid(option);
+  expect(left + right).toBeLessThanOrEqual(320);
+  expect(320 - left - right, 'the plot keeps its minimum width').toBeGreaterThanOrEqual(32);
+});
+
+it('fits both gutters of a fixed-pitch chart with a bar-end label into a narrow chart (#3771)', () => {
+  setChartTextMeasurer(() => 1000);
+  const option = build({ stacked: false, valueLabels: undefined, chartWidth: 150, rowLabelWidth: 140, rowLabels: longEndLabel });
+  const { left, right } = grid(option);
+  expect(left + right).toBeLessThanOrEqual(150);
+});
+
+it.each([
+  { width: 150, text: () => undefined, why: 'every declared text is undefined' },
+  { width: 150, text: () => 'Long text', why: 'a long text' },
+  { width: 16, text: () => 'Long text', why: 'a chart narrower than the default right gutter' },
+])('keeps both fixed-pitch gutters within $width px and the plot at its minimum when it can ($why) (#3771)', ({ width, text }) => {
+  setChartTextMeasurer(() => 1000);
+  const byCategory = new Map(['R1', 'R2', 'R3', 'R4'].flatMap(row => { const value = text(); return value === undefined ? [] : [[row, value] as [string, string]]; }));
+  const option = build({ stacked: false, valueLabels: undefined, chartWidth: width, rowLabelWidth: 140, rowLabels: { name: 'Runs and share', byCategory } });
+  const { left, right } = grid(option);
+  expect(left + right).toBeLessThanOrEqual(width);
+  if (width - 20 >= 32 + 28) expect(width - left - right, 'the plot keeps its minimum width').toBeGreaterThanOrEqual(32);
+});

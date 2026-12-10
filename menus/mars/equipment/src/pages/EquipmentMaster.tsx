@@ -5,7 +5,7 @@ import type { ColumnFilter } from '@ap/contracts';
 import { PlatformLink, useEntityQuery, useI18n, useMenuFetch, useMenuQuery, usePlatform, useQueryContext } from '@ap/kernel';
 import { EQUIPMENT_ENTITY_TYPE, equipmentExportEndpoint, equipmentMakersEndpoint, equipmentPageEndpoint, type Equipment } from '../endpoints';
 import { PanelRight } from 'lucide-react';
-import { useClearFiltersAction, useTableFilterDeclaration, type TableFilterDeclaration, DetailDrawer, RowAction, ManagementLayout, type PlatformColumn, PlatformDataTable, PlatformPage, TableQuickSearch, TableUrlWarning, useTableUrlState } from '@ap/components';
+import { useClearFiltersAction, useTableFilterDeclaration, type TableFilterDeclaration, DetailDrawer, RowAction, ManagementLayout, type PlatformColumn, PlatformDataTable, PlatformPage, QueryView, TableQuickSearch, TableUrlWarning, useTableUrlState } from '@ap/components';
 import { Button } from '@ap/ui';
 import { EquipmentPanel, EquipmentStatus } from './EquipmentDetail';
 import { columnFilter, equipmentDateText, exportFilterSummary, exportParams, fields, pinnedFilterKeys, sortFields, statusText } from './data';
@@ -94,6 +94,10 @@ export default function EquipmentMaster() {
           tabs={[{ id: 'attributes', label: m('equipmentMasterAttributes'), content: <EquipmentPanel id={focus} kind="attributes" /> }, { id: 'validity', label: m('equipmentMasterValidityHistory'), content: <EquipmentPanel id={focus} kind="validity" /> }, { id: 'audit', label: m('equipmentMasterChangeHistory'), content: <EquipmentPanel id={focus} kind="audit" /> }]} />)}
       table={tableInvalid ? <TableUrlWarning search={search} sentences={invalidTableSentences} recoverKeys={recoverKeys} cause={cause} /> :
     <div ref={list} role="group" aria-label={m('equipmentMasterEquipmentList')} tabIndex={-1} className="rounded-lg focus:outline-2 focus:outline-focus-ring focus:-outline-offset-2">
+    {/* Maker options only feed the table's filter: their notice shows once the table has opened, so a read the two share
+        failing does not fold the table's own state into a shared notice. */}
+    {readyListQuery === listQuery && makers.response && makers.response.outcome !== 'ok' &&
+      <QueryView query={makers} widgetName={m('equipmentMasterMakerOptions')} emptyText={m('equipmentMasterNoMakers')} compact>{() => null}</QueryView>}
     <PlatformDataTable<Equipment>
       title={m('equipmentMasterEquipmentList')} ariaLabel={m('equipmentMasterEquipmentMasterList')}
       subtitle={m('equipmentMasterCheckRowsToExportOrOpenThem')}

@@ -1,4 +1,5 @@
 import {
+  ANALYTICS_AREA_FINDINGS_UNAVAILABLE_LABEL,
   ANALYTICS_AREA_RECENT_FINDINGS_LABEL,
   ANALYTICS_AREA_WORKLOAD_SIGNALS_LABEL,
 } from '../../../lib/copy/analytics-areas';
@@ -21,7 +22,7 @@ import {
 import { Layers, Settings, Shield } from 'lucide-react';
 import { type RefObject, useRef } from 'react';
 
-import { formatDate } from '../../../lib/format/datetime';
+import { FeatureTimestamp } from '../../../components/FeatureTimestamp';
 import type { ResolveActorsResponse } from '../../../lib/api/actors';
 import type { AnalyticsAreaDto, ManagedSystemDto } from '../../../lib/api/registry-reads';
 import { scopeMark } from '../lib/scopeMark.js';
@@ -183,7 +184,6 @@ function AnalyticsAreaDetailContent({
   const heading = analyticsAreaHeading(area);
   const mark = ms ? scopeMark(ms.slug, ms.name) : null;
   const lead = teamName(area, resolved);
-  const created = formatDate(area.created_at);
   const overviewBadges = (
     <>
       <ManagedSystemPill
@@ -229,7 +229,7 @@ function AnalyticsAreaDetailContent({
             )}
           </FieldRow>
           <FieldRow label="생성일" inset="none">
-            {created}
+            <FeatureTimestamp at={area.created_at} notation="summary" />
           </FieldRow>
           <FieldRow label="기본 공개 범위" inset="none">
             <span className="inline-flex items-center gap-1 rounded-full border border-border-subtle px-2 py-0.5 text-xs text-text-secondary">
@@ -258,7 +258,7 @@ function AnalyticsAreaDetailContent({
         <div data-anchor="findings" className="px-4 py-3">
           <PanelSectionTitle>{ANALYTICS_AREA_RECENT_FINDINGS_LABEL}</PanelSectionTitle>
           <p className="text-xs text-text-muted" data-testid="aa-findings-defer">
-            Findings · 근거 집계와 목록은 아직 제공되지 않습니다.
+            {ANALYTICS_AREA_FINDINGS_UNAVAILABLE_LABEL}
           </p>
         </div>
 
@@ -267,7 +267,7 @@ function AnalyticsAreaDetailContent({
           <div className="flex flex-col gap-1.5">
             {[
               { label: 'VOC 분류', meta: '필터 차원' },
-              { label: 'Findings 목록', meta: '필터 + 그룹화' },
+              { label: GLOSSARY.findingList, meta: '필터 + 그룹화' },
               { label: '설문 대상 지정', meta: '세그먼트 정의' },
             ].map((u) => (
               <div

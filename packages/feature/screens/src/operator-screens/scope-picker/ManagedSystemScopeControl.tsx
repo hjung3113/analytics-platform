@@ -10,6 +10,7 @@ import { useMeBridge } from '../../lib/api/me';
 import { fetchCapabilityScopeViaClient } from '../../lib/api/permission-reads';
 import { fetchManagedSystems } from '../../lib/api/registry-reads';
 import { managedSystemLabels } from '../../lib/format/managed-system-label';
+import { readErrorMessage } from '../../lib/copy/rate-limit';
 import { SCOPE_SELECTOR_COPY } from '../../lib/copy/managed-system-scope';
 import { managedSystemsCatalogBridgeQuery } from '../../lib/cross-system/managedSystemCatalog';
 
@@ -86,12 +87,13 @@ export function ManagedSystemScopeControl({
         grantsQuery.data.scope.managed_system_ids.includes(system.id)),
   }));
   if (systemsQuery.isPending && !retryRequested) {
-    return <p role="status" className="text-xs text-text-muted">{SCOPE_SELECTOR_COPY.loading}</p>;
+    // The loading and failure states sit in the picker's own frame (border and inner padding), so the sidebar row keeps its shape.
+    return <div className="border-b border-border-subtle p-2"><p role="status" className="px-1 text-xs text-text-muted break-keep">{SCOPE_SELECTOR_COPY.loading}</p></div>;
   }
   if (systemsQuery.isError || (retryRequested && systemsQuery.isPending)) {
     return (
-      <div ref={rootRef} role={systemsQuery.isFetching ? 'status' : 'alert'} className="text-xs text-text-muted">
-        <p>{systemsQuery.isFetching ? SCOPE_SELECTOR_COPY.loading : SCOPE_SELECTOR_COPY.loadError}</p>
+      <div ref={rootRef} role={systemsQuery.isFetching ? 'status' : 'alert'} className="flex flex-col items-start gap-2 border-b border-border-subtle p-2 text-xs text-text-muted">
+        <p className="px-1 break-keep">{systemsQuery.isFetching ? SCOPE_SELECTOR_COPY.loading : readErrorMessage(systemsQuery.error, SCOPE_SELECTOR_COPY.loadError)}</p>
         <Button
           variant="secondary"
           size="sm"

@@ -175,9 +175,11 @@ it('shows the model import wizard in English', async () => {
   fireEvent.click(await screen.findByRole('button', { name: 'Import' }, slow));
   await screen.findByRole('heading', { name: 'Import models' }, slow);
   expectNoHangul();
-  const paste = await screen.findByRole('textbox', { name: 'List to paste' }, slow);
-  expect(paste.getAttribute('placeholder')).toMatch(/^vendor_name\tprocess_names\tmodel_name/);
-  fireEvent.change(paste, { target: { value: 'vendor_name\tmodel_name\nMaker A\tModel A' } });
+  const grid = await screen.findByRole('table', { name: 'List to paste' }, slow);
+  expect(within(grid).getAllByRole('columnheader').map(header => header.textContent)).toEqual(['Maker nameRequired', 'Process name', 'Model nameRequired']);
+  const maker = within(grid).getByRole('textbox', { name: '1 · Maker name' });
+  fireEvent.paste(maker, { clipboardData: { getData: (type: string) => type === 'text/plain' ? 'vendor_name\tmodel_name\nMaker A\tModel A' : '' } });
+  expect(screen.getByRole<HTMLInputElement>('textbox', { name: '1 · Model name' }).value).toBe('Model A');
   fireEvent.click(screen.getByRole('button', { name: 'Check' }));
   await screen.findByRole('heading', { name: '2. Check results' }, slow);
   const width = async (name: string) => (await screen.findByRole('columnheader', { name }, slow)).style.width;
@@ -199,6 +201,48 @@ it('shows the model import wizard in English', async () => {
   expectNoHangul();
   fireEvent.click(screen.getByRole('button', { name: 'Change language' }));
   expect(await width('적용 결과')).toBe('116px');
+});
+
+it('keeps blocking checks for an English header row after switching languages', async () => {
+  const menuAction = vi.fn(importAdapter.menuAction);
+  window.history.replaceState(null, '', '/log/knowledge/catalog?v=1&tab=model');
+  mountWith({ registry, adapter: { ...importAdapter, menuAction }, ui: <CatalogManagement />, head: <LanguageSwitch /> });
+  fireEvent.click(await screen.findByRole('button', { name: 'Import' }, slow));
+  const maker = await screen.findByRole('textbox', { name: '1 · Maker name' }, slow);
+  fireEvent.paste(maker, { clipboardData: { getData: (type: string) => type === 'text/plain'
+    ? 'Actual Maker\tEtch\tActual Model\nMaker name\tProcess name\tModel name' : '' } });
+  const switchLanguage = screen.getByRole('button', { name: 'Change language' });
+
+  const checks = [
+    ['Check', '2 · Maker name', 'This row contains a header word. Change that cell or remove the row. To import a real name identical to a header word, use a CSV file.'],
+    ['검사', '2 · 설비사명', '머리글 낱말이 든 행입니다. 그 셀을 고치거나 행을 삭제해 주세요. 머리글 낱말과 같은 실제 이름은 CSV 파일로 가져오세요.'],
+    ['Check', '2 · Maker name', 'This row contains a header word. Change that cell or remove the row. To import a real name identical to a header word, use a CSV file.'],
+  ] as const;
+  for (const [index, [check, cell, error]] of checks.entries()) {
+    if (index > 0) fireEvent.click(switchLanguage);
+    const header = screen.getByRole<HTMLInputElement>('textbox', { name: cell });
+    expect(header.value).toBe('Maker name');
+    fireEvent.click(screen.getByRole('button', { name: check }));
+    expect(menuAction).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(header);
+    expect(screen.getByText(error)).toBeTruthy();
+  }
+});
+
+it('maps reordered Korean headers under the English import grid', async () => {
+  const menuAction = vi.fn(importAdapter.menuAction);
+  window.history.replaceState(null, '', '/log/knowledge/catalog?v=1&tab=model');
+  mountWith({ registry, adapter: { ...importAdapter, menuAction }, ui: <CatalogManagement /> });
+  fireEvent.click(await screen.findByRole('button', { name: 'Import' }, slow));
+  const maker = await screen.findByRole('textbox', { name: '1 · Maker name' }, slow);
+  fireEvent.paste(maker, { clipboardData: { getData: (type: string) => type === 'text/plain'
+    ? '모델명\t설비사명\t공정명\nActual Model\tActual Maker\tEtch' : '' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Check' }));
+  await screen.findByRole('heading', { name: '2. Check results' }, slow);
+  expect(menuAction).toHaveBeenCalledWith(expect.objectContaining({
+    action: 'logKnowledge.importPaste',
+    input: { text: '설비사명\t공정명\t모델명\nActual Maker\tEtch\tActual Model' },
+  }));
 });
 
 function refusingAdapter(fieldErrors: ActionResponse<never>['fieldErrors']) {
@@ -247,19 +291,25 @@ it('names only the missing import field and relabels the refusal without another
   window.history.replaceState(null, '', '/log/knowledge/catalog?v=1&tab=model');
   mountWith({ registry, adapter: refused.adapter, ui: <CatalogManagement />, head: <LanguageSwitch /> });
   fireEvent.click(await screen.findByRole('button', { name: 'Import' }, slow));
-  const paste = await screen.findByRole<HTMLTextAreaElement>('textbox', { name: 'List to paste' }, slow);
   const draft = 'model_code\nMX-100';
-  fireEvent.change(paste, { target: { value: draft } });
+  const bytes = new TextEncoder().encode(draft);
+  const file = Object.assign(new File([bytes], 'missing-maker.csv'), { arrayBuffer: async () => bytes.buffer });
+  fireEvent.change(screen.getByLabelText('Select CSV file'), { target: { files: [file] } });
+  const fileName = await screen.findByText('· File missing-maker.csv', {}, slow);
+  const originalFileName = fileName.textContent?.trim().replace(/^· File /, '');
+  expect(originalFileName).toBe(file.name);
   fireEvent.click(screen.getByRole('button', { name: 'Check' }));
   await screen.findByText('Missing required header for Maker. Use vendor_name, vendor_code, or another accepted alias.', {}, slow);
   expect(refused.menuAction).toHaveBeenCalledTimes(1);
-  expect(refused.menuAction.mock.calls[0]?.[0]).toMatchObject({ action: 'logKnowledge.importPaste', input: { text: draft } });
+  expect(refused.menuAction.mock.calls[0]?.[0]).toMatchObject({ action: 'logKnowledge.importPaste', input: { text: draft, sourceName: file.name } });
 
   fireEvent.click(screen.getByRole('button', { name: 'Change language' }));
   await screen.findByText('‘설비사명’ 머리글이 없습니다. 첫 줄에 설비사명, 모델명(공정명은 선택) 머리글이 있어야 합니다.', {}, slow);
-  expect(screen.getByRole('textbox', { name: '붙여넣을 목록' })).toBe(paste);
-  expect(paste.value).toBe(draft);
+  expect(screen.getByText('· 파일 missing-maker.csv').textContent?.trim().replace(/^· 파일 /, '')).toBe(originalFileName);
   expect(refused.menuAction).toHaveBeenCalledTimes(1);
+  fireEvent.click(screen.getByRole('button', { name: '검사' }));
+  await waitFor(() => expect(refused.menuAction).toHaveBeenCalledTimes(2), slow);
+  expect(refused.menuAction.mock.calls[1]?.[0]).toMatchObject({ action: 'logKnowledge.importPaste', input: { text: draft, sourceName: file.name } });
 });
 
 it('copies the same import template in both languages', async () => {
@@ -285,6 +335,18 @@ it('copies the same import template in both languages', async () => {
   }
 });
 
+it('shows the same import template columns in both languages', async () => {
+  window.history.replaceState(null, '', '/log/knowledge/catalog?v=1&tab=model');
+  mountWith({ registry, adapter: importAdapter, ui: <CatalogManagement />, head: <LanguageSwitch /> });
+  fireEvent.click(await screen.findByRole('button', { name: 'Import' }, slow));
+  const grid = await screen.findByRole('table', { name: 'List to paste' }, slow);
+  const headers = within(grid).getAllByRole('columnheader');
+  expect(headers.map(header => header.textContent)).toEqual(['Maker nameRequired', 'Process name', 'Model nameRequired']);
+  fireEvent.click(screen.getByRole('button', { name: 'Change language' }));
+  expect(screen.getByRole('table', { name: '붙여넣을 목록' })).toBe(grid);
+  expect(headers.map(header => header.textContent)).toEqual(['설비사명필수', '공정명', '모델명필수']);
+});
+
 it('shows a complete picker failure sentence in English and keeps the Korean alert', async () => {
   const pickerFailureAdapter = {
     ...adapter,
@@ -295,7 +357,7 @@ it('shows a complete picker failure sentence in English and keeps the Korean ale
   };
   window.history.replaceState(null, '', '/log/knowledge/items?v=1&focus=new');
   mountWith({ registry, adapter: pickerFailureAdapter, ui: <ItemList />, slot: true, head: <LanguageSwitch /> });
-  await screen.findByText('Could not load the model list.', {}, slow);
+  await screen.findByText('Unable to load data', {}, slow);
   fireEvent.click(screen.getByRole('button', { name: 'Change language' }));
-  expect(await screen.findByText('모델 목록을 불러오지 못했습니다', {}, slow)).toBeTruthy();
+  expect(await screen.findByText('데이터를 불러오지 못했습니다', {}, slow)).toBeTruthy();
 });

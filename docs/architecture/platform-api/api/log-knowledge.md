@@ -163,7 +163,7 @@ The detail contains only `{ commentId, correctsCommentId }`. For an original com
 body, by the same rule as a validation issue comment ([Comment row references](log-lifecycle.md#comment-row-references-3807-d)):
 each citation is `{ attachmentId, sha256, sheet, rowFrom, rowTo, delimiter }` with exactly one of `sheet` (spreadsheet)
 and `delimiter` (`comma`, `tab` or `none`, the preview contract's), source rows (1-based, header row counted)
-inclusive; the limits are `ROW_REFERENCE_LIMITS` (`@ap/feature-shared`): at most 10 citations, at most 1,000 rows each,
+inclusive; the limits are `ROW_REFERENCE_LIMITS` (`@ap/contract-schemas/row-reference`): at most 10 citations, at most 1,000 rows each,
 a sheet of at most 128 code points. The shape is parsed with `id` and `correctsCommentId`, before the document. After the
 Item's share lock and the visibility, archived and correction checks, every cited file must be an active file of this
 Item (linked to it in the workspace, not archived) with that stored SHA-256, read through the Attachments barrel. The
@@ -190,16 +190,20 @@ Files attach to the Item, not to a Revision ([ADR-0109 개정](../../../adr/0109
 | Action | `input` | Concurrency | `data` |
 | --- | --- | --- | --- |
 | `logKnowledge.itemAttachFiles` | `id`, `attachmentIds` (1–10 distinct uuids) | `none` | `{ id, count }`, `version: null` |
+| `logKnowledge.itemDeleteFile` | `id`, `attachmentId`, `reason` | `none` | `{ id, itemId }` (deletion event id and Item id), `version: null` |
 
 - **Right:** `knowledge:item-publish` with the gate of the other Item writes (capability `knowledge.item.publish`, Admin bypass); the Item must be visible to the actor (`id: not_found` otherwise, also for another workspace's or an unknown Item) and not archived (`id: archived`).
 - **One transaction:** the Item and its owner chain are share-locked and visibility is judged again after the wait (as a comment); each id is linked through the Attachments `linkAttachments` (only the caller's own unlinked, active `data-file` uploads); one `attached` row per file goes to `knowledge.item_attachment_event`; `knowledge.item.files_attached` is audited with `{ attachmentIds }` only (no file name). Any refused id answers `attachmentIds.<i>: invalid` and nothing links. `attachmentIds` errors: `required`, `too_many`, `duplicate`. Ids are stored and audited lowercase.
 - **Concurrency `none`:** the Item's `row_version`, `updated_at` and search outbox are untouched, so an attach never conflicts with an open revise or assess form. Invalidates `logKnowledge.itemActivity`.
 - **Reading a file** (`GET /attachments/:id/download`): `platform:view` and the Item's read right in the actor's workspace (`itemDetail`'s visibility; an archived Item's files stay readable); every download writes one body-free `attachment_read` audit row.
+- **Previewing a file** uses `logKnowledge.itemAttachmentPreview` on `log-knowledge-items`, with a human session, `platform:view` and the same Item visibility as download. Pass `itemId` and the [shared preview request](log-lifecycle.md#file-preview-3807-c1), including `resume` when continuing a text window. Both IDs must be UUIDs. A hidden Item, missing file, inactive file, or file of another Item answers `ok` with `data: null` and message `preview.not_found`. Unsupported format, size and deadline refusals are `error`, `too_large` and `timeout` with their respective `preview.*` messages. Each admitted preview writes one body-free `attachment_read` audit with the requested window before storage reads.
 - **Evidence pointer kind `attachment`:** `sourceOwner` `platform`, `sourceRef` the attachment id, `contentHash` its stored SHA-256 (required), no `sourceVersion`, `locator` absent or a row span `[<sheet>!]<from>[-<to>]` (sheet 1–128 code points without `!`; `1 ≤ from ≤ to`; at most 1000 rows). Id and hash are stored lowercase. Every publish (create, revise, draft approval) checks in its transaction that the pointer names an active file linked to the same Item with that hash, so a new Item cannot carry one, derive takes no evidence, and a pointer carried into a new Revision is checked again. `itemDetail` returns an `attachment` pointer as stored plus `fileName` and `deleted` (`true` with `fileName: null` when the file is no longer active); other kinds are unchanged.
+
+**Administrator file delete (Q59).** A session with `console:access` can delete a file of a visible, active Item. An inaccessible Item returns `id: not_found`, an archived Item `id: archived`, and an unknown, unlinked, already deleted or different Item's file `attachmentId: not_found`. The validation issue reason rule applies (trimmed, 1–500 code points, without a secret, email address or the stored file name or stem). The Item lock is `FOR UPDATE` so deletion serializes with a citing comment. In one transaction, Attachments archives the row and requests byte erasure, the Item appends a `deleted` event with the reason, and `knowledge.item.file_deleted` audits `{ attachmentId, eventId }`. The action invalidates `itemActivity` and `itemDetail`. Download and preview refuse the archived file immediately. The purge job erases its bytes later.
 
 ## Item reads
 
-Five more menu-query endpoints (`modules/log-knowledge/item-endpoints.ts`), same transport, `platform:view`, `requiresScope: false`, no Context key; the workspace is the session actor's. Two owning menus: `log-knowledge-models` (explore, model profile) and `log-knowledge-items` (item list, detail, activity). The detail screens `log-knowledge-model` / `log-knowledge-item` are navHidden children that read their parent's endpoints (the engine allows `invalidates` only within an action's own menu). The menu package mirrors these reads in `menus/log-dev/log-knowledge/src/endpoints.ts`; `catalog-menu-drift.test.ts` compares the menu declarations with the server declarations.
+Six more menu-query endpoints (`modules/log-knowledge/item-endpoints.ts` and `item-attachment-preview.ts`), same transport, `platform:view`, `requiresScope: false`, no Context key; the workspace is the session actor's. Two owning menus: `log-knowledge-models` (explore, model profile) and `log-knowledge-items` (item list, detail, activity, attachment preview). The detail screens `log-knowledge-model` / `log-knowledge-item` are navHidden children that read their parent's endpoints (the engine allows `invalidates` only within an action's own menu). The menu package mirrors these reads in `menus/log-dev/log-knowledge/src/endpoints.ts`; `catalog-menu-drift.test.ts` compares the menu declarations with the server declarations.
 
 The dispatch outcome set has no `not_found`: an unknown or other-workspace id answers **`ok` with `data: null`**. Actors (`createdBy`, `publishedBy`, `actorId`) are returned as ids; no approved cross-module name read exists for this module yet.
 
@@ -210,6 +214,9 @@ The dispatch outcome set has no `not_found`: an unknown or other-workspace id an
 | `logKnowledge.items` | `log-knowledge-items` | the common params | `{ rows: ItemRow[], total }` |
 | `logKnowledge.itemDetail` | `log-knowledge-items` | `itemId` (uuid), optional `revisionNo` (integer ≥ 1) | `ItemDetail` or `null` (also `null` for a `revisionNo` the item does not have) |
 | `logKnowledge.itemActivity` | `log-knowledge-items` | `itemId`, `categories?`, `cursor?`, `limit?` | `{ rows, olderCursor? }` or `null` |
+| `logKnowledge.itemAttachmentPreview` | `log-knowledge-items` | `itemId` and the shared file preview request | File window or `null` |
+
+`itemDetail` returns the visible Item's active attachments in `files` and its confirmed archived attachment UUIDs in `archivedAttachmentIds`. Archived attachments contribute only their IDs. Both fields describe the Item's current attachments for any requested Revision, independently of activity filters and pagination.
 
 `modelProfile` data: `model: { id, code, name, active, vendor: { id, code, name, active }, processes: { id, code, name }[], createdAt, updatedAt }`; `softwareVersions: { id, versionLabel, name, active, itemCount, updatedAt }[]` (every version, active or not, newest `createdAt` first, cut at 500 with `truncated: true`); `modelItems: { total }` (published items owned directly by the model). `itemCount` counts the version's published items.
 
@@ -239,7 +246,7 @@ All entries carry `kind`, `id`, `at` (UTC with microsecond precision), and `acto
 | `comment` | `comment:<uuid>` | `body`, `bodyRichContent`, `correctsCommentId` (nullable), `references` (the citations in order, each as written plus `fileName` and `deleted`; a file no longer active reads `deleted: true`, `fileName: null`; `[]` without citations) |
 | `assessment` | `assessment:<uuid>` | `axis` (`verification` or `processing`), `from`, `to`, `rationale` |
 | `revision` | `revision:<n>` | `revisionNo` |
-| `attachment` | `attachment:<uuid>` | `attachmentId`, `fileName`, `sizeBytes`, `action` (`attached`) — never the storage key or the hash |
+| `attachment` | `attachment:<uuid>` | `attachmentId`, `fileName`, `sizeBytes`, `action` (`attached` or `deleted`). An archived row gives `fileName: null` and `deleted: true` on all of its entries. `reason` contains the deletion reason on the `deleted` entry and is null on earlier entries of that file. |
 
 ### Model Top View pointer (#1656)
 

@@ -51,7 +51,7 @@ function row(itemId: string, overrides: Partial<VfRow> = {}): VfRow {
     roundId: ID, requestId: ID, attemptId: ID, projectId: ID, modelId: ID, modelCode: 'SYN-300', softwareLabel: null, roundSeq: 3,
     itemId, itemKind: 'single', reviewKind: 'defect_candidate', reviewState: 'decidable', stale: false, pending: true,
     waitingReason: 'undecided', currentDecision: null, previousDecision: null, decisionVersion: 0, validationIssueId: null, issueLink: 'none',
-    confirmedDefect: false, staleReconfirmEligible: false, applyState: 'unapplied',
+    confirmedDefect: false, staleReconfirmEligible: false, applyState: 'unapplied', reasonReentryRequired: false,
     ...overrides,
   };
 }
@@ -214,6 +214,43 @@ describe('사람 등록 항목으로 토론 on the real Kernel host (#3809 real-
     expect(tableReads(queries)).toBeGreaterThan(before);
   });
 
+  it('lands focus on the new link in the narrow drawer and keeps it in view when the reader\'s place would scroll it away', async () => {
+    // jsdom has no layout. The body scroll shows 400 px and has a room of 900 once the item shows; the new link sits at 100 in its content.
+    const offsets = new Map<Element, number>();
+    const isMain = (element: Element) => element.hasAttribute('data-detail-main-scroll');
+    const visibleItem = (element: Element) => [...element.querySelectorAll('[data-detail-regions]')].some(grid => !grid.hasAttribute('hidden') && grid.textContent?.includes('로그 검증 근거'));
+    const roomOf = (element: Element) => (isMain(element) && visibleItem(element) ? 900 : 0);
+    const box = (top: number, height: number) => ({ top, bottom: top + height, left: 0, right: 100, width: 100, height, x: 0, y: top, toJSON: () => ({}) }) as DOMRect;
+    const mainScroll = () => document.querySelector<HTMLElement>('[data-detail-main-scroll]')!;
+    const linkName = 'VI-4 합성 연결 후보 항목';
+    vi.spyOn(HTMLElement.prototype, 'scrollTop', 'get').mockImplementation(function (this: HTMLElement) { const top = Math.min(offsets.get(this) ?? 0, roomOf(this)); offsets.set(this, top); return top; });
+    vi.spyOn(HTMLElement.prototype, 'scrollTop', 'set').mockImplementation(function (this: HTMLElement, value: number) { offsets.set(this, Math.max(0, Math.min(value, roomOf(this)))); });
+    vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockImplementation(function (this: HTMLElement) { return isMain(this) ? 400 : 0; });
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (isMain(this)) return box(0, 400);
+      if (this.tagName === 'BUTTON' && this.textContent === linkName) return box(100 - mainScroll().scrollTop, 30);
+      return box(0, 0);
+    });
+    let linked = false;
+    mountRound(`&request=${ID}&attempt=${ID}&vfItem=VF-001`,
+      q => ok(review({ rows: [row('VF-001')], selected: q.params.itemId ? detail('VF-001', linked ? { issueLink: 'visible', validationIssueId: ISSUE } : {}) : null })),
+      () => { linked = true; return answer('ok'); },
+      () => ({ rows: [issueRow] }));
+    await waitFor(() => expect(button('사람 등록 항목으로 토론')).toBeTruthy());
+    act(() => button('사람 등록 항목으로 토론').click());
+    setInput(field('기존 항목 번호'), 'VI-4');
+    // The reader is further down the body when they link.
+    act(() => { mainScroll().scrollTop = 600; mainScroll().dispatchEvent(new Event('scroll')); });
+    act(() => { button('연결').focus(); button('연결').click(); });
+
+    await waitFor(() => expect(document.activeElement?.textContent).toBe(linkName));
+    await waitFor(() => {
+      const rect = button(linkName).getBoundingClientRect();
+      expect(rect.bottom > 0 && rect.top < 400).toBe(true);
+    });
+    expect(mainScroll().scrollTop).toBe(100);
+  });
+
   it('after a link answered conflict (someone linked first), the Round re-reads its issue table (recheck R2-2)', async () => {
     let linkedElsewhere = false;
     const { queries, actions } = mountRound(`&request=${ID}&attempt=${ID}&vfItem=VF-001`,
@@ -229,6 +266,36 @@ describe('사람 등록 항목으로 토론 on the real Kernel host (#3809 real-
     await waitFor(() => expect(button('VI-4 합성 연결 후보 항목')).toBeTruthy());
     expect(actions.map(a => a.action)).toEqual(['logLifecycle.vfItemLinkIssue']);
     await waitFor(() => expect(tableReads(queries)).toBeGreaterThan(before));
+  });
+
+  it('after an ok whose re-read still reads the item unlinked, the link a later re-read draws does not take focus', async () => {
+    let linked = false;
+    const { queries } = mountRound(`&request=${ID}&attempt=${ID}&vfItem=VF-001`,
+      q => ok(review({ rows: [row('VF-001')], selected: q.params.itemId ? detail('VF-001', linked ? { issueLink: 'visible', validationIssueId: ISSUE } : {}) : null })),
+      req => req.action === 'logLifecycle.vfItemLinkIssue' ? answer('ok')
+        : { outcome: 'ok', data: { decisionVersion: 1 }, version: null, fieldErrors: [], replayed: false, correlationId: 'c2' },
+      () => ({ rows: [issueRow] }));
+    const itemReads = () => queries.filter(q => q.endpoint === 'logLifecycle.vfReviewItems' && q.params.itemId === 'VF-001').length;
+    /** The offer's toggle, once the detail shows it (not while the drawer keeps it hidden behind a re-read). */
+    const shownOffer = () => [...document.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent?.trim() === '사람 등록 항목으로 토론' && !b.closest('[hidden]'));
+    await waitFor(() => expect(shownOffer()).toBeTruthy());
+    act(() => shownOffer()!.click());
+    setInput(field('기존 항목 번호'), 'VI-4');
+    const before = itemReads();
+    act(() => { button('연결').focus(); button('연결').click(); });
+    // The answer's re-read reads the item still unlinked (a lagging read): the closed offer shows again.
+    await waitFor(() => {
+      expect(itemReads()).toBeGreaterThan(before);
+      expect(shownOffer()?.getAttribute('aria-expanded')).toBe('false');
+    });
+
+    // Someone else links the item; a decision re-reads it.
+    linked = true;
+    act(() => radio('확인').click());
+    setInput(reasonInput(), '결정 사유');
+    act(() => button('결정 기록').click());
+    await waitFor(() => expect(button('VI-4 합성 연결 후보 항목')).toBeTruthy());
+    expect(document.activeElement).not.toBe(button('VI-4 합성 연결 후보 항목'));
   });
 
   it('after a link answered conflict, the other person\'s link the re-read draws does not take focus', async () => {

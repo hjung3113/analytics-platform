@@ -39,6 +39,12 @@ export function resetExplorer() {
 }
 resetExplorer();
 const owned = (id: string, actor: string) => investigations.find(r => r.actor === actor && r.row.id.toLowerCase() === id.toLowerCase())?.row ?? null;
+const SEED_ACTOR = 'engineer';
+function summaries(params: { status?: 'open' | 'archived'; page: number; pageSize: number }, actor: string) {
+  const rows = investigations.filter(r => r.actor === actor && (!params.status || r.row.status === params.status)).map(({ row }) => { const { sampleSet: _set, sampleSetState: _state, canInvestigate: _can, evidence, filters: _filters, ...summary } = row; return { ...summary, evidenceCount: evidence.length }; });
+  return { rows: rows.slice(params.page * params.pageSize, (params.page + 1) * params.pageSize), total: rows.length };
+}
+const detailOf = (id: string, actor: string) => { const row = owned(id, actor); return row ? structuredClone(row) : null; };
 const modeOf = (owner: string): SourceAnswer => ({ state: owner === 'synthetic-revoked' ? 'permission_denied' : owner === 'synthetic-absent' ? 'source_absent' : owner === 'synthetic-partial' ? 'partial' : owner === 'synthetic-truncated' ? 'truncated' : owner === 'synthetic-unsupported' ? 'unsupported' : owner.startsWith('synthetic-') ? 'ok' : 'source_absent', reason: null, synthetic: owner.startsWith('synthetic-'), label: owner.startsWith('synthetic-') ? '합성' : null });
 const readable = (answer: SourceAnswer) => ['ok', 'partial', 'truncated'].includes(answer.state);
 function rowAt(set: SampleSet, index: number): SourceRow {
@@ -72,8 +78,9 @@ function records(params: PagedRead, actor: string) {
 }
 const pagedValidate = ({ params }: { params: PagedRead }) => !params.sampleSet?.files?.length || params.sampleSet.files.length > 1000 || !Number.isInteger(params.limit) || params.limit < 1 || params.limit > 200 ? 'invalid_request' : null;
 export const logAnalysisMock: readonly AnyMockEndpoint[] = [
-  defineMockEndpoint(investigationsEndpoint, { mart: false, handle: ({ params, actor }) => { const rows = investigations.filter(r => r.actor === actor && (!params.status || r.row.status === params.status)).map(({ row }) => { const { sampleSet: _set, sampleSetState: _state, canInvestigate: _can, evidence, filters: _filters, ...summary } = row; return { ...summary, evidenceCount: evidence.length }; }); return { rows: rows.slice(params.page * params.pageSize, (params.page + 1) * params.pageSize), total: rows.length }; } }),
-  defineMockEndpoint(investigationDetailEndpoint, { mart: false, handle: ({ params, actor }) => { const row = owned(params.investigationId, actor); return row ? structuredClone(row) : null; } }),
+  // The seed gives investigations to `engineer` only. An outcome check reading as another actor compares with that seed (MP-03).
+  defineMockEndpoint(investigationsEndpoint, { mart: false, handle: ({ params, actor }) => summaries(params, actor), isEmpty: data => data.total === 0, probeSample: ({ params }) => summaries(params, SEED_ACTOR) }),
+  defineMockEndpoint(investigationDetailEndpoint, { mart: false, handle: ({ params, actor }) => detailOf(params.investigationId, actor), isEmpty: data => data === null, probeSample: ({ params }) => detailOf(params.investigationId, SEED_ACTOR) }),
   defineMockEndpoint(handoffCheckEndpoint, { mart: false, handle: ({ params, actor }) => {
     const row = owned(params.investigationId, actor); if (!row) return null;
     if (row.sampleSet?.sourceOwner === 'synthetic-revoked') return { state: 'source_forbidden', refs: [] };

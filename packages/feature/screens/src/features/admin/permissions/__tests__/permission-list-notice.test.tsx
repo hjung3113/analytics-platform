@@ -35,7 +35,9 @@ it('takes its look from layout, so a retry does not change the look (rq Q5)', ()
   expect(screen.getByRole('button', { name: 'Retry list' })).toBeInTheDocument();
 
   rerender(<PermissionListNotice layout="inline" admin={allowed} query={ready} empty copy={copy} />);
-  expect(screen.getByText(copy.empty)).toHaveClass('px-5');
+  const emptyMessage = screen.getByTestId('list-state-message');
+  expect(emptyMessage).toContainElement(screen.getByText(copy.empty));
+  expect(emptyMessage.parentElement).toHaveClass('px-5');
   rerender(<PermissionListNotice layout="inline" admin={allowed} query={failed} empty copy={copy} />);
   expect(screen.getByRole('alert')).not.toHaveClass('p-6');
   expect(screen.queryByRole('button')).not.toBeInTheDocument();

@@ -20,6 +20,30 @@ describe('Combobox accessible labels', () => {
   });
 });
 
+it('closes and clears the search when disabled while open, blocking further selection', () => {
+  const onChange = vi.fn();
+  const picker = (disabled: boolean) => <Combobox disabled={disabled} options={[{ value: 'release', label: 'Release' }]}
+    value={null} onChange={onChange} />;
+  const { rerender } = render(picker(false));
+  const trigger = screen.getByRole('combobox');
+  fireEvent.click(trigger);
+  fireEvent.change(screen.getByRole('textbox'), { target: { value: 'Rel' } });
+  const option = screen.getByRole('option', { name: 'Release' });
+
+  rerender(picker(true));
+  fireEvent.click(option);
+  expect(onChange).not.toHaveBeenCalled();
+  expect(trigger).toHaveAttribute('aria-expanded', 'false');
+  expect(screen.queryByRole('listbox')).toBeNull();
+
+  rerender(picker(false));
+  expect(trigger).toHaveAttribute('aria-expanded', 'false');
+  fireEvent.click(trigger);
+  expect(screen.getByRole('textbox')).toHaveValue('');
+  fireEvent.click(screen.getByRole('option', { name: 'Release' }));
+  expect(onChange).toHaveBeenCalledExactlyOnceWith('release');
+});
+
 describe('Combobox filterOptions (#821 fix1)', () => {
   const OPTIONS = [
     { value: 'voc-12', label: 'VOC-12 · 로그인 오류' },
@@ -67,6 +91,39 @@ it('shows a selected label outside the current page and owns loading/more contro
   view.rerender(<Combobox options={[]} value="saved" getLabel={() => 'Saved label'} onChange={() => {}} hasMore onLoadMore={load} loading loadingText="Loading" />);
   expect(screen.getByRole('listbox')).toHaveAttribute('aria-busy', 'true');
   expect(screen.getByRole('button', { name: 'Loading' })).toBeDisabled();
+});
+
+it('keeps the selected content in the value colour while searching outside the current options', () => {
+  const view = render(
+    <Combobox options={[{ value: 'owner', label: '한지우' }]} value="owner" onChange={() => {}}
+      selectedContent={<span>한지우</span>} />,
+  );
+  const trigger = screen.getByRole('combobox');
+  expect(trigger).not.toHaveClass('text-text-muted');
+  fireEvent.click(trigger);
+  fireEvent.change(screen.getByRole('textbox'), { target: { value: '김민준' } });
+  view.rerender(<Combobox options={[]} value="owner" onChange={() => {}} selectedContent={<span>한지우</span>} />);
+
+  expect(trigger).toHaveAttribute('aria-expanded', 'true');
+  expect(trigger).toHaveTextContent('한지우');
+  expect(trigger).toHaveClass('text-text-primary');
+  expect(trigger).not.toHaveClass('text-text-muted');
+});
+
+it('scrolls the active option into view as arrows move through a long list', () => {
+  const options = Array.from({ length: 20 }, (_, index) => ({ value: String(index), label: `Option ${index + 1}` }));
+  render(<Combobox options={options} value={null} onChange={() => {}} />);
+  fireEvent.click(screen.getByRole('combobox'));
+  const input = screen.getByRole('textbox');
+  const last = screen.getByRole('option', { name: 'Option 20' });
+  const scrollIntoView = vi.fn();
+  Object.defineProperty(last, 'scrollIntoView', { value: scrollIntoView });
+  for (const option of options) {
+    fireEvent.keyDown(input, { key: 'ArrowDown' });
+    expect(input).toHaveAttribute('aria-activedescendant', screen.getByRole('option', { name: option.label }).id);
+  }
+  expect(input).toHaveFocus();
+  expect(scrollIntoView).toHaveBeenCalledExactlyOnceWith({ block: 'nearest' });
 });
 
 // #2215: the Enter that confirms a Korean composition is not a selection (useImeEnterGuard).

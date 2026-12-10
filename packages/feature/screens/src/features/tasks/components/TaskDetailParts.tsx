@@ -13,7 +13,7 @@ import {
 import { GLOSSARY } from '../../../lib/copy/glossary';
 import { PERMISSION_BLOCKED_REASONS } from '../../../lib/copy/permission-reasons';
 import { REPORTER_STATUS_LABELS } from '../../../lib/copy/reporter-status-labels';
-import { TASK_STATUS_CONTROL_COPY } from '../../../lib/copy/tasks';
+import { MILESTONE_LABEL, TASK_STATUS_CONTROL_COPY } from '../../../lib/copy/tasks';
 import { usePermissionCheckBridge } from '../../../lib/cross-system/usePermissionCheckBridge';
 import type { DetailParts, DetailPartsOptions } from '../../../lib/host/detail-parts';
 import { formatRecordDocumentTitle } from '../../../lib/host/document-title-format';
@@ -452,7 +452,7 @@ export function useTaskDetailParts({
                 }
               />
             </FieldRow>
-            <FieldRow label="Milestone">
+            <FieldRow label={MILESTONE_LABEL}>
               <TaskMilestoneEditor
                 key={task.id}
                 taskId={task.id}

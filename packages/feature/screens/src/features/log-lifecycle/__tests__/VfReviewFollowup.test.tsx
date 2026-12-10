@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Project, ReadState, RoundDetail, ScreenProps, WriteResult } from '../contracts';
 import { RoundFrame } from '../RoundScreen';
@@ -31,7 +32,7 @@ function makeRow(itemId: string, overrides: Partial<VfRow> = {}): VfRow {
     itemId, itemKind: 'single', reviewKind: 'defect_candidate', reviewState: 'decidable',
     stale: false, pending: true, waitingReason: 'undecided',
     currentDecision: null, previousDecision: null, decisionVersion: 0, validationIssueId: null,
-    confirmedDefect: false, staleReconfirmEligible: false, applyState: 'unapplied',
+    confirmedDefect: false, staleReconfirmEligible: false, applyState: 'unapplied', reasonReentryRequired: false,
     ...overrides,
   };
 }
@@ -146,9 +147,30 @@ const panel = () => within(screen.getByRole('tabpanel', { name: /로그 검증 �
 const followups = () => within(screen.getByTestId('vf-followups'));
 const dialog = () => within(screen.getByRole('alertdialog'));
 
-afterEach(cleanup);
+afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 describe('VF follow-up area (#3426 part c)', () => {
+  it.each(['open request', 'history entry'])('uses the short request identifier in the %s when the requester has only a UUID', surface => {
+    const actorId = '14470000-0000-4000-8000-000000342642';
+    const followupId = 'd837a419-1833-4fe3-9e36-058c8730bed9';
+    const open = makeFollowup({ followupId, requestedByActorId: actorId });
+    const isOpen = surface === 'open request';
+    setup({
+      read: () => done(makeReview({
+        followups: {
+          open: isOpen ? open : null,
+          lastSuccessfulApply: null,
+          history: isOpen ? [] : [{ ...open, state: 'cancelled' }],
+          hasMoreHistory: false,
+          updateNeeded: false,
+        },
+      })),
+    });
+    expect(screen.getByTestId('vf-followups')).not.toHaveTextContent(actorId);
+    expect(screen.getByTestId('vf-followups')).not.toHaveTextContent(followupId);
+    expect(followups().getByText(/d837a419/)).toBeVisible();
+  });
+
   it('shows open request state first, history with hasMoreHistory, failureCode and unchanged badge', () => {
     const open = makeFollowup({ followupId: 'f-open', kind: 'remerge', state: 'claimed', requestedByActorId: 'actor-req' });
     const failed = makeFollowup({ followupId: 'f-fail', kind: 'apply', state: 'failed', failureCode: 'worker_export_io', requestedByActorId: 'actor-old' });
@@ -170,6 +192,64 @@ describe('VF follow-up area (#3426 part c)', () => {
     expect(section.getByText('열린 요청이 끝나거나 취소되면 새 요청을 만들 수 있습니다.')).toBeVisible();
   });
 
+  it('shortens UUID item labels in the Round review and apply confirmation', async () => {
+    const itemId = 'af038e23-68bd-4da9-b2f3-43cbe63a256c';
+    const excludedId = 'd837a419-1833-4fe3-9e36-058c8730bed9';
+    const missingId = 'c0b75f16-9f03-4344-97be-373b68c05522';
+    const review = makeReview();
+    setup({ read: params => done(Array.isArray(params.exceptions) && params.exceptions.includes('missing') ? makeReview({ rows: [makeRow(missingId, { reviewState: 'missing', pending: false })] }) : {
+      ...review,
+      rows: [makeRow(itemId)],
+      apply: { ...review.apply, included: [{ itemId, itemKind: 'single', reviewKind: 'defect_candidate', decision: decision('confirm', '김검토', 1) }], excluded: [{ itemId: excludedId, itemKind: 'single', reviewKind: 'defect_candidate', reason: 'pending' }], missingCount: 1 },
+    }) });
+    expect(panel().getByRole('button', { name: 'af038e23…' })).toBeVisible();
+    fireEvent.click(followups().getByRole('button', { name: '검토 묶음 적용' }));
+    for (const [id, label] of [[itemId, 'af038e23…'], [excludedId, 'd837a419…'], [missingId, 'c0b75f16…']] as const) {
+      expect(await dialog().findByText(label)).toBeVisible();
+      expect(screen.getByRole('alertdialog')).not.toHaveTextContent(id);
+    }
+  });
+
+  it('names a retired apply and the item excluded for its reason in the history and the confirmation', async () => {
+    const retired = makeFollowup({ followupId: 'f-retired', state: 'reason_reentry_required' });
+    const row = makeRow('VF-LEGACY', { pending: false, waitingReason: null, currentDecision: decision('confirm', '김검토', 1), decisionVersion: 1, reasonReentryRequired: true });
+    const review = makeReview();
+    setup({ read: () => done({
+      ...review, rows: [row],
+      followups: { open: null, lastSuccessfulApply: null, history: [retired], hasMoreHistory: false, updateNeeded: false },
+      apply: {
+        included: review.apply.included,
+        excluded: [{ itemId: 'VF-LEGACY', itemKind: 'single', reviewKind: 'defect_candidate', reason: 'reason_reentry_required' }],
+        missingCount: 0,
+      },
+    }) });
+    expect(panel().getByRole('table').querySelector('tbody')).toHaveTextContent('사유 다시 입력 필요');
+    expect(followups().getByText('사유 다시 입력 필요')).toBeVisible();
+    fireEvent.click(followups().getByRole('button', { name: '검토 묶음 적용' }));
+    const label = await dialog().findByText(/사유 다시 입력 필요/);
+    expect(label.closest('li')).toHaveTextContent('VF-LEGACY');
+  });
+
+  it('shows and copies the exact unavailable report locator', async () => {
+    const id = 'af038e23-68bd-4da9-b2f3-43cbe63a256c';
+    const entry = makeFollowup({ state: 'succeeded', reportRef: makeReportRef(id) });
+    setup({ read: () => done(makeReview({
+      followups: { open: null, lastSuccessfulApply: entry, history: [entry], hasMoreHistory: false, updateNeeded: false },
+    })) });
+    const locator = `artifact:${id}`;
+    const shown = followups().getAllByText(text => text.includes(locator));
+    expect(shown).toHaveLength(2);
+    expect(shown[0]).toHaveClass('break-all');
+    vi.stubGlobal('isSecureContext', true);
+    const user = userEvent.setup();
+    for (const button of followups().getAllByRole('button', { name: '보고서 위치 복사' })) {
+      await user.click(button);
+      expect(await navigator.clipboard.readText()).toBe(locator);
+      await navigator.clipboard.writeText('');
+    }
+    expect(followups().getAllByRole('button', { name: '보고서 위치 복사' })).toHaveLength(2);
+  });
+
   it('shows last successful apply with update-needed badge when no open request exists', () => {
     const lastApply = makeFollowup({ followupId: 'f-apply', kind: 'apply', state: 'succeeded', reportRef: makeReportRef() });
     setup({
@@ -182,6 +262,27 @@ describe('VF follow-up area (#3426 part c)', () => {
     // Without an approved resolver, no report link is drawn; locator/unavailable is shown as plain text.
     expect(followups().queryByRole('link', { name: '보고서 열기' })).toBeNull();
     expect(followups().getAllByText(/artifact:rep-1.*보고서 이용 불가/).length).toBeGreaterThan(0);
+  });
+
+  it('passes the original UUID reference to the resolver and keeps the location copyable', async () => {
+    const reportRef = makeReportRef('af038e23-68bd-4da9-b2f3-43cbe63a256c');
+    const entry = makeFollowup({ state: 'succeeded', reportRef });
+    const resolveVfReport = vi.fn(() => 'https://reports.internal.example/report');
+    setup({ resolveVfReport, read: () => done(makeReview({
+      followups: { open: null, lastSuccessfulApply: entry, history: [entry], hasMoreHistory: false, updateNeeded: false },
+    })) });
+    expect(resolveVfReport).toHaveBeenCalledWith(reportRef);
+    expect(followups().getAllByText(reportRef.locator)).toHaveLength(2);
+    vi.stubGlobal('isSecureContext', true);
+    const user = userEvent.setup();
+    const buttons = followups().getAllByRole('button', { name: '보고서 위치 복사' });
+    expect(buttons).toHaveLength(2);
+    for (const button of buttons) {
+      await user.click(button);
+      expect(await navigator.clipboard.readText()).toBe(reportRef.locator);
+      await navigator.clipboard.writeText('');
+    }
+    expect(followups().getAllByRole('link', { name: '보고서 열기' })[0]).toHaveAttribute('href', 'https://reports.internal.example/report');
   });
 
   it('draws report link only through an approved resolver and rejects unsafe schemes', () => {

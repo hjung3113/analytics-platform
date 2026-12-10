@@ -14,7 +14,7 @@ const ASIDE = 'm-0 min-h-0 flex-1 overflow-y-auto p-3';
  * ③ EV Template proposals of the selected window (ONBOARDING §3): ranked, one primary action (rank 1). Any proposal or bundled EV
  * Template can be looked at on the drawing without touching the working Layout; starting creates the Layout draft only while there is none.
  */
-export function TemplateTab({ data }: { data: EquipmentData }) {
+export function TemplateTab({ data, templatesUnavailable }: { data: EquipmentData; templatesUnavailable: boolean }) {
   const { can, setPage, toast } = usePlatform();
   const canStart = can(LAYOUT_EDIT_PERMISSION) && data.draft === null;
   const { inventory, dictionaries, templates } = data;
@@ -25,6 +25,7 @@ export function TemplateTab({ data }: { data: EquipmentData }) {
   const create = useMenuAction(saveDraft);
   const shownId = viewed ?? proposals?.[0]?.templateId ?? templates[0]?.id ?? null;
   const shown: LayoutDocument | null = shownId === 'generic' ? generic : templates.find((t) => t.id === shownId) ?? null;
+  const bundledEmpty = templatesUnavailable ? null : <EmptyState size="sm" title="번들 EV Template이 없습니다" />;
 
   const start = async (source: 'generic' | string) => {
     const document = source === 'generic' ? generic : templates.find((t) => t.id === source);
@@ -61,7 +62,7 @@ export function TemplateTab({ data }: { data: EquipmentData }) {
           </ol>}
         </TabsContent>
         <TabsContent value="bundled" className={ASIDE}>
-          {templates.length === 0 ? <EmptyState size="sm" title="번들 EV Template이 없습니다" /> : <ul className="m-0 list-none space-y-1 p-0" aria-label="번들 EV Template">
+          {templates.length === 0 ? bundledEmpty : <ul className="m-0 list-none space-y-1 p-0" aria-label="번들 EV Template">
             {templates.map((t) => <li key={t.id} className={cn('rounded-md', shownId === t.id && 'bg-surface-row-selected')}>
               <Button size="toolbar" variant="navigation" className="h-auto w-full justify-start" aria-current={shownId === t.id ? 'true' : undefined} onClick={() => setViewed(t.id)}>
                 <span className="flex min-w-0 flex-col items-start"><span className="truncate font-mono text-xs">{t.id}</span><span className="truncate text-xs text-text-secondary">{t.name}</span></span>

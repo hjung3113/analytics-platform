@@ -124,6 +124,7 @@ export function SurveyList({
           <div className="flex items-center gap-2">
             <Input
               aria-label="설문 검색"
+              inputSize="toolbar"
               className="max-w-xs"
               value={search}
               onChange={(event) => setSearch(event.target.value)}

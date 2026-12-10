@@ -1,5 +1,5 @@
-import { useRef, useState } from 'react';
-import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { StrictMode, useRef, useState } from 'react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { I18nProvider } from '@ap/kernel';
@@ -520,5 +520,274 @@ describe('ViewSelector picker heading (#3144)', () => {
     // A Badge is a <div>; inside a <p> React reports "<div> cannot be a descendant of <p>".
     expect(error.mock.calls.filter(call => /cannot be a descendant of|cannot contain a nested/.test(String(call[0])))).toEqual([]);
     error.mockRestore();
+  });
+});
+
+describe('ViewSelector rename (#3764 UX-05)', () => {
+  const openDialog = async (user: ReturnType<typeof userEvent.setup>, name = 'Alpha') => {
+    await user.click(screen.getByRole('button', { name: `${name} 동작` }));
+    await user.click(screen.getByRole('menuitem', { name: '이름 바꾸기' }));
+    const dialog = screen.getByRole('dialog', { name: '뷰 이름 바꾸기' });
+    return { dialog, field: within(dialog).getByRole('textbox', { name: '뷰 이름' }) };
+  };
+
+  it('a late answer to a dismissed rename does not close the rename opened after it, and the field is read-only while it waits', async () => {
+    let finish: (value: { ok: true; value: null }) => void = () => {};
+    const onRename = vi.fn(() => new Promise<{ ok: true; value: null }>(resolve => { finish = resolve; }));
+    render(<Harness onRename={onRename} />);
+    const user = await open();
+    let { dialog, field } = await openDialog(user);
+    await user.clear(field);
+    await user.type(field, 'First');
+    await user.click(within(dialog).getByRole('button', { name: '이름 바꾸기' }));
+    expect(field).toHaveAttribute('readonly');
+    await user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: '뷰 이름 바꾸기' })).toBeNull());
+    ({ dialog, field } = await openDialog(user));
+    await user.clear(field);
+    await user.type(field, 'Second draft');
+    await act(async () => { finish({ ok: true, value: null }); });
+    expect(screen.getByRole('dialog', { name: '뷰 이름 바꾸기' })).toBeVisible();
+    expect(field).toHaveValue('Second draft');
+  });
+
+  it('keeps the draft when the row leaves the list (reread failed or access lost), and a later answer reports instead of closing', async () => {
+    const onRename = vi.fn(async () => ({ ok: false as const, reason: 'unavailable' as const }));
+    function Shrinking() {
+      const [views, setViews] = useState(VIEWS);
+      return <>
+        <button type="button" onClick={() => setViews([])}>목록 비우기</button>
+        <Harness views={views} onRename={onRename} />
+      </>;
+    }
+    render(<Shrinking />);
+    const user = await open();
+    const { dialog, field } = await openDialog(user);
+    await user.clear(field);
+    await user.type(field, 'Kept draft');
+    fireEvent.click(screen.getByRole('button', { name: '목록 비우기', hidden: true }));
+    expect(screen.getByRole('dialog', { name: '뷰 이름 바꾸기' })).toBeVisible();
+    expect(field).toHaveValue('Kept draft');
+    await user.click(within(dialog).getByRole('button', { name: '이름 바꾸기' }));
+    expect(await within(dialog).findByRole('alert')).toBeVisible();
+    expect(field).toHaveValue('Kept draft');
+  });
+
+  describe('after a conflict (C4)', () => {
+    // The parent's list as the Kernel's reread delivers it: the same version until the reread answers, then a newer one, nothing (row gone) or a failed list.
+    function Rereading({ onRename, onRetry = vi.fn() }: { onRename: ViewSelectorProps['onRename']; onRetry?: () => void }) {
+      const [list, setList] = useState<{ views: SavedViewListItem[]; error?: boolean }>({ views: VIEWS });
+      const swap = (first: SavedViewEntry) => setList({ views: [first, ...VIEWS.slice(1)] });
+      return <>
+        <button type="button" onClick={() => swap(entry('a', 'Alpha'))}>같은 판</button>
+        <button type="button" onClick={() => swap(entry('a', 'Stored elsewhere', { version: 2 }))}>새 판</button>
+        <button type="button" onClick={() => swap(entry('a', 'Stored elsewhere', { version: 2 }, { canEdit: false }))}>권한 잃음</button>
+        <button type="button" onClick={() => setList({ views: VIEWS.slice(1) })}>행 사라짐</button>
+        <button type="button" onClick={() => setList({ views: [], error: true })}>목록 실패</button>
+        <Harness views={list.views} error={list.error} onRetry={onRetry} onRename={onRename} />
+      </>;
+    }
+    const press = (name: string) => fireEvent.click(screen.getByRole('button', { name, hidden: true }));
+    const conflictOnce = () => vi.fn().mockResolvedValueOnce({ ok: false, reason: 'conflict' }).mockResolvedValue({ ok: true, value: null });
+    const conflicted = async (onRename: ViewSelectorProps['onRename'], onRetry?: () => void) => {
+      render(<Rereading onRename={onRename} onRetry={onRetry} />);
+      const user = await open();
+      const { dialog, field } = await openDialog(user);
+      await user.clear(field);
+      await user.type(field, 'My draft');
+      const submit = within(dialog).getByRole('button', { name: '이름 바꾸기' });
+      await user.click(submit);
+      await within(dialog).findByText(/저장본을 다시 읽는 중/);
+      return { user, dialog, field, submit };
+    };
+
+    it('blocks a retry until the reread lists a newer version, then shows the stored name and keeps the draft', async () => {
+      const onRename = conflictOnce();
+      const { user, dialog, field, submit } = await conflicted(onRename);
+      expect(submit).toBeDisabled();
+      press('같은 판');
+      expect(submit).toBeDisabled();
+      fireEvent.submit(field.closest('form')!);
+      expect(onRename).toHaveBeenCalledTimes(1);
+      press('새 판');
+      expect(await within(dialog).findByText(/저장된 이름: Stored elsewhere/)).toBeVisible();
+      expect(within(dialog).queryByText(/저장본을 다시 읽는 중/)).toBeNull();
+      expect(field).toHaveValue('My draft');
+      expect(submit).toBeEnabled();
+      await user.click(submit);
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: '뷰 이름 바꾸기' })).toBeNull());
+      expect(onRename).toHaveBeenCalledTimes(2);
+      expect(onRename).toHaveBeenLastCalledWith('a', 'My draft');
+    });
+
+    it('after the stored name changed, typing the opening name back is a real rename, also on a retry after a failure (C10)', async () => {
+      const onRename = vi.fn()
+        .mockResolvedValueOnce({ ok: false, reason: 'conflict' })
+        .mockResolvedValueOnce({ ok: false, reason: 'invalid' })
+        .mockResolvedValue({ ok: true, value: null });
+      const { user, dialog, field, submit } = await conflicted(onRename);
+      press('새 판');
+      await within(dialog).findByText(/저장된 이름: Stored elsewhere/);
+      await user.clear(field);
+      await user.type(field, 'Alpha');
+      await user.click(submit);
+      expect(await within(dialog).findByText(/저장할 수 없는 내용입니다/)).toBeVisible();
+      expect(onRename).toHaveBeenLastCalledWith('a', 'Alpha');
+      await user.click(submit);
+      await waitFor(() => expect(screen.queryByRole('dialog', { name: '뷰 이름 바꾸기' })).toBeNull());
+      expect(onRename).toHaveBeenCalledTimes(3);
+      expect(onRename).toHaveBeenLastCalledWith('a', 'Alpha');
+    });
+
+    it('a failed reread says so with a retry inside the dialog; a later newer version unlocks it', async () => {
+      const onRetry = vi.fn();
+      const { dialog, field, submit } = await conflicted(conflictOnce(), onRetry);
+      press('목록 실패');
+      expect(await within(dialog).findByText('뷰 목록을 불러오지 못했습니다.')).toBeVisible();
+      expect(within(dialog).queryByText(/저장본을 다시 읽는 중/)).toBeNull();
+      expect(submit).toBeDisabled();
+      expect(field).toHaveValue('My draft');
+      fireEvent.click(within(dialog).getByRole('button', { name: '다시 시도' }));
+      expect(onRetry).toHaveBeenCalledTimes(1);
+      press('새 판');
+      expect(await within(dialog).findByText(/저장된 이름: Stored elsewhere/)).toBeVisible();
+      expect(submit).toBeEnabled();
+    });
+
+    it.each([
+      ['행 사라짐', '이 뷰를 더 이상 찾을 수 없습니다'],
+      ['권한 잃음', '저장할 권한이 없습니다'],
+    ])('when the reread answers «%s», it reports the refusal, keeps the draft and writes nothing', async (step, text) => {
+      const onRename = conflictOnce();
+      const { dialog, field, submit } = await conflicted(onRename);
+      press(step);
+      expect(await within(dialog).findByText(new RegExp(text))).toBeVisible();
+      expect(submit).toBeDisabled();
+      expect(field).toHaveValue('My draft');
+      expect(field).not.toHaveAttribute('readonly');
+      expect(onRename).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it('settles a live dialog under React Strict Mode: success closes it, failure unlocks it', async () => {
+    const onRename = vi.fn().mockResolvedValueOnce({ ok: false, reason: 'invalid' }).mockResolvedValueOnce({ ok: true, value: null });
+    render(<StrictMode><Harness onRename={onRename} /></StrictMode>);
+    const user = await open();
+    const { dialog, field } = await openDialog(user);
+    await user.clear(field);
+    await user.type(field, 'Strict name');
+    await user.click(within(dialog).getByRole('button', { name: '이름 바꾸기' }));
+    expect(await within(dialog).findByRole('alert')).toBeVisible();
+    expect(field).not.toHaveAttribute('readonly');
+    await user.click(within(dialog).getByRole('button', { name: '이름 바꾸기' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: '뷰 이름 바꾸기' })).toBeNull());
+  });
+
+  it('closes without writing when the name is unchanged', async () => {
+    const onRename = vi.fn(async () => ({ ok: true as const, value: null }));
+    render(<Harness onRename={onRename} />);
+    const user = await open();
+    const { dialog, field } = await openDialog(user);
+    await user.type(field, '  ');
+    await user.click(within(dialog).getByRole('button', { name: '이름 바꾸기' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: '뷰 이름 바꾸기' })).toBeNull());
+    expect(onRename).not.toHaveBeenCalled();
+  });
+
+  it('a callback that throws reports the failure, keeps the name, and allows a retry', async () => {
+    const onRename = vi.fn().mockRejectedValueOnce(new Error('network')).mockResolvedValueOnce({ ok: true, value: null });
+    render(<Harness onRename={onRename} />);
+    const user = await open();
+    const { dialog, field } = await openDialog(user);
+    await user.clear(field);
+    await user.type(field, 'Retry name');
+    await user.click(within(dialog).getByRole('button', { name: '이름 바꾸기' }));
+    expect(await within(dialog).findByRole('alert')).toBeVisible();
+    expect(field).toHaveValue('Retry name');
+    expect(field).not.toHaveAttribute('readonly');
+    await user.click(within(dialog).getByRole('button', { name: '이름 바꾸기' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: '뷰 이름 바꾸기' })).toBeNull());
+    expect(onRename).toHaveBeenLastCalledWith('a', 'Retry name');
+  });
+
+  it('when the renamed row leaves a filtered list, focus stays in the picker on the search box', async () => {
+    function Renaming() {
+      const [views, setViews] = useState(VIEWS);
+      const [query, setQuery] = useState('');
+      return <I18nProvider><ViewSelector views={views} currentId="a" defaultId={null} state="clean" userId="me" query={query} onQuery={setQuery} filter="all" onFilter={vi.fn()} onSelect={vi.fn()}
+        onRename={async (id, name) => { setViews(v => v.map(x => !x.denied && x.view.id === id ? { ...x, view: { ...x.view, name } } : x)); return { ok: true, value: null }; }} /></I18nProvider>;
+    }
+    render(<Renaming />);
+    const user = await open();
+    await user.type(screen.getByRole('searchbox', { name: '뷰 이름 검색' }), 'alp');
+    const { dialog, field } = await openDialog(user);
+    await user.clear(field);
+    await user.type(field, 'Zeta');
+    await user.click(within(dialog).getByRole('button', { name: '이름 바꾸기' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: '뷰 이름 바꾸기' })).toBeNull());
+    await waitFor(() => expect(screen.getByRole('searchbox', { name: '뷰 이름 검색' })).toHaveFocus());
+  });
+
+  it('does not promise that everyone sees the new name (an official view turns it into a request)', async () => {
+    render(<Harness onRename={vi.fn()} />);
+    const user = await open();
+    const { dialog } = await openDialog(user);
+    expect(dialog).toHaveTextContent('저장한 조건과 공유 대상은 그대로입니다.');
+    expect(dialog).not.toHaveTextContent('모두에게 새 이름이 보입니다');
+  });
+
+  it('offers rename only with onRename and only on views I can edit', async () => {
+    const { unmount } = render(<Harness />);
+    let user = await open();
+    await user.click(screen.getByRole('button', { name: 'Alpha 동작' }));
+    expect(screen.queryByRole('menuitem', { name: '이름 바꾸기' })).toBeNull();
+    unmount();
+    render(<Harness onRename={vi.fn()} />);
+    user = await open();
+    await user.click(screen.getByRole('button', { name: 'Beta shared 동작' }));
+    expect(screen.queryByRole('menuitem', { name: '이름 바꾸기' })).toBeNull();
+    await user.keyboard('{Escape}');
+    await user.click(screen.getByRole('button', { name: 'Alpha 동작' }));
+    expect(screen.getByRole('menuitem', { name: '이름 바꾸기' })).toBeVisible();
+  });
+
+  it('renames with the trimmed name, refuses an empty one, and returns focus to the row menu', async () => {
+    const onRename = vi.fn(async () => ({ ok: true as const, value: null }));
+    render(<Harness onRename={onRename} />);
+    const user = await open();
+    await user.click(screen.getByRole('button', { name: 'Alpha 동작' }));
+    await user.click(screen.getByRole('menuitem', { name: '이름 바꾸기' }));
+    const dialog = screen.getByRole('dialog', { name: '뷰 이름 바꾸기' });
+    const field = within(dialog).getByRole('textbox', { name: '뷰 이름' });
+    expect(field).toHaveValue('Alpha');
+    await user.clear(field);
+    await user.click(within(dialog).getByRole('button', { name: '이름 바꾸기' }));
+    expect(within(dialog).getByRole('alert')).toHaveTextContent('이름을 입력하세요.');
+    expect(field).toHaveAttribute('aria-invalid', 'true');
+    expect(onRename).not.toHaveBeenCalled();
+    await user.type(field, '  Alpha weekly  ');
+    await user.keyboard('{Enter}');
+    expect(onRename).toHaveBeenCalledExactlyOnceWith('a', 'Alpha weekly');
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: '뷰 이름 바꾸기' })).toBeNull());
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Alpha 동작' })).toHaveFocus());
+  });
+
+  it('keeps the dialog and the typed name when the rename fails, and cancel does not rename', async () => {
+    const onRename = vi.fn(async () => ({ ok: false as const, reason: 'conflict' as const }));
+    render(<Harness onRename={onRename} />);
+    const user = await open();
+    await user.click(screen.getByRole('button', { name: 'Alpha 동작' }));
+    await user.click(screen.getByRole('menuitem', { name: '이름 바꾸기' }));
+    const dialog = screen.getByRole('dialog', { name: '뷰 이름 바꾸기' });
+    const field = within(dialog).getByRole('textbox', { name: '뷰 이름' });
+    await user.clear(field);
+    await user.type(field, 'Alpha v2');
+    await user.click(within(dialog).getByRole('button', { name: '이름 바꾸기' }));
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('다른 곳에서 먼저 바뀌었습니다');
+    expect(field).toHaveValue('Alpha v2');
+    await user.click(within(dialog).getByRole('button', { name: '취소' }));
+    expect(onRename).toHaveBeenCalledOnce();
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: '뷰 이름 바꾸기' })).toBeNull());
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Alpha 동작' })).toHaveFocus());
   });
 });

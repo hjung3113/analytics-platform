@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { Flag } from 'lucide-react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { SearchInput } from '../../forms/SearchInput.js';
 import { ListTabs } from '../ListTabs.js';
 import { ListToolbar } from '../ListToolbar.js';
 import type { ListToolbarTab } from '../ListToolbar.js';
@@ -515,6 +516,21 @@ describe('ListToolbar — title-only mode', () => {
 });
 
 describe('ListToolbar — bare mode (no tabs, no title)', () => {
+  it('defaults the action search to toolbar size and preserves the default outside and when explicit', () => {
+    const onValueChange = vi.fn();
+    render(<>
+      <ListToolbar action={<div>
+        <SearchInput aria-label="Toolbar search" onValueChange={onValueChange} />
+        <SearchInput aria-label="Explicit default search" size="default" onValueChange={onValueChange} />
+      </div>} />
+      <SearchInput aria-label="Standalone search" onValueChange={onValueChange} />
+    </>);
+
+    expect(screen.getByRole('searchbox', { name: 'Toolbar search' })).toHaveAttribute('data-size', 'toolbar');
+    expect(screen.getByRole('searchbox', { name: 'Standalone search' })).toHaveClass('h-10');
+    expect(screen.getByRole('searchbox', { name: 'Explicit default search' })).toHaveClass('h-10');
+  });
+
   it('renders no main block and keeps the actions on the single row', () => {
     const { container } = render(<ListToolbar action={<button type="button">Action</button>} />);
     const toolbar = container.firstElementChild as HTMLElement;

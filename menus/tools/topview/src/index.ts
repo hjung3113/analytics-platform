@@ -8,6 +8,13 @@ import { VIEW_PERMISSION } from './endpoints.js';
 import { FOCUS_MENU_LABEL } from './labels.js';
 
 const GROUP = groupId('topview');
+const VIEW_CAPABILITY = {
+  id: 'eqv.view',
+  requestOnMenuDenial: {
+    label: { ko: '설비 시각화 Layout 조회', en: 'View equipment layouts' },
+    roleRequired: { ko: 'User 이상', en: 'User or higher' },
+  },
+};
 
 /**
  * Read-only screens (EV ADR-0012 first scope). `eqv:topview` is the group's primary screen and `eqv:focus` its child. The equipment id
@@ -23,6 +30,7 @@ export const manifests: PlatformMenuEntry[] = [
     paletteDescription: { ko: '설비 배치와 재생 시점의 자재 위치를 봅니다.', en: 'See equipment layout and material positions during replay.' },
     description: { ko: '설비 구성요소 배치와 재생 시점의 자재 위치를 보여줍니다.', en: 'Shows the equipment layout and where material sits at the replay cursor.' },
     path: '/tools/eqv-topview', aliases: ['/tools/topview'], icon: MapIcon, permission: VIEW_PERMISSION,
+    requiredCapability: VIEW_CAPABILITY,
     requiresScope: false,
     // The board is drawn for the applied time window (topview-context / topview-events are time-projected).
     context: contextCapabilities({ time: 'apply' }), defaultPeriodHours: EQV_MAX_WINDOW_HOURS,
@@ -34,6 +42,7 @@ export const manifests: PlatformMenuEntry[] = [
     label: FOCUS_MENU_LABEL,
     description: { ko: 'Top View, Gantt, Occurrence 목록을 하나의 커서로 함께 재생합니다.', en: 'Replays the Top View, Gantt and Occurrence list on one shared cursor.' },
     path: '/tools/eqv-focus', aliases: ['/tools/topview/focus'], icon: Radar, permission: VIEW_PERMISSION,
+    requiredCapability: VIEW_CAPABILITY,
     requiresScope: false,
     context: contextCapabilities({ time: 'apply' }), defaultPeriodHours: EQV_MAX_WINDOW_HOURS,
     pageType: 'analysis', query: { mode: 'live' }, features: NO_FEATURES,

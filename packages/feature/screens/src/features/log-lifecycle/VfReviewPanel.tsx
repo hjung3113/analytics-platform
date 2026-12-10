@@ -1,3 +1,4 @@
+import { useHostIds } from '../../lib/host/host-seam';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type ReactNode } from 'react';
 import { X } from 'lucide-react';
 import { Button, Callout, StatusBadge, ToggleGroup, ToggleGroupItem } from '@ap/ui';
@@ -32,6 +33,7 @@ export function VfDecisionBadges({ item }: { item: VfRow }) {
   return <div className="flex flex-wrap items-center gap-1">
     {decision ? <StatusBadge tone={previous || decision.choice !== 'confirm' ? 'neutral' : 'success'}>{tx(vfText.choice[decision.choice])}{previous ? tx(vfText.previousMark) : null}</StatusBadge> : null}
     {!item.currentDecision || item.reviewState === 'hold' ? <StatusBadge tone={item.reviewState === 'missing' ? 'neutral' : 'warning'} variant="outline">{status}</StatusBadge> : null}
+    {item.reasonReentryRequired ? <StatusBadge tone="warning" variant="outline">{tx(vfText.reasonReentryRequired)}</StatusBadge> : null}
   </div>;
 }
 
@@ -47,11 +49,12 @@ export function overviewOf(status: ReadState<VfReview>['status'], data: VfReview
   return { verdictRevision: data.verdictRevision, counts: data.counts, updateNeeded: data.followups.updateNeeded };
 }
 
-type VfAccess = { scope: string; epoch: number; tabOpen: boolean; withdrawn: VfBlock | null };
+type VfWithdrawal = { reason: VfBlock; notice?: ReactNode; label?: ReactNode };
+type VfAccess = { scope: string; epoch: number; tabOpen: boolean; withdrawn: VfWithdrawal | null };
 type VfAccessEvent =
   | { type: 'target'; scope: string }
   | { type: 'tab'; open: boolean }
-  | { type: 'withdraw'; reason: VfBlock; epoch: number }
+  | { type: 'withdraw'; withdrawal: VfWithdrawal; epoch: number }
   | { type: 'retry' };
 
 /**
@@ -65,7 +68,7 @@ function nextAccess(state: VfAccess, event: VfAccessEvent): VfAccess {
   switch (event.type) {
     case 'target': return { scope: event.scope, epoch: state.epoch + 1, tabOpen: state.tabOpen, withdrawn: null };
     case 'tab': return event.open && state.withdrawn ? { ...state, tabOpen: true, epoch: state.epoch + 1, withdrawn: null } : { ...state, tabOpen: event.open };
-    case 'withdraw': return event.epoch === state.epoch && !state.withdrawn ? { ...state, epoch: state.epoch + 1, withdrawn: event.reason } : state;
+    case 'withdraw': return event.epoch === state.epoch && !state.withdrawn ? { ...state, epoch: state.epoch + 1, withdrawn: event.withdrawal } : state;
     case 'retry': return { ...state, epoch: state.epoch + 1, withdrawn: null };
   }
 }
@@ -76,18 +79,20 @@ export function useVfAccess(scope: string, tabOpen: boolean) {
   if (access.scope !== scope) dispatch({ type: 'target', scope });
   else if (access.tabOpen !== tabOpen) dispatch({ type: 'tab', open: tabOpen });
   const { epoch } = access;
-  const withdraw = useCallback((reason: VfBlock) => dispatch({ type: 'withdraw', reason, epoch }), [epoch]);
+  const withdraw = useCallback((reason: VfBlock, notice?: ReactNode, label?: ReactNode) => dispatch({ type: 'withdraw', withdrawal: { reason, notice, label }, epoch }), [epoch]);
   const retry = useCallback(() => dispatch({ type: 'retry' }), []);
-  return { epoch, withdrawn: access.scope === scope ? access.withdrawn : null, withdraw, retry };
+  const withdrawal = access.scope === scope ? access.withdrawn : null;
+  // `withdrawnNotice` and `withdrawnLabel` are the host's SDK notice of the refused read and its short name, when the host gave them.
+  return { epoch, withdrawn: withdrawal?.reason ?? null, withdrawnNotice: withdrawal?.notice, withdrawnLabel: withdrawal?.label, withdraw, retry };
 }
 
 /** Reports one read instance's answer before paint; a new instance reports nothing (loading) before its first paint. */
-function useVfReport(query: ReadState<VfReview>, onWithdraw: (reason: VfBlock) => void, onAnswer?: (overview: VfOverview | null) => void) {
+function useVfReport(query: ReadState<VfReview>, onWithdraw: (reason: VfBlock, notice?: ReactNode, label?: ReactNode) => void, onAnswer?: (overview: VfOverview | null) => void) {
   const { status, data } = query;
   const overview = useMemo(() => overviewOf(status, data), [status, data]);
   const blocked = withdrawal(query);
   useLayoutEffect(() => { onAnswer?.(overview); }, [overview, onAnswer]);
-  useLayoutEffect(() => { if (blocked) onWithdraw(blocked); }, [blocked, onWithdraw]);
+  useLayoutEffect(() => { if (blocked) onWithdraw(blocked, query.notice, query.noticeLabel); }, [blocked, onWithdraw, query.notice, query.noticeLabel]);
   return blocked;
 }
 
@@ -113,8 +118,9 @@ export function VfReviewPanel({ api, ui, writes, target, itemId, roundSeq, attem
   ruleLabels: Record<string, string>; issueLabels: Record<string, string>; drawerAvailable: boolean;
   resolveVfReport?: ScreenProps['resolveVfReport'] | undefined;
   onItem(id: string): void; onOpenRule(id: string): void; onOpenIssue(issueId: string): void; onIssueChanged(): void;
-  onAnswer(overview: VfOverview | null): void; onWithdraw(reason: VfBlock): void;
+  onAnswer(overview: VfOverview | null): void; onWithdraw(reason: VfBlock, notice?: ReactNode, label?: ReactNode): void;
 }) {
+  const { shortUuidsIn } = useHostIds();
   const { lang, tx } = useHostText();
   const [browse, setBrowse] = useState<Browse>(() => ({ itemId, filter: itemId ? 'pending' : 'all', exceptions: [], cursors: [], read: 0 }));
   // A newly linked item restarts on «결정 필요»; opening one from the table sets `itemId` first and keeps the browse.
@@ -151,12 +157,12 @@ export function VfReviewPanel({ api, ui, writes, target, itemId, roundSeq, attem
   useLayoutEffect(() => { handler.current = openItem; });
 
   const columns = useMemo<TableParts<VfRow & { id: string }>['columns']>(() => [
-    { id: 'item', header: vfText.item[lang], size: VF_REVIEW_COL_SIZE[lang].item, sortable: false, cell: row => <Button type="button" variant="link" size="toolbar" className="h-auto justify-start whitespace-normal text-left" onClick={event => handler.current(row.itemId, event.currentTarget)}><span className="break-all font-mono text-xs">{row.itemId}</span></Button> },
+    { id: 'item', header: vfText.item[lang], size: VF_REVIEW_COL_SIZE[lang].item, sortable: false, cell: row => <Button type="button" variant="link" size="toolbar" className="h-auto justify-start whitespace-normal text-left" onClick={event => handler.current(row.itemId, event.currentTarget)}><span className="break-all font-mono text-xs" title={row.itemId}>{shortUuidsIn(row.itemId)}</span></Button> },
     { id: 'decision', header: vfText.decision[lang], size: VF_REVIEW_COL_SIZE[lang].decision, sortable: false, cell: row => <VfDecisionBadges item={row} /> },
     { id: 'kind', header: vfText.kind[lang], size: VF_REVIEW_COL_SIZE[lang].kind, sortable: false, cell: row => vfText.kindLabel[row.reviewKind][lang] },
     { id: 'actor', header: vfText.decidedBy[lang], size: VF_REVIEW_COL_SIZE[lang].actor, sortable: false, cell: row => (row.currentDecision ?? row.previousDecision)?.actor.displayName || '—' },
     { id: 'at', header: vfText.decidedAt[lang], size: VF_REVIEW_COL_SIZE[lang].at, sortable: false, cell: row => <FeatureTimestamp at={(row.currentDecision ?? row.previousDecision)?.recordedAt} notation="list" /> },
-  ], [lang]);
+  ], [lang, shortUuidsIn]);
 
   const scanning = writes.postSave?.kind === 'scanning' ? writes.postSave : null;
   const linked = !!itemId && drawerAvailable;
@@ -220,7 +226,7 @@ export function VfReviewPanel({ api, ui, writes, target, itemId, roundSeq, attem
 /** One page of the after-save next-pending scan (fresh protected read instance per page). */
 function VfScanPage({ api, params, onWithdraw, onDone, onError }: {
   api: LifecycleApi; params: Record<string, unknown>;
-  onWithdraw(reason: VfBlock): void;
+  onWithdraw(reason: VfBlock, notice?: ReactNode, label?: ReactNode): void;
   onDone(data: VfReview): void;
   onError(code?: string): void;
 }) {
@@ -256,7 +262,7 @@ function wrapCandidate(rows: VfRow[], fromItemId: string): string | null {
  */
 function VfNextPendingScan({ api, target, fromItemId, onFound, onEmpty, onError, onWithdraw }: {
   api: LifecycleApi; target: VfTarget; fromItemId: string;
-  onFound(itemId: string): void; onEmpty(pendingCount: number): void; onError(): void; onWithdraw(reason: VfBlock): void;
+  onFound(itemId: string): void; onEmpty(pendingCount: number): void; onError(): void; onWithdraw(reason: VfBlock, notice?: ReactNode, label?: ReactNode): void;
 }) {
   const [scan, setScan] = useState<ScanCursor>({ wrap: false, restarted: false, step: 0 });
   const callbacks = useRef({ onFound, onEmpty, onError });
@@ -309,7 +315,7 @@ function VfNextPendingScan({ api, target, fromItemId, onFound, onEmpty, onError,
 /** One browse step's list read. Its answer feeds the badge and summaries while the tab is open. */
 function VfListRead({ api, params, paged, generation, onAnswer, onWithdraw, onRestart, children }: {
   api: LifecycleApi; params: Record<string, unknown>; paged: boolean; generation: number; onAnswer(overview: VfOverview | null): void;
-  onWithdraw(reason: VfBlock): void; onRestart(generation: number): void; children(data: VfReview): ReactNode;
+  onWithdraw(reason: VfBlock, notice?: ReactNode, label?: ReactNode): void; onRestart(generation: number): void; children(data: VfReview): ReactNode;
 }) {
   const query = api.useRead<VfReview>('vfReviewItems', params);
   const blocked = useVfReport(query, onWithdraw, onAnswer);

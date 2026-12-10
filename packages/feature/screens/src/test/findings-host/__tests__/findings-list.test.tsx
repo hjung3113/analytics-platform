@@ -309,7 +309,7 @@ describe('FindingsListPage', () => {
   it('renders finding rows from the list hook', async () => {
     await renderFindingsPage();
 
-    expect(screen.getByText('Findings')).toBeInTheDocument();
+    expect(screen.getByText('Finding')).toBeInTheDocument();
     expect(screen.getByTestId('finding-row-FND-101')).toHaveTextContent('결제 실패 반복');
     expect(screen.getByTestId('finding-row-FND-102')).toHaveTextContent('배송 지연 문의 증가');
   });
@@ -464,6 +464,8 @@ describe('FindingsListPage', () => {
       const badge = within(row).getByTestId(`finding-status-badge-${status}`);
 
       expect(badge.textContent).toBe(FINDING_STATUS_LABELS[status]);
+      // rq17 Q66: the same lifecycle badge (tone dot) as the other workflow statuses.
+      expect(badge.querySelector(':scope > [data-token] > [aria-hidden="true"]')).not.toBeNull();
     },
   );
 

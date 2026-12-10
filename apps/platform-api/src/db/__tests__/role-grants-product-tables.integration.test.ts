@@ -564,7 +564,7 @@ describe.skipIf(!runIntegration)('FO ADR-0008 role grants — product tables (Sl
     ['validation_round', ['status', 'closed_at', 'closed_by', 'row_version', 'updated_at', 'updated_by']],
     ['development_event', []],
     ['round_evidence_ref', []],
-    ['execution_request', ['state', 'attempt_count', 'claimed_by_actor_id', 'lease_expires_at', 'last_heartbeat_at', 'cancel_reason', 'row_version', 'updated_at', 'ended_at']],
+    ['execution_request', ['state', 'attempt_count', 'claimed_by_actor_id', 'lease_expires_at', 'last_heartbeat_at', 'cancel_reason', 'cancelled_from', 'row_version', 'updated_at', 'ended_at']],
     ['execution_attempt', ['outcome', 'ended_at', 'executor_version', 'executor_digest', 'rule_set_revision', 'input_manifest_digest', 'result_digest', 'verdict', 'worker_summary']],
     ['rule_result', []],
     ['rule_result_excerpt', []],
@@ -583,7 +583,7 @@ describe.skipIf(!runIntegration)('FO ADR-0008 role grants — product tables (Sl
     ['vf_item_issue_link', []],
 
     ['gate_decision', []],
-    ['queue_settings', ['run_window', 'lease_seconds', 'immediate_limit', 'excerpt_retention_days', 'opinion_scale', 'updated_at', 'updated_by']],
+    ['queue_settings', ['run_window', 'lease_seconds', 'immediate_limit', 'excerpt_retention_days', 'opinion_scale', 'engine_profiles', 'default_engine_profile', 'updated_at', 'updated_by']],
     ['excerpt_reader', ['granted_by', 'granted_at', 'revoked_at']],
   ] as const)('platform_app UPDATE on log_lifecycle.%s is limited to the mutable columns', async (table, columns) => {
     const { rows } = await migrateHandle.pool.query<{ column_name: string }>(

@@ -1,4 +1,4 @@
-import { personLabel, StatusChangeControl, useCursorWalk, usePeopleSearch, type StatusChangeFields, type StatusChangeResult, type StatusChangeTarget, type StatusChangeValues } from '@ap/components';
+import { OutcomeView, personLabel, StatusChangeControl, useCursorWalk, useDetailReading, usePeopleSearch, type StatusChangeFields, type StatusChangeResult, type StatusChangeTarget, type StatusChangeValues } from '@ap/components';
 import { isUuid, type PeopleSearch } from '@ap/contracts';
 import { useActorLabels, useI18n, usePeopleNames, usePlatform } from '@ap/kernel';
 import { Button, Combobox, FieldLabel, FormField, Input, Label, RadioGroup, RadioGroupItem, type ComboboxOption } from '@ap/ui';
@@ -112,21 +112,22 @@ function BasisCommentField({ fields, required, api, issue, binding }: { fields: 
     select: page => ({ rows: page.rows, cursor: page.olderCursor }) });
   const comments = pages.rows.flatMap(entry => entry.kind === 'comment' ? [entry] : []).reverse();
   const label = useActorLabels(comments.map(comment => comment.actorId));
-  const unreadable = first.denied || pages.blocked !== undefined || (first.status === 'done' && first.data === null);
+  const response = pages.failureResponse ?? first.response;
+  const outcomeNotice = response && response.outcome !== 'ok'
+    ? <OutcomeView compact response={response} onRetry={pages.error ? pages.retry : pages.restart}
+      emptyText={tx(issueText.noBasisComments)}>{() => null}</OutcomeView>
+    : null;
   let status: ReactNode = null;
   if (first.status === 'loading') status = <p className="t-caption">{tx(issueText.basisCommentsLoading)}</p>;
-  else if (first.status === 'error' || unreadable) status = <div className="flex flex-wrap items-center gap-2">
-    <p className="t-caption">{tx(issueText.basisCommentsError)}</p>
-    <Button type="button" size="sm" variant="outline" onClick={pages.restart}>{tx(issueText.retry)}</Button>
-  </div>;
+  else if (outcomeNotice) status = outcomeNotice;
+  else if (pages.blocked || first.data === null) status = <p className="t-caption">{tx(issueText.basisCommentsError)}</p>;
   else if (comments.length === 0) status = <p className="t-caption">{tx(issueText.noBasisComments)}</p>;
   return <ChoiceField label={tx(issueText.basisComment)} required={required} error={fields.errors.basisCommentId} value={fields.values.basisCommentId ?? ''}
-    choices={comments.map(comment => ({ id: comment.id, label: <span className="line-clamp-2">{label(comment.actorId)} · {comment.body}</span> }))}
+    choices={comments.map(comment => ({ id: comment.id, label: <span className="user-text line-clamp-2">{label(comment.actorId)} · {comment.body}</span> }))}
     disabled={fields.disabled} onChange={value => fields.setValue('basisCommentId', value)}>
     {status}
-    {pages.error ? <p className="t-caption">{tx(issueText.activityOlderError)}</p> : null}
-    {pages.cursor ? <Button type="button" className="justify-self-start" size="sm" variant="outline" disabled={pages.loading || fields.disabled}
-      onClick={pages.error ? pages.retry : pages.load}>{tx(issueText.olderComments)}</Button> : null}
+    {pages.cursor && !pages.error ? <Button type="button" className="justify-self-start" size="sm" variant="outline" disabled={pages.loading || fields.disabled}
+      onClick={pages.load}>{tx(issueText.olderComments)}</Button> : null}
   </ChoiceField>;
 }
 
@@ -166,14 +167,15 @@ function TransitionFields({ fields, requirements, context }: { fields: StatusCha
 }
 
 /**
- * The state control of the properties area. Targets come only from the detail's `allowedTransitions`. `hidden` is set by
- * the detail while it re-reads after a write: the control stays mounted so the person's choice, input and answer survive,
- * but shows nothing of the previous answer.
+ * The state control of the properties area. Targets come only from the detail's `allowedTransitions`. While the detail
+ * re-reads after a write, the drawer keeps the control mounted behind the loading (`useDetailReading`), so the person's
+ * choice, input and answer survive; it shows nothing of the previous answer meanwhile.
  */
-export function IssueStateControl({ api, issue, action, actorId, binding, occurrences, hidden }: Omit<FieldContext, 'issue'> & {
-  issue: IssueStateIssue; action: Action; hidden: boolean;
+export function IssueStateControl({ api, issue, action, actorId, binding, occurrences }: Omit<FieldContext, 'issue'> & {
+  issue: IssueStateIssue; action: Action;
 }) {
   const { tx } = useI18n();
+  const hidden = useDetailReading();
   const findIssueNo = useIssueNoLookup();
   const root = useRef<HTMLDivElement>(null);
   // Set from a send until the re-read it causes has shown the control again (or the answer causes none).

@@ -7,6 +7,7 @@ import { viewerOf } from '../log-knowledge/index.js';
 import type { MenuEndpointDeclaration } from '../menu-dispatch/types.js';
 import { holdsPlatformPermission, type PlatformActor } from '../platform-port/permissions.js';
 import type { LogLifecycleDeps } from './deps.js';
+import { readVfDecisionClass } from './domain/vf-item-decision.js';
 import { vfRowId } from './domain/vf-human-input.js';
 import { compareVfItemId, deriveVfReview, emptyVfReviewCounts, matchesVfReviewFilter } from './domain/vf-review-derive.js';
 import { vfItemIdField } from './domain/vf-review-snapshot.js';
@@ -16,7 +17,7 @@ import { vfItemIssueLinkStates } from './repositories/vf-item-issue-links.js';
 import { currentVfDecisionBindings } from './repositories/vf-item-decisions.js';
 import {
   readCurrentVfItems, readMissingVfItems, readVfAttemptTarget, readVfDecisionActorNames,
-  readVfDecisionHistory, readVfItemDetail, readVfVisibleRuleLinks,
+  readVfDecisionHistory, readVfItemDetail, readVfRecommendation, readVfVisibleRuleLinks,
 } from './repositories/vf-review-read.js';
 import { currentVfReviewSnapshot } from './repositories/vf-review-snapshots.js';
 import { VF_FOLLOWUP_REQUEST_PERMISSION } from './vf-followup-actions.js';
@@ -98,7 +99,7 @@ export function vfReviewEndpoint(deps: LogLifecycleDeps): MenuEndpointDeclaratio
         const hasMissing = decisions.some(decision => !currentIds.has(decision.itemId));
         const missing = hasMissing ? await readMissingVfItems(tx, viewer, requestId, verdictRevision) : [];
         const followups = await readVfFollowups(tx, viewer, requestId);
-        const review = deriveVfReview(snapshot, current, missing, decisions, roundOpen ? 'open' : 'closed', followups.lastSuccessfulApply);
+        const review = deriveVfReview(current, missing, decisions, roundOpen ? 'open' : 'closed', followups.lastSuccessfulApply);
         const eligible = review.rows.filter(row => matchesVfReviewFilter(row, filter, exceptions) &&
           (!prior || compareVfItemId(row, prior.after) > 0));
         const window = eligible.slice(0, limit);
@@ -123,9 +124,9 @@ export function vfReviewEndpoint(deps: LogLifecycleDeps): MenuEndpointDeclaratio
         // #3809 d/e: the link state of each shown item, its issue id only when the viewer can see it; one statement for the page.
         const linkOf = await vfItemIssueLinkStates(tx, viewer, [...window, ...(selectedRow ? [selectedRow] : [])]
           .map(row => ({ requestId, itemId: row.itemId })));
-        const summary = (decision: Pick<Decision, 'decisionId' | 'choice' | 'actorId' | 'recordedAt' | 'decisionVersion'> | null) =>
+        const summary = (decision: Pick<Decision, 'decisionId' | 'choice' | 'classification' | 'actorId' | 'recordedAt' | 'decisionVersion'> | null) =>
           decision && {
-            decisionId: decision.decisionId, choice: decision.choice,
+            decisionId: decision.decisionId, choice: decision.choice, classification: readVfDecisionClass(decision),
             actor: { id: decision.actorId, displayName: actors.get(decision.actorId) ?? '' },
             recordedAt: decision.recordedAt.toISOString(), version: decision.decisionVersion,
           };
@@ -147,6 +148,8 @@ export function vfReviewEndpoint(deps: LogLifecycleDeps): MenuEndpointDeclaratio
           contentRef: detail.item.contentRef, membersRef: detail.item.membersRef, evidenceRefs: detail.item.evidenceRefs,
           ruleResultIds: await readVfVisibleRuleLinks(tx, viewer, detail.attemptId, detail.item.ruleResultIds ?? []),
           checkIds: detail.item.checkIds, memberCount: detail.item.memberCount,
+          stableKey: detail.item.stableKey, logRefs: detail.item.logRefs ?? [],
+          recommendation: await readVfRecommendation(tx, viewer, detail.item.recommendation),
           decisions: history.entries.map(decision => ({ ...summary(decision), reason: decision.reason })),
           hasMoreDecisions: history.hasMoreDecisions,
         } : null;

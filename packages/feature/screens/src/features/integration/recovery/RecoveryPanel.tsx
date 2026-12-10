@@ -42,7 +42,8 @@ type RecoveryPanelProps = {
   id: string;
   item: RecoveryDetail | undefined;
   loading: boolean;
-  error: unknown;
+  detailError: unknown;
+  sessionError: unknown;
   updatedAt: number;
   onClose: () => void;
   onRetry: () => void;
@@ -60,10 +61,11 @@ export type RecoveryPanelParts = ClosableDetailParts & {
 export function buildRecoveryPanelParts(
   props: RecoveryPanelProps & { itemKey: string },
 ): RecoveryPanelParts {
-  const { item, error, itemKey } = props;
+  const { item, detailError, sessionError, itemKey } = props;
+  const failed = !!(detailError || sessionError);
   const source = item?.source;
   const sourceHeader =
-    source && source.type !== 'permission_request' && !error
+    source && source.type !== 'permission_request' && !failed
       ? {
           kind: source.type,
           ...(source.display_id ? { displayId: source.display_id } : {}),
@@ -72,7 +74,7 @@ export function buildRecoveryPanelParts(
       : undefined;
   const title = sourceHeader
     ? sourceHeader.title
-    : !error && item
+    : !failed && item
       ? item.source?.type === 'permission_request'
         ? `Permission Request · ${item.source.title}`
         : item.source?.title || item.reason
@@ -130,7 +132,8 @@ function RecoveryPanelBody({
   id,
   item,
   loading,
-  error,
+  detailError,
+  sessionError,
   updatedAt,
   onClose,
   onRetry,
@@ -145,6 +148,8 @@ function RecoveryPanelBody({
   const outbound = (route: string) =>
     hostCarriesReturn === true ? route : sourceHref(route, returnTo);
   const fullscreen = useContext(DetailPanelFullscreenContext);
+  const failed = !!(detailError || sessionError);
+  const itemMissing = detailError instanceof ApiError && detailError.status === 404;
   const mutation = useMutation({
     mutationFn: (body: RecoveryPresentationPatch) => patchRecoveryPresentation(id, body),
     // Hook-level callbacks survive selection changes/unmount; never close a newer selection.
@@ -174,24 +179,22 @@ function RecoveryPanelBody({
     <div className="min-h-0 flex-1 overflow-y-auto p-5">
       <RecoveryFreshness
         computedAt={item?.computed_at}
-        failed={!!error}
+        failed={failed}
         updatedAt={updatedAt}
         pageComputedAt={pageComputedAt}
       />
       {loading ? (
         <Skeleton className="h-32" role="status" aria-label={COPY.loading} />
-      ) : error instanceof ApiError && error.status === 403 ? (
+      ) : detailError instanceof ApiError && detailError.status === 403 ? (
         <>
           <p>{COPY.denied}</p>
           <PermissionBlockedPanel state="denied" category={COPY.title} />
         </>
-      ) : error ? (
+      ) : failed ? (
         <ListStateMessage
           variant="error"
-          title={error instanceof ApiError && error.status === 404 ? COPY.missing : COPY.error}
-          {...(!(error instanceof ApiError && error.status === 404)
-            ? { action: { label: COPY.retry, onClick: onRetry } }
-            : {})}
+          title={itemMissing ? COPY.missing : COPY.error}
+          {...(itemMissing ? {} : { action: { label: COPY.retry, onClick: onRetry } })}
         />
       ) : item ? (
         <div className="flex flex-col gap-4">

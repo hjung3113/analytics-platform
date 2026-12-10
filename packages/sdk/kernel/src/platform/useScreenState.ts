@@ -228,7 +228,7 @@ export function useScreenState(app: AppValue, source: ScreenSource): { screen: S
   // Writers commit this screen's own address; they are not cross-menu navigation (a pane keeps writing to itself
   // even after its menu lost permission or board support).
   const write = useCallback((next: string, options?: PageWriteOptions & Pick<CommitOptions, 'kind' | 'analysisSelection'>) => {
-    commitState(next, options?.replace ? 'replace' : 'push', { focus: options?.focus, kind: options?.kind, run: options?.run, analysisSelection: options?.analysisSelection, preserveSelectionUndo: options?.preserveSelectionUndo });
+    commitState(next, options?.replace ? 'replace' : 'push', { focus: options?.focus, kind: options?.kind, run: options?.run, analysisSelection: options?.analysisSelection, preserveSelectionUndo: options?.preserveSelectionUndo, onWritten: options?.onWritten });
   }, [commitState]);
 
   const previousCharts = useRef({ chartChannels, analysisSelectionAvailability, appliedUrl });

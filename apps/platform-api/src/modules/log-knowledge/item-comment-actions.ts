@@ -15,7 +15,7 @@ import { LOG_KNOWLEDGE_ITEMS_MENU_ID } from './catalog-menu.js';
 import type { LogKnowledgeDeps } from './deps.js';
 import { ITEM_ACTIVITY_ID } from './item-endpoints.js';
 import { viewerOf } from './repositories/access-visibility.js';
-import { insertItemComment, lockItemForComment, ownsComment } from './repositories/item-comment.js';
+import { insertItemComment, lockVisibleItem, ownsComment } from './repositories/item-comment.js';
 import { insertItemCommentReferences, itemCitationErrors } from './repositories/item-comment-references.js';
 
 // #3808 f: `references` cite row ranges of the Item's own files beside the body (the validation issue comment's rule);
@@ -80,7 +80,7 @@ export function itemCommentAction(deps: Pick<LogKnowledgeDeps, 'checkService'>):
     async handle(tx, actor, input) {
       const { id, references, ...comment } = parseComment(input);
       const viewer = viewerOf(actor);
-      const item = await lockItemForComment(tx, viewer, id);
+      const item = await lockVisibleItem(tx, viewer, id);
       if (!item) throw invalid('id', 'not_found');
       if (item.publicationState === 'archived') throw invalid('id', 'archived');
       const { correctsCommentId } = comment;

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // #3807 (rq9 Q34): an attachment entry reads its `action`. A deleted file is named on none of its entries (the server
 // sends `fileName: null`), and its `deleted` entry carries the deletion reason.
-import { groupId, spaceId } from '@ap/contracts';
+import { groupId, spaceId, type ApiResponse } from '@ap/contracts';
 import { createRegistry, I18nProvider, PlatformProvider } from '@ap/kernel';
 import { memoryStorage, testAdapter, testSession } from '@ap/kernel/testing';
 import { Cpu } from 'lucide-react';
@@ -47,8 +47,8 @@ afterEach(() => {
 });
 
 it.each([
-  ['ko', [['첨부', 'synthetic-trace-01.log'], ['첨부', '삭제된 파일'], ['첨부 삭제', '삭제된 파일 · Synthetic wrong upload']]],
-  ['en', [['Attachment', 'synthetic-trace-01.log'], ['Attachment', 'Deleted file'], ['Attachment deleted', 'Deleted file · Synthetic wrong upload']]],
+  ['ko', [['첨부 추가', 'synthetic-trace-01.log18 B'], ['첨부 추가', '삭제된 파일'], ['첨부 삭제', '삭제된 파일Synthetic wrong upload']]],
+  ['en', [['File attached', 'synthetic-trace-01.log18 B'], ['File attached', 'Deleted file'], ['File deleted', 'Deleted fileSynthetic wrong upload']]],
 ] as const)('names an attached file, and reads a deleted file and its deletion by action (%s)', async (lang, expected) => {
   const preferences = memoryStorage();
   preferences.setItem('platform:lang', lang);
@@ -71,6 +71,51 @@ it.each([
       expect(item.startsWith(title) && !item.startsWith(`${title} `), `«${item}» has the heading «${title}»`).toBe(true);
       expect(item.endsWith(text), `«${item}» ends with «${text}»`).toBe(true);
     });
+  } finally {
+    act(() => root.unmount());
+  }
+});
+
+it.each([
+  ['first', 'too_large', '조회 범위가 너무 큽니다'],
+  ['older', 'too_large', '조회 범위가 너무 큽니다'],
+  ['older', 'forbidden', '이 Scope에 접근 권한이 없습니다'],
+] as const)('uses the SDK notice for a %s activity page answered %s', async (page, outcome, title) => {
+  vi.stubGlobal('localStorage', memoryStorage());
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const container = document.body.appendChild(document.createElement('div'));
+  const root = createRoot(container);
+  const retry = vi.fn();
+  const response: ApiResponse<never> = { outcome, data: null, trust: null, assessments: [], correlationId: 'issue-read' };
+  const activityApi: IssueApi = {
+    useRead: <T,>(_name: string, params: Record<string, unknown>, enabled = true) => {
+      if (!enabled) return { status: 'loading', data: null, retry };
+      if (page === 'first' || params.cursor) {
+        if (outcome === 'forbidden') return { status: 'done', data: null, denied: true, response, retry };
+        return { status: 'error', data: null, response, retry };
+      }
+      return { status: 'done', data: { rows, olderCursor: 'older' } as T, retry };
+    },
+  };
+  try {
+    await act(async () => {
+      root.render(<I18nProvider><PlatformProvider adapter={testAdapter({ session: () => session })} registry={registry}>
+        <IssueActivity api={activityApi} issue={issue} roundLabels={new Map()} epoch={0}
+          composer={<textarea aria-label="Draft" defaultValue="typed comment" />}
+          filter={{ category: 'attachment', change: 0 }} setFilter={vi.fn()} />
+      </PlatformProvider></I18nProvider>);
+    });
+    const button = (name: string) => [...container.querySelectorAll('button')].find(el => el.textContent === name);
+    if (page === 'older') {
+      expect(container.textContent).toContain('synthetic-trace-01.log');
+      await act(async () => button('이전 활동')!.click());
+    }
+    expect(container.textContent).toContain(title);
+    expect(button('다시 시도')).toBeUndefined();
+    expect(button('이전 활동')).toBeUndefined();
+    expect(container.textContent?.includes('synthetic-trace-01.log')).toBe(page === 'older' && outcome === 'too_large');
+    if (outcome !== 'forbidden') expect(container.querySelector('textarea')?.value).toBe('typed comment');
+    expect(retry).not.toHaveBeenCalled();
   } finally {
     act(() => root.unmount());
   }

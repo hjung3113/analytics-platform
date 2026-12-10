@@ -1,6 +1,5 @@
 import type { TipTapDoc } from '@ap/ui';
-import type { RowReferenceRead } from './row-reference';
-export type { RowReference, RowReferenceRead } from './row-reference';
+import type { FilePreviewRequest, FilePreviewWindow, RowReferenceRead } from '@ap/contracts';
 import type { ValidationIssueDetail as LegacyIssueDetail, ValidationIssueState } from '@ap/feature-screens/operator-screens/log-lifecycle';
 /** logLifecycle menu-dispatch mirror. Stable IDs only; no sample locations or excerpts enter URL state. */
 import { defineAction, defineEndpoint, menuPermission, type ActionSpec, type EndpointSpec } from '@ap/contracts';
@@ -41,8 +40,13 @@ const vfReviewItems = defineEndpoint<Params, unknown>({
   paramKeys: keys(['roundId', 'requestId', 'attemptId', 'itemId', 'filter', 'exceptions', 'limit', 'cursor']),
 });
 endpoints.vfReviewItems = vfReviewItems;
+export const issueAttachmentPreviewEndpoint = defineEndpoint<FilePreviewRequest & { issueId: string }, FilePreviewWindow | null>({
+  id: 'logLifecycle.issueAttachmentPreview', menuId: 'log-models', permission: 'platform:view', requiresScope: false,
+  context: {}, kinds: [], mergeTimeDomain: false,
+  paramKeys: { issueId: true, attachmentId: true, from: true, limit: true, sheet: true, encoding: true, delimiter: true, resume: true },
+});
 const actionInputs: Record<string, string[]> = {
-  projectCreate: ['modelId', 'softwareId', 'kind', 'ownerActorId', 'targetDate'], projectSetStage: ['id', 'toStage', 'reason'], projectReopen: ['id', 'reason'], projectUpdate: ['id', 'ownerActorId', 'targetDate', 'softwareId'], roundOpen: ['projectId', 'sampleSet', 'note'], roundClose: ['id'], requestCreate: ['roundId', 'priority', 'immediate', 'engineProfileRef', 'maxAttempts'], requestCancel: ['id', 'reason'], gateDecide: ['roundId', 'targetStage', 'decision', 'reason', 'exception'],
+  projectCreate: ['modelId', 'softwareId', 'kind', 'ownerActorId', 'targetDate'], projectSetStage: ['id', 'toStage', 'reason'], projectReopen: ['id', 'reason'], projectUpdate: ['id', 'ownerActorId', 'targetDate', 'softwareId'], roundOpen: ['projectId', 'sampleSet', 'note'], roundClose: ['id'], requestCreate: ['roundId', 'priority', 'immediate', 'engineProfileRef', 'maxAttempts'], requestCancel: ['id', 'reason'], requestRestore: ['id'], gateDecide: ['roundId', 'targetStage', 'decision', 'reason', 'exception'],
 };
 export const actions: Record<string, ActionSpec<Params, Record<string, unknown>>> = Object.fromEntries(Object.entries(actionInputs).map(([name, input]) => [name, defineAction<Params, Record<string, unknown>>({ id: `logLifecycle.${name}`, menuId: name.startsWith('request') ? 'log-validation-requests' : 'log-models', permission: name === 'gateDecide' ? GATE_DECIDE : name.startsWith('project') ? PROJECT_MANAGE : ROUND_MANAGE, requiresScope: false, inputKeys: keys(input), concurrency: ['projectCreate', 'roundOpen', 'requestCreate'].includes(name) ? 'none' : 'version', invalidates: Object.values(endpoints).filter(e => e.id !== 'logLifecycle.excerpt' && e.menuId === (name.startsWith('request') ? 'log-validation-requests' : 'log-models')) })]));
 /** Human validation record writes (#1808 N2): concurrency `none`, invalidating only the four discussion reads. */
@@ -58,6 +62,16 @@ export function endpointNamed(name: string): EndpointSpec<Params, unknown> {
 }
 const issueReads = ['validationIssues', 'validationIssueDetail', 'validationIssueActivity', 'roundDiscussion'].map(endpointNamed);
 for (const [name, input] of Object.entries(issueInputs)) actions[name] = defineAction<Params, Record<string, unknown>>({ id: `logLifecycle.${name}`, menuId: 'log-models', permission: name.startsWith('validationIssueLink') ? ISSUE_LINK : ISSUE_CONTRIBUTE, requiresScope: false, inputKeys: keys(input), concurrency: 'none', invalidates: issueReads });
+export const validationIssueAttachFiles = defineAction<Params, Record<string, unknown>>({
+  id: 'logLifecycle.validationIssueAttachFiles', menuId: 'log-models', permission: ISSUE_CONTRIBUTE, requiresScope: false,
+  concurrency: 'none', inputKeys: keys(['issueId', 'attachmentIds']), invalidates: issueReads,
+});
+export const validationIssueDeleteFile = defineAction<Params, Record<string, unknown>>({
+  id: 'logLifecycle.validationIssueDeleteFile', menuId: 'log-models', permission: 'console:access', requiresScope: false,
+  concurrency: 'none', inputKeys: keys(['issueId', 'attachmentId', 'reason']), invalidates: issueReads,
+});
+actions.validationIssueAttachFiles = validationIssueAttachFiles;
+actions.validationIssueDeleteFile = validationIssueDeleteFile;
 /** The state change: `version` concurrency on the issue's `stateVersion` (last transition seq, "0" before the first). */
 actions.validationIssueChangeState = defineAction<Params, Record<string, unknown>>({
   id: 'logLifecycle.validationIssueChangeState', menuId: 'log-models', permission: ISSUE_TRIAGE, requiresScope: false,
@@ -65,7 +79,7 @@ actions.validationIssueChangeState = defineAction<Params, Record<string, unknown
 });
 export const VF_BINDING_KEYS = ['verdictRevision', 'snapshotDigest', 'claimDigest', 'membershipDigest', 'evidenceDigest', 'ruleDigest'] as const;
 const vfInputs = {
-  itemDecide: ['requestId', 'itemId', ...VF_BINDING_KEYS, 'expectedVersion', 'choice', 'reason'],
+  itemDecide: ['requestId', 'itemId', ...VF_BINDING_KEYS, 'expectedVersion', 'choice', 'classification', 'reason'],
   vfFollowupCreate: ['requestId', 'verdictRevision', 'kind', 'decisionSetDigest'],
   vfFollowupCancel: ['followupId', 'reason'],
 };
@@ -88,11 +102,12 @@ for (const [name, { input, permission }] of Object.entries(vfIssueInputs)) actio
   id: `logLifecycle.${name}`, menuId: 'log-model-round', permission, requiresScope: false, inputKeys: keys(input),
   concurrency: 'version', invalidates: [vfReviewItems],
 });
-export const endpointSpecs = Object.values(endpoints);
+export const endpointSpecs = [...Object.values(endpoints), issueAttachmentPreviewEndpoint];
 
 export type { Model, Project, ProjectEvent, Round, RoundDetail, RequestRow, RequestDetail, RuleResult, Opinion, OpinionListRow, QueueStatus, GateDecision, CursorPage, ValidationIssueRow, IssueOccurrence, DiscussionComment, IssueHistoryEvent } from '@ap/feature-screens/operator-screens/log-lifecycle';
 export {
-  VF_EXCEPTIONS, type VfBinding, type VfChoice, type VfDecision, type VfException,
+  VF_CHOICE_BY_CLASS, VF_CHOICES, VF_DECISION_CLASSES, VF_EXCEPTIONS, VF_LEGACY_CLASS_BY_CHOICE,
+  VF_RECOMMENDATION_AGREEMENT_REASON, type VfDecisionClass, type VfBinding, type VfChoice, type VfDecision, type VfException,
   type VfFollowup, type VfFrozenDecision,
 } from '@ap/feature-screens/operator-screens/log-lifecycle';
 import type { VfDetail as ScreenVfDetail, VfReview as ScreenVfReview, VfRow as ScreenVfRow } from '@ap/feature-screens/operator-screens/log-lifecycle';
@@ -145,7 +160,7 @@ export type IssueActivityEntry = { id: string; at: string; actorId: string } & (
   | ({ kind: 'transition'; from: IssueState; to: IssueState } & TransitionFields)
   | { kind: 'correction'; field: string; body: string; correctsEventId: string | null }
   | { kind: 'occurrence'; roundId: string; attemptId: string | null; ruleResultId: string | null; evidenceCount: number }
-  /** `fileName` is null on every entry of a file whose deletion is recorded; `reason` is set on the `deleted` entry only. */
+  /** `fileName` is null on every entry for an archived file. The `deleted` history entry records the actor, time and reason. */
   | { kind: 'attachment'; attachmentId: string; fileName: string | null; sizeBytes: number; action: 'attached' | 'deleted'; reason: string | null }
 );
 

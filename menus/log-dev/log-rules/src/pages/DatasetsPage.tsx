@@ -1,21 +1,23 @@
 import { ExternalLink } from 'lucide-react';
 import { useCallback } from 'react';
-import { AuditTimeline, DataTrustIndicator, DetailDrawer, PlatformDataTable, PlatformPage, RowAction } from '@ap/components';
-import { PlatformLink, useI18n, useMenuAction, useMenuQuery, usePlatform, useTimeNotation, type PageProps } from '@ap/kernel';
-import type { AuditEvent } from '@ap/contracts';
+import { AuditTimeline, DataTrustIndicator, OutcomeView, DetailDrawer, PlatformDataTable, PlatformPage, RowAction, type TableLoadPage } from '@ap/components';
+import { PlatformLink, useI18n, useMenuAction, useMenuFetch, useMenuQuery, usePlatform, useTimeNotation, type PageProps } from '@ap/kernel';
+import { isAnswered, type ApiResponse, type AuditEvent, type PageResult } from '@ap/contracts';
 import { rulesMessages } from '../messages';
-import { DatasetScreen, MenuQueryHost, DatasetsScreen, type Action, type BaselineEvent, type DatasetApi, type Params, type Presentation, type ReadState, type TableParts } from '@ap/feature-screens/operator-screens/log-datasets';
-import { DATASET_APPROVE, DATASET_MANAGE, DATASET_RUN, datasetActions, datasetEndpoints, isUuid } from '../endpoints';
-import { isAnswered } from '@ap/contracts';
+import { DatasetScreen, MenuQueryHost, DatasetsScreen, type Action, type BaselineEvent, type Dataset, type DatasetApi, type DatasetListParts, type Params, type Presentation, type ReadState, type TableParts } from '@ap/feature-screens/operator-screens/log-datasets';
+import { DATASET_APPROVE, DATASET_MANAGE, DATASET_RUN, datasetActions, datasetEndpoints, datasetReadSpec, isUuid } from '../endpoints';
 
 const m = rulesMessages;
 
-function useRead<T>(name: string, params: Params, enabled = true): ReadState<T> {
-  const spec = datasetEndpoints[name];
+function useRead<T>(name: string, params: Params, enabled = true, emptyText?: string): ReadState<T> {
+  const spec = datasetReadSpec(name);
   if (!spec) throw new Error(`Unknown dataset read: ${name}`);
   const query = useMenuQuery(spec, params, enabled);
   const response = query.response;
-  return { status: response ? isAnswered(response.outcome) ? 'done' : 'error' : 'loading', data: response?.data as T | null, completedAt: query.completedAt, denied: response?.outcome === 'forbidden', retry: query.refetch };
+  const answered = response ? isAnswered(response.outcome) : false;
+  // The consuming panel opts into an SDK empty notice by supplying its own empty sentence.
+  const notice = response && (!answered || (emptyText && response.outcome === 'empty')) ? <OutcomeView response={response} onRetry={query.refetch} emptyText={emptyText} compact={!!emptyText}>{() => null}</OutcomeView> : undefined;
+  return { status: response ? answered ? 'done' : 'error' : 'loading', data: response?.data as T | null, completedAt: query.completedAt, denied: response?.outcome === 'forbidden', notice, retry: query.refetch };
 }
 function useAction(name: string): Action {
   const spec = datasetActions[name];
@@ -23,9 +25,21 @@ function useAction(name: string): Action {
   return useMenuAction(spec);
 }
 const api: DatasetApi = { useRead, useAction };
-function Table<T extends { id: string }>({ rows, title, columns, pagination, preferenceKey, fill, summary, search, pageControls, rowAction, loading, filterKey }: TableParts<T>) {
+type TableSource<T> = { rows: T[]; loading?: boolean; loadPage?: never } | { loadPage: TableLoadPage<T>; rows?: never; loading?: never };
+type DatasetTableProps<T extends { id: string }> = Omit<TableParts<T>, 'rows' | 'loading'> & TableSource<T> & Pick<DatasetListParts, 'emptyText' | 'emptyBody'>;
+function Table<T extends { id: string }>({ rows, title, columns, pagination, preferenceKey, fill, summary, search, pageControls, rowAction, loading, filterKey, loadPage, emptyText, emptyBody }: DatasetTableProps<T>) {
   const { lang } = useI18n();
-  return <div className={fill ? 'flex min-h-0 min-w-0 flex-1 flex-col [&_[data-table-search]]:max-w-none' : 'grid min-w-0 grid-cols-1'}><PlatformDataTable title={title} ariaLabel={title} getRowId={r => r.id} columns={columns} rows={rows} rowsLoading={loading} filterKey={filterKey} preferenceKey={preferenceKey} fill={fill} search={search} pageControls={pageControls} rowAction={rowAction ? (r, { compact }) => <RowAction compact={compact} icon={ExternalLink} label={rowAction.label(r)} text={m.open[lang]} onClick={() => rowAction.open(r)} /> : undefined} externalPagination={pagination ? { summary, controls: pagination } : undefined} /></div>;
+  const source = loadPage ? { loadPage, pageSize: 25, refreshOn: [datasetEndpoints.datasets] } : { rows, rowsLoading: loading };
+  return <div className={fill ? 'flex min-h-0 min-w-0 flex-1 flex-col [&_[data-table-search]]:max-w-none' : 'grid min-w-0 grid-cols-1'}><PlatformDataTable {...source} title={title} ariaLabel={title} getRowId={r => r.id} columns={columns} filterKey={filterKey} preferenceKey={preferenceKey} fill={fill} search={search} pageControls={pageControls} rowAction={rowAction ? (r, { compact }) => <RowAction compact={compact} icon={ExternalLink} label={rowAction.label(r)} text={m.open[lang]} onClick={() => rowAction.open(r)} /> : undefined} externalPagination={pagination ? { summary, controls: pagination } : undefined} emptyText={emptyText} emptyBody={emptyBody} /></div>;
+}
+function DatasetListTable({ params, ...parts }: DatasetListParts) {
+  const { fetch } = useMenuFetch(datasetEndpoints.datasets);
+  return <Table {...parts} filterKey={JSON.stringify(params)} loadPage={async ({ page, pageSize }, signal) => {
+    const response = await fetch({ ...params, page, pageSize }, signal) as ApiResponse<PageResult<Dataset>>;
+    if (response.outcome !== 'ok') return response;
+    if (!response.data) return { ...response, outcome: 'error', message: 'Dataset list response is missing its page.' };
+    return response.data.total === 0 ? { ...response, outcome: 'empty' } : response;
+  }} />;
 }
 /** `ui.timeline` is a render callback, so the language is read in the component it returns. */
 const timeline: Presentation['timeline'] = (events, baselineId) => <BaselineTimeline events={events} baselineId={baselineId} />;
@@ -72,5 +86,5 @@ export default function DatasetsPage({ params = {} }: PageProps) {
   const identity = JSON.stringify([user.id, revision, params.datasetId]);
   const runNavigation = { current: rememberedRuns?.identity === identity ? rememberedRuns.current : { suiteId: '', page: 0, suitePage: 0 }, change(next: { suiteId: string; page: number; suitePage: number }) { runNavigation.current = next; rememberedRuns = { identity, current: next }; } };
   const props = { api, ui, runNavigation, actorId: user.id, canManage: can(DATASET_MANAGE), canApprove: can(DATASET_APPROVE), canRun: can(DATASET_RUN), navigate: navigateDataset };
-  return <MenuQueryHost time={time} lang={lang}><div key={`${user.id}:${revision}:${params.datasetId ?? 'list'}`} className="flex min-h-0 min-w-0 flex-1 flex-col break-keep">{invalid ? <PlatformPage><p role="alert" className="text-sm">{m.invalidId[lang]}</p></PlatformPage> : params.datasetId ? <DatasetScreen {...props} datasetId={params.datasetId} {...(params.suiteRunId ? { suiteRunId: params.suiteRunId } : {})} /> : <DatasetsScreen {...props} />}</div></MenuQueryHost>;
+  return <MenuQueryHost time={time} lang={lang}><div key={`${user.id}:${revision}:${params.datasetId ?? 'list'}`} className="flex min-h-0 min-w-0 flex-1 flex-col break-keep">{invalid ? <PlatformPage><p role="alert" className="text-sm">{m.invalidId[lang]}</p></PlatformPage> : params.datasetId ? <DatasetScreen {...props} datasetId={params.datasetId} {...(params.suiteRunId ? { suiteRunId: params.suiteRunId } : {})} /> : <DatasetsScreen {...props} renderList={parts => <DatasetListTable {...parts} />} />}</div></MenuQueryHost>;
 }

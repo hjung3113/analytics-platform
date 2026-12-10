@@ -45,6 +45,37 @@ function mount(search: string) {
 const pageQueries = () => queries.filter(q => q.endpoint === 'equipment.master.page');
 const lastPageParams = () => pageQueries().at(-1)!.params as Record<string, unknown>;
 
+it.each([
+  ['empty', '선택한 범위에 설비사가 없습니다.'],
+  ['too_large', '조회 범위가 너무 큽니다'],
+  ['forbidden', '이 Scope에 접근 권한이 없습니다'],
+] as const)('shows the %s outcome for Maker options and keeps the equipment table available', async (outcome, title) => {
+  window.history.replaceState(null, '', '/equipment?v=1&scopeId=MEM');
+  const refusedMakers = { ...adapter, menuQuery: (request: MenuQuery, signal?: AbortSignal) => request.endpoint === 'equipment.master.makers'
+    ? Promise.resolve({ ...empty, outcome, assessments }) : adapter.menuQuery(request, signal) };
+  render(<I18nProvider><PlatformProvider adapter={refusedMakers} registry={registry}><DetailPanelSlotProvider><EquipmentMaster /></DetailPanelSlotProvider></PlatformProvider></I18nProvider>);
+  const notice = within(await screen.findByRole('group', { name: '설비사 옵션' }));
+  expect(notice.getByRole('status').textContent).toContain(title);
+  if (outcome === 'empty') expect(notice.getByRole('status').textContent).not.toContain('조건에 맞는 결과가 없습니다');
+  if (outcome !== 'empty') expect(notice.queryByRole('button', { name: '다시 시도' })).toBeNull();
+  expect(await screen.findByRole('table', { name: '설비 마스터 목록' })).toBeTruthy();
+});
+
+it.each([
+  ['error', '데이터를 불러오지 못했습니다'],
+  ['timeout', '조회 시간이 초과되었습니다'],
+  ['forbidden', '이 Scope에 접근 권한이 없습니다'],
+  ['too_large', '조회 범위가 너무 큽니다'],
+] as const)('when the equipment table and Maker options both answer %s, the table states it alone (no shared notice)', async (outcome, title) => {
+  window.history.replaceState(null, '', '/equipment?v=1&scopeId=MEM');
+  const refused = { ...adapter, menuQuery: () => Promise.resolve({ ...empty, outcome, assessments: [] }) };
+  render(<I18nProvider><PlatformProvider adapter={refused} registry={registry}><DetailPanelSlotProvider><EquipmentMaster /></DetailPanelSlotProvider></PlatformProvider></I18nProvider>);
+  expect(await within(await screen.findByRole('region', { name: '설비 마스터 목록' })).findByText(title)).toBeTruthy();
+  expect(screen.queryByRole('group', { name: '설비사 옵션' })).toBeNull();
+  expect(screen.queryByText(/같은 이유로 열리지 않았습니다/)).toBeNull();
+});
+
+
 describe('EquipmentMaster filter model (ADR-0105)', () => {
   it('pins 상태 before Maker on the filter line (R2 order), not in column order', async () => {
     mount('');

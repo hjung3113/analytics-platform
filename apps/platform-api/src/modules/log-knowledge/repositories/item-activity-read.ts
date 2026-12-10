@@ -7,6 +7,7 @@ import {
 import { type SQL, sql } from 'drizzle-orm';
 
 import type { Tx } from '../../../db/tx.js';
+import { attachmentArchivedSql } from '../../attachments/index.js';
 import { visibleItemSql, type Viewer } from './access-visibility.js';
 import { itemCommentReferencesSql } from './item-comment-references.js';
 import { isoInstantSql } from '../../../lib/pg-timestamp.js';
@@ -48,8 +49,6 @@ const sources: Record<Kind, ActivitySource> = {
     actor: sql`c.published_by`,
     payload: sql`jsonb_build_object('revisionNo', c.revision_no)`,
   },
-  // #3808 f: the Item's file attach events with the file's name and size from its attachment row (the FK keeps it),
-  // never its storage key or hash. The Item's own ACL (`visible`) covers them.
   attachment: {
     rank: 3,
     table: sql`knowledge.item_attachment_event`,
@@ -57,7 +56,12 @@ const sources: Record<Kind, ActivitySource> = {
     id: sql`c.id::text`,
     actor: sql`c.actor_id`,
     payload: sql`jsonb_build_object('attachmentId', c.attachment_id, 'action', c.action)
-      || (select jsonb_build_object('fileName', a.name, 'sizeBytes', a.size_bytes) from voc.voc_attachments a where a.id = c.attachment_id)`,
+      || (select jsonb_build_object('fileName', case when f.deleted then null else a.name end,
+        'sizeBytes', a.size_bytes)
+        || case when f.deleted then jsonb_build_object('deleted', true, 'reason', c.reason) else '{}'::jsonb end
+        from voc.voc_attachments a
+        cross join lateral (select ${attachmentArchivedSql(sql`a`)} as deleted) f
+        where a.id = c.attachment_id)`,
   },
 };
 

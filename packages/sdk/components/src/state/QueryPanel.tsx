@@ -23,8 +23,10 @@ export type QueryPanelOptions<T> = {
   title: string;
   subtitle?: ReactNode;
   titleNote?: ReactNode;
-  /** Minimum plot height in pixels in page flow. The workspace assigns the body height. */
+  /** Minimum plot height in pixels in page flow, kept while loading and on state screens; a drawn KPI row takes its own height. The workspace assigns the body height. */
   height: number;
+  /** Use the height assigned by the parent in page flow. Workspace panels already fill. */
+  fill?: boolean;
   /** Controls that change current query inputs, kept outside the result. */
   controls?: ReactNode;
   /** Declare only when the known reason for an empty reply is this selection. */
@@ -41,6 +43,7 @@ const ELAPSED_SECONDS = 3;
 const SLOW_SECONDS = 10;
 const SECOND_MS = 1000;
 const KPI_GRID = 'grid grid-flow-col auto-cols-fr divide-x divide-border-subtle';
+const PAGE_FLOW_FILL_COLUMN = 'flex flex-auto flex-col';
 const BARS = ['h-1/5', 'h-2/5', 'h-1/3', 'h-1/2', 'h-2/5', 'h-1/5'] as const;
 // At this width the title, unwrapped chip, both English actions and trust/menu fit on one row.
 const INLINE_ACTION_MIN_WIDTH = 640;
@@ -167,6 +170,7 @@ export function QueryPanel<T>({ query, panel, children, fallback, emptyAction, r
   const id = useId();
   const dockId = useContext(DockChartPaneId);
   const inWorkspace = useInWorkspacePanel();
+  const fill = !inWorkspace && panel.fill;
   const inQueryPanel = useInQueryPanel();
   const workspace = inWorkspace && !inQueryPanel ? dockId : null;
   const visible = useContext(WorkspacePanelVisibleContext);
@@ -277,12 +281,16 @@ export function QueryPanel<T>({ query, panel, children, fallback, emptyAction, r
     {cancelQuery && item(t('cancel'), cancelQuery)}
   </> : undefined, [inlineDelay, narrowQuery, cancelQuery, m, t]);
   usePublishWorkspaceQueryOverflow(compactError ? undefined : workspaceId, delayOverflow);
+  const resultLayout = panel.kind === 'kpi' ? cn(KPI_GRID, fill && 'flex-auto') : cn(
+    workspace && 'flex min-h-0 flex-1 flex-col',
+    fill && PAGE_FLOW_FILL_COLUMN,
+  );
   const content = <>
     {panel.controls && <div className="mb-2 flex flex-wrap items-center gap-2">{panel.controls}</div>}
     <QueryPanelContentContext.Provider value={priorContent ? 'prior' : 'current'}>
       {/* eslint-disable-next-line shadcn/no-inline-styles -- the menu declares the runtime plot minimum */}
-      <div className={cn('relative flex flex-col', workspace && 'min-h-0 flex-1')} style={workspace ? undefined : { minHeight: panel.height }} aria-busy={loading}>
-        {result && <div inert={refreshingPrevious || undefined} className={cn(dimmed && 'opacity-40 grayscale', panel.kind === 'kpi' && KPI_GRID, workspace && panel.kind !== 'kpi' && 'flex min-h-0 flex-1 flex-col')}>
+      <div className={cn('relative flex flex-col', workspace && 'min-h-0 flex-1', fill && 'flex-auto')} style={workspace || (panel.kind === 'kpi' && result) ? undefined : { minHeight: panel.height }} aria-busy={loading}>
+        {result && <div inert={refreshingPrevious || undefined} className={cn(dimmed && 'opacity-40 grayscale', resultLayout)}>
           <TransientOverlayScope active={!stale}>{children(result.data as T, result, { stale })}</TransientOverlayScope>
         </div>}
         {!result && loading && <div role="status" aria-label={t('loading')} aria-busy className="flex min-h-0 flex-1 flex-col"><PanelPlaceholder panel={panel} loading /></div>}
@@ -317,7 +325,8 @@ export function QueryPanel<T>({ query, panel, children, fallback, emptyAction, r
     </section>
   </DeclaredQueryPanelContext.Provider>;
   return <Panel ref={bindPanel} tabIndex={-1} aria-describedby={notice.bannerId} id={id} title={panel.title} subtitle={panel.subtitle}
-    className={cn(panelClass, 'scroll-mt-40', compactError && '[&>header]:px-2 [&>header_h2]:min-w-0')} badge={signal} footer={footer}
+    className={cn(panelClass, 'scroll-mt-40', compactError && '[&>header]:px-2 [&>header_h2]:min-w-0', fill && PAGE_FLOW_FILL_COLUMN)}
+    bodyClassName={fill ? PAGE_FLOW_FILL_COLUMN : undefined} badge={signal} footer={footer}
     actions={<>{dataTrust}
       <Popover open={menuOpen} onOpenChange={setMenuOpen}>
         <PopoverTrigger asChild><Button type="button" size="icon-sm" variant="ghost" aria-label={m('panelMenu', { panel: panel.title })}><MoreHorizontal aria-hidden /></Button></PopoverTrigger>

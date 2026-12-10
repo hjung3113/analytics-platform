@@ -46,7 +46,7 @@ export function ProjectScreen(props: ScreenProps & { projectId: string; roundId?
   const events = api.useRead<Page<ProjectEvent>>('projectEvents', { projectId, page: eventPage, pageSize: 25 }, tab === 'history' && !roundId);
   const [form, setForm] = useState<ProjectForm | null>(null);
   const actionReturnFocusRef = useRef<HTMLElement>(null);
-  if (roundId) return <RoundFrame key={roundId} {...props} roundId={roundId} projectId={projectId} projectQuery={project} />;
+  if (roundId) return <RoundFrame key={roundId} {...props} roundId={roundId} projectId={projectId} projectQuery={project} roundsNotice={rounds.notice} />;
   const p = project.status === 'done' ? project.data : null;
   const secondaryActions: PageAction[] = [];
   let primaryAction: PageAction | undefined;

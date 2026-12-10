@@ -55,7 +55,7 @@ describe('logKnowledge.itemAttachFiles (mock)', () => {
     expect((await attach(a, { id: ITEM, attachmentIds: [linked] })).outcome).toBe('ok');
     const plain = await upload(a, 'notes.txt');
     const fresh = await upload(a, 'fresh.csv', 'data-file');
-    const unknown = 'F-mock-999';
+    const unknown = '00000005-0000-4000-8000-000000000999';
     expect(await attach(a, { id: ITEM, attachmentIds: [fresh, plain, linked, unknown] })).toMatchObject({
       outcome: 'invalid',
       fieldErrors: [
@@ -82,5 +82,67 @@ describe('logKnowledge.itemAttachFiles (mock)', () => {
     setRole('viewer');
     const file = await upload(a, 'rows.csv', 'data-file');
     expect((await attach(a, { id: ITEM, attachmentIds: [file] })).outcome).toBe('forbidden');
+  });
+});
+
+describe('logKnowledge.itemDeleteFile (mock)', () => {
+  const reason = 'Uploaded to the wrong record';
+  const FILE_ITEM = '00000005-0000-4000-8000-000000000008';
+  const remove = (a: Adapter, input: Row) =>
+    a.menuAction({ action: 'logKnowledge.itemDeleteFile', context: {}, input, idempotencyKey: key() });
+  const cite = (a: Adapter, reference: Row, itemId = ITEM) =>
+    a.menuAction({ action: 'logKnowledge.itemComment', context: {}, idempotencyKey: key(), input: {
+      id: itemId, bodyRichContent: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Reviewed' }] }] },
+      references: [reference],
+    } });
+
+  it('accepts the UUID of a freshly uploaded file in a citation', async () => {
+    const a = adapter();
+    const attachmentId = await upload(a, 'rows.csv', 'data-file');
+    expect((await attach(a, { id: ITEM, attachmentIds: [attachmentId] })).outcome).toBe('ok');
+    const file = itemById(ITEM)?.attachments.find(entry => entry.attachmentId === attachmentId);
+    expect(await cite(a, { attachmentId, sha256: file?.sha256, sheet: null, rowFrom: 1, rowTo: 1, delimiter: 'comma' })).toMatchObject({ outcome: 'ok' });
+  });
+
+  it('keeps the reason in history and hides the archived file across reads and citations', async () => {
+    const a = adapter();
+    const file = itemById(FILE_ITEM)?.attachments[0];
+    expect(file).toBeDefined();
+    const attachmentId = file?.attachmentId;
+    const reference = { attachmentId, sha256: file?.sha256, sheet: null, rowFrom: 1, rowTo: 1, delimiter: 'comma' };
+    expect((await cite(a, reference, FILE_ITEM)).outcome).toBe('ok');
+    expect(await remove(a, { id: FILE_ITEM, attachmentId, reason })).toMatchObject({ outcome: 'ok', version: null, data: { id: expect.any(String), itemId: FILE_ITEM } });
+    const result = (await a.menuQuery({ endpoint: 'logKnowledge.itemActivity', context: {}, params: { itemId: FILE_ITEM } })).data as { rows: Row[] };
+    expect(result.rows.filter(row => row.attachmentId === attachmentId)).toMatchObject([
+      { action: 'attached', fileName: null, deleted: true, reason: null },
+      { action: 'deleted', fileName: null, deleted: true, reason },
+    ]);
+    expect(result.rows.find(row => row.body === 'Reviewed')).toMatchObject({ references: [{ ...reference, deleted: true, fileName: null }] });
+    expect(await cite(a, reference, FILE_ITEM)).toMatchObject({ outcome: 'invalid', fieldErrors: [{ path: ['references', '0', 'attachmentId'], code: 'not_found' }] });
+    expect(await remove(a, { id: FILE_ITEM, attachmentId, reason })).toMatchObject({ outcome: 'invalid', fieldErrors: [{ path: ['attachmentId'], code: 'not_found' }] });
+  });
+
+  it.each([
+    ['missing reason', undefined, 'malformed'],
+    ['blank reason', ' ', 'required'],
+    ['file name', 'NAME', 'contains_file_name'],
+    ['email', 'reader@example.org', 'contains_email'],
+  ])('refuses %s', async (_label, value, code) => {
+    const a = adapter();
+    const file = itemById(FILE_ITEM)?.attachments[0];
+    expect(await remove(a, { id: FILE_ITEM, attachmentId: file?.attachmentId, reason: value === 'NAME' ? file?.fileName : value }))
+      .toMatchObject({ outcome: 'invalid', fieldErrors: [{ path: ['reason'], code }] });
+  });
+
+  it('refuses a non-admin, an archived or missing Item and a file of another Item', async () => {
+    const a = adapter();
+    const attachmentId = itemById(FILE_ITEM)?.attachments[0]?.attachmentId;
+    const unknown = '00000005-0000-4000-8000-0000000000ff';
+    setRole('engineer');
+    expect(await remove(a, { id: FILE_ITEM, attachmentId, reason })).toMatchObject({ outcome: 'forbidden' });
+    setRole('admin');
+    expect(await remove(a, { id: ARCHIVED, attachmentId, reason })).toMatchObject({ outcome: 'invalid', fieldErrors: [{ path: ['id'], code: 'archived' }] });
+    expect(await remove(a, { id: unknown, attachmentId, reason })).toMatchObject({ outcome: 'invalid', fieldErrors: [{ path: ['id'], code: 'not_found' }] });
+    expect(await remove(a, { id: ITEM, attachmentId, reason })).toMatchObject({ outcome: 'invalid', fieldErrors: [{ path: ['attachmentId'], code: 'not_found' }] });
   });
 });

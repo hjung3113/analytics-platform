@@ -1,6 +1,9 @@
 // #679 — shared Korean UI chrome glossary (issue #679 policy; FO ADR-0057 A2 amendment).
-// Domain nouns (VOC, Finding, Task, Task Request, Milestone) stay English; Survey, Cluster, Managed System,
-// Analytics Area, Evidence and Triage use the Korean names (ADR-0110 decision 6).
+// Domain nouns (VOC, Finding, Task, Task Request) stay English.
+// Screens use the menu name 마일스톤 (#1287). Code and APIs use Milestone.
+// Survey, Cluster, Managed System, Analytics Area, Evidence and Triage use the Korean names (ADR-0110 decision 6).
+
+import { MILESTONE_LABEL } from './tasks';
 
 export const GLOSSARY = {
   filter: '필터',
@@ -13,7 +16,13 @@ export const GLOSSARY = {
   all: '전체',
   inbox: 'VOC 처리함',
   myVocs: '내 VOC',
+  finding: 'Finding',
   allFindings: '전체 Finding',
+  findingList: 'Finding 목록',
+  backToFindingList: 'Finding 목록으로',
+  task: 'Task',
+  myTasks: '내 Task',
+  allTasks: '전체 Task',
   allSurveys: '전체 설문',
   actionDashboard: '액션 대시보드',
   entityLinks: '연결 관계',
@@ -40,7 +49,11 @@ export const GLOSSARY = {
   start: '시작일',
   target: '목표일',
   tasksInFlight: '진행 중 Task',
-  whyThisMilestoneExists: '이 Milestone의 목적',
+  milestoneCreate: `${MILESTONE_LABEL} 생성`,
+  milestoneSearch: `${MILESTONE_LABEL} 검색`,
+  milestoneSearchPlaceholder: `${MILESTONE_LABEL} 검색…`,
+  milestoneListLoading: `${MILESTONE_LABEL} 불러오는 중…`,
+  whyThisMilestoneExists: `이 ${MILESTONE_LABEL}의 목적`,
   milestoneStatusPlanning: '계획 중',
   milestoneStatusInProgress: '진행 중',
   milestoneStatusReleased: '릴리스됨',

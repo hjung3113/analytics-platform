@@ -1,3 +1,4 @@
+import type { FilePreviewRequest, FilePreviewWindow } from '@ap/contracts';
 /**
  * Log knowledge hub catalog declarations (#1194, design v0.6 §7, ADR-0107): the four paged reads and the twelve
  * write actions of the catalog. Client-safe: declarations, params/data types and filter specs only — the mock
@@ -9,8 +10,7 @@
  */
 import { COMMENT_BODY_MAX, defineAction, defineEndpoint, menuPermission, type AnyEndpointSpec, type ColumnFilter, type Permission, type ColumnFilterSpec, type PageResult, type PageSort, type RichContentDocument, type Text } from '@ap/contracts';
 import { itemStateMessages } from './itemStateMessages';
-import type { RowReference, RowReferenceRead } from './row-reference';
-export type { RowReference, RowReferenceRead } from './row-reference';
+import type { RowReference, RowReferenceRead } from '@ap/contracts';
 
 /** The one UUID check of this menu's pages and mock: case-insensitive and anchored, so an upper-case id from a pasted link is accepted like the lower-case one (#1393 Q5, #3551). */
 export { isUuid } from '@ap/contracts';
@@ -494,6 +494,8 @@ export type ItemDetail = {
   relations: ItemRelation[];
   /** The Item's active files (#3808 f), whatever Revision is shown. */
   files: ItemFile[];
+  /** IDs of the Item's archived attachments. Older servers omit this field. */
+  archivedAttachmentIds?: string[];
 };
 
 export const ITEM_SORT_IDS = ['itemNo', 'title', 'updatedAt'] as const;
@@ -545,7 +547,7 @@ export type ItemActivityEntry = ActivityEntry & (
   | { kind: 'comment'; body: string; bodyRichContent: ItemCommentDoc; correctsCommentId: string | null; references: RowReferenceRead[] }
   | { kind: 'assessment'; axis: AssessmentDimension; from: string; to: string; rationale: string }
   | { kind: 'revision'; revisionNo: number }
-  | { kind: 'attachment'; attachmentId: string; fileName: string; sizeBytes: number; action: 'attached' }
+  | { kind: 'attachment'; attachmentId: string; fileName: string | null; sizeBytes: number; action: 'attached' | 'deleted'; reason?: string | null; deleted?: true }
 );
 export const ITEM_ACTIVITY_KINDS_BY_CATEGORY: Readonly<Record<ItemActivityCategory, readonly ItemActivityEntry['kind'][]>> = {
   comment: ['comment'], history: ['assessment', 'revision'], attachment: ['attachment'],
@@ -557,7 +559,12 @@ export const itemActivityEndpoint = defineEndpoint<ItemActivityParams, ItemActiv
   paramKeys: { itemId: true, categories: true, cursor: true, limit: true }, permission: 'platform:view',
   requiresScope: false, context: {}, kinds: [], mergeTimeDomain: false,
 });
-export const itemEndpointSpecs = [itemsEndpoint, itemDetailEndpoint, itemActivityEndpoint] as const;
+export const itemAttachmentPreviewEndpoint = defineEndpoint<FilePreviewRequest & { itemId: string }, FilePreviewWindow | null>({
+  id: 'logKnowledge.itemAttachmentPreview', menuId: LOG_KNOWLEDGE_ITEMS_MENU_ID, permission: 'platform:view',
+  requiresScope: false, context: {}, kinds: [], mergeTimeDomain: false,
+  paramKeys: { itemId: true, attachmentId: true, from: true, limit: true, sheet: true, encoding: true, delimiter: true, resume: true },
+});
+export const itemEndpointSpecs = [itemsEndpoint, itemDetailEndpoint, itemActivityEndpoint, itemAttachmentPreviewEndpoint] as const;
 
 // ---- Knowledge search (#1509 S-f; wire schema: sdk/contract-schemas/knowledge-search.ts) --------------------------
 export const LOG_KNOWLEDGE_SEARCH_MENU_ID = 'log-knowledge-search';
@@ -671,7 +678,14 @@ export const itemAttachFiles = defineAction<ItemAttachFilesInput, ItemAttachFile
   inputKeys: { id: true, attachmentIds: true }, permission: ITEM_PUBLISH_PERMISSION,
   requiresScope: false, concurrency: 'none', invalidates: [itemActivityEndpoint],
 });
-export const itemActionSpecs = [itemCreate, itemRevise, itemAssess, itemDerive, itemSetArchived, itemComment, itemAttachFiles] as const;
+export type ItemDeleteFileInput = { id: string; attachmentId: string; reason: string };
+export type ItemDeleteFileResult = { id: string; itemId: string };
+export const itemDeleteFile = defineAction<ItemDeleteFileInput, ItemDeleteFileResult>({
+  id: 'logKnowledge.itemDeleteFile', menuId: LOG_KNOWLEDGE_ITEMS_MENU_ID,
+  inputKeys: { id: true, attachmentId: true, reason: true }, permission: 'console:access',
+  requiresScope: false, concurrency: 'none', invalidates: [itemActivityEndpoint, itemDetailEndpoint],
+});
+export const itemActionSpecs = [itemCreate, itemRevise, itemAssess, itemDerive, itemSetArchived, itemComment, itemAttachFiles, itemDeleteFile] as const;
 
 // ---- catalog import staging (#1195 a/b, design v0.6 §6.2) -----------------------------------------------------
 // Specs only (no screen, no mock). A menu reaches the server only through `useMenuFetch` and menu actions, so the
@@ -772,6 +786,7 @@ export const importApply = defineAction<ImportApplyInput, ImportApplyResult>({
 });
 
 export const importActionSpecs = [importMap, importValidate, importResolve, importCancel, importPaste, importApply] as const;
+export { MODEL_HEADER_ALIASES } from './importTemplate';
 export const importEndpointSpecs = [importDetailEndpoint] as const;
 
 // ---- model Top View pointer (#1656) ------------------------------------------------------------------------------

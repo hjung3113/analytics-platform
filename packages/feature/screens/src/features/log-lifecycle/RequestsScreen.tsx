@@ -1,23 +1,28 @@
+import { useHostIds } from '../../lib/host/host-seam';
 import { useLifecycleNavigate } from './host';
 import { FeatureTimestamp, useFeatureTime } from '../../components/FeatureTimestamp';
 import { usePageValue } from './usePageValue';
 import { useRef, useState } from 'react';
-import { Button, Checkbox, FormField, InfoTip, Input, Label, StatusBadge, useImeEnterGuard, useValidatedSubmit, type ValidationErrors } from '@ap/ui';
-import { STATE_TEXT, type Attempt, type Model, type Page, type QueueStatus, type RoundDetail, type RequestDetail, type RequestRow, type Round, type ScreenProps, type WriteResult } from './contracts';
+import { Button, Checkbox, FormField, InfoTip, Input, Label, RadioGroup, RadioGroupItem, StatusBadge, useImeEnterGuard, useValidatedSubmit, type ValidationErrors } from '@ap/ui';
+import { STATE_TEXT, type Attempt, type Model, type Page, type QueueStatus, type ReadState, type RoundDetail, type RequestDetail, type RequestRow, type Round, type ScreenProps, type WriteResult } from './contracts';
 import { Choice, ChoiceField, Disclosure, GateBadge, Pager, ReadView, Section, StateBadge, writeFailure, WriteError } from './presentation';
 import { LifecycleForm } from './forms';
 import { RuleSetCell } from './RuleSetCell';
-import { formText, requestsText, sharedText } from './messages';
+import { formText, requestsText, sharedText, unclaimedProfileText } from './messages';
 import { requestPeriodFromInput, requestPeriodInputValue, requestPeriodInstant, type PeriodRefusal, type TimeInput } from './requestPeriod';
 import { useHostText } from '../../lib/host/host-text';
 
 export function QueueWindow({ api, compact = false }: Pick<ScreenProps, 'api'> & { compact?: boolean }) {
+  const query = api.useRead<QueueStatus>('queueStatus', {});
+  return <QueueWindowView query={query} compact={compact} />;
+}
+
+function QueueWindowView({ query, compact = false }: { query: ReadState<QueueStatus>; compact?: boolean }) {
   const { tx } = useHostText();
-  const q = api.useRead<QueueStatus>('queueStatus', {});
   const format = useFeatureTime();
   // The server time sits beside the window hours to compare with them, so it is shown in the window's zone, not the viewer's (#2587).
   const serverTime = (s: QueueStatus) => format.list(s.serverAt, { timeZone: s.runWindow.timezone });
-  return <ReadView query={q} empty={tx(requestsText.windowUnavailable)}>{s => {
+  return <ReadView query={query} empty={tx(requestsText.windowUnavailable)}>{s => {
     const from = String(s.runWindow.weekday.fromHour).padStart(2, '0');
     const to = String(s.runWindow.weekday.toHour).padStart(2, '0');
     const weekend = tx(s.runWindow.weekendAllDay ? requestsText.weekendAllDay : requestsText.weekendSame);
@@ -30,12 +35,13 @@ const ATTEMPT_COL_SIZE = {
 } as const;
 
 export function Attempts({ attempts, selected, onSelect, ui, compact = false, RuleSetLink }: { RuleSetLink?: ScreenProps['RuleSetLink']; compact?: boolean; attempts: Attempt[]; selected?: string | undefined; onSelect?(id: string): void; ui: ScreenProps['ui'] }) {
+  const { shortUuidsIn } = useHostIds();
   const { lang, tx } = useHostText();
-  return attempts.length === 0 ? <p className="text-sm text-text-secondary">{tx(requestsText.attemptsEmpty)}</p> : compact ? <section aria-label={tx(requestsText.attemptHistory)} className="grid min-w-0 grid-cols-1 gap-3"><h3 className="text-sm font-semibold">{tx(requestsText.attemptHistory)}</h3>{[...attempts].reverse().map(a => <div key={a.id} className="grid min-w-0 grid-cols-1 gap-2 border-t border-border-subtle pt-3"><div className="flex flex-wrap items-center gap-2 text-xs"><span>{tx(requestsText.attemptLabel(a.attemptNo))}</span><StateBadge value={a.outcome} /><StateBadge value={a.verdict} /></div><dl className="grid min-w-0 grid-cols-1 gap-1 text-xs"><div><dt className="text-text-secondary">{tx(requestsText.worker)}</dt><dd className="break-all font-mono">{a.workerActorId}</dd></div><div><dt className="text-text-secondary">{tx(requestsText.ruleSet)}</dt><dd><RuleSetCell attempt={a} RuleSetLink={RuleSetLink} /></dd></div><div><dt className="text-text-secondary">{tx(requestsText.started)}</dt><dd><FeatureTimestamp at={a.startedAt} notation="summary" /></dd></div></dl></div>)}</section> : ui.table({ title: tx(requestsText.attemptHistory), preferenceKey: 'log-lifecycle-attempts', rows: [...attempts].reverse(), columns: [
+  return attempts.length === 0 ? <p className="text-sm text-text-secondary">{tx(requestsText.attemptsEmpty)}</p> : compact ? <section aria-label={tx(requestsText.attemptHistory)} className="grid min-w-0 grid-cols-1 gap-3"><h3 className="text-sm font-semibold">{tx(requestsText.attemptHistory)}</h3>{[...attempts].reverse().map(a => <div key={a.id} className="grid min-w-0 grid-cols-1 gap-2 border-t border-border-subtle pt-3"><div className="flex flex-wrap items-center gap-2 text-xs"><span>{tx(requestsText.attemptLabel(a.attemptNo))}</span><StateBadge value={a.outcome} /><StateBadge value={a.verdict} /></div><dl className="grid min-w-0 grid-cols-1 gap-1 text-xs"><div><dt className="text-text-secondary">{tx(requestsText.worker)}</dt><dd className="break-all font-mono" title={a.workerActorId}>{shortUuidsIn(a.workerActorId)}</dd></div><div><dt className="text-text-secondary">{tx(requestsText.ruleSet)}</dt><dd><RuleSetCell attempt={a} RuleSetLink={RuleSetLink} /></dd></div><div><dt className="text-text-secondary">{tx(requestsText.started)}</dt><dd><FeatureTimestamp at={a.startedAt} notation="feed" /></dd></div></dl></div>)}</section> : ui.table({ title: tx(requestsText.attemptHistory), preferenceKey: 'log-lifecycle-attempts', rows: [...attempts].reverse(), columns: [
     { id: 'attemptNo', size: ATTEMPT_COL_SIZE[lang].attemptNo, header: tx(requestsText.colAttempt), sortable: false, cell: a => onSelect ? <Button variant={a.id === selected ? 'secondary' : 'link'} size="toolbar" onClick={() => onSelect(a.id)}>{tx(requestsText.attemptLabel(a.attemptNo))}</Button> : a.attemptNo },
     { id: 'state', size: ATTEMPT_COL_SIZE[lang].state, header: tx(requestsText.colRunState), sortable: false, cell: a => <StateBadge value={a.outcome} /> },
     { id: 'verdict', size: ATTEMPT_COL_SIZE[lang].verdict, header: tx(requestsText.colServerVerdict), sortable: false, cell: a => <StateBadge value={a.verdict} /> },
-    { id: 'worker', size: ATTEMPT_COL_SIZE[lang].worker, header: tx(requestsText.worker), sortable: false, cell: a => <span className="font-mono text-xs block truncate" title={a.workerActorId}>{a.workerActorId}</span> },
+    { id: 'worker', size: ATTEMPT_COL_SIZE[lang].worker, header: tx(requestsText.worker), sortable: false, cell: a => <span className="font-mono text-xs block truncate" title={a.workerActorId}>{shortUuidsIn(a.workerActorId)}</span> },
     { id: 'ruleSet', size: ATTEMPT_COL_SIZE[lang].ruleSet, header: tx(requestsText.ruleSet), sortable: false, cell: a => <RuleSetCell attempt={a} RuleSetLink={RuleSetLink} truncate /> },
     { id: 'startedAt', size: 130, header: tx(requestsText.started), sortable: false, cell: a => <FeatureTimestamp at={a.startedAt} notation="list" /> },
   ] });
@@ -46,17 +52,79 @@ export function ResultSummary({ attempt }: { attempt?: Attempt | undefined }) {
 }
 
 type RegisterFields = { projectId: string; roundId: string };
+type RegisterValidation = RegisterFields & { engineProfileRef: string | null };
+type ProfileSelection = { kind: 'unset' } | { kind: 'selected' | 'rejected'; ref: string | null };
+type ProfileControl = 'radio' | 'select';
 /** Submit-time errors of request registration (#2574); a fixed Round needs no choice. */
 function validateRegister({ projectId, roundId }: RegisterFields, fixed: boolean): ValidationErrors<RegisterFields> {
   if (fixed) return {};
   if (!projectId) return { projectId: 'projectRequired' };
   return roundId === 'none' ? { roundId: 'roundRequired' } : {};
 }
+const PROFILE_FIELD_ID = 'request-engine-profile';
+const PROFILE_ERROR_ID = PROFILE_FIELD_ID + '-error';
+const NO_PROFILE = 'none';
+const isUnknownEngineProfile = (error: WriteResult['fieldErrors'][number]) => error.path[0] === 'engineProfileRef' && error.code === 'unknown_engine_profile';
+const profileOption = (profile: string | null) => profile === null ? NO_PROFILE : 'profile:' + profile;
+
+export function engineProfileLabel(ref: string | null | undefined, noProfile: string): string {
+  return ref == null ? noProfile : JSON.stringify(ref);
+}
+
+function EngineProfileChoice({ control, profiles, value, onChange, disabled, error }: {
+  control: ProfileControl;
+  profiles: readonly string[];
+  value: string;
+  onChange(ref: string | null): void;
+  disabled: boolean;
+  error: string | undefined;
+}) {
+  const { tx } = useHostText();
+  const label = tx(requestsText.engineProfile);
+  const noProfile = tx(requestsText.noEngineProfile);
+  const choices = [null, ...profiles].map(ref => ({ ref, key: profileOption(ref), text: engineProfileLabel(ref, noProfile) }));
+  const selected = choices.find(choice => choice.key === value);
+  const choose = (key: string) => {
+    const choice = choices.find(option => option.key === key);
+    if (choice) onChange(choice.ref);
+  };
+  if (control === 'radio') {
+    return <fieldset className="grid min-w-0 gap-2">
+      <legend className="mb-2 text-sm">{label}</legend>
+      <RadioGroup aria-label={label} aria-describedby={error ? PROFILE_ERROR_ID : undefined} value={selected?.key ?? ''} onValueChange={choose} disabled={disabled}>
+        {choices.map(({ key, text }) => <label key={key} className="flex min-w-0 items-start gap-2 rounded-md border border-border-subtle px-3 py-2 text-sm">
+          <RadioGroupItem
+            className="mt-0.5 shrink-0"
+            value={key}
+            aria-invalid={error && key === NO_PROFILE ? true : undefined}
+            aria-describedby={error && key === NO_PROFILE ? PROFILE_ERROR_ID : undefined}
+          />
+          <span className="min-w-0 wrap-anywhere">{text}</span>
+        </label>)}
+      </RadioGroup>
+      {error && <p id={PROFILE_ERROR_ID} role="alert" className="wrap-anywhere text-xs text-text-danger-label">{error}</p>}
+    </fieldset>;
+  }
+  return <ChoiceField
+    id={PROFILE_FIELD_ID}
+    label={label}
+    value={selected?.key ?? ''}
+    onChange={choose}
+    options={choices.map(choice => [choice.key, choice.text])}
+    disabled={disabled}
+    required={false}
+    error={error}
+    errorRole="alert"
+    hint={selected?.ref != null ? <span className="wrap-anywhere">{selected.text}</span> : undefined}
+  />;
+}
+
 export function RequestRegister(props: ScreenProps & { fixedRound?: { id: string; seq: number }; onClose(): void }) {
   const { tx } = useHostText();
   const ime = useImeEnterGuard();
   const { api, ui, fixedRound, onClose } = props;
   const create = api.useAction('requestCreate');
+  const queue = api.useRead<QueueStatus>('queueStatus', {});
   const [modelQ, setModelQ] = useState('');
   const [modelPage, setModelPage] = useState(0);
   const models = api.useRead<Page<Model>>('models', { q: modelQ || null, page: modelPage, pageSize: 25 }, !fixedRound);
@@ -66,13 +134,60 @@ export function RequestRegister(props: ScreenProps & { fixedRound?: { id: string
   const [priority, setPriority] = useState('1');
   const [immediate, setImmediate] = useState(false);
   const [result, setResult] = useState<WriteResult | null>(null);
+  const [profile, setProfile] = useState<ProfileSelection>({ kind: 'unset' });
+  const [profilePicker, setProfilePicker] = useState<{ control: ProfileControl; shown: boolean } | null>(null);
+  const profiles = queue.data?.engineProfiles;
+  const defaultProfile = queue.data?.defaultEngineProfile ?? null;
+  if (queue.status === 'done' && profiles !== undefined) {
+    if (profile.kind === 'unset') setProfile({ kind: 'selected', ref: defaultProfile });
+    // Choose the control at the first catalog read. Once shown, keep it mounted on refresh.
+    if (!profilePicker) setProfilePicker({ control: profiles.length + 1 <= 4 ? 'radio' : 'select', shown: profiles.length > 0 });
+    else if (!profilePicker.shown && profiles.length > 0) setProfilePicker({ ...profilePicker, shown: true });
+  }
+  const engineProfileRef = profile.kind === 'unset' ? defaultProfile : profile.ref;
+  const removedProfile = queue.status === 'done' && profiles !== undefined && engineProfileRef !== null && !profiles.includes(engineProfileRef);
+  const profileBlocked = removedProfile || profile.kind === 'rejected';
+  const profileError = profileBlocked
+    ? tx(requestsText.unavailableEngineProfile(engineProfileLabel(engineProfileRef, tx(requestsText.noEngineProfile))))
+    : undefined;
+  const queueReason = queue.status !== 'done' ? tx(queue.status === 'loading' ? requestsText.profilesLoading : requestsText.profilesUnavailable) : undefined;
   const locked = create.pending || result?.outcome === 'unknown' || result?.outcome === 'error';
-  async function submit() { try { const next = await create.run({ roundId, priority: Number(priority), immediate }); setResult(next); if (next.outcome === 'ok') onClose(); } catch (cause) { const failure = writeFailure(cause); if (failure) setResult(failure); } }
-  const { errors, handleSubmit, clearError } = useValidatedSubmit<RegisterFields>({ validate: values => validateRegister(values, !!fixedRound), onValid: () => { void submit(); } });
+
+  function chooseProfile(ref: string | null) {
+    setProfile({ kind: 'selected', ref });
+    clearError('engineProfileRef');
+  }
+
+  async function deliver(run: () => Promise<WriteResult>, submittedProfile: string | null) {
+    try {
+      const next = await run();
+      if (next.outcome === 'ok') onClose();
+      if (next.fieldErrors.some(isUnknownEngineProfile)) {
+        setProfile({ kind: 'rejected', ref: submittedProfile });
+        setServerErrors({ engineProfileRef: 'unknown_engine_profile' });
+        const fieldErrors = next.fieldErrors.filter(error => !isUnknownEngineProfile(error));
+        setResult(fieldErrors.length ? { ...next, fieldErrors } : null);
+        queue.retry();
+      } else {
+        setResult(next);
+      }
+    } catch (cause) {
+      const failure = writeFailure(cause);
+      if (failure) setResult(failure);
+    }
+  }
+
+  const { errors, handleSubmit, clearError, setServerErrors } = useValidatedSubmit<RegisterValidation>({
+    validate: values => profileBlocked ? { engineProfileRef: 'unknown_engine_profile' } : validateRegister(values, !!fixedRound),
+    onValid: ({ engineProfileRef: ref }) => {
+      if (locked || queueReason) return;
+      return deliver(() => create.run({ roundId, priority: Number(priority), immediate, ...(profile.kind === 'unset' ? {} : { engineProfileRef: ref }) }), ref);
+    },
+  });
   const errorText = (code: string | undefined) => (code === 'projectRequired' || code === 'roundRequired' ? tx(formText[code]) : code);
   const chooseProject = (id: string) => { setProjectId(id); setRoundId('none'); clearError('projectId'); clearError('roundId'); };
-  return ui.drawer({ title: tx(requestsText.register), subtitle: tx(requestsText.registerSubtitle), requestClose: () => { if (!create.pending) onClose(); }, body: <form onKeyDown={ime.onKeyDown} onCompositionStart={ime.onCompositionStart} onCompositionEnd={ime.onCompositionEnd} className="grid gap-5 break-keep" onSubmit={handleSubmit({ projectId, roundId })}>
-    {fixedRound ? <FormField id="fixed-round" label="Round" required requiredMark="text" requiredText={tx(sharedText.requiredMark)} hint={tx(requestsText.fixedRoundHint(fixedRound.seq))}>{control => <Input {...control} inputSize="toolbar" disabled value={fixedRound.id} />}</FormField> : <>
+  return ui.drawer({ title: tx(requestsText.register), subtitle: tx(requestsText.registerSubtitle), requestClose: () => { if (!create.pending) onClose(); }, body: <form onKeyDown={ime.onKeyDown} onCompositionStart={ime.onCompositionStart} onCompositionEnd={ime.onCompositionEnd} className="grid gap-5 break-keep" onSubmit={handleSubmit({ projectId, roundId, engineProfileRef })}>
+    {fixedRound ? <FormField id="fixed-round" label="Round" required requiredMark="text" requiredText={tx(sharedText.requiredMark)} hint={tx(requestsText.fixedRoundHint(fixedRound.seq))}>{control => <Input {...control} inputSize="toolbar" disabled title={fixedRound.id} value={`Round ${fixedRound.seq}`} />}</FormField> : <>
       {/* The model search is live: Enter has nothing to apply, so it never submits the request (IME Enter included). */}
       <div className="grid gap-2"><Label htmlFor="request-model">{tx(requestsText.modelSearch)}</Label><Input id="request-model" inputSize="toolbar" value={modelQ} disabled={locked} onKeyDown={e => { if (ime.isComposingEnter(e) || e.key === 'Enter') e.preventDefault(); }} onChange={e => { setModelQ(e.target.value); setModelPage(0); chooseProject(''); }} /></div>
       <ReadView query={models}>{data => <><ChoiceField id="request-project" label={tx(requestsText.selectProject)} value={projectId || 'none'} disabled={locked} error={errorText(errors.projectId)} onChange={id => chooseProject(id === 'none' ? '' : id)} options={[[ 'none', tx(requestsText.selectOpenProject) ], ...data.rows.flatMap(m => m.project ? [[m.project.projectId, `${m.code} · ${m.name}`] as const] : [])]} /><Pager page={modelPage} total={data.total} onChange={page => { setModelPage(page); chooseProject(''); }} />{data.rows.every(m => !m.project) ? <p className="text-xs">{tx(requestsText.noOpenProject)}</p> : null}</>}</ReadView>
@@ -80,10 +195,11 @@ export function RequestRegister(props: ScreenProps & { fixedRound?: { id: string
     </>}
     <p className="text-xs text-text-secondary">{tx(requestsText.sampleReadonlyNote)}</p>
     <Choice label={tx(requestsText.priority)} value={priority} onChange={setPriority} disabled={locked} options={[[ '0', tx(requestsText.priority0) ], ['1', tx(requestsText.priority1)], ['2', tx(requestsText.priority2)]]} />
+    {profilePicker && (profilePicker.shown || profileBlocked) ? <EngineProfileChoice control={profilePicker.control} profiles={profiles ?? []} value={profileBlocked ? '' : profileOption(engineProfileRef)} onChange={chooseProfile} disabled={locked} error={profileError} /> : null}
     <label htmlFor="request-immediate" className="flex items-center gap-2 text-sm"><Checkbox id="request-immediate" checked={immediate} disabled={locked} onCheckedChange={v => setImmediate(v === true)} />{tx(requestsText.immediate)}</label><p className="text-xs text-text-secondary">{tx(requestsText.immediateHelp)}</p>
-    <Section title={tx(requestsText.currentWindow)}><QueueWindow api={api} /></Section>
-    <WriteError result={result} onRetry={() => { void result?.retry?.().then(next => { setResult(next); if (next.outcome === 'ok') onClose(); }).catch(cause => { const failure = writeFailure(cause); if (failure) setResult(failure); }); }} />
-    <Button type="submit" variant="primary" size="toolbar" disabled={locked}>{create.pending ? tx(requestsText.registering) : tx(requestsText.register)}</Button>
+    <Section title={tx(requestsText.currentWindow)}><QueueWindowView query={queue} /></Section>
+    <WriteError result={result} onRetry={() => { if (result?.retry) void deliver(result.retry, engineProfileRef); }} />
+    <Button type="submit" variant="primary" size="toolbar" disabled={locked || (!!queueReason && !profileBlocked)} disabledReason={queueReason} aria-disabled={profileBlocked || undefined} aria-describedby={profileError ? PROFILE_ERROR_ID : undefined}>{create.pending ? tx(requestsText.registering) : tx(requestsText.register)}</Button>
   </form> });
 }
 export function RequestDrawer(props: ScreenProps & { requestId: string; onClose(): void }) {
@@ -92,9 +208,10 @@ export function RequestDrawer(props: ScreenProps & { requestId: string; onClose(
   const navigate = useLifecycleNavigate();
   const q = api.useRead<RequestDetail>('requestDetail', { requestId });
   const round = api.useRead<RoundDetail>('roundDetail', { roundId: q.data?.roundId ?? '' }, !!q.data?.roundId);
+  const queue = api.useRead<QueueStatus>('queueStatus', {}, q.data?.state === 'queued' && q.data.engineProfileRef != null);
   const [cancel, setCancel] = useState(false);
   if (cancel && q.data) return <LifecycleForm {...props} name="requestCancel" title={tx(requestsText.cancelRequest)} initial={{ id: requestId, reason: '' }} version={q.data.version} onClose={() => setCancel(false)} />;
-  return <>{ui.drawer({ id: requestId, title: tx(requestsText.drawerTitle), requestClose: onClose, body: <ReadView query={q}>{r => { const completed = [...r.attempts].reverse().find(a => a.outcome === 'succeeded'); return <div className="grid min-w-0 grid-cols-1 gap-5 break-keep"><div className="flex flex-wrap items-center gap-2"><StateBadge value={r.state} />{round.data ? <GateBadge decision={round.data.gateDecisions.at(-1)?.decision} /> : <span className="text-xs text-text-muted">Gate {tx(round.status === 'loading' ? requestsText.gateChecking : requestsText.gateUnavailable)}</span>}</div><p className="text-sm">{r.modelCode} · SW {r.softwareLabel ?? tx(sharedText.unassigned)} · Round {r.roundSeq}</p><p className="text-xs">{tx(requestsText.priorityLine(r.priority))}{r.immediate ? tx(requestsText.immediateTag) : ''} · {tx(requestsText.leaseExpires)}<FeatureTimestamp at={r.leaseExpiresAt} notation="summary" /></p><ResultSummary attempt={r.attempts.at(-1)} /><Attempts attempts={r.attempts} ui={ui} compact RuleSetLink={props.RuleSetLink} /><Button variant="secondary" size="toolbar" onClick={() => navigate('round', r.projectId, r.roundId, { request: r.id, ...(completed ? { attempt: completed.id } : {}) })}>{tx(requestsText.openRoundResults)}</Button>{canRound && ['queued', 'claimed'].includes(r.state) ? <Button variant="secondary" size="toolbar" onClick={() => setCancel(true)}>{tx(requestsText.cancelRequest)}</Button> : <p className="text-xs text-text-muted">{r.cancelReason ? tx(requestsText.cancelReason(r.cancelReason)) : tx(requestsText.endedNote)}</p>}</div>; }}</ReadView> })}</>;
+  return <>{ui.drawer({ id: requestId, title: tx(requestsText.drawerTitle), requestClose: onClose, body: <ReadView query={q}>{r => { const completed = [...r.attempts].reverse().find(a => a.outcome === 'succeeded'); const showProfileNote = r.state === 'queued' && r.engineProfileRef != null && queue.status === 'done' && queue.data?.unclaimedProfiles?.includes(r.engineProfileRef); return <div className="grid min-w-0 grid-cols-1 gap-5 break-keep"><div className="flex flex-wrap items-center gap-2"><StateBadge value={r.state} />{round.data ? <GateBadge decision={round.data.gateDecisions.at(-1)?.decision} /> : <span className="text-xs text-text-muted">Gate {tx(round.status === 'loading' ? requestsText.gateChecking : requestsText.gateUnavailable)}</span>}</div><p className="text-sm">{r.modelCode} · SW {r.softwareLabel ?? tx(sharedText.unassigned)} · Round {r.roundSeq}</p><p className="text-xs">{tx(requestsText.priorityLine(r.priority))}{r.immediate ? tx(requestsText.immediateTag) : ''} · {tx(requestsText.leaseExpires)}<FeatureTimestamp at={r.leaseExpiresAt} notation="summary" /></p><p className="text-xs">{tx(requestsText.engineProfile)} · <span className="whitespace-pre-wrap break-all">{engineProfileLabel(r.engineProfileRef, tx(requestsText.noEngineProfile))}</span></p>{showProfileNote ? <p role="status" className="text-sm text-text-secondary">{tx(unclaimedProfileText)}</p> : null}<ResultSummary attempt={r.attempts.at(-1)} />{showProfileNote && r.attempts.length === 0 ? null : <Attempts attempts={r.attempts} ui={ui} compact RuleSetLink={props.RuleSetLink} />}<Button variant="secondary" size="toolbar" onClick={() => navigate('round', r.projectId, r.roundId, { request: r.id, ...(completed ? { attempt: completed.id } : {}) })}>{tx(requestsText.openRoundResults)}</Button>{canRound && ['queued', 'claimed'].includes(r.state) ? <Button variant="secondary" size="toolbar" onClick={() => setCancel(true)}>{tx(requestsText.cancelRequest)}</Button> : <p className="text-xs text-text-muted">{r.cancelReason ? tx(requestsText.cancelReason(r.cancelReason)) : tx(requestsText.endedNote)}</p>}</div>; }}</ReadView> })}</>;
 }
 /** A request-period input: a refused minute (DST gap or fold, bad date) stays in the field with its reason and is not written. */
 function PeriodInput({ id, label, value, input, onChange }: { id: string; label: string; value: string; input: TimeInput | undefined; onChange(value: string): void }) {
@@ -114,17 +231,9 @@ const REQUEST_COL_SIZE = {
   ko: { priority: 85, attempts: 75, requester: 90 },
   en: { priority: 124, attempts: 96, requester: 108 },
 } as const;
-const MIN_REQUEST_ID_LENGTH = 8;
-
-function requestIdPrefix(id: string, pageIds: string[]) {
-  let length = MIN_REQUEST_ID_LENGTH;
-  while (length < id.length && pageIds.some(other => other !== id && other.startsWith(id.slice(0, length)))) {
-    length += 1;
-  }
-  return id.slice(0, length);
-}
 
 export function RequestsScreen(props: ScreenProps & { fixedRound?: { id: string; seq: number }; register?: boolean; /** The screen's name from the host (the menu label); the package default when absent. */ title?: string }) {
+  const ids = useHostIds();
   const { lang, tx } = useHostText();
   const { api, ui, canRound, selection, setSelection, title } = props;
   const [state, setState] = usePageValue(props, 'state', 'all');
@@ -137,7 +246,7 @@ export function RequestsScreen(props: ScreenProps & { fixedRound?: { id: string;
   const [modelError, setModelError] = useState(false);
   function commitModel() {
     const value = modelDraft.text.trim();
-    const valid = value === '' || /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
+    const valid = value === '' || ids.isUuid(value);
     setModelError(!valid);
     if (valid) setModelId(value);
   }
@@ -150,7 +259,6 @@ export function RequestsScreen(props: ScreenProps & { fixedRound?: { id: string;
   const q = api.useRead<Page<RequestRow>>('requests', { page, pageSize: 25, ...(state === 'all' ? {} : { states: [state] }), ...(priority === 'all' ? {} : { priority: Number(priority) }), ...(modelId ? { modelId } : {}), ...(from ? { from: requestPeriodInstant(from) ?? from } : {}), ...(to ? { to: requestPeriodInstant(to) ?? to } : {}) });
   const ready = q.status === 'done' ? q.data : null;
   const rows = ready?.rows ?? [];
-  const pageIds = rows.map(row => row.id);
   const filtered = state !== 'all' || priority !== 'all' || !!modelId || !!from || !!to;
   function clearFilters() {
     if (props.setState) props.setState({ state: undefined, priority: undefined, modelId: undefined, requestedFrom: undefined, requestedTo: undefined, page: undefined });
@@ -162,12 +270,10 @@ export function RequestsScreen(props: ScreenProps & { fixedRound?: { id: string;
     {/* ReadView draws only the pending and failed reads; the 0-row guidance is the table's own empty action, so the table is mounted once for every state (its filter popover never remounts) and says it once. */}
     <ReadView query={q}>{() => null}</ReadView>
     {ui.table({ title: tx(requestsText.title), filterKey: JSON.stringify([state, priority, modelId, from, to, page]), rows, emptyAction: ready ? <div className="grid w-full min-w-0 grid-cols-1 justify-items-start gap-2"><p role="status" className="text-sm text-text-secondary">{filtered ? tx(requestsText.emptyFiltered) : tx(requestsText.empty)}</p>{filtered ? <Button variant="secondary" size="toolbar" onClick={clearFilters}>{tx(requestsText.clearFilters)}</Button> : null}</div> : undefined, activeRowId: selection, preferenceKey: 'log-lifecycle-requests', loading: q.status === 'loading', pageControls, pagination: <Pager page={page} total={ready?.total ?? 0} onChange={setPage} />, columns: [
-      { id: 'request', size: 110, header: tx(requestsText.colRequest), sortable: false, cell: r => {
-        const prefix = requestIdPrefix(r.id, pageIds);
-        return <Button variant="link" size="toolbar" wrapText={prefix.length > MIN_REQUEST_ID_LENGTH} className="max-w-full text-left" onClick={() => setSelection(r.id)}><span className="min-w-0 font-mono text-xs">{prefix}</span></Button>;
-      } },
+      { id: 'request', size: 110, header: tx(requestsText.colRequest), sortable: false, cell: r => <Button variant="link" size="toolbar" className="max-w-full text-left" title={r.id} onClick={() => setSelection(r.id)}><span className="min-w-0 font-mono text-xs">{ids.shortId(r.id)}</span></Button> },
       { id: 'model', size: 125, header: tx(requestsText.colModelSw), sortable: false, cell: r => <div><p>{r.modelCode}</p><p className="text-xs text-text-muted">SW {r.softwareLabel ?? tx(sharedText.unassigned)}</p></div> },
       { id: 'round', size: 70, header: 'Round', sortable: false, cell: r => r.roundSeq },
+      { id: 'engineProfile', size: 160, header: tx(requestsText.engineProfile), sortable: false, cell: r => <span className="whitespace-pre-wrap break-normal wrap-anywhere">{engineProfileLabel(r.engineProfileRef, tx(requestsText.noEngineProfile))}</span> },
       { id: 'priority', size: REQUEST_COL_SIZE[lang].priority, header: tx(requestsText.priority), sortable: false, cell: r => `${r.priority}${r.immediate ? tx(requestsText.immediateTag) : ''}` },
       { id: 'state', size: 130, header: tx(requestsText.colState), sortable: false, cell: r => <StateBadge value={r.state} /> },
       { id: 'progress', size: 160, header: tx(requestsText.colProgress), sortable: false, cell: r => <div className="text-xs"><p>{r.state === 'queued' ? tx(requestsText.queuedMinutes(Math.max(0, Math.floor((Date.now() - Date.parse(r.createdAt)) / 60000)))) : r.state === 'claimed' ? (STATE_TEXT.running ? tx(STATE_TEXT.running) : 'running') : tx(requestsText.ended)}</p><p className="text-text-muted">{tx(requestsText.heartbeatPrefix)}{r.lastHeartbeatAt ? <FeatureTimestamp at={r.lastHeartbeatAt} notation="list" /> : tx(requestsText.none)}</p></div> },

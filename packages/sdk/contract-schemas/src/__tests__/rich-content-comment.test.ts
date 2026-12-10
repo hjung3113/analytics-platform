@@ -37,9 +37,36 @@ describe('normalizeCommentDocument', () => {
     });
   });
 
-  it('rejects nodes outside the comment surface', () => {
-    const doc = { type: 'doc', content: [{ type: 'heading', attrs: { level: 1 }, content: [{ type: 'text', text: 'x' }] }] };
-    expect(normalizeCommentDocument(doc)).toMatchObject({ ok: false, field: 'bodyRichContent' });
+  // Decided change (#3764 WP-5a): `heading` is part of the one document format, so this test now pins nodes that still
+  // need a validating write path (mention, attachmentRef, image) instead of `heading`.
+  it.each([
+    { type: 'mention', attrs: { actor_id: '22222222-2222-4222-8222-222222222222' } },
+    { type: 'attachmentRef', attrs: { id: '00000000-0000-4000-8000-000000000001' } },
+    { type: 'image', attrs: { id: '00000000-0000-4000-8000-000000000001' } },
+    { type: 'unknownBlock' },
+  ])('rejects nodes outside the comment surface: %j', (node) => {
+    expect(normalizeCommentDocument({ type: 'doc', content: [node] })).toMatchObject({ ok: false, field: 'bodyRichContent' });
+  });
+
+  it('accepts the structural document set and stores its plain text, a table as TSV', () => {
+    const cell = (type: string, value: string) => ({ type, content: [{ type: 'paragraph', content: [{ type: 'text', text: value }] }] });
+    const doc = { type: 'doc', content: [
+      { type: 'heading', attrs: { level: 2 }, content: [{ type: 'text', text: '제목' }] },
+      { type: 'blockquote', content: [{ type: 'paragraph', content: [{ type: 'text', text: '인용' }] }] },
+      { type: 'table', content: [
+        { type: 'tableRow', content: [cell('tableHeader', '장비'), cell('tableHeader', '상태')] },
+        { type: 'tableRow', content: [cell('tableCell', 'EQ-A'), cell('tableCell', '정상')] },
+      ] },
+      { type: 'paragraph', content: [{ type: 'text', text: '끝', marks: [{ type: 'underline' }, { type: 'highlight', attrs: { color: 'info' } }] }] },
+    ] };
+    expect(normalizeCommentDocument(doc)).toEqual({ ok: true, body: '제목\n인용\n장비\t상태\nEQ-A\t정상\n끝', bodyRichContent: doc });
+  });
+
+  it('counts a table by its plain text, the TAB between cells included, against the body limit', () => {
+    const cell = (value: string) => ({ type: 'tableCell', content: [{ type: 'paragraph', content: [{ type: 'text', text: value }] }] });
+    const table = (first: string, second: string) => ({ type: 'doc', content: [{ type: 'table', content: [{ type: 'tableRow', content: [cell(first), cell(second)] }] }] });
+    expect(normalizeCommentDocument(table('a'.repeat(2000), 'b'.repeat(1999)))).toMatchObject({ ok: true });
+    expect(normalizeCommentDocument(table('a'.repeat(2000), 'b'.repeat(2000)))).toEqual({ ok: false, field: 'body', code: 'too_long' });
   });
 
   it('requires a document and some text', () => {

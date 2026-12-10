@@ -5,7 +5,8 @@
  * `index.ts`; the write actions (`itemActions.ts`, #1197 s3a) change this same store through the mutators at the end.
  */
 import { all, byId } from './store';
-import type { ItemActivityEntry, ItemRelation, RowReference } from '../endpoints';
+import type { RowReference } from '@ap/contracts';
+import type { ItemActivityEntry, ItemRelation } from '../endpoints';
 
 export type ItemRec = {
   id: string; itemNo: number; ownerModelId: string | null; ownerSoftwareId: string | null;
@@ -14,13 +15,16 @@ export type ItemRec = {
   comments: CommentRec[];
   /** Files linked by `itemAttachFiles` (#3808 f), oldest first: the one store `itemDetail.files`, the 첨부 activity entries and the `attachment` evidence check read. */
   attachments: ItemFileRec[];
+  attachmentDeletions?: ItemFileDeletion[];
   /** The module / event targets each revision is about (#1196 f), by revision number; a revise that sends none carries the previous revision's. */
   subjects: Record<number, SubjectRec[]>;
 };
 /** A comment as stored: its row citations as written (#3808 f); the activity read adds each file's name and state. */
 export type CommentRec = Omit<Extract<ItemActivityEntry, { kind: 'comment' }>, 'references'> & { references: RowReference[] };
 /** One file linked to an Item (the server's `knowledge_item` attachment): `actorId` linked it (always its uploader), `at` is the link time. */
-export type ItemFileRec = { attachmentId: string; fileName: string; sizeBytes: number; sha256: string; actorId: string; at: string };
+export type ItemFileRec = { attachmentId: string; fileName: string; sizeBytes: number; sha256: string; actorId: string; at: string; archived?: boolean };
+export type ItemFileDeletion = { id: string; attachmentId: string; actorId: string; at: string; reason: string };
+export const activeItemFiles = (item: ItemRec) => item.attachments.filter(file => !file.archived);
 export type SubjectRec = { modelId: string; targetKind: 'module' | 'event'; targetKey: string; subjectRelation: 'about' | 'context'; specRevNoAtLink: number | null };
 export type RevisionRec = {
   revisionNo: number; title: string; typeCode: string; observation: string | null; expected: string | null;

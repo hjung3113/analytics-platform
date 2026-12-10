@@ -5,7 +5,7 @@
  * key (a forged `userId`, `author`, `at`) rejects the call.
  */
 import { DATA_FILE_MIME_TYPES, DATA_FILE_SNIFF_BYTES, dataFileContentMismatch, dataFileExtension, sha256Hex, PEOPLE_LOOKUP_MAX, UPLOAD_FILE_MAX_BYTES_BY_PROFILE, PREFERENCE_KEYS_MAX, PREFERENCE_KEY_PATTERN, PREFERENCE_REQUEST_MAX_BYTES, PREFERENCE_VALUE_MAX_BYTES, PortError } from '@ap/contracts';
-import type { ActionResponse, ApiResponse, DeleteNoticeInput, FieldError, GroupMember, JsonValue, Notice, NoticeListPage, PreferencesImport, PreferencesPatch, PreferencesSnapshot, SaveNoticeInput, UploadFileInput, UploadedFile } from '@ap/contracts';
+import type { ActionResponse, ApiResponse, DeleteNoticeInput, FieldError, GroupMember, JsonValue, Notice, NoticeListPage, PreferencesImport, PreferencesPatch, PreferencesSnapshot, RestoreNoticeInput, SaveNoticeInput, UploadFileInput, UploadedFile } from '@ap/contracts';
 import { checkScope, getRole, getScenario, nextCorrelation, defaultDelay, sleep } from '../server';
 import { activeWorld, type RoleId } from '../world';
 import { isBareUuid } from '../access/uuid';
@@ -22,7 +22,9 @@ function pin(opts?: ServiceOptions): Pinned {
   const role = opts?.role ?? getRole();
   return { role, userId: activeWorld().users[role].role, scenario: getScenario() };
 }
-const wait = (pinned: Pinned, signal: AbortSignal | undefined, opts?: ServiceOptions) => sleep((opts?.latency ?? defaultDelay(DEFAULT_LATENCY_MS)) + (pinned.scenario === 'slow' ? 2200 : 0), signal);
+const serviceDelay = (pinned: Pinned, opts?: ServiceOptions) =>
+  (opts?.latency ?? defaultDelay(DEFAULT_LATENCY_MS)) + (pinned.scenario === 'slow' ? 2200 : 0);
+const wait = (pinned: Pinned, signal: AbortSignal | undefined, opts?: ServiceOptions) => sleep(serviceDelay(pinned, opts), signal);
 const baseOf = (): Base => ({ correlationId: nextCorrelation(), data: null, trust: null, assessments: [] });
 
 /** The scenario outcome an envelope read answers before looking at the request, or null for normal service. */
@@ -148,7 +150,7 @@ export async function lookupPeople(ids: readonly string[], signal?: AbortSignal,
 
 // ───────────────────────────── notices ─────────────────────────────
 
-type StoredNotice = Notice & { revision: number; authorId: string; createdAt: string };
+type StoredNotice = Notice & { revision: number; authorId: string; createdAt: string; deletedAt?: string };
 const SEED: readonly StoredNotice[] = [
   { id: 'N-mock-1', title: { ko: '정기 점검 안내', en: 'Scheduled maintenance' }, content: { ko: '이번 주말 점검이 있습니다.', en: 'Maintenance this weekend.' }, scopeId: null, until: '2026-10-01T00:00:00', version: 'v1', revision: 1, authorId: 'admin', createdAt: '2026-09-20T09:00:00Z' },
   { id: 'N-mock-2', title: { ko: 'MEM 마스터 정정', en: 'MEM master correction' }, content: { ko: '지난 7일 값이 달라질 수 있습니다.', en: 'The last 7 days may change.' }, scopeId: 'MEM', until: '2026-09-01T00:00:00', version: 'v1', revision: 1, authorId: 'admin', createdAt: '2026-08-20T09:00:00Z' },
@@ -172,7 +174,7 @@ export async function listNotices(signal?: AbortSignal, opts?: ServiceOptions): 
   const failed = scenarioFail(pinned.scenario);
   if (failed) return { ...base, ...failed };
   // A site-targeted notice is data of that site: a user without a grant there does not read it (targeting is not authorization).
-  const items = pinned.scenario === 'empty' ? [] : notices.filter(row => row.scopeId === null || checkScope(pinned.role, row.scopeId).status === 'valid').map(toNotice);
+  const items = pinned.scenario === 'empty' ? [] : notices.filter(row => !row.deletedAt && (row.scopeId === null || checkScope(pinned.role, row.scopeId).status === 'valid')).map(toNotice);
   return items.length === 0 ? { ...base, outcome: 'empty' } : { ...base, outcome: 'ok', data: { items } };
 }
 
@@ -217,7 +219,7 @@ function answer<T>(outcome: ActionResponse<T>['outcome'], over: Partial<ActionRe
 }
 
 /** Shared write judgment: permission → scenario → shape → replay → version → apply. Never throws for a judged request. */
-async function noticeWrite<T extends Notice | { id: string }>(input: unknown, signal: AbortSignal | undefined, opts: ServiceOptions | undefined, check: (input: unknown) => FieldError[], apply: (pinned: Pinned, input: Record<string, unknown>) => ActionResponse<T>): Promise<ActionResponse<T>> {
+async function noticeWrite<T extends Notice | { id: string }>(input: unknown, signal: AbortSignal | undefined, opts: ServiceOptions | undefined, operation: 'notice.save' | 'notice.delete' | 'notice.restore', check: (input: unknown) => FieldError[], apply: (pinned: Pinned, input: Record<string, unknown>) => ActionResponse<T>): Promise<ActionResponse<T>> {
   const pinned = pin(opts);
   await wait(pinned, signal, opts);
   if (!hasPermission(pinned.role, WRITE_PERMISSION)) return answer<T>('forbidden', { message: `No permission ${WRITE_PERMISSION}` });
@@ -228,7 +230,9 @@ async function noticeWrite<T extends Notice | { id: string }>(input: unknown, si
   const body = input as Record<string, unknown>;
   const { idempotencyKey: _key, ...rest } = body;
   const recordKey = `${pinned.userId}\0${String(body['idempotencyKey']).toLowerCase()}`;
-  const fingerprint = canonical(rest);
+  // Like the real server's request hash: the operation is part of the fingerprint, so delete and restore with one key
+  // and an identical body are a reuse, never each other's replay.
+  const fingerprint = canonical({ operation, input: rest });
   const seen = replays.get(recordKey);
   if (seen) {
     // Same key, other input is a client bug: the stored answer is for the first request only.
@@ -241,14 +245,14 @@ async function noticeWrite<T extends Notice | { id: string }>(input: unknown, si
 }
 
 export const saveNotice = (input: SaveNoticeInput, signal?: AbortSignal, opts?: ServiceOptions): Promise<ActionResponse<Notice>> =>
-  noticeWrite<Notice>(input, signal, opts, checkSave, (pinned, body) => {
+  noticeWrite<Notice>(input, signal, opts, 'notice.save', checkSave, (pinned, body) => {
     const draft = { title: body['title'] as Notice['title'], content: body['content'] as Notice['content'], scopeId: body['scopeId'] as string | null, until: body['until'] as string };
     if (typeof body['id'] !== 'string') {
       const stored: StoredNotice = { ...draft, id: `N-mock-${noticeSeq++}`, version: 'v1', revision: 1, authorId: pinned.userId, createdAt: new Date().toISOString() };
       notices = [...notices, stored];
       return answer('ok', { data: toNotice(stored), version: stored.version });
     }
-    const index = notices.findIndex(row => row.id === body['id']);
+    const index = notices.findIndex(row => row.id === body['id'] && !row.deletedAt);
     if (index < 0) return answer('not_found');
     const current = notices[index]!;
     if (current.version !== body['expectedVersion']) return answer('conflict', { version: current.version });
@@ -259,12 +263,28 @@ export const saveNotice = (input: SaveNoticeInput, signal?: AbortSignal, opts?: 
   });
 
 export const deleteNotice = (input: DeleteNoticeInput, signal?: AbortSignal, opts?: ServiceOptions): Promise<ActionResponse<{ id: string }>> =>
-  noticeWrite<{ id: string }>(input, signal, opts, checkDelete, (_pinned, body) => {
-    const current = notices.find(row => row.id === body['id']);
+  noticeWrite<{ id: string }>(input, signal, opts, 'notice.delete', checkDelete, (_pinned, body) => {
+    const current = notices.find(row => row.id === body['id'] && !row.deletedAt);
     if (!current) return answer('not_found');
     if (current.version !== body['expectedVersion']) return answer('conflict', { version: current.version });
-    notices = notices.filter(row => row !== current);
-    return answer('ok', { data: { id: current.id }, version: current.version });
+    const revision = current.revision + 1;
+    notices = notices.map(row => (row === current ? { ...row, deletedAt: new Date().toISOString(), revision, version: `v${revision}` } : row));
+    return answer('ok', { data: { id: current.id }, version: `v${revision}` });
+  });
+
+/** Undoes the soft delete: the row loses `deletedAt`, its revision rises again, and it is listed again. */
+/** Like the real server (#3764): the answer, and so its receipt, holds ids and revision only, never the notice body. */
+export const restoreNotice = (input: RestoreNoticeInput, signal?: AbortSignal, opts?: ServiceOptions): Promise<ActionResponse<{ id: string }>> =>
+  noticeWrite<{ id: string }>(input, signal, opts, 'notice.restore', checkDelete, (_pinned, body) => {
+    const index = notices.findIndex(row => row.id === body['id']);
+    if (index < 0 || !notices[index]!.deletedAt) return answer('not_found');
+    const current = notices[index]!;
+    if (current.version !== body['expectedVersion']) return answer('conflict', { version: current.version });
+    const revision = current.revision + 1;
+    const { deletedAt: _deleted, ...rest } = current;
+    const stored: StoredNotice = { ...rest, revision, version: `v${revision}` };
+    notices = notices.map((row, i) => (i === index ? stored : row));
+    return answer('ok', { data: { id: current.id }, version: stored.version });
   });
 
 // ───────────────────────────── file upload ─────────────────────────────
@@ -283,18 +303,25 @@ const UUID_V4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f
 let uploads: UploadedFile[] = [];
 let uploadSeq = 1;
 const uploadReplays = new Map<string, { fingerprint: string; answer: ActionResponse<UploadedFile> }>();
-/** The bytes of each stored file and the user who uploaded it: the store is unlinked, so only that user reads it back (ADR-0140 §6). */
+/** The bytes of each stored file and the user who uploaded it (ADR-0140 §6). */
 const uploadContents = new Map<string, { owner: string; bytes: Uint8Array }>();
-export function resetUploads() { uploads = []; uploadSeq = 1; uploadReplays.clear(); uploadContents.clear(); }
+const claimedUploads = new Set<string>();
+export function resetUploads() { uploads = []; uploadSeq = 1; uploadReplays.clear(); uploadContents.clear(); claimedUploads.clear(); }
 export const storedUploads = (): readonly UploadedFile[] => uploads;
 /** A stored upload as a consuming action reads it by id. */
 export type UploadContent = UploadedFile & { bytes: Uint8Array };
-/** The file `id` for `role` when that role uploaded it; null for an unknown id or another user's upload (the server answers both alike). */
+/** Only the uploader can link an unclaimed file. Claimed, foreign and unknown ids all read back as null. */
 export function readUploadAs(role: RoleId, id: string): UploadContent | null {
+  if (claimedUploads.has(id)) return null;
   const content = uploadContents.get(id);
   const file = uploads.find(upload => upload.id === id);
   if (!content || !file || content.owner !== activeWorld().users[role].role) return null;
   return { ...file, bytes: content.bytes.slice() };
+}
+
+/** Synchronous attach handlers call this after validating the entire batch. Archive does not release a claim. */
+export function claimUploads(ids: readonly string[]) {
+  for (const id of ids) claimedUploads.add(id);
 }
 
 /** The real server's name rule: no path separators or control characters, at most 255 UTF-8 bytes, never empty. */
@@ -340,12 +367,27 @@ async function uploadSha256(buffer: ArrayBuffer, bytes: Uint8Array): Promise<str
 
 export async function uploadFile(input: UploadFileInput, signal?: AbortSignal, opts?: ServiceOptions): Promise<ActionResponse<UploadedFile>> {
   const pinned = pin(opts);
-  await wait(pinned, signal, opts);
+  const delay = serviceDelay(pinned, opts);
+  const report = input?.onProgress;
+  if (typeof report === 'function' && input.file instanceof Blob && input.file.size > 0 && delay > 0) {
+    const bytes = input.file.size;
+    const progressTimers = [0.25, 0.5, 0.75].map(fraction =>
+      setTimeout(() => report(Math.floor(bytes * fraction), bytes), delay * fraction));
+    try {
+      await sleep(delay, signal);
+      report(bytes, bytes);
+    } finally {
+      for (const timer of progressTimers) clearTimeout(timer);
+    }
+  } else {
+    await sleep(delay, signal);
+  }
   if (pinned.scenario === 'error') return answer<UploadedFile>('error', { message: '상류 요청이 실패했습니다' });
   if (pinned.scenario === 'forbidden') return answer<UploadedFile>('forbidden', { message: '권한이 회수되었습니다(시나리오)' });
   const body: unknown = input;
   if (!isPlain(body)) return answer<UploadedFile>('invalid', { fieldErrors: [{ path: [], code: 'invalid' }] });
-  const errors: FieldError[] = Object.keys(body).filter(key => !['file', 'name', 'idempotencyKey', 'profile'].includes(key)).map(key => ({ path: [key], code: 'unknown_key' }));
+  const errors: FieldError[] = Object.keys(body).filter(key => !['file', 'name', 'idempotencyKey', 'profile', 'onProgress'].includes(key)).map(key => ({ path: [key], code: 'unknown_key' }));
+  if (report !== undefined && typeof report !== 'function') errors.push({ path: ['onProgress'], code: 'invalid' });
   const profile = body['profile'] === undefined ? 'default' : body['profile'];
   const dataFile = profile === 'data-file';
   if (profile !== 'default' && !dataFile) errors.push({ path: ['profile'], code: 'invalid' });
@@ -383,7 +425,7 @@ export async function uploadFile(input: UploadFileInput, signal?: AbortSignal, o
     if (seen.fingerprint !== fingerprint) return answer<UploadedFile>('conflict', { message: 'Idempotency-Key was used with a different file' });
     return { ...seen.answer, replayed: true };
   }
-  const stored: UploadedFile = { id: `F-mock-${uploadSeq++}`, name, size: file.size, mimeType, ...(sha256 === undefined ? {} : { sha256 }) };
+  const stored: UploadedFile = { id: `f11e0000-0000-4000-8000-${(uploadSeq++).toString(16).padStart(12, '0')}`, name, size: file.size, mimeType, ...(sha256 === undefined ? {} : { sha256 }) };
   uploads = [...uploads, stored];
   uploadContents.set(stored.id, { owner: pinned.userId, bytes });
   const result = answer<UploadedFile>('ok', { data: stored });

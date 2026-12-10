@@ -102,6 +102,15 @@
   border-radius: calc(var(--radius-md) - 2px);
 }
 
+/* Plain text a person wrote (a comment, a description, a reason): keeps its line breaks, breaks Korean between words
+ * (DESIGN.md, #1167) and wraps a long unbroken token (a path, URL or hash) inside the box (UI-01). Rich content gets the
+ * same word breaking on the renderer root. */
+@utility user-text {
+  white-space: pre-wrap;
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+
 /* Private QueryView frame values. Canvas owners use the top-level Panel recipe;
  * a painted surface clears the inherited frame for its descendants. */
 @utility ap-query-loading-frame {
@@ -203,18 +212,21 @@
   .rich-content pre {
     white-space: pre-wrap;
   }
-  :is(.rich-editor[data-surface="voc-description"] .ProseMirror, .rich-content[data-rich-extended]) {
+  :is(.rich-editor[data-surface="voc-description"] .ProseMirror, .rich-content[data-rich-typography]) {
     @apply text-sm leading-relaxed break-keep;
     p { @apply my-2; }
-    h1 { @apply mt-4 mb-2 text-xl font-semibold; }
-    h2 { @apply mt-4 mb-2 text-lg font-semibold; }
-    h3 { @apply mt-3 mb-2 text-base font-semibold; }
     :is(ul, ol) { @apply my-2; }
-    blockquote { @apply my-3 border-l border-border-strong pl-3 text-text-secondary; }
-    hr { @apply my-4 border-border-subtle; }
     pre { @apply my-3 rounded-md bg-surface-popover p-3 font-mono text-xs whitespace-pre-wrap; }
     code { @apply rounded-sm bg-surface-popover font-mono; }
     img { @apply my-2 max-w-full h-auto rounded-md; }
+  }
+  /* Structural blocks: every surface that carries them, editor and reader alike (`data-rich-extended`); the typography above stays with the VOC description. */
+  :is(.rich-editor[data-rich-extended] .ProseMirror, .rich-content[data-rich-extended]) {
+    h1 { @apply mt-4 mb-2 text-xl font-semibold; }
+    h2 { @apply mt-4 mb-2 text-lg font-semibold; }
+    h3 { @apply mt-3 mb-2 text-base font-semibold; }
+    blockquote { @apply my-3 border-l border-border-strong pl-3 text-text-secondary; }
+    hr { @apply my-4 border-border-subtle; }
     table { @apply my-3 w-full border-collapse table-fixed; }
     th, td { @apply relative border border-border-strong p-2 align-top wrap-anywhere; }
     th { @apply bg-surface-row-selected text-left font-semibold; }
@@ -242,7 +254,7 @@
 }
 
 /* Pasted colwidths can exceed the available box even when cell text wraps. */
-.rich-editor[data-surface="voc-description"] .ProseMirror .tableWrapper,
+.rich-editor[data-rich-extended] .ProseMirror .tableWrapper,
 .rich-content[data-rich-extended] [data-rich-table-scroll] {
   @apply overflow-x-auto scrollbar-panel;
 }
@@ -319,9 +331,36 @@
   overflow-wrap: anywhere;
 }
 
+/* Engine DOM: writing breaks Korean between words, as reading does (UI-02). Unlayered like the rule above, on the editable root
+ * (ProseMirror always sets `contenteditable`, also read-only). Tiptap's `white-space: break-spaces` stays, so typed line
+ * breaks and trailing spaces, the caret and the selection are untouched. */
+.rich-editor .ProseMirror[contenteditable] {
+  word-break: keep-all;
+}
+
 /* Editor-only gutter: the stacked 28px handle controls remain inside clipping scroll hosts.
  * Read-view rendering and surfaces without block controls keep their existing inset. */
 .rich-editor [data-rich-gutter] .ProseMirror {
   padding-inline-start: calc(var(--spacing) * 9);
   padding-block-end: calc(var(--spacing) * 10);
+}
+
+/* Reader: the «표 복사» control lives in a zero-height row above each table, so it never covers a cell. It shows while the table is
+ * hovered or the control has focus and stays focusable when hidden (opacity, never display). */
+.rich-content [data-rich-table-copy-host] {
+  position: relative;
+  height: 0;
+}
+.rich-content [data-rich-table-copy-bar] {
+  position: absolute;
+  inset-inline-end: 0;
+  bottom: calc(var(--spacing) * 1);
+  z-index: 1;
+  opacity: 0;
+}
+.rich-content [data-rich-table-copy-host]:hover [data-rich-table-copy-bar],
+.rich-content [data-rich-table-copy-host]:focus-within [data-rich-table-copy-bar],
+.rich-content [data-rich-table-copy-host]:has(+ [data-rich-table-scroll]:hover) [data-rich-table-copy-bar],
+.rich-content [data-rich-table-copy-bar][data-copied] {
+  opacity: 1;
 }

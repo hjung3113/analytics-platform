@@ -128,7 +128,7 @@ export const TASK_REQUEST_STATUS_LABELS: Record<TaskRequestStatus, string> = {
   converted: 'Task 전환됨',
 };
 
-// Keep these Korean labels aligned with platform/improvement-items/src/copy.ts; the package boundary forbids importing menu copy here.
+// Keep these Korean labels aligned with platform/improvement-items/src/messages.ts; the package boundary forbids importing menu copy here.
 export const IMPROVEMENT_ITEM_STATUS_LABELS: Record<'open' | 'in_progress' | 'done' | 'verified' | 'dropped', string> = {
   open: '문제 기록',
   in_progress: '조치 중',

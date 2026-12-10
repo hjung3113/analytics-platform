@@ -14,6 +14,6 @@ describe('useMe with a partial API barrel mock', () => {
     const error = new Error('unexpected request failure');
 
     expect(options.retry(0, error)).toBe(false);
-    expect(options.retryDelay(1, error)).toBe(500);
+    expect(options.retryDelay(1, error)).toBe(2_000);
   });
 });

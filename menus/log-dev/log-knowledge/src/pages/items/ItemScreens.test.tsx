@@ -300,6 +300,22 @@ describe('기술 Item detail', () => {
     expect((screen.getByRole('button', { name: '검증 상태 변경' }) as HTMLButtonElement).disabled).toBe(false);
   });
 
+  it('keeps the publisher as part of the revision button and names activity actors as plain text (#3764)', async () => {
+    mountDetail(idOf(1));
+    await screen.findByRole('heading', { name: '챔버 압력 로그 지연' }, slow);
+    const list = await findDetailSection('리비전');
+    const button = within(list).getByRole('button', { name: /r3.*사용자 actor-aa/ });
+    expect(button.hasAttribute('aria-describedby')).toBe(false);
+    const activity = document.querySelector<HTMLElement>('[data-detail-region="activity"]')!;
+    await waitFor(() => expect(within(activity).getAllByText('사용자 actor-aa').length).toBeGreaterThan(1));
+    for (const name of [...within(list).getAllByText('사용자 actor-aa'), ...within(activity).getAllByText('사용자 actor-aa')]) {
+      expect(name.hasAttribute('tabindex')).toBe(false);
+      expect(name.hasAttribute('title')).toBe(false);
+      expect(name.hasAttribute('aria-describedby')).toBe(false);
+    }
+    for (const region of [list, activity]) expect(region.textContent).not.toContain('actor-aaaa-1111');
+  });
+
   it('selecting a revision writes ?rev= and marks the current one', async () => {
     mountDetail(idOf(1));
     await screen.findByRole('heading', { name: '챔버 압력 로그 지연' }, slow);
@@ -428,12 +444,32 @@ describe('기술 Item detail names people (3763i Q44)', () => {
     window.history.replaceState(null, '', `/log/knowledge/items/${idOf(1)}?v=1`);
     mountWith({ registry, adapter: named, ui: <ItemDetail params={{ itemId: idOf(1) }} /> });
     await screen.findByRole('heading', { name: '챔버 압력 로그 지연' }, slow);
-    await waitFor(() => expect(screen.getAllByTitle('actor-aaaa-1111', { exact: true })[0]?.textContent).toBe('김개발'));
-    const titled = (id: string) => screen.getAllByTitle(id, { exact: true }).map(el => el.textContent);
-    expect(new Set(titled('actor-aaaa-1111'))).toEqual(new Set(['김개발']));
-    expect(titled('admin')).toEqual(['나']);
-    expect(new Set(titled('actor-bbbb-2222'))).toEqual(new Set(['사용자 actor-bb']));
+    const creator = screen.getByText(/· r3 · 작성/);
+    const revisions = within(await findDetailSection('리비전'));
+    await waitFor(() => {
+      expect(within(creator).getAllByText('김개발')).toHaveLength(1);
+      expect(revisions.getAllByRole('listitem')).toHaveLength(3);
+      for (const revision of ['r1', 'r2', 'r3']) {
+        const row = revisions.getByRole('button', { name: new RegExp(`^${revision} `) });
+        expect(within(row).getAllByText('김개발')).toHaveLength(1);
+      }
+      const activity = activityEntries();
+      const expected = [
+        ['r1', '김개발'], ['r2', '김개발'], ['r3', '김개발'],
+        ['현장 로그에서 같은 현상을 확인', '사용자 actor-bb'],
+        ['두 번째 설비에서도 재현', '사용자 actor-bb'],
+        ['정비 이력과 맞지 않는다는 이견', '사용자 actor-bb'],
+        ['원인 조사 시작', '나'],
+      ] as const;
+      expect(activity).toHaveLength(expected.length);
+      for (const [entry, name] of expected) {
+        const rows = activity.filter(row => within(row).queryByText(entry));
+        expect(rows).toHaveLength(1);
+        expect(within(rows[0]!).getAllByText(name)).toHaveLength(1);
+      }
+    }, slow);
+    for (const id of ['actor-aaaa-1111', 'admin', 'actor-bbbb-2222']) expect(screen.queryByTitle(id, { exact: true })).toBeNull();
     // One lookup for the screen: the detail and the later activity page each ask only what is new, so every id is asked once.
-    expect(asked.flatMap(call => call.ids).sort()).toEqual(['actor-aaaa-1111', 'actor-bbbb-2222', 'admin']);
+    await waitFor(() => expect(asked.flatMap(call => call.ids).sort()).toEqual(['actor-aaaa-1111', 'actor-bbbb-2222', 'admin']), slow);
   });
 });

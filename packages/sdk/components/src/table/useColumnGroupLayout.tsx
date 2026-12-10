@@ -108,11 +108,12 @@ export function useColumnGroupLayout<T>({ table, model, sizing, fitWidth, column
       const beforeBackground = row.body ? cn(row.active ? 'before:to-surface-row-selected' : 'before:to-surface-card', 'group-hover:before:to-surface-row-hover group-aria-selected:before:to-surface-row-selected') : 'before:to-surface-sunken';
       const afterBackground = row.body ? cn(row.active ? 'after:to-surface-row-selected' : 'after:to-surface-card', 'group-hover:after:to-surface-row-hover group-aria-selected:after:to-surface-row-selected') : 'after:to-surface-sunken';
       return <div key={unit.id} ref={pan.handleRef} role="none" data-column-group-clip data-group-id={unit.id} data-pan-left={edge.left} data-pan-right={edge.right}
-        className={cn(background, groupEdgeIds.has(first.id) && GROUP_EDGE, group.max > 0 && 'cursor-grab group-data-[column-group-panning=true]/pan-table:cursor-grabbing', edge.left && cn(FADE_BASE, 'before:left-0 before:z-[3] before:bg-linear-to-l', beforeBackground), edge.right && cn('after:pointer-events-none after:absolute after:inset-y-0 after:right-0 after:z-[3] after:w-5 after:from-transparent after:bg-linear-to-r after:content-[""]', afterBackground))}
+        className={cn('flex', background, groupEdgeIds.has(first.id) && GROUP_EDGE, group.max > 0 && 'cursor-grab group-data-[column-group-panning=true]/pan-table:cursor-grabbing', edge.left && cn(FADE_BASE, 'before:left-0 before:z-[3] before:bg-linear-to-l', beforeBackground), edge.right && cn('after:pointer-events-none after:absolute after:inset-y-0 after:right-0 after:z-[3] after:w-5 after:from-transparent after:bg-linear-to-r after:content-[""]', afterBackground))}
         // eslint-disable-next-line shadcn/no-inline-styles -- declared group width, pin offset and clip behavior come from runtime layout
         style={{ width, overflow: 'clip', flexShrink: 0, touchAction: 'pan-y', position: first.getIsPinned() === 'left' ? 'sticky' : 'relative', left: first.getIsPinned() === 'left' ? leftOffset(first) : undefined, zIndex: first.getIsPinned() ? 2 : undefined }}>
+        {/* The clip box is flex so this strip, and its cells, stretch to the full row height when a cell outside the group wraps (#3764). */}
         {/* eslint-disable-next-line shadcn/no-inline-styles -- all group cells share one visual pan offset without changing their roles or order */}
-        <div role="none" className="flex" style={{ transform: `translateX(calc(-1 * var(${group.variable}, 0px)))` }}>{cells}</div>
+        <div role="none" className="flex shrink-0" style={{ transform: `translateX(calc(-1 * var(${group.variable}, 0px)))` }}>{cells}</div>
       </div>;
     });
   return { pan, tableWidth, widthOf, displayedSize, lineClass, cellStyle, groupHeadStyle, renderCells };

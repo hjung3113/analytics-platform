@@ -20,6 +20,7 @@
     "src/modules/platform-saved-views/__tests__/text-drift.test.ts",
     "src/modules/platform-share-snapshots/__tests__/service.integration.test.ts",
     "src/modules/platform-address-states/__tests__/service.integration.test.ts",
+    "src/__tests__/modelImportContract.test.ts",
     "src/modules/log-knowledge/__tests__/catalog-menu-drift.test.ts",
     "src/modules/log-knowledge/__tests__/item-comment-activity.integration.test.ts",
     "src/modules/log-knowledge/__tests__/item-comment-references-menu-drift.test.ts",
@@ -29,8 +30,10 @@
     "src/modules/log-explorer/__tests__/menu-source-row-drift.test.ts",
     "src/modules/log-lifecycle/__tests__/issue-state-menu-drift.test.ts",
     "src/modules/log-lifecycle/__tests__/validation-issue-references-menu-drift.test.ts",
+    "src/modules/log-lifecycle/__tests__/validation-issue-file-menu-drift.test.ts",
     "src/modules/log-lifecycle/__tests__/request-queue.integration.test.ts",
     "src/modules/log-lifecycle/__tests__/contract-chain.integration.test.ts",
+    "src/modules/log-lifecycle/__tests__/vf-followup-worker.integration.test.ts",
     "src/test-support/__tests__/synthetic-datasets-pg.test.ts",
     "src/__tests__/synthetic-datasets.pg.test.ts"
   ]

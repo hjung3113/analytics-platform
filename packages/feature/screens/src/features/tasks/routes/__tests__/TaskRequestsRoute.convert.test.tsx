@@ -485,7 +485,7 @@ describe('TaskRequestsRoute conversion priority labels', () => {
     fireEvent.change(screen.getByRole('textbox', { name: '마감일' }), {
       target: { value: '2026-09-30' },
     });
-    await chooseOption('Milestone', milestoneForRequestSystem.title);
+    await chooseOption('마일스톤', milestoneForRequestSystem.title);
     fireEvent.click(screen.getByTestId('task-request-convert-submit'));
 
     await waitFor(() =>
@@ -809,7 +809,7 @@ describe('TaskRequestsRoute conversion milestone picker', () => {
 
   it('B3a offers None plus the milestones of the request primary 시스템', async () => {
     await openConvertForm();
-    const options = await readOptions('Milestone');
+    const options = await readOptions('마일스톤');
     const optionNames = options.map((option) => option.textContent?.trim());
     expect(optionNames).toEqual(['없음', milestoneForRequestSystem.title]);
     expect(optionNames).not.toContain(milestoneForOtherSystem.title);
@@ -820,7 +820,7 @@ describe('TaskRequestsRoute conversion milestone picker', () => {
 
   it('B3a submits the selected milestone id to convertTaskRequest', async () => {
     await openConvertForm();
-    await chooseOption('Milestone', milestoneForRequestSystem.title);
+    await chooseOption('마일스톤', milestoneForRequestSystem.title);
     fireEvent.click(screen.getByTestId('task-request-convert-submit'));
     await waitFor(() => {
       expect(api.convertTaskRequest).toHaveBeenCalledWith(
@@ -896,8 +896,8 @@ describe('TaskRequestsRoute conversion milestone picker', () => {
         new ApiError(403, { code: 'permission.denied', message: 'finding.manage required' }),
       );
     const { queryClient } = await openConvertFormReturnsClient();
-    const select = screen.getByRole('combobox', { name: 'Milestone' });
-    await chooseOption('Milestone', milestoneForRequestSystem.title);
+    const select = screen.getByRole('combobox', { name: '마일스톤' });
+    await chooseOption('마일스톤', milestoneForRequestSystem.title);
 
     await queryClient.invalidateQueries({
       queryKey: ['milestones', taskRequest.primary_managed_system_id],
@@ -930,19 +930,19 @@ describe('TaskRequestsRoute conversion milestone picker', () => {
       })
       .mockRejectedValue(new ApiError(500, { code: 'internal.unexpected', message: 'boom' }));
     const { queryClient } = await openConvertFormReturnsClient();
-    await chooseOption('Milestone', milestoneForRequestSystem.title);
+    await chooseOption('마일스톤', milestoneForRequestSystem.title);
 
     await queryClient.invalidateQueries({
       queryKey: ['milestones', taskRequest.primary_managed_system_id],
     });
 
     // A generic outage is not a permission denial.
-    expect(await screen.findByText('Milestone 목록을 불러올 수 없습니다.')).toBeInTheDocument();
+    expect(await screen.findByText('마일스톤 목록을 불러올 수 없습니다.')).toBeInTheDocument();
     expect(screen.queryByText('finding.manage required')).not.toBeInTheDocument();
 
     // None is an explicit choice, not a retained selection: the form stays
     // usable and converts without a Milestone.
-    await chooseOption('Milestone', '없음');
+    await chooseOption('마일스톤', '없음');
     fireEvent.click(screen.getByTestId('task-request-convert-submit'));
     await waitFor(() => {
       expect(api.convertTaskRequest).toHaveBeenCalledWith(
@@ -972,8 +972,8 @@ describe('TaskRequestsRoute conversion milestone picker', () => {
         new ApiError(403, { code: 'permission.denied', message: 'finding.manage required' }),
       );
     const { queryClient } = await openConvertFormReturnsClient();
-    const select = screen.getByRole('combobox', { name: 'Milestone' });
-    await chooseOption('Milestone', milestoneForRequestSystem.title);
+    const select = screen.getByRole('combobox', { name: '마일스톤' });
+    await chooseOption('마일스톤', milestoneForRequestSystem.title);
 
     await queryClient.invalidateQueries({
       queryKey: ['milestones', taskRequest.primary_managed_system_id],
@@ -1026,8 +1026,8 @@ describe('TaskRequestsRoute conversion milestone picker', () => {
       })
       .mockResolvedValue({ items: [] });
     const { queryClient } = await openConvertFormReturnsClient();
-    const select = screen.getByRole('combobox', { name: 'Milestone' });
-    await chooseOption('Milestone', milestoneForRequestSystem.title);
+    const select = screen.getByRole('combobox', { name: '마일스톤' });
+    await chooseOption('마일스톤', milestoneForRequestSystem.title);
 
     await queryClient.invalidateQueries({
       queryKey: ['milestones', taskRequest.primary_managed_system_id],

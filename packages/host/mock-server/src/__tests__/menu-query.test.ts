@@ -3,7 +3,7 @@ import { defineEndpoint, type Capability, type ContextKey, type EndpointSpec, ty
 import { createMockAdapter } from '../adapter';
 import { defineMockEndpoint, MockRegistrationError, MockRequestError, serveEndpoint, type AnyMockEndpoint, type MockEndpoint } from '../query/endpoints';
 import { EQUIPMENT, type RoleId } from '../world';
-import { getRole, setRole, setScenario } from '../server';
+import { getRole, setEndpointOutcome, setRole, setScenario, subscribeServer } from '../server';
 
 type Params = { term: string; page?: number };
 const PERIOD = { from: '2026-09-25T09:00:00', to: '2026-09-26T09:00:00' };
@@ -86,6 +86,68 @@ it('applies an endpoint fixed-equipment cap after checking access and leaves an 
   expect(await serveEndpoint(endpoints, cappedRequest, undefined, { ...options, role: 'viewer' })).toMatchObject({ outcome: 'forbidden' });
   const unrestricted = await serveEndpoint(endpoints, { ...cappedRequest, endpoint: uncapped.spec.id }, undefined, options);
   expect(unrestricted).toMatchObject({ outcome: 'ok', data: { ids: selection } });
+});
+
+it.each(['empty', 'too_large', 'forbidden'] as const)('overrides only the named endpoint with %s until cleared', async outcome => {
+  const target = makeSpec();
+  const peer = makeSpec('analytics.peer');
+  const endpoints = new Map([[target.id, mockEndpoint(target)], [peer.id, { ...mockEndpoint(peer), mart: false }]]);
+  const read = (id: string) => serveEndpoint(endpoints, request(id), undefined, { role: 'engineer', latency: 0 });
+  const listener = vi.fn();
+  const unsubscribe = subscribeServer(listener);
+  try {
+    setEndpointOutcome(peer.id, outcome);
+    expect(listener).toHaveBeenCalledTimes(1);
+    expect(await read(peer.id)).toMatchObject({ outcome, data: null });
+    expect((await read(target.id)).outcome).toBe('ok');
+    if (outcome === 'empty') {
+      expect((await read(peer.id)).assessments.map(assessment => assessment.kind)).toEqual(peer.kinds);
+    }
+    setScenario('error');
+    expect((await read(peer.id)).outcome).toBe(outcome);
+    expect((await read(target.id)).outcome).toBe('error');
+    setScenario('normal');
+    listener.mockClear();
+    setEndpointOutcome(peer.id, null);
+    expect(listener).toHaveBeenCalledTimes(1);
+    expect((await read(peer.id)).outcome).toBe('ok');
+  } finally {
+    unsubscribe();
+    setEndpointOutcome(peer.id, null);
+  }
+});
+
+it.each(['ok', 'error'] as const)('preserves the next mart read when forcing over a partial %s turn', async turn => {
+  const target = makeSpec();
+  const peer = makeSpec('analytics.peer');
+  const endpoints = new Map([[target.id, mockEndpoint(target)], [peer.id, mockEndpoint(peer)]]);
+  const read = async (id: string) => (await serveEndpoint(endpoints, request(id), undefined, { role: 'engineer', latency: 0 })).outcome;
+  setScenario('partial');
+  // The global counter may already be on either turn.
+  if (await read(target.id) !== turn) expect(await read(target.id)).toBe(turn);
+  const next = await read(peer.id);
+  expect([turn, next].sort()).toEqual(['error', 'ok']);
+  try {
+    setEndpointOutcome(target.id, 'forbidden');
+    expect(await read(target.id)).toBe('forbidden');
+    expect(await read(peer.id)).toBe(next);
+  } finally {
+    setEndpointOutcome(target.id, null);
+  }
+});
+
+it('keeps the explicit empty-set envelope when empty is forced on a declared mart read', async () => {
+  const spec = makeSpec('analytics.detail', { context: { time: 'apply', selection: 'apply' } });
+  const handle = vi.fn(() => ({ ids: [] }));
+  const endpoints = new Map([[spec.id, mockEndpoint(spec, handle)]]);
+  try {
+    setEndpointOutcome(spec.id, 'empty');
+    const reply = await serveEndpoint(endpoints, request(spec.id, { scopeId: 'MEM', ...PERIOD, selection: [] }), undefined, { role: 'engineer', latency: 0 });
+    expect(reply).toMatchObject({ outcome: 'empty', data: null, assessments: [], trust: null });
+    expect(handle).not.toHaveBeenCalled();
+  } finally {
+    setEndpointOutcome(spec.id, null);
+  }
 });
 
 describe('serveEndpoint request validation', () => {
@@ -997,4 +1059,62 @@ it('enforces endpoint.requires in addition to spec.permission', async () => {
   } finally {
     perms.splice(0, perms.length, ...kept);
   }
+});
+
+it('uses endpoint response metadata only for a well-formed answer and masks unknown status', async () => {
+  const spec = makeSpec('analytics.synthetic');
+  const trust = { updatedAt: '2026-09-25T00:00:00Z', dataThrough: null, coverage: 0, provisional: false, source: 'synthetic' };
+  const assessments = [
+    { kind: 'collection', state: 'unknown', reason: 'source_unavailable' },
+    { kind: 'coverage', state: 'clear', statusSource: 'synthetic', observedAt: trust.updatedAt },
+  ] as const;
+  const responseMetadata = vi.fn(() => ({ trust, assessments: [...assessments] }));
+  const endpoint = defineMockEndpoint(spec, { handle: () => ({ rows: [null] }), responseMetadata });
+  const map = new Map<string, AnyMockEndpoint>([[spec.id, endpoint]]);
+  const ask = () => serveEndpoint(map, request(spec.id));
+
+  expect(await ask()).toMatchObject({ trust, assessments });
+  expect(responseMetadata).toHaveBeenCalledWith({ rows: [null] });
+  setScenario('unknown_status');
+  expect(await ask()).toMatchObject({
+    trust: { ...trust, coverage: null },
+    assessments: spec.kinds.map(kind => ({ kind, state: 'unknown', reason: 'source_unavailable' })),
+  });
+  responseMetadata.mockClear();
+  setScenario('malformed');
+  expect(await ask()).toMatchObject({ outcome: 'ok', trust: null });
+  expect(responseMetadata).not.toHaveBeenCalled();
+});
+
+it('keeps the engine envelope when a metadata callback returns a wider response', async () => {
+  const spec = makeSpec('analytics.wide-metadata');
+  const data = { rows: [42] };
+  const widerResponse = {
+    outcome: 'error', data: null, correlationId: 'callback-id', message: 'callback message', trust: null, assessments: [],
+  };
+  const endpoint = defineMockEndpoint(spec, { handle: () => data, responseMetadata: () => widerResponse });
+  const result = await serveEndpoint(new Map([[spec.id, endpoint]]), request(spec.id), undefined, { latency: 0 });
+
+  expect(result.outcome).toBe('ok');
+  expect(result.data).toEqual(data);
+  expect(result.correlationId).toMatch(/^corr-/);
+  expect(result).not.toHaveProperty('message');
+});
+
+it.each(['normal', 'unknown_status'] as const)('uses each declared kind once with incomplete or duplicate evidence (%s)', async scenario => {
+  setScenario(scenario);
+  const spec = makeSpec('analytics.incomplete-evidence');
+  const coverage = { kind: 'coverage', state: 'clear', statusSource: 'synthetic', observedAt: '2026-09-25T00:00:00Z' } as const;
+  const assessments = [
+    coverage,
+    { ...coverage, statusSource: 'duplicate' },
+    { kind: 'processing_delay', state: 'unknown', reason: 'check_failed' } as const,
+  ];
+  const endpoint = defineMockEndpoint(spec, { handle: () => ({ rows: [42] }), responseMetadata: () => ({ trust: null, assessments }) });
+  const result = await serveEndpoint(new Map([[spec.id, endpoint]]), request(spec.id), undefined, { latency: 0 });
+
+  expect(result.assessments).toEqual([
+    { kind: 'collection', state: 'unknown', reason: 'source_unavailable' },
+    scenario === 'normal' ? coverage : { kind: 'coverage', state: 'unknown', reason: 'source_unavailable' },
+  ]);
 });

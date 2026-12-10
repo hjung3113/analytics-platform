@@ -1,4 +1,4 @@
-import type { GroupMember, Result, SavedViewDraft, SavedViewKey, SavedViewStore } from '@ap/contracts';
+import { randomUuidV4, type GroupMember, type Result, type SavedViewDraft, type SavedViewKey, type SavedViewStore } from '@ap/contracts';
 import { commandGeneration, plainCall, TransportError, type CallContext } from '../calls/calls.js';
 import { isSavedViewCommand, responseGuards, withinCommandBounds, type SavedViewOp } from './guards.js';
 
@@ -31,11 +31,15 @@ const settle = (sending: Promise<Sent>): Promise<Settled> =>
 export function createHttpSavedViews(context: CallContext): { store: SavedViewStore; importLocal: ImportLocal } {
   const actor = (): string => context.store.session().user.id;
 
-  /** Sends one command with the current CSRF token (reads included); never resent. Resolves the guarded value or rejects with a TransportError. */
+  /** Sends one command with the current CSRF token (reads included). Resolves the guarded value or rejects with a TransportError. */
   async function post(op: SavedViewOp, fields: Record<string, unknown>, signal?: AbortSignal): Promise<Sent> {
     const body = { version: 1, op, ...fields };
     if (!isSavedViewCommand(body)) throw new TransportError(withinCommandBounds(body) ? 'invalid_command' : 'command_too_large', '');
-    const reply = await plainCall(context, { method: 'POST', path: SAVED_VIEW_COMMANDS_PATH, body }, { csrf: true, signal });
+    const canRetryLegacy = op === 'remove' && fields['idempotencyKey'] !== undefined && fields['expectedVersion'] === undefined;
+    const reply = await plainCall(context, { method: 'POST', path: SAVED_VIEW_COMMANDS_PATH, body }, {
+      csrf: true, signal,
+      ...(canRetryLegacy ? { commandSchemaRejectionMessage: 'invalid saved view command' } : {}),
+    });
     if (!responseGuards[op](reply.value)) throw new TransportError('invalid_response', reply.correlationId);
     return { value: reply.value, correlationId: reply.correlationId };
   }
@@ -67,8 +71,15 @@ export function createHttpSavedViews(context: CallContext): { store: SavedViewSt
     if (key && key.userId !== actor()) return { ok: false, reason: 'forbidden' };
     const generation = context.store.generation();
     if (generation === null) return unavailable;
-    const outcome = await settle(post(op, fields));
     try {
+      const body = op === 'remove' && fields['idempotencyKey'] === undefined
+        ? { ...fields, idempotencyKey: randomUuidV4() } : fields;
+      let outcome = await settle(post(op, body));
+      // The previous strict v1 route rejects the extra key before executing the command.
+      if (!outcome.ok && outcome.error instanceof TransportError && outcome.error.code === 'command_schema_rejected'
+        && context.store.generation() === generation) {
+        outcome = await settle(post('remove', { id: fields['id'] }));
+      }
       return sameSession(generation, outcome) as Result<T>;
     } catch (error) {
       if (error instanceof TransportError) {
@@ -86,7 +97,8 @@ export function createHttpSavedViews(context: CallContext): { store: SavedViewSt
     get: (id) => read(null, 'get', { id }, null),
     save: (draft) => write('save', { draft }),
     update: (id, patch, opts) => write('update', { id, patch, expectedVersion: opts.expectedVersion }),
-    remove: (id) => write('remove', { id }),
+    remove: (id, opts) => write('remove', { id, ...opts }),
+    restore: (id, opts) => write('restore', { id, ...opts }),
     setDefault: (key, id) => write('setDefault', { key: wireKey(key), id }, key),
     getDefaultId: (key) => read(key, 'getDefaultId', { key: wireKey(key) }, null),
     setVisibility: (id, visibility, opts) => write('setVisibility', { id, visibility, expectedVersion: opts.expectedVersion }),

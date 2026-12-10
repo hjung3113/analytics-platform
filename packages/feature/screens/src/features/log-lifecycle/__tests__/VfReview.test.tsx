@@ -28,7 +28,8 @@ function setup(initial: Record<string, string> = {}, read: (params: Record<strin
     const [state, setState] = useState(initial);
     const props: ScreenProps = {
       ui, state, actorId: 'actor', canProject: false, canRound: false, canGate: true, setSelection: vi.fn(),
-      setState: patch => setState(old => Object.fromEntries(Object.entries({ ...old, ...patch }).filter((entry): entry is [string, string] => entry[1] !== undefined))),
+      // The host calls a write's `onWritten` once it lands (`ScreenProps.setState`).
+      setState: (patch, options) => { setState(old => Object.fromEntries(Object.entries({ ...old, ...patch }).filter((entry): entry is [string, string] => entry[1] !== undefined))); options?.onWritten?.(); },
       api: {
         useRead: <T,>(name: string, params: Record<string, unknown>, enabled = true): ReadState<T> => {
           const values: Record<string, unknown> = { roundDetail: round, requests: { rows: [request], total: 1 }, requestDetail: request, ruleResults: { rows: [], total: 0 }, validationIssues: { rows: [] } };
@@ -54,6 +55,18 @@ it('defaults to 결과·결함', () => {
 it.each([0, 4])('displays a badge only with a nonzero count (%i)', pending => {
   setup({}, () => done({ ...base, counts: { ...base.counts, pending } }));
   expect(tab()).toHaveTextContent(pending ? '로그 검증 항목4' : /^로그 검증 항목$/);
+});
+
+it('marks only an item whose stored reason must be re-entered', () => {
+  const row = (itemId: string, reasonReentryRequired: boolean) => ({
+    itemId, itemKind: 'single', reviewKind: 'defect_candidate', reviewState: 'decidable', stale: false, pending: false, waitingReason: null,
+    currentDecision: { decisionId: `d-${itemId}`, choice: 'confirm', actor: { id: 'a', displayName: '검토자' }, recordedAt: '2026-12-01T00:20:00Z', version: 1 },
+    previousDecision: null, decisionVersion: 1, reasonReentryRequired,
+  });
+  setup({ view: 'vf-review' }, () => done({ ...base, rows: [row('VF-LEGACY', true), row('VF-VALID', false)] }));
+  const [, legacy, valid] = panel().getAllByRole('row').map(element => within(element));
+  expect(legacy?.getByText('사유 다시 입력 필요')).toBeVisible();
+  expect(valid?.queryByText('사유 다시 입력 필요')).toBeNull();
 });
 
 it('has a distinct no-snapshot state', () => {

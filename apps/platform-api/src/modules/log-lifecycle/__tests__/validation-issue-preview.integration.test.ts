@@ -7,12 +7,15 @@
 import { randomUUID } from 'node:crypto';
 
 import { attachmentPreviewSchema } from '@ap/contract-schemas';
+import ExcelJS from 'exceljs';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
 import { loadConfig } from '../../../config.js';
 import { type DbHandle, createDb } from '../../../db/client.js';
+import type { StorageReadRange } from '../../../lib/storage/index.js';
 import { SESSION_COOKIE_NAME } from '../../../middleware/require-session.js';
+import { createPreviewResumeCodec } from '../../attachments/preview-resume.js';
 import { buildServer } from '../../../server.js';
 import { insertActorRow } from '../../../test-support/actor-fixtures.js';
 import { loginAs } from '../../../test-support/auth.js';
@@ -34,11 +37,11 @@ interface Answer { outcome: string; data: unknown; message?: string }
 
 describe.skipIf(!APP_URL || !MIGRATE_URL || !WORKSPACE)('validation issue file preview (#3807 c1)', () => {
   const storage = memoryStorage();
-  const storageReads: string[] = [];
+  const storageReads: Array<{ key: string; range: StorageReadRange | undefined }> = [];
   const read = storage.get.bind(storage);
-  storage.get = async (key) => {
-    storageReads.push(key);
-    return read(key);
+  storage.get = async (key, range, signal) => {
+    storageReads.push({ key, range });
+    return read(key, range, signal);
   };
 
   let app: FastifyInstance;
@@ -67,8 +70,8 @@ describe.skipIf(!APP_URL || !MIGRATE_URL || !WORKSPACE)('validation issue file p
     const boot = await app.inject({ method: 'GET', url: '/api/v1/platform/bootstrap', headers: { cookie: `${SESSION_COOKIE_NAME}=${session}` } });
     return { id, cookie: session, csrf: boot.json<{ csrfToken: string }>().csrfToken };
   }
-  async function preview(params: Record<string, unknown>, who: Person = viewer): Promise<Answer> {
-    const res = await app.inject({ method: 'POST', url: '/api/v1/menu-query', headers: cookie(who), payload: { endpoint: ENDPOINT, context: {}, params } });
+  async function preview(params: Record<string, unknown>, who: Person = viewer, server: FastifyInstance = app): Promise<Answer> {
+    const res = await server.inject({ method: 'POST', url: '/api/v1/menu-query', headers: cookie(who), payload: { endpoint: ENDPOINT, context: {}, params } });
     expect(res.statusCode, res.body).toBe(200);
     return res.json<Answer>();
   }
@@ -77,11 +80,13 @@ describe.skipIf(!APP_URL || !MIGRATE_URL || !WORKSPACE)('validation issue file p
   const readAudits = async (id: string) => (await sql("select actor_id, subject_type, detail from core.audit_log where event_type = 'attachment_read' and subject_id = $1 order by created_at", [id])).rows;
 
   /** A hashed data-file upload of `by` with its bytes in storage, still unlinked. */
-  async function upload(by: Person, name = 'evidence.csv', bytes = CSV): Promise<string> {
+  async function upload(by: Person, name = 'evidence.csv', bytes: string | Buffer = CSV): Promise<string> {
     const id = randomUUID();
     const key = `${WORKSPACE}/${id}/${name}`;
-    await storage.put({ key, bytes: Buffer.from(bytes), mimeType: 'text/csv' });
-    await sql("insert into voc.voc_attachments (id, name, size_bytes, mime_type, storage_key, uploaded_by_actor_id, sha256, intake_profile) values ($1,$2,$3,'text/csv',$4,$5,$6,'data-file')", [id, name, bytes.length, key, by.id, H('c')]);
+    const mimeType = name.endsWith('.xlsx') ? 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' : 'text/csv';
+    const body = Buffer.from(bytes);
+    await storage.put({ key, bytes: body, mimeType });
+    await sql("insert into voc.voc_attachments (id, name, size_bytes, mime_type, storage_key, uploaded_by_actor_id, sha256, intake_profile) values ($1,$2,$3,$4,$5,$6,$7,'data-file')", [id, name, body.length, mimeType, key, by.id, H('c')]);
     attachments.push(id);
     return id;
   }
@@ -175,6 +180,53 @@ describe.skipIf(!APP_URL || !MIGRATE_URL || !WORKSPACE)('validation issue file p
     });
   });
 
+  it('passes the text continuation through menu-query and audits the resumed window', async () => {
+    const { issueId, fileId } = await issueWithFile();
+    const params = { ...window(issueId, fileId), limit: 2 };
+    const first = await preview(params);
+    const data = attachmentPreviewSchema.parse(first.data);
+    expect(data).toMatchObject({ format: 'text', nextFrom: 3, resume: expect.any(String) });
+    if (data.format !== 'text' || !data.resume || data.nextFrom === null) throw new Error('expected a text continuation');
+
+    const readsBeforeResume = storageReads.length;
+    const resumed = await preview({ ...params, from: data.nextFrom, resume: data.resume });
+    expect(resumed).toMatchObject({ outcome: 'ok', data: { rows: [{ row: 3, cells: ['synthetic-b', '2'] }], nextFrom: null } });
+    const offset = Buffer.byteLength(`name,value\n${CELL_TEXT},1\n`);
+    const key = `${WORKSPACE}/${fileId}/evidence.csv`;
+    expect(storageReads.slice(readsBeforeResume)).toEqual([
+      { key, range: { start: offset - 1, end: offset } },
+      { key, range: { start: offset } },
+    ]);
+    expect((await readAudits(fileId)).map(audit => audit.detail.window)).toEqual([{ from: 1, limit: 2 }, { from: 3, limit: 2 }]);
+  });
+
+  it('signs the continuation with ATTACHMENT_PREVIEW_RESUME_KEY and never with the IdP client secret (rq16 Q64)', async () => {
+    const { issueId, fileId } = await issueWithFile();
+    const params = { ...window(issueId, fileId), limit: 2 };
+    const file = { attachmentId: fileId, sha256: H('c'), size: Buffer.byteLength(CSV) };
+    const idpSecret = 'synthetic-idp-client-secret-not-an-app-key';
+    const resumeKey = 'synthetic-preview-resume-key-0123456789';
+    const { ATTACHMENT_PREVIEW_RESUME_KEY: _fromEnvironment, ...base } = loadConfig();
+    // The token a server assembled from this config hands out, read through its own menu-query.
+    const continuation = async (config: ReturnType<typeof loadConfig>) => {
+      const server = await buildServer({ config, dbHandle: db, storage });
+      try {
+        await server.ready();
+        const data = attachmentPreviewSchema.parse((await preview(params, viewer, server)).data);
+        if (data.format !== 'text' || !data.resume || data.nextFrom === null) throw new Error('expected a text continuation');
+        return { from: data.nextFrom, resume: data.resume, delimiter: 'comma' as const };
+      } finally {
+        await server.close();
+      }
+    };
+
+    const keyed = await continuation({ ...base, OIDC_CLIENT_SECRET: idpSecret, ATTACHMENT_PREVIEW_RESUME_KEY: resumeKey });
+    expect(createPreviewResumeCodec(resumeKey).decode(file, keyed)).not.toBeNull();
+    expect(createPreviewResumeCodec(idpSecret).decode(file, keyed)).toBeNull();
+    const unkeyed = await continuation({ ...base, OIDC_CLIENT_SECRET: idpSecret });
+    expect(createPreviewResumeCodec(idpSecret).decode(file, unkeyed)).toBeNull();
+  });
+
   it('writes exactly one body-free attachment_read row per preview, with the window and before any byte is read', async () => {
     const { issueId, fileId } = await issueWithFile();
     expect(await readAudits(fileId)).toEqual([]);
@@ -227,11 +279,34 @@ describe.skipIf(!APP_URL || !MIGRATE_URL || !WORKSPACE)('validation issue file p
     expect(await readAudits(fileId)).toEqual([]);
   });
 
-  it('answers preview.unsupported for an .xlsx without reading its bytes, after the gate and its audit', async () => {
-    const { issueId, fileId } = await issueWithFile(visible, 'evidence.xlsx');
-    expect(await preview(window(issueId, fileId))).toMatchObject({ outcome: 'error', data: null, message: 'preview.unsupported' });
-    expect(storageReads).toEqual([]);
-    expect(await readAudits(fileId)).toHaveLength(1);
+  it('reads an XLSX sheet through the menu after writing exactly one body-free audit row', async () => {
+    const workbook = new ExcelJS.Workbook();
+    workbook.addWorksheet('First').getCell('A1').value = 'first';
+    workbook.addWorksheet('Later').getCell('B7').value = CELL_TEXT;
+    const issueId = await seedIssue(visible);
+    const fileId = await upload(writer, 'evidence.xlsx', Buffer.from(await workbook.xlsx.writeBuffer()));
+    await attach(issueId, fileId);
+    const observedAudits: number[] = [];
+    const get = storage.get.bind(storage);
+    storage.get = async key => {
+      observedAudits.push((await readAudits(fileId)).length);
+      return get(key);
+    };
+    try {
+      const answer = await preview({ ...window(issueId, fileId), sheet: 'Later', from: 4, limit: 1 });
+      expect(answer.outcome, JSON.stringify(answer)).toBe('ok');
+      expect(attachmentPreviewSchema.parse(answer.data)).toMatchObject({
+        format: 'sheet', sheet: 'Later', sheets: [{ name: 'First' }, { name: 'Later' }],
+        rows: [{ row: 7, cells: ['', CELL_TEXT] }], nextFrom: null,
+      });
+      expect(observedAudits).toEqual([1]);
+      expect(storageReads).toHaveLength(1);
+      expect(await readAudits(fileId)).toEqual([
+        { actor_id: viewer.id, subject_type: 'attachment', detail: { attachment_id: fileId, parent_kind: 'validation_issue', parent_id: issueId, via: 'preview', window: { from: 4, limit: 1 } } },
+      ]);
+    } finally {
+      storage.get = get;
+    }
   });
 
   it('fails the preview when the read audit cannot be written, and reads no byte', async () => {

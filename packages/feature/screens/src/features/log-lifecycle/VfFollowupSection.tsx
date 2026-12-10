@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type MouseEvent } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type MouseEvent, type ReactNode } from 'react';
 import { AlertTriangle, Check, Clock3, Minus, X } from 'lucide-react';
 import {
   AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader,
@@ -8,7 +8,9 @@ import { FeatureTimestamp } from '../../components/FeatureTimestamp';
 import type { LifecycleApi, ReadState, ScreenProps, WriteResult } from './contracts';
 import { WriteError } from './presentation';
 import { vfReasonTooLong, vfReasonValidationError } from './VfReviewConflict';
-import { sharedText } from './messages';
+import { requestsText, sharedText } from './messages';
+import { useHostIds } from '../../lib/host/host-seam';
+import { CopyEvidenceButton } from './CopyEvidenceButton';
 import { vfText } from './VfReview.messages';
 import type { VfFollowup, VfReference, VfReview, VfRow, VfTarget } from './VfReview.types';
 import type { VfFollowupWrite, VfWriteController } from './VfWriteController';
@@ -26,6 +28,7 @@ const FOLLOWUP_STATE_META: Record<VfFollowup['state'], { tone: Tone; Icon: typeo
   failed: { tone: 'danger', Icon: X },
   expired: { tone: 'warning', Icon: AlertTriangle },
   cancelled: { tone: 'neutral', Icon: Minus },
+  reason_reentry_required: { tone: 'warning', Icon: AlertTriangle },
 };
 
 /** Computes creation block reasons for «검토 묶음 적용» and «재병합 요청» from one shared rule. */
@@ -102,21 +105,26 @@ function VfFollowupStateBadge({ entry }: { entry: VfFollowup }) {
   return <StatusBadge tone={tone}><Icon className="size-3" aria-hidden />{label}</StatusBadge>;
 }
 
+function FollowupRequestLabel({ entry }: { entry: VfFollowup }) {
+  const { isUuid, shortId } = useHostIds();
+  const { tx } = useHostText();
+  if (!isUuid(entry.requestedByActorId)) return entry.requestedByActorId;
+  return <span title={entry.followupId}>{tx(requestsText.colRequest)} {shortId(entry.followupId, { style: 'prefix' })}</span>;
+}
+
 function VfReportControl({ reportRef, isApplySucceeded, resolveVfReport }: {
   reportRef: VfReference | null; isApplySucceeded: boolean; resolveVfReport?: ScreenProps['resolveVfReport'] | undefined;
 }) {
   const { tx } = useHostText();
-  if (!isApplySucceeded && !reportRef) return null;
+  if (!reportRef) return isApplySucceeded ? <span className="text-xs text-text-secondary">{tx(vfText.reportUnavailable)}</span> : null;
   const link = approvedReportHref(resolveVfReport, reportRef);
-  if (link) {
-    return <Button asChild variant="link" size="toolbar">
+  return <div className="grid min-w-0 gap-1">
+    {link && <Button asChild variant="link" size="toolbar" className="justify-self-start">
       <a href={link.href} {...(link.external ? { target: '_blank', rel: 'noopener noreferrer' } : {})}>{tx(vfText.report)}</a>
-    </Button>;
-  }
-  if (reportRef) {
-    return <span className="break-all font-mono text-xs text-text-secondary">{tx(vfText.reportRefUnavailable(reportRef.locator))}</span>;
-  }
-  return <span className="text-xs text-text-secondary">{tx(vfText.reportUnavailable)}</span>;
+    </Button>}
+    <span className="break-all font-mono text-xs text-text-secondary">{link ? reportRef.locator : tx(vfText.reportRefUnavailable(reportRef.locator))}</span>
+    <CopyEvidenceButton key={reportRef.locator} text={reportRef.locator} label={tx(vfText.copyReportLocation)} />
+  </div>;
 }
 
 function blockedFromQuery(query: ReadState<VfReview>): VfFollowupBlock | null {
@@ -128,13 +136,13 @@ type MissingPage = { rows: VfRow[]; nextCursor: string | null; verdictRevision: 
 
 function MissingPageRead({ api, params, onWithdraw, onPage, onError }: {
   api: LifecycleApi; params: Record<string, unknown>;
-  onWithdraw(reason: VfFollowupBlock): void;
+  onWithdraw(reason: VfFollowupBlock, notice?: ReactNode, label?: ReactNode): void;
   onPage(page: MissingPage): void;
   onError(code?: string): void;
 }) {
   const query = api.useRead<VfReview>('vfReviewItems', params);
   const blocked = blockedFromQuery(query);
-  useLayoutEffect(() => { if (blocked) onWithdraw(blocked); }, [blocked, onWithdraw]);
+  useLayoutEffect(() => { if (blocked) onWithdraw(blocked, query.notice, query.noticeLabel); }, [blocked, onWithdraw, query.notice, query.noticeLabel]);
   const reported = useRef(false);
   useEffect(() => {
     if (blocked || reported.current) return;
@@ -160,8 +168,9 @@ type MissingState = { rows: VfRow[]; cursor?: string; status: VfMissingStatus; r
  */
 function VfMissingExcludedItems({ api, target, missingCount, verdictRevision, decisionSetDigest, onStatus, onStale, onWithdraw }: {
   api: LifecycleApi; target: VfTarget; missingCount: number; verdictRevision: string; decisionSetDigest: string;
-  onStatus(status: VfMissingStatus): void; onStale(): void; onWithdraw(reason: VfFollowupBlock): void;
+  onStatus(status: VfMissingStatus): void; onStale(): void; onWithdraw(reason: VfFollowupBlock, notice?: ReactNode, label?: ReactNode): void;
 }) {
+  const { shortUuidsIn } = useHostIds();
   const { tx } = useHostText();
   const [state, setState] = useState<MissingState>({ rows: [], status: 'loading', restarted: false, step: 0 });
   const [stale, setStale] = useState(false);
@@ -196,7 +205,7 @@ function VfMissingExcludedItems({ api, target, missingCount, verdictRevision, de
     {state.status === 'loading' && !stale ? <MissingPageRead key={state.step} api={api}
       params={{ ...target, exceptions: ['missing'], limit: MISSING_PAGE_LIMIT, ...(state.cursor ? { cursor: state.cursor } : {}) }}
       onWithdraw={onWithdraw} onPage={onPage} onError={onError} /> : null}
-    {state.rows.map(row => <li key={`missing:${row.itemId}`}><span className="font-mono text-xs">{row.itemId}</span> · {tx(vfText.kindLabel[row.reviewKind])} · {tx(vfText.filters.missing)}</li>)}
+    {state.rows.map(row => <li key={`missing:${row.itemId}`}><span className="font-mono text-xs" title={row.itemId}>{shortUuidsIn(row.itemId)}</span> · {tx(vfText.kindLabel[row.reviewKind])} · {tx(vfText.filters.missing)}</li>)}
     {remaining > 0 ? <li className="text-text-secondary">{tx(vfText.missingExcludedCount(remaining))}</li> : null}
     {state.status === 'loading' ? <li role="status" className="text-text-secondary">{tx(vfText.missingLoading)}</li> : null}
     {state.status === 'failed' ? <li role="alert" className="flex flex-wrap items-center gap-2 text-text-danger-label">
@@ -272,7 +281,7 @@ function FollowupStatusRow({ open, lastApply, updateNeeded, canRequestFollowup, 
     return <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs" role="status">
       <span>{tx(vfText.requestKind[open.kind])}</span>
       <VfFollowupStateBadge entry={open} />
-      <span className="text-text-secondary">{open.requestedByActorId} · <FeatureTimestamp at={open.createdAt} notation="summary" /></span>
+      <span className="text-text-secondary"><FollowupRequestLabel entry={open} /> · <FeatureTimestamp at={open.createdAt} notation="summary" /></span>
       {canRequestFollowup ? <Button type="button" size="toolbar" variant="secondary" disabled={locked} onClick={event => onCancel(open, event)}>{tx(vfText.cancel)}</Button> : null}
     </div>;
   }
@@ -300,8 +309,9 @@ export function VfFollowupSection({ api, target, review, roundOpen, writes, reso
   writes: VfWriteController;
   resolveVfReport?: ScreenProps['resolveVfReport'] | undefined;
   applyShortcut?: { trigger: HTMLElement | null; seq: number } | null | undefined;
-  onWithdraw(reason: VfFollowupBlock): void;
+  onWithdraw(reason: VfFollowupBlock, notice?: ReactNode, label?: ReactNode): void;
 }) {
+  const { shortUuidsIn } = useHostIds();
   const { lang, tx } = useHostText();
   const disabledReasonId = useId();
   const cancelReasonId = useId();
@@ -414,7 +424,7 @@ export function VfFollowupSection({ api, target, review, roundOpen, writes, reso
     setCancelTarget(entry);
   }
 
-  const cancelReasonError = vfReasonValidationError(cancelReason, lang, vfText.cancelReasonRequired);
+  const cancelReasonError = vfReasonValidationError(cancelReason, lang, vfText.cancelReasonRequired, 'codePoint');
   function handleConfirmCancel(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setCancelChecked(true);
@@ -444,7 +454,7 @@ export function VfFollowupSection({ api, target, review, roundOpen, writes, reso
             {history.map(entry => <li key={entry.followupId} className="flex flex-wrap items-center gap-1.5">
               <span>{tx(vfText.requestKind[entry.kind])}</span>
               <VfFollowupStateBadge entry={entry} />
-              <span className="text-text-secondary">{entry.requestedByActorId} · <FeatureTimestamp at={entry.createdAt} notation="summary" /></span>
+              <span className="text-text-secondary"><FollowupRequestLabel entry={entry} /> · <FeatureTimestamp at={entry.createdAt} notation="feed" /></span>
               {entry.late ? <span className="text-xs text-text-secondary">{tx(vfText.late)}</span> : null}
               {entry.state === 'failed' && entry.failureCode ? <span className="font-mono text-xs text-text-danger-label">{tx(vfText.failureCode(entry.failureCode))}</span> : null}
               <VfReportControl reportRef={entry.reportRef} isApplySucceeded={entry.kind === 'apply' && entry.state === 'succeeded'} resolveVfReport={resolveVfReport} />
@@ -469,7 +479,7 @@ export function VfFollowupSection({ api, target, review, roundOpen, writes, reso
             <p className="font-semibold">{tx(vfText.included(confirm.apply.included.length))}</p>
             <ul className="mt-1 grid gap-1 text-xs">
               {confirm.apply.included.map(item => <li key={item.itemId}>
-                <span className="font-mono">{item.itemId}</span> · {tx(vfText.kindLabel[item.reviewKind])} · {item.decision ? tx(vfText.choice[item.decision.choice]) : tx(vfText.none)}
+                <span className="font-mono" title={item.itemId}>{shortUuidsIn(item.itemId)}</span> · {tx(vfText.kindLabel[item.reviewKind])} · {item.decision ? tx(vfText.choice[item.decision.choice]) : tx(vfText.none)}
               </li>)}
             </ul>
           </div>
@@ -477,7 +487,7 @@ export function VfFollowupSection({ api, target, review, roundOpen, writes, reso
             <p className="font-semibold">{tx(vfText.excluded(totalExcluded))}</p>
             {totalExcluded > 0 ? <ul className="mt-1 grid gap-1 text-xs">
               {confirm.apply.excluded.map(item => <li key={item.itemId}>
-                <span className="font-mono">{item.itemId}</span> · {tx(vfText.kindLabel[item.reviewKind])} · {tx(vfText.filters[item.reason])}
+                <span className="font-mono" title={item.itemId}>{shortUuidsIn(item.itemId)}</span> · {tx(vfText.kindLabel[item.reviewKind])} · {tx(item.reason === 'reason_reentry_required' ? vfText.reasonReentryRequired : vfText.filters[item.reason])}
               </li>)}
               {confirm.apply.missingCount > 0 ? <VfMissingExcludedItems api={api} target={target} missingCount={confirm.apply.missingCount}
                 verdictRevision={confirm.verdictRevision} decisionSetDigest={confirm.decisionSetDigest}
@@ -512,7 +522,7 @@ export function VfFollowupSection({ api, target, review, roundOpen, writes, reso
             value={cancelReason}
             disabled={writes.followupLocked}
             onChange={setCancelReason}
-            error={cancelChecked || vfReasonTooLong(cancelReason) ? cancelReasonError : undefined}
+            error={cancelChecked || vfReasonTooLong(cancelReason, 'codePoint') ? cancelReasonError : undefined}
             messages={{ reasonLabel: tx(vfText.cancelReasonOneLine), requiredMark: tx(sharedText.requiredMark) }}
           />
           <AlertDialogFooter>

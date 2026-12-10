@@ -40,6 +40,8 @@ export interface QueueSettings {
   excerptRetentionDays: number;
   /** The in-house grade / mark declaration (#1778); empty until an administrator declares it. */
   opinionScale: OpinionScale;
+  engineProfiles: string[];
+  defaultEngineProfile: string | null;
 }
 export const DEFAULT_QUEUE_SETTINGS: QueueSettings = {
   runWindow: DEFAULT_RUN_WINDOW,
@@ -47,6 +49,8 @@ export const DEFAULT_QUEUE_SETTINGS: QueueSettings = {
   immediateLimit: 5,
   excerptRetentionDays: 90,
   opinionScale: EMPTY_OPINION_SCALE,
+  engineProfiles: [],
+  defaultEngineProfile: null,
 };
 
 /** The workspace's queue settings; a missing row (or an unreadable stored window) resolves to the defaults. */
@@ -60,6 +64,8 @@ export async function getQueueSettings(tx: Tx, workspaceId: string, lock = false
     immediateLimit: row.immediateLimit,
     excerptRetentionDays: row.excerptRetentionDays,
     opinionScale: readOpinionScale(row.opinionScale),
+    engineProfiles: row.engineProfiles,
+    defaultEngineProfile: row.defaultEngineProfile,
   };
 }
 
@@ -80,6 +86,8 @@ export async function putQueueSettings(tx: Tx, workspaceId: string, actorId: str
     immediateLimit: next.immediateLimit,
     excerptRetentionDays: next.excerptRetentionDays,
     opinionScale: next.opinionScale,
+    engineProfiles: next.engineProfiles,
+    defaultEngineProfile: next.defaultEngineProfile,
     updatedBy: actorId,
   };
   await tx
@@ -144,11 +152,12 @@ export async function getRound(tx: Tx, workspaceId: string, roundId: string, vie
 }
 
 /** Human cancel of a queued or claimed request; a claimed one loses its lease (the worker's next call is `lease_lost`). */
-export async function cancelRequest(tx: Tx, workspaceId: string, requestId: string, reason: string): Promise<number> {
+export async function cancelRequest(tx: Tx, workspaceId: string, requestId: string, reason: string | null): Promise<number> {
   const [row] = await tx
     .update(q)
     .set({
       state: 'cancelled',
+      cancelledFrom: sql`${q.state}`,
       claimedByActorId: null,
       leaseExpiresAt: null,
       cancelReason: reason,
@@ -164,6 +173,23 @@ export async function cancelRequest(tx: Tx, workspaceId: string, requestId: stri
     .update(a)
     .set({ outcome: 'lease_expired', endedAt: sql`now()` })
     .where(and(eq(a.workspaceId, workspaceId), eq(a.requestId, requestId), eq(a.outcome, 'running')));
+  return row.v;
+}
+
+export async function restoreRequest(tx: Tx, workspaceId: string, requestId: string, expectedVersion: number): Promise<number> {
+  const [row] = await tx
+    .update(q)
+    .set({
+      state: 'queued',
+      cancelledFrom: null,
+      cancelReason: null,
+      endedAt: null,
+      rowVersion: sql`${q.rowVersion} + 1`,
+      updatedAt: sql`now()`,
+    })
+    .where(and(eq(q.workspaceId, workspaceId), eq(q.id, requestId), eq(q.rowVersion, expectedVersion), eq(q.state, 'cancelled'), eq(q.cancelledFrom, 'queued')))
+    .returning({ v: q.rowVersion });
+  if (!row) throw new Error('execution request restore matched no row');
   return row.v;
 }
 
@@ -244,13 +270,28 @@ export async function subjectOf(tx: Tx, workspaceId: string, request: RequestRow
 }
 
 /** The engine profile part of the claim predicate (#3521): the declared profiles, or only unprofiled requests. */
-function engineProfileSql(filter: ClaimFilter) {
+export function engineProfileSql(filter: ClaimFilter) {
   switch (filter.kind) {
     case 'unprofiled':
       return isNull(q.engineProfileRef);
     case 'profiles':
       return inArray(q.engineProfileRef, [...filter.profiles]);
   }
+}
+
+/** Queue eligibility shared by the worker claim and the read-only profile signal. */
+export function claimableRequestSql(workspaceId: string, windowOpen: boolean) {
+  return and(
+    eq(q.workspaceId, workspaceId),
+    eq(q.state, 'queued'),
+    sql`(${q.notBefore} is null or ${q.notBefore} <= now())`,
+    windowOpen ? undefined : eq(q.immediate, true),
+    // EXISTS reads the open round without adding it to the rows locked by claimNext.
+    sql`(log_lifecycle.execution_request.round_id is null or exists (
+      select 1 from log_lifecycle.validation_round v where v.workspace_id = ${workspaceId}
+      and v.id = log_lifecycle.execution_request.round_id and v.status = 'open'
+    ))`,
+  );
 }
 
 /**
@@ -273,13 +314,9 @@ export async function claimNext(
     .from(q)
     .where(
       and(
-        eq(q.workspaceId, workspaceId),
-        eq(q.state, 'queued'), workerRequestVisibleSql({ workspaceId, actorId: worker.actorId }, ref(q.id)),
-        sql`(${q.notBefore} is null or ${q.notBefore} <= now())`,
-        opts.windowOpen ? sql`true` : eq(q.immediate, true),
+        claimableRequestSql(workspaceId, opts.windowOpen),
+        workerRequestVisibleSql({ workspaceId, actorId: worker.actorId }, ref(q.id)),
         engineProfileSql(opts.filter),
-        // A Round subject needs its round open; a suite subject has no round and is claimable whenever it is queued.
-        sql`(log_lifecycle.execution_request.round_id is null or exists (select 1 from log_lifecycle.validation_round v where v.workspace_id = ${workspaceId} and v.id = log_lifecycle.execution_request.round_id and v.status = 'open'))`,
       ),
     )
     .orderBy(desc(q.priority), asc(q.createdAt), asc(q.id))

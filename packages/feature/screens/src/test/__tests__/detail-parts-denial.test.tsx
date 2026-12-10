@@ -532,13 +532,13 @@ describe('production detail parts under a host that owns the title: denial, miss
     const missingRead = deferred<unknown>();
     readResults.milestones[IDS.blocked] = missingRead.promise;
     fireEvent.click(screen.getByRole('button', { name: 'Select missing Milestone' }));
-    expect(await screen.findByText('Milestone을 불러오는 중…')).toBeInTheDocument();
+    expect(await screen.findByText('마일스톤을 불러오는 중…')).toBeInTheDocument();
 
     missingRead.reject(
       new ApiError(404, { code: 'not_found.record', message: 'Milestone missing' }),
     );
     await waitFor(() =>
-      expect(screen.getByText('Milestone 상세를 불러오지 못했습니다.')).toBeInTheDocument(),
+      expect(screen.getByText('마일스톤 상세를 불러오지 못했습니다.')).toBeInTheDocument(),
     );
     expect(screen.queryByTestId('milestone-record')).not.toBeInTheDocument();
   });

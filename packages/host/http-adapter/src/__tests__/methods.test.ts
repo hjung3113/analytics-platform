@@ -1,8 +1,9 @@
 import type { PlatformAdapter } from '@ap/contracts';
 import { uploadedFileSchema } from '@ap/contract-schemas/source';
 import { DATA_FILE_UPLOAD_TIMEOUT_MS, UPLOAD_FILE_MAX_BYTES } from '@ap/contracts';
-import { describe, expect, it, vi } from 'vitest';
-import { ACTION_OK, ENVELOPE, hang, json, ready, type Call } from './test-support.js';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { ACTION_OK, ENVELOPE, json, ready, type Call, type Handler } from './test-support.js';
+import { fakeUploadXhr } from './fake-upload-xhr.js';
 
 const REF = { type: 'equipment', id: 'EQ 1/2', scopeId: 'fab-a' };
 const PAGE = { items: [], nextCursor: null };
@@ -15,7 +16,15 @@ const NOTICE_DELETE = { id: 'N-1', expectedVersion: 'v1', idempotencyKey: 'k-2' 
 const UPLOADED = { id: 'f-1', name: 'a.batch.json', size: 2, mimeType: 'application/json' };
 const FILE_ID = '0000000a-0000-4000-8000-00000000000B';
 
-type Http = { method: 'GET' | 'POST'; path: string; search?: string; body?: unknown; csrf?: boolean; keepalive?: boolean; correlationId?: string; multipart?: boolean };
+afterEach(() => vi.unstubAllGlobals());
+
+async function readyUpload(handler: Handler) {
+  const upload = fakeUploadXhr(handler);
+  const session = await ready(handler);
+  return { ...session, requests: upload.requests, sent: () => [...upload.calls, ...session.sent()] };
+}
+
+type Http = { method: 'GET' | 'POST'; path: string; search?: string; body?: unknown; csrf?: boolean; keepalive?: boolean; correlationId?: string };
 type Row = { http: Http | null; reply?: unknown; call: (a: PlatformAdapter) => unknown };
 
 /** Every PlatformAdapter member, once. `satisfies` makes a missing member a type error; the runtime check below pins the keys. */
@@ -147,8 +156,13 @@ const TABLE = {
     reply: ACTION_OK,
     call: (a) => a.deleteNotice(NOTICE_DELETE),
   },
+  restoreNotice: {
+    http: { method: 'POST', path: '/api/v1/platform/notices/restore', csrf: true, body: NOTICE_DELETE },
+    reply: ACTION_OK,
+    call: (a) => a.restoreNotice?.(NOTICE_DELETE),
+  },
   uploadFile: {
-    http: { method: 'POST', path: '/api/v1/platform/files', csrf: true, multipart: true },
+    http: { method: 'POST', path: '/api/v1/platform/files', csrf: true },
     reply: { ...ACTION_OK, data: UPLOADED },
     call: (a) => a.uploadFile?.({ file: new Blob(['{}'], { type: 'application/json' }), name: 'a.batch.json', idempotencyKey: 'k-3' }),
   },
@@ -156,7 +170,7 @@ const TABLE = {
 } satisfies Record<keyof PlatformAdapter, Row>;
 
 const entries = Object.entries(TABLE as Record<string, Row>);
-const rows = entries.filter((entry): entry is [string, Row & { http: Http }] => entry[1].http !== null);
+const rows = entries.filter((entry): entry is [string, Row & { http: Http }] => entry[0] !== 'uploadFile' && entry[1].http !== null);
 const syncRows = entries.filter(([, row]) => row.http === null);
 
 describe('method table', () => {
@@ -180,7 +194,7 @@ describe('method table', () => {
     expect(call.init.redirect).toBe('manual');
     expect(call.init.keepalive).toBe(row.http.keepalive ? true : undefined);
     expect(call.url.startsWith('/')).toBe(true);
-    expect(call.headers['Content-Type']).toBe(row.http.method === 'POST' && !row.http.multipart ? 'application/json' : undefined);
+    expect(call.headers['Content-Type']).toBe(row.http.method === 'POST' ? 'application/json' : undefined);
   });
 
   it.each(syncRows)('%s never touches the network', async (_name, row) => {
@@ -231,12 +245,15 @@ describe('method table', () => {
     const { adapter, sent } = await ready(() => json(ACTION_OK));
     await adapter.saveNotice({ ...NOTICE_CREATE, id: 'N-1', expectedVersion: 'v3' });
     await adapter.deleteNotice(NOTICE_DELETE);
-    const [save, remove] = sent() as [Call, Call];
+    await adapter.restoreNotice?.({ ...NOTICE_DELETE, idempotencyKey: 'k-3' });
+    const [save, remove, restore] = sent() as [Call, Call, Call];
     expect(save.headers['Idempotency-Key']).toBe('k-1');
     expect(save.headers['If-Match']).toBe('v3');
     expect(remove.headers['Idempotency-Key']).toBe('k-2');
     expect(remove.headers['If-Match']).toBe('v1');
-    expect(sent().map((c) => c.headers['X-CSRF-Token'])).toEqual(['t1', 't1']);
+    expect(restore.headers['Idempotency-Key']).toBe('k-3');
+    expect(restore.headers['If-Match']).toBe('v1');
+    expect(sent().map((c) => c.headers['X-CSRF-Token'])).toEqual(['t1', 't1', 't1']);
   });
 
   it('a create sends no If-Match', async () => {
@@ -251,10 +268,13 @@ describe('method table', () => {
   });
 
   it('uploadFile sends one multipart file part with the key and CSRF headers and no Content-Type, and returns the stored file', async () => {
-    const { adapter, sent } = await ready(() => json({ ...ACTION_OK, data: UPLOADED, replayed: true }));
+    const { adapter, sent } = await readyUpload(() => json({ ...ACTION_OK, data: UPLOADED, replayed: true }));
     const result = await adapter.uploadFile?.({ file: new Blob(['{}'], { type: 'application/json' }), name: 'a.batch.json', idempotencyKey: 'k-3' });
     expect(result).toMatchObject({ outcome: 'ok', data: UPLOADED, replayed: true });
     const [call] = sent() as [Call];
+    expect(call.method).toBe(TABLE.uploadFile.http.method);
+    expect(call.path).toBe(TABLE.uploadFile.http.path);
+    expect(call.headers['X-Correlation-Id']).toMatch(/^req-[0-9a-f]{16}-[0-9a-f]{12}$/);
     expect(call.headers['Idempotency-Key']).toBe('k-3');
     expect(call.headers['X-CSRF-Token']).toBe('t1');
     expect(Object.keys(call.headers).map((h) => h.toLowerCase())).not.toContain('content-type');
@@ -269,17 +289,17 @@ describe('method table', () => {
 
   it('uploadFile passes a judged refusal through, treats a lost answer as unknown and an ok without a file as a broken response', async () => {
     const input = { file: new Blob(['x'], { type: 'application/json' }), name: 'a.json', idempotencyKey: 'k-4' };
-    const refused = await ready(() => json({ ...ACTION_OK, outcome: 'invalid', data: null, version: null, fieldErrors: [{ path: ['file'], code: 'too_large' }] }));
+    const refused = await readyUpload(() => json({ ...ACTION_OK, outcome: 'invalid', data: null, version: null, fieldErrors: [{ path: ['file'], code: 'too_large' }] }));
     expect(await refused.adapter.uploadFile?.(input)).toMatchObject({ outcome: 'invalid', fieldErrors: [{ path: ['file'], code: 'too_large' }] });
-    const lost = await ready(() => json({}, { status: 503 }));
+    const lost = await readyUpload(() => json({}, { status: 503 }));
     expect(await lost.adapter.uploadFile?.(input)).toMatchObject({ outcome: 'unknown', data: null });
-    const broken = await ready(() => json({ ...ACTION_OK, data: { id: 'f-1' } }));
+    const broken = await readyUpload(() => json({ ...ACTION_OK, data: { id: 'f-1' } }));
     expect(await broken.adapter.uploadFile?.(input)).toMatchObject({ outcome: 'unknown', data: null, message: 'invalid_response' });
   });
 
   it('posts a data-file upload to its profile route and returns the hash', async () => {
     const data = { ...UPLOADED, name: 'capture.CSV', size: 67_108_864, mimeType: 'text/csv', sha256: 'ab'.repeat(32) };
-    const { adapter, sent } = await ready(() => json({ ...ACTION_OK, data }));
+    const { adapter, sent } = await readyUpload(() => json({ ...ACTION_OK, data }));
     const result = await adapter.uploadFile?.({ file: new Blob(['a,b']), name: data.name, idempotencyKey: 'k-6', profile: 'data-file' });
     expect(sent()).toMatchObject([{ method: 'POST', path: '/api/v1/platform/files/data-file' }]);
     expect(result).toMatchObject({ outcome: 'ok', data });
@@ -287,7 +307,7 @@ describe('method table', () => {
 
   it('rejects a default upload success above 32 MiB', async () => {
     const data = { ...UPLOADED, size: 33_554_433 };
-    const { adapter } = await ready(() => json({ ...ACTION_OK, data }));
+    const { adapter } = await readyUpload(() => json({ ...ACTION_OK, data }));
     const result = await adapter.uploadFile?.({ file: new Blob(['{}'], { type: 'application/json' }), name: 'a.json', idempotencyKey: 'k-5' });
     expect(result).toMatchObject({ outcome: 'unknown', data: null, message: 'invalid_response' });
   });
@@ -295,12 +315,12 @@ describe('method table', () => {
   it('allows 240 s for a data-file upload', async () => {
     vi.useFakeTimers();
     try {
-      const { adapter, sent } = await ready(hang);
+      const { adapter, requests } = await readyUpload(() => new Promise<Response>(() => {}));
       const pending = adapter.uploadFile?.({ file: new Blob(['a,b']), name: 'capture.csv', idempotencyKey: 'k-6', profile: 'data-file' });
       await vi.advanceTimersByTimeAsync(239_999);
-      expect(sent()[0]?.init.signal?.aborted).toBe(false);
+      expect(requests[0]?.timedOut).toBe(false);
       await vi.advanceTimersByTimeAsync(1);
-      expect(sent()[0]?.init.signal?.aborted).toBe(true);
+      expect(requests[0]?.timedOut).toBe(true);
       expect(await pending).toMatchObject({ outcome: 'unknown', message: 'client_timeout' });
     } finally {
       vi.useRealTimers();
@@ -310,12 +330,12 @@ describe('method table', () => {
   it('waits exactly the contract\'s DATA_FILE_UPLOAD_TIMEOUT_MS, the budget the server and the edge derive theirs from (#3807 rq12 Q49)', async () => {
     vi.useFakeTimers();
     try {
-      const { adapter, sent } = await ready(hang);
+      const { adapter, requests } = await readyUpload(() => new Promise<Response>(() => {}));
       const pending = adapter.uploadFile?.({ file: new Blob(['a,b']), name: 'capture.csv', idempotencyKey: 'k-6', profile: 'data-file' });
       await vi.advanceTimersByTimeAsync(DATA_FILE_UPLOAD_TIMEOUT_MS - 1);
-      expect(sent()[0]?.init.signal?.aborted).toBe(false);
+      expect(requests[0]?.timedOut).toBe(false);
       await vi.advanceTimersByTimeAsync(1);
-      expect(sent()[0]?.init.signal?.aborted).toBe(true);
+      expect(requests[0]?.timedOut).toBe(true);
       await pending;
     } finally {
       vi.useRealTimers();
@@ -325,18 +345,19 @@ describe('method table', () => {
   it.each([
     ['64 MiB + 1', 'capture.csv', 67_108_865, 'too_large'],
     ['a legacy spreadsheet', 'capture.xls', 1, 'unsupported_type'],
-  ])('refuses %s for data-file before fetch', async (_label, name, size, code) => {
-    const { adapter, calls } = await ready(() => json(ACTION_OK));
+  ])('refuses %s for data-file before sending', async (_label, name, size, code) => {
+    const { adapter, calls, requests } = await readyUpload(() => json(ACTION_OK));
     const fetched = calls.length;
     const file = new Blob(['x']);
     Object.defineProperty(file, 'size', { value: size });
     const result = await adapter.uploadFile?.({ file, name, idempotencyKey: 'k-7', profile: 'data-file' });
     expect(calls).toHaveLength(fetched);
+    expect(requests).toHaveLength(0);
     expect(result).toMatchObject({ outcome: 'invalid', fieldErrors: [{ path: ['file'], code }], correlationId: expect.stringMatching(/^client-/) });
   });
 
   it.each([undefined, 'AB'.repeat(32)])('rejects a data-file success with an invalid hash (%s)', async (sha256) => {
-    const { adapter } = await ready(() => json({ ...ACTION_OK, data: { ...UPLOADED, sha256 } }));
+    const { adapter } = await readyUpload(() => json({ ...ACTION_OK, data: { ...UPLOADED, sha256 } }));
     const result = await adapter.uploadFile?.({ file: new Blob(['a,b']), name: 'capture.csv', idempotencyKey: 'k-8', profile: 'data-file' });
     expect(result).toMatchObject({ outcome: 'unknown', data: null, message: 'invalid_response' });
   });
@@ -345,7 +366,7 @@ describe('method table', () => {
     'matches the uploaded-file schema for a provided SHA-256 (%s)',
     async (sha256) => {
       const data = { ...UPLOADED, sha256 };
-      const { adapter } = await ready(() => json({ ...ACTION_OK, data }));
+      const { adapter } = await readyUpload(() => json({ ...ACTION_OK, data }));
       const result = await adapter.uploadFile?.({ file: new Blob(['a,b']), name: 'capture.csv', idempotencyKey: 'k-8', profile: 'data-file' });
       expect(result?.outcome === 'ok').toBe(uploadedFileSchema.safeParse(data).success);
     },
@@ -367,7 +388,7 @@ describe('method table', () => {
     ['string size', { ...UPLOADED, size: '2' }, false],
     ['array', [UPLOADED], false],
   ])('uploadFile validates the default upload response: %s', async (_name, data, accepted) => {
-    const { adapter } = await ready(() => json({ ...ACTION_OK, data }));
+    const { adapter } = await readyUpload(() => json({ ...ACTION_OK, data }));
     const result = await adapter.uploadFile?.({ file: new Blob(['{}'], { type: 'application/json' }), name: 'a.json', idempotencyKey: 'k-5' });
     expect(result?.outcome === 'ok').toBe(accepted);
   });

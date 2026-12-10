@@ -143,3 +143,29 @@ function validateAnalysisSelections(menu: MenuEntry, carryKeys: readonly string[
     if (role) invalid(`conflicts with ${role[0]}`);
   }
 }
+
+/** Compare population inputs of registered panels that share a menu and an endpoint. */
+export function comparePanelQueryKeys(panels: readonly RegisteredPanel[]) {
+  const reference = new Map<string, { panel: string; keys: Set<string> }>();
+  const differences = [];
+  for (const panel of panels) {
+    const { context = [], page = [] } = panel.queryInputs;
+    // Required page inputs govern availability. The same inputs can select the same population
+    // even when one panel is available before an input is filled.
+    const keys = new Set([...context.map(key => `context:${key}`), ...page.map(({ key }) => `page:${key}`)]);
+    for (const { id: endpoint } of panel.endpoints) {
+      const group = JSON.stringify([panel.menuId, endpoint]);
+      const first = reference.get(group);
+      if (!first) {
+        reference.set(group, { panel: panel.id, keys });
+        continue;
+      }
+      const extra = [...keys].filter(key => !first.keys.has(key)).sort();
+      const missing = [...first.keys].filter(key => !keys.has(key)).sort();
+      if (extra.length || missing.length) {
+        differences.push({ menuId: panel.menuId, endpoint, panel: panel.id, reference: first.panel, extra, missing });
+      }
+    }
+  }
+  return differences;
+}

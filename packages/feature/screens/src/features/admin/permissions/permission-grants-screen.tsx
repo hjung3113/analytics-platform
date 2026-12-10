@@ -1,8 +1,14 @@
 import { PermissionListNotice } from './permission-list-notice';
 import { type PermissionGrantAdminItem, isDeclaredCapabilityId } from '@ap/feature-shared';
 import { OutlineBadge } from '../../../ui/index';
-import { Button, ListShell, ListTabs, type ListToolbarTab, ObjectRow } from '@ap/ui';
+import { Button, Callout, ListShell, ListTabs, type ListToolbarTab, ObjectRow } from '@ap/ui';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import * as React from 'react';
+import { fetchPermissionGrantOptions, permissionGrantOptionsKey } from '../../../lib/api/permission-admin';
+import { useMeBridge } from '../../../lib/api/me';
+import { grantTargetRefusal } from './permission-grant-target';
+import { canReadAdminLists } from '../../../lib/api/admin-read-denial';
+import { useBatchRevokePermission } from './useRevokePermission';
 
 import { type DeclaredCapabilityItem, useDeclaredCapabilities } from '../../../lib/api/declared-capabilities';
 import { ADMIN_PERMISSIONS_COPY } from '../../../lib/copy/admin-permissions';
@@ -14,7 +20,7 @@ import { PERMISSION_SCOPE_COPY, scopeTargetLabelOf } from '../../../lib/copy/per
 import { FeatureTimestamp } from '../../../components/FeatureTimestamp';
 import { formatDateOnly } from '../../../lib/format/datetime';
 import type { ClosableDetailParts } from '../../../lib/host/detail-parts';
-import { useHostSeam } from '../../../lib/host/host-seam';
+import { useHostNotice, useHostSeam } from '../../../lib/host/host-seam';
 import { HostPrimaryAction } from '../../../lib/host/HostPrimaryAction';
 
 import {
@@ -30,10 +36,21 @@ import {
 } from './use-permission-grants-console.js';
 
 const PERMISSION_GRANTS_PANEL_ID = 'permission-grants-list-panel';
+const REVOKE_REASON_MAX_LENGTH = 2_000;
+
+export type PermissionGrantBatchParts = ReturnType<typeof useBatchRevokePermission> & {
+  copy: typeof ADMIN_PERMISSIONS_COPY.batchRevoke;
+  reasonMaxLength: number;
+  rows: readonly { id: string; label: string; content: React.ReactNode }[];
+  onSuccess(count: number): void;
+  onLeaveDuringWait(succeeded: number, failures: readonly { label: string; reason: string }[]): void;
+};
 
 export type PermissionGrantsScreenProps = {
   /** `false` = no first-item selection (per tab, or on a tab change); selection comes from the URL only. Default `true`. */
   autoSelect?: boolean;
+  renderBatch?(parts: PermissionGrantBatchParts): React.ReactNode;
+  spaceName?(id: string): string | undefined;
   /** Absent = the detail fills `ListShell.detailPanel` (standalone). Present = the screen hands its parts here and renders the result in place. */
   renderDetail?: (parts: ClosableDetailParts) => React.ReactNode;
 };
@@ -41,8 +58,12 @@ export type PermissionGrantsScreenProps = {
 export function PermissionGrantsScreen({
   autoSelect = true,
   renderDetail,
+  renderBatch,
+  spaceName,
 }: PermissionGrantsScreenProps = {}) {
-  const { hostOwnsTitle } = useHostSeam();
+  const { hostOwnsTitle, lang = 'ko' } = useHostSeam();
+  const client = useQueryClient();
+  const { notify } = useHostNotice();
   const {
     grants,
     denies,
@@ -62,7 +83,10 @@ export function PermissionGrantsScreen({
     handleTabChange,
     handleSelect,
     handleClose,
+    grantTarget,
+    clearGrantTarget,
   } = usePermissionGrantsConsole({ autoSelect });
+  const batchRevoke = useBatchRevokePermission(discardReturnedGrant, REVOKE_REASON_MAX_LENGTH);
   // ADR-0157 decision 9: one declaration read for the whole list, issued only when a row names a declared capability.
   const declared = useDeclaredCapabilities(
     visiblePermissions.some((permission) => isDeclaredCapabilityId(permission.item.capability)),
@@ -77,6 +101,42 @@ export function PermissionGrantsScreen({
     navigationAttempted: boolean;
   } | null>(null);
   const directGrantTriggerRef = React.useRef<HTMLButtonElement | null>(null);
+  // The prefilled direct grant a blocked place links to (#3764): the reader is the recipient, the server's grant options decide whether
+  // the form opens (a candidate under an allowed self policy), and nothing is submitted for the reader. Otherwise a notice says why.
+  const me = useMeBridge();
+  const meId = me.data?.actor.id ?? null;
+  const prefillTarget = grantTarget !== null && grantTarget !== 'invalid' ? grantTarget : null;
+  const prefillOptions = useQuery({
+    queryKey: permissionGrantOptionsKey(meId ?? ''),
+    queryFn: ({ signal }) => fetchPermissionGrantOptions(meId ?? '', signal),
+    enabled: admin.allowed && prefillTarget !== null && meId !== null,
+    retry: false,
+  });
+  const [grantNotice, setGrantNotice] = React.useState<keyof typeof ADMIN_PERMISSIONS_COPY.directGrant.prefill | null>(null);
+  const grantTargetKey = JSON.stringify(grantTarget);
+  React.useEffect(() => {
+    if (grantTarget === null) return;
+    if (grantTarget === 'invalid') {
+      setGrantNotice('invalid');
+      clearGrantTarget();
+      return;
+    }
+    if (!admin.allowed || meId === null || prefillOptions.isPending) return;
+    const refusal = prefillOptions.isError ? 'unavailable' : grantTargetRefusal(grantTarget, prefillOptions.data);
+    clearGrantTarget();
+    if (refusal !== null) {
+      setGrantNotice(refusal);
+      return;
+    }
+    setGrantNotice(null);
+    setDirectGrantDraft({
+      actorId: meId, capability: grantTarget.capability, managedSystemId: grantTarget.managedSystemId,
+      ...(grantTarget.scope ? { scope: grantTarget.scope } : {}), reason: '', expirationDate: '',
+    });
+    setDirectGrantOpen(true);
+    // grantTargetKey stands for grantTarget; clearGrantTarget is a fresh closure each render.
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- reason: the effect runs per target, not per render
+  }, [grantTargetKey, admin.allowed, meId, prefillOptions.isPending, prefillOptions.isError, prefillOptions.data]);
   // A refused read hides the action; an open dialog stays closed after access returns.
   React.useEffect(() => {
     if (!admin.allowed) setDirectGrantOpen(false);
@@ -147,11 +207,23 @@ export function PermissionGrantsScreen({
     ...(tab.value === 'denies' && denyCountKnown ? { badgeCount: denies.length } : {}),
   }));
 
+  function scopeTarget(permission: ActivePermission): string | null {
+    if (permission.kind !== 'grants') return null;
+    const { item } = permission;
+    if (item.scope_kind === 'space') {
+      const name = item.scope_space ? spaceName?.(item.scope_space) : undefined;
+      return name || PERMISSION_SCOPE_COPY.unknownSpace[lang];
+    }
+    return scopeTargetLabelOf(item);
+  }
+
   const detail = selected ? (
     <PermissionGrantDetail
       permission={selected}
       actorNames={actorNames}
       managedSystemNames={managedSystemNames}
+      scopeTarget={scopeTarget(selected)}
+      permissionName={permissionDisplayName(selected.item, declared)}
       onClose={handleClose}
       onGrantRevoked={discardReturnedGrant}
       onSuccess={handleClose}
@@ -172,6 +244,45 @@ export function PermissionGrantsScreen({
         : {})}
     />
   ) : undefined;
+
+  const rows = visiblePermissions.map(permission => {
+    const { item } = permission;
+    const actorName = actorNames[item.actor_id] ?? GLOSSARY.unknownUser;
+    const permissionName = permissionDisplayName(item, declared);
+    const target = scopeTarget(permission);
+    const scopeName = target ?? (item.managed_system_id
+      ? (managedSystemNames[item.managed_system_id] ?? GLOSSARY.managedSystem)
+      : SCOPE_SELECTOR_COPY.workspaceAll);
+    const title = `${actorName} · ${permissionName}`;
+    return {
+      id: item.id,
+      label: `${title} · ${scopeName}`,
+      content: <ActivePermissionRow
+        key={item.id}
+        permission={permission}
+        title={title}
+        scopeName={scopeName}
+        hasScopeTarget={target !== null}
+        selected={selectedId === item.id}
+        onSelect={() => handleSelect(item.id)}
+      />,
+    };
+  });
+  const batchCopy = ADMIN_PERMISSIONS_COPY.batchRevoke;
+  const batch = renderBatch && activeTab === 'grants' && admin.allowed ? renderBatch({
+    rows,
+    copy: batchCopy,
+    reasonMaxLength: REVOKE_REASON_MAX_LENGTH,
+    ...batchRevoke,
+    onSuccess: count => { notify({ tone: 'success', message: batchCopy.success(count) }); },
+    onLeaveDuringWait: (succeeded, failures) => {
+      queueMicrotask(() => {
+        if (!canReadAdminLists(client)) return;
+        const description = failures.map(({ label, reason }) => `${label} · ${reason}`).join(' / ');
+        notify({ tone: failures.length ? 'warning' : 'success', message: batchCopy.interrupted[lang](succeeded, failures.length), description });
+      });
+    },
+  }) : null;
 
   const shell = (
     <ListShell
@@ -225,22 +336,15 @@ export function PermissionGrantsScreen({
           aria-labelledby={`permission-grant-tab-${activeTab}`}
           data-testid="permission-grants-list"
         >
+          {grantNotice !== null && (
+            <div role="status" className="p-4">
+              <Callout tone="amber" size="compact" action={<Button type="button" size="sm" variant="ghost" onClick={() => setGrantNotice(null)}>{ADMIN_PERMISSIONS_COPY.directGrant.prefillDismiss}</Button>}>
+                {ADMIN_PERMISSIONS_COPY.directGrant.prefill[grantNotice]}
+              </Callout>
+            </div>
+          )}
           <PermissionListNotice layout="panel" admin={admin} query={listQuery} empty={visiblePermissions.length === 0} copy={ADMIN_PERMISSIONS_COPY} />
-          {visiblePermissions.map((permission) => (
-            <ActivePermissionRow
-              key={permission.item.id}
-              permission={permission}
-              declared={declared}
-              actorName={actorNames[permission.item.actor_id]}
-              managedSystemName={
-                permission.item.managed_system_id
-                  ? managedSystemNames[permission.item.managed_system_id]
-                  : undefined
-              }
-              selected={selectedId === permission.item.id}
-              onSelect={() => handleSelect(permission.item.id)}
-            />
-          ))}
+          {batch ?? rows.map(row => row.content)}
         </section>
       }
       {...(renderDetail ? {} : { detailPanel: detail })}
@@ -257,33 +361,38 @@ export function PermissionGrantsScreen({
   );
 }
 
+function permissionDisplayName(item: ActivePermission['item'], declared: readonly DeclaredCapabilityItem[]) {
+  if (!isDeclaredCapabilityId(item.capability)) return getCapabilityDisplayLabel(item.capability);
+  const name = declared.find(entry => entry.id === item.capability)?.display_name;
+  return name && name !== item.capability && item.in_declarations !== false ? name : ADMIN_PERMISSIONS_COPY.permission;
+}
+
 function ActivePermissionRow({
   permission,
-  declared,
-  actorName,
-  managedSystemName,
+  title,
+  scopeName,
+  hasScopeTarget,
   selected,
   onSelect,
 }: {
   permission: ActivePermission;
-  declared: readonly DeclaredCapabilityItem[];
-  actorName?: string | undefined;
-  managedSystemName?: string | undefined;
+  title: string;
+  scopeName: string;
+  hasScopeTarget: boolean;
   selected: boolean;
   onSelect: () => void;
 }) {
   const { kind, item } = permission;
   const when = kind === 'grants' ? item.granted_at : item.created_at;
   const expiration = kind === 'grants' ? item.expires_at : null;
-  const scopeTarget = kind === 'grants' ? scopeTargetLabelOf(item) : null;
   // ADR-0154 decision 3: a grant whose Site·공정 left the catalog stays listed and revocable.
-  const outOfCatalog = kind === 'grants' && scopeTarget !== null && item.in_catalog === false;
+  const outOfCatalog = kind === 'grants' && hasScopeTarget && item.in_catalog === false;
   // ADR-0157 decision 7: a grant or deny of a capability the bundle no longer declares stays listed and revocable.
   const undeclared = item.in_declarations === false;
 
   return (
     <ObjectRow
-      title={`${actorName ?? GLOSSARY.unknownUser} · ${getCapabilityDisplayLabel(item.capability, declared)}`}
+      title={title}
       selected={selected}
       onClick={onSelect}
       {...(outOfCatalog || undeclared
@@ -298,14 +407,9 @@ function ActivePermissionRow({
         : {})}
       meta={
         <>
-          <span className="font-mono text-text-muted">{item.capability}</span>
-          <span>·</span>
-          <span>
-            {scopeTarget ??
-              (item.managed_system_id
-                ? (managedSystemName ?? GLOSSARY.managedSystem)
-                : SCOPE_SELECTOR_COPY.workspaceAll)}
-          </span>
+          <span className="font-mono text-text-muted" aria-hidden="true">{item.capability}</span>
+          <span aria-hidden="true">·</span>
+          <span>{scopeName}</span>
           <span>·</span>
           <FeatureTimestamp at={when} notation="list" />
           {expiration ? (

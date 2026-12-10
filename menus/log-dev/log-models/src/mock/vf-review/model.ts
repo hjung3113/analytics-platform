@@ -1,24 +1,29 @@
 import type { FieldError } from '@ap/contracts';
 import { MockActionInvalid, mockDigest as mockDigestOf, MockRequestError, personRef, type RoleId } from '@ap/mock-server';
 import {
-  isUuid, isVfItemId, VF_BINDING_KEYS, VF_EXCEPTIONS, VF_ITEM_UNLINKED, type VfBinding, type VfChoice, type VfDecision, type VfDetail, type VfException,
+  isUuid, isVfItemId, VF_BINDING_KEYS, VF_CHOICE_BY_CLASS, VF_CHOICES, VF_DECISION_CLASSES, VF_EXCEPTIONS, VF_ITEM_UNLINKED,
+  VF_LEGACY_CLASS_BY_CHOICE, VF_RECOMMENDATION_AGREEMENT_REASON, type VfDecisionClass, type VfBinding, type VfChoice, type VfDecision, type VfDetail, type VfException,
   type VfFollowup, type VfFrozenDecision, type VfIssueLink, type VfReview, type VfRow,
 } from '../../endpoints';
 import { ATTEMPT_ID, DEFECT_QUEUE_TARGETS, LIFECYCLE_PEOPLE, REQUEST_ID, fixtureId, requests, rounds, stageLifecycleFixture } from '../fixtures';
+import { roundSoftwareLabel } from '../software';
 import { handleIssueAction, issueProject, stageValidationIssue, validateIssueAction } from '../issues';
 
 type Params = Record<string, unknown>;
 type VfCommand = 'itemDecide' | 'vfFollowupCreate' | 'vfFollowupCancel';
-type StoredDecision = VfDecision & { reason: string; digest: string };
+/** `verdictRevision` and `snapshotDigest` are those of the submission; a claim delivers them as stored, never the current ones. */
+type StoredDecision = Omit<VfDecision, 'classification'> & {
+  classification?: VfDecisionClass; verdictRevision?: string; snapshotDigest?: string; reason: string; digest: string;
+};
 type Item = {
   id: string; reviewKind: VfRow['reviewKind']; state: VfRow['reviewState']; seedStale?: true;
   reasonCode: string; decisions: StoredDecision[];
 };
 type Followup = VfFollowup & { cancelReason?: string };
 type Snapshot = { attemptId: string; items: Item[]; followups: Followup[] };
-const choices: readonly VfChoice[] = ['confirm', 'reject', 'close_unverified'];
 const REVISION = 'synthetic-v2';
 const AT = '2026-12-01T00:20:00Z';
+const MOCK_LEASE_MS = 60_000;
 const HISTORY_LIMIT = 50;
 const CURSOR_MAX = 4096;
 const MAX_LIMIT = 100;
@@ -62,7 +67,7 @@ function defectQueueItems(): Item[][] {
 }
 function seedItems(): Item[] {
   return [
-    { id: 'VF-001', reviewKind: 'defect_candidate', state: 'decidable', reasonCode: 'event_order_mismatch', decisions: [seededDecision(342651, 'confirm', '두 이벤트의 순서가 명세와 다릅니다.')] },
+    { id: 'VF-001', reviewKind: 'defect_candidate', state: 'decidable', reasonCode: 'event_order_mismatch', decisions: [{ ...seededDecision(342651, 'confirm', '두 이벤트의 순서가 명세와 다릅니다.'), verdictRevision: 'synthetic-v1', snapshotDigest: mockDigest('synthetic-v1-snapshot') }] },
     { id: 'VF-002', reviewKind: 'defect_candidate', state: 'decidable', reasonCode: 'end_event_missing', decisions: [] },
     { id: 'VF-003', reviewKind: 'defect_candidate', state: 'hold', reasonCode: 'format_evidence_insufficient', decisions: [] },
     { id: 'VF-004', reviewKind: 'defect_candidate', state: 'decidable', reasonCode: 'field_range_exceeded', seedStale: true, decisions: [seededDecision(342654, 'confirm', '필드 값이 허용 범위를 벗어납니다.')] },
@@ -94,14 +99,75 @@ export function resetVfReview() {
 }
 resetVfReview();
 
-const summary = ({ reason: _reason, digest: _digest, ...decision }: StoredDecision): VfDecision => decision;
+const summary = ({ reason: _reason, digest: _digest, verdictRevision: _revision, ...decision }: StoredDecision): VfDecision => ({
+  ...decision, classification: decision.classification ?? VF_LEGACY_CLASS_BY_CHOICE[decision.choice],
+});
+const recommendedClass = (item: Item) => item.reviewKind === 'defect_candidate' ? 'defect' : 'practice';
+const isDefect = (item: Item, decision: StoredDecision | undefined) =>
+  decision?.classification !== undefined ? decision.classification === 'defect'
+    : item.reviewKind === 'defect_candidate' && decision?.choice === 'confirm';
 const isOpen = (entry: Followup) => entry.state === 'queued' || entry.state === 'claimed';
 const publicFollowup = ({ cancelReason: _reason, ...entry }: Followup): VfFollowup => entry;
 const requestOf = (id: unknown) => requests.find(request => request.id === id);
 const hasOpenRound = (roundId: string) => rounds.some(round => round.id === roundId && round.status === 'open');
 
+function frozenMockDecisions(snapshot: Snapshot, followup: Followup) {
+  return (followup.frozenDecisions ?? []).map(frozen => {
+    const history = snapshot.items.find(item => item.id === frozen.itemId)?.decisions ?? [];
+    const index = history.findIndex(decision => decision.decisionId === frozen.decisionId);
+    const decision = history[index];
+    if (!decision) throw new Error('Mock VF frozen decision is missing');
+    const predecessor = history[index + 1];
+    return { frozen, decision, predecessor };
+  });
+}
+
+function mockWaitingReason(snapshot: Snapshot, followup: Followup) {
+  return followup.state === 'queued' && followup.kind === 'apply' &&
+    frozenMockDecisions(snapshot, followup).some(({ decision }) => (decision.verdictRevision ?? REVISION) !== followup.verdictRevision)
+    ? 'worker_capability' as const : null;
+}
+
+/** Synthetic worker REST claim over the same fixtures as the mock menu actions. */
+export function claimVfFollowupMock(input: unknown) {
+  const carriedDecisions = typeof input === 'object' && input !== null &&
+    'carriedDecisions' in input && input.carriedDecisions === true;
+  const available = [...snapshots.entries()].flatMap(([requestId, snapshot]) => {
+    const request = requestOf(requestId);
+    if (!request || !hasOpenRound(request.roundId)) return [];
+    return snapshot.followups
+      .filter(entry => entry.state === 'queued' && (carriedDecisions || !mockWaitingReason(snapshot, entry)))
+      .map(entry => ({ request, snapshot, entry }));
+  });
+  available.sort((a, b) =>
+    a.entry.createdAt.localeCompare(b.entry.createdAt) || a.entry.followupId.localeCompare(b.entry.followupId));
+  const next = available[0];
+  if (!next) return { status: 204, body: null };
+  const { entry, request, snapshot } = next;
+  const apply = entry.kind === 'apply' ? {
+    decisionSetDigest: entry.decisionSetDigest,
+    decisions: frozenMockDecisions(snapshot, entry).map(({ frozen, decision, predecessor }) => ({
+      contract_version: '0.1.0', run_id: request.id, item_id: frozen.itemId,
+      verdict_revision: decision.verdictRevision ?? REVISION, snapshot_digest: decision.snapshotDigest ?? binding.snapshotDigest,
+      claim_digest: binding.claimDigest, membership_digest: binding.membershipDigest,
+      evidence_digest: binding.evidenceDigest, rule_digest: binding.ruleDigest,
+      decision_id: decision.decisionId, actor_id: decision.actor.id, choice: decision.choice, reason: decision.reason,
+      ...(predecessor && { supersedes_decision_id: predecessor.decisionId }), submitted_at: decision.recordedAt,
+      decisionVersion: frozen.decisionVersion, decisionDigest: frozen.decisionDigest,
+    })),
+  } : {};
+  entry.state = 'claimed';
+  entry.attemptNo += 1;
+  return { status: 200, body: {
+    request: { id: entry.followupId, kind: entry.kind, requestId: request.id, roundId: request.roundId,
+      runId: request.id, verdictRevision: entry.verdictRevision, ...apply },
+    attemptNo: entry.attemptNo, leaseExpiresAt: new Date(Date.now() + MOCK_LEASE_MS).toISOString(),
+  } };
+}
+
 function projection(request: NonNullable<ReturnType<typeof requestOf>>, snapshot: Snapshot) {
-  const { id: requestId, roundId, projectId, modelId, modelCode, softwareLabel, roundSeq } = request;
+  const { id: requestId, roundId, projectId, modelId, modelCode, roundSeq } = request;
+  const softwareLabel = roundSoftwareLabel(roundId);
   const { attemptId, items, followups } = snapshot;
   const lastApply = followups.find(entry => entry.kind === 'apply' && entry.state === 'succeeded');
   const counts = { all: items.length, pending: 0, stale: 0, hold: 0, missing: 0 };
@@ -130,13 +196,14 @@ function projection(request: NonNullable<ReturnType<typeof requestOf>>, snapshot
     const link = issueLinks.get(linkKey(requestId, item.id));
     const issueLink = issueLinkState(link !== undefined, link?.hidden === false);
     return {
-      ...classification, requestId, roundId, attemptId, projectId, modelId, modelCode, softwareLabel: softwareLabel ?? null, roundSeq,
+      ...classification, requestId, roundId, attemptId, projectId, modelId, modelCode, softwareLabel, roundSeq,
       reviewState: item.state, stale, pending, waitingReason: pending ? (stale ? 'binding_changed' : 'undecided') : null,
       decisionVersion: decision?.version ?? 0, currentDecision, previousDecision,
       issueLink, validationIssueId: issueLink === 'visible' ? link?.issueId ?? null : null,
-      confirmedDefect: item.state === 'decidable' && item.reviewKind === 'defect_candidate' && currentDecision?.choice === 'confirm',
-      staleReconfirmEligible: item.reviewKind === 'defect_candidate' && pending && stale && previousDecision?.choice === 'confirm',
+      confirmedDefect: item.state === 'decidable' && currentDecision !== null && isDefect(item, stored),
+      staleReconfirmEligible: pending && stale && isDefect(item, stored),
       applyState: applied ? (applied.decisionId === currentDecision?.decisionId ? 'applied' : 'changed') : 'unapplied',
+      reasonReentryRequired: false,
     };
   });
   const decisionSetDigest = mockDigest(frozen);
@@ -144,9 +211,9 @@ function projection(request: NonNullable<ReturnType<typeof requestOf>>, snapshot
   return {
     rows, counts, frozen, decisionSetDigest, apply: { included, excluded, missingCount: counts.missing },
     followups: {
-      open: open ? publicFollowup(open) : null, lastSuccessfulApply: lastApply ? publicFollowup(lastApply) : null,
+      open: open ? { ...publicFollowup(open), waitingReason: mockWaitingReason(snapshot, open) } : null, lastSuccessfulApply: lastApply ? publicFollowup(lastApply) : null,
       history: followups.slice(0, HISTORY_LIMIT).map(publicFollowup), hasMoreHistory: followups.length > HISTORY_LIMIT,
-      updateNeeded: !!lastApply && (lastApply.verdictRevision !== REVISION || lastApply.decisionSetDigest !== decisionSetDigest),
+      updateNeeded: !!lastApply && lastApply.decisionSetDigest !== decisionSetDigest,
     },
   };
 }
@@ -155,12 +222,21 @@ const matchesException = (row: VfRow, chip: VfException) =>
   chip === 'stale' ? row.pending && row.stale : chip === row.reviewState;
 function detail(row: VfRow, item: Item): VfDetail {
   const locator = `artifact:vf-review.${item.id}`;
+  const file = rounds.find(round => round.id === row.roundId)?.sampleSet.files[0];
+  const defect = item.reviewKind === 'defect_candidate';
   return {
     ...row, binding: item.state === 'missing' ? { ...binding, verdictRevision: 'synthetic-v1' } : binding,
     reason: item.decisions[0]?.reason ?? null,
     ...(item.state === 'hold' ? { holdReasonCode: item.reasonCode } : { candidateReasonCode: item.reasonCode }),
     evidenceRefs: [{ artifactId: 'vf-review', sha256: binding.evidenceDigest, locator, contentClass: 'synthetic', mediaType: 'application/json' }],
     ruleResultIds: row.attemptId === ATTEMPT_ID && ['VF-001', 'VF-002'].includes(row.itemId) ? [fixtureId(501)] : [],
+    stableKey: `${item.id}|synthetic-module`,
+    recommendation: {
+      recommendedClass: recommendedClass(item),
+      rationale: defect ? '합성 검사에서 기준과 다른 이벤트를 관측했습니다.' : '합성 검사에서 정상 동작을 관측했습니다.',
+      checks: [{ checkId: item.id, expected: '기준 이벤트', observed: defect ? '다른 이벤트' : '기준 이벤트' }],
+    },
+    logRefs: file ? [{ fileRef: file.fileRef, lineRange: { start: 1, end: 1 }, role: defect ? 'defect' : 'related' }] : [],
     checkIds: [item.id], memberCount: 1,
     decisions: item.decisions.slice(0, HISTORY_LIMIT).map(d => ({ ...summary(d), reason: d.reason })),
     hasMoreDecisions: item.decisions.length > HISTORY_LIMIT,
@@ -245,12 +321,15 @@ export function handleVfCommand(name: VfCommand, input: Params, actor: RoleId, i
   const snapshot = snapshots.get(requestId);
   if (name === 'itemDecide') {
     if (!validVfId(input.itemId)) return invalid('itemId', 'malformed');
-    const choice = choices.find(value => value === input.choice);
-    if (!choice) return invalid('choice', 'malformed');
-    const reason = reasonText(input.reason);
+    const classification = VF_DECISION_CLASSES.find(value => value === input.classification);
+    if (input.classification !== undefined && !classification) return invalid('classification', 'malformed');
+    if (classification && input.choice !== undefined) return invalid('choice', 'unexpected_field');
+    const choice = classification ? VF_CHOICE_BY_CLASS[classification] : VF_CHOICES.find(value => value === input.choice);
+    if (!choice) return invalid('choice', input.choice === undefined ? 'required' : 'malformed');
     const item = snapshot?.items.find(row => row.id === input.itemId);
+    const submittedReason = input.reason === undefined && classification ? undefined : reasonText(input.reason);
     const decisionId = idempotencyKey ?? crypto.randomUUID();
-    const submitted = JSON.stringify([requestId, item?.id ?? input.itemId, actor, choice, reason,
+    const submitted = JSON.stringify([requestId, item?.id ?? input.itemId, actor, classification, choice, submittedReason,
       input.expectedVersion, ...VF_BINDING_KEYS.map(key => input[key])]);
     const replay = decisionReceipts.get(decisionId);
     if (replay) {
@@ -264,10 +343,12 @@ export function handleVfCommand(name: VfCommand, input: Params, actor: RoleId, i
     if (VF_BINDING_KEYS.some(key => binding[key] !== input[key])) return invalid('verdictRevision', 'binding_stale');
     const version = item.decisions[0]?.version ?? 0;
     if (version !== input.expectedVersion) return invalid('expectedVersion', 'supersedes_mismatch');
+    const reason = submittedReason ?? (classification === recommendedClass(item) ? VF_RECOMMENDATION_AGREEMENT_REASON : null);
+    if (reason === null) return invalid('reason', 'required');
     const recordedAt = new Date().toISOString();
     const decisionVersion = version + 1;
     const decisionDigest = mockDigest([decisionId, reason, choice, decisionVersion]);
-    item.decisions.unshift({ decisionId, choice, reason, actor: personRef(LIFECYCLE_PEOPLE, actor), recordedAt, version: decisionVersion, digest: decisionDigest });
+    item.decisions.unshift({ decisionId, choice, ...(classification ? { classification } : {}), reason, actor: personRef(LIFECYCLE_PEOPLE, actor), recordedAt, version: decisionVersion, digest: decisionDigest });
     const data = { decisionId, requestId, itemId: item.id, verdictRevision: REVISION, decisionDigest, decisionVersion, recordedAt };
     decisionReceipts.set(decisionId, { submitted, data });
     return { data, version: null };

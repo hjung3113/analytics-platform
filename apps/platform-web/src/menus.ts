@@ -11,6 +11,7 @@ import type { CreateRegistryInput } from '@ap/app-host';
 import { carrySetId, groupId, menuPermission, spaceId, type CarrySetDef, type SpaceDef } from '@ap/contracts';
 import { createRegistry, type GroupDef, type MenuEntry, type RetiredMenu } from '@ap/kernel';
 import { createHomeComponent, type HomeLauncherGroup, type HomeLauncherSpaceNames } from '@ap/menu-home/launcher';
+import type { CreateAssembly } from '#platform-assembly';
 // <gen:menu-imports>
 import { manifests as home } from '@ap/menu-home';
 import { manifests as myActivity } from '@ap/menu-my-activity';
@@ -44,6 +45,7 @@ import { manifests as improvementItems } from '@ap/menu-improvement-items';
 import { manifests as logAnalysis } from '@ap/menu-log-analysis';
 import { manifests as topviewStudio } from '@ap/menu-topview-studio';
 import { manifests as topview } from '@ap/menu-topview';
+import { manifests as waferRuns } from '@ap/menu-wafer-runs';
 // </gen:menu-imports>
 
 /** The menu permissions this app's menus use, on top of the kernel's (ADR-0072). Each menu package spells its own with `menuPermission`; `createRegistry` fails on one missing here. */
@@ -82,6 +84,7 @@ export const GROUPS: GroupDef[] = [
   { id: groupId('systems'), label: { ko: '시스템', en: 'Systems' }, icon: Server, space: spaceId('operations') },
   { id: groupId('topview'), label: { ko: '설비', en: 'Equipment' }, icon: MapIcon, space: spaceId('tools') },
   { id: groupId('topviewStudio'), label: { ko: 'Top View 작성', en: 'Top View authoring' }, icon: PenTool, space: spaceId('tools') },
+  { id: groupId('waferRuns'), label: { ko: 'Wafer 실행', en: 'Wafer runs' }, icon: BarChart3, space: spaceId('mars') },
   // </gen:menu-groups>
 ];
 
@@ -91,12 +94,12 @@ export const SPACE_ID_MIGRATIONS: Readonly<Record<string, string>> = { analytics
 /** SPACES stays separate from GROUPS so the folder-space invariant reads each declaration independently. */
 export const SPACES = [
   { id: spaceId('mars'), label: { ko: 'MARS', en: 'MARS' }, subtitle: { ko: '설비 생산성', en: 'Equipment productivity' }, description: { ko: '설비·기간별 생산성 · 사이클타임', en: 'Productivity by equipment and period · Cycle time' }, homeMenuId: 'productivity-overview', feedbackTracking: true },
-  { id: spaceId('bravo'), label: { ko: 'BRAVO', en: 'BRAVO' }, subtitle: { ko: '지표관리', en: 'Metrics' }, description: { ko: '지표 정의 · 버전 · 발행', en: 'Metric definitions · Versions · Releases' }, homeMenuId: 'metric-catalog', feedbackTracking: true },
+  { id: spaceId('bravo'), label: { ko: 'BRAVO', en: 'BRAVO' }, subtitle: { ko: '지표관리', en: 'Metrics' }, description: { ko: '지표 정의 · 버전 · 발행', en: 'Metric definitions · Versions · Releases' }, homeMenuId: 'metric-catalog', feedbackTracking: true, scopePresentation: 'hidden' },
   { id: spaceId('clas'), label: { ko: 'CLAS', en: 'CLAS' }, subtitle: { ko: '설비 동작시간', en: 'Equipment operation time' }, description: { ko: '설비별 동작시간 · 동작 흐름', en: 'Operation time and flow by equipment' }, homeMenuId: 'operation-time', feedbackTracking: true },
-  { id: spaceId('tools'), label: { ko: '도구', en: 'Tools' }, subtitle: { ko: '설비 Top View', en: 'Equipment Top View' }, description: { ko: '설비 레이아웃 Top View · 로그 재생', en: 'Equipment layout Top View · Log replay' }, homeMenuId: 'eqv:topview' },
+  { id: spaceId('tools'), label: { ko: '도구', en: 'Tools' }, subtitle: { ko: '설비 Top View', en: 'Equipment Top View' }, description: { ko: '설비 레이아웃 Top View · 로그 재생', en: 'Equipment layout Top View · Log replay' }, homeMenuId: 'eqv:topview', scopePresentation: 'hidden' },
   { id: spaceId('log-dev'), label: { ko: '표준 로그 개발', en: 'Standard log development' }, description: { ko: '설비 모델별 로그 개발 단계 · 검증', en: 'Log development stages by equipment model · Validation' }, homeMenuId: 'log-my-queue', scopePresentation: 'hidden', feedbackTracking: true },
-  { id: spaceId('flow'), label: { ko: '업무 흐름', en: 'Workflow' }, description: { ko: 'VOC 판단 → Task 실행 → 설문으로 효과 확인', en: 'VOC assessment → Task execution → Effect checks with surveys' }, homeMenuId: 'dashboard' },
-  { id: spaceId('operations'), label: { ko: '운영 콘솔', en: 'Operations console' }, description: { ko: '플랫폼 관리 · 권한', en: 'Platform administration · Access' }, homeMenuId: 'admin-roles' },
+  { id: spaceId('flow'), label: { ko: '업무 흐름', en: 'Workflow' }, description: { ko: 'VOC 판단 → Task 실행 → 설문으로 효과 확인', en: 'VOC assessment → Task execution → Effect checks with surveys' }, homeMenuId: 'dashboard', scopePresentation: 'hidden' },
+  { id: spaceId('operations'), label: { ko: '운영 콘솔', en: 'Operations console' }, description: { ko: '플랫폼 관리 · 권한', en: 'Platform administration · Access' }, homeMenuId: 'admin-roles', scopePresentation: 'hidden' },
 ] satisfies readonly SpaceDef[];
 
 /** Home-only display order; registry access and per-space ordering remain authoritative. */
@@ -155,6 +158,7 @@ export const MENUS: MenuEntry[] = [
   ...logAnalysis,
   ...topviewStudio,
   ...topview,
+  ...waferRuns,
   // </gen:menu-spreads>
 ];
 
@@ -191,8 +195,25 @@ const APP_RESERVED_ROOTS = ['home', 'survey', 'voc', 'notifications', 'notices',
  */
 const RETIRED_MENUS: readonly RetiredMenu[] = (['steps', 'compare', 'overview', 'table'] as const).map(view => ({ id: `hw-time-${view}`, successor: 'hw-time', paths: [`/hw-time/${view}`] }));
 
-/** The whole `createRegistry` input (spaces, groups, menus, permissions, carrySets, platformHomeMenuId, reservedRoots, retiredMenus): the Host (`startAppHost` in `main.tsx`) builds the mounted app's Registry from it. */
+/** Full declarations for mock fixtures and direct Registry tests. */
 export const declarations: CreateRegistryInput = { spaces: SPACES, groups: GROUPS, menus: placeGlobalGroups(configureHome(MENUS)), permissions: PERMISSIONS, carrySets: CARRY_SETS, platformHomeMenuId: 'home', reservedRoots: APP_RESERVED_ROOTS, retiredMenus: RETIRED_MENUS };
 
-/** Built once here for tests and any direct reader; the running app mounts the Registry the Host builds from the same `declarations` (one extra build, unchanged behaviour). */
+const MOCK_ONLY_GROUPS = new Set<GroupDef['id']>(waferRuns.map(menu => menu.group));
+
+/** Menus only the mock assembly serves: the real server has no data for them. */
+export const mockOnlyMenuIds: ReadonlySet<string> = new Set(declarations.menus.filter(menu => MOCK_ONLY_GROUPS.has(menu.group)).map(menu => menu.id));
+
+/** Default Host declarations and the input to the real-server declaration snapshot. */
+export const realDeclarations: CreateRegistryInput = {
+  ...declarations,
+  groups: GROUPS.filter(group => !MOCK_ONLY_GROUPS.has(group.id)),
+  menus: declarations.menus.filter(menu => !mockOnlyMenuIds.has(menu.id)),
+};
+
+export function startupDeclarations(assembly: Pick<CreateAssembly, 'configureDeclarations' | 'includesMockOnlyMenus'>): CreateRegistryInput {
+  const base = assembly.includesMockOnlyMenus ? declarations : realDeclarations;
+  return assembly.configureDeclarations?.(base) ?? base;
+}
+
+/** Full Registry for tests and mock consumers that build outside the Host. */
 export const registry = createRegistry(declarations);

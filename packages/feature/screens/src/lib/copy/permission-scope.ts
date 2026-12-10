@@ -23,6 +23,7 @@ export const PERMISSION_SCOPE_COPY = {
   siteMissing: 'Site를 선택하세요.',
   roomMissing: '공정을 선택하세요.',
   notInCatalog: '카탈로그에 없음',
+  unknownSpace: { ko: '알 수 없는 업무 시스템', en: 'Unknown space' },
 } as const;
 
 /** One-line target label for rows, drawers and summaries: `Site SITE-A 전체` / `Site SITE-A · 공정 RA1`. */
@@ -34,16 +35,14 @@ export function formatPermissionScopeTarget(
   return kind === 'site' ? `Site ${site} 전체` : `Site ${site} · 공정 ${room ?? ''}`;
 }
 
-/** Display the explicit Site, room or Space target. Managed System labels are resolved by the caller. */
+/** Display the explicit Site or room target. Managed System and Space labels are resolved by the caller. */
 export function scopeTargetLabelOf(
   row: {
     scope_kind?: string | undefined;
     scope_site?: string | null | undefined;
     scope_room?: string | null | undefined;
-    scope_space?: string | null | undefined;
   },
 ): string | null {
-  if (row.scope_kind === 'space' && row.scope_space) return `업무 시스템 ${row.scope_space}`;
   if ((row.scope_kind === 'site' || row.scope_kind === 'site_room') && row.scope_site) {
     return formatPermissionScopeTarget(row.scope_kind, row.scope_site, row.scope_room);
   }

@@ -1,4 +1,4 @@
-import { IMPROVEMENT_ITEMS_MESSAGES } from '../messages';
+import { IMPROVEMENT_ITEMS_MESSAGES, useCopy } from '../messages';
 import { useI18n, PlatformLink, useMenuFetch, usePlatform } from '@ap/kernel';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Plus } from 'lucide-react';
@@ -8,7 +8,6 @@ import { Button, InfoTip, Input, SearchInput, Tabs, TabsContent, TabsList, TabsT
 import { MANAGE_PERMISSION, SORT_IDS, filterSpecs, itemsEndpoint, type ItemRow, type Origin } from '../endpoints';
 import { filtersForView, formatTarget, type View } from '../model';
 import { parseOriginPage, snapshotOrigin } from '../origin';
-import { useCopy } from '../copy';
 import { CreateDrawer } from './CreateDrawer';
 import { ItemStatus } from './parts';
 import { QuestReference } from './QuestReference';
@@ -108,7 +107,7 @@ export default function ImprovementItems() {
   // Without originPage the origin carries global Context only (v0.28.0 shape); the destination's own keys are never source state.
   const sourcePage: Pair[] | null = separatePage === null ? [] : parseOriginPage(separatePage);
   const origin: Origin | null = source && validSource && sourcePage ? snapshotOrigin(registry.menuById(source), global, sourcePage) : null;
-  return <PlatformPage description={c.description} primaryAction={canWrite ? <Button ref={createButton} onClick={() => setPage({ focus: 'new' })}><Plus className="size-4" aria-hidden />{c.create}</Button> : undefined}>
+  return <PlatformPage description={c.description} primaryAction={canWrite ? <Button ref={createButton} size="sm" onClick={() => setPage({ focus: 'new' })}><Plus className="size-3.5" aria-hidden />{c.create}</Button> : undefined}>
     {!canWrite && <p role="note" className="text-sm text-text-secondary">{c.denied}</p>}
     {!validView && <PageKeyWarning sentences={[c.unsupportedView]} onRecover={clear} />}
     {creating && source && (!validSource || !sourcePage) && <PageKeyWarning sentences={[c.invalidOrigin]} onRecover={() => setPage({ origin: null, originPage: null })} />}

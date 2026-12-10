@@ -1,3 +1,4 @@
+import { ApiError } from '../../../lib/api/types';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { expect, it, vi } from 'vitest';
@@ -33,4 +34,13 @@ it.each([false, true])('retains retry focus pending and hands it to the selector
   await act(async () => resolve({ items: [], total: 0 }));
   const selector = await screen.findByTestId('scope-selector');
   expect(document.activeElement).toBe(moveFocus ? screen.getByRole('button', { name: 'Elsewhere' }) : selector);
+});
+
+it('shows the rate-limit wait when the catalog read returns 429', async () => {
+  fetchSystems.mockRejectedValueOnce(new ApiError(429, {
+    code: 'rate_limited.actor', message: 'slow down', detail: { retry_after_seconds: 7 },
+  }));
+  const client = new QueryClient();
+  render(<QueryClientProvider client={client}><ManagedSystemScopeControl onChange={vi.fn()} /></QueryClientProvider>);
+  expect(await screen.findByRole('alert')).toHaveTextContent('요청이 너무 많습니다. 7초 후 다시 시도해 주세요.');
 });

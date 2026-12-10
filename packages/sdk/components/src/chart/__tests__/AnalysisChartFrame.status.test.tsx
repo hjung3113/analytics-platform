@@ -438,6 +438,19 @@ it('replaces the plot and hidden-row notice while retaining rows in the keyboard
   expect(vi.mocked(downloadChartCsv).mock.calls.at(-1)?.[2]).toEqual([['PM1', '', ''], ['PM2', '', '']]);
 });
 
+it('keeps declared row labels in the keyboard table and CSV while the empty state replaces the plot (#3771)', async () => {
+  const rowLabels = { name: 'Runs · Share', text: (x: string) => `${x} unmeasured` };
+  mount({ allEmptyLabel, horizontal: { rowLabels }, series: unmeasuredSeries });
+  expect.soft(screen.queryByText(allEmptyLabel)).toBeVisible();
+  expect.soft(screen.queryByRole('img')).toBeNull();
+  const table = await showTable();
+  expect(within(table).getByRole('columnheader', { name: 'Runs · Share' })).toBeVisible();
+  expect(within(table).getAllByRole('cell').map(cell => cell.textContent)).toEqual(['PM1', '—', '—', 'PM1 unmeasured', 'PM2', '—', '—', 'PM2 unmeasured']);
+  fireEvent.click(screen.getByRole('button', { name: '내보내기' }));
+  fireEvent.click(screen.getByRole('button', { name: '내보내기 CSV' }));
+  expect(vi.mocked(downloadChartCsv).mock.calls.at(-1)?.[2]).toEqual([['PM1', '', '', 'PM1 unmeasured'], ['PM2', '', '', 'PM2 unmeasured']]);
+});
+
 it.each(['none', 'percent'] as const)('returns to the %s plot for a measured zero and keeps all-series-off separate', async stackMode => {
   const measured: ChartSeries[] = [itemAt(unmeasuredSeries, 0), { ...itemAt(unmeasuredSeries, 1), points: [['PM2', 0]] }];
   const view = mount({ allEmptyLabel, series: measured, visibleSeriesIds: ['a'], stackMode, reaggregation: 'sum' });

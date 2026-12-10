@@ -23,6 +23,7 @@ type CategoryVisibilityInput = CategoryRowsInput & {
   stacked: boolean | undefined;
   wantsStartAlign: boolean;
   categoryValueMarks?: AnalysisChartHorizontalOptions['categoryValueMarks'];
+  rowLabels?: AnalysisChartHorizontalOptions['rowLabels'];
   valueLabels?: ValueLabels;
   mayClientSum: boolean;
   allShown: boolean;
@@ -75,7 +76,7 @@ type PlotRows = ReturnType<typeof projectPlotRows>;
 
 function resolveCategoryPresentation(
   { percent, negativeShares, rawSeries }: PlotRows,
-  { xType, horizontal, stacked, wantsStartAlign, categoryValueMarks, valueLabels, hideEmptyCategories, emptyCategoryLabel }: CategoryVisibilityInput,
+  { xType, horizontal, stacked, wantsStartAlign, categoryValueMarks, rowLabels, valueLabels, hideEmptyCategories, emptyCategoryLabel }: CategoryVisibilityInput,
 ) {
   const startAlign = !percent && !negativeShares && horizontal && !!stacked && wantsStartAlign && rawSeries.length >= 2;
   const markDeclaration = !percent && horizontal && xType === 'category' && !startAlign && rawSeries.length > 0
@@ -85,11 +86,30 @@ function resolveCategoryPresentation(
   let labels = horizontal && stacked ? valueLabels : undefined;
   if (percent && labels === 'total') labels = undefined;
   if (percent && labels === 'both') labels = 'segment';
+  const wantsTotal = labels === 'total' || labels === 'both';
   return {
-    startAlign, markDeclaration, valueLabels: labels,
-    wantsTotal: labels === 'total' || labels === 'both',
+    startAlign, markDeclaration, valueLabels: labels, wantsTotal,
+    rowLabelDeclaration: horizontal && xType === 'category' && !wantsTotal ? rowLabels : undefined,
     emptyCategoryLabel: horizontal && !hideEmptyCategories ? emptyCategoryLabel : undefined,
   };
+}
+
+export type ProjectedRowLabels = { name: string; byCategory: ReadonlyMap<string, string> };
+
+function projectRowLabels(
+  realCategories: CategoryRows['realCategories'],
+  hiddenCategories: PlotRows['hiddenCategories'],
+  declaration: CategoryVisibilityInput['rowLabels'],
+) {
+  if (!declaration) return;
+  const byCategory = new Map<string, string>();
+  for (const category of realCategories) {
+    const text = declaration.text(category);
+    if (text !== undefined) byCategory.set(category, text);
+  }
+  const table: ProjectedRowLabels = { name: declaration.name, byCategory };
+  if (!hiddenCategories) return { table, plot: table };
+  return { table, plot: { ...table, byCategory: withoutCategoryKeys(byCategory, hiddenCategories) } };
 }
 
 function projectCategoryMarks(
@@ -129,12 +149,13 @@ function categoryVisibilityResult(
   plotRows: PlotRows,
   { startAlign, valueLabels, wantsTotal, emptyCategoryLabel }: ReturnType<typeof resolveCategoryPresentation>,
   marks: ReturnType<typeof projectCategoryMarks>,
+  rowLabels: ReturnType<typeof projectRowLabels>,
   totals: ReturnType<typeof projectCategoryTotals>,
   emptyLabels: ReturnType<typeof emptyCategoryLabels>,
 ) {
   return {
-    table: { categories, series, rawSeries: displayed, other, categoryValueMarks: marks?.table, totals: totals?.table, wantsTotal, emptyLabels },
-    plot: { ...plotRows, categoryValueMarks: marks?.plot, totals: totals?.plot, startAlign, valueLabels, emptyCategoryLabel },
+    table: { categories, series, rawSeries: displayed, other, categoryValueMarks: marks?.table, rowLabels: rowLabels?.table, totals: totals?.table, wantsTotal, emptyLabels },
+    plot: { ...plotRows, categoryValueMarks: marks?.plot, rowLabels: rowLabels?.plot, totals: totals?.plot, startAlign, valueLabels, emptyCategoryLabel },
   };
 }
 
@@ -147,11 +168,12 @@ export function projectCategoryVisibility(input: CategoryVisibilityInput) {
   const { categories, displayed } = rows;
   const { hiddenCategories } = plot;
   const marks = projectCategoryMarks(categories, hiddenCategories, presentation.markDeclaration);
+  const rowLabels = projectRowLabels(rows.realCategories, hiddenCategories, presentation.rowLabelDeclaration);
   const totals = projectCategoryTotals(rows, hiddenCategories, { ...input, wantsTotal: presentation.wantsTotal });
   const emptyLabels = emptyCategoryLabels({
     horizontal: input.horizontal, xType: input.xType, categories, displayed, emptyCategoryLabel: presentation.emptyCategoryLabel,
   });
-  return categoryVisibilityResult(rows, shares.tableSeries, plot, presentation, marks, totals, emptyLabels);
+  return categoryVisibilityResult(rows, shares.tableSeries, plot, presentation, marks, rowLabels, totals, emptyLabels);
 }
 
 export function useCategoryVisibility(input: CategoryVisibilityInput) {
@@ -163,14 +185,16 @@ export function useCategoryVisibility(input: CategoryVisibilityInput) {
     [rows, shares, hideEmptyCategories, horizontal]);
 
   const presentation = resolveCategoryPresentation(plot, input);
-  const { categories, displayed } = rows;
+  const { categories, displayed, realCategories } = rows;
   const { hiddenCategories } = plot;
-  const { markDeclaration, wantsTotal, emptyCategoryLabel } = presentation;
+  const { markDeclaration, rowLabelDeclaration, wantsTotal, emptyCategoryLabel } = presentation;
   const marks = useMemo(() => projectCategoryMarks(categories, hiddenCategories, markDeclaration),
     [categories, hiddenCategories, markDeclaration]);
+  const rowLabels = useMemo(() => projectRowLabels(realCategories, hiddenCategories, rowLabelDeclaration),
+    [realCategories, hiddenCategories, rowLabelDeclaration]);
   const totals = useMemo(() => projectCategoryTotals(rows, hiddenCategories, { wantsTotal, mayClientSum, allShown, serverTotals }),
     [rows, hiddenCategories, wantsTotal, mayClientSum, allShown, serverTotals]);
   const emptyLabels = useMemo(() => emptyCategoryLabels({ horizontal, xType, categories, displayed, emptyCategoryLabel }),
     [horizontal, xType, categories, displayed, emptyCategoryLabel]);
-  return categoryVisibilityResult(rows, shares.tableSeries, plot, presentation, marks, totals, emptyLabels);
+  return categoryVisibilityResult(rows, shares.tableSeries, plot, presentation, marks, rowLabels, totals, emptyLabels);
 }

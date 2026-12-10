@@ -1,4 +1,4 @@
-import type { ColumnFilter, ColumnFilterSpec, Text } from '@ap/contracts';
+import type { ApiResponse, ColumnFilter, ColumnFilterSpec, Text } from '@ap/contracts';
 import { formatText, topicParticle } from '@ap/kernel';
 import { COMPONENTS_MESSAGES } from '../messages';
 import type { PlatformColumn } from './PlatformDataTable';
@@ -8,7 +8,11 @@ import type { PlatformColumn } from './PlatformDataTable';
  * words. `id` is the server field and must be unique across columns and fields (no `:`). `pinned` shows its button on the filter line; a number is
  * its pinned position (1 first), `true` keeps declaration order after the numbered ones.
  */
-export type TableFilterField = { id: string; label: Text; spec: ColumnFilterSpec; pinned?: boolean | number; entry?: InstantEntry };
+export type TableFilterField = {
+  id: string; label: Text; spec: ColumnFilterSpec; pinned?: boolean | number; entry?: InstantEntry;
+  /** The read supplying choices for this field. A non-ok answer takes the place of the value controls. */
+  optionsAnswer?: { response: ApiResponse<unknown>; retry: () => void };
+};
 
 /**
  * How the editor reads and shows an `instant` field's date-time inputs (display/entry only; the wire is the same ISO instant). Absent = unchanged:
@@ -24,7 +28,12 @@ export type ExactTextFilterChoices = {
   fallbackLabel?: string;
 };
 
-export type ResolvedFilterField = { choices?: ExactTextFilterChoices; id: string; label: string; spec: ColumnFilterSpec; pinned: boolean; /** Pinned position (lower first); `Infinity` for an unnumbered pin. */ pinRank: number; origin: 'column' | 'field'; entry?: InstantEntry };
+export type ResolvedFilterField = { choices?: ExactTextFilterChoices; id: string; label: string; spec: ColumnFilterSpec; pinned: boolean; /** Pinned position (lower first); `Infinity` for an unnumbered pin. */ pinRank: number; origin: 'column' | 'field'; entry?: InstantEntry; optionsAnswer?: TableFilterField['optionsAnswer'] };
+
+export function unavailableOptions(field: ResolvedFilterField) {
+  const answer = field.optionsAnswer;
+  return answer?.response.outcome === 'ok' ? undefined : answer;
+}
 
 const pinRankOf = (pinned: boolean | number | undefined): number => (typeof pinned === 'number' ? pinned : Number.POSITIVE_INFINITY);
 /** The pinned fields in display order: numbered ones by position, then the rest in their given (column, then field) order. */
@@ -42,8 +51,8 @@ export function resolveFilterFields<T>(columns: readonly PlatformColumn<T>[], fi
   };
   // Every column id is taken, filterable or not: a field id may not shadow any column (the export and the wire share the id space).
   for (const c of columns) if (!c.filter) seen.add(c.id);
-  for (const c of columns) if (c.filter) add({ id: c.id, label: c.filterLabel ?? c.header, spec: c.filter, pinned: c.filterPinned === true || typeof c.filterPinned === 'number', pinRank: pinRankOf(c.filterPinned), origin: 'column', ...(c.filterEntry ? { entry: c.filterEntry } : {}) });
-  for (const f of fields ?? []) add({ id: f.id, label: f.label[lang], spec: f.spec, pinned: f.pinned === true || typeof f.pinned === 'number', pinRank: pinRankOf(f.pinned), origin: 'field', ...(f.entry ? { entry: f.entry } : {}) });
+  for (const c of columns) if (c.filter) add({ id: c.id, label: c.filterLabel ?? c.header, spec: c.filter, pinned: c.filterPinned === true || typeof c.filterPinned === 'number', pinRank: pinRankOf(c.filterPinned), origin: 'column', ...(c.filterEntry ? { entry: c.filterEntry } : {}), ...(c.filterOptionsAnswer ? { optionsAnswer: c.filterOptionsAnswer } : {}) });
+  for (const f of fields ?? []) add({ id: f.id, label: f.label[lang], spec: f.spec, pinned: f.pinned === true || typeof f.pinned === 'number', pinRank: pinRankOf(f.pinned), origin: 'field', ...(f.entry ? { entry: f.entry } : {}), ...(f.optionsAnswer ? { optionsAnswer: f.optionsAnswer } : {}) });
   return out;
 }
 

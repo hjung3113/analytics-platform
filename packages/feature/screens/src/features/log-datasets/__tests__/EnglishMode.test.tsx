@@ -7,7 +7,7 @@ import type { HostSeam } from '../../../lib/host/host-seam';
 import { MenuQueryHost } from '../../../lib/host/MenuQueryHost';
 import { BaselinePanel } from '../BaselinePanel';
 import { ComparisonPanel, RerunPanel } from '../ComparisonPanel';
-import type { Baseline, Comparison, DatasetDetail, DatasetApi, Presentation, Revision, Run, ScreenProps, SuiteDetail, WriteResult } from '../contracts';
+import type { Baseline, Comparison, Dataset, DatasetDetail, DatasetApi, DatasetListParts, Page, Presentation, Revision, Run, ScreenProps, SuiteDetail, WriteResult } from '../contracts';
 import { DatasetScreen } from '../DatasetScreen';
 import { DatasetsScreen } from '../DatasetsScreen';
 import { ReadView, WriteError } from '../presentation';
@@ -38,10 +38,14 @@ const baseline: Baseline = { id: 'b', datasetId: 'ds', datasetRevisionId: 'rev',
 const suite: SuiteDetail = { id: 'suite', name: 'Regression bundle', engineProfileRef: null, items: [{ ordinal: 1, restricted: false, datasetId: 'ds', datasetName: dataset.name, datasetRevisionId: 'rev', baselineId: 'b', resolvesTo: { ok: true, revisionId: 'rev', revisionSeq: 3, baselineId: 'b', baselineSeq: 2 } }], version: '1' };
 const run: Run = { id: 'run', suiteId: 'suite', state: 'succeeded', createdAt: AT, engineProfileRef: null, items: [{ ordinal: 1, restricted: false, datasetId: 'ds', revisionSeq: 3, baselineSeq: 2, requestState: 'succeeded', attemptCount: 1, latestVerdict: null }] };
 const comparison: Comparison = { run: { id: 'run', suiteId: 'suite', state: 'succeeded', createdAt: AT }, items: [{ ordinal: 1, restricted: false, datasetId: 'ds', datasetName: dataset.name, datasetRevisionId: 'rev', revisionSeq: 3, baselineId: 'b', baselineSeq: 2, requestState: 'succeeded', baselineStale: null, observed: { attemptId: 'attempt', attemptNo: 1, ruleSetRevision: 'rs-12' }, counts: { regressed: 0, new: 0, fixed: 0, not_comparable: 1, missing: 0, unchanged: 0 }, coverage: { scopeCount: 1, executedCount: 0, notExecutedCount: 1, requiredGapCount: 1, ratio: 0, notExecuted: [{ ruleId: 'R-01', reason: 'not_checked', required: true }] }, labelCount: 0 }], rules: { total: 1, rows: [{ ordinal: 1, ruleId: 'R-01', expected: 'PASS', observed: 'NOT_CHECKED', required: true, classification: 'not_comparable', label: null }] }, labels: { total: 0 } };
-function props(data: Record<string, unknown> = {}, result?: WriteResult): ScreenProps {
+function props(data: Record<string, unknown> = {}, result?: WriteResult) {
   const runAction = vi.fn().mockResolvedValue(result ?? { outcome: 'ok', data: {}, version: null, fieldErrors: [] });
   const api: DatasetApi = { useRead: <T,>(name: string, _params: Params, enabled = true) => ({ status: enabled && data[name] ? 'done' : 'loading', data: (enabled ? data[name] : null) as T | null, completedAt: Date.parse(AT), retry: vi.fn() }), useAction: () => ({ pending: false, run: runAction }) };
-  return { api, ui, actorId: 'me', canManage: true, canApprove: true, canRun: true, navigate: vi.fn() };
+  const renderList = (parts: DatasetListParts) => {
+    const page = data.datasets as Page<Dataset> | undefined;
+    return <>{ui.table({ ...parts, rows: page?.rows ?? [], loading: !page })}{page?.total === 0 && parts.emptyText && <div role="status">{parts.emptyText}{parts.emptyBody && <p>{parts.emptyBody}</p>}</div>}</>;
+  };
+  return { api, ui, renderList, actorId: 'me', canManage: true, canApprove: true, canRun: true, navigate: vi.fn() } satisfies ScreenProps & { renderList: typeof renderList };
 }
 type Params = Record<string, unknown>;
 function mount(node: ReactNode, lang: 'ko' | 'en' = 'en') { return render(<MenuQueryHost time={time} lang={lang}>{node}</MenuQueryHost>); }
@@ -74,13 +78,15 @@ describe('dataset screens in English mode (#3761)', () => {
     expect(within(table).getAllByText('Any model').length).toBeGreaterThan(0);
     expect(within(table).getByText('Name unavailable')).toBeTruthy();
     expect(within(table).getByRole('button', { name: 'Open Power recovery boundary 01' })).toBeTruthy();
-    expect(screen.getByText('2 items · page 1/1')).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Previous' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Next' })).toBeTruthy();
     assertNoHangulUi();
   });
-  it('explains an empty list and its filters in English', () => {
+  it('explains an empty list and its filters in English', async () => {
     mount(<DatasetsScreen {...props({ datasets: { rows: [], total: 0 } })} />);
+    expect(screen.getByText('No active Test dataset.')).toBeTruthy();
+    expect(screen.getByText('Set the state to All to see archived datasets.')).toBeTruthy();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('combobox', { name: 'State' }));
+    await user.click(screen.getByRole('option', { name: 'All states' }));
     expect(screen.getByText('No registered Test dataset.')).toBeTruthy();
     expect(screen.getByText(/No Test dataset is registered in this Workspace yet/)).toBeTruthy();
     assertNoHangulUi();

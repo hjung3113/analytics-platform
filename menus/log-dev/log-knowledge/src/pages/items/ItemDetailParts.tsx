@@ -1,11 +1,11 @@
-import type { ReactNode } from 'react';
-import { File } from 'lucide-react';
+import { type ReactNode } from 'react';
+import { ActorName, FileLink, RowReferenceChip, type FilePreviewInitialRange } from '@ap/components';
 import { commonMessages, itemMessages, modelsMessages } from '../../messages';
-import { formatFileSize, useActorLabels, useI18n, PlatformLink, usePlatform, type Lang } from '@ap/kernel';
+import { useI18n, PlatformLink, usePlatform, type Lang } from '@ap/kernel';
 import { cn } from '@ap/ui';
-import type { ItemDetail, ItemEvidence, ItemFile, ItemLinkRow } from '../../endpoints';
+import type { ItemDetail, ItemEvidence, ItemLinkRow } from '../../endpoints';
 import { OwnerChip } from './ItemBadges';
-import { citedFileName, evidenceKindLabel, instantText, itemNoLabel, rowsText } from './itemModel';
+import { citedFileName, evidenceKindLabel, instantText, itemNoLabel, parseRowSpan } from './itemModel';
 
 export function Section({ title, count, children }: { title: string; count?: number; children: React.ReactNode }) {
   return <section aria-label={title} className="grid min-w-0 gap-2 rounded-md border border-border-subtle bg-surface-card p-3">
@@ -22,7 +22,7 @@ function Block({ title, kind, text }: { title: string; kind: 'fact' | 'opinion';
     <h3 className="flex items-center gap-2 text-xs font-semibold text-text-secondary">
       {title}{kind === 'opinion' && <span className="rounded-sm border border-border-default px-1 text-tiny font-normal text-text-muted">{tx(itemMessages.opinion)}</span>}
     </h3>
-    <p className={cn('whitespace-pre-wrap text-sm leading-6', empty ? 'text-text-muted' : 'text-text-primary')}>{empty ? tx(itemMessages.noRecord) : text}</p>
+    <p className={cn('user-text text-sm leading-6', empty ? 'text-text-muted' : 'text-text-primary')}>{empty ? tx(itemMessages.noRecord) : text}</p>
   </section>;
 }
 
@@ -39,32 +39,22 @@ export function ItemBodyBlocks({ revision }: { revision: ItemDetail['revision'] 
 
 const EVIDENCE_COLUMNS = { ko: 'grid-cols-[3rem_minmax(0,1fr)]', en: 'grid-cols-[4.5rem_minmax(0,1fr)]' } as const;
 
-/**
- * A file's name: a download link where this environment hands one out (the adapter's `fileDownloadHref`, judged and audited by
- * the server on each request), plain text where it does not (the mock) or for an id it does not take.
- */
-function FileName({ id, name }: { id: string; name: string }) {
-  const { adapter } = usePlatform();
-  const href = adapter.fileDownloadHref?.(id) ?? null;
-  // The file icon marks it as a file to open, as the 사람 등록 항목 activity does (lead capture check #3808).
-  return <span className="flex min-w-0 items-center gap-1.5">
-    <File aria-hidden className="size-3.5 shrink-0 text-text-muted" />
-    {href === null
-      ? <span className="min-w-0 truncate" title={name}>{name}</span>
-      : <a href={href} download={name} title={name} className="min-w-0 truncate text-accent-primary hover:underline">{name}</a>}
-  </span>;
-}
-
-export function EvidenceList({ evidence }: { evidence: readonly ItemEvidence[] }) {
+export function EvidenceList({ evidence, onOpen }: {
+  evidence: readonly ItemEvidence[];
+  onOpen: (id: string, name: string, range: FilePreviewInitialRange) => void;
+}) {
   const { lang, tx } = useI18n();
   if (evidence.length === 0) return <p className="rounded-md bg-surface-sunken p-3 text-sm text-text-secondary">{tx(itemMessages.noEvidence)}</p>;
-  // An `attachment` pointer (#3808 f) names the Item's file and its rows instead of owner, reference and hash; a gone file is not named.
   const fileCell = (e: ItemEvidence): ReactNode => {
     const name = citedFileName(e);
-    return name === null ? tx(itemMessages.deletedFile) : <FileName id={e.sourceRef} name={name} />;
+    const span = e.locator === null ? null : parseRowSpan(e.locator);
+    if (!span) return name === null ? <FileLink deleted /> : <FileLink id={e.sourceRef} name={name} />;
+    const range = { sheet: span.sheet, rowFrom: span.from, rowTo: span.to, delimiter: null };
+    return <RowReferenceChip {...range} fileName={name} deleted={name === null}
+      onOpen={() => { if (name !== null) onOpen(e.sourceRef, name, range); }} />;
   };
   const attachmentRows = (e: ItemEvidence): [string, ReactNode, boolean?][] => [
-    [tx(itemMessages.evidenceFile), fileCell(e)], [tx(itemMessages.evidenceRows), e.locator === null ? null : rowsText(e.locator, tx)], [tx(commonMessages.note), e.note],
+    [tx(itemMessages.evidenceFile), fileCell(e)], [tx(commonMessages.note), e.note],
   ];
   const rows = (e: ItemEvidence): [string, ReactNode, boolean?][] => e.sourceKind === 'attachment' ? attachmentRows(e) : [
     [tx(itemMessages.source), e.sourceOwner], [tx(itemMessages.reference), e.sourceRef, true], [tx(modelsMessages.version), e.sourceVersion], [tx(itemMessages.hash), e.contentHash, true], [tx(itemMessages.location), e.locator, true], [tx(commonMessages.note), e.note],
@@ -76,18 +66,6 @@ export function EvidenceList({ evidence }: { evidence: readonly ItemEvidence[] }
         <dt className="text-text-muted">{label}</dt><dd className={cn('break-all text-text-primary', mono && 't-mono')}>{value}</dd>
       </div>)}
     </dl>
-  </li>)}</ul>;
-}
-
-/**
- * The Item's files (#3808 f), oldest first: the name (a download link where the environment hands one out), then its size and when
- * and by whom it joined the Item (the screen's one people lookup).
- */
-export function FileList({ files }: { files: readonly ItemFile[] }) {
-  const label = useActorLabels(files.map(f => f.uploadedBy));
-  return <ul className="grid grid-cols-[minmax(0,1fr)] gap-2">{files.map(f => <li key={f.id} className="grid gap-0.5 text-sm">
-    <FileName id={f.id} name={f.fileName} />
-    <span className="tabular text-xs text-text-muted">{formatFileSize(f.sizeBytes)} · {instantText(f.uploadedAt)} · <span title={f.uploadedBy}>{label(f.uploadedBy)}</span></span>
   </li>)}</ul>;
 }
 
@@ -117,7 +95,7 @@ export function RevisionList({ revisions, latest, viewing, onSelect }: {
   revisions: ItemDetail['revisions']; latest: number; viewing: number; onSelect: (revisionNo: number) => void;
 }) {
   const { tx } = useI18n();
-  const label = useActorLabels(revisions.map(r => r.publishedBy));
+  // The revision's button is the row's one tab stop; the publisher's id describes it (and stays on the name's hover title).
   return <ol className="grid grid-cols-[minmax(0,1fr)] gap-1">{revisions.map(r => {
     const current = r.revisionNo === latest, shown = r.revisionNo === viewing;
     return <li key={r.revisionNo}>
@@ -126,7 +104,7 @@ export function RevisionList({ revisions, latest, viewing, onSelect }: {
         <span className={cn('t-mono', shown ? 'font-semibold text-text-primary' : 'text-text-secondary')}>r{r.revisionNo}</span>
         <span className="grid min-w-0">
           <span className={cn('truncate', shown ? 'text-text-primary' : 'text-text-secondary')}>{r.changeNote ?? r.title}{current && <span className="ml-1.5 text-xs text-text-muted">{tx(itemMessages.current)}</span>}</span>
-          <span className="tabular text-xs text-text-muted">{instantText(r.publishedAt)} · <span title={r.publishedBy}>{label(r.publishedBy)}</span></span>
+          <span className="tabular text-xs text-text-muted">{instantText(r.publishedAt)} · <ActorName id={r.publishedBy} /></span>
         </span>
       </button>
     </li>;

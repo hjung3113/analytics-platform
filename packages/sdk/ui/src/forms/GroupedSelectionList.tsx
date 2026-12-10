@@ -155,7 +155,7 @@ export function GroupedSelectionList(props: GroupedSelectionListProps) {
     header = <>
       {presetRows}
       {/* The bottom border closes the sticky band so rows scrolling under it never show through below the search. */}
-      <div className="sticky top-0 z-10 space-y-2 border-b border-border-subtle bg-surface-card pb-3 pt-1">
+      <div className="sticky top-(--grouped-selection-sticky-top,0px) z-10 space-y-2 border-b border-border-subtle bg-surface-card pb-3 pt-1">
         <div className="flex items-center justify-between gap-2">{status}{clearButton}</div>
         {chipRow}
         {searchField}
@@ -169,7 +169,7 @@ export function GroupedSelectionList(props: GroupedSelectionListProps) {
       {searchField}
     </div>;
   } else {
-    header = <div className="sticky top-0 z-10 space-y-2 bg-surface-card pb-3">
+    header = <div className="sticky top-(--grouped-selection-sticky-top,0px) z-10 space-y-2 bg-surface-card pb-3">
       {status}{searchField}
       {props.mode === 'multiple' ? <div className="flex flex-wrap items-center gap-2"><TooltipProvider>
         {props.presets?.map(preset => presetButton(preset, `${prefix}-preset-${preset.id}`))}
@@ -195,9 +195,9 @@ export function GroupedSelectionList(props: GroupedSelectionListProps) {
     }
     return <div key={item.id} className="flex items-start gap-3 border-b border-border-subtle py-3">
       {control(item, descriptionId)}
-      <div className="min-w-0 flex-1 space-y-1"><div className="flex items-center gap-2"><label id={labelId} htmlFor={`${prefix}-item-${item.id}`} className="text-sm font-medium">{item.label}</label>
+      <div className="min-w-0 flex-1 space-y-1"><div className="flex items-center gap-2"><label id={labelId} htmlFor={`${prefix}-item-${item.id}`} className="min-w-0 wrap-anywhere text-sm font-medium">{item.label}</label>
         {badge}</div>
-        <div id={descriptionId} className="text-xs text-text-secondary">{item.description ? <p>{item.description}</p> : null}{item.disabledReason ? <p>{item.disabledReason}</p> : null}</div>
+        <div id={descriptionId} className="wrap-anywhere text-xs text-text-secondary">{item.description ? <p>{item.description}</p> : null}{item.disabledReason ? <p>{item.disabledReason}</p> : null}</div>
       </div>
     </div>;
   };
@@ -259,7 +259,7 @@ function CompactRow({ description, descriptionId, tipLabel, control, children }:
             <Info className="size-3.5" aria-hidden />
           </button>
         </TooltipTrigger>
-        <TooltipContent portal size="sm" className="max-w-72">{description}</TooltipContent>
+        <TooltipContent portal size="sm" className="max-w-72 wrap-anywhere">{description}</TooltipContent>
       </Tooltip></TooltipProvider>
       <div id={descriptionId} className="sr-only">{description}</div>
     </> : null}

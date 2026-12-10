@@ -6,10 +6,11 @@ import { StageBadge, StageStepper } from '../presentation';
 import { ModelsScreen } from '../ModelsScreen';
 import { ProjectScreen } from '../ProjectScreen';
 import { RoundScreen } from '../RoundScreen';
-import { RequestsScreen } from '../RequestsScreen';
+import { Attempts, RequestsScreen } from '../RequestsScreen';
 import { MenuQueryHost } from '../../../lib/host/MenuQueryHost';
 import type { ReactNode } from 'react';
 import { GatePanel } from '../GatePanel';
+import { ActorName } from '../Discussion';
 import { fakeUi } from './presentation';
 
 const render = (node: ReactNode) => renderBase(<MenuQueryHost navigate={vi.fn()}>{node}</MenuQueryHost>);
@@ -42,8 +43,18 @@ function roundWithGateBasis(basis: unknown): RoundDetail {
   const source = gate();
   return { ...source, gateAvailability: { ...source.gateAvailability, basis } };
 }
-afterEach(() => { cleanup(); run.mockClear(); });
+afterEach(() => { cleanup(); run.mockClear(); vi.unstubAllGlobals(); });
 describe('log lifecycle screens', () => {
+  it('shortens the discussion actor UUID when the host supplies no actor labels', () => {
+    const { container } = render(<ActorName api={props().api} id={ID} />);
+    expect(container.textContent).toBe('aaaaaaaa…');
+  });
+  it('shortens the pinned spec UUID in Round settings', () => {
+    const roundDetail = { ...gate(), specPin: { revisionId: ID, changeSetDigest: 'digest' } };
+    const { container } = render(<RoundScreen {...props({ roundDetail, requests: { rows: [], total: 0 } })} state={{ view: 'history' }} project={project} roundId={ID} />);
+    expect(screen.getByText('명세 aaaaaaaa…')).toBeVisible();
+    expect(container).not.toHaveTextContent(ID);
+  });
   it.each(['registered', 'kickoff', 'alpha', 'beta', 'completed', 'cancelled'])('renders %s with five stages and a separate cancellation badge', stage => {
     render(<><StageBadge stage={stage} /><StageStepper stage={stage} /></>);
     expect(screen.getAllByRole('listitem')).toHaveLength(5);
@@ -54,7 +65,7 @@ describe('log lifecycle screens', () => {
     render(<Component {...props({ [name]: { rows: [], total: 0 } })} />);
     expect(screen.getByText(name === 'models' ? '등록된 모델이 없습니다.' : '검증 실행 요청이 없습니다. Round를 열고 요청을 등록해 주세요.')).toBeVisible();
   });
-  it('extends only colliding request IDs to the shortest unique prefix on the current page', async () => {
+  it('shows the same short request label when the current page changes', async () => {
     const first = 'aaaaaaaa-a000-4000-8000-000000000001';
     const second = 'aaaaaaaa-a100-4000-8000-000000000002';
     const third = 'aaaaaaaa-b000-4000-8000-000000000003';
@@ -64,14 +75,52 @@ describe('log lifecycle screens', () => {
     const view = render(<RequestsScreen {...p} />);
     const table = within(screen.getByRole('table', { name: '검증 실행 요청' }));
     expect(table.getAllByRole('button').map(button => button.textContent)).toEqual([
-      'aaaaaaaa-a0', 'aaaaaaaa-a1', 'aaaaaaaa-b', 'bbbbbbbb',
+      'aaaaaaaa…', 'aaaaaaaa…', 'aaaaaaaa…', 'bbbbbbbb…',
     ]);
-    await userEvent.setup().click(table.getByRole('button', { name: 'aaaaaaaa-a1' }));
+    await userEvent.setup().click(table.getByTitle(second));
     expect(p.setSelection).toHaveBeenCalledWith(second);
 
     const remaining = props({ requests: { rows: [{ ...gateRequestDetail, id: second }], total: 26 } });
     view.rerender(<MenuQueryHost navigate={vi.fn()}><RequestsScreen {...remaining} /></MenuQueryHost>);
-    expect(within(screen.getByRole('table', { name: '검증 실행 요청' })).getByRole('button', { name: 'aaaaaaaa' })).toBeVisible();
+    expect(within(screen.getByRole('table', { name: '검증 실행 요청' })).getByTitle(second)).toHaveTextContent(/^aaaaaaaa…$/u);
+  });
+  it('keeps the full request ID in the title when UUIDs differ only in the last character', () => {
+    const otherId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaab';
+    const rows = [ID, otherId].map(id => ({ ...gateRequestDetail, id }));
+    const { container } = render(<RequestsScreen {...props({ requests: { rows, total: 2 } })} />);
+    expect(container).not.toHaveTextContent(ID);
+    expect(container).not.toHaveTextContent(otherId);
+    const table = within(screen.getByRole('table'));
+    expect(table.getByTitle(ID)).toHaveTextContent(/^aaaaaaaa…$/u);
+    expect(table.getByTitle(otherId)).toHaveTextContent(/^aaaaaaaa…$/u);
+  });
+  it('keeps the full worker ID in the request drawer attempt history title', () => {
+    const p = props({ requestDetail: gateRequestDetail });
+    render(<RequestsScreen {...p} selection={gateRequestDetail.id} />);
+    const drawer = within(screen.getByRole('dialog'));
+    expect(drawer.getByText('aaaaaaaa…')).toHaveAttribute('title', ID);
+  });
+  it.each([true, false])('shortens the worker UUID in attempt history (compact: %s)', compact => {
+    const { container } = render(<Attempts attempts={[decisiveRequestAttempt]} ui={ui} compact={compact} />);
+    expect(container).not.toHaveTextContent(ID);
+    expect(screen.getByText('aaaaaaaa…')).toBeVisible();
+  });
+  it('exposes the original ID on shortened Round spec and model labels while Discussion names stay plain', () => {
+    const roundDetail = { ...gate(), specPin: { revisionId: ID, changeSetDigest: 'digest' } };
+    render(<>
+      <ActorName api={props().api} id={ID} />
+      <ModelsScreen {...props({ models: { rows: [], total: 0 } })} state={{ modelId: ID }} />
+      <RoundScreen {...props({ roundDetail, requests: { rows: [], total: 0 } })} state={{ view: 'history' }} project={project} roundId={ID} />
+    </>);
+    expect(screen.getByText('aaaaaaaa…')).not.toHaveAttribute('title');
+    expect(screen.getAllByTitle(ID).map(el => el.textContent)).toEqual([
+      expect.stringContaining('aaaaaaaa…'), '명세 aaaaaaaa…',
+    ]);
+  });
+  it('shortens a model filter UUID in the models screen', () => {
+    const { container } = render(<ModelsScreen {...props({ models: { rows: [], total: 0 } })} state={{ modelId: ID }} />);
+    expect(container).not.toHaveTextContent(ID);
+    expect(screen.getByText(/aaaaaaaa…/)).toBeVisible();
   });
   it.each([ModelsScreen, RequestsScreen, ProjectScreen])('shows read errors and permission denials', Component => {
     const p = props({}, { status: 'error', denied: true });
@@ -258,10 +307,51 @@ describe('log lifecycle screens', () => {
     await user.keyboard(' ');
     expect(toggle).toHaveAttribute('aria-expanded', 'false');
   });
+  it('shortens the Gate rule revision and failing rule labels', () => {
+    const ruleId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+    const basis = { ...sampleGateBasis, attempts: [sampleGateBasis.attempts[0], { ...sampleGateBasis.attempts[1], ruleSetRevision: ID }] };
+    render(<GatePanel {...props({ requestDetail: gateRequestDetail, ruleResults: { rows: [{ id: 'failing-result', ruleId }], total: 1 } })} round={roundWithGateBasis(basis)} />);
+    expect(screen.getByText('aaaaaaaa…')).toHaveAttribute('title', ID);
+    expect(screen.getByText('bbbbbbbb…')).toHaveAttribute('title', ruleId);
+  });
+  it('shortens the Gate spec label and displays and copies both basis snapshots exactly', async () => {
+    const basis = { ...sampleGateBasis, specPin: { ...sampleGateBasis.specPin, revisionId: ID } };
+    const decision = gateDecision({ id: 'previous', decision: 'approved', reason: 'checked', selfApproved: false, at: '2026-11-08T12:00:00Z' });
+    const pastBasis = { ...basis, decisiveAttemptId: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb' };
+    const round = { ...roundWithGateBasis(basis), gateDecisions: [{ ...decision, basis: pastBasis }] };
+    render(<GatePanel {...props({ requestDetail: gateRequestDetail, ruleResults: { rows: [], total: 0 } })} round={round} />);
+    expect(screen.getByText('aaaaaaaa…')).toHaveAttribute('title', ID);
+    const user = userEvent.setup();
+    vi.stubGlobal('isSecureContext', true);
+    for (const [name, snapshot] of [['원시 근거 JSON', basis], ['결정 시점 근거', pastBasis]] as const) {
+      const raw = JSON.stringify(snapshot, null, 2);
+      await user.click(screen.getByRole('button', { name }));
+      const visible = [...document.querySelectorAll('pre')].filter(pre => !pre.closest('[hidden]'));
+      expect(visible.at(-1)?.textContent).toBe(raw);
+      await user.click(screen.getByRole('button', { name: '근거 JSON 복사' }));
+      expect(await navigator.clipboard.readText()).toBe(raw);
+      await navigator.clipboard.writeText('');
+      if (name === '원시 근거 JSON') await user.click(screen.getByRole('button', { name }));
+    }
+  });
+  it.each([undefined, '김수용'])('shows the exception acceptor in confirmation and history (name: %s)', async name => {
+    const decision = gateDecision({ id: 'previous', decision: 'exception', reason: 'checked', selfApproved: false, at: '2026-11-08T12:00:00Z' });
+    const round = { ...gate(), gateDecisions: [{ ...decision, exception: { scope: '이 Round에 한함', riskAcceptedBy: ID } }] };
+    const p = props();
+    const user = userEvent.setup();
+    render(<GatePanel {...p} api={{ ...p.api, useActorNames: () => new Map(name ? [[ID, name]] : []) }} round={round} />);
+    expect(screen.getByText(new RegExp(`위험 수용자 ${name ?? ID}`))).toHaveAttribute('title', ID);
+    await user.click(screen.getByRole('radio', { name: '예외' }));
+    await user.type(screen.getByRole('textbox', { name: '결정 사유 (한 줄)' }), '일정상 예외');
+    await user.type(screen.getByRole('textbox', { name: '예외 범위' }), '이 Round에 한함');
+    await user.click(screen.getByRole('button', { name: 'Gate 결정 기록' }));
+    expect(within(screen.getByRole('alertdialog')).getByText(new RegExp(`위험 수용자 ${name ?? ID}`))).toHaveAttribute('title', ID);
+  });
   it('fixes the Round when request registration starts there', async () => {
     render(<RequestsScreen {...props({ requests: { rows: [], total: 0 } })} fixedRound={{ id: ID, seq: 3 }} register />);
     const fixed = within(screen.getByRole('dialog')).getByRole('textbox', { name: 'Round' });
-    expect(fixed).toHaveValue(ID);
+    expect(fixed).toHaveValue('Round 3');
+    expect(fixed).toHaveAttribute('title', ID);
     expect(fixed).toBeDisabled();
     // #2574 follow-up C1: the same «· 필수» mark as the other lifecycle forms, not «(필수)» in the label text.
     expect(document.querySelector(`label[for="${fixed.id}"]`)?.textContent).toBe('Round· 필수');
@@ -312,6 +402,31 @@ describe('Round and request states', () => {
     await user.type(screen.getByRole('textbox', { name: '사유' }), '입력 샘플 재확인');
     await user.click(screen.getByRole('button', { name: '요청 취소' }));
     expect(run).toHaveBeenCalledWith({ id: ID, reason: '입력 샘플 재확인' }, { expectedVersion: '9' });
+  });
+  it('uses a short Rule label while reading the original result and source location', async () => {
+    const ruleId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+    const evidence = result.evidence[0];
+    if (!evidence) throw new Error('Expected a source location');
+    const { fileRef, fileSha256 } = evidence;
+    const roundDetail = { ...gate(), sampleSet: { sourceOwner: 'team', files: [{ order: 1, fileRef, sha256: fileSha256 }] } };
+    const attempt = { ...decisiveRequestAttempt, id: ID };
+    const p = props({
+      roundDetail, requests: { rows: [request], total: 1 }, requestDetail: { ...request, attempts: [attempt] },
+      ruleResults: { rows: [{ ...result, ruleId }], total: 1 },
+      evidenceStates: { rows: [{ ruleResultId: ID, evidenceIndex: 0, evidenceRef: { fileRef, line: 1, fileSha256 }, excerptState: 'not_loaded', sourceState: 'not_checked' }] },
+    });
+    const read = vi.fn();
+    const useRead: LifecycleApi['useRead'] = <T,>(...args: Parameters<LifecycleApi['useRead']>) => {
+      read(...args);
+      return p.api.useRead<T>(...args);
+    };
+    render(<RoundScreen {...p} api={{ ...p.api, useRead }} ui={{ ...p.ui, sourceView: () => null }} project={project} roundId={ID} />);
+    const user = userEvent.setup();
+    const rule = screen.getByRole('button', { name: 'bbbbbbbb… · 해석 가능 상세 열기' });
+    expect(rule).toHaveAttribute('title', ruleId);
+    await user.click(rule);
+    expect(read).toHaveBeenCalledWith('evidenceStates', { ruleResultId: ID }, true);
+    expect(screen.getByRole('button', { name: new RegExp(`^bbbbbbbb… ${fileRef}:1`) })).toHaveAttribute('title', ruleId);
   });
   it.each(['denied', 'deleted', 'readable'])('opens excerpt state %s only after an explicit read', async kind => {
     const attempt = { id: ID, attemptNo: 1, outcome: 'succeeded', workerActorId: ID, verdict: 'incomplete', manifestMatches: true, counts: { ERROR: 1 }, requiredUnchecked: 1, ruleCount: 1, startedAt: '2026-11-07T00:00:00Z', endedAt: '2026-11-07T00:01:00Z', ruleSetRevision: 'r1', inputManifestDigest: 'a'.repeat(64) };
@@ -374,6 +489,7 @@ describe('mutation and recovery boundaries', () => {
     const user = userEvent.setup();
     render(<RequestsScreen {...props({ requests: { rows: [], total: 0 } })} fixedRound={{ id: ID, seq: 3 }} register />);
     const form = within(screen.getByRole('dialog'));
+    expect(form.getByRole('textbox', { name: 'Round' })).toHaveValue('Round 3');
     await user.click(form.getByRole('checkbox', { name: '즉시 실행' }));
     await user.click(form.getByRole('button', { name: '요청 등록' }));
     expect(run).toHaveBeenCalledWith({ roundId: ID, priority: 1, immediate: true });

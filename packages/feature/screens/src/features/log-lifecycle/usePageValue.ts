@@ -15,3 +15,15 @@ export function usePageValue<T extends string | number>(props: Pick<ScreenProps,
     else setLocal(next);
   }];
 }
+
+/**
+ * One guarded move (#3763): `patch` goes out as one address write, and `apply` (what the move does on the screen: close a panel,
+ * open the next, set a focus return) runs only when that write lands, so the unsaved-edit guard's «머무르기» leaves the screen
+ * as it was. A patch that changes nothing applies at once. Without a host address, `local` sets the screen's own values first.
+ */
+export function pageMove(props: Pick<ScreenProps, 'state' | 'setState'>, patch: Record<string, string | undefined>, apply: () => void, local: () => void = () => {}) {
+  if (!props.setState) { local(); apply(); return; }
+  const current = props.state ?? {};
+  if (Object.entries(patch).every(([key, value]) => current[key] === value)) { apply(); return; }
+  props.setState(patch, { onWritten: apply });
+}

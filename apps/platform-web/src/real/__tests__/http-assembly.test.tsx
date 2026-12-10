@@ -1,12 +1,16 @@
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { useEffect, useLayoutEffect, useState } from 'react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { startAppHost } from '@ap/app-host';
 import { createRegistry, I18nProvider, PlatformProvider } from '@ap/kernel';
-import { testAdapter, testMenu, testSession, testSpace } from '@ap/kernel/testing';
+import { memoryStorage, testAdapter, testMenu, testSession, testSpace } from '@ap/kernel/testing';
 import { addressStateId } from '@ap/contracts';
 import type { AddressStateStore, PlatformAdapter, SavedViewStore, ShareSnapshotStore } from '@ap/contracts';
-import type { BootstrapResult, HttpAdapterOptions } from '@ap/http-adapter';
+import { bootstrapHttpAdapter, type BootstrapResult, type HttpAdapterOptions } from '@ap/http-adapter';
 import * as bridge from '@ap/feature-bridge';
+import { fetchNavCounts } from '@/lib/api/nav';
+import { registerSessionDraft } from '@/lib/session-draft/registry';
 import { createRealAssembly, loginHref } from '../http-assembly';
 import { LOGIN_RETURN_KEY } from '../login-return';
 
@@ -114,6 +118,12 @@ describe('real assembly (#154)', () => {
     expect(reload).toHaveBeenCalledOnce();
   });
 
+  it.each(['/', '/demo/'])('throttled → Home links to the deployment path %s', async (basePath) => {
+    const outcome = await assemblyFor({ kind: 'throttled', correlationId: 'req-429' }).create({ basePath });
+    render((outcome as { screen: React.ReactNode }).screen);
+    expect(screen.getByRole('link', { name: '홈으로' })).toHaveAttribute('href', basePath);
+  });
+
   it('onSessionLost → the same login redirect', async () => {
     const { create, seen } = assemblyFor(ready);
     await create();
@@ -121,6 +131,32 @@ describe('real assembly (#154)', () => {
     vi.stubGlobal('location', { ...window.location, replace });
     seen[0]!.onSessionLost!();
     expect(replace).toHaveBeenCalledWith(loginHref(where));
+  });
+
+  it.each([
+    { lang: 'ko', blocked: false, description: '다시 로그인한 뒤 파일을 다시 골라 올리세요.', button: '로그인 계속' },
+    { lang: 'en', blocked: true, description: 'Sign in again, then pick the file again to upload it. Your previous conditions will not be restored after you sign in.', button: 'Continue to sign in' },
+  ])('acknowledges an interrupted upload before navigating ($lang, return-state storage blocked: $blocked)', async ({ lang, blocked, description, button }) => {
+    const target = blocked ? { ...where, search: `?filter=${'x'.repeat(2200)}` } : where;
+    const { create, seen } = assemblyFor(ready, { ...empty, where: () => target });
+    await create();
+    const replace = vi.fn();
+    vi.stubGlobal('location', { ...window.location, replace });
+    const previousLang = document.documentElement.lang;
+    document.documentElement.lang = lang;
+    const storage = blocked
+      ? vi.spyOn(window, 'sessionStorage', 'get').mockImplementation(() => { throw new Error('blocked'); })
+      : undefined;
+    try {
+      await act(async () => { seen[0]!.onSessionLost!({ reason: 'upload-interrupted' }); });
+      expect(replace).not.toHaveBeenCalled();
+      expect(screen.getByRole('alertdialog')).toHaveAccessibleDescription(description);
+      await userEvent.click(screen.getByRole('button', { name: button }));
+      expect(replace).toHaveBeenCalledExactlyOnceWith('/auth/login?return_to=' + encodeURIComponent(target.pathname + target.search));
+    } finally {
+      storage?.mockRestore();
+      document.documentElement.lang = previousLang;
+    }
   });
 
   it('clears only the departing user’s local address cache and outbox before redirecting on session loss', async () => {
@@ -141,6 +177,162 @@ describe('real assembly (#154)', () => {
     } finally {
       localStorage.removeItem(key('u1'));
       localStorage.removeItem(key('u2'));
+    }
+  });
+});
+
+describe('session-loss retirement', () => {
+  it.each(['acknowledgement', 'direct navigation'] as const)('retires protected content before %s', async path => {
+    const menu = testMenu({ id: 'report', path: '/report' });
+    const space = testSpace({ homeMenuId: menu.id });
+    const route = '/mars/report';
+    const search = `?filter=${'x'.repeat(2200)}`;
+    const { create, seen } = assemblyFor({ ...ready, adapter: testAdapter(), addressStates: { ...addressStates } }, { ...empty, where: () => ({ pathname: route, search }) });
+    const container = document.createElement('div');
+    document.body.append(container);
+    const originalUrl = window.location.href;
+    window.history.replaceState(null, '', route);
+    const storage = memoryStorage();
+    const write = storage.setItem.bind(storage);
+    const save = vi.spyOn(storage, 'setItem').mockImplementation((key, value) => {
+      if (path === 'acknowledgement' && key === LOGIN_RETURN_KEY) throw new Error('Return address storage failed');
+      write(key, value);
+    });
+    vi.stubGlobal('sessionStorage', storage);
+    const replace = vi.fn(() => container.hasChildNodes());
+    const cacheKey = ['protected fixture'];
+    const beforeRetire = vi.fn(() => ({
+      attemptedSave: save.mock.calls.some(([key]) => key === LOGIN_RETURN_KEY),
+      returnAddress: storage.getItem(LOGIN_RETURN_KEY),
+      cache: bridge.featureQueryClient.getQueryData(cacheKey),
+    }));
+    let teardown: (() => void) | undefined;
+    function ProtectedContent() {
+      const session = bridge.useFeatureSession();
+      return session.status === 'ready' ? <p>Protected session content</p> : null;
+    }
+    try {
+      await act(async () => startAppHost({
+        container,
+        createAssembly: input => {
+          teardown = input.retireApp;
+          return create({ ...input, retireApp: () => { beforeRetire(); input.retireApp?.(); } });
+        },
+        declarations: { menus: [menu], spaces: [space], groups: [{ id: menu.group, label: menu.label, icon: menu.icon, space: space.id }] },
+        equipmentAxes: [],
+        queryHistory: { list: async () => [], record: async () => {}, remove: async () => {}, clear: async () => {} },
+        onAssembly: assembly => bridge.setFeatureApi(assembly.featureApi ?? null),
+        children: () => <ProtectedContent />,
+      }));
+      expect(within(container).getByText('Protected session content')).toBeInTheDocument();
+      bridge.featureQueryClient.setQueryData(cacheKey, 'cached data');
+      vi.stubGlobal('location', { ...window.location, replace });
+      await act(async () => {
+        seen[0]!.onSessionLost!();
+        seen[0]!.onSessionLost!();
+      });
+
+      if (path === 'acknowledgement') {
+        expect(screen.getByRole('alertdialog')).toBeVisible();
+        expect(replace).not.toHaveBeenCalled();
+      } else {
+        expect(replace).toHaveBeenCalledExactlyOnceWith('/auth/login?return_to=' + encodeURIComponent(route));
+      }
+      expect(container).toBeEmptyDOMElement();
+      expect(beforeRetire).toHaveBeenCalledOnce();
+      const snapshot = beforeRetire.mock.results[0]?.value;
+      expect(snapshot).toMatchObject({ attemptedSave: true, cache: undefined });
+      if (path === 'direct navigation') {
+        expect(JSON.parse(snapshot?.returnAddress ?? 'null')).toMatchObject({ path: route, search });
+      }
+    } finally {
+      const proceed = screen.queryByRole('button', { name: '로그인 계속' });
+      if (proceed) await act(async () => { proceed.click(); });
+      if (teardown) act(teardown);
+      bridge.setFeatureApi(null);
+      bridge.featureQueryClient.clear();
+      vi.unstubAllGlobals();
+      container.remove();
+      window.history.replaceState(null, '', originalUrl);
+    }
+    if (path === 'acknowledgement') {
+      expect(replace).toHaveBeenCalledExactlyOnceWith('/auth/login?return_to=' + encodeURIComponent(route + search));
+    }
+    expect(replace).toHaveReturnedWith(false);
+  });
+});
+
+describe('session-loss reporter ordering', () => {
+  it.each(['adapter', 'feature 401', 'layout effect'] as const)('saves the return address and draft before retirement via %s', async reporter => {
+    const menu = testMenu({ id: 'report', path: '/report' });
+    const space = testSpace({ homeMenuId: menu.id });
+    const route = '/report';
+    const search = `?filter=${'x'.repeat(2200)}`;
+    const { create, seen } = assemblyFor({ ...ready, adapter: testAdapter(), addressStates: { ...addressStates } }, { ...empty, where: () => ({ pathname: route, search }) });
+    const container = document.createElement('div');
+    document.body.append(container);
+    const originalUrl = window.location.href;
+    window.history.replaceState(null, '', route);
+    const storage = memoryStorage();
+    const write = storage.setItem.bind(storage);
+    const cacheKey = ['protected fixture'];
+    const cache = () => bridge.featureQueryClient.getQueryData<string>(cacheKey);
+    const atReturnWrite = vi.fn(() => cache());
+    vi.spyOn(storage, 'setItem').mockImplementation((key, value) => {
+      if (key === LOGIN_RETURN_KEY) atReturnWrite();
+      write(key, value);
+    });
+    vi.stubGlobal('sessionStorage', storage);
+    const readDraft = vi.fn(() => ({ cached: cache() ?? null, returnSaved: storage.getItem(LOGIN_RETURN_KEY) !== null }));
+    const atNavigation = vi.fn(() => ({ mounted: container.hasChildNodes(), cache: cache() }));
+    let teardown: (() => void) | undefined;
+    const report = () => seen[0]!.onSessionLost!();
+
+    function ProtectedContent() {
+      const session = bridge.useFeatureSession();
+      const [confirmed, setConfirmed] = useState(false);
+      useLayoutEffect(() => registerSessionDraft('report', readDraft), []);
+      useLayoutEffect(() => { if (confirmed) report(); }, [confirmed]);
+      return session.status === 'ready' ? <button onClick={() => setConfirmed(true)}>Protected session content</button> : null;
+    }
+
+    try {
+      await act(() => startAppHost({
+        container,
+        createAssembly: input => { teardown = input.retireApp; return create(input); },
+        declarations: { menus: [menu], spaces: [space], groups: [{ id: menu.group, label: menu.label, icon: menu.icon, space: space.id }] },
+        equipmentAxes: [],
+        queryHistory: { list: async () => [], record: async () => {}, remove: async () => {}, clear: async () => {} },
+        onAssembly: assembly => bridge.setFeatureApi(assembly.featureApi ?? null),
+        children: () => <ProtectedContent />,
+      }));
+      const protectedButton = within(container).getByRole('button', { name: 'Protected session content' });
+      bridge.featureQueryClient.setQueryData(cacheKey, 'cached data');
+      vi.stubGlobal('location', { ...window.location, replace: atNavigation });
+      await act(async () => {
+        if (reporter === 'layout effect') protectedButton.click();
+        else if (reporter === 'adapter') report();
+        else {
+          const fetch = vi.fn(async () => new Response(null, { status: 401 }));
+          vi.stubGlobal('fetch', fetch);
+          await expect(fetchNavCounts()).rejects.toThrow();
+          expect(fetch).toHaveBeenCalledWith('/api/features/nav/counts', expect.any(Object));
+        }
+      });
+
+      expect(atReturnWrite).toHaveBeenCalledOnce();
+      expect(atReturnWrite).toHaveReturnedWith('cached data');
+      expect(readDraft).toHaveBeenCalledOnce();
+      expect(readDraft).toHaveReturnedWith({ cached: 'cached data', returnSaved: true });
+      expect(atNavigation).toHaveBeenCalledExactlyOnceWith('/auth/login?return_to=%2Freport');
+      expect(atNavigation).toHaveReturnedWith({ mounted: false, cache: undefined });
+    } finally {
+      if (teardown) act(teardown);
+      bridge.setFeatureApi(null);
+      bridge.featureQueryClient.clear();
+      vi.unstubAllGlobals();
+      container.remove();
+      window.history.replaceState(null, '', originalUrl);
     }
   });
 });
@@ -284,6 +476,125 @@ describe('session loss while the current short address is still pending', () => 
       localStorage.removeItem(otherKey);
       sessionStorage.removeItem(LOGIN_RETURN_KEY);
       window.history.replaceState(null, '', '/');
+    }
+  });
+});
+
+describe('session-loss acknowledgement', () => {
+  it.each(['upload XHR', 'shared recheck', 'feature API 401', 'feature API 401 after cancellation'] as const)(
+    'handles loss reported first by %s', async (source) => {
+      const xhr = new XMLHttpRequest();
+      const send = vi.spyOn(xhr, 'send').mockImplementation(() => {});
+      vi.spyOn(xhr, 'abort').mockImplementation(() => { xhr.dispatchEvent(new Event('abort')); });
+      vi.spyOn(xhr, 'status', 'get').mockReturnValue(401);
+      const expireUpload = () => {
+        xhr.dispatchEvent(new Event('load'));
+      };
+      let signedIn = true;
+      vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+        if (signedIn && String(input).endsWith('/platform/bootstrap')) {
+          return Response.json({ session: testSession(['platform:view']), publishedMetrics: [], defaultRangeTo: null, sessionVersion: 'v1', csrfToken: 'token' });
+        }
+        return new Response(null, { status: 401 });
+      }));
+      const create = createRealAssembly({ ...empty, where: () => where, bootstrap: options => bootstrapHttpAdapter({ ...options, createUploadXhr: () => xhr }) });
+      const outcome = await create();
+      if (!('adapter' in outcome)) throw new Error('Expected a ready assembly');
+      const requestSpaceSystems = () => outcome.spaceSystems?.(
+        new AbortController().signal, [outcome.adapter, 0, outcome.adapter.session().user.id],
+      );
+      const replace = vi.fn();
+      vi.stubGlobal('location', { ...window.location, replace });
+      const controller = new AbortController();
+      const upload = outcome.adapter.uploadFile!(
+        { file: new Blob(['payload']), name: 'report.txt', idempotencyKey: 'upload-key' }, controller.signal,
+      );
+      try {
+        expect(send).toHaveBeenCalledOnce();
+        signedIn = false;
+        await act(async () => {
+          switch (source) {
+            case 'upload XHR':
+              expireUpload();
+              await upload;
+              break;
+            case 'shared recheck':
+              await outcome.adapter.menuQuery({ endpoint: 'test.read', context: {}, params: {} } as never);
+              break;
+            case 'feature API 401 after cancellation':
+              controller.abort();
+              await expect(upload).rejects.toMatchObject({ name: 'AbortError' });
+              await expect(requestSpaceSystems()).rejects.toMatchObject({ status: 401 });
+              break;
+            case 'feature API 401':
+              await expect(requestSpaceSystems()).rejects.toMatchObject({ status: 401 });
+              break;
+          }
+        });
+        if (source !== 'feature API 401 after cancellation') {
+          expect(replace).not.toHaveBeenCalled();
+          expect(screen.getByRole('alertdialog')).toHaveAccessibleDescription('다시 로그인한 뒤 파일을 다시 골라 올리세요.');
+          await act(async () => {
+            if (source !== 'upload XHR') expireUpload();
+            await upload;
+            await expect(requestSpaceSystems()).rejects.toMatchObject({ status: 401 });
+          });
+          expect(screen.getAllByRole('alertdialog')).toHaveLength(1);
+          await userEvent.click(screen.getByRole('button', { name: '로그인 계속' }));
+        } else {
+          expect(screen.queryByRole('alertdialog')).toBeNull();
+        }
+        expect(replace).toHaveBeenCalledExactlyOnceWith('/auth/login?return_to=' + encodeURIComponent(where.pathname + where.search));
+      } finally {
+        controller.abort();
+        await upload.catch(() => undefined);
+        const proceed = screen.queryByRole('button', { name: '로그인 계속' });
+        if (proceed) await userEvent.click(proceed);
+      }
+    },
+  );
+
+  it('unmounts the signed-in app before showing the upload acknowledgement', async () => {
+    const menu = testMenu({ id: 'report', path: '/report' });
+    const space = testSpace({ homeMenuId: menu.id });
+    const container = document.createElement('div');
+    document.body.append(container);
+    const originalPath = window.location.pathname + window.location.search;
+    window.history.replaceState(null, '', '/mars/report');
+    const replace = vi.fn();
+    const stopWork = vi.fn();
+    function ProtectedContent() {
+      useEffect(() => stopWork, []);
+      return <div>Protected session content</div>;
+    }
+    const target = { pathname: '/mars/report', search: '' };
+    let teardown: (() => void) | undefined;
+    const { create, seen } = assemblyFor({ ...ready, adapter: testAdapter() }, { ...empty, where: () => target });
+    try {
+      await act(async () => startAppHost({
+        container, equipmentAxes: [],
+        createAssembly: input => { teardown = input.retireApp; return create(input); },
+        declarations: { menus: [menu], spaces: [space], groups: [{ id: menu.group, label: menu.label, icon: menu.icon, space: space.id }] },
+        queryHistory: { list: async () => [], record: async () => {}, remove: async () => {}, clear: async () => {} },
+        children: () => <ProtectedContent />,
+      }));
+      expect(screen.getByText('Protected session content')).toBeInTheDocument();
+      stopWork.mockClear(); // StrictMode may rehearse the effect on mount.
+      vi.stubGlobal('location', { ...window.location, replace });
+      await act(async () => { seen[0]!.onSessionLost!({ reason: 'upload-interrupted' }); });
+      expect(screen.getByRole('alertdialog')).toHaveAccessibleDescription('다시 로그인한 뒤 파일을 다시 골라 올리세요.');
+      expect(replace).not.toHaveBeenCalled();
+      expect(container).toBeEmptyDOMElement();
+      expect(stopWork).toHaveBeenCalledOnce();
+      await userEvent.click(screen.getByRole('button', { name: '로그인 계속' }));
+      expect(replace).toHaveBeenCalledExactlyOnceWith('/auth/login?return_to=' + encodeURIComponent(target.pathname + target.search));
+    } finally {
+      const proceed = screen.queryByRole('button', { name: '로그인 계속' });
+      if (proceed) await userEvent.click(proceed);
+      if (teardown) act(teardown);
+      vi.unstubAllGlobals();
+      container.remove();
+      window.history.replaceState(null, '', originalPath);
     }
   });
 });

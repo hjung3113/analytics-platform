@@ -106,6 +106,8 @@ export type Plan =
   | {
     kind: 'ready';
     calls: HistoryWrite[];
+    /** The request's `onWritten`, run once the write is accepted. */
+    onWritten?: () => void;
     focus?: Focus;
     memos: MemoChange[];
     scroll: boolean;
@@ -131,7 +133,7 @@ export function planWrite(entry: MainAddressEntry, request: WriteRequest, admiss
   const { target, browser, stamping } = admission;
   const history = planHistory(entry, request, target, browser, admission);
   return {
-    kind: 'ready', calls: history.calls, memos: history.memos,
+    kind: 'ready', calls: history.calls, memos: history.memos, onWritten: request.options.onWritten,
     focus: request.options.kind === 'failed-pop' ? undefined : target.focus,
     scroll: request.how === 'push',
     // The location adapter may normalize the written URL or state.

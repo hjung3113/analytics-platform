@@ -25,6 +25,8 @@ export const METRICS_MESSAGES = {
   metricCatalogSyntheticMetrics: { ko: "합성 {metricCount}건", en: "{metricCount} synthetic metrics" },
   metricCatalogSyntheticMetrics2: { ko: "합성 …건", en: "… synthetic metrics" },
   metricCatalogSyntheticMetrics3: { ko: "합성 지표입니다", en: "Synthetic metrics" },
+  metricCatalogMetricCount: { ko: "지표 수", en: "Metric count" },
+  metricCatalogNoMetrics: { ko: "등록된 지표가 없습니다.", en: "No metrics are registered." },
   metricCatalogNameOrMetricid: { ko: "이름 또는 지표 ID", en: "Name or metricId" },
   metricCatalogBrowseDefinitionsGrainNumeratorDenominatorAndThe: { ko: "정의·grain·분자/분모·발행 포인터 탐색 · 분석 기본값은 발행된 버전", en: "Browse definitions, grain, numerator/denominator and the released pointer · analysis defaults to released versions" },
   metricCatalogEquipmentSelectionIsReferenceOnlyOnThis: { ko: "설비 선택 {length}건은 이 화면에서 참조만입니다.", en: "Equipment selection ({length}) is reference only on this page." },

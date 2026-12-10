@@ -93,6 +93,35 @@ const cellAttrs: Readonly<Record<string, AttrSchema>> = {
 };
 const paletteAttr: AttrSchema = { kind: 'enum', values: RICH_CONTENT_PALETTE, required: false };
 
+// Code language is a label for highlighting, not a closed set: any string up to 32 characters (#3764).
+const codeBlockAttrs: Readonly<Record<string, AttrSchema>> = {
+  language: { kind: 'string', maxLen: 32, nullable: true, required: false },
+};
+
+// The structural part of the one `document` format. Internal reader surfaces carry all of it; external surfaces
+// carry the tables only. Provider-dependent nodes (mention, attachmentRef, image) are listed per surface.
+const TABLE_NODES = ['table', 'tableRow', 'tableHeader', 'tableCell'] as const;
+const tableNodeAttrs: Readonly<Record<string, Readonly<Record<string, AttrSchema>>>> = {
+  tableCell: cellAttrs,
+  tableHeader: cellAttrs,
+};
+const STRUCTURAL_NODES = [
+  'heading', 'blockquote', 'horizontalRule', 'taskList', 'taskItem',
+  ...TABLE_NODES, 'details', 'detailsSummary', 'detailsContent', 'tableOfContents',
+] as const;
+const STRUCTURAL_LEAF_NODES = ['horizontalRule', 'tableOfContents'] as const;
+const STRUCTURAL_MARKS = ['underline', 'strike', 'highlight', 'textStyle'] as const;
+const structuralNodeAttrs: Readonly<Record<string, Readonly<Record<string, AttrSchema>>>> = {
+  heading: { level: { kind: 'int', min: 1, max: 3, required: false } },
+  taskItem: { checked: { kind: 'boolean', required: false } },
+  details: { open: { kind: 'boolean', required: false } },
+  ...tableNodeAttrs,
+};
+const structuralMarkAttrs: Readonly<Record<string, Readonly<Record<string, AttrSchema>>>> = {
+  highlight: { color: paletteAttr },
+  textStyle: { color: paletteAttr },
+};
+
 // ── Surface definitions ──────────────────────────────────────────────────────
 
 export const SHARED_ALLOWLISTS: FeatureAllowlists = {
@@ -109,7 +138,7 @@ export const SHARED_ALLOWLISTS: FeatureAllowlists = {
       attachmentRef: attachmentRefAttrs,
       image: { id: uuidRequired, width: { kind: 'int', ...RICH_CONTENT_IMAGE_WIDTH, required: false } },
       heading: { level: { kind: 'int', min: 1, max: 3, required: false } },
-      codeBlock: { language: { kind: 'enum', values: RICH_CONTENT_LANGUAGES, nullable: true, required: false } },
+      codeBlock: codeBlockAttrs,
       taskItem: { checked: { kind: 'boolean', required: false } },
       tableCell: cellAttrs,
       tableHeader: cellAttrs,
@@ -124,10 +153,10 @@ export const SHARED_ALLOWLISTS: FeatureAllowlists = {
   },
 
   'public-update': {
-    nodes: new Set(['doc', 'paragraph', 'text', 'bulletList', 'orderedList', 'listItem']),
+    nodes: new Set(['doc', 'paragraph', 'text', 'bulletList', 'orderedList', 'listItem', 'codeBlock', ...TABLE_NODES]),
     leafNodes: new Set<string>(),
     marks: new Set(['bold', 'italic']),
-    nodeAttrs: {},
+    nodeAttrs: { codeBlock: codeBlockAttrs, ...tableNodeAttrs },
     markAttrs: {},
     allowedLinkSchemes: new Set<string>(),
     maxTextBytes: 50 * 1024,
@@ -140,11 +169,11 @@ export const SHARED_ALLOWLISTS: FeatureAllowlists = {
     nodes: new Set([
       'doc', 'paragraph', 'text',
       'bulletList', 'orderedList', 'listItem',
-      'attachmentRef',
+      'attachmentRef', 'codeBlock', ...TABLE_NODES,
     ]),
     leafNodes: new Set(['attachmentRef']),
     marks: new Set(['bold', 'italic', 'link']),
-    nodeAttrs: { attachmentRef: attachmentRefAttrs },
+    nodeAttrs: { attachmentRef: attachmentRefAttrs, codeBlock: codeBlockAttrs, ...tableNodeAttrs },
     markAttrs: { link: linkMarkAttrs },
     allowedLinkSchemes: HTTP_ONLY,
     maxTextBytes: 50 * 1024,
@@ -159,17 +188,17 @@ export const SHARED_ALLOWLISTS: FeatureAllowlists = {
       'codeBlock',
       'bulletList', 'orderedList', 'listItem',
       'mention', 'attachmentRef',
+      ...STRUCTURAL_NODES,
     ]),
-    leafNodes: new Set(['mention', 'attachmentRef']),
-    marks: new Set(['bold', 'italic', 'code', 'link']),
+    leafNodes: new Set(['mention', 'attachmentRef', ...STRUCTURAL_LEAF_NODES]),
+    marks: new Set(['bold', 'italic', 'code', 'link', ...STRUCTURAL_MARKS]),
     nodeAttrs: {
       attachmentRef: attachmentRefAttrs,
       mention: { actor_id: uuidRequired },
-      codeBlock: {
-        language: { kind: 'string', maxLen: 32, nullable: true, required: false },
-      },
+      codeBlock: codeBlockAttrs,
+      ...structuralNodeAttrs,
     },
-    markAttrs: { link: linkMarkAttrs },
+    markAttrs: { link: linkMarkAttrs, ...structuralMarkAttrs },
     allowedLinkSchemes: HTTP_ONLY,
     maxTextBytes: 50 * 1024,
     maxDepth: 32,
@@ -182,7 +211,11 @@ export const SHARED_SURFACE_EXTENSION_CAPABILITIES: FeatureSurfaceExtensionCapab
   'voc-description': ['bold', 'italic', 'underline', 'code', 'list', 'link', 'attachmentRef',
     'heading', 'strike', 'highlight', 'color', 'blockquote', 'horizontalRule',
   'codeBlock', 'taskList', 'table', 'details', 'tableOfContents', 'image'],
-  'reporter-reply': ['bold', 'italic', 'link', 'attachmentRef'],
-  'public-update': ['bold', 'italic', 'list'],
-  'internal-comment': ['bold', 'italic', 'code', 'list', 'link', 'mention', 'attachmentRef'],
+  'reporter-reply': ['bold', 'italic', 'link', 'attachmentRef', 'codeBlock', 'table'],
+  'public-update': ['bold', 'italic', 'list', 'codeBlock', 'table'],
+  'internal-comment': [
+    'bold', 'italic', 'underline', 'code', 'list', 'link', 'mention', 'attachmentRef',
+    'heading', 'strike', 'highlight', 'color',
+    'blockquote', 'horizontalRule', 'codeBlock', 'taskList', 'table', 'details', 'tableOfContents',
+  ],
 };

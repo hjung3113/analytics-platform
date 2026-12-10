@@ -1,7 +1,9 @@
 import { useState, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import { Plus } from 'lucide-react';
 import { Button, FieldRow, ListShell, ListTabs, ObjectRow, PanelSectionTitle } from '@ap/ui';
 import { PERMISSION_BATCH_MAX_ITEMS, createPermissionGroupSchema, updatePermissionGroupSchema, type PermissionGroupItem } from '@ap/feature-shared';
+import { ListStateMessage } from '../../../components/ListStateMessage';
 import { HostPrimaryAction } from '../../../lib/host/HostPrimaryAction';
 import type { ClosableDetailParts } from '../../../lib/host/detail-parts';
 import { useHostSeam } from '../../../lib/host/host-seam';
@@ -15,7 +17,7 @@ import { mapUnknownError } from '../../../lib/api/errorMapper';
 import { ApiError } from '../../../lib/api/types';
 import { PERMISSION_GROUP_COPY as COPY } from '../../../lib/copy/permission-groups';
 import { getCapabilityDisplayLabel } from '../../../lib/copy/capabilities';
-import { formatDate } from '../../../lib/format/datetime';
+import { FeatureTimestamp } from '../../../components/FeatureTimestamp';
 import { GroupEditorFields, draftOf } from './permission-group-parts';
 
 type Tab = 'all' | 'operator' | 'personal';
@@ -33,15 +35,17 @@ export function PermissionGroupsScreen({ renderDetail }: { renderDetail?: (parts
   const tab = (search.tab ?? 'all') as Tab;
   const group = list.data?.find(item => item.id === search.selected);
   const close = () => { setCreating(false); write(({ selected: _selected, ...rest }) => rest); };
-  const action = <Button size="toolbar" onClick={() => setCreating(true)}>{COPY.create}</Button>;
+  const action = <Button size="sm" onClick={() => setCreating(true)}><Plus className="size-3.5" aria-hidden />{COPY.create}</Button>;
   const detail = creating ? <GroupDrawer group={null} onClose={close} {...(renderDetail ? { renderDetail } : {})} /> : search.selected ? <SelectedGroupDrawer key={search.selected} id={search.selected} {...(group ? { placeholder: group } : {})} onClose={close} {...(renderDetail ? { renderDetail } : {})} /> : undefined;
   const shell = <ListShell {...(hostOwnsTitle ? {} : { toolbar: { title: COPY.title, actions: action } })}
     tabs={<ListTabs ariaLabel={COPY.title} activeTab={tab} onTabChange={next => write(previous => ({ ...previous, tab: next }))} tabs={(['all', 'operator', 'personal'] as const).map(value => ({ value, label: COPY.tabs[value], id: `pg-tab-${value}`, controlsId: 'pg-list', ...(!list.isPending && !list.isError ? { badgeCount: list.data.filter(item => value === 'all' || item.kind === value).length } : {}) }))} />}
     list={<section id="pg-list" role="tabpanel" aria-labelledby={`pg-tab-${tab}`}>
       {list.isPending ? <p role="status">{COPY.loading}</p> : null}
       {list.isError ? <div role="alert">{COPY.error}<Button onClick={() => void list.refetch()}>{COPY.retry}</Button></div> : null}
-      {!list.isPending && !list.isError && !list.data.length ? <p>{COPY.empty}</p> : null}
-      {!list.isError ? list.data?.filter(item => tab === 'all' || item.kind === tab).map(item => <ObjectRow key={item.id} id={COPY.tabs[item.kind]} title={item.name} selected={item.id === search.selected} onClick={() => { setCreating(false); write(previous => ({ ...previous, selected: item.id })); }} meta={<span>{COPY.count(item.capabilities.length)} · {item.owner.display_name} · {item.kind === 'operator' ? COPY.grantCount(item.grant_count) : COPY.shareCount(item.shared_with.length)} · {formatDate(item.updated_at)}</span>} />) : null}
+      {!list.isPending && !list.isError && !list.data.length ? (
+        <div className="px-5 py-3"><ListStateMessage variant="empty" align="start" title={COPY.empty} /></div>
+      ) : null}
+      {!list.isError ? list.data?.filter(item => tab === 'all' || item.kind === tab).map(item => <ObjectRow key={item.id} id={COPY.tabs[item.kind]} title={item.name} selected={item.id === search.selected} onClick={() => { setCreating(false); write(previous => ({ ...previous, selected: item.id })); }} meta={<span>{COPY.count(item.capabilities.length)} · {item.owner.display_name} · {item.kind === 'operator' ? COPY.grantCount(item.grant_count) : COPY.shareCount(item.shared_with.length)} · <FeatureTimestamp at={item.updated_at} notation="list" /></span>} />) : null}
     </section>} {...(renderDetail ? {} : { detailPanel: detail })} />;
   return <>{hostOwnsTitle ? <HostPrimaryAction>{action}</HostPrimaryAction> : null}{shell}{renderDetail ? detail : null}</>;
 }
@@ -72,7 +76,7 @@ function GroupDrawer({ group, onClose, renderDetail, stale, onStale }: { group: 
       <section className="flex flex-col gap-2"><PanelSectionTitle>{COPY.kind[group.kind]}</PanelSectionTitle><FieldRow label={COPY.description} inset="none">{group.description ?? '—'}</FieldRow>
       <FieldRow label={COPY.creator} inset="none">{group.owner.display_name}</FieldRow>
       {group.kind === 'personal' ? <FieldRow label={COPY.sharedWith} inset="none">{group.shared_with.map(actor => actor.display_name).join(', ') || COPY.none}</FieldRow> : <FieldRow label={COPY.grants} inset="none">{COPY.grantValue(group.grant_count)}</FieldRow>}
-      <FieldRow label={COPY.updated} inset="none">{formatDate(group.updated_at)}</FieldRow></section>
+      <FieldRow label={COPY.updated} inset="none"><FeatureTimestamp at={group.updated_at} notation="summary" /></FieldRow></section>
       <section className="flex flex-col gap-2"><PanelSectionTitle>{COPY.count(group.capabilities.length)}</PanelSectionTitle><ul className="flex flex-col gap-1.5 text-sm">{group.capabilities.map(capability => <li key={capability} className="flex flex-wrap items-baseline gap-2">{getCapabilityDisplayLabel(capability, declared)} <span className="font-mono text-xs text-text-muted">{capability}</span></li>)}</ul></section><p className="text-xs text-text-secondary">{COPY.nonRetroactive}</p>
     </> : null}
     {mutation.isError ? <p role="alert">{mapUnknownError(mutation.error).message}</p> : null}

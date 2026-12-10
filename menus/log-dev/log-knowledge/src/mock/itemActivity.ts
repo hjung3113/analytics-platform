@@ -1,14 +1,17 @@
+import { mockFileDeleteReasonErrors, mockFilePreview, mockPreviewParamsError, mockReasonNamesFile, scrubFileDeleteReason } from '@ap/mock-server';
+import { itemAttachmentPreviewEndpoint } from '../endpoints';
+import type { RowReference, RowReferenceRead } from '@ap/contracts';
 import { normalizeCommentDocument, randomUuidV4, type FieldError } from '@ap/contracts';
 import {
-  compareFields, defineMockAction, defineMockEndpoint, keysetPage, MockActionInvalid, MockRequestError, signedCursor,
+  compareFields, defineMockAction, defineMockEndpoint, keysetPage, MockActionInvalid, MockRequestError,
+  rowReferenceFileErrors, rowReferenceShapeErrors, signedCursor,
 } from '@ap/mock-server';
 import {
-  isUuid, itemActivityEndpoint, itemAttachFiles, itemComment, ITEM_ACTIVITY_CATEGORIES, ITEM_FILES_PER_ATTACH, ITEM_ACTIVITY_KINDS_BY_CATEGORY,
+  isUuid, itemActivityEndpoint, itemAttachFiles, itemComment, itemDeleteFile, ITEM_ACTIVITY_CATEGORIES, ITEM_FILES_PER_ATTACH, ITEM_ACTIVITY_KINDS_BY_CATEGORY,
   ITEM_ACTIVITY_LIMITS, type AssessmentDimension, type ItemActivityEntry, type ItemActivityParams,
-  type ItemAttachFilesInput, type ItemCommentInput, type RowReference, type RowReferenceRead,
+  type ItemAttachFilesInput, type ItemCommentInput, type ItemDeleteFileInput,
 } from '../endpoints';
-import { allItems, itemById, type ItemRec } from './items';
-import { rowReferenceFileErrors, rowReferenceShapeErrors } from './row-references';
+import { activeItemFiles, itemById, type ItemRec } from './items';
 
 const CURSOR_TTL = 30 * 60 * 1000;
 const ranks = { comment: 0, assessment: 1, revision: 2, attachment: 3 } as const;
@@ -23,7 +26,12 @@ function isCursor(value: unknown): value is Cursor {
     Number.isFinite(cursor.after?.at) && Number.isInteger(cursor.after?.rank) && typeof cursor.after?.id === 'string';
 }
 
-const keyOf = (entry: ItemActivityEntry): Key => ({ at: Date.parse(entry.at), rank: ranks[entry.kind], id: entry.id });
+const deletionRank = 4;
+const keyOf = (entry: ItemActivityEntry): Key => ({
+  at: Date.parse(entry.at),
+  rank: entry.kind === 'attachment' && entry.action === 'deleted' ? deletionRank : ranks[entry.kind],
+  id: entry.id,
+});
 const newestFirst = compareFields<Key>([
   { get: (key) => key.at, direction: -1 },
   { get: (key) => key.rank, direction: -1 },
@@ -39,13 +47,23 @@ function invalidParams({ itemId, categories, cursor, limit = ITEM_ACTIVITY_LIMIT
   return valid ? null : 'invalid Item activity params';
 }
 
-/** The Item's active files (id → stored hash): the only files a comment may cite. The mock never archives a file. */
-const activeFiles = (item: ItemRec) => new Map(item.attachments.map((file) => [file.attachmentId, file.sha256]));
+/** The Item's active files (id → stored hash): the only files a comment may cite. */
+const activeFiles = (item: ItemRec) => new Map(activeItemFiles(item).map((file) => [file.attachmentId, file.sha256]));
 /** As the server: a cited file that is no longer one of the Item's active files reads `deleted` and is not named. */
 function citationRead(item: ItemRec, ref: RowReference): RowReferenceRead {
-  const file = item.attachments.find((entry) => entry.attachmentId === ref.attachmentId);
+  const file = activeItemFiles(item).find((entry) => entry.attachmentId === ref.attachmentId);
   return { ...ref, fileName: file?.fileName ?? null, deleted: file === undefined };
 }
+
+export const itemAttachmentPreviewMock = defineMockEndpoint(itemAttachmentPreviewEndpoint, {
+  mart: false,
+  validate: ({ params }) => mockPreviewParamsError(params.itemId, params),
+  handle: ({ params }) => {
+    const item = itemById(params.itemId.toLowerCase());
+    const file = item && activeItemFiles(item).find(entry => entry.attachmentId === params.attachmentId.toLowerCase());
+    return mockFilePreview(params, file);
+  },
+});
 
 export const itemActivityMock = defineMockEndpoint(itemActivityEndpoint, {
   mart: false,
@@ -66,9 +84,18 @@ export const itemActivityMock = defineMockEndpoint(itemActivityEndpoint, {
         at: file.at,
         actorId: file.actorId,
         attachmentId: file.attachmentId,
-        fileName: file.fileName,
+        fileName: file.archived ? null : file.fileName,
         sizeBytes: file.sizeBytes,
         action: 'attached' as const,
+        ...(file.archived ? { reason: null, deleted: true as const } : {}),
+      })),
+      ...(item.attachmentDeletions ?? []).map((event) => ({
+        ...event,
+        kind: 'attachment' as const,
+        fileName: null,
+        sizeBytes: item.attachments.find(file => file.attachmentId === event.attachmentId)!.sizeBytes,
+        action: 'deleted' as const,
+        deleted: true as const,
       })),
       ...item.assessments.map((assessment) => ({
         kind: 'assessment' as const,
@@ -150,28 +177,56 @@ function validateAttach(input: ItemAttachFilesInput): FieldError[] {
   if (!Array.isArray(ids) || ids.length === 0) errors.push(field('attachmentIds', 'required'));
   else if (ids.length > ITEM_FILES_PER_ATTACH) errors.push(field('attachmentIds', 'too_many'));
   else {
-    // The upload port's ids are opaque (the mock store's are not uuids): a non-empty string, compared as given.
-    ids.forEach((id, i) => { if (typeof id !== 'string' || id === '') errors.push({ path: ['attachmentIds', String(i)], code: 'malformed' }); });
-    if (!errors.length && new Set(ids).size !== ids.length) errors.push(field('attachmentIds', 'duplicate'));
+    // Uploaded ids accept the same UUID spelling as citations.
+    ids.forEach((id, i) => { if (typeof id !== 'string' || !isUuid(id)) errors.push({ path: ['attachmentIds', String(i)], code: 'malformed' }); });
+    if (!errors.length && new Set(ids.map(id => id.toLowerCase())).size !== ids.length) errors.push(field('attachmentIds', 'duplicate'));
   }
   return errors;
 }
 
-/** The server's link rules the mock can see: the caller's own data-file upload (it carries `sha256`), not linked to any Item yet. */
+/** Link only the caller's unclaimed data-file uploads, which carry `sha256`. */
 export const itemAttachFilesMock = defineMockAction(itemAttachFiles, {
   validate: validateAttach,
-  handle: ({ input, actor, readUpload }) => {
+  handle: ({ input, actor, readUpload, claimUploads }) => {
     const item = itemById(input.id);
     if (!item) throw new MockActionInvalid([field('id', 'not_found')]);
     if (item.publicationState === 'archived') throw new MockActionInvalid([field('id', 'archived')]);
-    const linked = new Set(allItems().flatMap((other) => other.attachments.map((entry) => entry.attachmentId)));
-    const files = input.attachmentIds.map((id) => readUpload?.(id) ?? null);
-    const refused = files.flatMap((file, i) => (!file?.sha256 || linked.has(file.id) ? [{ path: ['attachmentIds', String(i)], code: 'invalid' }] : []));
+    const files = input.attachmentIds.map((id) => readUpload?.(id.toLowerCase()) ?? null);
+    const refused = files.flatMap((file, i) => !file?.sha256 ? [{ path: ['attachmentIds', String(i)], code: 'invalid' }] : []);
     if (refused.length) throw new MockActionInvalid(refused);
     const at = new Date().toISOString();
     for (const file of files) {
       item.attachments.push({ attachmentId: file!.id, fileName: file!.name, sizeBytes: file!.size, sha256: file!.sha256!, actorId: actor, at });
     }
+    claimUploads?.(files.map(file => file!.id));
     return { data: { id: item.id, count: files.length }, version: null };
+  },
+});
+
+function validateDelete(input: ItemDeleteFileInput): FieldError[] {
+  const errors = mockFileDeleteReasonErrors(input.reason);
+  if (typeof input.id !== 'string' || !isUuid(input.id)) errors.push(field('id', 'malformed'));
+  if (typeof input.attachmentId !== 'string' || !isUuid(input.attachmentId)) errors.push(field('attachmentId', 'malformed'));
+  return errors;
+}
+
+export const itemDeleteFileMock = defineMockAction(itemDeleteFile, {
+  validate: validateDelete,
+  handle: ({ input, actor }) => {
+    const item = itemById(input.id);
+    if (!item) throw new MockActionInvalid([field('id', 'not_found')]);
+    if (item.publicationState === 'archived') throw new MockActionInvalid([field('id', 'archived')]);
+    const file = activeItemFiles(item).find(entry => entry.attachmentId === input.attachmentId.toLowerCase());
+    if (!file) throw new MockActionInvalid([field('attachmentId', 'not_found')]);
+    const reason = scrubFileDeleteReason(input.reason);
+    if (mockReasonNamesFile(reason, file.fileName)) {
+      throw new MockActionInvalid([field('reason', 'contains_file_name')]);
+    }
+    const id = randomUuidV4();
+    file.archived = true;
+    (item.attachmentDeletions ??= []).push({
+      id: `attachment:${id}`, attachmentId: file.attachmentId, actorId: actor, at: new Date().toISOString(), reason,
+    });
+    return { data: { id, itemId: item.id }, version: null };
   },
 });

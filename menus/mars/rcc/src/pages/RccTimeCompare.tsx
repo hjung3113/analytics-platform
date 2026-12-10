@@ -23,7 +23,7 @@ export default function RccTimeCompare() {
   const m = useMessages(M);
   const { revision } = usePlatform();
   const context = useQueryContext();
-  return <PlatformPage title={m('title')} layout="fill">
+  return <PlatformPage title={m('title')} description={m('abbrRcc')} layout="fill">
     <RccComparison key={JSON.stringify([revision, context.scopeId])} />
   </PlatformPage>;
 }

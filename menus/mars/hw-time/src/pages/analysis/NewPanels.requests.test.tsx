@@ -15,6 +15,16 @@ const respond: typeof answer = request => {
   if (request.endpoint === 'hwTime.boundHistory') return { ...response, data: [] };
   return response;
 };
+
+it('shows an empty level summary in the source table panel', async () => {
+  await renderOverview('&moduleType=PM&pins=table', request => {
+    const response = respond(request);
+    return request.endpoint === 'hwTime.levelRows' ? { ...response, outcome: 'empty', data: null } : response;
+  });
+  const panel = within(await screen.findByRole('region', { name: 'panel table' }));
+  expect(await panel.findByText('조건에 맞는 결과가 없습니다', { exact: true })).toBeTruthy();
+});
+
 describe('new panel request boundaries', () => {
   it.each(['verdict=bad', 'verdict=OVER', 'date=2026-02-30', 'date=2026-09-18', 'date=2026-09-27'])('rejects %s before any read', async key => {
     await renderOverview(`${base}&${key}&pins=scatter`, respond, { waitForData: false });

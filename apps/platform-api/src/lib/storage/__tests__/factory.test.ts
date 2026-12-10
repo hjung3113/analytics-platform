@@ -5,7 +5,9 @@
 // never appears in `redactConfig()` output, the structured
 // `storage: materialized` line, or any JSON-stringified view of the config.
 
-import { HeadObjectCommand, S3Client } from '@aws-sdk/client-s3';
+import { Readable } from 'node:stream';
+
+import { GetObjectCommand, HeadObjectCommand, S3Client } from '@aws-sdk/client-s3';
 import { mockClient } from 'aws-sdk-client-mock';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -176,6 +178,19 @@ describe('factory', () => {
     it('first exists() with missing env throws missing-env error', async () => {
       const backend = getStorage(MISSING_ENV);
       await expect(backend.exists('k')).rejects.toThrow(/missing required env/);
+    });
+
+    it('first get() forwards the caller signal through lazy initialization to GetObject', async () => {
+      const { signal } = new AbortController();
+      s3Mock.on(GetObjectCommand).resolves({ Body: Readable.from([]) as unknown as never });
+      const backend = getStorage(VALID_ENV);
+      expect(s3Mock.calls()).toHaveLength(0);
+      await backend.get('k', undefined, signal);
+      const calls = s3Mock.commandCalls(GetObjectCommand);
+      expect(calls).toHaveLength(1);
+      // The mock records send options at runtime but types only the command argument.
+      const args = calls[0]?.args as [GetObjectCommand, { abortSignal?: AbortSignal }?] | undefined;
+      expect(args?.[1]?.abortSignal).toBe(signal);
     });
   });
 });

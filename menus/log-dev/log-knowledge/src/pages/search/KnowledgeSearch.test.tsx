@@ -91,6 +91,10 @@ describe('confirmed knowledge search', () => {
     expect(document.body.textContent).not.toMatch(/9854|9853|총\s*\d|\d+\s*\/\s*\d+/);
     expect(screen.getByRole('button', { name: '더 보기' })).toBeTruthy();
   });
+  it('reads the excerpt through the SDK user-text rule, so Korean breaks between words (#3763)', async () => {
+    mount();
+    expect((await screen.findByText(item.excerpt)).className).toContain('user-text');
+  });
   it('shows no-result guidance with no result title or fabricated counts', async () => {
     data.items = [];
     mount();
@@ -120,13 +124,13 @@ describe('confirmed knowledge search', () => {
     const relation = { source: 'STEP_PROCESS', predicate: 'after', target: 'PROCESS_START' };
     mount(new URLSearchParams({ q: 'step log', relation: JSON.stringify(relation), kind: 'expected', opposite: 'true' }).toString());
     fireEvent.click(await screen.findByRole('button', { name: '더 보기' }));
-    await screen.findByText('검색하지 못했습니다');
+    await screen.findByText('데이터를 불러오지 못했습니다');
     data.nextCursor = 'fresh'; data.items = [{ ...item, title: '새 첫 페이지 Item' }];
     let release = () => {};
     hold = new Promise<void>(resolve => { release = resolve; });
     fireEvent.click(screen.getByRole('button', { name: '처음부터 다시 검색' }));
     await waitFor(() => expect(requests.filter(r => r.endpoint === 'logKnowledge.search')).toHaveLength(3));
-    expect(screen.queryByText('검색하지 못했습니다')).toBeNull();
+    expect(screen.queryByText('데이터를 불러오지 못했습니다')).toBeNull();
     expect(screen.queryByRole('button', { name: '더 보기' })).toBeNull();
     await act(async () => { hold = null; release(); });
     await screen.findByText('새 첫 페이지 Item');
@@ -290,7 +294,7 @@ describe('confirmed knowledge search', () => {
     mount();
     expect(await screen.findByText('검색 중…')).toBeTruthy();
     await act(async () => release());
-    expect(await screen.findByText('검색하지 못했습니다')).toBeTruthy();
+    expect(await screen.findByText('데이터를 불러오지 못했습니다')).toBeTruthy();
     fail = false; hold = null;
     fireEvent.click(screen.getByRole('button', { name: '다시 시도' }));
     expect(await screen.findByText(item.title)).toBeTruthy();
@@ -314,4 +318,19 @@ describe('confirmed knowledge search', () => {
     fireEvent.click(screen.getByRole('button', { name: 'CHAMBER/START 검색' }));
     await waitFor(() => expect(new URLSearchParams(window.location.search).get('q')).toBe('CHAMBER/START'));
   });
+});
+
+it.each(['itemDetail', 'modelProfile'])('shows the too-large outcome for a recent %s read', async endpoint => {
+  storedPreferences.set('platform:recent:u1', JSON.stringify([
+    { menuId: 'log-knowledge-item', url: `/log/knowledge/items/${item.itemId}`, at: 2 },
+    { menuId: 'log-knowledge-model', url: `/log/knowledge/models/${recentModelId}`, at: 1 },
+  ]));
+  const recentAdapter = testAdapter({ session: () => session, menuQuery: async req => {
+    if (req.endpoint === `logKnowledge.${endpoint}`) return { ...ok(null), outcome: 'too_large' };
+    return req.endpoint === 'logKnowledge.itemDetail' ? ok(recentDetail) : ok(recentProfile);
+  } });
+  window.history.replaceState(null, '', '/log/knowledge/search?v=1');
+  render(treeWith({ registry, adapter: recentAdapter, ui: <KnowledgeSearch /> }));
+  expect(await screen.findByText('조회 범위가 너무 큽니다')).toBeTruthy();
+  expect(screen.queryByRole('button', { name: '다시 시도' })).toBeNull();
 });

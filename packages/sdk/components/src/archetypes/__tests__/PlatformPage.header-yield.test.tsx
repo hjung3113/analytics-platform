@@ -4,7 +4,7 @@ import { House } from 'lucide-react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { I18nProvider, PlatformProvider, PlatformLink, createRegistry, usePlatform } from '@ap/kernel';
 import { DataTrustIndicator } from '../../state/DataTrustIndicator';
-import { PlatformPage } from '../PlatformPage';
+import { PlatformPage, PlatformPageTitleLead } from '../PlatformPage';
 import { noContext, testAdapter, testSession, testSpace } from '@ap/kernel/testing';
 import { groupId, spaceId, type PlatformAdapter, type Trust } from '@ap/contracts';
 import { itemAt } from '../../itemAt';
@@ -88,6 +88,27 @@ describe('page header yield order (#303)', () => {
     await user.tab({ shift: true });
     expect(replacement).toHaveFocus();
     expect(await screen.findByRole('tooltip')).toHaveTextContent('폭을 먼저 양보하는 설명');
+  });
+
+  // A long description must wrap inside the viewport and sit above the query bar row (#3764 UX-06): the tooltip goes to document.body with the
+  // same width bound as InfoTip, so neither the header row's stacking nor a one-line run past the screen edge can hide it.
+  it.each([false, true])('opens the description tooltip outside the page with a bounded, wrapping width (collapsed %s)', async collapsed => {
+    const user = userEvent.setup();
+    const widths = headerWidths();
+    window.history.replaceState(null, '', '/?v=1&scopeId=MEM');
+    const view = render(page(vi.fn()));
+    await screen.findByText('page body');
+    if (collapsed) widths.set(999);
+    const description = collapsed
+      ? screen.getByRole('button', { name: '폭을 먼저 양보하는 설명' })
+      : screen.getByText('폭을 먼저 양보하는 설명');
+    for (let i = 0; i < 10 && document.activeElement !== description; i++) await user.tab();
+    expect(description).toHaveFocus();
+    const tooltip = await screen.findByRole('tooltip');
+    const content = tooltip.closest<HTMLElement>('[data-side]')!;
+    expect(view.container.contains(content)).toBe(false);
+    // A long token without spaces (an equipment ID) wraps inside the bound instead of being clipped by the content's overflow.
+    expect(content).toHaveClass('max-w-72', 'wrap-anywhere');
   });
 
   it('preserves focus on another control through both description transitions', async () => {
@@ -198,6 +219,91 @@ describe('page header yield order (#303)', () => {
     const more = screen.getByRole('button', { name: '더보기' });
     expect(header.contains(more)).toBe(true);
   });
+  it.each([
+    { description: true, trust: false, badge: false },
+    { description: true, trust: true, badge: false },
+    { description: true, trust: true, badge: true },
+  ])('yields description=$description, trust=$trust, badge=$badge to fit the title lead (#3764)', async expected => {
+    const widths = headerWidths();
+    const constrainedWidth = 1150; // Above every fixed threshold.
+    window.history.replaceState(null, '', '/?v=1&scopeId=MEM');
+    const description = '폭을 먼저 양보하는 설명';
+    const scopeName = 'MEM · 메모리';
+    const trustButton = () => screen.getByRole('button', { name: '데이터 신뢰' });
+    const visibleStages = () => ({
+      description: screen.queryByRole('button', { name: description }) !== null,
+      trust: trustButton().querySelector('[data-trust-summary-details]')!.classList.contains('sr-only'),
+      badge: within(trustButton()).queryByText('잠정') === null,
+    });
+    const chipWidth = 64;
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(chipWidth);
+    vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockImplementation(function (this: HTMLElement) {
+      if (!this.matches('[data-title-lead] .truncate') || this.getBoundingClientRect().width > constrainedWidth) return chipWidth;
+      const stages = visibleStages();
+      const fits = (!expected.description || stages.description) && (!expected.trust || stages.trust) && (!expected.badge || stages.badge);
+      return fits ? chipWidth : chipWidth + 24;
+    });
+    render(<PlatformPageTitleLead.Provider value={<button type="button"><span className="truncate">{scopeName}</span></button>}>
+      {page(vi.fn())}
+    </PlatformPageTitleLead.Provider>);
+    await screen.findByText('page body');
+
+    const open = { description: false, trust: false, badge: false };
+    expect(visibleStages()).toEqual(open);
+    widths.set(constrainedWidth);
+    expect(visibleStages()).toEqual(expected);
+    const label = screen.getByText(scopeName);
+    expect(label.scrollWidth).toBe(label.clientWidth);
+
+    widths.set(constrainedWidth + 32);
+    expect(visibleStages()).toEqual(expected);
+    widths.set(constrainedWidth + 33);
+    expect(visibleStages()).toEqual(open);
+  });
+
+  it('reopens all stages when the mounted page switches to a Scope that fits at the same width (#3764)', async () => {
+    const constrainedWidth = 1150;
+    const longName = 'MEM · 메모리 생산 설비';
+    const shortName = 'XIA';
+    const chipWidth = 64;
+    window.history.replaceState(null, '', '/?v=1&scopeId=MEM');
+    const widths = headerWidths();
+    widths.set(constrainedWidth);
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(chipWidth);
+    vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockImplementation(function (this: HTMLElement) {
+      const clipped = this.matches('[data-title-lead] .truncate') && this.textContent === longName;
+      return clipped ? chipWidth + 24 : chipWidth;
+    });
+
+    function ScopeChip() {
+      const { global, setGlobal } = usePlatform();
+      return <button type="button" onClick={() => setGlobal({ scopeId: shortName })}>
+        <span className="truncate">{global.scopeId === 'MEM' ? longName : shortName}</span>
+      </button>;
+    }
+
+    const view = render(<PlatformPageTitleLead.Provider value={<ScopeChip />}>
+      {page(vi.fn())}
+    </PlatformPageTitleLead.Provider>);
+    await screen.findByText('page body');
+    const header = view.container.querySelector('header')!;
+    const description = '폭을 먼저 양보하는 설명';
+    const trustButton = () => screen.getByRole('button', { name: '데이터 신뢰' });
+    expect(screen.getByRole('button', { name: description })).toBeInTheDocument();
+    expect(trustButton().querySelector('[data-trust-summary-details]')).toHaveClass('sr-only');
+    expect(within(trustButton()).queryByText('잠정')).toBeNull();
+
+    act(() => screen.getByRole('button', { name: longName }).click());
+
+    expect(screen.getByRole('button', { name: shortName })).toBeInTheDocument();
+    await screen.findByText('page body');
+    expect(view.container.querySelector('header')).toBe(header);
+    expect(header.getBoundingClientRect().width).toBe(constrainedWidth);
+    expect(screen.getByText(description)).toBeInTheDocument();
+    expect(trustButton().querySelector('[data-trust-summary-details]')).not.toHaveClass('sr-only');
+    expect(within(trustButton()).getByText('잠정')).toBeInTheDocument();
+  });
+
   it('yields mixed and provisional badges together after description and summary', async () => {
     const widths = headerWidths();
     window.history.replaceState(null, '', '/?v=1&scopeId=MEM');

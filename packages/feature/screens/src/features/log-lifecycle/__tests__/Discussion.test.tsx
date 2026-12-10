@@ -39,7 +39,8 @@ function setup(options: Options = {}) {
         ...(options.source === false ? { sourceView: undefined } : {}),
         issueDetail: options.issueDetail === null ? undefined : options.issueDetail ?? (parts => <section role="dialog" aria-label="합성 관찰 항목"><span>{parts.issueId}</span><button type="button" onClick={parts.onClose}>상세 닫기</button></section>),
       }), actorId: 'actor', canProject: false, canRound: false, canGate: false, canContribute: options.canContribute ?? false, canLink: options.canLink ?? false, state, setSelection: vi.fn(),
-      setState: patch => setState(previous => { const next = { ...previous }; for (const [key, value] of Object.entries(patch)) { if (value === undefined) delete next[key]; else next[key] = value; } return next; }),
+      // The host calls a write's `onWritten` once it lands (`ScreenProps.setState`).
+      setState: (patch, options) => { setState(previous => { const next = { ...previous }; for (const [key, value] of Object.entries(patch)) { if (value === undefined) delete next[key]; else next[key] = value; } return next; }); options?.onWritten?.(); },
       api: {
         useRead: <T,>(name: string, params: Record<string, unknown>, enabled = true): ReadState<T> => {
           if (enabled) calls.push({ name, params });

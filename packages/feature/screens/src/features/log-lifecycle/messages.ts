@@ -1,6 +1,13 @@
 import { countedNoun, type HostText } from '../../lib/host/host-text';
 
+export const unclaimedProfileText: HostText = {
+  ko: '이 프로파일을 처리하는 작업자가 최근 요청을 가져가지 않았습니다. 프로파일 이름과 작업자 배포를 확인하세요.',
+  en: 'No worker has recently picked up a request for this profile. Check the profile name and worker deployment.',
+};
+
 export const sharedText = {
+  evidenceCopied: { ko: '복사했습니다.', en: 'Copied.' },
+  evidenceCopyFailed: { ko: '복사하지 못했습니다.', en: 'Could not copy.' },
   latestExecution: { ko: '최신 실행', en: 'Latest execution' },
   attempt: { ko: '시도', en: 'Attempt' },
   decision: { ko: '결정', en: 'Decision' },
@@ -38,7 +45,19 @@ export const modelsText = {
   colPending: { ko: '대기 요청', en: 'Pending' }, colUpdated: { ko: '갱신', en: 'Updated' }, createProject: { ko: '개발 건 만들기', en: 'New project' },
 } as const;
 
+const engineProfile = { ko: '실행 프로파일', en: 'Engine profile' } as const;
+const unknownEngineProfile = { ko: '선택한 프로파일을 사용할 수 없습니다. 다른 프로파일을 선택해 주세요.', en: 'This profile is unavailable. Choose another profile.' } as const;
+
 export const requestsText = {
+  engineProfile,
+  noEngineProfile: { ko: '프로파일 없음', en: 'No profile' },
+  unknownEngineProfile,
+  unavailableEngineProfile: (profile: string) => ({
+    ko: `선택한 프로파일을 사용할 수 없습니다. ${profile} 대신 다른 프로파일을 선택해 주세요.`,
+    en: `Profile ${profile} is unavailable. Choose another profile.`,
+  }),
+  profilesLoading: { ko: '실행 프로파일을 확인하는 중입니다.', en: 'Checking engine profiles.' },
+  profilesUnavailable: { ko: '실행 프로파일을 불러오지 못했습니다. 다시 조회해 주세요.', en: 'Could not load engine profiles. Retry the read.' },
   title: { ko: '검증 실행 요청', en: 'Validation requests' }, register: { ko: '요청 등록', en: 'Register request' }, registering: { ko: '등록 중…', en: 'Registering…' },
   registerSubtitle: { ko: 'Round의 샘플·명세 검증을 요청합니다', en: 'Validate Round samples & spec' },
   modelSearch: { ko: '모델 검색', en: 'Search models' },
@@ -101,7 +120,16 @@ export const formText = {
   issueTitleRequired: { ko: '제목을 입력해 주세요.', en: 'Enter a title.' }, issueBodyRequired: { ko: '설명을 입력해 주세요.', en: 'Enter a description.' },
   tooLong: (limit: number): HostText => ({ ko: `${limit}자 이하로 줄여 주세요.`, en: `Use ${limit} ${countedNoun(limit, 'character')} or fewer.` }),
   projectKind: { ko: '개발 종류', en: 'Project kind' }, kindNew: { ko: '신규', en: 'New' }, kindRedevelopment: { ko: '재개발', en: 'Redevelopment' },
+  owner: { ko: '담당자', en: 'Owner' },
+  ownerSelectionRequired: { ko: '담당자를 선택해 주세요.', en: 'Select an owner.' },
+  ownerSearchUnavailable: { ko: '담당자를 검색할 수 없습니다.', en: 'Owner search is unavailable.' },
   ownerActorId: { ko: '담당 Actor ID', en: 'Owner Actor ID' }, softwareId: { ko: 'SW ID', en: 'SW ID' }, targetDate: { ko: '목표일', en: 'Target date' },
+  softwareVersion: { ko: 'SW 버전', en: 'SW version' },
+  softwareVersionPlaceholder: { ko: 'SW 버전 선택', en: 'Select an SW version' },
+  targetDateOffset: (days: number): HostText => ({ ko: `+${days}일`, en: `+${days} ${countedNoun(days, 'day')}` }),
+  targetDateInvalid: { ko: '목표일을 YYYY-MM-DD 형식으로 입력해 주세요.', en: 'Enter the target date as YYYY-MM-DD.' },
+  openCalendar: { ko: '달력 열기', en: 'Open calendar' }, clearDate: { ko: '날짜 지우기', en: 'Clear date' },
+  previousMonth: { ko: '이전 달', en: 'Previous month' }, nextMonth: { ko: '다음 달', en: 'Next month' },
   reason: { ko: '사유', en: 'Reason' }, close: { ko: '닫기', en: 'Close' }, saving: { ko: '저장 중…', en: 'Saving…' },
   roundOpenNote: { ko: 'Round를 열면 샘플 순서·위치·해시와 서버가 고정한 명세를 바꿀 수 없습니다.', en: 'Once a Round is opened, sample order, locations, hashes, and the server-pinned specification cannot be changed.' },
   sourceOwner: { ko: '원본 소유자', en: 'Source owner' }, sampleOrder: { ko: '샘플 순서', en: 'Sample order' },
@@ -119,6 +147,7 @@ export const writeErrorText = {
   defaultField: { ko: '입력값', en: 'Input' },
   defaultReason: { ko: '현재 상태와 입력값을 확인해 주세요.', en: 'Check the current state and input.' },
   fields: {
+    engineProfileRef: engineProfile,
     modelId: { ko: '모델', en: 'Model' }, softwareId: { ko: 'SW', en: 'SW' }, ownerActorId: { ko: '담당', en: 'Owner' }, targetDate: { ko: '목표일', en: 'Target date' },
     reason: { ko: '사유', en: 'Reason' }, sourceOwner: { ko: '원본 소유자', en: 'Source owner' }, priority: { ko: '우선순위', en: 'Priority' }, roundId: { ko: 'Round', en: 'Round' },
     sampleSet: { ko: '샘플 목록', en: 'Sample set' }, exception: { ko: '예외', en: 'Exception' }, decision: sharedText.decision, title: { ko: '제목', en: 'Title' },
@@ -127,6 +156,7 @@ export const writeErrorText = {
     firstRoundId: { ko: 'Round', en: 'Round' }, attemptId: sharedText.attempt, ruleResultId: { ko: '규칙 결과', en: 'Rule result' },
   } as Record<string, HostText>,
   reasons: {
+    unknown_engine_profile: unknownEngineProfile,
     required: { ko: '필수 항목입니다.', en: 'Required.' }, malformed: { ko: '형식을 확인해 주세요.', en: 'Check the format.' },
     not_found: { ko: '대상을 찾을 수 없습니다.', en: 'Target not found.' }, inactive: { ko: '비활성 대상입니다.', en: 'Target is inactive.' },
     too_long: { ko: '입력값이 너무 깁니다.', en: 'Input is too long.' }, illegal_transition: { ko: '현재 상태에서는 변경할 수 없습니다.', en: 'Cannot change in the current state.' },

@@ -310,6 +310,35 @@ it('exports point clicks, toggles by x, and applies equipment only on an explici
   expect(search().getAll('selectedEquipmentIds')).toEqual(['b']);
 });
 
+it.each([
+  ['Safari: contextmenu then click', { button: 0, buttons: 1 }, 'ctrl'],
+  ['Safari, Ctrl released before the button: contextmenu then a plain click', { button: 0, buttons: 1 }, 'plain'],
+  ['Chromium: contextmenu only', { button: 0, buttons: 1 }, null],
+  ['Firefox release: primary remapped to button 2', { button: 2, buttons: 1 }, null],
+] as const)('writes one add and one undo step for a macOS Ctrl+click (%s)', async (_, press, thenClick) => {
+  window.history.replaceState(null, '', '/?v=1&scopeId=MEM');
+  setChart();
+  await screen.findByRole('img');
+  // Each press starts with the chart's mousedown on the mark, as ECharts sends it.
+  const down = () => act(() => plot.onEvents?.mousedown?.({ seriesId: 'a' }, {} as never));
+  down();
+  pointClick('a');
+  down();
+  const menu = new MouseEvent('contextmenu', { ctrlKey: true, ...press, cancelable: true });
+  act(() => plot.onEvents?.contextmenu?.({ seriesId: 'a', name: 'b', event: { event: menu } }, {} as never));
+  if (thenClick) pointClick('b', { ctrlKey: thenClick === 'ctrl', button: 0 });
+  expect(menu.defaultPrevented).toBe(true);
+  expect(search().getAll(setOutput.key)).toEqual(['a', 'b']);
+  // A later Ctrl click (Windows) is a new press and selects.
+  down();
+  pointClick('a', { ctrlKey: true });
+  expect(search().getAll(setOutput.key)).toEqual(['b']);
+  fireEvent.keyDown(document.body, { key: 'z', metaKey: true });
+  await waitFor(() => expect(search().getAll(setOutput.key)).toEqual(['a', 'b']));
+  fireEvent.keyDown(document.body, { key: 'z', metaKey: true });
+  await waitFor(() => expect(search().getAll(setOutput.key)).toEqual(['a']));
+});
+
 it('keeps a full set intact, announces the limit, and allows removing a value', async () => {
   const points = Array.from({ length: ANALYSIS_SELECTION_MAX_VALUES + 1 }, (_, i): [string, number] => [`E${i}`, i]);
   const params = new URLSearchParams({ v: '1', scopeId: 'MEM' });

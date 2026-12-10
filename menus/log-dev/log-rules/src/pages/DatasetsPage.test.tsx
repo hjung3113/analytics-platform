@@ -30,7 +30,7 @@ function mount(params: { datasetId?: string; suiteRunId?: string } = {}, viewer 
   const session = testSession(viewer ? ['platform:view'] : ['platform:view', DATASET_APPROVE, DATASET_MANAGE, DATASET_RUN], { user: { id: 'admin' } });
   const adapter = testAdapter({ session: () => session, menuQuery: async q => {
     await readGate;
-    if (fail) return { ...ok(null), outcome: 'error' } as ApiResponse<never>;
+    if (fail) return { ...ok(null), outcome: 'error', recovery: { retryable: true } } as ApiResponse<never>;
     const endpoint = datasetsMock.find(e => e.spec.id === q.endpoint);
     if (!endpoint) throw new Error(`Unexpected query ${q.endpoint}`);
     return ok(await endpoint.handle({ params: q.params } as never));
@@ -71,9 +71,22 @@ describe('MEN-8 dataset menu assertions', () => {
     await click('다음');
     await waitFor(() => expect(within(screen.getByRole('table', { name: '테스트 데이터셋 목록' })).getAllByRole('row').filter(r => r.querySelector('td,[role="cell"]'))).toHaveLength(15));
     fireEvent.change(screen.getByRole('searchbox', { name: '데이터셋 검색' }), { target: { value: '찾을 수 없는 데이터셋' } });
-    expect(await screen.findByText('조건에 맞는 테스트 데이터셋이 없습니다.')).toBeTruthy();
-    expect(screen.getByText('검색어나 상태 필터를 변경해 주세요.')).toBeTruthy();
+    expect(await screen.findByText('조건에 맞는 결과가 없습니다')).toBeTruthy();
+    expect(screen.getByText('조회는 성공했고 결과가 0건입니다.')).toBeTruthy();
   });
+  it('keeps the table search slot for the search field alone; state and sort sit outside it (#3764)', async () => {
+    mount();
+    await screen.findByText('40건 · 1/2 페이지');
+    const slot = document.querySelector<HTMLElement>('[data-table-search]');
+    expect(slot).not.toBeNull();
+    // The slot is sized for one field: the two Korean choices inside it left the search field 0px wide.
+    expect(within(slot!).getByRole('searchbox', { name: '데이터셋 검색' })).toBeTruthy();
+    for (const name of ['상태', '정렬']) {
+      expect(within(slot!).queryByRole('combobox', { name })).toBeNull();
+      expect(screen.getByRole('combobox', { name })).toBeTruthy();
+    }
+  });
+
   it('shows dataset update times in the Kernel list notation (#2587)', async () => {
     mount();
     await screen.findByText('40건 · 1/2 페이지');
@@ -146,6 +159,11 @@ describe('MEN-8 dataset menu assertions', () => {
     await waitFor(() => expect(table.textContent).toContain('needs_review'));
     expect(table.textContent).toContain('NOT_CHECKED');
   });
+  it('uses the small button variant for the regression request in the page head', async () => {
+    mount({ datasetId: DS });
+    const action = await screen.findByRole('button', { name: '회귀 실행 요청' });
+    expect(action.className.split(' ')).toEqual(expect.arrayContaining(['h-8', 'px-3']));
+  });
   it('request drawer pins baseline b2, queues three requests and reports the concurrent limit', async () => {
     mount({ datasetId: DS }); await tab('회귀 실행');
     for (let i = 0; i < 4; i++) {
@@ -215,16 +233,90 @@ describe('MEN-8 dataset menu assertions', () => {
     mount(); const table = await screen.findByRole('table', { name: '테스트 데이터셋 목록' }); fail = true;
     const field = screen.getByRole('searchbox', { name: '데이터셋 검색' }) as HTMLInputElement;
     field.focus(); fireEvent.change(field, { target: { value: '경계' } });
-    expect(await screen.findByText('데이터를 불러오지 못했습니다.')).toBeTruthy();
+    expect(await screen.findByText('데이터를 불러오지 못했습니다')).toBeTruthy();
+    expect(screen.queryByText('활성 테스트 데이터셋이 없습니다.')).toBeNull();
     expect(screen.queryByText('등록된 테스트 데이터셋이 없습니다.')).toBeNull();
+    expect(screen.queryByText('조건에 맞는 결과가 없습니다')).toBeNull();
     expect(screen.getByRole('searchbox', { name: '데이터셋 검색' })).toBe(field);
     expect(document.activeElement).toBe(field);
     expect(field.value).toBe('경계');
     expect(within(table).queryAllByRole('cell')).toHaveLength(0);
     fail = false;
     fireEvent.click(screen.getByRole('button', { name: '다시 시도' }));
-    await waitFor(() => expect(screen.queryByText('데이터를 불러오지 못했습니다.')).toBeNull());
+    await waitFor(() => expect(screen.queryByText('데이터를 불러오지 못했습니다')).toBeNull());
     expect(screen.getByRole('searchbox', { name: '데이터셋 검색' })).toBe(field);
+  });
+});
+
+describe('dataset empty results (#3764)', () => {
+  const active = '활성 테스트 데이터셋이 없습니다.';
+  const all = '등록된 테스트 데이터셋이 없습니다.';
+  const filtered = '조건에 맞는 결과가 없습니다';
+  const emptyTitles = /^(활성 테스트 데이터셋이 없습니다\.|등록된 테스트 데이터셋이 없습니다\.|조건에 맞는 결과가 없습니다)$/;
+
+  function mountEmpty(outcome: 'ok' | 'forbidden' = 'ok') {
+    const read = vi.fn(async () => outcome === 'ok' ? ok({ rows: [], total: 0 }) : { ...ok(null), outcome });
+    const session = testSession(['platform:view'], { user: { id: 'admin' } });
+    const adapter = testAdapter({ session: () => session, menuQuery: read });
+    window.history.replaceState(null, '', manifests.find(m => m.id === 'log-datasets')!.path);
+    render(<I18nProvider><PlatformProvider registry={registry} adapter={adapter}><DatasetsPage params={{}} /></PlatformProvider></I18nProvider>);
+    return read;
+  }
+
+  async function expectSingleMessage(title: string) {
+    await screen.findByText(title);
+    expect(screen.getAllByText(emptyTitles).map(element => element.textContent)).toEqual([title]);
+  }
+
+  it('keeps the controls and focus while changing state and searching on an empty list', async () => {
+    mountEmpty();
+    const search = screen.getByRole('searchbox', { name: '데이터셋 검색' });
+    const state = screen.getByRole('combobox', { name: '상태' });
+    const sort = screen.getByRole('combobox', { name: '정렬' });
+    const expectControls = () => {
+      expect(screen.getByRole('searchbox', { name: '데이터셋 검색' })).toBe(search);
+      expect(screen.getByRole('combobox', { name: '상태' })).toBe(state);
+      expect(screen.getByRole('combobox', { name: '정렬' })).toBe(sort);
+    };
+    await expectSingleMessage(active);
+    expect(screen.getByText('보관된 데이터셋은 상태를 «전체»로 바꾸면 보입니다.')).toBeTruthy();
+
+    fireEvent.click(state);
+    fireEvent.click(screen.getByRole('option', { name: '보관' }));
+    await expectSingleMessage(filtered);
+    expectControls();
+    await waitFor(() => expect(document.activeElement).toBe(state));
+
+    fireEvent.click(state);
+    fireEvent.click(screen.getByRole('option', { name: '전체 상태' }));
+    await expectSingleMessage(all);
+    expect(screen.getByText(/샘플 목록과 기대 결과를 준비한 뒤/)).toBeTruthy();
+    expectControls();
+    await waitFor(() => expect(document.activeElement).toBe(state));
+
+    search.focus();
+    fireEvent.change(search, { target: { value: '없는 데이터셋' } });
+    await expectSingleMessage(filtered);
+    expectControls();
+    expect(document.activeElement).toBe(search);
+    fireEvent.change(search, { target: { value: '' } });
+    await expectSingleMessage(all);
+    expectControls();
+    expect(document.activeElement).toBe(search);
+  });
+
+  it('settles an empty Active view with just its list read', async () => {
+    const read = mountEmpty();
+    await screen.findByText(emptyTitles);
+    expect(read).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows a denied list without an empty message', async () => {
+    mountEmpty('forbidden');
+    expect(await screen.findByText('이 Scope에 접근 권한이 없습니다')).toBeTruthy();
+    expect(screen.queryByText(emptyTitles)).toBeNull();
+    expect(screen.queryByRole('button', { name: '다시 시도' })).toBeNull();
+    expect(screen.getByRole('searchbox', { name: '데이터셋 검색' })).toBeTruthy();
   });
 });
 

@@ -5,6 +5,7 @@ import { formatNumber } from '@ap/contracts';
 import { formatSummaryTime, useAnalysisSelectionInputs, useI18n, useMenuQuery, usePlatform, useQueryContext } from '@ap/kernel';
 import { AnalysisChart, AnalysisLayout, DataTrustIndicator, LaneTimeline, PlatformPage, QueryView, RecoverButton, ReturnLink, StateMessage, StatCard, type TimelineLane } from '@ap/components';
 import { operationTimeEndpoint, readOperationDays, resolveOperationDays, type OperationKind, type OperationTimeData } from '../endpoints';
+import { CLAS_MESSAGES } from '../messages';
 import { operationTimePanel } from '../panels';
 
 const KIND_COLOR = { process: 'chart-series-1', transfer: 'chart-series-2', wait: 'chart-series-3' } as const;
@@ -58,6 +59,7 @@ export function PreviousEquipmentLine({ equipment }: { equipment: string | null 
   return <p className="px-1 text-xs text-text-secondary">{tx({ ko: `이전 설비(${equipment})의 결과 · 갱신 중`, en: `Result of the previous equipment (${equipment}) · refreshing` })}</p>;
 }
 
+
 function OperationTimeBody({ data, updatedAt, resultPeriod, previousEquipment }: { data: OperationTimeData; updatedAt: string | null; resultPeriod: Pick<GlobalContext, 'from' | 'to'>; previousEquipment: string | null }) {
   const { tx, lang } = useI18n();
   const { setPage } = usePlatform();
@@ -100,7 +102,7 @@ function OperationTimeBody({ data, updatedAt, resultPeriod, previousEquipment }:
           action={<RecoverButton onRecover={() => setPage({ eqp: null })} label={tx({ ko: '설비 선택 지우기', en: 'Clear equipment selection' })} />} />
       : <div className="space-y-2">
         <PreviousEquipmentLine equipment={previousEquipment} />
-        <LaneTimeline key={data.equipmentId} lanes={lanes} ariaLabel={flowTitle} description={period} trust={trust} height={320}
+        <LaneTimeline key={data.equipmentId} lanes={lanes} ariaLabel={flowTitle} description={<>{period}<br />{tx(CLAS_MESSAGES.operationTimeModuleNameTerms)}</>} trust={trust} height={320}
           formatTooltip={(segment, lane) => `${lane.label} · ${tx(KIND_LABEL[segment.rank as OperationKind])}`} formatState={segment => tx(KIND_LABEL[segment.rank as OperationKind])} />
         <ul aria-label={tx({ ko: '동작 종류', en: 'Operation kinds' })} className="flex flex-wrap gap-3 px-1 text-xs text-text-secondary">
           {(Object.keys(KIND_LABEL) as OperationKind[]).map(kind => <li key={kind} className="flex items-center gap-1">

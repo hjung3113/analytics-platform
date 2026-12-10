@@ -26,7 +26,7 @@ export const groupedRowText = (groups: ChartRowGroups | undefined, category: str
 /** Least width of the plot of grouped rows while their label columns are cut to the chart (#3470). */
 export const MIN_PLOT_WIDTH = 32;
 /** Least text width a label column keeps when the chart is too narrow for both. */
-const MIN_LABEL_TEXT = 28;
+export const MIN_LABEL_TEXT = 28;
 /** What the gutter holds besides its two texts: the margin before the group name, the two gaps between group, rows and plot, and the axis margin. */
 const GUTTER_ROOM = LABEL_GAP * 3 + ROW_LABEL_ROOM;
 /** One break opportunity after each run of `-`, `_` or space: the pieces a name draws one per line. */

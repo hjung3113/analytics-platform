@@ -1,0 +1,171 @@
+import {
+  PREVIEW_ERROR_CODES, ROW_REFERENCE_LIMITS, type ActionResult, type ApiResponse, type FieldError,
+  type FilePreviewRequest, type FilePreviewWindow, type RowReference, type RowReferenceRead, type Text, type UploadedFile,
+} from '@ap/contracts';
+import { useI18n } from '@ap/kernel';
+import { Button } from '@ap/ui';
+import { X } from 'lucide-react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { FilePreview, type FilePreviewProps } from '../file-preview/FilePreview';
+import { RowReferenceChip } from '../file-preview/RowReferenceChip';
+import type { FilePreviewInitialRange } from '../file-preview/rowRange';
+import { attachmentMessages } from './messages';
+
+export type PreviewFile = FilePreviewProps['file'];
+type OpenFile = { file: PreviewFile; range?: FilePreviewInitialRange };
+export type AttachmentFileRow = { id: string; fileName: string; sizeBytes: number };
+
+/** The caller stores this with the composer draft. Clear it when the comment is saved. */
+export type FileCitationDraft = {
+  /** A null file is a confirmed archive. Keep its row reference so the author can remove it. */
+  citations: readonly { reference: RowReference; file: PreviewFile | null }[];
+  overLimit: boolean;
+};
+
+export type FileAttachmentsOptions = {
+  files: readonly AttachmentFileRow[];
+  /** Confirmed tombstones from a protected read. An id missing from `files` is inconclusive. */
+  archivedAttachmentIds?: ReadonlySet<string>;
+  /** Hold names and new sends while checking restored citations against the protected read. */
+  citationCheckPending?: boolean;
+  canCite: boolean;
+  draft: FileCitationDraft | null;
+  updateDraft: (update: (current: FileCitationDraft | null) => FileCitationDraft | null) => void;
+  fetchPreview: (request: FilePreviewRequest, signal: AbortSignal) => Promise<ApiResponse<FilePreviewWindow | null>>;
+  linkFile: (id: string) => Promise<ActionResult<unknown>>;
+  linkPending: boolean;
+  onLinked?: () => void;
+};
+
+export function attachmentReferenceError(errors: readonly FieldError[]): Text | undefined {
+  const error = errors.find(field => field.path[0] === 'references');
+  if (!error) return undefined;
+  if (error.code === 'not_found' || error.code === 'mismatch') return attachmentMessages.referenceMissing;
+  if (error.code === 'too_many_rows') return attachmentMessages.referenceTooLong(ROW_REFERENCE_LIMITS.rowSpan);
+  if (error.code === 'too_many') return attachmentMessages.referenceLimit(ROW_REFERENCE_LIMITS.perComment);
+  return attachmentMessages.referenceInvalid;
+}
+
+function archiveCitations(draft: FileCitationDraft | null, ids: ReadonlySet<string> | undefined) {
+  if (!ids?.size || !draft?.citations.some(({ file, reference }) => file && ids.has(reference.attachmentId))) return draft;
+  return { ...draft, citations: draft.citations.map(citation => ids.has(citation.reference.attachmentId)
+    ? { reference: citation.reference, file: null } : citation) };
+}
+
+/** Keep this owner mounted through a list re-read, and key it by target, session and Scope. */
+export function useFileAttachments({
+  files, archivedAttachmentIds, citationCheckPending, canCite, draft, updateDraft, fetchPreview, linkFile, linkPending, onLinked,
+}: FileAttachmentsOptions) {
+  const { tx } = useI18n();
+  const [open, setOpen] = useState<OpenFile | null>(null);
+  const link = useFileLinkQueue(linkFile, linkPending, onLinked);
+  const checkedDraft = archiveCitations(draft, archivedAttachmentIds);
+  const draftChanged = checkedDraft !== draft;
+  useEffect(() => {
+    // Persist the tombstone with the draft in case the confirming page is later replaced.
+    if (draftChanged) updateDraft(current => archiveCitations(current, archivedAttachmentIds));
+  }, [archivedAttachmentIds, draftChanged, updateDraft]);
+  if (open && archivedAttachmentIds?.has(open.file.id)) setOpen(null);
+
+  function openFile(file: PreviewFile) { setOpen({ file }); }
+  function openReference(id: string, name: string, range: FilePreviewInitialRange) {
+    const row = files.find(file => file.id === id);
+    // A reference in activity can open a file from another page of the attachment list.
+    setOpen({ file: { id, name, sizeBytes: row?.sizeBytes ?? Number.NaN }, range });
+  }
+  function readChip(ref: RowReferenceRead, index: number) {
+    return <RowReferenceChip key={`${ref.attachmentId}:${index}`} {...ref}
+      onOpen={() => { if (!ref.deleted && ref.fileName !== null) openReference(ref.attachmentId, ref.fileName, ref); }} />;
+  }
+  function removeCitation(index: number) {
+    updateDraft(current => {
+      if (!current) return null;
+      const citations = current.citations.filter((_, at) => at !== index);
+      return citations.length ? { citations, overLimit: false } : null;
+    });
+  }
+  const citations = checkedDraft?.citations ?? [];
+  const references = citations.map(({ reference }) => reference);
+  let submitBlockedReason: string | undefined;
+  if (citations.some(({ file }) => file === null)) submitBlockedReason = tx(attachmentMessages.referenceArchived);
+  else if (citationCheckPending && citations.length) submitBlockedReason = tx(attachmentMessages.referenceChecking);
+  function composer(locked: boolean) {
+    if (!citations.length) return null;
+    return <div className="flex flex-wrap items-center gap-1">
+      {citations.map(({ file, reference }, index) => citationCheckPending && file ? null : <span key={JSON.stringify(reference)} className="inline-flex min-w-0 items-center gap-1">
+        <RowReferenceChip {...reference} fileName={file?.name ?? null} deleted={file === null}
+          onOpen={() => { if (file) setOpen({ file, range: reference }); }} />
+        <Button type="button" variant="ghost" size="icon-xs" aria-label={tx(attachmentMessages.removeCitation)} disabled={locked}
+          onClick={() => removeCitation(index)}>
+          <X className="size-3.5" aria-hidden />
+        </Button>
+      </span>)}
+      {checkedDraft?.overLimit && <p role="alert" className="t-caption text-text-danger-label">{tx(attachmentMessages.referenceLimit(ROW_REFERENCE_LIMITS.perComment))}</p>}
+    </div>;
+  }
+
+  const dialog = open ? <FilePreview file={open.file} open onOpenChange={next => { if (!next) setOpen(null); }}
+    {...(open.range ? { initialRange: open.range } : {})}
+    fetchWindow={async (request, signal) => {
+      const response = await fetchPreview(request, signal);
+      if (response.outcome === 'forbidden') return 'forbidden';
+      const code = PREVIEW_ERROR_CODES.find(candidate => candidate === response.message);
+      if (code) return code;
+      if (response.outcome === 'ok') return response.data ?? 'preview.not_found';
+      if (response.outcome === 'too_large') return 'preview.too_large';
+      if (response.outcome === 'timeout') return 'preview.timeout';
+      throw new Error('Attachment preview failed');
+    }}
+    {...(canCite && !open.range ? { rowPicking: {
+      maxRows: ROW_REFERENCE_LIMITS.rowSpan,
+      onCite: (range, source) => {
+        const reference = { ...range, ...source };
+        const file = open.file;
+        updateDraft(current => {
+          const citations = current?.citations ?? [];
+          if (citations.length >= ROW_REFERENCE_LIMITS.perComment) return { citations, overLimit: true };
+          if (citations.some(entry => JSON.stringify(entry.reference) === JSON.stringify(reference))) return current;
+          return { citations: [...citations, { file, reference }], overLimit: false };
+        });
+        setOpen(null);
+      },
+    } } : {})}
+  /> : null;
+
+  return { openFile, openReference, readChip, references, composer, submitBlockedReason, dialog, link };
+}
+
+type LinkFailure = { file: UploadedFile; retry: () => void };
+type LinkReplay = NonNullable<ActionResult<unknown>['retry']>;
+
+function useFileLinkQueue(linkFile: FileAttachmentsOptions['linkFile'], pending: boolean, onLinked?: () => void) {
+  const queue = useRef(Promise.resolve());
+  const mounted = useRef(false);
+  const [failures, setFailures] = useState<LinkFailure[]>([]);
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+
+  // A second upload can finish while the first is linking. Kernel actions join concurrent calls to one slot.
+  function enqueue(file: UploadedFile, replay?: LinkReplay) {
+    setFailures(current => current.filter(failure => failure.file.id !== file.id));
+    queue.current = queue.current.then(async () => {
+      if (!mounted.current) return;
+      let retry = replay;
+      try {
+        const result = await (replay?.() ?? linkFile(file.id));
+        if (!mounted.current) return;
+        if (result.outcome === 'ok') {
+          onLinked?.();
+          return;
+        }
+        retry = result.retry ?? replay;
+      } catch {
+        // A live caller gets a retry row when the transport rejects without an action result.
+      }
+      if (mounted.current) setFailures(current => [...current, { file, retry: () => enqueue(file, retry) }]);
+    });
+  }
+  return { attach: (file: UploadedFile) => enqueue(file), failures, pending };
+}

@@ -1,5 +1,5 @@
 export const PERMISSION_GROUP_COPY = {
-  title: '권한 그룹', create: '권한 그룹 만들기', personalCreate: '내 권한 그룹 만들기',
+  title: '권한 그룹', create: '권한 그룹 생성', personalCreate: '내 권한 그룹 생성',
   catalog: '권한 그룹으로 신청', catalogLabel: '신청할 권한 그룹', edit: '고치기', share: '공유',
   name: '이름', description: '설명', capabilities: '권한', save: '저장', make: '만들기', cancel: '취소', archive: '보관',
   personalNotice: '개인 권한 그룹은 신청할 때 쓰는 묶음입니다. 민감 권한과 관리자 권한은 넣을 수 없습니다.',

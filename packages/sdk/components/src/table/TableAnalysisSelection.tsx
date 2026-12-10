@@ -3,6 +3,7 @@ import { ANALYSIS_SELECTION_MAX_VALUES, useMessages, usePlatformOptional } from 
 import { useOptionalAnalysisSelectionOutput } from '@ap/kernel/host';
 import { Button, Popover, PopoverAnchor, PopoverContent } from '@ap/ui';
 import { COMPONENTS_MESSAGES } from '../messages';
+import { addsToSelection, useCtrlPrimaryPress } from '../selectionGesture';
 import type { PlatformColumn } from './PlatformDataTable';
 
 type Output = NonNullable<PlatformColumn<unknown>['analysisSelectionOutput']>;
@@ -61,9 +62,8 @@ export function TableAnalysisOutputs<T>({ columns, children }: { columns: readon
   </Writers.Provider>;
 }
 
-export type AnalysisCellHandlers = Pick<ComponentProps<'div'>, 'aria-haspopup' | 'aria-expanded' | 'onClick' | 'onDoubleClick' | 'onContextMenu' | 'onKeyDown'>;
+export type AnalysisCellHandlers = Pick<ComponentProps<'div'>, 'aria-haspopup' | 'aria-expanded' | 'onMouseDown' | 'onClick' | 'onDoubleClick' | 'onContextMenu' | 'onKeyDown'>;
 const control = 'a, button, input, select, textarea, [contenteditable="true"]';
-const additive = (event: { metaKey: boolean; shiftKey: boolean }) => event.metaKey || event.shiftKey;
 
 export function AnalysisSelectionCell({ output, value, enabled, navigate, render }: {
   output: Output; value: string; enabled: boolean;
@@ -74,6 +74,7 @@ export function AnalysisSelectionCell({ output, value, enabled, navigate, render
   const m = useMessages(COMPONENTS_MESSAGES);
   const owner = useRef<HTMLDivElement>(null);
   const returnFocus = useRef(false);
+  const ctrlPress = useCtrlPrimaryPress();
   const [openFor, setOpenFor] = useState<string | null>(null);
   const open = enabled && openFor === value;
   if (openFor !== null && !open) setOpenFor(null);
@@ -96,18 +97,22 @@ export function AnalysisSelectionCell({ output, value, enabled, navigate, render
   const handlers: AnalysisCellHandlers = {
     'aria-haspopup': enabled ? 'dialog' : undefined,
     'aria-expanded': enabled ? open : undefined,
+    onMouseDown: ctrlPress.down,
     onClick: event => {
       if (event.target instanceof Element && event.target.closest(control)) return;
       event.stopPropagation();
       event.currentTarget.focus({ preventScroll: true });
-      choose({ add: additive(event) });
+      if (!ctrlPress.tail()) choose({ add: addsToSelection(event) });
     },
     onDoubleClick: event => { if (event.target instanceof Element && !event.target.closest(control)) event.stopPropagation(); },
     onContextMenu: event => {
       if (!enabled || (event.target instanceof Element && event.target.closest(control))) return;
       event.preventDefault();
       event.stopPropagation();
-      setOpenFor(value);
+      if (ctrlPress.menu(event)) {
+        event.currentTarget.focus({ preventScroll: true });
+        choose({ add: true });
+      } else setOpenFor(value);
     },
     onKeyDown: event => {
       if (event.target !== event.currentTarget) return;
@@ -116,7 +121,7 @@ export function AnalysisSelectionCell({ output, value, enabled, navigate, render
         setOpenFor(value);
       } else if (event.key === 'Enter' || event.key === ' ') {
         event.preventDefault();
-        choose({ add: additive(event) });
+        choose({ add: addsToSelection(event) });
       } else navigate?.(event);
     },
   };

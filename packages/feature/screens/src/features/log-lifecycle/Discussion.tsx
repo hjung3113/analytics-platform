@@ -7,6 +7,7 @@ import { ReadView, Section, writeFailure, WriteError } from './presentation';
 import { formText, sharedText } from './messages';
 import { discussionText } from './Discussion.messages';
 import { roundText } from './Round.messages';
+import { useHostIds } from '../../lib/host/host-seam';
 import { useHostText } from '../../lib/host/host-text';
 
 /**
@@ -15,12 +16,13 @@ import { useHostText } from '../../lib/host/host-text';
  * evidence is shown as locations only: Source text stays behind the audited excerpt read.
  */
 const length = (value: string) => [...value].length;
-const idAsLabel = (id: string) => id;
-const withoutLabels = (_ids: readonly string[]) => idAsLabel;
-/** One person's label through the host's rule (`LifecycleApi.useActorLabels`); a host without it shows the id. */
+const withoutLabels = (_ids: readonly string[]) => () => undefined;
+/** One person's label through the host's rule (`LifecycleApi.useActorLabels`), with a short identifier as fallback. */
 export function ActorName({ api, id }: { api: LifecycleApi; id: string }) {
+  const { shortUuidsIn } = useHostIds();
   const useActorLabels = api.useActorLabels ?? withoutLabels;
-  return useActorLabels([id])(id);
+  const label = useActorLabels([id])(id) ?? shortUuidsIn(id);
+  return <span>{label}</span>;
 }
 
 type Draft = Record<string, string>;

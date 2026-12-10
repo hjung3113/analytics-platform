@@ -7,5 +7,5 @@ These copies remain available for conditional reactivation without loading by de
 | Skill | Note |
 | --- | --- |
 | `fastapi`, `supabase-postgres-best-practices` | External official copies (#162). **Re-enable when work on #155 (internal FastAPI server) begins.** |
-| `interface-design`, `frontend-design`, `web-design-guidelines` | Not used in sessions; overlap `impeccable` and the `design-review`/`design-deslop` commands. The `analysis-platform-wireframe` design stages name them: use the global copy, or move the local one back. |
+| `interface-design`, `frontend-design`, `web-design-guidelines` | Not used in sessions; overlap `impeccable` and the `design-review`/`design-deslop` commands. |
 

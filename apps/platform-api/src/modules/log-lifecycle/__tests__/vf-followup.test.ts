@@ -3,7 +3,7 @@ import { describe, expect, expectTypeOf, it } from 'vitest';
 import type { vfFollowupRequests } from '../../../db/schema/log-lifecycle.js';
 import {
   applicableVfDecisions, canTransitionVfFollowup, parseVfFollowupCancel, parseVfFollowupCreate,
-  vfDecisionSetDigest, type VfFollowupResultReceipt,
+  vfDecisionSetDigest, VF_REASON_REENTRY_CANCEL_REASON, type VfFollowupResultReceipt,
 } from '../domain/vf-followup.js';
 import type { VfReviewSnapshotReceipt } from '../domain/vf-review-snapshot.js';
 
@@ -45,6 +45,14 @@ describe('VF follow-up input', () => {
   });
 });
 
+it('refuses the internal reason-reentry disposition as a human cancellation reason', () => {
+  // The queue stores this value in `cancel_reason` to tell a retired follow-up from a cancelled one; no person may write it.
+  expect(parseVfFollowupCancel({ followupId: requestId, reason: VF_REASON_REENTRY_CANCEL_REASON }))
+    .toEqual({ success: false, fields: [{ path: ['reason'], code: 'malformed' }] });
+  expect(parseVfFollowupCancel({ followupId: requestId, reason: VF_REASON_REENTRY_CANCEL_REASON.trim() }))
+    .toEqual({ success: true, data: { followupId: requestId, reason: 'reason_reentry_required' } });
+});
+
 describe('VF follow-up states', () => {
   const states = ['queued', 'claimed', 'expired', 'succeeded', 'failed', 'cancelled'] as const;
   const pairs = [
@@ -69,17 +77,22 @@ it('stores and reads both worker response shapes in one follow-up receipt slot',
 
 describe('VF applicable decisions', () => {
   it('freezes the current decision identity, version and digest', () => {
-    expect(applicableVfDecisions(snapshot, [item], [decision])).toEqual([frozen]);
+    expect(applicableVfDecisions([item], [decision])).toEqual([frozen]);
   });
 
-  it.each(['verdictRevision', 'snapshotDigest', 'claimDigest', 'membershipDigest', 'evidenceDigest', 'ruleDigest'] as const)(
+  it.each(['claimDigest', 'membershipDigest', 'evidenceDigest', 'ruleDigest'] as const)(
     'excludes a decision with a mismatched %s', (field) => {
-      expect(applicableVfDecisions(snapshot, [item], [{ ...decision, [field]: other }])).toEqual([]);
+      expect(applicableVfDecisions([item], [{ ...decision, [field]: other }])).toEqual([]);
     },
   );
 
+  it('carries a keyless decision when only the revision and snapshot digest change', () => {
+    const republished = { ...item, verdictRevision: 'rev-2', snapshotDigest: other };
+    expect(applicableVfDecisions([republished], [decision])).toEqual([frozen]);
+  });
+
   it('excludes held, missing and undecided items', () => {
-    expect(applicableVfDecisions(snapshot, [{ ...item, reviewState: 'hold' }, { ...item, itemId: 'undecided' }], [
+    expect(applicableVfDecisions([{ ...item, reviewState: 'hold' }, { ...item, itemId: 'undecided' }], [
       decision, { ...decision, itemId: 'missing' },
     ])).toEqual([]);
   });

@@ -1,17 +1,16 @@
 // LinkedExecutionSection — linked-execution heading and summary/empty-state wrapper.
 
 import type { TaskStatus, VocDetailEnvelope } from '@ap/feature-shared';
-import { OutlineBadge } from '../../../../ui/index';
+import { InternalTaskBadge } from '../../../../ui/index';
 import { EmptyState, PanelSectionTitle, PermissionBlockedPanel } from '@ap/ui';
 import type * as React from 'react';
 
-import { TASK_STATUS_LABELS } from '../../../../lib/copy/enum-labels';
 import { getPermissionDecision } from '../../../../lib/cross-system/getPermissionDecision';
 import { hasVisibleFollowUp } from './LinkedEntityTrailSection';
 
 export interface LinkedExecutionSectionProps {
   voc: VocDetailEnvelope;
-  linkedTask?: { title: string; status: TaskStatus } | null;
+  linkedTask?: { title: string; status: TaskStatus | null } | null;
   isReporterContext?: boolean;
 }
 
@@ -52,7 +51,7 @@ export function LinkedExecutionSection({
       {linkedTask !== null ? (
         <div className="flex items-center justify-between gap-3 rounded-sm border border-border-subtle bg-surface-card px-3 py-2">
           <span className="text-sm font-medium text-text-primary">{linkedTask.title}</span>
-          <OutlineBadge>{TASK_STATUS_LABELS[linkedTask.status]}</OutlineBadge>
+          {linkedTask.status !== null && <InternalTaskBadge status={linkedTask.status} />}
         </div>
       ) : !hasVisibleFollowUp(voc, isReporterContext) ? (
         <EmptyState size="sm" title="연결된 실행 없음" />

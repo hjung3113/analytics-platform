@@ -19,7 +19,7 @@ import type { Viewer } from './repositories/access-visibility.js';
 import { CATALOG_FILTER_SPECS, type CatalogEndpointName } from './domain/catalog-filters.js';
 import { PAGE_SIZE_MAX, Q_MAX, parseListParams } from '../../lib/list-params/list-params.js';
 import { LOG_KNOWLEDGE_MENU_ID } from './catalog-menu.js';
-import { itemAttachFilesAction } from './item-attachment-actions.js';
+import { itemAttachFilesAction, itemDeleteFileAction } from './item-attachment-actions.js';
 import { itemCommentAction } from './item-comment-actions.js';
 import { ITEM_MENU_PERMISSION, ITEM_PERMISSION, itemActions } from './item-actions.js';
 import { SPEC_MENU_PERMISSION, SPEC_PERMISSION, specActions } from './spec-actions.js';
@@ -27,6 +27,7 @@ import { specChangeActions } from './spec-change-actions.js';
 import { conceptActions } from './concept-actions.js';
 import { conceptEndpoints } from './concept-endpoints.js';
 import { subjectEndpoints } from './subject-endpoints.js';
+import { itemAttachmentPreviewEndpoint } from './item-attachment-preview.js';
 import { itemActivityEndpoint, itemEndpoints } from './item-endpoints.js';
 import { topViewEndpoints } from './topview-endpoints.js';
 import { topViewActions } from './topview-actions.js';
@@ -99,6 +100,7 @@ export function logKnowledgeContribution(deps: LogKnowledgeDeps): MenuDispatchCo
       ...itemActions({ checkService: deps.checkService }),
       itemCommentAction(deps),
       itemAttachFilesAction({ checkService: deps.checkService }),
+      itemDeleteFileAction({ checkService: deps.checkService }),
       ...draftActions({ checkService: deps.checkService }),
       ...reviewActions({ checkService: deps.checkService }),
       ...specActions({ checkService: deps.checkService }),
@@ -124,6 +126,7 @@ export function logKnowledgeContribution(deps: LogKnowledgeDeps): MenuDispatchCo
       declare(deps, 'softwareVersions', SOFTWARE_SORT_IDS, (_a, q, v) => listSoftwareVersions(deps.db, q, v)),
       ...itemEndpoints(deps),
       itemActivityEndpoint(deps),
+      itemAttachmentPreviewEndpoint(deps),
       ...topViewEndpoints(deps),
       ...draftEndpoints(deps),
       ...specEndpoints(deps),

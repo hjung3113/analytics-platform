@@ -87,7 +87,7 @@ vi.mock('../../../../lib/cross-system/useWorkspaceActors', () => ({
   }),
 }));
 
-import { PermissionGrantsScreen } from '../permission-grants-screen';
+import { PermissionGrantsScreen, type PermissionGrantsScreenProps } from '../permission-grants-screen';
 import { permissionGrantsSearchSchema } from '../permission-grants-search';
 import { approveWorkspaceAdmin } from '../../../../test/workspace-admin';
 
@@ -152,13 +152,13 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-function renderScreen(initialPath = '/admin/permissions/grants') {
+function renderScreen(initialPath = '/admin/permissions/grants', spaceName?: PermissionGrantsScreenProps['spaceName']) {
   const rootRoute = createRootRoute({ component: () => <Outlet /> });
   const route = createRoute({
     getParentRoute: () => rootRoute,
     path: '/admin/permissions/grants',
     validateSearch: (raw) => permissionGrantsSearchSchema.parse(raw),
-    component: PermissionGrantsScreen,
+    component: spaceName ? () => <PermissionGrantsScreen spaceName={spaceName} /> : PermissionGrantsScreen,
   });
   const router = createRouter({
     routeTree: rootRoute.addChildren([route]),
@@ -248,15 +248,16 @@ describe('부여 목록 — Site·공정 grants', () => {
         ? Promise.resolve({ data: parser.parse({ items }) })
         : respond?.(method, path, parser, options),
     );
-    renderScreen(`/admin/permissions/grants?selected=${REMOVED_ID}`);
-    expect(await screen.findAllByText('업무 시스템 operations')).toHaveLength(2);
-    expect(screen.getByText('업무 시스템 analysis')).toBeInTheDocument();
+    const names = new Map([['analysis', '분석'], ['operations', '운영 콘솔']]);
+    renderScreen(`/admin/permissions/grants?selected=${REMOVED_ID}`, id => names.get(id));
+    expect(await screen.findAllByText('운영 콘솔')).toHaveLength(2);
+    expect(screen.getByText('분석')).toBeInTheDocument();
 
     await user.type(screen.getByLabelText('사유 · 필수'), '운영 권한 정리');
     await user.click(screen.getByTestId('permission-grants-submit'));
     const confirmation = await screen.findByRole('alertdialog', { name: '권한 취소 확인' });
-    expect(confirmation).toHaveTextContent('업무 시스템 operations');
-    expect(confirmation).not.toHaveTextContent('업무 시스템 analysis');
+    expect(confirmation).toHaveTextContent('운영 콘솔');
+    expect(confirmation).not.toHaveTextContent('분석');
     await user.click(within(confirmation).getByRole('button', { name: '권한 취소' }));
     await waitFor(() =>
       expect(requests).toContainEqual(expect.objectContaining({
@@ -294,7 +295,9 @@ describe('부여 목록 — Site·공정 grants', () => {
     );
     renderScreen('/admin/permissions/grants?selected=99999999-9999-4999-8999-999999999999');
 
-    expect(await screen.findByText('Actor One · Widget annotate (ext.widget.annotate)')).toBeInTheDocument();
+    const row = await screen.findByRole('button', { name: /Actor One · Widget annotate/ });
+    expect(within(row).getByText('ext.widget.annotate')).toBeVisible();
+    expect(row).not.toHaveAccessibleName(/ext\.widget\.annotate/);
     expect(requests.filter((r) => r.path === '/me/permissions/declared-capabilities')).toHaveLength(1);
   });
 });

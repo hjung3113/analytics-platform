@@ -31,7 +31,8 @@ export const permissionGrantsRoute = operatorRoute({
   screenPath: '/admin/permissions/grants',
   screenFixed: {},
   menuId: 'permission-grants',
-  keys: { tab: 'tab', selected: 'focus' },
+  // grant* = the prefilled direct-grant target a blocked place links to (#3764 owner decision).
+  keys: { tab: 'tab', selected: 'focus', grantCapability: 'grantCapability', grantSystem: 'grantSystem', grantSite: 'grantSite', grantRoom: 'grantRoom' },
 });
 
 export const permissionGroupsRoute = operatorRoute({

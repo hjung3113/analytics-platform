@@ -189,7 +189,7 @@ export function DatePicker({
   });
   return (
     <TooltipProvider>
-      <div className="flex flex-col gap-1">
+      <div className="flex min-w-0 flex-col gap-1">
         <div
           className={cn(
             'flex h-10 w-full items-center rounded-md border border-border-control bg-surface-field px-3 py-2 text-sm text-text-primary',

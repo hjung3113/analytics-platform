@@ -84,6 +84,19 @@ async function waitFor(assertion: () => void) {
   }
 }
 
+it('keeps identifiers exact in the project history snapshot', async () => {
+  window.history.replaceState(null, '', `/log/models/${PROJECT}?v=1&tab=history`);
+  const actorId = 'fa000000-0000-4000-8000-000000000001';
+  const session = testSession(['platform:view', PROJECT_MANAGE], { user: { id: 'admin' } });
+  const adapter = testAdapter({ session: () => session, menuQuery: async q => {
+    if (q.endpoint === 'logLifecycle.projectEvents') return ok({ rows: [{ id: 'event', kind: 'updated', at: '2026-12-01T00:20:00Z', actor: { id: 'admin', displayName: 'Admin' }, before: null, after: { ownerActorId: actorId }, reason: null }], total: 1 });
+    const endpoint = logLifecycleMock.find(e => e.spec.id === q.endpoint);
+    return ok(endpoint ? await endpoint.handle({ params: q.params, actor: 'admin' } as never) : null);
+  } });
+  act(() => root.render(<I18nProvider><PlatformProvider registry={registry} adapter={adapter}><LifecyclePage params={{ projectId: PROJECT }} /></PlatformProvider></I18nProvider>));
+  await waitFor(() => expect(container.textContent).toContain(actorId));
+});
+
 describe('protected reads follow the screen read gate (#3565)', () => {
   it('hides a received excerpt once the gate closes and shows no cached body when it reopens', async () => {
     window.history.replaceState(null, '', `/log/models/${PROJECT}/rounds/${ROUND}?v=1&request=${REQUEST}&attempt=${ATTEMPT}&result=ERROR`);

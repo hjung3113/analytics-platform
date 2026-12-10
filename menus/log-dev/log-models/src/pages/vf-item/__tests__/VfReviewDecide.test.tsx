@@ -40,7 +40,7 @@ function makeRow(itemId: string, overrides: Partial<VfRow> = {}): VfRow {
     itemId, itemKind: 'single', reviewKind: 'defect_candidate', reviewState: 'decidable',
     stale: false, pending: true, waitingReason: 'undecided',
     currentDecision: null, previousDecision: null, decisionVersion: 0, validationIssueId: null,
-    confirmedDefect: false, staleReconfirmEligible: false, applyState: 'unapplied',
+    confirmedDefect: false, staleReconfirmEligible: false, applyState: 'unapplied', reasonReentryRequired: false,
     ...overrides,
   };
 }
@@ -361,7 +361,7 @@ describe('VF item decisions (#3426 part b)', () => {
     expect(vfStorage().length).toBe(storageBefore);
 
     // Round-trip via rule link -> switches to 결과·결함 tab, closes VF drawer.
-    fireEvent.click(drawer().getByRole('button', { name: 'rule-1 열기' }));
+    fireEvent.click(drawer().getByRole('button', { name: '규칙 결과 열기' }));
     expect(tab('결과·결함')).toHaveAttribute('aria-selected', 'true');
     // Return to VF tab and reopen VF-002.
     fireEvent.mouseDown(tab(/로그 검증 항목/), { button: 0 });
@@ -563,10 +563,11 @@ describe('VF item decisions — review 1 fixes (#3426 part b)', () => {
   });
 
   it.each([
-    { label: '1,000 astral code points', value: '😀'.repeat(1000), accepted: true },
+    { label: '500 astral code points (1,000 UTF-16 units)', value: '😀'.repeat(500), accepted: true },
+    { label: '501 astral code points (1,002 UTF-16 units)', value: '😀'.repeat(501), accepted: false },
     { label: '1,000 code points padded with spaces', value: `  ${'가'.repeat(1000)}  `, accepted: true },
     { label: '1,001 code points', value: '가'.repeat(1001), accepted: false },
-  ])('F6: checks the reason length as the server does — $label', async ({ value, accepted }) => {
+  ])('F6: checks the reason length as the server does (UTF-16 units, as VF counts) — $label', async ({ value, accepted }) => {
     const detail = makeDetail('VF-002');
     const { itemDecide } = setup({ sessionGeneration: 'gen-f6-length', read: params => done(makeReview({ selected: params.itemId ? detail : null })) });
     const reason = drawer().getByLabelText(/사유 \(한 줄\)/);

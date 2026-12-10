@@ -23,12 +23,14 @@ export function requiredContextProblem(
  * Listeners hear both; the platform adapter forwards them to the kernel (mock/adapter.ts).
  */
 export type Scenario = 'normal' | 'slow' | 'empty' | 'error' | 'forbidden' | 'too_large' | 'timeout' | 'partial' | 'unknown_status' | 'malformed' | 'scope_error';
+export type EndpointOutcome = Extract<Scenario, 'empty' | 'too_large' | 'forbidden'>;
 const ROLE_KEY = 'platform:role';
 function storedRole(): RoleId {
   try { const raw = localStorage.getItem(ROLE_KEY); const role = raw ? JSON.parse(raw) : null; return role in activeWorld().users ? role : 'engineer'; } catch { return 'engineer'; }
 }
 let role: RoleId = storedRole();
 let scenario: Scenario = 'normal';
+const endpointOutcomes = new Map<string, EndpointOutcome>();
 const listeners = new Set<() => void>();
 const notify = () => listeners.forEach(l => l());
 export const getRole = () => role;
@@ -39,6 +41,12 @@ export function setRole(next: RoleId) {
 }
 export const getScenario = () => scenario;
 export function setScenario(next: Scenario) { scenario = next; notify(); }
+/** Pin an outcome for one menu query endpoint. Null restores the global scenario. */
+export function setEndpointOutcome(endpointId: string, outcome: EndpointOutcome | null) {
+  if (outcome === null) endpointOutcomes.delete(endpointId);
+  else endpointOutcomes.set(endpointId, outcome);
+  notify();
+}
 export function subscribeServer(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener); }; }
 
 let correlation = 4100;
@@ -132,6 +140,8 @@ export function resolveEquipment(g: GlobalContext, role: RoleId = getRole()): { 
 }
 
 export type ServeOptions<T> = {
+  endpointId?: string;
+  endpointOutcome?: EndpointOutcome;
   /** Tests pin a role; pages omit it and the server uses the signed-in session, as a real server would. */
   role?: RoleId;
   global: GlobalContext;
@@ -178,8 +188,18 @@ export type ServeOptions<T> = {
   /** `role` is the request's pinned session actor, for sources keyed by who asks (my VOCs). */
   compute: (ctx: { equipment: Equipment[]; role: RoleId }) => T;
   isEmpty?: (data: T) => boolean;
+  /** @internal Replaces an `isEmpty` answer the seed gave; never the empty or malformed scenario's (MP-03). */
+  probeSample?: (ctx: { equipment: Equipment[]; role: RoleId }) => T;
   /** @internal Menu-owned Data Trust verdict, after successful non-empty computation. */
   provisionalOf?: (data: T) => boolean;
+  /** @internal Menu-owned metadata for the returned result. */
+  responseMetadata?: (data: T) => MockResponseMetadata;
+};
+
+export type MockResponseMetadata = {
+  trust: Trust | null;
+  /** First evidence for a declared kind wins. Missing evidence yields an unknown assessment. */
+  assessments?: readonly Assessment[];
 };
 
 export type TimeDomainMergeResult =
@@ -231,6 +251,7 @@ export function evaluateTimeDomainMerge(
 }
 
 const OBSERVED = '2026-09-26T08:58:00+09:00';
+const unknownAssessment = (kind: AssessmentKind): Assessment => ({ kind, state: 'unknown', reason: 'source_unavailable' });
 
 /** A paged result (`PageResult`): an object with a `rows` array and a numeric `total`. */
 function isPageResult(value: unknown): value is { rows: unknown[]; total: number } {
@@ -254,11 +275,11 @@ function finish<T>(args: {
 }): ApiResponse<T> {
   const kinds = args.kinds ?? ['collection', 'processing_delay', 'coverage'];
   const assessments: Assessment[] = kinds.map(kind => {
-    if (args.scenario === 'unknown_status' || kind === 'collection') return { kind, state: 'unknown', reason: 'source_unavailable' };
+    if (args.scenario === 'unknown_status' || kind === 'collection') return unknownAssessment(kind);
     if (kind === 'processing_delay') return { kind, state: 'clear', statusSource: 'mart-watermark', observedAt: OBSERVED };
     if (kind === 'coverage') return { kind, state: 'clear', statusSource: 'coverage-service', observedAt: OBSERVED, detail: '98.7%' };
     if (kind === 'time_domain' && args.verifiedDomain) return { kind, state: 'clear', statusSource: 'time-domain-registry', observedAt: OBSERVED, detail: args.verifiedDomain };
-    return { kind, state: 'unknown', reason: 'source_unavailable' };
+    return unknownAssessment(kind);
   });
   return {
     correlationId: args.correlationId,
@@ -280,7 +301,9 @@ function fixedEquipmentLimitMessage(count: number, limit: number): string {
 export async function serve<T>(o: ServeOptions<T>): Promise<ApiResponse<T>> {
   // Pin the request's identity at send time, like a session cookie on the request: a role switch while it is
   // in flight must not re-evaluate it with the new user's grants.
-  const s = scenario;
+  const endpointOutcome = o.endpointOutcome ?? (o.endpointId === undefined ? undefined : endpointOutcomes.get(o.endpointId));
+  const globalScenario = scenario;
+  const s = endpointOutcome ? 'normal' : globalScenario;
   const requestRole = o.role ?? role;
   const correlationId = nextCorrelation();
   await sleep(queryDelay(o.latency, s), o.signal);
@@ -294,15 +317,22 @@ export async function serve<T>(o: ServeOptions<T>): Promise<ApiResponse<T>> {
   if (s === 'error') return { ...base, outcome: 'error', recovery: { retryable: true }, message: '상류 mart 쿼리가 실패했습니다' };
   // Every other widget query fails so pages can show a local failure next to healthy widgets (§19 Partial widget failure).
   const mart = o.mart !== false;
-  if (mart && partialFails(s)) return { ...base, outcome: 'error', recovery: { retryable: true }, message: '위젯 쿼리가 실패했습니다(부분 실패 시나리오)' };
+  // A forced mart reply still takes its turn in the global partial sequence.
+  if (mart && partialFails(globalScenario) && !endpointOutcome) return { ...base, outcome: 'error', recovery: { retryable: true }, message: '위젯 쿼리가 실패했습니다(부분 실패 시나리오)' };
   const requiresScope = o.requiresScope ?? true;
   // A handler that declares no Scope gets no equipment: its rows would not be filtered by the caller's grants, so they must never reach the response.
   const resolved = requiresScope ? resolveEquipment(o.global, requestRole) : { rows: [] as Equipment[], forbidden: null };
-  if (s === 'forbidden' || resolved.forbidden) {
+  if (s === 'forbidden' || resolved.forbidden || endpointOutcome === 'forbidden') {
     const site = o.global.scopeId;
     const deniedScope = resolved.forbidden ? resolved.deniedScope
-      : requiresScope && site ? { kind: 'site' as const, site } : undefined;
+      : s === 'forbidden' && requiresScope && site ? { kind: 'site' as const, site } : undefined;
     return { ...base, outcome: 'forbidden', message: resolved.forbidden ?? '권한이 회수되었습니다(시나리오)', ...(deniedScope ? { recovery: { deniedScope } } : {}) };
+  }
+  if (endpointOutcome === 'too_large') return { ...base, outcome: 'too_large', message: '조회 범위가 한도를 넘습니다(시나리오)' };
+  // 06 §19 exception: an explicit empty on any set key is answered without reading the source (#146).
+  const explicitEmptySet = [o.global.selection, o.global.roomNames, o.global.lineNames, o.global.prcGroups, o.global.lotIds, o.global.recipeIds].some(set => set?.length === 0);
+  if (endpointOutcome === 'empty') {
+    return { ...base, outcome: 'empty', assessments: explicitEmptySet ? base.assessments : [...new Set(o.kinds)].map(unknownAssessment) };
   }
   const { maxFixedEquipment } = o;
   const selectedCount = o.global.selection?.length ?? 0;
@@ -318,8 +348,7 @@ export async function serve<T>(o: ServeOptions<T>): Promise<ApiResponse<T>> {
     const forced = mart && s === 'too_large' && !(o.maxHours && hours !== null && hours > o.maxHours);
     return { ...base, outcome: 'too_large', message: forced ? '조회 범위가 한도를 넘습니다(시나리오)' : `기간 ${hours ?? '?'}시간이 좁힌 고정 설비 선택 없이 ${o.maxHours ?? '—'}시간 한도를 넘습니다`, ...(!forced && o.maxHours ? { recovery: { maxHours: o.maxHours } } : {}) };
   }
-  // 06 §19 exception: an explicit empty on any set key is answered without reading the source (#146).
-  if ([o.global.selection, o.global.roomNames, o.global.lineNames, o.global.prcGroups, o.global.lotIds, o.global.recipeIds].some(set => set?.length === 0)) {
+  if (explicitEmptySet) {
     return { ...base, outcome: 'empty' };
   }
   let verifiedDomain: string | null = null;
@@ -363,7 +392,11 @@ export async function serve<T>(o: ServeOptions<T>): Promise<ApiResponse<T>> {
 
   const equipment = mart && s === 'empty' ? [] : resolved.rows;
   // malformed: an ok envelope whose data does not match the declared shape, so a page that trusts it throws while rendering.
-  const computed = s === 'malformed' ? ({} as T) : o.compute({ equipment, role: requestRole });
+  const seeded = s === 'malformed' ? ({} as T) : o.compute({ equipment, role: requestRole });
+  // A probe sample stands in for an empty the seed gave, never for one a scenario made; row cap and metadata then judge the sample.
+  const computed = o.probeSample && s !== 'malformed' && !(mart && s === 'empty') && o.isEmpty?.(seeded) === true
+    ? o.probeSample({ equipment, role: requestRole })
+    : seeded;
   // The empty scenario is a successful zero: a page result whose handler ignores equipment must not keep its rows or total (#1175 UX-1).
   const data = mart && s === 'empty' && isPageResult(computed) ? ({ ...computed, rows: [], total: 0 } as T) : computed;
   // Declared row cap (checklist §3-9), judged on what the handler returns — the whole result, so a selection
@@ -375,6 +408,22 @@ export async function serve<T>(o: ServeOptions<T>): Promise<ApiResponse<T>> {
   }
   const empty = (mart && s === 'empty')
     || (s !== 'malformed' && o.isEmpty?.(data) === true);
+  if (mart && o.responseMetadata) {
+    const envelope = { correlationId, data, outcome: empty ? 'empty' : 'ok' } as const;
+    const kinds = [...new Set(o.kinds)];
+    if (s === 'malformed') return { ...envelope, trust: null, assessments: kinds.map(unknownAssessment) };
+    const { trust, assessments: evidence } = o.responseMetadata(data);
+    if (s === 'unknown_status') return {
+      ...envelope,
+      trust: trust && { ...trust, coverage: null },
+      assessments: kinds.map(unknownAssessment),
+    };
+    return {
+      ...envelope,
+      trust,
+      assessments: kinds.map(kind => evidence?.find(item => item.kind === kind) ?? unknownAssessment(kind)),
+    };
+  }
   const metricVersion = o.metricVersionOf ? o.metricVersionOf() : o.metricVersion;
   return finish({
     correlationId,

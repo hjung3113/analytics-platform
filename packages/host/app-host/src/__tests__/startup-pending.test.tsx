@@ -145,3 +145,36 @@ describe('startAppHost pendingScreen hand-over (#3559 review round 1)', () => {
     expect(screen.queryByText('화면을 시작할 수 없습니다')).toBeNull();
   });
 });
+
+describe('retirement during startup', () => {
+  it.each([
+    ['a ready assembly', () => testAssembly()],
+    ['a redirect', () => ({ redirect: '/login' })],
+    ['a rejection', () => new Error('late bootstrap failure')],
+  ] as const)('leaves the Host empty when %s arrives after retirement', async (_name, lateOutcome) => {
+    const assembly = deferredAssembly();
+    const onAssembly = vi.fn();
+    const onStartupError = vi.fn();
+    const redirect = vi.fn();
+    let retireApp: (() => void) | undefined;
+    const started = start({
+      createAssembly: input => { retireApp = input.retireApp; return assembly.createAssembly(); },
+      pendingScreen: <StartupPending />,
+      onAssembly,
+      onStartupError,
+      redirect,
+    });
+    await advance(1000);
+    expect(screen.getByText(pendingTitle)).toBeInTheDocument();
+
+    act(() => retireApp?.());
+    expect(container).toBeEmptyDOMElement();
+    assembly.settle(lateOutcome());
+    await act(() => started);
+
+    expect(container).toBeEmptyDOMElement();
+    expect(onAssembly).not.toHaveBeenCalled();
+    expect(onStartupError).not.toHaveBeenCalled();
+    expect(redirect).not.toHaveBeenCalled();
+  });
+});

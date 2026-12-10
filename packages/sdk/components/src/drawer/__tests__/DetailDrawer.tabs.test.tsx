@@ -30,6 +30,23 @@ function SlotHost() {
 const tree = (ui: ReactNode) => <I18nProvider><PlatformProvider adapter={adapter} registry={registry}><DetailPanelSlotProvider>{ui}<SlotHost /></DetailPanelSlotProvider></PlatformProvider></I18nProvider>;
 
 describe('DetailDrawer tab row (06 §13, #886 UX-8)', () => {
+  it.each([undefined, 'Validation request'])('shortens a UUID header ID with title %s', async title => {
+    const id = '12345678-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+    render(tree(<DetailDrawer id={id} title={title} onClose={() => {}} tabs={[]} />));
+    const dialog = await screen.findByRole('dialog');
+    expect(dialog).toHaveAccessibleName(title ?? '12345678…');
+    expect(within(dialog).getByText('12345678…')).toHaveAttribute('title', id);
+    expect(dialog).toHaveAccessibleDescription(id);
+    expect(dialog).not.toHaveTextContent(id);
+  });
+
+  it.each(['VF-001', 'KI-8'])('keeps the existing header for readable ID %s', async id => {
+    render(tree(<DetailDrawer id={id} onClose={() => {}} tabs={[]} />));
+    const dialog = await screen.findByRole('dialog', { name: id });
+    expect(within(dialog).getByRole('heading', { name: id })).not.toHaveAttribute('title');
+    expect(dialog).not.toHaveAccessibleDescription();
+  });
+
   it('puts the record ID, linked title, copy, expand and close in one toolbar', async () => {
     render(tree(<DetailDrawer id="EQ1" title="Lithius-Pro" fullPageHref="/equipment/EQ1" copyPage={{}}
       onClose={() => {}} tabs={[{ id: 'a', label: '속성', content: '본문' }]} />));

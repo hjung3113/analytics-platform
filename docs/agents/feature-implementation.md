@@ -11,7 +11,7 @@ The shipped UI is the reference for existing surfaces (FO ADR-0060): the compone
 
 - **Changing an existing screen:** reuse its shared components and current pattern, subject to the root prototype approval rule.
 - **Building a new surface:** start from the current platform contracts and owner-confirmed prototype. Historical standalone captures do not define current navigation or permissions.
-- **Copy:** UI chrome (labels, buttons, headers, microcopy) is Korean; domain nouns (`VOC`, `Finding`, `Task`, `Task Request`, `Survey`, `Cluster`, `Managed System`, `Analytics Area`, `Milestone`, `Evidence`, `Triage`) and Task workflow statuses stay English (FO ADR-0057 A2). Reuse existing strings in `lib/copy` before writing new ones.
+- **Copy.** Follow the [product voice rules](../product/features/purpose.md#brand-personality) and the terminology in [GLOSSARY.md](../../GLOSSARY.md). Reuse existing strings in `lib/copy` before writing new ones.
 - **Three-shell taxonomy (FO ADR-0020).** Every screen is `PageShell`, `ListShell`, or `WorkbenchShell`. Special pages extend the three — never a new shell.
 - **Do NOT port from the prototype:** hash routing, `window` globals, `document.execCommand`, synthetic local data, draft-only API intent panels. The platform owns routing and feature screens use the host seam; rich text is TipTap (FO ADR-0002 / FO ADR-0011).
 - Visual changes follow root `AGENTS.md` §UI.

@@ -21,6 +21,7 @@
     "zod": "3.25.76"
   },
   "devDependencies": {
+    "@ap/contracts": "workspace:*",
     "@ap/eslint-config": "workspace:*",
     "@ap/tsconfig": "workspace:*",
     "@types/node": "^26.6.3",

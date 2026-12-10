@@ -156,8 +156,10 @@ export default function RawTablePanel({ linked = false, equipment, highlightedRo
   const emptyDetail = level === 2 && response !== null && dataRows.length === 0;
   const drawerFocus = addressFocusOwner === 'workspace' && !local ? null : focus;
   const focusRow = drawerFocus === null ? undefined : dataRows.find(row => row.id === drawerFocus);
-  // A failed level read is not an absent row: the summary and the drawer say so and retry, while the paged table keeps working.
+  // The workspace reports an empty level summary separately from its paged table.
   const levelFailure = levelQ.response && !isAnswered(levelQ.response.outcome) ? levelQ.response : null;
+  const localDrawerShowsLevel = local && drawerFocus !== null && response === null;
+  const showLevelNotice = levelFailure || (linked && levelQ.response?.outcome === 'empty' && !levelQ.showingPrevious && !emptyDetail && !localDrawerShowsLevel);
 
   // The raw table's Module action follows the same type → Motion → Module path as the charts.
   const responseType = !levelQ.showingPrevious && resultSeries?.length ? response?.moduleType : undefined;
@@ -204,16 +206,20 @@ export default function RawTablePanel({ linked = false, equipment, highlightedRo
         } : undefined}
       />;
 
-  return <>
+  // Fit the table in the remaining panel height when a summary notice is present.
+  return <div className={linked && showLevelNotice ? 'flex h-full min-h-0 flex-col' : 'contents'}>
     {summary && <p className="t-caption text-text-secondary">{summary}</p>}
-      {levelFailure && <QueryView query={levelQ} widgetName={m('tablePageLevelSummary')} compact>{() => null}</QueryView>}
-      {focusKeys.invalid ? <PageKeyWarning sentences={focusKeys.sentences} onRecover={focusKeys.recover} /> : <>
-        {drawerFocus !== null && response !== null && !focusRow && <TableRowMissing onClose={closeDrawer} />}
-        {table}
-      </>}
+    {/* Inset like the embedded table toolbar (px-2) so the notice's name lines up with the tab and the table. */}
+    {showLevelNotice && <div className="px-2 pt-2">
+      <QueryView query={levelQ} widgetName={m('tablePageLevelSummary')} compact>{() => null}</QueryView>
+    </div>}
+    {focusKeys.invalid ? <PageKeyWarning sentences={focusKeys.sentences} onRecover={focusKeys.recover} /> : <>
+      {drawerFocus !== null && response !== null && !focusRow && <TableRowMissing onClose={closeDrawer} />}
+      {table}
+    </>}
     {drawerFocus !== null && (focusRow || response === null) &&
       <TableRowDetailDrawer key={drawerFocus} focus={drawerFocus} level={level} reveal={opens}
         detail={focusRow && response ? { kind: 'row', row: focusRow, data: response } : { kind: 'query', query: levelQ }}
         onClose={closeDrawer} />}
-  </>;
+  </div>;
 }

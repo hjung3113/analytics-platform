@@ -3,7 +3,7 @@ import { OutcomeBanners, OutcomeScope } from '../filters/OutcomeScope';
 import { SearchX } from 'lucide-react';
 import { Fragment, useContext, useEffect, useId, useInsertionEffect, useLayoutEffect, useRef, type MutableRefObject, type RefObject, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { buildQuery } from '@ap/contracts';
+import { buildQuery, shortId } from '@ap/contracts';
 import { invalidValueSentence, PlatformLink, useI18n, useMessages } from '@ap/kernel';
 import { RecoverButton } from '../state/RecoverButton';
 import { buildShareLink, useHostPlatformOptional } from '@ap/kernel/host';
@@ -12,7 +12,7 @@ import type { DetailPanelHeaderProps } from '@ap/ui';
 import { COMPONENTS_MESSAGES } from '../messages';
 import { StateMessage } from '../StateView';
 import { itemAt } from '../itemAt';
-import { DrawerRegions, type DetailDrawerRegions } from './DetailRegions';
+import { DetailPartsContext, DrawerRegions, type DetailDrawerRegions } from './DetailRegions';
 
 export type { DetailDrawerRegions } from './DetailRegions';
 
@@ -74,6 +74,10 @@ export function DetailDrawer(props: DetailDrawerProps) {
   const handedOff = useRef(false);
   // The trigger focused when this detail first opened; it outlives content remounts after a handoff, so a resumed detail still returns there.
   const opener = useRef<HTMLElement | null | undefined>(undefined);
+  useLayoutEffect(() => {
+    // Remember the opener before the portal mounts and a child can take initial focus.
+    if (opener.current === undefined) opener.current = document.activeElement as HTMLElement | null;
+  }, []);
   const host = useDetailPanelSlot({
     reveal: props.reveal,
     localExpansion: paneId != null,
@@ -91,7 +95,8 @@ export function DetailDrawer(props: DetailDrawerProps) {
   useCloseOnPaneChange(onClose);
   // A drawer whose owning surface is covered stays mounted in the hidden host; its own transient UI is dismissed, as a docked detail owns its visibility.
   const paused = useSurfacePaused();
-  return host ? createPortal(<TransientOverlayScope active={!paused} detached><OutcomeScope><DetailContent {...props} host={host} superseded={superseded} opener={opener} /></OutcomeScope></TransientOverlayScope>, host) : null;
+  // The portal keeps the React context of where it is rendered; the loading-part registry of an outer detail stops here (its own regions provide one).
+  return host ? createPortal(<DetailPartsContext.Provider value={null}><TransientOverlayScope active={!paused} detached><OutcomeScope><DetailContent {...props} host={host} superseded={superseded} opener={opener} /></OutcomeScope></TransientOverlayScope></DetailPartsContext.Provider>, host) : null;
 }
 
 /**
@@ -164,8 +169,7 @@ function DetailContent({ identity, focusOnOpen, host, superseded, id: recordId, 
       clearTimeout(pendingRestoreTimer.current);
       pendingRestoreTimer.current = null;
     }
-    if (firstOpener.current === undefined) firstOpener.current = document.activeElement as HTMLElement | null;
-    const opener = returnFocusRef?.current ?? firstOpener.current;
+    const opener = returnFocusRef?.current ?? firstOpener.current ?? null;
     const openerFallback = returnFocusRef ? pageFallbackTarget(opener) : null;
     const available = (element: HTMLElement | null): element is HTMLElement => !!element?.isConnected
       && element !== document.body && !element.closest('[hidden], [inert], [aria-hidden="true"], :disabled');
@@ -193,7 +197,8 @@ function DetailContent({ identity, focusOnOpen, host, superseded, id: recordId, 
     // Arrival with focus= leaves the title focused (§26). Same-screen open still moves here.
     const claim = receivedHandover.current !== 'received' && (focusOnOpen ?? pageNavigation?.claimsDetailFocus() ?? true) && !paused.current;
     const ownsFocusReturn = () => !superseded.current && !paused.current;
-    if (claim && closeButton) focusInitialClose(closeButton);
+    // A child such as FormSurface can focus its first field while attaching its ref.
+    if (claim && closeButton && !panel.current?.contains(document.activeElement)) focusInitialClose(closeButton);
     return () => {
       if (!ownsFocusReturn()) return;
       const explicitReturn = returnFocusRef !== undefined || returnFocusLatest.current !== undefined;
@@ -266,14 +271,16 @@ function DetailContent({ identity, focusOnOpen, host, superseded, id: recordId, 
     messages={{ copy: m('drawerCopyLink'), success: m('drawerLinkCopied'), error: copyError }} />;
   const invalidTab = !missing && tabs.length > 0 && tab !== undefined && !tabs.some(candidate => candidate.id === tab);
   const onlyTab = !missing && tabs.length === 1 && !invalidTab ? itemAt(tabs, 0) : undefined;
-  return <div ref={panel} role="dialog" tabIndex={-1} aria-modal="false" aria-labelledby={`${id}-t`}
+  const displayId = recordId === undefined ? undefined : shortId(recordId);
+  const fullId = displayId !== recordId ? recordId : undefined;
+  return <div ref={panel} role="dialog" tabIndex={-1} aria-modal="false" aria-labelledby={`${id}-t`} aria-description={fullId}
     onFocus={() => { focusInside.current = true; }}
     onPointerDownCapture={() => { focusInside.current = true; }}
     onBlur={e => { const to = e.relatedTarget as Node | null; if (to && !panel.current?.contains(to)) focusInside.current = false; }}
     onKeyDown={onKeyDown}
     className={cn('flex h-full min-h-0 w-full flex-col bg-surface-detail', tabs.some(tb => tb.regions !== undefined) && '@container/detail-panel')}>
     {!missing && paneLabel && <p data-detail-pane-label className="truncate px-5 pt-2 text-xs text-text-muted">{paneLabel}</p>}
-    <DetailPanelHeader id={recordId} title={missing ? undefined : heading} titleLines={titleLines} headingId={`${id}-t`}
+    <DetailPanelHeader id={displayId} idTitle={fullId} title={missing ? undefined : heading} titleLines={titleLines} headingId={`${id}-t`}
       onClose={onClose} closeRef={close} closeLabel={m('drawerCloseDetails')} showExpand={!missing}
       expandLabel={t('detailExpand')} collapseLabel={t('detailCollapse')}
       extras={!missing && <>{copyAction}{headerActions}</>}

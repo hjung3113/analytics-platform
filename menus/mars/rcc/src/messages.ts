@@ -2,6 +2,11 @@ export const RCC_MESSAGES = {
   title: { ko: 'RCC Process 시간 비교', en: 'RCC Process time comparison' },
   description: { ko: '프로세스 시간 분석', en: 'Process time analysis' },
   plannedDescription: { ko: '프로세스 시간 분석 (예정)', en: 'Process time (planned)' },
+  // Abbreviation meanings declared where the term is read (#3764 UX-06, owner-confirmed wording; GLOSSARY RCC, PPID, Layer).
+  abbrRcc: { ko: 'RCC: 프로세스 시간 분석. 레시피별로 설비의 프로세스와 그 안 각 스텝의 시간 산포를 봅니다.', en: 'RCC: process time analysis. Compares how long equipment takes per recipe, for each process and step.' },
+  abbrPpid: { ko: 'PPID: Operation 하나를 수행하는 레시피 흐름. PPID 하나는 여러 Recipe로 이루어집니다.', en: 'PPID: the recipe flow that performs one Operation. One PPID is made of several Recipes.' },
+  abbrLayer: { ko: 'L1·L2 (PPID-204 · L2): 묶음 이름의 Layer 순번. PPID 안에서 L1 Process가 나올 때마다 하나씩 늘어납니다.', en: 'L1 · L2 (PPID-204 · L2): the Layer number in cohort names. It goes up by one each time an L1 Process appears within the PPID.' },
+  abbrL1Total: { ko: 'L1 총시간: Recipe 실행 전체(L1 Process) 시간. 비교 묶음에 든 모든 Layer의 실행을 함께 셉니다. 묶음 이름의 L1·L2(Layer 순번)와 다릅니다.', en: 'L1 total: the whole Recipe run (the L1 Process), counting runs of every Layer in the comparison cohort. Not the L1 · L2 Layer number in cohort names.' },
   cohort: { ko: '비교 묶음', en: 'Comparison cohort' },
   ppid: { ko: 'PPID', en: 'PPID' },
   layer: { ko: 'Layer', en: 'Layer' },

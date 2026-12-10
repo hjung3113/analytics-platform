@@ -103,6 +103,9 @@ export const ANALYTICS_MESSAGES = {
   cycleTimeDrilldownPageDefaultGlobalNotApplied: { ko: " · 페이지 기본(전역 지표 미적용)", en: " page default, global not applied" },
 
   guidanceLabel: { ko: "설명", en: "Information" },
+  // Abbreviation meanings declared where the term is read (#3764 UX-06, owner-confirmed wording; GLOSSARY 비Process 체류, P50 · P95).
+  productivityOverviewAbbrNonProcessDwell: { ko: "비Process 체류: Job이 설비 안에 있었지만 Process(PRC)를 실행하지 않은 시간(큐 대기). Job 1건당 시간으로 셉니다.", en: "Non-process dwell: time a job spent inside the equipment without running a process (PRC), that is queue wait, per job." },
+  productivityOverviewAbbrPercentiles: { ko: "P50·P95: 완료 Job 사이클타임의 50번째·95번째 백분위수.", en: "P50 · P95: 50th and 95th percentiles of completed-job cycle time." },
   executionDetailIdentityBand: { ko: "식별(분석 Context와 별개)", en: "Identity (separate from analysis Context)" },
   executionDetailDisplayBand: { ko: "표시", en: "Display" },
   // ExecutionDetail

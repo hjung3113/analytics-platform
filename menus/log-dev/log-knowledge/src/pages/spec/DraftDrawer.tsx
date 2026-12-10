@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo, useState } from 'react';
-import type { ActionResult, FieldError, Text } from '@ap/contracts';
+import { shortId, type ActionResult, type FieldError, type Text } from '@ap/contracts';
 import { useI18n, useMenuAction, useMenuFetch, useMenuQuery, usePlatform } from '@ap/kernel';
 import { QueryView } from '@ap/components';
 import { Button, Callout, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, Input, useImeEnterGuard, useValidatedSubmit } from '@ap/ui';
@@ -237,7 +237,7 @@ export function DraftEditor({ modelId, modelLabel, revisionId, onClose, onDirtyC
       </div>
     </section>
     <Dialog open={confirm} onOpenChange={setConfirm}><DialogContent closeLabel={t('close')}><DialogHeader><DialogTitle>{tx(specMessages.publishConfirmTitle)}</DialogTitle><DialogDescription>{tx(specMessages.releaseSealExplanation)}</DialogDescription></DialogHeader>
-      <div className="grid gap-2 break-words text-sm"><p>{tx(commonMessages.model)}: {modelLabel}</p><p>{tx(specMessages.draftRevision)}: {data ? `r${data.revision.revisionNo}` : revisionId}</p><p>{tx(specMessages.sourceDocument)}: {source.docLabel} · {source.docVersion}</p>
+      <div className="grid gap-2 break-words text-sm"><p>{tx(commonMessages.model)}: {modelLabel}</p><p title={data ? undefined : revisionId ?? undefined}>{tx(specMessages.draftRevision)}: {data ? `r${data.revision.revisionNo}` : shortId(revisionId ?? '')}</p><p>{tx(specMessages.sourceDocument)}: {source.docLabel} · {source.docVersion}</p>
         <p>{tx(specMessages.baseRevision)}: {baseRevisionText}</p><SummaryCounts summary={summary} />
       </div>
       <p className="text-sm">{tx(specMessages.releaseRevalidationExplanation)}</p>

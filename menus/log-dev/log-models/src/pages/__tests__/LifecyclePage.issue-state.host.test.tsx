@@ -1,12 +1,14 @@
 // @vitest-environment jsdom
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import { within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Cpu } from 'lucide-react';
 import { createRegistry, I18nProvider, PlatformProvider } from '@ap/kernel';
 import { createFakeSavedViewStore, memoryStorage, settleQueries, testAdapter, testSession, useLeaveRequest } from '@ap/kernel/testing';
+import { KernelFormSurfaceHost } from '@ap/components';
 import { stubCompactTableGeometry } from '@ap/components/testing';
-import { DetailPanelSlotProvider, useDetailPanelSlotHost } from '@ap/ui';
+import { DetailPanelSlotProvider, FORM_SURFACE_MESSAGES, useDetailPanelSlotHost } from '@ap/ui';
 import { groupId, spaceId, type ActionResponse, type ApiResponse, type MenuAction, type MenuQuery, type PeopleSearch } from '@ap/contracts';
 import { manifests } from '../../index';
 import { GATE_DECIDE, ISSUE_CONTRIBUTE, ISSUE_LINK, ISSUE_TRIAGE, PROJECT_MANAGE, ROUND_MANAGE, type IssueActivityEntry, type IssueState, type Project, type RoundDetail, type ValidationIssueDetail } from '../../endpoints';
@@ -37,7 +39,11 @@ function DetailHost() { const slot = useDetailPanelSlotHost(); return <aside ref
 /** The shell's leave question, headless: shown while the Kernel holds a move for an unsaved edit. */
 function LeaveQuestion() {
   const request = useLeaveRequest();
-  return request && <div role="alertdialog" aria-label="떠나기 확인"><button type="button" onClick={request.cancel}>머무르기</button></div>;
+  if (request?.kind !== 'form') return null;
+  return <div role="alertdialog" aria-label={FORM_SURFACE_MESSAGES.title.ko}>
+    <button type="button" onClick={request.cancel}>{FORM_SURFACE_MESSAGES.keep.ko}</button>
+    <button type="button" onClick={request.confirm}>{FORM_SURFACE_MESSAGES.discard.ko}</button>
+  </div>;
 }
 let root: Root;
 let container: HTMLDivElement;
@@ -61,6 +67,8 @@ type Options = {
   /** Answers the next change instead of the fake server's own judgement. */
   respond?: (request: MenuAction) => ActionResponse<unknown> | undefined;
   rows?: () => unknown[];
+  readAnswer?: (query: MenuQuery) => ApiResponse<never> | undefined;
+  nextOccurrenceCursor?: string;
   /** The item's assignee before any change. */
   assignee?: string;
   /** Names the people lookup knows (3763i); omitted, the lookup knows nobody. */
@@ -74,12 +82,18 @@ function mount(options: Options = {}) {
     state: 'reported' as IssueState, version: 0, assignee: (options.assignee ?? null) as string | null, activity: [] as IssueActivityEntry[],
     /** While set, detail reads wait for it: the test decides when a re-read answers. */
     detailGate: null as Promise<void> | null,
+    /** While set, activity reads wait for it: the activity can answer after the item, as on a real server. */
+    activityGate: null as Promise<void> | null,
+    /** While set, the project's rounds read waits for it: the round labels in the detail can arrive after the item and its activity. */
+    roundsGate: null as Promise<void> | null,
+    /** While set, round detail reads wait for it (the detail's first Round name). */
+    roundDetailGate: null as Promise<void> | null,
     actions: [] as MenuAction[], queries: [] as MenuQuery<Record<string, unknown>>[],
   };
   const detail = (): ValidationIssueDetail => ({
     id: ISSUE, projectId: ID, firstRoundId: ID, title: '합성 항목', body: '합성 설명', expected: null, actual: null, repro: null,
     reporterActorId: OTHER, createdAt: AT, displayNo: 12, state: server.state, assigneeActorId: server.assignee, lastTransition: null,
-    stateVersion: String(server.version), allowedTransitions: options.moves ?? MOVES[server.state] ?? [], occurrences: { rows: [] },
+    stateVersion: String(server.version), allowedTransitions: options.moves ?? MOVES[server.state] ?? [], occurrences: { rows: [], ...(options.nextOccurrenceCursor ? { nextCursor: options.nextOccurrenceCursor } : {}) },
   });
   const session = testSession(['platform:view', ...(options.permissions ?? [ISSUE_CONTRIBUTE, ISSUE_TRIAGE])] as Parameters<typeof testSession>[0], { user: { id: ID } });
   const people = options.people ?? {};
@@ -88,9 +102,18 @@ function mount(options: Options = {}) {
     lookupPeople: async ids => ids.flatMap(id => people[id] ? [{ userId: id, displayName: people[id], affiliation: '' }] : []),
     menuQuery: async q => {
       server.queries.push(q as MenuQuery<Record<string, unknown>>);
+      const scripted = options.readAnswer?.(q);
+      if (scripted) return scripted;
       const p = q.params as Record<string, unknown>;
       if (q.endpoint === 'logLifecycle.projectDetail') return ok(project);
-      if (q.endpoint === 'logLifecycle.roundDetail') return ok(round);
+      if (q.endpoint === 'logLifecycle.roundDetail') {
+        if (server.roundDetailGate) await server.roundDetailGate;
+        return ok(round);
+      }
+      if (q.endpoint === 'logLifecycle.rounds') {
+        if (server.roundsGate) await server.roundsGate;
+        return ok({ rows: [] });
+      }
       if (q.endpoint === 'logLifecycle.requests') return ok({ rows: [], total: 0 });
       if (q.endpoint === 'logLifecycle.validationIssues') return ok({ rows: options.rows?.() ?? [] });
       if (q.endpoint === 'logLifecycle.validationIssueDetail') {
@@ -98,6 +121,7 @@ function mount(options: Options = {}) {
         return ok(p.issueId === ISSUE ? detail() : null);
       }
       if (q.endpoint === 'logLifecycle.validationIssueActivity') {
+        if (server.activityGate) await server.activityGate;
         const categories = p.categories as string[] | undefined;
         return ok({ rows: server.activity.filter(entry => !categories || categories.includes(entry.kind === 'transition' ? 'history' : entry.kind)) });
       }
@@ -126,7 +150,7 @@ function mount(options: Options = {}) {
   window.history.replaceState(null, '', `/logDev/log-model-round/${ID}/${ID}?v=1&issue=${ISSUE}`);
   const savedViews = options.searchPeople ? { ...createFakeSavedViewStore(), searchPeople: options.searchPeople } : undefined;
   act(() => root.render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry} {...(savedViews ? { savedViews } : {})}><DetailPanelSlotProvider>
-    <LifecyclePage params={{ projectId: ID, roundId: ID }} /><DetailHost /><LeaveQuestion />
+    <KernelFormSurfaceHost><LifecyclePage params={{ projectId: ID, roundId: ID }} /><DetailHost /><LeaveQuestion /></KernelFormSurfaceHost>
   </DetailPanelSlotProvider></PlatformProvider></I18nProvider>));
   return server;
 }
@@ -169,10 +193,11 @@ const click = (node: HTMLElement) => act(() => node.click());
 function pasteComment(value: string) {
   const editor = find('[role="textbox"][aria-label="댓글 작성"]');
   const event = new Event('paste', { bubbles: true, cancelable: true });
-  Object.defineProperty(event, 'clipboardData', { value: { files: [], items: [], getData: (type: string) => type === 'text/html' ? '' : value } });
+  Object.defineProperty(event, 'clipboardData', { value: { files: [], items: [], getData: (type: string) => type === 'text/plain' ? value : '' } });
   act(() => { editor.dispatchEvent(event); });
 }
 const properties = () => find('[data-detail-region="properties"]');
+const stateChangeSubmit = (name: string) => within(find('form', properties())).getByRole('button', { name });
 /** The control a visible label names (the label may carry a required mark after the name). */
 function field(name: string, parent: ParentNode = properties()): HTMLInputElement {
   const label = [...parent.querySelectorAll('label')].find(l => l.textContent?.trim().startsWith(name) && l.htmlFor);
@@ -189,8 +214,8 @@ function visibleText(root: Element): string {
 }
 /**
  * jsdom has no layout. A browser moves focus off an element whose ancestor becomes `hidden` (the drawer then parks it on
- * itself), and `focus()` on an element under `hidden` does nothing; this models both. jsdom's `blur()` ignores a disabled
- * button, which a send leaves disabled, so focus is moved to the drawer directly.
+ * itself), and `focus()` on an element under `hidden` does nothing; this models both. If jsdom ignores the blur, move focus
+ * to the drawer directly.
  */
 function focusFixup() {
   const blurHidden = () => {
@@ -207,6 +232,54 @@ function focusFixup() {
 const detailReads = (server: ReturnType<typeof mount>) => server.queries.filter(q => q.endpoint === 'logLifecycle.validationIssueDetail').length;
 
 describe('issue state and assignee in the item detail (3763f)', () => {
+  it.each(['detail', 'occurrences', 'basis comments', 'older basis comments'].flatMap(site => [
+    ['forbidden', '이 Scope에 접근 권한이 없습니다'],
+    ['too_large', '조회 범위가 너무 큽니다'],
+    ['empty', site.includes('basis comments') ? '이 항목에 댓글이 없습니다. 근거가 되는 댓글을 먼저 남겨 주세요.' : '선택한 사람 등록 항목을 찾을 수 없거나 읽을 수 없습니다.'],
+  ].map(([outcome, title]) => ({ site, outcome: outcome as ApiResponse<never>['outcome'], title }))))(
+    'shows the SDK $outcome state for protected issue $site', async ({ site, outcome, title }) => {
+      const isBasis = site.includes('basis comments');
+      const isOlderBasis = site === 'older basis comments';
+      mount({
+        ...(site === 'occurrences' ? { nextOccurrenceCursor: 'fixture-cursor' } : {}),
+        readAnswer: q => {
+          const params = q.params as { cursor?: string; categories?: string[] };
+          if (isBasis && q.endpoint === 'logLifecycle.validationIssueActivity' && params.categories?.includes('comment')) {
+            if (isOlderBasis && !params.cursor) return ok({ rows: [{
+              kind: 'comment', id: OTHER, at: AT, actorId: ID, body: '기존 근거 댓글', bodyRichContent: null, correctsCommentId: null, references: [],
+            }], olderCursor: 'fixture-cursor' });
+            return { ...ok(null), outcome };
+          }
+          if (!isBasis && q.endpoint === 'logLifecycle.validationIssueDetail' && (params.cursor !== undefined) === (site === 'occurrences')) {
+            return { ...ok(null), outcome };
+          }
+        },
+      });
+      if (site === 'occurrences') {
+        await waitFor(() => expect(button('발생 더 보기')).toBeTruthy());
+        click(button('발생 더 보기'));
+      }
+      if (isBasis) {
+        await waitFor(() => expect(button('상태 변경', properties())).toBeTruthy());
+        click(button('상태 변경', properties()));
+        choose(radio('조사 중', properties()));
+      }
+      if (isOlderBasis) {
+        await waitFor(() => expect(visibleText(properties())).toContain('기존 근거 댓글'));
+        click(button('이전 댓글 더 보기', properties()));
+      }
+      const dialog = () => find('[role="dialog"]');
+      await waitFor(() => expect(visibleText(dialog())).toContain(title));
+      expect([...dialog().querySelectorAll('button')].some(node => !node.closest('[hidden]') && node.textContent?.trim() === '다시 시도')).toBe(false);
+      if (isOlderBasis && outcome !== 'too_large') expect(visibleText(properties())).not.toContain('기존 근거 댓글');
+      const keepsDetail = isBasis || (site === 'occurrences' && outcome === 'too_large');
+      if (keepsDetail) expect(visibleText(dialog())).toContain('합성 설명');
+      else expect(visibleText(dialog())).not.toContain('합성 설명');
+      if (outcome === 'empty') {
+        expect([...dialog().querySelectorAll('[role="status"]')].some(node => node.textContent?.includes(title))).toBe(true);
+      }
+      expect(find('button[aria-label="상세 닫기"]', dialog())).toBeTruthy();
+    });
   it('a triage holder moves the item with a reason and an assignee; the newest activity entry is the transition and the issue list is re-read', async () => {
     const server = mount();
     await waitFor(() => expect(button('상태 변경', properties())).toBeTruthy());
@@ -216,7 +289,7 @@ describe('issue state and assignee in the item detail (3763f)', () => {
     await waitFor(() => expect(radio('나', properties())).toBeTruthy());
     choose(radio('나', properties()));
     type(field('결정 사유'), '재현 확인 시작');
-    click(button('조사 중', find('form', properties())));
+    click(stateChangeSubmit('조사 중'));
 
     await waitFor(() => expect(find('[data-detail-region="activity"] ol[role="list"] > li:last-child').textContent).toContain('등록 → 조사 중'));
     expect(server.actions).toHaveLength(1);
@@ -256,18 +329,19 @@ describe('issue state and assignee in the item detail (3763f)', () => {
     const before = detailReads(server);
     let release!: () => void;
     server.detailGate = new Promise(done => { release = done; });
-    click(button('조사 중', find('form', properties())));
+    click(stateChangeSubmit('조사 중'));
 
-    // LOG-09: while the re-read is pending, the held control is hidden and nothing of the prior answer shows.
-    await waitFor(() => expect(find('section', properties()).hidden).toBe(true));
+    // LOG-09 (SDK CMP-16): while the re-read is pending, the drawer keeps the control mounted but hidden, and nothing of the
+    // prior answer shows in any region.
+    await waitFor(() => expect(properties().closest('[hidden]')).not.toBeNull());
     expect(find('form', properties())).toBeTruthy();
     expect(find('[tabindex="-1"]', properties()).textContent).toBe('');
-    const shown = visibleText(properties());
+    const shown = visibleText(find('[data-detail-main-scroll]'));
     for (const prior of ['등록', '조사 중', '현재 담당', '사용자 cccccccc']) expect(shown).not.toContain(prior);
     server.detailGate = null;
     await act(async () => release());
 
-    await waitFor(() => expect(find('section', properties()).hidden).toBe(false));
+    await waitFor(() => expect(properties().closest('[hidden]')).toBeNull());
     // The menu's own conflict text: the item was already re-read, so it never asks for a refresh.
     await waitFor(() => expect(properties().textContent).toContain('다른 곳에서 이 항목이 바뀌어 최신 상태를 다시 읽었습니다. 확인한 뒤 다시 보내 주세요.'));
     expect(properties().textContent).not.toContain('새로 고친 뒤');
@@ -277,7 +351,7 @@ describe('issue state and assignee in the item detail (3763f)', () => {
     expect(radio('나', properties()).getAttribute('aria-checked')).toBe('true');
 
     // The kept input goes again against the re-read version.
-    click(button('조사 중', find('form', properties())));
+    click(stateChangeSubmit('조사 중'));
     await waitFor(() => expect(server.actions).toHaveLength(2));
     expect(server.actions[1]).toMatchObject({ expectedVersion: '1', input: { toState: 'investigating', reason: '충돌 뒤에도 남을 사유', assigneeActorId: ID } });
   });
@@ -298,7 +372,7 @@ describe('issue state and assignee in the item detail (3763f)', () => {
     choose(radio('조사 중', properties()));
     await waitFor(() => expect(radio('나', properties())).toBeTruthy());
     choose(radio('나', properties()));
-    const submit = button('조사 중', find('form', properties()));
+    const submit = stateChangeSubmit('조사 중');
     act(() => submit.focus());
     const fixup = focusFixup();
     // The re-read answers after the control has settled, as on a slow server: the control is still hidden when it settles.
@@ -307,15 +381,16 @@ describe('issue state and assignee in the item detail (3763f)', () => {
     try {
       click(submit);
       await waitFor(() => expect(server.actions).toHaveLength(1));
-      await waitFor(() => expect(find('section', properties()).hidden).toBe(true));
+      await waitFor(() => expect(properties().closest('[hidden]')).not.toBeNull());
       await act(async () => { await settleQueries(); });
       // Focus has left the hidden control (the drawer parks it elsewhere) by the time the control settles.
       expect(properties().contains(document.activeElement)).toBe(false);
       server.detailGate = null;
       await act(async () => release());
       await waitFor(() => {
-        expect(find('section', properties()).hidden).toBe(false);
-        expect(document.activeElement).toBe(button(focusedName, properties()));
+        expect(properties().closest('[hidden]')).toBeNull();
+        const expected = focusedName === '상태 변경' ? button(focusedName, properties()) : stateChangeSubmit(focusedName);
+        expect(document.activeElement).toBe(expected);
       });
     } finally { fixup.disconnect(); }
   });
@@ -333,18 +408,74 @@ describe('issue state and assignee in the item detail (3763f)', () => {
     click(button('댓글 남기기', find('[data-detail-region="activity"]')));
     await waitFor(() => expect(server.actions).toHaveLength(1));
     await waitFor(() => expect(document.querySelector('[role="dialog"] [data-detail-region="body"]')?.textContent).not.toContain('합성 설명'));
-    expect(document.querySelector('[data-detail-region="properties"]')).toBeNull();
+    // The drawer keeps every viewer's regions behind the loading (SDK `regions.reading`), hidden: no 속성 region shows.
+    expect([...document.querySelectorAll('[data-detail-region="properties"]')].filter(node => !node.closest('[hidden]'))).toEqual([]);
+    expect(visibleText(find('[data-detail-main-scroll]'))).not.toContain('합성 설명');
     server.detailGate = null;
     await act(async () => release());
     await waitFor(() => expect(properties().textContent).toContain('등록'));
   });
 
+  it('keeps a state change being typed through the re-read another write causes, hidden meanwhile (SDK regions.reading)', async () => {
+    const server = mount();
+    await waitFor(() => expect(button('상태 변경', properties())).toBeTruthy());
+    click(button('상태 변경', properties()));
+    choose(radio('조사 중', properties()));
+    await waitFor(() => expect(radio('나', properties())).toBeTruthy());
+    choose(radio('나', properties()));
+    type(field('결정 사유'), '댓글 뒤에도 남을 사유');
+    let release!: () => void;
+    server.detailGate = new Promise(done => { release = done; });
+    // A comment re-reads the detail while the state change is still being written.
+    pasteComment('합성 댓글');
+    click(button('댓글 남기기', find('[data-detail-region="activity"]')));
+    await waitFor(() => expect(server.actions).toHaveLength(1));
+    await waitFor(() => expect(properties().closest('[hidden]')).not.toBeNull());
+    expect(visibleText(find('[data-detail-main-scroll]'))).not.toContain('합성 설명');
+    server.detailGate = null;
+    await act(async () => release());
+
+    await waitFor(() => expect(properties().closest('[hidden]')).toBeNull());
+    expect(field('결정 사유').value).toBe('댓글 뒤에도 남을 사유');
+    expect(radio('조사 중', properties()).getAttribute('aria-checked')).toBe('true');
+    expect(radio('나', properties()).getAttribute('aria-checked')).toBe('true');
+    expect(server.actions.map(action => action.action)).toEqual(['logLifecycle.validationIssueComment']);
+  });
+
+  it('gives the comment editor focus back once the activity shows again after the re-read its send causes', async () => {
+    const server = mount({ permissions: [ISSUE_CONTRIBUTE] });
+    const editor = () => find('[role="textbox"][aria-label="댓글 작성"]');
+    const activity = () => find('[data-detail-region="activity"]');
+    await waitFor(() => expect(editor()).toBeTruthy());
+    pasteComment('합성 댓글');
+    const send = button('댓글 남기기', activity());
+    act(() => send.focus());
+    const fixup = focusFixup();
+    // The detail re-read answers only when the test releases it: the activity stays hidden until then.
+    let release!: () => void;
+    server.detailGate = new Promise(done => { release = done; });
+    try {
+      click(send);
+      await waitFor(() => expect(server.actions).toHaveLength(1));
+      await waitFor(() => expect(activity().closest('[hidden]')).not.toBeNull());
+      await act(async () => { await settleQueries(); });
+      expect(activity().contains(document.activeElement)).toBe(false);
+      server.detailGate = null;
+      await act(async () => release());
+      await waitFor(() => {
+        expect(activity().closest('[hidden]')).toBeNull();
+        expect(document.activeElement).toBe(editor());
+      });
+    } finally { fixup.disconnect(); }
+  });
+
   it('keeps the reader\'s place in the detail through the re-read a write causes (SDK regions.reading)', async () => {
-    // jsdom has no layout: the body scroll's room is 900 while it shows the item and 0 while the loading stands in, and an
-    // offset beyond the room is clamped for good when read, as a browser does on layout.
+    // jsdom has no layout: the body scroll's room is 900 while it shows the item and 0 while the loading stands in (the item
+    // kept behind it is hidden, so it takes no room), and an offset beyond the room is clamped for good when read, as a
+    // browser does on layout.
     const offsets = new Map<Element, number>();
     const mainScroll = () => find('[data-detail-main-scroll]');
-    const roomOf = (element: Element) => (element.hasAttribute('data-detail-main-scroll') && element.textContent?.includes('합성 설명') ? 900 : 0);
+    const roomOf = (element: Element) => (element.hasAttribute('data-detail-main-scroll') && visibleText(element).includes('합성 설명') ? 900 : 0);
     const read = (element: Element) => { const top = Math.min(offsets.get(element) ?? 0, roomOf(element)); offsets.set(element, top); return top; };
     Object.defineProperty(HTMLElement.prototype, 'scrollTop', { configurable: true,
       get(this: HTMLElement) { return read(this); },
@@ -357,15 +488,115 @@ describe('issue state and assignee in the item detail (3763f)', () => {
       server.detailGate = new Promise(done => { release = done; });
       pasteComment('합성 댓글');
       click(button('댓글 남기기', find('[data-detail-region="activity"]')));
-      await waitFor(() => expect(mainScroll().textContent).not.toContain('합성 설명'));
+      await waitFor(() => expect(visibleText(mainScroll())).not.toContain('합성 설명'));
       // The browser clamps the offset to the loading's room and reports it.
       act(() => { mainScroll().dispatchEvent(new Event('scroll')); });
       expect(mainScroll().scrollTop).toBe(0);
       server.detailGate = null;
       await act(async () => release());
-      await waitFor(() => expect(mainScroll().textContent).toContain('합성 설명'));
+      await waitFor(() => expect(visibleText(mainScroll())).toContain('합성 설명'));
       expect(mainScroll().scrollTop).toBe(600);
     } finally { delete (HTMLElement.prototype as { scrollTop?: number }).scrollTop; }
+  });
+
+  it.each([['rounds', 'roundDetail'], ['roundDetail', 'rounds']] as const)('keeps the reader\'s place until the round labels of the detail have answered too, %s first and %s last (a late read grows the body above the place)', async (first, last) => {
+    // jsdom has no layout. The body scroll's room is 300 while the project's rounds read or the first Round's read is still out, 900 once both answered, and 0
+    // while only the loading stand-in shows; an offset beyond the room is clamped for good when read, as a browser does on layout.
+    const offsets = new Map<Element, number>();
+    const mainScroll = () => find('[data-detail-main-scroll]');
+    let server!: ReturnType<typeof mount>;
+    const roomOf = (element: Element) => (element.hasAttribute('data-detail-main-scroll') && visibleText(element).includes('합성 설명') ? (server.roundsGate || server.roundDetailGate ? 300 : 900) : 0);
+    const read = (element: Element) => { const top = Math.min(offsets.get(element) ?? 0, roomOf(element)); offsets.set(element, top); return top; };
+    Object.defineProperty(HTMLElement.prototype, 'scrollTop', { configurable: true,
+      get(this: HTMLElement) { return read(this); },
+      set(this: HTMLElement, value: number) { offsets.set(this, Math.max(0, Math.min(value, roomOf(this)))); } });
+    try {
+      server = mount({ permissions: [ISSUE_CONTRIBUTE] });
+      await waitFor(() => expect(find('[role="textbox"][aria-label="댓글 작성"]')).toBeTruthy());
+      await waitFor(() => expect(roomOf(mainScroll())).toBe(900));
+      act(() => { mainScroll().scrollTop = 600; mainScroll().dispatchEvent(new Event('scroll')); });
+      let releaseDetail!: () => void;
+      let releaseRounds!: () => void;
+      let releaseRoundDetail!: () => void;
+      server.detailGate = new Promise(done => { releaseDetail = done; });
+      server.roundsGate = new Promise(done => { releaseRounds = done; });
+      server.roundDetailGate = new Promise(done => { releaseRoundDetail = done; });
+      pasteComment('합성 댓글');
+      click(button('댓글 남기기', find('[data-detail-region="activity"]')));
+      await waitFor(() => expect(visibleText(mainScroll())).not.toContain('합성 설명'));
+      act(() => { mainScroll().dispatchEvent(new Event('scroll')); });
+      expect(mainScroll().scrollTop).toBe(0);
+      // The item answers; the rounds read is still out, so the place can only reach the room there is.
+      server.detailGate = null;
+      await act(async () => releaseDetail());
+      await waitFor(() => expect(visibleText(mainScroll())).toContain('합성 설명'));
+      expect(mainScroll().scrollTop).toBe(300);
+      // Each Round read answers later than the keeper's own 1 s window would last: the detail still reads, so the place is still followed.
+      const release = { rounds: releaseRounds, roundDetail: releaseRoundDetail };
+      const open = (name: 'rounds' | 'roundDetail') => { server[name === 'rounds' ? 'roundsGate' : 'roundDetailGate'] = null; return act(async () => release[name]()); };
+      await act(async () => { await new Promise(done => setTimeout(done, 1200)); });
+      await open(first);
+      await act(async () => { await new Promise(done => setTimeout(done, 1200)); });
+      await open(last);
+      await waitFor(() => expect(mainScroll().scrollTop).toBe(600));
+    } finally { delete (HTMLElement.prototype as { scrollTop?: number }).scrollTop; }
+  });
+
+  it('keeps the reader\'s place through a state change whose activity answers after the item, with the control\'s focus return in between (real-server order)', async () => {
+    // jsdom has no layout. The body scroll's room is 300 while it shows the item with its activity still loading, 900 once the activity
+    // has answered, and 0 while only the loading stand-in shows; an offset beyond the room is clamped for good when read.
+    const offsets = new Map<Element, number>();
+    const mainScroll = () => find('[data-detail-main-scroll]');
+    const activityAnswered = (root: Element) => [...root.querySelectorAll('[data-detail-region="activity"]')].some(region => !region.closest('[hidden]')
+      && ![...region.querySelectorAll('[aria-busy="true"]')].some(busy => !busy.closest('[hidden]')));
+    const roomOf = (element: Element) => {
+      if (!element.hasAttribute('data-detail-main-scroll') || !visibleText(element).includes('합성 설명')) return 0;
+      return activityAnswered(element) ? 900 : 300;
+    };
+    const read = (element: Element) => { const top = Math.min(offsets.get(element) ?? 0, roomOf(element)); offsets.set(element, top); return top; };
+    Object.defineProperty(HTMLElement.prototype, 'scrollTop', { configurable: true,
+      get(this: HTMLElement) { return read(this); },
+      set(this: HTMLElement, value: number) { offsets.set(this, Math.max(0, Math.min(value, roomOf(this)))); } });
+    const fixup = focusFixup();
+    try {
+      const server = mount();
+      await waitFor(() => expect(button('상태 변경', properties())).toBeTruthy());
+      await waitFor(() => expect(roomOf(mainScroll())).toBe(900));
+      act(() => { mainScroll().scrollTop = 600; mainScroll().dispatchEvent(new Event('scroll')); });
+      click(button('상태 변경', properties()));
+      choose(radio('조사 중', properties()));
+      await waitFor(() => expect(radio('나', properties())).toBeTruthy());
+      choose(radio('나', properties()));
+      type(field('결정 사유'), '실서버 순서 사유');
+      const submit = stateChangeSubmit('조사 중');
+      act(() => submit.focus());
+      let releaseDetail!: () => void;
+      let releaseActivity!: () => void;
+      server.detailGate = new Promise(done => { releaseDetail = done; });
+      server.activityGate = new Promise(done => { releaseActivity = done; });
+      click(submit);
+      await waitFor(() => expect(server.actions).toHaveLength(1));
+      await waitFor(() => expect(properties().closest('[hidden]')).not.toBeNull());
+      // The browser clamps the offset to the loading's room and reports it.
+      act(() => { mainScroll().dispatchEvent(new Event('scroll')); });
+      expect(mainScroll().scrollTop).toBe(0);
+
+      // The item answers first; its activity is still reading. The control puts focus back on its trigger meanwhile.
+      server.detailGate = null;
+      await act(async () => releaseDetail());
+      await waitFor(() => expect(document.activeElement).toBe(button('상태 변경', properties())));
+      expect(mainScroll().scrollTop).toBe(300);
+      // The activity takes longer than the keeper's 1 s window.
+      await act(async () => { await new Promise(done => setTimeout(done, 1200)); });
+      server.activityGate = null;
+      await act(async () => releaseActivity());
+      await waitFor(() => expect(find('[data-detail-region="activity"]').textContent).toContain('실서버 순서 사유'));
+      await waitFor(() => expect(mainScroll().scrollTop).toBe(600));
+      expect(document.activeElement).toBe(button('상태 변경', properties()));
+    } finally {
+      fixup.disconnect();
+      delete (HTMLElement.prototype as { scrollTop?: number }).scrollTop;
+    }
   });
 
   it.each([
@@ -382,7 +613,7 @@ describe('issue state and assignee in the item detail (3763f)', () => {
     const form = find('form', properties());
     type(field('결정 사유', form), '합성 기각 사유');
     type(field('중복 항목', form), OTHER);
-    click(button('기각', form));
+    click(stateChangeSubmit('기각'));
     await waitFor(() => expect(properties().textContent).toContain(message));
   });
 
@@ -401,7 +632,7 @@ describe('issue state and assignee in the item detail (3763f)', () => {
     const form = find('form', properties());
     type(field('결정 사유', form), '합성 중복');
     type(field('중복 항목', form), typed);
-    click(button('기각', form));
+    click(stateChangeSubmit('기각'));
     if ('sent' in expected) {
       await waitFor(() => expect(server.actions).toHaveLength(1));
       expect(server.actions[0]).toMatchObject({ input: { toState: 'dismissed', duplicateOfIssueId: expected.sent } });
@@ -449,6 +680,23 @@ describe('issue state and assignee in the item detail (3763f)', () => {
   });
 });
 
+describe('the basis comment choice reads person-written text (#3763)', () => {
+  it('shows each comment excerpt through the SDK user-text rule, still clamped to two lines', async () => {
+    const server = mount();
+    server.activity.push({ kind: 'comment', id: 'comment-basis', at: AT, actorId: OTHER, body: '다음 Round에서 다시 확인합니다.', bodyRichContent: null, correctsCommentId: null, references: [] });
+    await waitFor(() => expect(button('상태 변경', properties())).toBeTruthy());
+    click(button('상태 변경', properties()));
+    choose(radio('조사 중', properties()));
+    let excerpt: HTMLElement | undefined;
+    await waitFor(() => {
+      excerpt = [...properties().querySelectorAll<HTMLElement>('label span')].find(node => node.textContent?.includes('다음 Round에서 다시 확인합니다.'));
+      expect(excerpt).toBeDefined();
+    });
+    expect(excerpt?.classList.contains('user-text')).toBe(true);
+    expect(excerpt?.classList.contains('line-clamp-2')).toBe(true);
+  });
+});
+
 describe('people names and the assignee picker (3763i)', () => {
   const PICKED = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
   /** The radio choices of the 담당 field (the group its label names). */
@@ -491,7 +739,7 @@ describe('people names and the assignee picker (3763i)', () => {
     click([...listbox().querySelectorAll<HTMLElement>('[role="option"]')].find(o => o.textContent?.includes('윤도현'))!);
     expect(field('담당').textContent).toContain('윤도현 (식각공정팀)');
     type(field('결정 사유'), '담당 지정');
-    click(button('조사 중', find('form', properties())));
+    click(stateChangeSubmit('조사 중'));
 
     await waitFor(() => expect(server.actions).toHaveLength(1));
     expect(server.actions[0]).toMatchObject({ action: 'logLifecycle.validationIssueChangeState', input: { toState: 'investigating', assigneeActorId: PICKED } });
@@ -521,9 +769,9 @@ describe('a typed state change is not dropped silently (rq11b Q45)', () => {
       ? click(button('취소', find('form', properties())))
       : act(() => { field('결정 사유').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
     leave();
-    await waitFor(() => expect(document.body.textContent).toContain('작성 중인 상태 변경을 버릴까요?'));
+    await waitFor(() => expect(document.body.textContent).toContain('작성 중인 내용을 버릴까요?'));
     click(button('계속 작성'));
-    await waitFor(() => expect(document.body.textContent).not.toContain('작성 중인 상태 변경을 버릴까요?'));
+    await waitFor(() => expect(document.body.textContent).not.toContain('작성 중인 내용을 버릴까요?'));
     expect(field('결정 사유').value).toBe('버리지 말아야 할 사유');
 
     leave();
@@ -533,12 +781,13 @@ describe('a typed state change is not dropped silently (rq11b Q45)', () => {
   });
 });
 
+const leaveQuestion = () => document.querySelector('[role="alertdialog"][aria-label="작성 중인 내용을 버릴까요?"]');
+
 describe('a typed state change holds the address (rq12 Q48)', () => {
   const issueRow = (id: string, title: string, displayNo: number) => ({ id, projectId: ID, firstRoundId: ID, title, reporterActorId: OTHER, createdAt: AT, lastActivityAt: AT, commentCount: 0, occurrenceCount: 0, roundCount: 0, displayNo, state: 'reported', assigneeActorId: null });
   const rows = () => [issueRow(ISSUE, '합성 항목', 12), issueRow(OTHER, '다른 항목', 13)];
   const issueParam = () => new URLSearchParams(window.location.search).get('issue');
   const table = () => find('[role="region"][aria-label="사람 등록 항목"]');
-  const leaveQuestion = () => document.querySelector('[role="alertdialog"][aria-label="떠나기 확인"]');
   const moves = {
     close: () => click(find('[role="dialog"] button[aria-label="상세 닫기"]')),
     'other row': () => click(button('다른 항목', table())),
@@ -563,7 +812,7 @@ describe('a typed state change holds the address (rq12 Q48)', () => {
     await moves[move]();
     await waitFor(() => expect(leaveQuestion()).not.toBeNull());
     expect(issueParam()).toBe(ISSUE);
-    click(button('머무르기'));
+    click(button('계속 작성'));
     await waitFor(() => expect(leaveQuestion()).toBeNull());
     expect(issueParam()).toBe(ISSUE);
     expect(field('결정 사유').value).toBe('옮기기 전에 쓴 사유');
@@ -576,5 +825,48 @@ describe('a typed state change holds the address (rq12 Q48)', () => {
     click(find('[role="dialog"] button[aria-label="상세 닫기"]'));
     await waitFor(() => expect(issueParam()).toBeNull());
     expect(leaveQuestion()).toBeNull();
+  });
+});
+
+describe('a move off a typed state change is one write, its effect only when it lands (#3763 C1, C2)', () => {
+  const issueParam = () => new URLSearchParams(window.location.search).get('issue');
+  const dialog = (name: string) => [...document.querySelectorAll('[role="dialog"]')].find(node => node.getAttribute('aria-label') === name || node.querySelector('h2')?.textContent === name) ?? null;
+  async function typedReason() {
+    await waitFor(() => expect(button('상태 변경', properties())).toBeTruthy());
+    click(button('상태 변경', properties()));
+    choose(radio('조사 중', properties()));
+    type(field('결정 사유'), '옮기기 전에 쓴 사유');
+  }
+
+  it('«Gate 결정» asks first; «계속 작성» keeps the issue and its reason, the discard closes it and opens the Gate', async () => {
+    mount({ permissions: [ISSUE_CONTRIBUTE, ISSUE_TRIAGE, GATE_DECIDE] });
+    await typedReason();
+    click(button('Gate 결정'));
+    await waitFor(() => expect(leaveQuestion()).not.toBeNull());
+    click(button('계속 작성'));
+    await waitFor(() => expect(leaveQuestion()).toBeNull());
+    expect(issueParam()).toBe(ISSUE);
+    expect(field('결정 사유').value).toBe('옮기기 전에 쓴 사유');
+    expect(dialog('Gate 결정')).toBeNull();
+
+    click(button('Gate 결정'));
+    await waitFor(() => expect(leaveQuestion()).not.toBeNull());
+    click(button('버리기'));
+    await waitFor(() => expect(issueParam()).toBeNull());
+    await waitFor(() => expect(dialog('Gate 결정')).not.toBeNull());
+  });
+
+  it('a «항목 등록» kept out by «계속 작성» does not come back when the drawer is closed later', async () => {
+    mount();
+    await typedReason();
+    click(button('항목 등록'));
+    await waitFor(() => expect(leaveQuestion()).not.toBeNull());
+    click(button('계속 작성'));
+    await waitFor(() => expect(leaveQuestion()).toBeNull());
+    click(find('[role="dialog"] button[aria-label="상세 닫기"]'));
+    await waitFor(() => expect(leaveQuestion()).not.toBeNull());
+    click(button('버리기'));
+    await waitFor(() => expect(issueParam()).toBeNull());
+    expect(dialog('항목 등록')).toBeNull();
   });
 });

@@ -2,15 +2,12 @@ import { QueryClient, type Query } from '@tanstack/react-query';
 
 import { registerSurveyQueryDefaults } from '../../features/surveys/policy/resultsReadDenial';
 import { registerNotificationAdminRecheck } from '../api/notifications';
-import { ApiError } from '../api/types';
+import { ApiError, isRateLimited } from '../api/types';
+import { queryRetryDelay, shouldRetryRateLimit } from './retry-policy';
 
 export function shouldRetryQuery(failureCount: number, error: unknown): boolean {
-  if (
-    error instanceof ApiError &&
-    error.status >= 400 &&
-    error.status < 500 &&
-    error.status !== 429
-  ) {
+  if (isRateLimited(error)) return shouldRetryRateLimit(failureCount, error);
+  if (error instanceof ApiError && error.status >= 400 && error.status < 500) {
     return false;
   }
   return failureCount < 3;
@@ -33,7 +30,7 @@ export function shouldRefetchOnFocus(query: { state: Pick<Query['state'], 'isInv
 
 export function createFeatureQueryClient(): QueryClient {
   const queryClient = new QueryClient({
-    defaultOptions: { queries: { retry: shouldRetryQuery } },
+    defaultOptions: { queries: { retry: shouldRetryQuery, retryDelay: queryRetryDelay } },
   });
   // Sticky Survey results-read denial markers must never be garbage-collected
   // while the payloads they protect stay cached; see registerSurveyQueryDefaults.

@@ -58,6 +58,13 @@ export const manifests: MenuEntry[] = [
     id: 'log-knowledge-catalog', group: groupId('logKnowledge'), label: { ko: '카탈로그 관리', en: 'Catalog' },
     description: { ko: '설비사·공정·모델·SW 버전 기준 목록을 조회하고 관리합니다', en: 'Reference lists of makers, processes, equipment models and software versions' },
     path: '/log/knowledge/catalog', icon: BookOpen, permission: CATALOG_MANAGE_PERMISSION, requiresScope: false, pageType: 'management',
+    requiredCapability: {
+      id: 'knowledge.catalog.manage',
+      requestOnMenuDenial: {
+        label: { ko: '카탈로그 관리', en: 'Manage the catalog' },
+        roleRequired: { ko: 'Developer 이상', en: 'Developer or higher' },
+      },
+    },
     context: contextCapabilities(), features: { ...NO_FEATURES, export: true }, pageKeys: ['tab', 'q', 'filter', 'sort', 'page', 'focus'], repeatedPageKeys: ['filter'], hiddenPageKeys: ['filter'], contextResetKeys: ['page'],
     component: lazy(() => import('./pages/CatalogManagement')),
   },

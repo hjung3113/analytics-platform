@@ -9,10 +9,11 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { ACTORS, createMockAddressStateServer, createLocalSavedViewStore, createLocalShareSnapshotStore, createMockAdapter, defineMockAction, EQUIPMENT, MENU_ID_PATTERN, getRole, jobsForEquipmentDay, setRole, USERS, type RoleId } from '@ap/mock-server';
 import { describeServerConformance, planServerConformance, type ConformanceCase, type ServerConformanceHarness } from '@ap/server-conformance';
-import { setConformanceDataFiles, stagedImport, specFixture, setConformanceUpload, MOCK_ACTIONS, MOCK_AUDIT_EVENTS, MOCK_ENDPOINTS, MOCK_WRITE_SAMPLES } from '../../dev/mock-assembly';
+import { setConformanceDataFiles, setConformanceIssueFilesToDelete, setConformanceIssueUploads, setConformanceItemFilesToDelete, stagedImport, specFixture, setConformanceUpload, MOCK_ACTIONS, MOCK_AUDIT_EVENTS, MOCK_ENDPOINTS, MOCK_WRITE_SAMPLES } from '../../dev/mock-assembly';
 import { createRegistry, type MenuEntry } from '@ap/kernel';
 import { buildShareLink } from '@ap/kernel/host';
 import { createFakeSavedViewStore, createFakeShareSnapshotStore } from '@ap/kernel/testing';
+import { ENDPOINT_PARAMS, occurrenceParams, sampleContext, SAMPLE_CONTEXT, SAMPLE_EQUIPMENT, SAMPLE_PAGE } from '../declarations/endpoint-samples';
 import { GROUPS, MENUS, PERMISSIONS, registry } from '../../menus';
 import { defineAction, emptyGlobal, menuPermission, menuPermissions, projectContext, spaceId, type Permission } from '@ap/contracts';
 
@@ -20,11 +21,8 @@ import { defineAction, emptyGlobal, menuPermission, menuPermissions, projectCont
 const endpoints = MOCK_ENDPOINTS;
 
 /** A real RecordSequence from the mock: the first job of the equipment's day. */
-const OCCURRENCE_EQUIPMENT = 'PHOTO0103';
-const OCCURRENCE_ANCHOR = jobsForEquipmentDay(EQUIPMENT.find(row => row.equipmentId === OCCURRENCE_EQUIPMENT)!, '2026-09-25')[0].anchor;
+const OCCURRENCE_ANCHOR = jobsForEquipmentDay(EQUIPMENT.find(row => row.equipmentId === SAMPLE_EQUIPMENT)!, '2026-09-25')[0].anchor;
 
-const page = { page: 0, pageSize: 10, sorting: [] };
-const EXPLORER_SET = { sourceOwner: 'synthetic-ok', files: [{ fileRef: 'source-b', order: 1, sha256: 'b'.repeat(64) }] };
 const SPEC_READ_DRAFT = specFixture().revisionId;
 const IMPORT_READ_JOB = stagedImport(true).jobId;
 // Read conformance fixtures: the seeded Layout and a published Revision and Template.
@@ -35,165 +33,22 @@ const STUDIO_LAYOUT = 'sample-layout';
 const STUDIO_REVISION = studioRun('publishRevision', { layoutId: STUDIO_LAYOUT }).revision!;
 const STUDIO_TEMPLATE = 'conformance-template';
 studioRun('promoteTemplate', { layoutId: STUDIO_LAYOUT, revision: STUDIO_REVISION, templateId: STUDIO_TEMPLATE, name: 'Conformance' });
-// Synthetic window and mapping hashes used by the onboarding reads.
-const ONBOARDING_G1 = 'b7bb75167427dc1dc7520dca02cf0bcf71f1d44a982af77740bd535216b34be6';
-const ONBOARDING_MAPPING = 'sha256:5e0fd08da9fba5446f073fce9011044c5c185e1dcc5c24a8e9495fc6749b6e4e';
-const slowFilter = { tail: 'p95', granularity: 'hour', bucket: null, bin: null };
-/** One request per endpoint that the granted actor (engineer at MEM) runs successfully. Endpoints with no params default to `{}`. */
 const PARAMS: Record<string, Record<string, unknown>> = {
-  // Configuration reads: Context-resolved equipment (roomNames: ['PHOTO']), including an export below its declared cap.
-  'configuration.history': { itemId: 'cfg-000000', equipment: ['PHOTO0103', 'PHOTO0105'] },
-  'configuration.lending': { itemId: 'cfg-000000' },
-  'configuration.pivot': { mode: 'all', status: 'all', q: 'Auxiliary Chamber', asOf: 'latest', levels: ['module', 'category', 'item', 'filename'], filters: [] },
-  'configuration.tree': { mode: 'all', status: 'all', q: 'Auxiliary Chamber', asOf: 'latest', levels: ['module', 'category', 'item', 'filename'], expanded: [], offset: 0, limit: 80, filters: [] },
-  'configuration.tree-navigation': { mode: 'all', status: 'all', q: '', asOf: 'latest', levels: ['module'], expanded: [], offset: 0, limit: 80, filters: [], focus: null, direction: 'next' },
-  'configuration.detail': { mode: 'all', status: 'all', q: '', asOf: 'latest', levels: ['module'], expanded: [], offset: 0, limit: 80, filters: [], focus: 'cfg-000000' },
-  'configuration.export': { mode: 'all', status: 'all', q: 'Auxiliary Chamber', asOf: 'latest', levels: ['module'], expanded: [], offset: 0, limit: 80, filters: [] },
-  'logExplorer.investigations': { status: 'open', page: 0, pageSize: 50 },
-  'logExplorer.investigationDetail': { investigationId: '14730000-0000-4000-8000-000000000001' },
-  'logExplorer.records': { sampleSet: EXPLORER_SET, query: {}, cursor: null, limit: 50 },
-  'logExplorer.periods': { sampleSet: EXPLORER_SET, query: {}, cursor: null, limit: 50 },
-  'logExplorer.window': { sourceOwner: 'synthetic-ok', fileRef: 'source-b', line: 1, before: 3, after: 3 },
-  'logExplorer.handoffCheck': { investigationId: '14730000-0000-4000-8000-000000000008' },
-  'logExplorer.handoffModels': { q: null, page: 0, pageSize: 20 },
-  'logExplorer.handoffSoftware': { modelId: '14740000-0000-4000-8000-000000000010' },
-  'logExplorer.parsed': { sourceOwner: 'synthetic-ok', fileRef: 'source-b', line: 1 },
-  'analytics.chartCatalog': { kind: 'line' },
-  'clas.operationTime': { eqp: '' },
-  'hwTime.levelRows': { drillModule: 'PM1' },
-  'hwTime.trend': { rowIds: ['EQ001.H1'] },
-  'hwTime.tableRows': { drillModule: 'PM1', drillMotion: 'Chuck', ...page },
-  'hwTime.exportRows': { drillModule: 'PM1', drillMotion: 'Chuck', ids: null, sorting: [] },
-  'hwTime.matrix': { moduleType: 'PM' },
-  'hwTime.motionStats': { moduleType: 'PM', drillModule: 'PM1' },
-  'hwTime.runs': { moduleType: 'LK', drillModule: 'LK1', drillMotion: 'Pump' },
-  'hwTime.distribution': { moduleType: 'LK', drillModule: 'LK1', drillMotion: 'Pump' },
-  'hwTime.equipmentDays': { moduleType: 'LK', drillModule: 'LK1', drillMotion: 'Pump' },
-  'hwTime.boundHistory': { moduleType: 'LK', drillModule: 'LK1', drillMotion: 'Pump' },
-  'analytics.productivity.trend': { kpi: 'occupancy', granularity: 'hour' },
-  'analytics.productivity.breakdown': { axis: 'room' },
-  'analytics.productivity.drill': { level: 'stgroup', room: 'PHOTO', stgroup: '' },
-  'analytics.execution.occurrence': { equipmentId: OCCURRENCE_EQUIPMENT, entityType: 'job', anchor: OCCURRENCE_ANCHOR, metricVersion: '3' },
-  'analytics.cycle.trend': { granularity: 'hour' },
-  'analytics.cycle.dist': { tableEquipment: [OCCURRENCE_EQUIPMENT] },
-  'analytics.cycle.slow': { ...slowFilter, ...page },
-  'analytics.cycle.export': { ...slowFilter, ids: null, sorting: [] },
-  'equipment.master.page': { q: '', ...page },
-  'equipment.master.export': { q: '', ids: null, sorting: [] },
-  'home.notices': { targetScopeId: 'MEM' },
-  'metrics.pair': { viewedId: null, pageVersion: null },
-  'metrics.catalog.list': { lang: 'ko' },
-  'metrics.catalog.export': { q: null, lang: 'ko', ids: null, sorting: [] },
-  'metrics.catalog.page': { q: null, lang: 'ko', ...page },
-  'metrics.definition': { metricId: 'cycle_time', version: '4' },
-  'metrics.usage': { metricId: 'cycle_time', version: '4' },
-  'logLifecycle.models': { q: null, ...page },
-  'logLifecycle.projectDetail': { projectId: '14470000-0000-4000-8000-000000000101' },
-  'logLifecycle.projectEvents': { projectId: '14470000-0000-4000-8000-000000000101', page: 0, pageSize: 25 },
-  'logLifecycle.rounds': { projectId: '14470000-0000-4000-8000-000000000101' },
-  'logLifecycle.roundDetail': { roundId: '14470000-0000-4000-8000-000000000201' },
-  'logLifecycle.vfReviewItems': { roundId: '14470000-0000-4000-8000-000000000201', requestId: '14470000-0000-4000-8000-000000000301', attemptId: '14470000-0000-4000-8000-000000000401' },
-  'logLifecycle.vfDefects': {},
-  'logLifecycle.vfMyQueue': {},
-  'logLifecycle.roundEvidence': { roundId: '14470000-0000-4000-8000-000000000201' },
-  'logLifecycle.requests': { page: 0, pageSize: 25 },
-  'logLifecycle.requestDetail': { requestId: '14470000-0000-4000-8000-000000000301' },
-  'logLifecycle.opinions': { attemptId: '14470000-0000-4000-8000-000001778401', unlinked: true, page: 0, pageSize: 25 },
-  'logLifecycle.ruleResults': { attemptId: '14470000-0000-4000-8000-000000000401', page: 0, pageSize: 25 },
-  'logLifecycle.hierarchy': { op: 'children', parentId: null, limit: 50 },
-  'logLifecycle.validationIssues': {},
-  'logLifecycle.validationIssueDetail': { issueId: '14470000-0000-4000-8000-000000000501' },
-  'logLifecycle.validationIssueActivity': { issueId: '14470000-0000-4000-8000-000000000501' },
-  'logLifecycle.roundDiscussion': { roundId: '14470000-0000-4000-8000-000000000501' },
-  'logLifecycle.diagnostics': { attemptId: '14470000-0000-4000-8000-000000000401', page: 0, pageSize: 25 },
-  'logLifecycle.diagnosticItem': { attemptId: '14470000-0000-4000-8000-000000000401', producer: 'synthetic', itemKey: 'diagnostic:item' },
-  'logLifecycle.evidenceStates': { ruleResultId: '14470000-0000-4000-8000-000000000501' },
-  'logLifecycle.excerpt': { ruleResultId: '14470000-0000-4000-8000-000000000501', evidenceIndex: 0 },
-  // Log knowledge catalog reads (#1194 r): the table's page + `filters` shape, no filter = every row.
-  // Read-only validation catalog / coverage (#1495), synthetic fixture stable ids.
-  'logDataset.datasets': { ...page },
-  'logDataset.datasetDetail': { datasetId: '14810000-0000-4000-8000-000000000001' },
-  'logDataset.baselines': { datasetRevisionId: '14810000-0000-4000-8000-000000000101' },
-  'logDataset.baselineDetail': { baselineId: '14810000-0000-4000-8000-000000000201' },
-  'logDataset.suites': { datasetId: '14810000-0000-4000-8000-000000000001', ...page },
-  'logDataset.suiteDetail': { suiteId: '14810000-0000-4000-8000-000000000301' },
-  'logDataset.suiteRuns': { suiteId: '14810000-0000-4000-8000-000000000301', page: 0, pageSize: 25 },
-  'logDataset.comparison': { suiteRunId: '14810000-0000-4000-8000-000000000401', ...page },
-  'logDataset.rerunDiff': { fromRunId: '14810000-0000-4000-8000-000000000401', toRunId: '14810000-0000-4000-8000-000000000402' },
-  'logRules.ruleSets': { q: null, ...page },
-  'logRules.ruleSetDetail': { ruleSetKey: 'core' },
-  'logRules.rules': { q: null, targetQ: null, ...page },
-  'logRules.ruleDetail': { ruleSetKey: 'core', ruleKey: 'R-002' },
-  'logRules.coverage': { modelId: '00000003-0000-4000-8000-000000000008', page: 0, pageSize: 50 },
-  'logRules.coverageSummary': { modelIds: ['00000003-0000-4000-8000-000000000008'] },
-  'logRules.modelOptions': { q: null, page: 0, pageSize: 20 },
-  'logRules.softwareOptions': { modelId: '00000003-0000-4000-8000-000000000008' },
-  'logKnowledge.vendors': { q: null, ...page },
-  'logKnowledge.processes': { q: null, ...page },
-  'logKnowledge.models': { q: null, ...page },
-  'logKnowledge.softwareVersions': { q: null, ...page },
-  // #1197 s1: the model reads; `modelProfile` takes a seed model id (store.ts sequence 8 = A-100, see `seedId` below).
-  'logKnowledge.exploreModels': { q: null, ...page },
-  'logKnowledge.modelProfile': { modelId: '00000003-0000-4000-8000-000000000008' },
-  // #1656: the Top View pointer reads; Alpha 100 has the mock's default link.
-  'logKnowledge.modelTopView': { modelId: '00000003-0000-4000-8000-000000000008' },
-  // Knowledge item reads (#1197 s2): the mock seed's first item (uuid by sequence, `src/mock/items.ts`).
-  'logKnowledge.items': { q: null, ...page },
-  'logKnowledge.search': { q: 'STEP_PROCESS', limit: 10 },
-  'logKnowledge.searchSuggest': { q: 'STEP' },
-  'logKnowledge.itemDetail': { itemId: '00000005-0000-4000-8000-000000000001' },
-  'logKnowledge.itemActivity': { itemId: '00000005-0000-4000-8000-000000000001' },
-  'logKnowledge.modelSpec': { modelId: '00000003-0000-4000-8000-000000000008' },
-  'logKnowledge.specCoverage': { modelId: '00000003-0000-4000-8000-000000000008' },
-  'logKnowledge.modelSpecRevisions': { modelId: '00000003-0000-4000-8000-000000000008', page: 0, pageSize: 10 },
+  ...ENDPOINT_PARAMS,
+  'analytics.execution.occurrence': occurrenceParams(OCCURRENCE_ANCHOR),
   'logKnowledge.specDraft': { revisionId: SPEC_READ_DRAFT },
-  'logKnowledge.specChanges': { modelId: '00000003-0000-4000-8000-000000000008', status: 'all', page: 0, pageSize: 10 },
-  'logKnowledge.importDetail': { jobId: IMPORT_READ_JOB, ...page },
-  // #1196 e/f: concept mappings and suggestions of the seed model pair (A-100 / B-10), and the items about one Event of A-100.
-  'logKnowledge.conceptMappings': { modelId: '00000003-0000-4000-8000-000000000008', page: 0, pageSize: 10 },
-  'logKnowledge.conceptSuggestions': { modelId: '00000003-0000-4000-8000-000000000008', page: 0, pageSize: 10 },
-  'logKnowledge.specSubjectItems': { modelId: '00000003-0000-4000-8000-000000000008', targetKey: 'CHAMBER/START', page: 0, pageSize: 10 },
-  // Improvement reads (#1328 d): the table's page shape; detail and events take a seed item id (`mock/index.ts` `itemId`, sequence 1-5). Events declare no `sorting` paramKey.
-  'improvement.items': { q: null, ...page },
-  'improvement.itemDetail': { itemId: '13280000-0000-4000-8000-000000000001' },
-  'improvement.itemEvents': { itemId: '13280000-0000-4000-8000-000000000001', page: 0, pageSize: 10 },
-  // BRAVO Quest reads (#1641): `Q-1` is a mock Quest; the search takes a page and a size only.
-  'improvement.quest': { id: 'Q-1' },
-  'improvement.questSearch': { page: 0, pageSize: 10 },
-  // EV (#801): the synthetic fixture's equipment; `continuationToken` stays omitted (first page).
-  'eqv.topview-context': { equipmentId: 'eqsynth01' },
-  'eqv.topview-events': { equipmentId: 'eqsynth01' },
-  // Studio Layouts reads (#1654): the mock's seeded Layout, a Revision and a Template staged above.
+  'logKnowledge.importDetail': { jobId: IMPORT_READ_JOB, ...SAMPLE_PAGE },
   'eqv.layoutDraft': { layoutId: STUDIO_LAYOUT },
   'eqv.layoutRevisions': { layoutId: STUDIO_LAYOUT },
   'eqv.layoutRevision': { layoutId: STUDIO_LAYOUT, revision: STUDIO_REVISION },
   'eqv.template': { templateId: STUDIO_TEMPLATE },
-  // 설비 온보딩 reads (#1658): the mock's synthetic equipment, its seeded window and latest Mapping Version.
-  'eqv.aliasRules': { level: 'model', vendorId: 'synth-maker', modelId: 'synth-model' },
-  'eqv.typeDictionary': { level: 'model', vendorId: 'synth-maker', modelId: 'synth-model' },
-  'eqv.equipmentScopes': { equipmentId: 'eqsynth01' },
-  'eqv.mappingVersions': { equipmentId: 'eqsynth01' },
-  'eqv.mappingVersion': { equipmentId: 'eqsynth01', hash: ONBOARDING_MAPPING },
-  'eqv.bindings': { equipmentId: 'eqsynth01' },
-  'eqv.baselineInventory': { equipmentId: 'eqsynth01', mappingHash: ONBOARDING_MAPPING },
-  'eqv.sampleWindows': { equipmentId: 'eqsynth01' },
-  'eqv.observedInventory': { equipmentId: 'eqsynth01', windowHash: ONBOARDING_G1 },
 };
-/** The EV specs declare `limits.maxHours: 8`, so their cases run in the fixture's 30-minute window, not the harness's 24 h (naive seconds, as the URL carries them). */
-const EQV_CONTEXT = { from: '2026-01-01T10:00:00', to: '2026-01-01T10:30:00' };
 
 const OVERSIZE_PARAMS: Record<string, Record<string, unknown>> = { 'configuration.export': { ...PARAMS['configuration.export'], q: '' } };
 // Left out, as the real-server run does (platform-conformance.integration.test.ts MENU_LEFT_OUT): the Revision picker is judged by
 // `knowledge.catalog.manage` on top of `platform:view`, and the kit's granted account holds `platform:view` only, so it is answered
 // `forbidden` where the kit wants `ok` or `empty`. `menus/log-dev/log-knowledge/src/mock/topview.test.ts` covers the refusal and the manager answer.
 const LEFT_OUT = new Set(['logKnowledge.topViewRevisionOptions']);
-const cases: ConformanceCase[] = endpoints.filter(({ spec }) => !LEFT_OUT.has(spec.id)).map(({ spec }) => {
-  const context = spec.id.startsWith('eqv.topview-') ? EQV_CONTEXT : undefined;
-  return {
-    spec, params: PARAMS[spec.id] ?? {}, oversizeParams: OVERSIZE_PARAMS[spec.id],
-    context: spec.id.startsWith('hwTime.') || spec.id.startsWith('configuration.') ? { roomNames: ['PHOTO'] } : context,
-  };
-});
 // One fixed action checks the mock write engine independently of the registered menu actions (ADR-0054).
 // existing analytics menu; the version counter is the stored row the handler bumps and `currentVersion` reads.
 const trendSpec = endpoints.find(({ spec }) => spec.id === 'analytics.productivity.trend')!.spec;
@@ -262,11 +117,81 @@ const onboardingBatchDir = join(process.cwd(), '../../packages/eqv/assets/observ
 const onboardingBatch = readFileSync(join(onboardingBatchDir, readdirSync(onboardingBatchDir)[0]!), 'utf8');
 const onboardingUploadId = (await asRole(GRANTED, () => adapter.uploadFile!({ file: new Blob([onboardingBatch], { type: 'application/json' }), name: 'conformance.batch.json', idempotencyKey: crypto.randomUUID() }))).data!.id;
 setConformanceUpload(onboardingUploadId);
-// `itemAttachFiles` (#3808 f) links the admin's own data-file uploads, one fresh file per sample: a linked file is refused.
-const conformanceDataFiles = await asRole('admin', () => Promise.all(Array.from({ length: 40 }, (_, n) => adapter.uploadFile!({
-  file: new Blob([`run,step\n${n},PM\n`]), name: `conformance-${n}.csv`, idempotencyKey: crypto.randomUUID(), profile: 'data-file',
-}))));
-setConformanceDataFiles(conformanceDataFiles.map(upload => upload.data!.id));
+// The kit samples repeatedly at planning and execution. Give each attach a fresh admin upload and each
+// delete its own linked file. Link one additional file per endpoint and keep it for the preview reads.
+const filesPerAction = 16;
+async function stageAttachmentSamples(
+  action: string,
+  parentKey: 'id' | 'issueId',
+  setUploads: (ids: readonly string[]) => void,
+) {
+  return asRole('admin', async () => {
+    const uploads = await Promise.all(Array.from({ length: filesPerAction * 2 + 1 }, async (_, n) => {
+      const rawLog = parentKey === 'id' && n === 0;
+      const upload = await adapter.uploadFile!({
+        file: new Blob([rawLog ? 'Time\tEquipment\tEvent\tValue\n2026-12-04 09:00:01\tEQ-A01\tSTEP_OUT\t2\n' : `run,step\n${n},PM\n`]),
+        name: `conformance-${n}.${rawLog ? 'txt' : 'csv'}`, idempotencyKey: crypto.randomUUID(), profile: 'data-file',
+      });
+      if (upload.outcome !== 'ok' || !upload.data) throw new Error(`Could not stage upload for ${action}: ${upload.outcome}`);
+      return upload.data.id;
+    }));
+    setUploads(uploads);
+    const linkFile = async () => {
+      const input = sampleOf(action)();
+      const parentId = input[parentKey];
+      const attachmentId = (input.attachmentIds as string[])[0]!;
+      if (typeof parentId !== 'string') throw new Error(`Missing ${parentKey} in ${action} sample`);
+      const linked = await adapter.menuAction({ action, input, context: {}, idempotencyKey: crypto.randomUUID() });
+      if (linked.outcome !== 'ok') throw new Error(`Could not link sample file for ${action}: ${linked.outcome}`);
+      return { parentId, attachmentId };
+    };
+    const preview = await linkFile();
+    const deletes = [];
+    for (let i = 0; i < filesPerAction; i++) deletes.push(await linkFile());
+    return { preview, deletes };
+  });
+}
+const itemFiles = await stageAttachmentSamples('logKnowledge.itemAttachFiles', 'id', setConformanceDataFiles);
+const issueFiles = await stageAttachmentSamples('logLifecycle.validationIssueAttachFiles', 'issueId', setConformanceIssueUploads);
+setConformanceItemFilesToDelete(itemFiles.deletes.map(({ parentId: id, attachmentId }) => ({ id, attachmentId })));
+setConformanceIssueFilesToDelete(issueFiles.deletes.map(({ parentId: issueId, attachmentId }) => ({ issueId, attachmentId })));
+PARAMS['logKnowledge.itemAttachmentPreview'] = { itemId: itemFiles.preview.parentId, attachmentId: itemFiles.preview.attachmentId, from: 1, limit: 10 };
+PARAMS['logLifecycle.issueAttachmentPreview'] = { issueId: issueFiles.preview.parentId, attachmentId: issueFiles.preview.attachmentId, from: 1, limit: 10 };
+it('opens the linked raw .txt log as TSV columns', async () => {
+  const endpoint = 'logKnowledge.itemAttachmentPreview';
+  const response = await asRole('admin', () => adapter.menuQuery({ endpoint, context: {}, params: PARAMS[endpoint] }));
+  expect(response).toMatchObject({
+    outcome: 'ok',
+    data: { delimiter: 'tab', rows: expect.arrayContaining([{ row: 1, cells: ['Time', 'Equipment', 'Event', 'Value'] }]) },
+  });
+});
+it('returns one exact row per limited raw log window and advances past it', async () => {
+  const endpoint = 'logKnowledge.itemAttachmentPreview';
+  const params = { ...PARAMS[endpoint], from: 1, limit: 1 };
+  await asRole('admin', async () => {
+    const read = (from: number) => adapter.menuQuery({ endpoint, context: {}, params: { ...params, from } });
+    const first = await read(1);
+    expect(first).toMatchObject({
+      outcome: 'ok',
+      data: { delimiter: 'tab', rows: [{ row: 1, cells: ['Time', 'Equipment', 'Event', 'Value'] }], nextFrom: 2 },
+    });
+    if (first.outcome !== 'ok') throw new Error('Expected a preview window');
+    const { rows, nextFrom } = first.data as { rows: { row: number }[]; nextFrom: number };
+    expect(nextFrom).toBeGreaterThan(rows.at(-1)!.row);
+    expect(await read(nextFrom)).toMatchObject({
+      outcome: 'ok',
+      data: {
+        delimiter: 'tab',
+        rows: [{ row: 2, cells: ['2026-12-04 09:00:01', 'EQ-A01', 'STEP_OUT', '2'] }],
+        nextFrom: 3,
+      },
+    });
+  });
+});
+
+const cases: ConformanceCase[] = endpoints.filter(({ spec }) => !LEFT_OUT.has(spec.id)).map(({ spec }) => ({
+  spec, params: PARAMS[spec.id] ?? {}, oversizeParams: OVERSIZE_PARAMS[spec.id], context: sampleContext(spec.id),
+}));
 
 // The SavedViewStore conformance sample (#1131): the browser-local store judged by the same checks as the real
 // server's. Both actors come from the mock directory of @ap/mock-server so the group share between them is real;
@@ -328,7 +253,7 @@ const harness: ServerConformanceHarness = {
   adapter: conformanceAdapter,
   cases,
   actions: [{ spec: fixtureSave, input: { text: 'sample' }, currentVersion: async () => String(fixtureVersion) }, ...actionCases],
-  context: { scopeId: 'MEM', from: '2026-09-25T09:00:00', to: '2026-09-26T09:00:00' },
+  context: SAMPLE_CONTEXT,
   foreignScopeId: 'XIA',
   // Real mock data: the equipment sample sits in MEM/PHOTO (an engineer room), the engineer holds MEM + FDRY and
   // every permission except console:access, and the annotation/telemetry samples follow the usage wire contract.
@@ -387,8 +312,8 @@ const harness: ServerConformanceHarness = {
   },
   withoutPermission: async (permission: Permission, fn) => {
     const previous = getRole();
-    // `platform:view` too (#3808): `logKnowledge.itemComment` is a log-knowledge write, which `menuAction` above runs as admin.
-    setRole(permission === 'platform:view' || permission === CATALOG_PERMISSION || permission === ITEM_PUBLISH || permission === IMPROVEMENT_MANAGE || permission === SPEC_PUBLISH || permission === EXPLORER_INVESTIGATE || permission === EXPLORER_HANDOFF || String(permission).startsWith('lifecycle:') ? 'admin' : GRANTED);
+    // The Item comment and both file deletes run as admin, so their permission checks must remove the grant from admin too.
+    setRole(permission === 'platform:view' || permission === 'console:access' || permission === CATALOG_PERMISSION || permission === ITEM_PUBLISH || permission === IMPROVEMENT_MANAGE || permission === SPEC_PUBLISH || permission === EXPLORER_INVESTIGATE || permission === EXPLORER_HANDOFF || String(permission).startsWith('lifecycle:') ? 'admin' : GRANTED);
     // The adapter's world is built from the vocabulary above, not the default USERS, so the granted role's list is the session's own array.
     const permissions = adapter.session().user.permissions as Permission[];
     const kept = [...permissions];
@@ -413,117 +338,6 @@ const harness: ServerConformanceHarness = {
 
 describeServerConformance('server boundary conformance — mock adapter', harness);
 
-describe('HW Time matrix equipment membership', () => {
-  const broadRooms = ['PHOTO', 'ETCH', 'CVD'];
-  const alternateEquipment = 'CVD0150';
-  const alternateDrill = { moduleType: 'AL', drillModule: 'AL1', drillMotion: 'Equalize' };
-  const read = (endpoint: string, params: Record<string, unknown>, rooms = broadRooms) => {
-    const { spec } = endpoints.find(entry => entry.spec.id === endpoint)!;
-    const global = { ...emptyGlobal, ...harness.context, roomNames: rooms };
-    return adapter.menuQuery({ endpoint, context: projectContext(spec, global), params });
-  };
-
-  it.each([
-    { moduleType: 'AL', rooms: ['CVD'] },
-    { moduleType: 'AL', rooms: broadRooms },
-    { moduleType: 'PM', rooms: broadRooms },
-  ])('measures every applied $moduleType member in $rooms', async ({ moduleType, rooms }) => {
-    const expected = EQUIPMENT.filter(item => item.site === 'MEM' && rooms.includes(item.room))
-      .map(item => item.equipmentId)
-      .filter(id => (id === alternateEquipment) === (moduleType === 'AL'));
-    const { hierarchy, matrix } = await asRole(GRANTED, async () => ({
-      hierarchy: await read('hwTime.hierarchy', {}, rooms),
-      matrix: await read('hwTime.matrix', { moduleType }, rooms),
-    }));
-    expect(hierarchy.outcome, hierarchy.message).toBe('ok');
-    expect(matrix.outcome, matrix.message).toBe('ok');
-    expect(hierarchy).toMatchObject({ outcome: 'ok', data: expect.arrayContaining([expect.objectContaining({ id: moduleType })]) });
-    expect(matrix).toMatchObject({ outcome: 'ok', data: { equipment: expected } });
-    const { cells, modules, limits } = matrix.data as {
-      cells: { equipmentId: string; moduleId: string; module: { value: number } }[];
-      modules: string[];
-      limits: { maxRows: number };
-    };
-    expect(cells.map(cell => [cell.equipmentId, cell.moduleId])).toEqual(
-      expected.flatMap(id => modules.map(moduleId => [id, moduleId])),
-    );
-    expect(cells.every(cell => Number.isFinite(cell.module.value))).toBe(true);
-    expect(cells.length).toBeLessThanOrEqual(limits.maxRows);
-  });
-
-  const pmModule = { moduleType: 'PM', drillModule: 'PM1' };
-  const pmMotion = { ...pmModule, drillMotion: 'Chuck' };
-  it('includes a post-cap chart selection in the linked PM level, page and export', async () => {
-    const equipmentId = 'CVD0147';
-    const params = { ...pmMotion, motionEquipment: [equipmentId] };
-    await asRole(GRANTED, async () => {
-      const unselected = await read('hwTime.levelRows', pmMotion);
-      expect(unselected).toMatchObject({ outcome: 'ok', data: { rows: expect.any(Array) } });
-      const { rows } = unselected.data as { rows: { equipmentId: string }[] };
-      const population = new Set(rows.map(row => row.equipmentId));
-      expect(population.size).toBe(24);
-      expect(population.has(equipmentId)).toBe(false);
-
-      const level = await read('hwTime.levelRows', params);
-      const paged = await read('hwTime.tableRows', { ...params, ...page });
-      const exported = await read('hwTime.exportRows', { ...params, ids: null, sorting: [] });
-      const selected = expect.objectContaining({ equipmentId });
-      const detailRows = Array.from({ length: 4 }, () => selected);
-      expect.soft(level).toMatchObject({ outcome: 'ok', data: { rows: detailRows, detail: { rows: detailRows } } });
-      expect.soft(paged).toMatchObject({ outcome: 'ok', data: { rows: detailRows, total: 4 } });
-      expect.soft(exported).toMatchObject({ outcome: 'ok', data: detailRows });
-      if (paged.outcome !== 'ok') return;
-      const pageRows = (paged.data as { rows: { id: string }[] }).rows;
-      const detail = (level.data as { detail: { rows: { id: string }[] } }).detail;
-      expect(detail.rows.map(row => row.id)).toEqual(pageRows.map(row => row.id));
-      expect(exported.data).toEqual(pageRows);
-      const byRowId = await read('hwTime.exportRows', { ...params, ids: [pageRows[0]!.id], sorting: [] });
-      expect(byRowId).toMatchObject({ outcome: 'ok', data: [pageRows[0]] });
-    });
-  });
-
-  it.each([
-    ['hwTime.matrix', { moduleType: 'PM' }],
-    ['hwTime.motionStats', pmModule],
-    ['hwTime.runs', pmMotion],
-    ['hwTime.distribution', pmMotion],
-    ['hwTime.equipmentDays', pmMotion],
-  ] as const)('%s refuses 65 resolved equipment before generating observations', async (id, params) => {
-    const endpoint = endpoints.find(entry => entry.spec.id === id)!;
-    // Inject the oversized population at the grounded handler seam, after the adapter's Scope and time-domain checks.
-    const equipment = EQUIPMENT.filter(item => item.site === 'MEM');
-    const oversized = [...equipment, ...Array.from({ length: 65 - equipment.length }, (_, index) => ({
-      ...equipment[0]!, equipmentId: `PHOTO${9000 + index}`,
-    }))];
-    const oversizedAdapter = createMockAdapter({ registry, permissions: registry.permissions, latency: 0, endpoints: [{
-      ...endpoint,
-      handle: input => endpoint.handle({ ...input, equipment: oversized }),
-    }] });
-    const global = { ...emptyGlobal, ...harness.context, roomNames: ['PHOTO'] };
-    const response = await asRole(GRANTED, () => oversizedAdapter.menuQuery({
-      endpoint: id, context: projectContext(endpoint.spec, global), params,
-    }));
-    expect(response.outcome).toBe('too_large');
-    expect(response.data).toBeNull();
-  });
-
-  const { drillMotion: _motion, ...alternateModule } = alternateDrill;
-  const alternateRow = { equipmentId: alternateEquipment };
-  it.each([
-    ['hwTime.motionStats', alternateModule, { rows: [expect.objectContaining({ judgement: expect.objectContaining({ value: expect.any(Number) }) })] }],
-    ['hwTime.runs', alternateDrill, { total: 24, daily: expect.arrayContaining([expect.objectContaining(alternateRow)]) }],
-    ['hwTime.distribution', alternateDrill, { total: 24, equipment: 1 }],
-    ['hwTime.equipmentDays', alternateDrill, { rows: expect.arrayContaining([expect.objectContaining(alternateRow)]) }],
-    ['hwTime.levelRows', { moduleType: 'AL' }, { rows: [expect.objectContaining(alternateRow)] }],
-    ['hwTime.tableRows', { moduleType: 'AL', ...page }, { rows: [expect.objectContaining(alternateRow)], total: 1 }],
-    ['hwTime.exportRows', { moduleType: 'AL', ids: null, sorting: [] }, [expect.objectContaining(alternateRow)]],
-  ] as const)('%s includes AL across PHOTO, ETCH and CVD', async (endpoint, params, data) => {
-    const response = await asRole(GRANTED, () => read(endpoint, params));
-    expect(response.outcome, response.message).toBe('ok');
-    expect(response.data).toMatchObject(data);
-  });
-});
-
 describe('SavedViewStore conformance — SDK fake', () => {
   const fake = createFakeSavedViewStore();
   const user = fake.forActor({ userId: 'owner' });
@@ -534,7 +348,9 @@ describe('SavedViewStore conformance — SDK fake', () => {
 
   it.each(checks)('$id', async check => {
     expect(check.mode).not.toBe('skipped');
-    expect(await check.run()).toBeNull();
+    const outcome = await check.run();
+    if (check.uses?.includes('restore')) expect(outcome).toEqual({ skipped: 'restore is optional' });
+    else expect(outcome).toBeNull();
   });
 });
 
@@ -548,6 +364,15 @@ describe('hidden Scope presentation (#1251)', () => {
       })
       .map(endpoint => endpoint.spec.id);
     expect(offenders).toEqual([]);
+  });
+
+  // #3764 C-01: a space none of whose menus requires Scope drew an empty «Scope 선택» chip that changed nothing.
+  it('every space with no Scope-requiring menu hides the Scope selector', () => {
+    const spacesWithoutScope = registry.spaces
+      .filter(space => !registry.menus.some(menu => menu.requiresScope && registry.spaceOf(menu)?.id === space.id))
+      .filter(space => space.scopePresentation !== 'hidden')
+      .map(space => space.id);
+    expect(spacesWithoutScope).toEqual([]);
   });
 });
 

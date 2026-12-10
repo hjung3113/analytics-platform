@@ -22,3 +22,39 @@ export type VfWaitingReason = typeof VF_WAITING_REASONS[number];
 /** Field codes the server returns when an item decision conflicts; the screen maps each to its own notice. */
 export const VF_DECISION_CONFLICT_CODES = ['decision_id_reused', 'item_not_decidable', 'binding_stale', 'supersedes_mismatch'] as const;
 export type VfDecisionConflictCode = typeof VF_DECISION_CONFLICT_CODES[number];
+
+export const VF_RECOMMENDATION_CLASSES = ['defect', 'practice', 'false_positive'] as const;
+export const VF_LOG_REF_ROLES = ['defect', 'related'] as const;
+export type VfRecommendationClass = typeof VF_RECOMMENDATION_CLASSES[number];
+export interface VfRecommendation {
+  recommendedClass: VfRecommendationClass;
+  rationale?: string | undefined;
+  similarCases?: ({ kind: 'vf_item'; requestId: string; itemId: string } | { kind: 'knowledge_item'; itemId: string })[] | undefined;
+  checks?: { checkId: string; expected?: string | undefined; observed?: string | undefined }[] | undefined;
+  /** Retention or an administrator removed `rationale` and every `expected`/`observed`; class, cases and check IDs remain. */
+  textErased?: true | undefined;
+}
+export interface VfLogRef {
+  fileRef: string;
+  lineRange: { start: number; end: number };
+  role: typeof VF_LOG_REF_ROLES[number];
+}
+
+export const VF_DECISION_CLASSES = [...VF_RECOMMENDATION_CLASSES, 'close_unverified'] as const;
+export type VfDecisionClass = typeof VF_DECISION_CLASSES[number];
+export type VfReadDecisionClass = VfDecisionClass | 'legacy_reject';
+export const VF_CHOICE_BY_CLASS = {
+  defect: 'confirm',
+  practice: 'reject',
+  false_positive: 'reject',
+  close_unverified: 'close_unverified',
+} satisfies Record<VfDecisionClass, typeof VF_ITEM_DECISION_CHOICES[number]>;
+
+export const VF_RECOMMENDATION_AGREEMENT_REASON = '추천과 같음';
+
+/** Legacy reject has no recorded distinction between practice and false positive. */
+export const VF_LEGACY_CLASS_BY_CHOICE = {
+  confirm: 'defect',
+  reject: 'legacy_reject',
+  close_unverified: 'close_unverified',
+} as const satisfies Record<typeof VF_ITEM_DECISION_CHOICES[number], VfReadDecisionClass>;

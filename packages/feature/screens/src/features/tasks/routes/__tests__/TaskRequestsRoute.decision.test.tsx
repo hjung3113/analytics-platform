@@ -177,10 +177,15 @@ vi.mock('../../../../lib/api/permission-reads', async (importOriginal) => ({
   fetchPermissionCheckViaClient: (...args: Parameters<typeof barrel.fetchPermissionCheck>) =>
     barrel.fetchPermissionCheck(...args),
 }));
-vi.mock('../../../../lib/api/me', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../../../../lib/api/me')>()),
-  useMeBridge: () => useMe(),
-}));
+vi.mock('../../../../lib/api/me', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../../lib/api/me')>();
+  return {
+    ...actual,
+    // The session read is one shared query; forward its fetch to the barrel fake so `setActor` still decides the actor.
+    meBridgeQueryOptions: () => ({ ...actual.meBridgeQueryOptions(), queryFn: () => barrel.fetchMe() }),
+    useMeBridge: () => useMe(),
+  };
+});
 
 function setActor(id: string) {
   api.fetchMe.mockResolvedValue({

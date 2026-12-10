@@ -5,6 +5,7 @@ import {
   ApiParseError,
   type ApiParseIssue,
   type RateLimitInfo,
+  parseRetryAfter,
 } from './types';
 
 export interface ApiClientOptions {
@@ -286,7 +287,7 @@ function parseRateLimitHeaders(headers: Headers): {
   const limit = parseIntHeader(headers.get('x-ratelimit-limit'));
   const remaining = parseIntHeader(headers.get('x-ratelimit-remaining'));
   const reset = parseIntHeader(headers.get('x-ratelimit-reset'));
-  const retryAfter = parseIntHeader(headers.get('retry-after'));
+  const retryAfter = parseRetryAfter(headers.get('retry-after'));
 
   const rateLimit: RateLimitInfo | undefined =
     limit !== undefined && remaining !== undefined && reset !== undefined

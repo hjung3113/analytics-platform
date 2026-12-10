@@ -8,8 +8,9 @@
 import { randomUUID } from 'node:crypto';
 import { Readable } from 'node:stream';
 
+import { attachmentPreviewSchema } from '@ap/contract-schemas';
 import type { FastifyInstance } from 'fastify';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { loadConfig } from '../../../config.js';
 import { createDb, type DbHandle } from '../../../db/client.js';
@@ -18,6 +19,14 @@ import { buildServer } from '../../../server.js';
 import { insertActorRow } from '../../../test-support/actor-fixtures.js';
 import { loginAs, SESSION_COOKIE_NAME } from '../../../test-support/auth.js';
 import { defined } from '../../../test-support/defined.js';
+import { createAttachmentsService } from '../../attachments/index.js';
+import { createAuditService } from '../../core/audit/audit-service.js';
+import { createIdempotencyService } from '../../core/idempotency/idempotency-service.js';
+import { createCheckService, PLATFORM_CAPABILITY_REGISTRY } from '../../permissions/index.js';
+import { knowledgeItemAttachmentParent } from '../attachment-parent.js';
+import { hashToken } from '../../api-tokens/token-format.js';
+import { purgeUnlinkedAttachments } from '../../core/jobs/purge-unlinked-attachments.js';
+import { whileVfLockHeld } from '../../log-lifecycle/__tests__/vf-test-locks.js';
 import { allocateItemNo } from '../repositories/item-number.js';
 
 const appUrl = process.env.DATABASE_URL ?? '';
@@ -113,13 +122,15 @@ describe.skipIf(!runIntegration)('지식 Item files (#3808 f)', () => {
   const download = (id: string, who = reader) => app.inject({ method: 'GET', url: `/attachments/${id}/download`, headers: { cookie: who.cookie } });
 
   /** An uploaded, still unlinked, hashed file of `by` with bytes in storage, stored by the `intake` profile. */
-  async function upload(by: Person, intake: 'data-file' | 'default' = 'data-file'): Promise<string> {
+  async function upload(
+    by: Person, intake: 'data-file' | 'default' = 'data-file', { name = FILE_NAME, bytes = BYTES } = {},
+  ): Promise<string> {
     const id = randomUUID();
-    const key = `${workspace}/${id}/${FILE_NAME}`;
-    objects.set(key, Buffer.from(BYTES));
+    const key = `${workspace}/${id}/${name}`;
+    objects.set(key, Buffer.from(bytes));
     await sql(
       'insert into voc.voc_attachments (id, name, size_bytes, mime_type, storage_key, uploaded_by_actor_id, sha256, intake_profile) values ($1,$2,$3,$4,$5,$6,$7,$8)',
-      [id, FILE_NAME, BYTES.length, 'text/plain', key, by.id, HASH, intake],
+      [id, name, Buffer.byteLength(bytes), 'text/plain', key, by.id, HASH, intake],
     );
     attachments.push(id);
     return id;
@@ -172,6 +183,7 @@ describe.skipIf(!runIntegration)('지식 Item files (#3808 f)', () => {
     migrate = createDb(migrateUrl);
     app = await buildServer({ config: loadConfig(), dbHandle: runtime, storage });
     await app.ready();
+    await sql("delete from core.rate_limits where key like '127.0.0.%'");
     admin = await person('admin');
     reader = await person('user');
     modelId = await seedModel(workspace, admin.id);
@@ -185,6 +197,20 @@ describe.skipIf(!runIntegration)('지식 Item files (#3808 f)', () => {
     if (migrate) {
       const owned = '(select id from knowledge.knowledge_item where created_by = any($1))';
       await sql(`delete from knowledge.item_attachment_event where item_id in ${owned}`, [actors]);
+      const client = await migrate.pool.connect();
+      try {
+        await client.query('begin');
+        await client.query('alter table knowledge.item_comment_reference disable trigger item_comment_reference_append_only');
+        await client.query('delete from knowledge.item_comment_reference where attachment_id = any($1)', [attachments]);
+        await client.query('alter table knowledge.item_comment_reference enable trigger item_comment_reference_append_only');
+        await client.query('commit');
+      } catch (error) {
+        await client.query('rollback');
+        throw error;
+      } finally {
+        client.release();
+      }
+      await sql('delete from core.api_tokens where actor_id = any($1)', [actors]);
       await sql('delete from voc.voc_attachments where id = any($1)', [attachments]);
       for (const table of ['item_comment', 'item_assessment_event', 'item_revision_evidence', 'knowledge_item_revision']) {
         await sql(`delete from knowledge.${table} where item_id in ${owned}`, [actors]);
@@ -201,6 +227,76 @@ describe.skipIf(!runIntegration)('지식 Item files (#3808 f)', () => {
     await app?.close();
     await runtime?.close();
     await migrate?.close();
+  });
+
+  describe('Item attachment preview', () => {
+    const queryPreview = (itemId: string, attachmentId: string, params: Record<string, unknown> = {}, headers: Record<string, string> = { cookie: reader.cookie }) =>
+      app.inject({
+        method: 'POST', url: '/api/v1/menu-query', headers,
+        payload: { endpoint: 'logKnowledge.itemAttachmentPreview', context: {}, params: { itemId, attachmentId, from: 1, limit: 1, ...params } },
+      });
+
+    const rawLogHeader = 'Equipment\tEvent\n';
+    async function linkedPreviewFile(itemId: string) {
+      const fileId = await upload(admin, 'data-file', {
+        name: 'raw-log.txt', bytes: rawLogHeader + 'EQ-A01\tSTEP_IN\nEQ-A01\tSTEP_OUT\n',
+      });
+      await linkRow(fileId, itemId);
+      return fileId;
+    }
+
+    it('lets a reader of an archived Item read and resume its active file, with one audit per requested window', async () => {
+      const itemId = await seedItem({ archived: true });
+      const fileId = await linkedPreviewFile(itemId);
+      const answer = await queryPreview(itemId, fileId);
+      expect(answer.statusCode, answer.body).toBe(200);
+      expect(answer.json()).toMatchObject({ outcome: 'ok' });
+      const window = attachmentPreviewSchema.parse(answer.json().data);
+      expect(window).toMatchObject({ attachmentId: fileId, sha256: HASH, delimiter: 'tab', rows: [{ row: 1, cells: ['Equipment', 'Event'] }], nextFrom: 2 });
+      if (window.format !== 'text' || !window.resume || window.nextFrom === null) throw new Error('expected a text continuation');
+      const get = storage.get.bind(storage);
+      const storageRead = vi.spyOn(storage, 'get').mockImplementation(async (key, range, signal) => {
+        const response = await get(key, range, signal);
+        if (!range) return response;
+        const bytes = defined(objects.get(key)).subarray(range.start, range.end === undefined ? undefined : range.end + 1);
+        response.stream.destroy();
+        return { ...response, stream: Readable.from(bytes), size: bytes.byteLength };
+      });
+      try {
+        const resumed = await queryPreview(itemId, fileId, { from: window.nextFrom, resume: window.resume });
+        expect(resumed.json()).toMatchObject({ outcome: 'ok', data: { rows: [{ row: 2, cells: ['EQ-A01', 'STEP_IN'] }] } });
+        const offset = Buffer.byteLength(rawLogHeader);
+        expect(storageRead.mock.calls.map(([, range]) => range)).toEqual([{ start: offset - 1, end: offset }, { start: offset }]);
+      } finally {
+        storageRead.mockRestore();
+      }
+      expect(await readAudits(fileId)).toEqual([1, 2].map(from => ({
+        actor_id: reader.id, subject_type: 'attachment',
+        detail: { attachment_id: fileId, parent_kind: 'knowledge_item', parent_id: itemId, via: 'preview', window: { from, limit: 1 } },
+      })));
+    });
+
+    it.each(['hidden Item', 'different Item', 'archived file'] as const)('answers a missing file for %s without a read audit', async target => {
+      const itemId = await seedItem({ restricted: target === 'hidden Item' });
+      const fileId = await linkedPreviewFile(itemId);
+      if (target === 'archived file') await sql('update voc.voc_attachments set archived_at = now() where id = $1', [fileId]);
+      const answer = await queryPreview(target === 'different Item' ? await seedItem() : itemId, fileId);
+      expect(answer.statusCode, answer.body).toBe(200);
+      expect(answer.json()).toMatchObject({ outcome: 'ok', data: null, message: 'preview.not_found' });
+      expect(await readAudits(fileId)).toEqual([]);
+    });
+
+    it('requires a human session even for a workspace read API token', async () => {
+      const itemId = await seedItem();
+      const fileId = await linkedPreviewFile(itemId);
+      const prefix = randomUUID().slice(0, 8);
+      const token = `ap_${prefix}_${Buffer.from(randomUUID() + randomUUID()).toString('base64url').slice(0, 43)}`;
+      await sql(`insert into core.api_tokens (workspace_id, actor_id, kind, name, prefix, secret_hash, scopes, created_by)
+        values ($1,$2,'personal','fixture',$3,$4,ARRAY['workspace.read'],$2)`, [workspace, admin.id, prefix, hashToken(token)]);
+      const answer = await queryPreview(itemId, fileId, {}, { authorization: `Bearer ${token}` });
+      expect(answer.json()).toMatchObject({ outcome: 'forbidden', data: null });
+      expect(await readAudits(fileId)).toEqual([]);
+    });
   });
 
   describe('attach', () => {
@@ -275,6 +371,163 @@ describe.skipIf(!runIntegration)('지식 Item files (#3808 f)', () => {
     });
   });
 
+  describe('administrator file delete (Q59)', () => {
+    const reason = 'Uploaded to the wrong record';
+    const remove = (id: string, attachmentId: string, note = reason, who = admin) =>
+      act(who, 'itemDeleteFile', { id, attachmentId, reason: note });
+    const rowOf = async (id: string) => (await sql(
+      'select archived_at, erase_requested_at, bytes_erased_at, archived_by_actor_id from voc.voc_attachments where id = $1', [id],
+    )).rows[0];
+    const cite = (id: string, attachmentId: string) => act(reader, 'itemComment', {
+      id, bodyRichContent: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Reviewed these rows' }] }] },
+      references: [{ attachmentId, sha256: HASH, sheet: null, rowFrom: 1, rowTo: 1, delimiter: 'none' }],
+    });
+    async function attached(itemId: string) {
+      const id = await upload(admin);
+      expect((await attach(itemId, [id])).outcome).toBe('ok');
+      return id;
+    }
+
+    it('archives and requests erasure together, writes a filename-free audit and refuses repeat deletion', async () => {
+      const item = await seedItem();
+      const file = await attached(item);
+      const response = await remove(item, file);
+      expect(response).toMatchObject({ outcome: 'ok', version: null, data: { id: expect.any(String), itemId: item } });
+      const row = defined(await rowOf(file));
+      expect(row).toMatchObject({ archived_at: expect.any(Date), erase_requested_at: row.archived_at, archived_by_actor_id: admin.id, bytes_erased_at: null });
+      const { rows } = await sql("select summary, detail from core.audit_log where event_type = 'knowledge.item.file_deleted' and subject_id = $1", [item]);
+      expect(rows).toMatchObject([{ detail: { attachmentId: file, eventId: (response.data as { id: string }).id } }]);
+      expect(JSON.stringify(rows)).not.toContain(FILE_NAME);
+      expect(fieldCodes(await remove(item, file))).toEqual(['attachmentId:not_found']);
+    });
+
+    it.each([
+      ['missing', undefined, 'malformed'],
+      ['blank', '  ', 'required'],
+      ['file name', 'Wrong ROWS.TSV was added', 'contains_file_name'],
+      ['email', 'Notify reader@example.org', 'contains_email'],
+    ])('refuses a reason with %s and leaves the file active', async (_label, value, code) => {
+      const item = await seedItem();
+      const file = await attached(item);
+      const answer = await act(admin, 'itemDeleteFile', { id: item, attachmentId: file, reason: value });
+      expect(fieldCodes(answer)).toEqual([`reason:${code}`]);
+      expect(await rowOf(file)).toMatchObject({ archived_at: null, erase_requested_at: null });
+    });
+
+    it('refuses a non-admin and a personal token owned by an administrator', async () => {
+      const item = await seedItem();
+      const file = await attached(item);
+      expect((await remove(item, file, reason, reader)).outcome).toBe('forbidden');
+      const prefix = randomUUID().slice(0, 8);
+      const token = `ap_${prefix}_${Buffer.from(randomUUID() + randomUUID()).toString('base64url').slice(0, 43)}`;
+      await sql(`insert into core.api_tokens (workspace_id, actor_id, kind, name, prefix, secret_hash, scopes, created_by)
+        values ($1,$2,'personal','fixture',$3,$4,ARRAY['workspace.read'],$2)`, [workspace, admin.id, prefix, hashToken(token)]);
+      const response = await app.inject({
+        method: 'POST', url: '/api/v1/menu-action', headers: { authorization: `Bearer ${token}` },
+        payload: { action: 'logKnowledge.itemDeleteFile', context: {}, input: { id: item, attachmentId: file, reason }, idempotencyKey: randomUUID() },
+      });
+      expect(response.json()).toMatchObject({ outcome: 'forbidden' });
+      expect(await rowOf(file)).toMatchObject({ archived_at: null });
+    });
+
+    it.each([
+      ['hidden Item', () => seedItem({ restricted: true }), 'id:not_found'],
+      ['another workspace', () => Promise.resolve(foreignItem), 'id:not_found'],
+      ['another Item’s file', () => seedItem(), 'attachmentId:not_found'],
+      ['archived Item', () => seedItem({ archived: true }), 'id:archived'],
+    ])('refuses %s', async (_label, target, code) => {
+      const file = await attached(await seedItem());
+      expect(fieldCodes(await remove(await target(), file))).toEqual([code]);
+      expect(await rowOf(file)).toMatchObject({ archived_at: null });
+    });
+
+    it('shows the reason in history and hides the file name from previous activity and citations', async () => {
+      const item = await seedItem();
+      const file = await attached(item);
+      expect((await cite(item, file)).outcome).toBe('ok');
+      expect((await remove(item, file)).outcome).toBe('ok');
+      const { rows } = await activity(item);
+      expect(rows.filter(row => row.kind === 'attachment')).toMatchObject([
+        { attachmentId: file, action: 'attached', fileName: null, deleted: true, reason: null },
+        { attachmentId: file, action: 'deleted', fileName: null, deleted: true, reason },
+      ]);
+      expect(rows.filter(row => row.kind === 'comment')).toMatchObject([{ references: [{ attachmentId: file, fileName: null, deleted: true }] }]);
+      expect(JSON.stringify(rows)).not.toContain(FILE_NAME);
+    });
+
+    it('hides an archived attachment even without a delete event', async () => {
+      const item = await seedItem();
+      const file = await attached(item);
+      await sql('update voc.voc_attachments set archived_at = now() where id = $1', [file]);
+      const { rows } = await activity(item, { categories: ['attachment'] });
+      expect(rows).toMatchObject([{ attachmentId: file, action: 'attached', fileName: null, deleted: true }]);
+    });
+
+    it('refuses to carry the deleted attachment into a new Revision', async () => {
+      const item = await seedItem();
+      const file = await attached(item);
+      const revise = (version: string) => act(admin, 'itemRevise', {
+        id: item, typeCode: 'anomaly', title: 'Synthetic observations', observation: 'Reviewed rows', changeNote: 'Cite the measurement',
+        evidence: [{ sourceKind: 'attachment', sourceOwner: 'platform', sourceRef: file, contentHash: HASH }],
+      }, version);
+      expect(await revise('1')).toMatchObject({ outcome: 'ok', version: '2' });
+      expect((await remove(item, file)).outcome).toBe('ok');
+      expect(fieldCodes(await revise('2'))).toEqual(['evidence.0.sourceRef:attachment_not_on_item']);
+    });
+
+    it('refuses download and preview immediately and the purge job erases the bytes while retaining the row', async () => {
+      const item = await seedItem();
+      const file = await attached(item);
+      const key = `${workspace}/${file}/${FILE_NAME}`;
+      const checkService = createCheckService({ db: runtime.db, capabilities: PLATFORM_CAPABILITY_REGISTRY });
+      const files = createAttachmentsService({
+        db: runtime.db,
+        storage,
+        auditService: createAuditService(),
+        idempotencyService: createIdempotencyService(),
+        vocReadService: {
+          async getVocDetail() { throw new Error('Item preview consulted VOC'); },
+          async canReadConversationEntry() { throw new Error('Item preview consulted a VOC conversation'); },
+        },
+        parents: [knowledgeItemAttachmentParent({ db: runtime.db, checkService })],
+      });
+      const preview = () => files.previewAttachment({
+        actor: { actor_id: reader.id, workspace_id: workspace, role_level: 'user' },
+        parent: { kind: 'knowledge_item', id: item },
+        request: { attachmentId: file, from: 1, limit: 1 },
+      });
+      expect((await download(file)).statusCode).toBe(200);
+      expect(await preview()).toMatchObject({ ok: true, preview: { rows: [{ row: 1, cells: [BYTES] }] } });
+      expect((await remove(item, file)).outcome).toBe('ok');
+      expect((await download(file)).statusCode).toBe(404);
+      expect(await preview()).toEqual({ ok: false, code: 'preview.not_found' });
+      expect(objects.has(key)).toBe(true);
+      await purgeUnlinkedAttachments({ pool: runtime.pool, storage });
+      expect(objects.has(key)).toBe(false);
+      expect(await rowOf(file)).toMatchObject({ bytes_erased_at: expect.any(Date) });
+    });
+
+    it('queues deletion ahead of a concurrent citing comment, which then sees the file as gone', async () => {
+      const item = await seedItem();
+      const file = await attached(item);
+      // The delete takes the Item lock before reaching the held attachment row. The comment must then wait on the Item.
+      await whileVfLockHeld(migrate.pool, ['select id from voc.voc_attachments where id = $1 for update', [file]], async (lock) => {
+        const deletion = remove(item, file);
+        let comment: ReturnType<typeof cite> | undefined;
+        try {
+          await lock.waitForBlocked(1);
+          comment = cite(item, file);
+          await lock.waitForBlocked(2);
+        } finally {
+          await lock.release();
+          await Promise.allSettled([deletion, comment]);
+        }
+        expect((await deletion).outcome).toBe('ok');
+        expect(fieldCodes(await defined(comment))).toEqual(['references.0.attachmentId:not_found']);
+      });
+    });
+  });
+
   describe('download', () => {
     it('lets a reader of the Item (without the publish right) download, writing exactly one body-free attachment_read row', async () => {
       const itemId = await seedItem();
@@ -311,16 +564,17 @@ describe.skipIf(!runIntegration)('지식 Item files (#3808 f)', () => {
 
   describe('detail files (#3808 f2)', () => {
     interface DetailFile { id: string; fileName: string; sizeBytes: number; uploadedBy: string; uploadedAt: string }
-    async function detailFiles(itemId: string, who = reader): Promise<DetailFile[]> {
+    async function detail(itemId: string, who = reader) {
       const res = await app.inject({
         method: 'POST', url: '/api/v1/menu-query', headers: { cookie: who.cookie },
         payload: { endpoint: 'logKnowledge.itemDetail', context: {}, params: { itemId } },
       });
       expect(res.statusCode, res.body).toBe(200);
-      const answer = res.json<Answer<{ files: DetailFile[] }>>();
+      const answer = res.json<Answer<{ files: DetailFile[]; archivedAttachmentIds: string[] }>>();
       expect(answer.outcome, res.body).toBe('ok');
-      return defined(answer.data).files;
+      return defined(answer.data);
     }
+    const detailFiles = async (itemId: string) => (await detail(itemId)).files;
     const linkedAt = async (ids: string[]) => new Map(
       ((await sql('select id, linked_at from voc.voc_attachments where id = any($1)', [ids])).rows as { id: string; linked_at: Date }[])
         .map((row) => [row.id, new Date(row.linked_at).toISOString()]),
@@ -340,6 +594,21 @@ describe.skipIf(!runIntegration)('지식 Item files (#3808 f)', () => {
       expect(listed).toEqual(files.map((id) => ({ id, fileName: FILE_NAME, sizeBytes: BYTES.length, uploadedBy: admin.id, uploadedAt: at.get(id) })));
       expect(JSON.stringify(listed)).not.toContain(HASH);
       expect(JSON.stringify(listed)).not.toContain(workspace); // no storage key
+    });
+
+    it('lists only the archived attachment ids of the visible Item without disclosing their names', async () => {
+      const itemId = await seedItem();
+      const active = await upload(admin);
+      const archived = await upload(admin);
+      await linkRow(active, itemId);
+      await linkRow(archived, itemId);
+      const archivedName = 'archived-source.tsv';
+      await sql('update voc.voc_attachments set archived_at = now(), name = $2 where id = $1', [archived, archivedName]);
+
+      const read = await detail(itemId);
+      expect(read.archivedAttachmentIds).toEqual([archived]);
+      expect(read.files.map(file => file.id)).toEqual([active]);
+      expect(JSON.stringify(read)).not.toContain(archivedName);
     });
 
     it('still lists an archived Item’s files, and none for an Item without a file', async () => {

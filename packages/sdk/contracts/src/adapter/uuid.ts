@@ -21,8 +21,9 @@ export function randomUuidV4(): string {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
-/** Any-version UUID, case-insensitive, anchored; no `g` flag, so `test` keeps no state between calls. */
-const UUID_SHAPE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const UUID_IN_TEXT = /[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/gi;
+const UUID_SHAPE = new RegExp(`^${UUID_IN_TEXT.source}$`, 'i');
+const ID_PREFIX_LENGTH = 8;
 
 /**
  * Whether `value` has the UUID shape (any version, either case): the id check menus run on route ids, link targets and mock
@@ -30,4 +31,22 @@ const UUID_SHAPE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12
  */
 export function isUuid(value: string): boolean {
   return UUID_SHAPE.test(value);
+}
+
+function formatUuidPrefix(id: string): string {
+  return `${id.slice(0, ID_PREFIX_LENGTH)}…`;
+}
+
+/**
+ * Displays a UUID as its first eight characters followed by `…`, or returns a non-UUID unchanged.
+ * Use `style: 'prefix'` for labels that display up to eight characters of any ID without an ellipsis.
+ */
+export function shortId(id: string, options?: { style: 'prefix' }): string {
+  if (options?.style === 'prefix') return id.slice(0, ID_PREFIX_LENGTH);
+  return isUuid(id) ? formatUuidPrefix(id) : id;
+}
+
+/** Shortens UUID-shaped substrings in display text, preserving the surrounding text and the prefix's case. */
+export function shortUuidsIn(text: string): string {
+  return text.replace(UUID_IN_TEXT, formatUuidPrefix);
 }

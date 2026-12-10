@@ -4,8 +4,10 @@
 
 import { z } from 'zod';
 
+import { attachmentDeletedDetail } from './attachments.js';
+
 import { VALIDATION_ISSUE_FILES_PER_ATTACH } from '../validation-issue-limits.js';
-import { VF_DIGEST_PATTERN, VF_FOLLOWUP_KINDS, VF_ITEM_DECISION_CHOICES, VF_REVISION_MAX_LENGTH, VF_REVISION_PATTERN, VF_SNAPSHOT_MAX_ITEMS } from '../vf-review.js';
+import { VF_DECISION_CLASSES, VF_DIGEST_PATTERN, VF_FOLLOWUP_KINDS, VF_ITEM_DECISION_CHOICES, VF_REVISION_MAX_LENGTH, VF_REVISION_PATTERN, VF_SNAPSHOT_MAX_ITEMS } from '../vf-review.js';
 
 export const LOG_LIFECYCLE_AUDIT_EVENT_TYPES = [
   'lifecycle.project.created',
@@ -19,6 +21,7 @@ export const LOG_LIFECYCLE_AUDIT_EVENT_TYPES = [
   'lifecycle.round.evidence_ref_attached',
   'lifecycle.request.created',
   'lifecycle.request.cancelled',
+  'lifecycle.request.restored',
   'lifecycle.request.claimed',
   'lifecycle.request.result_submitted',
   'lifecycle.request.failed',
@@ -31,6 +34,7 @@ export const LOG_LIFECYCLE_AUDIT_EVENT_TYPES = [
   'lifecycle.vf_followup.cancelled',
   'lifecycle.vf_followup.claimed',
   'lifecycle.vf_followup.lease_expired',
+  'lifecycle.vf_followup.reason_reentry_required',
   'lifecycle.vf_followup.completed',
   'lifecycle.diagnostic.read',
   'lifecycle.excerpt.read',
@@ -133,6 +137,7 @@ export const lifecycleRequestCreatedDetailSchema = z
 export const lifecycleRequestCancelledDetailSchema = z
   .object({ roundId: z.string().uuid(), from: z.enum(['queued', 'claimed']) })
   .strict();
+export const lifecycleRequestRestoredDetailSchema = z.object({ roundId: z.string().uuid() }).strict();
 export const lifecycleRequestClaimedDetailSchema = z.object({ attemptNo: ATTEMPT_NO, immediate: z.boolean() }).strict();
 export const lifecycleRequestResultSubmittedDetailSchema = z
   .object({
@@ -210,8 +215,6 @@ const issueCreatedDetail = z.object({ projectId: z.string().uuid(), firstRoundId
 const issueOccurrenceDetail = z.object({ occurrenceId: z.string().uuid(), roundId: z.string().uuid() }).strict();
 const issueEvidenceDetail = z.object({ occurrenceId: z.string().uuid(), count: z.number().int().min(1).max(20) }).strict();
 const issueFilesAttachedDetail = z.object({ attachmentIds: z.array(z.string().uuid()).min(1).max(VALIDATION_ISSUE_FILES_PER_ATTACH) }).strict();
-// #3807 h: the admin file delete names the file and its `deleted` event by id; never the reason or the file name.
-const issueFileDeletedDetail = z.object({ attachmentId: z.string().uuid(), eventId: z.string().uuid() }).strict();
 const discussionCommentDetail = z.object({ commentId: z.string().uuid(), correctsCommentId: z.string().uuid().nullable() }).strict();
 // #1808 H3: the one list of validation issue states; platform-api `domain/validation-issue-states.ts` re-exports it as ISSUE_STATES. No reason or comment text.
 export const VALIDATION_ISSUE_STATES = ['reported', 'investigating', 'fix_requested', 'vendor_inquiry', 'on_hold', 'fix_verified', 'by_design', 'waived', 'dismissed'] as const;
@@ -229,6 +232,7 @@ const lifecycleItemDecidedDetailSchema = z.object({
   decisionId: z.string().uuid(),
   itemId: z.string().max(VF_REVISION_MAX_LENGTH).regex(VF_REVISION_PATTERN),
   choice: z.enum(VF_ITEM_DECISION_CHOICES),
+  classification: z.enum(VF_DECISION_CLASSES).optional(),
   verdictRevision: z.string().max(VF_REVISION_MAX_LENGTH).regex(VF_REVISION_PATTERN),
   decisionVersion: z.number().int().safe().positive(),
 }).strict();
@@ -260,6 +264,7 @@ export const LOG_LIFECYCLE_AUDIT_EVENT_DETAIL_SCHEMAS = {
   'lifecycle.round.evidence_ref_attached': lifecycleRoundEvidenceRefAttachedDetailSchema,
   'lifecycle.request.created': lifecycleRequestCreatedDetailSchema,
   'lifecycle.request.cancelled': lifecycleRequestCancelledDetailSchema,
+  'lifecycle.request.restored': lifecycleRequestRestoredDetailSchema,
   'lifecycle.request.claimed': lifecycleRequestClaimedDetailSchema,
   'lifecycle.request.result_submitted': lifecycleRequestResultSubmittedDetailSchema,
   'lifecycle.request.failed': lifecycleRequestFailedDetailSchema,
@@ -272,6 +277,7 @@ export const LOG_LIFECYCLE_AUDIT_EVENT_DETAIL_SCHEMAS = {
   'lifecycle.vf_followup.cancelled': followupHumanDetail,
   'lifecycle.vf_followup.claimed': followupClaimedDetail,
   'lifecycle.vf_followup.lease_expired': followupLeaseExpiredDetail,
+  'lifecycle.vf_followup.reason_reentry_required': z.object({ kind: z.literal('apply'), attemptNo: z.number().int().min(0) }).strict(),
   'lifecycle.vf_followup.completed': followupCompletedDetail,
   'lifecycle.diagnostic.read': lifecycleDiagnosticReadDetailSchema,
   'lifecycle.excerpt.read': lifecycleExcerptReadDetailSchema,
@@ -284,7 +290,7 @@ export const LOG_LIFECYCLE_AUDIT_EVENT_DETAIL_SCHEMAS = {
   'lifecycle.validation_issue.occurrence_linked': issueOccurrenceDetail,
   'lifecycle.validation_issue.evidence_linked': issueEvidenceDetail,
   'lifecycle.validation_issue.files_attached': issueFilesAttachedDetail,
-  'lifecycle.validation_issue.file_deleted': issueFileDeletedDetail,
+  'lifecycle.validation_issue.file_deleted': attachmentDeletedDetail,
   'lifecycle.validation_issue.commented': discussionCommentDetail,
   'lifecycle.validation_issue.field_corrected': issueCorrectionDetail,
   'lifecycle.validation_issue.state_changed': issueStateChangedDetail,

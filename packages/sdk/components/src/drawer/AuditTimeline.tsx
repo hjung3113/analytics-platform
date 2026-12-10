@@ -1,12 +1,15 @@
 import { useEffect, useRef } from 'react';
-import { ChevronDown, FilePen, FilePlus2, FileX2, Loader2, RefreshCw, RotateCw, Trash2 } from 'lucide-react';
+import { Ban, ChevronDown, FilePen, FilePlus2, FileX2, Loader2, RefreshCw, RotateCw, Trash2 } from 'lucide-react';
 import { formatFeedTime, useI18n, useMessages, type AuditMore } from '@ap/kernel';
-import { Button, StatusBadge } from '@ap/ui';
+import { Button, cn, StatusBadge } from '@ap/ui';
 import { compareAuditEvents, type AuditEvent, type Text } from '@ap/contracts';
 import { COMPONENTS_MESSAGES } from '../messages';
+import { outcomeTone } from '../state/outcomePresentation';
 import { releaseFocusLater } from '../state/releaseFocusLater';
+import { StateMessageContent, useStateMessageBox } from '../StateView';
 
 const ICONS = { create: FilePlus2, update: FilePen, retire: FileX2, sync: RefreshCw, delete: Trash2 };
+const DENIAL_MESSAGE = { compact: true, tone: outcomeTone({ outcome: 'forbidden' }) };
 const ACTION_KEY = {
   create: 'auditActionCreate',
   update: 'auditActionUpdate',
@@ -39,17 +42,38 @@ export function AuditTimeline({ events, more, fields, actorName }: AuditTimeline
   const m = useMessages(COMPONENTS_MESSAGES);
   const buttonRef = useRef<HTMLButtonElement>(null);
   const captionRef = useRef<HTMLParagraphElement>(null);
+  const noticeRef = useRef<HTMLDivElement>(null);
   const itemRefs = useRef(new Map<string, HTMLLIElement>());
-  // Whether focus is on the button, kept by events: when the load ends the list the button is gone before the effect runs.
-  const buttonFocused = useRef(false);
+  // Remember which button held focus so its removal can hand focus to the result.
+  const buttonFocused = useRef<HTMLButtonElement | null>(null);
   const last = more?.last ?? null;
-  // After a load succeeds, focus moves to the first appended change — only if the user was still on the button (06 §26).
+  // Withdrawn access shows no change already read, whatever `events` the caller still holds.
+  const forbidden = more?.status === 'error' && more.error?.outcome === 'forbidden';
+  const denialBox = useStateMessageBox(DENIAL_MESSAGE);
+  const showsButton = !forbidden && events.length > 0 && more !== undefined && more.status !== 'end';
   useEffect(() => {
-    if (!last) return;
     const button = buttonRef.current;
-    if (button ? document.activeElement !== button : !buttonFocused.current) return;
-    (last.firstId ? itemRefs.current.get(last.firstId) : captionRef.current)?.focus();
-  }, [last]);
+    if (showsButton) {
+      if (!button || button.ownerDocument.activeElement !== button) return;
+    } else {
+      const focusedButton = buttonFocused.current;
+      buttonFocused.current = null;
+      if (!focusedButton) return;
+      const { activeElement, body } = focusedButton.ownerDocument;
+      if (activeElement && activeElement !== body) return;
+    }
+    if (forbidden) noticeRef.current?.focus();
+    else if (last) (last.firstId ? itemRefs.current.get(last.firstId) : captionRef.current)?.focus();
+  }, [forbidden, last, showsButton]);
+  // Same three slots as the paging markup below, so the status region stays mounted and announces the denial; it is the
+  // visible notice too, and the focus target.
+  if (forbidden) return <div className="space-y-3">
+    {null}
+    {null}
+    <div ref={noticeRef} role={denialBox.role} tabIndex={-1} className={cn(denialBox.className, 'outline-none focus-visible:ring-2 focus-visible:ring-focus-ring')}>
+      <StateMessageContent tone={DENIAL_MESSAGE.tone} icon={<Ban className="size-4" aria-hidden />} title={m('auditForbidden')} body={m('auditForbiddenBody')} />
+    </div>
+  </div>;
   if (!events.length) return <p className="rounded-md bg-surface-sunken p-3 text-xs text-text-secondary">{m('auditEmpty')}</p>;
   const sorted = [...events].sort(compareAuditEvents);
   const list = <ol aria-busy={more ? more.status === 'loading' : undefined} className="relative space-y-3 before:absolute before:bottom-2 before:left-[11px] before:top-2 before:w-px before:bg-border-subtle">
@@ -88,21 +112,19 @@ export function AuditTimeline({ events, more, fields, actorName }: AuditTimeline
   const endText = m('auditNoOlder');
   const loading = more.status === 'loading';
   const failed = more.status === 'error' ? more.error : null;
-  const forbidden = failed?.outcome === 'forbidden';
   const announcement = last && (last.added > 0 ? m(last.added === 1 ? 'auditLoadedMoreOne' : 'auditLoadedMoreMany', { count: last.added }) : '') + (more.status === 'end' ? `${last.added > 0 ? ' ' : ''}${endText}` : '');
   return <div className="space-y-3">
     {list}
     {more.status === 'end' ? (last && <p ref={captionRef} tabIndex={-1} className="t-caption text-text-muted outline-none focus-visible:ring-2 focus-visible:ring-focus-ring">{endText}</p>)
-      : forbidden ? <p className="t-caption text-text-secondary">{m('auditForbidden')}</p>
       : <div className="space-y-2">
         <Button ref={buttonRef} type="button" variant="secondary" size="sm" className="aria-disabled:cursor-not-allowed aria-disabled:opacity-50"
           aria-disabled={loading || undefined} aria-busy={loading || undefined}
-          onFocus={() => { buttonFocused.current = true; }}
+          onFocus={event => { buttonFocused.current = event.currentTarget; }}
           onBlur={event => {
             const node = event.currentTarget;
-            // A blur caused by removing the button leaves it disconnected, and a restore can focus it again; only a real departure clears the flag.
-            if (event.relatedTarget === null) releaseFocusLater(node, () => { buttonFocused.current = false; });
-            else buttonFocused.current = false;
+            if (event.relatedTarget === null) {
+              releaseFocusLater(node, () => { if (buttonFocused.current === node) buttonFocused.current = null; });
+            } else if (buttonFocused.current === node) buttonFocused.current = null;
           }}
           onClick={() => { if (!loading) more.load(); }}>
           {loading ? <Loader2 className="size-3.5 animate-spin" aria-hidden /> : failed ? <RotateCw className="size-3.5" aria-hidden /> : <ChevronDown className="size-3.5" aria-hidden />}
@@ -112,6 +134,6 @@ export function AuditTimeline({ events, more, fields, actorName }: AuditTimeline
           {m('auditLoadError')} <span className="t-mono">{t('correlationId')}: {failed.correlationId}</span>
         </p>}
       </div>}
-    <p role="status" className="sr-only">{last && <span key={last.seq}>{announcement}</span>}</p>
+    <div role="status" className="sr-only">{last && <span key={last.seq}>{announcement}</span>}</div>
   </div>;
 }

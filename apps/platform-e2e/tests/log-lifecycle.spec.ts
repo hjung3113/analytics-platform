@@ -173,9 +173,15 @@ test.describe('detail drawer keeps the reader’s place through a re-read (#3809
     await properties.getByRole('textbox', { name: '결정 사유 (한 줄)' }).fill('합성 재현 안 됨');
     // The reader is at the end of the body and activity: the place the re-read must not lose.
     await body.evaluate(element => { element.scrollTop = element.scrollHeight; });
-    const before = await body.evaluate(element => element.scrollTop);
-    expect(before).toBeGreaterThan(0);
+    expect(await body.evaluate(element => element.scrollTop)).toBeGreaterThan(0);
+    // The place is the body's offset when the write starts. The click's own scroll into view (Playwright retries it when the button
+    // is still moving) can shift the body before that, and the drawer then rightly keeps the shifted place.
+    await body.evaluate(element => element.ownerDocument.addEventListener('submit', () => {
+      (window as unknown as { __placeAtSubmit: number }).__placeAtSubmit = element.scrollTop;
+    }, { capture: true, once: true }));
     await properties.locator('form').getByRole('button', { name: '기각' }).click();
+    const before = await page.evaluate(() => (window as unknown as { __placeAtSubmit?: number }).__placeAtSubmit);
+    expect(before).toBeGreaterThan(0);
     await expect(drawer.locator('[data-detail-region="activity"]')).toContainText('합성 재현 안 됨');
     // Back at the place, clamped to the room the new content has (without the option the loading's clamp leaves it at 0).
     // Polled: the keeper writes on the frame after the content lands, so one read right after the text can be a frame early.

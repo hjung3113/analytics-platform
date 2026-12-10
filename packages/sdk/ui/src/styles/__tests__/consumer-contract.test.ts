@@ -241,3 +241,15 @@ it(
   },
   COMPILE_TIMEOUT,
 );
+
+// rq17 Q67 (#3764): StatusBadge's neutral dot and StatusBadgeFrame's muted dot share `bg-accent-neutral` (one tone table),
+// so the documented recipe must map it, not only the full `index.css` entry.
+it(
+  'documented imports emit the shared neutral status dot colour',
+  async () => {
+    const css = await compileConsumerCss(['bg-accent-neutral']);
+
+    expect(css).toContain('.bg-accent-neutral { background-color: rgb(var(--accent-neutral)); }');
+  },
+  COMPILE_TIMEOUT,
+);

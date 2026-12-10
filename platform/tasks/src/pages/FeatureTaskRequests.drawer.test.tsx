@@ -7,6 +7,8 @@ import { mountAt } from '../test-support';
 
 const REQUEST = '10000000-0000-4000-8000-000000000001';
 const MISSING = '10000000-0000-4000-8000-000000000099';
+/** The drawer header shows a UUID as its first eight characters and an ellipsis; the full id is the dialog's description. */
+const shown = (id: string) => `${id.slice(0, 8)}…`;
 const ACTOR = '20000000-0000-4000-8000-000000000001';
 const SYSTEM = '30000000-0000-4000-8000-000000000001';
 const TITLE = '설비 이력 조회 속도 개선';
@@ -92,8 +94,9 @@ it('closes an open request excluded by the applied reviewer filter and restores 
 
 it('keeps a missing ID until the user clears it and preserves the filters', async () => {
   mountAt(`/flow/task-requests?v=1&reviewer=me&focus=${MISSING}`);
-  const drawer = await screen.findByRole('dialog', { name: MISSING }, LAZY_MOUNT_WAIT);
-  expect(within(drawer).getByRole('heading', { name: MISSING }).className).toContain('t-mono');
+  const drawer = await screen.findByRole('dialog', { name: shown(MISSING) }, LAZY_MOUNT_WAIT);
+  expect(within(drawer).getByRole('heading', { name: shown(MISSING) }).className).toContain('t-mono');
+  expect(drawer.getAttribute('aria-description')).toBe(MISSING);
   expect(within(drawer).getByText('이 항목을 찾을 수 없습니다 — 삭제되었거나 볼 권한이 없습니다')).toBeTruthy();
   expect(within(drawer).getAllByRole('button').map(button => button.textContent || button.getAttribute('aria-label'))).toEqual(['상세 닫기', '선택 해제']);
   expect(new URLSearchParams(window.location.search).get('focus')).toBe(MISSING);
@@ -116,17 +119,17 @@ it.each([404, 403])('recovers an uppercase Task Request link after a %s denial',
     ? detailRead() : original(input, init));
 
   mountAt(`/flow/task-requests?v=1&focus=${focus}`);
-  const recovery = await screen.findByRole('dialog', { name: focus }, LAZY_MOUNT_WAIT);
+  const recovery = await screen.findByRole('dialog', { name: shown(focus) }, LAZY_MOUNT_WAIT);
   expect(within(recovery).getByRole('button', { name: '선택 해제' })).toBeTruthy();
   window.dispatchEvent(new Event('visibilitychange'));
   await waitFor(() => expect(detailRead).toHaveBeenCalledTimes(2));
-  expect(screen.getByRole('dialog', { name: focus })).toBe(recovery);
+  expect(screen.getByRole('dialog', { name: shown(focus) })).toBe(recovery);
 
   const title = '접근 복구 후 설비 이력 요청';
   await act(async () => detail.resolve(Response.json({ ...request, id, requested_outcome: title })));
   const drawer = await screen.findByRole('dialog', { name: title });
   expect(within(drawer).getByRole('link', { name: title })).toBeTruthy();
-  expect(screen.queryByRole('dialog', { name: focus })).toBeNull();
+  expect(screen.queryByRole('dialog', { name: shown(focus) })).toBeNull();
   expect(new URLSearchParams(window.location.search).get('focus')).toBe(focus);
 });
 
@@ -174,7 +177,7 @@ it('rechecks record access on full-page entry even while the queue row is cached
   expect(screen.queryByText('조회 이력')).toBeNull();
   await waitFor(() => expect(fetch.mock.calls.some(([url]) => String(url).endsWith(`/task-requests/${REQUEST}`))).toBe(true));
   await act(async () => detail.resolve(Response.json({ code: 'resource.not_found', message: 'Missing' }, { status: 404 })));
-  const recovery = await screen.findByRole('dialog', { name: REQUEST });
+  const recovery = await screen.findByRole('dialog', { name: shown(REQUEST) });
   expect(within(recovery).getByRole('button', { name: '선택 해제' })).toBeTruthy();
   expect(screen.queryByText(TITLE)).toBeNull();
   expect(screen.queryByText('조회 이력')).toBeNull();
@@ -278,7 +281,7 @@ it.each([
   expect(log.queryByText(closed)).toBeNull();
   if (denialStatus !== null) {
     const expectIdOnly = () => {
-      const recovery = within(screen.getByRole('dialog', { name: REQUEST }));
+      const recovery = within(screen.getByRole('dialog', { name: shown(REQUEST) }));
       expect(recovery.getAllByRole('button').map(button => button.textContent || button.getAttribute('aria-label'))).toEqual(['상세 닫기', '선택 해제']);
       expect(recovery.queryByRole('link')).toBeNull();
       expect(recovery.queryByText(TITLE)).toBeNull();
@@ -348,7 +351,7 @@ it('keeps the latest authorized queue or detail projection after a detached deni
   await screen.findByRole('dialog', { name: TITLE }, LAZY_MOUNT_WAIT);
   fireEvent.click(await screen.findByRole('combobox', { name: '검토자 필터' }));
   fireEvent.click(await screen.findByRole('option', { name: '내 검토 요청' }));
-  await screen.findByRole('dialog', { name: REQUEST });
+  await screen.findByRole('dialog', { name: shown(REQUEST) });
   window.dispatchEvent(new Event('visibilitychange'));
   await waitFor(() => expect(detailRead).toHaveBeenCalledTimes(2));
   await act(async () => recovery.resolve(Response.json(recoveredRow)));

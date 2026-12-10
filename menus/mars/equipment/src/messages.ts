@@ -38,6 +38,8 @@ export const EQUIPMENT_MESSAGES = {
   equipmentMasterChangeHistory: { ko: "변경 이력", en: "Change history" },
   equipmentMasterEquipmentList: { ko: "설비 목록", en: "Equipment list" },
   equipmentMasterEquipmentMasterList: { ko: "설비 마스터 목록", en: "Equipment master list" },
+  equipmentMasterMakerOptions: { ko: "설비사 옵션", en: "Maker options" },
+  equipmentMasterNoMakers: { ko: "선택한 범위에 설비사가 없습니다.", en: "No makers in the selected scope." },
   equipmentMasterCheckRowsToExportOrOpenThem: { ko: "행을 체크해 내보내거나 ‘선택 설비로 분석’으로 엽니다.", en: "Check rows to export or open them with ‘Analyze selected equipment’." },
   equipmentMasterView: { ko: "{equipmentId} 보기", en: "View {equipmentId}" },
   equipmentMasterView2: { ko: "보기", en: "View" },

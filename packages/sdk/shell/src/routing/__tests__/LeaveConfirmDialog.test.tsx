@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { StrictMode, useState } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { House } from 'lucide-react';
@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { groupId, spaceId, type Text } from '@ap/contracts';
 import { PlatformPage } from '@ap/components';
 import { createRegistry, I18nProvider, PlatformLink, PlatformProvider, useI18n, useUnsavedGuard, type UnsavedGuardOptions } from '@ap/kernel';
+import { useFormSurface } from '@ap/ui';
 import { useHostPlatform } from '@ap/kernel/host';
 import { memoryStorage, noContext, testAdapter, testSession, testSpace } from '@ap/kernel/testing';
 import { AppShell } from '../../frame/AppShell';
@@ -25,15 +26,20 @@ const draftMenu = registry.menus[0];
 const discard = vi.fn();
 /** `leaves` of the editor's guard; the default (leaving the menu) unless a test widens it. */
 let editorLeaves: UnsavedGuardOptions['leaves'];
+/** The editor's `navigate`, for a move no control starts (a timer, a socket message). */
+let moveWithoutStarter: (url: string) => void = () => {};
 function Editor({ message }: { message?: string | Text }) {
   const [draft, setDraft] = useState('');
+  const [starterGone, setStarterGone] = useState(false);
   useUnsavedGuard(draft !== '', { message, onDiscard: discard, leaves: editorLeaves });
   const { navigate } = useHostPlatform();
+  moveWithoutStarter = url => { navigate(url); };
   return <>
     <input aria-label="draft" value={draft} onChange={event => setDraft(event.target.value)} />
     <button onClick={() => navigate('/unknown?v=1')}>unknown destination</button>
     <button onClick={() => navigate('/mars/draft?v=1&view=2')}>same menu move</button>
     <button onClick={() => navigate('/mars/target?v=1')}>programmatic move</button>
+    <button disabled={starterGone} onClick={() => { navigate('/mars/target?v=1'); setStarterGone(true); }}>move that disables its button</button>
     <PlatformLink href="/mars/target?v=1">in-page target</PlatformLink>
   </>;
 }
@@ -150,10 +156,29 @@ describe('leave confirmation (06 §6.4, §26)', () => {
     await user.click(stay());
     await waitFor(() => expect(link).toHaveFocus());
   });
-  it('returns programmatic cancellation to main', async () => {
+  // §26: a cancelled move returns focus to the live control that started it, whatever usage `via` the move carries (#3763 C5).
+  it('returns a cancelled move to the button that started it', async () => {
     await dirty();
     const user = userEvent.setup();
-    await user.click(screen.getByRole('button', { name: 'programmatic move' }));
+    const starter = screen.getByRole('button', { name: 'programmatic move' });
+    await user.click(starter);
+    await user.click(stay());
+    await waitFor(() => expect(starter).toHaveFocus());
+  });
+  it('returns a cancelled move with no starting control to main', async () => {
+    await dirty();
+    act(() => {
+      (document.activeElement as HTMLElement | null)?.blur();
+      moveWithoutStarter('/mars/target?v=1');
+    });
+    await waitFor(() => expect(dialog()).toBeVisible());
+    await userEvent.setup().click(stay());
+    await waitFor(() => expect(screen.getByRole('main')).toHaveFocus());
+  });
+  it('returns a cancelled move to main when its starting control can no longer take focus', async () => {
+    await dirty();
+    const user = userEvent.setup();
+    await user.click(screen.getByRole('button', { name: 'move that disables its button' }));
     await user.click(stay());
     await waitFor(() => expect(screen.getByRole('main')).toHaveFocus());
   });
@@ -211,5 +236,53 @@ describe('leave confirmation (06 §6.4, §26)', () => {
     await waitFor(() => expect(window.location.pathname).toBe('/mars/target'));
     expect(discard).toHaveBeenCalledTimes(1);
     await waitFor(() => expect(screen.getByRole('heading', { name: '대상', level: 1 })).toHaveFocus());
+  });
+});
+
+
+describe('FormSurface navigation', () => {
+  function WriteForm({ onDiscard }: { onDiscard: () => void }) {
+    const [value, setValue] = useState('');
+    const { navigate } = useHostPlatform();
+    const surface = useFormSurface({
+      values: value,
+      defaults: '',
+      onSubmit: () => {},
+      onClose: onDiscard,
+    });
+    function navigateAfterLocalExit() {
+      surface.requestExit();
+      queueMicrotask(() => navigate('/mars/target?v=1'));
+    }
+    return (
+      <form {...surface.formProps}>
+        <input aria-label="Write" value={value} onChange={event => setValue(event.target.value)} />
+        <button type="button" onClick={navigateAfterLocalExit}>Leave from form</button>
+        {surface.confirmation}
+      </form>
+    );
+  }
+
+  it('holds navigation and unload, and replaces a local question with one host question', async () => {
+    const session = testSession(['platform:view']);
+    const onDiscard = vi.fn();
+    render(<StrictMode><I18nProvider><PlatformProvider registry={registry} adapter={testAdapter({ session: () => session })}>
+      <AppShell><WriteForm onDiscard={onDiscard} /></AppShell>
+    </PlatformProvider></I18nProvider></StrictMode>);
+    const user = userEvent.setup();
+    await user.type(screen.getByRole('textbox', { name: 'Write' }), 'draft');
+    expect(window.dispatchEvent(new Event('beforeunload', { cancelable: true }))).toBe(false);
+    await user.click(screen.getByRole('button', { name: 'Leave from form' }));
+    expect(screen.getAllByRole('alertdialog', { hidden: true })).toHaveLength(1);
+    expect(dialog()).toHaveAccessibleName('작성 중인 내용을 버릴까요?');
+    expect(within(dialog()).getByRole('button', { name: '계속 작성' })).toHaveFocus();
+    expect(window.location.pathname).toBe('/mars/draft');
+    await user.click(within(dialog()).getByRole('button', { name: '계속 작성' }));
+    expect(screen.getByRole('textbox', { name: 'Write' })).toHaveValue('draft');
+    expect(onDiscard).not.toHaveBeenCalled();
+    await user.click(sidebarTarget());
+    await user.click(within(dialog()).getByRole('button', { name: '버리기' }));
+    expect(onDiscard).toHaveBeenCalledTimes(1);
+    expect(window.location.pathname).toBe('/mars/target');
   });
 });

@@ -2,9 +2,9 @@ import type { ValidationIssueActivityEntry } from '@ap/feature-shared';
 import { type SQL, sql } from 'drizzle-orm';
 import type { Tx } from '../../../db/tx.js';
 import { isoInstantSql } from '../../../lib/pg-timestamp.js';
+import { attachmentArchivedSql } from '../../attachments/index.js';
 import type { Viewer } from '../../log-knowledge/index.js';
 import { projectVisibleSql, roundVisibleSql } from './access-visibility.js';
-import { issueFileDeletedSql } from './validation-issue-attachments.js';
 import { commentReferencesSql } from './validation-issue-references.js';
 
 export interface IssueFilters { projectId?: string | undefined; roundId?: string | undefined; states?: readonly string[] | undefined }
@@ -187,13 +187,13 @@ export async function readIssueActivity(
           where e.workspace_id = t.workspace_id and e.occurrence_id = t.id and e.created_at <= ${snapshot}::timestamptz))`,
     },
     // #3807 b (ADR-0182): the issue's attach / delete events with the file's name and size from its attachment row (the
-    // FK keeps it), never its storage key or hash. The issue's own ACL (`visibleIssue`) covers them. A file with a
-    // `deleted` event is named on none of its entries, whatever the snapshot: names can hold PII (ATT-04) and the admin
+    // FK keeps it), never its storage key or hash. The issue's own ACL (`visibleIssue`) covers them. An archived file
+    // is named on none of its entries, whatever the snapshot: names can hold PII (ATT-04) and the admin
     // delete exists for wrongly uploaded or sensitive files. The `deleted` entry carries its reason.
     attachment: {
       table: sql`log_lifecycle.validation_issue_attachment_event`,
       payload: sql`jsonb_build_object('actorId', t.actor_id, 'attachmentId', t.attachment_id, 'action', t.action, 'reason', t.reason)
-        || (select jsonb_build_object('fileName', case when ${issueFileDeletedSql(sql`t.workspace_id`, sql`t.attachment_id`)} then null else a.name end,
+        || (select jsonb_build_object('fileName', case when ${attachmentArchivedSql(sql`a`)} then null else a.name end,
             'sizeBytes', a.size_bytes)
           from voc.voc_attachments a where a.id = t.attachment_id)`,
     },

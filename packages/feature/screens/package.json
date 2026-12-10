@@ -99,6 +99,7 @@
     "zod": "3.25.76"
   },
   "devDependencies": {
+    "@ap/contracts": "workspace:*",
     "@ap/eslint-config": "workspace:*",
     "@ap/tsconfig": "workspace:*",
     "@tailwindcss/node": "4.3.3",

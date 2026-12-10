@@ -103,6 +103,7 @@ export function testAdapter(over: Partial<PlatformAdapter> = {}): PlatformAdapte
     listNotices: async () => refused,
     saveNotice: async () => refusedAction,
     deleteNotice: async () => refusedAction,
+    restoreNotice: async () => refusedAction,
     subscribe: () => () => {},
     ...over,
   };
@@ -154,3 +155,4 @@ export { createFakeShareSnapshotStore, type FakeShareSnapshotStore } from './sha
 export { createFakeSavedViewStore, testSavedView, testViewCapabilities, type FakeSavedViewStore } from './saved-view/fake-store';
 export { useLeaveRequest } from './platform/hooks';
 export { useSavedViews, type SavedViews } from './saved-view/useSavedViews';
+export { comparePanelQueryKeys } from './registry/panels';

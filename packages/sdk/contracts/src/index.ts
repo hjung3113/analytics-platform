@@ -7,6 +7,8 @@ export {
   DATA_FILE_UPLOAD_TIMEOUT_MS,
   dataFileContentMismatch,
   dataFileExtension,
+  detectTextPreviewDelimiter,
+  TEXT_PREVIEW_DELIMITER_BY_EXTENSION,
   PEOPLE_LOOKUP_MAX,
   PREFERENCE_KEY_PATTERN,
   PREFERENCE_KEYS_MAX,
@@ -14,6 +16,7 @@ export {
   PREFERENCE_VALUE_MAX_BYTES,
   UPLOAD_FILE_MAX_BYTES,
   UPLOAD_FILE_MAX_BYTES_BY_PROFILE,
+  UPLOAD_RELOGIN_REQUIRED,
 } from './adapter/service-ports.js';
 export type {
   CreateNoticeInput,
@@ -26,12 +29,13 @@ export type {
   PreferencesSnapshot,
   SaveNoticeInput,
   UpdateNoticeInput,
+  RestoreNoticeInput,
   UploadedFile,
   UploadFileInput,
   UploadFileProfile,
 } from './adapter/service-ports.js';
 export { clientCorrelationId } from './adapter/correlation.js';
-export { isUuid, randomUuidV4 } from './adapter/uuid.js';
+export { isUuid, randomUuidV4, shortId, shortUuidsIn } from './adapter/uuid.js';
 export * from './adapter/audit.js';
 export * from './adapter/audit-order.js';
 export * from './links/platform-inbound-link.js';
@@ -66,7 +70,7 @@ export { addressStateId, isAddressStateHref, ADDRESS_STATE_ID_PATTERN, ADDRESS_S
 export type { AddressMode, AddressStateOpened, AddressStateOpenResult, AddressStateStore } from './links/address-state.js';
 export { isShareSnapshotHref, isShareSnapshotInput, randomShareSnapshotId, SHARE_SNAPSHOT_HREF_MAX_BYTES, SHARE_SNAPSHOT_ID_PATTERN, SHARE_SNAPSHOT_LIVE_LIMIT, SHARE_SNAPSHOT_TTL_MS } from './links/share-snapshot.js';
 export type { ShareSnapshotInput, ShareSnapshotIssued, ShareSnapshotOpened, ShareSnapshotOpenFailure, ShareSnapshotOpenResult, ShareSnapshotStore } from './links/share-snapshot.js';
-export type { ApprovalAction, ApprovalRequestInfo, ChangeLine, ConditionSetDraft, ConditionSetView, DeniedSavedView, ExpectedVersion, GroupCapabilities, GroupMember, JsonValue, MenuView, MenuViewDraft, MigrateResult, OfficialViewSummarySource, PeopleSearch, SavedView, SavedViewBase, SavedViewContext, SavedViewDraft, SavedViewEntry, SavedViewKey, SavedViewKind, SavedViewListItem, SavedViewPatch, SavedViewStore, SavedViewSupport, ViewApproval, ViewCapabilities, ViewGroup, ViewGroupEntry, ViewSharing, ViewVisibility } from './links/saved-view.js';
+export type { ApprovalAction, ApprovalRequestInfo, ChangeLine, ConditionSetDraft, ConditionSetView, DeniedSavedView, ExpectedVersion, GroupCapabilities, GroupMember, JsonValue, MenuView, MenuViewDraft, MigrateResult, OfficialViewSummarySource, PeopleSearch, SavedView, SavedViewBase, SavedViewContext, SavedViewDeletionReceipt, SavedViewDraft, SavedViewEntry, SavedViewKey, SavedViewKind, SavedViewListItem, SavedViewPatch, SavedViewRestoreReceipt, SavedViewStore, SavedViewSupport, ViewApproval, ViewCapabilities, ViewGroup, ViewGroupEntry, ViewSharing, ViewVisibility } from './links/saved-view.js';
 export { CHART_CONFIG_COLORS, CHART_CONFIG_DECIMALS_MAX, CHART_CONFIG_FIELD_MAX, CHART_CONFIG_MEASURES_MAX, invalidChartConfig } from './links/chart-config.js';
 export type { ChartConfig, ChartConfigColor, ChartConfigMeasure, ChartValueFormat } from './links/chart-config.js';
 export { followHeldSets, heldSelectionProblem, PANEL_INSTANCES_MAX, PANEL_INSTANCE_INPUTS_MAX, PANEL_INSTANCE_TOKEN_MAX, invalidMenuViewPanels, panelOutputRef, readMenuViewPanels } from './links/menu-view-panels.js';
@@ -77,13 +81,13 @@ export * from './values/number.js';
 export { sha256Hex } from './values/sha256.js';
 export { EQUIPMENT_ID_MAX, EQUIPMENT_ID_PATTERN, isEquipmentId } from './values/equipment-id.js';
 
-export { PORT_INPUT_PATTERNS, AUDIT_TYPE_TOKEN, MENU_ID_PATTERN, FILTER_TEXT_PATTERN, invalidFilterText } from './adapter/input-patterns';
+export { PORT_INPUT_PATTERNS, AUDIT_TYPE_TOKEN, MENU_ID_PATTERN, FILTER_TEXT_PATTERN, invalidFilterText } from './adapter/input-patterns.js';
 
 export { pageConditionKeys, isRepeatedPageCondition } from './menu/page-conditions.js';
 export type { EndpointId, PageConditionCategory, PageConditions, PageConditionOption, PageConditionOptionSource, PageConditionOptionsResponse, PageConditionGroupedOptionsResponse, PageConditionTreeSource } from './menu/page-conditions.js';
 
-export type { AnalysisSelection, AnalysisSelectionShape, AnalysisSelectionUse, PanelBinding, PanelContextKey, PanelDeclaration, PanelInputBinding, PanelInputs, PanelOutputBinding } from './menu/panels';
-export { EQUIPMENT_SELECTION_DIMENSION } from './menu/panels';
+export type { AnalysisSelection, AnalysisSelectionShape, AnalysisSelectionUse, PanelBinding, PanelContextKey, PanelDeclaration, PanelInputBinding, PanelInputs, PanelOutputBinding } from './menu/panels.js';
+export { EQUIPMENT_SELECTION_DIMENSION } from './menu/panels.js';
 export { CHART_PANEL_DECIMALS, CHART_PANEL_KINDS, CHART_PANEL_OUTPUT_KEY, assignMappingSlot, chartFieldMeta, chartPanelProblem, chartPanelTitle, createChartPanel, mappingSlotProblem, nextChartPanelId, readChartPanel, readChartPanelDraft, sameChartConfig } from './menu/chart-fields.js';
 export type { ChartBreakdownDeclaration, ChartMeasureDeclaration, ChartPanelDecimals, ChartPanelDraft, ChartPermissionCheck, ChartPanelKind, ChartPanelProblem, ChartPanelProblemCode, MappingChip, MappingSlot, MenuChartFields, ReadChartPanel } from './menu/chart-fields.js';
 export { MIN_GROUP_WIDTH, MAX_GROUP_LABEL_LENGTH, MAX_VIEW_TABLES, MAX_TABLE_KEY_LENGTH, MAX_GROUP_BASIS_LENGTH, MAX_COLUMN_GROUPS, MAX_GROUP_ID_LENGTH, MAX_GROUP_MEMBERS, isStoredColumnGroupItem, isStoredColumnGroups, isTableViewStates } from './links/table-view-state.js';
@@ -91,3 +95,6 @@ export type { StoredColumnGroupItem, StoredColumnGroups, TableViewState } from '
 
 export { COMMENT_BODY_MAX, normalizeCommentDocument, type CommentDocumentResult } from './rich-content/comment-document.js';
 export type { RichContentDocument } from './rich-content/sanitize.js';
+
+export { PREVIEW_DELIMITERS, PREVIEW_ENCODINGS, PREVIEW_ERROR_CODES, type FilePreviewErrorCode, type FilePreviewRequest, type FilePreviewWindow } from './attachment-preview.js';
+export { ROW_REFERENCE_LIMITS, type RowReference, type RowReferenceRead } from './row-reference.js';

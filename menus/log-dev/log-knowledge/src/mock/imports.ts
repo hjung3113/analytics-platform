@@ -12,7 +12,7 @@
 import { validateFilters, type ColumnFilter, type FieldError } from '@ap/contracts';
 import { MockRequestError, defineMockAction, defineMockEndpoint, type AnyMockAction, type AnyMockEndpoint } from '@ap/mock-server';
 import {
-  IMPORT_APPLY_STATUSES, importApply, importCancel, importDetailEndpoint, importPaste, importResolve, importRowFilterSpecs, importValidate,
+  IMPORT_APPLY_STATUSES, MODEL_HEADER_ALIASES, importApply, importCancel, importDetailEndpoint, importPaste, importResolve, importRowFilterSpecs, importValidate,
   type ImportApplyCounts, type ImportApplyResult, type ImportApplyStatus, type ImportDetail, type ImportDetailParams, type ImportJobStatus, type ImportPlanState, type ImportRowView,
 } from '../endpoints';
 import { all, byId, insert, processIdsOf, setProcesses, toCodeKey, touch, type Rec } from './store';
@@ -23,9 +23,6 @@ const RESOLVE_MAX = 500;
 const CODE_MAX = 64;
 /** Rows one apply call works before it answers `applying` (the server's budget is time; a small count makes the loop visible). */
 export const MOCK_APPLY_BATCH = 40;
-const ALIASES = {
-  vendor: ['설비사명', '설비사', '메이커명', '메이커', '제조사', 'vendor_name'], model: ['모델명', '모델', 'model_name'], process: ['공정명', '공정', 'process_names'],
-} as const;
 const ambiguousFixtureName = 'alpha';
 
 type Cells = { vendor: string; model: string; processes: string[]; processesMapped: boolean };
@@ -79,9 +76,9 @@ function pasteRefusal(text: string): { errors: FieldError[] } | { header: string
   if (header.length > 50) return { errors: refusal('too_many_columns') };
   if (header.some(h => h === '')) return { errors: refusal('invalid_headers') };
   const mapping: Record<string, string> = {};
-  const fieldOf: [keyof typeof ALIASES, string][] = [['vendor', 'vendor_name'], ['model', 'model_name'], ['process', 'process_names']];
-  for (const [kind, field] of fieldOf) {
-    const found = header.filter(h => (ALIASES[kind] as readonly string[]).includes(h.toLowerCase()) || (ALIASES[kind] as readonly string[]).includes(h));
+  for (const field of ['vendor_name', 'model_name', 'process_names'] as const) {
+    const aliases: readonly string[] = MODEL_HEADER_ALIASES[field];
+    const found = header.filter(h => aliases.includes(h.toLowerCase()) || aliases.includes(h));
     if (found.length > 1) return { errors: refusal('duplicate_header', found) };
     if (found[0] !== undefined) mapping[field] = found[0];
   }

@@ -100,7 +100,7 @@ Behavior is pinned by `adapter.test.tsx` and `platform.*.test.tsx`: change the t
 ## Host entry and shared helpers
 
 - Root `usePlatform()` narrows the same runtime value to the menu surface `MenuPlatform` (a `Pick` in `platform.tsx`). When a menu needs a `HostPlatform` field, promote that field to `MenuPlatform`; never grant host import. `adapter` stays on the menu surface (console and audit ports, my-activity session generation).
-- `useSavedViews.tsx` — host saved-view hook (`@ap/kernel/host`, §21), the single gateway for shell store writes. Keep the write lifecycle and selected-version policy here; the hook JSDoc defines the behavior. `update` forwards a raw patch and `expectedVersion`; `saveToSelected` captures applied conditions and keeps the stored fields and page keys the menu does not support, plus an unchanged relative period (`overwritePatch` in `restore.ts`). Test: `__tests__/useSavedViews.test.tsx`.
+- `useSavedViews.tsx` — host saved-view hook (`@ap/kernel/host`, §21), the single gateway for shell store writes. Keep the write lifecycle and selected-version policy here. For delete Undo, `remove` forwards the receipt and `restore` uses the captured store after selector unmount. A confirmed delete or restore refreshes the active selector's lists even if the initiating selector was replaced within the same session. `update` forwards a raw patch and `expectedVersion`; `saveToSelected` captures applied conditions and keeps the stored fields and page keys the menu does not support, plus an unchanged relative period (`overwritePatch` in `restore.ts`). Test: `__tests__/useSavedViews.test.tsx`.
 - Copy rule: [components §23](../../../docs/contract/components.md#23-design-tokens), #2174.
 
 ## Verification
@@ -121,6 +121,7 @@ App integration tests (`@ap/platform-web`) verify Registry and URL with real men
 - **KRN-10** · `packages/sdk/kernel/src/platform/contexts.ts` · Recent links resolve with the current main Context, not the Context stored with the visit · opening a recent link must not restore another session's conditions · check: `packages/sdk/kernel/src/platform/__tests__/platform.recent-href.test.tsx`
 - **KRN-11** · `packages/sdk/kernel/src/saved-view/useSavedViews.tsx` · A late restore does not override a newer pick, and a late failure does not drop it · a slow answer would move the selection after the user chose · check: `packages/sdk/kernel/src/saved-view/__tests__/useSavedViews.test.tsx`
 - **KRN-12** · `packages/sdk/kernel/src/host.ts` · `useEndpointWatchRevision` changes only on a bump of a listed endpoint, and gives reordered or repeated ids one snapshot · any other change refetches every table that watches the list · check: `packages/sdk/kernel/src/query/__tests__/endpoint-watch.test.tsx`
+- **KRN-13** · `packages/sdk/kernel/src/platform/write-attempts.ts` · One store per Provider keeps generation-filtered write records and monotonic `epoch` / `done.seq` across session changes · a late answer would update another session, and resetting the counters would lose completion signals · check: `pnpm --filter @ap/kernel --filter @ap/components run test write-attempts.test.ts useWriteAttempts.test.tsx`
 
 ## Repository-side reading (not in the shipped README, #1603)
 

@@ -40,7 +40,7 @@ function makeRow(itemId: string, overrides: Partial<VfRow> = {}): VfRow {
     itemId, itemKind: 'single', reviewKind: 'defect_candidate', reviewState: 'decidable',
     stale: false, pending: true, waitingReason: 'undecided',
     currentDecision: null, previousDecision: null, decisionVersion: 0, validationIssueId: null,
-    confirmedDefect: false, staleReconfirmEligible: false, applyState: 'unapplied',
+    confirmedDefect: false, staleReconfirmEligible: false, applyState: 'unapplied', reasonReentryRequired: false,
     ...overrides,
   };
 }

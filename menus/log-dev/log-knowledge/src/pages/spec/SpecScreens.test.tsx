@@ -45,7 +45,24 @@ function mount(search = '', draft: Record<string, unknown> | null = null, id = m
   }, menuAction: async req => { writes.push(req); if (createInvalid && req.action === 'logKnowledge.specDraftCreate') return { outcome: 'invalid', fieldErrors: [{ path: ['modelId'], code: 'draft_exists' }] } as unknown as ActionResponse<never>; return saveInvalid ? { outcome: 'invalid', fieldErrors: [{ path: ['text'], code: 'malformed' }] } as unknown as ActionResponse<never> : (conflict ? { outcome: 'conflict', currentVersion: '2' } : { outcome: 'ok', data: { revisionId: rev, version: '2' }, version: '2' }) as unknown as ActionResponse<never>; } });
   return mountWith({ registry, adapter, ui: <SpecScreen params={{ modelId: id }} />, slot: true });
 }
+/** Text a person can see, excluding hidden descendants. */
+function visibleText(root: Element): string {
+  const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  let text = '';
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) if (!node.parentElement?.closest('[hidden]')) text += node.textContent;
+  return text;
+}
+
 describe('production model spec screen', () => {
+  it('opens a connected change by its existing link without printing the UUID', async () => {
+    mount('&module=ARM');
+    fireEvent.click(await screen.findByRole('button', { name: 'Move' }));
+    const link = await screen.findByRole('button', { name: /변경점 보기/ });
+    expect(link.textContent).not.toContain(change.id);
+    fireEvent.click(link);
+    await waitFor(() => expect(new URLSearchParams(window.location.search).get('change')).toBe(change.id));
+  });
+
   it.each([
     [{ computable: false, reason: 'no_catalog' }, '명세 커버리지 계산 불가', '검증 규칙 카탈로그를 아직 받지 못했습니다'],
     [{ computable: true, counts: { no_rule: 3, unsupported: 0, unknown: 0, partial: 0, covered: 5, total: 8 }, coverageDigest: 'd' }, '규칙 없음 3 · 요구사항 8', '통과가 아니라 구성 정보입니다'],
@@ -105,6 +122,15 @@ describe('production model spec screen', () => {
     fireEvent.click(await screen.findByRole('option', { name: '1. v1.0' }));
     await waitFor(() => expect(queries.some(q => q.endpoint === 'logKnowledge.modelSpec' && (q.params as Record<string, unknown>).softwareId === sw)).toBe(true));
     expect(window.location.search).toContain(`software=${sw}`);
+  });
+  it('shortens a missing relation endpoint UUID in the event drawer', async () => {
+    const targetEventId = 'af038e23-68bd-4da9-b2f3-43cbe63a256c';
+    result = ok({ ...spec, relations: [{ id: 'rel', sourceEventId: 'e1', targetEventId, predicate: 'before', ruleRef: null }] });
+    mount('&module=ARM');
+    fireEvent.click(await screen.findByRole('button', { name: 'Move' }));
+    const drawer = await screen.findByRole('dialog', { name: 'Move' });
+    expect(within(drawer).getByText(/Move → af038e23…/).getAttribute('title')).toBe(`e1 → ${targetEventId}`);
+    expect(drawer.textContent).not.toContain(targetEventId);
   });
   it('opens the change tab, filters revalidation and preserves URL state', async () => {
     mount('&tab=changes'); await screen.findByText('ARM/MOVE');
@@ -327,7 +353,7 @@ describe('production model spec screen', () => {
   });
   it.each(['empty', 'loading', 'error', 'forbidden'] as const)('renders the %s state', async state => {
     result = state === 'empty' ? ok(null) : state === 'loading' ? null : { ...ok(null), outcome: state === 'forbidden' ? 'forbidden' : 'error' };
-    mount(); expect(await screen.findByText({ empty: '발행된 모델 명세가 없습니다', loading: '명세를 불러오는 중…', error: '명세를 불러오지 못했습니다', forbidden: '명세를 볼 권한이 없습니다' }[state])).toBeTruthy();
+    mount(); expect(await screen.findByText({ empty: '발행된 모델 명세가 없습니다', loading: '명세를 불러오는 중…', error: '데이터를 불러오지 못했습니다', forbidden: '이 Scope에 접근 권한이 없습니다' }[state])).toBeTruthy();
   });
 
   // #1496 U1: a valid model without a published spec still shows why its coverage cannot be computed.
@@ -419,7 +445,7 @@ describe('production model spec screen', () => {
     mount('&tab=changes');
     await screen.findAllByText('ARM/MOVE');
     expect(screen.queryByRole('button', { name: /대체 기록/ })).toBeNull();
-    expect(screen.getAllByText(/00000007-0000-4000-8000-000000000002/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/대체 기록: 00000007…/).length).toBeGreaterThan(0);
   });
 
   it.each(['ko', 'en'] as const)('uses shared list notation in revision history (%s)', async lang => {
@@ -428,9 +454,9 @@ describe('production model spec screen', () => {
     revisions = [{ ...spec.revision, eventCount: spec.events.length }];
     mount('&tab=history');
     const history = await screen.findByRole('tabpanel', { name: lang === 'ko' ? 'Revision 이력' : 'Revision history' });
-    // The publisher is a person label since rq12 Q47 («사용자 admin»: the lookup knows no name for the fixture id).
-    const line = `${lang === 'ko' ? '사용자' : 'User'} admin · 2026-11-01 09:00`;
-    expect(await within(history).findByText((_, node) => node?.tagName === 'P' && node.textContent === line)).toBeTruthy();
+    // The lookup knows no name, and the fixture id is shorter than the Kernel's prefix limit.
+    const line = `${lang === 'ko' ? '이름 확인 불가' : 'Name unavailable'} · 2026-11-01 09:00`;
+    expect(await within(history).findByText((_, node) => node?.tagName === 'P' && visibleText(node) === line)).toBeTruthy();
   });
 
   // UX C3: every dialog names its close button in the active language.
@@ -496,8 +522,11 @@ describe('production model spec screen', () => {
 describe('people on the model spec', () => {
   const PUBLISHER = '0000000a-0000-4000-8000-000000000001', EARLIER = '0000000a-0000-4000-8000-000000000002';
   const AUTHOR = '0000000a-0000-4000-8000-000000000003', UNNAMED = 'bbbbbbbb-0000-4000-8000-000000000004';
-  /** The person element of `scope` whose title is `id`, once its label is `text`. */
-  const person = (scope: HTMLElement, id: string, text: string) => waitFor(() => expect(scope.querySelector(`[title="${id}"]`)?.textContent).toBe(text));
+  function expectPlainName(name: HTMLElement) {
+    expect(name.hasAttribute('tabindex')).toBe(false);
+    expect(name.hasAttribute('title')).toBe(false);
+    expect(name.hasAttribute('aria-describedby')).toBe(false);
+  }
 
   it('names the publisher in the header and each publisher in the Revision history, and keeps — for a draft without one', async () => {
     people = { [PUBLISHER]: '한지우', [EARLIER]: '강민서' };
@@ -508,20 +537,33 @@ describe('people on the model spec', () => {
     ];
     mount('&tab=history');
     const header = (await screen.findByText('발행자')).closest('dl')!;
-    await person(header, PUBLISHER, '한지우');
+    const publisher = await within(header).findByText('한지우');
     const history = await screen.findByRole('tabpanel', { name: 'Revision 이력' });
-    await person(history, EARLIER, '강민서');
+    const earlier = await within(history).findByText('강민서');
     expect(within(history).getByText('— · —')).toBeTruthy();
     for (const id of [PUBLISHER, EARLIER]) expect(document.body.textContent).not.toContain(id);
+    expectPlainName(publisher);
+    expectPlainName(earlier);
   });
 
-  it('names each change author, and one without a name as «사용자 xxxxxxxx», with the id as its title', async () => {
+  it('names each change author, and one without a name as «사용자 xxxxxxxx»', async () => {
     people = { [AUTHOR]: '윤도현' };
     extraChanges = [{ ...change, id: '00000007-0000-4000-8000-000000000005', createdBy: AUTHOR }, { ...change, id: '00000007-0000-4000-8000-000000000006', createdBy: UNNAMED }];
     mount('&tab=changes');
     const changes = await screen.findByRole('region', { name: 'SW 순서별 변경점' });
-    await person(changes, AUTHOR, '윤도현');
-    await person(changes, UNNAMED, '사용자 bbbbbbbb');
+    expectPlainName(await within(changes).findByText('윤도현'));
+    expectPlainName(await within(changes).findByText('사용자 bbbbbbbb'));
     for (const id of [AUTHOR, UNNAMED]) expect(changes.textContent).not.toContain(id);
+  });
+
+  it('renders repeated change author names as plain text (#3764)', async () => {
+    people = { [AUTHOR]: '윤도현' };
+    extraChanges = [AUTHOR, AUTHOR, UNNAMED].map((createdBy, index) => ({ ...change, id: `00000007-0000-4000-8000-00000000001${index}`, createdBy }));
+    mount('&tab=changes');
+    const changes = await screen.findByRole('region', { name: 'SW 순서별 변경점' });
+    const names = await within(changes).findAllByText('윤도현');
+    expect(names).toHaveLength(2);
+    names.forEach(expectPlainName);
+    expectPlainName(within(changes).getByText('사용자 bbbbbbbb'));
   });
 });

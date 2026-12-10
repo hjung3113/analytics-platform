@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "Claim body. Not strict: the server reads `engineProfiles` and `carriedDecisions` and ignores every other field.",
+  "type": "object",
+  "properties": {
+    "engineProfiles": {
+      "uniqueItems": true,
+      "minItems": 1,
+      "maxItems": 20,
+      "type": "array",
+      "items": {
+        "minLength": 1,
+        "maxLength": 200,
+        "pattern": "^[^\\u0000]*$",
+        "description": "Exact engine profile reference. NUL and lone UTF-16 surrogates are invalid.",
+        "type": "string"
+      }
+    },
+    "decisionProvenance": {
+      "description": "Declaration field. The server accepts this field and ignores it today: it reads `carriedDecisions` and `engineProfiles`. Only the boolean true declares it; an absent field or any other value is accepted and leaves it undeclared."
+    },
+    "carriedDecisions": {
+      "description": "Capability declaration. Only the boolean true declares it; an absent field or any other value is accepted and leaves it undeclared. The server reads this declaration: a claim without it does not receive an apply that holds a carried decision."
+    }
+  },
+  "additionalProperties": {}
+}

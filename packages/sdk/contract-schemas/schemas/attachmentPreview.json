@@ -109,6 +109,18 @@
             ],
             "additionalProperties": false
           }
+        },
+        "resume": {
+          "anyOf": [
+            {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 512
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [

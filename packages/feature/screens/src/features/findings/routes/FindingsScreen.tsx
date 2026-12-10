@@ -33,13 +33,14 @@ import {
   useScopedEmptyListPermission,
 } from '../../../lib/cross-system/useListDenial';
 import { formatCount } from '../../../lib/format/count';
-import { formatShortDate } from '../../../lib/format/datetime';
+import { FeatureTimestamp } from '../../../components/FeatureTimestamp';
 import { useHostSeam } from '../../../lib/host/host-seam';
 import { useHostSearchWriter } from '../../../lib/host/useHostSearchWriter';
 import { useAnalyticsAreaFilterLabel } from '../../../lib/useAnalyticsAreaFilterLabel';
 import { useCommittedSearchDraft } from '../../../lib/useCommittedSearchDraft';
 import type { FindingDto } from '@ap/feature-shared';
 import { OutlineBadge } from '../../../ui/index';
+import { FindingStatusBadge } from '../components/FindingStatusBadge';
 import {
   ActiveFilterBar,
   type AvatarUser,
@@ -376,7 +377,7 @@ function FindingsListShell({
               onCommit={commit}
             />
           ),
-          title: 'Findings',
+          title: GLOSSARY.finding,
           subtitle: 'VOC 근거에서 실행 후보로 승격된 Finding을 검토합니다.',
         },
       } : {})}
@@ -534,8 +535,8 @@ function FindingsListBody({
       {!isReadDenied ? (
         <div className="border-b border-border-subtle px-5 py-3">
           <div className="flex items-center justify-between">
-            <h3 className="text-xs font-semibold uppercase tracking-wide text-text-muted">
-              Finding 목록
+            <h3 className="text-xs font-semibold text-text-muted">
+              {GLOSSARY.findingList}
             </h3>
             {isSuccess && !isPending && !isError && total !== undefined ? (
               <span className="text-xs text-text-muted">{formatCount(total)}</span>
@@ -662,23 +663,11 @@ function FindingRow({
                 : GLOSSARY.unassigned}
           </span>
           {dot()}
-          <span>{formatShortDate(finding.created_at)}</span>
+          <span><FeatureTimestamp at={finding.created_at} notation="list" /></span>
         </>
       }
       trailing={owner !== null ? <UserAvatar user={owner} size="sm" /> : null}
     />
-  );
-}
-
-function FindingStatusBadge({
-  status,
-}: {
-  status: FindingDto['status'];
-}): React.ReactElement {
-  return (
-    <OutlineBadge data-testid={`finding-status-badge-${status}`}>
-      {FINDING_STATUS_LABELS[status]}
-    </OutlineBadge>
   );
 }
 

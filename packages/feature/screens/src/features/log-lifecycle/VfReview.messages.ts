@@ -1,5 +1,5 @@
 import { sharedText } from './messages';
-import type { VfOverview } from './VfReview.types';
+import type { VfBlock, VfOverview } from './VfReview.types';
 import type { HostText } from '../../lib/host/host-text';
 
 const noSnapshot = { ko: '이 시도의 로그 검증 항목이 없습니다.', en: 'No log validation items for this attempt.' };
@@ -14,6 +14,7 @@ const filters = {
 } as const;
 const applyUpdate = { ko: '적용 갱신 필요', en: 'Apply update needed' };
 const reasonRequired = { ko: '결정 사유를 입력해 주세요.', en: 'Enter a decision reason.' };
+const reasonReentryRequired = { ko: '사유 다시 입력 필요', en: 'Re-enter decision reason' };
 const cancelReasonRequired = { ko: reasonRequired.ko, en: 'Enter a cancellation reason.' };
 
 export const vfText = {
@@ -26,6 +27,7 @@ export const vfText = {
   decidedBy: { ko: '결정자', en: 'Decided by' },
   decidedAt: { ko: '결정 시각', en: 'Decided at' },
   filters,
+  reasonReentryRequired,
   missing: { ko: '빠진 항목 · 이전 결정', en: 'Missing · Previous decision' },
   staleItem: { ko: '근거 변경 · 다시 결정', en: 'Evidence changed · Re-decide' },
   gone: {
@@ -126,6 +128,10 @@ export const vfText = {
   previous: sharedText.previous,
   next: sharedText.next,
   page: (n: number): HostText => ({ ko: `${n}페이지`, en: `Page ${n}` }),
+  /** A withdrawn target's short reason for the summary line when the host gave no outcome name. */
+  withdrawnShort: { denied: { ko: '권한 없음', en: 'no access' }, hidden: { ko: '볼 수 없음', en: 'not available' } } satisfies Record<VfBlock, HostText>,
+  /** The summary line's name when its read did not answer, before the outcome's short name: «로그 검증 · 권한 없음». */
+  summaryName: { ko: '로그 검증', en: 'Log validation' },
   summary: ({ counts, updateNeeded }: VfOverview): HostText => ({
     ko: [
       `로그 검증 ${filters.pending.ko} ${counts.pending}`, `${filters.stale.ko} ${counts.stale}`, ...(updateNeeded ? [applyUpdate.ko] : []),
@@ -161,6 +167,7 @@ export const vfText = {
     failed: { ko: '실패', en: 'Failed' },
     expired: { ko: '만료', en: 'Expired' },
     cancelled: { ko: '취소됨', en: 'Cancelled' },
+    reason_reentry_required: reasonReentryRequired,
   },
   unchanged: { ko: '변경 없음', en: 'Unchanged' },
   late: { ko: '지연 반영', en: 'Applied late' },
@@ -221,6 +228,7 @@ export const vfText = {
   failureCode: (code: string): HostText => ({ ko: `작업자 오류 코드: ${code}`, en: `Worker error code: ${code}` }),
   report: { ko: '보고서 열기', en: 'Open report' },
   reportUnavailable: { ko: '보고서 이용 불가', en: 'Report unavailable' },
+  copyReportLocation: { ko: '보고서 위치 복사', en: 'Copy report location' },
   reportRefUnavailable: (locator: string): HostText => ({
     ko: `${locator} · 보고서 이용 불가`,
     en: `${locator} · Report unavailable`,

@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { I18nProvider, PlatformProvider, createRegistry } from '@ap/kernel';
 import { memoryStorage, noContext, testAdapter, testSession, testSpace } from '@ap/kernel/testing';
 import { groupId, groupPage, spaceId, type ApiResponse, type GroupedPageResult, type TableQuery } from '@ap/contracts';
+import { SearchInput } from '@ap/ui';
 import { PlatformDataTable, type PlatformColumn } from '../PlatformDataTable';
 import { stubCompactTableGeometry } from '../../testing';
 import { PageDensityProvider } from '../../pageDensity';
@@ -62,6 +63,14 @@ function Harness(p: { load?: ReturnType<typeof makeLoad>; subtitle?: string; sea
 const toolbar = () => document.querySelector('[data-table-toolbar]') as HTMLElement;
 
 describe('PlatformDataTable one-line toolbar (1217c)', () => {
+  it.each([false, true])('defaults the quick search to toolbar size (workspace panel: %s)', async (inPanel) => {
+    const table = <Harness search={<SearchInput aria-label="Search rows" onValueChange={vi.fn()} />} />;
+    render(inPanel ? <InWorkspacePanelProvider value>{table}</InWorkspacePanelProvider> : table);
+    await screen.findByText(/1\/1/);
+
+    expect(within(toolbar()).getByRole('searchbox', { name: 'Search rows' })).toHaveAttribute('data-size', 'toolbar');
+  });
+
   it('lists title, search, 그룹, 표 크기, 컬럼, 복사, 내보내기 in that order; every control is a 32px (h-8) toolbar control; ▾ only on menus', async () => {
     render(<Harness subtitle="설명 문장" search={<input aria-label="검색" />} />);
     await screen.findByText(/1\/1/);

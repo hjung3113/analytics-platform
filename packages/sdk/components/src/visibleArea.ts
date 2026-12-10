@@ -1,6 +1,7 @@
 import { useLayoutEffect, useState, type RefObject } from 'react';
 
-function isScrollable(element: Element): boolean {
+/** Whether `element` scrolls on its own vertically (its computed `overflow-y`). */
+export function isScrollable(element: Element): boolean {
   return /(auto|scroll|overlay)/.test(getComputedStyle(element).overflowY);
 }
 
@@ -107,6 +108,40 @@ export function revealInScrollContainer(element: HTMLElement, workspaceRoot: HTM
   else if (rectBottom > bottom) container.scrollTop += Math.min(rectBottom - bottom, rectTop - top);
 }
 
+/**
+ * The visible band of `container` (the document when `null`): below the sticky page chrome when it is the page's scroll container, above
+ * `bottomInset`. Viewport coordinates.
+ */
+function visibleBand(container: HTMLElement | null, chrome: number, bottomInset = 0): { top: number; bottom: number } {
+  const scrollportTop = container ? container.getBoundingClientRect().top + container.clientTop : 0;
+  return { top: scrollportTop + chrome, bottom: scrollportTop + (container?.clientHeight ?? window.innerHeight) - bottomInset };
+}
+
+/** The scroll change that shows `rect` within `band` with the least movement (`nearest`); 0 when it shows already or spans the band. */
+function nearestRevealDelta(rect: Pick<DOMRect, 'top' | 'bottom'>, band: { top: number; bottom: number }): number {
+  if (band.top >= band.bottom) return 0;
+  const above = rect.top - band.top;
+  const below = rect.bottom - band.bottom;
+  if (above < 0 && below < 0) return Math.max(above, below);
+  if (below > 0 && above > 0) return Math.min(above, below);
+  return 0;
+}
+
+/**
+ * The scroll change that shows `focused` when the place just written to `container` leaves it entirely hidden (the `revealFocused`
+ * calculation); 0 when some of it shows or it has no layout box. Read after the write, so it measures where the browser put the place,
+ * clamped to the room the content has, not where the offset asked for.
+ */
+function hiddenFocusDelta(container: HTMLElement, focused: HTMLElement): number {
+  const rect = focused.getBoundingClientRect();
+  if (rect.height === 0 && rect.width === 0) return 0;
+  const page = focused.closest<HTMLElement>('[data-platform-page]');
+  const chrome = page && scrollContainerOf(page) === container && !stickyChromeOf(page).some(row => row.contains(focused)) ? stickyChromeHeight(page) : 0;
+  const band = visibleBand(container, chrome);
+  if (rect.bottom > band.top && rect.top < band.bottom) return 0;
+  return nearestRevealDelta(rect, band);
+}
+
 /** Reveals a focused element vertically and within horizontal scrollers, starting with the nearest containers. Reads layout. */
 export function revealFocused(element: HTMLElement, options?: {
   bottomInset?: (container: HTMLElement) => number;
@@ -119,18 +154,10 @@ export function revealFocused(element: HTMLElement, options?: {
   const chrome = stickyChromeOf(page).some(row => row.contains(element)) ? 0 : stickyChromeHeight(page);
   for (let container = scrollContainerOf(element); ; container = scrollContainerOf(container)) {
     const scroller = container ?? document.scrollingElement ?? document.documentElement;
-    const scrollportTop = container ? container.getBoundingClientRect().top + container.clientTop : 0;
-    const top = scrollportTop + (container === pageContainer ? chrome : 0);
-    const bottom = scrollportTop + (container?.clientHeight ?? window.innerHeight)
-      - (scroller instanceof HTMLElement ? options?.bottomInset?.(scroller) ?? 0 : 0);
+    const band = visibleBand(container, container === pageContainer ? chrome : 0, scroller instanceof HTMLElement ? options?.bottomInset?.(scroller) ?? 0 : 0);
     // Read again at each ancestor because the inner scroll may have moved the field.
-    const rect = getRect();
-    if (top < bottom) {
-      const above = rect.top - top;
-      const below = rect.bottom - bottom;
-      if (above < 0 && below < 0) scroller.scrollTop += Math.max(above, below);
-      else if (below > 0 && above > 0) scroller.scrollTop += Math.min(above, below);
-    }
+    const delta = nearestRevealDelta(getRect(), band);
+    if (delta !== 0) scroller.scrollTop += delta;
     if (!container) break;
   }
   revealHorizontally(element, getRect);
@@ -159,40 +186,128 @@ export function alignUnderChrome(element: HTMLElement, workspaceRoot: HTMLElemen
   container.scrollTop += element.getBoundingClientRect().top - top;
 }
 
+/** The presses that mean the user has taken over a scroll area: a scroll follow ends on any of them inside the area. */
+export const USER_SCROLL_INPUT = ['wheel', 'touchstart', 'keydown', 'pointerdown'] as const;
+
+/**
+ * How long a follow keeps writing: a number of retry frames after the first write, or a time counted frame by frame from the first frame.
+ * A frame counts for at most `MAX_FRAME_MS`, so a main-thread stall does not use up the window.
+ */
+export type FollowLimit = { frames: number } | { ms: number };
+
+/** The most one frame adds to a time window: a long gap between frames is a stall of the page, not time the reader spent watching. */
+const MAX_FRAME_MS = 50;
+/**
+ * How long a follow waits for content that is still arriving (`waitWhile`), on the clock from the follow's start: a part that never answers
+ * does not keep a frame loop running. After it the follow's own limit runs as usual.
+ */
+const MAX_WAIT_MS = 30_000;
+
+/**
+ * Why a follow ended by itself, and whether the wait for arriving content (`waitWhile`) had run out first. `reached`: the offset holds.
+ * `gaveWay`: it moved to show the focused element (`keepInView`). `expired`: its limit ran out short of the offset. `input`: the user took
+ * over in the element. `detached`: the element left the document. A follow the caller stops reports nothing; the caller knows.
+ */
+export type FollowEnd = { reason: 'reached' | 'gaveWay' | 'expired' | 'input' | 'detached'; waitedOut: boolean };
+
+/**
+ * Puts `element` at `offset` and keeps it there while its content is still growing. The browser clamps `scrollTop` to the scroll room that
+ * exists when it is written, so this writes now and again each frame until the offset has held through a frame after the write that reached
+ * it (so a layout change or a late focus right after it is still seen; not while `waitWhile` says content is still arriving, which can
+ * grow above the place and make the browser's scroll anchoring move the offset), `until` has passed, the element has left the
+ * document, or the user takes over: a wheel, touch, key or pointer press inside the element (seen in the capture phase, so a child that
+ * stops the event still counts).
+ *
+ * Each frame writes before it checks the limit: a frame limit ends right after its last retry write, and the frame that ends a time window
+ * still writes, so content that arrived during a stall gets its write. While `waitWhile` says content is still arriving, frames keep writing
+ * but do not count toward the limit, until `MAX_WAIT_MS` after the start (the first frame after that deadline ends the wait, also after a
+ * stall). `takeOverFrom: 'frame'` listens for user input only from the first frame, so the press that started the follow (still bubbling
+ * to the element) does not end it. `keepInView` names the element that has focus in this scroll area: when the place as written (clamped by
+ * the browser to the room there is) hides it entirely, the follow moves to the nearest offset that shows it and ends there; while it shows,
+ * the follow goes on as the room grows. `onEnd` runs once when the follow ends by itself, with the reason (`FollowEnd`); never after the
+ * returned stop.
+ */
+export function followScrollOffset(element: HTMLElement, offset: number, { until, takeOverFrom = 'start', waitWhile, keepInView, onEnd }: {
+  until: FollowLimit; takeOverFrom?: 'start' | 'frame'; waitWhile?: () => boolean; keepInView?: () => HTMLElement | null;
+  onEnd?: (end: FollowEnd) => void;
+}): () => void {
+  let frame = 0;
+  let done = false;
+  let listening = false;
+  let framesLeft = 'frames' in until ? until.frames : 0;
+  let elapsed = 0;
+  let previous: number | null = null;
+  let waitedOut = false;
+  const waitDeadline = performance.now() + MAX_WAIT_MS;
+  const stop = () => {
+    done = true;
+    if (frame) cancelAnimationFrame(frame);
+    frame = 0;
+    if (listening) for (const type of USER_SCROLL_INPUT) element.removeEventListener(type, takenOver, { capture: true });
+  };
+  function end(reason: FollowEnd['reason']) {
+    if (done) return;
+    stop();
+    onEnd?.({ reason, waitedOut });
+  }
+  function takenOver() { end('input'); }
+  const listen = () => {
+    listening = true;
+    for (const type of USER_SCROLL_INPUT) element.addEventListener(type, takenOver, { capture: true, passive: true });
+  };
+  const holds = () => Math.abs(element.scrollTop - offset) <= 1;
+  const over = (now: number) => {
+    const frameMs = Math.min(now - (previous ?? now), MAX_FRAME_MS);
+    previous = now;
+    if (!waitedOut && waitWhile?.()) {
+      if (now < waitDeadline) return false;
+      waitedOut = true;
+    }
+    // A frame limit ends right after its last allowed write; a time window ends after the write of the frame that passes it.
+    if ('frames' in until) return --framesLeft <= 0;
+    elapsed += frameMs;
+    return elapsed > until.ms;
+  };
+  /** Writes the offset; when the place the browser lands on hides the focused element entirely, moves to show it. True when it did. */
+  const write = () => {
+    element.scrollTop = offset;
+    const focused = keepInView?.();
+    const delta = focused ? hiddenFocusDelta(element, focused) : 0;
+    if (delta !== 0) element.scrollTop += delta;
+    return delta !== 0;
+  };
+  const step = (now: number) => {
+    frame = 0;
+    if (!element.isConnected) return end('detached');
+    if (!listening) listen();
+    // Reached only when the place held through a whole frame since the last write: a write that reaches it now is followed for one more
+    // frame, which sees a layout change or a late focus after it.
+    const heldThrough = holds();
+    // Measured also once the place holds (the content may have moved focus since the last write); a focus it hid shows now, and stays.
+    if (write()) return end('gaveWay');
+    // Content still arriving can grow above the place and the browser's scroll anchoring then moves the offset with it: the follow goes
+    // on, writing the place back, until the content has answered (or the wait ran out) and the place has held through a frame since.
+    const arriving = !waitedOut && waitWhile?.() && now < waitDeadline;
+    if (heldThrough && !arriving) return end('reached');
+    // The last allowed write: its own result tells reached from expired.
+    if (over(now)) return end(holds() ? 'reached' : 'expired');
+    frame = requestAnimationFrame(step);
+  };
+  write();
+  if (takeOverFrom === 'start') listen();
+  frame = requestAnimationFrame(step);
+  return stop;
+}
+
 /** How many animation frames a scroll restore keeps trying while the page is still shorter than the saved offset. */
 const RESTORE_FRAMES = 12;
 
 /**
- * Puts `container` back at `offset` after a layout change that shrank it (the maximize box). The browser clamps `scrollTop` to the scroll room that
- * exists when it is written, and the dock engine re-fits its rows after the commit, so a short page (collapsed query bar) can clamp the write to 0.
- * Writes now, then retries each frame until the offset holds or `RESTORE_FRAMES` have passed. A wheel, touch, key or pointer press on the container
- * after the first frame (seen in the capture phase, so a child that stops the event still counts) means the user has taken over and ends the retries. Returns a cancel function.
+ * Puts `container` back at `offset` after a layout change that shrank it (the maximize box): the dock engine re-fits its rows after the
+ * commit, so a short page (collapsed query bar) can clamp the first write to 0. A follow of `RESTORE_FRAMES` frames; the key press or click
+ * that triggered the restore (Escape, the restore button) is often still bubbling to the container, so user input counts from the first
+ * frame. Returns a cancel function.
  */
 export function restoreScrollOffset(container: HTMLElement, offset: number): () => void {
-  let frame = 0;
-  let stopped = false;
-  const takeOver = () => stop();
-  const stop = () => {
-    stopped = true;
-    if (frame) cancelAnimationFrame(frame);
-    for (const type of ['wheel', 'touchstart', 'keydown', 'pointerdown']) container.removeEventListener(type, takeOver, { capture: true });
-  };
-  container.scrollTop = offset;
-  let left = RESTORE_FRAMES;
-  let watching = false;
-  const step = () => {
-    frame = 0;
-    if (stopped || !container.isConnected) return stop();
-    if (!watching) {
-      // Attached a frame late on purpose: the key press or click that triggered the restore (Escape, the restore button) is often still bubbling to
-      // the container when this runs, and it must not count as the user taking over.
-      watching = true;
-      for (const type of ['wheel', 'touchstart', 'keydown', 'pointerdown']) container.addEventListener(type, takeOver, { capture: true, passive: true });
-    }
-    if (Math.abs(container.scrollTop - offset) <= 1 || left-- <= 0) return stop();
-    container.scrollTop = offset;
-    frame = requestAnimationFrame(step);
-  };
-  frame = requestAnimationFrame(step);
-  return stop;
+  return followScrollOffset(container, offset, { until: { frames: RESTORE_FRAMES }, takeOverFrom: 'frame' });
 }

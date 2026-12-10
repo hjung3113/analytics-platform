@@ -16,6 +16,7 @@ const maxRows = 500;
 const maxColumns = 200;
 const maxCellLength = 2_000;
 const maxSheets = 64;
+const resume = z.string().max(512);
 
 export const attachmentPreviewRequestSchema = z.strictObject({
   attachmentId,
@@ -24,6 +25,7 @@ export const attachmentPreviewRequestSchema = z.strictObject({
   limit: z.number().int().min(1).max(maxRows),
   encoding: encoding.optional(),
   delimiter: delimiter.optional(),
+  resume: resume.optional(),
 });
 
 /** Fields both formats share; `nextFrom` is the `from` of the next window, null when no rows remain. */
@@ -43,7 +45,7 @@ const sheetList = z.array(z.strictObject({ name: sheetName }));
 
 export const attachmentPreviewSchema = z.discriminatedUnion('format', [
   // A text file is always decoded with some encoding and split by some delimiter (`none` included); a sheet has neither.
-  z.strictObject({ ...previewFields, format: z.literal('text'), encoding, delimiter, sheet: z.null(), sheets: sheetList.max(0) }),
+  z.strictObject({ ...previewFields, format: z.literal('text'), encoding, delimiter, sheet: z.null(), sheets: sheetList.max(0), resume: resume.min(1).nullable().optional() }),
   z.strictObject({ ...previewFields, format: z.literal('sheet'), encoding: z.null(), delimiter: z.null(), sheet: sheetName, sheets: sheetList.max(maxSheets) }),
 ]);
 

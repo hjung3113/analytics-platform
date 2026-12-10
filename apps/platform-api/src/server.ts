@@ -60,6 +60,7 @@ import {
   createUploadAdmission,
 } from './modules/attachments/index.js';
 import { createAttachmentsService } from './modules/attachments/service.js';
+import { previewResumeSigningKey } from './modules/attachments/preview-resume.js';
 import type { AuthProvider } from './modules/auth/auth-provider.js';
 import { listActorsRoutes } from './modules/auth/list-actors-routes.js';
 import { createMockAuthProvider } from './modules/auth/mock-auth-provider.js';
@@ -1107,6 +1108,8 @@ export async function buildServer(opts: BuildServerOptions): Promise<FastifyInst
   };
   // The one RuleCoveragePort instance behind its three consumers (Round RuleSet link, Dataset rule-id check, spec badge; #1496).
   const ruleCoverage = createRuleCoveragePort({ knowledgeLookup });
+  // The attachment service is built further down; this port is called only on a request.
+  const attachmentPreview = { previewAttachment: (input: Parameters<typeof attachmentsService.previewAttachment>[0]) => attachmentsService.previewAttachment(input) };
   const menuRegistry = createMenuDispatchRegistry([
     homeNoticesContribution({ db: dbHandle.db, checkService }),
     logKnowledgeContribution({
@@ -1114,13 +1117,13 @@ export async function buildServer(opts: BuildServerOptions): Promise<FastifyInst
       checkService,
       ruleCoverage,
       runnerPool: importApplyRunnerPool,
+      attachmentPreview,
       log: toJobLog(app.log),
       ...(opts.logKnowledgeImport?.applyBudgetMs !== undefined ? { applyBudgetMs: opts.logKnowledgeImport.applyBudgetMs } : {}),
       ...(opts.logKnowledgeImport?.hooks ? { applyHooks: opts.logKnowledgeImport.hooks } : {}),
     }),
     improvementItemsContribution({ db: dbHandle.db, checkService, notify, ...(scopeResolver ? { scopeResolver } : {}) }),
-    // The issue file preview reads through the attachments service, built further down (called per request, never here).
-    logLifecycleContribution({ db: dbHandle.db, checkService, knowledgeLookup, entityLinks: entityLinksService, ruleCoverage, attachmentPreview: { previewAttachment: (input) => attachmentsService.previewAttachment(input) } }),
+    logLifecycleContribution({ db: dbHandle.db, checkService, knowledgeLookup, entityLinks: entityLinksService, ruleCoverage, attachmentPreview }),
     logExplorerContribution(logExplorerDeps),
     logRulesContribution({ db: dbHandle.db, checkService, knowledgeLookup }),
     investigationContribution({
@@ -1391,16 +1394,21 @@ export async function buildServer(opts: BuildServerOptions): Promise<FastifyInst
 
   // ── Attachments module — Slice 3 #22 / PLAN-22 C3a + C3b ────────────────
   // `attachmentsStorage` is resolved once above the health probes.
+  const previewSigningKey = previewResumeSigningKey(config);
+  if (!previewSigningKey) {
+    app.log.info('ATTACHMENT_PREVIEW_RESUME_KEY is unset: text-preview resume tokens use a per-process key, so a token from another instance or before a restart reads from the start');
+  }
   const attachmentsService = createAttachmentsService({
     storage: attachmentsStorage,
     auditService,
     db: dbHandle.db,
     idempotencyService,
     vocReadService,
+    ...(previewSigningKey ? { previewSigningKey } : {}),
     vocPublicAttachmentReader: vocPublicReadService,
     // Parent kinds other than `voc` (#1451); a linked row whose kind is not listed here is denied.
     parents: [roundAttachmentParentReader, issueAttachmentParentReader, knowledgeItemAttachmentParentReader],
-    log: { warn: (msg, meta) => app.log.warn(meta ?? {}, msg) },
+    log: toJobLog(app.log),
   });
   // One admission for both upload routes: they buffer into the same memory budget (ATTACHMENT_UPLOAD_CONCURRENCY).
   const uploadAdmission = createUploadAdmission(config.ATTACHMENT_UPLOAD_CONCURRENCY);

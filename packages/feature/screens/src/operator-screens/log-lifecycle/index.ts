@@ -1,10 +1,11 @@
 export { ModelsScreen } from '../../features/log-lifecycle/ModelsScreen';
 export { ProjectScreen } from '../../features/log-lifecycle/ProjectScreen';
 export { RequestsScreen } from '../../features/log-lifecycle/RequestsScreen';
-export type { Project, Round, RoundDetail, RequestRow, RequestDetail, RuleResult, Opinion, OpinionListRow, QueueStatus, GateDecision, CursorPage, ValidationIssueRow, ValidationIssueState, ValidationIssueDetail, IssueOccurrence, DiscussionComment, IssueHistoryEvent, LifecycleApi, Presentation, ScreenProps, Model, ProjectEvent, Column, TableParts, DrawerParts, Params, ReadState, Action, WriteResult, VfItemDetailParts } from '../../features/log-lifecycle/contracts';
+export type { Project, Round, RoundDetail, ProjectSoftwarePickerProps, RequestRow, RequestDetail, RuleResult, Opinion, OpinionListRow, QueueStatus, GateDecision, CursorPage, ValidationIssueRow, ValidationIssueState, ValidationIssueDetail, IssueOccurrence, DiscussionComment, IssueHistoryEvent, LifecycleApi, Presentation, ScreenProps, Model, ProjectEvent, Column, TableParts, DrawerParts, Params, ReadState, Action, WriteResult, VfItemDetailParts } from '../../features/log-lifecycle/contracts';
 export { MenuQueryHost } from '../../lib/host/MenuQueryHost';
 export { isRequestPeriodValue } from '../../features/log-lifecycle/requestPeriod';
 export { STAGE_LABEL, STAGE_TEXT, GATE_LABEL, GATE_TEXT, ISSUE_STATE_TEXT } from '../../features/log-lifecycle/contracts';
+export { VF_CHOICE_BY_CLASS, VF_DECISION_CLASSES, VF_LEGACY_CLASS_BY_CHOICE, VF_RECOMMENDATION_AGREEMENT_REASON, type VfDecisionClass } from '@ap/feature-shared';
 export { VF_CHOICES, VF_EXCEPTIONS } from '../../features/log-lifecycle/VfReview.types';
 export type { VfBinding, VfBlock, VfChoice, VfConflictCode, VfDecision, VfDetail, VfDraft, VfException, VfFilter, VfFollowup, VfFrozenDecision, VfReference, VfReview, VfRow, VfTarget } from '../../features/log-lifecycle/VfReview.types';
 export { postSaveItemId, useVfWriteController } from '../../features/log-lifecycle/VfWriteController';
@@ -14,4 +15,4 @@ export { useVfAccess, VfDecisionBadges, withdrawal } from '../../features/log-li
 export { ReadView, WriteError } from '../../features/log-lifecycle/presentation';
 export { sharedText } from '../../features/log-lifecycle/messages';
 export { vfText } from '../../features/log-lifecycle/VfReview.messages';
-export { sameVfBinding, vfConflictCode, vfReasonTooLong, vfReasonValidationError } from '../../features/log-lifecycle/VfReviewConflict';
+export { sameVfBinding, vfConflictCode, vfReasonTooLong, vfReasonValidationError, type VfReasonUnit } from '../../features/log-lifecycle/VfReviewConflict';

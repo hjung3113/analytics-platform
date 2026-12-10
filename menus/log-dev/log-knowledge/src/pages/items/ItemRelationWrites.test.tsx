@@ -42,7 +42,7 @@ function chooseFree(name: string, key: string) {
 describe('Item drawer relation action inputs', () => {
   it('creates an Item with a new optional relation', async () => {
     mount('create');
-    await screen.findByRole('heading', { name: '새 기술 Item' });
+    await screen.findByRole('heading', { name: '기술 Item 등록' });
     fireEvent.change(screen.getByLabelText(/^제목/), { target: { value: '새 관계' } });
     fireEvent.change(screen.getByLabelText(/^관찰 사실/), { target: { value: '관찰 내용' } });
     fireEvent.click(screen.getByRole('button', { name: '관계 추가' }));

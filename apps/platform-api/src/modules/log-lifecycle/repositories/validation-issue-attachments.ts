@@ -1,20 +1,12 @@
 // Person-attached log evidence files of a validation issue (#3807 b, ADR-0182). The link itself is the Attachments
 // module's (`linkAttachments`, parent kind `validation_issue`); this module owns the issue's record of it.
-import { type SQL, sql } from 'drizzle-orm';
+import { sql } from 'drizzle-orm';
 import { validationIssueAttachmentEvents } from '../../../db/schema/log-lifecycle.js';
 import type { Tx } from '../../../db/tx.js';
 import { HttpError } from '../../../lib/errors.js';
-import { LinkAttachmentsRejected, eraseLinkedAttachment, linkAttachments } from '../../attachments/index.js';
+import { LinkAttachmentsRejected, deleteParentFile, linkAttachments } from '../../attachments/index.js';
 import type { Viewer } from '../../log-knowledge/index.js';
-import { reasonNamesFile } from '../domain/file-delete-reason.js';
-import { invalid, missing } from './validation-issue-write.js';
-
-/**
- * The file's deletion is recorded (a `deleted` event, #3807 h). Such a file is named nowhere (ATT-04: a name can hold
- * personal data), whatever the snapshot: not on its attachment entries, not on a comment's citation of it.
- */
-export const issueFileDeletedSql = (workspaceId: SQL, attachmentId: SQL) => sql`exists (select 1 from log_lifecycle.validation_issue_attachment_event d
-  where d.workspace_id = ${workspaceId} and d.attachment_id = ${attachmentId} and d.action = 'deleted')`;
+import { missing } from './validation-issue-write.js';
 
 /**
  * Links the caller's unlinked uploads to the issue and writes one `attached` event per file, all on the caller's
@@ -66,23 +58,25 @@ export async function deleteIssueFile(
   viewer: Viewer,
   input: { issueId: string; attachmentId: string; reason: string },
 ): Promise<{ eventId: string; attachmentId: string }> {
-  const file = await eraseLinkedAttachment(tx, {
+  const deleted = await deleteParentFile(tx, {
     attachmentId: input.attachmentId,
     parentKind: 'validation_issue',
     parentId: input.issueId,
     actorId: viewer.actorId,
-  });
-  if (!file) missing();
-  if (reasonNamesFile(input.reason, file.name)) invalid('reason', 'contains_file_name');
-  const [event] = await tx.insert(validationIssueAttachmentEvents).values({
     workspaceId: viewer.workspaceId,
-    issueId: input.issueId,
-    attachmentId: file.id,
-    action: 'deleted',
     reason: input.reason,
-    actorId: viewer.actorId,
-    createdAt: sql`clock_timestamp()`,
-  }).returning({ id: validationIssueAttachmentEvents.id });
-  if (!event) throw new Error('deleteIssueFile: the event insert returned no row');
-  return { eventId: event.id, attachmentId: file.id };
+  }, async (fileId) => {
+    const [event] = await tx.insert(validationIssueAttachmentEvents).values({
+      workspaceId: viewer.workspaceId,
+      issueId: input.issueId,
+      attachmentId: fileId,
+      action: 'deleted',
+      reason: input.reason,
+      actorId: viewer.actorId,
+      createdAt: sql`clock_timestamp()`,
+    }).returning({ id: validationIssueAttachmentEvents.id });
+    if (!event) throw new Error('deleteIssueFile: the event insert returned no row');
+    return event.id;
+  });
+  return deleted ?? missing();
 }

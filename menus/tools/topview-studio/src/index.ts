@@ -5,6 +5,14 @@ import { NO_FEATURES, contextCapabilities, groupId } from '@ap/contracts';
 import type { PlatformMenuEntry } from '@ap/kernel';
 import { STUDIO_VIEW_PERMISSION } from './endpoints';
 
+const VIEW_CAPABILITY = {
+  id: 'eqv.view',
+  requestOnMenuDenial: {
+    label: { ko: '설비 시각화 Layout 조회', en: 'View equipment layouts' },
+    roleRequired: { ko: 'User 이상', en: 'User or higher' },
+  },
+};
+
 /** URL page keys: the open Layout, Revision (`sha256:<64 hex>`) and EV Template. Component selection stays out of the address. */
 const PAGE_KEYS = ['layout', 'revision', 'template'] as const;
 
@@ -17,6 +25,7 @@ export const manifests: PlatformMenuEntry[] = [
     label: { ko: '레이아웃', en: 'Layouts' },
     description: { ko: 'Layout을 편집하고 Revision으로 게시하며 EV Template으로 승격합니다.', en: 'Edit a Layout, publish it as a Revision and promote it to an EV Template.' },
     path: '/tools/eqv-studio', icon: PenTool, permission: STUDIO_VIEW_PERMISSION,
+    requiredCapability: VIEW_CAPABILITY,
     requiresScope: false,
     context: contextCapabilities({ time: 'unsupported', roomNames: 'unsupported', condition: 'unsupported', selection: 'unsupported' }),
     pageType: 'catalog', features: NO_FEATURES, pageKeys: [...PAGE_KEYS],
@@ -27,6 +36,7 @@ export const manifests: PlatformMenuEntry[] = [
     label: { ko: '설비 온보딩', en: 'Equipment onboarding' },
     description: { ko: '설비 alias를 Layout Component에 매핑하고 게시합니다.', en: 'Map equipment aliases to Layout Components and publish.' },
     path: '/tools/eqv-onboarding', icon: ClipboardList, permission: STUDIO_VIEW_PERMISSION,
+    requiredCapability: VIEW_CAPABILITY,
     requiresScope: false,
     context: contextCapabilities({ time: 'unsupported', roomNames: 'unsupported', condition: 'unsupported', selection: 'unsupported' }),
     pageType: 'management', features: NO_FEATURES, pageKeys: [...ONBOARDING_PAGE_KEYS],

@@ -226,6 +226,7 @@ export interface ItemDetail {
   relations: ItemRelationRow[];
   /** The Item's active files (#3808 f2), oldest first, whatever Revision is shown. */
   files: ItemFile[];
+  archivedAttachmentIds: string[];
 }
 
 /** One item with one revision (`revisionNo`, default the latest); null when the item or the revision does not exist in the workspace. */
@@ -357,6 +358,7 @@ export async function getItemDetail(
     subjects,
     relations,
     files: files.active,
+    archivedAttachmentIds: files.archivedAttachmentIds,
   };
 }
 

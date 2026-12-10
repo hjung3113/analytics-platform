@@ -5,6 +5,7 @@ import { useQueryBarStatus, useRequestContextEditor } from './filters/QueryBarSt
 import { useOutcomeRecovery } from './state/OutcomeActions';
 import { QueryRefreshNotice } from './state/QueryRefreshNotice';
 import { QueryPanel, type QueryPanelOptions } from './state/QueryPanel';
+import { emptyCauses } from './state/emptyCause';
 import { classifyOutcome, outcomeDiagnostic, outcomeIsBlocked, outcomePresentation, outcomeTone } from './state/outcomePresentation';
 import { HelpCircle } from 'lucide-react';
 import { useContext, useId, useState, type ReactNode } from 'react';
@@ -14,7 +15,9 @@ import { Button, cn, Skeleton } from '@ap/ui';
 
 type WidgetStateProps = { grouped?: boolean; bannerId?: string; statusLabel?: string; outcomeKind?: ReturnType<typeof classifyOutcome>; widgetName?: string; hideWidgetName?: boolean };
 
-type StateProps = { icon: ReactNode; title: string; body?: ReactNode; action?: ReactNode; tone?: 'neutral' | 'danger' | 'warning'; correlationId?: string; compact?: boolean; detail?: string };
+type StateProps = { icon: ReactNode; title: string; body?: ReactNode; action?: ReactNode; tone?: 'neutral' | 'danger' | 'warning'; correlationId?: string; compact?: boolean; detail?: string;
+  /** Keep the trace number inside the folded «기술 정보» instead of an inline caption: a successful empty result is not a failure (#3764 UX-02, 06 §19). */
+  foldTrace?: boolean };
 
 function ServerDetail({ detail, correlationId }: { detail?: string; correlationId?: string }) {
   const { t } = useI18n();
@@ -28,21 +31,36 @@ function ServerDetail({ detail, correlationId }: { detail?: string; correlationI
   </span>;
 }
 
-export function StateMessage({ icon, title, body, action, tone = 'neutral', correlationId, compact, detail }: StateProps) {
-  const { t } = useI18n();
+export function StateMessage(props: StateProps) {
+  const box = useStateMessageBox(props);
+  return <div role={box.role} className={box.className}><StateMessageContent {...props} /></div>;
+}
+
+/**
+ * Package-internal (not re-exported by `index.ts`): the role and classes of the `StateMessage` box, for a caller that
+ * keeps its own live-region element mounted across states and moves focus to it (`AuditTimeline`'s denial, #3807).
+ */
+export function useStateMessageBox({ tone = 'neutral', compact }: Pick<StateProps, 'tone' | 'compact'>) {
   const panel = useInQueryPanel();
   const surface = { danger: 'border border-text-danger-label bg-accent-danger-soft text-text-secondary', warning: 'bg-accent-warn-soft text-text-warning-label', neutral: 'bg-surface-sunken text-text-secondary' }[tone];
-  return <div role={tone === 'danger' ? 'alert' : 'status'} className={cn('flex flex-col items-start gap-2',
-    panel ? 'text-text-secondary' : ['rounded-md p-4', surface],
-    compact ? 'p-3' : 'min-h-24')}>
+  return {
+    role: tone === 'danger' ? 'alert' as const : 'status' as const,
+    className: cn('flex flex-col items-start gap-2', panel ? 'text-text-secondary' : ['rounded-md p-4', surface], compact ? 'p-3' : 'min-h-24'),
+  };
+}
+
+/** Package-internal: what a `StateMessage` box holds — icon and title, body, actions and support detail (trace folded with `foldTrace`). */
+export function StateMessageContent({ icon, title, body, action, tone = 'neutral', correlationId, detail, foldTrace }: StateProps) {
+  const { t } = useI18n();
+  return <>
     <div className={cn("flex items-center gap-2 font-semibold text-sm", tone === 'danger' && 'text-text-danger-label')}><span className={cn(tone === 'danger' ? 'text-text-danger' : tone === 'warning' && 'text-text-warning')}>{icon}</span>{title}</div>
     {body && <div className={cn("max-w-prose text-xs leading-4 break-keep", tone === 'danger' && 'text-text-secondary')}>{body}</div>}
     {(action || correlationId || detail) && <div className="flex flex-wrap items-center gap-3">
       {action}
-      {correlationId && <span className="t-mono text-tiny">{t('correlationId')}: {correlationId}</span>}
-      <ServerDetail detail={detail} />
+      {correlationId && !foldTrace && <span className="t-mono text-tiny">{t('correlationId')}: {correlationId}</span>}
+      <ServerDetail detail={detail} correlationId={foldTrace ? correlationId : undefined} />
     </div>}
-  </div>;
+  </>;
 }
 
 function GroupedStateMessage({ action, correlationId, detail, bannerId, statusLabel, outcomeKind, widgetName, hideWidgetName }: StateProps & WidgetStateProps) {
@@ -90,10 +108,17 @@ export function LoadingBlock({ rows = 3, height = 96, className }: { rows?: numb
   </div>;
 }
 
+/** Whether the declared sentence can replace the standard empty card (06 §19). */
+export function hasDeclaredEmptyText(response: ApiResponse<unknown> | null, emptyText?: string): emptyText is string {
+  return !!emptyText && response?.outcome === 'empty' && emptyCauses(response).length === 0;
+}
+
 /** Maps the exclusive outcome to the §19 taxonomy. Only `ok` renders children. Package-internal (not re-exported by `index.ts`): QueryView and PlatformDataTable draw their outcome through it. */
-export function OutcomeContent<T>({ response, onRetry, emptyAction, compact, grouped, bannerId, widgetName, hideWidgetName, busy, current, children }: {
-  response: ApiResponse<T>; onRetry: () => void; emptyAction?: ReactNode; compact?: boolean; children: (data: T) => ReactNode; grouped?: boolean; bannerId?: string; widgetName?: string; hideWidgetName?: boolean;
-  busy?: boolean; current?: boolean;
+export function OutcomeContent<T>({ response, onRetry, emptyAction, emptyText, emptyBody, compact, grouped, bannerId, widgetName, hideWidgetName, busy, current, title, body: ownBody, foldTrace, children }: {
+  response: ApiResponse<T>; onRetry: () => void; emptyAction?: ReactNode; emptyText?: string; compact?: boolean; children: (data: T) => ReactNode; grouped?: boolean; bannerId?: string; widgetName?: string; hideWidgetName?: boolean;
+  emptyBody?: string; busy?: boolean; current?: boolean;
+  /** Package-internal: a caller that knows what was refused names it (the filter editor's «종류 목록을 볼 권한이 없습니다»); recovery stays the shared one. */
+  title?: string; body?: ReactNode; foldTrace?: boolean;
 }) {
   const i18n = useI18n();
   const { t } = i18n;
@@ -102,26 +127,53 @@ export function OutcomeContent<T>({ response, onRetry, emptyAction, compact, gro
   if (response.outcome === 'ok') return <>{children(response.data as T)}</>;
   const detail = outcomeDiagnostic(response);
   const state = outcomePresentation(response, i18n);
+  if (state && hasDeclaredEmptyText(response, emptyText)) {
+    const evidence = recovery.evidence && <p className={cn('break-words', emptyBody && 'mt-1')}>{recovery.evidence}</p>;
+    return <OutcomeStateMessage widgetName={widgetName} hideWidgetName={hideWidgetName} compact={compact}
+      icon={<state.Icon className={icon} aria-hidden />} title={emptyText}
+      body={emptyBody ? <>{emptyBody}{evidence}</> : evidence} action={recovery.action} />;
+  }
   if (!state) return <OutcomeStateMessage compact={compact} widgetName={widgetName} hideWidgetName={hideWidgetName}
     icon={<HelpCircle className={icon} aria-hidden />} title={t('stateUnknown')} body={t('stateUnknownBody')} detail={detail}
     correlationId={detail ? response.correlationId : undefined} />;
+  const stateBody = ownBody === undefined ? state.body : ownBody;
+  const body = recovery.evidence ? <>{stateBody}<p className="mt-1 break-words">{recovery.evidence}</p></> : stateBody;
   return <OutcomeStateMessage grouped={grouped} bannerId={bannerId} statusLabel={state.label} outcomeKind={classifyOutcome(response.outcome)}
     widgetName={widgetName} hideWidgetName={hideWidgetName} compact={compact}
-    icon={<state.Icon className={icon} aria-hidden />} title={state.title} tone={outcomeTone(response)}
-    body={<>{state.body}{recovery.evidence && <p className="mt-1 break-words">{recovery.evidence}</p>}</>}
-    action={grouped ? undefined : recovery.action} detail={detail} correlationId={response.correlationId} />;
+    icon={<state.Icon className={icon} aria-hidden />} title={title ?? state.title} tone={outcomeTone(response)}
+    body={body}
+    action={grouped ? undefined : recovery.action} detail={detail} correlationId={response.correlationId} foldTrace={foldTrace ?? response.outcome === 'empty'} />;
+}
+
+/**
+ * A non-ok answer's short name («0건», «조회 과대», «권한 없음», «시간 초과», or a failure's label) for a place with room for one phrase,
+ * such as a summary line or a chip beside other controls; the full state stays where the read's data is shown. `null` for `ok` or no answer.
+ */
+export function useOutcomeLabel(response: ApiResponse<unknown> | null | undefined): string | null {
+  const i18n = useI18n();
+  if (!response || response.outcome === 'ok') return null;
+  return outcomePresentation(response, i18n)?.label ?? null;
 }
 
 /** Standalone outcome API: it never registers with an OutcomeScope. QueryView and PlatformDataTable register their results and draw the grouped state through `OutcomeContent`. */
-export function OutcomeView<T>({ response, onRetry, emptyAction, compact, children }: {
+export function OutcomeView<T>({ response, onRetry, emptyAction, emptyText, compact, children }: {
   response: ApiResponse<T>; onRetry: () => void; emptyAction?: ReactNode; compact?: boolean; children: (data: T) => ReactNode;
+  /** The read's own sentence for its zero rows (for example «새 공지가 없습니다.»). Omitted: the generic empty state. */
+  emptyText?: string;
 }) {
-  return <OutcomeContent response={response} onRetry={onRetry} emptyAction={emptyAction} compact={compact}>{children}</OutcomeContent>;
+  return <OutcomeContent response={response} onRetry={onRetry} emptyAction={emptyAction} emptyText={emptyText} compact={compact}>{children}</OutcomeContent>;
 }
 
 /** Query boundary: first load → skeleton; same-Context refresh → keep data + label; otherwise outcome taxonomy. */
-export function QueryView<T>({ query, children, skeletonRows, skeletonHeight, emptyAction, compact, widgetName, hideWidgetName, fill, refreshNotice = 'visible', panel }: {
+export function QueryView<T>({ query, children, skeletonRows, skeletonHeight, emptyAction, emptyText, compact, widgetName, hideWidgetName, fill, refreshNotice = 'visible', panel }: {
   query: QueryState<T>; children: (data: T, response: ApiResponse<T>, result: { stale: boolean }) => ReactNode; skeletonRows?: number; skeletonHeight?: number; emptyAction?: ReactNode; compact?: boolean; widgetName?: string; hideWidgetName?: boolean;
+  /**
+   * The read's own sentence for an answered zero-row result, for a read whose zero rows are a normal state rather than
+   * a narrowed query (for example «새 공지가 없습니다.»). It replaces the generic title and body, drops the folded trace
+   * and keeps the result out of a shared banner. A cause the source confirmed still wins. Omitted: the generic empty state.
+   * A declared `panel` draws its zero rows itself and takes `panel.emptyNote` instead.
+   */
+  emptyText?: string;
   /** The wrapper takes the parent's height (`flex min-h-0 flex-1 flex-col`) so a `size="fill"` chart inside has a bounded parent, as it does in a workspace panel. */
   fill?: boolean;
   /** Hide a duplicate refresh notice while retaining the result's aria-busy state and stale tint. */
@@ -134,7 +186,8 @@ export function QueryView<T>({ query, children, skeletonRows, skeletonHeight, em
   const chart = analysisSection?.kind === 'chart';
   // In a workspace panel the wrapper takes the panel's height so a `size="fill"` chart inside has a bounded parent.
   const inPanel = useInWorkspacePanel();
-  const { grouped, bannerId } = useSharedOutcomeNotice(panel || query.showingPrevious ? null : query.response, query.refetch, widgetName, query.status);
+  const ownEmpty = !!emptyText && query.response?.outcome === 'empty';
+  const { grouped, bannerId } = useSharedOutcomeNotice(panel || query.showingPrevious || ownEmpty ? null : query.response, query.refetch, widgetName, query.status);
   const barStatus = useQueryBarStatus();
   const requestEditor = useRequestContextEditor();
   const actionable = query.missing.some(item => barStatus?.conditionEditorKeys?.includes(item.key) || (item.key === 'time' && barStatus?.periodAwaitingApply));
@@ -159,7 +212,7 @@ export function QueryView<T>({ query, children, skeletonRows, skeletonHeight, em
   const refreshingLabel = t(query.showingPrevious ? 'refreshingPrevious' : 'refreshing');
   const showingPrevious = query.status === 'refreshing' && query.showingPrevious === true;
   const noticeVisible = query.status === 'refreshing' && !grouped && refreshNotice === 'visible';
-  const content = <OutcomeContent grouped={grouped} bannerId={bannerId} busy={query.status === 'refreshing'} current={!showingPrevious} widgetName={widgetName} hideWidgetName={hideWidgetName} response={response} onRetry={query.refetch} emptyAction={emptyAction} compact={compact}>{data => children(data, response, { stale: showingPrevious })}</OutcomeContent>;
+  const content = <OutcomeContent grouped={grouped} bannerId={bannerId} busy={query.status === 'refreshing'} current={!showingPrevious} widgetName={widgetName} hideWidgetName={hideWidgetName} response={response} onRetry={query.refetch} emptyAction={emptyAction} emptyText={emptyText} compact={compact}>{data => children(data, response, { stale: showingPrevious })}</OutcomeContent>;
   return <div aria-busy={query.status === 'refreshing'} className={cn('relative', query.showingPrevious !== undefined && 'isolate', inPanel && 'h-full min-h-0', (fill || (inPanel && query.showingPrevious !== undefined)) && 'flex min-h-0 flex-1 flex-col', chart && 'row-span-2', chart && response.outcome === 'ok' && 'grid grid-rows-subgrid gap-y-0', analysisSection && response.outcome !== 'ok' && 'pr-12')}>
     {/* One band over the result's bottom edge, only while refreshing (#2381): it takes no layout space, so nothing moves. */}
     {noticeVisible && <QueryRefreshNotice label={refreshingLabel} />}

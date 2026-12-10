@@ -56,7 +56,13 @@ const MENU_ALLOW = ['contracts', 'kernel', 'components', 'ui'];
 // which is the only app source that registers menu mocks (MOCK_ENDPOINTS). The server conformance test (#145) reads
 // that list, so it keeps mock-server and exactly ../../dev/mock-assembly — no `/mock` subpath, never the feature
 // origin slot; published-metrics.test.ts keeps mock-server only. No app file outside src/dev/** may import ./dev/**.
-const APP_CONFORMANCE_FILE = 'src/__tests__/query/server-conformance.test.ts';
+// The checks generated from menu declarations (#3772: endpoint outcomes, declarations/**) read the same list.
+const APP_CONFORMANCE_FILES = [
+  'src/__tests__/query/server-conformance.test.ts',
+  'src/__tests__/query/endpoint-outcomes.test.tsx',
+  'src/__tests__/query/test-support.tsx',
+  'src/__tests__/declarations/**/*.test.{ts,tsx}',
+];
 const APP_DEV_FILES = 'src/dev/**/*.{ts,tsx}';
 const APP_REAL_FILES = 'src/real/**/*.{ts,tsx}';
 const APP_REAL_TEST_FILES = 'src/real/**/*.test.{ts,tsx}';
@@ -787,9 +793,9 @@ export const app = [
   testEntryOverride(APP_RESTRICTION, [...ABOVE_COMPONENTS_TEST_ENTRIES, FEATURE_BRIDGE_TESTING_SUBPATH]),
   appOverride(['src/menus.ts'], { ...APP_RESTRICTION, allowSubpaths: [...APP_RESTRICTION.allowSubpaths, 'menu-home/launcher'] }),
   appOverride(['src/main.tsx'], APP_MAIN_RESTRICTION),
-  // The build script that emits the menu declaration snapshot (ADR-0156) is the one app file that imports the contracts build entry.
-  appOverride(['scripts/menu-declaration-snapshot.ts'], { ...APP_RESTRICTION, allowSubpaths: [...APP_RESTRICTION.allowSubpaths, 'contracts/build'] }),
-  testEntryOverride(APP_CONFORMANCE_RESTRICTION, [TEST_ENTRY_SUBPATH], [APP_CONFORMANCE_FILE]),
+  // The snapshot build script (ADR-0156) uses the contracts build entry. Its Node test mocks the SDK callback order.
+  appOverride(['scripts/menu-declaration-snapshot.ts', 'src/__tests__/assembly/menu-declaration-snapshot.test.ts'], { ...APP_RESTRICTION, allowSubpaths: [...APP_RESTRICTION.allowSubpaths, 'contracts/build'] }),
+  testEntryOverride(APP_CONFORMANCE_RESTRICTION, [TEST_ENTRY_SUBPATH], APP_CONFORMANCE_FILES),
   appOverride([APP_PUBLISHED_METRICS_FILE], APP_PUBLISHED_METRICS_RESTRICTION),
   appOverride([APP_SAVED_VIEW_ASSEMBLY_FILE], { ...APP_PUBLISHED_METRICS_RESTRICTION, allowSubpaths: [...APP_PUBLISHED_METRICS_RESTRICTION.allowSubpaths, ...ABOVE_COMPONENTS_TEST_ENTRIES] }),
   appOverride([APP_DEV_FILES], APP_DEV_RESTRICTION),

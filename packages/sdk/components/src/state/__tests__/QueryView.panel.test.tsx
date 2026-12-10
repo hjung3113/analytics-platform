@@ -182,14 +182,42 @@ it('keeps four KPI columns and the same source footer through a zero result', ()
   </QueryView></I18nProvider>;
   const { rerender } = render(renderKpi(query('loading')));
   const footer = screen.getByText('원천', { exact: false }).closest('footer');
-  const plot = screen.getByRole('status', { name: '불러오는 중…' }).parentElement;
-  for (const result of [query('done', reply('ok')), query('done', reply('empty'))]) {
+  const plot = screen.getByRole('status', { name: '불러오는 중…' }).parentElement!;
+  expect(plot).toHaveStyle({ minHeight: '128px' });
+  // A drawn KPI row takes its own height (#3764); the state screens keep the declared minimum.
+  for (const [result, minHeight] of [[query('done', reply('ok')), ''], [query('done', reply('empty')), '128px']] as const) {
     rerender(renderKpi(result));
-    expect(plot).toHaveStyle({ minHeight: '128px' });
+    expect(plot.style.minHeight).toBe(minHeight);
     expect(footer).toBeInTheDocument();
     for (const label of columns) expect(screen.getByText(label)).toBeVisible();
   }
   expect(screen.getByText('결과 0건')).toBeVisible();
+});
+
+it('keeps a drawn KPI row at its own height through refreshes and a failure that keeps the previous result', () => {
+  const columns = ['가동률', '처리량'];
+  const renderKpi = (result: QueryState<string>) => <I18nProvider><QueryView query={result} panel={{ title: '지표', kind: 'kpi', height: 128, columns }}>
+    {data => <p>{data}</p>}
+  </QueryView></I18nProvider>;
+  const { rerender } = render(renderKpi(query('loading')));
+  const plot = screen.getByRole('status', { name: '불러오는 중…' }).parentElement!;
+  const previousResult = { response: reply('ok'), completedAt: Date.now() };
+  for (const result of [
+    query('done', reply('ok')),
+    query('refreshing', reply('ok')),
+    { ...query('refreshing', reply('ok')), showingPrevious: true },
+    { ...query('done', reply('error')), previousResult },
+  ]) {
+    rerender(renderKpi(result));
+    expect(plot).toContainElement(screen.getByText('결과 A'));
+    expect(plot.style.minHeight).toBe('');
+  }
+  // With nothing drawn, the state screens keep the declared minimum.
+  for (const result of [query('done', reply('error')), { ...query('done'), cancelled: true }] satisfies QueryState<string>[]) {
+    rerender(renderKpi(result));
+    expect(screen.queryByText('결과 A')).toBeNull();
+    expect(plot).toHaveStyle({ minHeight: '128px' });
+  }
 });
 
 it.each([

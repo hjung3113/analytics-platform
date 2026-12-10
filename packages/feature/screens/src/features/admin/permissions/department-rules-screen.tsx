@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
+import { Plus } from 'lucide-react';
 import { Button, ListShell, ObjectRow } from '@ap/ui';
 import { resolveActors } from '../../../lib/api/actors';
 import { useWorkspaceAdmin } from '../../../lib/api/admin-read-denial';
@@ -7,7 +8,7 @@ import { useDepartmentRules } from '../../../lib/api/department-rules';
 import { isApiPathId } from '../../../lib/api/path';
 import { DEPARTMENT_RULE_COPY as COPY } from '../../../lib/copy/department-rules';
 import { managedSystemsCatalogQuery } from '../../../lib/cross-system/useManagedSystemNames';
-import { formatDate } from '../../../lib/format/datetime';
+import { FeatureTimestamp } from '../../../components/FeatureTimestamp';
 import type { ClosableDetailParts } from '../../../lib/host/detail-parts';
 import { HostPrimaryAction } from '../../../lib/host/HostPrimaryAction';
 import { useHostSeam } from '../../../lib/host/host-seam';
@@ -63,10 +64,10 @@ export function DepartmentRulesScreen({ renderDetail }: {
     if (search.selected) write(() => ({}));
   }
 
-  const action = <Button size="toolbar" onClick={() => {
+  const action = <Button size="sm" onClick={() => {
     if (search.selected) write(() => ({}));
     setCreating(true);
-  }}>{COPY.add}</Button>;
+  }}><Plus className="size-3.5" aria-hidden />{COPY.add}</Button>;
   let detail: ReactNode;
   if (creating && admin.allowed) detail = <DepartmentRuleCreate renderDetail={drawer} onClose={close} />;
   else if (search.selected) detail = <DepartmentRuleDetail key={search.selected} rule={selected}
@@ -82,7 +83,7 @@ export function DepartmentRulesScreen({ renderDetail }: {
       key={rule.id} title={rule.department}
       selected={rule.id === selected?.id}
       meta={`${rule.group_name} · ${departmentRuleScopeLabel(rule, systemNames)}`}
-      trailing={<span className="text-xs text-text-secondary">{creators.get(rule.created_by_actor_id) ?? COPY.actorUnavailable} · {formatDate(rule.created_at)}</span>}
+      trailing={<span className="text-xs text-text-secondary">{creators.get(rule.created_by_actor_id) ?? COPY.actorUnavailable} · <FeatureTimestamp at={rule.created_at} notation="list" /></span>}
       onClick={() => { setCreating(false); write(() => ({ selected: rule.id })); }}
     />)}
   </section>;

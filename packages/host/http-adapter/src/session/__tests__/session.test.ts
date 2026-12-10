@@ -214,6 +214,44 @@ describe('subscribe, polling and re-check (contract §4)', () => {
   });
 
   describe('single-flight and backoff', () => {
+    it.each([
+      { failedStatus: 500, reasonJoins: 'in-flight', retryStatus: 401 },
+      { failedStatus: 429, reasonJoins: 'backoff', retryStatus: 401 },
+      { failedStatus: 500, reasonJoins: 'in-flight', retryStatus: 200 },
+    ])('keeps upload guidance joining $reasonJoins after $failedStatus until bootstrap answers $retryStatus', async ({ failedStatus, reasonJoins, retryStatus }) => {
+      const onSessionLost = vi.fn();
+      type Reply = Awaited<ReturnType<Transport['send']>>;
+      let finishFirst!: (value: Reply) => void;
+      const first = new Promise<Reply>(resolve => { finishFirst = resolve; });
+      const reply = (status: number) => ({ kind: 'response' as const, status, ok: status === 200, correlationId: 'srv-b', text: JSON.stringify(bootstrapBody()) });
+      const send = vi.fn<Transport['send']>()
+        .mockReturnValueOnce(first)
+        .mockResolvedValueOnce(reply(retryStatus))
+        .mockResolvedValueOnce(reply(401));
+      const store = createSessionStore(toBootstrap(bootstrapBody())!, { transport: { send }, pollMs: FIVE_MIN, timeoutMs: 1000, onSessionLost });
+      const unsubscribe = store.subscribe(() => undefined);
+      try {
+        const pending = store.recheck();
+        const join = () => store.recheck({ reason: 'upload-interrupted' });
+        if (reasonJoins === 'in-flight') void join();
+        finishFirst(reply(failedStatus));
+        await pending;
+        if (reasonJoins === 'backoff') await join();
+        expect(send).toHaveBeenCalledOnce();
+        expect(onSessionLost).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(5_000);
+        if (retryStatus === 200) {
+          expect(onSessionLost).not.toHaveBeenCalled();
+          await store.recheck();
+          expect(onSessionLost).toHaveBeenCalledExactlyOnceWith();
+        } else {
+          expect(onSessionLost).toHaveBeenCalledExactlyOnceWith({ reason: 'upload-interrupted' });
+        }
+      } finally {
+        unsubscribe();
+      }
+    });
+
     it('three concurrent 401s start one bootstrap', async () => {
       const r = remote();
       const { adapter, calls } = await ready(() => new Response('', { status: 401 }), {}, r.boot);

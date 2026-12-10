@@ -18,6 +18,7 @@ describe('log lifecycle audit detail schemas (#1444 c)', () => {
     ['lifecycle.round.evidence_ref_attached', { projectId: ID, seq: 1, attached: 3, alreadyAttached: 1, match: 1, hashMismatch: 1, unresolved: 1, originKind: 'log_explorer', originId: ID }],
     ['lifecycle.request.created', { roundId: ID, priority: 2, immediate: true, maxAttempts: 3 }],
     ['lifecycle.request.cancelled', { roundId: ID, from: 'claimed' }],
+    ['lifecycle.request.restored', { roundId: ID }],
     ['lifecycle.request.claimed', { attemptNo: 1, immediate: false }],
     ['lifecycle.request.result_submitted', { attemptNo: 1, verdict: 'incomplete', ruleCount: 4, excerptCount: 1, late: false }],
     ['lifecycle.request.failed', { attemptNo: 2, late: true }],
@@ -46,6 +47,7 @@ describe('log lifecycle audit detail schemas (#1444 c)', () => {
     ['lifecycle.round.evidence_attached', 'a zero count', { projectId: ID, seq: 1, count: 0 }],
     ['lifecycle.round.evidence_ref_attached', 'a note', { projectId: ID, seq: 1, attached: 1, alreadyAttached: 0, match: 1, hashMismatch: 0, unresolved: 0, originKind: 'log_explorer', originId: ID, note: 'x' }],
     ['lifecycle.round.evidence_ref_attached', 'a zero attached', { projectId: ID, seq: 1, attached: 0, alreadyAttached: 1, match: 0, hashMismatch: 0, unresolved: 0, originKind: 'log_explorer', originId: ID }],
+    ['lifecycle.request.restored', 'a reason', { roundId: ID, reason: 'x' }],
     ['lifecycle.request.result_submitted', 'an excerpt body', { attemptNo: 1, verdict: 'pass', ruleCount: 1, excerptCount: 1, late: false, excerpt: 'x' }],
     ['lifecycle.request.result_submitted', 'a worker verdict outside the set', { attemptNo: 1, verdict: 'ok', ruleCount: 1, excerptCount: 0, late: false }],
     ['lifecycle.excerpt.read', 'the text read', { attemptId: ID, ruleResultId: ID, evidenceIndex: 0, excerpt: 'x' }],
@@ -85,6 +87,7 @@ describe('VF follow-up audit detail schemas', () => {
     ['lifecycle.vf_followup.cancelled', { followupId: ID, kind: 'remerge', verdictRevision: 'rev-1' }],
     ['lifecycle.vf_followup.claimed', { kind: 'apply', attemptNo: 1 }],
     ['lifecycle.vf_followup.lease_expired', { kind: 'apply', attemptNo: 3, state: 'expired' }],
+    ['lifecycle.vf_followup.reason_reentry_required', { kind: 'apply', attemptNo: 0 }],
     ['lifecycle.vf_followup.completed', { kind: 'remerge', state: 'succeeded', attemptNo: 3, late: true, unchanged: true }],
   ] as const)('%s accepts its detail and refuses a reason', (event, detail) => {
     const schema = AUDIT_EVENT_DETAIL_SCHEMAS[event];

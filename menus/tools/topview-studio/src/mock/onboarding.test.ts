@@ -7,6 +7,7 @@ import {
 } from '../endpoints';
 import { resetOnboardingMock, setSampleWindowImport, topviewOnboardingMockActions, topviewStudioActionsMock, topviewStudioMock, type SampleWindowImportHooks } from './index';
 import { flattenRules } from './onboarding-actions';
+import { onboarding } from './onboarding-store';
 
 /** Mirror the two manifests in '../index.ts' (importing it from `src/mock/**` is lint-banned); change them together. */
 const base = { group: groupId('topviewStudio'), description: { ko: 'd', en: 'd' }, permission: STUDIO_VIEW_PERMISSION, requiresScope: false, context: contextCapabilities(), features: NO_FEATURES };
@@ -70,6 +71,21 @@ describe('onboarding mock reads', () => {
     const read = await data<{ layoutRevision: string | null; publishedAt: string; document: { hash: string } }>('eqv.mappingVersion', { equipmentId: 'eqsynth01', hash });
     expect(Object.keys(read).sort()).toEqual(['document', 'layoutRevision', 'publishedAt']);
     expect(read.document.hash).toBe(hash);
+  });
+
+  it('answers the seeded published Mapping Version with no Baseline (empty); only a probe-sample adapter answers it with the latest active window Inventory', async () => {
+    const { document } = await data<{ document: { bindings: { mappingHash: string }[] } }>('eqv.bindings', { equipmentId: 'eqsynth01' });
+    const mappingHash = document.bindings.at(-1)!.mappingHash;
+    expect(await query('eqv.baselineInventory', { equipmentId: 'eqsynth01', mappingHash })).toMatchObject({ outcome: 'empty', data: null });
+    const probe = createMockAdapter({ endpoints: [...topviewStudioMock], registry: { menus }, permissions, probeSamples: true });
+    const read = (params: Record<string, unknown>) => probe.menuQuery({ endpoint: 'eqv.baselineInventory', context: {}, params });
+    // An older active window listed first, with its own Inventory: the sample is the latest one's, not the first listed.
+    const older = 'c'.repeat(64);
+    onboarding().inventories.set(older, { schemaVersion: '0.4', aliases: [] });
+    const windows = onboarding().windows.get('eqsynth01')!;
+    windows.unshift({ ...windows.find((w) => w.state === 'active')!, hash: `sha256:${older}`, from: '2025-12-31T10:00:00.000', to: '2025-12-31T10:30:00.000' });
+    expect(await read({ equipmentId: 'eqsynth01', mappingHash })).toMatchObject({ outcome: 'ok', data: { document: onboarding().inventories.get(G1) } });
+    expect(await read({ equipmentId: 'eqsynth01', mappingHash: `sha256:${'0'.repeat(64)}` })).toMatchObject({ outcome: 'empty', data: null });
   });
 });
 
@@ -200,7 +216,7 @@ describe('onboarding mock import and registration', () => {
 
   it.each([
     ['another user\'s upload', async () => { setRole('admin'); const id = await upload(batch()); setRole('engineer'); return id; }, [{ path: ['uploadId'], code: 'not_found' }]],
-    ['an unknown upload id', async () => 'F-mock-404', [{ path: ['uploadId'], code: 'not_found' }]],
+    ['an unknown upload id', async () => '00000005-0000-4000-8000-000000000404', [{ path: ['uploadId'], code: 'not_found' }]],
     ['a file that is not JSON', async () => upload('{not json'), [{ path: ['file'], code: 'not_json' }]],
     ['a file the validator refuses', async () => upload(batch({ bad: true })), [{ path: ['file', 'occurrences', '0'], code: 'schema' }]],
   ])('importSampleWindow refuses %s as invalid and stores nothing', async (_what, uploadId, fieldErrors) => {
@@ -271,7 +287,7 @@ describe('onboarding mock import and registration', () => {
   it('both writes need eqv-studio:window-import', async () => {
     setRole('viewer');
     expect((await act('eqv.registerEquipment', { equipmentId: 'eqnew03', label: 'x', vendorId: 'synth-maker', modelId: 'synth-model' })).outcome).toBe('forbidden');
-    expect((await act('eqv.importSampleWindow', { equipmentId: 'eqsynth03', uploadId: 'F-mock-1' })).outcome).toBe('forbidden');
+    expect((await act('eqv.importSampleWindow', { equipmentId: 'eqsynth03', uploadId: '00000005-0000-4000-8000-000000000001' })).outcome).toBe('forbidden');
   });
 });
 

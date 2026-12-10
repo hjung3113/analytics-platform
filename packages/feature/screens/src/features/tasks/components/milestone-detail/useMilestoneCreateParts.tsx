@@ -2,13 +2,17 @@ import { mapUnknownError } from '../../../../lib/api/errorMapper';
 import { createMilestone } from '../../../../lib/api/milestones';
 import { useIdempotencyKey } from '../../../../lib/api/useIdempotencyKey';
 import { GLOSSARY } from '../../../../lib/copy/glossary';
-import { MILESTONE_CREATE_COPY } from '../../../../lib/copy/tasks';
+import { ApiError } from '../../../../lib/api/types';
+import { MILESTONE_CREATE_COPY, MILESTONE_CREATE_SERVER_FIELD_COPY } from '../../../../lib/copy/tasks';
 import type { ClosableDetailParts } from '../../../../lib/host/detail-parts';
 import type { CreateMilestoneRequest, MilestoneDto } from '@ap/feature-shared';
 import {
   Button,
+  FormSurfaceSubmit,
+  useFormSurface,
+  type FormFieldControl,
+  type ValidationErrors,
   DatePicker,
-  DirtyConfirmation,
   FieldRow,
   RequiredMark,
   FormField,
@@ -19,8 +23,6 @@ import {
   SelectTrigger,
   SelectValue,
   Textarea,
-  useImeEnterGuard,
-  useValidatedSubmit,
 } from '@ap/ui';
 import { useMutation } from '@tanstack/react-query';
 import * as React from 'react';
@@ -32,8 +34,63 @@ interface MilestoneCreateValues {
   title: string;
   why: string;
   managedSystemId: string;
+  analyticsAreaId: string;
+  ownerActorId: string;
   startDate: string;
   targetDate: string;
+}
+
+/** Server field paths of the create request → the form value they name and the copy key of their reasons. */
+const SERVER_FIELDS = new Map<string, readonly [keyof MilestoneCreateValues, string]>([
+  ['title', ['title', 'title']],
+  ['why', ['why', 'why']],
+  ['primary_managed_system_id', ['managedSystemId', 'primary_managed_system_id']],
+  ['analytics_area_id', ['analyticsAreaId', 'analytics_area_id']],
+  ['owner_actor_id', ['ownerActorId', 'owner_actor_id']],
+  ['start_date', ['startDate', 'start_date']],
+  ['target_date', ['targetDate', 'target_date']],
+]);
+
+function serverFieldErrors(error: unknown, fallback: string): ValidationErrors<MilestoneCreateValues> {
+  const errors: ValidationErrors<MilestoneCreateValues> = {};
+  if (!(error instanceof ApiError) || !Array.isArray(error.detail?.fields)) return errors;
+
+  for (const issue of error.detail.fields as unknown[]) {
+    if (!issue || typeof issue !== 'object' || !('path' in issue) || !('code' in issue)) continue;
+    const { path, code } = issue;
+    if (!Array.isArray(path) || path.length !== 1 || typeof path[0] !== 'string' || typeof code !== 'string') continue;
+    const target = SERVER_FIELDS.get(path[0]);
+    if (target === undefined) continue;
+    const [field, copyKey] = target;
+
+    const messages = MILESTONE_CREATE_SERVER_FIELD_COPY[copyKey];
+    errors[field] ??= (messages && Object.hasOwn(messages, code) ? messages[code] : undefined) ?? fallback;
+  }
+  return errors;
+}
+
+function MilestoneCreateField({ label, required = false, error, children }: {
+  label: string;
+  required?: boolean;
+  error: string | undefined;
+  children: (control: FormFieldControl) => React.ReactNode;
+}) {
+  return (
+    <FieldRow
+      className="grid grid-cols-[minmax(0,1fr)_minmax(0,14rem)]"
+      label={required ? <>{label}<RequiredMark mark="text" /></> : label}
+    >
+      <FormField
+        label={label}
+        required={required}
+        showRequiredMark={false}
+        error={error}
+        className="grid-cols-1 text-left [&>label]:sr-only"
+      >
+        {children}
+      </FormField>
+    </FieldRow>
+  );
 }
 
 export interface MilestoneCreatePanelProps {
@@ -52,10 +109,10 @@ export interface MilestoneCreatePanelProps {
   actors: ReadonlyArray<{ id: string; display_name: string }>;
   /** Concrete Managed System uuid to preselect; the `all` scope passes null. */
   defaultManagedSystemId: string | null;
+  /** Called with the created milestone's id and its Managed System. */
   onCreated: (id: string, managedSystemId: string) => void;
-  /** B2e fixup — reports whether the form holds unsaved edits, so the route
-      can confirm before a selection discards them. */
-  onDirtyChange?: (dirty: boolean) => void;
+  /** Share the create form's guarded exit with the list's row selection. */
+  registerExit?: (request: ((proceed: () => void) => void) | null) => void;
   onCancel: () => void;
 }
 
@@ -74,20 +131,17 @@ export function useMilestoneCreateParts({
   actors,
   defaultManagedSystemId,
   onCreated,
-  onDirtyChange,
+  registerExit,
   onCancel,
 }: MilestoneCreatePanelProps): MilestoneCreateParts {
-  const ime = useImeEnterGuard();
   const [title, setTitle] = React.useState('');
-  const [why, setWhy] = React.useState('');
   const [managedSystemId, setManagedSystemId] = React.useState(defaultManagedSystemId ?? '');
   const [analyticsAreaId, setAnalyticsAreaId] = React.useState('');
+  const [why, setWhy] = React.useState('');
   const [ownerActorId, setOwnerActorId] = React.useState('');
   const [startDate, setStartDate] = React.useState('');
   const [targetDate, setTargetDate] = React.useState('');
   const [formError, setFormError] = React.useState<string | null>(null);
-  // B2e fixup — the header close confirms before discarding an unsaved draft.
-  const [confirmingClose, setConfirmingClose] = React.useState(false);
 
   // Same literal field order every render, so retry equality below is sound.
   const payload: CreateMilestoneRequest = {
@@ -139,20 +193,6 @@ export function useMilestoneCreateParts({
     if (!areaStillValid) setAnalyticsAreaId('');
   }
 
-  React.useEffect(() => {
-    onDirtyChange?.(dirty);
-    // Unmount always reports clean (cancel, create success, confirmed switch).
-    return () => onDirtyChange?.(false);
-  }, [dirty, onDirtyChange]);
-
-  function requestClose(): void {
-    if (dirty) {
-      setConfirmingClose(true);
-      return;
-    }
-    onCancel();
-  }
-
   // R5 (Astra P2-1) — the mounted instance is the create session. React
   // Query may deliver the mutation result after the form was dismissed or
   // superseded; such a completion is stale and must not drive the route
@@ -181,28 +221,30 @@ export function useMilestoneCreateParts({
       // session: ignore it so it cannot close a newer create form or select
       // the abandoned record.
       if (!sessionMountedRef.current) return;
+      surface.markSaved();
       onCreated(created.id, created.primary_managed_system_id);
     },
-    onError: (err) => setFormError(mapUnknownError(err).message),
   });
 
-  const { errors, handleSubmit, clearError } = useValidatedSubmit<MilestoneCreateValues>({
-    validate: (values) => {
-      const next: Partial<Record<keyof MilestoneCreateValues, string>> = {};
-      if (values.title.trim() === '') next.title = MILESTONE_CREATE_COPY.titleRequired;
-      if (values.why.trim() === '') next.why = MILESTONE_CREATE_COPY.whyRequired;
-      if (values.managedSystemId === '') {
-        next.managedSystemId = MILESTONE_CREATE_COPY.systemRequired;
-      } else if (!managedSystems.some((system) => system.id === values.managedSystemId)) {
-        // A scoped deep link can retain an archived system that the choices never offered.
-        next.managedSystemId = MILESTONE_CREATE_COPY.systemUnavailable;
-      }
-      if (values.startDate === '') next.startDate = MILESTONE_CREATE_COPY.startDateRequired;
-      if (values.targetDate === '') next.targetDate = MILESTONE_CREATE_COPY.targetDateRequired;
-      return next;
-    },
-    onValid: () => {
-      setFormError(null);
+  const validation: Partial<Record<keyof MilestoneCreateValues, string>> = {};
+  if (title.trim() === '') validation.title = MILESTONE_CREATE_COPY.titleRequired;
+  if (why.trim() === '') validation.why = MILESTONE_CREATE_COPY.whyRequired;
+  if (managedSystemId === '') {
+    validation.managedSystemId = MILESTONE_CREATE_COPY.systemRequired;
+  } else if (!managedSystems.some(system => system.id === managedSystemId)) {
+    // A scoped deep link can retain an archived system that the choices never offered.
+    validation.managedSystemId = MILESTONE_CREATE_COPY.systemUnavailable;
+  }
+  if (startDate === '') validation.startDate = MILESTONE_CREATE_COPY.startDateRequired;
+  if (targetDate === '') validation.targetDate = MILESTONE_CREATE_COPY.targetDateRequired;
+  const surface = useFormSurface<MilestoneCreateValues>({
+    values: { title, why, managedSystemId, analyticsAreaId, ownerActorId, startDate, targetDate },
+    dirty,
+    onRouteDiscard: onCancel,
+    disabledReason: Object.values(validation)[0],
+    validate: () => validation,
+    onSubmitAttempt: () => setFormError(null),
+    onSubmit: async () => {
       // Astra finding 3 — an uncertain create (the server may have committed the
       // row but the response was lost) leaves the form open with an error. Keep
       // the key and submitted fingerprint together so an identical retry replays
@@ -219,239 +261,183 @@ export function useMilestoneCreateParts({
         key = k;
       }
       lastAttemptFingerprintRef.current = fingerprint;
-      createMutation.mutate({ payload, idempotencyKey: key });
+      try {
+        await createMutation.mutateAsync({ payload, idempotencyKey: key });
+      } catch (error) {
+        if (!sessionMountedRef.current) return;
+        const message = mapUnknownError(error).message;
+        const fieldErrors = serverFieldErrors(error, message);
+        // Handle the refusal after the mutation settles so the rejected field can take focus.
+        if (Object.keys(fieldErrors).length > 0) surface.setServerErrors(fieldErrors);
+        else setFormError(message);
+      }
     },
   });
-  const submit = handleSubmit({ title, why, managedSystemId, startDate, targetDate });
-
-  function submitForm(event: React.FormEvent<HTMLFormElement>): void {
-    setFormError(null);
-    submit(event);
-  }
-
-  const requiredLabel = (label: React.ReactNode) => (
-    <>
-      {label}
-      <RequiredMark mark="text" />
-    </>
-  );
+  const { errors, clearError } = surface;
+  const { requestExit } = surface;
+  React.useLayoutEffect(() => {
+    registerExit?.(requestExit);
+    return () => registerExit?.(null);
+  }, [registerExit, requestExit]);
 
   return {
     kind: 'create',
-    requestClose,
-    title: 'Milestone 생성',
+    requestClose: () => requestExit(onCancel),
+    title: GLOSSARY.milestoneCreate,
     body: (
       <>
-        <form onKeyDown={ime.onKeyDown} onCompositionStart={ime.onCompositionStart} onCompositionEnd={ime.onCompositionEnd}
+        <form {...surface.formProps}
           className="min-h-0 flex-1 overflow-y-auto"
           data-testid="milestone-create-panel"
-          onSubmit={submitForm}
         >
           <div className="px-4 pb-3 pt-4">
-            <MilestonePanelSectionTitle>Milestone 생성</MilestonePanelSectionTitle>
+            <MilestonePanelSectionTitle>{GLOSSARY.milestoneCreate}</MilestonePanelSectionTitle>
           </div>
           <div className="border-t border-border-subtle py-2">
             <MilestonePanelSectionTitle className="px-4">속성</MilestonePanelSectionTitle>
-            <FieldRow label={requiredLabel('제목')}>
-              <FormField
-                label="제목"
-                required
-                requiredMark="text"
-                showRequiredMark={false}
-                error={errors.title}
-                className="grid w-56 text-left [&>label]:sr-only"
-              >
-                {(control) => (
-                  <Input
-                    {...control}
-                    aria-label="제목"
-                    className="w-56"
-                    disabled={createMutation.isPending}
-                    value={title}
-                    onChange={(event) => {
-                      setTitle(event.target.value);
-                      clearError('title');
-                    }}
-                  />
-                )}
-              </FormField>
-            </FieldRow>
-            <FieldRow label={requiredLabel(GLOSSARY.whyThisMilestoneExists)}>
-              <FormField
-                label={GLOSSARY.whyThisMilestoneExists}
-                required
-                requiredMark="text"
-                showRequiredMark={false}
-                error={errors.why}
-                className="grid w-56 text-left [&>label]:sr-only"
-              >
-                {(control) => (
-                  <Textarea
-                    {...control}
-                    aria-label={GLOSSARY.whyThisMilestoneExists}
-                    className="w-56"
-                    rows={3}
-                    disabled={createMutation.isPending}
-                    value={why}
-                    onChange={(event) => {
-                      setWhy(event.target.value);
-                      clearError('why');
-                    }}
-                  />
-                )}
-              </FormField>
-            </FieldRow>
-            <FieldRow label={requiredLabel('시스템')}>
-              <FormField
-                label="시스템"
-                required
-                requiredMark="text"
-                showRequiredMark={false}
-                error={errors.managedSystemId}
-                className="grid w-48 text-left [&>label]:sr-only"
-              >
-                {(control) => (
-                  <Select
-                    value={managedSystemId || NO_SELECTION}
-                    disabled={createMutation.isPending}
-                    onValueChange={(value) =>
-                      {
-                        handleManagedSystemChange(value === NO_SELECTION ? '' : value);
-                        clearError('managedSystemId');
-                      }
-                    }
-                  >
-                    <SelectTrigger
-                      {...control}
-                      aria-label="시스템"
-                      value={managedSystemId}
-                      className="w-48"
-                    >
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value={NO_SELECTION}>선택…</SelectItem>
-                      {managedSystems.map((system) => (
-                        <SelectItem key={system.id} value={system.id}>
-                          {system.name}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                )}
-              </FormField>
-            </FieldRow>
-            <FieldRow label="분석 영역">
-              <Select
-                value={analyticsAreaId || NO_SELECTION}
-                disabled={createMutation.isPending}
-                onValueChange={(value) => setAnalyticsAreaId(value === NO_SELECTION ? '' : value)}
-              >
-                <SelectTrigger aria-label="분석 영역" value={analyticsAreaId} className="w-48">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value={NO_SELECTION}>—</SelectItem>
-                  {creatableAreas.map((area) => (
-                    <SelectItem key={area.id} value={area.id}>
-                      {area.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </FieldRow>
-            <FieldRow label={GLOSSARY.owner}>
-              <Select
-                value={ownerActorId || NO_SELECTION}
-                disabled={createMutation.isPending}
-                onValueChange={(value) => setOwnerActorId(value === NO_SELECTION ? '' : value)}
-              >
-                <SelectTrigger aria-label={GLOSSARY.owner} value={ownerActorId} className="w-48">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value={NO_SELECTION}>—</SelectItem>
-                  {actors.map((actor) => (
-                    <SelectItem key={actor.id} value={actor.id}>
-                      {actor.display_name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </FieldRow>
-            <FieldRow label={requiredLabel(GLOSSARY.start)}>
-              <FormField
-                label={GLOSSARY.start}
-                required
-                requiredMark="text"
-                showRequiredMark={false}
-                error={errors.startDate}
-                className="grid w-56 text-left [&>label]:sr-only"
-              >
-                {(control) => (
-                  <DatePicker
-                    {...control}
-                    aria-label={GLOSSARY.start}
-                    appearance="detail"
-                    disabled={createMutation.isPending}
-                    value={startDate}
-                    onChange={(value) => {
-                      setStartDate(value ?? '');
-                      clearError('startDate');
-                    }}
-                  />
-                )}
-              </FormField>
-            </FieldRow>
-            <FieldRow label={requiredLabel(GLOSSARY.target)}>
-              <FormField
-                label={GLOSSARY.target}
-                required
-                requiredMark="text"
-                showRequiredMark={false}
-                error={errors.targetDate}
-                className="grid w-56 text-left [&>label]:sr-only"
-              >
-                {(control) => (
-                  <DatePicker
-                    {...control}
-                    aria-label={GLOSSARY.target}
-                    appearance="detail"
-                    disabled={createMutation.isPending}
-                    value={targetDate}
-                    onChange={(value) => {
-                      setTargetDate(value ?? '');
-                      clearError('targetDate');
-                    }}
-                  />
-                )}
-              </FormField>
-            </FieldRow>
+            <MilestoneCreateField label="제목" required error={errors.title}>
+              {(control) => (
+                <Input
+                  {...control}
+                  disabled={createMutation.isPending}
+                  value={title}
+                  onChange={(event) => {
+                    setTitle(event.target.value);
+                    clearError('title');
+                  }}
+                />
+              )}
+            </MilestoneCreateField>
+            <MilestoneCreateField label={GLOSSARY.whyThisMilestoneExists} required error={errors.why}>
+              {(control) => (
+                <Textarea
+                  {...control}
+                  rows={3}
+                  disabled={createMutation.isPending}
+                  value={why}
+                  onChange={(event) => {
+                    setWhy(event.target.value);
+                    clearError('why');
+                  }}
+                />
+              )}
+            </MilestoneCreateField>
+            <MilestoneCreateField label="시스템" required error={errors.managedSystemId}>
+              {(control) => (
+                <Select
+                  value={managedSystemId || NO_SELECTION}
+                  disabled={createMutation.isPending}
+                  onValueChange={(value) => {
+                    handleManagedSystemChange(value === NO_SELECTION ? '' : value);
+                    clearError('managedSystemId');
+                    clearError('analyticsAreaId');
+                    clearError('ownerActorId');
+                  }}
+                >
+                  <SelectTrigger {...control} value={managedSystemId}>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value={NO_SELECTION}>선택…</SelectItem>
+                    {managedSystems.map((system) => (
+                      <SelectItem key={system.id} value={system.id}>
+                        {system.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              )}
+            </MilestoneCreateField>
+            <MilestoneCreateField label="분석 영역" error={errors.analyticsAreaId}>
+              {(control) => (
+                <Select
+                  value={analyticsAreaId || NO_SELECTION}
+                  disabled={createMutation.isPending}
+                  onValueChange={(value) => {
+                    setAnalyticsAreaId(value === NO_SELECTION ? '' : value);
+                    clearError('analyticsAreaId');
+                  }}
+                >
+                  <SelectTrigger {...control} value={analyticsAreaId}>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value={NO_SELECTION}>—</SelectItem>
+                    {creatableAreas.map((area) => (
+                      <SelectItem key={area.id} value={area.id}>
+                        {area.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              )}
+            </MilestoneCreateField>
+            <MilestoneCreateField label={GLOSSARY.owner} error={errors.ownerActorId}>
+              {(control) => (
+                <Select
+                  value={ownerActorId || NO_SELECTION}
+                  disabled={createMutation.isPending}
+                  onValueChange={(value) => {
+                    setOwnerActorId(value === NO_SELECTION ? '' : value);
+                    clearError('ownerActorId');
+                  }}
+                >
+                  <SelectTrigger {...control} value={ownerActorId}>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value={NO_SELECTION}>—</SelectItem>
+                    {actors.map((actor) => (
+                      <SelectItem key={actor.id} value={actor.id}>
+                        {actor.display_name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              )}
+            </MilestoneCreateField>
+            <MilestoneCreateField label={GLOSSARY.start} required error={errors.startDate}>
+              {(control) => (
+                <DatePicker
+                  {...control}
+                  appearance="detail"
+                  disabled={createMutation.isPending}
+                  showValidation={errors.startDate !== undefined}
+                  onInput={() => clearError('startDate')}
+                  value={startDate}
+                  onChange={(value) => {
+                    setStartDate(value ?? '');
+                    clearError('startDate');
+                  }}
+                />
+              )}
+            </MilestoneCreateField>
+            <MilestoneCreateField label={GLOSSARY.target} required error={errors.targetDate}>
+              {(control) => (
+                <DatePicker
+                  {...control}
+                  appearance="detail"
+                  disabled={createMutation.isPending}
+                  showValidation={errors.targetDate !== undefined}
+                  onInput={() => clearError('targetDate')}
+                  value={targetDate}
+                  onChange={(value) => {
+                    setTargetDate(value ?? '');
+                    clearError('targetDate');
+                  }}
+                />
+              )}
+            </MilestoneCreateField>
           </div>
           <div className="flex items-center gap-2 border-t border-border-subtle px-4 py-3">
-            <Button
-              type="submit"
-              variant="primary"
-              size="sm"
-              disabled={createMutation.isPending}
-              disabledReason={createMutation.isPending ? MILESTONE_CREATE_COPY.submitting : undefined}
-            >
-              생성
-            </Button>
-            <Button type="button" variant="subtle" size="sm" onClick={onCancel}>
+            <FormSurfaceSubmit {...surface.submitProps} variant="primary" size="sm">생성</FormSurfaceSubmit>
+            <Button type="button" variant="subtle" size="sm" onClick={() => requestExit(onCancel)}>
               취소
             </Button>
-            {formError !== null && <span className="text-sm text-accent-danger">{formError}</span>}
+            {formError !== null && <span role="alert" className="text-sm text-accent-danger">{formError}</span>}
           </div>
         </form>
-        <DirtyConfirmation
-          open={confirmingClose}
-          onConfirm={() => {
-            setConfirmingClose(false);
-            onCancel();
-          }}
-          onCancel={() => setConfirmingClose(false)}
-        />
+        {surface.confirmation}
       </>
     ),
   };

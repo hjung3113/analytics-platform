@@ -429,6 +429,15 @@ const rows: Row[] = [
   // longer reaches a menu `/mock` subpath itself; only src/dev/** does.
   { file: 'apps/platform-web/src/__tests__/query/server-conformance.test.ts', code: `import { equipmentMock } from '@ap/menu-equipment/mock';`, rule: 'no-restricted-imports' },
   { file: 'apps/platform-web/src/__tests__/query/server-conformance.test.ts', code: `import { createMockAdapter } from '@ap/mock-server';`, rule: '' },
+  { file: 'apps/platform-web/src/__tests__/query/endpoint-outcomes.test.tsx', code: `import { MOCK_ENDPOINTS } from '../../dev/mock-assembly';`, rule: '' },
+  { file: 'apps/platform-web/src/__tests__/query/endpoint-outcomes.test.tsx', code: `import { setEndpointOutcome } from '@ap/mock-server';`, rule: '' },
+  // The survey shared by the endpoint outcome files is one exact path; a per-family file reaches the assembly only through it.
+  { file: 'apps/platform-web/src/__tests__/query/test-support.tsx', code: `import { MOCK_ENDPOINTS } from '../../dev/mock-assembly';`, rule: '' },
+  { file: 'apps/platform-web/src/__tests__/query/test-support.tsx', code: `import { createMockAdapter } from '@ap/mock-server';`, rule: '' },
+  { file: 'apps/platform-web/src/__tests__/query/endpoint-outcomes.hw-time.test.tsx', code: `import { createMockAdapter } from '@ap/mock-server';`, rule: 'no-restricted-imports' },
+  { file: 'apps/platform-web/src/__tests__/declarations/message-pairs.test.ts', code: `import { MOCK_ENDPOINTS } from '../../dev/mock-assembly';`, rule: '' },
+  { file: 'apps/platform-web/src/__tests__/declarations/message-pairs.test.ts', code: `import { DevTools } from '../../dev/DevTools';`, rule: 'no-restricted-imports', token: 'ADR-0009' },
+  { file: 'apps/platform-web/src/__tests__/query/menu-query-contract.test.ts', code: `import { createMockAdapter } from '@ap/mock-server';`, rule: 'no-restricted-imports' },
   { file: 'apps/platform-web/src/__tests__/links/url-contract.test.ts', code: `import { equipmentMock } from '@ap/menu-equipment/mock';`, rule: 'no-restricted-imports' },
   { file: 'apps/platform-web/src/__tests__/query/server-conformance.test.ts', code: `await import('@ap/menu-equipment/mock');`, rule: 'ap/restricted-import-source' },
   { file: 'apps/platform-web/src/__tests__/query/published-metrics.test.ts', code: `import { equipmentMock } from '@ap/menu-equipment/mock';`, rule: 'no-restricted-imports' },

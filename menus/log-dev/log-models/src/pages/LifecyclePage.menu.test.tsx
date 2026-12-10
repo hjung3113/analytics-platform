@@ -85,7 +85,7 @@ describe('MEN-8 lifecycle menu assertions', () => {
     await waitFor(() => {
       const label = [...document.querySelectorAll('label')].find(l => l.textContent === 'Round· 필수')!;
       const input = document.getElementById(label.htmlFor) as HTMLInputElement;
-      expect(input.disabled).toBe(true); expect(input.value).toBe(ROUND);
+      expect(input.disabled).toBe(true); expect(input.value).toBe('Round 3'); expect(input.title).toBe(ROUND);
     });
   });
   it('purged excerpt has unknown state without deletion claims or a read action', async () => {

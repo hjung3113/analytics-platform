@@ -1,0 +1,8 @@
+{
+  "extends": "./tsconfig.runtime.json",
+  "compilerOptions": {
+    "rootDir": "../contracts/src",
+    "outDir": "dist/row-reference"
+  },
+  "include": ["../contracts/src/row-reference.ts"]
+}

@@ -34,6 +34,13 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 describe('improvement screens', () => {
+  it('uses the small page action with a leading plus to leave an improvement item', () => {
+    mount();
+    const action = screen.getByRole('button', { name: '개선 아이템 남기기' });
+    expect.soft(action.classList.contains('h-8')).toBe(true);
+    expect.soft(action.firstElementChild?.matches('svg.lucide-plus.size-3\\.5[aria-hidden="true"]')).toBe(true);
+  });
+
   it('retains search, filters and enabled create on an empty list', async () => {
     mount({ outcome: 'empty' });
     await screen.findByText('조건에 맞는 결과가 없습니다');

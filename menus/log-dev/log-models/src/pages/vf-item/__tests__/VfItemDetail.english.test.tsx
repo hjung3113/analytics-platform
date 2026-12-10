@@ -20,7 +20,7 @@ const vfRow = (itemId: string, overrides: Partial<VfRow> = {}): VfRow => ({
   softwareLabel: '1.0', roundSeq: 3, itemId, itemKind: 'single', reviewKind: 'defect_candidate',
   reviewState: 'decidable', stale: false, pending: true, waitingReason: 'undecided',
   currentDecision: null, previousDecision: null, decisionVersion: 0, validationIssueId: null,
-  confirmedDefect: false, staleReconfirmEligible: false, applyState: 'unapplied',
+  confirmedDefect: false, staleReconfirmEligible: false, applyState: 'unapplied', reasonReentryRequired: false,
   ...overrides,
 });
 const vfDetail = (itemId: string, overrides: Partial<VfDetail> = {}): VfDetail => ({
@@ -53,6 +53,18 @@ beforeEach(() => installVfDom('en'));
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 describe('Scope C screens in English mode (#3722)', () => {
+  it('keeps the Round rule code and shows its description when loaded', () => {
+    const describedRule = { ...ruleRow, id: 'rule-2', ruleId: 'TIME-001', expected: 'Events in specification order' };
+    const detail = vfDetail('VF-002', { ruleResultIds: [ruleRow.id, describedRule.id] });
+    mountVfRound({
+      review: params => ({ status: 'done', data: review(params.itemId ? detail : null) }),
+      reads: { ruleResults: { rows: [ruleRow, describedRule], total: 2 } },
+    });
+    const drawer = within(vfDialog() as HTMLElement);
+    expect(drawer.getByRole('button', { name: 'Open HEAD-005' })).toBeVisible();
+    expect(drawer.getByRole('button', { name: 'TIME-001 · Events in specification order' })).toBeVisible();
+  });
+
   it('VfReviewDrawer renders detail, decide form, validation errors and switches lang cleanly (#3722)', () => {
     installVfDom('ko');
     const detail = vfDetail('VF-002', {

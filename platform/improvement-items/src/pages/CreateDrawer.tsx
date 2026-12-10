@@ -6,7 +6,7 @@ import { itemCreate, type Origin, type Target } from '../endpoints';
 import { createErrors, formatTarget } from '../model';
 import { originContextTooLarge, originSubjectKeys, suggestedTargets } from '../origin';
 import { OriginSummary } from './OriginSummary';
-import { useCopy } from '../copy';
+import { useCopy } from '../messages';
 import { Field } from './parts';
 import { QuestPicker, type PickedQuest } from './QuestReference';
 export function CreateDrawer({ origin: initialOrigin, onClose }: { origin: Origin | null; onClose: () => void }) {

@@ -3,6 +3,7 @@ import { DETAIL_PANEL_KICKERS } from '../../../../lib/copy/detail-panel';
 // Properties sections, CTA footer, and cross-system flow mounts.
 
 import { ManagedSystemPill, OutlineBadge, SeverityBadge, UnassignedBadge } from '../../../../ui/index';
+import { FindingStatusBadge } from '../../../findings/components/FindingStatusBadge';
 import {
   Button,
   DetailPanelHeader,
@@ -30,12 +31,11 @@ import { useIdempotencyKey } from '../../../../lib/api/useIdempotencyKey';
 import {
   FINDING_CONFIDENCE_LABELS,
   FINDING_SEVERITY_LABELS,
-  FINDING_STATUS_LABELS,
 } from '../../../../lib/copy/enum-labels';
 import { VOC_CLUSTER_GROUPING_REASON_LABEL } from '../../../../lib/copy/voc-cluster';
 import { useManagedSystem } from '../../../../lib/cross-system/useManagedSystem';
 import { useWorkspaceActors } from '../../../../lib/cross-system/useWorkspaceActors';
-import { formatShortDate } from '../../../../lib/format/datetime';
+import { FeatureTimestamp } from '../../../../components/FeatureTimestamp';
 import type { DetailParts } from '../../../../lib/host/detail-parts';
 import { formatRecordDocumentTitle } from '../../../../lib/host/document-title-format';
 import { HostLink, useHostNavigate, useHostSeam, useHostTitle } from '../../../../lib/host/host-seam';
@@ -228,7 +228,7 @@ export function useClusterDetailParts({
             <section data-anchor="overview" className="flex flex-col gap-3">
               <div>
                 <div className="flex items-center gap-2 mb-1">
-                  <ClusterStatusBadge status={data.status} surface="detail" />
+                  <ClusterStatusBadge status={data.status} />
                   {data.severity && (
                     <SeverityBadge
                       severity={data.severity}
@@ -293,9 +293,7 @@ export function useClusterDetailParts({
                       data-testid={`cluster-linked-finding-${finding.id}`}
                     >
                       <div className="flex items-center justify-between gap-2">
-                        <OutlineBadge data-testid={`finding-status-badge-${finding.status}`}>
-                          {FINDING_STATUS_LABELS[finding.status]}
-                        </OutlineBadge>
+                        <FindingStatusBadge status={finding.status} />
                       </div>
                       <div className="min-w-0">
                         <span className="text-xs text-text-muted">{finding.display_id}</span>
@@ -475,7 +473,7 @@ export function useClusterDetailParts({
               </FieldRow>
               <FieldRow label="확정일" inset="none">
                 <span data-testid="cluster-detail-confirmed-at">
-                  {data.confirmed_at ? formatShortDate(data.confirmed_at) : '대기 중'}
+                  {data.confirmed_at ? <FeatureTimestamp at={data.confirmed_at} notation="summary" /> : '대기 중'}
                 </span>
               </FieldRow>
             </section>

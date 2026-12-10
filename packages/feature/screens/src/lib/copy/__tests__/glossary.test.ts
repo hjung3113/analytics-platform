@@ -32,7 +32,7 @@ describe('lib/copy/glossary', () => {
     expect(GLOSSARY.start).toBe('시작일');
     expect(GLOSSARY.target).toBe('목표일');
     expect(GLOSSARY.tasksInFlight).toBe('진행 중 Task');
-    expect(GLOSSARY.whyThisMilestoneExists).toBe('이 Milestone의 목적');
+    expect(GLOSSARY.whyThisMilestoneExists).toBe('이 마일스톤의 목적');
     expect(GLOSSARY.milestoneStatusPlanning).toBe('계획 중');
     expect(GLOSSARY.milestoneStatusInProgress).toBe('진행 중');
     expect(GLOSSARY.milestoneStatusReleased).toBe('릴리스됨');
@@ -44,7 +44,7 @@ describe('lib/copy/glossary', () => {
 
   it('formats templated patterns', () => {
     expect(openLabel('Finding')).toBe('Finding 열기');
-    expect(createLabel('Milestone')).toBe('Milestone 생성');
+    expect(createLabel('마일스톤')).toBe('마일스톤 생성');
     expect(CREATE_OR_LINK_FINDING_LABEL).toBe('Finding 생성');
   });
 });

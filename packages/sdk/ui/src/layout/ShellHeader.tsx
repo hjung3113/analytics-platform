@@ -1,4 +1,5 @@
 import * as React from 'react';
+import { ToolbarSearchSizeProvider } from '../toolbar/ToolbarSearchSizeProvider';
 import { cn } from '../utils/cn';
 
 export interface ShellHeaderProps {
@@ -44,7 +45,9 @@ export function ShellHeader({ title, subtitle, actions, variant = 'default', cla
         )}
         {subtitle && <div className="min-w-0 flex-1 text-xs text-text-muted truncate">{subtitle}</div>}
       </div>
-      {actions && <div className="flex items-center gap-2 shrink-0" data-shell-header-actions="">{actions}</div>}
+      {actions && <div className="flex items-center gap-2 shrink-0" data-shell-header-actions="">
+        {variant === 'toolbar' ? <ToolbarSearchSizeProvider>{actions}</ToolbarSearchSizeProvider> : actions}
+      </div>}
     </header>
   );
 }

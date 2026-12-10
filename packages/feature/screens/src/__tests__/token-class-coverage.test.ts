@@ -17,19 +17,20 @@ import { describe, expect, it } from 'vitest';
 const uiRequire = createRequire(
   path.resolve(__dirname, '../../package.json'),
 );
-const THEME_CSS_PATH = uiRequire.resolve('@ap/ui/styles/theme.css');
+// The theme a consumer compiles is `@ap/ui/styles.css`: its own `@theme inline` block (platform extension, platform ADR-0011,
+// e.g. `surface-sunken`, DESIGN.md) plus the shared `theme.css` it imports (FO ADR-0058).
+const THEME_CSS_PATHS = [uiRequire.resolve('@ap/ui/styles/theme.css'), uiRequire.resolve('@ap/ui/styles.css')];
 
-function parseThemeColorKeys(cssPath: string): Set<string> {
-  const source = fs.readFileSync(cssPath, 'utf-8');
-  const root = postcss.parse(source);
+function parseThemeColorKeys(cssPaths: string[]): Set<string> {
   const keys = new Set<string>();
-
-  root.walkAtRules('theme', (atRule) => {
-    atRule.walkDecls(/^--color-/, (decl) => {
-      keys.add(decl.prop.replace(/^--color-/, ''));
+  for (const cssPath of cssPaths) {
+    const root = postcss.parse(fs.readFileSync(cssPath, 'utf-8'));
+    root.walkAtRules('theme', (atRule) => {
+      atRule.walkDecls(/^--color-/, (decl) => {
+        keys.add(decl.prop.replace(/^--color-/, ''));
+      });
     });
-  });
-
+  }
   return keys;
 }
 
@@ -103,7 +104,7 @@ describe('token-class-coverage: all semantic Tailwind classes resolve in the the
   const SRC_DIR = path.resolve(__dirname, '..');
 
   it('no unresolved semantic token classes in .tsx files', () => {
-    const themeColors = parseThemeColorKeys(THEME_CSS_PATH);
+    const themeColors = parseThemeColorKeys(THEME_CSS_PATHS);
 
     const tsxFiles = walkTsx(SRC_DIR);
 

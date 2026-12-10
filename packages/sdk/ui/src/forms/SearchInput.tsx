@@ -1,4 +1,4 @@
-import { useCallback, useRef, type KeyboardEvent, type Ref } from 'react';
+import { useCallback, useContext, useRef, type KeyboardEvent, type Ref } from 'react';
 import { Search, X } from 'lucide-react';
 import { Button } from '../components/Button.js';
 import { Input } from '../components/shadcn/input.js';
@@ -9,6 +9,7 @@ import {
   TooltipTrigger,
 } from '../components/shadcn/tooltip.js';
 import { cn } from '../utils/cn.js';
+import { SearchInputSizeContext } from '../toolbar/ToolbarSearchSizeProvider.js';
 import { useImeEnterGuard } from './useImeEnterGuard.js';
 
 export interface SearchInputProps {
@@ -56,10 +57,13 @@ export function SearchInput({
   onCommit,
   inputRef,
   onKeyDown,
-  size = 'default',
+  size,
   'aria-label': ariaLabel,
   clearLabel = messages?.clear ?? DEFAULT_MESSAGES.clear,
 }: SearchInputProps) {
+  const defaultSize = useContext(SearchInputSizeContext);
+  const inputSize = size ?? defaultSize;
+  const hasCustomClear = size === 'toolbar';
   const ime = useImeEnterGuard();
   // The clear button unmounts once the value is empty, so it hands focus to the box (#3142); the caller's ref still gets the element.
   const input = useRef<HTMLInputElement | null>(null);
@@ -100,7 +104,7 @@ export function SearchInput({
                 aria-hidden="true"
               />
               <Input
-                inputSize={size}
+                inputSize={inputSize}
                 placeholder={placeholder}
                 disabled
                 aria-disabled="true"
@@ -122,12 +126,12 @@ export function SearchInput({
       />
       <Input
         ref={setInput}
-        inputSize={size}
+        inputSize={inputSize}
         type="search"
         value={value}
         placeholder={placeholder}
         aria-label={ariaLabel ?? placeholder}
-        className={cn('pl-9', size === 'toolbar' && 'pr-9 [&::-webkit-search-cancel-button]:appearance-none')}
+        className={cn('pl-9', hasCustomClear && 'pr-9 [&::-webkit-search-cancel-button]:appearance-none')}
         onChange={(event) => onValueChange(event.target.value)}
         onCompositionStart={ime.onCompositionStart}
         onCompositionEnd={ime.onCompositionEnd}
@@ -150,7 +154,7 @@ export function SearchInput({
         }}
         {...(onCommit !== undefined ? { onBlur: () => onCommit() } : {})}
       />
-      {size === 'toolbar' && value && <Button type="button" variant="navigation" size="icon-xs" className="absolute right-0.5" aria-label={clearLabel} onClick={() => { onValueChange(''); input.current?.focus(); }}><X className="size-4" aria-hidden /></Button>}
+      {hasCustomClear && value && <Button type="button" variant="navigation" size="icon-xs" className="absolute right-0.5" aria-label={clearLabel} onClick={() => { onValueChange(''); input.current?.focus(); }}><X className="size-4" aria-hidden /></Button>}
     </div>
   );
 }

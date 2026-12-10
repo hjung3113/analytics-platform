@@ -5,8 +5,8 @@ import { compareBreakdownCells } from './breakdownSort';
 import { formatMetricVersion, formatNumber, periodHours } from '@ap/contracts';
 /**
  * 생산성 분석 — 개요 (wireframe 11, Overview archetype §12.1).
- * Header → Global Context (kernel) → page-owned granularity → KPI row → main trend →
- * occupancy breakdown → attention list → Data Trust (header slot).
+ * Header (Data Trust) → Global Context (kernel) → page-owned granularity → KPI row →
+ * main trend and occupancy breakdown → attention rankings.
  *
  * Every widget runs its own useMenuQuery so a partial failure stays local (§19).
  * Synthetic values come from the declared endpoints (../endpoints), computed by the
@@ -25,7 +25,7 @@ import { pctHint, ProductivityDrillBody } from './productivity-drill';
 
 const GRANS: readonly Granularity[] = ['hour', 'day', 'week'];
 const KPI_KEYS = ['occupancy', 'dwell', 'cycleTime', 'throughput'] as const;
-/** The trend bucket field of each KPI, for its card's mini trend and the main chart; every bucket carries all four (#2743). */
+/** Every trend bucket carries the main chart's field for each KPI (#2743). */
 const KPI_TREND_FIELD = { occupancy: 'occupancyPct', dwell: 'dwellPerJobH', cycleTime: 'p50', throughput: 'jobs' } as const;
 /** Occupancy moves within ±2pp between ordinary periods (the reference period moved 1.54pp), so the card calls that no change (#2743 variant A). */
 const OCCUPANCY_NO_CHANGE_PP = 2;
@@ -33,6 +33,8 @@ const AXES = ['room', 'stgroup'] as const;
 const SORT_KEYS = ['key', 'occ', 'obs', 'pct', 'jobs'] as const;
 /** Page-input changes on the same period and Scope keep the old result as refreshing (#1365, ADR-0114). */
 const KEEP_PREVIOUS = { keepPrevious: true } as const;
+const TREND_PLOT_MIN = 356;
+const BREAKDOWN_PLOT_MIN = 176;
 
 function resolveChoice<T extends string>(raw: string | null, allowed: readonly T[], fallback: T): { ok: true; value: T } | { ok: false } {
   if (raw === null || raw === '') return { ok: true, value: fallback };
@@ -86,8 +88,6 @@ export default function ProductivityOverview(_: PageProps) {
   const kpiQ = useMenuQuery(kpisEndpoint, {}, { enabled: summary });
   // keepPrevious ON (#1365, ADR-0114): a KPI card or grain change reads the same period/Scope again, so the old chart stays (refreshing) until the new series arrives.
   const trendQ = useMenuQuery(trendEndpoint, { kpi: selectedKpi, granularity: gran }, { enabled: summary, ...KEEP_PREVIOUS });
-  // The KPI cards' mini trends reuse the trend response the chart already loads: no extra read (#2743).
-  const cardTrend = trendQ.response?.outcome === 'ok' ? trendQ.response.data?.current ?? null : null;
   // keepPrevious ON: the group-axis tab only regroups the same period; the tab itself already shows the new axis while the old rows refresh.
   const breakdownQ = useMenuQuery(breakdownEndpoint, { axis }, { enabled: canQuery && (drill.depth === 0 || axis === 'room'), ...KEEP_PREVIOUS });
   const attentionQ = useMenuQuery(attentionEndpoint, {}, { enabled: summary });
@@ -117,11 +117,7 @@ export default function ProductivityOverview(_: PageProps) {
 
   function kpiCard(kpi: KpiKey, data: { current: KpiSet; previous: KpiSet | null }) {
     const c = data.current; const p = data.previous;
-    // Variant A (#2743): the delta pill and the 80×28 mini trend; the basis line stays one line, so the version is the short «v3» form.
-    const shared = {
-      onClick: () => selectKpi(kpi), active: selectedKpi === kpi,
-      trend: cardTrend?.map(bucket => bucket.known ? bucket[KPI_TREND_FIELD[kpi]] : null) ?? [],
-    };
+    const shared = { onClick: () => selectKpi(kpi), active: selectedKpi === kpi };
     if (kpi === 'occupancy') {
       const o = c.occupancy; const po = p?.occupancy ?? null;
       return <StatCard key={kpi} {...shared} label={m('productivityOverviewPhysicalOccupancy')} value={o ? n1(o.pct) : '—'} unit="%"
@@ -178,7 +174,7 @@ export default function ProductivityOverview(_: PageProps) {
     },
   };
   const meta = trendMeta[shownKpi];
-  // Cycle time draws P95 as its second series; every other series reads the card's own field.
+  // Cycle time draws P95 as its second series; every other series reads its KPI's primary field.
   const trendValue = (b: TrendBucket, i: number): number | null => shownKpi === 'cycleTime' && i === 1 ? b.p95 : b[KPI_TREND_FIELD[shownKpi]];
   const fmtTrend = (v: number) => formatNumber(v, lang, { decimals: meta.decimals });
 
@@ -233,9 +229,12 @@ export default function ProductivityOverview(_: PageProps) {
     })) } : {}),
   };
   const trustQuery = drill.depth === 0 ? kpiQ : drill.depth >= 2 && equipmentQ.response?.outcome === 'ok' ? equipmentQ : stgroupQ;
+  // Abbreviation meanings sit in the notes of the panels where the terms are read (#3764 UX-06).
+  const abbreviationNotes = <><p>{m('productivityOverviewAbbrNonProcessDwell')}</p><p>{m('productivityOverviewAbbrPercentiles')}</p></>;
   const kpiTitleNote = <InfoTip label={m('guidanceLabel')}>
-    {m('productivityOverviewSelectACardToShowItsTrend')}
-    {' '}{CYCLE_VERSION_NOTE[lang]}
+    {abbreviationNotes}
+    <p className="mt-2">{m('productivityOverviewSelectACardToShowItsTrend')}
+    {' '}{CYCLE_VERSION_NOTE[lang]}</p>
   </InfoTip>;
   const unknownTrendTotal = shownKpi === 'throughput' && trendQ.response?.outcome === 'empty' && trendQ.response.data !== null
     && trendQ.response.data.equipmentCount > 0 && trendQ.response.data.current.length > 0
@@ -270,56 +269,53 @@ export default function ProductivityOverview(_: PageProps) {
     </div>}
   >
     {pageInvalid ? <PageKeyWarning sentences={keys.sentences} onRecover={keys.recover} />
-      : <DrillLayout siblings={drillSiblings} notFound={notFound}>{drill.depth === 0 ? <div className="@container space-y-4">
+      : <DrillLayout siblings={drillSiblings} notFound={notFound}>{drill.depth === 0 ? <div className="@container space-y-3 break-keep">
       {/* Primary KPI / Summary */}
       <QueryView query={kpiQ} panel={{ kind: 'kpi', height: 152, title: m('productivityOverviewMetricSummary'), columns: kpiColumns, titleNote: kpiTitleNote, selection }}>
         {data => KPI_KEYS.map(k => kpiCard(k, data))}
       </QueryView>
 
-      {/* Main Trend */}
-      <section aria-label={m('productivityOverviewMainTrend')}>
-        <QueryView query={trendQ} panel={{
-          kind: 'chart', height: 486, title: meta.title, selection,
-          emptyNote: unknownTrendTotal && <p role="status">{m('productivityOverviewUnconfirmedTrendTotal')}</p>,
-          footerTrust: (data, response) => {
-            const trust = response.trust;
-            if (shownKpi !== 'throughput' || !trust) return trust;
-            const count = data.current.filter(bucket => bucket.known).length;
-            const coverage = trust.coverage === null ? m('productivityTableUnknown') : `${(trust.coverage * 100).toFixed(1)}%`;
-            return {
-              source: trust.source,
-              updated: trustInstant(trust.updatedAt),
-              coverage: `${coverage} · ${m('productivityOverviewObservedBucketCoverage', { observed: String(count), total: String(data.current.length) })}`,
-            };
-          },
-        }}>
-          {data => {
-            const { series, compareSeries, total, knownBucketCount, bucketCount } = trendSeriesFor(data);
-            let totalDescription = '';
-            if (total !== null && knownBucketCount > 0 && knownBucketCount < bucketCount) {
-              totalDescription = ` · ${m('productivityOverviewObservedBucketTotal', { observed: String(knownBucketCount), total: String(bucketCount), value: ni(total) })}`;
-            } else if (total !== null && knownBucketCount === bucketCount) {
-              totalDescription = ` · ${m('productivityOverviewTotal')} ${ni(total)} Job (${m('productivityOverviewSameSumAsTheKpiCard')})`;
-            }
-            return <AnalysisChartFrame
-              chartId={`productivity-trend-${shownKpi}`}
-              title={meta.title}
-              description={`${meta.description} · ${shownGranLabel}${totalDescription}`}
-              metricVersion={METRIC_VERSIONS[shownKpi]}
-              series={series}
-              compareSeries={compareSeries}
-              imageCopy imagePrint unit={meta.unit}
-              valueFormat={fmtTrend}
-              height={280}
-            />;
-          }}
-        </QueryView>
-      </section>
-
-      <div className="grid grid-cols-1 gap-4 @xl:grid-cols-2">
-        {/* Breakdown: occupancy composition per room_name / StGroup */}
+      <div className="grid gap-3 @4xl:grid-cols-2">
+        <section className="flex min-w-0 flex-col" aria-label={m('productivityOverviewMainTrend')}>
+          <QueryView query={trendQ} panel={{
+            kind: 'chart', height: TREND_PLOT_MIN, fill: true, title: meta.title, selection,
+            emptyNote: unknownTrendTotal && <p role="status">{m('productivityOverviewUnconfirmedTrendTotal')}</p>,
+            footerTrust: (data, response) => {
+              const trust = response.trust;
+              if (shownKpi !== 'throughput' || !trust) return trust;
+              const count = data.current.filter(bucket => bucket.known).length;
+              const coverage = trust.coverage === null ? m('productivityTableUnknown') : `${(trust.coverage * 100).toFixed(1)}%`;
+              return {
+                source: trust.source,
+                updated: trustInstant(trust.updatedAt),
+                coverage: `${coverage} · ${m('productivityOverviewObservedBucketCoverage', { observed: String(count), total: String(data.current.length) })}`,
+              };
+            },
+          }}>
+            {data => {
+              const { series, compareSeries, total, knownBucketCount, bucketCount } = trendSeriesFor(data);
+              let totalDescription = '';
+              if (total !== null && knownBucketCount > 0 && knownBucketCount < bucketCount) {
+                totalDescription = ` · ${m('productivityOverviewObservedBucketTotal', { observed: String(knownBucketCount), total: String(bucketCount), value: ni(total) })}`;
+              } else if (total !== null && knownBucketCount === bucketCount) {
+                totalDescription = ` · ${m('productivityOverviewTotal')} ${ni(total)} Job (${m('productivityOverviewSameSumAsTheKpiCard')})`;
+              }
+              return <AnalysisChartFrame
+                chartId={`productivity-trend-${shownKpi}`}
+                title={meta.title}
+                description={`${meta.description} · ${shownGranLabel}${totalDescription}`}
+                metricVersion={METRIC_VERSIONS[shownKpi]}
+                series={series}
+                compareSeries={compareSeries}
+                imageCopy imagePrint unit={meta.unit}
+                valueFormat={fmtTrend}
+                chrome="standard" size="fill" fillMin={TREND_PLOT_MIN}
+              />;
+            }}
+          </QueryView>
+        </section>
         <QueryView query={breakdownQ} panel={{
-          kind: 'chart-table', height: 564, title: m('productivityOverviewOccupancyComposition'), selection,
+          kind: 'chart-table', height: BREAKDOWN_PLOT_MIN, fill: true, title: m('productivityOverviewOccupancyComposition'), selection,
           controls: <SegmentedRadio
             label={m('productivityOverviewGroupBy')}
             value={axis}
@@ -327,105 +323,115 @@ export default function ProductivityOverview(_: PageProps) {
             options={[{ value: 'room', label: m('productivityOverviewProcess') }, { value: 'stgroup', label: 'StGroup' }]}
           />,
         }}>
-            {(rows, _response, { stale }) => {
-              const pct = (r: typeof rows[number]) => (r.observableHours > 0 ? (r.occupiedHours / r.observableHours) * 100 : null);
-              const valueOf = (r: typeof rows[number]): number | string =>
-                sort.key === 'key' ? r.key : sort.key === 'occ' ? r.occupiedHours : sort.key === 'obs' ? r.observableHours : sort.key === 'pct' ? (pct(r) ?? -1) : r.jobs;
-              const sorted = [...rows].sort((a, b) => {
-                const va = valueOf(a); const vb = valueOf(b);
-                return compareBreakdownCells(va, vb) * sort.dir;
-              });
-              const columns: { key: typeof sort.key; label: string; align: 'left' | 'right' }[] = [
-                { key: 'key', label: shownAxis === 'room' ? m('productivityTableProcess') : m('productivityTableStgroup'), align: 'left' },
-                { key: 'occ', label: m('productivityTableOccupied'), align: 'right' },
-                { key: 'obs', label: m('productivityTableObservable'), align: 'right' },
-                { key: 'pct', label: m('productivityTableOccupancy'), align: 'right' },
-                { key: 'jobs', label: m('productivityTableJobs'), align: 'right' },
-              ];
-              return <>
-                <AnalysisChartFrame
-                  chartId="productivity-occupancy-breakdown"
-                  title={shownAxis === 'room' ? (m('productivityOverviewOccupancyCompositionByProcess')) : (m('productivityOverviewOccupancyCompositionByStgroup'))}
-                  description={m('productivityOverviewOccupiedVsObservableHoursGrayUnoccupiedHours')}
-                  metricVersion={METRIC_VERSIONS.occupancy}
-                  xType="category" stacked unit="h" height={240} canApplyRange={false}
-                  valueFormat={v => n1(v)}
-                  series={[
-                    { id: 'occupied', name: m('productivityOverviewOccupiedHours'), color: 'chart-blue', kind: 'bar', unit: 'h', points: rows.map(r => [r.key, r.occupiedHours] as [string, number | null]) },
-                    { id: 'remainder', name: m('productivityOverviewNotOccupiedObservable'), color: 'chart-remainder', kind: 'bar', unit: 'h', points: rows.map(r => [r.key, r.observableHours - r.occupiedHours] as [string, number | null]) },
-                  ]}
-                />
-                <div className="mt-2 overflow-auto border-t border-border-subtle">
-                  <Table density="compact">
-                    <TableCaption srOnly>{m('productivityTableCaption')}</TableCaption>
-                    <TableHeader><TableRow>
-                      {columns.map(col => <TableHead key={col.key} scope="col" align={col.align === 'right' ? 'end' : 'start'} sort={{
-                        direction: sort.key === col.key ? sortedDirection : 'none',
-                        onSort: () => {
-                          let dir: 1 | -1 = col.key === 'key' ? 1 : -1;
-                          if (sort.key === col.key) dir = sort.dir === 1 ? -1 : 1;
-                          const next = { key: col.key, dir };
-                          const value = `${next.key}:${next.dir === 1 ? 'asc' : 'desc'}`;
-                          setPage({ sort: value === 'key:asc' ? null : value });
-                        },
-                      }}>{col.label}</TableHead>)}
-                      {shownAxis === 'room' && <TableHead scope="col"><span className="sr-only">{m('productivityTableEnter')}</span></TableHead>}
-                    </TableRow></TableHeader>
-                    <TableBody>
-                      {sorted.map(r => <TableRow key={r.key}>
-                        <TableCell><span className="t-mono">{r.key}</span></TableCell>
-                        <TableCell align="end">{n1(r.occupiedHours)} h</TableCell>
-                        <TableCell align="end">{n1(r.observableHours)} h</TableCell>
-                        <TableCell align="end">{pct(r) === null ? m('productivityTableUnknown') : `${n1(pct(r)!)}%`}</TableCell>
-                        <TableCell align="end">{ni(r.jobs)}</TableCell>
-                        {shownAxis === 'room' && <TableCell align="end">
-                          <button type="button" aria-label={m('productivityTableEnterRow', { key: r.key })} disabled={stale} onClick={() => drill.enter('drillRoom', r.key)}
-                            className="inline-flex size-6 items-center justify-center rounded-sm text-text-secondary hover:bg-surface-sunken hover:text-text-primary">
-                            <ChevronRight className="size-3.5" aria-hidden />
-                          </button>
-                        </TableCell>}
-                      </TableRow>)}
-                    </TableBody>
-                  </Table>
-                </div>
-              </>;
-            }}
-        </QueryView>
-
-        {/* Attention List: ranking only, no threshold verdicts (wireframe 11 §1) */}
-        <QueryView query={attentionQ} panel={{ kind: 'table', height: 564, title: m('productivityOverviewAttention'),
-          subtitle: m('productivityOverviewTopEquipmentByNonProcessDwellAnd'), selection }}>
-              {(rows: AttentionRow[], _response, { stale }) => <>
-                <ul className="divide-y divide-border-subtle">
-                  {rows.map(r => <li key={`${r.kind}-${r.equipmentId}`} className="flex items-center gap-x-3 py-2">
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-x-2">
-                        <StatusBadge tone="neutral">{r.kind === 'dwell' ? (m('productivityOverviewTopDwell')) : (m('productivityOverviewSlowestP95'))}</StatusBadge>
-                        <span className="t-mono truncate" title={r.equipmentId}>{r.equipmentId}</span>
-                      </div>
-                      <div className="mt-1 flex items-baseline gap-x-2">
-                        <span className="tabular shrink-0 whitespace-nowrap text-sm font-medium">
-                          {r.kind === 'dwell' ? `${n2(r.dwellPerJobH ?? 0)} ${m('productivityOverviewHJob3')}` : `P95 ${n1(r.p95Min ?? 0)} ${m('productivityOverviewMin3')}`}
-                          <span className="ml-1 text-tiny font-normal text-text-muted">n={ni(r.jobs)}</span>
-                        </span>
-                        <span className="min-w-0 truncate text-xs text-text-secondary" title={`${r.room} · ${r.stgroup}`}>{r.room} · {r.stgroup}</span>
-                      </div>
-                    </div>
-                    {/* Row actions stay on the equipment's line as one-line buttons (#2651). */}
-                    {!stale && <span className="flex shrink-0 items-center gap-1">
-                      <RowAction compact={false} icon={ArrowUpRight} label={m('productivityOverviewCycleTimeName')} text={m('productivityOverviewCycleTime')}
-                        link={<PlatformLink href={linkTo('cycle-time', { global: { selection: [r.equipmentId] } })}
-                          title={m('productivityOverviewChangesTheEquipmentSelectionToThisEquipment')} />} />
-                      <ObjectLinks kind="equipment" id={r.equipmentId} returnTo />
-                    </span>}
-                  </li>)}
-                </ul>
-                <p className="t-caption mt-2 text-text-muted">
-                  {m('productivityOverviewTheCycleTimeLinkChangesTheEquipment')}
-                </p>
-              </>}
+          {(rows, _response, { stale }) => {
+            const pct = (r: typeof rows[number]) => (r.observableHours > 0 ? (r.occupiedHours / r.observableHours) * 100 : null);
+            const valueOf = (r: typeof rows[number]): number | string =>
+              sort.key === 'key' ? r.key : sort.key === 'occ' ? r.occupiedHours : sort.key === 'obs' ? r.observableHours : sort.key === 'pct' ? (pct(r) ?? -1) : r.jobs;
+            const sorted = [...rows].sort((a, b) => {
+              const va = valueOf(a); const vb = valueOf(b);
+              return compareBreakdownCells(va, vb) * sort.dir;
+            });
+            const columns: { key: typeof sort.key; label: string; align: 'left' | 'right' }[] = [
+              { key: 'key', label: shownAxis === 'room' ? m('productivityTableProcess') : m('productivityTableStgroup'), align: 'left' },
+              { key: 'occ', label: m('productivityTableOccupied'), align: 'right' },
+              { key: 'obs', label: m('productivityTableObservable'), align: 'right' },
+              { key: 'pct', label: m('productivityTableOccupancy'), align: 'right' },
+              { key: 'jobs', label: m('productivityTableJobs'), align: 'right' },
+            ];
+            return <>
+              <AnalysisChartFrame
+                chartId="productivity-occupancy-breakdown"
+                title={shownAxis === 'room' ? (m('productivityOverviewOccupancyCompositionByProcess')) : (m('productivityOverviewOccupancyCompositionByStgroup'))}
+                description={m('productivityOverviewOccupiedVsObservableHoursGrayUnoccupiedHours')}
+                metricVersion={METRIC_VERSIONS.occupancy}
+                xType="category" stacked unit="h" canApplyRange={false}
+                chrome="standard" size="fill" fillMin={BREAKDOWN_PLOT_MIN}
+                valueFormat={v => n1(v)}
+                series={[
+                  { id: 'occupied', name: m('productivityOverviewOccupiedHours'), color: 'chart-blue', kind: 'bar', unit: 'h', points: rows.map(r => [r.key, r.occupiedHours] as [string, number | null]) },
+                  { id: 'remainder', name: m('productivityOverviewNotOccupiedObservable'), color: 'chart-remainder', kind: 'bar', unit: 'h', points: rows.map(r => [r.key, r.observableHours - r.occupiedHours] as [string, number | null]) },
+                ]}
+              />
+              <div className="-mx-4 mt-2 shrink-0 overflow-x-auto border-t border-border-subtle">
+                <Table density="compact">
+                  <TableCaption srOnly>{m('productivityTableCaption')}</TableCaption>
+                  <TableHeader><TableRow>
+                    {columns.map(col => <TableHead key={col.key} scope="col" align={col.align === 'right' ? 'end' : 'start'} sort={{
+                      direction: sort.key === col.key ? sortedDirection : 'none',
+                      onSort: () => {
+                        let dir: 1 | -1 = col.key === 'key' ? 1 : -1;
+                        if (sort.key === col.key) dir = sort.dir === 1 ? -1 : 1;
+                        const next = { key: col.key, dir };
+                        const value = `${next.key}:${next.dir === 1 ? 'asc' : 'desc'}`;
+                        setPage({ sort: value === 'key:asc' ? null : value });
+                      },
+                    }}>{col.label}</TableHead>)}
+                    {shownAxis === 'room' && <TableHead scope="col"><span className="sr-only">{m('productivityTableEnter')}</span></TableHead>}
+                  </TableRow></TableHeader>
+                  <TableBody>
+                    {sorted.map(r => <TableRow key={r.key}>
+                      <TableCell><span className="t-mono whitespace-nowrap">{r.key}</span></TableCell>
+                      <TableCell align="end">{n1(r.occupiedHours)} h</TableCell>
+                      <TableCell align="end">{n1(r.observableHours)} h</TableCell>
+                      <TableCell align="end">{pct(r) === null ? m('productivityTableUnknown') : `${n1(pct(r)!)}%`}</TableCell>
+                      <TableCell align="end">{ni(r.jobs)}</TableCell>
+                      {shownAxis === 'room' && <TableCell align="end">
+                        <button type="button" aria-label={m('productivityTableEnterRow', { key: r.key })} disabled={stale} onClick={() => drill.enter('drillRoom', r.key)}
+                          className="inline-flex size-6 items-center justify-center rounded-sm text-text-secondary hover:bg-surface-sunken hover:text-text-primary">
+                          <ChevronRight className="size-3.5" aria-hidden />
+                        </button>
+                      </TableCell>}
+                    </TableRow>)}
+                  </TableBody>
+                </Table>
+              </div>
+            </>;
+          }}
         </QueryView>
       </div>
+
+      {/* Attention List: ranking only, no threshold verdicts (wireframe 11 §1) */}
+      <QueryView query={attentionQ} panel={{ kind: 'table', height: 0, title: m('productivityOverviewAttention'),
+        subtitle: m('productivityOverviewTopEquipmentByNonProcessDwellAnd'), selection,
+        titleNote: <InfoTip label={m('guidanceLabel')}>{abbreviationNotes}</InfoTip> }}>
+        {(rows: AttentionRow[], _response, { stale }) => {
+          const rankings = [
+            { kind: 'dwell', label: m('productivityOverviewTopDwell') },
+            { kind: 'p95', label: m('productivityOverviewSlowestP95') },
+          ] as const;
+          return <>
+            <div className="grid gap-x-6 gap-y-3 @4xl:grid-cols-2">
+              {rankings.map(({ kind, label }) => <ul key={kind} aria-label={label} className="divide-y divide-border-subtle">
+                {rows.filter(row => row.kind === kind).map(r => <li key={r.equipmentId} className="flex items-center gap-x-3 py-2">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-x-2">
+                      <StatusBadge tone="neutral">{label}</StatusBadge>
+                      <span className="t-mono truncate" title={r.equipmentId}>{r.equipmentId}</span>
+                    </div>
+                    <div className="mt-1 flex items-baseline gap-x-2">
+                      <span className="tabular shrink-0 whitespace-nowrap text-sm font-medium">
+                        {kind === 'dwell' ? `${n2(r.dwellPerJobH ?? 0)} ${m('productivityOverviewHJob3')}` : `P95 ${n1(r.p95Min ?? 0)} ${m('productivityOverviewMin3')}`}
+                        <span className="ml-1 text-tiny font-normal text-text-muted">n={ni(r.jobs)}</span>
+                      </span>
+                      <span className="min-w-0 truncate text-xs text-text-secondary" title={`${r.room} · ${r.stgroup}`}>{r.room} · {r.stgroup}</span>
+                    </div>
+                  </div>
+                  {/* Row actions stay on the equipment's line as one-line buttons (#2651). */}
+                  {!stale && <span className="flex shrink-0 items-center gap-1">
+                    <RowAction compact={false} icon={ArrowUpRight} label={m('productivityOverviewCycleTimeName')} text={m('productivityOverviewCycleTime')}
+                      link={<PlatformLink href={linkTo('cycle-time', { global: { selection: [r.equipmentId] } })}
+                        title={m('productivityOverviewChangesTheEquipmentSelectionToThisEquipment')} />} />
+                    <ObjectLinks kind="equipment" id={r.equipmentId} returnTo />
+                  </span>}
+                </li>)}
+              </ul>)}
+            </div>
+            <p className="t-caption mt-2 text-text-muted">
+              {m('productivityOverviewTheCycleTimeLinkChangesTheEquipment')}
+            </p>
+          </>;
+        }}
+      </QueryView>
     </div> : <ProductivityDrillBody
       ko={(lang === 'ko')} room={room ?? ''} stgroup={stgroup} equipment={equipment}
       stgroupQuery={stgroupQ} equipmentQuery={equipmentQ}

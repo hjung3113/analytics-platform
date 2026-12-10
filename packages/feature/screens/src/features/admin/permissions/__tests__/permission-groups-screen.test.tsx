@@ -15,6 +15,20 @@ const group = { id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', name: '운영 조회
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 afterEach(() => { vi.unstubAllGlobals(); configureApiClient({ basePath: '' }); });
 
+it('places the empty list copy inside the start-aligned list state', async () => {
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    if (String(input) === '/permission-groups?scope=all') return json({ items: [] });
+    throw new Error(String(input));
+  }));
+  render(<QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}><PermissionGroupsScreen /></QueryClientProvider>);
+
+  const copy = await screen.findByText('표시할 권한 그룹이 없습니다.');
+  const emptyMessage = screen.getByTestId('list-state-message');
+  expect(emptyMessage).toContainElement(copy);
+  expect(copy.parentElement).toHaveClass('items-start');
+  expect(emptyMessage.parentElement).toHaveClass('px-5');
+});
+
 it('reads detail before edit, reloads a stale write, and filters operator/personal tabs', async () => {
   let detailReads = 0;
   const fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {

@@ -1,11 +1,14 @@
-import { and, asc, eq, inArray, lte, sql } from 'drizzle-orm';
+import { and, asc, eq, exists, inArray, lte, sql } from 'drizzle-orm';
 
 import { executionRequests as requests, validationRounds as rounds, vfFollowupRequests as followups, vfItemDecisions as decisions } from '../../../db/schema/log-lifecycle.js';
 import type { Tx } from '../../../db/tx.js';
 import { ref, type Viewer } from '../../log-knowledge/index.js';
+import type { VfFollowupClaim } from '../domain/vf-followup-worker-input.js';
+import { vfReasonNeedsReentry } from '../domain/vf-human-input.js';
 import { vfReviewDecision } from '../domain/vf-item-decision.js';
 import { requestVisibleSql, roundVisibleSql, vfRequestVisible } from './access-visibility.js';
-import type { VfFollowupRow } from './vf-followups.js';
+import { engineProfileSql } from './queue-write.js';
+import { vfHasCarriedDecisionSql, type VfFollowupRow } from './vf-followups.js';
 
 function visibleTo(viewer: Viewer) {
   return and(eq(followups.workspaceId, viewer.workspaceId), requestVisibleSql(viewer, ref(followups.requestId)));
@@ -34,37 +37,45 @@ export async function visibleVfFollowupTarget(tx: Tx, viewer: Viewer, id: string
   return target;
 }
 
-export async function lockNextVfFollowup(tx: Tx, viewer: Viewer) {
+export async function lockNextVfFollowup(tx: Tx, viewer: Viewer, { filter, carriedDecisions }: VfFollowupClaim) {
   // Keep the selection lock on the follow-up alone. The service locks the Round and rechecks its status.
+  const claimableRequest = tx.select({ one: sql`1` }).from(requests)
+    .innerJoin(rounds, and(eq(rounds.workspaceId, requests.workspaceId), eq(rounds.id, requests.roundId)))
+    .where(and(
+      eq(requests.workspaceId, ref(followups.workspaceId)), eq(requests.id, ref(followups.requestId)),
+      eq(rounds.status, 'open'), engineProfileSql(filter),
+    ));
   const [row] = await tx.select().from(followups)
-    .where(and(visibleTo(viewer), eq(followups.state, 'queued'), sql`exists (
-      select 1 from log_lifecycle.execution_request q join log_lifecycle.validation_round r
-        on r.workspace_id = q.workspace_id and r.id = q.round_id
-      where q.workspace_id = ${ref(followups.workspaceId)} and q.id = ${ref(followups.requestId)} and r.status = 'open'
-    )`))
+    .where(and(visibleTo(viewer), eq(followups.state, 'queued'),
+      carriedDecisions ? undefined : sql`not ${vfHasCarriedDecisionSql()}`, exists(claimableRequest)))
     .orderBy(asc(followups.createdAt), asc(followups.id)).limit(1).for('update', { skipLocked: true });
   return row;
 }
 
 export async function readFrozenVfApplyDelivery(tx: Tx, viewer: Viewer, row: VfFollowupRow) {
-  const { requestId, verdictRevision, decisionSetDigest, frozenDecisions } = row;
+  const { requestId, decisionSetDigest, frozenDecisions } = row;
   if (!decisionSetDigest || !frozenDecisions?.length) throw new Error('VF apply request has no frozen decision set');
   const history = await tx.select().from(decisions).where(and(
-    eq(decisions.workspaceId, viewer.workspaceId), eq(decisions.requestId, requestId), eq(decisions.verdictRevision, verdictRevision),
+    eq(decisions.workspaceId, viewer.workspaceId), eq(decisions.requestId, requestId),
     requestVisibleSql(viewer, ref(decisions.requestId)), inArray(decisions.decisionId, frozenDecisions.map(({ decisionId }) => decisionId)),
   ));
   if (history.length !== frozenDecisions.length && !(await vfRequestVisible(tx, viewer, requestId))) return null;
   const byId = new Map(history.map((decision) => [decision.decisionId, decision]));
-  return {
+  const recorded = frozenDecisions.map(({ decisionId, itemId, decisionVersion, decisionDigest }) => {
+    const decision = byId.get(decisionId);
+    if (!decision || decision.itemId !== itemId || decision.decisionVersion !== decisionVersion || decision.decisionDigest !== decisionDigest) {
+      throw new Error('VF frozen decision does not match the recorded decision');
+    }
+    return decision;
+  });
+  if (recorded.some(({ reason }) => vfReasonNeedsReentry(reason))) return { kind: 'reason_reentry_required' } as const;
+  return { kind: 'deliverable', delivery: {
     decisionSetDigest,
-    decisions: frozenDecisions.map(({ decisionId, itemId, decisionVersion, decisionDigest }) => {
-      const decision = byId.get(decisionId);
-      if (!decision || decision.itemId !== itemId || decision.decisionVersion !== decisionVersion || decision.decisionDigest !== decisionDigest) {
-        throw new Error('VF frozen decision does not match the recorded decision');
-      }
-      return { ...vfReviewDecision(decision, decision), submitted_at: decision.recordedAt.toISOString(), decisionVersion, decisionDigest };
-    }),
-  };
+    decisions: recorded.map(decision => ({
+      ...vfReviewDecision(decision, decision), submitted_at: decision.recordedAt.toISOString(),
+      decisionVersion: decision.decisionVersion, decisionDigest: decision.decisionDigest,
+    })),
+  } } as const;
 }
 
 export async function expireVfFollowup(tx: Tx, row: VfFollowupRow) {

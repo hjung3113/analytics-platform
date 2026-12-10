@@ -170,6 +170,17 @@ describe.skipIf(!runIntegration)('FO ADR-0064 canonical read boundary', () => {
     ]);
   });
 
+  it('keeps the requester refusal read (0164) a pinned SECURITY DEFINER function of the audit reader owner, closed to PUBLIC', async () => {
+    const result = await migrate.pool.query(`
+      select pg_catalog.pg_get_userbyid(p.proowner) as owner, p.prosecdef, p.proconfig,
+        pg_catalog.has_function_privilege('platform_app', p.oid, 'EXECUTE') as app_execute,
+        exists(select 1 from pg_catalog.aclexplode(coalesce(p.proacl, pg_catalog.acldefault('f', p.proowner))) a
+          where a.grantee = 0 and a.privilege_type = 'EXECUTE') as public_execute
+      from pg_catalog.pg_proc p join pg_catalog.pg_namespace n on n.oid = p.pronamespace
+      where n.nspname = 'core' and p.proname = 'latest_permission_request_decision'`);
+    expect(result.rows).toEqual([{ owner: 'platform_core_audit_reader_owner', prosecdef: true, proconfig: ['search_path=pg_catalog'], app_execute: true, public_execute: false }]);
+  });
+
   it('limits the audit reader owner to the allowlisted columns of audit_log and actors (#621)', async () => {
     const columns = await migrate.pool.query<{ rel: string; col: string }>(`
       select c.relname as rel, a.attname as col

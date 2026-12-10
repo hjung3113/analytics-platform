@@ -16,7 +16,7 @@
 //       - managed_systems: tableau, power-bi (default_owner = mock-admin-1).
 //       - analytics_areas: 5 rows under those two MSs.
 //       - teams: zero rows (FO ADR-0018 placeholder).
-//   * Idempotent. Re-running the seed inserts zero new rows.
+//   * Re-running retains baseline rows and replaces the VOC permission fixtures.
 
 import { and, eq, isNull, sql } from 'drizzle-orm';
 

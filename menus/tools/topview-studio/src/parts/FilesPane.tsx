@@ -4,7 +4,7 @@ import { QueryView } from '@ap/components';
 import { Button, EmptyState, PanelSectionTitle, StatusBadge, cn } from '@ap/ui';
 import type { LayoutRow, RevisionRow, TemplateRow } from '../endpoints';
 import { shortHash } from '../model/status';
-import { rowsOf } from '../model/query';
+import { dataOf } from '../model/query';
 
 export type Mode = 'draft' | 'revision' | 'template';
 
@@ -32,8 +32,8 @@ export function FilesPane({ layouts, layoutId, mode, revisionKey, templateKey, r
   revisionsQuery: QueryState<{ rows: RevisionRow[] }>; templatesQuery: QueryState<{ rows: TemplateRow[] }>; canEdit: boolean; canExport: boolean;
   onLayout(id: string): void; onDraft(): void; onRevision(revision: string): void; onTemplate(id: string): void; onFile(file: File): void; onExport(): void;
 }) {
-  const revisions = rowsOf(revisionsQuery);
-  const templates = rowsOf(templatesQuery);
+  const revisions = dataOf(revisionsQuery)?.rows ?? null;
+  const templates = dataOf(templatesQuery)?.rows ?? null;
   return <div className="space-y-4">
     <section className="space-y-2" aria-label="EV Templates">
       <PanelSectionTitle className="px-2">EV Templates</PanelSectionTitle>

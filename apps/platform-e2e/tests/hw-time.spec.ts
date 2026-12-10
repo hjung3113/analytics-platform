@@ -1,6 +1,6 @@
 import { type Locator, type Page } from '@playwright/test';
 import { expect, test } from './origin-guard';
-import { queryEditor, shareQueryConditions, evidence, expectScopeValid, expandQueryBar, query, queryBar, signInAs } from './support';
+import { queryEditor, shareQueryConditions, evidence, expectScopeValid, expandQueryBar, forceEndpointOutcome, query, queryBar, signInAs } from './support';
 
 const SCREEN = '/mars/hw-time?v=1&scopeId=MEM';
 const TARGETED_SCREEN = `${SCREEN}&roomNames=PHOTO&roomNames=ETCH&roomNames=CVD`;
@@ -67,6 +67,31 @@ test.describe('HW Time workspace layout (#701, #690k)', () => {
     // Filling must not overshoot its panel (the stacked page itself scrolls by design).
     await expect.poll(() => tablePanel.evaluate(panel => panel.scrollHeight - panel.clientHeight)).toBeLessThanOrEqual(1);
     await evidence(page, testInfo, 'hw-time-table-fill');
+  });
+
+  test('1440×900 HW Time 원본 표에 빈 단계 요약과 조회 행이 함께 보인다', async ({ page }, testInfo) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await signInAs(page, 'admin');
+    await page.goto(`${TARGETED_SCREEN}&pins=table`);
+    await workspace(page).getByRole('tab', { name: '원본 표', exact: true }).click();
+    const tablePanel = panel(page, 'table');
+    await forceEndpointOutcome(page, 'hwTime.levelRows', 'empty');
+
+    const notice = tablePanel.getByRole('group', { name: '단계 요약', exact: true });
+    await expect(notice.getByText('조건에 맞는 결과가 없습니다', { exact: true })).toBeVisible();
+    // The notice's name sits inside the panel like the table toolbar, not on the panel's left edge.
+    const panelX = (await tablePanel.boundingBox())!.x;
+    const nameX = (await notice.getByText('단계 요약', { exact: true }).boundingBox())!.x;
+    expect(nameX - panelX).toBeGreaterThanOrEqual(8);
+    await expect(tablePanel.getByLabel('스크롤 가능한 행 영역').getByRole('row').nth(2)).toBeInViewport();
+    const table = tablePanel.getByRole('region', { name: 'HW Time 동작시간 표', exact: true });
+    await expect.poll(async () => {
+      const noticeBox = (await notice.boundingBox())!;
+      const tableBox = (await table.boundingBox())!;
+      return tableBox.y - (noticeBox.y + noticeBox.height);
+    }).toBeGreaterThanOrEqual(0);
+    await expect.poll(() => tablePanel.evaluate(element => element.scrollHeight - element.clientHeight)).toBeLessThanOrEqual(1);
+    await evidence(page, testInfo, 'hw-time-table-empty-level-summary');
   });
 });
 

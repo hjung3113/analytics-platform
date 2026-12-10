@@ -1,10 +1,10 @@
 import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type SyntheticEvent } from 'react';
-import { EmbeddedPane, AuditTimeline, DataTrustIndicator, PageKeyWarning, usePageKeyRules, DetailDrawer, PlatformDataTable, PlatformPage, HeaderOverflowItem } from '@ap/components';
-import { PeopleNamesScope, PlatformLink, formatText, useEndpointRefreshEpoch, useI18n, useMenuAction, useMenuFetch, useMenuQuery, useActorLabels, useMessages, usePlatform, usePlatformQuery, useScopeValidationId, useTimeNotation, type PageProps } from '@ap/kernel';
-import { defineEndpoint, type AuditEvent, type EndpointSpec, type Text, isAnswered } from '@ap/contracts';
-import { GATE_TEXT, STAGE_TEXT, isRequestPeriodValue, MenuQueryHost, ModelsScreen, ProjectScreen, RequestsScreen, type Action, type LifecycleApi, type Params, type Presentation, type ProjectEvent, type ReadState, type ScreenProps, type TableParts } from '@ap/feature-screens/operator-screens/log-lifecycle';
+import { EmbeddedPane, AuditTimeline, DataTrustIndicator, PageKeyWarning, PersonPicker, usePageKeyRules, DetailDrawer, PlatformDataTable, PlatformPage, HeaderOverflowItem } from '@ap/components';
+import { PeopleNamesScope, PlatformLink, formatText, useEndpointRefreshEpoch, useI18n, useMessages, usePlatform, useScopeValidationId, useTimeNotation, type PageProps } from '@ap/kernel';
+import type { AuditEvent, Text } from '@ap/contracts';
+import { GATE_TEXT, STAGE_TEXT, isRequestPeriodValue, MenuQueryHost, ModelsScreen, ProjectScreen, RequestsScreen, type Presentation, type ProjectEvent, type ScreenProps, type TableParts } from '@ap/feature-screens/operator-screens/log-lifecycle';
 import { roundSourceView } from '../round-source-slot';
-import { actions, endpoints, isUuid, isVfItemId, isDiagnosticSelection, PROJECT_MANAGE, ROUND_MANAGE, GATE_DECIDE, ISSUE_CONTRIBUTE, ISSUE_LINK, ISSUE_TRIAGE } from '../endpoints';
+import { isUuid, isVfItemId, isDiagnosticSelection, PROJECT_MANAGE, ROUND_MANAGE, GATE_DECIDE, ISSUE_CONTRIBUTE, ISSUE_LINK, ISSUE_TRIAGE } from '../endpoints';
 import { isModelHierarchyNodeId } from '../hierarchy';
 import { lifecycleMessages } from '../messages';
 import { timeInputIn } from './timeInput';
@@ -12,48 +12,9 @@ import { Button } from '@ap/ui';
 import { IssueDetail } from './issue/IssueDetail';
 import { useIssueComments } from './issue/IssueComposer';
 import { VfItemDetail } from './vf-item/VfItemDetail';
+import { ProjectSoftwarePicker } from './ProjectSoftwarePicker';
+import { adapterEpoch, lifecycleApi as api, lifecycleIds } from './lifecycleApi';
 
-// Lookup mirrors only; these are owned and implemented by log-knowledge, never contributed a second time.
-const lookupEndpoints: Record<string, EndpointSpec<Params, unknown>> = Object.fromEntries(['vendors', 'processes'].map(name => [name, defineEndpoint<Params, unknown>({ id: `logKnowledge.${name}`, menuId: 'log-knowledge-catalog', permission: 'platform:view', requiresScope: false, context: {}, kinds: [], mergeTimeDomain: false, paramKeys: { q: true, page: true, pageSize: true, sorting: true, filters: true } })]));
-
-/** Source excerpts/evidence states and human validation records (#1808 N3: issue bodies, activity, Round discussion, titles). */
-const PROTECTED_READS = new Set(['excerpt', 'evidenceStates', 'diagnostics', 'diagnosticItem', 'validationIssues', 'validationIssueDetail', 'validationIssueActivity', 'roundDiscussion', 'vfReviewItems']);
-function useRead<T>(name: string, params: Params, enabled = true, readKey?: string): ReadState<T> {
-  const { pageParam, route } = usePlatform();
-  const listRead = name === 'models' && route?.menu.id === 'log-models';
-  const modelId = listRead ? pageParam('modelId') : null;
-  const projected = listRead ? { ...params, filters: [
-    ...((params.filters ?? []) as { id: string; op: string; value?: string[] }[]).map(f => f.id === 'processes' && f.value?.includes('none') ? { id: 'processes', op: 'isEmpty' } : f),
-    ...(modelId ? [{ id: 'id', op: 'in', value: [modelId] }] : []),
-  ] } : params;
-  const spec = endpoints[name] ?? lookupEndpoints[name];
-  if (!spec) throw new Error(`Unknown lifecycle read: ${name}`);
-  // Protected reads run on a per-instance query (the #1815 A3 mechanism): each mount (drawer open, page, list), endpoint
-  // refresh epoch (#3477) and retry keys a new query instance so a cached body never outlives a close, invalidation or
-  // revoked right — including when a refetch pauses offline (TanStack keeps `data` with `fetchStatus: 'paused'`).
-  // Every other read stays on the shared menu query.
-  const gated = PROTECTED_READS.has(name) || readKey !== undefined;
-  const shared = useMenuQuery(spec, projected, enabled && !gated);
-  const { ready, fetch } = useMenuFetch(spec);
-  const epoch = useEndpointRefreshEpoch(gated ? [spec.id] : []);
-  const [retryCount, setRetryCount] = useState(0);
-  const retryOwn = useCallback(() => setRetryCount(count => count + 1), []);
-  const own = usePlatformQuery(signal => fetch(projected, signal), { pageInputs: [spec.id, projected, epoch, retryCount, readKey], enabled: enabled && gated && ready });
-  const query = gated ? own : shared;
-  // Within one instance a re-read (retry, write refresh) never shows the prior answer either: a revoked right must not re-show it.
-  // A closed read gate (Scope revalidation, drill gap, period change; contract §19) hides it too: the disabled query keeps
-  // the answer it accepted, so the gate decides here, as `classifyProtectedCursorRead` does for the cursor lists (#3565).
-  const response = gated && (!enabled || !ready || query.status === 'refreshing') ? undefined : query.response;
-  const answered = response ? isAnswered(response.outcome) : false;
-  return { status: response ? answered ? 'done' : 'error' : 'loading', completedAt: gated && !response ? null : query.completedAt, data: (response?.data ?? null) as T | null, denied: response?.outcome === 'forbidden', code: response && !answered ? response.message : undefined, retry: gated ? retryOwn : query.refetch };
-}
-function useAction(name: string): Action {
-  const spec = actions[name];
-  if (!spec) throw new Error(`Unknown lifecycle action: ${name}`);
-  return useMenuAction(spec);
-}
-// People's labels join the page's one lookup (`PeopleNamesScope` below), so a screen asks for its names once, not per row.
-const api: LifecycleApi = { useRead, useAction, useActorLabels };
 function MetadataTable<T extends { id: string }>({ rows, title, columns, rowAction, activeRowId, pagination, summary, fill, preferenceKey, compact, compactDescription, hideTitle = !compact, embedded = false, pageControls, emptyAction, filterKey, loading }: TableParts<T>) {
   const { lang } = useI18n();
   const table = <div className="grid min-w-0 shrink-0 grid-cols-1"><PlatformDataTable title={title} hideTitle={hideTitle} compact={compact} compactDescription={compactDescription} pageControls={pageControls} emptyAction={emptyAction} filterKey={filterKey} rowsLoading={loading} ariaLabel={title} getRowId={r => r.id} columns={columns} rows={rows} preferenceKey={preferenceKey} rowAction={rowAction} activeRowId={activeRowId} fill={fill} externalPagination={{ summary: summary ?? formatText(lifecycleMessages.rowCount(rows.length), lang), controls: pagination }} /></div>;
@@ -84,7 +45,7 @@ function ProjectTimeline({ events, projectId }: { events: ProjectEvent[]; projec
     const label = event ? formatText(event, lang) : e.kind;
     return { id: e.id, at: e.at, actor: e.actor.displayName || formatText(lifecycleMessages.unknownName, lang), action: e.kind === 'created' ? 'create' : 'update', source: 'user', target: { type: 'log_project', id: projectId, scopeId: null }, reason: e.reason ?? undefined, changes: { [label]: [snapshot(e.before, lang), snapshot(e.after, lang)] } };
   });
-  return <AuditTimeline events={mapped} />;
+  return <div className="min-w-0 [overflow-wrap:anywhere]"><AuditTimeline events={mapped} /></div>;
 }
 const roundSourceMessages = { roundSourceReadonly: lifecycleMessages.roundSourceReadonly };
 
@@ -120,7 +81,7 @@ function LifecycleFrame({ parts }: { parts: Parameters<Presentation['page']>[0] 
   return <div ref={frame} className="contents" onFocusCapture={rememberOverflow} onClickCapture={rememberOverflow}><PlatformPage title={parts.title} description={parts.description} layout={parts.layout}
     // The crumb is the Round page's development project; its name follows the reader's language.
     crumbs={parts.crumbs?.map(crumb => ({ label: tx(lifecycleMessages.project), href: linkTo('log-model-project', { params: { projectId: crumb.projectId }, returnTo: true }) }))}
-    primaryAction={parts.primaryAction ? <Button variant="primary" size="toolbar" disabled={parts.primaryAction.allowed === false} title={parts.primaryAction.allowed === false ? parts.primaryAction.reason : undefined} onClick={event => { if (parts.actionReturnFocusRef) parts.actionReturnFocusRef.current = event.currentTarget; parts.primaryAction?.onSelect(); }}>{parts.primaryAction.label}</Button> : undefined}
+    primaryAction={parts.primaryAction ? <Button variant="primary" size="sm" disabled={parts.primaryAction.allowed === false} title={parts.primaryAction.allowed === false ? parts.primaryAction.reason : undefined} onClick={event => { if (parts.actionReturnFocusRef) parts.actionReturnFocusRef.current = event.currentTarget; parts.primaryAction?.onSelect(); }}>{parts.primaryAction.label}</Button> : undefined}
     secondaryActions={parts.secondaryActions?.length ? parts.secondaryActions.map(action => <HeaderOverflowItem key={action.label} {...action} />) : undefined}
     dataTrustSummary={parts.trust ? ui.trust(parts.trust.reasons, parts.trust.completedAt) : undefined}>
     {parts.children}
@@ -136,10 +97,11 @@ function LifecycleIssueDetail({ parts }: { parts: Parameters<NonNullable<Present
   const { can, user } = usePlatform();
   const comments = useContext(IssueCommentHost);
   const epoch = useEndpointRefreshEpoch(['logLifecycle.validationIssueDetail', 'logLifecycle.validationIssueActivity']);
-  // Held here, outside the detail's protected regions, so the re-read after a change never abandons its answer.
-  const changeState = useAction('validationIssueChangeState');
+  // One state-change owner per detail, given to its control only for a holder of lifecycle:issue-triage.
+  const changeState = api.useAction('validationIssueChangeState');
   if (!comments) throw new Error('Missing issue comment host');
-  return <IssueDetail {...parts} api={{ useRead }} actorId={user.id} canContribute={can(ISSUE_CONTRIBUTE)} comments={comments} epoch={epoch}
+  return <IssueDetail {...parts} api={api} actorId={user.id} canContribute={can(ISSUE_CONTRIBUTE)} comments={comments} epoch={epoch}
+    citations={comments.citationDraft(parts.issueId)}
     triage={can(ISSUE_TRIAGE) ? changeState : undefined} />;
 }
 
@@ -171,14 +133,6 @@ const ui: Presentation = {
   trust: (reasons, completedAt) => completedAt ? <DataTrustIndicator summary wrap showWithoutTrust trust={null} assessments={reasons.length ? [{ kind: 'coverage', state: 'unknown', reason: 'check_failed', detail: reasons.join(', ') }] : []} /> : null,
 };
 
-const adapterEpochs = new WeakMap<object, number>();
-let nextAdapterEpoch = 1;
-function adapterEpoch(adapter: object): number {
-  let id = adapterEpochs.get(adapter);
-  if (id === undefined) { id = nextAdapterEpoch++; adapterEpochs.set(adapter, id); }
-  return id;
-}
-
 export default function LifecyclePage({ params = {} }: PageProps) {
   const platform = usePlatform();
   const { page, pageParam, setPage, navigate, linkTo, can, user, revision, adapter } = platform;
@@ -202,7 +156,7 @@ export default function LifecyclePage({ params = {} }: PageProps) {
   const replaced = firstSession.current !== `${user.id}:${revision}`;
   const scopeValidation = useScopeValidationId();
   const sessionGeneration = `${adapterEpoch(adapter)}:${revision}:${user.id}`;
-  const props = useMemo<ScreenProps>(() => ({ api, ui, state: Object.fromEntries(page), setState: patch => setPage(Object.fromEntries(Object.entries(patch).map(([k,v]) => [k, v ?? null]))), actorId: user.id, sessionGeneration, workspaceId: 'default', canProject: can(PROJECT_MANAGE), canRound: can(ROUND_MANAGE), canGate: can(GATE_DECIDE), canContribute: can(ISSUE_CONTRIBUTE), canLink: can(ISSUE_LINK), selection: pageParam('request') ?? undefined, setSelection: id => setPage({ request: id ?? null }),
+  const props = useMemo<ScreenProps>(() => ({ api, ui, state: Object.fromEntries(page), setState: (patch, options) => setPage(Object.fromEntries(Object.entries(patch).map(([k,v]) => [k, v ?? null])), options?.onWritten ? { onWritten: options.onWritten } : undefined), actorId: user.id, sessionGeneration, workspaceId: 'default', canProject: can(PROJECT_MANAGE), canRound: can(ROUND_MANAGE), canGate: can(GATE_DECIDE), canContribute: can(ISSUE_CONTRIBUTE), canLink: can(ISSUE_LINK), selection: pageParam('request') ?? undefined, setSelection: id => setPage({ request: id ?? null }),
     // The RuleSet history of the validation rules menu (#1496); a registry without that menu shows the name without a link.
     RuleSetLink: ({ ruleSetKey, children }) => { let href: string | null = null; try { href = linkTo('log-rules', { page: { ruleSetKey } }); } catch { href = null; } return href ? <PlatformLink className="min-w-0 truncate text-accent-primary hover:underline" href={href}>{children}</PlatformLink> : children; } }), [page, user.id, sessionGeneration, can, pageParam, setPage, linkTo]);
   const projectId = params.projectId;
@@ -232,8 +186,15 @@ export default function LifecyclePage({ params = {} }: PageProps) {
     // Real instants with an offset; an old offset-less value is a KST wall clock and still accepted (#2587).
     ...['requestedFrom','requestedTo'].map(key => ({ key, label: { ko: key, en: key }, valid: isRequestPeriodValue })),
   ]);
+  const searchPeople = platform.searchPeople;
+  const ownerCandidates = user.name.trim() && user.name !== user.id ? [{ userId: user.id, displayName: user.name, affiliation: '' }] : [];
   const invalid = (projectId && !isUuid(projectId)) || (roundId && !isUuid(roundId)) || (selection && !isUuid(selection));
-  return <MenuQueryHost navigate={navigateScreen} time={time} lang={lang}><ReplacedScreen.Provider value={replaced}><div key={sessionGeneration} className="contents"><IssueCommentScope key={`${platform.global.scopeId}:${scopeValidation}`}><PeopleNamesScope>
-    {keys.invalid ? ui.page({ title: tx(platform.route?.menu.label ?? lifecycleMessages.pageFallback), children: <PageKeyWarning sentences={keys.sentences} onRecover={keys.recover} /> }) : invalid ? ui.page({ title: tx(lifecycleMessages.pageFallback), children: <p role="alert" className="text-sm">{tx(lifecycleMessages.invalidId)}</p> }) : projectId ? <ProjectScreen key={projectId} {...props} projectId={projectId} {...(roundId ? { roundId } : {})} /> : platform.route?.menu.id === 'log-validation-requests' ? <RequestsScreen {...props} title={tx(lifecycleMessages.requests)} /> : <ModelsScreen {...props} title={tx(lifecycleMessages.models)} />}
+  return <MenuQueryHost navigate={navigateScreen} time={time} lang={lang} ids={lifecycleIds}><ReplacedScreen.Provider value={replaced}><div key={sessionGeneration} className="contents"><IssueCommentScope key={`${platform.global.scopeId}:${scopeValidation}`}><PeopleNamesScope>
+    {keys.invalid ? ui.page({ title: tx(platform.route?.menu.label ?? lifecycleMessages.pageFallback), children: <PageKeyWarning sentences={keys.sentences} onRecover={keys.recover} /> }) : invalid ? ui.page({ title: tx(lifecycleMessages.pageFallback), children: <p role="alert" className="text-sm">{tx(lifecycleMessages.invalidId)}</p> }) : projectId ? <ProjectScreen key={projectId} {...props} projectId={projectId} {...(roundId ? { roundId } : {})} /> : platform.route?.menu.id === 'log-validation-requests' ? <RequestsScreen {...props} title={tx(lifecycleMessages.requests)} /> : <ModelsScreen {...props} ProjectSoftwarePicker={ProjectSoftwarePicker} title={tx(lifecycleMessages.models)} projectOwner={searchPeople ? {
+      Picker: PersonPicker,
+      search: searchPeople,
+      initialOptions: ownerCandidates,
+      initialOptionsLabel: tx(lifecycleMessages.ownerCandidates),
+    } : undefined} />}
   </PeopleNamesScope></IssueCommentScope></div></ReplacedScreen.Provider></MenuQueryHost>;
 }

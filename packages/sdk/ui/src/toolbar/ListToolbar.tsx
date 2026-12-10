@@ -2,6 +2,7 @@ import type * as React from 'react';
 import { cn } from '../utils/cn.js';
 import { ListTabs } from './ListTabs.js';
 import type { ListToolbarTab } from './ListTabs.js';
+import { ToolbarSearchSizeProvider } from './ToolbarSearchSizeProvider.js';
 
 export type { ListToolbarTab } from './ListTabs.js';
 
@@ -72,7 +73,7 @@ export function ListToolbar({
           className="ml-auto flex min-h-toolbar min-w-0 max-w-full items-center py-1"
           data-list-toolbar-actions
         >
-          {action}
+          <ToolbarSearchSizeProvider>{action}</ToolbarSearchSizeProvider>
         </div>
       )}
     </div>

@@ -11,11 +11,11 @@ import { usePermissionCheckBridge } from '../../../../lib/cross-system/usePermis
 import { useWorkspaceActors } from '../../../../lib/cross-system/useWorkspaceActors';
 import { useHostNavigate, useHostSeam, useHostSearch } from '../../../../lib/host/host-seam';
 import { searchHref } from '../../../../lib/host/search';
-import type {
-  CreateTaskRequestRequest,
-  EntityLinkDto,
-  TaskStatus,
-  VocDetailEnvelope,
+import {
+  taskStatusSchema,
+  type CreateTaskRequestRequest,
+  type EntityLinkDto,
+  type VocDetailEnvelope,
 } from '@ap/feature-shared';
 import { useQuery } from '@tanstack/react-query';
 import * as React from 'react';
@@ -101,7 +101,8 @@ export function useVocDetailPanelController({
       : inheritedTask?.type === 'task'
         ? {
             title: inheritedTask.title,
-            status: inheritedTask.status as TaskStatus,
+            // The link summary allows any status string: an unknown one shows the title without a status badge.
+            status: taskStatusSchema.safeParse(inheritedTask.status).data ?? null,
           }
         : null;
 

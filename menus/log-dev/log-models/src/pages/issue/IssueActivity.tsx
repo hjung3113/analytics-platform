@@ -1,11 +1,11 @@
-import { ActivityStream, useCursorWalk, type ActivityStreamEntry } from '@ap/components';
+import { ActivityStream, FileAttachmentEntry, useCursorWalk, type ActivityStreamEntry, type useFileAttachments } from '@ap/components';
 import { useActorLabels, useI18n } from '@ap/kernel';
 import { RichContentRenderer } from '@ap/ui';
 import { ClipboardList, File, GitBranch, History, MessageSquare, Pencil } from 'lucide-react';
 import { type ReactNode } from 'react';
 import { ACTIVITY_CATEGORIES, type ActivityCategory, type IssueActivityEntry, type IssueActivityPage, type ValidationIssueDetail } from '../../endpoints';
 import { ISSUE_STATE_TEXT } from '@ap/feature-screens/operator-screens/log-lifecycle';
-import { issueText } from '../../messages';
+import { fileMessages, issueText } from '../../messages';
 import type { IssueApi } from './issueApi';
 
 const CATEGORIES = ['all', ...ACTIVITY_CATEGORIES] as const;
@@ -14,13 +14,18 @@ const icon = { comment: MessageSquare, transition: History, correction: Pencil, 
 const proseFields = ['title', 'body', 'expected', 'actual', 'repro'] as const;
 
 /** An attachment entry names its action: the file name alone cannot say whether it was attached or deleted. */
-const entryTitle = (entry: IssueActivityEntry) => entry.kind === 'attachment' && entry.action === 'deleted' ? issueText.attachmentDeleted : issueText[entry.kind];
+const entryTitle = (entry: IssueActivityEntry) => {
+  if (entry.kind !== 'attachment') return issueText[entry.kind];
+  return entry.action === 'deleted' ? fileMessages.historyDeleted : fileMessages.historyAttached;
+};
 
 function PlainText({ text }: { text: string }) {
-  return <p className="whitespace-pre-wrap break-words">{text}</p>;
+  return <p className="user-text">{text}</p>;
 }
 
-function ActivityContent({ entry, roundLabels }: { entry: IssueActivityEntry; roundLabels: ReadonlyMap<string, string> }) {
+function ActivityContent({ entry, roundLabels, onPreview }: {
+  entry: IssueActivityEntry; roundLabels: ReadonlyMap<string, string>; onPreview?: ReturnType<typeof useFileAttachments>['openFile'] | undefined;
+}) {
   const { tx } = useI18n();
   switch (entry.kind) {
     case 'comment': return entry.bodyRichContent
@@ -35,19 +40,12 @@ function ActivityContent({ entry, roundLabels }: { entry: IssueActivityEntry; ro
       return <><p className="t-caption">{field ? tx(issueText[field]) : entry.field}</p><PlainText text={entry.body} /></>;
     }
     case 'occurrence': return <p>{roundLabels.get(entry.roundId) ?? tx(issueText.roundUnavailable)}</p>;
-    case 'attachment': return <PlainText text={attachmentText(entry, tx)} />;
+    case 'attachment': return <FileAttachmentEntry entry={entry} onPreview={onPreview} />;
   }
 }
 
-type AttachmentEntry = Extract<IssueActivityEntry, { kind: 'attachment' }>;
-
-/** A deleted file is named on none of its entries (`fileName: null`); its `deleted` entry carries the reason. */
-function attachmentText(entry: AttachmentEntry, tx: ReturnType<typeof useI18n>['tx']): string {
-  if (entry.action === 'deleted') return tx(entry.reason ? issueText.deletedFileReason(entry.reason) : issueText.deletedFile);
-  return entry.fileName ?? tx(issueText.deletedFile);
-}
-
-export function IssueActivity({ api, issue, roundLabels, epoch, composer, filter, setFilter }: {
+export function IssueActivity({ api, issue, roundLabels, epoch, composer, filter, setFilter, preview }: {
+  preview?: ReturnType<typeof useFileAttachments>;
   api: IssueApi; issue: ValidationIssueDetail; roundLabels: ReadonlyMap<string, string>;
   epoch: number; composer: ReactNode; filter: IssueFilter; setFilter(filter: IssueFilter): void;
 }) {
@@ -68,7 +66,8 @@ export function IssueActivity({ api, issue, roundLabels, epoch, composer, filter
     return {
       id: `${entry.kind}:${entry.id}`, at: entry.at, icon: <Icon aria-hidden />,
       actor: label(entry.actorId), title: tx(entryTitle(entry)),
-      content: <ActivityContent entry={entry} roundLabels={roundLabels} />,
+      content: <ActivityContent entry={entry} roundLabels={roundLabels} onPreview={preview?.openFile} />,
+      references: entry.kind === 'comment' && preview ? entry.references?.map(preview.readChip) : undefined,
     };
   });
   if (readable && !pages.cursor && (category === 'all' || category === 'history')) {
@@ -78,6 +77,10 @@ export function IssueActivity({ api, issue, roundLabels, epoch, composer, filter
     });
   }
 
+  const firstFailure = first.response?.outcome !== 'ok' ? first.response : undefined;
+  const failure = pages.failureResponse;
+  // Older lifecycle transports can omit recovery on transient failures. Keep their existing paging control.
+  const olderFailure = failure?.outcome === 'forbidden' || failure?.outcome === 'too_large' || failure?.recovery ? failure : undefined;
   const activityStatus = denied || hidden || readable ? 'ready' : first.status === 'error' ? 'error' : 'loading';
   const emptyMessage = denied ? issueText.activityDenied : hidden ? issueText.activityHidden : issueText.activityEmpty;
   return <ActivityStream entries={entries} categories={CATEGORIES.map(id => ({ id, label: tx(issueText[id]) }))}
@@ -86,8 +89,8 @@ export function IssueActivity({ api, issue, roundLabels, epoch, composer, filter
       if (next && next !== category) setFilter({ category: next, change: change + 1 });
     }}
     hasOlder={!!pages.cursor} loadingOlder={pages.loading}
-    olderError={pages.error ? tx(issueText.activityOlderError) : undefined}
+    olderFailure={olderFailure} olderError={pages.error ? tx(issueText.activityOlderError) : undefined}
     onLoadOlder={pages.error ? pages.retry : pages.load}
-    status={activityStatus} onRetry={pages.restart} emptyText={tx(emptyMessage)}
+    status={activityStatus} firstFailure={firstFailure} onRetry={pages.restart} emptyText={tx(emptyMessage)}
     composer={denied || hidden ? null : composer} />
 }

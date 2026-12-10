@@ -2,7 +2,7 @@ import { ListStateMessage } from '../../components/ListStateMessage';
 import { useAnswerableSurveys } from '../surveys/hooks/useSurveys';
 import { SURVEY_TYPE_LABELS } from '../../lib/copy/enum-labels';
 import { SURVEY_PARTICIPATION_COPY } from '../../lib/copy/survey-participation';
-import { formatDate } from '../../lib/format/datetime';
+import { FeatureTimestamp } from '../../components/FeatureTimestamp';
 import { Button, SkeletonRows } from '@ap/ui';
 import { ArrowRight } from 'lucide-react';
 import type { ComponentType, ReactNode } from 'react';
@@ -85,7 +85,7 @@ export function AnswerableSurveysSection({
                   <span className="mt-1 block text-xs text-text-muted">
                     {survey.display_id} · {SURVEY_TYPE_LABELS[survey.type]} ·{' '}
                     {SURVEY_PARTICIPATION_COPY.questionCount(survey.question_count)} ·{' '}
-                    {formatDate(survey.opened_at)}
+                    <FeatureTimestamp at={survey.opened_at} notation="list" />
                   </span>
                 </SurveyParticipationLink>
                 <Button asChild variant="primary" size="sm">

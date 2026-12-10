@@ -1,5 +1,5 @@
 import { act, cleanup, screen } from '@testing-library/react';
-import { lazy, useSyncExternalStore, type ReactNode } from 'react';
+import { lazy, useEffect, useSyncExternalStore, type ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { menuPermission } from '@ap/contracts';
 import { usePlatform } from '@ap/kernel';
@@ -122,6 +122,29 @@ describe('startAppHost', () => {
     function Child() { return <p>{`child sees ${usePlatform().registry.menus.length} menu`}</p>; }
     await start({ children: () => <Child /> });
     expect(await screen.findByText('child sees 1 menu')).toBeInTheDocument();
+  });
+
+  it('retires the mounted root and runs screen cleanup before retireApp returns', async () => {
+    const stopWork = vi.fn();
+    let retireApp: (() => void) | undefined;
+    function Child() {
+      useEffect(() => stopWork, []);
+      return <p>Signed-in child</p>;
+    }
+    await start({
+      createAssembly: input => { retireApp = input.retireApp; return testAssembly(); },
+      children: () => <Child />,
+    });
+    expect(await screen.findByText('Signed-in child')).toBeInTheDocument();
+    stopWork.mockClear(); // StrictMode rehearses the effect on mount.
+    act(() => {
+      expect(retireApp).toBeTypeOf('function');
+      retireApp!();
+      expect(container).toBeEmptyDOMElement();
+      expect(stopWork).toHaveBeenCalledOnce();
+      retireApp!();
+      expect(stopWork).toHaveBeenCalledOnce();
+    });
   });
 });
 

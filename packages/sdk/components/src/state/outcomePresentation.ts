@@ -4,7 +4,9 @@ import { errorGuidance, formatText, parseFixedEquipmentLimit, type useI18n } fro
 import { COMPONENTS_MESSAGES } from '../messages';
 import { emptyCauses, emptyOutcomeText } from './emptyCause';
 
-export function outcomeIsBlocked(response: ApiResponse<unknown>) {
+type OutcomeToneInput = Pick<ApiResponse<unknown>, 'outcome' | 'message'>;
+
+export function outcomeIsBlocked(response: OutcomeToneInput) {
   return response.outcome === 'error' && errorGuidance(response.message).blocked;
 }
 
@@ -29,7 +31,7 @@ export function outcomeDiagnostic({ recovery, message }: ApiResponse<unknown>): 
   return message || undefined;
 }
 
-export function outcomeTone(response: ApiResponse<unknown>): 'neutral' | 'danger' | 'warning' {
+export function outcomeTone(response: OutcomeToneInput): 'neutral' | 'danger' | 'warning' {
   const kind = classifyOutcome(response.outcome);
   if (kind === 'failure' && !outcomeIsBlocked(response)) return 'danger';
   if (kind === 'refusal') return 'warning';

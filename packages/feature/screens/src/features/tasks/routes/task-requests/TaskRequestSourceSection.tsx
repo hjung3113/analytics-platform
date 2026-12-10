@@ -1,8 +1,8 @@
-import { FINDING_STATUS_LABELS } from '../../../../lib/copy/enum-labels';
 import { shortId } from '../../../../lib/identity';
 import { isDefaultEvidenceSummary } from '../../../cross-system/request-task/evidence-summary';
 import type { FindingDto, TaskRequestDto } from '@ap/feature-shared';
 import { OutlineBadge } from '../../../../ui/index';
+import { FindingStatusBadge } from '../../../findings/components/FindingStatusBadge';
 import { PanelSectionTitle } from '@ap/ui';
 
 export function TaskRequestSourceSection({
@@ -27,7 +27,7 @@ export function TaskRequestSourceSection({
           </div>
           <div className="flex items-center gap-2">
             {sourceFinding && (
-              <OutlineBadge>{FINDING_STATUS_LABELS[sourceFinding.status]}</OutlineBadge>
+              <FindingStatusBadge status={sourceFinding.status} />
             )}
             <span className="shrink-0 whitespace-nowrap font-mono text-xs text-text-muted">
               {sourceFinding?.display_id ?? 'Finding'}

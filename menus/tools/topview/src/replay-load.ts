@@ -15,7 +15,7 @@ export type LoadFailure = { kind: 'failed'; tone: 'danger' | 'warning'; title: s
 export type Settled =
   | ({ kind: 'ready'; input: ReplayInput; notices: string[] } & Trusted)
   | ({ kind: 'empty' } & Trusted)
-  | { kind: 'forbidden' }
+  | { kind: 'forbidden'; response: ApiResponse<unknown> }
   | LoadFailure;
 
 /** The two declared reads, as the Kernel's `useMenuFetch` gives them (each projects the applied Context itself). */
@@ -38,7 +38,7 @@ function failure(tone: LoadFailure['tone'], title: string, text: string, acc: Ac
  * Outcome → screen (decided deliberately, not by default):
  *   ok                       → render `data` (a null `data` is a data error)
  *   empty                    → the screen's empty state
- *   forbidden                → the screen's own «접근 권한이 필요합니다» state
+ *   forbidden                → preserve the response for the screen's access notice
  *   error                    → screen-local danger state with `message` and the response's correlation id
  *   timeout, too_large       → screen-local warning state, same fields
  */
@@ -53,7 +53,7 @@ function step<T>(response: ApiResponse<T>, acc: Acc): Step<T> {
         ? { ok: false, settled: failure('danger', '데이터 오류', '응답이 ok인데 data가 없습니다', acc, response.correlationId) }
         : { ok: true, data: response.data };
     case 'empty': return { ok: false, settled: { kind: 'empty', trust: acc.trust, assessments: [...acc.assessments] } };
-    case 'forbidden': return { ok: false, settled: { kind: 'forbidden' } };
+    case 'forbidden': return { ok: false, settled: { kind: 'forbidden', response } };
     case 'timeout': return { ok: false, settled: failure('warning', '응답 시간 초과', '서버가 제때 응답하지 않았습니다', acc, response.correlationId) };
     case 'too_large': return { ok: false, settled: failure('warning', '구간이 너무 큽니다', REPLAY_TOO_LARGE_KO, acc, response.correlationId) };
     case 'error': return { ok: false, settled: failure('danger', '불러오지 못했습니다', text || '서버 오류', acc, response.correlationId) };

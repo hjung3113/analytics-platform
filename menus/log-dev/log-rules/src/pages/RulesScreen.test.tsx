@@ -26,6 +26,7 @@ let data: CoverageData | null = coverage;
 let queries: MenuQuery[] = [];
 let hold: Promise<void> | undefined;
 let softwareFailures = 0;
+let optionAnswer: { endpoint: string; outcome: ApiResponse<never>['outcome'] } | undefined;
 let coverageAnswer: ((req: MenuQuery) => Promise<ApiResponse<never>>) | undefined;
 const ok = (value: unknown) => ({ outcome: 'ok', data: value, assessments: [], trust: null, correlationId: 'fixture' }) as ApiResponse<never>;
 let session = testSession(['platform:view']);
@@ -34,6 +35,7 @@ let optionHold: Promise<void> | undefined;
 let detailHold: Promise<void> | undefined;
 const adapter = testAdapter({ session: () => session, subscribe: listener => { listeners.add(listener); return () => listeners.delete(listener); }, menuQuery: async req => {
   queries.push(req);
+  if (optionAnswer?.endpoint === req.endpoint) return { ...ok(null), outcome: optionAnswer.outcome };
   if (req.endpoint === 'logRules.catalogStatus') { await hold; return ok({ ...status, received }); }
   if (req.endpoint === 'logRules.rules') return ok({ rows: empty ? [] : [row], total: empty ? 0 : 101 });
   if (req.endpoint === 'logRules.ruleSets') return ok({ rows: [{ ruleSetKey: 'core' }], total: setTotal });
@@ -43,7 +45,7 @@ const adapter = testAdapter({ session: () => session, subscribe: listener => { l
   if (req.endpoint === 'logRules.coverage') return coverageAnswer ? coverageAnswer(req) : ok(data);
   if (req.endpoint === 'logRules.coverageSummary') return ok({ rows: [] });
   if (req.endpoint === 'logRules.modelOptions') { await optionHold; return ok({ rows: [{ id: modelId, code: 'MX-1', name: '합성 모델', vendorName: '합성 설비사', active: true }, { id: otherModelId, code: 'MX-2', name: '다른 모델', vendorName: '합성 설비사', active: true }], total: 2, page: 0, pageSize: 20 }); }
-  if (req.endpoint === 'logRules.softwareOptions' && softwareFailures > 0) { softwareFailures -= 1; return { outcome: 'error', data: null, assessments: [], trust: null, correlationId: 'fixture' } as ApiResponse<never>; }
+  if (req.endpoint === 'logRules.softwareOptions' && softwareFailures > 0) { softwareFailures -= 1; return { outcome: 'error', data: null, assessments: [], trust: null, correlationId: 'fixture', message: 'network_error', recovery: { retryable: true } } as ApiResponse<never>; }
   if (req.endpoint === 'logRules.softwareOptions') return ok({ rows: [{ id: softwareId, versionLabel: '2.1', name: '', active: true }] });
   return ok(null);
 } });
@@ -54,10 +56,44 @@ const mount = (search = '', params = {}) => {
   return render(<I18nProvider><PlatformProvider registry={registry} adapter={adapter}><DetailPanelSlotProvider><RulesScreen params={params} /><LinkProbe /><Slot /></DetailPanelSlotProvider></PlatformProvider></I18nProvider>);
 };
 let restore: () => void;
-beforeEach(() => { session = testSession(['platform:view']); optionHold = undefined; detailHold = undefined; setTotal = 1; received = true; empty = false; missing = false; noIds = false; data = coverage; queries = []; hold = undefined; softwareFailures = 0; coverageAnswer = undefined; restore = stubCompactTableGeometry(); });
+beforeEach(() => { session = testSession(['platform:view']); optionHold = undefined; detailHold = undefined; setTotal = 1; received = true; empty = false; missing = false; noIds = false; data = coverage; queries = []; hold = undefined; softwareFailures = 0; optionAnswer = undefined; coverageAnswer = undefined; restore = stubCompactTableGeometry(); });
 afterEach(() => { cleanup(); restore(); });
 
 describe('validation rules screen', () => {
+  it.each([true, false])('shortens a spec pin UUID in coverage (computable: %s)', async computable => {
+    const revisionId = 'c0b75f16-9f03-4344-97be-373b68c05522';
+    const specPin = { revisionId, changeSetDigest: 'digest' };
+    data = computable ? { ...coverage, specPin } : { computable: false, reason: 'no_catalog', specPin };
+    const { container } = mount(`&tab=coverage&modelId=${modelId}`);
+    expect(await screen.findByText(/spec_pin:/)).toBeTruthy();
+    expect(container.textContent).not.toContain(revisionId);
+    expect(screen.getByText(/c0b75f16…/).closest('[title]')?.getAttribute('title')).toBe(revisionId);
+  });
+  it('shortens UUID Rule and RuleSet labels while keeping the full detail lookup', async () => {
+    const ruleSetKey = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+    const ruleKey = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+    const revision = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+    const rule = { ...detail, ruleSetKey, ruleKey, revision };
+    const uuidAdapter = testAdapter({ session: () => session, menuQuery: async req => {
+      queries.push(req);
+      if (req.endpoint === 'logRules.catalogStatus') return ok(status);
+      if (req.endpoint === 'logRules.rules') return ok({ rows: [{ ...row, ...rule }], total: 1 });
+      if (req.endpoint === 'logRules.ruleSets') return ok({ rows: [{ ruleSetKey }], total: 1 });
+      if (req.endpoint === 'logRules.ruleDetail') return ok(rule);
+      return ok(null);
+    } });
+    window.history.replaceState(null, '', '/logDev/log-rules?v=1');
+    render(<I18nProvider><PlatformProvider registry={registry} adapter={uuidAdapter}><DetailPanelSlotProvider><RulesScreen params={{}} /><Slot /></DetailPanelSlotProvider></PlatformProvider></I18nProvider>);
+    expect(await screen.findByText('aaaaaaaa…')).toHaveProperty('title', ruleSetKey);
+    const open = screen.getByText('bbbbbbbb…');
+    expect(open).toHaveProperty('title', ruleKey);
+    expect(screen.getByText('cccccccc…').closest('[title]')?.getAttribute('title')).toBe(revision);
+    fireEvent.click(open);
+    await waitFor(() => expect(queries.find(query => query.endpoint === 'logRules.ruleDetail')?.params).toEqual({ ruleSetKey, ruleKey }));
+    const drawer = within(await screen.findByRole('dialog'));
+    expect(drawer.getByText('aaaaaaaa… / bbbbbbbb… ·')).toHaveProperty('title', `${ruleSetKey} / ${ruleKey}`);
+    expect(drawer.getByText('cccccccc…')).toBeTruthy();
+  });
   it.each(['support:in:bogus', 'ruleSetKey:in:', `ruleSetKey:in:${'a'.repeat(201)}`])('refuses malformed filter %s before requesting rules', async filter => {
     mount(`&filter=${encodeURIComponent(filter)}`);
     expect(await screen.findByRole('alert')).toBeTruthy();
@@ -286,25 +322,41 @@ describe('spec coverage', () => {
     await waitFor(() => expect(new URLSearchParams(window.location.search).get('modelId')).toBe(otherModelId));
     expect(new URLSearchParams(window.location.search).get('softwareId')).toBeNull();
   });
+  it.each(['modelOptions', 'softwareOptions'].flatMap(readName => ([
+    ['forbidden', '이 Scope에 접근 권한이 없습니다'],
+    ['too_large', '조회 범위가 너무 큽니다'],
+    ['empty', readName === 'modelOptions' ? '결과가 없습니다' : '이 모델에 SW 버전이 없습니다'],
+  ] as const).map(([outcome, title]) => ({ readName, outcome, title }))))(
+    'shows the SDK $outcome state at the Coverage $readName picker', async ({ readName, outcome, title }) => {
+      optionAnswer = { endpoint: `logRules.${readName}`, outcome };
+      mount(`&tab=coverage&modelId=${modelId}`);
+      await screen.findByText(title);
+      expect(screen.queryByRole('button', { name: '다시 시도' })).toBeNull();
+      expect(await screen.findByText(/명세 커버리지 100%/)).toBeTruthy();
+      expect(screen.getByRole('combobox', { name: readName === 'modelOptions' ? 'SW 버전 (선택)' : '모델' })).toBeTruthy();
+    });
   it('shows a failed SW version list next to the picker with a retry that recovers on the same model (#1496)', async () => {
     softwareFailures = 1;
     mount(`&tab=coverage&modelId=${modelId}`);
-    expect((await screen.findByRole('alert', { name: '' })).textContent).toContain('SW 버전 목록을 불러오지 못했습니다');
+    expect((await screen.findByRole('alert', { name: '' })).textContent).toContain('데이터를 불러오지 못했습니다');
     expect(screen.queryByText('이 모델에 SW 버전이 없습니다')).toBeNull();
     fireEvent.click(screen.getAllByRole('button', { name: '다시 시도' }).at(-1) as HTMLElement);
-    await waitFor(() => expect(screen.queryByText(/SW 버전 목록을 불러오지 못했습니다/)).toBeNull());
+    await waitFor(() => expect(screen.queryByText(/데이터를 불러오지 못했습니다/)).toBeNull());
     fireEvent.click(screen.getByRole('combobox', { name: 'SW 버전 (선택)' }));
     expect(await screen.findByRole('option', { name: /2\.1/ })).toBeTruthy();
     expect(queries.filter(q => q.endpoint === 'logRules.softwareOptions')).toHaveLength(2);
   });
-  it('labels an address model by name, and shows the raw id when the list cannot label it', async () => {
+  it('labels an address model by name, and uses a short id when the list cannot label it', async () => {
     mount(`&tab=coverage&modelId=${modelId}`);
     expect(await screen.findByRole('combobox', { name: '모델' })).toBeTruthy();
     await waitFor(() => expect(screen.getByRole('combobox', { name: '모델' }).textContent).toContain('합성 모델'));
     cleanup();
     const unlisted = '00000003-0000-4000-8000-0000000000ff';
-    mount(`&tab=coverage&modelId=${unlisted}`);
-    await waitFor(() => expect(screen.getByRole('combobox', { name: '모델' }).textContent).toContain(unlisted));
+    const unlistedSoftware = '00000004-0000-4000-8000-0000000000ff';
+    mount(`&tab=coverage&modelId=${unlisted}&softwareId=${unlistedSoftware}`);
+    await waitFor(() => expect(screen.getByRole('combobox', { name: '모델' }).textContent).toContain('00000003…'));
+    expect(screen.getByRole('combobox', { name: 'SW 버전 (선택)' }).textContent).toContain('00000004…');
+    expect(new URLSearchParams(window.location.search).get('softwareId')).toBe(unlistedSoftware);
     expect(screen.queryByText(/불러오지 못했습니다/)).toBeNull();
   });
   it('does not invent a percentage for an empty published requirement set', async () => {

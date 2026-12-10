@@ -292,6 +292,22 @@ it('preserves TargetPicker and sibling controls across workspace unregister and 
   expect(startDate).not.toBeInTheDocument();
   await openEditor();
   expect(queryPopover()).toBeVisible();
+
+  fireEvent.click(within(queryPopover()).getByRole('button', { name: '편집기 고정' }));
+  const unpin = screen.getByRole('button', { name: '편집기 고정 해제' });
+  act(() => { unpin.focus(); });
+  fireEvent.click(unpin);
+  const reopened = within(queryPopover());
+  expect(reopened.getByLabelText('시작일')).toHaveFocus();
+  const endDate = reopened.getByLabelText('종료일 (포함)');
+  act(() => { endDate.focus(); });
+  expect(endDate).toHaveFocus();
+
+  view.setPage(<Page registered={false} />);
+  await advance(1);
+  expect(document.querySelector('[data-workspace-toolbar]')).toBeNull();
+  expect(screen.getByLabelText('종료일 (포함)')).toBe(endDate);
+  expect(endDate).toHaveFocus();
 });
 
 it('keeps a default-expanded editor inline when focus touches it before workspace registration', async () => {

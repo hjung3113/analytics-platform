@@ -33,18 +33,29 @@ export type CreateNoticeInput = NoticeDraft & { idempotencyKey: string };
 export type UpdateNoticeInput = NoticeDraft & { id: string; expectedVersion: string; idempotencyKey: string };
 export type SaveNoticeInput = CreateNoticeInput | UpdateNoticeInput;
 export type DeleteNoticeInput = { id: string; expectedVersion: string; idempotencyKey: string };
+/** Restore: the id and the version the delete answered (the revision rose on the delete). */
+export type RestoreNoticeInput = DeleteNoticeInput;
 
 /** Per-profile limits for pre-checks. The server makes the final decision. */
 export const UPLOAD_FILE_MAX_BYTES_BY_PROFILE = { default: 33_554_432, 'data-file': 67_108_864 } as const;
 /** Default upload limit (32 MiB). */
 export const UPLOAD_FILE_MAX_BYTES = UPLOAD_FILE_MAX_BYTES_BY_PROFILE.default;
 export type UploadFileProfile = keyof typeof UPLOAD_FILE_MAX_BYTES_BY_PROFILE;
+/** Upload response message when authentication is required before retrying. */
+export const UPLOAD_RELOGIN_REQUIRED = 'upload_relogin_required';
 
 /** The data-file type rule lives in its own import-free module, which the core server runs through a contract-schemas leaf. */
-export { DATA_FILE_EXTENSIONS, DATA_FILE_MIME_TYPES, DATA_FILE_SNIFF_BYTES, DATA_FILE_UPLOAD_TIMEOUT_MS, dataFileContentMismatch, dataFileExtension } from './data-file-policy.js';
+export { DATA_FILE_EXTENSIONS, DATA_FILE_MIME_TYPES, DATA_FILE_SNIFF_BYTES, DATA_FILE_UPLOAD_TIMEOUT_MS, dataFileContentMismatch, dataFileExtension, detectTextPreviewDelimiter, TEXT_PREVIEW_DELIMITER_BY_EXTENSION } from './data-file-policy.js';
 
 /** The default profile requires a declared MIME. Data-file may omit it: the server checks extension and content. */
-export type UploadFileInput = { file: Blob; name: string; idempotencyKey: string; profile?: UploadFileProfile };
+export type UploadFileInput = {
+  file: Blob;
+  name: string;
+  idempotencyKey: string;
+  profile?: UploadFileProfile;
+  /** Optional transport byte counts when the total is known. Sending all bytes does not confirm storage. */
+  onProgress?(sentBytes: number, totalBytes: number): void;
+};
 /** What the store answers: an opaque id to hand to whoever consumes the file, and the size and MIME the server recorded. */
 export type UploadedFile = {
   id: string;

@@ -8,9 +8,8 @@
  */
 declare module '#platform-assembly' {
   import type { ReactNode } from 'react';
-  import type { Registry } from '@ap/kernel';
-  import type { CreateRegistryInput, HostAssembly } from '@ap/app-host';
-  import type { SpaceLinks } from '@ap/feature-bridge';
+  import type { CreateRegistryInput, HostAssembly, HostAssemblyInput } from '@ap/app-host';
+  import type { FeatureApi, SpaceLinks } from '@ap/feature-bridge';
 
   /**
    * What a build injects: the Host's `HostAssembly` — the server adapter and its top-bar tools (DevTools in mock
@@ -26,7 +25,7 @@ declare module '#platform-assembly' {
    * feature API, the mock assembly answers fixed data of the same shape; absent = no links (no sidebar feature
    * block, no 「플랫폼」 default). Structural: the Kernel and this contract know no menu.
    */
-  export type Assembly = HostAssembly & { sidebarNotice?: ReactNode; featureApi?: { basePath: string; onSessionLost: () => void }; spaceSystems?: (signal?: AbortSignal, identity?: readonly unknown[]) => Promise<SpaceLinks> };
+  export type Assembly = HostAssembly & { sidebarNotice?: ReactNode; featureApi?: FeatureApi; spaceSystems?: (signal?: AbortSignal, identity?: readonly unknown[]) => Promise<SpaceLinks> };
   /**
    * What `createAssembly` may answer (#154, http-adapter-contract §3 안 B): the assembly to mount, a `redirect` target
    * (the Host calls `window.location.replace`, e.g. to the login page), or a `screen` rendered instead of the app
@@ -34,9 +33,11 @@ declare module '#platform-assembly' {
    */
   export type AssemblyOutcome = Assembly | { redirect: string } | { screen: ReactNode };
   /** Synchronous in mock builds; the real assembly awaits the bootstrap, so the caller awaits either. */
-  export type CreateAssembly = ((o: { registry: Registry; basePath?: string }) => AssemblyOutcome | Promise<AssemblyOutcome>) & {
+  export type CreateAssembly = ((o: Pick<HostAssemblyInput, 'registry'> & Partial<Pick<HostAssemblyInput, 'basePath' | 'retireApp'>>) => AssemblyOutcome | Promise<AssemblyOutcome>) & {
     /** Opt-in declarations for a development-only synthetic assembly fixture. */
     configureDeclarations?: (input: CreateRegistryInput) => CreateRegistryInput;
+    /** The assembly serves the mock-only sample menus (`mockOnlyMenuIds`); only the mock assembly sets it, so other assemblies start without them. */
+    includesMockOnlyMenus?: boolean;
     /** Waiting screen the Host shows while this assembly has not settled after 1 s (`startAppHost` `pendingScreen`, #3559); the real assembly sets it, the synchronous mock does not. */
     pendingScreen?: ReactNode;
   };

@@ -1,11 +1,10 @@
 import { useMessages, PlatformLink, useMenuQuery, usePlatform } from '@ap/kernel';
-import { IMPROVEMENT_ITEMS_MESSAGES } from './messages';
+import { IMPROVEMENT_ITEMS_MESSAGES, useCopy } from './messages';
 import { useId } from 'react';
 import { Button } from '@ap/ui';
 import { itemsEndpoint, IMPROVEMENT_ITEMS_MENU_ID, type ListParams } from './endpoints';
 import { filtersForView } from './model';
 import { myAssignmentsLink } from './links';
-import { useCopy } from './copy';
 
 const mine: ListParams = { page: 0, pageSize: 1, sorting: [], filters: filtersForView('mine') };
 const pending: ListParams = { ...mine, filters: [...filtersForView('mine').filter(f => f.id !== 'status'), { id: 'status', op: 'in', value: ['done'] }] };

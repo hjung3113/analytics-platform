@@ -23,7 +23,7 @@ import { LOG_MODELS_MENU_ID } from './menu.js';
 
 export const ISSUE_ATTACHMENT_PREVIEW_ENDPOINT_ID = 'logLifecycle.issueAttachmentPreview';
 
-/** The contract's request plus the issue; both ids are UUIDs here because both are database keys. */
+/** Pass the shared preview request (including resume) through with the issue's database key. */
 const paramsSchema = attachmentPreviewRequestSchema.extend({ issueId: z.guid(), attachmentId: z.guid() });
 const PARAM_KEYS = Object.keys(paramsSchema.shape);
 

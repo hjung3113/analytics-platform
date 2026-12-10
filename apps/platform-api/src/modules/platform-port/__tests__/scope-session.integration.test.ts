@@ -249,6 +249,15 @@ describe.skipIf(!runIntegration)('Scope session and check through buildServer', 
     expect(response.json().session).not.toHaveProperty('requestableScopes');
     expect(response.body).not.toContain('private grant');
   });
+  it('lists every permission this server can give, so a menu outside the list is known to be never openable here', async () => {
+    const { contribution } = queryFixture(handle);
+    const server = await buildServer({ config: loadConfig(), dbHandle: handle, scopeCatalog: catalog, menuDispatch: [contribution] });
+    apps.push(server);
+    const { session } = (await get('/bootstrap', server)).json();
+    expect(session.grantablePermissions).toEqual(expect.arrayContaining(['platform:view', 'console:access', ...declaredPermissions.map(row => row.permission)]));
+    expect(session.grantablePermissions).not.toContain('analytics:view');
+    for (const held of session.user.permissions) expect(session.grantablePermissions).toContain(held);
+  });
   it('uses the grant-table resolver for requiresScope dispatch and forwarded identity claims', async () => {
     await grant('site_room', 'SITE-A', 'RA1');
     const { privateKey } = generateKeyPairSync('ed25519');

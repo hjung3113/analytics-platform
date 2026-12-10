@@ -214,6 +214,28 @@ describe('source row numbers', () => {
 });
 
 describe('delimiter', () => {
+  it.each(['.txt', '.log'] as const)('detects consistent tab columns in %s', async extension => {
+    const window = await preview(chunked(Buffer.from('\uFEFFname\tvalue\r\n\r\nEQ-A01\t2'), [4]), { extension });
+    expect(window).toMatchObject({
+      delimiter: 'tab',
+      rows: [{ row: 1, cells: ['name', 'value'] }, { row: 2, cells: [''] }, { row: 3, cells: ['EQ-A01', '2'] }],
+    });
+  });
+
+  it('keeps prose with inconsistent tabs intact', async () => {
+    const window = await preview(chunked(Buffer.from('name\tvalue\nprose\twith\tmore tabs'), [4]), { extension: '.txt' });
+    expect(window.delimiter).toBe('none');
+    expect(window.rows[1]?.cells).toEqual(['prose\twith\tmore tabs']);
+  });
+
+  it('honors an explicit delimiter on a TSV-shaped text file', async () => {
+    const window = await preview(chunked(Buffer.from('name\tvalue\nEQ-A01\t2'), [4]), {
+      extension: '.txt', window: { from: 1, limit: 2, delimiter: 'none' },
+    });
+    expect(window.delimiter).toBe('none');
+    expect(window.rows[0]?.cells).toEqual(['name\tvalue']);
+  });
+
   it('reads .txt as one cell per line, quotes and tabs kept as text', async () => {
     const window = await preview(chunked(fixture('lines.txt'), [5]), { extension: '.txt' });
     expect(window.delimiter).toBe('none');
@@ -376,5 +398,32 @@ describe('refusals', () => {
     controller.abort(new Error('client left'));
     await expect(pending).rejects.toThrow('client left');
     expect(slow.destroyed).toBe(true);
+  });
+});
+
+describe('resuming from a parser checkpoint', () => {
+  it.each([
+    { encoding: 'cp949', codec: 'cp949', prefix: '', delimiter: 'comma', head: '이름,비고\r\n똠,"됬다\r\n계속"\r\n', tail: '마침,값\n', next: 4 },
+    { encoding: 'utf-8-bom', codec: 'utf-8', prefix: '\uFEFF', delimiter: 'comma', head: '이름,비고\r\n똠,"됬다\n계속"\r', tail: '\uFEFF마침,값\n', next: 4 },
+    { encoding: 'utf-8', codec: 'utf-8', prefix: '', delimiter: 'none', head: '이름\r\n똠\r\n', tail: '마침\n', next: 3 },
+  ] as const)('finds the source byte offset and resumes with $encoding and $delimiter', async ({ encoding, codec, prefix, delimiter, head, tail, next }) => {
+    // Push the last break beyond detection so the raw index and decoder see the cuts as separate chunks.
+    const paddedHead = head.replace('\r\n', `${'x'.repeat(PREVIEW_TEXT_DETECT_BYTES)}\r\n`);
+    const before = iconv.encode(prefix + paddedHead, codec, { addBOM: false });
+    const after = iconv.encode(tail, codec);
+    const bytes = Buffer.concat([before, after]);
+    const source = () => chunked(bytes, [before.length - 1, before.length, before.length + 1]);
+    const first = await previewText({ source: source(), extension: '.csv', window: { from: 1, limit: 2, delimiter } });
+    expect(first).toMatchObject({ ok: true, window: { nextFrom: next }, nextOffset: before.length });
+    if (!first.ok || first.nextOffset === null) throw new Error('missing preview checkpoint');
+    const resumed = await previewText({
+      source: chunked(bytes.subarray(first.nextOffset), [1]),
+      extension: '.csv',
+      window: { from: next, limit: 2, delimiter },
+      start: { row: next, offset: first.nextOffset, encoding },
+    });
+    const full = await previewText({ source: source(), extension: '.csv', window: { from: next, limit: 2, delimiter } });
+    expect(resumed).toEqual(full);
+    expect(resumed).toMatchObject({ ok: true, nextOffset: null });
   });
 });

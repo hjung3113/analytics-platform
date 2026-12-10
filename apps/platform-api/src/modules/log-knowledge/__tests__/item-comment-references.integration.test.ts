@@ -7,7 +7,8 @@
 
 import { randomUUID } from 'node:crypto';
 
-import { type KnowledgeItemActivityEntry, type KnowledgeItemActivityPage, type RowReference, ROW_REFERENCE_LIMITS } from '@ap/feature-shared';
+import { type RowReference, ROW_REFERENCE_LIMITS } from '@ap/contract-schemas/row-reference';
+import type { KnowledgeItemActivityEntry, KnowledgeItemActivityPage } from '@ap/feature-shared';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 

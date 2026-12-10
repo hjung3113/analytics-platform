@@ -592,6 +592,11 @@ The seed is a separate, idempotent command (`pnpm --filter @ap/platform-api db:s
 - SEED_MODE=personas or scale: mock-admin-2, mock-user-2, mock-developer-1, mock-developer-2, and permission grants for the two developers (including a revocable workspace-wide `eqv.view` menu capability grant for `mock-developer-1`, #3443)
 ```
 
+Core and personas match current VOC fixtures by workspace and display ID. Reruns refresh fixture titles and
+permission envelopes, fill missing seed conversation rows, and preserve VOC scope and workflow state. Retired
+fixtures and their display IDs remain reserved. Start with a fresh throwaway database when a preview needs the
+exact current fixture set.
+
 Core/personas modes do not seed Findings, Evidence Highlights, Task Requests, Tasks, Surveys, or Dashboard rows.
 
 - `SEED_MODE=bootstrap` creates only the Workspace (`WORKSPACE_ID`, `WORKSPACE_NAME`) and the `system` Actor: no mock actors, Managed Systems, Analytics Areas, team, VOCs or knowledge fixtures. It is idempotent. Operator data uses only `bootstrap`; `core`, `personas` and `scale` are for development, test and preview databases. The first admin is then promoted with the `set-actor-role` CLI ([first-admin-bootstrap.md](../../../ops/platform-api/docs/release/first-admin-bootstrap.md)).
@@ -857,11 +862,68 @@ table grants are unchanged. Drizzle-generated journal/snapshot accompany the SQL
 UUID id, workspace, server-stamped `author_actor_id`, `created_at`/`updated_at` (never returned), integer `revision`
 (`v<revision>` on the wire), bilingual title/content with `char_length` checks (200/10000), nullable `scope_id`
 (targeting, not an access boundary) and `until` as a naive `timestamp` (Asia/Seoul wall clock, compared at second
-precision). Index `(workspace_id, until)`. Grants: `platform_app` `SELECT, INSERT, UPDATE, DELETE` (hard delete; a
-delete replays from `core.idempotency_keys`), `platform_migrate` ALL. Reserved slot `0079`: it ships after `0077`
+precision). Index `(workspace_id, until)`. Grants: `platform_app` `SELECT, INSERT, UPDATE, DELETE` (since 0165 a
+delete moves the row to `platform.notice_deletions`; a delete replays from `core.idempotency_keys`), `platform_migrate` ALL. Reserved slot `0079`: it ships after `0077`
 (#1104) and `0078` (#1105); the journal and snapshot are generated when those are merged, never faked ahead of
 them, and a later merger renumbers to the next free slot. Integration teardown deletes `platform.notices` and the
 actor's `core.idempotency_keys` rows before `core.actors`.
+
+### #3764 notice delete tombstones (0165)
+
+`0165_notice_deletions.sql` adds `platform.notice_deletions` (drizzle `db/schema/platform.ts`, owner
+`modules/platform-notices`): the delete tombstone of a notice. A delete moves the whole `platform.notices` row here in
+the write's transaction (same id and columns, `revision` + 1, plus `deleted_at` and `deleted_by` → `core.actors`) and
+removes it from `platform.notices`. Both directions use `src/lib/tombstone/row-move.ts`. Each move writes the next
+revision in the same statement. Delete also writes `deleted_at`, `deleted_by` and `updated_at`.
+
+`moveRow(tx, { from, to, columns, set?, key, where })` takes an open transaction client (`DrizzleTx`) and returns
+`moved`, `missing` or `occupied`. The caller locks the source row under the same scope before checking its revision
+and deriving any `set` values. List same-name column pairs in `columns`, including the shared single-column primary
+key. List destination columns with bound values or source-free SQL in `set`. Each destination column can appear once
+across the two lists. Columns omitted from both use destination defaults. Copied values stay in PostgreSQL, preserving
+stored precision. The helper uses `key` to select the only row it can move. The `where` filter references only `from`
+columns, and the helper leaves `from` unaliased.
+
+One statement locks the scoped source, checks the destination key, deletes the source if the key is free, and inserts
+the returned values. An absent or out-of-scope source returns `missing` even if the destination key is taken. A scoped
+source with an occupied key returns `occupied`. A concurrent insert can still raise a unique violation.
+
+Migration `0166_row_move_assert.sql` adds `platform.row_move_assert(int, int)` with EXECUTE granted to `platform_app`.
+Unequal delete and insert counts raise inside PostgreSQL and abort the transaction. The helper surfaces the error as
+`RowMoveError` (`incomplete`). If the caller catches it and returns normally, PostgreSQL rolls back at commit, including
+earlier writes in that transaction. When the key is free and the scoped source exists but the delete is skipped,
+`moveRow` throws `RowMoveError` (`incomplete`) with the message `row move: removed 0 rows, expected 1`. The transaction
+can continue in this case. Other PostgreSQL errors propagate unchanged.
+
+No index: the primary key names the only lookup. Grants: `platform_app` `SELECT, INSERT, UPDATE, DELETE` (restore takes the tombstone
+with `SELECT ... FOR UPDATE`, which needs UPDATE; no statement updates a tombstone), `platform_migrate` ALL. Why a second table and not a `deleted_at` column on `platform.notices`: an image-only rollback
+(ADR-0177) runs the previous backend, which reads `platform.notices` without the filter and would list and serve
+deleted notices again; `platform.notices` itself is unchanged, so that backend is right. The table holds the notice
+body and has no read path (no audit detail; a delete or restore receipt holds ids and revision only, never the
+notice body); only restore reads it, scoped to the workspace.
+Tombstones are kept — no purge job (`.planning/backlog.md`). Integration teardown deletes `platform.notice_deletions`
+(`author_actor_id` and `deleted_by`) before `platform.notices` and `core.actors`.
+
+### #3764 saved-view tombstones and set moves (0167)
+
+`moveRows(tx, { from, to, columns, set?, parent: [column, value], where })` uses the same transaction,
+column mapping, and count assertion for a set. The parent column belongs to `from` and appears in
+`columns`. The helper deletes only rows that match the parent value and satisfy `where`, then inserts
+them in the same statement. It supports composite keys and returns the number moved, including zero.
+
+For `moveRows`, `where` can use correlated subqueries over other tables, including the destination.
+Qualify outer columns with the unaliased source table name. A restore can exclude default assignments
+whose destination slot is taken. The excluded rows stay in the source for the caller to handle.
+Destination constraint violations, including unique violations (`23505`), propagate and abort the
+transaction.
+
+The saved-view commands move people shares, group shares and defaults before moving the parent
+to `platform.saved_view_deletions`. Restore moves the parent back first, then the eligible children.
+The workspace advisory lock serializes both commands with other saved-view writes. Parent and child
+moves, skipped-child cleanup, shared-view audit and successful replay receipts commit together.
+The live tables remain the read source, including after a backend image rollback. The four tombstone
+tables hold deleted data for restore. Each child key includes `view_id`, so the same default slot
+can be saved in several tombstones. Test cleanup removes tombstone children before their parents.
 
 ### #622 platform port usage and client errors (0075)
 
@@ -989,6 +1051,15 @@ Migration `0159_knowledge_item_attachments.sql` adds the parent kind `knowledge_
 
 Migration `0161_attachment_erase.sql` adds `erase_requested_at` and `bytes_erased_at` (`timestamptz`, nullable) to `voc.voc_attachments` with the partial index `voc_attachments_erase_idx` (rows whose bytes still wait for the purge) and the check `voc_attachments_erase_check`: an erase request needs `archived_at`, and `bytes_erased_at` needs an erase request. The admin file delete of a validation issue sets the request with `archived_at` (Attachments `eraseLinkedAttachment`); the hourly `core.attachments_purge` deletes the object and sets `bytes_erased_at`, keeping the row that the `deleted` event and comment citations reference by FK. Existing rows read NULL (nothing to erase). Additive: no grant change (`platform_app` keeps its table-level UPDATE). Contract: [api/attachments.md](../../../docs/architecture/platform-api/api/attachments.md).
 
+## Received Round logs (#3933)
+
+**Not built.** Storage planned by [ADR-0184](../../../docs/adr/0184-received-logs-stored-as-archive-attachments.md); the migration node writes the As-built paragraph here with the migration number it takes at rebase time.
+
+- `log_lifecycle.round_log_file` (append-only, trigger + no UPDATE/DELETE grant): `workspace_id`, `round_id` (composite same-workspace FK to `validation_round`, `RESTRICT`), `seq` (1..n per Round), `attachment_id`, `entry_name`, `file_ref` (`attachmentId#entryName`, unique per Round), `content_sha256` (inflated entry), `line_count`, `byte_count` (inflated), `uploaded_by`, `at`. Written only by `roundOpen` with `logUploads`, in the same transaction as the Round row and the attachment links.
+- `voc.voc_attachments`: intake profile `log-archive` added to `voc_attachments_intake_profile_check`; parent kinds `validation_round_log` (a Round's received log archive; `parent_id` = Round id) and `development_project` (project materials) added to `voc_attachments_parent_kind_check`. Both are additive CHECK widenings in the pattern of 0158 and 0159.
+- `execution_attempt.worker_kind`, `worker_name` (nullable; set by `claim` from the display-only `worker` field).
+- `development_event_kind_check`: `result_sent` added (additive CHECK widening).
+
 ## usageNextScreens from-menu index (#605, migration 0095)
 
 `platform.usage_events` gains `usage_events_next_from_idx (workspace_id, name, source, from_menu_id)` — a plain
@@ -1055,13 +1126,15 @@ Migration `0130_validation_issue_states.sql` (#1808 H3) adds `log_lifecycle.vali
 
 Migration `0151_validation_issue_number.sql` (#3763a, ADR-0177 additive) adds per-workspace `VI-<n>` numbering without updating `validation_issue`: `log_lifecycle.validation_issue_counter` (`workspace_id` PK → `core.workspaces`, `last_issue_no` int not null; `platform_migrate` ALL, `platform_app` SELECT + INSERT + column-limited `UPDATE (last_issue_no)`, matching `knowledge.item_counter`) and `log_lifecycle.validation_issue_number` (`workspace_id` → `core.workspaces`, `issue_id` PK, `display_no` int not null CHECK `> 0`, unique `(workspace_id, display_no)`, composite FK `(workspace_id, issue_id)` → `validation_issue(workspace_id, id)` `ON DELETE RESTRICT`; append-only with SELECT + INSERT for `platform_app`, ALL for `platform_migrate`, trigger `validation_issue_number_append_only` reusing `log_lifecycle.validation_issue_append_only_guard()`). Backfill assigns `row_number() OVER (PARTITION BY workspace_id ORDER BY created_at, id)` into `validation_issue_number` and seeds `validation_issue_counter` with each workspace's max. The `AFTER INSERT` row trigger `validation_issue_assign_number` on `validation_issue` (invoker rights, no `SECURITY DEFINER`) upserts `validation_issue_counter` and inserts `validation_issue_number` so rolled-back previous backends also number inserts without gaps. The migration also adds nullable `body_rich_content jsonb` to `log_lifecycle.validation_issue_comment` (populated by rich-comment writes). No existing role or grant changes.
 
-Migration `0156_validation_issue_attachment_event.sql` (#3807 b, ADR-0182) adds `log_lifecycle.validation_issue_attachment_event`, the attach / delete record of a person-attached log evidence file: `id`, `workspace_id` → `core.workspaces`, `issue_id` with composite FK `(workspace_id, issue_id)` → `validation_issue(workspace_id, id)` `ON DELETE RESTRICT`, `attachment_id` → `voc.voc_attachments(id)`, `action` CHECK in (`attached`, `deleted`), `reason` text CHECK `(action = 'deleted') = (reason is not null)` and 1–500 characters when present, `actor_id` → `core.actors`, `created_at`; unique `(attachment_id, action)` (one attach and at most one delete per file) and page index `(workspace_id, issue_id, created_at, id)`. Append-only like the N1 tables: SELECT + INSERT for `platform_app`, ALL for `platform_migrate`, trigger `validation_issue_attachment_event_append_only` reusing `log_lifecycle.validation_issue_append_only_guard()`. No existing role or grant changes.
+Migration `0156_validation_issue_attachment_event.sql` (#3807 b, ADR-0182) adds `log_lifecycle.validation_issue_attachment_event`, the attach / delete record of an item attachment (항목 첨부): `id`, `workspace_id` → `core.workspaces`, `issue_id` with composite FK `(workspace_id, issue_id)` → `validation_issue(workspace_id, id)` `ON DELETE RESTRICT`, `attachment_id` → `voc.voc_attachments(id)`, `action` CHECK in (`attached`, `deleted`), `reason` text CHECK `(action = 'deleted') = (reason is not null)` and 1–500 characters when present, `actor_id` → `core.actors`, `created_at`; unique `(attachment_id, action)` (one attach and at most one delete per file) and page index `(workspace_id, issue_id, created_at, id)`. Append-only like the N1 tables: SELECT + INSERT for `platform_app`, ALL for `platform_migrate`, trigger `validation_issue_attachment_event_append_only` reusing `log_lifecycle.validation_issue_append_only_guard()`. No existing role or grant changes.
 
 Migration `0157_vf_item_issue_link.sql` (#3809 d, ADR-0177 additive) adds `log_lifecycle.vf_item_issue_link`, the 사람 등록 항목 that carries the discussion of one VF item: `workspace_id` → `core.workspaces`, `request_id` with composite FK `(workspace_id, request_id)` → `execution_request(workspace_id, id)` `ON DELETE RESTRICT`, `item_id` text CHECK 1–200 characters of `[A-Za-z0-9][A-Za-z0-9._:-]*` (the worker item-id grammar; `vf_review_item.item_id` has no SQL check), `issue_id` with composite FK `(workspace_id, issue_id)` → `validation_issue(workspace_id, id)` `ON DELETE RESTRICT`, `linker_actor_id` → `core.actors`, `created_at`; primary key `(workspace_id, request_id, item_id)`, one link per item across verdict revisions. Append-only like the N1 tables: SELECT + INSERT for `platform_app`, ALL for `platform_migrate`, trigger `vf_item_issue_link_append_only` reusing `log_lifecycle.validation_issue_append_only_guard()`. No existing role or grant changes. Contract: [api/log-lifecycle.md](../../../docs/architecture/platform-api/api/log-lifecycle.md#vf-item-discussion-issue-3809-d).
 
 ## Validation request queue (#1445 d)
 
 Migration 0108 adds `execution_request`, `execution_attempt`, `rule_result`, `rule_result_excerpt`, `queue_settings` and `excerpt_reader` to `log_lifecycle` (composite same-workspace FKs, `ON DELETE RESTRICT`; `round_id` required; attempts hold the worker actor FK and the token id as a plain uuid). `platform_app` gets SELECT and INSERT on all six; a column-limited UPDATE on `execution_request` (`state, attempt_count, claimed_by_actor_id, lease_expires_at, last_heartbeat_at, cancel_reason, row_version, updated_at, ended_at`), `execution_attempt` (`outcome, ended_at, executor_version, executor_digest, rule_set_revision, input_manifest_digest, result_digest, verdict, worker_summary`), `queue_settings` (`run_window, lease_seconds, immediate_limit, excerpt_retention_days, updated_at, updated_by`) and `excerpt_reader` (`granted_by, granted_at, revoked_at`); no UPDATE on `rule_result` and `rule_result_excerpt` (the excerpt body is erased only through the definer function `log_lifecycle.erase_excerpts`: owner = table owner, `search_path = pg_catalog`, EXECUTE for `platform_app` only; the trigger `rule_result_excerpt_guard` allows one UPDATE, live row → empty body with `deleted_at`/`deleted_reason`; the CHECK allows an empty body only with `deleted_at`), and no DELETE anywhere (pinned in `role-grants-product-tables.integration.test.ts`). Walls that bind the migrate role too: `request_guard` (identity and input columns fixed, `row_version + 1`, `attempt_count` stays or rises by 1, state along `LEGAL_REQUEST_PAIRS`), `attempt_guard` (identity fixed; outcome `running→succeeded|failed|lease_expired`, `lease_expired→succeeded|failed`, `lease_expired→running` with `ended_at` cleared for a heartbeat nobody contested, otherwise final), CHECKs (a claimed request carries its lease and no other state does; an attempt is `succeeded` exactly when it has a verdict and a result digest). The Round's sample immutability once a request exists is already enforced for every round by `round_guard` (#1444 c) and by the absence of an edit action. The migration pre-creates the pg-boss queue `lifecycle.excerpt_purge` (the runtime role cannot do pg-boss DDL). The migration redefines `core.platform_audit_events` (0102 body + subject types `execution_request`, `queue_settings`, `excerpt_reader`). Settings (run window, lease, immediate limit, excerpt retention days) live in `queue_settings`, not in `workspace_settings` (see [api/log-lifecycle.md](../../../docs/architecture/platform-api/api/log-lifecycle.md) §Validation request queue). Contract: [api/log-lifecycle.md](../../../docs/architecture/platform-api/api/log-lifecycle.md).
+
+Migration 0172 adds nullable `execution_request.cancelled_from` and grants `platform_app` UPDATE on that column. The CHECK permits a non-NULL value only on a cancelled row and limits it to `queued` or `claimed`. `request_guard` requires any recorded value to match the old state at cancellation and keeps it fixed while cancelled. Its conditional restore allows `cancelled → queued` only with old provenance `queued`, cleared provenance and the original attempt count. Legacy cancellations retain NULL and cannot be restored.
 
 ## Log test datasets (#1477 D-a)
 

@@ -9,7 +9,7 @@ import { requestVisibleSql, roundVisibleSql, attemptVisibleSql } from './access-
 // id answers null (the dispatch has no `not_found` outcome). List responses expose `hasExcerpt` only: the excerpt body is
 // read by `readExcerpt` alone, which the endpoint gates on the source owner's right and audits per read.
 
-import { and, asc, count, desc, eq, inArray, sql } from 'drizzle-orm';
+import { and, asc, count, desc, eq, inArray, isNotNull, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 
 import { equipmentModels, softwareVersions } from '../../../db/schema/knowledge.js';
@@ -25,7 +25,8 @@ import {
 import type { Tx } from '../../../db/tx.js';
 import { OPINION_GRADE_NONE, type RequestListQuery, type RuleResultListQuery } from '../domain/queue-params.js';
 import { type OpinionSummary, opinionCounts, opinionSummaries, summaryOut } from './opinion-read.js';
-import { getQueueSettings } from './queue-write.js';
+import { claimableRequestSql, getQueueSettings } from './queue-write.js';
+import { isWithinRunWindow } from '../domain/run-window.js';
 
 type EvidenceStateInput = { fileRef: string; line: number; fileSha256: string; hasExcerpt: boolean };
 
@@ -33,6 +34,54 @@ const q = executionRequests;
 const a = executionAttempts;
 const rr = ruleResults;
 const iso = (d: Date) => d.toISOString();
+
+// The lookback behind the «no worker claims this profile» signal, in lease periods (`leaseSeconds`, the one configured worker cadence;
+// the claim poll interval is the worker's own and not stored): one period for a worker to finish or lose a run, one more to poll again.
+// A request younger than the lookback is never flagged, and a profile with any attempt started inside it is not. The one place to change it.
+const UNCLAIMED_PROFILE_LEASE_PERIODS = 2;
+// Free-text profile refs are unbounded: beyond this many the oldest-waiting 50 are listed and the rest are omitted.
+const MAX_UNCLAIMED_PROFILES = 50;
+
+export async function readQueueStatus(tx: Tx, viewer: Viewer) {
+  const { workspaceId, actorId } = viewer;
+  const { runWindow, immediateLimit, engineProfiles, defaultEngineProfile, leaseSeconds } = await getQueueSettings(tx, workspaceId);
+  const now = await tx.execute<{ at: Date }>(sql`select now() as at`);
+  const at = new Date(String(now.rows[0]?.at));
+  const withinWindow = isWithinRunWindow(runWindow, at);
+  const cutoff = sql`now() - make_interval(secs => ${leaseSeconds * UNCLAIMED_PROFILE_LEASE_PERIODS})`;
+  const claimed = alias(q, 'claimed_request');
+  // Only visible queued requests may disclose their profile. Any recent workspace claim of the exact profile shows a worker handled it.
+  const rows = await tx
+    .select({ profile: sql<string>`${q.engineProfileRef}` })
+    .from(q)
+    .where(and(
+      claimableRequestSql(workspaceId, withinWindow),
+      isNotNull(q.engineProfileRef),
+      // updated_at is set on registration and when a lease expires back to queued.
+      sql`${q.updatedAt} <= ${cutoff}`,
+      // A Round request follows its Round's access. A suite request has no knowledge parent and lifecycle never reads log-datasets,
+      // so only the actor who registered the run may learn its profile (a shared reader sees no note until a design widens this).
+      sql`(${roundVisibleSql(viewer, ref(q.roundId))} or (${q.suiteRunItemId} is not null and ${q.requestedByActorId} = ${actorId}))`,
+      sql`not exists (
+        select 1 from ${q} as claimed_request join ${a}
+          on ${a.workspaceId} = ${claimed.workspaceId} and ${a.requestId} = ${claimed.id}
+        where ${claimed.workspaceId} = ${workspaceId}
+          and ${claimed.engineProfileRef} = ${q.engineProfileRef}
+          and ${a.startedAt} >= ${cutoff}
+      )`,
+      // A worker busy with a long run of the profile keeps its lease alive: it is deployed, just not polling.
+      sql`not exists (
+        select 1 from ${q} as leased_request
+        where leased_request.workspace_id = ${workspaceId}
+          and leased_request.engine_profile_ref = ${q.engineProfileRef}
+          and leased_request.state = 'claimed' and leased_request.lease_expires_at > now()
+      )`,
+    ))
+    .groupBy(q.engineProfileRef)
+    .orderBy(asc(sql`min(${q.updatedAt})`), asc(q.engineProfileRef))
+    .limit(MAX_UNCLAIMED_PROFILES);
+  return { runWindow, immediateLimit, engineProfiles, defaultEngineProfile, serverAt: at.toISOString(), withinWindow, unclaimedProfiles: rows.map(row => row.profile) };
+}
 
 interface Page<T> {
   total: number;
@@ -52,6 +101,7 @@ export interface RequestRowOut {
   modelCode: string;
   softwareLabel: string | null;
   roundSeq: number;
+  engineProfileRef: string | null;
   priority: number;
   immediate: boolean;
   state: string;
@@ -114,6 +164,7 @@ export async function listRequests(
       projectId: r.projectId,
       modelId: r.modelId,
       modelCode: r.modelCode, softwareLabel: r.softwareLabel, roundSeq: r.roundSeq,
+      engineProfileRef: r.request.engineProfileRef,
       priority: r.request.priority,
       immediate: r.request.immediate,
       state: r.request.state,
@@ -155,7 +206,6 @@ export interface AttemptOut extends WorkerSummaryProjection {
 
 export interface RequestDetail extends RequestRowOut {
   requestDigest: string;
-  engineProfileRef: string | null;
   cancelReason: string | null;
   round: { id: string; seq: number; status: string; sampleManifestDigest: string; sourceOwner: string };
   attempts: AttemptOut[];
@@ -185,7 +235,6 @@ export async function getRequestDetail(tx: Tx, workspaceId: string, requestId: s
   return {
     ...list.row,
     requestDigest: list.request.requestDigest,
-    engineProfileRef: list.request.engineProfileRef,
     cancelReason: list.request.cancelReason,
     round: { id: roundRow.id, seq: roundRow.seq, status: roundRow.status, sampleManifestDigest: roundRow.sampleManifestDigest, sourceOwner },
     attempts: attempts.map((x) => {
@@ -232,6 +281,7 @@ async function listRequestsById(tx: Tx, workspaceId: string, requestId: string, 
     projectId: found.projectId,
     modelId: found.modelId,
     modelCode: found.modelCode, softwareLabel: found.softwareLabel, roundSeq: found.roundSeq,
+    engineProfileRef: r.engineProfileRef,
     priority: r.priority,
     immediate: r.immediate,
     state: r.state,

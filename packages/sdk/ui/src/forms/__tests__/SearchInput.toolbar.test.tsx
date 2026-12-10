@@ -1,5 +1,8 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { useState } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
+import { ToolbarSearchSizeProvider } from '../../toolbar/ToolbarSearchSizeProvider';
 import { SearchInput } from '../SearchInput';
 afterEach(cleanup);
 it('renders toolbar search with an explicit name and one clear control', () => {
@@ -12,6 +15,39 @@ it('renders toolbar search with an explicit name and one clear control', () => {
   expect(change).toHaveBeenCalledWith('');
   fireEvent.keyDown(input, { key: 'Escape' });
   expect(change).toHaveBeenCalledTimes(2);
+});
+
+it('keeps the default tab order and native clear behavior when toolbar size is inherited', async () => {
+  const user = userEvent.setup();
+  const onCommit = vi.fn();
+  function Search() {
+    const [value, setValue] = useState('draft');
+    return <SearchInput aria-label="Find nodes" value={value} onValueChange={setValue} onCommit={onCommit} />;
+  }
+  render(
+    <ToolbarSearchSizeProvider>
+      <Search />
+      <button type="button">Next action</button>
+    </ToolbarSearchSizeProvider>,
+  );
+  const input = screen.getByRole('searchbox', { name: 'Find nodes' });
+  expect(input).toHaveAttribute('data-size', 'toolbar');
+
+  await user.tab();
+  expect(input).toHaveFocus();
+  await user.tab();
+  expect(screen.getByRole('button', { name: 'Next action' })).toHaveFocus();
+  expect(onCommit).toHaveBeenCalledTimes(1);
+
+  await user.tab({ shift: true });
+  expect(input).toHaveFocus();
+  expect(screen.queryByRole('button', { name: 'Clear' })).toBeNull();
+  expect(input.className).not.toContain('[&::-webkit-search-cancel-button]:appearance-none');
+  // JSDOM does not render the native cancel control. Replay its input event.
+  fireEvent.input(input, { target: { value: '' } });
+  expect(input).toHaveValue('');
+  expect(input).toHaveFocus();
+  expect(onCommit).toHaveBeenCalledTimes(1);
 });
 
 it('takes an optional input ref and a key handler that runs first; preventDefault skips the built-in Escape clear', () => {

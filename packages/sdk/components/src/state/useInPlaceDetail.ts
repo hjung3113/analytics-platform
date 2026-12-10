@@ -20,6 +20,8 @@ export type InPlaceDetailControl = {
 export type InPlaceDetail<S> = {
   /** The opened value; null = no detail. Pass it to a detail that stays mounted for the page's lifetime. */
   selected: S | null;
+  /** The opened row key in this list, or null if closed or absent from the current rows. */
+  activeRowId: (list: string) => string | null;
   control: (list: string, key: string, value: S) => Partial<InPlaceDetailControl>;
   /** The user closed the detail: focus returns to the opening control or its fallback. */
   close: () => void;
@@ -132,5 +134,10 @@ export function useInPlaceDetail<S>({ rows, enabled, refresh }: InPlaceDetailOpt
     };
   }, [enabled, land]);
 
-  return { selected: opened?.value ?? null, control, close, refresh: stableRefresh, returnFocusRef };
+  function activeRowId(list: string): string | null {
+    if (!opened || opened.list !== list || !rows?.[list]?.includes(opened.key)) return null;
+    return opened.key;
+  }
+
+  return { selected: opened?.value ?? null, activeRowId, control, close, refresh: stableRefresh, returnFocusRef };
 }

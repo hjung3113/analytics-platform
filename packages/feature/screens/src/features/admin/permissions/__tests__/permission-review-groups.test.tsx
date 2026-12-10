@@ -4,7 +4,6 @@ import { render, screen } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { PermissionRequestsScreen } from '../permission-requests-screen';
 import { adminDetailFixture } from '../../../../test/permission-details';
-import { formatDateTime } from '../../../../lib/format/datetime';
 
 const state = vi.hoisted(() => ({ rows: [] as import('@ap/feature-shared').PermissionRequestAdminDetail[], focus: '' }));
 vi.mock('../../../../lib/host/useHostSearchWriter', () => ({ useHostSearchWriter: () => { const [search, write] = useState({ selected: state.focus, tab: 'all' }); return { search, write }; } }));
@@ -29,7 +28,7 @@ it.each(['pending', 'decided'])('groups review rows, hides ids, formats dates an
   const list = screen.getByTestId('review-list');
   expect(list.textContent?.match(/권한 그룹 «업무 조회»/g)).toHaveLength(1);
   expect(list).toHaveTextContent('권한 2개');
-  expect(list).toHaveTextContent(formatDateTime(first.created_at));
+  expect(list).toHaveTextContent(`list:${first.created_at}`);
   for (const row of rows) { expect(list).not.toHaveTextContent(row.id); expect(list).not.toHaveTextContent(row.id.slice(0, 8)); }
   if (mode === 'decided') expect(list).toHaveTextContent('승인 1 · 거절 1');
 });

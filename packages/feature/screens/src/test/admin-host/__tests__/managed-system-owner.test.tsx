@@ -240,14 +240,16 @@ describe('시스템 default owner', () => {
     expect(captured[0]?.body).not.toHaveProperty('default_owner_team_id');
   });
 
-  test('AC-D9c owner-unknown edit sends one PATCH with the selected actor', async () => {
+  test.each(['submit', 'shortcut'])('AC-D9c owner-unknown edit sends one PATCH with the selected actor by %s', async method => {
     const captured = installFetch();
     renderPage();
     fireEvent.click(await screen.findByTestId('ms-configure-owner-unknown'));
     expect(screen.getByTestId('ms-edit-dialog')).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByTestId('name-input-owner-unknown')).toHaveFocus());
     await chooseActor('edit-default-owner-owner-unknown');
 
-    fireEvent.submit(screen.getByTestId('edit-managed-system-form-owner-unknown'));
+    if (method === 'shortcut') fireEvent.keyDown(screen.getByTestId('name-input-owner-unknown'), { key: 'Enter', ctrlKey: true });
+    else fireEvent.submit(screen.getByTestId('edit-managed-system-form-owner-unknown'));
 
     await waitFor(() => expect(captured).toHaveLength(1));
     expect(captured[0]).toEqual({

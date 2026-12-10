@@ -1,11 +1,12 @@
 import { commonMessages, importMessages } from '../../messages';
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Check, Info, X } from 'lucide-react';
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Info, X } from 'lucide-react';
 import { type ActionResult, type ActionSpec, type ApiResponse, type Text } from '@ap/contracts';
 import { useI18n, useMenuAction, useMenuFetch, usePlatform } from '@ap/kernel';
+import { PastedRowsInput, type PastedRowsInputHandle } from '@ap/components';
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
-  Button, Callout, FieldLabel, ProgressMeter, StatusBadge, Textarea, cn, copyText,
+  Button, Callout, ProgressMeter, StatusBadge, Stepper, copyText,
   Table, TableCaption, TableHeader, TableBody, TableRow, TableHead, TableCell,
 } from '@ap/ui';
 import {
@@ -14,10 +15,10 @@ import {
   type ImportRowView, type ImportStepResult, type ImportValidateInput,
 } from '../../endpoints';
 import { ImportRowsTable } from './ImportTables';
-import { clearDraft, readDraft, writeDraft } from './importDraft';
+import { clearDraft, clearStaleDraft, readDraft, writeDraft, type ImportDraftOwner, type ImportFile, type ImportRows } from './importDraft';
 import {
-  EXAMPLE, IMPORT_TABLE_MESSAGES, JOB_STATUS_COPY, PASTE_ROW_LIMIT, STEP_LABEL, TEMPLATE_HEADER, importHeaders, actionFailureCopy, applyEndText, cellOf, conflictText, countNewParents, fetchAllRows, nextStep, pasteRefusalCopy,
-  previousStep, resolveInBatches, runApplyLoop, stepSkipped, type AllRows, type ApplyEnd, type ApplyProgress, type StepId,
+  IMPORT_TABLE_MESSAGES, JOB_STATUS_COPY, PASTE_ROW_LIMIT, STEP_LABEL, TEMPLATE_HEADER, gridText, actionFailureCopy, applyEndText, cellOf, conflictText, countNewParents, fetchAllRows, nextStep, pasteRefusalCopy,
+  importDataRows, importGridColumns, importGridUnsupportedHeaders, previousStep, resolveInBatches, runApplyLoop, stepSkipped, type AllRows, type ApplyEnd, type ApplyProgress, type StepId,
 } from './importModel';
 
 type Spec<I, T> = ActionSpec<I, T>;
@@ -28,25 +29,24 @@ const LEAVE_BLOCKED: readonly string[] = ['applying', 'completed', 'partial_fail
 const BEFORE_APPLY: readonly string[] = ['mapped', 'validated', 'review_required'];
 /** Job statuses that end the wizard: nothing more can be done to the job from here. */
 const TERMINAL: readonly string[] = ['completed', 'partial_failure', 'failed', 'cancelled'];
+const EMPTY_ROWS: ImportRows = [];
 
 function Notice({ tone, title, children, action }: { tone: 'amber' | 'red' | 'blue' | 'emerald'; title: string; children: ReactNode; action?: ReactNode }) {
   return <Callout tone={tone} icon={tone === 'blue' ? <Info className="size-4" aria-hidden /> : undefined} title={title} action={action}>{children}</Callout>;
 }
 
-function StepBar({ step, conflicts }: { step: StepId; conflicts: number }) {
+function ImportSteps({ step, conflicts }: { step: StepId; conflicts: number }) {
   const { tx } = useI18n();
-  return <ol aria-label={tx(importMessages.steps)} className="grid grid-cols-4 gap-2">
-    {STEPS.map(id => {
-      const skipped = stepSkipped(id, conflicts), current = id === step, past = id < step && !skipped;
-      return <li key={id} aria-current={current ? 'step' : undefined}
-        className={cn('flex items-center gap-2 border-t-2 px-1 pt-2 text-sm', current ? 'border-accent-primary font-semibold text-text-primary' : past ? 'border-accent-success text-text-secondary' : 'border-border-subtle text-text-muted')}>
-        <span aria-hidden className={cn('grid size-5 shrink-0 place-items-center rounded-pill text-xs', past ? 'bg-accent-success-soft text-text-success-label' : current ? 'bg-accent-primary-soft text-text-primary' : 'bg-surface-sunken')}>
-          {past ? <Check className="size-3" /> : id}
-        </span>
-        <span>{tx(STEP_LABEL[id])}{skipped && step > 2 ? <span className="t-caption ml-1.5 text-text-muted">{tx(importMessages.notApplicable)}</span> : null}</span>
-      </li>;
-    })}
-  </ol>;
+  return <Stepper
+    aria-label={tx(importMessages.steps)}
+    completedLabel={tx(importMessages.completed)}
+    current={step}
+    completed={STEPS.filter(id => id < step && !stepSkipped(id, conflicts))}
+    steps={STEPS.map(id => ({
+      id,
+      label: <>{tx(STEP_LABEL[id])}{stepSkipped(id, conflicts) && step > 2 ? <span className="t-caption ml-1.5 text-text-muted">{tx(importMessages.notApplicable)}</span> : null}</>,
+    }))}
+  />;
 }
 
 function Counts({ items }: { items: readonly (readonly [string, number, 'success' | 'warning' | 'danger' | 'neutral' | 'info'])[] }) {
@@ -64,20 +64,22 @@ const countRows = (rows: readonly ImportRowView[]) => {
 };
 
 /**
- * 모델 가져오기 (#1195 c, owner-confirmed variant A): the wizard replaces the catalog list. 목록 붙여넣기 → 검사 결과 → 확인 필요 행 정리 (only with
- * conflicts) → 적용 결과. Nothing is saved before 「적용」; leaving earlier cancels the staged job. Reads and writes go through the declared
+ * 모델 가져오기 (#1195 c): a clean check opens the apply summary directly. Checks with errors or conflicts show the plan first.
+ * Nothing is saved before 「적용」; leaving earlier cancels the staged job. Reads and writes go through the declared
  * import actions and `importDetail` only.
  */
 export function ImportWizard({ onExit }: { onExit: (changed: boolean) => void }) {
-  // Keyed by user: a session change remounts the wizard, so no text, plan or job of one user is shown or saved under another.
-  const { user } = usePlatform();
-  return <ImportWizardFor key={user.id} userId={user.id} onExit={onExit} />;
+  const { adapter, revision, scope: { scopeId }, session } = usePlatform();
+  const owner = useMemo(() => ({ adapter, session, revision, scopeId }), [adapter, revision, scopeId, session]);
+  const [held, setHeld] = useState({ owner, generation: 0 });
+  if (held.owner !== owner) setHeld({ owner, generation: held.generation + 1 });
+  return <ImportWizardFor key={held.generation} owner={owner} onExit={onExit} />;
 }
 
-function ImportWizardFor({ userId, onExit }: { userId: string; onExit: (changed: boolean) => void }) {
+function ImportWizardFor({ owner, onExit }: { owner: ImportDraftOwner; onExit: (changed: boolean) => void }) {
   const { lang, t, tx, text: kernelText } = useI18n();
-  const headers = importHeaders(lang);
   const { toast } = usePlatform();
+  const columns = useMemo(() => importGridColumns(lang), [lang]);
   const paste = useMenuAction(importPaste as Spec<ImportPasteInput, ImportPasteResult>);
   const validate = useMenuAction(importValidate as Spec<ImportValidateInput, ImportStepResult>);
   const resolve = useMenuAction(importResolve as Spec<ImportResolveInput, ImportStepResult & { resolved: number }>);
@@ -88,10 +90,11 @@ function ImportWizardFor({ userId, onExit }: { userId: string; onExit: (changed:
   useEffect(() => { fetchRef.current = detailFetch.fetch; });
   const fetchDetail = useCallback((params: ImportDetailParams, signal?: AbortSignal): Promise<ApiResponse<ImportDetail>> => fetchRef.current(params, signal), []);
 
-  const [saved] = useState(() => readDraft(userId));
+  const [saved] = useState(() => readDraft(owner));
   const [step, setStep] = useState<StepId>(1);
-  const [text, setText] = useState(saved?.text ?? '');
-  const [sourceName, setSourceName] = useState<string | null>(saved?.sourceName ?? null);
+  const [rows, setRows] = useState(saved?.rows ?? EMPTY_ROWS);
+  const [file, setFile] = useState<ImportFile | null>(saved?.file ?? null);
+  const [emptyCheck, setEmptyCheck] = useState(false);
   /** A staged job saved by an earlier visit and not loaded yet; `failed` once cancelling it was refused. */
   const [resume, setResume] = useState<{ jobId: string; failed?: boolean } | null>(saved?.jobId ? { jobId: saved.jobId } : null);
   const [plan, setPlan] = useState<Plan | null>(null);
@@ -105,6 +108,8 @@ function ImportWizardFor({ userId, onExit }: { userId: string; onExit: (changed:
   const [revision, setRevision] = useState(0);
   const heading = useRef<HTMLHeadingElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
+  const openCsvButton = useRef<HTMLButtonElement>(null);
+  const pasteGrid = useRef<PastedRowsInputHandle>(null);
   const uid = useId();
   const running = useRef(false);
   const mounted = useRef(true);
@@ -113,24 +118,27 @@ function ImportWizardFor({ userId, onExit }: { userId: string; onExit: (changed:
   const refocus = useRef<number | null>(null);
 
   const job = plan?.detail.job ?? null;
-  const rows = useMemo(() => plan?.rows ?? [], [plan]);
-  const conflicts = useMemo(() => rows.filter(r => r.planState === 'conflict'), [rows]);
-  const counts = countRows(rows);
-  const parents = useMemo(() => countNewParents(rows), [rows]);
+  const planRows = useMemo(() => plan?.rows ?? [], [plan]);
+  const conflicts = useMemo(() => planRows.filter(r => r.planState === 'conflict'), [planRows]);
+  const counts = countRows(planRows);
+  const parents = useMemo(() => countNewParents(planRows), [planRows]);
   const busy = working !== null || paste.pending || validate.pending || resolve.pending || cancel.pending;
 
   // Focus moves to the step heading on every step change (and on the first render).
   useEffect(() => { heading.current?.focus(); }, [step]);
-  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+  useLayoutEffect(() => {
+    clearStaleDraft(owner);
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, [owner]);
 
   const activeJobId = job?.id ?? resume?.jobId ?? null;
   const finished = phase === 'finished';
-  const hasDraft = text.trim() !== '' || activeJobId !== null;
-  // The draft (text, file name, staged job) survives leaving through the menu; it ends with the apply or an explicit 그만두기.
+  const hasDraft = file !== null || rows.some(row => row.length > 0) || activeJobId !== null;
   useEffect(() => {
-    if (finished || !hasDraft) { clearDraft(userId); return; }
-    writeDraft(userId, { text, sourceName, jobId: activeJobId });
-  }, [finished, hasDraft, text, sourceName, activeJobId, userId]);
+    if (finished || !hasDraft) { clearDraft(owner); return; }
+    writeDraft(owner, { rows, file, jobId: activeJobId });
+  }, [finished, hasDraft, rows, file, activeJobId, owner]);
   useEffect(() => {
     if (finished || !hasDraft) return;
     const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = ''; };
@@ -164,23 +172,33 @@ function ImportWizardFor({ userId, onExit }: { userId: string; onExit: (changed:
     }
     const next = await read(current.detail.job.id);
     if (!next) return false;
-    setError(null); setStep(2); setRevision(n => n + 1);
+    setError(null); setStep(next.detail.job.status === 'validated' ? 4 : 2); setRevision(n => n + 1);
     return true;
   }, [read, validate]);
 
   const submit = async () => {
+    if (busy || resume !== null) return;
+    if (!file && pasteGrid.current?.reportErrors() !== false) return;
+    const text = file ? file.text : gridText(rows);
+    if (!file && text === '') {
+      pasteGrid.current?.focusFirstCell();
+      setEmptyCheck(true);
+      return;
+    }
+    const payload: ImportPasteInput = { text, ...(file ? { sourceName: file.name } : {}) };
     setError(null); setWorking(importMessages.checking);
     try {
       if (job) {
         if (!(await cancelJob())) { setError({ text: importMessages.cancelBeforeCheckFailed }); return; }
         setPlan(null);
       }
-      const res = await paste.run({ text, ...(sourceName ? { sourceName } : {}) });
+      const res = await paste.run(payload);
+      if (!mounted.current) return;
       if (res.outcome === 'invalid') { setError(pasteRefusalCopy(res.fieldErrors)); return; }
       if (res.outcome !== 'ok' || !res.data) { setError({ text: actionFailureCopy(res.outcome) }); return; }
       // The job exists on the server from here on: keep its id at once, so a failed read leaves 이어서 하기 (retry) and 새로 시작 (cancel).
       // Saved to the draft synchronously too: the passive effect would run only after a render, and an unmount mid-read must not lose the id.
-      writeDraft(userId, { text, sourceName, jobId: res.data.jobId });
+      writeDraft(owner, { rows, file, jobId: res.data.jobId });
       setResume({ jobId: res.data.jobId });
       const staged = await read(res.data.jobId);
       if (staged) { setResume(null); await check(staged); }
@@ -249,6 +267,29 @@ function ImportWizardFor({ userId, onExit }: { userId: string; onExit: (changed:
     return res.outcome === 'ok';
   }
 
+  function resetInput() {
+    setRows(EMPTY_ROWS);
+    setFile(null);
+    setEmptyCheck(false);
+    setRevision(n => n + 1);
+  }
+
+  async function openCsv(selected: File) {
+    setWorking(kernelText('loading'));
+    try {
+      // Match the API's UTF-8 text contract while preserving the BOM and all line endings.
+      const text = new TextDecoder('utf-8', { ignoreBOM: true, fatal: true }).decode(await selected.arrayBuffer());
+      if (!mounted.current) return;
+      setFile({ name: selected.name, text });
+      setEmptyCheck(false);
+      setError(null);
+    } catch {
+      if (mounted.current) setError({ text: commonMessages.fileReadFailed });
+    } finally {
+      if (mounted.current) setWorking(null);
+    }
+  }
+
   /** 이어서 하기: reloads the saved job; only one that has not started applying can be picked up. */
   const resumeJob = async () => {
     if (!resume) return;
@@ -262,9 +303,9 @@ function ImportWizardFor({ userId, onExit }: { userId: string; onExit: (changed:
         setResume(null); setEnd({ kind: 'failed' }); setPhase('stopped'); setStep(4); setRevision(n => n + 1);
         return;
       }
-      if (!BEFORE_APPLY.includes(status)) { setResume(null); setPlan(null); setText(''); setSourceName(null); setError({ text: importMessages.cannotResume }); return; }
+      if (!BEFORE_APPLY.includes(status)) { setResume(null); setPlan(null); resetInput(); setError({ text: importMessages.cannotResume }); return; }
       setResume(null);
-      if (status === 'mapped') await check(loaded); else { setStep(2); setRevision(n => n + 1); }
+      if (status === 'mapped') await check(loaded); else { setStep(status === 'validated' ? 4 : 2); setRevision(n => n + 1); }
     } finally { setWorking(null); }
   };
   /** 새로 시작: cancels the saved job, then drops the saved text. `force` starts over even though the job could not be cancelled. */
@@ -277,7 +318,7 @@ function ImportWizardFor({ userId, onExit }: { userId: string; onExit: (changed:
         setError({ text: importMessages.cancelDraftFailed });
         return;
       }
-      setResume(null); setText(''); setSourceName(null);
+      setResume(null); resetInput();
     } finally { setWorking(null); }
   };
 
@@ -288,7 +329,7 @@ function ImportWizardFor({ userId, onExit }: { userId: string; onExit: (changed:
   };
   const confirmExit = async (force = false) => {
     if (!force && !(await cancelJob())) { setLeaving({ error: importMessages.cancelExitFailed }); return; }
-    clearDraft(userId);
+    clearDraft(owner);
     onExit(false);
   };
 
@@ -297,14 +338,9 @@ function ImportWizardFor({ userId, onExit }: { userId: string; onExit: (changed:
   const headingText = `${step}. ${tx(STEP_LABEL[step])}`;
 
   let body: ReactNode;
-  // Why «검사» is off, named under it (#2574 variant b): the earlier job's choice comes first, as its notice says.
-  const checkBlockers: readonly [boolean, string][] = [
-    [resume !== null, tx(importMessages.resumeBeforeCheck)],
-    [text.trim() === '', tx(importMessages.pasteBeforeCheck)],
-  ];
-  const checkBlocked = checkBlockers.find(([blocking]) => blocking)?.[1];
   if (step === 1) {
-    const dataRows = Math.max(0, text.split(/\r\n|\n|\r/).filter(l => l.trim() !== '').length - 1);
+    const dataRows = importDataRows(rows).length;
+    const inputLocked = busy || resume !== null;
     body = <div className="grid gap-4">
       {resume && <Notice tone="blue" title={tx(importMessages.canResume)}
         action={<div className="flex flex-wrap gap-2">
@@ -313,29 +349,34 @@ function ImportWizardFor({ userId, onExit }: { userId: string; onExit: (changed:
           {resume.failed && <Button type="button" size="sm" variant="secondary" disabled={busy} onClick={() => { void startFresh(true); }}>{tx(importMessages.freshAnyway)}</Button>}
         </div>}>{tx(importMessages.resumeHelp)}</Notice>}
       <div className="grid gap-1.5">
-        <FieldLabel htmlFor={`${uid}-paste`}>{tx(importMessages.pasteList)}</FieldLabel>
-        <p id={`${uid}-help`} className="text-sm text-text-secondary">{tx(importMessages.pasteHelp)}</p>
-        <div className="t-mono"><Textarea id={`${uid}-paste`} aria-describedby={`${uid}-help ${uid}-limit`} rows={12} value={text} spellCheck={false}
-          onChange={e => setText(e.target.value)} placeholder={`${headers.join('\t')}\n${EXAMPLE.rows[0]!.join('\t')}`} /></div>
+        <p id={`${uid}-help`} className="text-sm text-text-secondary">{tx(importMessages.gridHelp)}</p>
+        <PastedRowsInput key={revision} ref={pasteGrid} label={tx(importMessages.pasteList)} describedBy={`${uid}-help ${uid}-limit`}
+          disabled={inputLocked || file !== null} maxRows={PASTE_ROW_LIMIT} initialRows={rows} columns={columns}
+          unsupportedHeaders={importGridUnsupportedHeaders(lang)}
+          onChange={() => undefined}
+          onDraftChange={next => { setRows(next); setEmptyCheck(false); setError(null); }} />
+        {file && <div className="flex flex-wrap items-center gap-2">
+          <span className="text-sm text-text-secondary">{tx(importMessages.file(file.name))}</span>
+          <Button type="button" size="sm" variant="secondary" disabled={inputLocked} onClick={() => {
+            setFile(null);
+            setError(null);
+            openCsvButton.current?.focus();
+          }}>{tx(importMessages.removeCsv)}</Button>
+        </div>}
+        <p role="status" className={emptyCheck ? 'text-sm text-text-secondary' : 'sr-only'}>{emptyCheck && tx(importMessages.pasteBeforeCheck)}</p>
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <p id={`${uid}-limit`} className="t-caption text-text-muted">{tx(importMessages.rowLimit(PASTE_ROW_LIMIT))}{dataRows > 0 && <span className="tabular">{tx(importMessages.pastedRows(dataRows))}</span>}{sourceName && <span>{tx(importMessages.file(sourceName))}</span>}</p>
+          <p id={`${uid}-limit`} className="t-caption text-text-muted">{tx(importMessages.rowLimit(PASTE_ROW_LIMIT))}{dataRows > 0 && <span className="tabular">{tx(importMessages.pastedRows(dataRows))}</span>}</p>
           <div className="flex flex-wrap gap-2">
             <Button type="button" size="sm" variant="secondary" onClick={() => { void copyText(TEMPLATE_HEADER).then(ok => toast(ok ? tx(importMessages.headerCopied) : tx(importMessages.copyFailed), { tone: ok ? 'info' : 'warning' })); }}>{tx(importMessages.copyTemplate)}</Button>
-            <Button type="button" size="sm" variant="secondary" onClick={() => fileInput.current?.click()}>{tx(importMessages.openCsv)}</Button>
-            <input ref={fileInput} type="file" accept=".csv,text/csv" aria-label={tx(importMessages.selectCsv)} tabIndex={-1} className="sr-only" onChange={e => {
-              const file = e.target.files?.[0]; e.target.value = '';
-              if (file) void file.text().then(content => { setText(content); setSourceName(file.name); setError(null); }).catch(() => setError({ text: commonMessages.fileReadFailed }));
+            <Button ref={openCsvButton} type="button" size="sm" variant="secondary" disabled={inputLocked} onClick={() => fileInput.current?.click()}>{tx(importMessages.openCsv)}</Button>
+            <input ref={fileInput} type="file" accept=".csv,text/csv" disabled={inputLocked} aria-label={tx(importMessages.selectCsv)} tabIndex={-1} className="sr-only" onChange={event => {
+              const selected = event.target.files?.[0];
+              event.target.value = '';
+              if (selected && !inputLocked) void openCsv(selected);
             }} />
           </div>
         </div>
       </div>
-      <figure className="grid gap-1.5">
-        <figcaption className="t-caption text-text-muted">{tx(importMessages.example)}</figcaption>
-        <Table className="max-w-xl">
-          <TableHeader><TableRow>{headers.map(h => <TableHead key={h} scope="col">{h}</TableHead>)}</TableRow></TableHeader>
-          <TableBody>{EXAMPLE.rows.map(r => <TableRow key={r.join()}>{r.map((c, i) => <TableCell key={i}>{c}</TableCell>)}</TableRow>)}</TableBody>
-        </Table>
-      </figure>
     </div>;
   } else if (step === 2 && job && plan) {
     body = <div className="grid gap-3">
@@ -374,7 +415,7 @@ function ImportWizardFor({ userId, onExit }: { userId: string; onExit: (changed:
   } else if (step === 4 && job && plan) {
     const doneEnd = end?.kind === 'done' ? end : null;
     const live: ImportApplyCounts | null = result?.applyCounts ?? doneEnd?.counts ?? progress?.counts ?? null;
-    const total = rows.length;
+    const total = planRows.length;
     const doneRows = progress ? total - progress.remaining : 0;
     const status = result?.job.status ?? doneEnd?.status ?? job.status;
     const writes = counts.new + counts.update;
@@ -411,7 +452,7 @@ function ImportWizardFor({ userId, onExit }: { userId: string; onExit: (changed:
     </div>
     <div className="flex items-center gap-2">
       {working && <span role="status" className="t-caption text-text-muted">{tx(working)}</span>}
-      {step === 1 && <Button type="button" disabled={busy || checkBlocked !== undefined} {...(checkBlocked !== undefined && !busy ? { disabledReason: checkBlocked } : {})} onClick={() => { void submit(); }}>{tx(importMessages.check)}</Button>}
+      {step === 1 && <Button type="button" disabled={busy || resume !== null} {...(resume !== null && !busy ? { disabledReason: tx(importMessages.resumeBeforeCheck) } : {})} onClick={() => { void submit(); }}>{tx(importMessages.check)}</Button>}
       {step === 2 && <><Button type="button" variant="secondary" disabled={busy} onClick={() => { void recheck(); }}>{tx(importMessages.recheck)}</Button>
         <Button type="button" disabled={busy} onClick={() => setStep(nextStep(2, counts.conflict))}>{tx(importMessages.next)}</Button></>}
       {step === 3 && <Button type="button" data-next-step disabled={busy || unresolved.length > 0} onClick={() => setStep(nextStep(3, conflicts.length))}>{tx(importMessages.next)}</Button>}
@@ -428,7 +469,7 @@ function ImportWizardFor({ userId, onExit }: { userId: string; onExit: (changed:
         <p className="t-caption text-text-muted">{tx(importMessages.description)}</p></div>
       <Button type="button" variant="ghost" size="sm" disabled={phase === 'running'} onClick={requestExit}><X className="size-4" aria-hidden />{tx(importMessages.backToList)}</Button>
     </div>
-    <StepBar step={step} conflicts={job ? conflicts.length : 1} />
+    <ImportSteps step={step} conflicts={job ? conflicts.length : 1} />
     <section aria-labelledby={`${uid}-heading`} className="rounded-lg border border-border-subtle bg-surface-card elevation-panel p-4">
       <h3 id={`${uid}-heading`} ref={heading} tabIndex={-1} className="mb-3 text-sm font-semibold text-text-primary outline-none">{headingText}</h3>
       {error && <div className="mb-3"><Notice tone={error.busy ? 'amber' : 'red'} title={error.busy ? tx(importMessages.checkUnavailable) : tx(importMessages.couldNotContinue)}>{tx(error.text)}</Notice></div>}

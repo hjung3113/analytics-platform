@@ -34,7 +34,8 @@ function setup(initial: Record<string, string> = {}, read: (params: Record<strin
     const [state, setState] = useState(initial);
     const props: ScreenProps = {
       ui, state, actorId: 'actor', canProject: false, canRound: false, canGate: true, setSelection: vi.fn(),
-      setState: patch => setState(old => Object.fromEntries(Object.entries({ ...old, ...patch }).filter((entry): entry is [string, string] => entry[1] !== undefined))),
+      // The host calls a write's `onWritten` once it lands (`ScreenProps.setState`).
+      setState: (patch, options) => { setState(old => Object.fromEntries(Object.entries({ ...old, ...patch }).filter((entry): entry is [string, string] => entry[1] !== undefined))); options?.onWritten?.(); },
       api: {
         useRead: <T,>(name: string, params: Record<string, unknown>, enabled = true): ReadState<T> => {
           const values: Record<string, unknown> = { projectDetail: project, roundDetail: round, requests: { rows: [request], total: 1 }, requestDetail: request, ruleResults: { rows: [], total: 0 }, validationIssues: { rows: [] } };
@@ -61,7 +62,7 @@ it('opens a linked hold outside the pending list and displays its reason and rul
   const drawer = within(vfDialog() as HTMLElement);
   expect(drawer.getByText(/synthetic_hold.*로그 검증 재병합/)).toBeVisible();
   expect(drawer.queryByRole('button', { name: '결정 기록' })).toBeNull();
-  fireEvent.click(drawer.getByRole('button', { name: 'rule-result 열기' }));
+  fireEvent.click(drawer.getByRole('button', { name: '규칙 결과 열기' }));
   expect(screen.getByRole('tab', { name: '결과·결함' })).toHaveAttribute('aria-selected', 'true');
 });
 

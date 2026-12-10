@@ -6,9 +6,10 @@ import type { TipTapDoc } from './RichEditor';
 import { AttachmentRef, type AttachmentRefAttrs } from './extensions/attachmentRef';
 import { Mention } from './extensions/mention';
 import { AttachmentImage, readerBaseSchemas, readerBlockSchemas } from './content-schema';
-import { getExtensionsForSurface } from './allowlist-local';
+import { hasFullEditorChrome, rendersStructuralBlocks } from './allowlist-local';
 import { withOutlineAnchors } from './outline';
 import { sanitizeClient, type ClientSanitizeSurface } from './sanitizeClient';
+import { copyTableSelection, useTableCopyButtons } from './reader-table-copy';
 
 // PLAN-22 C10 (closes #42) — only cross-origin http(s) URLs are "external".
 // Relative paths ('/foo'), hash fragments ('#anchor'), same-origin absolute
@@ -102,7 +103,7 @@ export function RichContentRenderer({
     // each mode so legacy call sites stay safe without code changes.
     const effectiveSurface: ClientSanitizeSurface =
       surface ?? (mode === 'reporter_visible' ? 'public-update' : 'internal-comment');
-    const extended = getExtensionsForSurface(effectiveSurface).includes('heading');
+    const extended = rendersStructuralBlocks(effectiveSurface);
     const sanitized = sanitizeClient(doc, effectiveSurface);
     // stripMentions is moved inside useMemo so generateHTML is only re-invoked
     // when doc or mode actually change — not on every parent render.
@@ -120,14 +121,23 @@ export function RichContentRenderer({
     ]);
   }, [doc, mode, surface, attachments, attachmentFallbackLabel, resolveAttachmentUrl, resolveMentionLabel, anchorPrefix]);
 
+  const root = React.useRef<HTMLDivElement>(null);
+  const copyButtons = useTableCopyButtons(root, html);
+
   return (
-    <div
-      className={cn('rich-content max-w-none wrap-anywhere [&_a]:text-text-link [&_a]:underline-offset-4 [&_a]:hover:underline', size === 'sm' && 'text-sm', className)}
-      data-mode={mode}
-      data-rich-list-content=""
-      data-rich-extended={surface && getExtensionsForSurface(surface).includes('heading') || undefined}
-      // biome-ignore lint/security/noDangerouslySetInnerHtml: BE sanitizer is authoritative per ADR-0011
-      dangerouslySetInnerHTML={{ __html: html }}
-    />
+    <>
+      <div
+        ref={root}
+        onCopy={copyTableSelection}
+        className={cn('rich-content max-w-none break-keep wrap-anywhere [&_a]:text-text-link [&_a]:underline-offset-4 [&_a]:hover:underline', size === 'sm' && 'text-sm', className)}
+        data-mode={mode}
+        data-rich-list-content=""
+        data-rich-extended={surface && rendersStructuralBlocks(surface) || undefined}
+        data-rich-typography={surface && hasFullEditorChrome(surface) || undefined}
+        // biome-ignore lint/security/noDangerouslySetInnerHtml: BE sanitizer is authoritative per ADR-0011
+        dangerouslySetInnerHTML={{ __html: html }}
+      />
+      {copyButtons}
+    </>
   );
 }

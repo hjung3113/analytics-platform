@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen, within } from '@testing-library/rea
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { I18nProvider, type QueryState } from '@ap/kernel';
 import type { ApiResponse } from '@ap/contracts';
-import { QueryView, StateMessage } from '../StateView';
+import { QueryView, StateMessage, useOutcomeLabel } from '../StateView';
 import { InWorkspacePanelProvider } from '../workspace/panelContext';
 import { OutcomeBanners, OutcomeScope } from '../filters/OutcomeScope';
 import { QueryBarStatusContext } from '../filters/QueryBarStatus';
@@ -29,6 +29,22 @@ it.each([false, true])('danger card limits colour to icon/title and borders the 
     expect(node.closest('.text-text-secondary')).toBeTruthy();
     expect(node.closest('.text-text-danger-label')).toBeNull();
   }
+});
+
+it('keeps the folded trace and server detail inside the StateMessage status region', () => {
+  render(<I18nProvider><StateMessage icon={null} title="Empty result" correlationId="trace-empty" detail="Server detail" foldTrace /></I18nProvider>);
+  const status = screen.getByRole('status');
+  expect(status).toHaveClass('rounded-md', 'bg-surface-sunken');
+  const toggle = within(status).getByRole('button', { name: '기술 정보' });
+  expect(toggle).toHaveAttribute('aria-expanded', 'false');
+  expect(status).not.toHaveTextContent('trace-empty');
+
+  fireEvent.click(toggle);
+  const note = within(status).getByRole('note', { name: '서버 세부' });
+  expect(toggle).toHaveAttribute('aria-expanded', 'true');
+  expect(toggle).toHaveAttribute('aria-controls', note.id);
+  expect(note).toHaveTextContent('trace-empty');
+  expect(note).toHaveTextContent('Server detail');
 });
 
 function textWithoutDetail(node: HTMLElement) {
@@ -371,5 +387,60 @@ describe('error card trace number and folded technical info (#1940)', () => {
     fireEvent.click(toggle);
     expect(toggle).toHaveAttribute('aria-expanded', 'true');
     expect(within(alert).getByRole('note', { name: '서버 세부' })).toHaveTextContent('boom');
+  });
+});
+
+describe('declared empty text (#3772)', () => {
+  const empty = (assessments: ApiResponse<unknown>['assessments'] = []): QueryState<unknown> =>
+    ({ ...query(), response: { outcome: 'empty', data: null, assessments, trust: null, correlationId: 'c-empty' } });
+
+  it('shows the read’s own sentence alone, without the generic body or the trace', () => {
+    render(<I18nProvider><QueryView query={empty()} widgetName="공지" hideWidgetName emptyText="새 공지가 없습니다." compact>{() => null}</QueryView></I18nProvider>);
+    const state = screen.getByRole('group', { name: '공지' });
+    expect(within(state).getByText('새 공지가 없습니다.')).toBeVisible();
+    expect(state).not.toHaveTextContent('조건에 맞는 결과가 없습니다');
+    expect(state).not.toHaveTextContent('조회는 성공했고');
+    expect(within(state).queryByRole('button', { name: '기술 정보' })).toBeNull();
+  });
+
+  it('keeps the generic empty state when no sentence is declared', () => {
+    render(<I18nProvider><QueryView query={empty()} widgetName="공지" hideWidgetName compact>{() => null}</QueryView></I18nProvider>);
+    const state = screen.getByRole('group', { name: '공지' });
+    expect(state).toHaveTextContent('조건에 맞는 결과가 없습니다');
+    expect(within(state).getByRole('button', { name: '기술 정보' })).toBeVisible();
+  });
+
+  it('lets a cause the source confirmed win over the declared sentence', () => {
+    render(<I18nProvider><QueryView query={empty([{ kind: 'collection', state: 'confirmed', explainsEmpty: true, detail: '수집 전입니다.' } as ApiResponse<unknown>['assessments'][number]])}
+      widgetName="공지" hideWidgetName emptyText="새 공지가 없습니다." compact>{() => null}</QueryView></I18nProvider>);
+    const state = screen.getByRole('group', { name: '공지' });
+    expect(state).toHaveTextContent('아직 수집되지 않았습니다');
+    expect(state).not.toHaveTextContent('새 공지가 없습니다.');
+  });
+
+  it('keeps a declared empty out of a shared banner', () => {
+    render(<I18nProvider><OutcomeScope><OutcomeBanners compact />
+      <QueryView query={empty()} widgetName="공지" emptyText="새 공지가 없습니다.">{() => null}</QueryView>
+      <QueryView query={empty()} widgetName="일정" emptyText="예정된 일정이 없습니다.">{() => null}</QueryView>
+    </OutcomeScope></I18nProvider>);
+    expect(screen.queryByRole('group', { name: '위젯 상태 요약' })).toBeNull();
+    expect(screen.getByText('새 공지가 없습니다.')).toBeVisible();
+    expect(screen.getByText('예정된 일정이 없습니다.')).toBeVisible();
+  });
+});
+
+describe('useOutcomeLabel (#3764)', () => {
+  const answer = (outcome: ApiResponse<unknown>['outcome'], message?: string) =>
+    ({ outcome, data: null, assessments: [], trust: null, correlationId: 'c', ...(message ? { message } : {}) }) as ApiResponse<unknown>;
+  function Label({ response }: { response: ApiResponse<unknown> | null }) { return <output>{useOutcomeLabel(response) ?? 'none'}</output>; }
+  it.each([
+    ['empty', '0건'], ['too_large', '조회 과대'], ['forbidden', '권한 없음'], ['timeout', '시간 초과'],
+  ] as const)('names %s by its short shared label', (outcome, label) => {
+    render(<I18nProvider><Label response={answer(outcome)} /></I18nProvider>);
+    expect(screen.getByRole('status')).toHaveTextContent(label);
+  });
+  it('gives no name for an ok answer or no answer', () => {
+    render(<I18nProvider><Label response={answer('ok')} /><Label response={null} /></I18nProvider>);
+    expect(screen.getAllByRole('status').map(node => node.textContent)).toEqual(['none', 'none']);
   });
 });

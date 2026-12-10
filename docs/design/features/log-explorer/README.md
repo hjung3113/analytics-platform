@@ -173,7 +173,7 @@ POST /api/v1/log-explorer/export   { investigationId | sampleSet, query, range, 
 - 같은 요청 재전송은 `idempotencyKey`로 한 번만 반영한다. 받는 쪽 거절(권한·동시성)은 조사 상태를 바꾸지 않는다.
 - 토큰 호출도 가능하지만 받는 쪽 capability(예: 지식 초안 제출)가 토큰에 있어야 하고, 지식 발행·승인 등 고위험 동작은 이 경로에 없다([#1198](https://github.com/hjung3113/analytics-platform/issues/1198): AI/Validator는 Draft 제출 전용).
 
-## 6. 화면 IA (analysis-platform-wireframe)
+## 6. 화면 IA
 
 ### 6.1 Requirements
 

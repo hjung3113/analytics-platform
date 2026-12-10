@@ -2,6 +2,7 @@
 import { Mark, Node, type JSONContent } from '@tiptap/core';
 import type { DOMOutputSpec } from '@tiptap/pm/model';
 import { lowlight } from './highlight';
+import { imageLabel, type TableCopyLabels } from './node-labels';
 import { richContentOutline, type OutlineEntry } from './outline';
 export const PALETTE_TEXT_CLASSES: Record<string, string> = {
   default: 'text-text-primary', info: 'text-text-info-label', success: 'text-text-success-label', warning: 'text-text-warning-label', danger: 'text-text-danger-label',
@@ -34,7 +35,7 @@ export const OutlineNode = Node.create<{ entries: OutlineEntry[] }>({
 
 export const AttachmentImage = Node.create<{
   resolveAttachmentUrl: ((id: string) => string | null) | undefined;
-  label: ((id: string) => string) | undefined;
+  label: TableCopyLabels['resolveAttachmentName'];
 }>({
   name: 'image', group: 'block', atom: true, draggable: true,
   addOptions() { return { resolveAttachmentUrl: undefined, label: undefined }; },
@@ -44,7 +45,7 @@ export const AttachmentImage = Node.create<{
   renderHTML({ node }) {
     const id = String(node.attrs.id ?? '');
     const url = this.options.resolveAttachmentUrl?.(id);
-    const label = this.options.label?.(id) ?? 'attachment';
+    const label = imageLabel(id, this.options.label);
     if (!url) return ['div', { 'data-type': 'attachment-ref', 'data-attachment-id': id }, ['span', { class: 'attachment-icon' }, '📎'], ['span', { class: 'attachment-id' }, label]];
     return ['img', { src: url, alt: label, 'data-attachment-id': id, ...(node.attrs.width ? { width: node.attrs.width } : {}) }];
   },
@@ -90,9 +91,14 @@ export function readerBlockSchemas(doc: JSONContent, anchorPrefix?: string) {
     Node.create({ name: 'taskItem', content: 'paragraph block*', addAttributes() { return { checked: { default: false } }; }, renderHTML({ node }) { return ['li', { 'data-type': 'taskItem' }, ['label', {}, ['input', { type: 'checkbox', disabled: '', ...(node.attrs.checked ? { checked: '' } : {}) }]], ['div', {}, 0]]; } }),
     Node.create({ name: 'details', group: 'block', content: 'detailsSummary detailsContent', addAttributes() { return { open: { default: false } }; }, renderHTML({ node }) { return ['details', node.attrs.open ? { open: '' } : {}, 0]; } }),
     container('detailsSummary', 'summary', 'text*'), container('detailsContent', 'div', 'block+'),
-    Node.create({ name: 'codeBlock', group: 'block', content: 'text*', marks: '', code: true, addAttributes() { return { language: { default: null } }; }, renderHTML({ node }) { return ['pre', {}, ['code', { class: node.attrs.language ? `language-${node.attrs.language}` : '' }, ...highlightedCode(node.textContent, node.attrs.language)]]; } }),
+    Node.create({ name: 'codeBlock', group: 'block', content: 'text*', marks: '', code: true, addAttributes() { return { language: { default: null } }; }, renderHTML({ node }) { return ['pre', {}, ['code', { class: languageClass(node.attrs.language) }, ...highlightedCode(node.textContent, node.attrs.language)]]; } }),
     OutlineNode.configure({ entries: richContentOutline(doc, anchorPrefix) }), PaletteHighlight, PaletteColor,
   ];
+}
+
+/** The language is a free string on the wire (<=32 characters); only a plain token may become a class name. */
+export function languageClass(language: unknown): string {
+  return typeof language === 'string' && /^[\w+#.-]{1,32}$/.test(language) ? `language-${language}` : '';
 }
 
 /** Minimal read schemas: no StarterKit, history, input rules or autolink plugins. */
@@ -108,6 +114,6 @@ export function readerBaseSchemas(extended: boolean) {
     Node.create({ name: 'horizontalRule', group: 'block', renderHTML() { return ['hr']; } }),
     Node.create({ name: 'hardBreak', group: 'inline', inline: true, renderHTML() { return ['br']; } }),
     mark('bold', 'strong'), mark('italic', 'em'), mark('underline', 'u'), mark('strike', 's'), mark('code', 'code'),
-    ...(!extended ? [Node.create({ name: 'codeBlock', group: 'block', content: 'text*', marks: '', code: true, addAttributes() { return { language: { default: null } }; }, renderHTML({ node }) { return ['pre', {}, ['code', node.attrs.language ? { class: `language-${node.attrs.language}` } : {}, 0]]; } })] : []),
+    ...(!extended ? [Node.create({ name: 'codeBlock', group: 'block', content: 'text*', marks: '', code: true, addAttributes() { return { language: { default: null } }; }, renderHTML({ node }) { return ['pre', {}, ['code', languageClass(node.attrs.language) ? { class: languageClass(node.attrs.language) } : {}, 0]]; } })] : []),
   ];
 }

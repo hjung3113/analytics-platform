@@ -52,7 +52,7 @@ describe('block context controls', () => {
     const bar = await screen.findByRole('toolbar', { name: '표 편집' });
     expect(screen.getByRole('toolbar', { name: '본문 서식' })).not.toContainElement(bar);
     expect(bar.parentElement).toHaveAttribute('data-context-placement', 'top-start');
-    for (const label of ['위에 행 추가', '아래에 행 추가', '왼쪽에 열 추가', '오른쪽에 열 추가', '행 삭제', '열 삭제', '머리 행', '칸 병합 / 나누기', '표 삭제']) expect(within(bar).getByRole('button', { name: label })).toBeInTheDocument();
+    for (const label of ['위에 행 추가', '아래에 행 추가', '왼쪽에 열 추가', '오른쪽에 열 추가', '행 삭제', '열 삭제', '첫 행을 머리글로', '칸 병합 / 나누기', '표 삭제']) expect(within(bar).getByRole('button', { name: label })).toBeInTheDocument();
     await userEvent.click(within(bar).getByRole('button', { name: '위에 행 추가' }));
     expect(editor.view.dom.querySelectorAll('tr')).toHaveLength(3);
     await userEvent.click(within(bar).getByRole('button', { name: '아래에 행 추가' }));
@@ -65,7 +65,7 @@ describe('block context controls', () => {
     expect(editor.view.dom.querySelector('tr')?.children).toHaveLength(3);
     await userEvent.click(within(bar).getByRole('button', { name: '행 삭제' }));
     expect(editor.view.dom.querySelectorAll('tr')).toHaveLength(3);
-    await userEvent.click(within(bar).getByRole('button', { name: '머리 행' }));
+    await userEvent.click(within(bar).getByRole('button', { name: '첫 행을 머리글로' }));
     expect(editor.view.dom.querySelector('tr th')).not.toBeNull();
     await userEvent.click(within(bar).getByRole('button', { name: '표 삭제' }));
     expect(editor.view.dom.querySelector('table')).toBeNull();

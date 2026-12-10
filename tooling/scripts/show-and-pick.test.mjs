@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import vm from 'node:vm';
-import { STAGES } from './menu-spec-status.mjs';
+import { STAGES } from '../menu-spec/menu-spec-status.mjs';
 import { choiceFileName, render, resultText, textTable } from './show-and-pick.mjs';
 
 const examples = fileURLToPath(new URL('../../.agents/skills/menu-show-and-pick/examples/', import.meta.url));

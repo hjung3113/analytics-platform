@@ -1,7 +1,7 @@
-import { isRecord, PORT_ERROR_CODES, PortError, type ActionResponse, type ApiResponse, type MenuAction, type PortErrorCode } from '@ap/contracts';
+import { isRecord, PORT_ERROR_CODES, PortError, UPLOAD_RELOGIN_REQUIRED, type ActionResponse, type ApiResponse, type MenuAction, type PortErrorCode } from '@ap/contracts';
 import { newRequestId } from './correlation.js';
 import { abortError, parseJson, type Parsed, type Raw, type SendRequest, type Transport } from './transport.js';
-import type { SessionStore } from '../session/session.js';
+import { UPLOAD_INTERRUPTED, type SessionStore } from '../session/session.js';
 import { safeMessage, toActionResponse, toEnvelope } from '../validate.js';
 
 /**
@@ -31,15 +31,11 @@ type CallOptions = {
   correlationId?: string;
   keepalive?: boolean;
   timeoutMs?: number;
+  /** Identifies a route's pre-write schema rejection for a compatibility retry. */
+  commandSchemaRejectionMessage?: string;
 };
 
 type Fail = { code: string; correlationId: string };
-
-/** Side effects every outcome shares: a 401 or redirect starts the session re-check, a CSRF 403 refreshes the token. */
-function observe(context: CallContext, raw: Raw, csrf: boolean): void {
-  if (raw.kind === 'redirect' || (raw.kind === 'response' && raw.status === 401)) void context.store.recheck();
-  else if (csrf && raw.kind === 'response' && raw.status === 403) void context.store.recheck();
-}
 
 async function send(context: CallContext, request: Omit<SendRequest, 'timeoutMs'>, options: CallOptions): Promise<Raw> {
   const headers = { ...(options.csrf ? { 'X-CSRF-Token': context.store.csrfToken() } : {}), ...options.headers };
@@ -51,8 +47,28 @@ async function send(context: CallContext, request: Omit<SendRequest, 'timeoutMs'
     correlationId: options.correlationId,
     keepalive: options.keepalive,
   });
-  observe(context, raw, options.csrf === true);
+  if (raw.kind === 'redirect' || (raw.kind === 'response' && raw.status === 401)) {
+    void context.store.recheck(request.formData ? UPLOAD_INTERRUPTED : undefined);
+  } else if (options.csrf && raw.kind === 'response' && raw.status === 403) {
+    void context.store.recheck();
+  }
   return raw;
+}
+
+/** Only the upload caller stops waiting. The shared check still updates the session store. */
+async function waitForUploadRecheck(pending: Promise<void>, signal?: AbortSignal): Promise<void> {
+  if (!signal) return pending;
+  let onAbort: (() => void) | undefined;
+  const aborted = new Promise<never>((_resolve, reject) => {
+    onAbort = () => reject(abortError());
+    signal.addEventListener('abort', onAbort, { once: true });
+    if (signal.aborted) onAbort();
+  });
+  try {
+    await Promise.race([pending, aborted]);
+  } finally {
+    if (onAbort) signal.removeEventListener('abort', onAbort);
+  }
 }
 
 /** The short code of a failure that is not a usable 2xx; null when the response is a 2xx to be read. */
@@ -112,7 +128,19 @@ export async function actionCall(context: CallContext, request: Omit<SendRequest
   const unknown = (message: string, correlationId: string): ActionResponse<unknown> =>
     ({ outcome: 'unknown', data: null, version: null, fieldErrors: [], replayed: false, correlationId, message });
   const failed = failure(raw);
-  if (failed) return unknown(failed.code, failed.correlationId);
+  if (failed) {
+    if (request.formData) {
+      if (failed.code === 'session_expired') return unknown(UPLOAD_RELOGIN_REQUIRED, failed.correlationId);
+      if (raw.kind === 'network') {
+        // XHR hides a cross-origin SSO redirect behind the same failure event as a network outage.
+        // The existing bootstrap uses manual redirects and can confirm which case occurred.
+        await waitForUploadRecheck(context.store.recheck(UPLOAD_INTERRUPTED), signal);
+        if (signal?.aborted) throw abortError();
+        if (context.store.generation() === null) return unknown(UPLOAD_RELOGIN_REQUIRED, failed.correlationId);
+      }
+    }
+    return unknown(failed.code, failed.correlationId);
+  }
   const correlationId = raw.kind === 'response' ? raw.correlationId : '';
   const parsed = body(raw);
   if (!parsed.ok) return unknown('invalid_response', correlationId);
@@ -137,6 +165,14 @@ function plainResult(raw: Raw): PlainReply {
 export async function plainCall(context: CallContext, request: Omit<SendRequest, 'timeoutMs'>, options: CallOptions = {}): Promise<PlainReply> {
   const raw = await send(context, request, options);
   if (raw.kind === 'aborted') throw abortError();
+  if (raw.kind === 'response' && raw.status === 422 && options.commandSchemaRejectionMessage !== undefined) {
+    const parsed = body(raw);
+    if (parsed.ok && isRecord(parsed.value)
+      && parsed.value['code'] === 'validation.malformed_request'
+      && parsed.value['message'] === options.commandSchemaRejectionMessage) {
+      throw new TransportError('command_schema_rejected', raw.correlationId);
+    }
+  }
   return plainResult(raw);
 }
 

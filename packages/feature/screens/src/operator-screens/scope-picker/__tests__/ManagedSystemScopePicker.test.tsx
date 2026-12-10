@@ -55,7 +55,7 @@ describe('ManagedSystemScopePicker', () => {
     },
   );
 
-  it('is disabled with the original title when the screen is not scoped', () => {
+  it('uses the all-systems title when the screen is not scoped', () => {
     render(
       <ManagedSystemScopePicker
         managedSystems={SYSTEMS}
@@ -67,8 +67,8 @@ describe('ManagedSystemScopePicker', () => {
     );
     const trigger = screen.getByTestId('scope-selector');
     expect(trigger).toBeDisabled();
-    expect(trigger).toHaveAttribute('title', '이 화면은 시스템 범위를 지원하지 않습니다');
-    expect(screen.getByTestId('scope-name')).toHaveTextContent('전체');
+    expect(trigger).toHaveAttribute('title', '전체 시스템');
+    expect(screen.getByTestId('scope-name')).toHaveTextContent('전체 시스템');
   });
 
   it('renders the visible label only when given', () => {
@@ -91,6 +91,26 @@ describe('ManagedSystemScopePicker', () => {
       />,
     );
     expect(screen.getByTestId('scope-label')).toHaveTextContent('시스템');
+  });
+
+  it('shows and describes the all-systems scope when the picker is disabled', () => {
+    render(
+      <ManagedSystemScopePicker
+        managedSystems={SYSTEMS}
+        value="a"
+        onChange={vi.fn()}
+        isAdmin={false}
+        workspaceWideScope={false}
+        disabled
+      />,
+    );
+    const trigger = screen.getByRole('button', { name: '전체 시스템' });
+    const reason = screen.getByText('이 화면은 모든 시스템을 함께 봅니다');
+    expect(trigger).toBeDisabled();
+    expect(within(trigger).getByText('전체 시스템')).toBeVisible();
+    expect(reason).toBeVisible();
+    expect(trigger).toHaveAttribute('aria-describedby', reason.id);
+    expect(trigger).toHaveAccessibleDescription('이 화면은 모든 시스템을 함께 봅니다');
   });
 
   it('reports the id or undefined and keeps no value of its own', () => {
@@ -235,7 +255,7 @@ describe('ManagedSystemScopePicker', () => {
     it.each([
       ['union', { workspaceWideScope: false }, '시스템, 전체 시스템, 내 담당 범위'],
       ['out of scope', { value: 'c', workspaceWideScope: false }, '시스템, Cygnus, 범위 밖'],
-      ['disabled', { workspaceWideScope: true, disabled: true }, '시스템, 전체'],
+      ['disabled', { workspaceWideScope: true, disabled: true }, '시스템, 전체 시스템'],
     ])('%s', (_name, props, name) => {
       render(
         <ManagedSystemScopePicker

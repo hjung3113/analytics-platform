@@ -14,6 +14,9 @@ export type BootstrapRead =
   | { kind: 'throttled'; correlationId: string; retryAfterSeconds?: number }
   | { kind: 'failed'; correlationId: string };
 
+export type SessionLossDetails = { reason?: 'upload-interrupted' };
+export const UPLOAD_INTERRUPTED = { reason: 'upload-interrupted' } as const satisfies SessionLossDetails;
+
 /** One `GET bootstrap`. Never rejects: every failure is a value. */
 export async function readBootstrap(transport: Transport, timeoutMs: number): Promise<BootstrapRead> {
   const raw = await transport.send({ method: 'GET', path: BOOTSTRAP_PATH, timeoutMs });
@@ -36,7 +39,7 @@ export type SessionStoreConfig = {
   transport: Transport;
   pollMs: number;
   timeoutMs: number;
-  onSessionLost?: () => void;
+  onSessionLost?: (details?: SessionLossDetails) => void;
 };
 
 export type SessionStore = {
@@ -48,11 +51,13 @@ export type SessionStore = {
   /** Revision of the live session and its CSRF token, or null after confirmed loss. */
   generation(): number | null;
   subscribe(onChange: () => void): () => void;
+  beginUpload(): () => void;
+  confirmSessionLoss(): void;
   /**
    * Starts a re-check (single-flight). `onChange` or `onSessionLost` is the observable result; a server answer or a
-   * throwing listener never rejects it, only an internal bug does.
+   * throwing listener never rejects it, only an internal bug does. A caller can add a reason to a pending check.
    */
-  recheck(): Promise<void>;
+  recheck(details?: SessionLossDetails): Promise<void>;
 };
 
 export function createSessionStore(initial: BootstrapPayload, config: SessionStoreConfig): SessionStore {
@@ -66,6 +71,8 @@ export function createSessionStore(initial: BootstrapPayload, config: SessionSto
 
   let generation: number | null = 0;
   let inflight: Promise<void> | null = null;
+  let pendingLossReason: SessionLossDetails['reason'];
+  let uploadsInFlight = 0;
   let failures = 0;
   let blockedUntil = 0;
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
@@ -91,13 +98,16 @@ export function createSessionStore(initial: BootstrapPayload, config: SessionSto
     }
   };
 
-  const loseSession = () => {
+  const confirmSessionLoss = () => {
     if (generation === null) return;
     generation = null;
     stopTimers();
+    const reason = uploadsInFlight > 0 ? UPLOAD_INTERRUPTED.reason : pendingLossReason;
+    pendingLossReason = undefined;
     // Same isolation as notify(): a throwing consumer callback is reported, never a rejection of recheck().
     try {
-      onSessionLost?.();
+      if (reason === undefined) onSessionLost?.();
+      else onSessionLost?.({ reason });
     } catch (error) {
       globalThis.reportError?.(error);
     }
@@ -116,7 +126,7 @@ export function createSessionStore(initial: BootstrapPayload, config: SessionSto
     const read = await readBootstrap(transport, timeoutMs);
     if (generation === null) return;
     if (read.kind === 'login') {
-      loseSession();
+      confirmSessionLoss();
       return;
     }
     if (read.kind === 'failed' || read.kind === 'throttled') {
@@ -128,6 +138,7 @@ export function createSessionStore(initial: BootstrapPayload, config: SessionSto
     }
     failures = 0;
     blockedUntil = 0;
+    pendingLossReason = undefined;
     const revisionChanged = read.payload.sessionVersion !== sessionVersion;
     if (revisionChanged || read.payload.csrfToken !== csrfToken) generation += 1;
     // The token follows the cookie session, not the session content (contract §3 identity rule 2).
@@ -139,8 +150,9 @@ export function createSessionStore(initial: BootstrapPayload, config: SessionSto
     }
   };
 
-  function recheck(): Promise<void> {
+  function recheck(details?: SessionLossDetails): Promise<void> {
     if (generation === null) return Promise.resolve();
+    pendingLossReason ??= details?.reason;
     if (inflight) return inflight;
     if (Date.now() < blockedUntil) return Promise.resolve();
     inflight = run().finally(() => {
@@ -179,6 +191,11 @@ export function createSessionStore(initial: BootstrapPayload, config: SessionSto
     defaultRangeTo: () => defaultRangeTo,
     csrfToken: () => csrfToken,
     generation: () => generation,
+    beginUpload() {
+      uploadsInFlight += 1;
+      return () => { uploadsInFlight -= 1; };
+    },
+    confirmSessionLoss,
     recheck,
     subscribe(onChange) {
       // A fresh wrapper per call so subscribing the same function twice keeps two independent entries.

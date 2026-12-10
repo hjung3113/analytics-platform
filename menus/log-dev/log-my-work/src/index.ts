@@ -6,7 +6,8 @@ import { lazy } from 'react';
 import { History, Inbox } from 'lucide-react';
 import { NO_FEATURES, contextCapabilities, groupId } from '@ap/contracts';
 import type { MenuEntry } from '@ap/kernel';
-import { messages } from './copy';
+import { MY_QUEUE_PERMISSION } from './endpoints';
+import { messages } from './messages';
 
 const GROUP = groupId('logMyWork');
 
@@ -14,7 +15,15 @@ export const manifests: MenuEntry[] = [
   {
     id: 'log-my-queue', primary: true, group: GROUP, label: messages.title, keywords: { ko: ['내 검증 대기'], en: ['My VF review queue'] },
     description: { ko: '내가 결정할 수 있는 로그 검증 항목', en: 'Log validation items I can decide' },
-    path: '/log/my-queue', icon: Inbox, permission: 'platform:view', requiresScope: false, pageType: 'overview',
+    path: '/log/my-queue', icon: Inbox, permission: MY_QUEUE_PERMISSION, requiresScope: false, pageType: 'overview',
+    // The screen is open to everyone but lists only what the person can decide: its own denial card asks for this (L-03, #3764).
+    requiredCapability: {
+      id: 'lifecycle.item.decide',
+      requestOnMenuDenial: {
+        label: { ko: '로그 검증 항목 결정', en: 'Decide log validation items' },
+        roleRequired: { ko: 'User 이상', en: 'User or higher' },
+      },
+    },
     context: contextCapabilities(), features: NO_FEATURES, pageKeys: [],
     linkTargets: { optional: ['log-model-round'] },
     component: lazy(() => import('./pages/MyQueuePage')),

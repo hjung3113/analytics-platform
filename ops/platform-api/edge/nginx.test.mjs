@@ -10,6 +10,7 @@ const conf = readFileSync(fileURLToPath(new URL('nginx.conf', import.meta.url)),
   .split('\n')
   .filter((line) => !line.trim().startsWith('#'))
   .join('\n');
+const uploadLocations = ['= /api/v1/platform/files', '= /api/v1/platform/files/data-file'];
 
 // Top-level `location` blocks of the server, in file order: [header, body].
 function locations() {
@@ -23,8 +24,8 @@ test('edge: routes are declared in the decided order', () => {
   assert.deepEqual(
     locations().map(([header]) => header),
     [
-      '= /api/v1/platform/files',
-      '= /api/v1/platform/files/data-file',
+      ...uploadLocations,
+      '@upload_relogin_required',
       '^~ /api/features/',
       '^~ /api/',
       '^~ /auth/',
@@ -95,12 +96,36 @@ test('edge: /api/features/ is stripped, /api/ and /auth/ are forwarded unchanged
   assert.match(conf, /set \$backend_upstream backend:3001;/);
 });
 
-test('edge: no error interception or SPA fallback on proxied locations', () => {
-  assert.doesNotMatch(conf, /proxy_intercept_errors\s+on/);
-  assert.doesNotMatch(conf, /\berror_page\b/);
-  for (const [header, body] of locations().filter(([, b]) => b.includes('proxy_pass'))) {
-    assert.doesNotMatch(body, /try_files|index\.html|error_page|proxy_intercept_errors/, header);
+test('edge: no SPA fallback on proxied locations and only upload redirects are intercepted', () => {
+  let outsideUploads = conf;
+  for (const [header, body] of locations()) {
+    if (uploadLocations.includes(header)) {
+      outsideUploads = outsideUploads.replace(`    location ${header} {\n${body}    }`, '');
+    }
   }
+  assert.doesNotMatch(outsideUploads, /proxy_intercept_errors\s+on|\berror_page\b/);
+  for (const [header, body] of locations().filter(([, b]) => b.includes('proxy_pass'))) {
+    assert.doesNotMatch(body, /try_files|index\.html/, header);
+  }
+});
+
+test('edge: both upload routes turn followable redirects into a JSON 401', () => {
+  const byHeader = Object.fromEntries(locations());
+  for (const header of uploadLocations) {
+    const body = byHeader[header];
+    assert.match(body, /proxy_intercept_errors on;/, header);
+    assert.deepEqual(
+      body.match(/\berror_page\b[^;]+;/g),
+      ['error_page 301 302 303 307 308 =401 @upload_relogin_required;'],
+      header,
+    );
+  }
+  const response = byHeader['@upload_relogin_required'];
+  assert.match(response, /default_type application\/json;/);
+  assert.match(response, /add_header Cache-Control "no-store" always;/);
+  const reply = response.match(/return 401 '([^']+)';/);
+  assert.ok(reply);
+  assert.deepEqual(JSON.parse(reply[1]), { code: 'upload_relogin_required' });
 });
 
 test('edge: SPA fallback and cache headers', () => {

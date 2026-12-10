@@ -8,7 +8,7 @@ import type { Condition, IdSet } from '../links/url.js';
 import type { MenuQuery } from '../menu/menu-query.js';
 import type { ActionResponse, MenuAction } from './action.js';
 import type { GroupMember } from '../links/saved-view.js';
-import type { DeleteNoticeInput, NoticeListPage, Notice, PreferencesImport, PreferencesPatch, PreferencesSnapshot, SaveNoticeInput, UploadedFile, UploadFileInput } from './service-ports.js';
+import type { DeleteNoticeInput, NoticeListPage, Notice, PreferencesImport, PreferencesPatch, PreferencesSnapshot, RestoreNoticeInput, SaveNoticeInput, UploadedFile, UploadFileInput } from './service-ports.js';
 
 /**
  * Kernel port to the platform server (docs/integration/platform-packages.md §4). The kernel consumes it;
@@ -27,6 +27,12 @@ export type Session = {
   scopes: readonly ScopeOption[];
   /** Catalog sites without any room grant; only a platform grant-table source emits this field. */
   requestableScopes?: readonly { id: string; label: string; totalRooms: number }[];
+  /**
+   * Every permission this server can ever give to someone (held or not). A menu whose permission is missing from the list can never be opened
+   * on this server, so the permission wall for it offers no request. Absent = the server does not say (a mock grants everything): every
+   * permission counts as grantable.
+   */
+  grantablePermissions?: readonly string[];
 };
 
 export type ScopeCheck = { status: 'valid' | 'forbidden' | 'unknown_scope'; grantedRooms: string[] };
@@ -387,6 +393,17 @@ export type PlatformAdapter = {
   saveNotice(input: SaveNoticeInput, signal?: AbortSignal): Promise<ActionResponse<Notice>>;
   /** Deletes one notice; console:access, optimistic `expectedVersion`, replay-safe `idempotencyKey`. */
   deleteNotice(input: DeleteNoticeInput, signal?: AbortSignal): Promise<ActionResponse<{ id: string }>>;
+  /**
+   * Optional capability: a host without notice restore omits the member and stays a valid `PlatformAdapter`.
+   * Undoes a `deleteNotice`: the notice is listed in management again; console:access. `expectedVersion` is the version
+   * the delete answered (the revision rose on the delete), so a write that happened in between is `conflict`; a notice
+   * that is not deleted is `not_found`. Answers `{ id }` and the new `version` only, like `deleteNotice`: a delete or
+   * restore receipt holds no notice body, so a replay answers ids and revision and never what the row holds now.
+   * Home shows it again only while its original `until`
+   * lies in the future and the request names its target (`scopeId`; a global notice answers a null target): restore
+   * changes neither.
+   */
+  restoreNotice?(input: RestoreNoticeInput, signal?: AbortSignal): Promise<ActionResponse<{ id: string }>>;
   /**
    * Optional. Stores one file and answers an opaque id. The server decides size, file type, name and permission.
    * The default profile (also used when omitted) accepts up to 32 MiB and requires a declared MIME from a closed set.

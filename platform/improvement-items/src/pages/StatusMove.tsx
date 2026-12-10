@@ -3,7 +3,7 @@ import { useMenuAction, useMenuFetch, usePlatform, useUnsavedGuard } from '@ap/k
 import { Button, Callout, Checkbox, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Textarea } from '@ap/ui';
 import { FORWARD, REOPEN, detailEndpoint, itemReopen, itemSetStatus, type Effect, type ItemRow, type Status } from '../endpoints';
 import { moveErrors } from '../model';
-import { useCopy } from '../copy';
+import { useCopy } from '../messages';
 import { Field, ItemStatus } from './parts';
 function MoveDialog({ item, move, compareLink, onClose }: { item: ItemRow; compareLink: string | null; move: Status | 'reopen'; onClose: () => void }) {
   const c = useCopy(), uid = useId();

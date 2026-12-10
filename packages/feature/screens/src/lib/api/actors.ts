@@ -61,6 +61,7 @@ export async function resolveActors(
   } catch (error) {
     if (error instanceof ApiError && !(error instanceof ApiParseError)) {
       if (error.status === 401) throw new UnauthenticatedError();
+      if (error.status === 429) throw error;
       throw new Error(`/actors/resolve failed: ${error.status}`);
     }
     throw error;

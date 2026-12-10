@@ -2,7 +2,7 @@
 // `log_lifecycle.request_guard` carries the same pairs between the LEGAL_REQUEST_PAIRS markers (drift test).
 //   queued -> claimed (claim) · claimed -> succeeded (result ok) · claimed -> failed (fail)
 //   claimed -> queued (lease expired, attempts left) · claimed -> expired (lease expired, attempts used up)
-//   queued | claimed -> cancelled (human). Succeeded, failed and cancelled never move again.
+//   queued | claimed -> cancelled (human). Only a queued cancellation can be restored (REQUEST_RESTORE in the SQL guard).
 //   queued | expired -> succeeded | failed only for the late result / fail of the latest, lease-expired attempt (decision 4).
 
 export const REQUEST_STATES = ['queued', 'claimed', 'succeeded', 'failed', 'cancelled', 'expired'] as const;
@@ -28,6 +28,10 @@ export type Verdict = (typeof VERDICTS)[number];
 
 export function canMoveRequest(from: RequestState, to: RequestState): boolean {
   return LEGAL_REQUEST_PAIRS[from].includes(to);
+}
+
+export function canRestoreRequest(state: string, cancelledFrom: string | null): boolean {
+  return state === 'cancelled' && cancelledFrom === 'queued';
 }
 
 export function isTerminalRequest(state: RequestState): boolean {

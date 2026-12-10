@@ -45,6 +45,16 @@ function draw(displayed: ChartSeries[], categories: string[], size: { width: num
 const R = ['R1', 'R2', 'R3'];
 const wide = { width: 600, height: 150 };
 
+it('draws one text label per declared row, including a row with no measured bar', () => {
+  const displayed = [bar('a', 'chart-blue', R, [800, 12, null])];
+  const rowLabels = { name: 'Runs and share', byCategory: new Map([['R1', '800 · 98.5%'], ['R3', 'Unmeasured override']]) };
+  const { segment, total } = draw(displayed, R, wide, {
+    stacked: false, valueLabels: undefined, rowLabels, emptyCategoryLabel: 'Default empty label',
+  });
+  expect(total).toEqual(['800 · 98.5%', 'Unmeasured override']);
+  expect(segment).not.toContain('Default empty label');
+});
+
 describe('minMax uses outlines on the bars (#3325)', () => {
   const displayed = [bar('a', 'chart-blue', R, [800, 300, 100]), bar('b', 'chart-series-1', R, [100, 100, 100])];
   const extremes = seriesExtremes(displayed);

@@ -1,4 +1,5 @@
 import { isUuid } from '@ap/contracts';
+import { useDetailReading } from '@ap/components';
 import { useI18n, usePlatform } from '@ap/kernel';
 import { Button, FormField, Input, useImeEnterGuard } from '@ap/ui';
 import { useId, useLayoutEffect, useRef, useState, type FormEvent, type RefObject } from 'react';
@@ -56,9 +57,9 @@ const freshOffer = (owner: string): OfferState => ({ owner, open: false, title: 
 
 /**
  * What the row does once, the next time it draws after an answer. A field answer focuses its field (LOG-03 analog). An answer
- * that re-reads the item hides the detail's regions while the re-read loads, which unmounts the row (the drawer keeps the
- * reader's scroll place, `regions.reading`): after an `ok` the link the new answer draws takes focus. The `reread` mark is set
- * at submit, because the row the re-read draws may come before or after the write's answer reaches `send` (see `settled`).
+ * that re-reads the item: the drawer keeps the row behind the re-read's loading, hidden (`regions.reading`), and after an `ok`
+ * the link the new answer draws takes focus. The `reread` mark is set at submit, because the re-read may show the row again
+ * before or after the write's answer reaches `send` (see `settled`).
  */
 type Landing = { kind: 'field'; field: Field } | { kind: 'reread'; focusLink: boolean };
 type Reread = Extract<Landing, { kind: 'reread' }>;
@@ -74,7 +75,7 @@ function settled(mark: Reread, outcome: string): Reread | null {
   return null;
 }
 
-/** Consumes a `reread` landing for the row the re-read drew. */
+/** Consumes a `reread` landing for the row the re-read showed. */
 function land(landing: RefObject<Landing | null>): Reread | null {
   const mark = landing.current;
   if (mark?.kind !== 'reread') return null;
@@ -83,12 +84,12 @@ function land(landing: RefObject<Landing | null>): Reread | null {
 }
 
 /**
- * The create and link writes and the offer's state, for the detail to hold above its protected regions (#3809). A create or
- * link answered `ok`, `conflict` or `unknown` makes the Kernel re-read `vfReviewItems`, and that re-read unmounts the row while
- * it loads, before the write's promise settles (the invalidation renders first). A write owned inside the row would be
- * dropped there (the Kernel never delivers to an unmounted owner), and so would the answer, the typed input and the focus.
+ * The create and link writes and the offer's state, for the detail to hold above its protected regions (#3809). The drawer
+ * keeps the row through a re-read's loading, but a re-read that ends without the item (a failure or not found) replaces the
+ * regions: a write owned inside the row would be dropped there (the Kernel never delivers to an unmounted owner), and so would
+ * the answer and the typed input that a read retry brings back. The `ok` landing also passes from the offer to the link.
  */
-export function useVfIssueOffer(api: Pick<LifecycleApi, 'useAction'>, onChanged: () => void) {
+export function useVfIssueOffer(api: Pick<LifecycleApi, 'useAction'>, onChanged?: () => void) {
   const { user } = usePlatform();
   const actions = { create: api.useAction('vfItemCreateIssue'), link: api.useAction('vfItemLinkIssue') };
   const findIssueNo = useIssueNoLookup();
@@ -113,12 +114,12 @@ export function useVfIssueOffer(api: Pick<LifecycleApi, 'useAction'>, onChanged:
     try {
       const result = await run();
       if (landing.current === mark) landing.current = settled(mark, result.outcome);
-      if (rereads(result.outcome)) onChanged();
+      if (rereads(result.outcome)) onChanged?.();
       // A link (`ok`, `conflict`) ends the offer; `unknown` keeps it open with the input, in case the item is still unlinked.
       if (result.outcome === 'ok' || result.outcome === 'conflict') update({ open: false, title: '', issueNo: '' });
       answer(answerOf(result));
     } catch {
-      // A delivery the Kernel rejects (session or host replaced) writes nothing and re-reads nothing; say the link did not happen.
+      // A rejected delivery clears the landing. An already-sent write may still finish and invalidate reads.
       if (landing.current === mark) landing.current = null;
       answer({ message: vfItemText.linkError });
     } finally {
@@ -166,8 +167,9 @@ function VfIssueOfferForm({ item, rights, offer }: { item: VfDetail; rights: VfI
   const { open, title, issueNo, answer, sending } = state;
   const titleInput = useRef<HTMLInputElement>(null);
   const issueInput = useRef<HTMLInputElement>(null);
-  // The offer drawn again after an `unknown` answer's re-read consumes the mark, so a later unrelated re-read does not land on it.
-  useLayoutEffect(() => { land(landing); }, [landing]);
+  const reading = useDetailReading();
+  // The offer shown again after an `unknown` answer's re-read consumes the mark, so a later unrelated re-read does not land on it.
+  useLayoutEffect(() => { if (!reading) land(landing); }, [landing, reading]);
   useLayoutEffect(() => {
     const mark = landing.current;
     if (mark?.kind !== 'field') return;
@@ -202,7 +204,7 @@ function VfIssueOfferForm({ item, rights, offer }: { item: VfDetail; rights: VfI
   </div>;
 }
 
-/** The linked issue's opener. Drawn by the re-read after the person's own create or link, it keeps their place and takes focus. */
+/** The linked issue's opener. Drawn by the re-read after the person's own create or link, it takes focus. */
 function LinkedIssue({ issueId, label, offer, onOpenIssue }: { issueId: string; label: string; offer: VfIssueOffer; onOpenIssue(issueId: string): void }) {
   const button = useRef<HTMLButtonElement>(null);
   const { landing, state } = offer;

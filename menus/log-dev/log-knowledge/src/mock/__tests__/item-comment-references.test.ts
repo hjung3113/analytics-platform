@@ -4,7 +4,8 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { KERNEL_PERMISSIONS, groupId, type MenuMeta } from '@ap/contracts';
 import { createMockAdapter, setRole } from '@ap/mock-server';
-import { CATALOG_MANAGE_PERMISSION, ITEM_PUBLISH_PERMISSION, SPEC_PUBLISH_PERMISSION, type ItemActivityPage, type RowReference } from '../../endpoints';
+import type { RowReference } from '@ap/contracts';
+import { CATALOG_MANAGE_PERMISSION, ITEM_PUBLISH_PERMISSION, SPEC_PUBLISH_PERMISSION, type ItemActivityPage } from '../../endpoints';
 import { logKnowledgeActionsMock, logKnowledgeMock, resetCatalog, resetItems } from '../index';
 import { allItems, type ItemRec } from '../items';
 
@@ -74,17 +75,20 @@ describe('logKnowledge.itemComment row references (mock)', () => {
     expect(await comments(a, itemId)).toHaveLength(before);
   });
 
-  it('gives a correction its own references and reads a citation of a file that left the Item as deleted, without its name', async () => {
+  it('gives a correction its own references and reads a citation of an archived file with no delete event as deleted, without its name', async () => {
     const a = adapter();
     const gone = text(0, [1, 2]);
     const kept = text(1, [7, 9]);
     const original = await comment(a, { references: [gone] });
     const correction = await comment(a, { correctsCommentId: idOf(original), references: [kept] });
-    // The mock never archives a file: dropping it from the Item stands in for the server's archive.
-    filed().attachments.splice(0, 1);
+    // Stage the row archive alone to distinguish it from a history event.
+    fileOf(0).archived = true;
     const byId = await commentsById(a);
     expect(byId.get(idOf(original))?.references).toEqual([{ ...gone, fileName: null, deleted: true }]);
     expect(byId.get(idOf(correction))).toMatchObject({ correctsCommentId: idOf(original) });
     expect(byId.get(idOf(correction))?.references).toEqual([{ ...kept, fileName: 'robot-handoff-trace.log', deleted: false }]);
+    const activity = await a.menuQuery({ endpoint: 'logKnowledge.itemActivity', context: {}, params: { itemId: filed().id, categories: ['attachment'] } });
+    const archivedEntries = (activity.data as ItemActivityPage).rows.filter(row => row.kind === 'attachment' && row.attachmentId === gone.attachmentId);
+    expect(archivedEntries).toMatchObject([{ action: 'attached', fileName: null, deleted: true }]);
   });
 });

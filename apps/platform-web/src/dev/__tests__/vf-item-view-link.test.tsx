@@ -1,0 +1,443 @@
+// @vitest-environment jsdom
+import { Suspense } from 'react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { createBasePathLocation, I18nProvider, PlatformProvider, usePlatform } from '@ap/kernel';
+import { createMockAdapter, getRole, setRole } from '@ap/mock-server';
+import { DetailPanelSlotProvider, useDetailPanelSlotHost } from '@ap/ui';
+import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import { stubCompactTableGeometry } from '../../__tests__/dev/test-support';
+import { EQUIPMENT_AXES } from '../../equipmentAxes';
+import { registry } from '../../menus';
+import { MOCK_ENDPOINTS } from '../mock-assembly';
+
+vi.mock('@ap/app-host', async importOriginal => ({
+  ...await importOriginal<typeof import('@ap/app-host')>(),
+  startAppHost: async (options: { onAssembly(assembly: object): void }) => options.onAssembly({}),
+}));
+
+function RouteHost() {
+  const { pathname } = usePlatform();
+  const matched = registry.matchRoute(pathname);
+  if (!matched) return null;
+  const Screen = matched.menu.component!;
+  return <Suspense fallback={null}><Screen params={matched.params} /></Suspense>;
+}
+
+function DetailHost() {
+  const { ref } = useDetailPanelSlotHost();
+  return <aside ref={ref} />;
+}
+
+const previousRole = getRole();
+let restoreGeometry: () => void;
+
+beforeAll(async () => {
+  const root = document.createElement('div');
+  root.id = 'root';
+  document.body.append(root);
+  try {
+    await import('../../main');
+  } finally {
+    root.remove();
+  }
+});
+
+beforeEach(() => {
+  setRole('engineer');
+  restoreGeometry = stubCompactTableGeometry(1200);
+  localStorage.setItem('platform:lang', 'en');
+});
+
+afterEach(() => {
+  cleanup();
+  restoreGeometry();
+  setRole(previousRole);
+  localStorage.removeItem('platform:lang');
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+  window.history.replaceState(null, '', '/');
+});
+
+const REVIEW = 'logLifecycle.vfReviewItems';
+const QUEUE = 'logLifecycle.vfMyQueue';
+const DEFECTS = 'logLifecycle.vfDefects';
+const REQUEST = '14470000-0000-4000-8000-000000000301';
+const ATTEMPT = '14470000-0000-4000-8000-000000000401';
+const RULE = '14470000-0000-4000-8000-000000000501';
+const ISSUE = '14470000-0000-4000-8000-000001808501';
+const QUEUE_URL = '/log/my-queue?v=1';
+const reason = 'Queue decision draft';
+const itemParam = (params: unknown) => (params as { itemId?: unknown } | undefined)?.itemId;
+
+function mockAdapter() {
+  return createMockAdapter({ equipmentAxes: EQUIPMENT_AXES, endpoints: MOCK_ENDPOINTS, registry, permissions: registry.permissions, latency: 0 });
+}
+
+function mount(url: string, adapter = mockAdapter(), basePath?: string) {
+  window.history.replaceState(null, '', basePath ? basePath.slice(0, -1) + url : url);
+  const location = basePath ? createBasePathLocation(basePath) : undefined;
+  return render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry} equipmentAxes={EQUIPMENT_AXES} location={location}>
+    <DetailPanelSlotProvider><RouteHost /><DetailHost /></DetailPanelSlotProvider>
+  </PlatformProvider></I18nProvider>);
+}
+
+async function open(item = 'VF-002') {
+  const link = await screen.findByRole<HTMLAnchorElement>('link', { name: new RegExp(item) });
+  const href = link.href;
+  fireEvent.click(link);
+  return { href, drawer: await screen.findByRole('dialog', { name: item }) };
+}
+
+function close(drawer: HTMLElement) {
+  fireEvent.click(within(drawer).getByRole('button', { name: 'Close details' }));
+}
+
+function writeDraft(drawer: HTMLElement) {
+  fireEvent.click(within(drawer).getByRole('radio', { name: 'Confirm' }));
+  fireEvent.change(within(drawer).getByLabelText(/Reason \(one line\)/), { target: { value: reason } });
+}
+
+function save(drawer: HTMLElement) {
+  fireEvent.click(within(drawer).getByRole('button', { name: 'Record decision' }));
+}
+
+it.each([
+  { url: '/log/defects?v=1', item: 'VF-001' },
+  { url: QUEUE_URL, item: 'VF-002' },
+])('opens the same VF evidence and properties in place from $url', async ({ url, item }) => {
+  const queue = mount(url);
+  const { href, drawer } = await open(item);
+  const evidence = (element: HTMLElement) => within(element).getByRole('region', { name: 'Log validation evidence' });
+  expect(registry.matchRoute(window.location.pathname)?.menu.id).toBe(registry.matchRoute(new URL(url, window.location.origin).pathname)?.menu.id);
+  const evidenceLocator = (element: HTMLElement) => within(evidence(element)).getByText(/artifact:/).textContent;
+  const properties = (element: HTMLElement) => within(element).getByRole('heading', { name: 'Properties' }).closest('section')?.textContent;
+  const locator = evidenceLocator(drawer);
+  const queueProperties = properties(drawer);
+  queue.unmount();
+
+  mount(href);
+  const roundDrawer = await screen.findByRole('dialog', { name: item });
+  // The queue has the rule-result id and the Round can also name it from its loaded results.
+  expect(evidenceLocator(roundDrawer)).toBe(locator);
+  expect(properties(roundDrawer)?.replace(/ · attempt #\d+/, '')).toBe(queueProperties);
+}, 30_000);
+
+it.each([
+  { url: '/log/defects?v=1', item: 'VF-001' },
+  { url: QUEUE_URL, item: 'VF-002' },
+])('uses a Korean rule result label without an identifier in $url', async ({ url, item }) => {
+  localStorage.setItem('platform:lang', 'ko');
+  mount(url);
+  const { drawer } = await open(item);
+  expect(drawer).not.toHaveTextContent(RULE);
+  expect(within(drawer).getByRole('button', { name: '규칙 결과 열기' })).toHaveAttribute('title', RULE);
+}, 30_000);
+
+it('uses the English fallback rule result label in the queue', async () => {
+  mount(QUEUE_URL);
+  const { drawer } = await open();
+  expect(within(drawer).getByRole('button', { name: 'Open rule result' })).toBeVisible();
+}, 30_000);
+
+it.each([
+  { lang: 'ko', first: '규칙 결과 1 열기', second: '규칙 결과 2 열기' },
+  { lang: 'en', first: 'Open rule result 1', second: 'Open rule result 2' },
+])('distinguishes multiple fallback rule result links in $lang', async ({ lang, first, second }) => {
+  localStorage.setItem('platform:lang', lang);
+  const secondRule = '14470000-0000-4000-8000-000000000502';
+  const adapter = mockAdapter();
+  const read = adapter.menuQuery.bind(adapter);
+  const query = vi.spyOn(adapter, 'menuQuery').mockImplementation(async (request, signal) => {
+    const answer = await read(request, signal);
+    if (request.endpoint !== REVIEW || itemParam(request.params) !== 'VF-002') return answer;
+    const data = answer.data as { selected: object };
+    return { ...answer, data: { ...data, selected: { ...data.selected, ruleResultIds: [RULE, secondRule] } } };
+  });
+  mount(QUEUE_URL, adapter);
+  const { drawer } = await open();
+  const controls = within(drawer);
+  expect(controls.getByRole('button', { name: first })).toHaveAttribute('title', RULE);
+  expect(controls.getByRole('button', { name: second })).toHaveAttribute('title', secondRule);
+  expect(new Set(query.mock.calls.map(([request]) => request.endpoint))).toEqual(new Set([QUEUE, REVIEW]));
+}, 30_000);
+
+it('keeps a decision draft when the same queue item is reopened', async () => {
+  mount(QUEUE_URL);
+  const { drawer } = await open();
+  writeDraft(drawer);
+  close(drawer);
+  const reopened = within((await open()).drawer);
+  expect(reopened.getByRole('radio', { name: 'Confirm' })).toBeChecked();
+  expect(reopened.getByLabelText(/Reason \(one line\)/)).toHaveValue(reason);
+}, 30_000);
+
+it('ends the draft generation when another item of the same attempt opens', async () => {
+  mount(QUEUE_URL);
+  const { drawer } = await open();
+  writeDraft(drawer);
+  close(drawer);
+  close((await open('VF-005')).drawer);
+  expect(within((await open()).drawer).getByLabelText(/Reason \(one line\)/)).toHaveValue('');
+}, 30_000);
+
+it('keeps an unconfirmed decision across reopen and rechecks the same request', async () => {
+  const adapter = mockAdapter();
+  const unknown = { outcome: 'unknown', data: null, version: null, fieldErrors: [], replayed: false, correlationId: 'test' } as const;
+  const action = vi.spyOn(adapter, 'menuAction').mockImplementation(async () => ({ ...unknown, fieldErrors: [] }));
+  mount(QUEUE_URL, adapter);
+  const { drawer } = await open();
+  writeDraft(drawer);
+  save(drawer);
+  await within(drawer).findByRole('button', { name: 'Re-check same request' });
+  close(drawer);
+
+  const reopened = within((await open()).drawer);
+  const recheck = await reopened.findByRole('button', { name: 'Re-check same request' });
+  expect(reopened.getByRole('button', { name: 'Record decision' })).toBeDisabled();
+  expect(action).toHaveBeenCalledTimes(1);
+  fireEvent.click(recheck);
+  await waitFor(() => expect(action).toHaveBeenCalledTimes(2));
+  expect(action.mock.calls[1]?.[0]).toEqual(action.mock.calls[0]?.[0]);
+}, 30_000);
+
+it.each(['forbidden', 'ok'] as const)('ends the draft generation on a %s VF detail response with no body', async outcome => {
+  const adapter = mockAdapter();
+  const read = adapter.menuQuery.bind(adapter);
+  let blocked = false;
+  const query = vi.spyOn(adapter, 'menuQuery').mockImplementation(async (request, signal) => {
+    const answer = await read(request, signal);
+    return blocked && request.endpoint === REVIEW ? { ...answer, outcome, data: null } : answer;
+  });
+  mount(QUEUE_URL, adapter);
+  const { drawer } = await open();
+  writeDraft(drawer);
+  close(drawer);
+  blocked = true;
+  fireEvent.click(screen.getByRole('link', { name: /VF-002/ }));
+  await waitFor(() => expect(query.mock.calls.filter(([request]) => request.endpoint === REVIEW)).toHaveLength(2));
+  await waitFor(() => expect(screen.getByRole('link', { name: /VF-002/ })).toHaveFocus());
+  expect(screen.queryByRole('dialog', { name: 'VF-002' })).toBeNull();
+
+  blocked = false;
+  const reopened = within((await open()).drawer);
+  expect(reopened.getByLabelText(/Reason \(one line\)/)).toHaveValue('');
+}, 30_000);
+
+it('re-reads the queue after saving without scanning for the next VF item', async () => {
+  const adapter = mockAdapter();
+  const query = vi.spyOn(adapter, 'menuQuery');
+  vi.spyOn(adapter, 'menuAction').mockResolvedValue({
+    outcome: 'ok', data: {}, version: null, fieldErrors: [], replayed: false, correlationId: 'test',
+  });
+  mount(QUEUE_URL, adapter);
+  const { drawer } = await open();
+  const queueReadCount = () => query.mock.calls.filter(([request]) => request.endpoint === QUEUE).length;
+  const before = queueReadCount();
+  writeDraft(drawer);
+  save(drawer);
+
+  await waitFor(() => expect(queueReadCount()).toBeGreaterThan(before));
+  const itemReads = query.mock.calls.filter(([request]) => request.endpoint === REVIEW).map(([request]) => itemParam(request.params));
+  expect(itemReads.length).toBeGreaterThan(1);
+  expect(new Set(itemReads)).toEqual(new Set(['VF-002']));
+  expect(drawer).not.toHaveTextContent(/next pending|checking for/i);
+}, 30_000);
+
+it('copies the Round item link and opens a rule in the Round by its rule key', async () => {
+  const clipboard = vi.fn(async (_text: string) => undefined);
+  vi.stubGlobal('isSecureContext', true);
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: clipboard } });
+  mount(QUEUE_URL);
+  try {
+    const { drawer } = await open();
+    fireEvent.click(within(drawer).getByRole('button', { name: 'Copy link' }));
+    await waitFor(() => expect(clipboard).toHaveBeenCalledOnce());
+    const copied = new URL(String(clipboard.mock.calls[0]?.[0]));
+    expect(registry.matchRoute(copied.pathname)?.menu.id).toBe('log-model-round');
+    expect(Object.fromEntries(copied.searchParams)).toMatchObject({ request: REQUEST, attempt: ATTEMPT, vfItem: 'VF-002' });
+
+    fireEvent.click(within(drawer).getByRole('button', { name: 'Open rule result' }));
+    await waitFor(() => expect(registry.matchRoute(window.location.pathname)?.menu.id).toBe('log-model-round'));
+    expect(Object.fromEntries(new URLSearchParams(window.location.search))).toMatchObject({ request: REQUEST, attempt: ATTEMPT, rule: RULE });
+    expect(new URLSearchParams(window.location.search).has('vfItem')).toBe(false);
+  } finally {
+    Reflect.deleteProperty(navigator, 'clipboard');
+  }
+}, 30_000);
+
+it('uses English for the full queue detail including frozen host badges', async () => {
+  mount('/log/defects?v=1');
+  const { drawer } = await open('VF-001');
+  expect(within(drawer).getAllByText('Confirm').length).toBeGreaterThan(0);
+  // The fixture's actor name and written reason remain in their original language.
+  expect(drawer.textContent?.replaceAll('검토자 A', '').replace('두 이벤트의 순서가 명세와 다릅니다.', '')).not.toMatch(/[가-힣]/);
+}, 30_000);
+
+it.each([
+  { actionName: 'itemDecide', list: QUEUE, url: QUEUE_URL, first: 'VF-002', second: 'VF-005' },
+  { actionName: 'vfItemCreateIssue', list: QUEUE, url: QUEUE_URL, first: 'VF-002', second: 'VF-005' },
+  { actionName: 'vfItemLinkIssue', list: QUEUE, url: QUEUE_URL, first: 'VF-002', second: 'VF-005' },
+  { actionName: 'vfItemLinkIssue', list: DEFECTS, url: '/log/defects?v=1', first: 'VF-001', second: 'VF-007' },
+])(
+  'refreshes $list when $actionName answers after another item opens',
+  async ({ actionName, list, url, first, second }) => {
+    const adapter = mockAdapter();
+    const query = vi.spyOn(adapter, 'menuQuery');
+    let release!: () => void;
+    const pending = new Promise<void>(resolve => { release = resolve; });
+    const action = vi.spyOn(adapter, 'menuAction').mockImplementation(async () => {
+      await pending;
+      return { outcome: 'ok', data: {}, version: null, fieldErrors: [], replayed: false, correlationId: 'test' };
+    });
+    mount(url, adapter);
+    const { drawer } = await open(first);
+    if (actionName === 'itemDecide') {
+      writeDraft(drawer);
+      save(drawer);
+    } else {
+      const controls = within(drawer);
+      fireEvent.click(controls.getByRole('button', { name: 'Discuss as a human-reported item' }));
+      const create = actionName === 'vfItemCreateIssue';
+      fireEvent.change(controls.getByLabelText(create ? /New item title/ : /Existing item number/), {
+        target: { value: create ? 'A human-reported item' : ISSUE },
+      });
+      fireEvent.click(controls.getByRole('button', { name: create ? 'Create and link' : 'Link' }));
+    }
+    expect(action).toHaveBeenCalledWith(expect.objectContaining({ action: `logLifecycle.${actionName}` }));
+    close(drawer);
+    const next = (await open(second)).drawer;
+    const listReads = () => query.mock.calls.filter(([request]) => request.endpoint === list).length;
+    const before = listReads();
+
+    await act(async () => release());
+    await waitFor(() => expect(listReads()).toBe(before + 1));
+    expect(next).toBeVisible();
+    close(next);
+    const reopened = within((await open(first)).drawer);
+    if (actionName === 'itemDecide') {
+      expect(reopened.getByLabelText(/Reason \(one line\)/)).toHaveValue('');
+    } else {
+      expect(reopened.getByRole('button', { name: 'Discuss as a human-reported item' })).toHaveAttribute('aria-expanded', 'false');
+    }
+  }, 30_000,
+);
+
+it('copies the Round item link with the deployment base path', async () => {
+  const clipboard = vi.fn(async (_text: string) => undefined);
+  vi.stubGlobal('isSecureContext', true);
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: clipboard } });
+  mount(QUEUE_URL, mockAdapter(), '/preview/');
+  try {
+    const { href, drawer } = await open();
+    fireEvent.click(within(drawer).getByRole('button', { name: 'Copy link' }));
+    await waitFor(() => expect(clipboard).toHaveBeenCalledOnce());
+    const copied = new URL(String(clipboard.mock.calls[0]?.[0]));
+    expect(copied.pathname).toBe(new URL(href).pathname);
+    expect(copied.pathname).toMatch(/^\/preview\//);
+    expect(Object.fromEntries(copied.searchParams)).toMatchObject({ request: REQUEST, attempt: ATTEMPT, vfItem: 'VF-002' });
+  } finally {
+    Reflect.deleteProperty(navigator, 'clipboard');
+  }
+}, 30_000);
+
+it('constrains the fallback rule link and exposes the complete identifier', async () => {
+  const queue = mount(QUEUE_URL);
+  const { href, drawer } = await open();
+  const rule = within(drawer).getByRole('button', { name: 'Open rule result' });
+  // jsdom cannot measure overflow. Pin the button's width constraint and intrinsic text wrapping.
+  expect(rule).toHaveClass('max-w-full', '[overflow-wrap:anywhere]');
+  expect(rule).toHaveAttribute('title', RULE);
+
+  queue.unmount();
+  mount(href);
+  const round = await screen.findByRole('dialog', { name: 'VF-002' });
+  expect(await within(round).findByRole('button', { name: 'TIME-001 · 이벤트 순서와 해석 형식 일치' })).toBeVisible();
+}, 30_000);
+
+it('opens the linked human-reported item in the Round with the queue as its return target', async () => {
+  const adapter = mockAdapter();
+  const read = adapter.menuQuery.bind(adapter);
+  vi.spyOn(adapter, 'menuQuery').mockImplementation(async (request, signal) => {
+    const answer = await read(request, signal);
+    if (request.endpoint !== REVIEW || itemParam(request.params) !== 'VF-002') return answer;
+    const data = answer.data as { selected: object };
+    return { ...answer, data: { ...data, selected: { ...data.selected, issueLink: 'visible', validationIssueId: ISSUE } } };
+  });
+  mount(QUEUE_URL, adapter);
+  const { drawer } = await open();
+  fireEvent.click(within(drawer).getByRole('button', { name: 'Open linked item' }));
+
+  const issueDrawer = await screen.findByRole('dialog', { name: /종료 이벤트 순서 확인 필요/ });
+  expect(issueDrawer).toBeVisible();
+  expect(registry.matchRoute(window.location.pathname)?.menu.id).toBe('log-model-round');
+  const params = new URLSearchParams(window.location.search);
+  expect(Object.fromEntries(params)).toMatchObject({ request: REQUEST, attempt: ATTEMPT, issue: ISSUE });
+  expect(params.has('vfItem')).toBe(false);
+  const back = screen.getByRole<HTMLAnchorElement>('link', { name: /Back to My log validation queue/i });
+  expect(back.href).toBe(new URL(params.get('returnTo')!, window.location.origin).href);
+  expect(registry.matchRoute(new URL(back.href).pathname)?.menu.id).toBe('log-my-queue');
+}, 30_000);
+
+it.each([
+  { url: '/log/defects?v=1', item: 'VF-001', table: 'vf-defects-table' },
+  { url: '/log/defects?v=1', item: 'VF-004', table: 'vf-defects-reconfirm' },
+  { url: QUEUE_URL, item: 'VF-002', table: 'vf-my-queue' },
+])('highlights $item in $table and clears it on close', async ({ url, item, table }) => {
+  mount(url);
+  const queueTable = within(await screen.findByTestId(table));
+  const link = await queueTable.findByRole('link', { name: new RegExp(item) });
+  const row = () => queueTable.getByRole('link', { name: new RegExp(item) }).closest('[role="row"]');
+  fireEvent.click(link);
+  const drawer = await screen.findByRole('dialog', { name: item });
+  expect(row()).toHaveAttribute('aria-current', 'true');
+  close(drawer);
+  expect(row()).not.toHaveAttribute('aria-current');
+}, 30_000);
+
+it.each([
+  { url: '/log/defects?v=1', item: 'VF-001' },
+  { url: QUEUE_URL, item: 'VF-002' },
+])('clears the drawer and active row when only Scope changes on $url', async ({ url, item }) => {
+  const { container } = mount(url);
+  await open(item);
+  const itemLink = () => screen.getByRole('link', { name: `Open log validation item ${item}` });
+  const row = itemLink().closest('[role="row"]');
+  expect(row).toHaveAttribute('aria-current', 'true');
+
+  act(() => {
+    window.history.replaceState(null, '', `${url}&scopeId=MEM`);
+    window.dispatchEvent(new PopStateEvent('popstate'));
+  });
+
+  await waitFor(() => {
+    expect(screen.queryByRole('dialog', { name: item })).toBeNull();
+    expect(itemLink().closest('[role="row"]')).toBe(row);
+    expect(container.querySelector('[role="row"][aria-current]')).toBeNull();
+  });
+}, 30_000);
+
+it.each(['current', 'previous'] as const)('resolves an unnamed %s Round decision actor in properties and activity', async decisionKind => {
+  const adapter = mockAdapter();
+  const read = adapter.menuQuery.bind(adapter);
+  const actor = { id: 'decision-reviewer', displayName: '' };
+  vi.spyOn(adapter, 'lookupPeople').mockResolvedValue([{ userId: actor.id, displayName: 'Directory Reviewer', affiliation: '' }]);
+  vi.spyOn(adapter, 'menuQuery').mockImplementation(async (request, signal) => {
+    const answer = await read(request, signal);
+    if (request.endpoint !== REVIEW || itemParam(request.params) !== 'VF-001') return answer;
+    const { selected } = answer.data as { selected: { currentDecision: object; decisions: object[] } };
+    const decision = { ...selected.currentDecision, actor };
+    return { ...answer, data: { ...(answer.data as Record<string, unknown>), selected: {
+      ...selected,
+      currentDecision: decisionKind === 'current' ? decision : null,
+      previousDecision: decisionKind === 'previous' ? decision : null,
+      decisions: selected.decisions.map(decision => ({ ...decision, actor })),
+    } } };
+  });
+  const queue = mount('/log/defects?v=1', adapter);
+  const { href } = await screen.findByRole<HTMLAnchorElement>('link', { name: /VF-001/ });
+  queue.unmount();
+  mount(href, adapter);
+  const drawer = await screen.findByRole('dialog', { name: 'VF-001' });
+  const regions = within(drawer);
+  await waitFor(() => expect(regions.getAllByText('Directory Reviewer')).toHaveLength(2));
+}, 30_000);

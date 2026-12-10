@@ -1,4 +1,4 @@
-// #1291 B2 — the real Milestones screen through the bridge: Milestone 생성 is drawn in the platform page head, once, and not in the toolbar; a user without features:access gets no page.
+// #1291 B2 — the real Milestones screen through the bridge: 마일스톤 생성 is drawn in the platform page head, once, and not in the toolbar; a user without features:access gets no page.
 import { act, cleanup, fireEvent, screen, within } from '@testing-library/react';
 import { ClipboardList, UserRound } from 'lucide-react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
@@ -6,7 +6,7 @@ import type { MenuEntry } from '@ap/kernel';
 import { memoryStorage } from '@ap/kernel/testing';
 import { featureQueryClient } from '@ap/feature-bridge';
 import { setFeatureApi } from '@ap/feature-bridge/feature-api';
-import { createFeatureMenuHarness, expectHeadPrimaryAction, settleFetch } from '@ap/feature-bridge/testing';
+import { createFeatureMenuHarness, expectHeadPrimaryAction, LAZY_MOUNT_WAIT, settleFetch } from '@ap/feature-bridge/testing';
 import { manifests } from '../index';
 import { mountAt } from '../test-support';
 
@@ -32,12 +32,12 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); setFeatureApi(null); vi.unstubAllGlobals(); window.history.replaceState(null, '', '/'); });
 
-describe('Milestone 생성 through the bridge', () => {
+describe('마일스톤 생성 through the bridge', () => {
   it('is drawn once in the page head, not in the toolbar, and opens the create block', async () => {
     installFetch();
     const { container } = mountAt(MILESTONES);
-    await expectHeadPrimaryAction({ container, locate: { name: 'Milestone 생성' }, drawn: true });
-    const button = screen.getByRole('button', { name: 'Milestone 생성' });
+    await expectHeadPrimaryAction({ container, locate: { name: '마일스톤 생성' }, drawn: true });
+    const button = screen.getByRole('button', { name: '마일스톤 생성' });
     fireEvent.click(button);
     expect(await screen.findByRole('complementary', { name: '상세 패널' })).toBeTruthy();
   });
@@ -47,7 +47,7 @@ describe('Milestone 생성 through the bridge', () => {
     const { mountAt: mountPlain } = createFeatureMenuHarness({ manifests: [...manifests, myActivityStub], homeMenuId: 'tasks', globalGroups: [{ id: 'myActivity', label: { ko: '내 활동', en: 'My activity' }, icon: UserRound }], group: { id: 'tasks', label: { ko: 'Tasks', en: 'Tasks' }, icon: ClipboardList }, permissions: ['platform:view'] });
     const { container } = mountPlain(MILESTONES);
     // Nothing is requested for a refused page, so the signal is the (already imported) page chunk having had its chance to mount.
-    await expectHeadPrimaryAction({ container, locate: { name: 'Milestone 생성' }, drawn: false, noSlot: true, settled: async () => { await import('./FeatureMilestones'); await act(async () => {}); } });
+    await expectHeadPrimaryAction({ container, locate: { name: '마일스톤 생성' }, drawn: false, noSlot: true, settled: async () => { await import('./FeatureMilestones'); await act(async () => {}); } });
     expect(request).not.toHaveBeenCalled();
   });
 });
@@ -97,11 +97,11 @@ it.each(['without', 'with'] as const)('keeps a cross-System creation selected %s
   vi.stubGlobal('fetch', request);
   mountAt(`${MILESTONES}?managedSystem=${source}`);
   await settleFetch(request, 'capability=finding.manage');
-  fireEvent.click(screen.getByRole('button', { name: 'Milestone 생성' }));
+  fireEvent.click(screen.getByRole('button', { name: '마일스톤 생성' }));
   fireEvent.click(await screen.findByRole('combobox', { name: '시스템' }));
   fireEvent.click(await screen.findByRole('option', { name: 'Arrival System' }));
   for (const [label, value] of ([
-    ['제목', created.title], ['이 Milestone의 목적', created.why],
+    ['제목', created.title], ['이 마일스톤의 목적', created.why],
     ['시작일', created.start_date], ['목표일', created.target_date],
   ] as const)) fireEvent.change(await screen.findByLabelText(label), { target: { value } });
 
@@ -109,7 +109,7 @@ it.each(['without', 'with'] as const)('keeps a cross-System creation selected %s
   await act(async () => {
     await featureQueryClient.invalidateQueries({ queryKey: ['permission-check', 'finding.manage', source] });
   });
-  await screen.findByText('Milestone 목록을 볼 권한이 없습니다.');
+  await screen.findByText('마일스톤 목록을 볼 권한이 없습니다.');
   if (cache === 'with') {
     featureQueryClient.setQueryData(['milestones', 'list', arrival, 'all'], { items: [] });
     featureQueryClient.setQueryData(['milestones', 'counts', arrival], { items: [] });
@@ -132,4 +132,13 @@ it.each(['without', 'with'] as const)('keeps a cross-System creation selected %s
   expect(push.mock.calls.map(([, , url]) => url)).toEqual([window.location.pathname + window.location.search]);
   // The kernel records outgoing history metadata using the same source URL.
   expect(replace.mock.calls.every(([, , url]) => url === sourceUrl)).toBe(true);
+});
+
+it('uses the small button variant in the page head', async () => {
+  installFetch();
+  const { container } = mountAt(MILESTONES);
+  const name = /^(?:Milestone|마일스톤) 생성$/;
+  const action = await screen.findByRole('button', { name }, LAZY_MOUNT_WAIT);
+  expect(container.querySelector('header [data-feature-primary-action]')?.contains(action)).toBe(true);
+  expect(action.className.split(' ')).toEqual(expect.arrayContaining(['h-8', 'px-3']));
 });

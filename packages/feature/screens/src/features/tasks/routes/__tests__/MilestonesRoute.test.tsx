@@ -196,7 +196,9 @@ describe('MilestonesRoute list (#514 B2c)', () => {
     vi.mocked(listMilestones).mockClear();
     navigateMock.mockClear();
 
-    await userEvent.type(screen.getByRole('textbox', { name: 'Milestone 검색' }), 'SSO');
+    const search = screen.getByRole('textbox', { name: '마일스톤 검색' });
+    expect(search).toHaveAttribute('data-size', 'toolbar');
+    await userEvent.type(search, 'SSO');
 
     await waitFor(() => {
       expect(screen.queryByText('Notification Reliability')).not.toBeInTheDocument();
@@ -306,7 +308,7 @@ describe('MilestonesRoute list (#514 B2c)', () => {
             ).toBe('error'),
           );
           expect(screen.getByTestId('milestone-summary-in-flight')).toHaveTextContent(/^—$/);
-          expect(screen.queryByText('Milestone 목록을 불러오지 못했습니다')).not.toBeInTheDocument();
+          expect(screen.queryByText(/^(?:Milestone|마일스톤) 목록을 불러오지 못했습니다$/)).not.toBeInTheDocument();
           expect(screen.getByRole('tab', { name: '전체' })).toBeInTheDocument();
           expect(screen.queryByRole('tab', { name: /^전체\s*,\s*0$/ })).not.toBeInTheDocument();
           expect(screen.getByText('MLS-1021')).toBeInTheDocument();
@@ -362,12 +364,12 @@ describe('MilestonesRoute list (#514 B2c)', () => {
       : ['milestones', 'list', IDS.msPowerBi, 'all'];
     await act(async () => (first === 'counts' ? resolveCounts : resolveList)({ items: [] }));
     await waitFor(() => expect(client.getQueryState(firstKey)?.status).toBe('success'));
-    if (first === 'list') await screen.findByText('표시할 Milestone이 없습니다.');
+    if (first === 'list') await screen.findByText('표시할 마일스톤이 없습니다.');
     expectUnavailable();
 
     await act(async () => (first === 'counts' ? resolveList : resolveCounts)({ items: [] }));
     if (allowed) {
-      expect(await screen.findByText('표시할 Milestone이 없습니다.')).toBeInTheDocument();
+      expect(await screen.findByText('표시할 마일스톤이 없습니다.')).toBeInTheDocument();
       expect(await screen.findByRole('tab', { name: /^전체\s*,\s*0$/ })).toBeInTheDocument();
       expect(screen.getByRole('tab', { name: /^릴리스됨\s*,\s*0$/ })).toBeInTheDocument();
       expect(summary()).toHaveTextContent(/^0$/);
@@ -383,7 +385,7 @@ describe('MilestonesRoute list (#514 B2c)', () => {
 
     renderWithClient(<MilestonesRoute />);
 
-    expect(await screen.findByText('표시할 Milestone이 없습니다.')).toBeInTheDocument();
+    expect(await screen.findByText('표시할 마일스톤이 없습니다.')).toBeInTheDocument();
   });
 
   it('renders display id, title, In progress label, and why excerpt without raw UUIDs', async () => {
@@ -404,7 +406,7 @@ describe('MilestonesRoute list (#514 B2c)', () => {
     const summary = screen.getByTestId('milestones-summary');
     expect(within(summary).getByText('진행 중 Task')).toBeInTheDocument();
     expect(within(summary).queryByText('Evidence 연결')).not.toBeInTheDocument();
-    expect(within(summary).queryByText('Milestones')).not.toBeInTheDocument();
+    expect(within(summary).queryByText(/^(?:Milestones|마일스톤)$/)).not.toBeInTheDocument();
     expect(within(summary).queryByText('릴리스됨')).not.toBeInTheDocument();
     expect(within(summary).queryByTestId('milestone-summary-total')).not.toBeInTheDocument();
     expect(within(summary).queryByTestId('milestone-summary-released')).not.toBeInTheDocument();
@@ -661,7 +663,7 @@ describe('MilestonesRoute counts suppression (R5)', () => {
     // The denial replaces the list, and the clean detail closes.
     expect(
       await screen.findByText(
-        'Milestone 목록을 볼 권한이 없습니다.',
+        '마일스톤 목록을 볼 권한이 없습니다.',
       ),
     ).toBeInTheDocument();
     expect(screen.queryByText('finding.manage required')).not.toBeInTheDocument();
@@ -745,7 +747,7 @@ describe('MilestonesRoute list states (#609)', () => {
           'data-variant',
           'empty',
         );
-        expect(screen.getByText('표시할 Milestone이 없습니다.')).toBeInTheDocument();
+        expect(screen.getByText('표시할 마일스톤이 없습니다.')).toBeInTheDocument();
         return;
       }
 
@@ -762,11 +764,12 @@ describe('MilestonesRoute list states (#609)', () => {
       );
 
       if (state === 'filtered' || state === 'counts-failed') {
-        await user.type(screen.getByRole('textbox', { name: 'Milestone 검색' }), 'SSO');
+        expect(screen.getByText('현재 조건에 맞는 마일스톤이 없습니다')).toBeInTheDocument();
+        await user.type(screen.getByRole('textbox', { name: '마일스톤 검색' }), 'SSO');
         expect(screen.getByText('선택한 조건: 릴리스됨 · 검색: SSO')).toBeInTheDocument();
         await user.click(screen.getByRole('button', { name: '필터 초기화' }));
         await screen.findByText('MLS-1021');
-        expect(screen.getByRole('textbox', { name: 'Milestone 검색' })).toHaveValue('');
+        expect(screen.getByRole('textbox', { name: '마일스톤 검색' })).toHaveValue('');
         expect(
           vi
             .mocked(listMilestones)

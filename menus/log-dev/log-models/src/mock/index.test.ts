@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { emptyGlobal, type HierarchyNode, type HierarchyPage } from '@ap/contracts';
-import { logModelsActionsMock as logLifecycleActionsMock, logLifecycleMock, PROJECT_ID, ROUND_ID, REQUEST_ID, ATTEMPT_ID, resetLifecycle, fixtureId } from './index';
-import { models } from './fixtures';
+import { logModelsActionsMock as logLifecycleActionsMock, logLifecycleMock, PROJECT_ID, ROUND_ID, REQUEST_ID, ATTEMPT_ID, resetLifecycle, fixtureId, setProjectMockSoftwareCatalog } from './index';
+import { models, requests, stageLifecycleFixture } from './fixtures';
 import type { RequestDetail, RuleResult, RoundDetail } from '../endpoints';
 import type { PageSort } from '@ap/contracts';
 
@@ -9,7 +9,10 @@ type Params = Record<string, unknown>;
 const read = (name: string, params: Params = {}) => logLifecycleMock.find(e => e.spec.id === `logLifecycle.${name}`)?.handle({ params, context: emptyGlobal, equipment: [], actor: 'admin' });
 const readAs = (actor: string, name: string, params: Params = {}) => logLifecycleMock.find(e => e.spec.id === `logLifecycle.${name}`)?.handle({ params, context: emptyGlobal, equipment: [], actor: actor as 'admin' });
 const write = (name: string, input: Params) => logLifecycleActionsMock.find(a => a.spec.id === `logLifecycle.${name}`)?.handle({ input, actor: 'admin', scopeId: null });
-beforeEach(resetLifecycle);
+beforeEach(() => {
+  resetLifecycle();
+  setProjectMockSoftwareCatalog(modelId => modelId === fixtureId(1) ? [{ id: fixtureId(31), versionLabel: '3.2.1' }] : []);
+});
 describe('synthetic lifecycle screen fixture', () => {
   it('serves the assembled hierarchy with four levels, two paths, unassigned models and paging', () => {
     const children = (parentId: string | null, extra: Params = {}) => read('hierarchy', { op: 'children', parentId, ...extra }) as HierarchyPage;
@@ -60,6 +63,33 @@ describe('synthetic lifecycle screen fixture', () => {
     expect(read('projectDetail', { projectId: PROJECT_ID })).toMatchObject({ stage: 'alpha', gate: { latest: { decision: 'rejected' } } });
     expect(read('requestDetail', { requestId: REQUEST_ID })).toMatchObject({ latestVerdict: 'incomplete' });
   });
+  it('cancels without a reason and restores a queued request at its old position', () => {
+    const { data: { requestId: id } } = write('requestCreate', { roundId: ROUND_ID, priority: 2, engineProfileRef: 'Validator (synthetic)' })!;
+    const detail = read('requestDetail', { requestId: id }) as RequestDetail;
+    const cancel = logLifecycleActionsMock.find(a => a.spec.id === 'logLifecycle.requestCancel')!;
+    const restore = logLifecycleActionsMock.find(a => a.spec.id === 'logLifecycle.requestRestore')!;
+    expect(cancel.validate?.({ id })).toEqual([]);
+    expect(cancel.validate?.({ id, reason: '  ' })).toEqual([{ path: ['reason'], code: 'required' }]);
+    expect(write('requestCancel', { id })).toMatchObject({ data: { requestId: id, version: '2' }, version: '2' });
+    expect(restore.version?.({ input: { id }, actor: 'admin', scopeId: null })).toBe('2');
+    expect(read('requestDetail', { requestId: id })).toMatchObject({ state: 'cancelled', cancelReason: null });
+    expect(write('requestRestore', { id })).toMatchObject({ data: { requestId: id, version: '3' }, version: '3' });
+    expect(read('requestDetail', { requestId: id })).toMatchObject({ state: 'queued', cancelReason: null, endedAt: null, createdAt: detail.createdAt, priority: 2, engineProfileRef: 'Validator (synthetic)' });
+  });
+
+  it('requires a reason for a claimed mock cancellation and refuses its restore', () => {
+    const { data: { requestId: id } } = write('requestCreate', { roundId: ROUND_ID, priority: 1 })!;
+    requests.find(request => request.id === id)!.state = 'claimed';
+    expect(() => write('requestCancel', { id })).toThrow(expect.objectContaining({
+      fieldErrors: [{ path: ['reason'], code: 'required' }],
+    }));
+    write('requestCancel', { id, reason: 'stop' });
+    expect(() => write('requestRestore', { id })).toThrow(expect.objectContaining({
+      fieldErrors: [{ path: ['id'], code: 'illegal_transition' }],
+    }));
+    expect(read('requestDetail', { requestId: id })).toMatchObject({ state: 'cancelled', cancelReason: 'stop' });
+  });
+
   it('registers and cancels a queued request while preserving its reason', () => {
     const saved = write('requestCreate', { roundId: ROUND_ID, priority: 1, immediate: false });
     const id = saved?.data.requestId;
@@ -111,6 +141,23 @@ describe('minor mock parity (#2056)', () => {
   });
 });
 
+describe('unclaimed execution profiles (#3524)', () => {
+  const unclaimed = () => (read('queueStatus') as { unclaimedProfiles: string[] }).unclaimedProfiles;
+  it('lists a staged waiting profile that no request has started and nothing in the default fixture', () => {
+    expect(unclaimed()).toEqual([]);
+    stageLifecycleFixture({ unclaimedProfile: 'VF missing worker' });
+    expect(unclaimed()).toEqual(['VF missing worker']);
+  });
+  it('does not list a profile whose request has been started, nor a finished request', () => {
+    const staged = stageLifecycleFixture({ unclaimedProfile: 'VF started' });
+    const started = requests.find(r => r.id === staged.requestId)!;
+    started.attempts = structuredClone(requests[0]!.attempts);
+    expect(unclaimed()).toEqual([]);
+    started.attempts = [];
+    started.state = 'succeeded';
+    expect(unclaimed()).toEqual([]);
+  });
+});
 describe('synthetic attempt diagnostics (#1815 B2)', () => {
   it('preserves shape and locations after erasure and hides titles for a Source-denied reader', () => {
     const list = read('diagnostics', { attemptId: ATTEMPT_ID }) as { rows: { producer: string; itemKey: string; bodyState: string; title: string | null }[] };

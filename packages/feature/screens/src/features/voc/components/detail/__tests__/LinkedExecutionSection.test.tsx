@@ -30,7 +30,8 @@ describe('<LinkedExecutionSection>', () => {
       />,
     );
     expect(screen.getByText('결제 오류 수정')).toBeInTheDocument();
-    expect(screen.getByText(TASK_STATUS_LABELS[status])).toBeInTheDocument();
+    // rq17 Q66: the linked Task's status is the Task board's badge.
+    expect(screen.getByText(TASK_STATUS_LABELS[status])).toHaveAttribute('data-token', `--status-internal-${status}`);
     expect(screen.queryByText(status, { exact: true })).not.toBeInTheDocument();
   });
 

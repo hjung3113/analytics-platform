@@ -23,4 +23,5 @@ export const HOME_MESSAGES = {
   operationsHomeNoticeList: { ko: '공지 목록', en: 'Notice list' },
   operationsHomeDismissForThisVisit: { ko: '이번 방문 동안 닫기', en: 'Dismiss for this visit' },
   operationsHomeNotices2: { ko: '공지', en: 'Notices' },
+  operationsHomeNoNotices: { ko: '새 공지가 없습니다.', en: 'No new notices.' },
 } satisfies Record<string, Text>;

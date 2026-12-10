@@ -447,11 +447,12 @@ export function useRecoveryQueueCore(
     id: selected as string,
     item: detail.data,
     loading: detail.isPending,
-    error: detail.error ?? me.error,
+    detailError: detail.error,
+    sessionError: me.error,
     updatedAt: detail.dataUpdatedAt,
     pageComputedAt: pageSummary.data?.computed_at,
     onClose: close,
-    onRetry: () => void detail.refetch(),
+    onRetry: () => void (detail.error ? detail.refetch() : me.refetch()),
     returnTo: here,
   };
   const detailPanel =

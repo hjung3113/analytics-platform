@@ -143,7 +143,7 @@ describe('MilestoneDetailPanel (#514 B2d)', () => {
     renderPanel(linkedDetail);
 
     expect(await screen.findByRole('heading', { name: 'SSO Stabilization' })).toBeInTheDocument();
-    expect(screen.getByText('이 Milestone의 목적')).toBeInTheDocument();
+    expect(screen.getByText('이 마일스톤의 목적')).toBeInTheDocument();
     expect(screen.getByText('배포됨 0/1')).toBeInTheDocument();
     expect(screen.queryByText('Task 1개 중 0개 배포됨')).not.toBeInTheDocument();
     expect(screen.queryByText('배포됨/완료')).not.toBeInTheDocument();
@@ -153,7 +153,7 @@ describe('MilestoneDetailPanel (#514 B2d)', () => {
     expect(screen.queryByText('분석 영역', { exact: true })).not.toBeInTheDocument();
     expect(screen.getAllByText('Power BI', { exact: true })).toHaveLength(1);
     expect(screen.getAllByText('Product Usage', { exact: true })).toHaveLength(1);
-    expect(screen.getByRole('heading', { name: 'Tasks' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Task' })).toBeInTheDocument();
     for (const label of ['상태', '담당자', '시작일', '목표일', '생성일']) {
       expect(screen.getByText(label)).toBeInTheDocument();
     }
@@ -184,7 +184,7 @@ describe('MilestoneDetailPanel (#514 B2d)', () => {
 
     await screen.findByRole('heading', { name: 'SSO Stabilization' });
     expect(
-      screen.getByText('근거 Finding이 연결되어 있지 않습니다. 단독 Milestone으로 운영 중입니다.'),
+      screen.getByText('근거 Finding이 연결되어 있지 않습니다. 단독 마일스톤으로 운영 중입니다.'),
     ).toBeInTheDocument();
     // The Finding → Milestone writer is out of scope (#514); no control may
     // pretend one exists.
@@ -209,13 +209,13 @@ describe('MilestoneDetailPanel (#514 B2d)', () => {
     const nav = screen.getByRole('button', { name: '요약' }).closest('div');
     if (!nav) throw new Error('section nav not found');
     // The child list is fetched page by page, so the count pill lands a tick after the heading.
-    await within(nav).findByRole('button', { name: /^Tasks\s*0$/ });
+    await within(nav).findByRole('button', { name: /^Task\s*0$/ });
     const labels = within(nav)
       .getAllByRole('button')
       .map((button) => button.textContent);
-    // 'Tasks0' = the label plus the count pill (DetailPanelSectionNav renders
+    // 'Task0' = the label plus the count pill (DetailPanelSectionNav renders
     // the count as a child span once the child read resolves).
-    expect(labels).toEqual(['요약', 'Tasks0', '근거', '이력']);
+    expect(labels).toEqual(['요약', 'Task0', '근거', '이력']);
     expect(screen.queryByRole('button', { name: 'Timeline' })).not.toBeInTheDocument();
   });
 
@@ -243,7 +243,7 @@ describe('MilestoneDetailPanel (#514 B2d)', () => {
     const user = userEvent.setup();
     renderPanel(new Promise<MilestoneDetailDto>(() => {}), { onClose });
 
-    expect(screen.getByText('Milestone을 불러오는 중…')).toBeInTheDocument();
+    expect(screen.getByText('마일스톤을 불러오는 중…')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '패널 닫기' })).toBeInTheDocument();
     // No record data may leak before the read resolves.
     expect(screen.queryByText('SSO Stabilization')).not.toBeInTheDocument();
@@ -263,8 +263,8 @@ describe('MilestoneDetailPanel (#514 B2d)', () => {
       },
     );
 
-    expect(await screen.findByRole('heading', { name: 'Milestone 상세' })).toBeInTheDocument();
-    expect(screen.getByText('이 Milestone을 볼 권한이 없습니다.')).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: '마일스톤 상세' })).toBeInTheDocument();
+    expect(screen.getByText('이 마일스톤을 볼 권한이 없습니다.')).toBeInTheDocument();
     expect(screen.queryByText('finding.manage required')).not.toBeInTheDocument();
     expect(screen.getByRole('button', { name: '패널 닫기' })).toBeInTheDocument();
     expect(screen.queryByText('SSO 세션 만료 후 재인증 흐름이 없습니다.')).not.toBeInTheDocument();
@@ -280,7 +280,7 @@ describe('MilestoneDetailPanel (#514 B2d)', () => {
       onClose,
     });
 
-    expect(await screen.findByText('Milestone 상세를 불러오지 못했습니다.')).toBeInTheDocument();
+    expect(await screen.findByText('마일스톤 상세를 불러오지 못했습니다.')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '패널 닫기' })).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: '패널 닫기' }));
@@ -332,15 +332,15 @@ describe('MilestoneDetailPanel (#514 B2d)', () => {
       await queryClient.invalidateQueries({ queryKey: ['milestone', MILESTONE_ID] });
 
       if (blocked) {
-        expect(await screen.findByRole('heading', { name: 'Milestone 상세' })).toBeInTheDocument();
-        expect(screen.getByText('이 Milestone을 볼 권한이 없습니다.')).toBeInTheDocument();
+        expect(await screen.findByRole('heading', { name: '마일스톤 상세' })).toBeInTheDocument();
+        expect(screen.getByText('이 마일스톤을 볼 권한이 없습니다.')).toBeInTheDocument();
         expect(screen.queryByText('finding.manage required')).not.toBeInTheDocument();
-        expect(screen.queryByText('Milestone 상세를 불러오지 못했습니다.')).not.toBeInTheDocument();
+        expect(screen.queryByText(/^(?:Milestone|마일스톤) 상세를 불러오지 못했습니다\.$/)).not.toBeInTheDocument();
       } else {
         expect(
-          await screen.findByText('Milestone 상세를 불러오지 못했습니다.'),
+          await screen.findByText('마일스톤 상세를 불러오지 못했습니다.'),
         ).toBeInTheDocument();
-        expect(screen.queryByRole('heading', { name: 'Milestone 상세' })).not.toBeInTheDocument();
+        expect(screen.queryByRole('heading', { name: /^(?:Milestone|마일스톤) 상세$/ })).not.toBeInTheDocument();
       }
 
       expect(screen.queryByRole('heading', { name: 'SSO Stabilization' })).not.toBeInTheDocument();
@@ -461,13 +461,13 @@ describe('MilestoneDetailPanel (#514 B2d)', () => {
     expect(vi.mocked(updateMilestone)).not.toHaveBeenCalled();
   });
 
-  // #514 B2d-tasks — Tasks section (screen-milestones.jsx:402-416), fed by
+  // #514 B2d-tasks — Task section (screen-milestones.jsx:402-416), fed by
   // GET /tasks?milestone_id= through the existing tasks client.
   it('reads the child list with milestone_id through listTasks', async () => {
     vi.mocked(listTasks).mockResolvedValue({ items: [childTask] });
     renderPanel(linkedDetail);
 
-    await screen.findByRole('heading', { name: 'Tasks' });
+    await screen.findByRole('heading', { name: 'Task' });
     expect(vi.mocked(listTasks)).toHaveBeenCalledWith({
       milestone_id: MILESTONE_ID,
       limit: 100,
@@ -475,11 +475,11 @@ describe('MilestoneDetailPanel (#514 B2d)', () => {
     });
   });
 
-  it('renders a count-free Tasks heading and empty copy when no child rows exist', async () => {
+  it('renders a count-free Task heading and empty copy when no child rows exist', async () => {
     renderPanel(linkedDetail);
 
-    expect(await screen.findByRole('heading', { name: 'Tasks' })).toBeInTheDocument();
-    expect(screen.queryByText('Tasks · 0')).not.toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Task' })).toBeInTheDocument();
+    expect(screen.queryByText('Task · 0')).not.toBeInTheDocument();
     expect(await screen.findByText('아직 연결된 Task 가 없습니다.')).toBeInTheDocument();
   });
 
@@ -487,7 +487,7 @@ describe('MilestoneDetailPanel (#514 B2d)', () => {
     vi.mocked(listTasks).mockResolvedValue({ items: [childTask] });
     renderPanel(linkedDetail);
 
-    const section = await screen.findByRole('heading', { name: 'Tasks' });
+    const section = await screen.findByRole('heading', { name: 'Task' });
     const row = section.closest('[data-anchor="tasks"]');
     if (!row) throw new Error('tasks section not found');
     // SeverityIndicator driven by task.priority (urgent → critical).
@@ -529,7 +529,7 @@ describe('MilestoneDetailPanel (#514 B2d)', () => {
       </QueryClientProvider>,
     );
 
-    const row = (await screen.findByRole('heading', { name: 'Tasks' })).closest(
+    const row = (await screen.findByRole('heading', { name: 'Task' })).closest(
       '[data-anchor="tasks"]',
     );
     if (!row) throw new Error('tasks section not found');
@@ -560,7 +560,7 @@ describe('MilestoneDetailPanel (#514 B2d)', () => {
     vi.mocked(listTasks).mockResolvedValue({ items: [childTask] });
     renderPanel(linkedDetail);
 
-    const row = (await screen.findByRole('heading', { name: 'Tasks' })).closest(
+    const row = (await screen.findByRole('heading', { name: 'Task' })).closest(
       '[data-anchor="tasks"]',
     );
     await waitFor(() => expect(row).toHaveTextContent('2026. 6. 15.'));
@@ -571,17 +571,17 @@ describe('MilestoneDetailPanel (#514 B2d)', () => {
     vi.mocked(listTasks).mockResolvedValue({ items: [childTask] });
     renderPanel(linkedDetail);
 
-    const row = (await screen.findByRole('heading', { name: 'Tasks' })).closest(
+    const row = (await screen.findByRole('heading', { name: 'Task' })).closest(
       '[data-anchor="tasks"]',
     );
-    await waitFor(() => expect(row).toHaveTextContent('업데이트 2026. 7. 21.'));
+    await waitFor(() => expect(row).toHaveTextContent('업데이트 list:2026-07-21T08:10:00.000Z'));
   });
 
-  it('renders no Add task control in the Tasks section', async () => {
+  it('renders no Add task control in the Task section', async () => {
     vi.mocked(listTasks).mockResolvedValue({ items: [childTask] });
     renderPanel(linkedDetail);
 
-    await screen.findByRole('heading', { name: 'Tasks' });
+    await screen.findByRole('heading', { name: 'Task' });
     expect(screen.queryByRole('button', { name: 'Add task' })).not.toBeInTheDocument();
   });
 
@@ -596,7 +596,7 @@ describe('MilestoneDetailPanel (#514 B2d)', () => {
     renderPanel(linkedDetail);
 
     expect(await screen.findByRole('heading', { name: 'Task 목록' })).toBeInTheDocument();
-    expect(screen.getByText('이 Milestone의 Task를 볼 권한이 없습니다.')).toBeInTheDocument();
+    expect(screen.getByText('이 마일스톤의 Task를 볼 권한이 없습니다.')).toBeInTheDocument();
     expect(screen.queryByText('finding.manage required')).not.toBeInTheDocument();
     // The generic outage copy never explains a 403.
     expect(screen.queryByText('Task 목록을 표시할 수 없습니다.')).not.toBeInTheDocument();
@@ -624,7 +624,7 @@ describe('MilestoneDetailPanel (#514 B2d)', () => {
       </QueryClientProvider>,
     );
 
-    expect(await screen.findByRole('heading', { name: 'Tasks' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Task' })).toBeInTheDocument();
 
     vi.mocked(listTasks).mockRejectedValue(
       new ApiError(403, { code: 'permission.denied', message: 'finding.manage required' }),
@@ -632,17 +632,17 @@ describe('MilestoneDetailPanel (#514 B2d)', () => {
     await queryClient.refetchQueries({ queryKey: ['tasks', { milestone_id: MILESTONE_ID }] });
 
     expect(await screen.findByRole('heading', { name: 'Task 목록' })).toBeInTheDocument();
-    expect(screen.getByText('이 Milestone의 Task를 볼 권한이 없습니다.')).toBeInTheDocument();
+    expect(screen.getByText('이 마일스톤의 Task를 볼 권한이 없습니다.')).toBeInTheDocument();
     expect(screen.queryByText('finding.manage required')).not.toBeInTheDocument();
     // Retained success data no longer feeds the nav count; the section heading stays quiet.
-    expect(screen.queryByText('Tasks · 1')).not.toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: 'Tasks' })).toBeInTheDocument();
+    expect(screen.queryByText('Task · 1')).not.toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Task' })).toBeInTheDocument();
     const nav = screen.getByRole('button', { name: '요약' }).closest('div');
     if (!nav) throw new Error('section nav not found');
     const labels = within(nav)
       .getAllByRole('button')
       .map((button) => button.textContent);
-    expect(labels).toEqual(['요약', 'Tasks', '근거', '이력']);
+    expect(labels).toEqual(['요약', 'Task', '근거', '이력']);
     // Rows and empty copy stay hidden: a denied read is not an empty success.
     expect(screen.queryByText('TASK-902')).not.toBeInTheDocument();
     expect(screen.queryByText('아직 연결된 Task 가 없습니다.')).not.toBeInTheDocument();

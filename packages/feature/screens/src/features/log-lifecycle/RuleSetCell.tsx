@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import type { Attempt } from './contracts';
 import { sharedText } from './messages';
+import { useHostIds } from '../../lib/host/host-seam';
 import { useHostText, type HostText } from '../../lib/host/host-text';
 
 const RULE_SET_STATE_BI = {
@@ -25,12 +26,13 @@ export const RULE_SET_STATE_TEXT: Record<keyof typeof RULE_SET_STATE_BI, string>
  */
 export function RuleSetCell({ attempt, RuleSetLink, truncate = false }: { attempt: Pick<Attempt, 'ruleSet'>; RuleSetLink?: ((p: { ruleSetKey: string; children: ReactNode }) => ReactNode) | undefined; truncate?: boolean }) {
   const { tx } = useHostText();
+  const { shortUuidsIn } = useHostIds();
   const state = attempt.ruleSet;
   if (!state) return <span>{tx(RULE_SET_STATE_BI.none)}</span>;
   if (state.state !== 'matched') return <span className="text-text-secondary">{tx(RULE_SET_STATE_BI[state.state])}</span>;
   const text = `${state.ruleSetKey} · ${state.revision}`;
   // In a table cell the name truncates (full text in the title) so the column keeps its width; the compact list wraps it.
-  const label = truncate ? <span className="block min-w-0 truncate font-mono text-xs" title={text}>{text}</span> : <span className="font-mono text-xs break-all">{text}</span>;
+  const label = <span className={truncate ? "block min-w-0 truncate font-mono text-xs" : "font-mono text-xs break-all"} title={text}>{shortUuidsIn(text)}</span>;
   return <span className={truncate ? 'flex min-w-0 items-center gap-1.5' : 'inline-flex min-w-0 flex-wrap items-center gap-1.5'}>
     {RuleSetLink ? <RuleSetLink ruleSetKey={state.ruleSetKey}>{label}</RuleSetLink> : label}
     {!state.isCurrent && <span className="shrink-0 text-xs text-text-secondary">{tx(sharedText.ruleSetNotCurrent)}</span>}

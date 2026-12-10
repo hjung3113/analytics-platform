@@ -3,6 +3,7 @@ import { ScopedListDenialCard } from '../../../components/ScopedListDenialCard';
 import { listMilestones } from '../../../lib/api/milestones';
 import { GLOSSARY } from '../../../lib/copy/glossary';
 import { PERMISSION_BLOCKED_REASONS } from '../../../lib/copy/permission-reasons';
+import { MILESTONE_COPY } from '../../../lib/copy/tasks';
 import { analyticsAreasCatalogQuery } from '../../../lib/cross-system/analyticsAreasCatalog';
 import { useListDenial, useScopedEmptyListPermission } from '../../../lib/cross-system/useListDenial';
 import { managedSystemsCatalogQuery } from '../../../lib/cross-system/useManagedSystemNames';
@@ -98,9 +99,10 @@ export function MilestonesScreen({ capability = 'finding.manage', renderDetail }
   // B2e — the create block is a state of the detail slot, not a route: while
   // it is open the same property block renders in a create state.
   const [creating, setCreating] = React.useState(false);
-  // B2e fixup — a dirty create form must confirm before a selection (existing
-  // row or changed URL param) discards it; the switch applies only on confirm.
-  const [createDirty, setCreateDirty] = React.useState(false);
+  const createExit = React.useRef<((proceed: () => void) => void) | null>(null);
+  const registerCreateExit = React.useCallback((request: typeof createExit.current) => {
+    createExit.current = request;
+  }, []);
   // R3 — an edited unsaved title is guarded the same way: the detail panel
   // reports dirtiness and any panel replacement confirms first.
   const [detailTitleDirty, setDetailTitleDirty] = React.useState(false);
@@ -121,17 +123,12 @@ export function MilestonesScreen({ capability = 'finding.manage', renderDetail }
     if (!changed) return;
     // URL selection is authoritative in both directions: a param selects the
     // row, and Back to a param-less URL clears the stale highlight (F2).
-    // B2e fixup — create mode never masks the change: a clean form switches
-    // immediately, a dirty form waits for the discard confirmation.
-    // R3 — an edited title waits for the same confirmation.
-    if (creating) {
-      if (createDirty) {
-        pendingFromUrlRef.current = false;
-        setPendingSelection(selectedParam ?? null);
-        setSelectionConfirmOpen(true);
-        return;
-      }
-      setCreating(false);
+    if (creating && createExit.current) {
+      createExit.current(() => {
+        setCreating(false);
+        setSelectedId(selectedParam ?? null);
+      });
+      return;
     }
     if (detailTitleDirty) {
       // R3 followup — remember the origin so a decline restores the URL
@@ -143,7 +140,7 @@ export function MilestonesScreen({ capability = 'finding.manage', renderDetail }
     }
     pendingFromUrlRef.current = false;
     setSelectedId(selectedParam ?? null);
-  }, [selectedParam, creating, createDirty, detailTitleDirty]);
+  }, [selectedParam, creating, detailTitleDirty]);
 
   const listQuery = useQuery({
     queryKey: milestoneListKey(managedSystem, activeTab),
@@ -283,17 +280,14 @@ export function MilestonesScreen({ capability = 'finding.manage', renderDetail }
   }
 
   function selectMilestone(id: string): void {
-    // B2e fixup — accepting an existing row replaces create state; a dirty
-    // create form confirms first and stays open with its draft while declined.
-    // Re-selecting the prior row intentionally exits create and stays guarded.
-    if (creating) {
-      if (createDirty) {
-        setPendingSelection(id);
-        setSelectionConfirmOpen(true);
-        return;
-      }
-      setCreating(false);
-    } else if (id === selectedId) {
+    if (creating && createExit.current) {
+      createExit.current(() => {
+        setCreating(false);
+        applySelection(id);
+      });
+      return;
+    }
+    if (id === selectedId) {
       // R3 followup (midreview P2) — the shown record re-selected: a no-op.
       // Running the confirm would clear the derived dirty flag while the
       // editor still holds its draft, silently disarming B/New protection.
@@ -339,7 +333,7 @@ export function MilestonesScreen({ capability = 'finding.manage', renderDetail }
     <HostPrimaryAction>
       <Button
         variant="primary"
-        size="toolbar"
+        size="sm"
         onClick={() => {
           // R3 — an edited unsaved title confirms before the
           // create block replaces the detail panel.
@@ -353,7 +347,7 @@ export function MilestonesScreen({ capability = 'finding.manage', renderDetail }
         }}
       >
         <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-        Milestone 생성
+        {GLOSSARY.milestoneCreate}
       </Button>
     </HostPrimaryAction>
   );
@@ -383,16 +377,17 @@ export function MilestonesScreen({ capability = 'finding.manage', renderDetail }
               onTabChange={(next) => setActiveTab(next as MilestoneTab)}
               action={
                 <div className="flex min-w-0 items-center gap-1.5">
-                  <div className="relative w-28 min-w-0">
+                  <div className="relative w-36 min-w-0">
                     <Search
                       className="pointer-events-none absolute left-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-text-muted"
                       aria-hidden="true"
                     />
                     <Input
-                      aria-label="Milestone 검색"
+                      aria-label={GLOSSARY.milestoneSearch}
+                      inputSize="toolbar"
                       value={search}
                       onChange={(event) => setSearch(event.target.value)}
-                      placeholder="Milestone 검색…"
+                      placeholder={GLOSSARY.milestoneSearchPlaceholder}
                       className={
                         // eslint-disable-next-line shadcn/no-restyle -- 32px left padding reserves the overlaid search icon and truncates long queries
                         'w-full truncate pl-8'
@@ -430,11 +425,11 @@ export function MilestonesScreen({ capability = 'finding.manage', renderDetail }
 
             <div className="min-h-0 flex-1 overflow-y-auto">
               {listQuery.isLoading || (primaryEmpty && scopedPermission.state === 'checking') ? (
-                <div className="p-4 text-sm text-text-muted">Milestones 불러오는 중…</div>
+                <div className="p-4 text-sm text-text-muted">{GLOSSARY.milestoneListLoading}</div>
               ) : denied ? (
                 <ScopedListDenialCard
                   {...cardProps}
-                  category="Milestone 목록"
+                  category={MILESTONE_COPY.listTitle}
                   reason={PERMISSION_BLOCKED_REASONS.milestoneList}
                   returnRouteIntent="/tasks?view=milestones"
                   capability={capability}
@@ -443,7 +438,7 @@ export function MilestonesScreen({ capability = 'finding.manage', renderDetail }
               ) : scopeCheckFailed || listQuery.error ? (
                 <ListStateMessage
                   variant="error"
-                  title="Milestone 목록을 불러오지 못했습니다"
+                  title={MILESTONE_COPY.listError}
                   body="잠시 후 다시 시도하세요."
                   action={{
                     label: '다시 시도',
@@ -477,7 +472,7 @@ export function MilestonesScreen({ capability = 'finding.manage', renderDetail }
                     (filteredEmpty ? (
                       <ListStateMessage
                         variant="filtered"
-                        title="현재 조건에 맞는 Milestone이 없습니다"
+                        title={MILESTONE_COPY.filteredEmpty}
                         body={`선택한 조건: ${filterDescription}`}
                         action={{
                           label: '필터 초기화',
@@ -491,8 +486,8 @@ export function MilestonesScreen({ capability = 'finding.manage', renderDetail }
                       // Prototype-verbatim copy retains this surface's lowercase spelling.
                       <ListStateMessage
                         variant="empty"
-                        title="표시할 Milestone이 없습니다."
-                        body="생성된 Milestone이 여기에 표시됩니다."
+                        title={MILESTONE_COPY.emptyTitle}
+                        body={MILESTONE_COPY.emptyBody}
                       />
                     ))}
                 </>
@@ -549,7 +544,7 @@ export function MilestonesScreen({ capability = 'finding.manage', renderDetail }
             }
             applySelection(createdId);
           }}
-          onDirtyChange={setCreateDirty}
+          registerExit={registerCreateExit}
           onCancel={() => {
             setCreating(false);
             // Opus P3-3 — a declined dirty-switch consumes the URL change
@@ -572,9 +567,7 @@ export function MilestonesScreen({ capability = 'finding.manage', renderDetail }
           onTitleDirtyChange={setDetailTitleDirty}
         />
       ) : null}
-      {/* B2e fixup + R3 — confirming the pending switch discards the dirty
-          create or title draft and applies the requested record/create block;
-          declining keeps the panel with its draft. */}
+      {/* Inline title edit owns its existing replacement confirmation. */}
       <DirtyConfirmation
         open={selectionConfirmOpen}
         onConfirm={confirmSelectionChange}

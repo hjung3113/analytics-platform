@@ -45,7 +45,114 @@ const ALLOWED_KEYS = ['v', 'equipment', 'step', 'window'];
 /** The innermost element whose whole text is `text` (timestamps sit in their own no-wrap spans). */
 const textIs = (text: string) => (_: string, el: Element | null) => el?.textContent === text && [...(el?.children ?? [])].every((c) => c.textContent !== text);
 
+describe('workspace read outcomes', () => {
+  it.each([
+    ['eqv.layoutDraft', 'forbidden', '이 Scope에 접근 권한이 없습니다'],
+    ['eqv.observedInventory', 'too_large', '조회 범위가 너무 큽니다'],
+    ['eqv.bundledTemplates', 'empty', '조건에 맞는 결과가 없습니다'],
+    ['eqv.fleet', 'too_large', '조회 범위가 너무 큽니다'],
+    ['eqv.layoutRevisions', 'forbidden', '이 Scope에 접근 권한이 없습니다'],
+  ] as const)('shows the %s %s outcome', async (endpoint, outcome, title) => {
+    const query = server.query;
+    vi.spyOn(server, 'query').mockImplementation(req => req.endpoint === endpoint
+      ? Promise.resolve({ outcome, data: null, assessments: [], trust: null, correlationId: 'outcome-fixture' })
+      : query(req));
+    mount('publisher', '&equipment=eqsynth01');
+    expect(await screen.findByText(title, {}, slow)).toBeTruthy();
+    expect(maybe('다시 시도')).toBeNull();
+    if (endpoint === 'eqv.bundledTemplates' || endpoint === 'eqv.fleet' || endpoint === 'eqv.layoutRevisions') {
+      expect(tab(/^데이터/)).toBeTruthy();
+    }
+  });
+});
+
+describe('independent workspace read outcomes', () => {
+  it.each([
+    ['eqv.baselineInventory', 'Drift', 'Baseline Inventory'],
+    ['eqv.bundledTemplates', 'Template', '기본 제공 EV Template'],
+    ['eqv.mappingVersion', 'Mapping', 'Mapping Version'],
+  ].flatMap(([endpoint, step, label]) => [
+    { endpoint, step, label, outcome: 'forbidden' as const, title: '이 Scope에 접근 권한이 없습니다' },
+    { endpoint, step, label, outcome: 'too_large' as const, title: '조회 범위가 너무 큽니다' },
+  ]))('keeps independent data usable when $endpoint returns $outcome', async ({ endpoint, step, label, outcome, title }) => {
+    const query = server.query;
+    vi.spyOn(server, 'query').mockImplementation(req => req.endpoint === endpoint
+      ? Promise.resolve({ outcome, data: null, assessments: [], trust: null, correlationId: 'outcome-fixture' })
+      : query(req));
+    mount('engineer', '&equipment=eqsynth01');
+    await screen.findByText(title, {}, slow);
+    const windows = screen.getByRole('table', { name: /Sample Windows/ });
+    expect(within(windows).getByText('사용 중')).toBeTruthy();
+    openTab(/^Inventory/);
+    const inventory = screen.getByRole('table', { name: '관측 Inventory' });
+    expect(within(inventory).getByText('PM1')).toBeTruthy();
+    openTab(new RegExp(`^${step}`));
+    const panel = screen.getByRole('tabpanel', { name: new RegExp(`^${step}`) });
+    expect(within(panel).getByText(label)).toBeTruthy();
+    expect(within(panel).getByText(title)).toBeTruthy();
+    expect(within(panel).queryByRole('button', { name: '다시 시도' })).toBeNull();
+    if (step === 'Drift') expect(within(panel).getByText('Drift를 판단할 수 없습니다')).toBeTruthy();
+    if (step === 'Template') expect(within(panel).getByText('Generic Layout')).toBeTruthy();
+    if (step !== 'Mapping') openTab(/^Mapping/);
+    await aliasList();
+    fireEvent.click(option('PM1'));
+    expect(selectedAlias()).toBe('PM1');
+    if (step === 'Mapping') {
+      openTab(/^검증/);
+      expect((button('게시 검토') as HTMLButtonElement).disabled).toBe(true);
+      expect(screen.getByText('최신 Mapping Version을 확인할 수 없습니다.')).toBeTruthy();
+      await screen.findByLabelText('커버리지', {}, slow);
+      expect(screen.queryByText('이전 게시와 비교')).toBeNull();
+    }
+  });
+
+  it.each(['error', 'timeout'] as const)('keeps only the temporary %s read retryable beside a refusal', async (outcome) => {
+    const query = server.query;
+    let firstInventoryRead = true;
+    const read = vi.spyOn(server, 'query').mockImplementation(async (req) => {
+      if (req.endpoint === 'eqv.layoutDraft') {
+        return { outcome: 'forbidden', data: null, assessments: [], trust: null, correlationId: 'draft-refusal', recovery: { retryable: true } };
+      }
+      if (req.endpoint === 'eqv.observedInventory' && firstInventoryRead) {
+        firstInventoryRead = false;
+        return { outcome, data: null, assessments: [], trust: null, correlationId: 'inventory-temporary-failure', recovery: { retryable: true } };
+      }
+      return query(req);
+    });
+    mount('engineer', '&equipment=eqsynth01');
+    expect(await screen.findByText('이 Scope에 접근 권한이 없습니다', {}, slow)).toBeTruthy();
+    const retry = await screen.findByRole('button', { name: '다시 시도' }, slow);
+    expect(screen.getByText('Layout 초안')).toBeTruthy();
+    expect(screen.getByText('Observed Inventory')).toBeTruthy();
+
+    const readsBeforeRetry = read.mock.calls.length;
+    fireEvent.click(retry);
+    await waitFor(() => expect(maybe('다시 시도')).toBeNull(), slow);
+    expect(read.mock.calls.slice(readsBeforeRetry).map(([req]) => req.endpoint)).toEqual(['eqv.observedInventory']);
+    expect(screen.getByText('이 Scope에 접근 권한이 없습니다')).toBeTruthy();
+    expect(screen.queryByText('Observed Inventory')).toBeNull();
+  });
+
+  it.each(['error', 'timeout'] as const)('keeps the Fleet ID fallback silent on %s', async (outcome) => {
+    const query = server.query;
+    vi.spyOn(server, 'query').mockImplementation(req => req.endpoint === 'eqv.fleet'
+      ? Promise.resolve({ outcome, data: null, assessments: [], trust: null, correlationId: 'fleet-failure', recovery: { retryable: true } })
+      : query(req));
+    mount('engineer', '&equipment=eqsynth01');
+    await screen.findByRole('table', { name: /Sample Windows/ }, slow);
+    expect(screen.getByText('synth-maker / synth-model')).toBeTruthy();
+    expect(screen.queryByText('Fleet')).toBeNull();
+    expect(maybe('다시 시도')).toBeNull();
+  });
+});
+
 describe('Fleet', () => {
+  it('uses the small button variant for equipment registration in the page head', async () => {
+    mount('engineer');
+    const action = await screen.findByRole('button', { name: '설비 등록' }, slow);
+    expect(action.className.split(' ')).toEqual(expect.arrayContaining(['h-8', 'px-3']));
+  });
+
   it('lists the synthetic equipment with the status words; the 상태 column filter narrows the rows', async () => {
     mount('engineer');
     expect(await screen.findByText('게시됨 · Drift 미확인', {}, slow)).toBeTruthy();
@@ -649,6 +756,21 @@ describe('Data, Template and Drift', () => {
     expect(await screen.findByText('Drift를 판단할 수 없습니다', {}, slow)).toBeTruthy();
     expect(screen.getByText('Baseline Inventory가 없습니다')).toBeTruthy();
     expect(screen.queryByText('기준 대비 Drift 없음')).toBeNull();
+  });
+
+  it('keeps the missing Baseline reason beside the published Layout Revision timeout', async () => {
+    const binding = server.state.bindings.get('eqsynth01')!.at(-1)!;
+    binding.layoutRevision = `sha256:${'b'.repeat(64)}`;
+    const query = server.query;
+    vi.spyOn(server, 'query').mockImplementation(req => req.endpoint === 'eqv.layoutRevision'
+      ? Promise.resolve({ outcome: 'timeout', data: null, assessments: [], trust: null, correlationId: 'published-revision-timeout' })
+      : query(req));
+    mount('engineer', '&equipment=eqsynth01&step=drift');
+    const panel = within(await screen.findByRole('tabpanel', { name: /^Drift/ }, slow));
+    const revisionNotice = await panel.findByRole('group', { name: '게시된 Layout Revision' }, slow);
+    expect(within(revisionNotice).getByText('조회 시간이 초과되었습니다')).toBeTruthy();
+    expect(panel.getByText('Drift를 판단할 수 없습니다')).toBeTruthy();
+    expect(panel.getByText('Baseline Inventory가 없습니다')).toBeTruthy();
   });
 });
 

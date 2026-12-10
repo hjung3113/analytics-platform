@@ -244,7 +244,7 @@ describe('standard chrome with legend={false} (#2416)', () => {
   });
   it('keeps the point gesture hint as plain text', () => {
     mount('frame', true, undefined, { legend: false, onPointClick: () => undefined });
-    const hint = screen.getByText('클릭으로 선택 · ⌘/Shift+클릭으로 추가 · 더블클릭/Enter로 안쪽 단계');
+    const hint = screen.getByText('클릭으로 선택 · Ctrl(⌘)/Shift+클릭으로 추가 · 더블클릭/Enter로 안쪽 단계');
     expect(hint).toBeVisible();
     expect(hint).toHaveRole('paragraph');
     expect(hint.closest('button, a, [role="button"], [role="link"], [tabindex]')).toBeNull();

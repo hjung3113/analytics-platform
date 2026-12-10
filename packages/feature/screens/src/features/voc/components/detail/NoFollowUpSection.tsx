@@ -1,5 +1,5 @@
 import { VOC_NO_FOLLOW_UP as copy } from '../../../../lib/copy/voc';
-import { formatShortDate } from '../../../../lib/format/datetime';
+import { FeatureTimestamp } from '../../../../components/FeatureTimestamp';
 import type { VocFollowUpState } from '@ap/feature-shared';
 import {
   Button,
@@ -35,9 +35,7 @@ export function NoFollowUpSection({
           <p className="text-xs text-text-secondary">
             <span>{actorNames.get(state.decision.actor_id) ?? state.decision.actor_id}</span>
             {' · '}
-            <time dateTime={state.decision.decided_at}>
-              {formatShortDate(state.decision.decided_at)}
-            </time>
+            <FeatureTimestamp at={state.decision.decided_at} notation="summary" />
           </p>
         </>
       )}

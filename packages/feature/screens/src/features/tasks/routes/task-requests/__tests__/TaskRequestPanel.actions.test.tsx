@@ -32,7 +32,6 @@ vi.mock('../useTaskRequestConvertedTaskLink', () => ({
 import { TASK_REQUEST_STATUS_LABELS as STATUS_LABELS } from '../../../../../lib/copy/enum-labels';
 import { GLOSSARY } from '../../../../../lib/copy/glossary';
 import { TASK_REQUEST_NEXT_COPY } from '../../../../../lib/copy/task-requests';
-import { formatShortDateTime } from '../../../../../lib/format/datetime';
 import { TaskRequestPanel } from '../../../../../test/host-adapters/features/tasks/routes/task-requests/TaskRequestPanel';
 
 const request: TaskRequestDto = {
@@ -394,7 +393,7 @@ describe('TaskRequestPanel next actions', () => {
     ['마감일', 'task-request-convert-due-date'],
     ['담당자', 'task-request-convert-assignee'],
     ['분석 영역', 'task-request-convert-analytics-area'],
-    ['Milestone', 'task-request-convert-milestone'],
+    ['마일스톤', 'task-request-convert-milestone'],
   ] as const)('uses an associated FieldLabel for %s', (labelText, controlId) => {
     useConversion.mockReturnValue({
       analyticsAreaSelection: { kind: 'none' },
@@ -472,7 +471,7 @@ describe('TaskRequestPanel next actions', () => {
       expect(summary).toHaveTextContent('결정 요약');
       expect(within(summary as HTMLElement).getByText(STATUS_LABELS[status])).toBeInTheDocument();
       expect(within(summary as HTMLElement).getByText('김지원')).toBeInTheDocument();
-      expect(summary).toHaveTextContent(formatShortDateTime(decidedAt));
+      expect(summary).toHaveTextContent(`summary:${decidedAt}`);
       expect(screen.getByRole('button', { name: '결정 요약' })).toBeInTheDocument();
       expect(screen.queryByRole('button', { name: '검토 결정' })).not.toBeInTheDocument();
       expect(screen.queryByText('검토 결정')).not.toBeInTheDocument();

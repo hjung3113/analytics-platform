@@ -134,11 +134,12 @@ jobs:
       - run: |
           node .github/scripts/check-fo-adr-citations.mjs --self-test
           node .github/scripts/check-fo-adr-citations.mjs
-      # #3768: menu specs are Markdown, so every PR (docs-only included) runs the format checker's self-test and checks every spec
-      # (`menus/*/*/docs/*.md` with a «메뉴: `<id>`» line); node builtins only, before install.
+      # #3770: docs-only PRs skip the full install and still need the Markdown parser for menu spec checks.
+      - run: pnpm install --frozen-lockfile --filter @ap/menu-spec
+      # #3768: run the format checker's self-test and check every menu spec, including on docs-only PRs.
       - run: |
-          node tooling/scripts/menu-spec-status.mjs --self-test
-          node tooling/scripts/menu-spec-status.mjs --all
+          node tooling/menu-spec/menu-spec-status.mjs --self-test
+          node tooling/menu-spec/menu-spec-status.mjs --all
       # #1207 (ADR-0131): the ap-sdk-consumer skill names only exported, menu-importable pieces; every PR, because a PR that only edits .agents/ skips the static steps; node builtins only, before install.
       - run: |
           node .github/scripts/check-sdk-skill-names.mjs --self-test
@@ -148,6 +149,8 @@ jobs:
         run: |
           node .github/scripts/check-test-location.mjs --self-test
           node .github/scripts/check-test-location.mjs --base "$FEATURE_LINT_BASE"
+          node .github/scripts/check-endpoint-outcome-failures.mjs --self-test
+          node .github/scripts/check-endpoint-outcome-failures.mjs "$FEATURE_LINT_BASE"
       # Fragments are Markdown, so validate even on docs-only PRs; no install or build needed.
       - run: |
           node tooling/sdk/sdk-changelog.mjs --self-test

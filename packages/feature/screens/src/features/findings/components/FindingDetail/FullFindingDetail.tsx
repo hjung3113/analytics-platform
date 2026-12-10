@@ -8,6 +8,7 @@ import {
   FINDING_STATUS_LABELS,
 } from '../../../../lib/copy/enum-labels';
 import { GLOSSARY } from '../../../../lib/copy/glossary';
+import { readErrorMessage } from '../../../../lib/copy/rate-limit';
 import { HostLink, useHostSeam } from '../../../../lib/host/host-seam';
 import { searchHref } from '../../../../lib/host/search';
 import { shortId } from '../../../../lib/identity';
@@ -66,6 +67,7 @@ export function FullFindingDetail({
     linkTaskOpen,
     setLinkTaskOpen,
     actorsById,
+    actorsError,
     eligibleOwners,
     managedSystemsById,
     analyticsAreasById,
@@ -159,12 +161,13 @@ export function FullFindingDetail({
               finding={finding}
               canManage={canManage}
               actorsById={actorsById}
+              actorsError={actorsError}
               eligibleOwners={eligibleOwners}
             />
             <FieldRow label="생성자" inset="none">
               <UserChip
                 user={{
-                  display_name: actorsById.get(finding.created_by) ?? GLOSSARY.unknownUser,
+                  display_name: actorsById.get(finding.created_by) ?? readErrorMessage(actorsError, GLOSSARY.unknownUser),
                 }}
                 size="sm"
               />

@@ -1,0 +1,3 @@
+ALTER TABLE "knowledge"."item_attachment_event" DROP CONSTRAINT "item_attachment_event_action_check";--> statement-breakpoint
+ALTER TABLE "knowledge"."item_attachment_event" ADD COLUMN "reason" text;--> statement-breakpoint
+ALTER TABLE "knowledge"."item_attachment_event" ADD CONSTRAINT "item_attachment_event_action_check" CHECK (("knowledge"."item_attachment_event"."action" = 'attached' and "knowledge"."item_attachment_event"."reason" is null) or ("knowledge"."item_attachment_event"."action" = 'deleted' and "knowledge"."item_attachment_event"."reason" is not null));

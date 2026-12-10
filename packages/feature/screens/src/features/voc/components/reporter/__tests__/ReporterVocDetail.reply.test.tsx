@@ -72,9 +72,8 @@ const ENVELOPE = {
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 
-// `second` shapes the second /me call (the full-session read); the first (the ownership guard) always succeeds.
-function stubFetch(meId: string, second: 'ok' | 'pending' | 'error' = 'ok') {
-  let meCalls = 0;
+// The ownership guard and composer share the session read.
+function stubFetch(meId: string, session: 'ok' | 'pending' | 'error' = 'ok') {
   const calls: { method: string; path: string }[] = [];
   let posted = false;
   vi.stubGlobal(
@@ -83,8 +82,8 @@ function stubFetch(meId: string, second: 'ok' | 'pending' | 'error' = 'ok') {
       const path = String(input);
       const method = init?.method ?? 'GET';
       calls.push({ method, path });
-      if (path === '/me' && ++meCalls === 2 && second === 'pending') return new Promise<Response>(() => {});
-      if (path === '/me' && meCalls === 2 && second === 'error')
+      if (path === '/me' && session === 'pending') return new Promise<Response>(() => {});
+      if (path === '/me' && session === 'error')
         return json({ code: 'internal.unexpected', message: 'boom' }, 500);
       if (path === '/me')
         return json({
@@ -111,13 +110,13 @@ function stubFetch(meId: string, second: 'ok' | 'pending' | 'error' = 'ok') {
 }
 
 function mount() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
-    <QueryClientProvider
-      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
-    >
+    <QueryClientProvider client={client}>
       <ReporterVocDetail vocId={VOC_ID} />
     </QueryClientProvider>,
   );
+  return client;
 }
 
 afterEach(() => {
@@ -147,25 +146,27 @@ describe('<ReporterVocDetail> reporter reply', () => {
     expect(screen.queryByRole('textbox')).toBeNull();
   });
 
-  it('mounts no reply composer while the full session read is pending', async () => {
+  it('mounts no reply composer while the shared session read is pending', async () => {
     stubFetch(ME, 'pending');
-    mount();
-    expect(await screen.findByText('로그인이 안 됩니다')).toBeTruthy();
+    const client = mount();
+    await waitFor(() => expect(client.getQueryState(['voc', VOC_ID])?.status).toBe('success'));
+    expect(screen.getByLabelText('VOC 상세 불러오는 중')).toBeInTheDocument();
     expect(screen.queryByTestId('reporter-voc-reply')).toBeNull();
     expect(screen.queryByTestId('reporter-reply-composer')).toBeNull();
   });
 
-  it('mounts no reply composer when the full session read fails, and still shows the VOC', async () => {
+  it('mounts no reply composer when the shared session read fails', async () => {
     stubFetch(ME, 'error');
     mount();
-    expect(await screen.findByText('로그인이 안 됩니다')).toBeTruthy();
+    expect(await screen.findByText('데이터를 불러오지 못했습니다.')).toBeInTheDocument();
     await waitFor(() => expect(screen.queryByTestId('reporter-voc-reply')).toBeNull());
     expect(screen.queryByTestId('reporter-reply-composer')).toBeNull();
   });
 
   it('mounts the reply composer once the session read resolves to the reporter', async () => {
-    stubFetch(ME);
+    const calls = stubFetch(ME);
     mount();
     expect(await screen.findByTestId('reporter-voc-reply')).toBeTruthy();
+    expect(calls.filter(({ path }) => path === '/me')).toHaveLength(1);
   });
 });

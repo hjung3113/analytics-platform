@@ -111,6 +111,32 @@ describe('place (b): Scope selector request items', () => {
     expect(dialogs).toHaveLength(0);
   });
 
+  it('an admin who may grant the site to themself gets a console row that leads to the prefilled grant form (#3764)', async () => {
+    window.history.replaceState(null, '', '/?v=1&scopeId=SITE-A');
+    const grantHref = '/operations/permission-grants?v=1&grantCapability=scope.read&grantSite=SITE-C';
+    mount(grantTable(), { ...fakeSlot, Pending: ({ target, children }) => <>{children({
+      pending: false, statusHref: null, ...(target.kind === 'site' && target.site === 'SITE-C' ? { grantHref } : {}),
+    })}</> });
+    openMenu();
+    expect(screen.queryByRole('menuitem', { name: 'SITE-B · 운영 콘솔에서 직접 부여' })).toBeNull();
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'SITE-C · 운영 콘솔에서 직접 부여' }));
+    await waitFor(() => expect(path).toBe(grantHref));
+    expect(dialogs).toHaveLength(0);
+  });
+
+  it('a site with a pending request still offers the console row to an admin who may grant it (#3764)', async () => {
+    window.history.replaceState(null, '', '/?v=1&scopeId=SITE-A');
+    const grantHref = '/operations/permission-grants?v=1&grantCapability=scope.read&grantSite=SITE-C';
+    mount(grantTable(), { ...fakeSlot, Pending: ({ target, children }) => <>{children({
+      pending: true, statusHref: '/permission-requests?id=req-1', ...(target.kind === 'site' && target.site === 'SITE-C' ? { grantHref } : {}),
+    })}</> });
+    openMenu();
+    expect(await screen.findByRole('menuitem', { name: 'SITE-C · 검토 중' })).toBeTruthy();
+    expect(screen.queryByRole('menuitem', { name: 'SITE-B · 운영 콘솔에서 직접 부여' })).toBeNull();
+    fireEvent.click(screen.getByRole('menuitem', { name: 'SITE-C · 운영 콘솔에서 직접 부여' }));
+    await waitFor(() => expect(path).toBe(grantHref));
+  });
+
   it('an unknown pending state (loading or failed read) lists the plain request items', async () => {
     window.history.replaceState(null, '', '/?v=1&scopeId=SITE-A');
     pendingAnswer = 'unknown';

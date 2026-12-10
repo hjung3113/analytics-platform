@@ -67,10 +67,6 @@ vi.mock('@ap/ui', async (importOriginal) => {
     RichContentRenderer: () => <div data-testid="rce" />,
   };
 });
-vi.mock('../../../../../lib/format/datetime', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('../../../../../lib/format/datetime')>()),
-  formatRelativeTime: () => '방금 전',
-}));
 
 // EditDescriptionModal uses QueryClient + mutation hooks — stub to isolate VocDetailPanel tests
 vi.mock('../EditDescriptionModal', () => ({
@@ -479,6 +475,42 @@ describe('<VocDetailPanel>', () => {
       }
     },
   );
+
+  // rq17 Q66 review C2: the inherited summary allows any status string; an unknown one keeps the Task title and drops only the badge.
+  it('keeps the inherited Task title in «연결된 실행» when its status is not a known Task status', () => {
+    const inherited: EntityLinkDto = {
+      ...allowedTaskLink,
+      source_type: 'task_request',
+      source_id: '88888888-8888-4888-8888-888888888888',
+      relation_type: 'converted_to',
+      target_summary: { ...allowedTaskLink.target_summary, status: 'retired' },
+    };
+    vi.mocked(useVocDetail).mockReturnValue(
+      makeDetailQuery({
+        data: {
+          ...DETAIL_ENVELOPE,
+          links: [],
+          linked_execution: {
+            findingRef: null,
+            taskRef: { type: 'task', id: allowedTaskLink.target_id },
+            trails: [{ origin: 'cluster', links: [inherited] }],
+          },
+        },
+      }),
+    );
+    vi.mocked(useMeBridge).mockReturnValue(
+      makeMeQuery({
+        data: {
+          ...ME_RESPONSE,
+          actor: { ...ME_RESPONSE.actor, id: OTHER_ACTOR_ID, role_level: 'developer' },
+        },
+      }),
+    );
+    renderWithClient(<VocDetailPanel vocId={DETAIL_ENVELOPE.id} onClose={vi.fn()} />);
+    const section = screen.getByText('연결된 실행').parentElement as HTMLElement;
+    expect(within(section).getByText(/내부 Task 제목/)).toBeInTheDocument();
+    expect(within(section).queryByText('retired')).not.toBeInTheDocument();
+  });
 
   it('uses the inherited Task summary and opens its allowed node without a direct VOC Task', async () => {
     const inherited: EntityLinkDto = {

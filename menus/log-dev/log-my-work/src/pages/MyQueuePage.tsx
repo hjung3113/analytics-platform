@@ -1,6 +1,7 @@
+import { shortId } from '@ap/contracts';
 import { useCallback, useMemo, useState, type ReactNode } from 'react';
-import { AlertTriangle, Clock3, Inbox, LockKeyhole } from 'lucide-react';
-import { PlatformDataTable, PlatformPage, StateMessage, type InPlaceDetailRows, type PlatformColumn } from '@ap/components';
+import { AlertTriangle, Clock3, Inbox } from 'lucide-react';
+import { AccessRequestEntry, OutcomeView, PlatformDataTable, PlatformPage, StateMessage, useAccessRequestSlot, type InPlaceDetailRows, type PlatformColumn } from '@ap/components';
 import {
   PlatformLink,
   useI18n,
@@ -14,6 +15,7 @@ import {
 import {
   Button,
   Callout,
+  PermissionBlockedPanel,
   Select,
   SelectContent,
   SelectItem,
@@ -21,8 +23,9 @@ import {
   SelectValue,
   StatusBadge,
 } from '@ap/ui';
-import { messages, ORDER_OPTION_KEY, REVIEW_KIND_KEY, WAITING_REASON_KEY } from '../copy';
+import { messages, ORDER_OPTION_KEY, REVIEW_KIND_KEY, WAITING_REASON_KEY } from '../messages';
 import {
+  MY_QUEUE_PERMISSION,
   vfMyQueue,
   VF_MY_QUEUE_ORDERS,
   type VfMyQueueOrder,
@@ -31,6 +34,7 @@ import {
   type VfWaitingReason,
 } from '../endpoints';
 import { useVfItemDrawer } from './useVfItemDrawer';
+
 
 const ROUND_MENU = 'log-model-round';
 const PAGE_LIMIT = 50;
@@ -100,6 +104,8 @@ export default function MyQueuePage(_props: PageProps) {
   const list = useProtectedCursorList(vfMyQueue, {
     stacks: STACKS,
     empty: EMPTY_RESPONSE,
+    // Sent decisions and issue writes invalidate the VF read even after their drawer generation ends.
+    alsoInvalidatedBy: ['logLifecycle.vfReviewItems'],
     params: ({ queue: cursor }) => ({ order, limit: PAGE_LIMIT, ...(cursor ? { cursor } : {}) }),
   });
   const cursor = list.cursor.queue;
@@ -159,7 +165,7 @@ export default function MyQueuePage(_props: PageProps) {
       sortable: false,
       cell: row => (
         <span className="min-w-0">
-          {roundLink(row, <span className="font-mono text-xs">{row.itemId}</span>, 'item', m('openItem', { itemId: row.itemId }))}
+          {roundLink(row, <span className="font-mono text-xs" title={row.itemId}>{shortId(row.itemId)}</span>, 'item', m('openItem', { itemId: shortId(row.itemId) }))}
         </span>
       ),
     },
@@ -194,16 +200,7 @@ export default function MyQueuePage(_props: PageProps) {
   function renderContent() {
     if (list.status === 'loading') return <p role="status" className="text-sm text-text-secondary">{t('loading')}</p>;
     if (list.status === 'error') {
-      return (
-        <Callout
-          size="compact"
-          tone="red"
-          title={m('loadError')}
-          action={<Button type="button" variant="secondary" size="toolbar" onClick={list.retry}>{t('retry')}</Button>}
-        >
-          {null}
-        </Callout>
-      );
+      return <OutcomeView response={list.response} onRetry={list.retry} compact>{() => null}</OutcomeView>;
     }
     if (list.status !== 'answered') return null;
     const { data } = list;
@@ -230,6 +227,7 @@ export default function MyQueuePage(_props: PageProps) {
           hideTitle
           ariaLabel={title}
           getRowId={rowId}
+          activeRowId={vfItem.activeRowId('queue')}
           rows={data.rows}
           columns={columns}
           pageControls={controls}
@@ -268,11 +266,7 @@ export default function MyQueuePage(_props: PageProps) {
   return (
     <PlatformPage title={title} description={m('scope')} layout="flow">
       {list.status === 'denied' ? (
-        <StateMessage
-          icon={<LockKeyhole className="size-4" aria-hidden />}
-          title={m('deniedTitle')}
-          body={m('deniedBody')}
-        />
+        <DeniedNotice />
       ) : (
         <div className="grid min-w-0 grid-cols-1 gap-4 break-keep" data-testid="vf-my-queue">
           {list.status === 'answered' && list.cursorReset ? <Callout size="compact" tone="blue" title={m('cursorReset')}>{null}</Callout> : null}
@@ -282,4 +276,37 @@ export default function MyQueuePage(_props: PageProps) {
       {vfItem.view}
     </PlatformPage>
   );
+}
+
+/**
+ * The denial as the shell draws a menu denial (L-03, #3764): the same card, «권한 요청» and «홈으로». The request names this menu, so the
+ * app fills it from the menu's `requiredCapability` declaration (the decide capability) and carries this screen's address. Without the app's request slot the card keeps the wording that names the permission to ask for.
+ */
+function DeniedNotice() {
+  const { lang, t } = useI18n();
+  const m = useMessages(messages);
+  const { registry, resolveLink } = usePlatform();
+  const slot = useAccessRequestSlot();
+  const home = registry.platformHome ? resolveLink(registry.platformHome.id) : null;
+  const exit = home?.allowed
+    ? <Button asChild size="sm" variant="secondary"><PlatformLink href={home.href}>{t('goToHome')}</PlatformLink></Button>
+    : null;
+  const card = { layout: 'card', headingLevel: 2, announceBody: true, lang, category: m('deniedTitle'), exitAction: exit } as const;
+  if (!slot) return <PermissionBlockedPanel {...card} state="blocked_not_requestable" description={m('deniedBody')} requestStatus="not-requestable" />;
+  return <AccessRequestEntry kind="link" slot={slot} emphasis="primary" target={{ kind: 'permission', permission: MY_QUEUE_PERMISSION }}
+    renderPendingAction={href => href === null ? null : <Button asChild size="sm" variant="secondary"><PlatformLink href={href}>{t('accessRequestViewMine')}</PlatformLink></Button>}>
+    {(state, action, request) => {
+      const unavailable = state.requestHref === null && !state.pending;
+      // No request can be made, but a direct grant (the app's slot decides who may) stays on the card: `action` then holds only that link.
+      // While the read checks or after it failed the card says so; with a form link it asks for the request itself.
+      let description = request.readMessage;
+      if (description === undefined && !state.pending) description = m(typeof state.requestHref === 'string' ? 'deniedRequestBody' : 'deniedBody');
+      let requestStatus: 'none' | 'pending' | 'not-requestable' = 'none';
+      if (unavailable) requestStatus = 'not-requestable';
+      else if (state.pending) requestStatus = 'pending';
+      return <PermissionBlockedPanel {...card} state={unavailable ? 'blocked_not_requestable' : 'request_access'}
+        description={description} missing={state.missing} requiredRole={state.requiredRole}
+        requestStatus={requestStatus} requestAction={unavailable && state.grantHref === undefined ? null : action} />;
+    }}
+  </AccessRequestEntry>;
 }

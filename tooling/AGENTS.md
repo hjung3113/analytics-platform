@@ -4,7 +4,8 @@ Configuration packages shared by workspace packages. Hold no runtime code.
 
 ## Invariants
 
-- **MSP-01** · `tooling/scripts/menu-spec-status.mjs` · Interpret a list-wide `확인:` source only under `### 기본값` in sections 2 and 3. Report it as a format error at its path and line everywhere else · check: `node tooling/scripts/menu-spec-status.mjs --self-test`
+- **MSP-01** · `tooling/menu-spec/menu-spec-status.mjs` · Interpret a list-wide `확인:` source only under `### 기본값` in sections 2 and 3. Report it as a format error at its path and line everywhere else · check: `node tooling/menu-spec/menu-spec-status.mjs --self-test`
+- **MSP-02** · `tooling/menu-spec/menu-spec-status.mjs` · When stage P is next, the summary line names the lowest `복귀 단계` among the open shortage lines that carry one; an earlier empty stage stays next without a return stage, and a line without `복귀 단계` adds none · a resumed session reads the summary line to know where P hands back · check: `node tooling/menu-spec/menu-spec-status.mjs --self-test`
 
 ## Rules
 
@@ -39,10 +40,11 @@ Rules live in the folder guide [gen-menu/AGENTS.md](gen-menu/AGENTS.md).
 - Lists every site of nine patterns as `path:line` rows (jscpd clones, string-literal unions declared more than once, catches that return a default or swallow, Web Storage keys, `toLocale*` calls, files over 500 lines, ternaries nested three levels or deeper with a per-package count, functions with more than four parameters, functions over 300 lines) for the slice-close `review-quality` to cite (#2181). `--only <ids>`, `--json`, `--out <file>`.
 - The report runs by hand only, never in PR CI (#2181). Its unit test (`node --test tooling/scripts/quality-report.test.mjs`, no jscpd run, under a second) runs in the `ci.yml` static step, because every tracked node test must run in CI (`check-ci-lists.test.mjs`). A new pattern is one finder plus one `SECTIONS` row and its test.
 
-## scripts/menu-spec-status.mjs (`pnpm menu:status <spec.md>`)
+## menu-spec/ (`@ap/menu-spec`, `pnpm menu:status <spec.md>`)
 
-- Checks menu specs against the format in [menu dev flow §4](../docs/design/menu-dev-flow.md#4-메뉴-명세-형식) and prints the next stage in one line per spec (exit 0 = well-formed, 1 = format error, 2 = usage, unreadable file or no spec found). `--all` checks every `menus/*/*/docs/*.md` with a «메뉴: `<id>`» line. A format rule changes in that section and here together, with one `--self-test` case per rule (the self-test also spawns the CLI for its exit statuses).
-- CI runs `--self-test` and `--all` in the `platform-static` pre-install steps, so a docs-only PR that edits a spec is checked too.
+- Checks menu specs against the format in [menu dev flow §4](../docs/design/menu-dev-flow.md#4-메뉴-명세-형식) and prints the next stage in one line per spec (exit 0 = well-formed, 1 = format error, 2 = usage, unreadable file or no spec found). `--all` checks every `menus/*/*/docs/*.md` with a «메뉴:» line (any value, so a broken value is reported, not skipped). A format rule changes in that section and here together, with one `--self-test` case per rule (the self-test also spawns the CLI for its exit statuses).
+- Discovery and validation share a Markdown token reader. Test that literal HTML comment delimiters inside code preserve visible headers and sections.
+- `platform-static` installs `@ap/menu-spec` before running `--self-test` and `--all` on every PR. Docs-only PRs skip the full workspace install.
 
 ## scripts/hotspots.mjs (fix hotspots, #3747)
 

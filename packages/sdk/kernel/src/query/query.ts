@@ -11,7 +11,7 @@ import { clientCorrelationId, compareAuditEvents, CUSTOM_GROUP_AXIS, projectCont
 import { customGroupItemId, customGroupReadState, expandCustomGroups } from '../saved-view/expand-custom-groups';
 import { readEquipmentFacts } from '../scope/equipment-facts-cache';
 import { readCustomGroupList } from '../saved-view/custom-group-list-cache';
-import type { QueryEngine } from './query-engine';
+import type { QueryAnswer, QueryEngine, ReadResult } from './query-engine';
 import { useCursorPages, type CursorMore, type CursorMoreError, type CursorMoreLast, type CursorMoreStatus, type FirstPage } from '../audit/cursor-pages';
 
 /**
@@ -53,7 +53,7 @@ export type PlatformQueryOptions = {
   enabled?: boolean;
   /** `'context'` (default) puts the global Context in the identity; `'session'` leaves it out. */
   identity?: 'context' | 'session';
-  /** Outside the identity: a change refetches like `refetch()`. Default `0`. */
+  /** Outside the identity: changing it requests an answer from a read started after the change. Default `0`. */
   refreshEpoch?: number;
 };
 
@@ -63,7 +63,7 @@ export type PlatformQueryOptions = {
  * hidden immediately and late responses are discarded. The revision covers server-side changes the URL cannot show
  * (session switch, dev response scenario). identity 'context' (default) includes the global Context; 'session' drops it —
  * a period/room/condition change neither refetches nor hides the result (destination single-row lookup, docs/06 §22).
- * `refreshEpoch` is outside the identity: a change refetches like `refetch()` (prior result kept, `refreshing`).
+ * A `refreshEpoch` change lets an in-flight read settle before fetching again, with the available result kept as `refreshing`.
  * The key carries a per-instance id, because `run` is the caller's: no sharing across instances.
  */
 export function usePlatformQuery<T>(run: (signal: AbortSignal) => Promise<ApiResponse<T>>, options: PlatformQueryOptions = {}): QueryState<T> {
@@ -83,8 +83,6 @@ function errorEnvelope(error: unknown): ApiResponse<never> {
     ...(isTransientReadError(error) ? { recovery: { retryable: true } } : {}) };
 }
 
-type ReadResult<T> = { response: ApiResponse<T>; notSent?: true };
-type QueryAnswer<T> = ReadResult<T> & { request: number };
 type Accepted<T> = { key: string; scope: string; answer: QueryAnswer<T>; at: number; params: unknown };
 
 function discardsPrevious(answer: ReadResult<unknown>): boolean {
@@ -118,16 +116,6 @@ function useDropOnIdle(client: QueryClient, openKey: QueryKey, hash: string, isI
   }, [client, hash, isIdle]);
 }
 
-/** Calls `refetch` when `refreshEpoch` changes after the first render, through the same guard as `refetch()`. */
-function useRefreshEpoch(refreshEpoch: number, refetch: () => void): void {
-  const seen = useRef(refreshEpoch);
-  useEffect(() => {
-    if (seen.current === refreshEpoch) return;
-    seen.current = refreshEpoch;
-    refetch();
-  }, [refreshEpoch, refetch]);
-}
-
 /**
  * The engine under every envelope hook. `parts` is the identity after the session generation: key = [kind, gen, ...parts].
  * While `enabled` the hook shows the key's cached/fetched result (a same-identity result still in memory is `refreshing`
@@ -137,7 +125,7 @@ function useRefreshEpoch(refreshEpoch: number, refetch: () => void): void {
  * lets an enabled hook keep its last accepted `ok`/`empty` result as `refreshing` while a key that differs only in page inputs
  * loads; the kept result keeps its own `completedAt`, and any reply of the new key (also an error) replaces it.
  */
-function useQueryLifecycle<T>(parts: readonly [string, ...unknown[]], run: (signal: AbortSignal) => Promise<ReadResult<T>>, enabled: boolean, refreshEpoch: number, idle: readonly QueryMissing[] | null, keepScope?: readonly unknown[], options?: { params: unknown; requestReady: boolean }): QueryState<T> {
+function useQueryLifecycle<T>(parts: readonly [string, ...unknown[]], run: (signal: AbortSignal) => Promise<ReadResult<T>>, enabled: boolean, refreshEpoch: number, idle: readonly QueryMissing[] | null, keepScope?: readonly unknown[], options?: { params?: unknown; requestReady?: boolean; discardAuditResultsThrough?: number }): QueryState<T> {
   const { client, gen } = useQueryEngine();
   const isIdle = idle !== null;
   const [kind, ...rest] = parts;
@@ -176,17 +164,18 @@ function useQueryLifecycle<T>(parts: readonly [string, ...unknown[]], run: (sign
   const [accepted, setAccepted] = useState<Accepted<T> | null>(null);
   const answer = query.data;
   const fresh = answer !== undefined && answer.request > discardThrough;
+  const auditBoundary = options?.discardAuditResultsThrough ?? 0;
   const revoked = ready && fresh && discardsPrevious(answer);
-  const live = fresh && (active || revoked)
+  const live = fresh && answer.request > auditBoundary && (active || revoked)
     ? { key: hash, scope: scopeHash, answer, at: query.dataUpdatedAt, params: options?.params } : null;
   if (live && (accepted?.key !== hash || accepted.scope !== live.scope || accepted.answer !== live.answer || accepted.at !== live.at)) setAccepted(live);
   else if (!live && accepted && (isIdle || reopened || options?.requestReady === false)) setAccepted(null);
-  const same = !isIdle && !reopened && options?.requestReady !== false && accepted?.key === hash ? accepted : null;
+  const same = !isIdle && !reopened && options?.requestReady !== false && accepted?.key === hash && accepted.answer.request > auditBoundary ? accepted : null;
   const kept = !live && !same && !reopened && keepScope && active && accepted && accepted.scope === scopeHash && isAnswered(accepted.answer.response.outcome) ? accepted : null;
   const shown = live ?? same ?? kept;
 
   const [lastSuccess, setLastSuccess] = useState<Accepted<T> | null>(null);
-  const prior = ready && !reopened && lastSuccess && (keepScope ? lastSuccess.scope === scopeHash : lastSuccess.key === hash) ? lastSuccess : null;
+  const prior = ready && !reopened && lastSuccess && lastSuccess.answer.request > auditBoundary && (keepScope ? lastSuccess.scope === scopeHash : lastSuccess.key === hash) ? lastSuccess : null;
   if (live?.answer.response.outcome === 'ok') {
     if (prior?.at !== live.at || prior.key !== live.key || prior.answer !== live.answer) setLastSuccess(live);
   } else if (lastSuccess && (!prior || revoked)) setLastSuccess(null);
@@ -194,8 +183,17 @@ function useQueryLifecycle<T>(parts: readonly [string, ...unknown[]], run: (sign
   const guard = useRef({ ready });
   useLayoutEffect(() => { guard.current = { ready }; });
   const { refetch: engineRefetch } = query;
-  // Re-enabling may join a peer's in-flight read. If it predates this gate, read again once it settles.
-  const needsFreshAnswer = active && answer !== undefined && !fresh && query.fetchStatus === 'idle';
+  const [epoch, setEpoch] = useState({ value: refreshEpoch, after: 0 });
+  const epochChanged = !Object.is(epoch.value, refreshEpoch);
+  useEffect(() => {
+    if (!epochChanged) return;
+    setEpoch({ value: refreshEpoch, after: ready ? lastRequest : epoch.after });
+    if (ready && cancelled) setCancelledKey(null);
+  }, [epochChanged, refreshEpoch, ready, epoch.after, cancelled]);
+
+  // A read may predate reopening the gate or changing the epoch. Let it settle before starting one fresh read.
+  const needsFreshAnswer = active && answer !== undefined && answer.request <= Math.max(discardThrough, epoch.after) && query.fetchStatus === 'idle';
+  const waitingForEpoch = epochChanged || (answer !== undefined && answer.request <= epoch.after);
   useEffect(() => {
     if (needsFreshAnswer) void engineRefetch({ cancelRefetch: false });
   }, [needsFreshAnswer, engineRefetch]);
@@ -206,7 +204,6 @@ function useQueryLifecycle<T>(parts: readonly [string, ...unknown[]], run: (sign
     void engineRefetch({ cancelRefetch: false });
   }, [engineRefetch]);
   const pause = useCallback(() => setCancelledKey(hash), [hash]);
-  useRefreshEpoch(refreshEpoch, refetch);
 
   const extra = (result: Accepted<T> | null) => !options || !keepScope ? {} : {
     resultParams: result?.params,
@@ -214,7 +211,7 @@ function useQueryLifecycle<T>(parts: readonly [string, ...unknown[]], run: (sign
   };
   if (idle !== null) return { status: 'idle', response: null, missing: idle, completedAt: null, refetch, ...extra(null) };
   const response = shown?.answer.response ?? null;
-  const status = cancelled ? 'done' : !shown ? 'loading' : active && (query.isFetching || kept) ? 'refreshing' : 'done';
+  const status = cancelled ? 'done' : !shown ? 'loading' : active && (query.isFetching || kept || waitingForEpoch) ? 'refreshing' : 'done';
   const cancel = active && query.fetchStatus !== 'idle' ? pause : undefined;
   const previousResult = prior && !revoked && (response?.outcome === 'error' || response?.outcome === 'timeout')
     ? { response: prior.answer.response, completedAt: prior.at, params: prior.params } : undefined;
@@ -248,12 +245,16 @@ export type AuditMoreLast = CursorMoreLast;
  */
 export function useEntityAudit(ref: EntityRef, enabled = true): { query: QueryState<EntityAuditPage>; timeline: { events: readonly AuditEvent[]; more: AuditMore } } {
   const { adapter } = useHostPlatform();
-  const { client, gen } = useQueryEngine();
-  const query = useQueryLifecycle<EntityAuditPage>(['audit', ref], async signal => ({ response: await adapter.entityAudit({ type: ref.type, id: ref.id, scopeId: ref.scopeId }, signal) }), enabled, 0, null);
+  const { client, gen, auditReads } = useQueryEngine();
+  const hash = jsonHash(['audit', gen, ref, false]);
+  const getAuditRead = useCallback(() => auditReads.get(hash), [auditReads, hash]);
+  const auditRead = useSyncExternalStore(auditReads.subscribe, getAuditRead, getAuditRead);
+  const withdrawn = auditRead?.status === 'denied' ? auditRead : undefined;
+  const discardAuditResultsThrough = auditRead?.status === 'reopened' ? auditRead.after : undefined;
+  const query = useQueryLifecycle<EntityAuditPage>(['audit', ref], async signal => ({ response: await adapter.entityAudit({ type: ref.type, id: ref.id, scopeId: ref.scopeId }, signal) }), enabled, 0, null, undefined, { discardAuditResultsThrough });
   // The read generation of the first page: bumped whenever a first-page read starts (the cache event of the key's fetch
   // action, which no batching can swallow), so the appended pages belong to one read even when the adapter answers a
   // refetch with the very same response object.
-  const hash = jsonHash(['audit', gen, ref, false]);
   const [read, setRead] = useState({ hash, n: 0 });
   // A new identity (ref, session generation) is a new read too; the cache event covers the reads of the same identity.
   let current = read;
@@ -263,22 +264,31 @@ export function useEntityAudit(ref: EntityRef, enabled = true): { query: QuerySt
     if (event.type === 'updated' && event.action.type === 'fetch' && event.query.queryHash === hash) setRead(prev => ({ ...prev, n: prev.n + 1 }));
   }), [client, hash]);
   const { response, status } = query;
-  const first = useMemo<FirstPage<AuditEvent> | null>(() => response && {
+  const first = useMemo<FirstPage<AuditEvent> | null>(() => !withdrawn && response ? {
     key: generation,
     settled: status === 'done',
     items: response.outcome === 'ok' ? response.data?.events ?? [] : [],
     nextCursor: response.outcome === 'ok' ? response.data?.nextCursor ?? null : null,
-  }, [response, status, generation]);
+  } : null, [withdrawn, response, status, generation]);
+  const canLoad = useCallback(() => getAuditRead() === auditRead, [getAuditRead, auditRead]);
+  const onForbidden = useCallback((error: AuditMoreError) => {
+    auditReads.deny(hash, lastRequest, error);
+  }, [auditReads, hash]);
   const { items, more } = useCursorPages<AuditEvent>(
     first,
     async (cursor, signal) => {
       const next = await adapter.entityAudit({ type: ref.type, id: ref.id, scopeId: ref.scopeId, cursor }, signal);
       return { ...next, data: next.data && { items: next.data.events, nextCursor: next.data.nextCursor } };
     },
-    { id: event => event.id, order: compareAuditEvents },
+    { id: event => event.id, order: compareAuditEvents, canLoad, onForbidden },
   );
-  const timeline = useMemo(() => ({ events: items, more }), [items, more]);
-  return { query, timeline };
+  const timeline = useMemo(() => withdrawn
+    ? { events: [], more: withdrawn.more }
+    : { events: items, more }, [withdrawn, items, more]);
+  const shownQuery = useMemo<QueryState<EntityAuditPage>>(() => withdrawn
+    ? { ...query, response: query.response && { ...query.response, data: query.response.data && { events: [], nextCursor: null } }, previousResult: undefined }
+    : query, [withdrawn, query]);
+  return { query: shownQuery, timeline };
 }
 
 function hasExactAssessmentKinds(actual: readonly { kind: AssessmentKind }[], expected: readonly AssessmentKind[]): boolean {
@@ -393,10 +403,11 @@ export function menuRequest<P, T>(spec: EndpointSpec<P, T>, inputs: MenuRequestI
   const periodReady = spec.context.time !== 'apply' || (global.from !== null && global.to !== null);
   const transport = async (context: MenuQueryContext, params: P, signal?: AbortSignal): Promise<ApiResponse<T>> => {
     if (aborted(signal) || (lent && !lent.current())) throw new DOMException('aborted', 'AbortError');
-    // Copy the request Context before transport so recovery cannot bind to adapter-mutated inputs.
+    // Keep the submitted Context apart from both platform state and adapter normalization.
     const submitted = structuredClone(context);
+    const requestContext = structuredClone(submitted);
     const projectedKey = jsonHash([projected]);
-    const response = await adapter.menuQuery({ endpoint: spec.id, context, params }, signal);
+    const response = await adapter.menuQuery({ endpoint: spec.id, context: requestContext, params }, signal);
     if (aborted(signal) || (lent && !lent.current())) throw new DOMException('aborted', 'AbortError');
     const checked = checkMenuResponse(spec, submitted, response);
     return lent ? checked : bindQueryRecovery(checked, submitted, inputs,
@@ -487,11 +498,13 @@ export function useMenuFetch<P, T>(spec: EndpointSpec<P, T>): MenuFetch<P, T> {
   const platform = useHostPlatform();
   const queryEngine = useQueryEngine();
   const lent = useContext(LentPanelQueryContext);
-  const { ready, send, notReady } = menuRequest(spec, { ...platform, queryEngine }, { detached: true, lent });
-  const fetch = (params: P, signal?: AbortSignal): Promise<ApiResponse<T>> => ready && (!lent || lent.current())
-    ? send(params, signal)
-    : Promise.resolve(notReady());
-  return { ready, fetch };
+  return useMemo(() => {
+    const { ready, send, notReady } = menuRequest(spec, { ...platform, queryEngine }, { detached: true, lent });
+    const fetch = (params: P, signal?: AbortSignal): Promise<ApiResponse<T>> => ready && (!lent || lent.current())
+      ? send(params, signal)
+      : Promise.resolve(notReady());
+    return { ready, fetch };
+  }, [spec, platform, queryEngine, lent]);
 }
 
 /**

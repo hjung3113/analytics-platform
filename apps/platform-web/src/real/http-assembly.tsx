@@ -3,15 +3,15 @@ import { createRoot } from 'react-dom/client';
 import { createBasePathLocation, usePlatform } from '@ap/kernel';
 import { clearAddressStateCache, retireAddressStateSession } from '@ap/kernel/host';
 import { Alert, AlertDescription, AlertTitle, Button, AlertDialog, AlertDialogContent, AlertDialogHeader, AlertDialogTitle, AlertDialogDescription, AlertDialogFooter, AlertDialogAction } from '@ap/ui';
-import { StartupPending } from '@ap/app-host';
-import { fetchSpaceLinks } from '@ap/feature-bridge';
-import { bootstrapHttpAdapter, type BootstrapResult, type HttpAdapterOptions } from '@ap/http-adapter';
+import { StartupPending, type HostAssemblyInput } from '@ap/app-host';
+import { fetchSpaceLinks, retireFeatureSession, type FeatureApi } from '@ap/feature-bridge';
+import { bootstrapHttpAdapter, type BootstrapResult, type HttpAdapterOptions, type SessionLossDetails } from '@ap/http-adapter';
 import { FEATURE_API_PREFIX } from '../../scripts/real-dev-proxy.ts';
 import type { AssemblyOutcome, CreateAssembly } from '#platform-assembly';
 import { afterImport, runLocalImport, type LocalImportDeps } from './local-import';
 import { createEndpointInvalidation, withNoticeInvalidation } from './endpoint-invalidation';
 import { restoreLoginReturn, saveLoginReturn, supersedeLoginReturn } from './login-return';
-import { loginReturnMessages } from './messages';
+import { loginNoticeMessages, loginReturnRestoreFailed, throttledMessages } from './messages';
 import { platformAddressMode } from '../address-mode';
 
 /**
@@ -40,7 +40,9 @@ export const loginHref = (where: Where, onSaveFailure?: () => void, actorId?: st
 };
 
 /** Available before bootstrap mounts a provider and after session loss; acknowledge before leaving the page. */
-function acknowledgeLoginReturnLoss(): Promise<void> {
+function acknowledgeLoginNotice({ saveFailed, uploadInterrupted }: { saveFailed: boolean; uploadInterrupted: boolean }): Promise<void> {
+  const lang = document.documentElement.lang === 'en' ? 'en' : 'ko';
+  const messages = loginNoticeMessages[lang];
   const container = document.createElement('div');
   document.body.append(container);
   const root = createRoot(container);
@@ -49,11 +51,15 @@ function acknowledgeLoginReturnLoss(): Promise<void> {
       <AlertDialog open>
         <AlertDialogContent above>
           <AlertDialogHeader>
-            <AlertDialogTitle>{loginReturnMessages.saveFailedTitle}</AlertDialogTitle>
-            <AlertDialogDescription>{loginReturnMessages.saveFailed}</AlertDialogDescription>
+            <AlertDialogTitle>{uploadInterrupted ? messages.uploadInterruptedTitle : messages.saveFailedTitle}</AlertDialogTitle>
+            <AlertDialogDescription>
+              {uploadInterrupted && messages.uploadInterrupted}
+              {uploadInterrupted && saveFailed && <br />}
+              {saveFailed && messages.saveFailed}
+            </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogAction onClick={() => resolve()}>{loginReturnMessages.continueLogin}</AlertDialogAction>
+            <AlertDialogAction onClick={() => resolve()}>{messages.continueLogin}</AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>,
@@ -68,7 +74,7 @@ function LoginReturnNotice() {
   useEffect(() => {
     if (announced.current) return;
     announced.current = true;
-    toast(loginReturnMessages.restoreFailed, { tone: 'warning' });
+    toast(loginReturnRestoreFailed, { tone: 'warning' });
   }, [toast]);
   return null;
 }
@@ -97,7 +103,7 @@ function retryAfterPhrase(retryAfterSeconds?: number): string | undefined {
 }
 
 /** Same static shape as Unavailable for a full rate limit (#1179): the wait the server named, no countdown, no timer. */
-function Throttled({ correlationId, retryAfterSeconds }: { correlationId: string; retryAfterSeconds?: number }) {
+function Throttled({ basePath, correlationId, retryAfterSeconds }: { basePath: string; correlationId: string; retryAfterSeconds?: number }) {
   const wait = retryAfterPhrase(retryAfterSeconds);
   return (
     <main className="mx-auto flex min-h-screen max-w-md flex-col justify-center gap-4 p-6">
@@ -112,6 +118,9 @@ function Throttled({ correlationId, retryAfterSeconds }: { correlationId: string
         </AlertDescription>
       </Alert>
       <Button onClick={() => window.location.reload()}>다시 시도</Button>
+      <Button asChild variant="secondary">
+        <a href={basePath}>{throttledMessages.home}</a>
+      </Button>
     </main>
   );
 }
@@ -141,51 +150,67 @@ function serverSavedViews(ready: Extract<BootstrapResult, { kind: 'ready' }>, en
 }
 
 /** `createAssembly` with its two environment reads injected, so the branches are testable without a server. The Host passes the deployment base path (production assemblies read no Vite environment). */
-export function createRealAssembly({ bootstrap, where, importEnvironment = pageEnvironment }: Deps): (input?: { basePath?: string }) => Promise<AssemblyOutcome> {
+export function createRealAssembly({ bootstrap, where, importEnvironment = pageEnvironment }: Deps): (input?: Partial<Pick<HostAssemblyInput, 'basePath' | 'retireApp'>>) => Promise<AssemblyOutcome> {
   let pendingNotice: Promise<void> | undefined;
-  const loginDestination = (target: Where, actorId?: string): string | Promise<string> => {
+  const loginDestination = (target: Where, { actorId, uploadInterrupted = false, retire }: { actorId?: string | undefined; uploadInterrupted?: boolean; retire?: () => void } = {}): string | Promise<string> => {
     let saveFailed = false;
     const href = loginHref(target, () => { saveFailed = true; }, actorId);
-    if (!saveFailed) return href;
-    pendingNotice ??= acknowledgeLoginReturnLoss().finally(() => { pendingNotice = undefined; });
+    retire?.();
+    if (!saveFailed && !uploadInterrupted) return href;
+    pendingNotice ??= acknowledgeLoginNotice({ saveFailed, uploadInterrupted }).finally(() => { pendingNotice = undefined; });
     return pendingNotice.then(() => href);
   };
-  return async ({ basePath = '/' } = {}) => {
+  return async ({ basePath = '/', retireApp } = {}) => {
     let ready: Extract<BootstrapResult, { kind: 'ready' }> | undefined;
     let redirecting = false;
-    const onSessionLost = () => {
-      if (redirecting) return;
-      redirecting = true;
+    const leaveSession = (details?: SessionLossDetails) => {
       const target = where();
       const actor = ready?.adapter.session().user.id;
       const href = ready && actor !== undefined ? retireAddressStateSession(ready.addressStates, actor) : undefined;
       if (href === undefined && actor !== undefined) clearAddressStateCache(createBasePathLocation(basePath), actor);
+      const retire = () => {
+        if (ready) retireFeatureSession(ready.adapter);
+        retireApp?.();
+      };
+      const uploadInterrupted = details?.reason === 'upload-interrupted';
       const query = href?.indexOf('?') ?? -1;
       const destination = href && query >= 0
-        ? loginDestination({ pathname: href.slice(0, query), search: href.slice(query) }, actor)
-        : loginDestination(target);
+        ? loginDestination({ pathname: href.slice(0, query), search: href.slice(query) }, { actorId: actor, uploadInterrupted, retire })
+        : loginDestination(target, { uploadInterrupted, retire });
       if (typeof destination === 'string') window.location.replace(destination);
       else void destination.then(href => window.location.replace(href));
     };
+    const onSessionLost = (details?: SessionLossDetails) => {
+      if (redirecting) return;
+      redirecting = true;
+      // Leave any React commit before retiring the root and starting the notice or navigation.
+      if (retireApp) queueMicrotask(() => leaveSession(details));
+      else leaveSession(details);
+    };
     const result = await bootstrap({ onSessionLost });
     if (result.kind === 'ready') {
-      ready = result;
       // startAppHost awaits this outcome before creating the router; normal route/Scope checks read the restored URL.
       const loginReturn = restoreLoginReturn(result.adapter.session().user.id);
       // One decorated adapter per bootstrap (never per render): a notice write refreshes the Home banner (#1106).
       const invalidation = createEndpointInvalidation();
-      const featureApi = { basePath: FEATURE_API_PREFIX, onSessionLost };
+      const adapter = withNoticeInvalidation(result.adapter, invalidation);
+      ready = { ...result, adapter };
+      const confirmSessionLoss = result.confirmSessionLoss ?? onSessionLost;
+      const featureApi: FeatureApi = {
+        basePath: FEATURE_API_PREFIX,
+        onSessionLost: Object.assign(() => confirmSessionLoss(), { retiresFeatureSession: true } as const),
+      };
       // Space → system links (#1289 node j): read with the same feature API the bridge screens use; `main.tsx` loads it once per session.
-      return { adapter: withNoticeInvalidation(result.adapter, invalidation), topBarTools: loginReturn === 'rejected' ? <LoginReturnNotice /> : null, serverPreferences: true, savedViews: serverSavedViews(result, importEnvironment), shareSnapshots: result.shareSnapshots, addressMode: platformAddressMode(), addressStates: result.addressStates, featureApi, spaceSystems: createSpaceSystemsSource(featureApi), invalidation: { subscribe: invalidation.subscribe } };
+      return { adapter, topBarTools: loginReturn === 'rejected' ? <LoginReturnNotice /> : null, serverPreferences: true, savedViews: serverSavedViews(result, importEnvironment), shareSnapshots: result.shareSnapshots, addressMode: platformAddressMode(), addressStates: result.addressStates, featureApi, spaceSystems: createSpaceSystemsSource(featureApi), invalidation: { subscribe: invalidation.subscribe } };
     }
     if (result.kind === 'login') return { redirect: await loginDestination(where()) };
-    if (result.kind === 'throttled') return { screen: <Throttled correlationId={result.correlationId} retryAfterSeconds={result.retryAfterSeconds} /> };
+    if (result.kind === 'throttled') return { screen: <Throttled basePath={basePath} correlationId={result.correlationId} retryAfterSeconds={result.retryAfterSeconds} /> };
     return { screen: <Unavailable correlationId={result.correlationId} /> };
   };
 }
 
 /** The space-links source: passes the store's abort signal and session identity to the transport so a 401 binds to the session it started under. */
-const createSpaceSystemsSource = (featureApi: { basePath: string; onSessionLost: () => void }) =>
+const createSpaceSystemsSource = (featureApi: FeatureApi) =>
   (signal?: AbortSignal, identity?: readonly unknown[]) => fetchSpaceLinks(featureApi, signal, identity);
 
 export const createAssembly: CreateAssembly = createRealAssembly({ bootstrap: bootstrapHttpAdapter, where: () => window.location });

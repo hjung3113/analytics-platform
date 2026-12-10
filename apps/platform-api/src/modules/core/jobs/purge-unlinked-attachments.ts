@@ -20,8 +20,8 @@
 //
 // #3807 h adds a second pass, the erase: a linked row whose owning module
 // requested it (`erase_requested_at`, written with `archived_at` by the
-// Attachments barrel `eraseLinkedAttachment`, e.g. an admin-deleted
-// validation issue file) loses its object but keeps its row, which that
+// Attachments command `deleteParentFile`, e.g. an admin-deleted
+// validation issue or 지식 Item file) loses its object but keeps its row, which that
 // module's records reference. Success sets `bytes_erased_at`, so a row is
 // erased once; a storage failure leaves it for the next run. Nothing without
 // the request is erased: active, merely archived and unlinked rows are the

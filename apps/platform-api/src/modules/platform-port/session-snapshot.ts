@@ -60,6 +60,8 @@ export function createSessionState(deps: SessionSnapshotDeps) {
         permissions,
       },
       ...publicScopeState,
+      // Every permission this server can give anyone (kernel rules + declared menu permissions): a menu outside it can never be opened here.
+      grantablePermissions: deps.permissions.order(),
     };
     return { session, version: sessionVersionOf(grantKey ? { session, grants: grantKey } : session) };
   };

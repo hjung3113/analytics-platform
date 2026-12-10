@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { AlertTriangle, Check, ChevronDown, Clock3, Minus, UserRound, X } from 'lucide-react';
-import { Button, Callout, FormField, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, StatusBadge, Popover, PopoverContent, PopoverTrigger } from '@ap/ui';
+import { Button, Callout, FormField, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, StatusBadge, Stepper, Popover, PopoverContent, PopoverTrigger } from '@ap/ui';
 import { GATE_TEXT, REASON_TEXT, STAGES, STAGE_TEXT, STATE_TEXT, type ReadState, type WriteResult } from './contracts';
 import { sharedText, writeErrorText } from './messages';
 import { useHostText } from '../../lib/host/host-text';
@@ -16,17 +16,51 @@ export function StateBadge({ value }: { value: string | null | undefined }) {
 }
 export function GateBadge({ decision }: { decision?: string | null | undefined }) { const { tx } = useHostText(); return <StatusBadge tone="neutral" variant="outline"><UserRound className="size-3" aria-hidden />{tx(GATE_TEXT[decision ?? 'none'] ?? GATE_TEXT.none ?? { ko: '미결정', en: 'Undecided' })}</StatusBadge>; }
 export function StageBadge({ stage }: { stage: string }) { const { tx } = useHostText(); const index = STAGES.indexOf(stage as typeof STAGES[number]); const label = STAGE_TEXT[stage]; return stage === 'cancelled' ? <StatusBadge tone="neutral"><X className="size-3" aria-hidden />{label ? tx(label) : stage}</StatusBadge> : <span className="text-sm">{label ? tx(label) : undefined} <span className="text-xs text-text-muted">· {index + 1}/5</span></span>; }
-export function StageStepper({ stage }: { stage: string }) { const { tx } = useHostText(); return <ol aria-label={tx(sharedText.stage)} className="flex flex-wrap items-center gap-3 py-1">{STAGES.map((s, i) => <li key={s} aria-current={stage === s ? 'step' : undefined} className="flex flex-1 items-center gap-2 text-xs"><span className={stage === s ? 'flex size-6 shrink-0 items-center justify-center rounded-full border border-accent-primary text-accent-primary' : 'flex size-6 shrink-0 items-center justify-center rounded-full border border-border-subtle text-text-muted'}>{STAGES.indexOf(stage as typeof STAGES[number]) > i ? <><Check className="size-3" aria-hidden /><span className="sr-only">{tx(sharedText.stageDone)}</span></> : i + 1}</span><span className={stage === s ? 'font-semibold text-accent-primary' : 'text-text-secondary'}>{STAGE_TEXT[s] ? tx(STAGE_TEXT[s]) : s}</span>{i < 4 ? <span className="h-px flex-1 bg-border-subtle" /> : null}</li>)}</ol>; }
+export function StageStepper({ stage }: { stage: string }) {
+  const { tx } = useHostText();
+  const currentIndex = STAGES.findIndex(id => id === stage);
+  const steps = STAGES.map(id => {
+    const label = STAGE_TEXT[id];
+    return { id, label: label ? tx(label) : id };
+  });
+  return <Stepper
+    aria-label={tx(sharedText.stage)}
+    completedLabel={tx(sharedText.stageDone)}
+    steps={steps}
+    current={stage}
+    completed={STAGES.filter((_, index) => index < currentIndex)}
+  />;
+}
 export function ReadView<T>({ query, empty, children }: { query: ReadState<T>; empty?: string; children(data: T): ReactNode }) {
   const { tx } = useHostText();
   if (query.status === 'loading') return <p role="status" className="text-sm text-text-secondary">{tx(sharedText.loading)}</p>;
+  if (query.notice) return query.notice;
   if (query.status === 'error') return <Callout size="compact" tone="red" title={query.denied ? tx(sharedText.denied) : tx(sharedText.loadError)} action={<Button type="button" variant="secondary" size="toolbar" onClick={query.retry}>{tx(sharedText.retry)}</Button>}>{null}</Callout>;
   if (!query.data) return <p role="status" className="text-sm text-text-secondary">{empty ?? tx(sharedText.notFound)}</p>;
   return children(query.data);
 }
 export function Choice({ label, value, onChange, options, disabled = false }: { label: string; value: string; onChange(value: string): void; options: readonly (readonly [string, string])[]; disabled?: boolean }) { return <div className="grid min-w-0 gap-2"><span className="text-xs text-text-secondary">{label}</span><Select value={value} onValueChange={onChange} disabled={disabled}><SelectTrigger aria-label={label}><SelectValue /></SelectTrigger><SelectContent>{options.map(([id, text]) => <SelectItem key={id} value={id}>{text}</SelectItem>)}</SelectContent></Select></div>; }
-/** A required select validated on submit (#2574): `FormField` names it, marks it «· 필수» and ties its error to the trigger. */
-export function ChoiceField({ id, label, value, onChange, options, error, disabled = false }: { id: string; label: string; value: string; onChange(value: string): void; options: readonly (readonly [string, string])[]; error?: string | undefined; disabled?: boolean }) { const { tx } = useHostText(); return <FormField id={id} label={label} required requiredMark="text" requiredText={tx(sharedText.requiredMark)} error={error} className="min-w-0">{control => <Select value={value} onValueChange={onChange} disabled={disabled}><SelectTrigger {...control}><SelectValue /></SelectTrigger><SelectContent>{options.map(([optionId, text]) => <SelectItem key={optionId} value={optionId}>{text}</SelectItem>)}</SelectContent></Select>}</FormField>; }
+/** A select validated on submit (#2574): `FormField` names it, marks it «· 필수» and ties its error to the trigger. */
+export function ChoiceField({ id, label, value, onChange, options, hint, error, errorRole, disabled = false, required = true }: {
+  id: string;
+  label: string;
+  value: string;
+  onChange(value: string): void;
+  options: readonly (readonly [string, string])[];
+  hint?: ReactNode;
+  error?: string | undefined;
+  errorRole?: 'alert';
+  disabled?: boolean;
+  required?: boolean;
+}) {
+  const { tx } = useHostText();
+  return <FormField id={id} label={label} required={required} requiredMark="text" requiredText={tx(sharedText.requiredMark)} hint={hint} error={error} {...(errorRole ? { errorRole } : {})} className="min-w-0">
+    {control => <Select value={value} onValueChange={onChange} disabled={disabled}>
+      <SelectTrigger {...control}><SelectValue /></SelectTrigger>
+      <SelectContent>{options.map(([optionId, text]) => <SelectItem key={optionId} value={optionId}>{text}</SelectItem>)}</SelectContent>
+    </Select>}
+  </FormField>;
+}
 export const LIFECYCLE_PAGE_SIZE = 25;
 export function hasPageNavigation(page: number, total: number) { return page > 0 || total > LIFECYCLE_PAGE_SIZE; }
 export function Pager({ page, total, size = LIFECYCLE_PAGE_SIZE, onChange }: { page: number; total: number; size?: number; onChange(page: number): void }) { const { tx } = useHostText(); return <div className="flex min-w-0 flex-wrap items-center justify-end gap-2 text-xs"><span>{tx(sharedText.pageSummary(total, page + 1))}</span><Button type="button" variant="secondary" size="toolbar" disabled={page === 0} onClick={() => onChange(page - 1)}>{tx(sharedText.previous)}</Button><Button type="button" variant="secondary" size="toolbar" disabled={(page + 1) * size >= total} onClick={() => onChange(page + 1)}>{tx(sharedText.next)}</Button></div>; }

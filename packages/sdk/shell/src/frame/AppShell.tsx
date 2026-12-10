@@ -2,7 +2,7 @@ import { AlertTriangle, Info, X, XCircle } from 'lucide-react';
 import { Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { formatText, useEquipmentAxes, useI18n, useMessages, type Text, type Toast } from '@ap/kernel';
 import { SavedViewPreview, useHostPlatform, useToastList } from '@ap/kernel/host';
-import { ApprovalReviewPanel, PlatformPageTitleLead, useCollapsePreference } from '@ap/components';
+import { ApprovalReviewPanel, KernelFormSurfaceHost, PlatformPageTitleLead, useCollapsePreference } from '@ap/components';
 import { cn, DetailPanelFullscreenContext, DetailPanelSlotProvider, TransientOverlayScope, useDetailPanelSlotHost } from '@ap/ui';
 import { CommandPalette } from '../routing/CommandPalette';
 import { LeaveConfirmDialog } from '../routing/LeaveConfirmDialog';
@@ -41,7 +41,7 @@ const SCOPE_CHIP = <PageScopeChip />;
 export function AppShell({ children, productName }: { children: ReactNode; /** Product name the host appends to the tab title (`<menu> — <system> · <product>`); none by default. */ productName?: string }) {
   const { detailExpanded, setDetailExpanded, platformScreen } = useHostPlatform();
   const inBoard = platformScreen === 'board';
-  return <DetailPanelSlotProvider expanded={inBoard ? undefined : detailExpanded} onExpandedChange={inBoard ? undefined : setDetailExpanded}><ShellLayout productName={productName}>{children}</ShellLayout></DetailPanelSlotProvider>;
+  return <DetailPanelSlotProvider expanded={inBoard ? undefined : detailExpanded} onExpandedChange={inBoard ? undefined : setDetailExpanded}><KernelFormSurfaceHost><ShellLayout productName={productName}>{children}</ShellLayout></KernelFormSurfaceHost></DetailPanelSlotProvider>;
 }
 
 function ShellLayout({ children, productName }: { children: ReactNode; productName: string | undefined }) {
@@ -204,6 +204,14 @@ function useExpandedDetailArea(areaRef: { current: HTMLDivElement | null }, expa
 function Toasts({ bottom }: { bottom: ToastBottom }) {
   const toasts = useToastList();
   const heard = useRef<Set<number> | null>(null);
+  const displacedFocus = useRef(false);
+  const markDisplacedFocus = useCallback(() => { displacedFocus.current = true; }, []);
+  useLayoutEffect(() => {
+    // The surviving stack hands off focus after removal. A shell unmount has no main to hand off to.
+    if (!displacedFocus.current) return;
+    displacedFocus.current = false;
+    if (document.activeElement === document.body) focusToastMain();
+  }, [toasts]);
   // Announcements are frozen strings: a later language switch must not rewrite (and so re-announce) what was already said.
   const [polite, setPolite] = useState<{ id: number; said: string }[]>([]);
   const [assertive, setAssertive] = useState<{ id: number; said: string }[]>([]);
@@ -237,32 +245,40 @@ function Toasts({ bottom }: { bottom: ToastBottom }) {
   // The board keeps its 41px sheet strip at the column bottom: the stack sits above it (06 Toast, bottom bars).
   return <div data-toast-stack role="region" aria-label={m('toastRegion')} className={cn('pointer-events-none absolute inset-x-4 z-[100] mx-auto max-w-[420px]', bottom)}>
     <div className="flex flex-col gap-2">
-      {toasts.map(tst => <ToastItem key={tst.id} toast={tst} />)}
+      {toasts.map(tst => <ToastItem key={tst.id} toast={tst} onFocusedRemoval={markDisplacedFocus} />)}
     </div>
     <div aria-live="polite" aria-atomic="false" className="sr-only">{polite.map(said)}</div>
     <div aria-live="assertive" aria-atomic="false" className="sr-only">{assertive.map(said)}</div>
   </div>;
 }
 
-function ToastItem({ toast: tst }: { toast: Toast }) {
+function focusToastMain() {
+  document.getElementById('platform-main')?.focus({ preventScroll: true });
+}
+
+function ToastItem({ toast: tst, onFocusedRemoval }: { toast: Toast; onFocusedRemoval: () => void }) {
   const { dismissToast, holdToast } = useHostPlatform();
   const { t } = useI18n();
   const m = useMessages(SHELL_MESSAGES);
   const { id, action } = tst;
-  // Every toast waits while focus or the pointer is inside it (WCAG 2.2.1) and restarts its timer once both have left.
+  // Every toast waits while focus or the pointer is inside it (WCAG 2.2.1) and resumes its remaining time once both have left.
   const inside = useRef({ focus: false, pointer: false });
   const hold = (key: 'focus' | 'pointer', on: boolean) => {
     inside.current[key] = on;
     holdToast(id, inside.current.focus || inside.current.pointer);
   };
-  // Unmounting while held (cap eviction, shell remount) releases the hold; a retired id has no duration, so it is a no-op.
+  // Unmounting while held (cap eviction, shell remount) releases the hold; releasing an evicted id is a no-op.
   useEffect(() => () => {
     if (inside.current.focus || inside.current.pointer) holdToast(id, false);
   }, [id, holdToast]);
   const Icon = tst.tone === 'danger' ? XCircle : tst.tone === 'warning' ? AlertTriangle : Info;
-  // A toast that leaves with focus inside hands focus to main, not to <body>; an action that moves focus itself runs after and wins (#886).
+  // A toast that leaves with focus inside hands focus to main. An action that moves focus itself runs after and wins (#886).
   const root = useRef<HTMLDivElement>(null);
-  const leave = () => { if (root.current?.contains(document.activeElement)) document.getElementById('platform-main')?.focus({ preventScroll: true }); };
+  const leave = () => { if (root.current?.contains(document.activeElement)) focusToastMain(); };
+  // Check actual focus before React detaches the item, including on overflow.
+  useLayoutEffect(() => () => {
+    if (root.current?.contains(document.activeElement)) onFocusedRemoval();
+  }, [onFocusedRemoval]);
   return <div ref={root} data-toast-item
     onFocus={() => hold('focus', true)} onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget)) hold('focus', false); }}
     onPointerEnter={() => hold('pointer', true)} onPointerLeave={() => hold('pointer', false)}

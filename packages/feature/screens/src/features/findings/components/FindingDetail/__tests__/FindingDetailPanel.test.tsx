@@ -1,3 +1,4 @@
+import { ApiError } from '../../../../../lib/api/types';
 import * as api from '../../../../../lib/api';
 import { TASK_REQUEST_STATUS_LABELS } from '../../../../../lib/copy/enum-labels';
 import { FindingDetailPanel } from '../../../../../test/host-adapters/features/findings/components/FindingDetail/FindingDetailPanel';
@@ -11,6 +12,7 @@ import { FullFindingDetail } from '../FullFindingDetail';
 
 const apiClientMock = vi.hoisted(() => vi.fn());
 const fetchTaskRequestsMock = vi.hoisted(() => vi.fn(async () => ({ items: [] })));
+const readActorsError = vi.hoisted(() => vi.fn<() => Error | undefined>());
 const workspaceActors = vi.hoisted(() => ({
   actors: [] as Array<{ id: string; display_name: string }>,
 }));
@@ -106,7 +108,7 @@ vi.mock('../../../../voc-cluster/hooks/useVocClusterDetail', () => ({
 }));
 
 vi.mock('../../../../../lib/cross-system/useWorkspaceActors', () => ({
-  useWorkspaceActors: () => ({ actors: workspaceActors.actors }),
+  useWorkspaceActors: () => ({ actors: workspaceActors.actors, error: readActorsError() }),
 }));
 
 vi.mock('../../../../../lib/api/registry-reads', async (importOriginal) => ({
@@ -247,6 +249,14 @@ describe('FindingDetailPanel', () => {
     renderWithClient(<FullFindingDetail finding={mediumFinding} />);
 
     expect(screen.getByText('알 수 없는 사용자')).toBeInTheDocument();
+  });
+
+  it('shows the rate-limit wait when the Finding assignee lookup returns 429', () => {
+    readActorsError.mockReturnValueOnce(new ApiError(429, {
+      code: 'rate_limited.actor', message: 'slow down', detail: { retry_after_seconds: 7 },
+    }));
+    renderWithClient(<FullFindingDetail finding={{ ...mediumFinding, owner_actor_id: 'unresolved-actor' }} />);
+    expect(screen.getByTestId('finding-owner-field')).toHaveTextContent('요청이 너무 많습니다. 7초 후 다시 시도해 주세요.');
   });
 
   it.each([

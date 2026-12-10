@@ -1,6 +1,6 @@
 # 항목 첨부(사람이 항목에 올린 파일)는 항목의 읽기 권한을 따르고 열람마다 기록한다
 
-상태: **Decided (2026-12-08, v0.61.0).** 결정자: 사용자 — #3752 W-3752 보고서의 추천안 «사람이 올린 원본 로그 파일을 플랫폼이 보관하고, 그 항목을 볼 수 있는 사람은 모두 열어 볼 수 있게 … 열람·내려받기마다 기록을 남기고, 삭제는 관리자만 사유와 함께», 보관 «항목과 함께 보관, 관리자 삭제는 사유와 tombstone, 떼어내기 없음»(소유자 2026-12-07 «나머지는 추천대로», 팀장 전달 2026-12-08, [#3807](https://github.com/hjung3113/analytics-platform/issues/3807)). | 플랫폼 — 결정 4·6의 구조(별도 사건 표, 감사 형태, 첨부 권한 재사용)는 [ADR-0119](0119-log-explorer-source-read-port-and-evidence-refs.md)·[ADR-0123](0123-entity-links-extend-to-targets-without-managed-system.md)와 첨부 모듈 규칙(ATT-04·ATT-07·ATT-10)에서 유도했다. 되돌릴 수 있음. 개정 2026-12-08(#3807, rq4 Q17): 연결 자격은 해시가 아니라 저장된 올리기 프로필.
+상태: **Decided (2026-12-08, v0.61.0).** 결정자: 사용자 — #3752 W-3752 보고서의 추천안 «사람이 올린 원본 로그 파일을 플랫폼이 보관하고, 그 항목을 볼 수 있는 사람은 모두 열어 볼 수 있게 … 열람·내려받기마다 기록을 남기고, 삭제는 관리자만 사유와 함께», 보관 «항목과 함께 보관, 관리자 삭제는 사유와 tombstone, 떼어내기 없음»(소유자 2026-12-07 «나머지는 추천대로», 팀장 전달 2026-12-08, [#3807](https://github.com/hjung3113/analytics-platform/issues/3807)). | 플랫폼 — 결정 4·6의 구조(별도 사건 표, 감사 형태, 첨부 권한 재사용)는 [ADR-0119](0119-log-explorer-source-read-port-and-evidence-refs.md)·[ADR-0123](0123-entity-links-extend-to-targets-without-managed-system.md)와 첨부 모듈 규칙(ATT-04·ATT-07·ATT-10)에서 유도했다. 되돌릴 수 있음. 개정 2026-12-08(#3807, rq4 Q17): 연결 자격은 해시가 아니라 저장된 올리기 프로필. Round의 받은 로그는 [ADR-0184](0184-received-logs-stored-as-archive-attachments.md)가 같은 권한·감사·삭제 규칙으로 따른다.
 
 ## 배경
 

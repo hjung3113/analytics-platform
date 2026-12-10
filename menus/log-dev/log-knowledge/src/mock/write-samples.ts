@@ -59,6 +59,10 @@ const itemBody = { typeCode: 'anomaly', observation: '적합성 표본 관찰', 
 /** Data-file uploads of the actor the Item writes run as, staged by the conformance harness (an upload is async, a sample is not); each attach sample links a fresh one, because a linked file cannot be linked again. */
 let conformanceDataFiles: string[] = [];
 export function setConformanceDataFiles(uploadIds: readonly string[]): void { conformanceDataFiles = [...uploadIds]; }
+let conformanceItemFilesToDelete: { id: string; attachmentId: string }[] = [];
+export function setConformanceItemFilesToDelete(files: readonly { id: string; attachmentId: string }[]): void {
+  conformanceItemFilesToDelete = [...files];
+}
 const itemSamples: Record<string, () => Record<string, unknown>> = {
   itemCreate: () => ({ ownerModelId: A100, title: unique('I'), ...itemBody }),
   itemRevise: () => ({ id: ITEM_PUBLISHED, title: unique('R'), ...itemBody, changeNote: '적합성 표본 보완' }),
@@ -69,6 +73,11 @@ const itemSamples: Record<string, () => Record<string, unknown>> = {
     const uploadId = conformanceDataFiles.shift();
     if (uploadId === undefined) throw new Error('Conformance data files must be staged before sampling itemAttachFiles');
     return { id: ITEM_PUBLISHED, attachmentIds: [uploadId] };
+  },
+  itemDeleteFile: () => {
+    const file = conformanceItemFilesToDelete.shift();
+    if (file === undefined) throw new Error('Conformance Item files must be linked before sampling itemDeleteFile');
+    return { ...file, reason: 'Conformance file removal' };
   },
   itemComment: () => ({ id: ITEM_PUBLISHED, bodyRichContent: { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: unique('C') }] }] } }),
 };

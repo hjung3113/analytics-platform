@@ -305,7 +305,7 @@ export function TaskListScreen({ capability = 'finding.manage', view, autoSelect
               ),
               title: (
                 <span className="flex items-center gap-2">
-                  {view === 'my' ? '내 Task' : 'Tasks'}
+                  {view === 'my' ? GLOSSARY.myTasks : GLOSSARY.allTasks}
                   {total !== undefined ? <OutlineBadge>{formatCount(total)}</OutlineBadge> : null}
                 </span>
               ),

@@ -3,12 +3,24 @@ import type { JSONContent } from '@tiptap/core';
 import { Node as ProseNode } from '@tiptap/pm/model';
 import * as React from 'react';
 import { cn } from '../utils/cn';
+import { Button } from '../components/Button';
 import type { RichEditorProps, RichEditorToolbarApi, TipTapDoc } from './RichEditor';
-import { getExtensionsForSurface } from './allowlist-local';
+import { getExtensionsForSurface, hasFullEditorChrome } from './allowlist-local';
 import { buildExtensionsForSurface } from './editor-extensions';
+import type { LargePaste } from './clipboard';
 import { RichEditorToolbar } from './RichEditorToolbar';
 import { EditorExtras, type SlashMenuAssociation } from './EditorExtras';
 import { normalizeClient } from './sanitizeClient';
+
+const pasteRecoveryMessages = {
+  sourceRowsOnly: '빈 칸을 채우지 않고 원래 셀의 텍스트만 사용합니다.',
+  outputTooLarge: '표의 텍스트가 한도를 넘습니다. 스프레드시트에서 범위를 나눠 복사해 주세요.',
+};
+
+type PasteOffer =
+  | (LargePaste & { kind: 'recoverable'; generation: number })
+  | { kind: 'outputTooLarge' }
+  | { kind: 'overLimit' };
 
 export default function RichEditorImpl({
   surface,
@@ -31,6 +43,9 @@ export default function RichEditorImpl({
   const draftGeneration = React.useRef(0);
   const completedAttachments = React.useRef<JSONContent[]>([]);
   const [uploadError, setUploadError] = React.useState(false);
+  // A pasted table too large for the document limits is not inserted: the author is asked what to do with its text (file or plain lines).
+  // It carries the draft it was pasted into: a replaced or cleared document ends it (`draftGeneration`).
+  const [largePaste, setLargePaste] = React.useState<PasteOffer | null>(null);
   // From the first document: no update event reports a value that arrives over the limit until the author edits (#3043).
   const [overLimit, setOverLimit] = React.useState(() => normalizeClient(value ?? defaultValue ?? { type: 'doc', content: [{ type: 'paragraph' }] }, surface).overLimit);
   // The last value handed to onChange: a parent that echoes this same object needs no comparison.
@@ -63,6 +78,7 @@ export default function RichEditorImpl({
       resolveAttachmentUrl: id => callbacks.current.resolveAttachmentUrl?.(id) ?? null,
       resolveMentionLabel: id => callbacks.current.resolveMentionLabel?.(id),
       onFiles: (editor, files, pos) => { void uploadFiles(editor, files, pos); },
+      onPasteRefused: paste => setLargePaste(paste ? { ...paste, kind: 'recoverable', generation: draftGeneration.current } : { kind: 'overLimit' }),
     }), [surface, placeholder, uploadFiles],
   );
 
@@ -75,7 +91,7 @@ export default function RichEditorImpl({
         'data-rich-list-content': '',
         'aria-multiline': 'true',
         ...(ariaLabel ? { 'aria-label': ariaLabel } : {}),
-        ...(getExtensionsForSurface(surface).includes('heading') ? {
+        ...(hasFullEditorChrome(surface) ? {
           'aria-expanded': slashMenu ? 'true' : 'false',
           ...(slashMenu ? { 'aria-controls': slashMenu.id, 'aria-activedescendant': slashMenu.activeId } : {}),
         } : {}),
@@ -155,6 +171,7 @@ export default function RichEditorImpl({
     if (!same || value == null) {
       draftGeneration.current += 1;
       completedAttachments.current = [];
+      setLargePaste(null);
     }
     if (!same) {
       editor.commands.setContent(targetDoc, { emitUpdate: false });
@@ -215,18 +232,65 @@ export default function RichEditorImpl({
     [editor, surface, toolbarStickyOffset],
   );
 
-  const supportsHeading = getExtensionsForSurface(surface).includes('heading');
+  // The offer to keep the pasted table as a file is only made when the attach path exists: a provider and a surface that can hold the reference.
+  const canAttachPaste = Boolean(onAttach) && getExtensionsForSurface(surface).includes('attachmentRef');
+  // It belongs to that paste: the next change to the document, or Escape, closes it.
+  React.useEffect(() => {
+    if (!editor || !largePaste) return;
+    const dismiss = () => setLargePaste(null);
+    const onKeyDown = (event: KeyboardEvent) => { if (event.key === 'Escape') dismiss(); };
+    editor.on('update', dismiss);
+    editor.view.dom.addEventListener('keydown', onKeyDown);
+    return () => { editor.off('update', dismiss); editor.view.dom.removeEventListener('keydown', onKeyDown); };
+  }, [editor, largePaste]);
+  const recoverPastedText = () => {
+    if (largePaste?.kind !== 'recoverable') return null;
+    setLargePaste(null);
+    if (largePaste.generation !== draftGeneration.current) return null;
+    const text = largePaste.getText();
+    if (text === null) setLargePaste({ kind: 'outputTooLarge' });
+    return text;
+  };
+  const pastePlainText = () => {
+    if (!editor) return;
+    const text = recoverPastedText();
+    if (text === null) return;
+    const lines = text.split(/\r\n|\r|\n/);
+    if (lines.at(-1) === '') lines.pop();
+    editor.commands.insertContent(lines.map(line => line === '' ? { type: 'paragraph' } : { type: 'paragraph', content: [{ type: 'text', text: line }] }));
+  };
+  const attachPastedTable = async () => {
+    try {
+      const text = recoverPastedText();
+      if (text === null) return;
+      setUploadError(false);
+      // text/plain is accepted by the attachment service. The .tsv name identifies the delimiter for previews.
+      await toolbarApi.attach(new File([text], 'pasted-table.tsv', { type: 'text/plain' }));
+    } catch { setUploadError(true); }
+  };
+
+  const fullChrome = hasFullEditorChrome(surface);
   const toolbarContent = toolbar
     ? toolbar(editor, toolbarApi)
-    : editor && <RichEditorToolbar editor={editor} surface={surface} stickyOffset={toolbarStickyOffset} minimal={!supportsHeading}
-      {...(supportsHeading && onAttach ? { attach: toolbarApi.attach } : {})} />;
+    : editor && <RichEditorToolbar editor={editor} surface={surface} stickyOffset={toolbarStickyOffset} minimal={!fullChrome}
+      {...(fullChrome && onAttach ? { attach: toolbarApi.attach } : {})} />;
 
   return (
     <>
       {toolbarContent}
+      {largePaste && largePaste.kind !== 'overLimit' && (
+        <div role="alert" onKeyDown={event => { if (event.key === 'Escape') setLargePaste(null); }} className="flex flex-wrap items-center gap-2 px-3 py-1 text-sm break-keep">
+          {largePaste.kind === 'outputTooLarge' ? <p>{pasteRecoveryMessages.outputTooLarge}</p> : <>
+            {/* eslint-disable-next-line ap/no-direct-locale-format -- the notice is a fixed Korean sentence, like every other editor notice in this file */}
+            <p>붙여넣은 표가 큽니다({largePaste.rowCount.toLocaleString('ko-KR')}행). {canAttachPaste ? '파일로 첨부할까요?' : '일반 텍스트로 붙여넣을까요?'}{largePaste.sourceRowsOnly && ` ${pasteRecoveryMessages.sourceRowsOnly}`}</p>
+            {canAttachPaste && <Button type="button" size="sm" variant="secondary" onClick={() => { void attachPastedTable(); }}>파일로 첨부</Button>}
+            <Button type="button" size="sm" variant="secondary" onClick={pastePlainText}>일반 텍스트로 붙여넣기</Button>
+          </>}
+        </div>
+      )}
       {uploadError && <p role="alert" className="break-keep px-3 text-sm text-text-danger-label">첨부 파일을 올리지 못했습니다. 다시 시도해 주세요.</p>}
-      {overLimit && <p role="alert" className="break-keep px-3 text-sm text-text-danger-label">내용이 너무 깁니다. 줄여야 저장할 수 있습니다.</p>}
-      {editor && supportsHeading && <EditorExtras editor={editor} surface={surface} actionMessages={actionMessages} onMenuChange={setSlashMenu} />}
+      {(overLimit || largePaste?.kind === 'overLimit') && <p role="alert" className="break-keep px-3 text-sm text-text-danger-label">내용이 너무 깁니다. 줄여야 저장할 수 있습니다.</p>}
+      {editor && fullChrome && <EditorExtras editor={editor} surface={surface} actionMessages={actionMessages} onMenuChange={setSlashMenu} />}
       {/*
         `minHeight` sizes this wrapper, but the editable element TipTap renders
         inside it (`.ProseMirror`) is only as tall as its content. Everything
@@ -240,7 +304,7 @@ export default function RichEditorImpl({
       */}
       <EditorContent
         editor={editor}
-        data-rich-gutter={!disabled && supportsHeading ? '' : undefined}
+        data-rich-gutter={!disabled && fullChrome ? '' : undefined}
         className={cn(
           'flex max-w-none flex-col focus:outline-hidden [&_.ProseMirror]:flex-1 [&_.ProseMirror]:px-3 [&_.ProseMirror]:py-2',
           minHeight ? 'min-h-(--rich-editor-min-height)' : undefined,

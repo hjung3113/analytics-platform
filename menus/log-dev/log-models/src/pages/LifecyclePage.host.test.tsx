@@ -3,7 +3,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Cpu } from 'lucide-react';
-import { createRegistry, I18nProvider, PlatformProvider } from '@ap/kernel';
+import { createRegistry, I18nProvider, PlatformProvider, useI18n } from '@ap/kernel';
 import { memoryStorage, settleQueries, testAdapter, testSession, ToastProbe } from '@ap/kernel/testing';
 import { stubCompactTableGeometry } from '@ap/components/testing';
 import { richContentPlainText, DetailPanelSlotProvider, useDetailPanelSlotHost } from '@ap/ui';
@@ -48,6 +48,9 @@ afterEach(() => { act(() => root.unmount()); container.remove(); restoreGeometry
 
 /** Optional extra server reads (#1808 issue endpoints); unset = the Kernel gets `ok(null)` as before. */
 let extraRead: ((q: MenuQuery<Record<string, unknown>>) => ApiResponse<never> | Promise<ApiResponse<never>> | undefined) | null = null;
+/** The mounted screen's live language switch (the reader changing language on the open screen). */
+let switchLanguage: (lang: 'ko' | 'en') => void = () => { throw new Error('No screen mounted'); };
+function LanguageProbe() { switchLanguage = useI18n().setLang; return null; }
 function mount(search = '', count = 1, route = 'round', extra: (typeof ISSUE_CONTRIBUTE)[] | ((q: MenuQuery<Record<string, unknown>>) => ApiResponse<never> | undefined) = []) {
   const extraPermissions = Array.isArray(extra) ? extra : [];
   const override = typeof extra === 'function' ? extra : undefined;
@@ -86,7 +89,7 @@ function mount(search = '', count = 1, route = 'round', extra: (typeof ISSUE_CON
   }, menuAction: req => new Promise(resolve => sent.push({ request: req, resolve })) });
   window.history.replaceState(null, '', route === 'models' ? `/logDev/log-models?v=1${search}` : route === 'requests' ? `/logDev/log-validation-requests?v=1${search}` : route === 'project' ? `/logDev/log-model-project/${ID}?v=1${search}` : `/logDev/log-model-round/${ID}/${ID}?v=1${search}`);
   const history = vi.spyOn(window.history, 'pushState');
-  act(() => root.render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}><DetailPanelSlotProvider><LifecyclePage params={route === 'requests' || route === 'models' ? {} : { projectId: ID, ...(route === 'round' ? { roundId: ID } : {}) }} /><DetailHost /><ToastProbe /></DetailPanelSlotProvider></PlatformProvider></I18nProvider>));
+  act(() => root.render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}><DetailPanelSlotProvider><LifecyclePage params={route === 'requests' || route === 'models' ? {} : { projectId: ID, ...(route === 'round' ? { roundId: ID } : {}) }} /><DetailHost /><ToastProbe /><LanguageProbe /></DetailPanelSlotProvider></PlatformProvider></I18nProvider>));
   return { queries, sent, history, switchSession: () => act(() => { session = testSession(permissions, { user: { id: B } }); listeners.forEach(l => l()); }) };
 }
 const issueRow = (id: string, title: string) => ({ id, projectId: ID, firstRoundId: ID, title, reporterActorId: ID, createdAt: AT, lastActivityAt: AT, commentCount: 0, occurrenceCount: 0, roundCount: 0 });
@@ -102,7 +105,7 @@ function pasteComment(value: string, html = '') {
   const editor = element(editorSelector);
   const event = new Event('paste', { bubbles: true, cancelable: true });
   Object.defineProperty(event, 'clipboardData', {
-    value: { files: [], items: [], getData: (type: string) => type === 'text/html' ? html : value },
+    value: { files: [], items: [], getData: (type: string) => type === 'text/html' ? html : type === 'text/plain' ? value : '' },
   });
   act(() => editor.dispatchEvent(event));
 }
@@ -234,6 +237,12 @@ describe('lifecycle interactions with the real Kernel host', () => {
     window.history.replaceState(null, '', `/logDev/log-models?v=1&${key}=${value}`);
     act(() => root.render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}><DetailPanelSlotProvider><LifecyclePage params={{}} /><DetailHost /></DetailPanelSlotProvider></PlatformProvider></I18nProvider>));
     await waitFor(() => expect(queries.find(q => q.endpoint === 'logLifecycle.models')?.params.filters).toContainEqual(condition));
+  });
+  it('uses the small button variant for request registration in the page head', async () => {
+    mount('', 1, 'requests');
+    await waitFor(() => {
+      expect(button('요청 등록', element('header')).className.split(' ')).toEqual(expect.arrayContaining(['h-8', 'px-3']));
+    });
   });
   it('keeps request registration model search independent from the requests modelId filter', async () => {
     const t = mount(`&modelId=${ID}`, 1, 'requests');
@@ -810,7 +819,7 @@ describe('human validation records with the real Kernel host (#1808 N3)', () => 
     expect(comments.map(a => a.input)).toEqual([{ issueId: B, bodyRichContent: plainDoc('다른 사람 첫 댓글') }, { issueId: B, bodyRichContent: plainDoc('탭 전환 초안') }]);
     expect(new Set(t.server.actions.map(a => a.idempotencyKey)).size).toBe(3);
   });
-  it.each([['denied', () => ({ outcome: 'forbidden', data: null, assessments: [], trust: null, correlationId: 'denied' }) as unknown as ApiResponse<never>, '이 항목을 읽을 권한이 없습니다'], ['hidden', () => ok(null), '찾을 수 없거나 읽을 수 없습니다']] as const)('shows no cached issue body after access is %s on a session change', async (_, revokedAnswer, feedback) => {
+  it.each([['denied', () => ({ outcome: 'forbidden', data: null, assessments: [], trust: null, correlationId: 'denied' }) as unknown as ApiResponse<never>, '이 Scope에 접근 권한이 없습니다'], ['hidden', () => ok(null), '찾을 수 없거나 읽을 수 없습니다']] as const)('shows no cached issue body after access is %s on a session change', async (_, revokedAnswer, feedback) => {
     let revoked = false;
     try {
       extraRead = q => q.endpoint.startsWith('logLifecycle.validationIssue') && revoked ? revokedAnswer() : q.endpoint === 'logLifecycle.validationIssues' ? ok({ rows: [issueRow(B, '합성 항목')] }) : q.endpoint === 'logLifecycle.validationIssueDetail' ? ok(issueDetail(B, '합성 항목', '합성 보호 본문')) : q.endpoint.startsWith('logLifecycle.validationIssue') ? ok({ rows: [] }) : undefined;
@@ -852,7 +861,7 @@ describe('human validation records with the real Kernel host (#1808 N3)', () => 
       expect(document.body.textContent).not.toContain('합성 보호 댓글');
       expect(reads()).toBe(before);
       network(true);
-      await waitFor(() => expect(document.querySelector('[role="dialog"]')?.textContent).toContain('이 항목을 읽을 권한이 없습니다'));
+      await waitFor(() => expect(document.querySelector('[role="dialog"]')?.textContent).toContain('이 Scope에 접근 권한이 없습니다'));
       expect(reads()).toBe(before + 1);
       expect(document.body.textContent).not.toContain('합성 보호 본문');
       expect(document.body.textContent).not.toContain('합성 보호 댓글');
@@ -1005,7 +1014,7 @@ describe('human validation records with the real Kernel host (#1808 N3)', () => 
   });
 
   it.each([
-    ['forbidden', denied, '이 항목의 활동을 읽을 권한이 없습니다.'],
+    ['forbidden', denied, '이 Scope에 접근 권한이 없습니다'],
     ['hidden', () => ok(null), '이 항목의 활동을 찾을 수 없거나 읽을 수 없습니다.'],
     ['readable empty', () => ok({ rows: [] }), '표시할 활동이 없습니다.'],
   ] as const)('distinguishes %s activity and drops older private activity upon a session switch', async (_, answer, message) => {
@@ -1599,7 +1608,7 @@ it('re-reads VF detail on reopen and removes decision reasons when access is den
     expect(document.body.textContent).not.toContain(reason);
     expect(detailReads()).toBe(1);
     network(true);
-    await waitFor(() => expect(document.body.textContent).toContain('읽기 권한이 없습니다'));
+    await waitFor(() => expect(document.body.textContent).toContain('이 Scope에 접근 권한이 없습니다'));
     expect(document.body.textContent).not.toContain(reason);
     expect(detailReads()).toBe(2);
   } finally { network(true); }
@@ -1618,16 +1627,32 @@ it('re-reads the first VF page once when the next cursor expires', async () => {
   await waitFor(() => expect(panel().textContent).toContain('1페이지'));
 });
 
+it('names a refused VF summary in the summary button\'s place, in the language the reader switches to', async () => {
+  const refused = { outcome: 'forbidden', data: null, assessments: [], trust: null, correlationId: 'refused' } as unknown as ApiResponse<never>;
+  mount('', 1, 'round', q => q.endpoint === 'logLifecycle.vfReviewItems' ? refused : undefined);
+  const summary = () => [...document.querySelectorAll('button')].find(node => /^(로그 검증|Log validation) · /.test(node.textContent ?? ''));
+  await waitFor(() => expect(summary()?.textContent).toBe('로그 검증 · 권한 없음'));
+  act(() => switchLanguage('en'));
+  await waitFor(() => expect(summary()?.textContent).toBe('Log validation · no access'));
+  // Pressed from the keyboard, it opens the VF tab and hands focus to that tab's trigger (the button itself leaves).
+  act(() => { summary()!.focus(); summary()!.click(); });
+  const vfTab = () => [...document.querySelectorAll<HTMLElement>('[role="tab"]')].find(node => node.textContent?.startsWith('Log validation items'));
+  await waitFor(() => expect(vfTab()?.getAttribute('aria-selected')).toBe('true'));
+  expect(document.activeElement).toBe(vfTab());
+  await waitFor(() => expect(document.body.textContent).toContain('You do not have access to this scope'));
+});
+
 it('keeps the VF page and offers a retry when the next page times out', async () => {
   const body = { verdictRevision: 'synthetic', counts: { all: 26, pending: 2, stale: 0, hold: 0, missing: 0 }, rows: [], selected: null, nextCursor: 'second-page', followups: { updateNeeded: false } };
   const host = mount('&view=vf-review', 1, 'round', q => {
     if (q.endpoint !== 'logLifecycle.vfReviewItems') return undefined;
-    return q.params.cursor ? { outcome: 'timeout', data: null, message: 'client_timeout', assessments: [], trust: null, correlationId: 'synthetic' } as ApiResponse<never> : ok(body);
+    // The http adapter marks every client timeout retryable.
+    return q.params.cursor ? { outcome: 'timeout', data: null, message: 'client_timeout', assessments: [], trust: null, correlationId: 'synthetic', recovery: { retryable: true } } as ApiResponse<never> : ok(body);
   });
   const panel = () => element('[data-testid="vf-review-items"]');
   await waitFor(() => expect(button('다음', panel()).disabled).toBe(false));
   click(button('다음', panel()));
-  await waitFor(() => expect(document.querySelector('[role="tabpanel"][data-state="active"]')?.textContent).toContain('데이터를 불러오지 못했습니다.'));
+  await waitFor(() => expect(document.querySelector('[role="tabpanel"][data-state="active"]')?.textContent).toContain('조회 시간이 초과되었습니다'));
   expect(button('다시 시도')).toBeTruthy();
   await act(async () => { await settleQueries(); });
   expect(host.queries.filter(q => q.endpoint === 'logLifecycle.vfReviewItems' && q.params.limit === 25).map(q => q.params.cursor)).toEqual([undefined, 'second-page']);
@@ -1675,7 +1700,7 @@ describe('VF protected reads per instance (#3426 part a review 2)', () => {
     revoked = true;
     activateRoundTab('로그 검증 항목');
     expect(anyDecider()).toBe(false);
-    await waitFor(() => expect(document.body.textContent).toContain('읽기 권한이 없습니다'));
+    await waitFor(() => expect(document.body.textContent).toContain('이 Scope에 접근 권한이 없습니다'));
     expect(anyDecider()).toBe(false);
     expect(anyCount()).toBe(false);
     expect(vfTab()?.textContent).toBe('로그 검증 항목');
@@ -1700,7 +1725,7 @@ describe('VF protected reads per instance (#3426 part a review 2)', () => {
     await waitFor(() => expect(text(decider(26))).toBe(true));
     revoked = true;
     click(button('VF-026'));
-    await waitFor(() => expect(document.body.textContent).toContain('읽기 권한이 없습니다'));
+    await waitFor(() => expect(document.body.textContent).toContain('이 Scope에 접근 권한이 없습니다'));
     expect(anyDecider()).toBe(false);
     expect(anyCount()).toBe(false);
     network(false);
@@ -1745,7 +1770,7 @@ describe('VF protected reads per instance (#3426 part a review 2)', () => {
       expect(anyCount()).toBe(false);
       expect(listReads(host)).toHaveLength(before);
       network(true);
-      await waitFor(() => expect(document.body.textContent).toContain('읽기 권한이 없습니다'));
+      await waitFor(() => expect(document.body.textContent).toContain('이 Scope에 접근 권한이 없습니다'));
       expect(listReads(host)).toHaveLength(before + 1);
       expect(anyDecider()).toBe(false);
       expect(anyCount()).toBe(false);

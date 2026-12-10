@@ -1,5 +1,6 @@
 import { TASK_PRIORITY_LABELS } from '../../../../lib/copy/enum-labels';
-import { formatDate, formatDateOnly } from '../../../../lib/format/datetime';
+import { FeatureTimestamp } from '../../../../components/FeatureTimestamp';
+import { formatDateOnly } from '../../../../lib/format/datetime';
 import type { TaskDto } from '@ap/feature-shared';
 import { InternalTaskBadge, UnassignedBadge } from '../../../../ui/index';
 import { SeverityIndicator, UserAvatar } from '@ap/ui';
@@ -30,7 +31,7 @@ export function MilestoneTaskRow({
         <div className="flex items-center gap-1.5 text-xs text-text-muted">
           <InternalTaskBadge status={task.status} />
           {task.due_date !== null && <span>· {formatDateOnly(task.due_date)}</span>}
-          <span>· 업데이트 {formatDate(task.updated_at)}</span>
+          <span>· 업데이트 <FeatureTimestamp at={task.updated_at} notation="list" /></span>
         </div>
       </div>
       {assigneeName !== undefined ? (

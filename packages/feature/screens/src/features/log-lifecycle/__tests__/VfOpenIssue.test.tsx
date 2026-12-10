@@ -37,7 +37,8 @@ function setup(issues: ValidationIssueRow[]) {
     const [state, setState] = useState<Record<string, string>>({ request: request.id, attempt: attempt.id, vfItem: 'VF-002' });
     const props: ScreenProps = {
       ui, state, actorId: 'actor', canProject: false, canRound: false, canGate: false, setSelection: vi.fn(),
-      setState: patch => { writes.push(patch); setState(old => Object.fromEntries(Object.entries({ ...old, ...patch }).filter((entry): entry is [string, string] => entry[1] !== undefined))); },
+      // The host calls a write's `onWritten` once it lands (`ScreenProps.setState`).
+      setState: (patch, options) => { writes.push(patch); setState(old => Object.fromEntries(Object.entries({ ...old, ...patch }).filter((entry): entry is [string, string] => entry[1] !== undefined))); options?.onWritten?.(); },
       api: {
         useRead: <T,>(name: string): ReadState<T> => {
           const values: Record<string, unknown> = { roundDetail: round, requests: { rows: [request], total: 1 }, requestDetail: request, ruleResults: { rows: [], total: 0 }, validationIssues: { rows: issues }, vfReviewItems: review };
@@ -84,7 +85,7 @@ it('re-reads the Gate\'s issue read and the issue table when a VF item reports a
     const [state, setState] = useState<Record<string, string>>({ request: request.id, attempt: attempt.id, vfItem: 'VF-002' });
     const props: ScreenProps = {
       ui, state, actorId: 'actor', canProject: false, canRound: false, canGate: true, setSelection: vi.fn(),
-      setState: patch => setState(old => Object.fromEntries(Object.entries({ ...old, ...patch }).filter((entry): entry is [string, string] => entry[1] !== undefined))),
+      setState: (patch, options) => { setState(old => Object.fromEntries(Object.entries({ ...old, ...patch }).filter((entry): entry is [string, string] => entry[1] !== undefined))); options?.onWritten?.(); },
       api: {
         useRead: <T,>(name: string, params: Record<string, unknown>): ReadState<T> => {
           const seen = useRef(false);

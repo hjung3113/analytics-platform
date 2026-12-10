@@ -7,7 +7,7 @@ import { testAdapter, testSession } from '@ap/kernel/testing';
 import type { ActionResponse, ApiResponse, FieldError, MenuAction, MenuQuery } from '@ap/contracts';
 import { CATALOG_MANAGE_PERMISSION, ITEM_PUBLISH_PERMISSION, type ItemActivityEntry, type ItemActivityParams, type ItemDetail as ItemDetailData, type ItemFile, type ItemRevision } from '../../../endpoints';
 import ItemDetail from '../ItemDetail';
-import { detailSection, knowledgeRegistry, property, treeWith } from '../../test-support';
+import { detailSection, ItemFormHost, knowledgeRegistry, property, treeWith } from '../../test-support';
 
 const registry = knowledgeRegistry(['knowledge:catalog-manage', 'knowledge:item-publish'], { description: { ko: '목적', en: 'Purpose' }, homeMenuId: 'log-knowledge-catalog', permission: CATALOG_MANAGE_PERMISSION });
 const user = { id: 'actor-reader-1', name: 'reader', title: { ko: '사용자', en: 'User' } };
@@ -52,7 +52,10 @@ let rejectCursor = false;
 let hideOlder = false;
 /** The next older activity page fails once; `holdOlder` delays older pages until released. */
 let failOlder = false;
+let olderRefusal: 'forbidden' | 'too_large' | null = null;
 let holdOlder: Promise<void> | null = null;
+/** Every first activity page (no cursor) times out while set. */
+let failFirst = false;
 function seed() {
   clock = 0;
   const r1 = revision(1), first = tick();
@@ -124,11 +127,17 @@ const adapter = testAdapter({
       return { ...ok(null), outcome: 'error', message: 'cursor_invalid' } as ApiResponse<never>;
     }
     if (req.endpoint === 'logKnowledge.itemActivity' && p.cursor !== undefined && hideOlder) return ok(null);
+    if (req.endpoint === 'logKnowledge.itemActivity' && p.cursor !== undefined && olderRefusal) {
+      return { ...ok(null), outcome: olderRefusal, recovery: { retryable: true } };
+    }
     if (req.endpoint === 'logKnowledge.itemActivity' && p.cursor !== undefined && failOlder) {
       failOlder = false;
       return { ...ok(null), outcome: 'error', message: 'client_timeout' } as ApiResponse<never>;
     }
     if (req.endpoint === 'logKnowledge.itemActivity' && p.cursor !== undefined && holdOlder) await holdOlder;
+    if (req.endpoint === 'logKnowledge.itemActivity' && p.cursor === undefined && failFirst) {
+      return { ...ok(null), outcome: 'timeout', message: 'client_timeout', recovery: { retryable: true } } as ApiResponse<never>;
+    }
     if (req.endpoint === 'logKnowledge.itemActivity') return ok(activityOf(p));
     return ok({ rows: [], total: 0 });
   },
@@ -137,12 +146,12 @@ const adapter = testAdapter({
 });
 
 let restoreGeometry: () => void;
-beforeEach(() => { seed(); writes = []; queries = []; nextError = null; holdDetail = null; rejectCursor = false; hideOlder = false; failOlder = false; holdOlder = null; session = publisher; restoreGeometry = stubCompactTableGeometry(); });
+beforeEach(() => { seed(); writes = []; queries = []; nextError = null; holdDetail = null; rejectCursor = false; hideOlder = false; failOlder = false; holdOlder = null; failFirst = false; session = publisher; restoreGeometry = stubCompactTableGeometry(); });
 afterEach(() => { cleanup(); restoreGeometry(); vi.restoreAllMocks(); });
 
 function mount(itemId = ITEM, search = '') {
   window.history.replaceState(null, '', `/log/knowledge/items/${itemId}?v=1${search}`);
-  render(treeWith({ registry, adapter, ui: <ItemDetail params={{ itemId }} />, slot: true, slotLabel: '상세 패널' }));
+  render(treeWith({ registry, adapter, ui: <ItemFormHost><ItemDetail params={{ itemId }} /></ItemFormHost>, slot: true, slotLabel: '상세 패널' }));
 }
 const slow = { timeout: 8000 };
 /** The menu's own conflict and wait answers of a state control (#3808 C2): the detail is re-read already, so neither asks for a refresh. */
@@ -279,7 +288,9 @@ describe('지식 Item 상세 frame (#3808)', () => {
     openVerification('검증됨');
     fireEvent.change(rationale(), { target: { value: '쓰다 만 사유' } });
     fireEvent.click(within(detailSection('리비전')).getByRole('button', { name: /r1/ }));
-    await act(async () => {});
+    const question = await screen.findByRole('alertdialog', { name: '작성 중인 내용을 버릴까요?' });
+    expect(url().get('rev')).toBeNull();
+    fireEvent.click(within(question).getByRole('button', { name: '계속 작성' }));
     expect(url().get('rev')).toBeNull();
     expect(rationale().value).toBe('쓰다 만 사유');
   });
@@ -292,7 +303,7 @@ describe('지식 Item 상세 frame (#3808)', () => {
     fireEvent.change(typed, { target: { value: '쓰다 만 사유' } });
     const cancel = within(controlOf('검증 상태 변경')).getByRole('button', { name: '취소' });
     fireEvent.click(cancel);
-    expect(await screen.findByRole('alertdialog', { name: '작성 중인 상태 변경을 버릴까요?' })).toBeTruthy();
+    expect(await screen.findByRole('alertdialog', { name: '작성 중인 내용을 버릴까요?' })).toBeTruthy();
     expect(typed.isConnected).toBe(true);
     fireEvent.click(screen.getByRole('button', { name: '계속 작성' }));
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
@@ -418,6 +429,28 @@ describe('지식 Item 상세 frame (#3808)', () => {
     await waitFor(() => expect(within(region('activity')).queryByRole('button', { name: '같은 요청 다시 보내기' })).toBeNull(), slow);
   });
 
+  it('keeps a typed draft and an unconfirmed comment when the first activity page fails and reads again (ok → timeout → ok)', async () => {
+    mount();
+    await loaded();
+    await waitFor(() => expect(entries()).toHaveLength(3), slow);
+    nextError = { outcome: 'unknown' };
+    await comment('확인 안 된 댓글');
+    await within(region('activity')).findByRole('button', { name: '같은 요청 다시 보내기' }, slow);
+    const key = writes[0]!.idempotencyKey;
+    failFirst = true;
+    fireEvent.click(within(region('activity')).getByRole('radio', { name: '댓글' }));
+    expect(await within(region('activity')).findByText('조회 시간이 초과되었습니다', undefined, slow)).toBeTruthy();
+    expect(within(region('activity')).getByRole('button', { name: '같은 요청 다시 보내기' })).toBeTruthy();
+    failFirst = false;
+    fireEvent.click(within(region('activity')).getByRole('radio', { name: '전체' }));
+    await waitFor(() => expect(entries()).toHaveLength(3), slow);
+    // The same composer survived both answers: its unconfirmed request still goes out under its first key.
+    expect(within(region('activity')).getByRole('button', { name: '댓글 남기기' }).hasAttribute('disabled')).toBe(true);
+    fireEvent.click(within(region('activity')).getByRole('button', { name: '같은 요청 다시 보내기' }));
+    await waitFor(() => expect(entries().at(-1)!.textContent).toContain('확인 안 된 댓글'), slow);
+    expect(writes.filter(write => write.action === 'logKnowledge.itemComment').every(write => write.idempotencyKey === key)).toBe(true);
+  });
+
   it('pages older activity in front of the first page, oldest first', async () => {
     const rec = recOf(ITEM)!;
     for (const n of [1, 2, 3]) rec.activity.push({ kind: 'comment', id: `comment:old-${n}`, at: tick(), actorId: 'actor-bbbb-2222', body: `댓글 ${n}`, bodyRichContent: doc(`댓글 ${n}`) as never, correctsCommentId: null, references: [] });
@@ -464,6 +497,28 @@ describe('지식 Item 상세 frame (#3808)', () => {
     expect(within(region('activity')).queryByRole('button', { name: '이전 활동' })).toBeNull();
   });
 
+  it.each([
+    ['forbidden', '이 Scope에 접근 권한이 없습니다', 0],
+    ['too_large', '조회 범위가 너무 큽니다', PAGE],
+  ] as const)('uses the SDK notice and removes the older activity control on %s', async (outcome, title, remaining) => {
+    const rec = recOf(ITEM)!;
+    for (const n of [1, 2]) rec.activity.push({ kind: 'comment', id: `comment:notice-${n}`, at: tick(), actorId: user.id, body: `댓글 ${n}`, bodyRichContent: doc(`댓글 ${n}`) as never, correctsCommentId: null, references: [] });
+    mount();
+    await loaded();
+    await waitFor(() => expect(entries()).toHaveLength(PAGE), slow);
+    const activity = within(region('activity'));
+    olderRefusal = outcome;
+    try {
+      fireEvent.click(activity.getByRole('button', { name: '이전 활동' }));
+      await activity.findByText(title);
+    } finally {
+      olderRefusal = null;
+    }
+    expect(activity.queryAllByRole('listitem')).toHaveLength(remaining);
+    expect(activity.queryByRole('button', { name: '이전 활동' })).toBeNull();
+    expect(activity.queryByRole('button', { name: '다시 시도' })).toBeNull();
+  });
+
   it('shows a failed older page as loading again while its retry runs', async () => {
     const rec = recOf(ITEM)!;
     for (const n of [1, 2, 3]) rec.activity.push({ kind: 'comment', id: `comment:old-${n}`, at: tick(), actorId: 'actor-bbbb-2222', body: `댓글 ${n}`, bodyRichContent: doc(`댓글 ${n}`) as never, correctsCommentId: null, references: [] });
@@ -487,7 +542,8 @@ describe('지식 Item 상세 frame (#3808)', () => {
     mount();
     await loaded();
     const text = await within(region('activity')).findByText('현장 로그에서 확인', {}, slow);
-    expect(text.className).toContain('break-keep');
+    // The SDK's one user-text rule carries `word-break: keep-all` (@ap/ui UI-02), in place of a hand-written `break-keep`.
+    expect(text.className).toContain('user-text');
   });
 
   it('shows a file the server linked as «첨부 추가» with its name under 전체 (#3808 f)', async () => {
@@ -525,7 +581,7 @@ describe('지식 Item 상세 frame (#3808)', () => {
     };
     const links = (name: string) => within(detailSection(name)).queryAllByRole('link');
 
-    it('links each file name with the adapter’s download href, in «첨부» and on the cited evidence row, never for a gone file', async () => {
+    it('links each file name with the adapter’s download href, in «첨부» and uses a preview chip for a ranged evidence row', async () => {
       citing();
       const downloads = { ...adapter, fileDownloadHref: (id: string) => `/download/${id}` };
       window.history.replaceState(null, '', `/log/knowledge/items/${ITEM}?v=1`);
@@ -534,19 +590,20 @@ describe('지식 Item 상세 frame (#3808)', () => {
       expect(links('첨부').map(link => [link.textContent, link.getAttribute('href')])).toEqual([
         [FILE_A.fileName, `/download/${FILE_A.id}`], [FILE_B.fileName, `/download/${FILE_B.id}`],
       ]);
-      expect(links('근거').map(link => [link.textContent, link.getAttribute('href')])).toEqual([[FILE_A.fileName, `/download/${FILE_A.id}`]]);
+      expect(links('근거')).toEqual([]);
+      expect(within(detailSection('근거')).getByRole('button', { name: `${FILE_A.fileName} · 3–7행` })).toBeTruthy();
       expect(detailSection('근거').textContent).toContain('삭제된 파일');
       expect(detailSection('근거').textContent).not.toContain('gone-rows.csv');
     });
 
-    it('marks each file in «첨부» and on the cited evidence row with a file icon, and names the evidence kind «첨부» (owner term)', async () => {
+    it('marks each file in «첨부» and on the cited evidence row with an icon, and names the evidence kind «첨부» (owner term)', async () => {
       citing();
       mount();
       await loaded();
       for (const row of within(detailSection('첨부')).getAllByRole('listitem')) expect(row.querySelector('svg.lucide-file')).not.toBeNull();
       const cited = within(detailSection('근거')).getAllByRole('listitem')[0]!;
       expect(cited.firstElementChild!.textContent).toBe('첨부');
-      expect(cited.querySelector('svg.lucide-file')).not.toBeNull();
+      expect(cited.querySelector('svg.lucide-quote')).not.toBeNull();
     });
 
     it('shows the names as plain text where the adapter hands out no download, and each file’s size', async () => {
@@ -562,6 +619,22 @@ describe('지식 Item 상세 frame (#3808)', () => {
     });
   });
 
+  it('names each uploader in every file row without a separate tab stop or id (#3764)', async () => {
+    const FILE_C: ItemFile = { ...FILE_B, id: '0000000a-0000-4000-8000-000000000003', fileName: 'again.log', uploadedBy: FILE_A.uploadedBy };
+    recOf(ITEM)!.files = [FILE_A, FILE_B, FILE_C];
+    mount();
+    await loaded();
+    const rows = within(detailSection('첨부')).getAllByRole('listitem');
+    for (const [index, label] of ['사용자 actor-bb', '사용자 actor-aa', '사용자 actor-bb'].entries()) {
+      const row = rows[index]!;
+      const name = within(row).getByText(label);
+      expect(name.hasAttribute('tabindex')).toBe(false);
+      expect(name.hasAttribute('title')).toBe(false);
+      expect(name.hasAttribute('aria-describedby')).toBe(false);
+      expect(row.textContent).not.toContain(index === 1 ? FILE_B.uploadedBy : FILE_A.uploadedBy);
+    }
+  });
+
   it('lists the Item’s files in «첨부» right after 근거: name, time and uploader, never a hash or key (#3808 f2)', async () => {
     recOf(ITEM)!.files = [FILE_A, FILE_B];
     mount();
@@ -569,14 +642,15 @@ describe('지식 Item 상세 frame (#3808)', () => {
     const files = detailSection('첨부');
     expect(files.querySelector('h3')!.textContent).toBe('첨부2');
     const rows = within(files).getAllByRole('listitem');
-    expect(rows.map(row => row.firstElementChild!.textContent)).toEqual([FILE_A.fileName, FILE_B.fileName]);
-    expect(rows[0]!.querySelector(`[title="${FILE_A.uploadedBy}"]`)).not.toBeNull();
+    expect(rows.map(row => row.querySelector('[title]')?.textContent)).toEqual([FILE_A.fileName, FILE_B.fileName]);
+    expect(within(rows[0]!).getByText('사용자 actor-bb').hasAttribute('title')).toBe(false);
     expect(rows[0]!.textContent).toMatch(/\d/);
     expect(detailSection('근거').compareDocumentPosition(files) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(files.compareDocumentPosition(detailSection('대상')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
-  it('has no «첨부» region for an Item without a file (never an always-empty control)', async () => {
+  it('has no «첨부» region for a reader of an Item without a file', async () => {
+    session = reader;
     mount();
     await loaded();
     expect(detailSection('근거')).toBeTruthy();
@@ -593,8 +667,8 @@ describe('지식 Item 상세 frame (#3808)', () => {
     await loaded();
     const [cited, gone] = within(detailSection('근거')).getAllByRole('listitem');
     const pairs = (row: HTMLElement) => within(row).getAllByRole('term').map(term => [term.textContent, term.nextElementSibling!.textContent]);
-    expect(pairs(cited!)).toEqual([['파일', FILE_A.fileName], ['행', 'Sheet1 · 3–7행'], ['메모', '압력 급변']]);
-    expect(pairs(gone!)).toEqual([['파일', '삭제된 파일'], ['행', '3행']]);
+    expect(pairs(cited!)).toEqual([['파일', `${FILE_A.fileName} · Sheet1 · 3–7행`], ['메모', '압력 급변']]);
+    expect(pairs(gone!)).toEqual([['파일', '삭제된 파일 · 3–3행']]);
     expect(detailSection('근거').textContent).not.toContain('gone-rows.csv');
     expect(detailSection('근거').textContent).not.toContain('ab'.repeat(32));
     expect(detailSection('근거').textContent).not.toContain(FILE_A.id);

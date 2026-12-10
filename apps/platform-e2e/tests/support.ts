@@ -1,4 +1,5 @@
-import { expect, type Locator, type Page, type TestInfo } from '@playwright/test';
+import { fileURLToPath } from 'node:url';
+import { expect, type CDPSession, type Locator, type Page, type TestInfo } from '@playwright/test';
 
 /**
  * Black-box helpers: everything goes through the rendered app and the dev tools, never through @ap/* imports.
@@ -16,6 +17,16 @@ export async function setScenario(page: Page, label: string) {
   await page.getByRole('button', { name: '응답 시나리오' }).click();
   await page.getByRole('radio', { name: label }).click();
   await page.keyboard.press('Escape');
+}
+
+type ForcedEndpointOutcome = 'empty' | 'too_large' | 'forbidden' | null;
+
+/** Pin one read in the tab's Vite dev mock server and refresh the mounted app. */
+export async function forceEndpointOutcome(page: Page, endpointId: string, outcome: ForcedEndpointOutcome) {
+  await page.evaluate(async ([url, id, value]) => {
+    const server: { setEndpointOutcome(endpoint: string, outcome: ForcedEndpointOutcome): void } = await import(/* @vite-ignore */ url);
+    server.setEndpointOutcome(id, value);
+  }, ['/@id/@ap/mock-server', endpointId, outcome] as const);
 }
 
 export async function switchScope(page: Page, label: string) {
@@ -271,4 +282,111 @@ export async function pickTargetRoom(page: Page, bar: Locator, room: string) {
   if (await process.getAttribute('aria-expanded') !== 'true') await process.click();
   await dialog.getByRole('button', { name: `${room}만 선택`, exact: true }).click();
   await dialog.getByRole('button', { name: /^조건 적용 ·/ }).click();
+}
+
+/** Keep one image in both Playwright evidence and the capture-page.sh folder convention. */
+export async function captureDepth(page: Page, testInfo: TestInfo, name: string) {
+  if (!/^[a-z0-9-]+$/.test(name)) throw new Error(`Invalid capture name: ${name}`);
+  await page.evaluate(async () => { await document.fonts.ready; });
+  const path = fileURLToPath(new URL(`../../../.review/menu-depths-shots/${name}.png`, import.meta.url));
+  const body = await page.screenshot({ path, animations: 'disabled' });
+  await testInfo.attach(`evidence:${name}`, { body, contentType: 'image/png' });
+}
+
+/** Controls that need a name whatever their tabindex: native controls, widgets and the arrow-key items of composite widgets. */
+const namedControl = [
+  'button', 'a[href]', 'input:not([type="hidden"])', 'select', 'textarea', 'summary', '[contenteditable="true"]',
+  '[role~="button"]', '[role~="link"]', '[role~="textbox"]', '[role~="searchbox"]', '[role~="slider"]',
+  '[role~="spinbutton"]', '[role~="combobox"]', '[role~="checkbox"]', '[role~="radio"]', '[role~="switch"]',
+  '[role~="tab"]', '[role~="menuitem"]', '[role~="menuitemcheckbox"]', '[role~="menuitemradio"]',
+  '[role~="treeitem"]', '[role~="option"]',
+].join(', ');
+/** A `[tabindex]` match only by tabindex is a candidate while it is in the Tab order (tabindex ≥ 0). */
+const candidateSelector = `${namedControl}, [tabindex]`;
+/** Chromium roles that take no name from content; a focusable one of these is read by the text it exposes. */
+const NAMELESS_ROLES = new Set(['generic', 'paragraph', 'none', 'presentation', 'group', 'note']);
+/** One retry when a control is replaced between the CDP reads of one audit (a query finishing mid-read). */
+const AUDIT_ATTEMPTS = 2;
+const AUDIT_OBJECTS = 'accessible-name-audit';
+
+class ControlsChanged extends Error {}
+
+/**
+ * Waits for every read of one audit attempt, then fails with its first error (one that is not ControlsChanged first). `Promise.all`
+ * returns at the first rejection, so the attempt released its object group and started its retry while another read still ran.
+ */
+async function settleAll<T extends readonly unknown[]>(reads: { [K in keyof T]: Promise<T[K]> }): Promise<T> {
+  const results = await Promise.allSettled(reads);
+  const errors = results.flatMap(result => result.status === 'rejected' ? [result.reason as unknown] : []);
+  if (errors.length) throw errors.find(error => !(error instanceof ControlsChanged)) ?? errors[0];
+  return results.map(result => (result as PromiseFulfilledResult<unknown>).value) as unknown as T;
+}
+
+/** Runs in the page on one candidate: a null selector when it is not audited, else its diagnostic CSS path. */
+function describeCandidate(element: Element, named: string) {
+  if (!element.isConnected) return { connected: false };
+  if (!element.checkVisibility({ visibilityProperty: true }) || element.closest('[inert]')) return { connected: true, selector: null };
+  if (!element.matches(named) && Number(element.getAttribute('tabindex')) < 0) return { connected: true, selector: null };
+  const path: string[] = [];
+  for (let node: Element | null = element; node && node.localName !== 'main'; node = node.parentElement) {
+    const index = Array.from(node.parentElement?.children ?? []).indexOf(node) + 1;
+    path.unshift(`${node.localName}:nth-child(${index})`);
+  }
+  return { connected: true, selector: `main > ${path.join(' > ')}` };
+}
+
+/** Every read of one candidate goes through its CDP node ID; a node that is gone fails as ControlsChanged. */
+async function unnamedCandidate(cdp: CDPSession, nodeId: number): Promise<string | null> {
+  const read = async <T>(send: () => Promise<T>) => {
+    try {
+      return await send();
+    } catch (error) {
+      if (error instanceof Error && /Could not find node|No node with given id/.test(error.message)) throw new ControlsChanged(error.message);
+      throw error;
+    }
+  };
+  const { object } = await read(() => cdp.send('DOM.resolveNode', { nodeId, objectGroup: AUDIT_OBJECTS }));
+  const { result } = await cdp.send('Runtime.callFunctionOn', {
+    objectId: object.objectId, functionDeclaration: `function (named) { return (${describeCandidate})(this, named); }`,
+    arguments: [{ value: namedControl }], returnByValue: true,
+  });
+  const described = result.value as { connected: boolean; selector?: string | null };
+  if (!described.connected) throw new ControlsChanged(`node ${nodeId} left the document`);
+  if (!described.selector) return null;
+  const [{ node }, { nodes }] = await settleAll([
+    read(() => cdp.send('DOM.describeNode', { nodeId })),
+    read(() => cdp.send('Accessibility.queryAXTree', { nodeId })),
+  ]);
+  const self = nodes.find(ax => ax.backendDOMNodeId === node.backendNodeId);
+  const name = self?.name?.value;
+  if (typeof name === 'string' && name.trim()) return null;
+  // A focusable element with no widget role (a text that opens a tooltip) is announced by its text, but only text the
+  // accessibility tree exposes: hidden and aria-hidden descendants are ignored nodes there.
+  const exposedText = nodes.some(ax => !ax.ignored && ax.role?.value === 'StaticText' && typeof ax.name?.value === 'string' && ax.name.value.trim());
+  if (NAMELESS_ROLES.has(String(self?.role?.value ?? '')) && exposedText) return null;
+  return described.selector;
+}
+
+/** Candidates under main whose Chromium-computed accessible name is empty, as CSS paths. */
+export async function missingAccessibleNames(page: Page) {
+  const cdp = await page.context().newCDPSession(page);
+  try {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        const { root } = await cdp.send('DOM.getDocument', { depth: 0 });
+        const { nodeId: main } = await cdp.send('DOM.querySelector', { nodeId: root.nodeId, selector: 'main' });
+        if (!main) throw new Error('Cannot inspect accessible names without main');
+        const { nodeIds } = await cdp.send('DOM.querySelectorAll', { nodeId: main, selector: candidateSelector });
+        const missing = await settleAll(nodeIds.map(nodeId => unnamedCandidate(cdp, nodeId)));
+        return missing.filter(selector => selector !== null);
+      } catch (error) {
+        if (!(error instanceof ControlsChanged)) throw error;
+        if (attempt === AUDIT_ATTEMPTS) throw new Error(`Controls changed during the accessibility audit on ${AUDIT_ATTEMPTS} reads: ${error.message}`);
+      } finally {
+        await cdp.send('Runtime.releaseObjectGroup', { objectGroup: AUDIT_OBJECTS });
+      }
+    }
+  } finally {
+    await cdp.detach();
+  }
 }
