@@ -485,3 +485,73 @@ it('adds only the pencil slot to the plain value at rest and tints the box on ho
   fireEvent.click(pencil());
   expect(document.querySelector('[data-inline-edit] .pointer-events-none')).toBeNull();
 });
+
+const conflictField = (overrides: Overrides = {}) => field({ onSave: async () => ({ outcome: 'conflict', version: 'v9' }), ...overrides });
+
+it('lets Enter on a link inside the value follow the link and keeps F2 as the keyboard shortcut', async () => {
+  const user = userEvent.setup();
+  const linkClick = vi.fn((event: { preventDefault(): void }) => event.preventDefault());
+  render(english(field({ renderValue: (value: string) => <a href="#item" onClick={linkClick}>{value}</a> })));
+  await user.tab();
+  expect(screen.getByRole('link', { name: 'Original' })).toHaveFocus();
+  await user.keyboard('{Enter}');
+  expect(linkClick).toHaveBeenCalledOnce();
+  expect(screen.queryByRole('textbox')).toBeNull();
+  await user.keyboard('{F2}');
+  expect(input()).toHaveFocus();
+});
+
+it('opens on a value click inside an interactive host without a link under the pointer', () => {
+  render(english(<div role="button" tabIndex={0}>{field()}</div>));
+  fireEvent.click(screen.getByText('Original'));
+  expect(input()).toHaveFocus();
+});
+
+it('inherits the value size from the surrounding text and lets className change it', () => {
+  render(english(field({ className: 'text-lg' })));
+  expect(screen.getByText('Original').className).not.toMatch(/(^|\s)text-(xs|sm|base|lg|xl)(\s|$)/);
+  expect(screen.getByText('Original').closest('[data-inline-edit]')).toHaveClass('text-lg');
+});
+
+it('opens an empty value in an editor that keeps a usable minimum width and passes maxLength through', () => {
+  render(english(field({ value: '', maxLength: 5 })));
+  fireEvent.click(screen.getByText('No value'));
+  expect(input()).toHaveAttribute('maxlength', '5');
+  expect(input().parentElement).toHaveClass('min-w-48');
+});
+
+it('closes with the cancel button, without saving, and keeps the editor focused on mouse down', () => {
+  const onSave = vi.fn(saveOk);
+  render(english(field({ onSave })));
+  draft();
+  const cancel = screen.getByRole('button', { name: 'Cancel editing Title' });
+  expect(fireEvent.mouseDown(cancel)).toBe(false);
+  fireEvent.click(cancel);
+  expect(screen.queryByRole('textbox')).toBeNull();
+  expect(screen.getByText('Original')).toBeVisible();
+  expect(pencil()).toHaveFocus();
+  expect(onSave).not.toHaveBeenCalled();
+});
+
+it.each(['Close button', 'Esc'] as const)('leaves a conflict with the %s and drops the draft without another write', async how => {
+  const onSave = vi.fn(async () => ({ outcome: 'conflict' as const, version: 'v9' }));
+  render(english(conflictField({ onSave })));
+  enter(draft());
+  await screen.findByRole('alert');
+  if (how === 'Esc') escape(input());
+  else fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+  expect(screen.queryByRole('textbox')).toBeNull();
+  expect(screen.getByText('Original')).toBeVisible();
+  expect(pencil()).toHaveFocus();
+  expect(onSave).toHaveBeenCalledOnce();
+});
+
+it('says so when the clipboard refuses the conflict copy', async () => {
+  const user = userEvent.setup();
+  vi.stubGlobal('isSecureContext', true);
+  vi.spyOn(navigator.clipboard, 'writeText').mockRejectedValue(new Error('denied'));
+  render(english(conflictField()));
+  enter(draft());
+  await user.click(await screen.findByRole('button', { name: 'Copy my text' }));
+  expect(await screen.findByText('Could not copy the text.')).toBeVisible();
+});

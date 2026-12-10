@@ -25,11 +25,16 @@ const INTERACTIVE_DESCENDANT = 'a, button, input, select, textarea, summary, [ro
 // 11 px = the shared Input's 1 px border + px-2.5, which puts the editor's text on the read text's x.
 const SLOT_CLASS = 'relative w-6 shrink-0 self-stretch';
 const SLOT_BUTTON_CLASS = 'absolute top-1/2 left-0 h-6 w-6 -translate-y-1/2';
+const CANCEL_BUTTON_CLASS = 'absolute top-1/2 right-0 h-6 w-6 -translate-y-1/2';
 const BOX_CLASS = 'pointer-events-none absolute top-1/2 right-0 -left-[11px] -z-10 h-8 -translate-y-1/2 rounded-md group-hover/inline-edit:bg-text-primary/8 group-focus-within/inline-edit:bg-text-primary/8';
-// The editor spans the box and the slot, so the cancel button sits inside the field. Its right padding (24 px slot - 1 px
-// border) keeps the typed text inside the read text's width, which the shared Input's own px-2.5 cannot do here.
+// The editor frame spans the box and the slot and holds the input and the cancel button, so the button stays inside the
+// field at the frame's right edge. It opens at least 12 rem wide (it overlaps to the right, the layout stays put), so an
+// empty or short value does not leave a three-character field.
+const EDITOR_FRAME_CLASS = 'absolute top-1/2 -right-6 -left-[11px] h-8 min-w-48 -translate-y-1/2';
+// The input's right padding (24 px slot - 1 px border) keeps the typed text clear of the cancel button, which the shared
+// Input's own px-2.5 cannot do.
 // eslint-disable-next-line shadcn/no-restyle -- the editor reserves the cancel slot inside the field (see above)
-const EDITOR_CLASS = 'absolute top-1/2 -right-6 -left-[11px] w-auto min-w-0 -translate-y-1/2 pr-5.75';
+const EDITOR_CLASS = 'min-w-0 pr-5.75';
 
 export function InlineEditField(props: InlineEditFieldProps) {
   const { label, value, version, canEdit, emptyText, renderValue, maxLength, errorText, className } = props;
@@ -68,14 +73,17 @@ export function InlineEditField(props: InlineEditFieldProps) {
   function onReadClick(event: MouseEvent<HTMLDivElement>) {
     const target = event.target;
     if (event.defaultPrevented || !(target instanceof Element) || !event.currentTarget.contains(target)) return;
-    if (target.closest(INTERACTIVE_DESCENDANT) || window.getSelection()?.isCollapsed === false) return;
+    // Only an interactive element inside the value counts; a clickable host around the field must not block opening.
+    const interactive = target.closest(INTERACTIVE_DESCENDANT);
+    if ((interactive && event.currentTarget.contains(interactive)) || window.getSelection()?.isCollapsed === false) return;
     open();
   }
 
   function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
     if (event.defaultPrevented) return;
     if (!edit) {
-      if (event.key === 'F2' || (event.key === 'Enter' && event.target !== pencilRef.current)) {
+      // Enter stays with the pencil button and with links inside the value, which activate natively.
+      if (event.key === 'F2') {
         event.preventDefault();
         open();
       }
@@ -96,52 +104,55 @@ export function InlineEditField(props: InlineEditFieldProps) {
         {!edit && <span aria-hidden className={BOX_CLASS} />}
         <div className="relative min-w-0 flex-1">
           {/* The pencil supplies the keyboard control. Clicking the value is a pointer shortcut. */}
-          <div className={cn('min-w-0 text-sm break-keep', valueClass, edit && 'invisible')} inert={edit !== null} onClick={edit ? undefined : onReadClick}>
+          <div className={cn('min-w-0 break-keep', valueClass, edit && 'invisible')} inert={edit !== null} onClick={edit ? undefined : onReadClick}>
             {reader}
           </div>
           {edit && (
-            <Input
-              ref={inputRef}
-              className={EDITOR_CLASS}
-              type="text"
-              inputSize="toolbar"
-              aria-label={labelText}
-              aria-busy={busy || undefined}
-              aria-invalid={!!feedback || undefined}
-              aria-describedby={error ? feedbackId : undefined}
-              maxLength={maxLength}
-              readOnly={locked}
-              value={edit.text}
-              onChange={event => change(event.currentTarget.value)}
-              onCompositionStart={ime.onCompositionStart}
-              onCompositionEnd={ime.onCompositionEnd}
-              onKeyDown={event => {
-                if (event.defaultPrevented) return;
-                if (ime.isComposingEnter(event)) {
-                  event.stopPropagation();
-                  return;
-                }
-                if (event.key === 'Enter') {
-                  event.preventDefault();
-                  settle({ type: 'commit', via: 'enter' });
-                }
-              }}
-              onBlur={event => {
-                if (event.relatedTarget instanceof Node && rootRef.current?.contains(event.relatedTarget)) return;
-                settle({ type: 'commit', via: 'blur' });
-              }}
-            />
+            <div className={EDITOR_FRAME_CLASS}>
+              <Input
+                ref={inputRef}
+                className={EDITOR_CLASS}
+                type="text"
+                inputSize="toolbar"
+                aria-label={labelText}
+                aria-busy={busy || undefined}
+                aria-invalid={!!feedback || undefined}
+                aria-describedby={error ? feedbackId : undefined}
+                maxLength={maxLength}
+                readOnly={locked}
+                value={edit.text}
+                onChange={event => change(event.currentTarget.value)}
+                onCompositionStart={ime.onCompositionStart}
+                onCompositionEnd={ime.onCompositionEnd}
+                onKeyDown={event => {
+                  if (event.defaultPrevented) return;
+                  if (ime.isComposingEnter(event)) {
+                    event.stopPropagation();
+                    return;
+                  }
+                  if (event.key === 'Enter') {
+                    event.preventDefault();
+                    settle({ type: 'commit', via: 'enter' });
+                  }
+                }}
+                onBlur={event => {
+                  if (event.relatedTarget instanceof Node && rootRef.current?.contains(event.relatedTarget)) return;
+                  settle({ type: 'commit', via: 'blur' });
+                }}
+              />
+              {edit.status === 'editing' && (
+                // Keeping the input focused on press makes a click on the button cancel before any blur can save (Safari and
+                // Firefox on macOS do not focus a button on click).
+                <Button type="button" size="icon-xs" variant="ghost" className={CANCEL_BUTTON_CLASS}
+                  aria-label={m('inlineEditCancel', { label: labelText })}
+                  onMouseDown={event => event.preventDefault()} onClick={() => settle({ type: 'cancel' })}>
+                  <X className="size-4" aria-hidden />
+                </Button>
+              )}
+            </div>
           )}
         </div>
-        {edit?.status === 'editing' && (
-          <span className={SLOT_CLASS}>
-            <Button type="button" size="icon-xs" variant="ghost" className={SLOT_BUTTON_CLASS}
-              aria-label={m('inlineEditCancel', { label: labelText })} onClick={() => settle({ type: 'cancel' })}>
-              <X className="size-4" aria-hidden />
-            </Button>
-          </span>
-        )}
-        {locked && <span className={SLOT_CLASS} aria-hidden />}
+        {edit && <span className={SLOT_CLASS} aria-hidden />}
         {!edit && (
           <span className={cn(SLOT_CLASS, 'opacity-0 group-hover/inline-edit:opacity-100 group-focus-within/inline-edit:opacity-100')}>
             <Button ref={pencilRef} type="button" size="icon-xs" variant="ghost" className={SLOT_BUTTON_CLASS}
@@ -173,6 +184,9 @@ export function InlineEditField(props: InlineEditFieldProps) {
             disabledReason={latestReady ? undefined : m(conflict.version === null ? 'inlineEditRefresh' : 'inlineEditLatestWaiting')}
             onClick={() => settle({ type: 'overwrite' })}>
             {m('inlineEditOverwrite')}
+          </Button>
+          <Button type="button" variant="ghost" size="toolbar" onClick={() => settle({ type: 'cancel' })}>
+            {m('inlineEditClose')}
           </Button>
         </div>
         {copy?.edit === conflict && <span role="status" className="text-xs">{m(copy.ok ? 'inlineEditCopied' : 'inlineEditCopyFailed')}</span>}

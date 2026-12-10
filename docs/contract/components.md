@@ -435,18 +435,18 @@ SDK `@ap/ui`는 도메인을 모르는 Tiptap JSON 편집·읽기를 제공한�
 
 세 형태가 한 조각이다. `InlineEditField`(짧은 값), `InlineEditBody`(서식 본문), `InlineEditList`(목록의 행을 그 자리에서 추가·수정·삭제, 예 근거 행). 조각은 `canEdit`, 읽기 렌더러, `onSave(value, { baseVersion })`를 받는다. 감사와 버전 관리는 메뉴의 기존 쓰기 경로에 그대로 있다. 기본 동작을 바꾸지 않는 선택 조각이며 메뉴가 쓸 때만 켜진다.
 
-- 들어가기: 값을 누른다(링크·멘션·첨부를 누른 경우와 글자를 선택하는 중은 제외). 포커스가 있을 때 Enter·F2, 또는 마우스를 올리거나 포커스를 두면 보이는 연필. 읽기 모양과 편집 모양은 같은 상자 치수를 써서 화면이 움직이지 않는다. 평소에 일반 글보다 더하는 것은 24px 연필 자리뿐이다. 글은 일반 글과 같은 x에서 시작하고 높이도 같다. 마우스를 올리거나 포커스를 두면 글 둘레에 옅은 상자가 깔리고(글 왼쪽 11px 바깥, `text-primary` 8% 바탕) 연필이 나타나며, 이 상자는 자리를 차지하지 않는다. 소비자는 값 왼쪽에 11px 여백을 두고 `overflow-hidden` 부모가 상자를 자르지 않게 한다.
+- 들어가기: 값을 누른다(링크·멘션·첨부를 누른 경우와 글자를 선택하는 중은 제외). 포커스가 연필에 있을 때 Enter, 필드 안 어디서든 F2(값 안 링크·단추에서 누른 Enter는 그 링크·단추가 받는다), 또는 마우스를 올리거나 포커스를 두면 보이는 연필. 읽기 모양과 편집 모양은 같은 상자 치수를 써서 화면이 움직이지 않는다. 평소에 일반 글보다 더하는 것은 24px 연필 자리뿐이다. 글은 일반 글과 같은 x에서 시작하고 높이도 같다. 마우스를 올리거나 포커스를 두면 글 둘레에 옅은 상자가 깔리고(글 왼쪽 11px 바깥, `text-primary` 8% 바탕) 연필이 나타나며, 이 상자는 자리를 차지하지 않는다. 소비자는 아래 «자리»의 간격을 두고 `overflow-hidden` 부모가 상자를 자르지 않게 한다. 글자 크기는 둘러싼 글에서 물려받고 `className`으로 바꾼다. 편집 입력은 14px이므로 14px 본문에서 쓴다.
 - 모달 `Dialog` 안에서는 쓰지 않는다. Radix는 Esc를 `document` 캡처 단계에서 먼저 받아 필드가 막기 전에 대화상자 전체를 닫으므로 필드의 Esc 취소가 닿지 않는다. 페이지와 비모달 패널(`DetailDrawer` 포함)에서 쓴다. «대화상자 위의 대화상자 금지»와 같은 방향이다.
-- 자리: 필드는 왼쪽에서 상자와 편집 입력이 글자 둘레로 약 11 px 번진다(글자 위치는 그대로). 같은 줄의 앞 요소(라벨·아이콘)와는 약 16 px 간격을 두거나 필드를 줄의 첫 요소로 둔다. 간격이 8 px이면 올렸을 때 상자가 앞 요소 끝 3 px을 덮고, 편집 중에는 앞 글자 끝이 입력 아래로 가린다(브라우저에서 잰 값, 캡처 `.review/CAPTURE-INLINE2.md`). 피드백 줄(오류·다시 시도·충돌)은 필드 안에 있어 이웃 요소를 8–24 px 밀 수 있으므로 필드를 자기 줄에 두는 배치를 권한다.
+- 자리: 필드는 왼쪽에서 상자와 편집 입력이 글자 둘레로 약 11 px 번진다(글자 위치는 그대로). 같은 줄의 앞 요소(라벨·아이콘)와는 약 16 px 간격을 두거나 필드를 줄의 첫 요소로 둔다. 간격이 8 px이면 올렸을 때 상자가 앞 요소 끝 3 px을 덮고, 편집 중에는 앞 글자 끝이 입력 아래로 가린다(브라우저에서 잰 값, 캡처 `.review/CAPTURE-INLINE2.md`). 편집 입력은 값이 짧거나 비어 있어도 최소 12rem(192px)까지 오른쪽으로 겹쳐 열리며 자리는 그대로다. 피드백 줄(오류·다시 시도·충돌)은 필드 안에 있어 이웃 요소를 8–24 px 밀 수 있으므로 필드를 자기 줄에 두는 배치를 권한다.
 - 저장 중·오류·충돌·재시도 줄은 값 바로 아래 같은 칸 안에 나오므로 옆에 놓인 보조 글(부제 등)을 아래로 밀고 충돌 비교 보기는 칸을 넓힌다. 옆 글이 흔들리면 안 되는 자리는 소비자가 값 칸을 자기 줄로 두고 보조 글을 다른 줄에 놓는다.
 - 편집 권한이 없으면 일반 글이다. 마우스를 올려도 상자와 연필이 없다.
 - 본문: 명시 저장, Ctrl/Cmd+Enter 저장, 포커스 이탈은 열어 둔다. Esc는 바뀐 게 없으면 바로 닫고 바뀌었으면 «작성 중인 내용을 버릴까요? [계속 작성] [버리기]»를 묻는다. 로컬 초안을 복원하면 «이전에 작성하던 내용을 불러왔습니다. [버리기]»를 알린다.
-- 충돌: 글을 남기고 «다른 사람이 먼저 수정했습니다.»와 «최신 내용 보기»(나란히), «내 내용 복사», «내 내용으로 저장»(새 버전 기준 명시 재저장)을 낸다.
+- 충돌: 글을 남기고 «다른 사람이 먼저 수정했습니다.»와 «최신 내용 보기»(나란히), «내 내용 복사», «내 내용으로 저장»(새 버전 기준 명시 재저장)을 낸다. «닫기»는 Esc처럼 쓴 글을 확인 없이 버리고 연필로 돌아간다.
 
 **공개 API (`@ap/components`, 6a-1)**
 
-- `InlineEditField`: `label: Text`, `value: string`, `canEdit: boolean`, `onSave: InlineEditSave`. 선택 속성은 `version?: string`, `emptyText?: Text`, `renderValue?: (value: string) => ReactNode`, `maxLength?: number`, `validate?: (value: string) => Text | undefined`, `errorText?: (result: InlineEditResult) => string`, `className?: string`.
-- `InlineEditSave`는 `(value: string, { baseVersion }) => Promise<InlineEditResult>`. 결과는 `outcome`과 선택 속성 `fieldErrors`, `version`, `message`, `retry`를 받는다. 진입 때 값과 기준 버전을 고정한다. Enter나 칸 밖으로 포커스가 옮겨가면 앞뒤 공백을 뺀 값이 달라졌을 때 저장한다. Esc는 초안을 바로 버리고 연필로 돌아간다. 편집 권한을 거두면 초안을 버리고 읽기 값으로 돌아간다.
+- `InlineEditField`: `label: Text`, `value: string`, `canEdit: boolean`, `onSave: InlineEditSave`. 선택 속성은 `version?: string`, `emptyText?: Text`, `renderValue?: (value: string) => ReactNode`, `maxLength?: number`(네이티브 속성이라 한도를 넘는 입력·붙여넣기는 말없이 잘린다. 안내가 필요하면 `validate`로 알린다), `validate?: (value: string) => Text | undefined`, `errorText?: (result: InlineEditResult) => string`, `className?: string`.
+- `InlineEditSave`는 `(value: string, { baseVersion }) => Promise<InlineEditResult>`. 결과는 `outcome`과 선택 속성 `fieldErrors`, `version`, `message`, `retry`를 받는다. 진입 때 값과 기준 버전을 고정한다. Enter나 칸 밖으로 포커스가 옮겨가면 앞뒤 공백을 뺀 값이 달라졌을 때 저장한다(오류가 떠 있으면 포커스 이탈은 다시 저장하지 않는다). Esc는 초안을 바로 버리고 연필로 돌아간다. 편집 권한을 거두면 초안을 버리고 읽기 값으로 돌아간다.
 - `InlineEditScope`는 같은 기록을 수정하는 칸을 감싼다. 한 번에 한 건만 보낸다. 자동 저장은 진입 때 잡은 버전에서 같은 범위의 확인된 저장을 따라간다. 이전 요청을 재시도해 받는 응답은 이미 확인한 최신 버전을 유지한다. 여러 칸에서 같은 `useMenuAction`을 쓰면 이 범위로 묶는다. 별도 기록 또는 세션·Scope 변경에는 새 React `key`로 범위를 교체한다. 단독 칸도 같은 경계로 교체한다.
 - 연필은 «<라벨> 수정»으로 읽히며 DOM 순서에 탭 정지 하나를 더한다. 편집 권한이 없으면 추가 탭 정지가 없다. 이전 리비전의 편집 가능 여부는 소비자가 정한다. 빈 값은 `emptyText` 또는 기본 빈 값 문구로 표시한다.
 - 성공하면 저장한 값을 먼저 보이고 조회가 따라오면 조회값을 표시한다. 소비자의 `useMenuAction.invalidates`가 조회를 갱신한다. 성공 알림은 소비자가 `useActionOutcome`에 결과를 전달한다. 예를 들어 `ok`를 `report({ ok: true, value }, { success, onError: () => {} })`로 전달한다. 실패 문구는 `errorText`에서 필드 오류 코드를 화면 문구로 바꾸어 돌려줄 수 있다. 응답을 확인할 수 없으면 입력을 잠그고 같은 요청의 `retry`만 허용한다.

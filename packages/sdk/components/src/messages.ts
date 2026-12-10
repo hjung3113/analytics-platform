@@ -832,6 +832,7 @@ export const COMPONENTS_MESSAGES = {
   inlineEditRefresh: { ko: '페이지를 새로 고쳐 최신 버전을 확인하세요.', en: 'Refresh the page to see the latest version.' },
   inlineEditCopy: { ko: '내 내용 복사', en: 'Copy my text' },
   inlineEditOverwrite: { ko: '내 내용으로 저장', en: 'Save my text' },
+  inlineEditClose: { ko: '닫기', en: 'Close' },
   inlineEditCopied: { ko: '내용을 복사했습니다.', en: 'Text copied.' },
   inlineEditCopyFailed: { ko: '내용을 복사하지 못했습니다.', en: 'Could not copy the text.' },
   inlineEditLatestLabel: { ko: '최신 내용', en: 'Latest text' },
