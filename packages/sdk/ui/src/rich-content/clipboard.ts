@@ -26,7 +26,7 @@ export function tsvOfSlice(slice: Slice, labels?: TableCopyLabels): string {
 
 export interface SpreadsheetClipboardOptions extends TableCopyLabels {
   surface: RichEditorSurface;
-  onPasteRefused?: (paste: LargePaste | undefined) => void;
+  onPasteRefused?: ((paste: LargePaste | undefined) => void) | undefined;
 }
 
 export const SpreadsheetClipboard = Extension.create<SpreadsheetClipboardOptions>({

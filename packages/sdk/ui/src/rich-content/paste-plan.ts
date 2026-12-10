@@ -13,7 +13,7 @@ export interface LargePaste { rowCount: number; sourceRowsOnly?: boolean; getTex
 type PastePlan =
   | { kind: 'default' }
   | { kind: 'insert'; tr: Transaction }
-  | { kind: 'refuse'; paste?: LargePaste };
+  | { kind: 'refuse'; paste?: LargePaste | undefined };
 
 const defaultPaste = { kind: 'default' } as const;
 // Bound generated HTML recovery text to the attachment service's 25 MiB upload limit.
