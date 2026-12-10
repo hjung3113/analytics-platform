@@ -2,6 +2,7 @@
 import { Mark, Node, type JSONContent } from '@tiptap/core';
 import type { DOMOutputSpec } from '@tiptap/pm/model';
 import { lowlight } from './highlight';
+import { imageLabel, type TableCopyLabels } from './node-labels';
 import { richContentOutline, type OutlineEntry } from './outline';
 export const PALETTE_TEXT_CLASSES: Record<string, string> = {
   default: 'text-text-primary', info: 'text-text-info-label', success: 'text-text-success-label', warning: 'text-text-warning-label', danger: 'text-text-danger-label',
@@ -34,7 +35,7 @@ export const OutlineNode = Node.create<{ entries: OutlineEntry[] }>({
 
 export const AttachmentImage = Node.create<{
   resolveAttachmentUrl: ((id: string) => string | null) | undefined;
-  label: ((id: string) => string) | undefined;
+  label: TableCopyLabels['resolveAttachmentName'];
 }>({
   name: 'image', group: 'block', atom: true, draggable: true,
   addOptions() { return { resolveAttachmentUrl: undefined, label: undefined }; },
@@ -44,7 +45,7 @@ export const AttachmentImage = Node.create<{
   renderHTML({ node }) {
     const id = String(node.attrs.id ?? '');
     const url = this.options.resolveAttachmentUrl?.(id);
-    const label = this.options.label?.(id) ?? 'attachment';
+    const label = imageLabel(id, this.options.label);
     if (!url) return ['div', { 'data-type': 'attachment-ref', 'data-attachment-id': id }, ['span', { class: 'attachment-icon' }, '📎'], ['span', { class: 'attachment-id' }, label]];
     return ['img', { src: url, alt: label, 'data-attachment-id': id, ...(node.attrs.width ? { width: node.attrs.width } : {}) }];
   },

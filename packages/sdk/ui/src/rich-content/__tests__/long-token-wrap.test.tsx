@@ -10,9 +10,11 @@ import { render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { RichContentRenderer, RichEditor } from '../../index';
 import type { TipTapDoc } from '../RichEditor.js';
+import { tableDocFromRows } from '../tsv';
 
 const LONG = `s3://synthetic/very/long/path/${'segment_without_breaks_'.repeat(6)}sample-01.log:184`;
 const doc: TipTapDoc = { type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text: LONG }] }] };
+const tableDoc = { type: 'doc', content: [tableDocFromRows([[LONG, 'short']])] } as TipTapDoc;
 const codeDoc: TipTapDoc = { type: 'doc', content: [{ type: 'codeBlock', content: [{ type: 'text', text: LONG }] }] };
 
 describe('long unbroken tokens wrap on every rich surface', () => {
@@ -26,6 +28,16 @@ describe('long unbroken tokens wrap on every rich surface', () => {
   it.each(['comment', 'internal-comment'] as const)('renders a code block inside the wrapping root on %s', surface => {
     const { container } = render(<RichContentRenderer doc={codeDoc} mode="internal" surface={surface} />);
     expect(container.querySelector('.rich-content pre')).toHaveTextContent(LONG);
+  });
+
+  it.each(['public-update', 'reporter-reply'] as const)('renderer root wraps a long token in a paragraph, a table cell and a code block on %s', surface => {
+    for (const long of [doc, tableDoc, codeDoc]) {
+      const { container, unmount } = render(<RichContentRenderer doc={long} mode={surface === 'public-update' ? 'reporter_visible' : 'internal'} surface={surface} />);
+      const root = container.querySelector('.rich-content');
+      expect(root).toHaveClass('wrap-anywhere');
+      expect(root).toHaveTextContent(LONG);
+      unmount();
+    }
   });
 
   it.each(['comment', 'voc-description', 'internal-comment'] as const)('editor content wraps anywhere on %s', async surface => {
