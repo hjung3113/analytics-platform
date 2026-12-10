@@ -7,7 +7,6 @@
 채택 결정이 아니다. 필요해지면 이슈로 올린다.
 
 - z-index/오버레이 스택 계약(Dropdown·Popover·Drawer·Modal·Palette·Toast).
-- 부품 전체를 한 상태씩 가로지르는 상태 갤러리(정상·빈값·권한 없음·긴 한글·부분 실패) — 미구현. 다시 열 조건: 시각 회귀 게이트 이슈를 열 때. 개별 상태 예제는 [SDK Storybook](../integration/platform-packages.md#6-경계-강제와-도구)(#2828)의 QueryView·OutcomeView 등 상태 페이지에서 본다. 자기 페이지가 없는 export와 이유는 Storybook «기초/문서 범위».
 - 시간역(timeDomain) 매핑 관리 화면 — 복수 설비 병합을 제공하면 필수.
 - 지연 완료·정정/backfill 후보 목록 화면.
 - 운영 이벤트 뷰어(적재 중단·mart 실패 — 원천이 확인한 사건만).
@@ -38,4 +37,3 @@
 | jira-voc-nexus | 이벤트 재처리 방지, 근거 제한 답변 | 로컬 POC |
 | vocpage | 알림 수신자·읽음·반복 억제, 목록/상세 UX | FeedbackOps와 중복 제외 |
 | system-survey | 임시저장·첨부·댓글 설문 흐름 | FeedbackOps Survey와 중복 |
-
