@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { StrictMode, useState } from 'react';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { House } from 'lucide-react';
@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { groupId, spaceId, type Text } from '@ap/contracts';
 import { PlatformPage } from '@ap/components';
 import { createRegistry, I18nProvider, PlatformLink, PlatformProvider, useI18n, useUnsavedGuard, type UnsavedGuardOptions } from '@ap/kernel';
+import { useFormSurface } from '@ap/ui';
 import { useHostPlatform } from '@ap/kernel/host';
 import { memoryStorage, noContext, testAdapter, testSession, testSpace } from '@ap/kernel/testing';
 import { AppShell } from '../../frame/AppShell';
@@ -235,5 +236,53 @@ describe('leave confirmation (06 §6.4, §26)', () => {
     await waitFor(() => expect(window.location.pathname).toBe('/mars/target'));
     expect(discard).toHaveBeenCalledTimes(1);
     await waitFor(() => expect(screen.getByRole('heading', { name: '대상', level: 1 })).toHaveFocus());
+  });
+});
+
+
+describe('FormSurface navigation', () => {
+  function WriteForm({ onDiscard }: { onDiscard: () => void }) {
+    const [value, setValue] = useState('');
+    const { navigate } = useHostPlatform();
+    const surface = useFormSurface({
+      values: value,
+      defaults: '',
+      onSubmit: () => {},
+      onClose: onDiscard,
+    });
+    function navigateAfterLocalExit() {
+      surface.requestExit();
+      queueMicrotask(() => navigate('/mars/target?v=1'));
+    }
+    return (
+      <form {...surface.formProps}>
+        <input aria-label="Write" value={value} onChange={event => setValue(event.target.value)} />
+        <button type="button" onClick={navigateAfterLocalExit}>Leave from form</button>
+        {surface.confirmation}
+      </form>
+    );
+  }
+
+  it('holds navigation and unload, and replaces a local question with one host question', async () => {
+    const session = testSession(['platform:view']);
+    const onDiscard = vi.fn();
+    render(<StrictMode><I18nProvider><PlatformProvider registry={registry} adapter={testAdapter({ session: () => session })}>
+      <AppShell><WriteForm onDiscard={onDiscard} /></AppShell>
+    </PlatformProvider></I18nProvider></StrictMode>);
+    const user = userEvent.setup();
+    await user.type(screen.getByRole('textbox', { name: 'Write' }), 'draft');
+    expect(window.dispatchEvent(new Event('beforeunload', { cancelable: true }))).toBe(false);
+    await user.click(screen.getByRole('button', { name: 'Leave from form' }));
+    expect(screen.getAllByRole('alertdialog', { hidden: true })).toHaveLength(1);
+    expect(dialog()).toHaveAccessibleName('작성 중인 내용을 버릴까요?');
+    expect(within(dialog()).getByRole('button', { name: '계속 작성' })).toHaveFocus();
+    expect(window.location.pathname).toBe('/mars/draft');
+    await user.click(within(dialog()).getByRole('button', { name: '계속 작성' }));
+    expect(screen.getByRole('textbox', { name: 'Write' })).toHaveValue('draft');
+    expect(onDiscard).not.toHaveBeenCalled();
+    await user.click(sidebarTarget());
+    await user.click(within(dialog()).getByRole('button', { name: '버리기' }));
+    expect(onDiscard).toHaveBeenCalledTimes(1);
+    expect(window.location.pathname).toBe('/mars/target');
   });
 });

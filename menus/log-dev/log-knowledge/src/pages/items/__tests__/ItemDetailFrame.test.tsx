@@ -7,7 +7,7 @@ import { testAdapter, testSession } from '@ap/kernel/testing';
 import type { ActionResponse, ApiResponse, FieldError, MenuAction, MenuQuery } from '@ap/contracts';
 import { CATALOG_MANAGE_PERMISSION, ITEM_PUBLISH_PERMISSION, type ItemActivityEntry, type ItemActivityParams, type ItemDetail as ItemDetailData, type ItemFile, type ItemRevision } from '../../../endpoints';
 import ItemDetail from '../ItemDetail';
-import { detailSection, knowledgeRegistry, property, treeWith } from '../../test-support';
+import { detailSection, ItemFormHost, knowledgeRegistry, property, treeWith } from '../../test-support';
 
 const registry = knowledgeRegistry(['knowledge:catalog-manage', 'knowledge:item-publish'], { description: { ko: '목적', en: 'Purpose' }, homeMenuId: 'log-knowledge-catalog', permission: CATALOG_MANAGE_PERMISSION });
 const user = { id: 'actor-reader-1', name: 'reader', title: { ko: '사용자', en: 'User' } };
@@ -151,7 +151,7 @@ afterEach(() => { cleanup(); restoreGeometry(); vi.restoreAllMocks(); });
 
 function mount(itemId = ITEM, search = '') {
   window.history.replaceState(null, '', `/log/knowledge/items/${itemId}?v=1${search}`);
-  render(treeWith({ registry, adapter, ui: <ItemDetail params={{ itemId }} />, slot: true, slotLabel: '상세 패널' }));
+  render(treeWith({ registry, adapter, ui: <ItemFormHost><ItemDetail params={{ itemId }} /></ItemFormHost>, slot: true, slotLabel: '상세 패널' }));
 }
 const slow = { timeout: 8000 };
 /** The menu's own conflict and wait answers of a state control (#3808 C2): the detail is re-read already, so neither asks for a refresh. */
@@ -288,7 +288,9 @@ describe('지식 Item 상세 frame (#3808)', () => {
     openVerification('검증됨');
     fireEvent.change(rationale(), { target: { value: '쓰다 만 사유' } });
     fireEvent.click(within(detailSection('리비전')).getByRole('button', { name: /r1/ }));
-    await act(async () => {});
+    const question = await screen.findByRole('alertdialog', { name: '작성 중인 내용을 버릴까요?' });
+    expect(url().get('rev')).toBeNull();
+    fireEvent.click(within(question).getByRole('button', { name: '계속 작성' }));
     expect(url().get('rev')).toBeNull();
     expect(rationale().value).toBe('쓰다 만 사유');
   });
@@ -301,7 +303,7 @@ describe('지식 Item 상세 frame (#3808)', () => {
     fireEvent.change(typed, { target: { value: '쓰다 만 사유' } });
     const cancel = within(controlOf('검증 상태 변경')).getByRole('button', { name: '취소' });
     fireEvent.click(cancel);
-    expect(await screen.findByRole('alertdialog', { name: '작성 중인 상태 변경을 버릴까요?' })).toBeTruthy();
+    expect(await screen.findByRole('alertdialog', { name: '작성 중인 내용을 버릴까요?' })).toBeTruthy();
     expect(typed.isConnected).toBe(true);
     fireEvent.click(screen.getByRole('button', { name: '계속 작성' }));
     await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());

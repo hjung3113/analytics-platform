@@ -28,6 +28,10 @@ Paths are relative to `packages/feature/screens/src/`.
 
 - When touched: Role Level-specific Home content, Managed System filtering, permission-limited summaries, deep links.
 
+## Invariants
+
+- **HOME-01** · `packages/feature/screens/src/features/home/permission-requests/PermissionRequestsScreen.tsx` · Treat opener-provided request values as clean until the user edits them · a linked prefill must not ask the user to discard an untouched form · check: `pnpm --filter @ap/platform-web exec vitest run src/__tests__/assembly/form-surface.test.tsx`
+
 ## Permission close-out contract
 
 - FO ADR-0066 accepts owner-scoped Permission Request detail from Home open-request rows (`OwnerPermissionRequestDialog`): same-ID pending edit, needs_more_info supplementation with the latest Admin question, and requester-only `요청 철회`.

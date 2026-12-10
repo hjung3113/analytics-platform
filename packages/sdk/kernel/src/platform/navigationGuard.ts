@@ -2,6 +2,10 @@ import type { MainUsageVia, Text } from '@ap/contracts';
 
 /** What a menu declares with `useUnsavedGuard` (ADR-0115). */
 export type UnsavedGuardOptions = {
+  /** Use the shared write-surface question when the host holds navigation. */
+  kind?: 'form';
+  /** Runs when navigation takes ownership of an exit confirmation. */
+  onRequest?: () => void;
   /** Detail line the shell shows next to the fixed consequence sentence; it never replaces it. */
   message?: string | Text;
   /**
@@ -17,6 +21,7 @@ export type UnsavedGuardOptions = {
 
 /** A navigation waiting for the person's answer. Exposed to the shell by `useLeaveRequest()` (`@ap/kernel/host`). */
 export type LeaveRequest = {
+  kind?: 'form';
   /** Label of the menu being opened, when the destination matches one. */
   destination: Text | null;
   /** The innermost dirty registrant's `message`, or null (the shell shows its default sentence; the consequence sentence is always shown). */
@@ -102,9 +107,12 @@ export function createNavigationGuard() {
     request(info: { change: AddressChange; destination: Text | null; via: LeaveRequest['via']; proceed: () => void }): LeaveRequest | null {
       const blockers = blockersFor(info.change);
       if (blockers.length === 0) return null;
-      const innermost = [...blockers].reverse().map(b => b.read().message).find(m => m !== undefined) ?? null;
+      const options = blockers.map(blocker => blocker.read()).reverse();
+      const innermost = options.find(option => option.message !== undefined)?.message ?? null;
+      const kind = options[0]?.kind;
       const view: LeaveRequest = {
         destination: info.destination, message: innermost, via: info.via,
+        ...(kind ? { kind } : {}),
         confirm: () => {
           if (request?.view !== view) return;
           confirming.add(view);
@@ -122,6 +130,7 @@ export function createNavigationGuard() {
         cancel: () => { if (request?.view === view) dropRequest(); },
       };
       request = { view, blockers };
+      for (const option of options) option.onRequest?.();
       notify();
       return view;
     },

@@ -33,10 +33,6 @@ export const COMPONENTS_MESSAGES = {
     en: 'Someone else changed the status. Refresh and try again.',
   },
   statusChangeError: { ko: '상태를 변경하지 못했습니다. 다시 시도하세요.', en: 'Could not change the status. Try again.' },
-  statusChangeDiscardTitle: { ko: '작성 중인 상태 변경을 버릴까요?', en: 'Discard this status change?' },
-  statusChangeDiscardMessage: { ko: '선택한 상태와 입력한 내용이 사라집니다.', en: 'The chosen status and what you entered will be lost.' },
-  statusChangeDiscardConfirm: { ko: '버리기', en: 'Discard' },
-  statusChangeDiscardKeep: { ko: '계속 작성', en: 'Keep editing' },
 
   // The value leads: the line truncates at its end, and the comparison base must stay visible (#2743 ②).
   statComparisonPrior: { ko: '이전 {value} · 전기 대비', en: 'Prior {value} · vs. prior period' },

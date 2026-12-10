@@ -1,5 +1,7 @@
 import {
   Button,
+  FormSurfaceSubmit,
+  useFormSurface,
   Callout,
   Dialog,
   DialogContent,
@@ -7,7 +9,6 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-  DirtyConfirmation,
   FieldLabel,
   FormField,
   Input,
@@ -21,7 +22,7 @@ import {
   useValidatedSubmit,
 } from '@ap/ui';
 import { useMutation } from '@tanstack/react-query';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 
 import { GLOSSARY } from '../../../lib/copy/glossary';
 import { MANAGED_SYSTEM_COPY } from '../../../lib/copy/managed-systems';
@@ -109,6 +110,7 @@ function OwnerSelect({
   knownTeamId,
   testId,
   reviewer = false,
+  disabled = false,
   managedSystemId,
   error,
 }: {
@@ -119,6 +121,7 @@ function OwnerSelect({
   knownTeamId?: string | undefined;
   testId: string;
   reviewer?: boolean;
+  disabled?: boolean;
   managedSystemId?: string;
   error?: string;
 }) {
@@ -131,6 +134,7 @@ function OwnerSelect({
         {reviewer ? MANAGED_SYSTEM_COPY.reviewerOptional : MANAGED_SYSTEM_COPY.ownerOptional}
       </FieldLabel>
       <Select
+        disabled={disabled}
         value={ownerSelectionValue(value)}
         onValueChange={(next) => onChange(parseOwnerSelection(next))}
       >
@@ -367,57 +371,23 @@ function EditDialog({
   onReregister: (target: ManagedSystemDto) => void;
   onSaved: () => Promise<void>;
 }) {
-  const [dirty, setDirty] = useState(false);
-  const [confirmOpen, setConfirmOpen] = useState(false);
-  return (
-    <>
-      <Dialog
-        open={target !== null}
-        onOpenChange={(open) => {
-          // Escape, the × button and an outside click all arrive here.
-          if (!open && dirty) setConfirmOpen(true);
-          else onOpenChange(open);
-        }}
-      >
-        <DialogContent
-          data-testid="ms-edit-dialog"
-          {...(onCloseAutoFocus ? { onCloseAutoFocus } : {})}
-        >
-          {target && (
-            <EditForm
-              key={target.id}
-              target={target}
-              onDirtyChange={setDirty}
-              onReregister={onReregister}
-              onSaved={onSaved}
-            />
-          )}
-        </DialogContent>
-      </Dialog>
-      <DirtyConfirmation
-        open={confirmOpen}
-        onConfirm={() => {
-          setConfirmOpen(false);
-          onOpenChange(false);
-        }}
-        onCancel={() => setConfirmOpen(false)}
-      />
-    </>
-  );
+  if (!target) return null;
+  return <EditForm key={target.id} {...{ target, onOpenChange, onCloseAutoFocus, onReregister, onSaved }} />;
 }
 
 function EditForm({
   target,
-  onDirtyChange,
+  onOpenChange,
+  onCloseAutoFocus,
   onReregister,
   onSaved,
 }: {
   target: ManagedSystemDto;
-  onDirtyChange: (dirty: boolean) => void;
+  onOpenChange: (open: boolean) => void;
+  onCloseAutoFocus: ((event: Event) => void) | undefined;
   onReregister: (target: ManagedSystemDto) => void;
   onSaved: () => Promise<void>;
 }) {
-  const ime = useImeEnterGuard();
   const isArchived = target.archived_at !== null;
   const [name, setName] = useState(target.name);
   const [externalKey, setExternalKey] = useState(target.external_key ?? '');
@@ -433,11 +403,6 @@ function EditForm({
       externalKey !== (target.external_key ?? '') ||
       ownerSelectionValue(owner) !== ownerSelectionValue(ownerSelection(target)) ||
       ownerSelectionValue(reviewer) !== ownerSelectionValue(ownerSelection(target, 'reviewer')));
-  useEffect(() => {
-    onDirtyChange(dirty);
-    return () => onDirtyChange(false);
-  }, [dirty, onDirtyChange]);
-
   const updateMutation = useMutation({
     mutationFn: async () => {
       const body: UpdateManagedSystemBody = {};
@@ -457,6 +422,7 @@ function EditForm({
       return updateManagedSystem(target.id, body);
     },
     onSuccess: async () => {
+      edit.markSaved();
       setError(null);
       await onSaved();
     },
@@ -468,9 +434,18 @@ function EditForm({
     },
   });
   // A blank name is caught on the field, focused, before the server's dialog-level rejection (#2574 variant a+c).
-  const edit = useValidatedSubmit<RegistryFormValues>({
+  const edit = useFormSurface<RegistryFormValues>({
+    modal: true,
+    onClose: () => onOpenChange(false),
+    values: { name, externalKey, owner, reviewer },
+    dirty,
+    disabledReason: name.trim() ? undefined : ADMIN_REGISTRY_COPY.nameRequired,
     validate: (values) => (values.name.trim() ? {} : { name: ADMIN_REGISTRY_COPY.nameRequired }),
-    onValid: () => updateMutation.mutate(),
+    onSubmitAttempt: () => setError(null),
+    onSubmit: async () => {
+      // The mutation's onError already publishes the field or form message.
+      await updateMutation.mutateAsync().catch(() => {});
+    },
   });
 
   const archiveMutation = useMutation({
@@ -486,22 +461,17 @@ function EditForm({
   });
 
   return (
-    <>
+    <Dialog open onOpenChange={edit.onOpenChange}>
+      <DialogContent data-testid="ms-edit-dialog" onOpenAutoFocus={edit.onOpenAutoFocus}
+        {...(onCloseAutoFocus ? { onCloseAutoFocus } : {})}>
       <DialogHeader>
         <DialogTitle>{target.name} 설정</DialogTitle>
         <DialogDescription>
           <span className="font-mono text-xs">managed-system/{target.slug}</span>
         </DialogDescription>
       </DialogHeader>
-      <form onKeyDown={ime.onKeyDown} onCompositionStart={ime.onCompositionStart} onCompositionEnd={ime.onCompositionEnd}
-        data-testid={`edit-managed-system-form-${target.slug}`}
-        className="space-y-3"
-        noValidate
-        onSubmit={(e) => {
-          setError(null);
-          edit.handleSubmit({ name, externalKey, owner, reviewer })(e);
-        }}
-      >
+      <form {...edit.formProps} data-testid={`edit-managed-system-form-${target.slug}`} className="space-y-3">
+
         <FormField id={`ms-edit-name-${target.slug}`} label="이름" required={!isArchived} requiredMark="text" error={edit.errors.name}>
           {(control) => (
             <Input
@@ -511,7 +481,7 @@ function EditForm({
                 setName(e.target.value);
                 edit.clearError('name');
               }}
-              readOnly={isArchived}
+              readOnly={isArchived || edit.pending}
               data-testid={`name-input-${target.slug}`}
             />
           )}
@@ -525,6 +495,7 @@ function EditForm({
           knownTeamId={target.default_owner_team_id ?? undefined}
           managedSystemId={target.id}
           {...(edit.errors.owner ? { error: edit.errors.owner } : {})}
+          disabled={edit.pending}
           testId={`edit-default-owner-${target.slug}`}
         />
         <OwnerSelect
@@ -536,6 +507,7 @@ function EditForm({
           knownTeamId={target.default_reviewer_team_id ?? undefined}
           managedSystemId={target.id}
           {...(edit.errors.reviewer ? { error: edit.errors.reviewer } : {})}
+          disabled={edit.pending}
           testId={`edit-default-reviewer-${target.slug}`}
           reviewer
         />
@@ -548,7 +520,7 @@ function EditForm({
                 setExternalKey(e.target.value);
                 edit.clearError('externalKey');
               }}
-              readOnly={isArchived}
+              readOnly={isArchived || edit.pending}
               data-testid={`external-key-input-${target.slug}`}
             />
           )}
@@ -574,7 +546,7 @@ function EditForm({
           ) : (
             <ArchiveConfirmButton
               name={target.name}
-              disabled={archiveMutation.isPending}
+              disabled={archiveMutation.isPending || edit.pending}
               onConfirm={() => archiveMutation.mutate()}
               testId={`archive-${target.slug}`}
             />
@@ -590,17 +562,15 @@ function EditForm({
               같은 슬러그로 재등록
             </Button>
           ) : (
-            <Button
-              type="submit"
-              disabled={updateMutation.isPending}
-              data-testid={`save-${target.slug}`}
-            >
+            <FormSurfaceSubmit {...edit.submitProps} data-testid={`save-${target.slug}`}>
               {GLOSSARY.save}
-            </Button>
+            </FormSurfaceSubmit>
           )}
         </DialogFooter>
       </form>
-    </>
+    </DialogContent>
+    {edit.confirmation}
+    </Dialog>
   );
 }
 

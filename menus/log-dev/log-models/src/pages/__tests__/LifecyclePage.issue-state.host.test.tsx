@@ -1,12 +1,14 @@
 // @vitest-environment jsdom
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import { within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Cpu } from 'lucide-react';
 import { createRegistry, I18nProvider, PlatformProvider } from '@ap/kernel';
 import { createFakeSavedViewStore, memoryStorage, settleQueries, testAdapter, testSession, useLeaveRequest } from '@ap/kernel/testing';
+import { KernelFormSurfaceHost } from '@ap/components';
 import { stubCompactTableGeometry } from '@ap/components/testing';
-import { DetailPanelSlotProvider, useDetailPanelSlotHost } from '@ap/ui';
+import { DetailPanelSlotProvider, FORM_SURFACE_MESSAGES, useDetailPanelSlotHost } from '@ap/ui';
 import { groupId, spaceId, type ActionResponse, type ApiResponse, type MenuAction, type MenuQuery, type PeopleSearch } from '@ap/contracts';
 import { manifests } from '../../index';
 import { GATE_DECIDE, ISSUE_CONTRIBUTE, ISSUE_LINK, ISSUE_TRIAGE, PROJECT_MANAGE, ROUND_MANAGE, type IssueActivityEntry, type IssueState, type Project, type RoundDetail, type ValidationIssueDetail } from '../../endpoints';
@@ -37,7 +39,11 @@ function DetailHost() { const slot = useDetailPanelSlotHost(); return <aside ref
 /** The shell's leave question, headless: shown while the Kernel holds a move for an unsaved edit. */
 function LeaveQuestion() {
   const request = useLeaveRequest();
-  return request && <div role="alertdialog" aria-label="떠나기 확인"><button type="button" onClick={request.cancel}>머무르기</button><button type="button" onClick={request.confirm}>변경 버리고 이동</button></div>;
+  if (request?.kind !== 'form') return null;
+  return <div role="alertdialog" aria-label={FORM_SURFACE_MESSAGES.title.ko}>
+    <button type="button" onClick={request.cancel}>{FORM_SURFACE_MESSAGES.keep.ko}</button>
+    <button type="button" onClick={request.confirm}>{FORM_SURFACE_MESSAGES.discard.ko}</button>
+  </div>;
 }
 let root: Root;
 let container: HTMLDivElement;
@@ -144,7 +150,7 @@ function mount(options: Options = {}) {
   window.history.replaceState(null, '', `/logDev/log-model-round/${ID}/${ID}?v=1&issue=${ISSUE}`);
   const savedViews = options.searchPeople ? { ...createFakeSavedViewStore(), searchPeople: options.searchPeople } : undefined;
   act(() => root.render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry} {...(savedViews ? { savedViews } : {})}><DetailPanelSlotProvider>
-    <LifecyclePage params={{ projectId: ID, roundId: ID }} /><DetailHost /><LeaveQuestion />
+    <KernelFormSurfaceHost><LifecyclePage params={{ projectId: ID, roundId: ID }} /><DetailHost /><LeaveQuestion /></KernelFormSurfaceHost>
   </DetailPanelSlotProvider></PlatformProvider></I18nProvider>));
   return server;
 }
@@ -191,6 +197,7 @@ function pasteComment(value: string) {
   act(() => { editor.dispatchEvent(event); });
 }
 const properties = () => find('[data-detail-region="properties"]');
+const stateChangeSubmit = (name: string) => within(find('form', properties())).getByRole('button', { name });
 /** The control a visible label names (the label may carry a required mark after the name). */
 function field(name: string, parent: ParentNode = properties()): HTMLInputElement {
   const label = [...parent.querySelectorAll('label')].find(l => l.textContent?.trim().startsWith(name) && l.htmlFor);
@@ -207,8 +214,8 @@ function visibleText(root: Element): string {
 }
 /**
  * jsdom has no layout. A browser moves focus off an element whose ancestor becomes `hidden` (the drawer then parks it on
- * itself), and `focus()` on an element under `hidden` does nothing; this models both. jsdom's `blur()` ignores a disabled
- * button, which a send leaves disabled, so focus is moved to the drawer directly.
+ * itself), and `focus()` on an element under `hidden` does nothing; this models both. If jsdom ignores the blur, move focus
+ * to the drawer directly.
  */
 function focusFixup() {
   const blurHidden = () => {
@@ -282,7 +289,7 @@ describe('issue state and assignee in the item detail (3763f)', () => {
     await waitFor(() => expect(radio('나', properties())).toBeTruthy());
     choose(radio('나', properties()));
     type(field('결정 사유'), '재현 확인 시작');
-    click(button('조사 중', find('form', properties())));
+    click(stateChangeSubmit('조사 중'));
 
     await waitFor(() => expect(find('[data-detail-region="activity"] ol[role="list"] > li:last-child').textContent).toContain('등록 → 조사 중'));
     expect(server.actions).toHaveLength(1);
@@ -322,7 +329,7 @@ describe('issue state and assignee in the item detail (3763f)', () => {
     const before = detailReads(server);
     let release!: () => void;
     server.detailGate = new Promise(done => { release = done; });
-    click(button('조사 중', find('form', properties())));
+    click(stateChangeSubmit('조사 중'));
 
     // LOG-09 (SDK CMP-16): while the re-read is pending, the drawer keeps the control mounted but hidden, and nothing of the
     // prior answer shows in any region.
@@ -344,7 +351,7 @@ describe('issue state and assignee in the item detail (3763f)', () => {
     expect(radio('나', properties()).getAttribute('aria-checked')).toBe('true');
 
     // The kept input goes again against the re-read version.
-    click(button('조사 중', find('form', properties())));
+    click(stateChangeSubmit('조사 중'));
     await waitFor(() => expect(server.actions).toHaveLength(2));
     expect(server.actions[1]).toMatchObject({ expectedVersion: '1', input: { toState: 'investigating', reason: '충돌 뒤에도 남을 사유', assigneeActorId: ID } });
   });
@@ -365,7 +372,7 @@ describe('issue state and assignee in the item detail (3763f)', () => {
     choose(radio('조사 중', properties()));
     await waitFor(() => expect(radio('나', properties())).toBeTruthy());
     choose(radio('나', properties()));
-    const submit = button('조사 중', find('form', properties()));
+    const submit = stateChangeSubmit('조사 중');
     act(() => submit.focus());
     const fixup = focusFixup();
     // The re-read answers after the control has settled, as on a slow server: the control is still hidden when it settles.
@@ -382,7 +389,8 @@ describe('issue state and assignee in the item detail (3763f)', () => {
       await act(async () => release());
       await waitFor(() => {
         expect(properties().closest('[hidden]')).toBeNull();
-        expect(document.activeElement).toBe(button(focusedName, properties()));
+        const expected = focusedName === '상태 변경' ? button(focusedName, properties()) : stateChangeSubmit(focusedName);
+        expect(document.activeElement).toBe(expected);
       });
     } finally { fixup.disconnect(); }
   });
@@ -560,7 +568,7 @@ describe('issue state and assignee in the item detail (3763f)', () => {
       await waitFor(() => expect(radio('나', properties())).toBeTruthy());
       choose(radio('나', properties()));
       type(field('결정 사유'), '실서버 순서 사유');
-      const submit = button('조사 중', find('form', properties()));
+      const submit = stateChangeSubmit('조사 중');
       act(() => submit.focus());
       let releaseDetail!: () => void;
       let releaseActivity!: () => void;
@@ -605,7 +613,7 @@ describe('issue state and assignee in the item detail (3763f)', () => {
     const form = find('form', properties());
     type(field('결정 사유', form), '합성 기각 사유');
     type(field('중복 항목', form), OTHER);
-    click(button('기각', form));
+    click(stateChangeSubmit('기각'));
     await waitFor(() => expect(properties().textContent).toContain(message));
   });
 
@@ -624,7 +632,7 @@ describe('issue state and assignee in the item detail (3763f)', () => {
     const form = find('form', properties());
     type(field('결정 사유', form), '합성 중복');
     type(field('중복 항목', form), typed);
-    click(button('기각', form));
+    click(stateChangeSubmit('기각'));
     if ('sent' in expected) {
       await waitFor(() => expect(server.actions).toHaveLength(1));
       expect(server.actions[0]).toMatchObject({ input: { toState: 'dismissed', duplicateOfIssueId: expected.sent } });
@@ -731,7 +739,7 @@ describe('people names and the assignee picker (3763i)', () => {
     click([...listbox().querySelectorAll<HTMLElement>('[role="option"]')].find(o => o.textContent?.includes('윤도현'))!);
     expect(field('담당').textContent).toContain('윤도현 (식각공정팀)');
     type(field('결정 사유'), '담당 지정');
-    click(button('조사 중', find('form', properties())));
+    click(stateChangeSubmit('조사 중'));
 
     await waitFor(() => expect(server.actions).toHaveLength(1));
     expect(server.actions[0]).toMatchObject({ action: 'logLifecycle.validationIssueChangeState', input: { toState: 'investigating', assigneeActorId: PICKED } });
@@ -761,9 +769,9 @@ describe('a typed state change is not dropped silently (rq11b Q45)', () => {
       ? click(button('취소', find('form', properties())))
       : act(() => { field('결정 사유').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); });
     leave();
-    await waitFor(() => expect(document.body.textContent).toContain('작성 중인 상태 변경을 버릴까요?'));
+    await waitFor(() => expect(document.body.textContent).toContain('작성 중인 내용을 버릴까요?'));
     click(button('계속 작성'));
-    await waitFor(() => expect(document.body.textContent).not.toContain('작성 중인 상태 변경을 버릴까요?'));
+    await waitFor(() => expect(document.body.textContent).not.toContain('작성 중인 내용을 버릴까요?'));
     expect(field('결정 사유').value).toBe('버리지 말아야 할 사유');
 
     leave();
@@ -773,12 +781,13 @@ describe('a typed state change is not dropped silently (rq11b Q45)', () => {
   });
 });
 
+const leaveQuestion = () => document.querySelector('[role="alertdialog"][aria-label="작성 중인 내용을 버릴까요?"]');
+
 describe('a typed state change holds the address (rq12 Q48)', () => {
   const issueRow = (id: string, title: string, displayNo: number) => ({ id, projectId: ID, firstRoundId: ID, title, reporterActorId: OTHER, createdAt: AT, lastActivityAt: AT, commentCount: 0, occurrenceCount: 0, roundCount: 0, displayNo, state: 'reported', assigneeActorId: null });
   const rows = () => [issueRow(ISSUE, '합성 항목', 12), issueRow(OTHER, '다른 항목', 13)];
   const issueParam = () => new URLSearchParams(window.location.search).get('issue');
   const table = () => find('[role="region"][aria-label="사람 등록 항목"]');
-  const leaveQuestion = () => document.querySelector('[role="alertdialog"][aria-label="떠나기 확인"]');
   const moves = {
     close: () => click(find('[role="dialog"] button[aria-label="상세 닫기"]')),
     'other row': () => click(button('다른 항목', table())),
@@ -803,7 +812,7 @@ describe('a typed state change holds the address (rq12 Q48)', () => {
     await moves[move]();
     await waitFor(() => expect(leaveQuestion()).not.toBeNull());
     expect(issueParam()).toBe(ISSUE);
-    click(button('머무르기'));
+    click(button('계속 작성'));
     await waitFor(() => expect(leaveQuestion()).toBeNull());
     expect(issueParam()).toBe(ISSUE);
     expect(field('결정 사유').value).toBe('옮기기 전에 쓴 사유');
@@ -821,7 +830,6 @@ describe('a typed state change holds the address (rq12 Q48)', () => {
 
 describe('a move off a typed state change is one write, its effect only when it lands (#3763 C1, C2)', () => {
   const issueParam = () => new URLSearchParams(window.location.search).get('issue');
-  const leaveQuestion = () => document.querySelector('[role="alertdialog"][aria-label="떠나기 확인"]');
   const dialog = (name: string) => [...document.querySelectorAll('[role="dialog"]')].find(node => node.getAttribute('aria-label') === name || node.querySelector('h2')?.textContent === name) ?? null;
   async function typedReason() {
     await waitFor(() => expect(button('상태 변경', properties())).toBeTruthy());
@@ -830,12 +838,12 @@ describe('a move off a typed state change is one write, its effect only when it 
     type(field('결정 사유'), '옮기기 전에 쓴 사유');
   }
 
-  it('«Gate 결정» asks first; «머무르기» keeps the issue and its reason, the discard closes it and opens the Gate', async () => {
+  it('«Gate 결정» asks first; «계속 작성» keeps the issue and its reason, the discard closes it and opens the Gate', async () => {
     mount({ permissions: [ISSUE_CONTRIBUTE, ISSUE_TRIAGE, GATE_DECIDE] });
     await typedReason();
     click(button('Gate 결정'));
     await waitFor(() => expect(leaveQuestion()).not.toBeNull());
-    click(button('머무르기'));
+    click(button('계속 작성'));
     await waitFor(() => expect(leaveQuestion()).toBeNull());
     expect(issueParam()).toBe(ISSUE);
     expect(field('결정 사유').value).toBe('옮기기 전에 쓴 사유');
@@ -843,21 +851,21 @@ describe('a move off a typed state change is one write, its effect only when it 
 
     click(button('Gate 결정'));
     await waitFor(() => expect(leaveQuestion()).not.toBeNull());
-    click(button('변경 버리고 이동'));
+    click(button('버리기'));
     await waitFor(() => expect(issueParam()).toBeNull());
     await waitFor(() => expect(dialog('Gate 결정')).not.toBeNull());
   });
 
-  it('a «항목 등록» kept out by «머무르기» does not come back when the drawer is closed later', async () => {
+  it('a «항목 등록» kept out by «계속 작성» does not come back when the drawer is closed later', async () => {
     mount();
     await typedReason();
     click(button('항목 등록'));
     await waitFor(() => expect(leaveQuestion()).not.toBeNull());
-    click(button('머무르기'));
+    click(button('계속 작성'));
     await waitFor(() => expect(leaveQuestion()).toBeNull());
     click(find('[role="dialog"] button[aria-label="상세 닫기"]'));
     await waitFor(() => expect(leaveQuestion()).not.toBeNull());
-    click(button('변경 버리고 이동'));
+    click(button('버리기'));
     await waitFor(() => expect(issueParam()).toBeNull());
     expect(dialog('항목 등록')).toBeNull();
   });

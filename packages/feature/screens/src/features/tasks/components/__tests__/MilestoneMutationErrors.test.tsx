@@ -161,7 +161,7 @@ describe('Milestone create idempotency', () => {
 
     await user.click(submit);
 
-    expect(screen.getByText('제목을 입력해 주세요.')).toBeVisible();
+    expect(screen.getByText('제목을 입력해 주세요.', { selector: 'p' })).toBeVisible();
     expect(screen.queryByText('제목, 사유, 시스템, 시작일, 목표일을 입력해 주세요.')).toBeNull();
     expect(title).toHaveAttribute('aria-invalid', 'true');
     expect(title).toHaveFocus();
@@ -175,7 +175,7 @@ describe('Milestone create idempotency', () => {
     expect(screen.getByRole('textbox', { name: '이 마일스톤의 목적' })).toHaveAttribute('aria-invalid', 'true');
     expect(screen.getByLabelText('시작일')).toHaveAttribute('aria-invalid', 'true');
     expect(screen.getByLabelText('목표일')).toHaveAttribute('aria-invalid', 'true');
-    expect(screen.getByText('사유를 입력해 주세요.')).toBeVisible();
+    expect(screen.getByText('사유를 입력해 주세요.', { selector: 'p' })).toBeVisible();
     expect(screen.getByText('시작일을 선택해 주세요.')).toBeVisible();
     expect(screen.getByText('목표일을 선택해 주세요.')).toBeVisible();
   });
@@ -211,4 +211,27 @@ describe('Milestone create idempotency', () => {
     const retryKey = vi.mocked(createMilestone).mock.calls[1]?.[1];
     expect(retryKey).toBe(firstKey);
   });
+});
+
+it('announces a create failure beside the submit control', async () => {
+  vi.mocked(createMilestone).mockRejectedValue(new Error('temporary failure'));
+  renderCreatePanel();
+  fillRequiredCreateFields();
+  await userEvent.click(screen.getByRole('button', { name: '생성' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent(GENERIC_ERROR_MESSAGE);
+});
+
+it('replaces a create failure with the invalid field on retry', async () => {
+  vi.mocked(createMilestone).mockRejectedValue(new Error('temporary failure'));
+  renderCreatePanel();
+  fillRequiredCreateFields();
+  const submit = screen.getByRole('button', { name: '생성' });
+  await userEvent.click(submit);
+  expect(await screen.findByText(GENERIC_ERROR_MESSAGE)).toBeVisible();
+  const title = screen.getByRole('textbox', { name: '제목' });
+  await userEvent.clear(title);
+  await userEvent.click(submit);
+  expect(screen.queryByText(GENERIC_ERROR_MESSAGE)).toBeNull();
+  expect(title).toHaveFocus();
+  expect(createMilestone).toHaveBeenCalledTimes(1);
 });
