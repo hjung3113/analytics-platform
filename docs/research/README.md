@@ -23,3 +23,11 @@
 - [차트 드릴·묶음 축](archive/2026-10-21-chart-drill-grouped-axis.md) — #541 입력. 결정은 [ADR-0063](../adr/0063-consumer-owned-chart-pieces-and-unbounded-drill.md).
 - [DevKit 이슈 대조와 카탈로그 PoC](archive/2026-11-09-devkit-issue-audit-and-catalog-poc.md) — 설계는 [SDK 소비자 스킬 설계](../design/devkit-sdk-consumer-skill.md)가 소유.
 - [SDK 소비자 스킬 사용 전후 비교](archive/2026-11-10-sdk-consumer-skill-comparison.md) — 다시 여는 조건은 [ADR-0131](../adr/0131-sdk-consumer-skill-and-intent-table.md)이 소유.
+
+## reviews/
+
+`../reviews/`의 기록도 여기서 찾는다. 같은 규칙이다: 설계 출처가 아니고, 링크한 문서가 있을 때만 연다.
+
+- [URL·시각 상태 계약 그릴링](../reviews/2026-09-18-url-time-status-contract-grilling.md) — [Kernel 계약](../contract/kernel.md)이 근거·반례로 가리킨다.
+- [디자인 시스템 시각 리뷰](../reviews/2026-11-23-design-system-visual-review.md) — 화면별 시정 건(#2722–#2748 이슈 표).
+- `archive/`: [모던 웹 가이드 대조](../reviews/archive/2026-11-15-modern-web-guidance-scan.md)(#2214), [노코드 사용자 메뉴 리뷰](../reviews/archive/2026-11-23-nocode-user-menu-review.md)(결정은 [ADR-0176](../adr/0176-user-analysis-menu-one-definition-two-homes.md)).

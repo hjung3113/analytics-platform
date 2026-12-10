@@ -1,5 +1,7 @@
 # 업무 모듈은 한 원본을 두 호스트에 탑재하고, FeedbackOps 화면은 플랫폼 셸의 협업 공간에 모듈로 올린다
 
+> 과거 기록이다(#4007에서 `history/`로 옮김). 현행 결정은 대체한 ADR과 소유 계약 문서가 원본이다.
+
 상태: **Superseded by [ADR-0066](../0066-feedbackops-merges-into-platform.md) (2026-10-21)** — FeedbackOps는 두 호스트가 아니라 플랫폼에 합친다. 호스트 → 모듈 계약은 [ADR-0053](../0053-host-module-contract-v1.md)이 확정했다. 원 상태: **Proposed (2026-10-17)** — 선행 조사, 구현 안 함. 채택되면 [ADR-0027](../0027-feedbackops-stays-standalone-entry-links.md)을 대체하고, [ADR-0026](../0026-multi-workspace-app-boundaries-and-feedbackops-scoping.md)의 "FeedbackOps는 공간이 아니다"와 [ADR-0028](../0028-workspace-shell-launcher-pinned-feedbackops-global-utilities.md)의 "진입은 새 탭" 부분을 고친다. 그 전까지 ADR-0027이 유효하다. SDK 목표는 [ADR-0043](../0043-platform-sdk-is-the-app-contract-and-unified-framework.md)(2026-10-19)을 따른다 — 독립 호스트는 제품 책임이고 SDK는 제품을 import하지 않는다.
 - 결정자: 사용자 (미정)
 - Amended (2026-11-10, [ADR-0132](../0132-eqv-merges-into-platform.md)): equipment-visualization(EV)은 더 이상 다른 저장소가 아니다. 패키지는 `packages/eqv/*`, Studio는 `apps/eqv-studio`에 있다. 아래 «다른 저장소의 업무 모듈» 서술에서 EV는 FeedbackOps처럼 이 저장소 안 Consumer로 읽는다.

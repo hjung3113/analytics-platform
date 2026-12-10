@@ -53,11 +53,12 @@
 | 기능 화면 연결·운영 화면 탑재 | [기능 구현 가이드](agents/feature-implementation.md) | [feature-bridge](../packages/feature/bridge/AGENTS.md) | `packages/feature/bridge/src/feature` |
 | 플랫폼 계약 자동 검사(E2E) | [Kernel §6](contract/kernel.md)(§11·§17·§19·§22도 같은 계약) | [apps/platform-e2e](../apps/platform-e2e/AGENTS.md) | `apps/platform-e2e/tests/contract-chart.spec.ts` |
 | 모노레포 구조·빌드·CI | [패키지 경계](integration/platform-packages.md) | [tooling](../tooling/AGENTS.md) | `package.json` |
-| SDK 공개 API 변경·배포·외부 소비자 CI | [공개 API 하나를 더하는 순서](guides/sdk-public-api-change.md) | [tooling §SDK tools](../tooling/AGENTS.md#sdk-tools) | .github/scripts/classify-changes.mjs |
+| SDK 공개 API 변경·배포·외부 소비자 CI | [공개 API 하나를 더하는 순서](guides/sdk-public-api-change.md) | [tooling §SDK tools](../tooling/AGENTS.md#sdk-tools) | `.github/scripts/classify-changes.mjs` |
 | SDK 부품 미리 보기·Storybook 예제 추가 | [Storybook 운영 §6](integration/platform-packages.md#6-경계-강제와-도구) | [SDK components](../packages/sdk/components/AGENTS.md) | `tooling/storybook/src/foundations/coverage.mdx` |
 | 메뉴 작업의 SDK 부품 찾기(스킬) | [SDK Consumer 스킬 설계](design/devkit-sdk-consumer-skill.md) | [.agents](../.agents/README.md) | `.agents/skills/ap-sdk-consumer/SKILL.md` |
-| 설계 문서·결정 갱신 | [ADR 주제별 색인](adr/by-topic.md), ADR 없는 결정은 [05](overview/roadmap-and-open-questions.md) | [docs](AGENTS.md) | .github/scripts/check-doc-links.mjs |
+| 설계 문서·결정 갱신 | [ADR 주제별 색인](adr/by-topic.md), ADR 없는 결정은 [05](overview/roadmap-and-open-questions.md) | [docs](AGENTS.md) | `.github/scripts/check-doc-links.mjs` |
 | 적재 워커·가공 상태·운영 콘솔 모니터링 | [01 가공 상태 보고](architecture/architecture-and-data-contract.md#processing-status-report) | [docs](AGENTS.md) | 파서 저장소 `context_recognized_parser`(별도 레포) |
+
 ## 번호 약칭 → 파일
 
 본문의 "06 §6.4" 같은 약칭은 옛 번호 파일명이고 아래 표로 찾는다(10번은 없다).

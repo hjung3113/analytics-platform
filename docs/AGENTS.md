@@ -8,7 +8,7 @@ The source of product and platform contracts. Check here what is decided before 
 - `adr/`: decisions chosen among real alternatives, with reasons. Index: [adr/by-topic.md](adr/by-topic.md) (the one list, by topic, with status); format rules: [adr/README.md](adr/README.md). Detailed rules live in the owning document; the ADR links to it.
 - `guides/`: reader-specific step-by-step guides (usage and commands only; rules stay in the owning document, which the guide links to) — `first-menu-screen.md` (first menu screen), `standalone-start-kit.md` (start kit outside the repository), `sdk-public-api-change.md` (one public SDK export).
 - `adr/history/feedbackops/`, `design/history/feedbackops-prototype/`, `user-guide/history/feedbackops/` and the former local-development README are frozen references, not live design sources. Navigation and superseding decisions are indexed in `integration/feature-history.md`.
-- `research/` and `reviews/`: dated investigation and review records, not design sources. Opened only from a link in the document that relies on them; list: [research/README.md](research/README.md).
+- `research/` and `reviews/`: dated investigation and review records, not design sources. Opened only from a link in the document that relies on them; list for both: [research/README.md](research/README.md).
 
 ## ADR numbering
 
