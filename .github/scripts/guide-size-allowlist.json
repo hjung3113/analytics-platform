@@ -3,8 +3,8 @@
     "fileBytes": 10439
   },
   "apps/platform-api/src/modules/attachments/AGENTS.md": {
-    "fileBytes": 21369,
-    "invariantsBytes": 17350
+    "fileBytes": 22016,
+    "invariantsBytes": 17997
   },
   "apps/platform-api/src/modules/eqv/AGENTS.md": {
     "fileBytes": 8337
@@ -52,7 +52,7 @@
     "invariantsBytes": 4583
   },
   "packages/sdk/contract-schemas/AGENTS.md": {
-    "fileBytes": 14563
+    "fileBytes": 14579
   },
   "packages/sdk/kernel/AGENTS.md": {
     "fileBytes": 28345,
