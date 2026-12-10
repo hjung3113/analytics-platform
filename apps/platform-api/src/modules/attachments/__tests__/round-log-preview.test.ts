@@ -7,6 +7,7 @@ import { LOG_ARCHIVE_MAX_BYTES } from '@ap/contract-schemas/log-archive-inspecto
 import { describe, expect, it, vi } from 'vitest';
 
 import { HttpError } from '../../../lib/errors.js';
+import type { AttachmentReadInput } from '../parent-kinds.js';
 import { PREVIEW_BUDGET_MS } from '../preview-window.js';
 import { createAttachmentsService } from '../service.js';
 import { sheet, workbookZip, zipBytes } from './fixtures/preview-xlsx/workbook.js';
@@ -43,7 +44,7 @@ function fixture(options: {
     await storageHold;
     return { stream: Readable.from([archive]), mimeType: 'application/gzip', size: archive.length };
   });
-  const recordRead = vi.fn(async () => {
+  const recordRead = vi.fn(async (_input: AttachmentReadInput) => {
     await Promise.resolve();
     if (options.failAudit) throw new Error('audit failed');
     effects.push('audit committed');
@@ -68,11 +69,14 @@ function fixture(options: {
     }],
   });
   const entry = { attachmentId, entryName, contentSha256: sha(bytes), lineCount: 4, byteCount: bytes.length };
-  const read = (from = 2, { known = true } = {}) =>
-    service.previewRoundLogEntry({ actor, roundId, attachmentId, entry: known ? entry : undefined, window: { from, limit: 1 } });
-  const preview = () => options.xlsx
-    ? service.previewAttachment({ actor, parent, request: { attachmentId, from: 2, limit: 1 } })
-    : read();
+  const read = (from = 2, { known = true, ...requestOptions }: { known?: boolean; signal?: AbortSignal } = {}) =>
+    service.previewRoundLogEntry({ actor, roundId, attachmentId, entry: known ? entry : undefined, window: { from, limit: 1 }, ...requestOptions });
+  const preview = (signal?: AbortSignal) => {
+    const requestOptions = signal ? { signal } : {};
+    return options.xlsx
+      ? service.previewAttachment({ actor, parent, request: { attachmentId, from: 2, limit: 1 }, ...requestOptions })
+      : read(2, requestOptions);
+  };
   return {
     read, preview, get, recordRead, effects, order, assertCanRead,
     setDenied: (value: boolean) => { denied = value; },
@@ -94,6 +98,18 @@ it('commits exactly one body-free audit with the requested window before opening
 it('fails the read before opening storage when the audit fails', async () => {
   const { read, get } = fixture({ failAudit: true });
   await expect(read()).rejects.toThrow('audit failed');
+  expect(get).not.toHaveBeenCalled();
+});
+
+it('forwards the request signal to the audit and checks it again before opening storage', async () => {
+  const { preview, recordRead, get } = fixture();
+  const caller = new AbortController();
+  const reason = new Error('caller disconnected at audit commit');
+  recordRead.mockImplementationOnce(async () => { caller.abort(reason); });
+  await expect(preview(caller.signal)).rejects.toBe(reason);
+  expect(recordRead).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    signal: expect.objectContaining({ aborted: true, reason }),
+  }));
   expect(get).not.toHaveBeenCalled();
 });
 
@@ -147,6 +163,45 @@ async function withBothSlots(t: ReturnType<typeof fixture>, run: (unblock: () =>
 }
 
 describe.each(['Round', 'XLSX'] as const)('%s slot admission', kind => {
+  it('cancels a paused second judgment without auditing or opening storage', async () => {
+    const t = await queuedFixture(kind);
+    const following = await queuedFixture(kind);
+    const caller = new AbortController();
+    const reason = new Error('caller disconnected during judgment');
+    let finishJudgment!: () => void;
+    const judgment = new Promise<void>(resolve => { finishJudgment = resolve; });
+    t.assertCanRead.mockResolvedValueOnce(undefined).mockReturnValueOnce(judgment);
+    const cancelled = t.preview(caller.signal).catch((error: unknown) => error);
+    let finishStorage!: () => void;
+    following.holdStorage(new Promise<void>(resolve => { finishStorage = resolve; }));
+    const next: ReturnType<typeof following.preview>[] = [];
+    let opensWhilePaused: number | undefined;
+
+    try {
+      await vi.waitFor(() => expect(t.assertCanRead).toHaveBeenCalledTimes(2));
+      caller.abort(reason);
+      if (kind === 'XLSX') {
+        expect(await cancelled).toBe(reason);
+        next.push(following.preview(), following.preview());
+        await vi.waitFor(() => expect(following.get).toHaveBeenCalled());
+        await setImmediate();
+        opensWhilePaused = following.get.mock.calls.length;
+      }
+      finishJudgment();
+      expect(await cancelled).toBe(reason);
+      if (kind === 'XLSX') {
+        await vi.waitFor(() => expect(following.get).toHaveBeenCalledTimes(2));
+      }
+      expect(t.recordRead).not.toHaveBeenCalled();
+      expect(t.get).not.toHaveBeenCalled();
+      if (kind === 'XLSX') expect(opensWhilePaused).toBe(1);
+    } finally {
+      finishJudgment();
+      finishStorage();
+      await Promise.allSettled([cancelled, ...next]);
+    }
+  });
+
   it('conceals access revoked while queued and releases the denied slot', async () => {
     const t = await queuedFixture(kind);
     await withBothSlots(t, async unblock => {

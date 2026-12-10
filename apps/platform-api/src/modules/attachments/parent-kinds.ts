@@ -46,6 +46,7 @@ export interface AttachmentReadInput {
   via: AttachmentReadVia;
   /** The rows a preview asked for (#3807 c1); absent for a download. */
   window?: AttachmentReadWindow;
+  signal?: AbortSignal;
 }
 
 export interface AttachmentParentReader {
@@ -112,9 +113,10 @@ export function createAttachmentReadGate(readers: readonly AttachmentParentReade
     async judge(actor: AttachmentActor, row: AttachmentReadRow) {
       await judgedReader(actor, row);
     },
-    async admit(actor: AttachmentActor, row: AttachmentReadRow, via: AttachmentReadVia, window?: AttachmentReadWindow) {
+    async admit(actor: AttachmentActor, row: AttachmentReadRow, via: AttachmentReadVia, window?: AttachmentReadWindow, signal?: AbortSignal) {
       const reader = await judgedReader(actor, row);
-      await reader?.recordRead?.({ actor, attachmentId: row.id, row, via, ...(window ? { window } : {}) });
+      signal?.throwIfAborted();
+      await reader?.recordRead?.({ actor, attachmentId: row.id, row, via, ...(window ? { window } : {}), ...(signal ? { signal } : {}) });
     },
   };
 }

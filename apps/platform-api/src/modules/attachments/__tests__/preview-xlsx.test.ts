@@ -588,6 +588,42 @@ describe('XLSX preview resource guards', () => {
     }
   });
 
+  it('holds the slot until a late source finishes closing after the deadline', async () => {
+    const admission = createPreviewAdmission(1);
+    const opened = deferred<Readable>();
+    const closing = deferred<undefined>();
+    const finishClose = deferred<undefined>();
+    const source = new Readable({
+      read() {},
+      destroy(error, callback) {
+        closing.resolve(undefined);
+        void finishClose.promise.then(() => callback(error));
+      },
+    });
+    const openNext = vi.fn(async () => {
+      expect(source.closed).toBe(true);
+      return null;
+    });
+    const preview = previewXlsx({ openSource: () => opened.promise, window, admission, budgetMs: 30 });
+    let next: ReturnType<typeof previewXlsx> | undefined;
+    try {
+      await expect(preview).resolves.toEqual({ ok: false, code: 'preview.timeout' });
+      opened.resolve(source);
+      await closing.promise;
+      next = previewXlsx({ openSource: openNext, window, admission });
+      // Observe early admission without letting its callback reject before we can await it.
+      void next.catch(() => {});
+      await new Promise<void>(resolve => setImmediate(resolve));
+      expect(openNext).not.toHaveBeenCalled();
+      finishClose.resolve(undefined);
+      await expect(next).resolves.toEqual({ ok: false, code: 'preview.not_found' });
+    } finally {
+      opened.resolve(source);
+      finishClose.resolve(undefined);
+      await Promise.allSettled([preview, next]);
+    }
+  });
+
   it('counts worksheet output after the requested window is complete', async () => {
     const zip = workbookZip(['First']).file(first, sheet(
       '<row r="1"/><row r="2"/>' + `<row r="3"><c><v>${'x'.repeat(1024 * 1024)}</v></c></row>`,

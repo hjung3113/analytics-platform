@@ -36,4 +36,26 @@ describe('recordAttachmentRead', () => {
       .rejects.toMatchObject({ code: 'permission.denied' });
     expect(record).not.toHaveBeenCalled();
   });
+
+  it('skips the audit insert if cancelled while starting the transaction', async () => {
+    const caller = new AbortController();
+    const reason = new Error('cancelled while starting transaction');
+    transaction.mockImplementationOnce(async fn => {
+      caller.abort(reason);
+      return fn(own);
+    });
+    const read = { actor, attachmentId: 'att-1', row, via: 'preview', signal: caller.signal } as const;
+    const outcome = await recordAttachmentRead(db, 'knowledge_item', read).catch((error: unknown) => error);
+    expect(record).not.toHaveBeenCalled();
+    expect(outcome).toBe(reason);
+  });
+
+  it('rejects the audit transaction before commit if cancelled during the insert', async () => {
+    const caller = new AbortController();
+    const reason = new Error('cancelled during audit insert');
+    record.mockImplementationOnce(async () => { caller.abort(reason); });
+    const read = { actor, attachmentId: 'att-1', row, via: 'preview', signal: caller.signal } as const;
+    await expect(recordAttachmentRead(db, 'knowledge_item', read)).rejects.toBe(reason);
+    expect(record).toHaveBeenCalledOnce();
+  });
 });

@@ -150,10 +150,13 @@ A preview of a validation issue's file is the `logLifecycle.issueAttachmentPrevi
 
 The read gate's `judge` checks parent visibility and `admit` checks visibility and commits the read audit when the
 parent kind requires one. Round log and XLSX previews call `judge` before any metadata refusal or slot wait. Once
-inside the slot, they call `admit` immediately before opening storage. A denial at either judgment,
-a metadata refusal, or a timeout or cancellation in the queue leaves storage unopened and writes no read audit. A Round
-preview denied after the wait answers `preview.not_found` just like a missing reference. The slot stays occupied through
-cleanup. Text preview admits once for the probe and read under its deadline.
+inside the slot, they call `admit` immediately before opening storage. They check cancellation after the second judgment,
+before inserting the audit, before handing the transaction back for commit, and again before opening storage. Denial,
+metadata refusal and cancellation detected before commit leave zero committed audits and no storage opens. A cancellation
+after commit can leave the audit without a storage open. A Round preview denied after the wait answers `preview.not_found`
+just like a missing reference. The slot stays occupied until the admitted open settles and cleanup finishes. An XLSX request
+can answer at its deadline while the reader still owns the slot and closes any late stream. Text preview admits once for the
+probe and read under its deadline.
 
 VOC-level attachments require `getVocDetail` to return `kind: 'full'`. Comment attachments
 are authorized by VOC's `canReadConversationEntry` read seam, using the exact

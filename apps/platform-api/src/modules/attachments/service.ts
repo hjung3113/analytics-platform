@@ -462,7 +462,7 @@ export function createAttachmentsService(deps: AttachmentsServiceDeps) {
     window: AttachmentReadWindow,
     read?: { streamOwner: 'reader' },
   ) => async (signal: AbortSignal): Promise<Readable | null> => {
-    await gate.admit(actor, row, 'preview', window);
+    await gate.admit(actor, row, 'preview', window, signal);
     signal.throwIfAborted();
     return (await getStoredObject(row.storage_key, { signal, ...read }))?.stream ?? null;
   };
