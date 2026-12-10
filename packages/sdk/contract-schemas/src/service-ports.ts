@@ -123,7 +123,10 @@ export const deleteNoticeInputSchema = z.strictObject({ id: z.string().min(1), e
 export const restoreNoticeInputSchema = deleteNoticeInputSchema;
 
 export const logArchiveEntrySchema = z.strictObject({
-  name: z.string().min(1).max(LOG_ARCHIVE_ENTRY_NAME_MAX).regex(LOG_ARCHIVE_ENTRY_NAME_PATTERN),
+  name: z.string().min(1)
+    .refine(value => [...value].length <= LOG_ARCHIVE_ENTRY_NAME_MAX)
+    .regex(LOG_ARCHIVE_ENTRY_NAME_PATTERN)
+    .meta({ maxLength: LOG_ARCHIVE_ENTRY_NAME_MAX }),
   order: z.number().int().min(1).max(LOG_ARCHIVE_MAX_ENTRIES),
   sha256: sha256Schema,
   lineCount: z.number().int().nonnegative().max(LOG_ARCHIVE_ENTRY_MAX_BYTES),

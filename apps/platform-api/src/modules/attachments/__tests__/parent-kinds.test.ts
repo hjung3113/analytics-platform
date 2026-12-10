@@ -164,10 +164,10 @@ describe('download entitlement by parent kind', () => {
   });
 });
 
-// #3807 b (ADR-0182), rq7 Q29: `admitRead` is the one read gate. It judges the read by the row's parent kind and then
+// #3807 b (ADR-0182), rq7 Q29: The read gate's `admit` judges and audits byte reads. It judges the read by the row's parent kind and then
 // asks that kind's reader to record it, so no caller can take the verdict without the audit. A failed audit fails the
 // read; a kind without the hook reads as before.
-describe('admitRead', () => {
+describe('the read gate’s admit operation', () => {
   const actor = { actor_id: 'someone-else', workspace_id: WS, role_level: 'user' } as const;
   const issueReader = (calls?: string[], recordRead = vi.fn(async () => { calls?.push('recordRead'); })) => ({
     kind: 'validation_issue',
@@ -179,7 +179,7 @@ describe('admitRead', () => {
   it('judges the read, then records it once with the row and the via', async () => {
     const calls: string[] = [];
     const reader = issueReader(calls);
-    await expect(createAttachmentReadGate([reader])(actor, issueRow, 'download')).resolves.toBeUndefined();
+    await expect(createAttachmentReadGate([reader]).admit(actor, issueRow, 'download')).resolves.toBeUndefined();
     expect(calls).toEqual(['assertCanRead', 'recordRead']);
     expect(reader.recordRead).toHaveBeenCalledTimes(1);
     expect(reader.recordRead).toHaveBeenCalledWith({ actor, attachmentId: ATT, row: issueRow, via: 'download' });
@@ -187,19 +187,19 @@ describe('admitRead', () => {
 
   it('passes the via through, so a preview is recorded as a preview', async () => {
     const reader = issueReader();
-    await createAttachmentReadGate([reader])(actor, issueRow, 'preview');
+    await createAttachmentReadGate([reader]).admit(actor, issueRow, 'preview');
     expect(reader.recordRead).toHaveBeenCalledWith(expect.objectContaining({ via: 'preview' }));
   });
 
   it('fails the read when the audit write fails', async () => {
     const reader = issueReader(undefined, vi.fn(async () => { throw new Error('audit insert failed'); }));
-    await expect(createAttachmentReadGate([reader])(actor, issueRow, 'download')).rejects.toThrow('audit insert failed');
+    await expect(createAttachmentReadGate([reader]).admit(actor, issueRow, 'download')).rejects.toThrow('audit insert failed');
   });
 
   it('records nothing when the entitlement denies the read', async () => {
     const reader = issueReader();
     reader.assertCanRead.mockRejectedValueOnce(new HttpError('permission.denied', 'no'));
-    await expect(createAttachmentReadGate([reader])(actor, issueRow, 'download')).rejects.toMatchObject({ code: 'permission.denied' });
+    await expect(createAttachmentReadGate([reader]).admit(actor, issueRow, 'download')).rejects.toMatchObject({ code: 'permission.denied' });
     expect(reader.recordRead).not.toHaveBeenCalled();
   });
 
@@ -207,7 +207,7 @@ describe('admitRead', () => {
     const issue = issueReader();
     const round: AttachmentParentReader = { kind: 'validation_round', assertCanRead: vi.fn(async () => {}) };
     const roundRow = { ...link({ parent_kind: 'validation_round', parent_id: PARENT }), id: ATT };
-    await expect(createAttachmentReadGate([round, issue])(actor, roundRow, 'download')).resolves.toBeUndefined();
+    await expect(createAttachmentReadGate([round, issue]).admit(actor, roundRow, 'download')).resolves.toBeUndefined();
     expect(round.assertCanRead).toHaveBeenCalledTimes(1);
     expect(issue.assertCanRead).not.toHaveBeenCalled();
     expect(issue.recordRead).not.toHaveBeenCalled();

@@ -11,7 +11,10 @@ const id = z.guid();
 // Replace the entry name's start anchor with the attachment UUID and separator. JSON Schema emits
 // the pattern without flags, so UUID_SHAPE_SOURCE includes both cases.
 const fileRefPattern = new RegExp(`^${UUID_SHAPE_SOURCE}#${LOG_ARCHIVE_ENTRY_NAME_PATTERN.source.slice(1)}`);
-const fileRef = z.string().max(ROUND_LOG_FILE_REF_MAX).regex(fileRefPattern);
+const fileRef = z.string()
+  .refine(value => [...value].length <= ROUND_LOG_FILE_REF_MAX)
+  .regex(fileRefPattern)
+  .meta({ maxLength: ROUND_LOG_FILE_REF_MAX });
 export const roundLogEntryPreviewRequestSchema = z.strictObject({
   roundId: id,
   fileRef,

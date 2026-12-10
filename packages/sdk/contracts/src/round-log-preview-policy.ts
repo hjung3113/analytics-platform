@@ -1,5 +1,5 @@
 /** Shared wire and reader limits for an attachment preview. */
-export const ROUND_LOG_FILE_REF_MAX = 1024;
+export const ROUND_LOG_FILE_REF_MAX = 1024; // Unicode code points, as in JSON Schema maxLength.
 export const PREVIEW_MAX_ROWS = 500;
 export const PREVIEW_MAX_COLUMNS = 200;
 export const PREVIEW_MAX_CELL_CHARS = 2_000;
@@ -29,7 +29,7 @@ export type RoundLogEntryPreview = {
 };
 
 export function splitRoundLogFileRef(fileRef: string) {
-  if (fileRef.length > ROUND_LOG_FILE_REF_MAX) return null;
+  if ([...fileRef].length > ROUND_LOG_FILE_REF_MAX) return null;
   const separator = fileRef.indexOf('#');
   if (separator < 0) return null;
   return { attachmentId: fileRef.slice(0, separator), entryName: fileRef.slice(separator + 1) };

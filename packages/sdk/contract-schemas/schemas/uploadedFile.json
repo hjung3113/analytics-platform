@@ -46,9 +46,9 @@
         "type": "object",
         "properties": {
           "name": {
+            "maxLength": 987,
             "type": "string",
             "minLength": 1,
-            "maxLength": 987,
             "pattern": "^(?!\\/|[A-Za-z]:)(?!(?:[^/]*\\/)*\\.{1,2}(?:\\/|$))[^\\u0000-\\u001f\\u007f-\\u009f\\\\]+(?<!\\s)$"
           },
           "order": {

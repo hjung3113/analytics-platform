@@ -51,7 +51,7 @@ import {
 import { intakeLogArchive } from './log-archive.js';
 import { type DataFileIntakeArgs, intakeDataFile } from './data-file-intake.js';
 import { createPreviewResumeCodec } from './preview-resume.js';
-import { isTextPreviewExtension, previewText } from './preview-text.js';
+import { previewText } from './preview-text.js';
 import { PREVIEW_BUDGET_MS } from './preview-window.js';
 import { type PinnedLogEntry, previewRoundLogArchive } from './round-log-preview.js';
 import { previewXlsx } from './preview-xlsx.js';
@@ -60,7 +60,7 @@ import { insertAttachment } from './repo.js';
 import type { UploadIntakeProfile } from './upload-part.js';
 import type { AttachmentPreview, AttachmentPreviewErrorCode, AttachmentPreviewRequest, RoundLogEntryPreview, RoundLogPreviewRefusal } from '@ap/contract-schemas';
 import { dataFileExtension, TEXT_PREVIEW_DELIMITER_BY_EXTENSION } from '@ap/contract-schemas/data-file-policy';
-import type { RoleLevel } from '@ap/feature-shared';
+import type { AttachmentReadWindow, RoleLevel } from '@ap/feature-shared';
 
 export interface UploadAttachmentActor {
   actor_id: string;
@@ -327,7 +327,6 @@ export function createAttachmentsService(deps: AttachmentsServiceDeps) {
   // (a stale row: NoSuchKey / NotFound), which each read answers as its own not-found.
   async function getStoredObject(storageKey: string, read?: { signal: AbortSignal; range?: StorageReadRange; streamOwner?: 'reader' }): Promise<StorageGetResult | null> {
     const { signal, range } = read ?? {};
-    signal?.throwIfAborted();
     try {
       const got = signal ? await deps.storage.get(storageKey, range, signal) : await deps.storage.get(storageKey);
       // The XLSX reader owns closure even when storage delivers the stream after cancellation.
@@ -454,7 +453,19 @@ export function createAttachmentsService(deps: AttachmentsServiceDeps) {
   // The one read gate (rq7 Q29): entitlement by parent kind, then the kind's read audit. Every byte-returning read of
   // a stored attachment goes through it (`readUnlinkedUpload` reads only the caller's own unlinked upload, which has no
   // parent to judge or audit).
-  const admitRead = createAttachmentReadGate([vocParent, ...(deps.parents ?? [])]);
+  const gate = createAttachmentReadGate([vocParent, ...(deps.parents ?? [])]);
+
+  // Slot-holding readers call this after acquiring the slot.
+  const admittedOpen = (
+    actor: AttachmentActor,
+    row: AttachmentReadRow & { storage_key: string },
+    window: AttachmentReadWindow,
+    read?: { streamOwner: 'reader' },
+  ) => async (signal: AbortSignal): Promise<Readable | null> => {
+    await gate.admit(actor, row, 'preview', window);
+    signal.throwIfAborted();
+    return (await getStoredObject(row.storage_key, { signal, ...read }))?.stream ?? null;
+  };
 
   // ── downloadAttachment — PLAN-22 C4a ────────────────────────────────────
   //
@@ -472,7 +483,7 @@ export function createAttachmentsService(deps: AttachmentsServiceDeps) {
   //     original uploader.
   //   * Parent kind (#1451): a linked row is judged by the reader registered for its `parent_kind` (`voc`: built here;
   //     `validation_round`, `validation_issue`, `development_project`: injected by log-lifecycle; `knowledge_item`: by log-knowledge).
-  //     A kind with no reader is denied. `admitRead` asks readers with `recordRead` to audit before fetching bytes.
+  //     A kind with no reader is denied. `gate.admit` asks readers with `recordRead` to audit before fetching bytes.
   //   * Public arm (ADR-0110 decision 3): when the rules above deny, a VOC-body or `public_update`
   //     attachment of a VOC that passes the public read rule is permitted; reporter-reply and
   //     internal-comment attachments stay denied.
@@ -515,7 +526,7 @@ export function createAttachmentsService(deps: AttachmentsServiceDeps) {
     // 3. Entitlement by parent kind (#1451). `voc` keeps the operator/reporter rule first, then the public-read
     //    arm; any other kind is judged by its registered reader only; an unregistered kind is denied. A kind that
     //    audits its reads records this one before any byte leaves (ADR-0182); a failed audit row fails the read.
-    await admitRead(actor, row, 'download');
+    await gate.admit(actor, row, 'download');
 
     // 4. Stream from storage. Surface StorageUnavailableError as 502;
     //    NoSuchKey (stale row whose bytes are missing) as 404.
@@ -553,16 +564,14 @@ export function createAttachmentsService(deps: AttachmentsServiceDeps) {
          and intake_profile = 'log-archive' and sha256 is not null and not (${attachmentArchivedSql(sql`a`)})
     `);
     if (!row || !row.storage_key.startsWith(`${actor.workspace_id}/`)) return { ok: false, code: 'preview.not_found' };
-    // The manifest is immutable. Judge current Round visibility once for both its metadata and its bytes.
-    const metadataOnly = !entry || window.from > entry.lineCount;
-    await admitRead(actor, row, 'preview', window, { metadataOnly });
+    await gate.judge(actor, row);
     if (!entry) return { ok: false, code: 'preview.not_found' };
-    if (metadataOnly) return { ok: false, code: 'preview.line_out_of_range' };
+    if (window.from > entry.lineCount) return { ok: false, code: 'preview.line_out_of_range' };
     const { signal } = input;
     const read = await previewRoundLogArchive({
       filename: row.name, archiveSha256: row.sha256, archiveBytes: Number(row.size_bytes), entry, window, expiresAt,
       ...(signal ? { signal } : {}),
-      openSource: async signal => (await getStoredObject(row.storage_key, { signal }))?.stream ?? null,
+      openSource: admittedOpen(actor, row, window),
     });
     if (!read.ok) return read;
     const { ok: _ok, ...preview } = read;
@@ -576,9 +585,8 @@ export function createAttachmentsService(deps: AttachmentsServiceDeps) {
   //
   // One window of a stored data file, read on the server. Same row rules as download (active row,
   // storage-key workspace gate) plus the parent: the row must be linked to `parent`, so a caller previews a file only as
-  // part of the parent it has named; anything else is `preview.not_found`, before any judgment. Then the one read gate
-  // judges and audits the read with its window (`admitRead`, ATT-12) before the bytes are fetched; a refused read throws
-  // as on download, a failed audit fails the preview. Only then choose the reader by extension and require the hash the answer names.
+  // part of the parent it has named; anything else is `preview.not_found`, before any judgment. The gate judges access
+  // before metadata refusals or queueing, and admits a byte read with its window before storage opens (ATT-12, ATT-14).
   async function previewAttachment(input: PreviewAttachmentInput): Promise<PreviewAttachmentResult> {
     const expiresAt = performance.now() + PREVIEW_BUDGET_MS;
     const { actor, request, parent } = input;
@@ -606,22 +614,25 @@ export function createAttachmentsService(deps: AttachmentsServiceDeps) {
     const row = rows.rows[0];
     if (!row || !row.storage_key.startsWith(`${actor.workspace_id}/`)) return { ok: false, code: 'preview.not_found' };
 
-    await admitRead(actor, row, 'preview', { from: request.from, limit: request.limit });
-
     const extension = dataFileExtension(row.name);
-    if (!row.sha256 || !extension) return { ok: false, code: 'preview.unsupported' };
+    if (!row.sha256 || !extension) {
+      await gate.judge(actor, row);
+      return { ok: false, code: 'preview.unsupported' };
+    }
+    const window = { from: request.from, limit: request.limit };
     if (extension === '.xlsx') {
+      await gate.judge(actor, row);
       const read = await previewXlsx({
         window: request,
         ...(input.signal ? { signal: input.signal } : {}),
         ...(deps.log?.error ? { logError: deps.log.error } : {}),
         budgetMs: expiresAt - performance.now(),
-        openSource: async signal => (await getStoredObject(row.storage_key, { signal, streamOwner: 'reader' }))?.stream ?? null,
+        openSource: admittedOpen(actor, row, window, { streamOwner: 'reader' }),
       });
       if (!read.ok) return read;
       return { ok: true, preview: { attachmentId: row.id, sha256: row.sha256, ...read.window } };
     }
-    if (!isTextPreviewExtension(extension)) return { ok: false, code: 'preview.unsupported' };
+    await gate.admit(actor, row, 'preview', window);
     const file = { attachmentId: row.id, sha256: row.sha256, size: Number(row.size_bytes) };
     const delimiter = request.delimiter ?? TEXT_PREVIEW_DELIMITER_BY_EXTENSION[extension];
     const checkpoint = previewResume.decode(file, { ...request, delimiter });

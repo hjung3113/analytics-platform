@@ -40,7 +40,7 @@ export type LogArchiveRefusal = typeof LOG_ARCHIVE_REFUSALS[number];
 export type LogArchiveInspection = { ok: true; entries: LogArchiveEntry[] } | { ok: false; reason: LogArchiveRefusal };
 
 export function validLogArchiveEntryName(name: string): boolean {
-  return name.length <= LOG_ARCHIVE_ENTRY_NAME_MAX && LOG_ARCHIVE_ENTRY_NAME_PATTERN.test(name);
+  return [...name].length <= LOG_ARCHIVE_ENTRY_NAME_MAX && LOG_ARCHIVE_ENTRY_NAME_PATTERN.test(name);
 }
 
 export function isLogArchiveEntries(value: unknown): value is LogArchiveEntry[] {

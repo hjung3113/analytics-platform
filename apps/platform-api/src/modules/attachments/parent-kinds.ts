@@ -10,8 +10,7 @@ import { HttpError } from '../../lib/errors.js';
 // uploader only; a row with a parent_id but no resolvable kind is denied.
 // `recordRead` (#3807 b, ADR-0182) is optional: a kind that audits every read of its files writes one body-free row per
 // download or preview. A kind without the hook (voc, validation_round) is read exactly as before.
-// `createAttachmentReadGate` builds `admitRead`, the one gate every byte-returning read goes through: it judges the read
-// and then records it when bytes will be read (rq7 Q29).
+// `createAttachmentReadGate` judges visibility alone or admits a byte read by judging it and committing its audit (rq7 Q29).
 //
 // `voc` is the first parent (its reader is built by `vocAttachmentParent`, behaviour unchanged); `validation_round` is
 // the second and `validation_issue` the third; their readers are injected by the log-lifecycle module through
@@ -57,7 +56,7 @@ export interface AttachmentParentReader {
    */
   assertCanRead(input: { actor: AttachmentActor; row: AttachmentLinkRow }): Promise<void>;
   /**
-   * Records one read. Called only by `admitRead`, for a linked row of this kind, after `assertCanRead` resolved. When
+   * Records one read. Called only by the gate's `admit`, for a linked row of this kind, after `assertCanRead` resolved. When
    * it throws the read fails: no file of this kind is returned without its audit row.
    */
   recordRead?(input: AttachmentReadInput): Promise<void>;
@@ -91,24 +90,11 @@ export interface AttachmentReadRow extends AttachmentLinkRow {
   id: string;
 }
 
-/**
- * Admits one read of an attachment's bytes, or throws. Unlinked: the uploader only. Linked: the reader registered for
- * the row's kind judges it (none registered = denied), then its `recordRead`, when it has one, records the read with
- * `via` (and a preview's `window`). A failed audit rejects, so the caller fetches no bytes. A metadata-only refusal
- * still requires the parent's authorization and never proceeds to a byte read.
- */
-export type AdmitAttachmentRead = (
-  actor: AttachmentActor,
-  row: AttachmentReadRow,
-  via: AttachmentReadVia,
-  window?: AttachmentReadWindow,
-  options?: { metadataOnly: boolean },
-) => Promise<void>;
-
-/** Builds the read gate over the readers' registry; a duplicate kind throws as in `createAttachmentParentRegistry`. */
-export function createAttachmentReadGate(readers: readonly AttachmentParentReader[]): AdmitAttachmentRead {
+/** The same parent judgment protects both metadata refusals and audited byte reads. */
+export function createAttachmentReadGate(readers: readonly AttachmentParentReader[]) {
   const registry = createAttachmentParentRegistry(readers);
-  return async function admitRead(actor, row, via, window, options) {
+
+  async function judgedReader(actor: AttachmentActor, row: AttachmentReadRow) {
     const kind = attachmentParentKindOf(row);
     if (kind === null) {
       if (row.uploaded_by_actor_id !== actor.actor_id) {
@@ -119,7 +105,16 @@ export function createAttachmentReadGate(readers: readonly AttachmentParentReade
     const reader = registry.get(kind);
     if (!reader) throw new HttpError('permission.denied', 'attachment not accessible to caller');
     await reader.assertCanRead({ actor, row });
-    if (options?.metadataOnly) return;
-    await reader.recordRead?.({ actor, attachmentId: row.id, row, via, ...(window ? { window } : {}) });
+    return reader;
+  }
+
+  return {
+    async judge(actor: AttachmentActor, row: AttachmentReadRow) {
+      await judgedReader(actor, row);
+    },
+    async admit(actor: AttachmentActor, row: AttachmentReadRow, via: AttachmentReadVia, window?: AttachmentReadWindow) {
+      const reader = await judgedReader(actor, row);
+      await reader?.recordRead?.({ actor, attachmentId: row.id, row, via, ...(window ? { window } : {}) });
+    },
   };
 }
