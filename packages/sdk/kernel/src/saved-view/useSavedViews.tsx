@@ -65,7 +65,10 @@ export type SavedViews = {
   saveToSelected: () => Promise<SaveResult>;
   /** 저장본으로 되돌리기: re-applies the selected view's saved copy. */
   revertToSaved: () => Promise<SelectOutcome>;
-  remove: (id: string) => Promise<Result<null>>;
+  /** Returns the deletion receipt, or null for a legacy store. */
+  remove: SavedViewStore['remove'];
+  /** Undoes a deletion through the captured store, including after the initiating screen unmounts. */
+  restore: NonNullable<SavedViewStore['restore']>;
   setDefault: (id: string | null) => Promise<Result<null>>;
   /**
    * The shell's only write path for sharing, approval, migration and groups; same signatures as the store port, so a caller cannot send what the port would not take.
@@ -589,17 +592,25 @@ function useSavedViewController(
     return result;
   }, [enabled, support, selected, applied, anchor, store, gen, refresh, publishChange, slots, panelSlots, readSaveBlocks]);
   const revertToSaved = useCallback(async (): Promise<SelectOutcome> => selected ? apply(selected.view.id, 'selected') : { ok: false, reason: 'unavailable' }, [selected, apply]);
-  const remove = useCallback(async (id: string): Promise<Result<null>> => {
+  const remove = useCallback<SavedViews['remove']>(async (id, opts) => {
     const at = gen;
     if (!enabled || stale(at)) return OFF;
-    let answer: Awaited<ReturnType<typeof store.remove>>;
-    try { answer = await store.remove(id); } catch { return OFF; }
-    // The store may answer the deletion receipt; this hook's own contract stays «null» until the Undo wiring reads it (PR C).
-    const result: Result<null> = answer.ok ? { ok: true, value: null } : answer;
+    let result: Awaited<ReturnType<SavedViews['remove']>>;
+    try { result = await store.remove(id, opts); } catch { return OFF; }
     if (result.ok) publishChange();
     if (result.ok && !stale(at)) { if (live.current.selectedId === id) clearSelection(); refresh(); }
     return result;
   }, [enabled, store, gen, clearSelection, refresh, publishChange]);
+  const restore = useCallback<SavedViews['restore']>(async (id, opts) => {
+    if (!enabled || host.screenMode === 'pane' || !store.restore) return OFF;
+    let result: Awaited<ReturnType<SavedViews['restore']>>;
+    try { result = await store.restore(id, opts); } catch { return OFF; }
+    if (result.ok) {
+      publishChange();
+      refresh();
+    }
+    return result;
+  }, [enabled, host.screenMode, store, publishChange, refresh]);
   const setDefault = useCallback(async (id: string | null): Promise<Result<null>> => {
     const at = gen;
     if (!enabled || stale(at)) return OFF;
@@ -636,8 +647,8 @@ function useSavedViewController(
 
   return useMemo((): SavedViews => ({
     status, support: support ?? null, menuViews, conditionSets, defaultId, selected, state, unsupported, scopeExcluded, crossScopeSave, saveBlocked, readSaveBlocks,
-    select, clearSelection, saveAs, saveToSelected, revertToSaved, remove, setDefault, update, setVisibility, requestOfficial, withdraw, decide, revoke, createGroup, updateGroup, refresh,
-  }), [status, support, menuViews, conditionSets, defaultId, selected, state, unsupported, scopeExcluded, crossScopeSave, saveBlocked, readSaveBlocks, select, clearSelection, saveAs, saveToSelected, revertToSaved, remove, setDefault, update, setVisibility, requestOfficial, withdraw, decide, revoke, createGroup, updateGroup, refresh]);
+    select, clearSelection, saveAs, saveToSelected, revertToSaved, remove, restore, setDefault, update, setVisibility, requestOfficial, withdraw, decide, revoke, createGroup, updateGroup, refresh,
+  }), [status, support, menuViews, conditionSets, defaultId, selected, state, unsupported, scopeExcluded, crossScopeSave, saveBlocked, readSaveBlocks, select, clearSelection, saveAs, saveToSelected, revertToSaved, remove, restore, setDefault, update, setVisibility, requestOfficial, withdraw, decide, revoke, createGroup, updateGroup, refresh]);
 }
 const NOOP_SUBSCRIBE = () => () => {};
 const ZERO_SNAPSHOT = () => 0;

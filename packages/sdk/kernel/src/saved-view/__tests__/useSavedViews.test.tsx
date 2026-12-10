@@ -2,7 +2,7 @@ import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import { House } from 'lucide-react';
 import { lazy, Suspense, useLayoutEffect, useState, type ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { addressStateId, buildQuery, emptyGlobal, groupId, spaceId, type AddressStateStore, type MenuView, type MenuViewPanels, type SavedViewSupport } from '@ap/contracts';
+import { addressStateId, buildQuery, emptyGlobal, groupId, spaceId, type AddressStateStore, type MenuView, type MenuViewPanels, type SavedViewStore, type SavedViewSupport } from '@ap/contracts';
 import { I18nProvider, PlatformProvider, createRegistry, useSavedViewPanels, useSavedViewSupport, usePlatform, useUnsavedGuard, type MenuPlatform, type SavedViewPanelsOutcome } from '../../index';
 import { PaneScreenProvider, useHoldsPanels, useHostPlatform, useLeaveRequest, useMyMenus, useSavedViews, useShareArrival, type SavedViews } from '../../host';
 import type { EntryKey } from '../entry-decision';
@@ -56,6 +56,63 @@ it('is inactive without an injected store, and the store is a host value, not pa
   const _menu: MenuPlatform['savedViewStore'] = undefined;
   void _menu; void usePlatform;
 });
+describe('saved-view deletion receipts', () => {
+  it.each([{ id: 'l1', version: 2 }, null])('passes the store answer through (%j)', async receipt => {
+    const store = createFakeStore([L1]);
+    const answer = { ok: true, value: receipt } as const;
+    const remove = vi.spyOn(store, 'remove').mockResolvedValue(answer);
+    mount(store);
+    await waitFor(() => expect(views.status).toBe('ready'));
+    const options = { expectedVersion: 1, idempotencyKey: 'delete-key' };
+    await act(async () => { expect(await views.remove('l1', options)).toBe(answer); });
+    expect(remove).toHaveBeenCalledWith('l1', options);
+  });
+
+  const options = { expectedVersion: 2, idempotencyKey: 'restore-key' };
+  function withRestore() {
+    const store = createFakeStore([]);
+    const answer = { ok: true, value: { id: L1.id, version: 3, notRestored: 0 } } as const;
+    const restore = vi.fn<NonNullable<SavedViewStore['restore']>>(async () => {
+      store.rows.set(L1.id, { ...L1, version: answer.value.version });
+      return answer;
+    });
+    return { store: Object.assign(store, { restore }), restore, answer };
+  }
+
+  it('refreshes the mounted list after restore without selecting the view', async () => {
+    const { store, answer } = withRestore();
+    mount(store);
+    await waitFor(() => expect(views.status).toBe('ready'));
+    expect(views.conditionSets).toEqual([]);
+    await act(async () => { expect(await views.restore(L1.id, options)).toBe(answer); });
+    await waitFor(() => expect(views.conditionSets.map(item => item.denied ? item.id : item.view.id)).toEqual([L1.id]));
+    expect(views.selected).toBeNull();
+  });
+
+  it('publishes the restore after the initiating caller unmounts', async () => {
+    const { store, restore, answer } = withRestore();
+    const adapter = testAdapter({ session: () => session });
+    function Observer() { return <output aria-label="saved-view revision">{useMyMenus().revision}</output>; }
+    const tree = (shown: boolean) => <I18nProvider><PlatformProvider registry={registry} adapter={adapter} savedViews={store}>
+      {shown && <Probe />}<Observer />
+    </PlatformProvider></I18nProvider>;
+    const mounted = render(tree(true));
+    await waitFor(() => expect(views.status).toBe('ready'));
+    const undo = views.restore;
+    mounted.rerender(tree(false));
+    expect(screen.getByLabelText('saved-view revision')).toHaveTextContent('0');
+    await act(async () => { expect(await undo(L1.id, options)).toBe(answer); });
+    expect(restore).toHaveBeenCalledWith(L1.id, options);
+    expect(screen.getByLabelText('saved-view revision')).toHaveTextContent('1');
+  });
+
+  it('returns unavailable if the store has no restore capability', async () => {
+    mount(createFakeStore([]));
+    await waitFor(() => expect(views.status).toBe('ready'));
+    expect(await views.restore(L1.id, options)).toEqual({ ok: false, reason: 'unavailable' });
+  });
+});
+
 it('ignores a custom group returned by a store and refuses selecting it as a view', async () => {
   const group = { schemaVersion: 1, kind: 'custom-group', name: 'Targets', savedScopeId: 'S', target: { fixed: ['e1'] }, id: 'g1', ownerId: 'u1', version: 1, updatedAt: 1, visibility: { kind: 'private' }, approval: 'none' } as const;
   const store = createFakeStore([L1, group]);

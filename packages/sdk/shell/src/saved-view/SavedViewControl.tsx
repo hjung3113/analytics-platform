@@ -1,13 +1,14 @@
 import { PICK_FAILURE_KEYS, useSavedViewPickWarning, type PickFailure } from './useSavedViewPickWarning';
 import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import type { ApprovalRequestInfo, GroupMember, SavedViewSupport, Result, SavedView, SavedViewListItem, SavedViewStore, ViewVisibility } from '@ap/contracts';
+import { randomUuidV4, type ApprovalRequestInfo, type GroupMember, type SavedViewSupport, type Result, type SavedView, type SavedViewListItem, type SavedViewStore, type ViewVisibility } from '@ap/contracts';
 import { CONTEXT_LABELS, diagnoseSavedView, useActorLabels, useEquipmentAxes, useI18n, useMessages, type SavedViewDiagnosis } from '@ap/kernel';
 import { captureApplied, prepareSavedViewPreview, useAnalysisSelectionLabels, useHostPlatform, useMyMenus, useSavedViews, type SavedViews } from '@ap/kernel/host';
 import { DirtyConfirmation } from '@ap/ui';
-import { failureText, SaveViewDialog, ShareTargetPicker, ViewManagement, ViewSelector, type SaveViewDialogProps, type ShareGroupsState, type ShareTargetDraft, type ViewFilter, type ViewSelectorState } from '@ap/components';
+import { failureText, useWriteAttempts, SaveViewDialog, ShareTargetPicker, ViewManagement, ViewSelector, type SaveViewDialogProps, type ShareGroupsState, type ShareTargetDraft, type ViewFilter, type ViewSelectorState } from '@ap/components';
 import { SHELL_MESSAGES } from '../messages';
 import { QueryBarTools } from '../context/queryBarTools';
 import { OpenApprovalReview } from './approvalReview';
+import { savedViewDeleteResponse } from './saved-view-delete-response';
 import { isSaveShareAttempt, reduceSaveShare, type SaveShareAttempt, type SaveShareState } from './save-share-flow';
 
 const SHARE_HANDOFF_DELAY_MS = 0;
@@ -17,7 +18,7 @@ const SHARE_HANDOFF_DELAY_MS = 0;
  * Not the feature-bridge `savedViewsSlot` (a feature sidebar slot). Drawn only with an injected store, a `features.savedView` menu and its
  * registered support, and never inside a board pane. Every store write goes through `useSavedViews`; the shell reads groups, approval requests and people from the host store only.
  * The surface lives for one generation: when the store, session, revision, Scope, menu or support changes it is replaced, and anything a replaced or unmounted surface
- * still awaits (a write, a pick, a group) ends without a toast or state change. The hook returns a completed Result unchanged; showing it is this surface's job while it is alive.
+ * still awaits cannot update it. Delete success and Undo belong to the session toast stack and can outlive the selector.
  */
 export function SavedViewControl() {
   const { screenMode, savedViewStore, session, revision, scope, user, route } = useHostPlatform();
@@ -57,6 +58,7 @@ function shareApplied(view: SavedView, official: boolean, wanted: ViewVisibility
 function Ready({ views, store, support }: { views: SavedViews; store: Pick<SavedViewStore, 'get' | 'listGroups' | 'listApprovalRequests' | 'searchPeople' | 'listMyMenus'>; support: SavedViewSupport }) {
   const host = useHostPlatform();
   const { selectionRequest } = useMyMenus();
+  const { run: runDelete } = useWriteAttempts('saved-view-delete');
   const selectionLabel = useAnalysisSelectionLabels(host);
   const openReview = useContext(OpenApprovalReview);
   const reviewAttempt = useRef(0);
@@ -370,6 +372,43 @@ function Ready({ views, store, support }: { views: SavedViews; store: Pick<Saved
     : '';
   const noteTitle = [note, scopeFull].filter(Boolean).join('\n');
   const noteText = note && <span role="status" className="break-words text-xs text-text-secondary" title={noteTitle}>{note}</span>;
+  const deleteView = (id: string) => {
+    const item = entriesOf(items).find(entry => entry.view.id === id);
+    if (!item) return;
+    void runDelete(id, {
+      fingerprint: JSON.stringify([id, item.view.version]),
+      send: async idempotencyKey => {
+        const result = await views.remove(id, { idempotencyKey });
+        if (!result.ok) toast(fail(result.reason), { tone: 'warning' });
+        return savedViewDeleteResponse(result);
+      },
+      success: m('savedViewDeleted'),
+      undo: ({ data: receipt }) => {
+        if (receipt === null) return undefined;
+        let notRestored = 0;
+        return {
+          done: () => notRestored > 0 ? m('savedViewPartiallyRestored', { count: notRestored }) : m('savedViewRestored'),
+          run: async () => {
+            const result = await views.restore(id, { expectedVersion: receipt.version, idempotencyKey: randomUuidV4() });
+            if (result.ok) {
+              notRestored = result.value.notRestored;
+              return result;
+            }
+            switch (result.reason) {
+              case 'unavailable': throw new Error('Saved view restore not confirmed');
+              case 'conflict': return { ...result, detail: m(result.detail === 'name-collision' ? 'savedViewRestoreNameCollision' : 'savedViewRestoreChanged') };
+              case 'invalid': {
+                const refusal = { ok: false, reason: result.reason } as const;
+                return result.detail === 'not-found' ? { ...refusal, detail: m('savedViewRestoreMissing') } : refusal;
+              }
+              case 'forbidden': return { ...result, detail: m('savedViewRestoreForbidden') };
+            }
+          },
+        };
+      },
+    });
+  };
+
   const cross = views.crossScopeSave;
   // Context keys take this Scope's values; held panel sets do not, they are saved as the panels' inputs now are (#2862 R2862C-2 C5).
   const crossPanels = cross?.panelKeys ?? [];
@@ -405,7 +444,7 @@ function Ready({ views, store, support }: { views: SavedViews; store: Pick<Saved
         if (!result.ok) toast(fail(result.reason), { tone: 'warning' });
       } : undefined}
       onMakeDefault={id => { void views.setDefault(id).then(result => report(result, id === null ? m('savedViewDefaultCleared') : m('savedViewDefaultSet'))); }}
-      onDelete={id => { void views.remove(id).then(result => report(result, m('savedViewDeleted'))); }}
+      onDelete={deleteView}
       onRename={async (id, name) => {
         const item = entriesOf(items).find(entry => entry.view.id === id);
         // The row can leave the list while the dialog is open (a failed reread, lost access): the dialog keeps the draft and says so.

@@ -3,10 +3,10 @@ import userEvent from '@testing-library/user-event';
 import { House } from 'lucide-react';
 import { useLayoutEffect, useState, type ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { groupId, spaceId, type SavedViewSupport, type UsageEvent } from '@ap/contracts';
+import { groupId, spaceId, type SavedViewStore, type SavedViewSupport, type UsageEvent } from '@ap/contracts';
 import { I18nProvider, PlatformProvider, createRegistry, diagnoseSavedView, useSavedViewPanels, useSavedViewSupport, useUnsavedGuard } from '@ap/kernel';
 import { PaneQueryDraftProvider, PaneScreenProvider, useHostPlatform, useLeaveRequest } from '@ap/kernel/host';
-import { ToastProbe, createFakeSavedViewStore as createFakeViewStore, memoryStorage, noContext, testAdapter, testSavedView as viewOf, testSession, testSpace, testViewCapabilities as ALL, useTestSavedViewTableSlots, type FakeSavedViewStore as FakeViewStore } from '@ap/kernel/testing';
+import { ToastProbe, createFakeSavedViewStore as createFakeViewStore, memoryStorage, noContext, testAdapter, testSavedView as viewOf, testSession, testSpace, testViewCapabilities as ALL, useTestSavedViewTableSlots, useToastsForTest, type FakeSavedViewStore as FakeViewStore } from '@ap/kernel/testing';
 import { AppSidebar } from '../../frame/AppSidebar';
 import { GlobalContextBar } from '../../context/GlobalContextBar';
 import { AppShell } from '../../frame/AppShell';
@@ -48,6 +48,142 @@ const toasts = () => Array.from(screen.getByRole('list', { name: 'toasts', hidde
 const gateOf = () => { let release: () => void = () => {}; const promise = new Promise<void>(resolve => { release = resolve; }); return { promise, release }; };
 beforeEach(() => { support = baseSupport; vi.stubGlobal('localStorage', memoryStorage()); localStorage.setItem('platform:query-bar-collapsed:v1:u1:home', 'false'); /* these tests drive the open editor; the arrival default is pinned in QueryBar.test.tsx (#1892) */ vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} }); window.sessionStorage.clear(); });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); window.history.replaceState(null, '', '/'); });
+
+describe('saved view delete Undo', () => {
+  const deleted = { id: L1.id, version: 4 };
+  const uuidV4 = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+  function DeleteSurface() {
+    const [shown, setShown] = useState(true);
+    const toasts = useToastsForTest();
+    return <>
+      {shown && <GlobalContextBar />}
+      <button type="button" onClick={() => setShown(false)}>선택기 닫기</button>
+      {toasts.map(toast => toast.action && <button type="button" key={toast.id} onClick={toast.action.onAction}>{toast.action.label}</button>)}
+    </>;
+  }
+
+  async function pressDelete(user: ReturnType<typeof userEvent.setup>) {
+    if (!screen.queryByRole('list', { name: '뷰 목록' })) await user.click(selector());
+    await user.click(await screen.findByRole('button', { name: '포토 뷰 동작' }));
+    await user.click(await screen.findByRole('menuitem', { name: '삭제' }));
+    const dialog = await screen.findByRole('dialog', { name: '뷰 삭제' });
+    await user.click(within(dialog).getByRole('button', { name: '삭제' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: '뷰 삭제' })).toBeNull());
+  }
+
+  function openDelete() {
+    const store = createFakeViewStore([L1]);
+    const remove = vi.spyOn(store, 'remove').mockImplementation(async id => {
+      store.rows.delete(id);
+      return { ok: true, value: deleted };
+    });
+    const restore = vi.fn<NonNullable<SavedViewStore['restore']>>(async () => {
+      store.rows.set(L1.id, { ...L1, version: deleted.version + 1 });
+      return { ok: true, value: { id: L1.id, version: deleted.version + 1, notRestored: 0 } };
+    });
+    mount(Object.assign(store, { restore }), `/?scopeId=MEM&${period}&roomNames=PHOTO`, <DeleteSurface />);
+    return { user: userEvent.setup(), remove, restore };
+  }
+
+  async function pressUndo(user: ReturnType<typeof userEvent.setup>) {
+    await user.click(await screen.findByRole('button', { name: '되돌리기' }));
+  }
+
+  it('offers Undo and restores with the deletion version and a fresh UUIDv4', async () => {
+    const { user, remove, restore } = openDelete();
+    await pressDelete(user);
+    expect(toasts()).toContain('뷰를 삭제했습니다.');
+    await pressUndo(user);
+    expect(restore).toHaveBeenCalledExactlyOnceWith(L1.id, {
+      expectedVersion: deleted.version, idempotencyKey: expect.stringMatching(uuidV4),
+    });
+    const deleteKey = remove.mock.calls[0]?.[1]?.idempotencyKey;
+    expect(deleteKey).toMatch(uuidV4);
+    expect(restore.mock.calls[0]?.[1].idempotencyKey).not.toBe(deleteKey);
+    await waitFor(() => expect(toasts()).toContain('뷰를 되돌렸습니다.'));
+  });
+
+  it('sends only once when Delete is confirmed twice while sending', async () => {
+    const { user, remove } = openDelete();
+    const held = gateOf();
+    remove.mockImplementationOnce(async () => {
+      await held.promise;
+      return { ok: true, value: deleted };
+    });
+    try {
+      await pressDelete(user);
+      expect(remove).toHaveBeenCalledTimes(1);
+      await pressDelete(user);
+      expect(remove).toHaveBeenCalledTimes(1);
+    } finally {
+      await act(async () => { held.release(); });
+    }
+  });
+
+  it('warns after an unknown delete and retries with the same key', async () => {
+    const { user, remove } = openDelete();
+    remove.mockResolvedValueOnce({ ok: false, reason: 'unavailable' });
+    await pressDelete(user);
+    const warning = await screen.findByText('지금은 저장할 수 없습니다. 입력은 그대로이니 다시 시도하세요.');
+    expect(warning).toHaveAttribute('data-tone', 'warning');
+    expect(screen.queryByRole('button', { name: '되돌리기' })).toBeNull();
+    await pressDelete(user);
+    expect(remove).toHaveBeenCalledTimes(2);
+    const firstKey = remove.mock.calls[0]?.[1]?.idempotencyKey;
+    expect(firstKey).toMatch(uuidV4);
+    expect(remove.mock.calls[1]?.[1]?.idempotencyKey).toBe(firstKey);
+    expect(await screen.findByRole('button', { name: '되돌리기' })).toBeVisible();
+  });
+
+  it('announces a legacy null receipt without offering Undo', async () => {
+    const { user, remove } = openDelete();
+    remove.mockResolvedValueOnce({ ok: true, value: null });
+    await pressDelete(user);
+    expect(await screen.findByText('뷰를 삭제했습니다.')).toBeVisible();
+    expect(screen.queryByRole('button', { name: '되돌리기' })).toBeNull();
+  });
+
+  it.each([
+    ['conflict', 'name-collision', '같은 이름의 뷰가 이미 있어 되돌리지 못했습니다.'],
+    ['conflict', 'view-changed', '다른 곳에서 바뀌어 되돌리지 못했습니다.'],
+    ['invalid', 'not-found', '삭제한 기록이 더 이상 없습니다.'],
+    ['forbidden', undefined, '되돌릴 권한이 없습니다.'],
+  ] as const)('reports an Undo refusal for %s (%s)', async (reason, detail, message) => {
+    const { user, restore } = openDelete();
+    restore.mockResolvedValueOnce({ ok: false, reason, detail });
+    await pressDelete(user);
+    await pressUndo(user);
+    expect(await screen.findByText(`${message} 변경은 그대로 남아 있습니다.`)).toBeVisible();
+  });
+
+  it.each(['unavailable', 'throw'] as const)('reports unconfirmed Undo (%s)', async failure => {
+    const { user, restore } = openDelete();
+    if (failure === 'throw') restore.mockRejectedValueOnce(new Error('lost reply'));
+    else restore.mockResolvedValueOnce({ ok: false, reason: failure });
+    await pressDelete(user);
+    await pressUndo(user);
+    expect(await screen.findByText('되돌렸는지 확인하지 못했습니다. 화면을 새로 고쳐 확인해 주세요.')).toBeVisible();
+  });
+
+  it('announces the number of shares and defaults the restore skipped', async () => {
+    const { user, restore } = openDelete();
+    restore.mockResolvedValueOnce({ ok: true, value: { id: L1.id, version: 5, notRestored: 2 } });
+    await pressDelete(user);
+    await pressUndo(user);
+    expect(await screen.findByText('뷰를 되돌렸습니다. 공유·기본값 2건은 되돌리지 못했습니다.')).toBeVisible();
+  });
+
+  it('restores after the saved-view selector unmounts', async () => {
+    const { user, restore } = openDelete();
+    await pressDelete(user);
+    await user.click(screen.getByRole('button', { name: '선택기 닫기' }));
+    expect(screen.queryByRole('button', { name: /^저장된 뷰:/ })).toBeNull();
+    await pressUndo(user);
+    expect(restore).toHaveBeenCalledTimes(1);
+    expect(await screen.findByText('뷰를 되돌렸습니다.')).toBeVisible();
+  });
+});
 
 describe('saved view save blocks', () => {
   const reason = { ko: '패널 연결을 확인하세요.', en: 'Check the panel mapping.' };
