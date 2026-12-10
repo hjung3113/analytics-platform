@@ -165,7 +165,7 @@ VF 검토 스냅샷에 있는 단일 검사 또는 검사 그룹 단위의 검�
 _Avoid_: 자동 분류 행을 사람 결정과 같은 이름으로 부르는 것 — 출처를 함께 말한다.
 
 **항목 binding** (코드 `claimDigest`·`membershipDigest`·`evidenceDigest`·`ruleDigest`):
-사람이 로그 검증 항목을 보고 결정할 때 본 것을 가리키는 항목 단위 digest 넷. 현재 판의 같은 `item_id`에서 넷이 모두 같으면 결정은 판이 바뀌어도 유효하고, 하나라도 다르면 `stale`(«근거 변경 · 다시 결정»)이다. 판 단위 `snapshotDigest`·기록된 revision·추천·안정 키는 효력 조건이 아니다. 새 결정을 제출할 때의 `binding_stale` 검사만 revision과 `snapshotDigest`까지 다섯 digest 전부를 비교한다([ADR-0185](docs/adr/0185-vf-review-item-classes-recommendation-stable-key.md) 결정 14).
+사람이 로그 검증 항목을 보고 결정할 때 본 것을 가리키는 항목 단위 digest 넷. 현재 판의 같은 `item_id`에서 넷이 모두 같으면 결정은 판이 바뀌어도 유효하고, 하나라도 다르면 `stale`(«근거 변경 · 다시 결정»)이다. 판 단위 `snapshotDigest`·기록된 revision·추천·안정 키는 효력 조건이 아니다. 새 결정을 제출할 때의 `binding_stale` 검사만 revision과 다섯 digest(`snapshotDigest`와 항목 digest 넷) 전부를 비교한다([ADR-0185](docs/adr/0185-vf-review-item-classes-recommendation-stable-key.md) 결정 14).
 _Avoid_: 항목 digest 넷과 제출 binding(revision + 다섯 digest)을 같은 말로 쓰는 것.
 
 **이어진 결정** (영문 `carried decision`):
