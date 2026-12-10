@@ -1190,6 +1190,7 @@ describe('FilePreview row copy', () => {
       .mockResolvedValueOnce(textWindow([101]));
     mount(fetchWindow, { initialRange: { sheet: null, delimiter: 'comma', rowFrom: 1, rowTo: 101 } });
     await waitFor(() => expect(fetchWindow).toHaveBeenCalledTimes(2));
+    await screen.findByText('101행'); // The second window is on screen, not only requested: copying earlier answers that the rows are unreadable.
     fireEvent.click(screen.getByRole('button', { name: '행 복사' }));
 
     expect(execCommand).not.toHaveBeenCalled();
@@ -1242,6 +1243,7 @@ describe('FilePreview row copy', () => {
     expect(link).toHaveAttribute('href', href);
     expect(link).toHaveAttribute('download', file.name);
     await waitFor(() => expect(fetchWindow).toHaveBeenCalledTimes(2));
+    await screen.findByText('101행'); // The second window is on screen, not only requested: copying earlier answers that the rows are unreadable.
     fireEvent.click(screen.getByRole('button', { name: '행 복사' }));
     expect(await screen.findByText(/위의 ‘원본 내려받기’를 이용하세요/)).toBeVisible();
   });
