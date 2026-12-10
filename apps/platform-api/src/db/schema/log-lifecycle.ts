@@ -453,6 +453,8 @@ export const queueSettings = logLifecycleSchema.table(
     excerptRetentionDays: integer('excerpt_retention_days').notNull().default(90),
     /** The in-house opinion scale (#1778, ADR-0117 amendment 2): `{ grades: [{ key, label }], marks: [{ key, label }] }`, array order = display order. */
     opinionScale: jsonb('opinion_scale').notNull().default(sql`'{"grades":[],"marks":[]}'::jsonb`),
+    engineProfiles: text('engine_profiles').array().notNull().default(sql`'{}'::text[]`),
+    defaultEngineProfile: text('default_engine_profile'),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
     updatedBy: uuid('updated_by')
       .notNull()
@@ -463,6 +465,10 @@ export const queueSettings = logLifecycleSchema.table(
     leaseCheck: check('queue_settings_lease_check', sql`${t.leaseSeconds} between 30 and 3600`),
     limitCheck: check('queue_settings_immediate_limit_check', sql`${t.immediateLimit} between 0 and 50`),
     retentionCheck: check('queue_settings_retention_check', sql`${t.excerptRetentionDays} between 1 and 3650`),
+    engineProfilesCheck: check(
+      'queue_settings_engine_profiles_check',
+      sql`log_lifecycle.valid_engine_profiles(${t.engineProfiles}) and (${t.defaultEngineProfile} is null or ${t.defaultEngineProfile} collate "C" = any(${t.engineProfiles}))`,
+    ),
     opinionScaleCheck: check(
       'queue_settings_opinion_scale_check',
       sql`jsonb_typeof(${t.opinionScale}) = 'object' and jsonb_typeof(${t.opinionScale} -> 'grades') = 'array' and jsonb_typeof(${t.opinionScale} -> 'marks') = 'array' and jsonb_array_length(${t.opinionScale} -> 'grades') <= 12 and jsonb_array_length(${t.opinionScale} -> 'marks') <= 12`,

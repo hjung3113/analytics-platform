@@ -74,6 +74,10 @@ export function DetailDrawer(props: DetailDrawerProps) {
   const handedOff = useRef(false);
   // The trigger focused when this detail first opened; it outlives content remounts after a handoff, so a resumed detail still returns there.
   const opener = useRef<HTMLElement | null | undefined>(undefined);
+  useLayoutEffect(() => {
+    // Remember the opener before the portal mounts and a child can take initial focus.
+    if (opener.current === undefined) opener.current = document.activeElement as HTMLElement | null;
+  }, []);
   const host = useDetailPanelSlot({
     reveal: props.reveal,
     localExpansion: paneId != null,
@@ -165,8 +169,7 @@ function DetailContent({ identity, focusOnOpen, host, superseded, id: recordId, 
       clearTimeout(pendingRestoreTimer.current);
       pendingRestoreTimer.current = null;
     }
-    if (firstOpener.current === undefined) firstOpener.current = document.activeElement as HTMLElement | null;
-    const opener = returnFocusRef?.current ?? firstOpener.current;
+    const opener = returnFocusRef?.current ?? firstOpener.current ?? null;
     const openerFallback = returnFocusRef ? pageFallbackTarget(opener) : null;
     const available = (element: HTMLElement | null): element is HTMLElement => !!element?.isConnected
       && element !== document.body && !element.closest('[hidden], [inert], [aria-hidden="true"], :disabled');
@@ -194,7 +197,8 @@ function DetailContent({ identity, focusOnOpen, host, superseded, id: recordId, 
     // Arrival with focus= leaves the title focused (§26). Same-screen open still moves here.
     const claim = receivedHandover.current !== 'received' && (focusOnOpen ?? pageNavigation?.claimsDetailFocus() ?? true) && !paused.current;
     const ownsFocusReturn = () => !superseded.current && !paused.current;
-    if (claim && closeButton) focusInitialClose(closeButton);
+    // A child such as FormSurface can focus its first field while attaching its ref.
+    if (claim && closeButton && !panel.current?.contains(document.activeElement)) focusInitialClose(closeButton);
     return () => {
       if (!ownsFocusReturn()) return;
       const explicitReturn = returnFocusRef !== undefined || returnFocusLatest.current !== undefined;

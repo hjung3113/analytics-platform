@@ -3,9 +3,10 @@ import { createHash } from 'node:crypto';
 import { z } from 'zod';
 
 import { canonicalJson } from '../../platform-port/index.js';
+import { parseClaimFilter } from './claim-filter.js';
 import { vfArtifactRefField, vfBindingFields, vfInputFieldErrors, vfPositiveInteger, vfReasonCodeField } from './vf-review-snapshot.js';
 
-const claim = z.object({}).strict();
+const claim = z.object({ engineProfiles: z.unknown().optional() }).strict();
 const heartbeat = z.object({ attemptNo: vfPositiveInteger }).strict();
 const outcome = z.object({ outcome: z.enum(['succeeded', 'unchanged', 'failed']) });
 const result = z.discriminatedUnion('outcome', [
@@ -26,7 +27,15 @@ function parse<T>(schema: z.ZodType<T>, raw: unknown) {
   return { success: false as const, fields: parsed.error.issues.flatMap(vfInputFieldErrors) };
 }
 
-export const parseVfFollowupClaim = (raw: unknown) => parse(claim, raw);
+export function parseVfFollowupClaim(raw: unknown) {
+  const body = parse(claim, raw);
+  if (!body.success) return body;
+  const parsed = parseClaimFilter(body.data);
+  return parsed.ok
+    ? { success: true as const, data: parsed.filter }
+    : { success: false as const, fields: [parsed.field] };
+}
+
 export const parseVfFollowupHeartbeat = (raw: unknown) => parse(heartbeat, raw);
 
 export function parseVfFollowupResult(raw: unknown) {

@@ -4,9 +4,10 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import { BookOpen } from 'lucide-react';
 import type { ComponentProps, ReactNode } from 'react';
 import { groupId, menuPermission, spaceId, type Permission, type Text } from '@ap/contracts';
+import { KernelFormSurfaceHost } from '@ap/components';
 import { createRegistry, I18nProvider, PlatformProvider } from '@ap/kernel';
-import type { testAdapter } from '@ap/kernel/testing';
-import { DetailPanelSlotProvider, useDetailPanelSlotHost } from '@ap/ui';
+import { useLeaveRequest, type testAdapter } from '@ap/kernel/testing';
+import { DetailPanelSlotProvider, FORM_SURFACE_MESSAGES, useDetailPanelSlotHost } from '@ap/ui';
 import { manifests } from '../index';
 
 type SpaceOptions = { description: Text; homeMenuId: string; permission?: Permission };
@@ -45,6 +46,20 @@ export const treeWith = ({ registry, adapter, ui, slot = false, slotLabel, locat
 );
 
 export const mountWith = (options: MountWith) => render(treeWith(options));
+
+function FormLeaveQuestion() {
+  const request = useLeaveRequest();
+  if (request?.kind !== 'form') return null;
+  return <div role="alertdialog" aria-label={FORM_SURFACE_MESSAGES.title.ko}>
+    <button type="button" onClick={request.cancel}>{FORM_SURFACE_MESSAGES.keep.ko}</button>
+    <button type="button" onClick={request.confirm}>{FORM_SURFACE_MESSAGES.discard.ko}</button>
+  </div>;
+}
+
+/** The item tests that exercise address changes need the shell's guard and a leave presenter. */
+export function ItemFormHost({ children }: { children: ReactNode }) {
+  return <KernelFormSurfaceHost>{children}<FormLeaveQuestion /></KernelFormSurfaceHost>;
+}
 
 /** How long the detail helpers wait for a value to appear. */
 const DETAIL_WAIT = { timeout: 8000 };

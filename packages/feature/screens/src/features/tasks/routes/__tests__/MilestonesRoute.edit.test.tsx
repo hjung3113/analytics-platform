@@ -468,7 +468,7 @@ describe('MilestonesRoute fixup (#514 B2e)', () => {
     fireEvent.change(screen.getByLabelText('제목'), { target: { value: 'Draft to discard' } });
 
     fireEvent.click(screen.getByRole('button', { name: '패널 닫기' }));
-    expect(await screen.findByText('변경사항이 저장되지 않았습니다')).toBeInTheDocument();
+    expect(await screen.findByText('작성 중인 내용을 버릴까요?')).toBeInTheDocument();
     expect(screen.getByTestId('milestone-create-panel')).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: '계속 작성' }));
@@ -476,7 +476,7 @@ describe('MilestonesRoute fixup (#514 B2e)', () => {
     expect(screen.getByLabelText('제목')).toHaveValue('Draft to discard');
 
     fireEvent.click(screen.getByRole('button', { name: '패널 닫기' }));
-    fireEvent.click(await screen.findByRole('button', { name: '이동' }));
+    fireEvent.click(await screen.findByRole('button', { name: '버리기' }));
     await waitFor(() => {
       expect(screen.queryByTestId('milestone-create-panel')).not.toBeInTheDocument();
     });
@@ -827,13 +827,14 @@ describe('MilestonesRoute create cancel sync (Opus P3-3)', () => {
         </DetailPanelHost>
       </QueryClientProvider>,
     );
-    expect(await screen.findByText('변경사항이 저장되지 않았습니다')).toBeInTheDocument();
+    expect(await screen.findByText('작성 중인 내용을 버릴까요?')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '계속 작성' }));
     expect(screen.getByTestId('milestone-create-panel')).toBeInTheDocument();
 
     // Giving up on the draft closes the create; the panel must now show what
     // the URL says (param=MLS-1021), not the stale empty selection.
     fireEvent.click(screen.getByRole('button', { name: '취소' }));
+    fireEvent.click(await screen.findByRole('button', { name: '버리기' }));
 
     expect(screen.queryByTestId('milestone-create-panel')).not.toBeInTheDocument();
     expect(await screen.findByRole('heading', { name: 'SSO Stabilization' })).toBeInTheDocument();
@@ -871,7 +872,7 @@ describe('MilestonesRoute create archived deep-link default (F4 followup)', () =
     expect(vi.mocked(createMilestone)).not.toHaveBeenCalled();
     expect(screen.getByTestId('milestone-create-panel')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: '생성' })).toBeEnabled();
-    const systemError = screen.getByText('선택한 시스템을 사용할 수 없습니다. 다시 선택해 주세요.');
+    const systemError = screen.getByText('선택한 시스템을 사용할 수 없습니다. 다시 선택해 주세요.', { selector: 'p' });
     expect(systemError).toBeVisible();
     const systemSelect = screen.getByRole('combobox', { name: '시스템' });
     await waitFor(() => expect(systemSelect).toHaveFocus());
@@ -1384,7 +1385,7 @@ describe('MilestonesRoute title-dirty guard (R3)', () => {
 // completion is ignored (invalidation semantics aside, no stale UI
 // ownership); same-payload uncertain-retry idempotency is unchanged.
 describe('MilestonesRoute create session (R5)', () => {
-  it('disables the create controls while a submission is pending', async () => {
+  it.each(['click', 'shortcut'])('disables the create controls while a %s submission is pending', async method => {
     let resolveCreate!: (value: MilestoneDto) => void;
     vi.mocked(createMilestone).mockImplementationOnce(
       () =>
@@ -1397,8 +1398,11 @@ describe('MilestonesRoute create session (R5)', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '마일스톤 생성' }));
     expect(await screen.findByTestId('milestone-create-panel')).toBeInTheDocument();
+    expect(screen.getByRole('textbox', { name: '제목' })).toHaveFocus();
     await fillCreateForm(IDS.msPowerBi);
-    fireEvent.click(screen.getByRole('button', { name: '생성' }));
+    if (method === 'shortcut') {
+      fireEvent.keyDown(screen.getByLabelText('이 마일스톤의 목적'), { key: 'Enter', ctrlKey: true });
+    } else fireEvent.click(screen.getByRole('button', { name: '생성' }));
     await waitFor(() => expect(vi.mocked(createMilestone)).toHaveBeenCalledTimes(1));
 
     for (const label of [
@@ -1439,6 +1443,7 @@ describe('MilestonesRoute create session (R5)', () => {
 
     // Dismiss A (the Cancel action is an explicit UI decision), then open B.
     fireEvent.click(screen.getByRole('button', { name: '취소' }));
+    fireEvent.click(await screen.findByRole('button', { name: '버리기' }));
     await waitFor(() =>
       expect(screen.queryByTestId('milestone-create-panel')).not.toBeInTheDocument(),
     );

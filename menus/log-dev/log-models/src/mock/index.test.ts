@@ -64,7 +64,7 @@ describe('synthetic lifecycle screen fixture', () => {
     expect(read('requestDetail', { requestId: REQUEST_ID })).toMatchObject({ latestVerdict: 'incomplete' });
   });
   it('cancels without a reason and restores a queued request at its old position', () => {
-    const { data: { requestId: id } } = write('requestCreate', { roundId: ROUND_ID, priority: 2 })!;
+    const { data: { requestId: id } } = write('requestCreate', { roundId: ROUND_ID, priority: 2, engineProfileRef: 'Validator (synthetic)' })!;
     const detail = read('requestDetail', { requestId: id }) as RequestDetail;
     const cancel = logLifecycleActionsMock.find(a => a.spec.id === 'logLifecycle.requestCancel')!;
     const restore = logLifecycleActionsMock.find(a => a.spec.id === 'logLifecycle.requestRestore')!;
@@ -74,7 +74,7 @@ describe('synthetic lifecycle screen fixture', () => {
     expect(restore.version?.({ input: { id }, actor: 'admin', scopeId: null })).toBe('2');
     expect(read('requestDetail', { requestId: id })).toMatchObject({ state: 'cancelled', cancelReason: null });
     expect(write('requestRestore', { id })).toMatchObject({ data: { requestId: id, version: '3' }, version: '3' });
-    expect(read('requestDetail', { requestId: id })).toMatchObject({ state: 'queued', cancelReason: null, endedAt: null, createdAt: detail.createdAt, priority: 2 });
+    expect(read('requestDetail', { requestId: id })).toMatchObject({ state: 'queued', cancelReason: null, endedAt: null, createdAt: detail.createdAt, priority: 2, engineProfileRef: 'Validator (synthetic)' });
   });
 
   it('requires a reason for a claimed mock cancellation and refuses its restore', () => {

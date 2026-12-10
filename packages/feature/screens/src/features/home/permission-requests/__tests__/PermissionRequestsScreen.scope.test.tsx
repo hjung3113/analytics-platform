@@ -146,7 +146,7 @@ describe('새 권한 요청 — Site·공정', () => {
 
     await user.type(reasonBox(), 'Site 조회');
     await user.click(screen.getByRole('button', { name: '요청 보내기' }));
-    expect(await screen.findByText('Site를 선택하세요.')).toBeInTheDocument();
+    expect(await screen.findByText('Site를 선택하세요.', { selector: '[role=alert]' })).toBeInTheDocument();
     expect(posts()).toHaveLength(0);
 
     await choose(user, 'Site', 'SITE-B · Synthetic B');
@@ -191,6 +191,6 @@ it.each(['Site 전체 (이후 추가되는 공정 포함)', 'Site·공정'])('us
   await choose(user, '요청 대상', kind);
 
   expect(form.querySelector('[data-form-layout-summary]')).not.toBeInTheDocument();
-  expect(within(form).getByRole('button', { name: '요청 보내기' }).parentElement)
+  expect(within(form).getByRole('button', { name: '요청 보내기' }).closest('.border-t'))
     .toHaveClass('border-t', 'border-border-subtle');
 });

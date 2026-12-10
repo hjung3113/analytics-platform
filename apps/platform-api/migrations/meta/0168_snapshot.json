@@ -1,5 +1,5 @@
 {
-  "id": "677d5be5-23f1-4bce-8cde-5ab6abde8a11",
+  "id": "32615bb2-af76-4e12-8fd3-10735c07a3d6",
   "prevId": "a4a3f107-e0fe-42b0-81c1-e9edf7058134",
   "version": "7",
   "dialect": "postgresql",
@@ -5839,12 +5839,6 @@
           "primaryKey": false,
           "notNull": false
         },
-        "cancelled_from": {
-          "name": "cancelled_from",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
         "row_version": {
           "name": "row_version",
           "type": "integer",
@@ -6081,10 +6075,6 @@
         "execution_request_state_check": {
           "name": "execution_request_state_check",
           "value": "\"log_lifecycle\".\"execution_request\".\"state\" in ('queued','claimed','succeeded','failed','cancelled','expired')"
-        },
-        "execution_request_cancelled_from_check": {
-          "name": "execution_request_cancelled_from_check",
-          "value": "\"log_lifecycle\".\"execution_request\".\"cancelled_from\" is null or (\"log_lifecycle\".\"execution_request\".\"state\" = 'cancelled' and \"log_lifecycle\".\"execution_request\".\"cancelled_from\" in ('queued', 'claimed'))"
         },
         "execution_request_priority_check": {
           "name": "execution_request_priority_check",
@@ -16066,6 +16056,19 @@
           "type": "uuid",
           "primaryKey": false,
           "notNull": true
+        },
+        "default_engine_profile": {
+          "name": "default_engine_profile",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "engine_profiles": {
+          "name": "engine_profiles",
+          "type": "text[]",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{}'::text[]"
         }
       },
       "indexes": {},
@@ -16122,6 +16125,10 @@
         "queue_settings_opinion_scale_check": {
           "name": "queue_settings_opinion_scale_check",
           "value": "jsonb_typeof(\"log_lifecycle\".\"queue_settings\".\"opinion_scale\") = 'object' and jsonb_typeof(\"log_lifecycle\".\"queue_settings\".\"opinion_scale\" -> 'grades') = 'array' and jsonb_typeof(\"log_lifecycle\".\"queue_settings\".\"opinion_scale\" -> 'marks') = 'array' and jsonb_array_length(\"log_lifecycle\".\"queue_settings\".\"opinion_scale\" -> 'grades') <= 12 and jsonb_array_length(\"log_lifecycle\".\"queue_settings\".\"opinion_scale\" -> 'marks') <= 12"
+        },
+        "queue_settings_engine_profiles_check": {
+          "name": "queue_settings_engine_profiles_check",
+          "value": "log_lifecycle.valid_engine_profiles(\"log_lifecycle\".\"queue_settings\".\"engine_profiles\") and (\"log_lifecycle\".\"queue_settings\".\"default_engine_profile\" is null or \"log_lifecycle\".\"queue_settings\".\"default_engine_profile\" collate \"C\" = any(\"log_lifecycle\".\"queue_settings\".\"engine_profiles\"))"
         }
       },
       "isRLSEnabled": false

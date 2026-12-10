@@ -5,6 +5,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 
 import { describe, expect, it } from 'vitest';
 
+import { parseClaimFilter } from '../domain/claim-filter.js';
 import { parseExcerptParams, parseRequestListParams, parseRuleResultParams } from '../domain/queue-params.js';
 import { parseQueueInput } from '../domain/queue-input.js';
 import { LEGAL_REQUEST_PAIRS, REQUEST_STATES, canMoveRequest, canRestoreRequest, isTerminalRequest, stateAfterLeaseExpiry } from '../domain/request-states.js';
@@ -50,7 +51,7 @@ describe('request state table', () => {
   });
 
   it('keeps the conditional restore in sync with the guard SQL', () => {
-    const sql = readFileSync(new URL('../../../../migrations/0168_request_cancelled_from.sql', import.meta.url), 'utf8');
+    const sql = readFileSync(new URL('../../../../migrations/0169_request_cancelled_from.sql', import.meta.url), 'utf8');
     const block = /-- REQUEST_RESTORE begin\s+OR \(OLD\.state = '(\w+)' AND NEW\.state = '(\w+)' AND OLD\.cancelled_from = '(\w+)' AND NEW\.cancelled_from IS NULL AND NEW\.attempt_count = OLD\.attempt_count\)\s+-- REQUEST_RESTORE end/.exec(sql);
     expect(block?.slice(1)).toEqual(['cancelled', 'queued', 'queued']);
     for (const state of REQUEST_STATES) {
@@ -291,3 +292,59 @@ describe('screen rule sorting (#1447)', () => {
     expect(parseRuleResultParams({ attemptId, sorting: [{ id: 'excerpt', desc: false }] }).ok).toBe(false);
   });
 });
+
+describe('engine profile settings (#3952)', () => {
+  it('accepts an empty catalog and an explicit null default', () => {
+    expect(parseQueueInput('queueSettingsUpdate', { engineProfiles: [], defaultEngineProfile: null })).toEqual({
+      ok: true, value: { engineProfiles: [], defaultEngineProfile: null },
+    });
+  });
+
+  it('accepts only canonical engine profile catalog entries and defaults', () => {
+    const refused = [
+      ['leading space', ' VF'],
+      ['trailing space', 'VF '],
+      ['repeated inner space', 'a  b'],
+      ['tab', 'a\tb'],
+      ['zero-width space', 'VF\u200b'],
+      ['NFD Hangul', '\u1100\u1161'],
+      ['Cyrillic A', 'VF-\u0410'],
+      ['Unicode hyphen', 'vf\u20101'],
+      ['NFC Hangul', '\uac00'],
+    ];
+    for (const [label, ref] of refused) {
+      expect.soft(parseQueueInput('queueSettingsUpdate', { engineProfiles: ['VF stable', ref] }), label).toEqual({
+        ok: false, errors: [{ path: ['engineProfiles', '1'], code: 'malformed' }],
+      });
+      expect.soft(parseQueueInput('queueSettingsUpdate', { defaultEngineProfile: ref }), label).toEqual({
+        ok: false, errors: [{ path: ['defaultEngineProfile'], code: 'malformed' }],
+      });
+    }
+
+    const engineProfiles = ['vf-engine-v2.5-beta', 'VF canary'];
+    for (const ref of engineProfiles) {
+      const settings = { engineProfiles, defaultEngineProfile: ref };
+      expect(parseQueueInput('queueSettingsUpdate', settings)).toEqual({ ok: true, value: settings });
+    }
+  });
+
+  it.each([
+    { engineProfiles: ['same', 'same'], expected: { path: ['engineProfiles', '1'], code: 'duplicate' } },
+    { engineProfiles: [''], expected: { path: ['engineProfiles', '0'], code: 'malformed' } },
+    { engineProfiles: ['p'.repeat(201)], expected: { path: ['engineProfiles', '0'], code: 'too_long' } },
+    { engineProfiles: Array.from({ length: 21 }, (_, i) => String(i)), expected: { path: ['engineProfiles'], code: 'too_many' } },
+  ])('refuses invalid profile list $expected.code', ({ engineProfiles, expected }) => {
+    expect(parseQueueInput('queueSettingsUpdate', { engineProfiles })).toEqual({ ok: false, errors: [expected] });
+  });
+});
+
+it.each([['NUL', 'p\u0000'], ['lone high surrogate', 'p\ud800'], ['lone low surrogate', 'p\udc00']])(
+  'refuses a profile containing %s consistently in claim, settings and create',
+  (_name, ref) => {
+    const roundId = '0f2c1c0e-8a53-4c43-9d0b-6a7f3a1d2e10';
+    expect(parseClaimFilter({ engineProfiles: [ref] })).toEqual({ ok: false, field: { path: ['engineProfiles', 0], code: 'malformed' } });
+    expect(parseQueueInput('queueSettingsUpdate', { engineProfiles: [ref] })).toEqual({ ok: false, errors: [{ path: ['engineProfiles', '0'], code: 'malformed' }] });
+    expect(parseQueueInput('queueSettingsUpdate', { defaultEngineProfile: ref })).toEqual({ ok: false, errors: [{ path: ['defaultEngineProfile'], code: 'malformed' }] });
+    expect(parseQueueInput('requestCreate', { roundId, priority: 1, engineProfileRef: ref })).toEqual({ ok: false, errors: [{ path: ['engineProfileRef'], code: 'malformed' }] });
+  },
+);

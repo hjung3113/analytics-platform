@@ -170,7 +170,7 @@ describe('MilestonesScreen under a host seam (#763 m)', () => {
     await waitFor(() => expect(parts?.kind).toBe('create'));
     await user.type(await screen.findByRole('textbox', { name: '제목' }), 'Draft');
     fireEvent.click(screen.getByText('MLS-1021').closest('[role="button"]') as HTMLElement);
-    expect(await screen.findByText('변경사항이 저장되지 않았습니다')).toBeInTheDocument();
+    expect(await screen.findByRole('alertdialog', { name: '작성 중인 내용을 버릴까요?' })).toBeInTheDocument();
     expect(navigate).not.toHaveBeenCalled();
     expect(parts?.kind).toBe('create');
   });

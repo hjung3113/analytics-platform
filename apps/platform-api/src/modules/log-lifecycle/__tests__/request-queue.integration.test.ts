@@ -104,7 +104,7 @@ describe.skipIf(!runIntegration)('validation request queue (#1445 d)', { timeout
     return { id, cookie, csrf: boot.json<{ csrfToken: string }>().csrfToken };
   }
 
-  async function act(action: string, input: Record<string, unknown>, opts: { who?: Person; token?: string; expectedVersion?: string; idempotencyKey?: string } = {}): Promise<Answer> {
+  async function act(action: string, input: Record<string, unknown>, opts: { who?: Person; token?: string; expectedVersion?: string; key?: string } = {}): Promise<Answer> {
     const who = opts.who ?? admin;
     const headers = opts.token
       ? { 'content-type': 'application/json', ...bearer(opts.token) }
@@ -113,7 +113,7 @@ describe.skipIf(!runIntegration)('validation request queue (#1445 d)', { timeout
       method: 'POST',
       url: '/api/v1/menu-action',
       headers,
-      payload: JSON.stringify({ action: `logLifecycle.${action}`, context: {}, input, idempotencyKey: opts.idempotencyKey ?? randomUUID(), ...(opts.expectedVersion === undefined ? {} : { expectedVersion: opts.expectedVersion }) }),
+      payload: JSON.stringify({ action: `logLifecycle.${action}`, context: {}, input, idempotencyKey: opts.key ?? randomUUID(), ...(opts.expectedVersion === undefined ? {} : { expectedVersion: opts.expectedVersion }) }),
     });
     expect(res.statusCode, res.body).toBe(200);
     return res.json<Answer>();
@@ -504,6 +504,23 @@ describe.skipIf(!runIntegration)('validation request queue (#1445 d)', { timeout
       expect((await claim()).json()).toMatchObject({ request: { id } });
     });
 
+    it('keeps the engine profile and needs no catalog entry', async () => {
+      const { roundId } = await makeRound();
+      const profile = 'VF stable', otherProfile = 'VF canary';
+      expect((await act('queueSettingsUpdate', { engineProfiles: [profile, otherProfile] })).outcome).toBe('ok');
+      const { id, version } = await makeRequest(roundId, { engineProfileRef: profile });
+      const cancelledVersion = await cancelQueued(id, version);
+      expect((await act('queueSettingsUpdate', { engineProfiles: [otherProfile] })).outcome).toBe('ok');
+      expect(await act('requestRestore', { id }, { expectedVersion: cancelledVersion })).toMatchObject({ outcome: 'ok', version: '3' });
+      expect(await requestRow(id)).toMatchObject({ state: 'queued', engine_profile_ref: profile });
+      expect((await audit(id)).map((e) => e.event_type)).toEqual(['lifecycle.request.created', 'lifecycle.request.cancelled', 'lifecycle.request.restored']);
+      const claimFor = (engineProfiles: string[]) => post(workerA, '/claim', { engineProfiles });
+      expect((await claimFor([otherProfile])).statusCode).toBe(204);
+      const claimed = await claimFor([profile]);
+      expect(claimed.statusCode, claimed.body).toBe(200);
+      expect(claimed.json().request.id).toBe(id);
+    });
+
     it('refuses restore of a legacy cancellation with NULL provenance', async () => {
       const { roundId } = await makeRound();
       const { id } = await makeRequest(roundId);
@@ -585,7 +602,7 @@ describe.skipIf(!runIntegration)('validation request queue (#1445 d)', { timeout
       const other = await makeRequest(roundId);
       const expectedVersion = await cancelQueued(id, version);
       await cancelQueued(other.id, other.version);
-      const opts = { expectedVersion, idempotencyKey: randomUUID() };
+      const opts = { expectedVersion, key: randomUUID() };
       const answer = { outcome: 'ok', version: '3', data: { requestId: id, version: '3' } };
       expect(await act('requestRestore', { id }, opts)).toMatchObject({ ...answer, replayed: false });
       expect(await act('requestRestore', { id }, opts)).toMatchObject({ ...answer, replayed: true });
@@ -801,9 +818,107 @@ describe.skipIf(!runIntegration)('validation request queue (#1445 d)', { timeout
       return res.json().request.id as string;
     };
 
+    const profile = 'VF stable';
+    const otherProfile = 'VF canary';
+
+    it('reads the catalog and default, through the audited admin action (#3952)', async () => {
+      expect((await read('queueStatus', {}, manager)).data).toMatchObject({ engineProfiles: [], defaultEngineProfile: null });
+      const input = { engineProfiles: [profile, otherProfile], defaultEngineProfile: profile };
+      expect((await act('queueSettingsUpdate', input, { who: manager })).outcome).toBe('forbidden');
+      expect(await act('queueSettingsUpdate', input)).toMatchObject({ outcome: 'ok', data: { changed: ['engineProfiles', 'defaultEngineProfile'] } });
+      expect((await read('queueStatus', {}, manager)).data).toMatchObject(input);
+      expect((await audit(WORKSPACE_ID)).filter(e => e.event_type === 'lifecycle.queue_settings.updated').at(-1)?.detail).toMatchObject({ changed: ['engineProfiles', 'defaultEngineProfile'] });
+      expect(fe(await act('queueSettingsUpdate', { engineProfiles: [] }))).toEqual(['defaultEngineProfile:unknown_engine_profile']);
+      expect(await act('queueSettingsUpdate', { engineProfiles: [], defaultEngineProfile: null })).toMatchObject({ outcome: 'ok' });
+    });
+
+    it.each([
+      { list: ['duplicate', 'duplicate'], defaultRef: null },
+      { list: [''], defaultRef: null },
+      { list: [null], defaultRef: null },
+      { list: ['p'.repeat(201)], defaultRef: null },
+      { list: Array.from({ length: 21 }, (_, i) => String(i)), defaultRef: null },
+      { list: [profile], defaultRef: otherProfile },
+    ])('enforces the migrated catalog check in Postgres ($list)', async ({ list, defaultRef }) => {
+      expect((await act('queueSettingsUpdate', { immediateLimit: 1 })).outcome).toBe('ok');
+      expect((await sql('select engine_profiles, default_engine_profile from log_lifecycle.queue_settings where workspace_id = $1', [WORKSPACE_ID])).rows).toEqual([{ engine_profiles: [], default_engine_profile: null }]);
+      await expect(sql('update log_lifecycle.queue_settings set engine_profiles = $2, default_engine_profile = $3 where workspace_id = $1', [WORKSPACE_ID, list, defaultRef])).rejects.toMatchObject({ code: '23514' });
+    });
+
+    it('stores and reads exact, default and null profiles with the resolved digest (#3952)', async () => {
+      const round = await makeRound();
+      expect((await act('queueSettingsUpdate', { engineProfiles: [profile, otherProfile], defaultEngineProfile: otherProfile })).outcome).toBe('ok');
+      const listed = await makeRequest(round.roundId, { engineProfileRef: profile });
+      const inherited = await makeRequest(round.roundId);
+      const plain = await makeRequest(round.roundId, { engineProfileRef: null });
+      const digests = new Set<string>();
+      for (const [id, ref] of [[listed.id, profile], [inherited.id, otherProfile], [plain.id, null]] as const) {
+        const stored = await requestRow(id);
+        expect(stored.engine_profile_ref).toBe(ref);
+        expect(stored.request_digest).toMatch(/^[0-9a-f]{64}$/);
+        digests.add(String(stored.request_digest));
+        expect((await read('requestDetail', { requestId: id })).data).toMatchObject({ engineProfileRef: ref });
+      }
+      expect(digests.size).toBe(3);
+      expect((await read('requests', { roundId: round.roundId })).data.rows).toEqual(expect.arrayContaining([
+        expect.objectContaining({ id: listed.id, engineProfileRef: profile }),
+        expect.objectContaining({ id: plain.id, engineProfileRef: null }),
+      ]));
+    });
+
+    it('replays the original request after removing the default profile from the catalog (#3952)', async () => {
+      const { roundId } = await makeRound();
+      const input = { roundId, priority: 1 };
+      const key = randomUUID();
+      expect((await act('queueSettingsUpdate', { engineProfiles: [profile], defaultEngineProfile: profile })).outcome).toBe('ok');
+      const original = await act('requestCreate', input, { key });
+      expect(original.outcome).toBe('ok');
+      const id = original.data.requestId as string;
+      const before = await requestRow(id);
+      expect(before).toMatchObject({ engine_profile_ref: profile, idempotency_key: key });
+      expect(before.request_digest).toMatch(/^[0-9a-f]{64}$/);
+
+      expect((await act('queueSettingsUpdate', { engineProfiles: [otherProfile], defaultEngineProfile: otherProfile })).outcome).toBe('ok');
+      expect(await act('requestCreate', input, { key })).toMatchObject({ outcome: 'ok', data: { requestId: id } });
+      expect(await requestRow(id)).toMatchObject({ engine_profile_ref: profile, request_digest: before.request_digest, idempotency_key: key });
+      expect((await read('requests', { roundId })).data.rows).toHaveLength(1);
+      expect((await audit(id)).filter(event => event.event_type === 'lifecycle.request.created')).toHaveLength(1);
+    });
+
+    it('refuses an unknown profile with and without a catalog (#3952)', async () => {
+      const round = await makeRound();
+      const input = { roundId: round.roundId, priority: 1, engineProfileRef: ` ${profile} ` };
+      expect(fe(await act('requestCreate', input))).toEqual(['engineProfileRef:unknown_engine_profile']);
+      expect((await act('queueSettingsUpdate', { engineProfiles: [profile] })).outcome).toBe('ok');
+      expect(fe(await act('requestCreate', input))).toEqual(['engineProfileRef:unknown_engine_profile']);
+      expect((await read('requests', { roundId: round.roundId })).data.rows).toEqual([]);
+    });
+
+    it('routes a profiled Round request only to a worker declaring the exact profile (#3952)', async () => {
+      const round = await makeRound();
+      expect((await act('queueSettingsUpdate', { engineProfiles: [profile, otherProfile], defaultEngineProfile: profile })).outcome).toBe('ok');
+      const paddedProfile = ` ${profile} `;
+      expect(fe(await act('queueSettingsUpdate', { engineProfiles: [paddedProfile] }))).toEqual(['engineProfiles.0:malformed']);
+      const profiled = await makeRequest(round.roundId, { engineProfileRef: profile });
+      expect((await claim()).statusCode).toBe(204);
+      expect((await claimFor([otherProfile])).statusCode).toBe(204);
+      expect((await claimFor([paddedProfile])).statusCode).toBe(204);
+      const plain = await makeRequest(round.roundId, { engineProfileRef: null });
+      const send = async (method: 'POST', path: string, body: unknown) => {
+        const res = await app.inject({ method, url: path, headers: bearer(workerA), payload: body as object });
+        return { status: res.statusCode, body: res.statusCode === 204 ? null : res.json() };
+      };
+      const vfWorker = await runMockWorker({ send, engineProfiles: [profile] });
+      expect(vfWorker.request?.id).toBe(profiled.id);
+      expect(vfWorker.result?.status).toBe(200);
+      expect((await claimFor([profile, otherProfile])).statusCode).toBe(204);
+      expect(await claimedId(await claim())).toBe(plain.id);
+    });
+
     it('a worker gets only the profiles it declares, by priority then age; without a declaration only unprofiled requests', async () => {
       const A = `${TAG}-engine-a`;
       const B = `${TAG}-engine-b`;
+      expect((await act('queueSettingsUpdate', { engineProfiles: [A, B] })).outcome).toBe('ok');
       const round = await makeRound();
       const a1 = await makeRequest(round.roundId, { priority: 0, engineProfileRef: A });
       const b1 = await makeRequest(round.roundId, { priority: 1, engineProfileRef: B });
@@ -827,6 +942,7 @@ describe.skipIf(!runIntegration)('validation request queue (#1445 d)', { timeout
 
     it('takes the boundary values: 20 profiles, a 200-character profile; an unknown body field keeps today\'s handling', async () => {
       const long = 'p'.repeat(200);
+      expect((await act('queueSettingsUpdate', { engineProfiles: [long] })).outcome).toBe('ok');
       const round = await makeRound();
       const request = await makeRequest(round.roundId, { engineProfileRef: long });
       expect((await post(workerA, '/claim', { other: 1 })).statusCode).toBe(204);
@@ -854,6 +970,7 @@ describe.skipIf(!runIntegration)('validation request queue (#1445 d)', { timeout
 
     it('the 합성 fixture reference worker declares the profiles it is given', async () => {
       const round = await makeRound();
+      expect((await act('queueSettingsUpdate', { engineProfiles: [`${TAG}-engine-mock`] })).outcome).toBe('ok');
       const request = await makeRequest(round.roundId, { engineProfileRef: `${TAG}-engine-mock` });
       const send = async (method: 'POST', path: string, body: unknown) => {
         const res = await app.inject({ method, url: path, headers: bearer(workerA), payload: body as object });
@@ -871,11 +988,14 @@ describe.skipIf(!runIntegration)('validation request queue (#1445 d)', { timeout
       ['null', null, 'engineProfiles:malformed'],
       ['a non-string entry', ['engine-a', 7], 'engineProfiles.1:malformed'],
       ['an empty entry', [''], 'engineProfiles.0:malformed'],
+      ['a NUL entry', ['engine-a', 'bad\u0000ref'], 'engineProfiles.1:malformed'],
+      ['a lone-surrogate entry', ['engine-a', 'bad\ud800ref'], 'engineProfiles.1:malformed'],
       ['a duplicate entry', ['engine-a', 'engine-b', 'engine-a'], 'engineProfiles.2:duplicate'],
       ['21 entries', Array.from({ length: 21 }, (_v, i) => `engine-${i}`), 'engineProfiles:too_many'],
       ['a 201-character entry', ['x'.repeat(201)], 'engineProfiles.0:too_long'],
     ])('refuses %s with 422 validation.failed and claims nothing', async (_label, engineProfiles, field) => {
       const round = await makeRound();
+      expect((await act('queueSettingsUpdate', { engineProfiles: ['engine-a'] })).outcome).toBe('ok');
       const request = await makeRequest(round.roundId, { engineProfileRef: 'engine-a' });
       const res = await claimFor(engineProfiles);
       expect(res.statusCode, res.body).toBe(422);

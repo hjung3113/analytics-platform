@@ -5,6 +5,8 @@
 
 import { ENGINE_PROFILES_MAX, ENGINE_PROFILE_REF_MAX } from '@ap/contract-schemas';
 
+import { unsafeText } from '../../../lib/text-safety.js';
+
 // The limits are the published worker contract's (`validationClaimInputSchema`); `ENGINE_PROFILE_REF_MAX` is also the bound of
 // the stored reference (`requestCreate`, suites), so the claim can name every profile a request can carry.
 export { ENGINE_PROFILES_MAX, ENGINE_PROFILE_REF_MAX };
@@ -21,8 +23,6 @@ export interface ClaimFilterField {
 
 export type ClaimFilterParse = { ok: true; filter: ClaimFilter } | { ok: false; field: ClaimFilterField };
 
-const refuse = (path: (string | number)[], code: string): ClaimFilterParse => ({ ok: false, field: { path, code } });
-
 /**
  * The filter of a claim body. Only `engineProfiles` is read: any other field, and a body that is not an object, keep the
  * handling the claim had before the field existed (ignored). Entries are compared exactly as given (no trimming), like
@@ -35,14 +35,27 @@ export function parseClaimFilter(body: unknown): ClaimFilterParse {
   }
   const raw: unknown = (body as { engineProfiles: unknown }).engineProfiles;
   if (raw === undefined) return { ok: true, filter: { kind: 'unprofiled' } };
-  if (!Array.isArray(raw) || raw.length === 0) return refuse(['engineProfiles'], 'malformed');
+  const parsed = parseEngineProfiles(raw, { allowEmpty: false });
+  return parsed.ok ? { ok: true, filter: { kind: 'profiles', profiles: parsed.profiles } } : parsed;
+}
+
+type EngineProfilesParse = Extract<ClaimFilterParse, { ok: false }> | { ok: true; profiles: string[] };
+
+const CANONICAL_ENGINE_PROFILE_REF = /^[!-~]+(?: [!-~]+)*$/;
+export const isCanonicalEngineProfileRef = (ref: string): boolean => CANONICAL_ENGINE_PROFILE_REF.test(ref);
+
+/** Claim declarations and workspace catalogs share the same storage, length and exact uniqueness rules. */
+export function parseEngineProfiles(raw: unknown, { allowEmpty, requireCanonical = false }: { allowEmpty: boolean; requireCanonical?: boolean }): EngineProfilesParse {
+  const refuse = (path: (string | number)[], code: string): EngineProfilesParse => ({ ok: false, field: { path, code } });
+  if (!Array.isArray(raw) || (!allowEmpty && raw.length === 0)) return refuse(['engineProfiles'], 'malformed');
   if (raw.length > ENGINE_PROFILES_MAX) return refuse(['engineProfiles'], 'too_many');
   const seen = new Set<string>();
   for (const [i, entry] of raw.entries()) {
-    if (typeof entry !== 'string' || entry === '') return refuse(['engineProfiles', i], 'malformed');
+    if (typeof entry !== 'string' || entry === '' || unsafeText(entry)) return refuse(['engineProfiles', i], 'malformed');
     if ([...entry].length > ENGINE_PROFILE_REF_MAX) return refuse(['engineProfiles', i], 'too_long');
+    if (requireCanonical && !isCanonicalEngineProfileRef(entry)) return refuse(['engineProfiles', i], 'malformed');
     if (seen.has(entry)) return refuse(['engineProfiles', i], 'duplicate');
     seen.add(entry);
   }
-  return { ok: true, filter: { kind: 'profiles', profiles: [...seen] } };
+  return { ok: true, profiles: [...seen] };
 }
