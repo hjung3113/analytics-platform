@@ -128,6 +128,9 @@ export type ApprovalRequestInfo = {
 export type SavedViewKey = { userId: string; menuId: string | null; kind?: 'custom-group' };
 export type ExpectedVersion = { expectedVersion: number };
 
+export type SavedViewDeletionReceipt = { id: string; version: number };
+export type SavedViewRestoreReceipt = SavedViewDeletionReceipt & { notRestored: number };
+
 /** Async port injected into the provider like QueryHistoryStore (not a server adapter). */
 export type SavedViewStore = {
   list(key: SavedViewKey): Promise<readonly SavedViewListItem[]>;
@@ -136,7 +139,10 @@ export type SavedViewStore = {
   get(id: string): Promise<SavedViewListItem | null>;
   save(input: SavedViewDraft): Promise<Result<SavedViewEntry>>;
   update(id: string, patch: SavedViewPatch, opts: ExpectedVersion): Promise<Result<SavedViewEntry>>;
-  remove(id: string): Promise<Result<null>>;
+  /** Undo-capable stores return the tombstone version. Legacy stores may return null. */
+  remove(id: string, opts?: { expectedVersion?: number; idempotencyKey?: string }): Promise<Result<SavedViewDeletionReceipt | null>>;
+  /** Restores an owned tombstone. expectedVersion is the version from the deletion receipt. */
+  restore?(id: string, opts: ExpectedVersion & { idempotencyKey: string }): Promise<Result<SavedViewRestoreReceipt>>;
   setDefault(key: SavedViewKey, id: string | null): Promise<Result<null>>;
   getDefaultId(key: SavedViewKey): Promise<string | null>;
   setVisibility(id: string, visibility: ViewVisibility, opts: ExpectedVersion): Promise<Result<SavedViewEntry>>;

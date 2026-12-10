@@ -121,6 +121,7 @@ App integration tests (`@ap/platform-web`) verify Registry and URL with real men
 - **KRN-10** · `packages/sdk/kernel/src/platform/contexts.ts` · Recent links resolve with the current main Context, not the Context stored with the visit · opening a recent link must not restore another session's conditions · check: `packages/sdk/kernel/src/platform/__tests__/platform.recent-href.test.tsx`
 - **KRN-11** · `packages/sdk/kernel/src/saved-view/useSavedViews.tsx` · A late restore does not override a newer pick, and a late failure does not drop it · a slow answer would move the selection after the user chose · check: `packages/sdk/kernel/src/saved-view/__tests__/useSavedViews.test.tsx`
 - **KRN-12** · `packages/sdk/kernel/src/host.ts` · `useEndpointWatchRevision` changes only on a bump of a listed endpoint, and gives reordered or repeated ids one snapshot · any other change refetches every table that watches the list · check: `packages/sdk/kernel/src/query/__tests__/endpoint-watch.test.tsx`
+- **KRN-13** · `packages/sdk/kernel/src/platform/write-attempts.ts` · One store per Provider keeps generation-filtered write records and monotonic `epoch` / `done.seq` across session changes · a late answer would update another session, and resetting the counters would lose completion signals · check: `pnpm --filter @ap/kernel --filter @ap/components run test write-attempts.test.ts useWriteAttempts.test.tsx`
 
 ## Repository-side reading (not in the shipped README, #1603)
 

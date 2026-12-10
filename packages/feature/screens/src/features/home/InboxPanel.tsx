@@ -9,7 +9,7 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from '@ap/ui';
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { CancelledError, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Archive, Check } from 'lucide-react';
 import * as React from 'react';
 
@@ -31,6 +31,7 @@ import { IMPROVEMENT_ITEM_STATUS_LABELS, permissionRequestStatusLabel, TASK_REQU
 import { REPORTER_STATUS_LABELS } from '../../lib/copy/reporter-status-labels';
 import { FeatureTimestamp } from '../../components/FeatureTimestamp';
 import { HostLink, useHostPermissionRequestReturn, useHostSeam } from '../../lib/host/host-seam';
+import { useInboxReadState } from './inboxReadState';
 
 type InboxFilter = 'unread' | 'all';
 
@@ -135,12 +136,15 @@ export function InboxPanel({
   const filter: InboxFilter = recent ? 'all' : pageFilter;
   const [pendingActionCounts, setPendingActionCounts] = React.useState<Record<string, number>>({});
   const queryClient = useQueryClient();
+  const readState = useInboxReadState();
+  const bulk = readState.bulk;
   const { notifyError } = useHostSeam();
   const reportMutationError = (error: ApiError): void => {
     notifyError(mapUnknownError(error).message);
   };
+  const listKey = [...notificationsQueryKey, 'list', recent ? 'recent' : filter] as const;
   const list = useInfiniteQuery({
-    queryKey: [...notificationsQueryKey, 'list', recent ? 'recent' : filter] as const,
+    queryKey: listKey,
     initialPageParam: undefined as string | undefined,
     queryFn: ({ pageParam, signal, meta }) =>
       fetchNotifications({
@@ -188,16 +192,25 @@ export function InboxPanel({
   const forgetFocus = (): void => {
     focusAfterAction.current = null;
   };
-  const markRead = useMutation<NotificationDto, ApiError, string>({
-    mutationFn: markNotificationRead,
-    onMutate: (id) => updatePendingActionCount(id, 1),
-    onSettled: (_data, _error, id) => updatePendingActionCount(id, -1),
-    onSuccess: invalidateNotifications,
-    onError: (error) => {
+  type SingleRead = NonNullable<ReturnType<typeof readState.beginSingleRead>>;
+  const markRead = useMutation<NotificationDto, ApiError, { id: string; read: SingleRead }>({
+    mutationFn: ({ id, read }) => {
+      if (!read.isCurrent()) throw new CancelledError();
+      return markNotificationRead(id);
+    },
+    onMutate: ({ id }) => updatePendingActionCount(id, 1),
+    onSettled: (_data, _error, { id, read }) => {
+      updatePendingActionCount(id, -1);
+      read.finish();
+    },
+    onSuccess: (_data, { read }) => read.isCurrent() ? invalidateNotifications() : undefined,
+    onError: (error, { read }) => {
       forgetFocus();
-      reportMutationError(error);
+      if (read.isCurrent()) reportMutationError(error);
     },
   });
+  const unreadCount = list.data?.pages[0]?.unread_count ?? 0;
+  const showMarkAllRead = readState.active || (!list.isError && unreadCount > 0);
   const archive = useMutation<NotificationDto, ApiError, string>({
     mutationFn: archiveNotification,
     onMutate: (id) => updatePendingActionCount(id, 1),
@@ -245,31 +258,56 @@ export function InboxPanel({
     target.focus();
     focusAfterAction.current = null;
   });
-  const rowActionPending = (id: string): boolean => (pendingActionCounts[id] ?? 0) > 0;
+  const rowActionPending = (id: string): boolean => readState.active || (pendingActionCounts[id] ?? 0) > 0;
 
   return (
     <section ref={sectionRef} className="space-y-3" data-testid="home-inbox-list">
-      {recent ? null : (
-        <ToggleGroup
-          type="single"
-          value={filter}
-          onValueChange={(value) => {
-            if (value === 'unread' || value === 'all') setFilter(value);
-          }}
-          variant="outline"
-          size="sm"
-          appearance="filter"
-          className="w-fit"
-          aria-label={HOME_INBOX_COPY.filterLabel}
-        >
-          <ToggleGroupItem value="unread" appearance="selected-filter">
-            {HOME_INBOX_COPY.unread}
-          </ToggleGroupItem>
-          <ToggleGroupItem value="all" appearance="selected-filter">
-            {HOME_INBOX_COPY.all}
-          </ToggleGroupItem>
-        </ToggleGroup>
+      {(!recent || showMarkAllRead) && (
+        <div className="flex items-center justify-between gap-2">
+          {!recent && (
+            <ToggleGroup
+              type="single"
+              value={filter}
+              onValueChange={(value) => {
+                if (value === 'unread' || value === 'all') setFilter(value);
+              }}
+              variant="outline"
+              size="sm"
+              appearance="filter"
+              className="w-fit"
+              aria-label={HOME_INBOX_COPY.filterLabel}
+            >
+              <ToggleGroupItem value="unread" appearance="selected-filter">
+                {HOME_INBOX_COPY.unread}
+              </ToggleGroupItem>
+              <ToggleGroupItem value="all" appearance="selected-filter">
+                {HOME_INBOX_COPY.all}
+              </ToggleGroupItem>
+            </ToggleGroup>
+          )}
+          {showMarkAllRead && (
+            <Button type="button" variant="subtle" size="sm" className="ml-auto"
+              disabled={readState.active || readState.singleReads > 0 || Object.keys(pendingActionCounts).length > 0}
+              onClick={() => void readState.startBulkRead()}>
+              {readState.active ? HOME_INBOX_COPY.markAllReading : HOME_INBOX_COPY.markAllRead}
+            </Button>
+          )}
+        </div>
       )}
+      {bulk.kind === 'waiting' && <>
+        <p role="status" className="text-sm text-text-secondary">{HOME_INBOX_COPY.markAllReadResume(bulk.seconds)}</p>
+        {bulk.rows.length > 0 && <details className="text-sm text-text-secondary">
+          <summary>{HOME_INBOX_COPY.markAllReadWaiting(bulk.rows.length)}</summary>
+          <ul>{bulk.rows.map(row => <li key={row.id}>{row.summary}</li>)}</ul>
+        </details>}
+      </>}
+      {bulk.kind === 'finished' && <div role="status" className="text-sm text-text-secondary">
+        <p>{HOME_INBOX_COPY.markAllReadDone(bulk.succeeded)}</p>
+        {bulk.failures.size > 0 && <ul>
+          {[...bulk.failures].map(([message, count]) => <li key={message}>{HOME_INBOX_COPY.markAllReadFailed(count)} {message}</li>)}
+        </ul>}
+      </div>}
+      {bulk.kind === 'error' && <p role="status" className="text-sm text-text-secondary">{bulk.message}</p>}
 
       {list.isPending ? (
         <div className="space-y-2" aria-busy="true" data-testid="home-inbox-loading">
@@ -312,8 +350,10 @@ export function InboxPanel({
                 actorName={actorNames.get(String(notification.detail['actor_id'])) ?? null}
                 actionsDisabled={rowActionPending(notification.id)}
                 onMarkRead={() => {
+                  const read = readState.beginSingleRead();
+                  if (!read) return;
                   rememberFocus(notification.id);
-                  markRead.mutate(notification.id);
+                  markRead.mutate({ id: notification.id, read });
                 }}
                 onArchive={() => {
                   rememberFocus(notification.id);
@@ -480,7 +520,7 @@ function NotificationRow({
         {mainContent}
       </HostLink>
     ) : notification.read_at === null && !hostCannotLink ? (
-      <button type="button" className={interactiveClassName} onClick={onMainClick}>
+      <button type="button" className={interactiveClassName} disabled={actionsDisabled} onClick={onMainClick}>
         {mainContent}
       </button>
     ) : (

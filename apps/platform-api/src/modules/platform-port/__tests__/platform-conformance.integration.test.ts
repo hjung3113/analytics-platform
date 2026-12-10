@@ -834,12 +834,16 @@ describe.skipIf(!runIntegration)('platform port server conformance (#674)', () =
       await q('delete from voc.vocs where primary_managed_system_id = $1', [msId]);
     }
     if (actorIds.length > 0) {
+      for (const table of ['saved_view_deletion_people', 'saved_view_deletion_group_shares', 'saved_view_deletion_defaults']) {
+        await q(`delete from platform.${table} where view_id in (select id from platform.saved_view_deletions where owner_id = any($1))`, [actorIds]);
+      }
       // audit_log needs the migrate role; children before parents (apps/platform-api/AGENTS.md).
       for (const [table, column] of [
         // Saved-view rows first: their FKs to core.actors have no cascade (#1131 suite writes them).
         ['platform.saved_view_defaults', 'actor_id'],
         ['platform.saved_view_group_members', 'actor_id'],
         ['platform.saved_view_people', 'actor_id'],
+        ['platform.saved_view_deletions', 'owner_id'],
         ['platform.saved_views', 'owner_id'],
         ['platform.share_snapshots', 'issuer_id'],
         ['platform.saved_view_groups', 'created_by'],

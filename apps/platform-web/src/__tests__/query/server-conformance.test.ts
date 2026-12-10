@@ -348,7 +348,9 @@ describe('SavedViewStore conformance — SDK fake', () => {
 
   it.each(checks)('$id', async check => {
     expect(check.mode).not.toBe('skipped');
-    expect(await check.run()).toBeNull();
+    const outcome = await check.run();
+    if (check.uses?.includes('restore')) expect(outcome).toEqual({ skipped: 'restore is optional' });
+    else expect(outcome).toBeNull();
   });
 });
 

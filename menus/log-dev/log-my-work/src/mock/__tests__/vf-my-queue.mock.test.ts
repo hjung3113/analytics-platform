@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { contextCapabilities, NO_FEATURES } from '@ap/contracts';
 import { createMockAdapter, getRole, MockRequestError, setRole } from '@ap/mock-server';
 import { VF_ITEM_DECIDE_PERMISSION, vfMyQueue } from '../../endpoints';
-import { logMyWorkMock, readVfMyQueue, validateVfMyQueue } from '../index';
+import { logMyWorkMock, readVfMyQueue, setVfMyQueueMockSoftwareLookup, validateVfMyQueue } from '../index';
 
 const MODEL_ETCH = '14470000-0000-4000-8000-000000000001';
 const PROJECT_ID = '14470000-0000-4000-8000-000000000101';
@@ -14,6 +14,8 @@ describe('logMyWorkMock vfMyQueue', () => {
   const previousRole = getRole();
 
   beforeEach(() => {
+    setVfMyQueueMockSoftwareLookup((modelId, softwareId) =>
+      modelId === MODEL_ETCH && softwareId === '14470000-0000-4000-8000-000000000031' ? '3.2.1' : null);
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-12-02T00:00:00Z'));
   });

@@ -904,6 +904,27 @@ notice body); only restore reads it, scoped to the workspace.
 Tombstones are kept — no purge job (`.planning/backlog.md`). Integration teardown deletes `platform.notice_deletions`
 (`author_actor_id` and `deleted_by`) before `platform.notices` and `core.actors`.
 
+### #3764 saved-view tombstones and set moves (0167)
+
+`moveRows(tx, { from, to, columns, set?, parent: [column, value], where })` uses the same transaction,
+column mapping, and count assertion for a set. The parent column belongs to `from` and appears in
+`columns`. The helper deletes only rows that match the parent value and satisfy `where`, then inserts
+them in the same statement. It supports composite keys and returns the number moved, including zero.
+
+For `moveRows`, `where` can use correlated subqueries over other tables, including the destination.
+Qualify outer columns with the unaliased source table name. A restore can exclude default assignments
+whose destination slot is taken. The excluded rows stay in the source for the caller to handle.
+Destination constraint violations, including unique violations (`23505`), propagate and abort the
+transaction.
+
+The saved-view commands move people shares, group shares and defaults before moving the parent
+to `platform.saved_view_deletions`. Restore moves the parent back first, then the eligible children.
+The workspace advisory lock serializes both commands with other saved-view writes. Parent and child
+moves, skipped-child cleanup, shared-view audit and successful replay receipts commit together.
+The live tables remain the read source, including after a backend image rollback. The four tombstone
+tables hold deleted data for restore. Each child key includes `view_id`, so the same default slot
+can be saved in several tombstones. Test cleanup removes tombstone children before their parents.
+
 ### #622 platform port usage and client errors (0075)
 
 `0075_platform_usage_client_errors.sql` creates the schema `platform` (drizzle `db/schema/platform.ts`;

@@ -22,6 +22,14 @@ function useMerged(): HostPlatform | null {
   }, [app, main, screen, lent]);
 }
 
+/** The rendering generation and lent-panel status for the write-attempt hook. */
+export function useWriteAttemptContext() {
+  const app = useContext(AppContext);
+  const lent = useContext(LentPanelPlatformContext) !== null;
+  if (!app) throw new Error('Write attempts outside PlatformProvider');
+  return { store: app.pub.writeAttempts, gen: app.internal.queryEngine.gen, isCurrent: app.pub.isCurrentGeneration, lent };
+}
+
 /**
  * Identifies the active validated Scope check (`number` once valid, `null` while validating, absent or failed).
  * Matches `useMenuQuery`'s Scope validation identity so menus retaining state across query changes never restore a prior Scope check.

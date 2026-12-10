@@ -2716,6 +2716,12 @@ describe('savedViews denied-entry shape (ADR-0099 §1)', () => {
     expect(results.find(r => r.id === invisibility.id)?.status).toBe('passed');
     expect(getUser).toHaveBeenCalled();
   });
+  it('reports saved-view restore as skipped for a legacy store', async () => {
+    const h = { ...harness(), ports: { ...PORTS, savedViews: sampleOf(false) } };
+    const results = await runServerConformance(h);
+    expect(results.find(r => r.id.includes('a deleted private view can be restored')))
+      .toMatchObject({ status: 'skipped', reason: 'restore is optional' });
+  });
   it('reports the withdrawal check as skipped for a legacy store', async () => {
     const h = { ...harness(), ports: { ...PORTS, savedViews: sampleOf(false) } };
     const results = await runServerConformance(h);

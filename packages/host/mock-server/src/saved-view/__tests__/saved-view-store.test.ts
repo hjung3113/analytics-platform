@@ -36,6 +36,53 @@ const visible = (items: readonly SavedViewListItem[]): SavedViewEntry[] => items
 const byName = (items: readonly SavedViewListItem[], name: string) => visible(items).find(i => i.view.name === name)!;
 const ok = <T,>(r: { ok: true; value: T } | { ok: false; reason: string }): T => { if (!r.ok) throw new Error(r.reason); return r.value; };
 
+it('restores a shared view and skips a recipient’s newer default across stores', async () => {
+  const s = store();
+  const view = ok(await s.save(draft('Undo shared'))).view;
+  const shared = ok(await s.setVisibility(view.id, { kind: 'people', userIds: [ADMIN] }, { expectedVersion: view.version })).view;
+  as('admin');
+  ok(await s.setDefault(key(ADMIN), view.id));
+  as('engineer');
+  const idempotencyKey = '4b228058-628e-496c-9494-b4de99045760';
+  expect(await s.remove(view.id, { expectedVersion: view.version })).toEqual({ ok: false, reason: 'conflict', detail: 'view-changed' });
+  const removed = await s.remove(view.id, { expectedVersion: shared.version, idempotencyKey });
+  expect(removed).toEqual({ ok: true, value: { id: view.id, version: shared.version + 1 } });
+  expect(await store().remove(view.id, { expectedVersion: shared.version, idempotencyKey })).toEqual(removed);
+  as('admin');
+  const restoreOpts = { expectedVersion: shared.version + 1, idempotencyKey: '4b228058-628e-496c-9494-b4de99045761' };
+  expect(await s.restore?.(view.id, restoreOpts)).toEqual({ ok: false, reason: 'invalid', detail: 'not-found' });
+  const newer = ok(await s.save(draft('New default'))).view;
+  ok(await s.setDefault(key(ADMIN), newer.id));
+  as('engineer');
+  expect(await s.restore?.(view.id, restoreOpts)).toEqual({ ok: true, value: { id: view.id, version: shared.version + 2, notRestored: 1 } });
+  expect(await store().restore?.(view.id, restoreOpts)).toEqual({ ok: true, value: { id: view.id, version: shared.version + 2, notRestored: 1 } });
+  as('admin');
+  expect(await s.getDefaultId(key(ADMIN))).toBe(newer.id);
+  expect(await s.get(view.id)).toMatchObject({ view: { id: view.id, visibility: { kind: 'people', userIds: [ADMIN] } } });
+});
+
+it('restores a recipient default after its replacement is explicitly unshared', async () => {
+  const s = store();
+  const visibility: ViewVisibility = { kind: 'people', userIds: [ADMIN] };
+  const first = ok(await s.save(draft('Default to restore'))).view;
+  const shared = ok(await s.setVisibility(first.id, visibility, { expectedVersion: first.version })).view;
+  as('admin');
+  ok(await s.setDefault(key(ADMIN), shared.id));
+  as('engineer');
+  const deleted = ok(await s.remove(shared.id, { idempotencyKey: '4b228058-628e-496c-9494-b4de99045760' }))!;
+  const replacement = ok(await s.save(draft('Temporary default'))).view;
+  const newer = ok(await s.setVisibility(replacement.id, visibility, { expectedVersion: replacement.version })).view;
+  as('admin');
+  ok(await s.setDefault(key(ADMIN), newer.id));
+  as('engineer');
+  ok(await s.setVisibility(newer.id, { kind: 'private' }, { expectedVersion: newer.version }));
+  expect(await s.restore?.(shared.id, {
+    expectedVersion: deleted.version, idempotencyKey: '4b228058-628e-496c-9494-b4de99045761',
+  })).toEqual({ ok: true, value: { id: shared.id, version: deleted.version + 1, notRestored: 0 } });
+  as('admin');
+  expect(await s.getDefaultId(key(ADMIN))).toBe(shared.id);
+});
+
 it('delegates official decisions only for the granted space and never to the delegated owner', async () => {
   let grantRevoked = false;
   const s = createLocalSavedViewStore({

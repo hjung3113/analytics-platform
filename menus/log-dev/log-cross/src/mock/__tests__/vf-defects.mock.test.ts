@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MockRequestError } from '@ap/mock-server';
-import { readVfDefects, validateVfDefects } from '../index';
+import { readVfDefects, setVfDefectsMockSoftwareLookup, validateVfDefects } from '../index';
 
 const MODEL_ETCH = '14470000-0000-4000-8000-000000000001';
 const MODEL_EMPTY = '14470000-0000-4000-8000-000000000002';
@@ -11,6 +11,8 @@ const ATTEMPT_ID = '14470000-0000-4000-8000-000000000401';
 
 describe('logCrossMock vfDefects', () => {
   beforeEach(() => {
+    setVfDefectsMockSoftwareLookup((modelId, softwareId) =>
+      modelId === MODEL_ETCH && softwareId === '14470000-0000-4000-8000-000000000031' ? '3.2.1' : null);
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-12-02T00:00:00Z'));
   });
