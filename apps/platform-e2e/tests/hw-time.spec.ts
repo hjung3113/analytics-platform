@@ -97,8 +97,9 @@ test.describe('HW Time workspace layout (#701, #690k)', () => {
 
 test.describe('HW Time narrow workspace query line', () => {
   test('keeps query controls separate and clear-all keyboard reachable with panel settings open', async ({ page }, testInfo) => {
-    // Narrow enough that the selection group folds its clear-all once panel settings are open (the shorter IDs of #3448 need 48px less than 1440).
-    await page.setViewportSize({ width: 1392, height: 900 });
+    // Narrow enough that the selection group folds its clear-all once panel settings are open (the shorter IDs of #3448 need 48px less than 1440;
+    // the workspace «보기» of #3999 2A takes 64px back).
+    await page.setViewportSize({ width: 1456, height: 900 });
     await signInAs(page, 'engineer');
     await page.goto(`${SCREEN}&roomNames=PHOTO&from=2026-09-24T09:00:00&to=2026-09-26T09:00:00&moduleType=PM&drillMotion=Pump&drillModule=PM1&pins=table&motionEquipment=PHOTO0103&motionEquipment=PHOTO0105`);
     const row = page.locator('[data-workspace-query-row]').filter({ has: page.locator('[data-context-chip-lane]') });
