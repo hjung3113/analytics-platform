@@ -109,6 +109,25 @@ describe('uploadFile XHR', () => {
     expect(await adapter.uploadFile!(input)).toMatchObject({ outcome: 'unknown', message: 'network_error' });
   });
 
+  it.each([
+    { status: 200, reason: 'busy', header: '5', delay: 5, outcome: 'error' },
+    { status: 429, reason: 'rate_limit', header: '13', delay: 13, outcome: 'unknown' },
+    { status: 429, reason: 'rate_limit', header: 'invalid', delay: undefined, outcome: 'unknown' },
+  ])('carries upload capacity and delay for HTTP $status (Retry-After: $header)', async ({ status, reason, header, delay, outcome }) => {
+    const refused = { ...ACTION_OK, outcome: 'error', data: null };
+    fakeUploadXhr(() => json(refused, { status, headers: { 'Retry-After': header } }));
+    const { adapter } = await ready(() => json(success));
+    const result = await adapter.uploadFile!(input);
+    expect(result.outcome).toBe(outcome);
+    expect(result.capacity).toEqual(delay === undefined ? { reason } : { reason, retryAfterSeconds: delay });
+  });
+
+  it.each([200, 503])('leaves HTTP %d without a valid retry delay as an ordinary upload failure', async status => {
+    fakeUploadXhr(() => json({ ...ACTION_OK, outcome: 'error', data: null }, { status }));
+    const { adapter } = await ready(() => json(success));
+    expect(await adapter.uploadFile!(input)).not.toHaveProperty('capacity');
+  });
+
   it('preserves a judged conflict response using an injected XHR factory', async () => {
     const conflict = { ...ACTION_OK, outcome: 'conflict', data: null };
     fakeUploadXhr(() => json(conflict));

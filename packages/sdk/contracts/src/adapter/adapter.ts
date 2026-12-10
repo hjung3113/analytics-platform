@@ -8,7 +8,7 @@ import type { Condition, IdSet } from '../links/url.js';
 import type { MenuQuery } from '../menu/menu-query.js';
 import type { ActionResponse, MenuAction } from './action.js';
 import type { GroupMember } from '../links/saved-view.js';
-import type { DeleteNoticeInput, NoticeListPage, Notice, PreferencesImport, PreferencesPatch, PreferencesSnapshot, RestoreNoticeInput, SaveNoticeInput, UploadedFile, UploadFileInput } from './service-ports.js';
+import type { DeleteNoticeInput, NoticeListPage, Notice, PreferencesImport, PreferencesPatch, PreferencesSnapshot, RestoreNoticeInput, SaveNoticeInput, UploadFileInput, UploadFileResponse } from './service-ports.js';
 
 /**
  * Kernel port to the platform server (docs/integration/platform-packages.md §4). The kernel consumes it;
@@ -415,7 +415,7 @@ export type PlatformAdapter = {
    * (too large, unsupported type, bad name, busy) are `invalid`/`error` outcomes, not thrown. No list, delete, link or
    * resumable upload.
    */
-  uploadFile?(input: UploadFileInput, signal?: AbortSignal): Promise<ActionResponse<UploadedFile>>;
+  uploadFile?(input: UploadFileInput, signal?: AbortSignal): Promise<UploadFileResponse>;
   /**
    * Optional. A URL the browser follows itself (`<a href>`) to read one stored file, such as a file linked to a record the caller
    * may read. The href carries no grant: the server judges the caller's right to that file on every request and writes a read audit

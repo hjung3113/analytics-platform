@@ -1,5 +1,6 @@
 // XHR exposes multipart progress. The edge blocks followable upload redirects. XHR classifies the final response.
 import { isSafeCorrelationId } from './correlation.js';
+import { parseRetryAfter } from './retry-after.js';
 import type { Raw, SendRequest } from './transport.js';
 
 export function sendUpload(
@@ -44,7 +45,11 @@ export function sendUpload(
           return;
         }
         const headerId = xhr.getResponseHeader('X-Correlation-Id');
-        finish({ kind: 'response', status, ok, text: responseText, correlationId: isSafeCorrelationId(headerId) ? headerId : requestId });
+        const retryAfterSeconds = parseRetryAfter(xhr.getResponseHeader('Retry-After'));
+        finish({
+          kind: 'response', status, ok, text: responseText, correlationId: isSafeCorrelationId(headerId) ? headerId : requestId,
+          ...(retryAfterSeconds === undefined ? {} : { retryAfterSeconds }),
+        });
       };
       xhr.onerror = () => finish({ kind: 'network', correlationId: requestId });
       xhr.ontimeout = () => finish({ kind: 'timeout', correlationId: requestId });

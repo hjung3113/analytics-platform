@@ -6,6 +6,13 @@ export const OUTCOME_OPEN_CONDITIONS = { ko: '조건 열기', en: 'Open conditio
 /** Component SDK UI copy (docs/06 §23): domain values and identifiers stay untranslated. */
 export const COMPONENTS_MESSAGES = {
   fileAttach: { ko: '파일 첨부', en: 'Attach file' },
+  fileAttachSelect: { ko: '파일 선택', en: 'Choose files' },
+  fileAttachDropIdle: { ko: '파일이나 폴더를 끌어 놓으세요.', en: 'Drop files or folders here.' },
+  fileAttachDropHint: { ko: '{extensions} · 파일당 {limit}', en: '{extensions} · {limit} per file' },
+  fileAttachReading: { ko: '파일과 폴더를 읽는 중', en: 'Reading files and folders' },
+  fileAttachSelectionStatus: { ko: '파일 {accepted}개 선택, {rejected}개 거절', en: 'Files accepted: {accepted}. Rejected: {rejected}.' },
+  fileAttachTooMany: { ko: '한 번에 파일 {limit}개까지 올릴 수 있습니다.', en: 'Up to {limit} files can be uploaded at a time.' },
+  fileAttachReadFailed: { ko: '파일이나 폴더를 읽지 못했습니다.', en: 'Could not read this file or folder.' },
   actionOutcomeUndo: { ko: '되돌리기', en: 'Undo' },
   actionOutcomeOpen: { ko: '열기', en: 'Open' },
   actionOutcomeUndone: { ko: '되돌렸습니다', en: 'Undone' },
@@ -20,6 +27,7 @@ export const COMPONENTS_MESSAGES = {
   fileAttachBadName: { ko: '이 파일 이름은 쓸 수 없습니다. 이름을 바꾼 뒤 다시 골라 올리세요.', en: 'This file name cannot be used. Rename the file, then pick it again.' },
   fileAttachRelogin: { ko: '다시 로그인한 뒤 파일을 다시 골라 올리세요.', en: 'Sign in again, then pick the file again to upload it.' },
   fileAttachFailed: { ko: '파일을 올리지 못했습니다.', en: 'Could not upload the file.' },
+  fileAttachQueued: { ko: '업로드 대기 중', en: 'Waiting to upload' },
   fileAttachProgress: { ko: '{name} 올리는 중', en: 'Uploading {name}' },
   fileAttachCancel: { ko: '올리기 취소', en: 'Cancel upload' },
   fileAttachDismiss: { ko: '목록에서 지우기', en: 'Remove from list' },
