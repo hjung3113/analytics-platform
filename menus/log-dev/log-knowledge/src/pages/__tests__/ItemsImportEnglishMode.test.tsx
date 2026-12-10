@@ -203,6 +203,48 @@ it('shows the model import wizard in English', async () => {
   expect(await width('적용 결과')).toBe('116px');
 });
 
+it('keeps blocking checks for an English header row after switching languages', async () => {
+  const menuAction = vi.fn(importAdapter.menuAction);
+  window.history.replaceState(null, '', '/log/knowledge/catalog?v=1&tab=model');
+  mountWith({ registry, adapter: { ...importAdapter, menuAction }, ui: <CatalogManagement />, head: <LanguageSwitch /> });
+  fireEvent.click(await screen.findByRole('button', { name: 'Import' }, slow));
+  const maker = await screen.findByRole('textbox', { name: '1 · Maker name' }, slow);
+  fireEvent.paste(maker, { clipboardData: { getData: (type: string) => type === 'text/plain'
+    ? 'Actual Maker\tEtch\tActual Model\nMaker name\tProcess name\tModel name' : '' } });
+  const switchLanguage = screen.getByRole('button', { name: 'Change language' });
+
+  const checks = [
+    ['Check', '2 · Maker name', 'This row contains headers. Remove it.'],
+    ['검사', '2 · 설비사명', '머리글 행입니다. 이 행을 삭제해 주세요.'],
+    ['Check', '2 · Maker name', 'This row contains headers. Remove it.'],
+  ] as const;
+  for (const [index, [check, cell, error]] of checks.entries()) {
+    if (index > 0) fireEvent.click(switchLanguage);
+    const header = screen.getByRole<HTMLInputElement>('textbox', { name: cell });
+    expect(header.value).toBe('Maker name');
+    fireEvent.click(screen.getByRole('button', { name: check }));
+    expect(menuAction).not.toHaveBeenCalled();
+    expect(document.activeElement).toBe(header);
+    expect(screen.getByText(error)).toBeTruthy();
+  }
+});
+
+it('maps reordered Korean headers under the English import grid', async () => {
+  const menuAction = vi.fn(importAdapter.menuAction);
+  window.history.replaceState(null, '', '/log/knowledge/catalog?v=1&tab=model');
+  mountWith({ registry, adapter: { ...importAdapter, menuAction }, ui: <CatalogManagement /> });
+  fireEvent.click(await screen.findByRole('button', { name: 'Import' }, slow));
+  const maker = await screen.findByRole('textbox', { name: '1 · Maker name' }, slow);
+  fireEvent.paste(maker, { clipboardData: { getData: (type: string) => type === 'text/plain'
+    ? '모델명\t설비사명\t공정명\nActual Model\tActual Maker\tEtch' : '' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Check' }));
+  await screen.findByRole('heading', { name: '2. Check results' }, slow);
+  expect(menuAction).toHaveBeenCalledWith(expect.objectContaining({
+    action: 'logKnowledge.importPaste',
+    input: { text: '설비사명\t공정명\t모델명\nActual Maker\tEtch\tActual Model' },
+  }));
+});
+
 function refusingAdapter(fieldErrors: ActionResponse<never>['fieldErrors']) {
   const menuAction = vi.fn<typeof adapter.menuAction>().mockResolvedValue({
     ...accepted(null), outcome: 'invalid', data: null, version: null, fieldErrors,

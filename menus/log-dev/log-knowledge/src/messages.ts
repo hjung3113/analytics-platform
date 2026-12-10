@@ -1,6 +1,7 @@
 /** The log knowledge menu's own copy (#3761, English mode). Korean is the text the screens showed before; G (items, import) and H (spec) add their groups here. */
 import { formatNumber, type Text } from '@ap/contracts';
 import { itemStateMessages } from './itemStateMessages';
+import { MODEL_GRID_LABELS } from './importTemplate';
 import type { Lang } from '@ap/kernel';
 import type { CatalogKind } from './pages/catalogModel';
 import type { SearchReason } from './endpoints';
@@ -117,7 +118,7 @@ export const modelsMessages = {
   searchPlaceholder: { ko: '모델 코드·이름 검색', en: 'Search model code or name' },
   code: { ko: '모델 코드', en: 'Model code' },
   activeFilter: { ko: commonMessages.active.ko, en: commonMessages.status.en },
-  name: { ko: '모델명', en: 'Model name' },
+  name: MODEL_GRID_LABELS.model_name,
   activeSw: { ko: '활성 SW', en: 'Active SW' },
   activeSwZero: { ko: '활성 SW 0', en: 'Active SW 0' },
   commonItems: { ko: '모델 공통 Item', en: 'Model common Items' },
@@ -842,11 +843,10 @@ export const itemMessages = {
   commentNoRight: { ko: '댓글을 남기려면 Item 조회 권한을 관리자에게 요청하세요.', en: 'Ask your admin for Item read permission to comment.' },
 } as const;
 
-const importMessagesMakerName = { ko: '설비사명', en: 'Maker name' };
-const importMessagesProcessName = { ko: '공정명', en: 'Process name' };
+const importMessagesMakerName = MODEL_GRID_LABELS.vendor_name;
 const makerHeaderAlternatives = 'vendor_name, vendor_code, or another accepted alias';
 const modelHeaderAlternatives = 'model_name, model_code, or another accepted alias';
-const englishMissingHeaders = new Map([
+const englishMissingHeaders = new Map<string, { field: string; alternatives: string }>([
   [importMessagesMakerName.ko, { field: commonMessages.vendor.en, alternatives: makerHeaderAlternatives }],
   [modelsMessages.name.ko, { field: commonMessages.model.en, alternatives: modelHeaderAlternatives }],
 ]);
@@ -855,7 +855,7 @@ export const importMessages = {
   resolveBelow: { ko: '아래 「확인 필요 행 정리」에서 처리합니다.', en: 'Resolve this row in Review rows below.' },
   row: { ko: '행', en: 'Row' },
   makerName: importMessagesMakerName,
-  processName: importMessagesProcessName,
+  processName: MODEL_GRID_LABELS.process_names,
   checkResults: { ko: '검사 결과', en: 'Check results' },
   applyResults: { ko: '적용 결과', en: 'Apply results' },
   steps: { ko: '가져오기 단계', en: 'Import steps' },

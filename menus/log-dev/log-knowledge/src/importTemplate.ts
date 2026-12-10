@@ -8,9 +8,20 @@ export const MODEL_HEADER_ALIASES = {
   process_codes: ['process_codes'],
 } as const;
 
+export const MODEL_GRID_LABELS = {
+  vendor_name: { ko: '설비사명', en: 'Maker name' },
+  process_names: { ko: '공정명', en: 'Process name' },
+  model_name: { ko: '모델명', en: 'Model name' },
+} as const;
+
 /** Order of the name columns in the grid and in the copied template. */
-export const MODEL_TEMPLATE_COLUMNS = [
+export const MODEL_TEMPLATE_COLUMNS = ([
   { field: 'vendor_name', required: true },
   { field: 'process_names', required: false },
   { field: 'model_name', required: true },
-] as const;
+] as const).map(({ field, required }) => ({
+  field,
+  required,
+  // The grid accepts both display labels as well as the API aliases for each field.
+  headerAliases: [...MODEL_HEADER_ALIASES[field], ...Object.values(MODEL_GRID_LABELS[field])],
+}));

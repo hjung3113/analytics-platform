@@ -7,7 +7,7 @@ import { catalogMessages, commonMessages, importMessages, itemBadgeMessages, mod
 import { type ActionResult, type ApiResponse, type ColumnFilter, type FieldError, type Text, isAnswered } from '@ap/contracts';
 import type { Lang } from '@ap/kernel';
 import type { PastedRowsColumn } from '@ap/components';
-import { MODEL_HEADER_ALIASES, MODEL_TEMPLATE_COLUMNS } from '../../importTemplate';
+import { MODEL_GRID_LABELS, MODEL_HEADER_ALIASES, MODEL_TEMPLATE_COLUMNS } from '../../importTemplate';
 import type { ImportRows } from './importDraft';
 import type { ImportApplyCounts, ImportApplyResult, ImportApplyStatus, ImportDetail, ImportJobStatus, ImportPlanState, ImportResolveInput, ImportRowView, ImportStepResult } from '../../endpoints';
 
@@ -16,19 +16,14 @@ export const DETAIL_PAGE_SIZE = 200;
 export const RESOLVE_BATCH = 500;
 export const BUSY_WAIT_MS = 2000;
 export const BUSY_TRIES = 30;
-const templateLabels = {
-  vendor_name: importMessages.makerName,
-  process_names: importMessages.processName,
-  model_name: modelsMessages.name,
-};
-const canonicalHeader = (field: keyof typeof templateLabels) => MODEL_HEADER_ALIASES[field][0];
+const canonicalHeader = (field: keyof typeof MODEL_GRID_LABELS) => MODEL_HEADER_ALIASES[field][0];
 export const TEMPLATE_HEADER = MODEL_TEMPLATE_COLUMNS.map(({ field }) => canonicalHeader(field)).join('\t');
 
 export function importGridColumns(lang: Lang): readonly PastedRowsColumn[] {
-  return MODEL_TEMPLATE_COLUMNS.map(({ field, required }) => ({
-    label: templateLabels[field][lang],
+  return MODEL_TEMPLATE_COLUMNS.map(({ field, required, headerAliases }) => ({
+    label: MODEL_GRID_LABELS[field][lang],
     required,
-    headerAliases: MODEL_HEADER_ALIASES[field],
+    headerAliases,
   }));
 }
 
@@ -71,7 +66,7 @@ export const JOB_STATUS_COPY: Record<ImportJobStatus, Text> = {
 export const JOB_STATUS_LABEL = Object.fromEntries(Object.entries(JOB_STATUS_COPY).map(([status, text]) => [status, text.ko])) as Record<ImportJobStatus, string>;
 /** Column names as the owner's sheet writes them; the server's field ids never show. */
 export const FIELD_LABEL: Record<string, Text> = {
-  ...templateLabels, vendor_code: importMessages.makerName, model_code: modelsMessages.name, process_codes: importMessages.processName, process_name: importMessages.processName, process_code: importMessages.processName,
+  ...MODEL_GRID_LABELS, vendor_code: importMessages.makerName, model_code: modelsMessages.name, process_codes: importMessages.processName, process_name: importMessages.processName, process_code: importMessages.processName,
 };
 
 /** Row error and conflict codes of the plan (contract §Catalog import: validate, §by names). */
