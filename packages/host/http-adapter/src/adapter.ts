@@ -32,6 +32,7 @@ import type {
   UsageRange,
   UploadedFile,
   UploadFileProfile,
+  UploadFileResponse,
   UsageSummary,
 } from '@ap/contracts';
 import { clientCorrelationId, isRecord, isUuid, dataFileExtension, isLogArchiveEntries, logArchiveExtension, DATA_FILE_UPLOAD_TIMEOUT_MS, UPLOAD_FILE_MAX_BYTES_BY_PROFILE, type MenuAction } from '@ap/contracts';
@@ -172,7 +173,7 @@ export function createHttpAdapter(config: AdapterConfig): PlatformAdapter {
       if (response.outcome === 'ok' && !isUploadedFile(response.data, profile)) {
         return { outcome: 'unknown', data: null, version: null, fieldErrors: [], replayed: false, correlationId: response.correlationId, message: 'invalid_response' };
       }
-      return response as ActionResponse<UploadedFile>;
+      return response as UploadFileResponse;
     },
 
     async recordUsage(events: readonly UsageEvent[]) {

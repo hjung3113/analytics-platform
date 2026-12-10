@@ -32,6 +32,7 @@ export type {
   RestoreNoticeInput,
   UploadedFile,
   UploadFileInput,
+  UploadFileResponse,
   UploadFileProfile,
 } from './adapter/service-ports.js';
 export { clientCorrelationId } from './adapter/correlation.js';

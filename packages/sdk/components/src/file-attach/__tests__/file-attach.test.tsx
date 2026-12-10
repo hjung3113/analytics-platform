@@ -395,6 +395,168 @@ describe('FileAttachButton drop zone', () => {
     expect(screen.getByRole('status')).toBeEmptyDOMElement();
   });
 
+  it('drains 24 files with two upload slots, pausing for admission and rate-limit delays', async () => {
+    vi.useFakeTimers();
+    try {
+      const initialTime = Date.now();
+      let active = 0;
+      let peak = 0;
+      let attemptsInWindow = 0;
+      const rateWindowMs = 60_000;
+      const admissionDelayMs = 5_000;
+      const sendMs = 100;
+      const onUploaded = vi.fn();
+      const uploadFile = vi.fn(async (_input: UploadFileInput) => {
+        const elapsed = Date.now() - initialTime;
+        attemptsInWindow += 1;
+        if (elapsed < rateWindowMs && attemptsInWindow > 20) {
+          return { ...failure, capacity: { reason: 'rate_limit' as const, retryAfterSeconds: Math.ceil((rateWindowMs - elapsed) / 1000) } };
+        }
+        if (elapsed < admissionDelayMs) {
+          return { ...failure, capacity: { reason: 'busy' as const, retryAfterSeconds: admissionDelayMs / 1000 } };
+        }
+        active += 1;
+        peak = Math.max(peak, active);
+        await new Promise<void>(finish => setTimeout(finish, sendMs));
+        active -= 1;
+        return success;
+      });
+      renderWithPorts(attachment({ dropZone: {}, onUploaded }), { uploadFile });
+      const files = Array.from({ length: 24 }, (_, index) => makeFile(`file-${index}.csv`));
+      pick(...files);
+
+      expect(uploadFile).toHaveBeenCalledTimes(2);
+      expect(screen.getByText(files[23]!.name)).toBeVisible();
+      await act(async () => vi.advanceTimersByTimeAsync(admissionDelayMs - 1));
+      expect(uploadFile).toHaveBeenCalledTimes(2);
+      await act(async () => vi.advanceTimersByTimeAsync(1));
+      expect(uploadFile).toHaveBeenCalledTimes(4);
+      await act(async () => vi.advanceTimersByTimeAsync(rateWindowMs - admissionDelayMs - 1));
+      expect(onUploaded).toHaveBeenCalledTimes(18);
+      const attemptsAtLimit = uploadFile.mock.calls.length;
+      expect(attemptsAtLimit).toBeLessThanOrEqual(22);
+      await act(async () => vi.advanceTimersByTimeAsync(1));
+      expect(uploadFile).toHaveBeenCalledTimes(attemptsAtLimit);
+      await act(async () => vi.advanceTimersByTimeAsync(admissionDelayMs));
+      expect(onUploaded).toHaveBeenCalledTimes(24);
+      expect(peak).toBe(2);
+      for (const file of files) {
+        const keys = uploadFile.mock.calls.filter(([input]) => input.file === file).map(([input]) => input.idempotencyKey);
+        expect(new Set(keys).size).toBe(1);
+      }
+      expect(screen.queryByRole('list')).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('cancels a waiting file and discards the remaining queue on target change', async () => {
+    const pending = pendingUpload();
+    const uploadFile = vi.fn((_input: UploadFileInput, _signal?: AbortSignal) => pending.promise);
+    const onUploaded = vi.fn();
+    const { rerender } = renderWithPorts(attachment({ generation: 'first', dropZone: {}, onUploaded }), { uploadFile });
+    const files = ['a.csv', 'b.csv', 'cancel.csv', 'discard.csv'].map(makeFile);
+    pick(...files);
+
+    expect(uploadFile).toHaveBeenCalledTimes(2);
+    const waiting = screen.getByText('cancel.csv').closest('li')!;
+    expect(within(waiting).getByText('업로드 대기 중')).toBeVisible();
+    fireEvent.click(within(waiting).getByRole('button', { name: '올리기 취소' }));
+    expect(screen.queryByText('cancel.csv')).toBeNull();
+    await act(async () => pending.resolve(success));
+    expect(uploadFile.mock.calls.map(([input]) => input.name)).toEqual(['a.csv', 'b.csv', 'discard.csv']);
+
+    const unresolved = pendingUpload();
+    uploadFile.mockReturnValue(unresolved.promise);
+    pick(...files);
+    rerender(attachment({ generation: 'second', dropZone: {}, onUploaded }));
+    expect(uploadFile.mock.calls.slice(3).map(([, signal]) => signal?.aborted)).toEqual([true, true]);
+    expect(screen.queryByRole('list')).toBeNull();
+    await act(async () => unresolved.resolve(success));
+    expect(uploadFile).toHaveBeenCalledTimes(5);
+    expect(onUploaded).toHaveBeenCalledTimes(3);
+  });
+
+  it('applies changed intake limits to new picks while an accepted upload finishes', async () => {
+    const pending = pendingUpload();
+    const uploadFile = vi.fn((_input: UploadFileInput, _signal?: AbortSignal) => pending.promise);
+    const onUploaded = vi.fn();
+    const onFiles = vi.fn();
+    const { rerender } = renderWithPorts(attachment({ dropZone: {}, onUploaded }), { uploadFile });
+    pick(makeFile('active.csv'));
+
+    rerender(attachment({ dropZone: { maxFiles: 0, maxFileBytes: 4, onFiles }, onUploaded }));
+    expect(uploadFile.mock.calls[0]![1]?.aborted).toBe(false);
+    expect(screen.getByText('active.csv')).toBeVisible();
+    const refused = makeFile('refused.csv');
+    pick(refused);
+    expect(onFiles).toHaveBeenCalledExactlyOnceWith([], [{ file: refused, reason: 'count' }]);
+    await act(async () => pending.resolve(success));
+    expect(onUploaded).toHaveBeenCalledExactlyOnceWith(uploaded);
+  });
+
+  it('retains picker focus and guards activation during folder scans', async () => {
+    const user = userEvent.setup();
+    const uploadFile = vi.fn().mockResolvedValue(failure);
+    renderWithPorts(attachment({ dropZone: {} }), { uploadFile });
+    const button = within(dropZone()).getByRole('button', { name: '파일 선택' });
+    pick(makeFile());
+    const dismiss = await screen.findByRole('button', { name: '목록에서 지우기' });
+    button.focus();
+    const openPicker = vi.spyOn(picker(), 'click');
+    let finish!: (entries: unknown[]) => void;
+    const directory = {
+      isDirectory: true, name: 'pending',
+      createReader: () => ({ readEntries: (read: typeof finish) => { finish = read; } }),
+    };
+    fireEvent.drop(dropZone(), { dataTransfer: { items: [fileItem(directory)], files: [] } });
+    expect(button).toHaveFocus();
+    expect(button).toBeEnabled();
+    expect(button).toHaveAttribute('aria-disabled', 'true');
+    expect(button).toHaveAttribute('aria-busy', 'true');
+    await user.keyboard('{Enter} ');
+    expect(openPicker).not.toHaveBeenCalled();
+    dismiss.focus();
+    await user.keyboard('{Enter}');
+    expect(button).toHaveFocus();
+
+    await act(async () => finish([]));
+    await user.keyboard('{Enter}');
+    expect(openPicker).toHaveBeenCalledOnce();
+  });
+
+  it('updates the mounted live region on two batches with identical counts', async () => {
+    const uploadFile = vi.fn().mockResolvedValue(success);
+    renderWithPorts(attachment({ dropZone: {} }), { uploadFile });
+    const status = screen.getByRole('status');
+    await act(async () => pick(makeFile('first.csv')));
+    const counts = status.textContent;
+    const changed = vi.fn();
+    const observer = new MutationObserver(changed);
+    observer.observe(status, { childList: true, subtree: true, characterData: true });
+    try {
+      await act(async () => pick(makeFile('second.csv')));
+      expect(screen.getByRole('status')).toBe(status);
+      expect(status).toHaveTextContent('파일 1개 선택, 0개 거절');
+      expect(status.textContent).toBe(counts);
+      expect(changed).toHaveBeenCalled();
+    } finally {
+      observer.disconnect();
+    }
+  });
+
+  it.each([0, -1, 1.5, NaN, Infinity, Number.MAX_SAFE_INTEGER + 1])('refuses all files when maxFiles is zero or invalid (%s)', (maxFiles) => {
+    const uploadFile = vi.fn().mockResolvedValue(success);
+    const onFiles = vi.fn();
+    renderWithPorts(attachment({ dropZone: { maxFiles, onFiles } }), { uploadFile });
+    const first = makeFile('first.csv');
+    const second = makeFile('second.csv');
+    pick(first, second);
+    expect(onFiles).toHaveBeenCalledExactlyOnceWith([], [{ file: first, reason: 'count' }, { file: second, reason: 'count' }]);
+    for (const refusal of screen.getAllByRole('alert')) expect(refusal).toHaveTextContent('파일 0개까지');
+    expect(uploadFile).not.toHaveBeenCalled();
+  });
+
   it('leaves the default attachment control single-select without a drop target', async () => {
     const uploadFile = vi.fn().mockResolvedValue(success);
     renderWithPorts(attachment(), { uploadFile });

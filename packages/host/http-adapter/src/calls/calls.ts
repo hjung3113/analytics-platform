@@ -1,4 +1,4 @@
-import { isRecord, PORT_ERROR_CODES, PortError, UPLOAD_RELOGIN_REQUIRED, type ActionResponse, type ApiResponse, type MenuAction, type PortErrorCode } from '@ap/contracts';
+import { isRecord, PORT_ERROR_CODES, PortError, UPLOAD_RELOGIN_REQUIRED, type ActionResponse, type ApiResponse, type MenuAction, type PortErrorCode, type UploadFileResponse } from '@ap/contracts';
 import { newRequestId } from './correlation.js';
 import { abortError, parseJson, type Parsed, type Raw, type SendRequest, type Transport } from './transport.js';
 import { UPLOAD_INTERRUPTED, type SessionStore } from '../session/session.js';
@@ -120,7 +120,7 @@ export async function envelopeCall<T>(context: CallContext, request: Omit<SendRe
  * status, bad JSON — leaves the write's effect unknown, so it is `unknown` (never `error`, which means "answered and
  * changed nothing", checklist §2). Only the server's own judged answer is passed through.
  */
-export async function actionCall(context: CallContext, request: Omit<SendRequest, 'timeoutMs'>, action: MenuAction, signal?: AbortSignal, timeoutMs?: number): Promise<ActionResponse<unknown>> {
+export async function actionCall(context: CallContext, request: Omit<SendRequest, 'timeoutMs'>, action: MenuAction, signal?: AbortSignal, timeoutMs?: number): Promise<ActionResponse<unknown> & Pick<UploadFileResponse, 'capacity'>> {
   const headers: Record<string, string> = { 'Idempotency-Key': action.idempotencyKey };
   if (action.expectedVersion !== undefined) headers['If-Match'] = action.expectedVersion;
   const raw = await send(context, request, { signal, csrf: true, headers, ...(timeoutMs === undefined ? {} : { timeoutMs }) });
@@ -130,6 +130,13 @@ export async function actionCall(context: CallContext, request: Omit<SendRequest
   const failed = failure(raw);
   if (failed) {
     if (request.formData) {
+      if (raw.kind === 'response' && raw.status === 429) {
+        const { retryAfterSeconds } = raw;
+        return {
+          ...unknown(failed.code, failed.correlationId),
+          capacity: { reason: 'rate_limit', ...(retryAfterSeconds === undefined ? {} : { retryAfterSeconds }) },
+        };
+      }
       if (failed.code === 'session_expired') return unknown(UPLOAD_RELOGIN_REQUIRED, failed.correlationId);
       if (raw.kind === 'network') {
         // XHR hides a cross-origin SSO redirect behind the same failure event as a network outage.
@@ -145,6 +152,10 @@ export async function actionCall(context: CallContext, request: Omit<SendRequest
   const parsed = body(raw);
   if (!parsed.ok) return unknown('invalid_response', correlationId);
   const response = toActionResponse(parsed.value);
+  // Upload admission refuses before reading the file, with a judged error and Retry-After on HTTP 200.
+  if (request.formData && response?.outcome === 'error' && raw.kind === 'response' && raw.retryAfterSeconds !== undefined) {
+    return { ...response, capacity: { reason: 'busy', retryAfterSeconds: raw.retryAfterSeconds } };
+  }
   return response ?? unknown('invalid_envelope', correlationId);
 }
 

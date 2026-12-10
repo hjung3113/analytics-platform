@@ -1,3 +1,4 @@
+import type { ActionResponse } from './action.js';
 import { LOG_ARCHIVE_MAX_BYTES, type LogArchiveEntry } from './log-archive.js';
 import type { Text } from '../i18n.js';
 import type { JsonValue } from '../links/saved-view.js';
@@ -67,4 +68,13 @@ export type UploadedFile = {
   sha256?: string;
   /** Entries in inspection order, present for log-archive uploads. */
   archiveEntries?: LogArchiveEntry[];
+};
+
+/** The upload result may carry the adapter's capacity decision alongside the ordinary write envelope. */
+export type UploadFileResponse = ActionResponse<UploadedFile> & {
+  capacity?: {
+    reason: 'busy' | 'rate_limit';
+    /** Server delay in whole seconds, when supplied. */
+    retryAfterSeconds?: number;
+  };
 };

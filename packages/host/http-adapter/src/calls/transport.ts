@@ -1,4 +1,5 @@
 import { isSafeCorrelationId, newRequestId } from './correlation.js';
+import { parseRetryAfter } from './retry-after.js';
 import { sendUpload } from './upload-xhr.js';
 
 export type SendRequest = {
@@ -97,13 +98,6 @@ function buildUrl(base: string, path: string, query: SendRequest['query']): stri
   for (const [key, value] of Object.entries(query)) if (value !== undefined) params.set(key, value);
   const search = params.toString();
   return search === '' ? `${base}${path}` : `${base}${path}?${search}`;
-}
-
-/** `Retry-After` as delay-seconds only — a non-negative integer of seconds. The HTTP-date form and anything else stay absent. */
-function parseRetryAfter(header: string | null): number | undefined {
-  if (header === null || !/^\d+$/.test(header)) return undefined;
-  const seconds = Number(header);
-  return Number.isFinite(seconds) ? seconds : undefined;
 }
 
 export type Parsed = { ok: true; value: unknown } | { ok: false };

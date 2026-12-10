@@ -27,6 +27,7 @@ export const COMPONENTS_MESSAGES = {
   fileAttachBadName: { ko: '이 파일 이름은 쓸 수 없습니다. 이름을 바꾼 뒤 다시 골라 올리세요.', en: 'This file name cannot be used. Rename the file, then pick it again.' },
   fileAttachRelogin: { ko: '다시 로그인한 뒤 파일을 다시 골라 올리세요.', en: 'Sign in again, then pick the file again to upload it.' },
   fileAttachFailed: { ko: '파일을 올리지 못했습니다.', en: 'Could not upload the file.' },
+  fileAttachQueued: { ko: '업로드 대기 중', en: 'Waiting to upload' },
   fileAttachProgress: { ko: '{name} 올리는 중', en: 'Uploading {name}' },
   fileAttachCancel: { ko: '올리기 취소', en: 'Cancel upload' },
   fileAttachDismiss: { ko: '목록에서 지우기', en: 'Remove from list' },

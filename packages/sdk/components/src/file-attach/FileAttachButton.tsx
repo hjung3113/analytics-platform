@@ -2,10 +2,11 @@ import { randomUuidV4, UPLOAD_FILE_MAX_BYTES_BY_PROFILE, UPLOAD_RELOGIN_REQUIRED
 import { formatFileSize, useI18n, useMessages } from '@ap/kernel';
 import { useHostPlatform, useScreenIdentity } from '@ap/kernel/host';
 import { Button, cn, ProgressMeter } from '@ap/ui';
-import { CircleAlert, File, Paperclip, RotateCw, Upload, X } from 'lucide-react';
+import { CircleAlert, File, Loader2, Paperclip, RotateCw, Upload, X } from 'lucide-react';
 import { useId, useLayoutEffect, useRef, useState, type DragEvent, type ReactNode } from 'react';
 import { COMPONENTS_MESSAGES } from '../messages';
 import { readDroppedFiles } from './droppedFiles';
+import { createUploadQueue, uploadRetryDelay } from './uploadQueue';
 
 export type FileAttachRejection =
   | { file: File; reason: 'size' | 'type' | 'count' }
@@ -14,7 +15,7 @@ export type FileAttachRejection =
 export type FileAttachDropZoneOptions = {
   /** Optional lower per-file byte cap. The upload profile cap still applies. */
   maxFileBytes?: number;
-  /** Maximum accepted files per drop or picker selection. */
+  /** Nonnegative safe-integer batch cap. Omit for unlimited intake. An invalid cap admits zero files. */
   maxFiles?: number;
   idleText?: Text;
   hint?: Text;
@@ -41,19 +42,23 @@ export type FileAttachButtonProps = {
 };
 
 type UploadFailureReason = 'relogin' | 'upload';
-/** `type`: the picker's suffix check before sending; `format`: the adapter or the upload policy refused the file's type. */
-type RefusalReason = Exclude<FileAttachRejection, { reason: 'read' }>['reason'] | 'profile-size' | 'format' | 'content' | 'name';
+type LocalRefusal =
+  | { reason: 'size' | 'count'; limit: number }
+  | { reason: 'type'; extensions: string };
+type ServerRefusal = 'profile-size' | 'format' | 'content' | 'name';
+type Refusal = LocalRefusal | { reason: ServerRefusal };
 type PickedFile = { id: string; file: File };
 type UploadRow = PickedFile & (
+  | { state: 'queued' }
   | { state: 'uploading'; percent?: number }
   | { state: 'failed'; reason: UploadFailureReason }
-  | { state: 'refused'; reason: RefusalReason }
+  | { state: 'refused'; refusal: Refusal }
 ) | { id: string; name: string; state: 'unreadable' };
 
-type DropStatus = 'reading' | { accepted: number; rejected: number } | null;
+type DropStatus = 'reading' | { batch: number; accepted: number; rejected: number } | null;
 
 /** Server refusals of the file itself: sending the same file again cannot succeed, so the row offers no retry. */
-const FILE_REFUSALS: Readonly<Record<string, RefusalReason>> = {
+const FILE_REFUSALS: Readonly<Record<string, ServerRefusal>> = {
   too_large: 'profile-size', unsupported_type: 'format', type_mismatch: 'content', invalid_filename: 'name',
 };
 
@@ -67,17 +72,21 @@ function formatOversizeFile(bytes: number): string {
   return formatFileSize(Math.ceil(bytes / bytesPerTenth) * bytesPerTenth);
 }
 
-function fileRefusal(response: ActionResponse<UploadedFile>): RefusalReason | undefined {
+function fileRefusal(response: ActionResponse<UploadedFile>): ServerRefusal | undefined {
   if (response.outcome !== 'invalid') return undefined;
   for (const { path, code } of response.fieldErrors) if (path[0] === 'file' && Object.hasOwn(FILE_REFUSALS, code)) return FILE_REFUSALS[code];
   return undefined;
 }
 
+function batchFileLimit(limit: number | undefined): number {
+  if (limit === undefined) return Infinity;
+  return Number.isSafeInteger(limit) && limit >= 0 ? limit : 0;
+}
+
 export function FileAttachButton(props: FileAttachButtonProps) {
   const { adapter, isCurrentGeneration } = useHostPlatform();
   const screen = useScreenIdentity();
-  const key = JSON.stringify([screen, props.generation, props.profile, props.accept,
-    props.dropZone && [props.dropZone.maxFileBytes, props.dropZone.maxFiles]]);
+  const key = JSON.stringify([screen, props.generation, props.profile]);
   return <FileUploadSession key={key} {...props} adapter={adapter} isCurrentGeneration={isCurrentGeneration} />;
 }
 
@@ -94,44 +103,50 @@ function FileUploadSession({
   const receive = useRef({ onUploaded, onFiles: dropZone?.onFiles });
   const scan = useRef<AbortController>(null);
   const dragDepth = useRef(0);
+  const [queue] = useState(createUploadQueue);
+  const batch = useRef(0);
   const [rows, setRows] = useState<UploadRow[]>([]);
   const [dropStatus, setDropStatus] = useState<DropStatus>(null);
   const [dragOver, setDragOver] = useState(false);
   const profileMaxBytes = UPLOAD_FILE_MAX_BYTES_BY_PROFILE[profile];
   const configuredMaxBytes = dropZone?.maxFileBytes ?? profileMaxBytes;
   const maxBytes = configuredMaxBytes >= 0 && configuredMaxBytes < profileMaxBytes ? configuredMaxBytes : profileMaxBytes;
-  const maxFiles = dropZone?.maxFiles ?? Infinity;
+  const maxFiles = batchFileLimit(dropZone?.maxFiles);
   const pickerAccept = accept.join(',');
   const canPick = !disabled && !!adapter.uploadFile;
+  const canDrop = canPick && !!dropZone;
   const reading = dropStatus === 'reading';
 
   useLayoutEffect(() => { receive.current = { onUploaded, onFiles: dropZone?.onFiles }; }, [onUploaded, dropZone?.onFiles]);
   useLayoutEffect(() => {
     const active = requests.current;
     return () => {
+      queue.clear();
       for (const controller of active.values()) controller.abort();
       active.clear();
     };
-  }, []);
+  }, [queue]);
+  useLayoutEffect(() => { queue.setEnabled(canPick); }, [queue, canPick]);
   useLayoutEffect(() => () => {
     scan.current?.abort();
     scan.current = null;
     dragDepth.current = 0;
-  }, [canPick]);
-  if (!canPick && reading) setDropStatus(null);
+  }, [canDrop]);
+  if (!canDrop && reading) setDropStatus(null);
   if (!canPick && dragOver) setDragOver(false);
 
   const rowId = (id: string) => `${baseId}-${id}`;
   const refusalMessages: Record<'format' | 'content' | 'name', keyof typeof COMPONENTS_MESSAGES> = {
     format: 'fileAttachFormatRefused', content: 'fileAttachWrongContent', name: 'fileAttachBadName',
   };
-  const refusalMessage = (reason: RefusalReason) => {
+  const refusalMessage = (refusal: Refusal) => {
+    const { reason } = refusal;
     if (reason === 'size' || reason === 'profile-size') {
-      const limit = reason === 'size' ? maxBytes : profileMaxBytes;
+      const limit = reason === 'size' ? refusal.limit : profileMaxBytes;
       return m('fileAttachTooLarge', { limit: formatFileSize(limit).replace('.0 ', ' ') });
     }
-    if (reason === 'type') return m('fileAttachWrongType', { extensions: accept.join(', ') });
-    if (reason === 'count') return m('fileAttachTooMany', { limit: maxFiles });
+    if (reason === 'type') return m('fileAttachWrongType', { extensions: refusal.extensions });
+    if (reason === 'count') return m('fileAttachTooMany', { limit: refusal.limit });
     return m(refusalMessages[reason]);
   };
   const restorePickerFocus = (id: string) => {
@@ -146,14 +161,15 @@ function FileUploadSession({
   }
 
   function dismiss(id: string) {
+    queue.remove(id);
     requests.current.get(id)?.abort();
     requests.current.delete(id);
     restorePickerFocus(id);
     setRows(current => current.filter(row => row.id !== id));
   }
 
-  async function upload({ id, file }: PickedFile) {
-    if (disabled || !adapter.uploadFile || !isCurrentGeneration() || requests.current.has(id)) return;
+  async function upload({ id, file }: PickedFile, { queued }: { queued: boolean }) {
+    if (!adapter.uploadFile || !isCurrentGeneration() || requests.current.has(id)) return;
     const controller = new AbortController();
     requests.current.set(id, controller);
     const isCurrent = () => requests.current.get(id) === controller && !controller.signal.aborted && isCurrentGeneration();
@@ -162,7 +178,8 @@ function FileUploadSession({
 
     let stored: UploadedFile | null = null;
     let failureReason: UploadFailureReason = 'upload';
-    let refusal: RefusalReason | undefined;
+    let refusal: ServerRefusal | undefined;
+    let retryDelay: number | undefined;
     try {
       const response = await adapter.uploadFile({
         file, name: file.name, profile, idempotencyKey: id,
@@ -175,6 +192,7 @@ function FileUploadSession({
       }, controller.signal);
       if (response.outcome === 'ok') stored = response.data;
       else if (response.message === UPLOAD_RELOGIN_REQUIRED) failureReason = 'relogin';
+      else if (queued && response.capacity) retryDelay = uploadRetryDelay(response.capacity);
       else refusal = fileRefusal(response);
     } catch {
       // Some adapters reject on cancellation or transport failure. A live failure gets the same retry as a server error.
@@ -183,11 +201,27 @@ function FileUploadSession({
     if (!isCurrent()) return;
     if (stored === null) {
       requests.current.delete(id);
-      putRow(refusal ? { id, file, state: 'refused', reason: refusal } : { id, file, state: 'failed', reason: failureReason });
+      if (retryDelay !== undefined) {
+        putRow({ id, file, state: 'queued' });
+        return retryDelay;
+      }
+      putRow(refusal ? { id, file, state: 'refused', refusal: { reason: refusal } } : { id, file, state: 'failed', reason: failureReason });
       return;
     }
     dismiss(id);
     receive.current.onUploaded(stored);
+  }
+
+  function submit(picked: PickedFile) {
+    if (!canPick || !isCurrentGeneration()) return;
+    const queued = !!dropZone;
+    if (queued) {
+      restorePickerFocus(picked.id);
+      putRow({ ...picked, state: 'queued' });
+      queue.add(picked.id, () => upload(picked, { queued }));
+    } else {
+      void upload(picked, { queued });
+    }
   }
 
   function pickFiles(files: readonly File[], unreadable: readonly string[] = []) {
@@ -196,20 +230,20 @@ function FileUploadSession({
     const rejected: FileAttachRejection[] = [];
     for (const file of files) {
       const picked = { file, id: randomUuidV4() };
-      let reason: 'size' | 'type' | 'count' | undefined;
+      let refusal: LocalRefusal | undefined;
       if (file.size > maxBytes) {
-        reason = 'size';
+        refusal = { reason: 'size', limit: maxBytes };
       } else if (!accept.some(extension => file.name.toLowerCase().endsWith(extension.toLowerCase()))) {
-        reason = 'type';
+        refusal = { reason: 'type', extensions: accept.join(', ') };
       } else if (accepted.length >= maxFiles) {
-        reason = 'count';
+        refusal = { reason: 'count', limit: maxFiles };
       }
-      if (reason) {
-        rejected.push({ file, reason });
-        putRow({ ...picked, state: 'refused', reason });
+      if (refusal) {
+        rejected.push({ file, reason: refusal.reason });
+        putRow({ ...picked, state: 'refused', refusal });
       } else {
         accepted.push(file);
-        void upload(picked);
+        submit(picked);
       }
     }
     for (const name of unreadable) {
@@ -217,7 +251,8 @@ function FileUploadSession({
       putRow({ id: randomUuidV4(), name, state: 'unreadable' });
     }
     if (dropZone) {
-      setDropStatus({ accepted: accepted.length, rejected: rejected.length });
+      batch.current += 1;
+      setDropStatus({ batch: batch.current, accepted: accepted.length, rejected: rejected.length });
       receive.current.onFiles?.(accepted, rejected);
     }
   }
@@ -247,9 +282,11 @@ function FileUploadSession({
   const allowsMultiple = !!dropZone || multiple;
   const describedBy = [hintId, reasonId].filter(Boolean).join(' ') || undefined;
   const pickerControl = <>
-    <Button ref={opener} type="button" variant="outline" size="toolbar" disabled={disabled} loading={reading}
-      aria-describedby={describedBy} onClick={() => picker.current?.click()}>
-      {!reading && <Paperclip className="size-4" aria-hidden="true" />}{label ?? m(dropZone ? 'fileAttachSelect' : 'fileAttach')}
+    <Button ref={opener} type="button" variant="outline" size="toolbar" disabled={disabled}
+      aria-disabled={reading || undefined} aria-busy={reading || undefined}
+      aria-describedby={describedBy} onClick={() => { if (!scan.current) picker.current?.click(); }}>
+      {reading ? <Loader2 className="size-4 animate-spin" aria-hidden="true" /> : <Paperclip className="size-4" aria-hidden="true" />}
+      {label ?? m(dropZone ? 'fileAttachSelect' : 'fileAttach')}
     </Button>
     <input ref={picker} hidden type="file" accept={pickerAccept} multiple={allowsMultiple} disabled={disabled || reading}
       onChange={event => {
@@ -262,7 +299,9 @@ function FileUploadSession({
   let button = adapter.uploadFile ? pickerControl : <span className="t-caption break-keep text-text-muted">{m('fileAttachUnavailable')}</span>;
   if (adapter.uploadFile && dropZone) {
     const highlighting = dragOver && canPick && !reading;
-    const status = reading ? m('fileAttachReading') : dropStatus && m('fileAttachSelectionStatus', dropStatus);
+    const status = typeof dropStatus === 'object' && dropStatus
+      ? <span key={dropStatus.batch}>{m('fileAttachSelectionStatus', dropStatus)}</span>
+      : reading && m('fileAttachReading');
     button = <div role="group" aria-labelledby={titleId}
       className={cn('flex min-h-16 min-w-0 items-center justify-between gap-3 rounded-md border px-3 py-2',
         highlighting ? 'border-solid border-accent-primary bg-accent-primary-soft' : 'border-dashed border-border-control bg-surface-sunken')}
@@ -302,18 +341,19 @@ function FileUploadSession({
       const { id, state } = row;
       const name = state === 'unreadable' ? row.name : row.file.name;
       const uploading = state === 'uploading';
-      const Icon = uploading ? File : CircleAlert;
+      const pending = uploading || state === 'queued';
+      const Icon = pending ? File : CircleAlert;
       const nameId = `${rowId(id)}-name`;
       const progressLabel = m('fileAttachProgress', { name });
-      const oversize = state === 'refused' && row.reason === 'size' && row.file.size > maxBytes;
+      const oversize = state === 'refused' && row.refusal.reason === 'size';
       let error: string | undefined;
       if (state === 'failed') error = m(row.reason === 'relogin' ? 'fileAttachRelogin' : 'fileAttachFailed');
-      if (state === 'refused') error = refusalMessage(row.reason);
+      if (state === 'refused') error = refusalMessage(row.refusal);
       if (state === 'unreadable') error = m('fileAttachReadFailed');
       return <li key={id} id={rowId(id)} className={cn('grid gap-1 rounded-md border px-2.5 py-2',
-        uploading ? 'border-border-subtle bg-surface-card' : 'border-text-danger-label bg-accent-danger-soft')}>
+        pending ? 'border-border-subtle bg-surface-card' : 'border-text-danger-label bg-accent-danger-soft')}>
         <div className="flex min-w-0 items-center gap-2 text-sm">
-          <Icon className={cn('size-4 shrink-0', uploading ? 'text-text-muted' : 'text-text-danger-label')} aria-hidden="true" />
+          <Icon className={cn('size-4 shrink-0', pending ? 'text-text-muted' : 'text-text-danger-label')} aria-hidden="true" />
           <span id={nameId} title={name} className="min-w-0 truncate">{name}</span>
           {state !== 'unreadable' && <span className="t-caption shrink-0 tabular-nums text-text-secondary">
             {oversize ? formatOversizeFile(row.file.size) : formatFileSize(row.file.size)}
@@ -321,15 +361,16 @@ function FileUploadSession({
           <div className="ml-auto flex shrink-0 items-center gap-1">
             {uploading && row.percent !== undefined && <span aria-hidden="true" className="t-caption tabular-nums">{row.percent}%</span>}
             {state === 'failed' && row.reason === 'upload' && <Button type="button" variant="outline" size="toolbar" disabled={disabled} aria-describedby={nameId}
-              onClick={() => { void upload(row); }}>
+              onClick={() => submit(row)}>
               <RotateCw className="size-4" aria-hidden="true" />{t('retry')}
             </Button>}
             <Button type="button" variant="ghost" size="icon-xs" aria-describedby={nameId}
-              aria-label={m(uploading ? 'fileAttachCancel' : 'fileAttachDismiss')} onClick={() => dismiss(id)}>
+              aria-label={m(pending ? 'fileAttachCancel' : 'fileAttachDismiss')} onClick={() => dismiss(id)}>
               <X className="size-4" aria-hidden="true" />
             </Button>
           </div>
         </div>
+        {state === 'queued' && <p className="t-caption break-keep text-text-secondary">{m('fileAttachQueued')}</p>}
         {uploading && (row.percent === undefined
           ? <progress aria-label={progressLabel} className="h-1 w-full accent-accent-primary" />
           : <ProgressMeter value={row.percent} size="thin" semantics={{ role: 'progressbar', label: progressLabel }} />)}
