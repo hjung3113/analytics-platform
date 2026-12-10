@@ -16,7 +16,9 @@
 // A path passes when git tracks it (a file, or a directory with tracked files) or when .gitignore ignores it (a generated output such as a
 //   report folder; only the repo's .gitignore files count, not a user's global excludes). There is no exception list: a line that names a path that must not exist is written without backticks.
 //
-// Guide rules (#3744): the `## Invariants` section of every folder `AGENTS.md` holds at most 25 non-empty lines. A bullet that starts
+// Guide rules (#3744): every tracked folder `AGENTS.md` has a 4096-byte `## Invariants` cap and an 8192-byte file cap (UTF-8).
+//   The temporary allowlist records measured ceilings for existing oversized guides. Lower the entry when pruning, or remove it once
+//   both sizes fit. A bullet that starts
 //   with a bold ID-shaped token must read `- **<ID>** · `<repo path>` · <what must hold> · check: `<test path or command>``; other
 //   bullets are free text until they are rewritten as rules. An ID (`KRN-03`) is unique across the repo; the rule path and a check that is a
 //   path (no whitespace) must exist like any other path. Reviewers and implementers cite these IDs, so a renamed or deleted guard test fails
@@ -77,37 +79,32 @@ export function findMissing(documents, exists) {
   return missing;
 }
 
-export const REVIEW_SECTION_MAX_LINES = 25;
+const INVARIANTS_MAX_BYTES = 4096;
+const GUIDE_MAX_BYTES = 8192;
 export const RULE_ID = /[A-Z][A-Z0-9]*-\d{2,}/;
 // A rule-shaped start: a bold token with a dash and a digit, closed by `**` or followed by the rule separator ` ·` (a half-written
 // rule still fails). Bold prose such as `**phase-2 rollout**` is free text.
 const RULE_CANDIDATE = /^- \*\*[^*\s]*-\d[^*\s]*(?:\*\*| ·)/;
 const RULE = new RegExp(`^- \\*\\*(${RULE_ID.source})\\*\\* · \`([^\`]+)\` · (.+?) · check: \`([^\`]+)\`\\s*$`);
 
-/** Broken `## Invariants` rules in folder guides (`AGENTS.md`): format, duplicate IDs, missing paths, section length. */
-export function findRuleProblems(documents, exists) {
+/** Broken `## Invariants` rules in folder guides (`AGENTS.md`): format, duplicate IDs, missing paths and byte budgets. */
+export function findRuleProblems(documents, exists, legacySizes = {}) {
   const problems = [];
   const seen = new Map(); // ID -> "file:line"
   for (const { file, text } of documents) {
     if (path.posix.basename(file) !== 'AGENTS.md') continue;
     let inSection = false;
     let sectionLine = 0;
-    let count = 0;
-    const close = () => {
-      if (inSection && count > REVIEW_SECTION_MAX_LINES) {
-        problems.push({ file, line: sectionLine, problem: `## Invariants has ${count} lines; the cap is ${REVIEW_SECTION_MAX_LINES}` });
-      }
-    };
+    let invariantsBytes = 0;
+    const rawLines = text.split(/(?<=\n)/);
     for (const { line, text: content, inFence } of scanLines(text)) {
       if (!inFence && /^#{1,2} /.test(content)) {
-        close();
         inSection = /^## Invariants\s*$/.test(content);
-        sectionLine = line;
-        count = 0;
+        if (inSection && sectionLine === 0) sectionLine = line;
         continue;
       }
       if (!inSection) continue;
-      if (content.trim()) count += 1;
+      invariantsBytes += Buffer.byteLength(rawLines[line - 1] ?? '');
       if (inFence || !RULE_CANDIDATE.test(content)) continue;
       const match = RULE.exec(content);
       if (!match) {
@@ -123,7 +120,15 @@ export function findRuleProblems(documents, exists) {
         problems.push({ file, line, problem: `${id}: check \`${check}\` does not exist` });
       }
     }
-    close();
+    if (file === 'AGENTS.md') continue;
+    const { fileBytes: fileLimit = GUIDE_MAX_BYTES, invariantsBytes: sectionLimit = INVARIANTS_MAX_BYTES } = legacySizes[file] ?? {};
+    const fileBytes = Buffer.byteLength(text);
+    if (fileBytes > fileLimit) {
+      problems.push({ file, line: 1, problem: `guide has ${fileBytes} bytes; its ceiling is ${fileLimit}` });
+    }
+    if (invariantsBytes > sectionLimit) {
+      problems.push({ file, line: sectionLine, problem: `## Invariants has ${invariantsBytes} bytes; its ceiling is ${sectionLimit}` });
+    }
   }
   return problems;
 }
@@ -245,11 +250,23 @@ function selfTest() {
   assert(prose.length === 0, 'bold prose with a dash and a digit is free text');
   const collectedIds = guideRules([ruleIdGuide]).map(({ id }) => id);
   assert(collectedIds.length === 1 && collectedIds[0] === 'MSP2-01', 'rule collection includes only the valid rule');
-  const long = ['## Invariants', ...Array.from({ length: REVIEW_SECTION_MAX_LINES + 1 }, (_, i) => `line ${i}`)].join('\n');
-  const capped = findRuleProblems([{ file: 'a/AGENTS.md', text: long }], () => true);
-  assert(capped.length === 1 && capped[0].problem.includes('cap is 25'), 'a section over the cap fails');
-  const atCap = ['## Invariants', ...Array.from({ length: REVIEW_SECTION_MAX_LINES }, (_, i) => `line ${i}`)].join('\n');
-  assert(findRuleProblems([{ file: 'a/AGENTS.md', text: atCap }], () => true).length === 0, 'a section at the cap passes');
+  const cappedGuide = { file: 'a/AGENTS.md', text: '## Invariants\n' };
+  const limits = (text, legacy = {}, file = cappedGuide.file) =>
+    findRuleProblems([{ file, text }], () => true, legacy).map(({ problem }) => problem);
+  const exactSection = '한'.repeat(1365) + '\n';
+  assert(limits(cappedGuide.text + exactSection).length === 0, 'a UTF-8 section at 4096 bytes passes');
+  assert(limits(cappedGuide.text + exactSection + 'x').some((p) => p.includes('4097')), 'a UTF-8 section one byte over fails');
+  assert(limits(cappedGuide.text + 'a'.repeat(4095) + '\r\n').some((p) => p.includes('4097')), 'CRLF counts as two bytes');
+  assert(limits(cappedGuide.text + 'a'.repeat(4090) + '\n### Coupling\nx').some((p) => p.includes('## Invariants')), 'a subsection counts toward the cap');
+  assert(limits('x'.repeat(8192)).length === 0, 'a file at 8192 bytes passes');
+  assert(limits('x'.repeat(8193)).some((p) => p.includes('8193')), 'an oversized file without Invariants fails');
+  assert(limits('x'.repeat(8193), {}, 'AGENTS.md').length === 0, 'root guide has a separate budget');
+  const legacyText = cappedGuide.text + exactSection + 'x\n## Other\n' + 'x'.repeat(5000);
+  const legacy = { [cappedGuide.file]: { fileBytes: Buffer.byteLength(legacyText), invariantsBytes: 4098 } };
+  assert(limits(legacyText, legacy).length === 0, 'an exact allowlist baseline passes');
+  assert(limits(legacyText + 'y', legacy).length === 1, 'an allowlisted file cannot grow');
+  assert(limits(legacyText.replace('x\n## Other\nx', 'xy\n## Other\n'), legacy).length === 1, 'an allowlisted section cannot grow within the same file size');
+  assert(limits(legacyText, legacy, 'b/AGENTS.md').length === 2, 'an allowlist entry cannot cover another guide');
   const parsed = guideRules([{ file: 'pkg/AGENTS.md', text: guide }, { file: 'pkg/README.md', text: guide }]);
   assert(parsed.length > 0 && parsed.every((rule) => rule.file === 'pkg/AGENTS.md' && /^[A-Z]+-\d{2,}$/.test(rule.id)), 'guideRules reads folder guides only');
   const lined = guideRules([{ file: 'a/AGENTS.md', text: ['## Invariants', '- **KRN-09** · `packages/sdk/a.ts:12-30` · x · check: `pnpm test`'].join('\n') }]);
@@ -265,20 +282,30 @@ function main() {
   if (unknown.length) { console.error(`unknown argument: ${unknown[0]}`); process.exit(2); }
   let root;
   try { root = git(process.cwd(), ['rev-parse', '--show-toplevel']).trim(); } catch { console.error('not inside a git repository'); process.exit(2); }
-  const files = git(root, ['ls-files', '-z', '--', '*.md']).split('\0').filter(Boolean)
-    .filter((file) => !excluded(file, (f) => isVendored(f, root)))
-    .filter((file) => { try { return !lstatSync(path.join(root, file)).isSymbolicLink(); } catch { return false; } });
-  const documents = files.map((file) => ({ file, text: readFileSync(path.join(root, file), 'utf8') }));
+  const files = git(root, ['ls-files', '-z', '--', '*.md']).split('\0').filter(Boolean);
+  const documents = [];
+  const guides = [];
+  for (const file of files) {
+    const checkPaths = !excluded(file, (f) => isVendored(f, root));
+    const isGuide = path.posix.basename(file) === 'AGENTS.md';
+    if (!checkPaths && !isGuide) continue;
+    const absolute = path.join(root, file);
+    try { if (lstatSync(absolute).isSymbolicLink()) continue; } catch { continue; }
+    const document = { file, text: readFileSync(absolute, 'utf8') };
+    if (checkPaths) documents.push(document);
+    if (isGuide) guides.push(document);
+  }
   const exists = repoExists(root);
   const missing = findMissing(documents, exists);
-  const rules = findRuleProblems(documents, exists);
-  if (json) console.log(JSON.stringify({ documents: files.length, missing, rules }, null, 2));
+  const legacySizes = JSON.parse(readFileSync(new URL('./guide-size-allowlist.json', import.meta.url), 'utf8'));
+  const rules = findRuleProblems(guides, exists, legacySizes);
+  if (json) console.log(JSON.stringify({ documents: documents.length, missing, rules }, null, 2));
   else {
     for (const item of missing) console.error(`${item.file}:${item.line}: \`${item.path}\` does not exist`);
     if (missing.length) console.error(`\n${missing.length} missing code path(s) in ${new Set(missing.map((item) => item.file)).size} document(s). Fix the path, move a finished record to its area's history/, or write a deliberate non-path without backticks.`);
     for (const item of rules) console.error(`${item.file}:${item.line}: ${item.problem}`);
-    if (rules.length) console.error(`\n${rules.length} broken review rule(s). Fix the rule so a reviewer can check it, or delete it.`);
-    if (!missing.length && !rules.length) console.log(`check-doc-code-paths passed: ${files.length} document(s)`);
+    if (rules.length) console.error(`\n${rules.length} guide problem(s). Fix the rule format, path or byte budget above.`);
+    if (!missing.length && !rules.length) console.log(`check-doc-code-paths passed: ${documents.length} document(s)`);
   }
   process.exit(missing.length || rules.length ? 1 : 0);
 }

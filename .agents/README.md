@@ -11,7 +11,7 @@ Product contracts start at `docs/INDEX.md`. This directory contains agent toolin
 | Command text | `.agents/commands/` | `.claude/commands → ../.agents/commands` |
 | External design references | `.agents/references/` | `.claude/references → ../.agents/references` |
 
-Workflow assets are global: reviewer personas in `~/.agents/agents/`, workflow skills (`issue-wave-conductor`, `orca-dispatch-recipes`, `session-handoff`) in `~/.agents/skills/`. Repository standards go in the `Review lens` sections of `.agents/conductor/PROFILE.md`.
+Workflow assets are global: reviewer personas in `~/.agents/agents/`, workflow skills (`issue-wave-conductor`, `orca-dispatch-recipes`, `session-handoff`) in `~/.agents/skills/`. Repository review lenses live in [conductor addenda](conductor/addenda/lens-quality.md), with links in [PROFILE.md](conductor/PROFILE.md).
 
 All links are relative paths inside the repository. Do not edit copies or install them in the user's home directory. Codex searches `.agents/skills` directly, so it does not need a `.codex/skills` copy. If OpenCode or OMP discovers the shared and compatibility paths, do not create another version of the same skill.
 

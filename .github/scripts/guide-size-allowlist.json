@@ -1,0 +1,78 @@
+{
+  "apps/platform-api/AGENTS.md": {
+    "fileBytes": 10370,
+    "invariantsBytes": 2361
+  },
+  "apps/platform-api/src/modules/attachments/AGENTS.md": {
+    "fileBytes": 21369,
+    "invariantsBytes": 17350
+  },
+  "apps/platform-api/src/modules/eqv/AGENTS.md": {
+    "fileBytes": 8337,
+    "invariantsBytes": 0
+  },
+  "apps/platform-api/src/modules/log-datasets/AGENTS.md": {
+    "fileBytes": 8910,
+    "invariantsBytes": 8456
+  },
+  "apps/platform-api/src/modules/log-explorer/AGENTS.md": {
+    "fileBytes": 12208,
+    "invariantsBytes": 3575
+  },
+  "apps/platform-api/src/modules/log-knowledge/AGENTS.md": {
+    "fileBytes": 11912,
+    "invariantsBytes": 6740
+  },
+  "apps/platform-api/src/modules/log-lifecycle/AGENTS.md": {
+    "fileBytes": 30652,
+    "invariantsBytes": 10619
+  },
+  "apps/platform-api/src/modules/log-rules/AGENTS.md": {
+    "fileBytes": 8573,
+    "invariantsBytes": 8210
+  },
+  "apps/platform-e2e/AGENTS.md": {
+    "fileBytes": 12145,
+    "invariantsBytes": 0
+  },
+  "apps/platform-web/AGENTS.md": {
+    "fileBytes": 12226,
+    "invariantsBytes": 4288
+  },
+  "menus/log-dev/AGENTS.md": {
+    "fileBytes": 6360,
+    "invariantsBytes": 5582
+  },
+  "menus/mars/hw-time/AGENTS.md": {
+    "fileBytes": 5155,
+    "invariantsBytes": 4363
+  },
+  "packages/sdk/components/AGENTS.md": {
+    "fileBytes": 16284,
+    "invariantsBytes": 12970
+  },
+  "packages/sdk/components/src/chart/AGENTS.md": {
+    "fileBytes": 7143,
+    "invariantsBytes": 6274
+  },
+  "packages/sdk/components/src/table/AGENTS.md": {
+    "fileBytes": 8328,
+    "invariantsBytes": 4583
+  },
+  "packages/sdk/contract-schemas/AGENTS.md": {
+    "fileBytes": 14563,
+    "invariantsBytes": 0
+  },
+  "packages/sdk/kernel/AGENTS.md": {
+    "fileBytes": 28345,
+    "invariantsBytes": 5249
+  },
+  "packages/sdk/shell/AGENTS.md": {
+    "fileBytes": 21202,
+    "invariantsBytes": 4898
+  },
+  "packages/sdk/ui/AGENTS.md": {
+    "fileBytes": 11892,
+    "invariantsBytes": 2612
+  }
+}

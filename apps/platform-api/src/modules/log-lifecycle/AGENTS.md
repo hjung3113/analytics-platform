@@ -4,6 +4,9 @@ Owns the development project of a model, its append-only history and its validat
 
 ## Invariants
 
+- **CPLLC-13** · `apps/platform-api/src/modules/log-lifecycle/domain/vf-human-input.ts` · Changing VF decision text or secret-text validation also affects the VF repository claim parser — update shared vectors first and compare rules against the pinned VF commit · check: `packages/sdk/contract-schemas/fixtures/vf-apply-reason-vectors.json`
+- **CPLLC-14** · `apps/platform-api/src/modules/log-lifecycle` · Changing stored rationale, observed text or vendor text also affects both retention and `excerptDelete` via `erase_excerpts` — check coverage under ADR-0185 decision 11 · check: `apps/platform-api/src/modules/log-lifecycle/__tests__/vf-recommendation-erase.integration.test.ts`
+
 - `model_id` / `software_id` are plain uuids, no cross-schema FK: a write checks them through the log-knowledge barrel port (`knowledgeLookup`), never through its repositories. The model list read joins `knowledge.*` tables directly (documented in 02).
 - **LLC-02** · `apps/platform-api/src/modules/log-lifecycle` · One open project per model: the partial unique index is the judge and a violation maps to `open_project_exists` · two open projects would split one model's history · check: `apps/platform-api/src/modules/log-lifecycle/__tests__/log-lifecycle.integration.test.ts`
 - **LLC-03** · `apps/platform-api/src/modules/log-lifecycle/domain/stage-transitions.ts` · Stage moves follow `domain/stage-transitions.ts` and the guard trigger `log_lifecycle.project_guard` carries the same pairs; `completed` is reachable only through the Gate, so `projectSetStage` refuses it (`gate_required`) · a stage the Gate did not grant must not be stored · check: `apps/platform-api/src/modules/log-lifecycle/__tests__/stage-transitions.test.ts`

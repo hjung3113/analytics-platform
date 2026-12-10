@@ -39,8 +39,6 @@
 //                    review and tests (the bot writes and rewrites its body). The rows say «not applicable» and why.
 //     tests          a modified, removed or changed-and-renamed test file (tier.sh's test paths plus `test_*.py`, `*_test.py`) needs
 //                    `바꾼 시험: <file — decision that changed>`; an added one needs `변이 증명: <what was broken → which test failed>` (#3746).
-//     rule           a fix PR (title `fix(`, `fix:`, `Revert`, or it closes a `bug` issue) has `규칙: <rule IDs>` or `규칙: 없음 — <reason>`;
-//                    --local skips the bug label and the row says so (#3746).
 //   Body lines and sections are read after HTML comments are stripped, so a template placeholder is no answer.
 // Fail-closed: an API error fails the job (rerun it); a guard that skips on error would be the lead's exception by another name.
 // Node builtins only (sparse checkout, no install). Needs GITHUB_TOKEN with pull-requests: read and actions: read.
@@ -50,7 +48,7 @@
 //   node .github/scripts/pr-guard.mjs --local [--base <ref>] [--head <commit>] [--body-file <path> | --diff-only] [--title <text>] [--labels <a,b>]
 //       --head: the commit judged (default HEAD); the pre-push hook passes each pushed sha.
 //       --diff-only (the pre-push hook `.githooks/pre-push`; the PR body rows are CI's): the body rows (rounds, docs, sections, review,
-//       tests, rule) show «not checked»; rows a body line or an owner label can still answer (size, scope, a CI budget raise) show
+//       tests) show «not checked»; rows a body line or an owner label can still answer (size, scope, a CI budget raise) show
 //       «warn» and pass; only rows with no such escape fail (menu changelog, release notes, a deleted or invalid CI budget).
 //       Before the push (#3355, PROFILE.md §Verify): the same verdicts from git and the PR body you are about to send, so a guard failure
 //       costs no CI run. Reads the diff from merge-base(<ref>, HEAD) (default origin/main), the untagged release files on <ref>, and the title from
@@ -82,7 +80,7 @@ const SIZE_LINE = /^[ \t]*Size:[ \t]*(\S.*)$/m;
 export const DOCS_LINE_FROM_PR = 3135;
 const DOCS_LINE = /^[ \t]*고친 문서:[ \t]*(\S.*)$/m;
 const DOCS_NONE = /^없음\s*—\s*\S/;
-// The PR that introduced the intent rows (sections, release notes, review, tests, rule); its merge time is when they start. 0 = not set
+// The PR that introduced the intent rows (sections, release notes, review, tests); its merge time is when they start. 0 = not set
 // yet, so the rows are off. The lead sets it to that PR's number in the PR itself before the merge.
 export const INTENT_FROM_PR = 3774;
 export const INTENT_SECTIONS = ['왜', '무엇을 바꿨나', '먼저 볼 곳 · 위험한 곳', '일부러 안 한 것', 'Decisions', '검증'];
@@ -96,8 +94,6 @@ const REVIEW_LINE = /^[ \t]*Review:[ \t]*(\S.*)$/gm;
 const REVIEW_RECORD = /^(\S+)\s+(PASS|PASS-WITH-NITS|CHANGES-REQUIRED)\s+@([0-9a-fA-F]{7,40})(?:\s.*)?$/;
 const CHANGED_TESTS_LINE = /^[ \t]*바꾼 시험:[ \t]*(\S.*)$/m;
 const MUTATION_LINE = /^[ \t]*변이 증명:[ \t]*(\S.*)$/m;
-const RULE_LINE = /^[ \t]*규칙:[ \t]*(\S.*)$/m;
-const FIX_TITLE = /^(?:fix[(:!]|revert\b)/i;
 const REVERT_TITLE = /^revert\b/i;
 const BOT_AUTHORS = new Set(['dependabot[bot]']);
 
@@ -415,29 +411,18 @@ export function testsVerdict({ body, files, exempt }) {
   return { ok: (changed.length === 0 || changedAnswer !== null) && (added.length === 0 || mutationAnswer !== null), changed, added, changedAnswer, mutationAnswer };
 }
 
-/** Rule line (#3746): a fix PR (title `fix(`/`fix:`/`Revert`, or it closes a `bug` issue) names the folder rules it added or changed,
- *  `규칙: <IDs>`, or `규칙: 없음 — <reason>`. `bugIssues` is null when the labels were not read (--local). */
-export function ruleVerdict({ title, body, bugIssues }) {
-  const byTitle = FIX_TITLE.test(title ?? '');
-  const bugs = bugIssues ?? [];
-  if (!byTitle && bugs.length === 0) return { ok: true, fix: false, bugChecked: bugIssues !== null };
-  const answer = lineAnswer(body, RULE_LINE);
-  const ok = answer !== null && (!answer.startsWith('없음') || DOCS_NONE.test(answer));
-  return { ok, fix: true, byTitle, bugs, answer, bugChecked: bugIssues !== null };
-}
-
 /** The rows that start when INTENT_FROM_PR merges (#3745 #3746): one verdict, off as a whole until then. `body` null = no PR body
- *  (--diff-only): sections are not checked and the caller passes NOT_CHECKED for review, tests and rule. */
-export function intentVerdict({ state, body, releaseNotes, review, tests, rule, exempt = {} }) {
+ *  (--diff-only): sections are not checked and the caller passes NOT_CHECKED for review and tests. */
+export function intentVerdict({ state, body, releaseNotes, review, tests, exempt = {} }) {
   if (state !== 'on') return { ok: state !== 'dead', state };
   const sectionRow = body === null ? NOT_CHECKED : exempt.sections ? { ok: true, exempt: exempt.sections } : sectionsVerdict(body);
-  return { ok: sectionRow.ok && releaseNotes.ok && review.ok && tests.ok && rule.ok, state, sections: sectionRow, releaseNotes, review, tests, rule };
+  return { ok: sectionRow.ok && releaseNotes.ok && review.ok && tests.ok, state, sections: sectionRow, releaseNotes, review, tests };
 }
 
 /** The exit line's part for the intent rows: `intent=off` or `intent=dead` while the rows are off, else one flag per row. */
 function intentFlags(intent) {
   if (intent.state !== 'on') return `intent=${intent.state === 'dead' ? 'dead' : 'off'}`;
-  return ['sections', 'releaseNotes', 'review', 'tests', 'rule'].map((k) => `${k === 'releaseNotes' ? 'release-notes' : k}=${intent[k].notChecked ? 'unchecked' : intent[k].ok}`).join(' ');
+  return ['sections', 'releaseNotes', 'review', 'tests'].map((k) => `${k === 'releaseNotes' ? 'release-notes' : k}=${intent[k].notChecked ? 'unchecked' : intent[k].ok}`).join(' ');
 }
 
 const cell = (text) => text.replaceAll('|', '\\|');
@@ -445,8 +430,8 @@ const cell = (text) => text.replaceAll('|', '\\|');
 const unchecked = (name) => `| ${name} | not checked | no PR body (--diff-only) |`;
 
 function intentRows(intent, mark) {
-  if (intent.state !== 'on') return [`| intent | ${mark(intent.ok)} | ${offNote(intent.state, INTENT_FROM_PR, 'INTENT_FROM_PR')} (sections, release notes, review, tests, rule) |`];
-  const { sections: s, releaseNotes: r, review: v, tests: t, rule: u } = intent;
+  if (intent.state !== 'on') return [`| intent | ${mark(intent.ok)} | ${offNote(intent.state, INTENT_FROM_PR, 'INTENT_FROM_PR')} (sections, release notes, review, tests) |`];
+  const { sections: s, releaseNotes: r, review: v, tests: t } = intent;
   const na = (name, why) => `| ${name} | ok | not applicable: ${why} |`;
   const rows = [s.notChecked ? unchecked('sections') : s.exempt ? na('sections', s.exempt) : `| sections | ${mark(s.ok)} | ${s.ok ? `${INTENT_SECTIONS.length} fixed sections filled` : [...s.missing.map((h) => `missing \`## ${h}\``), ...s.empty.map((h) => `empty \`## ${h}\``)].join(', ')} |`];
   if (r.files.length) rows.push(`| release notes | ${mark(r.ok)} | ${r.ok ? `${r.files.join(', ')}: fixed parts filled` : cell(r.problems.join('; '))} |`);
@@ -465,12 +450,6 @@ function intentRows(intent, mark) {
     if (t.changed.length) parts.push(t.changedAnswer ? `바꾼 시험: ${cell(t.changedAnswer)}` : `changed ${t.changed.join(', ')} without \`바꾼 시험:\``);
     if (t.added.length) parts.push(t.mutationAnswer ? `변이 증명: ${cell(t.mutationAnswer)}` : `added ${t.added.join(', ')} without \`변이 증명:\``);
     rows.push(`| tests | ${mark(t.ok)} | ${parts.join('; ') || 'no test file changed or added'} |`);
-  }
-  if (u.notChecked) rows.push(unchecked('rule'));
-  else if (!u.fix) rows.push(`| rule | ok | not a fix PR by title${u.bugChecked ? ' or bug label' : '; bug labels not checked locally'} |`);
-  else {
-    const why = [u.byTitle ? 'title' : null, ...u.bugs.map((n) => `bug #${n}`)].filter(Boolean).join(', ');
-    rows.push(`| rule | ${mark(u.ok)} | fix PR (${why}) ${u.answer ? `규칙: ${cell(u.answer)}${u.ok ? '' : ' (없음 needs `— <reason>`)'}` : 'without `규칙: <rule IDs>` or `규칙: 없음 — <reason>`'} |`);
   }
   return rows;
 }
@@ -750,7 +729,7 @@ function selfTest() {
   assert.match(releaseOf(notes('')).problems.join(), /no rows/, 'a table without rows fails');
   assert.equal(releaseOf(notes('| #10 \\| #11 | #1 | 표 \\| 차트 | 이유 |')).ok, true, 'an escaped pipe stays inside its cell');
   assert.equal(releaseOf(notes('| #10 | #1 | 표 \\| 차트 |  |')).ok, false, 'an escaped pipe does not shift an empty why cell');
-  // Review, tests and rule rows (#3746).
+  // Review and test rows (#3746).
   const fullRegex = loadFullRegex();
   assert.equal(fullRegex.test('packages/sdk/ui/src/a.ts'), true, 'conductor.json lanes.tier_full_regex loads');
   const src = (filename, status = 'modified', extra = {}) => ({ filename, status, additions: 3, deletions: 1, ...extra });
@@ -796,37 +775,22 @@ function selfTest() {
     assert.equal(testsOf('', [src(path, 'added')]).ok, false, `${path} is a test file`);
   }
   assert.equal(testsOf('', [src('ops/x/testing.py', 'added'), src('docs/test_plan.md', 'added')]).ok, true, 'not test files');
-  const ruleOf = (title, body = '', bugIssues = []) => ruleVerdict({ title, body, bugIssues });
-  assert.equal(ruleOf('feat(#1): x').ok, true, 'not a fix PR');
-  assert.equal(ruleOf('fix(#1): x').ok, false, 'a fix PR needs a 규칙 line');
-  assert.equal(ruleOf('fix: x').ok, false);
-  assert.equal(ruleOf('Revert "feat(#1): x"').ok, false, 'a revert PR needs a 규칙 line');
-  assert.equal(ruleOf('fixture: x').ok, true, 'only fix( or fix: starts a fix title');
-  assert.equal(ruleOf('fix(#1): x', '규칙: KRN-3, CHT-1').ok, true);
-  assert.equal(ruleOf('fix(#1): x', '규칙: 없음 — 테스트가 이미 잡음').ok, true);
-  assert.equal(ruleOf('fix(#1): x', '규칙: 없음').ok, false, '없음 needs a reason');
-  assert.equal(ruleOf('fix(#1): x', '<!-- 규칙: KRN-3 -->').ok, false, 'the placeholder is no line');
-  assert.equal(ruleOf('feat(#1): x', '', [1]).ok, false, 'closing a bug issue makes a fix PR');
-  assert.equal(ruleOf('feat(#1): x', '', null).ok, true, 'locally the bug label is not checked');
-  const quiet = { review: reviewOf('', []), tests: testsOf('', []), rule: ruleOf('feat: x') };
+  const quiet = { review: reviewOf('', []), tests: testsOf('', []) };
   const intentFull = (body, extra = {}) => intentVerdict({ ...quiet, state: 'on', body, releaseNotes: releaseNotesVerdict([]), ...extra });
   assert.equal(intentFull(filled, { review: reviewOf('') }).ok, false, 'a failing review row fails the intent rows');
   assert.equal(intentFull(filled, { tests: testsOf('', [src('a/__tests__/b.test.ts', 'added')]) }).ok, false);
-  assert.equal(intentFull(filled, { rule: ruleOf('fix: x') }).ok, false);
   assert.match(summarize({ ...guardBase, intent: intentFull(filled, { review: reviewOf('Review: review-final PASS @abcdef0') }) }), /\| review \| FAIL \| full \(apps\/platform-web\/src\/a\.ts\): no passing `Review: .*not a commit of this PR: @abcdef0/);
   assert.match(summarize({ ...guardBase, intent: intentFull(filled, { review: reviewOf('Review: review-final PASS @0123456') }) }), /\| review \| ok \| full .*Review: review-final PASS @0123456 \|/);
   assert.match(summarize({ ...guardBase, intent: intentFull(filled) }), /\| review \| ok \| light: no change under tier_full_regex \|/);
   assert.match(summarize({ ...guardBase, intent: intentFull(filled, { review: reviewOf('Review: r CHANGES-REQUIRED @0123456') }) }), /\| review \| FAIL \| .*\(only CHANGES-REQUIRED\)/);
   const bot = intentExemption({ title: 'Bump x', author: 'dependabot[bot]' });
   const botRows = summarize({ ...guardBase, intent: intentVerdict({ state: 'on', body: '', exempt: bot, releaseNotes: releaseNotesVerdict([]),
-    review: reviewVerdict({ body: '', files: fullFiles, fullRegex, commits, exempt: bot.review }), tests: testsVerdict({ body: '', files: [], exempt: bot.tests }), rule: ruleOf('Bump x') }) });
+    review: reviewVerdict({ body: '', files: fullFiles, fullRegex, commits, exempt: bot.review }), tests: testsVerdict({ body: '', files: [], exempt: bot.tests }) }) });
   for (const row of ['sections', 'review', 'tests']) assert.match(botRows, new RegExp(`\\| ${row} \\| ok \\| not applicable: dependabot`), `${row} is exempt for the bot`);
   assert.match(summarize({ ...guardBase, intent: intentFull(filled, { tests: testsOf('', [src('a/__tests__/b.test.ts'), src('a/__tests__/c.test.ts', 'added')]) }) }), /\| tests \| FAIL \| changed a\/__tests__\/b\.test\.ts without `바꾼 시험:`; added a\/__tests__\/c\.test\.ts without `변이 증명:` \|/);
-  assert.match(summarize({ ...guardBase, intent: intentFull(filled, { rule: ruleOf('fix: x') }) }), /\| rule \| FAIL \| fix PR \(title\) without `규칙: <rule IDs>` or `규칙: 없음 — <reason>` \|/);
-  assert.match(summarize({ ...guardBase, intent: intentFull(filled, { rule: ruleOf('feat: x', '', null) }) }), /\| rule \| ok \| not a fix PR by title; bug labels not checked locally \|/);
   // --diff-only (pre-push without a PR): body rows are not checked, diff rows still decide.
-  const diffOnly = summarize({ ...guardBase, rounds: NOT_CHECKED, docs: NOT_CHECKED, intent: intentVerdict({ state: 'on', body: null, releaseNotes: releaseOf(notes('| #10 | #1 | 표가 줄었다 |  |')), review: NOT_CHECKED, tests: NOT_CHECKED, rule: NOT_CHECKED }) });
-  for (const row of ['rounds', 'docs', 'sections', 'review', 'tests', 'rule']) assert.match(diffOnly, new RegExp(`\\| ${row} \\| not checked \\| no PR body \\(--diff-only\\) \\|`), `${row} is a body row`);
+  const diffOnly = summarize({ ...guardBase, rounds: NOT_CHECKED, docs: NOT_CHECKED, intent: intentVerdict({ state: 'on', body: null, releaseNotes: releaseOf(notes('| #10 | #1 | 표가 줄었다 |  |')), review: NOT_CHECKED, tests: NOT_CHECKED }) });
+  for (const row of ['rounds', 'docs', 'sections', 'review', 'tests']) assert.match(diffOnly, new RegExp(`\\| ${row} \\| not checked \\| no PR body \\(--diff-only\\) \\|`), `${row} is a body row`);
   assert.match(diffOnly, /\| release notes \| FAIL \|/, 'release notes are read from the diff');
   // --diff-only never fails a row a body line or an owner label can still answer: it warns (the PR body does not exist yet).
   const bigDiff = answerable(sizeVerdict([f('a.ts', 401, 0)], []), 'a `Size:` line or `owner-ok:size` can answer');
@@ -844,7 +808,7 @@ function selfTest() {
   const menuFail = menuChangelogVerdict([row('menus/mars/hw-time/CHANGELOG.md', 'modified', '@@\n-a\n+b\n')]);
   assert.equal(guardOk({ size: bigDiff, rounds: NOT_CHECKED, scope: outOfScope, budget: answerable(raised, 'x'), menuChangelog: menuFail, docs: NOT_CHECKED, intent: { ok: true } }), false, 'menu changelog still fails diff-only');
   assert.equal(guardOk({ size: bigDiff, rounds: NOT_CHECKED, scope: outOfScope, budget: undefined, menuChangelog: menuChangelogVerdict([]), docs: NOT_CHECKED, intent: { ok: true } }), true);
-  assert.equal(intentVerdict({ state: 'on', body: null, releaseNotes: releaseNotesVerdict([]), review: NOT_CHECKED, tests: NOT_CHECKED, rule: NOT_CHECKED }).ok, true);
+  assert.equal(intentVerdict({ state: 'on', body: null, releaseNotes: releaseNotesVerdict([]), review: NOT_CHECKED, tests: NOT_CHECKED }).ok, true);
   // The intent rows are one off row until INTENT_FROM_PR merges, then one row each.
   const intentOn = intentVerdict({ ...quiet, state: 'on', body: filled, releaseNotes: releaseNotesVerdict([]) });
   assert.equal(intentOn.ok, true);
@@ -910,6 +874,13 @@ function localSelfTest() {
     assert.equal(local('--body-file', 'body.md', '--head', first), 1, 'a body without the sections fails locally');
     assert.match(out.join('\n'), /\| sections \| FAIL \|/, 'the intent rows are on locally');
     assert.match(out.join('\n'), /\| review \| FAIL \| full \(apps\/platform-web\/src\/a\.ts\)/, 'the review row reads the diff');
+    put('body.md', [
+      ...INTENT_SECTIONS.map((heading) => `## ${heading}\n\n설명`),
+      `Review: review-final PASS @${first}`,
+      '고친 문서: 없음 — 시험',
+    ].join('\n\n'));
+    assert.equal(local('--body-file', 'body.md', '--head', first, '--title', 'fix: a', '--labels', SCOPE_LABEL), 0, out.join('\n'));
+    assert.doesNotMatch(out.join('\n'), /\| rule \|/, 'the removed rule row does not appear in local output');
     assert.equal(local('--diff-only', '--head', first), 0, 'the body rows are not checked before a PR exists');
     assert.match(out.join('\n'), /\| review \| not checked \|/);
     assert.equal(local('--diff-only'), 1, 'a deleted CI budget fails even with --diff-only, and HEAD is the default head');
@@ -980,15 +951,11 @@ async function main() {
     }))));
   }
   const closes = closingIssues(pr.title, pr.body);
-  // Bug labels are read only while the rule is on: one call per closed issue.
-  const bugIssues = intentState !== 'on' ? [] : (await Promise.all(closes.map(async (issue) => ((await api(`/repos/${repo}/issues/${issue}`)).labels ?? [])
-    .some((l) => (typeof l === 'string' ? l : l.name) === 'bug') ? issue : null))).filter((issue) => issue !== null);
   const exempt = intentExemption({ title: pr.title, author: pr.user?.login });
   const intent = intentVerdict({
     state: intentState, body: pr.body ?? '', releaseNotes, exempt,
     review: reviewVerdict({ body: pr.body, files, fullRegex: loadFullRegex(), commits: commits.map((c) => c.sha), exempt: exempt.review }),
     tests: testsVerdict({ body: pr.body, files, exempt: exempt.tests }),
-    rule: ruleVerdict({ title: pr.title, body: pr.body, bugIssues }),
   });
   const size = sizeVerdict(files, labels, pr.body);
   const rounds = roundsVerdict(runs.length, pr.body, commits.map((c) => c.commit.message.split('\n')[0]));
@@ -1060,8 +1027,8 @@ function localCheck(argv) {
   const shas = git(['log', '--format=%H', `${from}..${head}`]).split('\n').filter(Boolean);
   const exempt = intentExemption({ title });
   const intent = intentVerdict(diffOnly
-    ? { state: intentState, body: null, releaseNotes, review: NOT_CHECKED, tests: NOT_CHECKED, rule: NOT_CHECKED }
-    : { state: intentState, body, releaseNotes, exempt, review: reviewVerdict({ body, files, fullRegex: loadFullRegex(), commits: shas, exempt: exempt.review }), tests: testsVerdict({ body, files, exempt: exempt.tests }), rule: ruleVerdict({ title, body, bugIssues: null }) });
+    ? { state: intentState, body: null, releaseNotes, review: NOT_CHECKED, tests: NOT_CHECKED }
+    : { state: intentState, body, releaseNotes, exempt, review: reviewVerdict({ body, files, fullRegex: loadFullRegex(), commits: shas, exempt: exempt.review }), tests: testsVerdict({ body, files, exempt: exempt.tests }) });
   const sizeRow = sizeVerdict(files, labels, body);
   const size = diffOnly ? answerable(sizeRow, `a \`Size:\` line or \`${SIZE_LABEL}\` can answer`) : sizeRow;
   const rounds = diffOnly ? NOT_CHECKED : roundsVerdict(0, body, titles);

@@ -1,0 +1,83 @@
+#!/usr/bin/env bash
+# Lead-only release preparation. Run from the checkout being verified.
+set -euo pipefail
+
+usage() {
+  cat <<'HELP'
+Usage: bash tooling/scripts/release-close.sh <command>
+
+Run from the slice head or release-docs checkout as appropriate.
+  hotspots <main-review-dir> [other-review-dir ...]
+    Regenerate hotspots.json, then report missing and unused rules. Preserve
+    report mtimes when copying another host's reports (rsync -t or scp -p).
+    Include hotspots.json in the release-docs PR. Apply the guide keep-test
+    to proposed rules and review unused rules before pruning.
+  quality <output-file>
+    Write the complete quality report for the slice review.
+  records <release-day>
+    Fold menu change records for YYYY-MM-DD.
+  sdk-records <version> <out-dir>
+    Fold SDK change records, build the tarballs and schemas, check the
+    consumer, then update the public API snapshot. Use an output directory
+    outside the repo. Update ap.sdk in menus/ and platform/ and the gen-menu
+    SDK_RANGE as part of the release-docs PR.
+
+Tagging and upload are lead gates. Run these after the tag SHA's green CI:
+  gh release create sdk-vX.Y.Z --target <full tag SHA>
+  gh workflow run release-assets.yml -f tag_sha=<sha> -f version=X.Y.Z
+  After the dry run passes, rerun with -f upload=true. The upload job reuses
+  that dispatch's checked bytes. Enable it once with:
+    gh variable set RELEASE_ASSET_UPLOAD --body enabled
+  Manual fallback from a clean detached checkout of the tag SHA:
+    node tooling/sdk/release-assets.mjs --version X.Y.Z --sha <sha> --out <external-dir> --upload
+  The fallback checks the asset set and refuses to overwrite release assets.
+  Core images for an app release are built on the native amd64 desktop host
+  (Docker 28+) from the same detached SHA:
+    bash ops/platform-api/scripts/release/pack-images.sh --tag vX.Y.Z --out <image-dir>
+    gh release upload vX.Y.Z <image-dir>/*
+HELP
+}
+
+fail() {
+  printf 'release-close: %s\n' "$1" >&2
+  exit 2
+}
+
+case "${1:-}" in
+  --help|-h) usage; exit 0 ;;
+  '') usage >&2; exit 2 ;;
+esac
+
+command=$1
+shift
+case "$command" in
+  hotspots)
+    (( $# >= 1 )) || fail 'hotspots needs at least one review directory'
+    report_args=()
+    for directory in "$@"; do
+      [[ -d "$directory" && -r "$directory" ]] || fail "unreadable review directory: $directory"
+      report_args+=(--reports "$directory")
+    done
+    node tooling/scripts/hotspots.mjs
+    node tooling/scripts/hotspots.mjs --report "${report_args[@]}"
+    ;;
+  quality)
+    (( $# == 1 )) || fail 'quality needs an output file'
+    pnpm quality:report --out "$1"
+    ;;
+  records)
+    (( $# == 1 )) || fail 'records needs a release day'
+    pnpm menu:changelog --release --date "$1"
+    ;;
+  sdk-records)
+    (( $# == 2 )) || fail 'sdk-records needs a version and output directory'
+    version=$1
+    out=$2
+    pnpm sdk:changelog --release "$version"
+    pnpm sdk:pack --version "$version" --out "$out"
+    pnpm sdk:schemas --version "$version" --out "$out-schemas"
+    pnpm sdk:consumer-check "$out"
+    pnpm sdk:api --update
+    ;;
+  *) fail "unknown command: $command (see --help)" ;;
+esac

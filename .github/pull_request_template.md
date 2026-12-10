@@ -26,7 +26,6 @@ Closes #
 <!-- Size: <lane|lead|owner> — <400줄·40파일을 넘어도 되는 이유> -->
 <!-- Round cap: <lane|lead|owner> — <rewrite | revert | split | fix | 질문 #n> -->
 <!-- Advisor: <advisor 보고서>.md — <REBUILD | REFACTOR | CONTINUE> (리뷰 2회차 이후 수정 커밋이 있으면) -->
-<!-- 규칙: <더하거나 고친 규칙 ID> 또는 «없음 — 이유» (fix·Revert PR, bug 이슈를 닫는 PR) -->
 
 ## 검증
 
