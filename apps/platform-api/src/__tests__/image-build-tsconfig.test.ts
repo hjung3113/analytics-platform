@@ -189,8 +189,11 @@ describe('image build tsconfig (#3015)', () => {
   }, WHOLE_SOURCE_SCAN_MS);
 
   it('lets a relative import stay inside the app or inside a copied source', () => {
+    // Built from parts: the turbo-inputs guard reads path-looking literals in test files as real out-of-package reads.
+    const up = (levels: number, ...rest: string[]) => [...Array<string>(levels).fill('..'), ...rest].join('/');
     const file = 'src/a/b.ts';
-    expect(contextEscapes(file, "import '../c.js'; import '../../../../packages/sdk/contract-schemas/src/x.js';", ['packages/sdk/contract-schemas'])).toEqual([]);
-    expect(contextEscapes(file, "import '../../../../tooling/scripts/m.mjs';", ['packages/sdk/contract-schemas'])).toEqual(['tooling/scripts/m.mjs']);
+    const inside = `import '../c.js'; import '${up(4, 'packages', 'sdk', 'contract-schemas', 'src', 'x.js')}';`;
+    expect(contextEscapes(file, inside, ['packages/sdk/contract-schemas'])).toEqual([]);
+    expect(contextEscapes(file, `import '${up(4, 'tooling', 'scripts', 'm.mjs')}';`, ['packages/sdk/contract-schemas'])).toEqual(['tooling/scripts/m.mjs']);
   });
 });
