@@ -5,12 +5,12 @@ import { PlatformLink, useI18n, useMenuAction, useMenuFetch, useMenuQuery, usePl
 import { isAnswered, type ApiResponse, type AuditEvent, type PageResult } from '@ap/contracts';
 import { rulesMessages } from '../messages';
 import { DatasetScreen, MenuQueryHost, DatasetsScreen, type Action, type BaselineEvent, type Dataset, type DatasetApi, type DatasetListParts, type Params, type Presentation, type ReadState, type TableParts } from '@ap/feature-screens/operator-screens/log-datasets';
-import { DATASET_APPROVE, DATASET_MANAGE, DATASET_RUN, datasetActions, datasetEndpoints, isUuid, queueStatusEndpoint } from '../endpoints';
+import { DATASET_APPROVE, DATASET_MANAGE, DATASET_RUN, datasetActions, datasetEndpoints, datasetReadSpec, isUuid } from '../endpoints';
 
 const m = rulesMessages;
 
 function useRead<T>(name: string, params: Params, enabled = true, emptyText?: string): ReadState<T> {
-  const spec = name === 'queueStatus' ? queueStatusEndpoint : datasetEndpoints[name];
+  const spec = datasetReadSpec(name);
   if (!spec) throw new Error(`Unknown dataset read: ${name}`);
   const query = useMenuQuery(spec, params, enabled);
   const response = query.response;

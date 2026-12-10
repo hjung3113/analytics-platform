@@ -99,10 +99,13 @@ const datasetReads: Record<string, string[]> = {
 };
 const datasetKeys = (names: string[]) => Object.fromEntries(names.map(n => [n, true as const]));
 export const datasetEndpoints: Record<string, EndpointSpec<DatasetParams, unknown>> = Object.fromEntries(Object.entries(datasetReads).map(([name, params]) => [name, defineEndpoint<DatasetParams, unknown>({ id: `logDataset.${name}`, menuId: 'log-datasets', permission: 'platform:view', requiresScope: false, context: {}, kinds: [], mergeTimeDomain: false, paramKeys: datasetKeys(params) })]));
-export const queueStatusEndpoint = defineEndpoint<DatasetParams, unknown>({
+// The suite-run drawer reads the lifecycle queue's `unclaimedProfiles` (#3524). The id belongs to the log-models menu
+// (`logLifecycle.queueStatus`, declared once there): this private copy is not exported so the endpoint scan sees it once.
+const queueStatusEndpoint = defineEndpoint<DatasetParams, unknown>({
   id: 'logLifecycle.queueStatus', menuId: 'log-validation-requests', permission: 'platform:view',
   requiresScope: false, context: {}, kinds: [], mergeTimeDomain: false, paramKeys: {},
 });
+export const datasetReadSpec = (name: string): EndpointSpec<DatasetParams, unknown> | undefined => (name === 'queueStatus' ? queueStatusEndpoint : datasetEndpoints[name]);
 const datasetInputs: Record<string, string[]> = { baselineApprove: ['id', 'reason'], suiteRun: ['suiteId', 'idempotencyKey'], reviewLabelAdd: ['suiteRunId', 'ordinal', 'datasetRevisionId', 'ruleId', 'label', 'reason'] };
 export const datasetActions: Record<string, ActionSpec<DatasetParams, Record<string, unknown>>> = Object.fromEntries(Object.entries(datasetInputs).map(([name, input]) => [name, defineAction<DatasetParams, Record<string, unknown>>({ id: `logDataset.${name}`, menuId: 'log-datasets', permission: name === 'baselineApprove' ? DATASET_APPROVE : name === 'suiteRun' ? DATASET_RUN : DATASET_MANAGE, requiresScope: false, inputKeys: datasetKeys(input), concurrency: name === 'baselineApprove' ? 'version' : 'none', invalidates: Object.values(datasetEndpoints) })]));
 export const datasetEndpointSpecs = Object.values(datasetEndpoints);
