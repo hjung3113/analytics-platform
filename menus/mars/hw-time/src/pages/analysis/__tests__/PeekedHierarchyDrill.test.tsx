@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { answer, renderOverview, settle } from '../test-support';
 
@@ -27,11 +27,9 @@ it('drills by clicking a Module type name inside the peeked hierarchy (#3999)', 
   expect(chip).not.toBeNull();
   press(chip);
   await waitFor(() => expect(document.querySelector('[data-dock-floating="tree"]')).not.toBeNull());
-  const type = () => Array.from(document.querySelectorAll<HTMLElement>('[data-dock-panel="tree"] [role="treeitem"][aria-level="1"]')).find(node => node.dataset.id === 'LK');
-  await waitFor(() => expect(type()).toBeDefined());
-  // The row under the treeitem holds the name; its click drills.
-  const row = type()!.firstElementChild!;
-  press(Array.from(row.querySelectorAll('span')).find(node => node.textContent === 'LK')!);
+  const host = () => document.querySelector<HTMLElement>('[data-dock-panel="tree"]');
+  await waitFor(() => expect(host()).not.toBeNull());
+  press(await within(host()!).findByText('LK', { exact: true }));
   await waitFor(() => expect(new URLSearchParams(window.location.search).get('moduleType')).toBe('LK'));
   expect(document.querySelector('[data-dock-floating="tree"]')).not.toBeNull();
 });
