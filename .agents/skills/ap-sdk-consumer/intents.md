@@ -17,6 +17,7 @@ Hand-written. Public names are checked against `tooling/sdk/api/*.api.txt` on ev
 | 드릴다운, 단계별로 내려가기 | `@ap/components#DrillLayout`, `@ap/kernel#useDrill` | [§12.7](../../../docs/contract/layout.md#127-드릴다운-레이아웃-decided-adr-0025) | The menu declares the steps |
 | 페이지 조건, 페이지 필터, 조건 입력, 적용된 필터, filter | `@ap/components#PageFilterBar`, `@ap/ui#ActiveFilterBar` | [Platform Component](../../../docs/contract/components.md#platform-component) | The page owns draft values and apply |
 | 상세 패널, 서랍, drawer | `@ap/components#DetailDrawer` | [DetailDrawer](../../../docs/contract/components.md#detaildrawer--docked-shell-slot-decided-adr-0013) | URL-controlled, rendered in the shell slot |
+| 짧은 글 제자리 수정, inline edit | `@ap/components#InlineEditField`, `@ap/components#InlineEditScope` | [InlineEdit](../../../docs/contract/components.md#inlineedit) | Group the fields of one record to share the write lock and version chain. |
 | 변경 이력, 감사, audit | `@ap/components#AuditTimeline`, `@ap/kernel#useEntityAudit` | [§13](../../../docs/contract/components.md#13-shared-component-layers) | |
 | 데이터 신뢰, 최신성, 출처 | `@ap/components#DataTrustIndicator` | [§18](../../../docs/contract/components.md#18-data-trust-contract) | |
 | 로딩, 빈 상태, 오류 | `@ap/components#QueryView`, `@ap/ui#EmptyState` | [§19](../../../docs/contract/components.md#19-loading--empty--error-taxonomy) | `QueryView` wraps a query result |

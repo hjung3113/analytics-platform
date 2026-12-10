@@ -144,3 +144,7 @@ export type { FacetedSetFacet, FacetedSetItem, FacetedSetValue } from './filters
 export { ApprovalReviewPanel, type ApprovalReviewPanelProps } from './saved-view/ApprovalReviewPanel';
 
 export { OUTCOME_OPEN_CONDITIONS } from './messages';
+
+export { InlineEditField, type InlineEditFieldProps } from './inline-edit/InlineEditField';
+export { InlineEditScope } from './inline-edit/InlineEditScope';
+export type { InlineEditResult, InlineEditSave } from './inline-edit/useInlineEdit';
