@@ -108,85 +108,77 @@ test('a line over 1000 characters in a Markdown file under docs/contract fails t
   }
 });
 
-test('a line of exactly 1000 characters in a contract file passes', () => {
-  const dir = repository({ 'docs/contract/kernel.md': `# Kernel\n${atLineLimit}\n` });
-  try {
-    const run = check(dir);
-    assert.equal(run.status, 0, run.stdout + run.stderr);
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
+test('a line of exactly 1000 characters in a contract file passes, with LF and with CRLF; 1001 fails with CRLF too', () => {
+  // The cap counts a physical line without its line ending, so a CRLF line of exactly the limit is not 1001 characters.
+  for (const [text, status, pattern] of [
+    [`# Kernel\n${atLineLimit}\n`, 0, null],
+    [`# Kernel\r\n${atLineLimit}\r\n`, 0, null],
+    [`# Kernel\r\n${atLineLimit}y\r\n`, 1, lineLimit],
+  ]) {
+    const dir = repository({ 'docs/contract/kernel.md': text });
+    try {
+      const run = check(dir);
+      assert.equal(run.status, status, run.stdout + run.stderr);
+      if (pattern) assert.match(run.stdout, pattern);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   }
 });
 
-test('a calendar date in the body text of a contract file fails the doc link check', () => {
+test('a calendar date that stands alone as a word in a contract file fails the doc link check, wherever it is written', () => {
+  // Prose, a link label, a link label wrapped across lines, a link title, a reference title, an HTML title, inline code, a fence inside a
+  // blockquote (the fence tracker sees top-level fences only) and attribute-like prose: none of these is a name.
   const dir = repository({
-    'docs/contract/kernel.md': '# Kernel\nDecided 2026-10-04 by the owner.\n',
+    'docs/contract/kernel.md': [
+      '# Kernel',
+      'Decided 2026-10-04 by the owner.',
+      '[Wireframe 2026-10-04](../design/app-shell.md)',
+      '[Wireframe',
+      '2026-10-04](../design/app-shell.md)',
+      '[Shell](../design/app-shell.md "Decided 2026-10-04")',
+      '[shell]: ../design/app-shell.md "Decided 2026-10-04"',
+      '<a href="../design/app-shell.md" title="2026-10-04">Shell</a>',
+      'The key is `from=2026-10-04`.',
+      '> ~~~text',
+      '> captured 2026-10-04',
+      '> ~~~',
+      "Set href = '2026-10-04' here.",
+    ].join('\n'),
+    'docs/design/app-shell.md': '### Shell\n',
     'docs/guides/dated.md': 'Captured 2026-10-04.\n',
   });
   try {
     const run = check(dir);
     assert.equal(run.status, 1, run.stdout + run.stderr);
     assert.match(run.stdout, bodyDate);
+    for (const line of [2, 3, 5, 6, 7, 8, 9, 11, 13]) assert.match(run.stdout, new RegExp(`docs\\/contract\\/kernel\\.md:${line} → 2026-10-04 {2}\\[calendar date in body text of a docs\\/contract\\/ file\\]`));
+    assert.equal(run.stdout.match(/calendar date in body text/g)?.length, 9);
     assert.doesNotMatch(run.stdout, /guides\/dated\.md/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 });
 
-test('a calendar date inside code or a link destination of a contract file passes', () => {
+test('a calendar date that is part of a name, or inside a top-level fenced block, passes the doc link check', () => {
   const dir = repository({
     'docs/contract/kernel.md': [
       '# Kernel',
-      'The key is `from=2026-10-04`.',
+      '[Wireframe](../design/app-shell.md#wireframe-decided-2026-10-04)',
+      '<a id="shell-decided-2026-10-04"></a>',
+      'Captured in `docs/design/2026-10-04-plan.md`.',
+      'See docs/design/2026-10-04-plan.md and 2026-10-04-plan.md.',
+      '[Plan](../design/2026-10-04-plan.md)',
       '```text',
       'captured 2026-10-04',
       '```',
-      '[Wireframe](../design/app-shell.md#4-wireframe-decided-2026-10-04 "Decided")',
-      '[Shell][shell]',
-      '[shell]: ../design/app-shell.md#shell-decided-2026-10-04 "Decided"',
-      "<a href = '../design/app-shell.md#nested-decided-2026-10-04'>중첩</a>",
-      '> 예시:',
-      '> ```html',
-      '> captured 2026-10-04',
-      '> ````',
-      '> 인용 본문',
-      'The key is `from=',
-      '2026-10-04`.',
     ].join('\n'),
-    'docs/design/app-shell.md': '### 4. Wireframe (Decided 2026-10-04)\n\n### Shell (Decided 2026-10-04)\n\n### Nested (Decided 2026-10-04)\n',
+    'docs/design/app-shell.md': '### Wireframe (Decided 2026-10-04)\n',
+    'docs/design/2026-10-04-plan.md': '# Plan\n',
   });
   try {
     const run = check(dir);
     assert.equal(run.status, 0, run.stdout + run.stderr);
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
-});
-
-test('a calendar date in visible text, a link label or a link title of a contract file fails, also after an unclosed backtick; attribute-like prose is a broken link', () => {
-  const dir = repository({
-    'docs/contract/kernel.md': [
-      '# Kernel',
-      'Set href="2026-10-04" here.',
-      '[Wireframe 2026-10-04](../design/app-shell.md)',
-      '[Shell](../design/app-shell.md "Decided 2026-10-04")',
-      '[shell]: ../design/app-shell.md "Decided 2026-10-04"',
-      '<a href="../design/app-shell.md" title="2026-10-04">Shell</a>',
-      'An unmatched ` tick.',
-      '',
-      'Decided 2026-10-04 after a blank line.',
-      '',
-      'A closed `tick` later.',
-    ].join('\n'),
-    'docs/design/app-shell.md': '### Shell\n',
-  });
-  try {
-    const run = check(dir);
-    assert.equal(run.status, 1, run.stdout + run.stderr);
-    for (const line of [3, 4, 5, 6, 9]) assert.match(run.stdout, new RegExp(`docs\\/contract\\/kernel\\.md:${line} → 2026-10-04 `));
-    assert.equal(run.stdout.match(/calendar date in body text/g)?.length, 5);
-    // Attribute-like prose is a link by the checker's grammar, so the link check reports it instead of the date check.
-    assert.match(run.stdout, /docs\/contract\/kernel\.md:2 → 2026-10-04 {2}\[file not found\]/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

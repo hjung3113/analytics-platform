@@ -26,11 +26,12 @@
 //   - ignored: external schemes (http:, https:, mailto:, …), links inside fenced code blocks and
 //     inline code spans, symlinked *.md files (they duplicate their target).
 //   - every Markdown file under docs/contract/ is at most 20 KB, index files included (#4007).
-//   - every Markdown file under docs/contract/ has no line over 1000 characters and no calendar date in its body
-//     text. Code (code spans, fenced blocks also inside a blockquote) and a link's destination may hold a date; its
-//     label and title may not (#4014).
+//   - every docs/contract/<name>/*.md § file is linked from its index docs/contract/<name>.md (#4007).
+//   - every Markdown file under docs/contract/ has no physical line over 1000 characters (a line tools and diffs show whole;
+//     the cap bounds a line, not a rule) and no calendar date that stands alone as a word outside a fenced block. A date passes
+//     only as part of a name (an anchor slug or a file name, in code or plain text) or on a line inside a top-level fence (#4014).
 //
-// Exit status: 0 = no broken links, 1 = at least one broken link/anchor or oversized contract file, 2 = usage / git error.
+// Exit status: 0 = no broken links, 1 = at least one broken link/anchor, oversized contract file, long line or calendar date, 2 = usage / git error.
 
 import { execFileSync } from 'node:child_process';
 import { lstatSync, readFileSync, existsSync } from 'node:fs';
@@ -39,11 +40,11 @@ import { isVendored, LOCAL_SCRATCH, scanLines } from './lib/markdown.mjs';
 
 const CONTRACT_DIR = 'docs/contract/';
 const CONTRACT_FILE_LIMIT_BYTES = 20 * 1024; // a brief can name a part an agent reads whole
-// p98 of the measured contract line lengths: a rule a person reads whole, and long lines were where decision history collected.
+// Tools (editors, diffs, grep by line) show a line whole; long lines were where decision history collected. It bounds a line, not a rule.
 const CONTRACT_LINE_LIMIT_CHARS = 1000;
-// A contract states its rules; the date a rule was decided is history (ADRs and git carry it). A link's destination
-// is not body text: it names a heading elsewhere, which may carry a date. Its label and title are body text.
-const CALENDAR_DATE = /20\d\d-\d\d-\d\d/;
+// A contract states its rules; the date a rule was decided is history (ADRs and git carry it). A date that stands alone as a word is a
+// date; one glued to a name by `-`, `_`, `/` or `#` is an anchor slug or a file path, and a fenced line is code.
+const CALENDAR_DATE = /(?<![-/#_])20\d\d-\d\d-\d\d(?![-_][\p{L}\p{N}])/u;
 
 const DEFAULT_EXCLUDES = [
   'docs/adr/history/feedbackops/', // frozen FO decisions retain original relative links
@@ -101,9 +102,9 @@ export function slugify(heading) {
     .replace(/ /g, '-');
 }
 
-/** `text` with its code spans blanked. A span opens and closes on a whole backtick run (CommonMark); it may wrap across lines, but not across a blank line (it ends the paragraph). */
+// ---------------------------------------------------------------- markdown scanning
 function blankCodeSpans(text) {
-  return text.split(/(\n[ \t]*\n)/).map((part) => part.replace(/(?<!`)(`+)(?!`)([\s\S]+?)(?<!`)\1(?!`)/g, (s) => s.replace(/[^\n]/g, ' '))).join('');
+  return text.replace(/(`+)(?!`)(.+?)(?<!`)\1(?!`)/g, (s) => ' '.repeat(s.length));
 }
 
 const anchorCache = new Map();
@@ -131,7 +132,7 @@ function anchorsOf(absPath) {
   return set;
 }
 
-/** Extract link targets from one (non-fenced) line. Returns [{target, start, end}]: the destination's range in `text`. */
+/** Extract link targets from one (non-fenced) line. Returns [{target}] */
 function extractTargets(text) {
   const out = [];
   const t = blankCodeSpans(text);
@@ -157,20 +158,15 @@ function extractTargets(text) {
       }
       dest = t.slice(j, k);
     }
-    const start = t[j] === '<' ? j + 1 : j;
-    out.push({ target: dest, start, end: start + dest.length });
+    out.push({ target: dest });
   }
 
   // reference definitions: [id]: target
   const def = /^ {0,3}\[[^\]]+\]:\s*<?([^\s>]+)>?/.exec(t);
-  if (def) out.push({ target: def[1], start: def[0].indexOf(def[1]), end: def[0].indexOf(def[1]) + def[1].length });
+  if (def) out.push({ target: def[1] });
 
   // raw HTML attributes
-  for (const m of t.matchAll(/\b(?:href|src)\s*=\s*"([^"]*)"|\b(?:href|src)\s*=\s*'([^']*)'/g)) {
-    const value = m[1] ?? m[2];
-    const start = m.index + m[0].lastIndexOf(value);
-    out.push({ target: value, start, end: start + value.length });
-  }
+  for (const m of t.matchAll(/\b(?:href|src)\s*=\s*"([^"]*)"|\b(?:href|src)\s*=\s*'([^']*)'/g)) out.push({ target: m[1] ?? m[2] });
   return out;
 }
 
@@ -235,18 +231,9 @@ function main() {
     if (!tracked.has(index) || !row.test(readFileSync(path.join(root, index), 'utf8'))) broken.push({ file: index, line: null, target: file, reason: `not listed in ${index}` });
   }
   for (const file of contractFiles.filter((p) => /\.md$/i.test(p))) {
-    const content = readFileSync(path.join(root, file), 'utf8');
-    // A fence opens inside a blockquote too (CommonMark), so the fence tracker sees the quoted text without its markers.
-    const fenced = [...scanLines(content.replace(/(^|\n) {0,3}(?:> ?)+/g, '$1'))].map((l) => l.inFence);
-    const lines = blankCodeSpans(content).split('\n');
-    for (let i = 0; i < lines.length; i++) {
-      const line = i + 1;
-      const text = lines[i];
+    for (const { line, text, inFence } of scanLines(readFileSync(path.join(root, file), 'utf8'))) {
       if (text.length > CONTRACT_LINE_LIMIT_CHARS) broken.push({ file, line, target: `line ${line} (${text.length} characters)`, reason: `over the ${CONTRACT_LINE_LIMIT_CHARS}-character limit for ${CONTRACT_DIR}` });
-      if (fenced[i]) continue;
-      let prose = text;
-      for (const { start, end } of extractTargets(text).reverse()) prose = prose.slice(0, start) + ' '.repeat(end - start) + prose.slice(end);
-      const date = CALENDAR_DATE.exec(prose);
+      const date = inFence ? null : CALENDAR_DATE.exec(text);
       if (date) broken.push({ file, line, target: date[0], reason: `calendar date in body text of a ${CONTRACT_DIR} file` });
     }
   }

@@ -30,6 +30,6 @@
 - HeaderOverflowItem (`@ap/components`, 페이지 머리 `⋯` 메뉴의 항목 한 줄. `allowed: false`면 숨기지 않고 비활성 + `reason`을 보인다. 셸 슬롯 `analysisActions`의 `Actions`가 이것으로 항목을 그린다, [layout.md](../layout.md) 슬롯, §22)
 - ReturnLink (다른 메뉴에서 출발 화면으로 돌아가는 버튼, §22)
 - FloatingWindow (`@ap/components`, 도메인을 모르는 비모달 창 틀 — 배경 차단막·포커스 가두기·외부 클릭 닫기 없음, 제목줄 끌기·8방향 핸들·방향키(Alt=크기)·`⋯` 메뉴(위치 5·크기 3)의 같은 결과, 호출자가 준 `area` 안에서만 그리고 `mode`(`window`/`fill`/`off`)가 바뀌어도 children은 재마운트되지 않는다. 창으로 못 그리는 폭은 `fitsArea`로 판정해 호출자가 `fill`을 고른다)
-  `FloatingWindow`는 `minSize`를 생략하면 기본 최소 크기 640×420px(`FLOATING_MIN_SIZE`)를 사용하며, `window` 모드에서 최소보다 작은 폭이나 높이는 각각 `area`가 허용하는 만큼 그 최소값까지 키워 그린다(`fill`은 영역 전체, `off`는 창 크기를 쓰지 않는다).
+  - `FloatingWindow`는 `minSize`를 생략하면 기본 최소 크기 640×420px(`FLOATING_MIN_SIZE`)를 사용하며, `window` 모드에서 최소보다 작은 폭이나 높이는 각각 `area`가 허용하는 만큼 그 최소값까지 키워 그린다(`fill`은 영역 전체, `off`는 창 크기를 쓰지 않는다).
   - `window`와 `fill`은 제목과 호출자의 `actions`를 같은 제목줄에 그린다. 이동·크기 조절·위치 메뉴는 `window`에서만 제공한다. `off`는 제목줄을 그리지 않는다.
 

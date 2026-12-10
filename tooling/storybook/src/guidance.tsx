@@ -1,4 +1,5 @@
 import { Controls, Description, Primary, Stories, Subtitle, Title, Unstyled } from '@storybook/addon-docs/blocks';
+import { parse, postprocess, preprocess } from 'micromark';
 import { sources } from 'virtual:design-sources';
 import type { Doc } from '../.storybook/design-sources';
 
@@ -14,7 +15,7 @@ export function text(doc: Doc): string {
 }
 
 /**
- * The first part of `doc` with a logical block (a paragraph, list item or table row, its wrapped lines joined) that holds `phrase`:
+ * The first part of `doc` with a block (a paragraph, list item, heading, table row or code line, its wrapped lines joined) that holds `phrase`:
  * that block's table cell or sentence, links reduced to their text and bold marks dropped, and the § file it comes from.
  * `text` is null when the source no longer says it; `file` is then the document's first file, so a missing quote still links somewhere real.
  */
@@ -22,20 +23,53 @@ export function cite([doc, phrase]: Quote): { text: string | null; file: string 
   for (const { file, text: content } of sources[doc]) {
     const block = blocks(content).find(block => block.includes(phrase));
     if (!block) continue;
-    const parts = block.startsWith('|') ? block.split('|') : block.replace(/^[-*]\s+/, '').split(/(?<=\.)\s+/);
+    const parts = block.startsWith('|') ? block.split('|') : block.split(/(?<=\.)\s+/);
     return { text: parts.find(part => part.includes(phrase))!.trim().replace(/\[([^\]]+)\]\([^)]+\)/g, '$1').replaceAll('**', ''), file };
   }
   return { text: null, file: sources[doc][0].file };
 }
 
-/** The logical blocks of a document part: a blank line or a list item ends one, and a soft-wrapped line continues it. A table is one block of rows. */
-function blocks(content: string): string[] {
+const blockCache = new Map<string, string[]>();
+
+/**
+ * The blocks of a document part that a quote can come from, in reading order. micromark (CommonMark) says which lines form one block:
+ * a paragraph, a list item's paragraph or a heading is one block with its wrapped lines joined by one space; a paragraph that is a table
+ * gives one block per row; each line of a fenced or indented code block is its own block and fence markers are none. List markers,
+ * continuation indentation and blockquote markers are dropped. Parsed once per part.
+ */
+export function blocks(content: string): string[] {
+  const cached = blockCache.get(content);
+  if (cached) return cached;
   const out: string[] = [];
-  let open = false;
-  for (const line of content.split('\n')) {
-    if (!line.trim()) { open = false; continue; }
-    if (!open || /^[-*+]|\d+[.)]/.test(line.trimStart())) { out.push(line.trim()); open = true; } else out[out.length - 1] += ` ${line.trim()}`;
+  const rawLines = content.split(/\r?\n/);
+  const prefix = new Map<number, number>(); // line number → characters of list and blockquote prefix before the text
+  let open: { code: true } | { code: false; type: string; first: number; last: number } | null = null;
+  let codeLines: string[] = [];
+  let codeLine = '';
+  const closeCodeLine = () => { if (codeLine.trim()) codeLines.push(codeLine.trim()); codeLine = ''; };
+  for (const [kind, token, context] of postprocess(parse().document().write(preprocess()(content, undefined, true)))) {
+    if (kind === 'enter' && /^(listItemPrefix|listItemIndent|blockQuotePrefix)$/.test(token.type)) {
+      prefix.set(token.start.line, (prefix.get(token.start.line) ?? 0) + context.sliceSerialize(token).length);
+      continue;
+    }
+    if (open?.code) {
+      if (kind === 'exit' && /^(codeFenced|codeIndented)$/.test(token.type)) { closeCodeLine(); out.push(...codeLines); open = null; }
+      else if (kind === 'enter' && token.type === 'codeFlowValue') codeLine += context.sliceSerialize(token);
+      else if (token.type === 'lineEnding') closeCodeLine();
+      continue;
+    }
+    if (kind === 'enter' && /^(codeFenced|codeIndented)$/.test(token.type)) { open = { code: true }; codeLines = []; codeLine = ''; continue; }
+    if (kind === 'enter' && /^(paragraph|atxHeading|setextHeading)$/.test(token.type)) { open = { code: false, type: token.type, first: token.start.line, last: token.end.line }; continue; }
+    if (!open || kind !== 'exit' || token.type !== open.type) continue;
+    // A setext heading's token includes its underline line, which is not its text.
+    const count = (open.type === 'setextHeading' ? open.last - 1 : open.last) - open.first + 1;
+    const first = open.first;
+    const lines = rawLines.slice(first - 1, first - 1 + count).map((text, i) => text.slice(prefix.get(first + i) ?? 0).trim()).filter(Boolean);
+    if (open.type === 'paragraph' && lines[0]?.startsWith('|')) out.push(...lines);
+    else out.push(open.type === 'paragraph' ? lines.join(' ') : lines.join(' ').replace(/^#{1,6}\s+/, '').replace(/\s+#+$/, ''));
+    open = null;
   }
+  blockCache.set(content, out);
   return out;
 }
 
