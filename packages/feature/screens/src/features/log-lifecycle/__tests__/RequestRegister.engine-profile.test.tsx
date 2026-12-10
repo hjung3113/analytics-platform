@@ -82,6 +82,18 @@ it('shows the queue note only for an exact non-null profile in the request drawe
   expect(screen.queryByText(note)).not.toBeInTheDocument();
 });
 
+it('says only the profile note, not the run-window hint, when both would apply to a request with no attempts', () => {
+  const note = '이 프로파일을 처리하는 작업자가 최근 요청을 가져가지 않았습니다. 프로파일 이름과 작업자 배포를 확인하세요.';
+  const windowHint = '작업자가 아직 가져가지 않았습니다. 실행 시간대를 확인해 주세요.';
+  const drawer = (unclaimed: string[]) => <RequestDrawer {...propsFor([], defaultProfile, unclaimed).props} requestId="request-a" onClose={vi.fn()} />;
+  const view = render(drawer([defaultProfile]));
+  expect(screen.getByText(note)).toBeVisible();
+  expect(screen.queryByText(windowHint)).not.toBeInTheDocument();
+  view.rerender(drawer([]));
+  expect(screen.queryByText(note)).not.toBeInTheDocument();
+  expect(screen.getByText(windowHint)).toBeVisible();
+});
+
 it('does not show the queue note once the request is no longer waiting', () => {
   const { props } = propsFor([], defaultProfile, [defaultProfile]);
   const done = { id: 'request-a', roundId: 'round-a', state: 'succeeded', createdAt: '2026-12-10T00:00:00Z', requestedBy: {}, attempts: [], engineProfileRef: defaultProfile };
