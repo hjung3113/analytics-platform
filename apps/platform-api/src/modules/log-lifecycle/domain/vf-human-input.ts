@@ -32,6 +32,8 @@ export const vfHumanReason = vfReason({ claimBound: false });
 // is only for text that never enters a claim.
 export const vfDecisionReason = vfReason({ claimBound: true });
 
+export const vfReasonNeedsReentry = (reason: string) => !vfDecisionReason.safeParse(reason).success;
+
 export function parseVfHumanInput<T>(schema: z.ZodType<T, z.ZodTypeDef, unknown>, input: Record<string, unknown>) {
   const parsed = schema.safeParse(input);
   if (parsed.success) return parsed;

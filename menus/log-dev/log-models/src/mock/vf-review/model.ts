@@ -139,6 +139,7 @@ function projection(request: NonNullable<ReturnType<typeof requestOf>>, snapshot
       confirmedDefect: item.state === 'decidable' && item.reviewKind === 'defect_candidate' && currentDecision?.choice === 'confirm',
       staleReconfirmEligible: item.reviewKind === 'defect_candidate' && pending && stale && previousDecision?.choice === 'confirm',
       applyState: applied ? (applied.decisionId === currentDecision?.decisionId ? 'applied' : 'changed') : 'unapplied',
+      reasonReentryRequired: false,
     };
   });
   const decisionSetDigest = mockDigest(frozen);

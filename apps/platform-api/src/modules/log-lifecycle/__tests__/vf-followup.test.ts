@@ -3,7 +3,7 @@ import { describe, expect, expectTypeOf, it } from 'vitest';
 import type { vfFollowupRequests } from '../../../db/schema/log-lifecycle.js';
 import {
   applicableVfDecisions, canTransitionVfFollowup, parseVfFollowupCancel, parseVfFollowupCreate,
-  vfDecisionSetDigest, type VfFollowupResultReceipt,
+  vfDecisionSetDigest, VF_REASON_REENTRY_CANCEL_REASON, type VfFollowupResultReceipt,
 } from '../domain/vf-followup.js';
 import type { VfReviewSnapshotReceipt } from '../domain/vf-review-snapshot.js';
 
@@ -43,6 +43,14 @@ describe('VF follow-up input', () => {
     expect(parseVfFollowupCancel({ followupId: requestId, reason }))
       .toEqual({ success: false, fields: [{ path: ['reason'], code }] });
   });
+});
+
+it('refuses the internal reason-reentry disposition as a human cancellation reason', () => {
+  // The queue stores this value in `cancel_reason` to tell a retired follow-up from a cancelled one; no person may write it.
+  expect(parseVfFollowupCancel({ followupId: requestId, reason: VF_REASON_REENTRY_CANCEL_REASON }))
+    .toEqual({ success: false, fields: [{ path: ['reason'], code: 'malformed' }] });
+  expect(parseVfFollowupCancel({ followupId: requestId, reason: VF_REASON_REENTRY_CANCEL_REASON.trim() }))
+    .toEqual({ success: true, data: { followupId: requestId, reason: 'reason_reentry_required' } });
 });
 
 describe('VF follow-up states', () => {

@@ -56,6 +56,7 @@ export async function currentVfDecisionBindings(tx: Tx, viewer: Viewer, requestI
     actorId: decisions.actorId,
     recordedAt: decisions.recordedAt,
     choice: decisions.choice,
+    reason: decisions.reason,
     snapshotDigest: decisions.snapshotDigest,
     claimDigest: decisions.claimDigest,
     membershipDigest: decisions.membershipDigest,

@@ -14,6 +14,7 @@ const filters = {
 } as const;
 const applyUpdate = { ko: '적용 갱신 필요', en: 'Apply update needed' };
 const reasonRequired = { ko: '결정 사유를 입력해 주세요.', en: 'Enter a decision reason.' };
+const reasonReentryRequired = { ko: '사유 다시 입력 필요', en: 'Re-enter decision reason' };
 const cancelReasonRequired = { ko: reasonRequired.ko, en: 'Enter a cancellation reason.' };
 
 export const vfText = {
@@ -26,6 +27,7 @@ export const vfText = {
   decidedBy: { ko: '결정자', en: 'Decided by' },
   decidedAt: { ko: '결정 시각', en: 'Decided at' },
   filters,
+  reasonReentryRequired,
   missing: { ko: '빠진 항목 · 이전 결정', en: 'Missing · Previous decision' },
   staleItem: { ko: '근거 변경 · 다시 결정', en: 'Evidence changed · Re-decide' },
   gone: {
@@ -165,6 +167,7 @@ export const vfText = {
     failed: { ko: '실패', en: 'Failed' },
     expired: { ko: '만료', en: 'Expired' },
     cancelled: { ko: '취소됨', en: 'Cancelled' },
+    reason_reentry_required: reasonReentryRequired,
   },
   unchanged: { ko: '변경 없음', en: 'Unchanged' },
   late: { ko: '지연 반영', en: 'Applied late' },

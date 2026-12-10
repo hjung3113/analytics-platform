@@ -33,6 +33,7 @@ export function VfDecisionBadges({ item }: { item: VfRow }) {
   return <div className="flex flex-wrap items-center gap-1">
     {decision ? <StatusBadge tone={previous || decision.choice !== 'confirm' ? 'neutral' : 'success'}>{tx(vfText.choice[decision.choice])}{previous ? tx(vfText.previousMark) : null}</StatusBadge> : null}
     {!item.currentDecision || item.reviewState === 'hold' ? <StatusBadge tone={item.reviewState === 'missing' ? 'neutral' : 'warning'} variant="outline">{status}</StatusBadge> : null}
+    {item.reasonReentryRequired ? <StatusBadge tone="warning" variant="outline">{tx(vfText.reasonReentryRequired)}</StatusBadge> : null}
   </div>;
 }
 

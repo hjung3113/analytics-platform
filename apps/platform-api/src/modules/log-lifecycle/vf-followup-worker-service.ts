@@ -2,7 +2,7 @@ import type { Db } from '../../db/client.js';
 import { HttpError } from '../../lib/errors.js';
 import { createAuditService } from '../core/audit/audit-service.js';
 import type { ClaimFilter } from './domain/claim-filter.js';
-import type { VfFollowupReceipt, VfFollowupResultReceipt } from './domain/vf-followup.js';
+import { VF_REASON_REENTRY_CANCEL_REASON, type VfFollowupReceipt, type VfFollowupResultReceipt } from './domain/vf-followup.js';
 import { parseVfFollowupClaim, parseVfFollowupHeartbeat, parseVfFollowupResult, vfFollowupResultDigest } from './domain/vf-followup-worker-input.js';
 import { LeaseLostError } from './queue-service.js';
 import { vfRequestVisible } from './repositories/access-visibility.js';
@@ -11,6 +11,7 @@ import {
   expiredVfFollowupIds, expireVfFollowup, lockExpiredVfFollowup, lockNextVfFollowup, readFrozenVfApplyDelivery,
   setVfFollowupLease, visibleVfFollowupTarget,
 } from './repositories/vf-followup-worker.js';
+import { cancelVfFollowup } from './repositories/vf-followups.js';
 import { lockVfOriginalRequest, lockVfReviewRound } from './repositories/vf-review-snapshots.js';
 import {
   admitVfFollowupResult, completeVfFollowup, lockVfWorkerFollowup, requireVfAttemptOwner,
@@ -31,11 +32,15 @@ export function createVfFollowupWorkerService(deps: { db: Db; tokenIsActive: Wor
     if (!parsed.success) throw new HttpError('validation.failed', 'VF claim refused', { fields: parsed.fields });
 
     try {
-      return await claimAvailable(caller, parsed.data);
+      while (true) {
+        const result = await claimAvailable(caller, parsed.data);
+        if (result !== 'reason_reentry_required') return result;
+        // Commit the retirement before waiting on another Round. Creation holds the Round lock while
+        // inserting into the unique open slot that the retirement just released.
+      }
     } catch (error) {
-      // A Round that became hidden after the last write rolls back the whole claim, expiries included, and answers
-      // "nothing claimable" (204). The worker's next poll selects with the current visibility; no in-request retry,
-      // so the request always terminates.
+      // A Round that became hidden after a write rolls back the current transaction, including its expiries.
+      // Answer "nothing claimable" (204) so the next poll selects with the current visibility.
       if (error instanceof HttpError && error.code === 'not_found.record') return null;
       throw error;
     }
@@ -70,13 +75,26 @@ export function createVfFollowupWorkerService(deps: { db: Db; tokenIsActive: Wor
         const target = await visibleVfFollowupTarget(tx, caller, row.id);
         if (!target) continue;
         const { roundId } = target;
+        const { id, kind, requestId, verdictRevision } = row;
+        const apply = kind === 'apply' ? await readFrozenVfApplyDelivery(tx, caller, row) : undefined;
+        if (apply === null) continue;
+        if (apply?.kind === 'reason_reentry_required') {
+          // The locked follow-up is enough to retire an immutable frozen set. Only delivery needs the Round lock.
+          await requireVfWorkerWriteAccess(tx, caller, deps.tokenIsActive, [requestId]);
+          await cancelVfFollowup(tx, row, actorId, VF_REASON_REENTRY_CANCEL_REASON);
+          await audit.record(tx, {
+            workspace_id: workspaceId, actor_id: actorId, subject_type: 'vf_followup_request', subject_id: id,
+            event_type: 'lifecycle.vf_followup.reason_reentry_required', summary: 'VF decision reason must be re-entered',
+            detail: { kind, attemptNo: row.attemptNo },
+          });
+          writtenRequestIds.add(requestId);
+          await requireVfWorkerWriteAccess(tx, caller, deps.tokenIsActive, writtenRequestIds);
+          return 'reason_reentry_required' as const;
+        }
         // Serialize delivery with closing the Round, including when close was uncommitted in the candidate query.
         const round = await lockVfReviewRound(tx, workspaceId, roundId);
         await requireActiveWorkerToken(deps.tokenIsActive, tokenId, tx);
         if (round?.status !== 'open' || !(await vfRequestVisible(tx, caller, row.requestId))) continue;
-        const { id, kind, requestId, verdictRevision } = row;
-        const applyDelivery = kind === 'apply' ? await readFrozenVfApplyDelivery(tx, caller, row) : {};
-        if (!applyDelivery) continue;
         const attemptNo = row.attemptNo + 1;
         const leaseExpiresAt = await setVfFollowupLease(tx, row, { attemptNo, actorId, leaseSeconds });
         await audit.record(tx, {
@@ -86,7 +104,7 @@ export function createVfFollowupWorkerService(deps: { db: Db; tokenIsActive: Wor
         writtenRequestIds.add(requestId);
         await requireVfWorkerWriteAccess(tx, caller, deps.tokenIsActive, writtenRequestIds);
         return {
-          request: { id, kind, requestId, roundId, runId: requestId, verdictRevision, ...applyDelivery },
+          request: { id, kind, requestId, roundId, runId: requestId, verdictRevision, ...apply?.delivery },
           attemptNo, leaseExpiresAt,
         };
       }

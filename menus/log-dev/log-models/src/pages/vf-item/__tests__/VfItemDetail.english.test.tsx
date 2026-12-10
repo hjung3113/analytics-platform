@@ -20,7 +20,7 @@ const vfRow = (itemId: string, overrides: Partial<VfRow> = {}): VfRow => ({
   softwareLabel: '1.0', roundSeq: 3, itemId, itemKind: 'single', reviewKind: 'defect_candidate',
   reviewState: 'decidable', stale: false, pending: true, waitingReason: 'undecided',
   currentDecision: null, previousDecision: null, decisionVersion: 0, validationIssueId: null,
-  confirmedDefect: false, staleReconfirmEligible: false, applyState: 'unapplied',
+  confirmedDefect: false, staleReconfirmEligible: false, applyState: 'unapplied', reasonReentryRequired: false,
   ...overrides,
 });
 const vfDetail = (itemId: string, overrides: Partial<VfDetail> = {}): VfDetail => ({
