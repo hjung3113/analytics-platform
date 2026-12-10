@@ -5,9 +5,10 @@ The source of product and platform contracts. Check here what is decided before 
 ## Ownership
 
 - `contract/platform-ui-contract.md` (index, cross-area principles, governance, definition of done, and the «절 → 문서» table) and the per-area `contract/{kernel,components,chart,layout,cross-menu-links}.md`: global contracts and navigation IA. § numbers form one numbering system across the split documents; other documents consume them.
-- `adr/`: decisions chosen among real alternatives, with reasons. List and format: [adr/README.md](adr/README.md). Detailed rules live in the owning document; the ADR links to it.
+- `adr/`: decisions chosen among real alternatives, with reasons. Index: [adr/by-topic.md](adr/by-topic.md) (the one list, by topic, with status); format rules: [adr/README.md](adr/README.md). Detailed rules live in the owning document; the ADR links to it.
 - `guides/`: reader-specific step-by-step guides (usage and commands only; rules stay in the owning document, which the guide links to) — `first-menu-screen.md` (first menu screen), `standalone-start-kit.md` (start kit outside the repository), `sdk-public-api-change.md` (one public SDK export).
 - `adr/history/feedbackops/`, `design/history/feedbackops-prototype/`, `user-guide/history/feedbackops/` and the former local-development README are frozen references, not live design sources. Navigation and superseding decisions are indexed in `integration/feature-history.md`.
+- `research/` and `reviews/`: dated investigation and review records, not design sources. Opened only from a link in the document that relies on them; list: [research/README.md](research/README.md).
 
 ## ADR numbering
 
@@ -16,7 +17,7 @@ The source of product and platform contracts. Check here what is decided before 
 
 ## Rules
 
-- Keep the status words Decided / Candidate / Open / Deferred / Superseded / 부분 대체. Superseded and 부분 대체 must name the replacing ADR number. Do not decide an Open item on your own. When it is decided, fix the source document and add one line to the `adr/README.md` table and one to `adr/by-topic.md` (ADR; `pnpm docs:links` fails when a platform ADR is missing from `by-topic.md`) or the `05` table (non-ADR). Questions that need an answer go in `.planning/`.
+- Keep the status words Decided / Candidate / Open / Deferred / Superseded / 부분 대체. Superseded and 부분 대체 must name the replacing ADR number. Do not decide an Open item on your own. When it is decided, fix the source document and add one line to `adr/by-topic.md` (ADR; `pnpm docs:links` fails when a platform ADR is missing from it) or the `05` table (non-ADR). Questions that need an answer go to `.planning/`.
 - Change a contract in its owning document only; other documents link to it. Never copy the same rule into several documents.
 - Put a document in the folder of the scope it covers. One package/app/menu: that folder's `docs/` (outside `src/`, because Tailwind reads strings in `src/` as classes). A folder `AGENTS.md` inside Tailwind-scanned `src/` is allowed, but must not spell class names as examples. Design or contract several packages follow: root `docs/`. Reason: whoever edits the code finds it beside the code. Move records of finished work to the same area's `history/` and state at the top that it is a past record.
 - When a document and code disagree, find out which is right, then fix it. Do not report a document comparison as runtime verification.

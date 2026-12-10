@@ -2,7 +2,7 @@
 
 상태: **Decided (2026-11-23, 소유자 결정 — 후속 리뷰 권고 채택)**. 계약 문구는 구현 이슈에서 [06 §21 저장된 뷰](../contract/kernel.md#21-saved-view-contract), [§16 차트](../contract/chart.md), [§22 메뉴 간 연결](../contract/cross-menu-links.md)에 넣는다. ADR-0171의 출력 연결 금지를 부분 개정한다.
 
-소유자는 «노코드쪽과 분석화면을 재사용하는것(다른사람과 공유가능한 메뉴로 만드는것)»을 플랫폼 1차 최종 목적에 가장 가까운 부분으로 꼽았다(2026-11-23). 근거와 흐름은 [노코드 사용자 분석 메뉴 리뷰](../reviews/2026-11-23-nocode-user-menu-review.md)에 있고, 에픽은 [#1761](https://github.com/hjung3113/analytics-platform/issues/1761)이다.
+소유자는 «노코드쪽과 분석화면을 재사용하는것(다른사람과 공유가능한 메뉴로 만드는것)»을 플랫폼 1차 최종 목적에 가장 가까운 부분으로 꼽았다(2026-11-23). 근거와 흐름은 [노코드 사용자 분석 메뉴 리뷰](../reviews/archive/2026-11-23-nocode-user-menu-review.md)에 있고, 에픽은 [#1761](https://github.com/hjung3113/analytics-platform/issues/1761)이다.
 
 결정 당시(2026-11-23) 상태는 이렇다.
 - 저장된 뷰는 서버 저장, 객체 ACL, 공식 승인을 이미 갖췄다(ADR-0092, ADR-0099).

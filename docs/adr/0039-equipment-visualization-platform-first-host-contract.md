@@ -6,7 +6,7 @@
 상태 보충: 부분 대체 — 계약 부분은 [ADR-0053](0053-host-module-contract-v1.md)이 구현·확정했다.
 - 결정자: 사용자 (2026-11-13)
 
-equipment-visualization(EV) [ADR-0001](https://github.com/hjung3113/equipment-visualization/blob/main/docs/adr/0001-standalone-packages-thin-platform-consumer.md)은 "독립 패키지가 정본, analytics-platform은 얇은 소비자"로, 플랫폼 `menus/equipment`에 페이지 조립·`menuQuery` 선언·`platform-adapter`만 두기로 했다. 2026-10-17 사용자 정정은 무게중심을 바꾼다: EV의 기본 실행 환경은 플랫폼 셸이고, 독립 Studio는 같은 모듈의 두 번째 호스트(부가 기능)다. 그러면 "플랫폼이 모듈에 무엇을 주는가"를 EV가 아니라 플랫폼이 정의해야 한다. 설계 전체는 [플랫폼 탑재 설계](../integration/history/platform-hosting-design.md), 호스트 계약의 일반형은 [ADR-0038](0038-host-module-contract-and-feedbackops-mounting.md)이다.
+equipment-visualization(EV) [ADR-0001](https://github.com/hjung3113/equipment-visualization/blob/main/docs/adr/0001-standalone-packages-thin-platform-consumer.md)은 "독립 패키지가 정본, analytics-platform은 얇은 소비자"로, 플랫폼 `menus/equipment`에 페이지 조립·`menuQuery` 선언·`platform-adapter`만 두기로 했다. 2026-10-17 사용자 정정은 무게중심을 바꾼다: EV의 기본 실행 환경은 플랫폼 셸이고, 독립 Studio는 같은 모듈의 두 번째 호스트(부가 기능)다. 그러면 "플랫폼이 모듈에 무엇을 주는가"를 EV가 아니라 플랫폼이 정의해야 한다. 설계 전체는 [플랫폼 탑재 설계](../integration/history/platform-hosting-design.md), 호스트 계약의 일반형은 [ADR-0038](history/0038-host-module-contract-and-feedbackops-mounting.md)이다.
 
 ## 결정 (제안)
 
