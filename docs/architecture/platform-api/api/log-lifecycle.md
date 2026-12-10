@@ -270,13 +270,13 @@ Vendor targets open `log-models` with `{ vendorId }`; process targets use `{ ven
 | `logLifecycle.projectSetStage` | `id`, `toStage`, `reason?` (required for `cancelled`) | `expectedVersion` |
 | `logLifecycle.projectReopen` | `id`, `reason` | `expectedVersion` |
 | `logLifecycle.projectUpdate` | `id`, `ownerActorId?`, `targetDate?` (null clears), `softwareId?` (null clears) | `expectedVersion` |
-| `logLifecycle.roundOpen` | `projectId`, `sampleSet`, `note?`, or `logUploads` instead of `sampleSet` ([#3933](#received-round-logs-3933), not built) | none (`idempotencyKey`) |
+| `logLifecycle.roundOpen` | `projectId`, `sampleSet`, `note?`, or `logUploads` instead of `sampleSet` ([#3933](#received-round-logs-3933)) | none (`idempotencyKey`) |
 | `logLifecycle.roundClose` | `id` | `expectedVersion` |
 | `logLifecycle.roundEvidenceAttach` | `roundId`, `attachmentIds` (1–20, unique uuids) | none (`idempotencyKey`) |
 
 `roundOpen` has no `specPin` input: the server computes it (below). Unknown input keys are `unexpected_field`.
 
-Every project write is one transaction: the row change (`row_version + 1`), the `development_event` row and the `core.audit_log` row. A save that changes nothing answers `ok` with the current version and writes nothing. Round writes write the audit row and no `development_event` (the closed event kinds have no round kind).
+Every project write is one transaction: the row change (`row_version + 1`), the `development_event` row and the `core.audit_log` row. A save that changes nothing answers `ok` with the current version and writes nothing. Round writes write the audit row. Opening with received logs also writes the `round_logs_opened` development event.
 
 ### Manual validation attachment (#1451, design D6)
 
@@ -608,18 +608,18 @@ The list returns metadata only. Each admitted byte read through `GET /attachment
 
 ## Received Round logs (#3933)
 
-Contract for [ADR-0184](../../../adr/0184-received-logs-stored-as-archive-attachments.md) and the [workspace design §15](../../../design/features/log-lifecycle/README.md#15-받은-로그와-개발-건-작업-공간-3933). **Not built.** This section is the skeleton the implementation nodes fill in; names, field shapes and codes below are the agreed ones and a node that must change one says so in its PR and updates this section. Until then the existing `roundOpen` (typed `sampleSet`) is the only way to open a Round.
+Contract for [ADR-0184](../../../adr/0184-received-logs-stored-as-archive-attachments.md) and the [workspace design §15](../../../design/features/log-lifecycle/README.md#15-받은-로그와-개발-건-작업-공간-3933). **Implemented in e1a:** archive staging and inspection, opening with `logUploads`, and audited archive download by Round viewers. **Planned for e1b:** per-file result reads and admin deletion, split out to stay within the implementation size budget. Resume e1b after e1a lands. Worker reads, entry preview, and workspace reads are later nodes.
 
 ### Intake
 
-Upload profile `log-archive`: extensions `.gz`, `.zip`, 32 MiB per file (`UPLOAD_FILE_MAX_BYTES_BY_PROFILE['log-archive']`), magic-byte check (gzip `1f 8b`, zip `PK\x03\x04`), SHA-256 of the stored file. The bounded archive inspector (attachments module) reads an upload once and returns its entries: `{ entries: [{ entryName, contentSha256, lineCount, byteCount }], archiveSha256, inflatedBytes }`. Refusals do not cut: an archive over any [ADR-0184 limit](../../../adr/0184-received-logs-stored-as-archive-attachments.md) is refused whole, counting inflated bytes itself and never trusting the declared size. Unsafe entries (`..`, absolute or drive paths, nested archives, encrypted entries, symlinks, NUL or UTF-16 text) are refused. The inspector reads; it does not store inflated bytes. Contract: [attachments.md](attachments.md).
+Upload profile `log-archive`: extensions `.gz`, `.zip`, 32 MiB per file (`UPLOAD_FILE_MAX_BYTES_BY_PROFILE['log-archive']`), magic-byte check (gzip `1f 8b`, zip `PK\x03\x04`), SHA-256 of the stored file. The bounded archive inspector (attachments module) returns ordered `archiveEntries` on the upload receipt. The staged inspection and Round opening read the stored compressed bytes under the same limits and verify the archive SHA-256 against the upload row. Refusals do not cut: an archive over any [ADR-0184 limit](../../../adr/0184-received-logs-stored-as-archive-attachments.md) is refused whole, counting inflated bytes itself and never trusting the declared size. Unsafe entries (`..`, absolute or drive paths, nested archives, encrypted entries, symlinks, NUL or UTF-16 text) are refused. An entry name must fit the file reference and preserve its identity under the evidence parser's whitespace normalization. A trailing whitespace character causes `entry_name_invalid`. The inspector reads; it does not store inflated bytes. Contract: [attachments.md](attachments.md).
 
 ### Reads
 
 | Read | Params | Answers |
 | --- | --- | --- |
-| `logLifecycle.roundLogInspect` (`lifecycle.round.manage`) | `{ attachmentIds: uuid[] }`: unlinked `log-archive` uploads of the caller | `{ rows: [{ attachmentId, fileName, archiveSha256, ok, entries: [{ entryName, contentSha256, lineCount, byteCount, order }], error: { path, code } or null, totals: { files, bytes, inflatedBytes } }] }`. The screen shows these rows before opening the Round. |
-| `logLifecycle.roundLogFiles` (Round visibility) | `{ roundId }` | `{ roundId, seq, rows: [{ seq, fileRef, entryName, attachmentId, contentSha256, lineCount, byteCount, result: 'pending' \| 'pass' \| 'fail' \| 'unconfirmed', deleted: boolean, change: { failDelta: number } or null }] }`, name order. `result` is derived from the latest `succeeded` attempt's `rule_result_evidence` (ADR-0184 decision 10); `change` is the rule-level `FAIL` evidence count delta against the previous Round of the project (`null` for the first Round). |
+| `logLifecycle.roundLogInspect` (`lifecycle.round.manage`) | `{ attachmentIds: uuid[] }`: unlinked `log-archive` uploads of the caller | `{ rows: [{ attachmentId, fileName, archiveSha256, ok, entries: [{ entryName, contentSha256, lineCount, byteCount, order }], error: { path, code } or null, totals: { files, bytes, inflatedBytes } }] }`. Returns one row per requested ID in input order. A refused row has `ok: false`, `fileName: null`, `archiveSha256: null`, `entries: []`, `totals: null` and an indexed `error`. A valid row has `ok: true`, its entry order from the archive, and `error: null`. A batch budget failure uses `log_total_too_large`. |
+| `logLifecycle.roundLogFiles` (planned, Round visibility) | `{ roundId }` | `{ roundId, seq, rows: [{ seq, fileRef, entryName, attachmentId, contentSha256, lineCount, byteCount, result: 'pending' \| 'pass' \| 'fail' \| 'unconfirmed', deleted: boolean, change: { failDelta: number } or null }] }`, name order. `result` is derived from the latest `succeeded` attempt's `rule_result_evidence` (ADR-0184 decision 10); `change` is the rule-level `FAIL` evidence count delta against the previous Round of the project (`null` for the first Round). |
 
 `roundLogFiles` returns no bytes and writes no audit row. Reading bytes (download, preview, worker read) goes through the attachments read gate `admitRead` and writes one `attachment_read` row first (parent kind `validation_round_log`, Round id, `via`); a failed audit fails the read.
 
@@ -628,9 +628,9 @@ Upload profile `log-archive`: extensions `.gz`, `.zip`, 32 MiB per file (`UPLOAD
 | Action | `input` | Concurrency |
 | --- | --- | --- |
 | `logLifecycle.roundOpen` (extended) | `projectId`, exactly one of `sampleSet` or `logUploads` (`{ attachmentIds: uuid[] }`, 1–1000), `note?` | none (`idempotencyKey`) |
-| `logLifecycle.roundLogFileDelete` (admin, session only) | `attachmentId`, `reason` (1–500) | none |
+| `logLifecycle.roundLogFileDelete` (planned, admin, session only) | `attachmentId`, `reason` (1–500) | none |
 
-With `logUploads` the server inspects every upload again, builds `sample_set` server-side (`fileRef` = `attachmentId#entryName`, `sha256` = entry `contentSha256`, `sourceOwner` = `platform-attachment`, order = name order of all entries across the uploads), writes the `round_log_file` rows and links the attachments with parent kind `validation_round_log` in one transaction with the audit row. One refused upload refuses the whole call and opens nothing. Existing Round rules apply unchanged (`projectId: project_not_open | open_round_exists | not_found`, immutable `sample_set`). Sending both `sampleSet` and `logUploads`, or neither, is `malformed`.
+With `logUploads` the server inspects every upload again, builds `sample_set` server-side (`fileRef` = `attachmentId#entryName`, `sha256` = entry `contentSha256`, `sourceOwner` = `platform-attachment`, order = name order of all entries across the uploads), writes the `round_log_file` rows and links the attachments with parent kind `validation_round_log` in one transaction with the existing `lifecycle.round.opened` audit and a `round_logs_opened` development event. The event records `{ roundId, roundSeq, fileCount }`. One refused upload refuses the whole call and opens nothing. Existing Round rules apply unchanged (`projectId: project_not_open | open_round_exists | not_found`, immutable `sample_set`). Sending both `sampleSet` and `logUploads`, or neither, is `malformed`.
 
 Delete keeps the `round_log_file` rows and marks the attachment archived with an erase request (tombstone, the ADR-0182 `deleteParentFile` path). There is no detach and no automatic expiry.
 
@@ -639,7 +639,7 @@ Field errors (strict; an unknown key is `unexpected_field`):
 | Path | Codes |
 | --- | --- |
 | `logUploads.attachmentIds` | `required`, `too_many` (above 1000), `duplicate` |
-| `logUploads.attachmentIds.<i>` | `not_found` (unknown, other workspace, archived), `forbidden` (uploaded by another actor), `not_unlinked` (already linked to a parent), `wrong_profile` (not a `log-archive` upload), `malformed` (not a gzip or zip stream), `entry_unsafe`, `entry_name_invalid` (the entry name has a control character or makes `fileRef` longer than `FILE_REF_MAX` 1024 characters), `too_large` (archive over 32 MiB), `entry_too_large` (one entry over 128 MiB inflated), `archive_too_large` (over 100 entries), `inflation_ratio`, `text_encoding` |
+| `logUploads.attachmentIds.<i>` | `not_found` (unknown, other workspace, archived, expired or missing bytes), `forbidden` (uploaded by another actor), `not_unlinked` (already linked to a parent), `wrong_profile` (not a `log-archive` upload), `malformed` (not a gzip or zip stream), `entry_unsafe`, `entry_name_invalid` (the entry name has a control character or makes `fileRef` longer than `FILE_REF_MAX` 1024 characters), `too_large` (archive over 32 MiB), `entry_too_large` (one entry over 128 MiB inflated), `archive_too_large` (over 100 entries), `inflation_ratio`, `text_encoding` |
 | `projectId` | `log_total_too_large` (the call would push the Round over 1 GiB compressed, 2 GiB inflated or 1,000 files in all entries) |
 | `roundId` (of `roundLogFiles`) | `not_found` (unknown, other workspace, hidden) |
 | `attachmentId` (of `roundLogFileDelete`) | `not_found`, `illegal_transition` (already deleted) |

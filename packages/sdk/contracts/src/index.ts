@@ -105,4 +105,6 @@ export {
   LOG_ARCHIVE_REFUSALS, isLogArchiveEntries, logArchiveExtension,
   type LogArchiveEntry, type LogArchiveInspection, type LogArchiveRefusal,
 } from './adapter/log-archive.js';
+export { ROUND_LOG_MAX_FILES, ROUND_LOG_MAX_COMPRESSED_BYTES, LOG_ARCHIVE_TOTAL_MAX_BYTES,
+  roundLogFiles, roundLogSampleSet, roundLogUpload, type RoundLogInspectRow, type RoundLogUpload } from './adapter/log-archive.js';
 export { inspectArchiveBytes } from './adapter/log-archive-inspector.js';

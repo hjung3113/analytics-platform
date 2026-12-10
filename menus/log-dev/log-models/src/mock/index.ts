@@ -1,5 +1,5 @@
 import { type ColumnFilter, type FieldError, type PageSort } from '@ap/contracts';
-import { defineMockAction, defineMockEndpoint, mockFilePreview, mockPreviewParamsError, MockActionInvalid, personRef, type AnyMockAction, type AnyMockEndpoint, type RoleId } from '@ap/mock-server';
+import { inspectStagedRoundLogs, defineMockAction, defineMockEndpoint, mockFilePreview, mockPreviewParamsError, MockActionInvalid, personRef, type AnyMockAction, type AnyMockEndpoint, type RoleId } from '@ap/mock-server';
 import { actions, endpoints, issueAttachmentPreviewEndpoint, isUuid, isDiagnosticProducer, isDiagnosticItemKey, type Project, type RoundDetail } from '../endpoints';
 import { ATTEMPT_ID, LIFECYCLE_PEOPLE, OPINION_ATTEMPT_ID, events, excerptReaders, excerpts, findMaterialProject, models, projects, requests, roundOwner, rounds, rules, type StoredRound, resetLifecycle as resetFixtures } from './fixtures';
 import { isProjectMaterialAction, readProjectMaterials, resetProjectMaterials, validateProjectMaterialAction, writeProjectMaterials } from './project-materials';
@@ -9,6 +9,7 @@ import { readDiagnostics } from './diagnostics';
 import { catalogSoftwareLabel, findCatalogSoftware, roundSoftwareLabel } from './software';
 import { readHierarchy, validateHierarchy } from './hierarchy';
 import { handleVfCommand, handleVfIssueCommand, isVfCommand, isVfIssueCommand, readVfReview, resetVfReview, validateVfIssueCommand, validateVfRead, vfIssueVersion } from './vf-review/model';
+import { mockRoundLogSampleSet, roundLogIdErrors, roundLogOpenErrors } from './round-logs';
 export { PROJECT_ID, ROUND_ID, REQUEST_ID, ATTEMPT_ID, fixtureId, logModelsPeople, stageLifecycleFixture } from './fixtures';
 export { stageValidationIssue } from './issues';
 export function resetLifecycle() { resetFixtures(); resetIssues(); resetVfReview(); resetProjectMaterials(); }
@@ -96,6 +97,7 @@ function read(name: string, p: Params, actor: RoleId): unknown {
     });
     return page(rows, p);
   }
+  if (name === 'roundLogInspect') return inspectStagedRoundLogs(actor, (p.attachmentIds as string[]).map(id => id.toLowerCase()));
   if (name === 'projectMaterials') {
     const project = findMaterialProject(String(p.projectId).toLowerCase(), actor);
     return project ? readProjectMaterials(project.id) : null;
@@ -175,6 +177,7 @@ export const logLifecycleMock: readonly AnyMockEndpoint[] = [
     handle: ({ params }) => mockFilePreview(params, findIssuePreviewFile(params.issueId, params.attachmentId)),
   }),
   ...Object.entries(endpoints).map(([name, spec]) => defineMockEndpoint(spec, { mart: false, validate: ({ params }) => {
+  if (name === 'roundLogInspect') return roundLogIdErrors(params.attachmentIds).length ? 'attachmentIds must contain 1–1000 distinct UUIDs' : null;
   if (name === 'vfReviewItems') return validateVfRead(params);
   if (name === 'hierarchy') return validateHierarchy(params);
   if (ISSUE_READS.has(name)) return validateIssueRead(name, params, isUuid);
@@ -196,6 +199,7 @@ export const logModelsActionsMock: readonly AnyMockAction[] = Object.entries(act
   ...(name === 'validationIssueChangeState' ? { authorize: ({ input, can }) => mayChangeState(input, can) } : {}),
   version: ({ input }) => isVfIssueCommand(name) ? vfIssueVersion(name, input) : (versionOf[name] ?? (i => findProject(i.id)?.version ?? null))(input),
   validate: input => {
+    if (name === 'roundOpen' && (input.logUploads !== undefined || input.sampleSet === undefined)) return roundLogOpenErrors(input);
     if (isProjectMaterialAction(name)) return validateProjectMaterialAction(name, input);
     if (isVfIssueCommand(name)) return validateVfIssueCommand(name, input);
     if (ISSUE_ACTIONS.has(name)) return validateIssueAction(name, input);
@@ -221,9 +225,21 @@ export const logModelsActionsMock: readonly AnyMockAction[] = Object.entries(act
       projects.push(p); refreshProject(p, actor); return { data: { projectId: p.id, version: p.version }, version: p.version };
     }
     if (name === 'roundOpen') {
-      const p = findProject(input.projectId); if (!p || p.openRound) throw new MockActionInvalid([field('projectId', 'open_round_exists')]);
-      const r: StoredRound = { ...structuredClone(rounds[0]!), ...roundOwner(p), id: crypto.randomUUID(), projectId: p.id, seq: Math.max(0, ...rounds.filter(r => r.projectId === p.id).map(r => r.seq)) + 1, stage: p.stage, status: 'open', gateDecisions: [], sampleSet: input.sampleSet as RoundDetail['sampleSet'], note: String(input.note ?? ''), createdAt: new Date().toISOString() };
-      rounds.push(r); p.openRound = { id: r.id, seq: r.seq }; return { data: { roundId: r.id, version: r.version }, version: r.version };
+      const p = findMaterialProject(String(input.projectId).toLowerCase(), actor);
+      if (!p) throw new MockActionInvalid([field('projectId', 'not_found')]);
+      if (p.stage === 'cancelled' || p.stage === 'completed') throw new MockActionInvalid([field('projectId', 'project_not_open')]);
+      const attachmentIds = ((input.logUploads as { attachmentIds: string[] } | undefined)?.attachmentIds ?? []).map(id => id.toLowerCase());
+      const sampleSet = attachmentIds.length ? mockRoundLogSampleSet(actor, attachmentIds) : input.sampleSet as RoundDetail['sampleSet'];
+      if (p.openRound) throw new MockActionInvalid([field('projectId', 'open_round_exists')]);
+      const r: StoredRound = { ...structuredClone(rounds[0]!), ...roundOwner(p), id: crypto.randomUUID(), projectId: p.id, seq: Math.max(0, ...rounds.filter(r => r.projectId === p.id).map(r => r.seq)) + 1, stage: p.stage, status: 'open', gateDecisions: [], sampleSet, note: String(input.note ?? ''), createdAt: new Date().toISOString() };
+      if (attachmentIds.length) {
+        uploads.claimUploads?.(attachmentIds);
+        events.push({ id: crypto.randomUUID(), projectId: p.id, kind: 'round_logs_opened',
+          actor: personRef(LIFECYCLE_PEOPLE, actor), at: r.createdAt, before: {},
+          after: { roundId: r.id, roundSeq: r.seq, fileCount: sampleSet.files.length }, reason: null });
+      }
+      rounds.push(r); p.openRound = { id: r.id, seq: r.seq };
+      return { data: { roundId: r.id, seq: r.seq, version: r.version }, version: null };
     }
     if (name === 'requestCreate') {
       const r = roundOf(input.roundId), p = findProject(r?.projectId); if (!r || !p || r.status !== 'open') throw new MockActionInvalid([field('roundId', 'round_closed')]);

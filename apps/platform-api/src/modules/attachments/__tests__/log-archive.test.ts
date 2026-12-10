@@ -40,6 +40,7 @@ describe('inspectLogArchive', () => {
 
   it.each([
     { name: '../log.txt', reason: 'entry_name_invalid' },
+    { name: 'log.txt ', reason: 'entry_name_invalid' },
     { name: '/log.txt', reason: 'entry_name_invalid' },
     { name: 'x\\..\\log.txt', reason: 'entry_name_invalid' },
     { name: 'C:/log.txt', reason: 'entry_name_invalid' },

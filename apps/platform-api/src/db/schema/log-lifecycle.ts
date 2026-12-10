@@ -36,7 +36,7 @@ const NOTE_MAX = 2000;
 const PROJECT_KINDS = "('new','redevelopment')";
 const STAGES = "('registered','kickoff','alpha','beta','completed','cancelled')";
 const OPEN_STAGES = "('registered','kickoff','alpha','beta')";
-const EVENT_KINDS = "('created','stage_changed','owner_changed','target_changed','cancelled','reopened','gate_decided')";
+const EVENT_KINDS = "('created','stage_changed','owner_changed','target_changed','cancelled','reopened','gate_decided','round_logs_opened')";
 const ROUND_STATUSES = "('open','closed')";
 
 export const developmentProjects = logLifecycleSchema.table(
@@ -204,6 +204,29 @@ export const validationRounds = logLifecycleSchema.table(
     ),
   }),
 );
+
+export const roundLogFiles = logLifecycleSchema.table('round_log_file', {
+  workspaceId: uuid('workspace_id').notNull(),
+  roundId: uuid('round_id').notNull(),
+  attachmentId: uuid('attachment_id').notNull().references(() => vocAttachments.id),
+  order: integer('entry_order').notNull(),
+  entryName: text('entry_name').notNull(),
+  contentSha256: text('content_sha256').notNull(),
+  lineCount: integer('line_count').notNull(),
+  byteCount: integer('inflated_bytes').notNull(),
+}, (t) => ({
+  roundFk: foreignKey({
+    name: 'round_log_file_round_fk',
+    columns: [t.workspaceId, t.roundId],
+    foreignColumns: [validationRounds.workspaceId, validationRounds.id],
+  }).onDelete('restrict'),
+  entry: primaryKey({ name: 'round_log_file_pkey', columns: [t.attachmentId, t.entryName] }),
+  roundOrder: unique('round_log_file_round_order_uq').on(t.workspaceId, t.roundId, t.order),
+  bounds: check('round_log_file_bounds_check',
+    sql`${t.order} between 1 and 1000 and char_length(${t.entryName}) between 1 and 987
+      and ${t.contentSha256} ~ '^[0-9a-f]{64}$' and ${t.byteCount} between 0 and 134217728
+      and ${t.lineCount} between 0 and ${t.byteCount}`),
+}));
 
 // Validation request queue (#1445 node d, design §3, ADR-0117). A request belongs to one round (round_id required); the
 // round's sample_set is immutable from insert (round_guard), so a request always reads the samples it was made for.

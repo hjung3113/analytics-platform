@@ -23,9 +23,13 @@
 // connection), so we never persist a row that points at missing bytes; a
 // replay, conflict or failed transaction deletes the extra object.
 
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { addAbortSignal, type Readable } from 'node:stream';
 
+import {
+  LOG_ARCHIVE_ENTRY_MAX_BYTES, LOG_ARCHIVE_MAX_BYTES, LOG_ARCHIVE_TOTAL_MAX_BYTES, ROUND_LOG_MAX_COMPRESSED_BYTES, ROUND_LOG_MAX_FILES,
+  roundLogUpload, type LogArchiveRefusal, type RoundLogInspectRow,
+} from '@ap/contract-schemas/log-archive-inspector';
 import { sql } from 'drizzle-orm';
 import type { FastifyRequest } from 'fastify';
 
@@ -46,7 +50,7 @@ import {
   type AttachmentParentReader,
   createAttachmentReadGate,
 } from './parent-kinds.js';
-import { intakeLogArchive } from './log-archive.js';
+import { inspectLogArchive, intakeLogArchive } from './log-archive.js';
 import { type DataFileIntakeArgs, intakeDataFile } from './data-file-intake.js';
 import { createPreviewResumeCodec } from './preview-resume.js';
 import { isTextPreviewExtension, previewText } from './preview-text.js';
@@ -669,15 +673,20 @@ export function createAttachmentsService(deps: AttachmentsServiceDeps) {
     `);
     const row = rows.rows[0];
     if (!row || !row.storage_key.startsWith(`${input.workspaceId}/`) || Number(row.size_bytes) > input.maxBytes) return null;
-    const got = await getStoredObject(row.storage_key);
+    return readBoundedObject(row.storage_key, input.maxBytes);
+  }
+
+  async function readBoundedObject(key: string, maxBytes: number, signal?: AbortSignal): Promise<Buffer | null> {
+    const got = await getStoredObject(key, signal ? { signal } : undefined);
     if (!got) return null;
     const chunks: Buffer[] = [];
     let total = 0;
-    for await (const chunk of got.stream) {
+    const stream = signal ? addAbortSignal(signal, got.stream) : got.stream;
+    for await (const chunk of stream) {
       const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as Uint8Array);
       total += buffer.length;
-      if (total > input.maxBytes) {
-        got.stream.destroy();
+      if (total > maxBytes) {
+        stream.destroy();
         return null;
       }
       chunks.push(buffer);
@@ -685,7 +694,72 @@ export function createAttachmentsService(deps: AttachmentsServiceDeps) {
     return Buffer.concat(chunks);
   }
 
+  async function inspectRoundLogUploads(
+    actor: Pick<AttachmentActor, 'actor_id' | 'workspace_id'>, ids: string[], tx?: Tx, signal?: AbortSignal,
+  ): Promise<{ rows: RoundLogInspectRow[] }> {
+    let bytes = 0;
+    let inflated = 0;
+    let files = 0;
+    const rows: RoundLogInspectRow[] = [];
+    for (const [index, id] of ids.entries()) {
+      signal?.throwIfAborted();
+      const refuse = (code: string) => rows.push({
+        attachmentId: id, ok: false, fileName: null, archiveSha256: null, entries: [], totals: null,
+        error: { path: ['attachmentIds', String(index)], code },
+      });
+      const { rows: candidates } = await (tx ?? deps.db).execute<{
+        storage_key: string; size_bytes: string | number; name: string; sha256: string | null;
+        intake_profile: string; uploaded_by_actor_id: string; linked: boolean;
+      }>(sql`
+        select storage_key, size_bytes, name, sha256, intake_profile, uploaded_by_actor_id,
+               (voc_id is not null or comment_id is not null or parent_kind is not null or parent_id is not null) as linked
+        from voc.voc_attachments
+        where id = ${id} and archived_at is null
+          and storage_key like ${`${actor.workspace_id}/%`}
+          and (parent_kind is not null or created_at > now() - interval '24 hours')
+      `);
+      const row = candidates[0];
+      if (!row) { refuse('not_found'); continue; }
+      if (row.uploaded_by_actor_id !== actor.actor_id) { refuse('forbidden'); continue; }
+      if (row.linked) { refuse('not_unlinked'); continue; }
+      if (row.intake_profile !== 'log-archive') { refuse('wrong_profile'); continue; }
+      const size = Number(row.size_bytes);
+      if (size > LOG_ARCHIVE_MAX_BYTES) { refuse('too_large'); continue; }
+      if (bytes + size > ROUND_LOG_MAX_COMPRESSED_BYTES || files >= ROUND_LOG_MAX_FILES) {
+        refuse('log_total_too_large');
+        break;
+      }
+      // Charge compressed bytes even when the object is invalid, so a failed batch still has bounded work.
+      bytes += size;
+      const body = await readBoundedObject(row.storage_key, size, signal);
+      if (!body) { refuse('not_found'); continue; }
+      const sha256 = createHash('sha256').update(body).digest('hex');
+      if (body.length !== size || sha256 !== row.sha256) { refuse('malformed'); continue; }
+      const inspected = await inspectLogArchive(row.name, body, {
+        signal, limits: { entryBytes: LOG_ARCHIVE_ENTRY_MAX_BYTES, totalBytes: LOG_ARCHIVE_TOTAL_MAX_BYTES - inflated },
+      });
+      if (!inspected.ok) {
+        refuse(ROUND_LOG_INSPECTION_ERRORS[inspected.reason]);
+        if (inspected.reason === 'archive_too_large') break;
+        continue;
+      }
+      const upload = roundLogUpload(id, row.name, sha256, size, inspected.entries);
+      inflated += upload.totals.inflatedBytes;
+      files += upload.totals.files;
+      if (files > ROUND_LOG_MAX_FILES) { refuse('log_total_too_large'); break; }
+      rows.push({ ...upload, ok: true, error: null });
+    }
+    // The batch cannot be opened once its budget is exhausted. Keep an answer for every requested id.
+    const inspectedCount = rows.length;
+    for (const [offset, id] of ids.slice(inspectedCount).entries()) {
+      rows.push({ attachmentId: id, ok: false, fileName: null, archiveSha256: null, entries: [], totals: null,
+        error: { path: ['attachmentIds', String(inspectedCount + offset)], code: 'log_total_too_large' } });
+    }
+    return { rows };
+  }
+
   return {
+    inspectRoundLogUploads,
     uploadAttachmentCommand,
     /** The streamed `data-file` upload (#3807): the same put-then-record steps over a Readable (`data-file-intake.ts`). */
     intakeDataFile: (req: FastifyRequest, args: DataFileIntakeArgs) =>
@@ -697,5 +771,12 @@ export function createAttachmentsService(deps: AttachmentsServiceDeps) {
     readUnlinkedUpload,
   };
 }
+
+const ROUND_LOG_INSPECTION_ERRORS: Record<LogArchiveRefusal, string> = {
+  too_large: 'too_large', unsupported_type: 'malformed', type_mismatch: 'malformed', invalid_archive: 'malformed',
+  entry_name_invalid: 'entry_name_invalid', too_many_entries: 'archive_too_large', entry_too_large: 'entry_too_large',
+  archive_too_large: 'log_total_too_large', inflate_ratio: 'inflation_ratio', nested_archive: 'entry_unsafe',
+  encrypted_entry: 'entry_unsafe', symlink_entry: 'entry_unsafe', unsupported_text: 'text_encoding',
+};
 
 export type AttachmentsService = ReturnType<typeof createAttachmentsService>;

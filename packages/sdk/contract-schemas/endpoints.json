@@ -2257,6 +2257,18 @@
     "mergeTimeDomain": false
   },
   {
+    "id": "logLifecycle.roundLogInspect",
+    "menuId": "log-models",
+    "paramKeys": [
+      "attachmentIds"
+    ],
+    "permission": "lifecycle:round-manage",
+    "requiresScope": false,
+    "context": {},
+    "kinds": [],
+    "mergeTimeDomain": false
+  },
+  {
     "id": "logLifecycle.rounds",
     "menuId": "log-models",
     "paramKeys": [

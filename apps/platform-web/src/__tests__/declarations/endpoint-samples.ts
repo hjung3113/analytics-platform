@@ -55,6 +55,7 @@ export const ENDPOINT_PARAMS: Record<string, Record<string, unknown>> = {
   'metrics.definition': { metricId: 'cycle_time', version: '4' },
   'metrics.usage': { metricId: 'cycle_time', version: '4' },
   'logLifecycle.models': { q: null, ...SAMPLE_PAGE },
+  'logLifecycle.roundLogInspect': { attachmentIds: ['14470000-0000-4000-8000-000000000102'] },
   'logLifecycle.projectMaterials': { projectId: '14470000-0000-4000-8000-000000000101' },
   'logLifecycle.projectDetail': { projectId: '14470000-0000-4000-8000-000000000101' },
   'logLifecycle.projectEvents': { projectId: '14470000-0000-4000-8000-000000000101', page: 0, pageSize: 25 },

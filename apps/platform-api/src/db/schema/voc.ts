@@ -505,7 +505,7 @@ export const vocAttachments = vocSchema.table(
       'voc_attachments_parent_kind_check',
       sql`((${t.parentKind} is null and ${t.parentId} is null)
         or (${t.parentKind} = 'voc' and ${t.parentId} is null)
-        or (${t.parentKind} = 'validation_round' and ${t.parentId} is not null
+        or (${t.parentKind} in ('validation_round','validation_round_log') and ${t.parentId} is not null
             and ${t.vocId} is null and ${t.commentId} is null)
         or (${t.parentKind} = 'validation_issue' and ${t.parentId} is not null
             and ${t.vocId} is null and ${t.commentId} is null)
@@ -519,6 +519,10 @@ export const vocAttachments = vocSchema.table(
     dataFileHashCheck: check(
       'voc_attachments_data_file_sha256_check',
       sql`${t.intakeProfile} <> 'data-file' or ${t.sha256} is not null`,
+    ),
+    roundLogProfileCheck: check(
+      'voc_attachments_round_log_profile_check',
+      sql`${t.parentKind} is distinct from 'validation_round_log' or ${t.intakeProfile} = 'log-archive'`,
     ),
     logArchiveHashCheck: check(
       'voc_attachments_log_archive_sha256_check',

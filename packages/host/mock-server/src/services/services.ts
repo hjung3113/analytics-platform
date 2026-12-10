@@ -5,7 +5,8 @@
  * key (a forged `userId`, `author`, `at`) rejects the call.
  */
 import { DATA_FILE_MIME_TYPES, DATA_FILE_SNIFF_BYTES, dataFileContentMismatch, dataFileExtension, sha256Hex, PEOPLE_LOOKUP_MAX, UPLOAD_FILE_MAX_BYTES_BY_PROFILE, PREFERENCE_KEYS_MAX, PREFERENCE_KEY_PATTERN, PREFERENCE_REQUEST_MAX_BYTES, PREFERENCE_VALUE_MAX_BYTES, PortError } from '@ap/contracts';
-import { LOG_ARCHIVE_MIME_TYPES, logArchiveExtension, type LogArchiveEntry } from '@ap/contracts';
+import { LOG_ARCHIVE_MIME_TYPES, LOG_ARCHIVE_TOTAL_MAX_BYTES, ROUND_LOG_MAX_COMPRESSED_BYTES, ROUND_LOG_MAX_FILES,
+  logArchiveExtension, roundLogUpload, type LogArchiveEntry, type RoundLogInspectRow } from '@ap/contracts';
 import { inspectLogArchive } from './log-archive';
 import type { ActionResponse, ApiResponse, DeleteNoticeInput, FieldError, GroupMember, JsonValue, Notice, NoticeListPage, PreferencesImport, PreferencesPatch, PreferencesSnapshot, RestoreNoticeInput, SaveNoticeInput, UploadFileInput, UploadFileProfile, UploadedFile } from '@ap/contracts';
 import { checkScope, getRole, getScenario, nextCorrelation, defaultDelay, sleep } from '../server';
@@ -306,7 +307,7 @@ let uploads: UploadedFile[] = [];
 let uploadSeq = 1;
 const uploadReplays = new Map<string, { fingerprint: string; answer: ActionResponse<UploadedFile> }>();
 /** The bytes of each stored file and the user who uploaded it (ADR-0140 §6). */
-const uploadContents = new Map<string, { owner: string; bytes: Uint8Array; profile: UploadFileProfile }>();
+const uploadContents = new Map<string, { owner: string; bytes: Uint8Array; profile: UploadFileProfile; createdAt: number }>();
 const claimedUploads = new Set<string>();
 export function resetUploads() { uploads = []; uploadSeq = 1; uploadReplays.clear(); uploadContents.clear(); claimedUploads.clear(); }
 export const storedUploads = (): readonly UploadedFile[] => uploads;
@@ -319,6 +320,36 @@ export function readUploadAs(role: RoleId, id: string, profile?: UploadFileProfi
   const file = uploads.find(upload => upload.id === id);
   if (!content || !file || content.profile === 'log-archive' || content.owner !== activeWorld().users[role].role || (profile !== undefined && content.profile !== profile)) return null;
   return { ...file, bytes: content.bytes.slice() };
+}
+
+/** Inspect the immutable staged metadata from mock intake. Ownership and claims are shared with the other upload consumers. */
+export function inspectStagedRoundLogs(role: RoleId, ids: string[]): { rows: RoundLogInspectRow[] } {
+  let files = 0;
+  let bytes = 0;
+  let inflated = 0;
+  let exhausted = false;
+  const rows = ids.map((id, index): RoundLogInspectRow => {
+    const refuse = (code: string): RoundLogInspectRow => ({
+      attachmentId: id, fileName: null, archiveSha256: null, ok: false, entries: [], totals: null,
+      error: { path: ['attachmentIds', String(index)], code },
+    });
+    if (exhausted) return refuse('log_total_too_large');
+    const content = uploadContents.get(id);
+    const file = uploads.find(upload => upload.id === id);
+    const claimed = claimedUploads.has(id);
+    const stagingMs = 24 * 60 * 60 * 1000;
+    if (!content || !file || (!claimed && Date.now() - content.createdAt >= stagingMs)) return refuse('not_found');
+    if (content.owner !== activeWorld().users[role].role) return refuse('forbidden');
+    if (claimed) return refuse('not_unlinked');
+    if (content.profile !== 'log-archive' || !file.sha256 || !file.archiveEntries) return refuse('wrong_profile');
+    const upload = roundLogUpload(id, file.name, file.sha256, file.size, file.archiveEntries);
+    files += upload.totals.files;
+    bytes += upload.totals.bytes;
+    inflated += upload.totals.inflatedBytes;
+    exhausted = files > ROUND_LOG_MAX_FILES || bytes > ROUND_LOG_MAX_COMPRESSED_BYTES || inflated > LOG_ARCHIVE_TOTAL_MAX_BYTES;
+    return exhausted ? refuse('log_total_too_large') : { ...upload, ok: true, error: null };
+  });
+  return { rows };
 }
 
 /** Synchronous attach handlers call this after validating the entire batch. Archive does not release a claim. */
@@ -445,7 +476,7 @@ export async function uploadFile(input: UploadFileInput, signal?: AbortSignal, o
   }
   const stored: UploadedFile = { id: `f11e0000-0000-4000-8000-${(uploadSeq++).toString(16).padStart(12, '0')}`, name, size: file.size, mimeType, ...(sha256 === undefined ? {} : { sha256 }), ...(archiveEntries && { archiveEntries }) };
   uploads = [...uploads, stored];
-  uploadContents.set(stored.id, { owner: pinned.userId, bytes, profile });
+  uploadContents.set(stored.id, { owner: pinned.userId, bytes, profile, createdAt: Date.now() });
   const result = answer<UploadedFile>('ok', { data: stored });
   uploadReplays.set(recordKey, { fingerprint, answer: result });
   return result;
