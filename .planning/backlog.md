@@ -1,6 +1,7 @@
 # 백로그 — 이슈로 올리지 않은 것
 
-결정을 미루는 규칙은 [PROFILE.md §Deferrals](../.agents/conductor/PROFILE.md#deferrals) 하나다. 여기 남는 행은 다시 여는 조건과 이유를 적고, 조건이 없거나 세 릴리스 넘게 조건이 한 번도 발동되지 않은 행은 소유자의 묶음 승인으로 지운다(#4007).
+결정을 미루는 규칙은 [PROFILE.md §Deferrals](../.agents/conductor/PROFILE.md#deferrals) 하나다. 여기 남는 행은 다시 여는 조건과 이유를 적는다.
+
 - **미구현 — `vf_review_item_set_waiting_since` 트리거 제거 및 `waiting_since` 앱 측 계산 이전 (#3727):** 마이그레이션 `0150_vf_review_item_waiting_since.sql`의 `BEFORE INSERT` 트리거 `vf_review_item_set_waiting_since`는 롤백 전용이 아니라 `vf_review_item.waiting_since`의 유일한 활성 작성자다(`insertVfReviewSnapshot`은 해당 열을 비우고 삽입하며 트리거가 같은 문장에서 계산한다). 트리거를 제거하려면 먼저 TypeScript 등 앱 측 작성자를 복구해야 한다. 이유: ADR-0177 N-1 롤백 창에서 0150 이전 백엔드가 열 없이 삽입해도 일관되게 채워지며, 단일 작성자로 중복 규칙을 없애기 위해 트리거를 유지했다. 다시 열 조건: ADR-0177 N-1 롤백 창에 `waiting_since` 열을 모르는 백엔드가 더 이상 포함되지 않고, 소유자가 해당 규칙을 앱 측으로 옮기기로 결정할 때.
 - **미구현 — 커밋 전 판정을 다른 모듈 동작에 켜기 (#3431 T6):** 디스패처의 커밋 전 판정(`authorizeAtCommit`, 실서버 체크리스트 `menuAction` 9단계)은 선언한 동작에만 돈다. 지금 선언한 것은 log-lifecycle 동작 전부와 `logDataset.suiteRun`·`logExplorer.evidenceHandoff`뿐이고, eqv·improvement-items·log-knowledge와 log-datasets·log-explorer의 나머지 동작에는 같은 틈(처리기가 기다린 잠금 동안 잃은 권리로 쓰기)이 남는다. 이유: 쓰기 뒤의 권리 판정은 동작마다 «자기 쓰기가 바꾸는 상태를 읽지 않는가»를 따져야 해서 일괄로 켜지 않았다. 다시 열 조건: 각 모듈의 다음 서버 작업, 또는 훅을 필수로 만들기로 한 결정.
 - **미구현 — 폐기와 커밋의 엄격한 직렬화 (#3431 §9):** 커밋 전 판정은 토큰·행위자 행을 `FOR SHARE`로 잡지 않는 평범한 읽기라, 판정과 COMMIT 사이에 커밋된 폐기는 그 쓰기를 막지 못한다(창은 한 문장 길이). 이유: 폐기 호출이 «돌아온 뒤에는 어떤 쓰기도 커밋되지 않는다»를 보장하라는 요구가 없고, 행 잠금은 폐기를 쓰기 뒤로 줄 세운다. 다시 열 조건: 그런 보장이 요구될 때.
