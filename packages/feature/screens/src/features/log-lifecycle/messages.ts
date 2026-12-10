@@ -40,7 +40,19 @@ export const modelsText = {
   colPending: { ko: '대기 요청', en: 'Pending' }, colUpdated: { ko: '갱신', en: 'Updated' }, createProject: { ko: '개발 건 만들기', en: 'New project' },
 } as const;
 
+const engineProfile = { ko: '실행 프로파일', en: 'Engine profile' } as const;
+const unknownEngineProfile = { ko: '선택한 프로파일을 사용할 수 없습니다. 다른 프로파일을 선택해 주세요.', en: 'This profile is unavailable. Choose another profile.' } as const;
+
 export const requestsText = {
+  engineProfile,
+  noEngineProfile: { ko: '프로파일 없음', en: 'No profile' },
+  unknownEngineProfile,
+  unavailableEngineProfile: (profile: string) => ({
+    ko: `선택한 프로파일을 사용할 수 없습니다. ${profile} 대신 다른 프로파일을 선택해 주세요.`,
+    en: `Profile ${profile} is unavailable. Choose another profile.`,
+  }),
+  profilesLoading: { ko: '실행 프로파일을 확인하는 중입니다.', en: 'Checking engine profiles.' },
+  profilesUnavailable: { ko: '실행 프로파일을 불러오지 못했습니다. 다시 조회해 주세요.', en: 'Could not load engine profiles. Retry the read.' },
   title: { ko: '검증 실행 요청', en: 'Validation requests' }, register: { ko: '요청 등록', en: 'Register request' }, registering: { ko: '등록 중…', en: 'Registering…' },
   registerSubtitle: { ko: 'Round의 샘플·명세 검증을 요청합니다', en: 'Validate Round samples & spec' },
   modelSearch: { ko: '모델 검색', en: 'Search models' },
@@ -130,6 +142,7 @@ export const writeErrorText = {
   defaultField: { ko: '입력값', en: 'Input' },
   defaultReason: { ko: '현재 상태와 입력값을 확인해 주세요.', en: 'Check the current state and input.' },
   fields: {
+    engineProfileRef: engineProfile,
     modelId: { ko: '모델', en: 'Model' }, softwareId: { ko: 'SW', en: 'SW' }, ownerActorId: { ko: '담당', en: 'Owner' }, targetDate: { ko: '목표일', en: 'Target date' },
     reason: { ko: '사유', en: 'Reason' }, sourceOwner: { ko: '원본 소유자', en: 'Source owner' }, priority: { ko: '우선순위', en: 'Priority' }, roundId: { ko: 'Round', en: 'Round' },
     sampleSet: { ko: '샘플 목록', en: 'Sample set' }, exception: { ko: '예외', en: 'Exception' }, decision: sharedText.decision, title: { ko: '제목', en: 'Title' },
@@ -138,6 +151,7 @@ export const writeErrorText = {
     firstRoundId: { ko: 'Round', en: 'Round' }, attemptId: sharedText.attempt, ruleResultId: { ko: '규칙 결과', en: 'Rule result' },
   } as Record<string, HostText>,
   reasons: {
+    unknown_engine_profile: unknownEngineProfile,
     required: { ko: '필수 항목입니다.', en: 'Required.' }, malformed: { ko: '형식을 확인해 주세요.', en: 'Check the format.' },
     not_found: { ko: '대상을 찾을 수 없습니다.', en: 'Target not found.' }, inactive: { ko: '비활성 대상입니다.', en: 'Target is inactive.' },
     too_long: { ko: '입력값이 너무 깁니다.', en: 'Input is too long.' }, illegal_transition: { ko: '현재 상태에서는 변경할 수 없습니다.', en: 'Cannot change in the current state.' },
