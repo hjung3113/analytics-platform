@@ -367,7 +367,8 @@ describe.skipIf(!appUrl || !migrateUrl || !workspace)('received Round logs over 
       end $$`);
     try {
       await sql(`create trigger ${trigger} before insert on ${target} for each row execute function log_lifecycle.${trigger}()`);
-      expect(await openWithKey(projectId, [file], key)).toMatchObject({ outcome: 'error' });
+      // A 5xx leaves the write's effect unknown to the adapter (http-adapter actionCall); the rows below prove the rollback.
+      expect(await openWithKey(projectId, [file], key)).toMatchObject({ outcome: 'unknown' });
       await expectNoOpen(projectId, [file], key);
     } finally {
       await sql(`drop trigger if exists ${trigger} on ${target}`);
