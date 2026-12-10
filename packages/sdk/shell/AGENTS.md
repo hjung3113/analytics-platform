@@ -15,7 +15,7 @@ App Shell (06 §8–9, screen design [07](../../../docs/design/app-shell.md)). R
 - Read [App Shell](../../../docs/design/app-shell.md) before changing rail/sidebar placement, permission or keyboard behavior. Keep the Registry and shell space-entry judgments aligned. The denied route must mount neither the menu nor its slots.
 - On a system switch, close the popover and navigate from `onCloseAutoFocus` after its focus trap releases so Kernel arrival focus can reach the new title.
 - Both sidebars render the menu's `navTree` after fixed rows. When collapsed, unmount the sidebars, return focus to the rail and preserve state across expansion.
-- Preserve separate error boundaries for the menu and independently lazy shell regions. Use the access-request bridge for denial destinations and note text.
+- Use the access-request bridge for denial destinations and note text.
 - Rail VOC composition exists only with `slots.vocCompose`. Keep the drawer mounted across presentation changes so its dirty draft and close guard survive.
 
 ## Context bars
@@ -25,6 +25,8 @@ App Shell (06 §8–9, screen design [07](../../../docs/design/app-shell.md)). R
 - When changing Scope chip focus or dismiss behavior, check the shell's Scope gate and the workspace editor together (CPSHL-06).
 
 ## Board (`board/`, docs/16)
+
+- Secondary Board Context providers follow [Kernel usage ownership](../kernel/AGENTS.md#platform-provider-platform).
 
 - Read [Analysis Board](../../../docs/design/analysis-board.md) for stored panes and layout. Always admit a stored screen before mounting it through Kernel `PaneScreenProvider`, and apply pane Context via `withPaneContext`.
 - Keep `boardDockTree.ts` and `BoardDock.tsx` names distinct on case-insensitive filesystems. The app passes `OpenInBoardAction` as `slots.boardEntry`; its dialog uses the components overflow host.
@@ -42,7 +44,12 @@ Check by hand with `pnpm dev`: sidebar, rail, Context bar, and menu exposure aft
 
 - **CPSHL-05** · `packages/sdk/shell/src` · Changing a shell accessible name or visible word also affects role/name E2E locators, including specs absent from the PR diff — search the word and scope ambiguous locators to their region · check: `rg -n <word> apps/platform-e2e/tests`
 - **CPSHL-06** · `packages/sdk/shell/src/context/QueryBar.tsx` · Changing first focus, Escape or popover ownership also affects `WorkspaceQueryBar` and `DetailDrawer` — exercise deep-link restore and configuration in the browser · check: `pnpm --filter @ap/platform-e2e exec playwright test contract-context-links.spec.ts configuration.spec.ts`
-
+- SHL-02 follows [KRN-06](../kernel/AGENTS.md#invariants) for session toast and live-region reset.
+- **SHL-03** · `packages/sdk/shell/src/frame/ShellBoundary.tsx` · Contain each lazy region’s render failure in its own space-keyed boundary, including Board Host, sidebar hierarchy and slots. Keep the menu boundary separate and other regions mounted. · check: `packages/sdk/shell/src/frame/__tests__/AppShell.boundaries.test.tsx`
+- **SHL-05** · `packages/sdk/shell/src/context/ShareControl.tsx` · Wait for Kernel’s address-store acknowledgement before copying a stored address. Keep a pending short-link notice through completion even if its menu closes. · check: `packages/sdk/shell/src/context/__tests__/ShareControl.test.tsx`
+- **SHL-06** · `packages/sdk/shell/src/context/GlobalContextBar.tsx` · Report copy success only after the clipboard write resolves. If no clipboard copy succeeds, warn with cause and action. · check: `packages/sdk/shell/src/context/__tests__/GlobalContextBar.test.tsx`
+- **SHL-08** · `packages/sdk/shell/src/board/OpenInBoardAction.tsx` · Wait for confirmation before writing the board. A newer saved board blocks the write, states why and keeps the dialog open. · check: `packages/sdk/shell/src/board/__tests__/OpenInBoardAction.test.tsx`
+- **SHL-09** · `packages/sdk/shell/src/board/OpenInBoardAction.tsx` · Pass Kernel’s hidden page-key pair to the board pane query so table filters survive. Strip the drawer expansion key. · check: `packages/sdk/shell/src/board/__tests__/BoardHiddenPageKeys.test.tsx`
 
 ## Repository-side reading (not in the shipped README, #1603)
 

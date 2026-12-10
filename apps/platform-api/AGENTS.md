@@ -35,8 +35,8 @@ Layer boundaries live in `docs/agents/feature-implementation.md` → Implementat
 
 - `src/modules/platform-port/__tests__/platform-conformance.integration.test.ts` runs the conformance kit over the real HTTP adapter via `app.inject`; an unserved port is a skipped test (the readiness table), never a pass.
 - A test importing those packages is excluded from `tsconfig.json` and type-checked by `tsconfig.platform-tests.json`; `typecheck` runs both — list a new such test in both. Reason: the image build installs them from their manifest only and its `tsc` would fail with TS2307, which only main push and manual runs build, never a PR. `src/__tests__/image-build-tsconfig.test.ts` reads the manifest-only packages from `Dockerfile` and fails a PR that misses either list.
-- Use the isolated issue DB and `test:integration` for DB-backed verification. The gate resets product tables and reseeds. Follow [PROFILE §Verify](../../.agents/conductor/PROFILE.md#verify) and the measured [integration test traps](../../.claude/rules/feature-api-integration-tests.md).
-- Use `platform_app` for app queries and `platform_migrate` for migrations and teardown of audit rows before their Actor FK. Assert Actor deltas because the gate shares Actors across files.
+- Use the isolated issue DB and `test:integration` for DB-backed verification. After focused diagnosis, gate the whole touched module. The gate resets product tables and reseeds. Widespread mock-login 500s: run `pg_isready -h localhost -p 5434` (or the isolated port). Follow [PROFILE §Verify](../../.agents/conductor/PROFILE.md#verify) and the measured [integration test traps](../../.claude/rules/feature-api-integration-tests.md).
+- Use `platform_app` for queries and `platform_migrate` for migrations and teardown of audit rows and `permission.permission_requests` by `requester_actor_id` before deleting Actors. A failed delete skips later teardown and leaks fixtures into the exact-set seed check. Assert Actor deltas because Actors are shared across files.
 - Run the opt-in [synthetic dataset checks](../../docs/integration/synthetic-dataset-engines.md) separately. Scale seed is for throwaway DBs.
 
 ## Invariants

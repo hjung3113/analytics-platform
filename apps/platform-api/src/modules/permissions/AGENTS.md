@@ -20,6 +20,8 @@
 
 ## Cross-System Rules
 
+- For changes to decision shape or scope, follow the scoped-list seam in [FSC-02](../../../../../packages/feature/screens/AGENTS.md#invariants).
+
 - Domain modules call Permission through approved check APIs.
 - Permission decisions that affect access must be auditable.
 

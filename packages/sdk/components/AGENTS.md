@@ -4,6 +4,8 @@ Platform Component layer (06 §13), chart contract (§16) and page archetype ske
 
 ## Rules
 
+- For outcome or Retry markup, follow [APP-05](../../../apps/platform-web/AGENTS.md#invariants).
+
 - Components own the 06 §19 states, §18 Data Trust and the accessibility duties (keyboard, focus return, labels). Pages must not reimplement them.
 - Never change the global Context silently from a chart click. Offer only explicit callbacks (`onPointClick`, "분석 구간 적용").
 
@@ -48,15 +50,20 @@ Platform Component layer (06 §13), chart contract (§16) and page archetype ske
 
 ## Invariants
 
-- **CPCMP-05** · `packages/sdk/components/src/archetypes` · Changing a page-head accessible name or visible word also affects role/name E2E locators — search the word and scope ambiguous locators to their region · check: `rg -n <word> apps/platform-e2e/tests`
-- **CPCMP-06** · `packages/sdk/components/src/archetypes/WorkspaceQueryBar.tsx` · Changing query-bar or drawer focus, Escape or popover ownership also affects the shell and deep-link restore — exercise those layers with configuration in the browser · check: `pnpm --filter @ap/platform-e2e exec playwright test contract-context-links.spec.ts configuration.spec.ts`
-- **CPCMP-07** · `packages/sdk/components/src/state/QueryPanel.tsx` · Changing a page to add another read also affects shared notices when mock global failure hits both reads — check that the list keeps its state title and retry in «공통 상태 화면» · check: `pnpm --filter @ap/platform-e2e exec playwright test contract-components.spec.ts -g 공통`
-- **CPCMP-08** · `packages/sdk/components/src/chart/buildChartOption.ts` · Changing chart update or animation semantics also affects click targets when bars move on refresh — check the hw-time point-activation drills · check: `pnpm --filter @ap/platform-e2e exec playwright test hw-time.spec.ts -g "point activation drills"`
-- **CPCMP-09** · `packages/sdk/components/src/chart/__tests__/buildChartOption.rowGroups.test.ts` · Changing mock equipment identifiers also affects hard-coded row-group and consumer fixtures — search the old ID across packages and menus · check: `rg -n <old-id> packages menus`
-- **CPCMP-17** · `packages/sdk/components/src/state/QueryPanel.tsx` · Changing whether a pending panel registers in `DockChartHead` also affects analysis-board header merging and focus on the first result — check pending chart registration · check: `packages/sdk/components/src/state/__tests__/QueryPanel.pendingChart.test.tsx`
+- **CPCMP-05** · `packages/sdk/components/src/archetypes` · Page-head name or copy change: search role/name E2E locators and scope ambiguous matches to their region · check: `rg -n <word> apps/platform-e2e/tests`
+- **CPCMP-06** · `packages/sdk/components/src/archetypes/WorkspaceQueryBar.tsx` · For query-bar/drawer focus, Escape or popover ownership changes, check Shell, deep-link restore and configuration in the browser · check: `pnpm --filter @ap/platform-e2e exec playwright test contract-context-links.spec.ts configuration.spec.ts`
+- **CPCMP-07** · `packages/sdk/components/src/state/QueryPanel.tsx` · When adding a read, force mock global failure for both reads. Keep the list state title and Retry in «공통 상태 화면» · check: `pnpm --filter @ap/platform-e2e exec playwright test contract-components.spec.ts -g 공통`
+- **CPCMP-08** · `packages/sdk/components/src/chart/buildChartOption.ts` · For chart update or animation changes, check HW Time point activation as bars move on refresh · check: `pnpm --filter @ap/platform-e2e exec playwright test hw-time.spec.ts -g "point activation drills"`
+- **CPCMP-09** · `packages/sdk/components/src/chart/__tests__/buildChartOption.rowGroups.test.ts` · For mock equipment ID changes, search packages and menus for old IDs in row-group and consumer fixtures · check: `rg -n <old-id> packages menus`
+- **CPCMP-17** · `packages/sdk/components/src/state/QueryPanel.tsx` · Pending `DockChartHead` registration changes affect board header merging and first-result focus. Check pending chart registration · check: `packages/sdk/components/src/state/__tests__/QueryPanel.pendingChart.test.tsx`
 
-- **CMP-18** · `packages/sdk/components/src/file-attach/useFileAttachments.tsx` · A draft citation to a confirmed archived file stays removable and shows as an inert tombstone without its file name · a saved draft must respect the current file state · check: `pnpm --filter @ap/components exec vitest run src/file-attach/__tests__/FileAttachmentRegion.test.tsx && pnpm --filter @ap/menu-log-models exec vitest run src/pages/__tests__/LifecyclePage.issue-files.host.test.tsx`
-- **CMP-23** · `packages/sdk/components/src/messages.ts` · A message that states a limit takes the number as a parameter (`{groups}`, `{limit}`, `{count}`) that the caller fills from the contracts constant; no limit is typed into the dictionary · a typed limit disagrees with the constant the server enforces after the next change · check: `packages/sdk/components/src/table/__tests__/PlatformDataTable.groupLimitMessage.test.tsx`
+- **CMP-18** · `packages/sdk/components/src/file-attach/useFileAttachments.tsx` · A saved draft respects current file state. For a confirmed archived file, show a removable, inert citation tombstone without a filename · check: `pnpm --filter @ap/components exec vitest run src/file-attach/__tests__/FileAttachmentRegion.test.tsx && pnpm --filter @ap/menu-log-models exec vitest run src/pages/__tests__/LifecyclePage.issue-files.host.test.tsx`
+- **CMP-23** · `packages/sdk/components/src/messages.ts` · Pass the contracts limit to messages via `{groups}`, `{limit}` or `{count}` to keep copy aligned with server enforcement · check: `packages/sdk/components/src/table/__tests__/PlatformDataTable.groupLimitMessage.test.tsx`
+- **CMP-10** · `packages/sdk/components/src/status-change/StatusChangeControl.tsx` · Hold the submit guard across the caller’s pending submission until settlement to prevent duplicate writes. · check: `packages/sdk/components/src/status-change/__tests__/StatusChangeControl.test.tsx`
+- **CMP-13** · `packages/sdk/components/src/StateView.tsx` · Keep table `emptyBody` and fold refused filter-option traces. See [Components §19](../../../docs/contract/components.md#19-loading--empty--error-taxonomy) for outcome traces. · check: `pnpm --filter @ap/components exec vitest run src/table/__tests__/PlatformDataTable.outcome-scope.test.tsx src/table/__tests__/PlatformDataTable.filterEditor.test.tsx`
+- **CMP-17** · `packages/sdk/components/src/archetypes/PlatformPage.tsx` · Verify both header tooltip portals clear the sticky query bar. Keep description text, including unbroken tokens, wrapped within the viewport and show the full title uncut. · check: `pnpm --filter @ap/components exec vitest run src/archetypes/__tests__/PlatformPage.header-yield.test.tsx src/archetypes/__tests__/PlatformPage.scope.test.tsx -t "outside the page"`
+- **CMP-22** · `packages/sdk/components/src/drawer/DetailDrawer.tsx` · Recover only lost focus. Preserve native Tab, Shift+Tab and click destinations even when blur removes the outgoing control or a child. · check: `apps/platform-e2e/tests/detail-drawer-tab-loop.spec.ts`
+
 ## Repository-side reading (not in the shipped README, #1603)
 
 - [First menu screen](../../../docs/guides/first-menu-screen.md); contract sources [common components](../../../docs/contract/components.md) and [chart contract](../../../docs/contract/chart.md); TopN·Lane chart usage [docs/charts.md](docs/charts.md).

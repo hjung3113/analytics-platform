@@ -1,6 +1,6 @@
 # apps/platform-web — assembly point
 
-The app assembles the platform packages (dev and tests inject the mock adapter). Menu screens live in [`menus/*/*`](../../menus/AGENTS.md) and [`platform/*`](../../platform/AGENTS.md) packages; the app only assembles (root `AGENTS.md`).
+Assembly only. Dev and tests inject the mock adapter. Screens live in [menus](../../menus/AGENTS.md) and `platform/*`.
 
 ## Invariants
 
@@ -11,13 +11,16 @@ The app assembles the platform packages (dev and tests inject the mock adapter).
 - **APP-02** · `apps/platform-web/src/__tests__/declarations/mock-scope.test.ts` · Declare any response-specific equipment ID fields and check those IDs against the Scope master in a successful sample · check: `apps/platform-web/src/__tests__/declarations/mock-scope.test.ts`
 - **APP-03** · `apps/platform-web/src/__tests__/declarations/mock-scope.test.ts` · Require an answered sample for every Scope-bound endpoint and name the menu and endpoint when the default and applied samples are refused · check: `apps/platform-web/src/__tests__/declarations/mock-scope.test.ts`
 - **APP-04** · `apps/platform-web/src/__tests__/declarations/required-context.test.tsx` · An auto-querying screen sends no request with required Context missing and sends the request on the same screen with that Context present · check: `apps/platform-web/src/__tests__/declarations/required-context.test.tsx`
-- **APP-07** · `apps/platform-web/src/__tests__/query/endpoint-outcomes.known-failures.ts` · Validate both lists and allow only removals relative to the PR base. Allow initial-introduction comparison only when the base has neither the cutoff file nor the list file. Reject a base that has the cutoff file and lacks the list file. Admit the approved baseline additions when the base has the initial list but predates the cutoff. Keep reclassified Model Items failures under their original cutoff identities · check: `node .github/scripts/check-endpoint-outcome-failures.mjs origin/main`
+- **APP-07** · `apps/platform-web/src/__tests__/query/endpoint-outcomes.known-failures.ts` · Validate both lists. Allow only removals versus base. Compare initial introduction only if base lacks both cutoff and list. Reject cutoff without list. Admit approved additions if base has the initial list and predates cutoff. Keep original cutoff IDs on reclassified Model Items failures · check: `node .github/scripts/check-endpoint-outcome-failures.mjs origin/main`
 
-- **APP-09** · `apps/platform-web/src/__tests__/query/test-support.tsx` · A family in `SEPARATE_SURVEY_FAMILIES` is surveyed only in its own `endpoint-outcomes.<family>.test.tsx`, so CI workers spread the survey. Each survey file first fails an unreachable declaration naming no registered endpoint, then judges coverage, unreachable declarations and stale known failures over the endpoints its families own, and fails when one of its screens reads an endpoint another survey file owns · check: `apps/platform-web/src/__tests__/query/endpoint-outcomes.hw-time.test.tsx`
+- **APP-09** · `apps/platform-web/src/__tests__/query/test-support.tsx` · Survey `SEPARATE_SURVEY_FAMILIES` only in their own `endpoint-outcomes.<family>.test.tsx` for CI sharding. First reject unreachable declarations for unregistered endpoints. Judge coverage, unreachable reasons and stale known failures for owned families. Fail a read owned by another survey · check: `apps/platform-web/src/__tests__/query/endpoint-outcomes.hw-time.test.tsx`
+- **APP-05** · `apps/platform-web/src/__tests__/query/test-support.tsx` · Update both surveys with SDK outcome/Retry markup. Compare same-region titles. Identical normalized text across all three outcomes or Retry on `too_large`/`forbidden` signals generic failure. Empty may retry or refresh. · check: `apps/platform-web/src/__tests__/query/endpoint-outcomes.test.tsx`
+- **APP-06** · `apps/platform-web/src/__tests__/query/test-support.tsx` · Use `probeSamples: true` on control and forced mounts so seed-empty reads get their declared non-empty controls. Settle the same query generation, including follow-up reads. · check: `apps/platform-web/src/__tests__/query/endpoint-outcomes.test.tsx`
+- **APP-08** · `apps/platform-web/src/__tests__/query/test-support.tsx` · In both surveys (see APP-09), force every applicable outcome for reads reached by any control or forced mount. Reuse the address and controls that reached each dependent read. Explain each unreached registration. · check: `pnpm --filter @ap/platform-web exec vitest run src/__tests__/query/endpoint-outcomes.test.tsx src/__tests__/query/endpoint-outcomes.hw-time.test.tsx`
 
 ## Rules
 
-- Write menu screens by [README "페이지 작성 가이드"](README.md#페이지-작성-가이드-consumer-규칙), the source. Summary: top-level `PlatformPage`; menu data via `useMenuQuery(endpoint, params)` + `QueryView` (only the operations console's Kernel store queries use `usePlatformQuery`, ADR-0019); navigation via `linkTo()`; page state only through registered `pageKeys`.
+- Follow the [page guide](README.md#페이지-작성-가이드-consumer-규칙). Use top-level `PlatformPage`, `useMenuQuery` + `QueryView`, `linkTo()` and registered `pageKeys`. Only console Kernel store queries use `usePlatformQuery` (ADR-0019).
 - Pages never modify `packages/*`. When a common part is missing, report the need and raise it as platform work.
 - Declare a new menu in the `manifests` of its group package (`menus/<space>/<group>/src/index.ts` or `platform/<feature>/src/index.ts`) and check 06 §5 (Menu Extension Contract) and §29 (Platform Done).
 - Import the design-system CSS through `@ap/ui/styles.css` ([packages/sdk/ui/AGENTS.md](../../packages/sdk/ui/AGENTS.md)). Menu styles sit in the generator region.
@@ -43,15 +46,15 @@ The app assembles the platform packages (dev and tests inject the mock adapter).
 
 ## Adding a space
 
-A new business system (space) needs these app edits beyond its menu packages (`menus/AGENTS.md`: `GROUPS`, `PERMISSIONS`, CODEOWNERS, `pnpm install`). Each step names the test that fails without it.
+For a new space, also follow `menus/AGENTS.md` for `GROUPS`, `PERMISSIONS`, CODEOWNERS and `pnpm install`.
 
 1. `src/menus.ts`: a `SPACES` row and its `GROUPS` rows (hand-written, see Files).
-2. `src/menus.ts` `HOME_LAUNCHER_GROUPS`: put the space in one home category ([ADR-0102](../../docs/adr/0102-home-launcher-app-groups.md)). `src/__tests__/slots/home-launcher.test.tsx` «classifies every declared space exactly once»; the rendered cards follow the declaration, so nothing else changes there.
+2. `src/menus.ts` `HOME_LAUNCHER_GROUPS`: assign exactly one home category ([ADR-0102](../../docs/adr/0102-home-launcher-app-groups.md), `src/__tests__/slots/home-launcher.test.tsx`). Cards follow the declaration.
 3. A space with `feedbackTracking: true` (a Managed System of the feature server):
    - run `pnpm gen:platform-systems` and commit `platform-systems.json` (`src/__tests__/space-systems/platform-systems.test.ts` reports it stale);
    - add its row to `src/dev/mock-space-systems.ts` with a new synthetic v4 uuid (`src/__tests__/space-systems/feature-systems.test.ts` names the missing space).
-4. A space none of whose menus sets `requiresScope: true` declares `scopePresentation: 'hidden'`; otherwise each of its pages without a sidebar list-scope control falls back to the title-row «Scope 선택» chip, which changes nothing there (#3764). A menu's own list-scope control still draws under `hidden` (#1251). `src/__tests__/query/server-conformance.test.ts` «every space with no Scope-requiring menu hides the Scope selector».
-5. `src/__tests__/assembly/workspace-assembly.test.tsx` «registers … the decided group order» pins the whole `GROUPS` and `SPACES` order on purpose (the owner decides the composition): update both lists in the same change.
+4. With no Scope-requiring menus, set `scopePresentation: 'hidden'` to hide the ineffective title-row Scope chip (#3764). A menu’s own list-scope control still draws (#1251, `src/__tests__/query/server-conformance.test.ts`).
+5. `src/__tests__/assembly/workspace-assembly.test.tsx` pins the owner-decided `GROUPS` and `SPACES` order. Update both together.
 
 ## Verification
 

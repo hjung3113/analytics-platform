@@ -11,3 +11,8 @@ Package-wide rules: [components/AGENTS.md](../../AGENTS.md). This guide holds th
 
 ### `workspace/`
 - `PanelWorkspace` and its state: [workspace/AGENTS.md](../workspace/AGENTS.md).
+
+## Invariants
+
+- **DCK-06** · `packages/sdk/components/src/dock/DockEngine.tsx` · Restore focus to the current group’s ⋯ trigger after disabling unused floating or closing Panel Settings. Keep groups mounted on both paths unless workspace width changes. · check: `packages/sdk/components/src/workspace/__tests__/PanelWorkspace.test.tsx:2863-2907`
+- DCK-06 floating-toggle check: `packages/sdk/components/src/dock/__tests__/groupMenuFocus.test.tsx:29-52`.

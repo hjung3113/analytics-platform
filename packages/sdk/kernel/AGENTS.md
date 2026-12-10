@@ -17,11 +17,17 @@ Platform Kernel runtime (contract/kernel.md §4). It knows neither the menu list
 
 ## Platform provider (`platform/`)
 
+- A secondary read-only `PaneScreenProvider` on the same pane sets `countUsage={false}` (Shell’s Board Context bar) so only the primary provider counts usage.
+
 - Follow [Context ownership](../../../docs/contract/kernel.md) for main and pane screen state. Keep app-level state and frequently changing screen state separate so unrelated consumers do not redraw.
 - Keep main-screen and pane behavior aligned at the main URL/pane entry boundary. Detail expansion uses the reserved key internally, stripped before URLs reach menus, navigation, recents or sharing. Apply the drawer rules in [ADR-0126](../../../docs/adr/0126-detail-panel-content-region-expansion.md) with the shell and UI.
 - Use `linkTo` for guaranteed destinations ([ADR-0158](../../../docs/adr/0158-unregistered-link-destinations-and-declared-link-targets.md)). Keep return origin metadata separate from restored screen Context.
 
 ## Navigation and URL helpers
+
+- Shell copy acknowledgements follow [SHL-05/06](../shell/AGENTS.md#invariants).
+
+- For the board address handoff, follow [SHL-09](../shell/AGENTS.md#invariants).
 
 - Before changing address, page keys, Back/Forward or short-state URLs, read [the URL contract](../../../docs/contract/kernel.md#64-url-계약-decided-필드명enum-문자열은-candidate). Keep long and short address modes aligned.
 - State-address writes and copy confirmations belong to the session generation and Registry policy that initiated them.
@@ -46,6 +52,9 @@ App integration tests (`@ap/platform-web`) verify Registry and URL with real men
 ## Invariants
 
 - **KRN-13** · `packages/sdk/kernel/src/platform/write-attempts.ts` · One store per Provider keeps generation-filtered write records and monotonic `epoch` / `done.seq` across session changes · a late answer would update another session, and resetting the counters would lose completion signals · check: `pnpm --filter @ap/kernel --filter @ap/components run test write-attempts.test.ts useWriteAttempts.test.tsx`
+- **KRN-06** · `packages/sdk/kernel/src/platform/PlatformProvider.tsx` · Kernel drops old-generation toasts and ignores late calls without starting timers. Shell clears the toast list and both live regions with the new session key in the same render. · check: `pnpm --filter @ap/kernel --filter @ap/shell run test platform.toast-session.test.tsx AppShell.toast-session.test.tsx`
+- **KRN-12** · `packages/sdk/kernel/src/host.ts` · `useEndpointWatchSnapshot` normalizes endpoint sets and changes only on watched bumps. Table kept-page keys use that snapshot, including set identity, rather than sums of counters. · check: `pnpm --filter @ap/kernel --filter @ap/components run test endpoint-watch.test.tsx PlatformDataTable.refreshOn.test.tsx`
+- **KRN-14** · `packages/sdk/kernel/src/query/query.ts` · Publish a write’s refresh bump before displaying the following read. Suppress pre-bump results and follow an in-flight read with one fresh read. · check: `packages/sdk/kernel/src/query/__tests__/query-engine.test.tsx`
 
 ## Repository-side reading (not in the shipped README, #1603)
 

@@ -43,6 +43,7 @@ UI Primitive layer (06 §13) and the design-system CSS. It knows no platform con
 - **UI-04** · `packages/sdk/ui/src/forms/FormSurface.tsx` · Keep or reject every field edit after submission begins · a successful write otherwise closes the form with newer input unsaved · check: `pnpm --filter @ap/components exec vitest run SaveViewDialog && pnpm --filter @ap/feature-screens exec vitest run admin-dialog-polish`
 - **UI-05** · `packages/sdk/ui/src/rich-content/plain-text.ts` · plain-text extraction is the same rule as the `plain-text.ts` copy in `@ap/contracts`, run over the shared fixtures (`PLAIN_TEXT_FIXTURES`) · a table rule changed on one side only makes the editor's length count and the server's disagree · check: `apps/platform-web/src/__tests__/assembly/rich-content-plain-text-parity.test.ts`
 - **UI-07** · `packages/sdk/ui/src/rich-content/reader-table-copy.tsx` · editor and reader table copies preserve displayed cell text, with formula protection on reader copies · either tree walk can lose a label or blank line (T10) · check: `pnpm --filter @ap/ui test table-copy-parity.test.tsx`
+- **UI-06** · `packages/sdk/ui/src/rich-content/clipboard.ts` · Apply editor paste metadata before enforcing the document limit so the check sees the transaction after paste rules. · check: `pnpm --filter @ap/ui test paste-plan.test.tsx`
 
 ## Verification
 

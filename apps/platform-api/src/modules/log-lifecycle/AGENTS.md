@@ -20,8 +20,10 @@ Owns the development project of a model, its append-only history and its validat
 
 ## Human validation records (#1808 N1/N2)
 
+- Attempt Revision reads follow [LRL-07](../log-rules/AGENTS.md#invariants).
+
 - Use log-knowledge's barrel for write-side Model/SW lookups; keep Round attachment and Entity Link readers bound to the same owner visibility.
-- Check authority as the last statement after lock waits, with READ COMMITTED. The dispatcher judges after idempotency under its savepoint; worker writes use `workerWrite` and need a savepoint before mapping a DB error. Evidence handoff locks and rechecks locally because the explorer calls it on its transaction.
+- Check authority as the last statement after lock waits, at READ COMMITTED. LLC-12 limits `authorizeAtCommit` to capability, role and human checks. Skip target reads, state changed by the action and redundant per-lock checks. The dispatcher judges after idempotency under its savepoint; worker writes use `workerWrite` and need a savepoint before mapping a DB error. Evidence handoff locks and rechecks locally because the explorer calls it on its transaction.
 - Keep the hierarchy's missing/moved/foreign outcome aligned with the menu Source's `HierarchyFailure('deleted')`.
 
 - Keep `VALIDATION_ISSUE_LIMITS` and SQL checks aligned, and mirror the issue-transition table in its DB guard.

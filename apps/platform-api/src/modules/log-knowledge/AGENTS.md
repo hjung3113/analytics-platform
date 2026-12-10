@@ -12,6 +12,7 @@
 - **LKN-07** · `apps/platform-api/src/modules/log-knowledge/repositories/item-publish.ts` · On every publish, verify the pointer refers to an active file of the same Item with its stored hash. · check: `apps/platform-api/src/modules/log-knowledge/__tests__/item-evidence-attachment.integration.test.ts`
 - **LKN-08** · `apps/platform-api/src/modules/log-knowledge/repositories/item-comment-references.ts` · Share citation shape with issue comments. Under the Item lock verify active own file and hash; retain deleted citations as tombstones. · check: `apps/platform-api/src/modules/log-knowledge/__tests__/item-comment-references.integration.test.ts`
 - **LKN-09** · `apps/platform-api/src/modules/log-knowledge/item-attachment-actions.ts` · Rejudge admin Item deletion under its lock and use Attachments to archive, queue erasure and audit with the history write. · check: `apps/platform-api/src/modules/log-knowledge/__tests__/item-attachments.integration.test.ts`
+- **LKN-03** · `apps/platform-api/src/modules/log-knowledge/repositories/search-analyze.ts` · Follow Search index order below. This check asserts import finish before refresh. Backfill, switch and purge checks cover counts and transaction flags. · check: `apps/platform-api/src/modules/log-knowledge/__tests__/search-analyze.test.ts:115-133`
 
 ## Draft evidence intake
 
@@ -39,7 +40,7 @@
 - Writers enqueue in the same transaction at the single write functions: `item-write.ts` (`insertItem`, `appendRevision`, `setPublicationState`), `access-write.ts`, `concept.ts` (`reviewMapping`), `catalog-write.ts` (`updateRow`, `setRowActive`); all go through `repositories/search-outbox.ts`.
   - A new write that changes published state, the latest Revision, an owner, a concept mapping or an access rule calls it too.
 - The consumer (`repositories/search-index.ts`, jobs in `search-index-jobs.ts`) is a service path: it takes no actor, never reads or writes an access rule, and builds a document only from the source's current values under a per-Item advisory lock.
-- Post-bulk statistics refresh (#3441): after a bulk write commits (catalog import apply, a completed backfill drain, a generation switch, or a retired-generation purge — never per single-Item edit), callers invoke `knowledge.analyze_search_tables()` (`SECURITY DEFINER`, migration 0153, `EXECUTE` for `platform_app` only) outside the write transaction. The refresh has bounded lock and statement waits. See [search operations §5.3](../../../../../docs/design/features/log-knowledge-search/README.md#53-재색인롤백searchport-교체).
+- Post-bulk statistics refresh (#3441): after a bulk write commits (catalog import apply, a completed backfill drain, a generation switch, or a retired-generation purge — never per single-Item edit), callers invoke `knowledge.analyze_search_tables()` once (`SECURITY DEFINER`, migration 0153, `EXECUTE` for `platform_app` only) outside the write transaction. The refresh has bounded lock and statement waits. See [search operations §5.3](../../../../../docs/design/features/log-knowledge-search/README.md#53-재색인롤백searchport-교체).
 
 ## Search read
 

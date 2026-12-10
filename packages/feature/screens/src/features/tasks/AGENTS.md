@@ -18,6 +18,8 @@ Tasks owns frontend route composition for Task Requests, Tasks, Milestones, Mana
 - Standalone Tasks are valid and do not require source evidence.
 - Task Board is execution work only; VOC owner assignment is not Task assignee/kanban assignment.
 - Task Request review may be Admin or same Managed System Developer; self-approval is allowed and audited.
+- **TKS-03** · `packages/feature/screens/src/features/tasks/routes/task-requests/useTaskRequestDecision.ts` · Reuse the server idempotency key when retrying a decision after a network failure. Use a new key when the body changes. · check: `packages/feature/screens/src/features/tasks/routes/task-requests/__tests__/useTaskRequestDecision.test.tsx`
+- **TKS-04** · `packages/feature/screens/src/features/tasks/routes/TaskListScreen.tsx` · Follow [FSC-02](../../../AGENTS.md#invariants) using the server’s `finding.manage` decision. Name the archived out-of-scope Managed System on denial. · check: `packages/feature/screens/src/features/tasks/routes/__tests__/TaskListRoute.permission.test.tsx`
 
 ## Rules
 

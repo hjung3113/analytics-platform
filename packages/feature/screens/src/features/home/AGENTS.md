@@ -17,6 +17,8 @@ Home owns the landing action queue surface for the current actor, workspace, and
 
 ## Entry points
 
+- Keep copy used only by lazy bridge screens in their own modules, e.g. `lib/copy/permission-requests.ts` and `lib/copy/home-todo.ts`. Keep it out of core.
+
   - Props: `managedSystemId` only — no title/tabs/head buttons/recovery queue (recovery queue targets belong to 연동, #763). Needs a `HostSeamProvider`; links via `HostLink`, toasts via the seam.
 
 ## Verification
