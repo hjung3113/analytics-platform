@@ -169,7 +169,7 @@ _Avoid_: 자동 분류 행을 사람 결정과 같은 이름으로 부르는 것
 _Avoid_: 항목 digest 넷과 제출 binding(revision + 다섯 digest)을 같은 말로 쓰는 것.
 
 **이어진 결정** (영문 `carried decision`):
-이전 판에 기록된 결정이 현재 판에서도 항목 binding이 같아 유효한 것. 행·결정 digest·`ReviewDecision`(접수 때의 `verdict_revision`·`snapshot_digest`)은 고치지 않고 그대로 읽고 보낸다. 사람 행뿐 아니라 판단 규칙·자동 행에도 같은 규칙이다.
+이전 판에 기록된 결정이 현재 판에서도 항목 binding이 같아 유효한 것. 행·결정 digest·`ReviewDecision`(접수 때의 `verdict_revision`·`snapshot_digest`)은 고치지 않고 그대로 읽고 보낸다. 이어진 결정이 든 적용은 능력 선언 `carriedDecisions`를 한 작업자에게만 넘긴다. 사람 행뿐 아니라 판단 규칙·자동 행에도 같은 규칙이다.
 _Avoid_: 안정 키로 차수(Round)를 잇는 것과 섞는 것 — 이어진 결정은 한 Round 안의 판 사이이고 차수 상태는 Round 사이다. 판단 규칙의 «재사용»과 섞는 것 — 재사용은 사람이 범위를 고른 규칙이 다음 차수·다른 모델의 항목에 적용되는 일이다.
 
 **VF 후속 처리 요청**:
