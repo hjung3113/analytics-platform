@@ -93,7 +93,10 @@ _Avoid_: 대시보드, 홈 — 홈은 플랫폼 전역 첫 화면이다.
 _Avoid_: 수집 Source — 이 말은 데이터 수집 원천이며 이 항목이 아니다.
 
 **Validator** (검증 엔진):
-사내에서 따로 개발 중인 스크립트 검증 엔진. 규칙 판정 로직은 이쪽이 소유하고 플랫폼은 다시 구현하지 않는다. 어떤 엔진·버전으로 돌릴지는 **실행 프로파일**(`engine_profile_ref`) 하나로 가리킨다.
+사내에서 따로 개발 중인 스크립트 검증 엔진. 규칙 판정 로직은 이쪽이 소유하고 플랫폼은 다시 구현하지 않는다. 어떤 엔진·버전으로 돌릴지는 실행 프로파일 하나로 가리킨다.
+
+**실행 프로파일** (Engine profile, `engine_profile_ref`)
+검증 실행 요청이 사용할 엔진·버전의 이름. Round 요청은 워크스페이스가 등록한 목록에서 고르며 기본값이나 «프로파일 없음»을 사용할 수 있다. 작업자는 claim에 자신이 실행하는 프로파일을 밝힌다.
 _Avoid_: 검사 프로파일, validator_profile
 
 **검증 작업자**:
@@ -163,6 +166,14 @@ VF 검토 스냅샷에 있는 단일 검사 또는 검사 그룹 단위의 검�
 **VF 검토 항목 결정**:
 한 VF 검토 항목에 대해 남긴 분류(결함·관행·오탐·미확인 종료)와 사유의 기록. 결정의 효력은 판단할 때 본 항목의 내용과 근거에 매인다. 출처가 **사람**인 결정은 사람이 직접 남기고, **판단 규칙**·**자동 분류**에서 온 결정은 플랫폼 시스템 행위자가 같은 저장소에 쓴다([ADR-0186](docs/adr/0186-decision-reuse-rules-and-auto-classification.md)). VF 계약의 확인·거절·미확인 종료 값은 분류에서 유도된다([ADR-0185](docs/adr/0185-vf-review-item-classes-recommendation-stable-key.md)). Gate 결정은 개발 단계에 대한 승인이고, 의견은 검증 작업자가 시도에 덧붙이는 평가다.
 _Avoid_: 자동 분류 행을 사람 결정과 같은 이름으로 부르는 것 — 출처를 함께 말한다.
+
+**항목 binding** (코드 `claimDigest`·`membershipDigest`·`evidenceDigest`·`ruleDigest`):
+사람이 로그 검증 항목을 보고 결정할 때 본 것을 가리키는 항목 단위 digest 넷. 현재 판의 같은 `item_id`에서 넷이 모두 같으면 결정은 판이 바뀌어도 유효하고, 하나라도 다르면 `stale`(«근거 변경 · 다시 결정»)이다. 판 단위 `snapshotDigest`·기록된 revision·추천·안정 키는 효력 조건이 아니다. 새 결정을 제출할 때의 `binding_stale` 검사만 revision과 다섯 digest(`snapshotDigest`와 항목 digest 넷) 전부를 비교한다([ADR-0185](docs/adr/0185-vf-review-item-classes-recommendation-stable-key.md) 결정 14).
+_Avoid_: 항목 digest 넷과 제출 binding(revision + 다섯 digest)을 같은 말로 쓰는 것.
+
+**이어진 결정** (영문 `carried decision`):
+이전 판에 기록된 결정이 현재 판에서도 항목 binding이 같아 유효한 것. 행·결정 digest·`ReviewDecision`(접수 때의 `verdict_revision`·`snapshot_digest`)은 고치지 않고 그대로 읽고 보낸다. 이어진 결정이 든 적용은 능력 선언 `carriedDecisions`를 한 작업자에게만 넘긴다. 사람 행뿐 아니라 판단 규칙·자동 행에도 같은 규칙이다.
+_Avoid_: 안정 키로 차수(Round)를 잇는 것과 섞는 것 — 이어진 결정은 한 Round 안의 판 사이이고 차수 상태는 Round 사이다. 판단 규칙의 «재사용»과 섞는 것 — 재사용은 사람이 범위를 고른 규칙이 다음 차수·다른 모델의 항목에 적용되는 일이다.
 
 **VF 후속 처리 요청**:
 원 검증 실행 요청에 대해 사람이 검증 작업자에게 검토 묶음 적용 또는 재병합을 의뢰한 기록. 검증 실행 요청의 시도는 규칙 실행 작업을 전달하는 단위다.

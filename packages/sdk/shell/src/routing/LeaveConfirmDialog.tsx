@@ -1,7 +1,7 @@
 import { useRef } from 'react';
 import { useI18n } from '@ap/kernel';
 import { useHostPlatform, useLeaveRequest, useOverlayState, type LeaveRequest } from '@ap/kernel/host';
-import { AlertDialog, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, Button } from '@ap/ui';
+import { AlertDialog, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, Button, FORM_SURFACE_MESSAGES } from '@ap/ui';
 
 // Shell-owned copy, localized through the same tx port as Registry/menu text.
 const copy = {
@@ -32,6 +32,9 @@ function PendingLeave({ request }: { request: LeaveRequest }) {
   const jong = last >= 0xac00 && last <= 0xd7a3 ? (last - 0xac00) % 28 : 0;
   const particle = jong !== 0 && jong !== 8 ? '으로' : '로';
   const detail = typeof request.message === 'string' ? request.message : request.message ? tx(request.message) : null;
+  const question = request.kind === 'form'
+    ? { ...FORM_SURFACE_MESSAGES, stay: FORM_SURFACE_MESSAGES.keep, leave: FORM_SURFACE_MESSAGES.discard }
+    : copy;
   const confirm = () => {
     confirmed.current = true;
     // Release the palette's arrival-focus gate only after the person decides to leave.
@@ -60,15 +63,15 @@ function PendingLeave({ request }: { request: LeaveRequest }) {
         if (!starter || document.activeElement !== starter) document.getElementById('platform-main')?.focus({ preventScroll: true });
       }}>
       <AlertDialogHeader>
-        <AlertDialogTitle>{tx(copy.title)}</AlertDialogTitle>
+        <AlertDialogTitle>{tx(question.title)}</AlertDialogTitle>
         <AlertDialogDescription asChild>
-          <div>{detail && <p>{detail}</p>}<p>{tx(copy.consequence)}</p></div>
+          <div>{detail && <p>{detail}</p>}<p>{tx(question.consequence)}</p></div>
         </AlertDialogDescription>
       </AlertDialogHeader>
       {destination && <p className="text-sm">{tx(copy.destination).replace(/\{(name|particle)\}/g, (_token, key: string) => key === 'name' ? name : particle)}</p>}
       <AlertDialogFooter>
-        <Button ref={safe} size="sm" onClick={() => request.cancel()}>{tx(copy.stay)}</Button>
-        <Button size="sm" variant="destructive" onClick={confirm}>{tx(copy.leave)}</Button>
+        <Button ref={safe} size="sm" onClick={() => request.cancel()}>{tx(question.stay)}</Button>
+        <Button size="sm" variant="destructive" onClick={confirm}>{tx(question.leave)}</Button>
       </AlertDialogFooter>
     </AlertDialogContent>
   </AlertDialog>;

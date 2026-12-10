@@ -11,7 +11,7 @@ import ModelProfile from '../models/ModelProfile';
 import ItemDetail from './ItemDetail';
 import ItemList from './ItemList';
 import { OwnerPicker } from './ItemFormParts';
-import { activityEntries, detailSection, findDetailSection, knowledgeRegistry, treeWith } from '../test-support';
+import { activityEntries, detailSection, findDetailSection, ItemFormHost, knowledgeRegistry, treeWith } from '../test-support';
 
 const registry = knowledgeRegistry(['knowledge:catalog-manage', 'knowledge:item-publish'], { description: { ko: '목적', en: 'Purpose' }, homeMenuId: 'log-knowledge-catalog', permission: CATALOG_MANAGE_PERMISSION });
 const user = { id: 'admin', name: 'admin', title: { ko: '관리자', en: 'Admin' } };
@@ -174,7 +174,7 @@ let restoreGeometry: () => void;
 beforeEach(() => { holdDetail = null; ownerFailure = false; seed(); failLatest = false; profileActive = true; MODELS.length = 3; writes = []; queries = []; nextError = null; session = publisher; restoreGeometry = stubCompactTableGeometry(); });
 afterEach(() => { cleanup(); restoreGeometry(); vi.restoreAllMocks(); });
 
-const tree = (ui: React.ReactNode, selected = adapter) => treeWith({ registry, adapter: selected, ui, slot: true, slotLabel: '상세 패널' });
+const tree = (ui: React.ReactNode, selected = adapter) => treeWith({ registry, adapter: selected, ui: <ItemFormHost>{ui}</ItemFormHost>, slot: true, slotLabel: '상세 패널' });
 it('shortens unavailable owner IDs in the item form', () => {
   const modelId = 'af038e23-68bd-4da9-b2f3-43cbe63a256c';
   const softwareId = 'd837a419-1833-4fe3-9e36-058c8730bed9';

@@ -99,9 +99,10 @@ export function MilestonesScreen({ capability = 'finding.manage', renderDetail }
   // B2e — the create block is a state of the detail slot, not a route: while
   // it is open the same property block renders in a create state.
   const [creating, setCreating] = React.useState(false);
-  // B2e fixup — a dirty create form must confirm before a selection (existing
-  // row or changed URL param) discards it; the switch applies only on confirm.
-  const [createDirty, setCreateDirty] = React.useState(false);
+  const createExit = React.useRef<((proceed: () => void) => void) | null>(null);
+  const registerCreateExit = React.useCallback((request: typeof createExit.current) => {
+    createExit.current = request;
+  }, []);
   // R3 — an edited unsaved title is guarded the same way: the detail panel
   // reports dirtiness and any panel replacement confirms first.
   const [detailTitleDirty, setDetailTitleDirty] = React.useState(false);
@@ -122,17 +123,12 @@ export function MilestonesScreen({ capability = 'finding.manage', renderDetail }
     if (!changed) return;
     // URL selection is authoritative in both directions: a param selects the
     // row, and Back to a param-less URL clears the stale highlight (F2).
-    // B2e fixup — create mode never masks the change: a clean form switches
-    // immediately, a dirty form waits for the discard confirmation.
-    // R3 — an edited title waits for the same confirmation.
-    if (creating) {
-      if (createDirty) {
-        pendingFromUrlRef.current = false;
-        setPendingSelection(selectedParam ?? null);
-        setSelectionConfirmOpen(true);
-        return;
-      }
-      setCreating(false);
+    if (creating && createExit.current) {
+      createExit.current(() => {
+        setCreating(false);
+        setSelectedId(selectedParam ?? null);
+      });
+      return;
     }
     if (detailTitleDirty) {
       // R3 followup — remember the origin so a decline restores the URL
@@ -144,7 +140,7 @@ export function MilestonesScreen({ capability = 'finding.manage', renderDetail }
     }
     pendingFromUrlRef.current = false;
     setSelectedId(selectedParam ?? null);
-  }, [selectedParam, creating, createDirty, detailTitleDirty]);
+  }, [selectedParam, creating, detailTitleDirty]);
 
   const listQuery = useQuery({
     queryKey: milestoneListKey(managedSystem, activeTab),
@@ -284,17 +280,14 @@ export function MilestonesScreen({ capability = 'finding.manage', renderDetail }
   }
 
   function selectMilestone(id: string): void {
-    // B2e fixup — accepting an existing row replaces create state; a dirty
-    // create form confirms first and stays open with its draft while declined.
-    // Re-selecting the prior row intentionally exits create and stays guarded.
-    if (creating) {
-      if (createDirty) {
-        setPendingSelection(id);
-        setSelectionConfirmOpen(true);
-        return;
-      }
-      setCreating(false);
-    } else if (id === selectedId) {
+    if (creating && createExit.current) {
+      createExit.current(() => {
+        setCreating(false);
+        applySelection(id);
+      });
+      return;
+    }
+    if (id === selectedId) {
       // R3 followup (midreview P2) — the shown record re-selected: a no-op.
       // Running the confirm would clear the derived dirty flag while the
       // editor still holds its draft, silently disarming B/New protection.
@@ -551,7 +544,7 @@ export function MilestonesScreen({ capability = 'finding.manage', renderDetail }
             }
             applySelection(createdId);
           }}
-          onDirtyChange={setCreateDirty}
+          registerExit={registerCreateExit}
           onCancel={() => {
             setCreating(false);
             // Opus P3-3 — a declined dirty-switch consumes the URL change
@@ -574,9 +567,7 @@ export function MilestonesScreen({ capability = 'finding.manage', renderDetail }
           onTitleDirtyChange={setDetailTitleDirty}
         />
       ) : null}
-      {/* B2e fixup + R3 — confirming the pending switch discards the dirty
-          create or title draft and applies the requested record/create block;
-          declining keeps the panel with its draft. */}
+      {/* Inline title edit owns its existing replacement confirmation. */}
       <DirtyConfirmation
         open={selectionConfirmOpen}
         onConfirm={confirmSelectionChange}

@@ -8,7 +8,7 @@ import { ActorName, IssueLink, IssueRegister, IssueTablePage, RoundDiscussion, u
 import { OpinionCell, OpinionHistory, UnlinkedOpinions } from './Opinions';
 import { useGateController, GatePanel } from './GatePanel';
 import { LifecycleForm } from './forms';
-import { Attempts, QueueWindow, RequestRegister } from './RequestsScreen';
+import { Attempts, QueueWindow, RequestRegister, engineProfileLabel } from './RequestsScreen';
 import { Choice, Disclosure, GateBadge, hasPageNavigation, LIFECYCLE_PAGE_SIZE, Pager, ReadView, Section, StateBadge } from './presentation';
 import { pageMove, usePageValue } from './usePageValue';
 import { useRoundExecution } from './RoundExecution';
@@ -371,6 +371,7 @@ function RoundWorkbench(props: ScreenProps & { round: RoundDetail; project: Proj
         <Section title={tx(roundText.requestsAttemptsTitle)}><QueueWindow api={api} /><ReadView query={requests}>{data => data.rows.length === 0 ? <p className="text-xs text-text-secondary">{tx(roundText.noRoundRequests)}</p> : ui.table({ title: tx(roundText.roundRequestsTitle), fill: true, rows: data.rows, activeRowId: selected, preferenceKey: 'log-lifecycle-round-requests', pagination: <Pager page={page} total={data.total} onChange={setPage} />, columns: [
           { id: 'request', header: tx(requestsText.colRequest), sortable: false, cell: q => <Button variant="link" size="toolbar" title={q.id} onClick={() => setSelected(q.id)}>{shortId(q.id, { style: 'prefix' })}</Button> },
           { id: 'state', header: tx(requestsText.colState), sortable: false, cell: q => <StateBadge value={q.state} /> },
+          { id: 'engineProfile', header: tx(requestsText.engineProfile), sortable: false, cell: q => <span className="whitespace-pre-wrap break-all">{engineProfileLabel(q.engineProfileRef, tx(requestsText.noEngineProfile))}</span> },
           { id: 'lease', header: tx(roundText.colLease), sortable: false, cell: q => <FeatureTimestamp at={q.leaseExpiresAt} notation="list" /> },
           { id: 'heartbeat', header: tx(roundText.colHeartbeat), sortable: false, cell: q => q.lastHeartbeatAt ? <FeatureTimestamp at={q.lastHeartbeatAt} notation="list" /> : tx(sharedText.none) },
         ] })}</ReadView>{requestId ? <ReadView query={request}>{detail => detail.roundId === r.id ? <Attempts attempts={detail.attempts} selected={attempt?.id} onSelect={setAttemptId} ui={ui} RuleSetLink={props.RuleSetLink} /> : <p role="alert">{tx(roundText.wrongRoundRequest)}</p>}</ReadView> : null}</Section>

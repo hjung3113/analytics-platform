@@ -40,6 +40,8 @@ export interface QueueSettings {
   excerptRetentionDays: number;
   /** The in-house grade / mark declaration (#1778); empty until an administrator declares it. */
   opinionScale: OpinionScale;
+  engineProfiles: string[];
+  defaultEngineProfile: string | null;
 }
 export const DEFAULT_QUEUE_SETTINGS: QueueSettings = {
   runWindow: DEFAULT_RUN_WINDOW,
@@ -47,6 +49,8 @@ export const DEFAULT_QUEUE_SETTINGS: QueueSettings = {
   immediateLimit: 5,
   excerptRetentionDays: 90,
   opinionScale: EMPTY_OPINION_SCALE,
+  engineProfiles: [],
+  defaultEngineProfile: null,
 };
 
 /** The workspace's queue settings; a missing row (or an unreadable stored window) resolves to the defaults. */
@@ -60,6 +64,8 @@ export async function getQueueSettings(tx: Tx, workspaceId: string, lock = false
     immediateLimit: row.immediateLimit,
     excerptRetentionDays: row.excerptRetentionDays,
     opinionScale: readOpinionScale(row.opinionScale),
+    engineProfiles: row.engineProfiles,
+    defaultEngineProfile: row.defaultEngineProfile,
   };
 }
 
@@ -80,6 +86,8 @@ export async function putQueueSettings(tx: Tx, workspaceId: string, actorId: str
     immediateLimit: next.immediateLimit,
     excerptRetentionDays: next.excerptRetentionDays,
     opinionScale: next.opinionScale,
+    engineProfiles: next.engineProfiles,
+    defaultEngineProfile: next.defaultEngineProfile,
     updatedBy: actorId,
   };
   await tx
@@ -244,7 +252,7 @@ export async function subjectOf(tx: Tx, workspaceId: string, request: RequestRow
 }
 
 /** The engine profile part of the claim predicate (#3521): the declared profiles, or only unprofiled requests. */
-function engineProfileSql(filter: ClaimFilter) {
+export function engineProfileSql(filter: ClaimFilter) {
   switch (filter.kind) {
     case 'unprofiled':
       return isNull(q.engineProfileRef);

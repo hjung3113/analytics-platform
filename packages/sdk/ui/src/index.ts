@@ -141,3 +141,6 @@ export { isToastTarget } from './utils/toast-target';
 export { TransientOverlayScope } from './components/TransientOverlayScope';
 
 export { navRowVariants, NavCurrentMarker, navDrillAffordance } from './components/NavRow';
+
+export { FormSurfaceHost, FormSurfaceSubmit, useFormSurface, type FormSurfaceGuardProps, type FormSurfaceOptions } from './forms/FormSurface';
+export { FORM_SURFACE_MESSAGES } from './forms/formSurfaceMessages';

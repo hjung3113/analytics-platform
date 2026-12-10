@@ -1,7 +1,7 @@
 import { viewerOf } from '../log-knowledge/index.js';
 // The validation request write actions (#1445 d, design §5, ADR-0117 decisions 2, 8, 9): register and cancel a request
 // (`lifecycle.round.manage`, human session or token), plus the two admin settings of the queue: `queueSettingsUpdate`
-// (run window, lease, immediate limit, excerpt retention), `excerptDelete` (erase excerpt and diagnostic bodies of a Round or attempt) and `excerptAccessSet` (who may read the excerpts of a source
+// (run window, lease, immediate limit, excerpt retention, engine profiles), `excerptDelete` (erase excerpt and diagnostic bodies of a Round or attempt) and `excerptAccessSet` (who may read the excerpts of a source
 // owner, the right `lifecycle.excerpt.read`). Every write is one transaction: row change + `core.audit_log` row.
 // Audit detail is body-free (packages/feature/shared/src/audit/log-lifecycle.ts).
 
@@ -41,6 +41,8 @@ import { actorInWorkspace } from './repositories/lifecycle-write.js';
 
 const INVALIDATES = ['logLifecycle.requests', 'logLifecycle.requestDetail'] as const;
 const invalid = (...errors: FieldError[]) => new MenuActionInvalidError(errors);
+const unknownProfile = (field: 'engineProfileRef' | 'defaultEngineProfile') => invalid({ path: [field], code: 'unknown_engine_profile' });
+const profileIsKnown = (profiles: readonly string[], ref: string | null) => ref === null || profiles.includes(ref);
 /** Queue-local field code of the per-user immediate limit (ADR-0117 decision 8). */
 export const IMMEDIATE_LIMIT_CODE = 'queue.immediate_limit';
 
@@ -72,7 +74,7 @@ export function requestActions(deps: RequestActionDeps): MenuActionDeclaration[]
     permission: admin ? 'console:access' : LIFECYCLE_ROUND_MENU_PERMISSION,
     requiresScope: false,
     concurrency,
-    invalidates: INVALIDATES,
+    invalidates: op === 'queueSettingsUpdate' ? [...INVALIDATES, 'logLifecycle.queueStatus'] : INVALIDATES,
   });
 
   const requestCreate: MenuActionDeclaration = {
@@ -89,15 +91,14 @@ export function requestActions(deps: RequestActionDeps): MenuActionDeclaration[]
       if (!round) throw invalid({ path: ['roundId'], code: 'not_found' });
       if (round.status !== 'open') throw invalid({ path: ['roundId'], code: 'round_closed' });
       const immediate = v.immediate === true;
-      if (immediate) {
-        // The per-user count and the insert that follows it are one critical section (advisory lock per workspace + user).
-        await lockImmediateQuota(tx, ws, actor.actor_id);
-        const settings = await getQueueSettings(tx, ws);
-        if ((await countActiveImmediate(tx, ws, actor.actor_id)) >= settings.immediateLimit) {
-          throw invalid({ path: ['immediate'], code: IMMEDIATE_LIMIT_CODE });
-        }
+      // The per-user count and the insert that follows it are one critical section (advisory lock per workspace + user).
+      if (immediate) await lockImmediateQuota(tx, ws, actor.actor_id);
+      const settings = await getQueueSettings(tx, ws);
+      const engineProfileRef = v.engineProfileRef === undefined ? settings.defaultEngineProfile : v.engineProfileRef;
+      if (!profileIsKnown(settings.engineProfiles, engineProfileRef)) throw unknownProfile('engineProfileRef');
+      if (immediate && (await countActiveImmediate(tx, ws, actor.actor_id)) >= settings.immediateLimit) {
+        throw invalid({ path: ['immediate'], code: IMMEDIATE_LIMIT_CODE });
       }
-      const engineProfileRef = v.engineProfileRef === undefined || v.engineProfileRef === null || v.engineProfileRef.trim() === '' ? null : v.engineProfileRef.trim();
       const maxAttempts = v.maxAttempts ?? DEFAULT_MAX_ATTEMPTS;
       const row = await insertRequest(tx, {
         workspaceId: ws,
@@ -172,7 +173,10 @@ export function requestActions(deps: RequestActionDeps): MenuActionDeclaration[]
         immediateLimit: v.immediateLimit ?? current.immediateLimit,
         excerptRetentionDays: v.excerptRetentionDays ?? current.excerptRetentionDays,
         opinionScale: v.opinionScale === undefined ? current.opinionScale : readOpinionScale(v.opinionScale),
+        engineProfiles: v.engineProfiles ?? current.engineProfiles,
+        defaultEngineProfile: v.defaultEngineProfile === undefined ? current.defaultEngineProfile : v.defaultEngineProfile,
       };
+      if (!profileIsKnown(next.engineProfiles, next.defaultEngineProfile)) throw unknownProfile('defaultEngineProfile');
       const changed = (Object.keys(next) as (keyof typeof next)[]).filter((k) => JSON.stringify(next[k]) !== JSON.stringify(current[k]));
       if (changed.length === 0) return { data: { changed: [] }, version: null };
       await putQueueSettings(tx, ws, actor.actor_id, next);

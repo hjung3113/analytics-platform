@@ -132,6 +132,14 @@ describe('StatusChangeControl', () => {
     expect(onSubmit).toHaveBeenCalledExactlyOnceWith('return', payload);
   });
 
+  it('submits the selected target with Ctrl+Enter from its reason field', async () => {
+    const { user, onSubmit } = renderControl();
+    await openTarget(user, 'Accept');
+    await user.type(reasonField(), 'Ready');
+    await user.keyboard('{Control>}{Enter}{/Control}');
+    expect(onSubmit).toHaveBeenCalledExactlyOnceWith('accept', { reason: 'Ready' });
+  });
+
   it('clears draft values and field errors when changing targets', async () => {
     const onSubmit = vi.fn<StatusChangeControlProps['onSubmit']>()
       .mockResolvedValueOnce({ fieldErrors: { note: 'Review the note' } })
@@ -328,7 +336,8 @@ describe('StatusChangeControl', () => {
 
     const panel = screen.getByRole('group', { name: '상태 변경' });
     expect(submit).toHaveAttribute('aria-busy', 'true');
-    expect(submit).toBeDisabled();
+    expect(submit).not.toBeDisabled();
+    expect(submit).toHaveAttribute('aria-disabled', 'true');
     expect(trigger).toBeDisabled();
     expect(reason).toBeDisabled();
     expect(screen.getByRole('textbox', { name: 'Note' })).toBeDisabled();
@@ -436,6 +445,7 @@ describe('StatusChangeControl', () => {
 
     if (method === 'Escape') await user.keyboard('{Escape}');
     else await user.click(screen.getByRole('button', { name: '취소' }));
+    await user.click(within(screen.getByRole('alertdialog', { name: '작성 중인 내용을 버릴까요?' })).getByRole('button', { name: '버리기' }));
 
     expect(screen.queryByRole('group', { name: '상태 변경' })).toBeNull();
     expect(trigger).toHaveFocus();
@@ -625,7 +635,7 @@ describe('StatusChangeControl request and selection lifecycle', () => {
   });
 
   it.each(['cancel', 'trigger'] as const)('an explicit close via the %s button returns focus even from outside the control', async (method) => {
-    const { user } = renderControl();
+    const { user } = renderControl({ confirmDiscard: false });
     render(<button type="button">Outside action</button>);
     const trigger = screen.getByRole('button', { name: '상태 변경' });
     await openTarget(user, 'Accept');
@@ -755,7 +765,8 @@ describe('StatusChangeControl synchronous command failures (C10)', () => {
 
     act(() => { form.dispatchEvent(submitEvent()); });
     expect(onSubmit).toHaveBeenCalledTimes(1);
-    expect(submit).toBeDisabled();
+    expect(submit).not.toBeDisabled();
+    expect(submit).toHaveAttribute('aria-disabled', 'true');
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
 
     dropSubmitFocus();
@@ -864,4 +875,21 @@ describe('StatusChangeControl rejection feedback (C11)', () => {
     expect(screen.queryByRole('radio', { checked: true })).not.toBeInTheDocument();
     expect(screen.queryByRole('alert')).not.toBeInTheDocument();
   });
+});
+
+it('clears the server target rejection and focuses the missing reason on an invalid retry', async () => {
+  const onSubmit = vi.fn<StatusChangeControlProps['onSubmit']>()
+    .mockResolvedValue({ fieldErrors: {}, targetError: 'Choose a different status' });
+  const { user } = renderControl({ onSubmit });
+  await openTarget(user, 'Accept');
+  const reason = reasonField();
+  await user.type(reason, 'Original reason');
+  await user.click(screen.getByRole('button', { name: 'Accept' }));
+  expect(await screen.findByText('Choose a different status')).toBeVisible();
+  await user.clear(reason);
+  await user.click(screen.getByRole('button', { name: 'Accept' }));
+  expect(screen.queryByText('Choose a different status')).toBeNull();
+  expect(reason).toHaveAccessibleDescription('결정 사유를 입력해 주세요.');
+  expect(reason).toHaveFocus();
+  expect(onSubmit).toHaveBeenCalledTimes(1);
 });
