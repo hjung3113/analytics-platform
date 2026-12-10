@@ -1,5 +1,20 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "if": {
+    "required": [
+      "archiveEntries"
+    ]
+  },
+  "then": {
+    "required": [
+      "sha256"
+    ],
+    "properties": {
+      "size": {
+        "maximum": 33554432
+      }
+    }
+  },
   "type": "object",
   "properties": {
     "id": {
@@ -22,6 +37,49 @@
     "sha256": {
       "type": "string",
       "pattern": "^[0-9a-f]{64}$"
+    },
+    "archiveEntries": {
+      "minItems": 1,
+      "maxItems": 100,
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 987,
+            "pattern": "^(?!\\/|[A-Za-z]:)(?!(?:[^/]*\\/)*\\.{1,2}(?:\\/|$))[^\\u0000-\\u001f\\u007f-\\u009f\\\\]+$"
+          },
+          "order": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "lineCount": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 134217728
+          },
+          "inflatedBytes": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 134217728
+          }
+        },
+        "required": [
+          "name",
+          "order",
+          "sha256",
+          "lineCount",
+          "inflatedBytes"
+        ],
+        "additionalProperties": false
+      }
     }
   },
   "required": [

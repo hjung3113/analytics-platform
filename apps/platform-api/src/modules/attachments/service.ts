@@ -46,6 +46,7 @@ import {
   type AttachmentParentReader,
   createAttachmentReadGate,
 } from './parent-kinds.js';
+import { intakeLogArchive } from './log-archive.js';
 import { type DataFileIntakeArgs, intakeDataFile } from './data-file-intake.js';
 import { createPreviewResumeCodec } from './preview-resume.js';
 import { isTextPreviewExtension, previewText } from './preview-text.js';
@@ -97,10 +98,10 @@ export interface UploadObject {
   storageKey: string;
 }
 
-/** The profile whose type and content judgment an upload passed; `data-file` always carries its hash (DB CHECK). */
+/** The profile whose type and content judgment an upload passed; Hashed profiles always carry their digest (DB CHECK). */
 export type UploadIntakeArgs =
-  | { intakeProfile?: Exclude<UploadIntakeProfile, 'data-file'>; sha256?: string }
-  | { intakeProfile: Extract<UploadIntakeProfile, 'data-file'>; sha256: string };
+  | { intakeProfile?: 'default'; sha256?: string }
+  | { intakeProfile: Exclude<UploadIntakeProfile, 'default'>; sha256: string };
 
 /** Step (2) of an upload whose object is already stored: what the row and the idempotency record are built from. */
 export interface RecordUploadInput {
@@ -111,6 +112,7 @@ export interface RecordUploadInput {
   filename: string;
   idempotencyKey: string;
   requestHash: string;
+  signal?: AbortSignal | undefined;
 }
 
 /** What an upload command answers: the route assembles its body from it; a replay answers the stored envelope. */
@@ -278,6 +280,7 @@ export function createAttachmentsService(deps: AttachmentsServiceDeps) {
         requestHash,
         status: 201,
         commitPhase,
+        ...(args.signal && { signal: args.signal }),
         work: async (tx) => {
           const envelope = await insertUploadedAttachment({
             tx,
@@ -643,7 +646,7 @@ export function createAttachmentsService(deps: AttachmentsServiceDeps) {
   //
   // The bytes of an upload by id, for the module that consumes it (the eqv Sample Window import) within the upload's 24 h. Only the
   // uploader reads it, only while it is unlinked and not archived, only in the workspace of the storage key. Anything else — unknown,
-  // linked, archived, expired, another user's, another workspace's, over `maxBytes`, or bytes gone from storage — is the same `null`,
+  // received logs, linked, archived, expired, another user's, another workspace's, over `maxBytes`, or bytes gone from storage — is the same `null`,
   // so the caller cannot tell a stranger's upload from a missing one. It never links the row and writes nothing.
   async function readUnlinkedUpload(input: {
     workspaceId: string;
@@ -660,6 +663,7 @@ export function createAttachmentsService(deps: AttachmentsServiceDeps) {
          and uploaded_by_actor_id = ${input.actorId}
          and voc_id is null and comment_id is null and parent_id is null
          and archived_at is null
+         and intake_profile <> 'log-archive'
          and created_at > now() - interval '24 hours'
        limit 1
     `);
@@ -686,6 +690,8 @@ export function createAttachmentsService(deps: AttachmentsServiceDeps) {
     /** The streamed `data-file` upload (#3807): the same put-then-record steps over a Readable (`data-file-intake.ts`). */
     intakeDataFile: (req: FastifyRequest, args: DataFileIntakeArgs) =>
       intakeDataFile({ newUploadObject, putObject, discardObject, recordUpload }, req, args),
+    intakeLogArchive: (req: FastifyRequest, args: DataFileIntakeArgs & { signal?: AbortSignal }) =>
+      intakeLogArchive({ newUploadObject, putObject, discardObject, recordUpload }, req, args),
     downloadAttachment,
     previewAttachment,
     readUnlinkedUpload,

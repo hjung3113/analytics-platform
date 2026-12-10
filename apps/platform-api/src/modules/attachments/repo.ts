@@ -181,8 +181,9 @@ export async function linkAttachments(
   // Only a file that passed the data-file intake's type and content judgment may become issue or 지식 Item evidence
   // (ATT-10). The intake pins its profile on the row; a hash alone proves nothing (the default route can compute one too).
   const takesDataFiles = DATA_FILE_PARENT_KINDS.has(parentKindSet);
-  let parentPredicate = sql`size_bytes <= ${PLATFORM_FILE_MAX_BYTES}`;
-  if (takesDataFiles) parentPredicate = sql`intake_profile = 'data-file'`;
+  let parentPredicate = takesDataFiles
+    ? sql`intake_profile = 'data-file'`
+    : sql`intake_profile <> 'log-archive' and size_bytes <= ${PLATFORM_FILE_MAX_BYTES}`;
   if (input.parent.kind === 'development_project') {
     parentPredicate = sql`${parentPredicate} and intake_profile = ${PROJECT_MATERIAL_UPLOAD_PROFILE}`;
   }
@@ -232,8 +233,9 @@ export async function linkAttachments(
         uploaded_by_actor_id: string;
         archived_at: Date | null;
         parent_eligible: boolean;
+        intake_profile: string;
       }>(sql`
-        select voc_id, comment_id, parent_id, uploaded_by_actor_id, archived_at,
+        select voc_id, comment_id, parent_id, uploaded_by_actor_id, archived_at, intake_profile,
                (${parentPredicate}) as parent_eligible
           from voc.voc_attachments
          where id = ${id}
@@ -254,7 +256,8 @@ export async function linkAttachments(
         throw new LinkAttachmentsRejected(i, id, 'wrong_actor');
       }
       if (!r.parent_eligible) {
-        const reason = takesDataFiles || parentKindSet === 'development_project' ? 'wrong_intake' : 'too_large_for_parent';
+        const reason = takesDataFiles || parentKindSet === 'development_project' || r.intake_profile === 'log-archive'
+          ? 'wrong_intake' : 'too_large_for_parent';
         throw new LinkAttachmentsRejected(i, id, reason);
       }
       // Defensive: predicates not exhausted (shouldn't reach here).

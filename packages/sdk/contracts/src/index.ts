@@ -78,7 +78,7 @@ export type { MenuViewPanels, PanelInstance, PanelInstanceInput, PanelInstanceOu
 
 export { HierarchyFailure, isHierarchyFailure, type HierarchyNode, type HierarchyPage, type HierarchySource } from './menu/hierarchy.js';
 export * from './values/number.js';
-export { sha256Hex } from './values/sha256.js';
+export { createSha256, sha256Hex } from './values/sha256.js';
 export { EQUIPMENT_ID_MAX, EQUIPMENT_ID_PATTERN, isEquipmentId } from './values/equipment-id.js';
 
 export { PORT_INPUT_PATTERNS, AUDIT_TYPE_TOKEN, MENU_ID_PATTERN, FILTER_TEXT_PATTERN, invalidFilterText } from './adapter/input-patterns.js';
@@ -98,3 +98,10 @@ export type { RichContentDocument } from './rich-content/sanitize.js';
 
 export { PREVIEW_DELIMITERS, PREVIEW_ENCODINGS, PREVIEW_ERROR_CODES, type FilePreviewErrorCode, type FilePreviewRequest, type FilePreviewWindow } from './attachment-preview.js';
 export { ROW_REFERENCE_LIMITS, type RowReference, type RowReferenceRead } from './row-reference.js';
+
+export {
+  LOG_ARCHIVE_ENTRY_MAX_BYTES, LOG_ARCHIVE_ENTRY_NAME_MAX, LOG_ARCHIVE_MAX_ENTRIES, LOG_ARCHIVE_MIME_TYPES,
+  LOG_ARCHIVE_REFUSALS, isLogArchiveEntries, logArchiveExtension,
+  type LogArchiveEntry, type LogArchiveInspection, type LogArchiveRefusal,
+} from './adapter/log-archive.js';
+export { inspectArchiveBytes } from './adapter/log-archive-inspector.js';

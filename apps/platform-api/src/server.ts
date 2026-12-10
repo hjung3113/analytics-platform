@@ -92,6 +92,7 @@ import {
   draftEvidenceIntake,
 } from './modules/log-knowledge/index.js';
 import {
+  LIFECYCLE_ROUND_MENU_PERMISSION,
   VALIDATION_QUEUE_ROUTE_PREFIX,
   createQueueService,
   createVfReviewSnapshotService,
@@ -1431,6 +1432,7 @@ export async function buildServer(opts: BuildServerOptions): Promise<FastifyInst
     sessionService,
     checkService,
     attachmentsService,
+    canUploadLogArchive: actor => platformPermissions.holds(checkService, actor, LIFECYCLE_ROUND_MENU_PERMISSION),
     uploadAdmission,
     workspaceId,
     rateLimitConfig: {

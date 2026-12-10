@@ -1,0 +1,3 @@
+ALTER TABLE "voc"."voc_attachments" DROP CONSTRAINT "voc_attachments_intake_profile_check";--> statement-breakpoint
+ALTER TABLE "voc"."voc_attachments" ADD CONSTRAINT "voc_attachments_log_archive_sha256_check" CHECK ("voc"."voc_attachments"."intake_profile" <> 'log-archive' or "voc"."voc_attachments"."sha256" is not null);--> statement-breakpoint
+ALTER TABLE "voc"."voc_attachments" ADD CONSTRAINT "voc_attachments_intake_profile_check" CHECK ("voc"."voc_attachments"."intake_profile" in ('default','data-file','log-archive'));

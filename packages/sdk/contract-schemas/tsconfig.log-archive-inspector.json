@@ -1,0 +1,8 @@
+{
+  "extends": "./tsconfig.runtime.json",
+  "compilerOptions": {
+    "rootDir": "../contracts/src",
+    "outDir": "dist/log-archive-inspector"
+  },
+  "include": ["../contracts/src/adapter/log-archive-inspector.ts"]
+}

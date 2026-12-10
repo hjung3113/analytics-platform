@@ -1059,10 +1059,12 @@ Migration `0173_project_materials.sql` adds `development_project` to `voc_attach
 
 ## Received Round logs (#3933)
 
-**Not built.** Storage planned by [ADR-0184](../../../docs/adr/0184-received-logs-stored-as-archive-attachments.md); the migration node writes the As-built paragraph here with the migration number it takes at rebase time.
+Migration `0174_log_archive_intake_profile.sql` adds `log-archive` to `voc_attachments_intake_profile_check` and requires a stored SHA-256 for that profile. The upload stages an unlinked row. [Received log upload](../../../docs/architecture/platform-api/api/attachments.md#received-log-upload-3933)
+
+Round storage planned by [ADR-0184](../../../docs/adr/0184-received-logs-stored-as-archive-attachments.md).
 
 - `log_lifecycle.round_log_file` (append-only, trigger + no UPDATE/DELETE grant): `workspace_id`, `round_id` (composite same-workspace FK to `validation_round`, `RESTRICT`), `seq` (1..n per Round), `attachment_id`, `entry_name`, `file_ref` (`attachmentId#entryName`, unique per Round), `content_sha256` (inflated entry), `line_count`, `byte_count` (inflated), `uploaded_by`, `at`. Written only by `roundOpen` with `logUploads`, in the same transaction as the Round row and the attachment links.
-- `voc.voc_attachments`: intake profile `log-archive` added to `voc_attachments_intake_profile_check`; parent kind `validation_round_log` (a Round's received log archive; `parent_id` = Round id) added to `voc_attachments_parent_kind_check`. Both are additive CHECK widenings in the pattern of 0158 and 0159.
+- `voc.voc_attachments`: intake profile `log-archive` added to `voc_attachments_intake_profile_check` (migration 0174, received log archives); parent kind `development_project` (project materials, 0173) and later `validation_round_log` (a Round's received log archive; `parent_id` = Round id, node e1) widen `voc_attachments_parent_kind_check`. All are additive CHECK widenings in the pattern of 0158 and 0159.
 - `execution_attempt.worker_kind`, `worker_name` (nullable; set by `claim` from the display-only `worker` field).
 - `development_event_kind_check`: `result_sent` added (additive CHECK widening).
 

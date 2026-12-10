@@ -34,7 +34,7 @@ import type {
   UploadFileProfile,
   UsageSummary,
 } from '@ap/contracts';
-import { clientCorrelationId, isRecord, isUuid, dataFileExtension, DATA_FILE_UPLOAD_TIMEOUT_MS, UPLOAD_FILE_MAX_BYTES_BY_PROFILE, type MenuAction } from '@ap/contracts';
+import { clientCorrelationId, isRecord, isUuid, dataFileExtension, isLogArchiveEntries, logArchiveExtension, DATA_FILE_UPLOAD_TIMEOUT_MS, UPLOAD_FILE_MAX_BYTES_BY_PROFILE, type MenuAction } from '@ap/contracts';
 import { envelopeCall, actionCall, plainCall, portCall, TransportError, type CallContext, type PlainReply } from './calls/calls.js';
 import type { SessionStore } from './session/session.js';
 import { abortError, type Transport } from './calls/transport.js';
@@ -152,11 +152,11 @@ export function createHttpAdapter(config: AdapterConfig): PlatformAdapter {
     // Multipart (the transport writes the boundary), CSRF, and the key as header only.
     async uploadFile(input, signal) {
       if (signal?.aborted) throw abortError();
-      const profile = input.profile === 'data-file' ? 'data-file' : 'default';
-      const dataFile = profile === 'data-file';
-      if (dataFile && input.file instanceof Blob) {
-        if (input.file.size > UPLOAD_FILE_MAX_BYTES_BY_PROFILE['data-file']) return invalidUpload('too_large');
-        if (!dataFileExtension(input.name)) return invalidUpload('unsupported_type');
+      const profile = input.profile === 'log-archive' || input.profile === 'data-file' ? input.profile : 'default';
+      if (profile !== 'default' && input.file instanceof Blob) {
+        if (input.file.size > UPLOAD_FILE_MAX_BYTES_BY_PROFILE[profile]) return invalidUpload('too_large');
+        const extension = profile === 'data-file' ? dataFileExtension(input.name) : logArchiveExtension(input.name);
+        if (!extension) return invalidUpload('unsupported_type');
       }
       const form = new FormData();
       // A drift probe calls every port with a placeholder: a non-Blob leaves an empty form (the server judges it `invalid`) rather than throwing before any request.
@@ -164,10 +164,10 @@ export function createHttpAdapter(config: AdapterConfig): PlatformAdapter {
       const endUpload = context.store.beginUpload();
       const response = await actionCall(
         context,
-        { method: 'POST', path: dataFile ? `${PLATFORM}/files/data-file` : `${PLATFORM}/files`, formData: form, onProgress: input.onProgress },
+        { method: 'POST', path: FILE_UPLOAD_PATHS[profile], formData: form, onProgress: input.onProgress },
         { action: 'file.upload', context: {}, input: { name: input.name }, idempotencyKey: input.idempotencyKey },
         signal,
-        Math.max(config.timeoutMs, dataFile ? DATA_FILE_UPLOAD_TIMEOUT_MS : UPLOAD_TIMEOUT_MS),
+        Math.max(config.timeoutMs, profile === 'default' ? UPLOAD_TIMEOUT_MS : DATA_FILE_UPLOAD_TIMEOUT_MS),
       ).finally(endUpload);
       if (response.outcome === 'ok' && !isUploadedFile(response.data, profile)) {
         return { outcome: 'unknown', data: null, version: null, fieldErrors: [], replayed: false, correlationId: response.correlationId, message: 'invalid_response' };
@@ -209,6 +209,11 @@ export function createHttpAdapter(config: AdapterConfig): PlatformAdapter {
  * waits the contract's `DATA_FILE_UPLOAD_TIMEOUT_MS`, the number the server's body budget for that route derives from.
  */
 const UPLOAD_TIMEOUT_MS = 120_000;
+const FILE_UPLOAD_PATHS = {
+  default: `${PLATFORM}/files`,
+  'data-file': `${PLATFORM}/files/data-file`,
+  'log-archive': `${PLATFORM}/files/log-archive`,
+} satisfies Record<UploadFileProfile, string>;
 
 function invalidUpload(code: 'too_large' | 'unsupported_type'): ActionResponse<UploadedFile> {
   return { outcome: 'invalid', data: null, version: null, fieldErrors: [{ path: ['file'], code }], replayed: false, correlationId: clientCorrelationId() };
@@ -221,7 +226,7 @@ const isEquipmentFacts = (r: Record<string, unknown>) =>
     && Object.values(item['axes']).every(values => Array.isArray(values) && values.every(value => typeof value === 'string')));
 
 // The wire shape follows uploadedFileSchema. The requested profile sets the size cap and hash requirement.
-const UPLOADED_FILE_KEYS = ['id', 'name', 'size', 'mimeType', 'sha256'];
+const UPLOADED_FILE_KEYS = ['id', 'name', 'size', 'mimeType', 'sha256', 'archiveEntries'];
 const isUploadedFile = (value: unknown, profile: UploadFileProfile): value is UploadedFile =>
   isRecord(value) &&
   Object.keys(value).every((key) => UPLOADED_FILE_KEYS.includes(key)) &&
@@ -229,6 +234,7 @@ const isUploadedFile = (value: unknown, profile: UploadFileProfile): value is Up
   typeof value['name'] === 'string' && value['name'] !== '' &&
   typeof value['mimeType'] === 'string' && value['mimeType'] !== '' &&
   typeof value['size'] === 'number' && Number.isInteger(value['size']) && value['size'] >= 0 && value['size'] <= UPLOAD_FILE_MAX_BYTES_BY_PROFILE[profile] &&
+  (profile === 'log-archive' ? isLogArchiveEntries(value['archiveEntries']) : value['archiveEntries'] === undefined) &&
   (value['sha256'] === undefined
     ? profile === 'default'
     : typeof value['sha256'] === 'string' && /^[0-9a-f]{64}$/.test(value['sha256']));

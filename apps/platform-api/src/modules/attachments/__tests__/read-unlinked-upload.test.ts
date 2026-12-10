@@ -57,6 +57,18 @@ describe('readUnlinkedUpload', () => {
     }
   });
 
+  it('excludes received logs in the query, before accessing storage', async () => {
+    const t = build();
+    t.execute.mockImplementation(async (...args: unknown[]) => {
+      const query = dialect.sqlToQuery(args[0] as Parameters<PgDialect['sqlToQuery']>[0]);
+      return { rows: query.sql.includes("intake_profile <> 'log-archive'") ? [] : [
+        { storage_key: `${WS}/${ATT}/hour.gz`, size_bytes: 7 },
+      ] };
+    });
+    expect(await t.read()).toBeNull();
+    expect(t.get).not.toHaveBeenCalled();
+  });
+
   it.each([
     ['no such row (unknown, linked, archived, expired or another user\'s)', { row: null }],
     ['a storage key of another workspace', { row: { storage_key: `99999999-9999-4999-8999-999999999999/${ATT}/w.batch.json`, size_bytes: 7 } }],

@@ -81,6 +81,7 @@
         "$TURBO_ROOT$/packages/sdk/contracts/src/links/saved-view-policy.ts",
         "$TURBO_ROOT$/packages/sdk/contracts/src/rich-content/*.ts",
         "$TURBO_ROOT$/packages/sdk/contracts/src/adapter/data-file-policy.ts",
+        "$TURBO_ROOT$/packages/sdk/contracts/src/adapter/log-archive*.ts",
         "$TURBO_ROOT$/packages/sdk/contracts/src/row-reference.ts"
       ]
     },

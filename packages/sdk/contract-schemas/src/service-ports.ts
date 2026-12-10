@@ -1,4 +1,7 @@
 import { z } from 'zod/v4';
+// eslint-disable-next-line ap/no-relative-package-escape -- The private runtime compiler emits this policy beside the schemas without an SDK dependency.
+import { LOG_ARCHIVE_ENTRY_MAX_BYTES, LOG_ARCHIVE_ENTRY_NAME_MAX, LOG_ARCHIVE_ENTRY_NAME_PATTERN, LOG_ARCHIVE_MAX_BYTES, LOG_ARCHIVE_MAX_ENTRIES, isLogArchiveEntries } from '../../contracts/src/adapter/log-archive.ts';
+import { LOG_ARCHIVE_REFUSALS } from './vocab.ts';
 import { sha256Schema } from './values.ts';
 
 // Persistence, people and notices port schemas (ADR-0098; schema source boundary ADR-0097). Servers import these at runtime; they
@@ -15,7 +18,7 @@ export const PREFERENCE_VALUE_MAX_BYTES = 65_536;
 export const PREFERENCE_REQUEST_MAX_BYTES = 262_144;
 export const PEOPLE_LOOKUP_MAX = 200;
 /** Same per-profile limits as @ap/contracts. This package has no runtime dependency on it. */
-export const UPLOAD_FILE_MAX_BYTES_BY_PROFILE = { default: 33_554_432, 'data-file': 67_108_864 } as const;
+export const UPLOAD_FILE_MAX_BYTES_BY_PROFILE = { default: 33_554_432, 'data-file': 67_108_864, 'log-archive': LOG_ARCHIVE_MAX_BYTES } as const;
 export const UPLOAD_FILE_MAX_BYTES = UPLOAD_FILE_MAX_BYTES_BY_PROFILE.default;
 export const PREFERENCE_KEY_SOURCE = '^(?:favorites|recents|lastScope|lang|columns:[A-Za-z0-9_.-]{1,100})$';
 
@@ -119,14 +122,34 @@ export const saveNoticeInputSchema = z.union([createNoticeInputSchema, updateNot
 export const deleteNoticeInputSchema = z.strictObject({ id: z.string().min(1), expectedVersion: z.string().min(1), idempotencyKey });
 export const restoreNoticeInputSchema = deleteNoticeInputSchema;
 
-/** Shared successful answer for all upload profiles. Data-file answers include the hash. */
+export const logArchiveEntrySchema = z.strictObject({
+  name: z.string().min(1).max(LOG_ARCHIVE_ENTRY_NAME_MAX).regex(LOG_ARCHIVE_ENTRY_NAME_PATTERN),
+  order: z.number().int().min(1).max(LOG_ARCHIVE_MAX_ENTRIES),
+  sha256: sha256Schema,
+  lineCount: z.number().int().nonnegative().max(LOG_ARCHIVE_ENTRY_MAX_BYTES),
+  inflatedBytes: z.number().int().nonnegative().max(LOG_ARCHIVE_ENTRY_MAX_BYTES),
+});
+// The HTTP adapter also checks the runtime-only receipt invariants listed in the README.
+const logArchiveEntriesSchema = z.array(logArchiveEntrySchema).min(1).max(LOG_ARCHIVE_MAX_ENTRIES)
+  .refine(isLogArchiveEntries);
+export const logArchiveInspectionSchema = z.discriminatedUnion('ok', [
+  z.strictObject({ ok: z.literal(true), entries: logArchiveEntriesSchema }),
+  z.strictObject({ ok: z.literal(false), reason: z.enum(LOG_ARCHIVE_REFUSALS) }),
+]);
+
+/** Shared successful answer for all upload profiles. Hashed profiles include the stored bytes' digest. */
 export const uploadedFileSchema = z.strictObject({
   id: z.string().min(1),
   name: z.string().min(1),
   size: z.number().int().nonnegative().max(Math.max(...Object.values(UPLOAD_FILE_MAX_BYTES_BY_PROFILE))),
   mimeType: z.string().min(1),
   sha256: sha256Schema.optional(),
-});
+  archiveEntries: logArchiveEntriesSchema.optional(),
+}).refine(file => file.archiveEntries === undefined || (file.sha256 !== undefined && file.size <= LOG_ARCHIVE_MAX_BYTES))
+  .meta({
+    if: { required: ['archiveEntries'] },
+    then: { required: ['sha256'], properties: { size: { maximum: LOG_ARCHIVE_MAX_BYTES } } },
+  });
 
 /** Operations-console usage read; deployment diagnostics are independent of the selected usage range. */
 export const usageSummarySchema = z.strictObject({

@@ -10,7 +10,9 @@ const conf = readFileSync(fileURLToPath(new URL('nginx.conf', import.meta.url)),
   .split('\n')
   .filter((line) => !line.trim().startsWith('#'))
   .join('\n');
-const uploadLocations = ['= /api/v1/platform/files', '= /api/v1/platform/files/data-file'];
+const archiveLocation = '= /api/v1/platform/files/log-archive';
+const longUploadLocations = ['= /api/v1/platform/files/data-file', archiveLocation];
+const uploadLocations = ['= /api/v1/platform/files', ...longUploadLocations];
 
 // Top-level `location` blocks of the server, in file order: [header, body].
 function locations() {
@@ -36,7 +38,7 @@ test('edge: routes are declared in the decided order', () => {
   );
 });
 
-test('edge: only the generic upload route accepts a body above 32 MiB; every other route keeps 26m', () => {
+test('edge: the generic upload has multipart headroom and non-upload routes inherit 26m', () => {
   const byHeader = Object.fromEntries(locations());
   const upload = byHeader['= /api/v1/platform/files'];
   assert.match(upload, /proxy_pass http:\/\/\$backend_upstream;/);
@@ -45,7 +47,7 @@ test('edge: only the generic upload route accepts a body above 32 MiB; every oth
   assert.ok(limit > 32, 'upload route allows more than 32 MiB');
   assert.doesNotMatch(upload, /rewrite|try_files/);
   for (const [header, body] of locations()) {
-    if (header !== '= /api/v1/platform/files' && header !== '= /api/v1/platform/files/data-file')
+    if (!uploadLocations.includes(header))
       assert.doesNotMatch(body, /client_max_body_size/, header);
   }
   assert.equal([...conf.matchAll(/client_max_body_size 26m;/g)].length, 1);
@@ -60,7 +62,16 @@ test('edge: the data-file upload route alone accepts 66m (64 MiB + overhead) and
   assert.equal([...conf.matchAll(/client_max_body_size 66m;/g)].length, 1);
 });
 
-test('edge: only the data-file upload route waits longer than the client budget DATA_FILE_UPLOAD_TIMEOUT_MS (#3807)', () => {
+test('edge: the log-archive route accepts 34m (32 MiB + overhead) and is streamed unchanged', () => {
+  const upload = Object.fromEntries(locations())[archiveLocation];
+  assert.ok(upload, 'exact archive route exists');
+  assert.match(upload, /client_max_body_size 34m;/);
+  assert.match(upload, /proxy_request_buffering off;/);
+  assert.match(upload, /proxy_pass http:\/\/\$backend_upstream;/);
+  assert.doesNotMatch(upload, /rewrite|try_files/);
+});
+
+test('edge: data-file and log-archive wait longer than the shared client upload budget', () => {
   const policy = readFileSync(
     fileURLToPath(
       new URL('../../../packages/sdk/contracts/src/adapter/data-file-policy.ts', import.meta.url),
@@ -74,13 +85,13 @@ test('edge: only the data-file upload route waits longer than the client budget 
   assert.ok(clientSeconds > 0, 'DATA_FILE_UPLOAD_TIMEOUT_MS found');
   const byHeader = Object.fromEntries(locations());
   for (const name of ['proxy_read_timeout', 'proxy_send_timeout']) {
-    const seconds = Number(
-      byHeader['= /api/v1/platform/files/data-file'].match(new RegExp(`${name} (\\d+)s;`))?.[1],
-    );
-    assert.ok(seconds > clientSeconds, name);
-    for (const [header, body] of locations()) {
-      if (header !== '= /api/v1/platform/files/data-file')
-        assert.doesNotMatch(body, new RegExp(name), header);
+    for (const [header, body] of Object.entries(byHeader)) {
+      const directive = body.match(new RegExp(`${name} (\\d+)s;`));
+      if (longUploadLocations.includes(header)) {
+        assert.ok(Number(directive?.[1]) > clientSeconds, `${header}: ${name}`);
+      } else {
+        assert.equal(directive, null, `${header}: ${name}`);
+      }
     }
   }
 });
@@ -109,7 +120,7 @@ test('edge: no SPA fallback on proxied locations and only upload redirects are i
   }
 });
 
-test('edge: both upload routes turn followable redirects into a JSON 401', () => {
+test('edge: upload routes turn followable redirects into a JSON 401', () => {
   const byHeader = Object.fromEntries(locations());
   for (const header of uploadLocations) {
     const body = byHeader[header];

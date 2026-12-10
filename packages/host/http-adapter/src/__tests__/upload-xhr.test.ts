@@ -1,3 +1,4 @@
+import { LOG_ARCHIVE_ENTRY_MAX_BYTES, UPLOAD_FILE_MAX_BYTES_BY_PROFILE } from '@ap/contracts';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { fakeUploadXhr } from './fake-upload-xhr.js';
 import { ACTION_OK, bootstrapBody, json, opaqueRedirect, ready } from './test-support.js';
@@ -115,5 +116,40 @@ describe('uploadFile XHR', () => {
     vi.stubGlobal('XMLHttpRequest', undefined);
     const { adapter } = await ready(() => json(success), { createUploadXhr: () => new Xhr() });
     expect(await adapter.uploadFile!(input)).toEqual(conflict);
+  });
+});
+
+describe('log-archive uploads', () => {
+  const archive = { ...input, name: 'hour.gz', profile: 'log-archive' as const };
+  const entry = { name: 'hour.gz', order: 1, lineCount: 1, inflatedBytes: 3, sha256: 'a'.repeat(64) };
+  const data = { ...file, name: archive.name, mimeType: 'application/gzip', sha256: 'b'.repeat(64), archiveEntries: [entry] };
+
+  it('uses the archive endpoint and accepts compressed digest and entry metadata', async () => {
+    const upload = fakeUploadXhr(() => json({ ...success, data }));
+    const { adapter } = await ready(() => json(success));
+    expect(await adapter.uploadFile!(archive)).toMatchObject({ outcome: 'ok', data });
+    expect(upload.calls).toMatchObject([{ url: 'http://localhost/api/v1/platform/files/log-archive' }]);
+  });
+
+  it.each([
+    ['unsafe path', { archiveEntries: [{ ...entry, name: '../log.txt' }] }],
+    ['aggregate inflated cap', { archiveEntries: Array.from({ length: 17 }, (_, index) => ({
+      ...entry, name: `${index}.txt`, order: index + 1, inflatedBytes: LOG_ARCHIVE_ENTRY_MAX_BYTES,
+    })) }],
+    ['compressed archive cap', { size: UPLOAD_FILE_MAX_BYTES_BY_PROFILE['log-archive'] + 1 }],
+  ] as const)('rejects an archive receipt that violates the shared policy (%s)', async (_label, invalid) => {
+    fakeUploadXhr(() => json({ ...success, data: { ...data, ...invalid } }));
+    const { adapter } = await ready(() => json(success));
+    expect(await adapter.uploadFile!(archive)).toMatchObject({ outcome: 'unknown', message: 'invalid_response' });
+  });
+
+  it.each([
+    { ...data, archiveEntries: undefined },
+    { ...data, archiveEntries: [{ ...entry, order: 2 }] },
+    { ...data, sha256: undefined },
+  ])('rejects a success response with missing or invalid archive metadata', async invalid => {
+    fakeUploadXhr(() => json({ ...success, data: invalid }));
+    const { adapter } = await ready(() => json(success));
+    expect(await adapter.uploadFile!(archive)).toMatchObject({ outcome: 'unknown', message: 'invalid_response' });
   });
 });

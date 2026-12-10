@@ -4,7 +4,7 @@ Zod wire-contract schemas and JSON Schema 2020-12 artifacts. [ADR-0096](https://
 
 ## Editing schemas
 
-- Production `src/**` imports `zod` (exact version in package.json, using `zod/v4`) and the relative result-vocabulary source emitted by `tsconfig.runtime.json`. Test files alone may import `@ap/contracts`, its `@ap/contracts/build` entry, its `vocab.json` and the shared stored-panel cases `@ap/contracts/testing/saved-view-panels`.
+- Production `src/**` imports `zod` (exact version in package.json, using `zod/v4`) and the relative result vocabulary and log-archive policy emitted by `tsconfig.runtime.json`. Test files alone may import `@ap/contracts`, its `@ap/contracts/build` entry, its `vocab.json` and the shared stored-panel cases `@ap/contracts/testing/saved-view-panels`.
 - Keep schema-owned vocabulary lists in `src/vocab.ts`. `vocab.test.ts` and type-equivalence tests bind them to the contracts vocabulary. Open app-owned permissions remain strings (ADR-0072).
 - Schemas are the intended source, but until the first Node runtime tarball consumer the existing hand-written `@ap/contracts` types stay and `equivalence.test.ts` must prove equality under `tsc`. Its test-only `Wire<T>` removes readonly modifiers; endpoint declarations also normalize Permission brands, turn paramKeys into key lists, and drop phantom `_types`. A remaining mismatch is a blocker: report it instead of weakening either representation.
 - Keep `.readonly()` out of schemas: it adds JSON Schema `readOnly` metadata. Retain field-comment semantics, including present sourceLogicVersions being non-empty, distinct, non-empty strings.
