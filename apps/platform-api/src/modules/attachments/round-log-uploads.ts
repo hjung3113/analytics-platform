@@ -1,5 +1,5 @@
 import {
-  applyRoundLogTotals, LOG_ARCHIVE_MAX_BYTES, roundLogUpload, type LogArchiveEntry, type RoundLogInspectRow,
+  LOG_ARCHIVE_MAX_BYTES, roundLogBudgetCutoff, roundLogRefusal, roundLogUpload, type LogArchiveEntry, type RoundLogInspectRow,
 } from '@ap/contract-schemas/log-archive-inspector';
 import { sql } from 'drizzle-orm';
 
@@ -11,7 +11,8 @@ type Candidate = {
   name: string | null;
   size_bytes: string | number | null;
   sha256: string | null;
-  archive_entries: LogArchiveEntry[] | null;
+  files: number | null;
+  inflated_bytes: string | null;
   intake_profile: string | null;
   linked: boolean;
   owned: boolean;
@@ -39,30 +40,57 @@ export async function readRoundLogUploads(
       select clock_timestamp() - interval '24 hours' as oldest
       from owned having count(*) >= 0
     )
-    select id, name, size_bytes, sha256, archive_entries, intake_profile, linked, true as owned
+    select id, name, size_bytes, sha256,
+           jsonb_array_length(archive_entries) as files,
+           case when not linked and size_bytes <= ${LOG_ARCHIVE_MAX_BYTES} then coalesce(
+             (select sum((entry->>'inflatedBytes')::bigint) from jsonb_array_elements(archive_entries) as entries(entry)), 0
+           ) end as inflated_bytes,
+           intake_profile, linked, true as owned
     from owned
     where archived_at is null and (parent_kind is not null or created_at > (select oldest from cutoff))
     union all
-    select id, null, null, null, null, null, false, false
+    select id, null, null, null, null, null, null, false, false
     from voc.voc_attachments
     where id = any(${sql.param(ids)}::uuid[])
       and storage_key like ${workspace} and uploaded_by_actor_id <> ${actor.actor_id}
       and archived_at is null and (parent_kind is not null or created_at > (select oldest from cutoff))
   `);
   const byId = new Map(rows.map(row => [row.id, row]));
-  return applyRoundLogTotals(ids.map((id, index): RoundLogInspectRow => {
+  const candidates = ids.map((id, index) => {
     const row = byId.get(id);
-    const refuse = (code: string): RoundLogInspectRow => ({
-      attachmentId: id, ok: false, fileName: null, archiveSha256: null, entries: [], totals: null,
-      error: { path: ['attachmentIds', String(index)], code },
-    });
+    const refuse = (code: string) => roundLogRefusal(id, index, code);
     if (!row) return refuse('not_found');
     if (!row.owned) return refuse('forbidden');
     if (row.linked) return refuse('not_unlinked');
     if (row.intake_profile !== 'log-archive') return refuse('wrong_profile');
-    if (!row.archive_entries || !row.sha256 || row.name === null) return refuse('not_found');
-    const size = Number(row.size_bytes);
-    if (size > LOG_ARCHIVE_MAX_BYTES) return refuse('too_large');
-    return { ...roundLogUpload(id, row.name, row.sha256, size, row.archive_entries), ok: true, error: null };
-  }));
+    if (row.files === null || !row.sha256 || row.name === null) return refuse('not_found');
+    const bytes = Number(row.size_bytes);
+    if (bytes > LOG_ARCHIVE_MAX_BYTES) return refuse('too_large');
+    return {
+      ok: true as const, attachmentId: id, fileName: row.name, archiveSha256: row.sha256,
+      totals: { files: row.files, bytes, inflatedBytes: Number(row.inflated_bytes) },
+    };
+  });
+
+  const cutoff = roundLogBudgetCutoff(candidates.map(row => row.totals));
+  const acceptedIds = candidates.slice(0, cutoff).flatMap(row => row.ok ? [row.attachmentId] : []);
+  // The prefix was budgeted before transferring JSON. Open still holds the original locks and
+  // inspect can use the same immutable manifests, unless a concurrent purge removed the row.
+  const manifests = new Map<string, LogArchiveEntry[]>();
+  if (acceptedIds.length) {
+    const { rows } = await db.execute<{ id: string; archive_entries: LogArchiveEntry[] }>(sql`
+      select id, archive_entries
+      from voc.voc_attachments
+      where id = any(${sql.param(acceptedIds)}::uuid[])
+        and storage_key like ${workspace} and uploaded_by_actor_id = ${actor.actor_id}
+    `);
+    for (const row of rows) manifests.set(row.id, row.archive_entries);
+  }
+  return candidates.map((row, index): RoundLogInspectRow => {
+    if (index >= cutoff) return roundLogRefusal(row.attachmentId, index, 'log_total_too_large');
+    if (!row.ok) return row;
+    const entries = manifests.get(row.attachmentId);
+    if (!entries) return roundLogRefusal(row.attachmentId, index, 'not_found');
+    return { ...roundLogUpload(row.attachmentId, row.fileName, row.archiveSha256, row.totals, entries), ok: true, error: null };
+  });
 }

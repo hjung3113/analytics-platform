@@ -623,6 +623,8 @@ Upload profile `log-archive`: extensions `.gz`, `.zip`, 32 MiB per file (`UPLOAD
 
 `roundLogFiles` returns no bytes and writes no audit row. Reading bytes (download, preview, worker read) goes through the attachments read gate `admitRead` and writes one `attachment_read` row first (parent kind `validation_round_log`, Round id, `via`); a failed audit fails the read.
 
+Inspect and open judge the Round budget from per-attachment entry counts and byte totals projected in SQL for the whole batch. They read full manifests only for eligible uploads before the first budget refusal, in a prefix bounded by the 1,000-entry Round limit. The first upload that exceeds any limit and all subsequent rows report `log_total_too_large`.
+
 ### Writes
 
 | Action | `input` | Concurrency |

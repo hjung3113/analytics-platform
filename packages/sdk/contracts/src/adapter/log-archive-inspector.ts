@@ -5,7 +5,7 @@ import {
 } from './log-archive.js';
 
 export { ROUND_LOG_MAX_FILES, ROUND_LOG_MAX_COMPRESSED_BYTES, LOG_ARCHIVE_TOTAL_MAX_BYTES,
-  applyRoundLogTotals, roundLogFiles, roundLogSampleSet, roundLogUpload, type RoundLogInspectRow, type RoundLogUpload } from './log-archive.js';
+  roundLogBudgetCutoff, roundLogFiles, roundLogRefusal, roundLogSampleSet, roundLogUpload, type RoundLogInspectRow, type RoundLogUpload } from './log-archive.js';
 export { LOG_ARCHIVE_ENTRY_MAX_BYTES, LOG_ARCHIVE_MAX_BYTES, LOG_ARCHIVE_MIME_TYPES, logArchiveExtension } from './log-archive.js';
 export type { LogArchiveEntry, LogArchiveInspection, LogArchiveRefusal } from './log-archive.js';
 

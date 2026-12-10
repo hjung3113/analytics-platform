@@ -5,8 +5,8 @@
  * key (a forged `userId`, `author`, `at`) rejects the call.
  */
 import { DATA_FILE_MIME_TYPES, DATA_FILE_SNIFF_BYTES, dataFileContentMismatch, dataFileExtension, sha256Hex, PEOPLE_LOOKUP_MAX, UPLOAD_FILE_MAX_BYTES_BY_PROFILE, PREFERENCE_KEYS_MAX, PREFERENCE_KEY_PATTERN, PREFERENCE_REQUEST_MAX_BYTES, PREFERENCE_VALUE_MAX_BYTES, PortError } from '@ap/contracts';
-import { applyRoundLogTotals, LOG_ARCHIVE_MIME_TYPES,
-  logArchiveExtension, roundLogUpload, type LogArchiveEntry, type RoundLogInspectRow } from '@ap/contracts';
+import { LOG_ARCHIVE_MIME_TYPES,
+  logArchiveExtension, roundLogBudgetCutoff, roundLogRefusal, roundLogUpload, type LogArchiveEntry, type RoundLogInspectRow } from '@ap/contracts';
 import { inspectLogArchive } from './log-archive';
 import type { ActionResponse, ApiResponse, DeleteNoticeInput, FieldError, GroupMember, JsonValue, Notice, NoticeListPage, PreferencesImport, PreferencesPatch, PreferencesSnapshot, RestoreNoticeInput, SaveNoticeInput, UploadFileInput, UploadFileProfile, UploadedFile } from '@ap/contracts';
 import { checkScope, getRole, getScenario, nextCorrelation, defaultDelay, sleep } from '../server';
@@ -324,11 +324,8 @@ export function readUploadAs(role: RoleId, id: string, profile?: UploadFileProfi
 
 /** Inspect the immutable staged metadata from mock intake. Ownership and claims are shared with the other upload consumers. */
 export function inspectStagedRoundLogs(role: RoleId, ids: string[]): { rows: RoundLogInspectRow[] } {
-  const rows = ids.map((id, index): RoundLogInspectRow => {
-    const refuse = (code: string): RoundLogInspectRow => ({
-      attachmentId: id, fileName: null, archiveSha256: null, ok: false, entries: [], totals: null,
-      error: { path: ['attachmentIds', String(index)], code },
-    });
+  const candidates = ids.map((id, index) => {
+    const refuse = (code: string) => roundLogRefusal(id, index, code);
     const content = uploadContents.get(id);
     const file = uploads.find(upload => upload.id === id);
     const claimed = claimedUploads.has(id);
@@ -338,9 +335,18 @@ export function inspectStagedRoundLogs(role: RoleId, ids: string[]): { rows: Rou
     if (claimed) return refuse('not_unlinked');
     if (content.profile !== 'log-archive') return refuse('wrong_profile');
     if (!file.sha256 || !file.archiveEntries) return refuse('not_found');
-    return { ...roundLogUpload(id, file.name, file.sha256, file.size, file.archiveEntries), ok: true, error: null };
+    const entries = file.archiveEntries;
+    return {
+      ok: true as const, attachmentId: id, fileName: file.name, archiveSha256: file.sha256, entries,
+      totals: { files: entries.length, bytes: file.size, inflatedBytes: entries.reduce((sum, entry) => sum + entry.inflatedBytes, 0) },
+    };
   });
-  return { rows: applyRoundLogTotals(rows) };
+  const cutoff = roundLogBudgetCutoff(candidates.map(row => row.totals));
+  return { rows: candidates.map((row, index): RoundLogInspectRow => {
+    if (index >= cutoff) return roundLogRefusal(row.attachmentId, index, 'log_total_too_large');
+    if (!row.ok) return row;
+    return { ...roundLogUpload(row.attachmentId, row.fileName, row.archiveSha256, row.totals, row.entries), ok: true, error: null };
+  }) };
 }
 
 /** Synchronous attach handlers call this after validating the entire batch. Archive does not release a claim. */

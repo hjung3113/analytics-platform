@@ -391,6 +391,59 @@ describe.skipIf(!appUrl || !migrateUrl || !workspace)('received Round logs over 
     expect(await open(id, ...ids)).toMatchObject({ outcome: 'ok' });
   }, 15_000);
 
+  describe.each(['compressed', 'inflated'] as const)('%s Round byte budget', budget => {
+    const mib = 1024 * 1024;
+
+    async function boundaryUploads() {
+      // Seed plausible stored metadata without allocating or uploading gigabytes of fixture data.
+      const compressed = budget === 'compressed';
+      const sizes = compressed
+        ? [...Array.from({ length: 31 }, () => 32 * mib), 31 * mib, mib]
+        : Array.from({ length: 16 }, () => mib);
+      const atLimit = sizes.map(() => randomUUID());
+      const extraByte = randomUUID();
+      const rows = atLimit.map((id, index) => ({
+        id, storage_key: `${workspace}/${id}/received.zip`,
+        size_bytes: defined(sizes[index], 'stored archive size'),
+        inflated_bytes: compressed ? mib : 128 * mib,
+      }));
+      rows.push({
+        id: extraByte, storage_key: `${workspace}/${extraByte}/received.zip`,
+        size_bytes: compressed ? mib + 1 : mib,
+        inflated_bytes: compressed ? mib : 1,
+      });
+      await sql(`insert into voc.voc_attachments (id,name,size_bytes,mime_type,storage_key,uploaded_by_actor_id,intake_profile,sha256,archive_entries)
+        select id, 'received.zip', size_bytes, 'application/zip', storage_key, $2::uuid, 'log-archive', repeat('a', 64),
+          jsonb_build_array(jsonb_build_object('name','log.txt','order',1,'sha256',repeat('b', 64),'lineCount',1,'inflatedBytes',inflated_bytes))
+        from jsonb_to_recordset($1::jsonb) as fixture(id uuid, storage_key text, size_bytes bigint, inflated_bytes bigint)`,
+      [JSON.stringify(rows), actorId]);
+      return { atLimit, overLimit: compressed ? [...atLimit.slice(0, -1), extraByte] : [...atLimit, extraByte], extraByte };
+    }
+
+    it('inspect accepts the limit and refuses one byte over', async () => {
+      const { atLimit, overLimit, extraByte } = await boundaryUploads();
+      expect(await read('roundLogInspect', { attachmentIds: atLimit })).toMatchObject({
+        outcome: 'ok', data: { rows: atLimit.map(attachmentId => ({ attachmentId, ok: true })) },
+      });
+      expect(await read('roundLogInspect', { attachmentIds: overLimit })).toMatchObject({
+        outcome: 'ok', data: { rows: [
+          ...overLimit.slice(0, -1).map(attachmentId => ({ attachmentId, ok: true })),
+          { attachmentId: extraByte, ok: false, error: { code: 'log_total_too_large' } },
+        ] },
+      });
+    });
+
+    it('open accepts the limit and refuses one byte over', async () => {
+      const { atLimit, overLimit } = await boundaryUploads();
+      const id = await freshProject();
+      expect(await open(id, ...overLimit)).toMatchObject({
+        outcome: 'invalid', fieldErrors: [{ path: ['projectId'], code: 'log_total_too_large' }],
+      });
+      expect((await sql('select id from log_lifecycle.validation_round where project_id = $1', [id])).rows).toEqual([]);
+      expect(await open(id, ...atLimit)).toMatchObject({ outcome: 'ok' });
+    });
+  });
+
   it.each(['archive_entries', 'sha256'] as const)('rejects app-role changes to a stored %s', async column => {
     const file = await stage('received.gz', gzipSync(log));
     const value = column === 'archive_entries' ? 'null' : "repeat('a', 64)";

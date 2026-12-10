@@ -73,36 +73,37 @@ export type RoundLogInspectRow =
   | (RoundLogUpload & { ok: true; error: null })
   | { attachmentId: string; fileName: null; archiveSha256: null; ok: false; entries: []; totals: null; error: { path: string[]; code: string } };
 
-export function roundLogUpload(attachmentId: string, fileName: string, archiveSha256: string, bytes: number, entries: LogArchiveEntry[]): RoundLogUpload {
+export function roundLogUpload(attachmentId: string, fileName: string, archiveSha256: string, totals: RoundLogUpload['totals'], entries: LogArchiveEntry[]): RoundLogUpload {
   return {
     attachmentId, fileName, archiveSha256,
     entries: entries.map(({ name, sha256, lineCount, inflatedBytes, order }) => ({
       entryName: name, contentSha256: sha256, lineCount, byteCount: inflatedBytes, order,
     })),
-    totals: { files: entries.length, bytes, inflatedBytes: entries.reduce((sum, entry) => sum + entry.inflatedBytes, 0) },
+    totals,
   };
 }
 
-/** The first row over the Round budget and all following rows refuse the batch. */
-export function applyRoundLogTotals(rows: RoundLogInspectRow[]): RoundLogInspectRow[] {
+export function roundLogRefusal(attachmentId: string, index: number, code: string): Extract<RoundLogInspectRow, { ok: false }> {
+  return {
+    attachmentId, ok: false, fileName: null, archiveSha256: null, entries: [], totals: null,
+    error: { path: ['attachmentIds', String(index)], code },
+  };
+}
+
+/** Index of the first row that would exceed the Round budget, or the end of the batch. */
+export function roundLogBudgetCutoff(totals: readonly (RoundLogUpload['totals'] | null)[]): number {
   let files = 0;
   let bytes = 0;
   let inflatedBytes = 0;
-  let exhausted = false;
-  return rows.map((row, index) => {
-    if (!exhausted && row.ok) {
-      files += row.totals.files;
-      bytes += row.totals.bytes;
-      inflatedBytes += row.totals.inflatedBytes;
-      exhausted = files > ROUND_LOG_MAX_FILES || bytes > ROUND_LOG_MAX_COMPRESSED_BYTES ||
-        inflatedBytes > LOG_ARCHIVE_TOTAL_MAX_BYTES;
-    }
-    if (!exhausted) return row;
-    return {
-      attachmentId: row.attachmentId, ok: false, fileName: null, archiveSha256: null, entries: [], totals: null,
-      error: { path: ['attachmentIds', String(index)], code: 'log_total_too_large' },
-    };
-  });
+  for (const [index, row] of totals.entries()) {
+    if (!row) continue;
+    files += row.files;
+    bytes += row.bytes;
+    inflatedBytes += row.inflatedBytes;
+    if (files > ROUND_LOG_MAX_FILES || bytes > ROUND_LOG_MAX_COMPRESSED_BYTES ||
+        inflatedBytes > LOG_ARCHIVE_TOTAL_MAX_BYTES) return index;
+  }
+  return totals.length;
 }
 
 export function roundLogFiles(uploads: RoundLogUpload[]) {
