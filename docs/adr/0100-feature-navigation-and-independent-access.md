@@ -63,6 +63,6 @@ F만, C만, 둘 다, 둘 다 아님, 개인 메뉴만 가진 경우가 모두 �
 | [ADR-0028](0028-workspace-shell-launcher-pinned-feedbackops-global-utilities.md) | FeedbackOps를 별도 업무 시스템 행·`features:access` 입장 공간으로 두는 배치 |
 | [ADR-0070](0070-global-features-platform-menu-and-voc-drawer.md) | 내 Task가 FeedbackOps 공간에 있다는 배치와 `내 활동` 구성(다섯 항목·이름·순서) |
 | [ADR-0081](0081-feedbackops-operator-screens-platform-frame.md) | 운영 화면이 FeedbackOps 공간의 그룹이라는 배치, 결정 4의 사이드바 `목록 범위`를 공간 단위로 켜는 규칙(이미 #1099b가 carry 선언을 대체) |
-| [kernel §9.1](../contract/kernel/09-information-architecture.md#91-업무-시스템-decided-2026-09-26) | FeedbackOps 업무 시스템 항목과 공간이 슬롯을 켠다는 서술 |
+| [kernel §9.1](../contract/kernel/09-information-architecture.md#91-업무-시스템-decided) | FeedbackOps 업무 시스템 항목과 공간이 슬롯을 켠다는 서술 |
 
 추가 근거: 사용자 결정 [#1099](https://github.com/hjung3113/analytics-platform/issues/1099), 실제 앱 B Artifact `EsmZqGJNyhWq1UiL3LYJVf`. 건드리지 않는 것: 인프라·API 프록시·환경·DB(#1100), 문서 트리 이동(#1101), lint 엔진(#1102).

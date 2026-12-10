@@ -1,4 +1,4 @@
-### 페이지 조건 레이어 (Candidate, #2337; 필드명 Candidate)
+### 페이지 조건 레이어 (Candidate; 필드명 Candidate)
 
 `MenuMeta.pageConditions`는 메뉴 소유 페이지 조건을 JSON으로 선언한다. `categories` 선언 순서가 레이어·요약 순서다. 범주는 `{ id, label: Text, disabled?: { reason: Text }, required?: true, kind }`이며 id는 `^[a-z][a-zA-Z0-9]*$`다. 선택적 `sections: { id, label: Text, categories: string[] }[]`는 범주 id의 시각적 묶음만 선언한다. `disabled`는 표시하되 편집하지 않는 상태다. 관리·카탈로그는 기존 표 필터 계약을 따르므로 이 선언을 받지 않는다.
 

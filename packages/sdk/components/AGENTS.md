@@ -13,7 +13,7 @@ Platform Component layer (06 §13), chart contract (§16) and page archetype ske
 
 ### Matrix
 
-- Reuse table size and page-bound registration. `TreeMatrix` has no built-in filter or toolbar (#2523): consumers build the filter line outside the matrix with `FilterLine` ([Components §13](../../../docs/contract/components.md#treematrix--서버-윈도-트리-행렬-decided-adr-0169-1768) «필터»). Keep `table/*` unchanged when extending the matrix. `MatrixLevelOrder` uses the table column-list primitives; the consumer stores its page key and the server regroups.
+- Reuse table size and page-bound registration. `TreeMatrix` has no built-in filter or toolbar (#2523): consumers build the filter line outside the matrix with `FilterLine` ([Components §13](../../../docs/contract/components/13-11-treematrix.md#treematrix--서버-윈도-트리-행렬-decided-adr-0169) «필터»). Keep `table/*` unchanged when extending the matrix. `MatrixLevelOrder` uses the table column-list primitives; the consumer stores its page key and the server regroups.
 - `MatrixEmphasisBar`, the row editor and `sameValueRule` share transient typed rules. Only matching column ids survive window changes; change `generation` on session/Scope/query-order changes to clear these and pending focus. Never persist emphasis. Tests live in `matrix/__tests__/`.
 
 ## Page archetypes
@@ -21,7 +21,7 @@ Platform Component layer (06 §13), chart contract (§16) and page archetype ske
 ### `archetypes/PlatformPage.tsx` — page top level
 
 - The body is identified by `data-platform-page-content` (excludes header, global Context, page extension; the Scope gate renders inside it). Contract checks use this stable hook, not style classes.
-- The page conditions follow [layout §12.2](../../../docs/contract/layout.md#122-analysis-workspace) (#3742).
+- The page conditions follow [layout §12.2](../../../docs/contract/layout/12-02-analysis-workspace.md#122-analysis-workspace) (#3742).
 
 - In pane mode, do not mount the protected body while denied or validating.
 
@@ -60,7 +60,7 @@ Platform Component layer (06 §13), chart contract (§16) and page archetype ske
 - **CMP-18** · `packages/sdk/components/src/file-attach/useFileAttachments.tsx` · A saved draft respects current file state. For a confirmed archived file, show a removable, inert citation tombstone without a filename · check: `pnpm --filter @ap/components exec vitest run src/file-attach/__tests__/FileAttachmentRegion.test.tsx && pnpm --filter @ap/menu-log-models exec vitest run src/pages/__tests__/LifecyclePage.issue-files.host.test.tsx`
 - **CMP-23** · `packages/sdk/components/src/messages.ts` · Write limit messages with placeholders such as `{groups}`, `{limit}` or `{count}`. Pass the formatted contract constant at the call site to keep the displayed limit aligned with enforcement. · check: `packages/sdk/components/src/table/__tests__/PlatformDataTable.groupLimitMessage.test.tsx`
 - **CMP-10** · `packages/sdk/components/src/status-change/StatusChangeControl.tsx` · Hold the submit guard across the caller’s pending submission until settlement to prevent duplicate writes. · check: `packages/sdk/components/src/status-change/__tests__/StatusChangeControl.test.tsx`
-- **CMP-13** · `packages/sdk/components/src/StateView.tsx` · Keep table `emptyBody` and fold refused filter-option traces. See [Components §19](../../../docs/contract/components.md#19-loading--empty--error-taxonomy) for outcome traces. · check: `pnpm --filter @ap/components exec vitest run src/table/__tests__/PlatformDataTable.outcome-scope.test.tsx src/table/__tests__/PlatformDataTable.filterEditor.test.tsx`
+- **CMP-13** · `packages/sdk/components/src/StateView.tsx` · Keep table `emptyBody` and fold refused filter-option traces. See [Components §19](../../../docs/contract/components/19-01-rules.md#19-loading--empty--error-taxonomy) for outcome traces. · check: `pnpm --filter @ap/components exec vitest run src/table/__tests__/PlatformDataTable.outcome-scope.test.tsx src/table/__tests__/PlatformDataTable.filterEditor.test.tsx`
 - **CMP-17** · `packages/sdk/components/src/archetypes/PlatformPage.tsx` · Verify both header tooltip portals clear the sticky query bar. Keep description text, including unbroken tokens, wrapped within the viewport and show the full title uncut. · check: `pnpm --filter @ap/components exec vitest run src/archetypes/__tests__/PlatformPage.header-yield.test.tsx src/archetypes/__tests__/PlatformPage.scope.test.tsx -t "outside the page"`
 - **CMP-22** · `packages/sdk/components/src/drawer/DetailDrawer.tsx` · Recover only lost focus. Preserve native Tab, Shift+Tab and click destinations even when blur removes the outgoing control or a child. · check: `apps/platform-e2e/tests/detail-drawer-tab-loop.spec.ts`
 

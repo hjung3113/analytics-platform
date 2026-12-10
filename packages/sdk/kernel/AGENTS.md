@@ -8,7 +8,7 @@ Platform Kernel runtime (contract/kernel.md §4). It knows neither the menu list
 - Reach the server and session only through `adapter`. A session is a synchronous snapshot plus `subscribe`; on a change notice raise the revision to hide earlier results. `adapter.test.tsx` pins this invalidation contract: change the test first.
 - When changing Registry validation, add a failing case to `registry.test.ts`. Tests use fixture Registries only and never import real menus (a test needing real menus is an app integration test).
 - When adding a port method, fix the test adapter defaults here in the same PR.
-- Add a slot to `PlatformSlots` only when [Shell Slots §8](../../../docs/contract/layout.md#8-shell-slots) grounds it.
+- Add a slot to `PlatformSlots` only when [Shell Slots §8](../../../docs/contract/layout/08-00-shell-slots.md#8-shell-slots) grounds it.
 
 ## Registry (`registry.ts`, `module.ts`, `module-host.ts`)
 
@@ -29,7 +29,7 @@ Platform Kernel runtime (contract/kernel.md §4). It knows neither the menu list
 
 - For the board address handoff, follow [SHL-09](../shell/AGENTS.md#invariants).
 
-- Before changing address, page keys, Back/Forward or short-state URLs, read [the URL contract](../../../docs/contract/kernel.md#64-url-계약-decided-필드명enum-문자열은-candidate). Keep long and short address modes aligned.
+- Before changing address, page keys, Back/Forward or short-state URLs, read [the URL contract](../../../docs/contract/kernel/06-05-url-contract.md#64-url-계약-decided-필드명enum-문자열은-candidate). Keep long and short address modes aligned.
 - State-address writes and copy confirmations belong to the session generation and Registry policy that initiated them.
 - Strip `returnTo` from persisted recents and space-last and from query-history normalization. Hidden return data is local-only and fails closed if storage fails.
 - Keep the unsaved-navigation guard and `history.state.apIdx` in step with links and the shell confirmation UI ([ADR-0115](../../../docs/adr/0115-kernel-navigation-guard-for-unsaved-edits.md)). Gate `useSessionDraft` restore on confirmed identity and discard after save.
@@ -43,7 +43,7 @@ Platform Kernel runtime (contract/kernel.md §4). It knows neither the menu list
 
 - Root `usePlatform()` narrows the same runtime value to the menu surface `MenuPlatform` (a `Pick` in `platform.tsx`). When a menu needs a `HostPlatform` field, promote that field to `MenuPlatform`; never grant host import. `adapter` stays on the menu surface (console and audit ports, my-activity session generation).
 - `useSavedViews.tsx` — host saved-view hook (`@ap/kernel/host`, §21), the single gateway for shell store writes. Keep the write lifecycle and selected-version policy here. For delete Undo, `remove` forwards the receipt and `restore` uses the captured store after selector unmount. A confirmed delete or restore refreshes the active selector's lists even if the initiating selector was replaced within the same session. `update` forwards a raw patch and `expectedVersion`; `saveToSelected` captures applied conditions and keeps the stored fields and page keys the menu does not support, plus an unchanged relative period (`overwritePatch` in `restore.ts`). Test: `__tests__/useSavedViews.test.tsx`.
-- Copy rule: [components §23](../../../docs/contract/components.md#23-design-tokens), #2174.
+- Copy rule: [components §23](../../../docs/contract/components/23-design-tokens.md#23-design-tokens), #2174.
 
 ## Verification
 

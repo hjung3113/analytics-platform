@@ -2,7 +2,7 @@
 
 여러 도메인에서 동일한 플랫폼 의미를 갖는 컴포넌트다.
 
-#### FileAttachButton (#3807)
+#### FileAttachButton
 
 `FileAttachButton`의 호출자는 `profile: UploadFileProfile`, 허용하는 확장자 목록 `accept`(`['.csv', '.batch.json']` 등), 서버가 보관한 파일을 받을 `onUploaded(file: UploadedFile)`을 선언한다. 호출자가 업로드 권한과 저장한 파일을 레코드에 연결하는 동작을 맡는다. `multiple`을 켜면 여러 파일을 한 번에 고를 수 있고 각 파일은 자기 멱등 키로 전송한다. 선택 `label`의 기본값은 «파일 첨부»/«Attach file»이다. `disabled`는 새 선택과 재시도를 막고, `disabledReason`은 버튼 옆과 접근성 설명에 표시한다.
 

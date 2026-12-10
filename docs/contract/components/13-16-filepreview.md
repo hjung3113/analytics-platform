@@ -1,4 +1,4 @@
-### FilePreview (#3807)
+### FilePreview
 
 - 소비자는 `file: { id, name, sizeBytes }`, `open`과 `onOpenChange`, `fetchWindow(request, signal)`을 선언한다. 조회 함수는 현재 세션·Scope의 권한을 적용하고 `@ap/contracts`의 미리보기 응답 또는 오류 코드를 반환한다. 로더가 접근 거부를 확정한 경우 `forbidden` 또는 `preview.not_found`를 반환한다. 세션·Scope·조회 대상이 바뀌면 소비자가 미리보기를 닫거나 React `key`를 바꾼다. 파일·시트·읽기 설정을 바꾸거나 닫으면 진행 중인 요청을 취소하고 늦은 응답을 버린다.
 - 직전 텍스트 응답에 `resume`이 있으면 `FilePreview`는 `from: nextFrom`으로 바로 이어 읽는 요청에만 토큰을 붙인다. 인용 위치로 처음 열기, 읽은 구간 다시 읽기, 실패한 구간 재시도에는 `resume`을 생략한다. 로더는 토큰을 요청 본문으로 그대로 전달하고 URL·저장소·로그에는 남기지 않는다.

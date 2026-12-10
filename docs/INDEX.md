@@ -22,7 +22,7 @@
 
 | 작업 | 1. 계약 | 2. 폴더 지침 | 3. 코드 |
 | --- | --- | --- | --- |
-| 패널 빌려주기·원본 메뉴에서 열기 | [Kernel §5 패널 빌려주기](contract/kernel/05-01-panel-declaration.md#패널-빌려주기-s2-2490) | [kernel](../packages/sdk/kernel/AGENTS.md) | `packages/sdk/kernel/src/registry/LentPanel.tsx` |
+| 패널 빌려주기·원본 메뉴에서 열기 | [Kernel §5 패널 빌려주기](contract/kernel/05-01-panel-declaration.md#패널-선언-candidate) | [kernel](../packages/sdk/kernel/AGENTS.md) | `packages/sdk/kernel/src/registry/LentPanel.tsx` |
 | 패널 추가·패널 설정 서랍·따라가기/붙잡기 | [차트 §16 종류별 상호작용](contract/chart/16-05-interaction-by-chart-type.md#종류별-상호작용) | [components](../packages/sdk/components/AGENTS.md) | `packages/sdk/components/src/workspace/PanelSettingsDrawer.tsx` |
 | 코어 서버 시간 도메인 판정 | [Kernel §6.3](contract/kernel/06-04-time-contract.md#ctx-time) | [platform-api](../apps/platform-api/AGENTS.md) | `apps/platform-api/src/modules/menu-dispatch/time-domain.ts` |
 | 코어 서버 배포판 실행·업그레이드·롤백 | [배포판 실행 안내](../ops/platform-api/docs/release/run-guide.md) | [운영 도구](../ops/platform-api/README.md) | `ops/platform-api/scripts/release` |
@@ -46,7 +46,7 @@
 | 로그 지식 허브 카탈로그·모델·Item | [로그 지식 허브 설계와 결정 색인](design/features/log-knowledge-hub/README.md) | [platform-api](../apps/platform-api/AGENTS.md) | `apps/platform-api/src/modules/log-knowledge` |
 | 로그 지식 통합 검색 | [통합 검색 설계](design/features/log-knowledge-search/README.md) | [menus](../menus/AGENTS.md) | `menus/log-dev/log-knowledge/src` |
 | 작업자 입력 전달·검증 진단 리포트·사람 등록 항목 | [API 상세·Open decisions](architecture/platform-api/api/log-lifecycle.md) | [platform-api](../apps/platform-api/AGENTS.md) | `apps/platform-api/src/modules/log-lifecycle`(미구현 범위는 설계 `design/features/log-lifecycle/`) |
-| 쓰기 폼·제자리 편집·되돌리기 | [Components §13 입력·수정 계약](contract/components/13-19-00-input-edit-contract.md#입력수정-계약-decided-adr-0183-3764) | [ui](../packages/sdk/ui/AGENTS.md) | `packages/sdk/ui/src/forms/FormSurface.tsx` |
+| 쓰기 폼·제자리 편집·되돌리기 | [Components §13 입력·수정 계약](contract/components/13-19-00-input-edit-contract.md#입력수정-계약-decided-adr-0183) | [ui](../packages/sdk/ui/AGENTS.md) | `packages/sdk/ui/src/forms/FormSurface.tsx` |
 | VF 검토(화면 «로그 검증»)·로그 검증 규칙·테스트 데이터셋 | [설계 §14 VF 검토](design/features/log-lifecycle/README.md#14-vf-검토) | [menus](../menus/AGENTS.md) | `menus/log-dev/log-models/src` |
 | 설비 시각화(EV) 흡수 | [ADR-0132](adr/0132-eqv-merges-into-platform.md) | [packages/eqv](../packages/eqv/AGENTS.md) | `packages/eqv` |
 | 개선 아이템 | [개선 아이템 설계](design/features/improvement-items.md) | [platform](../platform/AGENTS.md) | `platform/improvement-items/src` |

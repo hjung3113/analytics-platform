@@ -26,7 +26,8 @@
 //   - ignored: external schemes (http:, https:, mailto:, …), links inside fenced code blocks and
 //     inline code spans, symlinked *.md files (they duplicate their target).
 //   - every Markdown file under docs/contract/ is at most 20 KB, index files included (#4007).
-//   - every docs/contract/<name>/*.md § file is linked from its index docs/contract/<name>.md (#4007).
+//   - every Markdown file under docs/contract/ has no line over 1000 characters and no calendar date in its body
+//     text; dates are allowed inside code spans and fenced blocks (#4014).
 //
 // Exit status: 0 = no broken links, 1 = at least one broken link/anchor or oversized contract file, 2 = usage / git error.
 
@@ -37,6 +38,12 @@ import { isVendored, LOCAL_SCRATCH, scanLines } from './lib/markdown.mjs';
 
 const CONTRACT_DIR = 'docs/contract/';
 const CONTRACT_FILE_LIMIT_BYTES = 20 * 1024; // a brief can name a part an agent reads whole
+// p98 of the measured contract line lengths: a rule a person reads whole, and long lines were where decision history collected.
+const CONTRACT_LINE_LIMIT_CHARS = 1000;
+// A contract states its rules; the date a rule was decided is history (ADRs and git carry it). The target of a link is not body text:
+// it names a heading elsewhere, which may carry a date.
+const CALENDAR_DATE = /20\d\d-\d\d-\d\d/;
+const LINK_TARGET = /\]\([^)]*\)|(?:href|src)="[^"]*"/g;
 
 const DEFAULT_EXCLUDES = [
   'docs/adr/history/feedbackops/', // frozen FO decisions retain original relative links
@@ -221,6 +228,14 @@ function main() {
     const index = `docs/contract/${m[1]}.md`;
     const row = new RegExp(`\\]\\(${m[1]}\\/${m[2].replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\.md(?:#[^)]*)?\\)`);
     if (!tracked.has(index) || !row.test(readFileSync(path.join(root, index), 'utf8'))) broken.push({ file: index, line: null, target: file, reason: `not listed in ${index}` });
+  }
+  for (const file of contractFiles.filter((p) => /\.md$/i.test(p))) {
+    for (const { line, text, inFence } of scanLines(readFileSync(path.join(root, file), 'utf8'))) {
+      if (text.length > CONTRACT_LINE_LIMIT_CHARS) broken.push({ file, line, target: `line ${line} (${text.length} characters)`, reason: `over the ${CONTRACT_LINE_LIMIT_CHARS}-character limit for ${CONTRACT_DIR}` });
+      if (inFence) continue;
+      const date = CALENDAR_DATE.exec(blankCodeSpans(text).replace(LINK_TARGET, (s) => ' '.repeat(s.length)));
+      if (date) broken.push({ file, line, target: date[0], reason: `calendar date in body text of a ${CONTRACT_DIR} file` });
+    }
   }
   for (const file of mdFiles) {
     const abs = path.join(root, file);
