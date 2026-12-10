@@ -229,6 +229,7 @@ export const executionRequests = logLifecycleSchema.table(
     leaseExpiresAt: timestamp('lease_expires_at', { withTimezone: true }),
     lastHeartbeatAt: timestamp('last_heartbeat_at', { withTimezone: true }),
     cancelReason: text('cancel_reason'),
+    cancelledFrom: text('cancelled_from'),
     rowVersion: integer('row_version').notNull().default(1),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
@@ -261,6 +262,10 @@ export const executionRequests = logLifecycleSchema.table(
       sql`${t.subjectSampleManifestDigest} is null or ${t.subjectSampleManifestDigest} ~ '^[0-9a-f]{64}$'`,
     ),
     stateCheck: check('execution_request_state_check', sql`${t.state} in ${sql.raw(REQUEST_STATES)}`),
+    cancelledFromCheck: check(
+      'execution_request_cancelled_from_check',
+      sql`${t.cancelledFrom} is null or (${t.state} = 'cancelled' and ${t.cancelledFrom} in ('queued', 'claimed'))`,
+    ),
     priorityCheck: check('execution_request_priority_check', sql`${t.priority} between 0 and 2`),
     attemptsCheck: check(
       'execution_request_attempts_check',

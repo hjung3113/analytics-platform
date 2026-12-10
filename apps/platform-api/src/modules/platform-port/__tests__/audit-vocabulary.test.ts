@@ -69,6 +69,7 @@ describe('audit action map vs @ap/contracts AuditAction', () => {
     ['lifecycle.round.evidence_ref_attached', 'update'],
     ['lifecycle.request.created', 'create'],
     ['lifecycle.request.cancelled', 'retire'],
+    ['lifecycle.request.restored', 'update'],
     ['lifecycle.request.claimed', 'update'],
     ['lifecycle.request.result_submitted', 'update'],
     ['lifecycle.request.failed', 'update'],

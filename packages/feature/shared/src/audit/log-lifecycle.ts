@@ -21,6 +21,7 @@ export const LOG_LIFECYCLE_AUDIT_EVENT_TYPES = [
   'lifecycle.round.evidence_ref_attached',
   'lifecycle.request.created',
   'lifecycle.request.cancelled',
+  'lifecycle.request.restored',
   'lifecycle.request.claimed',
   'lifecycle.request.result_submitted',
   'lifecycle.request.failed',
@@ -136,6 +137,7 @@ export const lifecycleRequestCreatedDetailSchema = z
 export const lifecycleRequestCancelledDetailSchema = z
   .object({ roundId: z.string().uuid(), from: z.enum(['queued', 'claimed']) })
   .strict();
+export const lifecycleRequestRestoredDetailSchema = z.object({ roundId: z.string().uuid() }).strict();
 export const lifecycleRequestClaimedDetailSchema = z.object({ attemptNo: ATTEMPT_NO, immediate: z.boolean() }).strict();
 export const lifecycleRequestResultSubmittedDetailSchema = z
   .object({
@@ -262,6 +264,7 @@ export const LOG_LIFECYCLE_AUDIT_EVENT_DETAIL_SCHEMAS = {
   'lifecycle.round.evidence_ref_attached': lifecycleRoundEvidenceRefAttachedDetailSchema,
   'lifecycle.request.created': lifecycleRequestCreatedDetailSchema,
   'lifecycle.request.cancelled': lifecycleRequestCancelledDetailSchema,
+  'lifecycle.request.restored': lifecycleRequestRestoredDetailSchema,
   'lifecycle.request.claimed': lifecycleRequestClaimedDetailSchema,
   'lifecycle.request.result_submitted': lifecycleRequestResultSubmittedDetailSchema,
   'lifecycle.request.failed': lifecycleRequestFailedDetailSchema,

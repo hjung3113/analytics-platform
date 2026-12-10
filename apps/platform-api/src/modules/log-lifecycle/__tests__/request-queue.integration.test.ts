@@ -20,6 +20,7 @@ import { buildServer } from '../../../server.js';
 import { insertActorRow } from '../../../test-support/actor-fixtures.js';
 import { loginAs } from '../../../test-support/auth.js';
 import { hashToken } from '../../api-tokens/token-format.js';
+import { AUDIT_ACTION_BY_EVENT_TYPE } from '../../platform-port/audit-actions.js';
 import { toCodeKey } from '../../log-knowledge/index.js';
 import { purgeExpiredExcerpts } from '../excerpt-purge-job.js';
 import { sampleManifestDigest } from '../domain/sample-set.js';
@@ -600,6 +601,182 @@ describe.skipIf(!runIntegration)('validation request queue (#1445 d)', { timeout
       expect(late.statusCode).toBe(409);
       expect(late.json().code).toBe('queue.lease_lost');
       expect((await attempts(request.id))[0]?.outcome).toBe('lease_expired');
+    });
+  });
+
+  describe('restore', () => {
+    async function cancelQueued(id: string, expectedVersion: string, reason?: string) {
+      const answer = await act('requestCancel', { id, ...(reason === undefined ? {} : { reason }) }, { expectedVersion });
+      expect(answer).toMatchObject({ outcome: 'ok', version: '2', data: { requestId: id, version: '2' } });
+      return '2';
+    }
+
+    it('records queued cancellation and allows an omitted reason but rejects a blank reason', async () => {
+      const { roundId } = await makeRound();
+      const { id, version } = await makeRequest(roundId);
+      expect(fe(await act('requestCancel', { id, reason: '  ' }, { expectedVersion: version }))).toEqual(['reason:required']);
+      await cancelQueued(id, version);
+      expect(await requestRow(id)).toMatchObject({ state: 'cancelled', cancelled_from: 'queued', cancel_reason: null });
+    });
+
+    it('requires the post-claim version and a reason, then records claimed cancellation and refuses restore', async () => {
+      const { roundId } = await makeRound();
+      const { id, version } = await makeRequest(roundId);
+      expect((await claim()).json()).toMatchObject({ request: { id } });
+      const claimedVersion = String((await requestRow(id)).row_version);
+      expect(await act('requestCancel', { id }, { expectedVersion: version })).toMatchObject({ outcome: 'conflict', version: claimedVersion });
+      expect(fe(await act('requestCancel', { id }, { expectedVersion: claimedVersion }))).toEqual(['reason:required']);
+      const cancelled = await act('requestCancel', { id, reason: 'stop' }, { expectedVersion: claimedVersion });
+      expect(cancelled).toMatchObject({ outcome: 'ok', version: '3', data: { requestId: id, version: '3' } });
+      const before = await requestRow(id);
+      expect(before).toMatchObject({ state: 'cancelled', cancelled_from: 'claimed', cancel_reason: 'stop' });
+      expect(fe(await act('requestRestore', { id }, { expectedVersion: '3' }))).toEqual(['id:illegal_transition']);
+      expect(await requestRow(id)).toEqual(before);
+      expect((await audit(id)).map((e) => e.event_type)).not.toContain('lifecycle.request.restored');
+    });
+
+    it('restores queue position, clears cancellation fields, and makes the original request claimable again', async () => {
+      const { roundId } = await makeRound();
+      const { id, version } = await makeRequest(roundId, { priority: 2, maxAttempts: 4 });
+      const original = await requestRow(id);
+      const cancelledVersion = await cancelQueued(id, version, 'sample replaced');
+      expect(await requestRow(id)).toMatchObject({ cancelled_from: 'queued', cancel_reason: 'sample replaced', ended_at: expect.any(Date) });
+      expect((await claim()).statusCode).toBe(204);
+      await makeRequest(roundId, { priority: 2 });
+      expect(await act('requestRestore', { id }, { expectedVersion: cancelledVersion })).toMatchObject({
+        outcome: 'ok', data: { requestId: id, version: '3' }, version: '3',
+      });
+      expect(await requestRow(id)).toMatchObject({
+        state: 'queued', cancelled_from: null, cancel_reason: null, ended_at: null, row_version: 3,
+        attempt_count: original.attempt_count, created_at: original.created_at, priority: original.priority,
+        not_before: original.not_before, max_attempts: original.max_attempts,
+      });
+      expect((await claim()).json()).toMatchObject({ request: { id } });
+    });
+
+    it('keeps the engine profile and needs no catalog entry', async () => {
+      const { roundId } = await makeRound();
+      const profile = 'VF stable', otherProfile = 'VF canary';
+      expect((await act('queueSettingsUpdate', { engineProfiles: [profile, otherProfile] })).outcome).toBe('ok');
+      const { id, version } = await makeRequest(roundId, { engineProfileRef: profile });
+      const cancelledVersion = await cancelQueued(id, version);
+      expect((await act('queueSettingsUpdate', { engineProfiles: [otherProfile] })).outcome).toBe('ok');
+      expect(await act('requestRestore', { id }, { expectedVersion: cancelledVersion })).toMatchObject({ outcome: 'ok', version: '3' });
+      expect(await requestRow(id)).toMatchObject({ state: 'queued', engine_profile_ref: profile });
+      expect((await audit(id)).map((e) => e.event_type)).toEqual(['lifecycle.request.created', 'lifecycle.request.cancelled', 'lifecycle.request.restored']);
+      const claimFor = (engineProfiles: string[]) => post(workerA, '/claim', { engineProfiles });
+      expect((await claimFor([otherProfile])).statusCode).toBe(204);
+      const claimed = await claimFor([profile]);
+      expect(claimed.statusCode, claimed.body).toBe(200);
+      expect(claimed.json().request.id).toBe(id);
+    });
+
+    it('refuses restore of a legacy cancellation with NULL provenance', async () => {
+      const { roundId } = await makeRound();
+      const { id } = await makeRequest(roundId);
+      await dbHandle.pool.query("update log_lifecycle.execution_request set state = 'cancelled', ended_at = now(), row_version = row_version + 1 where id = $1", [id]);
+      const before = await requestRow(id);
+      expect(before).toMatchObject({ state: 'cancelled', cancelled_from: null });
+      expect(fe(await act('requestRestore', { id }, { expectedVersion: '2' }))).toEqual(['id:illegal_transition']);
+      expect(await requestRow(id)).toEqual(before);
+      expect((await audit(id)).map((e) => e.event_type)).toEqual(['lifecycle.request.created']);
+    });
+
+    it('judges a stale version before state and rejects a second restore at the matching version', async () => {
+      const { roundId } = await makeRound();
+      const { id, version } = await makeRequest(roundId);
+      const cancelledVersion = await cancelQueued(id, version);
+      expect(await act('requestRestore', { id }, { expectedVersion: version })).toMatchObject({ outcome: 'conflict', version: cancelledVersion });
+      expect((await act('requestRestore', { id }, { expectedVersion: cancelledVersion })).outcome).toBe('ok');
+      expect(fe(await act('requestRestore', { id }, { expectedVersion: '3' }))).toEqual(['id:illegal_transition']);
+    });
+
+    it('refuses restore after the Round closes', async () => {
+      const { roundId } = await makeRound();
+      const { id, version } = await makeRequest(roundId);
+      const cancelledVersion = await cancelQueued(id, version);
+      expect((await act('roundClose', { id: roundId }, { expectedVersion: '1' })).outcome).toBe('ok');
+      expect(fe(await act('requestRestore', { id }, { expectedVersion: cancelledVersion }))).toEqual(['roundId:round_closed']);
+    });
+
+    it('charges the original requester when a different manager restores an immediate request', async () => {
+      const { roundId } = await makeRound();
+      expect((await act('queueSettingsUpdate', { immediateLimit: 1 })).outcome).toBe('ok');
+      const cancelled = await makeRequest(roundId, { immediate: true }, manager);
+      const cancelledVersion = await cancelQueued(cancelled.id, cancelled.version);
+      const replacement = await makeRequest(roundId, { immediate: true }, manager);
+      const restore = () => act('requestRestore', { id: cancelled.id }, { expectedVersion: cancelledVersion });
+      expect(fe(await restore())).toEqual(['immediate:queue.immediate_limit']);
+      await cancelQueued(replacement.id, replacement.version);
+      expect((await restore()).outcome).toBe('ok');
+    });
+
+    it('requires the Round manage right and hides an inaccessible Round', async () => {
+      const { roundId, modelId } = await makeRound();
+      const { id, version } = await makeRequest(roundId);
+      const expectedVersion = await cancelQueued(id, version);
+      for (const who of [user, reader]) {
+        expect((await act('requestRestore', { id }, { who, expectedVersion })).outcome).toBe('forbidden');
+      }
+      await sql("update knowledge.equipment_model set access_mode = 'restricted' where id = $1", [modelId]);
+      expect((await act('requestRestore', { id }, { who: manager, expectedVersion })).outcome).toBe('not_found');
+      expect(await requestRow(id)).toMatchObject({ state: 'cancelled', row_version: 2 });
+    });
+
+    it('treats a cancelled suite-subject request as missing', async () => {
+      const id = randomUUID();
+      const sample = SAMPLE();
+      const digest = sampleManifestDigest(sample);
+      // Suite item and run identities are external to the request table and have no cross-schema FK.
+      await dbHandle.pool.query(
+        `insert into log_lifecycle.execution_request (
+          id, workspace_id, suite_run_item_id, suite_run_id, subject_sample_set, subject_sample_manifest_digest,
+          priority, state, request_digest, requested_by_actor_id, idempotency_key, cancelled_from, ended_at
+        ) values ($1, $2, $3, $4, $5, $6, 0, 'cancelled', $6, $7, $8, 'queued', now())`,
+        [id, WORKSPACE_ID, randomUUID(), randomUUID(), sample, digest, admin.id, randomUUID()],
+      );
+      expect((await act('requestRestore', { id }, { expectedVersion: '1' })).outcome).toBe('not_found');
+      expect(await requestRow(id)).toMatchObject({ state: 'cancelled', cancelled_from: 'queued', row_version: 1 });
+    });
+
+    it('restores with a token carrying lifecycle.round.manage', async () => {
+      const { roundId } = await makeRound();
+      const { id, version } = await makeRequest(roundId);
+      const expectedVersion = await cancelQueued(id, version);
+      expect(await act('requestRestore', { id }, { token: noScopeToken, expectedVersion })).toMatchObject({ outcome: 'ok', version: '3' });
+    });
+
+    it('replays the same receipt once and rejects a reused key for another id', async () => {
+      const { roundId } = await makeRound();
+      const { id, version } = await makeRequest(roundId);
+      const other = await makeRequest(roundId);
+      const expectedVersion = await cancelQueued(id, version);
+      await cancelQueued(other.id, other.version);
+      const opts = { expectedVersion, key: randomUUID() };
+      const answer = { outcome: 'ok', version: '3', data: { requestId: id, version: '3' } };
+      expect(await act('requestRestore', { id }, opts)).toMatchObject({ ...answer, replayed: false });
+      expect(await act('requestRestore', { id }, opts)).toMatchObject({ ...answer, replayed: true });
+      expect(await act('requestRestore', { id: other.id }, opts)).toMatchObject({ outcome: 'error', message: 'idempotency_key_reuse' });
+      expect(await requestRow(id)).toMatchObject({ row_version: 3 });
+      expect(await requestRow(other.id)).toMatchObject({ state: 'cancelled', row_version: 2 });
+      expect((await audit(id)).filter((e) => e.event_type === 'lifecycle.request.restored')).toHaveLength(1);
+    });
+
+    it('records the restore in request audit history and keeps it outside the admin projection', async () => {
+      const { roundId } = await makeRound();
+      const { id, version } = await makeRequest(roundId);
+      const expectedVersion = await cancelQueued(id, version);
+      expect((await act('requestRestore', { id }, { expectedVersion })).outcome).toBe('ok');
+      const trail = await audit(id);
+      expect(trail.map((e) => e.event_type)).toEqual(['lifecycle.request.created', 'lifecycle.request.cancelled', 'lifecycle.request.restored']);
+      expect(trail[2]).toEqual({ event_type: 'lifecycle.request.restored', subject_type: 'execution_request', actor_id: admin.id, detail: { roundId } });
+      const { rows } = await dbHandle.pool.query(
+        `select audit_id, total from core.platform_audit_events($1, null, $2, null, null, null, null, null, $3::jsonb, 'at', true, 200, 0)`,
+        [WORKSPACE_ID, id, JSON.stringify(AUDIT_ACTION_BY_EVENT_TYPE)],
+      );
+      // An empty projection still answers one all-null row carrying `total`.
+      expect(rows.filter((r) => r.audit_id !== null)).toEqual([]);
+      expect(Number(rows[0]?.total ?? 0)).toBe(0);
     });
   });
 
@@ -1902,6 +2079,43 @@ describe.skipIf(!runIntegration)('validation request queue (#1445 d)', { timeout
   });
 
   describe('DB walls', () => {
+    const updateRequestAsApp = (id: string, assignments: string) => dbHandle.pool.query(
+      `update log_lifecycle.execution_request set ${assignments}, row_version = row_version + 1 where id = $1`, [id],
+    );
+
+    it.each([null, 'claimed'] as const)('rejects a direct restore with %s cancellation provenance', async (cancelledFrom) => {
+      const { roundId } = await makeRound();
+      const { id } = await makeRequest(roundId);
+      if (cancelledFrom === 'claimed') {
+        expect((await claim()).json()).toMatchObject({ request: { id } });
+        expect((await act('requestCancel', { id, reason: 'stop' }, { expectedVersion: '2' })).outcome).toBe('ok');
+      } else {
+        await updateRequestAsApp(id, "state = 'cancelled'");
+      }
+      expect(await requestRow(id)).toMatchObject({ cancelled_from: cancelledFrom });
+      await expect(updateRequestAsApp(id, "state = 'queued', cancelled_from = null")).rejects.toThrow(/cannot move from cancelled to queued/);
+    });
+
+    it.each([
+      ["state = 'cancelled', cancelled_from = 'claimed'", /cancelled_from must match the previous state/],
+      ["cancelled_from = 'queued'", /execution_request_cancelled_from_check/],
+    ] as const)('rejects %s on a queued request', async (assignments, error) => {
+      const { roundId } = await makeRound();
+      const { id } = await makeRequest(roundId);
+      await expect(updateRequestAsApp(id, assignments)).rejects.toThrow(error);
+    });
+
+    it.each([
+      ["cancelled_from = 'claimed'", /cancelled_from cannot change while cancelled/],
+      ["state = 'queued', cancelled_from = null, attempt_count = attempt_count + 1", /cannot move from cancelled to queued/],
+      ["state = 'queued'", /cannot move from cancelled to queued/],
+    ] as const)('rejects %s on a queued-cancelled request', async (assignments, error) => {
+      const { roundId } = await makeRound();
+      const { id, version } = await makeRequest(roundId);
+      expect((await act('requestCancel', { id }, { expectedVersion: version })).outcome).toBe('ok');
+      await expect(updateRequestAsApp(id, assignments)).rejects.toThrow(error);
+    });
+
     it('the runtime role cannot edit a rule result, delete a request, or move a terminal request', async () => {
       const round = await makeRound();
       const request = await makeRequest(round.roundId);

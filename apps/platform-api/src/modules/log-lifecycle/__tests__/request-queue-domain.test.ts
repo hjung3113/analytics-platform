@@ -8,7 +8,7 @@ import { describe, expect, it } from 'vitest';
 import { parseClaimFilter } from '../domain/claim-filter.js';
 import { parseExcerptParams, parseRequestListParams, parseRuleResultParams } from '../domain/queue-params.js';
 import { parseQueueInput } from '../domain/queue-input.js';
-import { LEGAL_REQUEST_PAIRS, REQUEST_STATES, canMoveRequest, isTerminalRequest, stateAfterLeaseExpiry } from '../domain/request-states.js';
+import { LEGAL_REQUEST_PAIRS, REQUEST_STATES, canMoveRequest, canRestoreRequest, isTerminalRequest, stateAfterLeaseExpiry } from '../domain/request-states.js';
 import { parseResultBody } from '../domain/result-payload.js';
 import { DEFAULT_RUN_WINDOW, isWithinRunWindow, parseRunWindow } from '../domain/run-window.js';
 import { type RULE_RESULTS, computeVerdict } from '../domain/verdict.js';
@@ -48,6 +48,17 @@ describe('request state table', () => {
     expect(isTerminalRequest('expired')).toBe(false);
     expect(canMoveRequest('expired', 'claimed')).toBe(false);
     expect(canMoveRequest('expired', 'queued')).toBe(false);
+  });
+
+  it('keeps the conditional restore in sync with the guard SQL', () => {
+    const sql = readFileSync(new URL('../../../../migrations/0172_request_cancelled_from.sql', import.meta.url), 'utf8');
+    const block = /-- REQUEST_RESTORE begin\s+OR \(OLD\.state = '(\w+)' AND NEW\.state = '(\w+)' AND OLD\.cancelled_from = '(\w+)' AND NEW\.cancelled_from IS NULL AND NEW\.attempt_count = OLD\.attempt_count\)\s+-- REQUEST_RESTORE end/.exec(sql);
+    expect(block?.slice(1)).toEqual(['cancelled', 'queued', 'queued']);
+    for (const state of REQUEST_STATES) {
+      for (const cancelledFrom of [null, 'queued', 'claimed']) {
+        expect(canRestoreRequest(state, cancelledFrom), `${state} from ${cancelledFrom}`).toBe(state === block?.[1] && cancelledFrom === block?.[3]);
+      }
+    }
   });
 
   it('a lease expiry requeues while attempts remain, else expires', () => {

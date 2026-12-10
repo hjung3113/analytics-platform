@@ -166,6 +166,7 @@ const EXPECTED_AUDIT_EVENT_TYPES = [
   'lifecycle.round.evidence_ref_attached',
   'lifecycle.request.created',
   'lifecycle.request.cancelled',
+  'lifecycle.request.restored',
   'lifecycle.request.claimed',
   'lifecycle.request.result_submitted',
   'lifecycle.request.failed',

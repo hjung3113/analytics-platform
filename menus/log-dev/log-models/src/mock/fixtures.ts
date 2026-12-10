@@ -33,7 +33,8 @@ export const roundOwner = (project: Pick<Project, 'modelId' | 'softwareId'>): Ro
 export const projects: Omit<Project, 'softwareLabel'>[] = [{ id: PROJECT_ID, modelId: fixtureId(1), model: { code: 'ETCH-300', name: '식각 모델', vendorName: '한빛설비' }, softwareId: fixtureId(31), kind: 'new', stage: 'alpha', owner: { ...DEVELOPER }, targetDate: '2026-11-20', nextStages: ['beta', 'cancelled'], reopenTo: null, openRound: { id: ROUND_ID, seq: 3 }, version: '1', gateTarget: 'beta', gate: { latest: null } }];
 export const rounds: StoredRound[] = [{ ...roundOwner(projects[0]!), id: ROUND_ID, projectId: PROJECT_ID, seq: 3, stage: 'alpha', status: 'open', sampleManifestDigest: sha, specPin: null, note: '합성 fixture', version: '1', createdAt: at, sampleSet: { sourceOwner: 'synthetic-team', files: [{ fileRef: 's3://synthetic/sample-01.log', order: 1, sha256: sha }] }, gateDecisions: [], gateAvailability: { targetStage: 'beta', projectVersion: '1', reasons: [], decisions: { approved: { allowed: false, reasons: ['verdict_not_pass'] }, rejected: { allowed: true, reasons: [] }, exception: { allowed: true, reasons: [] } }, basis: { decisiveVerdict: 'incomplete', sampleManifestDigest: sha, specPin: null } } }];
 rounds.push({ ...structuredClone(rounds[0]!), id: RECURRING_ROUND_ID, seq: 2, status: 'closed', sampleSet: { sourceOwner: 'synthetic-team', files: [] } });
-export const requests: Omit<RequestDetail, 'softwareLabel'>[] = [{ id: REQUEST_ID, roundId: ROUND_ID, projectId: PROJECT_ID, modelId: fixtureId(1), modelCode: 'ETCH-300', roundSeq: 3, priority: 2, immediate: true, state: 'succeeded', attemptCount: 1, maxAttempts: 3, leaseExpiresAt: null, lastHeartbeatAt: at, requestedBy: { ...DEVELOPER }, createdAt: at, endedAt: at, latestVerdict: 'incomplete', version: '1', cancelReason: null, attempts: [{ id: ATTEMPT_ID, attemptNo: 1, outcome: 'succeeded', workerActorId: fixtureId(51), verdict: 'incomplete', manifestMatches: true, counts: { ERROR: 1, NOT_CHECKED: 1, PASS: 1 }, requiredUnchecked: 2, ruleCount: 3, startedAt: at, endedAt: at, ruleSetRevision: 'synthetic-v1', ruleSet: { state: 'matched', ruleSetKey: 'core', revision: 'synthetic-v1', isCurrent: true, status: 'active' }, inputManifestDigest: sha, opinionCount: 0 }] }];
+type StoredRequest = Omit<RequestDetail, 'softwareLabel'> & { cancelledFrom?: 'queued' | 'claimed' };
+export const requests: StoredRequest[] = [{ id: REQUEST_ID, roundId: ROUND_ID, projectId: PROJECT_ID, modelId: fixtureId(1), modelCode: 'ETCH-300', roundSeq: 3, priority: 2, immediate: true, state: 'succeeded', attemptCount: 1, maxAttempts: 3, leaseExpiresAt: null, lastHeartbeatAt: at, requestedBy: { ...DEVELOPER }, createdAt: at, endedAt: at, latestVerdict: 'incomplete', version: '1', cancelReason: null, attempts: [{ id: ATTEMPT_ID, attemptNo: 1, outcome: 'succeeded', workerActorId: fixtureId(51), verdict: 'incomplete', manifestMatches: true, counts: { ERROR: 1, NOT_CHECKED: 1, PASS: 1 }, requiredUnchecked: 2, ruleCount: 3, startedAt: at, endedAt: at, ruleSetRevision: 'synthetic-v1', ruleSet: { state: 'matched', ruleSetKey: 'core', revision: 'synthetic-v1', isCurrent: true, status: 'active' }, inputManifestDigest: sha, opinionCount: 0 }] }];
 export const rules: RuleResult[] = ['ERROR', 'NOT_CHECKED', 'PASS'].map((result, i) => ({ id: fixtureId(501 + i), ruleId: ['TIME-001', 'SEQ-002', 'HEAD-005'][i] ?? '', result, required: true, expected: '이벤트 순서와 해석 형식 일치', observed: result === 'PASS' ? '일치' : '미검증', evidence: [{ fileRef: 's3://synthetic/sample-01.log', line: 184 + i, fileSha256: i === 1 ? 'b'.repeat(64) : sha, hasExcerpt: true }, ...(i === 0 ? [{ fileRef: 's3://synthetic/sample-01.log', line: 184, fileSha256: sha, hasExcerpt: false }] : [])], hasExcerpt: true, opinion: null }));
 /** Stored excerpts per (rule result, evidence index), like the server's excerpt rows: an erased one keeps only its deletion time. SEQ-002's evidence pins another hash than the Round manifest. */
 export const excerpts: { ruleResultId: string; evidenceIndex: number; body: string | null; deletedAt: string | null }[] = [
@@ -67,7 +68,7 @@ const initial = structuredClone({ models, projects, rounds, requests, rules, eve
 export function resetLifecycle() { models.splice(0, models.length, ...structuredClone(initial.models)); projects.splice(0, projects.length, ...structuredClone(initial.projects)); rounds.splice(0, rounds.length, ...structuredClone(initial.rounds)); requests.splice(0, requests.length, ...structuredClone(initial.requests)); rules.splice(0, rules.length, ...structuredClone(initial.rules)); events.splice(0, events.length, ...structuredClone(initial.events)); }
 
 /** Each conformance request gets independent targets; no successful write consumes another test's baseline row. */
-export function stageLifecycleFixture(options: { withoutProject?: boolean; noOpenRound?: boolean; cancelled?: boolean; unclaimedProfile?: string } = {}) {
+export function stageLifecycleFixture(options: { withoutProject?: boolean; noOpenRound?: boolean; cancelled?: boolean; cancelledRequest?: boolean; unclaimedProfile?: string } = {}) {
   const modelId = crypto.randomUUID(), projectId = crypto.randomUUID(), roundId = crypto.randomUUID(), requestId = crypto.randomUUID();
   const m = { ...structuredClone(models[0]!), id: modelId, code: `SYNTH-${modelId.slice(0, 8)}`, project: options.withoutProject ? null : { projectId, stage: options.cancelled ? 'cancelled' : 'alpha', latestRound: null }, validation: 'none', pendingRequests: 0 };
   models.push(m);
@@ -77,6 +78,15 @@ export function stageLifecycleFixture(options: { withoutProject?: boolean; noOpe
   if (options.noOpenRound || options.cancelled) return { modelId, projectId, roundId, requestId };
   const r = { ...structuredClone(rounds[0]!), id: roundId, projectId, seq: 1, version: '1', stage: 'alpha', status: 'open', gateDecisions: [] };
   rounds.push({ ...r, ...roundOwner(p) });
-  requests.push({ ...structuredClone(requests[0]!), id: requestId, modelId, projectId, roundId, roundSeq: 1, version: '1', state: 'queued', attempts: [], attemptCount: 0, latestVerdict: null, ...(options.unclaimedProfile === undefined ? {} : { engineProfileRef: options.unclaimedProfile }) });
+  requests.push({
+    ...structuredClone(initial.requests[0]!),
+    id: requestId, modelId, projectId, roundId, roundSeq: 1,
+    version: options.cancelledRequest ? '2' : '1',
+    state: options.cancelledRequest ? 'cancelled' : 'queued',
+    cancelledFrom: options.cancelledRequest ? 'queued' : undefined,
+    endedAt: options.cancelledRequest ? at : null,
+    attempts: [], attemptCount: 0, latestVerdict: null,
+    ...(options.unclaimedProfile === undefined ? {} : { engineProfileRef: options.unclaimedProfile }),
+  });
   return { modelId, projectId, roundId, requestId };
 }

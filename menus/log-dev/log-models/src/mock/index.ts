@@ -114,13 +114,15 @@ function read(name: string, p: Params, actor: RoleId): unknown {
       (p.priority === undefined || p.priority === r.priority) &&
       (!p.modelId || p.modelId === r.modelId));
     const { rows, total } = page(matching, p);
-    return { rows: rows.map(({ attempts: _attempts, cancelReason: _cancelReason, ...row }) => ({
+    return { rows: rows.map(({ attempts: _attempts, cancelReason: _cancelReason, cancelledFrom: _cancelledFrom, ...row }) => ({
       ...row, softwareLabel: roundSoftwareLabel(row.roundId),
     })), total };
   }
   if (name === 'requestDetail') {
     const request = requestOf(p.requestId);
-    return request ? { ...request, softwareLabel: roundSoftwareLabel(request.roundId) } : null;
+    if (!request) return null;
+    const { cancelledFrom: _cancelledFrom, ...detail } = request;
+    return { ...detail, softwareLabel: roundSoftwareLabel(detail.roundId) };
   }
   if (name === 'opinionScale') return opinionScale;
   if (name === 'opinions') {
@@ -182,12 +184,21 @@ const versionOf: Record<string, (input: Record<string, unknown>) => string | nul
   validationIssueChangeState: input => issueStateVersion(input),
   gateDecide: input => findProject(roundOf(input.roundId)?.projectId)?.version ?? null,
   requestCancel: input => requestOf(input.id)?.version ?? null,
+  requestRestore: input => requestOf(input.id)?.version ?? null,
   roundClose: input => roundOf(input.id)?.version ?? null,
 };
 export const logModelsActionsMock: readonly AnyMockAction[] = Object.entries(actions).map(([name, spec]) => defineMockAction(spec, {
   ...(name === 'validationIssueChangeState' ? { authorize: ({ input, can }) => mayChangeState(input, can) } : {}),
   version: ({ input }) => isVfIssueCommand(name) ? vfIssueVersion(name, input) : (versionOf[name] ?? (i => findProject(i.id)?.version ?? null))(input),
-  validate: input => isVfIssueCommand(name) ? validateVfIssueCommand(name, input) : ISSUE_ACTIONS.has(name) ? validateIssueAction(name, input) : ['projectSetStage', 'projectReopen', 'requestCancel', 'gateDecide'].includes(name) && !String(input.reason ?? '').trim() ? [field('reason', 'required')] : [],
+  validate: input => {
+    if (isVfIssueCommand(name)) return validateVfIssueCommand(name, input);
+    if (ISSUE_ACTIONS.has(name)) return validateIssueAction(name, input);
+    if (name === 'requestCancel' && input.reason !== undefined) {
+      if (typeof input.reason !== 'string') return [field('reason', 'malformed')];
+      if (!input.reason.trim()) return [field('reason', 'required')];
+    }
+    return ['projectSetStage', 'projectReopen', 'gateDecide'].includes(name) && !String(input.reason ?? '').trim() ? [field('reason', 'required')] : [];
+  },
   handle: ({ input, actor, idempotencyKey, ...uploads }) => {
     if (isVfCommand(name)) return handleVfCommand(name, input, actor, idempotencyKey);
     if (isVfIssueCommand(name)) return handleVfIssueCommand(name, input, actor);
@@ -213,12 +224,36 @@ export const logModelsActionsMock: readonly AnyMockAction[] = Object.entries(act
       if (engineProfileRef !== null && (typeof engineProfileRef !== 'string' || !engineProfiles.includes(engineProfileRef))) {
         throw new MockActionInvalid([field('engineProfileRef', 'unknown_engine_profile')]);
       }
-      const q = { ...structuredClone(requests[0]!), id: crypto.randomUUID(), engineProfileRef, roundId: r.id, roundSeq: r.seq, projectId: p.id, modelId: r.ownerModelId, modelCode: p.model?.code ?? '', priority: Number(input.priority), immediate: input.immediate === true, state: 'queued', attempts: [], attemptCount: 0, latestVerdict: null, lastHeartbeatAt: null, requestedBy: personRef(LIFECYCLE_PEOPLE, actor), version: '1', createdAt: new Date().toISOString(), endedAt: null };
+      const q = { ...structuredClone(requests[0]!), id: crypto.randomUUID(), engineProfileRef, roundId: r.id, roundSeq: r.seq, projectId: p.id, modelId: r.ownerModelId, modelCode: p.model?.code ?? '', priority: Number(input.priority), immediate: input.immediate === true, state: 'queued', cancelledFrom: undefined, cancelReason: null, leaseExpiresAt: null, attempts: [], attemptCount: 0, latestVerdict: null, lastHeartbeatAt: null, requestedBy: personRef(LIFECYCLE_PEOPLE, actor), version: '1', createdAt: new Date().toISOString(), endedAt: null };
       requests.unshift(q); const model = models.find(m => m.id === p.modelId); if (model) { model.pendingRequests++; model.validation = 'queued'; } return { data: { requestId: q.id, version: q.version }, version: q.version };
     }
     if (name === 'requestCancel') {
-      const q = requestOf(input.id); if (!q || !['queued', 'claimed'].includes(q.state)) throw new MockActionInvalid([field('id', 'illegal_transition')]);
-      q.state = 'cancelled'; q.cancelReason = String(input.reason); q.version = String(Number(q.version) + 1); const model = models.find(m => m.id === q.modelId); if (model) model.pendingRequests = Math.max(0, model.pendingRequests - 1); return { data: { requestId: q.id }, version: q.version };
+      const q = requestOf(input.id);
+      if (!q || (q.state !== 'queued' && q.state !== 'claimed')) throw new MockActionInvalid([field('id', 'illegal_transition')]);
+      const reason = typeof input.reason === 'string' ? input.reason.trim() : null;
+      if (q.state === 'claimed' && !reason) throw new MockActionInvalid([field('reason', 'required')]);
+      q.cancelledFrom = q.state;
+      q.state = 'cancelled';
+      q.cancelReason = reason;
+      q.endedAt = new Date().toISOString();
+      q.leaseExpiresAt = null;
+      q.version = String(Number(q.version) + 1);
+      const model = models.find(m => m.id === q.modelId);
+      if (model) model.pendingRequests = Math.max(0, model.pendingRequests - 1);
+      return { data: { requestId: q.id, version: q.version }, version: q.version };
+    }
+    if (name === 'requestRestore') {
+      const q = requestOf(input.id);
+      if (!q || q.state !== 'cancelled' || q.cancelledFrom !== 'queued') throw new MockActionInvalid([field('id', 'illegal_transition')]);
+      if (roundOf(q.roundId)?.status !== 'open') throw new MockActionInvalid([field('roundId', 'round_closed')]);
+      q.state = 'queued';
+      q.cancelledFrom = undefined;
+      q.cancelReason = null;
+      q.endedAt = null;
+      q.version = String(Number(q.version) + 1);
+      const model = models.find(m => m.id === q.modelId);
+      if (model) { model.pendingRequests++; model.validation = 'queued'; }
+      return { data: { requestId: q.id, version: q.version }, version: q.version };
     }
     if (name === 'roundClose') { const r = roundOf(input.id); if (!r) throw new MockActionInvalid([field('id', 'not_found')]); r.status = 'closed'; r.version = String(Number(r.version) + 1); const p = findProject(r.projectId); if (p) p.openRound = null; return { data: { roundId: r.id }, version: r.version }; }
     if (name === 'gateDecide') {
