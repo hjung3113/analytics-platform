@@ -237,7 +237,6 @@ const BarsChart = memo(function BarsChart({ depth, matrices, typeId, motionId, m
     ? cell.moduleId === moduleId && cell.equipmentId === selected
     : rowLabel(cell.equipmentId, cell.moduleId) === selected));
   const activeCategory = hasObservation && shaped.series.some(series => series.points.some(([x]) => x === selected)) ? selected : null;
-  const chartOptions = options.map(option => option.id === 'group' ? { ...option, hidden: depth === 1 || depth === 4 } : option);
   const pointActions = (point: ChartPoint) => {
     const actions: ChartPointAction[] = [];
     if (drillLevel) actions.push({ id: 'drill', label: m('drillTo', { value: drillValue(point) }), onSelect: drill });
@@ -248,8 +247,6 @@ const BarsChart = memo(function BarsChart({ depth, matrices, typeId, motionId, m
   if (allMotions) chartId = 'hw-module-motions';
   const scaleText = depth === 1 ? m('scaleTypes', { equipment: String(shaped.equipmentCount), types: String(filter.types.length) })
     : m('scale', { equipment: String(shaped.equipmentCount), modules: String(shaped.moduleCount) });
-  // The panel options open the chart's tool row (#2459, owner-confirmed variant B): the inline values say the state, so no chip row.
-  const toolbarStart = !previous && !allMotions ? <PanelOptions options={chartOptions} values={values} onChange={changeOption} /> : undefined;
   const nextAnalysisPointDrill = drillLevel ? { level: drillLevel, value: drillValue } : undefined;
   const sourceMotion = allMotions ? null : motionId;
   const sourceColumns = useRawTableColumns(levelOf(moduleId, sourceMotion), sourceMotion, filter.motions, { projected: true });
@@ -263,7 +260,7 @@ const BarsChart = memo(function BarsChart({ depth, matrices, typeId, motionId, m
     columns: sourceColumns, getRowId: sourceRowId, maxRows: HW_TIME_MAX_ROWS.level, closeOnSuperseded: true,
   } : undefined;
   return <div className="flex h-full min-h-0 flex-col">
-    <AnalysisChartFrame chartId={chartId} title={title[lang]} summary="quiet" tooltipMode="item" toolbarStart={toolbarStart}
+    <AnalysisChartFrame chartId={chartId} title={title[lang]} summary="quiet" tooltipMode="item"
       highlightedValues={highlightedValues} analysisSelectionOutput={analysisSelectionOutput}
       nextAnalysis={analysisSelectionOutput !== undefined || !!nextAnalysisPointDrill} nextAnalysisPointDrill={nextAnalysisPointDrill} nextAnalysisRows={sourceRows}
       series={shaped.series} unit={HW_TIME_UNIT[lang]} valueFormat={value => formatSeconds(value, lang)} description={<>{overview('synthetic')}<br />{scaleText}</>}
@@ -1228,12 +1225,16 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
       panelRecipe={(panel, slot) => declarationOf(panel) ? () => setExplained(slot === DEFAULT_TREND_SLOT ? 'trend' : slot) : undefined}
       revealRequest={reveal && { ...reveal, panelId: workspaceSlot(reveal.panelId) }}
       removedPanels={savedPanels.removed}
-      toolbarActions={<PanelAddMenu items={toolbarCatalog} reasonDisplay="row" reasonAction={item => {
+      toolbarActions={<>
+        {/* #3999 (owner decision 2A): these options change every panel, so they sit in the workspace row, folded. */}
+        <PanelOptions collapsed options={props.options} values={props.values} onChange={props.onChange} />
+        <PanelAddMenu items={toolbarCatalog} reasonDisplay="row" reasonAction={item => {
         const next = toolbarRequirements.get(item.id as CatalogId);
         return next ? { label: hierarchyChoice[next], onSelect: () => chooseInput(next) } : undefined;
       }} shown={[...panels.map(panel => panel.id === 'current' && dayPanel ? dayPanel.id : panel.id), ...(tables.open.length ? ['table'] : [])]}
         chartFields={HW_TIME_CHART_FIELDS} existingIds={[...savedInstances.map(panel => panel.id), followingTable.id]}
-        onAdd={(id, pin, chart) => { if (chart) addChart(chart, pin); else addPanel(id, pin); }} />}
+        onAdd={(id, pin, chart) => { if (chart) addChart(chart, pin); else addPanel(id, pin); }} />
+      </>}
       analysisPanelAddition={{ items: additionItems, hold: true, returnsOpened: true, onAdd: draft => {
         // Follow reads the URL selection so later picks also apply; hold keeps the draft's inputs (#2862).
         const panelId = draft.source.split('/')[1]!;

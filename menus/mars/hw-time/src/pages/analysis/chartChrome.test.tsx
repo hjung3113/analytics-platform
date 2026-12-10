@@ -1,8 +1,8 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { memoryStorage } from '@ap/kernel/testing';
-import { answer, renderOverview, requests } from './test-support';
+import { answer, renderOverview, requests, settle } from './test-support';
 
 await vi.hoisted(async () => { (await import('@ap/components/testing/engines')).mockEchartsCanvas(); });
 
@@ -91,28 +91,49 @@ it.each([
 
 it.each([
   '', '&moduleType=PM', '&moduleType=PM&drillMotion=Pump', '&moduleType=PM&drillMotion=Pump&drillModule=PM2',
-])('draws the options at the start of the current Frame tool row, with no separate option or chip row, at %s (#2459)', async search => {
+])('draws the options folded in the workspace actions row before «패널 추가», in no panel head, at %s (#3999, owner decision 2A)', async search => {
   const components = await import('@ap/components');
   const frames = vi.spyOn(components, 'AnalysisChartFrame');
   await renderOverview(search);
-  const panel = screen.getByRole('region', { name: 'panel current' });
-  const frame = within(panel).getByRole('region', { name: 'hw-current' });
-  const toggle = within(panel).getByRole('button', { name: '시작 맞춤: 끔' });
-  // Owner-confirmed variant B: one row above the plot holds the options and the plot tools.
-  const start = toggle.closest('[data-chart-toolbar-start]')!;
-  expect(start).not.toBeNull();
-  expect(frame.contains(start)).toBe(true);
-  // The Frame puts `toolbarStart` on its plot-tool row (SDK panelChrome test); here: the options travel through it, not a menu row.
-  fireEvent.click(toggle);
-  expect(within(start as HTMLElement).getByRole('button', { name: '시작 맞춤: 켬' }).getAttribute('aria-pressed')).toBe('true');
-  expect(panel.querySelector('[data-panel-option-chips]')).toBeNull();
-  const current = frames.mock.calls.filter(([props]) => props.chartId === 'hw-current').at(-1)![0];
-  expect(current.extraActions).toBeUndefined();
-  expect(current.toolbarStart).toBeDefined();
-  expect(typeof current.title).toBe('string');
-  if (search) {
-    const previous = screen.getByRole('region', { name: 'panel previous' });
-    expect(previous.querySelector('[data-chart-toolbar-start]')).toBeNull();
-    expect(previous.querySelector('[data-panel-option-chips]')).toBeNull();
+  const actions = screen.getByTestId('workspace-actions');
+  const view = within(actions).getByRole('button', { name: '보기' });
+  const add = within(actions).getByRole('button', { name: '패널 추가' });
+  // The row reads 연결 패널 ▾ · 보기 ▾ · + 패널 추가 · ⋯: «보기» comes right before «패널 추가».
+  expect(actions.contains(view) && actions.contains(add)).toBe(true);
+  expect(view.compareDocumentPosition(add) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  for (const name of ['current', 'previous']) {
+    const region = screen.queryByRole('region', { name: `panel ${name}` });
+    if (!region) continue;
+    expect(within(region).queryByRole('button', { name: '보기' })).toBeNull();
+    expect(within(region).queryByRole('button', { name: /^정렬: / })).toBeNull();
+    expect(within(region).queryByRole('button', { name: /^시작 맞춤: / })).toBeNull();
+    expect(region.querySelector('[data-chart-toolbar-start], [data-panel-option-chips], [data-panel-options]')).toBeNull();
   }
+  const current = frames.mock.calls.filter(([props]) => props.chartId === 'hw-current').at(-1)![0];
+  expect(current.toolbarStart).toBeUndefined();
+  expect(current.extraActions).toBeUndefined();
+  expect(typeof current.title).toBe('string');
+});
+
+it('the workspace «보기» holds the options both bar panels read (#3999, owner decision 2A)', async () => {
+  await renderOverview('&moduleType=PM');
+  const chartOf = (id: string) => JSON.parse(screen.getByTestId(id).textContent!);
+  expect(chartOf('hw-current').startAlign).toBe(false);
+  expect(chartOf('hw-previous').startAlign).toBe(false);
+  const view = () => within(screen.getByTestId('workspace-actions')).getByRole('button', { name: '보기' });
+  const choose = async (role: 'menuitemradio' | 'menuitemcheckbox', name: string) => {
+    view().focus();
+    fireEvent.keyDown(view(), { key: 'Enter' });
+    fireEvent.click(await screen.findByRole(role, { name }));
+    await settle();
+  };
+  await choose('menuitemradio', '합 큰 순');
+  // The one option state serves both panels: «시작 맞춤» set from the same menu reaches the current and the previous chart.
+  await choose('menuitemcheckbox', '시작 맞춤: 끔');
+  expect(chartOf('hw-current').startAlign).toBe(true);
+  expect(chartOf('hw-previous').startAlign).toBe(true);
+  view().focus();
+  fireEvent.keyDown(view(), { key: 'Enter' });
+  expect((await screen.findByRole('menuitemradio', { name: '합 큰 순' })).getAttribute('aria-checked')).toBe('true');
+  expect(screen.getByRole('menuitemcheckbox', { name: '시작 맞춤: 켬' }).getAttribute('aria-checked')).toBe('true');
 });

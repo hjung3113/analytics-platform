@@ -77,7 +77,8 @@ export function WorkspaceEdges({ edge, items, label, peekId, onPeek, onTooltipEs
   };
   return <TooltipProvider delayDuration={200}><div ref={toolbar} role="toolbar" aria-label={label} aria-orientation={vertical ? 'vertical' : 'horizontal'} data-workspace-edge={edge} style={style}
     className={vertical ? 'relative col-start-1 flex w-(--workspace-rail-width) shrink-0 flex-col items-center gap-1 border-r border-border-subtle py-1'
-      : cn('relative flex min-w-0 shrink-0 items-center overflow-x-auto rounded-t-card border-b border-border-subtle bg-surface-card', TOP_ROW_SPACING)} onKeyDown={keydown}>
+      // #3999: a plain row (the DrillLayout path row end, or above the panels), never a card; `max-w-full` yields the width to the drill path.
+      : cn('relative flex min-w-0 max-w-full shrink-0 items-center overflow-x-auto', TOP_ROW_SPACING)} onKeyDown={keydown}>
     {hasTop && <div aria-hidden="true" className="pointer-events-none invisible absolute inset-0 overflow-hidden">
       {/* Keep a full-width sample laid out even when the visible buttons are already icon-only. */}
       <div ref={probe} data-workspace-edge-measure className={cn('flex w-max', TOP_ROW_SPACING)}>

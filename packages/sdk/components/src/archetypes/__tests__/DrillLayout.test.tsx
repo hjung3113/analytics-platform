@@ -1,4 +1,5 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { useState, type ReactNode } from 'react';
 import { House } from 'lucide-react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -8,7 +9,7 @@ import { DrillLayout, ReturnLink } from '../DrillLayout';
 import { memoryStorage, noContext, testAdapter, testSession, testSpace , useToastsForTest } from '@ap/kernel/testing';
 import { defineEndpoint, groupId, menuPermissions, spaceId, type ApiResponse, type MenuQuery } from '@ap/contracts';
 import { AnalysisChartFrame } from '../../chart/AnalysisChartFrame';
-import { group, installResizeObserver } from '../../dock/__tests__/harness';
+import { group, installResizeObserver, row } from '../../dock/__tests__/harness';
 import { QueryView } from '../../StateView';
 import { PanelWorkspace, type PanelWorkspaceProps } from '../../workspace/PanelWorkspace';
 
@@ -658,5 +659,148 @@ describe('unbounded drill path (#541)', () => {
     expect(screen.getByRole('button', { name: 'd: 4' }).getAttribute('aria-current')).toBe('step');
     fireEvent.click(screen.getByRole('button', { name: '전체' }));
     expect(window.location.search).toBe('?v=1');
+  });
+});
+
+describe('DrillLayout path row end holds the workspace top chips (#3999, owner decision 1A)', () => {
+  const text = (ko: string) => ({ ko, en: ko });
+  const panels: PanelWorkspaceProps['panels'] = [
+    { id: 'base', title: text('기본'), primary: true, render: () => <Notes /> },
+    { id: 'fold', title: text('접는 패널'), render: () => <p>접힌 본문</p> },
+  ];
+  const presets: PanelWorkspaceProps['presets'] = [{ id: 'default', label: text('기본'), layout: row([1, 1], group(['base']), group(['fold'])) }];
+  let mounts = 0;
+  function Notes() {
+    const [seen] = useState(() => { mounts += 1; return mounts; });
+    return <input aria-label="Notes" data-seen={seen} />;
+  }
+  function Tree({ summary, children }: { summary?: string; children?: ReactNode }) {
+    return <DrillLayout fill {...(summary === undefined ? {} : { summary })}>
+      <PanelWorkspace panels={panels} presets={presets} initialPreset="default" initialMode="fit" persistKey="drill" persistenceScope="end" label={text('작업 영역')} />
+      {children}
+    </DrillLayout>;
+  }
+  const chip = () => document.querySelector<HTMLElement>('[data-workspace-edge-panel="fold"]')!;
+  const top = () => chip().closest<HTMLElement>('[data-workspace-edge="top"]')!;
+  const end = () => chip().closest<HTMLElement>('[data-drill-path-end]')!;
+  const frame = () => document.querySelector<HTMLElement>('[data-workspace-frame]')!;
+  const root = () => document.querySelector<HTMLElement>('[data-panel-workspace]')!;
+  const floating = () => document.querySelector('[data-dock-floating="fold"]');
+  const collapse = async () => {
+    await userEvent.click(screen.getByRole('button', { name: '접는 패널 동작' }));
+    await userEvent.click(await screen.findByRole('menuitem', { name: '위로 접기' }));
+    await waitFor(() => expect(chip()).not.toBeNull());
+  };
+  let observer = installResizeObserver();
+  beforeEach(() => { observer = installResizeObserver(); observer.resize(1200, 600); mounts = 0; });
+  afterEach(() => observer.restore());
+
+  it('draws the top chips at the end of the path row, outside a frame without card classes, and remounts no panel', async () => {
+    mount('/mars/source?v=1&drillRoom=PHOTO', <Tree />);
+    await screen.findByRole('textbox', { name: 'Notes' });
+    const notes = screen.getByRole('textbox', { name: 'Notes' });
+    await collapse();
+    const nav = screen.getByRole('navigation', { name: '드릴 경로' });
+    expect(screen.getByRole('button', { current: 'step' })).toHaveAccessibleName('공정: PHOTO');
+    expect(end().parentElement).toBe(nav.parentElement);
+    expect(nav.nextElementSibling).toBe(end());
+    expect(end()).toHaveClass('justify-end');
+    expect(chip().textContent).toBe('접접는 패널');
+    expect(root()).not.toContainElement(chip());
+    expect(frame().className).not.toMatch(/rounded-card|border/);
+    expect(screen.getByRole('textbox', { name: 'Notes' })).toBe(notes);
+    expect(mounts).toBe(1);
+  });
+
+  it('depth 0: no chips leaves no row and no gap; chips show alone at the right end', async () => {
+    const view = mount('/mars/source?v=1', <Tree />);
+    await screen.findByRole('textbox', { name: 'Notes' });
+    const layout = view.container.firstElementChild!;
+    expect(layout.childElementCount).toBe(1);
+    expect(document.querySelector('[data-drill-path-end]')).toBeNull();
+    await collapse();
+    expect(screen.queryByRole('navigation', { name: '드릴 경로' })).toBeNull();
+    expect(layout.childElementCount).toBe(2);
+    expect(end().parentElement).toBe(layout);
+    expect(end()).toContainElement(top());
+    expect(end().previousElementSibling).toBeNull();
+  });
+
+  it('keeps the summary before the chips', async () => {
+    mount('/mars/source?v=1&drillRoom=PHOTO', <Tree summary="요약" />);
+    await screen.findByRole('textbox', { name: 'Notes' });
+    await collapse();
+    const summary = screen.getByText('요약');
+    expect(summary.parentElement).toBe(end());
+    expect(top().parentElement).toHaveAttribute('data-workspace-edge-slot');
+    expect(summary.compareDocumentPosition(top()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it('gives the path the width: tight chips fall back to icons with the name in aria-label and title tooltip', async () => {
+    const realRect = HTMLElement.prototype.getBoundingClientRect;
+    const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (this.hasAttribute('data-workspace-edge-measure')) return new DOMRect(0, 0, 320, 32);
+      if (this.dataset.workspaceEdge === 'top') return new DOMRect(0, 0, 40, 36);
+      return realRect.call(this);
+    });
+    try {
+      mount('/mars/source?v=1&drillRoom=PHOTO', <Tree />);
+      await screen.findByRole('textbox', { name: 'Notes' });
+      await collapse();
+      await waitFor(() => expect(chip()).toHaveTextContent(/^접$/));
+      expect(chip()).toHaveAttribute('aria-label', '접는 패널');
+      expect(chip()).not.toHaveAttribute('title');
+    } finally { rect.mockRestore(); }
+  });
+
+  it('a chip outside the workspace root still closes its peek on re-click, and Esc returns focus to it', async () => {
+    mount('/mars/source?v=1&drillRoom=PHOTO', <Tree />);
+    await screen.findByRole('textbox', { name: 'Notes' });
+    await collapse();
+    expect(root().contains(chip())).toBe(false);
+    await userEvent.click(chip());
+    await waitFor(() => expect(floating()).not.toBeNull());
+    await userEvent.click(chip());
+    await waitFor(() => expect(floating()).toBeNull());
+    await userEvent.click(chip());
+    await waitFor(() => expect(floating()).not.toBeNull());
+    await userEvent.keyboard('{Escape}');
+    await waitFor(() => expect(floating()).toBeNull());
+    expect(chip()).toHaveFocus();
+    // Collapsing from the panel menu moves focus to that panel's chip, where it now sits.
+    await userEvent.click(screen.getByRole('button', { name: '숨긴 패널 0' })).catch(() => undefined);
+  });
+
+  it('focus after a menu collapse lands on the chip in the path row', async () => {
+    mount('/mars/source?v=1&drillRoom=PHOTO', <Tree />);
+    await screen.findByRole('textbox', { name: 'Notes' });
+    await collapse();
+    expect(chip()).toHaveFocus();
+  });
+
+  it('a workspace nested in a panel draws its own plain row; the outer one keeps the path row', async () => {
+    const inner: PanelWorkspaceProps['panels'] = [
+      { id: 'inner', title: text('안쪽'), primary: true, render: () => <p>안쪽 본문</p> },
+      { id: 'innerFold', title: text('안쪽 접는 패널'), render: () => <p>안쪽 접힌 본문</p> },
+    ];
+    const nested: PanelWorkspaceProps['panels'] = panels.map(panel => panel.id === 'base'
+      ? { ...panel, render: () => <PanelWorkspace panels={inner} presets={[{ id: 'default', label: text('안쪽'), layout: row([1, 1], group(['inner']), group(['innerFold'])) }]} initialPreset="default" initialMode="fit" persistKey="inner" persistenceScope="end" label={text('안쪽 영역')} /> }
+      : panel);
+    mount('/mars/source?v=1&drillRoom=PHOTO', <DrillLayout fill>
+      <PanelWorkspace panels={nested} presets={presets} initialPreset="default" initialMode="fit" persistKey="drill" persistenceScope="end" label={text('작업 영역')} />
+    </DrillLayout>);
+    await screen.findByText('안쪽 본문');
+    await collapse();
+    expect(end()).toContainElement(chip());
+    await userEvent.click(screen.getByRole('button', { name: '안쪽 접는 패널 동작' }));
+    await userEvent.click(await screen.findByRole('menuitem', { name: '위로 접기' }));
+    const innerChip = document.querySelector<HTMLElement>('[data-workspace-edge-panel="innerFold"]')!;
+    await waitFor(() => expect(innerChip).not.toBeNull());
+    const innerRoot = innerChip.closest<HTMLElement>('[data-panel-workspace]')!;
+    expect(innerChip.closest('[data-drill-path-end]')).toBeNull();
+    expect(innerChip.closest('[data-workspace-edge="top"]')!.parentElement).toBe(innerRoot);
+    expect(root()).toContainElement(innerRoot);
+    expect(document.querySelectorAll('[data-workspace-edge="top"]')).toHaveLength(2);
+    expect(end()).toContainElement(chip());
   });
 });

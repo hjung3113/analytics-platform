@@ -194,25 +194,24 @@ test.describe('HW Time narrow docked chart header', () => {
     await evidence(page, testInfo, 'narrow-docked-chart-header');
   });
 
-  // #3312: a docked chart head keeps its inline panel options on one line inside the strip; they scroll sideways
-  // instead of wrapping above and below the 35px head.
-  test('keeps the wide panel options on one line inside the head strip', async ({ page }, testInfo) => {
+  // #3312 kept the inline panel options on one line inside the head strip. #3999 (owner decision 2A) moved them out of every
+  // panel head into the workspace actions row, folded into one «보기 ▾» menu.
+  test('keeps the panel options out of the head strip, folded into «보기» in the workspace actions row', async ({ page }, testInfo) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await signInAs(page, 'engineer');
     await page.goto(`${SCREEN}&roomNames=PHOTO&from=2026-09-24T09:00:00&to=2026-09-26T09:00:00&moduleType=PM`);
     const strip = workspace(page).locator('.dv-tabs-and-actions-container').filter({
       has: page.locator('[data-dock-chart-head][data-dock-active="current"]'),
     });
-    const options = strip.locator('[data-panel-options="inline"]');
-    await expect(options.getByRole('button').first()).toBeVisible();
-    await expect.poll(() => strip.evaluate(header => {
-      const bounds = header.getBoundingClientRect();
-      const tolerance = 0.5;
-      return [...header.querySelectorAll('[data-panel-options="inline"] button')].flatMap(control => {
-        const box = control.getBoundingClientRect();
-        return box.top < bounds.top - tolerance || box.bottom > bounds.bottom + tolerance ? [`${control.textContent} lies above or below the header strip`] : [];
-      });
-    })).toEqual([]);
+    await expect(strip).toHaveCount(1);
+    await expect(workspace(page).locator('[data-dock-chart-head] [data-panel-options]')).toHaveCount(0);
+    const view = workspace(page).locator('[data-workspace-actions]').getByRole('button', { name: '보기', exact: true });
+    await expect(view).toBeVisible();
+    await view.click();
+    const menu = page.getByRole('menu').filter({ has: page.getByRole('menuitemradio', { name: '합 큰 순', exact: true }) });
+    await expect(menu).toBeVisible();
+    await expect(menu.getByRole('menuitemcheckbox', { name: '시작 맞춤: 끔', exact: true })).toBeVisible();
+    await page.keyboard.press('Escape');
     await evidence(page, testInfo, 'wide-docked-chart-head-options');
   });
 });
