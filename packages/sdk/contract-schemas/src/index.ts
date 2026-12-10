@@ -13,6 +13,7 @@ import * as source from './source-read.ts';
 import * as catalog from './validation-catalog-report.ts';
 import * as exportContract from './log-explorer-export.ts';
 import * as queue from './validation-queue.ts';
+import * as vfWorker from './vf-worker.ts';
 import * as opinion from './validation-opinion.ts';
 import * as knowledgeSearch from './knowledge-search.ts';
 import { menuDeclarationSnapshotSchema } from './menu-declaration-snapshot.ts';
@@ -195,6 +196,12 @@ export {
   validationOpinionResponseSchema,
   validationOpinionScaleSchema,
 } from './validation-opinion.ts';
+export {
+  vfFollowupClaimInputSchema,
+  vfFollowupHeartbeatInputSchema,
+  vfFollowupResultInputSchema,
+  vfReviewSnapshotInputSchema,
+} from './vf-worker.ts';
 export { schemaFileText, toJsonSchema } from './export.ts';
 
 /**
@@ -315,6 +322,10 @@ export const SCHEMA_FILES: Readonly<Record<string, z.ZodType>> = {
   validationRuleResultInput: queue.ruleResultInputSchema,
   validationClaimInput: queue.validationClaimInputSchema,
   validationClaimResponse: queue.validationClaimResponseSchema,
+  vfFollowupClaim: vfWorker.vfFollowupClaimInputSchema,
+  vfFollowupHeartbeat: vfWorker.vfFollowupHeartbeatInputSchema,
+  vfFollowupResult: vfWorker.vfFollowupResultInputSchema,
+  vfReviewSnapshot: vfWorker.vfReviewSnapshotInputSchema,
   knowledgeSearchOwnerFilter: knowledgeSearch.knowledgeSearchOwnerFilterSchema,
   knowledgeSearchRelation: knowledgeSearch.knowledgeSearchRelationSchema,
   knowledgeSearchRequest: knowledgeSearch.knowledgeSearchRequestSchema,

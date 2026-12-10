@@ -1,0 +1,144 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "anyOf": [
+    {
+      "type": "object",
+      "properties": {
+        "attemptNo": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "outcome": {
+          "type": "string",
+          "const": "succeeded"
+        },
+        "decisionSetDigest": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}(?![\\s\\S])"
+        },
+        "exportDigest": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}(?![\\s\\S])"
+        },
+        "reportRef": {
+          "type": "object",
+          "properties": {
+            "artifactId": {
+              "type": "string",
+              "maxLength": 200,
+              "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*(?![\\s\\S])"
+            },
+            "sha256": {
+              "type": "string",
+              "pattern": "^[0-9a-f]{64}(?![\\s\\S])"
+            },
+            "mediaType": {
+              "type": "string",
+              "maxLength": 100,
+              "pattern": "^[A-Za-z0-9!#$%&'*+.^_`|~-]+\\/[A-Za-z0-9!#$%&'*+.^_`|~-]+(?![\\s\\S])"
+            },
+            "locator": {
+              "type": "string",
+              "maxLength": 209,
+              "pattern": "^artifact:[A-Za-z0-9][A-Za-z0-9._:-]*(?![\\s\\S])"
+            },
+            "contentClass": {
+              "type": "string",
+              "enum": [
+                "internal",
+                "synthetic"
+              ]
+            },
+            "lineRange": {
+              "type": "object",
+              "properties": {
+                "start": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 9007199254740991
+                },
+                "end": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 9007199254740991
+                }
+              },
+              "required": [
+                "start",
+                "end"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "artifactId",
+            "sha256",
+            "mediaType",
+            "locator",
+            "contentClass"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "attemptNo",
+        "outcome",
+        "decisionSetDigest",
+        "exportDigest",
+        "reportRef"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "attemptNo": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "outcome": {
+          "type": "string",
+          "const": "unchanged"
+        },
+        "verdictRevision": {
+          "type": "string",
+          "maxLength": 200,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*(?![\\s\\S])"
+        }
+      },
+      "required": [
+        "attemptNo",
+        "outcome",
+        "verdictRevision"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "attemptNo": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "outcome": {
+          "type": "string",
+          "const": "failed"
+        },
+        "failureCode": {
+          "type": "string",
+          "maxLength": 200,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]*(?![\\s\\S])"
+        }
+      },
+      "required": [
+        "attemptNo",
+        "outcome",
+        "failureCode"
+      ],
+      "additionalProperties": false
+    }
+  ]
+}
