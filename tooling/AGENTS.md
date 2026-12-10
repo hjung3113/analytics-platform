@@ -6,6 +6,7 @@ Configuration packages shared by workspace packages. Hold no runtime code.
 
 - **MSP-01** · `tooling/menu-spec/menu-spec-status.mjs` · Interpret a list-wide `확인:` source only under `### 기본값` in sections 2 and 3. Report it as a format error at its path and line everywhere else · check: `node tooling/menu-spec/menu-spec-status.mjs --self-test`
 - **MSP-02** · `tooling/menu-spec/menu-spec-status.mjs` · When stage P is next, the summary line names the lowest `복귀 단계` among the open shortage lines that carry one; an earlier empty stage stays next without a return stage, and a line without `복귀 단계` adds none · a resumed session reads the summary line to know where P hands back · check: `node tooling/menu-spec/menu-spec-status.mjs --self-test`
+- **MSP-03** · `tooling/eslint/src/index.js` · A rule that guards a kind of code is declared once as a named block (`IME_ENTER_GUARD`, `BUILD_OUTPUT`) and listed in every preset that covers that code, SDK and consumer presets alike · a rule enabled preset by preset leaves one surface unguarded · check: `tooling/eslint/src/boundaries.test.ts`
 
 ## Rules
 
