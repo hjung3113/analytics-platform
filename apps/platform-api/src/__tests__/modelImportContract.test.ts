@@ -11,7 +11,7 @@ it('classifies every server header alias as a grid column or an unsupported head
   const unsupported = Object.entries(serverAliases).flatMap(([field, aliases]) => {
     const gridAliases = gridColumns.get(field);
     if (!gridAliases) return aliases;
-    expect(gridAliases).toEqual(expect.arrayContaining(aliases));
+    expect(gridAliases).toEqual(expect.arrayContaining([...aliases]));
     return [];
   });
   expect(MODEL_UNSUPPORTED_GRID_HEADERS).toEqual(unsupported);
