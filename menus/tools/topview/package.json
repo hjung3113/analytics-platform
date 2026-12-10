@@ -1,9 +1,9 @@
 {
   "name": "@ap/menu-topview",
   "private": true,
-  "version": "0.1.8",
+  "version": "0.1.9",
   "ap": {
-    "sdk": ">=0.60.0 <0.61.0"
+    "sdk": ">=0.61.0 <0.62.0"
   },
   "type": "module",
   "sideEffects": [

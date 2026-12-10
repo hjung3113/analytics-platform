@@ -1,9 +1,9 @@
 {
   "name": "@ap/menu-log-rules",
   "private": true,
-  "version": "0.5.9",
+  "version": "0.5.10",
   "ap": {
-    "sdk": ">=0.60.0 <0.61.0"
+    "sdk": ">=0.61.0 <0.62.0"
   },
   "type": "module",
   "exports": {
