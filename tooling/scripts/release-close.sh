@@ -18,8 +18,8 @@ Run from the slice head or release-docs checkout as appropriate.
     Fold menu change records for YYYY-MM-DD.
   sdk-records <version> <out-dir>
     Build tarballs and schemas, check the consumer, update the public API
-    snapshot, then fold SDK change records. Both <out-dir> and its sibling
-    <out-dir>-schemas must be absent or empty.
+    snapshot, then fold SDK change records. <out-dir> is resolved like the SDK
+    tools resolve it; it and its sibling <out-dir>-schemas must be absent or empty.
     After a failed build or check, outputs are retained. Retry with a fresh
     output pair. Update ap.sdk in menus/ and platform/ and the gen-menu
     SDK_RANGE in the release-docs PR.
@@ -74,9 +74,11 @@ case "$command" in
   sdk-records)
     (( $# == 2 )) || fail 'sdk-records needs a version and output directory'
     version=$1
-    out=${2%/}
+    [[ -n "$2" ]] || fail 'sdk-records needs a nonempty output path'
+    # The SDK tools path.resolve() each --out, which folds `..` before links and drops trailing slashes;
+    # check and pass exactly the two paths they will write.
+    out=$(node -e 'process.stdout.write(require("node:path").resolve(process.argv[1]))' "$2")
     schemas=$out-schemas
-    [[ -n "$out" ]] || fail 'sdk-records needs a nonempty output path'
     shopt -s nullglob dotglob
     for directory in "$out" "$schemas"; do
       [[ ! -e "$directory" && ! -L "$directory" ]] && continue
