@@ -28,6 +28,22 @@ export const MILESTONE_CREATE_COPY = {
   submitting: `${MILESTONE_LABEL}을 만드는 중입니다.`,
 } as const;
 
+const invalidMilestoneDate = '올바른 날짜를 입력해 주세요.';
+const milestoneDateRejections = { custom: invalidMilestoneDate, invalid_format: invalidMilestoneDate };
+
+export const MILESTONE_CREATE_SERVER_FIELD_COPY: Readonly<Record<string, Readonly<Record<string, string>>>> = {
+  title: { too_small: MILESTONE_CREATE_COPY.titleRequired },
+  why: { too_small: MILESTONE_CREATE_COPY.whyRequired },
+  primary_managed_system_id: { parent_archived: MILESTONE_CREATE_COPY.systemUnavailable },
+  analytics_area_id: {
+    out_of_scope: '선택한 시스템의 분석 영역을 선택해 주세요.',
+    parent_archived: '선택한 분석 영역이 보관되었습니다. 다른 분석 영역을 선택하거나 비워 두세요.',
+  },
+  owner_actor_id: { out_of_scope: '선택한 시스템의 마일스톤을 맡을 수 있는 담당자를 선택해 주세요.' },
+  start_date: milestoneDateRejections,
+  target_date: milestoneDateRejections,
+};
+
 export const RESPONSIBILITY_COPY = {
   modes: { automatic: '자동 배정', unassigned: '미배정', actor: '사용자 지정', team: '팀 지정' },
   edit: '배정 수정',

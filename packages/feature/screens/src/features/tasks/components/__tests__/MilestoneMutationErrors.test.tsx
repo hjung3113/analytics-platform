@@ -1,6 +1,7 @@
 import { GENERIC_ERROR_MESSAGE } from '../../../../lib/api/errorMapper';
 import { createMilestone, getMilestone, updateMilestone } from '../../../../lib/api/milestones';
 import { listTasks } from '../../../../lib/api/tasks';
+import { ApiError } from '../../../../lib/api/types';
 import { registerDefaultHost } from '../../../../lib/host/host-seam';
 import {
   MilestoneCreatePanel,
@@ -8,8 +9,9 @@ import {
 } from '../../../../test/host-adapters/features/tasks/components/MilestoneDetailPanel';
 import type { MilestoneDetailDto } from '@ap/feature-shared';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { StrictMode } from 'react';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 vi.mock('../../../../lib/api/milestones', () => ({
@@ -47,9 +49,9 @@ const milestone: MilestoneDetailDto = {
   source_finding: null,
 };
 
-function renderCreatePanel(): void {
+function renderCreatePanel(options?: { strictMode: boolean }): void {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  render(
+  const panel = (
     <QueryClientProvider client={queryClient}>
       <MilestoneCreatePanel
         managedSystems={[{ id: MANAGED_SYSTEM_ID, name: 'Power BI' }]}
@@ -59,8 +61,9 @@ function renderCreatePanel(): void {
         onCreated={() => {}}
         onCancel={() => {}}
       />
-    </QueryClientProvider>,
+    </QueryClientProvider>
   );
+  render(options?.strictMode ? <StrictMode>{panel}</StrictMode> : panel);
 }
 
 function renderDetailPanel(): void {
@@ -147,6 +150,127 @@ describe('Milestone mutation error copy', () => {
       expect(screen.queryByText(rawError)).not.toBeInTheDocument();
     },
   );
+});
+
+describe('Milestone create field layout and server validation', () => {
+  it('gives every control the same bounded column', () => {
+    renderCreatePanel();
+
+    for (const label of ['제목', '이 마일스톤의 목적', '시스템', '분석 영역', '담당자', '시작일', '목표일']) {
+      const input = screen.getByLabelText(label);
+      const row = input.closest('.px-4.py-2');
+      const field = input.closest('.gap-1\\.5');
+      const frame = label === '시작일' || label === '목표일' ? input.parentElement : input;
+      expect(row).toHaveClass('grid', 'grid-cols-[minmax(0,1fr)_minmax(0,14rem)]');
+      expect(field).toHaveClass('grid-cols-1');
+      expect(frame).toHaveClass('w-full');
+    }
+  });
+
+  it.each([
+    { path: 'start_date', code: 'custom', label: '시작일', message: '올바른 날짜를 입력해 주세요.' },
+    { path: 'target_date', code: 'custom', label: '목표일', message: '올바른 날짜를 입력해 주세요.' },
+    { path: 'title', code: 'too_small', label: '제목', message: '제목을 입력해 주세요.' },
+    { path: 'why', code: 'too_small', label: '이 마일스톤의 목적', message: '사유를 입력해 주세요.' },
+    { path: 'primary_managed_system_id', code: 'invalid_format', label: '시스템', message: '입력값이 올바르지 않습니다.' },
+    { path: 'analytics_area_id', code: 'out_of_scope', label: '분석 영역', message: '선택한 시스템의 분석 영역을 선택해 주세요.' },
+    { path: 'analytics_area_id', code: 'parent_archived', label: '분석 영역', message: '선택한 분석 영역이 보관되었습니다. 다른 분석 영역을 선택하거나 비워 두세요.' },
+    { path: 'owner_actor_id', code: 'out_of_scope', label: '담당자', message: '선택한 시스템의 마일스톤을 맡을 수 있는 담당자를 선택해 주세요.' },
+  ])('links the server rejection for $path to $label and focuses it in Strict Mode', async ({ path, code, label, message }) => {
+    const user = userEvent.setup();
+    vi.mocked(createMilestone).mockRejectedValue(new ApiError(422, {
+      code: 'validation.failed',
+      message: 'private backend exception detail',
+      detail: { fields: [{ path: [path], code }] },
+    }));
+    renderCreatePanel({ strictMode: true });
+    fillRequiredCreateFields();
+    if (path === 'start_date') {
+      fireEvent.change(screen.getByLabelText(label), { target: { value: '0000-01-01' } });
+    }
+
+    const submit = screen.getByRole('button', { name: '생성' });
+    await user.click(submit);
+
+    if (path === 'start_date') {
+      await waitFor(() => expect(createMilestone).toHaveBeenCalledWith(
+        expect.objectContaining({ start_date: '0000-01-01' }),
+        expect.any(String),
+      ));
+    }
+    const input = screen.getByLabelText(label);
+    await waitFor(() => expect(input).toHaveAttribute('aria-invalid', 'true'), { timeout: 2000 });
+    const inline = screen.getByText(message);
+    expect(input).toHaveAccessibleDescription(message);
+    await waitFor(() => expect(input).toHaveFocus());
+    expect(input.closest('.px-4.py-2')).toContainElement(inline);
+    expect(submit.closest('.border-t.px-4.py-3')).not.toContainElement(inline);
+    expect(screen.queryByText('private backend exception detail')).not.toBeInTheDocument();
+    if (path === 'start_date' || path === 'target_date') {
+      expect(input.parentElement).toHaveClass('border-accent-danger');
+    }
+  });
+
+  it('clears a refused date error when the date is edited without a valid value, and keeps the format guidance', async () => {
+    const user = userEvent.setup();
+    vi.mocked(createMilestone).mockRejectedValue(new ApiError(422, {
+      code: 'validation.failed',
+      message: 'private backend exception detail',
+      detail: { fields: [{ path: ['start_date'], code: 'custom' }] },
+    }));
+    renderCreatePanel({ strictMode: true });
+    fillRequiredCreateFields();
+    const start = screen.getByLabelText('시작일');
+    fireEvent.change(start, { target: { value: '0000-01-01' } });
+    await user.click(screen.getByRole('button', { name: '생성' }));
+    await waitFor(() => expect(start).toHaveAccessibleDescription('올바른 날짜를 입력해 주세요.'));
+
+    // One character deleted: the draft is no longer parseable, so `onChange` never fires; the stale server error must still go.
+    fireEvent.input(start, { target: { value: '0000-01-0' } });
+    await waitFor(() => expect(start).not.toHaveAccessibleDescription('올바른 날짜를 입력해 주세요.'));
+    fireEvent.blur(start);
+    await waitFor(() => expect(start).toHaveAccessibleDescription(/YYYY-MM-DD/));
+  });
+
+  it('focuses the first rejected field in form order', async () => {
+    const user = userEvent.setup();
+    vi.mocked(createMilestone).mockRejectedValue(new ApiError(422, {
+      code: 'validation.failed',
+      message: 'invalid request body',
+      detail: {
+        fields: [
+          { path: ['target_date'], code: 'custom' },
+          { path: ['title'], code: 'too_small' },
+        ],
+      },
+    }));
+    renderCreatePanel({ strictMode: true });
+    fillRequiredCreateFields();
+
+    await user.click(screen.getByRole('button', { name: '생성' }));
+
+    const title = screen.getByLabelText('제목');
+    await waitFor(() => expect(title).toHaveFocus());
+    expect(title).toHaveAccessibleDescription('제목을 입력해 주세요.');
+    expect(screen.getByLabelText('목표일')).toHaveAccessibleDescription('올바른 날짜를 입력해 주세요.');
+  });
+
+  it('keeps a fieldless 422 in the action row in Strict Mode', async () => {
+    const user = userEvent.setup();
+    vi.mocked(createMilestone).mockRejectedValue(new ApiError(422, {
+      code: 'validation.failed',
+      message: 'private backend exception detail',
+    }));
+    renderCreatePanel({ strictMode: true });
+    fillRequiredCreateFields();
+
+    const submit = screen.getByRole('button', { name: '생성' });
+    await user.click(submit);
+
+    const message = await screen.findByText('입력값이 올바르지 않습니다.', {}, { timeout: 2000 });
+    expect(submit.closest('.border-t.px-4.py-3')).toContainElement(message);
+    expect(screen.getByLabelText('시작일')).not.toHaveAttribute('aria-invalid');
+  });
 });
 
 describe('Milestone create idempotency', () => {
