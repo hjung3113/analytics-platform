@@ -54,3 +54,17 @@ test('a contract file at 20 KB and an oversized Markdown file outside docs/contr
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('a non-Markdown file under docs/contract over 20 KB fails the doc link check too', () => {
+  const dir = repository({
+    'docs/contract/kernel.md': '# Kernel',
+    'docs/contract/kernel/diagram.svg': `<svg>${atLimit}y</svg>`,
+  });
+  try {
+    const run = check(dir);
+    assert.equal(run.status, 1, run.stdout + run.stderr);
+    assert.match(run.stdout, /docs\/contract\/kernel\/diagram\.svg → \d+ bytes {2}\[over the 20480-byte limit for docs\/contract\/\]/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

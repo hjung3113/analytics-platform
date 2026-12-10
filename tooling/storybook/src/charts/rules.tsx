@@ -2,7 +2,7 @@ import type { CSSProperties } from 'react';
 import { Unstyled } from '@storybook/addon-docs/blocks';
 import { docs } from 'virtual:design-sources';
 import { SAMPLE } from '../foundations/tokens';
-import { NO_RULE, quote, type Quote } from '../guidance';
+import { NO_RULE, quote, source, type Quote } from '../guidance';
 
 // Every rule on 데이터 시각화/개요 is a sentence of the source documents, read at build time; NO_RULE where they hold none.
 const CHART = 'docs/contract/chart.md';
@@ -29,7 +29,7 @@ const COLOR_ROWS = ['`chart-series-1`', '`chart-status-good`', '`chart-no-data`'
 function Quoted({ quotes }: { quotes: Quote[] }) {
   if (quotes.length === 0) return <span className="text-text-muted">{NO_RULE}</span>;
   return <>{quotes.map(q => <p key={q[1]} className={quote(q) ? undefined : 'text-text-danger'}>
-    {quote(q) ?? `원문에서 사라진 문장: ${q[1]}`} <a className="t-caption text-text-muted" href={`https://github.com/hjung3113/analytics-platform/blob/main/${q[0]}`}>{q[0].replace(/^docs\/(adr\/\d+).*/, '$1')}</a>
+    {quote(q) ?? `원문에서 사라진 문장: ${q[1]}`} <a className="t-caption text-text-muted" href={`https://github.com/hjung3113/analytics-platform/blob/main/${source(q)}`}>{source(q).replace(/^docs\/(adr\/\d+).*/, '$1')}</a>
   </p>)}</>;
 }
 

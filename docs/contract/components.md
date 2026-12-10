@@ -5,7 +5,7 @@
 > 색인과 「절 → 문서」 대응표: [06. Platform UI Contract](platform-ui-contract.md)  
 > 상태 표기(Decided / Candidate / Open / Deferred): [문서 소유권과 결정 상태](platform-ui-contract.md#문서-소유권과-결정-상태)
 
-절마다 파일 하나다. 절이 20 KB를 넘으면 다음 단계 제목에서 나눴고, 제목 없이 긴 본문은 문단 사이에서 나눴다(«계속»). 아래 표에서 절의 파일을 찾는다.
+절마다 파일 하나다. 절이 20 KB를 넘으면 주제 제목에서 나눴고, 이어지는 파일도 주제별 이름과 색인 행을 가진다. 아래 표에서 절의 파일을 찾는다.
 
 | § | 제목 | 파일 |
 | --- | --- | --- |
@@ -23,12 +23,19 @@
 | §13 (10).3 | 업로드 행 (#3807) | [13-10-03-upload-row.md](components/13-10-03-upload-row.md) |
 | §13 (10).4 | FileAttachmentRegion / useFileAttachments (#3808) | [13-10-04-fileattachmentregion-usefileattachments.md](components/13-10-04-fileattachmentregion-usefileattachments.md) |
 | §13 (10).5 | FileLink (#3807) | [13-10-05-filelink.md](components/13-10-05-filelink.md) |
-|  | FileLink (#3807) (계속) | [13-10-05-filelink-2.md](components/13-10-05-filelink-2.md) |
+|  | FileLink — AnalysisSelectionChipZone | [13-10-05-analysis-selection-chips.md](components/13-10-05-analysis-selection-chips.md) |
+|  | FileLink — 플랫폼 컴포넌트별 비고 | [13-10-05-component-notes.md](components/13-10-05-component-notes.md) |
+|  | FileLink — Inspector | [13-10-05-inspector.md](components/13-10-05-inspector.md) |
+|  | FileLink — PageConditionCategories | [13-10-05-page-condition-categories.md](components/13-10-05-page-condition-categories.md) |
+|  | FileLink — ViewSelector·FacetedSetDialog | [13-10-05-view-selector-and-faceted-set-dialog.md](components/13-10-05-view-selector-and-faceted-set-dialog.md) |
+|  | FileLink — 펼친 조회 바 | [13-10-05-query-bar.md](components/13-10-05-query-bar.md) |
+|  | FileLink — PageFilterBar | [13-10-05-page-filter-bar.md](components/13-10-05-page-filter-bar.md) |
+|  | FileLink — AuditTimeline | [13-10-05-audit-timeline.md](components/13-10-05-audit-timeline.md) |
 | §13 (11) | TreeMatrix — 서버 윈도 트리 행렬 (Decided, ADR-0169, #1768) | <a id="treematrix--서버-윈도-트리-행렬-decided-adr-0169-1768"></a>[13-11-treematrix.md](components/13-11-treematrix.md) |
 | §13 (12) | GroupedSelectionList — 분류된 선택 목록 (Decided, ADR-0155) | [13-12-groupedselectionlist.md](components/13-12-groupedselectionlist.md) |
 | §13 (13) | OrderedIntervalTrack — 선언과 상태 (Decided, ADR-0121) | [13-13-orderedintervaltrack.md](components/13-13-orderedintervaltrack.md) |
 | §13 (14) | DetailDrawer — docked shell slot (Decided, ADR-0013) | [13-14-detaildrawer.md](components/13-14-detaildrawer.md) |
-|  | DetailDrawer — docked shell slot (Decided, ADR-0013) (계속) | [13-14-detaildrawer-2.md](components/13-14-detaildrawer-2.md) |
+|  | DetailDrawer — 페이지 형태 `DetailRegions`와 상세 슬롯 공유 | [13-14-detaildrawer-regions.md](components/13-14-detaildrawer-regions.md) |
 | §13 (15) | ActivityStream / RichCommentComposer (#3763) | [13-15-activitystream-richcommentcomposer.md](components/13-15-activitystream-richcommentcomposer.md) |
 | §13 (16) | FilePreview (#3807) | [13-16-filepreview.md](components/13-16-filepreview.md) |
 | §13 (17) | RowReferenceChip (#3807) | [13-17-rowreferencechip.md](components/13-17-rowreferencechip.md) |
@@ -55,9 +62,9 @@
 | §14 | 14. Platform Component Promotion Rule | [14-platform-component.md](components/14-platform-component.md) |
 | §15 (1) | Static Table selection (#2192) | <a id="15-platform-data-table-contract"></a>[15-01-static-table-selection.md](components/15-01-static-table-selection.md) |
 | §15 (2) | PlatformDataTable features | [15-02-platformdatatable-features.md](components/15-02-platformdatatable-features.md) |
-|  | PlatformDataTable features (계속) | [15-02-platformdatatable-features-2.md](components/15-02-platformdatatable-features-2.md) |
-|  | PlatformDataTable features (계속) | [15-02-platformdatatable-features-3.md](components/15-02-platformdatatable-features-3.md) |
-|  | PlatformDataTable features (계속) | [15-02-platformdatatable-features-4.md](components/15-02-platformdatatable-features-4.md) |
+|  | PlatformDataTable features — Filter line and editor | [15-02-platformdatatable-filter-line.md](components/15-02-platformdatatable-filter-line.md) |
+|  | PlatformDataTable features — Toolbar line and result line | [15-02-platformdatatable-toolbar-and-result-line.md](components/15-02-platformdatatable-toolbar-and-result-line.md) |
+|  | PlatformDataTable features — Given rows | [15-02-platformdatatable-given-rows.md](components/15-02-platformdatatable-given-rows.md) |
 | §15 (3) | 열 묶음 (Decided, ADR-0166, #2418) | [15-03-column-groups.md](components/15-03-column-groups.md) |
 | §15 (4) | 표 내보내기·복사 구현 계약 | [15-04-table-export-copy.md](components/15-04-table-export-copy.md) |
 | §15 (5) | 메뉴 선언 Workbook 내보내기(#860) | [15-05-menu-declared-workbook-export.md](components/15-05-menu-declared-workbook-export.md) |

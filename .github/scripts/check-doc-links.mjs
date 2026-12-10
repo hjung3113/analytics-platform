@@ -199,13 +199,17 @@ function main() {
     const st = lstatSync(path.join(root, p), { throwIfNoEntry: false });
     return st && !st.isSymbolicLink(); // symlinks (CLAUDE.md -> AGENTS.md) duplicate their target
   });
+  // The size limit is file-wide under docs/contract/, whatever the extension.
+  const contractFiles = [...tracked].filter((p) => p.startsWith(CONTRACT_DIR) && !isExcluded(p)).filter((p) => {
+    const st = lstatSync(path.join(root, p), { throwIfNoEntry: false });
+    return st && st.isFile();
+  });
 
   const broken = [];
   let linksChecked = 0;
   let anchorsChecked = 0;
 
-  for (const file of mdFiles) {
-    if (!file.startsWith(CONTRACT_DIR)) continue;
+  for (const file of contractFiles) {
     const { size } = lstatSync(path.join(root, file));
     if (size > CONTRACT_FILE_LIMIT_BYTES) broken.push({ file, line: null, target: `${size} bytes`, reason: `over the ${CONTRACT_FILE_LIMIT_BYTES}-byte limit for ${CONTRACT_DIR}` });
   }

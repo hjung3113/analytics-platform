@@ -50,7 +50,7 @@ A section or ### list with nothing to decide holds one line: 해당 없음: <rea
 ### 계약 고정
 
 - **D1** 기간은 벽시계 시각의 반열린 구간 `[from, to)`이고 지역 시간대로 바꾸지 않는다. 실행은 시작 시각이 구간 안일 때 센다.
-  - 계약: [Kernel §6.3](../../../../docs/contract/kernel/06-03-scope-and-permission.md#ctx-time)
+  - 계약: [Kernel §6.3](../../../../docs/contract/kernel/06-04-time-contract.md#ctx-time)
 - **D2** 드릴 단계 값은 메뉴의 page 키이고 URL이 소유한다. 공유 링크는 4,000자를 넘으면 공유 스냅샷으로 바뀐다.
   - 계약: [Kernel §6.4](../../../../docs/contract/kernel.md), [ADR-0179](../../../../docs/adr/0179-share-snapshot-port.md)
 - **D3** 설비를 좁히는 Context는 Scope 안의 공정(`roomNames`)·Line·PRC 그룹·Condition·Selection이다. Scope는 권한을 증명하지 않고 서버가 매번 다시 확인한다.

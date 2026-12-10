@@ -46,7 +46,7 @@
 ### 계약 고정
 
 - **D1** 기간은 벽시계 시각의 반열린 구간 `[from, to)`이고, 패널의 날짜(`date`)는 그 구간과 겹치는 벽시계 하루다. 지역 시간대로 바꾸지 않는다.
-  - 계약: [Kernel §6.3](../../../../docs/contract/kernel/06-03-scope-and-permission.md#ctx-time)
+  - 계약: [Kernel §6.3](../../../../docs/contract/kernel/06-04-time-contract.md#ctx-time)
 - **D2** 측정을 읽는 엔드포인트는 시간 도메인을 합친다(`mergeTimeDomain`). 계층 엔드포인트는 소속만 읽으므로 합치지 않는다.
   - 계약: [ADR-0172](../../../../docs/adr/0172-site-wide-time-domain-guarantee.md), Kernel §6.3
 

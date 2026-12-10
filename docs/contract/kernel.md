@@ -5,7 +5,7 @@
 > 색인과 「절 → 문서」 대응표: [06. Platform UI Contract](platform-ui-contract.md)  
 > 상태 표기(Decided / Candidate / Open / Deferred): [문서 소유권과 결정 상태](platform-ui-contract.md#문서-소유권과-결정-상태)
 
-절마다 파일 하나다. 절이 20 KB를 넘으면 다음 단계 제목에서 나눴고, 제목 없이 긴 본문은 문단 사이에서 나눴다(«계속»). 아래 표에서 절의 파일을 찾는다.
+절마다 파일 하나다. 절이 20 KB를 넘으면 주제 제목에서 나눴고, 이어지는 파일도 주제별 이름과 색인 행을 가진다. 아래 표에서 절의 파일을 찾는다.
 
 | § | 제목 | 파일 |
 | --- | --- | --- |
@@ -19,9 +19,10 @@
 | §6.1 | 6.1 식별자와 URL 소유 상태 (Decided) | [06-02-identifier-and-url-ownership.md](kernel/06-02-identifier-and-url-ownership.md) |
 | §6.2 | 6.2 Scope와 권한 (Decided / Open) | [06-03-scope-and-permission.md](kernel/06-03-scope-and-permission.md) |
 | §6.3 | 6.3 시간 계약 (Decided; 다중 사업장 같은 날짜·교대일/영업일은 Open domain decision) | [06-04-time-contract.md](kernel/06-04-time-contract.md) |
-| §6.4 | 6.4 URL 계약 (Decided; 필드명·enum 문자열은 Candidate) | <a id="64-url-계약-decided-필드명enum-문자열은-candidate"></a><a id="64-url-계약-decided-필드명enum-문자열은-candidate"></a><a id="64-url-계약-decided-필드명enum-문자열은-candidate"></a>[06-05-url-contract.md](kernel/06-05-url-contract.md) |
-|  | 6.4 URL 계약 (Decided; 필드명·enum 문자열은 Candidate) (계속) | [06-05-url-contract-2.md](kernel/06-05-url-contract-2.md) |
-|  | 6.4 URL 계약 (Decided; 필드명·enum 문자열은 Candidate) (계속) | [06-05-url-contract-3.md](kernel/06-05-url-contract-3.md) |
+| §6.4 | 6.4 URL 계약 (Decided; 필드명·enum 문자열은 Candidate) | <a id="64-url-계약-decided-필드명enum-문자열은-candidate"></a>[06-05-url-contract.md](kernel/06-05-url-contract.md) |
+|  | 6.4 URL 계약 — 대상 편집 | [06-05-target-editing.md](kernel/06-05-target-editing.md) |
+|  | 6.4 URL 계약 — 분석으로 돌아가기 | [06-05-return-to-analysis.md](kernel/06-05-return-to-analysis.md) |
+|  | 6.4 URL 계약 — 뒤로가기 복원 범위와 셸 내비게이션 | [06-05-navigation-and-restore.md](kernel/06-05-navigation-and-restore.md) |
 | §6.5 | 6.5 분석 Context의 범위 — 칸 (Decided, ADR-0049) | [06-06-analysis-context-cell.md](kernel/06-06-analysis-context-cell.md) |
 | §9 | 9. Information Architecture | <a id="91-워크스페이스-decided-2026-09-26"></a>[09-information-architecture.md](kernel/09-information-architecture.md) |
 | §10 | 10. Command Palette as Platform Navigation | [10-command-palette.md](kernel/10-command-palette.md) |
@@ -30,7 +31,7 @@
 | §11 (2) | 최근 조회 조건(현재 견본 구현, 저장 위치 Open — #554) | [11-02-recent-conditions.md](kernel/11-02-recent-conditions.md) |
 | §11 (3) | Context 변경 규칙 | [11-03-context-change-rules.md](kernel/11-03-context-change-rules.md) |
 | §17 | 17. Permission-aware UX Contract | [17-permission-aware-ux.md](kernel/17-permission-aware-ux.md) |
-| §21 | 21. Saved View Contract | <a id="21-saved-view-contract"></a><a id="21-saved-view-contract"></a>[21-00-saved-view-contract.md](kernel/21-00-saved-view-contract.md) |
+| §21 | 21. Saved View Contract | <a id="21-saved-view-contract"></a>[21-00-saved-view-contract.md](kernel/21-00-saved-view-contract.md) |
 | §21.1 | 21.1 저장 단위 (Decided) | [21-01-save-unit.md](kernel/21-01-save-unit.md) |
 | §21.2 | 21.2 소유·공유 (Decided) | [21-02-ownership-sharing.md](kernel/21-02-ownership-sharing.md) |
 | §21.3 | 21.3 선택기·저장·주소 (Decided) | [21-03-selector-save-address.md](kernel/21-03-selector-save-address.md) |

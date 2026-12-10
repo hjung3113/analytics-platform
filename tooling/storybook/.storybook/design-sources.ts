@@ -16,17 +16,21 @@ const FILES = {
   design: path.join(ROOT, 'DESIGN.md'),
   components: path.join(ROOT, 'docs/contract/components.md'),
 };
-// Further rule sources quoted by the 데이터 시각화 and 템플릿 pages, keyed by their repository path (the key is also the link).
+// Further rule sources quoted by the 데이터 시각화 and 템플릿 pages, keyed by their repository path.
 const QUOTED = ['docs/contract/chart.md', 'docs/contract/cross-menu-links.md', 'docs/contract/kernel.md', 'docs/contract/layout.md', 'docs/adr/0058-analysis-chart-spec-union.md', 'docs/adr/0064-topn-bar-and-lane-timeline.md', 'docs/adr/0121-ordered-interval-track-sdk-piece.md',
   'docs/adr/0175-chart-selection-feeds-next-analysis.md'];
+const COMPONENTS = 'docs/contract/components.md';
 
 /** `--name: value; /* note *\/` declarations of a stylesheet, in file order. */
 const cssVars = (css: string) => [...css.matchAll(/^\s*--([\w-]+):\s*([^;]+);[ \t]*(?:\/\*\s*(.*?)\s*\*\/)?/gm)]
   .map(([, name, value, note]) => ({ name: name!, value: value!.trim(), note: note ?? '' }));
-/** The `*.md` § files beside an indexed contract document (`docs/contract/<name>/`, name order); none for a single file. */
-const contractParts = (file: string) => {
-  const dir = file.slice(0, -'.md'.length);
-  return existsSync(dir) ? readdirSync(dir).filter((name) => name.endsWith('.md')).sort().map((name) => path.join(dir, name)) : [];
+/**
+ * The one resolver for a quoted document: the `*.md` § files beside a split contract (`docs/contract/<name>/`, name order), or the document itself when it is not split.
+ * Reads, watch files and the source links under quotes all use these paths.
+ */
+export const sourceFiles = (doc: string) => {
+  const dir = doc.slice(0, -'.md'.length);
+  return existsSync(dir) ? readdirSync(dir).filter(name => name.endsWith('.md')).sort().map(name => path.join(dir, name)) : [doc];
 };
 
 export function designSources(): Plugin {
@@ -35,14 +39,21 @@ export function designSources(): Plugin {
     resolveId: id => (id === ID ? `\0${ID}` : null),
     load(id) {
       if (id !== `\0${ID}`) return null;
-      for (const file of [...Object.values(FILES), ...QUOTED.flatMap(doc => [path.join(ROOT, doc), ...contractParts(path.join(ROOT, doc))])]) this.addWatchFile(file);
+      // Each quoted document as its parts in reading order: the repository path and the line count (`docs` joins the texts, so a quote's line maps back to its file).
+      const sources = Object.fromEntries([COMPONENTS, ...QUOTED].map(doc => [doc, sourceFiles(path.join(ROOT, doc)).map(file => {
+        this.addWatchFile(file);
+        return { file: path.relative(ROOT, file).split(path.sep).join('/'), lines: readFileSync(file, 'utf8').split('\n').length };
+      })]));
+      for (const file of Object.values(FILES)) this.addWatchFile(file);
       const read = (file: string) => readFileSync(file, 'utf8');
       const json = JSON.parse(read(FILES.colors)) as { color: Record<string, { $value: { hex: string } }> };
       const data = {
         colors: Object.entries(json.color).map(([name, token]) => ({ name, hex: token.$value.hex })),
         vars: [...cssVars(read(FILES.tokens)), ...cssVars(read(FILES.platform))],
         roles: [...read(FILES.roles).matchAll(/^\s*\.(t-[\w-]+|tabular)\s*\{\s*([^}]*?)\s*\}/gm)].map(([, name, css]) => ({ name: name!, css: css! })),
-        docs: { 'DESIGN.md': read(FILES.design), 'docs/contract/components.md': contractParts(FILES.components).map(read).join('\n'), ...Object.fromEntries(QUOTED.map(doc => [doc, contractParts(path.join(ROOT, doc)).map(read).join('\n')])) },
+        docs: { 'DESIGN.md': read(FILES.design), ...Object.fromEntries(Object.entries(sources).map(([doc, parts]) => [doc, parts.map(part => read(path.join(ROOT, part.file))).join('\n')])) },
+        sourceFiles: Object.fromEntries(Object.entries(sources).map(([doc, parts]) => [doc, parts.map(part => part.file)])),
+        sourceLines: Object.fromEntries(Object.entries(sources).map(([doc, parts]) => [doc, parts.map(part => part.lines)])),
       };
       return Object.entries(data).map(([key, value]) => `export const ${key} = ${JSON.stringify(value)};`).join('\n');
     },

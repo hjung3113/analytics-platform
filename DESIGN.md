@@ -169,7 +169,7 @@ components:
 
 표 헤더와 PlatformDataTable의 정렬 버튼은 `t-table-header`를 사용하며 선언한 대소문자를 그대로 표시한다(Decided, #2541). 그룹 제목은 탐색 영역의 section label로 기존 대문자 표기를 쓴다.
 
-실제 시점은 목록에서는 로컬 절대 시각, 요약에서는 짧은 로컬 시각, 알림과 활동 피드에서는 상대 시각과 전체 시각 `title`로 표시한다. [Kernel §6.3](docs/contract/kernel.md)의 표기 함수를 쓴다.
+실제 시점은 목록에서는 로컬 절대 시각, 요약에서는 짧은 로컬 시각, 알림과 활동 피드에서는 상대 시각과 전체 시각 `title`로 표시한다. [Kernel §6.3](docs/contract/kernel/06-04-time-contract.md)의 표기 함수를 쓴다.
 
 ### Radius and layout extensions
 
@@ -350,7 +350,7 @@ Apply-mode QueryBar follows the delegated #553 B groups with C collapsed summary
 
 접기(ADR-0029)는 opt-in이며, 접힌 줄은 chevron·`필터`·필드명/값 요약을 담은 secondary 버튼 하나와 오른쪽 독립 초기화다. 요약은 한 줄이 기본이지만 폭이 부족하면 `필드명 값` 항목 단위로 줄바꿈하되 요약은 왼쪽 정렬을 유지하고 구분점 `·`은 다음 항목 앞이 아니라 앞 항목 끝에 붙이며, 긴 값은 단어 내부에서라도 줄바꿈한다 — 말줄임·`+n`·title 전용 치환으로 조건을 숨기지 않는다. 펼친 입력 줄 끝의 `⌃ 접기`는 그 줄 actions 버튼과 같은 크기·variant를 쓰며, 미적용 변경이 있으면 요약 끝에 `미적용 변경 있음`을 함께 보인다.
 
-Live 기간 preset은 `1일 / 7일 / 사용자 지정`; Apply 조회 바의 달력·기간 preset은 06 §6.3을 따른다. rolling wall-clock Δ와 `[from,to)` 물질화는 [06 시간 계약](docs/contract/kernel/06-03-scope-and-permission.md#ctx-time)을 따른다. screenshot의 기간 preset을 제품 의미로 복사하지 않는다. segment는 이름 있는 single-select/radio+selected 표식, custom picker는 Apply 때 반영하고 Cancel/Escape는 기존 구간을 보존한다. 현재 적용 구간과 draft를 구별하고 browser now로 기본값을 새로 만들지 않는다. 최초 기본 Δ·shift/business-day는 원본의 Open 상태를 따른다.
+Live 기간 preset은 `1일 / 7일 / 사용자 지정`; Apply 조회 바의 달력·기간 preset은 06 §6.3을 따른다. rolling wall-clock Δ와 `[from,to)` 물질화는 [06 시간 계약](docs/contract/kernel/06-04-time-contract.md#ctx-time)을 따른다. screenshot의 기간 preset을 제품 의미로 복사하지 않는다. segment는 이름 있는 single-select/radio+selected 표식, custom picker는 Apply 때 반영하고 Cancel/Escape는 기존 구간을 보존한다. 현재 적용 구간과 draft를 구별하고 browser now로 기본값을 새로 만들지 않는다. 최초 기본 Δ·shift/business-day는 원본의 Open 상태를 따른다.
 
 ### Page condition layer — Candidate (#2339)
 

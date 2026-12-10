@@ -14,7 +14,7 @@
 
 ## 역할별 진입점
 
-신규 합류자는 [00 개요](overview/overview.md) → [17 플랫폼 요구사항](product/platform-requirements.md) → [06 플랫폼 계약](contract/platform-ui-contract.md). 사내 적용(백엔드·인프라·사내 메뉴 개발자)은 [사내 적용 가이드](integration/in-house-rollout.md)와 [기존 업무 시스템 배경](product/existing-systems.md). 시간·기간·지연 완료 계약은 [Kernel §6.3](contract/kernel/06-03-scope-and-permission.md#ctx-time), 원칙 원본은 [01 R/H 정책](architecture/architecture-and-data-contract.md#late-arrival-policy).
+신규 합류자는 [00 개요](overview/overview.md) → [17 플랫폼 요구사항](product/platform-requirements.md) → [06 플랫폼 계약](contract/platform-ui-contract.md). 사내 적용(백엔드·인프라·사내 메뉴 개발자)은 [사내 적용 가이드](integration/in-house-rollout.md)와 [기존 업무 시스템 배경](product/existing-systems.md). 시간·기간·지연 완료 계약은 [Kernel §6.3](contract/kernel/06-04-time-contract.md#ctx-time), 원칙 원본은 [01 R/H 정책](architecture/architecture-and-data-contract.md#late-arrival-policy).
 
 ## 작업별 읽기 경로
 
@@ -24,7 +24,7 @@
 | --- | --- | --- | --- |
 | 패널 빌려주기·원본 메뉴에서 열기 | [Kernel §5 패널 빌려주기](contract/kernel/05-01-panel-declaration.md#패널-빌려주기-s2-2490) | [kernel](../packages/sdk/kernel/AGENTS.md) | `packages/sdk/kernel/src/registry/LentPanel.tsx` |
 | 패널 추가·패널 설정 서랍·따라가기/붙잡기 | [차트 §16 종류별 상호작용](contract/chart/16-05-interaction-by-chart-type.md#종류별-상호작용) | [components](../packages/sdk/components/AGENTS.md) | `packages/sdk/components/src/workspace/PanelSettingsDrawer.tsx` |
-| 코어 서버 시간 도메인 판정 | [Kernel §6.3](contract/kernel/06-03-scope-and-permission.md#ctx-time) | [platform-api](../apps/platform-api/AGENTS.md) | `apps/platform-api/src/modules/menu-dispatch/time-domain.ts` |
+| 코어 서버 시간 도메인 판정 | [Kernel §6.3](contract/kernel/06-04-time-contract.md#ctx-time) | [platform-api](../apps/platform-api/AGENTS.md) | `apps/platform-api/src/modules/menu-dispatch/time-domain.ts` |
 | 코어 서버 배포판 실행·업그레이드·롤백 | [배포판 실행 안내](../ops/platform-api/docs/release/run-guide.md) | [운영 도구](../ops/platform-api/README.md) | `ops/platform-api/scripts/release` |
 | 메뉴 화면 추가·수정 | [06 플랫폼 계약](contract/platform-ui-contract.md)(§5·§29) | [menus](../menus/AGENTS.md) | `menus/<space>/<group>/src/index.ts` |
 | HW Time 계층·행렬·분석 차트 | [차트 §16](contract/chart/16-00-analysis-chart-contract.md#16-analysis-chart-contract) | [hw-time](../menus/mars/hw-time/AGENTS.md) | `menus/mars/hw-time/src/pages/analysis` |

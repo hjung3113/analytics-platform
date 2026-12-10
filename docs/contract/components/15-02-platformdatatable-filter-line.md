@@ -1,3 +1,5 @@
+#### Filter line and editor
+
 - Filter line and editor (ADR-0105, `src/table/filterLine.tsx` · `filterEditor.tsx` · `filterFields.ts`).
   **Declaration:** a column is filterable with `PlatformColumn.filter?: ColumnFilterSpec` (wire meaning only) plus the display options `filterPinned?: boolean | number` and `filterLabel?: string` (default = `header`); a field that is not a column is `PlatformDataTable.filterFields?: TableFilterField[]`, `TableFilterField = { id; label: Text; spec: ColumnFilterSpec; pinned?: boolean | number }` (a components type, not a contract).
   Ids are unique across columns and `filterFields` and contain no `:`; a clash throws at render.

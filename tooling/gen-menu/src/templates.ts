@@ -259,7 +259,7 @@ export const ${i.group}WriteSamples: Readonly<Record<string, () => Record<string
 // #2174: a menu's ko/en copy lives in its own message table, never in a `lang === 'ko' ? … : …` ternary (the menu lint
 // preset bans those). The slot rows keep `ko`/`en` beside their id, so each row is itself a `Text`.
 function messagesTs(i: MenuInputs): string {
-  return `// ${menuPackage(i.folder)} — the package's ko/en copy (one entry per phrase, values typed Text; docs/contract/components.md §23).
+  return `// ${menuPackage(i.folder)} — the package's ko/en copy (one entry per phrase, values typed Text; docs/contract/components/23-design-tokens.md).
 import type { Text } from '${PACKAGE_PREFIX}contracts';
 
 export const MESSAGES = {

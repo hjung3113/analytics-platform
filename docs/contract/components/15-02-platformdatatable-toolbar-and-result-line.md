@@ -1,3 +1,5 @@
+#### Toolbar line and result line
+
 - Toolbar line and result line (`src/table/tableToolbar.tsx`, wiring in `PlatformDataTable.tsx`).
   **Toolbar line** — one row, every control 32px (`size="toolbar"`, same weight; ▾ only on a button that picks a value or opens a menu): left = the title (`h2`, truncates, full text in `title`) with a 24px ⓘ button whose tooltip carries `subtitle`, then the optional **quick search slot**; right = `그룹: 없음 ▾` (a menu button with a radio list, only when a column is `groupable`; replaces the native select), `표 크기: 보통 ▾` (Table size, below), `컬럼`, `복사`, `내보내기 ▾`, then `⋯` when something collapsed.
   An optional `hideTitle?: boolean` (default `false`) declares that the page already shows the title: the table keeps its `h2` screen-reader only.

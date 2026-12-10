@@ -54,7 +54,7 @@
 | §29 | Platform-first Definition of Done | [29-definition-of-done.md](platform-ui-contract/29-definition-of-done.md#29-platform-first-definition-of-done) |
 | §30 | Final Design Target | [30-final-design-target.md](platform-ui-contract/30-final-design-target.md#30-final-design-target) |
 
-절마다 파일 하나다. 절이 20 KB를 넘으면 다음 단계 제목에서 나눴고, 제목 없이 긴 본문은 문단 사이에서 나눴다(«계속»). 아래 표에서 절의 파일을 찾는다.
+절마다 파일 하나다. 절이 20 KB를 넘으면 주제 제목에서 나눈다. 아래 표에서 절의 파일을 찾는다.
 
 | § | 제목 | 파일 |
 | --- | --- | --- |

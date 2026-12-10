@@ -34,5 +34,5 @@
 
 ## 개정 — 적용 시간 쓰기와 모듈 안 선택기 (2026-11-10, #1644)
 
-- Context 바 쓰기 중 **적용 시간 쓰기만** 계약 1의 선택 능력 `ModuleHost.setTime?`로 더한다. #1217 선택 능력 규칙을 따르며 `contract: 1`은 그대로다. 첫 소비자는 EV Top View의 데이터 구간 안내다. 없는 호스트에서는 Context 바로 안내하며, 저장된 뷰와 다른 Context 키 쓰기는 계약 2 또는 후속 범위로 남긴다. 제공 조건·검증·수명주기 가드는 [Kernel §6.3](../contract/kernel/06-03-scope-and-permission.md#ctx-time)이 소유한다.
+- Context 바 쓰기 중 **적용 시간 쓰기만** 계약 1의 선택 능력 `ModuleHost.setTime?`로 더한다. #1217 선택 능력 규칙을 따르며 `contract: 1`은 그대로다. 첫 소비자는 EV Top View의 데이터 구간 안내다. 없는 호스트에서는 Context 바로 안내하며, 저장된 뷰와 다른 Context 키 쓰기는 계약 2 또는 후속 범위로 남긴다. 제공 조건·검증·수명주기 가드는 [Kernel §6.3](../contract/kernel/06-04-time-contract.md#ctx-time)이 소유한다.
 - #753 ②는 ModuleHost 설비 포트를 추가하지 않고 설비 상세 링크(#885)를 유지한 결정이다. 이번 선택기도 설비 포트 없이 선언된 `eqv.equipment-options`를 조회하고 `setPage({ equipment: id })`로 선택한다. «모듈 안 선택기는 요청이 있을 때만»이라는 조건은 소유자의 2026-11-10 보고로 충족됐다(EV#187).
