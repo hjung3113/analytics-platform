@@ -1,6 +1,6 @@
 import type { ProjectMaterials } from '@ap/feature-screens/operator-screens/log-lifecycle';
 import type { TipTapDoc } from '@ap/ui';
-import type { FilePreviewRequest, FilePreviewWindow, RowReferenceRead } from '@ap/contracts';
+import type { FilePreviewRequest, FilePreviewWindow, RoundLogInspectRow, RowReferenceRead } from '@ap/contracts';
 import type { ValidationIssueDetail as LegacyIssueDetail, ValidationIssueState } from '@ap/feature-screens/operator-screens/log-lifecycle';
 /** logLifecycle menu-dispatch mirror. Stable IDs only; no sample locations or excerpts enter URL state. */
 import { defineAction, defineEndpoint, menuPermission, type ActionSpec, type EndpointSpec } from '@ap/contracts';
@@ -35,6 +35,10 @@ const reads = {
 };
 const queue = new Set(['diagnostics', 'diagnosticItem', 'requests', 'requestDetail', 'ruleResults', 'excerpt', 'evidenceStates', 'queueStatus', 'opinionScale', 'opinions']);
 export const endpoints: Record<string, EndpointSpec<Params, unknown>> = Object.fromEntries(Object.entries(reads).map(([name, params]) => [name, defineEndpoint<Params, unknown>({ id: `logLifecycle.${name}`, menuId: queue.has(name) ? 'log-validation-requests' : 'log-models', permission: 'platform:view', requiresScope: false, context: {}, kinds: [], mergeTimeDomain: false, paramKeys: keys(params) })]));
+endpoints.roundLogInspect = defineEndpoint<Params, { rows: RoundLogInspectRow[] }>({
+  id: 'logLifecycle.roundLogInspect', menuId: 'log-models', permission: ROUND_MANAGE,
+  requiresScope: false, context: {}, kinds: [], mergeTimeDomain: false, paramKeys: { attachmentIds: true },
+});
 const vfReviewItems = defineEndpoint<Params, unknown>({
   id: 'logLifecycle.vfReviewItems', menuId: 'log-model-round', permission: 'platform:view', requiresScope: false,
   context: {}, kinds: [], mergeTimeDomain: false,
@@ -47,9 +51,9 @@ export const issueAttachmentPreviewEndpoint = defineEndpoint<FilePreviewRequest 
   paramKeys: { issueId: true, attachmentId: true, from: true, limit: true, sheet: true, encoding: true, delimiter: true, resume: true },
 });
 const actionInputs: Record<string, string[]> = {
-  projectCreate: ['modelId', 'softwareId', 'kind', 'ownerActorId', 'targetDate'], projectSetStage: ['id', 'toStage', 'reason'], projectReopen: ['id', 'reason'], projectUpdate: ['id', 'ownerActorId', 'targetDate', 'softwareId'], roundOpen: ['projectId', 'sampleSet', 'note'], roundClose: ['id'], requestCreate: ['roundId', 'priority', 'immediate', 'engineProfileRef', 'maxAttempts'], requestCancel: ['id', 'reason'], requestRestore: ['id'], gateDecide: ['roundId', 'targetStage', 'decision', 'reason', 'exception'],
+  projectCreate: ['modelId', 'softwareId', 'kind', 'ownerActorId', 'targetDate'], projectSetStage: ['id', 'toStage', 'reason'], projectReopen: ['id', 'reason'], projectUpdate: ['id', 'ownerActorId', 'targetDate', 'softwareId'], roundOpen: ['projectId', 'sampleSet', 'logUploads', 'note'], roundClose: ['id'], requestCreate: ['roundId', 'priority', 'immediate', 'engineProfileRef', 'maxAttempts'], requestCancel: ['id', 'reason'], requestRestore: ['id'], gateDecide: ['roundId', 'targetStage', 'decision', 'reason', 'exception'],
 };
-export const actions: Record<string, ActionSpec<Params, Record<string, unknown>>> = Object.fromEntries(Object.entries(actionInputs).map(([name, input]) => [name, defineAction<Params, Record<string, unknown>>({ id: `logLifecycle.${name}`, menuId: name.startsWith('request') ? 'log-validation-requests' : 'log-models', permission: name === 'gateDecide' ? GATE_DECIDE : name.startsWith('project') ? PROJECT_MANAGE : ROUND_MANAGE, requiresScope: false, inputKeys: keys(input), concurrency: ['projectCreate', 'roundOpen', 'requestCreate'].includes(name) ? 'none' : 'version', invalidates: Object.values(endpoints).filter(e => e.id !== 'logLifecycle.excerpt' && e.menuId === (name.startsWith('request') ? 'log-validation-requests' : 'log-models')) })]));
+export const actions: Record<string, ActionSpec<Params, Record<string, unknown>>> = Object.fromEntries(Object.entries(actionInputs).map(([name, input]) => [name, defineAction<Params, Record<string, unknown>>({ id: `logLifecycle.${name}`, menuId: name.startsWith('request') ? 'log-validation-requests' : 'log-models', permission: name === 'gateDecide' ? GATE_DECIDE : name.startsWith('project') ? PROJECT_MANAGE : ROUND_MANAGE, requiresScope: false, inputKeys: keys(input), concurrency: ['projectCreate', 'roundOpen', 'requestCreate'].includes(name) ? 'none' : 'version', invalidates: Object.values(endpoints).filter(e => e.id !== 'logLifecycle.excerpt' && (name === 'roundOpen' || e.id !== 'logLifecycle.roundLogInspect') && e.menuId === (name.startsWith('request') ? 'log-validation-requests' : 'log-models')) })]));
 /** Human validation record writes (#1808 N2): concurrency `none`, invalidating only the four discussion reads. */
 const issueInputs: Record<string, string[]> = {
   validationIssueRegister: ['projectId', 'firstRoundId', 'title', 'body', 'expected', 'actual', 'repro'], validationIssueComment: ['issueId', 'body', 'bodyRichContent', 'correctsCommentId', 'references'], validationIssueCorrect: ['issueId', 'field', 'body', 'correctsEventId'],

@@ -306,6 +306,11 @@ export async function listProjectEvents(tx: Tx, workspaceId: string, q: EventQue
       join log_lifecycle.validation_round event_r on event_r.workspace_id = event_gd.workspace_id and event_r.id = event_gd.round_id
       where event_gd.workspace_id = ${e.workspaceId} and event_r.project_id = ${e.projectId}
         and event_gd.id::text = ${e.after}->>'gateDecisionId' and ${roundVisibleSql(viewer, sql`event_r.id`)}
+    ))`,
+    sql`(${e.kind} <> 'round_logs_opened' or exists (
+      select 1 from log_lifecycle.validation_round logs_round
+      where logs_round.workspace_id = ${ref(e.workspaceId)} and logs_round.project_id = ${ref(e.projectId)}
+        and logs_round.id::text = ${ref(e.after)}->>'roundId' and ${roundVisibleSql(viewer, sql`logs_round.id`)}
     ))`);
   const rows = await tx
     .select({ event: e, actorName: actor.displayName })

@@ -49,7 +49,7 @@ export type AttachmentReadWindow = z.infer<typeof attachmentReadWindowSchema>;
 export const attachmentReadDetailSchema = z
   .object({
     attachment_id: uuid(),
-    parent_kind: z.enum(['validation_issue', 'knowledge_item', 'development_project']),
+    parent_kind: z.enum(['validation_issue', 'knowledge_item', 'development_project', 'validation_round_log']),
     parent_id: uuid(),
     via: z.enum(ATTACHMENT_READ_VIAS),
     window: attachmentReadWindowSchema.optional(),

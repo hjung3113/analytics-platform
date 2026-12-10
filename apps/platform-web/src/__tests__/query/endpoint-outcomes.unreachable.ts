@@ -41,8 +41,8 @@ export const unreachableEndpointGroups = [
       'logLifecycle.validationIssueActivity', 'logLifecycle.validationIssueDetail'],
   },
   {
-    reason: 'The project materials endpoint is covered by server conformance. Its screen is built by #3933 g1.',
-    ids: ['logLifecycle.projectMaterials'],
+    reason: 'Project materials and staged log inspection are covered by server conformance. Their screens are built by #3933 g1.',
+    ids: ['logLifecycle.projectMaterials', 'logLifecycle.roundLogInspect'],
   },
   {
     reason: 'Log Rules needs coverage, an option picker, or a selected rule set.',

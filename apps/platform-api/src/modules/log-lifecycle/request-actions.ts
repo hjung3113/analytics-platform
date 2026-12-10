@@ -37,6 +37,7 @@ import {
   lockRequest,
   putQueueSettings,
   restoreRequest,
+  roundHasReceivedLogs,
   setExcerptReader,
 } from './repositories/queue-write.js';
 import { actorInWorkspace } from './repositories/lifecycle-write.js';
@@ -106,6 +107,10 @@ export function requestActions(deps: RequestActionDeps): MenuActionDeclaration[]
       const round = await getRound(tx, ws, v.roundId, viewerOf(actor));
       if (!round) throw invalid({ path: ['roundId'], code: 'not_found' });
       if (round.status !== 'open') throw invalid({ path: ['roundId'], code: 'round_closed' });
+      // Remove when the lease-bound worker read (ADR-0117 amendment 4) ships.
+      if (await roundHasReceivedLogs(tx, ws, round.id)) {
+        throw invalid({ path: ['roundId'], code: 'archive_inputs_unavailable' });
+      }
       const immediate = v.immediate === true;
       // The per-user count and the insert that follows it are one critical section (advisory lock per workspace + user).
       if (immediate) await lockImmediateQuota(tx, ws, actor.actor_id);

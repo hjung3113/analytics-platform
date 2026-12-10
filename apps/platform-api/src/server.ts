@@ -101,6 +101,7 @@ import {
   roundAttachmentParent,
   issueAttachmentParent,
   projectAttachmentParent,
+  roundLogAttachmentParent,
   workerRoutes,
   lifecycleEvidenceRead,
   lifecycleRoundRead,
@@ -1412,6 +1413,7 @@ export async function buildServer(opts: BuildServerOptions): Promise<FastifyInst
     parents: [
       roundAttachmentParentReader, issueAttachmentParentReader, knowledgeItemAttachmentParentReader,
       projectAttachmentParent({ db: dbHandle.db, checkService }),
+      roundLogAttachmentParent({ db: dbHandle.db, checkService }),
     ],
     log: toJobLog(app.log),
   });

@@ -3,6 +3,7 @@
 // software, owner, stage pair, locks) is the handler's. Codes as the other modules: `required` (missing or wrong type),
 // `too_long`, `malformed`; plus `reason: required` when a cancel has no reason.
 
+import { ROUND_LOG_MAX_FILES } from '@ap/contract-schemas/log-archive-inspector';
 import { z } from 'zod';
 import { attachmentIdList } from '../../../lib/input/attachment-ids.js';
 
@@ -30,6 +31,8 @@ const clearableDay = z.string(NON_TEXT).refine(isCalendarDay, { message: 'malfor
 const enumOf = <T extends readonly [string, ...string[]]>(values: T) =>
   z.enum(values, { errorMap: (_i, ctx) => ({ message: ctx.data === undefined ? 'required' : 'malformed' }) });
 
+export const roundLogAttachmentIds = attachmentIdList(uuid, ROUND_LOG_MAX_FILES, NON_TEXT);
+
 export const LIFECYCLE_INPUT_SCHEMAS = {
   projectCreate: z.object({
     modelId: uuid,
@@ -52,7 +55,10 @@ export const LIFECYCLE_INPUT_SCHEMAS = {
     targetDate: clearableDay,
     softwareId: uuid.nullable().optional(),
   }),
-  roundOpen: z.object({ projectId: uuid, sampleSet: z.unknown(), note: clearableText(NOTE_MAX) }),
+  roundOpen: z.object({
+    projectId: uuid, sampleSet: z.unknown(), note: clearableText(NOTE_MAX),
+    logUploads: z.object({ attachmentIds: roundLogAttachmentIds }, { invalid_type_error: 'malformed' }).strict('unexpected_field').optional(),
+  }),
   roundClose: z.object({ id: uuid }),
   roundEvidenceAttach: z.object({
     roundId: uuid,
@@ -68,12 +74,12 @@ export const LIFECYCLE_INPUT_KEYS = {
   projectSetStage: ['id', 'toStage', 'reason'],
   projectReopen: ['id', 'reason'],
   projectUpdate: ['id', 'ownerActorId', 'targetDate', 'softwareId'],
-  roundOpen: ['projectId', 'sampleSet', 'note'],
+  roundOpen: ['projectId', 'sampleSet', 'logUploads', 'note'],
   roundClose: ['id'],
   roundEvidenceAttach: ['roundId', 'attachmentIds'],
 } as const satisfies Record<LifecycleOp, readonly string[]>;
 
-const KNOWN = ['required', 'too_long', 'malformed', 'too_many', 'duplicate'];
+const KNOWN = ['required', 'too_long', 'malformed', 'too_many', 'duplicate', 'unexpected_field'];
 function fieldErrors(error: z.ZodError): FieldError[] {
   const seen = new Set<string>();
   const out: FieldError[] = [];
@@ -97,16 +103,23 @@ export function parseLifecycleInput<Op extends Exclude<LifecycleOp, 'roundOpen'>
   return parsed.success ? { ok: true, value: parsed.data as LifecycleInput<Op> } : { ok: false, errors: fieldErrors(parsed.error) };
 }
 
-export type RoundOpenInput = Omit<LifecycleInput<'roundOpen'>, 'sampleSet'> & { sampleSet: SampleSet };
+export type RoundOpenInput = Pick<LifecycleInput<'roundOpen'>, 'projectId' | 'note'> &
+  ({ sampleSet: SampleSet } | { logUploads: { attachmentIds: string[] } });
 
 /** `roundOpen`: the zod fields plus the sample set parser (its own paths and codes). */
 export function parseRoundOpen(input: Record<string, unknown>): ParseResult<RoundOpenInput> {
   const parsed = LIFECYCLE_INPUT_SCHEMAS.roundOpen.safeParse(input);
   const errors = parsed.success ? [] : fieldErrors(parsed.error).filter((e) => e.path[0] !== 'sampleSet');
+  if (input.logUploads !== undefined) {
+    if (input.sampleSet !== undefined) errors.push({ path: ['logUploads'], code: 'malformed' });
+    if (!parsed.success || !parsed.data.logUploads || errors.length) return { ok: false, errors };
+    return { ok: true, value: { projectId: parsed.data.projectId, note: parsed.data.note, logUploads: parsed.data.logUploads } };
+  }
+  if (input.sampleSet === undefined) return { ok: false, errors: [...errors, { path: ['logUploads'], code: 'malformed' }] };
   const set = parseSampleSet(input.sampleSet);
   if (!set.ok) errors.push(...set.errors);
   if (errors.length > 0 || !parsed.success || !set.ok) return { ok: false, errors };
-  return { ok: true, value: { ...parsed.data, sampleSet: set.value } };
+  return { ok: true, value: { projectId: parsed.data.projectId, note: parsed.data.note, sampleSet: set.value } };
 }
 
 export function validateLifecycleInput(op: LifecycleOp, input: Record<string, unknown>): FieldError[] {

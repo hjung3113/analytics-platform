@@ -34,7 +34,7 @@ A multipart `file` may be up to 32 MiB compressed. The filename extension
 The server records `application/gzip` or `application/zip` from that judgment.
 
 A successful response adds `sha256` of the stored archive and `archiveEntries`
-to the usual upload file. Each entry has `name`, one-based `order`, `sha256`
+to the usual upload file. Intake saves the digest, manifest, entry count and total inflated bytes together on the attachment row. The count and total come from the inspected entries. All four are immutable once set. Each entry has `name`, one-based `order`, `sha256`
 of the inflated body, `lineCount`, and `inflatedBytes`. Gzip uses the uploaded
 filename. A gzip file must contain exactly one member and end at that member's
 trailer. ZIP uses the original UTF-8 entry name and central directory order.
@@ -76,7 +76,7 @@ belong to the received-log Round contract.
 workspace and streams the authorized attachment with its MIME type, size, and
 filename headers.
 
-Every linked attachment has a parent kind (`voc`, `validation_round`, `validation_issue`, `knowledge_item`, `development_project`). The download rule below for
+Every linked attachment has a parent kind (`voc`, `validation_round`, `validation_issue`, `knowledge_item`, `development_project`, `validation_round_log`). The download rule below for
 VOC-level and comment attachments is the `voc` kind and is unchanged. A `validation_round` attachment (manual
 Evidence of a log-lifecycle Round) is readable by an Actor who holds `platform:view` when its Round exists in the
 Actor's workspace, and by nobody else; VOC rights never grant it and it never grants VOC access. A linked attachment
@@ -92,7 +92,7 @@ never the filename); if that row cannot be written the download fails. A `knowle
 #3808) follows the same rule with the Item's read right (`platform:view` and the Item detail's visibility rule in the
 Actor's workspace; an archived Item's files stay readable) and the Item id as parent id; linking it is the
 `logKnowledge.itemAttachFiles` action ([log-knowledge.md](log-knowledge.md#item-files-3808-f)).
-A `validation_round_log` attachment (a Round's received log archive, [ADR-0184](../../../adr/0184-received-logs-stored-as-archive-attachments.md), #3933, **not built**) follows the Round's visibility (`platform:view`, Round in the actor's workspace) and writes one `attachment_read` row before every download, preview or worker read. It is linked by a log-lifecycle action ([received Round logs](log-lifecycle.md#received-round-logs-3933)).
+A `validation_round_log` attachment (a Round's received log archive, [ADR-0184](../../../adr/0184-received-logs-stored-as-archive-attachments.md), #3933) follows the Round's visibility (`platform:view`, same Workspace, visible immutable Round owner). It commits one `attachment_read` row before fetching bytes for each download and fails the download if that audit fails. Entry previews and worker reads are planned. It is linked by a log-lifecycle action ([received Round logs](log-lifecycle.md#received-round-logs-3933)).
 
 A `development_project` attachment follows project visibility in the actor's Workspace and writes one body-free `attachment_read` row before each byte read. A failed audit fails the read. The [project materials actions](log-lifecycle.md#development-project-materials-3933) link default-profile uploads and let Workspace admins delete with a reason. Deletion retains a tombstone and schedules byte erasure.
 A preview of a validation issue's file is the `logLifecycle.issueAttachmentPreview` read

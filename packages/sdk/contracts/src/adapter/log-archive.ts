@@ -1,13 +1,15 @@
-/** ADR-0184 §9. These budgets also apply when a staged archive is inspected again. */
+/** ADR-0184 §9. Intake and Round budgets for received logs. */
 export const LOG_ARCHIVE_MAX_BYTES = 32 * 1024 * 1024; // Hourly files are about 1 MB compressed.
 export const LOG_ARCHIVE_MAX_ENTRIES = 100; // One ZIP cannot consume the 1,000-entry Round budget.
 export const LOG_ARCHIVE_ENTRY_MAX_BYTES = 128 * 1024 * 1024; // Headroom over a 50 MB original day.
 export const LOG_ARCHIVE_TOTAL_MAX_BYTES = 2 * 1024 * 1024 * 1024; // A single archive may not exceed the Round budget.
+export const ROUND_LOG_MAX_FILES = 1000;
+export const ROUND_LOG_MAX_COMPRESSED_BYTES = 1024 * 1024 * 1024;
 export const LOG_ARCHIVE_MAX_RATIO = 200; // Bound expansion against compressed bytes.
 export const LOG_ARCHIVE_ENTRY_NAME_MAX = 1024 - 36 - 1; // fileRef = attachment UUID + '#' + entry name.
 // Reject absolute and drive paths, dot segments, backslashes and C0/C1 controls.
 export const LOG_ARCHIVE_ENTRY_NAME_PATTERN = new RegExp(
-  String.raw`^(?!/|[A-Za-z]:)(?!(?:[^/]*/)*\.{1,2}(?:/|$))[^\u0000-\u001f\u007f-\u009f\\]+$`,
+  String.raw`^(?!/|[A-Za-z]:)(?!(?:[^/]*/)*\.{1,2}(?:/|$))[^\u0000-\u001f\u007f-\u009f\\]+(?<!\s)$`,
 );
 
 export const LOG_ARCHIVE_MIME_TYPES = { '.gz': 'application/gzip', '.zip': 'application/zip' } as const;
@@ -57,4 +59,64 @@ export function isLogArchiveEntries(value: unknown): value is LogArchiveEntry[] 
     names.add(name);
     return total <= LOG_ARCHIVE_TOTAL_MAX_BYTES;
   });
+}
+
+export type RoundLogUpload = {
+  attachmentId: string;
+  fileName: string;
+  archiveSha256: string;
+  entries: { entryName: string; contentSha256: string; lineCount: number; byteCount: number; order: number }[];
+  totals: { files: number; bytes: number; inflatedBytes: number };
+};
+
+export type RoundLogInspectRow =
+  | (RoundLogUpload & { ok: true; error: null })
+  | { attachmentId: string; fileName: null; archiveSha256: null; ok: false; entries: []; totals: null; error: { path: string[]; code: string } };
+
+export function roundLogUpload(attachmentId: string, fileName: string, archiveSha256: string, totals: RoundLogUpload['totals'], entries: LogArchiveEntry[]): RoundLogUpload {
+  return {
+    attachmentId, fileName, archiveSha256,
+    entries: entries.map(({ name, sha256, lineCount, inflatedBytes, order }) => ({
+      entryName: name, contentSha256: sha256, lineCount, byteCount: inflatedBytes, order,
+    })),
+    totals,
+  };
+}
+
+export function roundLogRefusal(attachmentId: string, index: number, code: string): Extract<RoundLogInspectRow, { ok: false }> {
+  return {
+    attachmentId, ok: false, fileName: null, archiveSha256: null, entries: [], totals: null,
+    error: { path: ['attachmentIds', String(index)], code },
+  };
+}
+
+/** Index of the first row that would exceed the Round budget, or the end of the batch. */
+export function roundLogBudgetCutoff(totals: readonly (RoundLogUpload['totals'] | null)[]): number {
+  let files = 0;
+  let bytes = 0;
+  let inflatedBytes = 0;
+  for (const [index, row] of totals.entries()) {
+    if (!row) continue;
+    files += row.files;
+    bytes += row.bytes;
+    inflatedBytes += row.inflatedBytes;
+    if (files > ROUND_LOG_MAX_FILES || bytes > ROUND_LOG_MAX_COMPRESSED_BYTES ||
+        inflatedBytes > LOG_ARCHIVE_TOTAL_MAX_BYTES) return index;
+  }
+  return totals.length;
+}
+
+export function roundLogFiles(uploads: RoundLogUpload[]) {
+  return uploads.flatMap(upload => upload.entries.map(entry => ({ ...entry, attachmentId: upload.attachmentId })))
+    .sort((a, b) => a.entryName.localeCompare(b.entryName, 'en') || a.attachmentId.localeCompare(b.attachmentId, 'en'))
+    .map((entry, index) => ({ ...entry, order: index + 1 }));
+}
+
+export function roundLogSampleSet(files: ReturnType<typeof roundLogFiles>) {
+  return {
+    sourceOwner: 'platform-attachment',
+    files: files.map(({ attachmentId, entryName, contentSha256, order }) => ({
+      fileRef: `${attachmentId}#${entryName}`, order, sha256: contentSha256,
+    })),
+  };
 }

@@ -5,10 +5,12 @@
 
 import { createHash } from 'node:crypto';
 
+import { ROUND_LOG_MAX_FILES } from '@ap/contract-schemas/log-archive-inspector';
+
 import { unsafeText } from '../../../lib/text-safety.js';
 import type { FieldError } from '../../menu-dispatch/types.js';
 
-export const SAMPLE_FILES_MAX = 1000;
+export const SAMPLE_FILES_MAX = ROUND_LOG_MAX_FILES;
 export const FILE_REF_MAX = 1024;
 export const SOURCE_OWNER_MAX = 200;
 

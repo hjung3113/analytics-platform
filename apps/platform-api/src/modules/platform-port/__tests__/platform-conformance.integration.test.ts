@@ -237,6 +237,7 @@ const MENU_PARAMS: Record<string, Record<string, unknown>> = {
   'logLifecycle.projectEvents': { projectId: NO_ROW, page: 0, pageSize: 25 },
   'logLifecycle.rounds': { projectId: NO_ROW },
   'logLifecycle.roundDetail': { roundId: NO_ROW },
+  'logLifecycle.roundLogInspect': { attachmentIds: [NO_ROW] },
   'logLifecycle.projectMaterials': { projectId: NO_ROW },
   'logLifecycle.roundEvidence': { roundId: NO_ROW },
   'logLifecycle.requests': { page: 0, pageSize: 25 },
@@ -352,6 +353,7 @@ const CAPABILITY_PERMISSIONS: Readonly<Record<string, string>> = {
   'knowledge:spec-publish': 'knowledge.spec.publish',
   'explorer:handoff': 'explorer.handoff',
   'eqv:view': 'eqv.view',
+  'lifecycle:round-manage': 'lifecycle.round.manage',
   'knowledge:access-manage': 'knowledge.access.manage',
 };
 type Role = 'admin' | 'developer' | 'user';

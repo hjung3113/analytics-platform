@@ -537,6 +537,32 @@ describe.skipIf(!runIntegration)('log lifecycle Gate decision (#1446 e)', () => 
       }
     });
 
+    it('filters received-log history and its total when the immutable Round owner is hidden', async () => {
+      const round = await makeRound('registered', { software: true });
+      const replacement = await software(round.modelId);
+      await sql("update knowledge.software_version set access_mode = 'restricted', row_version = row_version + 1 where id = $1", [round.softwareId]);
+      const rule = await sql(`insert into knowledge.object_access_rule
+        (workspace_id, target_kind, target_id, grantee_kind, grantee_id, effect, created_by)
+        values ($1,'software',$2,'actor',$3,'allow',$3) returning rule_id`, [WORKSPACE_ID, round.softwareId, admin.id]);
+      try {
+        expect((await act('projectUpdate', { id: round.projectId, softwareId: replacement }, admin, await version(round.projectId))).outcome).toBe('ok');
+        expect((await act('projectUpdate', { id: round.projectId, targetDate: '2026-12-01' }, admin, await version(round.projectId))).outcome).toBe('ok');
+        const after = { roundId: round.roundId, roundSeq: 1, fileCount: 7 };
+        await sql(`insert into log_lifecycle.development_event (workspace_id, project_id, actor_id, seq, kind, before, after)
+          select $1, $2, $3, max(seq) + 1, 'round_logs_opened', '{}', $4
+          from log_lifecycle.development_event where workspace_id = $1 and project_id = $2`,
+        [WORKSPACE_ID, round.projectId, admin.id, after]);
+
+        expect((await read('roundDetail', { roundId: round.roundId }, plain)).data).toBeNull();
+        expect((await read('projectEvents', { projectId: round.projectId, pageSize: 1 }, admin)).data.rows)
+          .toEqual([expect.objectContaining({ kind: 'round_logs_opened', after })]);
+        expect((await read('projectEvents', { projectId: round.projectId, pageSize: 1 }, plain)).data)
+          .toMatchObject({ total: 1, rows: [{ kind: 'target_changed' }] });
+      } finally {
+        await sql('delete from knowledge.object_access_rule where rule_id = $1', [rule.rows[0].rule_id]);
+      }
+    });
+
     it('writes, corrects and replays Round discussion using A while the current SW B is hidden', async () => {
       const round = await makeRound('registered', { software: true });
       const contributor = await person('developer');

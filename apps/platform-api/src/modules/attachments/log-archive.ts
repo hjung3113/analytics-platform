@@ -68,18 +68,18 @@ export async function intakeLogArchive(
       return { ok: false as const, reason: 'unsupported_type' as const };
     }
     const chunks: Buffer[] = [];
-    const hash = createHash('sha256');
     let sizeBytes = 0;
     for await (const chunk of part.file as AsyncIterable<Buffer>) {
       sizeBytes += chunk.length;
       if (sizeBytes > LOG_ARCHIVE_MAX_BYTES) return { ok: false as const, reason: 'too_large' as const };
-      hash.update(chunk);
       chunks.push(chunk);
     }
     if (part.file.truncated) return { ok: false as const, reason: 'too_large' as const };
+    const bytes = Buffer.concat(chunks, sizeBytes);
+    const sha256 = createHash('sha256').update(bytes).digest('hex');
     return {
-      ok: true as const, bytes: Buffer.concat(chunks, sizeBytes),
-      file: { filename, sizeBytes, mimeType: LOG_ARCHIVE_MIME_TYPES[extension], sha256: hash.digest('hex') },
+      ok: true as const, bytes,
+      file: { filename, sizeBytes, mimeType: LOG_ARCHIVE_MIME_TYPES[extension], sha256 },
     };
   });
   if (aborted()) return { ok: false, reason: 'aborted' };
@@ -115,7 +115,7 @@ export async function intakeLogArchive(
   try {
     const result = await steps.recordUpload({
       actor: args.actor, object, ...file, idempotencyKey: args.idempotencyKey, requestHash,
-      intakeProfile: 'log-archive', signal: args.signal,
+      intakeProfile: 'log-archive', archiveEntries: inspected.entries, signal: args.signal,
     });
     return { ok: true, file, entries: inspected.entries, ...result };
   } catch (error) {

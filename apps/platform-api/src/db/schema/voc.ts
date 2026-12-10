@@ -12,6 +12,7 @@
 //
 // Tasks 4–7 will append additional table exports to this file.
 
+import type { LogArchiveEntry } from '@ap/contract-schemas/log-archive-inspector';
 import { sql } from 'drizzle-orm';
 import {
   type AnyPgColumn,
@@ -464,6 +465,9 @@ export const vocAttachments = vocSchema.table(
     // Migration 0158 (#3807): the upload profile whose intake stored the row. Only a `data-file` row passed that
     // profile's type and content judgment, so only it may become validation issue or 지식 Item evidence; never inferred from `sha256`.
     intakeProfile: text('intake_profile').notNull().default('default'),
+    archiveEntries: jsonb('archive_entries').$type<LogArchiveEntry[]>(),
+    archiveEntryCount: integer('archive_entry_count'),
+    archiveInflatedBytes: bigint('archive_inflated_bytes', { mode: 'number' }),
     // #3807 h: an admin-deleted file. `eraseLinkedAttachment` sets the request with `archived_at` on the deleting module's
     // transaction; the purge job deletes the object and sets `bytes_erased_at`. The row stays: the deletion tombstone
     // and comment citations point at it.
@@ -505,7 +509,7 @@ export const vocAttachments = vocSchema.table(
       'voc_attachments_parent_kind_check',
       sql`((${t.parentKind} is null and ${t.parentId} is null)
         or (${t.parentKind} = 'voc' and ${t.parentId} is null)
-        or (${t.parentKind} = 'validation_round' and ${t.parentId} is not null
+        or (${t.parentKind} in ('validation_round','validation_round_log') and ${t.parentId} is not null
             and ${t.vocId} is null and ${t.commentId} is null)
         or (${t.parentKind} = 'validation_issue' and ${t.parentId} is not null
             and ${t.vocId} is null and ${t.commentId} is null)
@@ -519,6 +523,18 @@ export const vocAttachments = vocSchema.table(
     dataFileHashCheck: check(
       'voc_attachments_data_file_sha256_check',
       sql`${t.intakeProfile} <> 'data-file' or ${t.sha256} is not null`,
+    ),
+    roundLogProfileCheck: check(
+      'voc_attachments_round_log_profile_check',
+      sql`${t.parentKind} is distinct from 'validation_round_log' or (${t.intakeProfile} = 'log-archive' and ${t.archiveEntries} is not null)`,
+    ),
+    archiveEntriesCheck: check(
+      'voc_attachments_archive_entries_check',
+      sql`(${t.archiveEntries} is null and ${t.archiveEntryCount} is null and ${t.archiveInflatedBytes} is null) or
+        (${t.intakeProfile} = 'log-archive' and ${t.archiveEntryCount} is not null and ${t.archiveInflatedBytes} is not null and
+          ${t.archiveEntryCount} between 1 and 100 and
+          ${t.archiveInflatedBytes} between 0 and 2147483648 and
+          case when jsonb_typeof(${t.archiveEntries}) = 'array' then jsonb_array_length(${t.archiveEntries}) = ${t.archiveEntryCount} else false end)`,
     ),
     logArchiveHashCheck: check(
       'voc_attachments_log_archive_sha256_check',

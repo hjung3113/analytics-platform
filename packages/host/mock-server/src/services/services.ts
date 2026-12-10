@@ -5,7 +5,8 @@
  * key (a forged `userId`, `author`, `at`) rejects the call.
  */
 import { DATA_FILE_MIME_TYPES, DATA_FILE_SNIFF_BYTES, dataFileContentMismatch, dataFileExtension, sha256Hex, PEOPLE_LOOKUP_MAX, UPLOAD_FILE_MAX_BYTES_BY_PROFILE, PREFERENCE_KEYS_MAX, PREFERENCE_KEY_PATTERN, PREFERENCE_REQUEST_MAX_BYTES, PREFERENCE_VALUE_MAX_BYTES, PortError } from '@ap/contracts';
-import { LOG_ARCHIVE_MIME_TYPES, logArchiveExtension, type LogArchiveEntry } from '@ap/contracts';
+import { LOG_ARCHIVE_MIME_TYPES,
+  logArchiveExtension, roundLogBudgetCutoff, roundLogRefusal, roundLogUpload, type LogArchiveEntry, type RoundLogInspectRow } from '@ap/contracts';
 import { inspectLogArchive } from './log-archive';
 import type { ActionResponse, ApiResponse, DeleteNoticeInput, FieldError, GroupMember, JsonValue, Notice, NoticeListPage, PreferencesImport, PreferencesPatch, PreferencesSnapshot, RestoreNoticeInput, SaveNoticeInput, UploadFileInput, UploadFileProfile, UploadedFile } from '@ap/contracts';
 import { checkScope, getRole, getScenario, nextCorrelation, defaultDelay, sleep } from '../server';
@@ -306,10 +307,10 @@ let uploads: UploadedFile[] = [];
 let uploadSeq = 1;
 const uploadReplays = new Map<string, { fingerprint: string; answer: ActionResponse<UploadedFile> }>();
 /** The bytes of each stored file and the user who uploaded it (ADR-0140 §6). */
-const uploadContents = new Map<string, { owner: string; bytes: Uint8Array; profile: UploadFileProfile }>();
+const uploadContents = new Map<string, { owner: string; bytes: Uint8Array; profile: UploadFileProfile; createdAt: number }>();
 const claimedUploads = new Set<string>();
 export function resetUploads() { uploads = []; uploadSeq = 1; uploadReplays.clear(); uploadContents.clear(); claimedUploads.clear(); }
-export const storedUploads = (): readonly UploadedFile[] => uploads;
+export const storedUploads = (): readonly UploadedFile[] => structuredClone(uploads);
 /** A stored upload as a consuming action reads it by id. */
 export type UploadContent = UploadedFile & { bytes: Uint8Array };
 /** Only the uploader can link an unclaimed file through a legacy action; received logs have their own Round link. Claimed, foreign and unknown ids all read back as null. */
@@ -319,6 +320,33 @@ export function readUploadAs(role: RoleId, id: string, profile?: UploadFileProfi
   const file = uploads.find(upload => upload.id === id);
   if (!content || !file || content.profile === 'log-archive' || content.owner !== activeWorld().users[role].role || (profile !== undefined && content.profile !== profile)) return null;
   return { ...file, bytes: content.bytes.slice() };
+}
+
+/** Inspect the immutable staged metadata from mock intake. Ownership and claims are shared with the other upload consumers. */
+export function inspectStagedRoundLogs(role: RoleId, ids: string[]): { rows: RoundLogInspectRow[] } {
+  const candidates = ids.map((id, index) => {
+    const refuse = (code: string) => roundLogRefusal(id, index, code);
+    const content = uploadContents.get(id);
+    const file = uploads.find(upload => upload.id === id);
+    const claimed = claimedUploads.has(id);
+    const stagingMs = 24 * 60 * 60 * 1000;
+    if (!content || !file || (!claimed && Date.now() - content.createdAt >= stagingMs)) return refuse('not_found');
+    if (content.owner !== activeWorld().users[role].role) return refuse('forbidden');
+    if (claimed) return refuse('not_unlinked');
+    if (content.profile !== 'log-archive') return refuse('wrong_profile');
+    if (!file.sha256 || !file.archiveEntries) return refuse('not_found');
+    const entries = file.archiveEntries;
+    return {
+      ok: true as const, attachmentId: id, fileName: file.name, archiveSha256: file.sha256, entries,
+      totals: { files: entries.length, bytes: file.size, inflatedBytes: entries.reduce((sum, entry) => sum + entry.inflatedBytes, 0) },
+    };
+  });
+  const cutoff = roundLogBudgetCutoff(candidates.map(row => row.totals));
+  return { rows: candidates.map((row, index): RoundLogInspectRow => {
+    if (index >= cutoff) return roundLogRefusal(row.attachmentId, index, 'log_total_too_large');
+    if (!row.ok) return row;
+    return { ...roundLogUpload(row.attachmentId, row.fileName, row.archiveSha256, row.totals, row.entries), ok: true, error: null };
+  }) };
 }
 
 /** Synchronous attach handlers call this after validating the entire batch. Archive does not release a claim. */
@@ -441,12 +469,12 @@ export async function uploadFile(input: UploadFileInput, signal?: AbortSignal, o
   if (seen) {
     // Same key, another file: the stored answer belongs to the first request only.
     if (seen.fingerprint !== fingerprint) return answer<UploadedFile>('conflict', { message: 'Idempotency-Key was used with a different file' });
-    return { ...seen.answer, replayed: true };
+    return { ...structuredClone(seen.answer), replayed: true };
   }
   const stored: UploadedFile = { id: `f11e0000-0000-4000-8000-${(uploadSeq++).toString(16).padStart(12, '0')}`, name, size: file.size, mimeType, ...(sha256 === undefined ? {} : { sha256 }), ...(archiveEntries && { archiveEntries }) };
   uploads = [...uploads, stored];
-  uploadContents.set(stored.id, { owner: pinned.userId, bytes, profile });
+  uploadContents.set(stored.id, { owner: pinned.userId, bytes, profile, createdAt: Date.now() });
   const result = answer<UploadedFile>('ok', { data: stored });
   uploadReplays.set(recordKey, { fingerprint, answer: result });
-  return result;
+  return structuredClone(result);
 }

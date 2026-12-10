@@ -25,7 +25,7 @@ export const models: Model[] = [
   },
 ];
 type RoundOwner = { readonly ownerModelId: string; readonly ownerSoftwareId: string | null };
-export type StoredRound = RoundDetail & RoundOwner;
+export type StoredRound = RoundDetail & RoundOwner & { hasReceivedLogs?: boolean };
 export const roundOwner = (project: Pick<Project, 'modelId' | 'softwareId'>): RoundOwner => ({
   ownerModelId: project.modelId,
   ownerSoftwareId: project.softwareId,

@@ -33,6 +33,14 @@ export function roundAttachmentParent(deps: Pick<LogLifecycleDeps, 'db' | 'check
   };
 }
 
+export function roundLogAttachmentParent(deps: Pick<LogLifecycleDeps, 'db' | 'checkService'>): AttachmentParentReader {
+  return {
+    ...roundAttachmentParent(deps),
+    kind: 'validation_round_log',
+    recordRead: (input) => recordAttachmentRead(deps.db, 'validation_round_log', input),
+  };
+}
+
 export function issueAttachmentParent(deps: Pick<LogLifecycleDeps, 'db' | 'checkService'>): AttachmentParentReader {
   const denied = () => new HttpError('permission.denied', 'attachment not accessible to caller');
   return {

@@ -1,12 +1,13 @@
+import { roundLogFiles, roundLogSampleSet } from '@ap/contract-schemas/log-archive-inspector';
+import { roundLogFiles as roundLogFileTable } from '../../db/schema/log-lifecycle.js';
 import { viewerOf } from '../log-knowledge/index.js';
 // The validation round write actions (#1444 c, design §3/§5): open and close. Right: `lifecycle.round.manage`
 // (workspace-scoped, same shape as the project right). Rules: a round opens only on an OPEN project and at most one
 // round per project is open (partial unique index); `seq` is allocated under the project row lock; `stage` is the
 // project's stage at open; the sample set, its digest and the server-computed spec pin are immutable from insert (DB
-// guard trigger; there is no edit action). `roundClose` is final. Round actions write no development_event (the closed
-// event kinds have no round kind): the history of rounds is the round rows plus the audit rows.
+// guard trigger; there is no edit action). `roundClose` is final. Opening with received logs also appends a development event.
 
-import { LinkAttachmentsRejected, linkAttachments } from '../attachments/index.js';
+import { LinkAttachmentsRejected, linkAttachments, readRoundLogUploads } from '../attachments/index.js';
 import type { EntityLinksActor, EntityLinksService } from '../entity-links/index.js';
 import { createAuditService } from '../core/audit/audit-service.js';
 import type { Tx } from '../../db/tx.js';
@@ -19,13 +20,14 @@ import {
 import { type CheckService, applyAdminModuleBypass } from '../permissions/check-service.js';
 import type { PlatformActor } from '../platform-port/permissions.js';
 import type { KnowledgeLookup } from '../log-knowledge/index.js';
-import { LIFECYCLE_INPUT_KEYS, parseLifecycleInput, parseRoundOpen, validateLifecycleInput } from './domain/lifecycle-input.js';
+import { LIFECYCLE_INPUT_KEYS, parseLifecycleInput, parseRoundOpen, type RoundOpenInput, validateLifecycleInput } from './domain/lifecycle-input.js';
 import { sampleManifestDigest } from './domain/sample-set.js';
 import { isOpenStage } from './domain/stage-transitions.js';
 import { LOG_MODELS_MENU_ID } from './menu.js';
 import {
   OPEN_ROUND_CONSTRAINT,
   closeRound,
+  insertEvent,
   insertRound,
   lockProject,
   lockRound,
@@ -66,55 +68,86 @@ export function roundActions(deps: RoundActionDeps): MenuActionDeclaration[] {
     invalidates: INVALIDATES,
   });
 
+  async function writeRound(
+    tx: Tx, actor: PlatformActor, value: RoundOpenInput,
+  ): Promise<ActionHandlerResult> {
+    const ws = actor.workspace_id;
+    // The project row lock orders concurrent opens of one project: the second waits, then sees the first's open round.
+    const project = await lockProject(tx, ws, value.projectId, viewerOf(actor));
+    if (!project) throw invalid({ path: ['projectId'], code: 'not_found' });
+    if (!isOpenStage(project.stage)) throw invalid({ path: ['projectId'], code: 'project_not_open' });
+    const attachmentIds = 'logUploads' in value ? value.logUploads.attachmentIds : [];
+    const rows = attachmentIds.length ? await readRoundLogUploads(tx, actor, attachmentIds, { lock: 'for-open' }) : [];
+    const files = roundLogFiles(rows.map(row => {
+      if (row.ok) return row;
+      const path = row.error.code === 'log_total_too_large' ? ['projectId'] : ['logUploads', ...row.error.path];
+      throw invalid({ path, code: row.error.code });
+    }));
+    const sampleSet = 'sampleSet' in value ? value.sampleSet : roundLogSampleSet(files);
+    // The pin is server-computed from the model's effective spec; null = no published revision (shown as 미고정).
+    const specPin = await deps.knowledgeLookup.getEffectiveSpecPin(tx, ws, project.modelId, project.softwareId, actor.actor_id);
+    const round = await mapUnique(
+      () =>
+        insertRound(tx, {
+          workspaceId: ws,
+          actorId: actor.actor_id,
+          projectId: project.id,
+          ownerModelId: project.modelId,
+          ownerSoftwareId: project.softwareId,
+          stage: project.stage,
+          sampleSet,
+          sampleManifestDigest: sampleManifestDigest(sampleSet),
+          specPin,
+          note: value.note ?? null,
+        }),
+      OPEN_ROUND_CONSTRAINT,
+      () => invalid({ path: ['projectId'], code: 'open_round_exists' }),
+    );
+    if (attachmentIds.length) {
+      try {
+        await linkAttachments(tx, {
+          attachmentIds,
+          parent: { kind: 'validation_round_log', roundId: round.id, workspaceId: ws },
+          uploaderActorId: actor.actor_id,
+        });
+      } catch (error) {
+        if (!(error instanceof LinkAttachmentsRejected)) throw error;
+        const code = error.reason === 'already_linked' ? 'not_unlinked' : 'not_found';
+        throw invalid({ path: ['logUploads', 'attachmentIds', String(error.index)], code });
+      }
+      await tx.insert(roundLogFileTable).values(files.map(file => ({ ...file, workspaceId: ws, roundId: round.id })));
+      await insertEvent(tx, {
+        workspaceId: ws, projectId: project.id, actorId: actor.actor_id, kind: 'round_logs_opened', before: {},
+        after: { roundId: round.id, roundSeq: round.seq, fileCount: files.length },
+      });
+    }
+    await audit.record(tx, {
+      workspace_id: ws,
+      actor_id: actor.actor_id,
+      event_type: 'lifecycle.round.opened',
+      subject_type: 'validation_round',
+      subject_id: round.id,
+      summary: 'validation round opened',
+      detail: {
+        projectId: project.id,
+        seq: round.seq,
+        stage: round.stage,
+        fileCount: sampleSet.files.length,
+        pinned: specPin !== null,
+      },
+    });
+    return { data: { roundId: round.id, seq: round.seq, version: String(round.rowVersion) }, version: null };
+  }
+
   const roundOpen: MenuActionDeclaration = {
-    spec: base('roundOpen', 'none'),
+    spec: { ...base('roundOpen', 'none'), invalidates: [...INVALIDATES, 'logLifecycle.roundLogInspect', 'logLifecycle.projectEvents'] },
     authorize,
     authorizeAtCommit: authorize,
     validate: (input) => validateLifecycleInput('roundOpen', input),
-    async handle(tx, actor, input): Promise<ActionHandlerResult> {
-      const ws = actor.workspace_id;
-      const result = parseRoundOpen(input);
-      if (!result.ok) throw new Error('action roundOpen: validate passed but parse failed');
-      const value = result.value;
-      // The project row lock orders concurrent opens of one project: the second waits, then sees the first's open round.
-      const project = await lockProject(tx, ws, value.projectId, viewerOf(actor));
-      if (!project) throw invalid({ path: ['projectId'], code: 'not_found' });
-      if (!isOpenStage(project.stage)) throw invalid({ path: ['projectId'], code: 'project_not_open' });
-      // The pin is server-computed from the model's effective spec; null = no published revision (shown as 미고정).
-      const specPin = await deps.knowledgeLookup.getEffectiveSpecPin(tx, ws, project.modelId, project.softwareId, actor.actor_id);
-      const round = await mapUnique(
-        () =>
-          insertRound(tx, {
-            workspaceId: ws,
-            actorId: actor.actor_id,
-            projectId: project.id,
-            ownerModelId: project.modelId,
-            ownerSoftwareId: project.softwareId,
-            stage: project.stage,
-            sampleSet: value.sampleSet,
-            sampleManifestDigest: sampleManifestDigest(value.sampleSet),
-            specPin,
-            note: value.note ?? null,
-          }),
-        OPEN_ROUND_CONSTRAINT,
-        () => invalid({ path: ['projectId'], code: 'open_round_exists' }),
-      );
-      await audit.record(tx, {
-        workspace_id: ws,
-        actor_id: actor.actor_id,
-        event_type: 'lifecycle.round.opened',
-        subject_type: 'validation_round',
-        subject_id: round.id,
-        summary: 'validation round opened',
-        detail: {
-          projectId: project.id,
-          seq: round.seq,
-          stage: round.stage,
-          fileCount: value.sampleSet.files.length,
-          pinned: specPin !== null,
-        },
-      });
-      return { data: { roundId: round.id, seq: round.seq, version: String(round.rowVersion) }, version: null };
+    async handle(tx, actor, input) {
+      const parsed = parseRoundOpen(input);
+      if (!parsed.ok) throw new Error('action roundOpen: validate passed but parse failed');
+      return writeRound(tx, actor, parsed.value);
     },
   };
 

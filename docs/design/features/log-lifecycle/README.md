@@ -79,15 +79,15 @@ v0.30.0 묶음(소유자 2026-11-07): **#1108**([ADR-0118](../../../adr/0118-dyn
 - **Round를 연 순간부터 샘플·`spec_pin`은 불변**이다(As-built: 삽입 뒤 불변, 샘플 편집 동작 없음). 바꾸려면 새 Round를 연다(과거 시도는 불변 보존). 이 규칙은 DB 트리거와 서비스가 같이 지킨다.
 - 수동 검증 기록(#1330 P0 «수동 검증 첨부»)은 Core 첨부(Attachments)와 등록 entity link로 Round에 붙이고 새 테이블을 두지 않는다. **As-built(#1451 c2)**: 첨부에 부모 종류(`parent_kind`, 닫힌 집합 `voc`·`validation_round`·`validation_issue`)와 종류별 읽기 판정 seam(`AttachmentParentReader`, 등록 없는 종류는 거부)을 두었다. 쓰기 = `roundEvidenceAttach`(`lifecycle.round.manage`, 열린 Round만), 읽기 = Round와 같은 가시성(`platform:view`, 같은 워크스페이스). 계약: [api/log-lifecycle.md](../../../architecture/platform-api/api/log-lifecycle.md) §Manual validation attachment. **Entity Link As-built(c3 [#1466](https://github.com/hjung3113/analytics-platform/issues/1466), [ADR-0123](../../../adr/0123-entity-links-extend-to-targets-without-managed-system.md))**: 첨부마다 `manual_validation_attachment → validation_round (evidence_of)` 링크 한 건을 `roundEvidenceAttach`와 같은 트랜잭션에 쓴다(링크 쓰기 실패 = 첨부도 롤백). Managed System이 없는 끝이라 `managed_system_id`는 NULL이고, 두 끝의 소유 모듈 읽기 권한(Round = `platform:view` + 같은 워크스페이스, 첨부 = 부모 종류 reader)으로 판단한다. 일반 `POST /entity-links`·목록·인벤토리에는 나오지 않는다(명령 전용). Gate(#1446)는 log-lifecycle 배럴의 `readRoundEvidenceLinks`로 Round와 같은 가시성의 링크를 읽는다. 개발 건 끝(`log_project`)은 같은 규칙이 허용하나 쓰는 쌍이 없어 등록하지 않았다.
 - **사람 등록 항목 파일 As-built(#3807 b, [ADR-0182](../../../adr/0182-person-attached-log-evidence-files.md))**: 부모 종류 `validation_issue`는 사람 등록 항목에 붙인 로그 파일이다. 붙이기·삭제 기록은 `log_lifecycle.validation_issue_attachment_event`(추가 전용, 파일마다 `attached` 1건·`deleted` 최대 1건, `deleted`일 때만 사유 1–500자)에 남는다. 읽기 = 그 항목을 읽을 수 있는 사람, 바이트를 돌려주는 읽기(내려받기·미리보기)마다 첨부 모듈의 읽기 관문 `admitRead`가 본문 없는 열람 감사(`attachment_read`)를 남긴다. 활동 읽기에서 `deleted` 기록이 있는 파일은 붙임·삭제 두 항목 모두 이름 없이(`fileName: null`, 이름에 개인정보가 있을 수 있음) 보이고, `deleted` 항목은 삭제 사유를 싣는다. 컬럼·제약·권한은 [04 문서 0156](../../../../apps/platform-api/docs/04-database-and-migrations.md)이 갖는다.
-- **받은 로그(#3933, [ADR-0184](../../../adr/0184-received-logs-stored-as-archive-attachments.md), 설계·미구현)**: 사람이 올린 `.gz`·`.zip` 로그는 올리기 프로필 `log-archive`의 첨부로 보관하고 부모 종류는 `validation_round_log`이다. 아래 `round_log_file`이 파일 목록을 소유한다.
+- **받은 로그(#3933, [ADR-0184](../../../adr/0184-received-logs-stored-as-archive-attachments.md), e1a 서버 구현 완료)**: 사람이 올린 `.gz`·`.zip` 로그는 올리기 프로필 `log-archive`의 첨부로 보관하고 부모 종류는 `validation_round_log`이다. 아래 `round_log_file`이 파일 목록을 소유한다.
 
-### round_log_file (추가 전용) — 설계·미구현(#3933)
+### round_log_file (추가 전용, #3933)
 
-`workspace_id`, `round_id`(같은 Workspace의 `validation_round`로 합성 FK), `seq`(Round 안 1..n), `attachment_id`, `entry_name`(zip이면 항목 이름, gz면 올린 파일 이름), `file_ref`(= `attachmentId#entryName`, Round 안 유일), `content_sha256`(풀어낸 본문), `line_count`, `byte_count`(풀어낸 크기), `uploaded_by`, `at`.
+`workspace_id`, `round_id`(같은 Workspace의 `validation_round`로 합성 FK), `entry_order`(Round 안 1..n), `attachment_id`, `entry_name`(zip이면 항목 이름, gz면 올린 파일 이름), `content_sha256`(풀어낸 본문), `line_count`, `inflated_bytes`(풀어낸 크기). 파일 참조는 `attachmentId#entryName`이고 올린 사람과 시각은 첨부에 보관한다.
 
-- Round를 열 때 한 트랜잭션으로 샘플 목록(`sample_set`)·이 표·감사를 같이 만든다. `sample_set.files[i]`와 이 표의 행은 일대일이고 `sha256`은 `content_sha256`과 같다. 샘플 목록의 불변 규칙(LLC-05)이 그대로 이 표를 지킨다: 행은 고치거나 지우지 않는다.
-- 삭제(관리자, 사유)는 첨부만 보관 상태로 바꾸고 이 표의 행은 남긴다. 그래서 근거 위치가 가리키는 해시·줄 수는 유지되고 열람은 «삭제됨»으로 보인다.
-- 파일별 자동 검증 결과는 칸으로 두지 않는다. 읽을 때 가장 최근 성공 시도의 `rule_result_evidence`에서 정한다(규칙은 [ADR-0184](../../../adr/0184-received-logs-stored-as-archive-attachments.md) 결정 10).
+- 차수 로그 파일의 기본 키는 `(workspace_id, round_id, entry_order)`다. 저장할 때 첨부가 같은 Workspace의 해당 Round에 연결되어 있고 파일 참조·순서·해시가 고정 샘플 목록과 일치하는지 확인한다. Round를 열 때 한 트랜잭션으로 샘플 목록(`sample_set`)·이 표·감사를 같이 만든다. `sample_set.files[i]`와 이 표의 행은 일대일이고 `sha256`은 `content_sha256`과 같다. 샘플 목록의 불변 규칙(LLC-05)이 그대로 이 표를 지킨다: 행은 고치거나 지우지 않는다.
+- e1b에서 구현할 관리자 삭제는 첨부를 보관 상태로 바꾸고 이 표의 행은 남긴다. 근거 위치가 가리키는 해시·줄 수는 유지되고 열람은 «삭제됨»으로 보인다.
+- e1b에서 구현할 파일별 결과 읽기는 가장 최근 성공 시도의 `rule_result_evidence`에서 결과를 정한다(규칙은 [ADR-0184](../../../adr/0184-received-logs-stored-as-archive-attachments.md) 결정 10).
 
 ### execution_request
 
@@ -189,7 +189,7 @@ log-lifecycle/
 | `logLifecycle.projectSetStage` | `id`, `toStage`, `reason?` | version |
 | `logLifecycle.projectReopen` | `id`, `reason` | version |
 | `logLifecycle.projectUpdate` | `id`, `ownerActorId?`, `targetDate?`, `softwareId?` | version |
-| `logLifecycle.roundOpen` | `projectId`, `sampleSet` 또는 `logUploads`(미연결 `log-archive` 업로드 ID 목록, #3933 설계·미구현) 중 하나, `note?` (`spec_pin`은 입력이 아니라 서버가 열 때 `log-knowledge` 읽기 포트로 고정, #1444) | none |
+| `logLifecycle.roundOpen` | `projectId`, `sampleSet` 또는 `logUploads`(`{ attachmentIds }`, 미연결 `log-archive` 업로드 ID 목록, #3933) 중 하나, `note?` (`spec_pin`은 서버가 열 때 `log-knowledge` 읽기 포트로 고정, #1444) | none |
 | `logLifecycle.roundClose` | `id` | version |
 | `logLifecycle.roundEvidenceAttach` | `roundId`, `attachmentIds` (수동 검증 첨부, #1451) | none (idempotencyKey) |
 | `logLifecycle.requestCreate` | `roundId`, `priority`, `immediate?`, `engineProfileRef?` (생략 시 기본값, null이면 프로파일 없음) | none (idempotencyKey) |
@@ -512,9 +512,10 @@ log-dev (기존 Space)
 
 | 부분 | 상태 |
 | --- | --- |
-| 올리기 프로필 `log-archive`, 압축 검사, `round_log_file`, `roundOpen.logUploads`, `roundLogInspect`·`roundLogFiles` | 설계 |
+| 올리기 프로필 `log-archive`, 압축 검사, `round_log_file`, `roundOpen.logUploads`, `roundLogInspect`, 권한·감사를 거친 압축 내려받기 | 서버 구현 완료(e1a) |
+| `roundLogFiles`·관리자 삭제 | 미구현(e1b). 서버 변경 크기를 나눴고 e1a가 합쳐지면 진행 |
 | 개발 건 자료(부모 종류 `development_project`) | 서버 구현 완료([목록·첨부·삭제 API](../../../architecture/platform-api/api/log-lifecycle.md#development-project-materials-3933)) |
-| 작업자 종류, lease 결합 파일 읽기, `roundWorkspace` 읽기 | 설계([ADR-0117 개정 4](../../../adr/0117-validation-request-queue-claim-lease-heartbeat.md#개정-4-2026-12-09-3933)) |
+| 작업자 종류, lease 결합 파일 읽기, `roundWorkspace` 읽기 | 미구현. 노드 f의 lease 결합 파일 읽기가 배포될 때까지 받은 로그가 있는 Round의 검증 실행 요청 등록을 차단한다. 설계([ADR-0117 개정 4](../../../adr/0117-validation-request-queue-claim-lease-heartbeat.md#개정-4-2026-12-09-3933)) |
 | 개발 건 작업 공간 화면, 단계 패널, 작업 시작판, 등록 마법사 | 설계(#3933 시안 C가 확정된 시안이다) |
 | 설비사 확인 대기, 안정 키와 «차수 상태» 칸 | 설계([§14](#14-vf-검토), ADR-0185·0186). 만들지 않았다 |
 | Round 상태 `staged` | 만들지 않음(§9) |
@@ -525,7 +526,7 @@ log-dev (기존 Space)
 | --- | --- |
 | `log_lifecycle.round_log_file`(§3) | Round 하나의 차수 로그 파일 목록. 첨부, 항목 이름·순서, 풀어낸 본문의 해시·줄 수·바이트 수. 추가 전용 |
 | `validation_round.sample_set` | 그대로. 받은 로그로 연 Round는 `fileRef`가 `attachmentId#entryName`, `sourceOwner`가 `platform-attachment`, `sha256`이 풀어낸 본문의 해시다 |
-| 첨부 `voc.voc_attachments`의 부모 종류 `validation_round_log` | 차수 로그 파일의 압축 바이트. 읽기는 Round 가시성 + 열람마다 감사(`admitRead`). 삭제는 관리자·사유·tombstone |
+| 첨부 `voc.voc_attachments`의 부모 종류 `validation_round_log` | 차수 로그 파일의 압축 바이트. 내려받기는 Round 가시성 + 열람마다 감사(`admitRead`). 관리자 삭제·사유·tombstone은 e1b에서 구현 |
 | 첨부 부모 종류 `development_project` | 개발 건의 **자료**(명세서·설비 자료 등). 기본 올리기 프로필. 읽기는 개발 건 가시성 |
 | `execution_attempt.worker_kind`·`worker_name` | claim 때 작업자가 밝힌 종류·이름. 표시 전용이고 어느 판정도 읽지 않는다 |
 | `development_event.kind`의 `result_sent` | «결과 보내기»를 한 사건. 받는 사람·요약 참조만 담는다(닫힌 목록의 가산 변경) |

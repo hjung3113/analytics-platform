@@ -16,6 +16,7 @@
 //     a unique_violation, which the service layer maps after the storage put
 //     succeeded.
 
+import { LOG_ARCHIVE_MAX_BYTES, type LogArchiveEntry } from '@ap/contract-schemas/log-archive-inspector';
 import { PROJECT_MATERIAL_UPLOAD_PROFILE } from '@ap/feature-shared';
 import { sql } from 'drizzle-orm';
 
@@ -33,6 +34,7 @@ export interface InsertAttachmentInput {
   uploadedByActorId: string;
   sha256: string | null;
   intakeProfile: UploadIntakeProfile;
+  archiveEntries: LogArchiveEntry[] | null;
 }
 
 export interface InsertedAttachmentRow {
@@ -48,6 +50,9 @@ export async function insertAttachment(
   tx: Tx,
   input: InsertAttachmentInput,
 ): Promise<InsertedAttachmentRow> {
+  const { archiveEntries } = input;
+  const archiveEntryCount = archiveEntries?.length ?? null;
+  const archiveInflatedBytes = archiveEntries?.reduce((total, entry) => total + entry.inflatedBytes, 0) ?? null;
   // Raw SQL because the voc_attachments drizzle schema does not currently
   // expose a workspace_id column on the typed table (workspace association
   // travels via voc_id / comment_id after linking). The migration ships a
@@ -62,10 +67,11 @@ export async function insertAttachment(
   }>(sql`
     insert into voc.voc_attachments
       (id, voc_id, comment_id, comment_kind, name, size_bytes, mime_type,
-       storage_key, uploaded_by_actor_id, linked_at, sha256, intake_profile)
+       storage_key, uploaded_by_actor_id, linked_at, sha256, intake_profile, archive_entries, archive_entry_count, archive_inflated_bytes)
     values
       (${input.id}, null, null, null, ${input.name}, ${input.sizeBytes},
-       ${input.mimeType}, ${input.storageKey}, ${input.uploadedByActorId}, null, ${input.sha256}, ${input.intakeProfile})
+       ${input.mimeType}, ${input.storageKey}, ${input.uploadedByActorId}, null, ${input.sha256}, ${input.intakeProfile},
+       ${archiveEntries === null ? null : JSON.stringify(archiveEntries)}::jsonb, ${archiveEntryCount}, ${archiveInflatedBytes})
     returning id, name, size_bytes, mime_type, uploaded_by_actor_id, created_at
   `);
   const row = rows.rows[0];
@@ -92,6 +98,7 @@ export type LinkAttachmentsParent =
   | { kind: 'internal_comment'; commentId: string }
   // The owning module authorizes the caller to write the non-VOC parent in its workspace.
   | { kind: 'validation_round'; roundId: string }
+  | { kind: 'validation_round_log'; roundId: string; workspaceId: string }
   | { kind: 'validation_issue'; issueId: string }
   | { kind: 'knowledge_item'; itemId: string }
   | { kind: 'development_project'; projectId: string; workspaceId: string };
@@ -161,8 +168,8 @@ export async function linkAttachments(
   let parentIdSet: string | null = null;
   if (input.parent.kind === 'voc') {
     vocIdSet = input.parent.vocId;
-  } else if (input.parent.kind === 'validation_round') {
-    parentKindSet = 'validation_round';
+  } else if (input.parent.kind === 'validation_round' || input.parent.kind === 'validation_round_log') {
+    parentKindSet = input.parent.kind;
     parentIdSet = input.parent.roundId;
   } else if (input.parent.kind === 'validation_issue') {
     parentKindSet = 'validation_issue';
@@ -187,9 +194,15 @@ export async function linkAttachments(
   if (input.parent.kind === 'development_project') {
     parentPredicate = sql`${parentPredicate} and intake_profile = ${PROJECT_MATERIAL_UPLOAD_PROFILE}`;
   }
-  const workspacePredicate = input.parent.kind === 'development_project'
+  const workspacePredicate = 'workspaceId' in input.parent
     ? sql`storage_key like ${`${input.parent.workspaceId}/%`}`
     : sql`true`;
+
+  const takesArchives = input.parent.kind === 'validation_round_log';
+  if (takesArchives) {
+    parentPredicate = sql`parent_kind is null and intake_profile = 'log-archive' and size_bytes <= ${LOG_ARCHIVE_MAX_BYTES}
+      and archive_entries is not null and created_at > clock_timestamp() - interval '24 hours'`;
+  }
 
   // Per-id UPDATE with a guarded WHERE — predicate failure → row count 0 →
   // caller-supplied reason discrimination via a follow-up SELECT.
@@ -211,7 +224,7 @@ export async function linkAttachments(
              comment_kind = ${commentKindSet},
              parent_kind = ${parentKindSet},
              parent_id = ${parentIdSet},
-             linked_at = now()
+             linked_at = ${takesArchives ? sql`clock_timestamp()` : sql`now()`}
        where id = ${id}
          and voc_id is null
          and comment_id is null
@@ -249,12 +262,16 @@ export async function linkAttachments(
       if (r.archived_at !== null) {
         throw new LinkAttachmentsRejected(i, id, 'archived');
       }
+      if (takesArchives && r.uploaded_by_actor_id !== input.uploaderActorId) {
+        throw new LinkAttachmentsRejected(i, id, 'wrong_actor');
+      }
       if (r.voc_id !== null || r.comment_id !== null || r.parent_id !== null) {
         throw new LinkAttachmentsRejected(i, id, 'already_linked');
       }
       if (r.uploaded_by_actor_id !== input.uploaderActorId) {
         throw new LinkAttachmentsRejected(i, id, 'wrong_actor');
       }
+      if (takesArchives && !r.parent_eligible) throw new LinkAttachmentsRejected(i, id, 'not_found');
       if (!r.parent_eligible) {
         const reason = takesDataFiles || parentKindSet === 'development_project' || r.intake_profile === 'log-archive'
           ? 'wrong_intake' : 'too_large_for_parent';

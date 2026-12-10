@@ -26,6 +26,7 @@
 import { randomUUID } from 'node:crypto';
 import { addAbortSignal, type Readable } from 'node:stream';
 
+import type { LogArchiveEntry } from '@ap/contract-schemas/log-archive-inspector';
 import { sql } from 'drizzle-orm';
 import type { FastifyRequest } from 'fastify';
 
@@ -101,7 +102,8 @@ export interface UploadObject {
 /** The profile whose type and content judgment an upload passed; Hashed profiles always carry their digest (DB CHECK). */
 export type UploadIntakeArgs =
   | { intakeProfile?: 'default'; sha256?: string }
-  | { intakeProfile: Exclude<UploadIntakeProfile, 'default'>; sha256: string };
+  | { intakeProfile: 'data-file'; sha256: string }
+  | { intakeProfile: 'log-archive'; sha256: string; archiveEntries: LogArchiveEntry[] };
 
 /** Step (2) of an upload whose object is already stored: what the row and the idempotency record are built from. */
 export interface RecordUploadInput {
@@ -195,8 +197,9 @@ export function createAttachmentsService(deps: AttachmentsServiceDeps) {
     filename: string;
     sha256: string | null;
     intakeProfile: UploadIntakeProfile;
+    archiveEntries: LogArchiveEntry[] | null;
   }): Promise<AttachmentEnvelope> {
-    const { tx, actor, attachmentId, storageKey, sizeBytes, mimeType, filename, sha256, intakeProfile } = input;
+    const { tx, actor, attachmentId, storageKey, sizeBytes, mimeType, filename, sha256, intakeProfile, archiveEntries } = input;
     const row = await insertAttachment(tx, {
       id: attachmentId,
       workspaceId: actor.workspace_id,
@@ -207,6 +210,7 @@ export function createAttachmentsService(deps: AttachmentsServiceDeps) {
       uploadedByActorId: actor.actor_id,
       sha256,
       intakeProfile,
+      archiveEntries,
     });
 
     // Audit (same tx, FO ADR-0008). Detail schema rejects `filename`.
@@ -292,6 +296,7 @@ export function createAttachmentsService(deps: AttachmentsServiceDeps) {
             filename,
             sha256: args.sha256 ?? null,
             intakeProfile: args.intakeProfile ?? 'default',
+            archiveEntries: args.intakeProfile === 'log-archive' ? args.archiveEntries : null,
           });
           inserted = true;
           return envelope;
@@ -669,14 +674,18 @@ export function createAttachmentsService(deps: AttachmentsServiceDeps) {
     `);
     const row = rows.rows[0];
     if (!row || !row.storage_key.startsWith(`${input.workspaceId}/`) || Number(row.size_bytes) > input.maxBytes) return null;
-    const got = await getStoredObject(row.storage_key);
+    return readBoundedObject(row.storage_key, input.maxBytes);
+  }
+
+  async function readBoundedObject(key: string, maxBytes: number): Promise<Buffer | null> {
+    const got = await getStoredObject(key);
     if (!got) return null;
     const chunks: Buffer[] = [];
     let total = 0;
     for await (const chunk of got.stream) {
       const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as Uint8Array);
       total += buffer.length;
-      if (total > input.maxBytes) {
+      if (total > maxBytes) {
         got.stream.destroy();
         return null;
       }

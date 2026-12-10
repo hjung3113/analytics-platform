@@ -1,3 +1,4 @@
+import { roundLogInspectEndpoint } from './round-log-inspect.js';
 import { projectMaterialActions } from './project-material-actions.js';
 import { vfReviewEndpoint } from './vf-review-endpoint.js';
 import { vfWorkspaceQueueEndpoints } from './vf-workspace-queue-endpoints.js';
@@ -24,6 +25,7 @@ export function logLifecycleContribution(deps: LogLifecycleContributionDeps): Me
       vfReviewEndpoint(deps),
       ...vfWorkspaceQueueEndpoints(deps),
       issueAttachmentPreviewEndpoint(deps),
+      roundLogInspectEndpoint(deps),
     ],
     actions: [
       ...[...projectActions(deps), ...roundActions(deps), ...requestActions(deps), ...gateActions(deps)].map(withLifecycleReplayAccess),
@@ -44,7 +46,7 @@ export function logLifecycleContribution(deps: LogLifecycleContributionDeps): Me
   };
 }
 
-export { issueAttachmentParent, projectAttachmentParent, roundAttachmentParent } from './attachment-parent.js';
+export { issueAttachmentParent, projectAttachmentParent, roundAttachmentParent, roundLogAttachmentParent } from './attachment-parent.js';
 export type { LogLifecycleContributionDeps, LogLifecycleDeps } from './deps.js';
 export { sampleManifestDigest, parseSampleSet } from './domain/sample-set.js';
 export type { SampleSet } from './domain/sample-set.js';

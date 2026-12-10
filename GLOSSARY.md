@@ -77,7 +77,7 @@ _Avoid_: 과제 — «과제» 단독은 Quest 전용이다. 모델 카탈로그
 _Avoid_: 조사 세트, SampleSet
 
 **받은 로그** (코드 첨부 올리기 프로필 `log-archive`):
-개발 담당자가 장비 등에서 받아 파일로 가진 로그(`.gz`·`.zip`)를 Round의 검증 입력으로 플랫폼에 올린 것. 압축 그대로 첨부로 보관하고, 읽기 권한은 Round의 것이고 열람마다 기록한다([ADR-0184](docs/adr/0184-received-logs-stored-as-archive-attachments.md)). 사람 등록 항목에 붙이는 **항목 첨부**(ADR-0182), Round에 붙이는 `수동 검증 첨부`(검증 결과를 뒷받침하는 사람의 기록), Source에 있는 원본과는 다른 것이다: 받은 로그는 Round의 검증 입력이고 열 때 고정된다. (#3933 설계, 구현 전)
+개발 담당자가 장비 등에서 받아 파일로 가진 로그(`.gz`·`.zip`)를 Round의 검증 입력으로 플랫폼에 올린 것. 압축 그대로 첨부로 보관하고, 읽기 권한은 Round의 것이고 열람마다 기록한다([ADR-0184](docs/adr/0184-received-logs-stored-as-archive-attachments.md)). 사람 등록 항목에 붙이는 **항목 첨부**(ADR-0182), Round에 붙이는 `수동 검증 첨부`(검증 결과를 뒷받침하는 사람의 기록), Source에 있는 원본과는 다른 것이다: 받은 로그는 Round의 검증 입력이고 열 때 고정된다. (#3933 e1a 서버 구현)
 _Avoid_: 원본 로그, 업로드 로그 — «원본»은 Source 소유자가 가진 본문이다.
 
 **차수 로그 파일** (코드 `round_log_file`):
