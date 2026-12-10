@@ -1111,7 +1111,7 @@ export const COMPONENTS_MESSAGES = {
   svRenameRereading: { ko: '다른 곳에서 먼저 바뀌었습니다. 저장본을 다시 읽는 중입니다. 입력한 이름은 그대로입니다.', en: 'Changed elsewhere first. Reading the saved version again. Your name is kept.' },
   svRenameStored: { ko: '다른 곳에서 먼저 바뀌었습니다. 저장된 이름: {name}. 입력한 이름으로 바꾸려면 다시 누르세요.', en: 'Changed elsewhere first. Saved name: {name}. Press Rename again to use yours.' },
   svRenameGone: { ko: '이 뷰를 더 이상 찾을 수 없습니다. 입력한 이름은 그대로입니다.', en: 'This view can no longer be found. Your name is kept.' },
-  svDeleteBody: { ko: '삭제하면 공유 대상도 이 뷰를 볼 수 없습니다. 삭제한 뷰는 복구할 수 없습니다.', en: 'People it is shared with will also lose access. A deleted view cannot be restored.' },
+  svDeleteBody: { ko: '삭제하면 공유 대상도 이 뷰를 볼 수 없습니다.', en: 'People it is shared with will also lose access.' },
   svPeopleMode: { ko: '사람 지정', en: 'Specific people' },
   svGroupsMode: { ko: '그룹', en: 'Groups' },
   svOfficialMode: { ko: '공식 신청', en: 'Request official status' },

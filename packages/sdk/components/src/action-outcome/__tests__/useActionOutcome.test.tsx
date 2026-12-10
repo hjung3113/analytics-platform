@@ -109,6 +109,26 @@ describe('useActionOutcome', () => {
     expect(listed()).toEqual(['되돌렸습니다']);
   });
 
+  it.each([
+    ['뷰를 되돌렸습니다.', '뷰를 되돌렸습니다.'],
+    ['  ', '되돌렸습니다'],
+  ])('reads the Undo success text once after a confirmed result (%j)', async (text, expected) => {
+    mount();
+    let finish: (result: Result<unknown>) => void = () => {};
+    const pending = new Promise<Result<unknown>>(resolve => { finish = resolve; });
+    const done = vi.fn(() => text);
+    const readDone = vi.fn(() => done);
+    const undo = { get done() { return readDone(); }, run: () => pending };
+    act(() => { outcome.report(ok(1), { success: '삭제했습니다.', undo, onError: vi.fn() }); });
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '되돌리기' })); });
+    expect(readDone).not.toHaveBeenCalled();
+    expect(done).not.toHaveBeenCalled();
+    await act(async () => { finish(ok(null)); });
+    expect(readDone).toHaveBeenCalledTimes(1);
+    expect(done).toHaveBeenCalledTimes(1);
+    expect(listed()).toEqual([expected]);
+  });
+
   it('undo failure: one danger toast with the failure message and that the change stays', async () => {
     mount();
     act(() => { outcome.report(ok(1), { success: '숨겼습니다.', undo: { run: async () => ({ ok: false, reason: 'conflict', detail: '다른 사람이 먼저 바꿨습니다.' }) }, onError: vi.fn() }); });
