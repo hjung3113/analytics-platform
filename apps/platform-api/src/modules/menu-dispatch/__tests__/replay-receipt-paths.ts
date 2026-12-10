@@ -187,3 +187,149 @@ export const receiptPaths: Readonly<Record<string, ReceiptPaths>> = {
   'logLifecycle.vfItemCreateIssue': { targets: ['issueId'] },
   'logLifecycle.vfItemLinkIssue': { targets: ['issueId'] },
 };
+
+const layouts = 'src/modules/eqv/__tests__/eqv.integration.test.ts';
+const onboarding = 'src/modules/eqv/__tests__/onboarding.integration.test.ts';
+const windowFleet = 'src/modules/eqv/__tests__/window-fleet.integration.test.ts';
+const improvementWrites = 'src/modules/improvement-items/__tests__/improvement-items-writes.integration.test.ts';
+const baselines = 'src/modules/log-datasets/__tests__/baselines.integration.test.ts';
+const datasets = 'src/modules/log-datasets/__tests__/log-datasets.integration.test.ts';
+const suiteRuns = 'src/modules/log-datasets/__tests__/suite-runs.integration.test.ts';
+const explorer = 'src/modules/log-explorer/__tests__/log-explorer.integration.test.ts';
+const knowledgeAccess = 'src/modules/log-knowledge/__tests__/access.integration.test.ts';
+const knowledgeConcept = 'src/modules/log-knowledge/__tests__/concept.integration.test.ts';
+const draftActions = 'src/modules/log-knowledge/__tests__/draft-actions.integration.test.ts';
+const draftReview = 'src/modules/log-knowledge/__tests__/draft-review.integration.test.ts';
+const importApply = 'src/modules/log-knowledge/__tests__/import-apply.integration.test.ts';
+const importPasteApply = 'src/modules/log-knowledge/__tests__/import-paste-apply.integration.test.ts';
+const itemActions = 'src/modules/log-knowledge/__tests__/item-actions.integration.test.ts';
+const itemAttachments = 'src/modules/log-knowledge/__tests__/item-attachments.integration.test.ts';
+const topView = 'src/modules/log-knowledge/__tests__/topview.integration.test.ts';
+const catalogActions = 'src/modules/log-knowledge/__tests__/catalog-actions.integration.test.ts';
+const specChange = 'src/modules/log-knowledge/__tests__/spec-change.integration.test.ts';
+const specWrite = 'src/modules/log-knowledge/__tests__/spec-write.integration.test.ts';
+const requestQueue = 'src/modules/log-lifecycle/__tests__/request-queue.integration.test.ts';
+const projects = 'src/modules/log-lifecycle/__tests__/log-lifecycle.integration.test.ts';
+const projectMaterials = 'src/modules/log-lifecycle/__tests__/project-materials.integration.test.ts';
+const validationIssueApi = 'src/modules/log-lifecycle/__tests__/validation-issue-api.integration.test.ts';
+const issueAttachments = 'src/modules/log-lifecycle/__tests__/validation-issue-attachment-delete.integration.test.ts';
+const vfFollowup = 'src/modules/log-lifecycle/__tests__/vf-followup.integration.test.ts';
+const vfItemIssueLink = 'src/modules/log-lifecycle/__tests__/vf-item-issue-link.integration.test.ts';
+
+// Every action must produce a successful HTTP receipt in its owning integration file.
+export const receiptOwners: readonly (readonly [action: string, file: string])[] = [
+  ['eqv.importSampleWindow', windowFleet],
+  ['eqv.promoteTemplate', layouts],
+  ['eqv.publishMapping', onboarding],
+  ['eqv.publishRevision', layouts],
+  ['eqv.registerEquipment', windowFleet],
+  ['eqv.replaceSampleWindow', windowFleet],
+  ['eqv.retireSampleWindow', windowFleet],
+  ['eqv.saveAliasRules', onboarding],
+  ['eqv.saveDraft', layouts],
+  ['eqv.saveTypeDictionary', onboarding],
+  ['improvement.itemAssign', improvementWrites],
+  ['improvement.itemCreate', improvementWrites],
+  ['improvement.itemLinkQuest', improvementWrites],
+  ['improvement.itemReopen', improvementWrites],
+  ['improvement.itemSetStatus', improvementWrites],
+  ['improvement.itemUpdate', improvementWrites],
+  ['logDataset.baselineApprove', baselines],
+  ['logDataset.baselineDraftCreate', baselines],
+  ['logDataset.baselineUpdateDraft', baselines],
+  ['logDataset.candidateCreate', datasets],
+  ['logDataset.candidateDecide', datasets],
+  ['logDataset.datasetArchive', datasets],
+  ['logDataset.datasetCreate', datasets],
+  ['logDataset.datasetUpdate', datasets],
+  ['logDataset.reviewLabelAdd', 'src/modules/log-datasets/__tests__/comparison.integration.test.ts'],
+  ['logDataset.revisionCreate', datasets],
+  ['logDataset.suiteCreate', suiteRuns],
+  ['logDataset.suiteRun', suiteRuns],
+  ['logDataset.suiteUpdate', suiteRuns],
+  ['logExplorer.evidenceAdd', explorer],
+  ['logExplorer.evidenceHandoff', 'src/modules/log-explorer/__tests__/evidence-handoff.integration.test.ts'],
+  ['logExplorer.evidenceRemove', explorer],
+  ['logExplorer.investigationArchive', explorer],
+  ['logExplorer.investigationCreate', explorer],
+  ['logExplorer.investigationUpdate', explorer],
+  ['logKnowledge.accessModeSet', knowledgeAccess],
+  ['logKnowledge.accessRuleAdd', knowledgeAccess],
+  ['logKnowledge.accessRuleRevoke', knowledgeAccess],
+  ['logKnowledge.conceptConfirm', knowledgeConcept],
+  ['logKnowledge.conceptPropose', knowledgeConcept],
+  ['logKnowledge.conceptReject', knowledgeConcept],
+  ['logKnowledge.draftApprove', draftReview],
+  ['logKnowledge.draftCreate', draftActions],
+  ['logKnowledge.draftReject', draftReview],
+  ['logKnowledge.draftRequestChanges', draftReview],
+  ['logKnowledge.draftSubmit', draftActions],
+  ['logKnowledge.draftUpdate', draftActions],
+  ['logKnowledge.draftWithdraw', draftActions],
+  ['logKnowledge.importApply', importPasteApply],
+  ['logKnowledge.importCancel', importApply],
+  ['logKnowledge.importMap', importApply],
+  ['logKnowledge.importPaste', importPasteApply],
+  ['logKnowledge.importResolve', importApply],
+  ['logKnowledge.importValidate', importApply],
+  ['logKnowledge.itemAssess', itemActions],
+  ['logKnowledge.itemAttachFiles', itemAttachments],
+  ['logKnowledge.itemComment', itemAttachments],
+  ['logKnowledge.itemCreate', itemActions],
+  ['logKnowledge.itemDeleteFile', itemAttachments],
+  ['logKnowledge.itemDerive', itemActions],
+  ['logKnowledge.itemRevise', itemActions],
+  ['logKnowledge.itemSetArchived', itemActions],
+  ['logKnowledge.linkTopView', topView],
+  ['logKnowledge.modelCreate', catalogActions],
+  ['logKnowledge.modelSetActive', catalogActions],
+  ['logKnowledge.modelUpdate', catalogActions],
+  ['logKnowledge.processCreate', catalogActions],
+  ['logKnowledge.processSetActive', catalogActions],
+  ['logKnowledge.processUpdate', catalogActions],
+  ['logKnowledge.searchIndexRequeue', 'src/modules/log-knowledge/__tests__/search-index.integration.test.ts'],
+  ['logKnowledge.softwareCreate', catalogActions],
+  ['logKnowledge.softwareSetActive', catalogActions],
+  ['logKnowledge.softwareUpdate', catalogActions],
+  ['logKnowledge.specChangeAdd', specChange],
+  ['logKnowledge.specChangeConfirm', specChange],
+  ['logKnowledge.specChangeRetire', specChange],
+  ['logKnowledge.specDraftCreate', specWrite],
+  ['logKnowledge.specDraftSave', specWrite],
+  ['logKnowledge.specPublish', specWrite],
+  ['logKnowledge.specReject', specWrite],
+  ['logKnowledge.unlinkTopView', topView],
+  ['logKnowledge.vendorCreate', catalogActions],
+  ['logKnowledge.vendorSetActive', catalogActions],
+  ['logKnowledge.vendorUpdate', catalogActions],
+  ['logLifecycle.excerptAccessSet', requestQueue],
+  ['logLifecycle.excerptDelete', requestQueue],
+  ['logLifecycle.gateDecide', 'src/modules/log-lifecycle/__tests__/gate-decision.integration.test.ts'],
+  ['logLifecycle.itemDecide', 'src/modules/log-lifecycle/__tests__/vf-item-decision.integration.test.ts'],
+  ['logLifecycle.projectCreate', projects],
+  ['logLifecycle.projectMaterialAttach', projectMaterials],
+  ['logLifecycle.projectMaterialDelete', projectMaterials],
+  ['logLifecycle.projectReopen', projects],
+  ['logLifecycle.projectSetStage', projects],
+  ['logLifecycle.projectUpdate', projects],
+  ['logLifecycle.queueSettingsUpdate', requestQueue],
+  ['logLifecycle.requestCancel', requestQueue],
+  ['logLifecycle.requestCreate', requestQueue],
+  ['logLifecycle.requestRestore', requestQueue],
+  ['logLifecycle.roundClose', projects],
+  ['logLifecycle.roundDiscussionComment', validationIssueApi],
+  ['logLifecycle.roundEvidenceAttach', 'src/modules/log-lifecycle/__tests__/round-evidence.integration.test.ts'],
+  ['logLifecycle.roundOpen', projects],
+  ['logLifecycle.validationIssueAttachFiles', issueAttachments],
+  ['logLifecycle.validationIssueChangeState', 'src/modules/log-lifecycle/__tests__/validation-issue-state.integration.test.ts'],
+  ['logLifecycle.validationIssueComment', validationIssueApi],
+  ['logLifecycle.validationIssueCorrect', validationIssueApi],
+  ['logLifecycle.validationIssueDeleteFile', issueAttachments],
+  ['logLifecycle.validationIssueLinkEvidence', validationIssueApi],
+  ['logLifecycle.validationIssueLinkOccurrence', validationIssueApi],
+  ['logLifecycle.validationIssueRegister', validationIssueApi],
+  ['logLifecycle.vfFollowupCancel', vfFollowup],
+  ['logLifecycle.vfFollowupCreate', vfFollowup],
+  ['logLifecycle.vfItemCreateIssue', vfItemIssueLink],
+  ['logLifecycle.vfItemLinkIssue', vfItemIssueLink],
+];

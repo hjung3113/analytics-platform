@@ -1,8 +1,12 @@
+import { globSync, statSync } from 'node:fs';
+import { join, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
 import { expect, it } from 'vitest';
 
 import type { ReplayTarget } from '../types.js';
 
-import { receiptPaths } from './replay-receipt-paths.js';
+import { receiptOwners, receiptPaths } from './replay-receipt-paths.js';
 import { replayTargetRegistry } from './replay-target-registry.js';
 import { expectReceiptInventory, samples, uuidFields } from './replay-target-samples.js';
 
@@ -85,5 +89,24 @@ it('registers a tested extractor for every action, pins exemptions and supplies 
     for (const [, , , targets] of entries) {
       for (const [kind] of targets) expect(typeof r.replayJudge(kind), kind).toBe('function');
     }
+  }
+});
+
+it('assigns every registered action exactly one existing integration test file for HTTP receipt coverage', () => {
+  const registered = new Set(replayTargetRegistry().actionIds);
+  const packageRoot = fileURLToPath(new URL('../../../../', import.meta.url));
+  const integrationFiles = new Set(globSync('src/**/*.integration.test.ts', { cwd: packageRoot })
+    .filter(file => statSync(join(packageRoot, file)).isFile())
+    .map(file => file.split(sep).join('/')));
+  const ownerCounts = new Map<string, number>();
+
+  for (const [action, file] of receiptOwners) {
+    expect(registered.has(action), `${action} has an owner but is outside the registry`).toBe(true);
+    expect(integrationFiles.has(file), `${action} owner ${file} must be an integration test file`).toBe(true);
+    ownerCounts.set(action, (ownerCounts.get(action) ?? 0) + 1);
+  }
+
+  for (const action of registered) {
+    expect(ownerCounts.get(action) ?? 0, `${action} must have exactly one HTTP receipt owner`).toBe(1);
   }
 });

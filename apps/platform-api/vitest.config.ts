@@ -26,9 +26,6 @@ export default defineConfig({
     // Truncates + re-seeds when the integration env is exported, so failure
     // counts stop depending on how many times the suite ran before (#205).
     // No-op without DATABASE_URL / DATABASE_URL_MIGRATE / WORKSPACE_ID.
-    globalSetup: [
-      './src/test-support/global-setup.ts',
-      ...(integration ? ['./src/test-support/menu-receipt-coverage.ts'] : []),
-    ],
+    globalSetup: ['./src/test-support/global-setup.ts'],
   },
 });

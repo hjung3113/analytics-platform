@@ -1,9 +1,12 @@
-import { appendFileSync } from 'node:fs';
+import { relative, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-import { afterAll, inject, vi } from 'vitest';
+import { afterAll, expect, vi } from 'vitest';
 
+import { receiptOwners } from '../modules/menu-dispatch/__tests__/replay-receipt-paths.js';
 import { expectReceiptInventory } from '../modules/menu-dispatch/__tests__/replay-target-samples.js';
 
+const packageRoot = fileURLToPath(new URL('../../', import.meta.url));
 const checked = new Set<string>();
 const failures = new Set<string>();
 
@@ -41,6 +44,13 @@ vi.mock(import('../server.js'), async (importOriginal) => {
 });
 
 afterAll(() => {
-  if (checked.size > 0) appendFileSync(inject('menuReceiptCoverageFile'), [...checked].join('\n') + '\n');
+  const { testPath } = expect.getState();
+  if (!testPath) throw new Error('Vitest did not report the test file for HTTP receipt coverage.');
+
+  const file = relative(packageRoot, testPath).split(sep).join('/');
+  const missing = receiptOwners.filter(([action, owner]) => owner === file && !checked.has(action));
+  if (missing.length > 0) {
+    failures.add(`Missing successful HTTP receipts for actions owned by ${file}:\n${missing.map(([action]) => action).join('\n')}`);
+  }
   if (failures.size > 0) throw new Error([...failures].join('\n'));
 });
