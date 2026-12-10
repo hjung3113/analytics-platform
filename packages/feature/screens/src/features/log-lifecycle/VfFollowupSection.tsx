@@ -423,7 +423,7 @@ export function VfFollowupSection({ api, target, review, roundOpen, writes, reso
     setCancelTarget(entry);
   }
 
-  const cancelReasonError = vfReasonValidationError(cancelReason, lang, vfText.cancelReasonRequired);
+  const cancelReasonError = vfReasonValidationError(cancelReason, lang, vfText.cancelReasonRequired, 'codePoint');
   function handleConfirmCancel(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setCancelChecked(true);
@@ -521,7 +521,7 @@ export function VfFollowupSection({ api, target, review, roundOpen, writes, reso
             value={cancelReason}
             disabled={writes.followupLocked}
             onChange={setCancelReason}
-            error={cancelChecked || vfReasonTooLong(cancelReason) ? cancelReasonError : undefined}
+            error={cancelChecked || vfReasonTooLong(cancelReason, 'codePoint') ? cancelReasonError : undefined}
             messages={{ reasonLabel: tx(vfText.cancelReasonOneLine), requiredMark: tx(sharedText.requiredMark) }}
           />
           <AlertDialogFooter>

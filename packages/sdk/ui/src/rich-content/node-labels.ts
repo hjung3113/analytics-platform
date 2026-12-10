@@ -1,4 +1,4 @@
-// Clipboard cells include view labels. UI-03's plain-text.ts instead counts these
+// Clipboard cells include view labels. UI-05's plain-text.ts instead counts these
 // atoms as zero because their labels are resolved at view time, outside stored text.
 type LabelResolver = (id: string) => string | null | undefined;
 

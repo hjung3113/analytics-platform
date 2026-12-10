@@ -128,7 +128,7 @@
 | [0114](0114-opt-in-keep-previous-for-page-input-params.md) | `useMenuQuery(..., { keepPrevious })` opt-in: 페이지 입력 `params`만 바뀌면 받아들인 마지막 `ok`·`empty` 결과를 `refreshing`으로 남김(`completedAt`은 그 결과의 시각). Context·Scope·세션·엔드포인트 변경은 그대로 가림, 새 응답은 오류도 대체, 기본 꺼짐. 켠 화면 6곳(#1382) | Decided(2026-11-05, 소유자, #1365) |
 | [0115](0115-kernel-navigation-guard-for-unsaved-edits.md) | Kernel 이동 가드: 메뉴가 `useUnsavedGuard(dirty, …)`로 선언하면 `commit`·popstate 한 곳에서 이동을 보류하고 셸 대화상자로 확인(`머무르기`/`이동`). 같은 경로 쓰기·재작성·Scope·세션 변경은 보류 안 함, popstate는 `apIdx` 보정, 새로고침은 `beforeunload`만 | Decided(2026-11-06, 소유자, #1388) |
 | [0116](0116-platform-api-tokens-personal-and-service.md) | 개인·서비스 API 토큰으로 기존 업무 API 호출, 고위험 동작은 세션 전용 | Decided(2026-11-07) |
-| [0117](0117-validation-request-queue-claim-lease-heartbeat.md) | 검증 요청 큐: pull 모델 claim·lease·heartbeat·멱등 결과, 서버가 실행 시간대 판단(개정 2: 규칙 결과 의견 축, 개정 3: claim이 실행 프로파일로 요청을 고름, 개정 4: 표시 전용 작업자 종류와 lease 결합 파일 읽기) | Decided(2026-11-07, 개정 2026-11-11·2026-12-02·2026-12-09) |
+| [0117](0117-validation-request-queue-claim-lease-heartbeat.md) | 검증 요청 큐: pull 모델 claim·lease·heartbeat·멱등 결과, 서버가 실행 시간대 판단(개정 2: 규칙 결과 의견 축, 개정 3: claim이 실행 프로파일로 요청을 고름, 개정 4: 표시 전용 작업자 종류와 lease 결합 파일 읽기, 개정 5: Round 요청의 실행 프로파일 선택, 개정 6: VF 후속 claim의 실행 프로파일 필터) | Decided(2026-11-07, 개정 2026-11-11·2026-12-02·2026-12-09·2026-12-10) |
 | [0118](0118-dynamic-hierarchy-navigation-sdk-piece.md) | 동적 계층 탐색: 메뉴 navTree + SDK HierarchyNav, 기본 drill·선택 tree, 본문 보류 | Decided(2026-11-07) |
 | [0119](0119-log-explorer-source-read-port-and-evidence-refs.md) | 로그 탐색: 서버 `SourceReadPort`로 원본을 요청 때 읽고 플랫폼에는 근거 위치 참조·조사 상태만 저장, 토큰 호출·내보내기 허용(scope 분리·예산·감사), 근거 위치 넘기기는 참조 전달 | Decided(2026-11-07) — 결정 1·3은 사람 등록 항목에 사람이 올린 파일에 한해 0182가 개정(2026-12-08), Round에 올린 받은 로그에 한해 0184가 개정(2026-12-09) |
 | [0120](0120-regression-runs-reuse-validation-queue-dataset-identity-separate-from-round.md) | 테스트 Dataset·Baseline은 Round와 별도 ID, 회귀 실행은 검증 요청 큐를 요청 주체 확장으로 재사용(ADR-0117 개정 포함), Baseline 자동 갱신 금지 | Decided(2026-11-07) |
@@ -193,11 +193,11 @@
 | [0178](0178-drill-alternative-basis.md) | 드릴 단계의 나누기 기준을 별도 page key로 저장 | Decided(2026-11-26, 소유자 결정, #2739) — 0025·0063 부분 대체 |
 | [0179](0179-share-snapshot-port.md) | 4,000자를 넘는 현재 조건 링크를 공유 스냅샷 포트로 발급하고 메뉴 접근은 Kernel이 확인 | Decided(2026-11-29, 소유자 결정, #1869) |
 | [0180](0180-address-bar-state-id.md) | 메뉴 주소창에 적용 조건의 상태 ID를 표시 | Decided(2026-11-30, 소유자 결정, #3366) |
-| [0181](0181-verification-item-decisions.md) | 플랫폼은 VF 검토 항목 결정의 정본을 보관하고, 작업자는 검토 묶음 적용과 재병합을 수행한다 | Decided(2026-12-03, 소유자 결정 ①–⑦, #3406) — 결정 1·2·5는 0185가, 결정 1의 «사람의 기록»은 0186이 개정(2026-12-09) |
+| [0181](0181-verification-item-decisions.md) | 플랫폼은 VF 검토 항목 결정의 정본을 보관하고, 작업자는 검토 묶음 적용과 재병합을 수행한다 | Decided(2026-12-03, 소유자 결정 ①–⑦, #3406) — 결정 1·2·5·6은 0185가, 결정 1의 «사람의 기록»은 0186이 개정(2026-12-09) |
 | [0182](0182-person-attached-log-evidence-files.md) | 사람이 올린 로그 근거 파일은 항목의 읽기 권한을 따르고 열람마다 기록한다(0119 결정 1·3을 사람 등록 항목에 한해 개정) | Decided(2026-12-08, 소유자 결정, #3807) |
 | [0183](0183-input-edit-contract.md) | 입력·수정은 한 계약을 따르고, 있는 값은 읽는 자리에서 제자리로 고치며, 글은 읽는 사람 기준 한 문서 형식으로 쓴다(0127의 표면별 서식을 좁힘) | Decided(2026-12-09, 소유자 결정, #3764) |
 | [0184](0184-received-logs-stored-as-archive-attachments.md) | 받은 로그는 압축 첨부로 저장하고 «파일, 줄»로 참조한다(0119 결정 1·3을 Round의 받은 로그에 한해 개정) | Decided(2026-12-09, 소유자 결정·리드, #3933) |
-| [0185](0185-vf-review-item-classes-recommendation-stable-key.md) | 로그 검증 항목은 사람이 네 분류로 결정하고, 작업자의 추천은 결정과 별도로 기록하며, 안정 키로 차수를 잇는다(0181 결정 1·2·5 개정) | Decided(2026-12-09, 소유자 결정, #3933) |
+| [0185](0185-vf-review-item-classes-recommendation-stable-key.md) | 로그 검증 항목은 사람이 네 분류로 결정하고, 작업자의 추천은 결정과 별도로 기록하며, 안정 키로 차수를 잇고, 항목의 네 digest가 같으면 판을 바꿔도 결정이 이어진다(0181 결정 1·2·5·6 개정) | Decided(2026-12-09, 소유자 결정, #3933) |
 | [0186](0186-decision-reuse-rules-and-auto-classification.md) | 관행·오탐 결정은 판단 규칙으로 재사용하고, 사람 결정이 다섯 번 모두 추천과 같으면 자동 분류한다(0181 결정 1을 출처가 사람인 행으로 좁힘) | Decided(2026-12-09, 소유자 결정, #3933) |
 
 새 ADR을 쓰면 이 표에 한 줄을 더한다.

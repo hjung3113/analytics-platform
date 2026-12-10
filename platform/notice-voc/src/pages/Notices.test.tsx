@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import { useLayoutEffect } from 'react';
+import { useLayoutEffect, useState } from 'react';
 import { createRegistry, I18nProvider, useI18n, PlatformProvider, type MenuEntry } from '@ap/kernel';
-import { settleQueries, testAdapter, testSpace, testSession, ToastProbe } from '@ap/kernel/testing';
+import { settleQueries, testAdapter, testSpace, testSession, ToastProbe, useToastsForTest } from '@ap/kernel/testing';
 import { contextCapabilities, groupId, NO_FEATURES, spaceId, type ActionResponse, type ApiResponse, type Notice, type NoticeListPage, type Permission } from '@ap/contracts';
 import { House } from 'lucide-react';
 import { manifests } from '../index';
@@ -36,7 +36,14 @@ function UseLang({ lang }: { lang: 'en' }) {
   return null;
 }
 
-type Over = { lang?: 'en'; items?: readonly Notice[]; listItems?: () => readonly Notice[]; save?: (input: unknown) => Promise<ActionResponse<Notice>>; del?: (input: unknown) => Promise<ActionResponse<{ id: string }>> };
+type Over = { lang?: 'en'; items?: readonly Notice[]; listItems?: () => readonly Notice[]; save?: (input: unknown) => Promise<ActionResponse<Notice>>; del?: (input: unknown) => Promise<ActionResponse<{ id: string }>>; restore?: false | ((input: unknown) => Promise<ActionResponse<{ id: string }>>); /** The screen behind a switch (`leave` / `enter`): the Provider and its toasts stay. */ toggle?: boolean };
+/** The Notices screen behind a route-sized switch: `leave` / `enter` unmount and mount it again under the same Provider. */
+const toggle: { current: { leave: () => void; enter: () => void } } = { current: { leave: () => {}, enter: () => {} } };
+function Toggle({ children }: { children: React.ReactNode }) {
+  const [here, setHere] = useState(true);
+  toggle.current = { leave: () => setHere(false), enter: () => setHere(true) };
+  return <>{here && children}<ActionProbe /></>;
+}
 function mount(permissions: Permission[], path = '/notices', over: Over = {}) {
   window.history.replaceState(null, '', path);
   // session() is a store snapshot: a new object (and a notification) per change.
@@ -46,12 +53,21 @@ function mount(permissions: Permission[], path = '/notices', over: Over = {}) {
   const listNotices = vi.fn(async () => list(over.listItems?.() ?? over.items ?? NOTICES));
   const saveNotice = vi.fn(over.save ?? (async () => action<Notice>({})));
   const deleteNotice = vi.fn(over.del ?? (async () => action<{ id: string }>({})));
-  const adapter = testAdapter({ session: () => session, subscribe: listener => { listeners.add(listener); return () => { listeners.delete(listener); }; }, listNotices, saveNotice: saveNotice as never, deleteNotice: deleteNotice as never });
-  const view = render(<I18nProvider><PlatformProvider equipmentAxes={axes} adapter={adapter} registry={registry}>{over.lang && <UseLang lang={over.lang} />}<NoticesScreen clock={() => NOW} /><ToastProbe /></PlatformProvider></I18nProvider>);
-  return { listNotices, saveNotice, deleteNotice, setPermissions, unmount: view.unmount };
+  const restoreNotice = over.restore === false ? undefined : vi.fn(over.restore ?? (async () => action<{ id: string }>({ data: { id: 'n-soon' }, version: 'v3' })));
+  const adapter = testAdapter({ session: () => session, subscribe: listener => { listeners.add(listener); return () => { listeners.delete(listener); }; }, listNotices, saveNotice: saveNotice as never, deleteNotice: deleteNotice as never, restoreNotice: restoreNotice as never });
+  const screenNode = <>{over.lang && <UseLang lang={over.lang} />}<NoticesScreen clock={() => NOW} /></>;
+  const view = render(<I18nProvider><PlatformProvider equipmentAxes={axes} adapter={adapter} registry={registry}>{over.toggle ? <Toggle>{screenNode}</Toggle> : <>{screenNode}<ActionProbe /></>}<ToastProbe /></PlatformProvider></I18nProvider>);
+  return { listNotices, saveNotice, deleteNotice, restoreNotice, setPermissions, leave: toggle.current.leave, enter: toggle.current.enter, unmount: view.unmount };
 }
+const toastTexts = () => [...screen.getByLabelText('toasts').children].map(li => li.textContent);
 const focus = () => new URLSearchParams(window.location.search).get('focus');
 const ADMIN: Permission[] = ['notice:view', 'console:access'];
+
+/** The action button of each listed toast (the Kernel list carries it; `ToastProbe` prints text only). */
+function ActionProbe() {
+  const toasts = useToastsForTest();
+  return <>{toasts.flatMap(t => t.action ? [<button key={t.id} type="button" onClick={t.action.onAction}>{t.action.label}</button>] : [])}</>;
+}
 
 beforeEach(() => { window.history.replaceState(null, '', '/notices'); });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); window.history.replaceState(null, '', '/'); });
@@ -278,34 +294,196 @@ describe('save', () => {
 });
 
 describe('delete', () => {
-  it('deletes with expectedVersion and a UUID key, then refetches and clears focus', async () => {
-    const m = mount(ADMIN, '/notices?focus=n-soon');
+  it('deletes at once with expectedVersion and a UUID key (no confirm dialog), then refetches and clears focus', async () => {
+    const m = mount(ADMIN, '/notices?focus=n-soon', { del: async () => action<{ id: string }>({ data: { id: 'n-soon' }, version: 'v2' }) });
     fireEvent.click(await screen.findByRole('button', { name: '삭제' }));
-    const dialog = await screen.findByRole('dialog');
-    fireEvent.click(within(dialog).getByRole('button', { name: '삭제' }));
     await waitFor(() => expect(m.deleteNotice).toHaveBeenCalledTimes(1));
     expect(m.deleteNotice.mock.calls[0]![0]).toEqual({ id: 'n-soon', expectedVersion: 'v1', idempotencyKey: expect.stringMatching(UUID) });
+    expect(screen.queryByRole('dialog')).toBeNull();
     await waitFor(() => expect(m.listNotices).toHaveBeenCalledTimes(2));
     expect(focus()).toBeNull();
+    expect(m.restoreNotice).not.toHaveBeenCalled();
   });
 
-  it('asks to reload on a delete conflict and does not claim success', async () => {
-    const m = mount(ADMIN, '/notices?focus=n-soon', { del: async () => action<{ id: string }>({ outcome: 'conflict', version: 'v2' }) });
+  it('reports with one toast carrying «되돌리기»; it restores once with the version the delete answered and re-reads the list', async () => {
+    const m = mount(ADMIN, '/notices?focus=n-soon', { del: async () => action<{ id: string }>({ data: { id: 'n-soon' }, version: 'v2' }) });
+    fireEvent.click(await screen.findByRole('button', { name: '삭제' }));
+    await waitFor(() => expect(toastTexts()).toEqual(['공지를 삭제했습니다.']));
+    const undo = screen.getByRole('button', { name: '되돌리기' });
+    fireEvent.click(undo);
+    await waitFor(() => expect(m.restoreNotice).toHaveBeenCalledTimes(1));
+    expect(m.restoreNotice!.mock.calls[0]![0]).toEqual({ id: 'n-soon', expectedVersion: 'v2', idempotencyKey: expect.stringMatching(UUID) });
+    await waitFor(() => expect(m.listNotices).toHaveBeenCalledTimes(3));
+    await waitFor(() => expect(toastTexts()).toContain('공지를 되돌렸습니다.'));
+    expect(screen.queryByRole('button', { name: '되돌리기' })).toBeNull();
+    fireEvent.click(undo);
+    expect(m.restoreNotice).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the confirm dialog when the adapter cannot restore, and its success toast has no undo', async () => {
+    const m = mount(ADMIN, '/notices?focus=n-soon', { restore: false });
     fireEvent.click(await screen.findByRole('button', { name: '삭제' }));
     const dialog = await screen.findByRole('dialog');
+    expect(dialog.textContent).toContain('되돌릴 수 없습니다');
+    expect(m.deleteNotice).not.toHaveBeenCalled();
     fireEvent.click(within(dialog).getByRole('button', { name: '삭제' }));
-    expect(await within(dialog).findByText('다른 곳에서 먼저 바뀌었습니다')).toBeTruthy();
+    await waitFor(() => expect(m.deleteNotice).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(toastTexts()).toEqual(['공지를 삭제했습니다.']));
+    expect(screen.queryByRole('button', { name: '되돌리기' })).toBeNull();
+  });
+
+  it.each([
+    ['conflict', '다른 곳에서 먼저 바뀌었습니다'],
+    ['forbidden', '공지를 관리할 권한이 없습니다'],
+  ] as const)('a %s answer keeps the notice and shows the error in the reading pane, not only as a toast', async (outcome, message) => {
+    const m = mount(ADMIN, '/notices?focus=n-soon', { del: async () => action<{ id: string }>({ outcome, version: 'v2' }) });
+    fireEvent.click(await screen.findByRole('button', { name: '삭제' }));
+    const pane = screen.getByRole('region', { name: '공지 내용' });
+    expect(await within(pane).findByText(message)).toBeTruthy();
+    expect(within(pane).getByText('제목 n-soon')).toBeTruthy();
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(toastTexts()).toEqual([]);
     expect(focus()).toBe('n-soon');
     expect(m.listNotices).toHaveBeenCalledTimes(1);
     await settleQueries();
+  });
+
+  it('retries an uncertain answer from the pane with the identical key', async () => {
+    let calls = 0;
+    const m = mount(ADMIN, '/notices?focus=n-soon', { del: async () => (++calls === 1 ? action<{ id: string }>({ outcome: 'unknown' }) : action<{ id: string }>({ data: { id: 'n-soon' }, version: 'v2' })) });
+    fireEvent.click(await screen.findByRole('button', { name: '삭제' }));
+    fireEvent.click(await screen.findByRole('button', { name: '다시 시도' }));
+    await waitFor(() => expect(m.deleteNotice).toHaveBeenCalledTimes(2));
+    expect(m.deleteNotice.mock.calls[1]![0]).toEqual(m.deleteNotice.mock.calls[0]![0]);
+    await waitFor(() => expect(m.listNotices).toHaveBeenCalledTimes(2));
+  });
+
+  it('sends one write for a double press on 삭제', async () => {
+    let release!: (value: ActionResponse<{ id: string }>) => void;
+    const m = mount(ADMIN, '/notices?focus=n-soon', { del: () => new Promise<ActionResponse<{ id: string }>>(resolve => { release = resolve; }) });
+    const button = await screen.findByRole('button', { name: '삭제' });
+    // Both presses before React re-renders (one batch), so the `disabled` of the busy state is not there yet for the second.
+    act(() => { fireEvent.click(button); fireEvent.click(button); });
+    expect(m.deleteNotice).toHaveBeenCalledTimes(1);
+    expect(button).toHaveProperty('disabled', true);
+    act(() => release(action<{ id: string }>({ data: { id: 'n-soon' }, version: 'v2' })));
+    await waitFor(() => expect(m.listNotices).toHaveBeenCalledTimes(2));
+  });
+});
+
+describe('delete and restore beyond the screen that sent them', () => {
+  const deferred = <T,>() => { let resolve!: (value: T) => void; const promise = new Promise<T>(r => { resolve = r; }); return { promise, resolve }; };
+  const undoButton = () => screen.findByRole('button', { name: '되돌리기' });
+  const deleted = action<{ id: string }>({ data: { id: 'n-soon' }, version: 'v2' });
+
+  it('raises the delete toast with «되돌리기» when the write succeeds after the screen was left, and leaves the address alone', async () => {
+    const gate = deferred<ActionResponse<{ id: string }>>();
+    const m = mount(ADMIN, '/notices?focus=n-soon', { toggle: true, del: () => gate.promise });
+    fireEvent.click(await screen.findByRole('button', { name: '삭제' }));
+    await waitFor(() => expect(m.deleteNotice).toHaveBeenCalledTimes(1));
+    act(() => m.leave());
+    window.history.replaceState(null, '', '/elsewhere?focus=keep');
+    gate.resolve(deleted);
+    await waitFor(() => expect(toastTexts()).toEqual(['공지를 삭제했습니다.']));
+    expect(await undoButton()).toBeTruthy();
+    expect(focus()).toBe('keep');
+    expect(m.listNotices).toHaveBeenCalledTimes(1);
+    // The toast outlives its screen: its Undo still sends the restore.
+    fireEvent.click(await undoButton());
+    await waitFor(() => expect(m.restoreNotice).toHaveBeenCalledTimes(1));
+  });
+
+  it('reads the mounted list again after Undo that follows a leave and a return (another screen instance)', async () => {
+    const m = mount(ADMIN, '/notices?focus=n-soon', { toggle: true, del: async () => deleted });
+    fireEvent.click(await screen.findByRole('button', { name: '삭제' }));
+    await waitFor(() => expect(m.listNotices).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(toastTexts()).toEqual(['공지를 삭제했습니다.']));
+    act(() => m.leave());
+    act(() => m.enter());
+    await waitFor(() => expect(m.listNotices).toHaveBeenCalledTimes(3));
+    fireEvent.click(await undoButton());
+    await waitFor(() => expect(m.restoreNotice).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(m.listNotices).toHaveBeenCalledTimes(4));
+  });
+
+  it('reads the list again after a restore even while an older read is in flight: that one settles first, then the new read starts', async () => {
+    const gate = deferred<ApiResponse<NoticeListPage>>();
+    const m = mount(ADMIN, '/notices?focus=n-soon', { del: async () => deleted });
+    fireEvent.click(await screen.findByRole('button', { name: '삭제' }));
+    // The read the delete asked for is held: it started before the restore, so its answer may predate it.
+    m.listNotices.mockImplementationOnce(() => gate.promise);
+    await waitFor(() => expect(m.listNotices).toHaveBeenCalledTimes(2));
+    fireEvent.click(await undoButton());
+    await waitFor(() => expect(m.restoreNotice).toHaveBeenCalledTimes(1));
+    // The older read still holds the list: the new one does not replace it, it follows it.
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 30)); });
+    expect(m.listNotices).toHaveBeenCalledTimes(2);
+    gate.resolve(list(NOTICES));
+    await waitFor(() => expect(m.listNotices).toHaveBeenCalledTimes(3));
+  });
+
+  it('keeps the row selected during the delete: no address change and no focus move', async () => {
+    const gate = deferred<ActionResponse<{ id: string }>>();
+    const m = mount(ADMIN, '/notices?focus=n-soon', { del: () => gate.promise });
+    fireEvent.click(await screen.findByRole('button', { name: '삭제' }));
+    const other = screen.getByRole('button', { name: /제목 n-late/ });
+    other.focus();
+    fireEvent.click(other);
+    expect(focus()).toBe('n-late');
+    gate.resolve(deleted);
+    await waitFor(() => expect(m.listNotices).toHaveBeenCalledTimes(2));
+    await settleQueries();
+    expect(focus()).toBe('n-late');
+    expect(document.activeElement).toBe(other);
+  });
+
+  it('arms no focus move for a refused delete: the reload it offers leaves focus where it is', async () => {
+    const m = mount(ADMIN, '/notices?focus=n-soon', { del: async () => action<{ id: string }>({ outcome: 'conflict', version: 'v2' }) });
+    fireEvent.click(await screen.findByRole('button', { name: '삭제' }));
+    const pane = screen.getByRole('region', { name: '공지 내용' });
+    await within(pane).findByText('다른 곳에서 먼저 바뀌었습니다');
+    const edit = within(pane).getByRole('button', { name: '수정' });
+    edit.focus();
+    fireEvent.click(within(pane).getByRole('button', { name: '최신 내용 불러오기' }));
+    await waitFor(() => expect(m.listNotices).toHaveBeenCalledTimes(2));
+    await settleQueries();
+    expect(document.activeElement).toBe(edit);
+  });
+
+  it('shows the pending delete on the button that sent it: busy, disabled, with its label', async () => {
+    const gate = deferred<ActionResponse<{ id: string }>>();
+    const m = mount(ADMIN, '/notices?focus=n-soon', { del: () => gate.promise });
+    const button = await screen.findByRole('button', { name: '삭제' });
+    fireEvent.click(button);
+    expect(button.getAttribute('aria-busy')).toBe('true');
+    expect(button).toHaveProperty('disabled', true);
+    expect(button.textContent).toContain('삭제');
+    gate.resolve(deleted);
+    await waitFor(() => expect(m.listNotices).toHaveBeenCalledTimes(2));
+  });
+
+  it.each([
+    ['conflict', '다른 곳에서 먼저 바뀌어 공지를 되돌리지 못했습니다.'],
+    ['forbidden', '공지를 관리할 권한이 없어 되돌리지 못했습니다.'],
+    ['not_found', '삭제 기록이 없어 공지를 되돌리지 못했습니다.'],
+  ] as const)('says why a confirmed %s restore was refused', async (outcome, reason) => {
+    const m = mount(ADMIN, '/notices?focus=n-soon', { del: async () => deleted, restore: async () => action<{ id: string }>({ outcome, data: { id: 'n-soon' } }) });
+    fireEvent.click(await screen.findByRole('button', { name: '삭제' }));
+    fireEvent.click(await undoButton());
+    await waitFor(() => expect(toastTexts()).toEqual([`${reason} 변경은 그대로 남아 있습니다.`]));
+  });
+
+  it('keeps an unconfirmed restore apart: the status is left open, with the refresh instruction', async () => {
+    const m = mount(ADMIN, '/notices?focus=n-soon', { del: async () => deleted, restore: async () => action<{ id: string }>({ outcome: 'unknown', data: { id: 'n-soon' } }) });
+    fireEvent.click(await screen.findByRole('button', { name: '삭제' }));
+    fireEvent.click(await undoButton());
+    await waitFor(() => expect(toastTexts()).toEqual(['되돌렸는지 확인하지 못했습니다. 화면을 새로 고쳐 확인해 주세요.']));
   });
 });
 
 describe('delete focus', () => {
   const deleteSelected = async () => {
     fireEvent.click(await screen.findByRole('button', { name: '삭제' }));
-    const dialog = await screen.findByRole('dialog');
-    fireEvent.click(within(dialog).getByRole('button', { name: '삭제' }));
   };
 
   it('moves focus to the next list item after a delete', async () => {
@@ -355,7 +533,6 @@ describe('late completion and access changes', () => {
     const gate = deferred<ActionResponse<{ id: string }>>();
     const m = mount(ADMIN, '/notices?focus=n-soon', { del: () => gate.promise });
     fireEvent.click(await screen.findByRole('button', { name: '삭제' }));
-    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: '삭제' }));
     await waitFor(() => expect(m.deleteNotice).toHaveBeenCalledTimes(1));
     m.unmount();
     window.history.replaceState(null, '', '/elsewhere?focus=keep');
@@ -379,8 +556,8 @@ describe('late completion and access changes', () => {
     expect(focus()).toBe('n-soon');
   });
 
-  it('closes an open delete dialog when write access is revoked', async () => {
-    const m = mount(ADMIN, '/notices?focus=n-soon');
+  it('closes an open delete dialog when write access is revoked (confirm dialog: the adapter cannot restore)', async () => {
+    const m = mount(ADMIN, '/notices?focus=n-soon', { restore: false });
     fireEvent.click(await screen.findByRole('button', { name: '삭제' }));
     await screen.findByRole('dialog');
     act(() => m.setPermissions(['notice:view']));
@@ -459,5 +636,275 @@ describe('unsaved compose (#2533)', () => {
     fireEvent.keyDown(await screen.findByRole('dialog'), { key: 'Escape' });
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(screen.queryByRole('alertdialog')).toBeNull();
+  });
+});
+
+describe('notice delete attempts', () => {
+  type DeleteAnswer = ActionResponse<{ id: string }>;
+  const deferred = <T,>() => {
+    let resolve!: (value: T) => void;
+    const promise = new Promise<T>(fulfill => { resolve = fulfill; });
+    return { promise, resolve };
+  };
+  const deleteButton = () => screen.getByRole('button', { name: '삭제' });
+  const row = (id: string) => screen.getByRole('button', { name: new RegExp(`제목 ${id}`) });
+  const conflict = action<{ id: string }>({ outcome: 'conflict', version: 'v2' });
+
+  it('T1 enables Delete after conflict and sends a new key against the reloaded version', async () => {
+    let items: readonly Notice[] = NOTICES;
+    const { deleteNotice, listNotices } = mount(ADMIN, '/notices?focus=n-soon', {
+      listItems: () => items, del: async () => conflict,
+    });
+    fireEvent.click(await screen.findByRole('button', { name: '삭제' }));
+    const reload = await screen.findByRole('button', { name: '최신 내용 불러오기' });
+    expect(deleteButton()).toHaveProperty('disabled', false);
+    expect(deleteButton().getAttribute('aria-busy')).toBeNull();
+
+    items = NOTICES.map(item => item.id === 'n-soon'
+      ? { ...item, content: { ...item.content, ko: '최신 공지 내용' }, version: 'v2' }
+      : item);
+    fireEvent.click(reload);
+    await screen.findByText('최신 공지 내용');
+    expect(listNotices).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole('button', { name: '최신 내용 불러오기' })).toBeNull();
+    fireEvent.click(deleteButton());
+    expect(deleteNotice).toHaveBeenCalledTimes(2);
+    const [first, second] = deleteNotice.mock.calls.map(([input]) => input as { idempotencyKey: string });
+    expect(second).toMatchObject({ id: 'n-soon', expectedVersion: 'v2', idempotencyKey: expect.stringMatching(UUID) });
+    expect(second!.idempotencyKey).not.toBe(first!.idempotencyKey);
+  });
+
+  it('T2 refreshes a list remounted while a delete is pending', async () => {
+    const gate = deferred<DeleteAnswer>();
+    let items: readonly Notice[] = NOTICES;
+    const { leave, enter, listNotices } = mount(ADMIN, '/notices?focus=n-soon', {
+      toggle: true, listItems: () => items, del: () => gate.promise,
+    });
+    fireEvent.click(await screen.findByRole('button', { name: '삭제' }));
+    act(leave);
+    act(enter);
+    await screen.findByText('내용 n-soon');
+    expect(row('n-soon')).toBeTruthy();
+    expect(listNotices).toHaveBeenCalledTimes(2);
+
+    items = NOTICES.filter(item => item.id !== 'n-soon');
+    await act(async () => gate.resolve(action<{ id: string }>({ data: { id: 'n-soon' } })));
+    await waitFor(() => expect(screen.queryByRole('button', { name: /제목 n-soon/ })).toBeNull());
+    expect(listNotices).toHaveBeenCalledTimes(3);
+    expect(focus()).toBeNull();
+    expect(toastTexts()).toEqual(['공지를 삭제했습니다.']);
+    expect(screen.queryByRole('button', { name: '되돌리기' })).toBeNull();
+  });
+
+  it('T3 starts a fresh list read after a pre-delete read settles', async () => {
+    const older = deferred<ApiResponse<NoticeListPage>>();
+    const gate = deferred<DeleteAnswer>();
+    const { listNotices } = mount(ADMIN, '/notices?focus=n-late', {
+      del: input => (input as { id: string }).id === 'n-late' ? Promise.resolve(conflict) : gate.promise,
+    });
+    fireEvent.click(await screen.findByRole('button', { name: '삭제' }));
+    const reload = await screen.findByRole('button', { name: '최신 내용 불러오기' });
+    listNotices.mockImplementationOnce(() => older.promise);
+    fireEvent.click(reload);
+    await waitFor(() => expect(listNotices).toHaveBeenCalledTimes(2));
+    fireEvent.click(row('n-soon'));
+    fireEvent.click(deleteButton());
+
+    listNotices.mockResolvedValueOnce(list(NOTICES.filter(item => item.id !== 'n-soon')));
+    await act(async () => gate.resolve(action<{ id: string }>({ version: 'v2' })));
+    expect(toastTexts()).toEqual(['공지를 삭제했습니다.']);
+    expect(listNotices).toHaveBeenCalledTimes(2);
+    expect(row('n-soon')).toBeTruthy();
+    await act(async () => older.resolve(list(NOTICES)));
+    await waitFor(() => expect(screen.queryByRole('button', { name: /제목 n-soon/ })).toBeNull());
+    expect(listNotices).toHaveBeenCalledTimes(3);
+  });
+
+  it('T4 marks the refused row and restores its recovery action when reselected', async () => {
+    const gate = deferred<DeleteAnswer>();
+    mount(ADMIN, '/notices?focus=n-soon', { del: () => gate.promise });
+    fireEvent.click(await screen.findByRole('button', { name: '삭제' }));
+    const other = row('n-late');
+    other.focus();
+    fireEvent.click(other);
+    await act(async () => gate.resolve(conflict));
+    const marker = within(row('n-soon')).getByRole('img', { name: '공지 삭제 실패' });
+    expect(marker).toBeTruthy();
+    expect(focus()).toBe('n-late');
+    expect(document.activeElement).toBe(other);
+    expect(screen.queryByRole('button', { name: '최신 내용 불러오기' })).toBeNull();
+    fireEvent.click(row('n-soon'));
+    expect(screen.getByText('다른 곳에서 먼저 바뀌었습니다')).toBeTruthy();
+    expect(screen.getByRole('button', { name: '최신 내용 불러오기' })).toBeTruthy();
+    expect(within(row('n-soon')).queryByRole('img', { name: '공지 삭제 실패' })).toBeNull();
+  });
+
+  it('exposes a refused ended notice while keeping the active notice selected and focused', async () => {
+    const gate = deferred<DeleteAnswer>();
+    mount(ADMIN, '/notices?focus=n-old', { del: () => gate.promise });
+    fireEvent.click(await screen.findByRole('button', { name: '삭제' }));
+    const ended = screen.getByRole('button', { name: /종료됨 2/ });
+    fireEvent.click(ended);
+    const other = row('n-late');
+    other.focus();
+    fireEvent.click(other);
+    expect(ended.getAttribute('aria-expanded')).toBe('false');
+
+    await act(async () => gate.resolve(conflict));
+    const failed = row('n-old');
+    expect(within(failed).getByRole('img', { name: '공지 삭제 실패' })).toBeTruthy();
+    expect(other.getAttribute('aria-current')).toBe('true');
+    expect(focus()).toBe('n-late');
+    expect(document.activeElement).toBe(other);
+
+    fireEvent.click(failed);
+    expect(within(failed).queryByRole('img', { name: '공지 삭제 실패' })).toBeNull();
+    const recovery = within(screen.getByRole('article', { name: '제목 n-old' }));
+    expect(recovery.getByText('다른 곳에서 먼저 바뀌었습니다')).toBeTruthy();
+    fireEvent.click(recovery.getByRole('button', { name: '최신 내용 불러오기' }));
+    await settleQueries();
+    expect(ended.getAttribute('aria-expanded')).toBe('true');
+    fireEvent.click(ended);
+    expect(ended.getAttribute('aria-expanded')).toBe('false');
+    expect(focus()).toBe('n-old');
+  });
+
+  it('keeps the focused ended notice mounted when a different ended notice retry succeeds', async () => {
+    const retry = deferred<DeleteAnswer>();
+    const { deleteNotice, listNotices } = mount(ADMIN, '/notices?focus=n-old', { del: () => retry.promise });
+    deleteNotice.mockResolvedValueOnce(action<{ id: string }>({ outcome: 'unknown' }));
+    const ended = await screen.findByRole('button', { name: /종료됨 2/ });
+    fireEvent.click(ended);
+    expect(ended.getAttribute('aria-expanded')).toBe('false');
+
+    fireEvent.click(deleteButton());
+    fireEvent.click(await screen.findByRole('button', { name: '다시 시도' }));
+    expect(ended.getAttribute('aria-expanded')).toBe('true');
+    expect(ended.getAttribute('aria-disabled')).toBe('true');
+    expect(deleteNotice).toHaveBeenCalledTimes(2);
+    const other = row('n-edge');
+    other.focus();
+    fireEvent.click(other);
+
+    listNotices.mockResolvedValueOnce(list(NOTICES.filter(item => item.id !== 'n-old')));
+    await act(async () => retry.resolve(action<{ id: string }>({ data: { id: 'n-old' }, version: 'v2' })));
+    await screen.findByRole('button', { name: /종료됨 1/ });
+    expect({ connected: other.isConnected, activeElement: document.activeElement })
+      .toEqual({ connected: true, activeElement: other });
+    expect(row('n-edge')).toBe(other);
+    expect(other.getAttribute('aria-current')).toBe('true');
+    expect(focus()).toBe('n-edge');
+    expect(ended.getAttribute('aria-expanded')).toBe('true');
+    expect(ended.getAttribute('aria-disabled')).toBeNull();
+    fireEvent.click(ended);
+    expect(ended.getAttribute('aria-expanded')).toBe('false');
+  });
+
+  it('T5 retries an unknown answer with the same key after selecting away and back', async () => {
+    const gate = deferred<DeleteAnswer>();
+    const { deleteNotice } = mount(ADMIN, '/notices?focus=n-soon', { del: () => gate.promise });
+    fireEvent.click(await screen.findByRole('button', { name: '삭제' }));
+    fireEvent.click(row('n-late'));
+    await act(async () => gate.resolve(action<{ id: string }>({ outcome: 'unknown' })));
+    const marker = within(row('n-soon')).queryByRole('img', { name: '공지 삭제 결과 미확인' });
+    fireEvent.click(row('n-soon'));
+    fireEvent.click(await screen.findByRole('button', { name: '다시 시도' }));
+    expect(deleteNotice).toHaveBeenCalledTimes(2);
+    expect(deleteNotice.mock.calls[1]).toEqual(deleteNotice.mock.calls[0]);
+    expect(marker).toBeTruthy();
+    await settleQueries();
+  });
+
+  it('T6 keeps the same notice locked when the screen is remounted mid-delete', async () => {
+    const gate = deferred<DeleteAnswer>();
+    const { leave, enter, deleteNotice } = mount(ADMIN, '/notices?focus=n-soon', {
+      toggle: true, del: () => gate.promise,
+    });
+    fireEvent.click(await screen.findByRole('button', { name: '삭제' }));
+    act(leave);
+    act(enter);
+    const button = await screen.findByRole('button', { name: '삭제' });
+    expect(button.getAttribute('aria-busy')).toBe('true');
+    expect(button).toHaveProperty('disabled', true);
+    fireEvent.click(button);
+    expect(deleteNotice).toHaveBeenCalledTimes(1);
+    await act(async () => gate.resolve(conflict));
+  });
+
+  it('T7 keeps Retry mounted, focused and busy until its answer', async () => {
+    const gate = deferred<DeleteAnswer>();
+    const { deleteNotice } = mount(ADMIN, '/notices?focus=n-soon', { del: () => gate.promise });
+    deleteNotice.mockResolvedValueOnce(action<{ id: string }>({ outcome: 'unknown' }));
+    fireEvent.click(await screen.findByRole('button', { name: '삭제' }));
+    const retry = await screen.findByRole('button', { name: '다시 시도' });
+    retry.focus();
+    fireEvent.click(retry);
+    expect(screen.getByRole('button', { name: '다시 시도' })).toBe(retry);
+    expect(document.activeElement).toBe(retry);
+    expect(retry.getAttribute('aria-busy')).toBe('true');
+    fireEvent.click(retry);
+    expect(deleteNotice).toHaveBeenCalledTimes(2);
+    await act(async () => gate.resolve(action<{ id: string }>({ outcome: 'unknown' })));
+    expect(retry.getAttribute('aria-busy')).toBeNull();
+    expect(document.activeElement).toBe(retry);
+  });
+
+  it('T8 sends and settles deletes of different notices independently', async () => {
+    const first = deferred<DeleteAnswer>();
+    const second = deferred<DeleteAnswer>();
+    const { deleteNotice } = mount(ADMIN, '/notices?focus=n-soon', { del: () => second.promise });
+    deleteNotice.mockImplementationOnce(() => first.promise);
+    fireEvent.click(await screen.findByRole('button', { name: '삭제' }));
+    fireEvent.click(row('n-late'));
+    expect(deleteButton()).toHaveProperty('disabled', false);
+    expect(deleteButton().getAttribute('aria-busy')).toBeNull();
+    fireEvent.click(deleteButton());
+    expect(deleteNotice).toHaveBeenCalledTimes(2);
+    expect(deleteNotice.mock.calls[1]![0]).toMatchObject({ id: 'n-late' });
+    expect(deleteButton().getAttribute('aria-busy')).toBe('true');
+
+    await act(async () => second.resolve(conflict));
+    expect(deleteButton()).toHaveProperty('disabled', false);
+    expect(screen.getByRole('button', { name: '최신 내용 불러오기' })).toBeTruthy();
+    fireEvent.click(row('n-soon'));
+    expect(deleteButton().getAttribute('aria-busy')).toBe('true');
+    await act(async () => first.resolve(action<{ id: string }>({ outcome: 'forbidden' })));
+    expect(deleteButton()).toHaveProperty('disabled', false);
+    expect(screen.getByText('공지를 관리할 권한이 없습니다')).toBeTruthy();
+  });
+
+  it('T9 hides old refusals and ignores late delete settlement after a session change', async () => {
+    const lateSuccess = deferred<DeleteAnswer>();
+    const lateRefusal = deferred<DeleteAnswer>();
+    const extra = notice('n-extra', '2026-12-20T00:00:00');
+    const { deleteNotice, listNotices, setPermissions } = mount(ADMIN, '/notices?focus=n-soon', {
+      items: [...NOTICES, extra], del: () => lateSuccess.promise,
+    });
+    deleteNotice.mockResolvedValueOnce(conflict).mockImplementationOnce(() => lateRefusal.promise);
+    fireEvent.click(await screen.findByRole('button', { name: '삭제' }));
+    await screen.findByRole('button', { name: '최신 내용 불러오기' });
+    fireEvent.click(row('n-extra'));
+    fireEvent.click(deleteButton());
+    fireEvent.click(row('n-late'));
+    fireEvent.click(deleteButton());
+    expect(within(row('n-soon')).getByRole('img', { name: '공지 삭제 실패' })).toBeTruthy();
+
+    act(() => setPermissions([...ADMIN]));
+    await screen.findByText('내용 n-late');
+    await settleQueries();
+    const reads = listNotices.mock.calls.length;
+    expect(within(row('n-soon')).queryByRole('img', { name: '공지 삭제 실패' })).toBeNull();
+    expect(deleteButton()).toHaveProperty('disabled', false);
+    await act(async () => {
+      lateSuccess.resolve(action<{ id: string }>({ version: 'v2' }));
+      lateRefusal.resolve(conflict);
+    });
+    await settleQueries();
+    expect(within(row('n-extra')).queryByRole('img', { name: '공지 삭제 실패' })).toBeNull();
+    expect(toastTexts()).toEqual([]);
+    expect(listNotices).toHaveBeenCalledTimes(reads);
+    expect(focus()).toBe('n-late');
+    fireEvent.click(row('n-soon'));
+    expect(screen.queryByRole('button', { name: '최신 내용 불러오기' })).toBeNull();
   });
 });

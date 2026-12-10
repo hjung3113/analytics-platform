@@ -1,0 +1,344 @@
+import { StrictMode, Suspense } from 'react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
+import { KernelFormSurfaceHost } from '@ap/components';
+import { featureQueryClient, setFeatureApi } from '@ap/feature-bridge';
+import { settleFetch } from '@ap/feature-bridge/testing';
+import { I18nProvider, PlatformProvider, usePlatform } from '@ap/kernel';
+import { useLeaveRequest } from '@ap/kernel/host';
+import { memoryStorage, testAdapter, testSession } from '@ap/kernel/testing';
+import { DetailPanelSlotProvider, useDetailPanelSlotHost } from '@ap/ui';
+import { EQUIPMENT_AXES } from '../../equipmentAxes';
+import { registry } from '../../menus';
+
+const ID_A = '11111111-1111-4111-8111-111111111111';
+const ID_B = '22222222-2222-4222-8222-222222222222';
+const json = (data: unknown, status = 200) => new Response(JSON.stringify(data), {
+  status, headers: { 'Content-Type': 'application/json' },
+});
+
+function deferred() {
+  let resolve!: () => void;
+  const promise = new Promise<void>(done => { resolve = done; });
+  return { promise, resolve };
+}
+
+function stubFetch(handle: (url: string, method: string, init?: RequestInit) => Promise<Response>) {
+  vi.stubGlobal('fetch', vi.fn((input: RequestInfo | URL, init?: RequestInit) =>
+    handle(String(input), init?.method ?? 'GET', init)));
+}
+
+const systems = ([[ID_A, 'Alpha'], [ID_B, 'Beta']] as const).map(([id, name]) => ({
+  id, workspace_id: ID_A, slug: name.toLowerCase(), name, archived_at: null,
+  external_key: null, default_owner_actor_id: null, default_owner_team_id: null,
+  default_reviewer_actor_id: null, default_reviewer_team_id: null,
+  archived_by_actor_id: null, created_at: '2026-11-17T00:00:00Z', updated_at: '2026-11-17T00:00:00Z',
+}));
+
+async function chooseSystem(name: string) {
+  const scroll = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollIntoView');
+  Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, value: vi.fn() });
+  onTestFinished(() => {
+    if (scroll) Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', scroll);
+    else Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView');
+  });
+  fireEvent.click(await screen.findByRole('combobox', { name: '시스템' }));
+  fireEvent.click(await screen.findByRole('option', { name }));
+}
+
+function switchableAdapter(initialUser: string, { featureAccess = false } = {}) {
+  const listeners = new Set<() => void>();
+  const sessionOf = (id: string) => testSession(featureAccess ? ['platform:view', 'features:access'] : ['platform:view'], { user: { id } });
+  let session = sessionOf(initialUser);
+  const adapter = testAdapter({
+    session: () => session,
+    subscribe: listener => { listeners.add(listener); return () => { listeners.delete(listener); }; },
+  });
+  return {
+    adapter,
+    setUser: (id: string) => { session = sessionOf(id); },
+    notify: () => listeners.forEach(listener => listener()),
+  };
+}
+
+function TestRoutes() {
+  const { route } = usePlatform();
+  const Page = route?.menu.component;
+  return route && Page && <Suspense fallback={null}><Page key={route.menu.id} params={route.params} /></Suspense>;
+}
+
+function LeaveQuestion() {
+  const request = useLeaveRequest();
+  return request && <div role="alertdialog" aria-label="Discard draft?">
+    <button onClick={request.cancel}>Stay</button>
+    <button onClick={request.confirm}>Leave</button>
+  </div>;
+}
+
+beforeEach(() => { vi.stubGlobal('localStorage', memoryStorage()); });
+afterEach(() => {
+  cleanup();
+  setFeatureApi(null);
+  vi.unstubAllGlobals();
+  window.history.replaceState(null, '', '/');
+});
+
+describe('Permission request exit and draft lifecycle', () => {
+  beforeEach(() => {
+    vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+  });
+  // The menu page is a `lazy` import of the whole feature-screens graph. Left to the first test it is paid inside that test's
+  // 1 s `findByRole` window, which a loaded CI shard overruns (main run 48443415870: 1112 ms, role=checkbox not found). Pay it
+  // here, outside any assertion wait, so each test measures the form and not the module load.
+  beforeAll(async () => {
+    vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+    vi.stubGlobal('localStorage', memoryStorage());
+    setFeatureApi({ basePath: '/api/features', onSessionLost: vi.fn() });
+    const fixed = testSession(['platform:view'], { user: { id: 'developer' } });
+    stubFetch(async () => json({}));
+    window.history.replaceState(null, '', '/permission-requests');
+    render(<I18nProvider><PlatformProvider adapter={testAdapter({ session: () => fixed })} registry={registry} equipmentAxes={EQUIPMENT_AXES}><TestRoutes /></PlatformProvider></I18nProvider>);
+    await screen.findByRole('heading', { name: '새 권한 요청' }, { timeout: 60_000 });
+    cleanup();
+    setFeatureApi(null);
+    vi.unstubAllGlobals();
+    window.history.replaceState(null, '', '/');
+  }, 90_000);
+  const group = {
+    id: ID_A, name: 'Workspace readers', description: null, kind: 'personal',
+    owner: { actor_id: ID_B, display_name: 'Owner' }, capabilities: ['workspace.read'],
+    shared_with: [], grant_count: null, can_edit: false, updated_at: '2026-11-17T00:00:00Z',
+  };
+  const reason = () => screen.getByRole('textbox', { name: /사유/ });
+  function Leave() {
+    const { navigate } = usePlatform();
+    return <button onClick={() => navigate('/notifications')}>Go elsewhere</button>;
+  }
+  function mountRequest(query: string, options: {
+    post?: (body: unknown) => Response;
+    systems?: typeof systems;
+    linkedGroup?: () => Promise<void>;
+    check?: () => Promise<void>;
+    declared?: () => Promise<Response>;
+    alreadyHeld?: () => boolean;
+  } = {}) {
+    setFeatureApi({ basePath: '/api/features', onSessionLost: vi.fn() });
+    const fixed = testSession(['platform:view'], { user: { id: 'developer' } });
+    const session = { adapter: testAdapter({ session: () => fixed }) };
+    stubFetch(async (url, method, init) => {
+      const { pathname } = new URL(url, window.location.origin);
+      if (method === 'POST') return options.post?.(typeof init?.body === 'string' ? JSON.parse(init.body) : undefined) ?? json({}, 400);
+      switch (pathname) {
+        case '/api/features/me':
+          return json({ actor: { id: 'developer', external_id: 'developer', email: '', display_name: 'Developer', role_level: 'developer' }, workspace_id: 'workspace' });
+        case '/api/features/managed-systems':
+          return json({ items: options.systems ?? [], total: options.systems?.length ?? 0 });
+        case '/api/features/me/permissions/declared-capabilities':
+          return options.declared?.() ?? json({ items: [] });
+        case '/api/features/permission-groups':
+          return json({ items: [group] });
+        case `/api/features/permission-groups/${ID_A}`:
+          await options.linkedGroup?.();
+          return json(group);
+        case '/api/features/me/permissions/check': {
+          const allow = options.alreadyHeld?.() ?? false;
+          await options.check?.();
+          return json({ state: 'request_access', decision: { allow } });
+        }
+        case '/api/features/permission-requests/mine':
+          return json({ requests: [] });
+        default:
+          return json({});
+      }
+    });
+    window.history.replaceState(null, '', `/permission-requests?${query}`);
+    render(<StrictMode><I18nProvider><PlatformProvider adapter={session.adapter} registry={registry} equipmentAxes={EQUIPMENT_AXES}>
+      <KernelFormSurfaceHost><TestRoutes /><Leave /><LeaveQuestion /></KernelFormSurfaceHost>
+    </PlatformProvider></I18nProvider></StrictMode>);
+    return session;
+  }
+
+  it.each(['untouched', 'edited'])('uses the linked group as the clean exit baseline (%s)', async state => {
+    mountRequest(`permissionGroup=${ID_A}`);
+    const capability = await screen.findByRole('checkbox', { name: '전체 읽기' });
+    await waitFor(() => expect(capability.getAttribute('aria-checked')).toBe('true'));
+    if (state === 'edited') {
+      fireEvent.change(reason(), { target: { value: 'An explanation' } });
+      fireEvent.keyDown(reason(), { key: 'Escape' });
+      fireEvent.click(screen.getByRole('button', { name: '버리기' }));
+      expect((reason() as HTMLTextAreaElement).value).toBe('');
+      expect(capability.getAttribute('aria-checked')).toBe('true');
+      fireEvent.change(reason(), { target: { value: 'Changed again' } });
+    }
+    fireEvent.click(screen.getByRole('button', { name: 'Go elsewhere' }));
+    expect(window.location.pathname).toBe(state === 'untouched' ? '/notifications' : '/permission-requests');
+    expect(screen.queryByRole('alertdialog', { name: 'Discard draft?' }) !== null).toBe(state === 'edited');
+  });
+
+  it('keeps an untouched linked group clean when its server exclusions are refreshed', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => { release = resolve; });
+    let alreadyHeld = false;
+    mountRequest(`permissionGroup=${ID_A}`, {
+      alreadyHeld: () => alreadyHeld,
+      declared: async () => {
+        await gate;
+        return json({ items: [{ id: 'ext.example.read', display_name: 'Declared read', sensitive: false, requestable: true }] });
+      },
+    });
+    const capability = await screen.findByRole('checkbox', { name: '전체 읽기' });
+    await waitFor(() => expect(capability.getAttribute('aria-checked')).toBe('true'));
+    alreadyHeld = true;
+    release();
+    await settleFetch(vi.mocked(fetch), '/declared-capabilities');
+    await waitFor(() => expect(screen.getByRole('checkbox', { name: '전체 읽기' }).getAttribute('aria-checked')).toBe('false'));
+    fireEvent.click(screen.getByRole('button', { name: 'Go elsewhere' }));
+    expect(window.location.pathname).toBe('/notifications');
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+  });
+
+  it('keeps a manual capability and its System when a linked group resolves late', async () => {
+    const link = deferred();
+    const post = vi.fn(() => json({}, 409));
+    mountRequest(`permissionGroup=${ID_A}`, { linkedGroup: () => link.promise, systems, post });
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'VOC 분류' }));
+    link.resolve();
+    await settleFetch(vi.mocked(fetch), '/me/permissions/check');
+
+    expect(screen.getByRole('checkbox', { name: '전체 읽기' }).getAttribute('aria-checked')).toBe('false');
+    await chooseSystem('Beta');
+    fireEvent.change(reason(), { target: { value: 'For Beta' } });
+    fireEvent.click(screen.getByRole('button', { name: '요청 보내기' }));
+    await waitFor(() => expect(post).toHaveBeenCalledExactlyOnceWith({
+      requested_capability: 'voc.triage', requested_managed_system_id: ID_B, reason: 'For Beta',
+    }));
+    await waitFor(() => expect(screen.getByRole('button', { name: '요청 보내기' }).getAttribute('aria-busy')).toBeNull());
+    fireEvent.click(screen.getByRole('button', { name: 'Go elsewhere' }));
+    expect(screen.getByRole('alertdialog', { name: 'Discard draft?' })).toBeTruthy();
+  });
+
+  it('resolves the linked group against capabilities that change during its first access check', async () => {
+    const firstCheck = deferred();
+    const declared = deferred();
+    const check = vi.fn().mockImplementationOnce(() => firstCheck.promise);
+    let alreadyHeld = true;
+    mountRequest(`permissionGroup=${ID_A}`, {
+      check,
+      alreadyHeld: () => alreadyHeld,
+      declared: async () => {
+        await declared.promise;
+        return json({ items: [{ id: 'ext.example.read', display_name: 'Declared read', sensitive: false, requestable: true }] });
+      },
+    });
+    await waitFor(() => expect(check).toHaveBeenCalledTimes(1));
+    alreadyHeld = false;
+    declared.resolve();
+    await waitFor(() => expect(featureQueryClient.getQueryState(['permissions', 'declared-capabilities'])?.status).toBe('success'));
+    await act(async () => { await new Promise<void>(resolve => { setTimeout(resolve, 0); }); });
+    firstCheck.resolve();
+    await settleFetch(vi.mocked(fetch), '/me/permissions/check');
+
+    expect(screen.getByRole('checkbox', { name: '전체 읽기' }).getAttribute('aria-checked')).toBe('true');
+  });
+
+  it('keeps the request reason while changing the System, capability and request kind', async () => {
+    mountRequest(`capability=voc.read&managedSystem=${ID_A}`, { systems });
+    await waitFor(() => expect(screen.getByRole('combobox', { name: '시스템' }).textContent).toContain('Alpha'));
+    const explanation = 'Reason for requesting access';
+    fireEvent.change(reason(), { target: { value: explanation } });
+
+    await chooseSystem('Beta');
+    expect.soft((reason() as HTMLTextAreaElement).value).toBe(explanation);
+    const capability = await screen.findByRole('checkbox', { name: 'VOC 분류' });
+    fireEvent.click(capability);
+    expect(capability.getAttribute('aria-checked')).toBe('true');
+    expect.soft((reason() as HTMLTextAreaElement).value).toBe(explanation);
+
+    const target = screen.getByRole('combobox', { name: '요청 대상' });
+    fireEvent.click(target);
+    fireEvent.click(await screen.findByRole('option', { name: 'Site·공정' }));
+    expect.soft((reason() as HTMLTextAreaElement).value).toBe(explanation);
+    fireEvent.click(target);
+    fireEvent.click(await screen.findByRole('option', { name: '기능' }));
+    expect((reason() as HTMLTextAreaElement).value).toBe(explanation);
+  });
+});
+
+it.each(['open', 'reopen'])('focuses the milestone title in the detail slot on %s', async opening => {
+  function DetailSlot() {
+    const { ref } = useDetailPanelSlotHost();
+    return <aside ref={ref} />;
+  }
+  setFeatureApi({ basePath: '/api/features', onSessionLost: vi.fn() });
+  const { adapter } = switchableAdapter('developer', { featureAccess: true });
+  stubFetch(async url => {
+    switch (new URL(url, window.location.origin).pathname) {
+      case '/api/features/me':
+        return json({ actor: { id: 'developer', external_id: 'developer', email: '', display_name: 'Developer', role_level: 'developer' }, workspace_id: ID_A });
+      case '/api/features/me/permissions/check':
+        return json({ state: 'approved', decision: { allow: true } });
+      case '/api/features/actors':
+        return json({ actors: [] });
+      default:
+        return json({ items: [], total: 0 });
+    }
+  });
+  window.history.replaceState(null, '', '/flow/milestones');
+  render(<StrictMode><I18nProvider><PlatformProvider adapter={adapter} registry={registry} equipmentAxes={EQUIPMENT_AXES}>
+    <KernelFormSurfaceHost><DetailPanelSlotProvider><TestRoutes /><DetailSlot /></DetailPanelSlotProvider></KernelFormSurfaceHost>
+  </PlatformProvider></I18nProvider></StrictMode>);
+
+  const create = await screen.findByRole('button', { name: '마일스톤 생성' });
+  act(() => create.focus());
+  fireEvent.click(create);
+  if (opening === 'reopen') {
+    fireEvent.click(await screen.findByRole('button', { name: '상세 닫기' }));
+    await waitFor(() => expect(screen.queryByRole('textbox', { name: '제목' })).toBeNull());
+    expect.soft(document.activeElement).toBe(create);
+    fireEvent.click(create);
+  }
+  const title = await screen.findByRole('textbox', { name: '제목' });
+  expect(document.activeElement).toBe(title);
+});
+
+it('keeps the milestone purpose while changing the System and Analytics Area', async () => {
+  function DetailSlot() {
+    const { ref } = useDetailPanelSlotHost();
+    return <aside ref={ref} />;
+  }
+  setFeatureApi({ basePath: '/api/features', onSessionLost: vi.fn() });
+  const session = switchableAdapter('developer', { featureAccess: true });
+  stubFetch(async url => {
+    switch (new URL(url, window.location.origin).pathname) {
+      case '/api/features/me':
+        return json({ actor: { id: 'developer', external_id: 'developer', email: '', display_name: 'Developer', role_level: 'developer' }, workspace_id: ID_A });
+      case '/api/features/me/permissions/check':
+        return json({ state: 'approved', decision: { allow: true } });
+      case '/api/features/managed-systems':
+        return json({ items: systems, total: systems.length });
+      case '/api/features/analytics-areas':
+        return json({ items: [{ id: ID_A, name: 'Beta reports', managed_system_id: ID_B, archived_at: null }], total: 1 });
+      case '/api/features/actors':
+        return json({ actors: [] });
+      default:
+        return json({ items: [], total: 0 });
+    }
+  });
+  window.history.replaceState(null, '', `/flow/milestones?managedSystem=${ID_A}`);
+  render(<I18nProvider><PlatformProvider adapter={session.adapter} registry={registry} equipmentAxes={EQUIPMENT_AXES}>
+    <DetailPanelSlotProvider><TestRoutes /><DetailSlot /></DetailPanelSlotProvider>
+  </PlatformProvider></I18nProvider>);
+  fireEvent.click(await screen.findByRole('button', { name: '마일스톤 생성' }));
+  await waitFor(() => expect(screen.getByRole('combobox', { name: '시스템' }).textContent).toContain('Alpha'));
+  const purpose = () => screen.getByRole<HTMLTextAreaElement>('textbox', { name: '이 마일스톤의 목적' });
+  const explanation = 'Purpose for the milestone';
+  fireEvent.change(purpose(), { target: { value: explanation } });
+
+  await chooseSystem('Beta');
+  expect.soft(purpose().value).toBe(explanation);
+  const area = screen.getByRole('combobox', { name: '분석 영역' });
+  fireEvent.click(area);
+  fireEvent.click(await screen.findByRole('option', { name: 'Beta reports' }));
+  expect(area.textContent).toContain('Beta reports');
+  expect(purpose().value).toBe(explanation);
+});

@@ -51,13 +51,16 @@ export async function revokePermission(
   id: string,
   reason: string,
   idempotencyKey: string,
+  { signal, beforeSend }: { signal?: AbortSignal; beforeSend?(): void } = {},
 ) {
   const body = revokePermissionBodySchema.parse({ reason });
+  const path = apiPath`/permissions/${segment(kind)}/${id}/revoke`;
+  beforeSend?.();
   const response = await apiRequest(
     'POST',
-    apiPath`/permissions/${segment(kind)}/${id}/revoke`,
+    path,
     revokePermissionResultSchema,
-    { body, idempotencyKey },
+    { body, idempotencyKey, ...(signal ? { signal } : {}) },
   );
   return response.data;
 }

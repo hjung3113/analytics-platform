@@ -862,11 +862,68 @@ table grants are unchanged. Drizzle-generated journal/snapshot accompany the SQL
 UUID id, workspace, server-stamped `author_actor_id`, `created_at`/`updated_at` (never returned), integer `revision`
 (`v<revision>` on the wire), bilingual title/content with `char_length` checks (200/10000), nullable `scope_id`
 (targeting, not an access boundary) and `until` as a naive `timestamp` (Asia/Seoul wall clock, compared at second
-precision). Index `(workspace_id, until)`. Grants: `platform_app` `SELECT, INSERT, UPDATE, DELETE` (hard delete; a
-delete replays from `core.idempotency_keys`), `platform_migrate` ALL. Reserved slot `0079`: it ships after `0077`
+precision). Index `(workspace_id, until)`. Grants: `platform_app` `SELECT, INSERT, UPDATE, DELETE` (since 0165 a
+delete moves the row to `platform.notice_deletions`; a delete replays from `core.idempotency_keys`), `platform_migrate` ALL. Reserved slot `0079`: it ships after `0077`
 (#1104) and `0078` (#1105); the journal and snapshot are generated when those are merged, never faked ahead of
 them, and a later merger renumbers to the next free slot. Integration teardown deletes `platform.notices` and the
 actor's `core.idempotency_keys` rows before `core.actors`.
+
+### #3764 notice delete tombstones (0165)
+
+`0165_notice_deletions.sql` adds `platform.notice_deletions` (drizzle `db/schema/platform.ts`, owner
+`modules/platform-notices`): the delete tombstone of a notice. A delete moves the whole `platform.notices` row here in
+the write's transaction (same id and columns, `revision` + 1, plus `deleted_at` and `deleted_by` → `core.actors`) and
+removes it from `platform.notices`. Both directions use `src/lib/tombstone/row-move.ts`. Each move writes the next
+revision in the same statement. Delete also writes `deleted_at`, `deleted_by` and `updated_at`.
+
+`moveRow(tx, { from, to, columns, set?, key, where })` takes an open transaction client (`DrizzleTx`) and returns
+`moved`, `missing` or `occupied`. The caller locks the source row under the same scope before checking its revision
+and deriving any `set` values. List same-name column pairs in `columns`, including the shared single-column primary
+key. List destination columns with bound values or source-free SQL in `set`. Each destination column can appear once
+across the two lists. Columns omitted from both use destination defaults. Copied values stay in PostgreSQL, preserving
+stored precision. The helper uses `key` to select the only row it can move. The `where` filter references only `from`
+columns, and the helper leaves `from` unaliased.
+
+One statement locks the scoped source, checks the destination key, deletes the source if the key is free, and inserts
+the returned values. An absent or out-of-scope source returns `missing` even if the destination key is taken. A scoped
+source with an occupied key returns `occupied`. A concurrent insert can still raise a unique violation.
+
+Migration `0166_row_move_assert.sql` adds `platform.row_move_assert(int, int)` with EXECUTE granted to `platform_app`.
+Unequal delete and insert counts raise inside PostgreSQL and abort the transaction. The helper surfaces the error as
+`RowMoveError` (`incomplete`). If the caller catches it and returns normally, PostgreSQL rolls back at commit, including
+earlier writes in that transaction. When the key is free and the scoped source exists but the delete is skipped,
+`moveRow` throws `RowMoveError` (`incomplete`) with the message `row move: removed 0 rows, expected 1`. The transaction
+can continue in this case. Other PostgreSQL errors propagate unchanged.
+
+No index: the primary key names the only lookup. Grants: `platform_app` `SELECT, INSERT, UPDATE, DELETE` (restore takes the tombstone
+with `SELECT ... FOR UPDATE`, which needs UPDATE; no statement updates a tombstone), `platform_migrate` ALL. Why a second table and not a `deleted_at` column on `platform.notices`: an image-only rollback
+(ADR-0177) runs the previous backend, which reads `platform.notices` without the filter and would list and serve
+deleted notices again; `platform.notices` itself is unchanged, so that backend is right. The table holds the notice
+body and has no read path (no audit detail; a delete or restore receipt holds ids and revision only, never the
+notice body); only restore reads it, scoped to the workspace.
+Tombstones are kept — no purge job (`.planning/backlog.md`). Integration teardown deletes `platform.notice_deletions`
+(`author_actor_id` and `deleted_by`) before `platform.notices` and `core.actors`.
+
+### #3764 saved-view tombstones and set moves (0167)
+
+`moveRows(tx, { from, to, columns, set?, parent: [column, value], where })` uses the same transaction,
+column mapping, and count assertion for a set. The parent column belongs to `from` and appears in
+`columns`. The helper deletes only rows that match the parent value and satisfy `where`, then inserts
+them in the same statement. It supports composite keys and returns the number moved, including zero.
+
+For `moveRows`, `where` can use correlated subqueries over other tables, including the destination.
+Qualify outer columns with the unaliased source table name. A restore can exclude default assignments
+whose destination slot is taken. The excluded rows stay in the source for the caller to handle.
+Destination constraint violations, including unique violations (`23505`), propagate and abort the
+transaction.
+
+The saved-view commands move people shares, group shares and defaults before moving the parent
+to `platform.saved_view_deletions`. Restore moves the parent back first, then the eligible children.
+The workspace advisory lock serializes both commands with other saved-view writes. Parent and child
+moves, skipped-child cleanup, shared-view audit and successful replay receipts commit together.
+The live tables remain the read source, including after a backend image rollback. The four tombstone
+tables hold deleted data for restore. Each child key includes `view_id`, so the same default slot
+can be saved in several tombstones. Test cleanup removes tombstone children before their parents.
 
 ### #622 platform port usage and client errors (0075)
 

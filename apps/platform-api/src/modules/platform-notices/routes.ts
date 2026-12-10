@@ -58,6 +58,7 @@ export const platformNoticeRoutes: FastifyPluginAsync<PlatformNoticeRoutesOption
   for (const [path, operation] of [
     ['/notices/save', 'save'],
     ['/notices/delete', 'delete'],
+    ['/notices/restore', 'restore'],
   ] as const) {
     app.post(path, { preHandler: [authenticateFirst, opts.csrf] }, async (req, reply) => {
       const loaded = authenticated.get(req);

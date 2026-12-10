@@ -14,7 +14,7 @@
 | #1808 사람 등록 항목·Round/항목별 토론 | [논리 모델·권한·노드·Open decisions](validation-issues-discussion.md) | 저장(N1)·API(N2)·Round 화면(N3) 구현. H3 상태·담당 서버 계약(#1917)도 구현. 상태 변경 화면·심각도와 N4–N6은 미구현 |
 | #3421 VF 검토 | [데이터 모델과 화면](#14-vf-검토), [API](../../../architecture/platform-api/api/log-lifecycle.md#vf-review) | ADR Decided · 서버·화면 구현 v0.56.0(#3422–#3428), 지식 초안 활성화는 Open |
 | #3933 받은 로그와 개발 건 작업 공간 | [데이터 모델·단계 파생·화면](#15-받은-로그와-개발-건-작업-공간-3933), [ADR-0184](../../../adr/0184-received-logs-stored-as-archive-attachments.md), [API](../../../architecture/platform-api/api/log-lifecycle.md#received-round-logs-3933) | Decided · 설계·API 문서는 있고 구현은 #3933의 노드들이 한다(아래 §15의 «구현 상태») |
-| #3933 로그 검증 항목 모델·판단 재사용·자동 분류 | [결정 분류와 추천](#결정-분류와-추천), [설비사 확인 대기](#설비사-확인-대기), [안정 키와 차수 상태](#안정-키와-차수-상태), [판단 규칙과 자동 분류](#판단-규칙과-자동-분류), [API](../../../architecture/platform-api/api/log-lifecycle.md#vf-review-item-model-3933) | [ADR-0185](../../../adr/0185-vf-review-item-classes-recommendation-stable-key.md)·[ADR-0186](../../../adr/0186-decision-reuse-rules-and-auto-classification.md) Decided · 설계·API 문서는 있고 구현은 #3933의 노드들이 한다. 그 전까지 §14의 현행 규칙대로 동작한다 |
+| #3933 로그 검증 항목 모델·판단 재사용·자동 분류 | [결정 분류와 추천](#결정-분류와-추천), [설비사 확인 대기](#설비사-확인-대기), [안정 키와 차수 상태](#안정-키와-차수-상태), [판단 규칙과 자동 분류](#판단-규칙과-자동-분류), [API](../../../architecture/platform-api/api/log-lifecycle.md#vf-review-item-model-3933) | [ADR-0185](../../../adr/0185-vf-review-item-classes-recommendation-stable-key.md)·[ADR-0186](../../../adr/0186-decision-reuse-rules-and-auto-classification.md) Decided · 설계·API 문서는 있고 구현은 #3933의 노드들이 한다. 그 전까지 §14의 구현된 규칙대로 동작한다(아직 구현되지 않은 문장은 §14 «유효성 및 목록 파생»의 구현 상태 줄이 가린다) |
 
 아래 v0.30.0의 비범위는 이 후보 설계로 구현 상태가 바뀌지 않는다. #1809의 Round 탐색 구현과 충돌하는 화면 노드는 각 문서의 그래프를 따른다.
 
@@ -93,6 +93,7 @@ v0.30.0 묶음(소유자 2026-11-07): **#1108**([ADR-0118](../../../adr/0118-dyn
 
 `id`, `workspace_id`, `round_id`, `priority`(0–2), `immediate`(bool, 소유자 2026-11-07), `state`, `request_digest`, `engine_profile_ref?`, `requested_by_actor_id`, `idempotency_key`, `attempt_count`, `max_attempts`, `not_before?`, 현재 lease(`claimed_by_actor_id?`, `lease_expires_at?`, `last_heartbeat_at?`), 생성·종료 시각.
 
+- Round 요청의 프로파일은 워크스페이스 `queue_settings.engine_profiles`에서 고른다. `default_engine_profile`은 목록의 항목 또는 null이며, 두 필드는 관리자 API에서 바꾼다. 목록 항목과 기본값은 [카탈로그 등록 규칙](../../../adr/0117-validation-request-queue-claim-lease-heartbeat.md#개정-5-2026-12-10-3952)을 따른다. 빈 목록과 null이 초기값이다.
 - `engine_profile_ref`가 있는 요청은 claim 본문 `engineProfiles`에 그 프로파일을 밝힌 작업자만 가져가고, 프로파일을 밝히지 않은 claim은 `engine_profile_ref`가 없는 요청만 가져간다([ADR-0117](../../../adr/0117-validation-request-queue-claim-lease-heartbeat.md) 개정 3, #3521).
 - `immediate=true`는 실행 시간대 밖에서도 claim에 내준다([ADR-0117](../../../adr/0117-validation-request-queue-claim-lease-heartbeat.md) 결정 8: 요청자 권한 안에서, 감사, 사용자당 동시 5건).
 - `state`: `queued → claimed → succeeded | failed | cancelled`, 그리고 lease 만료·시도 소진 시 `expired`. 상태 전이 표와 lease 규칙은 [ADR-0117](../../../adr/0117-validation-request-queue-claim-lease-heartbeat.md)이 소유한다.
@@ -191,7 +192,8 @@ log-lifecycle/
 | `logLifecycle.roundOpen` | `projectId`, `sampleSet` 또는 `logUploads`(미연결 `log-archive` 업로드 ID 목록, #3933 설계·미구현) 중 하나, `note?` (`spec_pin`은 입력이 아니라 서버가 열 때 `log-knowledge` 읽기 포트로 고정, #1444) | none |
 | `logLifecycle.roundClose` | `id` | version |
 | `logLifecycle.roundEvidenceAttach` | `roundId`, `attachmentIds` (수동 검증 첨부, #1451) | none (idempotencyKey) |
-| `logLifecycle.requestCreate` | `roundId`, `priority`, `immediate?`, `engineProfileRef?` | none (idempotencyKey) |
+| `logLifecycle.requestCreate` | `roundId`, `priority`, `immediate?`, `engineProfileRef?` (생략 시 기본값, null이면 프로파일 없음) | none (idempotencyKey) |
+| `logLifecycle.queueSettingsUpdate` | 관리자 큐 설정. `engineProfiles?`, `defaultEngineProfile?` | none (idempotencyKey) |
 | `logLifecycle.requestCancel` | `id`, `reason` | version |
 | `logLifecycle.gateDecide` | `roundId`, `targetStage`, `decision`, `reason`, `exception?` | version(프로젝트) |
 
@@ -244,7 +246,8 @@ log-dev (기존 Space)
 
 **검증 실행 요청 목록**
 - 열: 요청, 모델·SW, Round, 우선순위·「즉시」 표시, 상태, 대기 시간, 마지막 하트비트, 시도 횟수, 요청자.
-- 「요청 등록」 서랍: Round 선택(또는 Round 상세에서 진입 시 고정), 우선순위, 「즉시 실행」 체크(실행 시간대 밖에서도 가져가게 함; 한도 안내 문구와 현재 시간대 표시). 샘플은 Round가 가진 것이라 여기서 다시 입력하지 않는다.
+- 「요청 등록」 서랍에는 Round, 우선순위, 실행 프로파일, 「즉시 실행」이 있다. Round 상세에서 열면 해당 Round로 고정한다. 샘플은 Round에서 가져온다. 「즉시 실행」을 선택하면 실행 시간대 밖에도 작업자가 요청을 가져갈 수 있다. 한도와 현재 실행 시간대를 함께 표시한다.
+- 실행 프로파일은 워크스페이스 기본값이 먼저 선택된다. 처음 읽은 목록이 비면 선택 칸을 숨긴다. «프로파일 없음»을 포함해 선택지가 4개 이하면 [Components §13 규칙 6](../../../contract/components.md#입력수정-계약-decided-adr-0183-3764)에 따라 라디오 카드로 표시하고, 5개부터는 선택 상자를 쓴다. 서랍이 열린 동안 목록을 다시 읽어도 입력 방식과 선택값을 유지한다. 라디오 카드의 이름과 선택 상자 아래의 선택값은 줄을 바꿔 전체를 표시한다. 선택값을 쓸 수 없으면 이름과 사유를 표시하고 다른 프로파일이나 «프로파일 없음»을 고르게 한다. 등록 당시의 실행 프로파일은 요청 목록과 상세에서 확인한다.
 - 행 서랍(`DetailDrawer`): 시도 이력, 결과 요약, 취소.
 
 ### 6.4 Wireframe 수준
@@ -400,13 +403,15 @@ log-dev (기존 Space)
 
 ### 유효성 및 목록 파생
 
-- 현재 스냅샷에서 같은 `item_id`의 다섯 binding digest(`snapshot`, `claim`, `membership`, `evidence`, `rule`)가 모두 같으면 현재 결정은 유효하다. 다른 항목만 바뀌어 revision이 올라간 경우 유효성을 유지한다. 하나라도 다르면 이전 결정을 `stale`로 읽고 CAS 포인터·버전은 유지한다. 그 항목이 결정 가능하면 «근거 변경 · 다시 결정»이다. 현재 판에 대응 항목이 없으면 이전 결정을 «빠진 항목 · 이전 결정»으로 읽는다. 다른 항목 ID로 자동 연결하지 않는다. 빠진 항목에는 결정 폼이 없다.
-- «결정 필요»는 현재 판에서 결정 가능하고 유효한 현재 결정이 없는 항목이다. «근거 변경» 필터는 그중 `stale`인 항목을 잡는다. «보류»와 «빠진 항목»은 별개 상태다. 현 판에 항목이 있어도 보류면 결정·적용 집합에서 제외한다. Round 탭과 «내 로그 검증 대기»는 같은 «결정 필요» 판정을 공유한다. 대기 시작 시각은 이 판정이 마지막으로 참이 된 스냅샷 접수 시각이다. 계속 대기 중이라도 binding이 바뀌면 새 시각으로 갱신한다.
+구현 상태: 이 절의 네 digest 규칙(첫 항목의 효력, 둘째 항목의 대기 시작 시각, 적용 집합과 갱신 필요)은 [ADR-0185](../../../adr/0185-vf-review-item-classes-recommendation-stable-key.md) 결정 14의 설계이고 아직 구현되지 않았다(#3933의 구현 노드). 그 전까지 목록의 효력과 대기 시작 시각은 `snapshot` digest까지 다섯 digest가 모두 같을 때 유지되고(revision은 보지 않는다), 적용 집합은 결정이 기록된 revision이 현재 판과 같을 것도 요구하며, 갱신 필요는 고정 revision 또는 집합 digest가 달라지면 참이다.
+
+- 항목 binding은 넷이고 결정은 출처(사람·판단 규칙·자동)와 관계없이 판을 바꿔도 이어진다([ADR-0185](../../../adr/0185-vf-review-item-classes-recommendation-stable-key.md) 결정 14). 현재 스냅샷에 같은 `item_id`가 있고 결정 가능하며 항목의 네 binding digest(`claim`, `membership`, `evidence`, `rule`)가 모두 같으면 현재 결정은 유효하다. 다른 항목만 바뀌어 revision이 올라간 경우 유효성을 유지한다. 기록된 revision과 `snapshot` digest는 효력 조건이 아니다. `snapshot` digest는 실행 입력·도구·설정을 고정하는 판 단위 값으로 결정에 저장되고 결정 digest에 들어가지만, 재병합이 다른 값을 가진 판을 게시해도 항목의 네 digest가 같으면 결정은 그대로다. `evidence`에는 `logRefs`가 든다(VF가 확인했다. 작업자가 계산해 보내고 플랫폼은 그 안을 보지 않는다. [ADR-0185](../../../adr/0185-vf-review-item-classes-recommendation-stable-key.md) 결과 (e)). 추천과 안정 키는 다섯 digest 어디에도 없으므로 바뀌어도 결정을 `stale`로 만들지 않는다. 넷 중 하나라도 다르면 이전 결정을 `stale`로 읽고 CAS 포인터·버전은 유지한다. 그 항목이 결정 가능하면 «근거 변경 · 다시 결정»이다. 현재 판에 대응 항목이 없으면 이전 결정을 «빠진 항목 · 이전 결정»으로 읽는다. 다른 항목 ID로 자동 연결하지 않는다. 빠진 항목에는 결정 폼이 없다.
+- «결정 필요»는 현재 판에서 결정 가능하고 유효한 현재 결정이 없는 항목이다. «근거 변경» 필터는 그중 `stale`인 항목을 잡는다. «보류»와 «빠진 항목»은 별개 상태다. 현 판에 항목이 있어도 보류면 결정·적용 집합에서 제외한다. Round 탭과 «내 로그 검증 대기»는 같은 «결정 필요» 판정을 공유한다. 대기 시작 시각은 이 판정이 마지막으로 참이 된 스냅샷 접수 시각이다. 계속 대기 중이라도 항목의 네 digest 중 하나가 바뀌면 새 시각으로 갱신한다(revision이나 `snapshot` digest만 바뀌면 시각을 유지한다).
 - VF-018 V1은 병합 결과의 `ReviewItem`에 항목별 원천 분류 `review_kind`(`defect_candidate` 또는 `review_candidate`)를 추가해야 한다. 도메인 병합이 해당 항목을 명시적으로 결함 후보로 분류한 경우의 `defect_candidate`를 작업자 어댑터가 AP의 `reviewKind: 'defect_candidate'`로 옮긴다. 기타 검토 후보와 미분류 항목(기존 계약에서 필드가 없는 경우 포함)은 `review_candidate`로 제출한다. 분류가 없는 옛 결정 행은 `review_candidate` 항목이면 «로그 검증 결함 큐»와 재확인 요약에서 제외된다(아래 «확인된 결함»). `item_kind`는 구성 단위, `review_state`는 결정 가능 여부다.
 - «확인된 결함»은 현재 판에서 결정 가능한 항목에 유효한 현재 결함 결정이 있는 경우다. 분류가 있는 행은 분류가 `defect`이면 항목의 `review_kind`와 상관없이 해당하고, 분류가 없는 옛 행은 결함 후보(`defect_candidate`)의 `confirm`(출처가 사람)만 해당한다([결정 분류와 추천](#결정-분류와-추천)). «로그 검증 결함 큐»는 확인된 결함만 내보낸다. 진행 중이거나 닫힌 Round에서 결정 가능한 항목의 `stale` 상태인 이전 결함 결정(같은 조건)은 별도 재확인 요약에 센다. 닫힌 Round 항목은 읽기 전용이다. 사람 등록 항목 링크는 명시적 관계가 있고 그 대상도 조회할 수 있을 때만 나타난다.
 - «내 로그 검증 대기»는 `open` Round에 접근할 수 있고 사람 세션의 항목 결정 권한을 가진 사용자에게 «결정 필요» 항목을 보여 준다. 이 목록은 배정을 두지 않는다. 두 목록의 행·건수·정렬은 요청별 현재 판과 현재 결정에서 파생한다. 이전 원 요청도 그 요청의 현재 판을 읽는다. 요청이 달라도 이름이 같은 항목은 각각의 행이다.
-- 적용 집합은 현재 판의 결정 가능한 항목에서 revision과 다섯 binding digest가 모두 일치하는 현재 결정을 모은다. 세 결정 종류를 모두 포함한다. 제외 이유는 빠진 항목, 보류, `stale`, 설비사 확인 대기(`vendor_wait`), 미결정 순으로 하나다. 이전 판의 결정은 적용 집합에서 `stale`로 분류하며 항목 표시와 로그 검증 결함 큐의 결정 효력에는 위 binding 규칙을 적용한다. 성공한 적용 중 생성 시각·ID 기준 최신 요청을 기준으로 한다. 이 요청의 고정 revision 또는 집합 digest가 현재 값과 달라지면 전체 결과는 갱신 필요다. 항목별로는 마지막 성공 적용에 없으면 «미적용», 현재 적용 집합에 같은 결정 ID·버전이 있으면 «적용됨», 마지막 성공 적용에는 있었지만 현재 집합에서 그 결정이 빠지거나 달라졌으면 «적용 뒤 변경»이다.
-- 위 가운데 [결정 분류와 추천](#결정-분류와-추천) 이후에 바뀌는 것은 둘이다: «확인된 결함»은 새 행에서 분류가 결함인 결정(사람 행만 가능하고 규칙·자동 행은 세지 않는다)을 `review_kind`와 상관없이 세고 옛 행은 지금 조건을 그대로 쓴다, 적용 집합은 설비사 확인 대기 중인 항목을 뺀다. 나머지(binding 규칙, «결정 필요», 두 목록의 가시성)는 그대로다.
+- 적용 집합은 현재 판의 결정 가능한 항목에서 네 binding digest가 모두 일치하는 현재 결정을 모은다. 기록된 revision은 보지 않는다. 세 결정 종류를 모두 포함한다. 제외 이유는 빠진 항목, 보류, `stale`, 설비사 확인 대기(`vendor_wait`), 미결정 순으로 하나다. 네 digest가 달라진 이전 결정은 적용 집합에서 `stale`로 분류하며 항목 표시와 로그 검증 결함 큐의 결정 효력에는 위 binding 규칙을 적용한다. 성공한 적용 중 생성 시각·ID 기준 최신 요청을 기준으로 한다. 이 요청의 고정 집합 digest가 현재 값과 달라지면 전체 결과는 갱신 필요다(판만 바뀐 것으로는 갱신 필요가 아니다). 항목별로는 마지막 성공 적용에 없으면 «미적용», 현재 적용 집합에 같은 결정 ID·버전이 있으면 «적용됨», 마지막 성공 적용에는 있었지만 현재 집합에서 그 결정이 빠지거나 달라졌으면 «적용 뒤 변경»이다.
+- 위 가운데 [결정 분류와 추천](#결정-분류와-추천) 이후에 바뀌는 것은 둘이다: «확인된 결함»은 새 행에서 분류가 결함인 결정(사람 행만 가능하고 규칙·자동 행은 세지 않는다)을 `review_kind`와 상관없이 세고 옛 행은 지금 조건을 그대로 쓴다, 적용 집합은 설비사 확인 대기 중인 항목을 뺀다. 나머지(«결정 필요», 두 목록의 가시성)는 그대로다. binding 규칙은 이 절 첫 항목([ADR-0185](../../../adr/0185-vf-review-item-classes-recommendation-stable-key.md) 결정 14)이 바꾼다.
 
 ### 결정 분류와 추천
 
@@ -426,6 +431,7 @@ log-dev (기존 Space)
 - **사유 규칙**(서버가 판정, 화면은 같은 규칙을 미리 보인다): 분류가 추천과 같으면 선택, 다르면 필수, 추천이 없으면 필수, 미확인 종료·설비사 확인 대기를 닫는 결정·자동·규칙 결정을 정정하는 결정·«같은 조건이면 앞으로도»(`reuse`)를 고른 결정은 필수(그 사유가 판단 규칙의 사유이므로 «추천과 같음»이 규칙에 실리지 않게 한다). 선택인 사유를 쓰지 않으면 고정 문구를 저장한다(추천과 같은 사람 결정은 «추천과 같음», 자동 결정은 «자동 분류»). 이유: 결정 digest에 들어가는 `reason`이 VF 계약 0.1.0에서 1–1,000자이고 DB 검사도 같다(리드 판단, VF 세션 확인). 근거는 [입력·수정 계약 규칙 12](../../../contract/components.md#변경-사유)다.
 - **«확인된 결함»은 분류가 결함인 결정이고 `review_kind`와 상관없다.** 새 행(분류가 있음)은 분류가 `defect`이면 결함 큐·적용 결과의 결함 집합·재확인 요약에 들어간다(결함 분류는 사람 행에만 쓸 수 있다). 분류가 없는 옛 행은 지금 조건을 그대로 쓴다: `defect_candidate` 항목의 사람 `confirm`만 들어가고 옛 `review_candidate`의 `confirm`은 소급해 들어가지 않는다. 관행·오탐·«결함 아님 (구분 전)»과 규칙·자동 행은 들어가지 않는다(리드 판단). 이유: 추천이 관행·오탐이어서 `review_candidate`가 된 항목을 사람이 결함으로 분류하면 확인된 결함인데, `review_kind`로 거르면 큐에서 사라진다(ADR-0181 결정 ⑤ «확인된 결함만»). 옛 행은 분류가 없어 소급하지 않으므로 이미 낸 건수가 바뀌지 않는다.
 - **결함 큐 경계 시험**(구현 노드): (a) 새 행, 추천 = 관행, 사람 결정 = 결함 → 결함 큐·결함 집합·재확인 요약에 들어간다. (b) 분류가 없는 옛 행 → 멤버십이 지금과 같다. (c) 추천에서 정해지는 `review_kind`는 큐 멤버십과 독립이다. `reuse`를 보내면서 `reason`을 빼면 `reason / required`.
+- **결정 이어짐 시험**(구현 노드): 메타데이터만 바뀐 재병합(다른 항목만 바뀜, `snapshot` digest만 바뀜) 뒤에 결정이 유효하고 적용 집합·«적용됨»에 남으며 마지막 성공 적용의 갱신 필요는 거짓이다. `evidence` digest가 바뀌면(`logRefs`만 바뀐 경우 포함) `stale`이다. `claim`·`membership`·`rule` digest가 각각 바뀌면 `stale`이다. 추천·안정 키만 바뀌면 유효하다. `snapshot` digest만 바뀐 재병합 뒤에도 대기 시작 시각이 그대로다(항목의 네 digest 중 하나가 바뀌면 새 시각). 키 없는 옛 항목은 판이 바뀌기 전과 같은 값을 보인다. 이 결정 전에 저장된 결정은 행·digest·고정 집합이 바뀌지 않는다. 적용 claim의 이어진 결정은 저장된 `ReviewDecision`과 바이트 단위로 같다.
 - **일치율**은 검사 ID마다 계산한다. 모집단은 추천이 있는 항목의 최신 유효 결정 가운데 출처 `human`인 결함·관행·오탐다. 미확인 종료·설비사 확인 대기·옛 거절·규칙·자동 행은 세지 않고 보는 사람이 볼 수 없는 Round의 행도 세지 않는다. 묶음 항목은 자기 `checkIds` 각각에 한 번씩 센다(안정 키의 `checkId`는 하나이고 대표 값은 VF가 정한다, 리드 판단). «n건 중 m건 일치»로 보이고 백분율은 n이 5 이상일 때만 보인다(더 적으면 «표본 n건»). 이유: 자동 행을 세면 자동 분류가 자기를 강화하고, 적은 표본의 백분율은 오해한다.
 - **근거 펼침.** 결함 줄은 `logRefs`(역할 `defect`)와 연결된 규칙 결과의 근거 위치에서 온다. 서버는 각 참조가 항목의 Round 차수 로그 파일이고 줄 범위가 파일의 줄 수 안인지 확인한다. 화면은 줄 본문, 앞뒤 맥락(같은 파일, 앞뒤 20줄, 파일 끝에서 잘림), 확인 항목별 기대·관측, 직전 차수 같은 키의 결정을 보인다. 펼침마다 받은 로그의 감사 열람 한 줄을 남기고 감사를 쓰지 못하면 읽기가 실패한다. 이유: 줄 번호만 보여 주면 사람이 원본을 따로 열어야 하고, 받은 로그는 열람마다 기록해야 한다.
 - **자유 텍스트는 발췌 등급이다.** 판단 이유와 기대·관측은 비밀 패턴과 제어 문자 검사를 받고 로그 발췌를 지우는 같은 보관 작업이 본문을 지운다. 추천 분류·키·참조·일치율은 남는다.

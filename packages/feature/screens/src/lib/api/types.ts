@@ -51,6 +51,13 @@ export function retryAfterSeconds(error: ApiError): number | undefined {
   return typeof wait === 'number' && Number.isFinite(wait) && wait >= 0 ? wait : undefined;
 }
 
+const DEFAULT_RATE_LIMIT_WAIT_SECONDS = 5;
+
+/** Bound repeated writes away from a tight loop when a limiter rounds its remaining time to zero. */
+export function rateLimitWaitSeconds(error: ApiError): number {
+  return Math.max(1, Math.ceil(retryAfterSeconds(error) ?? DEFAULT_RATE_LIMIT_WAIT_SECONDS));
+}
+
 export function isPermissionDenied(error: unknown): error is ApiError {
   return (
     error instanceof ApiError &&

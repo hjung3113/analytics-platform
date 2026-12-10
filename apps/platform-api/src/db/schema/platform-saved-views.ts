@@ -143,6 +143,57 @@ export const savedViewDefaults = platformSchema.table(
   (t) => ({ pk: primaryKey({ columns: [t.workspaceId, t.actorId, t.menuKey] }) }),
 );
 
+// Tombstones retain the stored columns without references to live rows.
+export const savedViewDeletions = platformSchema.table('saved_view_deletions', {
+  id: uuid('id').primaryKey(),
+  workspaceId: uuid('workspace_id').notNull(),
+  ownerId: uuid('owner_id').notNull(),
+  kind: text('kind').notNull(),
+  menuId: text('menu_id'),
+  myMenu: boolean('my_menu').notNull().default(false),
+  name: text('name').notNull(),
+  content: jsonb('content').notNull(),
+  version: integer('version').notNull().default(1),
+  updatedAtMs: bigint('updated_at_ms', { mode: 'number' }).notNull(),
+  visibilityKind: text('visibility_kind').notNull().default('private'),
+  approval: text('approval').notNull().default('none'),
+  approvalNote: text('approval_note'),
+  pending: jsonb('pending'),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
+  deletedAt: timestamp('deleted_at', { withTimezone: true }).notNull(),
+  deletedBy: uuid('deleted_by').notNull(),
+});
+
+export const savedViewDeletionPeople = platformSchema.table(
+  'saved_view_deletion_people',
+  {
+    viewId: uuid('view_id').notNull(),
+    actorId: uuid('actor_id').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.viewId, t.actorId] })],
+);
+
+export const savedViewDeletionGroupShares = platformSchema.table(
+  'saved_view_deletion_group_shares',
+  {
+    viewId: uuid('view_id').notNull(),
+    groupId: uuid('group_id').notNull(),
+  },
+  (t) => [primaryKey({ columns: [t.viewId, t.groupId] })],
+);
+
+export const savedViewDeletionDefaults = platformSchema.table(
+  'saved_view_deletion_defaults',
+  {
+    viewId: uuid('view_id').notNull(),
+    workspaceId: uuid('workspace_id').notNull(),
+    actorId: uuid('actor_id').notNull(),
+    menuKey: text('menu_key').notNull(),
+  },
+  // Different deleted views can retain the same default slot.
+  (t) => [primaryKey({ name: 'saved_view_deletion_defaults_pkey', columns: [t.viewId, t.workspaceId, t.actorId, t.menuKey] })],
+);
+
 // Import mapping and tombstones. `view_id` has no foreign key: after the view is removed the row stays, so a
 // retry of the same import answers with the committed id and never re-creates the view.
 export const savedViewImports = platformSchema.table(

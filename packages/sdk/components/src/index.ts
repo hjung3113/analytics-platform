@@ -78,6 +78,7 @@ export * from './RadioGroup';
 export { RowAction, type RowActionProps } from './drawer/RowAction';
 export { StatusChangeControl, type StatusChangeControlProps, type StatusChangeFields, type StatusChangeMessages, type StatusChangeResult, type StatusChangeTarget, type StatusChangeValues } from './status-change/StatusChangeControl';
 export { ACTION_OUTCOME_DURATION_MS, useActionOutcome, type ActionOutcome, type ActionOutcomeError, type ActionOutcomeOpen, type ActionOutcomeSpec, type ActionOutcomeUndo } from './action-outcome/useActionOutcome';
+export { useWriteAttempts, type WriteAttempt, type WriteAttemptSpec, type WriteAttempts } from './action-outcome/useWriteAttempts';
 export * from './state/StatCard';
 // Explicit: OutcomeContent stays package-internal (QueryView and PlatformDataTable draw through it; no new public contract).
 export { LoadingBlock, OutcomeView, QueryView, StateMessage, useOutcomeLabel } from './StateView';
@@ -119,6 +120,7 @@ export { failureText } from './saved-view/text';
 export { ShareTargetPicker, type ShareGroupsState, type ShareMode, type ShareTargetDraft, type ShareTargetPickerProps } from './saved-view/ShareTargetPicker';
 export { GroupEditor, type GroupEditorProps } from './saved-view/GroupEditor';
 export { ActorName, type ActorNameProps } from './people/ActorName';
+export { EntityPicker, type EntityOption, type EntityPickerProps } from './people/EntityPicker';
 export { PersonPicker, type PersonPickerProps } from './people/PersonPicker';
 export { personLabel, usePeopleSearch, type PeopleSearch, type PeopleSearchState } from './people/people';
 export { toggleMember } from './saved-view/people';
@@ -142,3 +144,7 @@ export type { FacetedSetFacet, FacetedSetItem, FacetedSetValue } from './filters
 export { ApprovalReviewPanel, type ApprovalReviewPanelProps } from './saved-view/ApprovalReviewPanel';
 
 export { OUTCOME_OPEN_CONDITIONS } from './messages';
+
+export { KernelFormSurfaceHost } from './forms/FormSurface';
+export { BatchActionBar, type BatchAction, type BatchActionBarProps, type BatchRowOutcome } from './table/BatchActionBar';
+export { useTableSelection } from './table/useTableSelection';

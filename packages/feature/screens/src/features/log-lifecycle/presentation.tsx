@@ -40,8 +40,27 @@ export function ReadView<T>({ query, empty, children }: { query: ReadState<T>; e
   return children(query.data);
 }
 export function Choice({ label, value, onChange, options, disabled = false }: { label: string; value: string; onChange(value: string): void; options: readonly (readonly [string, string])[]; disabled?: boolean }) { return <div className="grid min-w-0 gap-2"><span className="text-xs text-text-secondary">{label}</span><Select value={value} onValueChange={onChange} disabled={disabled}><SelectTrigger aria-label={label}><SelectValue /></SelectTrigger><SelectContent>{options.map(([id, text]) => <SelectItem key={id} value={id}>{text}</SelectItem>)}</SelectContent></Select></div>; }
-/** A required select validated on submit (#2574): `FormField` names it, marks it «· 필수» and ties its error to the trigger. */
-export function ChoiceField({ id, label, value, onChange, options, error, disabled = false }: { id: string; label: string; value: string; onChange(value: string): void; options: readonly (readonly [string, string])[]; error?: string | undefined; disabled?: boolean }) { const { tx } = useHostText(); return <FormField id={id} label={label} required requiredMark="text" requiredText={tx(sharedText.requiredMark)} error={error} className="min-w-0">{control => <Select value={value} onValueChange={onChange} disabled={disabled}><SelectTrigger {...control}><SelectValue /></SelectTrigger><SelectContent>{options.map(([optionId, text]) => <SelectItem key={optionId} value={optionId}>{text}</SelectItem>)}</SelectContent></Select>}</FormField>; }
+/** A select validated on submit (#2574): `FormField` names it, marks it «· 필수» and ties its error to the trigger. */
+export function ChoiceField({ id, label, value, onChange, options, hint, error, errorRole, disabled = false, required = true }: {
+  id: string;
+  label: string;
+  value: string;
+  onChange(value: string): void;
+  options: readonly (readonly [string, string])[];
+  hint?: ReactNode;
+  error?: string | undefined;
+  errorRole?: 'alert';
+  disabled?: boolean;
+  required?: boolean;
+}) {
+  const { tx } = useHostText();
+  return <FormField id={id} label={label} required={required} requiredMark="text" requiredText={tx(sharedText.requiredMark)} hint={hint} error={error} {...(errorRole ? { errorRole } : {})} className="min-w-0">
+    {control => <Select value={value} onValueChange={onChange} disabled={disabled}>
+      <SelectTrigger {...control}><SelectValue /></SelectTrigger>
+      <SelectContent>{options.map(([optionId, text]) => <SelectItem key={optionId} value={optionId}>{text}</SelectItem>)}</SelectContent>
+    </Select>}
+  </FormField>;
+}
 export const LIFECYCLE_PAGE_SIZE = 25;
 export function hasPageNavigation(page: number, total: number) { return page > 0 || total > LIFECYCLE_PAGE_SIZE; }
 export function Pager({ page, total, size = LIFECYCLE_PAGE_SIZE, onChange }: { page: number; total: number; size?: number; onChange(page: number): void }) { const { tx } = useHostText(); return <div className="flex min-w-0 flex-wrap items-center justify-end gap-2 text-xs"><span>{tx(sharedText.pageSummary(total, page + 1))}</span><Button type="button" variant="secondary" size="toolbar" disabled={page === 0} onClick={() => onChange(page - 1)}>{tx(sharedText.previous)}</Button><Button type="button" variant="secondary" size="toolbar" disabled={(page + 1) * size >= total} onClick={() => onChange(page + 1)}>{tx(sharedText.next)}</Button></div>; }

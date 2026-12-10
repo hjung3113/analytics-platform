@@ -1,4 +1,4 @@
-import type { ActionOutcome, ActionResponse, DeleteNoticeInput, Notice, PlatformAdapter, SaveNoticeInput } from '@ap/contracts';
+import type { ActionOutcome, ActionResponse, DeleteNoticeInput, Notice, PlatformAdapter, RestoreNoticeInput, SaveNoticeInput } from '@ap/contracts';
 import type { EndpointInvalidationSource } from '@ap/app-host';
 
 /**
@@ -35,10 +35,11 @@ const NOTICE_AFFECTED_ENDPOINTS = ['home.notices'] as const;
 const MAY_HAVE_CHANGED: readonly ActionOutcome[] = ['ok', 'conflict', 'unknown'];
 
 /**
- * The adapter with `saveNotice` / `deleteNotice` wrapped: same arguments (input key and version, signal), same
- * result, same errors. After the write settles, the affected endpoints are emitted when it may have changed the
+ * The adapter with `saveNotice` / `deleteNotice` / `restoreNotice` wrapped: same arguments (input key and version, signal),
+ * same result, same errors. After the write settles, the affected endpoints are emitted when it may have changed the
  * notices — also when the call rejects (an aborted request may still have been applied). Create it once per
- * bootstrap; a new wrapper per render would hand the Kernel a new adapter identity each time.
+ * bootstrap; a new wrapper per render would hand the Kernel a new adapter identity each time. `restoreNotice` is an
+ * optional capability (#3764): an adapter without it stays without it.
  */
 export function withNoticeInvalidation(adapter: PlatformAdapter, invalidation: Pick<EndpointInvalidation, 'emit'>): PlatformAdapter {
   const emit = () => invalidation.emit(NOTICE_AFFECTED_ENDPOINTS);
@@ -53,9 +54,11 @@ export function withNoticeInvalidation(adapter: PlatformAdapter, invalidation: P
     if (MAY_HAVE_CHANGED.includes(result.outcome)) emit();
     return result;
   };
+  const restore = adapter.restoreNotice;
   return {
     ...adapter,
     saveNotice: (input: SaveNoticeInput, signal?: AbortSignal): Promise<ActionResponse<Notice>> => settle(() => adapter.saveNotice(input, signal)),
     deleteNotice: (input: DeleteNoticeInput, signal?: AbortSignal): Promise<ActionResponse<{ id: string }>> => settle(() => adapter.deleteNotice(input, signal)),
+    ...(typeof restore === 'function' ? { restoreNotice: (input: RestoreNoticeInput, signal?: AbortSignal): Promise<ActionResponse<{ id: string }>> => settle(() => restore.call(adapter, input, signal)) } : {}),
   };
 }

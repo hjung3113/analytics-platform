@@ -69,11 +69,19 @@ export const validationResultResponseSchema = z.strictObject({
 export const ENGINE_PROFILES_MAX = 20;
 /** Code points of one engine profile reference: the claim entry and the stored `engineProfileRef` of a request or suite. */
 export const ENGINE_PROFILE_REF_MAX = 200;
+// In Unicode mode, this range matches lone surrogates, while valid pairs are one astral code point.
+const LONE_SURROGATE = /[\uD800-\uDFFF]/u;
 // JSON Schema length counts code points; use the same measure at runtime (rather than UTF-16 units).
 const engineProfileRef = z
   .string()
   .refine((value) => value.length > 0 && [...value].length <= ENGINE_PROFILE_REF_MAX)
-  .meta({ minLength: 1, maxLength: ENGINE_PROFILE_REF_MAX });
+  .refine((value) => !value.includes('\u0000') && !LONE_SURROGATE.test(value), { message: 'malformed' })
+  .meta({
+    minLength: 1,
+    maxLength: ENGINE_PROFILE_REF_MAX,
+    pattern: '^[^\\u0000]*$',
+    description: 'Exact engine profile reference. NUL and lone UTF-16 surrogates are invalid.',
+  });
 
 /**
  * The claim body (#3521, ADR-0117 amendment 3). `engineProfiles` are the engine profiles the worker runs, compared exactly

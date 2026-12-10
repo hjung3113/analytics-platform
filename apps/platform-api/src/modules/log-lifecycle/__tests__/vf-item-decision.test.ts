@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -20,16 +22,29 @@ const vector = {
 } as const;
 const input: VfDecisionInput = { ...vector, requestId: '150876a3-aba2-4b2e-991b-3f7d155901df' };
 
+const { vectors: reasonVectors } = JSON.parse(readFileSync(new URL(
+  '../../../../../../packages/sdk/contract-schemas/fixtures/vf-apply-reason-vectors.json',
+  import.meta.url,
+), 'utf8')) as { vectors: { text: string; vfRefuses: boolean; apRefuses: boolean; why: string }[] };
+
 describe('VF item decision input', () => {
-  it('normalizes the UUID and trims before counting the reason', () => {
+  it.each(reasonVectors)('applies the shared reason contract: $why', ({ text, vfRefuses, apRefuses }) => {
+    if (vfRefuses) expect(apRefuses).toBe(true);
+    const parsed = parseVfDecisionInput({ ...input, reason: text });
+    expect(!parsed.success).toBe(apRefuses);
+    if (!parsed.success) expect(parsed.fields).toEqual([{ path: ['reason'], code: expect.any(String) }]);
+  });
+
+  it('normalizes the UUID and preserves a canonical reason at the limit', () => {
     const reason = '가'.repeat(1_000);
-    expect(parseVfDecisionInput({ ...input, requestId: input.requestId.toUpperCase(), reason: ` ${reason} ` }))
+    expect(parseVfDecisionInput({ ...input, requestId: input.requestId.toUpperCase(), reason }))
       .toEqual({ success: true, data: { ...input, reason } });
   });
 
   it.each([
     ['reason', '', 'required'],
     ['reason', 'a'.repeat(1_001), 'too_long'],
+    ['reason', ' a ', 'malformed'],
     ['reason', 'a\n', 'malformed'],
     ['reason', 'a\r', 'malformed'],
     ['reason', 'a\t', 'malformed'],

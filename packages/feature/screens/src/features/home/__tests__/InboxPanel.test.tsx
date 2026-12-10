@@ -451,6 +451,8 @@ describe('InboxPanel', () => {
         fireEvent.pointerMove(archive, { pointerType: 'mouse' });
       } else {
         screen.getByRole('radio', { name: '전체' }).focus();
+        await user.tab();
+        expect(screen.getByRole('button', { name: '모두 읽음' })).toHaveFocus();
         for (let tab = 0; tab < 4; tab += 1) await user.tab();
         expect(archive).toHaveFocus();
       }
@@ -491,6 +493,19 @@ describe('InboxPanel', () => {
       'false',
     );
     expect(screen.getByRole('radio', { name: '전체' })).toHaveAttribute('aria-checked', 'true');
+  });
+
+  it('marks all unread notifications with one header action', async () => {
+    const first = makeNotification();
+    const second = makeNotification({ id: '33333333-3333-4333-8333-333333333333' });
+    const { calls } = installNotificationFetch([first, second]);
+    renderInbox();
+
+    fireEvent.click(await screen.findByRole('button', { name: '모두 읽음' }));
+    await screen.findByText('읽지 않은 알림이 없습니다.');
+    expect(calls.filter(({ method }) => method === 'POST')).toEqual([first, second].map(({ id }) => ({
+      path: `/notifications/${id}/read`, method: 'POST',
+    })));
   });
 
   it('marks an unread VOC as read and navigates to its detail route', async () => {
@@ -863,4 +878,161 @@ describe('focus while a row action is pending', () => {
       expect(fetchMock).toHaveBeenCalled();
     },
   );
+});
+
+const bulkRows = [
+  makeNotification({ summary: 'First inbox item' }),
+  makeNotification({ id: REFERENCED_NOTIFICATION_ID, summary: 'Second inbox item' }),
+  makeNotification({ id: UNAVAILABLE_NOTIFICATION_ID, summary: 'Third inbox item' }),
+];
+
+function bulkFetch({
+  snapshot,
+  write,
+}: {
+  snapshot?(signal: AbortSignal | null | undefined): Promise<void>;
+  write?(id: string): Response | undefined;
+} = {}) {
+  const writes: string[] = [];
+  const cursors: (string | null)[] = [];
+  const read = new Set<string>();
+  globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+    const { pathname, searchParams } = new URL(String(input), 'http://localhost');
+    const asRead = (row: NotificationDto) => ({ ...row, read_at: '2026-07-28T00:00:00.000Z' });
+    if (pathname.endsWith('/notifications')) {
+      const unread = bulkRows.filter(row => !read.has(row.id));
+      if (searchParams.get('limit') === '100') {
+        const cursor = searchParams.get('cursor');
+        cursors.push(cursor);
+        if (cursor === null) await snapshot?.(init?.signal);
+        return Response.json({
+          items: cursor === null ? unread.slice(0, 1) : unread.slice(1),
+          page: cursor === null ? { has_more: true, cursor: 'older' } : { has_more: false },
+          unread_count: unread.length,
+        });
+      }
+      const items = searchParams.get('unread') === 'true' ? unread : bulkRows.map(row => read.has(row.id) ? asRead(row) : row);
+      return Response.json({ items, page: { has_more: false }, unread_count: unread.length });
+    }
+    const id = pathname.match(/\/notifications\/([^/]+)\/read$/)?.[1];
+    const row = bulkRows.find(item => item.id === id);
+    if (row && init?.method === 'POST') {
+      writes.push(row.id);
+      const refusal = write?.(row.id);
+      if (refusal) return refusal;
+      read.add(row.id);
+      return Response.json(asRead(row));
+    }
+    return Response.json({ code: 'internal.unexpected' }, { status: 500 });
+  });
+  return { writes, cursors };
+}
+
+function renderBulkPanels({ recent = false } = {}) {
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const host = { ...tanstackHost, canLink: () => false };
+  const ui = (showRecent: boolean) => <QueryClientProvider client={queryClient}>
+    <HostSeamProvider value={host}>
+      <InboxPanel />
+      {showRecent && <InboxPanel variant="recent" />}
+    </HostSeamProvider>
+  </QueryClientProvider>;
+  const view = render(ui(recent));
+  return { ...view, showRecent: (visible: boolean) => view.rerender(ui(visible)), queryClient };
+}
+
+it('shares one bulk lock with the bell, including single read, and consumes all unread cursor pages', async () => {
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  const { writes, cursors } = bulkFetch({ snapshot: () => held });
+  const { showRecent } = renderBulkPanels();
+  fireEvent.click(await screen.findByRole('button', { name: '모두 읽음' }));
+  await waitFor(() => expect(cursors).toEqual([null]));
+  showRecent(true);
+  const [, bellPanel] = await screen.findAllByTestId('home-inbox-list');
+  if (!bellPanel) throw new Error('The bell Inbox is missing.');
+  const bell = within(bellPanel);
+  const firstRow = await bell.findByTestId(`home-inbox-row-${NOTIFICATION_ID}`);
+  const bellRead = within(firstRow).getByRole('button', { name: HOME_INBOX_COPY.markAsRead });
+  try {
+    const bellBulk = bell.getByRole('button', { name: /모두 읽음|읽음으로 표시하는 중/ });
+    fireEvent.click(bellBulk);
+    fireEvent.click(bellRead);
+    expect(bellBulk).toBeDisabled();
+    expect(bellRead).toBeDisabled();
+    expect(cursors).toEqual([null]);
+    expect(writes).toEqual([]);
+  } finally {
+    release();
+  }
+  await waitFor(() => expect(writes).toEqual(bulkRows.map(row => row.id)));
+  expect(cursors).toEqual([null, 'older']);
+});
+
+it('aborts the in-flight unread snapshot when the session cache is replaced', async () => {
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  let readSignal: AbortSignal | null | undefined;
+  const { cursors, writes } = bulkFetch({ snapshot: signal => { readSignal = signal; return held; } });
+  const { queryClient } = renderBulkPanels();
+  fireEvent.click(await screen.findByRole('button', { name: '모두 읽음' }));
+  await waitFor(() => expect(cursors).toEqual([null]));
+  try {
+    act(() => queryClient.clear());
+    expect(readSignal?.aborted).toBe(true);
+  } finally {
+    await act(async () => { release(); });
+  }
+  expect(cursors).toEqual([null]);
+  expect(writes).toEqual([]);
+});
+
+it('waits on Retry-After, resumes the same row, and reports the remaining refusal by kind', async () => {
+  let limitOnce = true;
+  const { writes, cursors } = bulkFetch({ write: id => {
+    if (id === REFERENCED_NOTIFICATION_ID && limitOnce) {
+      limitOnce = false;
+      return Response.json({ code: 'rate_limited.actor' }, { status: 429, headers: { 'Retry-After': '3' } });
+    }
+    if (id === UNAVAILABLE_NOTIFICATION_ID) return Response.json({ code: 'not_found.record' }, { status: 404 });
+    return undefined;
+  } });
+  renderBulkPanels();
+  const trigger = await screen.findByRole('button', { name: '모두 읽음' });
+  vi.useFakeTimers();
+  try {
+    fireEvent.click(trigger);
+    await act(() => vi.advanceTimersByTimeAsync(20));
+    expect(screen.getByText('3초 뒤 이어서 처리합니다')).toBeVisible();
+    expect(screen.getByText('2개 알림 대기 중')).toBeVisible();
+    expect(cursors).toEqual([null, 'older']);
+    await act(() => vi.advanceTimersByTimeAsync(2900));
+    expect(writes).toEqual([NOTIFICATION_ID, REFERENCED_NOTIFICATION_ID]);
+    await act(() => vi.advanceTimersByTimeAsync(200));
+    expect(writes).toEqual([NOTIFICATION_ID, REFERENCED_NOTIFICATION_ID, REFERENCED_NOTIFICATION_ID, UNAVAILABLE_NOTIFICATION_ID]);
+    expect(screen.getByRole('status')).toHaveTextContent('알림 2개를 읽음으로 표시했습니다.');
+    expect(screen.getByRole('status')).toHaveTextContent('존재하지 않거나 접근할 수 없는 항목입니다.');
+  } finally {
+    vi.useRealTimers();
+  }
+});
+
+it.each(['leaving the page', 'replacing the session'])('drops the waiting inbox queue on %s', async stop => {
+  const { writes } = bulkFetch({ write: () =>
+    Response.json({ code: 'rate_limited.actor' }, { status: 429, headers: { 'Retry-After': '3' } }),
+  });
+  const { unmount, queryClient } = renderBulkPanels();
+  const trigger = await screen.findByRole('button', { name: '모두 읽음' });
+  vi.useFakeTimers();
+  try {
+    fireEvent.click(trigger);
+    await act(() => vi.advanceTimersByTimeAsync(20));
+    expect(screen.getByText('3초 뒤 이어서 처리합니다')).toBeVisible();
+    if (stop === 'leaving the page') unmount();
+    else act(() => queryClient.clear());
+    await act(() => vi.advanceTimersByTimeAsync(10_000));
+    expect(writes).toEqual([NOTIFICATION_ID]);
+  } finally {
+    vi.useRealTimers();
+  }
 });

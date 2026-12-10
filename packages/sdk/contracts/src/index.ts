@@ -29,6 +29,7 @@ export type {
   PreferencesSnapshot,
   SaveNoticeInput,
   UpdateNoticeInput,
+  RestoreNoticeInput,
   UploadedFile,
   UploadFileInput,
   UploadFileProfile,
@@ -69,7 +70,7 @@ export { addressStateId, isAddressStateHref, ADDRESS_STATE_ID_PATTERN, ADDRESS_S
 export type { AddressMode, AddressStateOpened, AddressStateOpenResult, AddressStateStore } from './links/address-state.js';
 export { isShareSnapshotHref, isShareSnapshotInput, randomShareSnapshotId, SHARE_SNAPSHOT_HREF_MAX_BYTES, SHARE_SNAPSHOT_ID_PATTERN, SHARE_SNAPSHOT_LIVE_LIMIT, SHARE_SNAPSHOT_TTL_MS } from './links/share-snapshot.js';
 export type { ShareSnapshotInput, ShareSnapshotIssued, ShareSnapshotOpened, ShareSnapshotOpenFailure, ShareSnapshotOpenResult, ShareSnapshotStore } from './links/share-snapshot.js';
-export type { ApprovalAction, ApprovalRequestInfo, ChangeLine, ConditionSetDraft, ConditionSetView, DeniedSavedView, ExpectedVersion, GroupCapabilities, GroupMember, JsonValue, MenuView, MenuViewDraft, MigrateResult, OfficialViewSummarySource, PeopleSearch, SavedView, SavedViewBase, SavedViewContext, SavedViewDraft, SavedViewEntry, SavedViewKey, SavedViewKind, SavedViewListItem, SavedViewPatch, SavedViewStore, SavedViewSupport, ViewApproval, ViewCapabilities, ViewGroup, ViewGroupEntry, ViewSharing, ViewVisibility } from './links/saved-view.js';
+export type { ApprovalAction, ApprovalRequestInfo, ChangeLine, ConditionSetDraft, ConditionSetView, DeniedSavedView, ExpectedVersion, GroupCapabilities, GroupMember, JsonValue, MenuView, MenuViewDraft, MigrateResult, OfficialViewSummarySource, PeopleSearch, SavedView, SavedViewBase, SavedViewContext, SavedViewDeletionReceipt, SavedViewDraft, SavedViewEntry, SavedViewKey, SavedViewKind, SavedViewListItem, SavedViewPatch, SavedViewRestoreReceipt, SavedViewStore, SavedViewSupport, ViewApproval, ViewCapabilities, ViewGroup, ViewGroupEntry, ViewSharing, ViewVisibility } from './links/saved-view.js';
 export { CHART_CONFIG_COLORS, CHART_CONFIG_DECIMALS_MAX, CHART_CONFIG_FIELD_MAX, CHART_CONFIG_MEASURES_MAX, invalidChartConfig } from './links/chart-config.js';
 export type { ChartConfig, ChartConfigColor, ChartConfigMeasure, ChartValueFormat } from './links/chart-config.js';
 export { followHeldSets, heldSelectionProblem, PANEL_INSTANCES_MAX, PANEL_INSTANCE_INPUTS_MAX, PANEL_INSTANCE_TOKEN_MAX, invalidMenuViewPanels, panelOutputRef, readMenuViewPanels } from './links/menu-view-panels.js';

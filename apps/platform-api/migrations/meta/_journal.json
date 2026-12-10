@@ -1156,6 +1156,34 @@
       "when": 1796810000000,
       "tag": "0164_permission_request_decision_read",
       "breakpoints": true
+    },
+    {
+      "idx": 165,
+      "version": "7",
+      "when": 1796896400000,
+      "tag": "0165_notice_deletions",
+      "breakpoints": true
+    },
+    {
+      "idx": 166,
+      "version": "7",
+      "when": 1796896400001,
+      "tag": "0166_row_move_assert",
+      "breakpoints": true
+    },
+    {
+      "idx": 167,
+      "version": "7",
+      "when": 1796896400002,
+      "tag": "0167_saved_view_deletions",
+      "breakpoints": true
+    },
+    {
+      "idx": 168,
+      "version": "7",
+      "when": 1796896400003,
+      "tag": "0168_queue_engine_profiles",
+      "breakpoints": true
     }
   ]
 }

@@ -786,6 +786,63 @@ describe.skipIf(!runIntegration)('Admin permission revocation (FO ADR-0061)', ()
     },
   );
 
+  it('confirms a revoked grant only for the original key while the same actor is still an admin', async () => {
+    const command = COMMANDS[0];
+    const id = await seedGrant();
+    const key = randomUUID();
+    const freshKey = randomUUID();
+    idempotencyKeys.push(key, freshKey);
+    const first = await revoke(command, id, undefined, adminCookie, key);
+    expect(first.statusCode).toBe(200);
+
+    const active = await app.inject({
+      method: 'GET',
+      url: command.route,
+      headers: { cookie: `${SESSION_COOKIE_NAME}=${adminCookie}` },
+    });
+    expect(active.statusCode).toBe(200);
+    expect(listPermissionGrantsResponseSchema.parse(active.json()).items.map(item => item.id)).not.toContain(id);
+    const retry = await revoke(command, id, undefined, adminCookie, key);
+    expect(retry.statusCode).toBe(200);
+    expect(retry.json()).toEqual(first.json());
+
+    const fresh = await revoke(command, id, undefined, adminCookie, freshKey);
+    expect(fresh.statusCode).toBe(409);
+    expect(fresh.json().code).toBe('conflict.permission_not_active');
+
+    await seedDeny({ actorId: adminId, capability: 'workspace.admin' });
+    const forbidden = await revoke(command, id, undefined, adminCookie, key);
+    expect(forbidden.statusCode).toBe(403);
+    expect(forbidden.json().code).toBe('permission.denied');
+    const audit = await migrateDb.pool.query(
+      'select actor_id from core.audit_log where subject_id = $1 and event_type = $2',
+      [id, command.eventType],
+    );
+    expect(audit.rows).toEqual([{ actor_id: adminId }]);
+  });
+
+  it('returns Retry-After on the sixth revoke and leaves that grant active and unaudited', async () => {
+    const command = COMMANDS[0];
+    const capabilities = ['finding.read', 'voc.read', 'workspace.read', 'finding.manage', 'voc.triage'];
+    for (const capability of capabilities) {
+      const id = await seedGrant({ capability });
+      const response = await revoke(command, id);
+      expect(response.statusCode).toBe(200);
+    }
+    const waiting = await seedGrant({ capability: 'workspace.admin' });
+    const key = randomUUID();
+    idempotencyKeys.push(key);
+    const limited = await revoke(command, waiting, undefined, adminCookie, key);
+    expect(limited.statusCode).toBe(429);
+    expect(limited.json().code).toBe('rate_limited.actor');
+    expect(Number(limited.headers['retry-after'])).toBeGreaterThan(0);
+    const row = await db.pool.query(
+      'select revoked_at from permission.permission_grants where id = $1', [waiting],
+    );
+    expect(row.rows).toEqual([{ revoked_at: null }]);
+    await expectNoAudit(command, waiting);
+  });
+
   it('grant and deny lists contain active rows only and match the shared item schemas', async () => {
     const activeGrantId = await seedGrant({ capability: 'workspace.admin' });
     const revokedGrantId = await seedGrant({ capability: 'finding.read', revoked: true });

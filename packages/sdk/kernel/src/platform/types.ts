@@ -1,3 +1,4 @@
+import type { WriteAttemptStore } from './write-attempts';
 import type { CarryProof } from './return-origin';
 import type { LucideIcon } from 'lucide-react';
 import type { ComponentType, ReactNode } from 'react';
@@ -138,6 +139,11 @@ export type AccessRequestState = {
   missing?: { permission: string; system?: string };
   /** The role the reader needs, shown as «필요한 역할» in place of the missing block. Omit to keep the standard permission display. */
   requiredRole?: string;
+  /**
+   * The place's own explanation for a wall that offers no request, shown in place of the generic «관리자에게 요청하세요» (for a permission that
+   * cannot be requested, so «ask someone» would be a dead end). Plain text, already in the reader's language. Omit to keep the generic sentence.
+   */
+  note?: string;
   /**
    * Why `pending` is null, when the app knows (#1933): `checking` = the read is running, `error` = it failed (`retry` re-reads it). Absent = unknown for
    * another reason (a mock, a session not ready, a place with no mapping): the plain request entry, as before. Set `checking` only while a read really runs.
@@ -314,6 +320,8 @@ export type HostPlatform = {
   isCurrentGeneration: () => boolean;
   /** App-wide refresh counters per endpoint: a write bumps what it invalidates and mounted queries refetch (ADR-0054). */
   refreshEpochs: RefreshEpochs;
+  /** Provider-owned write attempts for host hooks. */
+  writeAttempts: WriteAttemptStore;
   can: (permission: Permission | ModuleScopedId) => boolean;
   /** Menu permission ∧ space entry, independent of URL generation and route parameters. False for an id this assembly does not register. */
   canOpen: (menuId: string) => boolean;

@@ -1,8 +1,8 @@
 import { formatText, usePlatform, useUnsavedGuard } from '@ap/kernel';
 import { NOTICE_VOC_MESSAGES } from '../messages';
 import { useEffect, useRef, useState } from 'react';
-import { AlertTriangle } from 'lucide-react';
-import type { ActionResponse, Notice, ScopeOption } from '@ap/contracts';
+import { AlertTriangle, Loader2 } from 'lucide-react';
+import { type ActionResponse, type Notice, type ScopeOption } from '@ap/contracts';
 import { StateMessage } from '@ap/components';
 import { Button, Dialog, DirtyConfirmation, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, FormField as Field, Input, Label, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Textarea, useValidatedSubmit } from '@ap/ui';
 import { attemptFor, CONTENT_MAX, emptyForm, fieldOfPath, formOf, TITLE_MAX, toDraft, validateForm, withSeconds, type Attempt, type FormErrors, type FormField, type NoticeForm } from '../notice-model';
@@ -10,7 +10,7 @@ import { attemptFor, CONTENT_MAX, emptyForm, fieldOfPath, formOf, TITLE_MAX, toD
 /** What a write dialog tells the page when it ends. `reload`: the list must be read again (conflict or already gone). */
 export type WriteDone = { kind: 'saved'; id: string } | { kind: 'deleted'; id: string } | { kind: 'reload' } | { kind: 'cancel' };
 
-type Failure = { kind: 'conflict' | 'forbidden' | 'not_found' | 'retry' | 'invalid'; message?: string };
+export type Failure = { kind: 'conflict' | 'forbidden' | 'not_found' | 'retry' | 'invalid'; message?: string };
 
 /** Outcome → what the dialog shows. `ok` (replayed or not) is success; `error`/`unknown` keep the key for an identical retry. */
 function failureOf<T>(res: ActionResponse<T>): Failure | null {
@@ -33,7 +33,7 @@ function useAlive() {
   return alive;
 }
 
-function FailureMessage({ failure, ko, onReload, onRetry }: { failure: Failure; ko: boolean; onReload: () => void; onRetry: () => void }) {
+export function FailureMessage({ failure, ko, onReload, onRetry, retryPending = false }: { failure: Failure; ko: boolean; onReload: () => void; onRetry: () => void; retryPending?: boolean }) {
   if (failure.kind === 'conflict') {
     return <StateMessage icon={<AlertTriangle className="size-4" aria-hidden />} tone="warning" title={formatText(NOTICE_VOC_MESSAGES.noticeDialogsChangedElsewhereFirst, (ko ? 'ko' : 'en'))}
       body={formatText(NOTICE_VOC_MESSAGES.noticeDialogsThisNoticeWasChangedMeanwhileNothingWas, (ko ? 'ko' : 'en'))}
@@ -50,7 +50,11 @@ function FailureMessage({ failure, ko, onReload, onRetry }: { failure: Failure; 
   if (failure.kind === 'retry') {
     return <StateMessage icon={<AlertTriangle className="size-4" aria-hidden />} tone="danger" title={formatText(NOTICE_VOC_MESSAGES.noticeDialogsCouldNotConfirmTheResult, (ko ? 'ko' : 'en'))}
       body={formatText(NOTICE_VOC_MESSAGES.noticeDialogsResendingTheSameRequestWillNotDuplicate, (ko ? 'ko' : 'en'))}
-      action={<Button type="button" size="sm" variant="secondary" onClick={onRetry}>{formatText(NOTICE_VOC_MESSAGES.noticeDialogsRetry, (ko ? 'ko' : 'en'))}</Button>} />;
+      action={<Button type="button" size="sm" variant="secondary" aria-busy={retryPending || undefined}
+        aria-disabled={retryPending || undefined} onClick={() => { if (!retryPending) onRetry(); }}>
+        {retryPending && <Loader2 className="size-4 animate-spin" aria-hidden />}
+        {formatText(NOTICE_VOC_MESSAGES.noticeDialogsRetry, (ko ? 'ko' : 'en'))}
+      </Button>} />;
   }
   return <StateMessage icon={<AlertTriangle className="size-4" aria-hidden />} tone="danger" title={formatText(NOTICE_VOC_MESSAGES.noticeDialogsCheckTheInput, (ko ? 'ko' : 'en'))} body={formatText(NOTICE_VOC_MESSAGES.noticeDialogsTheServerRejectedTheInputFixThe, (ko ? 'ko' : 'en'))} />;
 }
@@ -171,7 +175,8 @@ export function NoticeFormDialog({ notice, ko, scopes, onDone }: { notice: Notic
   </Dialog>;
 }
 
-export function NoticeDeleteDialog({ notice, ko, onDone, onCloseAutoFocus }: { notice: Notice; ko: boolean; onDone: (done: WriteDone) => void; onCloseAutoFocus?: (event: Event) => void }) {
+/** The confirm dialog, for a host whose adapter cannot restore: the delete is irreversible there. */
+export function NoticeDeleteDialog({ notice, ko, onDone }: { notice: Notice; ko: boolean; onDone: (done: WriteDone) => void }) {
   const { adapter, toast } = usePlatform();
   const [failure, setFailure] = useState<Failure | null>(null);
   const [busy, setBusy] = useState(false);
@@ -198,7 +203,7 @@ export function NoticeDeleteDialog({ notice, ko, onDone, onCloseAutoFocus }: { n
   }
 
   return <Dialog open onOpenChange={open => { if (!open && !busy) onDone({ kind: 'cancel' }); }}>
-    <DialogContent className="max-w-md" closeLabel={formatText(NOTICE_VOC_MESSAGES.noticeDialogsClose2, (ko ? 'ko' : 'en'))} onCloseAutoFocus={onCloseAutoFocus}>
+    <DialogContent className="max-w-md" closeLabel={formatText(NOTICE_VOC_MESSAGES.noticeDialogsClose2, (ko ? 'ko' : 'en'))}>
       <DialogHeader>
         <DialogTitle>{formatText(NOTICE_VOC_MESSAGES.noticeDialogsDeleteNotice, (ko ? 'ko' : 'en'))}</DialogTitle>
         <DialogDescription>{formatText(NOTICE_VOC_MESSAGES.noticeDialogsDeleteThisCannotBeUndone, (ko ? 'ko' : 'en'), { titleKo: notice.title.ko, titleEn: notice.title.en || notice.title.ko })}</DialogDescription>

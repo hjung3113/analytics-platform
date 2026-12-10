@@ -36,7 +36,7 @@ export type Project = { id: string; modelId: string; model: { code: string; name
 export type ProjectEvent = { id: string; kind: string; actor: { id: string; displayName: string }; at: string; before: unknown; after: unknown; reason: string | null };
 export type Round = { validation?: string; gateDecision?: string | null; id: string; projectId: string; seq: number; stage: string; status: string; sampleCount?: number; sampleManifestDigest: string; specPin: { revisionId: string; changeSetDigest: string } | null; note: string | null; version: string; createdAt: string };
 export type RoundDetail = Round & { sampleSet: { sourceOwner: string; files: { fileRef: string; order: number; sha256: string }[] }; gateDecisions: GateDecision[]; gateAvailability: { targetStage: string | null; projectVersion: string; reasons: string[]; decisions: Record<'approved' | 'rejected' | 'exception', { allowed: boolean; reasons: string[] }>; basis: unknown } };
-export type RequestRow = { id: string; roundId: string; roundSeq: number; projectId: string; modelId: string; modelCode: string; softwareLabel: string | null; priority: number; immediate: boolean; state: string; attemptCount: number; maxAttempts: number; leaseExpiresAt: string | null; lastHeartbeatAt: string | null; requestedBy: { id: string; displayName: string }; createdAt: string; endedAt: string | null; latestVerdict: string | null; version: string };
+export type RequestRow = { id: string; engineProfileRef?: string | null; roundId: string; roundSeq: number; projectId: string; modelId: string; modelCode: string; softwareLabel: string | null; priority: number; immediate: boolean; state: string; attemptCount: number; maxAttempts: number; leaseExpiresAt: string | null; lastHeartbeatAt: string | null; requestedBy: { id: string; displayName: string }; createdAt: string; endedAt: string | null; latestVerdict: string | null; version: string };
 /** The attempt's revision string resolved against the rule catalog by the server (#1496): null = the attempt carries none; only `matched` names a RuleSet. */
 export type AttemptRuleSet = null | { state: 'matched'; ruleSetKey: string; revision: string; isCurrent: boolean; status: 'active' | 'retired' } | { state: 'ambiguous' | 'unknown' | 'no_catalog' | 'unavailable' };
 export type WorkerSummaryV1 = { fixture?: 'synthetic'; mode?: 'pass' | 'fail' | 'incomplete'; durationMs?: number; producer?: string; producerVersion?: string };
@@ -85,7 +85,7 @@ export type DiagnosticListRow = DiagnosticIdentity & { title: string | null; evi
 export type DiagnosticList = { access: 'granted' | 'no_permission'; documents: { producer: string; producerVersion: string; schemaVersion: 1; itemCount: number; createdAt: string }[]; rows: DiagnosticListRow[]; total: number };
 export type DiagnosticTable = { tableKey: string; title: string | null; columns: { key: string; label: string | null; type: 'string' | 'number' | 'boolean' }[]; totalRows: number; rowOffset: number; rows: Record<string, string | number | boolean | null>[] };
 export type DiagnosticItem = DiagnosticIdentity & { title: string | null; explanation: string | null; evidenceRefs: OpinionEvidence[]; tables: DiagnosticTable[] };
-export type QueueStatus = { runWindow: { timezone: string; weekday: { fromHour: number; toHour: number }; weekendAllDay: boolean }; immediateLimit: number; serverAt: string; withinWindow: boolean };
+export type QueueStatus = { engineProfiles?: string[]; defaultEngineProfile?: string | null; runWindow: { timezone: string; weekday: { fromHour: number; toHour: number }; weekendAllDay: boolean }; immediateLimit: number; serverAt: string; withinWindow: boolean };
 export type Params = Record<string, unknown>;
 export type ReadState<T> = {
   completedAt?: number | null; status: 'loading' | 'done' | 'error'; data: T | null; denied?: boolean;
@@ -180,6 +180,18 @@ export type ProjectOwnerInput = {
   search: OwnerSearch;
   initialOptions: readonly OwnerChoice[];
   initialOptionsLabel: string;
+};
+export type SoftwareChoice = { id: string; label: string; detail?: string };
+export type ProjectSoftwarePickerProps = {
+  modelId: string;
+  id: string;
+  label: string;
+  /** Empty-state text of the box, e.g. «SW 버전 선택». */
+  placeholder?: string;
+  value: SoftwareChoice | null;
+  onChange(value: SoftwareChoice | null): void;
+  disabled: boolean;
+  error: string | undefined;
 };
 export type Presentation = { issueDetail?(parts: IssueDetailParts): ReactNode; /** Absent → the Round's VF tab opens no item detail. */ vfItemDetail?(parts: VfItemDetailParts): ReactNode; page(parts: PageParts): ReactNode; table<T extends { id: string }>(parts: TableParts<T>): ReactNode; drawer(parts: DrawerParts): ReactNode; timeline(events: ProjectEvent[], projectId: string): ReactNode; trust(reasons: string[], completedAt?: number | null): ReactNode; /** The Round «원본/시퀀스» tab body; the app injects it (#1475). Absent → the Round detail has no such tab. */ sourceView?(parts: { roundId: string; sampleSet: RoundDetail['sampleSet'] }): ReactNode };
 export type ScreenProps = { RuleSetLink?(p: { ruleSetKey: string; children: ReactNode }): ReactNode; /** Approved resolver for VF apply report references (`VfReference.locator` is never a UI URL; draw no link when absent or returning null). */ resolveVfReport?(ref: VfReference): string | null; state?: Record<string, string>; /** One address write. A host calls `onWritten` once when that very write lands (also after the unsaved-edit guard's confirm), never for a write kept out («머무르기») or dropped (`@ap/kernel` `setPage` `onWritten`). */ setState?(patch: Record<string, string | undefined>, options?: { onWritten?(): void }): void; api: LifecycleApi; ui: Presentation; canProject: boolean; canRound: boolean; canGate?: boolean; /** `lifecycle:issue-contribute`: register and comment (#1808). */ canContribute?: boolean; /** `lifecycle:issue-link`: link a rule result and its evidence to an issue. */ canLink?: boolean; actorId: string; /** Session generation for memory-only drafts (`adapter:revision:userId`, K6). */ sessionGeneration?: string; /** Workspace boundary for memory-only drafts (K6). */ workspaceId?: string; selection?: string; setSelection(id: string | undefined): void };
