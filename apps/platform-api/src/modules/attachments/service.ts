@@ -461,8 +461,8 @@ export function createAttachmentsService(deps: AttachmentsServiceDeps) {
   //   * Unlinked (voc_id IS NULL AND comment_id IS NULL): permit only the
   //     original uploader.
   //   * Parent kind (#1451): a linked row is judged by the reader registered for its `parent_kind` (`voc`: built here;
-  //     `validation_round`, `validation_issue`: injected by log-lifecycle; `knowledge_item`: by log-knowledge); a kind with no reader is denied. `admitRead`
-  //     also asks a reader with `recordRead` (`validation_issue`, ADR-0182; `knowledge_item`, #3808) to audit the read before the bytes are fetched.
+  //     `validation_round`, `validation_issue`, `development_project`: injected by log-lifecycle; `knowledge_item`: by log-knowledge).
+  //     A kind with no reader is denied. `admitRead` asks readers with `recordRead` to audit before fetching bytes.
   //   * Public arm (ADR-0110 decision 3): when the rules above deny, a VOC-body or `public_update`
   //     attachment of a VOC that passes the public read rule is permitted; reporter-reply and
   //     internal-comment attachments stay denied.

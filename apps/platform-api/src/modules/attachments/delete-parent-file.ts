@@ -7,12 +7,12 @@ import { eraseLinkedAttachment, type EraseLinkedAttachmentInput } from './repo.j
 const audit = createAuditService();
 const auditByParent = {
   validation_issue: { eventType: 'lifecycle.validation_issue.file_deleted', summary: 'validation issue file deleted' },
+  development_project: { eventType: 'lifecycle.project.material_deleted', summary: 'development project material deleted' },
   knowledge_item: { eventType: 'knowledge.item.file_deleted', summary: 'Knowledge Item file deleted' },
 } as const;
 
 type DeleteInput = Omit<EraseLinkedAttachmentInput, 'parentKind'> & {
   parentKind: keyof typeof auditByParent;
-  workspaceId: string;
   reason: string;
 };
 

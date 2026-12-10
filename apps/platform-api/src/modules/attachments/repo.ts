@@ -16,6 +16,7 @@
 //     a unique_violation, which the service layer maps after the storage put
 //     succeeded.
 
+import { PROJECT_MATERIAL_UPLOAD_PROFILE } from '@ap/feature-shared';
 import { sql } from 'drizzle-orm';
 
 import type { Tx } from '../../db/tx.js';
@@ -92,7 +93,8 @@ export type LinkAttachmentsParent =
   // The owning module authorizes the caller to write the non-VOC parent in its workspace.
   | { kind: 'validation_round'; roundId: string }
   | { kind: 'validation_issue'; issueId: string }
-  | { kind: 'knowledge_item'; itemId: string };
+  | { kind: 'knowledge_item'; itemId: string }
+  | { kind: 'development_project'; projectId: string; workspaceId: string };
 
 export interface LinkAttachmentsInput {
   attachmentIds: string[];
@@ -168,6 +170,9 @@ export async function linkAttachments(
   } else if (input.parent.kind === 'knowledge_item') {
     parentKindSet = 'knowledge_item';
     parentIdSet = input.parent.itemId;
+  } else if (input.parent.kind === 'development_project') {
+    parentKindSet = input.parent.kind;
+    parentIdSet = input.parent.projectId;
   } else {
     commentIdSet = input.parent.commentId;
     commentKindSet = input.parent.kind;
@@ -176,9 +181,14 @@ export async function linkAttachments(
   // Only a file that passed the data-file intake's type and content judgment may become issue or 지식 Item evidence
   // (ATT-10). The intake pins its profile on the row; a hash alone proves nothing (the default route can compute one too).
   const takesDataFiles = DATA_FILE_PARENT_KINDS.has(parentKindSet);
-  const parentPredicate = takesDataFiles
-    ? sql`intake_profile = 'data-file'`
-    : sql`size_bytes <= ${PLATFORM_FILE_MAX_BYTES}`;
+  let parentPredicate = sql`size_bytes <= ${PLATFORM_FILE_MAX_BYTES}`;
+  if (takesDataFiles) parentPredicate = sql`intake_profile = 'data-file'`;
+  if (input.parent.kind === 'development_project') {
+    parentPredicate = sql`${parentPredicate} and intake_profile = ${PROJECT_MATERIAL_UPLOAD_PROFILE}`;
+  }
+  const workspacePredicate = input.parent.kind === 'development_project'
+    ? sql`storage_key like ${`${input.parent.workspaceId}/%`}`
+    : sql`true`;
 
   // Per-id UPDATE with a guarded WHERE — predicate failure → row count 0 →
   // caller-supplied reason discrimination via a follow-up SELECT.
@@ -208,6 +218,7 @@ export async function linkAttachments(
          and uploaded_by_actor_id = ${input.uploaderActorId}
          and archived_at is null
          and ${parentPredicate}
+         and ${workspacePredicate}
        returning id, name, size_bytes, mime_type, uploaded_by_actor_id,
                  storage_key, created_at, linked_at
     `);
@@ -226,6 +237,7 @@ export async function linkAttachments(
                (${parentPredicate}) as parent_eligible
           from voc.voc_attachments
          where id = ${id}
+           and ${workspacePredicate}
          limit 1
       `);
       const r = reasonRows.rows[0];
@@ -242,7 +254,7 @@ export async function linkAttachments(
         throw new LinkAttachmentsRejected(i, id, 'wrong_actor');
       }
       if (!r.parent_eligible) {
-        const reason = takesDataFiles ? 'wrong_intake' : 'too_large_for_parent';
+        const reason = takesDataFiles || parentKindSet === 'development_project' ? 'wrong_intake' : 'too_large_for_parent';
         throw new LinkAttachmentsRejected(i, id, reason);
       }
       // Defensive: predicates not exhausted (shouldn't reach here).
@@ -271,6 +283,7 @@ export interface EraseLinkedAttachmentInput {
   parentKind: Exclude<AttachmentParentKind, 'voc'>;
   parentId: string;
   actorId: string;
+  workspaceId: string;
 }
 
 /**
@@ -284,12 +297,16 @@ export async function eraseLinkedAttachment(
   tx: Tx,
   input: EraseLinkedAttachmentInput,
 ): Promise<{ id: string; name: string } | null> {
+  const workspacePredicate = input.parentKind === 'development_project'
+    ? sql`storage_key like ${`${input.workspaceId}/%`}`
+    : sql`true`;
   const { rows } = await tx.execute<{ id: string; name: string }>(sql`
     update voc.voc_attachments
        set archived_at = now(), archived_by_actor_id = ${input.actorId}, erase_requested_at = now()
      where id = ${input.attachmentId}
        and parent_kind = ${input.parentKind}
        and parent_id = ${input.parentId}
+       and ${workspacePredicate}
        and archived_at is null
      returning id, name
   `);

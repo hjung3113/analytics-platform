@@ -1,3 +1,4 @@
+import { projectMaterialActions } from './project-material-actions.js';
 import { vfReviewEndpoint } from './vf-review-endpoint.js';
 import { vfWorkspaceQueueEndpoints } from './vf-workspace-queue-endpoints.js';
 import { vfItemDecisionAction, VF_ITEM_DECIDE_PERMISSION } from './vf-item-decision-action.js';
@@ -27,6 +28,7 @@ export function logLifecycleContribution(deps: LogLifecycleContributionDeps): Me
     actions: [
       ...[...projectActions(deps), ...roundActions(deps), ...requestActions(deps), ...gateActions(deps)].map(withLifecycleReplayAccess),
       ...validationIssueActions(deps),
+      ...projectMaterialActions(deps),
       vfItemDecisionAction(deps),
       ...vfItemIssueActions(deps),
       ...vfFollowupActions(deps),
@@ -42,7 +44,7 @@ export function logLifecycleContribution(deps: LogLifecycleContributionDeps): Me
   };
 }
 
-export { issueAttachmentParent, roundAttachmentParent } from './attachment-parent.js';
+export { issueAttachmentParent, projectAttachmentParent, roundAttachmentParent } from './attachment-parent.js';
 export type { LogLifecycleContributionDeps, LogLifecycleDeps } from './deps.js';
 export { sampleManifestDigest, parseSampleSet } from './domain/sample-set.js';
 export type { SampleSet } from './domain/sample-set.js';

@@ -510,6 +510,8 @@ export const vocAttachments = vocSchema.table(
         or (${t.parentKind} = 'validation_issue' and ${t.parentId} is not null
             and ${t.vocId} is null and ${t.commentId} is null)
         or (${t.parentKind} = 'knowledge_item' and ${t.parentId} is not null
+            and ${t.vocId} is null and ${t.commentId} is null)
+        or (${t.parentKind} = 'development_project' and ${t.parentId} is not null
             and ${t.vocId} is null and ${t.commentId} is null)) is true`,
     ),
     sha256Check: check('voc_attachments_sha256_check', sql`${t.sha256} ~ '^[0-9a-f]{64}$'`),

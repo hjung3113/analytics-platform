@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { ACTORS, createMockAddressStateServer, createLocalSavedViewStore, createLocalShareSnapshotStore, createMockAdapter, defineMockAction, EQUIPMENT, MENU_ID_PATTERN, getRole, jobsForEquipmentDay, setRole, USERS, type RoleId } from '@ap/mock-server';
 import { describeServerConformance, planServerConformance, type ConformanceCase, type ServerConformanceHarness } from '@ap/server-conformance';
-import { setConformanceDataFiles, setConformanceIssueFilesToDelete, setConformanceIssueUploads, setConformanceItemFilesToDelete, stagedImport, specFixture, setConformanceUpload, MOCK_ACTIONS, MOCK_AUDIT_EVENTS, MOCK_ENDPOINTS, MOCK_WRITE_SAMPLES } from '../../dev/mock-assembly';
+import { setConformanceDataFiles, setConformanceIssueFilesToDelete, setConformanceIssueUploads, setConformanceItemFilesToDelete, setConformanceProjectFilesToDelete, setConformanceProjectUploads, stagedImport, specFixture, setConformanceUpload, MOCK_ACTIONS, MOCK_AUDIT_EVENTS, MOCK_ENDPOINTS, MOCK_WRITE_SAMPLES } from '../../dev/mock-assembly';
 import { createRegistry, type MenuEntry } from '@ap/kernel';
 import { buildShareLink } from '@ap/kernel/host';
 import { createFakeSavedViewStore, createFakeShareSnapshotStore } from '@ap/kernel/testing';
@@ -122,15 +122,19 @@ setConformanceUpload(onboardingUploadId);
 const filesPerAction = 16;
 async function stageAttachmentSamples(
   action: string,
-  parentKey: 'id' | 'issueId',
+  parentKey: 'id' | 'issueId' | 'projectId',
   setUploads: (ids: readonly string[]) => void,
 ) {
   return asRole('admin', async () => {
     const uploads = await Promise.all(Array.from({ length: filesPerAction * 2 + 1 }, async (_, n) => {
       const rawLog = parentKey === 'id' && n === 0;
+      const projectMaterial = parentKey === 'projectId';
+      const file = projectMaterial
+        ? new Blob([`Project material ${n}`], { type: 'text/plain' })
+        : new Blob([rawLog ? 'Time\tEquipment\tEvent\tValue\n2026-12-04 09:00:01\tEQ-A01\tSTEP_OUT\t2\n' : `run,step\n${n},PM\n`]);
       const upload = await adapter.uploadFile!({
-        file: new Blob([rawLog ? 'Time\tEquipment\tEvent\tValue\n2026-12-04 09:00:01\tEQ-A01\tSTEP_OUT\t2\n' : `run,step\n${n},PM\n`]),
-        name: `conformance-${n}.${rawLog ? 'txt' : 'csv'}`, idempotencyKey: crypto.randomUUID(), profile: 'data-file',
+        file, name: `conformance-${n}.${projectMaterial || rawLog ? 'txt' : 'csv'}`,
+        idempotencyKey: crypto.randomUUID(), profile: projectMaterial ? 'default' : 'data-file',
       });
       if (upload.outcome !== 'ok' || !upload.data) throw new Error(`Could not stage upload for ${action}: ${upload.outcome}`);
       return upload.data.id;
@@ -153,6 +157,9 @@ async function stageAttachmentSamples(
 }
 const itemFiles = await stageAttachmentSamples('logKnowledge.itemAttachFiles', 'id', setConformanceDataFiles);
 const issueFiles = await stageAttachmentSamples('logLifecycle.validationIssueAttachFiles', 'issueId', setConformanceIssueUploads);
+const projectFiles = await stageAttachmentSamples('logLifecycle.projectMaterialAttach', 'projectId', setConformanceProjectUploads);
+setConformanceProjectFilesToDelete(projectFiles.deletes.map(({ parentId: projectId, attachmentId }) => ({ projectId, attachmentId })));
+PARAMS['logLifecycle.projectMaterials'] = { projectId: projectFiles.preview.parentId };
 setConformanceItemFilesToDelete(itemFiles.deletes.map(({ parentId: id, attachmentId }) => ({ id, attachmentId })));
 setConformanceIssueFilesToDelete(issueFiles.deletes.map(({ parentId: issueId, attachmentId }) => ({ issueId, attachmentId })));
 PARAMS['logKnowledge.itemAttachmentPreview'] = { itemId: itemFiles.preview.parentId, attachmentId: itemFiles.preview.attachmentId, from: 1, limit: 10 };

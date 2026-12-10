@@ -18,7 +18,7 @@ import { HttpError } from '../../lib/errors.js';
 // `AttachmentsServiceDeps.parents`.
 
 /** The closed set of parent kinds (also the DB check `voc_attachments_parent_kind_check`). */
-export const ATTACHMENT_PARENT_KINDS = ['voc', 'validation_round', 'validation_issue', 'knowledge_item'] as const;
+export const ATTACHMENT_PARENT_KINDS = ['voc', 'validation_round', 'validation_issue', 'knowledge_item', 'development_project'] as const;
 export type AttachmentParentKind = (typeof ATTACHMENT_PARENT_KINDS)[number];
 
 export interface AttachmentActor {

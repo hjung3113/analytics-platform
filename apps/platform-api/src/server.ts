@@ -99,6 +99,7 @@ import {
   logLifecycleContribution,
   roundAttachmentParent,
   issueAttachmentParent,
+  projectAttachmentParent,
   workerRoutes,
   lifecycleEvidenceRead,
   lifecycleRoundRead,
@@ -1407,7 +1408,10 @@ export async function buildServer(opts: BuildServerOptions): Promise<FastifyInst
     ...(previewSigningKey ? { previewSigningKey } : {}),
     vocPublicAttachmentReader: vocPublicReadService,
     // Parent kinds other than `voc` (#1451); a linked row whose kind is not listed here is denied.
-    parents: [roundAttachmentParentReader, issueAttachmentParentReader, knowledgeItemAttachmentParentReader],
+    parents: [
+      roundAttachmentParentReader, issueAttachmentParentReader, knowledgeItemAttachmentParentReader,
+      projectAttachmentParent({ db: dbHandle.db, checkService }),
+    ],
     log: toJobLog(app.log),
   });
   // One admission for both upload routes: they buffer into the same memory budget (ATTACHMENT_UPLOAD_CONCURRENCY).

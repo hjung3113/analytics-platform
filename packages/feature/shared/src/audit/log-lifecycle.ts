@@ -4,6 +4,7 @@
 
 import { z } from 'zod';
 
+import { PROJECT_MATERIALS_PER_ATTACH } from '../project-materials.js';
 import { attachmentDeletedDetail } from './attachments.js';
 
 import { VALIDATION_ISSUE_FILES_PER_ATTACH } from '../validation-issue-limits.js';
@@ -11,6 +12,8 @@ import { VF_DECISION_CLASSES, VF_DIGEST_PATTERN, VF_FOLLOWUP_KINDS, VF_ITEM_DECI
 
 export const LOG_LIFECYCLE_AUDIT_EVENT_TYPES = [
   'lifecycle.project.created',
+  'lifecycle.project.materials_attached',
+  'lifecycle.project.material_deleted',
   'lifecycle.project.updated',
   'lifecycle.project.stage_changed',
   'lifecycle.project.cancelled',
@@ -254,6 +257,8 @@ const followupCompletedDetail = z.object({
 
 export const LOG_LIFECYCLE_AUDIT_EVENT_DETAIL_SCHEMAS = {
   'lifecycle.project.created': lifecycleProjectCreatedDetailSchema,
+  'lifecycle.project.materials_attached': z.object({ attachmentIds: z.array(z.string().uuid()).min(1).max(PROJECT_MATERIALS_PER_ATTACH) }).strict(),
+  'lifecycle.project.material_deleted': attachmentDeletedDetail,
   'lifecycle.project.updated': lifecycleProjectUpdatedDetailSchema,
   'lifecycle.project.stage_changed': lifecycleProjectStageChangedDetailSchema,
   'lifecycle.project.cancelled': lifecycleProjectCancelledDetailSchema,

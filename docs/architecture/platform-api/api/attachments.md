@@ -42,8 +42,10 @@ of such a file first writes one `attachment_read` audit row (attachment id, pare
 never the filename); if that row cannot be written the download fails. A `knowledge_item` attachment (a 지식 Item file,
 #3808) follows the same rule with the Item's read right (`platform:view` and the Item detail's visibility rule in the
 Actor's workspace; an archived Item's files stay readable) and the Item id as parent id; linking it is the
-`logKnowledge.itemAttachFiles` action ([log-knowledge.md](log-knowledge.md#item-files-3808-f)). Other kinds write no read audit.
-A `validation_round_log` attachment (a Round's received log archive, [ADR-0184](../../../adr/0184-received-logs-stored-as-archive-attachments.md), #3933, **not built**) follows the Round's visibility (`platform:view`, Round in the actor's workspace) and writes one `attachment_read` row before every download, preview or worker read; a `development_project` attachment (project materials) follows the project's visibility and writes none. Both are linked by log-lifecycle actions ([log-lifecycle.md](log-lifecycle.md#received-round-logs-3933)), never by an attachments endpoint.
+`logKnowledge.itemAttachFiles` action ([log-knowledge.md](log-knowledge.md#item-files-3808-f)).
+A `validation_round_log` attachment (a Round's received log archive, [ADR-0184](../../../adr/0184-received-logs-stored-as-archive-attachments.md), #3933, **not built**) follows the Round's visibility (`platform:view`, Round in the actor's workspace) and writes one `attachment_read` row before every download, preview or worker read. It is linked by a log-lifecycle action ([received Round logs](log-lifecycle.md#received-round-logs-3933)).
+
+A `development_project` attachment follows project visibility in the actor's Workspace and writes one body-free `attachment_read` row before each byte read. A failed audit fails the read. The [project materials actions](log-lifecycle.md#development-project-materials-3933) link default-profile uploads and let Workspace admins delete with a reason. Deletion retains a tombstone and schedules byte erasure.
 A preview of a validation issue's file is the `logLifecycle.issueAttachmentPreview` read
 ([log-lifecycle.md](log-lifecycle.md#file-preview-3807-c1)), not an attachments endpoint; it writes the same row with
 `via: preview` and the requested row window.

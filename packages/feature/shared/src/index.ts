@@ -40,6 +40,7 @@ export {
   type ValidationIssueActivityResponse,
 } from './validation-issue-activity.js';
 export * from './validation-issue-limits.js';
+export * from './project-materials.js';
 export {
   KNOWLEDGE_ITEM_ACTIVITY_CATEGORIES,
   KNOWLEDGE_ITEM_ACTIVITY_KINDS_BY_CATEGORY,

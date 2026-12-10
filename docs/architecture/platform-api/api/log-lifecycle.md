@@ -590,6 +590,20 @@ This read contains no body text and writes no audit row, verdict, Gate decision 
 
 입력 전달은 미구현이며 I1–I4 답과 사내 적합성 조건이 갖춰질 때 구현 노드를 연다. 출력 리포트는 [#1815 설계](../../../design/features/log-lifecycle/diagnostic-report-parity.md)가 소유한다.
 
+## Development project materials (#3933)
+
+Project materials (자료) use the existing [default upload profile](attachments.md) at `POST /api/v1/platform/files` (32 MiB per file). It accepts XLSX, PPTX, DOCX, PDF, plain text and the image types in the attachment MIME allowlist. After `logLifecycle.projectCreate` returns the project ID, the registration wizard can link the caller's staged uploads in a separate action.
+
+| Menu operation | Input | Right and result |
+| --- | --- | --- |
+| `logLifecycle.projectMaterials` via `menu-query` | `{ projectId }` | `platform:view` and project visibility in the actor's Workspace. Returns `{ rows: [{ id, name, sizeBytes, mimeType, uploadedByActorId, linkedAt }] }` in link order (ID breaks ties), or `ok` with `null` for a missing, hidden or foreign project. A visible project with no materials has `rows: []`. |
+| `logLifecycle.projectMaterialAttach` via `menu-action` | `{ projectId, attachmentIds }` with 1–10 distinct UUIDs | `lifecycle.round.manage` and project visibility. Links the caller's active unlinked default-profile uploads in the Workspace as one batch. Returns `{ attachmentIds }` in request order. |
+| `logLifecycle.projectMaterialDelete` via `menu-action` | `{ projectId, attachmentId, reason }` | Workspace admin (`console:access`), session only, and project visibility. Returns `{ attachmentId, eventId }`. |
+
+The actions require an `idempotencyKey`, use `concurrency: none`, and invalidate `logLifecycle.projectMaterials`. The attach batch is atomic. An unavailable upload or a wrong intake profile answers `attachmentIds.<index>: invalid`. A missing or hidden project, or a file outside the target project's active materials on delete, answers 404. Delete requires a trimmed reason of 1–500 characters and applies the [item file deletion reason rules](#item-attachments-3807-b). The deletion marks the attachment archived, records the reason in the append-only tombstone and schedules byte erasure in the same transaction. Linked materials are retained with their project until an admin deletes them.
+
+The list returns metadata only. Each admitted byte read through `GET /attachments/:id/download` uses the `development_project` reader and commits one body-free `attachment_read` row before storage access. If the audit write fails, the read fails. Attach and delete write body-free `lifecycle.project.materials_attached` and `lifecycle.project.material_deleted` events in their write transaction.
+
 ## Received Round logs (#3933)
 
 Contract for [ADR-0184](../../../adr/0184-received-logs-stored-as-archive-attachments.md) and the [workspace design §15](../../../design/features/log-lifecycle/README.md#15-받은-로그와-개발-건-작업-공간-3933). **Not built.** This section is the skeleton the implementation nodes fill in; names, field shapes and codes below are the agreed ones and a node that must change one says so in its PR and updates this section. Until then the existing `roundOpen` (typed `sampleSet`) is the only way to open a Round.
@@ -646,7 +660,7 @@ Field errors (strict; an unknown key is `unexpected_field`):
 
 ### Storage
 
-`log_lifecycle.round_log_file`, `execution_attempt.worker_kind` / `worker_name`, attachment parent kinds `validation_round_log` and `development_project`, intake profile `log-archive`, event kind `result_sent`: see [04 §Received Round logs](../../../../apps/platform-api/docs/04-database-and-migrations.md#received-round-logs-3933).
+`log_lifecycle.round_log_file`, `execution_attempt.worker_kind` / `worker_name`, attachment parent kind `validation_round_log`, intake profile `log-archive`, event kind `result_sent`: see [04 §Received Round logs](../../../../apps/platform-api/docs/04-database-and-migrations.md#received-round-logs-3933).
 
 ## Screen reads (node f, #1447)
 

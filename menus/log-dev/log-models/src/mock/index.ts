@@ -2,6 +2,7 @@ import { type ColumnFilter, type FieldError, type PageSort } from '@ap/contracts
 import { defineMockAction, defineMockEndpoint, mockFilePreview, mockPreviewParamsError, MockActionInvalid, personRef, type AnyMockAction, type AnyMockEndpoint, type RoleId } from '@ap/mock-server';
 import { actions, endpoints, issueAttachmentPreviewEndpoint, isUuid, isDiagnosticProducer, isDiagnosticItemKey, type Project, type RoundDetail } from '../endpoints';
 import { ATTEMPT_ID, LIFECYCLE_PEOPLE, OPINION_ATTEMPT_ID, events, excerptReaders, excerpts, models, projects, requests, roundOwner, rounds, rules, type StoredRound, resetLifecycle as resetFixtures } from './fixtures';
+import { isProjectMaterialAction, readProjectMaterials, resetProjectMaterials, validateProjectMaterialAction, writeProjectMaterials } from './project-materials';
 import { ISSUE_ACTIONS, ISSUE_READS, findIssuePreviewFile, handleIssueAction, issueStateVersion, mayChangeState, readIssues, resetIssues, validateIssueAction, validateIssueRead } from './issues';
 import { opinionScale, opinionRules, unlinkedOpinions, opinionHistory } from './opinions';
 import { readDiagnostics } from './diagnostics';
@@ -10,7 +11,7 @@ import { readHierarchy, validateHierarchy } from './hierarchy';
 import { handleVfCommand, handleVfIssueCommand, isVfCommand, isVfIssueCommand, readVfReview, resetVfReview, validateVfIssueCommand, validateVfRead, vfIssueVersion } from './vf-review/model';
 export { PROJECT_ID, ROUND_ID, REQUEST_ID, ATTEMPT_ID, fixtureId, logModelsPeople, stageLifecycleFixture } from './fixtures';
 export { stageValidationIssue } from './issues';
-export function resetLifecycle() { resetFixtures(); resetIssues(); resetVfReview(); }
+export function resetLifecycle() { resetFixtures(); resetIssues(); resetVfReview(); resetProjectMaterials(); }
 
 type Params = Record<string, unknown>;
 function page<T>(rows: T[], params: Params) { const start = Number(params.page ?? 0) * Number(params.pageSize ?? 25); return { rows: rows.slice(start, start + Number(params.pageSize ?? 25)), total: rows.length }; }
@@ -95,6 +96,10 @@ function read(name: string, p: Params, actor: RoleId): unknown {
     });
     return page(rows, p);
   }
+  if (name === 'projectMaterials') {
+    const project = findProject(String(p.projectId).toLowerCase());
+    return project ? readProjectMaterials(project.id) : null;
+  }
   if (name === 'projectDetail') {
     const project = findProject(p.projectId);
     if (!project) return null;
@@ -175,7 +180,7 @@ export const logLifecycleMock: readonly AnyMockEndpoint[] = [
   if (ISSUE_READS.has(name)) return validateIssueRead(name, params, isUuid);
   if (name === 'diagnostics' && params.ruleResultId !== undefined && (typeof params.ruleResultId !== 'string' || !isUuid(params.ruleResultId))) return 'ruleResultId must be UUID';
   if (name === 'diagnosticItem' && (typeof params.producer !== 'string' || !isDiagnosticProducer(params.producer) || typeof params.itemKey !== 'string' || !isDiagnosticItemKey(params.itemKey))) return 'Invalid diagnostic identity';
-  const idKey = { projectDetail: 'projectId', projectEvents: 'projectId', rounds: 'projectId', roundDetail: 'roundId', roundEvidence: 'roundId', requestDetail: 'requestId', ruleResults: 'attemptId', opinions: 'attemptId', diagnostics: 'attemptId', diagnosticItem: 'attemptId', excerpt: 'ruleResultId', evidenceStates: 'ruleResultId' }[name];
+  const idKey = { projectMaterials: 'projectId', projectDetail: 'projectId', projectEvents: 'projectId', rounds: 'projectId', roundDetail: 'roundId', roundEvidence: 'roundId', requestDetail: 'requestId', ruleResults: 'attemptId', opinions: 'attemptId', diagnostics: 'attemptId', diagnosticItem: 'attemptId', excerpt: 'ruleResultId', evidenceStates: 'ruleResultId' }[name];
   return idKey && (typeof params[idKey] !== 'string' || !isUuid(params[idKey] as string)) ? `${idKey} must be UUID` : null;
 }, handle: ({ params, actor }) => read(name, params, actor) })),
 ];
@@ -191,6 +196,7 @@ export const logModelsActionsMock: readonly AnyMockAction[] = Object.entries(act
   ...(name === 'validationIssueChangeState' ? { authorize: ({ input, can }) => mayChangeState(input, can) } : {}),
   version: ({ input }) => isVfIssueCommand(name) ? vfIssueVersion(name, input) : (versionOf[name] ?? (i => findProject(i.id)?.version ?? null))(input),
   validate: input => {
+    if (isProjectMaterialAction(name)) return validateProjectMaterialAction(name, input);
     if (isVfIssueCommand(name)) return validateVfIssueCommand(name, input);
     if (ISSUE_ACTIONS.has(name)) return validateIssueAction(name, input);
     if (name === 'requestCancel' && input.reason !== undefined) {
@@ -200,6 +206,7 @@ export const logModelsActionsMock: readonly AnyMockAction[] = Object.entries(act
     return ['projectSetStage', 'projectReopen', 'gateDecide'].includes(name) && !String(input.reason ?? '').trim() ? [field('reason', 'required')] : [];
   },
   handle: ({ input, actor, idempotencyKey, ...uploads }) => {
+    if (isProjectMaterialAction(name)) return writeProjectMaterials(name, input, actor, findProject(String(input.projectId).toLowerCase())?.id, uploads);
     if (isVfCommand(name)) return handleVfCommand(name, input, actor, idempotencyKey);
     if (isVfIssueCommand(name)) return handleVfIssueCommand(name, input, actor);
     if (ISSUE_ACTIONS.has(name)) return handleIssueAction(name, input, actor, rounds, [...rules, ...opinionRules], uploads);
@@ -281,4 +288,4 @@ export const logModelsActionsMock: readonly AnyMockAction[] = Object.entries(act
 /** The generator-wired name of the endpoint mocks (tooling/gen-menu spreads `<group>Mock`). */
 export const logModelsMock = logLifecycleMock;
 
-export { logModelsWriteSamples, setConformanceIssueFilesToDelete, setConformanceIssueUploads } from './write-samples';
+export { logModelsWriteSamples, setConformanceIssueFilesToDelete, setConformanceIssueUploads, setConformanceProjectFilesToDelete, setConformanceProjectUploads } from './write-samples';

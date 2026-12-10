@@ -79,6 +79,25 @@ export const developmentProjects = logLifecycleSchema.table(
   }),
 );
 
+/** The reason survives object erasure with the attachment tombstone. */
+export const projectMaterialDeletions = logLifecycleSchema.table('project_material_deletion', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  workspaceId: uuid('workspace_id').notNull(),
+  projectId: uuid('project_id').notNull(),
+  attachmentId: uuid('attachment_id').notNull().references(() => vocAttachments.id),
+  actorId: uuid('actor_id').notNull().references(() => actors.id),
+  reason: text('reason').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+}, (t) => ({
+  project: foreignKey({
+    name: 'project_material_deletion_project_fk',
+    columns: [t.workspaceId, t.projectId],
+    foreignColumns: [developmentProjects.workspaceId, developmentProjects.id],
+  }).onDelete('restrict'),
+  attachment: unique('project_material_deletion_attachment_uq').on(t.attachmentId),
+  reason: check('project_material_deletion_reason_check', sql`char_length(${t.reason}) between 1 and 500`),
+}));
+
 /** Append-only history of a project: the runtime role holds INSERT and never UPDATE or DELETE (guarded by the migration). */
 export const developmentEvents = logLifecycleSchema.table(
   'development_event',

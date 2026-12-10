@@ -1,3 +1,4 @@
+import type { ProjectMaterials } from '@ap/feature-screens/operator-screens/log-lifecycle';
 import type { TipTapDoc } from '@ap/ui';
 import type { FilePreviewRequest, FilePreviewWindow, RowReferenceRead } from '@ap/contracts';
 import type { ValidationIssueDetail as LegacyIssueDetail, ValidationIssueState } from '@ap/feature-screens/operator-screens/log-lifecycle';
@@ -72,6 +73,20 @@ export const validationIssueDeleteFile = defineAction<Params, Record<string, unk
 });
 actions.validationIssueAttachFiles = validationIssueAttachFiles;
 actions.validationIssueDeleteFile = validationIssueDeleteFile;
+const projectMaterials = defineEndpoint<{ projectId: string }, ProjectMaterials | null>({
+  id: 'logLifecycle.projectMaterials', menuId: 'log-models', permission: 'platform:view',
+  requiresScope: false, context: {}, kinds: [], mergeTimeDomain: false, paramKeys: { projectId: true },
+});
+endpoints.projectMaterials = projectMaterials;
+export { PROJECT_MATERIALS_PER_ATTACH, PROJECT_MATERIAL_UPLOAD_PROFILE, type ProjectMaterial, type ProjectMaterials } from '@ap/feature-screens/operator-screens/log-lifecycle';
+actions.projectMaterialAttach = defineAction<Params, Record<string, unknown>>({
+  id: 'logLifecycle.projectMaterialAttach', menuId: 'log-models', permission: ROUND_MANAGE,
+  requiresScope: false, concurrency: 'none', inputKeys: keys(['projectId', 'attachmentIds']), invalidates: [projectMaterials],
+});
+actions.projectMaterialDelete = defineAction<Params, Record<string, unknown>>({
+  id: 'logLifecycle.projectMaterialDelete', menuId: 'log-models', permission: 'console:access',
+  requiresScope: false, concurrency: 'none', inputKeys: keys(['projectId', 'attachmentId', 'reason']), invalidates: [projectMaterials],
+});
 /** The state change: `version` concurrency on the issue's `stateVersion` (last transition seq, "0" before the first). */
 actions.validationIssueChangeState = defineAction<Params, Record<string, unknown>>({
   id: 'logLifecycle.validationIssueChangeState', menuId: 'log-models', permission: ISSUE_TRIAGE, requiresScope: false,
