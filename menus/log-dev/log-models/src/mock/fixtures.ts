@@ -68,7 +68,7 @@ const initial = structuredClone({ models, projects, rounds, requests, rules, eve
 export function resetLifecycle() { models.splice(0, models.length, ...structuredClone(initial.models)); projects.splice(0, projects.length, ...structuredClone(initial.projects)); rounds.splice(0, rounds.length, ...structuredClone(initial.rounds)); requests.splice(0, requests.length, ...structuredClone(initial.requests)); rules.splice(0, rules.length, ...structuredClone(initial.rules)); events.splice(0, events.length, ...structuredClone(initial.events)); }
 
 /** Each conformance request gets independent targets; no successful write consumes another test's baseline row. */
-export function stageLifecycleFixture(options: { withoutProject?: boolean; noOpenRound?: boolean; cancelled?: boolean; cancelledRequest?: boolean } = {}) {
+export function stageLifecycleFixture(options: { withoutProject?: boolean; noOpenRound?: boolean; cancelled?: boolean; cancelledRequest?: boolean; unclaimedProfile?: string } = {}) {
   const modelId = crypto.randomUUID(), projectId = crypto.randomUUID(), roundId = crypto.randomUUID(), requestId = crypto.randomUUID();
   const m = { ...structuredClone(models[0]!), id: modelId, code: `SYNTH-${modelId.slice(0, 8)}`, project: options.withoutProject ? null : { projectId, stage: options.cancelled ? 'cancelled' : 'alpha', latestRound: null }, validation: 'none', pendingRequests: 0 };
   models.push(m);
@@ -86,6 +86,7 @@ export function stageLifecycleFixture(options: { withoutProject?: boolean; noOpe
     cancelledFrom: options.cancelledRequest ? 'queued' : undefined,
     endedAt: options.cancelledRequest ? at : null,
     attempts: [], attemptCount: 0, latestVerdict: null,
+    ...(options.unclaimedProfile === undefined ? {} : { engineProfileRef: options.unclaimedProfile }),
   });
   return { modelId, projectId, roundId, requestId };
 }

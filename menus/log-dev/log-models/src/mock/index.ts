@@ -64,7 +64,14 @@ function read(name: string, p: Params, actor: RoleId): unknown {
   if (name === 'vfReviewItems') return readVfReview(p, actor);
   if (name === 'hierarchy') return readHierarchy(p, actor);
   if (ISSUE_READS.has(name)) return readIssues(name, p, actor, rounds);
-  if (name === 'queueStatus') return { engineProfiles, defaultEngineProfile, runWindow: { timezone: 'Asia/Seoul', weekday: { fromHour: 22, toHour: 6 }, weekendAllDay: true }, immediateLimit: 5, serverAt: '2026-11-07T00:30:00Z', withinWindow: true };
+  if (name === 'queueStatus') {
+    // The real server also waits a lookback before it flags a profile; the mock flags a waiting profile that no request has ever started.
+    const claimed = new Set(requests.filter(q => q.attempts.length > 0).map(q => q.engineProfileRef));
+    const unclaimedProfiles = [...new Set(requests
+      .filter(q => q.state === 'queued' && roundOf(q.roundId)?.status === 'open' && !claimed.has(q.engineProfileRef))
+      .flatMap(q => q.engineProfileRef == null ? [] : [q.engineProfileRef]))].slice(0, 50);
+    return { engineProfiles, defaultEngineProfile, runWindow: { timezone: 'Asia/Seoul', weekday: { fromHour: 22, toHour: 6 }, weekendAllDay: true }, immediateLimit: 5, serverAt: '2026-11-07T00:30:00Z', withinWindow: true, unclaimedProfiles };
+  }
   if (name === 'models') {
     let rows = models.map(m => p.includeClosedProjects || !m.project || !['completed','cancelled'].includes(m.project.stage) ? m : { ...m, project: null }).filter(m => !p.q || `${m.code} ${m.name}`.toLowerCase().includes(String(p.q).toLowerCase()));
     for (const f of (p.filters ?? []) as ColumnFilter[]) {

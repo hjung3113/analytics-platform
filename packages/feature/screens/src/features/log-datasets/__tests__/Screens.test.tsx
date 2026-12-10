@@ -6,6 +6,7 @@ import { BaselinePanel } from '../BaselinePanel';
 import { ComparisonPanel } from '../ComparisonPanel';
 import { RequestDrawer, RunsPanel } from '../RunsPanel';
 import { useState, type ReactNode } from 'react';
+import { MenuQueryHost } from '../../../lib/host/MenuQueryHost';
 import { ReadView, DatasetBadge } from '../presentation';
 import type { Baseline, Comparison, Dataset, DatasetApi, DatasetListParts, Page, Run, Params, Presentation, ScreenProps, SuiteDetail, WriteResult } from '../contracts';
 
@@ -106,6 +107,18 @@ describe('log dataset captured states', () => {
     expect(screen.getByText(/사용자당 동시 회귀 실행 한도 3건/)).toBeVisible();
     await userEvent.setup().click(screen.getByRole('button', { name: '회귀 실행 요청 등록' }));
     expect(await screen.findByText(state === 'queued' ? '검증 실행 요청: 대기' : /동시 실행 한도 3건에 도달했습니다/)).toBeVisible();
+  });
+  it('shows the queue note only for an exact non-null profile in the suite-run drawer', () => {
+    const note = '이 프로파일을 처리하는 작업자가 최근 요청을 가져가지 않았습니다. 프로파일 이름과 작업자 배포를 확인하세요.';
+    const drawer = (engineProfileRef: string | null) => <RequestDrawer {...props({ queueStatus: { unclaimedProfiles: ['ep-8'] } })} suite={{ ...suite, engineProfileRef }} datasetId="ds" onClose={vi.fn()} />;
+    const view = render(drawer('ep-8'));
+    expect(screen.getByText(note)).toBeVisible();
+    view.rerender(<MenuQueryHost lang="en">{drawer('ep-8')}</MenuQueryHost>);
+    expect(screen.getByText('No worker has recently picked up a request for this profile. Check the profile name and worker deployment.')).toBeVisible();
+    view.rerender(drawer('ep-8 '));
+    expect(screen.queryByText(note)).not.toBeInTheDocument();
+    view.rerender(drawer(null));
+    expect(screen.queryByText(note)).not.toBeInTheDocument();
   });
 });
 

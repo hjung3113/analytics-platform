@@ -279,6 +279,21 @@ export function engineProfileSql(filter: ClaimFilter) {
   }
 }
 
+/** Queue eligibility shared by the worker claim and the read-only profile signal. */
+export function claimableRequestSql(workspaceId: string, windowOpen: boolean) {
+  return and(
+    eq(q.workspaceId, workspaceId),
+    eq(q.state, 'queued'),
+    sql`(${q.notBefore} is null or ${q.notBefore} <= now())`,
+    windowOpen ? undefined : eq(q.immediate, true),
+    // EXISTS reads the open round without adding it to the rows locked by claimNext.
+    sql`(log_lifecycle.execution_request.round_id is null or exists (
+      select 1 from log_lifecycle.validation_round v where v.workspace_id = ${workspaceId}
+      and v.id = log_lifecycle.execution_request.round_id and v.status = 'open'
+    ))`,
+  );
+}
+
 /**
  * The claim (decision 3): lock the highest-priority, oldest `queued` request that is due, whose round is still open,
  * whose engine profile the worker declared (`filter`, #3521) and that may run now (`windowOpen`, or the request is `immediate`) with `for update skip locked`; move it to `claimed`,
@@ -299,13 +314,9 @@ export async function claimNext(
     .from(q)
     .where(
       and(
-        eq(q.workspaceId, workspaceId),
-        eq(q.state, 'queued'), workerRequestVisibleSql({ workspaceId, actorId: worker.actorId }, ref(q.id)),
-        sql`(${q.notBefore} is null or ${q.notBefore} <= now())`,
-        opts.windowOpen ? sql`true` : eq(q.immediate, true),
+        claimableRequestSql(workspaceId, opts.windowOpen),
+        workerRequestVisibleSql({ workspaceId, actorId: worker.actorId }, ref(q.id)),
         engineProfileSql(opts.filter),
-        // A Round subject needs its round open; a suite subject has no round and is claimable whenever it is queued.
-        sql`(log_lifecycle.execution_request.round_id is null or exists (select 1 from log_lifecycle.validation_round v where v.workspace_id = ${workspaceId} and v.id = log_lifecycle.execution_request.round_id and v.status = 'open'))`,
       ),
     )
     .orderBy(desc(q.priority), asc(q.createdAt), asc(q.id))
