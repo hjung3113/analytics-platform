@@ -31,13 +31,19 @@
             "then": {
               "required": [
                 "holdReasonCode"
-              ]
+              ],
+              "properties": {
+                "holdReasonCode": {}
+              }
             },
             "else": {
               "not": {
                 "required": [
                   "holdReasonCode"
-                ]
+                ],
+                "properties": {
+                  "holdReasonCode": {}
+                }
               }
             }
           },

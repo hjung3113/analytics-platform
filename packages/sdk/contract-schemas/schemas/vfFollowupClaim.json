@@ -17,7 +17,7 @@
       }
     },
     "decisionProvenance": {
-      "description": "Capability declaration. Only the boolean true declares it; an absent field or any other value is accepted and leaves it undeclared."
+      "description": "Declaration field. The server accepts this field and ignores it today: it reads `carriedDecisions` and `engineProfiles`. Only the boolean true declares it; an absent field or any other value is accepted and leaves it undeclared."
     },
     "carriedDecisions": {
       "description": "Capability declaration. Only the boolean true declares it; an absent field or any other value is accepted and leaves it undeclared. The server reads this declaration: a claim without it does not receive an apply that holds a carried decision."

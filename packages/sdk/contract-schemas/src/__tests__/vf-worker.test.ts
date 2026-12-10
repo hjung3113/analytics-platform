@@ -31,6 +31,8 @@ describe('VF worker request artifacts', () => {
     expect(claim.additionalProperties).toEqual({});
     const properties = claim.properties as Record<string, Record<string, unknown>>;
     expect(Object.keys(properties)).toEqual(['engineProfiles', 'decisionProvenance', 'carriedDecisions']);
+    // The server accepts and ignores `decisionProvenance` today; the artifact must say so.
+    expect(properties.decisionProvenance!.description).toEqual(expect.stringContaining('accepts this field and ignores it'));
     for (const field of ['decisionProvenance', 'carriedDecisions']) {
       // Unconstrained in the artifact; the `true`-only rule is stated in its description.
       expect(Object.keys(properties[field]!)).toEqual(['description']);
@@ -58,6 +60,16 @@ describe('VF worker request artifacts', () => {
         { additionalProperties: false, properties: { outcome: { const: 'failed' } } },
       ],
     });
+  });
+
+  it('declares holdReasonCode next to each required of the hold rule so Ajv strictRequired compiles', () => {
+    // Ajv with `strictRequired` refuses `required` that names a property the same schema does not declare.
+    const artifact = toJsonSchema(vfReviewSnapshotInputSchema) as {
+      properties: { items: { items: { allOf: { then?: { required?: string[]; properties?: Record<string, unknown> }; else?: { not: { properties?: Record<string, unknown> } } }[] } } };
+    };
+    const rule = artifact.properties.items.items.allOf.find((entry) => entry.then?.required?.includes('holdReasonCode'));
+    expect(rule?.then?.properties).toEqual({ holdReasonCode: {} });
+    expect(rule?.else?.not.properties).toEqual({ holdReasonCode: {} });
   });
 
   it('publishes review item caps and conditional requirements', () => {

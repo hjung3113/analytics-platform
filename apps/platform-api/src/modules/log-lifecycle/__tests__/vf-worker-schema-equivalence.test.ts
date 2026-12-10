@@ -2,8 +2,8 @@ import { vfFollowupClaimInputSchema, vfFollowupHeartbeatInputSchema, vfFollowupR
 import { VF_LOG_REF_ROLES, VF_RECOMMENDATION_CLASSES, VF_REVIEW_KINDS, VF_REVIEW_STATES, type VfRecommendationClass, type VfReviewKind, type VfReviewState } from '@ap/feature-shared';
 import { describe, expect, expectTypeOf, it } from 'vitest';
 
-import { parseVfFollowupClaim, parseVfFollowupHeartbeat, parseVfFollowupResult } from '../domain/vf-followup-worker-input.js';
-import { parseVfReviewSnapshot } from '../domain/vf-review-snapshot.js';
+import { parseVfFollowupClaim, parseVfFollowupHeartbeat, parseVfFollowupResult, type VfFollowupResultInput } from '../domain/vf-followup-worker-input.js';
+import { parseVfReviewSnapshot, type VfReviewSnapshotBody } from '../domain/vf-review-snapshot.js';
 
 const digest = 'a'.repeat(64);
 const id = '5f56a27f-3f14-44e1-9a2a-7839445a4728';
@@ -40,7 +40,11 @@ const referenceSecrets = {
 const remerge = { followupId: id, attemptNo: 1, baseVerdictRevision: 'rev:0' };
 
 type Case = [label: string, body: unknown, accepted: boolean];
-type ServerOnlyCase = [label: string, body: unknown, path: (string | number)[], code: 'secret_detected' | 'too_long'];
+type ServerOnlyCase = [label: string, body: unknown, path: (string | number)[], code: 'secret_detected'];
+// The server's Zod is 3 and the SDK's is 4, so the SDK output type is read from the schema type itself.
+type SdkOutput<T> = T extends { _output: infer O } ? O : never;
+type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : false;
+
 const suites: {
   name: string;
   server: (body: unknown) => { success: boolean; fields?: { path: (string | number)[]; code: string }[] };
@@ -150,6 +154,11 @@ const suites: {
       ['stable key target over 200 code points', withItem({ stableKey: { ...stableKey, target: '😀'.repeat(201) } }), false],
       ['stable key target with the key separator', withItem({ stableKey: { ...stableKey, target: 'a|b' } }), false],
       ['stable key target with a line break', withItem({ stableKey: { ...stableKey, target: 'a\nb' } }), false],
+      // Both edges of the artifact's control class `\u0000-\u001f\u007f-\u009f\u2028\u2029`, equal to the server's `[\p{Cc}\p{Zl}\p{Zp}]`.
+      ...['\u007f', '\u0085', '\u009f', '\u2029'].map((control): Case => [
+        `stable key target with U+${control.charCodeAt(0).toString(16).padStart(4, '0')}`, withItem({ stableKey: { ...stableKey, target: 'a' + control + 'b' } }), false,
+      ]),
+      ['stable key target with a non-breaking space (outside the class)', withItem({ stableKey: { ...stableKey, target: 'a\u00a0b' } }), true],
       ['stable key with unknown key', withItem({ stableKey: { ...stableKey, scope: 'x' } }), false],
       ['stable keys sharing a check ID with different targets', {
         ...snapshot, items: [
@@ -177,11 +186,12 @@ const suites: {
       ['empty file reference', withItem({ logRefs: [{ ...logRef, fileRef: '' }] }), false],
       ['file reference over 1024 code points', withItem({ logRefs: [{ ...logRef, fileRef: 'f'.repeat(1025) }] }), false],
       ['file reference with a line break', withItem({ logRefs: [{ ...logRef, fileRef: 'a\nb' }] }), false],
+      ['file reference with U+0085', withItem({ logRefs: [{ ...logRef, fileRef: 'a\u0085b' }] }), false],
+      ['file reference with U+009F', withItem({ logRefs: [{ ...logRef, fileRef: 'a\u009fb' }] }), false],
       ['file reference with NUL', withItem({ logRefs: [{ ...logRef, fileRef: 'a\0b' }] }), false],
       ['rationale with a line break', withItem({ recommendation: { ...recommendation, rationale: 'a\nb' } }), false],
       ['rationale with a lone surrogate', withItem({ recommendation: { ...recommendation, rationale: 'a\ud800b' } }), false],
       ['empty first snapshot', { ...snapshot, items: [] }, true],
-      ['first snapshot with items', snapshot, true],
       ...VF_REVIEW_KINDS.map((reviewKind): Case => [
         `reviewKind ${reviewKind}`, { ...snapshot, items: [{ ...item, reviewKind }] }, true,
       ]),
@@ -225,6 +235,9 @@ const suites: {
         ];
       }),
       ['stableKey.target secret', withItem({ stableKey: { ...stableKey, target: secret } }), ['items', 0, 'stableKey', 'target'], 'secret_detected'],
+      ['stableKey.checkId secret', withItem({ stableKey: { ...stableKey, checkId: secret } }), ['items', 0, 'stableKey', 'checkId'], 'secret_detected'],
+      ['recommendation.checks[0].checkId secret', withItem({ recommendation: { ...recommendation, checks: [{ checkId: secret, expected: 'x' }] } }), ['items', 0, 'recommendation', 'checks', 0, 'checkId'], 'secret_detected'],
+      ['recommendation.similarCases[0].itemId secret', withItem({ recommendation: { ...recommendation, similarCases: [{ kind: 'vf_item', requestId: id, itemId: secret }] } }), ['items', 0, 'recommendation', 'similarCases', 0, 'itemId'], 'secret_detected'],
       ['recommendation.rationale secret', withItem({ recommendation: { ...recommendation, rationale: secret } }), ['items', 0, 'recommendation', 'rationale'], 'secret_detected'],
       ['recommendation.rationale with a VF apply-claim pattern only', withItem({ recommendation: { ...recommendation, rationale: 'ap_abcdefghijklmnop' } }), ['items', 0, 'recommendation', 'rationale'], 'secret_detected'],
       ['recommendation.checks[0].expected secret', withItem({ recommendation: { ...recommendation, checks: [{ checkId: 'R1', expected: secret }] } }), ['items', 0, 'recommendation', 'checks', 0, 'expected'], 'secret_detected'],
@@ -260,4 +273,10 @@ it('keeps the SDK snapshot vocabulary equal to feature-shared', () => {
   expect([...item.reviewState.options].sort()).toEqual([...VF_REVIEW_STATES].sort());
   expect([...recommendedClass.options].sort()).toEqual([...VF_RECOMMENDATION_CLASSES].sort());
   expect([...role.options].sort()).toEqual([...VF_LOG_REF_ROLES].sort());
+});
+
+it('keeps the SDK field set equal to the server body types', () => {
+  // Checked by `tsc`: a field added, removed, renamed or made optional on either side fails typecheck.
+  expectTypeOf<Equal<SdkOutput<typeof vfReviewSnapshotInputSchema>, VfReviewSnapshotBody>>().toEqualTypeOf<true>();
+  expectTypeOf<Equal<SdkOutput<typeof vfFollowupResultInputSchema>, VfFollowupResultInput>>().toEqualTypeOf<true>();
 });

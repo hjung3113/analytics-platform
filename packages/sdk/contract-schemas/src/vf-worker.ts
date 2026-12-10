@@ -22,6 +22,8 @@ const LOG_REF_MAX = 10;
 const LOG_REF_FILE_REF_MAX = 1024;
 
 const CAPABILITY_DESCRIPTION = 'Capability declaration. Only the boolean true declares it; an absent field or any other value is accepted and leaves it undeclared.';
+// `decisionProvenance` is accepted and ignored by the server today; it reads `carriedDecisions` and `engineProfiles`.
+const DECISION_PROVENANCE_DESCRIPTION = 'Declaration field. The server accepts this field and ignores it today: it reads `carriedDecisions` and `engineProfiles`. Only the boolean true declares it; an absent field or any other value is accepted and leaves it undeclared.';
 /**
  * The body of `POST /vf-followups/claim` (#3525). Not strict, like the queue claim: the server reads `engineProfiles`
  * (the queue claim's rules) and `carriedDecisions`, and ignores every other field. A capability is declared only by the
@@ -31,7 +33,7 @@ const CAPABILITY_DESCRIPTION = 'Capability declaration. Only the boolean true de
  */
 export const vfFollowupClaimInputSchema = z.object({
   engineProfiles: validationClaimInputSchema.shape.engineProfiles,
-  decisionProvenance: z.unknown().optional().meta({ description: CAPABILITY_DESCRIPTION }),
+  decisionProvenance: z.unknown().optional().meta({ description: DECISION_PROVENANCE_DESCRIPTION }),
   carriedDecisions: z.unknown().optional().meta({
     description: `${CAPABILITY_DESCRIPTION} The server reads this declaration: a claim without it does not receive an apply that holds a carried decision.`,
   }),
@@ -153,8 +155,9 @@ const reviewItem = z.strictObject({
     allOf: [
       {
         if: { properties: { reviewState: { const: 'hold' } } },
-        then: { required: ['holdReasonCode'] },
-        else: { not: { required: ['holdReasonCode'] } },
+        // `properties` next to `required` keeps a validator that enforces Ajv `strictRequired` compiling; it adds no constraint.
+        then: { required: ['holdReasonCode'], properties: { holdReasonCode: {} } },
+        else: { not: { required: ['holdReasonCode'], properties: { holdReasonCode: {} } } },
       },
       {
         if: { properties: { itemKind: { const: 'single' } } },
