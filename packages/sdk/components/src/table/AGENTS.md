@@ -24,7 +24,7 @@ Reject invalid URL values; never repair them (06 §6).
 
 ### Quick search, toolbar, size, groups
 
-- Use `compact` for helper tables that share the title and count band, collect table actions under `⋯`, and omit a one-page pager. For caller-owned pagination, pass controls only when navigation is available. See [Components §15](../../../../../docs/contract/components.md#15-platform-data-table-contract).
+- Use `compact` for helper tables that share the title and count band, collect table actions under `⋯`, and omit a one-page pager. For caller-owned pagination, pass controls only when navigation is available. See [Components §15](../../../../../docs/contract/components/15-01-static-table-selection.md#15-platform-data-table-contract).
 - Draw only server `groups`; the table never groups or sums. "(이어서)" follows server `PageGroup.continued` only (never guess by count).
 
 ### Export and copy

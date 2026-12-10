@@ -35,6 +35,7 @@ export const CODE_READS_MD = [
   /^\.github\/pull_request_template\.md$/, // pr-guard self-test: the template carries every fixed section (#3745)
   /^DESIGN\.md$/, // storybook design-sources test: quoted design rules
   /^docs\/adr\/(0058-analysis-chart-spec-union|0064-topn-bar-and-lane-timeline|0121-ordered-interval-track-sdk-piece|0175-chart-selection-feeds-next-analysis)\.md$/, // storybook design-sources test: quoted ADRs
+  /^docs\/contract\//, // storybook design-sources and guidance tests: quoted contract rules
   /^\.agents\/conductor\/conductor\.json$/, // pr-guard self-test and review row: lanes.tier_full_regex (#3746); .agents/ is docs-only
 ];
 const docsOnly = (file) => DOCS_ONLY.test(file) && !CODE_READS_MD.some((pattern) => pattern.test(file));
@@ -122,6 +123,9 @@ export function serverChanged({ event, files }, cwd) {
   return String(files.some((file) => {
     if (inputs.some((pattern) => matchesGlob(file, pattern))) return true;
     if (docsOnly(file)) return false;
+    // Markdown outside every workspace is read by API tests only through a declared input, so the CODE_READS_MD entries
+    // that feed other packages' tests (Storybook quotes the contract) do not reach the API suite.
+    if (DOCS_ONLY.test(file) && !inDir(file, byDir.keys())) return false;
     if (inDir(file, serverDirs)) return true;
     // Only workspace files and the isolated intro site can be ruled out by the graph. Unknown trees run integration.
     return !inDir(file, byDir.keys()) && !file.startsWith('site/');
@@ -296,6 +300,9 @@ function selfTest() {
   ]) check(`server: pr ${f} → true`, server('pull_request', [f]), T);
   for (const f of ['packages/sdk/ui/src/a.tsx', 'menus/mars/hw-time/src/a.tsx', 'menus/mars/hw-time/package.json', 'menus/mars/hw-time/CHANGELOG.md', 'docs/INDEX.md']) {
     check(`server: pr ${f} → false`, server('pull_request', [f]), F);
+  }
+  for (const f of ['docs/contract/kernel.md', 'docs/contract/components/13-10-05-component-notes.md']) {
+    check(`contract-only pr ${f} → code=true server=false`, [pr([f]).code, server('pull_request', [f])], [T, F]);
   }
   check('server: mixed diff → true', server('pull_request', ['packages/sdk/ui/src/a.tsx', 'menus/log-dev/log-knowledge/src/endpoints.ts']), T);
   check('server: unknown diff → true', server('pull_request', null), T);

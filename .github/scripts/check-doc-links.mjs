@@ -27,8 +27,11 @@
 //     inline code spans, symlinked *.md files (they duplicate their target).
 //   - every Markdown file under docs/contract/ is at most 20 KB, index files included (#4007).
 //   - every docs/contract/<name>/*.md § file is linked from its index docs/contract/<name>.md (#4007).
+//   - every Markdown file under docs/contract/ has no physical line over 1000 characters (a line tools and diffs show whole;
+//     the cap bounds a line, not a rule) and no calendar date that stands alone as a word outside a fenced block. A date passes
+//     only as part of a name (an anchor slug or a file name, in code or plain text) or on a line inside a top-level fence (#4014).
 //
-// Exit status: 0 = no broken links, 1 = at least one broken link/anchor or oversized contract file, 2 = usage / git error.
+// Exit status: 0 = no broken links, 1 = at least one broken link/anchor, oversized contract file, long line or calendar date, 2 = usage / git error.
 
 import { execFileSync } from 'node:child_process';
 import { lstatSync, readFileSync, existsSync } from 'node:fs';
@@ -37,6 +40,11 @@ import { isVendored, LOCAL_SCRATCH, scanLines } from './lib/markdown.mjs';
 
 const CONTRACT_DIR = 'docs/contract/';
 const CONTRACT_FILE_LIMIT_BYTES = 20 * 1024; // a brief can name a part an agent reads whole
+// Tools (editors, diffs, grep by line) show a line whole; long lines were where decision history collected. It bounds a line, not a rule.
+const CONTRACT_LINE_LIMIT_CHARS = 1000;
+// A contract states its rules; the date a rule was decided is history (ADRs and git carry it). A date that stands alone as a word is a
+// date; one glued to a name by `-`, `_`, `/` or `#` is an anchor slug or a file path, and a fenced line is code.
+const CALENDAR_DATE = /(?<![-/#_])20\d\d-\d\d-\d\d(?![-_][\p{L}\p{N}])/u;
 
 const DEFAULT_EXCLUDES = [
   'docs/adr/history/feedbackops/', // frozen FO decisions retain original relative links
@@ -221,6 +229,13 @@ function main() {
     const index = `docs/contract/${m[1]}.md`;
     const row = new RegExp(`\\]\\(${m[1]}\\/${m[2].replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\.md(?:#[^)]*)?\\)`);
     if (!tracked.has(index) || !row.test(readFileSync(path.join(root, index), 'utf8'))) broken.push({ file: index, line: null, target: file, reason: `not listed in ${index}` });
+  }
+  for (const file of contractFiles.filter((p) => /\.md$/i.test(p))) {
+    for (const { line, text, inFence } of scanLines(readFileSync(path.join(root, file), 'utf8'))) {
+      if (text.length > CONTRACT_LINE_LIMIT_CHARS) broken.push({ file, line, target: `line ${line} (${text.length} characters)`, reason: `over the ${CONTRACT_LINE_LIMIT_CHARS}-character limit for ${CONTRACT_DIR}` });
+      const date = inFence ? null : CALENDAR_DATE.exec(text);
+      if (date) broken.push({ file, line, target: date[0], reason: `calendar date in body text of a ${CONTRACT_DIR} file` });
+    }
   }
   for (const file of mdFiles) {
     const abs = path.join(root, file);

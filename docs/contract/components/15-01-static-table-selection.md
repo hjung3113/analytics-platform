@@ -1,10 +1,10 @@
 ## 15. Platform Data Table Contract
 
-선언형 페이지 조건 레이어는 §13의 페이지 키 편집기다(Candidate, #2339). 표 열 필터·패널 필터와 별개이며 그 상태를 지우지 않는다. 기존 `PageFilterBar` 소비자를 자동 이관하지 않는다.
+선언형 페이지 조건 레이어는 §13의 페이지 키 편집기다(Candidate). 표 열 필터·패널 필터와 별개이며 그 상태를 지우지 않는다. 기존 `PageFilterBar` 소비자를 자동 이관하지 않는다.
 
 Table은 플랫폼 핵심 UI다.
 
-### Static Table selection (#2192)
+### Static Table selection
 
 표의 `ColumnFilter[]`·FilterLine은 아래 표 필터 계약을 따른다. 페이지 선언 범주를 편집하는 `PageConditionCategories`(§13)는 이 모델이나 표 툴바를 대체하지 않는다.
 

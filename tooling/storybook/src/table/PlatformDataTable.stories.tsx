@@ -18,7 +18,7 @@ const meta = {
     docs: {
       subtitle: '@ap/components · packages/sdk/components/src/table/PlatformDataTable.tsx',
       page: guidedPage(
-        [['docs/contract/components.md', '숫자는 오른쪽 정렬하고'], ['DESIGN.md', '표 헤더와 PlatformDataTable의 정렬 버튼은'], ['docs/contract/components.md', '표 소유 내보내기(#173)']],
+        [['docs/contract/components.md', '숫자는 오른쪽 정렬하고'], ['DESIGN.md', '표 헤더와 PlatformDataTable의 정렬 버튼은'], ['docs/contract/components.md', '표 소유 내보내기']],
         [['DESIGN.md', '색만으로 현재 위치·성공·실패 전달'], ['DESIGN.md', 'unknown을 0으로 만들거나']],
       ),
     },

@@ -9,19 +9,19 @@
 
 | § | 제목 | 파일 |
 | --- | --- | --- |
-| §7 | 7. Application Shell | <a id="7-application-shell"></a>[07-application-shell.md](layout/07-application-shell.md) |
-| §8 | 8. Shell Slots | <a id="8-shell-slots"></a>[08-00-shell-slots.md](layout/08-00-shell-slots.md) |
+| §7 | 7. Application Shell | [07-application-shell.md](layout/07-application-shell.md) |
+| §8 | 8. Shell Slots | [08-00-shell-slots.md](layout/08-00-shell-slots.md) |
 |  | 8. Shell Slots — 막힌 자리 신청 슬롯 `accessRequest` | [08-00-access-request-slot.md](layout/08-00-access-request-slot.md) |
 | §8 (1) | 이유 | [08-01-reason.md](layout/08-01-reason.md) |
 | §12 | 12. Canonical Page Archetypes | [12-00-page-archetypes.md](layout/12-00-page-archetypes.md) |
 | §12.1 | 12.1 Overview | [12-01-overview.md](layout/12-01-overview.md) |
-| §12.2 | 12.2 Analysis Workspace | <a id="122-analysis-workspace"></a>[12-02-analysis-workspace.md](layout/12-02-analysis-workspace.md) |
+| §12.2 | 12.2 Analysis Workspace | [12-02-analysis-workspace.md](layout/12-02-analysis-workspace.md) |
 | §12.3 | 12.3 Management | [12-03-management.md](layout/12-03-management.md) |
 | §12.4 | 12.4 Catalog | [12-04-catalog.md](layout/12-04-catalog.md) |
 | §12.5 | 12.5 Workflow | [12-05-workflow.md](layout/12-05-workflow.md) |
-| §12.6 | 12.6 pageType의 현재 계약과 레이아웃 슬롯 (#104, #156) | [12-06-pagetype-contract-and-layout-slots.md](layout/12-06-pagetype-contract-and-layout-slots.md) |
+| §12.6 | 12.6 pageType의 현재 계약과 레이아웃 슬롯 | [12-06-pagetype-contract-and-layout-slots.md](layout/12-06-pagetype-contract-and-layout-slots.md) |
 | §12.7 | 12.7 드릴다운 레이아웃 (Decided, ADR-0025) | [12-07-drilldown-layout.md](layout/12-07-drilldown-layout.md) |
-| §12.8 | 12.8 PanelWorkspace (Decided, ADR-0067 결정 3–9·18–22) | <a id="128-panelworkspace-decided-adr-0067-결정-391822"></a>[12-08-panelworkspace.md](layout/12-08-panelworkspace.md) |
+| §12.8 | 12.8 PanelWorkspace (Decided, ADR-0067 결정 3–9·18–22) | [12-08-panelworkspace.md](layout/12-08-panelworkspace.md) |
 |  | 12.8 PanelWorkspace — 도구줄 또는 호스트 명령 | [12-08-toolbar-and-panel-removal.md](layout/12-08-toolbar-and-panel-removal.md) |
 |  | 12.8 PanelWorkspace — 로컬 선호 | [12-08-layout-preferences.md](layout/12-08-layout-preferences.md) |
 |  | 12.8 PanelWorkspace — 높이 방식 | [12-08-height-mode.md](layout/12-08-height-mode.md) |

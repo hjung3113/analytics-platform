@@ -1,4 +1,4 @@
-### 범주 차트의 Top N과 기타 (#2742)
+### 범주 차트의 Top N과 기타
 
 - `categoryTopN: CategoryTopN`은 `AnalysisChartFrame`의 세로·가로 범주 막대와 `AnalysisChart`의 `topNBar`·`donut`·`pareto` spec에서 사용한다. 생략하면 종류별 기본 동작을 유지한다. 지정하면 `topN`·`maxSlices`·`maxItems`보다 우선한다. `count`는 기타를 제외한 표시 범주 수이며 양의 안전 정수여야 한다. 유효하지 않으면 개발 진단 후 기존 동작을 사용한다.
 - `sortBy`의 기본은 `'value'`다. `direction: 'top'`(기본)은 큰 값부터, `'bottom'`은 작은 값부터 표시한다. 동점은 입력 순서대로, 측정값 없는 범주는 양방향 모두 뒤에 둔다. `sortBy: 'original'`은 입력 순서의 처음(`top`) 또는 끝에서부터(`bottom`) 고른다.

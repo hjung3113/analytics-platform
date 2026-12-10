@@ -2,7 +2,7 @@
 
 상태: **Decided (2026-11-29)**
 - 결정자: 소유자 — [#1869](https://github.com/hjung3113/analytics-platform/issues/1869), 시안 A.
-- 계약: [Kernel §6.4·§11](../contract/kernel.md), [공유 링크와 VOC 재현 링크](../contract/cross-menu-links.md#공유-링크와-voc-재현-링크-decided-961-노드-961f-1869).
+- 계약: [Kernel §6.4·§11](../contract/kernel.md), [공유 링크와 VOC 재현 링크](../contract/cross-menu-links.md#공유-링크와-voc-재현-링크-decided).
 
 ## 포트와 권한
 

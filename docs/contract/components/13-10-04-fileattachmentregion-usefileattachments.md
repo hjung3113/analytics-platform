@@ -1,4 +1,4 @@
-#### FileAttachmentRegion / useFileAttachments (#3808)
+#### FileAttachmentRegion / useFileAttachments
 
 - `FileAttachmentRegion`은 데이터 파일의 «첨부» 섹션에 `FileAttachButton`과 업로드 행, 파일 링크·크기·미리보기·삭제를 배치한다. 호출자는 파일 목록과 읽기 수명, `canAttach`·`canDelete`, 업로드 차단 사유, 삭제 안내와 연결 실패 문구를 넘긴다. `renderMetadata`는 파일별 작성자·시각 표시 자리다. `status`에는 목록의 읽기·오류·더 보기 상태를 넣는다. `appearance="card"`는 테두리와 제목 옆 파일 수를 표시한다.
 - `useFileAttachments`는 업로드가 끝난 순서로 `linkFile(id)`를 한 번에 하나씩 호출한다. 연결에 실패하면 파일별 재시도를 표시한다. 응답이 같은 요청의 `retry`를 제공하면 그 요청을 다시 보낸다. 연결 성공 시 선택 `onLinked`를 호출한다. 목록 재조회 중에도 훅을 살려 두고 대상·세션·Scope가 바뀌면 새로 마운트한다. `deleteFile(id, reason)`은 사유를 입력한 뒤 호출하고, 서버의 `reason` 오류는 입력 칸에 표시한다.

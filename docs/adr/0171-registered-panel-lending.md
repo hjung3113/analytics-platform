@@ -6,7 +6,7 @@
 
 ## 결정
 
-- 받는 메뉴가 `MenuMeta.lentPanels`에 원본과 입력 연결을 선언한다. 입력에 이름을 붙여 연결하면 원본이 필수 입력을 추가할 때 조립 시점에 빠진 연결을 찾을 수 있다. 조회 입력과 표시 입력의 형식은 [Kernel §5 패널 빌려주기](../contract/kernel/05-01-panel-declaration.md#패널-빌려주기-s2-2490)를 따른다.
+- 받는 메뉴가 `MenuMeta.lentPanels`에 원본과 입력 연결을 선언한다. 입력에 이름을 붙여 연결하면 원본이 필수 입력을 추가할 때 조립 시점에 빠진 연결을 찾을 수 있다. 조회 입력과 표시 입력의 형식은 [Kernel §5 패널 빌려주기](../contract/kernel/05-01-panel-declaration.md#패널-빌려주기-s2)를 따른다.
 - 원본과 받는 메뉴를 Menu Registry에서 함께 검증한다. 권한은 받는 메뉴, 원본 메뉴, 원본 패널 엔드포인트에서 요구하는 권한 전부다. 필수 입력 확인과 권한 판정은 순수 verdict로도 제공한다. 렌더링 경계에서 공간 권한과 검증된 Scope를 확인한 뒤 원본을 마운트하므로, 허용되지 않은 패널은 조회를 시작할 수 없다.
 - 각 원본 엔드포인트가 받는 메뉴에서 요구하는 Scope와 현재 적용 중인 전역 제약을 전달해야 다른 데이터 범위가 열리지 않는다. 현재 적용 중인 값에는 명시 공집합도 포함된다. Selection으로만 명시적 부분집합을 넘길 수 있다. 받는 메뉴가 적용한 값을 보존하기 위해 원본에는 연결된 값만 읽는 화면 경계를 제공한다. 출력은 받는 메뉴가 `outputs`로 선언한 자기 분석 선택 키에만 쓸 수 있다([ADR-0176](0176-user-analysis-menu-one-definition-two-homes.md), #2763). 그 밖의 원본 URL·Context·초안 쓰기는 효력이 없고 헤더 동작은 받는 메뉴의 화면 경계에서 실행된다.
 - 앱은 [ADR-0128](0128-app-joins-menus-for-embedded-bodies.md)의 조립 방식으로 제한된 서브패스에서 원본 구현을 등록한다. 원본은 선택 함수 `accepts`로 실제로 읽을 수 있는 입력 조합을 선언한다. 받는 메뉴의 사유와 마운트 여부가 어긋나지 않도록 `useLentPanel`과 `LentPanel`이 같은 판정을 쓴다.
@@ -17,4 +17,4 @@
 - 받는 메뉴에서 원본 메뉴를 직접 import하면 앱의 메뉴 조립과 접근 판정을 건너뛴다. 같은 패널을 여러 메뉴가 쓸 때 의존 관계도 함께 늘어난다.
 - 받는 메뉴가 조회와 차트 구현을 따로 가지면 원본의 권한, 조회 입력, 판정선 규칙을 함께 유지해야 한다. 등록된 원본과 그 엔드포인트를 재사용하면 한 곳에서 관리할 수 있다.
 
-조회 계약과 등록 오류는 [Kernel의 패널 선언](../contract/kernel/05-01-panel-declaration.md#패널-빌려주기-s2-2490)을 따른다. 원본 화면으로 이동할 때는 [메뉴 간 Context 링크](../contract/cross-menu-links.md#22-cross-menu-context-link)를 사용한다.
+조회 계약과 등록 오류는 [Kernel의 패널 선언](../contract/kernel/05-01-panel-declaration.md#패널-빌려주기-s2)을 따른다. 원본 화면으로 이동할 때는 [메뉴 간 Context 링크](../contract/cross-menu-links.md#22-cross-menu-context-link)를 사용한다.

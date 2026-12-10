@@ -732,7 +732,7 @@ _Avoid_: 커스텀 그룹 — 이 묶음의 옛 이름이다. 커스텀 조회 �
 _Avoid_: Selection — 설비 선택(`selectedEquipmentIds`)이다. 전역 기간과 설비 선택은 분석 선택이 아니라 명시 동작으로만 바뀐다.
 
 **분석 선택 칩** (칩 구역 `AnalysisSelectionChipZone`):
-접힌 조회 조건 줄(과 보드 칸)에 현재 분석 선택의 차원과 값을 보여 주는 칩. 선택을 편집하거나 지울 수 있고, ⋯에서 다음 분석 동작을 연다([Components §13](docs/contract/components/13-01-page-condition-layer.md#13-shared-component-layers), [Chart §16](docs/contract/chart/16-12-analysis-selection-feed.md#분석-선택-전달-decided-adr-0175-2732)).
+접힌 조회 조건 줄(과 보드 칸)에 현재 분석 선택의 차원과 값을 보여 주는 칩. 선택을 편집하거나 지울 수 있고, ⋯에서 다음 분석 동작을 연다([Components §13](docs/contract/components/13-01-page-condition-layer.md#13-shared-component-layers), [Chart §16](docs/contract/chart/16-12-analysis-selection-feed.md#분석-선택-전달-decided-adr-0175)).
 
 **도착 칩**:
 다음 메뉴로 전달된 분석 선택을 목적지에서 보여 주는 칩. 표시할 출처는 [메뉴 간 링크 계약](docs/contract/cross-menu-links.md)이 정한다.
@@ -744,7 +744,7 @@ _Avoid_: Selection — 설비 선택(`selectedEquipmentIds`)이다. 전역 기�
 연속된 주 화면 방문에서 Kernel이 확인한 출발 화면의 기록으로, 복귀 표시의 근거다. 전달된 선택의 출처가 확인되면 도착 칩에도 쓴다([메뉴 간 링크 계약](docs/contract/cross-menu-links.md)).
 
 **다음 분석** (`nextAnalysis`):
-현재 분석 선택에서 이어 갈 동작을 고르는 줄. 차트가 출력을 연결하면 그 패널 아래 줄과 분석 선택 칩의 ⋯에서 조건에 맞는 나누기·새 패널·다른 분석·조건으로를 제공한다([Chart §16](docs/contract/chart/16-12-analysis-selection-feed.md#분석-선택-전달-decided-adr-0175-2732)).
+현재 분석 선택에서 이어 갈 동작을 고르는 줄. 차트가 출력을 연결하면 그 패널 아래 줄과 분석 선택 칩의 ⋯에서 조건에 맞는 나누기·새 패널·다른 분석·조건으로를 제공한다([Chart §16](docs/contract/chart/16-12-analysis-selection-feed.md#분석-선택-전달-decided-adr-0175)).
 _Avoid_: 동작 막대 — #2734 초기 명세의 설명이다.
 
 **분석 데이터셋** (`AnalysisDataset`):
@@ -785,7 +785,7 @@ _Avoid_: 나누기 — «다음 분석»에서 한 단계 아래로 드릴하는
 숫자 서식의 소수 자리. 자동은 차트가 정한다.
 
 **패널 설정** (서랍, en `Panel settings`, 코드 `PanelSettingsDrawer`):
-패널 ⋯(머리줄을 공유하는 단일 차트는 «더보기»)의 «패널 설정»으로 여는 오른쪽 서랍. 설정으로 만든 차트 패널은 **매핑**·**모양**·**연결** 구역을, 코드로 만든 패널은 **연결**만 고친다(소유자 2026-11-25 «ㅇㅋ 추천대로», 2026-11-26 시안 A, #2762, [Components](docs/contract/components/13-18-panelsettingsdrawer.md#panelsettingsdrawer-decided-2762)).
+패널 ⋯(머리줄을 공유하는 단일 차트는 «더보기»)의 «패널 설정»으로 여는 오른쪽 서랍. 설정으로 만든 차트 패널은 **매핑**·**모양**·**연결** 구역을, 코드로 만든 패널은 **연결**만 고친다(소유자 2026-11-25 «ㅇㅋ 추천대로», 2026-11-26 시안 A, #2762, [Components](docs/contract/components/13-18-panelsettingsdrawer.md#panelsettingsdrawer-decided)).
 
 **매핑** (패널 설정 구역, en `Mapping`):
 차트 패널의 종류를 고르고 칸(**지표**·**기준**)에 필드를 놓는 구역. X축은 종류가 정한다. 칸 줄과 필드 선반에서 누르기·키보드·끌기가 같은 결과를 낸다(소유자 2026-11-26 A안, #2762·#2917).
@@ -803,7 +803,7 @@ _Avoid_: 나누기 — «다음 분석»에서 한 단계 아래로 드릴하는
 설정으로 만드는 차트가 그리는 값. 메뉴가 `chartFields`에 선언하고, 1단계는 차트 하나에 지표 하나다(소유자 2026-11-25 «ㅇㅋ 추천대로», #2761). 버전이 있는 지표(지표 버전)에서 온 값은 **공식 지표** 배지를 단다.
 
 **작은 다중 차트** (`SmallMultiplesGrid`):
-설비처럼 많은 대상을 같은 축의 작은 차트 칸으로 나란히 비교하는 격자([Chart §16](docs/contract/chart/16-06-smallmultiplesgrid.md#작은-다중-차트-smallmultiplesgrid-2740), #2740).
+설비처럼 많은 대상을 같은 축의 작은 차트 칸으로 나란히 비교하는 격자([Chart §16](docs/contract/chart/16-06-smallmultiplesgrid.md#작은-다중-차트-smallmultiplesgrid), #2740).
 
 **기준선** / **기준 띠** (`referenceMarks`):
 직교 축 위에 목표·한계 같은 값을 선이나 구간으로 그린 표시. 차트 **기준**(갈라 보는 차원)이나 드릴의 **나누기 기준**과 다르다([Chart §16](docs/contract/chart.md), #2741).

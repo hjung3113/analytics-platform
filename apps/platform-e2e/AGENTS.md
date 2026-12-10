@@ -27,7 +27,7 @@ Boots the assembled app (`apps/platform-web`, mock adapter) in a browser and che
 - Before continuing after scrolling a table to the end, wait until row height is stable (two equal reads on consecutive `expect.poll` iterations, never a fixed sleep).
 - To drag after zoom: move the pointer to an empty spot over the figure first, wheel-zoom (a pointer outside the figure does not zoom), drag with press → several move steps → release, then compare the tick strip at the same spot.
 - Drag-and-drop: use press → several move steps → release. Wait for `panesLoaded` first (indicator visible, no busy skeletons); replacing a target during the drag loses the drop under CI throttling.
-- Workspace height mode (#686, #3548). Poll the stored v2 record with `expect.poll` until `layout.mode` and `layout.rows[].px` match. Follow the [workspace key and scope index rules](../../docs/contract/layout.md#128-panelworkspace-decided-adr-0067-결정-391822) to select the record. A narrow panel can still fix row px. Seed a `2x1` sheet when testing stacking in a board cell so it has room.
+- Workspace height mode (#686, #3548). Poll the stored v2 record with `expect.poll` until `layout.mode` and `layout.rows[].px` match. Follow the [workspace key and scope index rules](../../docs/contract/layout/12-08-panelworkspace.md#128-panelworkspace-decided-adr-0067-결정-391822) to select the record. A narrow panel can still fix row px. Seed a `2x1` sheet when testing stacking in a board cell so it has room.
 - Sequential Tab loops use a generous cap (300) plus a reach assertion. On failure, read the error-context snapshot for the focus position first (#356).
 
 ## Running and reporting

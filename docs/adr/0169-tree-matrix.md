@@ -3,7 +3,7 @@
 상태: **Decided (2026-11-18)**.
 - 결정자: 사용자 — #2434, #1768.
 
-한 단계 서버 그룹을 갖는 `PlatformDataTable`에 여러 단계 트리·행 전체 그룹 표면·셀 단위 2차원 선택을 덧붙이면 표의 행 선택·쪽 넘김·접근성 의미가 달라진다. 새 부품은 선택 사용이며 기존 표를 고치지 않는다. 세부 행동·타입·접근성의 소유 문서는 [Components §13 TreeMatrix](../contract/components/13-11-treematrix.md#treematrix--서버-윈도-트리-행렬-decided-adr-0169-1768)다.
+한 단계 서버 그룹을 갖는 `PlatformDataTable`에 여러 단계 트리·행 전체 그룹 표면·셀 단위 2차원 선택을 덧붙이면 표의 행 선택·쪽 넘김·접근성 의미가 달라진다. 새 부품은 선택 사용이며 기존 표를 고치지 않는다. 세부 행동·타입·접근성의 소유 문서는 [Components §13 TreeMatrix](../contract/components/13-11-treematrix.md#treematrix--서버-윈도-트리-행렬-decided-adr-0169)다.
 
 ## 결정
 
@@ -11,7 +11,7 @@
 - `@ap/contracts`에 축 중립 `MatrixNode`, `MatrixColumn`, `MatrixWindowQuery`, `MatrixWindow<N>`를 둔다. 브라우저에는 서버가 평탄화한 한 윈도만 전달하고 전체 필터 결과의 개수는 서버가 제공한다. 기존 필터 모델·editor·URL codec과 표 크기를 가져오되 표 파일은 바꾸지 않는다.
 - 활성화 제스처는 소비자 선언 `activateOn`이다. 기본은 Enter이며 click/doubleClick을 골라도 Enter는 항상 활성화한다. 모든 소비자에게 동등한 키보드 경로를 보장하려는 이유다. 선택·클릭으로 Global Context를 바꾸지 않는다.
 - 행별 강조는 값/범위 규칙, 채움 없는 점선, 일치 열의 합집합 좁히기를 제공한다. chart zoom과 같은 일시적 상태로 두고 URL·Saved View에 저장하지 않는다. 단계 순서와 필터는 소비자의 page key다.
-- 평면 엔터티를 행에 놓는 보기는 계층의 잎을 표의 열로 조립한다. 표에 열 가상화가 없으므로 DOM 크기, 머리글 가독성, 스크린리더 탐색을 고려한 열 한도는 소비자가 선언한다. 현행 조립 방식과 Configuration 한도는 [Components §13 TreeMatrix](../contract/components/13-11-treematrix.md#treematrix--서버-윈도-트리-행렬-decided-adr-0169-1768)를 따른다.
+- 평면 엔터티를 행에 놓는 보기는 계층의 잎을 표의 열로 조립한다. 표에 열 가상화가 없으므로 DOM 크기, 머리글 가독성, 스크린리더 탐색을 고려한 열 한도는 소비자가 선언한다. 현행 조립 방식과 Configuration 한도는 [Components §13 TreeMatrix](../contract/components/13-11-treematrix.md#treematrix--서버-윈도-트리-행렬-decided-adr-0169)를 따른다.
 
 ## Considered Options
 

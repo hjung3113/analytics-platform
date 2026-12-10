@@ -8,7 +8,7 @@
 
 ## 결정
 
-1. **규칙 12개와 조각을 [입력·수정 계약](../contract/components/13-19-00-input-edit-contract.md#입력수정-계약-decided-adr-0183-3764)에 둔다.** 새 화면은 규칙을 직접 구현하지 않고 조각(`FormSurface`, `InlineEdit` 계열, `useActionOutcome`, `PersonPicker` 등)을 쓴다. 규칙 3·5·7·10·11은 린트와 쓰기 면 계약 시험이 지키게 한다.
+1. **규칙 12개와 조각을 [입력·수정 계약](../contract/components/13-19-00-input-edit-contract.md#입력수정-계약-decided-adr-0183)에 둔다.** 새 화면은 규칙을 직접 구현하지 않고 조각(`FormSurface`, `InlineEdit` 계열, `useActionOutcome`, `PersonPicker` 등)을 쓴다. 규칙 3·5·7·10·11은 린트와 쓰기 면 계약 시험이 지키게 한다.
 2. **이미 있는 값은 읽는 자리에서 제자리로 고치고, 폼은 만들 때만 쓴다.** 짧은 값은 스스로 저장, 긴 글은 명시 저장(Ctrl/Cmd+Enter, 포커스 이탈은 저장도 닫기도 하지 않음). 저장은 기준 버전을 싣고, 낡은 저장은 글을 남긴 채 충돌 안내와 «내 내용으로 저장»을 낸다. 감사·버전은 메뉴의 기존 쓰기 경로가 그대로 맡는다(Q1 외 조각 결정).
 3. **서식은 읽는 사람으로 나눈다.** 작업 그룹 안 독자는 한 `document` 집합(현재 `voc-description` 집합 + 멘션)이고 `voc-description`·`internal-comment`·`comment`가 그것으로 풀린다. 새 소비자 표면 이름을 만들지 않는다(Q1 «넓힌다»). 작업 그룹 밖 독자(`public-update`, `reporter-reply`)는 `external`로 멘션 없이 좁게 두되 표와 코드 블록은 허용한다(Q6). 허용 목록은 보안 경계 하나이고, 자리마다 다른 것은 메뉴가 선언하는 표현(`toolbar: 'full' | 'compact'`)과 공급자 capability뿐이다.
 4. **서식 본문 저장은 칸마다 `*_rich` jsonb + 기존 `text` 평문 추출본이다.** 검색·발췌·유도 초안이 그대로 동작한다. 옛 행은 문단 문서로 읽는다. 표의 평문 추출은 셀 사이 탭, 행 사이 줄바꿈이다.
@@ -28,7 +28,7 @@
 
 ## 결과
 
-- 소유 문서: [입력·수정 계약](../contract/components/13-19-00-input-edit-contract.md#입력수정-계약-decided-adr-0183-3764), [DESIGN.md «입력 폼 화면»](../../DESIGN.md#입력-폼-화면), [상세 표면 계약 §20](../contract/components/20-detail-surface.md#20-detail-surface-contract)(드로어는 조회, 수정은 제자리).
+- 소유 문서: [입력·수정 계약](../contract/components/13-19-00-input-edit-contract.md#입력수정-계약-decided-adr-0183), [DESIGN.md «입력 폼 화면»](../../DESIGN.md#입력-폼-화면), [상세 표면 계약 §20](../contract/components/20-detail-surface.md#20-detail-surface-contract)(드로어는 조회, 수정은 제자리).
 - 이 ADR은 [ADR-0127](0127-sdk-rich-editor-extensions-and-inline-attachment-images.md)의 표면별 capability를 읽는 사람 기준 두 집합으로 좁힌다(편집기 확장 구조는 그대로). `comment`·`internal-comment` 표면이 넓어지는 것은 계약 변경이므로 SDK `changes/`와 서버 허용 목록(`feature/shared`, `contracts`)·`contract-schemas`가 함께 바뀐다.
 - 후속 구현은 #3764 작업 묶음(WP-1…14)으로 나뉜다. 각 묶음은 이 계약의 절을 인용하고 새 조각의 공개 API를 계약에 덧붙인다.
 

@@ -11,7 +11,7 @@
 - `platform-app`에 모여 있는 Kernel·UI·공통 컴포넌트·셸을 패키지로 나눈다. 메뉴는 **패키지 경계 밖에서** 선언만으로 얹히게 한다(06 §3: "플랫폼 기능은 개별 메뉴 import 관계를 알지 못해야 한다").
 - 새 메뉴를 만들 때 쓸 템플릿(생성기)의 모양을 정한다.
 - 서버는 mock을 유지한다(05 Decided). mock은 교체 가능한 어댑터 뒤로 숨긴다.
-- **범위 밖:** 시각 회귀(후속 PR). 업무 시스템 층의 현행 규칙은 [Kernel §9.1](../contract/kernel/09-information-architecture.md#91-업무-시스템-decided-2026-09-26)을 따른다. 기능 화면과 공용 코드는 `packages/feature/`에, 백엔드는 `apps/platform-api/`에 둔다. 모두 루트 pnpm workspace에 속한다. 플랫폼 코드는 UI primitive를 `@ap/ui`를 통해 소비한다.
+- **범위 밖:** 시각 회귀(후속 PR). 업무 시스템 층의 현행 규칙은 [Kernel §9.1](../contract/kernel/09-information-architecture.md#91-업무-시스템-decided)을 따른다. 기능 화면과 공용 코드는 `packages/feature/`에, 백엔드는 `apps/platform-api/`에 둔다. 모두 루트 pnpm workspace에 속한다. 플랫폼 코드는 UI primitive를 `@ap/ui`를 통해 소비한다.
 
 ## 3. 패키지 구성
 
@@ -154,7 +154,7 @@ const registry = createRegistry({ spaces: SPACES, groups: GROUPS, menus: [...hom
 - **route 충돌 없음:** 다른 메뉴의 정규 경로를 가로채는 패턴은 거부하며, 허용되는 별칭 중첩은 정적 세그먼트 우선으로 맞춘다. 상세 계약은 [06 §6.4](../contract/kernel/06-05-url-contract.md#64-url-계약-decided-필드명enum-문자열은-candidate).
 - 그룹마다 `primary` 정확히 하나(06 §5)
 - `pageKeys`가 전역 Context 키와 겹치지 않음(06 §6.1)
-- **공간:** 검증 규칙은 [06 §9.1](../contract/kernel/09-information-architecture.md#91-업무-시스템-decided-2026-09-26)과 [`packages/sdk/kernel/src/registry/registry.ts`](../../packages/sdk/kernel/src/registry/registry.ts)가 소유한다. 전역 유틸리티 그룹은 `space: null`이고, 그 외에는 등록된 공간만 허용한다.
+- **공간:** 검증 규칙은 [06 §9.1](../contract/kernel/09-information-architecture.md#91-업무-시스템-decided)과 [`packages/sdk/kernel/src/registry/registry.ts`](../../packages/sdk/kernel/src/registry/registry.ts)가 소유한다. 전역 유틸리티 그룹은 `space: null`이고, 그 외에는 등록된 공간만 허용한다.
 
 생성기는 manifest 뼈대, `pageType`별 06 §12 슬롯 뼈대(화면 슬롯은 12.6), 조회 선언·mock 핸들러, 테스트를 만들고 앱 등록 목록에 연결한다. 메뉴 템플릿이 Sidebar·Breadcrumb·권한 숨김을 직접 구현하지 못하게 하는 것은 06 §5 "금지" 목록을 lint로 옮겨 막는다(§6).
 

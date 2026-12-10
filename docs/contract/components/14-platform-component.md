@@ -13,7 +13,7 @@
 - Global Context
 - Permission Guard
 - Data Trust
-- Saved View Entry (§21 Decided, ADR-0092; 구현 #1011, mock 범위)
+- Saved View Entry (§21 Decided, ADR-0092)
 - Error / Empty / Loading
 
 ### 메뉴에서 생긴 도메인 패턴: 2개 이상 메뉴에서 확인 후 공통화
