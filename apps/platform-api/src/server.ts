@@ -1126,9 +1126,7 @@ export async function buildServer(opts: BuildServerOptions): Promise<FastifyInst
       ...(opts.logKnowledgeImport?.hooks ? { applyHooks: opts.logKnowledgeImport.hooks } : {}),
     }),
     improvementItemsContribution({ db: dbHandle.db, checkService, notify, ...(scopeResolver ? { scopeResolver } : {}) }),
-    logLifecycleContribution({ db: dbHandle.db, checkService, knowledgeLookup, entityLinks: entityLinksService, ruleCoverage, attachmentPreview, roundLogUploads: {
-      inspectRoundLogUploads: (...args) => attachmentsService.inspectRoundLogUploads(...args),
-    } }),
+    logLifecycleContribution({ db: dbHandle.db, checkService, knowledgeLookup, entityLinks: entityLinksService, ruleCoverage, attachmentPreview }),
     logExplorerContribution(logExplorerDeps),
     logRulesContribution({ db: dbHandle.db, checkService, knowledgeLookup }),
     investigationContribution({

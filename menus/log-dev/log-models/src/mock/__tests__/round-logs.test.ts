@@ -127,3 +127,38 @@ it.each(['initial', 'replayed'] as const)('keeps the %s receipt detached from in
   expect(await adapter.menuQuery({ endpoint: 'logLifecycle.roundDetail', params: { roundId: (opened.data as { roundId: string }).roundId }, context: {} }))
     .toMatchObject({ data: { sampleSet: { files: [{ fileRef: `${id}#received.gz`, sha256: entryHash }] } } });
 });
+
+it('inspects and opens a 1,000-entry batch and refuses a 1,001st entry in both paths', async () => {
+  resetLifecycle();
+  setRole('admin');
+  const { projectId } = stageLifecycleFixture({ noOpenRound: true });
+  const adapter = archiveAdapter();
+  const file = new Blob([new Uint8Array(gzipSync('line\n'))]);
+  // Stored ZIP with two entries, a.log and b.log, each containing one line.
+  const zip = new Blob([Uint8Array.from(Buffer.from(
+    'UEsDBBQAAAAAAAAAIQAORdhmBQAAAAUAAAAFAAAAYS5sb2dsaW5lClBLAwQUAAAAAAAAACEADkXYZgUAAAAFAAAABQAAAGIubG9nbGluZQpQSwECFAMUAAAAAAAAACEADkXYZgUAAAAFAAAABQAAAAAAAAAAAAAAgAEAAAAAYS5sb2dQSwECFAMUAAAAAAAAACEADkXYZgUAAAAFAAAABQAAAAAAAAAAAAAAgAEoAAAAYi5sb2dQSwUGAAAAAAIAAgBmAAAAUAAAAAAA', 'base64',
+  ))]);
+  const upload = async (archive: Blob, name: string) => {
+    const receipt = await adapter.uploadFile!({
+      file: archive, name, profile: 'log-archive', idempotencyKey: crypto.randomUUID(),
+    });
+    expect(receipt.outcome).toBe('ok');
+    return receipt.data!.id;
+  };
+  const accepted = await Promise.all(Array.from({ length: 998 }, () => upload(file, 'received.gz')));
+  accepted.push(await upload(zip, 'two.zip'));
+  const extra = await upload(file, 'extra.gz');
+  const inspect = (attachmentIds: string[]) =>
+    adapter.menuQuery({ endpoint: 'logLifecycle.roundLogInspect', params: { attachmentIds }, context: {} });
+  const open = (attachmentIds: string[]) => adapter.menuAction({
+    action: 'logLifecycle.roundOpen', input: { projectId, logUploads: { attachmentIds } }, context: {}, idempotencyKey: crypto.randomUUID(),
+  });
+  expect(await inspect(accepted)).toMatchObject({ data: { rows: accepted.map(attachmentId => ({ attachmentId, ok: true })) } });
+  const over = [...accepted, extra];
+  expect(await inspect(over)).toMatchObject({ data: { rows: [
+    ...accepted.map(attachmentId => ({ attachmentId, ok: true })),
+    { attachmentId: extra, ok: false, error: { code: 'log_total_too_large' } },
+  ] } });
+  expect(await open(over)).toMatchObject({ outcome: 'invalid', fieldErrors: [{ code: 'log_total_too_large' }] });
+  expect(await open(accepted)).toMatchObject({ outcome: 'ok' });
+}, 15_000);

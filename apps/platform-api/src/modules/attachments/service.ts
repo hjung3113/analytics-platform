@@ -23,13 +23,10 @@
 // connection), so we never persist a row that points at missing bytes; a
 // replay, conflict or failed transaction deletes the extra object.
 
-import { createHash, randomUUID } from 'node:crypto';
+import { randomUUID } from 'node:crypto';
 import { addAbortSignal, type Readable } from 'node:stream';
 
-import {
-  LOG_ARCHIVE_ENTRY_MAX_BYTES, LOG_ARCHIVE_MAX_BYTES, LOG_ARCHIVE_TOTAL_MAX_BYTES, ROUND_LOG_MAX_COMPRESSED_BYTES, ROUND_LOG_MAX_FILES,
-  roundLogUpload, type LogArchiveRefusal, type RoundLogInspectRow,
-} from '@ap/contract-schemas/log-archive-inspector';
+import type { LogArchiveEntry } from '@ap/contract-schemas/log-archive-inspector';
 import { sql } from 'drizzle-orm';
 import type { FastifyRequest } from 'fastify';
 
@@ -50,28 +47,18 @@ import {
   type AttachmentParentReader,
   createAttachmentReadGate,
 } from './parent-kinds.js';
-import { inspectLogArchive, intakeLogArchive } from './log-archive.js';
+import { intakeLogArchive } from './log-archive.js';
 import { type DataFileIntakeArgs, intakeDataFile } from './data-file-intake.js';
 import { createPreviewResumeCodec } from './preview-resume.js';
 import { isTextPreviewExtension, previewText } from './preview-text.js';
 import { PREVIEW_BUDGET_MS } from './preview-window.js';
 import { previewXlsx } from './preview-xlsx.js';
 import { attachmentArchivedSql } from './repo-read.js';
-import { insertAttachment, type InspectedArchiveIdentity } from './repo.js';
-import { createUploadAdmission } from './upload-admission.js';
+import { insertAttachment } from './repo.js';
 import type { UploadIntakeProfile } from './upload-part.js';
 import type { AttachmentPreview, AttachmentPreviewErrorCode, AttachmentPreviewRequest } from '@ap/contract-schemas';
 import { dataFileExtension, TEXT_PREVIEW_DELIMITER_BY_EXTENSION } from '@ap/contract-schemas/data-file-policy';
 import type { RoleLevel } from '@ap/feature-shared';
-
-const ROUND_LOG_INSPECTION_TIMEOUT_MS = 20_000;
-const ROUND_LOG_INSPECTION_SLOTS = 2;
-const roundLogInspectionAdmission = createUploadAdmission(ROUND_LOG_INSPECTION_SLOTS);
-
-type RoundLogInspection =
-  | { status: 'ready'; rows: RoundLogInspectRow[]; identities: ReadonlyMap<string, InspectedArchiveIdentity> }
-  | { status: 'busy' }
-  | { status: 'timeout' };
 
 export interface UploadAttachmentActor {
   actor_id: string;
@@ -115,7 +102,8 @@ export interface UploadObject {
 /** The profile whose type and content judgment an upload passed; Hashed profiles always carry their digest (DB CHECK). */
 export type UploadIntakeArgs =
   | { intakeProfile?: 'default'; sha256?: string }
-  | { intakeProfile: Exclude<UploadIntakeProfile, 'default'>; sha256: string };
+  | { intakeProfile: 'data-file'; sha256: string }
+  | { intakeProfile: 'log-archive'; sha256: string; archiveEntries: LogArchiveEntry[] };
 
 /** Step (2) of an upload whose object is already stored: what the row and the idempotency record are built from. */
 export interface RecordUploadInput {
@@ -209,8 +197,9 @@ export function createAttachmentsService(deps: AttachmentsServiceDeps) {
     filename: string;
     sha256: string | null;
     intakeProfile: UploadIntakeProfile;
+    archiveEntries: LogArchiveEntry[] | null;
   }): Promise<AttachmentEnvelope> {
-    const { tx, actor, attachmentId, storageKey, sizeBytes, mimeType, filename, sha256, intakeProfile } = input;
+    const { tx, actor, attachmentId, storageKey, sizeBytes, mimeType, filename, sha256, intakeProfile, archiveEntries } = input;
     const row = await insertAttachment(tx, {
       id: attachmentId,
       workspaceId: actor.workspace_id,
@@ -221,6 +210,7 @@ export function createAttachmentsService(deps: AttachmentsServiceDeps) {
       uploadedByActorId: actor.actor_id,
       sha256,
       intakeProfile,
+      archiveEntries,
     });
 
     // Audit (same tx, FO ADR-0008). Detail schema rejects `filename`.
@@ -306,6 +296,7 @@ export function createAttachmentsService(deps: AttachmentsServiceDeps) {
             filename,
             sha256: args.sha256 ?? null,
             intakeProfile: args.intakeProfile ?? 'default',
+            archiveEntries: args.intakeProfile === 'log-archive' ? args.archiveEntries : null,
           });
           inserted = true;
           return envelope;
@@ -686,17 +677,16 @@ export function createAttachmentsService(deps: AttachmentsServiceDeps) {
     return readBoundedObject(row.storage_key, input.maxBytes);
   }
 
-  async function readBoundedObject(key: string, maxBytes: number, signal?: AbortSignal): Promise<Buffer | null> {
-    const got = await getStoredObject(key, signal ? { signal } : undefined);
+  async function readBoundedObject(key: string, maxBytes: number): Promise<Buffer | null> {
+    const got = await getStoredObject(key);
     if (!got) return null;
     const chunks: Buffer[] = [];
     let total = 0;
-    const stream = signal ? addAbortSignal(signal, got.stream) : got.stream;
-    for await (const chunk of stream) {
+    for await (const chunk of got.stream) {
       const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk as Uint8Array);
       total += buffer.length;
       if (total > maxBytes) {
-        stream.destroy();
+        got.stream.destroy();
         return null;
       }
       chunks.push(buffer);
@@ -704,104 +694,7 @@ export function createAttachmentsService(deps: AttachmentsServiceDeps) {
     return Buffer.concat(chunks);
   }
 
-  async function inspectRoundLogUploads(
-    actor: Pick<AttachmentActor, 'actor_id' | 'workspace_id'>, ids: string[], signal?: AbortSignal,
-  ): Promise<RoundLogInspection> {
-    signal?.throwIfAborted();
-    const release = roundLogInspectionAdmission.tryAcquire();
-    if (!release) return { status: 'busy' };
-
-    const deadline = new AbortController();
-    const combined = signal ? AbortSignal.any([deadline.signal, signal]) : deadline.signal;
-    const timer = setTimeout(() => deadline.abort(new Error('Round log inspection timed out')), ROUND_LOG_INSPECTION_TIMEOUT_MS);
-    let onAbort = () => {};
-    const aborted = new Promise<RoundLogInspection>((resolve, reject) => {
-      onAbort = () => {
-        if (signal?.aborted) reject(signal.reason);
-        else resolve({ status: 'timeout' });
-      };
-      combined.addEventListener('abort', onAbort, { once: true });
-    });
-    // Keep the slot until the DB/storage work has actually stopped, including an outstanding open
-    // that has not responded to cancellation yet. The caller still gets the deadline answer.
-    const work = inspectRoundLogBatch(actor, ids, combined).finally(release);
-    try {
-      return await Promise.race([work, aborted]);
-    } finally {
-      clearTimeout(timer);
-      combined.removeEventListener('abort', onAbort);
-    }
-  }
-
-  async function inspectRoundLogBatch(
-    actor: Pick<AttachmentActor, 'actor_id' | 'workspace_id'>, ids: string[], signal: AbortSignal,
-  ): Promise<RoundLogInspection> {
-    const identities = new Map<string, InspectedArchiveIdentity>();
-    let bytes = 0;
-    let inflated = 0;
-    let files = 0;
-    const rows: RoundLogInspectRow[] = [];
-    for (const [index, id] of ids.entries()) {
-      signal.throwIfAborted();
-      const refuse = (code: string) => rows.push({
-        attachmentId: id, ok: false, fileName: null, archiveSha256: null, entries: [], totals: null,
-        error: { path: ['attachmentIds', String(index)], code },
-      });
-      const { rows: candidates } = await deps.db.execute<{
-        storage_key: string; size_bytes: string | number; name: string; sha256: string | null;
-        intake_profile: string; uploaded_by_actor_id: string; linked: boolean;
-      }>(sql`
-        select storage_key, size_bytes, name, sha256, intake_profile, uploaded_by_actor_id,
-               (voc_id is not null or comment_id is not null or parent_kind is not null or parent_id is not null) as linked
-        from voc.voc_attachments
-        where id = ${id} and archived_at is null
-          and storage_key like ${`${actor.workspace_id}/%`}
-          and (parent_kind is not null or created_at > clock_timestamp() - interval '24 hours')
-      `);
-      signal.throwIfAborted();
-      const row = candidates[0];
-      if (!row) { refuse('not_found'); continue; }
-      if (row.uploaded_by_actor_id !== actor.actor_id) { refuse('forbidden'); continue; }
-      if (row.linked) { refuse('not_unlinked'); continue; }
-      if (row.intake_profile !== 'log-archive') { refuse('wrong_profile'); continue; }
-      const size = Number(row.size_bytes);
-      if (size > LOG_ARCHIVE_MAX_BYTES) { refuse('too_large'); continue; }
-      if (bytes + size > ROUND_LOG_MAX_COMPRESSED_BYTES || files >= ROUND_LOG_MAX_FILES) {
-        refuse('log_total_too_large');
-        break;
-      }
-      // Charge compressed bytes even when the object is invalid, so a failed batch still has bounded work.
-      bytes += size;
-      const body = await readBoundedObject(row.storage_key, size, signal);
-      if (!body) { refuse('not_found'); continue; }
-      const sha256 = createHash('sha256').update(body).digest('hex');
-      if (body.length !== size || sha256 !== row.sha256) { refuse('malformed'); continue; }
-      const inspected = await inspectLogArchive(row.name, body, {
-        signal, limits: { entryBytes: LOG_ARCHIVE_ENTRY_MAX_BYTES, totalBytes: LOG_ARCHIVE_TOTAL_MAX_BYTES - inflated },
-      });
-      if (!inspected.ok) {
-        refuse(ROUND_LOG_INSPECTION_ERRORS[inspected.reason]);
-        if (inspected.reason === 'archive_too_large') break;
-        continue;
-      }
-      const upload = roundLogUpload(id, row.name, sha256, size, inspected.entries);
-      inflated += upload.totals.inflatedBytes;
-      files += upload.totals.files;
-      if (files > ROUND_LOG_MAX_FILES) { refuse('log_total_too_large'); break; }
-      identities.set(id, { storage_key: row.storage_key, name: row.name, size_bytes: size, sha256 });
-      rows.push({ ...upload, ok: true, error: null });
-    }
-    // The batch cannot be opened once its budget is exhausted. Keep an answer for every requested id.
-    const inspectedCount = rows.length;
-    for (const [offset, id] of ids.slice(inspectedCount).entries()) {
-      rows.push({ attachmentId: id, ok: false, fileName: null, archiveSha256: null, entries: [], totals: null,
-        error: { path: ['attachmentIds', String(inspectedCount + offset)], code: 'log_total_too_large' } });
-    }
-    return { status: 'ready', rows, identities };
-  }
-
   return {
-    inspectRoundLogUploads,
     uploadAttachmentCommand,
     /** The streamed `data-file` upload (#3807): the same put-then-record steps over a Readable (`data-file-intake.ts`). */
     intakeDataFile: (req: FastifyRequest, args: DataFileIntakeArgs) =>
@@ -813,12 +706,5 @@ export function createAttachmentsService(deps: AttachmentsServiceDeps) {
     readUnlinkedUpload,
   };
 }
-
-const ROUND_LOG_INSPECTION_ERRORS: Record<LogArchiveRefusal, string> = {
-  too_large: 'too_large', unsupported_type: 'malformed', type_mismatch: 'malformed', invalid_archive: 'malformed',
-  entry_name_invalid: 'entry_name_invalid', too_many_entries: 'archive_too_large', entry_too_large: 'entry_too_large',
-  archive_too_large: 'log_total_too_large', inflate_ratio: 'inflation_ratio', nested_archive: 'entry_unsafe',
-  encrypted_entry: 'entry_unsafe', symlink_entry: 'entry_unsafe', unsupported_text: 'text_encoding',
-};
 
 export type AttachmentsService = ReturnType<typeof createAttachmentsService>;

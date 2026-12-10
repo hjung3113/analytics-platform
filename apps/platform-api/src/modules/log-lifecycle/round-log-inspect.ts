@@ -1,3 +1,4 @@
+import { readRoundLogUploads } from '../attachments/index.js';
 import type { MenuEndpointDeclaration } from '../menu-dispatch/types.js';
 import { applyAdminModuleBypass } from '../permissions/check-service.js';
 import type { LogLifecycleContributionDeps } from './deps.js';
@@ -19,13 +20,11 @@ export function roundLogInspectEndpoint(deps: LogLifecycleContributionDeps): Men
       return applyAdminModuleBypass(actor.role_level, LIFECYCLE_ROUND_PERMISSION, grant).allow;
     },
     validate: (params) => roundLogAttachmentIds.safeParse(params.attachmentIds).success ? { ok: true } : { ok: false, message: invalidIds },
-    async handle({ actor, params, signal }) {
+    async handle({ actor, params }) {
       const ids = roundLogAttachmentIds.safeParse(params.attachmentIds);
       if (!ids.success) return { outcome: 'error', data: null, message: invalidIds };
-      const inspected = await deps.roundLogUploads.inspectRoundLogUploads(actor, ids.data, signal);
-      if (inspected.status === 'timeout') return { outcome: 'timeout', data: null, message: 'inspection_timeout' };
-      if (inspected.status === 'busy') return { outcome: 'error', data: null, message: 'inspection_busy' };
-      return { outcome: 'ok', data: { rows: inspected.rows } };
+      const rows = await readRoundLogUploads(deps.db, actor, ids.data);
+      return { outcome: 'ok', data: { rows } };
     },
   };
 }

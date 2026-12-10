@@ -1,4 +1,4 @@
-/** ADR-0184 §9. These budgets also apply when a staged archive is inspected again. */
+/** ADR-0184 §9. Intake and Round budgets for received logs. */
 export const LOG_ARCHIVE_MAX_BYTES = 32 * 1024 * 1024; // Hourly files are about 1 MB compressed.
 export const LOG_ARCHIVE_MAX_ENTRIES = 100; // One ZIP cannot consume the 1,000-entry Round budget.
 export const LOG_ARCHIVE_ENTRY_MAX_BYTES = 128 * 1024 * 1024; // Headroom over a 50 MB original day.
@@ -81,6 +81,28 @@ export function roundLogUpload(attachmentId: string, fileName: string, archiveSh
     })),
     totals: { files: entries.length, bytes, inflatedBytes: entries.reduce((sum, entry) => sum + entry.inflatedBytes, 0) },
   };
+}
+
+/** The first row over the Round budget and all following rows refuse the batch. */
+export function applyRoundLogTotals(rows: RoundLogInspectRow[]): RoundLogInspectRow[] {
+  let files = 0;
+  let bytes = 0;
+  let inflatedBytes = 0;
+  let exhausted = false;
+  return rows.map((row, index) => {
+    if (!exhausted && row.ok) {
+      files += row.totals.files;
+      bytes += row.totals.bytes;
+      inflatedBytes += row.totals.inflatedBytes;
+      exhausted = files > ROUND_LOG_MAX_FILES || bytes > ROUND_LOG_MAX_COMPRESSED_BYTES ||
+        inflatedBytes > LOG_ARCHIVE_TOTAL_MAX_BYTES;
+    }
+    if (!exhausted) return row;
+    return {
+      attachmentId: row.attachmentId, ok: false, fileName: null, archiveSha256: null, entries: [], totals: null,
+      error: { path: ['attachmentIds', String(index)], code: 'log_total_too_large' },
+    };
+  });
 }
 
 export function roundLogFiles(uploads: RoundLogUpload[]) {

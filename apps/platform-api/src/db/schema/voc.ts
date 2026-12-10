@@ -12,6 +12,7 @@
 //
 // Tasks 4–7 will append additional table exports to this file.
 
+import type { LogArchiveEntry } from '@ap/contract-schemas/log-archive-inspector';
 import { sql } from 'drizzle-orm';
 import {
   type AnyPgColumn,
@@ -464,6 +465,7 @@ export const vocAttachments = vocSchema.table(
     // Migration 0158 (#3807): the upload profile whose intake stored the row. Only a `data-file` row passed that
     // profile's type and content judgment, so only it may become validation issue or 지식 Item evidence; never inferred from `sha256`.
     intakeProfile: text('intake_profile').notNull().default('default'),
+    archiveEntries: jsonb('archive_entries').$type<LogArchiveEntry[]>(),
     // #3807 h: an admin-deleted file. `eraseLinkedAttachment` sets the request with `archived_at` on the deleting module's
     // transaction; the purge job deletes the object and sets `bytes_erased_at`. The row stays: the deletion tombstone
     // and comment citations point at it.
@@ -522,7 +524,12 @@ export const vocAttachments = vocSchema.table(
     ),
     roundLogProfileCheck: check(
       'voc_attachments_round_log_profile_check',
-      sql`${t.parentKind} is distinct from 'validation_round_log' or ${t.intakeProfile} = 'log-archive'`,
+      sql`${t.parentKind} is distinct from 'validation_round_log' or (${t.intakeProfile} = 'log-archive' and ${t.archiveEntries} is not null)`,
+    ),
+    archiveEntriesCheck: check(
+      'voc_attachments_archive_entries_check',
+      sql`${t.archiveEntries} is null or (${t.intakeProfile} = 'log-archive' and
+        case when jsonb_typeof(${t.archiveEntries}) = 'array' then jsonb_array_length(${t.archiveEntries}) between 1 and 100 else false end)`,
     ),
     logArchiveHashCheck: check(
       'voc_attachments_log_archive_sha256_check',

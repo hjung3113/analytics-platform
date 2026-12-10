@@ -263,33 +263,6 @@ describe('authorize receives the raw request input (before replay and after the 
   });
 });
 
-it('prepares a fresh action outside its transactions and rechecks permission before writing', async () => {
-  const { declaration } = testAction();
-  let transactions = 0;
-  let allowed = true;
-  const write = vi.fn(async () => ({ data: { prepared: true }, version: null }));
-  declaration.authorize = async () => allowed;
-  declaration.prepare = () => async () => {
-    expect(transactions).toBe(0);
-    allowed = false;
-    return write;
-  };
-  const db = {
-    async transaction(fn: (tx: unknown) => Promise<unknown>) {
-      transactions += 1;
-      try {
-        return await fn({ execute: async () => undefined });
-      } finally {
-        transactions -= 1;
-      }
-    },
-  };
-  const engine = createMenuActionEngine({ db: db as never, registry: registryOf([], [declaration]) });
-  const actor = { actor_id: 'a', workspace_id: 'w', role_level: 'admin' } as never;
-  expect(await engine.run(actor, base, 'prepared')).toMatchObject({ outcome: 'forbidden' });
-  expect(write).not.toHaveBeenCalled();
-});
-
 // #3431: a declaration with `authorizeAtCommit` gets one judgment as the last statement of its write transaction.
 describe('authorizeAtCommit (the pre-commit judgment, #3431)', () => {
   const requestActor = { actor_id: 'a', workspace_id: 'w', role_level: 'admin' };

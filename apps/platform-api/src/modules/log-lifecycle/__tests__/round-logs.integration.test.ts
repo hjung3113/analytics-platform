@@ -4,6 +4,8 @@ import { gzipSync } from 'node:zlib';
 import { bootstrapHttpAdapter } from '@ap/http-adapter';
 import { sql as query } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
+import FormData from 'form-data';
+import type { PoolClient } from 'pg';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { loadConfig } from '../../../config.js';
@@ -11,8 +13,10 @@ import { createDb, type DbHandle } from '../../../db/client.js';
 import { SESSION_COOKIE_NAME } from '../../../middleware/require-session.js';
 import { buildServer } from '../../../server.js';
 import { insertActorRow } from '../../../test-support/actor-fixtures.js';
+import { defined } from '../../../test-support/defined.js';
 import { loginAs } from '../../../test-support/auth.js';
 import { memoryStorage } from '../../../test-support/memory-storage.js';
+import { inspectLogArchive } from '../../attachments/log-archive.js';
 import { zipFixture } from '../../attachments/__tests__/log-archive-fixture.js';
 
 const appUrl = process.env.DATABASE_URL ?? '';
@@ -27,14 +31,15 @@ describe.skipIf(!appUrl || !migrateUrl || !workspace)('received Round logs over 
   let migrate: DbHandle;
   let adapter: Awaited<ReturnType<typeof bootstrapHttpAdapter>> & { kind: 'ready' };
   let actorId: string;
+  let session: string;
   let otherActorId: string;
   let modelId: string;
   let vendorId: string;
   const projects: string[] = [];
   const storage = memoryStorage();
   const sql = (query: string, params: unknown[] = []) => migrate.pool.query(query, params);
-  const act = (action: string, input: Record<string, unknown>, expectedVersion?: string) => adapter.adapter.menuAction({
-    action: `logLifecycle.${action}`, context: {}, input, idempotencyKey: randomUUID(),
+  const act = (action: string, input: Record<string, unknown>, expectedVersion?: string, key = randomUUID()) => adapter.adapter.menuAction({
+    action: `logLifecycle.${action}`, context: {}, input, idempotencyKey: key,
     ...(expectedVersion === undefined ? {} : { expectedVersion }),
   });
   const read = (endpoint: string, params: Record<string, unknown>) =>
@@ -46,13 +51,14 @@ describe.skipIf(!appUrl || !migrateUrl || !workspace)('received Round logs over 
     projects.push(id);
     return id;
   }
-  async function stage(name: string, bytes: Buffer, { uploader = actorId, prefix = workspace, profile = 'log-archive', archived = false } = {}) {
-    const id = randomUUID();
+  async function stage(name: string, bytes: Buffer, { uploader = actorId, prefix = workspace, profile = 'log-archive', archived = false, manifest = true, id = String(randomUUID()) } = {}) {
+    const inspected = profile === 'log-archive' && manifest ? await inspectLogArchive(name, bytes) : null;
+    if (inspected && !inspected.ok) throw new Error(inspected.reason);
     const key = `${prefix}/${id}/${name}`;
     storage.store.set(key, { bytes, mimeType: 'application/octet-stream' });
-    await sql(`insert into voc.voc_attachments (id,name,size_bytes,mime_type,storage_key,uploaded_by_actor_id,intake_profile,sha256,archived_at)
-      values ($1,$2,$3,'application/octet-stream',$4,$5,$6,$7,case when $8 then now() end)`,
-    [id, name, bytes.length, key, uploader, profile, hash(bytes), archived]);
+    await sql(`insert into voc.voc_attachments (id,name,size_bytes,mime_type,storage_key,uploaded_by_actor_id,intake_profile,sha256,archived_at,archive_entries)
+      values ($1,$2,$3,'application/octet-stream',$4,$5,$6,$7,case when $8 then now() end,$9::jsonb)`,
+    [id, name, bytes.length, key, uploader, profile, hash(bytes), archived, inspected ? JSON.stringify(inspected.entries) : null]);
     return id;
   }
 
@@ -64,7 +70,7 @@ describe.skipIf(!appUrl || !migrateUrl || !workspace)('received Round logs over 
     const externalId = randomUUID();
     actorId = (await insertActorRow(db, { workspaceId: workspace, externalId, roleLevel: 'admin' })).id;
     otherActorId = (await insertActorRow(db, { workspaceId: workspace, externalId: randomUUID(), roleLevel: 'user' })).id;
-    const session = await loginAs(app, externalId);
+    session = await loginAs(app, externalId);
     const boot = await bootstrapHttpAdapter({
       fetch: async (url, init) => {
         const headers = new Headers(init?.headers);
@@ -161,48 +167,246 @@ describe.skipIf(!appUrl || !migrateUrl || !workspace)('received Round logs over 
     expect(await read('roundLogInspect', { attachmentIds: [file] })).toMatchObject({ data: { rows: [{ ok: true }] } });
   });
 
-  it('reads storage before locking the project for an archive-backed open', async () => {
+  function openWithKey(projectId: string, attachmentIds: string[], key: ReturnType<typeof randomUUID>, note?: string) {
+    return act('roundOpen', { projectId, logUploads: { attachmentIds }, ...(note === undefined ? {} : { note }) }, undefined, key);
+  }
+
+  async function waitForBlock(blocker: PoolClient) {
+    const { rows: [holder] } = await blocker.query<{ pid: number }>('select pg_backend_pid() as pid');
+    await vi.waitFor(async () => {
+      const { rows } = await sql('select exists(select from pg_stat_activity where $1 = any(pg_blocking_pids(pid))) as waiting', [defined(holder, 'blocker backend').pid]);
+      expect(rows[0].waiting).toBe(true);
+    }, { timeout: 2_000 });
+  }
+
+  async function expectNoOpen(projectId: string, attachmentIds: string[], key: string) {
+    const { rows } = await sql(`
+      select
+        exists(select from log_lifecycle.validation_round where project_id = $1) as round,
+        exists(select from voc.voc_attachments where id = any($2::uuid[]) and parent_id is not null) as link,
+        exists(select from log_lifecycle.round_log_file where attachment_id = any($2::uuid[])) as file,
+        exists(select from log_lifecycle.development_event where project_id = $1 and kind = 'round_logs_opened') as event,
+        exists(select from core.audit_log where event_type = 'lifecycle.round.opened' and detail->>'projectId' = $1::uuid::text) as audit,
+        exists(select from core.idempotency_keys where actor_id = $3 and key = $4) as receipt
+    `, [projectId, attachmentIds, actorId, key]);
+    expect(rows).toEqual([{ round: false, link: false, file: false, event: false, audit: false, receipt: false }]);
+  }
+
+  it('persists the upload receipt manifest and digest, and writes no row for a refused archive', async () => {
+    const cookie = `${SESSION_COOKIE_NAME}=${session}`;
+    const boot = await app.inject({ url: '/api/v1/platform/bootstrap', headers: { cookie } });
+    const csrf = boot.json<{ csrfToken: string }>().csrfToken;
+    async function upload(bytes: Buffer) {
+      const form = new FormData();
+      form.append('file', bytes, { filename: 'receipt.gz', contentType: 'application/gzip' });
+      return app.inject({
+        method: 'POST', url: '/api/v1/platform/files/log-archive', payload: form.getBuffer(),
+        headers: { ...form.getHeaders(), cookie, 'x-csrf-token': csrf, 'idempotency-key': randomUUID() },
+      });
+    }
+    const archive = gzipSync(log);
+    const receipt = (await upload(archive)).json();
+    expect(receipt).toMatchObject({ outcome: 'ok', data: { sha256: hash(archive) } });
+    expect((await sql('select archive_entries, sha256 from voc.voc_attachments where id = $1', [receipt.data.id])).rows)
+      .toEqual([{ archive_entries: receipt.data.archiveEntries, sha256: receipt.data.sha256 }]);
+    expect((await upload(gzipSync('binary\0'))).json()).toMatchObject({ outcome: 'invalid' });
+    expect((await sql("select id from voc.voc_attachments where uploaded_by_actor_id = $1 and name = 'receipt.gz'", [actorId])).rows)
+      .toEqual([{ id: receipt.data.id }]);
+  });
+
+  it('inspects and opens from DB metadata while storage reads fail', async () => {
     const id = await freshProject();
     const file = await stage('received.gz', gzipSync(log));
-    const get = storage.get.bind(storage);
-    const probe = vi.spyOn(storage, 'get').mockImplementationOnce(async (...args) => {
-      await sql('select id from log_lifecycle.development_project where id = $1 for update nowait', [id]);
-      return get(...args);
-    });
+    const get = vi.spyOn(storage, 'get').mockRejectedValue(new Error('storage unavailable'));
     try {
+      expect(await read('roundLogInspect', { attachmentIds: [file] })).toMatchObject({
+        outcome: 'ok', data: { rows: [{ attachmentId: file, ok: true }] },
+      });
       expect(await open(id, file)).toMatchObject({ outcome: 'ok' });
-      expect(probe).toHaveBeenCalledOnce();
+      expect(get).not.toHaveBeenCalled();
     } finally {
-      probe.mockRestore();
+      get.mockRestore();
     }
   });
 
-  it.each(['sha256', 'name', 'size_bytes', 'storage_key', 'created_at'] as const)(
-    'refuses a staged archive whose %s changes after the metadata read', async field => {
-      const id = await freshProject();
-      const file = await stage('received.gz', gzipSync(log));
-      const change = {
-        sha256: "sha256 = repeat('a', 64)",
-        name: "name = 'renamed.gz'",
-        size_bytes: 'size_bytes = size_bytes + 1',
-        storage_key: "storage_key = storage_key || '.moved'",
-        created_at: "created_at = clock_timestamp() - interval '24 hours'",
-      }[field];
-      const get = storage.get.bind(storage);
-      const probe = vi.spyOn(storage, 'get').mockImplementationOnce(async (...args) => {
-        await sql(`update voc.voc_attachments set ${change} where id = $1`, [file]);
-        return get(...args);
+  it('refuses a visible closed project before waiting for any attachment lock', async () => {
+    const id = await freshProject();
+    await sql("update log_lifecycle.development_project set stage = 'cancelled', row_version = row_version + 1 where id = $1", [id]);
+    const file = await stage('received.gz', gzipSync(log));
+    const blocker = await migrate.pool.connect();
+    try {
+      await blocker.query('begin');
+      await blocker.query('select id from voc.voc_attachments where id = $1 for no key update', [file]);
+      expect(await open(id, file)).toMatchObject({
+        outcome: 'invalid', fieldErrors: [{ path: ['projectId'], code: 'project_not_open' }],
       });
-      try {
-        expect(await open(id, file)).toMatchObject({ outcome: 'invalid', fieldErrors: [
-          { path: ['logUploads', 'attachmentIds', '0'], code: 'not_found' },
-        ] });
-        expect((await sql('select id from log_lifecycle.validation_round where project_id = $1', [id])).rows).toEqual([]);
-      } finally {
-        probe.mockRestore();
-      }
-    },
-  );
+    } finally {
+      await blocker.query('rollback');
+      blocker.release();
+    }
+  }, 10_000);
+
+  it('locks the project and smaller attachment UUID before waiting for the larger UUID', async () => {
+    const projectId = await freshProject();
+    const [small, large] = [randomUUID(), randomUUID()].sort() as [string, string];
+    for (const id of [small, large]) await stage('received.gz', gzipSync(log), { id });
+    const blocker = await migrate.pool.connect();
+    let opened: ReturnType<typeof open> | undefined;
+    try {
+      await blocker.query('begin');
+      await blocker.query('select id from voc.voc_attachments where id = $1 for no key update', [large]);
+      opened = open(projectId, large, small);
+      await waitForBlock(blocker);
+      await expect(sql('select id from log_lifecycle.development_project where id = $1 for no key update nowait', [projectId]))
+        .rejects.toMatchObject({ code: '55P03' });
+      await expect(sql('select id from voc.voc_attachments where id = $1 for no key update nowait', [small]))
+        .rejects.toMatchObject({ code: '55P03' });
+    } finally {
+      await blocker.query('rollback');
+      blocker.release();
+      await expect(opened).resolves.toMatchObject({ outcome: 'ok' });
+    }
+  }, 10_000);
+
+  it('serializes concurrent opens by key and replays even after the archive is linked', async () => {
+    const id = await freshProject();
+    const file = await stage('received.gz', gzipSync(log));
+    const key = randomUUID();
+    const blocker = await migrate.pool.connect();
+    const pending: ReturnType<typeof open>[] = [];
+    try {
+      await blocker.query('begin');
+      await blocker.query('select id from voc.voc_attachments where id = $1 for no key update', [file]);
+      pending.push(openWithKey(id, [file], key));
+      await waitForBlock(blocker);
+      pending.push(openWithKey(id, [file], key));
+      await vi.waitFor(async () => {
+        const { rows } = await sql(`select exists(
+          select from pg_locks where locktype = 'advisory' and not granted
+            and classid = (hashtext($1)::bigint & 4294967295)::oid
+            and objid = (hashtext($2)::bigint & 4294967295)::oid and objsubid = 2
+        ) as waiting`, [actorId, key]);
+        expect(rows[0].waiting).toBe(true);
+      }, { timeout: 2_000 });
+    } finally {
+      await blocker.query('rollback');
+      blocker.release();
+      await Promise.allSettled(pending);
+    }
+    const [first, retry] = await Promise.all(pending);
+    expect(first).toMatchObject({ outcome: 'ok', replayed: false });
+    expect(retry).toMatchObject({ outcome: 'ok', replayed: true, data: defined(first, 'first open').data });
+    expect(await openWithKey(id, [file], key, 'different')).toMatchObject({ outcome: 'error', message: 'idempotency_key_reuse' });
+    expect((await sql('select id from log_lifecycle.validation_round where project_id = $1', [id])).rows).toHaveLength(1);
+  }, 10_000);
+
+  it('judges expiry after the attachment lock wait using the wall clock', async () => {
+    const id = await freshProject();
+    const file = await stage('received.gz', gzipSync(log));
+    const blocker = await migrate.pool.connect();
+    let opened: ReturnType<typeof open> | undefined;
+    try {
+      await sql("update voc.voc_attachments set created_at = clock_timestamp() - interval '23 hours 59 minutes 57 seconds' where id = $1", [file]);
+      await blocker.query('begin');
+      await blocker.query('select id from voc.voc_attachments where id = $1 for no key update', [file]);
+      opened = open(id, file);
+      await waitForBlock(blocker);
+      const expiry = "select extract(epoch from created_at + interval '24 hours' - clock_timestamp())::float as remaining from voc.voc_attachments where id = $1";
+      expect((await sql(expiry, [file])).rows[0].remaining).toBeGreaterThan(0);
+      await sql("select pg_sleep(greatest(0, extract(epoch from created_at + interval '24 hours' - clock_timestamp()))) from voc.voc_attachments where id = $1", [file]);
+    } finally {
+      await blocker.query('rollback');
+      blocker.release();
+      await expect(opened).resolves.toMatchObject({ outcome: 'invalid', fieldErrors: [{ code: 'not_found' }] });
+    }
+  }, 12_000);
+
+  it('leaves no writes for a competing project when its shared archive is linked', async () => {
+    const winnerId = await freshProject();
+    const loserId = await freshProject();
+    const [unique, shared] = [randomUUID(), randomUUID()].sort() as [string, string];
+    for (const id of [unique, shared]) await stage('received.gz', gzipSync(log), { id });
+    const key = randomUUID();
+    const blocker = await migrate.pool.connect();
+    const pending: ReturnType<typeof open>[] = [];
+    try {
+      await blocker.query('begin');
+      await blocker.query('select id from voc.voc_attachments where id = $1 for no key update', [shared]);
+      pending.push(open(winnerId, shared));
+      await waitForBlock(blocker);
+      pending.push(openWithKey(loserId, [unique, shared], key));
+      await expect.poll(async () => {
+        const { rows } = await db.pool.query(
+          'select count(*)::int as waiting from pg_stat_activity where cardinality(pg_blocking_pids(pid)) > 0 and query ilike $1',
+          ['%voc.voc_attachments%'],
+        );
+        return rows[0].waiting;
+      }).toBeGreaterThanOrEqual(2);
+    } finally {
+      await blocker.query('rollback');
+      blocker.release();
+      await Promise.allSettled(pending);
+    }
+    const [winner, loser] = await Promise.all(pending);
+    expect(winner).toMatchObject({ outcome: 'ok' });
+    expect(loser).toMatchObject({ outcome: 'invalid', fieldErrors: [{ code: 'not_unlinked' }] });
+    await expectNoOpen(loserId, [unique], key);
+  }, 10_000);
+
+  it.each(['event', 'audit'] as const)('rolls back the Round, links, files and replay if the %s insert fails', async kind => {
+    const projectId = await freshProject();
+    const file = await stage('received.gz', gzipSync(log));
+    const key = randomUUID();
+    const trigger = `round_test_${randomUUID().replaceAll('-', '')}`;
+    const target = kind === 'event' ? 'log_lifecycle.development_event' : 'core.audit_log';
+    const project = kind === 'event' ? 'new.project_id::text' : "new.detail->>'projectId'";
+    await sql(`create function log_lifecycle.${trigger}() returns trigger language plpgsql as $$
+      begin
+        if (${project}) = '${projectId}' then raise exception 'test write failure'; end if;
+        return new;
+      end $$`);
+    try {
+      await sql(`create trigger ${trigger} before insert on ${target} for each row execute function log_lifecycle.${trigger}()`);
+      expect(await openWithKey(projectId, [file], key)).toMatchObject({ outcome: 'error' });
+      await expectNoOpen(projectId, [file], key);
+    } finally {
+      await sql(`drop trigger if exists ${trigger} on ${target}`);
+      await sql(`drop function log_lifecycle.${trigger}()`);
+    }
+  });
+
+  it('allows 1,000 stored entries and refuses 1,001 consistently in inspect and open', async () => {
+    const zip = zipFixture(Array.from({ length: 100 }, (_, i) => ({ name: `log-${i}.txt`, bytes: log })));
+    const ids = await Promise.all(Array.from({ length: 10 }, () => stage('received.zip', zip)));
+    const extra = await stage('received.gz', gzipSync(log));
+    const over = [...ids, extra];
+    const inspect = (attachmentIds: string[]) => read('roundLogInspect', { attachmentIds });
+    expect(await inspect(over)).toMatchObject({ data: { rows: [
+      ...ids.map(attachmentId => ({ attachmentId, ok: true })),
+      { attachmentId: extra, ok: false, error: { code: 'log_total_too_large' } },
+    ] } });
+    const id = await freshProject();
+    expect(await open(id, ...over)).toMatchObject({ outcome: 'invalid', fieldErrors: [{ code: 'log_total_too_large' }] });
+    expect(await open(id, ...ids)).toMatchObject({ outcome: 'ok' });
+  }, 15_000);
+
+  it.each(['archive_entries', 'sha256'] as const)('rejects app-role changes to a stored %s', async column => {
+    const file = await stage('received.gz', gzipSync(log));
+    const value = column === 'archive_entries' ? 'null' : "repeat('a', 64)";
+    await expect(db.pool.query(`update voc.voc_attachments set ${column} = ${value} where id = $1`, [file]))
+      .rejects.toMatchObject({ code: '23514' });
+  });
+
+  it('hides an old staging row without a manifest and refuses to link it directly', async () => {
+    const id = await freshProject();
+    const file = await stage('received.gz', gzipSync(log), { manifest: false });
+    expect(await read('roundLogInspect', { attachmentIds: [file] })).toMatchObject({
+      data: { rows: [{ attachmentId: file, ok: false, error: { code: 'not_found' } }] },
+    });
+    expect(await open(id, file)).toMatchObject({ outcome: 'invalid', fieldErrors: [{ code: 'not_found' }] });
+    await expect(db.pool.query("update voc.voc_attachments set parent_kind = 'validation_round_log', parent_id = $2 where id = $1", [file, randomUUID()]))
+      .rejects.toMatchObject({ code: '23514' });
+  });
 
   it('refuses queue registration for a Round with persisted received logs', async () => {
     const id = await freshProject();

@@ -7,7 +7,7 @@ import { viewerOf } from '../log-knowledge/index.js';
 // project's stage at open; the sample set, its digest and the server-computed spec pin are immutable from insert (DB
 // guard trigger; there is no edit action). `roundClose` is final. Opening with received logs also appends a development event.
 
-import { LinkAttachmentsRejected, linkAttachments } from '../attachments/index.js';
+import { LinkAttachmentsRejected, linkAttachments, readRoundLogUploads } from '../attachments/index.js';
 import type { EntityLinksActor, EntityLinksService } from '../entity-links/index.js';
 import { createAuditService } from '../core/audit/audit-service.js';
 import type { Tx } from '../../db/tx.js';
@@ -21,8 +21,6 @@ import { type CheckService, applyAdminModuleBypass } from '../permissions/check-
 import type { PlatformActor } from '../platform-port/permissions.js';
 import type { KnowledgeLookup } from '../log-knowledge/index.js';
 import { LIFECYCLE_INPUT_KEYS, parseLifecycleInput, parseRoundOpen, type RoundOpenInput, validateLifecycleInput } from './domain/lifecycle-input.js';
-import type { LogLifecycleContributionDeps } from './deps.js';
-import { projectVisible } from './repositories/access-visibility.js';
 import { sampleManifestDigest } from './domain/sample-set.js';
 import { isOpenStage } from './domain/stage-transitions.js';
 import { LOG_MODELS_MENU_ID } from './menu.js';
@@ -43,10 +41,8 @@ export const LIFECYCLE_ROUND_MENU_PERMISSION = 'lifecycle:round-manage';
 const INVALIDATES = ['logLifecycle.models', 'logLifecycle.projectDetail', 'logLifecycle.rounds', 'logLifecycle.roundDetail', 'logLifecycle.roundEvidence'] as const;
 
 export interface RoundActionDeps {
-  db: LogLifecycleContributionDeps['db'];
   checkService: CheckService;
   knowledgeLookup: KnowledgeLookup;
-  roundLogUploads: LogLifecycleContributionDeps['roundLogUploads'];
   entityLinks: Pick<EntityLinksService, 'createNoManagedSystemLink'>;
 }
 
@@ -74,7 +70,6 @@ export function roundActions(deps: RoundActionDeps): MenuActionDeclaration[] {
 
   async function writeRound(
     tx: Tx, actor: PlatformActor, value: RoundOpenInput,
-    inspected?: Awaited<ReturnType<RoundActionDeps['roundLogUploads']['inspectRoundLogUploads']>>,
   ): Promise<ActionHandlerResult> {
     const ws = actor.workspace_id;
     // The project row lock orders concurrent opens of one project: the second waits, then sees the first's open round.
@@ -82,15 +77,12 @@ export function roundActions(deps: RoundActionDeps): MenuActionDeclaration[] {
     if (!project) throw invalid({ path: ['projectId'], code: 'not_found' });
     if (!isOpenStage(project.stage)) throw invalid({ path: ['projectId'], code: 'project_not_open' });
     const attachmentIds = 'logUploads' in value ? value.logUploads.attachmentIds : [];
-    if (inspected?.status === 'busy') throw invalid({ path: ['logUploads'], code: 'inspection_busy' });
-    if (inspected?.status === 'timeout') throw invalid({ path: ['logUploads'], code: 'inspection_timeout' });
-    const files = roundLogFiles(inspected?.rows.map((row) => {
-      if (!row.ok) {
-        if (row.error.code === 'log_total_too_large') throw invalid({ path: ['projectId'], code: row.error.code });
-        throw invalid({ ...row.error, path: ['logUploads', ...row.error.path] });
-      }
-      return row;
-    }) ?? []);
+    const rows = attachmentIds.length ? await readRoundLogUploads(tx, actor, attachmentIds, { lock: 'for-open' }) : [];
+    const files = roundLogFiles(rows.map(row => {
+      if (row.ok) return row;
+      const path = row.error.code === 'log_total_too_large' ? ['projectId'] : ['logUploads', ...row.error.path];
+      throw invalid({ path, code: row.error.code });
+    }));
     const sampleSet = 'sampleSet' in value ? value.sampleSet : roundLogSampleSet(files);
     // The pin is server-computed from the model's effective spec; null = no published revision (shown as 미고정).
     const specPin = await deps.knowledgeLookup.getEffectiveSpecPin(tx, ws, project.modelId, project.softwareId, actor.actor_id);
@@ -111,17 +103,17 @@ export function roundActions(deps: RoundActionDeps): MenuActionDeclaration[] {
       OPEN_ROUND_CONSTRAINT,
       () => invalid({ path: ['projectId'], code: 'open_round_exists' }),
     );
-    if (inspected) {
+    if (attachmentIds.length) {
       try {
         await linkAttachments(tx, {
-          attachmentIds: [...attachmentIds].sort(),
-          parent: { kind: 'validation_round_log', roundId: round.id, workspaceId: ws, inspected: inspected.identities },
+          attachmentIds,
+          parent: { kind: 'validation_round_log', roundId: round.id, workspaceId: ws },
           uploaderActorId: actor.actor_id,
         });
       } catch (error) {
         if (!(error instanceof LinkAttachmentsRejected)) throw error;
         const code = error.reason === 'already_linked' ? 'not_unlinked' : 'not_found';
-        throw invalid({ path: ['logUploads', 'attachmentIds', String(attachmentIds.indexOf(error.attachmentId))], code });
+        throw invalid({ path: ['logUploads', 'attachmentIds', String(error.index)], code });
       }
       await tx.insert(roundLogFileTable).values(files.map(file => ({ ...file, workspaceId: ws, roundId: round.id })));
       await insertEvent(tx, {
@@ -152,21 +144,9 @@ export function roundActions(deps: RoundActionDeps): MenuActionDeclaration[] {
     authorize,
     authorizeAtCommit: authorize,
     validate: (input) => validateLifecycleInput('roundOpen', input),
-    prepare(actor, input, { signal }) {
-      const parsed = parseRoundOpen(input);
-      if (!parsed.ok || !('logUploads' in parsed.value)) return null;
-      const value = parsed.value;
-      return async () => {
-        if (!await projectVisible(deps.db, viewerOf(actor), value.projectId)) {
-          return async () => { throw invalid({ path: ['projectId'], code: 'not_found' }); };
-        }
-        const inspected = await deps.roundLogUploads.inspectRoundLogUploads(actor, value.logUploads.attachmentIds, signal);
-        return (tx, currentActor) => writeRound(tx, currentActor, value, inspected);
-      };
-    },
     async handle(tx, actor, input) {
       const parsed = parseRoundOpen(input);
-      if (!parsed.ok || !('sampleSet' in parsed.value)) throw new Error('action roundOpen: invalid or unprepared input');
+      if (!parsed.ok) throw new Error('action roundOpen: validate passed but parse failed');
       return writeRound(tx, actor, parsed.value);
     },
   };

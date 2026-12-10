@@ -171,15 +171,6 @@ export interface ActionHandlerContext {
   signal?: AbortSignal;
 }
 
-export type MenuActionHandler = (
-  tx: Tx,
-  actor: PlatformActor,
-  input: Record<string, unknown>,
-  ctx: ActionHandlerContext,
-) => Promise<ActionHandlerResult>;
-
-export type PrepareMenuAction = () => Promise<MenuActionHandler>;
-
 export interface MenuActionDeclaration {
   spec: ActionDeclarationSpec;
   /** Current object visibility before returning a matched saved answer; false answers not_found without replaying or rewriting. */
@@ -193,13 +184,13 @@ export interface MenuActionDeclaration {
   validate(input: Record<string, unknown>): readonly FieldError[];
   /** Required for `concurrency: 'version'`. `null` = the target does not exist (`not_found`). Lock the target here. */
   currentVersion?(tx: Tx, actor: PlatformActor, input: Record<string, unknown>, ctx: ActionHandlerContext): Promise<string | null>;
-  /**
-   * For a validated fresh request, select optional work that must run outside any transaction.
-   * Return a thunk without starting I/O. Its result handles the write after permission and replay are rechecked.
-   */
-  prepare?(actor: PlatformActor, input: Record<string, unknown>, ctx: ActionHandlerContext): PrepareMenuAction | null;
   /** The write. Same transaction as the idempotency record; the handler writes its own audit rows. */
-  handle: MenuActionHandler;
+  handle(
+    tx: Tx,
+    actor: PlatformActor,
+    input: Record<string, unknown>,
+    ctx: ActionHandlerContext,
+  ): Promise<ActionHandlerResult>;
   /**
    * Pre-commit judgment (#3431). When declared, the engine calls it as the LAST statement of the write transaction: after `handle`,
    * its audit rows and the idempotency record. `actor` is re-read from the database on `tx`. `false` answers `forbidden`; a throw of

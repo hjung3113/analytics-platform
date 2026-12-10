@@ -1,5 +1,5 @@
 {
-  "id": "32ce81fe-e9b4-45f1-89f3-60c9408ccee6",
+  "id": "bb70cd1b-8577-45c9-b331-b84e96eafdda",
   "prevId": "342c1ab0-46a2-45f5-87bf-71378e185849",
   "version": "7",
   "dialect": "postgresql",
@@ -28717,6 +28717,12 @@
           "notNull": true,
           "default": "'default'"
         },
+        "archive_entries": {
+          "name": "archive_entries",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
         "erase_requested_at": {
           "name": "erase_requested_at",
           "type": "timestamp with time zone",
@@ -28910,7 +28916,11 @@
         },
         "voc_attachments_round_log_profile_check": {
           "name": "voc_attachments_round_log_profile_check",
-          "value": "\"voc\".\"voc_attachments\".\"parent_kind\" is distinct from 'validation_round_log' or \"voc\".\"voc_attachments\".\"intake_profile\" = 'log-archive'"
+          "value": "\"voc\".\"voc_attachments\".\"parent_kind\" is distinct from 'validation_round_log' or (\"voc\".\"voc_attachments\".\"intake_profile\" = 'log-archive' and \"voc\".\"voc_attachments\".\"archive_entries\" is not null)"
+        },
+        "voc_attachments_archive_entries_check": {
+          "name": "voc_attachments_archive_entries_check",
+          "value": "\"voc\".\"voc_attachments\".\"archive_entries\" is null or (\"voc\".\"voc_attachments\".\"intake_profile\" = 'log-archive' and\n        case when jsonb_typeof(\"voc\".\"voc_attachments\".\"archive_entries\") = 'array' then jsonb_array_length(\"voc\".\"voc_attachments\".\"archive_entries\") between 1 and 100 else false end)"
         },
         "voc_attachments_log_archive_sha256_check": {
           "name": "voc_attachments_log_archive_sha256_check",

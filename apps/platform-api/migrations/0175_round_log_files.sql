@@ -18,7 +18,10 @@ ALTER TABLE "voc"."voc_attachments" DROP CONSTRAINT "voc_attachments_parent_kind
 ALTER TABLE "log_lifecycle"."round_log_file" ADD CONSTRAINT "round_log_file_attachment_id_voc_attachments_id_fk" FOREIGN KEY ("attachment_id") REFERENCES "voc"."voc_attachments"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "log_lifecycle"."round_log_file" ADD CONSTRAINT "round_log_file_round_fk" FOREIGN KEY ("workspace_id","round_id") REFERENCES "log_lifecycle"."validation_round"("workspace_id","id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
 ALTER TABLE "log_lifecycle"."development_event" ADD CONSTRAINT "development_event_kind_check" CHECK ("log_lifecycle"."development_event"."kind" in ('created','stage_changed','owner_changed','target_changed','cancelled','reopened','gate_decided','round_logs_opened'));--> statement-breakpoint
-ALTER TABLE "voc"."voc_attachments" ADD CONSTRAINT "voc_attachments_round_log_profile_check" CHECK ("voc"."voc_attachments"."parent_kind" is distinct from 'validation_round_log' or "voc"."voc_attachments"."intake_profile" = 'log-archive');--> statement-breakpoint
+ALTER TABLE "voc"."voc_attachments" ADD COLUMN "archive_entries" jsonb;--> statement-breakpoint
+ALTER TABLE "voc"."voc_attachments" ADD CONSTRAINT "voc_attachments_archive_entries_check" CHECK ("voc"."voc_attachments"."archive_entries" is null or ("voc"."voc_attachments"."intake_profile" = 'log-archive' and
+        case when jsonb_typeof("voc"."voc_attachments"."archive_entries") = 'array' then jsonb_array_length("voc"."voc_attachments"."archive_entries") between 1 and 100 else false end));--> statement-breakpoint
+ALTER TABLE "voc"."voc_attachments" ADD CONSTRAINT "voc_attachments_round_log_profile_check" CHECK ("voc"."voc_attachments"."parent_kind" is distinct from 'validation_round_log' or ("voc"."voc_attachments"."intake_profile" = 'log-archive' and "voc"."voc_attachments"."archive_entries" is not null));--> statement-breakpoint
 ALTER TABLE "voc"."voc_attachments" ADD CONSTRAINT "voc_attachments_parent_kind_check" CHECK ((("voc"."voc_attachments"."parent_kind" is null and "voc"."voc_attachments"."parent_id" is null)
         or ("voc"."voc_attachments"."parent_kind" = 'voc' and "voc"."voc_attachments"."parent_id" is null)
         or ("voc"."voc_attachments"."parent_kind" in ('validation_round','validation_round_log') and "voc"."voc_attachments"."parent_id" is not null
@@ -71,3 +74,16 @@ $fn$;
 --> statement-breakpoint
 CREATE TRIGGER round_log_file_membership BEFORE INSERT ON log_lifecycle.round_log_file
   FOR EACH ROW EXECUTE FUNCTION log_lifecycle.round_log_file_membership_guard();
+--> statement-breakpoint
+CREATE FUNCTION voc.voc_attachment_archive_metadata_guard() RETURNS trigger LANGUAGE plpgsql AS $fn$
+BEGIN
+  IF (OLD.archive_entries IS NOT NULL AND NEW.archive_entries IS DISTINCT FROM OLD.archive_entries)
+    OR (OLD.sha256 IS NOT NULL AND NEW.sha256 IS DISTINCT FROM OLD.sha256) THEN
+    RAISE EXCEPTION 'attachment archive entries and digest are immutable once set' USING ERRCODE = '23514';
+  END IF;
+  RETURN NEW;
+END
+$fn$;
+--> statement-breakpoint
+CREATE TRIGGER voc_attachment_archive_metadata_immutable BEFORE UPDATE ON voc.voc_attachments
+  FOR EACH ROW EXECUTE FUNCTION voc.voc_attachment_archive_metadata_guard();

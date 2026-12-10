@@ -16,7 +16,7 @@
 //     a unique_violation, which the service layer maps after the storage put
 //     succeeded.
 
-import { LOG_ARCHIVE_MAX_BYTES } from '@ap/contract-schemas/log-archive-inspector';
+import { LOG_ARCHIVE_MAX_BYTES, type LogArchiveEntry } from '@ap/contract-schemas/log-archive-inspector';
 import { PROJECT_MATERIAL_UPLOAD_PROFILE } from '@ap/feature-shared';
 import { sql } from 'drizzle-orm';
 
@@ -34,6 +34,7 @@ export interface InsertAttachmentInput {
   uploadedByActorId: string;
   sha256: string | null;
   intakeProfile: UploadIntakeProfile;
+  archiveEntries: LogArchiveEntry[] | null;
 }
 
 export interface InsertedAttachmentRow {
@@ -63,10 +64,11 @@ export async function insertAttachment(
   }>(sql`
     insert into voc.voc_attachments
       (id, voc_id, comment_id, comment_kind, name, size_bytes, mime_type,
-       storage_key, uploaded_by_actor_id, linked_at, sha256, intake_profile)
+       storage_key, uploaded_by_actor_id, linked_at, sha256, intake_profile, archive_entries)
     values
       (${input.id}, null, null, null, ${input.name}, ${input.sizeBytes},
-       ${input.mimeType}, ${input.storageKey}, ${input.uploadedByActorId}, null, ${input.sha256}, ${input.intakeProfile})
+       ${input.mimeType}, ${input.storageKey}, ${input.uploadedByActorId}, null, ${input.sha256}, ${input.intakeProfile},
+       ${input.archiveEntries === null ? null : JSON.stringify(input.archiveEntries)}::jsonb)
     returning id, name, size_bytes, mime_type, uploaded_by_actor_id, created_at
   `);
   const row = rows.rows[0];
@@ -86,13 +88,6 @@ export async function insertAttachment(
 
 // ── linkAttachments (PLAN-22 C7b) ──────────────────────────────────────────
 
-export interface InspectedArchiveIdentity {
-  storage_key: string;
-  size_bytes: number;
-  sha256: string;
-  name: string;
-}
-
 export type LinkAttachmentsParent =
   | { kind: 'voc'; vocId: string }
   | { kind: 'public_update'; commentId: string }
@@ -100,7 +95,7 @@ export type LinkAttachmentsParent =
   | { kind: 'internal_comment'; commentId: string }
   // The owning module authorizes the caller to write the non-VOC parent in its workspace.
   | { kind: 'validation_round'; roundId: string }
-  | { kind: 'validation_round_log'; roundId: string; workspaceId: string; inspected: ReadonlyMap<string, InspectedArchiveIdentity> }
+  | { kind: 'validation_round_log'; roundId: string; workspaceId: string }
   | { kind: 'validation_issue'; issueId: string }
   | { kind: 'knowledge_item'; itemId: string }
   | { kind: 'development_project'; projectId: string; workspaceId: string };
@@ -202,28 +197,14 @@ export async function linkAttachments(
 
   const takesArchives = input.parent.kind === 'validation_round_log';
   if (takesArchives) {
-    // Lock in UUID order across projects, then evaluate expiry after any lock wait.
-    // A row lock without a change would not force an UPDATE to recheck its WHERE clause.
-    await tx.execute(sql`
-      select id from voc.voc_attachments
-      where id = any(${sql.param(input.attachmentIds)}::uuid[])
-        and uploaded_by_actor_id = ${input.uploaderActorId} and ${workspacePredicate}
-      order by id for no key update
-    `);
+    parentPredicate = sql`parent_kind is null and intake_profile = 'log-archive' and size_bytes <= ${LOG_ARCHIVE_MAX_BYTES}
+      and archive_entries is not null and created_at > clock_timestamp() - interval '24 hours'`;
   }
 
   // Per-id UPDATE with a guarded WHERE — predicate failure → row count 0 →
   // caller-supplied reason discrimination via a follow-up SELECT.
   const linked: LinkedAttachmentRow[] = [];
   for (const [i, id] of input.attachmentIds.entries()) {
-    if (input.parent.kind === 'validation_round_log') {
-      const inspected = input.parent.inspected.get(id);
-      if (!inspected) throw new LinkAttachmentsRejected(i, id, 'not_found');
-      parentPredicate = sql`parent_kind is null and intake_profile = 'log-archive' and size_bytes <= ${LOG_ARCHIVE_MAX_BYTES}
-        and storage_key = ${inspected.storage_key} and size_bytes = ${inspected.size_bytes}
-        and sha256 = ${inspected.sha256} and name = ${inspected.name}
-        and created_at > clock_timestamp() - interval '24 hours'`;
-    }
     const upd = await tx.execute<{
       id: string;
       name: string;
