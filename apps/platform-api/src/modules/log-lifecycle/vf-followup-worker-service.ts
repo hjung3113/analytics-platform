@@ -1,9 +1,8 @@
 import type { Db } from '../../db/client.js';
 import { HttpError } from '../../lib/errors.js';
 import { createAuditService } from '../core/audit/audit-service.js';
-import type { ClaimFilter } from './domain/claim-filter.js';
 import { VF_REASON_REENTRY_CANCEL_REASON, type VfFollowupReceipt, type VfFollowupResultReceipt } from './domain/vf-followup.js';
-import { parseVfFollowupClaim, parseVfFollowupHeartbeat, parseVfFollowupResult, vfFollowupResultDigest } from './domain/vf-followup-worker-input.js';
+import { parseVfFollowupClaim, parseVfFollowupHeartbeat, parseVfFollowupResult, vfFollowupResultDigest, type VfFollowupClaim } from './domain/vf-followup-worker-input.js';
 import { LeaseLostError } from './queue-service.js';
 import { vfRequestVisible } from './repositories/access-visibility.js';
 import { getQueueSettings } from './repositories/queue-write.js';
@@ -46,7 +45,7 @@ export function createVfFollowupWorkerService(deps: { db: Db; tokenIsActive: Wor
     }
   }
 
-  async function claimAvailable(caller: TokenWorkerCaller, filter: ClaimFilter) {
+  async function claimAvailable(caller: TokenWorkerCaller, declared: VfFollowupClaim) {
     return workerWrite(caller, async (tx) => {
       const { workspaceId, actorId, tokenId } = caller;
       const writtenRequestIds = new Set<string>();
@@ -66,7 +65,7 @@ export function createVfFollowupWorkerService(deps: { db: Db; tokenIsActive: Wor
 
       const { leaseSeconds } = await getQueueSettings(tx, workspaceId);
       while (true) {
-        const row = await lockNextVfFollowup(tx, caller, filter);
+        const row = await lockNextVfFollowup(tx, caller, declared);
         if (!row) {
           await requireVfWorkerWriteAccess(tx, caller, deps.tokenIsActive, writtenRequestIds);
           return null;

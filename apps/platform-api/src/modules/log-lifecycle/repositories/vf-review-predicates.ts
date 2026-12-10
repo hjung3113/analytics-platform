@@ -1,8 +1,9 @@
 import { type SQL, sql } from 'drizzle-orm';
 
+import { VF_LEGACY_DEFECT_CHOICES } from '../domain/vf-item-decision.js';
+
 export interface VfSqlItemRefs {
   reviewState: SQL;
-  reviewKind: SQL;
   claimDigest: SQL;
   membershipDigest: SQL;
   evidenceDigest: SQL;
@@ -12,7 +13,9 @@ export interface VfSqlItemRefs {
 export interface VfSqlDecisionRefs {
   decisionId: SQL;
   choice: SQL;
-  snapshotDigest: SQL;
+  classification: SQL;
+  /** The raw `review_kind` of the item row at the decision's own revision (`vfDecidedReviewKindSql`). */
+  decidedReviewKind: SQL;
   claimDigest: SQL;
   membershipDigest: SQL;
   evidenceDigest: SQL;
@@ -31,41 +34,52 @@ export function vfUtcMsParamSql(ms: number): SQL {
   return sql`date_trunc('milliseconds', ${new Date(ms).toISOString()}::timestamptz at time zone 'UTC')`;
 }
 
-/** Matches TS `sameVfReviewBinding(snapshot, item, decision)` across all five binding digests. */
-export function vfBindingMatchesSql(snapshotDigest: SQL, item: VfSqlItemRefs, decision: VfSqlDecisionRefs): SQL {
-  return sql`(${decision.snapshotDigest} = ${snapshotDigest}
-    and ${decision.claimDigest} = ${item.claimDigest}
+/**
+ * The raw `review_kind` stored on the item row at the revision a decision was made against: a primary-key lookup on
+ * `vf_review_item` (`vf_review_item_pk`), NULL when the row is absent. `vf_review_item` is append-only, so the row never changes.
+ */
+export function vfDecidedReviewKindSql(decision: { workspaceId: SQL; requestId: SQL; verdictRevision: SQL; itemId: SQL }): SQL {
+  return sql`(select di.review_kind from log_lifecycle.vf_review_item di
+    where di.workspace_id = ${decision.workspaceId} and di.request_id = ${decision.requestId}
+      and di.verdict_revision = ${decision.verdictRevision} and di.item_id = ${decision.itemId})`;
+}
+
+/** Matches TS `sameVfReviewBinding(item, decision)` across the four item digests. */
+export function vfBindingMatchesSql(item: VfSqlItemRefs, decision: VfSqlDecisionRefs): SQL {
+  return sql`(${decision.claimDigest} = ${item.claimDigest}
     and ${decision.membershipDigest} = ${item.membershipDigest}
     and ${decision.evidenceDigest} = ${item.evidenceDigest}
     and ${decision.ruleDigest} = ${item.ruleDigest})`;
 }
 
 /** Matches TS `deriveVfReviewItem().stale` for non-missing tip items. */
-export function vfStaleSql(snapshotDigest: SQL, item: VfSqlItemRefs, decision: VfSqlDecisionRefs): SQL {
-  return sql`(${decision.decisionId} is not null and not ${vfBindingMatchesSql(snapshotDigest, item, decision)})`;
+export function vfStaleSql(item: VfSqlItemRefs, decision: VfSqlDecisionRefs): SQL {
+  return sql`(${decision.decisionId} is not null and not ${vfBindingMatchesSql(item, decision)})`;
 }
 
 /** Matches TS `deriveVfReviewItem().pending` (`decidable` and no matching current decision). */
-export function vfPendingSql(snapshotDigest: SQL, item: VfSqlItemRefs, decision: VfSqlDecisionRefs): SQL {
-  return sql`(${item.reviewState} = 'decidable' and (${decision.decisionId} is null or not ${vfBindingMatchesSql(snapshotDigest, item, decision)}))`;
+export function vfPendingSql(item: VfSqlItemRefs, decision: VfSqlDecisionRefs): SQL {
+  return sql`(${item.reviewState} = 'decidable' and (${decision.decisionId} is null or not ${vfBindingMatchesSql(item, decision)}))`;
 }
 
-/** Shared candidate gate for confirmed defects and stale reconfirmation rows. */
+/** Shared candidate gate for confirmed defects and stale reconfirmation rows; matches TS `isVfDefectDecision`. */
 export function vfConfirmCandidateSql(item: VfSqlItemRefs, decision: VfSqlDecisionRefs): SQL {
   return sql`(${item.reviewState} = 'decidable'
-    and ${item.reviewKind} = 'defect_candidate'
     and ${decision.decisionId} is not null
-    and ${decision.choice} = 'confirm')`;
+    and case when ${decision.classification} is null
+      then ${decision.choice} in (${sql.join(VF_LEGACY_DEFECT_CHOICES.map(choice => sql`${choice}`), sql`, `)})
+        and ${decision.decidedReviewKind} is not distinct from 'defect_candidate'
+      else ${decision.classification} = 'defect' end)`;
 }
 
 /** Matches TS `deriveVfReviewItem().confirmedDefect`. */
-export function vfConfirmedDefectSql(snapshotDigest: SQL, item: VfSqlItemRefs, decision: VfSqlDecisionRefs): SQL {
-  return sql`(${vfConfirmCandidateSql(item, decision)} and ${vfBindingMatchesSql(snapshotDigest, item, decision)})`;
+export function vfConfirmedDefectSql(item: VfSqlItemRefs, decision: VfSqlDecisionRefs): SQL {
+  return sql`(${vfConfirmCandidateSql(item, decision)} and ${vfBindingMatchesSql(item, decision)})`;
 }
 
 /** Matches TS `deriveVfReviewItem().staleReconfirmEligible`. */
-export function vfStaleReconfirmEligibleSql(snapshotDigest: SQL, item: VfSqlItemRefs, decision: VfSqlDecisionRefs): SQL {
-  return sql`(${vfConfirmCandidateSql(item, decision)} and not ${vfBindingMatchesSql(snapshotDigest, item, decision)})`;
+export function vfStaleReconfirmEligibleSql(item: VfSqlItemRefs, decision: VfSqlDecisionRefs): SQL {
+  return sql`(${vfConfirmCandidateSql(item, decision)} and not ${vfBindingMatchesSql(item, decision)})`;
 }
 
 /**

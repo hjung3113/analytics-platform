@@ -102,7 +102,7 @@ export function vfFollowupActions({ checkService }: { checkService: CheckService
         const decisions = await currentVfDecisionBindings(tx, viewer, requestId);
         const items = await vfReviewItemsById(tx, viewer, { requestId, verdictRevision, itemIds: decisions.map(({ itemId }) => itemId) });
         await createAccess.requireAccess(tx, actor, requestId);
-        frozenDecisions = applicableVfDecisions(snapshot, items, decisions.filter(({ reason }) => !vfReasonNeedsReentry(reason)));
+        frozenDecisions = applicableVfDecisions(items, decisions.filter(({ reason }) => !vfReasonNeedsReentry(reason)));
         decisionSetDigest = vfDecisionSetDigest(frozenDecisions);
         if (decisionSetDigest !== input.decisionSetDigest) throw invalid('decisionSetDigest', 'projection_changed');
         if (frozenDecisions.length === 0) throw invalid('decisionSetDigest', 'no_applicable_decisions');

@@ -7,6 +7,7 @@ import type { EndpointResult, MenuEndpointDeclaration } from '../menu-dispatch/t
 import { holdsPlatformPermission } from '../platform-port/permissions.js';
 import type { LogLifecycleDeps } from './deps.js';
 import { vfRowId } from './domain/vf-human-input.js';
+import { readVfDecisionClass } from './domain/vf-item-decision.js';
 import { deriveVfReviewItem } from './domain/vf-review-derive.js';
 import { vfQueueReconfirmation } from './domain/vf-workspace-queue.js';
 import { actorIsHuman } from './repositories/gate.js';
@@ -82,7 +83,7 @@ function rowFields(tip: WorkspaceVfTip, item: WorkspaceVfItemClassification) {
 
 function decisionSummary(decision: WorkspaceVfDecisionRow, displayName: string | null) {
   return {
-    decisionId: decision.decisionId, choice: decision.choice, version: decision.decisionVersion,
+    decisionId: decision.decisionId, choice: decision.choice, classification: readVfDecisionClass(decision), version: decision.decisionVersion,
     actor: { id: decision.actorId, displayName: displayName ?? '' }, recordedAt: decision.recordedAt.toISOString(),
   };
 }
@@ -161,7 +162,7 @@ function vfDefectsEndpoint(deps: LogLifecycleDeps) {
     for (const { item, decision, displayName } of snapshot.confirmed) {
       const tip = tips.get(item.requestId);
       if (!tip) throw new VfQueueInvariantError('confirmed', item.requestId, item.itemId, 'missing visible tip');
-      const derived = deriveVfReviewItem(item, tip, decision, tip.roundStatus, frozen.get(tip.requestId)?.get(item.itemId));
+      const derived = deriveVfReviewItem(item, decision, tip.roundStatus, frozen.get(tip.requestId)?.get(item.itemId));
       if (!derived.confirmedDefect) {
         throw new VfQueueInvariantError('confirmed', item.requestId, item.itemId, 'SQL confirmed row failed TS confirmedDefect check');
       }
@@ -177,7 +178,7 @@ function vfDefectsEndpoint(deps: LogLifecycleDeps) {
     for (const { item, decision, displayName } of snapshot.reconfirm) {
       const tip = tips.get(item.requestId);
       if (!tip) throw new VfQueueInvariantError('reconfirm', item.requestId, item.itemId, 'missing visible tip');
-      const derived = deriveVfReviewItem(item, tip, decision, tip.roundStatus, frozen.get(tip.requestId)?.get(item.itemId));
+      const derived = deriveVfReviewItem(item, decision, tip.roundStatus, frozen.get(tip.requestId)?.get(item.itemId));
       const reconfirm = vfQueueReconfirmation(derived, tip.roundStatus);
       if (!reconfirm) {
         throw new VfQueueInvariantError('reconfirm', item.requestId, item.itemId, 'SQL reconfirm row failed TS reconfirmation check');
@@ -240,7 +241,7 @@ function vfMyQueueEndpoint(deps: LogLifecycleDeps) {
     for (const { item, waitingSince, decision } of pageEntries) {
       const tip = tips.get(item.requestId);
       if (!tip) throw new VfQueueInvariantError('pending', item.requestId, item.itemId, 'missing visible tip');
-      const { waitingReason } = deriveVfReviewItem(item, tip, decision, tip.roundStatus);
+      const { waitingReason } = deriveVfReviewItem(item, decision, tip.roundStatus);
       if (waitingReason === null) {
         throw new VfQueueInvariantError('pending', item.requestId, item.itemId, 'SQL pending row failed TS waitingReason check');
       }

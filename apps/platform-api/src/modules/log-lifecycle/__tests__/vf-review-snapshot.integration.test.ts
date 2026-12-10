@@ -5,7 +5,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { loadConfig } from '../../../config.js';
 import { createDb, type DbHandle } from '../../../db/client.js';
-import { developmentProjects, executionAttempts, executionRequests, ruleResults, validationRounds } from '../../../db/schema/log-lifecycle.js';
+import { developmentProjects, executionAttempts, executionRequests, ruleResults, validationRounds, vfReviewItems, vfReviewSnapshots } from '../../../db/schema/log-lifecycle.js';
 import { SESSION_COOKIE_NAME } from '../../../middleware/require-session.js';
 import { buildServer } from '../../../server.js';
 import { insertActorRow } from '../../../test-support/actor-fixtures.js';
@@ -261,11 +261,82 @@ describe.skipIf(!runIntegration)('VF first snapshot worker REST (#3422)', { time
     expect((await post(requestId)).statusCode).toBe(200);
   });
 
+  it('rejects a repeated stable key before publishing any rows', async () => {
+    const { requestId } = await fixture();
+    const stableKey = { checkId: 'R1', target: 'Alarm/01' };
+    const response = await post(requestId, { ...body, items: [
+      { ...item, stableKey }, { ...item, itemId: 'item-2', stableKey },
+    ] });
+    expect(response.statusCode, response.body).toBe(422);
+    expect(response.json()).toMatchObject({
+      code: 'validation.failed', detail: { fields: [{ path: ['items', 1, 'stableKey'], code: 'duplicate' }] },
+    });
+    expect(await publicationCounts(requestId)).toEqual({ snapshots: 0, items: 0, audits: 0 });
+  });
+
+  it('stores optional review metadata and reads legacy items alongside it', async () => {
+    const { requestId } = await fixture();
+    const stableKey = { checkId: 'R1', target: ' Alarm/01 ' };
+    const recommendation = { recommendedClass: 'practice', rationale: 'Expected at lot change' };
+    const logRefs = [{ fileRef: sampleSet.files[0]?.fileRef, lineRange: { start: 1, end: 1 }, role: 'related' }];
+    const response = await post(requestId, { ...body, items: [
+      item, { ...item, itemId: 'item-2', stableKey, recommendation, logRefs },
+    ] });
+    expect(response.statusCode, response.body).toBe(200);
+    const viewer = { workspaceId, actorId: workerId };
+    const target = { requestId, verdictRevision: body.verdictRevision, itemIds: ['item-1', 'item-2'] };
+    expect(await vfReviewItemsById(runtime.db, viewer, target)).toMatchObject([
+      { itemId: 'item-1', reviewKind: 'defect_candidate', stableKey: null, recommendation: null, logRefs: null },
+      {
+        itemId: 'item-2', reviewKind: 'review_candidate', stableKey: 'R1| Alarm/01 ',
+        recommendation, logRefs, evidenceDigest: digest,
+      },
+    ]);
+  });
+
+  it('refuses log references outside the original Round sample', async () => {
+    const { requestId } = await fixture();
+    const response = await post(requestId, { ...body, items: [{ ...item,
+      logRefs: [{ fileRef: 'another.log', lineRange: { start: 1, end: 1 }, role: 'defect' }],
+    }] });
+    expect(response.statusCode, response.body).toBe(422);
+    expect(response.json()).toMatchObject({
+      code: 'validation.failed',
+      detail: { fields: [{ path: ['items', 0, 'logRefs', 0, 'fileRef'], code: 'not_in_sample' }] },
+    });
+    expect(await publicationCounts(requestId)).toEqual({ snapshots: 0, items: 0, audits: 0 });
+  });
+
+  it('keeps a stable key unique per workspace, request and revision in the database (LLC-20)', async () => {
+    async function publishedSnapshot() {
+      const { requestId } = await fixture();
+      const attemptId = defined((await sql('select id from log_lifecycle.execution_attempt where request_id = $1', [requestId])).rows[0]).id as string;
+      await migrate.db.insert(vfReviewSnapshots).values({
+        workspaceId, requestId, attemptId, verdictRevision: 'rev-1', snapshotDigest: digest, payloadDigest: digest, itemCount: 2,
+      });
+      return requestId;
+    }
+    const typedRef = { ...ref, contentClass: 'synthetic' as const };
+    const insert = (requestId: string, keys: (string | null)[]) => migrate.db.insert(vfReviewItems).values(keys.map((stableKey, ordinal) => ({
+      workspaceId, requestId, verdictRevision: 'rev-1', itemId: `item-${ordinal}`, ordinal, stableKey,
+      itemKind: 'single' as const, reviewKind: 'defect_candidate' as const, reviewState: 'decidable' as const, memberCount: 1,
+      checkIds: ['R1'], claimDigest: digest, membershipDigest: digest, evidenceDigest: digest, ruleDigest: digest,
+      contentRef: typedRef, membersRef: typedRef, evidenceRefs: [typedRef],
+    })));
+    const first = await publishedSnapshot();
+    await expect(insert(first, ['R1|same', 'R1|same'])).rejects.toMatchObject({ code: '23505', constraint: 'vf_review_item_stable_key_uq' });
+    await insert(first, [null, null]);
+    const second = await publishedSnapshot();
+    await insert(second, ['R1|same', 'R1|other']);
+    expect((await sql('select count(*)::int as n from log_lifecycle.vf_review_item where request_id = any($1)', [[first, second]])).rows[0]).toEqual({ n: 4 });
+  });
+
   it('distinguishes transport overflow from malformed input', async () => {
     const { requestId } = await fixture();
     const padded = (bytes: number) => JSON.stringify(body).padEnd(bytes, ' ');
-    expect((await post(requestId, padded(1024 * 1024))).statusCode).toBe(200);
-    expect((await post(requestId, padded(1024 * 1024 + 1))).statusCode).toBe(413);
+    const transportLimit = 64 * 1024 * 1024;
+    expect((await post(requestId, padded(transportLimit))).statusCode).toBe(200);
+    expect((await post(requestId, padded(transportLimit + 1))).statusCode).toBe(413);
     const invalidPath = await post(requestId, body, worker, '9007199254740992');
     expect(invalidPath.statusCode, invalidPath.body).toBe(422);
     const invalidBody = await post(requestId, { ...body, items: [{ ...item, sourcePath: 'synthetic.log' }] });
