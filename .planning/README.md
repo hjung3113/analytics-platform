@@ -1,6 +1,6 @@
 # 남은 일 한눈에 보기
 
-> 마지막 갱신 2026-12-10(v0.61.0·sdk-v0.61.0 릴리스 준비 마감, 소유자 12-10 범위 분리, v0.60.0 발행, v0.59.0 문단을 release-history로 옮김, #4007: v0.60.0 문단과 끝난 갈래 2·4·5·7을 release-history로 옮김). 원본은 GitHub 이슈·마일스톤이고 이 보드는 그 요약이다. 팀장이 릴리스 문서 PR에서 한 번 고치고, 슬라이스 중간 진행은 `board.py` 출력으로 본다(루트 `AGENTS.md` §Workflow). 물어 와야 할 질문과 미결 범위는 [inputs.md](inputs.md), 이슈로 올리지 않은 아이디어는 [backlog.md](backlog.md), MVP 때 미룬 기능 항목은 [post-mvp-feature-backlog.md](post-mvp-feature-backlog.md).
+> 마지막 갱신 2026-12-10(v0.61.0·sdk-v0.61.0 릴리스 준비 마감, 소유자 12-10 범위 분리, v0.60.0 발행, v0.59.0 문단을 release-history로 옮김, #4007: v0.60.0 문단과 끝난 갈래 2·4·5·7을 release-history로 옮김). 원본은 GitHub 이슈·마일스톤이고 이 보드는 그 요약이다. 팀장이 릴리스 문서 PR에서 한 번 고치고, 슬라이스 중간 진행은 `board.py` 출력으로 본다([팀장 가이드의 Slice close](../.agents/conductor/lead.md#slice-close)). 물어 와야 할 질문과 미결 범위는 [inputs.md](inputs.md), 이슈로 올리지 않은 아이디어는 [backlog.md](backlog.md), MVP 때 미룬 기능 항목은 [post-mvp-feature-backlog.md](post-mvp-feature-backlog.md).
 
 ## 지금 어디까지
 

@@ -36,6 +36,7 @@ concurrency:
 # main push와 수동 실행은 전체 E2E를 실행한다. main 실패 요약은 마지막 green main SHA 이후의 배치 PR과 실패한 검사를 보여 준다(#3082).
 # 기능 패키지는 서브모듈이 아니라 일반 디렉터리(apps/platform-api·packages/feature/*·docs/{product,design,user-guide}/features·docs/architecture/platform-api)라 checkout 옵션이 따로 없다(기능 게이트도 ci.yml이 소유).
 
+# 새 검사 배치는 .agents/conductor/addenda/lens-quality.md의 Pre-go-live를 따른다.
 # PR 최소 모드(#1931, 소유자 지시: 운영 전까지 PR CI 벽시계 약 10분, 운영 시점은 소유자가 정한다): 아래 검사는 PR에서 돌지 않고 main push와
 # `workflow_dispatch`(주 1회 `full=true` 포함)에서만 돈다 — 전체 E2E(계약 smoke 포함)와 Backend integration(#3355, 소유자 2026-11-30; 서버를 바꾼 PR은 DB 없는 platform-api 시험만), SDK upgrade gate와 그 self-test,
 # E2E shard 1의 키트 브라우저 검사, Backend images, Platform static의 production 조립 검사(--force-mock 두 개, real production build와 시작 청크 검사, edge 이미지 nginx -t; #2182). mock 조립의 `check:prod-graph`는 PR에서도 돈다. Platform static의 SDK 릴리스 tarball·외부 소비자·키트 검사는 SDK 묶음이 읽는 파일을 바꾼 PR에서도 돈다(`sdk` 출력, #2658). 필수 검사 두 개의 이름과 의미는 그대로다. 옮긴 검사가 깨지면 main push가 먼저 빨개진다.
@@ -192,7 +193,7 @@ jobs:
           # #3769: the show-and-pick page generator (templates, inlined images, no external load, copy-back block).
           node --test tooling/scripts/show-and-pick.test.mjs
           # #3747: fix hotspots for review tiers (unit test only; the lead regenerates the file at slice close).
-          node --test tooling/scripts/hotspots.test.mjs
+          node --test tooling/scripts/hotspots.test.mjs tooling/scripts/release-close.test.mjs
       - run: pnpm lint
         if: ${{ env.DOCS_ONLY != 'true' }}
       - name: Additional feature static gates

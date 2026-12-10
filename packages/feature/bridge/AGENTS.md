@@ -18,3 +18,7 @@ Runtime of the feature bridge (ADR-0071, ADR-0081). A consumer-side package, not
 - Do not link an `/admin/…` path with no mapping or a fragment other than `#coverage`.
 - `src/feature/RejectedPage.tsx` (root export): the shared rejection screen for a wrong address value (`값 지우기`). Every bridge-menu operations screen (all that use `FeatureScreenPage`, and `dashboard`) uses the same wording (ADR-0071 decision 9).
 - Saved VOC views page: [docs/saved-views.md](docs/saved-views.md).
+
+## Invariants
+
+- **CPBR-23** · `packages/feature/bridge/src/testing.tsx` · Changing a slot to mount lazily also affects consumers’ first test query — give that query `LAZY_MOUNT_WAIT` so slow CI can observe its body · check: `packages/feature/bridge/src/__tests__/access-request-query.test.tsx`

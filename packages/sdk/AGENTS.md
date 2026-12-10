@@ -6,3 +6,7 @@ PRs leave `CHANGELOG.md` and `tooling/sdk/api/*.api.txt` unchanged so parallel S
 `pnpm sdk:api --declared` (main push and `workflow_dispatch` CI runs) compares strictly: a snapshot that differs from `tooling/sdk/api/*.api.txt` passes only while a pending fragment names its package in the package cell, so name every package whose public API moves. After a release folds the fragments it must match again (#3489).
 
 Package-specific guides below this folder still own package rules.
+
+## Invariants
+
+- **CPSDK-18** · `packages/sdk` · Changing a public SDK prop, default or contracts type also affects downstream packages absent from the PR test selection — run the transitive dependents (substitute the changed SDK package when applicable) · check: `pnpm exec turbo run typecheck test --filter=...@ap/contracts --continue`

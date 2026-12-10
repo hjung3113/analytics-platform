@@ -84,6 +84,9 @@ Check by hand with `pnpm dev`: sidebar, rail, Context bar, and menu exposure aft
 
 ## Invariants
 
+- **CPSHL-05** · `packages/sdk/shell/src` · Changing a shell accessible name or visible word also affects role/name E2E locators, including specs absent from the PR diff — search the word and scope ambiguous locators to their region · check: `rg -n <word> apps/platform-e2e/tests`
+- **CPSHL-06** · `packages/sdk/shell/src/context/QueryBar.tsx` · Changing first focus, Escape or popover ownership also affects `WorkspaceQueryBar` and `DetailDrawer` — exercise deep-link restore and configuration in the browser · check: `pnpm --filter @ap/platform-e2e exec playwright test contract-context-links.spec.ts configuration.spec.ts`
+
 - **SHL-02** · `packages/sdk/shell/src/frame/AppShell.tsx` · `Toasts` empties its list and both sr-only regions when the session key changes, and a toast call from an older generation shows nothing · a toast of a previous session would be read as current · check: `packages/sdk/shell/src/frame/__tests__/AppShell.toast-session.test.tsx`
 - **SHL-03** · `packages/sdk/shell/src/frame/ShellBoundary.tsx` · A render failure of one region outside the menu screen (board host, sidebar hierarchy, a slot) is contained in its own boundary keyed by space, and the other regions stay · one failed lazy chunk would blank the whole shell · check: `packages/sdk/shell/src/frame/__tests__/AppShell.boundaries.test.tsx`
 - **SHL-04** · `packages/sdk/shell/src/context/QueryBar.tsx` · The query editor keeps one DOM host across a late workspace toolbar registration and unregistration; an open target dialog stays open and its typed input stays · a replaced host closes a dialog the user is filling in · check: `packages/sdk/shell/src/context/__tests__/QueryBar.editorStability.test.tsx`

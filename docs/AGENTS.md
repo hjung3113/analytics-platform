@@ -22,3 +22,7 @@ The source of product and platform contracts. Check here what is decided before 
 - Put a document in the folder of the scope it covers. One package/app/menu: that folder's `docs/` (outside `src/`, because Tailwind reads strings in `src/` as classes). A folder `AGENTS.md` inside Tailwind-scanned `src/` is allowed, but must not spell class names as examples. Design or contract several packages follow: root `docs/`. Reason: whoever edits the code finds it beside the code. Move records of finished work to the same area's `history/` and state at the top that it is a past record.
 - When a document and code disagree, find out which is right, then fix it. Do not report a document comparison as runtime verification.
 - Keep no process records in documents (worker reports, review rounds, handoff history, "previously …" narration). Git history, issues and PRs carry them.
+
+## Invariants
+
+- Changing the written status of a decided rule also affects how readers interpret the current product — keep one implementation-status sentence in the owning document and remove it when the code ships.
