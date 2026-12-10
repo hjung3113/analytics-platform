@@ -1,8 +1,8 @@
 import { KERNEL_PERMISSIONS } from '@ap/contracts';
-import { FOLLOWUP_REQUEST, GATE_DECIDE, ISSUE_CONTRIBUTE, ISSUE_LINK, ISSUE_TRIAGE, ITEM_DECIDE, PROJECT_MANAGE, ROUND_MANAGE } from '../endpoints';
+import { FOLLOWUP_REQUEST, GATE_DECIDE, ISSUE_CONTRIBUTE, ISSUE_LINK, ISSUE_TRIAGE, ITEM_DECIDE, PROJECT_MANAGE, ROUND_MANAGE } from '../../endpoints';
 import { createMockAdapter, getRole, setRole } from '@ap/mock-server';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { PROJECT_ID, logLifecycleMock, logModelsActionsMock, resetLifecycle, stageLifecycleFixture } from './index';
+import { PROJECT_ID, logLifecycleMock, logModelsActionsMock, resetLifecycle, stageLifecycleFixture } from '../index';
 
 const previous = getRole();
 beforeEach(() => { resetLifecycle(); setRole('admin'); });
