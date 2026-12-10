@@ -2,7 +2,7 @@
 
 **Candidate · #2496 · v0.45 합성 데이터 시안. 실제 데이터 조회와 배포는 미구현([#2694](https://github.com/hjung3113/analytics-platform/issues/2694)).**
 
-[이슈 #2496 및 소유자 결정](https://github.com/hjung3113/analytics-platform/issues/2496) · [분석 작업 영역](../../../../docs/contract/layout.md#122-analysis-workspace) · [차트 계약](../../../../docs/contract/chart.md#16-analysis-chart-contract) · [HW Time 패널](../../../../docs/adr/0165-workspace-per-step-panels-add-and-pin.md)
+[이슈 #2496 및 소유자 결정](https://github.com/hjung3113/analytics-platform/issues/2496) · [분석 작업 영역](../../../../docs/contract/layout/12-02-analysis-workspace.md#122-analysis-workspace) · [차트 계약](../../../../docs/contract/chart/16-00-analysis-chart-contract.md#16-analysis-chart-contract) · [HW Time 패널](../../../../docs/adr/0165-workspace-per-step-panels-add-and-pin.md)
 
 ## 1. USER TASK
 
@@ -20,7 +20,7 @@
       └─ 선택 Step: Wafer 산포, 일별 추세, Lot·Wafer 실행 표
 ```
 
-**Decided.** 한 화면 안에서 이동하고 앞 단계 패널을 유지한다. [플랫폼 탐색](../../../../docs/contract/kernel.md#9-information-architecture) · [드릴 경로](../../../../docs/adr/0025-drilldown-level-page-keys-path-bar-layout.md)
+**Decided.** 한 화면 안에서 이동하고 앞 단계 패널을 유지한다. [플랫폼 탐색](../../../../docs/contract/kernel/09-information-architecture.md#9-information-architecture) · [드릴 경로](../../../../docs/adr/0025-drilldown-level-page-keys-path-bar-layout.md)
 
 ## 3. SCREEN INVENTORY
 

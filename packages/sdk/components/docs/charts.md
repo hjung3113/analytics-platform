@@ -1,10 +1,10 @@
 # SDK TopN·Lane 차트
 
-`@ap/components`는 `AnalysisChart`의 `TopNBarSpec`과 독립 `LaneTimeline`을 공개한다([ADR-0064](../../../../docs/adr/0064-topn-bar-and-lane-timeline.md), [06 §16](../../../../docs/contract/chart.md#16-analysis-chart-contract)). 두 부품은 플랫폼의 `I18nProvider` 아래에 놓는다. `AnalysisChart`도 `PlatformProvider` 없이 `I18nProvider`만으로 그려진다(#1953 B). 플랫폼 밖에서는 `exportActions: { exportAllowed: true }`일 때 CSV와 선언된 이미지 동작을 표시한다. Frame과 Top N은 내보내기 팝오버에 모으며, 플랫폼 안에서는 메뉴 `features.export`가 표시 여부를 결정한다. `AnalysisChartFrame`은 `PlatformProvider` 없이도 순수 차트 동작을 쓴다(아래 «플랫폼 밖의 Chart Frame»).
+`@ap/components`는 `AnalysisChart`의 `TopNBarSpec`과 독립 `LaneTimeline`을 공개한다([ADR-0064](../../../../docs/adr/0064-topn-bar-and-lane-timeline.md), [06 §16](../../../../docs/contract/chart/16-00-analysis-chart-contract.md#16-analysis-chart-contract)). 두 부품은 플랫폼의 `I18nProvider` 아래에 놓는다. `AnalysisChart`도 `PlatformProvider` 없이 `I18nProvider`만으로 그려진다(#1953 B). 플랫폼 밖에서는 `exportActions: { exportAllowed: true }`일 때 CSV와 선언된 이미지 동작을 표시한다. Frame과 Top N은 내보내기 팝오버에 모으며, 플랫폼 안에서는 메뉴 `features.export`가 표시 여부를 결정한다. `AnalysisChartFrame`은 `PlatformProvider` 없이도 순수 차트 동작을 쓴다(아래 «플랫폼 밖의 Chart Frame»).
 
 ## Chrome
 
-`AnalysisChartFrame`·`AnalysisChart`는 선택 `chrome?: 'full' | 'standard' | 'minimal'`을 받는다. 명시값이 우선하며 생략하면 카드·보드 pane은 기존 `full`, 작업 영역 패널은 `standard`다. 수준별 동작은 [차트 계약 §16](../../../../docs/contract/chart.md#16-analysis-chart-contract)을 따른다. `ChartChrome`·`ChartChromeOptions` 타입도 공개한다.
+`AnalysisChartFrame`·`AnalysisChart`는 선택 `chrome?: 'full' | 'standard' | 'minimal'`을 받는다. 명시값이 우선하며 생략하면 카드·보드 pane은 기존 `full`, 작업 영역 패널은 `standard`다. 수준별 동작은 [차트 계약 §16](../../../../docs/contract/chart/16-00-analysis-chart-contract.md#16-analysis-chart-contract)을 따른다. `ChartChrome`·`ChartChromeOptions` 타입도 공개한다.
 
 `standard`에서는 메뉴가 다음 선택 prop을 패널마다 선언한다. `full`·`minimal`에서는 무시한다. URL은 SDK가 읽지 않는다.
 
@@ -14,11 +14,11 @@
 | `toolsReveal?: 'always' \| 'hover'` | `always` | 상시 표시 또는 차트 hover/focus-within 때 표시. 키보드·AT 접근을 유지하며 더보기가 열려 있는 동안에도 표시. 카드 안에 도구 줄을 두는 Frame에서 `headingInToolbar`를 켜거나 `toolbarStart`를 주면 도구 줄은 상시 표시 |
 | `legendCaption?: ReactNode` | 없음 | 위/아래 범례 줄 끝, 오른쪽 범례 목록 아래에 캡션 표시 |
 
-카드 안 도구 줄에서 `headingInToolbar`는 제목을 도구 줄에, `toolbarStart`는 패널 설정 같은 컨트롤을 도구 앞에 놓는다. 도킹 머리의 설정과 도구 표시 방식은 [차트 계약 §16](../../../../docs/contract/chart.md#16-analysis-chart-contract)을 따른다. `extraActions`는 `full`에서도 더보기에 놓인다. 지점 선택·추가는 더보기에서 할 수 있다. `full`에서 드릴·지점 동작·상태·세로 경계를 제공하면 지점 선택기는 도구 줄 아래에 있다. `pointClickHint`는 소스 호환용이며 SDK가 가능한 조작을 안내한다.
+카드 안 도구 줄에서 `headingInToolbar`는 제목을 도구 줄에, `toolbarStart`는 패널 설정 같은 컨트롤을 도구 앞에 놓는다. 도킹 머리의 설정과 도구 표시 방식은 [차트 계약 §16](../../../../docs/contract/chart/16-00-analysis-chart-contract.md#16-analysis-chart-contract)을 따른다. `extraActions`는 `full`에서도 더보기에 놓인다. 지점 선택·추가는 더보기에서 할 수 있다. `full`에서 드릴·지점 동작·상태·세로 경계를 제공하면 지점 선택기는 도구 줄 아래에 있다. `pointClickHint`는 소스 호환용이며 SDK가 가능한 조작을 안내한다.
 
 ## Chart Frame
 
-`AnalysisChartFrame`의 `horizontal.emptyCategoryLabel`(가로 범주 막대의 빈 행 문구) 규칙은 [차트 계약 §16](../../../../docs/contract/chart.md#16-analysis-chart-contract)이 소유한다.
+`AnalysisChartFrame`의 `horizontal.emptyCategoryLabel`(가로 범주 막대의 빈 행 문구) 규칙은 [차트 계약 §16](../../../../docs/contract/chart/16-00-analysis-chart-contract.md#16-analysis-chart-contract)이 소유한다.
 
 ## TopN
 
@@ -80,7 +80,7 @@ const overlays = useMemo<TimelineOverlay[]>(() => [
 
 `description`과 `trust: { source, updated, coverage }`로 설명·기존 공통 Trust footer를 제공할 수 있다.
 
-`selectedId: string | null`과 `onSelectedChange`로 선택을 제어한다. 없으면 `defaultSelectedId`에서 시작한다. region에 Tab으로 진입해 방향키/Home/End로 구간을 탐색하고 Enter로 선택, Escape로 해제한다. 포커스된 구간의 lane·시작/종료 시각·`depth`·`rank`·시작/종료 경계 의미는 DOM 요약으로 읽을 수 있다. `formatTooltip(segment, lane)`는 안전한 텍스트를 반환하며 의미 경계와 기본 시간 요약이 덧붙는다. `formatTick(time)`으로 축 표시를 바꾸어도 좌표는 epoch ms를 유지한다. `표로 보기` 표와 `내보내기 CSV`의 상태 칸은 선택 `formatState(segment, lane)` 글자(없으면 `rank`)다. 열·게이트·CSV 규격은 [06 §16](../../../../docs/contract/chart.md#16-analysis-chart-contract) «캔버스 차트의 표로 보기·내보내기»(#2792).
+`selectedId: string | null`과 `onSelectedChange`로 선택을 제어한다. 없으면 `defaultSelectedId`에서 시작한다. region에 Tab으로 진입해 방향키/Home/End로 구간을 탐색하고 Enter로 선택, Escape로 해제한다. 포커스된 구간의 lane·시작/종료 시각·`depth`·`rank`·시작/종료 경계 의미는 DOM 요약으로 읽을 수 있다. `formatTooltip(segment, lane)`는 안전한 텍스트를 반환하며 의미 경계와 기본 시간 요약이 덧붙는다. `formatTick(time)`으로 축 표시를 바꾸어도 좌표는 epoch ms를 유지한다. `표로 보기` 표와 `내보내기 CSV`의 상태 칸은 선택 `formatState(segment, lane)` 글자(없으면 `rank`)다. 열·게이트·CSV 규격은 [06 §16](../../../../docs/contract/chart/16-00-analysis-chart-contract.md#16-analysis-chart-contract) «캔버스 차트의 표로 보기·내보내기»(#2792).
 
 Ctrl/⌘+wheel·+/−·확대 버튼으로 확대하고 plot drag로 이동한다. modifier 없는 wheel은 세로 스크롤이다. 축은 고정되고 구간 canvas는 가시 행만 그린다. 352px 미만 컨테이너에서는 내부 가로 스크롤한다. reveal 순서는 **유효한** lanes→segments 입력 순서이며 중복/무효 입력을 제외한 순서다. 재정렬될 수 있으면 `revealById`를 사용한다.
 
@@ -152,4 +152,4 @@ const overlays = useMemo((): TimelineOverlay[] => [{ kind: 'segments', id: 'same
 
 2026-11-15 / #1953 B: 선택 옵션 추가(기본 동작 불변). `AnalysisChartProps.exportActions?: ChartExportActionsPolicy`(`LaneTimeline`·`AnalysisChartFrame`과 같은 prop·타입) — `AnalysisChart`(topNBar·donut·scatter·pareto·heatmap·boxPlot)가 `PlatformProvider` 없이 `I18nProvider`만으로 그려진다. 플랫폼 밖에서는 `exportAllowed: true`일 때만 `내보내기`(CSV, 맥락은 비어 있다)·`imageCopy`·`imagePrint`가 보이고(기본 꺼짐) 결과는 `notify` 또는 버튼 옆 상태 줄로 전한다. 플랫폼 안에서는 무시되고 메뉴 `features.export`와 토스트가 그대로 결정한다. 소비자 조치 없음. 규칙은 `docs/contract/chart.md` §16. 다운로드가 실패하면 `warning`으로 전한다. 플랫폼 안에서는 무시되고 메뉴 `features.export`가 결정한다. 소비자 조치 없음. 규칙은 `docs/contract/chart.md` §16.
 
-2026-11-22 / #2700: `AnalysisChart` 범주 차트의 `초기화`·`구간 선택` 도구와 히트맵 발산 범례의 선택 `scale.pivotLabel`은 [Chart Contract §16](../../../../docs/contract/chart.md#16-analysis-chart-contract)을 따른다.
+2026-11-22 / #2700: `AnalysisChart` 범주 차트의 `초기화`·`구간 선택` 도구와 히트맵 발산 범례의 선택 `scale.pivotLabel`은 [Chart Contract §16](../../../../docs/contract/chart/16-00-analysis-chart-contract.md#16-analysis-chart-contract)을 따른다.

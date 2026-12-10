@@ -28,6 +28,6 @@
 
 ## 결과
 
-- 공개 추가와 제한의 원본: [Kernel §5](../contract/kernel.md#5-menu-extension-contract), [Components §13](../contract/components.md#hierarchynav), [Layout §7–8](../contract/layout.md#7-application-shell). API 스냅샷·다음 SDK 릴리스 행을 함께 갱신한다.
+- 공개 추가와 제한의 원본: [Kernel §5](../contract/kernel/05-00-menu-extension-contract.md#5-menu-extension-contract), [Components §13](../contract/components/13-05-hierarchynav.md#hierarchynav), [Layout §7–8](../contract/layout/07-application-shell.md#7-application-shell). API 스냅샷·다음 SDK 릴리스 행을 함께 갱신한다.
 - 시각 스펙은 위 사이드바 컨펌 Artifact와 Opus 일관성 리뷰 P1·P2 반영본이다. 본문 탐색기·경로 부품은 [백로그](../../.planning/backlog.md)에 미구현·재개 조건을 남긴다.
 - 시험: 느린 응답·취소·빠른 선택 전환에서 오래된 응답이 덮지 않음, 새 탭 깊은 링크, 무권한·삭제 상태, 키보드·스크린리더, 기존 MARS 메뉴 무변화.

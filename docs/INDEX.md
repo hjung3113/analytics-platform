@@ -14,7 +14,7 @@
 
 ## 역할별 진입점
 
-신규 합류자는 [00 개요](overview/overview.md) → [17 플랫폼 요구사항](product/platform-requirements.md) → [06 플랫폼 계약](contract/platform-ui-contract.md). 사내 적용(백엔드·인프라·사내 메뉴 개발자)은 [사내 적용 가이드](integration/in-house-rollout.md)와 [기존 업무 시스템 배경](product/existing-systems.md). 시간·기간·지연 완료 계약은 [Kernel §6.3](contract/kernel.md#ctx-time), 원칙 원본은 [01 R/H 정책](architecture/architecture-and-data-contract.md#late-arrival-policy).
+신규 합류자는 [00 개요](overview/overview.md) → [17 플랫폼 요구사항](product/platform-requirements.md) → [06 플랫폼 계약](contract/platform-ui-contract.md). 사내 적용(백엔드·인프라·사내 메뉴 개발자)은 [사내 적용 가이드](integration/in-house-rollout.md)와 [기존 업무 시스템 배경](product/existing-systems.md). 시간·기간·지연 완료 계약은 [Kernel §6.3](contract/kernel/06-03-scope-and-permission.md#ctx-time), 원칙 원본은 [01 R/H 정책](architecture/architecture-and-data-contract.md#late-arrival-policy).
 
 ## 작업별 읽기 경로
 
@@ -22,31 +22,31 @@
 
 | 작업 | 1. 계약 | 2. 폴더 지침 | 3. 코드 |
 | --- | --- | --- | --- |
-| 패널 빌려주기·원본 메뉴에서 열기 | [Kernel §5 패널 빌려주기](contract/kernel.md#패널-빌려주기-s2-2490) | [kernel](../packages/sdk/kernel/AGENTS.md) | `packages/sdk/kernel/src/registry/LentPanel.tsx` |
-| 패널 추가·패널 설정 서랍·따라가기/붙잡기 | [차트 §16 종류별 상호작용](contract/chart.md#종류별-상호작용) | [components](../packages/sdk/components/AGENTS.md) | `packages/sdk/components/src/workspace/PanelSettingsDrawer.tsx` |
-| 코어 서버 시간 도메인 판정 | [Kernel §6.3](contract/kernel.md#ctx-time) | [platform-api](../apps/platform-api/AGENTS.md) | `apps/platform-api/src/modules/menu-dispatch/time-domain.ts` |
+| 패널 빌려주기·원본 메뉴에서 열기 | [Kernel §5 패널 빌려주기](contract/kernel/05-01-panel-declaration.md#패널-빌려주기-s2-2490) | [kernel](../packages/sdk/kernel/AGENTS.md) | `packages/sdk/kernel/src/registry/LentPanel.tsx` |
+| 패널 추가·패널 설정 서랍·따라가기/붙잡기 | [차트 §16 종류별 상호작용](contract/chart/16-05-interaction-by-chart-type.md#종류별-상호작용) | [components](../packages/sdk/components/AGENTS.md) | `packages/sdk/components/src/workspace/PanelSettingsDrawer.tsx` |
+| 코어 서버 시간 도메인 판정 | [Kernel §6.3](contract/kernel/06-03-scope-and-permission.md#ctx-time) | [platform-api](../apps/platform-api/AGENTS.md) | `apps/platform-api/src/modules/menu-dispatch/time-domain.ts` |
 | 코어 서버 배포판 실행·업그레이드·롤백 | [배포판 실행 안내](../ops/platform-api/docs/release/run-guide.md) | [운영 도구](../ops/platform-api/README.md) | `ops/platform-api/scripts/release` |
 | 메뉴 화면 추가·수정 | [06 플랫폼 계약](contract/platform-ui-contract.md)(§5·§29) | [menus](../menus/AGENTS.md) | `menus/<space>/<group>/src/index.ts` |
-| HW Time 계층·행렬·분석 차트 | [차트 §16](contract/chart.md#16-analysis-chart-contract) | [hw-time](../menus/mars/hw-time/AGENTS.md) | `menus/mars/hw-time/src/pages/analysis` |
+| HW Time 계층·행렬·분석 차트 | [차트 §16](contract/chart/16-00-analysis-chart-contract.md#16-analysis-chart-contract) | [hw-time](../menus/mars/hw-time/AGENTS.md) | `menus/mars/hw-time/src/pages/analysis` |
 | Kernel 동작(Registry·Context·URL·Scope·조회) | [Kernel §4–6](contract/kernel.md) | [kernel](../packages/sdk/kernel/AGENTS.md) | `packages/sdk/kernel/src/platform/platform.tsx` |
 | 서버 계약·어댑터(실서버 전환 포함) | [실서버 연결 체크리스트](integration/real-server-checklist.md) | [http-adapter](../packages/host/http-adapter/AGENTS.md) | `packages/host/http-adapter/src` |
 | 현재 조건 공유·짧은 공유 링크 | [Cross-menu §22](contract/cross-menu-links.md#22-cross-menu-context-link) | [kernel](../packages/sdk/kernel/AGENTS.md) | `packages/sdk/contracts/src/links` |
-| 메뉴 주소창 상태 주소·주소 복사 | [Kernel §6.4 URL 계약](contract/kernel.md#64-url-계약-decided-필드명enum-문자열은-candidate) | [app-host](../packages/host/app-host/AGENTS.md) | `packages/sdk/kernel/src/context/address-state-location.ts` |
+| 메뉴 주소창 상태 주소·주소 복사 | [Kernel §6.4 URL 계약](contract/kernel/06-05-url-contract.md#64-url-계약-decided-필드명enum-문자열은-candidate) | [app-host](../packages/host/app-host/AGENTS.md) | `packages/sdk/kernel/src/context/address-state-location.ts` |
 | 서버 권한·선언 capability | [권한 정책](architecture/platform-api/05-permission-policy.md) | [permissions](../apps/platform-api/src/modules/permissions/AGENTS.md) | `apps/platform-api/src/modules/permissions` |
-| 내 메뉴·공식 신청 검토 | [Kernel §21 저장된 뷰](contract/kernel.md#21-saved-view-contract) | [shell](../packages/sdk/shell/AGENTS.md) | `packages/sdk/shell/src/saved-view/SavedViewControl.tsx` |
-| 저장된 뷰·표 열 묶음 | [Kernel §21 저장된 뷰](contract/kernel.md#21-saved-view-contract) | [contracts](../packages/sdk/contracts/AGENTS.md) | `packages/sdk/kernel/src/saved-view` |
-| 공통 컴포넌트·차트·상태 화면 | [Components §13](contract/components.md#13-shared-component-layers) | [components](../packages/sdk/components/AGENTS.md) | `packages/sdk/components/src` |
+| 내 메뉴·공식 신청 검토 | [Kernel §21 저장된 뷰](contract/kernel/21-00-saved-view-contract.md#21-saved-view-contract) | [shell](../packages/sdk/shell/AGENTS.md) | `packages/sdk/shell/src/saved-view/SavedViewControl.tsx` |
+| 저장된 뷰·표 열 묶음 | [Kernel §21 저장된 뷰](contract/kernel/21-00-saved-view-contract.md#21-saved-view-contract) | [contracts](../packages/sdk/contracts/AGENTS.md) | `packages/sdk/kernel/src/saved-view` |
+| 공통 컴포넌트·차트·상태 화면 | [Components §13](contract/components/13-01-page-condition-layer.md#13-shared-component-layers) | [components](../packages/sdk/components/AGENTS.md) | `packages/sdk/components/src` |
 | 셸(레일·사이드바·페이지 머리·조건 줄) | [07 셸](design/app-shell.md) | [shell](../packages/sdk/shell/AGENTS.md) | `packages/sdk/shell/src` |
 | 저장소 밖 조립 개발·반입·환류 | [시작 키트 안내](guides/standalone-start-kit.md) | [kernel](../packages/sdk/kernel/AGENTS.md) | `.github/ISSUE_TEMPLATE/platform-feedback.yml` |
 | 합성 분석 데이터셋·대량 workload | [대량 실행·측정](integration/synthetic-workload.md) | [server-conformance](../packages/host/server-conformance/AGENTS.md) | `packages/host/server-conformance/src/datasets` |
 | 외부 확장(모듈 권한·새 시스템·메뉴 기여) | [Host 조립 계약](design/host-entry-contract.md) | [kernel](../packages/sdk/kernel/AGENTS.md) | `.github/ISSUE_TEMPLATE/platform-feedback.yml` |
-| 디자인 토큰·시각 규칙 | [Components §23](contract/components.md#23-design-tokens) | [ui](../packages/sdk/ui/AGENTS.md) | `packages/sdk/ui/src/styles` |
+| 디자인 토큰·시각 규칙 | [Components §23](contract/components/23-design-tokens.md#23-design-tokens) | [ui](../packages/sdk/ui/AGENTS.md) | `packages/sdk/ui/src/styles` |
 | 로그 탐색·저장 조사·워크벤치 | [로그 탐색 설계](design/features/log-explorer/README.md) | [menus](../menus/AGENTS.md) | `menus/log-dev/log-analysis/src` |
 | 로그 라이프사이클(개발 건·Round·검증 큐·API 토큰) | [로그 라이프사이클 설계](design/features/log-lifecycle/README.md) | [platform-api](../apps/platform-api/AGENTS.md) | `apps/platform-api/src/modules/log-lifecycle` |
 | 로그 지식 허브 카탈로그·모델·Item | [로그 지식 허브 설계와 결정 색인](design/features/log-knowledge-hub/README.md) | [platform-api](../apps/platform-api/AGENTS.md) | `apps/platform-api/src/modules/log-knowledge` |
 | 로그 지식 통합 검색 | [통합 검색 설계](design/features/log-knowledge-search/README.md) | [menus](../menus/AGENTS.md) | `menus/log-dev/log-knowledge/src` |
 | 작업자 입력 전달·검증 진단 리포트·사람 등록 항목 | [API 상세·Open decisions](architecture/platform-api/api/log-lifecycle.md) | [platform-api](../apps/platform-api/AGENTS.md) | `apps/platform-api/src/modules/log-lifecycle`(미구현 범위는 설계 `design/features/log-lifecycle/`) |
-| 쓰기 폼·제자리 편집·되돌리기 | [Components §13 입력·수정 계약](contract/components.md#입력수정-계약-decided-adr-0183-3764) | [ui](../packages/sdk/ui/AGENTS.md) | `packages/sdk/ui/src/forms/FormSurface.tsx` |
+| 쓰기 폼·제자리 편집·되돌리기 | [Components §13 입력·수정 계약](contract/components/13-19-00-input-edit-contract.md#입력수정-계약-decided-adr-0183-3764) | [ui](../packages/sdk/ui/AGENTS.md) | `packages/sdk/ui/src/forms/FormSurface.tsx` |
 | VF 검토(화면 «로그 검증»)·로그 검증 규칙·테스트 데이터셋 | [설계 §14 VF 검토](design/features/log-lifecycle/README.md#14-vf-검토) | [menus](../menus/AGENTS.md) | `menus/log-dev/log-models/src` |
 | 설비 시각화(EV) 흡수 | [ADR-0132](adr/0132-eqv-merges-into-platform.md) | [packages/eqv](../packages/eqv/AGENTS.md) | `packages/eqv` |
 | 개선 아이템 | [개선 아이템 설계](design/features/improvement-items.md) | [platform](../platform/AGENTS.md) | `platform/improvement-items/src` |
@@ -71,7 +71,7 @@
 | 03 | [architecture/backend-stack.md](architecture/backend-stack.md) |
 | 04 | [architecture/frontend-ui-ux.md](architecture/frontend-ui-ux.md) |
 | 05 | [overview/roadmap-and-open-questions.md](overview/roadmap-and-open-questions.md) |
-| 06 | [contract/platform-ui-contract.md](contract/platform-ui-contract.md)(색인, 「절 → 문서」 대응표) → 갈래별 문서 [kernel](contract/kernel.md)(§4–6·§9–11·§17·§21)·[components](contract/components.md)(§13–15·§18–20·§23)·[chart](contract/chart.md)(§16)·[layout](contract/layout.md)(§7·§8·§12·§25)·[cross-menu-links](contract/cross-menu-links.md)(§22) |
+| 06 | [contract/platform-ui-contract.md](contract/platform-ui-contract.md)(색인, 「절 → 문서» 대응표) → 갈래별 색인 [kernel](contract/kernel.md)(§4–6·§9–11·§17·§21)·[components](contract/components.md)(§13–15·§18–20·§23)·[chart](contract/chart.md)(§16)·[layout](contract/layout.md)(§7·§8·§12·§25)·[cross-menu-links](contract/cross-menu-links.md)(§22). 색인표의 § → 파일(`contract/<name>/NN-<slug>.md`)에서 해당 절만 읽는다 |
 | 07 | [design/app-shell.md](design/app-shell.md) |
 | 08 | [../platform/home/docs/operations-overview.md](../platform/home/docs/operations-overview.md) |
 | 09 | [../menus/mars/equipment/docs/equipment-master.md](../menus/mars/equipment/docs/equipment-master.md) |

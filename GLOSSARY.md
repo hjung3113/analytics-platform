@@ -33,11 +33,11 @@ Site 내부의 실제 생산 라인. room_name과 교차하는 독립 조회축�
 _Avoid_: 공장, Factory — 구어로는 Line과 같은 뜻으로 쓰이지만, 공식 계층에는 Factory 레벨이 없으므로 Line만 쓴다. 근거: [ADR-0005](docs/adr/0005-scope-room-name-line-independent.md).
 
 **Scope** (`scopeId`):
-사용자가 조회 한 번에 고르는 단일 접근·조회 범위로, 단위는 Site다 — 사용 권한이 보통 Site 단위로 나뉜다(데이터가 어느 DB에 있는지는 Scope와 무관하다, [ADR-0153](docs/adr/0153-upstream-target-routing-and-declared-connectors.md)). 그 Site 안에서는 부여된 room_name만 보이며, 서버가 요청마다 권한을 다시 검증한다. v1은 단일 Scope 선택이다([06 §6.2](docs/contract/kernel.md#62-scope와-권한-decided--open)).
+사용자가 조회 한 번에 고르는 단일 접근·조회 범위로, 단위는 Site다 — 사용 권한이 보통 Site 단위로 나뉜다(데이터가 어느 DB에 있는지는 Scope와 무관하다, [ADR-0153](docs/adr/0153-upstream-target-routing-and-declared-connectors.md)). 그 Site 안에서는 부여된 room_name만 보이며, 서버가 요청마다 권한을 다시 검증한다. v1은 단일 Scope 선택이다([06 §6.2](docs/contract/kernel/06-03-scope-and-permission.md#62-scope와-권한-decided--open)).
 _Avoid_: 범위, 조회 범위(단독) — 화면 문구도 `Scope`로 쓴다. 결과 크기를 말할 때는 범위 대신 조건·결과를 쓴다.
 
 **Scope 칩** (`ScopeSelector layout="chip"`):
-주 화면 페이지 머리 제목 줄 맨 앞(breadcrumb 앞)에 있는, 화면의 유일한 분석 Scope 선택기. 셸이 `PlatformPageTitleLead`로 주입하고 사이드바 접힘과 무관하다. 분할 칸·전역 화면·`scopeControl` 공간·`scopePresentation: 'hidden'` 공간에는 없다([06 §7](docs/contract/layout.md#7-application-shell)).
+주 화면 페이지 머리 제목 줄 맨 앞(breadcrumb 앞)에 있는, 화면의 유일한 분석 Scope 선택기. 셸이 `PlatformPageTitleLead`로 주입하고 사이드바 접힘과 무관하다. 분할 칸·전역 화면·`scopeControl` 공간·`scopePresentation: 'hidden'` 공간에는 없다([06 §7](docs/contract/layout/07-application-shell.md#7-application-shell)).
 _Avoid_: 사이드바 Scope 선택기 — 사이드바에는 공간의 `scopeControl`만 있다.
 
 ### 로그 지식 허브 명세
@@ -327,14 +327,14 @@ _Avoid_: 분임조 — 분임조는 StGroup과 별개의 값이다(아래 참고
 **분임조** (`team`):
 그 범위의 설비들을 관리하는 **엔지니어들의 묶음**(조직·담당자 단위). StGroup(공정 능력 단위)과 이름은 비슷하지만 완전히 다른 축이다 — 분임조는 사람을 묶고, StGroup은 설비의 공정 대체 가능성을 묶는다. 소속 정보는 외부 시스템에서 공급받는다.
 
-Line·PRC 그룹은 독립 전역 집합 키 `lineNames`·`prcGroups`이며 Condition 축이 아니다(2026-10-21 사용자 정정 — 소유자 #552·#513, [06 §6.1](docs/contract/kernel.md#61-식별자와-url-소유-상태-decided)).
+Line·PRC 그룹은 독립 전역 집합 키 `lineNames`·`prcGroups`이며 Condition 축이 아니다(2026-10-21 사용자 정정 — 소유자 #552·#513, [06 §6.1](docs/contract/kernel/06-02-identifier-and-url-ownership.md#61-식별자와-url-소유-상태-decided)).
 
 **커스텀 조회 그룹** (조회 조건 축):
 사용자가 조회 조건의 대상 고르기에서 지금 고른 상태에 이름을 붙여 저장한 대상 묶음. 개인이 만들고 공유 그룹과 공유할 수 있으며(조직 팀 공유는 없다, ADR-0099), 만든 사람이 기록되고 수정은 만든 사람만 한다. 구성원은 그 메뉴의 조회 대상 단위(HW Time은 설비)이고, 규칙은 어느 축으로든 쓸 수 있다. 조회 기능이 있는 모든 메뉴가 같은 이름을 쓴다. 저장 내용은 Condition처럼 다시 평가하는 규칙이거나 Selection처럼 고정된 ID 목록이며, 다른 축과 함께 쓰는 «커스텀 조회 그룹» 축의 값이 된다(#2390, #2464). 코드·URL·저장 종류의 이름은 `customGroup`·`custom-group`이다.
 _Avoid_: 커스텀 그룹 — 줄이지 않는다(공유 그룹의 옛 이름이다). 공유 그룹 — 저장된 뷰를 공유받는 사람 묶음이다(아래 «분석 조건과 분석 보드»). 커스텀 조회 그룹은 조회 대상을 묶고, 공유 그룹은 사람을 묶는다.
 
 **Equipment Group Condition / Selection** (설비 선택, `equipmentGroup` / `selectedEquipmentIds`):
-Condition은 앱이 제공한 설비 묶음 축의 조건으로 선언한 소속 기준에 맞는 설비를 다시 찾는 질의이며, 여러 축은 AND·같은 축의 여러 값은 OR로 결합한다. Selection은 사용자가 명시적으로 고른 고정 EquipmentID 목록으로 Condition과 별개의 상태다([ADR-0059](docs/adr/0059-app-injected-equipment-axes-and-condition.md), [06 §6.1](docs/contract/kernel.md#61-식별자와-url-소유-상태-decided)).
+Condition은 앱이 제공한 설비 묶음 축의 조건으로 선언한 소속 기준에 맞는 설비를 다시 찾는 질의이며, 여러 축은 AND·같은 축의 여러 값은 OR로 결합한다. Selection은 사용자가 명시적으로 고른 고정 EquipmentID 목록으로 Condition과 별개의 상태다([ADR-0059](docs/adr/0059-app-injected-equipment-axes-and-condition.md), [06 §6.1](docs/contract/kernel/06-02-identifier-and-url-ownership.md#61-식별자와-url-소유-상태-decided)).
 
 ### 설비 내부 단위와 설정
 
@@ -410,7 +410,7 @@ Job이 설비 안에 있었지만 Process(PRC)를 실행하지 않은 시간(큐
 완료 Job 사이클타임의 50번째·95번째 백분위수(#3764 소유자 확인).
 
 **Occurrence** (`equipmentId`, `entityType`, `anchor`):
-파서가 완료한 실행 한 건을 가리키는 식별 키이며 세 값의 조합이다. Lot ID로 대체하지 않는다. anchor는 파서의 RecordSequence를 담은 불투명 숫자 문자열로 시각이 아니며 한 설비 안에서만 같음을 비교한다. 시작 시각은 키와 별도 표시 필드다([ADR-0094](docs/adr/0094-occurrence-anchor-is-record-sequence.md)). 분석 Context와 별개인 목적지 객체 ID로 전달한다([06 §6.1](docs/contract/kernel.md#61-식별자와-url-소유-상태-decided)).
+파서가 완료한 실행 한 건을 가리키는 식별 키이며 세 값의 조합이다. Lot ID로 대체하지 않는다. anchor는 파서의 RecordSequence를 담은 불투명 숫자 문자열로 시각이 아니며 한 설비 안에서만 같음을 비교한다. 시작 시각은 키와 별도 표시 필드다([ADR-0094](docs/adr/0094-occurrence-anchor-is-record-sequence.md)). 분석 Context와 별개인 목적지 객체 ID로 전달한다([06 §6.1](docs/contract/kernel/06-02-identifier-and-url-ownership.md#61-식별자와-url-소유-상태-decided)).
 
 **Wafer**:
 Lot에 속하고 Carrier에 담기는 낱장 웨이퍼. 공정 실행 시간은 Wafer 실행 한 건 단위로 기록된다.
@@ -494,26 +494,26 @@ _Avoid_: 그룹(단독), 행 그룹(열 헤더를 말할 때).
 폭을 선언한 최상위 열 묶음 안에서 넘치는 구성 열의 헤더·본문·소계를 함께 가로로 넘겨 보는 동작. 끌기·Shift+휠·헤더의 ←/→·Home/End로 조작한다. 열 순서·저장 폭·내보내기는 바뀌지 않으며 넘김 위치는 저장하지 않는다([ADR-0166](docs/adr/0166-table-column-groups.md)).
 
 **`compact` 표 틀** (`PlatformDataTable.compact`, `compactDescription`):
-작은 보조 표에서 제목·결과 수·`⋯`(«표 설정» / `Table settings`)를 한 띠에 모으고 이동할 페이지가 없으면 페이지 이동 줄을 숨기는 선택 표 틀 옵션(#3738, [Components §15](docs/contract/components.md#15-platform-data-table-contract)). 기본값은 꺼짐(`false`)이다. 사용자 표 행 높이 설정인 `표 크기: 작게`, 72px 아이콘 동작 열인 `rowAction(..., { compact })`, 상태 카드의 `StateProps.compact`와 구별한다.
+작은 보조 표에서 제목·결과 수·`⋯`(«표 설정» / `Table settings`)를 한 띠에 모으고 이동할 페이지가 없으면 페이지 이동 줄을 숨기는 선택 표 틀 옵션(#3738, [Components §15](docs/contract/components/15-01-static-table-selection.md#15-platform-data-table-contract)). 기본값은 꺼짐(`false`)이다. 사용자 표 행 높이 설정인 `표 크기: 작게`, 72px 아이콘 동작 열인 `rowAction(..., { compact })`, 상태 카드의 `StateProps.compact`와 구별한다.
 
 **트리 행렬** (`TreeMatrix`):
 계층형 행과 평면 열이 만나는 셀 단위 비교 표면. 행과 열의 업무 의미 및 비교 판정은 사용하는 메뉴가 정한다([ADR-0169](docs/adr/0169-tree-matrix.md)).
 
 **메뉴** (manifest, `MenuEntry`):
-Registry에 등록된 진입점 하나. manifest에서 경로·권한·Context 지원 방식·페이지 유형을 선언하고 메뉴 화면 하나를 연다. 공간 메뉴의 manifest 경로는 별칭이 될 수 있고 Registry의 `path`는 정규 경로다([06 §6.4](docs/contract/kernel.md#64-url-계약-decided-필드명enum-문자열은-candidate)). 화면이 아직 없는 메뉴는 **예정 메뉴**로, 사이드바에 `예정`으로 보이고 열리지 않는다.
+Registry에 등록된 진입점 하나. manifest에서 경로·권한·Context 지원 방식·페이지 유형을 선언하고 메뉴 화면 하나를 연다. 공간 메뉴의 manifest 경로는 별칭이 될 수 있고 Registry의 `path`는 정규 경로다([06 §6.4](docs/contract/kernel/06-05-url-contract.md#64-url-계약-decided-필드명enum-문자열은-candidate)). 화면이 아직 없는 메뉴는 **예정 메뉴**로, 사이드바에 `예정`으로 보이고 열리지 않는다.
 
 **권한 미선언 메뉴** (`undeclaredMenus`, 진단 필드 `undeclaredMenuPermissions`):
 메뉴가 요구하는 권한이 서버 권한 선언에 없어서 아무에게도 열리지 않는 메뉴. 메뉴가 권한을 선언하지 않았다는 뜻이 아니며 누구에게도 열리지 않는다(닫힌 쪽). 운영자(`console:access`)에게만 사이드바의 제자리에 회색 행으로 보인다([셸 슬롯 `undeclaredMenus`](docs/contract/layout.md)). 화면 라벨 «권한 미선언»은 그대로 둔다.
 _Avoid_: 권한 없는 메뉴 — 사용자에게 권한이 없는 메뉴와 섞인다.
 
 **정규 경로** (canonical path):
-Registry가 메뉴의 대표 주소로 제공하는 경로([06 §6.4](docs/contract/kernel.md#64-url-계약-decided-필드명enum-문자열은-candidate)).
+Registry가 메뉴의 대표 주소로 제공하는 경로([06 §6.4](docs/contract/kernel/06-05-url-contract.md#64-url-계약-decided-필드명enum-문자열은-candidate)).
 
 **별칭** (alias):
-같은 메뉴로 들어오는 이전 경로([06 §6.4](docs/contract/kernel.md#64-url-계약-decided-필드명enum-문자열은-candidate)).
+같은 메뉴로 들어오는 이전 경로([06 §6.4](docs/contract/kernel/06-05-url-contract.md#64-url-계약-decided-필드명enum-문자열은-candidate)).
 
 **플랫폼 홈** (platform home):
-앱이 Registry에 지정하는 공간 없는 홈 메뉴([06 §6.4](docs/contract/kernel.md#64-url-계약-decided-필드명enum-문자열은-candidate)).
+앱이 Registry에 지정하는 공간 없는 홈 메뉴([06 §6.4](docs/contract/kernel/06-05-url-contract.md#64-url-계약-decided-필드명enum-문자열은-candidate)).
 
 **Context 지원 방식** (`Capability`):
 메뉴가 분석 Context 키마다 선언하는 쓰임 — 적용(`apply`, 조회 조건으로 씀), 참조만(`reference`, 보이고 이어지지만 조회에 안 씀), 미사용(`unsupported`, 보존만 함).
@@ -528,7 +528,7 @@ _Avoid_: 템플릿.
 _Avoid_: 전역 유틸리티 메뉴 — ADR-0028 때의 이름이다.
 
 **레일** (접근 이름 `시스템 레일`):
-셸 맨 왼쪽의 세로 띠. 위에서부터 전환기, 현재 업무 시스템의 메뉴 그룹(섹션), 시스템을 바꿔도 그대로인 공통 도구(메뉴 검색·분석 보드·VOC 등록·알림), 도움말·사용자 순이다([15 §3.2](docs/design/multi-workspace-ui.md)). 전역 화면에서는 섹션 자리에 플랫폼 사이드바를 접고 펴는 `홈` 버튼 하나가 있다. 현재 섹션 버튼은 사이드바를 접고 편다([06 §7](docs/contract/layout.md#7-application-shell)).
+셸 맨 왼쪽의 세로 띠. 위에서부터 전환기, 현재 업무 시스템의 메뉴 그룹(섹션), 시스템을 바꿔도 그대로인 공통 도구(메뉴 검색·분석 보드·VOC 등록·알림), 도움말·사용자 순이다([15 §3.2](docs/design/multi-workspace-ui.md)). 전역 화면에서는 섹션 자리에 플랫폼 사이드바를 접고 펴는 `홈` 버튼 하나가 있다. 현재 섹션 버튼은 사이드바를 접고 편다([06 §7](docs/contract/layout/07-application-shell.md#7-application-shell)).
 _Avoid_: 앱 레일.
 
 **전환기** (`시스템 및 플랫폼 메뉴`):
@@ -597,7 +597,7 @@ _Avoid_: 커스텀 권한, 사내 capability
 지정된 유효 구간에 Site의 모든 설비가 같은 시간 기준으로 기록된다는 배포의 선언. 여러 설비를 한 시간축으로 병합할 때 서버가 사용하는 증명이다([ADR-0172](docs/adr/0172-site-wide-time-domain-guarantee.md)).
 
 **막힌 자리 (blocked place)**:
-메뉴·Scope·room 또는 조회 권한이 없어 사용자가 진행하지 못한 자리. 그 대상이 미리 채워진 권한 신청으로 이어진다. 진입과 대상 규칙은 [셸 슬롯 계약](docs/contract/layout.md#8-shell-slots)을 따르고 메뉴 거부 자리의 남은 범위는 [백로그](.planning/backlog.md)에 기록한다([ADR-0154](docs/adr/0154-site-and-room-grants-are-platform-owned.md)).
+메뉴·Scope·room 또는 조회 권한이 없어 사용자가 진행하지 못한 자리. 그 대상이 미리 채워진 권한 신청으로 이어진다. 진입과 대상 규칙은 [셸 슬롯 계약](docs/contract/layout/08-00-shell-slots.md#8-shell-slots)을 따르고 메뉴 거부 자리의 남은 범위는 [백로그](.planning/backlog.md)에 기록한다([ADR-0154](docs/adr/0154-site-and-room-grants-are-platform-owned.md)).
 - **막힘 카드** (`PermissionBlockedPanel layout="card"`): 막힌 자리를 보여 주는 공용 카드. 잠금 아이콘·설명과 요청 또는 상태 버튼, 홈 버튼을 한 줄에 둔다([컴포넌트 계약](docs/contract/components.md)). _Avoid_: 거부 카드, denial card.
 - **목록 막힘 카드** (`ScopedListDenialCard`): 목록 읽기가 거부된 화면에서 목록 조작 대신 홀로 남는 막힘 카드. Findings·Evidence·VOC Clusters·Task 목록·Task 보드·마일스톤과 연동 대시보드의 복구 큐가 쓴다([화면 경로·배치](packages/feature/screens/docs/routes-and-layout.md)).
 
@@ -628,7 +628,7 @@ _Avoid_: 분석 데이터 서버, 내부 데이터 서버
 _Avoid_: 서버 포트, API(단독) — 포트는 네트워크 포트와, API는 서버의 HTTP 엔드포인트와 섞인다.
 
 **응답 봉투** (envelope):
-조회 응답이 데이터와 함께 싣는 공통 겉 — 결과 상태(`outcome`: 정상·빈 결과·오류·권한 없음·너무 큼·시간 초과), 판정(`assessments`), Data Trust([06 §18–19](docs/contract/components.md#18-data-trust-contract)).
+조회 응답이 데이터와 함께 싣는 공통 겉 — 결과 상태(`outcome`: 정상·빈 결과·오류·권한 없음·너무 큼·시간 초과), 판정(`assessments`), Data Trust([06 §18–19](docs/contract/components/18-data-trust.md#18-data-trust-contract)).
 
 **반입 묶음**:
 사내 조립에 쓰는 승인된 SDK 버전의 시작 키트와 설치 재료. 구성은 [승인 릴리스 반입 묶음](docs/integration/approved-release-bundle.md), 코어 서버 이미지 릴리스 단위는 [ADR-0177](docs/adr/0177-core-server-release-unit-image-tarballs.md)이 정의한다.
@@ -724,7 +724,7 @@ _Avoid_: 분석 조건(단독) — 메뉴 화면의 페이지 조건과 섞인�
 짧은 공유 링크가 가리키는 발급 시점의 적용 조건. 메뉴 ID와 v1 경로·쿼리를 보관하며, 열면 받은 사람의 권한으로 다시 조회한다. 이름·레이아웃 등을 저장하는 뷰와 메뉴 요건을 서버에 전달하는 메뉴 선언 스냅샷은 별개다([ADR-0179](docs/adr/0179-share-snapshot-port.md)).
 
 **공유 그룹** (저장된 뷰 공유 대상):
-저장된 뷰를 공유받는 사람 묶음. 사용자가 만들고 멤버를 관리하며, 멤버십은 뷰 객체 접근만 주고 메뉴·Scope 권한은 주지 않는다([06 §21.2](docs/contract/kernel.md#212-소유공유-decided), [ADR-0099](docs/adr/0099-server-saved-view-persistence.md)). 조직 팀(인사/SSO 원천)과 같은 계약이다. 코드의 종류 값은 `ViewGroup.kind: 'custom'`이며 커스텀 조회 그룹의 `customGroup`·`custom-group`과 다르다.
+저장된 뷰를 공유받는 사람 묶음. 사용자가 만들고 멤버를 관리하며, 멤버십은 뷰 객체 접근만 주고 메뉴·Scope 권한은 주지 않는다([06 §21.2](docs/contract/kernel/21-02-ownership-sharing.md#212-소유공유-decided), [ADR-0099](docs/adr/0099-server-saved-view-persistence.md)). 조직 팀(인사/SSO 원천)과 같은 계약이다. 코드의 종류 값은 `ViewGroup.kind: 'custom'`이며 커스텀 조회 그룹의 `customGroup`·`custom-group`과 다르다.
 _Avoid_: 커스텀 그룹 — 이 묶음의 옛 이름이다. 커스텀 조회 그룹 — 조회 조건에서 고른 대상 묶음이다(«공정 범위와 설비 그룹»). 공유 그룹은 사람을 묶고, 커스텀 조회 그룹은 조회 대상을 묶는다.
 
 **분석 선택** (차트 선택):
@@ -732,7 +732,7 @@ _Avoid_: 커스텀 그룹 — 이 묶음의 옛 이름이다. 커스텀 조회 �
 _Avoid_: Selection — 설비 선택(`selectedEquipmentIds`)이다. 전역 기간과 설비 선택은 분석 선택이 아니라 명시 동작으로만 바뀐다.
 
 **분석 선택 칩** (칩 구역 `AnalysisSelectionChipZone`):
-접힌 조회 조건 줄(과 보드 칸)에 현재 분석 선택의 차원과 값을 보여 주는 칩. 선택을 편집하거나 지울 수 있고, ⋯에서 다음 분석 동작을 연다([Components §13](docs/contract/components.md#13-shared-component-layers), [Chart §16](docs/contract/chart.md#분석-선택-전달-decided-adr-0175-2732)).
+접힌 조회 조건 줄(과 보드 칸)에 현재 분석 선택의 차원과 값을 보여 주는 칩. 선택을 편집하거나 지울 수 있고, ⋯에서 다음 분석 동작을 연다([Components §13](docs/contract/components/13-01-page-condition-layer.md#13-shared-component-layers), [Chart §16](docs/contract/chart/16-12-analysis-selection-feed.md#분석-선택-전달-decided-adr-0175-2732)).
 
 **도착 칩**:
 다음 메뉴로 전달된 분석 선택을 목적지에서 보여 주는 칩. 표시할 출처는 [메뉴 간 링크 계약](docs/contract/cross-menu-links.md)이 정한다.
@@ -744,7 +744,7 @@ _Avoid_: Selection — 설비 선택(`selectedEquipmentIds`)이다. 전역 기�
 연속된 주 화면 방문에서 Kernel이 확인한 출발 화면의 기록으로, 복귀 표시의 근거다. 전달된 선택의 출처가 확인되면 도착 칩에도 쓴다([메뉴 간 링크 계약](docs/contract/cross-menu-links.md)).
 
 **다음 분석** (`nextAnalysis`):
-현재 분석 선택에서 이어 갈 동작을 고르는 줄. 차트가 출력을 연결하면 그 패널 아래 줄과 분석 선택 칩의 ⋯에서 조건에 맞는 나누기·새 패널·다른 분석·조건으로를 제공한다([Chart §16](docs/contract/chart.md#분석-선택-전달-decided-adr-0175-2732)).
+현재 분석 선택에서 이어 갈 동작을 고르는 줄. 차트가 출력을 연결하면 그 패널 아래 줄과 분석 선택 칩의 ⋯에서 조건에 맞는 나누기·새 패널·다른 분석·조건으로를 제공한다([Chart §16](docs/contract/chart/16-12-analysis-selection-feed.md#분석-선택-전달-decided-adr-0175-2732)).
 _Avoid_: 동작 막대 — #2734 초기 명세의 설명이다.
 
 **분석 데이터셋** (`AnalysisDataset`):
@@ -785,7 +785,7 @@ _Avoid_: 나누기 — «다음 분석»에서 한 단계 아래로 드릴하는
 숫자 서식의 소수 자리. 자동은 차트가 정한다.
 
 **패널 설정** (서랍, en `Panel settings`, 코드 `PanelSettingsDrawer`):
-패널 ⋯(머리줄을 공유하는 단일 차트는 «더보기»)의 «패널 설정»으로 여는 오른쪽 서랍. 설정으로 만든 차트 패널은 **매핑**·**모양**·**연결** 구역을, 코드로 만든 패널은 **연결**만 고친다(소유자 2026-11-25 «ㅇㅋ 추천대로», 2026-11-26 시안 A, #2762, [Components](docs/contract/components.md#panelsettingsdrawer-decided-2762)).
+패널 ⋯(머리줄을 공유하는 단일 차트는 «더보기»)의 «패널 설정»으로 여는 오른쪽 서랍. 설정으로 만든 차트 패널은 **매핑**·**모양**·**연결** 구역을, 코드로 만든 패널은 **연결**만 고친다(소유자 2026-11-25 «ㅇㅋ 추천대로», 2026-11-26 시안 A, #2762, [Components](docs/contract/components/13-18-panelsettingsdrawer.md#panelsettingsdrawer-decided-2762)).
 
 **매핑** (패널 설정 구역, en `Mapping`):
 차트 패널의 종류를 고르고 칸(**지표**·**기준**)에 필드를 놓는 구역. X축은 종류가 정한다. 칸 줄과 필드 선반에서 누르기·키보드·끌기가 같은 결과를 낸다(소유자 2026-11-26 A안, #2762·#2917).
@@ -794,22 +794,22 @@ _Avoid_: 나누기 — «다음 분석»에서 한 단계 아래로 드릴하는
 패널 입력이 어느 패널 출력을 받는지와 그 **받는 방식**, **따라가기**/**붙잡기**를 고치는 구역. 화면 표기 목록의 «연결»(두 객체 사이에 관계를 맺은 작업)과 다른 구역 이름이다.
 
 **받는 방식** (`use`: 거르기 · 강조만 · 무시, en `Receiving mode`):
-패널 입력이 다른 패널의 분석 선택을 쓰는 방법. «거르기»(`filter`)는 결과를 좁히고, «강조만»(`highlight`)은 행을 그대로 두고 표시만 하며, «무시»는 그 입력을 빼고 저장한다. 사용자가 새로 맺는 연결의 처음 값은 «거르기»이고, 거르기 연결만으로 닫히는 순환은 저장 전에 거절한다(소유자 2026-11-25 «ㅇㅋ 추천대로», #2762, [Kernel §21.1](docs/contract/kernel.md#211-저장-단위-decided)).
+패널 입력이 다른 패널의 분석 선택을 쓰는 방법. «거르기»(`filter`)는 결과를 좁히고, «강조만»(`highlight`)은 행을 그대로 두고 표시만 하며, «무시»는 그 입력을 빼고 저장한다. 사용자가 새로 맺는 연결의 처음 값은 «거르기»이고, 거르기 연결만으로 닫히는 순환은 저장 전에 거절한다(소유자 2026-11-25 «ㅇㅋ 추천대로», #2762, [Kernel §21.1](docs/contract/kernel/21-01-save-unit.md#211-저장-단위-decided)).
 
 **종류로 만들기** (패널 추가, en `Create by chart type`):
-«패널 추가»에서 차트 종류와 메뉴가 선언한 **지표**·**기준**을 골라 새 차트 패널을 만드는 갈래. 기본 제목은 «지표 · 기준»이다(소유자 2026-11-25 «ㅇㅋ 추천대로», 2026-11-26 시안 A, #2761, [Chart §16](docs/contract/chart.md#종류별-상호작용)).
+«패널 추가»에서 차트 종류와 메뉴가 선언한 **지표**·**기준**을 골라 새 차트 패널을 만드는 갈래. 기본 제목은 «지표 · 기준»이다(소유자 2026-11-25 «ㅇㅋ 추천대로», 2026-11-26 시안 A, #2761, [Chart §16](docs/contract/chart/16-05-interaction-by-chart-type.md#종류별-상호작용)).
 
 **지표** (차트 지표, 코드 `ChartMeasureDeclaration`, `ChartConfig.measures`):
 설정으로 만드는 차트가 그리는 값. 메뉴가 `chartFields`에 선언하고, 1단계는 차트 하나에 지표 하나다(소유자 2026-11-25 «ㅇㅋ 추천대로», #2761). 버전이 있는 지표(지표 버전)에서 온 값은 **공식 지표** 배지를 단다.
 
 **작은 다중 차트** (`SmallMultiplesGrid`):
-설비처럼 많은 대상을 같은 축의 작은 차트 칸으로 나란히 비교하는 격자([Chart §16](docs/contract/chart.md#작은-다중-차트-smallmultiplesgrid-2740), #2740).
+설비처럼 많은 대상을 같은 축의 작은 차트 칸으로 나란히 비교하는 격자([Chart §16](docs/contract/chart/16-06-smallmultiplesgrid.md#작은-다중-차트-smallmultiplesgrid-2740), #2740).
 
 **기준선** / **기준 띠** (`referenceMarks`):
 직교 축 위에 목표·한계 같은 값을 선이나 구간으로 그린 표시. 차트 **기준**(갈라 보는 차원)이나 드릴의 **나누기 기준**과 다르다([Chart §16](docs/contract/chart.md), #2741).
 
 **패널 좁히기**:
-한 패널이 메뉴 Context 안에서 적용하는 추가 범위 제한. 같은 메뉴의 다른 패널은 각자의 범위를 유지한다([Kernel §21.1](docs/contract/kernel.md#211-저장-단위-decided)).
+한 패널이 메뉴 Context 안에서 적용하는 추가 범위 제한. 같은 메뉴의 다른 패널은 각자의 범위를 유지한다([Kernel §21.1](docs/contract/kernel/21-01-save-unit.md#211-저장-단위-decided)).
 
 **따라가기** (`mode: 'follow'`):
 패널 인스턴스의 입력이 연결된 출력(`<인스턴스>.<출력 키>`)의 현재 분석 선택을 그대로 읽는 방식. 앞 패널에서 선택을 바꾸면 이 패널도 바뀐다([ADR-0176](docs/adr/0176-user-analysis-menu-one-definition-two-homes.md)).
@@ -823,10 +823,10 @@ _Avoid_: 고정 — 단계별 패널 고정(ADR-0165)과 섞인다.
 _Avoid_: 공식(숫자 등급) — 숫자 등급은 «공식 지표»/«탐색 값»으로 쓴다.
 
 **시스템 승인자** (`saved_view.approve`):
-해당 공간(업무 시스템)의 활성 `saved_view.approve` 부여를 받아, 그 공간 메뉴에 속한 저장된 뷰의 공식 신청을 승인하거나 반려하는 사람이다. 자기 신청은 승인하거나 반려할 수 없다. Workspace 관리자(`console:access`)는 공간 부여 없이 공식 신청을 처리한다. [ADR-0176](docs/adr/0176-user-analysis-menu-one-definition-two-homes.md), [Kernel §21.4](docs/contract/kernel.md#214-서버-몫-정책-decided-adr-0099).
+해당 공간(업무 시스템)의 활성 `saved_view.approve` 부여를 받아, 그 공간 메뉴에 속한 저장된 뷰의 공식 신청을 승인하거나 반려하는 사람이다. 자기 신청은 승인하거나 반려할 수 없다. Workspace 관리자(`console:access`)는 공간 부여 없이 공식 신청을 처리한다. [ADR-0176](docs/adr/0176-user-analysis-menu-one-definition-two-homes.md), [Kernel §21.4](docs/contract/kernel/21-04-server-responsibility.md#214-서버-몫-정책-decided-adr-0099).
 
 **공식 등록 신청** · **공식 뷰 변경 신청**:
-공식 등록 신청은 현재 공식이 아닌 뷰를 공식 단계에 올리기 위한 신청이다. 공식 뷰 변경 신청은 기존 공식 승인본을 공개한 상태에서 변경 내용의 승인을 구하는 신청이다. [Kernel §21](docs/contract/kernel.md#21-saved-view-contract).
+공식 등록 신청은 현재 공식이 아닌 뷰를 공식 단계에 올리기 위한 신청이다. 공식 뷰 변경 신청은 기존 공식 승인본을 공개한 상태에서 변경 내용의 승인을 구하는 신청이다. [Kernel §21](docs/contract/kernel/21-00-saved-view-contract.md#21-saved-view-contract).
 
 **공식 지표** / **탐색 값** (숫자 등급 배지):
 숫자의 출처 등급. 지표 버전을 단 공식 지표의 값은 «공식 지표», 데이터셋 측정과 사용자 계산은 «탐색 값» 배지를 제목 줄에 달고 이미지 복사와 내보내기에도 찍는다(소유자 2026-11-25 «1 ok», #2760 O1, [ADR-0176](docs/adr/0176-user-analysis-menu-one-definition-two-homes.md)).
@@ -847,7 +847,7 @@ _Avoid_: 탐색 사본 — Hex의 말이며 «탐색 값», 로그 탐색과 섞
 초안/적용 방식 메뉴에서 Context 바가 바뀌는 모양. 조건을 모아 `적용`으로 한 번에 조회한다. 바꾸는 즉시 적용되는 메뉴에는 없다.
 
 **최근 조건** (`QueryHistory`, 화면 `최근 조건`):
-이 화면에서 적용했던 조회 조건 행 목록. 복원은 초안만 바꾸고 적용해야 조회한다([06 §11](docs/contract/kernel.md#11-global-context-bar)).
+이 화면에서 적용했던 조회 조건 행 목록. 복원은 초안만 바꾸고 적용해야 조회한다([06 §11](docs/contract/kernel/11-00-global-context-bar.md#11-global-context-bar)).
 
 **최소화 / 복원 (분석 보드)**:
 열린 분석 보드가 일반 화면을 보여 주는 동안 숨은 채 남는 상태와 그 되돌림. 최소화 중에는 왼쪽 아래 칩과 레일 버튼이 상태를 알리고 한 번 눌러 복원한다. 닫기(열린 보드를 끝냄)와 다르며, 닫아도 저장된 시트는 남는다.
@@ -881,14 +881,14 @@ _Avoid_: 워크스페이스, 대시보드 — 분석 보드·Analysis Workspace 
 _Avoid_: 헤더 — 제목·동작 줄(06 §8)과 섞인다. Context 바와도 다르다.
 
 **페이지 조건** (`PageFilterBar`):
-메뉴 화면이 자기 페이지 키로 거는 조회 조건과 그 입력 막대(초안·적용, 접으면 한 줄 요약). 전역 Context가 아니라 그 화면에만 있다. 화면 문구도 «페이지 조건»이다([ADR-0160](docs/adr/0160-folded-analysis-workspace-query-bar.md), [06 §13](docs/contract/components.md#13-shared-component-layers)).
+메뉴 화면이 자기 페이지 키로 거는 조회 조건과 그 입력 막대(초안·적용, 접으면 한 줄 요약). 전역 Context가 아니라 그 화면에만 있다. 화면 문구도 «페이지 조건»이다([ADR-0160](docs/adr/0160-folded-analysis-workspace-query-bar.md), [06 §13](docs/contract/components/13-01-page-condition-layer.md#13-shared-component-layers)).
 _Avoid_: 페이지 필터 — 같은 막대를 부르던 옛 이름. 표의 열 필터와도 섞인다.
 
 **임시 편집기** (`retained-inline`, `data-context-editor-retained`):
-조회 편집기나 페이지 조건 편집기를 사용하는 도중 작업 영역 도구줄의 늦은 등록·해제 등으로 표면이 바뀌었을 때, 입력과 열린 대화상자를 끊지 않기 위해 닫을 때까지 조건 줄 아래에 남기는 인라인 편집기 상태(#3723·#3742, [06 §12.2](docs/contract/layout.md#122-analysis-workspace), [ADR-0160](docs/adr/0160-folded-analysis-workspace-query-bar.md)). 사용자가 명시적으로 고정한 **고정 편집기**(`pinned`, `data-context-editor-pinned`)와 다르며 표면 전환으로 자동 고정하지 않는다.
+조회 편집기나 페이지 조건 편집기를 사용하는 도중 작업 영역 도구줄의 늦은 등록·해제 등으로 표면이 바뀌었을 때, 입력과 열린 대화상자를 끊지 않기 위해 닫을 때까지 조건 줄 아래에 남기는 인라인 편집기 상태(#3723·#3742, [06 §12.2](docs/contract/layout/12-02-analysis-workspace.md#122-analysis-workspace), [ADR-0160](docs/adr/0160-folded-analysis-workspace-query-bar.md)). 사용자가 명시적으로 고정한 **고정 편집기**(`pinned`, `data-context-editor-pinned`)와 다르며 표면 전환으로 자동 고정하지 않는다.
 
 **페이지 조건 레이어** (`MenuMeta.pageConditions`, Candidate):
-메뉴가 선언한 페이지 조건 범주를 순서대로 편집하는 비모달 본문 레이어. 화면 이름은 «페이지 조건»이며 범주별 요약 칩에서 연다. 전역 Context와 구별하며 선언·인코딩 원본은 [Kernel §5·§6.4](docs/contract/kernel.md#5-menu-extension-contract)다.
+메뉴가 선언한 페이지 조건 범주를 순서대로 편집하는 비모달 본문 레이어. 화면 이름은 «페이지 조건»이며 범주별 요약 칩에서 연다. 전역 Context와 구별하며 선언·인코딩 원본은 [Kernel §5·§6.4](docs/contract/kernel/05-00-menu-extension-contract.md#5-menu-extension-contract)다.
 _Avoid_: 필터 층 — 이슈 제목에 남은 작업 이름이다.
 
 **조건 범주** (`pageConditions.categories[]`, Candidate):
@@ -903,7 +903,7 @@ _Avoid_: 범주(단독)·분류 — 차트 범주축·분류 큐와 섞인다.
 _Avoid_: 칸, 패인 — 칸은 분석 보드 시트의 자리다. 상세 패널(DetailDrawer)과 구분해 필요하면 "작업 영역 패널"이라 쓴다.
 
 **패널 레시피** (`panelRecipe`):
-패널의 메뉴 선언, 사용한 SDK 부품과 호스트가 제공한 기능을 보여 주는 설명([Components §13](docs/contract/components.md#panel-recipe)).
+패널의 메뉴 선언, 사용한 SDK 부품과 호스트가 제공한 기능을 보여 주는 설명([Components §13](docs/contract/components/13-03-panel-recipe.md#panel-recipe)).
 
 **패널 최소화** (`PanelWorkspacePanel.minimize`):
 호환용 이름(deprecated). 작업 영역의 «위로 접기»로 통합했으며 `minimize.summary`는 위쪽 칩 줄의 요약으로 쓰인다. 새 선언은 `collapse.summary`를 쓴다. 분석 보드의 최소화(칸이 마운트된 채 남는다)와 다르다.
@@ -916,7 +916,7 @@ _Avoid_: 최소화(단독) — 분석 보드 최소화와 섞인다.
 메뉴가 지정한 작업 영역의 주인공 패널. 숨길 수 없고, 다른 패널을 다시 보여도 가려지지 않는다. 사이클타임 상세에서는 추세다.
 
 **패널 선언** (`MenuMeta.panels`, Candidate):
-메뉴가 Menu Registry에 적는 패널 하나의 계약 — 조회 입력·표시 입력·출력 page key·데이터 단위(`grain`)·엔드포인트. 별도 Registry는 없고 Menu Registry가 검증·역조회한다([Kernel §5](docs/contract/kernel.md#5-menu-extension-contract), #2433). 화면의 작업 영역 패널(`PanelWorkspace` `panels`)과 같은 id를 쓰지만 선언은 배치를 정하지 않는다. 개발 도구의 «패널 카탈로그»는 이 선언을 보여 주는 화면의 이름이다.
+메뉴가 Menu Registry에 적는 패널 하나의 계약 — 조회 입력·표시 입력·출력 page key·데이터 단위(`grain`)·엔드포인트. 별도 Registry는 없고 Menu Registry가 검증·역조회한다([Kernel §5](docs/contract/kernel/05-00-menu-extension-contract.md#5-menu-extension-contract), #2433). 화면의 작업 영역 패널(`PanelWorkspace` `panels`)과 같은 id를 쓰지만 선언은 배치를 정하지 않는다. 개발 도구의 «패널 카탈로그»는 이 선언을 보여 주는 화면의 이름이다.
 _Avoid_: 패널 레지스트리 — 별도 Registry로 읽힌다. 패널 카탈로그(개념 이름으로) — Catalog Page Archetype과 섞인다. 패널 등록.
 
 **패널 빌려주기** (`MenuMeta.lentPanels`, `PanelBinding`):
@@ -965,13 +965,13 @@ _Avoid_: 드릴다운 메뉴 — 별도 메뉴가 아니라 한 메뉴 안의 �
 여러 조회 조건을 모아 한 번에 실행하는 메뉴의 조회 방식. 편집 중인 조건은 칸의 초안에만 있고, `적용`을 눌러야 URL(적용 주소)에 쓰이고 조회가 실행된다. 선언이 없는 메뉴는 바꾸는 즉시 적용되는 live 모드다. 필수 조건이 비면 조회하지 않는 idle 상태다([ADR-0061](docs/adr/0061-query-draft-applied-address-and-required-gate.md)).
 
 **해당 없음** (차트 계열 값):
-조회 대상의 구조상 그 계열에서 측정할 항목이 없는 상태. 예를 들어 설비에 해당 Module 타입이 없다. [차트 계약 §16](docs/contract/chart.md#16-analysis-chart-contract).
+조회 대상의 구조상 그 계열에서 측정할 항목이 없는 상태. 예를 들어 설비에 해당 Module 타입이 없다. [차트 계약 §16](docs/contract/chart/16-00-analysis-chart-contract.md#16-analysis-chart-contract).
 
 **미측정** (차트 계열 값):
-측정 대상에 해당하지만 조회 결과에 관측값이 없는 상태. [차트 계약 §16](docs/contract/chart.md#16-analysis-chart-contract).
+측정 대상에 해당하지만 조회 결과에 관측값이 없는 상태. [차트 계약 §16](docs/contract/chart/16-00-analysis-chart-contract.md#16-analysis-chart-contract).
 
 **Data Trust** (`trust`):
-조회 결과 숫자의 상태 — 갱신 시각(`updatedAt`), 데이터 기준 시각(`dataThrough`), Coverage, 지표 버전, 잠정(provisional) 여부, 원천. 응답 봉투의 `trust`로 오고 `DataTrustIndicator`가 같은 어휘로 보인다. 그 조회의 신뢰이며 화면이 말하는 대상의 상태가 아니다([06 §18](docs/contract/components.md#18-data-trust-contract)). Coverage는 늘 이 Data Trust 필드를 뜻하며, 견본 표시나 기능 연동 화면에 쓰지 않는다.
+조회 결과 숫자의 상태 — 갱신 시각(`updatedAt`), 데이터 기준 시각(`dataThrough`), Coverage, 지표 버전, 잠정(provisional) 여부, 원천. 응답 봉투의 `trust`로 오고 `DataTrustIndicator`가 같은 어휘로 보인다. 그 조회의 신뢰이며 화면이 말하는 대상의 상태가 아니다([06 §18](docs/contract/components/18-data-trust.md#18-data-trust-contract)). Coverage는 늘 이 Data Trust 필드를 뜻하며, 견본 표시나 기능 연동 화면에 쓰지 않는다.
 
 ### 설비 시각화(EV)
 
@@ -1290,7 +1290,7 @@ _Avoid_: Cluster member as a single bulk target, merged record, bare "candidate"
 
 **쓰기 시도 (write attempt)**
 
-누른 쓰기의 종류와 대상 ID별로 Provider가 보관하는 진행 또는 실패 기록. 알 수 없는 답을 같은 입력으로 재시도할 때 같은 멱등 키를 쓴다. 확정 성공은 기록을 끝내고 읽기 갱신 번호를 올린다. [입력·수정 계약](docs/contract/components.md#되돌리기와-확인).
+누른 쓰기의 종류와 대상 ID별로 Provider가 보관하는 진행 또는 실패 기록. 알 수 없는 답을 같은 입력으로 재시도할 때 같은 멱등 키를 쓴다. 확정 성공은 기록을 끝내고 읽기 갱신 번호를 올린다. [입력·수정 계약](docs/contract/components/13-19-07-undo-and-confirmation.md#되돌리기와-확인).
 
 ## Relationships
 

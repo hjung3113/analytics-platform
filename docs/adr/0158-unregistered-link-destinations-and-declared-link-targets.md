@@ -2,7 +2,7 @@
 
 상태: **Decided (2026-11-13)**
 - 결정자: 소유자 위임 advisor — 2026-11-13 [#1903](https://github.com/hjung3113/analytics-platform/issues/1903), 소유자가 되돌릴 수 있다.
-- Scope: Kernel `resolveLink`·`canOpen`·`linkTo`, 메뉴 manifest `linkTargets`, `createRegistry`의 `linkTargetCheck`·`missingLinkTargets`. 계약 원천은 [§22](../contract/cross-menu-links.md#22-cross-menu-context-link)이고 메뉴 선언 표는 [kernel.md §5](../contract/kernel.md#5-menu-extension-contract)다. 관련: [ADR-0053](0053-host-module-contract-v1.md)(모듈 메뉴), [ADR-0156](0156-core-server-checks-the-bundle-against-a-built-menu-snapshot.md)(선언 스냅샷).
+- Scope: Kernel `resolveLink`·`canOpen`·`linkTo`, 메뉴 manifest `linkTargets`, `createRegistry`의 `linkTargetCheck`·`missingLinkTargets`. 계약 원천은 [§22](../contract/cross-menu-links.md#22-cross-menu-context-link)이고 메뉴 선언 표는 [kernel.md §5](../contract/kernel/05-00-menu-extension-contract.md#5-menu-extension-contract)다. 관련: [ADR-0053](0053-host-module-contract-v1.md)(모듈 메뉴), [ADR-0156](0156-core-server-checks-the-bundle-against-a-built-menu-snapshot.md)(선언 스냅샷).
 
 ## 맥락
 

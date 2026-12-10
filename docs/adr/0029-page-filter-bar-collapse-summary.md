@@ -3,13 +3,13 @@
 상태: **Decided (2026-10-10)**. 본 화면 조건 줄의 `+n` 접기는 [ADR-0160](0160-folded-analysis-workspace-query-bar.md)이 부분 대체한다.
 - 결정자: 사용자 — 이 결정을 Astra(gpt-6-astra high) 리뷰에 위임(2026-10-10)했고, 그 권고를 그대로 채택했다(DEC-230). | 플랫폼 — ADR-0016의 현재 조건 가시성 원칙과 #230의 요구(한 줄 요약·접힘 기억·공통 부품)에서 유도.
 
-#230은 분석 화면 페이지 필터 줄의 접기를 요구했다(#156 후속). 접으면 현재 조건이 입력 뒤로 숨으므로, 접힘 상태에서도 조건을 읽을 수 있게 하는 방법이 문제였다. 세 시안(A 한 줄 값 요약 / B 개수 배지 / C 칩 스트립)을 실제 앱 위에서 비교했고(#230, 브랜치 `hjung3113/proto-230-filter-collapse`), 사용자가 A·B·C 선택을 위임했다. 세부 계약은 [06 §13·§15](../contract/components.md#13-shared-component-layers), 시각 규칙은 [DESIGN.md Filter bar](../../DESIGN.md#filter-bar)가 소유한다.
+#230은 분석 화면 페이지 필터 줄의 접기를 요구했다(#156 후속). 접으면 현재 조건이 입력 뒤로 숨으므로, 접힘 상태에서도 조건을 읽을 수 있게 하는 방법이 문제였다. 세 시안(A 한 줄 값 요약 / B 개수 배지 / C 칩 스트립)을 실제 앱 위에서 비교했고(#230, 브랜치 `hjung3113/proto-230-filter-collapse`), 사용자가 A·B·C 선택을 위임했다. 세부 계약은 [06 §13·§15](../contract/components/13-01-page-condition-layer.md#13-shared-component-layers), 시각 규칙은 [DESIGN.md Filter bar](../../DESIGN.md#filter-bar)가 소유한다.
 
 ## 결정
 
 - A의 한 줄 값 요약에 C의 필드명 표시를 결합한다. 접힘 줄은 왼쪽 chevron + `필터` + `라벨 값 · 라벨 값 …`을 담은 펼치기 버튼 하나이고, 초기화 같은 접힘 액션은 오른쪽 독립 버튼으로 남는다. 펼친 입력 줄 끝에는 명시적 `⌃ 접기` 버튼을 두고 별도 상단 헤더는 두지 않는다(C).
 - 개수 배지(`필터 3`), 접힘 요약 칩, `변경 n`은 채택하지 않는다. 요약은 소비자가 `summaryItems`(`{ key, label, value }`)로 제공하며, 공통 부품은 활성 조건을 생략·추측하지 않는다. `+n`·CSS 말줄임·title 전용 치환은 금지이고, 폭이 부족하면 `필드명 값` 항목 단위로 줄바꿈한다(긴 값은 단어 내부 줄바꿈 허용).
-- 접힘 기억([계정별 브라우저 선호 키](../contract/components.md#15-platform-data-table-contract), #2194, 실패 시 메모리), 펼침/접힘 포커스 이동, disclosure aria는 PageFilterBar가 소유한다. ManagementLayout column 레일은 자체 접기가 있으므로 이 접기를 켜지 않는다.
+- 접힘 기억([계정별 브라우저 선호 키](../contract/components/15-01-static-table-selection.md#15-platform-data-table-contract), #2194, 실패 시 메모리), 펼침/접힘 포커스 이동, disclosure aria는 PageFilterBar가 소유한다. ManagementLayout column 레일은 자체 접기가 있으므로 이 접기를 켜지 않는다.
 
 ## Considered Options
 

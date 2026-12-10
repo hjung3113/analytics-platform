@@ -13,4 +13,4 @@
 ## 저장 범위와 계약
 
 - 발급 시점의 적용 조건만 고정한다. 조회 결과는 저장하지 않으며, 메뉴에 도착하면 받은 사람의 권한으로 다시 조회한다. 이 결정으로 두 사람이 조건을 공유하면서 각자의 조회 권한을 적용할 수 있다.
-- 저장 형식·만료·한도와 HTTP 명령은 [공유 스냅샷 API](../architecture/platform-api/api/share-snapshots.md), 어댑터의 결과 변환은 [전송 형식](../integration/http-adapter-contract.md), 열기·도착 안내는 [Kernel §11](../contract/kernel.md#11-global-context-bar)이 소유한다.
+- 저장 형식·만료·한도와 HTTP 명령은 [공유 스냅샷 API](../architecture/platform-api/api/share-snapshots.md), 어댑터의 결과 변환은 [전송 형식](../integration/http-adapter-contract.md), 열기·도착 안내는 [Kernel §11](../contract/kernel/11-00-global-context-bar.md#11-global-context-bar)이 소유한다.

@@ -106,7 +106,7 @@ components:
 | --- | --- | --- |
 | 플랫폼 [tokens.css](packages/sdk/ui/src/styles/tokens.css)·[semantic.css](packages/sdk/ui/src/styles/semantic.css)(FeedbackOps `a8d768b8`에서 이전, ADR-0046), 기능 화면 [tokens.md](packages/feature/screens/docs/tokens.md)(이전 시점 설명) | 공유 색·표면·간격·반경·폰트·본문 타이포·AA 의미 label 쌍 | 원본은 플랫폼; 값 스케일을 복제하지 않고 semantic token을 소비 |
 | 플랫폼 `@ap/ui`(원본, ADR-0046). 기능 화면 [ui-design-system.md](packages/feature/screens/docs/ui-design-system.md)·[ADR-0058](docs/adr/history/feedbackops/0058-tailwind-v4-css-first-theme.md)는 이전 시점(`a8d768b8`)의 참고 문서 | primitive의 모양·상태, CSS-first 소비·폰트 로딩 계약. 이전 뒤 변경은 `@ap/ui`에서 한다 | `@ap/ui`를 통한 공개 primitive·CSS 소비 |
-| [06 §7–9](docs/contract/layout.md#7-application-shell), [07](docs/design/app-shell.md) | 셸 구조·치수·슬롯·navigation IA·시나리오 | 구조를 복사하지 않고 플랫폼 시각 보완만 정의 |
+| [06 §7–9](docs/contract/layout/07-application-shell.md#7-application-shell), [07](docs/design/app-shell.md) | 셸 구조·치수·슬롯·navigation IA·시나리오 | 구조를 복사하지 않고 플랫폼 시각 보완만 정의 |
 | DESIGN.md | 플랫폼 확장 token의 역할·값 출처, 허용 전경/표면, 분석·KPI·표·차트 시각 패턴 | 아래 정의가 원본 |
 | [플랫폼 확장 CSS](packages/sdk/ui/src/styles/platform-tokens.css), [매핑·역할 유틸리티](packages/sdk/ui/src/styles/index.css) | 확장 구현 | 문서와 대조; 불일치는 별도 보고 |
 
@@ -148,7 +148,7 @@ components:
 
 ### Typography roles
 
-[tokens.css](packages/sdk/ui/src/styles/tokens.css)가 크기를, [index.css](packages/sdk/ui/src/styles/index.css)가 역할을 정의한다. 라틴·한글은 `--font-sans`(Inter + Pretendard)를, 기술 문자열은 `--font-mono`를 쓴다. 한국어 UI 문구는 단어 단위로 줄을 바꾼다(`break-keep`, #1167). 사람이 쓴 평문은 `@ap/ui`의 `user-text`가 줄바꿈 보존·낱말 단위·긴 낱말 줄바꿈을 한 번에 준다([components §13](docs/contract/components.md#richeditor--richcontentrenderer-decided-adr-0127)).
+[tokens.css](packages/sdk/ui/src/styles/tokens.css)가 크기를, [index.css](packages/sdk/ui/src/styles/index.css)가 역할을 정의한다. 라틴·한글은 `--font-sans`(Inter + Pretendard)를, 기술 문자열은 `--font-mono`를 쓴다. 한국어 UI 문구는 단어 단위로 줄을 바꾼다(`break-keep`, #1167). 사람이 쓴 평문은 `@ap/ui`의 `user-text`가 줄바꿈 보존·낱말 단위·긴 낱말 줄바꿈을 한 번에 준다([components §13](docs/contract/components/13-09-richeditor-richcontentrenderer.md#richeditor--richcontentrenderer-decided-adr-0127)).
 
 | 역할 | 크기 / 굵기 | 글자색 | 사용 |
 | --- | --- | --- | --- |
@@ -182,11 +182,11 @@ components:
 | `scrollbar-panel` (utility) | 테두리 상자 안 스크롤 영역의 얇은 스크롤바(트랙 없음). `shell-scroll`은 별칭 | `compat.css`; `--border-strong` 색 |
 | `surface-hatched` (utility) | 결측 셀·범례의 대각선 빗금. 0·일반 중립 셀과 모양으로 구별 | `compat.css`; 기존 `--surface-sunken`·`--border-subtle` 색 변수를 사용해 테마를 따름. 새 색 token 없음 |
 
-사용하지 않는 overlay 전용 `width-detail-panel`/`w-detail-panel` 확장은 ADR-0013으로 폐기했다. 상세 슬롯은 공유 `--detail-panel-width`를 직접 소비한다. 반응형 정책의 상태·MVP 범위는 [06 §25](docs/contract/layout.md#25-responsive-strategy)와 [05](docs/overview/roadmap-and-open-questions.md#mvp-지원-환경--데스크톱-웹만-decided-2026-09-27)를 따른다. DetailDrawer는 지원 데스크톱에서 고정 슬롯을 유지한다.
+사용하지 않는 overlay 전용 `width-detail-panel`/`w-detail-panel` 확장은 ADR-0013으로 폐기했다. 상세 슬롯은 공유 `--detail-panel-width`를 직접 소비한다. 반응형 정책의 상태·MVP 범위는 [06 §25](docs/contract/layout/25-responsive-strategy.md#25-responsive-strategy)와 [05](docs/overview/roadmap-and-open-questions.md#mvp-지원-환경--데스크톱-웹만-decided-2026-09-27)를 따른다. DetailDrawer는 지원 데스크톱에서 고정 슬롯을 유지한다.
 
 ## Accessibility pairing rules
 
-[06 §26](docs/contract/platform-ui-contract.md#26-accessibility-baseline)의 색+shape/text, visible focus, 차트 대체 경로 의무를 소비한다. 아래는 플랫폼의 구체 token pairing 규칙이다. 작은 일반 글자는 최소 4.5:1, 의미 있는 control 경계는 최소 3:1을 확보한다. **필수 글자에 opacity fade를 적용하지 않는다.** `text-disabled`는 실제 비활성 표현에만 쓰고 그룹 제목·현재 Scope·도움말·상태·단위에 쓰지 않는다.
+[06 §26](docs/contract/platform-ui-contract/26-accessibility-baseline.md#26-accessibility-baseline)의 색+shape/text, visible focus, 차트 대체 경로 의무를 소비한다. 아래는 플랫폼의 구체 token pairing 규칙이다. 작은 일반 글자는 최소 4.5:1, 의미 있는 control 경계는 최소 3:1을 확보한다. **필수 글자에 opacity fade를 적용하지 않는다.** `text-disabled`는 실제 비활성 표현에만 쓰고 그룹 제목·현재 Scope·도움말·상태·단위에 쓰지 않는다.
 
 ### Allowed foreground/surface pairs
 
@@ -210,7 +210,7 @@ label 행은 #210(공유 원본 값), 나머지 행은 #193/#194 UI/UX 리뷰의
 
 ## Shell visual rules
 
-셸 구조·치수·본문 여백·gap·sticky 배치의 원본은 [06 §7 Baseline](docs/contract/layout.md#7-application-shell)과 [07 §4](docs/design/app-shell.md)다. 이 문서는 아래 시각 보완만 소유하며 구조 값을 다시 정의하지 않는다.
+셸 구조·치수·본문 여백·gap·sticky 배치의 원본은 [06 §7 Baseline](docs/contract/layout/07-application-shell.md#7-application-shell)과 [07 §4](docs/design/app-shell.md)다. 이 문서는 아래 시각 보완만 소유하며 구조 값을 다시 정의하지 않는다.
 
 - B안 Context 바는 적용 배지를 생략하고 참조/미지원 capability만 배지로 표시한다. control 표면은 유지한다. 넘침 버튼은 숨은 조건을 대신하는 Context 칩이라 이웃 칩과 같은 칩 모양(플랫폼 확장, `packages/sdk/shell/src/context/contextChip.ts`)을 쓰며 숨은 조건 수와 적용 수를 표시하고, 축약된 기간·아이콘 동작은 전체 접근 이름과 title을 제공한다(06 §7, ADR-0015).
 - 상세 슬롯은 공유 `surface-detail` 표면과 왼쪽 1px `border-subtle` 구분선으로 본문과 나눈다. 셸 전체 높이를 쓰고 그림자·scrim은 없다. 내부 상세 탭 내용은 독립 스크롤하며 폭은 06 §7 Baseline을 소비한다(ADR-0013).
@@ -246,14 +246,14 @@ label 행은 #210(공유 원본 값), 나머지 행은 #193/#194 UI/UX 리뷰의
 
 ### 입력 폼 화면
 
-입력 폼 화면은 `@ap/ui`의 `FormLayout`을 쓴다. 기본은 가운데 한 열(최대 896px, 간격 단위 224)이다. 주 입력이 긴 선택 목록이면 본문 전체 폭에 목록과 요약을 나눈다. 열 비율·고정 위치·읽기 순서는 [입력 폼 배치](docs/contract/layout.md#129-입력-폼-배치)를 따른다.
+입력 폼 화면은 `@ap/ui`의 `FormLayout`을 쓴다. 기본은 가운데 한 열(최대 896px, 간격 단위 224)이다. 주 입력이 긴 선택 목록이면 본문 전체 폭에 목록과 요약을 나눈다. 열 비율·고정 위치·읽기 순서는 [입력 폼 배치](docs/contract/layout/12-09-form-placement.md#129-입력-폼-배치)를 따른다.
 
 - 카드 한 장에 `elevation-panel`·`surface-card`·`radius-card`. 간격 단위는 4px. 카드 안 여백·필드와 섹션 사이 4단위, 라벨과 입력 사이 2단위.
 - 폼 안 선택 목록은 안 여백 4단위, `GroupedSelectionList`의 `comfortable` 밀도. 행 위아래 여백 각각 3단위, 행 사이 2단위.
 - 기본 폼은 마지막 동작 줄 위에 `border-subtle`. 선과 동작 사이 4단위, 동작은 오른쪽 정렬. 긴 목록 폼의 동작은 요약 열 끝에 배치.
 - 요약 열은 `surface-sunken`, 안 여백 4단위와 항목 간격 2단위. 권한 그룹처럼 한 줄짜리 내부 섹션도 `surface-sunken`, 안 여백 3단위와 항목 간격 2단위.
 
-입력·수정의 동작 규칙(제자리 편집, 저장 시점, 서식 문서, 되돌리기·확인, 저장하지 않은 변경, 키보드, 제출·검증)은 [입력·수정 계약](docs/contract/components.md#입력수정-계약-decided-adr-0183-3764)이 소유한다. 이 문서는 그 규칙의 모양만 정한다.
+입력·수정의 동작 규칙(제자리 편집, 저장 시점, 서식 문서, 되돌리기·확인, 저장하지 않은 변경, 키보드, 제출·검증)은 [입력·수정 계약](docs/contract/components/13-19-00-input-edit-contract.md#입력수정-계약-decided-adr-0183-3764)이 소유한다. 이 문서는 그 규칙의 모양만 정한다.
 
 - **면 고르기:** 있는 값 고치기는 제자리, 짧은 만들기는 대화상자, 긴 글이 있는 만들기는 비모달 상세 패널의 «새로 만들기» 상태나 `FormLayout` 화면, 입력이 필요한 결정은 그 자리의 인라인 패널. 대화상자 위 대화상자, 드로어 위 드로어는 그리지 않는다.
 - **필수 표시:** 필수 칸에 글자 «필수»(`requiredMark="text"`), 선택 칸에는 표시가 없다. 별표는 쓰지 않는다.
@@ -263,11 +263,11 @@ label 행은 #210(공유 원본 값), 나머지 행은 #193/#194 UI/UX 리뷰의
 
 ### Compact analysis — Decided (#1141)
 
-Opt-in page density and embedded chart/table chrome follow [06 §12](docs/contract/layout.md#12-canonical-page-archetypes). Every page defaults to compact density; developers can declare `density="comfortable"` explicitly (owner 2026-11-01, #1217). This changes spacing only: table rows, fonts, controls and page headers keep their existing sizes. Gentle bar emphasis follows [06 §16](docs/contract/chart.md#16-analysis-chart-contract); native center/edge Dock previews follow [analysis board §4](docs/design/analysis-board.md#4-화면-구조-decided). [ADR-0103](docs/adr/0103-compact-analysis-and-snap-dock.md) records the composition boundary. Embedded chrome (no border/radius/outer padding) follows the container — panel or board pane — at any density, so a panel or pane shows one border ([#1166](docs/adr/0103-compact-analysis-and-snap-dock.md)). The page-level rows above the content (context extension, return row) use the same 16px inset as the content. In compact: the collapsed QueryBar row insets 16px so `조회 조건` lines up with the content's left edge (comfortable 12px); `StatCard` uses 12px inner padding and an 8px icon–body gap (comfortable 16px/12px; number sizes unchanged); sibling panels on a page are 12px apart; the same-context `갱신 중` label of a query view sits inside the view's top-right corner on a compact page (above the view it would fall in the previous panel). A table's status line shows the data-trust summary as one line (dot + short status + `자세히`, full items in the popover) only when the full line does not fit its own container (the space left after the result count and refreshing label; a hidden probe of the full line is measured, whatever is shown), and a mixed-version signal stays on the warning dot and the accessible name; a right- or left-pinned column keeps an opaque surface and a 20px fade on its inner edge while the row area overflows and is not scrolled to that end, so a half-clipped column does not read as cut text.
+Opt-in page density and embedded chart/table chrome follow [06 §12](docs/contract/layout/12-00-page-archetypes.md#12-canonical-page-archetypes). Every page defaults to compact density; developers can declare `density="comfortable"` explicitly (owner 2026-11-01, #1217). This changes spacing only: table rows, fonts, controls and page headers keep their existing sizes. Gentle bar emphasis follows [06 §16](docs/contract/chart/16-00-analysis-chart-contract.md#16-analysis-chart-contract); native center/edge Dock previews follow [analysis board §4](docs/design/analysis-board.md#4-화면-구조-decided). [ADR-0103](docs/adr/0103-compact-analysis-and-snap-dock.md) records the composition boundary. Embedded chrome (no border/radius/outer padding) follows the container — panel or board pane — at any density, so a panel or pane shows one border ([#1166](docs/adr/0103-compact-analysis-and-snap-dock.md)). The page-level rows above the content (context extension, return row) use the same 16px inset as the content. In compact: the collapsed QueryBar row insets 16px so `조회 조건` lines up with the content's left edge (comfortable 12px); `StatCard` uses 12px inner padding and an 8px icon–body gap (comfortable 16px/12px; number sizes unchanged); sibling panels on a page are 12px apart; the same-context `갱신 중` label of a query view sits inside the view's top-right corner on a compact page (above the view it would fall in the previous panel). A table's status line shows the data-trust summary as one line (dot + short status + `자세히`, full items in the popover) only when the full line does not fit its own container (the space left after the result count and refreshing label; a hidden probe of the full line is measured, whatever is shown), and a mixed-version signal stays on the warning dot and the accessible name; a right- or left-pinned column keeps an opaque surface and a 20px fade on its inner edge while the row area overflows and is not scrolled to that end, so a half-clipped column does not read as cut text.
 
 ### Dashboard composition and focal point
 
-플랫폼 Overview/Analysis Workspace의 시각 패턴은 [06 §12](docs/contract/layout.md#12-canonical-page-archetypes)를 소비한다. 요약 → 주요 분석 → 예외 → 상세 근거로 읽을 수 있어야 한다. KPI는 5–6개 이하로 제한하고 모든 tile을 hero 크기로 만들지 않는다. 주요 과제 하나에 넓이·순서·제목의 우선순위를 준다.
+플랫폼 Overview/Analysis Workspace의 시각 패턴은 [06 §12](docs/contract/layout/12-00-page-archetypes.md#12-canonical-page-archetypes)를 소비한다. 요약 → 주요 분석 → 예외 → 상세 근거로 읽을 수 있어야 한다. KPI는 5–6개 이하로 제한하고 모든 tile을 hero 크기로 만들지 않는다. 주요 과제 하나에 넓이·순서·제목의 우선순위를 준다.
 
 산업 로그 분석 reference는 5개 KPI → pipeline 왼쪽/operations 오른쪽(약 64/36) → lifecycle 왼쪽/quality 오른쪽(약 47/53) → 전체 폭 equipment table의 구성이었다. quality는 **3개 ring + 1개 bar**이며 네 번째 donut을 만들지 않는다. pipeline-status가 첫 주요 행의 넓은 focal region이라는 판단은 **Candidate**다. 실제 사용자 과제가 예외 처리를 우선하면 재검토한다. 모든 메뉴의 필수 배치가 아니다.
 
@@ -283,16 +283,16 @@ Opt-in page density and embedded chart/table chrome follow [06 §12](docs/contra
 
 ## Charts
 
-[차트 고르기](docs/contract/chart.md#차트-고르기)
+[차트 고르기](docs/contract/chart/16-04-choosing-a-chart.md#차트-고르기)
 
-[06 §16](docs/contract/chart.md#16-analysis-chart-contract)과 [§26](docs/contract/platform-ui-contract.md#26-accessibility-baseline)의 Chart Frame/interaction 계약을 따른다. 모든 차트에는 **title, unit, textual summary, 동일 데이터 table 접근 경로**가 있다. legend는 이름+선 모양/기호+색을 제공한다. Tooltip은 hover와 keyboard focus에 대응하고 label/value/unit을 포함한다. passive mark에 가짜 pressed 동작을 넣지 않는다.
+[06 §16](docs/contract/chart/16-00-analysis-chart-contract.md#16-analysis-chart-contract)과 [§26](docs/contract/platform-ui-contract/26-accessibility-baseline.md#26-accessibility-baseline)의 Chart Frame/interaction 계약을 따른다. 모든 차트에는 **title, unit, textual summary, 동일 데이터 table 접근 경로**가 있다. legend는 이름+선 모양/기호+색을 제공한다. Tooltip은 hover와 keyboard focus에 대응하고 label/value/unit을 포함한다. passive mark에 가짜 pressed 동작을 넣지 않는다.
 
 기본 범주 색 순서는 `chart-series-1` → `chart-series-2` → `chart-series-3` → `chart-series-4` → `chart-series-5`다. 다섯 번째 자동색은 도넛에 적용한다. 기존 `chart-blue` / `chart-teal` / `chart-green`도 계속 유효하다(`chart-purple`은 sdk-v0.48.0에서 제거, `chart-series-3`을 쓴다). series fill 정체성은 `chart-*`, 범주 구분은 `cat-*`, 상태 판정은 별도 label vocabulary로 표현한다. `chart-status-*`는 실제 판정일 때만 쓴다. 얇은 line/outline mark는 `chart-*-stroke` 별칭을 쓰고 legend도 같은 stroke 색을 사용한다. 이전 기간의 `cat-amber` 선·외곽선 마크는 `cat-amber-stroke` 별칭을 쓴다. stroke 별칭은 EChart의 JS 매핑(`EChart.tsx` `strokeAliases`)으로만 쓰며 Tailwind 유틸리티가 아니다. 기준선은 `text-secondary` 점선과 label을 쓰고 null은 빗금으로 구분한다. 막대와 영역, series symbol, 선택/annotation fill은 기존 fill token을 유지한다. P50 solid / P95 dashed처럼 색 이외의 구별을 유지한다. 선택/brush/drill-down이 전역 Context를 바꾸는지는 명시적으로 구분하고 단순 chart click으로 조용히 조건을 바꾸지 않는다.
 
 Top N으로 묶은 기타는 차트 맨 끝에 `chart-remainder`로 표시하고, 툴팁과 표에 묶인 범주 수를 표시한다.
 직교 축의 기준선과 기준 띠는 공통 `referenceMarks`로 선언한다. 기준 띠는 `text-secondary`를 옅게 채우고 라벨을 붙인다. 점선은 비교와 기준에 쓴다.
 
-reference quality recipe는 coverage→blue, traceability→teal, consistency→green, missing/untraced→이름 있는 remainder, inconsistent→cat-amber다. 분자·분모를 detail/table에서 제공하며 donut/gauge의 기본 허용 범위는 [06 §24](docs/contract/platform-ui-contract.md#decorative-visualization)를 따른다. defect bar는 zero baseline·정수 ticks·날짜·단위를 갖고 max는 데이터로 산정한다. queue/progress는 완료율과 성공률을 분리하고 분모 없는 회색 remainder를 만들어내지 않는다. pipeline/queue/lifecycle의 도메인 의미는 Consumer 후보이며 반복 확인 전 범용 플랫폼 컴포넌트로 승격하지 않는다.
+reference quality recipe는 coverage→blue, traceability→teal, consistency→green, missing/untraced→이름 있는 remainder, inconsistent→cat-amber다. 분자·분모를 detail/table에서 제공하며 donut/gauge의 기본 허용 범위는 [06 §24](docs/contract/platform-ui-contract/24-visual-anti-patterns.md#decorative-visualization)를 따른다. defect bar는 zero baseline·정수 ticks·날짜·단위를 갖고 max는 데이터로 산정한다. queue/progress는 완료율과 성공률을 분리하고 분모 없는 회색 remainder를 만들어내지 않는다. pipeline/queue/lifecycle의 도메인 의미는 Consumer 후보이며 반복 확인 전 범용 플랫폼 컴포넌트로 승격하지 않는다.
 
 ## Tables
 
@@ -304,7 +304,7 @@ reference quality recipe는 coverage→blue, traceability→teal, consistency→
 - 열 구분선은 선택 옵션 `columnDividers`다: 열 헤더 줄과 본문의 열 사이에 1px `border-subtle`(기본은 행 구분선만). 묶음 경계 자리는 묶음 경계선이 이긴다.
 - 폭을 선언한 열 묶음의 묶음 넘김 경계는 기존 pinned-column fade와 같은 gradient pseudo-element를 안쪽 가장자리에 쓴다(그림자 없음). 헤더·본문·행 그룹 행의 배경과 hover·선택·활성 배경을 따른다. 숨은 내용이 있을 때만 `grab`, 끄는 동안 `grabbing` 커서와 기존 visible focus ring을 쓴다.
 
-플랫폼 table 동작은 [06 §15](docs/contract/components.md#15-platform-data-table-contract)가 소유한다. 이 문서의 `components.table-density`가 기본 시각 밀도의 원본이다:
+플랫폼 table 동작은 [06 §15](docs/contract/components/15-01-static-table-selection.md#15-platform-data-table-contract)가 소유한다. 이 문서의 `components.table-density`가 기본 시각 밀도의 원본이다:
 
 ```yaml
 rowMinHeight: 32px
@@ -326,9 +326,9 @@ cellPadding: 4px 16px
 
 ## Status & Badges
 
-[SeverityIndicator 사용 규칙](docs/contract/components.md#ui-primitive)
+[SeverityIndicator 사용 규칙](docs/contract/components/13-08-ui-primitive.md#ui-primitive)
 
-`StatusBadge` vocabulary는 **success / warning / danger / neutral / info**다. 실제 데이터 판정은 [06 §19](docs/contract/components.md#19-loading--empty--error-taxonomy)의 원천·관측 시각에 근거한다. success는 확인된 긍정, warning은 확인된 주의, danger는 확인된 실패, neutral은 미평가/보조, info는 정보 전달의 시각 역할이다. unknown·permission 제한·미수집을 화면 임의로 success/failure로 바꾸지 않는다. 업무 흐름 상태 배지(`StatusBadgeFrame`, 마일스톤·설문·군집·Finding)는 이 vocabulary에 `internal-*` tone을 더한 같은 tone 표에서 라벨·점 색을 받는다(`muted` = neutral); 배경은 배지마다 다르다(#3923).
+`StatusBadge` vocabulary는 **success / warning / danger / neutral / info**다. 실제 데이터 판정은 [06 §19](docs/contract/components/19-01-rules.md#19-loading--empty--error-taxonomy)의 원천·관측 시각에 근거한다. success는 확인된 긍정, warning은 확인된 주의, danger는 확인된 실패, neutral은 미평가/보조, info는 정보 전달의 시각 역할이다. unknown·permission 제한·미수집을 화면 임의로 success/failure로 바꾸지 않는다. 업무 흐름 상태 배지(`StatusBadgeFrame`, 마일스톤·설문·군집·Finding)는 이 vocabulary에 `internal-*` tone을 더한 같은 tone 표에서 라벨·점 색을 받는다(`muted` = neutral); 배경은 배지마다 다르다(#3923).
 
 작은 badge text는 공유 `text-text-*-label`, neutral은 secondary이며 soft fill/dot은 별도 vivid accent를 쓴다. text+icon/shape로 의미를 함께 전달한다. 평범한 label에 새 상태 색을 만들지 않는다. 범주/제품 milestone label은 성공 판정과 다르다. 새로운 Tone은 플랫폼 디자인 결정으로 다룬다.
 
@@ -342,19 +342,19 @@ cellPadding: 4px 16px
 
 ### Filter bar
 
-Apply-mode QueryBar follows the delegated #553 B groups with C collapsed summary ([06 §11](docs/contract/kernel.md#11-global-context-bar)). Main editors wrap whole semantic groups; controls and actions remain reachable. Board keeps its 48px row and uses an anchored, viewport-bounded scrolling editor. Full draft/applied values remain accessible beyond the compact summary. The result strip belongs below the normal header, or inside pane content without a duplicate title/header. PageFilterBar draft presentation has no second Apply. Live-mode overflow and immediate behavior below remain unchanged.
+Apply-mode QueryBar follows the delegated #553 B groups with C collapsed summary ([06 §11](docs/contract/kernel/11-00-global-context-bar.md#11-global-context-bar)). Main editors wrap whole semantic groups; controls and actions remain reachable. Board keeps its 48px row and uses an anchored, viewport-bounded scrolling editor. Full draft/applied values remain accessible beyond the compact summary. The result strip belongs below the normal header, or inside pane content without a duplicate title/header. PageFilterBar draft presentation has no second Apply. Live-mode overflow and immediate behavior below remain unchanged.
 
-전역 기간은 Context bar의 동일한 control 하나다. page-owned 검색·stage/status filter는 content toolbar에 두고 전역 Context를 보존한다. 적용된 조건은 보이며 persistent accessible label을 제공한다. page-owned toolbar는 폭이 부족하면 wrap하고 active filter를 숨기지 않는다. 전역 Context 바는 [06 §7](docs/contract/layout.md#7-application-shell)의 우선순위 넘침을 소비하며 한 줄을 유지한다. 입력/검색 문구가 sunken이면 secondary를 사용한다.
+전역 기간은 Context bar의 동일한 control 하나다. page-owned 검색·stage/status filter는 content toolbar에 두고 전역 Context를 보존한다. 적용된 조건은 보이며 persistent accessible label을 제공한다. page-owned toolbar는 폭이 부족하면 wrap하고 active filter를 숨기지 않는다. 전역 Context 바는 [06 §7](docs/contract/layout/07-application-shell.md#7-application-shell)의 우선순위 넘침을 소비하며 한 줄을 유지한다. 입력/검색 문구가 sunken이면 secondary를 사용한다.
 
 #54의 PageFilterBar B안은 card 표면과 `border-subtle` 경계를 쓰며, 보이는 label을 각 control 위에 둔다. 필드는 한 행에서 시작해 폭이 부족하면 모두 보이도록 줄바꿈한다. `@ap/ui` Input과 Select는 공유 기본 표면·문구·크기(40px)를 쓰고 높이를 덮어쓰지 않으며 경계만 `border-control`로 둔다(접근성 예외, [ADR-0023](docs/adr/0023-feedbackops-primitive-shapes-and-sizes.md), [ADR-0037](docs/adr/0037-table-filter-consistency.md)). 검색 필드의 아이콘 자리 왼쪽 여백은 이유를 단 예외로 둔다(공유와 같은 처리). Search 아이콘은 검색 필드에만 두며 정확 일치 텍스트와 시각 입력에는 붙이지 않는다. 초기화·적용은 소비 화면이 actions 슬롯에 제공한다. 관리 화면의 `적용`은 바뀐 필드 수를 `적용 (n)`으로 보이고 변경이 없으면 꺼지며, 접힌 필터 버튼은 미적용 변경을 `미적용 n` 글로 표시한다.
 
 접기(ADR-0029)는 opt-in이며, 접힌 줄은 chevron·`필터`·필드명/값 요약을 담은 secondary 버튼 하나와 오른쪽 독립 초기화다. 요약은 한 줄이 기본이지만 폭이 부족하면 `필드명 값` 항목 단위로 줄바꿈하되 요약은 왼쪽 정렬을 유지하고 구분점 `·`은 다음 항목 앞이 아니라 앞 항목 끝에 붙이며, 긴 값은 단어 내부에서라도 줄바꿈한다 — 말줄임·`+n`·title 전용 치환으로 조건을 숨기지 않는다. 펼친 입력 줄 끝의 `⌃ 접기`는 그 줄 actions 버튼과 같은 크기·variant를 쓰며, 미적용 변경이 있으면 요약 끝에 `미적용 변경 있음`을 함께 보인다.
 
-Live 기간 preset은 `1일 / 7일 / 사용자 지정`; Apply 조회 바의 달력·기간 preset은 06 §6.3을 따른다. rolling wall-clock Δ와 `[from,to)` 물질화는 [06 시간 계약](docs/contract/kernel.md#ctx-time)을 따른다. screenshot의 기간 preset을 제품 의미로 복사하지 않는다. segment는 이름 있는 single-select/radio+selected 표식, custom picker는 Apply 때 반영하고 Cancel/Escape는 기존 구간을 보존한다. 현재 적용 구간과 draft를 구별하고 browser now로 기본값을 새로 만들지 않는다. 최초 기본 Δ·shift/business-day는 원본의 Open 상태를 따른다.
+Live 기간 preset은 `1일 / 7일 / 사용자 지정`; Apply 조회 바의 달력·기간 preset은 06 §6.3을 따른다. rolling wall-clock Δ와 `[from,to)` 물질화는 [06 시간 계약](docs/contract/kernel/06-03-scope-and-permission.md#ctx-time)을 따른다. screenshot의 기간 preset을 제품 의미로 복사하지 않는다. segment는 이름 있는 single-select/radio+selected 표식, custom picker는 Apply 때 반영하고 Cancel/Escape는 기존 구간을 보존한다. 현재 적용 구간과 draft를 구별하고 browser now로 기본값을 새로 만들지 않는다. 최초 기본 Δ·shift/business-day는 원본의 Open 상태를 따른다.
 
 ### Page condition layer — Candidate (#2339)
 
-선언형 페이지 조건은 기존 요약 자리에 범주당 칩 하나(`라벨: 값`)를 두고 항목 단위로 줄바꿈한다. 생략·`+n`·말줄임을 쓰지 않는다. 칩의 ×와 「모두 지우기」를 구별한다. 본문 시작 가장자리의 레이어는 `--page-condition-layer-width: 360px`(공유 layout 값 파일 `tokens.css`)이며 좁은 보드 칸에서는 칸 폭 이하로 제한한다. `surface-card`·`border-subtle`·공유 `shadow-xl`로 콘텐츠 위의 떠 있는 표면을 표시하고 scrim은 두지 않는다. 제목/읽기 전용 Context 요약과 footer는 고정하고 범주 편집기 안에 스크롤 하나를 둔다. 포커스 링·명시적 닫기·비활성 사유는 기존 primitive를 따른다. 배치/쌓임과 키보드 규칙의 원본은 [Layout §8](docs/contract/layout.md#8-shell-slots)·[Components §13](docs/contract/components.md#13-shared-component-layers)이다. 소유자가 캡처로 확인하기 전 Candidate다.
+선언형 페이지 조건은 기존 요약 자리에 범주당 칩 하나(`라벨: 값`)를 두고 항목 단위로 줄바꿈한다. 생략·`+n`·말줄임을 쓰지 않는다. 칩의 ×와 「모두 지우기」를 구별한다. 본문 시작 가장자리의 레이어는 `--page-condition-layer-width: 360px`(공유 layout 값 파일 `tokens.css`)이며 좁은 보드 칸에서는 칸 폭 이하로 제한한다. `surface-card`·`border-subtle`·공유 `shadow-xl`로 콘텐츠 위의 떠 있는 표면을 표시하고 scrim은 두지 않는다. 제목/읽기 전용 Context 요약과 footer는 고정하고 범주 편집기 안에 스크롤 하나를 둔다. 포커스 링·명시적 닫기·비활성 사유는 기존 primitive를 따른다. 배치/쌓임과 키보드 규칙의 원본은 [Layout §8](docs/contract/layout/08-00-shell-slots.md#8-shell-slots)·[Components §13](docs/contract/components/13-01-page-condition-layer.md#13-shared-component-layers)이다. 소유자가 캡처로 확인하기 전 Candidate다.
 
 ### Other reference recipes
 
@@ -376,17 +376,17 @@ primitive 상태·keyboard 동작의 원본은 `@ap/ui`(ADR-0046)이고, [공유
 
 첫 load는 reserved geometry와 region `aria-busy`를 유지하며 fabricated 값을 만들지 않는다. 공유 Skeleton의 기본 fill은 공유 UI 계약이 소유하며, 플랫폼 호출부(PlatformDataTable·StateView·EChart lazy)는 크기만 지정하고 fill을 덮어쓰지 않는다(ADR-0023). 동일 Context refresh는 값+Refreshing을 유지할 수 있다. Context/Scope가 바뀌면 이전 결과를 새 결과처럼 표시하지 않고 권한을 재검증한다(06 §11). 부분 실패는 해당 widget에 국한하고 정상 panel을 유지한다.
 
-Empty/error는 원인 설명·허용된 다음 행동·추적 번호를 읽을 수 있게 표시한다. [06 §19](docs/contract/components.md#19-loading--empty--error-taxonomy)의 no-match/not-collected/delayed/coverage/forbidden/too-large/unknown을 하나로 합치지 않는다. 조회 0건에서 수집/파서 지연을 추론하지 않는다. 실제 비활성·busy도 필요한 이유를 opacity로 숨기지 않는다.
+Empty/error는 원인 설명·허용된 다음 행동·추적 번호를 읽을 수 있게 표시한다. [06 §19](docs/contract/components/19-01-rules.md#19-loading--empty--error-taxonomy)의 no-match/not-collected/delayed/coverage/forbidden/too-large/unknown을 하나로 합치지 않는다. 조회 0건에서 수집/파서 지연을 추론하지 않는다. 실제 비활성·busy도 필요한 이유를 opacity로 숨기지 않는다.
 
-[EmptyState 사용 규칙](docs/contract/components.md#ui-primitive)
+[EmptyState 사용 규칙](docs/contract/components/13-08-ui-primitive.md#ui-primitive)
 
 `live-dot`은 기본 static이다. pulse는 **Candidate**로 실제 live freshness source가 확인될 때만 허용하며 label/layout을 움직이지 않는다. reduced-motion에서는 animation을 끄고 freshness가 사라지면 Updated/Data through/Unknown으로 전환한다. Live는 completeness의 증거가 아니다. optional breadcrumb는 nested page의 ancestor link와 current page를 구별하고 Context를 보존한다.
 
 ### Shared outcome banner and compact widget state
 
-[06 §19](docs/contract/components.md#19-loading--empty--error-taxonomy)의 A안(#2535). 원인과 복구 값이 같은 위젯이 두 개 이상이면 본문 상단에 띠 하나를 둔다. 집계 불가·오류·시간 초과는 danger-soft와 danger-label, 권한 없음·조회 한도는 warn-soft와 warning-label, 0건은 sunken과 control border를 쓴다. 원인과 허용된 복구 동작을 띠에 두며 원인을 해소하는 동작 하나까지 강조한다. 긴 문구는 한 줄로 줄일 수 있고 「자세히」에서 전체 문구와 소속 위젯 이름을 볼 수 있다. 그룹 상태는 scope의 기존 live 채널에서 한 번 안내한다.
+[06 §19](docs/contract/components/19-01-rules.md#19-loading--empty--error-taxonomy)의 A안(#2535). 원인과 복구 값이 같은 위젯이 두 개 이상이면 본문 상단에 띠 하나를 둔다. 집계 불가·오류·시간 초과는 danger-soft와 danger-label, 권한 없음·조회 한도는 warn-soft와 warning-label, 0건은 sunken과 control border를 쓴다. 원인과 허용된 복구 동작을 띠에 두며 원인을 해소하는 동작 하나까지 강조한다. 긴 문구는 한 줄로 줄일 수 있고 「자세히」에서 전체 문구와 소속 위젯 이름을 볼 수 있다. 그룹 상태는 scope의 기존 live 채널에서 한 번 안내한다.
 
-그룹 위젯은 sunken 표면에 이름, 안내 한 줄(문구는 [06 §19](docs/contract/components.md#19-loading--empty--error-taxonomy)), 접힌 「기술 정보」를 표시하며 `aria-describedby`로 띠와 연결한다. 기술 정보에서 위젯별 추적 번호와 서버 원문을 읽을 수 있다. 안내는 secondary 글자를 쓰고 opacity로 흐리게 하지 않는다. 위젯이 하나면 인라인 카드를 쓴다. 오류 카드(`StateMessage tone="danger"`)는 danger-soft 배경과 danger-label 경계선·제목, danger 아이콘, secondary 본문·추적 번호를 쓴다.
+그룹 위젯은 sunken 표면에 이름, 안내 한 줄(문구는 [06 §19](docs/contract/components/19-01-rules.md#19-loading--empty--error-taxonomy)), 접힌 「기술 정보」를 표시하며 `aria-describedby`로 띠와 연결한다. 기술 정보에서 위젯별 추적 번호와 서버 원문을 읽을 수 있다. 안내는 secondary 글자를 쓰고 opacity로 흐리게 하지 않는다. 위젯이 하나면 인라인 카드를 쓴다. 오류 카드(`StateMessage tone="danger"`)는 danger-soft 배경과 danger-label 경계선·제목, danger 아이콘, secondary 본문·추적 번호를 쓴다.
 
 마운트된 페이지의 렌더 오류는 머리와 기간·대상을 보존하고 본문과 같은 여백에 오류 카드를 둔다. 추적 번호·다시 시도·홈을 제공하며, 사용 가능한 VOC 목적지가 있을 때 「이 오류 신고」를 제공한다. 예정 메뉴는 공통 `Panel` 한 곳에서 준비 중인 메뉴 이름과 현재 열 수 있는 화면 링크를 보여 준다.
 

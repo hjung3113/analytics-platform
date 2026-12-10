@@ -42,8 +42,8 @@
 
 | 층 | 묻는 방식 | 단계 2 항목 | 단계 3 항목 |
 | --- | --- | --- | --- |
-| 계약 고정 | 묻지 않고 계약을 인용한다(`계약:`). Decided 계약만 — Candidate 절은 기본값이나 메뉴 고유에 `제안:`으로 둔다 | 벽시계 시각과 반열린 날짜 구간([Kernel §6.3](../contract/kernel.md#ctx-time)), URL 길이 상한 | Drawer 대 Modal 규칙(§20), 잘못된 page key는 고치지 않고 거절 |
-| 기본값 | 목록 하나로 한 번에 확인(`확인:`) | `maxRows`, `too_large`, 적용 방식, 엔드포인트별 Data Trust 종류; ID 문법·옛 진입·권한 분리는 «해당 없음»으로 미리 채움 | 표시 입력은 다시 조회하지 않음(패널 선언이 Candidate, [Kernel §5](../contract/kernel.md#5-menu-extension-contract)·#2433), 차트 Top N과 기타, 내보내기 묶음(표·CSV·Workbook), 종류별 기본 상호작용 |
+| 계약 고정 | 묻지 않고 계약을 인용한다(`계약:`). Decided 계약만 — Candidate 절은 기본값이나 메뉴 고유에 `제안:`으로 둔다 | 벽시계 시각과 반열린 날짜 구간([Kernel §6.3](../contract/kernel/06-03-scope-and-permission.md#ctx-time)), URL 길이 상한 | Drawer 대 Modal 규칙(§20), 잘못된 page key는 고치지 않고 거절 |
+| 기본값 | 목록 하나로 한 번에 확인(`확인:`) | `maxRows`, `too_large`, 적용 방식, 엔드포인트별 Data Trust 종류; ID 문법·옛 진입·권한 분리는 «해당 없음»으로 미리 채움 | 표시 입력은 다시 조회하지 않음(패널 선언이 Candidate, [Kernel §5](../contract/kernel/05-00-menu-extension-contract.md#5-menu-extension-contract)·#2433), 차트 Top N과 기타, 내보내기 묶음(표·CSV·Workbook), 종류별 기본 상호작용 |
 | 메뉴 고유 | 사람이 답한다 | 단계 2는 3–4개만: grain, 누가 계산하는가(서버 판정·재집계 없음/허용·전체 모집단 대 표본과 shown/total), 값 상태 집합(n/a·미측정·null·판정 불가와 이유), 계층의 출처(조회 모집단에서 오는가 고정 목록인가) | 질문 → 패널, 드릴 계층, 출력과 선택, 빌려주기 |
 
 - 초기화 행렬(Context 초기화·드릴 초기화·저장된 뷰 부분집합)은 손으로 쓰지 않고 `menu.drill`과 `pageKeys` 선언에서 만든다. 이유: 손으로 쓴 행렬은 선언과 어긋나고, 선언이 이미 원본이다.

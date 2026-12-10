@@ -11,7 +11,7 @@
 ## 결정
 
 1. **`refreshOn?: readonly { id: string }[]`:** 표의 `loadPage`가 읽는 엔드포인트 선언을 넘긴다. 표는 Kernel의 `useEndpointRefreshEpoch(ids)`(나열한 엔드포인트의 refresh epoch 합)를 요청 정체성 끝에 붙여, 그 엔드포인트를 `invalidates`로 가진 쓰기가 끝나면 같은 쪽을 다시 읽는다. Context 정체성에는 넣지 않으므로 쪽과 선택이 남고 이전 행은 `aria-busy`로 남는다.
-   - 개정(#3567) — 표는 `useEndpointWatchSnapshot(ids)`로 엔드포인트 ID와 각 쓰기 횟수를 요청 정체성에 넣는다. [Components §15](../contract/components.md#15-platform-data-table-contract) 참조.
+   - 개정(#3567) — 표는 `useEndpointWatchSnapshot(ids)`로 엔드포인트 ID와 각 쓰기 횟수를 요청 정체성에 넣는다. [Components §15](../contract/components/15-01-static-table-selection.md#15-platform-data-table-contract) 참조.
 2. **`rows: readonly T[]`(+ `rowsLoading`):** 표가 `rows`로 자기 로더를 만들어 거르기·묶기·정렬·쪽 나누기를 열의 값(`value ?? row[id]`)으로 한다. 응답 봉투도 표가 만든다. 새 `rows` 참조나 `rowsLoading` 변화는 같은 요청 정체성 입력(`dataVersion`)으로 들어가 다시 읽기와 같이 동작한다. `loadPage`와 `rows`는 서로 배타 입력이다(타입 합집합).
 3. **`externalPagination`과 함께 쓰면** 창을 메뉴가 쥐므로 모든 행을 준 순서대로 보이고, 전체 결과가 필요한 `filter`·`filterFields`·`groupable`은 무시하며 개발 경고를 한 번 낸다.
 

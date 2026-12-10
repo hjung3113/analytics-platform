@@ -2,7 +2,7 @@
 
 상태: **Decided (2026-11-14)**
 - 결정자: 소유자 위임 Opus 리뷰, 되돌릴 수 있음.
-- Scope: 메뉴 선언 `opensObject`·`subjectLinks`, Kernel `objectLinks`, 본문 `ObjectLinks`와 페이지 머리 목록. 계약 원천은 [§22](../contract/cross-menu-links.md#22-cross-menu-context-link), 선언 표는 [kernel.md §5](../contract/kernel.md#5-menu-extension-contract), UI 조각은 [components.md §13](../contract/components.md#13-shared-component-layers)이다. 관련: [ADR-0158](0158-unregistered-link-destinations-and-declared-link-targets.md).
+- Scope: 메뉴 선언 `opensObject`·`subjectLinks`, Kernel `objectLinks`, 본문 `ObjectLinks`와 페이지 머리 목록. 계약 원천은 [§22](../contract/cross-menu-links.md#22-cross-menu-context-link), 선언 표는 [kernel.md §5](../contract/kernel/05-00-menu-extension-contract.md#5-menu-extension-contract), UI 조각은 [components.md §13](../contract/components/13-01-page-condition-layer.md#13-shared-component-layers)이다. 관련: [ADR-0158](0158-unregistered-link-destinations-and-declared-link-targets.md).
 
 ## 맥락
 

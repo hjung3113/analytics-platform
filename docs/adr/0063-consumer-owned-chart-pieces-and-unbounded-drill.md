@@ -8,7 +8,7 @@
 
 메뉴 manifest가 필요한 수만큼 `drill.levels`를 선언한다(대안 기준 선언은 [ADR-0178](0178-drill-alternative-basis.md)에서 개정). Registry는 비어 있지 않음과 키 계약을 검사하며 임의 깊이 상한을 두지 않는다. 단계·행·목적지의 의미를 공통 차트에 넣지 않는다.
 
-공개 이름은 `AnalysisChartFrame`의 `pointActivation`, `pointActions`, `orientation`, `visibleSeriesIds`, `onVisibleSeriesChange`와 `ChartPoint`·`ChartPointAction`이다. 동작·기본값·우선순위의 원본은 [06 §16](../contract/chart.md#16-analysis-chart-contract), 드릴 URL은 §6.4, 경로 바는 §12.7이다. 프레임 콜백은 내비게이션이 아니며 메뉴가 자신의 `useDrill` 등으로 연결한다.
+공개 이름은 `AnalysisChartFrame`의 `pointActivation`, `pointActions`, `orientation`, `visibleSeriesIds`, `onVisibleSeriesChange`와 `ChartPoint`·`ChartPointAction`이다. 동작·기본값·우선순위의 원본은 [06 §16](../contract/chart/16-00-analysis-chart-contract.md#16-analysis-chart-contract), 드릴 URL은 §6.4, 경로 바는 §12.7이다. 프레임 콜백은 내비게이션이 아니며 메뉴가 자신의 `useDrill` 등으로 연결한다.
 
 ## Considered Options
 
@@ -25,4 +25,4 @@
 
 ## 개정 (2026-11-16, #2326)
 
-읽기용 그룹 라벨은 `rowGroups`로 허용한다. 소유자가 HW Time의 요구를 다단 범주축처럼 행을 읽기 위한 보조 표시로 정정했기 때문이다. 소비자가 선언한 연속 행에 그룹명을 한 번 걸쳐 표시하되 범주 문자열의 식별자와 선택·콜백은 유지한다. 계층·접기·그룹 값은 계속 채택하지 않는다. 동작의 원본은 [06 §16](../contract/chart.md#16-analysis-chart-contract)이다.
+읽기용 그룹 라벨은 `rowGroups`로 허용한다. 소유자가 HW Time의 요구를 다단 범주축처럼 행을 읽기 위한 보조 표시로 정정했기 때문이다. 소비자가 선언한 연속 행에 그룹명을 한 번 걸쳐 표시하되 범주 문자열의 식별자와 선택·콜백은 유지한다. 계층·접기·그룹 값은 계속 채택하지 않는다. 동작의 원본은 [06 §16](../contract/chart/16-00-analysis-chart-contract.md#16-analysis-chart-contract)이다.

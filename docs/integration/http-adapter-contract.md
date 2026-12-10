@@ -78,9 +78,9 @@
 
 코어 서버의 `auditTrail`·`entityAudit` 응답 필드, 필터, 공개 범위, 지원 type은 [코어 서버 포트](../architecture/platform-api/api/platform-port.md)가 소유한다.
 
-새 세 조회 경로도 다른 플랫폼 포트와 같은 `/api/v1/platform/...` 접두사 아래의 Candidate 매핑이다(#660, 플랫폼 API에 아직 구현 없음). 최종 경로는 백엔드 구현 때 확정한다. 성공은 HTTP 200 + 자기 JSON 타입(빈 페이지도 성공), 판정 실패는 4xx + `{code,message,field?}`다. invalid_input·invalid_cursor·invalid_period·unknown_axis·membership_basis_unsupported는 400, scope_forbidden·room_forbidden은 403, unknown_scope는 404다. 어댑터는 이를 PortError로 reject한다(HTTP 200 envelope 정책의 예외). 의미 원본은 [06 §6.4](../contract/kernel.md#64-url-계약-decided-필드명enum-문자열은-candidate)다.
+새 세 조회 경로도 다른 플랫폼 포트와 같은 `/api/v1/platform/...` 접두사 아래의 Candidate 매핑이다(#660, 플랫폼 API에 아직 구현 없음). 최종 경로는 백엔드 구현 때 확정한다. 성공은 HTTP 200 + 자기 JSON 타입(빈 페이지도 성공), 판정 실패는 4xx + `{code,message,field?}`다. invalid_input·invalid_cursor·invalid_period·unknown_axis·membership_basis_unsupported는 400, scope_forbidden·room_forbidden은 403, unknown_scope는 404다. 어댑터는 이를 PortError로 reject한다(HTTP 200 envelope 정책의 예외). 의미 원본은 [06 §6.4](../contract/kernel/06-05-url-contract.md#64-url-계약-decided-필드명enum-문자열은-candidate)다.
 
-`listAxisOptions`의 JSON `axisId`는 주입 축 id 또는 SDK 전역 집합 키 `lineNames`·`prcGroups`다. 전역 키도 같은 경로와 페이지/오류 타입으로 전송하며, `parents`에는 다른 전역 키(예: `{roomNames:["PHOTO"]}`)의 배열 맵을 보낸다. 서버는 요청 Scope의 부여된 행에서만 옵션을 도출한다. `searchEquipment`와 성공한 `resolveSelection`의 `summary.axes`는 Line·PRC 소속도 담는다. 의미·부모 제한·맵 키 원본은 [06 §6.4](../contract/kernel.md#64-url-계약-decided-필드명enum-문자열은-candidate)다.
+`listAxisOptions`의 JSON `axisId`는 주입 축 id 또는 SDK 전역 집합 키 `lineNames`·`prcGroups`다. 전역 키도 같은 경로와 페이지/오류 타입으로 전송하며, `parents`에는 다른 전역 키(예: `{roomNames:["PHOTO"]}`)의 배열 맵을 보낸다. 서버는 요청 Scope의 부여된 행에서만 옵션을 도출한다. `searchEquipment`와 성공한 `resolveSelection`의 `summary.axes`는 Line·PRC 소속도 담는다. 의미·부모 제한·맵 키 원본은 [06 §6.4](../contract/kernel/06-05-url-contract.md#64-url-계약-decided-필드명enum-문자열은-candidate)다.
 
 `recordUsage`의 본문을 배열이 아닌 `{ events }`로 감싸는 이유: 최상위 JSON 배열은 나중에 필드(예: 배치 id)를 더할 수 없다.
 

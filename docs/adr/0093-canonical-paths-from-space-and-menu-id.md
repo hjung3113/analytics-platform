@@ -16,7 +16,7 @@
 
 ## 결정
 
-정규 경로 유도, 별칭, 플랫폼 홈과 검증의 계약은 [06 §6.4](../contract/kernel.md#64-url-계약-decided-필드명enum-문자열은-candidate)를 따른다. 이 앱은 홈을 `/home`으로 선언하고 `/`를 별칭으로 둔다.
+정규 경로 유도, 별칭, 플랫폼 홈과 검증의 계약은 [06 §6.4](../contract/kernel/06-05-url-contract.md#64-url-계약-decided-필드명enum-문자열은-candidate)를 따른다. 이 앱은 홈을 `/home`으로 선언하고 `/`를 별칭으로 둔다.
 
 ## 결과와 한계
 

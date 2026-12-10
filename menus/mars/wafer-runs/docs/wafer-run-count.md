@@ -50,7 +50,7 @@ A section or ### list with nothing to decide holds one line: 해당 없음: <rea
 ### 계약 고정
 
 - **D1** 기간은 벽시계 시각의 반열린 구간 `[from, to)`이고 지역 시간대로 바꾸지 않는다. 실행은 시작 시각이 구간 안일 때 센다.
-  - 계약: [Kernel §6.3](../../../../docs/contract/kernel.md#ctx-time)
+  - 계약: [Kernel §6.3](../../../../docs/contract/kernel/06-03-scope-and-permission.md#ctx-time)
 - **D2** 드릴 단계 값은 메뉴의 page 키이고 URL이 소유한다. 공유 링크는 4,000자를 넘으면 공유 스냅샷으로 바뀐다.
   - 계약: [Kernel §6.4](../../../../docs/contract/kernel.md), [ADR-0179](../../../../docs/adr/0179-share-snapshot-port.md)
 - **D3** 설비를 좁히는 Context는 Scope 안의 공정(`roomNames`)·Line·PRC 그룹·Condition·Selection이다. Scope는 권한을 증명하지 않고 서버가 매번 다시 확인한다.
@@ -89,11 +89,11 @@ A section or ### list with nothing to decide holds one line: 해당 없음: <rea
 ### 계약 고정
 
 - **P1** 화면 안 강조·정렬은 표시 입력이라 다시 조회하지 않는다. 조회는 적용된 Context와 드릴 단계 값만 입력으로 받는다.
-  - 계약: [Kernel §5 패널 선언](../../../../docs/contract/kernel.md#5-menu-extension-contract)
+  - 계약: [Kernel §5 패널 선언](../../../../docs/contract/kernel/05-00-menu-extension-contract.md#5-menu-extension-contract)
 - **P2** 형식이 틀린 page 키(드릴 단계 값)는 고치지 않고 거절해 알린다. 모집단에 없는 설비 값은 «찾지 못함»으로 알린다.
   - 계약: [Kernel §6.4](../../../../docs/contract/kernel.md), [Layout §12.7](../../../../docs/contract/layout.md)
 - **P3** 상세 화면은 서랍이다(이 메뉴는 상세를 열지 않는다).
-  - 계약: [Components §20](../../../../docs/contract/components.md#20-detail-surface-contract)
+  - 계약: [Components §20](../../../../docs/contract/components/20-detail-surface.md#20-detail-surface-contract)
 
 ### 기본값
 

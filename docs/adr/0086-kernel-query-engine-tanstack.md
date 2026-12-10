@@ -21,7 +21,7 @@ C는 ADR-0043의 "플랫폼 소유 단일 프레임워크"를 깨고 TanStack �
 
 ## 결정
 
-B. 조회 수명주기 계약의 원본은 [06 §19](../contract/components.md#19-loading--empty--error-taxonomy), 패키지 경계는 [platform-packages §3](../integration/platform-packages.md)이다. 아래는 결정 당시의 세부와 이유다.
+B. 조회 수명주기 계약의 원본은 [06 §19](../contract/components/19-01-rules.md#19-loading--empty--error-taxonomy), 패키지 경계는 [platform-packages §3](../integration/platform-packages.md)이다. 아래는 결정 당시의 세부와 이유다.
 
 1. `@tanstack/react-query` `5.62.7`을 `packages/kernel` `dependencies`에 정확히 고정한다(`@ap/fo-bridge`와 같은 버전, 함께 올린다 — `tooling/eslint` `boundaries.test.ts`가 두 manifest를 비교한다).
 2. 내부 전용: `QueryClientProvider`를 쓰지 않고 `useQuery(options, client)`로 명시적으로 넘긴다. 메뉴의 `useQuery`가 Kernel 캐시를 조용히 읽지 않고 FO의 중첩 Provider도 독립이다. 클라이언트와 TanStack 타입은 `HostPlatform`/`MenuPlatform`·공개 `.d.ts`에 나가지 않는다. lint `denyQueryEngine`은 메뉴·메뉴 mock·components·shell·앱 프리셋에서 `@tanstack/react-query`·`@tanstack/query-core`와 하위 경로 import를 막는다. kernel·`@ap/fo-bridge`는 허용한다(그 밖의 패키지에는 이 게이트가 없다).
@@ -31,7 +31,7 @@ B. 조회 수명주기 계약의 원본은 [06 §19](../contract/components.md#1
 6. 상태 매핑은 `QueryState` 그대로. 열린 인스턴스는 키의 결과를 보이고(조회 중이면 `refreshing`), 닫힌(`enabled=false`) 인스턴스는 자기가 열려 있을 때 수락한 결과만 보인다. 준비되지 않은 칸은 다른 칸이 같은 키를 가져도 `loading`이다.
 7. 같은 공유 키의 열린 관찰자는 요청 하나를 나눈다. 조회 중(`fetching`·`paused`)에 열린 관찰자가 하나도 남지 않으면 취소한다(닫힌 관찰자가 남아 있어도 같다). 쓰기 무효화(8)와 세션 세대 교체(3)도 진행 요청을 취소할 수 있다. 다른 열린 관찰자가 남아 있으면 요청은 이어진다. queryFn은 Kernel 자신의 abort가 아닌 모든 거절을 `error` envelope로 바꾼다(#183).
 8. 쓰기 뒤 새로고침: `refreshEpochs` 저장소는 그대로 두고(모듈 호스트가 `total()`을 쓴다), 공개 타입은 그대로(`bump/get/subscribe/total`)이고, Provider가 `useState` 초기화에서 클라이언트와 저장소를 함께 만들며 저장소가 만들어질 때 내부 sink를 받는다(어떤 bump도 엔진이 듣기 전에 일어나지 않는다 — 자손의 mount effect가 Provider effect보다 먼저 bump해도 같다). sink는 올라간 엔드포인트의 모든 `menu` 쿼리(세대 무관, predicate로 `queryKey[0]==='menu'`·`queryKey[2]`가 id)를 먼저 `cancelQueries`(진행 중 읽기를 abort하고 이전 상태로 되돌려, 첫 읽기가 쓰기 전 스냅샷으로 이기지 못하게 한다)한 뒤 `invalidateQueries({ cancelRefetch: false })`한다(취소 뒤 시작된 그룹 재시도 요청은 나누고 다시 끊지 않는다. 열린 것은 이전 결과를 두고 다시 읽고, 닫힌 것은 낡은 것으로 표시, 닫힌 게이트는 열리지 않는다).
-9. 열린 상태에서 `refetch()`는 `refetch({ cancelRefetch: false })`라 한 키의 여러 관찰자(OutcomeScope 그룹 재시도)가 요청 하나를 나눈다. 게이트와 `usePlatformQuery`의 `refreshEpoch`는 [§19](../contract/components.md#19-loading--empty--error-taxonomy)를 따른다.
+9. 열린 상태에서 `refetch()`는 `refetch({ cancelRefetch: false })`라 한 키의 여러 관찰자(OutcomeScope 그룹 재시도)가 요청 하나를 나눈다. 게이트와 `usePlatformQuery`의 `refreshEpoch`는 [§19](../contract/components/19-01-rules.md#19-loading--empty--error-taxonomy)를 따른다.
 10. `enabled → false`는 오늘처럼 진행 요청을 취소한다: 훅은 닫힌 뒤 도착한 응답을 보이지 않고, 그 키에 열린 관찰자가 남지 않으면 Kernel이 `cancelQueries`한다. 이 규칙은 Provider의 쿼리 캐시 구독 하나가 맡는다: 관찰자가 빠지거나 옵션이 바뀔 때, 조회 중(`fetching`)이거나 오프라인으로 대기 중(`paused`)인 쿼리에 `enabled`인 관찰자가 없으면 취소한다(대기 요청이 복귀 때 어댑터를 부르지 않게)(열린 관찰자가 언마운트되고 닫힌 관찰자가 남는 경우 포함). idle 인스턴스는 결과를 즉시 가리고, 이전 열린 키에 관찰자가 없을 때 그 캐시를 제거한다(06 §19 "idle은 이전 결과를 가린다").
 11. 클라이언트 수명: Provider effect가 `client.mount()`를, cleanup이 `client.unmount()`를 부른다(StrictMode에서도 QueryClient가 마운트를 센다). `QueryClientProvider`는 쓰지 않으므로 이 호출이 없으면 오프라인에서 멈춘 요청이 온라인 복귀 때 재개되지 않는다.
 12. `useEntityAudit`의 붙인 쪽 읽기 세대는 첫 쪽 조회가 시작될 때(쿼리 캐시의 fetch 이벤트)와 신원(ref·세대)이 바뀔 때 오른다(ADR-0085).

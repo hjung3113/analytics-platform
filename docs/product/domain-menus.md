@@ -12,7 +12,7 @@
 - **공통 위젯/대시보드 프레임워크**: 차트/표/도식 배치 레이아웃 엔진 — 실제 분석 화면 2~3개에서 반복되는 책임을 먼저 확인한 뒤 추출(후순위)
 - **지표 정의 관리**: 계산식뿐 아니라 grain/분자·분모/기간/버전·발행이력/커버리지까지 데이터로 관리해 여러 분석 메뉴가 같은 정의를 참조
 - **데이터 최신성/커버리지 표시 + 재집계(지연 완료) 정책**: 열린 occurrence는 결과 테이블에 없고, 늦게 완료되면 과거 구간 집계가 다시 바뀔 수 있다 — "확정/미확정" 개념과 캐시 무효화 모델이 필요(재계산 트리거는 지연 완료뿐 아니라 마스터 소급 정정·설비 재분류·지표 정의 변경도 포함, 상세는 [01 재계산 트리거](../architecture/architecture-and-data-contract.md#mart-재계산-트리거)와 [R/H 정책](../architecture/architecture-and-data-contract.md#late-arrival-policy))
-- **권한/역할 관리**: 메뉴 단위 + [06 §6.2의 Site·room_name 기준 Scope](../contract/kernel.md#62-scope와-권한-decided--open) 접근 제어(Site→room_name→StGroup→Equipment 관계, Line은 독립 축), 캐시·내보내기·저장된 뷰·공유 링크에도 동일하게 적용
+- **권한/역할 관리**: 메뉴 단위 + [06 §6.2의 Site·room_name 기준 Scope](../contract/kernel/06-03-scope-and-permission.md#62-scope와-권한-decided--open) 접근 제어(Site→room_name→StGroup→Equipment 관계, Line은 독립 축), 캐시·내보내기·저장된 뷰·공유 링크에도 동일하게 적용
 - **변경 감사(Audit Trail)**: 마스터/기준정보/지표 정의 변경의 who/when/before-after 기록 — 유효기간 이력과는 별개 기능(언제 바뀌었는지 계산 vs 누가 바꿨는지 기록)
 - **저장된 조회조건/즐겨찾기, 최근 조회 이력**
 
