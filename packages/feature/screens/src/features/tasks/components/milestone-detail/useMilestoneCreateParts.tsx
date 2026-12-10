@@ -40,18 +40,15 @@ interface MilestoneCreateValues {
   targetDate: string;
 }
 
-/** Server field paths (and their known aliases) → the form value they name and the copy key of their reasons. */
+/** Server field paths of the create request → the form value they name and the copy key of their reasons. */
 const SERVER_FIELDS = new Map<string, readonly [keyof MilestoneCreateValues, string]>([
   ['title', ['title', 'title']],
   ['why', ['why', 'why']],
-  ['purpose', ['why', 'why']],
   ['primary_managed_system_id', ['managedSystemId', 'primary_managed_system_id']],
-  ['managed_system_id', ['managedSystemId', 'primary_managed_system_id']],
   ['analytics_area_id', ['analyticsAreaId', 'analytics_area_id']],
   ['owner_actor_id', ['ownerActorId', 'owner_actor_id']],
   ['start_date', ['startDate', 'start_date']],
   ['target_date', ['targetDate', 'target_date']],
-  ['due_date', ['targetDate', 'target_date']],
 ]);
 
 function serverFieldErrors(error: unknown, fallback: string): ValidationErrors<MilestoneCreateValues> {
