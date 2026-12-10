@@ -34,7 +34,7 @@ A multipart `file` may be up to 32 MiB compressed. The filename extension
 The server records `application/gzip` or `application/zip` from that judgment.
 
 A successful response adds `sha256` of the stored archive and `archiveEntries`
-to the usual upload file. Both are saved together on the attachment row and are immutable once set. Each entry has `name`, one-based `order`, `sha256`
+to the usual upload file. Intake saves the digest, manifest, entry count and total inflated bytes together on the attachment row. The count and total come from the inspected entries. All four are immutable once set. Each entry has `name`, one-based `order`, `sha256`
 of the inflated body, `lineCount`, and `inflatedBytes`. Gzip uses the uploaded
 filename. A gzip file must contain exactly one member and end at that member's
 trailer. ZIP uses the original UTF-8 entry name and central directory order.

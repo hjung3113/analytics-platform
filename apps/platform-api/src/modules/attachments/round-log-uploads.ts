@@ -12,7 +12,7 @@ type Candidate = {
   size_bytes: string | number | null;
   sha256: string | null;
   files: number | null;
-  inflated_bytes: string | null;
+  inflated_bytes: string | number | null;
   intake_profile: string | null;
   linked: boolean;
   owned: boolean;
@@ -30,7 +30,7 @@ export async function readRoundLogUploads(
   // The cutoff aggregate consumes the full lock query before taking the clock reading.
   const { rows } = await db.execute<Candidate>(sql`
     with owned as materialized (
-      select id, name, size_bytes, sha256, archive_entries, intake_profile, created_at, archived_at, parent_kind,
+      select id, name, size_bytes, sha256, archive_entry_count, archive_inflated_bytes, intake_profile, created_at, archived_at, parent_kind,
              (voc_id is not null or comment_id is not null or parent_kind is not null or parent_id is not null) as linked
       from voc.voc_attachments
       where id = any(${sql.param(ids)}::uuid[])
@@ -40,11 +40,7 @@ export async function readRoundLogUploads(
       select clock_timestamp() - interval '24 hours' as oldest
       from owned having count(*) >= 0
     )
-    select id, name, size_bytes, sha256,
-           jsonb_array_length(archive_entries) as files,
-           case when not linked and size_bytes <= ${LOG_ARCHIVE_MAX_BYTES} then coalesce(
-             (select sum((entry->>'inflatedBytes')::bigint) from jsonb_array_elements(archive_entries) as entries(entry)), 0
-           ) end as inflated_bytes,
+    select id, name, size_bytes, sha256, archive_entry_count as files, archive_inflated_bytes as inflated_bytes,
            intake_profile, linked, true as owned
     from owned
     where archived_at is null and (parent_kind is not null or created_at > (select oldest from cutoff))
@@ -63,7 +59,7 @@ export async function readRoundLogUploads(
     if (!row.owned) return refuse('forbidden');
     if (row.linked) return refuse('not_unlinked');
     if (row.intake_profile !== 'log-archive') return refuse('wrong_profile');
-    if (row.files === null || !row.sha256 || row.name === null) return refuse('not_found');
+    if (row.files === null || row.inflated_bytes === null || !row.sha256 || row.name === null) return refuse('not_found');
     const bytes = Number(row.size_bytes);
     if (bytes > LOG_ARCHIVE_MAX_BYTES) return refuse('too_large');
     return {
@@ -74,8 +70,7 @@ export async function readRoundLogUploads(
 
   const cutoff = roundLogBudgetCutoff(candidates.map(row => row.totals));
   const acceptedIds = candidates.slice(0, cutoff).flatMap(row => row.ok ? [row.attachmentId] : []);
-  // The prefix was budgeted before transferring JSON. Open still holds the original locks and
-  // inspect can use the same immutable manifests, unless a concurrent purge removed the row.
+  // Open holds the attachment locks and inspect retains its first snapshot across both statements.
   const manifests = new Map<string, LogArchiveEntry[]>();
   if (acceptedIds.length) {
     const { rows } = await db.execute<{ id: string; archive_entries: LogArchiveEntry[] }>(sql`

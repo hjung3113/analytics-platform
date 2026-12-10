@@ -23,7 +23,9 @@ export function roundLogInspectEndpoint(deps: LogLifecycleContributionDeps): Men
     async handle({ actor, params }) {
       const ids = roundLogAttachmentIds.safeParse(params.attachmentIds);
       if (!ids.success) return { outcome: 'error', data: null, message: invalidIds };
-      const rows = await readRoundLogUploads(deps.db, actor, ids.data);
+      const rows = await deps.db.transaction(tx => readRoundLogUploads(tx, actor, ids.data), {
+        isolationLevel: 'repeatable read', accessMode: 'read only',
+      });
       return { outcome: 'ok', data: { rows } };
     },
   };

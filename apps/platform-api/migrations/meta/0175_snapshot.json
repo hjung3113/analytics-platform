@@ -1,5 +1,5 @@
 {
-  "id": "bb70cd1b-8577-45c9-b331-b84e96eafdda",
+  "id": "3b450a33-ac58-4dc0-9e1f-2268c7fded19",
   "prevId": "342c1ab0-46a2-45f5-87bf-71378e185849",
   "version": "7",
   "dialect": "postgresql",
@@ -28723,6 +28723,18 @@
           "primaryKey": false,
           "notNull": false
         },
+        "archive_entry_count": {
+          "name": "archive_entry_count",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "archive_inflated_bytes": {
+          "name": "archive_inflated_bytes",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
         "erase_requested_at": {
           "name": "erase_requested_at",
           "type": "timestamp with time zone",
@@ -28920,7 +28932,7 @@
         },
         "voc_attachments_archive_entries_check": {
           "name": "voc_attachments_archive_entries_check",
-          "value": "\"voc\".\"voc_attachments\".\"archive_entries\" is null or (\"voc\".\"voc_attachments\".\"intake_profile\" = 'log-archive' and\n        case when jsonb_typeof(\"voc\".\"voc_attachments\".\"archive_entries\") = 'array' then jsonb_array_length(\"voc\".\"voc_attachments\".\"archive_entries\") between 1 and 100 else false end)"
+          "value": "(\"voc\".\"voc_attachments\".\"archive_entries\" is null and \"voc\".\"voc_attachments\".\"archive_entry_count\" is null and \"voc\".\"voc_attachments\".\"archive_inflated_bytes\" is null) or\n        (\"voc\".\"voc_attachments\".\"intake_profile\" = 'log-archive' and \"voc\".\"voc_attachments\".\"archive_entry_count\" is not null and \"voc\".\"voc_attachments\".\"archive_inflated_bytes\" is not null and\n          \"voc\".\"voc_attachments\".\"archive_entry_count\" between 1 and 100 and\n          \"voc\".\"voc_attachments\".\"archive_inflated_bytes\" between 0 and 2147483648 and\n          case when jsonb_typeof(\"voc\".\"voc_attachments\".\"archive_entries\") = 'array' then jsonb_array_length(\"voc\".\"voc_attachments\".\"archive_entries\") = \"voc\".\"voc_attachments\".\"archive_entry_count\" else false end)"
         },
         "voc_attachments_log_archive_sha256_check": {
           "name": "voc_attachments_log_archive_sha256_check",

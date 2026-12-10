@@ -56,9 +56,11 @@ describe.skipIf(!appUrl || !migrateUrl || !workspace)('received Round logs over 
     if (inspected && !inspected.ok) throw new Error(inspected.reason);
     const key = `${prefix}/${id}/${name}`;
     storage.store.set(key, { bytes, mimeType: 'application/octet-stream' });
-    await sql(`insert into voc.voc_attachments (id,name,size_bytes,mime_type,storage_key,uploaded_by_actor_id,intake_profile,sha256,archived_at,archive_entries)
-      values ($1,$2,$3,'application/octet-stream',$4,$5,$6,$7,case when $8 then now() end,$9::jsonb)`,
-    [id, name, bytes.length, key, uploader, profile, hash(bytes), archived, inspected ? JSON.stringify(inspected.entries) : null]);
+    await sql(`insert into voc.voc_attachments (id,name,size_bytes,mime_type,storage_key,uploaded_by_actor_id,intake_profile,sha256,archived_at,
+        archive_entries,archive_entry_count,archive_inflated_bytes)
+      values ($1,$2,$3,'application/octet-stream',$4,$5,$6,$7,case when $8 then now() end,$9::jsonb,$10,$11)`,
+    [id, name, bytes.length, key, uploader, profile, hash(bytes), archived, inspected ? JSON.stringify(inspected.entries) : null,
+      inspected?.entries.length ?? null, inspected?.entries.reduce((total, entry) => total + entry.inflatedBytes, 0) ?? null]);
     return id;
   }
 
@@ -412,9 +414,11 @@ describe.skipIf(!appUrl || !migrateUrl || !workspace)('received Round logs over 
         size_bytes: compressed ? mib + 1 : mib,
         inflated_bytes: compressed ? mib : 1,
       });
-      await sql(`insert into voc.voc_attachments (id,name,size_bytes,mime_type,storage_key,uploaded_by_actor_id,intake_profile,sha256,archive_entries)
+      await sql(`insert into voc.voc_attachments (id,name,size_bytes,mime_type,storage_key,uploaded_by_actor_id,intake_profile,sha256,
+          archive_entries,archive_entry_count,archive_inflated_bytes)
         select id, 'received.zip', size_bytes, 'application/zip', storage_key, $2::uuid, 'log-archive', repeat('a', 64),
-          jsonb_build_array(jsonb_build_object('name','log.txt','order',1,'sha256',repeat('b', 64),'lineCount',1,'inflatedBytes',inflated_bytes))
+          jsonb_build_array(jsonb_build_object('name','log.txt','order',1,'sha256',repeat('b', 64),'lineCount',1,'inflatedBytes',inflated_bytes)),
+          1, inflated_bytes
         from jsonb_to_recordset($1::jsonb) as fixture(id uuid, storage_key text, size_bytes bigint, inflated_bytes bigint)`,
       [JSON.stringify(rows), actorId]);
       return { atLimit, overLimit: compressed ? [...atLimit.slice(0, -1), extraByte] : [...atLimit, extraByte], extraByte };

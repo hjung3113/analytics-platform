@@ -50,6 +50,9 @@ export async function insertAttachment(
   tx: Tx,
   input: InsertAttachmentInput,
 ): Promise<InsertedAttachmentRow> {
+  const { archiveEntries } = input;
+  const archiveEntryCount = archiveEntries?.length ?? null;
+  const archiveInflatedBytes = archiveEntries?.reduce((total, entry) => total + entry.inflatedBytes, 0) ?? null;
   // Raw SQL because the voc_attachments drizzle schema does not currently
   // expose a workspace_id column on the typed table (workspace association
   // travels via voc_id / comment_id after linking). The migration ships a
@@ -64,11 +67,11 @@ export async function insertAttachment(
   }>(sql`
     insert into voc.voc_attachments
       (id, voc_id, comment_id, comment_kind, name, size_bytes, mime_type,
-       storage_key, uploaded_by_actor_id, linked_at, sha256, intake_profile, archive_entries)
+       storage_key, uploaded_by_actor_id, linked_at, sha256, intake_profile, archive_entries, archive_entry_count, archive_inflated_bytes)
     values
       (${input.id}, null, null, null, ${input.name}, ${input.sizeBytes},
        ${input.mimeType}, ${input.storageKey}, ${input.uploadedByActorId}, null, ${input.sha256}, ${input.intakeProfile},
-       ${input.archiveEntries === null ? null : JSON.stringify(input.archiveEntries)}::jsonb)
+       ${archiveEntries === null ? null : JSON.stringify(archiveEntries)}::jsonb, ${archiveEntryCount}, ${archiveInflatedBytes})
     returning id, name, size_bytes, mime_type, uploaded_by_actor_id, created_at
   `);
   const row = rows.rows[0];

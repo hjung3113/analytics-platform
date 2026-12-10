@@ -12,7 +12,7 @@
 //
 // Tasks 4–7 will append additional table exports to this file.
 
-import type { LogArchiveEntry } from '@ap/contract-schemas/log-archive-inspector';
+import { LOG_ARCHIVE_TOTAL_MAX_BYTES, type LogArchiveEntry } from '@ap/contract-schemas/log-archive-inspector';
 import { sql } from 'drizzle-orm';
 import {
   type AnyPgColumn,
@@ -466,6 +466,8 @@ export const vocAttachments = vocSchema.table(
     // profile's type and content judgment, so only it may become validation issue or 지식 Item evidence; never inferred from `sha256`.
     intakeProfile: text('intake_profile').notNull().default('default'),
     archiveEntries: jsonb('archive_entries').$type<LogArchiveEntry[]>(),
+    archiveEntryCount: integer('archive_entry_count'),
+    archiveInflatedBytes: bigint('archive_inflated_bytes', { mode: 'number' }),
     // #3807 h: an admin-deleted file. `eraseLinkedAttachment` sets the request with `archived_at` on the deleting module's
     // transaction; the purge job deletes the object and sets `bytes_erased_at`. The row stays: the deletion tombstone
     // and comment citations point at it.
@@ -528,8 +530,11 @@ export const vocAttachments = vocSchema.table(
     ),
     archiveEntriesCheck: check(
       'voc_attachments_archive_entries_check',
-      sql`${t.archiveEntries} is null or (${t.intakeProfile} = 'log-archive' and
-        case when jsonb_typeof(${t.archiveEntries}) = 'array' then jsonb_array_length(${t.archiveEntries}) between 1 and 100 else false end)`,
+      sql`(${t.archiveEntries} is null and ${t.archiveEntryCount} is null and ${t.archiveInflatedBytes} is null) or
+        (${t.intakeProfile} = 'log-archive' and ${t.archiveEntryCount} is not null and ${t.archiveInflatedBytes} is not null and
+          ${t.archiveEntryCount} between 1 and 100 and
+          ${t.archiveInflatedBytes} between 0 and ${sql.raw(String(LOG_ARCHIVE_TOTAL_MAX_BYTES))} and
+          case when jsonb_typeof(${t.archiveEntries}) = 'array' then jsonb_array_length(${t.archiveEntries}) = ${t.archiveEntryCount} else false end)`,
     ),
     logArchiveHashCheck: check(
       'voc_attachments_log_archive_sha256_check',

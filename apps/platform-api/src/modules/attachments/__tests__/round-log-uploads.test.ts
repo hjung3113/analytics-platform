@@ -45,9 +45,9 @@ it('stores the receipt manifest and archive hash in one attachment insert, and s
     expect(response).toMatchObject({ ok: true });
     const statement = defined(insert.mock.calls[0], 'attachment insert')[0];
     const { sql, params } = new PgDialect().sqlToQuery(statement);
-    expect(sql).toMatch(/insert into voc\.voc_attachments[\s\S]+archive_entries\)[\s\S]+returning/);
+    expect(sql).toMatch(/insert into voc\.voc_attachments[\s\S]+archive_entries, archive_entry_count, archive_inflated_bytes\)[\s\S]+returning/);
     expect(params).toContain(response.file.sha256);
-    expect(params).toContain(JSON.stringify(response.entries));
+    expect(params.slice(-3)).toEqual([JSON.stringify(response.entries), 1, 8]);
     expect([...storage.store.values()][0]?.bytes).toEqual(archive);
     expect((await upload(gzipSync('binary\0'))).json()).toEqual({ ok: false, reason: 'unsupported_text' });
     expect(insert).toHaveBeenCalledOnce();
@@ -83,7 +83,7 @@ function stagedArchives(count: number, totals: (index: number) => { files: numbe
   });
   const execute = vi.fn(async (statement: SQL) => {
     const { sql, params } = new PgDialect().sqlToQuery(statement);
-    if (sql.includes('jsonb_array_length')) return { rows: archives };
+    if (sql.includes('with owned as materialized')) return { rows: archives };
     expect(sql).toMatch(/select id, archive_entries\s+from voc\.voc_attachments\s+where id = any\(/);
     const requestedIds = params[0] as string[];
     return { rows: archives.filter(({ id }) => requestedIds.includes(id)).map(({ id, files, inflated_bytes }) => ({
@@ -120,10 +120,8 @@ describe.each([
     const [projection] = defined(execute.mock.calls[1], 'full manifest read');
     const compact = new PgDialect().sqlToQuery(metadata);
     expect(compact.params).toContainEqual(ids);
-    expect(compact.sql).toMatch(/select id, name, size_bytes, sha256,\s+jsonb_array_length\(archive_entries\) as files/);
-    expect(compact.sql).toMatch(/sum\(\(entry->>'inflatedBytes'\)::bigint\)/);
-    const compactProjection = compact.sql.split('\n    select id, name, size_bytes, sha256,')[1]?.split('\n    from owned')[0];
-    expect(compactProjection?.match(/\barchive_entries\b/g)).toHaveLength(2);
+    expect(compact.sql).not.toMatch(/\barchive_entries\b/i);
+    expect(compact.sql).toMatch(/select id, name, size_bytes, sha256, archive_entry_count as files, archive_inflated_bytes as inflated_bytes/);
     expect(new PgDialect().sqlToQuery(projection).params[0]).toEqual(ids.slice(0, 10));
     expect(rows.slice(0, 10).flatMap(row => row.entries)).toHaveLength(1_000);
     expect(rows.slice(10)).toMatchObject(ids.slice(10).map(attachmentId => ({
