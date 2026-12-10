@@ -31,6 +31,7 @@ Paths are relative to `packages/feature/screens/src/`.
 ## Invariants
 
 - **HOME-01** · `packages/feature/screens/src/features/home/permission-requests/PermissionRequestsScreen.tsx` · Treat opener-provided request values as clean until the user edits them · a linked prefill must not ask the user to discard an untouched form · check: `pnpm --filter @ap/platform-web exec vitest run src/__tests__/assembly/form-surface.test.tsx`
+- **HOME-02** · `packages/feature/screens/src/features/home/inboxReadState.ts` · One bulk «모두 읽음» per session generation; while it runs, single reads and a second bulk read are blocked; it waits through 429s and stops when the session generation is replaced · overlapping reads lose or double-count unread state · check: `packages/feature/screens/src/features/home/__tests__/InboxPanel.test.tsx`
 
 ## Permission close-out contract
 

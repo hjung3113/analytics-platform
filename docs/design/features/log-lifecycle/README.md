@@ -93,7 +93,7 @@ v0.30.0 묶음(소유자 2026-11-07): **#1108**([ADR-0118](../../../adr/0118-dyn
 
 `id`, `workspace_id`, `round_id`, `priority`(0–2), `immediate`(bool, 소유자 2026-11-07), `state`, `request_digest`, `engine_profile_ref?`, `requested_by_actor_id`, `idempotency_key`, `attempt_count`, `max_attempts`, `not_before?`, 현재 lease(`claimed_by_actor_id?`, `lease_expires_at?`, `last_heartbeat_at?`), 생성·종료 시각.
 
-- Round 요청의 프로파일은 워크스페이스 `queue_settings.engine_profiles`에서 고른다. `default_engine_profile`은 목록의 항목 또는 null이며, 두 필드는 관리자 API에서 바꾼다. 목록 항목과 기본값은 [카탈로그 등록 규칙](../../../adr/0117-validation-request-queue-claim-lease-heartbeat.md#개정-5-2026-12-10-3952)을 따른다. 빈 목록과 null이 초기값이다.
+- Round 요청의 프로파일은 Workspace의 `queue_settings.engine_profiles`에서 고른다. `default_engine_profile`은 목록의 항목 또는 null이며, 두 필드는 관리자 API에서 바꾼다. 목록 항목과 기본값은 [카탈로그 등록 규칙](../../../adr/0117-validation-request-queue-claim-lease-heartbeat.md#개정-5-2026-12-10-3952)을 따른다. 빈 목록과 null이 초기값이다.
 - `engine_profile_ref`가 있는 요청은 claim 본문 `engineProfiles`에 그 프로파일을 밝힌 작업자만 가져가고, 프로파일을 밝히지 않은 claim은 `engine_profile_ref`가 없는 요청만 가져간다([ADR-0117](../../../adr/0117-validation-request-queue-claim-lease-heartbeat.md) 개정 3, #3521).
 - `immediate=true`는 실행 시간대 밖에서도 claim에 내준다([ADR-0117](../../../adr/0117-validation-request-queue-claim-lease-heartbeat.md) 결정 8: 요청자 권한 안에서, 감사, 사용자당 동시 5건).
 - `state`: `queued → claimed → succeeded | failed | cancelled`, 그리고 lease 만료·시도 소진 시 `expired`. 상태 전이 표와 lease 규칙은 [ADR-0117](../../../adr/0117-validation-request-queue-claim-lease-heartbeat.md)이 소유한다.
@@ -248,7 +248,7 @@ log-dev (기존 Space)
 **검증 실행 요청 목록**
 - 열: 요청, 모델·SW, Round, 우선순위·「즉시」 표시, 상태, 대기 시간, 마지막 하트비트, 시도 횟수, 요청자.
 - 「요청 등록」 서랍에는 Round, 우선순위, 실행 프로파일, 「즉시 실행」이 있다. Round 상세에서 열면 해당 Round로 고정한다. 샘플은 Round에서 가져온다. 「즉시 실행」을 선택하면 실행 시간대 밖에도 작업자가 요청을 가져갈 수 있다. 한도와 현재 실행 시간대를 함께 표시한다.
-- 실행 프로파일은 워크스페이스 기본값이 먼저 선택된다. 처음 읽은 목록이 비면 선택 칸을 숨긴다. «프로파일 없음»을 포함해 선택지가 4개 이하면 [Components §13 규칙 6](../../../contract/components.md#입력수정-계약-decided-adr-0183-3764)에 따라 라디오 카드로 표시하고, 5개부터는 선택 상자를 쓴다. 서랍이 열린 동안 목록을 다시 읽어도 입력 방식과 선택값을 유지한다. 라디오 카드의 이름과 선택 상자 아래의 선택값은 줄을 바꿔 전체를 표시한다. 선택값을 쓸 수 없으면 이름과 사유를 표시하고 다른 프로파일이나 «프로파일 없음»을 고르게 한다. 등록 당시의 실행 프로파일은 요청 목록과 상세에서 확인한다.
+- 실행 프로파일은 기본 프로파일이 먼저 선택된다. 처음 읽은 목록이 비면 선택 칸을 숨긴다. «프로파일 없음»을 포함해 선택지가 4개 이하면 [Components §13 규칙 6](../../../contract/components.md#입력수정-계약-decided-adr-0183-3764)에 따라 라디오 카드로 표시하고, 5개부터는 선택 상자를 쓴다. 서랍이 열린 동안 목록을 다시 읽어도 입력 방식과 선택값을 유지한다. 라디오 카드의 이름과 선택 상자 아래의 선택값은 줄을 바꿔 전체를 표시한다. 선택값을 쓸 수 없으면 이름과 사유를 표시하고 다른 프로파일이나 «프로파일 없음»을 고르게 한다. 등록 당시의 실행 프로파일은 요청 목록과 상세에서 확인한다.
 - 행 서랍(`DetailDrawer`): 시도 이력, 결과 요약, 취소.
 
 ### 6.4 Wireframe 수준

@@ -122,6 +122,7 @@ App integration tests (`@ap/platform-web`) verify Registry and URL with real men
 - **KRN-11** · `packages/sdk/kernel/src/saved-view/useSavedViews.tsx` · A late restore does not override a newer pick, and a late failure does not drop it · a slow answer would move the selection after the user chose · check: `packages/sdk/kernel/src/saved-view/__tests__/useSavedViews.test.tsx`
 - **KRN-12** · `packages/sdk/kernel/src/host.ts` · `useEndpointWatchRevision` changes only on a bump of a listed endpoint, and gives reordered or repeated ids one snapshot · any other change refetches every table that watches the list · check: `packages/sdk/kernel/src/query/__tests__/endpoint-watch.test.tsx`
 - **KRN-13** · `packages/sdk/kernel/src/platform/write-attempts.ts` · One store per Provider keeps generation-filtered write records and monotonic `epoch` / `done.seq` across session changes · a late answer would update another session, and resetting the counters would lose completion signals · check: `pnpm --filter @ap/kernel --filter @ap/components run test write-attempts.test.ts useWriteAttempts.test.tsx`
+- **KRN-14** · `packages/sdk/kernel/src/query/query.ts` · A read started before a write bumps its `refreshEpoch` is never shown after the bump, and a read in flight at the bump is followed by exactly one more read · a stale answer would overwrite what the user just changed, and repeated refetches would hammer the server · check: `packages/sdk/kernel/src/query/__tests__/query-engine.test.tsx`
 
 ## Repository-side reading (not in the shipped README, #1603)
 

@@ -77,7 +77,7 @@ _Avoid_: 과제 — «과제» 단독은 Quest 전용이다. 모델 카탈로그
 _Avoid_: 조사 세트, SampleSet
 
 **받은 로그** (코드 첨부 올리기 프로필 `log-archive`):
-개발 담당자가 장비 등에서 받아 파일로 가진 로그(`.gz`·`.zip`)를 Round의 검증 입력으로 플랫폼에 올린 것. 압축 그대로 첨부로 보관하고, 읽기 권한은 Round의 것이고 열람마다 기록한다([ADR-0184](docs/adr/0184-received-logs-stored-as-archive-attachments.md)). 사람 등록 항목에 붙이는 근거 파일(사람이 올린 로그 근거 파일, ADR-0182), Round에 붙이는 `수동 검증 첨부`(검증 결과를 뒷받침하는 사람의 기록), Source에 있는 원본과는 다른 것이다: 받은 로그는 Round의 검증 입력이고 열 때 고정된다. (#3933 설계, 구현 전)
+개발 담당자가 장비 등에서 받아 파일로 가진 로그(`.gz`·`.zip`)를 Round의 검증 입력으로 플랫폼에 올린 것. 압축 그대로 첨부로 보관하고, 읽기 권한은 Round의 것이고 열람마다 기록한다([ADR-0184](docs/adr/0184-received-logs-stored-as-archive-attachments.md)). 사람 등록 항목에 붙이는 **항목 첨부**(ADR-0182), Round에 붙이는 `수동 검증 첨부`(검증 결과를 뒷받침하는 사람의 기록), Source에 있는 원본과는 다른 것이다: 받은 로그는 Round의 검증 입력이고 열 때 고정된다. (#3933 설계, 구현 전)
 _Avoid_: 원본 로그, 업로드 로그 — «원본»은 Source 소유자가 가진 본문이다.
 
 **차수 로그 파일** (코드 `round_log_file`):
@@ -96,7 +96,7 @@ _Avoid_: 수집 Source — 이 말은 데이터 수집 원천이며 이 항목�
 사내에서 따로 개발 중인 스크립트 검증 엔진. 규칙 판정 로직은 이쪽이 소유하고 플랫폼은 다시 구현하지 않는다. 어떤 엔진·버전으로 돌릴지는 실행 프로파일 하나로 가리킨다.
 
 **실행 프로파일** (Engine profile, `engine_profile_ref`)
-검증 실행 요청이 사용할 엔진·버전의 이름. Round 요청은 워크스페이스가 등록한 목록에서 고르며 기본값이나 «프로파일 없음»을 사용할 수 있다. 작업자는 claim에 자신이 실행하는 프로파일을 밝힌다.
+검증 실행 요청이 사용할 엔진·버전의 이름. Round 요청은 관리자가 등록한 목록(`queue_settings.engine_profiles`)에서 고르며 기본값이나 «프로파일 없음»을 사용할 수 있다. 작업자는 claim에 자신이 실행하는 프로파일을 밝힌다.
 _Avoid_: 검사 프로파일, validator_profile
 
 **검증 작업자**:
@@ -132,15 +132,19 @@ _Avoid_: 단독 «진단 리포트» — 사내 리포트 파일(첨부)과 이 
 _Avoid_: 작업자 요약을 시도 진단과 같은 이름으로 부르는 것 — 요약은 `platform:view`로 읽히고 진단 본문은 Source ACL로만 읽힌다.
 
 **근거 위치** (`EvidenceRef`: 파일·줄·해시):
-원본 로그는 TSV 형식의 `.txt`이며 미리보기에서 탭으로 열을 나눈다. 원본 로그의 한 줄을 가리키는 참조. 규칙 결과와 로그 탐색이 **같은 타입**을 쓰고 본문을 담지 않는다. 같은 이름 계열이지만 다른 항목: Finding에 붙는 근거 조각(Evidence Highlight), 로그 지식 허브의 지식 근거(Evidence Ref). Round에 사람이 올린 검증 기록 파일은 `수동 검증 첨부`로 부른다(검증 입력으로 올린 압축 로그는 **받은 로그**다). **발췌**는 근거 위치에 딸린 짧은 로그 본문으로 별도 상한·권한·보관 기한을 갖는다.
+원본 로그는 TSV 형식의 `.txt`이며 미리보기에서 탭으로 열을 나눈다. 원본 로그의 한 줄을 가리키는 참조. 규칙 결과와 로그 탐색이 **같은 타입**을 쓰고 본문을 담지 않는다. 같은 이름 계열이지만 다른 항목: Finding에 붙는 근거 조각(Evidence Highlight), 로그 지식 허브의 지식 근거(Evidence Ref). Round에 사람이 올린 검증 기록 파일은 `수동 검증 첨부`로 부른다(검증 입력으로 올린 압축 로그는 **받은 로그**다). 사람 등록 항목·지식 Item에 올린 파일은 **항목 첨부**다(아래). **발췌**는 근거 위치에 딸린 짧은 로그 본문으로 별도 상한·권한·보관 기한을 갖는다.
 _Avoid_: 증거(화면 문구), 근거 위치를 첨부와 같은 이름으로 부르는 것
+
+**항목 첨부** (Decided, 소유자 2026-12-08; 코드 `attachment`, 부모 종류 `validation_issue`·`knowledge_item`):
+사람이 사람 등록 항목이나 지식 Item에 올린 파일(`data-file` 올리기로 받은 표·텍스트 로그 등; 사람 등록 항목 [ADR-0182](docs/adr/0182-person-attached-log-evidence-files.md), 지식 Item [ADR-0109](docs/adr/0109-log-knowledge-item-ownership-revisions-assessments.md)). 항목의 읽기 권한을 따르고 열람마다 본문 없는 감사를 남긴다. 화면 문구는 «첨부». Round에 올린 `수동 검증 첨부`, Round의 **받은 로그**와 다른 첨부다. «근거»는 근거 위치(`EvidenceRef`)와 지식 근거에만 쓴다.
+_Avoid_: 파일 근거, 로그 근거 파일
 
 #### 검증 설계의 후보 용어 (Candidate)
 
 아래는 [진단 리포트 설계](docs/design/features/log-lifecycle/diagnostic-report-parity.md)·[사람 등록/토론 설계](docs/design/features/log-lifecycle/validation-issues-discussion.md)의 미확정 개념이다. 정본 명칭·화면 문구를 고르는 결정이 아니며 독립 용어 검토와 소유자 확인 전에는 확정 용어로 사용하지 않는다. 예외는 **사람 등록 항목** 하나다: 그 한국어 이름만 소유자가 2026-12-07에 정했고, 다른 후보와 이 항목의 남은 설계 질문은 후보 그대로다.
 
 **사람 등록 항목** (en `Human-reported item`, 코드 `ValidationIssue`, Candidate; 한국어 이름 Decided, 소유자 2026-12-07):
-사람이 검증 중 발견한 관찰·검토 필요 사항·문제를 등록하는 항목. 공식 결함으로 확정하는 시점은 Open이며 Finding·Task·규칙 결과·로그 검증 항목(VF 검토 항목)과 다른 객체다.
+사람이 검증 중 발견한 관찰·검토 필요 사항·문제를 등록하는 항목. 공식 결함으로 확정하는 시점은 Open이며 Finding·Task·규칙 결과·로그 검증 항목(VF 검토 항목)과 다른 객체다. 화면에 보이는 짧은 번호는 **Workspace**마다 이어지는 번호 `VI-<n>`(API `displayNo`)이다(소유자 2026-12-07, 추천안 채택). 항목 ID(UUID)는 화면 번호로 쓰지 않는다.
 
 **IssueOccurrence** · **LinkedEvidence** (Candidate):
 사람 등록 항목이 특정 Round에서 관찰·재발·재검증된 기록과 그 기록에 연결된 근거 위치. 근거 위치 자체의 의미는 기존 EvidenceRef를 따른다.

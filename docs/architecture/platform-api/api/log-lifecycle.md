@@ -95,7 +95,7 @@ true once the file is archived, and `fileName` is null by the same rule as its a
 | `validationIssueLinkEvidence` | `occurrenceId`, `refs: [{ fileRef, line, fileSha256 }]` | link | `linkEvidence` / `lifecycle.validation_issue.evidence_linked` |
 | `roundDiscussionComment` | `roundId`, `body`, `correctsCommentId?` | contribute | `commentRound` / `lifecycle.round.commented` |
 | `validationIssueAttachFiles` | `issueId`, `attachmentIds` (1–10 distinct ids of the caller's unlinked uploads stored by the data-file intake) | contribute | `attachFiles` / `lifecycle.validation_issue.files_attached` |
-| `validationIssueDeleteFile` | `issueId`, `attachmentId`, `reason` (see [File evidence](#file-evidence-3807-b)) | `console:access` (workspace admin) | `deleteFile` / `lifecycle.validation_issue.file_deleted` |
+| `validationIssueDeleteFile` | `issueId`, `attachmentId`, `reason` (see [Item attachments](#item-attachments-3807-b)) | `console:access` (workspace admin) | `deleteFile` / `lifecycle.validation_issue.file_deleted` |
 | `validationIssueChangeState` | `issueId`, `toState`, `reason?`, `assigneeActorId?`, `basisCommentId?`, `occurrenceId?`, `duplicateOfIssueId?`; frame `expectedVersion` = current seq | `lifecycle.issue.triage` (+ `lifecycle.gate.decide` and an `internal_member` human for `waived`) | `changeState` / `lifecycle.validation_issue.state_changed` |
 
 Successful action `data`: registration and Round comments return `{ id }`; issue comments and field corrections return `{ id, issueId }`; occurrence links return `{ id, issueId, added }` (`added: false` for an existing tuple); evidence links return `{ id: occurrenceId, issueId, count }`, where count is newly added references; file attaches return `{ id: issueId, issueId, count }`; a file delete returns `{ id: eventId, issueId }` (the `deleted` event). The standard menu-action envelope carries `version: null` and the replay flag. No write response contains prose or evidence locations.
@@ -156,7 +156,7 @@ Any refusal writes no comment. `fieldErrors` with `outcome: 'invalid'`:
 | `references.<i>.attachmentId` | `not_found` | A citation requires an active file with an `attached` entry on this issue. Archived files, another issue's or workspace's files, unlinked uploads and unknown ids all receive this error. |
 | `references.<i>.sha256` | `mismatch` | The hash differs from the file's stored hash. |
 
-#### File evidence (#3807 b)
+#### Item attachments (#3807 b)
 
 `validationIssueAttachFiles` links person-attached log files to a visible issue ([ADR-0182](../../../adr/0182-person-attached-log-evidence-files.md)). It takes the gate of `validationIssueComment`; a hidden, foreign or unknown issue is `404 not_found.record` and nothing links. The link guard is the Attachments module's (`linkAttachments`, parent kind `validation_issue`): each id must be an unlinked, non-archived upload of the caller stored by the data-file intake (`intake_profile = 'data-file'`, [Attachments](attachments.md)). One call links every file and writes one `attached` event per file, or links nothing. Its `fieldErrors` with `outcome: 'invalid'`:
 

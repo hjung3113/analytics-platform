@@ -35,7 +35,7 @@ whose kind has no registered reader is denied (403 `permission.denied`). Linking
 `logLifecycle.roundEvidenceAttach` action ([log-lifecycle.md](log-lifecycle.md)), not an attachments endpoint; only
 unlinked, non-archived uploads of the caller can be linked, and a linked row never moves to another parent.
 Links to VOCs, comments and validation rounds accept files up to 32 MiB. Links to validation issues and 지식 Items accept only files stored by the data-file upload intake (`intake_profile = 'data-file'`, which always carries a SHA-256 hash); any other file is refused, hashed or not.
-A `validation_issue` attachment (person-attached log evidence, [ADR-0182](../../../adr/0182-person-attached-log-evidence-files.md))
+A `validation_issue` attachment (an item attachment, 항목 첨부, [ADR-0182](../../../adr/0182-person-attached-log-evidence-files.md))
 is readable by an Actor who holds `platform:view` and may read the issue in the Actor's workspace (the issue detail's
 visibility rule), and by nobody else; linking it is the `logLifecycle.validationIssueAttachFiles` action. Every download
 of such a file first writes one `attachment_read` audit row (attachment id, parent kind, issue id, `via: download`;

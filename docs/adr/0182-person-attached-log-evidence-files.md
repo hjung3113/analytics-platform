@@ -1,14 +1,14 @@
-# 사람이 올린 로그 근거 파일은 항목의 읽기 권한을 따르고 열람마다 기록한다
+# 항목 첨부(사람이 항목에 올린 파일)는 항목의 읽기 권한을 따르고 열람마다 기록한다
 
 상태: **Decided (2026-12-08, v0.61.0).** 결정자: 사용자 — #3752 W-3752 보고서의 추천안 «사람이 올린 원본 로그 파일을 플랫폼이 보관하고, 그 항목을 볼 수 있는 사람은 모두 열어 볼 수 있게 … 열람·내려받기마다 기록을 남기고, 삭제는 관리자만 사유와 함께», 보관 «항목과 함께 보관, 관리자 삭제는 사유와 tombstone, 떼어내기 없음»(소유자 2026-12-07 «나머지는 추천대로», 팀장 전달 2026-12-08, [#3807](https://github.com/hjung3113/analytics-platform/issues/3807)). | 플랫폼 — 결정 4·6의 구조(별도 사건 표, 감사 형태, 첨부 권한 재사용)는 [ADR-0119](0119-log-explorer-source-read-port-and-evidence-refs.md)·[ADR-0123](0123-entity-links-extend-to-targets-without-managed-system.md)와 첨부 모듈 규칙(ATT-04·ATT-07·ATT-10)에서 유도했다. 되돌릴 수 있음. 개정 2026-12-08(#3807, rq4 Q17): 연결 자격은 해시가 아니라 저장된 올리기 프로필. Round의 받은 로그는 [ADR-0184](0184-received-logs-stored-as-archive-attachments.md)가 같은 권한·감사·삭제 규칙으로 따른다.
 
 ## 배경
 
-사람 등록 항목(`validation_issue`, [설계](../design/features/log-lifecycle/validation-issues-discussion.md))은 지금 근거로 Source 안의 위치(`EvidenceRef`)만 받는다. [ADR-0119](0119-log-explorer-source-read-port-and-evidence-refs.md) 결정 1·3은 원본 본문을 플랫폼에 저장하지 않고 근거 위치만 저장하며, [ADR-0117](0117-validation-request-queue-claim-lease-heartbeat.md) 결정 7은 검증 결과에 위치·해시와 짧은 발췌만 둔다. 둘 다 원본이 Source 소유자에게 있다는 전제다. 그런데 사람이 직접 가진 로그 파일(장비에서 받은 파일, 다른 사람이 보낸 파일)은 Source에 없어 위치로 가리킬 수 없다. H6 답(2026-11-12)은 «최초에는 안전한 기존 참조만»이었고, 소유자가 #3752에서 항목에 파일 근거를 받기로 정했다.
+사람 등록 항목(`validation_issue`, [설계](../design/features/log-lifecycle/validation-issues-discussion.md))은 지금 근거로 Source 안의 위치(`EvidenceRef`)만 받는다. [ADR-0119](0119-log-explorer-source-read-port-and-evidence-refs.md) 결정 1·3은 원본 본문을 플랫폼에 저장하지 않고 근거 위치만 저장하며, [ADR-0117](0117-validation-request-queue-claim-lease-heartbeat.md) 결정 7은 검증 결과에 위치·해시와 짧은 발췌만 둔다. 둘 다 원본이 Source 소유자에게 있다는 전제다. 그런데 사람이 직접 가진 로그 파일(장비에서 받은 파일, 다른 사람이 보낸 파일)은 Source에 없어 위치로 가리킬 수 없다. H6 답(2026-11-12)은 «최초에는 안전한 기존 참조만»이었고, 소유자가 #3752에서 항목에 파일(항목 첨부)을 받기로 정했다.
 
 ## 결정
 
-1. **사람이 올린 로그 근거 파일은 플랫폼 첨부 저장소에 보관한다.** 사람 등록 항목에 한해 ADR-0119 결정 1·3을 개정한다. 파일은 첨부(`voc.voc_attachments`)이고 부모 종류는 `validation_issue`이며, `data-file` 올리기가 저장한 업로드만 연결된다(`intake_profile`, ATT-10, [ADR-0140 개정](0140-generic-file-upload-port.md#개정-2026-12-08-3807)). Source에서 온 근거 위치(`validationIssueLinkEvidence`)와 검증 결과의 근거·발췌는 바뀌지 않는다: ADR-0119 결정 3과 ADR-0117 결정 7대로 Source 권한으로 읽는다.
+1. **항목 첨부(사람이 올린 파일)는 플랫폼 첨부 저장소에 보관한다.** 사람 등록 항목에 한해 ADR-0119 결정 1·3을 개정한다. 파일은 첨부(`voc.voc_attachments`)이고 부모 종류는 `validation_issue`이며, `data-file` 올리기가 저장한 업로드만 연결된다(`intake_profile`, ATT-10, [ADR-0140 개정](0140-generic-file-upload-port.md#개정-2026-12-08-3807)). Source에서 온 근거 위치(`validationIssueLinkEvidence`)와 검증 결과의 근거·발췌는 바뀌지 않는다: ADR-0119 결정 3과 ADR-0117 결정 7대로 Source 권한으로 읽는다.
 2. **읽기 권한은 부모 항목의 읽기 권한이다.** `platform:view`와 같은 Workspace, 그 항목을 볼 수 있는 객체 접근(개발 건·첫 Round, `issueVisibleSql`)이 있으면 내려받을 수 있다. 항목 상세·토론 읽기와 같은 규칙 하나다. VOC·Round 권한과 Source 권한은 묻지 않는다: 파일의 출처가 Source가 아니라 올린 사람이기 때문이다. 다른 Workspace·숨은 항목·없는 항목의 파일은 거절된다.
 3. **모든 열람은 본문 없는 감사 한 줄을 먼저 남긴다.** 내려받기와 미리보기(#3807 c1)마다 `attachment_read`(첨부 ID, 부모 종류, 항목 ID, 열람 방식 `download`·`preview`, 행위자, 미리보기는 요청한 행 창 `{from, limit}`도)를 쓴다. 파일 이름과 바이트는 감사에 없다(파일 이름은 개인정보를 담을 수 있다, ATT-04). 감사를 쓰지 못하면 열람이 실패한다: 기록 없는 열람은 없다.
 4. **올리기는 항목에 댓글을 쓸 권리다.** `lifecycle.issue.contribute`와 항목 읽기가 있어야 하고, 한 번에 자기 업로드 1–10개를 원자적으로 연결한다. 하나라도 거절되면 모두 되돌린다. 연결마다 `attached` 사건을 항목의 활동에 남긴다. 사건은 기존 필드 정정 사건 표와 별도인 추가 전용 표에 둔다(필드 정정 표는 `field`가 필수라 다른 종류를 섞으면 제약이 깨진다).

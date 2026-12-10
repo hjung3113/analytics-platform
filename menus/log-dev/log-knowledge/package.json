@@ -1,9 +1,9 @@
 {
   "name": "@ap/menu-log-knowledge",
   "private": true,
-  "version": "0.12.19",
+  "version": "0.13.0",
   "ap": {
-    "sdk": ">=0.60.0 <0.61.0"
+    "sdk": ">=0.61.0 <0.62.0"
   },
   "type": "module",
   "exports": {

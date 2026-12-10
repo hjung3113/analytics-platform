@@ -1,9 +1,9 @@
 {
   "name": "@ap/menu-wafer-runs",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.2.0",
   "ap": {
-    "sdk": ">=0.60.0 <0.61.0"
+    "sdk": ">=0.61.0 <0.62.0"
   },
   "type": "module",
   "exports": {
