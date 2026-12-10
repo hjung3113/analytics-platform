@@ -220,8 +220,8 @@ export const roundLogFiles = logLifecycleSchema.table('round_log_file', {
     columns: [t.workspaceId, t.roundId],
     foreignColumns: [validationRounds.workspaceId, validationRounds.id],
   }).onDelete('restrict'),
-  entry: primaryKey({ name: 'round_log_file_pkey', columns: [t.attachmentId, t.entryName] }),
-  roundOrder: unique('round_log_file_round_order_uq').on(t.workspaceId, t.roundId, t.order),
+  entry: primaryKey({ name: 'round_log_file_pkey', columns: [t.workspaceId, t.roundId, t.order] }),
+  attachmentLookup: index('round_log_file_attachment_idx').on(t.attachmentId),
   bounds: check('round_log_file_bounds_check',
     sql`${t.order} between 1 and 1000 and char_length(${t.entryName}) between 1 and 987
       and ${t.contentSha256} ~ '^[0-9a-f]{64}$' and ${t.byteCount} between 0 and 134217728

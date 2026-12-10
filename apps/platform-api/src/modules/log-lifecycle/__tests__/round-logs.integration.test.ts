@@ -4,7 +4,7 @@ import { gzipSync } from 'node:zlib';
 import { bootstrapHttpAdapter } from '@ap/http-adapter';
 import { sql as query } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { loadConfig } from '../../../config.js';
 import { createDb, type DbHandle } from '../../../db/client.js';
@@ -160,6 +160,113 @@ describe.skipIf(!appUrl || !migrateUrl || !workspace)('received Round logs over 
     expect((await sql('select id from log_lifecycle.validation_round where project_id = $1', [id])).rows).toEqual([]);
     expect(await read('roundLogInspect', { attachmentIds: [file] })).toMatchObject({ data: { rows: [{ ok: true }] } });
   });
+
+  it('reads storage before locking the project for an archive-backed open', async () => {
+    const id = await freshProject();
+    const file = await stage('received.gz', gzipSync(log));
+    const get = storage.get.bind(storage);
+    const probe = vi.spyOn(storage, 'get').mockImplementationOnce(async (...args) => {
+      await sql('select id from log_lifecycle.development_project where id = $1 for update nowait', [id]);
+      return get(...args);
+    });
+    try {
+      expect(await open(id, file)).toMatchObject({ outcome: 'ok' });
+      expect(probe).toHaveBeenCalledOnce();
+    } finally {
+      probe.mockRestore();
+    }
+  });
+
+  it.each(['sha256', 'name', 'size_bytes', 'storage_key', 'created_at'] as const)(
+    'refuses a staged archive whose %s changes after the metadata read', async field => {
+      const id = await freshProject();
+      const file = await stage('received.gz', gzipSync(log));
+      const change = {
+        sha256: "sha256 = repeat('a', 64)",
+        name: "name = 'renamed.gz'",
+        size_bytes: 'size_bytes = size_bytes + 1',
+        storage_key: "storage_key = storage_key || '.moved'",
+        created_at: "created_at = clock_timestamp() - interval '24 hours'",
+      }[field];
+      const get = storage.get.bind(storage);
+      const probe = vi.spyOn(storage, 'get').mockImplementationOnce(async (...args) => {
+        await sql(`update voc.voc_attachments set ${change} where id = $1`, [file]);
+        return get(...args);
+      });
+      try {
+        expect(await open(id, file)).toMatchObject({ outcome: 'invalid', fieldErrors: [
+          { path: ['logUploads', 'attachmentIds', '0'], code: 'not_found' },
+        ] });
+        expect((await sql('select id from log_lifecycle.validation_round where project_id = $1', [id])).rows).toEqual([]);
+      } finally {
+        probe.mockRestore();
+      }
+    },
+  );
+
+  it('refuses queue registration for a Round with persisted received logs', async () => {
+    const id = await freshProject();
+    const file = await stage('received.gz', gzipSync(log));
+    const opened = await open(id, file);
+    expect(opened.outcome).toBe('ok');
+    const { roundId } = opened.data as { roundId: string };
+    try {
+      expect(await act('requestCreate', { roundId, priority: 1 })).toMatchObject({
+        outcome: 'invalid', fieldErrors: [{ path: ['roundId'], code: 'archive_inputs_unavailable' }],
+      });
+      expect((await sql('select id from log_lifecycle.execution_request where round_id = $1', [roundId])).rows).toEqual([]);
+    } finally {
+      await sql('delete from log_lifecycle.execution_request where round_id = $1', [roundId]);
+    }
+  });
+
+  it('opens with a near-limit multibyte ZIP entry and keeps the exact file reference', async () => {
+    const id = await freshProject();
+    // Distinct three-byte characters prevent the index tuple from fitting through compression.
+    const entryName = Array.from({ length: 983 }, (_, i) => String.fromCharCode(0x4e00 + (i * 4219) % 20_000)).join('') + '.log';
+    const file = await stage('received.zip', zipFixture([{ name: entryName, bytes: log, flags: 0x800 }]));
+    expect(await read('roundLogInspect', { attachmentIds: [file] })).toMatchObject({
+      data: { rows: [{ ok: true, entries: [{ entryName }] }] },
+    });
+    const result = await open(id, file);
+    expect(result.outcome).toBe('ok');
+    const { roundId } = result.data as { roundId: string };
+    expect(await read('roundDetail', { roundId })).toMatchObject({
+      data: { sampleSet: { files: [{ fileRef: `${file}#${entryName}` }] } },
+    });
+    expect((await sql('select entry_name from log_lifecycle.round_log_file where round_id = $1', [roundId])).rows)
+      .toEqual([{ entry_name: entryName }]);
+  });
+
+  it.each(['staged', 'foreign Workspace', 'another Round', 'wrong profile', 'outside manifest', 'wrong digest'] as const)(
+    'refuses direct file inserts with %s', async kind => {
+      const file = await stage('received.gz', gzipSync(log), {
+        ...(kind === 'foreign Workspace' ? { prefix: randomUUID() } : {}),
+        ...(kind === 'wrong profile' ? { profile: 'default' } : {}),
+      });
+      // Pin this entry as a legacy manifest. The insert still requires an active linked archive.
+      const projectId = await freshProject();
+      const order = kind === 'outside manifest' ? 2 : 1;
+      const opened = await act('roundOpen', { projectId, sampleSet: {
+        sourceOwner: 'platform-attachment', files: [{ fileRef: `${file}#received.gz`, order: 1, sha256: hash(log) }],
+      } });
+      expect(opened.outcome).toBe('ok');
+      const { roundId } = opened.data as { roundId: string };
+      if (kind === 'another Round') {
+        expect((await open(await freshProject(), file)).outcome).toBe('ok');
+      } else if (kind !== 'staged' && kind !== 'wrong profile') {
+        await sql("update voc.voc_attachments set parent_kind = 'validation_round_log', parent_id = $2, linked_at = now() where id = $1", [file, roundId]);
+      } else if (kind === 'wrong profile') {
+        await sql("update voc.voc_attachments set parent_kind = 'validation_round', parent_id = $2, linked_at = now() where id = $1", [file, roundId]);
+      }
+
+      await expect(db.pool.query(`insert into log_lifecycle.round_log_file
+        (workspace_id, round_id, attachment_id, entry_order, entry_name, content_sha256, line_count, inflated_bytes)
+        values ($1, $2, $3, $4, 'received.gz', $5, 2, $6)`,
+      [workspace, roundId, file, order, kind === 'wrong digest' ? hash(Buffer.from('other')) : hash(log), log.length]))
+        .rejects.toMatchObject({ code: '23514' });
+    },
+  );
 
   it('gives a second Round its own files and refuses an archive already linked to the first', async () => {
     const id = await freshProject();

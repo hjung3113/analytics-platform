@@ -85,7 +85,7 @@ v0.30.0 묶음(소유자 2026-11-07): **#1108**([ADR-0118](../../../adr/0118-dyn
 
 `workspace_id`, `round_id`(같은 Workspace의 `validation_round`로 합성 FK), `entry_order`(Round 안 1..n), `attachment_id`, `entry_name`(zip이면 항목 이름, gz면 올린 파일 이름), `content_sha256`(풀어낸 본문), `line_count`, `inflated_bytes`(풀어낸 크기). 파일 참조는 `attachmentId#entryName`이고 올린 사람과 시각은 첨부에 보관한다.
 
-- Round를 열 때 한 트랜잭션으로 샘플 목록(`sample_set`)·이 표·감사를 같이 만든다. `sample_set.files[i]`와 이 표의 행은 일대일이고 `sha256`은 `content_sha256`과 같다. 샘플 목록의 불변 규칙(LLC-05)이 그대로 이 표를 지킨다: 행은 고치거나 지우지 않는다.
+- 차수 로그 파일의 기본 키는 `(workspace_id, round_id, entry_order)`다. 저장할 때 첨부가 같은 Workspace의 해당 Round에 연결되어 있고 파일 참조·순서·해시가 고정 샘플 목록과 일치하는지 확인한다. Round를 열 때 한 트랜잭션으로 샘플 목록(`sample_set`)·이 표·감사를 같이 만든다. `sample_set.files[i]`와 이 표의 행은 일대일이고 `sha256`은 `content_sha256`과 같다. 샘플 목록의 불변 규칙(LLC-05)이 그대로 이 표를 지킨다: 행은 고치거나 지우지 않는다.
 - e1b에서 구현할 관리자 삭제는 첨부를 보관 상태로 바꾸고 이 표의 행은 남긴다. 근거 위치가 가리키는 해시·줄 수는 유지되고 열람은 «삭제됨»으로 보인다.
 - e1b에서 구현할 파일별 결과 읽기는 가장 최근 성공 시도의 `rule_result_evidence`에서 결과를 정한다(규칙은 [ADR-0184](../../../adr/0184-received-logs-stored-as-archive-attachments.md) 결정 10).
 
@@ -515,7 +515,7 @@ log-dev (기존 Space)
 | 올리기 프로필 `log-archive`, 압축 검사, `round_log_file`, `roundOpen.logUploads`, `roundLogInspect`, 권한·감사를 거친 압축 내려받기 | 서버 구현 완료(e1a) |
 | `roundLogFiles`·관리자 삭제 | 미구현(e1b). 서버 변경 크기를 나눴고 e1a가 합쳐지면 진행 |
 | 개발 건 자료(부모 종류 `development_project`) | 서버 구현 완료([목록·첨부·삭제 API](../../../architecture/platform-api/api/log-lifecycle.md#development-project-materials-3933)) |
-| 작업자 종류, lease 결합 파일 읽기, `roundWorkspace` 읽기 | 설계([ADR-0117 개정 4](../../../adr/0117-validation-request-queue-claim-lease-heartbeat.md#개정-4-2026-12-09-3933)) |
+| 작업자 종류, lease 결합 파일 읽기, `roundWorkspace` 읽기 | 미구현. 노드 f의 lease 결합 파일 읽기가 배포될 때까지 받은 로그가 있는 Round의 검증 실행 요청 등록을 차단한다. 설계([ADR-0117 개정 4](../../../adr/0117-validation-request-queue-claim-lease-heartbeat.md#개정-4-2026-12-09-3933)) |
 | 개발 건 작업 공간 화면, 단계 패널, 작업 시작판, 등록 마법사 | 설계(#3933 시안 C가 확정된 시안이다) |
 | 설비사 확인 대기, 안정 키와 «차수 상태» 칸 | 설계([§14](#14-vf-검토), ADR-0185·0186). 만들지 않았다 |
 | Round 상태 `staged` | 만들지 않음(§9) |

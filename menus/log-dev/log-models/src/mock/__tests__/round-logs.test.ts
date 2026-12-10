@@ -53,3 +53,77 @@ it('inspects only staged uploads and opens each Round with its own files', async
     data: { sampleSet: { sourceOwner: 'platform-attachment', files: [{ fileRef: `${second}#second.gz`, order: 1 }] } },
   });
 });
+
+function archiveAdapter() {
+  type Menu = Parameters<typeof createMockAdapter>[0]['registry']['menus'][number];
+  return createMockAdapter({
+    endpoints: logLifecycleMock.filter(item => ['log-models', 'log-validation-requests'].includes(item.spec.menuId)),
+    actions: logModelsActionsMock.filter(item => ['logLifecycle.roundOpen', 'logLifecycle.roundClose', 'logLifecycle.requestCreate'].includes(item.spec.id)),
+    latency: 0,
+    registry: { menus: ['log-models', 'log-validation-requests'].map(id =>
+      ({ id, permission: 'platform:view', requiresScope: false }) as unknown as Menu) },
+    permissions: [...KERNEL_PERMISSIONS, ROUND_MANAGE],
+  });
+}
+
+it('refuses queue registration for uploaded logs while allowing a legacy manifest with the same source owner', async () => {
+  resetLifecycle();
+  setRole('admin');
+  const { projectId } = stageLifecycleFixture({ noOpenRound: true });
+  const adapter = archiveAdapter();
+  const act = (name: string, input: Record<string, unknown>, expectedVersion?: string) => adapter.menuAction({
+    action: `logLifecycle.${name}`, input, context: {}, idempotencyKey: crypto.randomUUID(),
+    ...(expectedVersion === undefined ? {} : { expectedVersion }),
+  });
+  const upload = await adapter.uploadFile!({
+    file: new Blob([new Uint8Array(gzipSync('one\ntwo\n'))]), name: 'received.gz',
+    profile: 'log-archive', idempotencyKey: crypto.randomUUID(),
+  });
+  expect(upload.outcome).toBe('ok');
+  const opened = await act('roundOpen', { projectId, logUploads: { attachmentIds: [upload.data!.id] } });
+  expect(opened.outcome).toBe('ok');
+  const { roundId, version } = opened.data as { roundId: string; version: string };
+  expect(await act('requestCreate', { roundId, priority: 1 })).toMatchObject({
+    outcome: 'invalid', fieldErrors: [{ path: ['roundId'], code: 'archive_inputs_unavailable' }],
+  });
+
+  expect((await act('roundClose', { id: roundId }, version)).outcome).toBe('ok');
+  const legacy = await act('roundOpen', { projectId, sampleSet: {
+    sourceOwner: 'platform-attachment', files: [{ fileRef: 'external.log', order: 1, sha256: 'a'.repeat(64) }],
+  } });
+  expect(legacy.outcome).toBe('ok');
+  expect((await act('requestCreate', { roundId: (legacy.data as { roundId: string }).roundId, priority: 1 })).outcome).toBe('ok');
+});
+
+it.each(['initial', 'replayed'] as const)('keeps the %s receipt detached from inspection and Round opening', async kind => {
+  resetLifecycle();
+  setRole('admin');
+  const { projectId } = stageLifecycleFixture({ noOpenRound: true });
+  const adapter = archiveAdapter();
+  const input = {
+    file: new Blob([new Uint8Array(gzipSync('one\ntwo\n'))]), name: 'received.gz',
+    profile: 'log-archive' as const, idempotencyKey: crypto.randomUUID(),
+  };
+  const first = await adapter.uploadFile!(input);
+  expect(first.outcome).toBe('ok');
+  const receipt = kind === 'initial' ? first : await adapter.uploadFile!(input);
+  const { id, sha256, archiveEntries } = receipt.data!;
+  const entryHash = archiveEntries![0]!.sha256;
+  receipt.data!.name = 'edited.gz';
+  receipt.data!.sha256 = 'a'.repeat(64);
+  archiveEntries![0]!.name = 'edited.log';
+  archiveEntries![0]!.sha256 = 'b'.repeat(64);
+
+  expect(await adapter.uploadFile!(input)).toMatchObject({
+    outcome: 'ok', replayed: true, data: { id, name: 'received.gz', sha256, archiveEntries: [{ name: 'received.gz', sha256: entryHash }] },
+  });
+  expect(await adapter.menuQuery({ endpoint: 'logLifecycle.roundLogInspect', params: { attachmentIds: [id] }, context: {} }))
+    .toMatchObject({ outcome: 'ok', data: { rows: [{ attachmentId: id, fileName: 'received.gz', archiveSha256: sha256,
+      entries: [{ entryName: 'received.gz', contentSha256: entryHash }] }] } });
+  const opened = await adapter.menuAction({
+    action: 'logLifecycle.roundOpen', input: { projectId, logUploads: { attachmentIds: [id] } }, context: {}, idempotencyKey: crypto.randomUUID(),
+  });
+  expect(opened.outcome).toBe('ok');
+  expect(await adapter.menuQuery({ endpoint: 'logLifecycle.roundDetail', params: { roundId: (opened.data as { roundId: string }).roundId }, context: {} }))
+    .toMatchObject({ data: { sampleSet: { files: [{ fileRef: `${id}#received.gz`, sha256: entryHash }] } } });
+});

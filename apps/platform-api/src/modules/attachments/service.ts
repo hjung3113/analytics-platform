@@ -57,11 +57,21 @@ import { isTextPreviewExtension, previewText } from './preview-text.js';
 import { PREVIEW_BUDGET_MS } from './preview-window.js';
 import { previewXlsx } from './preview-xlsx.js';
 import { attachmentArchivedSql } from './repo-read.js';
-import { insertAttachment } from './repo.js';
+import { insertAttachment, type InspectedArchiveIdentity } from './repo.js';
+import { createUploadAdmission } from './upload-admission.js';
 import type { UploadIntakeProfile } from './upload-part.js';
 import type { AttachmentPreview, AttachmentPreviewErrorCode, AttachmentPreviewRequest } from '@ap/contract-schemas';
 import { dataFileExtension, TEXT_PREVIEW_DELIMITER_BY_EXTENSION } from '@ap/contract-schemas/data-file-policy';
 import type { RoleLevel } from '@ap/feature-shared';
+
+const ROUND_LOG_INSPECTION_TIMEOUT_MS = 20_000;
+const ROUND_LOG_INSPECTION_SLOTS = 2;
+const roundLogInspectionAdmission = createUploadAdmission(ROUND_LOG_INSPECTION_SLOTS);
+
+type RoundLogInspection =
+  | { status: 'ready'; rows: RoundLogInspectRow[]; identities: ReadonlyMap<string, InspectedArchiveIdentity> }
+  | { status: 'busy' }
+  | { status: 'timeout' };
 
 export interface UploadAttachmentActor {
   actor_id: string;
@@ -695,19 +705,49 @@ export function createAttachmentsService(deps: AttachmentsServiceDeps) {
   }
 
   async function inspectRoundLogUploads(
-    actor: Pick<AttachmentActor, 'actor_id' | 'workspace_id'>, ids: string[], tx?: Tx, signal?: AbortSignal,
-  ): Promise<{ rows: RoundLogInspectRow[] }> {
+    actor: Pick<AttachmentActor, 'actor_id' | 'workspace_id'>, ids: string[], signal?: AbortSignal,
+  ): Promise<RoundLogInspection> {
+    signal?.throwIfAborted();
+    const release = roundLogInspectionAdmission.tryAcquire();
+    if (!release) return { status: 'busy' };
+
+    const deadline = new AbortController();
+    const combined = signal ? AbortSignal.any([deadline.signal, signal]) : deadline.signal;
+    const timer = setTimeout(() => deadline.abort(new Error('Round log inspection timed out')), ROUND_LOG_INSPECTION_TIMEOUT_MS);
+    let onAbort = () => {};
+    const aborted = new Promise<RoundLogInspection>((resolve, reject) => {
+      onAbort = () => {
+        if (signal?.aborted) reject(signal.reason);
+        else resolve({ status: 'timeout' });
+      };
+      combined.addEventListener('abort', onAbort, { once: true });
+    });
+    // Keep the slot until the DB/storage work has actually stopped, including an outstanding open
+    // that has not responded to cancellation yet. The caller still gets the deadline answer.
+    const work = inspectRoundLogBatch(actor, ids, combined).finally(release);
+    try {
+      return await Promise.race([work, aborted]);
+    } finally {
+      clearTimeout(timer);
+      combined.removeEventListener('abort', onAbort);
+    }
+  }
+
+  async function inspectRoundLogBatch(
+    actor: Pick<AttachmentActor, 'actor_id' | 'workspace_id'>, ids: string[], signal: AbortSignal,
+  ): Promise<RoundLogInspection> {
+    const identities = new Map<string, InspectedArchiveIdentity>();
     let bytes = 0;
     let inflated = 0;
     let files = 0;
     const rows: RoundLogInspectRow[] = [];
     for (const [index, id] of ids.entries()) {
-      signal?.throwIfAborted();
+      signal.throwIfAborted();
       const refuse = (code: string) => rows.push({
         attachmentId: id, ok: false, fileName: null, archiveSha256: null, entries: [], totals: null,
         error: { path: ['attachmentIds', String(index)], code },
       });
-      const { rows: candidates } = await (tx ?? deps.db).execute<{
+      const { rows: candidates } = await deps.db.execute<{
         storage_key: string; size_bytes: string | number; name: string; sha256: string | null;
         intake_profile: string; uploaded_by_actor_id: string; linked: boolean;
       }>(sql`
@@ -716,8 +756,9 @@ export function createAttachmentsService(deps: AttachmentsServiceDeps) {
         from voc.voc_attachments
         where id = ${id} and archived_at is null
           and storage_key like ${`${actor.workspace_id}/%`}
-          and (parent_kind is not null or created_at > now() - interval '24 hours')
+          and (parent_kind is not null or created_at > clock_timestamp() - interval '24 hours')
       `);
+      signal.throwIfAborted();
       const row = candidates[0];
       if (!row) { refuse('not_found'); continue; }
       if (row.uploaded_by_actor_id !== actor.actor_id) { refuse('forbidden'); continue; }
@@ -747,6 +788,7 @@ export function createAttachmentsService(deps: AttachmentsServiceDeps) {
       inflated += upload.totals.inflatedBytes;
       files += upload.totals.files;
       if (files > ROUND_LOG_MAX_FILES) { refuse('log_total_too_large'); break; }
+      identities.set(id, { storage_key: row.storage_key, name: row.name, size_bytes: size, sha256 });
       rows.push({ ...upload, ok: true, error: null });
     }
     // The batch cannot be opened once its budget is exhausted. Keep an answer for every requested id.
@@ -755,7 +797,7 @@ export function createAttachmentsService(deps: AttachmentsServiceDeps) {
       rows.push({ attachmentId: id, ok: false, fileName: null, archiveSha256: null, entries: [], totals: null,
         error: { path: ['attachmentIds', String(inspectedCount + offset)], code: 'log_total_too_large' } });
     }
-    return { rows };
+    return { status: 'ready', rows, identities };
   }
 
   return {

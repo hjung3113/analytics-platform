@@ -22,7 +22,10 @@ export function roundLogInspectEndpoint(deps: LogLifecycleContributionDeps): Men
     async handle({ actor, params, signal }) {
       const ids = roundLogAttachmentIds.safeParse(params.attachmentIds);
       if (!ids.success) return { outcome: 'error', data: null, message: invalidIds };
-      return { outcome: 'ok', data: await deps.roundLogUploads.inspectRoundLogUploads(actor, ids.data, undefined, signal) };
+      const inspected = await deps.roundLogUploads.inspectRoundLogUploads(actor, ids.data, signal);
+      if (inspected.status === 'timeout') return { outcome: 'timeout', data: null, message: 'inspection_timeout' };
+      if (inspected.status === 'busy') return { outcome: 'error', data: null, message: 'inspection_busy' };
+      return { outcome: 'ok', data: { rows: inspected.rows } };
     },
   };
 }

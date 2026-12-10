@@ -26,6 +26,8 @@ import {
   type ActionOutcome,
   type FieldError,
   type MenuActionDeclaration,
+  type MenuActionHandler,
+  type PrepareMenuAction,
   MenuActionForbiddenError,
   MenuActionInvalidError,
   MenuActionNotFoundError,
@@ -204,7 +206,7 @@ export function createMenuActionEngine(deps: MenuActionEngineDeps) {
     });
 
     try {
-      return await deps.db.transaction(async (tx: Tx): Promise<ActionAnswer> => {
+      const transact = (handler?: MenuActionHandler) => deps.db.transaction<ActionAnswer | PrepareMenuAction>(async (tx: Tx) => {
         await tx.execute(
           sql`SELECT pg_advisory_xact_lock(hashtext(${actor.actor_id}), hashtext(${key}))`,
         );
@@ -234,6 +236,11 @@ export function createMenuActionEngine(deps: MenuActionEngineDeps) {
         const invalid = declaration.validate(input);
         if (invalid.length > 0) return answer(correlationId, 'invalid', { fieldErrors: invalid });
 
+        if (!handler) {
+          const prepare = declaration.prepare?.(actor, input, actionContext);
+          if (prepare) return prepare;
+        }
+
         // Step 7: version.
         if (spec.concurrency === 'version') {
           const current = await declaration.currentVersion?.(tx, actor, input, actionContext);
@@ -257,7 +264,7 @@ export function createMenuActionEngine(deps: MenuActionEngineDeps) {
         if (hooked) await tx.execute(sql.raw(`SAVEPOINT ${WRITE_SAVEPOINT}`));
         let result: ActionAnswer;
         try {
-          const written = await declaration.handle(tx, actor, input, actionContext);
+          const written = await (handler ?? declaration.handle)(tx, actor, input, actionContext);
           if (spec.concurrency === 'version' && typeof written.version !== 'string') {
             throw new Error(`action ${spec.id}: a versioned write must return the new version`);
           }
@@ -281,6 +288,13 @@ export function createMenuActionEngine(deps: MenuActionEngineDeps) {
         await judgeAtCommit(declaration, tx, actor, input);
         return result;
       });
+      const first = await transact();
+      if (typeof first !== 'function') return first;
+      // The preflight transaction is closed. The second transaction repeats replay and authorization
+      // under the same advisory lock because another call may have committed while this one prepared.
+      const result = await transact(await first());
+      if (typeof result === 'function') throw new Error('menu action prepared twice');
+      return result;
     } catch (error) {
       if (error instanceof ReplayTooLargeError) {
         return answer(correlationId, 'error', { message: REPLAY_TOO_LARGE_MESSAGE });

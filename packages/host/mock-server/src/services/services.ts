@@ -310,7 +310,7 @@ const uploadReplays = new Map<string, { fingerprint: string; answer: ActionRespo
 const uploadContents = new Map<string, { owner: string; bytes: Uint8Array; profile: UploadFileProfile; createdAt: number }>();
 const claimedUploads = new Set<string>();
 export function resetUploads() { uploads = []; uploadSeq = 1; uploadReplays.clear(); uploadContents.clear(); claimedUploads.clear(); }
-export const storedUploads = (): readonly UploadedFile[] => uploads;
+export const storedUploads = (): readonly UploadedFile[] => structuredClone(uploads);
 /** A stored upload as a consuming action reads it by id. */
 export type UploadContent = UploadedFile & { bytes: Uint8Array };
 /** Only the uploader can link an unclaimed file through a legacy action; received logs have their own Round link. Claimed, foreign and unknown ids all read back as null. */
@@ -472,12 +472,12 @@ export async function uploadFile(input: UploadFileInput, signal?: AbortSignal, o
   if (seen) {
     // Same key, another file: the stored answer belongs to the first request only.
     if (seen.fingerprint !== fingerprint) return answer<UploadedFile>('conflict', { message: 'Idempotency-Key was used with a different file' });
-    return { ...seen.answer, replayed: true };
+    return { ...structuredClone(seen.answer), replayed: true };
   }
   const stored: UploadedFile = { id: `f11e0000-0000-4000-8000-${(uploadSeq++).toString(16).padStart(12, '0')}`, name, size: file.size, mimeType, ...(sha256 === undefined ? {} : { sha256 }), ...(archiveEntries && { archiveEntries }) };
   uploads = [...uploads, stored];
   uploadContents.set(stored.id, { owner: pinned.userId, bytes, profile, createdAt: Date.now() });
   const result = answer<UploadedFile>('ok', { data: stored });
   uploadReplays.set(recordKey, { fingerprint, answer: result });
-  return result;
+  return structuredClone(result);
 }

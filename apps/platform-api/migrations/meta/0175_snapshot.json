@@ -1,5 +1,5 @@
 {
-  "id": "b5a6cd5c-0fe1-44bd-9830-b0da152943a1",
+  "id": "32ce81fe-e9b4-45f1-89f3-60c9408ccee6",
   "prevId": "342c1ab0-46a2-45f5-87bf-71378e185849",
   "version": "7",
   "dialect": "postgresql",
@@ -17521,7 +17521,23 @@
           "notNull": true
         }
       },
-      "indexes": {},
+      "indexes": {
+        "round_log_file_attachment_idx": {
+          "name": "round_log_file_attachment_idx",
+          "columns": [
+            {
+              "expression": "attachment_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
       "foreignKeys": {
         "round_log_file_attachment_id_voc_attachments_id_fk": {
           "name": "round_log_file_attachment_id_voc_attachments_id_fk",
@@ -17558,22 +17574,13 @@
         "round_log_file_pkey": {
           "name": "round_log_file_pkey",
           "columns": [
-            "attachment_id",
-            "entry_name"
-          ]
-        }
-      },
-      "uniqueConstraints": {
-        "round_log_file_round_order_uq": {
-          "name": "round_log_file_round_order_uq",
-          "nullsNotDistinct": false,
-          "columns": [
             "workspace_id",
             "round_id",
             "entry_order"
           ]
         }
       },
+      "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {
         "round_log_file_bounds_check": {

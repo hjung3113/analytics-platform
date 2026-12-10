@@ -29,7 +29,7 @@ function refreshProject(p: Project, actor = 'synthetic') {
   const m = models.find(m => m.id === p.modelId); if (m) { m.project = p.nextStages.length ? { projectId: p.id, stage: p.stage, latestRound: p.openRound ? { ...p.openRound, status: 'open' } : null } : null; m.updatedAt = new Date().toISOString(); }
   events.push({ id: crypto.randomUUID(), projectId: p.id, kind: 'stage_changed', actor: personRef(LIFECYCLE_PEOPLE, actor), at: new Date().toISOString(), before: null, after: { stage: p.stage }, reason: null });
 }
-const publicRound = ({ ownerModelId: _modelId, ownerSoftwareId: _softwareId, ...round }: StoredRound): RoundDetail => round;
+const publicRound = ({ ownerModelId: _modelId, ownerSoftwareId: _softwareId, hasReceivedLogs: _hasReceivedLogs, ...round }: StoredRound): RoundDetail => round;
 const field = (path: string, code: string): FieldError => ({ path: path.split('.'), code });
 
 export { setProjectMockSoftwareCatalog } from './software';
@@ -231,7 +231,7 @@ export const logModelsActionsMock: readonly AnyMockAction[] = Object.entries(act
       const attachmentIds = ((input.logUploads as { attachmentIds: string[] } | undefined)?.attachmentIds ?? []).map(id => id.toLowerCase());
       const sampleSet = attachmentIds.length ? mockRoundLogSampleSet(actor, attachmentIds) : input.sampleSet as RoundDetail['sampleSet'];
       if (p.openRound) throw new MockActionInvalid([field('projectId', 'open_round_exists')]);
-      const r: StoredRound = { ...structuredClone(rounds[0]!), ...roundOwner(p), id: crypto.randomUUID(), projectId: p.id, seq: Math.max(0, ...rounds.filter(r => r.projectId === p.id).map(r => r.seq)) + 1, stage: p.stage, status: 'open', gateDecisions: [], sampleSet, note: String(input.note ?? ''), createdAt: new Date().toISOString() };
+      const r: StoredRound = { ...structuredClone(rounds[0]!), ...roundOwner(p), id: crypto.randomUUID(), projectId: p.id, seq: Math.max(0, ...rounds.filter(r => r.projectId === p.id).map(r => r.seq)) + 1, stage: p.stage, status: 'open', gateDecisions: [], sampleSet, hasReceivedLogs: attachmentIds.length > 0, note: String(input.note ?? ''), createdAt: new Date().toISOString() };
       if (attachmentIds.length) {
         uploads.claimUploads?.(attachmentIds);
         events.push({ id: crypto.randomUUID(), projectId: p.id, kind: 'round_logs_opened',
@@ -243,6 +243,7 @@ export const logModelsActionsMock: readonly AnyMockAction[] = Object.entries(act
     }
     if (name === 'requestCreate') {
       const r = roundOf(input.roundId), p = findProject(r?.projectId); if (!r || !p || r.status !== 'open') throw new MockActionInvalid([field('roundId', 'round_closed')]);
+      if (r.hasReceivedLogs) throw new MockActionInvalid([field('roundId', 'archive_inputs_unavailable')]);
       const engineProfileRef = input.engineProfileRef === undefined ? defaultEngineProfile : input.engineProfileRef;
       if (engineProfileRef !== null && (typeof engineProfileRef !== 'string' || !engineProfiles.includes(engineProfileRef))) {
         throw new MockActionInvalid([field('engineProfileRef', 'unknown_engine_profile')]);

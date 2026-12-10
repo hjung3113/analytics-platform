@@ -7,8 +7,7 @@ CREATE TABLE "log_lifecycle"."round_log_file" (
 	"content_sha256" text NOT NULL,
 	"line_count" integer NOT NULL,
 	"inflated_bytes" integer NOT NULL,
-	CONSTRAINT "round_log_file_pkey" PRIMARY KEY("attachment_id","entry_name"),
-	CONSTRAINT "round_log_file_round_order_uq" UNIQUE("workspace_id","round_id","entry_order"),
+	CONSTRAINT "round_log_file_pkey" PRIMARY KEY("workspace_id","round_id","entry_order"),
 	CONSTRAINT "round_log_file_bounds_check" CHECK ("log_lifecycle"."round_log_file"."entry_order" between 1 and 1000 and char_length("log_lifecycle"."round_log_file"."entry_name") between 1 and 987
       and "log_lifecycle"."round_log_file"."content_sha256" ~ '^[0-9a-f]{64}$' and "log_lifecycle"."round_log_file"."inflated_bytes" between 0 and 134217728
       and "log_lifecycle"."round_log_file"."line_count" between 0 and "log_lifecycle"."round_log_file"."inflated_bytes")
@@ -31,6 +30,8 @@ ALTER TABLE "voc"."voc_attachments" ADD CONSTRAINT "voc_attachments_parent_kind_
         or ("voc"."voc_attachments"."parent_kind" = 'development_project' and "voc"."voc_attachments"."parent_id" is not null
             and "voc"."voc_attachments"."voc_id" is null and "voc"."voc_attachments"."comment_id" is null)) is true);
 --> statement-breakpoint
+CREATE INDEX "round_log_file_attachment_idx" ON "log_lifecycle"."round_log_file" USING btree ("attachment_id");
+--> statement-breakpoint
 GRANT SELECT, INSERT ON log_lifecycle.round_log_file TO platform_app;
 --> statement-breakpoint
 GRANT ALL ON log_lifecycle.round_log_file TO platform_migrate;
@@ -43,3 +44,30 @@ $fn$;
 --> statement-breakpoint
 CREATE TRIGGER round_log_file_append_only BEFORE UPDATE OR DELETE ON log_lifecycle.round_log_file
   FOR EACH ROW EXECUTE FUNCTION log_lifecycle.round_log_file_guard();
+
+--> statement-breakpoint
+CREATE FUNCTION log_lifecycle.round_log_file_membership_guard() RETURNS trigger LANGUAGE plpgsql AS $fn$
+BEGIN
+  PERFORM 1
+    FROM voc.voc_attachments a
+    JOIN log_lifecycle.validation_round r ON r.workspace_id = NEW.workspace_id AND r.id = NEW.round_id
+    WHERE a.id = NEW.attachment_id
+      AND a.storage_key LIKE NEW.workspace_id::text || '/%'
+      AND a.parent_kind = 'validation_round_log' AND a.parent_id = NEW.round_id
+      AND a.intake_profile = 'log-archive' AND a.archived_at IS NULL
+      AND r.sample_set->>'sourceOwner' = 'platform-attachment'
+      AND (r.sample_set->'files'->(NEW.entry_order - 1)) @> jsonb_build_object(
+        'order', NEW.entry_order,
+        'fileRef', NEW.attachment_id::text || '#' || NEW.entry_name,
+        'sha256', NEW.content_sha256
+      )
+    FOR SHARE OF a;
+  IF NOT FOUND THEN
+    RAISE EXCEPTION 'round_log_file must belong to a linked archive and its Round manifest' USING ERRCODE = '23514';
+  END IF;
+  RETURN NEW;
+END
+$fn$;
+--> statement-breakpoint
+CREATE TRIGGER round_log_file_membership BEFORE INSERT ON log_lifecycle.round_log_file
+  FOR EACH ROW EXECUTE FUNCTION log_lifecycle.round_log_file_membership_guard();
