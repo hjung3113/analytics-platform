@@ -17,7 +17,7 @@ const messages = {
   rowErrors: { ko: '{count}개 행에 오류가 있습니다. 표시된 셀을 고쳐 주세요.', en: 'Rows with errors: {count}. Fix the marked cells.' },
   oversized: { ko: '표는 최대 {cap}행까지 입력할 수 있습니다. 파일로 첨부하세요.', en: 'The table accepts up to {cap} rows. Please attach a file.' },
   mergedCells: { ko: '병합된 셀이 있는 표입니다. 병합을 풀고 다시 붙여넣어 주세요.', en: 'This table contains merged cells. Unmerge them and paste again.' },
-  headerRow: { ko: '머리글 행입니다. 이 행을 삭제해 주세요.', en: 'This row contains headers. Remove it.' },
+  headerRow: { ko: '머리글 낱말이 든 행입니다. 그 셀을 고치거나 행을 삭제해 주세요. 머리글 낱말과 같은 실제 이름은 CSV 파일로 가져오세요.', en: 'This row contains a header word. Change that cell or remove the row. To import a real name identical to a header word, use a CSV file.' },
   unknownHeader: { ko: '‘{cell}’에 해당하는 열이 없습니다. 머리글을 확인해 주세요.', en: 'No column matches “{cell}”. Check the headers.' },
   duplicateHeader: { ko: '‘{cell}’에 해당하는 열이 이미 지정됐습니다. 머리글을 확인해 주세요.', en: 'The column for “{cell}” is already mapped. Check the headers.' },
   missingHeader: { ko: '‘{cell}’ 머리글이 없습니다.', en: 'The required header “{cell}” is missing.' },
@@ -46,7 +46,9 @@ export type PastedRowsInputProps<Value = string> = {
   columns: readonly PastedRowsColumn<Value>[];
   /**
    * Aliases the grid cannot map. Pasting one in the first row or as a single cell is refused with message(header).
-   * These aliases join all column aliases in header-row validation, regardless of column order.
+   * These aliases join all column aliases and labels in the header vocabulary.
+   * Any non-empty cell key (NFKC + trim, case-sensitive) in that vocabulary makes its row invalid.
+   * The row error points to the first matching cell.
    */
   unsupportedHeaders?: { aliases: readonly string[]; message(header: string): string };
   maxRows: number;
@@ -94,14 +96,10 @@ function mapHeader(cells: readonly string[], columns: readonly PastedRowsColumn<
 }
 
 function headerCellIndex(cells: readonly string[], vocabulary: ReadonlySet<string>): number {
-  let first = -1;
-  for (const [column, cell] of cells.entries()) {
+  return cells.findIndex(cell => {
     const key = headerKey(cell ?? '');
-    if (key === '') continue;
-    if (!vocabulary.has(key)) return -1;
-    if (first === -1) first = column;
-  }
-  return first;
+    return key !== '' && vocabulary.has(key);
+  });
 }
 
 function inspect<Value>(

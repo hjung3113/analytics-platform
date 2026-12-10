@@ -169,10 +169,61 @@ describe('grid header vocabulary', () => {
 
     const first = screen.getByRole('textbox', { name: '1 · Sample' });
     fireEvent.change(first, { target: { value: 'sample_count' } });
-    expect(first).toHaveAccessibleDescription('머리글 행입니다. 이 행을 삭제해 주세요.');
+    expect(first).toHaveAccessibleDescription('머리글 낱말이 든 행입니다. 그 셀을 고치거나 행을 삭제해 주세요. 머리글 낱말과 같은 실제 이름은 CSV 파일로 가져오세요.');
     expect(onChange).toHaveBeenLastCalledWith([], [
-      { row: 1, column: 0, message: '머리글 행입니다. 이 행을 삭제해 주세요.' },
+      { row: 1, column: 0, message: '머리글 낱말이 든 행입니다. 그 셀을 고치거나 행을 삭제해 주세요. 머리글 낱말과 같은 실제 이름은 CSV 파일로 가져오세요.' },
     ]);
+  });
+
+  const mixedRowMessage = '머리글 낱말이 든 행입니다. 그 셀을 고치거나 행을 삭제해 주세요. 머리글 낱말과 같은 실제 이름은 CSV 파일로 가져오세요.';
+
+  it.each([
+    ['a column alias', 'sample_name', {}],
+    ['an unsupported alias', 'legacy_code', { unsupportedHeaders }],
+  ] as const)('H2 rejects a mixed row containing %s', (_alias, value, props) => {
+    const onChange = vi.fn();
+    render(<PastedRowsInput columns={namedColumns} maxRows={4} initialRows={[['Keep', '2']]}
+      onChange={onChange} {...props} />, { wrapper: I18nProvider });
+    const first = screen.getByRole('textbox', { name: '1 · Sample' });
+    fireEvent.change(first, { target: { value } });
+    expect(onChange).toHaveBeenLastCalledWith([], [{ row: 1, column: 0, message: mixedRowMessage }]);
+    expect(first).toHaveAccessibleDescription(mixedRowMessage);
+  });
+
+  it('H2 rejects a repeated header merged with an untouched count', () => {
+    const onChange = vi.fn();
+    render(<PastedRowsInput columns={namedColumns} maxRows={4} initialRows={[['Old', '1'], ['Keep', '2']]}
+      onChange={onChange} />, { wrapper: I18nProvider });
+    paste(screen.getByRole('textbox', { name: '1 · Sample' }), 'Sample\nA\nsample_name');
+    expect(screen.getByRole('textbox', { name: '2 · Count' })).toHaveValue('2');
+    expect(onChange).toHaveBeenLastCalledWith([['A', 1]], [{ row: 2, column: 0, message: mixedRowMessage }]);
+  });
+
+  it('H2 reports a restored mixed row before any edit', () => {
+    const ref = createRef<PastedRowsInputHandle>();
+    render(<PastedRowsInput ref={ref} columns={namedColumns} maxRows={4} initialRows={[['sample_name', '2']]}
+      onChange={vi.fn()} />, { wrapper: I18nProvider });
+    let blocked: boolean | undefined;
+    act(() => { blocked = ref.current?.reportErrors(); });
+    expect(blocked).toBe(true);
+    const first = screen.getByRole('textbox', { name: '1 · Sample' });
+    expect(first).toHaveFocus();
+    expect(first).toHaveAccessibleDescription(mixedRowMessage);
+  });
+
+  it('H2 rejects a vocabulary cell inserted by native plain-text paste', () => {
+    const onChange = vi.fn();
+    render(<PastedRowsInput columns={namedColumns} maxRows={4} initialRows={[['Keep', '2']]}
+      onChange={onChange} unsupportedHeaders={unsupportedHeaders} />, { wrapper: I18nProvider });
+    const first = screen.getByRole('textbox', { name: '1 · Sample' });
+    fireEvent.keyDown(first, { key: 'v', shiftKey: true, ctrlKey: true });
+    const event = createEvent.paste(first, { clipboardData: { getData: () => 'legacy_code' } });
+    fireEvent(first, event);
+    expect(event.defaultPrevented).toBe(false);
+    // jsdom dispatches the paste event without performing the browser's insertion.
+    fireEvent.input(first, { target: { value: 'legacy_code' } });
+    expect(onChange).toHaveBeenLastCalledWith([], [{ row: 1, column: 0, message: mixedRowMessage }]);
+    expect(first).toHaveAccessibleDescription(mixedRowMessage);
   });
 });
 
@@ -254,9 +305,9 @@ describe('declared headers', () => {
     paste(first, 'Sample\tCount\nA\t2\nsample_name\tsample_count\nB\t3');
     const headerCell = screen.getByRole('textbox', { name: '2 · Sample' });
     expect(headerCell).toHaveValue('sample_name');
-    expect(headerCell).toHaveAccessibleDescription('머리글 행입니다. 이 행을 삭제해 주세요.');
+    expect(headerCell).toHaveAccessibleDescription('머리글 낱말이 든 행입니다. 그 셀을 고치거나 행을 삭제해 주세요. 머리글 낱말과 같은 실제 이름은 CSV 파일로 가져오세요.');
     expect(onChange).toHaveBeenLastCalledWith([['A', 2], ['B', 3]], [
-      { row: 2, column: 0, message: '머리글 행입니다. 이 행을 삭제해 주세요.' },
+      { row: 2, column: 0, message: '머리글 낱말이 든 행입니다. 그 셀을 고치거나 행을 삭제해 주세요. 머리글 낱말과 같은 실제 이름은 CSV 파일로 가져오세요.' },
     ]);
     expect(onDraftChange).toHaveBeenLastCalledWith([['A', '2'], ['sample_name', 'sample_count'], ['B', '3']]);
   });
@@ -267,7 +318,7 @@ describe('declared headers', () => {
     expect(screen.getByRole('textbox', { name: '2 · Sample' })).toBeInvalid();
     fireEvent.change(screen.getByRole('textbox', { name: '1 · Count' }), { target: { value: '' } });
     fireEvent.change(first, { target: { value: 'Sample' } });
-    expect(first).toHaveAccessibleDescription('머리글 행입니다. 이 행을 삭제해 주세요.');
+    expect(first).toHaveAccessibleDescription('머리글 낱말이 든 행입니다. 그 셀을 고치거나 행을 삭제해 주세요. 머리글 낱말과 같은 실제 이름은 CSV 파일로 가져오세요.');
     expect(onChange.mock.lastCall?.[0]).toEqual([]);
     expect(onDraftChange).toHaveBeenLastCalledWith([['Sample', ''], ['sample_name', 'sample_count']]);
   });

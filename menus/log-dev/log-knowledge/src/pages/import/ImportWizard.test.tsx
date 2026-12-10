@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, createEvent, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { stubCompactTableGeometry } from '@ap/components/testing';
 import { testAdapter, testSession } from '@ap/kernel/testing';
 import { type ActionResponse, type ApiResponse, type MenuAction, type MenuQuery } from '@ap/contracts';
@@ -513,6 +513,16 @@ describe('importPaste input', () => {
   const capRows = Array.from({ length: 1000 }, (_, index) => `Maker\tEtch\tModel ${index + 1}`).join('\n');
   const unchanged = ['Keep Maker', 'Etch', 'Keep Model'];
   const csvText = '\uFEFFmodel_name,vendor_name,process_names\r\n"File, Model",File Maker,"Etch, CMP"\r\n';
+  const mixedRowMessage = '머리글 낱말이 든 행입니다. 그 셀을 고치거나 행을 삭제해 주세요. 머리글 낱말과 같은 실제 이름은 CSV 파일로 가져오세요.';
+  const mixedRow = 'Keep Maker\tETCH\tmodel_code';
+
+  async function expectBlockedGrid(expected: string[]) {
+    expect(gridValues()).toEqual(expected);
+    await act(async () => { fireEvent.click(screen.getByRole('button', { name: '검사' })); });
+    expect(calls).toEqual([]);
+    expect(gridValues()).toEqual(expected);
+    expect(screen.getByText(mixedRowMessage)).toBeTruthy();
+  }
 
   beforeEach(async () => {
     open();
@@ -578,7 +588,7 @@ describe('importPaste input', () => {
     header.forEach((value, index) => fireEvent.change(cells[index]!, { target: { value } }));
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '검사' })); });
     expect(calls).toEqual([]);
-    expect(screen.getByText('머리글 행입니다. 이 행을 삭제해 주세요.')).toBeTruthy();
+    expect(screen.getByText('머리글 낱말이 든 행입니다. 그 셀을 고치거나 행을 삭제해 주세요. 머리글 낱말과 같은 실제 이름은 CSV 파일로 가져오세요.')).toBeTruthy();
     expect(document.activeElement).toBe(cells[0]);
     expect(gridValues()).toEqual(header);
   });
@@ -596,8 +606,49 @@ describe('importPaste input', () => {
     expect(before).toEqual(['Maker', 'Etch', 'Model', 'vendor_name', 'process_names', 'model_name', 'Maker', 'CMP', 'Other']);
     await act(async () => { fireEvent.click(screen.getByRole('button', { name: '검사' })); });
     expect(calls).toEqual([]);
-    expect(screen.getByText('머리글 행입니다. 이 행을 삭제해 주세요.')).toBeTruthy();
+    expect(screen.getByText('머리글 낱말이 든 행입니다. 그 셀을 고치거나 행을 삭제해 주세요. 머리글 낱말과 같은 실제 이름은 CSV 파일로 가져오세요.')).toBeTruthy();
     expect(gridValues()).toEqual(before);
+  });
+
+  it('H2 blocks two-column repeated headers merged with a saved process cell', async () => {
+    fireEvent.click(screen.getByRole('button', { name: '행 추가' }));
+    fireEvent.change(screen.getByRole('textbox', { name: '2 · 공정명' }), { target: { value: 'ETCH' } });
+    await fillGrid('vendor_name\tmodel_name\nMaker\tModel\nvendor_name\tmodel_name');
+    await expectBlockedGrid(['Maker', '', 'Model', 'vendor_name', 'ETCH', 'model_name']);
+  });
+
+  it('H2 blocks a mixed code-header row below a data row', async () => {
+    await fillGrid(`${row}\nvendor_code\tNotes\tmodel_code`);
+    await expectBlockedGrid(['Maker', 'Etch', 'Model', 'vendor_code', 'Notes', 'model_code']);
+  });
+
+  it('H2 blocks a directly typed header word in a data row', async () => {
+    await fillGrid('Keep Maker\tETCH\tKeep Model');
+    const model = screen.getByRole('textbox', { name: '1 · 모델명' });
+    fireEvent.change(model, { target: { value: 'model_code' } });
+    await expectBlockedGrid(mixedRow.split('\t'));
+  });
+
+  it('H2 blocks a restored mixed draft before any edit', async () => {
+    await fillGrid('Keep Maker\tETCH\tKeep Model');
+    fireEvent.change(screen.getByRole('textbox', { name: '1 · 모델명' }), { target: { value: 'model_code' } });
+    expect(savedDraft()?.rows).toEqual([mixedRow.split('\t')]);
+    cleanup();
+    open();
+    fireEvent.click(await screen.findByRole('button', { name: '가져오기' }, slow));
+    await expectBlockedGrid(mixedRow.split('\t'));
+  });
+
+  it('H2 blocks a header word inserted by native plain-text paste', async () => {
+    await fillGrid('Keep Maker\tETCH\tKeep Model');
+    const model = screen.getByRole('textbox', { name: '1 · 모델명' });
+    fireEvent.keyDown(model, { key: 'v', shiftKey: true, metaKey: true });
+    const event = createEvent.paste(model, { clipboardData: { getData: () => 'model_code' } });
+    fireEvent(model, event);
+    expect(event.defaultPrevented).toBe(false);
+    // jsdom dispatches the paste event without performing the browser's insertion.
+    fireEvent.input(model, { target: { value: 'model_code' } });
+    await expectBlockedGrid(mixedRow.split('\t'));
   });
 
   it.each([

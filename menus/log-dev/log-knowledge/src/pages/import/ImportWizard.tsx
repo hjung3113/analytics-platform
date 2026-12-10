@@ -178,7 +178,7 @@ function ImportWizardFor({ owner, onExit }: { owner: ImportDraftOwner; onExit: (
 
   const submit = async () => {
     if (busy || resume !== null) return;
-    if (!file && pasteGrid.current?.reportErrors()) return;
+    if (!file && pasteGrid.current?.reportErrors() !== false) return;
     const text = file ? file.text : gridText(rows);
     if (!file && text === '') {
       pasteGrid.current?.focusFirstCell();

@@ -214,9 +214,9 @@ it('keeps blocking checks for an English header row after switching languages', 
   const switchLanguage = screen.getByRole('button', { name: 'Change language' });
 
   const checks = [
-    ['Check', '2 · Maker name', 'This row contains headers. Remove it.'],
-    ['검사', '2 · 설비사명', '머리글 행입니다. 이 행을 삭제해 주세요.'],
-    ['Check', '2 · Maker name', 'This row contains headers. Remove it.'],
+    ['Check', '2 · Maker name', 'This row contains a header word. Change that cell or remove the row. To import a real name identical to a header word, use a CSV file.'],
+    ['검사', '2 · 설비사명', '머리글 낱말이 든 행입니다. 그 셀을 고치거나 행을 삭제해 주세요. 머리글 낱말과 같은 실제 이름은 CSV 파일로 가져오세요.'],
+    ['Check', '2 · Maker name', 'This row contains a header word. Change that cell or remove the row. To import a real name identical to a header word, use a CSV file.'],
   ] as const;
   for (const [index, [check, cell, error]] of checks.entries()) {
     if (index > 0) fireEvent.click(switchLanguage);
