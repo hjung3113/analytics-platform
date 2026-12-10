@@ -6,6 +6,9 @@ import { catalogMessages, commonMessages, importMessages, itemBadgeMessages, mod
  */
 import { type ActionResult, type ApiResponse, type ColumnFilter, type FieldError, type Text, isAnswered } from '@ap/contracts';
 import type { Lang } from '@ap/kernel';
+import type { PastedRowsColumn } from '@ap/components';
+import { MODEL_GRID_LABELS, MODEL_HEADER_ALIASES, MODEL_TEMPLATE_COLUMNS, MODEL_UNSUPPORTED_GRID_HEADERS } from '../../importTemplate';
+import type { ImportRows } from './importDraft';
 import type { ImportApplyCounts, ImportApplyResult, ImportApplyStatus, ImportDetail, ImportJobStatus, ImportPlanState, ImportResolveInput, ImportRowView, ImportStepResult } from '../../endpoints';
 
 export const PASTE_ROW_LIMIT = 1000;
@@ -13,13 +16,39 @@ export const DETAIL_PAGE_SIZE = 200;
 export const RESOLVE_BATCH = 500;
 export const BUSY_WAIT_MS = 2000;
 export const BUSY_TRIES = 30;
-export const importHeaders = (lang: Lang = 'ko'): readonly string[] => [
-  importMessages.makerHeader[lang], importMessages.processHeader[lang], importMessages.modelHeader[lang],
-];
-export const TEMPLATE_HEADER = importHeaders('ko').join('\t');
-export const EXAMPLE = {
-  rows: [['Alpha Semicap', 'Etch, Deposition', 'Alpha 300'], ['Beta Systems', 'Planarization', 'Beta 40']],
-} as const;
+const canonicalHeader = (field: keyof typeof MODEL_GRID_LABELS) => MODEL_HEADER_ALIASES[field][0];
+export const TEMPLATE_HEADER = MODEL_TEMPLATE_COLUMNS.map(({ field }) => canonicalHeader(field)).join('\t');
+
+export function importGridColumns(lang: Lang): readonly PastedRowsColumn[] {
+  return MODEL_TEMPLATE_COLUMNS.map(({ field, required, headerAliases }) => ({
+    label: MODEL_GRID_LABELS[field][lang],
+    required,
+    headerAliases,
+  }));
+}
+
+export const importGridUnsupportedHeaders = (lang: Lang) => ({
+  aliases: MODEL_UNSUPPORTED_GRID_HEADERS,
+  message: (header: string) => importMessages.unsupportedGridHeader(header)[lang],
+});
+
+export const importDataRows = (rows: ImportRows) => rows.filter(row => row.some(cell => cell.trim() !== ''));
+
+export function gridText(rows: ImportRows): string {
+  const data = importDataRows(rows);
+  if (data.length === 0) return '';
+
+  // Omitting the process field preserves existing links; a mapped blank cell clears them.
+  const processColumn = MODEL_TEMPLATE_COLUMNS.findIndex(({ field }) => field === 'process_names');
+  const hasProcess = data.some(row => (row[processColumn] ?? '').trim() !== '');
+  const columns = [...MODEL_TEMPLATE_COLUMNS.entries()].filter(([, column]) => column.required || hasProcess);
+  const header = columns.map(([, column]) => canonicalHeader(column.field)).join('\t');
+  const lines = data.map(row => columns.map(([index]) => {
+    const cell = row[index] ?? '';
+    return /["\t\r\n]/.test(cell) ? `"${cell.replaceAll('"', '""')}"` : cell;
+  }).join('\t'));
+  return [header, ...lines].join('\n');
+}
 
 // ---- steps ------------------------------------------------------------------------------------------------------
 
@@ -42,7 +71,7 @@ export const JOB_STATUS_COPY: Record<ImportJobStatus, Text> = {
 export const JOB_STATUS_LABEL = Object.fromEntries(Object.entries(JOB_STATUS_COPY).map(([status, text]) => [status, text.ko])) as Record<ImportJobStatus, string>;
 /** Column names as the owner's sheet writes them; the server's field ids never show. */
 export const FIELD_LABEL: Record<string, Text> = {
-  vendor_name: importMessages.makerName, vendor_code: importMessages.makerName, model_name: modelsMessages.name, model_code: modelsMessages.name, process_names: importMessages.processName, process_codes: importMessages.processName, process_name: importMessages.processName, process_code: importMessages.processName,
+  ...MODEL_GRID_LABELS, vendor_code: importMessages.makerName, model_code: modelsMessages.name, process_codes: importMessages.processName, process_name: importMessages.processName, process_code: importMessages.processName,
 };
 
 /** Row error and conflict codes of the plan (contract §Catalog import: validate, §by names). */
@@ -135,14 +164,15 @@ export function pasteRefusalText(errors: readonly FieldError[], lang: Lang = 'ko
 
 // ---- row cells ---------------------------------------------------------------------------------------------------
 
-const ALIASES = { vendor: ['vendor_name', '설비사명', '설비사', '메이커명', '메이커', '제조사'], model: ['model_name', '모델명', '모델'], process: ['process_names', '공정명', '공정'] } as const;
+const FIELD_BY_KIND = { vendor: 'vendor_name', model: 'model_name', process: 'process_names' } as const;
 const fold = (value: string): string => value.normalize('NFKC').trim().toLowerCase();
 
 /** The pasted maker / model / process text of a row: the job's own header mapping first, else the alias list. */
-export function cellOf(row: Pick<ImportRowView, 'raw'>, kind: keyof typeof ALIASES, mapping: Record<string, string> | null): string {
-  const mapped = mapping?.[ALIASES[kind][0]];
+export function cellOf(row: Pick<ImportRowView, 'raw'>, kind: keyof typeof FIELD_BY_KIND, mapping: Record<string, string> | null): string {
+  const field = FIELD_BY_KIND[kind];
+  const mapped = mapping?.[field];
   if (mapped !== undefined && mapped in row.raw) return row.raw[mapped] ?? '';
-  const names = ALIASES[kind].map(fold);
+  const names = MODEL_HEADER_ALIASES[field].map(fold);
   const header = Object.keys(row.raw).find(h => names.includes(fold(h)));
   return header === undefined ? '' : (row.raw[header] ?? '');
 }

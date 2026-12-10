@@ -21,6 +21,7 @@
     "src/modules/platform-saved-views/__tests__/text-drift.test.ts",
     "src/modules/platform-share-snapshots/__tests__/service.integration.test.ts",
     "src/modules/platform-address-states/__tests__/service.integration.test.ts",
+    "src/__tests__/modelImportContract.test.ts",
     "src/modules/log-knowledge/__tests__/catalog-menu-drift.test.ts",
     "src/modules/log-knowledge/__tests__/item-comment-activity.integration.test.ts",
     "src/modules/log-knowledge/__tests__/item-comment-references-menu-drift.test.ts",
