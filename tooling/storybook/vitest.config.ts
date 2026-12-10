@@ -1,5 +1,5 @@
 import { defineConfig } from 'vitest/config';
-import { designSources } from './.storybook/design-sources';
+import { designSources } from './.storybook/design-sources.ts';
 
 export default defineConfig({
   plugins: [designSources()],
