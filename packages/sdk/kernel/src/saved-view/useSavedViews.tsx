@@ -92,9 +92,9 @@ export type SavedViews = {
   decide: SavedViewStore['decide'];
   /** On ok: same refresh and selected-view version rule as `update`. */
   revoke: SavedViewStore['revoke'];
-  /** Groups are not views: no view-list refresh (the share picker merges the groups it made). */
+  /** Groups are not views: no view-list refresh of this hook's own (the share picker merges the groups it made); the published change still makes every active selector reread. */
   createGroup: SavedViewStore['createGroup'];
-  /** Groups are not views: no view-list refresh. */
+  /** Groups are not views: no view-list refresh of this hook's own; the published change still makes every active selector reread. */
   updateGroup: SavedViewStore['updateGroup'];
   refresh: () => void;
 };
@@ -330,6 +330,8 @@ function useSavedViewController(
   const selectionPhase = entrySnapshot.selection;
   const retry = entrySnapshot.retry;
   const sharedList = useRef<Promise<[readonly SavedViewListItem[], readonly SavedViewListItem[], string | null]> | null>(null);
+  const listChanges = enabled && readLists ? changes : undefined;
+  const listRevision = useSyncExternalStore(listChanges?.subscribe ?? NOOP_SUBSCRIBE, listChanges?.snapshot ?? ZERO_SNAPSHOT, ZERO_SNAPSHOT);
   useEffect(() => {
     if (!enabled || !readLists) return;
     let cancelled = false;
@@ -344,7 +346,7 @@ function useSavedViewController(
       setData({ gen, tick, status: 'unavailable', menuViews: NO_ITEMS, conditionSets: NO_ITEMS, defaultId: null });
     });
     return () => { cancelled = true; sharedList.current = null; };
-  }, [enabled, readLists, store, userId, menuId, gen, tick, readDefault]);
+  }, [enabled, readLists, store, userId, menuId, gen, tick, readDefault, listRevision]);
   useLayoutEffect(() => {
     live.current = { gen, host, entryKey, materialize, explicitEntry, t, selectedId, selectedVersion: selected?.view.version ?? null };
     // A replacement adapter supplies a different revision counter.

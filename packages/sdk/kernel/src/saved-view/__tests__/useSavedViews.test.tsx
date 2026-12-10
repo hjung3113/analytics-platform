@@ -106,6 +106,48 @@ describe('saved-view deletion receipts', () => {
     expect(screen.getByLabelText('saved-view revision')).toHaveTextContent('1');
   });
 
+  it.each(['restore', 'remove'] as const)('refreshes a replacement selector after a confirmed %s', async operation => {
+    const target = viewOf({ id: 'target', kind: 'menu-view', menuId: 'home', menuSchemaVersion: 1 });
+    const removing = operation === 'remove';
+    const store = createFakeStore(removing ? [L1, target] : [L1]);
+    store.restore = async () => {
+      store.rows.set(target.id, { ...target, version: 3 });
+      return { ok: true, value: { id: target.id, version: 3, notRestored: 0 } };
+    };
+    const adapter = testAdapter({ session: () => session });
+    function Replacement() {
+      useSavedViewSupport(support);
+      const { status, menuViews, selected } = useSavedViews();
+      return <>
+        <output aria-label="replacement list">{status === 'ready' ? menuViews.length : status}</output>
+        <output aria-label="replacement selection">{selected?.view.id}</output>
+        <ul>{menuViews.map(item => item.denied ? null : <li key={item.view.id}>{item.view.id}</li>)}</ul>
+      </>;
+    }
+    const tree = (initiator: boolean, replacement: boolean) => <I18nProvider>
+      <PlatformProvider registry={registry} adapter={adapter} savedViews={store}>
+        {initiator && <Probe />}{replacement && <Replacement />}
+      </PlatformProvider>
+    </I18nProvider>;
+    window.history.replaceState(null, '', `/${query(['L1'])}`);
+    window.sessionStorage.setItem(KEY, L1.id);
+    const mounted = render(tree(true, false));
+    await waitFor(() => expect(views.status).toBe('ready'));
+    const { remove, restore } = views;
+    mounted.rerender(tree(removing, true));
+    await waitFor(() => expect(screen.getByLabelText('replacement list')).toHaveTextContent(removing ? '1' : '0'));
+    expect(screen.getByLabelText('replacement selection')).toHaveTextContent(L1.id);
+
+    await act(async () => {
+      const result = removing ? await remove(target.id) : await restore(target.id, options);
+      expect(result.ok).toBe(true);
+    });
+
+    if (removing) expect(screen.queryByText(target.id)).toBeNull();
+    else expect(screen.getByText(target.id)).toBeInTheDocument();
+    expect(screen.getByLabelText('replacement selection')).toHaveTextContent(L1.id);
+  });
+
   it('returns unavailable if the store has no restore capability', async () => {
     mount(createFakeStore([]));
     await waitFor(() => expect(views.status).toBe('ready'));
@@ -1885,7 +1927,7 @@ it.each(entryWriteNames.flatMap(name => (['forbidden', 'unavailable', 'invalid']
   await act(async () => {});
   expect(listCount(store)).toBe(before);
 });
-it.each(['createGroup', 'updateGroup'] as const)('%s does not refresh the view list', async name => {
+it.each(['createGroup', 'updateGroup'] as const)('%s refreshes the view list through the Provider revision', async name => {
   const store = createFakeStore([L1]);
   stub(store, name, async () => ({ ok: true, value: { group: { id: 'g1' } } }));
   mount(store, `/${query(['L1'])}`);
@@ -1893,7 +1935,7 @@ it.each(['createGroup', 'updateGroup'] as const)('%s does not refresh the view l
   const before = listCount(store);
   await act(async () => { await call(name); });
   await act(async () => {});
-  expect(listCount(store)).toBe(before);
+  expect(listCount(store)).toBe(before + 2);
 });
 it.each(entryWriteNames)('a late %s result after the generation changed is returned as is but refreshes and selects nothing', async name => {
   const store = createFakeStore([L1]);
