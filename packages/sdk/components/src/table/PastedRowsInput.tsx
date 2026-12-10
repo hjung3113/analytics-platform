@@ -44,7 +44,10 @@ export type PastedRowsInputHandle = {
 export type PastedRowsInputProps<Value = string> = {
   ref?: Ref<PastedRowsInputHandle>;
   columns: readonly PastedRowsColumn<Value>[];
-  /** Headers from a wider schema that the grid cannot map. Rows of recognized aliases are errors regardless of column order. */
+  /**
+   * Aliases the grid cannot map. Pasting one in the first row or as a single cell is refused with message(header).
+   * These aliases join all column aliases in header-row validation, regardless of column order.
+   */
   unsupportedHeaders?: { aliases: readonly string[]; message(header: string): string };
   maxRows: number;
   label?: string;
@@ -69,7 +72,7 @@ const headerKey = (cell: string) => cell.normalize('NFKC').trim();
 type HeaderAliases = {
   columns: AliasSets;
   unsupported: ReadonlySet<string>;
-  all: ReadonlySet<string> | null;
+  all: ReadonlySet<string>;
 };
 
 function mapHeader(cells: readonly string[], columns: readonly PastedRowsColumn<unknown>[], aliases: AliasSets): Header {
@@ -90,12 +93,12 @@ function mapHeader(cells: readonly string[], columns: readonly PastedRowsColumn<
   return { kind: 'mapped', sources };
 }
 
-function headerCellIndex(cells: readonly string[], aliases: HeaderAliases): number {
+function headerCellIndex(cells: readonly string[], vocabulary: ReadonlySet<string>): number {
   let first = -1;
   for (const [column, cell] of cells.entries()) {
     const key = headerKey(cell ?? '');
     if (key === '') continue;
-    if (!(aliases.all ?? aliases.columns[column])?.has(key)) return -1;
+    if (!vocabulary.has(key)) return -1;
     if (first === -1) first = column;
   }
   return first;
@@ -104,7 +107,7 @@ function headerCellIndex(cells: readonly string[], aliases: HeaderAliases): numb
 function inspect<Value>(
   rows: readonly DraftRow[],
   columns: readonly PastedRowsColumn<Value>[],
-  aliases: HeaderAliases | null,
+  vocabulary: ReadonlySet<string> | undefined,
   t: ReturnType<typeof useMessages<keyof typeof messages>>,
 ) {
   const errors: PastedRowError[] = [];
@@ -113,7 +116,7 @@ function inspect<Value>(
     const values: (Value | string)[] = [];
     const before = errors.length;
     if (row.cells.length === 0) continue;
-    const headerCell = aliases ? headerCellIndex(row.cells, aliases) : -1;
+    const headerCell = vocabulary ? headerCellIndex(row.cells, vocabulary) : -1;
     if (headerCell >= 0) {
       errors.push({ row: index + 1, column: headerCell, message: t('headerRow') });
       continue;
@@ -152,10 +155,10 @@ export function PastedRowsInput<Value = string>({
     if (!unsupportedAliases?.length && !columns.some(column => column.headerAliases !== undefined)) return null;
     const byColumn = columns.map(column => new Set([column.label, ...(column.headerAliases ?? [])].map(headerKey)));
     const unsupported = new Set((unsupportedAliases ?? []).map(headerKey).filter(Boolean));
-    const all = unsupported.size > 0 ? new Set([...unsupported, ...byColumn.flatMap(names => [...names])]) : null;
+    const all = new Set([...unsupported, ...byColumn.flatMap(names => [...names])]);
     return { columns: byColumn, unsupported, all };
   }, [columns, unsupportedAliases]);
-  const { errors } = inspect(rows, columns, aliases, t);
+  const { errors } = inspect(rows, columns, aliases?.all, t);
   const errorsByRow = new Map<number, PastedRowError[]>();
   for (const error of errors) {
     const existing = errorsByRow.get(error.row);
@@ -185,7 +188,7 @@ export function PastedRowsInput<Value = string>({
   function update(next: DraftRow[]) {
     setNotice(null);
     setRows(next);
-    const result = inspect(next, columns, aliases, t);
+    const result = inspect(next, columns, aliases?.all, t);
     onChange(result.valid, result.errors);
     onDraftChange?.(next.map(row => Array.from(row.cells, cell => cell ?? '')));
   }

@@ -1,6 +1,6 @@
 import { I18nProvider } from '@ap/kernel';
 import { createRef, useState } from 'react';
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { act, cleanup, createEvent, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PastedRowsInput, type PastedRowError, type PastedRowsInputHandle } from '../PastedRowsInput';
 
@@ -123,6 +123,56 @@ describe('PastedRowsInput', () => {
     fireEvent.keyUp(first, { key: 'v' });
     paste(first, 'A\t1');
     expect(onChange).toHaveBeenLastCalledWith([['A', 1]], []);
+  });
+});
+
+describe('grid header vocabulary', () => {
+  const unsupportedHeaders = {
+    aliases: ['legacy_code'],
+    message: (header: string) => `Open the file to import "${header}".`,
+  };
+
+  it.each([
+    ['range', 'Sample\tlegacy_code\nReplace\t42'],
+    ['single plain cell', 'legacy_code'],
+  ])('refuses an unsupported header pasted as a %s', (_format, text) => {
+    const ref = createRef<PastedRowsInputHandle>();
+    const onChange = vi.fn();
+    const onDraftChange = vi.fn();
+    render(<PastedRowsInput ref={ref} columns={namedColumns} maxRows={4} onChange={onChange}
+      onDraftChange={onDraftChange} initialRows={[['Keep', '2']]} unsupportedHeaders={unsupportedHeaders}
+    />, { wrapper: I18nProvider });
+
+    const first = screen.getByRole('textbox', { name: '1 · Sample' });
+    const event = createEvent.paste(first, { clipboardData: { getData: (type: string) => type === 'text/plain' ? text : '' } });
+    fireEvent(first, event);
+
+    expect(screen.getByRole('status').textContent).toBe('Open the file to import "legacy_code".');
+    expect(event.defaultPrevented).toBe(true);
+    expect(first).toHaveValue('Keep');
+    expect(screen.getByRole('textbox', { name: '1 · Count' })).toHaveValue('2');
+    expect(screen.getAllByRole('textbox')).toHaveLength(2);
+    expect(onChange).not.toHaveBeenCalled();
+    expect(onDraftChange).not.toHaveBeenCalled();
+    let blocked: boolean | undefined;
+    act(() => { blocked = ref.current?.reportErrors(); });
+    expect(blocked).toBe(true);
+  });
+
+  it.each([
+    { vocabulary: 'column aliases alone', secondCell: 'sample_name', props: {} },
+    { vocabulary: 'column and unsupported aliases', secondCell: 'legacy_code', props: { unsupportedHeaders } },
+  ])('reports a reordered row made of $vocabulary as a header row', ({ secondCell, props }) => {
+    const onChange = vi.fn();
+    render(<PastedRowsInput columns={namedColumns} maxRows={4} initialRows={[['Keep', secondCell]]}
+      onChange={onChange} {...props} />, { wrapper: I18nProvider });
+
+    const first = screen.getByRole('textbox', { name: '1 · Sample' });
+    fireEvent.change(first, { target: { value: 'sample_count' } });
+    expect(first).toHaveAccessibleDescription('머리글 행입니다. 이 행을 삭제해 주세요.');
+    expect(onChange).toHaveBeenLastCalledWith([], [
+      { row: 1, column: 0, message: '머리글 행입니다. 이 행을 삭제해 주세요.' },
+    ]);
   });
 });
 
