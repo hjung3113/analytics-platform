@@ -4,10 +4,10 @@ import { evidence } from './support';
 test.describe('상세 서랍 Tab 순서 (06 §13, #3991)', () => {
   test('툴팁이 사라져도 Tab 순서가 이어진다', async ({ page }, testInfo) => {
     await page.goto('/mars/equipment-master?v=1&scopeId=MEM');
-    const opener = page.getByRole('row').filter({ has: page.getByRole('button', { name: /보기$/ }) }).first().getByRole('button', { name: /보기$/ });
+    const opener = page.getByRole('row').getByRole('button', { name: /보기$/ }).first();
     await expect(opener).toBeVisible();
     // Open the detail by keyboard only, so no pointer ever touched the drawer.
-    for (let attempt = 0; attempt < 100 && !(await opener.evaluate(node => node === document.activeElement)); attempt++) await page.keyboard.press('Tab');
+    for (let attempt = 0; attempt < 300 && !(await opener.evaluate(node => node === document.activeElement)); attempt++) await page.keyboard.press('Tab');
     await expect(opener).toBeFocused();
     await page.keyboard.press('Enter');
     const drawer = page.getByRole('complementary', { name: '상세 패널' }).getByRole('dialog');

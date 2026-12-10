@@ -161,8 +161,8 @@ function DetailContent({ identity, focusOnOpen, host, superseded, id: recordId, 
     setTimeout(() => {
       if (document.activeElement !== previousFocus && document.activeElement !== document.body) return;
       const target = listFocusRef?.current;
-      if (target?.isConnected && !target.closest('[hidden], [inert], [aria-hidden="true"]')) {
-        target.focus({ preventScroll: true });
+      if (canHoldFocus(target ?? null)) {
+        target?.focus({ preventScroll: true });
       }
     }, 0);
   }, [isInList, listClosedMessage, listFocusRef, missing, onListLeave, pausedNow, platform, superseded]);
@@ -268,9 +268,15 @@ function DetailContent({ identity, focusOnOpen, host, superseded, id: recordId, 
       const target = panel.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]') ?? panel.current;
       target?.focus({ preventScroll: true });
     };
+    const node = panel.current;
+    if (!node) return;
+    // Capture on the panel runs before the control's own `blur` listeners, which may remove DOM (an editor closing, a
+    // floating menu) and so wake the observer before React sees `focusout`. React's `onBlur` still covers portaled dialogs.
+    const noteMove = (e: FocusEvent) => { movingTo.current = e.relatedTarget instanceof HTMLElement ? e.relatedTarget : null; };
+    node.addEventListener('blur', noteMove, true);
     const observer = new MutationObserver(restore);
-    if (panel.current) observer.observe(panel.current, { childList: true, subtree: true });
-    return () => { observer.disconnect(); };
+    observer.observe(node, { childList: true, subtree: true });
+    return () => { node.removeEventListener('blur', noteMove, true); observer.disconnect(); };
   }, []);
   const heading = fullPageHref && title != null
     ? <PlatformLink href={fullPageHref} className={cn(titleLines === 1 && 'block truncate', 'rounded-sm hover:underline focus-visible:-outline-offset-2')}>{title}</PlatformLink>

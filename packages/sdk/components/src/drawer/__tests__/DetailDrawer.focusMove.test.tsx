@@ -40,6 +40,18 @@ function TooltipTrigger({ gone = false }: { gone?: boolean }) {
   </>;
 }
 
+/** A control that removes itself in its own native `blur` listener, like an inline editor or an editor menu. */
+function SelfRemovingControl() {
+  return <span ref={host => {
+    if (!host) return undefined;
+    const button = document.createElement('button');
+    button.textContent = '임시 편집';
+    button.addEventListener('blur', () => { button.remove(); });
+    host.append(button);
+    return () => { host.replaceChildren(); };
+  }} />;
+}
+
 /**
  * jsdom moves focus in one synchronous step, so the observer never sees the moment between the outgoing
  * blur and the incoming focus. Model it: from here on `document.activeElement` reads `body` until restored.
@@ -64,6 +76,24 @@ describe('DetailDrawer focus recovery during a focus move (#3991)', () => {
     await act(async () => { await Promise.resolve(); });
     between.mockRestore();
     // The browser was taking focus to `next`; the drawer must not have taken it.
+    expect(document.activeElement).not.toBe(dialog);
+  });
+
+  it('keeps the move when the outgoing control removes itself in a native blur listener', async () => {
+    render(tree(<DetailDrawer id="EQ1" title="Lithius-Pro" onClose={() => {}}
+      tabs={[{ id: 'a', label: '속성', content: <><SelfRemovingControl /><button type="button">다음</button></> }]} />));
+    const dialog = await screen.findByRole('dialog');
+    const leaving = within(dialog).getByRole('button', { name: '임시 편집' });
+    fireEvent.focus(leaving);
+
+    const between = focusIsBetweenControls();
+    // A bare `blur`: the browser runs the control's own listener and the observer before it sends `focusout`.
+    await act(async () => {
+      leaving.dispatchEvent(new FocusEvent('blur', { relatedTarget: within(dialog).getByRole('button', { name: '다음' }) }));
+      await Promise.resolve();
+    });
+    between.mockRestore();
+    expect(within(dialog).queryByRole('button', { name: '임시 편집' })).toBeNull();
     expect(document.activeElement).not.toBe(dialog);
   });
 
