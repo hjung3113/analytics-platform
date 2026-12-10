@@ -86,7 +86,7 @@ function batchFileLimit(limit: number | undefined): number {
 export function FileAttachButton(props: FileAttachButtonProps) {
   const { adapter, isCurrentGeneration } = useHostPlatform();
   const screen = useScreenIdentity();
-  const key = JSON.stringify([screen, props.generation, props.profile]);
+  const key = JSON.stringify([screen, props.generation, props.profile, props.accept, !!props.dropZone]);
   return <FileUploadSession key={key} {...props} adapter={adapter} isCurrentGeneration={isCurrentGeneration} />;
 }
 

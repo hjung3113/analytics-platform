@@ -477,6 +477,48 @@ describe('FileAttachButton drop zone', () => {
     expect(onUploaded).toHaveBeenCalledTimes(3);
   });
 
+  it.each(['failed', 'pending'] as const)('discards a %s picker upload when the allowed suffixes change', async state => {
+    const pending = pendingUpload();
+    const uploadFile = vi.fn((_input: UploadFileInput, _signal?: AbortSignal) => pending.promise);
+    const onUploaded = vi.fn();
+    const { rerender } = renderWithPorts(attachment({ onUploaded }), { uploadFile });
+    const file = makeFile();
+    pick(file);
+    expect(screen.getByText(file.name)).toBeVisible();
+    if (state === 'failed') {
+      await act(async () => pending.resolve(failure));
+      expect(screen.getByRole('button', { name: '다시 시도' })).toBeVisible();
+    }
+
+    rerender(attachment({ accept: ['.batch.json'], onUploaded }));
+    if (state === 'pending') {
+      expect(uploadFile.mock.calls[0]![1]?.aborted).toBe(true);
+      await act(async () => pending.resolve(success));
+    }
+    expect(screen.queryByText(file.name)).toBeNull();
+    expect(screen.queryByRole('button', { name: '다시 시도' })).toBeNull();
+    expect(uploadFile).toHaveBeenCalledOnce();
+    expect(onUploaded).not.toHaveBeenCalled();
+  });
+
+  it('aborts picker uploads before starting a two-slot drop-zone session', () => {
+    const pending = pendingUpload();
+    const uploadFile = vi.fn((_input: UploadFileInput, _signal?: AbortSignal) => pending.promise);
+    const { rerender } = renderWithPorts(attachment({ multiple: true }), { uploadFile });
+    pick(makeFile('picker-a.csv'), makeFile('picker-b.csv'));
+    expect(uploadFile.mock.calls.map(([, signal]) => signal?.aborted)).toEqual([false, false]);
+
+    rerender(attachment({ multiple: true, dropZone: {} }));
+    expect(uploadFile.mock.calls.map(([, signal]) => signal?.aborted)).toEqual([true, true]);
+    expect(screen.queryByRole('list')).toBeNull();
+
+    pick(makeFile('zone-a.csv'), makeFile('zone-b.csv'), makeFile('waiting.csv'));
+    expect(uploadFile.mock.calls.slice(2).map(([input]) => input.name)).toEqual(['zone-a.csv', 'zone-b.csv']);
+    expect(uploadFile.mock.calls.filter(([, signal]) => signal?.aborted === false)).toHaveLength(2);
+    const waiting = screen.getByText('waiting.csv').closest('li')!;
+    expect(within(waiting).getByText('업로드 대기 중')).toBeVisible();
+  });
+
   it('applies changed intake limits to new picks while an accepted upload finishes', async () => {
     const pending = pendingUpload();
     const uploadFile = vi.fn((_input: UploadFileInput, _signal?: AbortSignal) => pending.promise);
@@ -484,9 +526,11 @@ describe('FileAttachButton drop zone', () => {
     const onFiles = vi.fn();
     const { rerender } = renderWithPorts(attachment({ dropZone: {}, onUploaded }), { uploadFile });
     pick(makeFile('active.csv'));
+    const active = screen.getByText('active.csv');
 
     rerender(attachment({ dropZone: { maxFiles: 0, maxFileBytes: 4, onFiles }, onUploaded }));
     expect(uploadFile.mock.calls[0]![1]?.aborted).toBe(false);
+    expect(screen.getByText('active.csv')).toBe(active);
     expect(screen.getByText('active.csv')).toBeVisible();
     const refused = makeFile('refused.csv');
     pick(refused);
