@@ -10,7 +10,7 @@ import { COMPONENTS_MESSAGES } from '../messages';
 import { drillDestinationOf, focusPageFallback, paneRootOf, requestReturnFocus } from '../state/pageFocus';
 import { useDetachFocusFallback } from '../state/useDetachFocusFallback';
 import { StateMessage } from '../StateView';
-import { useWorkspaceEdgeSlotHost } from '../workspace/edgeSlot';
+import { WorkspaceEdgeSlotContext, useWorkspaceEdgeSlotHost } from '../workspace/edgeSlot';
 
 /** One sibling choice. `hint` is already display text; this layer does not know the domain. */
 export type DrillSibling = { value: string; hint?: string };
@@ -107,24 +107,23 @@ function DrillStep({ name, step, stepValueText, current, options, onSelectStep, 
  * Path bar for the current menu's drill (06 §12.7, ADR-0025). Nothing at depth 0.
  * Five or more chips (depth 4+) collapse to All, a middle-step menu, and the last two chips.
  */
-export function DrillPath(props: DrillPathProps & {
-  /** Internal to this package: the end of the path row (a workspace's top chips, #3999). Depth 0 shows it alone. */
-  trailing?: ReactNode;
-}) {
-  const { siblings, summary, trailing } = props;
+export function DrillPath(props: DrillPathProps): import("react").JSX.Element | null {
+  return <DrillPathRow {...props} />;
+}
+
+function DrillPathRow(props: DrillPathProps & { edgeSlot?: Pick<ReturnType<typeof useWorkspaceEdgeSlotHost>, 'hasChips' | 'setHost'> }) {
+  const { siblings, summary, edgeSlot } = props;
   const drill = useDrill();
   const { route } = usePlatform();
   const { t, tx, lang } = useI18n();
   const m = useMessages(COMPONENTS_MESSAGES);
   const wentUp = useRef(false);
   const nav = useRef<HTMLElement>(null);
-  const hasSummary = !(summary === undefined || summary === null || summary === false);
-  // The end takes what is left after the path: basis 0 keeps the width with the path, which wraps as before.
-  const end = trailing && <div data-drill-path-end className={hasSummary ? 'flex min-w-0 flex-1 basis-48 items-center gap-3' : 'flex min-w-0 flex-1 basis-0 items-center justify-end'}>
-    {hasSummary && <div title={typeof summary === 'string' ? summary : undefined} className="min-w-0 flex-1 truncate text-xs text-text-secondary">{summary}</div>}
-    {trailing}
-  </div>;
-  if (drill.depth === 0) return end;
+  const hasPath = drill.depth > 0;
+  const hasSummary = hasPath && !(summary === undefined || summary === null || summary === false);
+  const hasChips = edgeSlot?.hasChips === true;
+  const wrapSummary = hasPath && 'summary' in props;
+  if (!edgeSlot && !hasPath) return null;
 
   const collapsed = drill.trail.length >= 4;
   const hidden = collapsed ? drill.trail.slice(0, drill.trail.length - 2) : [];
@@ -147,7 +146,8 @@ export function DrillPath(props: DrillPathProps & {
       onSelectStep={() => drill.goTo(index + 1)} onSwitchSibling={value => drill.enter(step.key, value)} scopeRef={nav} />;
   };
 
-  const navigation = <nav ref={nav} aria-label={m('drillPathNav')} className={hasSummary ? 'flex min-w-0 flex-wrap items-center gap-1 text-xs' : 'flex flex-wrap items-center gap-1 text-xs'}>
+  const navigation = <nav ref={nav} hidden={!hasPath} aria-label={m('drillPathNav')}
+    className={cn(hasPath ? 'flex' : 'hidden', 'flex-wrap items-center gap-1 text-xs', (hasSummary || hasChips) && 'min-w-0')}>
     <button type="button" onClick={() => drill.goTo(0)} className="rounded-md px-2 py-1 text-text-secondary hover:bg-surface-sunken">{t('all')}</button>
     {hidden.length > 0 && <>
       <ChevronRight className="size-3 text-text-muted" aria-hidden />
@@ -170,13 +170,25 @@ export function DrillPath(props: DrillPathProps & {
       </span>;
     })}
   </nav>;
-  const summaryLine = <div title={typeof summary === 'string' ? summary : undefined} className="min-w-0 flex-1 basis-48 truncate text-xs text-text-secondary">{summary}</div>;
+  const summaryLine = hasSummary && <div title={typeof summary === 'string' ? summary : undefined}
+    className={cn('min-w-0 flex-1 truncate text-xs text-text-secondary', !hasChips && 'basis-48')}>{summary}</div>;
+  if (edgeSlot) return <div hidden={!hasPath && !hasChips}
+    className={cn('min-w-0', wrapSummary && 'flex flex-wrap items-center gap-x-3 gap-y-1', !wrapSummary && hasChips && 'flex items-center gap-2')}>
+    {navigation}
+    <div hidden={!hasSummary && !hasChips} data-drill-path-end={hasChips ? '' : undefined}
+      className={cn(!hasChips && (hasSummary ? 'contents' : 'hidden'),
+        hasChips && 'flex min-w-12 flex-1 items-center', hasChips && (hasSummary ? 'basis-48 gap-3' : 'basis-0 justify-end'))}>
+      {summaryLine}
+      {/* The slot claims an allocation independent of label width, with space for at least one icon and its padding. */}
+      <div ref={edgeSlot.setHost} hidden={!hasChips} data-workspace-edge-slot
+        className={cn('min-w-12 flex-1 basis-0', !hasChips && 'hidden')} />
+    </div>
+  </div>;
   // The wrapper follows the presence of the prop, not its value: a summary that arrives after the query must not remount the nav (focus would drop to body).
-  if (!('summary' in props)) return end ? <div className="flex min-w-0 items-center gap-2">{navigation}{end}</div> : navigation;
-  if (end) return <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">{navigation}{end}</div>;
+  if (!wrapSummary) return navigation;
   return <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
     {navigation}
-    {hasSummary && summaryLine}
+    {summaryLine}
   </div>;
 }
 
@@ -186,10 +198,10 @@ export function DrillPath(props: DrillPathProps & {
  */
 export function DrillLayout(props: DrillLayoutProps) {
   const { siblings, notFound, children, fill } = props;
-  // Forward `summary` only when the caller passed it, so DrillPath can tell "no summary prop" from "summary not ready yet".
+  // Preserve the summary layout even while the consumer is waiting for data.
   const pathProps: DrillPathProps = 'summary' in props ? { siblings, summary: props.summary } : { siblings };
   const slot = useWorkspaceEdgeSlotHost();
-  const path = <DrillPath {...pathProps} trailing={slot.hasChips ? <div ref={slot.setHost} data-workspace-edge-slot className="max-w-full shrink-0" /> : undefined} />;
+  const path = <DrillPathRow {...pathProps} edgeSlot={slot} />;
   const drill = useDrill();
   const { invalid } = drill;
   const { lang } = useI18n();
@@ -208,17 +220,16 @@ export function DrillLayout(props: DrillLayoutProps) {
   const notice = drill.rejectedBasis && <div className="break-keep"><StateMessage tone="warning" compact
     icon={<AlertTriangle className="size-4" aria-hidden />}
     title={m('drillBasisRejected')} /></div>;
-  const Slot = slot.Provider;
-  if (fill) return <Slot value={slot.context}><div className="flex min-h-0 flex-1 flex-col gap-2">
+  if (fill) return <WorkspaceEdgeSlotContext value={slot.context}><div className="flex min-h-0 flex-1 flex-col gap-2">
     {path}
     {notice}
     <div className="flex min-h-0 flex-1 flex-col">{body}</div>
-  </div></Slot>;
-  return <Slot value={slot.context}><div className="space-y-4">
+  </div></WorkspaceEdgeSlotContext>;
+  return <WorkspaceEdgeSlotContext value={slot.context}><div className="space-y-4">
     {path}
     {notice}
     {body}
-  </div></Slot>;
+  </div></WorkspaceEdgeSlotContext>;
 }
 
 /** Shared origin, display trail and navigation behavior for return controls (06 §22). Internal to this package. */

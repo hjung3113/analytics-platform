@@ -205,8 +205,14 @@ test.describe('HW Time narrow docked chart header', () => {
     });
     await expect(strip).toHaveCount(1);
     await expect(workspace(page).locator('[data-dock-chart-head] [data-panel-options]')).toHaveCount(0);
-    const view = workspace(page).locator('[data-workspace-actions]').getByRole('button', { name: '보기', exact: true });
+    const actions = page.locator('[data-workspace-query-row] [data-workspace-actions]');
+    const view = actions.getByRole('button', { name: '보기', exact: true });
+    const add = actions.getByRole('button', { name: '패널 추가', exact: true });
     await expect(view).toBeVisible();
+    await expect(add).toBeVisible();
+    const buttons = actions.getByRole('button', { name: /^(보기|패널 추가)$/ });
+    await expect(buttons.nth(0)).toHaveAccessibleName('보기');
+    await expect(buttons.nth(1)).toHaveAccessibleName('패널 추가');
     await view.click();
     const menu = page.getByRole('menu').filter({ has: page.getByRole('menuitemradio', { name: '합 큰 순', exact: true }) });
     await expect(menu).toBeVisible();

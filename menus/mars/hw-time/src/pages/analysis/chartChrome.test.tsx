@@ -128,6 +128,7 @@ it('the workspace «보기» holds the options both bar panels read (#3999, owne
     await settle();
   };
   await choose('menuitemradio', '합 큰 순');
+  expect(new URLSearchParams(window.history.state?.apHidden?.pairs).get('barsSort')).toBe('total-desc');
   // The one option state serves both panels: «시작 맞춤» set from the same menu reaches the current and the previous chart.
   await choose('menuitemcheckbox', '시작 맞춤: 끔');
   expect(chartOf('hw-current').startAlign).toBe(true);

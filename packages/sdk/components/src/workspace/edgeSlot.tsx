@@ -1,40 +1,48 @@
-import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useState } from 'react';
 
-/** The end of a `DrillLayout` path row. `claim` registers a workspace that draws its top chips there; it returns the release. */
-type WorkspaceEdgeSlot = { host: HTMLElement | null; claim: () => () => void };
+type WorkspaceId = symbol;
+type Register = (id: WorkspaceId) => () => void;
+type WorkspaceEdgeSlot = {
+  host: HTMLElement | null;
+  owner: WorkspaceId | undefined;
+  register: Register;
+  setHasChips: (id: WorkspaceId, hasChips: boolean) => void;
+};
 
 export const WorkspaceEdgeSlotContext = createContext<WorkspaceEdgeSlot | null>(null);
-/** True below the workspace that owns the nearest slot: a workspace nested in its panels draws its own chip row. */
-const WorkspaceEdgeSlotOwnedContext = createContext(false);
+// A stable register function identifies its slot. Descendants only skip registration for that same slot.
+export const WorkspaceEdgeSlotBoundary = createContext<Register | null>(null);
 
-/** State of the slot a `DrillLayout` path row offers. `hasChips` tells the row to exist at depth 0. */
 export function useWorkspaceEdgeSlotHost() {
-  const [claims, setClaims] = useState(0);
+  const [workspaces, setWorkspaces] = useState<ReadonlyMap<WorkspaceId, boolean>>(() => new Map());
   const [host, setHost] = useState<HTMLElement | null>(null);
-  const claim = useCallback(() => {
-    setClaims(count => count + 1);
-    return () => setClaims(count => Math.max(0, count - 1));
+  const register = useCallback<Register>(id => {
+    setWorkspaces(current => new Map(current).set(id, false));
+    return () => setWorkspaces(current => {
+      const remaining = new Map(current);
+      remaining.delete(id);
+      return remaining;
+    });
   }, []);
-  const context = useMemo(() => ({ host, claim }), [host, claim]);
-  return { Provider: WorkspaceEdgeSlotContext.Provider, context, setHost, hasChips: claims > 0 };
+  const setHasChips = useCallback<WorkspaceEdgeSlot['setHasChips']>((id, hasChips) => {
+    setWorkspaces(current => current.has(id) && current.get(id) !== hasChips
+      ? new Map(current).set(id, hasChips)
+      : current);
+  }, []);
+  // Outermost siblings register in mount order. The first keeps the host even with no chips.
+  const owner = workspaces.keys().next().value;
+  const context = useMemo(() => ({ host, owner, register, setHasChips }), [host, owner, register, setHasChips]);
+  return { context, setHost, hasChips: owner !== undefined && workspaces.get(owner) === true };
 }
 
-/** The element a workspace with `hasTop` chips portals them into, or null to draw its own chip row. */
-export function useWorkspaceEdgeSlot(hasTop: boolean): { host: HTMLElement | null; hostRef: RefObject<HTMLElement | null>; owns: boolean } {
+export function useWorkspaceEdgeSlot(hasTop: boolean) {
   const slot = useContext(WorkspaceEdgeSlotContext);
-  const owned = useContext(WorkspaceEdgeSlotOwnedContext);
-  const owns = slot !== null && !owned;
-  const host = owns ? slot?.host ?? null : null;
-  // Event handlers written before the chips existed read the host from here, not from their stale closure.
-  const hostRef = useRef<HTMLElement | null>(null);
-  useLayoutEffect(() => { hostRef.current = host; }, [host]);
-  useLayoutEffect(() => {
-    if (!owns || !hasTop || !slot) return;
-    return slot.claim();
-  }, [owns, hasTop, slot]);
-  return { host, hostRef, owns };
-}
-
-export function WorkspaceEdgeSlotOwner({ owned, children }: { owned: boolean; children: ReactNode }) {
-  return <WorkspaceEdgeSlotOwnedContext.Provider value={owned}>{children}</WorkspaceEdgeSlotOwnedContext.Provider>;
+  const ancestor = useContext(WorkspaceEdgeSlotBoundary);
+  const [id] = useState<WorkspaceId>(() => Symbol());
+  const boundary = slot?.register ?? null;
+  const register = boundary === ancestor ? null : boundary;
+  const setHasChips = register ? slot?.setHasChips : undefined;
+  useLayoutEffect(() => register?.(id), [register, id]);
+  useLayoutEffect(() => { setHasChips?.(id, hasTop); }, [setHasChips, id, hasTop]);
+  return { host: slot?.owner === id ? slot.host : null, boundary };
 }

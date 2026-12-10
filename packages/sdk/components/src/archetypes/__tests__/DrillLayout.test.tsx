@@ -1,6 +1,6 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { useState, type ReactNode } from 'react';
+import { StrictMode, useState, type ReactNode } from 'react';
 import { House } from 'lucide-react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { I18nProvider, PlatformProvider, createRegistry, useDrill, useMenuQuery, usePlatform, type PlatformMenuEntry } from '@ap/kernel';
@@ -173,7 +173,7 @@ describe('DrillLayout (06 §12.7, ADR-0025)', () => {
     expect(summary.className).toEqual(expect.stringContaining('min-w-0'));
     expect(summary.className).toEqual(expect.stringContaining('flex-1'));
     expect(nav.className).toContain('min-w-0');
-    expect(summary.parentElement?.className).toContain('flex-wrap');
+    expect(nav.parentElement).toHaveClass('flex-wrap');
   });
 
   it('keeps the bare path bar classes when there is no summary', () => {
@@ -695,6 +695,149 @@ describe('DrillLayout path row end holds the workspace top chips (#3999, owner d
   beforeEach(() => { observer = installResizeObserver(); observer.resize(1200, 600); mounts = 0; });
   afterEach(() => observer.restore());
 
+  function Workspace({ name, nested }: { name: string; nested?: ReactNode }) {
+    const declarations: PanelWorkspaceProps['panels'] = [
+      { id: 'base', title: text(name), primary: true, render: () => <><p>{name} 본문</p>{nested}</> },
+      { id: 'fold', title: text(`${name} 접기`), render: () => <p>{name} 접힌 본문</p> },
+    ];
+    return <PanelWorkspace panels={declarations} presets={presets} initialPreset="default" initialMode="fit"
+      persistKey={name} persistenceScope="end" label={text(name)} />;
+  }
+
+  async function collapseNamed(name: string) {
+    await userEvent.click(await screen.findByRole('button', { name: `${name} 접기 동작` }));
+    await userEvent.click(await screen.findByRole('menuitem', { name: '위로 접기' }));
+    return screen.findByRole('button', { name: `${name} 접기` });
+  }
+
+  it('keeps the focused path and the same host through claim, release and StrictMode replacement', async () => {
+    function Fixture() {
+      const [owner, setOwner] = useState<'first' | 'second' | null>(null);
+      return <><button onClick={() => setOwner('first')}>Mount</button><button onClick={() => setOwner(null)}>Release</button>
+        <button onClick={() => setOwner('second')}>Replace</button>
+        <DrillLayout><StrictMode>{owner && <Workspace key={owner} name={owner} />}</StrictMode></DrillLayout></>;
+    }
+    mount('/mars/source?v=1&drillRoom=PHOTO', <Fixture />);
+    const nav = screen.getByRole('navigation', { name: '드릴 경로' });
+    const step = within(nav).getByRole('button', { current: 'step' });
+    step.focus();
+    fireEvent.click(screen.getByRole('button', { name: 'Mount' }));
+    expect(step).toHaveFocus();
+    const first = await collapseNamed('first');
+    expect(screen.getByRole('navigation', { name: '드릴 경로' })).toBe(nav);
+    const host = first.closest('[data-workspace-edge-slot]');
+    expect(host).not.toBeNull();
+    step.focus();
+    fireEvent.click(screen.getByRole('button', { name: 'Release' }));
+    expect(step).toHaveFocus();
+    expect(host).toBeInTheDocument();
+    expect(first).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Replace' }));
+    const second = await collapseNamed('second');
+    expect(host).toContainElement(second);
+    expect(screen.getByRole('navigation', { name: '드릴 경로' })).toBe(nav);
+  });
+
+  it('keeps the chip host and returns peek focus across depth 0, where the summary is hidden', async () => {
+    function Fixture() {
+      const drill = useDrill();
+      return <Tree summary="요약"><button onClick={() => drill.enter('drillRoom', 'PHOTO')}>Enter depth</button></Tree>;
+    }
+    mount('/mars/source?v=1&drillRoom=PHOTO', <Fixture />);
+    await screen.findByRole('textbox', { name: 'Notes' });
+    await collapse();
+    const nav = screen.getByRole('navigation', { name: '드릴 경로' });
+    const folded = chip();
+    const host = folded.closest('[data-workspace-edge-slot]');
+    await userEvent.click(folded);
+    await waitFor(() => expect(floating()).not.toBeNull());
+    fireEvent.click(within(nav).getByRole('button', { name: '전체' }));
+    expect(screen.queryByRole('navigation', { name: '드릴 경로' })).toBeNull();
+    expect(screen.queryByText('요약')).toBeNull();
+    expect(host).toContainElement(folded);
+    expect(chip()).toBe(folded);
+    expect(floating()).not.toBeNull();
+    await userEvent.keyboard('{Escape}');
+    await waitFor(() => expect(folded).toHaveFocus());
+    fireEvent.click(screen.getByRole('button', { name: 'Enter depth' }));
+    expect(screen.getByRole('navigation', { name: '드릴 경로' })).toBe(nav);
+    expect(screen.getByText('요약')).toBeVisible();
+    expect(chip()).toBe(folded);
+  });
+
+  it('restores labels on the mounted toolbar when the path allocation widens', async () => {
+    let allocation = 400;
+    const realRect = HTMLElement.prototype.getBoundingClientRect;
+    const rect = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (this.hasAttribute('data-workspace-edge-measure')) return new DOMRect(0, 0, 320, 32);
+      if (this.dataset.workspaceEdge === 'top') {
+        // jsdom has no flex layout. Auto-width toolbars can expand only as far as their rendered contents.
+        const intrinsic = this.querySelector('button[title]') ? 320 : 44;
+        const width = this.classList.contains('w-full') ? allocation : Math.min(allocation, intrinsic);
+        return new DOMRect(0, 0, width, 36);
+      }
+      return realRect.call(this);
+    });
+    try {
+      mount('/mars/source?v=1&drillRoom=PHOTO', <Tree />);
+      await screen.findByRole('textbox', { name: 'Notes' });
+      await collapse();
+      const folded = chip();
+      expect(folded).toHaveAttribute('title', '접는 패널');
+      allocation = 48;
+      observer.touch(target => target === top(), allocation);
+      expect(folded).not.toHaveAttribute('title');
+      expect(folded).toHaveAccessibleName('접는 패널');
+      allocation = 400;
+      observer.touch(target => target === top(), allocation);
+      expect(folded).toHaveAttribute('title', '접는 패널');
+      expect(chip()).toBe(folded);
+    } finally { rect.mockRestore(); }
+  });
+
+  it('reserves the slot for the first sibling, even with same-ID chips in the fallback row', async () => {
+    function Fixture() {
+      const [showFirst, setShowFirst] = useState(true);
+      return <><button onClick={() => setShowFirst(false)}>Remove owner</button>
+        <DrillLayout>{showFirst && <Workspace name="first" />}<Workspace name="second" /></DrillLayout></>;
+    }
+    mount('/mars/source?v=1&drillRoom=PHOTO', <Fixture />);
+    const second = await collapseNamed('second');
+    expect(second.closest('[data-panel-workspace]')).toBe(screen.getByText('second 본문').closest('[data-panel-workspace]'));
+    const first = await collapseNamed('first');
+    const host = first.closest('[data-workspace-edge-slot]');
+    expect(host).not.toBeNull();
+    expect(first).toHaveFocus();
+    expect(second.closest('[data-workspace-edge-slot]')).toBeNull();
+    await userEvent.click(second);
+    await waitFor(() => expect(floating()).not.toBeNull());
+    fireEvent.click(screen.getByRole('button', { name: 'Remove owner' }));
+    const promoted = screen.getByRole('button', { name: 'second 접기' });
+    expect(host).toContainElement(promoted);
+    expect(second).not.toBeInTheDocument();
+    await userEvent.keyboard('{Escape}');
+    await waitFor(() => expect(promoted).toHaveFocus());
+  });
+
+  it('keeps all nested workspaces in fallback rows until a nearer DrillLayout offers a new slot', async () => {
+    mount('/mars/source?v=1&drillRoom=PHOTO', <DrillLayout>
+      <Workspace name="outer" nested={<Workspace name="middle" nested={<>
+        <Workspace name="third" />
+        <DrillLayout><Workspace name="nearest" /></DrillLayout>
+      </>} />} />
+    </DrillLayout>);
+    const third = await collapseNamed('third');
+    expect(third.closest('[data-panel-workspace]')).toBe(screen.getByText('third 본문').closest('[data-panel-workspace]'));
+    const outer = await collapseNamed('outer');
+    expect(outer.closest('[data-panel-workspace]')).toBeNull();
+    expect(outer).toHaveFocus();
+    const nearest = await collapseNamed('nearest');
+    const innerHost = nearest.closest('[data-workspace-edge-slot]');
+    expect(innerHost).not.toBeNull();
+    expect(innerHost?.closest('[data-panel-workspace]')).toBe(screen.getByText('middle 본문').closest('[data-panel-workspace]'));
+    expect(innerHost).not.toBe(outer.closest('[data-workspace-edge-slot]'));
+  });
+
   it('draws the top chips at the end of the path row, outside a frame without card classes, and remounts no panel', async () => {
     mount('/mars/source?v=1&drillRoom=PHOTO', <Tree />);
     await screen.findByRole('textbox', { name: 'Notes' });
@@ -716,14 +859,17 @@ describe('DrillLayout path row end holds the workspace top chips (#3999, owner d
     const view = mount('/mars/source?v=1', <Tree />);
     await screen.findByRole('textbox', { name: 'Notes' });
     const layout = view.container.firstElementChild!;
-    expect(layout.childElementCount).toBe(1);
+    expect(Array.from(layout.children).filter(child => !child.hasAttribute('hidden'))).toHaveLength(1);
+    const host = layout.querySelector('[data-workspace-edge-slot]');
+    expect(host).not.toBeVisible();
     expect(document.querySelector('[data-drill-path-end]')).toBeNull();
     await collapse();
     expect(screen.queryByRole('navigation', { name: '드릴 경로' })).toBeNull();
-    expect(layout.childElementCount).toBe(2);
-    expect(end().parentElement).toBe(layout);
+    expect(Array.from(layout.children).filter(child => !child.hasAttribute('hidden'))).toHaveLength(2);
+    expect(end().parentElement?.parentElement).toBe(layout);
     expect(end()).toContainElement(top());
-    expect(end().previousElementSibling).toBeNull();
+    expect(host).toBe(top().parentElement);
+    expect(end().previousElementSibling).not.toBeVisible();
   });
 
   it('keeps the summary before the chips', async () => {

@@ -1029,9 +1029,15 @@ describe('HW Time approved stepped workspace', () => {
     expect(addButton()).toBeTruthy();
     const current = within(screen.getByRole('region', { name: 'panel current' }));
     // #3999 (owner decision 2A): the options sit folded in the workspace actions row, never in a panel head.
-    expect(within(screen.getByTestId('workspace-actions')).getByRole('button', { name: '보기' })).toBeTruthy();
+    const view = within(screen.getByTestId('workspace-actions')).getByRole('button', { name: '보기' });
     for (const name of ['정렬: 원래 순서', '최소·최대: 끔', '시작 맞춤: 끔']) expect(current.queryByRole('button', { name })).toBeNull();
     expect(current.queryByRole('radio', { name: '설비 › Module' })).toBeNull();
+    view.focus();
+    fireEvent.keyDown(view, { key: 'Enter' });
+    const menu = await screen.findByRole('menu');
+    const grouping = within(menu).queryByRole('menuitemradio', { name: '설비 › Module' });
+    if (step === 2 || step === 3) expect(grouping).not.toBeNull();
+    else expect(grouping).toBeNull();
     expect(screen.queryByTestId('hw-time-filter-panel')).toBeNull();
     if (step === 4) {
       await screen.findByTestId('hw-overview-trend');

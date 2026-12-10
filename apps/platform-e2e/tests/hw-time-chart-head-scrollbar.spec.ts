@@ -21,6 +21,7 @@ test.describe('HW Time narrow docked chart header with classic scrollbars', () =
     });
     const rowSelector = '[data-dock-chart-tools]';
     await expect(strip.locator(rowSelector)).toHaveCount(1);
+    await expect(strip.locator('[data-chart-toolbar-start]')).toHaveCount(0);
     await expect(strip).toHaveCSS('height', '36px');
     await strip.hover();
     await expect(strip.locator('[data-dock-chart-tools]')).toHaveCSS('opacity', '1');
