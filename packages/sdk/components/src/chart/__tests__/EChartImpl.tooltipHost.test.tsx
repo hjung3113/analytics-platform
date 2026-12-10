@@ -85,6 +85,7 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+// The first action would be dropped if the consumer tried to arm Brush before the engine had a model.
 it('arms a rectangle from onReady after the initial cursor and event setup', async () => {
   const option = {
     ...barOption({}),

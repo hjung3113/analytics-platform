@@ -13,7 +13,7 @@ import { knownFailures, type KnownFailure } from './endpoint-outcomes.known-fail
 import { unreachableEndpointGroups } from './endpoint-outcomes.unreachable';
 
 /**
- * The endpoint outcome survey (APP-05..08): helpers shared by `endpoint-outcomes.test.tsx` (the engine's own tests and most menus)
+ * The endpoint outcome survey: helpers shared by `endpoint-outcomes.test.tsx` (the engine's own tests and most menus)
  * and `endpoint-outcomes.<family>.test.tsx` files that survey one family on their own so CI shards spread the run.
  */
 export const equipmentId = 'PHOTO0103';

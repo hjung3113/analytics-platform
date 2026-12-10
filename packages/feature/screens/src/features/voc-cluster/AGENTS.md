@@ -19,13 +19,9 @@
 ## Invariants
 
 - A cluster confirms via `status: 'confirmed'`, not by implicit membership count.
-- **VCC-01** · `packages/feature/screens/src/features/voc-cluster/hooks` · Member add and remove invalidate the cluster lists, and creating a Finding invalidates the cluster detail and the filtered lists · a stale list after a mutation shows the state before it · check: `packages/feature/screens/src/features/voc-cluster/hooks/__tests__/mutation-refresh.test.tsx`
 - Create Finding / Request Task from a cluster follow the same approved application commands as their VOC-originated counterparts — no cluster-only bypass.
 - Use list/detail layout and URL-selected detail state, consistent with VOC.
 - Managed System is an optional list filter (`managed_system_id` query param on `useVocClusterList`), not a separate navigation tree.
-- **VCC-02** · `packages/feature/screens/src/features/voc-cluster/components/detail/VocClusterListShell.tsx` · An out-of-scope Managed System that answers 200 with an empty list shows the shared denial card, never the empty state or the tabs, and closes the detail · an empty list from a denied System must not read as zero clusters · check: `packages/feature/screens/src/features/voc-cluster/components/detail/__tests__/VocClusterListShell.read-states.test.tsx`
-- **VCC-03** · `packages/feature/screens/src/features/voc-cluster/components/modals/LinkExistingFindingModal.tsx` · The picker loads only Findings of the cluster's Managed System and never falls back to an unscoped list, cached or fresh, when the cluster has no System · an unscoped list would offer Findings of other Systems · check: `packages/feature/screens/src/features/voc-cluster/components/modals/__tests__/LinkExistingFindingModal.scope.test.tsx`
-- **VCC-04** · `packages/feature/screens/src/features/voc-cluster/components/modals/CreateFindingFromClusterModal.tsx` · A cluster refetch while the dialog is open keeps the typed text and the cleared boxes, and a selection the server rejects is named stale · a background read must not discard what the user typed · check: `packages/feature/screens/src/features/voc-cluster/components/modals/__tests__/CreateFindingFromClusterModal.behavior.test.tsx`
 
 ## Close-out contract (FO ADR-0067)
 

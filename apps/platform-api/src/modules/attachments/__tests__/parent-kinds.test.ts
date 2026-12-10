@@ -87,6 +87,7 @@ describe('download entitlement by parent kind', () => {
     return { download, vocReadService, vocPublicAttachmentReader };
   }
 
+  // A new attachment kind must never inherit VOC access.
   it('denies a linked row whose kind has no registered reader, without asking VOC', async () => {
     const t = build({ parent_kind: 'validation_round', parent_id: PARENT });
     await expect(t.download()).rejects.toMatchObject({ code: 'permission.denied' });

@@ -10,6 +10,7 @@ const group = (ruleSetKey: string, revisions: ReturnType<typeof rev>[], currentI
 });
 
 describe('matchRevisionRef (design log-rules §2 ②③)', () => {
+  // Case folding could bind a result to a different Revision.
   it('matches the revision string, or the resultRef, of exactly one Revision', () => {
     const groups = [group('RS-A', [rev('1', 'v1'), rev('2', 'v2', 'ref-2')], '2'), group('RS-B', [rev('3', 'x')])];
     expect(matchRevisionRef(groups, 'v1')).toMatchObject({ state: 'matched', group: { ruleSetKey: 'RS-A' }, revision: { id: '1' } });

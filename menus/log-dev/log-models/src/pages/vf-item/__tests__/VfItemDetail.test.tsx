@@ -54,6 +54,7 @@ beforeEach(() => installVfDom());
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 describe('VF 검토 항목 detail in the item detail frame (#3809)', () => {
+  // Support and downstream lookups need the full identifier even though the title is abbreviated.
   it('uses a short UUID in the drawer title while reading the full item ID', async () => {
     const itemId = 'af038e23-68bd-4da9-b2f3-43cbe63a256c';
     const artifactId = 'c0b75f16-9f03-4344-97be-373b68c05522';

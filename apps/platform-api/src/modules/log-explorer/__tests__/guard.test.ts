@@ -43,6 +43,7 @@ describe('guardSourceReadPort', () => {
     await expect(call).rejects.toMatchObject({ code: 'aborted' });
     expect(fired).toBe(true);
   });
+  // File and line order is the evidence order readers follow, even across a timestamp reversal.
   it('cuts an over-long row and recomputes the time-reversal marker, keeping order', async () => {
     const port = guardSourceReadPort(
       bad({

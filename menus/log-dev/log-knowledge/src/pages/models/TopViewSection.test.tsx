@@ -311,6 +311,7 @@ describe('SW choices come from the visible release-ordered list', () => {
 describe('Revision choice and options states', () => {
   const openLink = async () => { fireEvent.click(await screen.findByRole('button', { name: 'Top View 연결' }, slow)); return screen.findByRole('dialog'); };
 
+  // Submitting an untouched picker would write a link the user has yet to confirm.
   it('an untouched picker does not submit: the dialog stays with a field error', async () => {
     mount();
     const dialog = await openLink();

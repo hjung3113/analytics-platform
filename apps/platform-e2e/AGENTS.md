@@ -9,8 +9,7 @@ Boots the assembled app (`apps/platform-web`, mock adapter) in a browser and che
 
 ## Rules
 
-- Black box: do not import `@ap/*` packages. Drive only the screen and dev tools.
-- Specs import `test` and `expect` from `./origin-guard`, never `test` from `@playwright/test` (lint enforces it). Its auto fixture fails any test whose browser context sends a request to an origin other than `baseURL` (`data:`, `blob:`, `about:` excepted), because the app must run on a closed network (#2897). It watches the test's own `context` only; a spec that opens `browser.newContext()` adds its own listener.
+- Drive the app through the UI with no `@ap/*` imports. Use `./origin-guard` for `test` and `expect`; attach a listener yourself to any context opened via `browser.newContext()`.
 - Selectors use roles and accessible names (Korean UI); update them when copy changes.
 - Attach evidence screenshots with `evidence(page, testInfo, name)` at the moment the contract is visible (right after a transition).
 - Only width-dependent contracts (ADR-0013 detail slot, ADR-0015 Context bar) use `setViewportSize` (1280, 1920, …) in their `test`.
@@ -18,7 +17,7 @@ Boots the assembled app (`apps/platform-web`, mock adapter) in a browser and che
 - Fixed-URL `page` must be inside the real range for that filter combination (#314: `page=2` on a table filtered to 1 row fails).
 - A new page starts at `about:blank`, so `history.length` is not 1. Assert replace as "one Back leaves the app (`about:blank`)".
 - Reproduce local-pass/CI-fail with CPU throttling (`Emulation.setCPUThrottlingRate` 8) and compare with main.
-- Temporary captures: `bash tooling/scripts/capture-page.sh <name> <route> [--variant <value>] [--role <engineer|admin|viewer>] [--ready <selector>]`. Run the Playwright command it prints, then `bash tooling/scripts/capture-page.sh --clean <name>` moves the spec to trash. Default selector `main h1`; it captures the 1440×900 viewport only, into `.review/<name>-shots/`.
+- For temporary captures, see [Operations](../../docs/agents/operations.md).
 
 ### Wheel and drag checks (#700, #705)
 
@@ -27,7 +26,7 @@ Boots the assembled app (`apps/platform-web`, mock adapter) in a browser and che
 - Compare zoom on the stable horizontal-axis tick strip at the same pointer position, not on the whole plot (hover tooltips mix in).
 - Before continuing after scrolling a table to the end, wait until row height is stable (two equal reads on consecutive `expect.poll` iterations, never a fixed sleep).
 - To drag after zoom: move the pointer to an empty spot over the figure first, wheel-zoom (a pointer outside the figure does not zoom), drag with press → several move steps → release, then compare the tick strip at the same spot.
-- Drag-and-drop: move like a person (press → several steps → a few small moves over the target → release; dock board `dragTab`), never `locator.dragTo`. `dragTo` moves only once at the target; if a query finishes mid-drag and the element under the pointer changes, the browser ends the drag without a drop (reproduced on main CI at CPU throttle 6–8, 5–6 of 20 runs). Before dragging, also wait until the drop target's content is fully drawn (`panesLoaded`: indicator visible and zero `aria-busy` skeletons); otherwise a skeleton replaced by real content right before the drop makes the simulated mouse send no dragover to the new element and the drop vanishes (5 of 60 runs failed before the wait, 0 after).
+- Drag-and-drop: use press → several move steps → release. Wait for `panesLoaded` first (indicator visible, no busy skeletons); replacing a target during the drag loses the drop under CI throttling.
 - Workspace height mode (#686, #3548). Poll the stored v2 record with `expect.poll` until `layout.mode` and `layout.rows[].px` match. Follow the [workspace key and scope index rules](../../docs/contract/layout.md#128-panelworkspace-decided-adr-0067-결정-391822) to select the record. A narrow panel can still fix row px. Seed a `2x1` sheet when testing stacking in a board cell so it has room.
 - Sequential Tab loops use a generous cap (300) plus a reach assertion. On failure, read the error-context snapshot for the focus position first (#356).
 
@@ -50,28 +49,9 @@ Boots the assembled app (`apps/platform-web`, mock adapter) in a browser and che
 
 CI runs the default mock E2E config only; no CI job executes real specs or the real assembly browser flow. A PR changing only `tests-real/**` or `playwright.real*.config.ts` is not run by CI; run the changed spec with `e2e:real` before pushing. Covered contracts and the unavailable-on-real table: [`real-server-checklist.md`](../../docs/integration/real-server-checklist.md).
 
-### Layout and guards
-
-- Run from a caller-created throwaway database with `pnpm --filter @ap/platform-e2e run e2e:real`. The main config validates both database URLs before migration, core seed, and each rate-limit reset. It accepts only `platform_app` / `platform_migrate` roles on `localhost:5439`, both naming the same `platform_<name>` database, and refuses the `platform` template, other hosts/ports, URL query/fragment, URL overrides and mismatches. Use `verify-db.sh create <name>`; never use `SEED_MODE=personas` (the seed is fixed to `SEED_MODE=core`); never bypass the validation to point at a local or remote DB.
-- The harness seeds core actors only (`mock-admin-1`, `mock-user-1`), logs them in through Vite `/auth/mock-login`, and saves separate `storageState`s. It adds no grants, except where no HTTP surface can create them:
-  - `log-rules.admin.real.spec.ts` creates its own synthetic system Actor and that Actor's `validation.catalog.report` grant.
-  - `log-datasets.admin.real.spec.ts` creates its worker system Actor and the Admin's `dataset.baseline.approve` grant.
-- Before each test, `tests-real/support.ts` revalidates both URLs and deletes only `core.rate_limits` through the `platform_migrate` connection (`log-rules.admin.real.spec.ts` also on each screen re-entry within one test). Direct SQL is limited to that cleanup and to fixtures HTTP cannot create (`migrateSql`). Any browser response with status 429 fails the test.
-- Do not treat a shell heading as bridge success. Register the expected feature GET before navigation, require its 2xx response, and assert the screen's loaded rows or explicit valid empty state.
-- The usage table reads once per mount, so poll authenticated `GET /api/v1/platform/usage-summary?preset=all` directly when checking persisted visit deltas.
-- The platform home Todo slot hides its whole section when every group is empty. Home checks assert the survey, notification and own-permission-request GETs succeeded and the business-system cards rendered.
-
-### Spec contracts
-
-- Audit target-type filter ([#1091](https://github.com/hjung3113/analytics-platform/issues/1091), ADR-0101): `console.admin.real.spec.ts` covers `filter=targetType:equals:equipment&filter=targetId:equals:<missing UUID>` → HTTP 200 `empty` + explicit empty state, `targetType:equals:voc` without `Invalid audit filter`, and a preserved well-formed unknown type. Exact seeded identities and the excluded-subject privacy cases belong to the platform-api integration tests.
-- Workers do not run E2E; report this spec as not run (`notices.admin.real.spec.ts`).
-- `log-rules.admin.real.spec.ts`: issues a service token over HTTP, posts synthetic catalog reports with it, and checks the rule list, the declared target as reported, computed coverage, the not-computable state of a report without requirement ids, and the refresh by a new report.
-  - Requirement ids use the normalized spec key spelling (`ALPHA/START`).
-  - The token travels only in a plain Node `fetch` (a failed Playwright request logs its headers into the HTML report); recording is off for the file (credential guard); the Actor's tokens are revoked after the test.
-  - Needs a throwaway database whose catalog has no other source; otherwise it fails with that message.
-- `log-datasets.admin.real.spec.ts`:
-  - The Source stays unverified (no Source port): screens must show «원본 확인 불가» and never «원본 확인됨».
-  - Needs a throwaway database holding no other queued validation request (the claim must return this run's request). Recording is off (credential guard); the Actor's tokens are revoked after the test.
+- Use an isolated `platform_<name>` DB from `verify-db.sh`, with `platform_app` and `platform_migrate` on port 5439. Use core seed. Guard the URLs before any reset. Use SQL only for rate-limit cleanup and fixtures with no HTTP surface.
+- For bridge coverage, register the expected GET before navigation, require 2xx, then assert loaded rows or an explicit empty state. Poll the authenticated usage-summary GET for persisted deltas.
+- Worker-token tests use Node `fetch`, keep browser recording off and revoke tokens at teardown. Playwright writes failed request headers to its report. Keep the catalog and queue fixtures isolated per test.
 
 ### Procedure
 

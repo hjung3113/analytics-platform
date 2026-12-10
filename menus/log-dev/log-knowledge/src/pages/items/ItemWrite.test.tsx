@@ -275,6 +275,7 @@ describe('기술 Item 등록 (create)', () => {
   });
 
   // A Korean title's composing Enter must not create the item (useImeEnterGuard on the form, #2574 review).
+  // Enter can confirm a Korean syllable while the draft is still being typed.
   it('does not submit on the Enter that ends an IME composition', async () => {
     mountList(`${published}&focus=new&owner=${MODEL_A}`);
     await screen.findByRole('heading', { name: '기술 Item 등록' }, slow);
@@ -328,6 +329,7 @@ describe('기술 Item 등록 (create)', () => {
   });
 
   // #2574: a local invalid submit moves focus to the first invalid control.
+  // A separate live alert for every field repeats the same errors to assistive technology.
   it('focuses the first invalid control (the owner picker) after a local invalid submit', async () => {
     mountList(`${published}&focus=new`);
     await screen.findByRole('heading', { name: '기술 Item 등록' }, slow);

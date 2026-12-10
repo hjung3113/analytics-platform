@@ -87,6 +87,7 @@ describe('PlatformDataTable refreshOn', () => {
     expect(t.loadPage).toHaveBeenCalledTimes(2);
   });
 
+  // Equal sums of endpoint revisions can hide a write and revive a stale cached page.
   it('discards the earlier set even when neither intervening read answers (T2)', async () => {
     const t = setup([list], [other], 'refresh:pending');
     await t.answer([{ id: 'first', n: 0 }]);

@@ -31,6 +31,7 @@ describe('route params named after Object.prototype members (#3510)', () => {
     expect(Object.getPrototypeOf(route.params)).toBe(Object.prototype);
   });
 
+  // Reading an inherited member would make a missing route parameter appear present.
   it('pathFor writes an own `__proto__` value and round-trips it', () => {
     expect(pathFor(protoMenu, own('__proto__', 'abc'))).toBe('/x/abc');
     const params = registry.matchRoute(pathFor(protoMenu, own('__proto__', 'a b')))?.params;

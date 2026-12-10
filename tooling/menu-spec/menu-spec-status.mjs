@@ -31,7 +31,7 @@ const APPENDIX = { token: '부록', title: '게시 후 URL 항목', prefixes: ['
 /** The three layers of stages 2 and 3 (§3 of the design doc); each decision there sits under one. */
 export const LAYERS = ['계약 고정', '기본값', '메뉴 고유'];
 export const VISUAL_MODES = ['artifact', 'file'];
-/** A list-wide `확인:` source line (MSP-01): it confirms a `### 기본값` list in sections 2 and 3, nowhere else. */
+/** A list-wide `확인:` source line: it confirms a `### 기본값` list in sections 2 and 3, nowhere else. */
 const CONFIRM_LINE = /^(?:- )?확인:\s*(.*)$/;
 const CONFIRM_PLACE = '«확인:» belongs under «### 기본값» in sections 2 and 3';
 const SOURCE_KINDS = ['소유자', '제안', '계약'];
@@ -440,6 +440,7 @@ function selfTest() {
   checks.push(['summary line', line === 'x.md: 다음 단계 3 패널 정의 · 빈 절 3,5 · 형식 오류 0 · 제안 1', `got «${line}»`]);
   // An open shortage names where P returns, so another session hands back to that stage instead of routing by the next empty section (#3771).
   const waiting = summaryLine('x.md', checkSpec(spec({ P: `${filled.P}\n- 열린 결정: 막대 끝 글 옵션 — 소유자 · 복귀 단계 6\n- 열린 결정: 표 열 고정 — 팀장 · 복귀 단계 4` })));
+  // A resumed session uses this stage to find the first decision the completed panel work hands back to.
   checks.push(['summary line names the lowest return stage of open shortages', waiting.startsWith('x.md: 다음 단계 P 패널 만들기 (복귀 단계 4) · '), `got «${waiting}»`]);
   const earlier = summaryLine('x.md', checkSpec(spec({ 3: emptyLayers, P: `${filled.P}\n- 열린 결정: 막대 끝 글 옵션 — 소유자 · 복귀 단계 6` })));
   checks.push(['an earlier empty stage stays next and names no return stage', earlier.startsWith('x.md: 다음 단계 3 패널 정의 · '), `got «${earlier}»`]);

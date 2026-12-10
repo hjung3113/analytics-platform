@@ -129,6 +129,7 @@ describe('dataset input', () => {
       expect(validateDatasetInput('candidateCreate', { ...base, origin: 'round_evidence', evidenceRefs: [ref] }).map((e) => e.path.join('.'))).toContain('roundId');
       expect(validateDatasetInput('candidateCreate', { ...base, origin: 'round_evidence', roundId }).map((e) => e.path.join('.'))).toContain('evidenceRefs');
     });
+    // A dataset candidate can refer to data only, so it cannot carry executable instructions or generated artifacts.
     it('holds data references only: a body, a command or an unknown origin is refused', () => {
       const roundId = '0f2c1c0e-8a53-4c43-9d0b-6a7f3a1d2e10';
       const withBody = validateDatasetInput('candidateCreate', { ...base, origin: 'round_evidence', roundId, evidenceRefs: [{ ...ref, text: 'raw line' }] });

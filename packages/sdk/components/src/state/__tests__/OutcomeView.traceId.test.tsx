@@ -20,6 +20,7 @@ const view = (response: ApiResponse<string[]>) => <I18nProvider><PlatformProvide
 </PlatformProvider></I18nProvider>;
 
 // #3764 UX-02: a successful query with zero rows showed «추적 번호: client-…» under «결과가 없습니다», which reads as an error.
+// An inline trace under an empty outcome looks like an error.
 it('folds the trace number of a successful empty result into «기술 정보» and keeps it inline on a failure', () => {
   render(view({ outcome: 'empty', data: [], assessments: [], trust: null, correlationId: 'client-empty-trace' }));
   expect(screen.queryByText(/client-empty-trace/)).toBeNull();
@@ -30,7 +31,7 @@ it('folds the trace number of a successful empty result into «기술 정보» a
   expect(screen.getByText(/client-error-trace/)).toBeTruthy();
 });
 
-// CMP-13: only the successful empty card folds its trace; failures, refusals and the unknown fallback (with a server diagnostic) keep it inline.
+// Only the successful empty card folds its trace; failures, refusals and the unknown fallback (with a server diagnostic) keep it inline.
 it.each([
   { outcome: 'timeout' },
   { outcome: 'forbidden' },

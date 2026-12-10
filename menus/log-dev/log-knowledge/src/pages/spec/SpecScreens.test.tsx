@@ -179,6 +179,7 @@ describe('production model spec screen', () => {
     expect(button.closest('[role="region"]')).toBeNull();
     expect(button.parentElement?.parentElement?.className).toContain('shrink-0');
   });
+  // Wait for the user’s choice before writing so recovery cannot overwrite another draft.
   it('preserves draft input on conflict and requires recovery before another write', async () => {
     conflict = true; mount('&drawer=draft&revision=' + rev); const input = await screen.findByLabelText('명세 TSV');
     fireEvent.change(input, { target: { value: 'kind\tmodule\nmodule\tKept' } });

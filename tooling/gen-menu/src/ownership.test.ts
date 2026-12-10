@@ -22,6 +22,7 @@ describe('remove ownership is bounded to the marker region (F4)', () => {
   const fresh = (): string => { const root = makeFixture(); keep.push(root); return root; };
   afterAll(() => { for (const root of keep) removeFixture(root); });
 
+  // The marker, rather than text equality, establishes ownership of the generated line.
   it('removes the in-region line and leaves an identical copy outside the region untouched', async () => {
     const root = fresh();
     const pristine = appSnapshot(root);

@@ -111,6 +111,7 @@ describe('import apply post-commit ANALYZE wiring (#3441)', () => {
     log: { warn },
   });
 
+  // Refresh planner statistics after commit so slow or failed ANALYZE cannot undo an import.
   it('calls knowledge.analyze_search_tables() after finish commits when applied > 0, and skips when applied = 0', async () => {
     const withWrites = makeFakeApplyPool({ appliedCount: 5 });
     expect((await runApply(makeCtx(withWrites.pool, vi.fn()), JOB, 1)).kind).toBe('ok');

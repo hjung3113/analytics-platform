@@ -9,7 +9,6 @@
 
 - Cross-system optional relationships use `entity_links` unless a direct foreign key is explicitly approved.
 - **ENL-01** · `apps/platform-api/src/modules/entity-links/evaluate-visibility.ts` · A `summary_visible` link exposes only the approved reporter-safe summary contract, never the target's operator object · a Reporter must learn nothing beyond the approved summary · check: `apps/platform-api/src/modules/entity-links/__tests__/entity-links.integration.test.ts`
-- **ENL-02** · `apps/platform-api/src/modules/entity-links/evaluate-visibility.ts` · An `internal_only` link is hidden from a Reporter, whatever the readability of its ends · internal work must not reach the customer · check: `apps/platform-api/src/modules/entity-links/__tests__/evaluate-visibility.test.ts`
 - Cross-workspace links are rejected.
 - **ENL-03** · `apps/platform-api/src/modules/entity-links/commands.ts` · An ordinary source and target must resolve to the same Managed System; command-only Survey-response links are the FO ADR-0064 exception, requiring independent source Survey and target Finding authorization in one workspace · a link across Systems would leak one System's record into another's scope · check: `apps/platform-api/src/modules/entity-links/__tests__/entity-links.integration.test.ts`
   - The create-time check in `createLink` (`assertLinkManagedSystemCompatibility`) and the domain create-finding/link-finding paths are the authoritative enforcement seam.

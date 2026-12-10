@@ -33,6 +33,7 @@ async function currentChartRenders() {
   return () => frames.mock.calls.filter(([props]) => props.chartId === 'hw-current').length;
 }
 
+// A redraw unrelated to the current drill would reset chart zoom and selection.
 it('does not redraw the bars chart when the raw table is sorted (#3641)', async () => {
   const renders = await currentChartRenders();
   await renderWithTable();

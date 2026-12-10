@@ -170,7 +170,7 @@ function IssueDetailBody({ api, issueId, expectedProjectId, actorId, canContribu
     }
     regions = { body,
       // A protected read shows nothing while it loads. The drawer keeps the item it drew behind the loading, hidden, so a state
-      // change, comment draft or upload survives the re-read, and the reader keeps their place (LOG-09, CMP-16).
+      // change, comment draft or upload survives the re-read, and the reader keeps their place (LOG-09).
       reading: detail.status === 'loading' };
   }
 

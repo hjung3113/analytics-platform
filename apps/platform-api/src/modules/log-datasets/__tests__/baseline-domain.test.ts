@@ -55,6 +55,7 @@ describe('content digest and snapshot', () => {
 describe('기준 낡음 (computeStale)', () => {
   const specPin = { modelId: ID, softwareId: null, revisionId: REV, changeSetDigest: DIGEST };
 
+  // A comparison that never ran cannot support a staleness verdict.
   it('all files match and nothing else is pinned: fresh', () => {
     expect(computeStale({ files: files('match', 'match'), pin: {}, currentSpecPin: null })).toEqual({ state: 'fresh', reasons: [], unknown: [] });
   });

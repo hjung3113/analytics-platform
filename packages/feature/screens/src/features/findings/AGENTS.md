@@ -34,10 +34,3 @@ Source-owned owner display/edit/filter across all creation sources. Show Actor/t
 ## Verification
 
 - When touched, test Finding action CTAs, evidence summaries, and deep-link action restore.
-
-## Invariants
-
-- **FNS-01** · `packages/feature/screens/src/features/findings/routes/FindingsScreen.tsx` · A selected Finding whose detail read answers 404 is dropped from the URL with a replace, keeping the other keys · a deep link to an unreadable Finding must not leave an empty detail open · check: `packages/feature/screens/src/features/findings/routes/__tests__/FindingsScreen.test.tsx`
-- **FNS-02** · `packages/feature/screens/src/features/findings/routes/FindingsScreen.tsx` · A scoped 200-empty Finding list is blocked while its permission cannot be requested: no empty-state text and no request read · an empty list from a denied System must not read as zero Findings · check: `packages/feature/screens/src/features/findings/routes/__tests__/FindingsScreen.test.tsx`
-- **FNS-03** · `packages/feature/screens/src/features/findings/components/FindingDetail/FullFindingDetail.tsx` · A hidden evidence link is left out of the evidence list entirely, with no restricted row and no list while it is the only link · a visible marker would reveal that a hidden VOC is linked · check: `packages/feature/screens/src/features/findings/components/FindingDetail/__tests__/FullFindingDetail.evidenceLinks.test.tsx`
-- **FNS-04** · `packages/feature/screens/src/features/findings/components/FindingDetail/useFindingDetailController.ts` · «Not actionable» is marked through the status command with an undo action that restores the active status · a wrong mark must be reversible from the screen · check: `packages/feature/screens/src/features/findings/components/FindingDetail/__tests__/useFindingDetailController.test.tsx`

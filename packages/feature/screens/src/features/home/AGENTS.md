@@ -15,14 +15,9 @@ Home owns the landing action queue surface for the current actor, workspace, and
 - Show only queues and summaries allowed for the actor.
 - Include source object type, source object id, target route, selected object, and action intent in next-action links.
 
-## Key files
-
-Paths are relative to `packages/feature/screens/src/`.
+## Entry points
 
   - Props: `managedSystemId` only — no title/tabs/head buttons/recovery queue (recovery queue targets belong to 연동, #763). Needs a `HostSeamProvider`; links via `HostLink`, toasts via the seam.
-- `features/home/todo/HomeTodoPanel.tsx` — the platform home `내 할 일`: permission-gated review counts (`검토할 권한 요청` = pending batches; `분류할 VOC` = unassigned triage) above surveys to answer, my VOCs with an unread public update, and my permission requests. Queue counts link to their exact destinations and hide at zero or without access; bridge-only (`src/global-screens`), no feature route (platform ADR-0070 decision 8).
-  - The platform bridge loads `InboxPanel` lazily through its own entry `global-screens/inbox-panel` (#820), not `global-screens/core`; the platform `check:lazy-chunks` marker (the value of `HOME_INBOX_COPY.filterLabel`) fails if the panel leaks back into the main chunk.
-  - Anything `core` reaches lands in the main chunk, so copy for a lazily loaded bridge screen goes in its own module (`lib/copy/permission-requests.ts`, `lib/copy/home-todo.ts`; #657 hit this twice).
 
 ## Verification
 
@@ -31,7 +26,6 @@ Paths are relative to `packages/feature/screens/src/`.
 ## Invariants
 
 - **HOME-01** · `packages/feature/screens/src/features/home/permission-requests/PermissionRequestsScreen.tsx` · Treat opener-provided request values as clean until the user edits them · a linked prefill must not ask the user to discard an untouched form · check: `pnpm --filter @ap/platform-web exec vitest run src/__tests__/assembly/form-surface.test.tsx`
-- **HOME-02** · `packages/feature/screens/src/features/home/inboxReadState.ts` · One bulk «모두 읽음» per session generation; while it runs, single reads and a second bulk read are blocked; it waits through 429s and stops when the session generation is replaced · overlapping reads lose or double-count unread state · check: `packages/feature/screens/src/features/home/__tests__/InboxPanel.test.tsx`
 
 ## Permission close-out contract
 

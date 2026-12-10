@@ -397,6 +397,7 @@ describe('FullFindingDetail linked evidence VOCs (#2531)', () => {
   );
 
   // #2531 review C1 (FO ADR-0023 §A): a hidden link is concealed — no placeholder, no count.
+  // Even a restricted-row marker would disclose that a hidden VOC is linked.
   it('conceals a hidden evidence link completely', async () => {
     globalThis.fetch = vi.fn(async (input: RequestInfo | URL) => {
       const url = new URL(String(input), 'http://localhost');
