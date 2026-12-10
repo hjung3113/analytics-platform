@@ -18,9 +18,9 @@
 - VOC creation requires Managed System, allows optional Analytics Area under the selected Managed System and optional Source Context, and must not ask Reporter for severity.
 - Use list/detail layout and URL-selected detail state.
 - Linked Findings, Tasks, and Evidence render through backend-approved summaries and `LinkedEntityTrail`.
-- **VCS-01** · `packages/feature/screens/src/features/voc/hooks/useTriageQueue.ts` · After a failed repeat postpone, restore the original marker only after the refetch settles. · check: `packages/feature/screens/src/features/voc/hooks/__tests__/useTriageQueue.lifetime.test.tsx`
+- **VCS-01** · `packages/feature/screens/src/features/voc/hooks/useTriageQueue.ts` · When the current repeat postpone fails, drop the failed override immediately to restore the previous marker. The next settled read supplies the marker. · check: `packages/feature/screens/src/features/voc/hooks/__tests__/useTriageQueue.lifetime.test.tsx`
 - **VCS-02** · `packages/feature/screens/src/features/voc/hooks/useTriageQueue.ts` · Expire a missing VOC only after a successful settled server read. · check: `packages/feature/screens/src/features/voc/hooks/__tests__/useTriageQueue.lifetime.test.tsx`
-- **VCS-03** · `packages/feature/screens/src/features/voc/hooks/useUndoableMutation.ts` · Honor undo while the server write is pending. Compensate after the response, including same-tick undo and settlement. · check: `packages/feature/screens/src/features/voc/hooks/__tests__/useUndoableMutation.race.test.ts`
+- **VCS-03** · `packages/feature/screens/src/features/voc/hooks/useUndoableMutation.ts` · Compensate a successful write when undo runs before the response, during same-tick settlement or after settlement. Leave the pending write running so its success can be compensated. A failed write needs no compensation. See `packages/feature/screens/src/features/voc/hooks/__tests__/useUndoableMutation.test.ts`. · check: `packages/feature/screens/src/features/voc/hooks/__tests__/useUndoableMutation.race.test.ts`
 
 ## Recommendation surface
 

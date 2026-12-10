@@ -1,6 +1,6 @@
 # apps/platform-web — assembly point
 
-Assembly only. Dev and tests inject the mock adapter. Screens live in [menus](../../menus/AGENTS.md) and `platform/*`.
+Assembly only. Dev and tests inject the mock adapter. Screens live in [menus](../../menus/AGENTS.md) and [built-in consumers](../../platform/AGENTS.md).
 
 ## Invariants
 

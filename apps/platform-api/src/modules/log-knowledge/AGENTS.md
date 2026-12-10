@@ -1,20 +1,26 @@
 # log-knowledge module
 
+API: [Log Knowledge](../../../../../docs/architecture/platform-api/api/log-knowledge.md).
+
 ## Invariants
 
-- Call the Knowledge Lookup port with a verified workspace and the required viewer, including from log-lifecycle and log-rules. Reuse the Attachments reader/audit seam for Item file downloads (ATT-12).
+Quoted sections are in the API contract.
+
+- Call the Knowledge Lookup port with a verified workspace and the required viewer, including from log-lifecycle and log-rules. Picker visibility: [LRL-15](../log-rules/AGENTS.md#invariants). Item files: [ATT-10/12/14/15](../attachments/AGENTS.md#invariants).
 
 - **LKN-01** · `apps/platform-api/src/modules/log-knowledge/knowledge-lookup.ts` · Preserve exact keys; return `ambiguous_key` for slash-bearing keys. · check: `apps/platform-api/src/modules/log-knowledge/__tests__/requirement-keys.integration.test.ts`
-- **LKN-02** · `apps/platform-api/src/modules/log-knowledge/knowledge-lookup.ts` · Take the pin and keys from the same model-locked read. · check: `apps/platform-api/src/modules/log-knowledge/__tests__/requirement-keys.integration.test.ts`
-- **LKN-04** · `apps/platform-api/src/modules/log-knowledge/repositories/item-comment.ts` · Rejudge after shared owner and Item locks; write comment and audit without changing Item revision or search outbox. · check: `apps/platform-api/src/modules/log-knowledge/__tests__/item-comment-activity.integration.test.ts`
-- **LKN-05** · `apps/platform-api/src/modules/log-knowledge/item-comment-actions.ts` · Use the same secret guard as issue comments (LLC-15) on raw/normalized plain text and stored strings; refuse before any write. · check: `apps/platform-api/src/modules/log-knowledge/__tests__/item-comment-activity.integration.test.ts`
-- **LKN-06** · `apps/platform-api/src/modules/log-knowledge/item-attachment-actions.ts` · Reuse the Item write gate and comment lock, then link data-file uploads and append events atomically through Attachments. · check: `apps/platform-api/src/modules/log-knowledge/__tests__/item-attachments.integration.test.ts`
-- **LKN-07** · `apps/platform-api/src/modules/log-knowledge/repositories/item-publish.ts` · On every publish, verify the pointer refers to an active file of the same Item with its stored hash. · check: `apps/platform-api/src/modules/log-knowledge/__tests__/item-evidence-attachment.integration.test.ts`
-- **LKN-08** · `apps/platform-api/src/modules/log-knowledge/repositories/item-comment-references.ts` · Share citation shape with issue comments. Under the Item lock verify active own file and hash; retain deleted citations as tombstones. · check: `apps/platform-api/src/modules/log-knowledge/__tests__/item-comment-references.integration.test.ts`
-- **LKN-09** · `apps/platform-api/src/modules/log-knowledge/item-attachment-actions.ts` · Rejudge admin Item deletion under its lock and use Attachments to archive, queue erasure and audit with the history write. · check: `apps/platform-api/src/modules/log-knowledge/__tests__/item-attachments.integration.test.ts`
+- **LKN-02** · `apps/platform-api/src/modules/log-knowledge/knowledge-lookup.ts` · Read the pin inputs and requirement keys under one model lock. Include changes committed during the wait in both to avoid pairing keys with a different effective spec. · check: `apps/platform-api/src/modules/log-knowledge/__tests__/requirement-keys.integration.test.ts`
+- **LKN-04** · `apps/platform-api/src/modules/log-knowledge/repositories/item-comment.ts` · For comment writes, see “Item comments”. · check: `apps/platform-api/src/modules/log-knowledge/__tests__/item-comment-activity.integration.test.ts`
+- **LKN-05** · `apps/platform-api/src/modules/log-knowledge/item-comment-actions.ts` · For comment secrets, see “Item comments”. · check: `apps/platform-api/src/modules/log-knowledge/__tests__/item-comment-activity.integration.test.ts`
+- **LKN-06** · `apps/platform-api/src/modules/log-knowledge/item-attachment-actions.ts` · For file attach, see “Item files”. · check: `apps/platform-api/src/modules/log-knowledge/__tests__/item-attachments.integration.test.ts`
+- **LKN-07** · `apps/platform-api/src/modules/log-knowledge/repositories/item-publish.ts` · For attachment evidence, see “Item files”. · check: `apps/platform-api/src/modules/log-knowledge/__tests__/item-evidence-attachment.integration.test.ts`
+- **LKN-08** · `apps/platform-api/src/modules/log-knowledge/repositories/item-comment-references.ts` · For row citations, see “Item comment row references”. · check: `apps/platform-api/src/modules/log-knowledge/__tests__/item-comment-references.integration.test.ts`
+- **LKN-09** · `apps/platform-api/src/modules/log-knowledge/item-attachment-actions.ts` · For file delete, see “Item files”. · check: `apps/platform-api/src/modules/log-knowledge/__tests__/item-attachments.integration.test.ts`
 - **LKN-03** · `apps/platform-api/src/modules/log-knowledge/repositories/search-analyze.ts` · Follow Search index order below. This check asserts import finish before refresh. Backfill, switch and purge checks cover counts and transaction flags. · check: `apps/platform-api/src/modules/log-knowledge/__tests__/search-analyze.test.ts:115-133`
 
 ## Draft evidence intake
+
+- Import header alias parity: [LOG-13](../../../../../menus/log-dev/AGENTS.md#invariants).
 
 - `draftEvidenceIntake` (barrel, `draft-evidence-intake.ts`) lets the log explorer create a `needs_check` draft or append pointers to the caller's own draft inside the explorer's transaction. It runs the same cores as the draft actions (`draft-core.ts`) — change draft rules there, not in two places.
   - Denied right = `['target'] forbidden`; `unresolved` pointers are refused; a hash mismatch is marked `[해시 불일치]` ("hash mismatch") on the note; pointer mapping is `domain/evidence-intake.ts`. The module never imports `log-explorer`.
@@ -31,6 +37,8 @@
 - Managing (`access-actions.ts`, `access-endpoints.ts`, `repositories/access-write.ts`) is judged by `knowledge.access.manage`, not by visibility, and is where access changes enter the search outbox (`setAccessMode`, `insertRule`, `revokeRule`).
 
 ## Item activity
+
+- Shared comment secret guard: [LLC-15](../log-lifecycle/AGENTS.md#invariants).
 
 - Changes to activity ordering, cursor binding or entry shapes follow the [Item activity API](../../../../../docs/architecture/platform-api/api/log-knowledge.md#item-activity-3808).
 

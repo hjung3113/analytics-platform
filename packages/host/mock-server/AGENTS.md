@@ -29,4 +29,5 @@
 ## Invariants
 
 - **MP-03** · `packages/host/mock-server/src/query/endpoints.ts` · An endpoint's `probeSample` replaces only an empty answer the seed gave, only on an adapter created with `probeSamples: true` (read once at creation), and never a forced outcome or the answer of the global `empty` or `malformed` scenario; registration rejects a sample without `isEmpty`, since it could never apply · check: `packages/host/mock-server/src/__tests__/probe-sample.test.ts`
+- When changing probe samples or forced outcomes, read APP-06 in the [app outcome survey guide](../../../apps/platform-web/AGENTS.md#invariants).
 - **MP-04** · `packages/host/mock-server/src/file-preview.ts` · A preview returns at most the requested limit and any `nextFrom` is strictly after the last returned row · check: `apps/platform-web/src/__tests__/query/server-conformance.test.ts`

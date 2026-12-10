@@ -32,6 +32,8 @@ Reject invalid URL values; never repair them (06 §6).
 - Load XLSX (`write-excel-file/browser`) only through a dynamic `import()` on click, in a separate chunk.
 - Accessibility and clipboard rules beyond the tests are in 06 §15 "표 내보내기·복사 구현 계약". When changing, fix the tests, 06 §15 and ADR-0008 first.
 
+For catalog import header recognition, see [LOG-13](../../../../../menus/log-dev/AGENTS.md#invariants).
+
 ## Invariants
 
 - **TBL-06** · `packages/sdk/components/src/table/TableAnalysisSelection.tsx` · An analysis-selection cell adds with Ctrl, ⌘ or Shift through the shared `addsToSelection`, and reads a macOS Ctrl+primary `contextmenu` as that press's click once (`useCtrlPrimaryPress`, reset on the cell's `mousedown`), while a right click keeps the cell menu · a cell that read only ⌘ replaced a Windows user's set, and a double read removes the value just added · check: `packages/sdk/components/src/table/__tests__/PlatformDataTable.analysisSelection.test.tsx`
