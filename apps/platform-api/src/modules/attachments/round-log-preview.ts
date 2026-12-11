@@ -78,7 +78,7 @@ export function previewRoundLogArchive(input: ArchiveReadInput & { window: { fro
 }
 
 /** Stage the verified raw entry on disk so failed integrity checks never send a partial response. */
-export function streamRoundLogArchive(input: ArchiveReadInput & { beforeStream: () => Promise<void> }) {
+export function streamRoundLogArchive(input: ArchiveReadInput & { beforeStream: (signal: AbortSignal) => Promise<void> }) {
   return readRoundLogArchive(input, async (source, dir, signal) => {
     const path = join(dir, 'entry');
     await pipeline(source, createWriteStream(path, { flags: 'wx', mode: 0o600 }), { signal });
@@ -89,7 +89,7 @@ export function streamRoundLogArchive(input: ArchiveReadInput & { beforeStream: 
       // Unlink the scratch files now. The response stream owns the open descriptor and slot.
       await removeScratch();
       signal.throwIfAborted();
-      await input.beforeStream();
+      await input.beforeStream(signal);
       signal.throwIfAborted();
       const stream = file.createReadStream({ signal });
       releaseWhenClosed(stream);

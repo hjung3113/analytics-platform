@@ -685,7 +685,9 @@ Field errors (strict; an unknown key is `unexpected_field`):
 
 `worker.kind`: `^[a-z0-9_-]{1,32}$`; `worker.name`: trimmed, ≤ 80 characters, control characters removed. Both are **display only**: `verdict`, result acceptance, Gate availability, regression comparison and VF snapshot receipt never read them (pinned by the existing amendment 2 decision 10 tests, extended). The file read is allowed only while the caller's token Actor holds the live lease of that claimed request; it writes one `attachment_read` row (`via: worker`) before reading bytes and fails when that row cannot be written.
 
-Use `request.id`, `attempt.attemptNo` and the desired entry's `order` from the claim response. Keep `fileRef` for referring to that entry in result evidence. The numeric path keeps archive entry names out of access logs and fits the edge request-line limit independently of name length. Send the service token. Inside the archive reader slot, the server checks the worker's authority and commits the audit before opening storage. After verifying both SHA-256 values and staging the inflated bytes, it checks the lease, Actor, attempt and token again before releasing the stream. The response uses `Cache-Control: no-store`.
+Use `request.id`, `attempt.attemptNo` and the desired entry's `order` from the claim response. Keep `fileRef` for referring to that entry in result evidence. The numeric path keeps archive entry names out of access logs and fits the edge request-line limit independently of name length. Send the service token.
+
+Inside the archive reader slot, the server checks the worker's authority and commits the audit before opening storage. After verifying both SHA-256 values and staging the inflated bytes, it checks the lease, Actor, attempt and token again before releasing the stream. Both transactions use the [read deadline](attachments.md#read-gate), including checkout and lock waits. A deadline during either check returns 502 `storage.unavailable` without sending entry bytes. The response uses `Cache-Control: no-store`.
 
 ```sh
 curl --fail --silent --show-error -H "Authorization: Bearer ${VALIDATION_WORKER_TOKEN}" \

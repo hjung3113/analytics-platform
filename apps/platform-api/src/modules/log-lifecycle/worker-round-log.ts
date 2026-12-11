@@ -59,13 +59,14 @@ export function createWorkerRoundLogReader(deps: QueueServiceDeps & Pick<Attachm
       admission: {
         via: 'worker',
         actor: { workspace_id: caller.workspaceId, actor_id: caller.actorId },
-        withLease: recordRead => workerWrite(caller, async tx => {
+        withLease: (run, admit) => workerWrite(caller, async tx => {
           const { request } = await locate(tx);
-          await recordRead(tx);
+          const result = await admit(tx);
           await requireLiveLease(tx, request.leaseExpiresAt);
-        }),
+          return result;
+        }, run),
       },
-      recheckLease: () => workerWrite(caller, async tx => { await locate(tx); }),
+      recheckLease: run => workerWrite(caller, async tx => { await locate(tx); }, run),
     });
     if (!result.ok) {
       if (result.code === 'preview.not_found') throw missing();
