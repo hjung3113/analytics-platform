@@ -96,6 +96,7 @@ export function requestActions(deps: RequestActionDeps): MenuActionDeclaration[]
   });
 
   const requestCreate: MenuActionDeclaration = {
+    receiptPaths: { targets: ['requestId'], fixed: ['version'] },
     replayTargets: (input, receipt) => replayTargetsOf(
       ['lifecycle.round', input.roundId],
       ['lifecycle.request', replayField(receipt, 'requestId')],
@@ -151,6 +152,7 @@ export function requestActions(deps: RequestActionDeps): MenuActionDeclaration[]
   };
 
   const requestCancel: MenuActionDeclaration = {
+    receiptPaths: { targets: ['requestId'], fixed: ['version'] },
     replayTargets: (input, receipt) => replayTargetsOf(['lifecycle.request', input.id], ['lifecycle.request', replayField(receipt, 'requestId')]),
     spec: spec('requestCancel', 'version', false),
     authorize: authorizeManage,
@@ -181,6 +183,7 @@ export function requestActions(deps: RequestActionDeps): MenuActionDeclaration[]
   };
 
   const requestRestore: MenuActionDeclaration = {
+    receiptPaths: { targets: ['requestId'], fixed: ['version'] },
     replayTargets: (input, receipt) => replayTargetsOf(['lifecycle.request', input.id], ['lifecycle.request', replayField(receipt, 'requestId')]),
     spec: spec('requestRestore', 'version', false),
     authorize: authorizeManage,
@@ -214,6 +217,7 @@ export function requestActions(deps: RequestActionDeps): MenuActionDeclaration[]
   };
 
   const queueSettingsUpdate: MenuActionDeclaration = {
+    receiptPaths: { fixed: ['changed[]'] },
     replayTargets: noReplayTargets('Queue settings return only the names of changed settings.'),
     spec: spec('queueSettingsUpdate', 'none', true),
     authorize: authorizeAdmin,
@@ -252,6 +256,7 @@ export function requestActions(deps: RequestActionDeps): MenuActionDeclaration[]
   };
 
   const excerptAccessSet: MenuActionDeclaration = {
+    receiptPaths: {},
     replayTargets: noReplayTargets('The Admin command returns only the access flag for the supplied Actor and source.'),
     spec: spec('excerptAccessSet', 'none', true),
     authorize: authorizeAdmin,
@@ -280,6 +285,7 @@ export function requestActions(deps: RequestActionDeps): MenuActionDeclaration[]
   // Administrator's immediate erasure (ADR-0117 decision 7): bodies only, never rule results or evidence; the reason is stored
   // on the erased rows, the audit row carries scope and count. Session-only like the other admin settings (`console:access`).
   const excerptDelete: MenuActionDeclaration = {
+    receiptPaths: {},
     replayTargets: (input) => replayTargetsOf(
       ['lifecycle.round', input.scope === 'round' ? input.id : undefined],
       ['lifecycle.attempt', (input.scope === 'attempt' ? input.id : undefined)],

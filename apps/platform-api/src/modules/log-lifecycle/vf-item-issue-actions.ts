@@ -81,6 +81,7 @@ export function vfItemIssueActions(deps: LogLifecycleDeps): MenuActionDeclaratio
     }
 
     return {
+      receiptPaths: { targets: ['issueId'] },
       replayTargets: (input, receipt) => {
         const issueIds = [input.issueId, replayField(receipt, 'issueId')].filter(id => typeof id === 'string');
         return replayTargetsOf(['lifecycle.vfIssueRequest', JSON.stringify([input.requestId, ...new Set(issueIds)])]);

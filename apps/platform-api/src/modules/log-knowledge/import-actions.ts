@@ -109,6 +109,7 @@ export function importActions(deps: ImportActionDeps): MenuActionDeclaration[] {
   };
 
   const importMap: MenuActionDeclaration = {
+    receiptPaths: { targets: ['jobId'], fixed: ['status'] },
     replayTargets: (input, receipt) => replayTargetsOf(
       ['knowledge.importJob', input.jobId],
       ['knowledge.importJob', replayField(receipt, 'jobId')],
@@ -142,6 +143,7 @@ export function importActions(deps: ImportActionDeps): MenuActionDeclaration[] {
   };
 
   const importValidate: MenuActionDeclaration = {
+    receiptPaths: { targets: ['jobId'], fixed: ['status'] },
     replayTargets: (input, receipt) => replayTargetsOf(
       ['knowledge.importJob', input.jobId],
       ['knowledge.importJob', replayField(receipt, 'jobId')],
@@ -198,6 +200,7 @@ export function importActions(deps: ImportActionDeps): MenuActionDeclaration[] {
   };
 
   const importResolve: MenuActionDeclaration = {
+    receiptPaths: { targets: ['jobId'], fixed: ['status'] },
     replayTargets: (input, receipt) => replayTargetsOf(
       ['knowledge.importResolution', JSON.stringify([input.jobId, replayList(input.resolutions)
         .map(entry => replayField(entry, 'mapTargetId')).filter(id => typeof id === 'string')])],
@@ -275,6 +278,7 @@ export function importActions(deps: ImportActionDeps): MenuActionDeclaration[] {
   };
 
   const importCancel: MenuActionDeclaration = {
+    receiptPaths: { targets: ['jobId'], fixed: ['status'] },
     replayTargets: (input, receipt) => replayTargetsOf(
       ['knowledge.importJob', input.jobId],
       ['knowledge.importJob', replayField(receipt, 'jobId')],

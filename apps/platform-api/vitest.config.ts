@@ -2,9 +2,7 @@ import { defineConfig } from 'vitest/config';
 
 // Any one of the database variables can enable an integration suite (some gate on DATABASE_URL_MIGRATE alone), so any
 // one of them makes the run serial. Without them every integration suite skips and files can run in parallel (#1871).
-const databaseKeys = ['DATABASE_URL', 'DATABASE_URL_MIGRATE', 'WORKSPACE_ID'];
-const databaseEnv = databaseKeys.some(name => Boolean(process.env[name]));
-const integration = databaseKeys.every(name => Boolean(process.env[name]));
+const databaseEnv = ['DATABASE_URL', 'DATABASE_URL_MIGRATE', 'WORKSPACE_ID'].some((name) => Boolean(process.env[name]));
 
 // Vitest 5 applies VITEST_MAX_WORKERS after `fileParallelism: false` has set one worker, so a worker cap in the caller's env
 // (a shell profile sets it for every run) would reopen parallel files against the shared database (#3315). The serial run
@@ -16,7 +14,6 @@ export default defineConfig({
     environment: 'node',
     include: ['src/**/*.test.ts'],
     globals: false,
-    setupFiles: integration ? ['./src/test-support/menu-receipts.ts'] : [],
     // Integration suites share a single Postgres (and the migration role's
     // tables). Running test files in parallel causes one suite's
     // `delete from core.sessions ...` cleanup to clobber another suite's

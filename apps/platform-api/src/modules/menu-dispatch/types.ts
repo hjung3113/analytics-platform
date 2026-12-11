@@ -175,8 +175,19 @@ export type ReplayVisibility = 'visible' | 'missing' | 'forbidden';
 export interface ReplayTarget { kind: string; id: string }
 export type ReplayJudge = (tx: Tx, actor: PlatformActor, id: string) => Promise<ReplayVisibility>;
 
+/** Every string-valued path of an ok answer's data (for example items[].id), classified. */
+export interface ReceiptPaths {
+  /** Paths replayTargets reads and judges. */
+  targets?: readonly string[];
+  /** ID-capable paths that are not judged, each with its reason. */
+  metadata?: Readonly<Record<string, string>>;
+  /** Wire formats that exclude UUID spelling, such as enums, counters, hashes and timestamps. */
+  fixed?: readonly string[];
+}
+
 export interface MenuActionDeclaration {
   spec: ActionDeclarationSpec;
+  receiptPaths: ReceiptPaths;
   /** Pure declaration of objects named by the request and receipt data, in judgment order. */
   replayTargets(input: Record<string, unknown>, receipt: unknown): readonly ReplayTarget[];
   /**

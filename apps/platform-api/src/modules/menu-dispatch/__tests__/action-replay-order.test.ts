@@ -6,15 +6,19 @@ import { runAsToken } from '../../../lib/auth-context.js';
 import { createMenuActionEngine } from '../action.js';
 import { registryOf, testAction } from './test-declarations.js';
 
-const lookup = vi.hoisted(() => vi.fn<() => Promise<unknown>>());
+const { lookup, record } = vi.hoisted(() => ({
+  lookup: vi.fn<() => Promise<unknown>>(),
+  record: vi.fn<() => Promise<void>>(),
+}));
 vi.mock('../../core/idempotency/idempotency-service.js', () => ({
-  createIdempotencyService: () => ({ lookup }),
+  createIdempotencyService: () => ({ lookup, record }),
 }));
 
 const base = { action: 'test.save', context: {}, input: { name: 'a' }, idempotencyKey: randomUUID() };
 
 it.each(['match', 'mismatch'] as const)('judges a %s receipt under the key lock before reading domain data', async kind => {
   const { declaration } = testAction();
+  declaration.receiptPaths = { metadata: { roundId: 'Synthetic replay marker.' } };
   const trace: string[] = [];
   declaration.validate = vi.fn(() => []);
   declaration.handle = vi.fn(async () => ({ data: null, version: null }));
@@ -51,6 +55,7 @@ it.each(['visible', 'missing'] as const)('judges authority lost during a %s repl
   let judgeTarget: (result: typeof visibility) => void = () => undefined;
   const started = new Promise<void>(resolve => { startTarget = resolve; });
   const judged = new Promise<typeof visibility>(resolve => { judgeTarget = resolve; });
+  declaration.receiptPaths = { targets: ['id'] };
   declaration.replayTargets = () => [{ kind: 'test.target', id: 'saved' }];
   declaration.authorizeAtCommit = async current => current.role_level === 'admin';
   const handle = vi.spyOn(declaration, 'handle');
@@ -81,6 +86,7 @@ it.each([
   ['forbidden', 'forbidden'],
 ] as const)('judges replay targets in order and stops at %s', async (visibility, outcome) => {
   const { declaration } = testAction();
+  declaration.receiptPaths = { targets: ['id'] };
   declaration.replayTargets = () => ['first', 'second', 'third'].map(id => ({ kind: 'test.target', id }));
   const seen: string[] = [];
   const registry = registryOf([], [declaration], {
@@ -100,6 +106,7 @@ it.each([
 it('refuses a hook-less token replay when the token is revoked during target judgment', async () => {
   const { declaration } = testAction();
   let active = true;
+  declaration.receiptPaths = { targets: ['id'] };
   declaration.replayTargets = () => [{ kind: 'test.target', id: 'saved' }];
   lookup.mockResolvedValueOnce({ kind: 'match', body: { outcome: 'ok', data: { id: 'saved' } } });
   const registry = registryOf([], [declaration], {
@@ -122,10 +129,58 @@ it('refuses a hook-less token replay when the token is revoked during target jud
 
 it('throws on an unregistered replay target kind', async () => {
   const { declaration } = testAction();
+  declaration.receiptPaths = { targets: ['id'] };
   declaration.replayTargets = () => [{ kind: 'test.unregistered', id: 'saved' }];
   lookup.mockResolvedValueOnce({ kind: 'match', body: { outcome: 'ok', data: { id: 'saved' } } });
   const db = { transaction: async (run: (tx: unknown) => Promise<unknown>) => run({ execute: async () => undefined }) };
   const engine = createMenuActionEngine({ db: db as never, registry: registryOf([], [declaration]) });
   const actor = { actor_id: 'a', workspace_id: 'w', role_level: 'admin' } as const;
   await expect(engine.run(actor, base, 'corr-replay')).rejects.toThrow('test.unregistered');
+});
+
+const receiptDb = {
+  transaction: async (run: (tx: unknown) => Promise<unknown>) => run({ execute: async () => undefined }),
+};
+const receiptActor = { actor_id: 'a', workspace_id: 'w', role_level: 'admin' } as const;
+
+it('rejects an undeclared write receipt before recording it', async () => {
+  const { declaration } = testAction({}, { write: { data: { unexpected: 'slug' }, version: null } });
+  lookup.mockResolvedValueOnce({ kind: 'miss' });
+  record.mockClear();
+  const engine = createMenuActionEngine({ db: receiptDb as never, registry: registryOf([], [declaration]) });
+
+  await expect(engine.run(receiptActor, base, 'receipt')).rejects.toThrow('action test.save: receipt path receipt.unexpected is not declared');
+  expect(record).not.toHaveBeenCalled();
+});
+
+it('gives authority lost during an invalid write precedence over its receipt error', async () => {
+  const { declaration } = testAction({}, { write: { data: { unexpected: 'slug' }, version: null } });
+  declaration.authorizeAtCommit = async actor => actor.role_level === 'admin';
+  lookup.mockResolvedValueOnce({ kind: 'miss' });
+  record.mockClear();
+  const engine = createMenuActionEngine({
+    db: receiptDb as never,
+    registry: registryOf([], [declaration]),
+    currentActor: async (_tx, actor) => ({ ...actor, role_level: 'developer' }),
+    tokenIsActive: async () => true,
+  });
+
+  expect(await engine.run(receiptActor, base, 'receipt')).toMatchObject({ outcome: 'forbidden', data: null });
+  expect(record).not.toHaveBeenCalled();
+});
+
+it('rejects an undeclared stored receipt before judging targets or returning stored data', async () => {
+  const { declaration } = testAction();
+  declaration.receiptPaths = { targets: ['id'] };
+  declaration.replayTargets = () => [{ kind: 'test.target', id: 'saved' }];
+  lookup.mockResolvedValueOnce({ kind: 'match', body: { outcome: 'ok', data: { id: 'saved', unexpected: 'stored' } } });
+  const judge = vi.fn(async () => 'visible' as const);
+  const engine = createMenuActionEngine({
+    db: receiptDb as never,
+    registry: registryOf([], [declaration], { 'test.target': judge }),
+    currentActor: async (_tx, actor) => actor,
+  });
+
+  await expect(engine.run(receiptActor, base, 'receipt')).rejects.toThrow('action test.save: receipt path receipt.unexpected is not declared');
+  expect(judge).not.toHaveBeenCalled();
 });

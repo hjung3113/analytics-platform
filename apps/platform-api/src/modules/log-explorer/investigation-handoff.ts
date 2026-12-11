@@ -78,6 +78,7 @@ export function evidenceHandoffAction(deps: InvestigationDeps, handoff: HandoffD
   };
 
   return {
+    receiptPaths: { targets: ['targetId'], fixed: ['draftVersion', 'targetKind'] },
     replayTargets(input, receipt) {
       const target = input.target;
       const owner = replayField(target, 'owner');

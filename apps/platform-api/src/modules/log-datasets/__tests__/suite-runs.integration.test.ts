@@ -10,7 +10,6 @@ import { validationClaimResponseSchema } from '@ap/contract-schemas';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { expectReceiptInventory } from '../../menu-dispatch/__tests__/replay-target-samples.js';
 import { loadConfig } from '../../../config.js';
 import { type DbHandle, createDb } from '../../../db/client.js';
 import { SESSION_COOKIE_NAME } from '../../../middleware/require-session.js';
@@ -138,9 +137,7 @@ describe.skipIf(!runIntegration)('regression suites and suite runs (#1479 D-c)',
       payload: JSON.stringify({ action: `${menu}.${action}`, context: {}, input, idempotencyKey, ...(expectedVersion === undefined ? {} : { expectedVersion }) }),
     });
     expect(res.statusCode, res.body).toBe(200);
-    const answer = res.json<Answer>();
-    expectReceiptInventory(menu, action, answer);
-    return answer;
+    return res.json<Answer>();
   }
   const act = (action: string, input: Record<string, unknown>, who: Person, expectedVersion?: string) => actOn(withPort, action, input, who, expectedVersion);
   async function read(endpoint: string, params: Record<string, unknown>, who: Person, app: FastifyInstance = withPort): Promise<Answer> {

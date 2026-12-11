@@ -69,6 +69,7 @@ export function testAction(
       invalidates: [],
       ...over,
     },
+    receiptPaths: {},
     replayTargets: noReplayTargets('The synthetic action has no domain objects.'),
     authorize: async () => hooks.allow ?? true,
     validate: hooks.validate ?? (() => []),

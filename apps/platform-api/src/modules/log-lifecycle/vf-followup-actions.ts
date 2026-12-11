@@ -58,6 +58,11 @@ export function vfFollowupActions({ checkService }: { checkService: CheckService
   } as const;
 
   return [{
+    receiptPaths: {
+      targets: ['followupId', 'requestId'],
+      fixed: ['decisionSetDigest', 'kind', 'state'],
+      metadata: { verdictRevision: 'Opaque VF producer revision of the snapshot within the checked request.' },
+    },
     replayTargets: (input, receipt) => replayTargetsOf(
       ['lifecycle.request', input.requestId],
       ['lifecycle.request', replayField(receipt, 'requestId')],
@@ -124,6 +129,7 @@ export function vfFollowupActions({ checkService }: { checkService: CheckService
       return { data: creationData(created), version: null };
     },
   }, {
+    receiptPaths: { targets: ['followupId'], fixed: ['state'] },
     replayTargets: (input, receipt) => replayTargetsOf(
       ['lifecycle.followup', input.followupId],
       ['lifecycle.followup', replayField(receipt, 'followupId')],

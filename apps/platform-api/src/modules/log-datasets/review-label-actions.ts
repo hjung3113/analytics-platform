@@ -24,6 +24,7 @@ export function reviewLabelActions(deps: LogDatasetsDeps): MenuActionDeclaration
   const audit = createAuditService();
 
   const reviewLabelAdd: MenuActionDeclaration = {
+    receiptPaths: { targets: ['labelId'], fixed: ['at'] },
     replayTargets: (input, receipt) => replayTargetsOf(
       ['datasets.reviewLabel', JSON.stringify([replayField(receipt, 'labelId'), input.suiteRunId, input.datasetRevisionId, input.ordinal])],
     ),

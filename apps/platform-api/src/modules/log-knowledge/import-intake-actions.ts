@@ -59,6 +59,7 @@ export function importIntakeActions(deps: LogKnowledgeDeps): MenuActionDeclarati
   const authorize = importAuthorizer(deps.checkService);
 
   const importPaste: MenuActionDeclaration = {
+    receiptPaths: { targets: ['jobId'], fixed: ['status'] },
     replayTargets: (_input, receipt) => replayTargetsOf(['knowledge.importJob', replayField(receipt, 'jobId')]),
     spec: {
       id: 'logKnowledge.importPaste',
@@ -114,7 +115,11 @@ export function importIntakeActions(deps: LogKnowledgeDeps): MenuActionDeclarati
   };
 
   const importApply: MenuActionDeclaration = {
-    replayTargets: (input) => replayTargetsOf(['knowledge.importJob', input.jobId]),
+    receiptPaths: { targets: ['jobId'], fixed: ['outcome', 'reason', 'status'] },
+    replayTargets: (input, receipt) => replayTargetsOf(
+      ['knowledge.importJob', input.jobId],
+      ['knowledge.importJob', replayField(receipt, 'jobId')],
+    ),
     spec: {
       id: 'logKnowledge.importApply',
       menuId: LOG_KNOWLEDGE_MENU_ID,

@@ -170,6 +170,7 @@ export function specChangeActions(deps: SpecChangeActionDeps): MenuActionDeclara
     });
 
   const specChangeAdd: MenuActionDeclaration = {
+    receiptPaths: { targets: ['changeId'] },
     replayTargets: (input, receipt) => replayTargetsOf(
       ['knowledge.model', input.modelId],
       ['knowledge.software', input.softwareId],
@@ -205,6 +206,7 @@ export function specChangeActions(deps: SpecChangeActionDeps): MenuActionDeclara
   };
 
   const specChangeRetire: MenuActionDeclaration = {
+    receiptPaths: { targets: ['changeId', 'replacementChangeId'] },
     replayTargets: (input, receipt) => replayTargetsOf(
       ['knowledge.specChange', input.changeId],
       ['knowledge.software', replayField(input.replacement, 'softwareId')],
@@ -245,6 +247,7 @@ export function specChangeActions(deps: SpecChangeActionDeps): MenuActionDeclara
   };
 
   const specChangeConfirm: MenuActionDeclaration = {
+    receiptPaths: { targets: ['changeId'] },
     replayTargets: (input, receipt) => replayTargetsOf(
       ['knowledge.specChange', input.changeId],
       ['knowledge.specChange', replayField(receipt, 'changeId')],

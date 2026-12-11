@@ -85,6 +85,7 @@ export function investigationActions(deps: InvestigationDeps): MenuActionDeclara
   };
 
   const create: MenuActionDeclaration = {
+    receiptPaths: { targets: ['id'], fixed: ['version'] },
     replayTargets: (input, receipt) => replayTargetsOf(['explorer.round', input.roundId], ['explorer.investigation', replayField(receipt, 'id')]),
     spec: base('investigationCreate', 'none'),
     authorize,
@@ -124,6 +125,7 @@ export function investigationActions(deps: InvestigationDeps): MenuActionDeclara
   };
 
   const update: MenuActionDeclaration = {
+    receiptPaths: { fixed: ['version'] },
     replayTargets: (input) => replayTargetsOf(['explorer.investigation', input.id]),
     spec: base('investigationUpdate', 'version'),
     authorize,
@@ -155,6 +157,7 @@ export function investigationActions(deps: InvestigationDeps): MenuActionDeclara
   };
 
   const evidenceAdd: MenuActionDeclaration = {
+    receiptPaths: { fixed: ['version'] },
     replayTargets: (input) => replayTargetsOf(['explorer.investigation', input.id]),
     spec: base('evidenceAdd', 'version'),
     authorize,
@@ -181,6 +184,7 @@ export function investigationActions(deps: InvestigationDeps): MenuActionDeclara
   };
 
   const evidenceRemove: MenuActionDeclaration = {
+    receiptPaths: { fixed: ['version'] },
     replayTargets: (input) => replayTargetsOf(['explorer.investigation', input.id]),
     spec: base('evidenceRemove', 'version'),
     authorize,
@@ -207,6 +211,7 @@ export function investigationActions(deps: InvestigationDeps): MenuActionDeclara
   };
 
   const archive: MenuActionDeclaration = {
+    receiptPaths: { fixed: ['version'] },
     replayTargets: (input) => replayTargetsOf(['explorer.investigation', input.id]),
     spec: base('investigationArchive', 'version'),
     authorize,

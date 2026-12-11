@@ -116,6 +116,7 @@ export function itemActions(deps: ItemActionDeps): MenuActionDeclaration[] {
   });
 
   const create: MenuActionDeclaration = {
+    receiptPaths: { targets: ['id'] },
     replayTargets: (input, receipt) => replayTargetsOf(
       ['knowledge.model', input.ownerModelId],
       ['knowledge.software', input.ownerSoftwareId],
@@ -134,6 +135,7 @@ export function itemActions(deps: ItemActionDeps): MenuActionDeclaration[] {
   };
 
   const revise: MenuActionDeclaration = {
+    receiptPaths: { targets: ['id'] },
     replayTargets: (input, receipt) => replayTargetsOf(
       ['knowledge.item', input.id],
       ...replayList(input.subjects).map(subject => ['knowledge.model', replayField(subject, 'modelId')] as const),
@@ -157,6 +159,7 @@ export function itemActions(deps: ItemActionDeps): MenuActionDeclaration[] {
   };
 
   const assess: MenuActionDeclaration = {
+    receiptPaths: { targets: ['id'] },
     replayTargets: (input, receipt) => replayTargetsOf(['knowledge.item', input.id], ['knowledge.item', replayField(receipt, 'id')]),
     spec: base('assess', 'version'),
     authorize,
@@ -181,6 +184,7 @@ export function itemActions(deps: ItemActionDeps): MenuActionDeclaration[] {
   };
 
   const derive: MenuActionDeclaration = {
+    receiptPaths: { targets: ['id'] },
     replayTargets: (input, receipt) => replayTargetsOf(
       ['knowledge.item', input.sourceItemId],
       ['knowledge.model', input.ownerModelId],
@@ -217,6 +221,7 @@ export function itemActions(deps: ItemActionDeps): MenuActionDeclaration[] {
   };
 
   const setArchived: MenuActionDeclaration = {
+    receiptPaths: { targets: ['id'] },
     replayTargets: (input, receipt) => replayTargetsOf(['knowledge.item', input.id], ['knowledge.item', replayField(receipt, 'id')]),
     spec: base('setArchived', 'version'),
     authorize,

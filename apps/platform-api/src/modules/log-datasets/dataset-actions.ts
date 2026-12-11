@@ -109,6 +109,7 @@ export function datasetActions(deps: LogDatasetsDeps): MenuActionDeclaration[] {
 
   // ---- datasetCreate ------------------------------------------------------------------------------------------
   const datasetCreate: MenuActionDeclaration = {
+    receiptPaths: { targets: ['datasetId'], fixed: ['version'] },
     replayTargets: (_input, receipt) => replayTargetsOf(['datasets.dataset', replayField(receipt, 'datasetId')]),
     spec: base('datasetCreate', 'none'),
     authorize,
@@ -138,6 +139,7 @@ export function datasetActions(deps: LogDatasetsDeps): MenuActionDeclaration[] {
 
   // ---- datasetUpdate ------------------------------------------------------------------------------------------
   const datasetUpdate: MenuActionDeclaration = {
+    receiptPaths: { fixed: ['version'] },
     replayTargets: (input) => replayTargetsOf(['datasets.dataset', input.id]),
     spec: base('datasetUpdate', 'version'),
     authorize,
@@ -181,6 +183,7 @@ export function datasetActions(deps: LogDatasetsDeps): MenuActionDeclaration[] {
 
   // ---- datasetArchive -----------------------------------------------------------------------------------------
   const datasetArchive: MenuActionDeclaration = {
+    receiptPaths: { fixed: ['version'] },
     replayTargets: (input) => replayTargetsOf(['datasets.dataset', input.id]),
     spec: base('datasetArchive', 'version'),
     authorize,
@@ -202,6 +205,7 @@ export function datasetActions(deps: LogDatasetsDeps): MenuActionDeclaration[] {
 
   // ---- revisionCreate -----------------------------------------------------------------------------------------
   const revisionCreate: MenuActionDeclaration = {
+    receiptPaths: { targets: ['revisionId'], fixed: ['availability', 'digest'] },
     replayTargets: (input, receipt) => replayTargetsOf(
       ['datasets.dataset', input.datasetId],
       ['datasets.revision', replayField(receipt, 'revisionId')],
@@ -260,6 +264,7 @@ export function datasetActions(deps: LogDatasetsDeps): MenuActionDeclaration[] {
 
   // ---- candidateCreate ----------------------------------------------------------------------------------------
   const candidateCreate: MenuActionDeclaration = {
+    receiptPaths: { targets: ['candidateId'], fixed: ['version'] },
     replayTargets: (_input, receipt) => replayTargetsOf(
       ['datasets.candidate', replayField(receipt, 'candidateId')],
     ),
@@ -297,6 +302,7 @@ export function datasetActions(deps: LogDatasetsDeps): MenuActionDeclaration[] {
 
   // ---- candidateDecide ----------------------------------------------------------------------------------------
   const candidateDecide: MenuActionDeclaration = {
+    receiptPaths: { targets: ['datasetId', 'revisionId'], fixed: ['version'] },
     replayTargets: (input, receipt) => replayTargetsOf(
       ['datasets.candidate', input.id],
       ['datasets.dataset', replayField(receipt, 'datasetId')],

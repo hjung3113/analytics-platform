@@ -66,6 +66,7 @@ export function itemCommentAction(deps: Pick<LogKnowledgeDeps, 'checkService'>):
   };
 
   return {
+    receiptPaths: { metadata: { commentId: 'Append-only comment visible through its checked Item.' } },
     replayTargets: (input) => replayTargetsOf(['knowledge.item', input.id]),
     spec: {
       id: 'logKnowledge.itemComment',

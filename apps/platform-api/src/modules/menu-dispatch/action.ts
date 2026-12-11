@@ -20,6 +20,7 @@ import { HttpError } from '../../lib/errors.js';
 import { type PlatformActor, currentPlatformActor } from '../platform-port/permissions.js';
 import { resolveRequestScopes } from './query.js';
 import type { MenuDispatchRegistry } from './registry.js';
+import { receiptProblems } from './replay-targets.js';
 import {
   type ActionAnswer,
   type ActionHandlerContext,
@@ -181,6 +182,11 @@ export function createMenuActionEngine(deps: MenuActionEngineDeps) {
     const { declaration, input, expectedVersion, context } = shape;
     const { spec } = declaration;
 
+    const checkReceipt = (data: unknown, version: string | null) => {
+      const [problem] = receiptProblems(declaration.receiptPaths, data, version);
+      if (problem !== undefined) throw new Error(`action ${spec.id}: receipt path ${problem} is not declared`);
+    };
+
     const forbidden = () =>
       answer(correlationId, 'forbidden', { message: `No permission ${spec.permission}` });
     // Step 3, before any lock: a caller without permission takes no lock and reads nothing.
@@ -218,6 +224,7 @@ export function createMenuActionEngine(deps: MenuActionEngineDeps) {
         const hit = await idempotency.lookup(tx, actor.actor_id, key, requestHash);
         if (hit.kind === 'match') {
           const saved = hit.body as ActionAnswer;
+          checkReceipt(saved.data, saved.version);
           let visibility: ReplayVisibility = 'visible';
           for (const { kind, id } of declaration.replayTargets(input, saved.data)) {
             const judge = deps.registry.replayJudge(kind);
@@ -278,6 +285,7 @@ export function createMenuActionEngine(deps: MenuActionEngineDeps) {
           result = answer(correlationId, 'ok', { data: written.data ?? null, version: written.version });
           // Never answer `ok` for a write that cannot replay: roll the whole transaction back instead.
           if (!fitsReplayRecord(result)) throw new ReplayTooLargeError();
+          checkReceipt(written.data, written.version);
           await idempotency.record(tx, actor.actor_id, key, requestHash, 200, result, {
             responseBodyMaxBytes: MENU_ACTION_REPLAY_MAX_BYTES,
           });

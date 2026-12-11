@@ -127,6 +127,10 @@ export function reviewActions(deps: ReviewActionDeps): MenuActionDeclaration[] {
 
   // ---- approve ------------------------------------------------------------------------------------------------
   const draftApprove: MenuActionDeclaration = {
+    receiptPaths: {
+      targets: ['draftId', 'itemId'],
+      metadata: { reviewId: 'Append-only review record visible through its checked Draft.' },
+    },
     replayTargets: (input, receipt) => replayTargetsOf(
       ['knowledge.draft', input.id],
       ['knowledge.draft', replayField(receipt, 'draftId')],
@@ -220,6 +224,11 @@ export function reviewActions(deps: ReviewActionDeps): MenuActionDeclaration[] {
   // ---- reject / request changes -----------------------------------------------------------------------------
   function decision(op: 'draftReject' | 'draftRequestChanges', type: 'rejected' | 'changes_requested'): MenuActionDeclaration {
     return {
+      receiptPaths: {
+        targets: ['draftId'],
+        fixed: ['status'],
+        metadata: { reviewId: 'Append-only review record visible through its checked Draft.' },
+      },
       replayTargets: (input, receipt) => replayTargetsOf(['knowledge.draft', input.id], ['knowledge.draft', replayField(receipt, 'draftId')]),
       spec: base(op, DECISION_INVALIDATES),
       authorize,

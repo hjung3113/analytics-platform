@@ -199,6 +199,7 @@ export function itemActions(deps: ItemActionDeps): MenuActionDeclaration[] {
 
   // ---- create -------------------------------------------------------------------------------------------------
   const itemCreate: MenuActionDeclaration = {
+    receiptPaths: { targets: ['itemId'], fixed: ['version'] },
     replayTargets: (_input, receipt) => replayTargetsOf(['improvement.item', replayField(receipt, 'itemId')]),
     spec: base('itemCreate', 'none'),
     authorize,
@@ -272,6 +273,7 @@ export function itemActions(deps: ItemActionDeps): MenuActionDeclaration[] {
 
   // ---- update -------------------------------------------------------------------------------------------------
   const itemUpdate: MenuActionDeclaration = {
+    receiptPaths: { fixed: ['version'] },
     replayTargets: (input) => replayTargetsOf(['improvement.item', input.itemId]),
     spec: base('itemUpdate', 'version'),
     authorize,
@@ -350,6 +352,7 @@ export function itemActions(deps: ItemActionDeps): MenuActionDeclaration[] {
 
   // ---- set status ---------------------------------------------------------------------------------------------
   const itemSetStatus: MenuActionDeclaration = {
+    receiptPaths: { fixed: ['version'] },
     replayTargets: (input) => replayTargetsOf(['improvement.item', input.itemId]),
     spec: base('itemSetStatus', 'version'),
     authorize,
@@ -433,6 +436,7 @@ export function itemActions(deps: ItemActionDeps): MenuActionDeclaration[] {
 
   // ---- reopen -------------------------------------------------------------------------------------------------
   const itemReopen: MenuActionDeclaration = {
+    receiptPaths: { fixed: ['version'] },
     replayTargets: (input) => replayTargetsOf(['improvement.item', input.itemId]),
     spec: base('itemReopen', 'version'),
     authorize,
@@ -465,6 +469,7 @@ export function itemActions(deps: ItemActionDeps): MenuActionDeclaration[] {
 
   // ---- assign -------------------------------------------------------------------------------------------------
   const itemAssign: MenuActionDeclaration = {
+    receiptPaths: { fixed: ['version'] },
     replayTargets: (input) => replayTargetsOf(['improvement.item', input.itemId]),
     spec: base('itemAssign', 'version'),
     authorize,
@@ -494,6 +499,7 @@ export function itemActions(deps: ItemActionDeps): MenuActionDeclaration[] {
 
   // ---- link Quest ---------------------------------------------------------------------------------------------
   const itemLinkQuest: MenuActionDeclaration = {
+    receiptPaths: { fixed: ['version'] },
     replayTargets: (input) => replayTargetsOf(['improvement.item', input.itemId]),
     spec: base('itemLinkQuest', 'version'),
     authorize,

@@ -118,6 +118,7 @@ export function suiteActions(deps: LogDatasetsDeps): MenuActionDeclaration[] {
 
   // ---- suiteCreate --------------------------------------------------------------------------------------------
   const suiteCreate: MenuActionDeclaration = {
+    receiptPaths: { targets: ['suiteId'], fixed: ['version'] },
     replayTargets: (input, receipt) => [...suiteItemReplayTargets(input.items), ...replayTargetsOf(['datasets.suite', replayField(receipt, 'suiteId')])],
     spec: base('suiteCreate', 'none'),
     authorize: (actor, tx) => allowed(actor, tx, DATASET_MANAGE_PERMISSION),
@@ -145,6 +146,7 @@ export function suiteActions(deps: LogDatasetsDeps): MenuActionDeclaration[] {
 
   // ---- suiteUpdate --------------------------------------------------------------------------------------------
   const suiteUpdate: MenuActionDeclaration = {
+    receiptPaths: { fixed: ['version'] },
     replayTargets: input => [...replayTargetsOf(['datasets.suite', input.id]), ...suiteItemReplayTargets(input.items)],
     spec: base('suiteUpdate', 'version'),
     authorize: (actor, tx) => allowed(actor, tx, DATASET_MANAGE_PERMISSION),
@@ -190,6 +192,17 @@ export function suiteActions(deps: LogDatasetsDeps): MenuActionDeclaration[] {
 
   // ---- suiteRun -----------------------------------------------------------------------------------------------
   const suiteRun: MenuActionDeclaration = {
+    receiptPaths: {
+      targets: ['suiteRunId'],
+      fixed: ['items[].baselineStale.reasons[]', 'items[].baselineStale.state', 'items[].baselineStale.unknown[]'],
+      metadata: {
+        'items[].baselineId': 'Immutable pin FK inherits the checked Dataset’s visibility.',
+        'items[].datasetId': 'The all-items receipt check directly judges every pin’s Dataset.',
+        'items[].datasetRevisionId': 'Immutable pin FK inherits the checked Dataset’s visibility.',
+        'items[].id': 'Immutable pin included in the all-items receipt check.',
+        'items[].requestId': 'Suite-backed Request inherits the checked Dataset’s visibility.',
+      },
+    },
     replayTargets: (input, receipt) => replayTargetsOf(
       ['datasets.suite', input.suiteId],
       ['datasets.runReceipt', replayField(receipt, 'suiteRunId')],

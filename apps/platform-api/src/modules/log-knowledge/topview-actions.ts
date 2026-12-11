@@ -48,6 +48,10 @@ export function topViewActions(deps: TopViewActionDeps): MenuActionDeclaration[]
   }
 
   const link: MenuActionDeclaration = {
+    receiptPaths: {
+      targets: ['linkId'],
+      metadata: { version: 'Concurrency token that includes the separately checked Top View link ID.' },
+    },
     replayTargets: (input, receipt) => replayTargetsOf(
       ['knowledge.model', input.modelId],
       ['knowledge.software', input.fromSoftwareId],
@@ -100,6 +104,7 @@ export function topViewActions(deps: TopViewActionDeps): MenuActionDeclaration[]
   };
 
   const unlink: MenuActionDeclaration = {
+    receiptPaths: { metadata: { linkId: 'Tombstone of the removed pointer under the checked Model and start Software.' } },
     replayTargets: (input) => replayTargetsOf(['knowledge.model', input.modelId], ['knowledge.software', input.fromSoftwareId]),
     spec: {
       id: 'logKnowledge.unlinkTopView',

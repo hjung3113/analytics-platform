@@ -66,6 +66,7 @@ describe.skipIf(!runIntegration)('API tokens: issue, revoke, auth hook, scope âˆ
     handle: async () => ({ outcome: 'ok', data: [{ hello: 'world' }] }),
   };
   const action = (id: string, cap: Parameters<CheckService['checkCapability']>[1], write: boolean): MenuActionDeclaration => ({
+    receiptPaths: {},
     replayTargets: noReplayTargets('The synthetic action has no domain objects.'),
     spec: { id, menuId: PREFIX, inputKeys: [], permission: `itest:${id}`, requiresScope: false, concurrency: 'none', invalidates: [] },
     authorize: (actor, tx) => holds(actor, cap, tx),

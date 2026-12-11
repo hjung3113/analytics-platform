@@ -8,7 +8,6 @@ import { randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
-import { expectReceiptInventory } from '../../menu-dispatch/__tests__/replay-target-samples.js';
 import { loadConfig } from '../../../config.js';
 import { type DbHandle, createDb } from '../../../db/client.js';
 import { SESSION_COOKIE_NAME } from '../../../middleware/require-session.js';
@@ -76,10 +75,7 @@ describe.skipIf(!runIntegration)('model Top View pointer (#1656)', () => {
       }),
     });
     expect(res.statusCode).toBe(200);
-    const answer = res.json<Answer>();
-    const [prefix, name] = action.split('.');
-    if (prefix && name) expectReceiptInventory(prefix, name, answer);
-    return answer;
+    return res.json<Answer>();
   }
   const kw = (name: string, input: Record<string, unknown>, opts: { who?: Person; expectedVersion?: string; idempotencyKey?: string } = {}) => act(`logKnowledge.${name}`, input, opts);
 

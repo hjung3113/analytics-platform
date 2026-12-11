@@ -11,7 +11,6 @@ import { SESSION_COOKIE_NAME } from '../../../middleware/require-session.js';
 import { buildServer } from '../../../server.js';
 import { insertActorRow } from '../../../test-support/actor-fixtures.js';
 import { loginAs } from '../../../test-support/auth.js';
-import { expectReceiptInventory } from '../../menu-dispatch/__tests__/replay-target-samples.js';
 import { defined } from '../../../test-support/defined.js';
 
 const APP_URL = process.env.DATABASE_URL ?? '';
@@ -193,11 +192,9 @@ describe.skipIf(!APP_URL || !MIGRATE_URL || !WORKSPACE)('development project mat
     const attach = () => act(manager, 'projectMaterialAttach', { attachmentIds: [attachmentId] }, attachKey);
     const remove = () => act(admin, 'projectMaterialDelete', { attachmentId, reason: 'Replaced' }, deleteKey);
     const added = (await attach()).json();
-    expectReceiptInventory('logLifecycle', 'projectMaterialAttach', added);
     expect(added).toMatchObject({ outcome: 'ok', data: { attachmentIds: [attachmentId] } });
     expect((await attach()).json()).toMatchObject({ outcome: 'ok', data: added.data, replayed: true });
     const deleted = (await remove()).json();
-    expectReceiptInventory('logLifecycle', 'projectMaterialDelete', deleted);
     expect(deleted.outcome).toBe('ok');
     expect((await attach()).json()).toMatchObject({ outcome: 'not_found', data: null });
     expect((await remove()).json()).toMatchObject({ outcome: 'ok', data: deleted.data, replayed: true });

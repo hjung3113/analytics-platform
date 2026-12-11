@@ -45,6 +45,13 @@ export function windowActions(deps: EqvDeps & { knowledgeLookup: ModelLookup; up
   ];
 
   const importWindow: MenuActionDeclaration = {
+    receiptPaths: {
+      fixed: ['counterpart', 'from', 'hash', 'state', 'to'],
+      metadata: {
+        dataGeneration: 'Opaque Data Generation of the uploaded source window.',
+        timeDomain: 'Opaque source time domain of the uploaded window.',
+      },
+    },
     replayTargets: (input) => replayTargetsOf(['eqv.equipment', input.equipmentId]),
     spec: spec('eqv.importSampleWindow', ['equipmentId', 'uploadId'], WINDOW_INVALIDATES),
     authorize: (actor, tx) => canImport(actor, tx),
@@ -105,6 +112,7 @@ export function windowActions(deps: EqvDeps & { knowledgeLookup: ModelLookup; up
   };
 
   const replaceWindow: MenuActionDeclaration = {
+    receiptPaths: { fixed: ['activeHash', 'equipmentId', 'replacedHash'] },
     replayTargets: (input, receipt) => replayTargetsOf(
       ['eqv.equipment', input.equipmentId],
       ['eqv.equipment', replayField(receipt, 'equipmentId')],
@@ -131,6 +139,7 @@ export function windowActions(deps: EqvDeps & { knowledgeLookup: ModelLookup; up
   };
 
   const retireWindow: MenuActionDeclaration = {
+    receiptPaths: { fixed: ['equipmentId', 'retiredHash'] },
     replayTargets: (input, receipt) => replayTargetsOf(
       ['eqv.equipment', input.equipmentId],
       ['eqv.equipment', replayField(receipt, 'equipmentId')],
@@ -151,6 +160,7 @@ export function windowActions(deps: EqvDeps & { knowledgeLookup: ModelLookup; up
   };
 
   const register: MenuActionDeclaration = {
+    receiptPaths: { fixed: ['equipmentId'] },
     replayTargets: (input, receipt) => replayTargetsOf(
       ['knowledge.vendor', input.vendorId],
       ['knowledge.model', input.modelId],

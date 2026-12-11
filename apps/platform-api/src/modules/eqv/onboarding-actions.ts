@@ -68,6 +68,7 @@ export function onboardingActions(deps: EqvDeps & { knowledgeLookup: ModelLookup
     const rowOf = (tx: Tx, ws: string, scope: MappingScopeRef) =>
       cfg.kind === 'alias_rules' ? read.getAliasRulesRow(tx, ws, scope) : read.getTypeDictionaryRow(tx, ws, scope);
     return {
+      receiptPaths: { targets: ['id'], fixed: ['version'] },
       replayTargets: (input, receipt) => replayTargetsOf(
         ['knowledge.vendor', input.vendorId],
         ['knowledge.model', input.modelId],
@@ -146,6 +147,7 @@ export function onboardingActions(deps: EqvDeps & { knowledgeLookup: ModelLookup
   });
 
   const publish: MenuActionDeclaration = {
+    receiptPaths: { targets: ['bindingId'], fixed: ['mappingHash', 'version'] },
     replayTargets: (input, receipt) => replayTargetsOf(
       ['eqv.equipment', input.equipmentId],
       ['eqv.revision', replayRevisionKey(input.layoutId, input.layoutRevision)],

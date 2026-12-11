@@ -34,6 +34,7 @@ export function searchIndexEndpoints(deps: LogKnowledgeDeps): MenuEndpointDeclar
 
 export function searchIndexActions(deps: { checkService: CheckService }): MenuActionDeclaration[] {
   const requeue: MenuActionDeclaration = {
+    receiptPaths: {},
     replayTargets: noReplayTargets('Search index maintenance returns only a workspace-wide count.'),
     spec: {
       id: 'logKnowledge.searchIndexRequeue',

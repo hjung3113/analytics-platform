@@ -89,6 +89,11 @@ function changeStateAction(deps: LogLifecycleDeps, service: ReturnType<typeof cr
     return !policy.humanOnly || actorIsHuman(tx, actor.workspace_id, actor.actor_id);
   };
   return {
+    receiptPaths: {
+      targets: ['issueId'],
+      fixed: ['state'],
+      metadata: { id: 'Append-only transition visible through its checked issue.' },
+    },
     replayTargets: (input, receipt) => replayTargetsOf(
       ['lifecycle.issue', input.issueId],
       ['lifecycle.occurrence', input.occurrenceId],
@@ -139,12 +144,24 @@ function writeGate(deps: LogLifecycleDeps, op: ValidationIssueAction): { permiss
   return { permission: linking ? 'lifecycle:issue-link' : 'lifecycle:issue-contribute', holds: (actor, tx) => holdsMenuPermission(deps.checkService, actor, capability, { tx }) };
 }
 
+const issueReceiptPaths: Record<Exclude<ValidationIssueAction, 'changeState'>, MenuActionDeclaration['receiptPaths']> = {
+  create: { targets: ['id'] },
+  commentIssue: { targets: ['issueId'], metadata: { id: 'Append-only comment visible through its checked issue.' } },
+  correctField: { targets: ['issueId'], metadata: { id: 'Append-only correction event visible through its checked issue.' } },
+  linkOccurrence: { targets: ['id', 'issueId'] },
+  linkEvidence: { targets: ['id', 'issueId'] },
+  attachFiles: { targets: ['id', 'issueId'] },
+  commentRound: { metadata: { id: 'Append-only discussion comment visible through its checked Round.' } },
+  deleteFile: { targets: ['issueId'], metadata: { id: 'Deletion event of the checked issue.' } },
+};
+
 export function validationIssueActions(deps: LogLifecycleDeps): MenuActionDeclaration[] {
   const service = createValidationIssueService(deps);
   return Object.entries(operations).map(([name, op]): MenuActionDeclaration => {
     const gate = writeGate(deps, op);
     const allowed = (actor: PlatformActor, tx: Tx) => currentAuthContext().kind === 'session' && gate.holds(actor, tx);
     return {
+      receiptPaths: issueReceiptPaths[op],
       replayTargets: (input, receipt) => replayTargetsOf(
         ['lifecycle.project', input.projectId],
         ['lifecycle.issue', input.issueId],
@@ -152,7 +169,8 @@ export function validationIssueActions(deps: LogLifecycleDeps): MenuActionDeclar
         ['lifecycle.round', input.firstRoundId ?? input.roundId],
         ['lifecycle.attempt', input.attemptId],
         ['lifecycle.issue', replayField(receipt, op === 'create' ? 'id' : 'issueId')],
-        ['lifecycle.occurrence', op === 'linkOccurrence' ? replayField(receipt, 'id') : undefined],
+        ['lifecycle.issue', op === 'attachFiles' ? replayField(receipt, 'id') : undefined],
+        ['lifecycle.occurrence', op === 'linkOccurrence' || op === 'linkEvidence' ? replayField(receipt, 'id') : undefined],
       ),
       spec: { id: `logLifecycle.${name}`, menuId: LOG_MODELS_MENU_ID, inputKeys: inputKeys[op], permission: gate.permission, requiresScope: false, concurrency: 'none', invalidates: INVALIDATES },
       async authorize(actor, tx, input) {

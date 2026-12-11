@@ -39,6 +39,7 @@ function parse(input: Record<string, unknown>): { ok: true; value: z.infer<typeo
 
 export function itemAttachFilesAction(deps: ItemActionDeps): MenuActionDeclaration {
   return {
+    receiptPaths: { targets: ['id'] },
     replayTargets: (input, receipt) => replayTargetsOf(['knowledge.item', input.id], ['knowledge.item', replayField(receipt, 'id')]),
     spec: {
       id: 'logKnowledge.itemAttachFiles',
@@ -85,6 +86,7 @@ export function itemDeleteFileAction(deps: ItemActionDeps): MenuActionDeclaratio
     currentAuthContext().kind === 'session' && holdsPlatformPermission(deps.checkService, actor, 'console:access', { tx });
 
   return {
+    receiptPaths: { targets: ['itemId'], metadata: { id: 'Append-only deletion event of the checked Item.' } },
     replayTargets: (input, receipt) => replayTargetsOf(['knowledge.item', input.id], ['knowledge.item', replayField(receipt, 'itemId')]),
     spec: {
       id: 'logKnowledge.itemDeleteFile',

@@ -100,3 +100,15 @@ describe('menu dispatch registration validation', () => {
 it('rejects a requiredAnyContext key outside the endpoint projection', () => {
   expect(() => registryOf([testEndpoint({ requiredAnyContext: ['selection'] }).declaration])).toThrow(/requiredAnyContext selection/);
 });
+
+it.each([
+  ['missing receiptPaths', undefined, /receiptPaths is required/],
+  ['overlapping receipt classes', { targets: ['id'], fixed: ['id'] }, /receipt\.id has multiple classifications/],
+  ['blank metadata reason', { metadata: { id: ' ' } }, /receipt\.id needs a metadata reason/],
+])('rejects an action with %s', (_name, receiptPaths, message) => {
+  const { declaration } = testAction();
+  Object.assign(declaration, { receiptPaths });
+  const error = refused(() => registryOf([], [declaration]));
+  expect(error).toContain('action test.save:');
+  expect(error).toMatch(message);
+});

@@ -30,6 +30,15 @@ export function vfItemDecisionAction({ checkService }: { checkService: CheckServ
   });
 
   return {
+    receiptPaths: {
+      targets: ['requestId'],
+      fixed: ['decisionDigest', 'recordedAt'],
+      metadata: {
+        decisionId: 'Append-only decision visible through its checked request.',
+        itemId: 'Opaque item key within the checked request.',
+        verdictRevision: 'Opaque VF producer revision of the snapshot within the checked request.',
+      },
+    },
     replayTargets: (input, receipt) => replayTargetsOf(
       ['lifecycle.request', input.requestId],
       ['lifecycle.request', replayField(receipt, 'requestId')],

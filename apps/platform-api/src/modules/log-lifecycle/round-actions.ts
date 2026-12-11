@@ -141,6 +141,7 @@ export function roundActions(deps: RoundActionDeps): MenuActionDeclaration[] {
   }
 
   const roundOpen: MenuActionDeclaration = {
+    receiptPaths: { targets: ['roundId'], fixed: ['version'] },
     replayTargets: (input, receipt) => replayTargetsOf(
       ['lifecycle.project', input.projectId],
       ['lifecycle.round', replayField(receipt, 'roundId')],
@@ -157,6 +158,7 @@ export function roundActions(deps: RoundActionDeps): MenuActionDeclaration[] {
   };
 
   const roundClose: MenuActionDeclaration = {
+    receiptPaths: { fixed: ['version'] },
     replayTargets: (input) => replayTargetsOf(['lifecycle.round', input.id]),
     spec: base('roundClose', 'version'),
     authorize,
@@ -194,6 +196,7 @@ export function roundActions(deps: RoundActionDeps): MenuActionDeclaration[] {
   // is the attachments module's; any miss rolls the whole call back. Each attachment also gets its Entity Link
   // (attachment -> round, `evidence_of`, ADR-0123) in the same transaction: a failed link write rolls the attach back.
   const roundEvidenceAttach: MenuActionDeclaration = {
+    receiptPaths: { targets: ['roundId'] },
     replayTargets: (input, receipt) => replayTargetsOf(['lifecycle.round', input.roundId], ['lifecycle.round', replayField(receipt, 'roundId')]),
     spec: base('roundEvidenceAttach', 'none'),
     authorize,

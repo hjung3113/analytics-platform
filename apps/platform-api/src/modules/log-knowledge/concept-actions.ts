@@ -119,6 +119,7 @@ export function conceptActions(deps: ConceptActionDeps): MenuActionDeclaration[]
   }
 
   const conceptPropose: MenuActionDeclaration = {
+    receiptPaths: { targets: ['conceptId', 'mappingId', 'pairMappingId'] },
     replayTargets: (input, receipt) => replayTargetsOf(
       ['knowledge.model', input.modelId],
       ['knowledge.concept', input.conceptId],
@@ -193,6 +194,7 @@ export function conceptActions(deps: ConceptActionDeps): MenuActionDeclaration[]
   };
 
   const conceptConfirm: MenuActionDeclaration = {
+    receiptPaths: { targets: ['mappingId'] },
     replayTargets: (input, receipt) => replayTargetsOf(
       ['knowledge.mapping', input.mappingId],
       ['knowledge.mapping', replayField(receipt, 'mappingId')],
@@ -219,6 +221,7 @@ export function conceptActions(deps: ConceptActionDeps): MenuActionDeclaration[]
   };
 
   const conceptReject: MenuActionDeclaration = {
+    receiptPaths: { targets: ['mappingId'] },
     replayTargets: (input, receipt) => replayTargetsOf(
       ['knowledge.mapping', input.mappingId],
       ['knowledge.mapping', replayField(receipt, 'mappingId')],

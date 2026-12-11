@@ -115,6 +115,7 @@ export function baselineActions(deps: LogDatasetsDeps): MenuActionDeclaration[] 
 
   // ---- baselineDraftCreate ------------------------------------------------------------------------------------
   const baselineDraftCreate: MenuActionDeclaration = {
+    receiptPaths: { targets: ['baselineId'], fixed: ['version'] },
     replayTargets: (input, receipt) => replayTargetsOf(
       ['datasets.revision', input.datasetRevisionId],
       ['datasets.baseline', replayField(receipt, 'baselineId')],
@@ -145,6 +146,7 @@ export function baselineActions(deps: LogDatasetsDeps): MenuActionDeclaration[] 
 
   // ---- baselineUpdateDraft ------------------------------------------------------------------------------------
   const baselineUpdateDraft: MenuActionDeclaration = {
+    receiptPaths: { fixed: ['version'] },
     replayTargets: (input) => replayTargetsOf(['datasets.baseline', input.id]),
     spec: base('baselineUpdateDraft', 'version'),
     authorize: (actor, tx) => allowed(actor, tx, DATASET_MANAGE_PERMISSION),
@@ -220,6 +222,7 @@ export function baselineActions(deps: LogDatasetsDeps): MenuActionDeclaration[] 
 
   // ---- baselineApprove ----------------------------------------------------------------------------------------
   const baselineApprove: MenuActionDeclaration = {
+    receiptPaths: { targets: ['supersededBaselineId'], fixed: ['version'] },
     replayTargets: (input, receipt) => replayTargetsOf(
       ['datasets.baseline', input.id],
       ['datasets.baseline', replayField(receipt, 'supersededBaselineId')],

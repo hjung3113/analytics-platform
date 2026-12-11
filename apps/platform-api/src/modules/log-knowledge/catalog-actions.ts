@@ -42,6 +42,12 @@ export const CATALOG_PERMISSION = 'knowledge.catalog.manage';
 /** The menu permission the twelve actions declare (and the menu manifest uses): bootstrap lists it exactly for the users `CATALOG_PERMISSION` lets write (`platform-port/permissions.ts`). */
 export const CATALOG_MENU_PERMISSION = 'knowledge:catalog-manage';
 
+const catalogReceiptPaths = {
+  targets: ['id'],
+  metadata: { code: 'Catalog display code or Software version label.', name: 'Catalog display name.' },
+  fixed: ['version'],
+};
+
 /** Read endpoints (same menu) that show the rows a write of this kind changes. */
 const INVALIDATES: Record<CatalogKind, readonly string[]> = {
   vendor: ['logKnowledge.vendors', 'logKnowledge.models'],
@@ -162,6 +168,7 @@ export function catalogActions(deps: CatalogActionDeps): MenuActionDeclaration[]
   function create(kind: CatalogKind): MenuActionDeclaration {
     const parent = PARENT[kind];
     return {
+      receiptPaths: catalogReceiptPaths,
       replayTargets: replayTargets(kind),
       spec: {
         id: `logKnowledge.${kind}Create`,
@@ -213,6 +220,7 @@ export function catalogActions(deps: CatalogActionDeps): MenuActionDeclaration[]
 
   function update(kind: CatalogKind): MenuActionDeclaration {
     return {
+      receiptPaths: catalogReceiptPaths,
       replayTargets: replayTargets(kind),
       spec: {
         id: `logKnowledge.${kind}Update`,
@@ -273,6 +281,7 @@ export function catalogActions(deps: CatalogActionDeps): MenuActionDeclaration[]
 
   function setActive(kind: CatalogKind): MenuActionDeclaration {
     return {
+      receiptPaths: catalogReceiptPaths,
       replayTargets: replayTargets(kind),
       spec: {
         id: `logKnowledge.${kind}SetActive`,

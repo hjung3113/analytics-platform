@@ -85,6 +85,7 @@ const noneSpec: AnyActionSpec = {
 };
 const versionSpec: AnyActionSpec = { ...noneSpec, id: `${PREFIX}.rename`, concurrency: 'version' };
 const actionDeclaration = (spec: AnyActionSpec): MenuActionDeclaration => ({
+  receiptPaths: { metadata: { name: 'Synthetic row name.' } },
   replayTargets: noReplayTargets('The synthetic action has no domain objects.'),
   spec: {
     id: spec.id,

@@ -129,6 +129,7 @@ export function projectActions(deps: ProjectActionDeps): MenuActionDeclaration[]
 
   // ---- create -------------------------------------------------------------------------------------------------
   const projectCreate: MenuActionDeclaration = {
+    receiptPaths: { targets: ['projectId'], fixed: ['version'] },
     replayTargets: (input, receipt) => replayTargetsOf(
       ['knowledge.model', input.modelId],
       ['knowledge.software', input.softwareId],
@@ -190,6 +191,7 @@ export function projectActions(deps: ProjectActionDeps): MenuActionDeclaration[]
 
   // ---- set stage ----------------------------------------------------------------------------------------------
   const projectSetStage: MenuActionDeclaration = {
+    receiptPaths: { fixed: ['version'] },
     replayTargets: (input) => replayTargetsOf(['lifecycle.project', input.id]),
     spec: base('projectSetStage', 'version'),
     authorize,
@@ -227,6 +229,7 @@ export function projectActions(deps: ProjectActionDeps): MenuActionDeclaration[]
 
   // ---- reopen -------------------------------------------------------------------------------------------------
   const projectReopen: MenuActionDeclaration = {
+    receiptPaths: { fixed: ['version'] },
     replayTargets: (input) => replayTargetsOf(['lifecycle.project', input.id]),
     spec: base('projectReopen', 'version'),
     authorize,
@@ -263,6 +266,7 @@ export function projectActions(deps: ProjectActionDeps): MenuActionDeclaration[]
 
   // ---- update -------------------------------------------------------------------------------------------------
   const projectUpdate: MenuActionDeclaration = {
+    receiptPaths: { fixed: ['version'] },
     replayTargets: (input) => replayTargetsOf(['lifecycle.project', input.id], ['knowledge.software', input.softwareId]),
     spec: base('projectUpdate', 'version'),
     authorize,

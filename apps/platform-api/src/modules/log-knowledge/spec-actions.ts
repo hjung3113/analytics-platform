@@ -130,6 +130,7 @@ export function specActions(deps: SpecActionDeps): MenuActionDeclaration[] {
   });
 
   const draftCreate: MenuActionDeclaration = {
+    receiptPaths: { targets: ['revisionId'], fixed: ['version'] },
     replayTargets: (input, receipt) => replayTargetsOf(
       ['knowledge.model', input.modelId],
       ['knowledge.specRevision', replayField(receipt, 'revisionId')],
@@ -158,6 +159,7 @@ export function specActions(deps: SpecActionDeps): MenuActionDeclaration[] {
   };
 
   const draftSave: MenuActionDeclaration = {
+    receiptPaths: { targets: ['revisionId'], fixed: ['version'] },
     replayTargets: (input, receipt) => replayTargetsOf(
       ['knowledge.specRevision', input.revisionId],
       ['knowledge.specRevision', replayField(receipt, 'revisionId')],
@@ -225,6 +227,7 @@ export function specActions(deps: SpecActionDeps): MenuActionDeclaration[] {
   };
 
   const publish: MenuActionDeclaration = {
+    receiptPaths: { targets: ['revisionId'], fixed: ['contentSha256', 'outcome'] },
     replayTargets: (input, receipt) => replayTargetsOf(
       ['knowledge.specRevision', input.revisionId],
       ['knowledge.specRevision', replayField(receipt, 'revisionId')],
@@ -282,6 +285,7 @@ export function specActions(deps: SpecActionDeps): MenuActionDeclaration[] {
   };
 
   const reject: MenuActionDeclaration = {
+    receiptPaths: { targets: ['revisionId'] },
     replayTargets: (input, receipt) => replayTargetsOf(
       ['knowledge.specRevision', input.revisionId],
       ['knowledge.specRevision', replayField(receipt, 'revisionId')],

@@ -122,6 +122,18 @@ function actionProblems(
   const problems: string[] = [];
   if (spec.requiresScope && !scopeResolver) problems.push(`${at}: requiresScope is refused — ${SCOPE_BLOCKER}`);
   if (typeof declaration.replayTargets !== 'function') problems.push(`${at}: replayTargets is required`);
+  if (!declaration.receiptPaths) {
+    problems.push(`${at}: receiptPaths is required`);
+  } else {
+    const { targets = [], metadata = {}, fixed = [] } = declaration.receiptPaths;
+    for (const [path, reason] of Object.entries(metadata)) {
+      if (!reason.trim()) problems.push(`${at}: receipt.${path} needs a metadata reason`);
+    }
+    for (const path of new Set([...targets, ...Object.keys(metadata), ...fixed])) {
+      const classes = [targets.includes(path), Object.hasOwn(metadata, path), fixed.includes(path)];
+      if (classes.filter(Boolean).length > 1) problems.push(`${at}: receipt.${path} has multiple classifications`);
+    }
+  }
   if (spec.concurrency === 'version' && typeof declaration.currentVersion !== 'function') {
     problems.push(`${at}: concurrency 'version' needs a currentVersion reader`);
   }

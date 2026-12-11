@@ -26,12 +26,14 @@ export function projectMaterialActions(deps: LogLifecycleDeps): MenuActionDeclar
   function action<T extends { projectId: string }>(
     name: string,
     permission: string,
+    receiptPaths: MenuActionDeclaration['receiptPaths'],
     schema: z.ZodObject<z.ZodRawShape, 'strip', z.ZodTypeAny, T>,
     allowed: NonNullable<MenuActionDeclaration['authorizeAtCommit']>,
     write: (tx: Tx, actor: PlatformActor, input: T) => Promise<Record<string, unknown>>,
     replayTargets: MenuActionDeclaration['replayTargets'] = input => replayTargetsOf(['lifecycle.project', input.projectId]),
   ): MenuActionDeclaration {
     return {
+      receiptPaths,
       replayTargets,
       spec: {
         id: `logLifecycle.${name}`, menuId: LOG_MODELS_MENU_ID, inputKeys: Object.keys(schema.shape),
@@ -53,7 +55,7 @@ export function projectMaterialActions(deps: LogLifecycleDeps): MenuActionDeclar
   }
 
   return [
-    action('projectMaterialAttach', LIFECYCLE_ROUND_MENU_PERMISSION, attach,
+    action('projectMaterialAttach', LIFECYCLE_ROUND_MENU_PERMISSION, { targets: ['attachmentIds[]'] }, attach,
       (actor, tx) => holdsMenuPermission(deps.checkService, actor, LIFECYCLE_ROUND_PERMISSION, { tx }),
       async (tx, actor, input) => {
         const linked = await linkAttachments(tx, {
@@ -82,7 +84,12 @@ export function projectMaterialActions(deps: LogLifecycleDeps): MenuActionDeclar
           ['lifecycle.projectMaterials', ids.size && JSON.stringify([input.projectId, ...ids])],
         );
       }),
-    action('projectMaterialDelete', 'console:access', remove,
+    action('projectMaterialDelete', 'console:access', {
+      metadata: {
+        attachmentId: 'Tombstone of the file removed from the checked project.',
+        eventId: 'Deletion event of the checked project.',
+      },
+    }, remove,
       async (actor, tx) => currentAuthContext().kind === 'session'
         && holdsPlatformPermission(deps.checkService, actor, 'console:access', { tx }),
       async (tx, actor, input) => {

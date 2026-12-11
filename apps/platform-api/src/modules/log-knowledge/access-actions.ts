@@ -82,6 +82,10 @@ export function accessActions(deps: { checkService: CheckService }): MenuActionD
   }
 
   const accessModeSet: MenuActionDeclaration = {
+    receiptPaths: {
+      fixed: ['mode', 'targetKind'],
+      metadata: { targetId: 'Same target ID available from the admin metadata read.' },
+    },
     replayTargets: noReplayTargets('Access management receipts are protected by the management capability even when the target is hidden.'),
     spec: base('accessModeSet', 'version'),
     authorize,
@@ -112,6 +116,7 @@ export function accessActions(deps: { checkService: CheckService }): MenuActionD
   };
 
   const accessRuleAdd: MenuActionDeclaration = {
+    receiptPaths: { metadata: { ruleId: 'Rule available from the admin metadata read.' } },
     replayTargets: noReplayTargets('Access management receipts are protected by the management capability even when the target is hidden.'),
     spec: base('accessRuleAdd', 'none'),
     authorize,
@@ -151,6 +156,7 @@ export function accessActions(deps: { checkService: CheckService }): MenuActionD
   };
 
   const accessRuleRevoke: MenuActionDeclaration = {
+    receiptPaths: { metadata: { ruleId: 'Revoked rule remains in the admin metadata read.' } },
     replayTargets: noReplayTargets('Access management receipts are protected by the management capability even when the target is hidden.'),
     spec: base('accessRuleRevoke', 'none'),
     authorize,

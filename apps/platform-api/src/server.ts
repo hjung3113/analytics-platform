@@ -1,3 +1,4 @@
+import { builtInMenuContributions } from './menu-contributions.js';
 import { createGrantTableScopeResolver, countOutOfCatalogScopeGrants } from './modules/permissions/grant-table-scope-resolver.js';
 import type { ScopeCatalog } from './modules/permissions/scope-catalog.js';
 import { createDepartmentRuleService } from './modules/permissions/department-rule-service.js';
@@ -41,7 +42,7 @@ import type { StorageBackend } from './lib/storage/index.js';
 import { installCrossSiteGuard } from './middleware/cross-site-guard.js';
 import { SESSION_COOKIE_NAME } from './middleware/require-session.js';
 import { installRouteAuthCheck } from './middleware/route-auth.js';
-import { catalogReportRoutes, createRuleCoveragePort, logRulesContribution } from './modules/log-rules/index.js';
+import { catalogReportRoutes, createRuleCoveragePort } from './modules/log-rules/index.js';
 import {
   apiTokenRoutes,
   authResultOf,
@@ -79,7 +80,7 @@ import {
   findingsRoutes,
   reconcileFindingExecution,
 } from './modules/findings/index.js';
-import { getItemReference, IMPROVEMENT_STATUS_LABELS, improvementItemsContribution } from './modules/improvement-items/index.js';
+import { getItemReference, IMPROVEMENT_STATUS_LABELS } from './modules/improvement-items/index.js';
 import {
   IMPORT_APPLY_BUDGET_MS,
   type ImportApplyHooks,
@@ -88,8 +89,6 @@ import {
   importRoutes as logKnowledgeImportRoutes,
   knowledgeLookup,
   knowledgeItemAttachmentParent,
-  logKnowledgeContribution,
-  draftEvidenceIntake,
 } from './modules/log-knowledge/index.js';
 import {
   LIFECYCLE_ROUND_MENU_PERMISSION,
@@ -97,7 +96,6 @@ import {
   createQueueService,
   createVfReviewSnapshotService,
   createVfFollowupWorkerService,
-  logLifecycleContribution,
   roundAttachmentParent,
   issueAttachmentParent,
   projectAttachmentParent,
@@ -105,9 +103,6 @@ import {
   workerRoutes,
   lifecycleEvidenceRead,
   lifecycleRoundRead,
-  lifecycleSuiteRequests,
-  lifecycleSuiteResults,
-  roundEvidenceRefIntake,
 } from './modules/log-lifecycle/index.js';
 import {
   type SourceOwnerAccess,
@@ -118,13 +113,10 @@ import {
   LOG_EXPLORER_ROUTE_PREFIX,
   denyAllSourceOwners,
   guardSourceReadPort,
-  investigationContribution,
-  logExplorerContribution,
   logExplorerExportRoutes,
 } from './modules/log-explorer/index.js';
-import { type DatasetSourceRead, logDatasetsContribution } from './modules/log-datasets/index.js';
+import { type DatasetSourceRead } from './modules/log-datasets/index.js';
 import { undeclaredMenuPermissionLines, undeclaredMenuPermissions } from './modules/menu-dispatch/undeclared-menu-permissions.js';
-import { eqvContribution } from './modules/eqv/index.js';
 import {
   createManagedSystemService,
   managedSystemsRoutes,
@@ -139,7 +131,6 @@ import {
 } from './modules/menu-dispatch/index.js';
 import {
   MENU_QUERY_PREFIX,
-  homeNoticesContribution,
   menuQueryRoutes,
 } from './modules/menu-query/index.js';
 import { createMilestonesService, milestonesRoutes } from './modules/milestones/index.js';
@@ -1097,7 +1088,7 @@ export async function buildServer(opts: BuildServerOptions): Promise<FastifyInst
     app.log.error({ errName: err.name, code: (err as { code?: unknown }).code }, 'import apply runner pool error'),
   );
   app.addHook('onClose', async () => importApplyRunnerPool.end());
-  const logExplorerDeps: LogExplorerReadDeps = {
+  const logExplorerDeps = {
     db: dbHandle.db,
     checkService,
     audit: auditService,
@@ -1108,7 +1099,7 @@ export async function buildServer(opts: BuildServerOptions): Promise<FastifyInst
     lifecycleRead: lifecycleRoundRead,
     ...(opts.logExplorer?.cursorKey ? { cursorKey: opts.logExplorer.cursorKey } : {}),
     ...(opts.logExplorer?.usage ? { usage: opts.logExplorer.usage } : {}),
-  };
+  } satisfies LogExplorerReadDeps;
   // The one RuleCoveragePort instance behind its three consumers (Round RuleSet link, Dataset rule-id check, spec badge; #1496).
   const ruleCoverage = createRuleCoveragePort({ knowledgeLookup });
   // The attachment service is built further down; this port is called only on a request.
@@ -1117,37 +1108,24 @@ export async function buildServer(opts: BuildServerOptions): Promise<FastifyInst
     previewRoundLogEntry: (input: Parameters<typeof attachmentsService.previewRoundLogEntry>[0]) => attachmentsService.previewRoundLogEntry(input),
   };
   const menuRegistry = createMenuDispatchRegistry([
-    homeNoticesContribution({ db: dbHandle.db, checkService }),
-    logKnowledgeContribution({
-      db: dbHandle.db,
-      checkService,
+    ...builtInMenuContributions({
+      logExplorer: logExplorerDeps,
+      knowledgeLookup,
       ruleCoverage,
-      runnerPool: importApplyRunnerPool,
       attachmentPreview,
+      notify,
+      ...(scopeResolver ? { scopeResolver } : {}),
+      entityLinks: entityLinksService,
+      importRunnerPool: importApplyRunnerPool,
       log: toJobLog(app.log),
       ...(opts.logKnowledgeImport?.applyBudgetMs !== undefined ? { applyBudgetMs: opts.logKnowledgeImport.applyBudgetMs } : {}),
       ...(opts.logKnowledgeImport?.hooks ? { applyHooks: opts.logKnowledgeImport.hooks } : {}),
+      ...(opts.logExplorer?.handoffSourceTotalMs !== undefined ? { handoffSourceTotalMs: opts.logExplorer.handoffSourceTotalMs } : {}),
+      // The attachment service is called per request, after it has been built.
+      uploads: { readUnlinkedUpload: (input) => attachmentsService.readUnlinkedUpload(input) },
+      datasetSourceRead: opts.logDatasets?.sourceRead ?? opts.logExplorer?.sourceReadPort,
+      datasetSourceOwnerAccess: opts.logDatasets?.sourceOwnerAccess ?? logExplorerDeps.sourceOwnerAccess,
     }),
-    improvementItemsContribution({ db: dbHandle.db, checkService, notify, ...(scopeResolver ? { scopeResolver } : {}) }),
-    logLifecycleContribution({ db: dbHandle.db, checkService, knowledgeLookup, entityLinks: entityLinksService, ruleCoverage, attachmentPreview }),
-    logExplorerContribution(logExplorerDeps),
-    logRulesContribution({ db: dbHandle.db, checkService, knowledgeLookup }),
-    investigationContribution({
-      db: dbHandle.db,
-      checkService,
-      lifecycleRead: lifecycleRoundRead,
-      handoff: {
-        roundIntake: roundEvidenceRefIntake({ checkService }),
-        draftIntake: draftEvidenceIntake({ checkService }),
-        knowledgeLookup,
-        sourceReadPort: logExplorerDeps.sourceReadPort,
-        sourceOwnerAccess: logExplorerDeps.sourceOwnerAccess,
-        ...(opts.logExplorer?.handoffSourceTotalMs !== undefined ? { sourceTotalMs: opts.logExplorer.handoffSourceTotalMs } : {}),
-      },
-    }),
-    // The Sample Window import reads its upload through the attachments service, which is built further down (called per request, never here).
-    eqvContribution({ db: dbHandle.db, checkService, knowledgeLookup, uploads: { readUnlinkedUpload: (input) => attachmentsService.readUnlinkedUpload(input) } }),
-    logDatasetsContribution({ db: dbHandle.db, checkService, knowledgeLookup, ruleCoverage, lifecycleRequests: lifecycleSuiteRequests, lifecycleResults: lifecycleSuiteResults, sourceRead: opts.logDatasets?.sourceRead ?? opts.logExplorer?.sourceReadPort, sourceOwnerAccess: opts.logDatasets?.sourceOwnerAccess ?? logExplorerDeps.sourceOwnerAccess }),
     ...(opts.menuDispatch ?? []),
   ], {
     ...(scopeResolver ? { scopeResolver } : {}),

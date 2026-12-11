@@ -90,6 +90,7 @@ export function draftActions(deps: DraftActionDeps): MenuActionDeclaration[] {
 
   // ---- create -------------------------------------------------------------------------------------------------
   const draftCreate: MenuActionDeclaration = {
+    receiptPaths: { targets: ['id'], fixed: ['payloadDigest', 'status'] },
     replayTargets: (input, receipt) => replayTargetsOf(
       ['knowledge.item', input.targetItemId],
       ['knowledge.model', replayField(input.proposal, 'ownerModelId')],
@@ -129,6 +130,7 @@ export function draftActions(deps: DraftActionDeps): MenuActionDeclaration[] {
 
   // ---- update -------------------------------------------------------------------------------------------------
   const draftUpdate: MenuActionDeclaration = {
+    receiptPaths: { targets: ['id'], fixed: ['payloadDigest', 'status'] },
     replayTargets: (input, receipt) => replayTargetsOf(
       ['knowledge.draft', input.id],
       ['knowledge.model', replayField(input.proposal, 'ownerModelId')],
@@ -153,6 +155,7 @@ export function draftActions(deps: DraftActionDeps): MenuActionDeclaration[] {
 
   // ---- submit -------------------------------------------------------------------------------------------------
   const draftSubmit: MenuActionDeclaration = {
+    receiptPaths: { targets: ['id'], fixed: ['payloadDigest', 'status'] },
     replayTargets: (input, receipt) => replayTargetsOf(['knowledge.draft', input.id], ['knowledge.draft', replayField(receipt, 'id')]),
     spec: base('draftSubmit', 'version'),
     authorize,
@@ -172,6 +175,7 @@ export function draftActions(deps: DraftActionDeps): MenuActionDeclaration[] {
 
   // ---- withdraw -----------------------------------------------------------------------------------------------
   const draftWithdraw: MenuActionDeclaration = {
+    receiptPaths: { targets: ['id'], fixed: ['payloadDigest', 'status'] },
     replayTargets: (input, receipt) => replayTargetsOf(['knowledge.draft', input.id], ['knowledge.draft', replayField(receipt, 'id')]),
     spec: base('draftWithdraw', 'version'),
     authorize,

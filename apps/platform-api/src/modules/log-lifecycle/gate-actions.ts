@@ -75,6 +75,10 @@ export function gateActions(deps: GateActionDeps): MenuActionDeclaration[] {
   };
 
   const gateDecide: MenuActionDeclaration = {
+    receiptPaths: {
+      fixed: ['stage', 'version'],
+      metadata: { gateDecisionId: 'Append-only Gate decision visible through its checked Round.' },
+    },
     replayTargets: (input) => replayTargetsOf(['lifecycle.round', input.roundId]),
     spec: {
       id: 'logLifecycle.gateDecide',

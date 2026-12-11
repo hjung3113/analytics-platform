@@ -28,6 +28,7 @@ export function eqvActions(deps: EqvDeps): MenuActionDeclaration[] {
   const S = EQV_STUDIO_MENU_ID;
 
   const saveDraft: MenuActionDeclaration = {
+    receiptPaths: { targets: ['id', 'layoutId'], fixed: ['version'] },
     replayTargets: (input, receipt) => replayTargetsOf(
       ['eqv.draft', input.layoutId],
       ['eqv.draftRow', replayField(receipt, 'id')],
@@ -72,6 +73,7 @@ export function eqvActions(deps: EqvDeps): MenuActionDeclaration[] {
   };
 
   const publishRevision: MenuActionDeclaration = {
+    receiptPaths: { targets: ['id', 'layoutId'], fixed: ['revision'] },
     replayTargets: (input, receipt) => replayTargetsOf(
       ['eqv.draft', input.layoutId],
       ['eqv.draft', replayField(receipt, 'layoutId')],
@@ -114,6 +116,7 @@ export function eqvActions(deps: EqvDeps): MenuActionDeclaration[] {
   };
 
   const promoteTemplate: MenuActionDeclaration = {
+    receiptPaths: { targets: ['id', 'templateId'] },
     replayTargets: (input, receipt) => replayTargetsOf(
       ['eqv.revision', replayRevisionKey(input.layoutId, input.revision)],
       ['eqv.template', input.templateId],
