@@ -20,6 +20,7 @@ const steps = Object.keys(stepLabels) as Stage[];
 type Draft = { form: ProjectRegistrationInput; documents: string[]; logs: string[] };
 const errorFields = { owner: 'ownerActorId', software: 'softwareId', targetDate: 'targetDate', kind: undefined } as const;
 const sameInput = (a: Draft, b: Draft) => JSON.stringify(a) === JSON.stringify(b);
+const focusedAction = (button: HTMLButtonElement | null) => button?.ownerDocument.activeElement === button ? button : null;
 
 export function RegistrationPage({ ui, modelId, draftScope, projectOwner }: {
   ui: Presentation; modelId: string; draftScope: string; projectOwner: ProjectOwnerInput | undefined;
@@ -48,8 +49,20 @@ function Wizard({ model, draftKey, projectOwner, refreshModel }: {
   const releaseGuard = useUnsavedGuard(!sameInput(draft, initial), { leaves: 'address', onDiscard: discard });
   const [stage, setStage] = useState<Stage>('model');
   const [dateValid, setDateValid] = useState(true);
-  const heading = useRef<HTMLHeadingElement>(null);
-  useLayoutEffect(() => { heading.current?.focus(); }, [stage]);
+  const primaryAction = useRef<HTMLButtonElement>(null);
+  const backAction = useRef<HTMLButtonElement>(null);
+  const skipAction = useRef<HTMLButtonElement>(null);
+  const stepOrigin = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    const origin = stepOrigin.current;
+    stepOrigin.current = null;
+    if (!origin) return;
+    const { activeElement, body } = origin.ownerDocument;
+    if (activeElement !== origin && activeElement !== body) return;
+    if (activeElement === origin && origin.isConnected && !origin.disabled) return;
+    [origin, primaryAction.current, skipAction.current, backAction.current]
+      .find(action => action?.isConnected && !action.disabled)?.focus();
+  }, [stage]);
   const reasonId = useId();
   const ime = useImeEnterGuard();
   const outcome = useActionOutcome();
@@ -69,17 +82,26 @@ function Wizard({ model, draftKey, projectOwner, refreshModel }: {
   const workspace = (projectId: string) => linkTo('log-model-project', { params: { projectId } });
   const existingId = existing && model.project && !isClosedProjectStage(model.project.stage) ? model.project.projectId : undefined;
   const linkedProject = cursor.next === 'create' ? existingId : cursor.projectId;
-  const startLabel = draft.logs.length ? text.start : text.register;
+  const readyLabel = draft.logs.length ? text.start : text.register;
+  const startLabel = failure ? text.retry : readyLabel;
   const stageIndex = steps.indexOf(stage);
+  const showLogHint = stage === 'logs' && !draft.logs.length && !logs.blocked;
   const startDisabled = !!reason || running || !!existing || (locked && !failure?.retry) || documents.blocked || logs.blocked;
+
+  function goTo(next: Stage, origin: HTMLButtonElement | null) {
+    stepOrigin.current = origin;
+    setStage(next);
+  }
+
   const validation = useValidatedSubmit<{ ownerActorId: string; softwareId: string; targetDate: string }>({
     validate: values => ({
       ...(!values.ownerActorId ? { ownerActorId: tx(formText.ownerSelectionRequired) } : {}),
       ...(!dateValid ? { targetDate: tx(formText.targetDateInvalid) } : {}),
     }),
     onValid: async () => {
-      if (stage === 'model' && !documents.blocked) setStage('logs');
-      if (stage === 'logs' && !logs.blocked && await logs.validate()) setStage('review');
+      const origin = focusedAction(primaryAction.current);
+      if (stage === 'model' && !documents.blocked) goTo('logs', origin);
+      if (stage === 'logs' && !logs.blocked && await logs.validate()) goTo('review', origin);
     },
   });
 
@@ -107,7 +129,7 @@ function Wizard({ model, draftKey, projectOwner, refreshModel }: {
     }, onFailure);
   }
 
-  const { owner, software, targetDate } = draft.form;
+  const { kind, owner, software, targetDate } = draft.form;
   const fileErrors = failure?.fieldErrors.flatMap(({ path, code }) => {
     const index = path.indexOf('attachmentIds');
     const position = path[index + 1];
@@ -124,13 +146,21 @@ function Wizard({ model, draftKey, projectOwner, refreshModel }: {
       completed={steps.slice(0, stageIndex)} aria-label={tx(text.title)} completedLabel={tx(text.done)} />}
       actions={<>
         <Button type="button" variant="secondary" disabled={running} onClick={() => setPage({ register: null })}>{tx(text.cancel)}</Button>
-        {stage !== 'model' && <Button type="button" variant="secondary" disabled={locked} onClick={() => setStage(stage === 'logs' ? 'model' : 'logs')}>{tx(text.back)}</Button>}
-        {stage === 'logs' && !draft.logs.length && <Button type="button" variant="secondary" disabled={logs.blocked} onClick={() => setStage('review')}>{tx(text.skipLogs)}</Button>}
-        {stage === 'review' ? <Button type="submit" variant="primary" aria-describedby={reasonId}
-          disabled={startDisabled}>{tx(failure ? text.retry : startLabel)}</Button>
-          : <Button type="submit" variant="primary" disabled={stage === 'model' ? documents.blocked : logs.blocked || !draft.logs.length}>{tx(text.next)}</Button>}
+        {stage !== 'model' && <Button ref={backAction} type="button" variant="secondary" disabled={locked}
+          onClick={event => goTo(stage === 'logs' ? 'model' : 'logs', focusedAction(event.currentTarget))}>{tx(text.back)}</Button>}
+        {stage === 'logs' && !draft.logs.length && <Button ref={skipAction} type="button" variant="secondary" disabled={logs.blocked}
+          onClick={event => goTo('review', focusedAction(event.currentTarget))}>{tx(text.skipLogs)}</Button>}
+        <Button ref={primaryAction} type="submit" variant="primary"
+          aria-describedby={stage === 'review' || showLogHint ? reasonId : undefined}
+          disabled={{ model: documents.blocked, logs: logs.blocked || !draft.logs.length, review: startDisabled }[stage]}>
+          {tx(stage === 'review' ? startLabel : text.next)}
+        </Button>
+        {stage === 'logs' && <p id={reasonId} className="min-h-5 basis-full text-right t-caption text-text-secondary">
+          {showLogHint && tx(text.chooseLogs)}
+        </p>}
       </>}>
-      <h2 ref={heading} tabIndex={-1} className="t-section-title">{tx(stepLabels[stage])}</h2>
+      <h2 className="t-section-title">{tx(stepLabels[stage])}</h2>
+      <span role="status" aria-live="polite" aria-atomic="true" className="sr-only">{tx(stepLabels[stage])}</span>
       <div hidden={stage !== 'model'}><div className="grid gap-4">
         <p className="t-body">{model.code} · {model.name}</p>
         <ProjectRegistrationFields modelId={model.id} value={draft.form} errors={validation.errors}
@@ -149,8 +179,10 @@ function Wizard({ model, draftKey, projectOwner, refreshModel }: {
       {stage === 'review' && <>
         <FieldList>
           <FieldRow label={tx(projectText.model)}>{model.code} · {model.name}</FieldRow>
+          <FieldRow label={tx(formText.projectKind)}>{tx(kind === 'new' ? formText.kindNew : formText.kindRedevelopment)}</FieldRow>
           <FieldRow label={tx(projectText.owner)}>{owner?.displayName ?? tx(sharedText.unassigned)}</FieldRow>
           <FieldRow label={tx(projectText.software)}>{software?.label ?? tx(sharedText.unassigned)}</FieldRow>
+          <FieldRow label={tx(formText.targetDate)}>{targetDate || tx(sharedText.unassigned)}</FieldRow>
           <FieldRow label={tx(projectText.materials)}>{tx(text.count(formatNumber(draft.documents.length, lang)))}</FieldRow>
           <FieldRow label={tx(projectText.receivedLogs)}>{tx(text.count(formatNumber(logs.count, lang)))}</FieldRow>
         </FieldList>
@@ -162,7 +194,7 @@ function Wizard({ model, draftKey, projectOwner, refreshModel }: {
           return <li key={write.id}>{tx(write.label)} · {tx(status)}</li>;
         })}</ul>
         {existing && <p role="alert">{tx(text.existing)}</p>}
-        {fileErrors.length > 0 && <FileRefusals rows={fileErrors} label={batch.label} />}
+        {fileErrors.length > 0 && <FileRefusals rows={fileErrors} label={batch.label} kind={cursor.next === 'attach' ? 'documents' : 'logs'} />}
         {!existing && !fileErrors.length && <WriteError result={failure} />}
         {failure && linkedProject && isUuid(linkedProject) && <p className="t-body">
           <PlatformLink className="text-accent-primary underline" href={workspace(linkedProject)}>{tx(text.workspace)}</PlatformLink>

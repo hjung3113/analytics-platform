@@ -29,3 +29,7 @@ export const workspaceFilesText = {
   remove: { ko: '삭제', en: 'Delete' },
   materialDelete: { ko: '삭제 사유를 입력하세요.', en: 'Enter the reason for deleting the file.' },
 } as const;
+
+export function archiveRefusalText(code: string | undefined) {
+  return code === 'log_total_too_large' ? workspaceFilesText.batchOverLimit : workspaceFilesText.archiveRefused;
+}

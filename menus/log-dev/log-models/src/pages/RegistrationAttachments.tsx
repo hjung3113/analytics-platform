@@ -1,21 +1,24 @@
+import type { FileAttachRejection } from '@ap/components';
 import { formatNumber, isUuid, ROUND_LOG_MAX_FILES, type UploadedFile } from '@ap/contracts';
 import { useI18n, useMenuFetch } from '@ap/kernel';
 import { Button } from '@ap/ui';
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { PROJECT_MATERIALS_PER_ATTACH, PROJECT_MATERIAL_UPLOAD_PROFILE, roundLogInspectEndpoint } from '../endpoints';
 import { WorkspaceUpload } from './WorkspaceUpload';
 import { WORKSPACE_LOG_EXTENSIONS } from './WorkspaceLogs';
 import { WORKSPACE_MATERIAL_EXTENSIONS } from './WorkspaceMaterials';
-import { workspaceFilesText as filesText } from './workspace-files.messages';
+import { archiveRefusalText, workspaceFilesText as filesText } from './workspace-files.messages';
 import { registrationText as text } from './registration.messages';
 
 type Refusal = { index: number; code: string };
+type AttachmentKind = 'documents' | 'logs';
 type BatchState =
   | { status: 'ready'; count: number }
-  | { status: 'unchecked' | 'uploading' | 'checking' | 'failed' }
-  | { status: 'refused'; rows: Refusal[] };
+  | { status: 'unchecked' | 'checking' | 'failed' }
+  | { status: 'uploading'; selected: number }
+  | { status: 'refused'; rows: Refusal[]; selected: number };
 
-export function useRegistrationBatch(ids: string[], setIds: (ids: string[]) => void, kind: 'documents' | 'logs') {
+export function useRegistrationBatch(ids: string[], setIds: (ids: string[]) => void, kind: AttachmentKind) {
   const { lang, tx } = useI18n();
   const inspect = useMenuFetch(roundLogInspectEndpoint);
   const [state, setState] = useState<BatchState>({ status: 'unchecked' });
@@ -35,7 +38,10 @@ export function useRegistrationBatch(ids: string[], setIds: (ids: string[]) => v
       const rows = result.data?.rows;
       if (result.outcome === 'ok' && rows?.length === attachmentIds.length && rows.every((row, i) => row.attachmentId === attachmentIds[i])) {
         const refused = rows.flatMap((row, index) => row.ok ? [] : [{ index, code: row.error.code }]);
-        if (refused.length) { setState({ status: 'refused', rows: refused }); return false; }
+        if (refused.length) {
+          setState({ status: 'refused', rows: refused, selected: attachmentIds.length });
+          return false;
+        }
         const count = rows.reduce((sum, row) => sum + (row.totals?.files ?? 0), 0);
         setState({ status: 'ready', count });
         return true;
@@ -67,16 +73,23 @@ export function useRegistrationBatch(ids: string[], setIds: (ids: string[]) => v
     label, reset, onReady, count: state.status === 'ready' ? state.count : 0, checking: status === 'checking',
     blocked: status === 'uploading' || status === 'checking' || status === 'failed' || status === 'refused',
     validate: () => ids.length && status === 'unchecked' && kind === 'logs' ? inspectLogs(ids) : Promise.resolve(true),
-    onSelection: () => { setIds([]); setNames([]); setState({ status: 'uploading' }); },
-    notice: state.status === 'refused' ? <FileRefusals rows={state.rows} label={label} />
+    onSelection: (files: File[], rejected: FileAttachRejection[]) => {
+      setIds([]);
+      setNames([]);
+      setState({ status: 'uploading', selected: files.length + rejected.length });
+    },
+    rowAlertHint: state.status === 'uploading' ? text.uploadRefusalHint(formatNumber(state.selected, lang)) : undefined,
+    notice: state.status === 'refused' ? <FileRefusals rows={state.rows} label={label} kind={kind}
+      summary={tx(text.inspectionRefused(formatNumber(state.selected, lang)))} />
       : status === 'failed' && <p role="alert" className="text-xs text-text-danger-label">{tx(filesText.batchFailed)}</p>,
   };
 }
 
 export function RegistrationAttachments({ kind, ids, batch, locked, reason }: {
-  kind: 'documents' | 'logs'; ids: string[]; batch: ReturnType<typeof useRegistrationBatch>; locked: boolean; reason?: string | undefined;
+  kind: AttachmentKind; ids: string[]; batch: ReturnType<typeof useRegistrationBatch>; locked: boolean; reason?: string | undefined;
 }) {
-  const { tx } = useI18n();
+  const { lang, tx } = useI18n();
+  const listLabelId = useId();
   const logs = kind === 'logs';
   return <>
     <WorkspaceUpload profile={logs ? 'log-archive' : PROJECT_MATERIAL_UPLOAD_PROFILE}
@@ -84,23 +97,31 @@ export function RegistrationAttachments({ kind, ids, batch, locked, reason }: {
       label={logs ? filesText.logDrop : filesText.materialDrop}
       limit={logs ? ROUND_LOG_MAX_FILES : PROJECT_MATERIALS_PER_ATTACH}
       {...(!logs ? { hint: filesText.materialHint } : {})} pending={batch.checking} disabled={locked} reason={reason}
-      notice={batch.notice} onSelection={batch.onSelection} onReady={batch.onReady} onReset={batch.reset} />
+      notice={batch.notice} rowAlertHint={batch.rowAlertHint} onSelection={batch.onSelection} onReady={batch.onReady} onReset={batch.reset} />
     {!batch.notice && ids.length > 0 && <>
-      <ul className="grid gap-1 text-sm">{ids.map((id, index) => <li key={id} className="break-all">{batch.label(index)}</li>)}</ul>
+      <div className="grid gap-1">
+        <p id={listLabelId} className="t-caption text-text-secondary">{tx(text.selectedFiles(formatNumber(ids.length, lang)))}</p>
+        <ul aria-labelledby={listLabelId} tabIndex={0} className="grid max-h-40 gap-1 overflow-y-auto text-sm">
+          {ids.map((id, index) => <li key={id} className="break-all">{batch.label(index)}</li>)}
+        </ul>
+      </div>
       <Button type="button" size="toolbar" variant="outline" className="justify-self-start self-start" disabled={locked || batch.checking} onClick={batch.reset}>{tx(filesText.clearBatch)}</Button>
     </>}
   </>;
 }
 
-export function FileRefusals({ rows, label }: { rows: Refusal[]; label(index: number): string }) {
+export function FileRefusals({ rows, label, kind, summary }: { rows: Refusal[]; label(index: number): string; kind: AttachmentKind; summary?: string }) {
   const { tx } = useI18n();
-  return <ul role="alert" className="grid gap-1 text-sm text-text-danger-label">{rows.map(({ index, code }) =>
-    <li key={index}>{label(index)} · {tx(fileReason(code))}</li>
-  )}</ul>;
+  return <div role="alert" className="grid gap-1 text-sm text-text-danger-label">
+    {summary && <p>{summary}</p>}
+    <ul className="grid gap-1">{rows.map(({ index, code }) =>
+      <li key={index}>{label(index)} · {tx(fileReason(kind, code))}</li>
+    )}</ul>
+  </div>;
 }
 
-function fileReason(code: string) {
-  if (code === 'log_total_too_large') return filesText.batchOverLimit;
+function fileReason(kind: AttachmentKind, code: string) {
+  if (kind === 'logs') return archiveRefusalText(code);
   if (Object.hasOwn(text.fileReasons, code)) return text.fileReasons[code as keyof typeof text.fileReasons];
-  return filesText.archiveRefused;
+  return text.fileReasons.invalid;
 }
