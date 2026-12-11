@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import { fireEvent, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Cpu } from 'lucide-react';
-import { createRegistry, I18nProvider, PlatformProvider, useI18n } from '@ap/kernel';
+import { createRegistry, I18nProvider, PlatformProvider, useI18n, usePlatform } from '@ap/kernel';
 import { memoryStorage, settleQueries, testAdapter, testSession, ToastProbe } from '@ap/kernel/testing';
 import { stubCompactTableGeometry } from '@ap/components/testing';
 import { richContentPlainText, DetailPanelSlotProvider, useDetailPanelSlotHost } from '@ap/ui';
@@ -51,7 +52,7 @@ let extraRead: ((q: MenuQuery<Record<string, unknown>>) => ApiResponse<never> | 
 /** The mounted screen's live language switch (the reader changing language on the open screen). */
 let switchLanguage: (lang: 'ko' | 'en') => void = () => { throw new Error('No screen mounted'); };
 function LanguageProbe() { switchLanguage = useI18n().setLang; return null; }
-function mount(search = '', count = 1, route = 'round', extra: (typeof ISSUE_CONTRIBUTE)[] | NonNullable<typeof extraRead> = [], options: { projectId?: string; uploadFile?: NonNullable<Parameters<typeof testAdapter>[0]>['uploadFile']; administerMaterials?: boolean } = {}) {
+function mount(search = '', count = 1, route = 'round', extra: (typeof ISSUE_CONTRIBUTE)[] | NonNullable<typeof extraRead> = [], options: { projectId?: string; uploadFile?: NonNullable<Parameters<typeof testAdapter>[0]>['uploadFile']; administerMaterials?: boolean; omitGatePermission?: boolean } = {}) {
   const projectId = options.projectId ?? ID;
   const extraPermissions = Array.isArray(extra) ? extra : [];
   const override = typeof extra === 'function' ? extra : undefined;
@@ -59,7 +60,7 @@ function mount(search = '', count = 1, route = 'round', extra: (typeof ISSUE_CON
   const sent: { request: MenuAction; resolve(value: ActionResponse<unknown>): void }[] = [];
   const listeners = new Set<() => void>();
   const materialPermissions = options.administerMaterials ? ['console:access' as const] : [];
-  const permissions = ['platform:view' as const, PROJECT_MANAGE, ROUND_MANAGE, GATE_DECIDE, ...extraPermissions, ...materialPermissions];
+  const permissions = ['platform:view' as const, PROJECT_MANAGE, ROUND_MANAGE, ...(options.omitGatePermission ? [] : [GATE_DECIDE]), ...extraPermissions, ...materialPermissions];
   let session = testSession(permissions, { user: { id: ID } });
   const adapter = testAdapter({ ...(options.uploadFile ? { uploadFile: options.uploadFile } : {}), session: () => session, subscribe: l => { listeners.add(l); return () => listeners.delete(l); }, menuQuery: async q => {
     queries.push(q as MenuQuery<Record<string, unknown>>);
@@ -137,9 +138,17 @@ async function waitFor(assertion: () => void) {
   }
 }
 function activateRoundTab(name: string) { const node = [...document.querySelectorAll<HTMLElement>('[role="tab"]')].find(n => n.textContent?.startsWith(name)); if (!node) throw new Error('Missing tab ' + name); act(() => { node.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 })); }); }
+const workspaceRoundTab = (name: string) => within(element('[role="tablist"][aria-label="Round 상세 보기"]')).getByRole('tab', { name });
 const rulesRegion = () => element('section[aria-label="규칙 결과"]');
 const requestsRegion = () => element('section[aria-label="Round 검증 실행 요청"]');
 const query = () => new URLSearchParams(window.location.search);
+async function traverse(direction: 'back' | 'forward') {
+  await act(async () => {
+    const arrived = new Promise<void>(resolve => window.addEventListener('popstate', () => resolve(), { once: true }));
+    window.history[direction]();
+    await arrived;
+  });
+}
 const ready = () => waitFor(() => expect(text('R-002')).toBe(true));
 function change(selector: string, value: string) {
   const node = element(selector) as HTMLInputElement;
@@ -1338,6 +1347,23 @@ describe('attempt diagnostics with the real Kernel host (#1815 B2)', () => {
   const row = { producer: 'synthetic-validator', itemKey: 'timing:segment:1', origin: 'rule', ruleResultId: rules[1]!.id, bodyState: 'live', title: '합성 진단', evidenceCount: 0, tableCount: 0, rowCounts: [] };
   const diagnostics = { access: 'granted', documents: [{ producer: row.producer, producerVersion: '1', schemaVersion: 1, itemCount: 1, createdAt: AT }], rows: [row], total: 1 };
   const diagnosticRead = (q: MenuQuery<Record<string, unknown>>) => q.endpoint === 'logLifecycle.diagnostics' ? ok(diagnostics) : q.endpoint === 'logLifecycle.diagnosticItem' ? ok({ item: { ...row, explanation: '합성 보호 진단 본문', evidenceRefs: [], tables: [] } }) : undefined;
+  it('restores and writes the diagnostic selection on the project workspace', async () => {
+    const selected = { ...row, itemKey: 'timing:segment:2', title: '두 번째 합성 진단' };
+    const copiedSelection = `${selected.producer}:${selected.itemKey}`;
+    mount(`&stage=validate&view=diagnostics&diagnostic=${encodeURIComponent(copiedSelection)}&diagnosticRule=${row.ruleResultId}`, 1, 'project', q => {
+      if (q.endpoint === 'logLifecycle.diagnostics') return ok({ ...diagnostics, rows: [row, selected], total: 2 });
+      if (q.endpoint === 'logLifecycle.diagnosticItem' && q.params.itemKey === selected.itemKey) {
+        return ok({ item: { ...selected, explanation: '복원된 진단 본문', evidenceRefs: [], tables: [] } });
+      }
+      return diagnosticRead(q);
+    });
+    await waitFor(() => expect(text('복원된 진단 본문')).toBe(true));
+    expect(within(container).getByRole('tab', { name: '진단' }).getAttribute('aria-selected')).toBe('true');
+    expect(button('규칙 필터 해제')).toBeTruthy();
+    click(button('합성 진단'));
+    await waitFor(() => expect(text('합성 보호 진단 본문')).toBe(true));
+    expect(query().get('diagnostic')).toBe(`${row.producer}:${row.itemKey}`);
+  });
   it('reads only on the diagnostic tab, selects with one history push and round-trips from a rule in one patch', async () => {
     const t = mount('', 1, 'round', diagnosticRead); await ready();
     expect(t.queries.filter(q => q.endpoint.includes('diagnostic'))).toHaveLength(0);
@@ -2120,5 +2146,274 @@ describe('workspace project lifetime and evidence', () => {
     click(button('second.pdf 삭제'));
     expect(text(error, element('[role="dialog"] form'))).toBe(false);
     expect(element(selector).hasAttribute('aria-invalid')).toBe(false);
+  });
+});
+
+async function workspaceSend() {
+  let openRoundId = ID;
+  let resultSent: NonNullable<RoundWorkspace['rounds'][number]['resultSent']> | null = null;
+  const t = mount('', 0, 'project', q => q.endpoint === 'logLifecycle.roundWorkspace' ? ok({
+    project: { ...project, openRound: { id: openRoundId, seq: 3 }, softwareLabel: null }, materials: { rows: [] },
+    rounds: [{ id: openRoundId, seq: 3, stage: 'alpha', status: 'open', sampleCount: 0, validation: null, gateDecision: null,
+      latestRequestCreatedAt: null, latestAttempt: null, roundLogFiles: { roundId: openRoundId, seq: 3, rows: [] },
+      latestOpinions: [], vfSnapshot: null, failureCount: 0, ruleChanges: null, resultSent }],
+  } satisfies RoundWorkspace) : q.endpoint === 'logLifecycle.roundDetail' && q.params.roundId === B ? ok({ ...round, id: B }) : undefined);
+  await waitFor(() => expect(button('결과 보내기')).toBeTruthy());
+  click(button('결과 보내기'));
+  await waitFor(() => expect(button('보냄 기록').disabled).toBe(false));
+  change('form input', '합성 검증팀');
+  click(button('보냄 기록'));
+  await waitFor(() => expect(t.sent[0]?.request).toMatchObject({
+    action: 'logLifecycle.roundResultSend', input: { roundId: ID, recipient: '합성 검증팀' },
+  }));
+  return { ...t, replaceRound: () => { openRoundId = B; }, record: () => { resultSent = { at: AT, recipient: '합성 검증팀', actorId: ID }; } };
+}
+
+it('refreshes the stage Round receipt after sending from the workspace', async () => {
+  const t = await workspaceSend();
+  t.record();
+  await act(async () => { t.sent[0]?.resolve({ outcome: 'ok', data: { roundId: ID }, fieldErrors: [], replayed: false, version: null, correlationId: 'sent' }); });
+  await waitFor(() => {
+    const receipt = [...document.querySelectorAll('dt')].find(node => node.textContent === '보낸 기록');
+    expect(receipt?.nextElementSibling?.textContent).toMatch(/^.+ · 합성 검증팀$/);
+    expect(button('다시 보냄 기록').disabled).toBe(false);
+  });
+  expect(t.queries.filter(q => q.endpoint === 'logLifecycle.roundWorkspace').length).toBeGreaterThan(1);
+});
+
+
+it('rechecks an uncertain send with the original action key after refresh', async () => {
+  const t = await workspaceSend();
+  await act(async () => { t.sent[0]?.resolve({ outcome: 'unknown', data: null, fieldErrors: [], replayed: false, version: null, correlationId: 'uncertain' }); });
+  await waitFor(() => expect(button('같은 요청 다시 확인').disabled).toBe(false));
+  expect(button('보냄 기록').disabled).toBe(true);
+  click(button('같은 요청 다시 확인'));
+  await waitFor(() => expect(t.sent[1]?.request).toEqual(t.sent[0]?.request));
+  t.record();
+  await act(async () => { t.sent[1]?.resolve({ outcome: 'ok', data: { roundId: ID }, fieldErrors: [], replayed: true, version: null, correlationId: 'sent' }); });
+  await waitFor(() => {
+    const receipt = [...document.querySelectorAll('dt')].find(node => node.textContent === '보낸 기록');
+    expect(receipt?.nextElementSibling?.textContent).toMatch(/^.+ · 합성 검증팀$/);
+    expect(button('다시 보냄 기록').disabled).toBe(false);
+  });
+});
+
+it('keeps a pending send and its same-key retry across stage and History switches', async () => {
+  const t = await workspaceSend();
+  click(button('자동 검증'));
+  activateRoundTab('이력');
+  expect(query().get('tab')).toBe('history');
+  activateRoundTab('작업 공간');
+  click(button('결과 보내기'));
+  await waitFor(() => {
+    expect(button('보냄 기록').disabled).toBe(true);
+    expect(button('보냄 기록').getAttribute('aria-busy')).toBe('true');
+  });
+  click(button('보냄 기록'));
+  expect(t.sent).toHaveLength(1);
+  await act(async () => { t.sent[0]?.resolve({ outcome: 'unknown', data: null, fieldErrors: [], replayed: false, version: null, correlationId: 'uncertain' }); });
+  await waitFor(() => expect(button('같은 요청 다시 확인').disabled).toBe(false));
+  click(button('검수'));
+  click(button('결과 보내기'));
+  await waitFor(() => expect(button('같은 요청 다시 확인').disabled).toBe(false));
+  click(button('같은 요청 다시 확인'));
+  await waitFor(() => expect(t.sent[1]?.request).toEqual(t.sent[0]?.request));
+  t.replaceRound();
+  await act(async () => { t.sent[1]?.resolve({ outcome: 'unknown', data: null, fieldErrors: [], replayed: true, version: null, correlationId: 'uncertain' }); });
+  await waitFor(() => expect(button('보냄 기록').disabled).toBe(false));
+  expect(text('같은 요청 다시 확인')).toBe(false);
+  change('form input', '새 차수 검증팀');
+  click(button('보냄 기록'));
+  await waitFor(() => expect(t.sent[2]?.request.input).toEqual({ roundId: B, recipient: '새 차수 검증팀' }));
+});
+
+it('restores the selected stage and source record through history and a freshly mounted copied URL', async () => {
+  setRoundSourceView(function SourceProbe() {
+    const { pageParam, setPage } = usePlatform();
+    return pageParam('sourceDrawer') === 'record'
+      ? <div role="dialog">{pageParam('sourceFocus')}</div>
+      : <button type="button" onClick={() => setPage({ sourceFocus: '2:7', sourceDrawer: 'record' })}>Open synthetic source record</button>;
+  });
+  function expectRecord() {
+    expect(button('자동 검증').getAttribute('aria-pressed')).toBe('true');
+    expect(workspaceRoundTab('원본').getAttribute('aria-selected')).toBe('true');
+    expect(document.querySelector('[role="dialog"]')?.textContent).toBe('2:7');
+  }
+  try {
+    mount('', 1, 'project');
+    await waitFor(() => expect(button('자동 검증')).toBeTruthy());
+    click(button('자동 검증'));
+    await waitFor(() => expect(workspaceRoundTab('원본')).toBeTruthy());
+    act(() => fireEvent.mouseDown(workspaceRoundTab('원본'), { button: 0 }));
+    click(button('Open synthetic source record'));
+    await waitFor(expectRecord);
+    expect(query().get('stage')).toBe('validate');
+    const copied = query();
+    copied.delete('v');
+    click(button('결과 보내기'));
+    expect(query().get('stage')).toBe('send');
+    expect(query().has('sourceFocus')).toBe(false);
+    await traverse('back');
+    await waitFor(expectRecord);
+    await traverse('forward');
+    await waitFor(() => expect(button('결과 보내기').getAttribute('aria-pressed')).toBe('true'));
+    act(() => root.unmount());
+    root = createRoot(container);
+    mount('&' + copied.toString(), 1, 'project');
+    await waitFor(expectRecord);
+  } finally {
+    setRoundSourceView(null);
+  }
+});
+
+it.each([
+  ['source', '자동 검증', '원본'], ['diagnostics', '자동 검증', '진단'], ['results', '자동 검증', '결과·결함'],
+  ['vf-review', '검수', '로그 검증 항목'], ['verify', '검수', '결과·결함'],
+  ['verify&stage=validate', '자동 검증', '결과·결함'],
+])('restores the owning stage from a copied %s address', async (view, stage, tab) => {
+  mount('&view=' + view, 1, 'project');
+  await waitFor(() => {
+    expect(button(stage).getAttribute('aria-pressed')).toBe('true');
+    expect(workspaceRoundTab(tab).getAttribute('aria-selected')).toBe('true');
+  });
+});
+
+it('restores the rule opened from VF under the review stage', async () => {
+  const ruleId = rules[1]!.id;
+  const item = { itemId: 'VF-001', itemKind: 'single', reviewKind: 'defect_candidate', reviewState: 'hold' };
+  const read: NonNullable<typeof extraRead> = q => {
+    if (q.endpoint !== 'logLifecycle.vfReviewItems') return undefined;
+    const selected = q.params.itemId ? { ...item, evidenceRefs: [], ruleResultIds: [ruleId], decisions: [] } : null;
+    return ok({ verdictRevision: 'synthetic', counts: { all: 1, pending: 0, stale: 0, hold: 1, missing: 0 },
+      rows: [item], nextCursor: null, selected, followups: { updateNeeded: false } });
+  };
+  function expectRule() {
+    expect(button('검수').getAttribute('aria-pressed')).toBe('true');
+    expect(workspaceRoundTab('결과·결함').getAttribute('aria-selected')).toBe('true');
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain('규칙 상세');
+    expect(query().get('rule')).toBe(ruleId);
+  }
+  mount('&view=vf-review', 1, 'project', read);
+  await waitFor(() => expect(button('VF-001')).toBeTruthy());
+  click(button('VF-001'));
+  await waitFor(() => expect(button('규칙 결과 열기')).toBeTruthy());
+  click(button('규칙 결과 열기'));
+  await waitFor(expectRule);
+  expect(query().get('stage')).toBe('review');
+  const copied = query();
+  copied.delete('v');
+  act(() => root.unmount());
+  root = createRoot(container);
+  mount('&' + copied.toString(), 1, 'project', read);
+  await waitFor(expectRule);
+});
+
+const workspaceGateReason = () => document.querySelector('input[id^="gate-reason"]');
+const workspaceIssues = () => element('[role="region"][aria-label="사람 등록 항목"]');
+async function openWorkspaceGate() {
+  await ready();
+  click(button('Gate 결정'));
+  await waitFor(() => expect(workspaceGateReason()).not.toBeNull());
+  expect(query().get('view')).toBe('gate');
+  expect(query().get('stage')).toBe('review');
+}
+
+it.each(['rule', 'defect'])('replaces the workspace Gate with the selected %s and restores it on Back', async kind => {
+  function expectDetail() {
+    expect(workspaceGateReason()).toBeNull();
+    expect(query().get('view')).toBe('verify');
+    expect(query().get('stage')).toBe('review');
+    if (kind === 'rule') {
+      expect(document.querySelector('[role="dialog"]')?.textContent).toContain('규칙 상세');
+      expect(query().get('rule')).toBe(rules[1]!.id);
+    } else {
+      expect(document.querySelector('[role="dialog"]')?.textContent).toContain('합성 결함 설명');
+      expect(query().get('issue')).toBe(B);
+    }
+  }
+  try {
+    extraRead = q => q.endpoint === 'logLifecycle.validationIssues' ? ok({ rows: [issueRow(B, '합성 결함')] })
+      : q.endpoint === 'logLifecycle.validationIssueDetail' ? ok(issueDetail(B, '합성 결함', '합성 결함 설명'))
+      : q.endpoint.startsWith('logLifecycle.validationIssue') ? ok({ rows: [] }) : undefined;
+    mount('&view=verify', 1, 'project');
+    await openWorkspaceGate();
+    if (kind === 'rule') click(button(/^R-002/, rulesRegion()));
+    else {
+      await waitFor(() => expect(button('합성 결함', workspaceIssues())).toBeTruthy());
+      click(button('합성 결함', workspaceIssues()));
+    }
+    await waitFor(expectDetail);
+
+    await traverse('back');
+    await waitFor(() => expect(workspaceGateReason()).not.toBeNull());
+    expect(query().get('view')).toBe('gate');
+    expect(query().has('rule')).toBe(false);
+    expect(query().has('issue')).toBe(false);
+    await traverse('forward');
+    await waitFor(expectDetail);
+
+    const copied = query();
+    copied.delete('v');
+    act(() => root.unmount());
+    root = createRoot(container);
+    mount('&' + copied.toString(), 1, 'project');
+    await waitFor(expectDetail);
+  } finally {
+    extraRead = null;
+  }
+});
+
+it('closes the workspace Gate for the issue composer and does not bring it back', async () => {
+  try {
+    extraRead = q => q.endpoint === 'logLifecycle.validationIssues' ? ok({ rows: [] }) : undefined;
+    mount('&view=verify', 1, 'project', [ISSUE_CONTRIBUTE]);
+    await openWorkspaceGate();
+    click(button('항목 등록', workspaceIssues()));
+    const composer = () => element('[role="dialog"] form');
+    await waitFor(() => expect(button('항목 등록', composer()).type).toBe('submit'));
+    expect(query().get('view')).toBe('verify');
+    act(() => composer().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+    await waitFor(() => {
+      expect(document.querySelector('[role="dialog"]')).toBeNull();
+      expect(workspaceGateReason()).toBeNull();
+    });
+  } finally {
+    extraRead = null;
+  }
+});
+
+it('keeps the results view when the workspace Gate closes', async () => {
+  mount('&view=verify', 1, 'project');
+  await openWorkspaceGate();
+  click(element('[role="dialog"] button[aria-label="상세 닫기"]'));
+  await waitFor(() => expect(workspaceGateReason()).toBeNull());
+  expect(query().get('view')).toBe('verify');
+  expect(workspaceRoundTab('결과·결함').getAttribute('aria-selected')).toBe('true');
+  await traverse('back');
+  await waitFor(() => expect(workspaceGateReason()).not.toBeNull());
+});
+
+it('shows the selected rule at a workspace Gate address without Gate permission', async () => {
+  const ruleId = rules[1]!.id;
+  mount(`&view=gate&request=${ID}&attempt=${ID}&rule=${ruleId}`, 1, 'project', [], { omitGatePermission: true });
+  await waitFor(() => expect(document.querySelector('[role="dialog"]')?.textContent ?? '').toContain('규칙 상세'));
+  expect(workspaceGateReason()).toBeNull();
+});
+
+it('lets the single failure row grow with the validation panel', async () => {
+  mount('&stage=validate', 1, 'project', q => {
+    if (q.endpoint === 'logLifecycle.roundDetail') return ok({
+      ...round,
+      gateAvailability: { ...round.gateAvailability,
+        basis: { decisiveAttemptId: ID, attempts: [{ requestId: ID, attemptId: ID, verdict: 'fail' }] } },
+    });
+    if (q.endpoint === 'logLifecycle.ruleResults') return ok({ rows: [rules[1]], total: 1 });
+    return undefined;
+  });
+  await waitFor(() => {
+    const table = element('section[aria-label="실패 규칙"] [role="table"]');
+    expect(table.parentElement?.hasAttribute('data-table-auto-fit')).toBe(false);
+    expect(table.parentElement?.style.maxHeight).toBe('');
+    expect(table.closest('[class~="[&_.scrollbar-panel]:overflow-y-hidden"]')).not.toBeNull();
   });
 });

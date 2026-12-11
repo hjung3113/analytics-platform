@@ -1,6 +1,6 @@
 import { readRoundLogWindow, roundLogSampleSet, type RoundLogEntryPreviewRequest } from '@ap/contracts';
 import type { RuleResult } from '../endpoints';
-import { DEVELOPER, fixtureId, projects, requests, roundOwner, rounds } from './fixtures';
+import { DEVELOPER, events, fixtureId, projects, requests, roundOwner, rounds } from './fixtures';
 import { seedProjectMaterial } from './project-materials';
 import { seedWorkspaceVfSnapshot } from './vf-review/model';
 
@@ -23,13 +23,13 @@ export const workspaceFixtureRules: Record<string, RuleResult[]> = {
 // Direct fixture routes do not add rows to the shared model list and hierarchy fixtures.
 export function seedWorkspaceFixtures() {
   const baseline = projects[0]!;
-  const states = ['empty', 'ready', 'no-files', 'failed', 'complete'] as const;
+  const states = ['empty', 'ready', 'no-files', 'failed', 'complete', 'no-request', 'queued', 'running', 'execution-failed', 'expired', 'sent'] as const;
   for (const [index, state] of states.entries()) {
     const projectId = fixtureId(393310 + index);
     const roundId = fixtureId(393320 + index);
-    const hasRound = ['no-files', 'failed', 'complete'].includes(state);
+    const hasRound = state !== 'empty' && state !== 'ready';
     const seq = state === 'complete' ? 2 : 1;
-    const hasLogs = state === 'failed' || state === 'complete';
+    const hasLogs = hasRound && state !== 'no-files';
     const project = { ...structuredClone(baseline), id: projectId, modelId: fixtureId(393330 + index), softwareId: null,
       model: { code: `SYN-${index + 1}`, name: `합성 모델 ${String.fromCharCode(65 + index)}`, vendorName: '합성 설비사' },
       openRound: hasRound ? { id: roundId, seq } : null };
@@ -41,22 +41,34 @@ export function seedWorkspaceFixtures() {
     const round = { ...structuredClone(rounds[0]!), ...roundOwner(project), id: roundId, projectId, seq,
       sampleSet: roundLogSampleSet(entries), hasReceivedLogs: hasLogs, receivedEntries: entries };
     rounds.push(round);
-    if (!hasLogs) continue;
+    if (!hasLogs || state === 'no-request') continue;
     const template = requests[0]!;
-    const verdict = state === 'failed' ? 'fail' : 'pass';
-    const attemptId = state === 'failed' ? failedAttempt : fixtureId(393373);
+    const requestStates = { queued: 'queued', running: 'claimed', 'execution-failed': 'failed', expired: 'expired' };
+    const outcomes = { running: 'running', 'execution-failed': 'failed', expired: 'lease_expired' };
+    const requestState = state in requestStates ? requestStates[state as keyof typeof requestStates] : 'succeeded';
+    const outcome = state in outcomes ? outcomes[state as keyof typeof outcomes] : 'succeeded';
+    const verdict = requestState === 'succeeded' ? (state === 'failed' ? 'fail' : 'pass') : null;
+    const attemptId = state === 'failed' ? failedAttempt : fixtureId(393390 + index);
+    const waiting = requestState === 'queued';
+    if (verdict === 'pass') workspaceFixtureRules[attemptId] = [{ id: fixtureId(393410 + index), ruleId: 'SYN-01',
+      result: 'PASS', required: true, expected: '합성 기대값', observed: '합성 일치', evidence: [], hasExcerpt: false }];
+    const endedAt = waiting || requestState === 'claimed' ? null : at;
     const requestId = fixtureId(393350 + index);
     requests.push({ ...structuredClone(template), id: requestId, roundId, projectId, modelId: project.modelId,
-      modelCode: project.model.code, roundSeq: seq, createdAt: at, endedAt: at, latestVerdict: verdict,
-      attempts: [{ ...template.attempts[0]!, id: attemptId, verdict, counts: verdict === 'fail' ? { FAIL: 1 } : { PASS: 1 },
-        ruleCount: 1, requiredUnchecked: 0, startedAt: at, endedAt: at }] });
+      modelCode: project.model.code, roundSeq: seq, state: requestState, attemptCount: waiting ? 0 : 1, createdAt: at, endedAt, latestVerdict: verdict,
+      attempts: waiting ? [] : [{ ...template.attempts[0]!, id: attemptId, outcome, verdict, counts: workspaceFixtureRules[attemptId]?.[0] ? { [workspaceFixtureRules[attemptId][0].result]: 1 } : {},
+        ruleCount: workspaceFixtureRules[attemptId]?.length ?? 0, requiredUnchecked: 0, startedAt: at, endedAt }] });
     if (state === 'complete') {
-      rounds.push({ ...structuredClone(round), id: fixtureId(393325), seq: 1, status: 'closed',
+      rounds.push({ ...structuredClone(round), id: fixtureId(393360), seq: 1, status: 'closed',
         hasReceivedLogs: false, receivedEntries: [], sampleSet: roundLogSampleSet([]) });
+    }
+    if (state === 'complete' || state === 'sent') {
       seedWorkspaceVfSnapshot(requestId, attemptId);
-      round.gateDecisions.push({ id: fixtureId(393374), decision: 'approved', targetStage: 'beta', reason: '합성 검수 완료',
+      round.gateDecisions.push({ id: fixtureId(393440 + index), decision: 'approved', targetStage: 'beta', reason: '합성 검수 완료',
         selfApproved: false, decidedBy: DEVELOPER, at, exception: null, basis: {}, basisSummary: { attemptCount: 1, decisiveVerdict: 'pass', evidenceLinkCount: 0 } });
     }
+    if (state === 'sent') events.push({ id: fixtureId(393375), projectId, kind: 'result_sent', actor: DEVELOPER, at, before: null, reason: null,
+      after: { roundId, recipient: '합성 검증팀' } });
   }
 }
 

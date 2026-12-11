@@ -1,8 +1,8 @@
 import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type SyntheticEvent } from 'react';
 import { EmbeddedPane, AuditTimeline, DataTrustIndicator, PageKeyWarning, PersonPicker, usePageKeyRules, DetailDrawer, PlatformDataTable, PlatformPage, HeaderOverflowItem } from '@ap/components';
 import { PeopleNamesScope, PlatformLink, formatText, useEndpointRefreshEpoch, useI18n, useMessages, usePlatform, useScopeValidationId, useTimeNotation, type PageProps } from '@ap/kernel';
-import type { AuditEvent, Text } from '@ap/contracts';
-import { GATE_TEXT, STAGE_TEXT, isRequestPeriodValue, MenuQueryHost, ModelsScreen, ProjectScreen, RequestsScreen, type Presentation, type ProjectEvent, type ScreenProps, type TableParts } from '@ap/feature-screens/operator-screens/log-lifecycle';
+import { formatNumber, type AuditEvent, type Text } from '@ap/contracts';
+import { GATE_TEXT, STAGE_TEXT, isRequestPeriodValue, MenuQueryHost, ModelsScreen, isWorkspaceStage, ProjectScreen, RequestsScreen, type Presentation, type ProjectEvent, type ScreenProps, type TableParts } from '@ap/feature-screens/operator-screens/log-lifecycle';
 import { roundSourceView } from '../round-source-slot';
 import { isUuid, isVfItemId, isDiagnosticSelection, PROJECT_MANAGE, ROUND_MANAGE, GATE_DECIDE, ITEM_DECIDE, ISSUE_CONTRIBUTE, ISSUE_LINK, ISSUE_TRIAGE } from '../endpoints';
 import { isModelHierarchyNodeId } from '../hierarchy';
@@ -13,7 +13,8 @@ import { IssueDetail } from './issue/IssueDetail';
 import { useIssueComments } from './issue/IssueComposer';
 import { VfItemDetail } from './vf-item/VfItemDetail';
 import { ProjectSoftwarePicker } from './ProjectSoftwarePicker';
-import { WorkspaceLogTable, WorkspaceLogUpload } from './WorkspaceLogs';
+import { exportWorkspaceResults, WorkspaceSendForm } from './WorkspaceSend';
+import { workspaceEntryExcerpt, WorkspaceLogTable, WorkspaceLogUpload } from './WorkspaceLogs';
 import { WorkspaceMaterials, WorkspaceMaterialUpload } from './WorkspaceMaterials';
 import { adapterEpoch, lifecycleApi as api, lifecycleIds } from './lifecycleApi';
 
@@ -165,6 +166,7 @@ export default function LifecyclePage({ params = {} }: PageProps) {
     RuleSetLink: ({ ruleSetKey, children }) => { let href: string | null = null; try { href = linkTo('log-rules', { page: { ruleSetKey } }); } catch { href = null; } return href ? <PlatformLink className="min-w-0 truncate text-accent-primary hover:underline" href={href}>{children}</PlatformLink> : children; } }), [page, user.id, sessionGeneration, can, pageParam, setPage, linkTo]);
   const projectId = params.projectId?.toLowerCase();
   const roundId = params.roundId;
+  const isWorkspace = !!projectId && !roundId;
   const selection = pageParam('request');
   const keys = usePageKeyRules([
     { key: 'node', label: { ko: '계층 노드', en: 'Hierarchy node' }, valid: isModelHierarchyNodeId },
@@ -172,7 +174,7 @@ export default function LifecyclePage({ params = {} }: PageProps) {
     { key: 'processId', label: { ko: '공정', en: 'Process' }, valid: v => v === 'none' || isUuid(v) },
     ...['page', 'requestsPage', 'rulesPage'].map(key => ({ key, label: { ko: '페이지', en: 'Page' }, valid: (v: string) => /^[1-9]\d{0,6}$/.test(v) && Number(v) <= 1000001 })),
     { key: 'q', label: { ko: '검색', en: 'Search' }, valid: v => v.length <= 200 },
-    { key: 'stage', label: { ko: '개발 단계', en: 'Stage' }, valid: v => ['registered','kickoff','alpha','beta','completed','cancelled','empty'].includes(v) },
+    { key: 'stage', label: { ko: '개발 단계', en: 'Stage' }, valid: isWorkspace ? isWorkspaceStage : v => ['registered','kickoff','alpha','beta','completed','cancelled','empty'].includes(v) },
     { key: 'validation', label: { ko: '검증 상태', en: 'Validation' }, valid: v => ['none','queued','claimed','pass','fail','incomplete'].includes(v) },
     { key: 'state', label: { ko: '요청 상태', en: 'Request state' }, valid: v => ['queued','claimed','succeeded','failed','cancelled','expired'].includes(v) },
     { key: 'priority', label: { ko: '우선순위', en: 'Priority' }, valid: v => ['0','1','2'].includes(v) },
@@ -180,7 +182,7 @@ export default function LifecyclePage({ params = {} }: PageProps) {
     { key: 'vfItem', label: { ko: '로그 검증 항목', en: 'Log validation item' }, valid: isVfItemId },
     { key: 'diagnosticRule', label: lifecycleMessages.diagnosticRuleLabel, valid: isUuid },
     { key: 'diagnostic', label: lifecycleMessages.diagnosticLabel, valid: isDiagnosticSelection },
-    { key: 'view', label: { ko: '보기', en: 'View' }, valid: v => ['verify', 'diagnostics', 'source', 'discussion', 'history', 'vf-review', 'gate'].includes(v) },
+    { key: 'view', label: { ko: '보기', en: 'View' }, valid: v => ['verify', 'diagnostics', 'source', 'discussion', 'history', 'vf-review', 'gate'].includes(v) || (isWorkspace && v === 'results') },
     { key: 'sourceTab', label: { ko: '원본/시퀀스', en: 'Source tab' }, valid: v => v === 'raw' || v === 'sequence' },
     { key: 'sourceFocus', label: { ko: '근거 위치', en: 'Evidence location' }, valid: v => { const m = /^([1-9]\d{0,6}):([1-9]\d*)$/.exec(v); return !!m && Number.isSafeInteger(Number(m[2])); } },
     { key: 'sourceDrawer', label: { ko: '서랍', en: 'Drawer' }, valid: v => v === 'record' },
@@ -198,6 +200,12 @@ export default function LifecyclePage({ params = {} }: PageProps) {
       materials: (id, rows) => <WorkspaceMaterials projectId={id} rows={rows} />,
       materialUpload: id => <WorkspaceMaterialUpload key={String(props.canRound)} projectId={id} />,
       logUpload: (id, project) => <WorkspaceLogUpload key={String(props.canRound)} projectId={id} project={project} />,
+      formatCount: count => formatNumber(count, lang),
+      resultSend: {
+        sendForm: (id, disabledReason, reasonId, labels, suspended) => <WorkspaceSendForm key={id} roundId={id} sentLabel={labels.sent} submitLabel={labels.submit} suspended={suspended} disabledReason={disabledReason} reasonId={reasonId} />,
+        exportResults: exportWorkspaceResults,
+      },
+      previewEvidence: (id, file, line, opener, onClose) => workspaceEntryExcerpt({ ui, roundId: id, file, line, opener, onClose }),
       logs: round => <WorkspaceLogTable key={round.id} ui={ui} round={round} />,
     } })} /> : platform.route?.menu.id === 'log-validation-requests' ? <RequestsScreen {...props} title={tx(lifecycleMessages.requests)} /> : <ModelsScreen {...props} ProjectSoftwarePicker={ProjectSoftwarePicker} title={tx(lifecycleMessages.models)} projectOwner={searchPeople ? {
       Picker: PersonPicker,

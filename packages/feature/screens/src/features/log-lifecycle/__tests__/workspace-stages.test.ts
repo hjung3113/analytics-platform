@@ -75,3 +75,12 @@ describe('development workspace progress', () => {
     expect(workspaceNext(data, { canRound: true, canGate: true }).kind).toBe(kind);
   });
 });
+
+it('completes send only when the open Round has a send record', () => {
+  const sent = { at, recipient: '합성 검증팀', actorId: id };
+  const other = { ...completeRound, id: 'older', resultSent: sent };
+  expect(workspaceStages({ ...complete, rounds: [completeRound, other] }).completed).not.toContain('send');
+  expect(workspaceStages({ ...complete, rounds: [{ ...completeRound, resultSent: sent }, other] })).toMatchObject({
+    completed: ['materials', 'logs', 'validate', 'review', 'send'], next: 'send',
+  });
+});

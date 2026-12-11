@@ -31,12 +31,10 @@ it('declares a valid tree consumer with four menu-owned icons and stable object 
   expect(() => createRegistry({ spaces: [], groups: [{ id: groupId('logModels'), space: null, label: { ko: '모델', en: 'Models' }, icon: Cpu }], menus: manifests })).not.toThrow();
 });
 
-it('owns diagnostic URL keys only on the Round workbench', () => {
-  expect(manifests.find(m => m.id === 'log-model-round')?.pageKeys).toContain('diagnostic');
-  expect(manifests.find(m => m.id === 'log-model-round')?.pageKeys).toContain('diagnosticRule');
-  for (const menu of manifests.filter(m => m.id !== 'log-model-round')) {
-    expect(menu.pageKeys).not.toContain('diagnostic');
-    expect(menu.pageKeys).not.toContain('diagnosticRule');
+it('owns diagnostic URL keys on exactly the two pages hosting the Round workbench', () => {
+  for (const key of ['diagnostic', 'diagnosticRule']) {
+    expect(manifests.filter(menu => menu.pageKeys?.includes(key)).map(menu => menu.id).sort())
+      .toEqual(['log-model-project', 'log-model-round']);
   }
 });
 

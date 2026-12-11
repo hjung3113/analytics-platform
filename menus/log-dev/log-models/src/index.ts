@@ -9,6 +9,8 @@ import type { MenuEntry } from '@ap/kernel';
 import { ModelHierarchySource, modelHierarchyCurrentNode, modelHierarchyIcon } from './hierarchy';
 import { lifecycleMessages } from './messages';
 
+const roundPageKeys = ['node', 'tab', 'page', 'requestsPage', 'rulesPage', 'request', 'attempt', 'result', 'required', 'sort', 'rule', 'issue', 'view', 'sourceTab', 'sourceFocus', 'sourceDrawer', 'sourceLogType', 'sourceModule', 'sourceEvent', 'sourceContextKey', 'sourceContextValue', 'sourceText', 'diagnostic', 'diagnosticRule', 'vfItem'] as const;
+
 export const manifests: MenuEntry[] = [
   {
     id: 'log-models', primary: true, group: groupId('logModels'), label: lifecycleMessages.models,
@@ -21,13 +23,13 @@ export const manifests: MenuEntry[] = [
   {
     id: 'log-model-project', parent: 'log-models', navHidden: true, group: groupId('logModels'), label: { ko: '개발 건 상세', en: 'Development project detail' },
     description: { ko: '모델 개발 단계·Round·변경 이력', en: 'Model development stages, rounds and change history' }, path: '/log/models/:projectId', icon: Cpu, permission: 'platform:view', requiresScope: false, pageType: 'management',
-    context: contextCapabilities(), features: NO_FEATURES, pageKeys: ['node', 'tab', 'page', 'requestsPage', 'rulesPage', 'request', 'attempt', 'result', 'required', 'sort'],
+    context: contextCapabilities(), features: NO_FEATURES, pageKeys: [...roundPageKeys, 'stage'],
     component: lazy(() => import('./pages/LifecyclePage')),
   },
   {
     id: 'log-model-round', parent: 'log-models', navHidden: true, group: groupId('logModels'), label: { ko: 'Round 상세', en: 'Round detail' },
     description: { ko: '샘플·검증 결과와 사람의 Gate 결정', en: 'Samples, validation results and human Gate decisions' }, path: '/log/models/:projectId/rounds/:roundId', icon: Cpu, permission: 'platform:view', requiresScope: false, pageType: 'management',
-    context: contextCapabilities(), features: NO_FEATURES, pageKeys: ['node', 'tab', 'page', 'requestsPage', 'rulesPage', 'request', 'attempt', 'result', 'required', 'sort', 'rule', 'issue', 'view', 'sourceTab', 'sourceFocus', 'sourceDrawer', 'sourceLogType', 'sourceModule', 'sourceEvent', 'sourceContextKey', 'sourceContextValue', 'sourceText', 'diagnostic', 'diagnosticRule', 'vfItem', 'returnTo'],
+    context: contextCapabilities(), features: NO_FEATURES, pageKeys: [...roundPageKeys, 'returnTo'],
     component: lazy(() => import('./pages/LifecyclePage')),
   },
   {
