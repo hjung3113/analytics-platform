@@ -9,6 +9,7 @@ import { randomUUID } from 'node:crypto';
 import { Readable } from 'node:stream';
 
 import { attachmentPreviewSchema } from '@ap/contract-schemas';
+import ExcelJS from 'exceljs';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -123,14 +124,16 @@ describe.skipIf(!runIntegration)('지식 Item files (#3808 f)', () => {
 
   /** An uploaded, still unlinked, hashed file of `by` with bytes in storage, stored by the `intake` profile. */
   async function upload(
-    by: Person, intake: 'data-file' | 'default' = 'data-file', { name = FILE_NAME, bytes = BYTES } = {},
+    by: Person, intake: 'data-file' | 'default' = 'data-file',
+    { name = FILE_NAME, bytes = BYTES, mimeType = 'text/plain' }: { name?: string; bytes?: string | Buffer; mimeType?: string } = {},
   ): Promise<string> {
     const id = randomUUID();
     const key = `${workspace}/${id}/${name}`;
-    objects.set(key, Buffer.from(bytes));
+    const body = Buffer.from(bytes);
+    objects.set(key, body);
     await sql(
       'insert into voc.voc_attachments (id, name, size_bytes, mime_type, storage_key, uploaded_by_actor_id, sha256, intake_profile) values ($1,$2,$3,$4,$5,$6,$7,$8)',
-      [id, name, Buffer.byteLength(bytes), 'text/plain', key, by.id, HASH, intake],
+      [id, name, body.byteLength, mimeType, key, by.id, HASH, intake],
     );
     attachments.push(id);
     return id;
@@ -274,6 +277,51 @@ describe.skipIf(!runIntegration)('지식 Item files (#3808 f)', () => {
         actor_id: reader.id, subject_type: 'attachment',
         detail: { attachment_id: fileId, parent_kind: 'knowledge_item', parent_id: itemId, via: 'preview', window: { from, limit: 1 } },
       })));
+    });
+
+    it('previews an Item XLSX with one pool connection and commits its audit before opening storage', async () => {
+      const itemId = await seedItem();
+      const workbook = new ExcelJS.Workbook();
+      workbook.addWorksheet('Evidence').getCell('A1').value = BYTES;
+      const fileId = await upload(admin, 'data-file', {
+        name: 'evidence.xlsx', bytes: Buffer.from(await workbook.xlsx.writeBuffer()),
+        mimeType: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      });
+      await linkRow(fileId, itemId);
+      const window = { from: 1, limit: 1 };
+      const audits = [{
+        actor_id: reader.id, subject_type: 'attachment',
+        detail: { attachment_id: fileId, parent_kind: 'knowledge_item', parent_id: itemId, via: 'preview', window },
+      }];
+      expect(await readAudits(fileId)).toEqual([]);
+      const get = vi.fn<typeof storage.get>(async (...args) => {
+        expect(await readAudits(fileId)).toEqual(audits);
+        return storage.get(...args);
+      });
+      // A second checkout times out before the preview deadline.
+      const singleDb = createDb(appUrl, { budgets: {
+        poolMax: 1, acquireTimeoutMs: 1_000, statementTimeoutMs: 15_000,
+        lockTimeoutMs: 5_000, idleInTransactionTimeoutMs: 30_000,
+      } });
+      let server: FastifyInstance | undefined;
+      try {
+        server = await buildServer({ config: loadConfig(), dbHandle: singleDb, storage: { ...storage, get } });
+        const answer = await server.inject({
+          method: 'POST', url: '/api/v1/menu-query', headers: { cookie: reader.cookie },
+          payload: { endpoint: 'logKnowledge.itemAttachmentPreview', context: {}, params: { itemId, attachmentId: fileId, ...window } },
+        });
+        expect(answer.statusCode, answer.body).toBe(200);
+        expect(answer.json()).toMatchObject({ outcome: 'ok' });
+        expect(attachmentPreviewSchema.parse(answer.json().data)).toMatchObject({
+          attachmentId: fileId, sha256: HASH, format: 'sheet', sheet: 'Evidence',
+          rows: [{ row: 1, cells: [BYTES] }], nextFrom: null,
+        });
+        expect(get).toHaveBeenCalledOnce();
+        expect(await readAudits(fileId)).toEqual(audits);
+      } finally {
+        await server?.close();
+        await singleDb.close();
+      }
     });
 
     it.each(['hidden Item', 'different Item', 'archived file'] as const)('answers a missing file for %s without a read audit', async target => {

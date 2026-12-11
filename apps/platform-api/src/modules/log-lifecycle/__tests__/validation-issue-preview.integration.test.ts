@@ -9,7 +9,7 @@ import { randomUUID } from 'node:crypto';
 import { attachmentPreviewSchema } from '@ap/contract-schemas';
 import ExcelJS from 'exceljs';
 import type { FastifyInstance } from 'fastify';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { loadConfig } from '../../../config.js';
 import { type DbHandle, createDb } from '../../../db/client.js';
@@ -306,6 +306,44 @@ describe.skipIf(!APP_URL || !MIGRATE_URL || !WORKSPACE)('validation issue file p
       ]);
     } finally {
       storage.get = get;
+    }
+  });
+
+  it('previews an issue XLSX with one pool connection and commits its audit before opening storage', async () => {
+    const workbook = new ExcelJS.Workbook();
+    workbook.addWorksheet('Evidence').getCell('A1').value = CELL_TEXT;
+    const issueId = await seedIssue(visible);
+    const fileId = await upload(writer, 'evidence.xlsx', Buffer.from(await workbook.xlsx.writeBuffer()));
+    await attach(issueId, fileId);
+    const params = window(issueId, fileId);
+    const audits = [{
+      actor_id: viewer.id, subject_type: 'attachment',
+      detail: { attachment_id: fileId, parent_kind: 'validation_issue', parent_id: issueId, via: 'preview', window: { from: params.from, limit: params.limit } },
+    }];
+    expect(await readAudits(fileId)).toEqual([]);
+    const get = vi.fn<typeof storage.get>(async (...args) => {
+      expect(await readAudits(fileId)).toEqual(audits);
+      return storage.get(...args);
+    });
+    // A second checkout times out before the preview deadline.
+    const singleDb = createDb(APP_URL, { budgets: {
+      poolMax: 1, acquireTimeoutMs: 1_000, statementTimeoutMs: 15_000,
+      lockTimeoutMs: 5_000, idleInTransactionTimeoutMs: 30_000,
+    } });
+    let server: FastifyInstance | undefined;
+    try {
+      server = await buildServer({ config: loadConfig(), dbHandle: singleDb, storage: { ...storage, get } });
+      const answer = await preview(params, viewer, server);
+      expect(answer.outcome, JSON.stringify(answer)).toBe('ok');
+      expect(attachmentPreviewSchema.parse(answer.data)).toMatchObject({
+        attachmentId: fileId, sha256: H('c'), format: 'sheet', sheet: 'Evidence',
+        rows: [{ row: 1, cells: [CELL_TEXT] }], nextFrom: null,
+      });
+      expect(get).toHaveBeenCalledOnce();
+      expect(await readAudits(fileId)).toEqual(audits);
+    } finally {
+      await server?.close();
+      await singleDb.close();
     }
   });
 

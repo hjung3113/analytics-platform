@@ -187,6 +187,49 @@ describe.skipIf(!appUrl || !migrateUrl || !workspace)('received Round logs over 
     }
   });
 
+  it('previews a session Round log with one pool connection and commits its audit before opening storage', async () => {
+    const file = await stage('received.gz', gzipSync(log));
+    const { roundId } = (await open(await freshProject(), file)).data as { roundId: string };
+    const fileRef = `${file}#received.gz`;
+    const params = { roundId, fileRef, line: 2, limit: 1 };
+    const readAudits = async () => (await sql(
+      "select actor_id, subject_type, detail from core.audit_log where subject_id = $1 and event_type = 'attachment_read'", [file],
+    )).rows;
+    const audits = [{
+      actor_id: actorId, subject_type: 'attachment', detail: {
+        attachment_id: file, parent_kind: 'validation_round_log', parent_id: roundId,
+        via: 'preview', window: { from: params.line, limit: params.limit },
+      },
+    }];
+    expect(await readAudits()).toEqual([]);
+    const get = vi.fn<typeof storage.get>(async (...args) => {
+      expect(await readAudits()).toEqual(audits);
+      return storage.get(...args);
+    });
+    // A second checkout times out before the preview deadline.
+    const singleDb = createDb(appUrl, { budgets: {
+      poolMax: 1, acquireTimeoutMs: 1_000, statementTimeoutMs: 15_000,
+      lockTimeoutMs: 5_000, idleInTransactionTimeoutMs: 30_000,
+    } });
+    let server: FastifyInstance | undefined;
+    try {
+      server = await buildServer({ config: loadConfig(), dbHandle: singleDb, storage: { ...storage, get } });
+      const answer = await server.inject({
+        method: 'POST', url: '/api/v1/menu-query', headers: { cookie: `${SESSION_COOKIE_NAME}=${session}` },
+        payload: { endpoint: 'logLifecycle.roundLogEntryPreview', context: {}, params },
+      });
+      expect(answer.statusCode, answer.body).toBe(200);
+      expect(answer.json()).toMatchObject({
+        outcome: 'ok', data: { fileRef, rows: [{ row: 2, cells: ['second'] }], nextFrom: null },
+      });
+      expect(get).toHaveBeenCalledOnce();
+      expect(await readAudits()).toEqual(audits);
+    } finally {
+      await server?.close();
+      await singleDb.close();
+    }
+  });
+
   it('conceals a Round restricted while its entry preview is queued', async () => {
     const projectId = await freshProject();
     const file = await stage('received.gz', gzipSync(log));

@@ -30,6 +30,7 @@ describe.skipIf(!appUrl || !migrateUrl || !workspace)('deadline transaction agai
   let otherActor: string;
   let marker: string;
   let applicationName: string;
+  const onPoolError = vi.fn<(error: Error) => void>();
 
   beforeEach(async () => {
     observer = createDb(migrateUrl);
@@ -56,7 +57,9 @@ describe.skipIf(!appUrl || !migrateUrl || !workspace)('deadline transaction agai
   function pool(overrides: Partial<DbTimeBudgets> = {}) {
     const url = new URL(appUrl);
     url.searchParams.set('application_name', applicationName);
+    onPoolError.mockClear();
     runtime = createDb(url.href, {
+      onPoolError,
       budgets: {
         poolMax: 1, acquireTimeoutMs: longTimeout, statementTimeoutMs: longTimeout + 1_000,
         lockTimeoutMs: longTimeout, idleInTransactionTimeoutMs: longTimeout + 1_000,
@@ -155,6 +158,7 @@ describe.skipIf(!appUrl || !migrateUrl || !workspace)('deadline transaction agai
       await release();
     }
     await vi.waitFor(async () => expect((await sessions('all')).rows).toEqual([]));
+    expect(onPoolError).not.toHaveBeenCalled();
     expect(await markers()).toEqual([]);
   });
 
@@ -256,6 +260,7 @@ describe.skipIf(!appUrl || !migrateUrl || !workspace)('deadline transaction agai
       resume.resolve();
     }
     await vi.waitFor(async () => expect((await sessions('all')).rows).toEqual([]));
+    expect(onPoolError).not.toHaveBeenCalled();
     expect(await markers()).toEqual([]);
     const work = vi.fn(async () => undefined);
     await expect(transactionUntil(p, controller.signal)(work)).rejects.toBe(reason);
