@@ -7,7 +7,7 @@ import { createRegistry, I18nProvider, PlatformProvider, useI18n } from '@ap/ker
 import { memoryStorage, settleQueries, testAdapter, testSession, ToastProbe } from '@ap/kernel/testing';
 import { stubCompactTableGeometry } from '@ap/components/testing';
 import { richContentPlainText, DetailPanelSlotProvider, useDetailPanelSlotHost } from '@ap/ui';
-import { groupId, spaceId, type ActionResponse, type ApiResponse, type MenuAction, type MenuQuery } from '@ap/contracts';
+import { groupId, spaceId, type ActionResponse, type ApiResponse, type MenuAction, type MenuQuery, type RoundWorkspace, type UploadFileInput, type UploadedFile } from '@ap/contracts';
 import type { Model, Project, RequestDetail, RoundDetail, RuleResult } from '../endpoints';
 import { GATE_DECIDE, ISSUE_CONTRIBUTE, ISSUE_LINK, PROJECT_MANAGE, ROUND_MANAGE } from '../endpoints';
 
@@ -51,15 +51,17 @@ let extraRead: ((q: MenuQuery<Record<string, unknown>>) => ApiResponse<never> | 
 /** The mounted screen's live language switch (the reader changing language on the open screen). */
 let switchLanguage: (lang: 'ko' | 'en') => void = () => { throw new Error('No screen mounted'); };
 function LanguageProbe() { switchLanguage = useI18n().setLang; return null; }
-function mount(search = '', count = 1, route = 'round', extra: (typeof ISSUE_CONTRIBUTE)[] | ((q: MenuQuery<Record<string, unknown>>) => ApiResponse<never> | undefined) = []) {
+function mount(search = '', count = 1, route = 'round', extra: (typeof ISSUE_CONTRIBUTE)[] | NonNullable<typeof extraRead> = [], options: { projectId?: string; uploadFile?: NonNullable<Parameters<typeof testAdapter>[0]>['uploadFile']; administerMaterials?: boolean } = {}) {
+  const projectId = options.projectId ?? ID;
   const extraPermissions = Array.isArray(extra) ? extra : [];
   const override = typeof extra === 'function' ? extra : undefined;
   const queries: MenuQuery<Record<string, unknown>>[] = [];
   const sent: { request: MenuAction; resolve(value: ActionResponse<unknown>): void }[] = [];
   const listeners = new Set<() => void>();
-  const permissions = ['platform:view' as const, PROJECT_MANAGE, ROUND_MANAGE, GATE_DECIDE, ...extraPermissions];
+  const materialPermissions = options.administerMaterials ? ['console:access' as const] : [];
+  const permissions = ['platform:view' as const, PROJECT_MANAGE, ROUND_MANAGE, GATE_DECIDE, ...extraPermissions, ...materialPermissions];
   let session = testSession(permissions, { user: { id: ID } });
-  const adapter = testAdapter({ session: () => session, subscribe: l => { listeners.add(l); return () => listeners.delete(l); }, menuQuery: async q => {
+  const adapter = testAdapter({ ...(options.uploadFile ? { uploadFile: options.uploadFile } : {}), session: () => session, subscribe: l => { listeners.add(l); return () => listeners.delete(l); }, menuQuery: async q => {
     queries.push(q as MenuQuery<Record<string, unknown>>);
     const p = q.params as Record<string, unknown>;
     const overridden = override?.(q as MenuQuery<Record<string, unknown>>);
@@ -72,6 +74,13 @@ function mount(search = '', count = 1, route = 'round', extra: (typeof ISSUE_CON
     }
     if (q.endpoint === 'logLifecycle.rounds') return ok({ rows: [{ ...round, createdBy: ID }], total: 1 });
     if (q.endpoint === 'logLifecycle.projectDetail') return ok(project);
+    if (q.endpoint === 'logLifecycle.roundWorkspace') return ok({
+      project: { ...project, softwareLabel: null },
+      materials: { rows: [] },
+      rounds: [{ id: round.id, seq: round.seq, stage: round.stage, status: round.status, sampleCount: 0,
+        validation: null, gateDecision: null, latestRequestCreatedAt: null, latestAttempt: null,
+        roundLogFiles: { roundId: round.id, seq: round.seq, rows: [] }, latestOpinions: [], vfSnapshot: null, failureCount: 0, ruleChanges: null }],
+    } satisfies RoundWorkspace);
     if (q.endpoint === 'logLifecycle.roundDetail') return ok(round);
     if (q.endpoint === 'logLifecycle.requests') return ok({ rows: Array.from({ length: count }, (_, i) => request(i === 0 ? ID : i === 1 ? B : `cccccccc-cccc-4ccc-8ccc-${String(i).padStart(12, '0')}`)).slice(Number(p.page ?? 0) * 25, (Number(p.page ?? 0) + 1) * 25), total: count });
     if (q.endpoint === 'logLifecycle.requestDetail') return ok(request(String(p.requestId)));
@@ -87,9 +96,9 @@ function mount(search = '', count = 1, route = 'round', extra: (typeof ISSUE_CON
     }
     return extraRead?.(q as MenuQuery<Record<string, unknown>>) ?? ok(null);
   }, menuAction: req => new Promise(resolve => sent.push({ request: req, resolve })) });
-  window.history.replaceState(null, '', route === 'models' ? `/logDev/log-models?v=1${search}` : route === 'requests' ? `/logDev/log-validation-requests?v=1${search}` : route === 'project' ? `/logDev/log-model-project/${ID}?v=1${search}` : `/logDev/log-model-round/${ID}/${ID}?v=1${search}`);
+  window.history.replaceState(null, '', route === 'models' ? `/logDev/log-models?v=1${search}` : route === 'requests' ? `/logDev/log-validation-requests?v=1${search}` : route === 'project' ? `/logDev/log-model-project/${projectId}?v=1${search}` : `/logDev/log-model-round/${ID}/${ID}?v=1${search}`);
   const history = vi.spyOn(window.history, 'pushState');
-  act(() => root.render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}><DetailPanelSlotProvider><LifecyclePage params={route === 'requests' || route === 'models' ? {} : { projectId: ID, ...(route === 'round' ? { roundId: ID } : {}) }} /><DetailHost /><ToastProbe /><LanguageProbe /></DetailPanelSlotProvider></PlatformProvider></I18nProvider>));
+  act(() => root.render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}><DetailPanelSlotProvider><LifecyclePage params={route === 'requests' || route === 'models' ? {} : { projectId, ...(route === 'round' ? { roundId: ID } : {}) }} /><DetailHost /><ToastProbe /><LanguageProbe /></DetailPanelSlotProvider></PlatformProvider></I18nProvider>));
   return { queries, sent, history, switchSession: () => act(() => { session = testSession(permissions, { user: { id: B } }); listeners.forEach(l => l()); }) };
 }
 const issueRow = (id: string, title: string) => ({ id, projectId: ID, firstRoundId: ID, title, reporterActorId: ID, createdAt: AT, lastActivityAt: AT, commentCount: 0, occurrenceCount: 0, roundCount: 0 });
@@ -263,8 +272,8 @@ describe('lifecycle interactions with the real Kernel host', () => {
     const node = `v/${ID}/p/none/m/${B}`;
     mount(`&node=${encodeURIComponent(node)}`, 1, 'project');
     await waitFor(() => expect(document.body.textContent).not.toContain('주소의 node'));
-    await waitFor(() => expect([...document.querySelectorAll('button')].some(b => b.textContent === 'Round 3')).toBe(true));
-    click(button('Round 3'));
+    await waitFor(() => expect([...document.querySelectorAll('button')].some(b => b.textContent === '차수 상세')).toBe(true));
+    click(button('차수 상세'));
     await waitFor(() => expect(window.location.pathname).toBe(`/logDev/log-model-round/${ID}/${ID}`));
     expect(query().get('node')).toBe(node);
   });
@@ -615,17 +624,12 @@ describe('review-final regressions (#1809)', () => {
     expect(query().get('rule')).toBe(B);
     expect(t.queries.some(q => q.endpoint === 'logLifecycle.ruleResults' && q.params.page === 1 && !q.params.results && !q.params.required && !q.params.opinionGrade)).toBe(true);
   });
-  it.each([false, true])('finishes all Project summary cells for a zero-request Round without a page-length issue total (issue rows served: %s)', async known => {
-    try {
-      if (known) extraRead = q => q.endpoint === 'logLifecycle.validationIssues' ? ok({ rows: [issueRow(B, '합성 항목 1'), issueRow(ID, '합성 항목 2')] }) : undefined;
-      const t = mount('', 0, 'project');
-      await waitFor(() => expect(document.body.textContent).toContain('완료 시도 없음'));
-      expect(document.body.textContent).toContain('규칙 결과 없음');
-      await waitFor(() => expect(document.body.textContent).toContain('사람 등록 항목 집계 불가'));
-      expect(document.body.textContent).not.toMatch(/사람 등록 항목 \d+건/);
-      expect(document.body.textContent).not.toContain('불러오는 중');
-      expect(t.queries.some(q => q.endpoint === 'logLifecycle.requestDetail')).toBe(false);
-    } finally { extraRead = null; }
+  it('shows the workspace for a zero-request Round with one projection read', async () => {
+    const t = mount('', 0, 'project');
+    await waitFor(() => expect(button('자료 올리기')).toBeTruthy());
+    expect(document.body.textContent).toContain('올린 자료가 없습니다.');
+    expect(document.body.textContent).toContain('3차 로그');
+    expect(t.queries.map(q => q.endpoint)).toEqual(['logLifecycle.roundWorkspace']);
   });
   it('keeps the exact issue opener connected and returns focus after close', async () => {
     try {
@@ -1508,20 +1512,16 @@ describe('F-1 lifecycle page head', () => {
     const detailTitle = route === 'round' ? 'ETCH-300 · Round 3' : 'ETCH-300 · 개발 건';
     await waitFor(() => expect(document.querySelector('h1')?.textContent).toContain(route === 'requests' ? '검증 실행 요청' : detailTitle));
   });
-  it('keeps blocked overflow reasons visible and returns form focus to more', async () => {
+  it('moves project editing into the management drawer and returns focus to its visible opener', async () => {
     mount('', 1, 'project');
     await waitFor(() => expect(document.querySelector('h1')?.textContent).toBe('ETCH-300 · 개발 건'));
-    const more = element('header button[aria-haspopup="dialog"]');
-    act(() => { more.focus(); more.click(); });
-    await waitFor(() => expect(button('Round 열기').getAttribute('aria-disabled')).toBe('true'));
-    const blocked = button('Round 열기');
-    expect(document.getElementById(blocked.getAttribute('aria-describedby')!)?.textContent).toBe('이미 열린 Round가 있습니다.');
-    click(blocked);
-    expect(blocked.isConnected).toBe(true);
+    const opener = button('개발 건 관리');
+    act(() => { opener.focus(); opener.click(); });
+    await waitFor(() => expect(button('개발 건 수정')).toBeTruthy());
     click(button('개발 건 수정'));
     await waitFor(() => expect(document.querySelector('[role="dialog"][aria-modal="false"]')).toBeTruthy());
     click(button('닫기', element('[role="dialog"][aria-modal="false"]')));
-    await waitFor(() => expect(document.activeElement).toBe(more));
+    await waitFor(() => expect(document.activeElement).toBe(opener));
   });
   it('places counted filters in the table toolbar and restores focus on Escape', async () => {
     mount('&priority=2', 1, 'requests', q => q.endpoint === 'logLifecycle.queueStatus' ? ok({ runWindow: { timezone: 'Asia/Seoul', weekday: { fromHour: 9, toHour: 18 }, weekendAllDay: true }, serverAt: AT, immediateLimit: 2, withinWindow: false }) : undefined);
@@ -1866,5 +1866,259 @@ describe('screen names follow the menu label (#3728)', () => {
     await ready();
     expect([...document.querySelectorAll('a')].some(node => node.textContent?.trim() === 'Development project')).toBe(true);
     expect([...document.querySelectorAll('a')].some(node => node.textContent?.trim() === '개발 건')).toBe(false);
+  });
+});
+
+describe('workspace project lifetime and evidence', () => {
+  const previewRef = `${B}#synthetic.log`;
+  const projectedRound: RoundWorkspace['rounds'][number] = {
+    id: ID, seq: 3, stage: 'alpha', status: 'closed', sampleCount: 1, validation: null, gateDecision: null,
+    latestRequestCreatedAt: null, latestAttempt: null, latestOpinions: [], vfSnapshot: null, failureCount: 1, ruleChanges: null,
+    roundLogFiles: { roundId: ID, seq: 3, rows: [{
+      seq: 1, fileRef: previewRef, entryName: 'synthetic.log', attachmentId: B, contentSha256: 'a'.repeat(64),
+      lineCount: 3, byteCount: 5, result: 'fail', deleted: false, change: null, firstFailure: { line: 2, ruleId: ID },
+    }] },
+  };
+  const data: RoundWorkspace = {
+    project: { ...project, softwareLabel: null, openRound: null }, materials: { rows: [] },
+    rounds: [projectedRound, { ...projectedRound, id: B, seq: 2, roundLogFiles: { roundId: B, seq: 2, rows: [] } }],
+  };
+  const reply = (file: UploadFileInput): ActionResponse<UploadedFile> => ({
+    outcome: 'ok', data: { id: B, name: file.name, size: 1, mimeType: 'application/zip' },
+    fieldErrors: [], version: null, replayed: false, correlationId: 'upload',
+  });
+  const saved = { outcome: 'ok', data: {}, fieldErrors: [], version: null, replayed: false, correlationId: 'write' } as const;
+  const respondOk = (write: ReturnType<typeof mount>['sent'][number]) => write.resolve({ ...saved, fieldErrors: [] });
+  function pickFile(group: string, ...names: string[]) {
+    const input = element(`[role="group"]:has(p[id$="-drop-title"])${group} input[type="file"]`);
+    Object.defineProperty(input, 'files', { configurable: true, value: names.map(name => new File(['synthetic'], name)) });
+    act(() => input.dispatchEvent(new Event('change', { bubbles: true })));
+  }
+  const logs = ':has(input[accept=".gz,.zip"])';
+  const materials = ':has(input[accept*=".doc"])';
+  const projected = (q: MenuQuery<Record<string, unknown>>) => q.endpoint === 'logLifecycle.roundWorkspace' ? ok(data) : undefined;
+
+  it('accepts an uppercase UUID on the workspace and management paths', async () => {
+    const t = mount('', 0, 'project', projected, { projectId: ID.toUpperCase() });
+    await waitFor(() => expect(button('차수 상세')).toBeTruthy());
+    click(button('개발 건 관리'));
+    await waitFor(() => expect(button('베타로 이동')).toBeTruthy());
+    click(button('베타로 이동'));
+    await waitFor(() => expect(document.querySelector('[role="dialog"]')?.textContent).toContain('베타로 이동'));
+    expect(t.queries.filter(q => q.params.projectId).every(q => q.params.projectId === ID)).toBe(true);
+  });
+
+  it('keeps an in-flight archive while viewing an older Round and refreshing after a material link', async () => {
+    let archive: { signal: AbortSignal; finish(): void } | undefined;
+    const t = mount('', 0, 'project', q => projected(q) ?? (q.endpoint === 'logLifecycle.roundLogInspect'
+      ? ok({ rows: [{ attachmentId: B, ok: true }, { attachmentId: ID, ok: true }] }) : undefined), {
+      uploadFile: (file, signal) => {
+        if (file.name === 'first.zip' && signal) {
+          return new Promise(resolve => { archive = { signal, finish: () => resolve(reply(file)) }; });
+        }
+        const stored = reply(file);
+        return Promise.resolve(file.name === 'second.zip' && stored.data
+          ? { ...stored, data: { ...stored.data, id: ID } }
+          : stored);
+      },
+    });
+    await waitFor(() => expect(button('2차')).toBeTruthy());
+    expect(button('2차').getAttribute('aria-pressed')).toBe('false');
+    const logPicker = element('input[accept=".gz,.zip"]');
+    pickFile(logs, 'first.zip', 'second.zip');
+    await waitFor(() => expect(archive).toBeDefined());
+    click(button('2차'));
+    expect(button('2차').getAttribute('aria-pressed')).toBe('true');
+    expect(element('input[accept=".gz,.zip"]')).toBe(logPicker);
+    expect(archive?.signal.aborted).toBe(false);
+    pickFile(materials, 'synthetic.pdf');
+    await waitFor(() => expect(t.sent[0]?.request.action).toBe('logLifecycle.projectMaterialAttach'));
+    await act(async () => respondOk(t.sent[0]!));
+    await waitFor(() => expect(t.queries.filter(q => q.endpoint === 'logLifecycle.roundWorkspace').length).toBeGreaterThan(1));
+    expect(archive?.signal.aborted).toBe(false);
+    expect(button('2차').getAttribute('aria-pressed')).toBe('true');
+    expect(t.queries.some(q => q.endpoint === 'logLifecycle.roundLogInspect')).toBe(false);
+    await act(async () => archive?.finish());
+    await waitFor(() => expect(t.sent[1]?.request).toMatchObject({ action: 'logLifecycle.roundOpen', input: { projectId: ID, logUploads: { attachmentIds: [B, ID] } } }));
+    expect(t.queries.find(q => q.endpoint === 'logLifecycle.roundLogInspect')?.params).toEqual({ attachmentIds: [B, ID] });
+    await act(async () => respondOk(t.sent[1]!));
+  });
+
+  it('conceals a pending workspace and cancels its active upload on loss of project visibility', async () => {
+    let denyRefresh: ((value: ApiResponse<never>) => void) | undefined;
+    let refresh = false;
+    let signal: AbortSignal | undefined;
+    const t = mount('', 0, 'project', q => {
+      if (q.endpoint !== 'logLifecycle.roundWorkspace') return undefined;
+      return refresh ? new Promise(resolve => { denyRefresh = resolve; }) : ok(data);
+    }, { uploadFile: (file, activeSignal) => {
+      if (file.name.endsWith('.zip')) {
+        signal = activeSignal;
+        return new Promise(() => {});
+      }
+      return Promise.resolve(reply(file));
+    } });
+    await waitFor(() => expect(button('synthetic.log')).toBeTruthy());
+    pickFile(logs, 'synthetic.zip');
+    pickFile(materials, 'synthetic.pdf');
+    await waitFor(() => expect(t.sent[0]?.request.action).toBe('logLifecycle.projectMaterialAttach'));
+    refresh = true;
+    await act(async () => respondOk(t.sent[0]!));
+    await waitFor(() => expect(denyRefresh).toBeDefined());
+    expect(document.body.textContent).not.toContain('synthetic.log');
+    expect(signal?.aborted).toBe(false);
+    await act(async () => denyRefresh?.(ok(null)));
+    await waitFor(() => expect(signal?.aborted).toBe(true));
+  });
+
+  it('never opens a Round for a rejected selection or inspection and accepts a replacement after cancellation', async () => {
+    let inspectionAccepted = false;
+    const t = mount('', 0, 'project', q => projected(q) ?? (q.endpoint === 'logLifecycle.roundLogInspect'
+      ? ok({ rows: [{ attachmentId: B, ...(inspectionAccepted ? { ok: true } : { ok: false, error: { code: 'invalid_archive' } }) }] }) : undefined), {
+      uploadFile: (file) => file.name === 'cancel.zip' ? new Promise(() => {}) : Promise.resolve(reply(file)),
+    });
+    await waitFor(() => expect(button('2차')).toBeTruthy());
+    pickFile(logs, 'synthetic.zip', 'refused.txt');
+    await waitFor(() => expect(text('refused.txt')).toBe(true));
+    const notice = Array.from(document.querySelectorAll('p')).find(row => row.textContent === '파일 2개를 올리지 않았습니다.');
+    expect(notice).toBeTruthy();
+    expect(notice?.closest('[hidden]')).toBeNull();
+    expect(t.queries.some(q => q.endpoint === 'logLifecycle.roundLogInspect')).toBe(false);
+    expect(t.sent).toHaveLength(0);
+
+    pickFile(logs, 'inspect.zip');
+    await waitFor(() => expect(text('inspect.zip · 압축 파일 거절')).toBe(true));
+    expect(t.sent).toHaveLength(0);
+    click(button('다시 선택'));
+    pickFile(logs, 'cancel.zip');
+    await waitFor(() => expect(element('button[aria-label="올리기 취소"]')).toBeTruthy());
+    click(element('button[aria-label="올리기 취소"]'));
+    inspectionAccepted = true;
+    pickFile(logs, 'replacement.zip');
+    await waitFor(() => expect(t.sent[0]?.request.action).toBe('logLifecycle.roundOpen'));
+    await act(async () => respondOk(t.sent[0]!));
+  });
+
+  it('shows the active run, its last completed verdict and pending review while materials own the action', async () => {
+    const active = { ...projectedRound, status: 'open', validation: 'claimed', latestRequestCreatedAt: AT,
+      latestAttempt: { id: ID, outcome: 'running', verdict: null, workerKind: null, workerName: null,
+        executorVersion: null, startedAt: AT, endedAt: null },
+      latestCompletedVerdict: 'fail',
+      vfSnapshot: { requestId: ID, attemptId: B, verdictRevision: '1', itemCount: 7, pendingCount: 7, recordedAt: AT } };
+    mount('', 0, 'project', q => q.endpoint === 'logLifecycle.roundWorkspace'
+      ? ok({ ...data, project: { ...data.project, openRound: { id: ID, seq: 3 } }, rounds: [active] }) : undefined);
+    await waitFor(() => expect(button('자료 올리기')).toBeTruthy());
+    const progress = element('[aria-label="작업 진행"]');
+    expect(progress.textContent).toContain('실행 중');
+    expect(progress.textContent).toContain('완료 시도 판정: 실패');
+    expect(progress.textContent).toContain('남은 7건');
+  });
+
+  it('explains the server’s blocked Gate in the workspace before a VF snapshot exists', async () => {
+    const active = { ...projectedRound, status: 'open', validation: 'pass',
+      latestAttempt: { id: ID, outcome: 'succeeded', verdict: 'pass', workerKind: null, workerName: null,
+        executorVersion: null, startedAt: AT, endedAt: AT } };
+    mount('', 0, 'project', q => q.endpoint === 'logLifecycle.roundWorkspace' ? ok({
+      project: { ...data.project, openRound: { id: ID, seq: 3 },
+        gateAvailability: { allowed: false, reasons: ['round_stage_mismatch'] } },
+      materials: { rows: [{ id: B, name: 'synthetic.pdf', sizeBytes: 1, mimeType: 'application/pdf', uploadedByActorId: ID, linkedAt: AT }] },
+      rounds: [active],
+    }) : undefined);
+    await waitFor(() => expect(button('Gate 결정 확인').disabled).toBe(true));
+    const reasonId = button('Gate 결정 확인').getAttribute('aria-describedby');
+    expect(reasonId && document.getElementById(reasonId)?.textContent).toContain('현재 단계가 다릅니다.');
+    expect(element('[aria-label="작업 진행"]').textContent).toContain('Gate 결정 불가');
+  });
+
+  it('shows the recorded Gate as completed review even without a VF snapshot', async () => {
+    const active = { ...projectedRound, status: 'open', validation: 'pass', gateDecision: 'approved',
+      latestAttempt: { id: ID, outcome: 'succeeded', verdict: 'pass', workerKind: null, workerName: null,
+        executorVersion: null, startedAt: AT, endedAt: AT } };
+    mount('', 0, 'project', q => q.endpoint === 'logLifecycle.roundWorkspace' ? ok({
+      project: { ...data.project, openRound: { id: ID, seq: 3 },
+        gateAvailability: { allowed: false, reasons: ['round_stage_mismatch'] } },
+      materials: { rows: [{ id: B, name: 'synthetic.pdf', sizeBytes: 1, mimeType: 'application/pdf', uploadedByActorId: ID, linkedAt: AT }] },
+      rounds: [active],
+    }) : undefined);
+    await waitFor(() => expect(element('[aria-label="작업 진행"]').textContent).toContain('검수승인'));
+    expect(button('결과 보기')).toBeTruthy();
+  });
+
+  it('marks and scrolls to the exact failure line while keeping the surrounding excerpt', async () => {
+    mount('', 0, 'project', q => projected(q) ?? (q.endpoint === 'logLifecycle.roundLogEntryPreview'
+      ? ok({ rows: [{ row: 1, cells: ['before'] }, { row: 2, cells: ['failed'] }, { row: 3, cells: ['after'] }],
+        truncated: { columns: false, cells: false }, encodingReplaced: false }) : undefined));
+    await waitFor(() => expect(button('synthetic.log')).toBeTruthy());
+    click(button('synthetic.log'));
+    await waitFor(() => expect(document.querySelector('mark[aria-current="location"]')?.textContent).toContain('failed'));
+    expect(element('pre').textContent).toContain('before');
+    expect(element('pre').textContent).toContain('after');
+    expect(Element.prototype.scrollIntoView).toHaveBeenCalledWith({ block: 'nearest' });
+  });
+
+  it('presents a short material hint and keeps the complete filter on the picker', async () => {
+    mount('', 0, 'project', projected, { uploadFile: file => Promise.resolve(reply(file)) });
+    await waitFor(() => expect(text('문서·표·그림·PDF · 파일당 32 MB')).toBe(true));
+    expect(element('input[accept*=".doc"]').getAttribute('accept')?.split(',')).toHaveLength(14);
+  });
+
+  function mountWithMaterial() {
+    return mount('', 0, 'project', q => q.endpoint === 'logLifecycle.roundWorkspace' ? ok({
+      ...data,
+      materials: { rows: [{ id: B, name: 'synthetic.pdf', sizeBytes: 1, mimeType: 'application/pdf', uploadedByActorId: ID, linkedAt: AT }] },
+    }) : undefined, { administerMaterials: true });
+  }
+
+  it('asks before discarding a material deletion reason on Escape', async () => {
+    const t = mountWithMaterial();
+    await waitFor(() => expect(button('synthetic.pdf 삭제')).toBeTruthy());
+    click(button('synthetic.pdf 삭제'));
+    const selector = '[role="dialog"] textarea';
+    change(selector, '중복 파일');
+    act(() => element(selector).dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+
+    const prompt = element('[role="alertdialog"]');
+    expect(prompt.textContent).toContain('작성 중인 내용을 버릴까요?');
+    click(button('계속 작성', prompt));
+    expect((element(selector) as HTMLTextAreaElement).value).toBe('중복 파일');
+    expect(t.sent).toHaveLength(0);
+  });
+
+  it('locks the material deletion reason while the write is pending', async () => {
+    const t = mountWithMaterial();
+    await waitFor(() => expect(button('synthetic.pdf 삭제')).toBeTruthy());
+    click(button('synthetic.pdf 삭제'));
+    const selector = '[role="dialog"] textarea';
+    change(selector, '중복 파일');
+    click(element('[role="dialog"] button[type="submit"]'));
+    await waitFor(() => expect(t.sent[0]?.request.action).toBe('logLifecycle.projectMaterialDelete'));
+
+    const field = element(selector) as HTMLTextAreaElement;
+    expect(field.readOnly || field.disabled).toBe(true);
+    await act(async () => respondOk(t.sent[0]!));
+    expect(document.querySelector(selector)).toBeNull();
+  });
+
+  it('opens material deletion without the previous reason validation error', async () => {
+    mount('', 0, 'project', q => q.endpoint === 'logLifecycle.roundWorkspace' ? ok({
+      ...data,
+      materials: { rows: [
+        { id: B, name: 'synthetic.pdf', sizeBytes: 1, mimeType: 'application/pdf', uploadedByActorId: ID, linkedAt: AT },
+        { id: ID, name: 'second.pdf', sizeBytes: 1, mimeType: 'application/pdf', uploadedByActorId: ID, linkedAt: AT },
+      ] },
+    }) : undefined, { administerMaterials: true });
+    await waitFor(() => expect(button('synthetic.pdf 삭제')).toBeTruthy());
+    click(button('synthetic.pdf 삭제'));
+    const selector = '[role="dialog"] textarea';
+    const error = '삭제 사유를 입력하세요.';
+    click(element('[role="dialog"] button[type="submit"]'));
+    expect(text(error, element('[role="dialog"] form'))).toBe(true);
+    expect(element(selector).getAttribute('aria-invalid')).toBe('true');
+    act(() => element(selector).dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+    expect(document.querySelector(selector)).toBeNull();
+
+    click(button('second.pdf 삭제'));
+    expect(text(error, element('[role="dialog"] form'))).toBe(false);
+    expect(element(selector).hasAttribute('aria-invalid')).toBe(false);
   });
 });

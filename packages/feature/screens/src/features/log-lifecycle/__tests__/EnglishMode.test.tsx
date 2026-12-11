@@ -196,7 +196,7 @@ const bDiagItem: DiagnosticItem = { producer: 'prod-1', itemKey: 'diag-1', origi
 
 function makeRoundData(): Record<string, unknown> {
   return {
-    projectDetail: bProject, rounds: { rows: [bRound] }, projectEvents: { rows: [], total: 0 },
+    projectDetail: bProject, roundWorkspace: { project: bProject, materials: { rows: [] }, rounds: [] }, rounds: { rows: [bRound] }, projectEvents: { rows: [], total: 0 },
     roundDetail: bRound, requests: { rows: [requestRow], total: 1 }, requestDetail: bRequest, queueStatus,
     ruleResults: { rows: [bRule], total: 1 }, opinionScale: { grades: [{ key: 'g1', label: 'G1' }], marks: [] },
     opinions: { rows: [{ id: 'op1', itemKey: 'SYN-R001', grade: { key: 'g1', label: 'G1' }, mark: null, at: AT, ruleResultId: 'r1', note: 'Query note', evidence: [{ fileRef: 'sample.log', line: 10, fileSha256: SHA }], inputRevision: 'r1', producer: 'p1', author: { id: ID, displayName: '김개발' } }], total: 1 },
@@ -211,8 +211,7 @@ function makeRoundData(): Record<string, unknown> {
 describe('Scope B screens in English mode (#3722)', () => {
   const time = { list: (at: string) => at, summary: (at: string) => at, feed: (at: string) => ({ text: at }) };
 
-  it('updates the open Round drawer title and submit button when the host language changes', async () => {
-    const user = userEvent.setup();
+  it('translates the workspace stage and next action when the host language changes', () => {
     const props = makeProps(makeRoundData());
     const navigate = vi.fn();
     const view = (lang: 'ko' | 'en') => (
@@ -221,37 +220,11 @@ describe('Scope B screens in English mode (#3722)', () => {
       </MenuQueryHost>
     );
     const { rerender } = render(view('ko'));
-    await user.click(screen.getByRole('button', { name: 'Round 열기' }));
-    const dialog = screen.getByRole('dialog', { name: 'Round 열기' });
-    await user.type(within(dialog).getByRole('textbox', { name: '원본 소유자' }), 'team');
-
+    expect(screen.getByRole('button', { name: '자료 올리기' })).toBeVisible();
     rerender(view('en'));
-    const translated = screen.getByRole('dialog', { name: 'Open Round' });
-    expect(within(translated).getByRole('button', { name: 'Open Round' })).toHaveAttribute('type', 'submit');
-    expect(within(translated).getByRole('textbox', { name: 'Source owner' })).toHaveValue('team');
-  });
-
-  it('ProjectScreen and roundOpen form render without Hangul UI copy', async () => {
-    const user = userEvent.setup();
-    render(
-      <MenuQueryHost navigate={vi.fn()} time={time} lang="en">
-        <ProjectScreen {...makeProps(makeRoundData())} projectId={ID} />
-      </MenuQueryHost>,
-    );
-    expect(screen.getByRole('button', { name: 'Move to Beta' })).toBeTruthy();
-    expect(screen.getByRole('list', { name: 'Stage' })).toBeTruthy();
-    expect(screen.getByRole('tablist', { name: 'Development project detail' })).toBeTruthy();
-    expect(screen.getByRole('columnheader', { name: 'Latest execution' })).toBeTruthy();
-    assertNoHangulUi();
-
-    await user.click(screen.getByRole('button', { name: 'Open Round' }));
-    const dialog = screen.getByRole('dialog', { name: 'Open Round' });
-    expect(screen.getByRole('textbox', { name: 'Source owner' })).toBeTruthy();
-    expect(screen.getByRole('button', { name: 'Add sample' })).toBeTruthy();
-    const submit = dialog.querySelector('button[type="submit"]');
-    expect(submit).not.toBeNull();
-    if (submit) await user.click(submit);
-    expect(screen.getByText('Enter a source owner.')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Upload materials' })).toBeVisible();
+    expect(screen.getByRole('list', { name: 'Workspace progress' })).toBeVisible();
+    expect(screen.getByRole('tablist', { name: 'Development project detail' })).toBeVisible();
     assertNoHangulUi();
   });
 

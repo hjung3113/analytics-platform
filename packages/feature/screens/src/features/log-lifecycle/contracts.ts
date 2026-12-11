@@ -8,12 +8,14 @@ const koOf = (map: Record<string, HostText>): Record<string, string> => Object.f
 export const STAGES = ['registered', 'kickoff', 'alpha', 'beta', 'completed'] as const;
 export const STAGE_TEXT: Record<string, HostText> = { registered: { ko: '등록', en: 'Registered' }, kickoff: { ko: '착수', en: 'Kickoff' }, alpha: { ko: '알파', en: 'Alpha' }, beta: { ko: '베타', en: 'Beta' }, completed: { ko: '완료', en: 'Completed' }, cancelled: { ko: '취소', en: 'Cancelled' } };
 export const STAGE_LABEL: Record<string, string> = koOf(STAGE_TEXT);
-export const STATE_TEXT: Record<string, HostText> = {
+const stateText = {
   queued: { ko: '요청 대기', en: 'Queued' }, claimed: { ko: '실행 중', en: 'Running' }, succeeded: { ko: '결과 저장 완료', en: 'Results saved' }, failed: { ko: '실행 실패', en: 'Failed' },
   cancelled: { ko: '취소됨', en: 'Cancelled' }, expired: { ko: '만료', en: 'Expired' }, running: { ko: '실행 중', en: 'Running' }, lease_expired: { ko: 'lease 만료', en: 'Lease expired' },
+  pending: { ko: '대기', en: 'Pending' }, unconfirmed: { ko: '미확인', en: 'Unconfirmed' },
   pass: { ko: '통과', en: 'Pass' }, fail: { ko: '실패', en: 'Fail' }, incomplete: { ko: '불완전', en: 'Incomplete' }, none: { ko: '검증 전', en: 'Not validated' },
   PASS: { ko: '통과', en: 'Pass' }, FAIL: { ko: '실패', en: 'Fail' }, WARN: { ko: '경고', en: 'Warn' }, ERROR: { ko: '오류', en: 'Error' }, NOT_CHECKED: { ko: '미검증', en: 'Not checked' }, SKIPPED: { ko: '건너뜀', en: 'Skipped' }, NOT_APPLICABLE: { ko: '해당 없음', en: 'Not applicable' },
-};
+} satisfies Record<string, HostText>;
+export const STATE_TEXT: typeof stateText & Record<string, HostText> = stateText;
 export const STATE_LABEL: Record<string, string> = koOf(STATE_TEXT);
 export const GATE_TEXT: Record<string, HostText> = { approved: { ko: '승인', en: 'Approved' }, rejected: { ko: '거절', en: 'Rejected' }, exception: { ko: '예외', en: 'Exception' }, none: { ko: '미결정', en: 'Undecided' } };
 export const GATE_LABEL: Record<string, string> = koOf(GATE_TEXT);
@@ -33,6 +35,49 @@ export type Page<T> = { rows: T[]; total: number };
 export type Model = { active?: boolean; id: string; code: string; name: string; vendorName: string; vendorId: string; processes: { id: string; name: string }[]; updatedAt: string; validation: string; pendingRequests: number; gateDecision: string | null; project: { projectId: string; stage: string; latestRound: { id: string; seq: number; status: string } | null } | null };
 export type GateDecision = { id: string; decision: string; targetStage: string; reason: string; selfApproved: boolean; decidedBy: { id: string; displayName: string }; at: string; exception: { riskAcceptedBy: string; scope: string; until?: string } | null; basis: unknown; basisSummary: { attemptCount: number; decisiveVerdict: string | null; evidenceLinkCount: number } };
 export type Project = { id: string; modelId: string; model: { code: string; name: string; vendorName: string } | null; softwareId: string | null; softwareLabel?: string | null; stage: string; kind: string; owner: { id: string; displayName: string }; targetDate: string | null; nextStages: string[]; reopenTo: string | null; openRound: { id: string; seq: number } | null; gateTarget: string | null; gate: { latest: GateDecision | null }; version: string };
+/** The workspace read model, including data passed through to the host's file slots. */
+export type RoundWorkspace = {
+  project: Pick<Project, 'id' | 'modelId' | 'model' | 'softwareId' | 'stage' | 'kind' | 'owner' | 'targetDate' | 'version' | 'openRound'> & {
+    softwareLabel: string | null;
+    gateAvailability?: { allowed: boolean; reasons: string[] } | null;
+  };
+  materials: {
+    rows: { id: string; name: string; sizeBytes: number; mimeType: string; uploadedByActorId: string; linkedAt: string }[];
+  };
+  rounds: (Pick<Round, 'id' | 'seq' | 'status' | 'stage'> & {
+    sampleCount: number;
+    validation: string | null;
+    gateDecision: string | null;
+    roundLogFiles: {
+      roundId: string;
+      seq: number;
+      rows: {
+        seq: number;
+        fileRef: string;
+        entryName: string;
+        attachmentId: string;
+        contentSha256: string;
+        lineCount: number;
+        byteCount: number;
+        result: 'pending' | 'pass' | 'fail' | 'unconfirmed';
+        deleted: boolean;
+        change: { failDelta: number } | null;
+        firstFailure: { line: number; ruleId: string } | null;
+      }[];
+    };
+    latestRequestCreatedAt: string | null;
+    latestCompletedVerdict?: string | null;
+    latestAttempt: (Pick<Attempt, 'id' | 'outcome' | 'verdict' | 'startedAt' | 'endedAt'> & {
+      workerKind: string | null;
+      workerName: string | null;
+      executorVersion: string | null;
+    }) | null;
+    latestOpinions: OpinionListRow[];
+    vfSnapshot: { requestId: string; attemptId: string; verdictRevision: string; itemCount: number; pendingCount: number; recordedAt: string } | null;
+    failureCount: number;
+    ruleChanges: { ruleId: string; failDelta: number }[] | null;
+  })[];
+};
 export type ProjectEvent = { id: string; kind: string; actor: { id: string; displayName: string }; at: string; before: unknown; after: unknown; reason: string | null };
 export type Round = { validation?: string; gateDecision?: string | null; id: string; projectId: string; seq: number; stage: string; status: string; sampleCount?: number; sampleManifestDigest: string; specPin: { revisionId: string; changeSetDigest: string } | null; note: string | null; version: string; createdAt: string };
 export type RoundDetail = Round & { sampleSet: { sourceOwner: string; files: { fileRef: string; order: number; sha256: string }[] }; gateDecisions: GateDecision[]; gateAvailability: { targetStage: string | null; projectVersion: string; reasons: string[]; decisions: Record<'approved' | 'rejected' | 'exception', { allowed: boolean; reasons: string[] }>; basis: unknown } };
@@ -89,6 +134,8 @@ export type QueueStatus = { engineProfiles?: string[]; defaultEngineProfile?: st
 export type Params = Record<string, unknown>;
 export type ReadState<T> = {
   completedAt?: number | null; status: 'loading' | 'done' | 'error'; data: T | null; denied?: boolean;
+  /** An admitted project read is in flight. A closed read gate leaves this false. */
+  refreshing?: boolean;
   /** The failed answer's short code (`cursor_invalid`, `client_timeout`, `http_429`, …); absent unless `status` is `error`. */
   code?: string | undefined;
   /** The host SDK notice for a refused or failed answer, or for an explicit empty answer when the read declares its own empty sentence. */

@@ -2,6 +2,7 @@ import { Check, CircleAlert, Copy } from 'lucide-react';
 import { useEffect, useId, useState } from 'react';
 import { Button } from '../components/shadcn/button.js';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '../components/shadcn/tooltip.js';
+import { cn } from '../utils/cn.js';
 import { copyText } from '../utils/copyText.js';
 
 const DEFAULT_PREFIX_LENGTH = 8;
@@ -50,7 +51,7 @@ function HashCopyControl({ value, short, text }: { value: string; short: string;
       }}>
       <span className="sr-only">{text.copy} </span>
       <code className="t-mono font-mono">{short}</code>
-      <Icon className={state === 'failed' ? 'text-text-danger-label' : undefined} aria-hidden />
+      <Icon className={cn('size-4', state === 'failed' && 'text-text-danger-label')} aria-hidden />
     </Button>
   );
 

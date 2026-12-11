@@ -5,7 +5,10 @@ import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
 import { executionAttempts as a, executionRequests as q, roundLogFiles as files, ruleResultEvidence as evidence, ruleResults as rules, vfReviewSnapshots } from '../../db/schema/log-lifecycle.js';
 import type { DrizzleTx } from '../../db/tx.js';
 import { listAttachmentsByParent } from '../attachments/index.js';
-import type { Viewer } from '../log-knowledge/index.js';
+import { viewerOf } from '../log-knowledge/index.js';
+import type { PlatformActor } from '../platform-port/permissions.js';
+import type { LogLifecycleDeps } from './deps.js';
+import { readWorkspaceGateAvailability } from './gate-availability.js';
 import { getProjectDetail, listRounds } from './repositories/lifecycle-read.js';
 import { listLatestOpinionSummaries } from './repositories/opinion-read.js';
 import { getQueueSettings } from './repositories/queue-write.js';
@@ -27,15 +30,16 @@ export async function readProjectMaterials(tx: DrizzleTx, workspaceId: string, p
   return { rows: rows.map(({ id, name, sizeBytes, mimeType, uploadedByActorId, linkedAt }) => ({ id, name, sizeBytes, mimeType, uploadedByActorId, linkedAt })) };
 }
 
-export async function readRoundWorkspace(tx: DrizzleTx, viewer: Viewer, projectId: string): Promise<RoundWorkspace | null> {
+export async function readRoundWorkspace(deps: LogLifecycleDeps, tx: DrizzleTx, actor: PlatformActor, projectId: string): Promise<RoundWorkspace | null> {
+  const viewer = viewerOf(actor);
   const { workspaceId } = viewer;
   const detail = await getProjectDetail(tx, workspaceId, projectId, viewer);
   if (!detail) return null;
   const { id, modelId, model, softwareId, softwareLabel, kind, stage, owner, targetDate, version, openRound } = detail;
-  const project = { id, modelId, model, softwareId, softwareLabel, kind, stage, owner, targetDate, version, openRound };
   const materials = await readProjectMaterials(tx, workspaceId, projectId);
   const { rows: rounds } = await listRounds(tx, workspaceId, projectId, viewer);
-  if (!rounds.length) return { project, materials, rounds: [] };
+  const project = { id, modelId, model, softwareId, softwareLabel, kind, stage, owner, targetDate, version, openRound };
+  if (!rounds.length) return { project: { ...project, gateAvailability: null }, materials, rounds: [] };
 
   const ids = rounds.map(round => round.id);
   const latestRequests = await tx.selectDistinctOn([q.roundId], { roundId: q.roundId, createdAt: q.createdAt }).from(q)
@@ -52,6 +56,10 @@ export async function readRoundWorkspace(tx: DrizzleTx, viewer: Viewer, projectI
     .orderBy(q.roundId, successful ? sql`${a.endedAt} desc nulls last` : desc(a.startedAt), desc(a.startedAt), desc(a.id));
   const attempts = new Map((await latest(false)).map(({ roundId, hasEnded, ...attempt }) => [roundId, { hasEnded, attempt }]));
   const succeeded = new Map((await latest(true)).map(({ roundId, ...attempt }) => [roundId, attempt]));
+  const activeRound = rounds.find(round => round.id === openRound?.id);
+  const gateAvailability = activeRound
+    ? await readWorkspaceGateAvailability(deps, tx, actor, { ...activeRound, projectId })
+    : null;
   const pinned = await tx.select().from(files)
     .where(and(eq(files.workspaceId, workspaceId), inArray(files.roundId, ids))).orderBy(asc(files.order));
   const evidenceAttemptIds = [...succeeded.values()].map(attempt => attempt.id);
@@ -99,7 +107,7 @@ export async function readRoundWorkspace(tx: DrizzleTx, viewer: Viewer, projectI
     const rows = await listAttachmentsByParent(tx, { workspaceId, parentKind: 'validation_round_log', parentId: roundId, includeArchived: true });
     attachmentMetadata.set(roundId, new Map(rows.map(row => [row.id, row.archived])));
   }
-  return { project, materials, rounds: rounds.map((round, index): WorkspaceRound => {
+  return { project: { ...project, gateAvailability }, materials, rounds: rounds.map((round, index): WorkspaceRound => {
     const latest = attempts.get(round.id);
     const attempt = latest?.attempt;
     const latestAttempt = attempt ? { ...attempt, startedAt: attempt.startedAt.toISOString(), endedAt: attempt.endedAt?.toISOString() ?? null } : null;
@@ -127,6 +135,7 @@ export async function readRoundWorkspace(tx: DrizzleTx, viewer: Viewer, projectI
       id: round.id, seq: round.seq, status: round.status, stage: round.stage, sampleCount: round.sampleCount,
       validation: round.validation ?? null, gateDecision: round.gateDecision ?? null,
       roundLogFiles: { roundId: round.id, seq: round.seq, rows }, latestAttempt,
+      latestCompletedVerdict: success?.verdict ?? null,
       latestRequestCreatedAt: requestedAt.get(round.id) ?? null,
       latestOpinions: latestOpinions.get(latestAttempt?.id ?? '') ?? [],
       vfSnapshot: tip ? {

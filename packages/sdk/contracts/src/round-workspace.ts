@@ -36,6 +36,8 @@ export interface RoundWorkspace {
     targetDate: string | null;
     version: string;
     openRound: { id: string; seq: number } | null;
+    /** Server readiness for any Gate decision on the visible open Round. */
+    gateAvailability?: { allowed: boolean; reasons: string[] } | null;
   };
   materials: {
     rows: { id: string; name: string; sizeBytes: number; mimeType: string; uploadedByActorId: string; linkedAt: string }[];
@@ -50,6 +52,7 @@ export interface RoundWorkspace {
     gateDecision: string | null;
     roundLogFiles: RoundLogFilesSummary;
     latestRequestCreatedAt: string | null;
+    latestCompletedVerdict?: string | null;
     latestAttempt: {
       id: string;
       outcome: string;

@@ -2,7 +2,7 @@ import { useHostNavigate } from '../../lib/host/host-seam';
 
 export function useLifecycleNavigate() {
   const navigate = useHostNavigate();
-  return (menu: 'project' | 'round' | 'models' | 'requests' | 'model-profile', id?: string, extra?: string, page?: { request?: string; attempt?: string }) => {
+  return (menu: 'project' | 'round' | 'models' | 'requests' | 'model-profile', id?: string, extra?: string, page?: { request?: string; attempt?: string; view?: 'history' | 'vf-review' | 'gate' }) => {
     if (menu === 'models') navigate('/log/models');
     if (menu === 'project' && id) navigate(`/log/models/${encodeURIComponent(id)}`);
     if (menu === 'round' && id && extra) navigate(`/log/models/${encodeURIComponent(id)}/rounds/${encodeURIComponent(extra)}${page ? `?${new URLSearchParams(Object.entries(page).filter((entry): entry is [string, string] => entry[1] !== undefined))}` : ''}`);

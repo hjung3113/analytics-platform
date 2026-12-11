@@ -4,6 +4,7 @@ import { inspectStagedRoundLogs, MockActionInvalid, MockActionNotFound, personRe
 import { projectMaterialDeleteReason, reasonNamesFile } from '../endpoints';
 import { ATTEMPT_ID, events, LIFECYCLE_PEOPLE, OPINION_ATTEMPT_ID, requests, rules, visibleMockLogRound } from './fixtures';
 import { opinionRules } from './opinions';
+import { workspaceFixtureRules } from './workspace-fixtures';
 
 type ReceivedLogs = { names: Map<string, string>; deleted: Set<string> };
 const received = new Map<string, ReceivedLogs>();
@@ -59,7 +60,7 @@ export function readMockRoundLogs(roundId: unknown, actor: RoleId): RoundLogFile
     .filter(attempt => attempt.outcome !== 'running')
     .sort((a, b) => Number(b.outcome === 'succeeded') - Number(a.outcome === 'succeeded')
       || (b.endedAt ?? '').localeCompare(a.endedAt ?? '') || b.startedAt.localeCompare(a.startedAt) || b.id.localeCompare(a.id))[0];
-  const rulesByAttempt = { [ATTEMPT_ID]: rules, [OPINION_ATTEMPT_ID]: opinionRules };
+  const rulesByAttempt = { ...workspaceFixtureRules, [ATTEMPT_ID]: rules, [OPINION_ATTEMPT_ID]: opinionRules };
   const attemptRules = completed ? rulesByAttempt[completed.id] ?? [] : [];
   const evidence = attemptRules.filter(rule => rule.result === 'FAIL').flatMap(rule => rule.evidence);
   const rows = (round.receivedEntries ?? []).filter(entry => !mockRoundLogDeleted(round.id, entry.attachmentId)).map(entry => {

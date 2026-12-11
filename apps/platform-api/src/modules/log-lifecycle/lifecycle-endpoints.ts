@@ -102,7 +102,7 @@ export function lifecycleEndpoints(deps: LogLifecycleDeps): MenuEndpointDeclarat
     declareRead(deps, 'roundWorkspace', Object.keys(ROUND_WORKSPACE_PARAMS), parseProjectParams, async (actor, params) => {
       const parsed = parseProjectParams(params);
       if (!parsed.ok) return { outcome: 'error', data: null, message: parsed.message };
-      const data = await deps.db.transaction(tx => readRoundWorkspace(tx, viewerOf(actor), parsed.value),
+      const data = await deps.db.transaction(tx => readRoundWorkspace(deps, tx, actor, parsed.value),
         { isolationLevel: 'repeatable read', accessMode: 'read only' });
       return { outcome: 'ok', data };
     }),

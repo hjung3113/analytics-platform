@@ -12,7 +12,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import userEvent from '@testing-library/user-event';
 import { House } from 'lucide-react';
 import type { ReactNode } from 'react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, expectTypeOf, it, vi } from 'vitest';
 import { FileAttachButton, type FileAttachButtonProps } from '../FileAttachButton';
 import { FileLink } from '../FileLink';
 
@@ -48,7 +48,20 @@ function renderWithPorts(node: ReactNode, ports?: Ports) {
   return render(node, { wrapper: Providers });
 }
 
-function attachment(options: Partial<FileAttachButtonProps> = {}) {
+function batchAttachment(dropZone: {
+  onBatchUploaded: (files: UploadedFile[]) => void;
+  maxFiles?: number;
+  onFiles?: NonNullable<FileAttachButtonProps['dropZone']>['onFiles'];
+}) {
+  return <FileAttachButton profile="data-file" accept={['.csv', '.batch.json']} dropZone={dropZone}>
+    {({ button, rows }) => <section aria-label="첨부">
+      <header data-testid="attachment-header">{button}</header>
+      <div>{rows}</div>
+    </section>}
+  </FileAttachButton>;
+}
+
+function attachment(options: Partial<Extract<FileAttachButtonProps, { onUploaded: (file: UploadedFile) => void }>> = {}) {
   return <FileAttachButton profile="data-file" accept={['.csv', '.batch.json']} onUploaded={() => {}} {...options}>
     {({ button, rows }) => <section aria-label="첨부">
       <header data-testid="attachment-header">{button}</header>
@@ -647,4 +660,210 @@ describe('FileLink', () => {
     const { container } = renderWithPorts(<FileLink {...uploaded} />);
     expect(container.querySelector('svg.lucide-file')).toHaveAttribute('aria-hidden', 'true');
   });
+});
+
+describe('atomic attachment selection', () => {
+  it('recovers after cancellation and ignores the cancelled receipt', async () => {
+    const abandoned = pendingUpload();
+    const onBatchUploaded = vi.fn();
+    const uploadFile = vi.fn().mockReturnValueOnce(abandoned.promise).mockResolvedValueOnce(success);
+    renderWithPorts(batchAttachment({ onBatchUploaded }), { uploadFile });
+    pick(makeFile('cancel.csv'));
+    fireEvent.click(screen.getByRole('button', { name: '올리기 취소' }));
+    pick(makeFile('replacement.csv'));
+    await waitFor(() => expect(onBatchUploaded).toHaveBeenCalledExactlyOnceWith([uploaded]));
+    await act(async () => abandoned.resolve(success));
+    expect(onBatchUploaded).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects a mixed selection as a unit and admits a subsequent valid selection', async () => {
+    const onBatchUploaded = vi.fn();
+    const uploadFile = vi.fn().mockResolvedValue(success);
+    renderWithPorts(batchAttachment({ maxFiles: 1, onBatchUploaded }), { uploadFile });
+    pick(makeFile(), makeFile('over-limit.csv'));
+    expect(screen.getByRole('alert')).toBeVisible();
+    expect(uploadFile).not.toHaveBeenCalled();
+    expect(within(screen.getByRole('status')).getByText('파일 2개를 올리지 않았습니다.')).toBeInTheDocument();
+    expect(screen.queryByText('over-limit.csv')).toBeVisible();
+    expect(screen.queryByText('rows.csv')).toBeNull();
+    pick(makeFile());
+    await waitFor(() => expect(onBatchUploaded).toHaveBeenCalledExactlyOnceWith([uploaded]));
+    expect(screen.queryByText('over-limit.csv')).toBeNull();
+    expect(screen.queryByText('파일 2개를 올리지 않았습니다.')).toBeNull();
+  });
+
+  it('abandons stored siblings on a terminal upload refusal and admits a replacement', async () => {
+    const onBatchUploaded = vi.fn();
+    const refusal = pendingUpload();
+    const replacement = { ...uploaded, id: 'replacement' };
+    const uploadFile = vi.fn().mockResolvedValueOnce(success).mockReturnValueOnce(refusal.promise)
+      .mockResolvedValueOnce({ ...success, data: replacement });
+    renderWithPorts(batchAttachment({ onBatchUploaded }), { uploadFile });
+    pick(makeFile('stored.csv'), makeFile('refused.csv'));
+    await waitFor(() => expect(screen.queryByText('stored.csv')).toBeNull());
+    await act(async () => refusal.resolve({ ...success, outcome: 'invalid', data: null,
+      fieldErrors: [{ path: ['file'], code: 'unsupported_type' }] }));
+    expect(within(screen.getByText('refused.csv').closest('li')!).getByRole('alert')).toBeVisible();
+    expect(onBatchUploaded).not.toHaveBeenCalled();
+    pick(makeFile('replacement.csv'));
+    await waitFor(() => expect(onBatchUploaded).toHaveBeenCalledExactlyOnceWith([replacement]));
+  });
+
+  it('shows a mixed type refusal in the rows and status while reporting locally valid files', () => {
+    const uploadFile = vi.fn();
+    const onFiles = vi.fn();
+    renderWithPorts(batchAttachment({ onBatchUploaded: vi.fn(), onFiles }), { uploadFile });
+    const valid = makeFile();
+    const invalid = makeFile('wrong.pdf');
+
+    pick(valid, invalid);
+
+    expect(uploadFile).not.toHaveBeenCalled();
+    expect(onFiles).toHaveBeenCalledExactlyOnceWith([valid], [{ file: invalid, reason: 'type' }]);
+    expect(screen.getByRole('status')).toHaveTextContent(/^파일 2개를 올리지 않았습니다\.$/);
+    expect(within(screen.getByRole('region', { name: '첨부' })).getAllByText('파일 2개를 올리지 않았습니다.')
+      .find(element => !element.closest('[role="status"]'))).toBeVisible();
+    expect(screen.getByText(invalid.name)).toBeVisible();
+    expect(screen.queryByText(valid.name)).toBeNull();
+  });
+
+  it('refuses a folder with an unreadable entry and a readable sibling as a unit', async () => {
+    const uploadFile = vi.fn();
+    renderWithPorts(batchAttachment({ onBatchUploaded: vi.fn() }), { uploadFile });
+    const readable = makeFile();
+    const unreadable = {
+      ...fileEntry(makeFile('locked.csv')),
+      file: (_read: unknown, fail: (error: Error) => void) => fail(new Error()),
+    };
+    const directory = folder('logs', [unreadable, fileEntry(readable)]);
+    fireEvent.drop(dropZone(), { dataTransfer: { items: [fileItem(directory)], files: [] } });
+
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('파일 2개를 올리지 않았습니다.'));
+    expect(uploadFile).not.toHaveBeenCalled();
+    expect(screen.getByText('locked.csv')).toBeVisible();
+    expect(screen.queryByText(readable.name)).toBeNull();
+  });
+
+  it('reports abandonment of both a stored and an in-flight sibling', async () => {
+    const onBatchUploaded = vi.fn();
+    const refusal = pendingUpload();
+    const inFlight = pendingUpload();
+    const uploadFile = vi.fn().mockResolvedValueOnce(success).mockReturnValueOnce(refusal.promise)
+      .mockReturnValueOnce(inFlight.promise);
+    renderWithPorts(batchAttachment({ onBatchUploaded }), { uploadFile });
+    pick(makeFile('stored.csv'), makeFile('refused.csv'), makeFile('in-flight.csv'));
+    await waitFor(() => expect(uploadFile).toHaveBeenCalledTimes(3));
+    const signal = uploadFile.mock.calls[2]![1] as AbortSignal;
+
+    await act(async () => refusal.resolve({ ...success, outcome: 'invalid', data: null,
+      fieldErrors: [{ path: ['file'], code: 'unsupported_type' }] }));
+
+    expect(signal.aborted).toBe(true);
+    expect(screen.getByText('refused.csv')).toBeVisible();
+    expect(screen.getByRole('status')).toHaveTextContent('나머지 파일 2개를 올리지 않았습니다.');
+    expect(screen.getAllByText('나머지 파일 2개를 올리지 않았습니다.')).toHaveLength(2);
+    await act(async () => inFlight.resolve(success));
+    expect(onBatchUploaded).not.toHaveBeenCalled();
+  });
+
+  it('announces cancellation and aborts the other transfers', async () => {
+    const onBatchUploaded = vi.fn();
+    const inFlight = pendingUpload();
+    const uploadFile = vi.fn().mockReturnValue(inFlight.promise);
+    renderWithPorts(batchAttachment({ onBatchUploaded }), { uploadFile });
+    pick(makeFile('cancel.csv'), makeFile('sibling.csv'), makeFile('queued.csv'));
+    const row = screen.getByText('cancel.csv').closest('li')!;
+
+    fireEvent.click(within(row).getByRole('button', { name: '올리기 취소' }));
+
+    expect(screen.getByRole('status')).toHaveTextContent('파일 3개 올리기를 취소했습니다.');
+    expect(screen.getAllByText('파일 3개 올리기를 취소했습니다.')).toHaveLength(2);
+    expect(uploadFile).toHaveBeenCalledTimes(2);
+    for (const [, signal] of uploadFile.mock.calls) expect(signal.aborted).toBe(true);
+    await act(async () => inFlight.resolve(success));
+    expect(onBatchUploaded).not.toHaveBeenCalled();
+  });
+
+  it('ends an attachment batch on an invalid archive and unlocks the picker', async () => {
+    const onBatchUploaded = vi.fn();
+    const refusal = pendingUpload();
+    const sibling = pendingUpload();
+    const uploadFile = vi.fn().mockReturnValueOnce(refusal.promise).mockReturnValueOnce(sibling.promise);
+    renderWithPorts(
+      <FileAttachButton profile="log-archive" accept={['.zip']} dropZone={{ onBatchUploaded }}>
+        {({ button, rows }) => <section aria-label="첨부">
+          <header data-testid="attachment-header">{button}</header>
+          {rows}
+        </section>}
+      </FileAttachButton>,
+      { uploadFile },
+    );
+    pick(new File(['damaged'], 'damaged.zip'), new File(['pending'], 'sibling.zip'));
+    await waitFor(() => expect(uploadFile).toHaveBeenCalledTimes(2));
+    const signal = uploadFile.mock.calls[1]![1] as AbortSignal;
+    expect(signal.aborted).toBe(false);
+    const selectFiles = screen.getByRole('button', { name: '파일 선택' });
+    const openPicker = vi.spyOn(picker(), 'click');
+    expect(selectFiles).toHaveAttribute('aria-disabled', 'true');
+    fireEvent.click(selectFiles);
+    expect(openPicker).not.toHaveBeenCalled();
+
+    await act(async () => refusal.resolve({ ...success, outcome: 'invalid', data: null,
+      fieldErrors: [{ path: ['file'], code: 'invalid_archive' }] }));
+
+    expect(signal.aborted).toBe(true);
+    const status = screen.getByRole('status');
+    const notice = '나머지 파일 1개를 올리지 않았습니다.';
+    expect(status).toHaveTextContent(notice);
+    expect(screen.getAllByText(notice).find(element => !status.contains(element))).toBeVisible();
+    expect(screen.queryByRole('button', { name: '다시 시도' })).toBeNull();
+    expect(selectFiles).not.toHaveAttribute('aria-disabled', 'true');
+    fireEvent.click(selectFiles);
+    expect(openPicker).toHaveBeenCalledTimes(1);
+    await act(async () => sibling.resolve(success));
+    expect(onBatchUploaded).not.toHaveBeenCalled();
+  });
+
+  it('skips system metadata files inside dropped folders and checks loose files normally', async () => {
+    const onBatchUploaded = vi.fn();
+    const uploadFile = vi.fn().mockResolvedValue(success);
+    renderWithPorts(batchAttachment({ onBatchUploaded }), { uploadFile });
+    const metadata = ['.DS_Store', 'Thumbs.db', 'desktop.ini'].map(makeFile);
+    const directory = folder('logs', [...metadata, makeFile('first.csv'), makeFile('second.csv')].map(fileEntry));
+    fireEvent.drop(dropZone(), { dataTransfer: { items: [fileItem(directory)], files: [] } });
+    await waitFor(() => expect(onBatchUploaded).toHaveBeenCalledExactlyOnceWith([uploaded, uploaded]));
+
+    fireEvent.drop(dropZone(), { dataTransfer: { items: [fileItem(fileEntry(metadata[0]!))], files: [] } });
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('파일 1개를 올리지 않았습니다.'));
+    expect(screen.getByText('.DS_Store')).toBeVisible();
+    expect(uploadFile).toHaveBeenCalledTimes(2);
+  });
+
+  it('locks intake while an accepted selection is in flight and returns receipts in selection order', async () => {
+    const first = pendingUpload();
+    const second = { ...uploaded, id: 'second' };
+    const onBatchUploaded = vi.fn();
+    const uploadFile = vi.fn().mockReturnValueOnce(first.promise).mockResolvedValue({ ...success, data: second });
+    renderWithPorts(batchAttachment({ maxFiles: 2, onBatchUploaded }), { uploadFile });
+    pick(makeFile('first.csv'), makeFile('second.csv'));
+    expect(screen.getByRole('button', { name: '파일 선택' })).toHaveAttribute('aria-busy', 'true');
+    pick(makeFile('extra.csv'));
+    await act(async () => first.resolve(success));
+    expect(uploadFile).toHaveBeenCalledTimes(2);
+    expect(onBatchUploaded).toHaveBeenCalledExactlyOnceWith([uploaded, second]);
+  });
+});
+
+// Typechecked with the test suite, never used to render invalid props.
+it('requires exactly one receipt handler in its declared delivery mode', () => {
+  const common = { profile: 'data-file', accept: ['.csv'], children: () => null } as const;
+  const receipt = () => {};
+  expectTypeOf({ ...common, onUploaded: receipt }).toExtend<FileAttachButtonProps>();
+  expectTypeOf({ ...common, dropZone: { onBatchUploaded: receipt } }).toExtend<FileAttachButtonProps>();
+  // @ts-expect-error FileAttachButton requires a receipt handler.
+  expectTypeOf(common).toExtend<FileAttachButtonProps>();
+  // @ts-expect-error A selection cannot have both handlers.
+  expectTypeOf({ ...common, onUploaded: receipt, dropZone: { onBatchUploaded: receipt } }).toExtend<FileAttachButtonProps>();
+  // @ts-expect-error Batch delivery must be declared through dropZone.
+  expectTypeOf({ ...common, onBatchUploaded: receipt }).toExtend<FileAttachButtonProps>();
 });

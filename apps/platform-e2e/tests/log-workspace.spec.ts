@@ -1,0 +1,31 @@
+import { gzipSync } from 'node:zlib';
+import { expect, test } from './origin-guard';
+import { evidence, signInAs } from './support';
+
+test('development workspace opens one Round from a complete drop and offers validation', async ({ page }, testInfo) => {
+  await signInAs(page, 'admin');
+  await page.goto('/log-dev/log-model-project/14470000-0000-4000-8000-000000393311');
+  const firstAction = page.getByRole('button', { name: '받은 로그 올리기' });
+  await expect(firstAction).toBeEnabled();
+  await firstAction.click();
+
+  const files = ['log-2026-11-03T01.gz', 'log-2026-11-03T00.gz'];
+  const compressed = Array.from(gzipSync('합성 시작\n합성 종료'));
+  const drop = page.getByRole('group', { name: '받은 로그 또는 폴더 끌어 놓기' });
+  const transfer = await page.evaluateHandle(({ files, compressed }) => {
+    const data = new DataTransfer();
+    for (const name of files) data.items.add(new File([new Uint8Array(compressed)], name, { type: 'application/gzip' }));
+    return data;
+  }, { files, compressed });
+  await drop.dispatchEvent('drop', { dataTransfer: transfer });
+  await transfer.dispose();
+
+  const table = page.getByRole('table', { name: '차수 로그 파일' });
+  await expect(table.getByRole('row').nth(1)).toContainText(files[1]!);
+  await expect(table.getByRole('row').nth(2)).toContainText(files[0]!);
+  await expect(page.getByRole('heading', { name: '1차', exact: true })).toBeVisible();
+  await expect(page.getByRole('list', { name: '차수 목록', exact: true })).toHaveCount(0);
+  await evidence(page, testInfo, 'workspace-received-logs');
+  await page.getByRole('button', { name: '자동 검증 시작' }).click();
+  await expect(page.getByRole('dialog', { name: '요청 등록' })).toBeVisible();
+});

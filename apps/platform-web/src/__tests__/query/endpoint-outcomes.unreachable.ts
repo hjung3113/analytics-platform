@@ -45,8 +45,16 @@ export const unreachableEndpointGroups = [
     ids: ['logLifecycle.roundLogEntryPreview'],
   },
   {
-    reason: 'Project materials, received Round log reads and the project workspace are covered by server conformance. Their screens are built by #3933 g1.',
-    ids: ['logLifecycle.projectMaterials', 'logLifecycle.roundLogFiles', 'logLifecycle.roundLogInspect', 'logLifecycle.roundWorkspace'],
+    reason: 'The workspace reads project materials and received Round log rows inside roundWorkspace. Server conformance covers the standalone reads.',
+    ids: ['logLifecycle.projectMaterials', 'logLifecycle.roundLogFiles'],
+  },
+  {
+    reason: 'Archive inspection runs after uploading received logs, an interaction outside the default survey walk.',
+    ids: ['logLifecycle.roundLogInspect'],
+  },
+  {
+    reason: 'Request registration reads Rounds after a project is picked, and opening a readable issue detail also reads Rounds. The default survey walk skips both interactions.',
+    ids: ['logLifecycle.rounds'],
   },
   {
     reason: 'Log Rules needs coverage, an option picker, or a selected rule set.',

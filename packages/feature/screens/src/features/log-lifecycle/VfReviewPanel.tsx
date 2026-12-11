@@ -157,6 +157,7 @@ export function VfReviewPanel({ api, ui, writes, target, itemId, roundSeq, attem
   useLayoutEffect(() => { handler.current = openItem; });
 
   const columns = useMemo<TableParts<VfRow & { id: string }>['columns']>(() => [
+    // Reserved column slot: roundState (차수 상태), #3933 k8.
     { id: 'item', header: vfText.item[lang], size: VF_REVIEW_COL_SIZE[lang].item, sortable: false, cell: row => <Button type="button" variant="link" size="toolbar" className="h-auto justify-start whitespace-normal text-left" onClick={event => handler.current(row.itemId, event.currentTarget)}><span className="break-all font-mono text-xs" title={row.itemId}>{shortUuidsIn(row.itemId)}</span></Button> },
     { id: 'decision', header: vfText.decision[lang], size: VF_REVIEW_COL_SIZE[lang].decision, sortable: false, cell: row => <VfDecisionBadges item={row} /> },
     { id: 'kind', header: vfText.kind[lang], size: VF_REVIEW_COL_SIZE[lang].kind, sortable: false, cell: row => vfText.kindLabel[row.reviewKind][lang] },

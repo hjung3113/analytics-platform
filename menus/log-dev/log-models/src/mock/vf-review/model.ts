@@ -261,6 +261,10 @@ export function validateVfRead(params: Params) {
     (filter === undefined || filter === 'all' || filter === 'pending') && (exceptions === undefined || validExceptions(exceptions)) &&
     validLimit && validCursor ? null : 'invalid VF review params';
 }
+export function seedWorkspaceVfSnapshot(requestId: string, attemptId: string) {
+  snapshots.set(requestId, { attemptId, items: [], followups: [] });
+}
+
 export function mockRoundVfSnapshot(roundId: string) {
   const current = [...snapshots.entries()].reverse().find(([requestId]) => requestOf(requestId)?.roundId === roundId);
   if (!current) return null;

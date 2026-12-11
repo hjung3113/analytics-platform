@@ -162,3 +162,8 @@ it('closes the tooltip on Escape', async () => {
   await user.keyboard('{Escape}');
   await waitFor(() => expect(screen.queryByRole('tooltip')).toBeNull());
 });
+
+it('keeps the copy icon at the standard inline size', () => {
+  const { container } = render(<ShortHash value={value} />);
+  expect(icon(container, 'copy')).toHaveClass('size-4');
+});
