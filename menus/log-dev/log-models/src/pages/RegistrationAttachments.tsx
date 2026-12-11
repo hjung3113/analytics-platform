@@ -2,7 +2,7 @@ import { formatNumber, isUuid, ROUND_LOG_MAX_FILES, type UploadedFile } from '@a
 import { useI18n, useMenuFetch } from '@ap/kernel';
 import { Button } from '@ap/ui';
 import { X } from 'lucide-react';
-import { useId, useLayoutEffect, useRef, useState } from 'react';
+import { useId, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { PROJECT_MATERIALS_PER_ATTACH, PROJECT_MATERIAL_UPLOAD_PROFILE, roundLogInspectEndpoint } from '../endpoints';
 import { WorkspaceUpload } from './WorkspaceUpload';
 import { WORKSPACE_LOG_EXTENSIONS } from './WorkspaceLogs';
@@ -94,20 +94,38 @@ export function useRegistrationBatch(ids: string[], setIds: (ids: string[]) => v
   };
 }
 
-export function RegistrationAttachments({ kind, ids, batch, locked, reason }: {
+export function RegistrationAttachments({ kind, ids, batch, locked, reason, stepHeading }: {
   kind: AttachmentKind; ids: string[]; batch: ReturnType<typeof useRegistrationBatch>; locked: boolean; reason?: string | undefined;
+  stepHeading: RefObject<HTMLHeadingElement | null>;
 }) {
   const { lang, tx } = useI18n();
   const listLabelId = useId();
   const logs = kind === 'logs';
+  const upload = useRef<HTMLDivElement>(null);
+  const restoreFocus = useRef(false);
+  const stagedCount = batch.notice ? 0 : ids.length;
+  const { checking } = batch;
+
+  useLayoutEffect(() => {
+    if (!restoreFocus.current || checking) return;
+    restoreFocus.current = false;
+    const region = upload.current;
+    if (stagedCount || !region || region.closest('[hidden]')) return;
+    if (region.ownerDocument.activeElement !== region.ownerDocument.body) return;
+    const chooser = region.querySelector<HTMLButtonElement>('[role="group"] button:not(:disabled):not([aria-disabled="true"])');
+    (chooser ?? stepHeading.current)?.focus();
+  }, [checking, stagedCount, stepHeading]);
+
   return <>
-    <WorkspaceUpload profile={logs ? 'log-archive' : PROJECT_MATERIAL_UPLOAD_PROFILE}
-      accept={logs ? WORKSPACE_LOG_EXTENSIONS : WORKSPACE_MATERIAL_EXTENSIONS}
-      label={logs ? filesText.logDrop : filesText.materialDrop}
-      limit={logs ? ROUND_LOG_MAX_FILES : PROJECT_MATERIALS_PER_ATTACH}
-      {...(!logs ? { hint: filesText.materialHint } : {})} pending={batch.checking} disabled={locked} reason={reason}
-      notice={batch.notice} noticePlacement="after-rows" onSelection={batch.onSelection} onReady={batch.onReady} onReset={batch.reset} />
-    {!batch.notice && ids.length > 0 && <>
+    <div ref={upload} className="contents">
+      <WorkspaceUpload profile={logs ? 'log-archive' : PROJECT_MATERIAL_UPLOAD_PROFILE}
+        accept={logs ? WORKSPACE_LOG_EXTENSIONS : WORKSPACE_MATERIAL_EXTENSIONS}
+        label={logs ? filesText.logDrop : filesText.materialDrop}
+        limit={logs ? ROUND_LOG_MAX_FILES : PROJECT_MATERIALS_PER_ATTACH}
+        {...(!logs ? { hint: filesText.materialHint } : {})} pending={checking} disabled={locked} reason={reason}
+        notice={batch.notice} noticePlacement="after-rows" onSelection={batch.onSelection} onReady={batch.onReady} onReset={batch.reset} />
+    </div>
+    {stagedCount > 0 && <>
       <div className="grid gap-1">
         <p id={listLabelId} className="t-caption text-text-secondary">{tx(text.selectedFiles(formatNumber(ids.length, lang)))}</p>
         <ul aria-labelledby={listLabelId} tabIndex={0} className="grid max-h-40 gap-1 overflow-y-auto text-sm">
@@ -116,7 +134,11 @@ export function RegistrationAttachments({ kind, ids, batch, locked, reason }: {
             return <WorkspaceFileRow key={id} id={id} name={name} size={batch.size(index)}
               action={<Button type="button" size="icon-xs" variant="ghost" aria-label={tx(text.removeFile(name))}
                 disabled={locked || batch.checking} onClick={event => {
-                  if (ids.length > 1) event.currentTarget.closest('ul')?.focus();
+                  const button = event.currentTarget;
+                  if (button.ownerDocument.activeElement === button) {
+                    restoreFocus.current = true;
+                    if (ids.length > 1) button.closest('ul')?.focus();
+                  }
                   batch.remove(id);
                 }}><X className="size-4" aria-hidden /></Button>} />;
           })}

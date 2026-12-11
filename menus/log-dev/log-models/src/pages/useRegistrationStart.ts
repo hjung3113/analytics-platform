@@ -25,7 +25,7 @@ type Cursor =
   | { next: 'request'; projectId: string; roundId: string };
 type State =
   | { status: 'idle' | 'running'; cursor: Cursor }
-  | { status: 'failed'; cursor: Cursor; result: WriteResult };
+  | { status: 'failed'; cursor: Cursor; result: WriteResult; submittedAttachmentIds: readonly string[] };
 
 const missingReceipt: WriteResult = { outcome: 'unknown', data: null, version: null, fieldErrors: [] };
 type Input = { modelId: string; fields: ProjectRegistrationInput; documents: string[]; logs: string[] };
@@ -48,6 +48,8 @@ export function useRegistrationStart() {
     try {
       while (true) {
         setState({ status: 'running', cursor });
+        const submittedAttachmentIds = retry && state.status === 'failed' ? state.submittedAttachmentIds
+          : cursor.next === 'attach' ? documents : cursor.next === 'open' ? logs : [];
         let result: WriteResult;
         switch (cursor.next) {
           case 'create':
@@ -69,7 +71,7 @@ export function useRegistrationStart() {
         const next = acknowledge(cursor, result);
         if (!next) {
           const failure = result.outcome === 'ok' ? missingReceipt : result;
-          setState({ status: 'failed', cursor, result: failure });
+          setState({ status: 'failed', cursor, result: failure, submittedAttachmentIds });
           onFailure(cursor.next, failure);
           return;
         }
@@ -80,7 +82,7 @@ export function useRegistrationStart() {
     } catch (error) {
       // The Kernel rejects delivery if the generation changed. A same-generation exception has no confirmed receipt.
       if (!controller.signal.aborted && !(error instanceof DOMException && error.name === 'AbortError')) {
-        setState({ status: 'failed', cursor, result: missingReceipt });
+        setState({ status: 'failed', cursor, result: missingReceipt, submittedAttachmentIds: [] });
       }
     } finally {
       flight.current = null;

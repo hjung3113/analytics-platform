@@ -29,6 +29,7 @@ const registry = createRegistry({
 const steps = ['projectCreate', 'projectMaterialAttach', 'roundOpen', 'requestCreate'].map(step => `logLifecycle.${step}`);
 const logNames = Array.from({ length: 24 }, (_, hour) => `log-${String(hour).padStart(2, '0')}.gz`);
 const logIds = logNames.map((_, hour) => `dddddddd-dddd-4ddd-8ddd-${String(hour).padStart(12, '0')}`);
+const documentNames = ['spec-a.pdf', 'spec-b.pdf'];
 const ok = (data: unknown): ApiResponse<never> => ({ outcome: 'ok', data, assessments: [], trust: null, correlationId: 'fixture' }) as ApiResponse<never>;
 const saved = (data: unknown): ActionResponse<unknown> => ({ outcome: 'ok', data, fieldErrors: [], correlationId: 'fixture', version: null, replayed: false });
 const invalid = (path: string[], code: string): ActionResponse<unknown> => ({ ...saved(null), outcome: 'invalid', fieldErrors: [{ path, code }] });
@@ -46,9 +47,11 @@ function ScopeControls() {
 let restore: (() => void) | undefined;
 afterEach(() => { cleanup(); restore?.(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
-function mount({ key = modelId, project = true, round = true, refused = false, fail = -1, unknown = false, expired = false, workspace = false, startLogRefusal, existingProject = false, scoped = false, lang, beforeWrite }: {
-  key?: string; project?: boolean; round?: boolean; refused?: boolean | string; fail?: number; unknown?: boolean; expired?: boolean; workspace?: boolean; startLogRefusal?: string; existingProject?: boolean; scoped?: boolean;
+function mount({ key = modelId, project = true, round = true, refused = false, fail = -1, refusalIndex = 0, unknown = false, expired = false, workspace = false, startLogRefusal, existingProject = false, scoped = false, lang, beforeWrite, beforeInspection, refuseReducedLogs, createConflict, missingCreateReceipt }: {
+  key?: string; project?: boolean; round?: boolean; refused?: boolean | string; fail?: number; refusalIndex?: number; unknown?: boolean; expired?: boolean; workspace?: boolean; startLogRefusal?: string; existingProject?: boolean; scoped?: boolean;
   lang?: 'en'; beforeWrite?: (step: number) => Promise<void> | undefined;
+  beforeInspection?: (attachmentIds: string[]) => Promise<void> | undefined;
+  refuseReducedLogs?: boolean; createConflict?: boolean; missingCreateReceipt?: boolean;
 } = {}) {
   const storage = memoryStorage();
   if (lang) storage.setItem('platform:lang', lang);
@@ -90,7 +93,8 @@ function mount({ key = modelId, project = true, round = true, refused = false, f
       if (req.endpoint === 'logLifecycle.roundLogInspect') {
         if (logInspectionBarrier) await logInspectionBarrier;
         const { attachmentIds } = req.params as { attachmentIds: string[] };
-        return ok({ rows: attachmentIds.map((id, i) => (refused || expireLogs) && i === 1
+        if (beforeInspection) await beforeInspection(attachmentIds);
+        return ok({ rows: attachmentIds.map((id, i) => (refused || expireLogs || (refuseReducedLogs && attachmentIds.length === 2)) && i === 1
           ? { attachmentId: id, ok: false, fileName: null, archiveSha256: null, entries: [], totals: null, error: { path: ['attachmentIds', String(i)], code: expireLogs ? 'not_found' : refusalCode } }
           : { attachmentId: id, ok: true, fileName: logNames[i], archiveSha256: 'a'.repeat(64), entries: [{ entryName: logNames[i], contentSha256: 'b'.repeat(64), lineCount: 1, byteCount: 1, order: 1 }], error: null, totals: { files: 1, bytes: 1, inflatedBytes: 1 } }) });
       }
@@ -98,7 +102,7 @@ function mount({ key = modelId, project = true, round = true, refused = false, f
     },
     uploadFile: async file => ({
       ...saved(null),
-      data: { id: logIds[logNames.indexOf(file.name)] ?? modelId, name: file.name, size: 1, mimeType: 'application/gzip' },
+      data: { id: logIds[logNames.indexOf(file.name)] ?? logIds[documentNames.indexOf(file.name)] ?? modelId, name: file.name, size: 1, mimeType: 'application/gzip' },
     }),
     menuAction: async action => {
       const step = steps.indexOf(action.action);
@@ -106,6 +110,7 @@ function mount({ key = modelId, project = true, round = true, refused = false, f
       actions.push(action);
       if (beforeWrite) await beforeWrite(step);
       if (step === 0 && committedCreateKey && action.idempotencyKey === committedCreateKey) return { ...saved({ projectId }), replayed: true };
+      if (step === 0 && createConflict) existing = true;
       if (step === 0 && existing) return invalid(['modelId'], 'open_project_exists');
       if (step === fail && !tried) {
         if (unknown) {
@@ -115,9 +120,12 @@ function mount({ key = modelId, project = true, round = true, refused = false, f
           }
           throw new Error('simulated lost response');
         }
-        return expired ? invalid(['attachmentIds', '0'], 'invalid') : invalid([], 'malformed');
+        if (expired) return step === 2
+          ? invalid(['logUploads', 'attachmentIds', String(refusalIndex)], 'not_found')
+          : invalid(['attachmentIds', String(refusalIndex)], 'invalid');
+        return invalid([], 'malformed');
       }
-      if (step === 0) { existing = true; return saved({ projectId }); }
+      if (step === 0) { existing = true; return saved(missingCreateReceipt ? null : { projectId }); }
       if (step === 1) return saved({ attachmentIds: [modelId] });
       if (step === 2 && startLogRefusal) return invalid(['logUploads', 'attachmentIds', '0'], startLogRefusal);
       if (step === 2) return saved({ roundId, seq: 1 });
@@ -685,4 +693,112 @@ it('marks completed, active, failed and pending writes as the cursor moves', asy
   await act(async () => release());
   expect(attach).toHaveTextContent('실패 — 다시 시도');
   expect(button('다시 시도')).toBeEnabled();
+});
+
+
+it.each([
+  ['removed document', '.pdf', documentNames, 1, 0],
+  ['removed log', '.gz,.zip', logNames, 2, 0],
+  ['remaining log', '.gz,.zip', logNames, 2, 1],
+] as const)('tracks the %s write refusal and retries only the remaining file', async (_case, accept, names, fail, refusalIndex) => {
+  const { actions } = mount({ fail, expired: true, refusalIndex });
+  const removed = names[0]!;
+  const kept = names[1]!;
+  const logs = fail === 2;
+  await ready();
+  if (logs) click('다음');
+  pick(accept, [removed, kept]);
+  await screen.findByRole('list', { name: '선택한 파일 2개' });
+  click('다음');
+  if (!logs) click('로그 없이 등록');
+  fireEvent.click(await screen.findByRole('button', { name: logs ? '등록하고 자동 검증 시작' : '등록' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent(`${names[refusalIndex]} ·`);
+
+  click('이전');
+  if (!logs) click('이전');
+  click(`${removed} 선택에서 제거`);
+  expect(await screen.findByRole('list', { name: '선택한 파일 1개' })).toHaveTextContent(kept);
+  await waitFor(() => expect(button('다음')).toBeEnabled());
+  click('다음');
+  if (!logs) click('로그 없이 등록');
+  await screen.findByRole('button', { name: '다시 시도' });
+  const refusalList = within(screen.getByRole('alert')).queryByRole('list');
+  if (refusalIndex === 0) expect(refusalList).not.toBeInTheDocument();
+  else expect(refusalList).toHaveTextContent(`${kept} ·`);
+
+  click('다시 시도');
+  await waitFor(() => expect(location.pathname).toContain(projectId));
+  const writes = actions.filter(action => action.action === steps[fail]);
+  const input = (attachmentIds: string[]) => logs ? { logUploads: { attachmentIds } } : { attachmentIds };
+  expect(writes.map(action => action.input)).toEqual([
+    { projectId, ...input(logIds.slice(0, 2)) },
+    { projectId, ...input(logIds.slice(1, 2)) },
+  ]);
+  expect(writes[0]!.idempotencyKey).not.toBe(writes[1]!.idempotencyKey);
+  expect(actions.map(action => action.action)).toEqual(logs ? [steps[0], steps[2], steps[2], steps[3]] : [steps[0], steps[1], steps[1]]);
+});
+
+it.each([
+  ['document', '.pdf', 'spec.pdf', '자료 파일 끌어 놓기'],
+  ['log', '.gz,.zip', logNames[0]!, '받은 로그 또는 폴더 끌어 놓기'],
+] as const)('returns focus to the chooser after keyboard removal of the sole %s', async (kind, accept, name, zone) => {
+  mount();
+  await ready();
+  if (kind === 'log') click('다음');
+  pick(accept, [name]);
+  const staged = await screen.findByRole('list', { name: '선택한 파일 1개' });
+  const remove = within(staged).getByRole('button', { name: `${name} 선택에서 제거` });
+  remove.focus();
+  await userEvent.keyboard('{Enter}');
+
+  expect(staged).not.toBeInTheDocument();
+  const chooser = within(screen.getByRole('group', { name: zone })).getByRole('button', { name: '파일 선택' });
+  expect(chooser).toBeEnabled();
+  expect(chooser).toHaveFocus();
+});
+
+it.each(['list', 'outside'] as const)('restores or preserves %s focus when re-inspection hides the remaining log rows', async focus => {
+  let release!: () => void;
+  const reinspection = new Promise<void>(resolve => { release = resolve; });
+  mount({ refuseReducedLogs: true, beforeInspection: ids => ids.length === 2 ? reinspection : undefined });
+  await ready();
+  click('다음');
+  pick('.gz,.zip', logNames.slice(0, 3));
+  const staged = await screen.findByRole('list', { name: '선택한 파일 3개' });
+  within(staged).getByRole('button', { name: `${logNames[0]} 선택에서 제거` }).focus();
+  await userEvent.keyboard('{Enter}');
+  expect(staged).toHaveFocus();
+
+  const cancel = button('취소');
+  if (focus === 'outside') cancel.focus();
+  await act(async () => release());
+
+  expect(staged).not.toBeInTheDocument();
+  expect(button('파일 선택')).toBeDisabled();
+  expect(focus === 'outside' ? cancel : screen.getByRole('heading', { name: '첫 차수 로그' })).toHaveFocus();
+});
+
+it('shows plain failure and the existing workspace link after a create conflict', async () => {
+  const { actions } = mount({ createConflict: true });
+  await review();
+  click('등록');
+  const link = await screen.findByRole('link', { name: '작업 공간 열기' });
+  expect(link).toHaveAttribute('href', expect.stringContaining(projectId));
+  expect(button('다시 시도')).toBeDisabled();
+  const task = within(screen.getByRole('list', { name: '시작하면 할 일' })).getByRole('listitem');
+  expect(within(task).getByText('실패')).toBeVisible();
+  expect(actions.map(action => action.action)).toEqual([steps[0]]);
+});
+
+it('shows plain failure when an unknown outcome has no retry callback', async () => {
+  const { actions } = mount({ lang: 'en', missingCreateReceipt: true });
+  await screen.findByLabelText('Target date');
+  click('Next');
+  click('Register without logs');
+  click('Register');
+  await screen.findByRole('alert');
+  expect(button('Try again')).toBeDisabled();
+  const task = within(screen.getByRole('list', { name: 'Tasks on start' })).getByRole('listitem');
+  expect(within(task).getByText('Failed')).toBeVisible();
+  expect(actions.map(action => action.action)).toEqual([steps[0]]);
 });

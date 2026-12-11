@@ -124,12 +124,24 @@ function Wizard({ model, draftKey, projectOwner, refreshModel }: {
   }
 
   const { kind, owner, software, targetDate } = draft.form;
-  const fileErrors = failure?.fieldErrors.flatMap(({ path, code }) => {
-    const index = path.indexOf('attachmentIds');
-    const position = path[index + 1];
-    return index >= 0 && position && /^\d+$/.test(position) ? [{ index: Number(position), code }] : [];
-  }) ?? [];
-  const batch = cursor.next === 'attach' ? documents : logs;
+  const attaching = cursor.next === 'attach';
+  const batch = attaching ? documents : logs;
+  const selectedIds = attaching ? draft.documents : draft.logs;
+  const fileErrors: { index: number; code: string }[] = [];
+  const otherErrors: WriteResult['fieldErrors'][number][] = [];
+  if (state.status === 'failed') {
+    for (const field of state.result.fieldErrors) {
+      const fieldIndex = field.path.indexOf('attachmentIds');
+      const position = field.path[fieldIndex + 1];
+      if (fieldIndex < 0 || !position || !/^\d+$/.test(position)) {
+        otherErrors.push(field);
+        continue;
+      }
+      const id = state.submittedAttachmentIds[Number(position)];
+      const index = id === undefined ? -1 : selectedIds.indexOf(id);
+      if (index >= 0) fileErrors.push({ index, code: field.code });
+    }
+  }
 
   return <form noValidate className="break-keep" onKeyDown={ime.onKeyDown} onCompositionStart={ime.onCompositionStart} onCompositionEnd={ime.onCompositionEnd}
     onSubmit={event => {
@@ -170,11 +182,11 @@ function Wizard({ model, draftKey, projectOwner, refreshModel }: {
             const errorField = errorFields[key];
             if (errorField) validation.clearError(errorField);
           }} />
-        <RegistrationAttachments kind="documents" ids={draft.documents} batch={documents} locked={locked || writeIndex > 1} reason={uploadReason} />
+        <RegistrationAttachments kind="documents" ids={draft.documents} batch={documents} locked={locked || writeIndex > 1} reason={uploadReason} stepHeading={stepHeading} />
       </div></div>
 
       <div hidden={stage !== 'logs'}><div className="grid gap-4">
-        <RegistrationAttachments kind="logs" ids={draft.logs} batch={logs} locked={locked || cursor.next === 'request'} reason={uploadReason} />
+        <RegistrationAttachments kind="logs" ids={draft.logs} batch={logs} locked={locked || cursor.next === 'request'} reason={uploadReason} stepHeading={stepHeading} />
       </div></div>
       {stage === 'review' && <>
         <FieldList>
@@ -194,14 +206,14 @@ function Wizard({ model, draftKey, projectOwner, refreshModel }: {
                 const done = completedWrites.includes(write.id);
                 let status: Text = done ? text.done : text.waiting;
                 if (cursor.next === write.id && running) status = text.processing;
-                if (cursor.next === write.id && failure) status = text.failed;
+                if (cursor.next === write.id && failure) status = startDisabled ? text.failed : text.failedRetry;
                 return { id: write.id, label: <>{tx(write.label)}<span aria-hidden={done || undefined}
                   className="block font-normal text-text-secondary">{tx(status)}</span></> };
               })} />
           </div>
         </section>
-        {fileErrors.length > 0 && <FileRefusals rows={fileErrors} label={batch.label} kind={cursor.next === 'attach' ? 'documents' : 'logs'} />}
-        {!existing && !fileErrors.length && <WriteError result={failure} />}
+        {fileErrors.length > 0 && <FileRefusals rows={fileErrors} label={batch.label} kind={attaching ? 'documents' : 'logs'} />}
+        {!existing && !fileErrors.length && <WriteError result={failure && { ...failure, fieldErrors: otherErrors }} />}
         {failure && linkedProject && isUuid(linkedProject) && <p className="t-body">
           <PlatformLink className="text-accent-primary underline" href={workspace(linkedProject)}>{tx(text.workspace)}</PlatformLink>
           {' · '}{tx(text.continueInWorkspace)}
