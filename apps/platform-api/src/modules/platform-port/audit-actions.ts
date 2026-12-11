@@ -160,6 +160,7 @@ export const AUDIT_ACTION_BY_EVENT_TYPE: Record<AuditEventType, PlatformAuditAct
   'lifecycle.project.created': 'create',
   'lifecycle.project.materials_attached': 'update',
   'lifecycle.project.material_deleted': 'delete',
+  'lifecycle.round.log_file_deleted': 'delete',
   'lifecycle.project.updated': 'update',
   'lifecycle.project.stage_changed': 'update',
   'lifecycle.project.reopened': 'update',

@@ -25,7 +25,7 @@ function fixture(options: {
   failAudit?: boolean;
   revokeDuringLookup?: boolean;
   xlsx?: Buffer;
-  transactionUntil?: (signal: AbortSignal) => RunTransaction;
+  transactionUntil?: (signal: AbortSignal, transaction: RunTransaction) => RunTransaction;
   metadata?: { name?: string; size_bytes?: number; sha256?: null };
 } = {}) {
   const bytes = Buffer.from('\ufeffone\r\ntwo\t2\rthree\t3\nfour');
@@ -57,19 +57,26 @@ function fixture(options: {
     order.push('judge');
     if (denied) throw new HttpError('permission.denied', 'hidden Round');
   });
+  let archived = false;
+  const lockActive = async () => ({ rows: archived ? [] : [row] });
+  const transaction: RunTransaction = work => work({ execute: lockActive } as never);
+  const { transactionUntil } = options;
   const service = createAttachmentsService({
     storage: { put: vi.fn(), get, delete: vi.fn(), exists: vi.fn() },
     auditService: {} as never, idempotencyService: {} as never, vocReadService: {} as never,
-    db: { execute: async () => {
-      if (options.revokeDuringLookup) denied = true;
-      return { rows: [row] };
-    } } as never,
+    db: {
+      execute: async () => {
+        if (options.revokeDuringLookup) denied = true;
+        return { rows: [row] };
+      },
+      transaction,
+    } as never,
     parents: [{
       kind: parent.kind,
       assertCanRead,
       recordRead,
     }],
-    ...(options.transactionUntil ? { transactionUntil: options.transactionUntil } : {}),
+    ...(transactionUntil ? { transactionUntil: (signal: AbortSignal) => transactionUntil(signal, transaction) } : {}),
   });
   const entry = { attachmentId, entryName, contentSha256: sha(bytes), lineCount: 4, byteCount: bytes.length };
   const read = (from = 2, { known = true, ...requestOptions }: { known?: boolean; signal?: AbortSignal } = {}) =>
@@ -83,6 +90,7 @@ function fixture(options: {
   return {
     read, preview, get, recordRead, effects, order, assertCanRead,
     setDenied: (value: boolean) => { denied = value; },
+    archive: () => { archived = true; },
     holdStorage: (hold: Promise<void>) => { storageHold = hold; },
   };
 }
@@ -263,6 +271,27 @@ describe.each(['Round', 'XLSX'] as const)('%s slot admission', kind => {
   });
 });
 
+it('refuses an XLSX file archived while its preview is queued', async () => {
+  const t = await queuedFixture('XLSX');
+  await withBothSlots(t, async unblock => {
+    const priorJudgments = t.assertCanRead.mock.calls.length;
+    const queued = t.preview();
+    try {
+      await vi.waitFor(() => expect(t.assertCanRead).toHaveBeenCalledTimes(priorJudgments + 1));
+      await setImmediate();
+      t.archive();
+      unblock();
+      const result = await queued;
+      expect({ result, opens: t.get.mock.calls.length, audits: t.recordRead.mock.calls.length }).toEqual({
+        result: { ok: false, code: 'preview.not_found' }, opens: 2, audits: 2,
+      });
+    } finally {
+      unblock();
+      await Promise.allSettled([queued]);
+    }
+  });
+});
+
 it('releases the Round slot when the audit fails after admission', async () => {
   const t = fixture();
   t.recordRead.mockRejectedValueOnce(new Error('audit failed inside slot'));
@@ -277,11 +306,11 @@ it('R4 releases the XLSX slot at the admission deadline with no audit or storage
   const xlsx = await zipBytes(workbook);
   let finishJudgment!: () => void;
   const judgment = new Promise<void>(resolve => { finishJudgment = resolve; });
-  const transactionUntil = (signal: AbortSignal): RunTransaction => work => {
+  const transactionUntil = (signal: AbortSignal, transaction: RunTransaction): RunTransaction => work => {
     const abort = new Promise<never>((_, reject) => {
       signal.addEventListener('abort', () => reject(signal.reason), { once: true });
     });
-    return Promise.race([work({} as never), abort]);
+    return Promise.race([transaction(work), abort]);
   };
   const target = fixture({ xlsx, transactionUntil });
   target.assertCanRead.mockResolvedValueOnce(undefined).mockReturnValueOnce(judgment);

@@ -35,6 +35,8 @@ import { gateTargetFor } from './domain/stage-transitions.js';
 import { projectVisible } from './repositories/access-visibility.js';
 import { getProjectDetail, getRoundDetail, listModels, listProjectEvents, listRounds, roundInWorkspace } from './repositories/lifecycle-read.js';
 
+import { listRoundLogFiles } from './repositories/round-log-list.js';
+
 type Judge = (params: Record<string, unknown>) => ParamsJudgment;
 type Actor = PlatformActor;
 
@@ -107,12 +109,21 @@ export function lifecycleEndpoints(deps: LogLifecycleDeps): MenuEndpointDeclarat
     declareRead(deps, 'projectEvents', EVENT_PARAM_KEYS, judgeOf(parseEventParams), async (actor, params) => {
       const parsed = parseEventParams(params);
       if (!parsed.ok) return { outcome: 'error', data: null, message: parsed.message };
-      return { outcome: 'ok', data: await listProjectEvents(deps.db, actor.workspace_id, parsed.value, viewerOf(actor)) };
+      const data = await listProjectEvents(deps.db, actor.workspace_id, parsed.value, viewerOf(actor));
+      return { outcome: 'ok', data };
     }),
     declareRead(deps, 'rounds', ROUNDS_PARAM_KEYS, judgeOf(parseRoundsParams), async (actor, params) => {
       const parsed = parseRoundsParams(params);
       if (!parsed.ok) return { outcome: 'error', data: null, message: parsed.message };
       return { outcome: 'ok', data: await listRounds(deps.db, actor.workspace_id, parsed.value, viewerOf(actor)) };
+    }),
+    declareRead(deps, 'roundLogFiles', ROUND_PARAM_KEYS, parseRoundParams, async (actor, params) => {
+      const parsed = parseRoundParams(params);
+      if (!parsed.ok) return { outcome: 'error', data: null, message: parsed.message };
+      const data = await deps.db.transaction(tx => listRoundLogFiles(tx, viewerOf(actor), parsed.value), {
+        isolationLevel: 'repeatable read', accessMode: 'read only',
+      });
+      return { outcome: 'ok', data };
     }),
     declareRead(deps, 'roundDetail', ROUND_PARAM_KEYS, judgeOf(parseRoundParams), async (actor, params) => {
       const parsed = parseRoundParams(params);

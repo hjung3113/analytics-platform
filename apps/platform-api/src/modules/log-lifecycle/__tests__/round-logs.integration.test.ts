@@ -11,7 +11,7 @@ import type { PoolClient } from 'pg';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { loadConfig } from '../../../config.js';
-import { createDb, type DbHandle } from '../../../db/client.js';
+import { createDb, dbOnClient, type DbHandle } from '../../../db/client.js';
 import { hashToken } from '../../../lib/token-hash.js';
 import { SESSION_COOKIE_NAME } from '../../../middleware/require-session.js';
 import { buildServer } from '../../../server.js';
@@ -24,6 +24,7 @@ import { PREVIEW_BUDGET_MS } from '../../attachments/preview-window.js';
 import { zipFixture } from '../../attachments/__tests__/log-archive-fixture.js';
 import { whileVfLockHeld } from './vf-test-locks.js';
 import { runMockWorker, type MockClaimBody } from '../../../../../../tooling/scripts/validation-worker-mock.mjs';
+import { listProjectEvents } from '../repositories/lifecycle-read.js';
 
 const appUrl = process.env.DATABASE_URL ?? '';
 const migrateUrl = process.env.DATABASE_URL_MIGRATE ?? '';
@@ -41,11 +42,15 @@ describe.skipIf(!appUrl || !migrateUrl || !workspace)('received Round logs over 
   let adapter: Awaited<ReturnType<typeof bootstrapHttpAdapter>> & { kind: 'ready' };
   let actorId: string;
   let session: string;
+  let deleteAdminId: string;
+  const deleteAdminExternalId = randomUUID();
   let otherActorId: string;
+  const otherActorExternalId = randomUUID();
   let modelId: string;
   let vendorId: string;
   const projects: string[] = [];
   const workerActors: string[] = [];
+  const adminActors: string[] = [];
   const storage = memoryStorage();
   const sql = (query: string, params: unknown[] = []) => migrate.pool.query(query, params);
   const act = (action: string, input: Record<string, unknown>, expectedVersion?: string, key = randomUUID()) => adapter.adapter.menuAction({
@@ -74,14 +79,10 @@ describe.skipIf(!appUrl || !migrateUrl || !workspace)('received Round logs over 
     return id;
   }
 
-  beforeAll(async () => {
-    process.env.NODE_ENV = 'test';
-    db = createDb(appUrl);
-    migrate = createDb(migrateUrl);
-    app = await buildServer({ config: loadConfig(), dbHandle: db, storage });
+  async function connectAsAdmin() {
     const externalId = randomUUID();
     actorId = (await insertActorRow(db, { workspaceId: workspace, externalId, roleLevel: 'admin' })).id;
-    otherActorId = (await insertActorRow(db, { workspaceId: workspace, externalId: randomUUID(), roleLevel: 'user' })).id;
+    adminActors.push(actorId);
     session = await loginAs(app, externalId);
     const boot = await bootstrapHttpAdapter({
       fetch: async (url, init) => {
@@ -96,31 +97,45 @@ describe.skipIf(!appUrl || !migrateUrl || !workspace)('received Round logs over 
     });
     if (boot.kind !== 'ready') throw new Error(`adapter bootstrap: ${boot.kind}`);
     adapter = boot;
+  }
+
+  beforeAll(async () => {
+    process.env.NODE_ENV = 'test';
+    db = createDb(appUrl);
+    migrate = createDb(migrateUrl);
+    app = await buildServer({ config: loadConfig(), dbHandle: db, storage });
+    await connectAsAdmin();
+    deleteAdminId = (await insertActorRow(db, { workspaceId: workspace, externalId: deleteAdminExternalId, roleLevel: 'admin' })).id;
+    otherActorId = (await insertActorRow(db, { workspaceId: workspace, externalId: otherActorExternalId, roleLevel: 'user' })).id;
     vendorId = String((await sql('insert into knowledge.vendor (workspace_id,code,code_key,name,created_by,updated_by) values ($1,$2,$2,$2,$3,$3) returning id', [workspace, randomUUID(), actorId])).rows[0].id);
   }, 60_000);
 
   afterAll(async () => {
     if (!migrate) return;
     try {
-      const actors = [actorId, otherActorId, ...workerActors].filter(Boolean);
+      const actors = [...adminActors, otherActorId, deleteAdminId, ...workerActors].filter(Boolean);
       await migrate.db.transaction(async tx => {
+        await tx.execute(query`alter table log_lifecycle.round_log_file_deletion disable trigger round_log_file_deletion_append_only`);
+        await tx.execute(query`delete from log_lifecycle.round_log_file_deletion where round_id in
+          (select id from log_lifecycle.validation_round where created_by = any(${query.param(actors)}::uuid[]))`);
+        await tx.execute(query`alter table log_lifecycle.round_log_file_deletion enable trigger round_log_file_deletion_append_only`);
         await tx.execute(query`alter table log_lifecycle.round_log_file disable trigger round_log_file_append_only`);
         await tx.execute(query`delete from log_lifecycle.round_log_file where round_id in
-          (select id from log_lifecycle.validation_round where created_by = ${actorId}::uuid)`);
+          (select id from log_lifecycle.validation_round where created_by = any(${query.param(actors)}::uuid[]))`);
         await tx.execute(query`alter table log_lifecycle.round_log_file enable trigger round_log_file_append_only`);
         await tx.execute(query`alter table log_lifecycle.development_event disable trigger development_event_append_only`);
-        await tx.execute(query`delete from log_lifecycle.development_event where actor_id = ${actorId}::uuid`);
+        await tx.execute(query`delete from log_lifecycle.development_event where actor_id = any(${query.param(actors)}::uuid[])`);
         await tx.execute(query`alter table log_lifecycle.development_event enable trigger development_event_append_only`);
       });
       await sql('delete from voc.voc_attachments where uploaded_by_actor_id = any($1)', [actors]);
       await sql('delete from log_lifecycle.validation_round where project_id = any($1)', [projects]);
       await sql('delete from log_lifecycle.development_project where id = any($1)', [projects]);
-      await sql('delete from knowledge.equipment_model where created_by = $1', [actorId]);
+      await sql('delete from knowledge.equipment_model where created_by = any($1)', [adminActors]);
       await sql('delete from knowledge.vendor where id = $1', [vendorId]);
       await sql('delete from core.audit_log where actor_id = any($1)', [actors]);
       await sql('delete from core.idempotency_keys where actor_id = any($1)', [actors]);
       await sql('delete from core.sessions where actor_id = any($1)', [actors]);
-      await sql('delete from core.api_tokens where created_by = $1', [actorId]);
+      await sql('delete from core.api_tokens where created_by = any($1)', [adminActors]);
       await sql('delete from core.actors where id = any($1)', [actors]);
     } finally {
       await app?.close();
@@ -670,6 +685,8 @@ describe.skipIf(!appUrl || !migrateUrl || !workspace)('received Round logs over 
     let revocableWorker: string;
 
     beforeAll(async () => {
+      // Keep worker setup and queued preview traffic in a separate session rate-limit bucket.
+      await connectAsAdmin();
       const system = (await sql("select id from core.actors where workspace_id = $1 and external_id = 'system'", [workspace])).rows[0].id as string;
       sharedWorker = await issueWorker(system);
       revocableWorker = await issueWorker(system);
@@ -909,6 +926,153 @@ describe.skipIf(!appUrl || !migrateUrl || !workspace)('received Round logs over 
       }), 10_000,
     );
 
+    it.each(['session preview', 'worker read'] as const)('refuses a %s queued before archive deletion', async kind => {
+      await withClaim(async ({ file, roundId, get: readWorker }) => {
+        const projectId = await freshProject();
+        const blocker = await stage('blocker.gz', gzipSync(log));
+        const blockedRound = (await open(projectId, blocker)).data as { roundId: string };
+        const preview = (id: string, fileRef: string) => read('roundLogEntryPreview', { roundId: id, fileRef, line: 1, limit: 1 });
+        let unblock!: () => void;
+        const hold = new Promise<void>(resolve => { unblock = resolve; });
+        const getObject = storage.get.bind(storage);
+        const get = vi.spyOn(storage, 'get').mockImplementation(async (key, options) => {
+          if (key.includes(blocker)) await hold;
+          return getObject(key, options);
+        });
+        const active = Array.from({ length: 2 }, () => preview(blockedRound.roundId, `${blocker}#blocker.gz`));
+        const readQueued = () => kind === 'session preview' ? preview(roundId, `${file}#decoy.log`) : readWorker().then(response => ({
+          status: response.statusCode,
+          code: response.statusCode === 404 ? response.json<{ code: string }>().code : undefined,
+        }));
+        let queued: ReturnType<typeof readQueued> | undefined;
+        try {
+          await vi.waitFor(() => expect(get).toHaveBeenCalledTimes(2));
+          const deadline = vi.spyOn(AbortSignal, 'timeout');
+          try {
+            queued = readQueued();
+            await vi.waitFor(() => expect(deadline).toHaveBeenCalledWith(expect.any(Number)));
+          } finally {
+            deadline.mockRestore();
+          }
+          expect(await act('roundLogFileDelete', { attachmentId: file, reason: 'Superseded copy' })).toMatchObject({ outcome: 'ok' });
+          unblock();
+          for (const result of await Promise.all(active)) expect(result).toMatchObject({ outcome: 'ok', data: { fileRef: `${blocker}#blocker.gz` } });
+
+          expect({
+            result: await queued,
+            opens: get.mock.calls.filter(([key]) => key.includes(file)).length,
+            audits: (await sql("select id from core.audit_log where subject_id = $1 and event_type = 'attachment_read'", [file])).rowCount,
+          }).toMatchObject({
+            result: kind === 'session preview'
+              ? { outcome: 'ok', data: null, message: 'preview.not_found' }
+              : { status: 404, code: 'not_found.record' },
+            opens: 0, audits: 0,
+          });
+        } finally {
+          unblock();
+          await Promise.allSettled([...active, queued]);
+          get.mockRestore();
+        }
+      });
+    });
+
+    it.each(['session preview', 'worker read'] as const)('releases the %s slot at its deadline while the archive is locked', async kind => {
+      await withClaim(async ({ file, roundId, requestId, claim, worker }) => {
+        const poolLockMs = 5_000;
+        const contendedDb = createDb(appUrl, { budgets: {
+          poolMax: 5, acquireTimeoutMs: 5_000, statementTimeoutMs: 15_000,
+          lockTimeoutMs: poolLockMs, idleInTransactionTimeoutMs: 15_000,
+        } });
+        const blocker = await migrate.pool.connect();
+        let releaseStorage!: () => void;
+        let finishProbes!: () => void;
+        const holdStorage = new Promise<void>(resolve => { releaseStorage = resolve; });
+        const holdProbes = new Promise<void>(resolve => { finishProbes = resolve; });
+        const requests: Promise<LightMyRequestResponse>[] = [];
+        let server: FastifyInstance | undefined;
+        const openObject = storage.get.bind(storage);
+        const storageRead = vi.spyOn(storage, 'get');
+        try {
+          server = await buildServer({ config: loadConfig(), dbHandle: contendedDb, storage });
+          const http = server;
+          const otherProject = await freshProject();
+          const otherFile = await stage('blocker.gz', gzipSync(log));
+          const otherRound = (await open(otherProject, otherFile)).data as { roundId: string };
+          let otherOpens = 0;
+          storageRead.mockImplementation(async (key, options) => {
+            if (key.includes(otherFile)) {
+              otherOpens++;
+              await (otherOpens <= 2 ? holdStorage : holdProbes);
+            }
+            return openObject(key, options);
+          });
+          const preview = (roundId: string, fileRef: string) => http.inject({
+            method: 'POST', url: '/api/v1/menu-query', headers: { cookie: `${SESSION_COOKIE_NAME}=${session}` },
+            payload: { endpoint: 'logLifecycle.roundLogEntryPreview', context: {}, params: { roundId, fileRef, line: 1, limit: 1 } },
+          });
+          const otherPreview = () => preview(otherRound.roundId, `${otherFile}#blocker.gz`);
+          await blocker.query('begin');
+          await blocker.query('select id from voc.voc_attachments where id = $1 for update', [file]);
+          requests.push(otherPreview(), otherPreview());
+          await vi.waitFor(() => expect(otherOpens).toBe(2));
+
+          const timer = vi.spyOn(AbortSignal, 'timeout');
+          let result: LightMyRequestResponse | undefined;
+          let started: number;
+          try {
+            const pending = kind === 'session preview'
+              ? preview(roundId, `${file}#decoy.log`)
+              : http.inject({
+                method: 'GET', url: `${prefix}/requests/${requestId}/files/2?attemptNo=${claim.attempt.attemptNo}`,
+                headers: { authorization: `Bearer ${worker}` },
+              });
+            requests.push(pending.then(response => { result = response; return response; }));
+            await vi.waitFor(() => expect(timer).toHaveBeenCalledWith(expect.any(Number)));
+            started = performance.now();
+          } finally {
+            timer.mockRestore();
+          }
+
+          // Leave about two seconds of the service deadline when the queued request obtains its slot.
+          const remainingAtReleaseMs = 2_000;
+          await delay(PREVIEW_BUDGET_MS - remainingAtReleaseMs);
+          releaseStorage();
+          await waitForBlock(blocker);
+          const schedulingToleranceMs = 500;
+          await vi.waitFor(() => expect(result).toBeDefined(), {
+            timeout: Math.max(1, started + PREVIEW_BUDGET_MS + schedulingToleranceMs - performance.now()),
+          });
+          const response = defined(result);
+          if (kind === 'session preview') {
+            expect(response.statusCode).toBe(200);
+            expect(response.json()).toMatchObject({ outcome: 'timeout', data: null, message: 'preview.timeout' });
+          } else {
+            expect(response.statusCode).toBe(502);
+            expect(response.json()).toMatchObject({ code: 'storage.unavailable' });
+          }
+          expect(storageRead.mock.calls.filter(([key]) => key.includes(file))).toHaveLength(0);
+          expect((await sql("select id from core.audit_log where subject_id = $1 and event_type = 'attachment_read'", [file])).rows).toEqual([]);
+
+          requests.push(otherPreview(), otherPreview());
+          await vi.waitFor(() => expect(otherOpens).toBe(4));
+          finishProbes();
+          for (const probe of await Promise.all(requests.slice(-2))) expect(probe.json()).toMatchObject({ outcome: 'ok' });
+        } finally {
+          try {
+            releaseStorage();
+            finishProbes();
+            await blocker.query('rollback');
+            await Promise.allSettled(requests);
+            await server?.close();
+          } finally {
+            blocker.release();
+            storageRead.mockRestore();
+            await contendedDb.close();
+          }
+        }
+      });
+    }, 25_000);
+
     it('commits a single body-free audit before storage and sends exact entry bytes', async () => {
       await withClaim(async ({ file, roundId, get }) => {
         const assertAudit = async () => {
@@ -1126,5 +1290,393 @@ describe.skipIf(!appUrl || !migrateUrl || !workspace)('received Round logs over 
     const nextRound = (next.data as { roundId: string }).roundId;
     expect((await sql('select attachment_id from log_lifecycle.round_log_file where round_id = $1', [nextRound])).rows)
       .toEqual([{ attachment_id: second }]);
+  });
+  describe('received archive list and deletion', () => {
+    // This group makes its own HTTP calls against the production per-actor rate limit.
+    beforeAll(connectAsAdmin);
+
+    const listReceived = (roundId: string) => read('roundLogFiles', { roundId });
+    const removeReceived = (attachmentId: string, key = randomUUID()) =>
+      act('roundLogFileDelete', { attachmentId, reason: 'Superseded copy' }, undefined, key);
+
+    async function receivedRound() {
+      const projectId = await freshProject();
+      const file = await stage('received.zip', zipFixture([{ name: 'z.log', bytes: log }, { name: 'a.log', bytes: log }]));
+      const opened = await open(projectId, file);
+      expect(opened.outcome).toBe('ok');
+      return { projectId, file, roundId: (opened.data as { roundId: string }).roundId };
+    }
+
+    it('reads the page, ordinals and total in one statement when a viewer grant expires between statements', async () => {
+      const projectId = await freshProject();
+      const restrictedModelId = modelId;
+      const { rows: [event] } = await sql(`insert into log_lifecycle.development_event
+        (workspace_id, project_id, seq, kind, actor_id) values ($1, $2, 1, 'created', $3) returning id`,
+      [workspace, projectId, actorId]);
+      await sql("update knowledge.equipment_model set access_mode = 'restricted', row_version = row_version + 1 where id = $1", [restrictedModelId]);
+      const client = await db.pool.connect();
+      const queryOriginal = client.query;
+      const statements = vi.spyOn(client, 'query').mockImplementation(function (...args) {
+        if (statements.mock.calls.length > 1) {
+          // Hold any follow-up statement until the database's own clock has reached the grant deadline.
+          return sql(`select pg_sleep(greatest(0, extract(epoch from (valid_until - clock_timestamp()))))
+            from knowledge.object_access_rule where target_kind = 'model' and target_id = $1 and grantee_id = $2`,
+          [restrictedModelId, otherActorId]).then(() => Reflect.apply(queryOriginal, client, args));
+        }
+        return Reflect.apply(queryOriginal, client, args);
+      });
+      try {
+        await sql(`insert into knowledge.object_access_rule
+          (workspace_id, target_kind, target_id, grantee_kind, grantee_id, effect, created_by, valid_until)
+          values ($1, 'model', $2, 'actor', $3, 'allow', $4, clock_timestamp() + interval '1 second')`,
+        [workspace, restrictedModelId, otherActorId, actorId]);
+        const page = 0;
+        const pageSize = 1;
+        const result = await listProjectEvents(dbOnClient(client), workspace, { projectId, page, pageSize },
+          { workspaceId: workspace, actorId: otherActorId });
+        expect(result.rows).toMatchObject([{ id: event.id, seq: 1 }]);
+        expect.soft(result.rows.map(row => row.seq)).toEqual([result.total - page * pageSize]);
+        expect(statements).toHaveBeenCalledTimes(1);
+      } finally {
+        statements.mockRestore();
+        client.release();
+        await sql("delete from knowledge.object_access_rule where target_kind = 'model' and target_id = $1", [restrictedModelId]);
+      }
+    });
+
+    it('pages project history with contiguous ordinals around hidden Round log events', async () => {
+      const projectId = await freshProject();
+      const { rows: [software] } = await sql(`insert into knowledge.software_version
+        (workspace_id,model_id,version_label,version_key,name,created_by,updated_by)
+        values ($1,$2,$3,$3,$3,$4,$4) returning id`, [workspace, modelId, randomUUID(), actorId]);
+      try {
+        const older = await act('projectUpdate', { id: projectId, targetDate: '2027-01-01' }, '1');
+        expect(older.outcome).toBe('ok');
+        const assigned = await act('projectUpdate', { id: projectId, softwareId: software.id }, defined(older.version, 'version after setting the earlier date'));
+        expect(assigned.outcome).toBe('ok');
+        const file = await stage('received.gz', gzipSync(log));
+        const opened = await open(projectId, file);
+        expect(opened.outcome).toBe('ok');
+        const { roundId } = opened.data as { roundId: string };
+        const removed = await removeReceived(file);
+        expect(removed.outcome).toBe('ok');
+        const cleared = await act('projectUpdate', { id: projectId, softwareId: null }, defined(assigned.version, 'version after assigning software'));
+        expect(cleared.outcome).toBe('ok');
+        const newer = await act('projectUpdate', { id: projectId, targetDate: '2027-02-01' }, defined(cleared.version, 'version after clearing software'));
+        expect(newer.outcome).toBe('ok');
+        await sql("update knowledge.software_version set access_mode = 'restricted', row_version = row_version + 1 where id = $1", [software.id]);
+        const { eventId } = removed.data as { eventId: string };
+        // Restricted software also requires an object grant for the admin.
+        await sql(`insert into knowledge.object_access_rule
+          (workspace_id, target_kind, target_id, grantee_kind, grantee_id, effect, created_by)
+          values ($1,'software',$2,'actor',$3,'allow',$3)`, [workspace, software.id, actorId]);
+        expect(await read('projectEvents', { projectId })).toMatchObject({ outcome: 'ok', data: { total: 6, rows: [
+          { kind: 'target_changed', seq: 6 }, { kind: 'target_changed', seq: 5 },
+          { kind: 'round_log_file_deleted', seq: 4, after: { roundId, attachmentId: file, eventId } },
+          { kind: 'round_logs_opened', seq: 3 }, { kind: 'target_changed', seq: 2 }, { kind: 'target_changed', seq: 1 },
+        ] } });
+
+        const cookie = `${SESSION_COOKIE_NAME}=${await loginAs(app, otherActorExternalId)}`;
+        const viewerRead = async (endpoint: string, params: Record<string, unknown>) => (await app.inject({
+          method: 'POST', url: '/api/v1/menu-query', headers: { cookie },
+          payload: { endpoint: `logLifecycle.${endpoint}`, params, context: {} },
+        })).json();
+        expect(await viewerRead('projectDetail', { projectId })).toMatchObject({ outcome: 'ok', data: { id: projectId } });
+        expect(await viewerRead('roundDetail', { roundId })).toMatchObject({ outcome: 'ok', data: null });
+        const pageSize = 1;
+        for (const [page, targetDate] of [[0, '2027-02-01'], [1, '2027-01-01']] as const) {
+          const history = await viewerRead('projectEvents', { projectId, page, pageSize });
+          expect(history).toMatchObject({
+            outcome: 'ok', data: { total: 2, rows: [{ kind: 'target_changed', after: { targetDate } }] },
+          });
+          expect(history.data.rows.map((row: { seq: number }) => row.seq)).toEqual([history.data.total - page * pageSize]);
+        }
+        expect(await viewerRead('projectEvents', { projectId, page: 2, pageSize }))
+          .toMatchObject({ outcome: 'ok', data: { total: 2, rows: [] } });
+        expect(await viewerRead('projectEvents', { projectId: randomUUID() }))
+          .toMatchObject({ outcome: 'ok', data: { total: 0, rows: [] } });
+        await sql("update knowledge.equipment_model set access_mode = 'restricted', row_version = row_version + 1 where id = $1", [modelId]);
+        expect(await viewerRead('projectEvents', { projectId }))
+          .toMatchObject({ outcome: 'ok', data: { total: 0, rows: [] } });
+      } finally {
+        await sql("delete from knowledge.object_access_rule where target_kind = 'software' and target_id = $1", [software.id]);
+        await sql('delete from knowledge.software_version where id = $1', [software.id]);
+      }
+    });
+
+    it('refuses the saved delete receipt when admin authority is removed during the project lock wait', async () => {
+      const { projectId, file, roundId } = await receivedRound();
+      const key = randomUUID();
+      const removed = await removeReceived(file, key);
+      expect(removed).toMatchObject({ outcome: 'ok', replayed: false });
+      const { eventId } = removed.data as { eventId: string };
+      const blocker = await migrate.pool.connect();
+      let replay: ReturnType<typeof removeReceived> | undefined;
+      try {
+        await blocker.query('begin');
+        await blocker.query('select id from log_lifecycle.development_project where id = $1 for update', [projectId]);
+        replay = removeReceived(file, key);
+        await waitForBlock(blocker);
+        await sql("update core.actors set role_level = 'developer' where id = $1", [actorId]);
+        await blocker.query('commit');
+        expect(await replay).toMatchObject({ outcome: 'forbidden', data: null, replayed: false });
+      } finally {
+        await blocker.query('rollback');
+        blocker.release();
+        await Promise.allSettled([replay]);
+        await sql("update core.actors set role_level = 'admin' where id = $1", [actorId]);
+      }
+      expect((await sql('select id from log_lifecycle.round_log_file_deletion where attachment_id = $1', [file])).rows)
+        .toEqual([{ id: eventId }]);
+      expect((await sql("select after from log_lifecycle.development_event where project_id = $1 and kind = 'round_log_file_deleted'", [projectId])).rows)
+        .toEqual([{ after: { roundId, attachmentId: file, eventId } }]);
+      expect((await sql("select detail from core.audit_log where subject_id = $1 and event_type = 'lifecycle.round.log_file_deleted'", [roundId])).rows)
+        .toEqual([{ detail: { attachmentId: file, eventId } }]);
+    }, 10_000);
+
+    it.each([
+      { scenario: 'a same-key replay after losing Round access', replay: true },
+      { scenario: 'a fresh delete on a hidden Round', replay: false },
+    ])('refuses $scenario while the caller stays admin', async ({ replay }) => {
+      const projectId = await freshProject();
+      const { rows: [software] } = await sql(`insert into knowledge.software_version
+        (workspace_id, model_id, version_label, version_key, name, created_by, updated_by)
+        values ($1, $2, $3, $3, $3, $4, $4) returning id`, [workspace, modelId, randomUUID(), actorId]);
+      try {
+        const cookie = `${SESSION_COOKIE_NAME}=${await loginAs(app, deleteAdminExternalId)}`;
+        const boot = await app.inject({ url: '/api/v1/platform/bootstrap', headers: { cookie } });
+        const csrf = boot.json<{ csrfToken: string }>().csrfToken;
+        const send = (action: string, input: Record<string, unknown>, idempotencyKey = randomUUID(), expectedVersion?: string) => app.inject({
+          method: 'POST', url: '/api/v1/menu-action',
+          headers: { cookie, 'x-csrf-token': csrf },
+          payload: { action: `logLifecycle.${action}`, context: {}, idempotencyKey, input,
+            ...(expectedVersion === undefined ? {} : { expectedVersion }) },
+        });
+        const adminRead = async (endpoint: string, params: Record<string, unknown>) => (await app.inject({
+          method: 'POST', url: '/api/v1/menu-query', headers: { cookie },
+          payload: { endpoint: `logLifecycle.${endpoint}`, params, context: {} },
+        })).json();
+        const assigned = (await send('projectUpdate', { id: projectId, softwareId: software.id }, randomUUID(), '1')).json();
+        expect(assigned.outcome).toBe('ok');
+        const file = await stage('received.gz', gzipSync(log), { uploader: deleteAdminId });
+        const opened = (await send('roundOpen', { projectId, logUploads: { attachmentIds: [file] } })).json();
+        expect(opened.outcome).toBe('ok');
+        const { roundId } = opened.data;
+        const cleared = (await send('projectUpdate', { id: projectId, softwareId: null }, randomUUID(), assigned.version)).json();
+        expect(cleared.outcome).toBe('ok');
+        expect(await adminRead('roundLogFiles', { roundId })).toMatchObject({ outcome: 'ok', data: { rows: [{ attachmentId: file }] } });
+
+        const key = randomUUID();
+        const deleteFile = () => send('roundLogFileDelete', { attachmentId: file, reason: 'Superseded copy' }, key);
+        let eventId: string | undefined;
+        if (replay) {
+          const removed = await deleteFile();
+          expect(removed.statusCode).toBe(200);
+          expect(removed.json()).toMatchObject({ outcome: 'ok', replayed: false, data: { attachmentId: file, eventId: expect.any(String) } });
+          eventId = removed.json<{ data: { eventId: string } }>().data.eventId;
+        }
+
+        // Restrict the software pinned to the Round. The current project no longer uses it.
+        await sql("update knowledge.software_version set access_mode = 'restricted', row_version = row_version + 1 where id = $1", [software.id]);
+        expect(await adminRead('projectDetail', { projectId })).toMatchObject({ outcome: 'ok', data: { id: projectId } });
+        expect(await adminRead('roundLogFiles', { roundId })).toMatchObject({ outcome: 'ok', data: null });
+        expect((await sql('select role_level from core.actors where id = $1', [deleteAdminId])).rows).toEqual([{ role_level: 'admin' }]);
+        const refused = await deleteFile();
+        expect(refused.statusCode).toBe(200);
+        expect(refused.json()).toMatchObject({ outcome: 'not_found', replayed: false, data: null });
+        expect((await sql('select id from log_lifecycle.round_log_file_deletion where attachment_id = $1', [file])).rows)
+          .toEqual(eventId ? [{ id: eventId }] : []);
+        expect((await sql("select after from log_lifecycle.development_event where project_id = $1 and kind = 'round_log_file_deleted'", [projectId])).rows)
+          .toEqual(eventId ? [{ after: { roundId, attachmentId: file, eventId } }] : []);
+        expect((await sql("select detail from core.audit_log where subject_id = $1 and event_type = 'lifecycle.round.log_file_deleted'", [roundId])).rows)
+          .toEqual(eventId ? [{ detail: { attachmentId: file, eventId } }] : []);
+      } finally {
+        await sql('delete from knowledge.software_version where id = $1', [software.id]);
+      }
+    });
+
+    it('commits a body-free Round attachment read audit before opening storage and fails closed on audit errors', async () => {
+      const { file, roundId } = await receivedRound();
+      const href = defined(adapter.adapter.fileDownloadHref?.(file), 'received archive download URL');
+      const download = () => app.inject({ url: href.replace(/^\/api\/features/, ''), headers: { cookie: `${SESSION_COOKIE_NAME}=${session}` } });
+      const audits = async () => (await sql("select actor_id, workspace_id, subject_type, detail from core.audit_log where subject_id = $1 and event_type = 'attachment_read'", [file])).rows;
+      const expected = [{ actor_id: actorId, workspace_id: workspace, subject_type: 'attachment',
+        detail: { attachment_id: file, parent_kind: 'validation_round_log', parent_id: roundId, via: 'download' } }];
+      const getOriginal = storage.get.bind(storage);
+      let auditsAtStorageOpen: unknown;
+      const get = vi.spyOn(storage, 'get').mockImplementation(async (...args) => {
+        auditsAtStorageOpen = await audits();
+        return getOriginal(...args);
+      });
+      const trigger = `round_read_test_${randomUUID().replaceAll('-', '')}`;
+      try {
+        expect((await download()).statusCode).toBe(200);
+        expect(get).toHaveBeenCalledTimes(1);
+        expect(auditsAtStorageOpen).toEqual(expected);
+        expect(await audits()).toEqual(expected);
+        get.mockClear();
+        await sql(`create function log_lifecycle.${trigger}() returns trigger language plpgsql as $$
+          begin
+            if new.event_type = 'attachment_read' and new.subject_id::text = '${file}'
+              then raise exception 'test read audit failure'; end if;
+            return new;
+          end $$`);
+        await sql(`create trigger ${trigger} before insert on core.audit_log for each row execute function log_lifecycle.${trigger}()`);
+        expect((await download()).statusCode).toBe(500);
+        expect(get).not.toHaveBeenCalled();
+        expect(await audits()).toEqual(expected);
+      } finally {
+        get.mockRestore();
+        await sql(`drop trigger if exists ${trigger} on core.audit_log`);
+        await sql(`drop function if exists log_lifecycle.${trigger}()`);
+      }
+    });
+
+    it('uses the latest successful attempt and fails only the file cited by FAIL evidence', async () => {
+      const { file, roundId, projectId } = await receivedRound();
+      const rows = ['a.log', 'z.log'].map((entryName, index) => ({
+        attachmentId: file, fileRef: `${file}#${entryName}`, entryName, order: index + 1,
+        contentSha256: hash(log), lineCount: 2, byteCount: log.length,
+      }));
+      const statuses = (first: string, second: string) => ({ outcome: 'ok', data: { roundId, seq: 1, rows: [
+        { ...rows[0], result: first }, { ...rows[1], result: second },
+      ] } });
+      expect(await listReceived(roundId)).toMatchObject(statuses('pending', 'pending'));
+      const requestId = randomUUID();
+      const fail = randomUUID();
+      try {
+        await sql(`insert into log_lifecycle.execution_request (id, workspace_id, round_id, priority, request_digest, requested_by_actor_id, idempotency_key)
+          values ($1, $2, $3, 1, $4, $5, $1::uuid::text)`, [requestId, workspace, roundId, hash(log), actorId]);
+        const attempt = (no: number, outcome: string, verdict: string | null) => sql(`insert into log_lifecycle.execution_attempt
+          (workspace_id, request_id, attempt_no, worker_actor_id, input_manifest_digest, result_digest, outcome, verdict, ended_at)
+          values ($1,$2,$3,$4,$5,case when $8::text is null then null else $5 end,$6,$8,now() + $7::int * interval '1 second') returning id`,
+        [workspace, requestId, no, actorId, hash(log), outcome, no, verdict]);
+        await attempt(1, 'failed', null);
+        expect(await listReceived(roundId)).toMatchObject(statuses('unconfirmed', 'unconfirmed'));
+        await attempt(2, 'succeeded', 'pass');
+        expect(await listReceived(roundId)).toMatchObject(statuses('pass', 'pass'));
+        const result = await attempt(3, 'succeeded', 'fail');
+        await sql("insert into log_lifecycle.rule_result (id, workspace_id, attempt_id, rule_id, result, required) values ($1,$2,$3,'rule-x','FAIL',true)",
+          [fail, workspace, result.rows[0].id]);
+        await sql('insert into log_lifecycle.rule_result_evidence (workspace_id, rule_result_id, file_ref, line, file_sha256) values ($1,$2,$3,1,$4)',
+          [workspace, fail, `${file}#a.log`, hash(log)]);
+        await sql('insert into log_lifecycle.rule_result_evidence (workspace_id, rule_result_id, file_ref, line, file_sha256) values ($1,$2,$3,1,$4)',
+          [workspace, fail, `${file}#z.log`, hash(Buffer.from('previous contents'))]);
+        await attempt(4, 'failed', null);
+        expect(await listReceived(roundId)).toMatchObject(statuses('fail', 'unconfirmed'));
+        const expectWorkspace = async (deleted: boolean) => {
+          expect(await read('roundWorkspace', { projectId })).toMatchObject({
+            outcome: 'ok',
+            data: { rounds: [{ id: roundId, failureCount: 2, roundLogFiles: { rows: [
+              { fileRef: defined(rows[0]).fileRef, result: 'fail', deleted },
+              { fileRef: defined(rows[1]).fileRef, result: 'unconfirmed', deleted },
+            ] } }] },
+          });
+        };
+        await expectWorkspace(false);
+        expect(await removeReceived(file)).toMatchObject({ outcome: 'ok' });
+        expect(await listReceived(roundId)).toMatchObject({ data: { rows: [] } });
+        await expectWorkspace(true);
+      } finally {
+        await migrate.db.transaction(async tx => {
+          await tx.execute(query`alter table log_lifecycle.rule_result_evidence disable trigger rule_result_evidence_append_only`);
+          await tx.execute(query`delete from log_lifecycle.rule_result_evidence where rule_result_id = ${fail}::uuid`);
+          await tx.execute(query`alter table log_lifecycle.rule_result_evidence enable trigger rule_result_evidence_append_only`);
+        });
+        await sql('delete from log_lifecycle.rule_result where id = $1', [fail]);
+        await sql('delete from log_lifecycle.execution_attempt where request_id = $1', [requestId]);
+        await sql('delete from log_lifecycle.execution_request where id = $1', [requestId]);
+      }
+    });
+
+    it.each(['hidden', 'other Workspace'] as const)('answers like a missing Round for a %s Round with stored files', async kind => {
+      const { roundId } = await receivedRound();
+      const externalId = randomUUID();
+      let foreignWorkspace: string | undefined;
+      let viewerId: string | undefined;
+      let foreignApp: FastifyInstance | undefined;
+      try {
+        if (kind === 'other Workspace') {
+          foreignWorkspace = (await sql('insert into core.workspaces (name) values ($1) returning id', [externalId])).rows[0].id;
+        } else {
+          await sql("update knowledge.equipment_model set access_mode = 'restricted', row_version = row_version + 1 where id = $1", [modelId]);
+        }
+        viewerId = (await insertActorRow(db, { workspaceId: foreignWorkspace ?? workspace, externalId, roleLevel: 'admin' })).id;
+        if (foreignWorkspace) foreignApp = await buildServer({ config: { ...loadConfig(), WORKSPACE_ID: foreignWorkspace }, dbHandle: db, storage });
+        const server = foreignApp ?? app;
+        const cookie = `${SESSION_COOKIE_NAME}=${await loginAs(server, externalId)}`;
+        const lookup = (id: string) => server.inject({ method: 'POST', url: '/api/v1/menu-query',
+          headers: { cookie }, payload: { endpoint: 'logLifecycle.roundLogFiles', params: { roundId: id }, context: {} } });
+        const missing = await lookup(randomUUID());
+        const denied = await lookup(roundId);
+        expect(denied.statusCode).toBe(200);
+        expect(denied.json()).toMatchObject({ outcome: 'ok', data: null });
+        expect(denied.json().data).toEqual(missing.json().data);
+      } finally {
+        await foreignApp?.close();
+        await sql('delete from core.audit_log where actor_id = $1', [viewerId]);
+        await sql('delete from core.sessions where actor_id = $1', [viewerId]);
+        await sql('delete from core.actors where id = $1', [viewerId]);
+        if (foreignWorkspace) await sql('delete from core.workspaces where id = $1', [foreignWorkspace]);
+      }
+    });
+
+    it('commits the tombstone, event and audit together and removes all entries of the archive from list and download', async () => {
+      const { projectId, file, roundId } = await receivedRound();
+      const href = defined(adapter.adapter.fileDownloadHref?.(file), 'received archive download URL');
+      expect(href).toBe(`/api/features/attachments/${file}/download`);
+      // The feature edge strips its prefix before routing to Fastify.
+      const download = () => app.inject({ url: href.replace(/^\/api\/features/, ''), headers: { cookie: `${SESSION_COOKIE_NAME}=${session}` } });
+      expect((await download()).statusCode).toBe(200);
+      const trigger = `round_delete_test_${randomUUID().replaceAll('-', '')}`;
+      await sql(`create function log_lifecycle.${trigger}() returns trigger language plpgsql as $$
+        begin
+          if new.event_type = 'lifecycle.round.log_file_deleted' and new.subject_id::text = '${roundId}'
+            then raise exception 'test audit failure'; end if;
+          return new;
+        end $$`);
+      try {
+        await sql(`create trigger ${trigger} before insert on core.audit_log for each row execute function log_lifecycle.${trigger}()`);
+        expect(await removeReceived(file)).toMatchObject({ outcome: 'unknown' });
+        expect((await download()).statusCode).toBe(200);
+        expect(await listReceived(roundId)).toMatchObject({ data: { rows: [{ attachmentId: file }, { attachmentId: file }] } });
+        expect((await sql('select id from log_lifecycle.round_log_file_deletion where attachment_id = $1', [file])).rows).toEqual([]);
+        expect((await sql("select id from log_lifecycle.development_event where project_id = $1 and kind = 'round_log_file_deleted'", [projectId])).rows).toEqual([]);
+      } finally {
+        await sql(`drop trigger if exists ${trigger} on core.audit_log`);
+        await sql(`drop function log_lifecycle.${trigger}()`);
+      }
+
+      const key = randomUUID();
+      const removed = await removeReceived(file, key);
+      expect(removed).toMatchObject({ outcome: 'ok', data: { attachmentId: file, eventId: expect.any(String) } });
+      const { eventId } = removed.data as { eventId: string };
+      expect((await download()).statusCode).toBe(404);
+      expect(await listReceived(roundId)).toMatchObject({ data: { rows: [] } });
+      expect((await sql('select entry_name from log_lifecycle.round_log_file where round_id = $1 order by entry_order', [roundId])).rows)
+        .toEqual([{ entry_name: 'a.log' }, { entry_name: 'z.log' }]);
+      expect((await sql(`select d.id, d.reason, a.erase_requested_at from log_lifecycle.round_log_file_deletion d
+        join voc.voc_attachments a on a.id = d.attachment_id where d.attachment_id = $1`, [file])).rows)
+        .toEqual([{ id: eventId, reason: 'Superseded copy', erase_requested_at: expect.any(Date) }]);
+      await expect(sql('update log_lifecycle.round_log_file_deletion set reason = reason where id = $1', [eventId]))
+        .rejects.toMatchObject({ code: '23514' });
+      expect(await removeReceived(file, key)).toMatchObject({ outcome: 'ok', data: removed.data, replayed: true });
+      expect((await sql("select detail from core.audit_log where subject_id = $1 and subject_type = 'validation_round' and event_type = 'lifecycle.round.log_file_deleted'", [roundId])).rows)
+        .toEqual([{ detail: { attachmentId: file, eventId } }]);
+      expect((await sql("select after from log_lifecycle.development_event where project_id = $1 and kind = 'round_log_file_deleted'", [projectId])).rows)
+        .toEqual([{ after: { roundId, attachmentId: file, eventId } }]);
+      expect(await removeReceived(file)).toMatchObject({ outcome: 'not_found' });
+    });
+
+    it('refuses a workspace viewer without console access and keeps the archive active', async () => {
+      const { file, roundId } = await receivedRound();
+      const cookie = `${SESSION_COOKIE_NAME}=${await loginAs(app, otherActorExternalId)}`;
+      const boot = await app.inject({ url: '/api/v1/platform/bootstrap', headers: { cookie } });
+      const response = await app.inject({ method: 'POST', url: '/api/v1/menu-action', headers: {
+        cookie, 'x-csrf-token': boot.json<{ csrfToken: string }>().csrfToken,
+      }, payload: { action: 'logLifecycle.roundLogFileDelete', context: {}, idempotencyKey: randomUUID(), input: { attachmentId: file, reason: 'Superseded copy' } } });
+      expect(response.json()).toMatchObject({ outcome: 'forbidden' });
+      expect(await listReceived(roundId)).toMatchObject({ data: { rows: [{ attachmentId: file }, { attachmentId: file }] } });
+    });
   });
 });

@@ -38,7 +38,7 @@ import { setVfMyQueueMockSoftwareLookup } from '@ap/menu-log-my-work/mock';
 import { logKnowledgePeople, mockSoftwareLabel, mockSoftwareVersions, registerLifecycleMockCatalog } from '@ap/menu-log-knowledge/mock';
 import { logModelsPeople, setProjectMockSoftwareCatalog } from '@ap/menu-log-models/mock';
 export { setConformanceDataFiles, setConformanceItemFilesToDelete, stagedImport, specFixture } from '@ap/menu-log-knowledge/mock';
-export { setConformanceIssueFilesToDelete, setConformanceIssueUploads, setConformanceProjectFilesToDelete, setConformanceProjectUploads } from '@ap/menu-log-models/mock';
+export { setConformanceIssueFilesToDelete, setConformanceIssueUploads, setConformanceProjectFilesToDelete, setConformanceProjectUploads, setConformanceRoundArchives } from '@ap/menu-log-models/mock';
 export { setConformanceUpload } from '@ap/menu-topview-studio/mock';
 import { setTopviewMockSource } from '@ap/menu-topview/mock';
 import { setSampleWindowImport } from '@ap/menu-topview-studio/mock';

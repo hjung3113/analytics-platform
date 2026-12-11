@@ -1,0 +1,78 @@
+import type { RoundLogFileDeleteInput, RoundLogFileDeleteReceipt } from '@ap/contract-schemas/log-archive-inspector';
+import { projectMaterialDeleteReason } from '@ap/feature-shared';
+import { and, eq } from 'drizzle-orm';
+import { z } from 'zod';
+
+import { roundLogFileDeletions, roundLogFiles } from '../../db/schema/log-lifecycle.js';
+import type { Tx } from '../../db/tx.js';
+import { currentAuthContext } from '../../lib/auth-context.js';
+import { uuid } from '../../lib/input/fields.js';
+import { deleteParentFile } from '../attachments/index.js';
+import { viewerOf } from '../log-knowledge/index.js';
+import { replayField, replayTargetsOf } from '../menu-dispatch/replay-targets.js';
+import { MenuActionNotFoundError, type MenuActionDeclaration } from '../menu-dispatch/types.js';
+import { holdsPlatformPermission, type PlatformActor } from '../platform-port/permissions.js';
+import type { LogLifecycleDeps } from './deps.js';
+import { LOG_MODELS_MENU_ID } from './menu.js';
+import { lockRoundProject, projectIdOfRound } from './repositories/gate.js';
+import { insertEvent } from './repositories/lifecycle-write.js';
+import { fieldErrors } from './validation-issue-actions.js';
+
+const inputSchema: z.ZodType<RoundLogFileDeleteInput> = z.object({ attachmentId: uuid, reason: projectMaterialDeleteReason });
+
+export async function lockArchiveOwner(tx: Tx, actor: PlatformActor, attachmentId: string) {
+  const workspaceId = actor.workspace_id;
+  const viewer = viewerOf(actor);
+  const [file] = await tx.select({ roundId: roundLogFiles.roundId }).from(roundLogFiles)
+    .where(and(eq(roundLogFiles.workspaceId, workspaceId), eq(roundLogFiles.attachmentId, attachmentId))).limit(1);
+  if (!file) return null;
+  const projectId = await projectIdOfRound(tx, workspaceId, file.roundId, viewer);
+  if (!projectId || !(await lockRoundProject(tx, workspaceId, projectId, file.roundId, viewer))) return null;
+  return { projectId, roundId: file.roundId };
+}
+
+export function roundLogFileDeleteAction(deps: LogLifecycleDeps): MenuActionDeclaration {
+  const allowed: NonNullable<MenuActionDeclaration['authorizeAtCommit']> = async (actor, tx) =>
+    currentAuthContext().kind === 'session' && holdsPlatformPermission(deps.checkService, actor, 'console:access', { tx });
+  return {
+    spec: {
+      id: 'logLifecycle.roundLogFileDelete', menuId: LOG_MODELS_MENU_ID, permission: 'console:access',
+      inputKeys: ['attachmentId', 'reason'], requiresScope: false, concurrency: 'none',
+      invalidates: ['logLifecycle.roundLogFiles', 'logLifecycle.projectEvents', 'logLifecycle.roundLogEntryPreview', 'logLifecycle.roundWorkspace'],
+    },
+    receiptPaths: {
+      targets: ['attachmentId'],
+      metadata: { eventId: 'Tombstone ID in the checked Round archive history.' },
+    },
+    replayTargets: (input, receipt) => replayTargetsOf(
+      ['lifecycle.roundLogArchive', input.attachmentId],
+      ['lifecycle.roundLogArchive', replayField(receipt, 'attachmentId')],
+    ),
+    authorize: allowed,
+    authorizeAtCommit: allowed,
+    validate(input) {
+      const result = inputSchema.safeParse(input);
+      return result.success ? [] : result.error.issues.map(issue => ({ path: issue.path.map(String), code: issue.message }));
+    },
+    async handle(tx, actor, input) {
+      const { attachmentId, reason } = inputSchema.parse(input);
+      const target = await lockArchiveOwner(tx, actor, attachmentId);
+      if (!target) throw new MenuActionNotFoundError();
+      const { roundId, projectId } = target;
+      const workspaceId = actor.workspace_id;
+      const actorId = actor.actor_id;
+      const deleted: RoundLogFileDeleteReceipt | null = await deleteParentFile(tx, {
+        attachmentId, parentKind: 'validation_round_log', parentId: roundId, workspaceId, actorId, reason,
+      }, async (id) => {
+        const [tombstone] = await tx.insert(roundLogFileDeletions).values({ workspaceId, roundId, attachmentId: id, actorId, reason })
+          .returning({ id: roundLogFileDeletions.id });
+        if (!tombstone) throw new Error('Round log deletion did not return its tombstone id');
+        await insertEvent(tx, { workspaceId, projectId, actorId, kind: 'round_log_file_deleted', before: {},
+          after: { roundId, attachmentId: id, eventId: tombstone.id } });
+        return tombstone.id;
+      }).catch(fieldErrors);
+      if (!deleted) throw new MenuActionNotFoundError();
+      return { data: deleted, version: null };
+    },
+  };
+}

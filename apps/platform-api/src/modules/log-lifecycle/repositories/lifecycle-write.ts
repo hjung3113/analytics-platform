@@ -16,7 +16,7 @@ import { isUniqueViolation } from '../../../lib/pg-unique-violation.js';
 
 export type ProjectRow = typeof developmentProjects.$inferSelect;
 export type RoundRow = typeof validationRounds.$inferSelect;
-export type EventKind = 'created' | 'stage_changed' | 'owner_changed' | 'target_changed' | 'cancelled' | 'reopened' | 'gate_decided' | 'round_logs_opened';
+export type EventKind = 'created' | 'stage_changed' | 'owner_changed' | 'target_changed' | 'cancelled' | 'reopened' | 'gate_decided' | 'round_logs_opened' | 'round_log_file_deleted';
 
 const p = developmentProjects;
 const r = validationRounds;

@@ -72,11 +72,24 @@ export function findMaterialProject(id: string, actor: RoleId) {
   return readers && !readers.includes(actor) ? undefined : projects.find(project => project.id === id);
 }
 
+// A Round keeps the Model and Software Version pinned at open, independent of the current project ACL.
+const roundOwnerReaders = new Map<string, readonly RoleId[]>();
+const roundOwnerKey = ({ ownerModelId, ownerSoftwareId }: RoundOwner) => `${ownerModelId}/${ownerSoftwareId ?? ''}`;
+export function mockRoundOwnerVisible(round: StoredRound, actor: RoleId): boolean {
+  const readers = roundOwnerReaders.get(roundOwnerKey(round));
+  return !readers || readers.includes(actor);
+}
+
+export function visibleMockLogRound(roundId: unknown, actor: RoleId) {
+  const round = rounds.find(r => r.id === String(roundId).toLowerCase());
+  return round && mockRoundOwnerVisible(round, actor) ? round : undefined;
+}
+
 const initial = structuredClone({ models, projects, rounds, requests, rules, events });
-export function resetLifecycle() { projectMaterialReaders.clear(); models.splice(0, models.length, ...structuredClone(initial.models)); projects.splice(0, projects.length, ...structuredClone(initial.projects)); rounds.splice(0, rounds.length, ...structuredClone(initial.rounds)); requests.splice(0, requests.length, ...structuredClone(initial.requests)); rules.splice(0, rules.length, ...structuredClone(initial.rules)); events.splice(0, events.length, ...structuredClone(initial.events)); }
+export function resetLifecycle() { projectMaterialReaders.clear(); roundOwnerReaders.clear(); models.splice(0, models.length, ...structuredClone(initial.models)); projects.splice(0, projects.length, ...structuredClone(initial.projects)); rounds.splice(0, rounds.length, ...structuredClone(initial.rounds)); requests.splice(0, requests.length, ...structuredClone(initial.requests)); rules.splice(0, rules.length, ...structuredClone(initial.rules)); events.splice(0, events.length, ...structuredClone(initial.events)); }
 
 /** Each conformance request gets independent targets; no successful write consumes another test's baseline row. */
-export function stageLifecycleFixture(options: { withoutProject?: boolean; noOpenRound?: boolean; cancelled?: boolean; cancelledRequest?: boolean; unclaimedProfile?: string; materialReaders?: readonly RoleId[] } = {}) {
+export function stageLifecycleFixture(options: { withoutProject?: boolean; noOpenRound?: boolean; cancelled?: boolean; cancelledRequest?: boolean; unclaimedProfile?: string; materialReaders?: readonly RoleId[]; roundOwnerReaders?: readonly RoleId[] } = {}) {
   const modelId = crypto.randomUUID(), projectId = crypto.randomUUID(), roundId = crypto.randomUUID(), requestId = crypto.randomUUID();
   const m = { ...structuredClone(models[0]!), id: modelId, code: `SYNTH-${modelId.slice(0, 8)}`, project: options.withoutProject ? null : { projectId, stage: options.cancelled ? 'cancelled' : 'alpha', latestRound: null }, validation: 'none', pendingRequests: 0 };
   models.push(m);
@@ -84,6 +97,7 @@ export function stageLifecycleFixture(options: { withoutProject?: boolean; noOpe
   const p = { ...structuredClone(projects[0]!), id: projectId, modelId, softwareId: null, version: '1', stage: options.cancelled ? 'cancelled' : 'alpha', nextStages: options.cancelled ? [] : ['beta', 'cancelled'], reopenTo: options.cancelled ? 'alpha' : null, gateTarget: options.cancelled ? null : 'beta', gate: { latest: null }, openRound: options.noOpenRound || options.cancelled ? null : { id: roundId, seq: 1 } };
   projects.push(p);
   if (options.materialReaders) projectMaterialReaders.set(projectId, options.materialReaders);
+  if (options.roundOwnerReaders) roundOwnerReaders.set(roundOwnerKey(roundOwner(p)), options.roundOwnerReaders);
   if (options.noOpenRound || options.cancelled) return { modelId, projectId, roundId, requestId };
   const r = { ...structuredClone(rounds[0]!), id: roundId, projectId, seq: 1, version: '1', stage: 'alpha', status: 'open', gateDecisions: [] };
   rounds.push({ ...r, ...roundOwner(p) });

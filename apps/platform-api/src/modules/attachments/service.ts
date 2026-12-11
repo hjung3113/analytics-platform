@@ -467,13 +467,24 @@ export function createAttachmentsService(deps: AttachmentsServiceDeps) {
     admission: AttachmentReadAdmission,
     read?: { streamOwner: 'reader' },
   ) => async (signal: AbortSignal): Promise<Readable | null> => {
-    const run = deps.transactionUntil?.(signal);
-    const admit = (tx?: Tx) => gate.admit(row, admission, signal, tx);
-    if (admission.via === 'worker') await admission.withLease(run ?? runTransaction, admit);
-    else if (run) await run(admit);
-    else await admit();
+    const run = deps.transactionUntil?.(signal) ?? runTransaction;
+    const admit = async (tx: Tx) => {
+      signal.throwIfAborted();
+      // The archive UPDATE takes a conflicting lock. Hold this lock through the audit commit only.
+      const { rows: [active] } = await tx.execute<{ storage_key: string }>(sql`
+        select storage_key from voc.voc_attachments
+         where id = ${row.id} and parent_kind = ${row.parent_kind} and parent_id = ${row.parent_id}
+           and storage_key like ${`${admission.actor.workspace_id}/%`} and archived_at is null
+         for share
+      `);
+      if (!active) return null;
+      await gate.admit(row, admission, signal, tx);
+      return active.storage_key;
+    };
+    const storageKey = admission.via === 'worker' ? await admission.withLease(run, admit) : await run(admit);
     signal.throwIfAborted();
-    return (await getStoredObject(row.storage_key, { signal, ...read }))?.stream ?? null;
+    if (!storageKey) return null;
+    return (await getStoredObject(storageKey, { signal, ...read }))?.stream ?? null;
   };
 
   // ── downloadAttachment — PLAN-22 C4a ────────────────────────────────────

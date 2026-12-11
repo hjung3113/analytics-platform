@@ -293,10 +293,15 @@ export interface ProjectEventRow {
   reason: string | null;
 }
 
-/** The history of one project, newest first (`seq desc`). */
+type ProjectEventPageRow = { total: number } & ({ id: null } | (
+  Omit<ProjectEventRow, 'seq' | 'actor'> & { visible_seq: number; actor_id: string; actor_name: string | null }
+));
+
+/** Visible history of one project, newest first, with ordinals assigned before paging. */
 export async function listProjectEvents(tx: Tx, workspaceId: string, q: EventQuery, viewer: Viewer): Promise<Page<ProjectEventRow>> {
   const e = developmentEvents;
-  const actor = alias(actors, 'event_actor');
+  const actorAlias = 'event_actor';
+  const actor = alias(actors, actorAlias);
   const where = and(eq(e.workspaceId, workspaceId), eq(e.projectId, q.projectId), projectVisibleSql(viewer, ref(e.projectId)),
     sql`((${e.before}->>'softwareId') is null or ${visibleSoftwareSql(viewer, sql`(${ref(e.before)}->>'softwareId')::uuid`)})`,
     sql`((${e.after}->>'softwareId') is null or ${visibleSoftwareSql(viewer, sql`(${ref(e.after)}->>'softwareId')::uuid`)})`,
@@ -307,32 +312,41 @@ export async function listProjectEvents(tx: Tx, workspaceId: string, q: EventQue
       where event_gd.workspace_id = ${e.workspaceId} and event_r.project_id = ${e.projectId}
         and event_gd.id::text = ${e.after}->>'gateDecisionId' and ${roundVisibleSql(viewer, sql`event_r.id`)}
     ))`,
-    sql`(${e.kind} <> 'round_logs_opened' or exists (
+    sql`(${e.kind} not in ('round_logs_opened', 'round_log_file_deleted') or exists (
       select 1 from log_lifecycle.validation_round logs_round
       where logs_round.workspace_id = ${ref(e.workspaceId)} and logs_round.project_id = ${ref(e.projectId)}
         and logs_round.id::text = ${ref(e.after)}->>'roundId' and ${roundVisibleSql(viewer, sql`logs_round.id`)}
     ))`);
-  const rows = await tx
-    .select({ event: e, actorName: actor.displayName })
-    .from(e)
-    .leftJoin(actor, and(eq(actor.id, e.actorId), eq(actor.workspaceId, e.workspaceId)))
-    .where(where)
-    .orderBy(desc(e.seq))
-    .limit(q.pageSize)
-    .offset(q.page * q.pageSize);
-  const [totalRow] = await tx.select({ n: count() }).from(e).where(where);
+  // The page and count share one visibility evaluation, including the statement-time grant deadline.
+  const { rows } = await tx.execute<ProjectEventPageRow>(sql`
+    with visible as materialized (
+      select ${e.id}, ${e.seq}, ${e.kind}, ${e.actorId}, ${e.at}, ${e.before}, ${e.after}, ${e.reason},
+        ${actor.displayName} as actor_name, (row_number() over (order by ${e.seq}))::int as visible_seq
+      from ${e}
+      left join ${actors} as ${sql.identifier(actorAlias)} on ${actor.id} = ${e.actorId} and ${actor.workspaceId} = ${e.workspaceId}
+      where ${where}
+    ), totals as (
+      select count(*)::int as total from visible
+    )
+    select totals.total, page.*
+    from totals
+    left join lateral (
+      select * from visible order by seq desc limit ${q.pageSize} offset ${q.page * q.pageSize}
+    ) page on true
+    order by page.seq desc
+  `);
   return {
-    total: Number(totalRow?.n ?? 0),
-    rows: rows.map(({ event, actorName }) => ({
+    total: rows[0]?.total ?? 0,
+    rows: rows.flatMap(event => event.id === null ? [] : [{
       id: event.id,
-      seq: event.seq,
+      seq: event.visible_seq,
       kind: event.kind,
-      actor: { id: event.actorId, displayName: actorName ?? '' },
+      actor: { id: event.actor_id, displayName: event.actor_name ?? '' },
       at: iso(event.at),
       before: event.before,
       after: event.after,
       reason: event.reason,
-    })),
+    }]),
   };
 }
 

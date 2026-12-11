@@ -1,4 +1,5 @@
 import type { RoundWorkspace } from '@ap/contract-schemas';
+import { roundLogFileRef, roundLogFileResult } from '@ap/contract-schemas/log-archive-inspector';
 import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
 
 import { executionAttempts as a, executionRequests as q, roundLogFiles as files, ruleResultEvidence as evidence, ruleResults as rules, vfReviewSnapshots } from '../../db/schema/log-lifecycle.js';
@@ -49,16 +50,19 @@ export async function readRoundWorkspace(tx: DrizzleTx, viewer: Viewer, projectI
     .where(and(eq(files.workspaceId, workspaceId), inArray(files.roundId, ids))).orderBy(asc(files.order));
   const successfulIds = [...succeeded.values()].map(attempt => attempt.id);
   const failures = successfulIds.length ? await tx.select({
-    attemptId: rules.attemptId, ruleId: rules.ruleId, fileRef: evidence.fileRef, count: sql<number>`count(*)::int`,
+    attemptId: rules.attemptId, ruleId: rules.ruleId, fileRef: evidence.fileRef, fileSha256: evidence.fileSha256,
+    count: sql<number>`count(*)::int`,
   }).from(rules)
     .innerJoin(evidence, and(eq(rules.workspaceId, evidence.workspaceId), eq(rules.id, evidence.ruleResultId)))
     .where(and(eq(rules.workspaceId, workspaceId), eq(rules.result, 'FAIL'), inArray(rules.attemptId, successfulIds)))
-    .groupBy(rules.attemptId, rules.ruleId, evidence.fileRef) : [];
-  const failureCounts = new Map<string, { byRule: Map<string, number>; byFile: Map<string, number>; total: number }>();
+    .groupBy(rules.attemptId, rules.ruleId, evidence.fileRef, evidence.fileSha256) : [];
+  const failureCounts = new Map<string, { byRule: Map<string, number>; byFile: Map<string, Set<string>>; total: number }>();
   for (const failure of failures) {
     const counts = failureCounts.get(failure.attemptId) ?? { byRule: new Map(), byFile: new Map(), total: 0 };
     counts.byRule.set(failure.ruleId, (counts.byRule.get(failure.ruleId) ?? 0) + failure.count);
-    counts.byFile.set(failure.fileRef, (counts.byFile.get(failure.fileRef) ?? 0) + failure.count);
+    const hashes = counts.byFile.get(failure.fileRef) ?? new Set<string>();
+    hashes.add(failure.fileSha256);
+    counts.byFile.set(failure.fileRef, hashes);
     counts.total += failure.count;
     failureCounts.set(failure.attemptId, counts);
   }
@@ -97,12 +101,9 @@ export async function readRoundWorkspace(tx: DrizzleTx, viewer: Viewer, projectI
     const comparable = previous?.seq === round.seq - 1;
     const previousCounts = comparable ? failuresFor(previous.id) : undefined;
     const rows = (filesByRound.get(round.id) ?? []).map((row): RoundWorkspace['rounds'][number]['roundLogFiles']['rows'][number] => {
-      const fileRef = `${row.attachmentId}#${row.entryName}`;
-      const failed = counts?.byFile.get(fileRef) ?? 0;
-      let result: RoundWorkspace['rounds'][number]['roundLogFiles']['rows'][number]['result'] = 'unconfirmed';
-      if (failed) result = 'fail';
-      else if (success?.verdict === 'pass') result = 'pass';
-      else if (!latest?.hasEnded) result = 'pending';
+      const fileRef = roundLogFileRef(row.attachmentId, row.entryName);
+      const cited = counts?.byFile.get(fileRef)?.has(row.contentSha256) ?? false;
+      const result = roundLogFileResult(success ?? (latest?.hasEnded ? { verdict: null } : undefined), cited);
       return {
         seq: row.order, fileRef, entryName: row.entryName, attachmentId: row.attachmentId, contentSha256: row.contentSha256,
         lineCount: row.lineCount, byteCount: row.byteCount, result,

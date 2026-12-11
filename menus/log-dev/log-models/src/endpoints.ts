@@ -1,6 +1,6 @@
 import type { ProjectMaterials } from '@ap/feature-screens/operator-screens/log-lifecycle';
 import type { TipTapDoc } from '@ap/ui';
-import type { FilePreviewRequest, FilePreviewWindow, RoundLogInspectRow, RowReferenceRead } from '@ap/contracts';
+import type { FilePreviewRequest, FilePreviewWindow, RoundLogFileList, RoundLogInspectRow, RowReferenceRead } from '@ap/contracts';
 import type { ValidationIssueDetail as LegacyIssueDetail, ValidationIssueState } from '@ap/feature-screens/operator-screens/log-lifecycle';
 /** logLifecycle menu-dispatch mirror. Stable IDs only; no sample locations or excerpts enter URL state. */
 import { defineAction, defineEndpoint, menuPermission, ROUND_WORKSPACE_ID, ROUND_WORKSPACE_PARAMS, type RoundWorkspace, type RoundWorkspaceRequest, ROUND_LOG_ENTRY_PREVIEW_ID, ROUND_LOG_ENTRY_PREVIEW_PARAMS, type RoundLogEntryPreview, type RoundLogEntryPreviewRequest, type ActionSpec, type EndpointSpec } from '@ap/contracts';
@@ -39,6 +39,11 @@ endpoints.roundLogInspect = defineEndpoint<Params, { rows: RoundLogInspectRow[] 
   id: 'logLifecycle.roundLogInspect', menuId: 'log-models', permission: ROUND_MANAGE,
   requiresScope: false, context: {}, kinds: [], mergeTimeDomain: false, paramKeys: { attachmentIds: true },
 });
+const roundLogFiles = defineEndpoint<Params, RoundLogFileList | null>({
+  id: 'logLifecycle.roundLogFiles', menuId: 'log-models', permission: 'platform:view',
+  requiresScope: false, context: {}, kinds: [], mergeTimeDomain: false, paramKeys: { roundId: true },
+});
+endpoints.roundLogFiles = roundLogFiles;
 const vfReviewItems = defineEndpoint<Params, unknown>({
   id: 'logLifecycle.vfReviewItems', menuId: 'log-model-round', permission: 'platform:view', requiresScope: false,
   context: {}, kinds: [], mergeTimeDomain: false,
@@ -61,7 +66,20 @@ export const roundWorkspaceEndpoint = defineEndpoint<RoundWorkspaceRequest, Roun
 const actionInputs: Record<string, string[]> = {
   projectCreate: ['modelId', 'softwareId', 'kind', 'ownerActorId', 'targetDate'], projectSetStage: ['id', 'toStage', 'reason'], projectReopen: ['id', 'reason'], projectUpdate: ['id', 'ownerActorId', 'targetDate', 'softwareId'], roundOpen: ['projectId', 'sampleSet', 'logUploads', 'note'], roundClose: ['id'], requestCreate: ['roundId', 'priority', 'immediate', 'engineProfileRef', 'maxAttempts'], requestCancel: ['id', 'reason'], requestRestore: ['id'], gateDecide: ['roundId', 'targetStage', 'decision', 'reason', 'exception'],
 };
-export const actions: Record<string, ActionSpec<Params, Record<string, unknown>>> = Object.fromEntries(Object.entries(actionInputs).map(([name, input]) => [name, defineAction<Params, Record<string, unknown>>({ id: `logLifecycle.${name}`, menuId: name.startsWith('request') ? 'log-validation-requests' : 'log-models', permission: name === 'gateDecide' ? GATE_DECIDE : name.startsWith('project') ? PROJECT_MANAGE : ROUND_MANAGE, requiresScope: false, inputKeys: keys(input), concurrency: ['projectCreate', 'roundOpen', 'requestCreate'].includes(name) ? 'none' : 'version', invalidates: Object.values(endpoints).filter(e => e.id !== 'logLifecycle.excerpt' && (name === 'roundOpen' || e.id !== 'logLifecycle.roundLogInspect') && e.menuId === (name.startsWith('request') ? 'log-validation-requests' : 'log-models')) })]));
+export const actions: Record<string, ActionSpec<Params, Record<string, unknown>>> = Object.fromEntries(
+  Object.entries(actionInputs).map(([name, input]) => {
+    const menuId = name.startsWith('request') ? 'log-validation-requests' : 'log-models';
+    const reads = Object.values(endpoints).filter(e => e.menuId === menuId && e.id !== 'logLifecycle.excerpt'
+      && (name === 'roundOpen' || e.id !== 'logLifecycle.roundLogInspect'));
+    return [name, defineAction<Params, Record<string, unknown>>({
+      id: `logLifecycle.${name}`, menuId,
+      permission: name === 'gateDecide' ? GATE_DECIDE : name.startsWith('project') ? PROJECT_MANAGE : ROUND_MANAGE,
+      requiresScope: false, inputKeys: keys(input),
+      concurrency: ['projectCreate', 'roundOpen', 'requestCreate'].includes(name) ? 'none' : 'version',
+      invalidates: name === 'roundOpen' ? [...reads, roundWorkspaceEndpoint] : reads,
+    })];
+  }),
+);
 /** Human validation record writes (#1808 N2): concurrency `none`, invalidating only the four discussion reads. */
 const issueInputs: Record<string, string[]> = {
   validationIssueRegister: ['projectId', 'firstRoundId', 'title', 'body', 'expected', 'actual', 'repro'], validationIssueComment: ['issueId', 'body', 'bodyRichContent', 'correctsCommentId', 'references'], validationIssueCorrect: ['issueId', 'field', 'body', 'correctsEventId'],
@@ -73,6 +91,11 @@ export function endpointNamed(name: string): EndpointSpec<Params, unknown> {
   if (spec === undefined) throw new Error(`log-models has no read endpoint ${name}`);
   return spec;
 }
+actions.roundLogFileDelete = defineAction<Params, Record<string, unknown>>({
+  id: 'logLifecycle.roundLogFileDelete', menuId: 'log-models', permission: 'console:access',
+  requiresScope: false, concurrency: 'none', inputKeys: keys(['attachmentId', 'reason']),
+  invalidates: [roundLogFiles, endpointNamed('projectEvents'), roundLogEntryPreviewEndpoint, roundWorkspaceEndpoint],
+});
 const issueReads = ['validationIssues', 'validationIssueDetail', 'validationIssueActivity', 'roundDiscussion'].map(endpointNamed);
 for (const [name, input] of Object.entries(issueInputs)) actions[name] = defineAction<Params, Record<string, unknown>>({ id: `logLifecycle.${name}`, menuId: 'log-models', permission: name.startsWith('validationIssueLink') ? ISSUE_LINK : ISSUE_CONTRIBUTE, requiresScope: false, inputKeys: keys(input), concurrency: 'none', invalidates: issueReads });
 export const validationIssueAttachFiles = defineAction<Params, Record<string, unknown>>({
@@ -93,11 +116,11 @@ endpoints.projectMaterials = projectMaterials;
 export { PROJECT_MATERIALS_PER_ATTACH, PROJECT_MATERIAL_UPLOAD_PROFILE, projectMaterialDeleteReason, reasonNamesFile, type ProjectMaterial, type ProjectMaterials } from '@ap/feature-screens/operator-screens/log-lifecycle';
 actions.projectMaterialAttach = defineAction<Params, Record<string, unknown>>({
   id: 'logLifecycle.projectMaterialAttach', menuId: 'log-models', permission: ROUND_MANAGE,
-  requiresScope: false, concurrency: 'none', inputKeys: keys(['projectId', 'attachmentIds']), invalidates: [projectMaterials],
+  requiresScope: false, concurrency: 'none', inputKeys: keys(['projectId', 'attachmentIds']), invalidates: [projectMaterials, roundWorkspaceEndpoint],
 });
 actions.projectMaterialDelete = defineAction<Params, Record<string, unknown>>({
   id: 'logLifecycle.projectMaterialDelete', menuId: 'log-models', permission: 'console:access',
-  requiresScope: false, concurrency: 'none', inputKeys: keys(['projectId', 'attachmentId', 'reason']), invalidates: [projectMaterials],
+  requiresScope: false, concurrency: 'none', inputKeys: keys(['projectId', 'attachmentId', 'reason']), invalidates: [projectMaterials, roundWorkspaceEndpoint],
 });
 /** The state change: `version` concurrency on the issue's `stateVersion` (last transition seq, "0" before the first). */
 actions.validationIssueChangeState = defineAction<Params, Record<string, unknown>>({

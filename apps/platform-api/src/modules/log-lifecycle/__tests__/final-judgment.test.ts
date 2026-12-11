@@ -126,3 +126,14 @@ describe('worker services open no transaction of their own (#3431)', () => {
     expect(source).toMatch(/workerWrite\(/);
   });
 });
+
+it.each([
+  ['roundLogFileDelete', ['roundLogFiles', 'projectEvents', 'roundLogEntryPreview', 'roundWorkspace']],
+  ['roundOpen', ['roundWorkspace']],
+  ['projectMaterialAttach', ['projectMaterials', 'roundWorkspace']],
+  ['projectMaterialDelete', ['projectMaterials', 'roundWorkspace']],
+] as const)('declares every affected read for logLifecycle.%s', (action, endpoints) => {
+  const { actions } = logLifecycleContribution({ db: {}, checkService: {} } as never);
+  const declaration = actions?.find(({ spec }) => spec.id === `logLifecycle.${action}`);
+  expect(declaration?.spec.invalidates).toEqual(expect.arrayContaining(endpoints.map(endpoint => `logLifecycle.${endpoint}`)));
+});

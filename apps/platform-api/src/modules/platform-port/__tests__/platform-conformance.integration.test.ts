@@ -241,6 +241,7 @@ const MENU_PARAMS: Record<string, Record<string, unknown>> = {
   'logLifecycle.rounds': { projectId: NO_ROW },
   'logLifecycle.roundDetail': { roundId: NO_ROW },
   'logLifecycle.roundLogEntryPreview': { roundId: NO_ROW, fileRef: `${NO_ROW_2}#received.gz`, line: 1, limit: 1 },
+  'logLifecycle.roundLogFiles': { roundId: NO_ROW },
   'logLifecycle.roundLogInspect': { attachmentIds: [NO_ROW] },
   'logLifecycle.projectMaterials': { projectId: NO_ROW },
   'logLifecycle.roundWorkspace': { projectId: NO_ROW },

@@ -4,7 +4,7 @@ Owns the development project of a model, its append-only history and its validat
 
 ## Invariants
 
-Quoted sections below are in the API contract.
+Quoted sections are in the API contract.
 
 - **CPLLC-13** · `apps/platform-api/src/modules/log-lifecycle/domain/vf-human-input.ts` · Changing VF decision text or secret-text validation also affects the VF repository claim parser — update shared vectors first and compare rules against the pinned VF commit · check: `packages/sdk/contract-schemas/fixtures/vf-apply-reason-vectors.json`
 - **CPLLC-14** · `apps/platform-api/src/modules/log-lifecycle` · Changing stored rationale, observed text or vendor text also affects both retention and `excerptDelete` via `erase_excerpts` — check coverage under ADR-0185 decision 11 · check: `apps/platform-api/src/modules/log-lifecycle/__tests__/vf-recommendation-erase.integration.test.ts`
@@ -29,8 +29,8 @@ Quoted sections below are in the API contract.
 - Keep the hierarchy's missing/moved/foreign outcome aligned with the menu Source's `HierarchyFailure('deleted')`.
 
 - Keep `VALIDATION_ISSUE_LIMITS` and SQL checks aligned, and mirror the issue-transition table in its DB guard.
-- Lock project, then Round, then owner access. Lock the project for both a citing comment and file deletion. Share citation validation and file-delete reason rules with Item comments/files (LKN-08/09), and tombstone archived files through the Attachments barrel. Shared secret checks: [LKN-05](../log-knowledge/AGENTS.md#invariants).
-- **LLC-17** Link issue uploads and record file history atomically through Attachments. Use ATT-12/14/15 for audit, preview and erasure. Received logs: ATT-16.
+- Lock project, then Round, then owner access. Lock the project for both a citing comment and file deletion. Share citation validation and file-delete reason rules with Item comments/files (LKN-08/09), and tombstone archived files through the Attachments barrel. Secret checks: [LKN-05](../log-knowledge/AGENTS.md#invariants).
+- **LLC-17** Link issue uploads and file history atomically through Attachments (ATT-12/14/15). For log reads, deletion and replay, see “Received Round logs” and ATT-16.
 - **LLC-18** Use `vfDecisionReason` for all claim-bound reasons, including auto decisions. Recheck on apply creation and delivery. Retire an invalid frozen apply once and coordinate vectors with VF (CPLLC-13).
 
 ### VF review

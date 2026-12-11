@@ -106,7 +106,9 @@ export {
   type LogArchiveEntry, type LogArchiveInspection, type LogArchiveRefusal,
 } from './adapter/log-archive.js';
 export { ROUND_LOG_MAX_FILES, ROUND_LOG_MAX_COMPRESSED_BYTES, LOG_ARCHIVE_TOTAL_MAX_BYTES,
-  roundLogBudgetCutoff, roundLogFiles, roundLogRefusal, roundLogSampleSet, roundLogUpload, type RoundLogInspectRow, type RoundLogUpload } from './adapter/log-archive.js';
+  roundLogBudgetCutoff, roundLogFileRef, roundLogFileResult, roundLogFiles, roundLogRefusal, roundLogSampleSet, roundLogUpload,
+  type RoundLogFile, type RoundLogFileDeleteInput, type RoundLogFileDeleteReceipt, type RoundLogFileList, type RoundLogFileResult,
+  type RoundLogInspectRow, type RoundLogUpload } from './adapter/log-archive.js';
 export { inspectArchiveBytes, openInspectedArchiveEntry } from './adapter/log-archive-inspector.js';
 export { ROUND_LOG_ENTRY_PREVIEW_ID, ROUND_LOG_ENTRY_PREVIEW_INVALID, ROUND_LOG_ENTRY_PREVIEW_PARAMS,
   ROUND_LOG_PREVIEW_REFUSALS,

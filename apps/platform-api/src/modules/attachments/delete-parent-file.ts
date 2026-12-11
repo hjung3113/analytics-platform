@@ -7,6 +7,7 @@ import { eraseLinkedAttachment, type EraseLinkedAttachmentInput } from './repo.j
 const audit = createAuditService();
 const auditByParent = {
   validation_issue: { eventType: 'lifecycle.validation_issue.file_deleted', summary: 'validation issue file deleted' },
+  validation_round_log: { eventType: 'lifecycle.round.log_file_deleted', summary: 'received Round log archive deleted' },
   development_project: { eventType: 'lifecycle.project.material_deleted', summary: 'development project material deleted' },
   knowledge_item: { eventType: 'knowledge.item.file_deleted', summary: 'Knowledge Item file deleted' },
 } as const;
@@ -36,7 +37,7 @@ export async function deleteParentFile(
     workspace_id: input.workspaceId,
     actor_id: input.actorId,
     event_type: eventType,
-    subject_type: input.parentKind,
+    subject_type: input.parentKind === 'validation_round_log' ? 'validation_round' : input.parentKind,
     subject_id: input.parentId,
     summary,
     detail: { attachmentId: file.id, eventId },

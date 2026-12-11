@@ -1,10 +1,13 @@
-import { cleanup, render, screen } from '@testing-library/react';
+import { gzipSync } from 'node:zlib';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { expect, it } from 'vitest';
 import { LoadingBlock, StateMessage } from '@ap/components';
-import { I18nProvider, pathFor, useMenuQuery, usePlatform } from '@ap/kernel';
+import { I18nProvider, pathFor, PlatformProvider, useMenuAction, useMenuQuery, usePlatform } from '@ap/kernel';
 import { Callout } from '@ap/ui';
-import { MOCK_ENDPOINTS } from '../../dev/mock-assembly';
+import { createMockAdapter, getRole, setRole } from '@ap/mock-server';
+import { MOCK_ACTIONS, MOCK_ENDPOINTS, MOCK_WRITE_SAMPLES } from '../../dev/mock-assembly';
+import { EQUIPMENT_AXES } from '../../equipmentAxes';
 import { registry } from '../../menus';
 import { knownFailures } from './endpoint-outcomes.known-failures';
 import { cutoffFailureKey, isApprovedFailureKey } from './endpoint-outcomes.release-cutoff';
@@ -267,4 +270,62 @@ it.each([
   const readPanel = tabPresent ? menu.panels?.find(({ id }) => id === 'table') : undefined;
   await expect(mount(menu, address, { readPanel })).rejects.toThrow(`hw-time / table (원본 표) at ${url}: ${reason}`);
   if (tabPresent) expect(screen.getByRole('tab', { name: '원본 표' })).toHaveAttribute('aria-selected', 'true');
+});
+
+it('refreshes the mounted Round workspace and entry preview after deleting the archive', async () => {
+  const previousRole = getRole();
+  setRole('admin');
+  try {
+    const roundOpen = MOCK_WRITE_SAMPLES.find(samples => samples['logLifecycle.roundOpen'])!['logLifecycle.roundOpen']!;
+    const { projectId } = roundOpen();
+    const adapter = createMockAdapter({
+      endpoints: MOCK_ENDPOINTS, actions: MOCK_ACTIONS, registry, permissions: registry.permissions, latency: 0,
+    });
+    const upload = await adapter.uploadFile!({
+      file: new Blob([new Uint8Array(gzipSync('received row\n'))]),
+      name: 'received.gz', profile: 'log-archive', idempotencyKey: crypto.randomUUID(),
+    });
+    expect(upload.outcome).toBe('ok');
+    const attachmentId = upload.data!.id;
+    const opened = await adapter.menuAction({
+      action: 'logLifecycle.roundOpen', input: { projectId, logUploads: { attachmentIds: [attachmentId] } },
+      context: {}, idempotencyKey: crypto.randomUUID(),
+    });
+    expect(opened.outcome).toBe('ok');
+    const { roundId } = opened.data as { roundId: string };
+    const spec = (name: string) => MOCK_ENDPOINTS.find(({ spec }) => spec.id === `logLifecycle.${name}`)!.spec;
+    const workspace = spec('roundWorkspace');
+    const preview = spec('roundLogEntryPreview');
+    const remove = MOCK_ACTIONS.find(({ spec }) => spec.id === 'logLifecycle.roundLogFileDelete')!.spec;
+    const params = { roundId, fileRef: `${attachmentId}#received.gz`, line: 1, limit: 1 };
+
+    function Consumer() {
+      const work = useMenuQuery(workspace, { projectId }).response?.data;
+      const entry = useMenuQuery(preview, params).response;
+      const action = useMenuAction(remove);
+      return <>
+        <div>{JSON.stringify(work?.rounds[0].roundLogFiles.rows[0].deleted)}</div>
+        <div>{entry?.data?.rows[0].cells[0] ?? entry?.message}</div>
+        <button type="button" onClick={() => void action.run({ attachmentId, reason: 'Duplicate archive' })}>Delete archive</button>
+      </>;
+    }
+
+    render(<I18nProvider><PlatformProvider registry={registry} equipmentAxes={EQUIPMENT_AXES} adapter={adapter}><Consumer /></PlatformProvider></I18nProvider>);
+    expect(await screen.findByText('false')).toBeVisible();
+    expect(await screen.findByText('received row')).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: 'Delete archive' }));
+    await waitFor(() => {
+      expect(screen.getByText('true')).toBeVisible();
+      expect(screen.getByText('preview.not_found')).toBeVisible();
+      expect(screen.queryByText('received row')).toBeNull();
+    });
+  } finally {
+    cleanup();
+    setRole(previousRole);
+  }
+});
+
+it.each(['roundOpen', 'projectMaterialAttach', 'projectMaterialDelete'])('invalidates the Round workspace on %s', action => {
+  const declaration = MOCK_ACTIONS.find(({ spec }) => spec.id === `logLifecycle.${action}`);
+  expect(declaration?.spec.invalidates.map(endpoint => endpoint.id)).toContain('logLifecycle.roundWorkspace');
 });

@@ -29,6 +29,8 @@ export type MockAction<I, T> = {
    * acting role's permissions. Without it only `spec.permission` is judged.
    */
   authorize?: (args: { input: I; can(permission: string): boolean }) => boolean;
+  /** Rechecks object visibility for an existing replay receipt. A hidden target answers `not_found`. */
+  isReplayTargetVisible?: (args: Pick<ActionInput<I>, 'input' | 'actor'>) => boolean;
   /** Value check the allow-list cannot express; returns field errors (empty = valid). Runs after the replay check. */
   validate?: (input: I) => readonly FieldError[];
   /** Applies the write and returns the new data and version. The handler owns its domain audit, like the real server:
@@ -162,7 +164,11 @@ export async function serveAction(
     return shape('input cannot be canonicalized');
   }
   const stored = store.get(`${actor}\n${key.toLowerCase()}`);
-  if (stored) return stored.hash === hash ? { ...structuredClone(stored.response), replayed: true } : shape('idempotency_key_reuse');
+  if (stored) {
+    if (stored.hash !== hash) return shape('idempotency_key_reuse');
+    if (action.isReplayTargetVisible && !action.isReplayTargetVisible({ input: req.input, actor })) return answer('not_found');
+    return { ...structuredClone(stored.response), replayed: true };
+  }
 
   const unexpectedFields = Object.keys(req.input).filter(k => !Object.prototype.hasOwnProperty.call(spec.inputKeys, k));
   if (unexpectedFields.length > 0) return answer('invalid', { fieldErrors: unexpectedFields.map(k => ({ path: [k], code: 'unexpected_field' })) });

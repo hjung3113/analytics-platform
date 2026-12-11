@@ -21,6 +21,11 @@ export function setConformanceProjectFilesToDelete(files: readonly { projectId: 
   conformanceProjectFilesToDelete = [...files];
 }
 
+let conformanceRoundArchives: string[] = [];
+export function setConformanceRoundArchives(ids: readonly string[]): void {
+  conformanceRoundArchives = [...ids];
+}
+
 // #1447 lifecycle actions are stateful; stage fresh mock-only targets for each conformance request.
 const lifecycleSamples: Record<string, () => Record<string, unknown>> = {
   projectCreate: () => ({ modelId: stageLifecycleFixture({ withoutProject: true }).modelId, kind: 'new', ownerActorId: 'admin' }),
@@ -28,6 +33,11 @@ const lifecycleSamples: Record<string, () => Record<string, unknown>> = {
     const uploadId = conformanceProjectUploads.shift();
     if (uploadId === undefined) throw new Error('Conformance project uploads must be staged before sampling projectMaterialAttach');
     return { projectId: stageLifecycleFixture().projectId, attachmentIds: [uploadId] };
+  },
+  roundLogFileDelete: () => {
+    const attachmentId = conformanceRoundArchives.shift();
+    if (attachmentId === undefined) throw new Error('Conformance Round logs must be linked before sampling roundLogFileDelete');
+    return { attachmentId, reason: 'Superseded copy' };
   },
   projectMaterialDelete: () => {
     const file = conformanceProjectFilesToDelete.shift();
