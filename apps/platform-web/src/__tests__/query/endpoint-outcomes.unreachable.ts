@@ -49,7 +49,7 @@ export const unreachableEndpointGroups = [
     ids: ['logLifecycle.projectMaterials', 'logLifecycle.roundLogFiles'],
   },
   {
-    reason: 'Archive inspection runs after uploading received logs, an interaction outside the default survey walk.',
+    reason: 'The workspace and registration wizard inspect staged archives after interactive upload or draft restoration. The default survey walk does neither.',
     ids: ['logLifecycle.roundLogInspect'],
   },
   {

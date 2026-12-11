@@ -21,6 +21,35 @@ const searchField = () => screen.getByRole('textbox', { name: 'SW 버전' });
 
 afterEach(() => { cleanup(); vi.useRealTimers(); });
 
+it.each([undefined, 'outside', 'inside'] as const)('keeps a separate keyboard clear action with placement %s', async clearPlacement => {
+  const user = userEvent.setup();
+  const onChange = vi.fn();
+  mount({ value: release, onChange, clearPlacement });
+  const trigger = field();
+  const clear = screen.getByRole('button', { name: '제어 SW 선택 해제' });
+  expect(trigger.parentElement).toBe(clear.parentElement);
+  expect(trigger).toHaveClass('w-full');
+  if (clearPlacement === 'inside') {
+    expect(trigger.parentElement).toHaveClass('relative');
+    expect(clear).toHaveClass('absolute', 'end-1');
+    expect(trigger).toHaveClass('grid', 'grid-cols-[minmax(0,1fr)_auto_calc(var(--spacing)*8)]');
+  } else {
+    expect(trigger.parentElement).toHaveClass('grid-cols-[minmax(0,1fr)_auto]', 'gap-1.5');
+    expect(clear).not.toHaveClass('absolute');
+    expect(trigger).toHaveClass('flex');
+  }
+
+  trigger.focus();
+  await user.tab();
+  expect(clear).toHaveFocus();
+  await user.keyboard('{Enter}');
+  expect(onChange).toHaveBeenCalledExactlyOnceWith(null);
+  expect(trigger).toHaveFocus();
+  expect(clear).not.toBeInTheDocument();
+  expect(trigger).toHaveClass('w-full');
+  expect(trigger).toHaveClass('flex');
+});
+
 it.each([[undefined, '항목 선택'], ['SW 버전 선택', 'SW 버전 선택']])('shows the empty-state text of the box (placeholder=%s)', (placeholder, shown) => {
   mount({ placeholder });
   expect(field()).toHaveTextContent(shown);

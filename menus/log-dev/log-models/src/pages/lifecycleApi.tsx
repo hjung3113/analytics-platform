@@ -24,7 +24,7 @@ function OutcomeName({ response }: { response: ApiResponse<unknown> }) { return 
 function useRead<T>(name: string, params: Params, enabled = true, readKey?: string): IssueRead<T> {
   const { pageParam, route } = usePlatform();
   const { lang } = useI18n();
-  const listRead = name === 'models' && route?.menu.id === 'log-models';
+  const listRead = name === 'models' && route?.menu.id === 'log-models' && !pageParam('register');
   const modelId = listRead ? pageParam('modelId') : null;
   const projected = listRead ? { ...params, filters: [
     ...((params.filters ?? []) as { id: string; op: string; value?: string[] }[]).map(f => f.id === 'processes' && f.value?.includes('none') ? { id: 'processes', op: 'isEmpty' } : f),

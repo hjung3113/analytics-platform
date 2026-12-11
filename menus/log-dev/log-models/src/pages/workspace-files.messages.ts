@@ -1,5 +1,7 @@
+import { projectText } from '@ap/feature-screens/operator-screens/log-lifecycle';
+
 export const workspaceFilesText = {
-  materials: { ko: '자료', en: 'Materials' },
+  materials: projectText.materials,
   noMaterials: { ko: '올린 자료가 없습니다.', en: 'No materials uploaded.' },
   materialDrop: { ko: '자료 파일 끌어 놓기', en: 'Drop material files' },
   materialHint: { ko: '문서·표·그림·PDF · 파일당 32 MB', en: 'Documents, tables, images, PDF · 32 MB per file' },
@@ -27,6 +29,27 @@ export const workspaceFilesText = {
   remove: { ko: '삭제', en: 'Delete' },
   materialDelete: { ko: '삭제 사유를 입력하세요.', en: 'Enter the reason for deleting the file.' },
 } as const;
+
+export type AttachmentKind = 'documents' | 'logs';
+
+const sharedRefusals = {
+  not_found: { ko: '올린 파일을 사용할 수 없습니다. 다시 올려 주세요.', en: 'The upload is unavailable. Upload the file again.' },
+  forbidden: { ko: '이 파일을 사용할 권한이 없습니다.', en: 'You do not have permission to use this file.' },
+  not_unlinked: { ko: '이미 연결된 파일입니다.', en: 'The file is already linked.' },
+} as const;
+const logRefusals = {
+  wrong_profile: { ko: '받은 로그로 올린 압축 파일을 선택해 주세요.', en: 'Select an archive uploaded as received logs.' },
+  too_large: { ko: '압축 파일 크기 한도를 넘었습니다.', en: 'The archive exceeds the file size limit.' },
+  log_total_too_large: workspaceFilesText.batchOverLimit,
+} as const;
+const invalidDocument = { ko: '파일을 연결할 수 없습니다. 이미 연결됐거나 올린 파일을 사용할 수 없습니다.', en: 'The file is already linked or the upload is unavailable.' };
+
+export function fileRefusalText(kind: AttachmentKind, code: string | undefined) {
+  if (code && Object.hasOwn(sharedRefusals, code)) return sharedRefusals[code as keyof typeof sharedRefusals];
+  if (kind === 'documents') return invalidDocument;
+  if (code && Object.hasOwn(logRefusals, code)) return logRefusals[code as keyof typeof logRefusals];
+  return workspaceFilesText.archiveRefused;
+}
 
 export const workspaceSendText = {
   recipient: { ko: '받는 사람', en: 'Recipient' },
