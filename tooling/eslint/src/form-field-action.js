@@ -23,7 +23,7 @@ function horizontalRowWords(node) {
   if (typeof text !== 'string') return null;
 
   const words = classWords(text);
-  if (!words.includes('flex') && !words.includes('inline-flex')) return null;
+  if (!words.some(word => /^!?(?:inline-)?flex!?$/.test(word))) return null;
   if (words.some(word => word.includes('[') || nonRowUtility.test(utility(word)))) return null;
   return words;
 }
@@ -108,11 +108,14 @@ export default {
         // Bottom alignment can be correct for group actions beside other controls.
         const bottomAligned = buttons.length === children.length - 1
           && words.some(word => utility(word) === 'items-end');
+        const wraps = words.includes('flex-wrap');
 
         for (const button of buttons) {
           const buttonBranches = conditionalBranches(button, row);
           if ([...fieldBranches].some(([branch, arm]) => buttonBranches.has(branch) && buttonBranches.get(branch) !== arm)) continue;
-          const hasOffset = bottomAligned || buttonClassWords(classExpression(button)).some(word => {
+          const buttonWords = buttonClassWords(classExpression(button));
+          if (wraps && buttonWords.includes('basis-full')) continue;
+          const hasOffset = bottomAligned || buttonWords.some(word => {
             const name = utility(word);
             return name === 'self-end' || (spacingOffset.test(name) && !zeroOffset.test(name));
           });
