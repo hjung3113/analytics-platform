@@ -119,6 +119,7 @@ export function BatchActionBar<Row, Request>({
   const action = actions.length === 1 ? actions[0] : actions.find(item => item.id === draft?.actionId);
   const reason = draft?.actionId === action?.id ? draft?.reason ?? '' : '';
   const reasonError = action?.reason === 'required' && draft?.actionId === action.id && draft.showReasonError && !reason.trim();
+  const focusReason = reasonError || (actions.length > 1 && action?.reason === 'optional' && draft?.actionId === action.id);
   const byId = new Map(rows.map(row => [getRowId(row), row]));
   const selection = new Map(selectedIds.map(id => {
     const row = byId.get(id);
@@ -144,7 +145,7 @@ export function BatchActionBar<Row, Request>({
     const { succeeded, failures } = summarize(active.wait.records);
     if (succeeded > 0 || failures.length > 0) active.onLeaveDuringWait(succeeded, failures);
   }, []);
-  useLayoutEffect(() => { if (reasonError) reasonInput.current?.focus(); }, [reasonError, action?.id]);
+  useLayoutEffect(() => { if (focusReason) reasonInput.current?.focus(); }, [focusReason, action?.id]);
 
   function press(target: BatchAction<Row, Request>) {
     const current = target.id === action?.id;
@@ -237,22 +238,28 @@ export function BatchActionBar<Row, Request>({
     const selectedCount = [...earlier.keys()].filter(id => selection.has(id)).length;
     return [{ target, records: earlier, selectedCount }];
   });
+  const actionButtons = <div className="flex flex-wrap items-center gap-2">
+    {actions.map(target => <Button key={target.id} type="button" size="toolbar" variant={target.tone === 'danger' ? 'destructive' : 'secondary'}
+      disabled={pending || displayedSelectionCount === 0} onClick={() => press(target)}>
+      {typeof target.label === 'function' ? target.label(displayedSelectionCount) : target.label}
+    </Button>)}
+    {onClear && <Button type="button" variant="ghost" size="toolbar" disabled={phase.kind === 'running'} onClick={clear}>{t('clear')}</Button>}
+  </div>;
+  const reasonErrorId = `${reasonId}-error`;
   return <div className={hasSelection || report || earlierConfirmations.length > 0 ? 'space-y-2 border border-border-subtle bg-surface-card p-3' : undefined}>
-    {hasSelection && <div className="flex flex-wrap items-end gap-2" aria-busy={pending}>
+    {hasSelection && <div className="flex flex-wrap items-start gap-2" aria-busy={pending}>
       <span className="flex h-8 items-center text-sm font-medium tabular">{t('selected', { count: displayedSelectionCount })}</span>
-      {action && action.reason !== 'forbidden' && <FormField id={reasonId} label={t('reason')} required={action.reason === 'required'} requiredMark="text" requiredText={t('required')}>
-        {control => <Input {...control} ref={reasonInput} inputSize="toolbar" maxLength={action.reasonMaxLength} value={reason} disabled={pending}
-          aria-invalid={reasonError || undefined} aria-describedby={reasonError ? `${reasonId}-error` : undefined}
-          onChange={event => setDraft({ actionId: action.id, reason: event.target.value, showReasonError: Boolean(reasonError && !event.target.value.trim()) })} />}
-      </FormField>}
-      {actions.map(target => <Button key={target.id} type="button" size="toolbar" variant={target.tone === 'danger' ? 'destructive' : 'secondary'}
-        disabled={pending || displayedSelectionCount === 0} onClick={() => press(target)}>
-        {typeof target.label === 'function' ? target.label(displayedSelectionCount) : target.label}
-      </Button>)}
-      {onClear && <Button type="button" variant="ghost" size="toolbar" disabled={phase.kind === 'running'} onClick={clear}>{t('clear')}</Button>}
-      <p id={`${reasonId}-error`} aria-live="polite" className={reasonError ? 'flex h-8 items-center text-xs text-text-danger-label' : 'sr-only'}>
-        {reasonError && t('reasonRequired')}
-      </p>
+      <div className="flex min-w-0 flex-col gap-1.5">
+        {action && action.reason !== 'forbidden' ? <FormField id={reasonId} label={t('reason')} required={action.reason === 'required'} requiredMark="text" requiredText={t('required')}
+          action={actionButtons} {...(reasonError ? { describedBy: reasonErrorId } : {})}>
+          {control => <Input {...control} ref={reasonInput} inputSize="toolbar" maxLength={action.reasonMaxLength} value={reason} disabled={pending}
+            aria-invalid={reasonError || undefined}
+            onChange={event => setDraft({ actionId: action.id, reason: event.target.value, showReasonError: Boolean(reasonError && !event.target.value.trim()) })} />}
+        </FormField> : actionButtons}
+        <p id={reasonErrorId} aria-live="polite" className={reasonError ? 'text-xs text-text-danger-label break-keep' : 'sr-only'}>
+          {reasonError && t('reasonRequired')}
+        </p>
+      </div>
     </div>}
     <p role="status" aria-live="polite" className={pending || report ? 'text-sm' : 'sr-only'}>
       {phase.kind === 'running' && t('running')}

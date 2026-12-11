@@ -138,6 +138,18 @@ describe('BatchActionBar', () => {
     expect(field).toHaveFocus();
     expect(run).not.toHaveBeenCalled();
   });
+
+  it('moves focus to the optional reason when a batch action reveals it', () => {
+    const run = vi.fn().mockResolvedValue(ok);
+    render(<BatchActionBar rows={rows} selectedIds={['0']} getRowId={row => row.id} getRowLabel={row => row.name}
+      actions={['Revoke', 'Remove'].map(label => ({ id: label, label, reason: 'optional', ...actionCallbacks(run) }))}
+      onRowsSucceeded={vi.fn()} />, { wrapper: I18nProvider });
+    const button = screen.getByRole('button', { name: 'Revoke' });
+    button.focus();
+    fireEvent.click(button);
+    expect(screen.getByRole('textbox')).toHaveFocus();
+    expect(run).not.toHaveBeenCalled();
+  });
 });
 
 it.each(['clear selection', 'unmount'])('queues visible names at a 429 and cancels on %s', async stop => {

@@ -193,6 +193,12 @@ const rows: Row[] = [
   { file: 'packages/sdk/ui/src/x.ts', code: `export { isDevelopment } from './utils/isDevelopment';`, rule: '' },
   { file: 'packages/sdk/ui/src/utils/x.test.ts', code: `import { isDevelopment } from './isDevelopment'; export const dev = isDevelopment();`, rule: '' },
   { file: 'menus/bravo/metrics/src/x.tsx', code: `import { isDevelopment } from '@ap/ui'; export const dev = isDevelopment();`, rule: '' },
+  { file: MENU, code: 'export const A = () => <div className="flex flex-wrap items-start gap-2"><FormField>{control => <Input {...control} />}</FormField><Button className="mt-6" /></div>;', rule: 'ap/form-field-action' },
+  { file: 'packages/sdk/components/src/x.tsx', code: 'export const A = () => <div className="flex items-end">{show && <FormField />}<Button /></div>;', rule: 'ap/form-field-action' },
+  { file: MENU, code: 'export const A = () => <div className="inline-flex"><FormField /><Button className="self-end" /></div>;', rule: 'ap/form-field-action' },
+  { file: MENU, code: 'export const A = () => <div className="flex"><FormField /><button className="pt-4" /></div>;', rule: 'ap/form-field-action' },
+  { file: MENU, code: 'export const A = () => <div className="flex flex-col gap-2"><FormField /><Button className="self-end" /></div>;', rule: '' },
+  { file: MENU, code: 'export const A = () => <section className="mt-2 flex gap-2"><FormField action={<Button />} /></section>;', rule: '' },
   // #2215: a text field's Enter handler goes through useImeEnterGuard().isComposingEnter (ui, components, shell, menu, app).
   { file: 'packages/sdk/ui/src/x.tsx', code: 'export const A = () => <input onKeyDown={e => { if (e.key === \'Enter\') go(); }} />;', rule: 'ap/ime-enter-guard', token: 'confirms a Korean composition' },
   { file: 'packages/sdk/ui/src/x.tsx', code: 'export function A() { function down(e) { switch (e.key) { case \'Enter\': go(); } } return <input onKeyDown={down} />; }', rule: 'ap/ime-enter-guard', token: 'confirms a Korean composition' },
