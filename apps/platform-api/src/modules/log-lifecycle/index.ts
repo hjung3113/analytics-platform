@@ -1,4 +1,5 @@
 import { roundLogEntryPreviewEndpoint } from './round-log-entry-preview.js';
+import { roundLogFileDeleteAction } from './round-log-file-delete.js';
 import { roundLogInspectEndpoint } from './round-log-inspect.js';
 import { projectMaterialActions } from './project-material-actions.js';
 import { vfReviewEndpoint } from './vf-review-endpoint.js';
@@ -34,6 +35,7 @@ export function logLifecycleContribution(deps: LogLifecycleContributionDeps): Me
       ...projectActions(deps), ...roundActions(deps), ...requestActions(deps), ...gateActions(deps),
       ...validationIssueActions(deps),
       ...projectMaterialActions(deps),
+      roundLogFileDeleteAction(deps),
       vfItemDecisionAction(deps),
       ...vfItemIssueActions(deps),
       ...vfFollowupActions(deps),

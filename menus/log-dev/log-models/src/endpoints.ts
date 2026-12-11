@@ -1,6 +1,6 @@
 import type { ProjectMaterials } from '@ap/feature-screens/operator-screens/log-lifecycle';
 import type { TipTapDoc } from '@ap/ui';
-import type { FilePreviewRequest, FilePreviewWindow, RoundLogInspectRow, RowReferenceRead } from '@ap/contracts';
+import type { FilePreviewRequest, FilePreviewWindow, RoundLogFileList, RoundLogInspectRow, RowReferenceRead } from '@ap/contracts';
 import type { ValidationIssueDetail as LegacyIssueDetail, ValidationIssueState } from '@ap/feature-screens/operator-screens/log-lifecycle';
 /** logLifecycle menu-dispatch mirror. Stable IDs only; no sample locations or excerpts enter URL state. */
 import { defineAction, defineEndpoint, menuPermission, ROUND_WORKSPACE_ID, ROUND_WORKSPACE_PARAMS, type RoundWorkspace, type RoundWorkspaceRequest, ROUND_LOG_ENTRY_PREVIEW_ID, ROUND_LOG_ENTRY_PREVIEW_PARAMS, type RoundLogEntryPreview, type RoundLogEntryPreviewRequest, type ActionSpec, type EndpointSpec } from '@ap/contracts';
@@ -39,6 +39,11 @@ endpoints.roundLogInspect = defineEndpoint<Params, { rows: RoundLogInspectRow[] 
   id: 'logLifecycle.roundLogInspect', menuId: 'log-models', permission: ROUND_MANAGE,
   requiresScope: false, context: {}, kinds: [], mergeTimeDomain: false, paramKeys: { attachmentIds: true },
 });
+const roundLogFiles = defineEndpoint<Params, RoundLogFileList | null>({
+  id: 'logLifecycle.roundLogFiles', menuId: 'log-models', permission: 'platform:view',
+  requiresScope: false, context: {}, kinds: [], mergeTimeDomain: false, paramKeys: { roundId: true },
+});
+endpoints.roundLogFiles = roundLogFiles;
 const vfReviewItems = defineEndpoint<Params, unknown>({
   id: 'logLifecycle.vfReviewItems', menuId: 'log-model-round', permission: 'platform:view', requiresScope: false,
   context: {}, kinds: [], mergeTimeDomain: false,
@@ -73,6 +78,11 @@ export function endpointNamed(name: string): EndpointSpec<Params, unknown> {
   if (spec === undefined) throw new Error(`log-models has no read endpoint ${name}`);
   return spec;
 }
+actions.roundLogFileDelete = defineAction<Params, Record<string, unknown>>({
+  id: 'logLifecycle.roundLogFileDelete', menuId: 'log-models', permission: 'console:access',
+  requiresScope: false, concurrency: 'none', inputKeys: keys(['attachmentId', 'reason']),
+  invalidates: [roundLogFiles, endpointNamed('projectEvents')],
+});
 const issueReads = ['validationIssues', 'validationIssueDetail', 'validationIssueActivity', 'roundDiscussion'].map(endpointNamed);
 for (const [name, input] of Object.entries(issueInputs)) actions[name] = defineAction<Params, Record<string, unknown>>({ id: `logLifecycle.${name}`, menuId: 'log-models', permission: name.startsWith('validationIssueLink') ? ISSUE_LINK : ISSUE_CONTRIBUTE, requiresScope: false, inputKeys: keys(input), concurrency: 'none', invalidates: issueReads });
 export const validationIssueAttachFiles = defineAction<Params, Record<string, unknown>>({

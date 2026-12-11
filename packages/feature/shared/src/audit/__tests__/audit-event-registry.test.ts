@@ -158,6 +158,7 @@ const EXPECTED_AUDIT_EVENT_TYPES = [
   'lifecycle.project.created',
   'lifecycle.project.materials_attached',
   'lifecycle.project.material_deleted',
+  'lifecycle.round.log_file_deleted',
   'lifecycle.project.updated',
   'lifecycle.project.stage_changed',
   'lifecycle.project.cancelled',

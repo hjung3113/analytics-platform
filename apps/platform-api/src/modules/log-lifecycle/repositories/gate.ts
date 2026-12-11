@@ -34,8 +34,8 @@ export async function latestRoundId(tx: Tx, workspaceId: string, projectId: stri
   return row?.id ?? null;
 }
 
-/** Gate changes the project, but authority belongs to its immutable Round owner, not the current project SW. */
-export async function lockGateProject(tx: Tx, workspaceId: string, projectId: string, roundId: string, viewer: Viewer) {
+/** Serialize a Round-owned project event under the project lock and stabilize the Round owner access. */
+export async function lockRoundProject(tx: Tx, workspaceId: string, projectId: string, roundId: string, viewer: Viewer) {
   const [project] = await tx.select().from(developmentProjects)
     .where(and(eq(developmentProjects.workspaceId, workspaceId), eq(developmentProjects.id, projectId),
       sql`exists (select 1 from log_lifecycle.validation_round gate_r where gate_r.workspace_id = ${workspaceId}::uuid and gate_r.project_id = ${projectId}::uuid and gate_r.id = ${roundId}::uuid and ${roundVisibleSql(viewer, sql`gate_r.id`)})`))

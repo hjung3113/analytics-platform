@@ -1,4 +1,4 @@
-import { ROUND_LOG_ENTRY_PREVIEW_INVALID, ROUND_LOG_PREVIEW_REFUSALS, parseRoundLogFileRef, validRoundLogPreviewParams, type ColumnFilter, type FieldError, type PageSort } from '@ap/contracts';
+import { isRecord, ROUND_LOG_ENTRY_PREVIEW_INVALID, ROUND_LOG_PREVIEW_REFUSALS, parseRoundLogFileRef, validRoundLogPreviewParams, type ColumnFilter, type FieldError, type PageSort } from '@ap/contracts';
 import { inspectStagedRoundLogs, defineMockAction, defineMockAsyncEndpoint, defineMockEndpoint, mockFilePreview, mockPreviewParamsError, previewClaimedLogEntry, MockRequestError, MockActionInvalid, personRef, type AnyMockAction, type AnyMockEndpoint, type RoleId } from '@ap/mock-server';
 import { actions, endpoints, issueAttachmentPreviewEndpoint, roundLogEntryPreviewEndpoint, roundWorkspaceEndpoint, isUuid, isDiagnosticProducer, isDiagnosticItemKey, type Project, type RoundDetail } from '../endpoints';
 import { ATTEMPT_ID, LIFECYCLE_PEOPLE, OPINION_ATTEMPT_ID, events, excerptReaders, excerpts, findMaterialProject, models, projects, requests, roundOwner, rounds, rules, type StoredRound, resetLifecycle as resetFixtures } from './fixtures';
@@ -9,11 +9,14 @@ import { readDiagnostics } from './diagnostics';
 import { catalogSoftwareLabel, findCatalogSoftware, roundSoftwareLabel } from './software';
 import { readHierarchy, validateHierarchy } from './hierarchy';
 import { handleVfCommand, handleVfIssueCommand, isVfCommand, isVfIssueCommand, readVfReview, resetVfReview, validateVfIssueCommand, validateVfRead, vfIssueVersion } from './vf-review/model';
-import { mockRoundLogContents, roundLogIdErrors, roundLogOpenErrors } from './round-logs';
+import {
+  mockRoundLogDeleteTargetVisible, deleteMockRoundLog, mockRoundLogContents, mockRoundLogDeleted, readMockRoundLogs, resetReceivedLogs,
+  roundLogIdErrors, roundLogOpenErrors, storeMockRoundLogs, validateMockRoundLogDelete, visibleMockLogRound,
+} from './round-logs';
 import { mockRoundState, readMockRoundWorkspace } from './round-workspace';
 export { PROJECT_ID, ROUND_ID, REQUEST_ID, ATTEMPT_ID, fixtureId, logModelsPeople, stageLifecycleFixture } from './fixtures';
 export { stageValidationIssue } from './issues';
-export function resetLifecycle() { resetFixtures(); resetIssues(); resetVfReview(); resetProjectMaterials(); }
+export function resetLifecycle() { resetFixtures(); resetIssues(); resetVfReview(); resetProjectMaterials(); resetReceivedLogs(); }
 
 type Params = Record<string, unknown>;
 function page<T>(rows: T[], params: Params) { const start = Number(params.page ?? 0) * Number(params.pageSize ?? 25); return { rows: rows.slice(start, start + Number(params.pageSize ?? 25)), total: rows.length }; }
@@ -99,6 +102,7 @@ function read(name: string, p: Params, actor: RoleId): unknown {
     return page(rows, p);
   }
   if (name === 'roundLogInspect') return inspectStagedRoundLogs(actor, (p.attachmentIds as string[]).map(id => id.toLowerCase()));
+  if (name === 'roundLogFiles') return readMockRoundLogs(p.roundId, actor);
   if (name === 'projectMaterials') {
     const project = findMaterialProject(String(p.projectId).toLowerCase(), actor);
     return project ? readProjectMaterials(project.id) : null;
@@ -110,7 +114,11 @@ function read(name: string, p: Params, actor: RoleId): unknown {
     return { ...project, softwareLabel };
   }
   if (name === 'rounds') return { rows: rounds.filter(r => r.projectId === p.projectId).sort((a,b) => b.seq - a.seq).map(r => ({ ...publicRound(r), sampleCount: r.sampleSet.files.length, ...mockRoundState(r).summary })) };
-  if (name === 'projectEvents') return page(events.filter(e => e.projectId === p.projectId).reverse(), p);
+  if (name === 'projectEvents') {
+    const visibleEvents = events.filter(e => e.projectId === p.projectId
+      && (!['round_logs_opened', 'round_log_file_deleted'].includes(e.kind) || (isRecord(e.after) && visibleMockLogRound(e.after.roundId, actor))));
+    return page(visibleEvents.map((event, index) => ({ ...event, seq: index + 1 })).reverse(), p);
+  }
   if (name === 'roundDetail') { const r = roundOf(p.roundId); return r ? { ...publicRound(r), gateAvailability: availability(r, actor) } : null; }
   if (name === 'roundEvidence') return roundOf(p.roundId) ? { rows: [] } : null;
   if (name === 'requests') {
@@ -184,7 +192,7 @@ export const logLifecycleMock: readonly AnyMockEndpoint[] = [
       const { roundId, fileRef, line, limit } = params;
       const round = roundOf(roundId.toLowerCase());
       const ref = parseRoundLogFileRef(fileRef);
-      if (!round?.hasReceivedLogs || !ref || !findMaterialProject(round.projectId, actor)) {
+      if (!round?.hasReceivedLogs || !ref || !findMaterialProject(round.projectId, actor) || mockRoundLogDeleted(round.id, ref.attachmentId)) {
         throw new MockRequestError('preview.not_found', 'ok');
       }
       const pinned = round.sampleSet.files.find(file => file.fileRef === `${ref.attachmentId}#${ref.entryName}`);
@@ -200,6 +208,7 @@ export const logLifecycleMock: readonly AnyMockEndpoint[] = [
     handle: ({ params, actor }) => readMockRoundWorkspace(params.projectId.toLowerCase(), actor),
   }),
   ...Object.entries(endpoints).map(([name, spec]) => defineMockEndpoint(spec, { mart: false, validate: ({ params }) => {
+  if (name === 'roundLogFiles') return typeof params.roundId === 'string' && isUuid(params.roundId) ? null : 'roundId must be a uuid string';
   if (name === 'roundLogInspect') return roundLogIdErrors(params.attachmentIds).length ? 'attachmentIds must contain 1–1000 distinct UUIDs' : null;
   if (name === 'vfReviewItems') return validateVfRead(params);
   if (name === 'hierarchy') return validateHierarchy(params);
@@ -219,10 +228,12 @@ const versionOf: Record<string, (input: Record<string, unknown>) => string | nul
   roundClose: input => roundOf(input.id)?.version ?? null,
 };
 export const logModelsActionsMock: readonly AnyMockAction[] = Object.entries(actions).map(([name, spec]) => defineMockAction(spec, {
+  ...(name === 'roundLogFileDelete' ? { isReplayTargetVisible: ({ input, actor }) => mockRoundLogDeleteTargetVisible(input, actor) } : {}),
   ...(name === 'validationIssueChangeState' ? { authorize: ({ input, can }) => mayChangeState(input, can) } : {}),
   version: ({ input }) => isVfIssueCommand(name) ? vfIssueVersion(name, input) : (versionOf[name] ?? (i => findProject(i.id)?.version ?? null))(input),
   validate: input => {
     if (name === 'roundOpen' && (input.logUploads !== undefined || input.sampleSet === undefined)) return roundLogOpenErrors(input);
+    if (name === 'roundLogFileDelete') return validateMockRoundLogDelete(input);
     if (isProjectMaterialAction(name)) return validateProjectMaterialAction(name, input);
     if (isVfIssueCommand(name)) return validateVfIssueCommand(name, input);
     if (ISSUE_ACTIONS.has(name)) return validateIssueAction(name, input);
@@ -233,6 +244,7 @@ export const logModelsActionsMock: readonly AnyMockAction[] = Object.entries(act
     return ['projectSetStage', 'projectReopen', 'gateDecide'].includes(name) && !String(input.reason ?? '').trim() ? [field('reason', 'required')] : [];
   },
   handle: ({ input, actor, idempotencyKey, ...uploads }) => {
+    if (name === 'roundLogFileDelete') return deleteMockRoundLog(input, actor);
     if (isProjectMaterialAction(name)) return writeProjectMaterials(name, input, actor, findMaterialProject(String(input.projectId).toLowerCase(), actor)?.id, uploads);
     if (isVfCommand(name)) return handleVfCommand(name, input, actor, idempotencyKey);
     if (isVfIssueCommand(name)) return handleVfIssueCommand(name, input, actor);
@@ -256,8 +268,9 @@ export const logModelsActionsMock: readonly AnyMockAction[] = Object.entries(act
       const sampleSet = received?.sampleSet ?? input.sampleSet as RoundDetail['sampleSet'];
       if (p.openRound) throw new MockActionInvalid([field('projectId', 'open_round_exists')]);
       const r: StoredRound = { ...structuredClone(rounds[0]!), ...roundOwner(p), id: crypto.randomUUID(), projectId: p.id, seq: Math.max(0, ...rounds.filter(r => r.projectId === p.id).map(r => r.seq)) + 1, stage: p.stage, status: 'open', gateDecisions: [], sampleSet, hasReceivedLogs: attachmentIds.length > 0, receivedEntries: received?.files ?? [], note: String(input.note ?? ''), createdAt: new Date().toISOString() };
-      if (attachmentIds.length) {
+      if (received) {
         uploads.claimUploads?.(attachmentIds);
+        storeMockRoundLogs(r.id, received.names);
         events.push({ id: crypto.randomUUID(), projectId: p.id, kind: 'round_logs_opened',
           actor: personRef(LIFECYCLE_PEOPLE, actor), at: r.createdAt, before: {},
           after: { roundId: r.id, roundSeq: r.seq, fileCount: sampleSet.files.length }, reason: null });
@@ -331,4 +344,4 @@ export const logModelsActionsMock: readonly AnyMockAction[] = Object.entries(act
 /** The generator-wired name of the endpoint mocks (tooling/gen-menu spreads `<group>Mock`). */
 export const logModelsMock = logLifecycleMock;
 
-export { logModelsWriteSamples, setConformanceIssueFilesToDelete, setConformanceIssueUploads, setConformanceProjectFilesToDelete, setConformanceProjectUploads } from './write-samples';
+export { logModelsWriteSamples, setConformanceIssueFilesToDelete, setConformanceIssueUploads, setConformanceProjectFilesToDelete, setConformanceProjectUploads, setConformanceRoundArchives } from './write-samples';

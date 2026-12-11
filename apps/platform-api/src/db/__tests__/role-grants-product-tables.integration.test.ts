@@ -294,6 +294,7 @@ const EXPECTED_GRANTS: Record<string, readonly DmlPrivilege[]> = {
   // Migration 0173 (#3933 e2): project material deletion tombstones are append-only (a trigger refuses UPDATE and DELETE).
   'log_lifecycle.project_material_deletion': ['SELECT', 'INSERT'],
   'log_lifecycle.round_log_file': ['SELECT', 'INSERT'],
+  'log_lifecycle.round_log_file_deletion': ['SELECT', 'INSERT'],
   'log_datasets.regression_suite': ['SELECT', 'INSERT'],
   'log_datasets.suite_run': ['SELECT', 'INSERT'],
   'log_datasets.suite_run_item': ['SELECT', 'INSERT'],

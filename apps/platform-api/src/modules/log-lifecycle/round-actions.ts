@@ -146,7 +146,7 @@ export function roundActions(deps: RoundActionDeps): MenuActionDeclaration[] {
       ['lifecycle.project', input.projectId],
       ['lifecycle.round', replayField(receipt, 'roundId')],
     ),
-    spec: { ...base('roundOpen', 'none'), invalidates: [...INVALIDATES, 'logLifecycle.roundLogInspect', 'logLifecycle.projectEvents'] },
+    spec: { ...base('roundOpen', 'none'), invalidates: [...INVALIDATES, 'logLifecycle.roundLogInspect', 'logLifecycle.roundLogFiles', 'logLifecycle.projectEvents'] },
     authorize,
     authorizeAtCommit: authorize,
     validate: (input) => validateLifecycleInput('roundOpen', input),

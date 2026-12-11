@@ -6,10 +6,11 @@ import { EQUIPMENT_AXES } from '../../equipmentAxes';
  */
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
+import { gzipSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
 import { ACTORS, createMockAddressStateServer, createLocalSavedViewStore, createLocalShareSnapshotStore, createMockAdapter, defineMockAction, EQUIPMENT, MENU_ID_PATTERN, getRole, jobsForEquipmentDay, setRole, USERS, type RoleId } from '@ap/mock-server';
 import { describeServerConformance, planServerConformance, type ConformanceCase, type ServerConformanceHarness } from '@ap/server-conformance';
-import { setConformanceDataFiles, setConformanceIssueFilesToDelete, setConformanceIssueUploads, setConformanceItemFilesToDelete, setConformanceProjectFilesToDelete, setConformanceProjectUploads, stagedImport, specFixture, setConformanceUpload, MOCK_ACTIONS, MOCK_AUDIT_EVENTS, MOCK_ENDPOINTS, MOCK_WRITE_SAMPLES } from '../../dev/mock-assembly';
+import { setConformanceDataFiles, setConformanceIssueFilesToDelete, setConformanceIssueUploads, setConformanceItemFilesToDelete, setConformanceProjectFilesToDelete, setConformanceProjectUploads, setConformanceRoundArchives, stagedImport, specFixture, setConformanceUpload, MOCK_ACTIONS, MOCK_AUDIT_EVENTS, MOCK_ENDPOINTS, MOCK_WRITE_SAMPLES } from '../../dev/mock-assembly';
 import { createRegistry, type MenuEntry } from '@ap/kernel';
 import { buildShareLink } from '@ap/kernel/host';
 import { createFakeSavedViewStore, createFakeShareSnapshotStore } from '@ap/kernel/testing';
@@ -159,6 +160,24 @@ const itemFiles = await stageAttachmentSamples('logKnowledge.itemAttachFiles', '
 const issueFiles = await stageAttachmentSamples('logLifecycle.validationIssueAttachFiles', 'issueId', setConformanceIssueUploads);
 const projectFiles = await stageAttachmentSamples('logLifecycle.projectMaterialAttach', 'projectId', setConformanceProjectUploads);
 setConformanceProjectFilesToDelete(projectFiles.deletes.map(({ parentId: projectId, attachmentId }) => ({ projectId, attachmentId })));
+const roundArchives = await asRole('admin', async () => {
+  const file = new Blob([new Uint8Array(gzipSync('Timestamp\tEvent\n2026-12-09\tStart\n'))]);
+  return Promise.all(Array.from({ length: filesPerAction + 1 }, async () => {
+    const upload = await adapter.uploadFile!({ file, name: 'conformance.gz', profile: 'log-archive', idempotencyKey: crypto.randomUUID() });
+    if (upload.outcome !== 'ok' || !upload.data) throw new Error(`Could not stage conformance Round archive: ${upload.outcome}`);
+    const attachmentId = upload.data.id;
+    const { projectId } = sampleOf('logLifecycle.roundOpen')();
+    const opened = await adapter.menuAction({
+      action: 'logLifecycle.roundOpen', context: {}, input: { projectId, logUploads: { attachmentIds: [attachmentId] } },
+      idempotencyKey: crypto.randomUUID(),
+    });
+    if (opened.outcome !== 'ok' || !opened.data) throw new Error(`Could not open conformance Round with logs: ${opened.outcome}`);
+    return { attachmentId, roundId: (opened.data as { roundId: string }).roundId };
+  }));
+});
+const [queryRound, ...deleteRounds] = roundArchives;
+PARAMS['logLifecycle.roundLogFiles'] = { roundId: queryRound!.roundId };
+setConformanceRoundArchives(deleteRounds.map(({ attachmentId }) => attachmentId));
 PARAMS['logLifecycle.projectMaterials'] = { projectId: projectFiles.preview.parentId };
 setConformanceItemFilesToDelete(itemFiles.deletes.map(({ parentId: id, attachmentId }) => ({ id, attachmentId })));
 setConformanceIssueFilesToDelete(issueFiles.deletes.map(({ parentId: issueId, attachmentId }) => ({ issueId, attachmentId })));

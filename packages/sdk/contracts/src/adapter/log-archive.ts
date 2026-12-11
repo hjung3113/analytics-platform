@@ -112,11 +112,30 @@ export function roundLogFiles(uploads: RoundLogUpload[]) {
     .map((entry, index) => ({ ...entry, order: index + 1 }));
 }
 
+export type RoundLogFileResult = 'pending' | 'pass' | 'fail' | 'unconfirmed';
+
+export type RoundLogFile = ReturnType<typeof roundLogFiles>[number] & {
+  fileRef: string;
+  result: RoundLogFileResult;
+};
+
+export type RoundLogFileList = { roundId: string; seq: number; rows: RoundLogFile[] };
+export type RoundLogFileDeleteInput = { attachmentId: string; reason: string };
+export type RoundLogFileDeleteReceipt = { attachmentId: string; eventId: string };
+
+export const roundLogFileRef = (attachmentId: string, entryName: string): string => `${attachmentId}#${entryName}`;
+
+export function roundLogFileResult(completed: { verdict: string | null } | undefined, citedByFailure: boolean): RoundLogFileResult {
+  if (!completed) return 'pending';
+  if (citedByFailure) return 'fail';
+  return completed.verdict === 'pass' ? 'pass' : 'unconfirmed';
+}
+
 export function roundLogSampleSet(files: ReturnType<typeof roundLogFiles>) {
   return {
     sourceOwner: 'platform-attachment',
     files: files.map(({ attachmentId, entryName, contentSha256, order }) => ({
-      fileRef: `${attachmentId}#${entryName}`, order, sha256: contentSha256,
+      fileRef: roundLogFileRef(attachmentId, entryName), order, sha256: contentSha256,
     })),
   };
 }

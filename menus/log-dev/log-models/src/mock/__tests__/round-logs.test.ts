@@ -3,6 +3,7 @@ import { KERNEL_PERMISSIONS } from '@ap/contracts';
 import { createMockAdapter, getRole, setRole } from '@ap/mock-server';
 import { afterEach, expect, it } from 'vitest';
 import { ROUND_MANAGE } from '../../endpoints';
+import { events } from '../fixtures';
 import { logLifecycleMock, logModelsActionsMock, resetLifecycle, stageLifecycleFixture } from '../index';
 
 const previous = getRole();
@@ -227,4 +228,109 @@ it('serves the workspace with pinned files and conceals a restricted project lik
   setRole('engineer');
   expect(await read(projectId)).toMatchObject({ outcome: 'ok', data: null });
   expect(await read(crypto.randomUUID())).toMatchObject({ outcome: 'ok', data: null });
+});
+
+it('lists active received entries and applies Round visibility and admin deletion in the mock', async () => {
+  setRole('admin');
+  const { projectId } = stageLifecycleFixture({ noOpenRound: true, materialReaders: ['admin'] });
+  const adapter = createMockAdapter({
+    endpoints: logLifecycleMock.filter(item => item.spec.menuId === 'log-models'),
+    actions: logModelsActionsMock.filter(item => ['logLifecycle.roundOpen', 'logLifecycle.roundLogFileDelete'].includes(item.spec.id)),
+    latency: 0,
+    registry: { menus: [{ id: 'log-models', permission: 'platform:view', requiresScope: false } as unknown as Parameters<typeof createMockAdapter>[0]['registry']['menus'][number]] },
+    permissions: [...KERNEL_PERMISSIONS, ROUND_MANAGE],
+  });
+  const upload = await adapter.uploadFile!({
+    file: new Blob([new Uint8Array(gzipSync('line\n'))]), name: 'sample.gz',
+    profile: 'log-archive', idempotencyKey: crypto.randomUUID(),
+  });
+  const attachmentId = upload.data!.id;
+  const act = (name: string, input: Record<string, unknown>) => adapter.menuAction({
+    action: `logLifecycle.${name}`, input, context: {}, idempotencyKey: crypto.randomUUID(),
+  });
+  const open = await act('roundOpen', { projectId, logUploads: { attachmentIds: [attachmentId] } });
+  expect(open.outcome).toBe('ok');
+  const { roundId } = open.data as { roundId: string };
+  const list = (id = roundId) => adapter.menuQuery({ endpoint: 'logLifecycle.roundLogFiles', params: { roundId: id }, context: {} });
+  const remove = (reason: unknown = 'Duplicate received data') => act('roundLogFileDelete', { attachmentId, reason });
+
+  expect(await list()).toMatchObject({ outcome: 'ok', data: { roundId, seq: 1, rows: [
+    { attachmentId, fileRef: `${attachmentId}#sample.gz`, entryName: 'sample.gz', order: 1, lineCount: 1, byteCount: 5, result: 'pending' },
+  ] } });
+  expect(await list(crypto.randomUUID())).toMatchObject({ outcome: 'ok', data: null });
+  setRole('engineer');
+  expect(await list()).toMatchObject({ outcome: 'ok', data: null });
+  expect(await remove()).toMatchObject({ outcome: 'forbidden' });
+  setRole('admin');
+  expect(await remove('sample.gz')).toMatchObject({ outcome: 'invalid', fieldErrors: [{ path: ['reason'], code: 'contains_file_name' }] });
+  expect(await remove()).toMatchObject({ outcome: 'ok', data: { attachmentId } });
+  expect(await list()).toMatchObject({ data: { rows: [] } });
+  expect(await adapter.menuQuery({
+    endpoint: 'logLifecycle.roundLogEntryPreview', params: { roundId, fileRef: `${attachmentId}#sample.gz`, line: 1, limit: 1 }, context: {},
+  })).toMatchObject({ outcome: 'ok', data: null, message: 'preview.not_found' });
+  expect(await adapter.menuQuery({
+    endpoint: 'logLifecycle.roundWorkspace', params: { projectId }, context: {},
+  })).toMatchObject({ outcome: 'ok', data: { rounds: [{ id: roundId, roundLogFiles: { rows: [{ attachmentId, deleted: true }] } }] } });
+  expect(await remove()).toMatchObject({ outcome: 'not_found' });
+});
+
+it('rechecks Round visibility on same-key delete replay and fresh delete and pages visible history', async () => {
+  setRole('admin');
+  const readers = ['admin'] as ('admin' | 'engineer')[];
+  const { projectId } = stageLifecycleFixture({ noOpenRound: true, materialReaders: readers });
+  const adapter = createMockAdapter({
+    endpoints: logLifecycleMock.filter(item => item.spec.menuId === 'log-models'),
+    actions: logModelsActionsMock.filter(item => ['logLifecycle.roundOpen', 'logLifecycle.roundLogFileDelete'].includes(item.spec.id)),
+    latency: 0,
+    registry: { menus: [{ id: 'log-models', permission: 'platform:view', requiresScope: false } as unknown as Parameters<typeof createMockAdapter>[0]['registry']['menus'][number]] },
+    permissions: [...KERNEL_PERMISSIONS, ROUND_MANAGE],
+  });
+  const upload = async (name: string) => {
+    const receipt = await adapter.uploadFile!({
+      file: new Blob([new Uint8Array(gzipSync('line\n'))]), name,
+      profile: 'log-archive', idempotencyKey: crypto.randomUUID(),
+    });
+    expect(receipt.outcome).toBe('ok');
+    return receipt.data!.id;
+  };
+  const first = await upload('first.gz');
+  const second = await upload('second.gz');
+  const visibleEvent = (kind: string) => ({
+    id: crypto.randomUUID(), projectId, kind, actor: { id: 'admin', displayName: 'Admin' },
+    at: '2026-11-07T00:30:00Z', before: null, after: null, reason: null,
+  });
+  const older = visibleEvent('created');
+  const newer = visibleEvent('target_changed');
+  events.push(older);
+  expect(await adapter.menuAction({
+    action: 'logLifecycle.roundOpen', input: { projectId, logUploads: { attachmentIds: [first, second] } },
+    context: {}, idempotencyKey: crypto.randomUUID(),
+  })).toMatchObject({ outcome: 'ok' });
+  const remove = (attachmentId: string, idempotencyKey = crypto.randomUUID()) => adapter.menuAction({
+    action: 'logLifecycle.roundLogFileDelete', input: { attachmentId, reason: 'Duplicate received data' },
+    context: {}, idempotencyKey,
+  });
+  const pageSize = 1;
+  const history = (page: number) => adapter.menuQuery({
+    endpoint: 'logLifecycle.projectEvents', params: { projectId, page, pageSize }, context: {},
+  });
+  const key = crypto.randomUUID();
+  const deleted = await remove(first, key);
+  expect(deleted).toMatchObject({ outcome: 'ok', data: { attachmentId: first } });
+  expect(await remove(first, key)).toMatchObject({ outcome: 'ok', replayed: true, data: deleted.data });
+  events.push(newer);
+
+  readers.splice(0, 1, 'engineer');
+  expect(await remove(first, key)).toMatchObject({ outcome: 'not_found', replayed: false, data: null });
+  expect(await remove(second)).toMatchObject({ outcome: 'not_found', data: null });
+  for (const [page, event] of [[0, newer], [1, older]] as const) {
+    const response = await history(page);
+    expect(response).toMatchObject({ outcome: 'ok', data: { total: 2, rows: [{ id: event.id }] } });
+    const { total, rows } = response.data as { total: number; rows: { seq: number }[] };
+    expect(rows.map(row => row.seq)).toEqual([total - page * pageSize]);
+  }
+
+  readers.push('admin');
+  expect(await history(1)).toMatchObject({ outcome: 'ok', data: { total: 4, rows: [{ kind: 'round_log_file_deleted', seq: 3 }] } });
+  expect(await remove(second)).toMatchObject({ outcome: 'ok', data: { attachmentId: second } });
 });

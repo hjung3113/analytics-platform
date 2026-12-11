@@ -36,7 +36,7 @@ const NOTE_MAX = 2000;
 const PROJECT_KINDS = "('new','redevelopment')";
 const STAGES = "('registered','kickoff','alpha','beta','completed','cancelled')";
 const OPEN_STAGES = "('registered','kickoff','alpha','beta')";
-const EVENT_KINDS = "('created','stage_changed','owner_changed','target_changed','cancelled','reopened','gate_decided','round_logs_opened')";
+const EVENT_KINDS = "('created','stage_changed','owner_changed','target_changed','cancelled','reopened','gate_decided','round_logs_opened','round_log_file_deleted')";
 const ROUND_STATUSES = "('open','closed')";
 
 export const developmentProjects = logLifecycleSchema.table(
@@ -226,6 +226,25 @@ export const roundLogFiles = logLifecycleSchema.table('round_log_file', {
     sql`${t.order} between 1 and 1000 and char_length(${t.entryName}) between 1 and 987
       and ${t.contentSha256} ~ '^[0-9a-f]{64}$' and ${t.byteCount} between 0 and 134217728
       and ${t.lineCount} between 0 and ${t.byteCount}`),
+}));
+
+/** Archive deletion preserves every entry and its evidence identity. */
+export const roundLogFileDeletions = logLifecycleSchema.table('round_log_file_deletion', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  workspaceId: uuid('workspace_id').notNull(),
+  roundId: uuid('round_id').notNull(),
+  attachmentId: uuid('attachment_id').notNull().references(() => vocAttachments.id),
+  actorId: uuid('actor_id').notNull().references(() => actors.id),
+  reason: text('reason').notNull(),
+  createdAt: timestamp('created_at', { withTimezone: true }).notNull().default(sql`clock_timestamp()`),
+}, (t) => ({
+  round: foreignKey({
+    name: 'round_log_file_deletion_round_fk',
+    columns: [t.workspaceId, t.roundId],
+    foreignColumns: [validationRounds.workspaceId, validationRounds.id],
+  }).onDelete('restrict'),
+  attachment: unique('round_log_file_deletion_attachment_uq').on(t.attachmentId),
+  reason: check('round_log_file_deletion_reason_check', sql`char_length(${t.reason}) between 1 and 500`),
 }));
 
 // Validation request queue (#1445 node d, design §3, ADR-0117). A request belongs to one round (round_id required); the

@@ -251,7 +251,9 @@ No severity, revalidation or external hand-off action is implemented; files are 
 
 `ProjectDetail`: `{ id, modelId, model: { code, name, vendorName } | null, softwareId, softwareLabel, kind, stage, owner: { id, displayName }, targetDate, nextStages[], reopenTo, openRound: { id, seq } | null, version, createdBy, createdAt, updatedBy, updatedAt }`. `nextStages` is what `projectSetStage` accepts now (never `completed`); `reopenTo` is where `projectReopen` would put the project (`null` = not reopenable). Node e adds `gateTarget` (the one stage the Gate may take the project to: the next step forward, `null` from `completed` and `cancelled`) and `gate: { latest, decidedOnLatestRound, decisionCount }` (`latest` = the newest Gate decision of any Round without its `basis`, `null` when the Gate never decided).
 
-`EventRow`: `{ id, seq, kind, actor: { id, displayName }, at, before, after, reason }`. `RoundSummary`: `{ id, projectId, seq, stage, status, sampleCount, validation, gateDecision, sampleManifestDigest, specPin, note, version, createdBy, createdAt, closedBy, closedAt }`. `RoundDetail` adds nullable `ownerModelId` and `ownerSoftwareId` and omits the list-only `sampleCount`, `validation` and `gateDecision`, and adds `sampleSet: { files: [{ fileRef, order, sha256 }] (by `order`), sourceOwner }` and `gateDecisions[]` (the Gate history, see [§Gate decision](#gate-decision-node-e-1446)); request/attempt sections are read through the existing paged `requests` and `requestDetail` endpoints. Node f adds `gateAvailability` (below). `specPin` is `{ revisionId, changeSetDigest }` or `null` (shown as 미고정: the model had no published revision when the round opened).
+`EventRow`: `{ id, seq, kind, actor: { id, displayName }, at, before, after, reason }`. `seq` is the 1-based ordinal of an event in the caller’s visible project history, assigned oldest first after visibility filtering and before offset pagination. Rows, ordinals and `total` use one visibility evaluation as of the query’s statement time. A page past the end has empty `rows` and retains the visible `total`. A hidden or unknown project returns `{ rows: [], total: 0 }`. Ordinals can change when access changes. Use `id` for event identity.
+
+`RoundSummary`: `{ id, projectId, seq, stage, status, sampleCount, validation, gateDecision, sampleManifestDigest, specPin, note, version, createdBy, createdAt, closedBy, closedAt }`. `RoundDetail` adds nullable `ownerModelId` and `ownerSoftwareId` and omits the list-only `sampleCount`, `validation` and `gateDecision`, and adds `sampleSet: { files: [{ fileRef, order, sha256 }] (by `order`), sourceOwner }` and `gateDecisions[]` (the Gate history, see [§Gate decision](#gate-decision-node-e-1446)); request/attempt sections are read through the existing paged `requests` and `requestDetail` endpoints. Node f adds `gateAvailability` (below). `specPin` is `{ revisionId, changeSetDigest }` or `null` (shown as 미고정: the model had no published revision when the round opened).
 
 ### Hierarchy (#1449)
 
@@ -630,7 +632,7 @@ The list returns metadata only. Each admitted byte read through `GET /attachment
 
 ## Received Round logs (#3933)
 
-Contract for [ADR-0184](../../../adr/0184-received-logs-stored-as-archive-attachments.md) and the [workspace design §15](../../../design/features/log-lifecycle/README.md#15-받은-로그와-개발-건-작업-공간-3933). **Implemented in e1a:** archive staging and inspection, opening with `logUploads`, and audited archive download by Round viewers. **Planned for e1b:** per-file result reads and admin deletion, split out to stay within the implementation size budget. Resume e1b after e1a lands. **Implemented in j:** audited entry preview by file and line. **Implemented in f:** lease-bound worker file reads and the development workspace projection.
+Contract for [ADR-0184](../../../adr/0184-received-logs-stored-as-archive-attachments.md) and the [workspace design §15](../../../design/features/log-lifecycle/README.md#15-받은-로그와-개발-건-작업-공간-3933). Implemented server operations cover archive staging, opening, listing, downloading and admin deletion. The server also provides audited entry preview, lease-bound worker file reads and the development workspace projection.
 
 ### Intake
 
@@ -642,7 +644,9 @@ Upload profile `log-archive`: extensions `.gz`, `.zip`, 32 MiB per file (`UPLOAD
 | --- | --- | --- |
 | `logLifecycle.roundLogInspect` (`lifecycle.round.manage`) | `{ attachmentIds: uuid[] }`: unlinked `log-archive` uploads of the caller | `{ rows: [{ attachmentId, fileName, archiveSha256, ok, entries: [{ entryName, contentSha256, lineCount, byteCount, order }], error: { path, code } or null, totals: { files, bytes, inflatedBytes } }] }`. Returns one row per requested ID in input order. A refused row has `ok: false`, `fileName: null`, `archiveSha256: null`, `entries: []`, `totals: null` and an indexed `error`. A valid row has `ok: true`, its entry order from the archive, and `error: null`. A batch budget failure uses `log_total_too_large`. |
 | `logLifecycle.roundLogEntryPreview` (`platform:view`, session and Round visibility) | `{ roundId, fileRef, line, limit }`. `fileRef` is the pinned `attachmentId#entryName`, `line` is the one-based first physical line, and `limit` is 1–500. | `{ fileRef, sha256, lineCount, rows: [{ row, cells }], nextFrom, truncated: { columns, cells }, encodingReplaced }`. `sha256` hashes the selected entry's inflated bytes. `lineCount` comes from the Round manifest. Send `nextFrom` as `line` for the next window. `null` indicates the last window. |
-| `logLifecycle.roundLogFiles` (planned, Round visibility) | `{ roundId }` | `{ roundId, seq, rows: [{ seq, fileRef, entryName, attachmentId, contentSha256, lineCount, byteCount, result: 'pending' \| 'pass' \| 'fail' \| 'unconfirmed', deleted: boolean, change: { failDelta: number } or null }] }`, name order. `result` is derived from the latest `succeeded` attempt's `rule_result_evidence` (ADR-0184 decision 10); `change` is the rule-level `FAIL` evidence count delta against the previous Round of the project (`null` for the first Round). |
+| `logLifecycle.roundLogFiles` (`platform:view`) | `{ roundId }` | `{ roundId, seq, rows: [{ order, fileRef, entryName, attachmentId, contentSha256, lineCount, byteCount, result }] }` in stored entry order. A visible Round with no active entries has `rows: []`. Missing, hidden and other-Workspace Rounds return `ok` with `data: null`. |
+
+The list and archive downloader use the same immutable Round ownership rule. The list reads visibility, active attachments and results in one read-only `REPEATABLE READ` snapshot. `contentSha256` and `byteCount` describe the inflated entry. The most recent successful attempt is ordered by end time, start time and ID. A `FAIL` result whose normalized evidence matches this entry's `fileRef` and content hash yields `fail` (실패). Other entries yield `pass` (통과) when that attempt's verdict is `pass`, or `unconfirmed` (미확인). With no successful attempt, a failed or expired attempt yields `unconfirmed`. With no finished attempt, the result is `pending` (대기).
 
 The preview envelope returns `ok` with `data: null` and `preview.not_found` for an unknown entry, missing bytes, an inactive attachment or a hidden Round. Only a caller authorized by the attachment's Round read gate receives `error` and `preview.line_out_of_range` for a line beyond the pinned count. An invalid request returns `error` and `invalid round log entry preview params`. Invalid archive integrity returns `error` and `preview.unsupported`, and preview size or deadline violations return `too_large` or `timeout` with `preview.too_large` or `preview.timeout`. All refusals carry `data: null`.
 
@@ -657,13 +661,13 @@ Inspect and open judge the Round budget from the stored entry counts, compressed
 | Action | `input` | Concurrency |
 | --- | --- | --- |
 | `logLifecycle.roundOpen` (extended) | `projectId`, exactly one of `sampleSet` or `logUploads` (`{ attachmentIds: uuid[] }`, 1–1000), `note?` | none (`idempotencyKey`) |
-| `logLifecycle.roundLogFileDelete` (planned, admin, session only) | `attachmentId`, `reason` (1–500) | none |
+| `logLifecycle.roundLogFileDelete` (session with `console:access`) | `attachmentId`, `reason` (1–500) | none |
 
 With `logUploads` the dispatcher checks replay under the idempotency lock before the handler reads project or attachment rows. The server locks the visible project and checks its stage, locks the caller’s Workspace attachments by ascending UUID, and checks staging eligibility and batch totals from the stored metadata. It builds `sample_set` server-side (`fileRef` = `attachmentId#entryName`, `sha256` = entry `contentSha256`, `sourceOwner` = `platform-attachment`, order = name order of all entries across the uploads), writes the `round_log_file` rows and links the attachments with parent kind `validation_round_log` in one transaction with the existing `lifecycle.round.opened` audit and a `round_logs_opened` development event. Staging expiry uses the database wall clock after the attachment lock wait. The replay receipt commits in the same transaction. The `round_logs_opened` event records `{ roundId, roundSeq, fileCount }`. The project history applies immutable Round visibility before paging or counting these events. One refused upload refuses the whole call and opens nothing. Existing Round rules apply unchanged (`projectId: project_not_open | open_round_exists | not_found`, immutable `sample_set`). Sending both `sampleSet` and `logUploads`, or neither, is `malformed`.
 
 `requestCreate` accepts an open Round with received logs. The claim contains the pinned sample list and manifest digest, and the lease holder reads the entries through the worker file route.
 
-Delete keeps the `round_log_file` rows and marks the attachment archived with an erase request (tombstone, the ADR-0182 `deleteParentFile` path). There is no detach and no automatic expiry.
+`roundLogFileDelete` resolves the attachment to its visible Round and takes that Round's project lock. It archives the whole uploaded archive, so all of its entries disappear from `roundLogFiles` and a new download returns 404. In the same transaction it queues byte erasure, records the trimmed reason in `round_log_file_deletion`, appends the `round_log_file_deleted` development event and writes the `lifecycle.round.log_file_deleted` audit on the Round. The audit and action receipt carry `{ attachmentId, eventId }` where `eventId` identifies the tombstone. The development event adds `roundId` and uses Round visibility before paging or counting. A fresh request for an unknown, hidden, foreign, unlinked or already deleted archive returns `not_found`. For a matching key the dispatcher rechecks the Round archive named by the request and receipt under the same project lock, then rechecks current delete authority. Loss of Round visibility returns `not_found` if the caller retains the delete right. A caller who retains visibility and authority gets the saved receipt without another tombstone, event or audit. The manifest, file rows and evidence references remain available as historical records. Retention follows the development project with no automatic expiry.
 
 Field errors (strict; an unknown key is `unexpected_field`):
 
@@ -672,9 +676,8 @@ Field errors (strict; an unknown key is `unexpected_field`):
 | `logUploads.attachmentIds` | `required`, `too_many` (above 1000), `duplicate` |
 | `logUploads.attachmentIds.<i>` | `not_found` (unknown, other Workspace, archived, expired or missing stored manifest), `forbidden` (uploaded by another actor), `not_unlinked` (already linked to a parent), `wrong_profile` (intake other than `log-archive`), `too_large` (stored archive size over 32 MiB) |
 | `projectId` | `log_total_too_large` (the call would push the Round over 1 GiB compressed, 2 GiB inflated or 1,000 files in all entries) |
-| `roundId` (of `roundLogFiles`) | `not_found` (unknown, other workspace, hidden) |
-| `attachmentId` (of `roundLogFileDelete`) | `not_found`, `illegal_transition` (already deleted) |
-| `reason` | `required`, `too_long` |
+| `attachmentId` (of `roundLogFileDelete`) | `required`, `malformed` |
+| `reason` (of `roundLogFileDelete`) | `malformed`, `required`, `too_long`, `secret_detected`, `contains_email`, `contains_file_name` |
 
 ### Worker REST: identity and file read ([ADR-0117 amendment 4](../../../adr/0117-validation-request-queue-claim-lease-heartbeat.md#개정-4-2026-12-09-3933))
 
@@ -696,7 +699,7 @@ curl --fail --silent --show-error -H "Authorization: Bearer ${VALIDATION_WORKER_
 
 ### Workspace read
 
-`logLifecycle.roundWorkspace` uses `platform:view` and accepts `{ projectId }`. An unknown, foreign or hidden project returns `ok` with `data: null`. An invalid project ID returns `error` with `data: null`. The response contains `{ project, materials: { rows }, rounds }` in a single read snapshot. Materials use the `projectMaterials` shape. Visible Rounds appear newest first with `roundLogFiles` in the shape above, the latest attempt by start time, its body-free latest opinion per item, and the latest current VF snapshot summary (request, attempt, revision, item count and recording time).
+`logLifecycle.roundWorkspace` uses `platform:view` and accepts `{ projectId }`. An unknown, foreign or hidden project returns `ok` with `data: null`. An invalid project ID returns `error` with `data: null`. The response contains `{ project, materials: { rows }, rounds }` in a single read snapshot. Materials use the `projectMaterials` shape. Visible Rounds appear newest first with a `roundLogFiles` summary, the latest attempt by start time, its body-free latest opinion per item, and the current VF snapshot summary (request, attempt, revision, item count and recording time). The summary keeps pinned entries in stored order, uses `seq` for the entry order, and includes `deleted: true` when the archive is absent from the active attachment list.
 
 The workspace derives `failureCount` and `ruleChanges` from `FAIL` evidence on each Round's latest successful attempt. `ruleChanges` lists nonzero `{ ruleId, failDelta }` against the immediately preceding visible Round number. A missing or hidden predecessor yields `null`. Within this projection, file rows carry `change: null` because their pinned references identify a file in a single Round. See [design §15](../../../design/features/log-lifecycle/README.md#15-받은-로그와-개발-건-작업-공간-3933).
 
@@ -704,7 +707,7 @@ The `result_sent` development event remains planned. Its proposed `after` fields
 
 ### Storage
 
-`log_lifecycle.round_log_file`, `execution_attempt.worker_kind` / `worker_name`, attachment parent kind `validation_round_log`, intake profile `log-archive`, event kind `result_sent`: see [04 §Received Round logs](../../../../apps/platform-api/docs/04-database-and-migrations.md#received-round-logs-3933).
+`log_lifecycle.round_log_file`, `log_lifecycle.round_log_file_deletion`, `execution_attempt.worker_kind` / `worker_name`, attachment parent kind `validation_round_log`, intake profile `log-archive`, event kinds `round_logs_opened` and `round_log_file_deleted`: see [04 §Received Round logs](../../../../apps/platform-api/docs/04-database-and-migrations.md#received-round-logs-3933).
 
 ## Screen reads (node f, #1447)
 

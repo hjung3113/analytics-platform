@@ -19,6 +19,7 @@ export const lifecycleMessages = {
   timelineEvents: {
     created: { ko: '개발 건 등록', en: 'Project created' }, stage_changed: { ko: '개발 단계', en: 'Stage' }, owner_changed: { ko: '담당', en: 'Owner' },
     target_changed: { ko: '목표일·SW', en: 'Target date · SW' }, cancelled: { ko: '취소', en: 'Cancelled' }, reopened: { ko: '재개', en: 'Reopened' }, gate_decided: { ko: 'Gate 결정', en: 'Gate decision' },
+    round_log_file_deleted: { ko: '받은 로그 삭제', en: 'Received Round log deleted' },
     round_logs_opened: { ko: '받은 로그로 차수 열기', en: 'Round opened with received logs' },
   } as Record<string, { readonly ko: string; readonly en: string }>,
   timelineFields: {

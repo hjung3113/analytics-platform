@@ -171,7 +171,7 @@ log-lifecycle/
 | --- | --- | --- |
 | `logLifecycle.models` | 모델 목록 + 열린 개발 건의 `stage`·최근 Round 검증 상태·대기 요청 수 | `log-knowledge` 모델을 기준 행으로, 표 필터 모델([ADR-0105](../../../adr/0105-one-table-filter-model.md)): `stage`·`validation`·`processes`·`vendorId`·`active` |
 | `logLifecycle.projectDetail` | 개발 건 머리 정보 + 단계 + 열린 Round 요약 | 안정 ID `projectId` |
-| `logLifecycle.projectEvents` | 이력(커서 페이지) | `AuditTimeline` 소비 |
+| `logLifecycle.projectEvents` | 이력(`page`·`pageSize`) | 열람 가능한 이력 기준 순번과 합계. `AuditTimeline`에서 사용 |
 | `logLifecycle.rounds` | 개발 건의 Round 목록 | |
 | `logLifecycle.roundDetail` | Round + 샘플 목록 + 요청·시도 요약 + Gate 결정 이력 | `roundId` |
 | `logLifecycle.roundEvidence` | Round에 붙은 수동 검증 첨부 목록(#1451) | `roundId`, `platform:view` |
@@ -513,7 +513,7 @@ log-dev (기존 Space)
 | 부분 | 상태 |
 | --- | --- |
 | 올리기 프로필 `log-archive`, 압축 검사, `round_log_file`, `roundOpen.logUploads`, `roundLogInspect`, 권한·감사를 거친 압축 내려받기 | 서버 구현 완료(e1a) |
-| `roundLogFiles`·관리자 삭제 | 미구현(e1b). 서버 변경 크기를 나눴고 e1a가 합쳐지면 진행 |
+| `roundLogFiles`·관리자 삭제 | 서버 구현 완료. 파일별 검증 결과를 읽을 때 계산하고, 삭제한 압축의 항목은 목록과 내려받기에서 제외 |
 | 개발 건 자료(부모 종류 `development_project`) | 서버 구현 완료([목록·첨부·삭제 API](../../../architecture/platform-api/api/log-lifecycle.md#development-project-materials-3933)) |
 | 작업자 종류·이름, lease 결합 파일 읽기, `roundWorkspace` 읽기 | 서버 구현 완료(f). 받은 로그가 있는 Round의 검증 실행 요청을 등록할 수 있다. [작업자 파일 읽기와 작업 공간 읽기](../../../architecture/platform-api/api/log-lifecycle.md#worker-rest-identity-and-file-read-adr-0117-amendment-4) |
 | 개발 건 작업 공간 화면, 단계 패널, 작업 시작판, 등록 마법사 | 설계(#3933 시안 C가 확정된 시안이다) |
@@ -526,7 +526,8 @@ log-dev (기존 Space)
 | --- | --- |
 | `log_lifecycle.round_log_file`(§3) | Round 하나의 차수 로그 파일 목록. 첨부, 항목 이름·순서, 풀어낸 본문의 해시·줄 수·바이트 수. 추가 전용 |
 | `validation_round.sample_set` | 그대로. 받은 로그로 연 Round는 `fileRef`가 `attachmentId#entryName`, `sourceOwner`가 `platform-attachment`, `sha256`이 풀어낸 본문의 해시다 |
-| 첨부 `voc.voc_attachments`의 부모 종류 `validation_round_log` | 차수 로그 파일의 압축 바이트. 내려받기는 Round 가시성 + 열람마다 감사(`admitRead`). 관리자 삭제·사유·tombstone은 e1b에서 구현 |
+| 첨부 `voc.voc_attachments`의 부모 종류 `validation_round_log` | 차수 로그 파일의 압축 바이트. 내려받기는 Round 가시성 + 열람마다 감사(`admitRead`). 삭제한 압축은 기존 바이트 삭제 작업으로 정리 |
+| `log_lifecycle.round_log_file_deletion` | 삭제한 압축당 한 건. Round와 첨부 ID, 행위자, 시각, 사유를 보관. 추가 전용 |
 | 첨부 부모 종류 `development_project` | 개발 건의 **자료**(명세서·설비 자료 등). 기본 올리기 프로필. 읽기는 개발 건 가시성 |
 | `execution_attempt.worker_kind`·`worker_name` | claim 때 작업자가 밝힌 종류·이름. 표시 전용이고 어느 판정도 읽지 않는다 |
 | `development_event.kind`의 `result_sent` | «결과 보내기»를 한 사건. 받는 사람·요약 참조만 담는다(닫힌 목록의 가산 변경) |
@@ -538,7 +539,7 @@ log-dev (기존 Space)
 | 단계 | 완료 | 비어 있을 때 화면이 말하는 것 («다음 할 일» 버튼) |
 | --- | --- | --- |
 | 자료 | 개발 건에 자료 첨부(부모 `development_project`)가 1개 이상 | «자료 올리기» — 명세서·설비 자료를 끌어 놓는다 |
-| N차 로그 | 열린 Round가 있고 그 Round의 차수 로그 파일이 1개 이상 | «받은 로그 올리기» — 진행 중 건이면 다음 차수로 올리고, 열린 Round가 없으면 새 Round를 연다 |
+| N차 로그 | 열린 Round가 있고 그 Round의 삭제되지 않은 차수 로그 파일이 1개 이상 | «받은 로그 올리기» — 진행 중 건이면 다음 차수로 올리고, 열린 Round가 없으면 새 Round를 연다 |
 | 자동 검증 | 그 Round의 가장 최근 시도가 `succeeded` | 요청이 없으면 «자동 검증 시작», 대기·진행 중이면 그 상태와 실행 시간대, 실패·만료면 «다시 시작» |
 | 검수 | 현재 VF 검토 스냅샷의 결정 가능 항목에 유효한 현재 결정이 모두 있고, Gate가 기록됐다 | 결정이 필요한 항목이 있으면 «검수 할 것 N건»(기존 검수 패널), 스냅샷이 없으면 Gate 가능 여부와 그 사유 |
 | 결과 보내기 | 이 Round(또는 그 단계)에 `result_sent` 사건이 있다 | «결과 보내기» — 요약·받는 사람·XLSX |

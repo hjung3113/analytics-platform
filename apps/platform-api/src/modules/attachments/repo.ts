@@ -317,7 +317,7 @@ export async function eraseLinkedAttachment(
   tx: Tx,
   input: EraseLinkedAttachmentInput,
 ): Promise<{ id: string; name: string } | null> {
-  const workspacePredicate = input.parentKind === 'development_project'
+  const workspacePredicate = input.parentKind === 'development_project' || input.parentKind === 'validation_round_log'
     ? sql`storage_key like ${`${input.workspaceId}/%`}`
     : sql`true`;
   const { rows } = await tx.execute<{ id: string; name: string }>(sql`

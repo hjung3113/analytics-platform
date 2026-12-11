@@ -4,6 +4,7 @@ import type { RoleId } from '@ap/mock-server';
 import { ATTEMPT_ID, findMaterialProject, OPINION_ATTEMPT_ID, requests, rounds, rules, type StoredRound } from './fixtures';
 import { opinionRules, unlinkedOpinions } from './opinions';
 import { readProjectMaterials } from './project-materials';
+import { mockRoundLogDeleted } from './round-logs';
 import { catalogSoftwareLabel } from './software';
 import { mockRoundVfSnapshot } from './vf-review/model';
 
@@ -62,7 +63,7 @@ export function readMockRoundWorkspace(projectId: string, actor: RoleId): RoundW
         if (failed) result = 'fail';
         else if (success?.verdict === 'pass') result = 'pass';
         else if (!hasEnded) result = 'pending';
-        return { ...entry, seq: order, fileRef, result, deleted: false, change: null };
+        return { ...entry, seq: order, fileRef, result, deleted: mockRoundLogDeleted(round.id, entry.attachmentId), change: null };
       });
       return {
         id: round.id, seq: round.seq, stage: round.stage, status: round.status, sampleCount: round.sampleSet.files.length,

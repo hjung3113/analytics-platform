@@ -178,8 +178,11 @@ uploads are never claimed.
 
 ### Parent deletion
 
-Validation issue, development project and 지식 Item administrators use
-`deleteParentFile` on the authorized parent's transaction and lock. Archive
+Administrative deletion of validation issue files, development project
+materials, 지식 Item files and received Round logs uses `deleteParentFile`
+under the authorized parent's transaction and lock. For project materials
+and received Round logs, the storage key must belong to the caller's
+Workspace. Archive
 the active row and set `erase_requested_at`, compare the reason with the
 stored filename, append the parent's history, then write the ids-only
 audit. A reason naming the file rolls back. A missing active row changes

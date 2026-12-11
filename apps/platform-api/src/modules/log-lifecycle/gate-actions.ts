@@ -35,7 +35,7 @@ import {
   insertGateDecision,
   latestRequest,
   latestRoundId,
-  lockGateProject,
+  lockRoundProject,
   projectIdOfRound,
   succeededAttempts,
 } from './repositories/gate.js';
@@ -97,7 +97,7 @@ export function gateActions(deps: GateActionDeps): MenuActionDeclaration[] {
       const ws = actor.workspace_id;
       const projectId = await projectIdOfRound(tx, ws, input.roundId as string, viewerOf(actor));
       if (!projectId) return null;
-      const project = await lockGateProject(tx, ws, projectId, input.roundId as string, viewerOf(actor));
+      const project = await lockRoundProject(tx, ws, projectId, input.roundId as string, viewerOf(actor));
       return project ? String(project.rowVersion) : null;
     },
     async handle(tx, actor, input): Promise<ActionHandlerResult> {
@@ -108,7 +108,7 @@ export function gateActions(deps: GateActionDeps): MenuActionDeclaration[] {
 
       // Lock order: project, then Round (as `roundOpen`), so a decision, an open and an attach cannot deadlock.
       const projectId = await projectIdOfRound(tx, ws, value.roundId, viewerOf(actor));
-      const project = projectId ? await lockGateProject(tx, ws, projectId, value.roundId, viewerOf(actor)) : null;
+      const project = projectId ? await lockRoundProject(tx, ws, projectId, value.roundId, viewerOf(actor)) : null;
       const round = project ? await lockRound(tx, ws, value.roundId, viewerOf(actor)) : null;
       if (!project || !round) throw new Error('action gateDecide: currentVersion judged not_found first');
 

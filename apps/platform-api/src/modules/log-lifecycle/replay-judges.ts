@@ -10,6 +10,7 @@ import { lockProject } from './repositories/lifecycle-write.js';
 import { issueOwner, lockIssueRound, occurrenceOwner, roundOwner } from './repositories/validation-issue-write.js';
 import { vfItemIssueReplayVisibility } from './repositories/vf-item-issue-links.js';
 import { vfFollowupVisible } from './repositories/vf-followups.js';
+import { lockArchiveOwner } from './round-log-file-delete.js';
 
 const visibleBy = (predicate: typeof attemptVisibleSql): ReplayJudge => async (tx, actor, id) => {
   const { rows } = await tx.execute(sql`select ${predicate(viewerOf(actor), sql`${id}::uuid`)} as visible`);
@@ -40,6 +41,7 @@ export const lifecycleReplayJudges = {
     await lockIssueRound(tx, viewer, await roundOwner(tx, viewer, id), id, 'round');
     return 'visible';
   }),
+  'lifecycle.roundLogArchive': async (tx, actor, id) => replayVisibility(!!await lockArchiveOwner(tx, actor, id)),
   'lifecycle.request': async (tx, actor, id) => replayVisibility(await vfRequestVisible(tx, viewerOf(actor), id)),
   'lifecycle.attempt': visibleBy(attemptVisibleSql),
   'lifecycle.followup': async (tx, actor, id) => replayVisibility(await vfFollowupVisible(tx, viewerOf(actor), id)),
