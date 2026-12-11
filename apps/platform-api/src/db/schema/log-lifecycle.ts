@@ -36,7 +36,7 @@ const NOTE_MAX = 2000;
 const PROJECT_KINDS = "('new','redevelopment')";
 const STAGES = "('registered','kickoff','alpha','beta','completed','cancelled')";
 const OPEN_STAGES = "('registered','kickoff','alpha','beta')";
-const EVENT_KINDS = "('created','stage_changed','owner_changed','target_changed','cancelled','reopened','gate_decided','round_logs_opened','round_log_file_deleted')";
+const EVENT_KINDS = "('created','stage_changed','owner_changed','target_changed','cancelled','reopened','gate_decided','round_logs_opened','round_log_file_deleted','result_sent')";
 const ROUND_STATUSES = "('open','closed')";
 
 export const developmentProjects = logLifecycleSchema.table(

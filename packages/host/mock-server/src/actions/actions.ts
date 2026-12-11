@@ -29,6 +29,8 @@ export type MockAction<I, T> = {
    * acting role's permissions. Without it only `spec.permission` is judged.
    */
   authorize?: (args: { input: I; can(permission: string): boolean }) => boolean;
+  /** Optional visibility check before permission denial. A missing or hidden target answers `not_found`. */
+  isTargetVisible?: (args: Pick<ActionInput<I>, 'input' | 'actor'>) => boolean;
   /** Rechecks object visibility for an existing replay receipt. A hidden target answers `not_found`. */
   isReplayTargetVisible?: (args: Pick<ActionInput<I>, 'input' | 'actor'>) => boolean;
   /** Value check the allow-list cannot express; returns field errors (empty = valid). Runs after the replay check. */
@@ -104,7 +106,7 @@ const answer = (outcome: ActionResponse<unknown>['outcome'], rest: Partial<Actio
 
 /**
  * Runs a menu action using the server-owned declaration. Judgment order (ADR-0054, real-server-checklist §3):
- * shape → key → permission → scope → authorize (optional) → replay → input → version → handler.
+ * shape → key → optional target visibility → permission → scope → optional authorize → replay → input → version → handler.
  */
 export async function serveAction(
   actions: ReadonlyMap<string, AnyMockAction>,
@@ -145,6 +147,7 @@ export async function serveAction(
   if (typeof key !== 'string' || !isBareUuid(key)) return answer('invalid', { fieldErrors: [{ path: ['idempotencyKey'], code: 'malformed' }] });
 
   await sleep(opts?.latency ?? defaultDelay(80), signal);
+  if (action.isTargetVisible && !action.isTargetVisible({ input: req.input, actor })) return answer('not_found');
   if (!activeWorld().users[actor].permissions.includes(spec.permission)) return answer('forbidden', { message: `No permission ${spec.permission}` });
   if (spec.requiresScope) {
     const check = checkScope(actor, scopeId);

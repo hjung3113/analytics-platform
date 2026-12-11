@@ -251,7 +251,7 @@ No severity, revalidation or external hand-off action is implemented; files are 
 
 `ProjectDetail`: `{ id, modelId, model: { code, name, vendorName } | null, softwareId, softwareLabel, kind, stage, owner: { id, displayName }, targetDate, nextStages[], reopenTo, openRound: { id, seq } | null, version, createdBy, createdAt, updatedBy, updatedAt }`. `nextStages` is what `projectSetStage` accepts now (never `completed`); `reopenTo` is where `projectReopen` would put the project (`null` = not reopenable). Node e adds `gateTarget` (the one stage the Gate may take the project to: the next step forward, `null` from `completed` and `cancelled`) and `gate: { latest, decidedOnLatestRound, decisionCount }` (`latest` = the newest Gate decision of any Round without its `basis`, `null` when the Gate never decided).
 
-`EventRow`: `{ id, seq, kind, actor: { id, displayName }, at, before, after, reason }`. `seq` is the 1-based ordinal of an event in the caller’s visible project history, assigned oldest first after visibility filtering and before offset pagination. Rows, ordinals and `total` use one visibility evaluation as of the query’s statement time. A page past the end has empty `rows` and retains the visible `total`. A hidden or unknown project returns `{ rows: [], total: 0 }`. Ordinals can change when access changes. Use `id` for event identity.
+`EventRow`: `{ id, seq, kind, actor: { id, displayName }, at, before, after, reason }`. `seq` is the 1-based ordinal of an event in the caller’s visible project history, assigned oldest first after visibility filtering and before offset pagination. Rows, ordinals and `total` use one visibility evaluation as of the query’s statement time. A page past the end has empty `rows` and retains the visible `total`. A hidden or unknown project returns `{ rows: [], total: 0 }`. Ordinals can change when access changes. Use `id` for event identity. A `result_sent` event is included only when its Round is visible to the caller.
 
 `RoundSummary`: `{ id, projectId, seq, stage, status, sampleCount, validation, gateDecision, sampleManifestDigest, specPin, note, version, createdBy, createdAt, closedBy, closedAt }`. `RoundDetail` adds nullable `ownerModelId` and `ownerSoftwareId` and omits the list-only `sampleCount`, `validation` and `gateDecision`, and adds `sampleSet: { files: [{ fileRef, order, sha256 }] (by `order`), sourceOwner }` and `gateDecisions[]` (the Gate history, see [§Gate decision](#gate-decision-node-e-1446)); request/attempt sections are read through the existing paged `requests` and `requestDetail` endpoints. Node f adds `gateAvailability` (below). `specPin` is `{ revisionId, changeSetDigest }` or `null` (shown as 미고정: the model had no published revision when the round opened).
 
@@ -287,11 +287,18 @@ documented deleted-path result. Reads with unknown parameter keys answer
 | `logLifecycle.projectUpdate` | `id`, `ownerActorId?`, `targetDate?` (null clears), `softwareId?` (null clears) | `expectedVersion` |
 | `logLifecycle.roundOpen` | `projectId`, `sampleSet`, `note?`, or `logUploads` instead of `sampleSet` ([#3933](#received-round-logs-3933)) | none (`idempotencyKey`) |
 | `logLifecycle.roundClose` | `id` | `expectedVersion` |
+| `logLifecycle.roundResultSend` | `roundId` (UUID), `recipient` (1–200 characters after trimming) | none (`idempotencyKey`) |
 | `logLifecycle.roundEvidenceAttach` | `roundId`, `attachmentIds` (1–20, unique uuids) | none (`idempotencyKey`) |
 
 `roundOpen` has no `specPin` input: the server computes it (below). Unknown input keys are `unexpected_field`.
 
 Every project write is one transaction: the row change (`row_version + 1`), the `development_event` row and the `core.audit_log` row. A save that changes nothing answers `ok` with the current version and writes nothing. Round writes write the audit row. Opening with received logs also writes the `round_logs_opened` development event.
+
+### Record a Round result send (#3933)
+
+`logLifecycle.roundResultSend` requires a session with `lifecycle.round.manage` (menu permission `lifecycle:round-manage`). Missing, hidden and foreign Rounds answer `not_found`. A visible Round without the right and any API token answer `forbidden`. An open or closed Round can record a send unless its project is cancelled (`invalid`, `roundId: project_cancelled`). Recipient errors use `invalid` with `recipient: required`, `too_long`, `malformed` (control characters or unsafe text) or `secret_detected`.
+
+An `ok` answer returns `data: { roundId, eventId }` and `version: null`. A new key appends one `result_sent` event. An identical frame replay rechecks Round visibility and returns the saved receipt with `replayed: true`. The event, audit and receipt commit together under the project then Round lock order. The event stores `after: { roundId, recipient, summaryRef: { attemptId, verdict, gateDecisionId, verdictRevision } }`. References are nullable. The attempt is the newest by start time then ID, the Gate decision is the newest by recording time then ID, and the VF revision follows the workspace snapshot selection. No summary text is stored. The audit row `lifecycle.round.result_sent` (subject `validation_round`, action `update`) carries only `{ projectId, eventId }` in its detail.
 
 ### History and sequence allocation
 
@@ -704,6 +711,7 @@ curl --fail --silent --show-error -H "Authorization: Bearer ${VALIDATION_WORKER_
 | Field | Value |
 | --- | --- |
 | `project.gateAvailability` | For the visible open Round, `{ allowed, reasons }` reports whether the caller can record any Gate decision and the existing Gate refusal codes if blocked. It applies the same decisive-attempt and eligibility rules as `roundDetail`. Permission and attempt reads use the workspace snapshot. `null` when no open Round is visible. |
+| `rounds[].resultSent` | Latest `result_sent` by project event sequence for that Round, as `{ at, recipient, actorId }`, or `null` before any send. Anyone who can see the Round in this workspace can see its recipient. Older servers may omit the field. |
 | `rounds[].latestCompletedVerdict` | Verdict of the latest successful submission, even while a newer request is queued or running. `null` before the first verdict. |
 | `rounds[].latestRequestCreatedAt` | The latest request's `createdAt`, ordered by creation time then ID descending. `null` before the first request. |
 | `rounds[].latestAttempt.startedAt` and `.endedAt` | The latest attempt's execution window. `latestAttempt` is `null` before the first attempt and `endedAt` is `null` until it ends. The request and attempt are selected independently. |

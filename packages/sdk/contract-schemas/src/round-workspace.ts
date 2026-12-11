@@ -1,7 +1,7 @@
 import { z } from 'zod/v4';
 
 // eslint-disable-next-line ap/no-relative-package-escape -- Emit the shared Round declaration beside the private runtime schemas.
-export { ROUND_WORKSPACE_PARAMS, ROUND_WORKSPACE_ID, type RoundWorkspace } from '../../contracts/src/round-workspace.ts';
+export { ROUND_RESULT_SEND_ID, ROUND_RESULT_SEND_KEYS, type RoundResultSendInput, type RoundResultSendReceipt, ROUND_WORKSPACE_PARAMS, ROUND_WORKSPACE_ID, type RoundWorkspace } from '../../contracts/src/round-workspace.ts';
 
 const uuid = z.guid();
 const nullableText = z.string().nullable();
@@ -9,6 +9,9 @@ const natural = z.number().int().nonnegative();
 const positive = z.number().int().positive();
 const instant = z.iso.datetime({ offset: true });
 const scaleRef = z.strictObject({ key: z.string(), label: nullableText });
+
+export const roundResultSendInputSchema = z.strictObject({ roundId: uuid, recipient: z.string() });
+export const roundResultSendReceiptSchema = z.strictObject({ roundId: uuid, eventId: uuid });
 
 export const roundWorkspaceRequestSchema = z.strictObject({ projectId: uuid });
 
@@ -37,6 +40,7 @@ export const roundWorkspaceSchema = z.strictObject({
   rounds: z.array(z.strictObject({
     id: uuid, seq: positive, status: z.string(), stage: z.string(), sampleCount: natural,
     validation: nullableText, gateDecision: nullableText, roundLogFiles,
+    resultSent: z.strictObject({ at: instant, recipient: z.string(), actorId: z.string().min(1) }).nullable().optional(),
     latestRequestCreatedAt: instant.nullable(),
     latestCompletedVerdict: nullableText.optional(),
     latestAttempt: z.strictObject({

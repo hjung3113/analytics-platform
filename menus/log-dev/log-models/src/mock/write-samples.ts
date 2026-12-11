@@ -49,6 +49,7 @@ const lifecycleSamples: Record<string, () => Record<string, unknown>> = {
   projectUpdate: () => ({ id: stageLifecycleFixture().projectId, targetDate: '2026-12-01' }),
   roundOpen: () => ({ projectId: stageLifecycleFixture({ noOpenRound: true }).projectId, sampleSet: { sourceOwner: 'synthetic', files: [{ fileRef: 's3://synthetic/conformance.log', order: 1, sha256: 'a'.repeat(64) }] } }),
   roundClose: () => ({ id: stageLifecycleFixture().roundId }),
+  roundResultSend: () => ({ roundId: stageLifecycleFixture().roundId, recipient: '검증팀' }),
   requestCreate: () => ({ roundId: stageLifecycleFixture().roundId, priority: 1, immediate: false }),
   requestCancel: () => ({ id: stageLifecycleFixture().requestId }),
   requestRestore: () => ({ id: stageLifecycleFixture({ cancelledRequest: true }).requestId }),

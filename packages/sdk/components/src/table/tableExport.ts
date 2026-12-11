@@ -3,8 +3,7 @@ import { COMPONENTS_MESSAGES } from '../messages';
 import { itemAt } from '../itemAt';
 
 /**
- * Table-owned export serialization (#173, 06 §15). Internal module: index.ts does not export it, so the
- * serializer stays a PlatformDataTable implementation detail — menus never build files themselves.
+ * Table export serialization (#173, 06 §15). The public XLSX serializer also supports standalone reports.
  * Export shows what the screen shows: a column whose cell turns a code into a label or formats a time
  * gives the same text via `exportValue`; numeric columns keep `number`.
  */

@@ -5,6 +5,7 @@ import type { RoleId } from '@ap/mock-server';
 import { ATTEMPT_ID, findMaterialProject, mockRoundOwnerVisible, OPINION_ATTEMPT_ID, requests, rounds, rules, type StoredRound } from './fixtures';
 import { opinionRules, unlinkedOpinions } from './opinions';
 import { readProjectMaterials } from './project-materials';
+import { latestMockRoundSend, mockLatestAttemptOrder } from './round-result-send';
 import { mockRoundLogDeleted } from './round-logs';
 import { catalogSoftwareLabel } from './software';
 import { workspaceFixtureRules } from './workspace-fixtures';
@@ -52,7 +53,7 @@ function failureEvidence(attemptId: string | undefined) {
 
 function resultsFor(round: StoredRound) {
   const { summary, latestRequest, attempts, success } = mockRoundState(round);
-  const latest = [...attempts].sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt) || b.id.localeCompare(a.id))[0];
+  const latest = [...attempts].sort(mockLatestAttemptOrder)[0];
   return { summary, latestRequest, latest, success, hasEnded: attempts.some(attempt => attempt.endedAt != null),
     ...failureEvidence(success?.id) };
 }
@@ -90,6 +91,7 @@ export function readMockRoundWorkspace(projectId: string, actor: RoleId, gateFor
         id: round.id, seq: round.seq, stage: round.stage, status: round.status, sampleCount: round.sampleSet.files.length,
         ...summary,
         roundLogFiles: { roundId: round.id, seq: round.seq, rows },
+        resultSent: latestMockRoundSend(projectId, round.id),
         latestCompletedVerdict: success?.verdict ?? null,
         latestRequestCreatedAt: latestRequest?.createdAt ?? null,
         latestAttempt: latest ? {

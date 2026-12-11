@@ -61,3 +61,5 @@ export const unreachableEndpointGroups = [
     ids: ['logRules.coverage', 'logRules.coverageSummary', 'logRules.modelOptions', 'logRules.ruleSetDetail', 'logRules.softwareOptions'],
   },
 ] as const;
+
+// logLifecycle.roundResultSend is a write covered by action conformance. Its screen is node g2b.

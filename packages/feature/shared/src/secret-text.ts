@@ -26,6 +26,7 @@ export const looksSecret = (text: string): boolean => findSecretPattern(text) !=
 const CONTROL_ANY = /[\u0000-\u001f\u007f-\u009f]/g;
 /** One line: every control character removed, then trimmed. */
 export const oneLine = (s: string): string => s.replace(CONTROL_ANY, '').trim();
+export const hasTextControls = (s: string): boolean => s.replace(CONTROL_ANY, '') !== s;
 
 /**
  * Text with control characters removed by `clean` (one line by default), and whether it holds a secret as sent or as

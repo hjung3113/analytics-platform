@@ -1,6 +1,25 @@
 export const ROUND_WORKSPACE_ID = 'logLifecycle.roundWorkspace';
 export const ROUND_WORKSPACE_PARAMS = { projectId: true } as const;
 
+export const ROUND_RESULT_SEND_ID = 'logLifecycle.roundResultSend';
+export const ROUND_RESULT_SEND_KEYS = { roundId: true, recipient: true } as const;
+
+export interface RoundResultSendInput {
+  roundId: string;
+  recipient: string;
+}
+
+export interface RoundResultSendReceipt {
+  roundId: string;
+  eventId: string;
+}
+
+export interface RoundResultSent {
+  at: string;
+  recipient: string;
+  actorId: string;
+}
+
 export interface RoundWorkspaceRequest {
   projectId: string;
 }
@@ -51,6 +70,8 @@ export interface RoundWorkspace {
     validation: string | null;
     gateDecision: string | null;
     roundLogFiles: RoundLogFilesSummary;
+    /** Older servers may omit the field. */
+    resultSent?: RoundResultSent | null;
     latestRequestCreatedAt: string | null;
     latestCompletedVerdict?: string | null;
     latestAttempt: {

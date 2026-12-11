@@ -159,6 +159,7 @@ export const samples: Record<string, readonly Sample[]> = {
     ['roundLogFileDelete', { attachmentId: a, reason: note }, { attachmentId: b, eventId: c },
       [['lifecycle.roundLogArchive', a], ['lifecycle.roundLogArchive', b]]],
     ...same(['roundClose'], 'lifecycle.round'),
+    ['roundResultSend', { roundId: a, recipient: note }, { roundId: b, eventId: c }, [['lifecycle.round', a], ['lifecycle.round', b]]],
     ['roundEvidenceAttach', { roundId: a, attachmentIds: [b] }, { roundId: c }, [['lifecycle.round', a], ['lifecycle.round', c]], { 'input.attachmentIds[]': 'Consumed upload intake reference. The receipt returns the checked Round and count.' }],
     ['requestCreate', { priority: 1, immediate: false, engineProfileRef: 'sample-profile', maxAttempts: 1, roundId: a }, { requestId: b }, [['lifecycle.round', a], ['lifecycle.request', b]]],
     ['requestCancel', { id: a, reason: note }, { requestId: b }, [['lifecycle.request', a], ['lifecycle.request', b]]],

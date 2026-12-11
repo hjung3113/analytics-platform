@@ -1,6 +1,6 @@
 # log-lifecycle module
 
-Owns the development project of a model, its append-only history and its validation rounds, plus the validation request queue (ADR-0117) and the Gate decision. Design: `docs/design/features/log-lifecycle/README.md`; API: [Log Lifecycle](../../../../../docs/architecture/platform-api/api/log-lifecycle.md). «Append-only» below always means: DB trigger plus no UPDATE/DELETE grant.
+Owns Model projects, append-only history, Rounds, the validation queue (ADR-0117) and Gate. Design: `docs/design/features/log-lifecycle/README.md`. [API](../../../../../docs/architecture/platform-api/api/log-lifecycle.md). Append-only uses a DB trigger and no UPDATE/DELETE grant.
 
 ## Invariants
 
@@ -19,16 +19,17 @@ Quoted sections are in the API contract.
 - **LLC-14** · `apps/platform-api/src/modules/log-lifecycle` · For Lifecycle access or input validation, see “Request visibility and validation”. · check: `apps/platform-api/src/modules/log-lifecycle/__tests__/log-lifecycle.integration.test.ts`
 - **LLC-15** · `apps/platform-api/src/modules/log-lifecycle/domain/validation-issue-input.ts` · For issue comment secret checks, see “Comment field errors”. · check: `apps/platform-api/src/modules/log-lifecycle/__tests__/validation-issue-rich-comment.integration.test.ts`
 - **LLC-16** · `apps/platform-api/src/modules/log-lifecycle/lifecycle-endpoints.ts` · For Round evidence projection, see “Manual validation attachment”. · check: `apps/platform-api/src/modules/log-lifecycle/__tests__/round-evidence.integration.test.ts`
+- **LLC-28** · `apps/platform-api/src/modules/log-lifecycle/round-actions.ts` · Store recipient and summary refs only in result_sent. Audit holds no recipient · check: `pnpm --filter @ap/platform-api test:integration src/modules/log-lifecycle/__tests__/round-result-send.integration.test.ts`
 
 ## Human validation records (#1808 N1/N2)
 
 - Attempt Revision reads: [LRL-07/14](../log-rules/AGENTS.md#invariants).
 
 - Use log-knowledge's barrel for write-side Model/SW lookups; keep Round attachment and Entity Link readers bound to the same owner visibility.
-- Check authority as the last statement after lock waits, at READ COMMITTED. LLC-12 limits `authorizeAtCommit` to capability, role and human checks. Skip target reads, state changed by the action and redundant per-lock checks. The dispatcher judges after idempotency under its savepoint; worker writes use `workerWrite` and need a savepoint before mapping a DB error. Evidence handoff locks and rechecks locally because the explorer calls it on its transaction.
-- Keep the hierarchy's missing/moved/foreign outcome aligned with the menu Source's `HierarchyFailure('deleted')`.
+- Recheck authority last after locks at READ COMMITTED. LLC-12 limits `authorizeAtCommit` to capability, role and human checks. Skip target, changed-state and redundant lock checks. The dispatcher checks after idempotency under its savepoint. `workerWrite` needs a savepoint before mapping DB errors. Evidence handoff locks and rechecks on the explorer transaction.
+- Map missing/moved/foreign hierarchy targets to the menu Source's `HierarchyFailure('deleted')`.
 
-- Keep `VALIDATION_ISSUE_LIMITS` and SQL checks aligned, and mirror the issue-transition table in its DB guard.
+- Match SQL checks to `VALIDATION_ISSUE_LIMITS` and the issue-transition table.
 - Lock project, then Round, then owner access. Lock the project for both a citing comment and file deletion. Share citation validation and file-delete reason rules with Item comments/files (LKN-08/09), and tombstone archived files through the Attachments barrel. Secret checks: [LKN-05](../log-knowledge/AGENTS.md#invariants).
 - **LLC-17** Link issue uploads and file history atomically through Attachments (ATT-12/14/15). For log reads, deletion and replay, see “Received Round logs” and ATT-16.
 - **LLC-18** Use `vfDecisionReason` for all claim-bound reasons, including auto decisions. Recheck on apply creation and delivery. Retire an invalid frozen apply once and coordinate vectors with VF (CPLLC-13).
@@ -48,7 +49,7 @@ Quoted sections are in the API contract.
 - Suite ports: [LDS-10/12](../log-datasets/AGENTS.md#invariants).
 
 - Align state, SQL guards (`REQUEST_RESTORE`) and lease/cancel predicates with the API.
-- Requeue expired leases before claiming, then apply profile and VF capability predicates in the candidate select before locking. This leaves eligible requests claimable regardless of earlier incompatible candidates.
+- Requeue expired leases, then filter candidates by profile and VF capability before locking so earlier incompatible requests never block eligible ones.
 - Source ACL and human session gate excerpt reads. Keep excerpt text out of list, audit and notifications and use `log_lifecycle.erase_excerpts` for both the daily job and Admin action.
 - Recheck worker lease, owner and token in the archive slot. Audit before storage. Keep reverse evidence viewer-bound and body-free. Opinions and worker identity stay outside result, verdict, Gate, regression and VF receipt.
 

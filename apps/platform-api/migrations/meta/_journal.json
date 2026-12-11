@@ -1247,6 +1247,13 @@
       "when": 1796953399174,
       "tag": "0177_round_log_file_deletion",
       "breakpoints": true
+    },
+    {
+      "idx": 178,
+      "version": "7",
+      "when": 1797019632786,
+      "tag": "0178_round_result_sent",
+      "breakpoints": true
     }
   ]
 }

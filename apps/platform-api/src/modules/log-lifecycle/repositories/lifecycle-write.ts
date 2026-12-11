@@ -16,7 +16,7 @@ import { isUniqueViolation } from '../../../lib/pg-unique-violation.js';
 
 export type ProjectRow = typeof developmentProjects.$inferSelect;
 export type RoundRow = typeof validationRounds.$inferSelect;
-export type EventKind = 'created' | 'stage_changed' | 'owner_changed' | 'target_changed' | 'cancelled' | 'reopened' | 'gate_decided' | 'round_logs_opened' | 'round_log_file_deleted';
+export type EventKind = 'created' | 'stage_changed' | 'owner_changed' | 'target_changed' | 'cancelled' | 'reopened' | 'gate_decided' | 'round_logs_opened' | 'round_log_file_deleted' | 'result_sent';
 
 const p = developmentProjects;
 const r = validationRounds;
@@ -111,13 +111,13 @@ export async function insertEvent(
     after: Record<string, unknown>;
     reason?: string | null;
   },
-): Promise<number> {
+): Promise<string> {
   const [next] = await tx
     .select({ n: sql<number>`coalesce(max(${developmentEvents.seq}), 0) + 1` })
     .from(developmentEvents)
     .where(and(eq(developmentEvents.workspaceId, v.workspaceId), eq(developmentEvents.projectId, v.projectId)));
   const seq = Number(next?.n ?? 1);
-  await tx.insert(developmentEvents).values({
+  const [event] = await tx.insert(developmentEvents).values({
     workspaceId: v.workspaceId,
     projectId: v.projectId,
     seq,
@@ -126,8 +126,9 @@ export async function insertEvent(
     after: v.after,
     reason: v.reason ?? null,
     actorId: v.actorId,
-  });
-  return seq;
+  }).returning({ id: developmentEvents.id });
+  if (!event) throw new Error('development event insert returned no row');
+  return event.id;
 }
 
 /** The stage a project had before its latest cancel: `before.stage` of the last `cancelled` event; null when none. */

@@ -13,6 +13,7 @@ import {
   mockRoundLogDeleteTargetVisible, deleteMockRoundLog, mockRoundLogContents, mockRoundLogDeleted, readMockRoundLogs, resetReceivedLogs,
   roundLogIdErrors, roundLogOpenErrors, storeMockRoundLogs, validateMockRoundLogDelete,
 } from './round-logs';
+import { mockRoundResultSendTargetVisible, sendMockRoundResult, validateMockRoundResultSend } from './round-result-send';
 import { mockRoundState, readMockRoundWorkspace } from './round-workspace';
 import { previewWorkspaceFixture, seedWorkspaceFixtures, workspaceFixtureRules } from './workspace-fixtures';
 export { PROJECT_ID, ROUND_ID, REQUEST_ID, ATTEMPT_ID, fixtureId, logModelsPeople, stageLifecycleFixture } from './fixtures';
@@ -119,7 +120,7 @@ function read(name: string, p: Params, actor: RoleId): unknown {
     const project = findMaterialProject(String(p.projectId).toLowerCase(), actor);
     if (!project) return page([], p);
     const visibleEvents = events.filter(e => e.projectId === project.id
-      && (!['round_logs_opened', 'round_log_file_deleted'].includes(e.kind)
+      && (!['round_logs_opened', 'round_log_file_deleted', 'result_sent'].includes(e.kind)
         || (isRecord(e.after) && visibleMockLogRound(e.after.roundId, actor)?.projectId === project.id)));
     return page(visibleEvents.map((event, index) => ({ ...event, seq: index + 1 })).reverse(), p);
   }
@@ -239,11 +240,13 @@ const versionOf: Record<string, (input: Record<string, unknown>) => string | nul
   roundClose: input => roundOf(input.id)?.version ?? null,
 };
 export const logModelsActionsMock: readonly AnyMockAction[] = Object.entries(actions).map(([name, spec]) => defineMockAction(spec, {
+  ...(name === 'roundResultSend' ? { isTargetVisible: ({ input, actor }) => mockRoundResultSendTargetVisible(input, actor) } : {}),
   ...(name === 'roundLogFileDelete' ? { isReplayTargetVisible: ({ input, actor }) => mockRoundLogDeleteTargetVisible(input, actor) } : {}),
   ...(name === 'validationIssueChangeState' ? { authorize: ({ input, can }) => mayChangeState(input, can) } : {}),
   version: ({ input }) => isVfIssueCommand(name) ? vfIssueVersion(name, input) : (versionOf[name] ?? (i => findProject(i.id)?.version ?? null))(input),
   validate: input => {
     if (name === 'roundOpen' && (input.logUploads !== undefined || input.sampleSet === undefined)) return roundLogOpenErrors(input);
+    if (name === 'roundResultSend') return validateMockRoundResultSend(input);
     if (name === 'roundLogFileDelete') return validateMockRoundLogDelete(input);
     if (isProjectMaterialAction(name)) return validateProjectMaterialAction(name, input);
     if (isVfIssueCommand(name)) return validateVfIssueCommand(name, input);
@@ -255,6 +258,7 @@ export const logModelsActionsMock: readonly AnyMockAction[] = Object.entries(act
     return ['projectSetStage', 'projectReopen', 'gateDecide'].includes(name) && !String(input.reason ?? '').trim() ? [field('reason', 'required')] : [];
   },
   handle: ({ input, actor, idempotencyKey, ...uploads }) => {
+    if (name === 'roundResultSend') return sendMockRoundResult(input, actor);
     if (name === 'roundLogFileDelete') return deleteMockRoundLog(input, actor);
     if (isProjectMaterialAction(name)) return writeProjectMaterials(name, input, actor, findMaterialProject(String(input.projectId).toLowerCase(), actor)?.id, uploads);
     if (isVfCommand(name)) return handleVfCommand(name, input, actor, idempotencyKey);

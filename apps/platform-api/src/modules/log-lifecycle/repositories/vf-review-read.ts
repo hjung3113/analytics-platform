@@ -151,8 +151,10 @@ function inVfRequests(requestId: SQLWrapper, requestIds: readonly string[]) {
   return sql`${requestId} = any(${sql.param(requestIds)}::uuid[])`;
 }
 
+export const workspaceVfTipOrder = [desc(snapshots.recordedAt), desc(snapshots.verdictRevision), desc(snapshots.requestId)] as const;
+
 /** The first statement fixes the visible requests, including time-limited ACLs, for the page's transaction. */
-export function readWorkspaceVfTips(tx: DrizzleTx, viewer: Viewer, { openOnly, roundIds }: { openOnly: boolean; roundIds?: string[] }) {
+export function readWorkspaceVfTips(tx: Tx, viewer: Viewer, { openOnly, roundIds }: { openOnly: boolean; roundIds?: string[] }) {
   const modelId = sql<string>`coalesce(${rounds.ownerModelId}, ${projects.modelId})`;
   return tx.select({
     requestId: snapshots.requestId, verdictRevision: snapshots.verdictRevision, snapshotDigest: snapshots.snapshotDigest,
