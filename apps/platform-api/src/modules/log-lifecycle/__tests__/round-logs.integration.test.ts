@@ -3,7 +3,7 @@ import { gzipSync } from 'node:zlib';
 
 import { bootstrapHttpAdapter } from '@ap/http-adapter';
 import { sql as query } from 'drizzle-orm';
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, LightMyRequestResponse } from 'fastify';
 import FormData from 'form-data';
 import type { PoolClient } from 'pg';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -36,6 +36,7 @@ describe.skipIf(!appUrl || !migrateUrl || !workspace)('received Round logs over 
   let modelId: string;
   let vendorId: string;
   const projects: string[] = [];
+  const workerActors: string[] = [];
   const storage = memoryStorage();
   const sql = (query: string, params: unknown[] = []) => migrate.pool.query(query, params);
   const act = (action: string, input: Record<string, unknown>, expectedVersion?: string, key = randomUUID()) => adapter.adapter.menuAction({
@@ -92,7 +93,7 @@ describe.skipIf(!appUrl || !migrateUrl || !workspace)('received Round logs over 
   afterAll(async () => {
     if (!migrate) return;
     try {
-      const actors = [actorId, otherActorId].filter(Boolean);
+      const actors = [actorId, otherActorId, ...workerActors].filter(Boolean);
       await migrate.db.transaction(async tx => {
         await tx.execute(query`alter table log_lifecycle.round_log_file disable trigger round_log_file_append_only`);
         await tx.execute(query`delete from log_lifecycle.round_log_file where round_id in
@@ -110,6 +111,7 @@ describe.skipIf(!appUrl || !migrateUrl || !workspace)('received Round logs over 
       await sql('delete from core.audit_log where actor_id = any($1)', [actors]);
       await sql('delete from core.idempotency_keys where actor_id = any($1)', [actors]);
       await sql('delete from core.sessions where actor_id = any($1)', [actors]);
+      await sql('delete from core.api_tokens where created_by = $1', [actorId]);
       await sql('delete from core.actors where id = any($1)', [actors]);
     } finally {
       await app?.close();
@@ -594,20 +596,122 @@ describe.skipIf(!appUrl || !migrateUrl || !workspace)('received Round logs over 
       .rejects.toMatchObject({ code: '23514' });
   });
 
-  it('refuses queue registration for a Round with persisted received logs', async () => {
+  it('registers a request for a Round with persisted received logs', async () => {
     const id = await freshProject();
     const file = await stage('received.gz', gzipSync(log));
     const opened = await open(id, file);
     expect(opened.outcome).toBe('ok');
     const { roundId } = opened.data as { roundId: string };
     try {
-      expect(await act('requestCreate', { roundId, priority: 1 })).toMatchObject({
-        outcome: 'invalid', fieldErrors: [{ path: ['roundId'], code: 'archive_inputs_unavailable' }],
-      });
-      expect((await sql('select id from log_lifecycle.execution_request where round_id = $1', [roundId])).rows).toEqual([]);
+      const registered = await act('requestCreate', { roundId, priority: 1 });
+      expect(registered.outcome).toBe('ok');
+      expect((await sql('select id from log_lifecycle.execution_request where round_id = $1', [roundId])).rows)
+        .toEqual([{ id: (registered.data as { requestId: string }).requestId }]);
     } finally {
       await sql('delete from log_lifecycle.execution_request where round_id = $1', [roundId]);
     }
+  });
+
+  describe('worker entry read', () => {
+    const prefix = '/api/v1/validation-queue';
+
+    async function issueWorker(actorId: string) {
+      const response = await app.inject({
+        method: 'POST', url: '/api-tokens/service', headers: { cookie: `${SESSION_COOKIE_NAME}=${session}` },
+        payload: { name: randomUUID(), scopes: ['validation.worker'], actorId },
+      });
+      expect(response.statusCode, response.body).toBe(201);
+      return response.json<{ token: string }>().token;
+    }
+
+    async function withClaim(run: (fixture: {
+      requestId: string; roundId: string; file: string; fileRef: string; worker: string; get: (token?: string, ref?: string) => Promise<LightMyRequestResponse>;
+    }) => Promise<void>) {
+      const system = (await sql("select id from core.actors where workspace_id = $1 and external_id = 'system'", [workspace])).rows[0].id as string;
+      const worker = await issueWorker(system);
+      const projectId = await freshProject();
+      const entry = `path/${'archive-'.repeat(16)}received # 50% 한글.log`;
+      const file = await stage('received.zip', zipFixture([{ name: entry, bytes: log }]));
+      const { roundId } = (await open(projectId, file)).data as { roundId: string };
+      const registered = await act('requestCreate', { roundId, priority: 1, immediate: true });
+      expect(registered.outcome).toBe('ok');
+      const { requestId } = registered.data as { requestId: string };
+      try {
+        const claim = await app.inject({ method: 'POST', url: `${prefix}/claim`, headers: { authorization: `Bearer ${worker}` } });
+        expect(claim.statusCode, claim.body).toBe(200);
+        expect(claim.json().request.id).toBe(requestId);
+        await run({ requestId, roundId, file, fileRef: `${file}#${entry}`, worker, get: async (token = worker, ref = encodeURIComponent(`${file}#${entry}`)) =>
+          app.inject({ method: 'GET', url: `${prefix}/requests/${requestId}/files/${ref}?attemptNo=1`, headers: { authorization: `Bearer ${token}` } }) });
+      } finally {
+        await sql('delete from log_lifecycle.execution_attempt where request_id = $1', [requestId]);
+        await sql('delete from log_lifecycle.execution_request where id = $1', [requestId]);
+        await sql('delete from core.audit_log where subject_id in ($1, $2)', [file, requestId]);
+      }
+    }
+
+    it('commits a single body-free audit before storage and sends exact entry bytes', async () => {
+      await withClaim(async ({ file, roundId, get }) => {
+        const getObject = storage.get.bind(storage);
+        const storageRead = vi.spyOn(storage, 'get').mockImplementation(async (...args) => {
+          const result = await sql("select detail from core.audit_log where subject_id = $1 and event_type = 'attachment_read'", [file]);
+          expect(result.rows).toEqual([{ detail: { api_token_id: expect.any(String),
+            attachment_id: file, parent_kind: 'validation_round_log', parent_id: roundId, via: 'worker',
+          } }]);
+          return getObject(...args);
+        });
+        try {
+          const response = await get();
+          expect(response.statusCode, response.body).toBe(200);
+          expect(response.rawPayload).toEqual(log);
+          expect(response.headers).toMatchObject({
+            'content-type': 'text/plain; charset=utf-8', 'x-content-sha256': hash(log),
+            'content-length': String(log.length), 'cache-control': 'no-store',
+          });
+          expect(storageRead).toHaveBeenCalledTimes(1);
+        } finally {
+          storageRead.mockRestore();
+        }
+      });
+    });
+
+    it.each(['expired lease', 'other worker', 'unknown file', 'double-encoded reference'] as const)('refuses %s', async (reason) => {
+      await withClaim(async ({ file, fileRef, requestId, worker, get }) => {
+        let token = worker;
+        let ref: string | undefined;
+        if (reason === 'expired lease') {
+          await sql("update log_lifecycle.execution_request set lease_expires_at = now() - interval '1 second', row_version = row_version + 1 where id = $1", [requestId]);
+        }
+        if (reason === 'other worker') {
+          const system = await insertActorRow(db, { workspaceId: workspace, roleLevel: 'developer', externalId: randomUUID(), actorType: 'system' });
+          workerActors.push(system.id);
+          token = await issueWorker(system.id);
+        }
+        if (reason === 'unknown file') ref = encodeURIComponent(`${file}#missing.log`);
+        if (reason === 'double-encoded reference') ref = encodeURIComponent(encodeURIComponent(fileRef));
+        const response = await get(token, ref);
+        const missing = reason === 'unknown file' || reason === 'double-encoded reference';
+        expect(response.statusCode, response.body).toBe(missing ? 404 : 409);
+        expect(response.json().code).toBe(missing ? 'not_found.record' : 'queue.lease_lost');
+      });
+    });
+
+    it('fails closed when the worker read audit fails', async () => {
+      await withClaim(async ({ file, get }) => {
+        const storageRead = vi.spyOn(storage, 'get');
+        await sql(`create function core.reject_worker_read_test() returns trigger language plpgsql as $$
+          begin raise exception 'test audit refusal'; end $$`);
+        await sql(`create trigger reject_worker_read_test before insert on core.audit_log for each row
+          when (new.subject_id = '${file}' and new.event_type = 'attachment_read') execute function core.reject_worker_read_test()`);
+        try {
+          expect((await get()).statusCode).toBe(500);
+          expect(storageRead).not.toHaveBeenCalled();
+        } finally {
+          await sql('drop trigger reject_worker_read_test on core.audit_log');
+          await sql('drop function core.reject_worker_read_test()');
+          storageRead.mockRestore();
+        }
+      });
+    });
   });
 
   it('opens with a near-limit multibyte ZIP entry and keeps the exact file reference', async () => {

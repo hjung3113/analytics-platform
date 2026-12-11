@@ -13,7 +13,6 @@ import {
   executionAttempts,
   executionRequests,
   queueSettings,
-  roundLogFiles,
   ruleResultEvidence,
   ruleResultExcerpts,
   ruleResults,
@@ -142,12 +141,6 @@ export async function lockRequest(tx: Tx, workspaceId: string, requestId: string
     .where(and(eq(q.workspaceId, workspaceId), eq(q.id, requestId), (includeSuite ? workerRequestVisibleSql : requestVisibleSql)(viewer, ref(q.id))))
     .for('update');
   return row && (row.roundId === null || await lockRoundOwner(tx, viewer, row.roundId)) ? row : null;
-}
-
-export async function roundHasReceivedLogs(tx: Tx, workspaceId: string, roundId: string): Promise<boolean> {
-  const rows = await tx.select({ order: roundLogFiles.order }).from(roundLogFiles)
-    .where(and(eq(roundLogFiles.workspaceId, workspaceId), eq(roundLogFiles.roundId, roundId))).limit(1);
-  return rows.length > 0;
 }
 
 export async function getRound(tx: Tx, workspaceId: string, roundId: string, viewer: Viewer): Promise<RoundRow | null> {
@@ -310,7 +303,7 @@ export function claimableRequestSql(workspaceId: string, windowOpen: boolean) {
 export async function claimNext(
   tx: Tx,
   workspaceId: string,
-  worker: { actorId: string; tokenId: string | null },
+  worker: { actorId: string; tokenId: string | null; workerKind?: string; workerName?: string | null },
   opts: { windowOpen: boolean; leaseSeconds: number; filter: ClaimFilter },
 ): Promise<{ candidate: boolean; claimed: Claimed | null }> {
   // Lock only the request row: Postgres rejects the schema-qualified name Drizzle writes after `for update of`, and a
@@ -355,6 +348,8 @@ export async function claimNext(
       attemptNo,
       workerActorId: worker.actorId,
       tokenId: worker.tokenId,
+      workerKind: worker.workerKind,
+      workerName: worker.workerName,
       // Until the worker reports the manifest it used, the attempt carries the one it was handed.
       inputManifestDigest: found.subject.sampleManifestDigest,
     })

@@ -49,17 +49,58 @@ async function spool(body: Readable, path: string, archiveBytes: number, archive
   if (size !== archiveBytes || hash.digest('hex') !== archiveSha256) throw new ArchiveRefusal('preview.unsupported');
 }
 
-export async function previewRoundLogArchive(input: {
+type ArchiveReadInput = {
   filename: string;
   archiveSha256: string;
   archiveBytes: number;
   entry: PinnedLogEntry;
-  window: { from: number; limit: number };
   expiresAt: number;
   signal?: AbortSignal;
   openSource: (signal: AbortSignal) => Promise<Readable | null>;
-}) {
-  const { entry, window } = input;
+};
+
+type EntryConsumer<T> = (source: AsyncIterable<Buffer>, dir: string, signal: AbortSignal) => Promise<T>;
+type EntryFinish<T, R> = (value: T, budget: {
+  signal: AbortSignal;
+  removeScratch: () => Promise<void>;
+  releaseWhenClosed: (stream: Readable) => void;
+}) => Promise<R>;
+
+export function previewRoundLogArchive(input: ArchiveReadInput & { window: { from: number; limit: number } }) {
+  return readRoundLogArchive(input, async (source) => {
+    async function* decode() {
+      const decoder = new TextDecoder();
+      for await (const chunk of source) yield decoder.decode(chunk, { stream: true });
+      yield decoder.decode();
+    }
+    return readRoundLogWindow(decode(), { ...input.window, lineCount: input.entry.lineCount });
+  }, async result => result);
+}
+
+/** Stage the verified raw entry on disk so failed integrity checks never send a partial response. */
+export function streamRoundLogArchive(input: ArchiveReadInput) {
+  return readRoundLogArchive(input, async (source, dir, signal) => {
+    const path = join(dir, 'entry');
+    await pipeline(source, createWriteStream(path, { flags: 'wx', mode: 0o600 }), { signal });
+    return path;
+  }, async (path, { signal, removeScratch, releaseWhenClosed }) => {
+    const file = await open(path, 'r');
+    try {
+      // Unlink the scratch files now. The response stream owns the open descriptor and slot.
+      await removeScratch();
+      signal.throwIfAborted();
+      const stream = file.createReadStream({ signal });
+      releaseWhenClosed(stream);
+      return { ok: true, stream } as const;
+    } catch (error) {
+      await file.close();
+      throw error;
+    }
+  });
+}
+
+async function readRoundLogArchive<T, R>(input: ArchiveReadInput, consumeEntry: EntryConsumer<T>, finish: EntryFinish<T, R>) {
+  const { entry } = input;
   const tooLarge = { ok: false, code: 'preview.too_large' } as const;
   const unsupported = { ok: false, code: 'preview.unsupported' } as const;
   const timeout = { ok: false, code: 'preview.timeout' } as const;
@@ -72,29 +113,37 @@ export async function previewRoundLogArchive(input: {
   const signal = input.signal ? AbortSignal.any([input.signal, deadline]) : deadline;
   let dir: string | undefined;
   let release: (() => void) | undefined;
-  async function consume(source: AsyncIterable<Buffer>) {
+  async function removeScratch() {
+    if (dir) await rm(dir, { recursive: true, force: true, maxRetries: 2 });
+    dir = undefined;
+  }
+
+  function releaseWhenClosed(stream: Readable) {
+    if (release) stream.once('close', release);
+    release = undefined;
+  }
+
+  async function consume(source: AsyncIterable<Buffer>, scratch: string) {
     const hash = createHash('sha256');
     let size = 0;
-    async function* decode() {
-      const decoder = new TextDecoder();
+    async function* checked() {
       for await (const chunk of source) {
         signal.throwIfAborted();
         size += chunk.length;
         if (size > entry.byteCount || size > LOG_ARCHIVE_ENTRY_MAX_BYTES) throw new ArchiveRefusal('preview.too_large');
         hash.update(chunk);
-        yield decoder.decode(chunk, { stream: true });
+        yield chunk;
       }
-      yield decoder.decode();
+      if (size !== entry.byteCount || hash.digest('hex') !== entry.contentSha256) throw new ArchiveRefusal('preview.unsupported');
     }
-    const result = await readRoundLogWindow(decode(), { ...window, lineCount: entry.lineCount });
-    if (size !== entry.byteCount || hash.digest('hex') !== entry.contentSha256) return unsupported;
-    return result;
+    return consumeEntry(checked(), scratch, signal);
   }
 
   try {
     release = await processAdmission.acquire(signal);
     signal.throwIfAborted();
-    dir = await mkdtemp(join(tmpdir(), 'ap-round-log-preview-'));
+    const scratch = await mkdtemp(join(tmpdir(), 'ap-round-log-preview-'));
+    dir = scratch;
     signal.throwIfAborted();
     const path = join(dir, 'archive');
     const source = await input.openSource(signal);
@@ -108,17 +157,18 @@ export async function previewRoundLogArchive(input: {
         const selected = entries.get(entry.entryName);
         if (!selected || selected.inflatedBytes !== entry.byteCount) return unsupported;
         const inflate = zipInflater({ archive: path, entryBytes: entry.byteCount, totalBytes: entry.byteCount, signal });
-        result = await inflate(selected, consume);
+        result = await inflate(selected, inflated => consume(inflated, scratch));
       } finally {
         await file.close();
       }
     } else {
       await pipeline(createReadStream(path), createGunzip(), async (inflated) => {
-        result = await consume(inflated);
+        result = await consume(inflated, scratch);
       }, { signal });
     }
     signal.throwIfAborted();
-    return performance.now() >= input.expiresAt ? timeout : result ?? unsupported;
+    if (performance.now() >= input.expiresAt) return timeout;
+    return result === undefined ? unsupported : await finish(result, { signal, removeScratch, releaseWhenClosed });
   } catch (error) {
     input.signal?.throwIfAborted();
     if (deadline.aborted) return timeout;
@@ -127,7 +177,7 @@ export async function previewRoundLogArchive(input: {
     throw error;
   } finally {
     try {
-      if (dir) await rm(dir, { recursive: true, force: true, maxRetries: 2 });
+      await removeScratch();
     } finally {
       release?.();
     }

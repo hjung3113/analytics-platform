@@ -1,0 +1,71 @@
+export const ROUND_WORKSPACE_ID = 'logLifecycle.roundWorkspace';
+export const ROUND_WORKSPACE_PARAMS = { projectId: true } as const;
+
+export interface RoundWorkspaceRequest {
+  projectId: string;
+}
+
+export interface RoundLogFilesSummary {
+  roundId: string;
+  seq: number;
+  rows: {
+    seq: number;
+    fileRef: string;
+    entryName: string;
+    attachmentId: string;
+    contentSha256: string;
+    lineCount: number;
+    byteCount: number;
+    result: 'pending' | 'pass' | 'fail' | 'unconfirmed';
+    deleted: boolean;
+    change: { failDelta: number } | null;
+  }[];
+}
+
+export interface RoundWorkspace {
+  project: {
+    id: string;
+    modelId: string;
+    model: { code: string; name: string; vendorName: string } | null;
+    softwareId: string | null;
+    softwareLabel: string | null;
+    kind: string;
+    stage: string;
+    owner: { id: string; displayName: string };
+    targetDate: string | null;
+    version: string;
+    openRound: { id: string; seq: number } | null;
+  };
+  materials: {
+    rows: { id: string; name: string; sizeBytes: number; mimeType: string; uploadedByActorId: string; linkedAt: string }[];
+  };
+  rounds: {
+    id: string;
+    seq: number;
+    status: string;
+    stage: string;
+    sampleCount: number;
+    validation: string | null;
+    gateDecision: string | null;
+    roundLogFiles: RoundLogFilesSummary;
+    latestAttempt: {
+      id: string;
+      outcome: string;
+      verdict: string | null;
+      workerKind: string | null;
+      workerName: string | null;
+      executorVersion: string | null;
+    } | null;
+    latestOpinions: {
+      itemKey: string;
+      grade: { key: string; label: string | null };
+      mark: { key: string; label: string | null } | null;
+      hasNote: boolean;
+      at: string;
+      count: number;
+    }[];
+    vfSnapshot: { requestId: string; attemptId: string; verdictRevision: string; itemCount: number; recordedAt: string } | null;
+    failureCount: number;
+    ruleChanges: { ruleId: string; failDelta: number }[] | null;
+  }[];
+}

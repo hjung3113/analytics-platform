@@ -1,4 +1,5 @@
 import { builtInMenuContributions } from './menu-contributions.js';
+import { ROUND_LOG_FILE_REF_MAX } from '@ap/contract-schemas';
 import { createGrantTableScopeResolver, countOutOfCatalogScopeGrants } from './modules/permissions/grant-table-scope-resolver.js';
 import type { ScopeCatalog } from './modules/permissions/scope-catalog.js';
 import { createDepartmentRuleService } from './modules/permissions/department-rule-service.js';
@@ -101,6 +102,7 @@ import {
   projectAttachmentParent,
   roundLogAttachmentParent,
   workerRoutes,
+  createWorkerRoundLogReader,
   lifecycleEvidenceRead,
   lifecycleRoundRead,
 } from './modules/log-lifecycle/index.js';
@@ -327,6 +329,8 @@ export async function buildServer(opts: BuildServerOptions): Promise<FastifyInst
 
   const requestTimeout = Math.max(config.HTTP_REQUEST_TIMEOUT_MS, DATA_FILE_BODY_TIMEOUT_MS);
   const app = Fastify({
+    // An encoded Round log reference can use twelve URL characters per Unicode code point.
+    maxParamLength: 12 * ROUND_LOG_FILE_REF_MAX,
     ...(opts.logger
       ? { loggerInstance: opts.logger }
       : {
@@ -1227,6 +1231,7 @@ export async function buildServer(opts: BuildServerOptions): Promise<FastifyInst
     sessionService,
     workspaceId,
     queue: createQueueService({ db: dbHandle.db, tokenIsActive: apiTokenService.isActive, ...(opts.validationQueueClock ? { now: opts.validationQueueClock } : {}) }),
+    roundLog: createWorkerRoundLogReader({ db: dbHandle.db, tokenIsActive: apiTokenService.isActive, streamWorkerRoundLog: input => attachmentsService.streamWorkerRoundLog(input) }),
     vfSnapshots: createVfReviewSnapshotService({ db: dbHandle.db, tokenIsActive: apiTokenService.isActive }),
     vfFollowups: createVfFollowupWorkerService({ db: dbHandle.db, tokenIsActive: apiTokenService.isActive }),
   });

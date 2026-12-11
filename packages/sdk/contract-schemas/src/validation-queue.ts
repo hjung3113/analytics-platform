@@ -1,5 +1,9 @@
 import { z } from 'zod/v4';
+// eslint-disable-next-line ap/no-relative-package-escape -- Emit the shared worker grammar beside the private runtime schemas.
+import { VALIDATION_WORKER_KIND, VALIDATION_WORKER_KIND_MAX, VALIDATION_WORKER_NAME_MAX } from '../../contracts/src/worker-identity.ts';
 import { sha256Schema } from './values.ts';
+
+export { VALIDATION_WORKER_KIND, VALIDATION_WORKER_KIND_MAX, VALIDATION_WORKER_NAME_MAX };
 
 // Validation request queue, worker REST, `v0` (ADR-0117, #1445). PROVISIONAL: shapes, limits and error codes may change
 // without compatibility until a first real worker pins them. Token-only: `Authorization: Bearer ap_…` with the scope
@@ -90,6 +94,13 @@ const engineProfileRef = z
  * `duplicate`, `too_many`, `too_long`).
  */
 export const validationClaimInputSchema = z.object({
+  worker: z.object({
+    kind: z.string().regex(VALIDATION_WORKER_KIND),
+    // The server checks the bound after removing controls and trimming.
+    name: z.string().refine(value => [...value.replace(/\p{Cc}/gu, '').trim()].length <= VALIDATION_WORKER_NAME_MAX)
+      .describe('At most 80 Unicode code points after removing control characters and trimming. Secret detection is server-side.')
+      .optional(),
+  }).optional(),
   engineProfiles: z
     .array(engineProfileRef)
     .min(1)
@@ -97,6 +108,10 @@ export const validationClaimInputSchema = z.object({
     .refine((list) => new Set(list).size === list.length, { message: 'duplicate' })
     .meta({ uniqueItems: true })
     .optional(),
+});
+
+export const validationFileReadQuerySchema = z.object({
+  attemptNo: z.string().regex(/^[1-9][0-9]{0,8}(?![\s\S])/),
 });
 
 export const validationHeartbeatInputSchema = z.strictObject({ attemptNo });

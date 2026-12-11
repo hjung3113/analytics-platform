@@ -334,6 +334,85 @@ describe.skipIf(!runIntegration)('validation request queue (#1445 d)', { timeout
     });
   });
 
+  it.each([
+    [{ kind: 'ap_deadbeef_abcdefghijklmnopqrst' }, 'kind'],
+    [{ kind: 'validator', name: 'password=example' }, 'name'],
+  ])('rejects secret-pattern worker identity on %s before claiming', async (worker, field) => {
+    const { roundId } = await makeRound();
+    const { id } = await makeRequest(roundId);
+    const response = await post(workerA, '/claim', { worker });
+    expect(response.statusCode).toBe(422);
+    expect(response.json()).toMatchObject({ code: 'validation.failed', detail: {
+      fields: [{ path: ['worker', field], code: 'secret_detected' }],
+    } });
+    expect(await requestRow(id)).toMatchObject({ state: 'queued', attempt_count: 0 });
+    expect(await attempts(id)).toEqual([]);
+  });
+
+  it('stores cleaned worker identity and keeps result acceptance and Gate independent of it', async () => {
+    const { projectId, roundId } = await makeRound();
+    const { id } = await makeRequest(roundId);
+    const response = await post(workerA, '/claim', { worker: { kind: 'validator', name: '  Worker\t One  ' } });
+    expect(response.statusCode).toBe(200);
+    expect(await attempts(id)).toMatchObject([{ worker_kind: 'validator', worker_name: 'Worker One' }]);
+    const result = await post(workerA, `/requests/${id}/result`, {
+      ...resultBody(response.json(), [rule('R1', 'PASS')]), executorVersion: '1.2',
+    });
+    expect(result.statusCode).toBe(200);
+    expect(result.json().verdict).toBe('pass');
+    const workspace = await read('roundWorkspace', { projectId });
+    expect(workspace).toMatchObject({ outcome: 'ok', data: { project: { id: projectId }, rounds: [{
+      id: roundId, latestAttempt: { workerKind: 'validator', workerName: 'Worker One', executorVersion: '1.2', verdict: 'pass' },
+      roundLogFiles: { roundId, seq: 1, rows: [] }, latestOpinions: [], vfSnapshot: null, ruleChanges: null,
+    }] } });
+  });
+
+  it('conceals hidden and foreign projects in roundWorkspace', async () => {
+    const { projectId, modelId } = await makeRound();
+    await sql("update knowledge.equipment_model set access_mode = 'restricted' where id = $1", [modelId]);
+    if (!foreignWorkspaceId) {
+      foreignWorkspaceId = randomUUID();
+      await sql('insert into core.workspaces (id, name) values ($1, $2)', [foreignWorkspaceId, `${TAG}-foreign`]);
+    }
+    const foreignId = randomUUID();
+    await sql(`insert into log_lifecycle.development_project
+      (id, workspace_id, model_id, kind, owner_actor_id, created_by, updated_by)
+      values ($1, $2, $3, 'new', $4, $4, $4)`, [foreignId, foreignWorkspaceId, randomUUID(), admin.id]);
+    for (const id of [projectId, foreignId, randomUUID()]) {
+      expect(await read('roundWorkspace', { projectId: id }, user)).toMatchObject({ outcome: 'ok', data: null });
+    }
+  });
+
+  it('compares consecutive Rounds by rule and counts only FAIL evidence', async () => {
+    const { projectId, roundId } = await makeRound();
+    const first = await makeRequest(roundId);
+    const firstClaim = (await claim()).json();
+    const sample = firstClaim.request.sampleSet.files[0];
+    const location = (line: number) => ({ fileRef: sample.fileRef, fileSha256: sample.sha256, line });
+    const finish = (id: string, claimed: Parameters<typeof resultBody>[0], results: Row[]) =>
+      post(workerA, `/requests/${id}/result`, resultBody(claimed, results));
+    expect((await finish(first.id, firstClaim, [
+      rule('same', 'FAIL', true, { evidence: [location(1), location(2)] }),
+      rule('resolved', 'FAIL', true, { evidence: [location(3)] }),
+    ])).statusCode).toBe(200);
+    expect((await act('roundClose', { id: roundId }, { expectedVersion: '1' })).outcome).toBe('ok');
+    const nextRound = await act('roundOpen', { projectId, sampleSet: SAMPLE() });
+    const nextId = nextRound.data.roundId as string;
+    const second = await makeRequest(nextId);
+    const secondClaim = (await claim()).json();
+    expect((await finish(second.id, secondClaim, [
+      rule('same', 'FAIL', true, { evidence: [location(1)] }),
+      rule('new', 'FAIL', true, { evidence: [location(4), location(5)] }),
+      rule('ignored', 'PASS', true, { evidence: [location(6)] }),
+    ])).statusCode).toBe(200);
+    expect(await read('roundWorkspace', { projectId })).toMatchObject({ outcome: 'ok', data: { rounds: [
+      { id: nextId, seq: 2, failureCount: 3, ruleChanges: [
+        { ruleId: 'new', failDelta: 2 }, { ruleId: 'resolved', failDelta: -1 }, { ruleId: 'same', failDelta: -1 },
+      ] },
+      { id: roundId, seq: 1, failureCount: 3, ruleChanges: null },
+    ] } });
+  });
+
   describe('unclaimed execution profiles (#3524)', () => {
     let profile: string;
     const openWindow = { timezone: 'UTC', weekday: { fromHour: 0, toHour: 24 }, weekendAllDay: true };

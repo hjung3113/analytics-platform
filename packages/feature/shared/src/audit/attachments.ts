@@ -34,7 +34,7 @@ export type AttachmentUploadedDetail = z.infer<typeof attachmentUploadedDetailSc
  * `parent_kind` lists only the kinds whose attachment reader records reads (log-lifecycle `issueAttachmentParent`,
  * log-knowledge `knowledgeItemAttachmentParent` and log-lifecycle `projectAttachmentParent`).
  */
-export const ATTACHMENT_READ_VIAS = ['download', 'preview'] as const;
+export const ATTACHMENT_READ_VIAS = ['download', 'preview', 'worker'] as const;
 /**
  * The rows a preview read asked for (#3807 c1): the requested first source row and row count. Row numbers only: a sheet
  * name or a cell is file content and never enters audit.

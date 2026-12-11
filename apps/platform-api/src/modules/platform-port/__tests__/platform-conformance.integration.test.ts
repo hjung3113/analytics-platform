@@ -243,6 +243,7 @@ const MENU_PARAMS: Record<string, Record<string, unknown>> = {
   'logLifecycle.roundLogEntryPreview': { roundId: NO_ROW, fileRef: `${NO_ROW_2}#received.gz`, line: 1, limit: 1 },
   'logLifecycle.roundLogInspect': { attachmentIds: [NO_ROW] },
   'logLifecycle.projectMaterials': { projectId: NO_ROW },
+  'logLifecycle.roundWorkspace': { projectId: NO_ROW },
   'logLifecycle.roundEvidence': { roundId: NO_ROW },
   'logLifecycle.requests': { page: 0, pageSize: 25 },
   'logLifecycle.requestDetail': { requestId: NO_ROW },
@@ -927,7 +928,7 @@ describe.skipIf(!runIntegration)('platform port server conformance (#674)', () =
       const snapshotChecks = menuSpecs.filter(({ id }) =>
         id.startsWith('eqv.') || id.startsWith('logLifecycle.vf')
         || id === 'logLifecycle.issueAttachmentPreview' || id === 'logKnowledge.itemAttachmentPreview'
-        || id === 'logLifecycle.roundLogEntryPreview');
+        || id === 'logLifecycle.roundLogEntryPreview' || id === 'logLifecycle.roundWorkspace');
       for (const spec of [...INLINE_SPECS, ...snapshotChecks]) {
         const declared = registry.endpoint(spec.id)?.spec;
         expect({ id: spec.id, permission: declared?.permission, paramKeys: [...(declared?.paramKeys ?? [])].sort() }).toEqual({

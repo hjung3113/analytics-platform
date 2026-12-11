@@ -53,7 +53,7 @@ import { type DataFileIntakeArgs, intakeDataFile } from './data-file-intake.js';
 import { createPreviewResumeCodec } from './preview-resume.js';
 import { previewText } from './preview-text.js';
 import { PREVIEW_BUDGET_MS } from './preview-window.js';
-import { type PinnedLogEntry, previewRoundLogArchive } from './round-log-preview.js';
+import { type PinnedLogEntry, previewRoundLogArchive, streamRoundLogArchive } from './round-log-preview.js';
 import { previewXlsx } from './preview-xlsx.js';
 import { attachmentArchivedSql } from './repo-read.js';
 import { insertAttachment } from './repo.js';
@@ -545,6 +545,40 @@ export function createAttachmentsService(deps: AttachmentsServiceDeps) {
     };
   }
 
+  async function roundLogArchiveRow(workspaceId: string, roundId: string, attachmentId: string) {
+    const { rows: [row] } = await deps.db.execute<AttachmentReadRow & Record<string, unknown> & {
+      name: string; storage_key: string; sha256: string; size_bytes: string | number;
+    }>(sql`
+      select id, voc_id, comment_id, comment_kind, parent_kind, parent_id, name, storage_key, sha256, size_bytes, uploaded_by_actor_id
+        from voc.voc_attachments a
+       where id = ${attachmentId} and parent_kind = 'validation_round_log' and parent_id = ${roundId}
+         and intake_profile = 'log-archive' and sha256 is not null and not (${attachmentArchivedSql(sql`a`)})
+    `);
+    return row?.storage_key.startsWith(`${workspaceId}/`) ? row : undefined;
+  }
+
+  async function streamWorkerRoundLog(input: {
+    workspaceId: string;
+    roundId: string;
+    attachmentId: string;
+    entry: PinnedLogEntry;
+    admitLease: (row: AttachmentReadRow, signal: AbortSignal) => Promise<void>;
+    signal?: AbortSignal;
+  }) {
+    const expiresAt = performance.now() + PREVIEW_BUDGET_MS;
+    const { workspaceId, roundId, attachmentId, entry } = input;
+    const row = await roundLogArchiveRow(workspaceId, roundId, attachmentId);
+    if (!row) return { ok: false, code: 'preview.not_found' } as const;
+    return streamRoundLogArchive({
+      filename: row.name, archiveSha256: row.sha256, archiveBytes: Number(row.size_bytes), entry, expiresAt,
+      ...(input.signal ? { signal: input.signal } : {}),
+      openSource: async signal => {
+        await gate.admitWorker(row, lockedRow => input.admitLease(lockedRow, signal), signal);
+        return (await getStoredObject(row.storage_key, { signal }))?.stream ?? null;
+      },
+    });
+  }
+
   async function previewRoundLogEntry(input: {
     actor: AttachmentActor;
     roundId: string;
@@ -555,15 +589,8 @@ export function createAttachmentsService(deps: AttachmentsServiceDeps) {
   }): Promise<{ ok: true; preview: RoundLogEntryPreview } | { ok: false; code: RoundLogPreviewRefusal }> {
     const expiresAt = performance.now() + PREVIEW_BUDGET_MS;
     const { actor, roundId, attachmentId, entry, window } = input;
-    const { rows: [row] } = await deps.db.execute<AttachmentReadRow & Record<string, unknown> & {
-      name: string; storage_key: string; sha256: string; size_bytes: string | number;
-    }>(sql`
-      select id, voc_id, comment_id, comment_kind, parent_kind, parent_id, name, storage_key, sha256, size_bytes, uploaded_by_actor_id
-        from voc.voc_attachments a
-       where id = ${attachmentId} and parent_kind = 'validation_round_log' and parent_id = ${roundId}
-         and intake_profile = 'log-archive' and sha256 is not null and not (${attachmentArchivedSql(sql`a`)})
-    `);
-    if (!row || !row.storage_key.startsWith(`${actor.workspace_id}/`)) return { ok: false, code: 'preview.not_found' };
+    const row = await roundLogArchiveRow(actor.workspace_id, roundId, attachmentId);
+    if (!row) return { ok: false, code: 'preview.not_found' };
     await gate.judge(actor, row);
     if (!entry) return { ok: false, code: 'preview.not_found' };
     if (window.from > entry.lineCount) return { ok: false, code: 'preview.line_out_of_range' };
@@ -755,6 +782,7 @@ export function createAttachmentsService(deps: AttachmentsServiceDeps) {
     downloadAttachment,
     previewAttachment,
     previewRoundLogEntry,
+    streamWorkerRoundLog,
     readUnlinkedUpload,
   };
 }

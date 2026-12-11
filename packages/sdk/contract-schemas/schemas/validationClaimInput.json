@@ -2,6 +2,23 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "type": "object",
   "properties": {
+    "worker": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "type": "string",
+          "pattern": "^[a-z0-9_-]{1,32}(?![\\s\\S])"
+        },
+        "name": {
+          "description": "At most 80 Unicode code points after removing control characters and trimming. Secret detection is server-side.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "additionalProperties": false
+    },
     "engineProfiles": {
       "uniqueItems": true,
       "minItems": 1,

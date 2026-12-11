@@ -269,6 +269,19 @@ describe.skipIf(!appUrl || !migrateUrl || !workspaceId)('vfReviewItems via menu-
     }
   });
 
+  it('projects a body-free VF snapshot summary in the development workspace', async () => {
+    const t = await target();
+    await publish(t, openRev, [{ itemId: 'private-detail' }]);
+    const result = await app.inject({ method: 'POST', url: '/api/v1/menu-query', headers: reviewer.headers,
+      payload: { endpoint: 'logLifecycle.roundWorkspace', context: {}, params: { projectId: t.projectId } } });
+    expect(result.statusCode).toBe(200);
+    expect(result.json()).toMatchObject({ outcome: 'ok', data: { rounds: [{
+      id: t.roundId, vfSnapshot: { requestId: t.requestId, attemptId: t.attemptId, verdictRevision: openRev,
+        itemCount: 1, recordedAt: expect.any(String) },
+    }] } });
+    expect(result.body).not.toContain('private-detail');
+  });
+
   it('pages by ASCII item ID, returns selected detail outside the filters, and checks the cursor binding', async () => {
     const t = await target();
     const [rule] = await migrate.db.insert(ruleResults).values({

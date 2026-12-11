@@ -42,5 +42,5 @@ export {
 } from './parent-kinds.js';
 export { attachmentArchivedSql, listAttachmentsByParent, type ParentAttachmentRow } from './repo-read.js';
 export { readRoundLogUploads } from './round-log-uploads.js';
-export { recordAttachmentRead } from './read-audit.js';
+export { appendAttachmentRead, recordAttachmentRead } from './read-audit.js';
 export { deleteParentFile } from './delete-parent-file.js';

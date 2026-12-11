@@ -1,3 +1,4 @@
+import type { roundLogFiles } from '@ap/contracts';
 /** Synthetic fixture only. No Validator integration or real equipment data. */
 import { MOCK_PEOPLE, type RoleId } from '@ap/mock-server';
 import type { Model, Project, ProjectEvent, RoundDetail, RequestDetail, RuleResult } from '../endpoints';
@@ -25,7 +26,7 @@ export const models: Model[] = [
   },
 ];
 type RoundOwner = { readonly ownerModelId: string; readonly ownerSoftwareId: string | null };
-export type StoredRound = RoundDetail & RoundOwner & { hasReceivedLogs?: boolean };
+export type StoredRound = RoundDetail & RoundOwner & { hasReceivedLogs?: boolean; receivedEntries?: ReturnType<typeof roundLogFiles> };
 export const roundOwner = (project: Pick<Project, 'modelId' | 'softwareId'>): RoundOwner => ({
   ownerModelId: project.modelId,
   ownerSoftwareId: project.softwareId,

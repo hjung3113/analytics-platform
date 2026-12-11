@@ -2,13 +2,15 @@
 // caller must be an authenticated API token (ADR-0116) whose scopes hold `validation.worker`; a cookie session is
 // refused with `permission.denied` (the capability is never granted to a human session) and a token without the scope
 // likewise. Each route opts in with `tokenCallable` so the token gate lets the call through.
-//   POST /claim                        { engineProfiles? } -> 200 { request, attempt, leaseExpiresAt } | 204 (nothing claimable now) | 422
+//   POST /claim                        { engineProfiles?, worker? } -> 200 { request, attempt, leaseExpiresAt } | 204 (nothing claimable now) | 422
+//   GET  /requests/:id/files/:ref      ?attemptNo= -> 200 | 404 | 409 queue.lease_lost
 //   POST /requests/:id/heartbeat       { attemptNo }  -> 200 { leaseExpiresAt } | 409 queue.lease_lost
 //   POST /requests/:id/result          { attemptNo, ... } -> 200 | 409 conflict.stale_write | 409 queue.lease_lost | 422
 //   POST /requests/:id/fail            { attemptNo, reason? } -> 200 | 409 ...
 //   POST /requests/:id/attempts/:attemptNo/opinions  { submissionId, opinions } -> 200 | 404 | 409 conflict.attempt_not_succeeded | 409 conflict.stale_write | 422
 // The mutation judgments live in `queue-service.ts`; this file is authentication, the scope check and the wire shape.
 
+import { validationFileReadQuerySchema } from '@ap/contract-schemas';
 import type { FastifyError, FastifyPluginAsync, FastifyReply, FastifyRequest, preHandlerHookHandler } from 'fastify';
 
 import { currentAuthContext } from '../../lib/auth-context.js';
@@ -24,6 +26,7 @@ import type { createVfFollowupWorkerService } from './vf-followup-worker-service
 import type { createVfReviewSnapshotService } from './vf-review-snapshot-service.js';
 import { AttemptNotSucceededError } from './opinion-service.js';
 import { LeaseLostError, type QueueService } from './queue-service.js';
+import type { createWorkerRoundLogReader } from './worker-round-log.js';
 import type { TokenWorkerCaller } from './worker-token.js';
 
 const VF_FOLLOWUP_BODY_LIMIT = 16 * 1024;
@@ -35,6 +38,7 @@ export const VALIDATION_WORKER_SCOPE = 'validation.worker';
 export interface WorkerRoutesOptions {
   sessionService: SessionService;
   queue: QueueService;
+  roundLog: ReturnType<typeof createWorkerRoundLogReader>;
   vfSnapshots: ReturnType<typeof createVfReviewSnapshotService>;
   vfFollowups: ReturnType<typeof createVfFollowupWorkerService>;
   workspaceId: string;
@@ -88,6 +92,29 @@ export const workerRoutes: FastifyPluginAsync<WorkerRoutesOptions> = async (app,
     guard(reply, async () => {
       const claimed = await opts.queue.claim(callerOf(req), req.body);
       return claimed ? claimed : reply.code(204).send();
+    }),
+  );
+  app.get('/requests/:id/files/:ref', { preHandler: pre, config }, async (req, reply) =>
+    guard(reply, async () => {
+      const query = validationFileReadQuerySchema.safeParse(req.query);
+      if (!query.success) {
+        const code = (req.query as { attemptNo?: unknown }).attemptNo === undefined ? 'required' : 'malformed';
+        throw new HttpError('validation.failed', 'attemptNo required', { fields: [{ path: ['attemptNo'], code }] });
+      }
+      const attemptNo = Number(query.data.attemptNo);
+      const { ref } = req.params as { ref: string };
+      const abandoned = new AbortController();
+      const onClose = () => abandoned.abort();
+      reply.raw.once('close', onClose);
+      try {
+        const { stream, sha256, byteCount } = await opts.roundLog(callerOf(req), idOf(req), attemptNo, ref, abandoned.signal);
+        stream.once('close', () => reply.raw.off('close', onClose));
+        if (abandoned.signal.aborted) stream.destroy();
+        return reply.type('text/plain; charset=utf-8').header('x-content-sha256', sha256).header('content-length', byteCount).send(stream);
+      } catch (error) {
+        reply.raw.off('close', onClose);
+        throw error;
+      }
     }),
   );
   app.post('/requests/:id/heartbeat', { preHandler: pre, config }, async (req, reply) =>

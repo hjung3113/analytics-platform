@@ -89,3 +89,5 @@ export type { VfArtifactRef, VfReviewItem, VfReviewSnapshotBody, VfReviewSnapsho
 export { currentVfDecisionBindings, currentVfItemDecisions } from './repositories/vf-item-decisions.js';
 export { readVfFollowups } from './repositories/vf-followups.js';
 export { applicableVfDecisions, vfDecisionSetDigest } from './domain/vf-followup.js';
+
+export { createWorkerRoundLogReader } from './worker-round-log.js';

@@ -341,6 +341,8 @@ export const executionAttempts = logLifecycleSchema.table(
       .references(() => actors.id),
     /** The API token the claim came in with (core.api_tokens, plain uuid: no cross-schema FK). */
     tokenId: uuid('token_id'),
+    workerKind: text('worker_kind'),
+    workerName: text('worker_name'),
     startedAt: timestamp('started_at', { withTimezone: true }).notNull().defaultNow(),
     endedAt: timestamp('ended_at', { withTimezone: true }),
     outcome: text('outcome').notNull().default('running'),

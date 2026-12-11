@@ -53,7 +53,7 @@
 7. **감사.** 쓰기는 `lifecycle.opinion.recorded`(주체 `execution_request`, 시도 번호와 건수만, 본문 없음)를 남긴다.
 8. **잠정 `v0`.** 스키마는 `@ap/contract-schemas`의 `validationOpinion*`. fixture는 합성이다. 사내 원본·프롬프트·벤더 비공개 자료는 이 저장소에 두지 않는다.
 9. **미확정(사내 실사 전, 질문으로 둔다).** 등급 값의 의미와 순서, 표식(🟡 등)의 뜻이 경고 플래그인지 검토 플래그인지, 화면 용어 «설비사 질의»가 `note`의 화면 이름인지 상태를 가진 별도 항목인지, 사내 LLM 출력 포맷, 재실행의 의미. 플랫폼은 이를 확정하지 않고 사내 선언과 `note` 텍스트로만 담는다. 화면 용어는 «설비사 질의»를 쓴다.
-10. **시험(비변경 증명).** 의견을 쓰거나 다시 제출해도 스크립트 `FAIL`·`incomplete` verdict, 필수 규칙 상태, `roundDetail.gateAvailability`, Gate 승인 규칙, 회귀 비교(`lifecycleSuiteResults`)가 그대로임을 명시적으로 확인한다. 의견이 없는 Round 응답은 개정 전과 같다.
+10. **시험(비변경 증명).** 의견을 쓰거나 다시 제출해도 스크립트 `FAIL`·`incomplete` verdict, 필수 규칙 상태, `roundDetail.gateAvailability`, Gate 승인 규칙, 회귀 비교(`lifecycleSuiteResults`)가 그대로임을 명시적으로 확인한다. 의견이 없는 Round 응답은 개정 전과 같다. 개정 4의 표시 전용 작업자 종류·이름과 작업 공간 읽기를 [소스 시험](../../apps/platform-api/src/modules/log-lifecycle/__tests__/opinion-input.test.ts)에 함께 고정한다.
 
 ## 개정 3 (2026-12-02, [#3521](https://github.com/hjung3113/analytics-platform/issues/3521), 결정자: 팀장, 되돌릴 수 있음)
 

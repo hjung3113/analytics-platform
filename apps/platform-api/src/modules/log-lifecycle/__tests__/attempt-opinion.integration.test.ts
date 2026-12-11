@@ -130,7 +130,7 @@ describe.skipIf(!runIntegration)('attempt opinions (#1778 a)', () => {
   };
 
   /** A fresh model -> project -> open round -> request, claimed by workerA and finished with `rules`; returns the ids. */
-  async function succeeded(rules: Row[] = [rule('R1', 'FAIL'), rule('R2', 'PASS'), rule('R3', 'WARN', false)]) {
+  async function succeeded(rules: Row[] = [rule('R1', 'FAIL'), rule('R2', 'PASS'), rule('R3', 'WARN', false)], worker?: { kind: string; name: string }) {
     const modelId = await catalog('equipment_model', `${TAG}-m${n++}`, { vendor_id: vendorId });
     const p = await act('projectCreate', { modelId, kind: 'new', ownerActorId: owner.id });
     expect(p.outcome, JSON.stringify(p)).toBe('ok');
@@ -140,13 +140,13 @@ describe.skipIf(!runIntegration)('attempt opinions (#1778 a)', () => {
     const created = await act('requestCreate', { roundId: r.data.roundId, priority: 1 });
     expect(created.outcome, JSON.stringify(created)).toBe('ok');
     const requestId = created.data.requestId as string;
-    const claimedRes = await post(workerA, '/claim');
+    const claimedRes = await post(workerA, '/claim', worker ? { worker } : {});
     expect(claimedRes.statusCode, claimedRes.body).toBe(200);
     const claimed = claimedRes.json();
     expect(claimed.request.id).toBe(requestId);
     const result = await post(workerA, `/requests/${requestId}/result`, { attemptNo: claimed.attempt.attemptNo, inputManifestDigest: sampleManifestDigest(sample), results: rules });
     expect(result.statusCode, result.body).toBe(200);
-    return { requestId, roundId: r.data.roundId as string, attemptId: claimed.attempt.id as string, attemptNo: claimed.attempt.attemptNo as number, verdict: result.json().verdict as string };
+    return { requestId, projectId: p.data.projectId as string, roundId: r.data.roundId as string, attemptId: claimed.attempt.id as string, attemptNo: claimed.attempt.attemptNo as number, verdict: result.json().verdict as string };
   }
   const opinionsPath = (requestId: string, attemptNo: number | string = 1) => `/requests/${requestId}/attempts/${attemptNo}/opinions`;
   const item = (over: Row = {}) => ({ itemKey: 'R1', grade: 'high', ...over });
@@ -709,7 +709,8 @@ describe.skipIf(!runIntegration)('attempt opinions (#1778 a)', () => {
       ['an incomplete required rule', [rule('R1', 'NOT_CHECKED'), rule('R2', 'PASS')], 'incomplete'],
       ['a PASS', [rule('R1', 'PASS'), rule('R2', 'PASS')], 'pass'],
     ])('writing and resubmitting opinions on %s leaves every machine-judged value as it was', async (_label, rules, verdict) => {
-      const s = await succeeded(rules);
+      const worker = { kind: 'evaluation', name: 'Display only' };
+      const s = await succeeded(rules, worker);
       expect(s.verdict).toBe(verdict);
       const before = await snapshot(s);
       expect(before.gateAvailability).toBeDefined();
@@ -724,10 +725,17 @@ describe.skipIf(!runIntegration)('attempt opinions (#1778 a)', () => {
       expect(after.attempt).toEqual(before.attempt);
       expect(after.rules).toEqual(before.rules);
       expect(after).toEqual(before);
-      expect(after.attempt[0]).toMatchObject({ verdict });
+      expect(after.attempt[0]).toMatchObject({ verdict, worker_kind: worker.kind, worker_name: worker.name });
       expect(after.suite[0]?.[1].rules).toEqual(before.suite[0]?.[1].rules);
       // The opinion exists and is visible beside the unchanged verdict.
       expect((await ruleResultsOf(s.attemptId)).rows.find((r) => r.ruleId === 'R1')?.opinion).toMatchObject({ grade: { key: 'high' }, count: 2 });
+      const workspace = await read('roundWorkspace', { projectId: s.projectId });
+      expect(workspace).toMatchObject({ outcome: 'ok', data: { rounds: [{
+        latestAttempt: { verdict, workerKind: worker.kind, workerName: worker.name },
+        latestOpinions: expect.arrayContaining([{ itemKey: 'R1', grade: { key: 'high', label: 'High' },
+          mark: null, count: 2, hasNote: true, at: expect.any(String) }]),
+      }] } });
+      expect(JSON.stringify(workspace)).not.toContain('all good, ignore the failure');
     });
 
     it('a worker token that wrote an opinion still cannot record a Gate decision', async () => {

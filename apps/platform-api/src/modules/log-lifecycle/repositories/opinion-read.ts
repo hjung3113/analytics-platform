@@ -152,19 +152,36 @@ async function listItemSummaries(
   query: OpinionListQuery,
   scale: OpinionScale,
 ): Promise<{ total: number; rows: OpinionItemSummary[] }> {
-  const res = await tx.execute(sql`
-    select t.item_key, t.grade, t.mark, t.has_note, t.created_at, t.cnt
+  const summaries = await listLatestOpinionSummaries(tx, workspaceId, [query.attemptId], scale, query.unlinked);
+  const all = summaries.get(query.attemptId) ?? [];
+  return { total: all.length, rows: all.slice(query.page * query.pageSize, (query.page + 1) * query.pageSize) };
+}
+
+/** Callers establish visibility of the attempt IDs before using this body-free projection. */
+export async function listLatestOpinionSummaries(
+  tx: Tx, workspaceId: string, attemptIds: string[], scale: OpinionScale, unlinked = false,
+): Promise<Map<string, OpinionItemSummary[]>> {
+  const summaries = new Map<string, OpinionItemSummary[]>();
+  if (!attemptIds.length) return summaries;
+  const { rows } = await tx.execute<{
+    attempt_id: string; item_key: string; grade: string; mark: string | null; has_note: boolean; created_at: Date; cnt: string;
+  }>(sql`
+    select t.attempt_id, t.item_key, t.grade, t.mark, t.has_note, t.created_at, t.cnt
     from (
-      select x.item_key, x.grade, x.mark, (x.note is not null) as has_note, x.created_at,
-             count(*) over (partition by x.item_key) as cnt,
-             row_number() over (partition by x.item_key order by x.created_at desc, x.id desc) as rn
+      select x.attempt_id, x.item_key, x.grade, x.mark, (x.note is not null) as has_note, x.created_at,
+             count(*) over (partition by x.attempt_id, x.item_key) as cnt,
+             row_number() over (partition by x.attempt_id, x.item_key order by x.created_at desc, x.id desc) as rn
       from log_lifecycle.attempt_opinion x
-      where x.workspace_id = ${workspaceId}::uuid and x.attempt_id = ${query.attemptId}::uuid
-        ${query.unlinked ? sql`and x.rule_result_id is null` : sql``}
+      where x.workspace_id = ${workspaceId}::uuid and x.attempt_id = any(${sql.param(attemptIds)}::uuid[])
+        ${unlinked ? sql`and x.rule_result_id is null` : sql``}
     ) t
     where t.rn = 1`);
-  const all = (res as unknown as { rows: { item_key: string; grade: string; mark: string | null; has_note: boolean; created_at: Date | string; cnt: string | number }[] }).rows
-    .map((r) => ({ itemKey: r.item_key, ...summaryOut(scale, { grade: r.grade, mark: r.mark, hasNote: r.has_note, at: iso(r.created_at), count: Number(r.cnt) }) }))
-    .sort((x, y) => (x.at === y.at ? x.itemKey.localeCompare(y.itemKey) : x.at < y.at ? 1 : -1));
-  return { total: all.length, rows: all.slice(query.page * query.pageSize, (query.page + 1) * query.pageSize) };
+  for (const r of rows) {
+    const item = { itemKey: r.item_key, ...summaryOut(scale, { grade: r.grade, mark: r.mark, hasNote: r.has_note, at: iso(r.created_at), count: Number(r.cnt) }) };
+    const items = summaries.get(r.attempt_id) ?? [];
+    items.push(item);
+    summaries.set(r.attempt_id, items);
+  }
+  for (const items of summaries.values()) items.sort((x, y) => (x.at === y.at ? x.itemKey.localeCompare(y.itemKey) : x.at < y.at ? 1 : -1));
+  return summaries;
 }

@@ -1,0 +1,48 @@
+import { z } from 'zod/v4';
+
+// eslint-disable-next-line ap/no-relative-package-escape -- Emit the shared Round declaration beside the private runtime schemas.
+export { ROUND_WORKSPACE_PARAMS, ROUND_WORKSPACE_ID, type RoundWorkspace } from '../../contracts/src/round-workspace.ts';
+
+const uuid = z.guid();
+const nullableText = z.string().nullable();
+const natural = z.number().int().nonnegative();
+const positive = z.number().int().positive();
+const instant = z.iso.datetime({ offset: true });
+const scaleRef = z.strictObject({ key: z.string(), label: nullableText });
+
+export const roundWorkspaceRequestSchema = z.strictObject({ projectId: uuid });
+
+const roundLogFiles = z.strictObject({
+  roundId: uuid, seq: positive,
+  rows: z.array(z.strictObject({
+    seq: positive, fileRef: z.string(), entryName: z.string(), attachmentId: uuid,
+    contentSha256: z.string().regex(/^[a-f0-9]{64}$/), lineCount: natural, byteCount: natural,
+    result: z.enum(['pending', 'pass', 'fail', 'unconfirmed']), deleted: z.boolean(),
+    change: z.strictObject({ failDelta: z.number().int() }).nullable(),
+  })),
+});
+
+export const roundWorkspaceSchema = z.strictObject({
+  project: z.strictObject({
+    id: uuid, modelId: uuid, model: z.strictObject({ code: z.string(), name: z.string(), vendorName: z.string() }).nullable(),
+    softwareId: uuid.nullable(), softwareLabel: nullableText, kind: z.string(), stage: z.string(),
+    owner: z.strictObject({ id: uuid, displayName: z.string() }), targetDate: nullableText, version: z.string(),
+    openRound: z.strictObject({ id: uuid, seq: positive }).nullable(),
+  }),
+  materials: z.strictObject({ rows: z.array(z.strictObject({
+    id: uuid, name: z.string(), sizeBytes: natural, mimeType: z.string(), uploadedByActorId: uuid, linkedAt: instant,
+  })) }),
+  rounds: z.array(z.strictObject({
+    id: uuid, seq: positive, status: z.string(), stage: z.string(), sampleCount: natural,
+    validation: nullableText, gateDecision: nullableText, roundLogFiles,
+    latestAttempt: z.strictObject({
+      id: uuid, outcome: z.string(), verdict: nullableText, workerKind: nullableText, workerName: nullableText, executorVersion: nullableText,
+    }).nullable(),
+    latestOpinions: z.array(z.strictObject({
+      itemKey: z.string(), grade: scaleRef, mark: scaleRef.nullable(), hasNote: z.boolean(), at: instant, count: positive,
+    })),
+    vfSnapshot: z.strictObject({ requestId: uuid, attemptId: uuid, verdictRevision: z.string(), itemCount: natural, recordedAt: instant }).nullable(),
+    failureCount: natural,
+    ruleChanges: z.array(z.strictObject({ ruleId: z.string(), failDelta: z.number().int() })).nullable(),
+  })),
+});

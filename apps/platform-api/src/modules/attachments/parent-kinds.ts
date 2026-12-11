@@ -110,6 +110,14 @@ export function createAttachmentReadGate(readers: readonly AttachmentParentReade
   }
 
   return {
+    async admitWorker(row: AttachmentReadRow, admitLease: (row: AttachmentReadRow) => Promise<void>, signal: AbortSignal) {
+      if (attachmentParentKindOf(row) !== 'validation_round_log') {
+        throw new HttpError('permission.denied', 'attachment not accessible to caller');
+      }
+      signal.throwIfAborted();
+      await admitLease(row);
+      signal.throwIfAborted();
+    },
     async judge(actor: AttachmentActor, row: AttachmentReadRow) {
       await judgedReader(actor, row);
     },

@@ -195,6 +195,20 @@ describe('opinions are a separate axis (ADR-0117 amendment 2, decision 10)', () 
   ])('%s does not read or write attempt_opinion', (rel) => {
     expect(source(rel)).not.toMatch(/attempt_opinion|attemptOpinions|opinion-read|opinion-write|opinion-service/i);
   });
+  it.each([
+    '../domain/verdict.ts', '../domain/result-payload.ts', '../domain/gate-rules.ts', '../gate-actions.ts',
+    '../gate-availability.ts', '../repositories/gate.ts', '../suite-result-read-port.ts',
+    '../vf-review-snapshot-service.ts', '../opinion-service.ts',
+  ])('%s is independent of worker identity and the workspace projection', (rel) => {
+    expect(source(rel)).not.toMatch(/worker_?(kind|name)|parseWorkerIdentity|round-workspace-read/i);
+  });
+
+  it('reads worker identity and opinion summaries in the workspace projection', () => {
+    const workspace = source('../round-workspace-read.ts');
+    expect(workspace).toMatch(/listLatestOpinionSummaries/);
+    expect(workspace).toMatch(/workerKind: a.workerKind, workerName: a.workerName/);
+  });
+
   it('queue-service calls the opinion service only after the verdict code and never feeds it into one', () => {
     const queue = source('../queue-service.ts');
     expect(queue.match(/computeVerdict\(([^)]*)\)/g)).toEqual(['computeVerdict(result.results, result.inputManifestDigest === subject.sampleManifestDigest)']);
