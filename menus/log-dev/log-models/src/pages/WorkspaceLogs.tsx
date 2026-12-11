@@ -4,7 +4,7 @@ import { EvidenceExcerptDrawer, EvidenceExcerptText, ReadView, STATE_TEXT, Write
 import { useI18n, useMenuAction, useMenuFetch, usePlatform } from '@ap/kernel';
 import { Button, ShortHash, StatusBadge } from '@ap/ui';
 import { Fragment, useLayoutEffect, useRef, useState, type RefObject } from 'react';
-import { actionNamed, roundLogInspect, ROUND_MANAGE } from '../endpoints';
+import { actionNamed, roundLogInspectEndpoint, ROUND_MANAGE } from '../endpoints';
 import { lifecycleApi } from './lifecycleApi';
 import { WorkspaceUpload } from './WorkspaceUpload';
 import { workspaceFilesText as text } from './workspace-files.messages';
@@ -69,7 +69,7 @@ export function WorkspaceLogUpload({ projectId, project }: { projectId: string; 
   const { tx } = useI18n();
   const { can } = usePlatform();
   const open = useMenuAction(actionNamed('roundOpen'));
-  const inspect = useMenuFetch(roundLogInspect);
+  const inspect = useMenuFetch(roundLogInspectEndpoint);
   const outcome = useActionOutcome();
   const [state, setState] = useState<'idle' | 'checking' | 'failed'>('idle');
   const [refused, setRefused] = useState<{ name: string; code?: string | undefined }[]>([]);

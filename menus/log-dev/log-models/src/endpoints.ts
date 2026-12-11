@@ -3,7 +3,7 @@ import type { TipTapDoc } from '@ap/ui';
 import type { FilePreviewRequest, FilePreviewWindow, RoundLogFileList, RoundLogInspectRow, RowReferenceRead } from '@ap/contracts';
 import type { ValidationIssueDetail as LegacyIssueDetail, ValidationIssueState } from '@ap/feature-screens/operator-screens/log-lifecycle';
 /** logLifecycle menu-dispatch mirror. Stable IDs only; no sample locations or excerpts enter URL state. */
-import { defineAction, defineEndpoint, menuPermission, ROUND_WORKSPACE_ID, ROUND_WORKSPACE_PARAMS, type RoundWorkspace, type RoundWorkspaceRequest, ROUND_LOG_ENTRY_PREVIEW_ID, ROUND_LOG_ENTRY_PREVIEW_PARAMS, type RoundLogEntryPreview, type RoundLogEntryPreviewRequest, type ActionSpec, type EndpointSpec } from '@ap/contracts';
+import { defineAction, defineEndpoint, menuPermission, ROUND_WORKSPACE_ID, ROUND_WORKSPACE_PARAMS, type RoundWorkspace, type RoundWorkspaceRequest, ROUND_LOG_ENTRY_PREVIEW_ID, ROUND_LOG_ENTRY_PREVIEW_PARAMS, type RoundLogEntryPreview, type RoundLogEntryPreviewRequest, type ActionSpec, type AnyEndpointSpec, type EndpointSpec } from '@ap/contracts';
 
 export const PROJECT_MANAGE = menuPermission('lifecycle:project-manage');
 export const ROUND_MANAGE = menuPermission('lifecycle:round-manage');
@@ -35,11 +35,10 @@ const reads = {
 };
 const queue = new Set(['diagnostics', 'diagnosticItem', 'requests', 'requestDetail', 'ruleResults', 'excerpt', 'evidenceStates', 'queueStatus', 'opinionScale', 'opinions']);
 export const endpoints: Record<string, EndpointSpec<Params, unknown>> = Object.fromEntries(Object.entries(reads).map(([name, params]) => [name, defineEndpoint<Params, unknown>({ id: `logLifecycle.${name}`, menuId: queue.has(name) ? 'log-validation-requests' : 'log-models', permission: 'platform:view', requiresScope: false, context: {}, kinds: [], mergeTimeDomain: false, paramKeys: keys(params) })]));
-export const roundLogInspect = defineEndpoint<Params, { rows: RoundLogInspectRow[] }>({
+export const roundLogInspectEndpoint = defineEndpoint<Params, { rows: RoundLogInspectRow[] }>({
   id: 'logLifecycle.roundLogInspect', menuId: 'log-models', permission: ROUND_MANAGE,
   requiresScope: false, context: {}, kinds: [], mergeTimeDomain: false, paramKeys: { attachmentIds: true },
 });
-endpoints.roundLogInspect = roundLogInspect;
 const roundLogFiles = defineEndpoint<Params, RoundLogFileList | null>({
   id: 'logLifecycle.roundLogFiles', menuId: 'log-models', permission: 'platform:view',
   requiresScope: false, context: {}, kinds: [], mergeTimeDomain: false, paramKeys: { roundId: true },
@@ -70,14 +69,15 @@ const actionInputs: Record<string, string[]> = {
 export const actions: Record<string, ActionSpec<Params, Record<string, unknown>>> = Object.fromEntries(
   Object.entries(actionInputs).map(([name, input]) => {
     const menuId = name.startsWith('request') ? 'log-validation-requests' : 'log-models';
-    const reads = Object.values(endpoints).filter(e => e.menuId === menuId && e.id !== 'logLifecycle.excerpt'
-      && (name === 'roundOpen' || e.id !== 'logLifecycle.roundLogInspect'));
+    const invalidates: AnyEndpointSpec[] = Object.values(endpoints).filter(e => e.menuId === menuId && e.id !== 'logLifecycle.excerpt');
+    if (name === 'roundOpen') invalidates.push(roundLogInspectEndpoint, roundWorkspaceEndpoint);
+    if (name === 'gateDecide') invalidates.push(roundWorkspaceEndpoint);
     return [name, defineAction<Params, Record<string, unknown>>({
       id: `logLifecycle.${name}`, menuId,
       permission: name === 'gateDecide' ? GATE_DECIDE : name.startsWith('project') ? PROJECT_MANAGE : ROUND_MANAGE,
       requiresScope: false, inputKeys: keys(input),
       concurrency: ['projectCreate', 'roundOpen', 'requestCreate'].includes(name) ? 'none' : 'version',
-      invalidates: name === 'roundOpen' || name === 'gateDecide' ? [...reads, roundWorkspaceEndpoint] : reads,
+      invalidates,
     })];
   }),
 );
@@ -158,7 +158,7 @@ for (const [name, { input, permission }] of Object.entries(vfIssueInputs)) actio
   id: `logLifecycle.${name}`, menuId: 'log-model-round', permission, requiresScope: false, inputKeys: keys(input),
   concurrency: 'version', invalidates: [vfReviewItems],
 });
-export const endpointSpecs = [...Object.values(endpoints), issueAttachmentPreviewEndpoint, roundLogEntryPreviewEndpoint, roundWorkspaceEndpoint];
+export const endpointSpecs = [...Object.values(endpoints), issueAttachmentPreviewEndpoint, roundLogEntryPreviewEndpoint, roundLogInspectEndpoint, roundWorkspaceEndpoint];
 
 export type { Model, Project, ProjectEvent, Round, RoundDetail, RequestRow, RequestDetail, RuleResult, Opinion, OpinionListRow, QueueStatus, GateDecision, CursorPage, ValidationIssueRow, IssueOccurrence, DiscussionComment, IssueHistoryEvent } from '@ap/feature-screens/operator-screens/log-lifecycle';
 export {

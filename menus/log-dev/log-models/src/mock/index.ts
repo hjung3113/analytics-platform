@@ -1,6 +1,6 @@
 import { isRecord, ROUND_LOG_ENTRY_PREVIEW_INVALID, ROUND_LOG_PREVIEW_REFUSALS, parseRoundLogFileRef, validRoundLogPreviewParams, type ColumnFilter, type FieldError, type PageSort } from '@ap/contracts';
 import { inspectStagedRoundLogs, defineMockAction, defineMockAsyncEndpoint, defineMockEndpoint, mockFilePreview, mockPreviewParamsError, previewClaimedLogEntry, MockRequestError, MockActionInvalid, personRef, type AnyMockAction, type AnyMockEndpoint, type RoleId } from '@ap/mock-server';
-import { actions, endpoints, issueAttachmentPreviewEndpoint, roundLogEntryPreviewEndpoint, roundWorkspaceEndpoint, isUuid, isDiagnosticProducer, isDiagnosticItemKey, type Project, type RoundDetail } from '../endpoints';
+import { actions, endpoints, issueAttachmentPreviewEndpoint, roundLogEntryPreviewEndpoint, roundLogInspectEndpoint, roundWorkspaceEndpoint, isUuid, isDiagnosticProducer, isDiagnosticItemKey, type Project, type RoundDetail } from '../endpoints';
 import { ATTEMPT_ID, LIFECYCLE_PEOPLE, OPINION_ATTEMPT_ID, events, excerptReaders, excerpts, findMaterialProject, models, projects, requests, roundOwner, rounds, rules, visibleMockLogRound, type StoredRound, resetLifecycle as resetFixtures } from './fixtures';
 import { isProjectMaterialAction, readProjectMaterials, resetProjectMaterials, validateProjectMaterialAction, writeProjectMaterials } from './project-materials';
 import { ISSUE_ACTIONS, ISSUE_READS, findIssuePreviewFile, handleIssueAction, issueStateVersion, mayChangeState, readIssues, resetIssues, validateIssueAction, validateIssueRead } from './issues';
@@ -103,7 +103,6 @@ function read(name: string, p: Params, actor: RoleId): unknown {
     });
     return page(rows, p);
   }
-  if (name === 'roundLogInspect') return inspectStagedRoundLogs(actor, (p.attachmentIds as string[]).map(id => id.toLowerCase()));
   if (name === 'roundLogFiles') return readMockRoundLogs(p.roundId, actor);
   if (name === 'projectMaterials') {
     const project = findMaterialProject(String(p.projectId).toLowerCase(), actor);
@@ -215,9 +214,13 @@ export const logLifecycleMock: readonly AnyMockEndpoint[] = [
     validate: ({ params }) => typeof params.projectId === 'string' && isUuid(params.projectId) ? null : 'projectId must be a uuid string',
     handle: ({ params, actor }) => readMockRoundWorkspace(params.projectId.toLowerCase(), actor, availability),
   }),
+  defineMockEndpoint(roundLogInspectEndpoint, {
+    mart: false,
+    validate: ({ params }) => roundLogIdErrors(params.attachmentIds).length ? 'attachmentIds must contain 1–1000 distinct UUIDs' : null,
+    handle: ({ params, actor }) => inspectStagedRoundLogs(actor, (params.attachmentIds as string[]).map(id => id.toLowerCase())),
+  }),
   ...Object.entries(endpoints).map(([name, spec]) => defineMockEndpoint(spec, { mart: false, validate: ({ params }) => {
   if (name === 'roundLogFiles') return typeof params.roundId === 'string' && isUuid(params.roundId) ? null : 'roundId must be a uuid string';
-  if (name === 'roundLogInspect') return roundLogIdErrors(params.attachmentIds).length ? 'attachmentIds must contain 1–1000 distinct UUIDs' : null;
   if (name === 'vfReviewItems') return validateVfRead(params);
   if (name === 'hierarchy') return validateHierarchy(params);
   if (ISSUE_READS.has(name)) return validateIssueRead(name, params, isUuid);
