@@ -349,6 +349,7 @@ export const SCHEMA_FILES: Readonly<Record<string, z.ZodType>> = {
   validationHeartbeatInput: queue.validationHeartbeatInputSchema,
   validationHeartbeatResponse: queue.validationHeartbeatResponseSchema,
   validationResultInput: queue.validationResultInputSchema,
+  validationFileReadOrder: queue.validationFileReadOrderSchema,
   validationFileReadQuery: queue.validationFileReadQuerySchema,
   validationResultResponse: queue.validationResultResponseSchema,
   validationFailInput: queue.validationFailInputSchema,

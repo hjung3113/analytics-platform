@@ -45,8 +45,8 @@ export const unreachableEndpointGroups = [
     ids: ['logLifecycle.roundLogEntryPreview'],
   },
   {
-    reason: 'Project materials and staged log inspection are covered by server conformance. Their screens are built by #3933 g1.',
-    ids: ['logLifecycle.projectMaterials', 'logLifecycle.roundLogInspect'],
+    reason: 'Project materials, staged log inspection and the project workspace are covered by server conformance. Their screens are built by #3933 g1.',
+    ids: ['logLifecycle.projectMaterials', 'logLifecycle.roundLogInspect', 'logLifecycle.roundWorkspace'],
   },
   {
     reason: 'Log Rules needs coverage, an option picker, or a selected rule set.',
