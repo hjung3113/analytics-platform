@@ -3,7 +3,7 @@ import type { TipTapDoc } from '@ap/ui';
 import type { FilePreviewRequest, FilePreviewWindow, RoundLogInspectRow, RowReferenceRead } from '@ap/contracts';
 import type { ValidationIssueDetail as LegacyIssueDetail, ValidationIssueState } from '@ap/feature-screens/operator-screens/log-lifecycle';
 /** logLifecycle menu-dispatch mirror. Stable IDs only; no sample locations or excerpts enter URL state. */
-import { defineAction, defineEndpoint, menuPermission, ROUND_LOG_ENTRY_PREVIEW_ID, ROUND_LOG_ENTRY_PREVIEW_PARAMS, type RoundLogEntryPreview, type RoundLogEntryPreviewRequest, type ActionSpec, type EndpointSpec } from '@ap/contracts';
+import { defineAction, defineEndpoint, menuPermission, ROUND_WORKSPACE_ID, ROUND_WORKSPACE_PARAMS, type RoundWorkspace, type RoundWorkspaceRequest, ROUND_LOG_ENTRY_PREVIEW_ID, ROUND_LOG_ENTRY_PREVIEW_PARAMS, type RoundLogEntryPreview, type RoundLogEntryPreviewRequest, type ActionSpec, type EndpointSpec } from '@ap/contracts';
 
 export const PROJECT_MANAGE = menuPermission('lifecycle:project-manage');
 export const ROUND_MANAGE = menuPermission('lifecycle:round-manage');
@@ -53,6 +53,10 @@ export const issueAttachmentPreviewEndpoint = defineEndpoint<FilePreviewRequest 
 export const roundLogEntryPreviewEndpoint = defineEndpoint<RoundLogEntryPreviewRequest, RoundLogEntryPreview | null>({
   id: ROUND_LOG_ENTRY_PREVIEW_ID, menuId: 'log-models', permission: 'platform:view', requiresScope: false,
   context: {}, kinds: [], mergeTimeDomain: false, paramKeys: ROUND_LOG_ENTRY_PREVIEW_PARAMS,
+});
+export const roundWorkspaceEndpoint = defineEndpoint<RoundWorkspaceRequest, RoundWorkspace | null>({
+  id: ROUND_WORKSPACE_ID, menuId: 'log-models', permission: 'platform:view',
+  requiresScope: false, context: {}, kinds: [], mergeTimeDomain: false, paramKeys: ROUND_WORKSPACE_PARAMS,
 });
 const actionInputs: Record<string, string[]> = {
   projectCreate: ['modelId', 'softwareId', 'kind', 'ownerActorId', 'targetDate'], projectSetStage: ['id', 'toStage', 'reason'], projectReopen: ['id', 'reason'], projectUpdate: ['id', 'ownerActorId', 'targetDate', 'softwareId'], roundOpen: ['projectId', 'sampleSet', 'logUploads', 'note'], roundClose: ['id'], requestCreate: ['roundId', 'priority', 'immediate', 'engineProfileRef', 'maxAttempts'], requestCancel: ['id', 'reason'], requestRestore: ['id'], gateDecide: ['roundId', 'targetStage', 'decision', 'reason', 'exception'],

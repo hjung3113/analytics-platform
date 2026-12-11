@@ -152,11 +152,11 @@ function inVfRequests(requestId: SQLWrapper, requestIds: readonly string[]) {
 }
 
 /** The first statement fixes the visible requests, including time-limited ACLs, for the page's transaction. */
-function readWorkspaceVfTips(tx: DrizzleTx, viewer: Viewer, { openOnly }: { openOnly: boolean }) {
+export function readWorkspaceVfTips(tx: DrizzleTx, viewer: Viewer, { openOnly, roundIds }: { openOnly: boolean; roundIds?: string[] }) {
   const modelId = sql<string>`coalesce(${rounds.ownerModelId}, ${projects.modelId})`;
   return tx.select({
     requestId: snapshots.requestId, verdictRevision: snapshots.verdictRevision, snapshotDigest: snapshots.snapshotDigest,
-    recordedAt: snapshots.recordedAt, attemptId: snapshots.attemptId, roundId: rounds.id,
+    recordedAt: snapshots.recordedAt, itemCount: snapshots.itemCount, attemptId: snapshots.attemptId, roundId: rounds.id,
     roundStatus: sql<'open' | 'closed'>`${rounds.status}`,
     roundSeq: rounds.seq, projectId: projects.id, modelId: equipmentModels.id, modelCode: equipmentModels.code,
     softwareId: softwareVersions.id, softwareLabel: softwareVersions.versionLabel,
@@ -167,10 +167,11 @@ function readWorkspaceVfTips(tx: DrizzleTx, viewer: Viewer, { openOnly }: { open
     .innerJoin(equipmentModels, and(eq(equipmentModels.workspaceId, rounds.workspaceId), eq(equipmentModels.id, modelId)))
     .leftJoin(softwareVersions, and(eq(softwareVersions.workspaceId, rounds.workspaceId), eq(softwareVersions.id, rounds.ownerSoftwareId)))
     .where(and(eq(snapshots.workspaceId, viewer.workspaceId), roundVisibleSql(viewer, ref(rounds.id)),
-      openOnly ? eq(rounds.status, 'open') : undefined, vfTipSql()));
+      openOnly ? eq(rounds.status, 'open') : undefined,
+      roundIds ? sql`${rounds.id} = any(${sql.param(roundIds)}::uuid[])` : undefined, vfTipSql()));
 }
 
-export type WorkspaceVfTip = Awaited<ReturnType<typeof readWorkspaceVfTips>>[number];
+export type WorkspaceVfTip = Omit<Awaited<ReturnType<typeof readWorkspaceVfTips>>[number], 'itemCount'>;
 
 export class VfQueueScopeError extends Error {
   readonly requestId: string;

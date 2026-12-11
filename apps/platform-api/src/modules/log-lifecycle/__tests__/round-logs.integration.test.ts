@@ -1,15 +1,17 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { Readable } from 'node:stream';
 import { gzipSync } from 'node:zlib';
 
 import { bootstrapHttpAdapter } from '@ap/http-adapter';
 import { sql as query } from 'drizzle-orm';
-import type { FastifyInstance } from 'fastify';
+import type { FastifyInstance, LightMyRequestResponse } from 'fastify';
 import FormData from 'form-data';
 import type { PoolClient } from 'pg';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { loadConfig } from '../../../config.js';
 import { createDb, type DbHandle } from '../../../db/client.js';
+import { hashToken } from '../../../lib/token-hash.js';
 import { SESSION_COOKIE_NAME } from '../../../middleware/require-session.js';
 import { buildServer } from '../../../server.js';
 import { insertActorRow } from '../../../test-support/actor-fixtures.js';
@@ -18,12 +20,16 @@ import { loginAs } from '../../../test-support/auth.js';
 import { memoryStorage } from '../../../test-support/memory-storage.js';
 import { inspectLogArchive } from '../../attachments/log-archive.js';
 import { zipFixture } from '../../attachments/__tests__/log-archive-fixture.js';
+import { runMockWorker, type MockClaimBody } from '../../../../../../tooling/scripts/validation-worker-mock.mjs';
 
 const appUrl = process.env.DATABASE_URL ?? '';
 const migrateUrl = process.env.DATABASE_URL_MIGRATE ?? '';
 const workspace = process.env.WORKSPACE_ID ?? '';
 const hash = (value: Buffer) => createHash('sha256').update(value).digest('hex');
 const log = Buffer.from('first\r\nsecond\n');
+// Distinct three-byte characters prevent the index tuple from fitting through compression.
+const longEntryName = Array.from({ length: 983 }, (_, i) => String.fromCharCode(0x4e00 + (i * 4219) % 20_000)).join('') + '.log';
+const workerEntryName = `path/#%${longEntryName.slice(8)}`;
 
 describe.skipIf(!appUrl || !migrateUrl || !workspace)('received Round logs over the HTTP adapter', () => {
   let app: FastifyInstance;
@@ -36,6 +42,7 @@ describe.skipIf(!appUrl || !migrateUrl || !workspace)('received Round logs over 
   let modelId: string;
   let vendorId: string;
   const projects: string[] = [];
+  const workerActors: string[] = [];
   const storage = memoryStorage();
   const sql = (query: string, params: unknown[] = []) => migrate.pool.query(query, params);
   const act = (action: string, input: Record<string, unknown>, expectedVersion?: string, key = randomUUID()) => adapter.adapter.menuAction({
@@ -92,7 +99,7 @@ describe.skipIf(!appUrl || !migrateUrl || !workspace)('received Round logs over 
   afterAll(async () => {
     if (!migrate) return;
     try {
-      const actors = [actorId, otherActorId].filter(Boolean);
+      const actors = [actorId, otherActorId, ...workerActors].filter(Boolean);
       await migrate.db.transaction(async tx => {
         await tx.execute(query`alter table log_lifecycle.round_log_file disable trigger round_log_file_append_only`);
         await tx.execute(query`delete from log_lifecycle.round_log_file where round_id in
@@ -110,6 +117,7 @@ describe.skipIf(!appUrl || !migrateUrl || !workspace)('received Round logs over 
       await sql('delete from core.audit_log where actor_id = any($1)', [actors]);
       await sql('delete from core.idempotency_keys where actor_id = any($1)', [actors]);
       await sql('delete from core.sessions where actor_id = any($1)', [actors]);
+      await sql('delete from core.api_tokens where created_by = $1', [actorId]);
       await sql('delete from core.actors where id = any($1)', [actors]);
     } finally {
       await app?.close();
@@ -594,26 +602,231 @@ describe.skipIf(!appUrl || !migrateUrl || !workspace)('received Round logs over 
       .rejects.toMatchObject({ code: '23514' });
   });
 
-  it('refuses queue registration for a Round with persisted received logs', async () => {
+  it('registers a request for a Round with persisted received logs', async () => {
     const id = await freshProject();
     const file = await stage('received.gz', gzipSync(log));
     const opened = await open(id, file);
     expect(opened.outcome).toBe('ok');
     const { roundId } = opened.data as { roundId: string };
     try {
-      expect(await act('requestCreate', { roundId, priority: 1 })).toMatchObject({
-        outcome: 'invalid', fieldErrors: [{ path: ['roundId'], code: 'archive_inputs_unavailable' }],
-      });
-      expect((await sql('select id from log_lifecycle.execution_request where round_id = $1', [roundId])).rows).toEqual([]);
+      const registered = await act('requestCreate', { roundId, priority: 1 });
+      expect(registered.outcome).toBe('ok');
+      expect((await sql('select id from log_lifecycle.execution_request where round_id = $1', [roundId])).rows)
+        .toEqual([{ id: (registered.data as { requestId: string }).requestId }]);
     } finally {
       await sql('delete from log_lifecycle.execution_request where round_id = $1', [roundId]);
     }
   });
 
+  describe('worker entry read', () => {
+    const prefix = '/api/v1/validation-queue';
+    let sharedWorker: string;
+    let revocableWorker: string;
+
+    beforeAll(async () => {
+      const system = (await sql("select id from core.actors where workspace_id = $1 and external_id = 'system'", [workspace])).rows[0].id as string;
+      sharedWorker = await issueWorker(system);
+      revocableWorker = await issueWorker(system);
+    });
+
+    async function issueWorker(actorId: string) {
+      const response = await app.inject({
+        method: 'POST', url: '/api-tokens/service', headers: { cookie: `${SESSION_COOKIE_NAME}=${session}` },
+        payload: { name: randomUUID(), scopes: ['validation.worker'], actorId },
+      });
+      expect(response.statusCode, response.body).toBe(201);
+      return response.json<{ token: string }>().token;
+    }
+
+    async function withClaim(run: (fixture: {
+      requestId: string; roundId: string; file: string; worker: string; claim: MockClaimBody;
+      get: (token?: string, order?: string, queryString?: string) => Promise<LightMyRequestResponse>;
+    }) => Promise<void>, worker = sharedWorker) {
+      const projectId = await freshProject();
+      const decoy = 'decoy.log';
+      const file = await stage('received.zip', zipFixture([
+        { name: decoy, bytes: Buffer.from('decoy\n') }, { name: workerEntryName, bytes: log, flags: 0x800 },
+      ]));
+      const { roundId } = (await open(projectId, file)).data as { roundId: string };
+      const registered = await act('requestCreate', { roundId, priority: 1, immediate: true });
+      expect(registered.outcome).toBe('ok');
+      const { requestId } = registered.data as { requestId: string };
+      try {
+        const claim = await app.inject({ method: 'POST', url: `${prefix}/claim`, headers: { authorization: `Bearer ${worker}` } });
+        expect(claim.statusCode, claim.body).toBe(200);
+        const claimed = claim.json<MockClaimBody>();
+        expect(claimed.request.id).toBe(requestId);
+        const [pinned, selected] = claimed.request.sampleSet.files;
+        expect(pinned).toMatchObject({ fileRef: `${file}#${decoy}`, order: 1 });
+        expect(selected).toMatchObject({ fileRef: `${file}#${workerEntryName}`, order: 2 });
+        await run({ requestId, roundId, file, worker, claim: claimed, get: async (token = worker, order = String(defined(selected).order), queryString = `attemptNo=${claimed.attempt.attemptNo}`) =>
+          app.inject({ method: 'GET', url: `${prefix}/requests/${requestId}/files/${order}?${queryString}`, headers: { authorization: `Bearer ${token}` } }) });
+      } finally {
+        await sql('delete from log_lifecycle.execution_attempt where request_id = $1', [requestId]);
+        await sql('delete from log_lifecycle.execution_request where id = $1', [requestId]);
+        await sql('delete from core.audit_log where subject_id in ($1, $2)', [file, requestId]);
+      }
+    }
+
+    it('commits a single body-free audit before storage and sends exact entry bytes', async () => {
+      await withClaim(async ({ file, roundId, get }) => {
+        const assertAudit = async () => {
+          const result = await sql("select detail from core.audit_log where subject_id = $1 and event_type = 'attachment_read'", [file]);
+          expect(result.rows).toEqual([{ detail: { api_token_id: expect.any(String),
+            attachment_id: file, parent_kind: 'validation_round_log', parent_id: roundId, via: 'worker',
+          } }]);
+        };
+        const getObject = storage.get.bind(storage);
+        const storageRead = vi.spyOn(storage, 'get').mockImplementation(async (...args) => {
+          await assertAudit();
+          return getObject(...args);
+        });
+        try {
+          const response = await get();
+          expect(response.statusCode, response.body).toBe(200);
+          expect(response.rawPayload).toEqual(log);
+          expect(response.headers).toMatchObject({
+            'content-type': 'text/plain; charset=utf-8', 'x-content-sha256': hash(log),
+            'content-length': String(log.length), 'cache-control': 'no-store',
+          });
+          expect(storageRead).toHaveBeenCalledTimes(1);
+          await assertAudit();
+        } finally {
+          storageRead.mockRestore();
+        }
+      });
+    });
+
+    it('the reference worker fetches and checks the pinned archives before submitting', async () => {
+      await withClaim(async ({ claim, worker, requestId }) => {
+        const send = vi.fn(async (_method: string, path: string) => path === `${prefix}/claim`
+          ? { status: 200, body: claim }
+          : { status: 200, body: null });
+        let corrupt = true;
+        const readFile = vi.fn(async (url: string) => {
+          const response = await app.inject({ method: 'GET', url, headers: { authorization: `Bearer ${worker}` } });
+          expect(response.statusCode, response.body).toBe(200);
+          return hash(corrupt ? Buffer.from('corrupt') : response.rawPayload);
+        });
+        await expect(runMockWorker({ send, readFile, heartbeats: 0 })).rejects.toThrow('digest mismatch');
+        expect(send).toHaveBeenCalledTimes(1);
+
+        corrupt = false;
+        readFile.mockClear();
+        expect(await runMockWorker({ send, readFile, heartbeats: 0 })).toMatchObject({ claimed: true, result: { status: 200 } });
+        expect(readFile.mock.calls).toEqual([
+          [`${prefix}/requests/${requestId}/files/1?attemptNo=${claim.attempt.attemptNo}`],
+          [`${prefix}/requests/${requestId}/files/2?attemptNo=${claim.attempt.attemptNo}`],
+        ]);
+        expect(send).toHaveBeenLastCalledWith('POST', `${prefix}/requests/${requestId}/result`, expect.any(Object));
+      });
+    });
+
+    it.each(['expired lease', 'other worker', 'unknown order', 'legacy file reference'] as const)('refuses %s', async (reason) => {
+      await withClaim(async ({ file, requestId, worker, get }) => {
+        let token = worker;
+        let order: string | undefined;
+        if (reason === 'expired lease') {
+          await sql("update log_lifecycle.execution_request set lease_expires_at = now() - interval '1 second', row_version = row_version + 1 where id = $1", [requestId]);
+        }
+        if (reason === 'other worker') {
+          const system = await insertActorRow(db, { workspaceId: workspace, roleLevel: 'developer', externalId: randomUUID(), actorType: 'system' });
+          workerActors.push(system.id);
+          token = await issueWorker(system.id);
+        }
+        if (reason === 'unknown order') order = '3';
+        if (reason === 'legacy file reference') order = encodeURIComponent(`${file}#decoy.log`);
+        const response = await get(token, order);
+        const missing = reason === 'unknown order' || reason === 'legacy file reference';
+        expect(response.statusCode, response.body).toBe(missing ? 404 : 409);
+        expect(response.json().code).toBe(missing ? 'not_found.record' : 'queue.lease_lost');
+      });
+    });
+
+    it('refuses extra query keys before opening storage', async () => {
+      await withClaim(async ({ get }) => {
+        const storageRead = vi.spyOn(storage, 'get');
+        try {
+          const response = await get(undefined, undefined, 'attemptNo=1&extra=1');
+          expect(response.statusCode, response.body).toBe(422);
+          expect(response.json()).toMatchObject({ code: 'validation.failed', detail: {
+            fields: [{ path: ['extra'], code: 'malformed' }],
+          } });
+          expect(storageRead).not.toHaveBeenCalled();
+        } finally {
+          storageRead.mockRestore();
+        }
+      });
+    });
+
+    it('conceals a pinned entry whose storage object is missing', async () => {
+      await withClaim(async ({ file, get }) => {
+        await storage.delete(`${workspace}/${file}/received.zip`);
+        const response = await get();
+        expect(response.statusCode, response.body).toBe(404);
+        expect(response.json().code).toBe('not_found.record');
+      });
+    });
+
+    it.each([
+      ['lease ends', 409, 'queue.lease_lost'],
+      ['attempt changes', 409, 'queue.lease_lost'],
+      ['token is revoked', 401, 'auth.token_invalid'],
+    ] as const)('sends no log bytes when the %s while verification is pending', async (change, status, code) => {
+      await withClaim(async ({ file, requestId, worker, get }) => {
+        const getObject = storage.get.bind(storage);
+        const storageRead = vi.spyOn(storage, 'get').mockImplementation(async (...args) => {
+          const object = await getObject(...args);
+          const stream = Readable.from((async function* () {
+            for await (const chunk of object.stream) {
+              yield chunk;
+              if (change === 'lease ends') {
+                await sql("update log_lifecycle.execution_request set lease_expires_at = now() - interval '1 second', row_version = row_version + 1 where id = $1", [requestId]);
+              } else if (change === 'attempt changes') {
+                await sql('update log_lifecycle.execution_request set attempt_count = attempt_count + 1, row_version = row_version + 1 where id = $1', [requestId]);
+              } else {
+                await sql('update core.api_tokens set revoked_at = now() where secret_hash = $1', [hashToken(worker)]);
+              }
+            }
+          })());
+          return { ...object, stream };
+        });
+        try {
+          const response = await get();
+          expect(response.statusCode, response.body).toBe(status);
+          const refusal = response.json<{ code: string; message: string }>();
+          expect(refusal.code).toBe(code);
+          expect(response.headers['x-content-sha256']).toBeUndefined();
+          expect(response.rawPayload).toEqual(Buffer.from(JSON.stringify(refusal)));
+          expect((await sql("select 1 from core.audit_log where subject_id = $1 and event_type = 'attachment_read'", [file])).rows).toHaveLength(1);
+        } finally {
+          storageRead.mockRestore();
+        }
+      }, change === 'token is revoked' ? revocableWorker : sharedWorker);
+    });
+
+    it('fails closed when the worker read audit fails', async () => {
+      await withClaim(async ({ file, get }) => {
+        const storageRead = vi.spyOn(storage, 'get');
+        await sql(`create function core.reject_worker_read_test() returns trigger language plpgsql as $$
+          begin raise exception 'test audit refusal'; end $$`);
+        await sql(`create trigger reject_worker_read_test before insert on core.audit_log for each row
+          when (new.subject_id = '${file}' and new.event_type = 'attachment_read') execute function core.reject_worker_read_test()`);
+        try {
+          expect((await get()).statusCode).toBe(500);
+          expect(storageRead).not.toHaveBeenCalled();
+        } finally {
+          await sql('drop trigger reject_worker_read_test on core.audit_log');
+          await sql('drop function core.reject_worker_read_test()');
+          storageRead.mockRestore();
+        }
+      });
+    });
+  });
+
   it('opens with a near-limit multibyte ZIP entry and keeps the exact file reference', async () => {
     const id = await freshProject();
-    // Distinct three-byte characters prevent the index tuple from fitting through compression.
-    const entryName = Array.from({ length: 983 }, (_, i) => String.fromCharCode(0x4e00 + (i * 4219) % 20_000)).join('') + '.log';
+    const entryName = longEntryName;
     const file = await stage('received.zip', zipFixture([{ name: entryName, bytes: log, flags: 0x800 }]));
     expect(await read('roundLogInspect', { attachmentIds: [file] })).toMatchObject({
       data: { rows: [{ ok: true, entries: [{ entryName }] }] },

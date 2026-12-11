@@ -19,6 +19,7 @@
 import { createAuditService } from '../core/audit/audit-service.js';
 import type { Db } from '../../db/client.js';
 import { HttpError } from '../../lib/errors.js';
+import { parseWorkerIdentity } from './domain/worker-identity.js';
 import { parseClaimFilter } from './domain/claim-filter.js';
 import { cleanText } from '../../lib/secret-text.js';
 import { type ParsedResult, parseResultBody } from './domain/result-payload.js';
@@ -128,11 +129,12 @@ export function createQueueService(deps: QueueServiceDeps) {
     (request.state === 'queued' || request.state === 'expired') &&
     request.attemptCount === attempt.attemptNo && attempt.outcome === 'lease_expired';
 
-  /** `body` is the claim body; only its `engineProfiles` is read (#3521), and it is judged before the transaction opens. */
+  /** `body` is the claim body; the claim filter and worker metadata are judged before the transaction opens. */
   async function claim(caller: TokenWorkerCaller, body?: unknown): Promise<ClaimBody | null> {
     const parsed = parseClaimFilter(body);
     if (!parsed.ok) throw invalidField(parsed.field.path, parsed.field.code);
     const { filter } = parsed;
+    const identity = parseWorkerIdentity(body);
     return workerWrite(caller, async (tx) => {
       const { candidates, expired } = await requeueExpiredLeases(tx, caller.workspaceId, caller);
       for (const e of expired) {
@@ -150,7 +152,7 @@ export function createQueueService(deps: QueueServiceDeps) {
       const { candidate, claimed } = await claimNext(
         tx,
         caller.workspaceId,
-        { actorId: caller.actorId, tokenId: caller.tokenId },
+        { actorId: caller.actorId, tokenId: caller.tokenId, ...identity },
         { windowOpen: isWithinRunWindow(settings.runWindow, now()), leaseSeconds: settings.leaseSeconds, filter },
       );
       // Both candidate reads are `skip locked` and found nothing: this poll wrote nothing and waited on nothing (#3431 F10). Any

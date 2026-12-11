@@ -141,7 +141,7 @@ never the filename); if that row cannot be written the download fails. A `knowle
 #3808) follows the same rule with the Item's read right (`platform:view` and the Item detail's visibility rule in the
 Actor's workspace; an archived Item's files stay readable) and the Item id as parent id; linking it is the
 `logKnowledge.itemAttachFiles` action ([log-knowledge.md](log-knowledge.md#item-files-3808-f)).
-A `validation_round_log` attachment (a Round's received log archive, [ADR-0184](../../../adr/0184-received-logs-stored-as-archive-attachments.md), #3933) follows the Round's visibility (`platform:view`, same Workspace, visible immutable Round owner). It commits one `attachment_read` row before fetching bytes for each download and fails the download if that audit fails. A [Round log entry preview](log-lifecycle.md#received-round-logs-3933) records the requested window with `via: preview`. It streams at most 32 MiB of compressed bytes to a private temporary file, verifies the stored archive SHA-256, and streams the selected entry through gunzip or the ZIP reader. It verifies the entry size and SHA-256 against the Round manifest before returning any rows. The compressed digest pins the archive that passed the ADR-0184 ratio and aggregate inflated limits at intake. Each read also counts actual inflated bytes against the pinned entry size and the 128 MiB entry limit. At most two archive previews per process hold a slot from before storage open and spool creation through cleanup. The 10 s ATT-14 budget starts at the attachment service's entry and includes the slot wait. Temporary files are removed after success, refusal or cancellation. Worker reads are planned. It is linked by a log-lifecycle action ([received Round logs](log-lifecycle.md#received-round-logs-3933)).
+A `validation_round_log` attachment (a Round's received log archive, [ADR-0184](../../../adr/0184-received-logs-stored-as-archive-attachments.md), #3933) follows the Round's visibility (`platform:view`, same Workspace, visible immutable Round owner). It commits one `attachment_read` row before fetching bytes for each download and fails the download if that audit fails. A [Round log entry preview](log-lifecycle.md#received-round-logs-3933) records the requested window with `via: preview`. It streams at most 32 MiB of compressed bytes to a private temporary file, verifies the stored archive SHA-256, and streams the selected entry through gunzip or the ZIP reader. It verifies the entry size and SHA-256 against the Round manifest before returning any rows. The compressed digest pins the archive that passed the ADR-0184 ratio and aggregate inflated limits at intake. Each read also counts actual inflated bytes against the pinned entry size and the 128 MiB entry limit. At most two archive entry reads per process hold a slot from before storage open and spool creation through cleanup. The 10 s ATT-14 budget starts at the attachment service's entry and includes the slot wait. Temporary files are removed after success, refusal or cancellation. The [lease-bound worker read](log-lifecycle.md#worker-rest-identity-and-file-read-adr-0117-amendment-4) uses the same slot and archive reader. Its audit uses `via: worker` with the calling API token ID. The reader stages the inflated entry in a private temporary file for verification before streaming the response under the same slot and deadline. It is linked by a log-lifecycle action ([received Round logs](log-lifecycle.md#received-round-logs-3933)).
 
 A `development_project` attachment follows project visibility in the actor's Workspace and writes one body-free `attachment_read` row before each byte read. A failed audit fails the read. The [project materials actions](log-lifecycle.md#development-project-materials-3933) link default-profile uploads and let Workspace admins delete with a reason. Deletion retains a tombstone and schedules byte erasure.
 A preview of a validation issue's file is the `logLifecycle.issueAttachmentPreview` read
@@ -231,7 +231,7 @@ download would refuse. See [Manual validation attachment](log-lifecycle.md#manua
 
 ### Read gate
 
-Use `admitRead` for authorized attachment byte access. It checks
+Use the shared read gate for authorized attachment byte access. For session reads it checks
 entitlement first, then invokes the registered kind's optional
 `recordRead` once before fetching bytes. A denied entitlement writes
 no audit. A failed audit prevents the storage read. The issue, Item,
@@ -240,8 +240,11 @@ The VOC and manual Round readers do not. `readUnlinkedUpload` is the
 exception: it reads the uploader's own unlinked upload, which has no
 parent to judge or audit.
 
-The hook uses `recordAttachmentRead` in its own transaction. The strict
-`attachment_read` detail contains ids and `via` (`download` or `preview`),
+The session hook uses `recordAttachmentRead` in its own transaction. For a worker's Round log read, the gate
+records the audit in the lifecycle lease-admission transaction. Both slot-holding paths use the shared opener
+to admit the read, check cancellation and open storage. The worker stream rechecks authority after verification
+and staging inside the slot. The strict
+`attachment_read` detail contains ids and `via` (`download`, `preview` or `worker`),
 plus the requested `{ from, limit }` for preview. Keep filenames, sheet
 names and cell contents out of the retained audit.
 

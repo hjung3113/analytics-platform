@@ -23,13 +23,14 @@ export function roundLogOpenErrors(input: Record<string, unknown>): FieldError[]
   return roundLogIdErrors(input.logUploads.attachmentIds).map(error => ({ ...error, path: [...path, ...error.path] }));
 }
 
-export function mockRoundLogSampleSet(actor: RoleId, ids: string[]) {
+export function mockRoundLogContents(actor: RoleId, ids: string[]) {
   const { rows } = inspectStagedRoundLogs(actor, ids);
-  return roundLogSampleSet(roundLogFiles(rows.map(row => {
+  const files = roundLogFiles(rows.map(row => {
     if (!row.ok) {
       const path = row.error.code === 'log_total_too_large' ? ['projectId'] : ['logUploads', ...row.error.path];
       throw new MockActionInvalid([{ path, code: row.error.code }]);
     }
     return row;
-  })));
+  }));
+  return { files, sampleSet: roundLogSampleSet(files) };
 }

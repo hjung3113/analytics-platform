@@ -47,10 +47,10 @@ Quoted sections below are in the API contract.
 
 - Suite ports: [LDS-10/12](../log-datasets/AGENTS.md#invariants).
 
-- Keep request states, SQL guards (including `REQUEST_RESTORE`) and lease/cancel service predicates aligned with the API.
+- Align state, SQL guards (`REQUEST_RESTORE`) and lease/cancel predicates with the API.
 - Requeue expired leases before claiming, then apply profile and VF capability predicates in the candidate select before locking. This leaves eligible requests claimable regardless of earlier incompatible candidates.
 - Source ACL and human session gate excerpt reads. Keep excerpt text out of list, audit and notifications and use `log_lifecycle.erase_excerpts` for both the daily job and Admin action.
-- Keep the explorer reverse evidence port viewer-bound and body-free. Keep opinions outside verdict, Gate and comparison inputs.
+- Recheck worker lease, owner and token in the archive slot. Audit before storage. Keep reverse evidence viewer-bound and body-free. Opinions and worker identity stay outside result, verdict, Gate, regression and VF receipt.
 
 ## Gate decision
 

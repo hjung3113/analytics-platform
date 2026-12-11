@@ -66,7 +66,7 @@ function archiveAdapter() {
   });
 }
 
-it('refuses queue registration for uploaded logs while allowing a legacy manifest with the same source owner', async () => {
+it('registers uploaded logs and a legacy manifest with the same source owner', async () => {
   resetLifecycle();
   setRole('admin');
   const { projectId } = stageLifecycleFixture({ noOpenRound: true });
@@ -83,9 +83,7 @@ it('refuses queue registration for uploaded logs while allowing a legacy manifes
   const opened = await act('roundOpen', { projectId, logUploads: { attachmentIds: [upload.data!.id] } });
   expect(opened.outcome).toBe('ok');
   const { roundId, version } = opened.data as { roundId: string; version: string };
-  expect(await act('requestCreate', { roundId, priority: 1 })).toMatchObject({
-    outcome: 'invalid', fieldErrors: [{ path: ['roundId'], code: 'archive_inputs_unavailable' }],
-  });
+  expect((await act('requestCreate', { roundId, priority: 1 })).outcome).toBe('ok');
 
   expect((await act('roundClose', { id: roundId }, version)).outcome).toBe('ok');
   const legacy = await act('roundOpen', { projectId, sampleSet: {
@@ -193,4 +191,40 @@ it('resolves received-log citations with the same bounds and Round visibility as
   expect(await query(fileRef, 1, 501)).toMatchObject({ outcome: 'error', data: null });
   setRole('engineer');
   expect(await query(fileRef, 1)).toMatchObject({ outcome: 'ok', data: null, message: 'preview.not_found' });
+});
+
+it('serves the workspace with pinned files and conceals a restricted project like a missing one', async () => {
+  setRole('admin');
+  const { projectId } = stageLifecycleFixture({ noOpenRound: true, materialReaders: ['admin'] });
+  const adapter = archiveAdapter();
+  const upload = await adapter.uploadFile!({
+    file: new Blob([new Uint8Array(gzipSync('one\ntwo\n'))]), name: 'received.gz',
+    profile: 'log-archive', idempotencyKey: crypto.randomUUID(),
+  });
+  expect(upload.outcome).toBe('ok');
+  const attachmentId = upload.data!.id;
+  const open = await adapter.menuAction({
+    action: 'logLifecycle.roundOpen', context: {}, input: { projectId, logUploads: { attachmentIds: [attachmentId] } },
+    idempotencyKey: crypto.randomUUID(),
+  });
+  const { roundId } = open.data as { roundId: string };
+  const read = (id: string) => adapter.menuQuery({ endpoint: 'logLifecycle.roundWorkspace', context: {}, params: { projectId: id } });
+  expect(await read(projectId)).toMatchObject({ outcome: 'ok', data: {
+    project: { id: projectId }, materials: { rows: [] }, rounds: [{
+      id: roundId, latestAttempt: null, latestOpinions: [], vfSnapshot: null, failureCount: 0, ruleChanges: null,
+      roundLogFiles: { seq: 1, rows: [{ fileRef: `${attachmentId}#received.gz`, lineCount: 2, byteCount: 8, result: 'pending', deleted: false }] },
+    }],
+  } });
+  const registered = await adapter.menuAction({
+    action: 'logLifecycle.requestCreate', context: {}, input: { roundId, priority: 1 },
+    idempotencyKey: crypto.randomUUID(),
+  });
+  expect(registered.outcome).toBe('ok');
+  expect(await read(projectId)).toMatchObject({ outcome: 'ok', data: { rounds: [{ id: roundId, validation: 'queued' }] } });
+  expect(await adapter.menuQuery({ endpoint: 'logLifecycle.rounds', context: {}, params: { projectId } }))
+    .toMatchObject({ outcome: 'ok', data: { rows: [{ id: roundId, validation: 'queued' }] } });
+  expect(await read('invalid')).toMatchObject({ outcome: 'error', data: null });
+  setRole('engineer');
+  expect(await read(projectId)).toMatchObject({ outcome: 'ok', data: null });
+  expect(await read(crypto.randomUUID())).toMatchObject({ outcome: 'ok', data: null });
 });

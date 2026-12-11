@@ -4,7 +4,8 @@
 // seed use it to drive claim -> heartbeat -> result against the real server.
 //
 // Follow-up claim: --claim-followup [--carried-decisions]
-// Library use (transport-agnostic): `runMockWorker({ send })` with `send(method, path, body) -> { status, body }`.
+// Library use: runMockWorker({ send, readFile }). send handles JSON POSTs.
+// readFile(path) returns the SHA-256 of the received entry bytes for platform-attachment samples.
 // Command line (a running server, a service token holding the scope `validation.worker`):
 //   node tooling/scripts/validation-worker-mock.mjs --base-url http://localhost:3000 --token ap_… [--mode pass|fail|incomplete] [--heartbeats 1]
 //     [--engine-profiles a,b] [--publish-review]   (the engine profiles it declares on claim, #3521; none = only unprofiled requests)
@@ -97,11 +98,12 @@ export function syntheticReviewSnapshot(claim, resultBody) {
 }
 
 /**
- * One pass of the worker loop: claim, heartbeat, submit. Returns `{ claimed: false }` on a 204. `engineProfiles` are the
+ * One pass of the worker loop: claim, heartbeat, read platform files, submit. Returns `{ claimed: false }` on a 204. `engineProfiles` are the
  * engine profiles it declares on claim (#3521); without them it is handed only unprofiled requests.
  */
 export async function runMockWorker({
   send,
+  readFile,
   mode = 'pass',
   heartbeats = 1,
   build = syntheticResult,
@@ -117,6 +119,14 @@ export async function runMockWorker({
       attemptNo: attempt.attemptNo,
     });
     if (beat.status !== 200) return { claimed: true, request, attempt, heartbeat: beat };
+  }
+  if (request.roundId && request.sampleSet.sourceOwner === 'platform-attachment') {
+    if (!readFile) throw new Error('the reference worker needs a file transport for platform attachments');
+    for (const { order, sha256 } of request.sampleSet.files) {
+      if (!Number.isSafeInteger(order) || order < 1) throw new Error('invalid pinned sample order');
+      const digest = await readFile(`${MOCK_QUEUE_PREFIX}/requests/${request.id}/files/${order}?attemptNo=${attempt.attemptNo}`);
+      if (digest !== sha256) throw new Error(`Round log digest mismatch at sample order ${order}`);
+    }
   }
   const body = build(claim.body, mode);
   const result = await send('POST', `${MOCK_QUEUE_PREFIX}/requests/${request.id}/result`, body);
@@ -150,6 +160,16 @@ async function main(argv) {
     const text = await res.text();
     return { status: res.status, body: text ? JSON.parse(text) : null };
   };
+  const readFile = async path => {
+    const res = await fetch(new URL(path, baseUrl), { headers: { authorization: `Bearer ${token}` } });
+    if (res.status !== 200 || !res.body) {
+      await res.body?.cancel();
+      throw new Error(`Round log read failed (HTTP ${res.status})`);
+    }
+    const hash = createHash('sha256');
+    for await (const chunk of res.body) hash.update(chunk);
+    return hash.digest('hex');
+  };
   if (argv.includes('--claim-followup')) {
     const claim = await claimMockVfFollowup({ send, carriedDecisions: argv.includes('--carried-decisions') });
     process.stdout.write(`${JSON.stringify(claim, null, 2)}\n`);
@@ -157,7 +177,7 @@ async function main(argv) {
   }
   const profiles = arg('engine-profiles');
   const engineProfiles = profiles ? profiles.split(',') : undefined;
-  const out = await runMockWorker({ send, mode, heartbeats: Number(arg('heartbeats', '1')), engineProfiles, publishReview: argv.includes('--publish-review') });
+  const out = await runMockWorker({ send, readFile, mode, heartbeats: Number(arg('heartbeats', '1')), engineProfiles, publishReview: argv.includes('--publish-review') });
   process.stdout.write(
     `${JSON.stringify(out.claimed ? { claimed: true, requestId: out.request?.id, result: out.result?.body ?? null, ...(out.snapshot && { snapshot: out.snapshot.body }) } : out, null, 2)}\n`,
   );

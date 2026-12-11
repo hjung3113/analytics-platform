@@ -1,3 +1,4 @@
+import { roundWorkspaceRequestSchema, roundWorkspaceSchema } from './round-workspace.ts';
 import { pageConditionOptionsResponseSchema, pageConditionGroupedOptionsResponseSchema } from './page-conditions.ts';
 export { pageConditionOptionsResponseSchema, pageConditionGroupedOptionsResponseSchema } from './page-conditions.ts';
 import * as diagnostic from './validation-diagnostic.ts';
@@ -186,6 +187,8 @@ export {
   validationHeartbeatInputSchema,
   validationHeartbeatResponseSchema,
   validationResultInputSchema,
+  validationFileReadOrderSchema,
+  validationFileReadQuerySchema,
   validationResultResponseSchema,
   verdictSchema,
 } from './validation-queue.ts';
@@ -277,6 +280,8 @@ export const SCHEMA_FILES: Readonly<Record<string, z.ZodType>> = {
   attachmentPreview: attachmentPreviewSchema,
   roundLogEntryPreviewRequest: roundLogEntryPreviewRequestSchema,
   roundLogEntryPreview: roundLogEntryPreviewSchema,
+  roundWorkspaceRequest: roundWorkspaceRequestSchema,
+  roundWorkspace: roundWorkspaceSchema,
   usageSummary: ports.usageSummarySchema,
   savedViewCommand: views.savedViewCommandSchema,
   savedViewDraft: views.savedViewDraftSchema,
@@ -344,6 +349,8 @@ export const SCHEMA_FILES: Readonly<Record<string, z.ZodType>> = {
   validationHeartbeatInput: queue.validationHeartbeatInputSchema,
   validationHeartbeatResponse: queue.validationHeartbeatResponseSchema,
   validationResultInput: queue.validationResultInputSchema,
+  validationFileReadOrder: queue.validationFileReadOrderSchema,
+  validationFileReadQuery: queue.validationFileReadQuerySchema,
   validationResultResponse: queue.validationResultResponseSchema,
   validationFailInput: queue.validationFailInputSchema,
   validationFailResponse: queue.validationFailResponseSchema,
@@ -367,6 +374,11 @@ export const SCHEMA_FILES: Readonly<Record<string, z.ZodType>> = {
 export { validationDiagnosticColumnSchema, validationDiagnosticTableSchema, validationDiagnosticItemSchema, validationDiagnosticInputSchema, validationDiagnosticResponseSchema, validationDiagnosticBodyStateSchema, validationDiagnosticListParamsSchema, validationDiagnosticItemParamsSchema, validationDiagnosticListSchema, validationDiagnosticItemResponseSchema } from './validation-diagnostic.ts';
 export { PREVIEW_MAX_COLUMNS, PREVIEW_MAX_CELL_CHARS, PREVIEW_WINDOW_MAX_CHARS,
   ROUND_LOG_ENTRY_PREVIEW_ID, ROUND_LOG_ENTRY_PREVIEW_INVALID, ROUND_LOG_ENTRY_PREVIEW_PARAMS,
-  ROUND_LOG_PREVIEW_REFUSALS,
+  ROUND_LOG_PREVIEW_REFUSALS, ROUND_LOG_FILE_REF_MAX,
   type RoundLogEntryPreview, type RoundLogEntryPreviewRequest, type RoundLogPreviewRefusal } from './round-log-preview-policy.ts';
 export { roundLogEntryPreviewRequestSchema, roundLogEntryPreviewSchema } from './round-log-entry-preview.ts';
+
+export { VALIDATION_WORKER_KIND, VALIDATION_WORKER_KIND_MAX, VALIDATION_WORKER_NAME_MAX } from './validation-queue.ts';
+
+export { roundWorkspaceRequestSchema, roundWorkspaceSchema };
+export { ROUND_WORKSPACE_PARAMS, ROUND_WORKSPACE_ID, type RoundWorkspace } from './round-workspace.ts';

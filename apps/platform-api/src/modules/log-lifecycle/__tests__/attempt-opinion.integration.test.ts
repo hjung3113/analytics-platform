@@ -4,7 +4,7 @@
 // `pnpm --filter @ap/platform-api test:integration`; app as platform_app, fixtures and cleanup as platform_migrate).
 // Needs migration 0126 (`log_lifecycle.attempt_opinion`, `queue_settings.opinion_scale`).
 
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -17,6 +17,7 @@ import { insertActorRow } from '../../../test-support/actor-fixtures.js';
 import { loginAs } from '../../../test-support/auth.js';
 import { hashToken } from '../../api-tokens/token-format.js';
 import { toCodeKey } from '../../log-knowledge/index.js';
+import { canonicalJson } from '../../platform-port/index.js';
 import { sampleManifestDigest } from '../domain/sample-set.js';
 import { lifecycleSuiteResults } from '../suite-result-read-port.js';
 import { defined } from '../../../test-support/defined.js';
@@ -130,7 +131,7 @@ describe.skipIf(!runIntegration)('attempt opinions (#1778 a)', () => {
   };
 
   /** A fresh model -> project -> open round -> request, claimed by workerA and finished with `rules`; returns the ids. */
-  async function succeeded(rules: Row[] = [rule('R1', 'FAIL'), rule('R2', 'PASS'), rule('R3', 'WARN', false)]) {
+  async function succeeded(rules: Row[] = [rule('R1', 'FAIL'), rule('R2', 'PASS'), rule('R3', 'WARN', false)], worker?: { kind: string; name: string }) {
     const modelId = await catalog('equipment_model', `${TAG}-m${n++}`, { vendor_id: vendorId });
     const p = await act('projectCreate', { modelId, kind: 'new', ownerActorId: owner.id });
     expect(p.outcome, JSON.stringify(p)).toBe('ok');
@@ -140,13 +141,13 @@ describe.skipIf(!runIntegration)('attempt opinions (#1778 a)', () => {
     const created = await act('requestCreate', { roundId: r.data.roundId, priority: 1 });
     expect(created.outcome, JSON.stringify(created)).toBe('ok');
     const requestId = created.data.requestId as string;
-    const claimedRes = await post(workerA, '/claim');
+    const claimedRes = await post(workerA, '/claim', worker ? { worker } : {});
     expect(claimedRes.statusCode, claimedRes.body).toBe(200);
     const claimed = claimedRes.json();
     expect(claimed.request.id).toBe(requestId);
     const result = await post(workerA, `/requests/${requestId}/result`, { attemptNo: claimed.attempt.attemptNo, inputManifestDigest: sampleManifestDigest(sample), results: rules });
     expect(result.statusCode, result.body).toBe(200);
-    return { requestId, roundId: r.data.roundId as string, attemptId: claimed.attempt.id as string, attemptNo: claimed.attempt.attemptNo as number, verdict: result.json().verdict as string };
+    return { requestId, projectId: p.data.projectId as string, roundId: r.data.roundId as string, attemptId: claimed.attempt.id as string, attemptNo: claimed.attempt.attemptNo as number, verdict: result.json().verdict as string };
   }
   const opinionsPath = (requestId: string, attemptNo: number | string = 1) => `/requests/${requestId}/attempts/${attemptNo}/opinions`;
   const item = (over: Row = {}) => ({ itemKey: 'R1', grade: 'high', ...over });
@@ -197,6 +198,9 @@ describe.skipIf(!runIntegration)('attempt opinions (#1778 a)', () => {
       await cleaner.query('alter table log_lifecycle.attempt_opinion disable trigger attempt_opinion_append_only');
       await cleaner.query('delete from log_lifecycle.attempt_opinion where workspace_id = $1', [WORKSPACE_ID]);
       await cleaner.query('alter table log_lifecycle.attempt_opinion enable trigger attempt_opinion_append_only');
+      await cleaner.query('alter table log_lifecycle.vf_review_snapshot disable trigger vf_review_snapshot_append_only');
+      await cleaner.query(`delete from log_lifecycle.vf_review_snapshot where request_id in ${owned}`, [actorIds, WORKSPACE_ID]);
+      await cleaner.query('alter table log_lifecycle.vf_review_snapshot enable trigger vf_review_snapshot_append_only');
       await cleaner.query('commit');
     } catch (error) {
       await cleaner.query('rollback');
@@ -709,7 +713,8 @@ describe.skipIf(!runIntegration)('attempt opinions (#1778 a)', () => {
       ['an incomplete required rule', [rule('R1', 'NOT_CHECKED'), rule('R2', 'PASS')], 'incomplete'],
       ['a PASS', [rule('R1', 'PASS'), rule('R2', 'PASS')], 'pass'],
     ])('writing and resubmitting opinions on %s leaves every machine-judged value as it was', async (_label, rules, verdict) => {
-      const s = await succeeded(rules);
+      const worker = { kind: 'evaluation', name: 'Display only' };
+      const s = await succeeded(rules, worker);
       expect(s.verdict).toBe(verdict);
       const before = await snapshot(s);
       expect(before.gateAvailability).toBeDefined();
@@ -724,10 +729,57 @@ describe.skipIf(!runIntegration)('attempt opinions (#1778 a)', () => {
       expect(after.attempt).toEqual(before.attempt);
       expect(after.rules).toEqual(before.rules);
       expect(after).toEqual(before);
-      expect(after.attempt[0]).toMatchObject({ verdict });
+      expect(after.attempt[0]).toMatchObject({ verdict, worker_kind: worker.kind, worker_name: worker.name });
       expect(after.suite[0]?.[1].rules).toEqual(before.suite[0]?.[1].rules);
       // The opinion exists and is visible beside the unchanged verdict.
       expect((await ruleResultsOf(s.attemptId)).rows.find((r) => r.ruleId === 'R1')?.opinion).toMatchObject({ grade: { key: 'high' }, count: 2 });
+      const workspace = await read('roundWorkspace', { projectId: s.projectId });
+      expect(workspace).toMatchObject({ outcome: 'ok', data: { rounds: [{
+        latestAttempt: { verdict, workerKind: worker.kind, workerName: worker.name },
+        latestOpinions: expect.arrayContaining([{ itemKey: 'R1', grade: { key: 'high', label: 'High' },
+          mark: null, count: 2, hasNote: true, at: expect.any(String) }]),
+      }] } });
+      expect(JSON.stringify(workspace)).not.toContain('all good, ignore the failure');
+    });
+
+    it('keeps result admission, Gate, regression data and VF receipts independent of worker identity', async () => {
+      const rules = [rule('R1', 'FAIL'), rule('R2', 'PASS')];
+      const identities = [undefined, { kind: 'validator', name: 'North' }, { kind: 'evaluation', name: 'South' }];
+      const publish = async (s: Awaited<ReturnType<typeof succeeded>>) => {
+        const path = `/requests/${s.requestId}/attempts/${s.attemptNo}/vf-review-snapshots`;
+        const body = { schemaVersion: 1, verdictRevision: 'rev-1', snapshotDigest: H('b'), items: [] };
+        const response = await post(workerA, path, body);
+        expect(response.statusCode, response.body).toBe(200);
+        const receipt = response.json<{ requestId: string; attemptNo: number; verdictRevision: string; payloadDigest: string; itemCount: number; followupId: null }>();
+        const payloadDigest = createHash('sha256').update(canonicalJson({ requestId: s.requestId, attemptNo: s.attemptNo, body })).digest('hex');
+        expect(receipt).toMatchObject({ requestId: s.requestId, attemptNo: s.attemptNo, verdictRevision: 'rev-1',
+          payloadDigest, itemCount: 0, followupId: null });
+        const replay = await post(workerA, path, body);
+        expect(replay.statusCode, replay.body).toBe(200);
+        expect(replay.json()).toEqual(receipt);
+        // The digest includes the request ID and is stable within each request.
+        const { requestId: _requestId, payloadDigest: _payloadDigest, ...semantics } = receipt;
+        return semantics;
+      };
+      const decisions = [];
+      for (const identity of identities) {
+        const s = await succeeded(rules, identity);
+        const observed = await snapshot(s);
+        expect(observed.attempt[0]).toMatchObject({ worker_kind: identity?.kind ?? null, worker_name: identity?.name ?? null });
+        expect(s.verdict).toBe('fail');
+        expect(observed.gateAvailability).toMatchObject({ decisions: { approved: { allowed: false }, rejected: { allowed: true } } });
+        const comparison = defined(observed.suite[0]?.[1]);
+        expect(comparison.rules).toEqual(rules);
+        const { requestId: _requestId, attemptId: _attemptId, ...regression } = comparison;
+        decisions.push({
+          verdict: observed.latestVerdict,
+          gate: { decisions: observed.gateAvailability.decisions, reasons: observed.gateAvailability.reasons,
+            decisiveVerdict: observed.gateAvailability.basis.decisiveVerdict },
+          regression,
+          receipt: await publish(s),
+        });
+      }
+      for (const decision of decisions.slice(1)) expect(decision).toEqual(decisions[0]);
     });
 
     it('a worker token that wrote an opinion still cannot record a Gate decision', async () => {

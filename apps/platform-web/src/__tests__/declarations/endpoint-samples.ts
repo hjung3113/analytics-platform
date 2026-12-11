@@ -58,6 +58,7 @@ export const ENDPOINT_PARAMS: Record<string, Record<string, unknown>> = {
   'logLifecycle.roundLogEntryPreview': { roundId: '14470000-0000-4000-8000-000000000201', fileRef: '14470000-0000-4000-8000-000000000102#received.gz', line: 1, limit: 1 },
   'logLifecycle.roundLogInspect': { attachmentIds: ['14470000-0000-4000-8000-000000000102'] },
   'logLifecycle.projectMaterials': { projectId: '14470000-0000-4000-8000-000000000101' },
+  'logLifecycle.roundWorkspace': { projectId: '14470000-0000-4000-8000-000000000101' },
   'logLifecycle.projectDetail': { projectId: '14470000-0000-4000-8000-000000000101' },
   'logLifecycle.projectEvents': { projectId: '14470000-0000-4000-8000-000000000101', page: 0, pageSize: 25 },
   'logLifecycle.rounds': { projectId: '14470000-0000-4000-8000-000000000101' },

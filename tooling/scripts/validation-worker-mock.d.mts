@@ -2,7 +2,7 @@
 export const MOCK_QUEUE_PREFIX: string;
 export const MODES: readonly string[];
 export interface MockClaimBody {
-  request: { id: string; roundId?: string; sampleManifestDigest: string; sampleSet: { files: { fileRef: string; order: number; sha256: string }[] } };
+  request: { id: string; roundId?: string; sampleManifestDigest: string; sampleSet: { sourceOwner?: string; files: { fileRef: string; order: number; sha256: string }[] } };
   attempt: { id: string; attemptNo: number };
 }
 export interface MockResponse {
@@ -15,6 +15,8 @@ export function syntheticReviewSnapshot(claim: MockClaimBody, resultBody: Record
 export function claimMockVfFollowup(opts: { send: MockSend; carriedDecisions?: boolean }): Promise<MockResponse>;
 export function runMockWorker(opts: {
   send: MockSend;
+  /** Fetch the worker file path and return the SHA-256 of its response bytes. */
+  readFile?: (path: string) => Promise<string>;
   mode?: string;
   heartbeats?: number;
   build?: (claim: MockClaimBody, mode: string) => Record<string, unknown>;

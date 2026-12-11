@@ -1,4 +1,5 @@
-import type { ProjectMaterials } from '@ap/feature-shared';
+import { ROUND_WORKSPACE_PARAMS } from '@ap/contract-schemas';
+import { readProjectMaterials, readRoundWorkspace } from './round-workspace-read.js';
 import { validationIssueEndpoints } from './validation-issue-endpoints.js';
 import { viewerOf } from '../log-knowledge/index.js';
 // The log lifecycle reads (#1444 c, design §5) as menu-dispatch declarations: the model list with the open project
@@ -93,13 +94,15 @@ export function lifecycleEndpoints(deps: LogLifecycleDeps): MenuEndpointDeclarat
       if (!parsed.ok) return { outcome: 'error', data: null, message: parsed.message };
       return deps.db.transaction(async (tx): Promise<EndpointResult> => {
         if (!(await projectVisible(tx, viewerOf(actor), parsed.value))) return { outcome: 'ok', data: null };
-        const rows = await listAttachmentsByParent(tx, {
-          workspaceId: actor.workspace_id, parentKind: 'development_project', parentId: parsed.value,
-        });
-        return { outcome: 'ok', data: {
-          rows: rows.map(({ id, name, sizeBytes, mimeType, uploadedByActorId, linkedAt }) => ({ id, name, sizeBytes, mimeType, uploadedByActorId, linkedAt })),
-        } satisfies ProjectMaterials };
+        return { outcome: 'ok', data: await readProjectMaterials(tx, actor.workspace_id, parsed.value) };
       }, { isolationLevel: 'repeatable read', accessMode: 'read only' });
+    }),
+    declareRead(deps, 'roundWorkspace', Object.keys(ROUND_WORKSPACE_PARAMS), parseProjectParams, async (actor, params) => {
+      const parsed = parseProjectParams(params);
+      if (!parsed.ok) return { outcome: 'error', data: null, message: parsed.message };
+      const data = await deps.db.transaction(tx => readRoundWorkspace(tx, viewerOf(actor), parsed.value),
+        { isolationLevel: 'repeatable read', accessMode: 'read only' });
+      return { outcome: 'ok', data };
     }),
     declareRead(deps, 'projectEvents', EVENT_PARAM_KEYS, judgeOf(parseEventParams), async (actor, params) => {
       const parsed = parseEventParams(params);

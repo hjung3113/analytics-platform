@@ -256,6 +256,13 @@ export function validateVfRead(params: Params) {
     (filter === undefined || filter === 'all' || filter === 'pending') && (exceptions === undefined || validExceptions(exceptions)) &&
     validLimit && validCursor ? null : 'invalid VF review params';
 }
+export function mockRoundVfSnapshot(roundId: string) {
+  const current = [...snapshots.entries()].reverse().find(([requestId]) => requestOf(requestId)?.roundId === roundId);
+  if (!current) return null;
+  const [requestId, snapshot] = current;
+  return { requestId, attemptId: snapshot.attemptId, verdictRevision: REVISION, itemCount: snapshot.items.length, recordedAt: AT };
+}
+
 export function readVfReview(params: Params, actor: RoleId): VfReview | null {
   const request = requestOf(String(params.requestId).toLowerCase());
   const attemptId = String(params.attemptId).toLowerCase();

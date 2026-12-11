@@ -101,6 +101,7 @@ import {
   projectAttachmentParent,
   roundLogAttachmentParent,
   workerRoutes,
+  createWorkerRoundLogReader,
   lifecycleEvidenceRead,
   lifecycleRoundRead,
 } from './modules/log-lifecycle/index.js';
@@ -1227,6 +1228,7 @@ export async function buildServer(opts: BuildServerOptions): Promise<FastifyInst
     sessionService,
     workspaceId,
     queue: createQueueService({ db: dbHandle.db, tokenIsActive: apiTokenService.isActive, ...(opts.validationQueueClock ? { now: opts.validationQueueClock } : {}) }),
+    roundLog: createWorkerRoundLogReader({ db: dbHandle.db, tokenIsActive: apiTokenService.isActive, streamWorkerRoundLog: input => attachmentsService.streamWorkerRoundLog(input) }),
     vfSnapshots: createVfReviewSnapshotService({ db: dbHandle.db, tokenIsActive: apiTokenService.isActive }),
     vfFollowups: createVfFollowupWorkerService({ db: dbHandle.db, tokenIsActive: apiTokenService.isActive }),
   });

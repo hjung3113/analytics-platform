@@ -41,7 +41,9 @@ import type { IdempotencyService } from '../core/idempotency/idempotency-service
 import { runIdempotentCommand } from '../core/idempotency/idempotent-command.js';
 import type { VocAttachmentReader, VocPublicAttachmentReader } from '../voc/index.js';
 import {
+  type AttachmentReadAdmission,
   type AttachmentReadRow,
+  type WorkerAttachmentAdmission,
   type AttachmentActor,
   type AttachmentLinkRow,
   type AttachmentParentKind,
@@ -53,14 +55,14 @@ import { type DataFileIntakeArgs, intakeDataFile } from './data-file-intake.js';
 import { createPreviewResumeCodec } from './preview-resume.js';
 import { previewText } from './preview-text.js';
 import { PREVIEW_BUDGET_MS } from './preview-window.js';
-import { type PinnedLogEntry, previewRoundLogArchive } from './round-log-preview.js';
+import { type PinnedLogEntry, previewRoundLogArchive, streamRoundLogArchive } from './round-log-preview.js';
 import { previewXlsx } from './preview-xlsx.js';
 import { attachmentArchivedSql } from './repo-read.js';
 import { insertAttachment } from './repo.js';
 import type { UploadIntakeProfile } from './upload-part.js';
 import type { AttachmentPreview, AttachmentPreviewErrorCode, AttachmentPreviewRequest, RoundLogEntryPreview, RoundLogPreviewRefusal } from '@ap/contract-schemas';
 import { dataFileExtension, TEXT_PREVIEW_DELIMITER_BY_EXTENSION } from '@ap/contract-schemas/data-file-policy';
-import type { AttachmentReadWindow, RoleLevel } from '@ap/feature-shared';
+import type { RoleLevel } from '@ap/feature-shared';
 
 export interface UploadAttachmentActor {
   actor_id: string;
@@ -457,12 +459,11 @@ export function createAttachmentsService(deps: AttachmentsServiceDeps) {
 
   // Slot-holding readers call this after acquiring the slot.
   const admittedOpen = (
-    actor: AttachmentActor,
     row: AttachmentReadRow & { storage_key: string },
-    window: AttachmentReadWindow,
+    admission: AttachmentReadAdmission,
     read?: { streamOwner: 'reader' },
   ) => async (signal: AbortSignal): Promise<Readable | null> => {
-    await gate.admit(actor, row, 'preview', window, signal);
+    await gate.admit(row, admission, signal);
     signal.throwIfAborted();
     return (await getStoredObject(row.storage_key, { signal, ...read }))?.stream ?? null;
   };
@@ -526,7 +527,7 @@ export function createAttachmentsService(deps: AttachmentsServiceDeps) {
     // 3. Entitlement by parent kind (#1451). `voc` keeps the operator/reporter rule first, then the public-read
     //    arm; any other kind is judged by its registered reader only; an unregistered kind is denied. A kind that
     //    audits its reads records this one before any byte leaves (ADR-0182); a failed audit row fails the read.
-    await gate.admit(actor, row, 'download');
+    await gate.admit(row, { actor, via: 'download' });
 
     // 4. Stream from storage. Surface StorageUnavailableError as 502;
     //    NoSuchKey (stale row whose bytes are missing) as 404.
@@ -545,6 +546,38 @@ export function createAttachmentsService(deps: AttachmentsServiceDeps) {
     };
   }
 
+  async function roundLogArchiveRow(workspaceId: string, roundId: string, attachmentId: string) {
+    const { rows: [row] } = await deps.db.execute<AttachmentReadRow & Record<string, unknown> & {
+      name: string; storage_key: string; sha256: string; size_bytes: string | number;
+    }>(sql`
+      select id, voc_id, comment_id, comment_kind, parent_kind, parent_id, name, storage_key, sha256, size_bytes, uploaded_by_actor_id
+        from voc.voc_attachments a
+       where id = ${attachmentId} and parent_kind = 'validation_round_log' and parent_id = ${roundId}
+         and intake_profile = 'log-archive' and sha256 is not null and not (${attachmentArchivedSql(sql`a`)})
+    `);
+    return row?.storage_key.startsWith(`${workspaceId}/`) ? row : undefined;
+  }
+
+  async function streamWorkerRoundLog(input: {
+    roundId: string;
+    attachmentId: string;
+    entry: PinnedLogEntry;
+    admission: WorkerAttachmentAdmission;
+    recheckLease: () => Promise<void>;
+    signal?: AbortSignal;
+  }) {
+    const expiresAt = performance.now() + PREVIEW_BUDGET_MS;
+    const { roundId, attachmentId, entry } = input;
+    const row = await roundLogArchiveRow(input.admission.actor.workspace_id, roundId, attachmentId);
+    if (!row) return { ok: false, code: 'preview.not_found' } as const;
+    return streamRoundLogArchive({
+      filename: row.name, archiveSha256: row.sha256, archiveBytes: Number(row.size_bytes), entry, expiresAt,
+      ...(input.signal ? { signal: input.signal } : {}),
+      openSource: admittedOpen(row, input.admission),
+      beforeStream: input.recheckLease,
+    });
+  }
+
   async function previewRoundLogEntry(input: {
     actor: AttachmentActor;
     roundId: string;
@@ -555,15 +588,8 @@ export function createAttachmentsService(deps: AttachmentsServiceDeps) {
   }): Promise<{ ok: true; preview: RoundLogEntryPreview } | { ok: false; code: RoundLogPreviewRefusal }> {
     const expiresAt = performance.now() + PREVIEW_BUDGET_MS;
     const { actor, roundId, attachmentId, entry, window } = input;
-    const { rows: [row] } = await deps.db.execute<AttachmentReadRow & Record<string, unknown> & {
-      name: string; storage_key: string; sha256: string; size_bytes: string | number;
-    }>(sql`
-      select id, voc_id, comment_id, comment_kind, parent_kind, parent_id, name, storage_key, sha256, size_bytes, uploaded_by_actor_id
-        from voc.voc_attachments a
-       where id = ${attachmentId} and parent_kind = 'validation_round_log' and parent_id = ${roundId}
-         and intake_profile = 'log-archive' and sha256 is not null and not (${attachmentArchivedSql(sql`a`)})
-    `);
-    if (!row || !row.storage_key.startsWith(`${actor.workspace_id}/`)) return { ok: false, code: 'preview.not_found' };
+    const row = await roundLogArchiveRow(actor.workspace_id, roundId, attachmentId);
+    if (!row) return { ok: false, code: 'preview.not_found' };
     await gate.judge(actor, row);
     if (!entry) return { ok: false, code: 'preview.not_found' };
     if (window.from > entry.lineCount) return { ok: false, code: 'preview.line_out_of_range' };
@@ -571,7 +597,7 @@ export function createAttachmentsService(deps: AttachmentsServiceDeps) {
     const read = await previewRoundLogArchive({
       filename: row.name, archiveSha256: row.sha256, archiveBytes: Number(row.size_bytes), entry, window, expiresAt,
       ...(signal ? { signal } : {}),
-      openSource: admittedOpen(actor, row, window),
+      openSource: admittedOpen(row, { actor, via: 'preview', window }),
     });
     if (!read.ok) return read;
     const { ok: _ok, ...preview } = read;
@@ -627,12 +653,12 @@ export function createAttachmentsService(deps: AttachmentsServiceDeps) {
         ...(input.signal ? { signal: input.signal } : {}),
         ...(deps.log?.error ? { logError: deps.log.error } : {}),
         budgetMs: expiresAt - performance.now(),
-        openSource: admittedOpen(actor, row, window, { streamOwner: 'reader' }),
+        openSource: admittedOpen(row, { actor, via: 'preview', window }, { streamOwner: 'reader' }),
       });
       if (!read.ok) return read;
       return { ok: true, preview: { attachmentId: row.id, sha256: row.sha256, ...read.window } };
     }
-    await gate.admit(actor, row, 'preview', window);
+    await gate.admit(row, { actor, via: 'preview', window });
     const file = { attachmentId: row.id, sha256: row.sha256, size: Number(row.size_bytes) };
     const delimiter = request.delimiter ?? TEXT_PREVIEW_DELIMITER_BY_EXTENSION[extension];
     const checkpoint = previewResume.decode(file, { ...request, delimiter });
@@ -755,6 +781,7 @@ export function createAttachmentsService(deps: AttachmentsServiceDeps) {
     downloadAttachment,
     previewAttachment,
     previewRoundLogEntry,
+    streamWorkerRoundLog,
     readUnlinkedUpload,
   };
 }
