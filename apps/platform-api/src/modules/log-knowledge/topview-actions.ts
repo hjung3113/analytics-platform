@@ -3,10 +3,9 @@
 // so a token of an unlinked row never matches a row created later at the same key), audited in the same transaction. The
 // Revision is read through the eqv read service (hash re-checked there); the Hub stores the pointer only.
 import type { Tx } from '../../db/tx.js';
-import { replayRevisionKey } from '../eqv/replay-revision-key.js';
 import { replayField, replayTargetsOf } from '../menu-dispatch/replay-targets.js';
 import { type FieldError, type MenuActionDeclaration, MenuActionInvalidError } from '../menu-dispatch/types.js';
-import { type EqvReadService, eqvReadService } from '../eqv/read-service.js';
+import { type EqvReadService, eqvReadService, replayRevisionKey } from '../eqv/read-service.js';
 import type { CheckService } from '../permissions/check-service.js';
 import { applyAdminModuleBypass } from '../permissions/check-service.js';
 import type { PlatformActor } from '../platform-port/permissions.js';

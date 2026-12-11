@@ -8,6 +8,9 @@ import { checkEquipmentLayout, REVISION_PATTERN } from './domain/layout-checks.j
 import { getRevision, listPublishedRevisions } from './repositories/eqv-read.js';
 
 /** The picker list holds at most this many Revisions (newest first). */
+/** The replay target key of a published layout revision, for another module's action that returns one. */
+export { replayRevisionKey } from './replay-revision-key.js';
+
 export const PUBLISHED_REVISION_LIST_MAX = 500;
 
 export interface PublishedRevision {

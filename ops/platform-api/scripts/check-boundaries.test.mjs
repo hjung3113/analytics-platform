@@ -672,6 +672,7 @@ runCase(
       "import { j } from '../permissions/check-service.js';",
       "import { k } from '../core/audit/audit-service.js';",
       "import type { l } from '../menu-dispatch/types.js';",
+      "import { m } from '../menu-dispatch/replay-targets.js';",
     ].join('\n'),
   },
   true,
