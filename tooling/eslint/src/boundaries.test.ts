@@ -194,6 +194,8 @@ const rows: Row[] = [
   { file: 'packages/sdk/ui/src/utils/x.test.ts', code: `import { isDevelopment } from './isDevelopment'; export const dev = isDevelopment();`, rule: '' },
   { file: 'menus/bravo/metrics/src/x.tsx', code: `import { isDevelopment } from '@ap/ui'; export const dev = isDevelopment();`, rule: '' },
   { file: MENU, code: 'export const A = () => <div className="flex flex-wrap items-start gap-2"><FormField>{control => <Input {...control} />}</FormField><Button className="mt-6" /></div>;', rule: 'ap/form-field-action' },
+  { file: MENU, code: `export const A = () => <div className="flex flex-wrap items-start gap-2"><FormField label="Name" className="w-48">{control => <Input {...control} />}</FormField><Button type="submit" className={fullLine ? 'basis-full' : 'mt-6'}>Save</Button></div>;`, rule: 'ap/form-field-action' },
+  { file: MENU, code: 'export const A = () => <div className="flex flex-wrap items-start gap-2"><FormField label="Name" className="w-48">{control => <Input {...control} />}</FormField><Button type="submit" className={cn(fullLine && "basis-full", "mt-6")}>Save</Button></div>;', rule: 'ap/form-field-action' },
   { file: 'packages/sdk/components/src/x.tsx', code: 'export const A = () => <div className="flex items-end">{show && <FormField />}<Button /></div>;', rule: 'ap/form-field-action' },
   { file: MENU, code: 'export const A = () => <div className="inline-flex"><FormField /><Button className="self-end" /></div>;', rule: 'ap/form-field-action' },
   { file: MENU, code: 'export const A = () => <div className="flex! gap-2"><FormField /><Button className="mt-6" /></div>;', rule: 'ap/form-field-action' },

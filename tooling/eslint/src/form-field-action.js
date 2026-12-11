@@ -16,13 +16,16 @@ function classExpression(node) {
   return attr?.value?.type === 'JSXExpressionContainer' ? attr.value.expression : attr?.value;
 }
 
-function horizontalRowWords(node) {
+function staticClassWords(node) {
   let text;
-  if (typeof node?.value === 'string') text = node.value;
+  if (node?.type === 'Literal') text = node.value;
   else if (node?.type === 'TemplateLiteral' && node.expressions.length === 0) text = node.quasis[0].value.cooked;
-  if (typeof text !== 'string') return null;
+  return typeof text === 'string' ? classWords(text) : null;
+}
 
-  const words = classWords(text);
+function horizontalRowWords(node) {
+  const words = staticClassWords(node);
+  if (!words) return null;
   if (!words.some(word => /^!?(?:inline-)?flex!?$/.test(word))) return null;
   if (words.some(word => word.includes('[') || nonRowUtility.test(utility(word)))) return null;
   return words;
@@ -113,8 +116,10 @@ export default {
         for (const button of buttons) {
           const buttonBranches = conditionalBranches(button, row);
           if ([...fieldBranches].some(([branch, arm]) => buttonBranches.has(branch) && buttonBranches.get(branch) !== arm)) continue;
-          const buttonWords = buttonClassWords(classExpression(button));
-          if (wraps && buttonWords.includes('basis-full')) continue;
+          const buttonClass = classExpression(button);
+          const staticButtonWords = staticClassWords(buttonClass);
+          const buttonWords = staticButtonWords ?? buttonClassWords(buttonClass);
+          if (wraps && staticButtonWords?.includes('basis-full')) continue;
           const hasOffset = bottomAligned || buttonWords.some(word => {
             const name = utility(word);
             return name === 'self-end' || (spacingOffset.test(name) && !zeroOffset.test(name));
