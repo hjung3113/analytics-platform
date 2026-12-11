@@ -1,0 +1,106 @@
+import { formatNumber, isUuid, ROUND_LOG_MAX_FILES, type UploadedFile } from '@ap/contracts';
+import { useI18n, useMenuFetch } from '@ap/kernel';
+import { Button } from '@ap/ui';
+import { useLayoutEffect, useRef, useState } from 'react';
+import { PROJECT_MATERIALS_PER_ATTACH, PROJECT_MATERIAL_UPLOAD_PROFILE, roundLogInspectEndpoint } from '../endpoints';
+import { WorkspaceUpload } from './WorkspaceUpload';
+import { WORKSPACE_LOG_EXTENSIONS } from './WorkspaceLogs';
+import { WORKSPACE_MATERIAL_EXTENSIONS } from './WorkspaceMaterials';
+import { workspaceFilesText as filesText } from './workspace-files.messages';
+import { registrationText as text } from './registration.messages';
+
+type Refusal = { index: number; code: string };
+type BatchState =
+  | { status: 'ready'; count: number }
+  | { status: 'unchecked' | 'uploading' | 'checking' | 'failed' }
+  | { status: 'refused'; rows: Refusal[] };
+
+export function useRegistrationBatch(ids: string[], setIds: (ids: string[]) => void, kind: 'documents' | 'logs') {
+  const { lang, tx } = useI18n();
+  const inspect = useMenuFetch(roundLogInspectEndpoint);
+  const [state, setState] = useState<BatchState>({ status: 'unchecked' });
+  const [names, setNames] = useState<string[]>([]);
+  const check = useRef<AbortController | null>(null);
+  useLayoutEffect(() => () => check.current?.abort(), []);
+  const { status } = state;
+
+  async function inspectLogs(attachmentIds: string[]) {
+    if (check.current) return false;
+    const controller = new AbortController();
+    check.current = controller;
+    setState({ status: 'checking' });
+    try {
+      const result = await inspect.fetch({ attachmentIds }, controller.signal);
+      if (controller.signal.aborted) return false;
+      const rows = result.data?.rows;
+      if (result.outcome === 'ok' && rows?.length === attachmentIds.length && rows.every((row, i) => row.attachmentId === attachmentIds[i])) {
+        const refused = rows.flatMap((row, index) => row.ok ? [] : [{ index, code: row.error.code }]);
+        if (refused.length) { setState({ status: 'refused', rows: refused }); return false; }
+        const count = rows.reduce((sum, row) => sum + (row.totals?.files ?? 0), 0);
+        setState({ status: 'ready', count });
+        return true;
+      }
+    } catch {
+      if (controller.signal.aborted) return false;
+    } finally {
+      check.current = null;
+    }
+    setState({ status: 'failed' });
+    return false;
+  }
+
+  const label = (index: number) => names[index] ?? tx(text.filePosition(formatNumber(index + 1, lang)));
+  const reset = () => { setIds([]); setNames([]); setState({ status: 'ready', count: 0 }); };
+  const onReady = (files: UploadedFile[]) => {
+    const next = files.map(file => file.id);
+    setNames(files.map(file => file.name));
+    if (!next.every(isUuid) || new Set(next).size !== next.length) { setState({ status: 'failed' }); return; }
+    if (kind === 'logs') {
+      void inspectLogs(next).then(accepted => { if (accepted) setIds(next); });
+    } else {
+      setIds(next);
+      setState({ status: 'ready', count: next.length });
+    }
+  };
+
+  return {
+    label, reset, onReady, count: state.status === 'ready' ? state.count : 0, checking: status === 'checking',
+    blocked: status === 'uploading' || status === 'checking' || status === 'failed' || status === 'refused',
+    validate: () => ids.length && status === 'unchecked' && kind === 'logs' ? inspectLogs(ids) : Promise.resolve(true),
+    onSelection: () => { setIds([]); setNames([]); setState({ status: 'uploading' }); },
+    notice: state.status === 'refused' ? <FileRefusals rows={state.rows} label={label} />
+      : status === 'failed' && <p role="alert" className="text-xs text-text-danger-label">{tx(filesText.batchFailed)}</p>,
+  };
+}
+
+export function RegistrationAttachments({ kind, ids, batch, locked, reason }: {
+  kind: 'documents' | 'logs'; ids: string[]; batch: ReturnType<typeof useRegistrationBatch>; locked: boolean; reason?: string | undefined;
+}) {
+  const { tx } = useI18n();
+  const logs = kind === 'logs';
+  return <>
+    <WorkspaceUpload profile={logs ? 'log-archive' : PROJECT_MATERIAL_UPLOAD_PROFILE}
+      accept={logs ? WORKSPACE_LOG_EXTENSIONS : WORKSPACE_MATERIAL_EXTENSIONS}
+      label={logs ? filesText.logDrop : filesText.materialDrop}
+      limit={logs ? ROUND_LOG_MAX_FILES : PROJECT_MATERIALS_PER_ATTACH}
+      {...(!logs ? { hint: filesText.materialHint } : {})} pending={batch.checking} disabled={locked} reason={reason}
+      notice={batch.notice} onSelection={batch.onSelection} onReady={batch.onReady} onReset={batch.reset} />
+    {!batch.notice && ids.length > 0 && <>
+      <ul className="grid gap-1 text-sm">{ids.map((id, index) => <li key={id} className="break-all">{batch.label(index)}</li>)}</ul>
+      <Button type="button" size="toolbar" variant="outline" className="justify-self-start self-start" disabled={locked || batch.checking} onClick={batch.reset}>{tx(filesText.clearBatch)}</Button>
+    </>}
+  </>;
+}
+
+export function FileRefusals({ rows, label }: { rows: Refusal[]; label(index: number): string }) {
+  const { tx } = useI18n();
+  return <ul role="alert" className="grid gap-1 text-sm text-text-danger-label">{rows.map(({ index, code }) =>
+    <li key={index}>{label(index)} · {tx(fileReason(code))}</li>
+  )}</ul>;
+}
+
+function fileReason(code: string) {
+  if (code === 'log_total_too_large') return filesText.batchOverLimit;
+  if (Object.hasOwn(text.fileReasons, code)) return text.fileReasons[code as keyof typeof text.fileReasons];
+  return filesText.archiveRefused;
+}

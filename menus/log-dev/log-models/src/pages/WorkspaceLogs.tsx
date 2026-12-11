@@ -1,6 +1,6 @@
 import { useActionOutcome } from '@ap/components';
 import { formatNumber, ROUND_LOG_MAX_FILES, validRoundLogPreviewParams, type ActionResult, type RoundLogEntryPreview, type RoundWorkspace, type UploadedFile } from '@ap/contracts';
-import { EvidenceExcerptDrawer, EvidenceExcerptText, ReadView, STATE_TEXT, WriteError, type Presentation } from '@ap/feature-screens/operator-screens/log-lifecycle';
+import { EvidenceExcerptDrawer, EvidenceExcerptText, isClosedProjectStage, ReadView, STATE_TEXT, WriteError, type Presentation } from '@ap/feature-screens/operator-screens/log-lifecycle';
 import { useI18n, useMenuAction, useMenuFetch, usePlatform } from '@ap/kernel';
 import { Button, ShortHash, StatusBadge } from '@ap/ui';
 import { Fragment, useLayoutEffect, useRef, useState, type RefObject } from 'react';
@@ -11,7 +11,7 @@ import { workspaceFilesText as text } from './workspace-files.messages';
 
 type Round = RoundWorkspace['rounds'][number];
 type FileRow = Round['roundLogFiles']['rows'][number];
-const ARCHIVES = ['.gz', '.zip'] as const;
+export const WORKSPACE_LOG_EXTENSIONS = ['.gz', '.zip'] as const;
 const EVIDENCE_LINES = 5;
 const fileTone = { pending: 'neutral', pass: 'success', fail: 'danger', unconfirmed: 'warning' } as const;
 
@@ -78,7 +78,7 @@ export function WorkspaceLogUpload({ projectId, project }: { projectId: string; 
   useLayoutEffect(() => () => request.current?.abort(), []);
   let reason: string | undefined;
   if (!can(ROUND_MANAGE)) reason = tx(text.noPermission);
-  else if (project && ['completed', 'cancelled'].includes(project.stage)) reason = tx(text.projectClosed);
+  else if (project && isClosedProjectStage(project.stage)) reason = tx(text.projectClosed);
   else if (project?.openRound) reason = tx(text.nextRound);
   else if (!inspect.ready) reason = tx(text.batchBusy);
 
@@ -112,7 +112,7 @@ export function WorkspaceLogUpload({ projectId, project }: { projectId: string; 
     }
   }
 
-  return <WorkspaceUpload profile="log-archive" accept={ARCHIVES} limit={ROUND_LOG_MAX_FILES} label={text.logDrop}
+  return <WorkspaceUpload profile="log-archive" accept={WORKSPACE_LOG_EXTENSIONS} limit={ROUND_LOG_MAX_FILES} label={text.logDrop}
     reason={reason} pending={state === 'checking' || open.pending}
     onReady={files => { void save(files); }} onReset={() => { setRefused([]); setFailure(null); setState('idle'); }}
     notice={state === 'failed' && <>

@@ -14,7 +14,7 @@ export const manifests: MenuEntry[] = [
     id: 'log-models', primary: true, group: groupId('logModels'), label: lifecycleMessages.models,
     description: { ko: '설비 모델별 개발 단계·검증 Round·Gate 결정', en: 'Development stages, validation rounds and human Gate decisions' },
     path: '/log/models', icon: Cpu, permission: 'platform:view', requiresScope: false, pageType: 'management',
-    context: contextCapabilities(), features: NO_FEATURES, pageKeys: ['q', 'stage', 'validation', 'vendorId', 'processId', 'modelId', 'active', 'page', 'sort'],
+    context: contextCapabilities(), features: NO_FEATURES, pageKeys: ['register', 'q', 'stage', 'validation', 'vendorId', 'processId', 'modelId', 'active', 'page', 'sort'],
     navTree: { label: { ko: '모델 계층', en: 'Model hierarchy' }, mode: 'tree', Source: ModelHierarchySource, levelIcon: modelHierarchyIcon, currentNodeId: modelHierarchyCurrentNode },
     component: lazy(() => import('./pages/LifecyclePage')),
   },

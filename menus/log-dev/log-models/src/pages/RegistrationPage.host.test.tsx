@@ -1,0 +1,278 @@
+// @vitest-environment jsdom
+import '@testing-library/jest-dom/vitest';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, expect, it, vi } from 'vitest';
+import { Cpu } from 'lucide-react';
+import { groupId, spaceId, type ActionResponse, type ApiResponse, type MenuAction, type RoundWorkspace } from '@ap/contracts';
+import { createRegistry, I18nProvider, PlatformProvider, usePlatform } from '@ap/kernel';
+import { createFakeSavedViewStore, memoryStorage, testAdapter, testSession } from '@ap/kernel/testing';
+import { stubCompactTableGeometry } from '@ap/components/testing';
+import { PROJECT_MANAGE, ROUND_MANAGE, type Model } from '../endpoints';
+import { manifests } from '../index';
+import LifecyclePage from './LifecyclePage';
+
+const modelId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+const projectId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+const ownerId = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
+const roundId = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+const model: Model = {
+  id: modelId, code: 'MODEL-A', name: '개발 모델', vendorName: '설비사', vendorId: modelId, processes: [],
+  updatedAt: '2026-11-07T00:00:00Z', validation: 'none', pendingRequests: 0, gateDecision: null, project: null,
+};
+const registry = createRegistry({
+  permissions: [PROJECT_MANAGE, ROUND_MANAGE],
+  spaces: [{ id: spaceId('logDev'), label: { ko: '로그', en: 'Log' }, description: { ko: '로그 개발', en: 'Log development' }, homeMenuId: 'log-models' }],
+  groups: [{ id: groupId('logModels'), label: { ko: '모델', en: 'Models' }, icon: Cpu, space: spaceId('logDev') }],
+  menus: manifests,
+});
+const steps = ['projectCreate', 'projectMaterialAttach', 'roundOpen', 'requestCreate'].map(step => `logLifecycle.${step}`);
+const logNames = Array.from({ length: 24 }, (_, hour) => `log-${String(hour).padStart(2, '0')}.gz`);
+const logIds = logNames.map((_, hour) => `dddddddd-dddd-4ddd-8ddd-${String(hour).padStart(12, '0')}`);
+const ok = (data: unknown): ApiResponse<never> => ({ outcome: 'ok', data, assessments: [], trust: null, correlationId: 'fixture' }) as ApiResponse<never>;
+const saved = (data: unknown): ActionResponse<unknown> => ({ outcome: 'ok', data, fieldErrors: [], correlationId: 'fixture', version: null, replayed: false });
+const invalid = (path: string[], code: string): ActionResponse<unknown> => ({ ...saved(null), outcome: 'invalid', fieldErrors: [{ path, code }] });
+function RoutedLifecycle() {
+  const { route } = usePlatform();
+  return <LifecyclePage params={route?.params ?? {}} />;
+}
+let restore: (() => void) | undefined;
+afterEach(() => { cleanup(); restore?.(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+
+function mount({ key = modelId, project = true, round = true, refused = false, fail = -1, unknown = false, expired = false }: {
+  key?: string; project?: boolean; round?: boolean; refused?: boolean; fail?: number; unknown?: boolean; expired?: boolean;
+} = {}) {
+  vi.stubGlobal('localStorage', memoryStorage());
+  vi.stubGlobal('sessionStorage', memoryStorage());
+  restore = stubCompactTableGeometry(900);
+  const actions: MenuAction[] = [];
+  const listeners = new Set<() => void>();
+  const permissions = ['platform:view' as const, ...(project ? [PROJECT_MANAGE] : []), ...(round ? [ROUND_MANAGE] : [])];
+  let session = testSession(permissions, { user: { id: ownerId, name: '한지우' } });
+  let existing = false;
+  let expireLogs = false;
+  const adapter = testAdapter({
+    session: () => session,
+    subscribe: listener => { listeners.add(listener); return () => listeners.delete(listener); },
+    menuQuery: async req => {
+      if (req.endpoint === 'logLifecycle.models') return ok({ rows: [{ ...model, project: existing ? { projectId, stage: 'registered', latestRound: null } : null }], total: 1 });
+      if (req.endpoint === 'logLifecycle.roundWorkspace') return ok({
+        project: { id: projectId, modelId, model: { code: model.code, name: model.name, vendorName: model.vendorName },
+          kind: 'new', stage: 'registered', softwareId: null, softwareLabel: null, owner: { id: ownerId, displayName: '한지우' },
+          targetDate: null, openRound: null, version: '1' },
+        materials: { rows: [] }, rounds: [],
+      } satisfies RoundWorkspace);
+      if (req.endpoint === 'logLifecycle.roundLogInspect') {
+        const { attachmentIds } = req.params as { attachmentIds: string[] };
+        return ok({ rows: attachmentIds.map((id, i) => (refused || expireLogs) && i === 1
+          ? { attachmentId: id, ok: false, fileName: null, archiveSha256: null, entries: [], totals: null, error: { path: ['attachmentIds', String(i)], code: expireLogs ? 'not_found' : 'not_unlinked' } }
+          : { attachmentId: id, ok: true, fileName: logNames[i], archiveSha256: 'a'.repeat(64), entries: [{ entryName: logNames[i], contentSha256: 'b'.repeat(64), lineCount: 1, byteCount: 1, order: 1 }], error: null, totals: { files: 1, bytes: 1, inflatedBytes: 1 } }) });
+      }
+      return ok(null);
+    },
+    uploadFile: async file => ({ ...saved(null), data: { id: logIds[logNames.indexOf(file.name)] ?? modelId, name: file.name, size: 1, mimeType: 'application/gzip' } }),
+    menuAction: async action => {
+      const step = steps.indexOf(action.action);
+      const tried = actions.some(previous => previous.action === action.action);
+      actions.push(action);
+      if (step === 0 && existing) return invalid(['modelId'], 'open_project_exists');
+      if (step === fail && !tried) {
+        if (unknown) throw new Error('simulated lost response');
+        return expired ? invalid(['attachmentIds', '0'], 'invalid') : invalid([], 'malformed');
+      }
+      if (step === 0) { existing = true; return saved({ projectId }); }
+      if (step === 1) return saved({ attachmentIds: [modelId] });
+      if (step === 2) return saved({ roundId, seq: 1 });
+      return saved({ requestId: modelId, version: '1' });
+    },
+  });
+  window.history.replaceState(null, '', `/logDev/log-models?v=1${key ? `&register=${key}` : ''}`);
+  render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry} savedViews={createFakeSavedViewStore()}><RoutedLifecycle /></PlatformProvider></I18nProvider>);
+  return {
+    actions,
+    refresh: ({ expire = false, revokeRound = false } = {}) => act(() => {
+      expireLogs = expire;
+      session = testSession(revokeRound ? permissions.filter(permission => permission !== ROUND_MANAGE) : permissions, { user: { id: ownerId, name: '한지우' } });
+      listeners.forEach(listener => listener());
+    }),
+  };
+}
+
+const button = (name: string) => screen.getByRole('button', { name });
+const click = (name: string) => fireEvent.click(button(name));
+const ready = () => screen.findByLabelText('목표일');
+function pick(accept: string, names: string[]) {
+  const input = document.querySelector(`input[type="file"][accept${accept === '.gz,.zip' ? '=' : '*='}"${accept}"]`)!;
+  fireEvent.change(input, { target: { files: names.map(name => new File(['synthetic'], name)) } });
+}
+async function review({ documents = false, logs = false } = {}) {
+  await ready();
+  if (documents) {
+    pick('.pdf', ['spec.pdf']);
+    await screen.findByText('spec.pdf');
+  }
+  click('다음');
+  if (logs) {
+    pick('.gz,.zip', logNames);
+    await waitFor(() => expect(button('다음')).toBeEnabled());
+    click('다음');
+    await screen.findByRole('button', { name: '등록하고 자동 검증 시작' });
+  } else click('로그 없이 등록');
+}
+
+it('opens the wizard from the model row and encodes its UUID', async () => {
+  mount({ key: '' });
+  fireEvent.click(await screen.findByRole('button', { name: '개발 건 만들기' }));
+  expect(await ready()).toBeVisible();
+  expect(new URLSearchParams(location.search).get('register')).toBe(modelId);
+});
+
+it('warns for a malformed registration page key', async () => {
+  mount({ key: 'broken' });
+  expect(await screen.findByRole('alert')).toHaveTextContent('broken');
+  expect(screen.queryByLabelText('목표일')).toBeNull();
+});
+
+it('sends real adapter payloads for all four ordered writes and lands on the workspace', async () => {
+  const { actions } = mount();
+  await review({ documents: true, logs: true });
+  expect(screen.getByText('24개')).toBeVisible();
+  click('등록하고 자동 검증 시작');
+  await waitFor(() => expect(location.pathname).toContain(projectId));
+  expect(actions.map(action => action.action)).toEqual(steps);
+  expect(await screen.findByRole('heading', { name: 'MODEL-A · 개발 건' })).toBeVisible();
+  expect(actions.map(action => action.input)).toEqual([
+    { modelId, kind: 'new', ownerActorId: ownerId, targetDate: null, softwareId: null },
+    { projectId, attachmentIds: [modelId] },
+    { projectId, logUploads: { attachmentIds: logIds } },
+    { roundId, priority: 1 },
+  ]);
+});
+
+it.each([
+  [false, false, [steps[0]]],
+  [true, false, steps.slice(0, 2)],
+  [false, true, [steps[0], ...steps.slice(2)]],
+] as const)('skips absent batches (documents=%s, logs=%s)', async (documents, logs, expected) => {
+  const { actions } = mount({ round: documents || logs });
+  await review({ documents, logs });
+  click(logs ? '등록하고 자동 검증 시작' : '등록');
+  await waitFor(() => expect(location.pathname).toContain(projectId));
+  expect(actions.map(action => action.action)).toEqual(expected);
+  if (!documents && !logs) expect(await screen.findByRole('button', { name: '자료 올리기' })).toBeVisible();
+});
+
+it.each(steps.map((step, index) => [step, index] as const))('continues at %s after a definite failure', async (step, fail) => {
+  const { actions } = mount({ fail });
+  await review({ documents: true, logs: true });
+  click('등록하고 자동 검증 시작');
+  await screen.findByRole('alert');
+  expect(actions.map(action => action.action)).toEqual(steps.slice(0, fail + 1));
+  click('다시 시도');
+  await waitFor(() => expect(location.pathname).toContain(projectId));
+  expect(actions.map(action => action.action)).toEqual([...steps.slice(0, fail + 1), ...steps.slice(fail)]);
+  expect(actions.filter(action => action.action === step).map(action => action.idempotencyKey)).toEqual([expect.any(String), expect.any(String)]);
+  expect(actions[fail]?.idempotencyKey).not.toBe(actions[fail + 1]?.idempotencyKey);
+});
+
+it('rechecks an unknown result with the same idempotency key', async () => {
+  const { actions } = mount({ fail: 2, unknown: true });
+  await review({ logs: true });
+  click('등록하고 자동 검증 시작');
+  await screen.findByRole('alert');
+  click('다시 시도');
+  await waitFor(() => expect(location.pathname).toContain(projectId));
+  expect(actions.map(action => action.action)).toEqual([steps[0], steps[2], steps[2], steps[3]]);
+  expect(actions[1]?.idempotencyKey).toBe(actions[2]?.idempotencyKey);
+});
+
+it('blocks start when one archive is refused', async () => {
+  const { actions } = mount({ refused: true });
+  await ready();
+  click('다음');
+  pick('.gz,.zip', logNames.slice(0, 2));
+  expect(await screen.findByRole('alert')).toHaveTextContent(logNames[1]!);
+  expect(button('다음')).toBeDisabled();
+  expect(button('로그 없이 등록')).toBeDisabled();
+  expect(actions).toEqual([]);
+});
+
+it('shows the expired material by file after a generation remount', async () => {
+  const { actions, refresh } = mount({ fail: 1, expired: true });
+  await ready();
+  pick('.pdf', ['spec.pdf']);
+  await screen.findByText('spec.pdf');
+  refresh();
+  await screen.findByText('파일 1');
+  click('다음');
+  click('로그 없이 등록');
+  click('등록');
+  expect(await screen.findByRole('alert')).toHaveTextContent('파일 1');
+  expect(actions.map(action => action.action)).toEqual(steps.slice(0, 2));
+});
+
+it('restores only input after a partial success, then links the existing workspace on refusal', async () => {
+  const { actions, refresh } = mount({ fail: 1 });
+  await ready();
+  click('+7일');
+  const date = (screen.getByLabelText('목표일') as HTMLInputElement).value;
+  await review({ documents: true });
+  click('등록');
+  await screen.findByRole('alert');
+  refresh();
+  expect(await ready()).toHaveValue(date);
+  expect(await screen.findByText('파일 1')).toBeVisible();
+  click('다음');
+  click('로그 없이 등록');
+  click('등록');
+  expect(await screen.findByText('이미 진행 중인 개발 건이 있습니다')).toBeVisible();
+  expect(screen.getByRole('link', { name: '작업 공간 열기' })).toHaveAttribute('href', expect.stringContaining(projectId));
+  expect(actions.map(action => action.action)).toEqual([...steps.slice(0, 2), steps[0]]);
+});
+
+it('discards input on full success', async () => {
+  const { refresh } = mount();
+  await ready();
+  click('+7일');
+  await review();
+  click('등록');
+  await waitFor(() => expect(location.pathname).toContain(projectId));
+  act(() => window.history.back());
+  await ready();
+  refresh();
+  expect(await ready()).toHaveValue('');
+});
+
+it('disables start and explains missing create permission without sending a write', async () => {
+  const { actions } = mount({ project: false });
+  await review();
+  expect(button('등록')).toBeDisabled();
+  expect(button('등록')).toHaveAccessibleDescription(/권한/);
+  click('등록');
+  expect(actions).toEqual([]);
+});
+
+it('checks restored logs again and reports a refused staged file by position', async () => {
+  const { actions, refresh } = mount();
+  await review({ logs: true });
+  refresh({ expire: true });
+  await ready();
+  click('다음');
+  click('다음');
+  expect(await screen.findByRole('alert')).toHaveTextContent('파일 2');
+  expect(button('다음')).toBeDisabled();
+  expect(actions).toEqual([]);
+});
+
+it('disables start for staged material when round management is revoked', async () => {
+  const { actions, refresh } = mount();
+  await ready();
+  pick('.pdf', ['spec.pdf']);
+  await waitFor(() => expect(button('다음')).toBeEnabled());
+  refresh({ revokeRound: true });
+  await screen.findByText('파일 1');
+  await review();
+  expect(button('등록')).toBeDisabled();
+  expect(button('등록')).toHaveAccessibleDescription('차수 관리 권한이 없습니다.');
+  click('등록');
+  expect(actions).toEqual([]);
+});

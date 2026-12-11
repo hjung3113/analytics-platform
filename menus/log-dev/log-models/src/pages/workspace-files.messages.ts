@@ -1,5 +1,7 @@
+import { projectText } from '@ap/feature-screens/operator-screens/log-lifecycle';
+
 export const workspaceFilesText = {
-  materials: { ko: '자료', en: 'Materials' },
+  materials: projectText.materials,
   noMaterials: { ko: '올린 자료가 없습니다.', en: 'No materials uploaded.' },
   materialDrop: { ko: '자료 파일 끌어 놓기', en: 'Drop material files' },
   materialHint: { ko: '문서·표·그림·PDF · 파일당 32 MB', en: 'Documents, tables, images, PDF · 32 MB per file' },

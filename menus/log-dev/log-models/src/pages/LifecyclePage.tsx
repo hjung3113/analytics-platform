@@ -12,7 +12,8 @@ import { Button } from '@ap/ui';
 import { IssueDetail } from './issue/IssueDetail';
 import { useIssueComments } from './issue/IssueComposer';
 import { VfItemDetail } from './vf-item/VfItemDetail';
-import { ProjectSoftwarePicker } from './ProjectSoftwarePicker';
+import { RegistrationPage } from './RegistrationPage';
+import { registrationText } from './registration.messages';
 import { WorkspaceLogTable, WorkspaceLogUpload } from './WorkspaceLogs';
 import { WorkspaceMaterials, WorkspaceMaterialUpload } from './WorkspaceMaterials';
 import { adapterEpoch, lifecycleApi as api, lifecycleIds } from './lifecycleApi';
@@ -166,7 +167,9 @@ export default function LifecyclePage({ params = {} }: PageProps) {
   const projectId = params.projectId?.toLowerCase();
   const roundId = params.roundId;
   const selection = pageParam('request');
+  const register = pageParam('register');
   const keys = usePageKeyRules([
+    { key: 'register', label: registrationText.title, valid: isUuid },
     { key: 'node', label: { ko: '계층 노드', en: 'Hierarchy node' }, valid: isModelHierarchyNodeId },
     ...['request', 'attempt', 'rule', 'issue', 'vendorId', 'modelId'].map(key => ({ key, label: { ko: key, en: key }, valid: isUuid })),
     { key: 'processId', label: { ko: '공정', en: 'Process' }, valid: v => v === 'none' || isUuid(v) },
@@ -199,11 +202,11 @@ export default function LifecyclePage({ params = {} }: PageProps) {
       materialUpload: id => <WorkspaceMaterialUpload key={String(props.canRound)} projectId={id} />,
       logUpload: (id, project) => <WorkspaceLogUpload key={String(props.canRound)} projectId={id} project={project} />,
       logs: round => <WorkspaceLogTable key={round.id} ui={ui} round={round} />,
-    } })} /> : platform.route?.menu.id === 'log-validation-requests' ? <RequestsScreen {...props} title={tx(lifecycleMessages.requests)} /> : <ModelsScreen {...props} ProjectSoftwarePicker={ProjectSoftwarePicker} title={tx(lifecycleMessages.models)} projectOwner={searchPeople ? {
+    } })} /> : platform.route?.menu.id === 'log-validation-requests' ? <RequestsScreen {...props} title={tx(lifecycleMessages.requests)} /> : register && isUuid(register) ? <RegistrationPage key={register.toLowerCase()} ui={ui} modelId={register.toLowerCase()} draftScope={JSON.stringify([platform.global.scopeId, scopeValidation])} projectOwner={searchPeople ? {
       Picker: PersonPicker,
       search: searchPeople,
       initialOptions: ownerCandidates,
       initialOptionsLabel: tx(lifecycleMessages.ownerCandidates),
-    } : undefined} />}
+    } : undefined} /> : <ModelsScreen {...props} title={tx(lifecycleMessages.models)} />}
   </PeopleNamesScope></IssueCommentScope></div></ReplacedScreen.Provider></MenuQueryHost>;
 }

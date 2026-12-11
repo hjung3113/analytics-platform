@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { Cpu } from 'lucide-react';
 import { groupId, spaceId, type ApiResponse, type MenuAction } from '@ap/contracts';
@@ -69,7 +69,9 @@ it('opens the real create form, searches names and submits the chosen id', async
     fireEvent.click(await screen.findByRole('option', { name: '김민준 (설비기술팀)' }));
     expect(field).toHaveAccessibleDescription('김민준 (설비기술팀)');
     expect(document.body.textContent).not.toContain('u-kimminjun-b');
-    fireEvent.click(within(field.closest('form')!).getByRole('button', { name: '개발 건 만들기' }));
+    fireEvent.click(screen.getByRole('button', { name: '다음' }));
+    fireEvent.click(screen.getByRole('button', { name: '로그 없이 등록' }));
+    fireEvent.click(screen.getByRole('button', { name: '등록' }));
     await waitFor(() => expect(actions).toHaveLength(1));
     expect(actions[0]).toMatchObject({ action: 'logLifecycle.projectCreate', input: { modelId, kind: 'new', ownerActorId: 'u-kimminjun-b', softwareId: null, targetDate: null } });
   } finally {

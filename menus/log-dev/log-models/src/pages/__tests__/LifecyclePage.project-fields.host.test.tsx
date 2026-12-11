@@ -72,6 +72,12 @@ async function openForm({ fieldErrors = [] }: { fieldErrors?: { path: string[]; 
   }
 }
 
+function submitRegistration(form: ReturnType<typeof within>) {
+  fireEvent.click(form.getByRole('button', { name: '다음' }));
+  fireEvent.click(form.getByRole('button', { name: '로그 없이 등록' }));
+  fireEvent.click(form.getByRole('button', { name: '등록' }));
+}
+
 it('names what the SW box picks in its empty state', async () => {
   const { form } = await openForm();
   expect(form.getByRole('combobox', { name: label })).toHaveTextContent('SW 버전 선택');
@@ -90,7 +96,7 @@ it.each([false, true])('submits the SW id only when a choice is kept (clear=%s)'
   expect(sw).toHaveAccessibleDescription(chosen);
   expect(document.body.textContent).not.toContain(softwareId);
   if (clear) fireEvent.click(form.getByRole('button', { name: '제어 SW 선택 해제' }));
-  fireEvent.click(form.getByRole('button', { name: '개발 건 만들기' }));
+  submitRegistration(form);
   await waitFor(() => expect(actions).toHaveLength(1));
   expect(actions[0]).toMatchObject({ action: 'logLifecycle.projectCreate', input: { modelId, softwareId: clear ? null : softwareId } });
 });
@@ -112,7 +118,7 @@ it.each([
     expect(open).toHaveFocus();
     fireEvent.click(form.getByRole('button', { name: chip }));
     expect(date).toHaveValue(expected);
-    fireEvent.click(form.getByRole('button', { name: '개발 건 만들기' }));
+    submitRegistration(form);
     await waitFor(() => expect(actions).toHaveLength(1));
     expect(actions[0]?.input).toMatchObject({ targetDate: expected });
   } finally {
@@ -123,7 +129,7 @@ it.each([
 it('links an invalid date to its message and blocks submission', async () => {
   const { actions, date, form } = await openForm();
   fireEvent.change(date, { target: { value: '2026-02-30' } });
-  fireEvent.click(form.getByRole('button', { name: '개발 건 만들기' }));
+  fireEvent.click(form.getByRole('button', { name: '다음' }));
   expect(date).toHaveAttribute('aria-invalid', 'true');
   expect(date).toHaveAccessibleDescription(/YYYY-MM-DD/);
   expect(date).toHaveFocus();
@@ -133,7 +139,7 @@ it('links an invalid date to its message and blocks submission', async () => {
 it('links a server date error to the field and clears it after a correction', async () => {
   const { actions, date, form } = await openForm({ fieldErrors: [{ path: ['targetDate'], code: 'malformed' }] });
   fireEvent.change(date, { target: { value: '2026-12-01' } });
-  fireEvent.click(form.getByRole('button', { name: '개발 건 만들기' }));
+  submitRegistration(form);
   await waitFor(() => expect(actions).toHaveLength(1));
   expect(date).toHaveAttribute('aria-invalid', 'true');
   expect(date).toHaveAccessibleDescription('형식을 확인해 주세요.');

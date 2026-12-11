@@ -9,7 +9,7 @@ import { WorkspaceUpload } from './WorkspaceUpload';
 import { workspaceFilesText as text } from './workspace-files.messages';
 
 const deleteAction = actionNamed('projectMaterialDelete');
-const ACCEPT = ['.doc', '.xls', '.ppt', '.json', '.xlsx', '.pptx', '.docx', '.pdf', '.txt', '.png', '.jpg', '.jpeg', '.gif', '.webp'] as const;
+export const WORKSPACE_MATERIAL_EXTENSIONS = ['.doc', '.xls', '.ppt', '.json', '.xlsx', '.pptx', '.docx', '.pdf', '.txt', '.png', '.jpg', '.jpeg', '.gif', '.webp'] as const;
 type Material = RoundWorkspace['materials']['rows'][number];
 const missingReceipt: WriteResult = { outcome: 'unknown', data: null, fieldErrors: [], version: null };
 
@@ -19,7 +19,7 @@ export function WorkspaceMaterialUpload({ projectId }: { projectId: string }) {
   const attach = useMenuAction(actionNamed('projectMaterialAttach'));
   const [attachResult, setAttachResult] = useState<WriteResult | null>(null);
   const reportAttach = (result: WriteResult) => setAttachResult(result.outcome === 'ok' ? null : result);
-  return <WorkspaceUpload profile={PROJECT_MATERIAL_UPLOAD_PROFILE} accept={ACCEPT} limit={PROJECT_MATERIALS_PER_ATTACH} label={text.materialDrop}
+  return <WorkspaceUpload profile={PROJECT_MATERIAL_UPLOAD_PROFILE} accept={WORKSPACE_MATERIAL_EXTENSIONS} limit={PROJECT_MATERIALS_PER_ATTACH} label={text.materialDrop}
     hint={text.materialHint} reason={can(ROUND_MANAGE) ? undefined : tx(text.noPermission)} pending={attach.pending}
     notice={attachResult && <WriteError result={attachResult} retryDisabled={attach.pending}
       onRetry={() => { void attachResult.retry?.().then(reportAttach, () => setAttachResult(missingReceipt)); }} />}

@@ -2,12 +2,11 @@ import { useHostIds } from '../../lib/host/host-seam';
 import { useLifecycleNavigate } from './host';
 import { FeatureTimestamp } from '../../components/FeatureTimestamp';
 import { usePageValue } from './usePageValue';
-import { useState, type ComponentType } from 'react';
+import { useState } from 'react';
 import { Button, Input, useImeEnterGuard } from '@ap/ui';
-import { STAGES, STAGE_TEXT, STATE_TEXT, type Model, type Page, type ProjectOwnerInput, type ProjectSoftwarePickerProps, type ScreenProps } from './contracts';
+import { STAGES, STAGE_TEXT, STATE_TEXT, isClosedProjectStage, type Model, type Page, type ScreenProps } from './contracts';
 import { Choice, Disclosure, GateBadge, Pager, ReadView, StageBadge, StateBadge } from './presentation';
 import { CatalogChoice } from './CatalogChoice';
-import { LifecycleForm } from './forms';
 import { modelsText, sharedText } from './messages';
 import { useHostText } from '../../lib/host/host-text';
 
@@ -16,7 +15,7 @@ const MODEL_COL_SIZE = {
   en: { validation: 132, gate: 118 },
 } as const;
 
-export function ModelsScreen({ title, projectOwner, ProjectSoftwarePicker, ...props }: ScreenProps & { projectOwner?: ProjectOwnerInput; ProjectSoftwarePicker?: ComponentType<ProjectSoftwarePickerProps> | undefined; /** The screen's name from the host (the menu label); the package default when absent. */ title?: string }) {
+export function ModelsScreen({ title, ...props }: ScreenProps & { /** The screen's name from the host (the menu label); the package default when absent. */ title?: string }) {
   const { shortUuidsIn } = useHostIds();
   const { lang, tx } = useHostText();
   const ime = useImeEnterGuard();
@@ -33,7 +32,6 @@ export function ModelsScreen({ title, projectOwner, ProjectSoftwarePicker, ...pr
   const [active, setActive] = usePageValue(props, 'active', 'all');
   const [sort, setSort] = usePageValue(props, 'sort', 'code');
   const [page, setPage] = usePageValue(props, 'page', 0);
-  const [creating, setCreating] = useState<Model | null>(null);
   const query = api.useRead<Page<Model>>('models', { includeClosedProjects: true, q: q || null, page, pageSize: 25, sorting: [{ id: sort, desc: sort === 'updatedAt' }], filters: [...(vendorId === 'all' ? [] : [{ id: 'vendorId', op: 'in', value: [vendorId] }]), ...(processId === 'all' ? [] : [{ id: 'processes', op: 'in', value: [processId] }]), ...(active === 'all' ? [] : [{ id: 'active', op: 'in', value: [active] }]), ...(stage === 'all' ? [] : [{ id: 'stage', op: stage === 'empty' ? 'isEmpty' : 'in', ...(stage === 'empty' ? {} : { value: [stage] }) }]), ...(validation === 'all' ? [] : [{ id: 'validation', op: 'in', value: [validation] }])] });
   return ui.page({ title: title ?? tx(modelsText.title), trust: { reasons: [], completedAt: query.completedAt }, children: <div className="grid min-w-0 grid-cols-1 gap-4 break-keep" data-testid="log-models">
     <div className="flex min-w-0 flex-wrap items-end gap-3"><form onKeyDown={ime.onKeyDown} onCompositionStart={ime.onCompositionStart} onCompositionEnd={ime.onCompositionEnd} className="min-w-0 max-w-sm flex-1" onSubmit={e => { e.preventDefault(); setQ(draft.text.trim()); }}><Input inputSize="toolbar" type="search" aria-label={tx(modelsText.search)} placeholder={tx(modelsText.search)} value={draft.text} onChange={e => setDraft({ applied: q, text: e.target.value })} /></form><Disclosure label={tx(modelsText.filters)}>
@@ -51,7 +49,6 @@ export function ModelsScreen({ title, projectOwner, ProjectSoftwarePicker, ...pr
       { id: 'pending', size: 80, header: tx(modelsText.colPending), sortable: false, cell: m => m.pendingRequests },
       // Reserved column slot: roundState (차수 상태), log-lifecycle design §15.
       { id: 'updatedAt', size: 130, header: tx(modelsText.colUpdated), sortable: false, cell: m => <FeatureTimestamp at={m.updatedAt} notation="list" /> },
-    ], rowAction: m => (!m.project || ['completed', 'cancelled'].includes(m.project.stage)) && canProject && m.active !== false ? <Button variant="secondary" size="toolbar" onClick={() => setCreating(m)}>{tx(modelsText.createProject)}</Button> : null })}</ReadView>
-    {creating ? <LifecycleForm key={creating.id} {...props} name="projectCreate" title={tx(modelsText.createProject)} model={creating} initial={{ modelId: creating.id, kind: creating.project ? 'redevelopment' : 'new' }} projectOwner={projectOwner} ProjectSoftwarePicker={ProjectSoftwarePicker} onClose={() => setCreating(null)} onSuccess={r => { if (typeof r.data?.projectId === 'string') navigate('project', r.data.projectId); }} /> : null}
+    ], rowAction: m => (!m.project || isClosedProjectStage(m.project.stage)) && canProject && m.active !== false ? <Button variant="secondary" size="toolbar" onClick={() => props.setState?.({ register: m.id })}>{tx(modelsText.createProject)}</Button> : null })}</ReadView>
   </div> });
 }
