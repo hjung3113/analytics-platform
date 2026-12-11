@@ -165,6 +165,13 @@ export function claimVfFollowupMock(input: unknown) {
   } };
 }
 
+function decisionState(item: Item) {
+  const stored = item.decisions[0];
+  const stale = item.seedStale === true && item.decisions.length === 1;
+  const current = stale || item.state === 'missing' ? undefined : stored;
+  return { stored, stale, current, pending: item.state === 'decidable' && !current };
+}
+
 function projection(request: NonNullable<ReturnType<typeof requestOf>>, snapshot: Snapshot) {
   const { id: requestId, roundId, projectId, modelId, modelCode, roundSeq } = request;
   const softwareLabel = roundSoftwareLabel(roundId);
@@ -175,12 +182,10 @@ function projection(request: NonNullable<ReturnType<typeof requestOf>>, snapshot
   const excluded: VfReview['apply']['excluded'] = [];
   const frozen: VfFrozenDecision[] = [];
   const rows = items.map((item): VfRow => {
-    const stored = item.decisions[0];
+    const { stored, stale, current, pending } = decisionState(item);
     const decision = stored ? summary(stored) : null;
-    const stale = !!decision && item.seedStale === true && item.decisions.length === 1;
-    const currentDecision = stale || item.state === 'missing' ? null : decision;
+    const currentDecision = current ? decision : null;
     const previousDecision = currentDecision ? null : decision;
-    const pending = item.state === 'decidable' && !currentDecision;
     const classification = { itemId: item.id, itemKind: 'single' as const, reviewKind: item.reviewKind };
     const applicable = item.state === 'decidable' && stored && currentDecision;
     const applied = lastApply?.frozenDecisions?.find(entry => entry.itemId === item.id);
@@ -260,7 +265,10 @@ export function mockRoundVfSnapshot(roundId: string) {
   const current = [...snapshots.entries()].reverse().find(([requestId]) => requestOf(requestId)?.roundId === roundId);
   if (!current) return null;
   const [requestId, snapshot] = current;
-  return { requestId, attemptId: snapshot.attemptId, verdictRevision: REVISION, itemCount: snapshot.items.length, recordedAt: AT };
+  return {
+    requestId, attemptId: snapshot.attemptId, verdictRevision: REVISION, itemCount: snapshot.items.length,
+    pendingCount: snapshot.items.filter(item => decisionState(item).pending).length, recordedAt: AT,
+  };
 }
 
 export function readVfReview(params: Params, actor: RoleId): VfReview | null {

@@ -3,7 +3,7 @@ import { OutcomeView, useOutcomeLabel } from '@ap/components';
 import { useActorLabels, useEndpointRefreshEpoch, useI18n, useMenuAction, useMenuFetch, useMenuQuery, usePeopleNames, usePlatform, usePlatformQuery } from '@ap/kernel';
 import { defineEndpoint, isAnswered, isUuid, shortId, shortUuidsIn, type ApiResponse, type EndpointSpec, type Text } from '@ap/contracts';
 import { vfText, type Action, type LifecycleApi, type Params } from '@ap/feature-screens/operator-screens/log-lifecycle';
-import { actions, endpoints } from '../endpoints';
+import { actions, endpointNamed, endpoints, roundWorkspaceEndpoint } from '../endpoints';
 import { lifecycleMessages } from '../messages';
 import type { IssueApi, IssueRead } from './issue/issueApi';
 
@@ -14,6 +14,9 @@ const lookupEndpoints: Record<string, EndpointSpec<Params, unknown>> = Object.fr
 
 /** Source excerpts/evidence states and human validation records (#1808 N3: issue bodies, activity, Round discussion, titles). */
 const PROTECTED_READS = new Set(['excerpt', 'evidenceStates', 'diagnostics', 'diagnosticItem', 'validationIssues', 'validationIssueDetail', 'validationIssueActivity', 'roundDiscussion', 'vfReviewItems']);
+const workspaceSpec = defineEndpoint<Params, unknown>(roundWorkspaceEndpoint);
+// Request creation and item decisions bump the reads owned by their own menus.
+const workspaceReads = [roundWorkspaceEndpoint.id, endpointNamed('requests').id, endpointNamed('vfReviewItems').id];
 const ROUND_EMPTY_TEXT: Partial<Record<string, Text>> = { rounds: lifecycleMessages.roundsEmpty, vfReviewItems: vfText.noSnapshot };
 /** A read's outcome by its short SDK name, rendered in the reader's current language wherever the element is shown. */
 function OutcomeName({ response }: { response: ApiResponse<unknown> }) { return useOutcomeLabel(response); }
@@ -26,16 +29,18 @@ function useRead<T>(name: string, params: Params, enabled = true, readKey?: stri
     ...((params.filters ?? []) as { id: string; op: string; value?: string[] }[]).map(f => f.id === 'processes' && f.value?.includes('none') ? { id: 'processes', op: 'isEmpty' } : f),
     ...(modelId ? [{ id: 'id', op: 'in', value: [modelId] }] : []),
   ] } : params;
-  const spec = endpoints[name] ?? lookupEndpoints[name];
+  const workspace = name === 'roundWorkspace';
+  const spec = workspace ? workspaceSpec : endpoints[name] ?? lookupEndpoints[name];
   if (!spec) throw new Error(`Unknown lifecycle read: ${name}`);
   // Protected reads run on a per-instance query (the #1815 A3 mechanism): each mount (drawer open, page, list), endpoint
   // refresh epoch (#3477) and retry keys a new query instance so a cached body never outlives a close, invalidation or
   // revoked right — including when a refetch pauses offline (TanStack keeps `data` with `fetchStatus: 'paused'`).
   // Every other read stays on the shared menu query.
-  const gated = PROTECTED_READS.has(name) || readKey !== undefined;
-  const shared = useMenuQuery(spec, projected, enabled && !gated);
+  const gated = workspace || PROTECTED_READS.has(name) || readKey !== undefined;
+  const shared = useMenuQuery(spec, projected, { enabled: enabled && !gated });
   const { ready, fetch } = useMenuFetch(spec);
-  const epoch = useEndpointRefreshEpoch(gated ? [spec.id] : []);
+  const watched = gated ? [spec.id] : [];
+  const epoch = useEndpointRefreshEpoch(workspace ? workspaceReads : watched);
   const [retryCount, setRetryCount] = useState(0);
   const retryOwn = useCallback(() => setRetryCount(count => count + 1), []);
   const own = usePlatformQuery(signal => fetch(projected, signal), { pageInputs: [spec.id, projected, epoch, retryCount, readKey], enabled: enabled && gated && ready });
