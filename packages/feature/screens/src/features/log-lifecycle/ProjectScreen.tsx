@@ -1,8 +1,7 @@
-import type { RoundWorkspace } from '@ap/contracts';
 import { useRef, useState, type ReactNode } from 'react';
 import { Button, FieldList, FieldRow, Tabs, TabsContent, TabsList, TabsTrigger } from '@ap/ui';
 import { useHostText, type HostText } from '../../lib/host/host-text';
-import { STAGE_TEXT, type Project, type Page, type ProjectEvent, type ScreenProps, type Params } from './contracts';
+import { STAGE_TEXT, type Project, type Page, type ProjectEvent, type RoundWorkspace, type ScreenProps, type Params } from './contracts';
 import { useLifecycleNavigate } from './host';
 import { usePageValue } from './usePageValue';
 import { Pager, ReadView, Section } from './presentation';

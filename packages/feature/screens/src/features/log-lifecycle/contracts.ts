@@ -35,6 +35,49 @@ export type Page<T> = { rows: T[]; total: number };
 export type Model = { active?: boolean; id: string; code: string; name: string; vendorName: string; vendorId: string; processes: { id: string; name: string }[]; updatedAt: string; validation: string; pendingRequests: number; gateDecision: string | null; project: { projectId: string; stage: string; latestRound: { id: string; seq: number; status: string } | null } | null };
 export type GateDecision = { id: string; decision: string; targetStage: string; reason: string; selfApproved: boolean; decidedBy: { id: string; displayName: string }; at: string; exception: { riskAcceptedBy: string; scope: string; until?: string } | null; basis: unknown; basisSummary: { attemptCount: number; decisiveVerdict: string | null; evidenceLinkCount: number } };
 export type Project = { id: string; modelId: string; model: { code: string; name: string; vendorName: string } | null; softwareId: string | null; softwareLabel?: string | null; stage: string; kind: string; owner: { id: string; displayName: string }; targetDate: string | null; nextStages: string[]; reopenTo: string | null; openRound: { id: string; seq: number } | null; gateTarget: string | null; gate: { latest: GateDecision | null }; version: string };
+/** The workspace read model, including data passed through to the host's file slots. */
+export type RoundWorkspace = {
+  project: Pick<Project, 'id' | 'modelId' | 'model' | 'softwareId' | 'stage' | 'kind' | 'owner' | 'targetDate' | 'version' | 'openRound'> & {
+    softwareLabel: string | null;
+    gateAvailability?: { allowed: boolean; reasons: string[] } | null;
+  };
+  materials: {
+    rows: { id: string; name: string; sizeBytes: number; mimeType: string; uploadedByActorId: string; linkedAt: string }[];
+  };
+  rounds: (Pick<Round, 'id' | 'seq' | 'status' | 'stage'> & {
+    sampleCount: number;
+    validation: string | null;
+    gateDecision: string | null;
+    roundLogFiles: {
+      roundId: string;
+      seq: number;
+      rows: {
+        seq: number;
+        fileRef: string;
+        entryName: string;
+        attachmentId: string;
+        contentSha256: string;
+        lineCount: number;
+        byteCount: number;
+        result: 'pending' | 'pass' | 'fail' | 'unconfirmed';
+        deleted: boolean;
+        change: { failDelta: number } | null;
+        firstFailure: { line: number; ruleId: string } | null;
+      }[];
+    };
+    latestRequestCreatedAt: string | null;
+    latestCompletedVerdict?: string | null;
+    latestAttempt: (Pick<Attempt, 'id' | 'outcome' | 'verdict' | 'startedAt' | 'endedAt'> & {
+      workerKind: string | null;
+      workerName: string | null;
+      executorVersion: string | null;
+    }) | null;
+    latestOpinions: OpinionListRow[];
+    vfSnapshot: { requestId: string; attemptId: string; verdictRevision: string; itemCount: number; pendingCount: number; recordedAt: string } | null;
+    failureCount: number;
+    ruleChanges: { ruleId: string; failDelta: number }[] | null;
+  })[];
+};
 export type ProjectEvent = { id: string; kind: string; actor: { id: string; displayName: string }; at: string; before: unknown; after: unknown; reason: string | null };
 export type Round = { validation?: string; gateDecision?: string | null; id: string; projectId: string; seq: number; stage: string; status: string; sampleCount?: number; sampleManifestDigest: string; specPin: { revisionId: string; changeSetDigest: string } | null; note: string | null; version: string; createdAt: string };
 export type RoundDetail = Round & { sampleSet: { sourceOwner: string; files: { fileRef: string; order: number; sha256: string }[] }; gateDecisions: GateDecision[]; gateAvailability: { targetStage: string | null; projectVersion: string; reasons: string[]; decisions: Record<'approved' | 'rejected' | 'exception', { allowed: boolean; reasons: string[] }>; basis: unknown } };

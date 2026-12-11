@@ -1,9 +1,8 @@
 import { useId, type ReactNode } from 'react';
 import { Button, Stepper } from '@ap/ui';
-import type { RoundWorkspace } from '@ap/contracts';
 import { useHostText } from '../../lib/host/host-text';
 import { FeatureTimestamp } from '../../components/FeatureTimestamp';
-import { GATE_TEXT, REASON_TEXT, STATE_TEXT } from './contracts';
+import { GATE_TEXT, REASON_TEXT, STATE_TEXT, type RoundWorkspace } from './contracts';
 import { gateText } from './Gate.messages';
 import { projectText, sharedText, workspaceText as text } from './messages';
 import { WORKSPACE_STAGES, workspaceNext, workspaceStages } from './workspace-stages';

@@ -1,4 +1,4 @@
-import type { RoundWorkspace } from '@ap/contracts';
+import type { RoundWorkspace } from './contracts';
 
 export const WORKSPACE_STAGES = ['materials', 'logs', 'validate', 'review', 'send'] as const;
 type Stage = typeof WORKSPACE_STAGES[number];
