@@ -2,7 +2,7 @@ import { isRecord, isUuid, ROUND_LOG_MAX_FILES, roundLogFileRef, roundLogFileRes
 import { inspectStagedRoundLogs, MockActionInvalid, MockActionNotFound, personRef, type RoleId } from '@ap/mock-server';
 
 import { projectMaterialDeleteReason, reasonNamesFile } from '../endpoints';
-import { ATTEMPT_ID, events, findMaterialProject, LIFECYCLE_PEOPLE, OPINION_ATTEMPT_ID, requests, rounds, rules } from './fixtures';
+import { ATTEMPT_ID, events, LIFECYCLE_PEOPLE, OPINION_ATTEMPT_ID, requests, rules, visibleMockLogRound } from './fixtures';
 import { opinionRules } from './opinions';
 
 type ReceivedLogs = { names: Map<string, string>; deleted: Set<string> };
@@ -46,11 +46,6 @@ export function mockRoundLogContents(actor: RoleId, ids: string[]) {
 
 export function storeMockRoundLogs(roundId: string, names: Map<string, string>) {
   received.set(roundId, { names, deleted: new Set<string>() });
-}
-
-export function visibleMockLogRound(roundId: unknown, actor: RoleId) {
-  const round = rounds.find(r => r.id === String(roundId).toLowerCase());
-  return round && findMaterialProject(round.projectId, actor) ? round : undefined;
 }
 
 export function mockRoundLogDeleted(roundId: string, attachmentId: string): boolean {

@@ -1,7 +1,7 @@
-import type { RoundWorkspace } from '@ap/contracts';
+import { roundLogFileRef, roundLogFileResult, type RoundWorkspace } from '@ap/contracts';
 import type { RoleId } from '@ap/mock-server';
 
-import { ATTEMPT_ID, findMaterialProject, OPINION_ATTEMPT_ID, requests, rounds, rules, type StoredRound } from './fixtures';
+import { ATTEMPT_ID, findMaterialProject, mockRoundOwnerVisible, OPINION_ATTEMPT_ID, requests, rounds, rules, type StoredRound } from './fixtures';
 import { opinionRules, unlinkedOpinions } from './opinions';
 import { readProjectMaterials } from './project-materials';
 import { mockRoundLogDeleted } from './round-logs';
@@ -29,12 +29,16 @@ function resultsFor(round: StoredRound) {
   const { summary, attempts, success } = mockRoundState(round);
   const latest = [...attempts].sort((a, b) => b.startedAt.localeCompare(a.startedAt) || b.id.localeCompare(a.id))[0];
   const byRule = new Map<string, number>();
-  const byFile = new Map<string, number>();
+  const byFile = new Map<string, Set<string>>();
   const results = success?.id === ATTEMPT_ID ? rules : success?.id === OPINION_ATTEMPT_ID ? opinionRules : [];
   for (const rule of results) {
     if (rule.result !== 'FAIL') continue;
     byRule.set(rule.ruleId, rule.evidence.length);
-    for (const location of rule.evidence) byFile.set(location.fileRef, (byFile.get(location.fileRef) ?? 0) + 1);
+    for (const { fileRef, fileSha256 } of rule.evidence) {
+      const hashes = byFile.get(fileRef) ?? new Set<string>();
+      hashes.add(fileSha256);
+      byFile.set(fileRef, hashes);
+    }
   }
   return { summary, latest, success, hasEnded: attempts.some(attempt => attempt.endedAt != null), byRule, byFile };
 }
@@ -42,9 +46,10 @@ function resultsFor(round: StoredRound) {
 export function readMockRoundWorkspace(projectId: string, actor: RoleId): RoundWorkspace | null {
   const found = findMaterialProject(projectId, actor);
   if (!found) return null;
-  const { id, modelId, model, softwareId, kind, stage, owner, targetDate, version, openRound } = found;
+  const { id, modelId, model, softwareId, kind, stage, owner, targetDate, version } = found;
+  const projectRounds = rounds.filter(round => round.projectId === projectId && mockRoundOwnerVisible(round, actor)).sort((a, b) => b.seq - a.seq);
+  const openRound = projectRounds.some(round => round.id === found.openRound?.id) ? found.openRound : null;
   const project = { id, modelId, model, softwareId, softwareLabel: catalogSoftwareLabel(modelId, softwareId), kind, stage, owner, targetDate, version, openRound };
-  const projectRounds = rounds.filter(round => round.projectId === projectId).sort((a, b) => b.seq - a.seq);
   const results = projectRounds.map(resultsFor);
   return {
     project,
@@ -57,12 +62,9 @@ export function readMockRoundWorkspace(projectId: string, actor: RoleId): RoundW
         return failDelta ? [{ ruleId, failDelta }] : [];
       }) : null;
       const rows = (round.receivedEntries ?? []).map(({ order, ...entry }): RoundWorkspace['rounds'][number]['roundLogFiles']['rows'][number] => {
-        const fileRef = `${entry.attachmentId}#${entry.entryName}`;
-        const failed = byFile.get(fileRef) ?? 0;
-        let result: RoundWorkspace['rounds'][number]['roundLogFiles']['rows'][number]['result'] = 'unconfirmed';
-        if (failed) result = 'fail';
-        else if (success?.verdict === 'pass') result = 'pass';
-        else if (!hasEnded) result = 'pending';
+        const fileRef = roundLogFileRef(entry.attachmentId, entry.entryName);
+        const cited = byFile.get(fileRef)?.has(entry.contentSha256) ?? false;
+        const result = roundLogFileResult(success ?? (hasEnded ? { verdict: null } : undefined), cited);
         return { ...entry, seq: order, fileRef, result, deleted: mockRoundLogDeleted(round.id, entry.attachmentId), change: null };
       });
       return {

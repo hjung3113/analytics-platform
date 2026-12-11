@@ -1,7 +1,7 @@
 import { isRecord, ROUND_LOG_ENTRY_PREVIEW_INVALID, ROUND_LOG_PREVIEW_REFUSALS, parseRoundLogFileRef, validRoundLogPreviewParams, type ColumnFilter, type FieldError, type PageSort } from '@ap/contracts';
 import { inspectStagedRoundLogs, defineMockAction, defineMockAsyncEndpoint, defineMockEndpoint, mockFilePreview, mockPreviewParamsError, previewClaimedLogEntry, MockRequestError, MockActionInvalid, personRef, type AnyMockAction, type AnyMockEndpoint, type RoleId } from '@ap/mock-server';
 import { actions, endpoints, issueAttachmentPreviewEndpoint, roundLogEntryPreviewEndpoint, roundWorkspaceEndpoint, isUuid, isDiagnosticProducer, isDiagnosticItemKey, type Project, type RoundDetail } from '../endpoints';
-import { ATTEMPT_ID, LIFECYCLE_PEOPLE, OPINION_ATTEMPT_ID, events, excerptReaders, excerpts, findMaterialProject, models, projects, requests, roundOwner, rounds, rules, type StoredRound, resetLifecycle as resetFixtures } from './fixtures';
+import { ATTEMPT_ID, LIFECYCLE_PEOPLE, OPINION_ATTEMPT_ID, events, excerptReaders, excerpts, findMaterialProject, models, projects, requests, roundOwner, rounds, rules, visibleMockLogRound, type StoredRound, resetLifecycle as resetFixtures } from './fixtures';
 import { isProjectMaterialAction, readProjectMaterials, resetProjectMaterials, validateProjectMaterialAction, writeProjectMaterials } from './project-materials';
 import { ISSUE_ACTIONS, ISSUE_READS, findIssuePreviewFile, handleIssueAction, issueStateVersion, mayChangeState, readIssues, resetIssues, validateIssueAction, validateIssueRead } from './issues';
 import { opinionScale, opinionRules, unlinkedOpinions, opinionHistory } from './opinions';
@@ -11,7 +11,7 @@ import { readHierarchy, validateHierarchy } from './hierarchy';
 import { handleVfCommand, handleVfIssueCommand, isVfCommand, isVfIssueCommand, readVfReview, resetVfReview, validateVfIssueCommand, validateVfRead, vfIssueVersion } from './vf-review/model';
 import {
   mockRoundLogDeleteTargetVisible, deleteMockRoundLog, mockRoundLogContents, mockRoundLogDeleted, readMockRoundLogs, resetReceivedLogs,
-  roundLogIdErrors, roundLogOpenErrors, storeMockRoundLogs, validateMockRoundLogDelete, visibleMockLogRound,
+  roundLogIdErrors, roundLogOpenErrors, storeMockRoundLogs, validateMockRoundLogDelete,
 } from './round-logs';
 import { mockRoundState, readMockRoundWorkspace } from './round-workspace';
 export { PROJECT_ID, ROUND_ID, REQUEST_ID, ATTEMPT_ID, fixtureId, logModelsPeople, stageLifecycleFixture } from './fixtures';
@@ -115,8 +115,11 @@ function read(name: string, p: Params, actor: RoleId): unknown {
   }
   if (name === 'rounds') return { rows: rounds.filter(r => r.projectId === p.projectId).sort((a,b) => b.seq - a.seq).map(r => ({ ...publicRound(r), sampleCount: r.sampleSet.files.length, ...mockRoundState(r).summary })) };
   if (name === 'projectEvents') {
-    const visibleEvents = events.filter(e => e.projectId === p.projectId
-      && (!['round_logs_opened', 'round_log_file_deleted'].includes(e.kind) || (isRecord(e.after) && visibleMockLogRound(e.after.roundId, actor))));
+    const project = findMaterialProject(String(p.projectId).toLowerCase(), actor);
+    if (!project) return page([], p);
+    const visibleEvents = events.filter(e => e.projectId === project.id
+      && (!['round_logs_opened', 'round_log_file_deleted'].includes(e.kind)
+        || (isRecord(e.after) && visibleMockLogRound(e.after.roundId, actor)?.projectId === project.id)));
     return page(visibleEvents.map((event, index) => ({ ...event, seq: index + 1 })).reverse(), p);
   }
   if (name === 'roundDetail') { const r = roundOf(p.roundId); return r ? { ...publicRound(r), gateAvailability: availability(r, actor) } : null; }
@@ -190,9 +193,9 @@ export const logLifecycleMock: readonly AnyMockEndpoint[] = [
     validate: ({ params }) => validRoundLogPreviewParams(params) ? null : ROUND_LOG_ENTRY_PREVIEW_INVALID,
     async handle({ params, actor, signal }) {
       const { roundId, fileRef, line, limit } = params;
-      const round = roundOf(roundId.toLowerCase());
+      const round = visibleMockLogRound(roundId, actor);
       const ref = parseRoundLogFileRef(fileRef);
-      if (!round?.hasReceivedLogs || !ref || !findMaterialProject(round.projectId, actor) || mockRoundLogDeleted(round.id, ref.attachmentId)) {
+      if (!round?.hasReceivedLogs || !ref || mockRoundLogDeleted(round.id, ref.attachmentId)) {
         throw new MockRequestError('preview.not_found', 'ok');
       }
       const pinned = round.sampleSet.files.find(file => file.fileRef === `${ref.attachmentId}#${ref.entryName}`);

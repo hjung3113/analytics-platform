@@ -37,7 +37,7 @@ export function projectMaterialActions(deps: LogLifecycleDeps): MenuActionDeclar
       replayTargets,
       spec: {
         id: `logLifecycle.${name}`, menuId: LOG_MODELS_MENU_ID, inputKeys: Object.keys(schema.shape),
-        permission, requiresScope: false, concurrency: 'none', invalidates: ['logLifecycle.projectMaterials'],
+        permission, requiresScope: false, concurrency: 'none', invalidates: ['logLifecycle.projectMaterials', 'logLifecycle.roundWorkspace'],
       },
       authorize: allowed,
       authorizeAtCommit: allowed,

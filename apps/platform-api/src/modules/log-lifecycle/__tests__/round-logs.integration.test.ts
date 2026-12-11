@@ -685,6 +685,8 @@ describe.skipIf(!appUrl || !migrateUrl || !workspace)('received Round logs over 
     let revocableWorker: string;
 
     beforeAll(async () => {
+      // Keep worker setup and queued preview traffic in a separate session rate-limit bucket.
+      await connectAsAdmin();
       const system = (await sql("select id from core.actors where workspace_id = $1 and external_id = 'system'", [workspace])).rows[0].id as string;
       sharedWorker = await issueWorker(system);
       revocableWorker = await issueWorker(system);
@@ -923,6 +925,153 @@ describe.skipIf(!appUrl || !migrateUrl || !workspace)('received Round logs over 
         });
       }), 10_000,
     );
+
+    it.each(['session preview', 'worker read'] as const)('refuses a %s queued before archive deletion', async kind => {
+      await withClaim(async ({ file, roundId, get: readWorker }) => {
+        const projectId = await freshProject();
+        const blocker = await stage('blocker.gz', gzipSync(log));
+        const blockedRound = (await open(projectId, blocker)).data as { roundId: string };
+        const preview = (id: string, fileRef: string) => read('roundLogEntryPreview', { roundId: id, fileRef, line: 1, limit: 1 });
+        let unblock!: () => void;
+        const hold = new Promise<void>(resolve => { unblock = resolve; });
+        const getObject = storage.get.bind(storage);
+        const get = vi.spyOn(storage, 'get').mockImplementation(async (key, options) => {
+          if (key.includes(blocker)) await hold;
+          return getObject(key, options);
+        });
+        const active = Array.from({ length: 2 }, () => preview(blockedRound.roundId, `${blocker}#blocker.gz`));
+        const readQueued = () => kind === 'session preview' ? preview(roundId, `${file}#decoy.log`) : readWorker().then(response => ({
+          status: response.statusCode,
+          code: response.statusCode === 404 ? response.json<{ code: string }>().code : undefined,
+        }));
+        let queued: ReturnType<typeof readQueued> | undefined;
+        try {
+          await vi.waitFor(() => expect(get).toHaveBeenCalledTimes(2));
+          const deadline = vi.spyOn(AbortSignal, 'timeout');
+          try {
+            queued = readQueued();
+            await vi.waitFor(() => expect(deadline).toHaveBeenCalledWith(expect.any(Number)));
+          } finally {
+            deadline.mockRestore();
+          }
+          expect(await act('roundLogFileDelete', { attachmentId: file, reason: 'Superseded copy' })).toMatchObject({ outcome: 'ok' });
+          unblock();
+          for (const result of await Promise.all(active)) expect(result).toMatchObject({ outcome: 'ok', data: { fileRef: `${blocker}#blocker.gz` } });
+
+          expect({
+            result: await queued,
+            opens: get.mock.calls.filter(([key]) => key.includes(file)).length,
+            audits: (await sql("select id from core.audit_log where subject_id = $1 and event_type = 'attachment_read'", [file])).rowCount,
+          }).toMatchObject({
+            result: kind === 'session preview'
+              ? { outcome: 'ok', data: null, message: 'preview.not_found' }
+              : { status: 404, code: 'not_found.record' },
+            opens: 0, audits: 0,
+          });
+        } finally {
+          unblock();
+          await Promise.allSettled([...active, queued]);
+          get.mockRestore();
+        }
+      });
+    });
+
+    it.each(['session preview', 'worker read'] as const)('releases the %s slot at its deadline while the archive is locked', async kind => {
+      await withClaim(async ({ file, roundId, requestId, claim, worker }) => {
+        const poolLockMs = 5_000;
+        const contendedDb = createDb(appUrl, { budgets: {
+          poolMax: 5, acquireTimeoutMs: 5_000, statementTimeoutMs: 15_000,
+          lockTimeoutMs: poolLockMs, idleInTransactionTimeoutMs: 15_000,
+        } });
+        const blocker = await migrate.pool.connect();
+        let releaseStorage!: () => void;
+        let finishProbes!: () => void;
+        const holdStorage = new Promise<void>(resolve => { releaseStorage = resolve; });
+        const holdProbes = new Promise<void>(resolve => { finishProbes = resolve; });
+        const requests: Promise<LightMyRequestResponse>[] = [];
+        let server: FastifyInstance | undefined;
+        const openObject = storage.get.bind(storage);
+        const storageRead = vi.spyOn(storage, 'get');
+        try {
+          server = await buildServer({ config: loadConfig(), dbHandle: contendedDb, storage });
+          const http = server;
+          const otherProject = await freshProject();
+          const otherFile = await stage('blocker.gz', gzipSync(log));
+          const otherRound = (await open(otherProject, otherFile)).data as { roundId: string };
+          let otherOpens = 0;
+          storageRead.mockImplementation(async (key, options) => {
+            if (key.includes(otherFile)) {
+              otherOpens++;
+              await (otherOpens <= 2 ? holdStorage : holdProbes);
+            }
+            return openObject(key, options);
+          });
+          const preview = (roundId: string, fileRef: string) => http.inject({
+            method: 'POST', url: '/api/v1/menu-query', headers: { cookie: `${SESSION_COOKIE_NAME}=${session}` },
+            payload: { endpoint: 'logLifecycle.roundLogEntryPreview', context: {}, params: { roundId, fileRef, line: 1, limit: 1 } },
+          });
+          const otherPreview = () => preview(otherRound.roundId, `${otherFile}#blocker.gz`);
+          await blocker.query('begin');
+          await blocker.query('select id from voc.voc_attachments where id = $1 for update', [file]);
+          requests.push(otherPreview(), otherPreview());
+          await vi.waitFor(() => expect(otherOpens).toBe(2));
+
+          const timer = vi.spyOn(AbortSignal, 'timeout');
+          let result: LightMyRequestResponse | undefined;
+          let started: number;
+          try {
+            const pending = kind === 'session preview'
+              ? preview(roundId, `${file}#decoy.log`)
+              : http.inject({
+                method: 'GET', url: `${prefix}/requests/${requestId}/files/2?attemptNo=${claim.attempt.attemptNo}`,
+                headers: { authorization: `Bearer ${worker}` },
+              });
+            requests.push(pending.then(response => { result = response; return response; }));
+            await vi.waitFor(() => expect(timer).toHaveBeenCalledWith(expect.any(Number)));
+            started = performance.now();
+          } finally {
+            timer.mockRestore();
+          }
+
+          // Leave about two seconds of the service deadline when the queued request obtains its slot.
+          const remainingAtReleaseMs = 2_000;
+          await delay(PREVIEW_BUDGET_MS - remainingAtReleaseMs);
+          releaseStorage();
+          await waitForBlock(blocker);
+          const schedulingToleranceMs = 500;
+          await vi.waitFor(() => expect(result).toBeDefined(), {
+            timeout: Math.max(1, started + PREVIEW_BUDGET_MS + schedulingToleranceMs - performance.now()),
+          });
+          const response = defined(result);
+          if (kind === 'session preview') {
+            expect(response.statusCode).toBe(200);
+            expect(response.json()).toMatchObject({ outcome: 'timeout', data: null, message: 'preview.timeout' });
+          } else {
+            expect(response.statusCode).toBe(502);
+            expect(response.json()).toMatchObject({ code: 'storage.unavailable' });
+          }
+          expect(storageRead.mock.calls.filter(([key]) => key.includes(file))).toHaveLength(0);
+          expect((await sql("select id from core.audit_log where subject_id = $1 and event_type = 'attachment_read'", [file])).rows).toEqual([]);
+
+          requests.push(otherPreview(), otherPreview());
+          await vi.waitFor(() => expect(otherOpens).toBe(4));
+          finishProbes();
+          for (const probe of await Promise.all(requests.slice(-2))) expect(probe.json()).toMatchObject({ outcome: 'ok' });
+        } finally {
+          try {
+            releaseStorage();
+            finishProbes();
+            await blocker.query('rollback');
+            await Promise.allSettled(requests);
+            await server?.close();
+          } finally {
+            blocker.release();
+            storageRead.mockRestore();
+            await contendedDb.close();
+          }
+        }
+      });
+    }, 25_000);
 
     it('commits a single body-free audit before storage and sends exact entry bytes', async () => {
       await withClaim(async ({ file, roundId, get }) => {
@@ -1384,7 +1533,7 @@ describe.skipIf(!appUrl || !migrateUrl || !workspace)('received Round logs over 
     });
 
     it('uses the latest successful attempt and fails only the file cited by FAIL evidence', async () => {
-      const { file, roundId } = await receivedRound();
+      const { file, roundId, projectId } = await receivedRound();
       const rows = ['a.log', 'z.log'].map((entryName, index) => ({
         attachmentId: file, fileRef: `${file}#${entryName}`, entryName, order: index + 1,
         contentSha256: hash(log), lineCount: 2, byteCount: log.length,
@@ -1411,8 +1560,23 @@ describe.skipIf(!appUrl || !migrateUrl || !workspace)('received Round logs over 
           [fail, workspace, result.rows[0].id]);
         await sql('insert into log_lifecycle.rule_result_evidence (workspace_id, rule_result_id, file_ref, line, file_sha256) values ($1,$2,$3,1,$4)',
           [workspace, fail, `${file}#a.log`, hash(log)]);
+        await sql('insert into log_lifecycle.rule_result_evidence (workspace_id, rule_result_id, file_ref, line, file_sha256) values ($1,$2,$3,1,$4)',
+          [workspace, fail, `${file}#z.log`, hash(Buffer.from('previous contents'))]);
         await attempt(4, 'failed', null);
         expect(await listReceived(roundId)).toMatchObject(statuses('fail', 'unconfirmed'));
+        const expectWorkspace = async (deleted: boolean) => {
+          expect(await read('roundWorkspace', { projectId })).toMatchObject({
+            outcome: 'ok',
+            data: { rounds: [{ id: roundId, failureCount: 2, roundLogFiles: { rows: [
+              { fileRef: defined(rows[0]).fileRef, result: 'fail', deleted },
+              { fileRef: defined(rows[1]).fileRef, result: 'unconfirmed', deleted },
+            ] } }] },
+          });
+        };
+        await expectWorkspace(false);
+        expect(await removeReceived(file)).toMatchObject({ outcome: 'ok' });
+        expect(await listReceived(roundId)).toMatchObject({ data: { rows: [] } });
+        await expectWorkspace(true);
       } finally {
         await migrate.db.transaction(async tx => {
           await tx.execute(query`alter table log_lifecycle.rule_result_evidence disable trigger rule_result_evidence_append_only`);

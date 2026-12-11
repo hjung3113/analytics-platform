@@ -148,9 +148,10 @@ A preview of a validation issue's file is the `logLifecycle.issueAttachmentPrevi
 ([log-lifecycle.md](log-lifecycle.md#file-preview-3807-c1)), not an attachments endpoint; it writes the same row with
 `via: preview` and the requested row window.
 
-Round log and XLSX previews call `judge` before any metadata refusal or slot wait. Inside the slot they use the
-[read gate](#read-gate) to judge again and record the audit. A Round preview denied after the wait answers `preview.not_found`
-like a missing reference. Text preview admits once for the probe and read under its deadline.
+Round log and XLSX previews call `judge` before any metadata refusal or slot wait. Inside the slot they lock and
+recheck the active attachment, then use the [read gate](#read-gate) to judge again and record the audit.
+A Round preview denied after the wait answers `preview.not_found` like a missing reference.
+Text preview admits once for the probe and read under its deadline.
 
 VOC-level attachments require `getVocDetail` to return `kind: 'full'`. Comment attachments
 are authorized by VOC's `canReadConversationEntry` read seam, using the exact
@@ -237,13 +238,16 @@ The VOC and manual Round readers do not. `readUnlinkedUpload` is the
 exception: it reads the uploader's own unlinked upload, which has no
 parent to judge or audit.
 
-Round log and XLSX previews run parent judgment and audit in one transaction inside the slot. Worker Round log
-reads record the audit in the lease-admission transaction and run another transaction for the final authority check
-after staging. The same read signal bounds pool checkout, statements, lock waits and commit in each transaction.
+Round log and XLSX previews recheck the attachment by Workspace, parent and attachment ID inside the slot.
+They hold a shared lock on the active row through parent judgment and audit commit. If deletion commits
+first, admission returns `preview.not_found` without an audit or storage open. Worker Round log reads perform
+the same recheck and audit in the lease-admission transaction and return `404 not_found.record` if deletion
+commits first. Workers run another transaction for the final authority check after staging. The same read signal
+bounds pool checkout, statements, lock waits and commit in each transaction.
 On abort the runner returns the signal's reason and discards any connection it holds. A late checkout goes back to
 the pool without starting a transaction. A shorter pool-acquire, statement or lock timeout keeps its retryable 503
 mapping. Storage opens only after admission commits and the signal is checked again. Other session reads commit
-their audit in its own transaction.
+their audit in a separate transaction.
 
 The runner sends no commit after abort. A commit already in flight can still land, leaving an audit row when
 the read times out before storage opens. PostgreSQL may finish an in-flight statement before it observes the
