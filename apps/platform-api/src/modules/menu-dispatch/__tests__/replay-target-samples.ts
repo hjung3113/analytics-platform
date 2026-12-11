@@ -1,4 +1,4 @@
-import { isReceiptPathKey } from '../replay-targets.js';
+import { isReceiptPathKey } from '../receipt-path-validation.js';
 
 // Request and receipt projections exercise the extractors and every allowed top-level input key.
 // They include optional and reserved fields as well as successful write shapes.

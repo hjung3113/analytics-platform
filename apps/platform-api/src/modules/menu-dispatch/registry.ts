@@ -20,7 +20,7 @@ import type {
   ReplayJudge,
 } from './types.js';
 import { PLATFORM_PERMISSION_TABLE } from '../platform-port/permissions.js';
-import { isReceiptPathKey } from './replay-targets.js';
+import { isReceiptPathKey } from './receipt-path-validation.js';
 import type { ScopeResolver } from './scope-resolver.js';
 import { siteTimeDomainProblems, siteTimeDomainsOf, type SiteTimeDomainAssertion, type SiteTimeDomains } from './time-domain.js';
 import { CONTEXT_KEYS } from './types.js';

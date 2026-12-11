@@ -20,7 +20,7 @@ import { HttpError } from '../../lib/errors.js';
 import { type PlatformActor, currentPlatformActor } from '../platform-port/permissions.js';
 import { resolveRequestScopes } from './query.js';
 import type { MenuDispatchRegistry } from './registry.js';
-import { receiptProblems } from './replay-targets.js';
+import { receiptProblems } from './receipt-path-validation.js';
 import {
   type ActionAnswer,
   type ActionHandlerContext,

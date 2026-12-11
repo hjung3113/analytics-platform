@@ -680,6 +680,17 @@ runCase(
 );
 
 runCase(
+  'rule 12 keeps the menu-dispatch receipt validator off the approved surface',
+  {
+    ...zero,
+    [join(MODULES, 'tasks', 'service.ts')]:
+      "import { receiptProblems } from '../menu-dispatch/receipt-path-validation.js';\n",
+  },
+  false,
+  [`${MODULES}/tasks/service.ts:1`],
+);
+
+runCase(
   'rule 12 catches re-export, dynamic import and import-type forms, and skips tests',
   {
     ...zero,

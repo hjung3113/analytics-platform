@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 
-import { receiptProblems } from '../replay-targets.js';
+import { receiptProblems } from '../receipt-path-validation.js';
 import { uuidFields } from './replay-target-samples.js';
 
 const id = '00000000-0000-4000-8000-000000000001';

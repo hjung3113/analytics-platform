@@ -4,7 +4,7 @@ import { expect, it } from 'vitest';
 
 import { builtInMenuContributions } from '../../../menu-contributions.js';
 import { createMenuDispatchRegistry } from '../registry.js';
-import { receiptProblems } from '../replay-targets.js';
+import { receiptProblems } from '../receipt-path-validation.js';
 import type { ReplayTarget } from '../types.js';
 
 import { samples, uuidFields } from './replay-target-samples.js';
