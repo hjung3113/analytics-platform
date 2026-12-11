@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { afterEach, expect, it, vi } from 'vitest';
 import { MenuQueryHost } from '../../../lib/host/MenuQueryHost';
 import { ProjectScreen } from '../ProjectScreen';
-import type { GateDecision, Presentation, RoundWorkspace, ScreenProps } from '../contracts';
+import type { GateDecision, Presentation, RoundWorkspace, RuleResult, ScreenProps } from '../contracts';
 
 const { copy } = vi.hoisted(() => ({ copy: vi.fn() }));
 vi.mock('@ap/ui', async importOriginal => ({ ...await importOriginal<typeof import('@ap/ui')>(), copyText: copy }));
@@ -27,7 +27,8 @@ const ui: Presentation = {
   table: parts => <table aria-label={typeof parts.title === 'string' ? parts.title : undefined}><tbody>{parts.rows.map(row => <tr key={row.id}>{parts.columns.map(col => <td key={col.id}>{col.cell(row)}</td>)}</tr>)}</tbody></table>,
   drawer: parts => <div role="dialog" aria-label={typeof parts.title === 'string' ? parts.title : undefined}>{parts.subtitle}{parts.body}</div>,
 };
-const rule = { id, ruleId: 'SYN-01', expected: '합성 규칙', result: 'FAIL', required: true, evidence: [{ fileRef: 'file', fileSha256: 'a'.repeat(64), line: 2 }] };
+const rule: RuleResult = { id, ruleId: 'SYN-01', expected: '합성 규칙', observed: null, result: 'FAIL', required: true,
+  hasExcerpt: false, evidence: [{ fileRef: 'file', fileSha256: 'a'.repeat(64), line: 2, hasExcerpt: false }] };
 const decision: GateDecision = { id, decision: 'approved', targetStage: 'beta', reason: '합성 검수 완료', decidedBy: project.owner, at,
   selfApproved: false, exception: null, basis: null, basisSummary: { attemptCount: 1, decisiveVerdict: 'fail', evidenceLinkCount: 1 } };
 const detail = { ...round, projectId: id, sampleSet: { files: [{ fileRef: 'file', order: 1, sha256: 'a'.repeat(64) }] } };
@@ -114,6 +115,33 @@ it('copies the results and review opinion as a plain-text email summary', async 
   expect(copy.mock.calls[0]?.[0]).toContain('검수 의견: 합성 검수 완료');
 });
 
+it('shows a recorded snapshot with zero counts as zeros on screen, in the mail and in the workbook', async () => {
+  copy.mockClear().mockResolvedValue(true);
+  const exportResults = vi.fn().mockResolvedValue(undefined);
+  open({ ...round, latestAttempt, failureCount: 1, gateDecision: decision.decision,
+    vfSnapshot: { requestId: id, attemptId: id, itemCount: 0, pendingCount: 0, verdictRevision: '1', recordedAt: at },
+  }, {
+    materials: () => null, materialUpload: () => null, logUpload: () => null, logs: () => null,
+    resultSend: { exportResults, sendForm: () => null },
+  });
+  fireEvent.click(stage('결과 보내기'));
+  expect.soft(screen.queryByText('검토 항목')?.nextElementSibling?.textContent).toBe('0');
+  expect.soft(screen.queryByText('결정 필요')?.nextElementSibling?.textContent).toBe('0');
+  expect.soft(screen.queryByText('스냅샷 없음')).toBeNull();
+
+  fireEvent.click(screen.getByRole('button', { name: '메일 요약 복사' }));
+  await waitFor(() => expect(screen.getByText('복사했습니다.')).toBeVisible());
+  expect.soft(copy.mock.lastCall?.[0]).toContain('검토 항목: 0\n결정 필요: 0');
+  expect.soft(copy.mock.lastCall?.[0]).not.toContain('스냅샷 없음');
+
+  const xlsx = screen.getByRole('button', { name: 'XLSX 내려받기' });
+  fireEvent.click(xlsx);
+  await waitFor(() => expect(xlsx).toBeEnabled());
+  const info = exportResults.mock.lastCall?.[3];
+  expect.soft(info).toEqual(expect.arrayContaining([['검토 항목', '0'], ['결정 필요', '0']]));
+  expect.soft(info).not.toEqual(expect.arrayContaining([['VF 검토 스냅샷', expect.anything()]]));
+});
+
 it('exports visible files, first failures and review summary from the stage Round', async () => {
   const exportResults = vi.fn().mockResolvedValue(undefined);
   const [file] = round.roundLogFiles.rows;
@@ -138,7 +166,7 @@ it('opens received-file evidence at the rule’s recorded line', () => {
     materials: () => null, materialUpload: () => null, logUpload: () => null, logs: () => null, previewEvidence,
   });
   fireEvent.click(stage('자동 검증'));
-  fireEvent.click(screen.getByRole('button', { name: '합성.gz · 2줄' }));
+  fireEvent.click(screen.getByRole('button', { name: '합성.gz · 2번째 줄' }));
   expect(screen.getByRole('dialog')).toHaveTextContent('합성 실패 줄');
   expect(previewEvidence).toHaveBeenCalledWith(id, expect.objectContaining({ fileRef: 'file' }), 2, expect.any(Object), expect.any(Function));
 });
@@ -155,4 +183,68 @@ it('shortens opinion and failed-rule UUID labels while keeping the source locati
   const drawer = screen.getByRole('dialog', { name: '규칙 상세' });
   expect(drawer).not.toHaveTextContent(newerId);
   expect(within(drawer).getByRole('button', { name: /file:2/ })).toBeVisible();
+});
+
+it('marks the selected workspace Round view with the shared active tab style', () => {
+  open({ ...round, latestAttempt });
+  fireEvent.click(stage('자동 검증'));
+  const views = within(screen.getByRole('tablist', { name: 'Round 상세 보기' }));
+  const execution = views.getByRole('tab', { name: '실행 정보' });
+  const results = views.getByRole('tab', { name: '결과·결함' });
+  expect(execution).toHaveAttribute('aria-selected', 'true');
+  expect(execution).toHaveAttribute('data-state', 'active');
+  expect(execution).toHaveClass('data-[state=active]:after:block');
+  expect(results).toHaveAttribute('aria-selected', 'false');
+  fireEvent.mouseDown(results, { button: 0 });
+  expect(results).toHaveAttribute('aria-selected', 'true');
+  expect(execution).toHaveAttribute('aria-selected', 'false');
+});
+
+it('groups and orders failure line numbers per file and keeps each preview link', () => {
+  const previewEvidence = vi.fn(() => <div role="dialog">합성 실패 줄</div>);
+  const [first] = rule.evidence;
+  if (!first) throw new Error('Expected a failure evidence fixture');
+  open({ ...round, latestAttempt, failureCount: 1 }, {
+    materials: () => null, materialUpload: () => null, logUpload: () => null, logs: () => null, previewEvidence,
+  }, { ...rule, evidence: [first, { ...first, line: 1 }, first, { ...first, fileRef: 'other' }] });
+  fireEvent.click(stage('자동 검증'));
+  const table = within(screen.getByRole('table', { name: '실패 규칙' }));
+  const files = table.getByRole('cell', { name: /합성.gz/ });
+  expect(files).toHaveTextContent('합성.gz · 1, 2번째 줄');
+  expect(files).toHaveTextContent('other · 2번째 줄');
+  fireEvent.click(within(files).getByRole('button', { name: '합성.gz · 1번째 줄' }));
+  expect(previewEvidence).toHaveBeenCalledWith(id, expect.objectContaining({ fileRef: 'file' }), 1, expect.any(Object), expect.any(Function));
+});
+
+it('shows the failed rule code alone when it has no detail', () => {
+  open({ ...round, latestAttempt, failureCount: 1 }, undefined, { ...rule, expected: null });
+  fireEvent.click(stage('자동 검증'));
+  const table = within(screen.getByRole('table', { name: '실패 규칙' }));
+  expect(table.getByRole('button', { name: 'SYN-01' })).toBeVisible();
+});
+
+it.each([false, true])('shows the send receipt and matching action for recorded=%s', recorded => {
+  const recipient = '합성 검증팀';
+  const resultSent = recorded ? { at, recipient, actorId: id } : null;
+  open({ ...round, latestAttempt, resultSent }, {
+    materials: () => null, materialUpload: () => null, logUpload: () => null, logs: () => null,
+    resultSend: { exportResults: vi.fn(), sendForm: (_id, _reason, _reasonId, labels) => <button type="button">{labels.submit}</button> },
+  });
+  fireEvent.click(stage('결과 보내기'));
+  const receipt = screen.queryByText('보낸 기록');
+  if (recorded) {
+    expect(receipt?.closest('dl')).not.toBeNull();
+    expect(receipt?.nextElementSibling).toHaveTextContent(new RegExp(`^.+ · ${recipient}$`));
+  } else expect(receipt).toBeNull();
+  expect(screen.getByRole('button', { name: recorded ? '다시 보냄 기록' : '보냄 기록' })).toBeVisible();
+});
+
+it('applies the shared selected-stage surface separately from the current step', () => {
+  open(round);
+  fireEvent.click(stage('결과 보내기'));
+  expect(stage('결과 보내기')).toHaveAttribute('aria-pressed', 'true');
+  expect(stage('결과 보내기')).toHaveClass('aria-pressed:bg-surface-row-selected');
+  expect(stage('결과 보내기').closest('li')).not.toHaveAttribute('aria-current');
+  expect(stage('자동 검증').closest('li')).toHaveAttribute('aria-current', 'step');
+  expect(stage('자동 검증')).toHaveAttribute('aria-pressed', 'false');
 });

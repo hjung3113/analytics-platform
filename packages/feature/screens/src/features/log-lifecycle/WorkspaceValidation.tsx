@@ -1,5 +1,5 @@
-import { useRef, useState, type ReactNode, type RefObject } from 'react';
-import { Button, FieldList, FieldRow } from '@ap/ui';
+import { Fragment, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { Button, cn, FieldList, FieldRow } from '@ap/ui';
 import { FeatureTimestamp } from '../../components/FeatureTimestamp';
 import { useHostIds } from '../../lib/host/host-seam';
 import { useHostText } from '../../lib/host/host-text';
@@ -56,26 +56,47 @@ export function WorkspaceValidation({ api, ui, round, summary, completed, format
         <FieldRow label={tx(text.snapshotAt)}><FeatureTimestamp at={snapshot.recordedAt} notation="summary" /></FieldRow>
       </> : <FieldRow label={tx(text.snapshot)}>{tx(text.noSnapshot)}</FieldRow>}
     </FieldList>
-    {completed && <ReadView query={rules}>{data => data.rows.length ? ui.table({
-      title: tx(text.failedRules), compact: true, rows: data.rows, preferenceKey: 'log-workspace-failures',
-      pagination: data.total > LIFECYCLE_PAGE_SIZE ? <Pager page={page} total={data.total} onChange={setPage} /> : null,
-      columns: [
-        { id: 'rule', header: tx(roundText.colRuleDetail), sortable: false, cell: rule =>
-          <Button variant="link" size="toolbar" className="h-auto whitespace-normal break-keep text-left" onClick={event => { opener.current = event.currentTarget; setDetail({ kind: 'rule', rule }); }}>{shortUuidsIn(rule.ruleId)} · {rule.expected ?? tx(sharedText.none)}</Button> },
-        { id: 'result', header: tx(roundText.colResult), sortable: false, cell: rule => <StateBadge value={rule.result} /> },
-        { id: 'files', header: tx(text.exportFile), sortable: false, cell: rule => {
-          const locations = new Map(rule.evidence.map(evidence => [`${evidence.fileRef}:${evidence.line}:${evidence.fileSha256}`, evidence]));
-          return <ul>{[...locations].map(([key, evidence]) => {
-            const file = summary.roundLogFiles.rows.find(row => !row.deleted && row.fileRef === evidence.fileRef && row.contentSha256 === evidence.fileSha256);
-            if (!file || !previewEvidence) return <li key={key} className="break-all text-xs">{evidence.fileRef}:{formatCount(evidence.line)}</li>;
-            return <li key={key}><Button variant="link" size="toolbar" className="h-auto whitespace-normal break-keep text-left" onClick={event => {
-              opener.current = event.currentTarget;
-              setDetail({ kind: 'archive', file, line: evidence.line });
-            }}>{file.entryName} · {tx(text.line(formatCount(evidence.line)))}</Button></li>;
-          })}</ul>;
-        } },
-      ],
-    }) : <p className="text-sm text-text-secondary">{tx(text.clean)}</p>}</ReadView>}
+    {completed && <ReadView query={rules}>{data => {
+      if (!data.rows.length) return <p className="text-sm text-text-secondary">{tx(text.clean)}</p>;
+      const singleRow = data.rows.length === 1;
+      // Keep horizontal scrolling, and let even a wrapped single row grow with the page.
+      return <div className={cn('min-w-0', singleRow && '[&_.scrollbar-panel]:overflow-y-hidden')}>{ui.table({
+        title: tx(text.failedRules), compact: true, fill: singleRow, rows: data.rows, preferenceKey: 'log-workspace-failures',
+        pagination: data.total > LIFECYCLE_PAGE_SIZE ? <Pager page={page} total={data.total} onChange={setPage} /> : null,
+        columns: [
+          { id: 'rule', header: tx(roundText.colRuleDetail), sortable: false, cell: rule =>
+            <Button variant="link" size="toolbar" className="h-auto whitespace-normal break-keep text-left" onClick={event => { opener.current = event.currentTarget; setDetail({ kind: 'rule', rule }); }}>{shortUuidsIn(rule.ruleId)}{rule.expected?.trim() && ` · ${rule.expected}`}</Button> },
+          { id: 'result', header: tx(roundText.colResult), sortable: false, cell: rule => <StateBadge value={rule.result} /> },
+          { id: 'files', header: tx(text.exportFile), sortable: false, cell: rule => {
+            const locations = new Map<string, { fileRef: string; hash: string; lines: Set<number> }>();
+            for (const { fileRef, fileSha256, line } of rule.evidence) {
+              const key = JSON.stringify([fileRef, fileSha256]);
+              const location = locations.get(key);
+              if (location) location.lines.add(line);
+              else locations.set(key, { fileRef, hash: fileSha256, lines: new Set([line]) });
+            }
+            return <ul>{[...locations].map(([key, { fileRef, hash, lines }]) => {
+              const file = summary.roundLogFiles.rows.find(row => !row.deleted && row.fileRef === fileRef && row.contentSha256 === hash);
+              const name = file?.entryName ?? fileRef;
+              return <li key={key} className="wrap-anywhere">
+                {name} · {tx(text.linePrefix(lines.size))}
+                {[...lines].sort((a, b) => a - b).map((line, index) => {
+                  const lineNumber = formatCount(line);
+                  return <Fragment key={line}>
+                    {index > 0 && ', '}
+                    {file && previewEvidence ? <Button variant="link" size="toolbar" className="h-auto -mx-1"
+                      aria-label={`${name} · ${tx(text.linePrefix(1))}${lineNumber}${tx(text.lineSuffix)}`} onClick={event => {
+                        opener.current = event.currentTarget;
+                        setDetail({ kind: 'archive', file, line });
+                      }}>{lineNumber}</Button> : lineNumber}
+                  </Fragment>;
+                })}{tx(text.lineSuffix)}
+              </li>;
+            })}</ul>;
+          } },
+        ],
+      })}</div>;
+    }}</ReadView>}
     {detail?.kind === 'rule' && ui.drawer({ title: tx(roundText.ruleDetailTitle), subtitle: shortUuidsIn(detail.rule.ruleId), returnFocusRef: opener, requestClose: close,
       body: <RuleEvidence api={api} round={round} rule={detail.rule} onOpenSource={onOpenSource}
         onExcerpt={index => setDetail({ kind: 'excerpt', ruleId: detail.rule.id, index })} />,

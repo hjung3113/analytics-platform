@@ -61,7 +61,7 @@ export function WorkspaceStages({ workspace, rights, selected, onStage, onSelect
   };
   const steps = WORKSPACE_STAGES.map(id => {
     const label = id === 'logs' ? text.logs(logSeq) : id === 'materials' ? projectText.materials : text[id];
-    return { id, label: <><Button type="button" size="toolbar" variant={selected === id ? 'secondary' : 'ghost'}
+    return { id, label: <><Button type="button" size="toolbar" variant={selected === id ? 'toggle' : 'ghost'}
       aria-pressed={selected === id} className="h-auto justify-start whitespace-normal break-keep text-left" onClick={() => onStage(id)}>{tx(label)}</Button><span className="block font-normal text-text-secondary">{statuses[id]}</span></> };
   });
   const label = action.kind === 'review' && pending

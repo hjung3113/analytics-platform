@@ -71,10 +71,13 @@ export function WorkspaceSendPanel({ api, round, project, canRound, slots, forma
   }
   return <div className="grid min-w-0 gap-3">
     {!suspended && <ReadView query={detail}>{() => matchesRound
-      ? <FieldList>{info.map(([label, value]) => <FieldRow key={label} label={label}><span className="whitespace-pre-wrap [overflow-wrap:anywhere]">{value}</span></FieldRow>)}</FieldList>
+      ? <FieldList>
+        {info.map(([label, value]) => <FieldRow key={label} label={label}><span className="whitespace-pre-wrap [overflow-wrap:anywhere]">{value}</span></FieldRow>)}
+        {resultSent && <FieldRow label={tx(text.sentReceipt)}><span className="break-keep [overflow-wrap:anywhere]"><FeatureTimestamp at={resultSent.at} notation="summary" /> · {resultSent.recipient}</span></FieldRow>}
+      </FieldList>
       : <p role="alert">{tx(text.noRound)}</p>}</ReadView>}
-    {showSummary && resultSent && <p role="status" className="break-keep text-sm [overflow-wrap:anywhere]">{tx(text.sent)} · <FeatureTimestamp at={resultSent.at} notation="summary" /> · {resultSent.recipient}</p>}
-    {slots?.sendForm(round.id, disabledReason || cancelled, reasonId, { sent: tx(text.sent), submit: tx(text.recordSend) }, !showSummary)}
+    {slots?.sendForm(round.id, disabledReason || cancelled, reasonId,
+      { sent: tx(text.sent), submit: tx(resultSent ? text.recordSendAgain : text.recordSend) }, !showSummary)}
     {showSummary && <div className="flex flex-wrap items-start gap-2">
       {slots && <Button variant="secondary" size="toolbar" disabled={!!disabledReason || exporting} aria-describedby={disabledReason ? reasonId : undefined}
         onClick={() => void download()}>{tx(text.xlsx)}</Button>}

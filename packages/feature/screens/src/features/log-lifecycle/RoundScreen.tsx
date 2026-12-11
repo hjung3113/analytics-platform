@@ -37,11 +37,9 @@ type WorkspaceRoundOptions = {
 };
 type RoundProject = Pick<Project, 'id' | 'model' | 'softwareLabel'>;
 
-function EmbeddedRoundViews({ children }: ComponentProps<typeof Tabs>) { return children; }
-
 function View({ active, embedded, ...parts }: ComponentProps<typeof TabsContent> & { active: boolean; embedded: boolean }) {
   if (!embedded) return <TabsContent {...parts} />;
-  return active ? <div className="grid min-w-0 gap-2">{parts.children}</div> : null;
+  return active ? <TabsContent {...parts} className="grid min-w-0 gap-2" /> : null;
 }
 
 /** Declared widths: the opinion column holds its grade, mark and «설비사 질의» chips in one row, and the Korean total fits the table beside an open detail drawer. */
@@ -148,7 +146,8 @@ export function RoundFrame(props: ScreenProps & { roundId: string; projectId: st
   const round = props.api.useRead<RoundDetail>('roundDetail', { roundId: props.roundId });
   const project = props.projectQuery.data;
   const [localGateOpen, setLocalGateOpen] = useState(!props.workspaceRound && props.state?.view === 'gate');
-  const gateOpen = localGateOpen || (!!props.workspaceRound && props.state?.view === 'gate') || props.workspaceRound?.gateRequested === true;
+  const gateInAddress = !!props.workspaceRound && !!props.setState;
+  const gateOpen = props.canGate === true && (gateInAddress ? props.state?.view === 'gate' : localGateOpen || props.workspaceRound?.gateRequested === true);
   const setGateOpen = (value: boolean) => {
     setLocalGateOpen(value);
     if (!value) props.workspaceRound?.onGateClose();
@@ -230,6 +229,9 @@ function RoundWorkbench(props: ScreenProps & { round: RoundDetail; project: Roun
     else props.setVfItem(itemId);
   };
   const resultsAddress = workspace ? 'verify' : undefined;
+  // Move off the Gate address with the new detail so Back restores the Gate and the edit guard can keep it open.
+  const replaceDetail = (patch: Parameters<typeof pageMove>[1], apply: () => void, local?: () => void) =>
+    pageMove(props, { view: resultsAddress, ...patch }, () => { setGateOpen(false); apply(); }, local);
   const openVfRule = (ruleId: string) => props.setState?.({
     view: resultsAddress, vfItem: undefined, request: requestId, attempt: vfTarget.attemptId, rule: ruleId, issue: undefined,
   });
@@ -286,7 +288,7 @@ function RoundWorkbench(props: ScreenProps & { round: RoundDetail; project: Roun
       });
     };
   }, []);
-  const issueRegister = canContribute ? <Button ref={bindIssueRegister} variant="secondary" size="toolbar" onClick={() => pageMove(props, { rule: undefined, issue: undefined }, () => { setGateOpen(false); setIssueComposing(true); }, () => setIssue(''))}>{tx(roundText.registerItem)}</Button> : null;
+  const issueRegister = canContribute ? <Button ref={bindIssueRegister} variant="secondary" size="toolbar" onClick={() => replaceDetail({ rule: undefined, issue: undefined }, () => setIssueComposing(true), () => setIssue(''))}>{tx(roundText.registerItem)}</Button> : null;
   const issueDescription = <p className="text-xs text-text-secondary">{tx(roundText.issuesDescription)}</p>;
   const [closing, setClosing] = useState(false);
   const gateController = useGateController({ api, round: r, actorId: props.actorId });
@@ -312,14 +314,11 @@ function RoundWorkbench(props: ScreenProps & { round: RoundDetail; project: Roun
     issueReturnRow.current = id;
     issueReturnFocusRef.current = issueRows.current.get(id) ?? fallback;
   };
-  // Each opener is one move (`pageMove`): one address write, and the panels and the focus return change only once it lands.
-  const openDefect = (id: string, opener: HTMLElement) => pageMove(props, { rule: undefined, issue: id }, () => {
-    setGateOpen(false);
+  const openDefect = (id: string, opener: HTMLElement) => replaceDetail({ rule: undefined, issue: id }, () => {
     setIssueComposing(false);
     returnToRow(id, opener);
   }, () => setIssue(id));
-  const openIssue = (id: string) => pageMove(props, { view: resultsAddress, vfItem: undefined, rule: undefined, issue: id }, () => {
-    setGateOpen(false);
+  const openIssue = (id: string) => replaceDetail({ vfItem: undefined, rule: undefined, issue: id }, () => {
     setIssueComposing(false);
     issueReturnRow.current = null;
     issueReturnFocusRef.current = null;
@@ -332,8 +331,7 @@ function RoundWorkbench(props: ScreenProps & { round: RoundDetail; project: Roun
    * results view with that issue open. Closing it returns focus to the issue's row in the 사람 등록 항목 table when the row is
    * drawn, else to the table region.
    */
-  const openVfIssue = (issueId: string) => pageMove(props, { view: resultsAddress, vfItem: undefined, request: requestId, attempt: vfTarget.attemptId, rule: undefined, issue: issueId }, () => {
-    setGateOpen(false);
+  const openVfIssue = (issueId: string) => replaceDetail({ vfItem: undefined, request: requestId, attempt: vfTarget.attemptId, rule: undefined, issue: issueId }, () => {
     setIssueComposing(false);
     returnToRow(issueId, defectsRef.current);
   });
@@ -368,7 +366,7 @@ function RoundWorkbench(props: ScreenProps & { round: RoundDetail; project: Roun
     ['verify', roundText.tabVerify], ['diagnostics', diagnosticMessages.diagnostics], ['discussion', roundText.tabDiscussion],
     ['source', roundText.tabSource], ['history', roundText.tabHistory],
   ] as const;
-  const TabHost = workspace ? EmbeddedRoundViews : Tabs;
+  const defaultWorkspaceView = workspace?.mode === 'validate' ? 'workspace-validation' : 'vf-review';
   return <div className={view === 'source' ? 'flex min-h-0 min-w-0 flex-1 flex-col gap-2 break-keep' : fill ? 'flex min-w-0 flex-1 flex-col gap-2 break-keep' : 'grid min-w-0 gap-2 break-keep'} data-testid="result-first-workbench">
     {vfWrites.slot}
     {props.roundsNotice}
@@ -382,23 +380,24 @@ function RoundWorkbench(props: ScreenProps & { round: RoundDetail; project: Roun
       {vfSummaryState ? <Button size="toolbar" variant="secondary" onClick={openVfFromSummary}>{tx(vfText.summaryName)} · {vfSummaryState}</Button> : null}
       {attempt && !attempt.manifestMatches ? <p role="alert" className="text-xs text-text-warning-label">{tx(roundText.manifestMismatch)}</p> : null}
     </div>}
-      <TabHost value={view} onValueChange={setView} className={view === 'source' ? 'flex min-h-0 min-w-0 flex-1 flex-col' : fill ? 'flex min-w-0 flex-1 flex-col' : 'min-w-0'}>
+      <Tabs value={view} onValueChange={setView} activationMode={workspace ? "manual" : "automatic"} className={view === 'source' ? 'flex min-h-0 min-w-0 flex-1 flex-col' : fill ? 'flex min-w-0 flex-1 flex-col' : 'min-w-0'}>
       {workspace ? <>
-      <div className="flex flex-wrap items-center gap-2" role="group" aria-label={tx(roundText.viewsLabel)}>
-        <Button ref={vfTabTrigger} size="toolbar" variant="ghost" aria-pressed={view === (workspace.mode === 'validate' ? 'workspace-validation' : 'vf-review')}
-          onClick={() => setView(workspace.mode === 'validate' ? 'workspace-validation' : 'vf-review')}>{tx(workspace.mode === 'validate' ? workspaceText.details : vfText.title)}</Button>
-        {navigation.map(([id, label]) => <Button key={id} size="toolbar" variant="ghost" aria-pressed={view === id} onClick={() => setView(id)}>{tx(label)}</Button>)}
+      <div className="flex flex-wrap items-center gap-2">
+        <TabsList className="w-auto max-w-full flex-wrap" aria-label={tx(roundText.viewsLabel)}>
+          <TabsTrigger ref={vfTabTrigger} value={defaultWorkspaceView}>{tx(workspace.mode === 'validate' ? workspaceText.details : vfText.title)}</TabsTrigger>
+          {navigation.map(([id, label]) => <TabsTrigger key={id} value={id}>{tx(label)}</TabsTrigger>)}
+        </TabsList>
         {workspace.mode === 'review' && canShowGate && <Button variant="secondary" size="toolbar" onClick={event => {
           returnFocusRef.current = event.currentTarget;
           pageMove(props, { view: 'gate', issue: undefined, vfItem: undefined }, () => {}, () => setGateOpen(true));
         }}>{tx(roundText.gateDecision)}</Button>}
       </div>
-      {view === 'workspace-validation' && <WorkspaceValidation key={JSON.stringify([workspace.round.latestAttempt?.id, completed?.attemptId])} api={api} ui={ui} round={r} summary={workspace.round} completed={completed}
+      {view === 'workspace-validation' && <TabsContent value="workspace-validation"><WorkspaceValidation key={JSON.stringify([workspace.round.latestAttempt?.id, completed?.attemptId])} api={api} ui={ui} round={r} summary={workspace.round} completed={completed}
         formatCount={workspace.formatCount} onOpenSource={openSource} previewEvidence={workspace.previewEvidence}
-        excerpt={(id, index, onClose) => <Excerpt api={api} ui={ui} ruleResultId={id} evidenceIndex={index} onClose={onClose} />} />}
+        excerpt={(id, index, onClose) => <Excerpt api={api} ui={ui} ruleResultId={id} evidenceIndex={index} onClose={onClose} />} /></TabsContent>}
       </> : <TabsList className={lang === 'en' ? 'shrink-0 self-start flex-wrap' : 'shrink-0 self-start'} aria-label={tx(roundText.viewsLabel)}><TabsTrigger value="verify">{tx(roundText.tabVerify)}</TabsTrigger><TabsTrigger ref={vfTabTrigger} value="vf-review">{tx(vfText.title)}{vfSnapshot && vfSnapshot.counts.pending > 0 ? <Badge variant="secondary">{vfSnapshot.counts.pending}</Badge> : null}</TabsTrigger><TabsTrigger value="diagnostics">{tx(diagnosticMessages.diagnostics)}</TabsTrigger><TabsTrigger value="discussion">{tx(roundText.tabDiscussion)}</TabsTrigger><TabsTrigger value="source">{tx(roundText.tabSource)}</TabsTrigger><TabsTrigger value="history">{tx(roundText.tabHistory)}</TabsTrigger></TabsList>}
       <View embedded={!!workspace} active={view === "verify"} value="verify" forceMount hidden={!resultsVisible}><div className="grid min-w-0 gap-4">
-        {requestId ? <ReadView query={request}>{detail => detail.roundId !== r.id ? <p role="alert">{tx(roundText.wrongRoundRequest)}</p> : attempt?.outcome === 'succeeded' ? <RuleTable key={attempt.id} {...props} workspaceEmbedded={!!workspace} round={r} attempt={attempt} requestId={requestId} result={result} onResultChange={setResult} required={required === 'true'} sort={sort} detailVisible={resultsVisible && !gateOpen && !issue && !overlay} discussion={discussion} onRulesLoaded={onRulesLoaded} onOpenDiagnostic={openDiagnostic} onOpenIssue={openIssue} onOpenDetail={(patch, apply, local) => pageMove(props, { ...patch, issue: undefined }, () => { setGateOpen(false); apply(); }, () => { if (issue) setIssue(''); local?.(); })} {...(ui.sourceView ? { onOpenSource: openSource } : {})} /> : <p role="status" className="text-sm text-text-secondary">{attemptId ? tx(roundText.noResultsSelected) : tx(roundText.noResultsYet)}</p>}</ReadView> : <p className="text-sm text-text-secondary">{tx(roundText.noResultsYet)}</p>}
+        {requestId ? <ReadView query={request}>{detail => detail.roundId !== r.id ? <p role="alert">{tx(roundText.wrongRoundRequest)}</p> : attempt?.outcome === 'succeeded' ? <RuleTable key={attempt.id} {...props} workspaceEmbedded={!!workspace} round={r} attempt={attempt} requestId={requestId} result={result} onResultChange={setResult} required={required === 'true'} sort={sort} detailVisible={resultsVisible && !gateOpen && !issue && !overlay} discussion={discussion} onRulesLoaded={onRulesLoaded} onOpenDiagnostic={openDiagnostic} onOpenIssue={openIssue} onOpenDetail={(patch, apply, local) => replaceDetail({ ...patch, issue: undefined }, apply, () => { if (issue) setIssue(''); local?.(); })} {...(ui.sourceView ? { onOpenSource: openSource } : {})} /> : <p role="status" className="text-sm text-text-secondary">{attemptId ? tx(roundText.noResultsSelected) : tx(roundText.noResultsYet)}</p>}</ReadView> : <p className="text-sm text-text-secondary">{tx(roundText.noResultsYet)}</p>}
         <div ref={defectsRef} role="region" aria-label={tx(roundText.issuesTitle)} tabIndex={-1} className="grid min-w-0 grid-cols-1 gap-3 focus-visible:outline focus-visible:outline-focus-ring">
           <IssueTablePage key={`${issueRefresh}:${issueCursor ?? 'first'}`} api={api} roundId={r.id} cursor={issueCursor} onRefresh={firstIssuePage} onRows={onIssueRows} pageControls={issueRegister} description={issueDescription}>{data => {
             const next = data.nextCursor;
@@ -438,8 +437,8 @@ function RoundWorkbench(props: ScreenProps & { round: RoundDetail; project: Roun
         ] })}</ReadView>{requestId ? <ReadView query={request}>{detail => detail.roundId === r.id ? <Attempts attempts={detail.attempts} selected={attempt?.id} onSelect={setAttemptId} ui={ui} RuleSetLink={props.RuleSetLink} /> : <p role="alert">{tx(roundText.wrongRoundRequest)}</p>}</ReadView> : null}</Section>
         <div className="flex flex-wrap items-center gap-3"><label htmlFor="rules-required" className="flex items-center gap-2 text-xs"><Checkbox id="rules-required" checked={required === 'true'} onCheckedChange={value => setRequired(String(value === true))} />{tx(roundText.requiredOnly)}</label><Choice label={tx(roundText.sortResults)} value={sort} onChange={setSort} options={[['ruleId', tx(roundText.sortRuleId)], ['result', tx(roundText.sortResult)], ['required', tx(roundText.sortRequired)]]} /></div>
       </div></View>
-    </TabHost>
-    {(resultsVisible || (workspace && gateOpen)) && !overlay ? gateOpen && canShowGate ? ui.drawer({ title: tx(roundText.gateDecision), subtitle: tx(roundText.gateSubtitle(r.seq)), returnFocusRef, requestClose: () => { setGateOpen(false); if (props.state?.view === 'gate') props.setState?.({ view: undefined }); }, body: <GatePanel key={issueRefresh} api={api} ui={ui} round={r} actorId={props.actorId} completedAt={props.completedAt} {...(attempt ? { selectedAttempt: { id: attempt.id, attemptNo: attempt.attemptNo } } : {})} controller={gateController} vfSummary={vfSnapshot ? <Button size="toolbar" variant="link" className="h-auto justify-start whitespace-normal text-left" onClick={openVf}>{tx(vfText.gateSummary(vfSnapshot))}</Button> : null} /> }) : issue ? ui.issueDetail?.({
+    </Tabs>
+    {(resultsVisible || (workspace && gateOpen)) && !overlay ? gateOpen ? ui.drawer({ title: tx(roundText.gateDecision), subtitle: tx(roundText.gateSubtitle(r.seq)), returnFocusRef, requestClose: () => { setGateOpen(false); if (props.state?.view === 'gate') props.setState?.({ view: resultsAddress }); }, body: <GatePanel key={issueRefresh} api={api} ui={ui} round={r} actorId={props.actorId} completedAt={props.completedAt} {...(attempt ? { selectedAttempt: { id: attempt.id, attemptNo: attempt.attemptNo } } : {})} controller={gateController} vfSummary={vfSnapshot ? <Button size="toolbar" variant="link" className="h-auto justify-start whitespace-normal text-left" onClick={openVf}>{tx(vfText.gateSummary(vfSnapshot))}</Button> : null} /> }) : issue ? ui.issueDetail?.({
       issueId: issue, expectedProjectId: r.projectId, hostRoundId: r.id, returnFocusRef: issueReturnFocusRef, onClose: () => setIssue(''),
       ...(ui.sourceView ? { source: { roundId: r.id, files: r.sampleSet.files, open: openSource } } : {}),
     }) : null : null}
