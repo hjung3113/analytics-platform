@@ -20,10 +20,9 @@ const steps = Object.keys(stepLabels) as Stage[];
 type Draft = { form: ProjectRegistrationInput; documents: string[]; logs: string[] };
 const errorFields = { owner: 'ownerActorId', software: 'softwareId', targetDate: 'targetDate', kind: undefined } as const;
 const sameInput = (a: Draft, b: Draft) => JSON.stringify(a) === JSON.stringify(b);
-const focusedAction = (button: HTMLButtonElement | null) => button?.ownerDocument.activeElement === button ? button : null;
 
 export function RegistrationPage({ ui, modelId, draftScope, projectOwner }: {
-  ui: Presentation; modelId: string; draftScope: string; projectOwner: ProjectOwnerInput | undefined;
+  ui: Presentation; modelId: string; draftScope: string | null; projectOwner: ProjectOwnerInput | undefined;
 }) {
   const { tx } = useI18n();
   const query = lifecycleApi.useRead<{ rows: Model[] }>('models', {
@@ -49,19 +48,15 @@ function Wizard({ model, draftKey, projectOwner, refreshModel }: {
   const releaseGuard = useUnsavedGuard(!sameInput(draft, initial), { leaves: 'address', onDiscard: discard });
   const [stage, setStage] = useState<Stage>('model');
   const [dateValid, setDateValid] = useState(true);
-  const primaryAction = useRef<HTMLButtonElement>(null);
-  const backAction = useRef<HTMLButtonElement>(null);
-  const skipAction = useRef<HTMLButtonElement>(null);
-  const stepOrigin = useRef<HTMLButtonElement>(null);
+  const form = useRef<HTMLFormElement>(null);
+  const stepHeading = useRef<HTMLHeadingElement>(null);
+  const previousStage = useRef(stage);
   useLayoutEffect(() => {
-    const origin = stepOrigin.current;
-    stepOrigin.current = null;
-    if (!origin) return;
-    const { activeElement, body } = origin.ownerDocument;
-    if (activeElement !== origin && activeElement !== body) return;
-    if (activeElement === origin && origin.isConnected && !origin.disabled) return;
-    [origin, primaryAction.current, skipAction.current, backAction.current]
-      .find(action => action?.isConnected && !action.disabled)?.focus();
+    if (previousStage.current === stage) return;
+    previousStage.current = stage;
+    const active = form.current?.ownerDocument.activeElement;
+    if (active?.isConnected && form.current?.contains(active) && !active.matches(':disabled') && !active.closest('[hidden]')) return;
+    stepHeading.current?.focus();
   }, [stage]);
   const reasonId = useId();
   const ime = useImeEnterGuard();
@@ -71,7 +66,11 @@ function Wizard({ model, draftKey, projectOwner, refreshModel }: {
   const { state, start } = useRegistrationStart();
   const { cursor } = state;
   const failure = state.status === 'failed' ? state.result : null;
-  const existing = cursor.next === 'create' && failure?.fieldErrors.some(field => field.code === 'open_project_exists');
+  const openProject = model.project && !isClosedProjectStage(model.project.stage) ? model.project : null;
+  const existing = cursor.next === 'create' && (
+    failure?.fieldErrors.some(field => field.code === 'open_project_exists') ||
+    (state.status === 'idle' && openProject !== null)
+  );
   const running = state.status === 'running';
   const locked = running || failure?.outcome === 'unknown';
   const activeWrites = registrationWrites.filter(({ id }) => id === 'create' || (id === 'attach' ? draft.documents.length : draft.logs.length));
@@ -80,18 +79,12 @@ function Wizard({ model, draftKey, projectOwner, refreshModel }: {
   const reason = denied && tx(denied.id === 'create' ? projectText.projectPermission : projectText.roundPermission);
   const uploadReason = can(ROUND_MANAGE) ? undefined : tx(projectText.roundPermission);
   const workspace = (projectId: string) => linkTo('log-model-project', { params: { projectId } });
-  const existingId = existing && model.project && !isClosedProjectStage(model.project.stage) ? model.project.projectId : undefined;
-  const linkedProject = cursor.next === 'create' ? existingId : cursor.projectId;
+  const linkedProject = cursor.next === 'create' ? undefined : cursor.projectId;
   const readyLabel = draft.logs.length ? text.start : text.register;
   const startLabel = failure ? text.retry : readyLabel;
   const stageIndex = steps.indexOf(stage);
   const showLogHint = stage === 'logs' && !draft.logs.length && !logs.blocked;
   const startDisabled = !!reason || running || !!existing || (locked && !failure?.retry) || documents.blocked || logs.blocked;
-
-  function goTo(next: Stage, origin: HTMLButtonElement | null) {
-    stepOrigin.current = origin;
-    setStage(next);
-  }
 
   const validation = useValidatedSubmit<{ ownerActorId: string; softwareId: string; targetDate: string }>({
     validate: values => ({
@@ -99,9 +92,8 @@ function Wizard({ model, draftKey, projectOwner, refreshModel }: {
       ...(!dateValid ? { targetDate: tx(formText.targetDateInvalid) } : {}),
     }),
     onValid: async () => {
-      const origin = focusedAction(primaryAction.current);
-      if (stage === 'model' && !documents.blocked) goTo('logs', origin);
-      if (stage === 'logs' && !logs.blocked && await logs.validate()) goTo('review', origin);
+      if (stage === 'model' && !documents.blocked) setStage('logs');
+      if (stage === 'logs' && !logs.blocked && await logs.validate()) setStage('review');
     },
   });
 
@@ -125,7 +117,7 @@ function Wizard({ model, draftKey, projectOwner, refreshModel }: {
       discard();
       releaseGuard();
       outcome.report({ ok: true, value: projectId }, { success: tx(draft.logs.length ? text.queued : text.saved), onError: () => {} });
-      navigate(workspace(projectId));
+      navigate(workspace(projectId), { focus: 'page' });
     }, onFailure);
   }
 
@@ -137,7 +129,7 @@ function Wizard({ model, draftKey, projectOwner, refreshModel }: {
   }) ?? [];
   const batch = cursor.next === 'attach' ? documents : logs;
 
-  return <form noValidate className="break-keep" onKeyDown={ime.onKeyDown} onCompositionStart={ime.onCompositionStart} onCompositionEnd={ime.onCompositionEnd}
+  return <form ref={form} noValidate className="break-keep" onKeyDown={ime.onKeyDown} onCompositionStart={ime.onCompositionStart} onCompositionEnd={ime.onCompositionEnd}
     onSubmit={event => {
       if (stage === 'review') { event.preventDefault(); submit(); }
       else validation.handleSubmit({ ownerActorId: owner?.userId ?? '', softwareId: software?.id ?? '', targetDate })(event);
@@ -145,12 +137,12 @@ function Wizard({ model, draftKey, projectOwner, refreshModel }: {
     <FormLayout header={<Stepper steps={steps.map(id => ({ id, label: tx(stepLabels[id]) }))} current={stage}
       completed={steps.slice(0, stageIndex)} aria-label={tx(text.title)} completedLabel={tx(text.done)} />}
       actions={<>
-        <Button type="button" variant="secondary" disabled={running} onClick={() => setPage({ register: null })}>{tx(text.cancel)}</Button>
-        {stage !== 'model' && <Button ref={backAction} type="button" variant="secondary" disabled={locked}
-          onClick={event => goTo(stage === 'logs' ? 'model' : 'logs', focusedAction(event.currentTarget))}>{tx(text.back)}</Button>}
-        {stage === 'logs' && !draft.logs.length && <Button ref={skipAction} type="button" variant="secondary" disabled={logs.blocked}
-          onClick={event => goTo('review', focusedAction(event.currentTarget))}>{tx(text.skipLogs)}</Button>}
-        <Button ref={primaryAction} type="submit" variant="primary"
+        <Button type="button" variant="secondary" disabled={running} onClick={() => setPage({ register: null }, { focus: 'page' })}>{tx(text.cancel)}</Button>
+        {stage !== 'model' && <Button type="button" variant="secondary" disabled={locked}
+          onClick={() => setStage(stage === 'logs' ? 'model' : 'logs')}>{tx(text.back)}</Button>}
+        {stage === 'logs' && !draft.logs.length && <Button type="button" variant="secondary" disabled={logs.blocked}
+          onClick={() => setStage('review')}>{tx(text.skipLogs)}</Button>}
+        <Button type="submit" variant="primary"
           aria-describedby={stage === 'review' || showLogHint ? reasonId : undefined}
           disabled={{ model: documents.blocked, logs: logs.blocked || !draft.logs.length, review: startDisabled }[stage]}>
           {tx(stage === 'review' ? startLabel : text.next)}
@@ -159,8 +151,14 @@ function Wizard({ model, draftKey, projectOwner, refreshModel }: {
           {showLogHint && tx(text.chooseLogs)}
         </p>}
       </>}>
-      <h2 className="t-section-title">{tx(stepLabels[stage])}</h2>
+      <h2 ref={stepHeading} tabIndex={-1} className="t-section-title">{tx(stepLabels[stage])}</h2>
       <span role="status" aria-live="polite" aria-atomic="true" className="sr-only">{tx(stepLabels[stage])}</span>
+      {existing && <>
+        <p role="alert">{tx(text.existing)}</p>
+        {openProject && isUuid(openProject.projectId) && <p className="t-body">
+          <PlatformLink className="text-accent-primary underline" href={workspace(openProject.projectId)}>{tx(text.workspace)}</PlatformLink>
+        </p>}
+      </>}
       <div hidden={stage !== 'model'}><div className="grid gap-4">
         <p className="t-body">{model.code} · {model.name}</p>
         <ProjectRegistrationFields modelId={model.id} value={draft.form} errors={validation.errors}
@@ -193,12 +191,11 @@ function Wizard({ model, draftKey, projectOwner, refreshModel }: {
           if (cursor.next === write.id && failure) status = text.failed;
           return <li key={write.id}>{tx(write.label)} · {tx(status)}</li>;
         })}</ul>
-        {existing && <p role="alert">{tx(text.existing)}</p>}
         {fileErrors.length > 0 && <FileRefusals rows={fileErrors} label={batch.label} kind={cursor.next === 'attach' ? 'documents' : 'logs'} />}
         {!existing && !fileErrors.length && <WriteError result={failure} />}
         {failure && linkedProject && isUuid(linkedProject) && <p className="t-body">
           <PlatformLink className="text-accent-primary underline" href={workspace(linkedProject)}>{tx(text.workspace)}</PlatformLink>
-          {!existing && <> · {tx(text.continueInWorkspace)}</>}
+          {' · '}{tx(text.continueInWorkspace)}
         </p>}
         <p id={reasonId} className="min-h-5 t-caption text-text-secondary">{reason}</p>
       </>}

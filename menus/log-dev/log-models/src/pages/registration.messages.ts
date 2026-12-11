@@ -31,17 +31,8 @@ export const registrationText = {
   filePosition: (n: string) => ({ ko: `파일 ${n}`, en: `File ${n}` }),
   count: (n: string) => ({ ko: `${n}개`, en: `${n} files` }),
   selectedFiles: (n: string) => ({ ko: `선택한 파일 ${n}개`, en: `Selected files: ${n}` }),
-  uploadRefusalHint: (n: string) => ({
-    ko: `파일이 거절되면 묶음 전체(파일 ${n}개)를 다시 선택해야 합니다. 거절된 파일은 빼 주세요.`,
-    en: `If a file is refused, select the entire batch (${n} files) again, leaving out refused files.`,
-  }),
   inspectionRefused: (n: string) => ({
     ko: `묶음 전체(파일 ${n}개)를 등록에 포함하지 않았습니다. 거절된 파일을 빼고 다시 선택하세요.`,
     en: `The entire batch (${n} files) was left out of registration. Remove the refused files and select the batch again.`,
   }),
-  fileReasons: {
-    invalid: { ko: '파일을 연결할 수 없습니다. 이미 연결됐거나 올린 파일을 사용할 수 없습니다.', en: 'The file is already linked or the upload is unavailable.' },
-    not_found: { ko: '올린 파일을 사용할 수 없습니다. 다시 올려 주세요.', en: 'The upload is unavailable. Upload the file again.' },
-    forbidden: { ko: '이 파일을 사용할 권한이 없습니다.', en: 'You do not have permission to use this file.' },
-  },
 } as const;

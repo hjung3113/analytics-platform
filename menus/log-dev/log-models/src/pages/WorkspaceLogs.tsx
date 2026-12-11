@@ -7,7 +7,7 @@ import { Fragment, useLayoutEffect, useRef, useState, type RefObject } from 'rea
 import { actionNamed, roundLogInspectEndpoint, ROUND_MANAGE } from '../endpoints';
 import { lifecycleApi } from './lifecycleApi';
 import { WorkspaceUpload } from './WorkspaceUpload';
-import { archiveRefusalText, workspaceFilesText as text } from './workspace-files.messages';
+import { fileRefusalText, workspaceFilesText as text } from './workspace-files.messages';
 
 type Round = RoundWorkspace['rounds'][number];
 type FileRow = Round['roundLogFiles']['rows'][number];
@@ -117,7 +117,7 @@ export function WorkspaceLogUpload({ projectId, project }: { projectId: string; 
     onReady={files => { void save(files); }} onReset={() => { setRefused([]); setFailure(null); setState('idle'); }}
     notice={state === 'failed' && <>
       {refused.length > 0 ? <ul className="grid gap-1">{refused.map((row, i) => <li key={i} role="alert" className="text-xs text-text-danger-label">
-        {row.name} · {tx(archiveRefusalText(row.code))}
+        {row.name} · {tx(fileRefusalText('logs', row.code))}
       </li>)}</ul> : failure ? <WriteError result={failure} onRetry={() => { void failure.retry?.().then(report).catch(() => setState('failed')); }} /> : <p role="alert" className="text-xs text-text-danger-label">{tx(text.batchFailed)}</p>}
     </>} />;
 }

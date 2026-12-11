@@ -49,6 +49,6 @@ export function ModelsScreen({ title, ...props }: ScreenProps & { /** The screen
       { id: 'pending', size: 80, header: tx(modelsText.colPending), sortable: false, cell: m => m.pendingRequests },
       // Reserved column slot: roundState (차수 상태), log-lifecycle design §15.
       { id: 'updatedAt', size: 130, header: tx(modelsText.colUpdated), sortable: false, cell: m => <FeatureTimestamp at={m.updatedAt} notation="list" /> },
-    ], rowAction: m => (!m.project || isClosedProjectStage(m.project.stage)) && canProject && m.active !== false ? <Button variant="secondary" size="toolbar" onClick={() => props.setState?.({ register: m.id })}>{tx(modelsText.createProject)}</Button> : null })}</ReadView>
+    ], rowAction: m => (!m.project || isClosedProjectStage(m.project.stage)) && canProject && m.active !== false ? <Button variant="secondary" size="toolbar" onClick={() => props.setState?.({ register: m.id }, { focus: 'page' })}>{tx(modelsText.createProject)}</Button> : null })}</ReadView>
   </div> });
 }

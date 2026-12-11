@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import '@testing-library/jest-dom/vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Cpu } from 'lucide-react';
 import { groupId, spaceId, type ActionResponse, type ApiResponse, type MenuAction, type RoundWorkspace } from '@ap/contracts';
@@ -35,11 +36,18 @@ function RoutedLifecycle() {
   const { route } = usePlatform();
   return <LifecyclePage params={route?.params ?? {}} />;
 }
+function ScopeControls() {
+  const { global, scope, setGlobal } = usePlatform();
+  return <>
+    <span>{global.scopeId} {scope.status}</span>
+    <button type="button" onClick={() => setGlobal({ scopeId: 'OTHER' })}>Change Scope</button>
+  </>;
+}
 let restore: (() => void) | undefined;
 afterEach(() => { cleanup(); restore?.(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
-function mount({ key = modelId, project = true, round = true, refused = false, fail = -1, unknown = false, expired = false, workspace = false, rejectUpload }: {
-  key?: string; project?: boolean; round?: boolean; refused?: boolean | string; fail?: number; unknown?: boolean; expired?: boolean; workspace?: boolean; rejectUpload?: string;
+function mount({ key = modelId, project = true, round = true, refused = false, fail = -1, unknown = false, expired = false, workspace = false, startLogRefusal, existingProject = false, scoped = false }: {
+  key?: string; project?: boolean; round?: boolean; refused?: boolean | string; fail?: number; unknown?: boolean; expired?: boolean; workspace?: boolean; startLogRefusal?: string; existingProject?: boolean; scoped?: boolean;
 } = {}) {
   vi.stubGlobal('localStorage', memoryStorage());
   vi.stubGlobal('sessionStorage', memoryStorage());
@@ -47,15 +55,28 @@ function mount({ key = modelId, project = true, round = true, refused = false, f
   const actions: MenuAction[] = [];
   const listeners = new Set<() => void>();
   const permissions = ['platform:view' as const, ...(project ? [PROJECT_MANAGE] : []), ...(round ? [ROUND_MANAGE] : [])];
-  let session = testSession(permissions, { user: { id: ownerId, name: '한지우' } });
-  let existing = false;
+  const scopes = scoped ? ['MEM', 'OTHER'].map(id => ({ id, label: id, grantedRooms: 1, totalRooms: 1 })) : [];
+  let session = testSession(permissions, { user: { id: ownerId, name: '한지우' }, scopes });
+  let modelReadBarrier: Promise<void> | undefined;
+  let scopeBarrier: Promise<void> | undefined;
+  let existing = existingProject;
+  const modelReads: boolean[] = [];
+  let committedCreateKey: string | undefined;
   let expireLogs = false;
   const refusalCode = typeof refused === 'string' ? refused : 'not_unlinked';
   const adapter = testAdapter({
     session: () => session,
     subscribe: listener => { listeners.add(listener); return () => listeners.delete(listener); },
+    validateScope: async () => {
+      if (scopeBarrier) await scopeBarrier;
+      return { status: 'valid', grantedRooms: [] };
+    },
     menuQuery: async req => {
-      if (req.endpoint === 'logLifecycle.models') return ok({ rows: [{ ...model, project: existing ? { projectId, stage: 'registered', latestRound: null } : null }], total: 1 });
+      if (req.endpoint === 'logLifecycle.models') {
+        if (modelReadBarrier) await modelReadBarrier;
+        modelReads.push(existing);
+        return ok({ rows: [{ ...model, project: existing ? { projectId, stage: 'registered', latestRound: null } : null }], total: 1 });
+      }
       if (req.endpoint === 'logLifecycle.roundWorkspace') return ok({
         project: { id: projectId, modelId, model: { code: model.code, name: model.name, vendorName: model.vendorName },
           kind: 'new', stage: 'registered', softwareId: null, softwareLabel: null, owner: { id: ownerId, displayName: '한지우' },
@@ -71,31 +92,45 @@ function mount({ key = modelId, project = true, round = true, refused = false, f
       return ok(null);
     },
     uploadFile: async file => ({
-      ...(file.name === rejectUpload ? invalid(['file'], 'unsupported_type') : saved(null)),
+      ...saved(null),
       data: { id: logIds[logNames.indexOf(file.name)] ?? modelId, name: file.name, size: 1, mimeType: 'application/gzip' },
     }),
     menuAction: async action => {
       const step = steps.indexOf(action.action);
       const tried = actions.some(previous => previous.action === action.action);
       actions.push(action);
+      if (step === 0 && committedCreateKey && action.idempotencyKey === committedCreateKey) return { ...saved({ projectId }), replayed: true };
       if (step === 0 && existing) return invalid(['modelId'], 'open_project_exists');
       if (step === fail && !tried) {
-        if (unknown) throw new Error('simulated lost response');
+        if (unknown) {
+          if (step === 0) {
+            existing = true;
+            committedCreateKey = action.idempotencyKey;
+          }
+          throw new Error('simulated lost response');
+        }
         return expired ? invalid(['attachmentIds', '0'], 'invalid') : invalid([], 'malformed');
       }
       if (step === 0) { existing = true; return saved({ projectId }); }
       if (step === 1) return saved({ attachmentIds: [modelId] });
+      if (step === 2 && startLogRefusal) return invalid(['logUploads', 'attachmentIds', '0'], startLogRefusal);
       if (step === 2) return saved({ roundId, seq: 1 });
       return saved({ requestId: modelId, version: '1' });
     },
   });
-  window.history.replaceState(null, '', workspace ? `/logDev/log-model-project/${projectId}?v=1` : `/logDev/log-models?v=1${key ? `&register=${key}` : ''}`);
-  render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry} savedViews={createFakeSavedViewStore()}><RoutedLifecycle /></PlatformProvider></I18nProvider>);
+  window.history.replaceState(null, '', workspace ? `/logDev/log-model-project/${projectId}?v=1` : `/logDev/log-models?v=1${key ? `&register=${key}` : ''}${scoped ? '&scopeId=MEM' : ''}`);
+  render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry} savedViews={createFakeSavedViewStore()}>
+    {scoped && <ScopeControls />}<RoutedLifecycle />
+  </PlatformProvider></I18nProvider>);
   return {
-    actions,
-    refresh: ({ expire = false, revokeRound = false } = {}) => act(() => {
+    actions, modelReads,
+    refresh: ({ expire = false, revokeRound = false, userId = ownerId, modelRead, scopeValidation }: {
+      expire?: boolean; revokeRound?: boolean; userId?: string; modelRead?: Promise<void>; scopeValidation?: Promise<void>;
+    } = {}) => act(() => {
       expireLogs = expire;
-      session = testSession(revokeRound ? permissions.filter(permission => permission !== ROUND_MANAGE) : permissions, { user: { id: ownerId, name: '한지우' } });
+      modelReadBarrier = modelRead;
+      scopeBarrier = scopeValidation;
+      session = testSession(revokeRound ? permissions.filter(permission => permission !== ROUND_MANAGE) : permissions, { user: { id: userId, name: '한지우' }, scopes });
       listeners.forEach(listener => listener());
     }),
   };
@@ -128,6 +163,31 @@ it('opens the wizard from the model row and encodes its UUID', async () => {
   fireEvent.click(await screen.findByRole('button', { name: '개발 건 만들기' }));
   expect(await ready()).toBeVisible();
   expect(new URLSearchParams(location.search).get('register')).toBe(modelId);
+});
+
+it('focuses the wizard title after Enter on the model row action', async () => {
+  mount({ key: '' });
+  const action = await screen.findByRole('button', { name: '개발 건 만들기' });
+  action.focus();
+  await userEvent.keyboard('{Enter}');
+  expect(await screen.findByRole('heading', { level: 1, name: '등록 마법사' })).toHaveFocus();
+});
+
+it('focuses the list title after cancelling from the wizard', async () => {
+  mount();
+  await ready();
+  button('취소').focus();
+  click('취소');
+  expect(await screen.findByRole('heading', { level: 1 })).toHaveFocus();
+  expect(new URLSearchParams(location.search).has('register')).toBe(false);
+});
+
+it('focuses the workspace title after successful registration', async () => {
+  mount();
+  await review();
+  button('등록').focus();
+  click('등록');
+  expect(await screen.findByRole('heading', { level: 1, name: 'MODEL-A · 개발 건' })).toHaveFocus();
 });
 
 it('warns for a malformed registration page key', async () => {
@@ -214,7 +274,7 @@ it('shows the expired material by file after a generation remount', async () => 
   expect(actions.map(action => action.action)).toEqual(steps.slice(0, 2));
 });
 
-it('restores only input after a partial success, then links the existing workspace on refusal', async () => {
+it('restores only input after a partial success and links the existing workspace immediately', async () => {
   const { actions, refresh } = mount({ fail: 1 });
   await ready();
   click('+7일');
@@ -225,12 +285,39 @@ it('restores only input after a partial success, then links the existing workspa
   refresh();
   expect(await ready()).toHaveValue(date);
   expect(await screen.findByText('파일 1')).toBeVisible();
-  click('다음');
-  click('로그 없이 등록');
-  click('등록');
-  expect(await screen.findByText('이미 진행 중인 개발 건이 있습니다')).toBeVisible();
   expect(screen.getByRole('link', { name: '작업 공간 열기' })).toHaveAttribute('href', expect.stringContaining(projectId));
-  expect(actions.map(action => action.action)).toEqual([...steps.slice(0, 2), steps[0]]);
+  expect(actions.map(action => action.action)).toEqual(steps.slice(0, 2));
+});
+
+it('links the existing workspace on every step and prevents another create', async () => {
+  const { actions } = mount({ existingProject: true });
+  await ready();
+  const expectWorkspace = () => {
+    expect(screen.getByRole('alert')).toHaveTextContent('이미 진행 중인 개발 건이 있습니다');
+    expect(screen.getByRole('link', { name: '작업 공간 열기' })).toHaveAttribute('href', expect.stringContaining(projectId));
+  };
+  expectWorkspace();
+  click('다음');
+  expectWorkspace();
+  click('로그 없이 등록');
+  expectWorkspace();
+  expect(button('등록')).toBeDisabled();
+  click('등록');
+  expect(actions).toEqual([]);
+});
+
+it('replays an unknown create with its original key after the model refetch shows the project', async () => {
+  const { actions, modelReads } = mount({ fail: 0, unknown: true });
+  await review();
+  click('등록');
+  await screen.findByRole('alert');
+  await waitFor(() => expect(modelReads).toContain(true));
+  expect(button('다시 시도')).toBeEnabled();
+  click('다시 시도');
+  await waitFor(() => expect(location.pathname).toContain(projectId));
+  expect(actions.map(action => action.action)).toEqual([steps[0], steps[0]]);
+  expect(actions[0]?.idempotencyKey).toEqual(expect.any(String));
+  expect(actions[1]?.idempotencyKey).toBe(actions[0]?.idempotencyKey);
 });
 
 it('discards input on full success', async () => {
@@ -243,6 +330,45 @@ it('discards input on full success', async () => {
   act(() => window.history.back());
   await ready();
   refresh();
+  expect(await ready()).toHaveValue('');
+});
+
+it('restores a scoped draft after a same-user refresh and a fresh model answer', async () => {
+  const { refresh } = mount({ scoped: true });
+  await screen.findByText('MEM valid');
+  const input = await ready() as HTMLInputElement;
+  click('+7일');
+  const date = input.value;
+  expect(date).not.toBe('');
+
+  let finishModelRead!: () => void;
+  const modelRead = new Promise<void>(resolve => { finishModelRead = resolve; });
+  let finishScopeValidation!: () => void;
+  const scopeValidation = new Promise<void>(resolve => { finishScopeValidation = resolve; });
+  refresh({ modelRead, scopeValidation });
+  expect(screen.getByText('MEM validating')).toBeVisible();
+  expect(screen.queryByLabelText('목표일')).toBeNull();
+  finishModelRead();
+  expect(await ready()).toHaveValue(date);
+
+  await act(async () => finishScopeValidation());
+  expect(await screen.findByText('MEM valid')).toBeVisible();
+  expect(await ready()).toHaveValue(date);
+});
+
+it.each(['Scope', 'user'] as const)('clears a scoped draft when the %s changes', async boundary => {
+  const { refresh } = mount({ scoped: true });
+  await screen.findByText('MEM valid');
+  const input = await ready();
+  click('+7일');
+  expect(input).not.toHaveValue('');
+  if (boundary === 'Scope') {
+    click('Change Scope');
+    await screen.findByText('OTHER valid');
+  } else {
+    refresh({ userId: modelId });
+    await screen.findByText('MEM valid');
+  }
   expect(await ready()).toHaveValue('');
 });
 
@@ -281,13 +407,13 @@ it('disables start for staged material when round management is revoked', async 
   expect(actions).toEqual([]);
 });
 
-it('keeps focus on the corresponding action across forward and back navigation', async () => {
+it('keeps focus on an available action and otherwise focuses the step heading', async () => {
   mount();
   await ready();
   const next = button('다음');
   next.focus();
   click('다음');
-  expect(document.activeElement).toBe(button('로그 없이 등록'));
+  expect(screen.getByRole('heading', { level: 2, name: '첫 차수 로그' })).toHaveFocus();
   const announcement = screen.getByText('첫 차수 로그', { selector: '[role="status"][aria-live="polite"]' });
 
   pick('.gz,.zip', logNames.slice(0, 1));
@@ -304,8 +430,26 @@ it('keeps focus on the corresponding action across forward and back navigation',
   expect(document.activeElement).toBe(back);
   expect(announcement).toHaveTextContent('첫 차수 로그');
   click('이전');
-  expect(document.activeElement).toBe(next);
+  expect(screen.getByRole('heading', { level: 2, name: '모델 정보·자료' })).toHaveFocus();
   expect(announcement).toHaveTextContent('모델 정보·자료');
+});
+
+it('focuses the step heading when Enter submits the target date', async () => {
+  mount();
+  const input = await ready();
+  click('+7일');
+  input.focus();
+  await userEvent.keyboard('{Enter}');
+  expect(screen.getByRole('heading', { level: 2, name: '첫 차수 로그' })).toHaveFocus();
+});
+
+it('focuses the step heading when the skip logs action disappears', async () => {
+  mount();
+  await ready();
+  click('다음');
+  button('로그 없이 등록').focus();
+  click('로그 없이 등록');
+  expect(screen.getByRole('heading', { level: 2, name: '시작' })).toHaveFocus();
 });
 
 it('bounds the accepted list of 24 receipts and keeps refused files outside it', async () => {
@@ -316,11 +460,18 @@ it('bounds the accepted list of 24 receipts and keeps refused files outside it',
   const list = await screen.findByRole('list', { name: '선택한 파일 24개' });
   expect(list).toHaveClass('max-h-40', 'overflow-y-auto');
   expect(within(list).getAllByRole('listitem').map(item => item.textContent)).toEqual(logNames);
+  const dropZone = screen.getByRole('group', { name: '받은 로그 또는 폴더 끌어 놓기' });
+  within(dropZone).getByRole('button', { name: '파일 선택' }).focus();
+  await userEvent.tab();
+  expect(list).toHaveFocus();
 
   pick('.gz,.zip', [...logNames.slice(0, 23), 'refused.txt']);
   const refusal = await screen.findByText('refused.txt');
   expect(refusal.closest('.max-h-40.overflow-y-auto')).toBeNull();
   expect(list).not.toBeInTheDocument();
+  expect(screen.getAllByText('파일 24개를 올리지 않았습니다.').some(element => !element.closest('.sr-only'))).toBe(true);
+  expect(button('다시 선택')).toBeEnabled();
+  expect(screen.queryByText(/파일이 거절되면 묶음 전체/)).not.toBeInTheDocument();
 });
 
 it('explains the disabled next action while no logs are selected', async () => {
@@ -329,18 +480,6 @@ it('explains the disabled next action while no logs are selected', async () => {
   click('다음');
   expect(button('다음')).toBeDisabled();
   expect(button('다음')).toHaveAccessibleDescription('로그를 선택하세요. 건너뛰려면 «로그 없이 등록»을 누르세요.');
-});
-
-it.each(['local', 'upload'] as const)('explains how to replace a batch refused during %s', async where => {
-  const refusedFile = where === 'local' ? 'refused.txt' : 'refused.gz';
-  mount({ rejectUpload: refusedFile });
-  await ready();
-  click('다음');
-  pick('.gz,.zip', [refusedFile, logNames[0]!]);
-  const alert = await screen.findByRole('alert');
-  const hint = screen.getByText('파일이 거절되면 묶음 전체(파일 2개)를 다시 선택해야 합니다. 거절된 파일은 빼 주세요.');
-  expect(hint.previousElementSibling).toContainElement(alert);
-  expect(hint).toHaveClass('hidden', 'peer-has-[[role=alert]]:block');
 });
 
 it('reports the whole batch size and recovery after archive inspection refuses one file', async () => {
@@ -356,7 +495,9 @@ it('reports the whole batch size and recovery after archive inspection refuses o
 describe.each(['wizard', 'workspace'] as const)('%s archive inspection', surface => {
   it.each([
     ['log_total_too_large', '차수 로그 한도 초과'],
-    ['not_unlinked', '압축 파일 거절'],
+    ['not_unlinked', '이미 연결된 파일입니다.'],
+    ['not_found', '올린 파일을 사용할 수 없습니다. 다시 올려 주세요.'],
+    ['unknown_code', '압축 파일 거절'],
   ] as const)('shows the shared reason for %s', async (code, reason) => {
     const workspace = surface === 'workspace';
     mount({ refused: code, workspace });
@@ -368,6 +509,15 @@ describe.each(['wizard', 'workspace'] as const)('%s archive inspection', surface
     pick('.gz,.zip', logNames.slice(0, 2));
     expect(await screen.findByText(`${logNames[1]} · ${reason}`)).toBeVisible();
   });
+});
+
+it('shows the shared reason when a staged log expires during start', async () => {
+  mount({ startLogRefusal: 'not_found' });
+  await review({ logs: true });
+  click('등록하고 자동 검증 시작');
+  expect(await screen.findByRole('alert')).toHaveTextContent(
+    `${logNames[0]} · 올린 파일을 사용할 수 없습니다. 다시 올려 주세요.`,
+  );
 });
 
 it.each([false, true])('summarizes development kind and target date (set=%s)', async setDate => {

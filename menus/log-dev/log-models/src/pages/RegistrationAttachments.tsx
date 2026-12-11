@@ -1,4 +1,3 @@
-import type { FileAttachRejection } from '@ap/components';
 import { formatNumber, isUuid, ROUND_LOG_MAX_FILES, type UploadedFile } from '@ap/contracts';
 import { useI18n, useMenuFetch } from '@ap/kernel';
 import { Button } from '@ap/ui';
@@ -7,15 +6,13 @@ import { PROJECT_MATERIALS_PER_ATTACH, PROJECT_MATERIAL_UPLOAD_PROFILE, roundLog
 import { WorkspaceUpload } from './WorkspaceUpload';
 import { WORKSPACE_LOG_EXTENSIONS } from './WorkspaceLogs';
 import { WORKSPACE_MATERIAL_EXTENSIONS } from './WorkspaceMaterials';
-import { archiveRefusalText, workspaceFilesText as filesText } from './workspace-files.messages';
+import { fileRefusalText, workspaceFilesText as filesText, type AttachmentKind } from './workspace-files.messages';
 import { registrationText as text } from './registration.messages';
 
 type Refusal = { index: number; code: string };
-type AttachmentKind = 'documents' | 'logs';
 type BatchState =
   | { status: 'ready'; count: number }
-  | { status: 'unchecked' | 'checking' | 'failed' }
-  | { status: 'uploading'; selected: number }
+  | { status: 'unchecked' | 'checking' | 'failed' | 'uploading' }
   | { status: 'refused'; rows: Refusal[]; selected: number };
 
 export function useRegistrationBatch(ids: string[], setIds: (ids: string[]) => void, kind: AttachmentKind) {
@@ -73,12 +70,11 @@ export function useRegistrationBatch(ids: string[], setIds: (ids: string[]) => v
     label, reset, onReady, count: state.status === 'ready' ? state.count : 0, checking: status === 'checking',
     blocked: status === 'uploading' || status === 'checking' || status === 'failed' || status === 'refused',
     validate: () => ids.length && status === 'unchecked' && kind === 'logs' ? inspectLogs(ids) : Promise.resolve(true),
-    onSelection: (files: File[], rejected: FileAttachRejection[]) => {
+    onSelection: () => {
       setIds([]);
       setNames([]);
-      setState({ status: 'uploading', selected: files.length + rejected.length });
+      setState({ status: 'uploading' });
     },
-    rowAlertHint: state.status === 'uploading' ? text.uploadRefusalHint(formatNumber(state.selected, lang)) : undefined,
     notice: state.status === 'refused' ? <FileRefusals rows={state.rows} label={label} kind={kind}
       summary={tx(text.inspectionRefused(formatNumber(state.selected, lang)))} />
       : status === 'failed' && <p role="alert" className="text-xs text-text-danger-label">{tx(filesText.batchFailed)}</p>,
@@ -97,7 +93,7 @@ export function RegistrationAttachments({ kind, ids, batch, locked, reason }: {
       label={logs ? filesText.logDrop : filesText.materialDrop}
       limit={logs ? ROUND_LOG_MAX_FILES : PROJECT_MATERIALS_PER_ATTACH}
       {...(!logs ? { hint: filesText.materialHint } : {})} pending={batch.checking} disabled={locked} reason={reason}
-      notice={batch.notice} rowAlertHint={batch.rowAlertHint} onSelection={batch.onSelection} onReady={batch.onReady} onReset={batch.reset} />
+      notice={batch.notice} onSelection={batch.onSelection} onReady={batch.onReady} onReset={batch.reset} />
     {!batch.notice && ids.length > 0 && <>
       <div className="grid gap-1">
         <p id={listLabelId} className="t-caption text-text-secondary">{tx(text.selectedFiles(formatNumber(ids.length, lang)))}</p>
@@ -115,13 +111,7 @@ export function FileRefusals({ rows, label, kind, summary }: { rows: Refusal[]; 
   return <div role="alert" className="grid gap-1 text-sm text-text-danger-label">
     {summary && <p>{summary}</p>}
     <ul className="grid gap-1">{rows.map(({ index, code }) =>
-      <li key={index}>{label(index)} · {tx(fileReason(kind, code))}</li>
+      <li key={index}>{label(index)} · {tx(fileRefusalText(kind, code))}</li>
     )}</ul>
   </div>;
-}
-
-function fileReason(kind: AttachmentKind, code: string) {
-  if (kind === 'logs') return archiveRefusalText(code);
-  if (Object.hasOwn(text.fileReasons, code)) return text.fileReasons[code as keyof typeof text.fileReasons];
-  return text.fileReasons.invalid;
 }
