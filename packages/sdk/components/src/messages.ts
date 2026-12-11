@@ -26,6 +26,7 @@ export const COMPONENTS_MESSAGES = {
   fileAttachTooLarge: { ko: '{limit}를 넘는 파일은 올릴 수 없습니다.', en: 'Files over {limit} cannot be uploaded.' },
   fileAttachWrongType: { ko: '올릴 수 있는 파일 형식은 {extensions}입니다.', en: 'Accepted file types: {extensions}.' },
   fileAttachFormatRefused: { ko: '이 형식의 파일은 올릴 수 없습니다. 다른 형식으로 저장한 파일을 골라 올리세요.', en: 'Files in this format cannot be uploaded. Save the file in another format, then pick it again.' },
+  fileAttachArchiveRefused: { ko: '이 압축 파일을 올릴 수 없습니다. 다른 파일을 선택하세요.', en: 'This archive cannot be uploaded. Select a different file.' },
   fileAttachWrongContent: { ko: '파일 내용이 형식과 맞지 않습니다. CSV·텍스트는 UTF-8로, Excel 파일은 .xlsx 통합 문서로 새로 저장한 뒤 다시 골라 올리세요.', en: 'The file content does not match its format. Save a new copy (CSV or text as UTF-8, Excel as an .xlsx workbook), then pick it again.' },
   fileAttachBadName: { ko: '이 파일 이름은 쓸 수 없습니다. 이름을 바꾼 뒤 다시 골라 올리세요.', en: 'This file name cannot be used. Rename the file, then pick it again.' },
   fileAttachRelogin: { ko: '다시 로그인한 뒤 파일을 다시 골라 올리세요.', en: 'Sign in again, then pick the file again to upload it.' },

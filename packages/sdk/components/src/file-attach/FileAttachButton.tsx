@@ -1,4 +1,4 @@
-import { randomUuidV4, UPLOAD_FILE_MAX_BYTES_BY_PROFILE, UPLOAD_RELOGIN_REQUIRED, type ActionResponse, type PlatformAdapter, type Text, type UploadedFile, type UploadFileProfile } from '@ap/contracts';
+import { LOG_ARCHIVE_REFUSALS, randomUuidV4, UPLOAD_FILE_MAX_BYTES_BY_PROFILE, UPLOAD_RELOGIN_REQUIRED, type ActionResponse, type PlatformAdapter, type Text, type UploadedFile, type UploadFileProfile } from '@ap/contracts';
 import { formatFileSize, useI18n, useMessages } from '@ap/kernel';
 import { useHostPlatform, useScreenIdentity } from '@ap/kernel/host';
 import { Button, cn, ProgressMeter } from '@ap/ui';
@@ -53,7 +53,7 @@ type UploadFailureReason = 'relogin' | 'upload';
 type LocalRefusal =
   | { reason: 'size' | 'count'; limit: number }
   | { reason: 'type'; extensions: string };
-type ServerRefusal = 'profile-size' | 'format' | 'content' | 'name';
+type ServerRefusal = 'profile-size' | 'format' | 'content' | 'name' | 'archive';
 type Refusal = LocalRefusal | { reason: ServerRefusal };
 type PickedFile = { id: string; file: File };
 type UploadRow = PickedFile & (
@@ -78,6 +78,7 @@ type DropStatus = 'reading' | { batch: number; accepted: number; rejected: numbe
 const FILE_REFUSALS: Readonly<Record<string, ServerRefusal>> = {
   too_large: 'profile-size', unsupported_type: 'format', type_mismatch: 'content', invalid_filename: 'name',
 };
+const ARCHIVE_REFUSALS = new Set<string>(LOG_ARCHIVE_REFUSALS);
 
 const BYTES_PER_MIB = 1024 ** 2;
 const BYTES_PER_GIB = 1024 ** 3;
@@ -91,7 +92,11 @@ function formatOversizeFile(bytes: number): string {
 
 function fileRefusal(response: ActionResponse<UploadedFile>): ServerRefusal | undefined {
   if (response.outcome !== 'invalid') return undefined;
-  for (const { path, code } of response.fieldErrors) if (path[0] === 'file' && Object.hasOwn(FILE_REFUSALS, code)) return FILE_REFUSALS[code];
+  for (const { path, code } of response.fieldErrors) {
+    if (path[0] !== 'file') continue;
+    if (Object.hasOwn(FILE_REFUSALS, code)) return FILE_REFUSALS[code];
+    if (ARCHIVE_REFUSALS.has(code)) return 'archive';
+  }
   return undefined;
 }
 
@@ -160,8 +165,8 @@ function FileUploadSession({
   if (!canPick && dragOver) setDragOver(false);
 
   const rowId = (id: string) => `${baseId}-${id}`;
-  const refusalMessages: Record<'format' | 'content' | 'name', keyof typeof COMPONENTS_MESSAGES> = {
-    format: 'fileAttachFormatRefused', content: 'fileAttachWrongContent', name: 'fileAttachBadName',
+  const refusalMessages: Record<Exclude<ServerRefusal, 'profile-size'>, keyof typeof COMPONENTS_MESSAGES> = {
+    format: 'fileAttachFormatRefused', content: 'fileAttachWrongContent', name: 'fileAttachBadName', archive: 'fileAttachArchiveRefused',
   };
   const refusalMessage = (refusal: Refusal) => {
     const { reason } = refusal;

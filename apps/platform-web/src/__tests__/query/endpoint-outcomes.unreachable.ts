@@ -45,11 +45,15 @@ export const unreachableEndpointGroups = [
     ids: ['logLifecycle.roundLogEntryPreview'],
   },
   {
-    reason: 'Project materials and received Round log reads are covered by server conformance. The workspace requests them only after the read names a Round or material, which the default sample does not.',
-    ids: ['logLifecycle.projectMaterials', 'logLifecycle.roundLogFiles', 'logLifecycle.roundLogInspect'],
+    reason: 'The workspace reads project materials and received Round log rows inside roundWorkspace. Server conformance covers the standalone reads.',
+    ids: ['logLifecycle.projectMaterials', 'logLifecycle.roundLogFiles'],
   },
   {
-    reason: 'The 개발 건 screen reads its Rounds through the workspace read (#3933 g1). The Round list read stays for API clients and is covered by server conformance.',
+    reason: 'Archive inspection runs after uploading received logs, an interaction outside the default survey walk.',
+    ids: ['logLifecycle.roundLogInspect'],
+  },
+  {
+    reason: 'Request registration reads Rounds after a project is picked, and opening a readable issue detail also reads Rounds. The default survey walk skips both interactions.',
     ids: ['logLifecycle.rounds'],
   },
   {

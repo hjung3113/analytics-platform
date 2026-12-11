@@ -784,6 +784,46 @@ describe('atomic attachment selection', () => {
     expect(onBatchUploaded).not.toHaveBeenCalled();
   });
 
+  it('ends an attachment batch on an invalid archive and unlocks the picker', async () => {
+    const onBatchUploaded = vi.fn();
+    const refusal = pendingUpload();
+    const sibling = pendingUpload();
+    const uploadFile = vi.fn().mockReturnValueOnce(refusal.promise).mockReturnValueOnce(sibling.promise);
+    renderWithPorts(
+      <FileAttachButton profile="log-archive" accept={['.zip']} dropZone={{ onBatchUploaded }}>
+        {({ button, rows }) => <section aria-label="첨부">
+          <header data-testid="attachment-header">{button}</header>
+          {rows}
+        </section>}
+      </FileAttachButton>,
+      { uploadFile },
+    );
+    pick(new File(['damaged'], 'damaged.zip'), new File(['pending'], 'sibling.zip'));
+    await waitFor(() => expect(uploadFile).toHaveBeenCalledTimes(2));
+    const signal = uploadFile.mock.calls[1]![1] as AbortSignal;
+    expect(signal.aborted).toBe(false);
+    const selectFiles = screen.getByRole('button', { name: '파일 선택' });
+    const openPicker = vi.spyOn(picker(), 'click');
+    expect(selectFiles).toHaveAttribute('aria-disabled', 'true');
+    fireEvent.click(selectFiles);
+    expect(openPicker).not.toHaveBeenCalled();
+
+    await act(async () => refusal.resolve({ ...success, outcome: 'invalid', data: null,
+      fieldErrors: [{ path: ['file'], code: 'invalid_archive' }] }));
+
+    expect(signal.aborted).toBe(true);
+    const status = screen.getByRole('status');
+    const notice = '나머지 파일 1개를 올리지 않았습니다.';
+    expect(status).toHaveTextContent(notice);
+    expect(screen.getAllByText(notice).find(element => !status.contains(element))).toBeVisible();
+    expect(screen.queryByRole('button', { name: '다시 시도' })).toBeNull();
+    expect(selectFiles).not.toHaveAttribute('aria-disabled', 'true');
+    fireEvent.click(selectFiles);
+    expect(openPicker).toHaveBeenCalledTimes(1);
+    await act(async () => sibling.resolve(success));
+    expect(onBatchUploaded).not.toHaveBeenCalled();
+  });
+
   it('skips system metadata files inside dropped folders and checks loose files normally', async () => {
     const onBatchUploaded = vi.fn();
     const uploadFile = vi.fn().mockResolvedValue(success);

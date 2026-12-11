@@ -51,14 +51,15 @@ let extraRead: ((q: MenuQuery<Record<string, unknown>>) => ApiResponse<never> | 
 /** The mounted screen's live language switch (the reader changing language on the open screen). */
 let switchLanguage: (lang: 'ko' | 'en') => void = () => { throw new Error('No screen mounted'); };
 function LanguageProbe() { switchLanguage = useI18n().setLang; return null; }
-function mount(search = '', count = 1, route = 'round', extra: (typeof ISSUE_CONTRIBUTE)[] | NonNullable<typeof extraRead> = [], options: { projectId?: string; uploadFile?: NonNullable<Parameters<typeof testAdapter>[0]>['uploadFile'] } = {}) {
+function mount(search = '', count = 1, route = 'round', extra: (typeof ISSUE_CONTRIBUTE)[] | NonNullable<typeof extraRead> = [], options: { projectId?: string; uploadFile?: NonNullable<Parameters<typeof testAdapter>[0]>['uploadFile']; administerMaterials?: boolean } = {}) {
   const projectId = options.projectId ?? ID;
   const extraPermissions = Array.isArray(extra) ? extra : [];
   const override = typeof extra === 'function' ? extra : undefined;
   const queries: MenuQuery<Record<string, unknown>>[] = [];
   const sent: { request: MenuAction; resolve(value: ActionResponse<unknown>): void }[] = [];
   const listeners = new Set<() => void>();
-  const permissions = ['platform:view' as const, PROJECT_MANAGE, ROUND_MANAGE, GATE_DECIDE, ...extraPermissions];
+  const materialPermissions = options.administerMaterials ? ['console:access' as const] : [];
+  const permissions = ['platform:view' as const, PROJECT_MANAGE, ROUND_MANAGE, GATE_DECIDE, ...extraPermissions, ...materialPermissions];
   let session = testSession(permissions, { user: { id: ID } });
   const adapter = testAdapter({ ...(options.uploadFile ? { uploadFile: options.uploadFile } : {}), session: () => session, subscribe: l => { listeners.add(l); return () => listeners.delete(l); }, menuQuery: async q => {
     queries.push(q as MenuQuery<Record<string, unknown>>);
@@ -2059,5 +2060,42 @@ describe('workspace project lifetime and evidence', () => {
     mount('', 0, 'project', projected, { uploadFile: file => Promise.resolve(reply(file)) });
     await waitFor(() => expect(text('문서·표·그림·PDF · 파일당 32 MB')).toBe(true));
     expect(element('input[accept*=".doc"]').getAttribute('accept')?.split(',')).toHaveLength(14);
+  });
+
+  function mountWithMaterial() {
+    return mount('', 0, 'project', q => q.endpoint === 'logLifecycle.roundWorkspace' ? ok({
+      ...data,
+      materials: { rows: [{ id: B, name: 'synthetic.pdf', sizeBytes: 1, mimeType: 'application/pdf', uploadedByActorId: ID, linkedAt: AT }] },
+    }) : undefined, { administerMaterials: true });
+  }
+
+  it('asks before discarding a material deletion reason on Escape', async () => {
+    const t = mountWithMaterial();
+    await waitFor(() => expect(button('synthetic.pdf 삭제')).toBeTruthy());
+    click(button('synthetic.pdf 삭제'));
+    const selector = '[role="dialog"] textarea';
+    change(selector, '중복 파일');
+    act(() => element(selector).dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+
+    const prompt = element('[role="alertdialog"]');
+    expect(prompt.textContent).toContain('작성 중인 내용을 버릴까요?');
+    click(button('계속 작성', prompt));
+    expect((element(selector) as HTMLTextAreaElement).value).toBe('중복 파일');
+    expect(t.sent).toHaveLength(0);
+  });
+
+  it('locks the material deletion reason while the write is pending', async () => {
+    const t = mountWithMaterial();
+    await waitFor(() => expect(button('synthetic.pdf 삭제')).toBeTruthy());
+    click(button('synthetic.pdf 삭제'));
+    const selector = '[role="dialog"] textarea';
+    change(selector, '중복 파일');
+    click(element('[role="dialog"] button[type="submit"]'));
+    await waitFor(() => expect(t.sent[0]?.request.action).toBe('logLifecycle.projectMaterialDelete'));
+
+    const field = element(selector) as HTMLTextAreaElement;
+    expect(field.readOnly || field.disabled).toBe(true);
+    await act(async () => respondOk(t.sent[0]!));
+    expect(document.querySelector(selector)).toBeNull();
   });
 });
