@@ -139,6 +139,35 @@ describe('BatchActionBar', () => {
     expect(run).not.toHaveBeenCalled();
   });
 
+  it('keeps the required reason and action together above the validation message', () => {
+    renderBar();
+    const field = screen.getByRole('textbox');
+    const button = screen.getByRole('button', { name: 'Revoke' });
+    const row = field.parentElement?.parentElement;
+    expect(row).toHaveClass('flex', 'items-center');
+    expect(row).toContainElement(button);
+    expect(field).toHaveClass('h-8');
+    expect(button).toHaveClass('h-8');
+
+    fireEvent.click(button);
+    expect(row).not.toContainElement(screen.getByText('사유를 입력해 주세요.'));
+  });
+
+  it('keeps focus on the next optional action while the reason is already visible', () => {
+    const run = vi.fn().mockResolvedValue(ok);
+    render(<BatchActionBar rows={rows} selectedIds={['0']} getRowId={row => row.id} getRowLabel={row => row.name}
+      actions={['Revoke', 'Remove'].map(label => ({ id: label, label, reason: 'optional', ...actionCallbacks(run) }))}
+      onRowsSucceeded={vi.fn()} />, { wrapper: I18nProvider });
+    fireEvent.click(screen.getByRole('button', { name: 'Revoke' }));
+    const reason = screen.getByRole('textbox');
+    const next = screen.getByRole('button', { name: 'Remove' });
+    next.focus();
+    fireEvent.click(next);
+    expect(screen.getByRole('textbox')).toBe(reason);
+    expect(next).toHaveFocus();
+    expect(run).not.toHaveBeenCalled();
+  });
+
   it('moves focus to the optional reason when a batch action reveals it', () => {
     const run = vi.fn().mockResolvedValue(ok);
     render(<BatchActionBar rows={rows} selectedIds={['0']} getRowId={row => row.id} getRowLabel={row => row.name}

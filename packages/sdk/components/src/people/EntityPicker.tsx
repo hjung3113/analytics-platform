@@ -50,6 +50,8 @@ export function NamedEntityPicker<T extends EntityOption>({
 }: PickerProps<T> & { placeholder: string }) {
   const { t } = useI18n();
   const message = useMessages(COMPONENTS_MESSAGES);
+  const generatedId = useId();
+  const fieldId = id ?? generatedId;
   const selectionId = useId();
   const [query, setQuery] = useState('');
   const searchQuery = disabled ? '' : query.trim();
@@ -92,16 +94,18 @@ export function NamedEntityPicker<T extends EntityOption>({
     {failed && <Button type="button" variant="secondary" size="sm" onClick={lookup.retry}>{t('retry')}</Button>}
   </div>;
 
-  return <FormField id={id} label={label} required={required} requiredMark="text" requiredText={message('pickerRequired')}
-    error={error} hint={hint} describedBy={value ? selectionId : undefined}>
+  const clear = value ? <Button type="button" variant="ghost" size="icon-sm" disabled={disabled}
+    className={insetClear ? 'absolute inset-y-0 end-1 my-auto' : undefined}
+    aria-label={message('pickerClear', { name: selectedName })}
+    onClick={event => {
+      if (insetClear) onChange(null);
+      event.currentTarget.ownerDocument.getElementById(fieldId)?.focus();
+      if (!insetClear) onChange(null);
+    }}><X className="size-4" aria-hidden /></Button> : null;
+
+  return <FormField id={fieldId} label={label} required={required} requiredMark="text" requiredText={message('pickerRequired')}
+    error={error} hint={hint} describedBy={value ? selectionId : undefined} action={insetClear ? undefined : clear ?? <></>}>
     {control => {
-      const clear = value ? <Button type="button" variant="ghost" size="icon-sm" disabled={disabled}
-        className={insetClear ? 'absolute inset-y-0 end-1 my-auto' : undefined}
-        aria-label={message('pickerClear', { name: selectedName })}
-        onClick={event => {
-          onChange(null);
-          event.currentTarget.ownerDocument.getElementById(control.id)?.focus();
-        }}><X className="size-4" aria-hidden /></Button> : null;
       const picker = <Combobox {...control} disabled={disabled} value={value?.id ?? null}
         className={insetClear && clear ? 'grid grid-cols-[minmax(0,1fr)_auto_calc(var(--spacing)*8)]' : undefined}
         options={options} onChange={selected => {
@@ -115,7 +119,7 @@ export function NamedEntityPicker<T extends EntityOption>({
         emptyText={message('svSearchEmpty')} emptyContent={status}
         loading={searching && lookup.status === 'loading'} />;
 
-      return <div className={insetClear ? 'relative' : 'grid grid-cols-[minmax(0,1fr)_auto] items-center gap-1.5'}>{picker}{clear}</div>;
+      return insetClear ? <div className="relative">{picker}{clear}</div> : picker;
     }}
   </FormField>;
 }

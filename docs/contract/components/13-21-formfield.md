@@ -2,7 +2,7 @@
 
 - `@ap/ui`의 `FormField({ label, required?, showRequiredMark?, requiredMark?, requiredText?, tip?, action?, hint?, error?, errorRole?, id?, describedBy?, className?, children })`. `children`은 렌더 함수이고 `control`(`id`·`aria-describedby`·`aria-invalid`·`aria-required`)을 라벨 가능한 입력 **하나**에 펼친다(`<Input {...control} />`). `id` 기본값은 `useId()`이고 `describedBy`는 도움말·오류 id 뒤에 붙는다. 한 필드에 입력이 여럿이면 `FormField`를 나눈다.
 - 순서는 라벨 → 입력 → 도움말 → 오류, 간격 6px. 라벨은 `FieldLabel`(필수 `*`, 선택 `tip`). 도움말(`text-xs text-text-muted`)은 **항상 보이고** 오류가 나도 남는다. 오류(`text-xs text-text-danger-label`)는 그 아래에 더하고 문구는 `break-keep`이다.
-- 입력 옆에 놓는 버튼은 `action?: ReactNode`로 전달한다. 라벨 아래 한 줄에서 입력과 버튼의 높이 중심을 맞추고 8px 간격을 둔다. 입력 쪽이 남는 폭을 쓰고 버튼 쪽은 줄어들지 않는다. 도움말과 오류는 이 줄 아래에 놓인다. `action`을 생략하면 기존 입력 배치를 쓴다.
+- 입력 옆에 놓는 버튼은 `action?: ReactNode`로 전달한다. 라벨 아래 한 줄에서 입력과 버튼의 높이 중심을 맞추고 8px 간격을 둔다. 입력 쪽이 남는 폭을 쓰고 버튼 쪽은 줄어들지 않는다. 도움말과 오류는 이 줄 아래에 놓인다. `action`을 생략하면 기존 입력 배치를 쓴다. 버튼을 조건부로 표시하면서 입력 노드와 포커스를 유지하려면 버튼 대신 빈 Fragment(`<></>`)를 전달한다. 빈 버튼 칸은 공간을 차지하지 않는다.
 - `aria-describedby`는 도움말 id, 오류 id, `describedBy` 순서이며 있는 것만 넣는다. `aria-invalid`는 오류가 있을 때만, `aria-required`는 `required`일 때만 입력에 닿는다. `Combobox`는 트리거 button에 둘 다 전달하고, `MultiCombobox`는 `aria-required`를 button에 넘기지 않는다.
 - 오류에는 기본적으로 `role="alert"`·`aria-live`를 쓰지 않는다. 여러 필드가 한꺼번에 오류를 내므로 필드마다 알리지 않는다(§26/§19 한 알림자). 한 필드에 대한 서버 거절을 즉시 알려야 할 때만 `errorRole="alert"`을 선택적으로 쓴다. 호출하는 쪽은 제출하거나 칸을 벗어날 때 `error`를 넣고(글자마다 넣지 않는다), 제출이 막히면 첫 잘못된 입력으로 포커스를 옮긴다.
 - 오류 테두리는 각 입력이 칠한다: `Input`·`Textarea`·`SelectTrigger`·`Combobox` 트리거는 `aria-invalid:border-accent-danger`, `MultiCombobox`는 바깥 div의 `has-[[aria-invalid=true]]:border-accent-danger`. 감싸개는 테두리를 칠하지 않는다.

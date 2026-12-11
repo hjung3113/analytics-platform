@@ -110,6 +110,7 @@ export function BatchActionBar<Row, Request>({
   const t = useMessages(messages);
   const reasonId = useId();
   const reasonInput = useRef<HTMLInputElement>(null);
+  const focusOnReveal = useRef(false);
   const activeRun = useRef<ActiveRun<Request> | null>(null);
   const [confirmations, setConfirmations] = useState<ConfirmationLedger<Request>>(() => new Map());
   const [draft, setDraft] = useState<{ actionId: string; reason: string; showReasonError?: boolean } | null>(null);
@@ -119,7 +120,6 @@ export function BatchActionBar<Row, Request>({
   const action = actions.length === 1 ? actions[0] : actions.find(item => item.id === draft?.actionId);
   const reason = draft?.actionId === action?.id ? draft?.reason ?? '' : '';
   const reasonError = action?.reason === 'required' && draft?.actionId === action.id && draft.showReasonError && !reason.trim();
-  const focusReason = reasonError || (actions.length > 1 && action?.reason === 'optional' && draft?.actionId === action.id);
   const byId = new Map(rows.map(row => [getRowId(row), row]));
   const selection = new Map(selectedIds.map(id => {
     const row = byId.get(id);
@@ -145,7 +145,10 @@ export function BatchActionBar<Row, Request>({
     const { succeeded, failures } = summarize(active.wait.records);
     if (succeeded > 0 || failures.length > 0) active.onLeaveDuringWait(succeeded, failures);
   }, []);
-  useLayoutEffect(() => { if (focusReason) reasonInput.current?.focus(); }, [focusReason, action?.id]);
+  useLayoutEffect(() => {
+    if (reasonError || focusOnReveal.current) reasonInput.current?.focus();
+    focusOnReveal.current = false;
+  }, [reasonError, action?.id]);
 
   function press(target: BatchAction<Row, Request>) {
     const current = target.id === action?.id;
@@ -154,8 +157,11 @@ export function BatchActionBar<Row, Request>({
       else setDraft({ actionId: target.id, reason: current ? reason : '', showReasonError: true });
       return;
     }
-    if (target.reason === 'optional' && !current) setDraft({ actionId: target.id, reason: '' });
-    else void execute(target, 'new', reason);
+    if (target.reason === 'optional' && !current) {
+      // The newly mounted field takes over from the standalone action buttons.
+      focusOnReveal.current = reasonInput.current === null;
+      setDraft({ actionId: target.id, reason: '' });
+    } else void execute(target, 'new', reason);
   }
 
   async function execute(target: BatchAction<Row, Request>, mode: RunMode, enteredReason?: string, retryRecords?: AttemptRecords<Request>) {

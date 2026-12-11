@@ -134,10 +134,10 @@ export default function SavedViews() {
     {isPending && <p className="px-3 py-1 text-xs leading-4 text-text-muted">{m('loading')}</p>}
     {isError && views.length === 0 && <p className="px-3 py-1 text-xs leading-4 text-text-muted">{m('loadError')}</p>}
     {showHint && !isError && <p className="px-3 py-1 text-xs leading-4 text-text-muted">{m('hint')}</p>}
-    {saveRoute !== null && <form className="mt-1 flex gap-1 px-2" onSubmit={save}>
-      <Input ref={inputRef} value={name} onChange={event => setName(event.target.value)} maxLength={120} required disabled={saving.isPending} aria-label={m('name')} placeholder={m('placeholder')}
+    {saveRoute !== null && <form className="mt-1 flex items-center gap-1 px-2" onSubmit={save}>
+      <Input ref={inputRef} inputSize="toolbar" value={name} onChange={event => setName(event.target.value)} maxLength={120} required disabled={saving.isPending} aria-label={m('name')} placeholder={m('placeholder')}
         className="min-w-0 flex-1" />
-      <Button type="submit" variant="ghost" size="sm" disabled={saving.isPending}>{saving.isPending ? m('saving') : m('save')}</Button>
+      <Button type="submit" variant="ghost" size="toolbar" disabled={saving.isPending}>{saving.isPending ? m('saving') : m('save')}</Button>
     </form>}
   </div>;
 }

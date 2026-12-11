@@ -74,7 +74,7 @@ export function FormField({ label, required, showRequiredMark = true, requiredMa
       {present(action) ? (
         <div className="flex items-center gap-2">
           <div className="grid min-w-0 flex-1">{children(control)}</div>
-          <div className="flex shrink-0">{action}</div>
+          <div className="flex shrink-0 empty:hidden">{action}</div>
         </div>
       ) : children(control)}
       {hasHint && <p id={`${fieldId}-hint`} className="text-xs text-text-muted break-keep">{hint}</p>}
