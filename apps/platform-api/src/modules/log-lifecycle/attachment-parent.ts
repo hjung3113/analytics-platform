@@ -25,10 +25,10 @@ export function roundAttachmentParent(deps: Pick<LogLifecycleDeps, 'db' | 'check
   const denied = () => new HttpError('permission.denied', 'attachment not accessible to caller');
   return {
     kind: 'validation_round',
-    async assertCanRead({ actor, row }) {
+    async assertCanRead({ actor, row, tx }) {
       if (!row.parent_id) throw denied();
-      if (!(await holdsPlatformPermission(deps.checkService, actor, 'platform:view'))) throw denied();
-      if (!(await roundInWorkspace(deps.db, actor.workspace_id, row.parent_id, viewerOf(actor)))) throw denied();
+      if (!(await holdsPlatformPermission(deps.checkService, actor, 'platform:view', ...(tx ? [{ tx }] as const : [])))) throw denied();
+      if (!(await roundInWorkspace(tx ?? deps.db, actor.workspace_id, row.parent_id, viewerOf(actor)))) throw denied();
     },
   };
 }
@@ -45,10 +45,10 @@ export function issueAttachmentParent(deps: Pick<LogLifecycleDeps, 'db' | 'check
   const denied = () => new HttpError('permission.denied', 'attachment not accessible to caller');
   return {
     kind: 'validation_issue',
-    async assertCanRead({ actor, row }) {
+    async assertCanRead({ actor, row, tx }) {
       if (!row.parent_id) throw denied();
-      if (!(await holdsPlatformPermission(deps.checkService, actor, 'platform:view'))) throw denied();
-      const issue = await deps.db.execute(sql`select i.id from log_lifecycle.validation_issue i
+      if (!(await holdsPlatformPermission(deps.checkService, actor, 'platform:view', ...(tx ? [{ tx }] as const : [])))) throw denied();
+      const issue = await (tx ?? deps.db).execute(sql`select i.id from log_lifecycle.validation_issue i
         where i.workspace_id = ${actor.workspace_id}::uuid and i.id = ${row.parent_id}::uuid and ${issueVisibleSql(viewerOf(actor), sql`i`)}`);
       if (!issue.rows.length) throw denied();
     },
@@ -60,10 +60,10 @@ export function issueAttachmentParent(deps: Pick<LogLifecycleDeps, 'db' | 'check
 export function projectAttachmentParent(deps: Pick<LogLifecycleDeps, 'db' | 'checkService'>): AttachmentParentReader {
   return {
     kind: 'development_project',
-    async assertCanRead({ actor, row }) {
+    async assertCanRead({ actor, row, tx }) {
       if (!row.parent_id
-        || !(await holdsPlatformPermission(deps.checkService, actor, 'platform:view'))
-        || !(await projectVisible(deps.db, viewerOf(actor), row.parent_id))) {
+        || !(await holdsPlatformPermission(deps.checkService, actor, 'platform:view', ...(tx ? [{ tx }] as const : [])))
+        || !(await projectVisible(tx ?? deps.db, viewerOf(actor), row.parent_id))) {
         throw new HttpError('permission.denied', 'attachment not accessible to caller');
       }
     },

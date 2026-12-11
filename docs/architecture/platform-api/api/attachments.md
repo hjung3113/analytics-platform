@@ -148,15 +148,9 @@ A preview of a validation issue's file is the `logLifecycle.issueAttachmentPrevi
 ([log-lifecycle.md](log-lifecycle.md#file-preview-3807-c1)), not an attachments endpoint; it writes the same row with
 `via: preview` and the requested row window.
 
-The read gate's `judge` checks parent visibility and `admit` checks visibility and commits the read audit when the
-parent kind requires one. Round log and XLSX previews call `judge` before any metadata refusal or slot wait. Once
-inside the slot, they call `admit` immediately before opening storage. They check cancellation after the second judgment,
-before inserting the audit, before handing the transaction back for commit, and again before opening storage. Denial,
-metadata refusal and cancellation detected before commit leave zero committed audits and no storage opens. A cancellation
-after commit can leave the audit without a storage open. A Round preview denied after the wait answers `preview.not_found`
-just like a missing reference. The slot stays occupied until the admitted open settles and cleanup finishes. An XLSX request
-can answer at its deadline while the reader still owns the slot and closes any late stream. Text preview admits once for the
-probe and read under its deadline.
+Round log and XLSX previews call `judge` before any metadata refusal or slot wait. Inside the slot they use the
+[read gate](#read-gate) to judge again and record the audit. A Round preview denied after the wait answers `preview.not_found`
+like a missing reference. Text preview admits once for the probe and read under its deadline.
 
 VOC-level attachments require `getVocDetail` to return `kind: 'full'`. Comment attachments
 are authorized by VOC's `canReadConversationEntry` read seam, using the exact
@@ -240,11 +234,20 @@ The VOC and manual Round readers do not. `readUnlinkedUpload` is the
 exception: it reads the uploader's own unlinked upload, which has no
 parent to judge or audit.
 
-The session hook uses `recordAttachmentRead` in its own transaction. For a worker's Round log read, the gate
-records the audit in the lifecycle lease-admission transaction. Both slot-holding paths use the shared opener
-to admit the read, check cancellation and open storage. The worker stream rechecks authority after verification
-and staging inside the slot. The strict
-`attachment_read` detail contains ids and `via` (`download`, `preview` or `worker`),
+Round log and XLSX previews run parent judgment and audit in one transaction inside the slot. Worker Round log
+reads record the audit in the lease-admission transaction and run another transaction for the final authority check
+after staging. The same read signal bounds pool checkout, statements, lock waits and commit in each transaction.
+On abort the runner returns the signal's reason and discards any connection it holds. A late checkout goes back to
+the pool without starting a transaction. A shorter pool-acquire, statement or lock timeout keeps its retryable 503
+mapping. Storage opens only after admission commits and the signal is checked again. Other session reads commit
+their audit in its own transaction.
+
+The runner sends no commit after abort. A commit already in flight can still land, leaving an audit row when
+the read times out before storage opens. PostgreSQL may finish an in-flight statement before it observes the
+closed socket and rolls back, bounded by the configured lock or statement timeout. The disconnected transaction
+holds neither a pool entry nor a reader slot. The reader still cleans up its storage stream and scratch files.
+
+The strict `attachment_read` detail contains ids and `via` (`download`, `preview` or `worker`),
 plus the requested `{ from, limit }` for preview. Keep filenames, sheet
 names and cell contents out of the retained audit.
 

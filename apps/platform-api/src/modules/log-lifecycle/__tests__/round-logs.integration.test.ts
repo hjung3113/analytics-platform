@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { Readable } from 'node:stream';
+import { setTimeout as delay } from 'node:timers/promises';
 import { gzipSync } from 'node:zlib';
 
 import { bootstrapHttpAdapter } from '@ap/http-adapter';
@@ -19,7 +20,9 @@ import { defined } from '../../../test-support/defined.js';
 import { loginAs } from '../../../test-support/auth.js';
 import { memoryStorage } from '../../../test-support/memory-storage.js';
 import { inspectLogArchive } from '../../attachments/log-archive.js';
+import { PREVIEW_BUDGET_MS } from '../../attachments/preview-window.js';
 import { zipFixture } from '../../attachments/__tests__/log-archive-fixture.js';
+import { whileVfLockHeld } from './vf-test-locks.js';
 import { runMockWorker, type MockClaimBody } from '../../../../../../tooling/scripts/validation-worker-mock.mjs';
 
 const appUrl = process.env.DATABASE_URL ?? '';
@@ -181,6 +184,49 @@ describe.skipIf(!appUrl || !migrateUrl || !workspace)('received Round logs over 
       expect((await reads()).rows).toHaveLength(1);
     } finally {
       get.mockRestore();
+    }
+  });
+
+  it('previews a session Round log with one pool connection and commits its audit before opening storage', async () => {
+    const file = await stage('received.gz', gzipSync(log));
+    const { roundId } = (await open(await freshProject(), file)).data as { roundId: string };
+    const fileRef = `${file}#received.gz`;
+    const params = { roundId, fileRef, line: 2, limit: 1 };
+    const readAudits = async () => (await sql(
+      "select actor_id, subject_type, detail from core.audit_log where subject_id = $1 and event_type = 'attachment_read'", [file],
+    )).rows;
+    const audits = [{
+      actor_id: actorId, subject_type: 'attachment', detail: {
+        attachment_id: file, parent_kind: 'validation_round_log', parent_id: roundId,
+        via: 'preview', window: { from: params.line, limit: params.limit },
+      },
+    }];
+    expect(await readAudits()).toEqual([]);
+    const get = vi.fn<typeof storage.get>(async (...args) => {
+      expect(await readAudits()).toEqual(audits);
+      return storage.get(...args);
+    });
+    // A second checkout times out before the preview deadline.
+    const singleDb = createDb(appUrl, { budgets: {
+      poolMax: 1, acquireTimeoutMs: 1_000, statementTimeoutMs: 15_000,
+      lockTimeoutMs: 5_000, idleInTransactionTimeoutMs: 30_000,
+    } });
+    let server: FastifyInstance | undefined;
+    try {
+      server = await buildServer({ config: loadConfig(), dbHandle: singleDb, storage: { ...storage, get } });
+      const answer = await server.inject({
+        method: 'POST', url: '/api/v1/menu-query', headers: { cookie: `${SESSION_COOKIE_NAME}=${session}` },
+        payload: { endpoint: 'logLifecycle.roundLogEntryPreview', context: {}, params },
+      });
+      expect(answer.statusCode, answer.body).toBe(200);
+      expect(answer.json()).toMatchObject({
+        outcome: 'ok', data: { fileRef, rows: [{ row: 2, cells: ['second'] }], nextFrom: null },
+      });
+      expect(get).toHaveBeenCalledOnce();
+      expect(await readAudits()).toEqual(audits);
+    } finally {
+      await server?.close();
+      await singleDb.close();
     }
   });
 
@@ -638,10 +684,12 @@ describe.skipIf(!appUrl || !migrateUrl || !workspace)('received Round logs over 
       return response.json<{ token: string }>().token;
     }
 
-    async function withClaim(run: (fixture: {
+    type ClaimedRead = {
       requestId: string; roundId: string; file: string; worker: string; claim: MockClaimBody;
       get: (token?: string, order?: string, queryString?: string) => Promise<LightMyRequestResponse>;
-    }) => Promise<void>, worker = sharedWorker) {
+    };
+
+    async function withClaim(run: (fixture: ClaimedRead) => Promise<void>, worker = sharedWorker) {
       const projectId = await freshProject();
       const decoy = 'decoy.log';
       const file = await stage('received.zip', zipFixture([
@@ -667,6 +715,199 @@ describe.skipIf(!appUrl || !migrateUrl || !workspace)('received Round logs over 
         await sql('delete from core.audit_log where subject_id in ($1, $2)', [file, requestId]);
       }
     }
+
+    const targetBudget = 2_000;
+    const deadlineTolerance = 500;
+    type ReadPhase = 'session preview' | 'worker admission' | 'worker final recheck';
+    type DeadlineReadControls = {
+      pool: DbHandle['pool'];
+      startDatabasePhase: () => void;
+      expectTimedOut: () => Promise<void>;
+      expectBothSlotsReusable: () => Promise<void>;
+    };
+
+    function deferred<T>() {
+      let resolve!: (value: T) => void;
+      let reject!: (reason: unknown) => void;
+      const promise = new Promise<T>((done, fail) => { resolve = done; reject = fail; });
+      return { promise, resolve, reject };
+    }
+
+    async function sessionPreview(server: FastifyInstance, roundId: string, fileRef: string) {
+      return server.inject({
+        method: 'POST', url: '/api/v1/menu-query', headers: { cookie: `${SESSION_COOKIE_NAME}=${session}` },
+        payload: { endpoint: 'logLifecycle.roundLogEntryPreview', context: {}, params: { roundId, fileRef, line: 1, limit: 1 } },
+      });
+    }
+
+    function expectDeadline(response: LightMyRequestResponse, phase: ReadPhase) {
+      if (phase === 'session preview') {
+        expect(response.statusCode, response.body).toBe(200);
+        expect(response.json()).toMatchObject({ outcome: 'timeout', data: null, message: 'preview.timeout' });
+      } else {
+        expect(response.statusCode, response.body).toBe(502);
+        expect(response.json()).toMatchObject({ code: 'storage.unavailable' });
+        expect(response.headers['x-content-sha256']).toBeUndefined();
+        expect(response.rawPayload).toEqual(Buffer.from(JSON.stringify(response.json())));
+      }
+    }
+
+    async function withDeadlineRead(
+      claim: ClaimedRead,
+      phase: ReadPhase,
+      run: (input: DeadlineReadControls) => Promise<void>,
+    ) {
+      const slotFile = await stage('received.gz', gzipSync(log));
+      const { roundId: slotRound } = (await open(await freshProject(), slotFile)).data as { roundId: string };
+      const url = new URL(appUrl);
+      const applicationName = 'round-log-deadline-' + randomUUID();
+      url.searchParams.set('application_name', applicationName);
+      const contendedDb = createDb(url.href, {
+        budgets: {
+          poolMax: 2, acquireTimeoutMs: 4_000, lockTimeoutMs: 5_000, statementTimeoutMs: 6_000,
+          idleInTransactionTimeoutMs: 6_000,
+        },
+      });
+      const contendedApp = await buildServer({ config: loadConfig(), dbHandle: contendedDb, storage });
+      const preview = (server: FastifyInstance) => sessionPreview(server, slotRound, `${slotFile}#received.gz`);
+      const finalRecheck = phase === 'worker final recheck';
+      const holdSlots = deferred<undefined>();
+      const continueTarget = deferred<undefined>();
+      let slotHold = holdSlots.promise;
+      const getObject = storage.get.bind(storage);
+      const get = vi.spyOn(storage, 'get').mockImplementation(async (...args) => {
+        if (args[0].includes(slotFile)) await slotHold;
+        if (args[0].includes(claim.file)) await continueTarget.promise;
+        return getObject(...args);
+      });
+      const slotOpens = () => get.mock.calls.filter(([key]) => key.includes(slotFile)).length;
+      const targetOpens = () => get.mock.calls.filter(([key]) => key.includes(claim.file)).length;
+      const active: PromiseLike<LightMyRequestResponse>[] = finalRecheck ? [] : [preview(app), preview(app)];
+      let deadlineAt: number | undefined;
+      const realTimeout = AbortSignal.timeout.bind(AbortSignal);
+      try {
+        if (!finalRecheck) await vi.waitFor(() => expect(slotOpens()).toBe(2));
+        const deadline = vi.spyOn(AbortSignal, 'timeout').mockImplementation(ms => {
+          if (ms <= PREVIEW_BUDGET_MS && ms > PREVIEW_BUDGET_MS / 2) {
+            deadlineAt = performance.now() + targetBudget;
+            return realTimeout(targetBudget);
+          }
+          return realTimeout(ms);
+        });
+        let target: PromiseLike<LightMyRequestResponse>;
+        const responseAt = deferred<number>();
+        try {
+          target = phase === 'session preview'
+            ? sessionPreview(contendedApp, claim.roundId, `${claim.file}#${workerEntryName}`)
+            : contendedApp.inject({
+                method: 'GET', url: `${prefix}/requests/${claim.requestId}/files/2?attemptNo=${claim.claim.attempt.attemptNo}`,
+                headers: { authorization: `Bearer ${claim.worker}` },
+              });
+          active.push(target);
+          void Promise.resolve(target).then(() => responseAt.resolve(performance.now()), responseAt.reject);
+          await vi.waitFor(() => expect(deadlineAt).toBeDefined());
+        } finally {
+          deadline.mockRestore();
+        }
+        const latest = defined(deadlineAt) + deadlineTolerance;
+        if (finalRecheck) await vi.waitFor(() => expect(targetOpens()).toBe(1));
+        await run({
+          pool: contendedDb.pool,
+          startDatabasePhase() {
+            holdSlots.resolve(undefined);
+            continueTarget.resolve(undefined);
+          },
+          async expectTimedOut() {
+            const onTime = await Promise.race([
+              responseAt.promise.then(at => at <= latest),
+              delay(Math.max(1, latest - performance.now())).then(() => false),
+            ]);
+            expect(onTime, 'response arrived by the read deadline while contention still held').toBe(true);
+            expectDeadline(await target, phase);
+            expect(targetOpens()).toBe(finalRecheck ? 1 : 0);
+            const audits = await sql("select id from core.audit_log where subject_id = $1 and event_type = 'attachment_read'", [claim.file]);
+            expect(audits.rows).toHaveLength(finalRecheck ? 1 : 0);
+          },
+          async expectBothSlotsReusable() {
+            const originalOpens = slotOpens();
+            const followUpHold = deferred<undefined>();
+            slotHold = followUpHold.promise;
+            const next = [preview(contendedApp), preview(contendedApp)];
+            active.push(...next);
+            try {
+              await vi.waitFor(() => expect(slotOpens()).toBe(originalOpens + 2), { timeout: deadlineTolerance });
+              const idle = await db.pool.query(
+                "select pid from pg_stat_activity where application_name = $1 and state = 'idle in transaction'",
+                [applicationName],
+              );
+              expect(idle.rows).toEqual([]);
+            } finally {
+              followUpHold.resolve(undefined);
+            }
+            for (const response of await Promise.all(next)) expect(response.json()).toMatchObject({ outcome: 'ok' });
+          },
+        });
+      } finally {
+        holdSlots.resolve(undefined);
+        continueTarget.resolve(undefined);
+        await Promise.allSettled(active);
+        get.mockRestore();
+        await contendedApp.close();
+        await contendedDb.close();
+      }
+    }
+
+    async function withIsolatedDeadlineRead(
+      phase: ReadPhase,
+      run: (claim: ClaimedRead, read: DeadlineReadControls) => Promise<void>,
+    ) {
+      // The original cases share one generated session. Keep the extra route traffic in its own rate window.
+      const key = `${workspace}:${actorId}`;
+      const filter = "where key = $1 and route_group = 'global'";
+      const { rows: [prior] } = await sql(`delete from core.rate_limits ${filter} returning counter, expires_at`, [key]);
+      try {
+        await withClaim(claim => withDeadlineRead(claim, phase, read => run(claim, read)));
+      } finally {
+        await sql(`delete from core.rate_limits ${filter}`, [key]);
+        if (prior) await sql("insert into core.rate_limits (key, route_group, counter, expires_at) values ($1, 'global', $2, $3)", [key, prior.counter, prior.expires_at]);
+      }
+    }
+
+    it.each(['session preview', 'worker admission', 'worker final recheck'] as const)(
+      'R1 bounds saturated pool checkout during %s',
+      async phase => withIsolatedDeadlineRead(phase, async (_claim, read) => {
+        const hogs: PoolClient[] = [];
+        try {
+          for (let i = 0; i < defined(read.pool.options.max); i++) hogs.push(await read.pool.connect());
+          read.startDatabasePhase();
+          await vi.waitFor(() => expect(read.pool.waitingCount).toBeGreaterThan(0));
+          await read.expectTimedOut();
+          expect(read.pool.idleCount).toBe(0);
+        } finally {
+          for (const hog of hogs) hog.release();
+        }
+        await read.expectBothSlotsReusable();
+      }), 10_000,
+    );
+
+    it.each(['worker admission', 'worker final recheck'] as const)(
+      'R2 bounds the attempt lock after a request lock wait during %s',
+      async phase => withIsolatedDeadlineRead(phase, async (claim, read) => {
+        const request = 'select id from log_lifecycle.execution_request where id = $1 for update';
+        const attempt = 'select request_id from log_lifecycle.execution_attempt where request_id = $1 and attempt_no = $2 for update';
+        await whileVfLockHeld(migrate.pool, [attempt, [claim.requestId, claim.claim.attempt.attemptNo]], async second => {
+          await whileVfLockHeld(migrate.pool, [request, [claim.requestId]], async first => {
+            read.startDatabasePhase();
+            await first.waitForBlocked(1);
+            await delay(targetBudget / 2);
+            await first.release();
+            await second.waitForBlocked(1);
+            await read.expectTimedOut();
+            await read.expectBothSlotsReusable();
+          });
+        });
+      }), 10_000,
+    );
 
     it('commits a single body-free audit before storage and sends exact entry bytes', async () => {
       await withClaim(async ({ file, roundId, get }) => {

@@ -18,10 +18,10 @@ export function knowledgeItemAttachmentParent(deps: Pick<LogKnowledgeDeps, 'db' 
   const denied = () => new HttpError('permission.denied', 'attachment not accessible to caller');
   return {
     kind: 'knowledge_item',
-    async assertCanRead({ actor, row }) {
+    async assertCanRead({ actor, row, tx }) {
       if (!row.parent_id) throw denied();
-      if (!(await holdsPlatformPermission(deps.checkService, actor, 'platform:view'))) throw denied();
-      const { rows } = await deps.db.execute<{ visible: boolean }>(
+      if (!(await holdsPlatformPermission(deps.checkService, actor, 'platform:view', ...(tx ? [{ tx }] as const : [])))) throw denied();
+      const { rows } = await (tx ?? deps.db).execute<{ visible: boolean }>(
         sql`select ${visibleItemSql(viewerOf(actor), sql`${row.parent_id}::uuid`)} as visible`,
       );
       if (rows[0]?.visible !== true) throw denied();

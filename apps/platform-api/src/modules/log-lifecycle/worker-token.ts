@@ -1,4 +1,5 @@
 import type { Db } from '../../db/client.js';
+import type { RunTransaction } from '../../db/deadline-transaction.js';
 import type { Tx } from '../../db/tx.js';
 import { HttpError } from '../../lib/errors.js';
 
@@ -43,8 +44,12 @@ const isDomainRefusal = (error: unknown) =>
  *   data: an empty claim poll.
  */
 export function createWorkerWrite(deps: { db: Db; tokenIsActive: WorkerTokenCheck }) {
-  return function workerWrite<T>(caller: TokenWorkerCaller, work: (tx: Tx) => Promise<T | Untouched<T>>): Promise<T> {
-    return deps.db.transaction(async (tx) => {
+  return function workerWrite<T>(
+    caller: TokenWorkerCaller,
+    work: (tx: Tx) => Promise<T | Untouched<T>>,
+    run: RunTransaction = task => deps.db.transaction(task),
+  ): Promise<T> {
+    return run(async (tx) => {
       let result: T | Untouched<T>;
       try {
         result = await work(tx);

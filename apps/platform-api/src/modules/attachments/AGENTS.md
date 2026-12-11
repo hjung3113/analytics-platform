@@ -2,7 +2,7 @@
 
 ## Ownership
 
-Attachments owns the upload and download commands, the storage seam, the filename and MIME rules, and the link step that attaches an uploaded file to a parent (`linkAttachments`): a VOC, a VOC comment, a validation round or its received logs, a validation issue, a 지식 Item, or a development project. It writes only `voc.voc_attachments`.
+Attachments owns upload, download, storage, filename and MIME rules, and `linkAttachments` for a VOC, comment, validation round, received log, validation issue, 지식 Item or development project. It writes only `voc.voc_attachments`.
 
 It implements Core's attachment governance (`apps/platform-api/docs/02-domain-module-boundaries.md`) — it is not a second owner. Storage shape and server-proxied transfer are FO ADR-0011. VOC owns the read projections of its own attachment links (`voc/repo-read.ts`).
 
@@ -18,11 +18,12 @@ It implements Core's attachment governance (`apps/platform-api/docs/02-domain-mo
 - **ATT-09** · `apps/platform-api/src/modules/attachments/parent-kinds.ts` · For VOC and unlinked read access, see [Download and retention][att-05]. · check: `apps/platform-api/src/modules/attachments/__tests__/parent-kinds.test.ts`
 - **ATT-10** · `apps/platform-api/src/modules/attachments/repo.ts` · For link eligibility or rollback, see [Parent links][att-06]. · check: `apps/platform-api/src/modules/attachments/__tests__/link-parent-kind.integration.test.ts`
 - **ATT-11** · `apps/platform-api/src/modules/attachments/service.ts` · For archived downloads, see [Download and retention][att-05]. · check: `apps/platform-api/src/modules/attachments/__tests__/get-attachments-download.integration.test.ts`
-- **ATT-12** · `apps/platform-api/src/modules/attachments/parent-kinds.ts` · For byte reads or read audit, see [Read gate][att-12]. · check: `apps/platform-api/src/modules/attachments/__tests__/parent-kinds.test.ts`
+- **ATT-12** · `apps/platform-api/src/modules/attachments/parent-kinds.ts` · [Read gate and audit][att-12]. · check: `apps/platform-api/src/modules/attachments/__tests__/parent-kinds.test.ts`
 - **ATT-13** · `apps/platform-api/src/modules/attachments/data-file-intake.ts` · For data-file intake, see [Data-file upload][att-13]. · check: `apps/platform-api/src/modules/attachments/__tests__/data-file-intake.integration.test.ts`
 - **ATT-14** · `apps/platform-api/src/modules/attachments/preview-text.ts` · For file preview, see [File preview][att-14]. · check: `apps/platform-api/src/modules/log-lifecycle/__tests__/validation-issue-preview.integration.test.ts`
 - **ATT-15** · `apps/platform-api/src/modules/attachments/repo.ts` · For parent deletion or purge, see [Parent deletion][att-15]. · check: `apps/platform-api/src/modules/core/jobs/__tests__/purge-unlinked-attachments.integration.test.ts`
 - **ATT-16** · `apps/platform-api/src/modules/attachments/log-archive.ts` · [Received log upload][att-16] and worker reads share a checked archive reader. Audit before opening storage. · check: `apps/platform-api/src/modules/log-lifecycle/__tests__/round-logs.integration.test.ts`
+- **ATT-17** · `apps/platform-api/src/db` · Bind slot-held transactions to the [read signal][att-12]. · check: `pnpm --filter @ap/platform-api test:integration src/db/__tests__/deadline-transaction.integration.test.ts`
 - **ATT-07** · `apps/platform-api/src/modules/attachments/parent-kinds.ts` · Unregistered kind: deny download (403) without a fallback reader, including VOC. · check: `apps/platform-api/src/modules/attachments/__tests__/get-attachments-download.integration.test.ts`
 
 ## Cross-System Rules

@@ -6,6 +6,7 @@ import { gzipSync } from 'node:zlib';
 import { LOG_ARCHIVE_MAX_BYTES } from '@ap/contract-schemas/log-archive-inspector';
 import { describe, expect, it, vi } from 'vitest';
 
+import type { RunTransaction } from '../../../db/deadline-transaction.js';
 import { HttpError } from '../../../lib/errors.js';
 import type { AttachmentReadInput } from '../parent-kinds.js';
 import { PREVIEW_BUDGET_MS } from '../preview-window.js';
@@ -24,6 +25,7 @@ function fixture(options: {
   failAudit?: boolean;
   revokeDuringLookup?: boolean;
   xlsx?: Buffer;
+  transactionUntil?: (signal: AbortSignal) => RunTransaction;
   metadata?: { name?: string; size_bytes?: number; sha256?: null };
 } = {}) {
   const bytes = Buffer.from('\ufeffone\r\ntwo\t2\rthree\t3\nfour');
@@ -67,6 +69,7 @@ function fixture(options: {
       assertCanRead,
       recordRead,
     }],
+    ...(options.transactionUntil ? { transactionUntil: options.transactionUntil } : {}),
   });
   const entry = { attachmentId, entryName, contentSha256: sha(bytes), lineCount: 4, byteCount: bytes.length };
   const read = (from = 2, { known = true, ...requestOptions }: { known?: boolean; signal?: AbortSignal } = {}) =>
@@ -266,6 +269,37 @@ it('releases the Round slot when the audit fails after admission', async () => {
   await expect(t.preview()).rejects.toThrow('audit failed inside slot');
   expect(t.get).not.toHaveBeenCalled();
   await withBothSlots(t, async unblock => { unblock(); });
+});
+
+it('R4 releases the XLSX slot at the admission deadline with no audit or storage open', async () => {
+  const workbook = workbookZip(['Log']);
+  workbook.file('xl/worksheets/sheet1.xml', sheet('<row r="2"><c r="A2"><v>2</v></c></row>'));
+  const xlsx = await zipBytes(workbook);
+  let finishJudgment!: () => void;
+  const judgment = new Promise<void>(resolve => { finishJudgment = resolve; });
+  const transactionUntil = (signal: AbortSignal): RunTransaction => work => {
+    const abort = new Promise<never>((_, reject) => {
+      signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+    });
+    return Promise.race([work({} as never), abort]);
+  };
+  const target = fixture({ xlsx, transactionUntil });
+  target.assertCanRead.mockResolvedValueOnce(undefined).mockReturnValueOnce(judgment);
+  const budget = 200;
+  const now = vi.spyOn(performance, 'now').mockReturnValueOnce(performance.now() - PREVIEW_BUDGET_MS + budget);
+  const read = target.preview();
+  now.mockRestore();
+  try {
+    await expect(read).resolves.toEqual({ ok: false, code: 'preview.timeout' });
+    expect(target.assertCanRead).toHaveBeenCalledTimes(2);
+    expect(target.get).not.toHaveBeenCalled();
+    expect(target.recordRead).not.toHaveBeenCalled();
+    const following = fixture({ xlsx });
+    await withBothSlots(following, async unblock => { unblock(); });
+  } finally {
+    finishJudgment();
+    await Promise.allSettled([read]);
+  }
 });
 
 it.each([

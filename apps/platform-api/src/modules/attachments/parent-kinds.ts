@@ -1,5 +1,6 @@
 import type { ATTACHMENT_READ_VIAS, AttachmentReadWindow, RoleLevel } from '@ap/feature-shared';
 
+import type { RunTransaction } from '../../db/deadline-transaction.js';
 import type { Tx } from '../../db/tx.js';
 import { HttpError } from '../../lib/errors.js';
 
@@ -50,6 +51,8 @@ export interface AttachmentReadInput {
   /** The rows a preview asked for (#3807 c1); absent for a download. */
   window?: AttachmentReadWindow;
   signal?: AbortSignal;
+  /** The slot-held preview runs its parent judgment and audit on this transaction. */
+  tx?: Tx;
 }
 
 export interface AttachmentParentReader {
@@ -58,7 +61,7 @@ export interface AttachmentParentReader {
    * Resolves when the actor may read the attachment, throws `HttpError('permission.denied')` when not. The workspace
    * gate (storage-key prefix) already ran; a reader still scopes its parent lookup to `actor.workspace_id`.
    */
-  assertCanRead(input: { actor: AttachmentActor; row: AttachmentLinkRow }): Promise<void>;
+  assertCanRead(input: { actor: AttachmentActor; row: AttachmentLinkRow; tx?: Tx }): Promise<void>;
   /**
    * Records one read. Called only by the gate's `admit`, for a linked row of this kind, after `assertCanRead` resolved. When
    * it throws the read fails: no file of this kind is returned without its audit row.
@@ -97,8 +100,8 @@ export interface AttachmentReadRow extends AttachmentLinkRow {
 export type WorkerAttachmentAdmission = {
   via: 'worker';
   actor: Pick<AttachmentActor, 'actor_id' | 'workspace_id'>;
-  /** Runs the gate's audit inside the transaction that checks the worker's lease and token. */
-  withLease: (recordRead: (tx: Tx) => Promise<void>) => Promise<void>;
+  /** Runs file admission inside the transaction that checks the worker's lease and token. */
+  withLease: <T>(run: RunTransaction, admit: (tx: Tx) => Promise<T>) => Promise<T>;
 };
 export type AttachmentReadAdmission = {
   via: 'download' | 'preview';
@@ -110,7 +113,7 @@ export type AttachmentReadAdmission = {
 export function createAttachmentReadGate(readers: readonly AttachmentParentReader[]) {
   const registry = createAttachmentParentRegistry(readers);
 
-  async function judgedReader(actor: AttachmentActor, row: AttachmentReadRow) {
+  async function judgedReader(actor: AttachmentActor, row: AttachmentReadRow, tx?: Tx) {
     const kind = attachmentParentKindOf(row);
     if (kind === null) {
       if (row.uploaded_by_actor_id !== actor.actor_id) {
@@ -120,7 +123,7 @@ export function createAttachmentReadGate(readers: readonly AttachmentParentReade
     }
     const reader = registry.get(kind);
     if (!reader) throw new HttpError('permission.denied', 'attachment not accessible to caller');
-    await reader.assertCanRead({ actor, row });
+    await reader.assertCanRead({ actor, row, ...(tx ? { tx } : {}) });
     return reader;
   }
 
@@ -128,19 +131,19 @@ export function createAttachmentReadGate(readers: readonly AttachmentParentReade
     async judge(actor: AttachmentActor, row: AttachmentReadRow) {
       await judgedReader(actor, row);
     },
-    async admit(row: AttachmentReadRow, admission: AttachmentReadAdmission, signal?: AbortSignal) {
+    async admit(row: AttachmentReadRow, admission: AttachmentReadAdmission, signal?: AbortSignal, tx?: Tx) {
       const { actor, via } = admission;
-      const read = { attachmentId: row.id, row, ...(signal ? { signal } : {}) };
+      const read = { attachmentId: row.id, row, ...(signal ? { signal } : {}), ...(tx ? { tx } : {}) };
       if (via === 'worker') {
         const kind = attachmentParentKindOf(row);
-        if (kind !== 'validation_round_log' || !registry.has(kind)) {
+        if (!tx || kind !== 'validation_round_log' || !registry.has(kind)) {
           throw new HttpError('permission.denied', 'attachment not accessible to caller');
         }
         signal?.throwIfAborted();
-        await admission.withLease(tx => appendAttachmentRead(tx, kind, { ...read, actor, via }));
+        await appendAttachmentRead(tx, kind, { ...read, actor, via });
         return;
       }
-      const reader = await judgedReader(actor, row);
+      const reader = await judgedReader(actor, row, tx);
       signal?.throwIfAborted();
       await reader?.recordRead?.({ ...read, actor, via, ...(admission.window ? { window: admission.window } : {}) });
     },

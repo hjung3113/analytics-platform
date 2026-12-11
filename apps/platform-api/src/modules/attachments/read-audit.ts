@@ -9,13 +9,14 @@ import type { AttachmentParentKind, AttachmentReadInput } from './parent-kinds.j
 
 const audit = createAuditService();
 
-/** Records one read of a linked attachment in its own transaction, committed before any byte is served. */
+/** Records a read in the caller's admission transaction, or commits it before returning. */
 export async function recordAttachmentRead(
   db: Db,
   parentKind: Exclude<AttachmentParentKind, 'voc'>,
   input: AttachmentReadInput,
 ): Promise<void> {
   if (!input.row.parent_id) throw new HttpError('permission.denied', 'attachment not accessible to caller');
+  if (input.tx) return appendAttachmentRead(input.tx, parentKind, input);
   // Commit the audit even if the transfer then fails.
   await db.transaction(own => appendAttachmentRead(own, parentKind, input));
 }

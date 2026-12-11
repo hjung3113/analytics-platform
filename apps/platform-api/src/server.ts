@@ -25,6 +25,7 @@ import type { PgBoss } from 'pg-boss';
 import type { Logger as PinoLogger } from 'pino';
 import type { AppConfig } from './config.js';
 import { type DbHandle, attachPoolErrorListener } from './db/client.js';
+import { transactionUntil } from './db/deadline-transaction.js';
 import { buildEntityLinkProviders } from './entity-link-providers.js';
 import { registerHttpErrorHandler } from './lib/http-error-handler.js';
 import { toJobLog } from './lib/job-log.js';
@@ -1388,6 +1389,7 @@ export async function buildServer(opts: BuildServerOptions): Promise<FastifyInst
     storage: attachmentsStorage,
     auditService,
     db: dbHandle.db,
+    transactionUntil: signal => transactionUntil(dbHandle.pool, signal),
     idempotencyService,
     vocReadService,
     ...(previewSigningKey ? { previewSigningKey } : {}),

@@ -31,6 +31,7 @@ import { sql } from 'drizzle-orm';
 import type { FastifyRequest } from 'fastify';
 
 import type { Db } from '../../db/client.js';
+import type { RunTransaction } from '../../db/deadline-transaction.js';
 import type { Tx } from '../../db/tx.js';
 import { HttpError } from '../../lib/errors.js';
 import type { JobLog } from '../../lib/job-log.js';
@@ -82,6 +83,8 @@ export interface AttachmentsServiceDeps {
   storage: StorageBackend;
   auditService: AuditService;
   db: Db;
+  /** Server-supplied runner for the database work inside a preview slot. */
+  transactionUntil?: (signal: AbortSignal) => RunTransaction;
   idempotencyService: IdempotencyService;
   vocReadService: VocAttachmentReader;
   /** Resume-token key from `ATTACHMENT_PREVIEW_RESUME_KEY` (never an IdP credential); absent = a process-local key. */
@@ -456,6 +459,7 @@ export function createAttachmentsService(deps: AttachmentsServiceDeps) {
   // a stored attachment goes through it (`readUnlinkedUpload` reads only the caller's own unlinked upload, which has no
   // parent to judge or audit).
   const gate = createAttachmentReadGate([vocParent, ...(deps.parents ?? [])]);
+  const runTransaction: RunTransaction = work => deps.db.transaction(work);
 
   // Slot-holding readers call this after acquiring the slot.
   const admittedOpen = (
@@ -463,7 +467,11 @@ export function createAttachmentsService(deps: AttachmentsServiceDeps) {
     admission: AttachmentReadAdmission,
     read?: { streamOwner: 'reader' },
   ) => async (signal: AbortSignal): Promise<Readable | null> => {
-    await gate.admit(row, admission, signal);
+    const run = deps.transactionUntil?.(signal);
+    const admit = (tx?: Tx) => gate.admit(row, admission, signal, tx);
+    if (admission.via === 'worker') await admission.withLease(run ?? runTransaction, admit);
+    else if (run) await run(admit);
+    else await admit();
     signal.throwIfAborted();
     return (await getStoredObject(row.storage_key, { signal, ...read }))?.stream ?? null;
   };
@@ -563,7 +571,7 @@ export function createAttachmentsService(deps: AttachmentsServiceDeps) {
     attachmentId: string;
     entry: PinnedLogEntry;
     admission: WorkerAttachmentAdmission;
-    recheckLease: () => Promise<void>;
+    recheckLease: (run: RunTransaction) => Promise<void>;
     signal?: AbortSignal;
   }) {
     const expiresAt = performance.now() + PREVIEW_BUDGET_MS;
@@ -574,7 +582,7 @@ export function createAttachmentsService(deps: AttachmentsServiceDeps) {
       filename: row.name, archiveSha256: row.sha256, archiveBytes: Number(row.size_bytes), entry, expiresAt,
       ...(input.signal ? { signal: input.signal } : {}),
       openSource: admittedOpen(row, input.admission),
-      beforeStream: input.recheckLease,
+      beforeStream: signal => input.recheckLease(deps.transactionUntil?.(signal) ?? runTransaction),
     });
   }
 
