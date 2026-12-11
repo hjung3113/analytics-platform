@@ -46,12 +46,16 @@ export function WorkspaceStages({ workspace, rights, onSelect }: {
   const statuses = {
     materials: fileCount(workspace.materials.rows.length),
     logs: fileCount(open?.roundLogFiles.rows.filter(row => !row.deleted).length ?? 0),
-    validate: <>{tx(executionText)}
-      {active === 'queued' && action.kind !== 'queued' && <span className="block">{queuedSince}</span>}
-      {active === 'claimed' && action.kind !== 'running' && <span className="block">{runningSince}</span>}
-      {verdictText && <span className="block">{tx(projectText.colVerdict)}: {tx(verdictText)}</span>}</>,
+    validate: <>
+      <span className="flex flex-wrap items-baseline gap-x-1.5">
+        <span>{tx(executionText)}</span>
+        {active === 'queued' && action.kind !== 'queued' && <span className="whitespace-nowrap">{queuedSince}</span>}
+        {active === 'claimed' && action.kind !== 'running' && <span className="whitespace-nowrap">{runningSince}</span>}
+      </span>
+      {verdictText && <span className="block whitespace-nowrap">{tx(projectText.colVerdict)}: {tx(verdictText)}</span>}
+    </>,
     review: pending ? tx(text.reviewPending(pending))
-      : (open?.vfSnapshot && reviewDecision && tx(reviewDecision)) || gateStatus || tx(text.noReview),
+      : (reviewDecision && tx(reviewDecision)) || gateStatus || tx(text.noReview),
     send: tx(text.notSent),
   };
   const steps = WORKSPACE_STAGES.map(id => {

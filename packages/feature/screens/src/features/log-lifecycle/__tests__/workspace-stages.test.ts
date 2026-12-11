@@ -29,7 +29,8 @@ describe('development workspace progress', () => {
     ['logs', { ...complete, rounds: [{ ...completeRound, roundLogFiles: { ...completeRound.roundLogFiles,
       rows: completeRound.roundLogFiles.rows.map(row => ({ ...row, deleted: true })) } }] }],
     ['validate', { ...complete, rounds: [{ ...completeRound, latestAttempt: null }] }],
-    ['review', { ...complete, rounds: [{ ...completeRound, vfSnapshot: null }] }],
+    // §15: a recorded Gate completes review when there is no VF snapshot.
+    ['send', { ...complete, rounds: [{ ...completeRound, vfSnapshot: null }] }],
     ['review', { ...complete, rounds: [{ ...completeRound, vfSnapshot: { ...vfSnapshot, pendingCount: 1 } }] }],
     ['review', { ...complete, rounds: [{ ...completeRound, gateDecision: null }] }],
     ['send', complete],
@@ -53,14 +54,14 @@ describe('development workspace progress', () => {
     const viewer = { canRound: false, canGate: false, canReview: false };
     expect(workspaceNext(data, viewer)).toMatchObject({ kind: 'review', reason: 'reviewPermission' });
     expect(workspaceNext(data, { ...viewer, canReview: true })).toMatchObject({ kind: 'review', reason: null });
-    const noSnapshot = { ...complete, rounds: [{ ...completeRound, vfSnapshot: null }] };
+    const noSnapshot = { ...complete, rounds: [{ ...completeRound, vfSnapshot: null, gateDecision: null }] };
     expect(workspaceNext(noSnapshot, viewer)).toMatchObject({ kind: 'gate', reason: 'gatePermission' });
     expect(workspaceNext(noSnapshot, { ...viewer, canGate: true })).toMatchObject({ kind: 'gate', reason: null });
   });
 
   it('blocks Gate on the authoritative reason when a successful Round has no VF snapshot', () => {
     const data = { ...complete, project: { ...complete.project, gateAvailability: { allowed: false, reasons: ['round_stage_mismatch'] } },
-      rounds: [{ ...completeRound, vfSnapshot: null }] };
+      rounds: [{ ...completeRound, vfSnapshot: null, gateDecision: null }] };
     expect(workspaceNext(data, { canRound: true, canGate: true })).toMatchObject({ kind: 'gate', reason: 'gateUnavailable' });
   });
 

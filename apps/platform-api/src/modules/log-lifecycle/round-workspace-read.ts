@@ -8,7 +8,6 @@ import { listAttachmentsByParent } from '../attachments/index.js';
 import { viewerOf } from '../log-knowledge/index.js';
 import type { PlatformActor } from '../platform-port/permissions.js';
 import type { LogLifecycleDeps } from './deps.js';
-import type { Verdict } from './domain/request-states.js';
 import { readWorkspaceGateAvailability } from './gate-availability.js';
 import { getProjectDetail, listRounds } from './repositories/lifecycle-read.js';
 import { listLatestOpinionSummaries } from './repositories/opinion-read.js';
@@ -59,7 +58,7 @@ export async function readRoundWorkspace(deps: LogLifecycleDeps, tx: DrizzleTx, 
   const succeeded = new Map((await latest(true)).map(({ roundId, ...attempt }) => [roundId, attempt]));
   const activeRound = rounds.find(round => round.id === openRound?.id);
   const gateAvailability = activeRound
-    ? await readWorkspaceGateAvailability(deps, tx, actor, { ...activeRound, projectId }, (succeeded.get(activeRound.id)?.verdict as Verdict | undefined) ?? null)
+    ? await readWorkspaceGateAvailability(deps, tx, actor, { ...activeRound, projectId })
     : null;
   const pinned = await tx.select().from(files)
     .where(and(eq(files.workspaceId, workspaceId), inArray(files.roundId, ids))).orderBy(asc(files.order));

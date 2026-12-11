@@ -8,6 +8,7 @@ import type { LogLifecycleDeps } from './deps.js';
 import { buildBasis, decisiveAttempt, GATE_DECISIONS, judgeDecision, judgeTarget, movesStage } from './domain/gate-rules.js';
 import type { Verdict } from './domain/request-states.js';
 import { gateTargetFor, isOpenStage } from './domain/stage-transitions.js';
+import { LIFECYCLE_GATE_PERMISSION } from './gate-actions.js';
 import { actorIsHuman, gateProject, latestRequest, latestRoundId, succeededAttempts } from './repositories/gate.js';
 import { type RoundDetail } from './repositories/lifecycle-read.js';
 import { readRoundEvidenceLinks } from './round-evidence-links.js';
@@ -22,8 +23,8 @@ async function readGateContext(deps: LogLifecycleDeps, tx: Tx, actor: PlatformAc
   const reasons: string[] = [];
   if (currentAuthContext().kind !== 'session' || !(await actorIsHuman(tx, ws, actor.actor_id))) reasons.push('session_required');
   if (!reasons.includes('session_required')) {
-    const permission = await deps.checkService.checkCapability(actor, 'lifecycle.gate.decide', { workspace_id: ws });
-    if (!applyAdminModuleBypass(actor.role_level, 'lifecycle.gate.decide', permission).allow) reasons.push('permission_denied');
+    const permission = await deps.checkService.checkCapability(actor, LIFECYCLE_GATE_PERMISSION, { workspace_id: ws }, { tx });
+    if (!applyAdminModuleBypass(actor.role_level, LIFECYCLE_GATE_PERMISSION, permission).allow) reasons.push('permission_denied');
   }
   if (!project || !isOpenStage(project.stage)) reasons.push('project_not_open');
   if (latest !== round.id) reasons.push('round_not_current');
@@ -47,8 +48,11 @@ function gateOptions({ project, targetStage, projectVersion, reasons }: Awaited<
   return { targetStage, projectVersion, reasons, decisions };
 }
 
-export async function readWorkspaceGateAvailability(deps: LogLifecycleDeps, tx: Tx, actor: PlatformActor, round: GateRound, verdict: Verdict | null) {
-  const { decisions, reasons } = gateOptions(await readGateContext(deps, tx, actor, round), verdict);
+export async function readWorkspaceGateAvailability(deps: LogLifecycleDeps, tx: Tx, actor: PlatformActor, round: GateRound) {
+  const viewer = viewerOf(actor);
+  const context = await readGateContext(deps, tx, actor, round);
+  const attempts = await succeededAttempts(tx, viewer.workspaceId, round.id, viewer);
+  const { decisions, reasons } = gateOptions(context, decisiveAttempt(attempts)?.verdict ?? null);
   const options = Object.values(decisions);
   const allowed = options.some(option => option.allowed);
   return { allowed, reasons: reasons.length || allowed ? reasons : [...new Set(options.flatMap(option => option.reasons))] };

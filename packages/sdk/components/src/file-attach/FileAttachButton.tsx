@@ -12,28 +12,28 @@ export type FileAttachRejection =
   | { file: File; reason: 'size' | 'type' | 'count' }
   | { name: string; reason: 'read' };
 
-export type FileAttachDropZoneOptions = {
+type DropZoneIntake = {
   /** Optional lower per-file byte cap. The upload profile cap still applies. */
   maxFileBytes?: number;
   /** Nonnegative safe-integer batch cap. Omit for unlimited intake. An invalid cap admits zero files. */
   maxFiles?: number;
   idleText?: Text;
   hint?: Text;
-  /** Receives the whole selection in selection order once every file is stored. Disables per-file delivery. */
-  onBatchUploaded?: (files: UploadedFile[]) => void;
-  /** Reports local intake once per selection. */
+  /** Reports locally valid files and refusals, even when batch intake is refused. */
   onFiles?: (files: File[], rejected: FileAttachRejection[]) => void;
 };
 
-export type FileAttachButtonProps = {
+export type FileAttachDropZoneOptions = DropZoneIntake & { onBatchUploaded?: never };
+export type FileAttachBatchDropZoneOptions = DropZoneIntake & {
+  /** Receives the whole selection in selection order once every file is stored. */
+  onBatchUploaded: (files: UploadedFile[]) => void;
+};
+
+type FileAttachCommonProps = {
   profile: UploadFileProfile;
   /** Allowed filename suffixes, including their leading dots. Matched case-insensitively. */
   accept: readonly `.${string}`[];
-  /** Hands off each stored file outside batch mode. The caller owns linking it to its record. */
-  onUploaded?: (file: UploadedFile) => void;
   multiple?: boolean;
-  /** Renders the drop zone in the button slot and enables a multi-file picker. */
-  dropZone?: FileAttachDropZoneOptions;
   disabled?: boolean;
   disabledReason?: string;
   label?: string;
@@ -42,6 +42,12 @@ export type FileAttachButtonProps = {
   /** Place the button in a header action slot and rows below; rows are null when empty. */
   children: (slots: { button: ReactNode; rows: ReactNode }) => ReactNode;
 };
+
+/** The drop zone takes a multi-file selection. The caller owns linking the received files. */
+export type FileAttachButtonProps = FileAttachCommonProps & (
+  | { onUploaded: (file: UploadedFile) => void; dropZone?: FileAttachDropZoneOptions }
+  | { onUploaded?: never; dropZone: FileAttachBatchDropZoneOptions }
+);
 
 type UploadFailureReason = 'relogin' | 'upload';
 type LocalRefusal =
@@ -57,7 +63,14 @@ type UploadRow = PickedFile & (
   | { state: 'refused'; refusal: Refusal }
 ) | { id: string; name: string; state: 'unreadable' };
 
-type BatchReceipts = { pending: Map<string, number>; received: UploadedFile[] };
+type BatchReceipts = { count: number; pending: Map<string, number>; received: UploadedFile[] };
+type SelectionNotice = { kind: 'refused' | 'abandoned' | 'cancelled'; count: number };
+
+const SELECTION_NOTICE_MESSAGES = {
+  refused: 'fileAttachSelectionRefused',
+  abandoned: 'fileAttachSelectionAbandoned',
+  cancelled: 'fileAttachSelectionCancelled',
+} as const;
 
 type DropStatus = 'reading' | { batch: number; accepted: number; rejected: number } | null;
 
@@ -106,6 +119,8 @@ function FileUploadSession({
   const requests = useRef(new Map<string, AbortController>());
   const receive = useRef({ onUploaded, onFiles: dropZone?.onFiles, onBatchUploaded: dropZone?.onBatchUploaded });
   const receipts = useRef<BatchReceipts | null>(null);
+  const atomic = !!dropZone?.onBatchUploaded;
+  const [selectionNotice, setSelectionNotice] = useState<SelectionNotice | null>(null);
   const [batchActive, setBatchActive] = useState(false);
   const scan = useRef<AbortController>(null);
   const dragDepth = useRef(0);
@@ -177,26 +192,28 @@ function FileUploadSession({
     setRows(current => current.filter(row => row.id !== id));
   }
 
-  function abandonBatch(retainId?: string) {
+  function abandonBatch(kind: 'abandoned' | 'cancelled', retainId?: string) {
     const current = receipts.current;
     if (!current) return;
     receipts.current = null;
     setBatchActive(false);
+    setSelectionNotice({ kind, count: current.count - (retainId ? 1 : 0) });
     for (const id of current.pending.keys()) if (id !== retainId) removeRow(id);
   }
 
   function dismiss(id: string) {
-    if (receipts.current?.pending.has(id)) abandonBatch();
+    if (receipts.current?.pending.has(id)) abandonBatch('cancelled');
     else removeRow(id);
   }
 
   function receiveFile(id: string, stored: UploadedFile) {
     removeRow(id);
-    const current = receipts.current;
-    if (!current) {
+    if (!atomic) {
       receive.current.onUploaded?.(stored);
       return;
     }
+    const current = receipts.current;
+    if (!current) return;
     const index = current.pending.get(id);
     if (index === undefined) return;
     current.received[index] = stored;
@@ -244,7 +261,7 @@ function FileUploadSession({
         putRow({ id, file, state: 'queued' });
         return retryDelay;
       }
-      if (refusal || failureReason === 'relogin') abandonBatch(id);
+      if (refusal || failureReason === 'relogin') abandonBatch('abandoned', id);
       putRow(refusal ? { id, file, state: 'refused', refusal: { reason: refusal } } : { id, file, state: 'failed', reason: failureReason });
       return;
     }
@@ -265,6 +282,10 @@ function FileUploadSession({
 
   function pickFiles(files: readonly File[], unreadable: readonly string[] = []) {
     if (!canAccept()) return;
+    if (atomic) {
+      setRows([]);
+      setSelectionNotice(null);
+    }
     const accepted: PickedFile[] = [];
     const rejected: FileAttachRejection[] = [];
     for (const file of files) {
@@ -288,16 +309,17 @@ function FileUploadSession({
       rejected.push({ name, reason: 'read' });
       putRow({ id: randomUuidV4(), name, state: 'unreadable' });
     }
-    const atomic = !!receive.current.onBatchUploaded;
     const admit = !atomic || (rejected.length === 0 && accepted.length > 0);
     if (atomic && admit) {
-      receipts.current = { pending: new Map(accepted.map(({ id }, index) => [id, index])), received: [] };
+      receipts.current = { count: accepted.length, pending: new Map(accepted.map(({ id }, index) => [id, index])), received: [] };
       setBatchActive(true);
+    } else if (atomic) {
+      setSelectionNotice({ kind: 'refused', count: files.length + unreadable.length });
     }
     if (admit) for (const picked of accepted) submit(picked);
     if (dropZone) {
       batch.current += 1;
-      setDropStatus({ batch: batch.current, accepted: accepted.length, rejected: rejected.length });
+      setDropStatus({ batch: batch.current, accepted: admit ? accepted.length : 0, rejected: rejected.length });
       receive.current.onFiles?.(accepted.map(picked => picked.file), rejected);
     }
   }
@@ -341,12 +363,13 @@ function FileUploadSession({
       }} />
     {reasonId && <span id={reasonId} className="t-caption break-keep text-text-muted">{disabledReason}</span>}
   </>;
+  const notice = selectionNotice && m(SELECTION_NOTICE_MESSAGES[selectionNotice.kind], { count: selectionNotice.count });
   let button = adapter.uploadFile ? pickerControl : <span className="t-caption break-keep text-text-muted">{m('fileAttachUnavailable')}</span>;
   if (adapter.uploadFile && dropZone) {
     const highlighting = dragOver && canPick && !reading && !batchActive;
-    const status = typeof dropStatus === 'object' && dropStatus
-      ? <span key={dropStatus.batch}>{m('fileAttachSelectionStatus', dropStatus)}</span>
-      : reading && m('fileAttachReading');
+    let status: ReactNode;
+    if (reading) status = m('fileAttachReading');
+    else if (dropStatus) status = <span key={dropStatus.batch}>{notice ?? m('fileAttachSelectionStatus', dropStatus)}</span>;
     button = <div role="group" aria-labelledby={titleId}
       className={cn('flex min-h-16 min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-2 rounded-md border px-3 py-2',
         highlighting ? 'border-solid border-accent-primary bg-accent-primary-soft' : 'border-dashed border-border-control bg-surface-sunken')}
@@ -424,5 +447,11 @@ function FileUploadSession({
     })}
   </ul>;
 
-  return children({ button, rows: uploadRows });
+  return children({
+    button,
+    rows: notice ? <div className="grid gap-1.5">
+      <p className="t-caption break-keep text-text-secondary">{notice}</p>
+      {uploadRows}
+    </div> : uploadRows,
+  });
 }

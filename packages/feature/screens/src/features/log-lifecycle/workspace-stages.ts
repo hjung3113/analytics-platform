@@ -12,7 +12,7 @@ export function workspaceStages(workspace: RoundWorkspace) {
     materials: materials.rows.length > 0,
     logs: open?.roundLogFiles.rows.some(row => !row.deleted) === true,
     validate: open?.latestAttempt?.outcome === 'succeeded',
-    review: !!snapshot && snapshot.pendingCount === 0 && !!open?.gateDecision,
+    review: (!snapshot || snapshot.pendingCount === 0) && !!open?.gateDecision,
     send: false,
   };
   return {

@@ -1,3 +1,5 @@
+const DIRECTORY_METADATA = new Set(['.DS_Store', 'Thumbs.db', 'desktop.ini']);
+
 type DropSource = File | FileSystemEntry;
 
 export async function readDroppedFiles(transfer: DataTransfer, signal: AbortSignal) {
@@ -29,6 +31,7 @@ export async function readDroppedFiles(transfer: DataTransfer, signal: AbortSign
           if (!entries.length) break;
           for (const entry of entries) {
             if (signal.aborted) break;
+            if (entry.isFile && DIRECTORY_METADATA.has(entry.name)) continue;
             await walk(entry);
           }
         }

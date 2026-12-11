@@ -24,6 +24,7 @@ import { AUDIT_ACTION_BY_EVENT_TYPE } from '../../platform-port/audit-actions.js
 import { toCodeKey } from '../../log-knowledge/index.js';
 import { purgeExpiredExcerpts } from '../excerpt-purge-job.js';
 import { sampleManifestDigest } from '../domain/sample-set.js';
+import { LIFECYCLE_GATE_PERMISSION } from '../gate-actions.js';
 import { createQueueService } from '../queue-service.js';
 import { afterLockWait } from './vf-test-locks.js';
 
@@ -365,6 +366,79 @@ describe.skipIf(!runIntegration)('validation request queue (#1445 d)', { timeout
       id: roundId, latestAttempt: { workerKind: 'validator', workerName: 'Worker One', executorVersion: '1.2', verdict: 'pass' },
       roundLogFiles: { roundId, seq: 1, rows: [] }, latestOpinions: [], vfSnapshot: null, ruleChanges: null,
     }] } });
+  });
+
+  it('reads workspace Gate availability for a granted human on a one-connection pool', async () => {
+    const { projectId } = await makeRound();
+    const who = await person('developer');
+    await sql(
+      `insert into permission.permission_grants (workspace_id, actor_id, capability, managed_system_id, granted_by_actor_id)
+       values ($1, $2, $3, null, $4)`,
+      [WORKSPACE_ID, who.id, LIFECYCLE_GATE_PERMISSION, admin.id],
+    );
+    const acquireTimeoutMs = 3000;
+    const single = createDb(APP_URL, { budgets: {
+      poolMax: 1, acquireTimeoutMs, statementTimeoutMs: 30_000, lockTimeoutMs: 10_000, idleInTransactionTimeoutMs: 30_000,
+    } });
+    try {
+      const singleApp = await buildServer({ config: loadConfig(), dbHandle: single });
+      try {
+        const response = await singleApp.inject({
+          method: 'POST', url: '/api/v1/menu-query', headers: cookieHeader(who.cookie),
+          payload: { endpoint: 'logLifecycle.roundWorkspace', context: {}, params: { projectId } },
+        });
+        expect(response.statusCode, response.body).toBe(200);
+        expect(response.json<Answer>()).toMatchObject({ outcome: 'ok', data: {
+          project: { id: projectId, gateAvailability: { allowed: true, reasons: [] } },
+        } });
+      } finally {
+        await singleApp.close();
+      }
+    } finally {
+      await single.close();
+    }
+  });
+
+  it('keeps the previous completed verdict in a workspace response with a newer running attempt', async () => {
+    const { projectId, roundId } = await makeRound();
+    const first = await makeRequest(roundId);
+    const completed = (await claim()).json();
+    const saved = await post(workerA, `/requests/${first.id}/result`, resultBody(completed, [rule('R1', 'FAIL')]));
+    expect(saved.statusCode, saved.body).toBe(200);
+    expect(saved.json()).toMatchObject({ verdict: 'fail' });
+    const newer = await makeRequest(roundId);
+    const running = await claim();
+    expect(running.statusCode, running.body).toBe(200);
+    expect(running.json()).toMatchObject({ request: { id: newer.id } });
+
+    expect(await read('roundWorkspace', { projectId })).toMatchObject({ outcome: 'ok', data: {
+      project: { gateAvailability: { allowed: true, reasons: [] } },
+      rounds: [{
+        id: roundId, latestAttempt: { id: running.json().attempt.id, outcome: 'running', verdict: null }, latestCompletedVerdict: 'fail',
+      }],
+    } });
+  });
+
+  it.each([
+    { name: 'pass', result: 'PASS', moveStage: false, allowed: true },
+    { name: 'fail', result: 'FAIL', moveStage: false, allowed: true },
+    { name: 'stage mismatch', result: 'PASS', moveStage: true, allowed: false },
+  ])('agrees with the Round Detail Gate for $name', async ({ result, moveStage, allowed }) => {
+    const { projectId, roundId } = await makeRound();
+    const { id } = await makeRequest(roundId);
+    const claimed = (await claim()).json();
+    const saved = await post(workerA, `/requests/${id}/result`, resultBody(claimed, [rule('R1', result)]));
+    expect(saved.statusCode, saved.body).toBe(200);
+    if (moveStage) {
+      await sql("update log_lifecycle.development_project set stage = 'kickoff', row_version = row_version + 1 where id = $1", [projectId]);
+    }
+
+    const workspace = await read('roundWorkspace', { projectId });
+    const detail = await read('roundDetail', { roundId });
+    expect(detail.outcome).toBe('ok');
+    const decisions: Record<string, { allowed: boolean }> = detail.data.gateAvailability.decisions;
+    expect(Object.values(decisions).some(decision => decision.allowed)).toBe(allowed);
+    expect(workspace).toMatchObject({ outcome: 'ok', data: { project: { gateAvailability: { allowed } } } });
   });
 
   it('reports a blocked Gate on an open Round without a VF snapshot', async () => {

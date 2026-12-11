@@ -56,8 +56,8 @@ function ProjectWorkspace(props: ProjectProps & { files?: WorkspaceSlots }) {
     children: <div className="grid min-w-0 gap-3 break-keep" data-testid="log-model-project">
       {!data && <ReadView query={{ ...query, data }}>{() => null}</ReadView>}
       {keepWorkspace && <Tabs value={history ? 'history' : 'rounds'} onValueChange={setTab}>
-        {data && <div className="flex flex-wrap items-center justify-between gap-2">
-          <TabsList aria-label={tx(projectText.tabsLabel)}><TabsTrigger value="rounds">{tx(projectText.workspace)}</TabsTrigger><TabsTrigger value="history">{tx(projectText.tabHistory)}</TabsTrigger></TabsList>
+        {data && <div className="flex items-center gap-2">
+          <TabsList className="min-w-0 flex-1" aria-label={tx(projectText.tabsLabel)}><TabsTrigger value="rounds">{tx(projectText.workspace)}</TabsTrigger><TabsTrigger value="history">{tx(projectText.tabHistory)}</TabsTrigger></TabsList>
           <Button ref={returnFocus} variant="outline" size="toolbar" onClick={() => setManage(true)}>{tx(projectText.manage)}</Button>
         </div>}
         <TabsContent value="rounds" forceMount hidden={history || !data}>

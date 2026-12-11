@@ -1979,6 +1979,9 @@ describe('workspace project lifetime and evidence', () => {
     await waitFor(() => expect(button('2차')).toBeTruthy());
     pickFile(logs, 'synthetic.zip', 'refused.txt');
     await waitFor(() => expect(text('refused.txt')).toBe(true));
+    const notice = Array.from(document.querySelectorAll('p')).find(row => row.textContent === '파일 2개를 올리지 않았습니다.');
+    expect(notice).toBeTruthy();
+    expect(notice?.closest('[hidden]')).toBeNull();
     expect(t.queries.some(q => q.endpoint === 'logLifecycle.roundLogInspect')).toBe(false);
     expect(t.sent).toHaveLength(0);
 
@@ -2024,6 +2027,20 @@ describe('workspace project lifetime and evidence', () => {
     const reasonId = button('Gate 결정 확인').getAttribute('aria-describedby');
     expect(reasonId && document.getElementById(reasonId)?.textContent).toContain('현재 단계가 다릅니다.');
     expect(element('[aria-label="작업 진행"]').textContent).toContain('Gate 결정 불가');
+  });
+
+  it('shows the recorded Gate as completed review even without a VF snapshot', async () => {
+    const active = { ...projectedRound, status: 'open', validation: 'pass', gateDecision: 'approved',
+      latestAttempt: { id: ID, outcome: 'succeeded', verdict: 'pass', workerKind: null, workerName: null,
+        executorVersion: null, startedAt: AT, endedAt: AT } };
+    mount('', 0, 'project', q => q.endpoint === 'logLifecycle.roundWorkspace' ? ok({
+      project: { ...data.project, openRound: { id: ID, seq: 3 },
+        gateAvailability: { allowed: false, reasons: ['round_stage_mismatch'] } },
+      materials: { rows: [{ id: B, name: 'synthetic.pdf', sizeBytes: 1, mimeType: 'application/pdf', uploadedByActorId: ID, linkedAt: AT }] },
+      rounds: [active],
+    }) : undefined);
+    await waitFor(() => expect(element('[aria-label="작업 진행"]').textContent).toContain('검수승인'));
+    expect(button('결과 보기')).toBeTruthy();
   });
 
   it('marks and scrolls to the exact failure line while keeping the surrounding excerpt', async () => {

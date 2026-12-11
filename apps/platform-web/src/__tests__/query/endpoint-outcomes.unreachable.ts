@@ -45,8 +45,12 @@ export const unreachableEndpointGroups = [
     ids: ['logLifecycle.roundLogEntryPreview'],
   },
   {
-    reason: 'Project materials, received Round log reads and the project workspace are covered by server conformance. Their screens are built by #3933 g1.',
-    ids: ['logLifecycle.projectMaterials', 'logLifecycle.roundLogFiles', 'logLifecycle.roundLogInspect', 'logLifecycle.roundWorkspace'],
+    reason: 'Project materials and received Round log reads are covered by server conformance. The workspace requests them only after the read names a Round or material, which the default sample does not.',
+    ids: ['logLifecycle.projectMaterials', 'logLifecycle.roundLogFiles', 'logLifecycle.roundLogInspect'],
+  },
+  {
+    reason: 'The 개발 건 screen reads its Rounds through the workspace read (#3933 g1). The Round list read stays for API clients and is covered by server conformance.',
+    ids: ['logLifecycle.rounds'],
   },
   {
     reason: 'Log Rules needs coverage, an option picker, or a selected rule set.',
