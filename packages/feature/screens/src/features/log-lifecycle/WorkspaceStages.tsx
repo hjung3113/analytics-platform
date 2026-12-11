@@ -5,7 +5,7 @@ import { FeatureTimestamp } from '../../components/FeatureTimestamp';
 import { GATE_TEXT, REASON_TEXT, STATE_TEXT, type RoundWorkspace } from './contracts';
 import { gateText } from './Gate.messages';
 import { projectText, sharedText, workspaceText as text } from './messages';
-import { WORKSPACE_STAGES, workspaceNext, workspaceStages } from './workspace-stages';
+import { WORKSPACE_STAGES, workspaceNext, workspaceStages, type WorkspaceStage } from './workspace-stages';
 
 const actionText = {
   materials: text.uploadMaterials, logs: text.uploadLogs, closeRound: text.uploadLogs,
@@ -17,9 +17,11 @@ const reasons = {
   gatePermission: REASON_TEXT.permission_denied ?? gateText.availabilityUnknown, projectClosed: text.projectClosed,
 };
 
-export function WorkspaceStages({ workspace, rights, onSelect }: {
+export function WorkspaceStages({ workspace, rights, selected, onStage, onSelect }: {
   workspace: RoundWorkspace;
   rights: Parameters<typeof workspaceNext>[1];
+  selected: WorkspaceStage;
+  onStage(stage: WorkspaceStage): void;
   onSelect(kind: ReturnType<typeof workspaceNext>['kind']): void;
 }) {
   const { tx } = useHostText();
@@ -55,11 +57,12 @@ export function WorkspaceStages({ workspace, rights, onSelect }: {
     </>,
     review: pending ? tx(text.reviewPending(pending))
       : (reviewDecision && tx(reviewDecision)) || gateStatus || tx(text.noReview),
-    send: tx(text.notSent),
+    send: tx(open?.resultSent ? text.sent : text.notSent),
   };
   const steps = WORKSPACE_STAGES.map(id => {
     const label = id === 'logs' ? text.logs(logSeq) : id === 'materials' ? projectText.materials : text[id];
-    return { id, label: <>{tx(label)}<span className="block font-normal text-text-secondary">{statuses[id]}</span></> };
+    return { id, label: <><Button type="button" size="toolbar" variant={selected === id ? 'secondary' : 'ghost'}
+      aria-pressed={selected === id} className="h-auto justify-start whitespace-normal break-keep text-left" onClick={() => onStage(id)}>{tx(label)}</Button><span className="block font-normal text-text-secondary">{statuses[id]}</span></> };
   });
   const label = action.kind === 'review' && pending
     ? tx(text.reviewCount(pending))

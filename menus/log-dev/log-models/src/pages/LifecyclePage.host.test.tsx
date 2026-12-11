@@ -2122,3 +2122,43 @@ describe('workspace project lifetime and evidence', () => {
     expect(element(selector).hasAttribute('aria-invalid')).toBe(false);
   });
 });
+
+async function workspaceSend() {
+  let resultSent: NonNullable<RoundWorkspace['rounds'][number]['resultSent']> | null = null;
+  const t = mount('', 0, 'project', q => q.endpoint === 'logLifecycle.roundWorkspace' ? ok({
+    project: { ...project, softwareLabel: null }, materials: { rows: [] },
+    rounds: [{ id: ID, seq: 3, stage: 'alpha', status: 'open', sampleCount: 0, validation: null, gateDecision: null,
+      latestRequestCreatedAt: null, latestAttempt: null, roundLogFiles: { roundId: ID, seq: 3, rows: [] },
+      latestOpinions: [], vfSnapshot: null, failureCount: 0, ruleChanges: null, resultSent }],
+  } satisfies RoundWorkspace) : undefined);
+  await waitFor(() => expect(button('결과 보내기')).toBeTruthy());
+  click(button('결과 보내기'));
+  await waitFor(() => expect(button('보냄').disabled).toBe(false));
+  change('form input', '합성 검증팀');
+  click(button('보냄'));
+  await waitFor(() => expect(t.sent[0]?.request).toMatchObject({
+    action: 'logLifecycle.roundResultSend', input: { roundId: ID, recipient: '합성 검증팀' },
+  }));
+  return { ...t, record: () => { resultSent = { at: AT, recipient: '합성 검증팀', actorId: ID }; } };
+}
+
+it('refreshes the stage Round receipt after sending from the workspace', async () => {
+  const t = await workspaceSend();
+  t.record();
+  await act(async () => { t.sent[0]?.resolve({ outcome: 'ok', data: { roundId: ID }, fieldErrors: [], replayed: false, version: null, correlationId: 'sent' }); });
+  await waitFor(() => expect([...document.querySelectorAll('[role="status"]')].some(node => /^보냄 · .+ · 합성 검증팀$/.test(node.textContent ?? ''))).toBe(true));
+  expect(t.queries.filter(q => q.endpoint === 'logLifecycle.roundWorkspace').length).toBeGreaterThan(1);
+});
+
+
+it('rechecks an uncertain send with the original action key after refresh', async () => {
+  const t = await workspaceSend();
+  await act(async () => { t.sent[0]?.resolve({ outcome: 'unknown', data: null, fieldErrors: [], replayed: false, version: null, correlationId: 'uncertain' }); });
+  await waitFor(() => expect(button('같은 요청 다시 확인').disabled).toBe(false));
+  expect(button('보냄').disabled).toBe(true);
+  click(button('같은 요청 다시 확인'));
+  await waitFor(() => expect(t.sent[1]?.request).toEqual(t.sent[0]?.request));
+  t.record();
+  await act(async () => { t.sent[1]?.resolve({ outcome: 'ok', data: { roundId: ID }, fieldErrors: [], replayed: true, version: null, correlationId: 'sent' }); });
+  await waitFor(() => expect([...document.querySelectorAll('[role="status"]')].some(node => /^보냄 · .+ · 합성 검증팀$/.test(node.textContent ?? ''))).toBe(true));
+});

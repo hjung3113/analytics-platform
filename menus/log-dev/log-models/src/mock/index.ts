@@ -62,8 +62,9 @@ function availability(r: RoundDetail, actor: string) {
 }
 /** The rule result and the Round whose sample manifest and Source owner it is judged against. */
 function sourceTarget(ruleResultId: unknown) {
-  const rule = [...rules, ...opinionRules].find(r => r.id === ruleResultId);
-  const attemptId = rule && (rules.includes(rule) ? ATTEMPT_ID : OPINION_ATTEMPT_ID);
+  const groups = { ...workspaceFixtureRules, [ATTEMPT_ID]: rules, [OPINION_ATTEMPT_ID]: opinionRules };
+  const attemptId = Object.keys(groups).find(id => groups[id]?.some(rule => rule.id === ruleResultId));
+  const rule = attemptId && groups[attemptId]?.find(row => row.id === ruleResultId);
   const request = requests.find(q => q.attempts.some(a => a.id === attemptId));
   const round = roundOf(request?.roundId);
   return rule && round ? { rule, round } : null;

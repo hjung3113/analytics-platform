@@ -45,6 +45,12 @@ function scrollToFailure(node: HTMLElement | null) {
   node?.scrollIntoView?.({ block: 'nearest' });
 }
 
+export function workspaceEntryExcerpt(parts: Parameters<typeof EntryExcerpt>[0]) {
+  const { roundId, file, line } = parts;
+  return validRoundLogPreviewParams({ roundId, fileRef: file.fileRef, line, limit: EVIDENCE_LINES })
+    ? <EntryExcerpt key={`${file.fileRef}:${line}`} {...parts} /> : null;
+}
+
 function EntryExcerpt({ ui, roundId, file, line, opener, onClose }: {
   ui: Presentation; roundId: string; file: FileRow; line: number; opener: RefObject<HTMLElement | null>; onClose(): void;
 }) {

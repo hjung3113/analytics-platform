@@ -65,6 +65,7 @@ export type RoundWorkspace = {
         firstFailure: { line: number; ruleId: string } | null;
       }[];
     };
+    resultSent?: { at: string; recipient: string; actorId: string } | null;
     latestRequestCreatedAt: string | null;
     latestCompletedVerdict?: string | null;
     latestAttempt: (Pick<Attempt, 'id' | 'outcome' | 'verdict' | 'startedAt' | 'endedAt'> & {

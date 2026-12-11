@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type SyntheticEvent } from 'react';
 import { EmbeddedPane, AuditTimeline, DataTrustIndicator, PageKeyWarning, PersonPicker, usePageKeyRules, DetailDrawer, PlatformDataTable, PlatformPage, HeaderOverflowItem } from '@ap/components';
 import { PeopleNamesScope, PlatformLink, formatText, useEndpointRefreshEpoch, useI18n, useMessages, usePlatform, useScopeValidationId, useTimeNotation, type PageProps } from '@ap/kernel';
-import type { AuditEvent, Text } from '@ap/contracts';
+import { formatNumber, type AuditEvent, type Text } from '@ap/contracts';
 import { GATE_TEXT, STAGE_TEXT, isRequestPeriodValue, MenuQueryHost, ModelsScreen, ProjectScreen, RequestsScreen, type Presentation, type ProjectEvent, type ScreenProps, type TableParts } from '@ap/feature-screens/operator-screens/log-lifecycle';
 import { roundSourceView } from '../round-source-slot';
 import { isUuid, isVfItemId, isDiagnosticSelection, PROJECT_MANAGE, ROUND_MANAGE, GATE_DECIDE, ITEM_DECIDE, ISSUE_CONTRIBUTE, ISSUE_LINK, ISSUE_TRIAGE } from '../endpoints';
@@ -13,7 +13,8 @@ import { IssueDetail } from './issue/IssueDetail';
 import { useIssueComments } from './issue/IssueComposer';
 import { VfItemDetail } from './vf-item/VfItemDetail';
 import { ProjectSoftwarePicker } from './ProjectSoftwarePicker';
-import { WorkspaceLogTable, WorkspaceLogUpload } from './WorkspaceLogs';
+import { exportWorkspaceResults, WorkspaceSendForm } from './WorkspaceSend';
+import { workspaceEntryExcerpt, WorkspaceLogTable, WorkspaceLogUpload } from './WorkspaceLogs';
 import { WorkspaceMaterials, WorkspaceMaterialUpload } from './WorkspaceMaterials';
 import { adapterEpoch, lifecycleApi as api, lifecycleIds } from './lifecycleApi';
 
@@ -198,6 +199,12 @@ export default function LifecyclePage({ params = {} }: PageProps) {
       materials: (id, rows) => <WorkspaceMaterials projectId={id} rows={rows} />,
       materialUpload: id => <WorkspaceMaterialUpload key={String(props.canRound)} projectId={id} />,
       logUpload: (id, project) => <WorkspaceLogUpload key={String(props.canRound)} projectId={id} project={project} />,
+      formatCount: count => formatNumber(count, lang),
+      resultSend: {
+        sendForm: (id, disabledReason, reasonId, sentLabel, suspended) => <WorkspaceSendForm key={id} roundId={id} sentLabel={sentLabel} suspended={suspended} disabledReason={disabledReason} reasonId={reasonId} />,
+        exportResults: exportWorkspaceResults,
+      },
+      previewEvidence: (id, file, line, opener, onClose) => workspaceEntryExcerpt({ ui, roundId: id, file, line, opener, onClose }),
       logs: round => <WorkspaceLogTable key={round.id} ui={ui} round={round} />,
     } })} /> : platform.route?.menu.id === 'log-validation-requests' ? <RequestsScreen {...props} title={tx(lifecycleMessages.requests)} /> : <ModelsScreen {...props} ProjectSoftwarePicker={ProjectSoftwarePicker} title={tx(lifecycleMessages.models)} projectOwner={searchPeople ? {
       Picker: PersonPicker,
