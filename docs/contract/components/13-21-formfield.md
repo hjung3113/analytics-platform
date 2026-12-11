@@ -3,6 +3,11 @@
 - `@ap/ui`의 `FormField({ label, required?, showRequiredMark?, requiredMark?, requiredText?, tip?, action?, hint?, error?, errorRole?, id?, describedBy?, className?, children })`. `children`은 렌더 함수이고 `control`(`id`·`aria-describedby`·`aria-invalid`·`aria-required`)을 라벨 가능한 입력 **하나**에 펼친다(`<Input {...control} />`). `id` 기본값은 `useId()`이고 `describedBy`는 도움말·오류 id 뒤에 붙는다. 한 필드에 입력이 여럿이면 `FormField`를 나눈다.
 - 순서는 라벨 → 입력 → 도움말 → 오류, 간격 6px. 라벨은 `FieldLabel`(필수 `*`, 선택 `tip`). 도움말(`text-xs text-text-muted`)은 **항상 보이고** 오류가 나도 남는다. 오류(`text-xs text-text-danger-label`)는 그 아래에 더하고 문구는 `break-keep`이다.
 - 입력 옆에 놓는 버튼은 `action?: ReactNode`로 전달한다. 라벨 아래 한 줄에서 입력과 버튼의 높이 중심을 맞추고 8px 간격을 둔다. 입력 쪽이 남는 폭을 쓰고 버튼 쪽은 줄어들지 않는다. 도움말과 오류는 이 줄 아래에 놓인다. `action`을 생략하면 기존 입력 배치를 쓴다. 버튼을 조건부로 표시하면서 입력 노드와 포커스를 유지하려면 버튼 대신 빈 Fragment(`<></>`)를 전달한다. 빈 버튼 칸은 공간을 차지하지 않는다.
+- `ap/form-field-action`은 작성된 클래스 이름을 읽어, 모든 상태에서 가로로 배치되는 줄에 `FormField`가 하나 있고 옆 버튼에 정렬용 클래스(`mt-*`·`-mt-*`·`pt-*`의 0이 아닌 값, `self-end`)가 있으면 보고한다.
+  - 줄의 `className`이 고정 문자열이어야 한다. 조건식·`cn()`·전달받은 `className`, variant에 따라 방향이나 표시 방식이 바뀌는 줄은 리뷰에서 확인한다. 조건·브레이크포인트·클래스 병합을 추적하면 세로로 배치되는 정상 상태까지 잘못 보고할 수 있다.
+  - 줄의 `items-end`는 요소 자식이 `FormField` 하나와 버튼뿐일 때만 보고한다. 여러 라벨이 달린 입력 옆에 공통 버튼을 두는 줄에서도 쓰이는 정렬이다.
+  - 버튼을 감싼 요소의 여백, `Button`·`button` 이외의 컴포넌트, `md:flex`처럼 특정 너비부터 flex가 되는 줄은 이 규칙이 읽는 범위 밖이므로 리뷰에서 확인한다.
+  - 뒤에 오는 클래스가 여백을 덮어쓰거나 별개의 조건이 필드와 버튼이 동시에 나타나지 않게 하면 보고될 수 있다. 이때는 해당 위치에 이유를 적어 lint를 끈다.
 - `aria-describedby`는 도움말 id, 오류 id, `describedBy` 순서이며 있는 것만 넣는다. `aria-invalid`는 오류가 있을 때만, `aria-required`는 `required`일 때만 입력에 닿는다. `Combobox`는 트리거 button에 둘 다 전달하고, `MultiCombobox`는 `aria-required`를 button에 넘기지 않는다.
 - 오류에는 기본적으로 `role="alert"`·`aria-live`를 쓰지 않는다. 여러 필드가 한꺼번에 오류를 내므로 필드마다 알리지 않는다(§26/§19 한 알림자). 한 필드에 대한 서버 거절을 즉시 알려야 할 때만 `errorRole="alert"`을 선택적으로 쓴다. 호출하는 쪽은 제출하거나 칸을 벗어날 때 `error`를 넣고(글자마다 넣지 않는다), 제출이 막히면 첫 잘못된 입력으로 포커스를 옮긴다.
 - 오류 테두리는 각 입력이 칠한다: `Input`·`Textarea`·`SelectTrigger`·`Combobox` 트리거는 `aria-invalid:border-accent-danger`, `MultiCombobox`는 바깥 div의 `has-[[aria-invalid=true]]:border-accent-danger`. 감싸개는 테두리를 칠하지 않는다.
