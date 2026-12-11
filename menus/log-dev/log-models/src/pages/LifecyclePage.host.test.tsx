@@ -2098,4 +2098,27 @@ describe('workspace project lifetime and evidence', () => {
     await act(async () => respondOk(t.sent[0]!));
     expect(document.querySelector(selector)).toBeNull();
   });
+
+  it('opens material deletion without the previous reason validation error', async () => {
+    mount('', 0, 'project', q => q.endpoint === 'logLifecycle.roundWorkspace' ? ok({
+      ...data,
+      materials: { rows: [
+        { id: B, name: 'synthetic.pdf', sizeBytes: 1, mimeType: 'application/pdf', uploadedByActorId: ID, linkedAt: AT },
+        { id: ID, name: 'second.pdf', sizeBytes: 1, mimeType: 'application/pdf', uploadedByActorId: ID, linkedAt: AT },
+      ] },
+    }) : undefined, { administerMaterials: true });
+    await waitFor(() => expect(button('synthetic.pdf 삭제')).toBeTruthy());
+    click(button('synthetic.pdf 삭제'));
+    const selector = '[role="dialog"] textarea';
+    const error = '삭제 사유를 입력하세요.';
+    click(element('[role="dialog"] button[type="submit"]'));
+    expect(text(error, element('[role="dialog"] form'))).toBe(true);
+    expect(element(selector).getAttribute('aria-invalid')).toBe('true');
+    act(() => element(selector).dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+    expect(document.querySelector(selector)).toBeNull();
+
+    click(button('second.pdf 삭제'));
+    expect(text(error, element('[role="dialog"] form'))).toBe(false);
+    expect(element(selector).hasAttribute('aria-invalid')).toBe(false);
+  });
 });

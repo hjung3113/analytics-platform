@@ -31,36 +31,7 @@ export function WorkspaceMaterialUpload({ projectId }: { projectId: string }) {
 export function WorkspaceMaterials({ projectId, rows }: { projectId: string; rows: readonly Material[] }) {
   const { tx } = useI18n();
   const { can } = usePlatform();
-  const remove = useMenuAction(deleteAction);
   const [deleting, setDeleting] = useState<Material | null>(null);
-  const [reason, setReason] = useState('');
-  const [deleteResult, setDeleteResult] = useState<WriteResult | null>(null);
-  const deleteErrorId = useId();
-  const close = () => { setDeleting(null); setReason(''); setDeleteResult(null); };
-  const reportDelete = (result: WriteResult) => {
-    if (result.outcome === 'ok') {
-      surface.markSaved();
-      close();
-    } else {
-      setDeleteResult(result);
-    }
-  };
-  const surface = useFormSurface({
-    modal: true,
-    active: deleting !== null,
-    values: { reason },
-    defaults: { reason: '' },
-    onClose: close,
-    disabledReason: deleteResult?.retry ? { describedBy: deleteErrorId } : undefined,
-    onSubmitAttempt: () => { if (!deleteResult?.retry) setDeleteResult(null); },
-    validate: ({ reason }) => reason.trim() ? {} : { reason: tx(text.materialDelete) },
-    onSubmit: ({ reason }) => {
-      if (!deleting) return;
-      return remove.run({ projectId, attachmentId: deleting.id, reason })
-        .then(reportDelete, () => setDeleteResult(missingReceipt));
-    },
-  });
-  const pending = surface.pending || remove.pending;
   return <>
     <h2 className="text-sm font-semibold">{tx(text.materials)}</h2>
     {rows.length ? <ul className="grid gap-1">{rows.map(file =>
@@ -68,24 +39,53 @@ export function WorkspaceMaterials({ projectId, rows }: { projectId: string; row
         <FileLink id={file.id} name={file.name} />
         {can(deleteAction.permission) && <Button variant="ghost" size="toolbar" onClick={() => setDeleting(file)}>{tx(text.deleteFile(file.name))}</Button>}
       </li>)}</ul> : <p className="text-xs text-text-secondary">{tx(text.noMaterials)}</p>}
-    {deleting && <Dialog open onOpenChange={open => { if (!pending) surface.onOpenChange(open); }}>
-      <DialogContent onOpenAutoFocus={surface.onOpenAutoFocus}>
-        <DialogHeader><DialogTitle>{tx(text.deleteFile(deleting.name))}</DialogTitle><DialogDescription>{tx(text.materialDelete)}</DialogDescription></DialogHeader>
-        <form className="grid gap-3" {...surface.formProps}>
-          <FormField label={tx(text.reason)} required error={surface.errors.reason}>
-            {field => <Textarea {...field} value={reason} readOnly={pending} onChange={event => {
-              setReason(event.target.value);
-              surface.clearError('reason');
-            }} />}
-          </FormField>
-          {deleteResult && <div id={deleteErrorId}>
-            <WriteError result={deleteResult} retryDisabled={pending}
-              onRetry={() => { void deleteResult.retry?.().then(reportDelete, () => setDeleteResult(missingReceipt)); }} />
-          </div>}
-          <DialogFooter><FormSurfaceSubmit variant="destructive" {...surface.submitProps} pending={pending}>{tx(text.remove)}</FormSurfaceSubmit></DialogFooter>
-        </form>
-      </DialogContent>
-      {surface.confirmation}
-    </Dialog>}
+    {deleting && <MaterialDeleteDialog key={deleting.id} projectId={projectId} material={deleting} onClose={() => setDeleting(null)} />}
   </>;
+}
+
+function MaterialDeleteDialog({ projectId, material, onClose }: { projectId: string; material: Material; onClose: () => void }) {
+  const { tx } = useI18n();
+  const remove = useMenuAction(deleteAction);
+  const [reason, setReason] = useState('');
+  const [deleteResult, setDeleteResult] = useState<WriteResult | null>(null);
+  const deleteErrorId = useId();
+  const reportDelete = (result: WriteResult) => {
+    if (result.outcome === 'ok') {
+      surface.markSaved();
+      onClose();
+    } else {
+      setDeleteResult(result);
+    }
+  };
+  const surface = useFormSurface({
+    modal: true,
+    values: { reason },
+    defaults: { reason: '' },
+    onClose,
+    disabledReason: deleteResult?.retry ? { describedBy: deleteErrorId } : undefined,
+    onSubmitAttempt: () => { if (!deleteResult?.retry) setDeleteResult(null); },
+    validate: ({ reason }) => reason.trim() ? {} : { reason: tx(text.materialDelete) },
+    onSubmit: ({ reason }) => remove.run({ projectId, attachmentId: material.id, reason })
+      .then(reportDelete, () => setDeleteResult(missingReceipt)),
+  });
+  const pending = surface.pending || remove.pending;
+  return <Dialog open onOpenChange={open => { if (!pending) surface.onOpenChange(open); }}>
+    <DialogContent onOpenAutoFocus={surface.onOpenAutoFocus}>
+      <DialogHeader><DialogTitle>{tx(text.deleteFile(material.name))}</DialogTitle><DialogDescription>{tx(text.materialDelete)}</DialogDescription></DialogHeader>
+      <form className="grid gap-3" {...surface.formProps}>
+        <FormField label={tx(text.reason)} required error={surface.errors.reason}>
+          {field => <Textarea {...field} value={reason} readOnly={pending} onChange={event => {
+            setReason(event.target.value);
+            surface.clearError('reason');
+          }} />}
+        </FormField>
+        {deleteResult && <div id={deleteErrorId}>
+          <WriteError result={deleteResult} retryDisabled={pending}
+            onRetry={() => { void deleteResult.retry?.().then(reportDelete, () => setDeleteResult(missingReceipt)); }} />
+        </div>}
+        <DialogFooter><FormSurfaceSubmit variant="destructive" {...surface.submitProps} pending={pending}>{tx(text.remove)}</FormSurfaceSubmit></DialogFooter>
+      </form>
+    </DialogContent>
+    {surface.confirmation}
+  </Dialog>;
 }
