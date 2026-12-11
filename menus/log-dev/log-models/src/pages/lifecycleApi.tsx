@@ -56,7 +56,7 @@ function useRead<T>(name: string, params: Params, enabled = true, readKey?: stri
   const emptyText = route?.menu.id === 'log-model-round' ? ROUND_EMPTY_TEXT[name]?.[lang] : undefined;
   const notice = response && (!answered || (emptyText && response.outcome === 'empty'))
     ? <OutcomeView response={response} onRetry={retry} emptyText={emptyText} compact>{() => null}</OutcomeView> : undefined;
-  return { response, status: response ? answered ? 'done' : 'error' : 'loading', completedAt: gated && !response ? null : query.completedAt, data: response?.data ?? null, denied: response?.outcome === 'forbidden', code: response && !answered ? response.message : undefined, notice, noticeLabel: notice && response ? <OutcomeName response={response} /> : undefined, retry };
+  return { response, refreshing: workspace && enabled && ready && !response, status: response ? answered ? 'done' : 'error' : 'loading', completedAt: gated && !response ? null : query.completedAt, data: response?.data ?? null, denied: response?.outcome === 'forbidden', code: response && !answered ? response.message : undefined, notice, noticeLabel: notice && response ? <OutcomeName response={response} /> : undefined, retry };
 }
 function useAction(name: string): Action {
   return useMenuAction(actionNamed(name));

@@ -1,13 +1,12 @@
 import { useActionOutcome } from '@ap/components';
-import { formatNumber, ROUND_LOG_MAX_FILES, validRoundLogPreviewParams, type ActionResult, type RoundLogEntryPreview, type RoundWorkspace } from '@ap/contracts';
+import { formatNumber, ROUND_LOG_MAX_FILES, validRoundLogPreviewParams, type ActionResult, type RoundLogEntryPreview, type RoundWorkspace, type UploadedFile } from '@ap/contracts';
 import { EvidenceExcerptDrawer, EvidenceExcerptText, ReadView, STATE_TEXT, WriteError, type Presentation } from '@ap/feature-screens/operator-screens/log-lifecycle';
 import { useI18n, useMenuAction, useMenuFetch, usePlatform } from '@ap/kernel';
 import { Button, ShortHash, StatusBadge } from '@ap/ui';
-import { useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { Fragment, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { actionNamed, roundLogInspect, ROUND_MANAGE } from '../endpoints';
 import { lifecycleApi } from './lifecycleApi';
 import { WorkspaceUpload } from './WorkspaceUpload';
-import type { WorkspaceBatch } from './workspace-batch';
 import { workspaceFilesText as text } from './workspace-files.messages';
 
 type Round = RoundWorkspace['rounds'][number];
@@ -15,10 +14,6 @@ type FileRow = Round['roundLogFiles']['rows'][number];
 const ARCHIVES = ['.gz', '.zip'] as const;
 const EVIDENCE_LINES = 5;
 const fileTone = { pending: 'neutral', pass: 'success', fail: 'danger', unconfirmed: 'warning' } as const;
-
-export function WorkspaceLogs({ ui, workspace, round }: { ui: Presentation; workspace: RoundWorkspace; round?: Round | undefined }) {
-  return <><LogUpload workspace={workspace} />{round && <WorkspaceLogTable ui={ui} round={round} />}</>;
-}
 
 export function WorkspaceLogTable({ ui, round }: { ui: Presentation; round: Round }) {
   const { lang, tx } = useI18n();
@@ -46,6 +41,10 @@ export function WorkspaceLogTable({ ui, round }: { ui: Presentation; round: Roun
   </>;
 }
 
+function scrollToFailure(node: HTMLElement | null) {
+  node?.scrollIntoView?.({ block: 'nearest' });
+}
+
 function EntryExcerpt({ ui, roundId, file, line, opener, onClose }: {
   ui: Presentation; roundId: string; file: FileRow; line: number; opener: RefObject<HTMLElement | null>; onClose(): void;
 }) {
@@ -53,29 +52,34 @@ function EntryExcerpt({ ui, roundId, file, line, opener, onClose }: {
   const query = lifecycleApi.useRead<RoundLogEntryPreview>('roundLogEntryPreview', { roundId, fileRef: file.fileRef, line, limit: EVIDENCE_LINES });
   return <EvidenceExcerptDrawer ui={ui} title={tx(text.evidence)} subtitle={`${file.entryName} · ${tx(text.line(formatNumber(line, lang)))}`} returnFocusRef={opener} onClose={onClose}>
     <ReadView query={query}>{data => <>
-      <EvidenceExcerptText>{data.rows.map(row => `${row.row}\t${row.cells.join('\t')}`).join('\n')}</EvidenceExcerptText>
+      <EvidenceExcerptText>{data.rows.map((row, index) => {
+        const content = `${row.row}\t${row.cells.join('\t')}`;
+        return <Fragment key={row.row}>{index > 0 && '\n'}{row.row === line
+          ? <mark aria-current="location" ref={scrollToFailure}
+            className="bg-accent-danger-soft font-semibold text-text-danger-label">{content}</mark>
+          : content}</Fragment>;
+      })}</EvidenceExcerptText>
       {(data.truncated.columns || data.truncated.cells) && <p role="status">{tx(text.clipped)}</p>}
       {data.encodingReplaced && <p role="status">{tx(text.replaced)}</p>}
     </>}</ReadView>
   </EvidenceExcerptDrawer>;
 }
 
-function LogUpload({ workspace }: { workspace: RoundWorkspace }) {
+export function WorkspaceLogUpload({ projectId, project }: { projectId: string; project: RoundWorkspace['project'] | null }) {
   const { tx } = useI18n();
   const { can } = usePlatform();
   const open = useMenuAction(actionNamed('roundOpen'));
   const inspect = useMenuFetch(roundLogInspect);
   const outcome = useActionOutcome();
-  const [state, setState] = useState<'idle' | 'checking' | 'failed' | 'opened'>('idle');
+  const [state, setState] = useState<'idle' | 'checking' | 'failed'>('idle');
   const [refused, setRefused] = useState<{ name: string; code?: string | undefined }[]>([]);
   const [failure, setFailure] = useState<ActionResult<Record<string, unknown>> | null>(null);
   const request = useRef<AbortController | null>(null);
   useLayoutEffect(() => () => request.current?.abort(), []);
-  const { project } = workspace;
   let reason: string | undefined;
   if (!can(ROUND_MANAGE)) reason = tx(text.noPermission);
-  else if (['completed', 'cancelled'].includes(project.stage)) reason = tx(text.projectClosed);
-  else if (project.openRound) reason = tx(text.nextRound);
+  else if (project && ['completed', 'cancelled'].includes(project.stage)) reason = tx(text.projectClosed);
+  else if (project?.openRound) reason = tx(text.nextRound);
   else if (!inspect.ready) reason = tx(text.batchBusy);
 
   function report(result: ActionResult<Record<string, unknown>>) {
@@ -83,9 +87,9 @@ function LogUpload({ workspace }: { workspace: RoundWorkspace }) {
     outcome.report(success ? { ok: true, value: result.data } : { ok: false, reason: 'unavailable' }, {
       success: tx(text.opened), onError: () => { setFailure(result); setState('failed'); },
     });
-    if (success) setState('opened');
+    if (success) setState('idle');
   }
-  async function save(files: WorkspaceBatch['files']) {
+  async function save(files: UploadedFile[]) {
     const controller = new AbortController();
     request.current = controller;
     const attachmentIds = files.map(file => file.id);
@@ -101,15 +105,15 @@ function LogUpload({ workspace }: { workspace: RoundWorkspace }) {
       const names = new Map(files.map(file => [file.id, file.name]));
       const rejected = rows.flatMap(row => row.ok ? [] : [{ name: names.get(row.attachmentId) ?? row.attachmentId, code: row.error.code }]);
       if (rejected.length) { setRefused(rejected); setState('failed'); return; }
-      const result = await open.run({ projectId: project.id, logUploads: { attachmentIds } });
-      report(result);
+      const result = await open.run({ projectId, logUploads: { attachmentIds } });
+      if (!controller.signal.aborted) report(result);
     } catch {
       if (!controller.signal.aborted) setState('failed');
     }
   }
 
   return <WorkspaceUpload profile="log-archive" accept={ARCHIVES} limit={ROUND_LOG_MAX_FILES} label={text.logDrop}
-    reason={reason} pending={state === 'checking' || state === 'opened' || open.pending}
+    reason={reason} pending={state === 'checking' || open.pending}
     onReady={files => { void save(files); }} onReset={() => { setRefused([]); setFailure(null); setState('idle'); }}
     notice={state === 'failed' && <>
       {refused.length > 0 ? <ul className="grid gap-1">{refused.map((row, i) => <li key={i} role="alert" className="text-xs text-text-danger-label">

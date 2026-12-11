@@ -91,6 +91,8 @@ export type QueueStatus = { engineProfiles?: string[]; defaultEngineProfile?: st
 export type Params = Record<string, unknown>;
 export type ReadState<T> = {
   completedAt?: number | null; status: 'loading' | 'done' | 'error'; data: T | null; denied?: boolean;
+  /** An admitted project read is in flight. A closed read gate leaves this false. */
+  refreshing?: boolean;
   /** The failed answer's short code (`cursor_invalid`, `client_timeout`, `http_429`, …); absent unless `status` is `error`. */
   code?: string | undefined;
   /** The host SDK notice for a refused or failed answer, or for an explicit empty answer when the read declares its own empty sentence. */

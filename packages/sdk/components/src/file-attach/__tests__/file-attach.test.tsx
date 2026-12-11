@@ -648,3 +648,59 @@ describe('FileLink', () => {
     expect(container.querySelector('svg.lucide-file')).toHaveAttribute('aria-hidden', 'true');
   });
 });
+
+describe('atomic attachment selection', () => {
+  it('recovers after cancellation and ignores the cancelled receipt', async () => {
+    const abandoned = pendingUpload();
+    const onBatchUploaded = vi.fn();
+    const uploadFile = vi.fn().mockReturnValueOnce(abandoned.promise).mockResolvedValueOnce(success);
+    renderWithPorts(attachment({ dropZone: { onBatchUploaded } }), { uploadFile });
+    pick(makeFile('cancel.csv'));
+    fireEvent.click(screen.getByRole('button', { name: '올리기 취소' }));
+    pick(makeFile('replacement.csv'));
+    await waitFor(() => expect(onBatchUploaded).toHaveBeenCalledExactlyOnceWith([uploaded]));
+    await act(async () => abandoned.resolve(success));
+    expect(onBatchUploaded).toHaveBeenCalledTimes(1);
+  });
+
+  it('rejects a mixed selection as a unit and admits a subsequent valid selection', async () => {
+    const onBatchUploaded = vi.fn();
+    const uploadFile = vi.fn().mockResolvedValue(success);
+    renderWithPorts(attachment({ dropZone: { maxFiles: 1, onBatchUploaded } }), { uploadFile });
+    pick(makeFile(), makeFile('over-limit.csv'));
+    expect(screen.getByRole('alert')).toBeVisible();
+    expect(uploadFile).not.toHaveBeenCalled();
+    pick(makeFile());
+    await waitFor(() => expect(onBatchUploaded).toHaveBeenCalledExactlyOnceWith([uploaded]));
+  });
+
+  it('abandons stored siblings on a terminal upload refusal and admits a replacement', async () => {
+    const onBatchUploaded = vi.fn();
+    const refusal = pendingUpload();
+    const replacement = { ...uploaded, id: 'replacement' };
+    const uploadFile = vi.fn().mockResolvedValueOnce(success).mockReturnValueOnce(refusal.promise)
+      .mockResolvedValueOnce({ ...success, data: replacement });
+    renderWithPorts(attachment({ dropZone: { onBatchUploaded } }), { uploadFile });
+    pick(makeFile('stored.csv'), makeFile('refused.csv'));
+    await waitFor(() => expect(screen.queryByText('stored.csv')).toBeNull());
+    await act(async () => refusal.resolve({ ...success, outcome: 'invalid', data: null,
+      fieldErrors: [{ path: ['file'], code: 'unsupported_type' }] }));
+    expect(within(screen.getByText('refused.csv').closest('li')!).getByRole('alert')).toBeVisible();
+    expect(onBatchUploaded).not.toHaveBeenCalled();
+    pick(makeFile('replacement.csv'));
+    await waitFor(() => expect(onBatchUploaded).toHaveBeenCalledExactlyOnceWith([replacement]));
+  });
+
+  it('locks intake while an accepted selection is in flight and returns receipts in selection order', async () => {
+    const first = pendingUpload();
+    const second = { ...uploaded, id: 'second' };
+    const onBatchUploaded = vi.fn();
+    const uploadFile = vi.fn().mockReturnValueOnce(first.promise).mockResolvedValue({ ...success, data: second });
+    renderWithPorts(attachment({ dropZone: { maxFiles: 2, onBatchUploaded } }), { uploadFile });
+    pick(makeFile('first.csv'), makeFile('second.csv'));
+    pick(makeFile('extra.csv'));
+    await act(async () => first.resolve(success));
+    expect(uploadFile).toHaveBeenCalledTimes(2);
+    expect(onBatchUploaded).toHaveBeenCalledExactlyOnceWith([uploaded, second]);
+  });
+});

@@ -29,6 +29,7 @@ export const roundWorkspaceSchema = z.strictObject({
     softwareId: uuid.nullable(), softwareLabel: nullableText, kind: z.string(), stage: z.string(),
     owner: z.strictObject({ id: uuid, displayName: z.string() }), targetDate: nullableText, version: z.string(),
     openRound: z.strictObject({ id: uuid, seq: positive }).nullable(),
+    gateAvailability: z.strictObject({ allowed: z.boolean(), reasons: z.array(z.string()) }).nullable().optional(),
   }),
   materials: z.strictObject({ rows: z.array(z.strictObject({
     id: uuid, name: z.string(), sizeBytes: natural, mimeType: z.string(), uploadedByActorId: uuid, linkedAt: instant,
@@ -37,6 +38,7 @@ export const roundWorkspaceSchema = z.strictObject({
     id: uuid, seq: positive, status: z.string(), stage: z.string(), sampleCount: natural,
     validation: nullableText, gateDecision: nullableText, roundLogFiles,
     latestRequestCreatedAt: instant.nullable(),
+    latestCompletedVerdict: nullableText.optional(),
     latestAttempt: z.strictObject({
       id: uuid, outcome: z.string(), verdict: nullableText, workerKind: nullableText, workerName: nullableText, executorVersion: nullableText,
       startedAt: instant, endedAt: instant.nullable(),

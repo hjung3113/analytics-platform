@@ -213,7 +213,7 @@ export const logLifecycleMock: readonly AnyMockEndpoint[] = [
   defineMockEndpoint(roundWorkspaceEndpoint, {
     mart: false,
     validate: ({ params }) => typeof params.projectId === 'string' && isUuid(params.projectId) ? null : 'projectId must be a uuid string',
-    handle: ({ params, actor }) => readMockRoundWorkspace(params.projectId.toLowerCase(), actor),
+    handle: ({ params, actor }) => readMockRoundWorkspace(params.projectId.toLowerCase(), actor, availability),
   }),
   ...Object.entries(endpoints).map(([name, spec]) => defineMockEndpoint(spec, { mart: false, validate: ({ params }) => {
   if (name === 'roundLogFiles') return typeof params.roundId === 'string' && isUuid(params.roundId) ? null : 'roundId must be a uuid string';

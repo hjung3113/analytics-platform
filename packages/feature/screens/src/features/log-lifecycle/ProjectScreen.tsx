@@ -14,8 +14,10 @@ import { WorkspaceStages } from './WorkspaceStages';
 import { workspaceStages, type workspaceNext } from './workspace-stages';
 
 type WorkspaceSlots = {
-  materials(workspace: RoundWorkspace): ReactNode;
-  logs(workspace: RoundWorkspace, round: RoundWorkspace['rounds'][number] | undefined): ReactNode;
+  materials(projectId: string, rows: RoundWorkspace['materials']['rows']): ReactNode;
+  materialUpload(projectId: string): ReactNode;
+  logUpload(projectId: string, project: RoundWorkspace['project'] | null): ReactNode;
+  logs(round: RoundWorkspace['rounds'][number]): ReactNode;
 };
 type ProjectProps = ScreenProps & { projectId: string; canReview?: boolean };
 type Form = { name: 'projectSetStage' | 'projectUpdate' | 'projectReopen'; initial: Params; label: HostText };
@@ -38,58 +40,67 @@ function ProjectWorkspace(props: ProjectProps & { files?: WorkspaceSlots }) {
   const events = api.useRead<Page<ProjectEvent>>('projectEvents', { projectId, page, pageSize: 25 }, tab === 'history');
   const navigate = useLifecycleNavigate();
   const [manage, setManage] = useState(false);
-  const returnFocus = useRef<HTMLElement>(null);
+  const returnFocus = useRef<HTMLButtonElement>(null);
   const data = query.status === 'done' && query.data?.project.id === projectId ? query.data : null;
+  const [admitted, setAdmitted] = useState(false);
+  // Only retain the project upload owners during a read of the already admitted project.
+  const keepWorkspace = !!data || (admitted && query.refreshing === true);
+  if (admitted !== keepWorkspace) setAdmitted(keepWorkspace);
+  const history = tab === 'history';
   return ui.page({
     title: tx(projectText.projectTitle(data?.project.model?.code ?? tx(projectText.unknownModel))),
     trust: { reasons: [], completedAt: query.completedAt },
-    actionReturnFocusRef: returnFocus,
     secondaryActions: data ? [
-      { label: tx(projectText.manage), onSelect: () => setManage(true) },
       { label: tx(projectText.profile), onSelect: () => navigate('model-profile', data.project.modelId, data.project.softwareId ?? undefined) },
     ] : [],
     children: <div className="grid min-w-0 gap-3 break-keep" data-testid="log-model-project">
-      <ReadView query={{ ...query, data }}>{workspace => <>
-        <WorkspaceBody {...props} workspace={workspace} {...(files ? { files } : {})} onWorkspace={() => setTab('rounds')} />
-        <Tabs value={tab === 'history' ? 'history' : 'rounds'} onValueChange={setTab}>
+      {!data && <ReadView query={{ ...query, data }}>{() => null}</ReadView>}
+      {keepWorkspace && <Tabs value={history ? 'history' : 'rounds'} onValueChange={setTab}>
+        {data && <div className="flex flex-wrap items-center justify-between gap-2">
           <TabsList aria-label={tx(projectText.tabsLabel)}><TabsTrigger value="rounds">{tx(projectText.workspace)}</TabsTrigger><TabsTrigger value="history">{tx(projectText.tabHistory)}</TabsTrigger></TabsList>
-          <TabsContent value="history"><Section title={tx(projectText.historyTitle)}><ReadView query={events}>{result => <>{ui.timeline(result.rows, projectId)}<Pager page={page} total={result.total} onChange={setPage} /></>}</ReadView></Section></TabsContent>
-        </Tabs>
-        {manage && <ProjectManagement {...props} returnFocus={returnFocus} onClose={() => setManage(false)} />}
-      </>}</ReadView>
+          <Button ref={returnFocus} variant="outline" size="toolbar" onClick={() => setManage(true)}>{tx(projectText.manage)}</Button>
+        </div>}
+        <TabsContent value="rounds" forceMount hidden={history || !data}>
+          <WorkspaceBody {...props} workspace={history ? null : data} {...(files ? { files } : {})} />
+        </TabsContent>
+        {data && <TabsContent value="history"><Section title={tx(projectText.historyTitle)}><ReadView query={events}>{result => <>{ui.timeline(result.rows, projectId)}<Pager page={page} total={result.total} onChange={setPage} /></>}</ReadView></Section></TabsContent>}
+      </Tabs>}
+      {data && manage && <ProjectManagement {...props} returnFocus={returnFocus} onClose={() => setManage(false)} />}
     </div>,
   });
 }
 
-function WorkspaceBody({ workspace, files, onWorkspace, ...props }: ProjectProps & { workspace: RoundWorkspace; files?: WorkspaceSlots; onWorkspace(): void }) {
+function WorkspaceBody({ workspace, files, ...props }: ProjectProps & { workspace: RoundWorkspace | null; files?: WorkspaceSlots }) {
   const { tx } = useHostText();
   const navigate = useLifecycleNavigate();
-  const { project, rounds } = workspace;
-  const { latest, open, showRounds } = workspaceStages(workspace);
+  const project = workspace?.project;
+  const rounds = workspace?.rounds ?? [];
+  const stages = workspace ? workspaceStages(workspace) : null;
+  const open = stages?.open;
   const [selection, setSelection] = useState('');
   const [register, setRegister] = useState(false);
   const materials = useRef<HTMLElement>(null);
   const logs = useRef<HTMLElement>(null);
-  const selected = rounds.find(round => round.id === selection) ?? latest;
-  const round = (id: string, view?: 'history' | 'vf-review' | 'gate') => navigate('round', project.id, id, view ? { view } : undefined);
+  const selected = rounds.find(round => round.id === selection) ?? stages?.latest;
+  const round = (id: string, view?: 'history' | 'vf-review' | 'gate') => navigate('round', props.projectId, id, view ? { view } : undefined);
   function next(kind: ReturnType<typeof workspaceNext>['kind']) {
     switch (kind) {
-      case 'materials': onWorkspace(); materials.current?.focus(); break;
-      case 'logs': onWorkspace(); setSelection(''); logs.current?.focus(); break;
+      case 'materials': materials.current?.focus(); break;
+      case 'logs': setSelection(''); logs.current?.focus(); break;
       case 'closeRound': if (open) round(open.id, 'history'); break;
       case 'validate': case 'restart': setRegister(true); break;
       case 'review':
-        if (open?.vfSnapshot) navigate('round', project.id, open.id, { view: 'vf-review', request: open.vfSnapshot.requestId, attempt: open.vfSnapshot.attemptId });
+        if (open?.vfSnapshot) navigate('round', props.projectId, open.id, { view: 'vf-review', request: open.vfSnapshot.requestId, attempt: open.vfSnapshot.attemptId });
         break;
       case 'gate': if (open) round(open.id, 'gate'); break;
       case 'send': if (open) round(open.id); break;
     }
   }
-  const stage = Object.hasOwn(STAGE_TEXT, project.stage) ? STAGE_TEXT[project.stage] : undefined;
-  return <>
-    <WorkspaceStages workspace={workspace} rights={{ canRound: props.canRound, canGate: props.canGate === true, canReview: props.canReview === true }} onSelect={next} />
+  const stage = project && Object.hasOwn(STAGE_TEXT, project.stage) ? STAGE_TEXT[project.stage] : undefined;
+  return <div className="grid min-w-0 gap-3">
+    {workspace && <WorkspaceStages workspace={workspace} rights={{ canRound: props.canRound, canGate: props.canGate === true, canReview: props.canReview === true }} onSelect={next} />}
     <div className="grid min-w-0 items-stretch grid-cols-2 gap-3">
-      <section className="grid min-w-0 content-start gap-2 rounded-md border border-border-subtle bg-surface-card p-3">
+      {project && <section className="grid min-w-0 content-start gap-2 rounded-md border border-border-subtle bg-surface-card p-3">
         <h2 className="text-sm font-semibold">{tx(projectText.modelSummary)}</h2>
         <FieldList>
           <FieldRow label={tx(projectText.model)}>{project.model?.name ?? tx(projectText.unknownModel)}</FieldRow>
@@ -97,22 +108,24 @@ function WorkspaceBody({ workspace, files, onWorkspace, ...props }: ProjectProps
           <FieldRow label={tx(projectText.owner)}>{project.owner.displayName || tx(sharedText.unknownName)}</FieldRow>
           <FieldRow label={tx(sharedText.stage)}>{stage ? tx(stage) : project.stage}</FieldRow>
         </FieldList>
-      </section>
+      </section>}
       <section ref={materials} tabIndex={-1} aria-label={tx(projectText.materials)} className="grid min-w-0 content-start gap-2 rounded-md border border-border-subtle bg-surface-card p-3">
-        {files?.materials(workspace)}
+        {workspace && files?.materials(props.projectId, workspace.materials.rows)}
+        {files?.materialUpload(props.projectId)}
       </section>
     </div>
     <section ref={logs} tabIndex={-1} aria-label={tx(projectText.receivedLogs)} className="grid min-w-0 gap-2">
-      {showRounds && <ul aria-label={tx(projectText.tabRounds)} className="flex flex-wrap gap-2">{rounds.map(item =>
+      {stages?.showRounds && <ul aria-label={tx(projectText.tabRounds)} className="flex flex-wrap gap-2">{rounds.map(item =>
         <li key={item.id}><Button variant="outline" size="toolbar" aria-pressed={item.id === selected?.id} onClick={() => setSelection(item.id)}>{tx(projectText.roundSeq(item.seq))}</Button></li>)}</ul>}
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      {workspace && <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-sm font-semibold">{selected ? tx(projectText.roundSeq(selected.seq)) : tx(projectText.receivedLogs)}</h2>
         {selected && <Button variant="link" size="toolbar" onClick={() => round(selected.id)}>{tx(projectText.roundResults)}</Button>}
-      </div>
-      {files?.logs(workspace, selected)}
+      </div>}
+      {files?.logUpload(props.projectId, project ?? null)}
+      {selected && files?.logs(selected)}
     </section>
     {register && open && <RequestRegister {...props} fixedRound={open} onClose={() => setRegister(false)} />}
-  </>;
+  </div>;
 }
 
 function ProjectManagement({ onClose, returnFocus, ...props }: ProjectProps & { onClose(): void; returnFocus: React.RefObject<HTMLElement | null> }) {

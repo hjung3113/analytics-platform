@@ -367,6 +367,19 @@ describe.skipIf(!runIntegration)('validation request queue (#1445 d)', { timeout
     }] } });
   });
 
+  it('reports a blocked Gate on an open Round without a VF snapshot', async () => {
+    const { projectId, roundId } = await makeRound();
+    const { id } = await makeRequest(roundId);
+    const claimed = (await claim()).json();
+    const saved = await post(workerA, `/requests/${id}/result`, resultBody(claimed, [rule('R1', 'PASS')]));
+    expect(saved.statusCode).toBe(200);
+    await sql("update log_lifecycle.development_project set stage = 'kickoff', row_version = row_version + 1 where id = $1", [projectId]);
+    expect(await read('roundWorkspace', { projectId })).toMatchObject({ outcome: 'ok', data: {
+      project: { gateAvailability: { allowed: false, reasons: ['round_stage_mismatch'] } },
+      rounds: [{ id: roundId, vfSnapshot: null, latestCompletedVerdict: 'pass' }],
+    } });
+  });
+
   it('conceals hidden and foreign projects in roundWorkspace', async () => {
     const { projectId, modelId } = await makeRound();
     await sql("update knowledge.equipment_model set access_mode = 'restricted' where id = $1", [modelId]);

@@ -36,7 +36,9 @@ export function workspaceNext(workspace: RoundWorkspace, rights: { canRound: boo
       return { kind: open?.latestRequestCreatedAt ? 'restart' : next, reason: roundPermission } as const;
     case 'review':
       if (open?.vfSnapshot?.pendingCount) return { kind: next, reason: rights.canReview ? null : 'reviewPermission' } as const;
-      return { kind: 'gate', reason: rights.canGate ? null : 'gatePermission' } as const;
+      if (!rights.canGate) return { kind: 'gate', reason: 'gatePermission' } as const;
+      if (workspace.project.gateAvailability?.allowed === false) return { kind: 'gate', reason: 'gateUnavailable' } as const;
+      return { kind: 'gate', reason: null } as const;
     case 'send': return { kind: next, reason: null } as const;
   }
 }

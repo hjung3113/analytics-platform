@@ -1,3 +1,4 @@
+import type { RoundDetail } from '../endpoints';
 import { roundLogFileRef, roundLogFileResult, type RoundWorkspace } from '@ap/contracts';
 import type { RoleId } from '@ap/mock-server';
 
@@ -56,13 +57,16 @@ function resultsFor(round: StoredRound) {
     ...failureEvidence(success?.id) };
 }
 
-export function readMockRoundWorkspace(projectId: string, actor: RoleId): RoundWorkspace | null {
+export function readMockRoundWorkspace(projectId: string, actor: RoleId, gateFor: (round: RoundDetail, actor: string) => RoundDetail['gateAvailability']): RoundWorkspace | null {
   const found = findMaterialProject(projectId, actor);
   if (!found) return null;
   const { id, modelId, model, softwareId, kind, stage, owner, targetDate, version } = found;
   const projectRounds = rounds.filter(round => round.projectId === projectId && mockRoundOwnerVisible(round, actor)).sort((a, b) => b.seq - a.seq);
-  const openRound = projectRounds.some(round => round.id === found.openRound?.id) ? found.openRound : null;
-  const project = { id, modelId, model, softwareId, softwareLabel: catalogSoftwareLabel(modelId, softwareId), kind, stage, owner, targetDate, version, openRound };
+  const activeRound = projectRounds.find(round => round.id === found.openRound?.id);
+  const openRound = activeRound ? found.openRound : null;
+  const gate = activeRound ? gateFor(activeRound, actor) : null;
+  const gateAvailability = gate ? { allowed: Object.values(gate.decisions).some(decision => decision.allowed), reasons: gate.reasons } : null;
+  const project = { id, modelId, model, softwareId, softwareLabel: catalogSoftwareLabel(modelId, softwareId), kind, stage, owner, targetDate, version, openRound, gateAvailability };
   const results = projectRounds.map(resultsFor);
   return {
     project,
@@ -86,6 +90,7 @@ export function readMockRoundWorkspace(projectId: string, actor: RoleId): RoundW
         id: round.id, seq: round.seq, stage: round.stage, status: round.status, sampleCount: round.sampleSet.files.length,
         ...summary,
         roundLogFiles: { roundId: round.id, seq: round.seq, rows },
+        latestCompletedVerdict: success?.verdict ?? null,
         latestRequestCreatedAt: latestRequest?.createdAt ?? null,
         latestAttempt: latest ? {
           id: latest.id, outcome: latest.outcome, verdict: latest.verdict,

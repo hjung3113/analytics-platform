@@ -45,7 +45,11 @@ export async function lockRoundProject(tx: Tx, workspaceId: string, projectId: s
 
 /** Minimal internal Gate projection; the public project detail keeps its current-owner ACL. */
 export async function gateProject(tx: Tx, workspaceId: string, roundId: string, viewer: Viewer) {
-  const [project] = await tx.select({ modelId: developmentProjects.modelId, softwareId: developmentProjects.softwareId, stage: developmentProjects.stage, version: sql<string>`${developmentProjects.rowVersion}::text` })
+  const [project] = await tx.select({
+    modelId: developmentProjects.modelId, softwareId: developmentProjects.softwareId, stage: developmentProjects.stage,
+    version: sql<string>`${developmentProjects.rowVersion}::text`,
+    ownerModelId: validationRounds.ownerModelId, ownerSoftwareId: validationRounds.ownerSoftwareId,
+  })
     .from(developmentProjects)
     .innerJoin(validationRounds, and(eq(validationRounds.workspaceId, developmentProjects.workspaceId), eq(validationRounds.projectId, developmentProjects.id)))
     .where(and(eq(developmentProjects.workspaceId, workspaceId), eq(validationRounds.id, roundId), roundVisibleSql(viewer, ref(validationRounds.id))))

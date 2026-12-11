@@ -24,9 +24,20 @@ describe('lifecycle page head', () => {
     if (canRound) expect(action).toBeEnabled();
     else expect(action).toBeDisabled();
   });
+  it('associates the localized permission reason with the disabled action', () => {
+    render(<MenuQueryHost navigate={vi.fn()}><ProjectScreen {...props()} projectId="project" canRound={false} /></MenuQueryHost>);
+    expect(screen.getByRole('button', { name: '자료 올리기' })).toHaveAccessibleDescription('차수 관리 권한이 없습니다.');
+  });
+  it('places the workspace and history tabs above their panels', () => {
+    render(<MenuQueryHost navigate={vi.fn()}><ProjectScreen {...props()} projectId="project" /></MenuQueryHost>);
+    const panel = screen.getByRole('tabpanel', { name: '작업 공간' });
+    expect(screen.getByRole('tablist').compareDocumentPosition(panel)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(panel).toContainElement(screen.getByRole('button', { name: '자료 올리기' }));
+  });
   it('keeps cancellation and reopening in the development project management drawer', () => {
     const view = render(<MenuQueryHost navigate={vi.fn()}><ProjectScreen {...props()} projectId="project" /></MenuQueryHost>);
     fireEvent.click(screen.getByRole('button', { name: '개발 건 관리' }));
+    expect(screen.getByRole('button', { name: '베타로 이동' })).toBeVisible();
     expect(screen.getByRole('button', { name: '개발 건 취소' })).toBeVisible();
     view.rerender(<MenuQueryHost navigate={vi.fn()}><ProjectScreen {...props({ ...project, stage: 'cancelled', nextStages: [], reopenTo: 'alpha' })} projectId="project" /></MenuQueryHost>);
     expect(screen.getByRole('button', { name: '개발 건 재개' })).toBeVisible();

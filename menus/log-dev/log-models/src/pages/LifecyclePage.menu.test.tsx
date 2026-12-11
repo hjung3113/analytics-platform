@@ -65,9 +65,9 @@ describe('MEN-8 lifecycle menu assertions', () => {
     mount('models');
     await waitFor(() => expect(document.body.textContent).toContain('개발 건 없음'));
   });
-  it('project lists five development stages', async () => {
+  it('project lists five workspace stages', async () => {
     mount('project');
-    await waitFor(() => expect(document.querySelector('[aria-label="개발 단계"]')?.querySelectorAll('li')).toHaveLength(5));
+    await waitFor(() => expect(document.querySelector('[aria-label="작업 진행"]')?.querySelectorAll('li')).toHaveLength(5));
   });
   it('Gate approval is disabled for the incomplete synthetic Round', async () => {
     mount();
@@ -210,9 +210,10 @@ describe('F-1 list page ownership', () => {
       'project',
       'ETCH-300',
       async () => {
-        expect(document.querySelector('[aria-label="Stage"]')?.querySelectorAll('li')).toHaveLength(5);
-        expect(button('Move to Beta')).toBeTruthy();
-        await waitFor(() => expect(button('Round 3')).toBeTruthy());
+        await waitFor(() => expect(button('Round details')).toBeTruthy());
+        expect(document.querySelector('[aria-label="Workspace progress"]')?.querySelectorAll('li')).toHaveLength(5);
+        click(button('Manage project'));
+        await waitFor(() => expect(button('Move to Beta')).toBeTruthy());
         assertNoHangulUi();
         const historyTab = [...document.querySelectorAll<HTMLElement>('[role="tab"]')].find(t => t.textContent?.startsWith('History'));
         expect(historyTab).toBeTruthy();
@@ -254,7 +255,7 @@ describe('project history snapshot', () => {
     fixtureEvents.push(added);
     try {
       mount('project');
-      await waitFor(() => expect(button('Round 3')).toBeTruthy());
+      await waitFor(() => expect(button('차수 상세')).toBeTruthy());
       const historyTab = [...document.querySelectorAll<HTMLElement>('[role="tab"]')].find(t => t.textContent?.startsWith('이력'));
       act(() => { historyTab!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 })); });
       await waitFor(() => expect(document.body.textContent).toContain('constructor: raw · 단계: 베타'));

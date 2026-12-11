@@ -3,37 +3,19 @@ import { Button, Stepper } from '@ap/ui';
 import type { RoundWorkspace } from '@ap/contracts';
 import { useHostText } from '../../lib/host/host-text';
 import { FeatureTimestamp } from '../../components/FeatureTimestamp';
-import { STATE_TEXT } from './contracts';
-import { projectText, sharedText } from './messages';
+import { GATE_TEXT, REASON_TEXT, STATE_TEXT } from './contracts';
+import { gateText } from './Gate.messages';
+import { projectText, sharedText, workspaceText as text } from './messages';
 import { WORKSPACE_STAGES, workspaceNext, workspaceStages } from './workspace-stages';
 
-const text = {
-  title: { ko: '작업 진행', en: 'Workspace progress' },
-  materials: { ko: '자료', en: 'Materials' },
-  validate: { ko: '자동 검증', en: 'Automated validation' },
-  review: { ko: '검수', en: 'Review' },
-  send: { ko: '결과 보내기', en: 'Send results' },
-  logs: (seq: number) => ({ ko: `${seq}차 로그`, en: `Round ${seq} logs` }),
-  reviewCount: (count: number) => ({ ko: `검수 할 것 ${count}건`, en: `Items to review ${count}` }),
-  next: { ko: '다음 할 일', en: 'Next action' },
-};
 const actionText = {
-  materials: { ko: '자료 올리기', en: 'Upload materials' },
-  logs: { ko: '받은 로그 올리기', en: 'Upload received logs' },
-  closeRound: { ko: '받은 로그 올리기', en: 'Upload received logs' },
-  validate: { ko: '자동 검증 시작', en: 'Start automated validation' },
-  queued: STATE_TEXT.queued,
-  running: STATE_TEXT.claimed,
-  restart: { ko: '다시 시작', en: 'Start again' },
-  review: { ko: '검수 할 것', en: 'Items to review' },
-  gate: { ko: 'Gate 결정 확인', en: 'Check Gate decision' },
-  send: { ko: '결과 보기', en: 'View results' },
+  materials: text.uploadMaterials, logs: text.uploadLogs, closeRound: text.uploadLogs,
+  validate: text.start, queued: STATE_TEXT.queued, running: STATE_TEXT.claimed, restart: text.restart,
+  review: text.reviewAction, gate: text.gate, send: text.results,
 };
 const reasons = {
-  roundPermission: projectText.roundPermission,
-  reviewPermission: { ko: '검수 항목을 결정할 권한이 없습니다.', en: 'You do not have permission to decide review items.' },
-  gatePermission: { ko: 'Gate 결정 권한이 없습니다.', en: 'You do not have permission to decide the Gate.' },
-  projectClosed: { ko: '완료되거나 취소된 개발 건은 차수를 열 수 없습니다.', en: 'Completed or cancelled projects cannot open a Round.' },
+  roundPermission: projectText.roundPermission, reviewPermission: text.reviewPermission,
+  gatePermission: REASON_TEXT.permission_denied ?? gateText.availabilityUnknown, projectClosed: text.projectClosed,
 };
 
 export function WorkspaceStages({ workspace, rights, onSelect }: {
@@ -45,19 +27,49 @@ export function WorkspaceStages({ workspace, rights, onSelect }: {
   const reasonId = useId();
   const { next, completed, logSeq, open } = workspaceStages(workspace);
   const action = workspaceNext(workspace, rights);
-  const steps = WORKSPACE_STAGES.map(id => ({ id, label: tx(id === 'logs' ? text.logs(logSeq) : text[id]) }));
   const pending = open?.vfSnapshot?.pendingCount;
+  const gate = workspace.project.gateAvailability;
+  const gateReasons = gate?.reasons.map(code => tx((Object.hasOwn(REASON_TEXT, code) ? REASON_TEXT[code] : undefined) ?? gateText.availabilityUnknown)).join(' ');
+  const gateState = gate?.allowed ? tx(text.gateReady) : tx(text.gateBlocked);
+  const gateStatus = gate && <>{gateState}{gateReasons && <> · {gateReasons}</>}</>;
+  const attempt = open?.latestAttempt;
+  const active = open?.validation === 'queued' || open?.validation === 'claimed' ? open.validation : null;
+  const execution = active ?? attempt?.outcome ?? open?.validation ?? 'none';
+  const executionText = (Object.hasOwn(STATE_TEXT, execution) ? STATE_TEXT[execution] : undefined) ?? STATE_TEXT.none;
+  const queuedSince = open?.latestRequestCreatedAt && <FeatureTimestamp at={open.latestRequestCreatedAt} notation="summary" />;
+  const runningSince = attempt && <><FeatureTimestamp at={attempt.startedAt} notation="summary" />{attempt.endedAt && <> – <FeatureTimestamp at={attempt.endedAt} notation="summary" /></>}</>;
+  const verdict = open?.latestCompletedVerdict ?? attempt?.verdict;
+  const verdictText = verdict && Object.hasOwn(STATE_TEXT, verdict) ? STATE_TEXT[verdict] : null;
+  const gateDecision = open?.gateDecision;
+  const reviewDecision = gateDecision && Object.hasOwn(GATE_TEXT, gateDecision) ? GATE_TEXT[gateDecision] : null;
+  const fileCount = (count: number) => count ? tx(text.files(count)) : tx(text.noFiles);
+  const statuses = {
+    materials: fileCount(workspace.materials.rows.length),
+    logs: fileCount(open?.roundLogFiles.rows.filter(row => !row.deleted).length ?? 0),
+    validate: <>{tx(executionText)}
+      {active === 'queued' && action.kind !== 'queued' && <span className="block">{queuedSince}</span>}
+      {active === 'claimed' && action.kind !== 'running' && <span className="block">{runningSince}</span>}
+      {verdictText && <span className="block">{tx(projectText.colVerdict)}: {tx(verdictText)}</span>}</>,
+    review: pending ? tx(text.reviewPending(pending))
+      : (open?.vfSnapshot && reviewDecision && tx(reviewDecision)) || gateStatus || tx(text.noReview),
+    send: tx(text.notSent),
+  };
+  const steps = WORKSPACE_STAGES.map(id => {
+    const label = id === 'logs' ? text.logs(logSeq) : id === 'materials' ? projectText.materials : text[id];
+    return { id, label: <>{tx(label)}<span className="block font-normal text-text-secondary">{statuses[id]}</span></> };
+  });
   const label = action.kind === 'review' && pending
     ? tx(text.reviewCount(pending))
     : tx(actionText[action.kind]);
   let reason: ReactNode = null;
   switch (action.reason) {
     case 'queued':
-      reason = open?.latestRequestCreatedAt && <FeatureTimestamp at={open.latestRequestCreatedAt} notation="summary" />;
+      reason = queuedSince;
       break;
     case 'running':
-      reason = open?.latestAttempt && <><FeatureTimestamp at={open.latestAttempt.startedAt} notation="summary" />{open.latestAttempt.endedAt && <> – <FeatureTimestamp at={open.latestAttempt.endedAt} notation="summary" /></>}</>;
+      reason = runningSince;
       break;
+    case 'gateUnavailable': reason = gateReasons || tx(gateText.availabilityUnknown); break;
     case null:
       if (action.kind === 'closeRound') reason = tx(projectText.closeForLogs);
       break;

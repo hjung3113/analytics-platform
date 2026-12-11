@@ -703,6 +703,8 @@ curl --fail --silent --show-error -H "Authorization: Bearer ${VALIDATION_WORKER_
 
 | Field | Value |
 | --- | --- |
+| `project.gateAvailability` | For the visible open Round, `{ allowed, reasons }` reports whether the caller can record any Gate decision and the existing Gate refusal codes if blocked. It uses the same eligibility as `roundDetail` within the workspace snapshot. `null` when no open Round is visible. |
+| `rounds[].latestCompletedVerdict` | Verdict of the latest successful submission, even while a newer request is queued or running. `null` before the first verdict. |
 | `rounds[].latestRequestCreatedAt` | The latest request's `createdAt`, ordered by creation time then ID descending. `null` before the first request. |
 | `rounds[].latestAttempt.startedAt` and `.endedAt` | The latest attempt's execution window. `latestAttempt` is `null` before the first attempt and `endedAt` is `null` until it ends. The request and attempt are selected independently. |
 | `rounds[].vfSnapshot.pendingCount` | Decidable items in the returned snapshot whose current decision is missing or stale under the four item-binding digests. A recorded Gate decision has no effect on the count. |

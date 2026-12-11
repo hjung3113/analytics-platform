@@ -58,6 +58,12 @@ describe('development workspace progress', () => {
     expect(workspaceNext(noSnapshot, { ...viewer, canGate: true })).toMatchObject({ kind: 'gate', reason: null });
   });
 
+  it('blocks Gate on the authoritative reason when a successful Round has no VF snapshot', () => {
+    const data = { ...complete, project: { ...complete.project, gateAvailability: { allowed: false, reasons: ['round_stage_mismatch'] } },
+      rounds: [{ ...completeRound, vfSnapshot: null }] };
+    expect(workspaceNext(data, { canRound: true, canGate: true })).toMatchObject({ kind: 'gate', reason: 'gateUnavailable' });
+  });
+
   it.each([
     ['queued', 'queued', null],
     ['running', 'claimed', { ...latestAttempt, outcome: 'running', endedAt: null }],
