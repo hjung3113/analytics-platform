@@ -8,7 +8,7 @@ test('registers a model with the first day of logs and opens its workspace', asy
   await page.goto(`/log-dev/log-models?modelId=${modelId}`);
   await page.getByRole('row', { name: /CLEAN-90/ }).getByRole('button', { name: '개발 건 만들기' }).click();
   await expect(page).toHaveURL(new RegExp(`[?&]register=${modelId}`));
-  await expect(page.getByRole('heading', { name: '등록 마법사' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '개발 건 등록' })).toBeVisible();
   await page.getByRole('button', { name: '다음', exact: true }).click();
 
   const files = Array.from({ length: 24 }, (_, hour) => `log-2026-11-03T${String(hour).padStart(2, '0')}.gz`);

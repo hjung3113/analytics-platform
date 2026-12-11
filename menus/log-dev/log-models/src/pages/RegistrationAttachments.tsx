@@ -1,11 +1,12 @@
 import { formatNumber, isUuid, ROUND_LOG_MAX_FILES, type UploadedFile } from '@ap/contracts';
 import { useI18n, useMenuFetch } from '@ap/kernel';
 import { Button } from '@ap/ui';
+import { X } from 'lucide-react';
 import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { PROJECT_MATERIALS_PER_ATTACH, PROJECT_MATERIAL_UPLOAD_PROFILE, roundLogInspectEndpoint } from '../endpoints';
 import { WorkspaceUpload } from './WorkspaceUpload';
 import { WORKSPACE_LOG_EXTENSIONS } from './WorkspaceLogs';
-import { WORKSPACE_MATERIAL_EXTENSIONS } from './WorkspaceMaterials';
+import { WORKSPACE_MATERIAL_EXTENSIONS, WorkspaceFileRow } from './WorkspaceMaterials';
 import { fileRefusalText, workspaceFilesText as filesText, type AttachmentKind } from './workspace-files.messages';
 import { registrationText as text } from './registration.messages';
 
@@ -19,7 +20,7 @@ export function useRegistrationBatch(ids: string[], setIds: (ids: string[]) => v
   const { lang, tx } = useI18n();
   const inspect = useMenuFetch(roundLogInspectEndpoint);
   const [state, setState] = useState<BatchState>({ status: 'unchecked' });
-  const [names, setNames] = useState<string[]>([]);
+  const [files, setFiles] = useState<Pick<UploadedFile, 'id' | 'name' | 'size'>[]>([]);
   const check = useRef<AbortController | null>(null);
   useLayoutEffect(() => () => check.current?.abort(), []);
   const { status } = state;
@@ -52,11 +53,22 @@ export function useRegistrationBatch(ids: string[], setIds: (ids: string[]) => v
     return false;
   }
 
-  const label = (index: number) => names[index] ?? tx(text.filePosition(formatNumber(index + 1, lang)));
-  const reset = () => { setIds([]); setNames([]); setState({ status: 'ready', count: 0 }); };
-  const onReady = (files: UploadedFile[]) => {
-    const next = files.map(file => file.id);
-    setNames(files.map(file => file.name));
+  const label = (index: number) => files[index]?.name ?? tx(text.filePosition(formatNumber(index + 1, lang)));
+  const reset = () => { setIds([]); setFiles([]); setState({ status: 'ready', count: 0 }); };
+  const remove = (id: string) => {
+    const remaining = ids.filter(value => value !== id);
+    if (!remaining.length) {
+      reset();
+      return;
+    }
+    setFiles(current => current.filter(file => file.id !== id));
+    setIds(remaining);
+    if (kind === 'logs') void inspectLogs(remaining);
+    else setState({ status: 'ready', count: remaining.length });
+  };
+  const onReady = (uploaded: UploadedFile[]) => {
+    const next = uploaded.map(file => file.id);
+    setFiles(uploaded.map(({ id, name, size }) => ({ id, name, size })));
     if (!next.every(isUuid) || new Set(next).size !== next.length) { setState({ status: 'failed' }); return; }
     if (kind === 'logs') {
       void inspectLogs(next).then(accepted => { if (accepted) setIds(next); });
@@ -67,12 +79,13 @@ export function useRegistrationBatch(ids: string[], setIds: (ids: string[]) => v
   };
 
   return {
-    label, reset, onReady, count: state.status === 'ready' ? state.count : 0, checking: status === 'checking',
+    label, size: (index: number) => files[index]?.size, remove, reset, onReady,
+    count: state.status === 'ready' ? state.count : 0, checking: status === 'checking',
     blocked: status === 'uploading' || status === 'checking' || status === 'failed' || status === 'refused',
     validate: () => ids.length && status === 'unchecked' && kind === 'logs' ? inspectLogs(ids) : Promise.resolve(true),
     onSelection: () => {
       setIds([]);
-      setNames([]);
+      setFiles([]);
       setState({ status: 'uploading' });
     },
     notice: state.status === 'refused' ? <FileRefusals rows={state.rows} label={label} kind={kind}
@@ -98,7 +111,15 @@ export function RegistrationAttachments({ kind, ids, batch, locked, reason }: {
       <div className="grid gap-1">
         <p id={listLabelId} className="t-caption text-text-secondary">{tx(text.selectedFiles(formatNumber(ids.length, lang)))}</p>
         <ul aria-labelledby={listLabelId} tabIndex={0} className="grid max-h-40 gap-1 overflow-y-auto text-sm">
-          {ids.map((id, index) => <li key={id} className="break-all">{batch.label(index)}</li>)}
+          {ids.map((id, index) => {
+            const name = batch.label(index);
+            return <WorkspaceFileRow key={id} id={id} name={name} size={batch.size(index)}
+              action={<Button type="button" size="icon-xs" variant="ghost" aria-label={tx(text.removeFile(name))}
+                disabled={locked || batch.checking} onClick={event => {
+                  if (ids.length > 1) event.currentTarget.closest('ul')?.focus();
+                  batch.remove(id);
+                }}><X className="size-4" aria-hidden /></Button>} />;
+          })}
         </ul>
       </div>
       <Button type="button" size="toolbar" variant="outline" className="justify-self-start self-start" disabled={locked || batch.checking} onClick={batch.reset}>{tx(filesText.clearBatch)}</Button>

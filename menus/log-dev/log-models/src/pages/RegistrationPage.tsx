@@ -86,6 +86,7 @@ function Wizard({ model, draftKey, projectOwner, refreshModel }: {
   const stageIndex = steps.indexOf(stage);
   const showLogHint = stage === 'logs' && !draft.logs.length && !logs.blocked;
   const startDisabled = !!reason || running || !!existing || (locked && !failure?.retry) || documents.blocked || logs.blocked;
+  const completedWrites = activeWrites.filter(write => registrationWrites.indexOf(write) < writeIndex).map(write => write.id);
 
   const validation = useValidatedSubmit<{ ownerActorId: string; softwareId: string; targetDate: string }>({
     validate: values => ({
@@ -185,13 +186,20 @@ function Wizard({ model, draftKey, projectOwner, refreshModel }: {
           <FieldRow label={tx(projectText.materials)}>{tx(text.count(formatNumber(draft.documents.length, lang)))}</FieldRow>
           <FieldRow label={tx(projectText.receivedLogs)}>{tx(text.count(formatNumber(logs.count, lang)))}</FieldRow>
         </FieldList>
-        <ul className="grid gap-1 t-body" aria-live="polite">{activeWrites.map(write => {
-          let status: Text = text.waiting;
-          if (registrationWrites.indexOf(write) < writeIndex) status = text.done;
-          if (cursor.next === write.id && running) status = text.processing;
-          if (cursor.next === write.id && failure) status = text.failed;
-          return <li key={write.id}>{tx(write.label)} · {tx(status)}</li>;
-        })}</ul>
+        <section className="grid gap-1">
+          <h3 className="t-card-title">{tx(text.startTasks)}</h3>
+          <div aria-live="polite">
+            <Stepper aria-label={tx(text.startTasks)} current={state.status === 'idle' ? null : cursor.next}
+              completed={completedWrites} completedLabel={tx(text.done)} steps={activeWrites.map(write => {
+                const done = completedWrites.includes(write.id);
+                let status: Text = done ? text.done : text.waiting;
+                if (cursor.next === write.id && running) status = text.processing;
+                if (cursor.next === write.id && failure) status = text.failed;
+                return { id: write.id, label: <>{tx(write.label)}<span aria-hidden={done || undefined}
+                  className="block font-normal text-text-secondary">{tx(status)}</span></> };
+              })} />
+          </div>
+        </section>
         {fileErrors.length > 0 && <FileRefusals rows={fileErrors} label={batch.label} kind={cursor.next === 'attach' ? 'documents' : 'logs'} />}
         {!existing && !fileErrors.length && <WriteError result={failure} />}
         {failure && linkedProject && isUuid(linkedProject) && <p className="t-body">

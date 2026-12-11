@@ -1,9 +1,9 @@
 import { FileLink } from '@ap/components';
 import { WriteError, type WriteResult } from '@ap/feature-screens/operator-screens/log-lifecycle';
 import type { RoundWorkspace } from '@ap/contracts';
-import { useI18n, useMenuAction, usePlatform } from '@ap/kernel';
+import { formatFileSize, useI18n, useMenuAction, usePlatform } from '@ap/kernel';
 import { Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, FormField, FormSurfaceSubmit, Textarea, useFormSurface } from '@ap/ui';
-import { useId, useState } from 'react';
+import { useId, useState, type ReactNode } from 'react';
 import { actionNamed, PROJECT_MATERIALS_PER_ATTACH, PROJECT_MATERIAL_UPLOAD_PROFILE, ROUND_MANAGE } from '../endpoints';
 import { WorkspaceUpload } from './WorkspaceUpload';
 import { workspaceFilesText as text } from './workspace-files.messages';
@@ -35,12 +35,21 @@ export function WorkspaceMaterials({ projectId, rows }: { projectId: string; row
   return <>
     <h2 className="text-sm font-semibold">{tx(text.materials)}</h2>
     {rows.length ? <ul className="grid gap-1">{rows.map(file =>
-      <li key={file.id} className="flex min-w-0 items-center justify-between gap-2">
-        <FileLink id={file.id} name={file.name} />
-        {can(deleteAction.permission) && <Button variant="ghost" size="toolbar" onClick={() => setDeleting(file)}>{tx(text.deleteFile(file.name))}</Button>}
-      </li>)}</ul> : <p className="text-xs text-text-secondary">{tx(text.noMaterials)}</p>}
+      <WorkspaceFileRow key={file.id} id={file.id} name={file.name} size={file.sizeBytes}
+        action={can(deleteAction.permission) && <Button variant="ghost" size="toolbar" onClick={() => setDeleting(file)}>{tx(text.deleteFile(file.name))}</Button>} />
+    )}</ul> : <p className="text-xs text-text-secondary">{tx(text.noMaterials)}</p>}
     {deleting && <MaterialDeleteDialog key={deleting.id} projectId={projectId} material={deleting} onClose={() => setDeleting(null)} />}
   </>;
+}
+
+export function WorkspaceFileRow({ id, name, size, action }: {
+  id: string; name: string; size: number | undefined; action: ReactNode;
+}) {
+  return <li className="flex min-w-0 items-center gap-2 text-sm">
+    <FileLink id={id} name={name} />
+    {size !== undefined && <span className="t-caption shrink-0 tabular-nums text-text-secondary">{formatFileSize(size)}</span>}
+    {action && <div className="ml-auto shrink-0">{action}</div>}
+  </li>;
 }
 
 function MaterialDeleteDialog({ projectId, material, onClose }: { projectId: string; material: Material; onClose: () => void }) {

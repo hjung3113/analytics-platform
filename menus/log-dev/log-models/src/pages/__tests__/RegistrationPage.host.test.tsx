@@ -46,10 +46,13 @@ function ScopeControls() {
 let restore: (() => void) | undefined;
 afterEach(() => { cleanup(); restore?.(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
-function mount({ key = modelId, project = true, round = true, refused = false, fail = -1, unknown = false, expired = false, workspace = false, startLogRefusal, existingProject = false, scoped = false }: {
+function mount({ key = modelId, project = true, round = true, refused = false, fail = -1, unknown = false, expired = false, workspace = false, startLogRefusal, existingProject = false, scoped = false, lang, beforeWrite }: {
   key?: string; project?: boolean; round?: boolean; refused?: boolean | string; fail?: number; unknown?: boolean; expired?: boolean; workspace?: boolean; startLogRefusal?: string; existingProject?: boolean; scoped?: boolean;
+  lang?: 'en'; beforeWrite?: (step: number) => Promise<void> | undefined;
 } = {}) {
-  vi.stubGlobal('localStorage', memoryStorage());
+  const storage = memoryStorage();
+  if (lang) storage.setItem('platform:lang', lang);
+  vi.stubGlobal('localStorage', storage);
   vi.stubGlobal('sessionStorage', memoryStorage());
   restore = stubCompactTableGeometry(900);
   const actions: MenuAction[] = [];
@@ -101,6 +104,7 @@ function mount({ key = modelId, project = true, round = true, refused = false, f
       const step = steps.indexOf(action.action);
       const tried = actions.some(previous => previous.action === action.action);
       actions.push(action);
+      if (beforeWrite) await beforeWrite(step);
       if (step === 0 && committedCreateKey && action.idempotencyKey === committedCreateKey) return { ...saved({ projectId }), replayed: true };
       if (step === 0 && existing) return invalid(['modelId'], 'open_project_exists');
       if (step === fail && !tried) {
@@ -173,7 +177,28 @@ it('focuses the wizard title after Enter on the model row action', async () => {
   const action = await screen.findByRole('button', { name: '개발 건 만들기' });
   action.focus();
   await userEvent.keyboard('{Enter}');
-  expect(await screen.findByRole('heading', { level: 1, name: '등록 마법사' })).toHaveFocus();
+  expect(await screen.findByRole('heading', { level: 1, name: '개발 건 등록' })).toHaveFocus();
+});
+
+it('matches the English model row action in the registration heading', async () => {
+  mount({ key: '', lang: 'en' });
+  fireEvent.click(await screen.findByRole('button', { name: 'New project' }));
+  expect(await screen.findByRole('heading', { level: 1, name: 'New project' })).toBeVisible();
+});
+
+it('shows a staged text document with its size and lets the user remove it', async () => {
+  const { actions } = mount();
+  await ready();
+  pick('.txt', ['spec-sheet.txt']);
+  const list = await screen.findByRole('list', { name: '선택한 파일 1개' });
+  expect(within(list).getByRole('listitem')).toHaveTextContent('spec-sheet.txt');
+  expect(within(list).getByText('1 B')).toBeVisible();
+  fireEvent.click(within(list).getByRole('button', { name: 'spec-sheet.txt 선택에서 제거' }));
+  expect(list).not.toBeInTheDocument();
+  await review();
+  click('등록');
+  await waitFor(() => expect(location.pathname).toContain(projectId));
+  expect(actions.map(action => action.action)).toEqual([steps[0]]);
 });
 
 it('focuses the list title after cancelling from the wizard', async () => {
@@ -487,7 +512,14 @@ it('bounds the accepted list of 24 receipts and keeps refused files outside it',
   pick('.gz,.zip', logNames);
   const list = await screen.findByRole('list', { name: '선택한 파일 24개' });
   expect(list).toHaveClass('max-h-40', 'overflow-y-auto');
-  expect(within(list).getAllByRole('listitem').map(item => item.textContent)).toEqual(logNames);
+  const rows = within(list).getAllByRole('listitem');
+  expect(rows).toHaveLength(logNames.length);
+  for (const [index, name] of logNames.entries()) {
+    const row = within(rows[index]!);
+    expect(row.getByText(name)).toBeVisible();
+    expect(row.getByText('1 B')).toBeVisible();
+    expect(row.getByRole('button', { name: `${name} 선택에서 제거` })).toBeEnabled();
+  }
   const dropZone = screen.getByRole('group', { name: '받은 로그 또는 폴더 끌어 놓기' });
   within(dropZone).getByRole('button', { name: '파일 선택' }).focus();
   await userEvent.tab();
@@ -508,6 +540,27 @@ it('explains the disabled next action while no logs are selected', async () => {
   click('다음');
   expect(button('다음')).toBeDisabled();
   expect(button('다음')).toHaveAccessibleDescription('로그를 선택하세요. 건너뛰려면 «로그 없이 등록»을 누르세요.');
+});
+
+it('rechecks the log batch and excludes a removed archive from registration', async () => {
+  const { actions } = mount();
+  await ready();
+  click('다음');
+  const [removed, kept] = logNames;
+  pick('.gz,.zip', [removed!, kept!]);
+  const original = await screen.findByRole('list', { name: '선택한 파일 2개' });
+  fireEvent.click(within(original).getByRole('button', { name: `${removed} 선택에서 제거` }));
+  const remaining = screen.getByRole('list', { name: '선택한 파일 1개' });
+  expect(remaining).toHaveTextContent(kept!);
+  expect(remaining).not.toHaveTextContent(removed!);
+  await waitFor(() => expect(button('다음')).toBeEnabled());
+  click('다음');
+  expect((await screen.findByText('받은 로그', { selector: 'dt' })).nextElementSibling).toHaveTextContent('1개');
+  click('등록하고 자동 검증 시작');
+  await waitFor(() => expect(location.pathname).toContain(projectId));
+  expect(actions.find(action => action.action === steps[2])?.input).toMatchObject({
+    logUploads: { attachmentIds: [logIds[1]] },
+  });
 });
 
 it('reports the whole batch size and recovery after archive inspection refuses one file', async () => {
@@ -573,5 +626,26 @@ it.each([false, true])('summarizes development kind and target date (set=%s)', a
 it('labels a write that has not started yet', async () => {
   mount();
   await review();
-  expect(screen.getByText('개발 건 만들기 · 시작 전')).toBeVisible();
+  expect(screen.getByRole('heading', { name: '시작하면 할 일' })).toBeVisible();
+  const row = within(screen.getByRole('list', { name: '시작하면 할 일' })).getByRole('listitem');
+  expect(row).toHaveTextContent(/개발 건 만들기.*시작 전/);
+  expect(row).not.toHaveAttribute('aria-current');
+});
+
+it('marks completed, active, failed and pending writes as the cursor moves', async () => {
+  let release!: () => void;
+  const materialWrite = new Promise<void>(resolve => { release = resolve; });
+  mount({ fail: 1, beforeWrite: step => step === 1 ? materialWrite : undefined });
+  await review({ documents: true, logs: true });
+  const list = screen.getByRole('list', { name: '시작하면 할 일' });
+  const [create, attach, open, request] = within(list).getAllByRole('listitem');
+  click('등록하고 자동 검증 시작');
+  await waitFor(() => expect(attach).toHaveTextContent('진행 중'));
+  expect(attach).toHaveAttribute('aria-current', 'step');
+  expect(create).toHaveTextContent('완료');
+  expect(open).toHaveTextContent('시작 전');
+  expect(request).toHaveTextContent('시작 전');
+  await act(async () => release());
+  expect(attach).toHaveTextContent('실패 — 다시 시도');
+  expect(button('다시 시도')).toBeEnabled();
 });

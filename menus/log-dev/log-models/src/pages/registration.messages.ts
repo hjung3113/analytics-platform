@@ -1,5 +1,5 @@
 export const registrationText = {
-  title: { ko: '등록 마법사', en: 'Registration wizard' },
+  title: { ko: '개발 건 등록', en: 'New project' },
   modelStep: { ko: '모델 정보·자료', en: 'Model and materials' },
   logStep: { ko: '첫 차수 로그', en: 'First round logs' },
   startStep: { ko: '시작', en: 'Start' },
@@ -14,10 +14,11 @@ export const registrationText = {
   register: { ko: '등록', en: 'Register' },
   start: { ko: '등록하고 자동 검증 시작', en: 'Register and start automated validation' },
   retry: { ko: '다시 시도', en: 'Try again' },
-  processing: { ko: '처리 중', en: 'In progress' },
+  startTasks: { ko: '시작하면 할 일', en: 'Tasks on start' },
+  processing: { ko: '진행 중', en: 'In progress' },
   done: { ko: '완료', en: 'Done' },
   waiting: { ko: '시작 전', en: 'Not started' },
-  failed: { ko: '중단됨', en: 'Stopped' },
+  failed: { ko: '실패 — 다시 시도', en: 'Failed — try again' },
   create: { ko: '개발 건 만들기', en: 'Create development project' },
   attach: { ko: '자료 연결', en: 'Attach materials' },
   open: { ko: '첫 차수 열기', en: 'Open first round' },
@@ -31,6 +32,7 @@ export const registrationText = {
   filePosition: (n: string) => ({ ko: `파일 ${n}`, en: `File ${n}` }),
   count: (n: string) => ({ ko: `${n}개`, en: `${n} files` }),
   selectedFiles: (n: string) => ({ ko: `선택한 파일 ${n}개`, en: `Selected files: ${n}` }),
+  removeFile: (name: string) => ({ ko: `${name} 선택에서 제거`, en: `Remove ${name} from selection` }),
   inspectionRefused: (n: string) => ({
     ko: `묶음 전체(파일 ${n}개)를 등록에 포함하지 않았습니다. 거절된 파일을 빼고 다시 선택하세요.`,
     en: `The entire batch (${n} files) was left out of registration. Remove the refused files and select the batch again.`,
