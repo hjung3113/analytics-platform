@@ -49,10 +49,8 @@ function failureEvidence(attemptId: string | undefined) {
 function resultsFor(round: StoredRound) {
   const { summary, latestRequest, attempts, success } = mockRoundState(round);
   const latest = [...attempts].sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt) || b.id.localeCompare(a.id))[0];
-  const successfulFailures = failureEvidence(success?.id);
-  const latestFailureFiles = latest?.id === success?.id ? successfulFailures.byFile : failureEvidence(latest?.id).byFile;
   return { summary, latestRequest, latest, success, hasEnded: attempts.some(attempt => attempt.endedAt != null),
-    ...successfulFailures, latestFailureFiles };
+    ...failureEvidence(success?.id) };
 }
 
 export function readMockRoundWorkspace(projectId: string, actor: RoleId): RoundWorkspace | null {
@@ -67,7 +65,7 @@ export function readMockRoundWorkspace(projectId: string, actor: RoleId): RoundW
     project,
     materials: readProjectMaterials(projectId),
     rounds: projectRounds.map((round, index) => {
-      const { summary, latestRequest, latest, success, hasEnded, byRule, byFile, latestFailureFiles } = results[index]!;
+      const { summary, latestRequest, latest, success, hasEnded, byRule, byFile } = results[index]!;
       const previous = projectRounds[index + 1]?.seq === round.seq - 1 ? results[index + 1] : undefined;
       const ruleChanges = previous ? [...new Set([...byRule.keys(), ...previous.byRule.keys()])].sort().flatMap(ruleId => {
         const failDelta = (byRule.get(ruleId) ?? 0) - (previous.byRule.get(ruleId) ?? 0);
@@ -75,11 +73,11 @@ export function readMockRoundWorkspace(projectId: string, actor: RoleId): RoundW
       }) : null;
       const rows = (round.receivedEntries ?? []).map(({ order, ...entry }): RoundWorkspace['rounds'][number]['roundLogFiles']['rows'][number] => {
         const fileRef = roundLogFileRef(entry.attachmentId, entry.entryName);
-        const cited = byFile.get(fileRef)?.has(entry.contentSha256) ?? false;
-        const result = roundLogFileResult(success ?? (hasEnded ? { verdict: null } : undefined), cited);
+        const failureLocation = byFile.get(fileRef)?.get(entry.contentSha256);
+        const result = roundLogFileResult(success ?? (hasEnded ? { verdict: null } : undefined), failureLocation !== undefined);
         const deleted = mockRoundLogDeleted(round.id, entry.attachmentId);
         return { ...entry, seq: order, fileRef, result, deleted, change: null,
-          firstFailure: deleted ? null : latestFailureFiles.get(fileRef)?.get(entry.contentSha256) ?? null };
+          firstFailure: deleted ? null : failureLocation ?? null };
       });
       return {
         id: round.id, seq: round.seq, stage: round.stage, status: round.status, sampleCount: round.sampleSet.files.length,

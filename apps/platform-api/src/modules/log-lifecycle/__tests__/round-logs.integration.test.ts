@@ -692,15 +692,6 @@ describe.skipIf(!appUrl || !migrateUrl || !workspace)('received Round logs over 
       revocableWorker = await issueWorker(system);
     });
 
-    async function issueWorker(actorId: string) {
-      const response = await app.inject({
-        method: 'POST', url: '/api-tokens/service', headers: { cookie: `${SESSION_COOKIE_NAME}=${session}` },
-        payload: { name: randomUUID(), scopes: ['validation.worker'], actorId },
-      });
-      expect(response.statusCode, response.body).toBe(201);
-      return response.json<{ token: string }>().token;
-    }
-
     type ClaimedRead = {
       requestId: string; roundId: string; file: string; worker: string; claim: MockClaimBody;
       get: (token?: string, order?: string, queryString?: string) => Promise<LightMyRequestResponse>;
@@ -1291,22 +1282,144 @@ describe.skipIf(!appUrl || !migrateUrl || !workspace)('received Round logs over 
     expect((await sql('select attachment_id from log_lifecycle.round_log_file where round_id = $1', [nextRound])).rows)
       .toEqual([{ attachment_id: second }]);
   });
+  async function issueWorker(actorId: string) {
+    const response = await app.inject({
+      method: 'POST', url: '/api-tokens/service', headers: { cookie: `${SESSION_COOKIE_NAME}=${session}` },
+      payload: { name: randomUUID(), scopes: ['validation.worker'], actorId },
+    });
+    expect(response.statusCode, response.body).toBe(201);
+    return response.json<{ token: string }>().token;
+  }
+
+  const removeReceived = (attachmentId: string, key = randomUUID()) =>
+    act('roundLogFileDelete', { attachmentId, reason: 'Superseded copy' }, undefined, key);
+
+  async function receivedRound() {
+    const projectId = await freshProject();
+    const file = await stage('received.zip', zipFixture([{ name: 'z.log', bytes: log }, { name: 'a.log', bytes: log }]));
+    const opened = await open(projectId, file);
+    expect(opened.outcome).toBe('ok');
+    return { projectId, file, roundId: (opened.data as { roundId: string }).roundId };
+  }
+
+  describe('workspace file results and failure locations', () => {
+    let worker: string;
+    beforeAll(async () => {
+      await connectAsAdmin();
+      const { rows: [system] } = await sql("select id from core.actors where workspace_id = $1 and external_id = 'system'", [workspace]);
+      worker = await issueWorker(defined(system).id);
+    });
+
+    const post = (path: string, payload?: Record<string, unknown>) => app.inject({
+      method: 'POST', url: `/api/v1/validation-queue${path}`, headers: { authorization: `Bearer ${worker}` }, payload,
+    });
+
+    async function withReceivedRound(run: (fixture: Awaited<ReturnType<typeof receivedRound>>,
+      claim: () => Promise<MockClaimBody>) => Promise<void>) {
+      const fixture = await receivedRound();
+      const requestIds: string[] = [];
+      try {
+        await run(fixture, async () => {
+          const registered = await act('requestCreate', { roundId: fixture.roundId, priority: 1, immediate: true });
+          expect(registered.outcome).toBe('ok');
+          const { requestId } = registered.data as { requestId: string };
+          requestIds.push(requestId);
+          const response = await post('/claim');
+          expect(response.statusCode, response.body).toBe(200);
+          const claim = response.json<MockClaimBody>();
+          expect(claim.request.id).toBe(requestId);
+          return claim;
+        });
+      } finally {
+        await migrate.db.transaction(async tx => {
+          await tx.execute(query`alter table log_lifecycle.rule_result_evidence disable trigger rule_result_evidence_append_only`);
+          await tx.execute(query`delete from log_lifecycle.rule_result_evidence where rule_result_id in (
+            select r.id from log_lifecycle.rule_result r join log_lifecycle.execution_attempt a on a.id = r.attempt_id
+            where a.request_id = any(${query.param(requestIds)}::uuid[])
+          )`);
+          await tx.execute(query`alter table log_lifecycle.rule_result_evidence enable trigger rule_result_evidence_append_only`);
+        });
+        await sql(`delete from log_lifecycle.rule_result where attempt_id in
+          (select id from log_lifecycle.execution_attempt where request_id = any($1))`, [requestIds]);
+        await sql('delete from log_lifecycle.execution_attempt where request_id = any($1)', [requestIds]);
+        await sql('delete from log_lifecycle.execution_request where id = any($1)', [requestIds]);
+        await sql('delete from core.audit_log where subject_id = any($1)', [requestIds]);
+      }
+    }
+
+    async function submit(claim: MockClaimBody, verdict: 'pass' | 'fail', fileRef?: string) {
+      const file = claim.request.sampleSet.files.find(entry => entry.fileRef === fileRef);
+      const evidence = file ? [2, 1].map(line => ({ fileRef: file.fileRef, fileSha256: file.sha256, line })) : [];
+      const response = await post(`/requests/${claim.request.id}/result`, {
+        attemptNo: claim.attempt.attemptNo,
+        inputManifestDigest: claim.request.sampleManifestDigest,
+        results: [{ ruleId: 'rule-x', result: verdict === 'fail' ? 'FAIL' : 'PASS', required: true, evidence }],
+      });
+      expect(response.statusCode, response.body).toBe(200);
+      expect(response.json()).toMatchObject({ state: 'succeeded', verdict });
+    }
+
+    const firstFailure = { line: 1, ruleId: 'rule-x' };
+
+    it.each(['lowest', 'other file', 'deleted'] as const)('projects the submitted FAIL locator for %s evidence', async kind => {
+      await withReceivedRound(async ({ file, projectId }, claim) => {
+        const fileA = `${file}#a.log`;
+        const fileB = `${file}#z.log`;
+        const citedFile = kind === 'other file' ? fileB : fileA;
+        const attempt = await claim();
+        await submit(attempt, 'fail', citedFile);
+        if (kind === 'deleted') expect(await removeReceived(file)).toMatchObject({ outcome: 'ok' });
+        expect(await read('roundWorkspace', { projectId })).toMatchObject({ outcome: 'ok', data: { rounds: [{
+          latestAttempt: { id: attempt.attempt.id }, roundLogFiles: { rows: [
+            { fileRef: fileA, result: kind === 'other file' ? 'unconfirmed' : 'fail', deleted: kind === 'deleted',
+              firstFailure: kind === 'lowest' ? firstFailure : null },
+            { fileRef: fileB, result: kind === 'other file' ? 'fail' : 'unconfirmed', deleted: kind === 'deleted',
+              firstFailure: kind === 'other file' ? firstFailure : null },
+          ] },
+        }] } });
+      });
+    });
+
+    it.each(['running', 'failed'] as const)('keeps the last submitted result and locator with a newer %s attempt', async outcome => {
+      await withReceivedRound(async ({ file, projectId }, claim) => {
+        const fileRef = `${file}#a.log`;
+        await submit(await claim(), 'fail', fileRef);
+        const newer = await claim();
+        if (outcome === 'failed') {
+          const response = await post(`/requests/${newer.request.id}/fail`, { attemptNo: newer.attempt.attemptNo });
+          expect(response.statusCode, response.body).toBe(200);
+          expect(response.json()).toMatchObject({ state: 'failed' });
+        }
+        expect(await read('roundWorkspace', { projectId })).toMatchObject({ outcome: 'ok', data: { rounds: [{
+          latestAttempt: { id: newer.attempt.id, outcome },
+          roundLogFiles: { rows: [{ fileRef, result: 'fail', firstFailure }, { fileRef: `${file}#z.log`, result: 'unconfirmed', firstFailure: null }] },
+        }] } });
+      });
+    });
+
+    it('uses the last finished submission when two requests finish out of start order', async () => {
+      await withReceivedRound(async ({ file, projectId }, claim) => {
+        const fileRef = `${file}#a.log`;
+        const earlier = await claim();
+        const later = await claim();
+        await submit(later, 'fail', fileRef);
+        await submit(earlier, 'pass');
+        expect(await read('roundWorkspace', { projectId })).toMatchObject({ outcome: 'ok', data: { rounds: [{
+          latestAttempt: { id: later.attempt.id, outcome: 'succeeded', verdict: 'fail' },
+          roundLogFiles: { rows: [
+            { fileRef, result: 'pass', firstFailure: null },
+            { fileRef: `${file}#z.log`, result: 'pass', firstFailure: null },
+          ] },
+        }] } });
+      });
+    });
+  });
+
   describe('received archive list and deletion', () => {
     // This group makes its own HTTP calls against the production per-actor rate limit.
     beforeAll(connectAsAdmin);
 
     const listReceived = (roundId: string) => read('roundLogFiles', { roundId });
-    const removeReceived = (attachmentId: string, key = randomUUID()) =>
-      act('roundLogFileDelete', { attachmentId, reason: 'Superseded copy' }, undefined, key);
-
-    async function receivedRound() {
-      const projectId = await freshProject();
-      const file = await stage('received.zip', zipFixture([{ name: 'z.log', bytes: log }, { name: 'a.log', bytes: log }]));
-      const opened = await open(projectId, file);
-      expect(opened.outcome).toBe('ok');
-      return { projectId, file, roundId: (opened.data as { roundId: string }).roundId };
-    }
-
     it('reports the latest request timestamp and the latest attempt execution window', async () => {
       const { roundId, projectId } = await receivedRound();
       const oldRequest = randomUUID();
@@ -1345,46 +1458,6 @@ describe.skipIf(!appUrl || !migrateUrl || !workspace)('received Round logs over 
       } finally {
         await sql('delete from log_lifecycle.execution_attempt where request_id = $1', [oldRequest]);
         await sql('delete from log_lifecycle.execution_request where id = any($1)', [[oldRequest, newRequest]]);
-      }
-    });
-
-    it.each(['lowest', 'other file', 'deleted'] as const)('projects the latest attempt FAIL locator for %s evidence', async kind => {
-      const { file, roundId, projectId } = await receivedRound();
-      const requestId = randomUUID();
-      const ruleId = randomUUID();
-      const fileA = `${file}#a.log`;
-      const fileB = `${file}#z.log`;
-      const contentHash = hash(log);
-      const citedFile = kind === 'other file' ? fileB : fileA;
-      try {
-        await sql(`insert into log_lifecycle.execution_request (id, workspace_id, round_id, priority, request_digest, requested_by_actor_id, idempotency_key)
-          values ($1,$2,$3,1,$4,$5,$1::uuid::text)`, [requestId, workspace, roundId, contentHash, actorId]);
-        const { rows: attempts } = await sql(`insert into log_lifecycle.execution_attempt
-          (workspace_id,request_id,attempt_no,worker_actor_id,input_manifest_digest,started_at)
-          values ($1,$2,1,$3,$4,'2026-12-09T00:00:00Z'),($1,$2,2,$3,$4,'2026-12-09T01:00:00Z')
-          returning id, attempt_no`, [workspace, requestId, actorId, contentHash]);
-        const attempt = defined(attempts.find(row => row.attempt_no === 2));
-        await sql("insert into log_lifecycle.rule_result (id,workspace_id,attempt_id,rule_id,result,required) values ($1,$2,$3,'rule-x','FAIL',true)",
-          [ruleId, workspace, attempt.id]);
-        await sql(`insert into log_lifecycle.rule_result_evidence (workspace_id,rule_result_id,file_ref,line,file_sha256)
-          values ($1,$2,$3,2,$4),($1,$2,$3,1,$4)`, [workspace, ruleId, citedFile, contentHash]);
-        if (kind === 'deleted') expect(await removeReceived(file)).toMatchObject({ outcome: 'ok' });
-        const firstFailure = { line: 1, ruleId: 'rule-x' };
-        expect(await read('roundWorkspace', { projectId })).toMatchObject({ outcome: 'ok', data: { rounds: [{
-          latestAttempt: { id: attempt.id }, roundLogFiles: { rows: [
-            { fileRef: fileA, deleted: kind === 'deleted', firstFailure: kind === 'lowest' ? firstFailure : null },
-            { fileRef: fileB, deleted: kind === 'deleted', firstFailure: kind === 'other file' ? firstFailure : null },
-          ] },
-        }] } });
-      } finally {
-        await migrate.db.transaction(async tx => {
-          await tx.execute(query`alter table log_lifecycle.rule_result_evidence disable trigger rule_result_evidence_append_only`);
-          await tx.execute(query`delete from log_lifecycle.rule_result_evidence where rule_result_id = ${ruleId}::uuid`);
-          await tx.execute(query`alter table log_lifecycle.rule_result_evidence enable trigger rule_result_evidence_append_only`);
-        });
-        await sql('delete from log_lifecycle.rule_result where id = $1', [ruleId]);
-        await sql('delete from log_lifecycle.execution_attempt where request_id = $1', [requestId]);
-        await sql('delete from log_lifecycle.execution_request where id = $1', [requestId]);
       }
     });
 

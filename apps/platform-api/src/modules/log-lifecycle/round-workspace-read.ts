@@ -54,10 +54,7 @@ export async function readRoundWorkspace(tx: DrizzleTx, viewer: Viewer, projectI
   const succeeded = new Map((await latest(true)).map(({ roundId, ...attempt }) => [roundId, attempt]));
   const pinned = await tx.select().from(files)
     .where(and(eq(files.workspaceId, workspaceId), inArray(files.roundId, ids))).orderBy(asc(files.order));
-  const evidenceAttemptIds = [...new Set([
-    ...[...succeeded.values()].map(attempt => attempt.id),
-    ...[...attempts.values()].map(({ attempt }) => attempt.id),
-  ])];
+  const evidenceAttemptIds = [...succeeded.values()].map(attempt => attempt.id);
   const failures = evidenceAttemptIds.length ? await tx.select({
     attemptId: rules.attemptId, ruleId: rules.ruleId, fileRef: evidence.fileRef, fileSha256: evidence.fileSha256,
     count: sql<number>`count(*)::int`, line: sql`min(${evidence.line})`.mapWith(evidence.line),
@@ -106,7 +103,6 @@ export async function readRoundWorkspace(tx: DrizzleTx, viewer: Viewer, projectI
     const latest = attempts.get(round.id);
     const attempt = latest?.attempt;
     const latestAttempt = attempt ? { ...attempt, startedAt: attempt.startedAt.toISOString(), endedAt: attempt.endedAt?.toISOString() ?? null } : null;
-    const latestFailureFiles = attempt ? failureCounts.get(attempt.id)?.byFile : undefined;
     const success = succeeded.get(round.id);
     const counts = failuresFor(round.id);
     const tip = selectedTips.get(round.id);
@@ -116,15 +112,15 @@ export async function readRoundWorkspace(tx: DrizzleTx, viewer: Viewer, projectI
     const previousCounts = comparable ? failuresFor(previous.id) : undefined;
     const rows = (filesByRound.get(round.id) ?? []).map((row): RoundWorkspace['rounds'][number]['roundLogFiles']['rows'][number] => {
       const fileRef = roundLogFileRef(row.attachmentId, row.entryName);
-      const cited = counts?.byFile.get(fileRef)?.has(row.contentSha256) ?? false;
-      const result = roundLogFileResult(success ?? (latest?.hasEnded ? { verdict: null } : undefined), cited);
+      const failureLocation = counts?.byFile.get(fileRef)?.get(row.contentSha256);
+      const result = roundLogFileResult(success ?? (latest?.hasEnded ? { verdict: null } : undefined), failureLocation !== undefined);
       const deleted = attachmentMetadata.get(round.id)?.get(row.attachmentId) ?? true;
       return {
         seq: row.order, fileRef, entryName: row.entryName, attachmentId: row.attachmentId, contentSha256: row.contentSha256,
         lineCount: row.lineCount, byteCount: row.byteCount, result,
         deleted,
         change: null,
-        firstFailure: deleted ? null : latestFailureFiles?.get(fileRef)?.get(row.contentSha256) ?? null,
+        firstFailure: deleted ? null : failureLocation ?? null,
       };
     });
     return {

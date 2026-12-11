@@ -27,13 +27,16 @@ describe('synthetic lifecycle screen fixture', () => {
       })]),
     });
   });
-  it('locates the first matching FAIL line of the most recent attempt in a received file', () => {
+  it('locates the first matching FAIL line from the file result submission when another attempt started later', () => {
     const round = rounds.find(row => row.id === ROUND_ID)!;
     const attachmentId = fixtureId(996);
     const fileRef = `${attachmentId}#received.gz`;
     const hash = 'a'.repeat(64);
     round.receivedEntries = [{ attachmentId, entryName: 'received.gz', contentSha256: hash, order: 1, byteCount: 80, lineCount: 8 }];
-    requests.find(row => row.id === REQUEST_ID)!.attempts[0]!.startedAt = '2026-11-07T00:45:00Z';
+    const submitted = requests.find(row => row.id === REQUEST_ID)!.attempts[0]!;
+    submitted.endedAt = '2026-11-07T00:45:00Z';
+    submitted.verdict = 'fail';
+    requests.find(row => row.id === OPINION_REQUEST_ID)!.attempts[0]!.startedAt = '2026-11-07T00:31:00Z';
     const rule = rules[0]!;
     const ref = { fileRef, fileSha256: hash, hasExcerpt: false };
     rules.splice(0, rules.length,
@@ -42,8 +45,8 @@ describe('synthetic lifecycle screen fixture', () => {
     );
     expect(read('roundWorkspace', { projectId: PROJECT_ID })).toMatchObject({
       rounds: expect.arrayContaining([expect.objectContaining({
-        id: ROUND_ID, latestAttempt: expect.objectContaining({ id: ATTEMPT_ID }),
-        roundLogFiles: expect.objectContaining({ rows: [expect.objectContaining({ fileRef, firstFailure: { ruleId: 'a', line: 3 } })] }),
+        id: ROUND_ID, latestAttempt: expect.objectContaining({ id: OPINION_ATTEMPT_ID }),
+        roundLogFiles: expect.objectContaining({ rows: [expect.objectContaining({ fileRef, result: 'fail', firstFailure: { ruleId: 'a', line: 3 } })] }),
       })]),
     });
   });
