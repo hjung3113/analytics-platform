@@ -169,15 +169,15 @@ describe.skipIf(!runIntegration)('menu dispatch: menu-query + menu-action (#1193
   const undeclaredAction: MenuActionDeclaration = {
     ...noteAction,
     receiptPaths: {},
-    spec: { ...noteAction.spec, id: undeclaredId, inputKeys: [] },
+    spec: { ...noteAction.spec, id: undeclaredId, inputKeys: ['timestamp'] },
     validate: () => [],
-    handle: async (tx, actor) => {
+    handle: async (tx, actor, input) => {
       undeclaredHandled += 1;
       await tx.insert(auditLog).values({
         id: auditId, workspaceId: actor.workspace_id, actorId: actor.actor_id,
         eventType: 'itest.undeclared', subjectType: 'itest', subjectId: auditId, summary: 'Synthetic dispatcher write',
       });
-      return { data: { unexpected: 'slug' }, version: null };
+      return { data: { unexpected: input.timestamp ? new Date('2026-01-01T00:00:00Z') : 'slug' }, version: null };
     },
   };
 
@@ -279,14 +279,18 @@ describe.skipIf(!runIntegration)('menu dispatch: menu-query + menu-action (#1193
     await migrateHandle?.close();
   });
 
-  it('rolls back an undeclared receipt and lets the same key run the handler again', async () => {
+  it.each([
+    ['a string', {}],
+    ['a serialized Date', { timestamp: true }],
+  ])('rolls back an undeclared receipt with %s and lets the same key run the handler again', async (_value, input) => {
     const key = randomUUID();
+    const handledBefore = undeclaredHandled;
     for (const attempt of [1, 2]) {
-      const { res } = await act({ action: undeclaredId, input: {} }, { key });
+      const { res } = await act({ action: undeclaredId, input }, { key });
       expect(res.statusCode).toBe(500);
       expect(await migrateHandle.db.select({ id: auditLog.id }).from(auditLog).where(eq(auditLog.id, auditId))).toEqual([]);
       expect(await storedRows(key, writer.id)).toEqual([]);
-      expect(undeclaredHandled).toBe(attempt);
+      expect(undeclaredHandled - handledBefore).toBe(attempt);
     }
   });
 

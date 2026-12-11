@@ -143,8 +143,11 @@ const receiptDb = {
 };
 const receiptActor = { actor_id: 'a', workspace_id: 'w', role_level: 'admin' } as const;
 
-it('rejects an undeclared write receipt before recording it', async () => {
-  const { declaration } = testAction({}, { write: { data: { unexpected: 'slug' }, version: null } });
+it.each([
+  ['a string', 'slug'],
+  ['a serialized Date', new Date('2026-01-01T00:00:00Z')],
+])('rejects an undeclared write receipt with %s before recording it', async (_value, unexpected) => {
+  const { declaration } = testAction({}, { write: { data: { unexpected }, version: null } });
   lookup.mockResolvedValueOnce({ kind: 'miss' });
   record.mockClear();
   const engine = createMenuActionEngine({ db: receiptDb as never, registry: registryOf([], [declaration]) });
@@ -182,5 +185,21 @@ it('rejects an undeclared stored receipt before judging targets or returning sto
   });
 
   await expect(engine.run(receiptActor, base, 'receipt')).rejects.toThrow('action test.save: receipt path receipt.unexpected is not declared');
+  expect(judge).not.toHaveBeenCalled();
+});
+
+it('rejects a literal key that aliases a declared target before any replay judgment', async () => {
+  const { declaration } = testAction();
+  declaration.receiptPaths = { targets: ['id', 'item.id'] };
+  declaration.replayTargets = () => [{ kind: 'test.target', id: 'saved' }];
+  lookup.mockResolvedValueOnce({ kind: 'match', body: { outcome: 'ok', data: { id: 'saved', 'item.id': 'aliased' } } });
+  const judge = vi.fn(async () => 'visible' as const);
+  const engine = createMenuActionEngine({
+    db: receiptDb as never,
+    registry: registryOf([], [declaration], { 'test.target': judge }),
+    currentActor: async (_tx, actor) => actor,
+  });
+
+  await expect(engine.run(receiptActor, base, 'receipt')).rejects.toThrow('receipt["item.id"]');
   expect(judge).not.toHaveBeenCalled();
 });

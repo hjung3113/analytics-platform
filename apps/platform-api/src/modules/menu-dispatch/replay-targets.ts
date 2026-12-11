@@ -33,6 +33,10 @@ export function replayList(value: unknown): readonly unknown[] {
 // Receipt versions also use UUID:ordinal (for example a Top View link version).
 const uuid = /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?::[0-9]+)?$/i;
 
+export function isReceiptPathKey(key: string): boolean {
+  return key.length > 0 && !/[.[\]]/.test(key);
+}
+
 export function receiptProblems(paths: ReceiptPaths, data: unknown, version: string | null): string[] {
   const problems: string[] = [];
   const ids = new Set<string>();
@@ -49,7 +53,13 @@ export function receiptProblems(paths: ReceiptPaths, data: unknown, version: str
     } else if (Array.isArray(value)) {
       for (const entry of value) walk(entry, `${path}[]`);
     } else if (value && typeof value === 'object') {
-      for (const [key, entry] of Object.entries(value)) walk(entry, path ? `${path}.${key}` : key);
+      for (const [key, entry] of Object.entries(value)) {
+        if (isReceiptPathKey(key)) walk(entry, path ? `${path}.${key}` : key);
+        else {
+          const separator = path && !path.startsWith('[]') ? '.' : '';
+          problems.push(`receipt${separator}${path}[${JSON.stringify(key)}]`);
+        }
+      }
     }
   }
 

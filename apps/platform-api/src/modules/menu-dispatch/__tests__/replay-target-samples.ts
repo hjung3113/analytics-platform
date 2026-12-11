@@ -1,3 +1,5 @@
+import { isReceiptPathKey } from '../replay-targets.js';
+
 // Request and receipt projections exercise the extractors and every allowed top-level input key.
 // They include optional and reserved fields as well as successful write shapes.
 type Ref = readonly [kind: string, id: string];
@@ -224,7 +226,10 @@ function stringFields(
   if (typeof value === 'string') return [{ path, value, keys }];
   if (!value || typeof value !== 'object') return [];
   if (Array.isArray(value)) return value.flatMap((item, index) => stringFields(item, `${path}[]`, [...keys, index]));
-  return Object.entries(value).flatMap(([key, item]) => stringFields(item, `${path}.${key}`, [...keys, key]));
+  return Object.entries(value).flatMap(([key, item]) => {
+    if (!isReceiptPathKey(key)) throw new Error(`invalid fixture key ${path}[${JSON.stringify(key)}]`);
+    return stringFields(item, `${path}.${key}`, [...keys, key]);
+  });
 }
 
 export function uuidFields(value: unknown, path: string) {

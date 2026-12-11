@@ -282,16 +282,17 @@ export function createMenuActionEngine(deps: MenuActionEngineDeps) {
           if (spec.concurrency === 'version' && typeof written.version !== 'string') {
             throw new Error(`action ${spec.id}: a versioned write must return the new version`);
           }
-          result = answer(correlationId, 'ok', { data: written.data ?? null, version: written.version });
-          // Never answer `ok` for a write that cannot replay: roll the whole transaction back instead.
+          const data: unknown = JSON.parse(JSON.stringify(written.data ?? null));
+          result = answer(correlationId, 'ok', { data, version: written.version });
+          // Never answer `ok` for a write that cannot replay: roll back the dispatcher's transaction.
           if (!fitsReplayRecord(result)) throw new ReplayTooLargeError();
-          checkReceipt(written.data, written.version);
+          checkReceipt(data, written.version);
           await idempotency.record(tx, actor.actor_id, key, requestHash, 200, result, {
             responseBodyMaxBytes: MENU_ACTION_REPLAY_MAX_BYTES,
           });
         } catch (error) {
           // Any failure of a hooked write is judged before it is answered: a lost right (`forbidden`) or token (401) wins;
-          // otherwise the original failure stands. Nothing is written either way: the transaction rolls back.
+          // otherwise the original failure stands. The dispatcher's transaction rolls back either way.
           if (hooked) {
             await tx.execute(sql.raw(`ROLLBACK TO SAVEPOINT ${WRITE_SAVEPOINT}`));
             await judgeFinalAuthority(declaration, tx, actor, input);

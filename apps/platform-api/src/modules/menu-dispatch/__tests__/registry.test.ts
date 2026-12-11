@@ -112,3 +112,10 @@ it.each([
   expect(error).toContain('action test.save:');
   expect(error).toMatch(message);
 });
+
+it.each(['', '.id', 'item..id', 'item.[]', 'id.'])('rejects a receipt declaration with an empty segment in "%s"', path => {
+  const { declaration } = testAction();
+  declaration.receiptPaths = { targets: [path] };
+  expect(refused(() => registryOf([], [declaration])))
+    .toContain(`action test.save: invalid receipt path ${JSON.stringify(path)}`);
+});

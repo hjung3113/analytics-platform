@@ -20,6 +20,7 @@ import type {
   ReplayJudge,
 } from './types.js';
 import { PLATFORM_PERMISSION_TABLE } from '../platform-port/permissions.js';
+import { isReceiptPathKey } from './replay-targets.js';
 import type { ScopeResolver } from './scope-resolver.js';
 import { siteTimeDomainProblems, siteTimeDomainsOf, type SiteTimeDomainAssertion, type SiteTimeDomains } from './time-domain.js';
 import { CONTEXT_KEYS } from './types.js';
@@ -130,6 +131,12 @@ function actionProblems(
       if (!reason.trim()) problems.push(`${at}: receipt.${path} needs a metadata reason`);
     }
     for (const path of new Set([...targets, ...Object.keys(metadata), ...fixed])) {
+      const valid = path.split('.').every((segment, index) => {
+        const key = segment.replace(/(?:\[\])+$/, '');
+        // A leading array marker describes receipt data that is itself an array.
+        return isReceiptPathKey(key) || (index === 0 && key === '' && segment !== '');
+      });
+      if (!valid) problems.push(`${at}: invalid receipt path ${JSON.stringify(path)}`);
       const classes = [targets.includes(path), Object.hasOwn(metadata, path), fixed.includes(path)];
       if (classes.filter(Boolean).length > 1) problems.push(`${at}: receipt.${path} has multiple classifications`);
     }
