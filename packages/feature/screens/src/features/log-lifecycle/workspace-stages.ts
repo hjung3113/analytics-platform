@@ -1,19 +1,23 @@
 import type { RoundWorkspace } from './contracts';
 
 export const WORKSPACE_STAGES = ['materials', 'logs', 'validate', 'review', 'send'] as const;
-type Stage = typeof WORKSPACE_STAGES[number];
+export type WorkspaceStage = typeof WORKSPACE_STAGES[number];
+
+export function isWorkspaceStage(value: string): value is WorkspaceStage {
+  return WORKSPACE_STAGES.some(stage => stage === value);
+}
 
 export function workspaceStages(workspace: RoundWorkspace) {
   const { project, rounds, materials } = workspace;
   const latest = rounds[0];
   const open = rounds.find(round => round.id === project.openRound?.id);
   const snapshot = open?.vfSnapshot;
-  const done: Record<Stage, boolean> = {
+  const done: Record<WorkspaceStage, boolean> = {
     materials: materials.rows.length > 0,
     logs: open?.roundLogFiles.rows.some(row => !row.deleted) === true,
     validate: open?.latestAttempt?.outcome === 'succeeded',
     review: (!snapshot || snapshot.pendingCount === 0) && !!open?.gateDecision,
-    send: false,
+    send: !!open?.resultSent,
   };
   return {
     open, latest, showRounds: rounds.length > 1, logSeq: latest?.seq ?? 1,
@@ -39,6 +43,6 @@ export function workspaceNext(workspace: RoundWorkspace, rights: { canRound: boo
       if (!rights.canGate) return { kind: 'gate', reason: 'gatePermission' } as const;
       if (workspace.project.gateAvailability?.allowed === false) return { kind: 'gate', reason: 'gateUnavailable' } as const;
       return { kind: 'gate', reason: null } as const;
-    case 'send': return { kind: next, reason: null } as const;
+    case 'send': return { kind: next, reason: open?.resultSent ? null : roundPermission } as const;
   }
 }

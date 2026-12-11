@@ -29,3 +29,26 @@ test('development workspace opens one Round from a complete drop and offers vali
   await page.getByRole('button', { name: '자동 검증 시작' }).click();
   await expect(page.getByRole('dialog', { name: '요청 등록' })).toBeVisible();
 });
+
+test('development workspace records the recipient and refreshes the sent result', async ({ page }, testInfo) => {
+  await signInAs(page, 'admin');
+  await page.goto('/log-dev/log-model-project/14470000-0000-4000-8000-000000393314');
+  const stages = page.getByRole('list', { name: '작업 진행' });
+  const sendStage = stages.getByRole('button', { name: '결과 보내기', exact: true });
+  const reviewStage = stages.getByRole('button', { name: '검수', exact: true });
+  await expect(sendStage).toHaveAttribute('aria-pressed', 'true');
+  await reviewStage.click();
+  await expect(page).toHaveURL(/[?&]stage=review(?:&|$)/);
+  await page.reload();
+  await expect(reviewStage).toHaveAttribute('aria-pressed', 'true');
+  await expect(sendStage).toHaveAttribute('aria-pressed', 'false');
+  await sendStage.click();
+  await expect(page).toHaveURL(/[?&]stage=send(?:&|$)/);
+  await page.getByRole('textbox', { name: '받는 사람' }).fill('합성 E2E 검증팀');
+  await page.getByRole('button', { name: '보냄 기록', exact: true }).click();
+  const receipt = page.locator('dl').filter({ has: page.getByText('보낸 기록', { exact: true }) });
+  await expect(receipt.getByText(/^.+ · 합성 E2E 검증팀$/)).toBeVisible();
+  await expect(page.getByRole('button', { name: '다시 보냄 기록', exact: true })).toBeVisible();
+  await expect(stages.getByText('보냄', { exact: true })).toBeVisible();
+  await evidence(page, testInfo, 'workspace-result-sent');
+});

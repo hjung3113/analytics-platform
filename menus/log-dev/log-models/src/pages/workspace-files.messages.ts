@@ -50,3 +50,14 @@ export function fileRefusalText(kind: AttachmentKind, code: string | undefined) 
   if (code && Object.hasOwn(logRefusals, code)) return logRefusals[code as keyof typeof logRefusals];
   return workspaceFilesText.archiveRefused;
 }
+
+export const workspaceSendText = {
+  recipient: { ko: '받는 사람', en: 'Recipient' },
+  unavailable: { ko: '결과를 보낼 수 없습니다.', en: 'Could not send results.' },
+  recipientError: {
+    required: { ko: '받는 사람을 입력하세요.', en: 'Enter a recipient.' },
+    too_long: { ko: '받는 사람은 200자까지 입력할 수 있습니다.', en: 'Use at most 200 characters.' },
+    malformed: { ko: '받는 사람을 한 줄로 입력하세요.', en: 'Enter the recipient on one line.' },
+    secret_detected: { ko: '받는 사람에서 민감한 정보를 지워 주세요.', en: 'Remove sensitive information from the recipient.' },
+  },
+};
