@@ -7,6 +7,26 @@ import { logLifecycleMock, logModelsActionsMock, resetLifecycle, stageLifecycleF
 const previous = getRole();
 afterEach(() => { resetLifecycle(); setRole(previous); });
 
+it.each([
+  { visibility: 'hidden', roundOwnerReaders: ['admin'], outcome: 'not_found' },
+  { visibility: 'visible', roundOwnerReaders: ['admin', 'viewer'], outcome: 'forbidden' },
+] as const)('answers $outcome when a viewer without the write right sends a $visibility Round', async ({ roundOwnerReaders, outcome }) => {
+  resetLifecycle();
+  const { roundId } = stageLifecycleFixture({ roundOwnerReaders });
+  type Menu = Parameters<typeof createMockAdapter>[0]['registry']['menus'][number];
+  const adapter = createMockAdapter({
+    endpoints: logLifecycleMock.filter(({ spec }) => spec.menuId === 'log-models'),
+    actions: logModelsActionsMock.filter(({ spec }) => spec.id === 'logLifecycle.roundResultSend'),
+    latency: 0,
+    registry: { menus: [{ id: 'log-models', permission: 'platform:view', requiresScope: false } as unknown as Menu] },
+    permissions: [...KERNEL_PERMISSIONS, ROUND_MANAGE],
+  });
+  setRole('viewer');
+  expect(await adapter.menuAction({
+    action: 'logLifecycle.roundResultSend', input: { roundId, recipient: 'Equipment team' }, context: {}, idempotencyKey: randomUuidV4(),
+  })).toMatchObject({ outcome, data: null, replayed: false });
+});
+
 it('records and reads the latest result send with a replay-safe receipt', async () => {
   resetLifecycle();
   setRole('admin');

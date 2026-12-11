@@ -302,6 +302,7 @@ export async function listProjectEvents(tx: Tx, workspaceId: string, q: EventQue
   const e = developmentEvents;
   const actorAlias = 'event_actor';
   const actor = alias(actors, actorAlias);
+  const roundScoped = sql`${e.kind} in ('round_logs_opened', 'round_log_file_deleted', 'result_sent')`;
   const where = and(eq(e.workspaceId, workspaceId), eq(e.projectId, q.projectId), projectVisibleSql(viewer, ref(e.projectId)),
     sql`((${e.before}->>'softwareId') is null or ${visibleSoftwareSql(viewer, sql`(${ref(e.before)}->>'softwareId')::uuid`)})`,
     sql`((${e.after}->>'softwareId') is null or ${visibleSoftwareSql(viewer, sql`(${ref(e.after)}->>'softwareId')::uuid`)})`,
@@ -312,7 +313,7 @@ export async function listProjectEvents(tx: Tx, workspaceId: string, q: EventQue
       where event_gd.workspace_id = ${e.workspaceId} and event_r.project_id = ${e.projectId}
         and event_gd.id::text = ${e.after}->>'gateDecisionId' and ${roundVisibleSql(viewer, sql`event_r.id`)}
     ))`,
-    sql`(${e.kind} not in ('round_logs_opened', 'round_log_file_deleted', 'result_sent') or exists (
+    sql`(not (${roundScoped}) or exists (
       select 1 from log_lifecycle.validation_round logs_round
       where logs_round.workspace_id = ${ref(e.workspaceId)} and logs_round.project_id = ${ref(e.projectId)}
         and logs_round.id::text = ${ref(e.after)}->>'roundId' and ${roundVisibleSql(viewer, sql`logs_round.id`)}
@@ -320,7 +321,8 @@ export async function listProjectEvents(tx: Tx, workspaceId: string, q: EventQue
   // The page and count share one visibility evaluation, including the statement-time grant deadline.
   const { rows } = await tx.execute<ProjectEventPageRow>(sql`
     with visible as materialized (
-      select ${e.id}, ${e.seq}, ${e.kind}, ${e.actorId}, ${e.at}, ${e.before}, ${e.after}, ${e.reason},
+      select ${e.id}, ${e.seq}, ${e.kind}, ${e.actorId}, ${e.at}, ${e.before}, ${e.reason},
+        case when ${roundScoped} then ${e.after} - 'softwareId' else ${e.after} end as "after",
         ${actor.displayName} as actor_name, (row_number() over (order by ${e.seq}))::int as visible_seq
       from ${e}
       left join ${actors} as ${sql.identifier(actorAlias)} on ${actor.id} = ${e.actorId} and ${actor.workspaceId} = ${e.workspaceId}

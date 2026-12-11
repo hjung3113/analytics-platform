@@ -127,7 +127,10 @@ export function roundActions(deps: RoundActionDeps): MenuActionDeclaration[] {
       await tx.insert(roundLogFileTable).values(files.map(file => ({ ...file, workspaceId: ws, roundId: round.id })));
       await insertEvent(tx, {
         workspaceId: ws, projectId: project.id, actorId: actor.actor_id, kind: 'round_logs_opened', before: {},
-        after: { roundId: round.id, roundSeq: round.seq, fileCount: files.length },
+        after: {
+          roundId: round.id, roundSeq: round.seq, fileCount: files.length,
+          ...(round.ownerSoftwareId === null ? {} : { softwareId: round.ownerSoftwareId }),
+        },
       });
     }
     await audit.record(tx, {
@@ -230,7 +233,10 @@ export function roundActions(deps: RoundActionDeps): MenuActionDeclaration[] {
       const summaryRef = await readRoundSummaryRef(tx, viewer, round.id);
       const eventId = await insertEvent(tx, {
         workspaceId, projectId: project.id, actorId, kind: 'result_sent', before: {},
-        after: { roundId: round.id, recipient, summaryRef },
+        after: {
+          roundId: round.id, recipient, summaryRef,
+          ...(round.ownerSoftwareId === null ? {} : { softwareId: round.ownerSoftwareId }),
+        },
       });
       await audit.record(tx, {
         workspace_id: workspaceId, actor_id: actorId, event_type: 'lifecycle.round.result_sent',
