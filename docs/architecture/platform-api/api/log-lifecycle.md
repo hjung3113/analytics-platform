@@ -681,11 +681,16 @@ Field errors (strict; an unknown key is `unexpected_field`):
 | Route | Body | Answers |
 | --- | --- | --- |
 | `POST /claim` (extended) | `{ engineProfiles?, worker?: { kind, name? } }` | as before; `worker` is stored on the new attempt. `422 validation.failed` with field `worker.kind` (`malformed`, `too_long`, `secret_detected`) or `worker.name` (`malformed`, `too_long`, `secret_detected`); nothing is claimed. |
-| `GET /requests/:id/files/:ref` | query `attemptNo` (one-based decimal, up to 9 digits) | `200` the inflated entry bytes (`Content-Type: text/plain; charset=utf-8`, `X-Content-SHA256`) · `404 not_found` (request or `fileRef` unknown in this workspace, or a request without a Round) · `409 queue.lease_lost` (the request is not `claimed`, the lease has ended, or the caller is not the attempt's worker) · `403 permission.denied` · `401` · `422 validation.failed` (missing or invalid `attemptNo`) · `502 storage.unavailable` (unreadable or unverified archive) |
+| `GET /requests/:id/files/:order` | Path `order` (positive decimal from the claim's pinned sample set), query `attemptNo` (one-based decimal, up to 9 digits) | `200` inflated entry bytes (`Content-Type: text/plain; charset=utf-8`, `X-Content-SHA256`) · `404 not_found.record` (request or order unknown in this workspace, request without a Round, or pinned entry whose storage object is missing) · `409 queue.lease_lost` (request is not `claimed`, lease has ended, or caller or attempt no longer matches) · `403 permission.denied` · `401` · `422 validation.failed` (missing or invalid `attemptNo` or an unexpected query key, with its field path) · `502 storage.unavailable` (storage unavailable or archive verification unsuccessful) |
 
 `worker.kind`: `^[a-z0-9_-]{1,32}$`; `worker.name`: trimmed, ≤ 80 characters, control characters removed. Both are **display only**: `verdict`, result acceptance, Gate availability, regression comparison and VF snapshot receipt never read them (pinned by the existing amendment 2 decision 10 tests, extended). The file read is allowed only while the caller's token Actor holds the live lease of that claimed request; it writes one `attachment_read` row (`via: worker`) before reading bytes and fails when that row cannot be written.
 
-Percent-encode the pinned `fileRef` exactly once as one path segment (`encodeURIComponent(fileRef)`, including `#`, `/` and `%`). The router decodes it once. A malformed URL is a router error, and a decoded value outside the pinned sample (including a double-encoded reference) is `404 not_found.record`. Send the existing service token and the `attemptNo` query parameter. The server rechecks the lease and token after waiting for the archive reader slot, and commits the audit before opening storage. It verifies both SHA-256 values and actual byte counts before sending the inflated entry. The response uses `Cache-Control: no-store`.
+Use `request.id`, `attempt.attemptNo` and the desired entry's `order` from the claim response. Keep `fileRef` for referring to that entry in result evidence. The numeric path keeps archive entry names out of access logs and fits the edge request-line limit independently of name length. Send the service token. Inside the archive reader slot, the server checks the worker's authority and commits the audit before opening storage. After verifying both SHA-256 values and staging the inflated bytes, it checks the lease, Actor, attempt and token again before releasing the stream. The response uses `Cache-Control: no-store`.
+
+```sh
+curl --fail --silent --show-error -H "Authorization: Bearer ${VALIDATION_WORKER_TOKEN}" \
+  "${PLATFORM_BASE_URL}/api/v1/validation-queue/requests/${REQUEST_ID}/files/${ORDER}?attemptNo=${ATTEMPT_NO}"
+```
 
 ### Workspace read
 

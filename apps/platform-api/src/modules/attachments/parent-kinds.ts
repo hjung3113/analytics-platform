@@ -1,6 +1,9 @@
 import type { ATTACHMENT_READ_VIAS, AttachmentReadWindow, RoleLevel } from '@ap/feature-shared';
 
+import type { Tx } from '../../db/tx.js';
 import { HttpError } from '../../lib/errors.js';
+
+import { appendAttachmentRead } from './read-audit.js';
 // Attachment parent kinds and the per-parent read seam (#1451, log-lifecycle design D6).
 //
 // A linked attachment belongs to exactly one parent of a closed kind. The kind decides who may download it: each kind
@@ -91,6 +94,18 @@ export interface AttachmentReadRow extends AttachmentLinkRow {
   id: string;
 }
 
+export type WorkerAttachmentAdmission = {
+  via: 'worker';
+  actor: Pick<AttachmentActor, 'actor_id' | 'workspace_id'>;
+  /** Runs the gate's audit inside the transaction that checks the worker's lease and token. */
+  withLease: (recordRead: (tx: Tx) => Promise<void>) => Promise<void>;
+};
+export type AttachmentReadAdmission = {
+  via: 'download' | 'preview';
+  actor: AttachmentActor;
+  window?: AttachmentReadWindow;
+} | WorkerAttachmentAdmission;
+
 /** The same parent judgment protects both metadata refusals and audited byte reads. */
 export function createAttachmentReadGate(readers: readonly AttachmentParentReader[]) {
   const registry = createAttachmentParentRegistry(readers);
@@ -110,21 +125,24 @@ export function createAttachmentReadGate(readers: readonly AttachmentParentReade
   }
 
   return {
-    async admitWorker(row: AttachmentReadRow, admitLease: (row: AttachmentReadRow) => Promise<void>, signal: AbortSignal) {
-      if (attachmentParentKindOf(row) !== 'validation_round_log') {
-        throw new HttpError('permission.denied', 'attachment not accessible to caller');
-      }
-      signal.throwIfAborted();
-      await admitLease(row);
-      signal.throwIfAborted();
-    },
     async judge(actor: AttachmentActor, row: AttachmentReadRow) {
       await judgedReader(actor, row);
     },
-    async admit(actor: AttachmentActor, row: AttachmentReadRow, via: AttachmentReadVia, window?: AttachmentReadWindow, signal?: AbortSignal) {
+    async admit(row: AttachmentReadRow, admission: AttachmentReadAdmission, signal?: AbortSignal) {
+      const { actor, via } = admission;
+      const read = { attachmentId: row.id, row, ...(signal ? { signal } : {}) };
+      if (via === 'worker') {
+        const kind = attachmentParentKindOf(row);
+        if (kind !== 'validation_round_log' || !registry.has(kind)) {
+          throw new HttpError('permission.denied', 'attachment not accessible to caller');
+        }
+        signal?.throwIfAborted();
+        await admission.withLease(tx => appendAttachmentRead(tx, kind, { ...read, actor, via }));
+        return;
+      }
       const reader = await judgedReader(actor, row);
       signal?.throwIfAborted();
-      await reader?.recordRead?.({ actor, attachmentId: row.id, row, via, ...(window ? { window } : {}), ...(signal ? { signal } : {}) });
+      await reader?.recordRead?.({ ...read, actor, via, ...(admission.window ? { window: admission.window } : {}) });
     },
   };
 }

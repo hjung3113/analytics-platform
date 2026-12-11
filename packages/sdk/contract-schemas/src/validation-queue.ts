@@ -110,7 +110,11 @@ export const validationClaimInputSchema = z.object({
     .optional(),
 });
 
-export const validationFileReadQuerySchema = z.object({
+/** The decimal path segment uses the claimed sample's order. */
+export const validationFileReadOrderSchema = z.string().regex(/^[1-9][0-9]*(?![\s\S])/)
+  .refine(value => Number.isSafeInteger(Number(value)));
+
+export const validationFileReadQuerySchema = z.strictObject({
   attemptNo: z.string().regex(/^[1-9][0-9]{0,8}(?![\s\S])/),
 });
 

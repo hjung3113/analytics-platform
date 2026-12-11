@@ -4,7 +4,7 @@ import { and, eq, sql } from 'drizzle-orm';
 import type { Tx } from '../../db/tx.js';
 import { roundLogFiles } from '../../db/schema/log-lifecycle.js';
 import { HttpError } from '../../lib/errors.js';
-import { appendAttachmentRead, type AttachmentsService } from '../attachments/index.js';
+import type { AttachmentsService } from '../attachments/index.js';
 import type { QueueServiceDeps } from './queue-service.js';
 import { getAttempt, lockRequest, subjectOf } from './repositories/queue-write.js';
 import { LeaseLostError } from './worker-refusals.js';
@@ -21,11 +21,7 @@ async function requireLiveLease(tx: Tx, leaseExpiresAt: Date | null) {
 
 export function createWorkerRoundLogReader(deps: QueueServiceDeps & Pick<AttachmentsService, 'streamWorkerRoundLog'>) {
   const workerWrite = createWorkerWrite(deps);
-  return async (caller: TokenWorkerCaller, requestId: string, attemptNo: number, fileRef: string, signal: AbortSignal) => {
-    // Fastify decodes the path segment once. Match that decoded value against the pinned sample, never decode it again.
-    const ref = parseRoundLogFileRef(fileRef);
-    if (!ref) throw missing();
-
+  return async (caller: TokenWorkerCaller, requestId: string, attemptNo: number, order: number, signal: AbortSignal) => {
     async function locate(tx: Tx) {
       const request = await lockRequest(tx, caller.workspaceId, requestId, caller, true);
       if (!request?.roundId) throw missing();
@@ -40,11 +36,13 @@ export function createWorkerRoundLogReader(deps: QueueServiceDeps & Pick<Attachm
       return { roundId: request.roundId, request };
     }
 
-    const { roundId, entry } = await workerWrite(caller, async tx => {
+    const { roundId, attachmentId, entry } = await workerWrite(caller, async tx => {
       const { roundId, request } = await locate(tx);
       const subject = await subjectOf(tx, caller.workspaceId, request, caller);
-      const sample = subject?.sampleSet.files.find(file => file.fileRef === fileRef);
+      const sample = subject?.sampleSet.files.find(file => file.order === order);
       if (subject?.sampleSet.sourceOwner !== 'platform-attachment' || !sample) throw missing();
+      const ref = parseRoundLogFileRef(sample.fileRef);
+      if (!ref) throw missing();
       const [entry] = await tx.select({
         entryName: roundLogFiles.entryName, byteCount: roundLogFiles.byteCount,
         lineCount: roundLogFiles.lineCount, contentSha256: roundLogFiles.contentSha256,
@@ -54,18 +52,20 @@ export function createWorkerRoundLogReader(deps: QueueServiceDeps & Pick<Attachm
         eq(roundLogFiles.contentSha256, sample.sha256),
       )).limit(1);
       if (!entry) throw missing();
-      return { roundId, entry };
+      return { roundId, attachmentId: ref.attachmentId, entry };
     });
     const result = await deps.streamWorkerRoundLog({
-      workspaceId: caller.workspaceId, roundId, attachmentId: ref.attachmentId, entry, signal,
-      admitLease: (row, admissionSignal) => workerWrite(caller, async tx => {
-        const { request } = await locate(tx);
-        await appendAttachmentRead(tx, 'validation_round_log', {
-          row, attachmentId: ref.attachmentId, via: 'worker', signal: admissionSignal,
-          actor: { workspace_id: caller.workspaceId, actor_id: caller.actorId },
-        });
-        await requireLiveLease(tx, request.leaseExpiresAt);
-      }),
+      roundId, attachmentId, entry, signal,
+      admission: {
+        via: 'worker',
+        actor: { workspace_id: caller.workspaceId, actor_id: caller.actorId },
+        withLease: recordRead => workerWrite(caller, async tx => {
+          const { request } = await locate(tx);
+          await recordRead(tx);
+          await requireLiveLease(tx, request.leaseExpiresAt);
+        }),
+      },
+      recheckLease: () => workerWrite(caller, async tx => { await locate(tx); }),
     });
     if (!result.ok) {
       if (result.code === 'preview.not_found') throw missing();

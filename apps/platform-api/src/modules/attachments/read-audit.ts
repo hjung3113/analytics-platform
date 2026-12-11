@@ -4,8 +4,8 @@ import { HttpError } from '../../lib/errors.js';
 import { createAuditService } from '../core/audit/audit-service.js';
 import type { AttachmentParentKind, AttachmentReadInput } from './parent-kinds.js';
 
-// The one writer of the `attachment_read` audit row (ATT-12): a parent reader's `recordRead` hook calls it, so every kind
-// that audits its reads writes the same body-free shape (ids, the way of reading and a preview's requested row window; never the file name, a sheet name or a cell, ATT-04).
+// The one writer of the `attachment_read` audit row (ATT-12), used by parent reader hooks and worker lease admission.
+// The body-free shape records IDs, the way of reading and any requested row window (ATT-04).
 
 const audit = createAuditService();
 

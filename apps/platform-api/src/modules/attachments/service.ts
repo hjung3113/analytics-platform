@@ -41,7 +41,9 @@ import type { IdempotencyService } from '../core/idempotency/idempotency-service
 import { runIdempotentCommand } from '../core/idempotency/idempotent-command.js';
 import type { VocAttachmentReader, VocPublicAttachmentReader } from '../voc/index.js';
 import {
+  type AttachmentReadAdmission,
   type AttachmentReadRow,
+  type WorkerAttachmentAdmission,
   type AttachmentActor,
   type AttachmentLinkRow,
   type AttachmentParentKind,
@@ -60,7 +62,7 @@ import { insertAttachment } from './repo.js';
 import type { UploadIntakeProfile } from './upload-part.js';
 import type { AttachmentPreview, AttachmentPreviewErrorCode, AttachmentPreviewRequest, RoundLogEntryPreview, RoundLogPreviewRefusal } from '@ap/contract-schemas';
 import { dataFileExtension, TEXT_PREVIEW_DELIMITER_BY_EXTENSION } from '@ap/contract-schemas/data-file-policy';
-import type { AttachmentReadWindow, RoleLevel } from '@ap/feature-shared';
+import type { RoleLevel } from '@ap/feature-shared';
 
 export interface UploadAttachmentActor {
   actor_id: string;
@@ -457,12 +459,11 @@ export function createAttachmentsService(deps: AttachmentsServiceDeps) {
 
   // Slot-holding readers call this after acquiring the slot.
   const admittedOpen = (
-    actor: AttachmentActor,
     row: AttachmentReadRow & { storage_key: string },
-    window: AttachmentReadWindow,
+    admission: AttachmentReadAdmission,
     read?: { streamOwner: 'reader' },
   ) => async (signal: AbortSignal): Promise<Readable | null> => {
-    await gate.admit(actor, row, 'preview', window, signal);
+    await gate.admit(row, admission, signal);
     signal.throwIfAborted();
     return (await getStoredObject(row.storage_key, { signal, ...read }))?.stream ?? null;
   };
@@ -526,7 +527,7 @@ export function createAttachmentsService(deps: AttachmentsServiceDeps) {
     // 3. Entitlement by parent kind (#1451). `voc` keeps the operator/reporter rule first, then the public-read
     //    arm; any other kind is judged by its registered reader only; an unregistered kind is denied. A kind that
     //    audits its reads records this one before any byte leaves (ADR-0182); a failed audit row fails the read.
-    await gate.admit(actor, row, 'download');
+    await gate.admit(row, { actor, via: 'download' });
 
     // 4. Stream from storage. Surface StorageUnavailableError as 502;
     //    NoSuchKey (stale row whose bytes are missing) as 404.
@@ -558,24 +559,22 @@ export function createAttachmentsService(deps: AttachmentsServiceDeps) {
   }
 
   async function streamWorkerRoundLog(input: {
-    workspaceId: string;
     roundId: string;
     attachmentId: string;
     entry: PinnedLogEntry;
-    admitLease: (row: AttachmentReadRow, signal: AbortSignal) => Promise<void>;
+    admission: WorkerAttachmentAdmission;
+    recheckLease: () => Promise<void>;
     signal?: AbortSignal;
   }) {
     const expiresAt = performance.now() + PREVIEW_BUDGET_MS;
-    const { workspaceId, roundId, attachmentId, entry } = input;
-    const row = await roundLogArchiveRow(workspaceId, roundId, attachmentId);
+    const { roundId, attachmentId, entry } = input;
+    const row = await roundLogArchiveRow(input.admission.actor.workspace_id, roundId, attachmentId);
     if (!row) return { ok: false, code: 'preview.not_found' } as const;
     return streamRoundLogArchive({
       filename: row.name, archiveSha256: row.sha256, archiveBytes: Number(row.size_bytes), entry, expiresAt,
       ...(input.signal ? { signal: input.signal } : {}),
-      openSource: async signal => {
-        await gate.admitWorker(row, lockedRow => input.admitLease(lockedRow, signal), signal);
-        return (await getStoredObject(row.storage_key, { signal }))?.stream ?? null;
-      },
+      openSource: admittedOpen(row, input.admission),
+      beforeStream: input.recheckLease,
     });
   }
 
@@ -598,7 +597,7 @@ export function createAttachmentsService(deps: AttachmentsServiceDeps) {
     const read = await previewRoundLogArchive({
       filename: row.name, archiveSha256: row.sha256, archiveBytes: Number(row.size_bytes), entry, window, expiresAt,
       ...(signal ? { signal } : {}),
-      openSource: admittedOpen(actor, row, window),
+      openSource: admittedOpen(row, { actor, via: 'preview', window }),
     });
     if (!read.ok) return read;
     const { ok: _ok, ...preview } = read;
@@ -654,12 +653,12 @@ export function createAttachmentsService(deps: AttachmentsServiceDeps) {
         ...(input.signal ? { signal: input.signal } : {}),
         ...(deps.log?.error ? { logError: deps.log.error } : {}),
         budgetMs: expiresAt - performance.now(),
-        openSource: admittedOpen(actor, row, window, { streamOwner: 'reader' }),
+        openSource: admittedOpen(row, { actor, via: 'preview', window }, { streamOwner: 'reader' }),
       });
       if (!read.ok) return read;
       return { ok: true, preview: { attachmentId: row.id, sha256: row.sha256, ...read.window } };
     }
-    await gate.admit(actor, row, 'preview', window);
+    await gate.admit(row, { actor, via: 'preview', window });
     const file = { attachmentId: row.id, sha256: row.sha256, size: Number(row.size_bytes) };
     const delimiter = request.delimiter ?? TEXT_PREVIEW_DELIMITER_BY_EXTENSION[extension];
     const checkpoint = previewResume.decode(file, { ...request, delimiter });

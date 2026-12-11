@@ -1,5 +1,4 @@
 import { builtInMenuContributions } from './menu-contributions.js';
-import { ROUND_LOG_FILE_REF_MAX } from '@ap/contract-schemas';
 import { createGrantTableScopeResolver, countOutOfCatalogScopeGrants } from './modules/permissions/grant-table-scope-resolver.js';
 import type { ScopeCatalog } from './modules/permissions/scope-catalog.js';
 import { createDepartmentRuleService } from './modules/permissions/department-rule-service.js';
@@ -329,8 +328,6 @@ export async function buildServer(opts: BuildServerOptions): Promise<FastifyInst
 
   const requestTimeout = Math.max(config.HTTP_REQUEST_TIMEOUT_MS, DATA_FILE_BODY_TIMEOUT_MS);
   const app = Fastify({
-    // An encoded Round log reference can use twelve URL characters per Unicode code point.
-    maxParamLength: 12 * ROUND_LOG_FILE_REF_MAX,
     ...(opts.logger
       ? { loggerInstance: opts.logger }
       : {

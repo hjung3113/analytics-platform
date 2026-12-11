@@ -231,7 +231,7 @@ download would refuse. See [Manual validation attachment](log-lifecycle.md#manua
 
 ### Read gate
 
-Use `admitRead` for authorized attachment byte access. It checks
+Use the shared read gate for authorized attachment byte access. For session reads it checks
 entitlement first, then invokes the registered kind's optional
 `recordRead` once before fetching bytes. A denied entitlement writes
 no audit. A failed audit prevents the storage read. The issue, Item,
@@ -240,7 +240,10 @@ The VOC and manual Round readers do not. `readUnlinkedUpload` is the
 exception: it reads the uploader's own unlinked upload, which has no
 parent to judge or audit.
 
-The hook uses `recordAttachmentRead` in its own transaction. The strict
+The session hook uses `recordAttachmentRead` in its own transaction. For a worker's Round log read, the gate
+records the audit in the lifecycle lease-admission transaction. Both slot-holding paths use the shared opener
+to admit the read, check cancellation and open storage. The worker stream rechecks authority after verification
+and staging inside the slot. The strict
 `attachment_read` detail contains ids and `via` (`download`, `preview` or `worker`),
 plus the requested `{ from, limit }` for preview. Keep filenames, sheet
 names and cell contents out of the retained audit.

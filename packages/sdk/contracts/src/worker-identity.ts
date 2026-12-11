@@ -9,4 +9,5 @@ export const VALIDATION_WORKER_KIND = new RegExp(`^[a-z0-9_-]{1,${VALIDATION_WOR
 export const VALIDATION_WORKER_NAME_MAX = 80;
 
 /** The wire query carries the one-based attempt number as a decimal path value. */
+/** Query of GET /requests/:id/files/:order, where order is the claimed sample entry’s order. */
 export interface ValidationFileReadQuery { attemptNo: string }

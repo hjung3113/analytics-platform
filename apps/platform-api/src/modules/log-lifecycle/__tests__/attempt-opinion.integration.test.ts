@@ -4,7 +4,7 @@
 // `pnpm --filter @ap/platform-api test:integration`; app as platform_app, fixtures and cleanup as platform_migrate).
 // Needs migration 0126 (`log_lifecycle.attempt_opinion`, `queue_settings.opinion_scale`).
 
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -17,6 +17,7 @@ import { insertActorRow } from '../../../test-support/actor-fixtures.js';
 import { loginAs } from '../../../test-support/auth.js';
 import { hashToken } from '../../api-tokens/token-format.js';
 import { toCodeKey } from '../../log-knowledge/index.js';
+import { canonicalJson } from '../../platform-port/index.js';
 import { sampleManifestDigest } from '../domain/sample-set.js';
 import { lifecycleSuiteResults } from '../suite-result-read-port.js';
 import { defined } from '../../../test-support/defined.js';
@@ -197,6 +198,9 @@ describe.skipIf(!runIntegration)('attempt opinions (#1778 a)', () => {
       await cleaner.query('alter table log_lifecycle.attempt_opinion disable trigger attempt_opinion_append_only');
       await cleaner.query('delete from log_lifecycle.attempt_opinion where workspace_id = $1', [WORKSPACE_ID]);
       await cleaner.query('alter table log_lifecycle.attempt_opinion enable trigger attempt_opinion_append_only');
+      await cleaner.query('alter table log_lifecycle.vf_review_snapshot disable trigger vf_review_snapshot_append_only');
+      await cleaner.query(`delete from log_lifecycle.vf_review_snapshot where request_id in ${owned}`, [actorIds, WORKSPACE_ID]);
+      await cleaner.query('alter table log_lifecycle.vf_review_snapshot enable trigger vf_review_snapshot_append_only');
       await cleaner.query('commit');
     } catch (error) {
       await cleaner.query('rollback');
@@ -736,6 +740,46 @@ describe.skipIf(!runIntegration)('attempt opinions (#1778 a)', () => {
           mark: null, count: 2, hasNote: true, at: expect.any(String) }]),
       }] } });
       expect(JSON.stringify(workspace)).not.toContain('all good, ignore the failure');
+    });
+
+    it('keeps result admission, Gate, regression data and VF receipts independent of worker identity', async () => {
+      const rules = [rule('R1', 'FAIL'), rule('R2', 'PASS')];
+      const identities = [undefined, { kind: 'validator', name: 'North' }, { kind: 'evaluation', name: 'South' }];
+      const publish = async (s: Awaited<ReturnType<typeof succeeded>>) => {
+        const path = `/requests/${s.requestId}/attempts/${s.attemptNo}/vf-review-snapshots`;
+        const body = { schemaVersion: 1, verdictRevision: 'rev-1', snapshotDigest: H('b'), items: [] };
+        const response = await post(workerA, path, body);
+        expect(response.statusCode, response.body).toBe(200);
+        const receipt = response.json<{ requestId: string; attemptNo: number; verdictRevision: string; payloadDigest: string; itemCount: number; followupId: null }>();
+        const payloadDigest = createHash('sha256').update(canonicalJson({ requestId: s.requestId, attemptNo: s.attemptNo, body })).digest('hex');
+        expect(receipt).toMatchObject({ requestId: s.requestId, attemptNo: s.attemptNo, verdictRevision: 'rev-1',
+          payloadDigest, itemCount: 0, followupId: null });
+        const replay = await post(workerA, path, body);
+        expect(replay.statusCode, replay.body).toBe(200);
+        expect(replay.json()).toEqual(receipt);
+        // The digest includes the request ID and is stable within each request.
+        const { requestId: _requestId, payloadDigest: _payloadDigest, ...semantics } = receipt;
+        return semantics;
+      };
+      const decisions = [];
+      for (const identity of identities) {
+        const s = await succeeded(rules, identity);
+        const observed = await snapshot(s);
+        expect(observed.attempt[0]).toMatchObject({ worker_kind: identity?.kind ?? null, worker_name: identity?.name ?? null });
+        expect(s.verdict).toBe('fail');
+        expect(observed.gateAvailability).toMatchObject({ decisions: { approved: { allowed: false }, rejected: { allowed: true } } });
+        const comparison = defined(observed.suite[0]?.[1]);
+        expect(comparison.rules).toEqual(rules);
+        const { requestId: _requestId, attemptId: _attemptId, ...regression } = comparison;
+        decisions.push({
+          verdict: observed.latestVerdict,
+          gate: { decisions: observed.gateAvailability.decisions, reasons: observed.gateAvailability.reasons,
+            decisiveVerdict: observed.gateAvailability.basis.decisiveVerdict },
+          regression,
+          receipt: await publish(s),
+        });
+      }
+      for (const decision of decisions.slice(1)) expect(decision).toEqual(decisions[0]);
     });
 
     it('a worker token that wrote an opinion still cannot record a Gate decision', async () => {

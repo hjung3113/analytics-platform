@@ -209,6 +209,13 @@ describe('opinions are a separate axis (ADR-0117 amendment 2, decision 10)', () 
     expect(workspace).toMatch(/workerKind: a.workerKind, workerName: a.workerName/);
   });
 
+  it('result admission is independent of worker identity and the workspace projection', () => {
+    const queue = source('../queue-service.ts');
+    const admission = queue.slice(queue.indexOf('async function submitResult('), queue.indexOf('async function fail('));
+    expect(admission).toContain('parseResultBody(');
+    expect(admission).not.toMatch(/worker_?(kind|name)|parseWorkerIdentity|round-workspace-read/i);
+  });
+
   it('queue-service calls the opinion service only after the verdict code and never feeds it into one', () => {
     const queue = source('../queue-service.ts');
     expect(queue.match(/computeVerdict\(([^)]*)\)/g)).toEqual(['computeVerdict(result.results, result.inputManifestDigest === subject.sampleManifestDigest)']);

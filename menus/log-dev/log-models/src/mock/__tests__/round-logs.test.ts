@@ -215,6 +215,14 @@ it('serves the workspace with pinned files and conceals a restricted project lik
       roundLogFiles: { seq: 1, rows: [{ fileRef: `${attachmentId}#received.gz`, lineCount: 2, byteCount: 8, result: 'pending', deleted: false }] },
     }],
   } });
+  const registered = await adapter.menuAction({
+    action: 'logLifecycle.requestCreate', context: {}, input: { roundId, priority: 1 },
+    idempotencyKey: crypto.randomUUID(),
+  });
+  expect(registered.outcome).toBe('ok');
+  expect(await read(projectId)).toMatchObject({ outcome: 'ok', data: { rounds: [{ id: roundId, validation: 'queued' }] } });
+  expect(await adapter.menuQuery({ endpoint: 'logLifecycle.rounds', context: {}, params: { projectId } }))
+    .toMatchObject({ outcome: 'ok', data: { rows: [{ id: roundId, validation: 'queued' }] } });
   expect(await read('invalid')).toMatchObject({ outcome: 'error', data: null });
   setRole('engineer');
   expect(await read(projectId)).toMatchObject({ outcome: 'ok', data: null });

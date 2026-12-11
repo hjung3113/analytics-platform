@@ -10,7 +10,7 @@ import { catalogSoftwareLabel, findCatalogSoftware, roundSoftwareLabel } from '.
 import { readHierarchy, validateHierarchy } from './hierarchy';
 import { handleVfCommand, handleVfIssueCommand, isVfCommand, isVfIssueCommand, readVfReview, resetVfReview, validateVfIssueCommand, validateVfRead, vfIssueVersion } from './vf-review/model';
 import { mockRoundLogContents, roundLogIdErrors, roundLogOpenErrors } from './round-logs';
-import { readMockRoundWorkspace } from './round-workspace';
+import { mockRoundState, readMockRoundWorkspace } from './round-workspace';
 export { PROJECT_ID, ROUND_ID, REQUEST_ID, ATTEMPT_ID, fixtureId, logModelsPeople, stageLifecycleFixture } from './fixtures';
 export { stageValidationIssue } from './issues';
 export function resetLifecycle() { resetFixtures(); resetIssues(); resetVfReview(); resetProjectMaterials(); }
@@ -109,7 +109,7 @@ function read(name: string, p: Params, actor: RoleId): unknown {
     const softwareLabel = catalogSoftwareLabel(project.modelId, project.softwareId);
     return { ...project, softwareLabel };
   }
-  if (name === 'rounds') return { rows: rounds.filter(r => r.projectId === p.projectId).sort((a,b) => b.seq - a.seq).map(r => ({ ...publicRound(r), sampleCount: r.sampleSet.files.length, validation: requests.find(q => q.roundId === r.id)?.latestVerdict ?? 'none', gateDecision: r.gateDecisions.at(-1)?.decision ?? null })) };
+  if (name === 'rounds') return { rows: rounds.filter(r => r.projectId === p.projectId).sort((a,b) => b.seq - a.seq).map(r => ({ ...publicRound(r), sampleCount: r.sampleSet.files.length, ...mockRoundState(r).summary })) };
   if (name === 'projectEvents') return page(events.filter(e => e.projectId === p.projectId).reverse(), p);
   if (name === 'roundDetail') { const r = roundOf(p.roundId); return r ? { ...publicRound(r), gateAvailability: availability(r, actor) } : null; }
   if (name === 'roundEvidence') return roundOf(p.roundId) ? { rows: [] } : null;

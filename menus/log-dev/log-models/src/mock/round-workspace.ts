@@ -1,7 +1,7 @@
 import type { RoundWorkspace } from '@ap/contracts';
 import type { RoleId } from '@ap/mock-server';
 
-import { ATTEMPT_ID, findMaterialProject, OPINION_ATTEMPT_ID, requests, rounds, rules } from './fixtures';
+import { ATTEMPT_ID, findMaterialProject, OPINION_ATTEMPT_ID, requests, rounds, rules, type StoredRound } from './fixtures';
 import { opinionRules, unlinkedOpinions } from './opinions';
 import { readProjectMaterials } from './project-materials';
 import { catalogSoftwareLabel } from './software';
@@ -10,11 +10,23 @@ import { mockRoundVfSnapshot } from './vf-review/model';
 const syntheticWorker = { workerKind: 'validator', workerName: 'SYNTHETIC FIXTURE', executorVersion: '1.0' };
 const unknownWorker = { workerKind: null, workerName: null, executorVersion: null };
 
-function resultsFor(roundId: string) {
-  const attempts = requests.filter(request => request.roundId === roundId).flatMap(request => request.attempts);
-  const latest = [...attempts].sort((a, b) => b.startedAt.localeCompare(a.startedAt) || b.id.localeCompare(a.id))[0];
+export function mockRoundState(round: StoredRound) {
+  const roundRequests = requests.filter(request => request.roundId === round.id);
+  const latestRequest = roundRequests.sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt) || b.id.localeCompare(a.id))[0];
+  const attempts = roundRequests.flatMap(request => request.attempts);
   const success = attempts.filter(attempt => attempt.outcome === 'succeeded')
-    .sort((a, b) => (b.endedAt ?? '').localeCompare(a.endedAt ?? '') || b.startedAt.localeCompare(a.startedAt) || b.id.localeCompare(a.id))[0];
+    .sort((a, b) => Date.parse(b.endedAt ?? '') - Date.parse(a.endedAt ?? '') ||
+      Date.parse(b.startedAt) - Date.parse(a.startedAt) || b.id.localeCompare(a.id))[0];
+  const state = latestRequest?.state;
+  const validation = state === 'queued' || state === 'claimed' ? state : success?.verdict ?? 'none';
+  const gateDecision = [...round.gateDecisions]
+    .sort((a, b) => Date.parse(b.at) - Date.parse(a.at) || b.id.localeCompare(a.id))[0]?.decision ?? null;
+  return { summary: { validation, gateDecision }, attempts, success };
+}
+
+function resultsFor(round: StoredRound) {
+  const { summary, attempts, success } = mockRoundState(round);
+  const latest = [...attempts].sort((a, b) => b.startedAt.localeCompare(a.startedAt) || b.id.localeCompare(a.id))[0];
   const byRule = new Map<string, number>();
   const byFile = new Map<string, number>();
   const results = success?.id === ATTEMPT_ID ? rules : success?.id === OPINION_ATTEMPT_ID ? opinionRules : [];
@@ -23,7 +35,7 @@ function resultsFor(roundId: string) {
     byRule.set(rule.ruleId, rule.evidence.length);
     for (const location of rule.evidence) byFile.set(location.fileRef, (byFile.get(location.fileRef) ?? 0) + 1);
   }
-  return { latest, success, hasEnded: attempts.some(attempt => attempt.endedAt != null), byRule, byFile };
+  return { summary, latest, success, hasEnded: attempts.some(attempt => attempt.endedAt != null), byRule, byFile };
 }
 
 export function readMockRoundWorkspace(projectId: string, actor: RoleId): RoundWorkspace | null {
@@ -32,12 +44,12 @@ export function readMockRoundWorkspace(projectId: string, actor: RoleId): RoundW
   const { id, modelId, model, softwareId, kind, stage, owner, targetDate, version, openRound } = found;
   const project = { id, modelId, model, softwareId, softwareLabel: catalogSoftwareLabel(modelId, softwareId), kind, stage, owner, targetDate, version, openRound };
   const projectRounds = rounds.filter(round => round.projectId === projectId).sort((a, b) => b.seq - a.seq);
-  const results = projectRounds.map(round => resultsFor(round.id));
+  const results = projectRounds.map(resultsFor);
   return {
     project,
     materials: readProjectMaterials(projectId),
     rounds: projectRounds.map((round, index) => {
-      const { latest, success, hasEnded, byRule, byFile } = results[index]!;
+      const { summary, latest, success, hasEnded, byRule, byFile } = results[index]!;
       const previous = projectRounds[index + 1]?.seq === round.seq - 1 ? results[index + 1] : undefined;
       const ruleChanges = previous ? [...new Set([...byRule.keys(), ...previous.byRule.keys()])].sort().flatMap(ruleId => {
         const failDelta = (byRule.get(ruleId) ?? 0) - (previous.byRule.get(ruleId) ?? 0);
@@ -54,7 +66,7 @@ export function readMockRoundWorkspace(projectId: string, actor: RoleId): RoundW
       });
       return {
         id: round.id, seq: round.seq, stage: round.stage, status: round.status, sampleCount: round.sampleSet.files.length,
-        validation: round.validation ?? null, gateDecision: round.gateDecision ?? null,
+        ...summary,
         roundLogFiles: { roundId: round.id, seq: round.seq, rows },
         latestAttempt: latest ? {
           id: latest.id, outcome: latest.outcome, verdict: latest.verdict,

@@ -3,14 +3,14 @@
 // refused with `permission.denied` (the capability is never granted to a human session) and a token without the scope
 // likewise. Each route opts in with `tokenCallable` so the token gate lets the call through.
 //   POST /claim                        { engineProfiles?, worker? } -> 200 { request, attempt, leaseExpiresAt } | 204 (nothing claimable now) | 422
-//   GET  /requests/:id/files/:ref      ?attemptNo= -> 200 | 404 | 409 queue.lease_lost
+//   GET  /requests/:id/files/:order      ?attemptNo= -> 200 | 404 | 409 queue.lease_lost
 //   POST /requests/:id/heartbeat       { attemptNo }  -> 200 { leaseExpiresAt } | 409 queue.lease_lost
 //   POST /requests/:id/result          { attemptNo, ... } -> 200 | 409 conflict.stale_write | 409 queue.lease_lost | 422
 //   POST /requests/:id/fail            { attemptNo, reason? } -> 200 | 409 ...
 //   POST /requests/:id/attempts/:attemptNo/opinions  { submissionId, opinions } -> 200 | 404 | 409 conflict.attempt_not_succeeded | 409 conflict.stale_write | 422
 // The mutation judgments live in `queue-service.ts`; this file is authentication, the scope check and the wire shape.
 
-import { validationFileReadQuerySchema } from '@ap/contract-schemas';
+import { validationFileReadOrderSchema, validationFileReadQuerySchema } from '@ap/contract-schemas';
 import type { FastifyError, FastifyPluginAsync, FastifyReply, FastifyRequest, preHandlerHookHandler } from 'fastify';
 
 import { currentAuthContext } from '../../lib/auth-context.js';
@@ -94,20 +94,27 @@ export const workerRoutes: FastifyPluginAsync<WorkerRoutesOptions> = async (app,
       return claimed ? claimed : reply.code(204).send();
     }),
   );
-  app.get('/requests/:id/files/:ref', { preHandler: pre, config }, async (req, reply) =>
+  app.get('/requests/:id/files/:order', { preHandler: pre, config }, async (req, reply) =>
     guard(reply, async () => {
       const query = validationFileReadQuerySchema.safeParse(req.query);
       if (!query.success) {
-        const code = (req.query as { attemptNo?: unknown }).attemptNo === undefined ? 'required' : 'malformed';
-        throw new HttpError('validation.failed', 'attemptNo required', { fields: [{ path: ['attemptNo'], code }] });
+        const fields = query.error.issues.flatMap(issue => {
+          if (issue.code === 'unrecognized_keys') return issue.keys.map(key => ({ path: [key], code: 'malformed' }));
+          const code = (req.query as { attemptNo?: unknown }).attemptNo === undefined ? 'required' : 'malformed';
+          return [{ path: ['attemptNo'], code }];
+        });
+        const hasExtraKeys = query.error.issues.some(issue => issue.code === 'unrecognized_keys');
+        throw new HttpError('validation.failed', hasExtraKeys ? 'Unexpected file read query key' : 'attemptNo required', { fields });
       }
       const attemptNo = Number(query.data.attemptNo);
-      const { ref } = req.params as { ref: string };
+      const requestId = idOf(req);
+      const order = validationFileReadOrderSchema.safeParse((req.params as { order: string }).order);
+      if (!order.success) throw new HttpError('not_found.record', 'Round log file not found');
       const abandoned = new AbortController();
       const onClose = () => abandoned.abort();
       reply.raw.once('close', onClose);
       try {
-        const { stream, sha256, byteCount } = await opts.roundLog(callerOf(req), idOf(req), attemptNo, ref, abandoned.signal);
+        const { stream, sha256, byteCount } = await opts.roundLog(callerOf(req), requestId, attemptNo, Number(order.data), abandoned.signal);
         stream.once('close', () => reply.raw.off('close', onClose));
         if (abandoned.signal.aborted) stream.destroy();
         return reply.type('text/plain; charset=utf-8').header('x-content-sha256', sha256).header('content-length', byteCount).send(stream);

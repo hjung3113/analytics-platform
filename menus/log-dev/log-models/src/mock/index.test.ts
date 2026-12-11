@@ -63,6 +63,34 @@ describe('synthetic lifecycle screen fixture', () => {
     expect(read('projectDetail', { projectId: PROJECT_ID })).toMatchObject({ stage: 'alpha', gate: { latest: { decision: 'rejected' } } });
     expect(read('requestDetail', { requestId: REQUEST_ID })).toMatchObject({ latestVerdict: 'incomplete' });
   });
+  it('shows the same Round validation and recorded Gate decision in both reads', () => {
+    const expectSummary = (validation: string, gateDecision: string | null) => {
+      const summary = { id: ROUND_ID, validation, gateDecision };
+      const params = { projectId: PROJECT_ID };
+      expect(read('rounds', params)).toMatchObject({ rows: expect.arrayContaining([expect.objectContaining(summary)]) });
+      expect(read('roundWorkspace', params)).toMatchObject({ rounds: expect.arrayContaining([expect.objectContaining(summary)]) });
+    };
+
+    expectSummary('fail', null);
+    const queued = write('requestCreate', { roundId: ROUND_ID, priority: 2 });
+    expect(queued).toMatchObject({ data: { requestId: expect.any(String) } });
+    expectSummary('queued', null);
+    const request = requests.find(q => q.id === queued?.data.requestId)!;
+    request.state = 'claimed';
+    expectSummary('claimed', null);
+
+    expect(write('gateDecide', { roundId: ROUND_ID, targetStage: 'beta', decision: 'rejected', reason: '필수 규칙 재확인' }))
+      .toMatchObject({ data: { gateDecisionId: expect.any(String) } });
+    expectSummary('claimed', 'rejected');
+
+    // A newer request finished earlier than the fixture's successful attempt.
+    request.state = 'succeeded';
+    const original = requests.find(q => q.id === REQUEST_ID)!.attempts[0]!;
+    request.attempts = [{ ...original, id: fixtureId(950), verdict: 'pass', endedAt: '2020-01-01T00:00:00Z' }];
+    request.latestVerdict = 'pass';
+    expectSummary('fail', 'rejected');
+  });
+
   it('cancels without a reason and restores a queued request at its old position', () => {
     const { data: { requestId: id } } = write('requestCreate', { roundId: ROUND_ID, priority: 2, engineProfileRef: 'Validator (synthetic)' })!;
     const detail = read('requestDetail', { requestId: id }) as RequestDetail;

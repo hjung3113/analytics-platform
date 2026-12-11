@@ -349,7 +349,7 @@ describe.skipIf(!runIntegration)('validation request queue (#1445 d)', { timeout
     expect(await attempts(id)).toEqual([]);
   });
 
-  it('stores cleaned worker identity and keeps result acceptance and Gate independent of it', async () => {
+  it('stores cleaned worker identity and displays it alongside the accepted result', async () => {
     const { projectId, roundId } = await makeRound();
     const { id } = await makeRequest(roundId);
     const response = await post(workerA, '/claim', { worker: { kind: 'validator', name: '  Worker\t One  ' } });
