@@ -30,6 +30,14 @@ async function searchField(user: ReturnType<typeof userEvent.setup>) {
 
 afterEach(() => { cleanup(); vi.useRealTimers(); });
 
+it('forwards the inset clear placement for a selected person', () => {
+  mount({ value: kim, clearPlacement: 'inside' });
+  const clear = screen.getByRole('button', { name: '김민준 선택 해제' });
+  expect(field().parentElement).toBe(clear.parentElement);
+  expect(clear).toHaveClass('absolute', 'end-1');
+  expect(field()).toHaveClass('grid');
+});
+
 it('debounces typing, aborts the in-flight search and ignores its late reply', async () => {
   vi.useFakeTimers();
   let olderResult: (people: readonly GroupMember[]) => void = () => {};

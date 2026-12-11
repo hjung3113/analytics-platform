@@ -38,14 +38,14 @@ export function ProjectRegistrationFields({
     error: errors.ownerActorId,
     onChange: (person: typeof owner) => { onChange('owner', person); },
   };
-  const createOwnerField = projectOwner ? <projectOwner.Picker {...ownerField} search={projectOwner.search}
+  const createOwnerField = projectOwner ? <projectOwner.Picker {...ownerField} search={projectOwner.search} clearPlacement="inside"
     initialOptions={projectOwner.initialOptions} initialOptionsLabel={projectOwner.initialOptionsLabel} /> : <FormField id={ownerField.id} label={ownerField.label}
     required requiredMark="text" requiredText={tx(sharedText.requiredMark)} error={ownerField.error} hint={tx(formText.ownerSearchUnavailable)}>
     {control => <Input {...control} inputSize="toolbar" disabled />}
   </FormField>;
   const createSoftwareField = <ProjectSoftwarePicker
     modelId={modelId} id="lifecycle-softwareId" label={tx(formText.softwareVersion)} placeholder={tx(formText.softwareVersionPlaceholder)} value={software}
-    disabled={locked} error={errors.softwareId} onChange={next => { onChange('software', next); }} />;
+    clearPlacement="inside" disabled={locked} error={errors.softwareId} onChange={next => { onChange('software', next); }} />;
   const createTargetDateField = <FormField id="lifecycle-targetDate" label={tx(formText.targetDate)} error={errors.targetDate}>
     {control => <div className="grid gap-1.5">
       <div className="flex flex-wrap gap-1.5">

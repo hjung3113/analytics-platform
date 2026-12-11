@@ -106,7 +106,7 @@ export function RegistrationAttachments({ kind, ids, batch, locked, reason }: {
       label={logs ? filesText.logDrop : filesText.materialDrop}
       limit={logs ? ROUND_LOG_MAX_FILES : PROJECT_MATERIALS_PER_ATTACH}
       {...(!logs ? { hint: filesText.materialHint } : {})} pending={batch.checking} disabled={locked} reason={reason}
-      notice={batch.notice} onSelection={batch.onSelection} onReady={batch.onReady} onReset={batch.reset} />
+      notice={batch.notice} noticePlacement="after-rows" onSelection={batch.onSelection} onReady={batch.onReady} onReset={batch.reset} />
     {!batch.notice && ids.length > 0 && <>
       <div className="grid gap-1">
         <p id={listLabelId} className="t-caption text-text-secondary">{tx(text.selectedFiles(formatNumber(ids.length, lang)))}</p>

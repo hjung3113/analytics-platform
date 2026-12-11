@@ -219,11 +219,13 @@ export type VfItemDetailParts = {
 /** A person as the owner picker returns them; structurally the platform's `GroupMember` (the host's picker and search speak that type). The feature package keeps its own shape so it depends on no contracts package. */
 export type OwnerChoice = { userId: string; displayName: string; affiliation: string };
 export type OwnerSearch = (query: string, signal: AbortSignal) => Promise<readonly OwnerChoice[]>;
+type ClearPlacement = 'outside' | 'inside';
 export type ProjectOwnerInput = {
   Picker: ComponentType<{
     id: string; label: string; value: OwnerChoice | null; onChange(value: OwnerChoice | null): void;
     required: boolean; disabled: boolean; error: string | undefined;
     search: OwnerSearch; initialOptions: readonly OwnerChoice[]; initialOptionsLabel: string;
+    clearPlacement?: ClearPlacement;
   }>;
   search: OwnerSearch;
   initialOptions: readonly OwnerChoice[];
@@ -243,6 +245,7 @@ export type ProjectSoftwarePickerProps = {
   label: string;
   /** Empty-state text of the box, e.g. «SW 버전 선택». */
   placeholder?: string;
+  clearPlacement?: ClearPlacement;
   value: SoftwareChoice | null;
   onChange(value: SoftwareChoice | null): void;
   disabled: boolean;

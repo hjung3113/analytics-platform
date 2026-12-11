@@ -201,6 +201,43 @@ it('shows a staged text document with its size and lets the user remove it', asy
   expect(actions.map(action => action.action)).toEqual([steps[0]]);
 });
 
+it('uses full-width owner and SW fields with a separately focusable inset owner clear action', async () => {
+  mount();
+  await ready();
+  const owner = screen.getByRole('combobox', { name: '담당자' });
+  const software = screen.getByRole('combobox', { name: 'SW 버전' });
+  const clear = screen.getByRole('button', { name: '한지우 선택 해제' });
+  expect(owner).toHaveClass('w-full', 'grid');
+  expect(owner.parentElement).toHaveClass('relative');
+  expect(software).toHaveClass('w-full', 'flex');
+  expect(software.parentElement).toHaveClass('relative');
+  expect(owner.parentElement).toBe(clear.parentElement);
+  expect(clear).toHaveClass('absolute', 'end-1');
+  owner.focus();
+  await userEvent.tab();
+  expect(clear).toHaveFocus();
+  await userEvent.keyboard('{Enter}');
+  expect(owner).toHaveFocus();
+  expect(clear).not.toBeInTheDocument();
+});
+
+it.each([['.txt', 'refused.exe'], ['.gz,.zip', 'refused.txt']] as const)(
+  'shows registration batch errors before the visible count for %s', async (accept, file) => {
+    mount();
+    await ready();
+    if (accept === '.gz,.zip') click('다음');
+    pick(accept, [file]);
+    const row = (await screen.findByText(file)).closest('li')!;
+    expect(within(row).getByRole('alert')).toBeVisible();
+    const message = '파일 1개를 올리지 않았습니다.';
+    const status = screen.getAllByRole('status').find(element => element.textContent === message)!;
+    const notice = screen.getAllByText(message).find(element => !status.contains(element))!;
+    expect(status).toHaveAttribute('aria-live', 'polite');
+    expect(notice).toBeVisible();
+    expect(row.compareDocumentPosition(notice)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  },
+);
+
 it('focuses the list title after cancelling from the wizard', async () => {
   mount();
   await ready();

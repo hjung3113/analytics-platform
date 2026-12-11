@@ -27,6 +27,8 @@ export type FileAttachDropZoneOptions = DropZoneIntake & { onBatchUploaded?: nev
 export type FileAttachBatchDropZoneOptions = DropZoneIntake & {
   /** Receives the whole selection in selection order once every file is stored. */
   onBatchUploaded: (files: UploadedFile[]) => void;
+  /** Where the visible batch notice appears. Defaults to 'before-rows'. */
+  noticePlacement?: 'before-rows' | 'after-rows';
 };
 
 type FileAttachCommonProps = {
@@ -452,11 +454,14 @@ function FileUploadSession({
     })}
   </ul>;
 
+  const noticeAfterRows = dropZone?.onBatchUploaded && dropZone.noticePlacement === 'after-rows';
+  const visibleNotice = notice && <p className="t-caption break-keep text-text-secondary">{notice}</p>;
   return children({
     button,
-    rows: notice ? <div className="grid gap-1.5">
-      <p className="t-caption break-keep text-text-secondary">{notice}</p>
+    rows: visibleNotice ? <div className="grid gap-1.5">
+      {!noticeAfterRows && visibleNotice}
       {uploadRows}
+      {noticeAfterRows && visibleNotice}
     </div> : uploadRows,
   });
 }

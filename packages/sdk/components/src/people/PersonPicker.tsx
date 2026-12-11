@@ -2,7 +2,7 @@ import { useCallback, type ReactNode } from 'react';
 import type { GroupMember, PeopleSearch } from '@ap/contracts';
 import { useMessages } from '@ap/kernel';
 import { COMPONENTS_MESSAGES } from '../messages';
-import { NamedEntityPicker } from './EntityPicker';
+import { NamedEntityPicker, type EntityPickerProps } from './EntityPicker';
 
 export interface PersonPickerProps {
   id?: string;
@@ -17,6 +17,8 @@ export interface PersonPickerProps {
   error?: ReactNode;
   hint?: ReactNode;
   disabled?: boolean;
+  /** Place the clear button inside the field. Defaults to 'outside'. */
+  clearPlacement?: EntityPickerProps['clearPlacement'];
 }
 
 const asEntity = (person: GroupMember) => ({

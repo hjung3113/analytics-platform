@@ -784,6 +784,26 @@ describe('atomic attachment selection', () => {
     expect(onBatchUploaded).not.toHaveBeenCalled();
   });
 
+  it.each([undefined, 'before-rows', 'after-rows'] as const)('places the batch refusal notice at %s and announces it', async noticePlacement => {
+    const uploadFile = vi.fn().mockResolvedValue({ ...success, outcome: 'invalid', data: null,
+      fieldErrors: [{ path: ['file'], code: 'invalid_archive' }] });
+    renderWithPorts(<FileAttachButton profile="log-archive" accept={['.zip']}
+      dropZone={{ onBatchUploaded: vi.fn(), noticePlacement }}>
+      {({ button, rows }) => <><header data-testid="attachment-header">{button}</header>{rows}</>}
+    </FileAttachButton>, { uploadFile });
+    pick(new File(['damaged'], 'first.zip'), new File(['damaged'], 'second.zip'));
+
+    const refusal = await screen.findByRole('alert');
+    const status = screen.getByRole('status');
+    const message = '나머지 파일 1개를 올리지 않았습니다.';
+    const visibleNotice = screen.getAllByText(message).find(element => !status.contains(element))!;
+    expect(status).toHaveTextContent(message);
+    expect(visibleNotice).toBeVisible();
+    const first = noticePlacement === 'after-rows' ? refusal : visibleNotice;
+    const second = noticePlacement === 'after-rows' ? visibleNotice : refusal;
+    expect(first.compareDocumentPosition(second)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+  });
+
   it('ends an attachment batch on an invalid archive and unlocks the picker', async () => {
     const onBatchUploaded = vi.fn();
     const refusal = pendingUpload();
