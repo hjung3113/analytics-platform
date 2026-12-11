@@ -11,6 +11,7 @@ type Uploads = {
 };
 
 const materials = new Map<string, Material>();
+export const seedProjectMaterial = (projectId: string, row: ProjectMaterial) => materials.set(row.id, { projectId, row });
 export const resetProjectMaterials = () => materials.clear();
 export const isProjectMaterialAction = (name: string): name is Operation => name === 'projectMaterialAttach' || name === 'projectMaterialDelete';
 

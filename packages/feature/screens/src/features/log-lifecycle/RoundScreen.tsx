@@ -13,6 +13,7 @@ import { Choice, Disclosure, GateBadge, hasPageNavigation, LIFECYCLE_PAGE_SIZE, 
 import { pageMove, usePageValue } from './usePageValue';
 import { useRoundExecution } from './RoundExecution';
 import { RuleEvidence } from './EvidenceRows';
+import { EvidenceExcerptDrawer, EvidenceExcerptText } from './EvidenceExcerptDrawer';
 import { Diagnostics } from './Diagnostics';
 import { diagnosticMessages } from './Diagnostics.messages';
 import { projectText, requestsText, sharedText } from './messages';
@@ -38,7 +39,7 @@ function Excerpt({ api, ui, ruleResultId, evidenceIndex, onClose }: Pick<ScreenP
   // Only mounted after the person's explicit read; every mount starts a fresh read with no prior answer. A deleted excerpt has no
   // authoritative cause (admin deletion and retention purge answer alike, R3), so it reads as an unknown state, never as «expired».
   const q = api.useRead<{ deleted: boolean; excerpt: string | null }>('excerpt', { ruleResultId, evidenceIndex });
-  return ui.drawer({ title: tx(roundText.excerptTitle), requestClose: onClose, body: q.denied ? <p role="alert" className="text-sm">{tx(roundText.excerptDenied)}</p> : <ReadView query={q} empty={tx(roundText.excerptEmpty)}>{data => data.deleted ? <p className="text-sm">{tx(roundText.excerptDeleted)}</p> : <pre className="whitespace-pre-wrap break-all text-xs">{data.excerpt}</pre>}</ReadView> });
+  return <EvidenceExcerptDrawer ui={ui} title={tx(roundText.excerptTitle)} onClose={onClose}>{q.denied ? <p role="alert" className="text-sm">{tx(roundText.excerptDenied)}</p> : <ReadView query={q} empty={tx(roundText.excerptEmpty)}>{data => data.deleted ? <p className="text-sm">{tx(roundText.excerptDeleted)}</p> : <EvidenceExcerptText>{data.excerpt}</EvidenceExcerptText>}</ReadView>}</EvidenceExcerptDrawer>;
 }
 /** The compact table omits repeated sentences; the detail retains the complete server text. */
 function observationSummary(value: string | null, fallback: string) { return value ? [...new Set(value.split(/(?<=[.!?])\s+/u))].join(' ') : fallback; }
@@ -126,11 +127,12 @@ export function RoundFrame(props: ScreenProps & { roundId: string; projectId: st
   const { tx } = useHostText();
   const round = props.api.useRead<RoundDetail>('roundDetail', { roundId: props.roundId });
   const project = props.projectQuery.data;
-  const [gateOpen, setGateOpen] = useState(false);
+  const [gateOpen, setGateOpen] = useState(props.state?.view === 'gate');
   const returnFocusRef = useRef<HTMLElement | null>(null);
   const [pageView, setPageView] = usePageValue(props, 'view', 'verify', []);
   const [vfItem, setVfItem] = usePageValue(props, 'vfItem', '', []);
-  const view = vfItem && props.state?.request && props.state.attempt ? 'vf-review' : pageView;
+  const pageTab = pageView === 'gate' ? 'verify' : pageView;
+  const view = vfItem && props.state?.request && props.state.attempt ? 'vf-review' : pageTab;
   const setView = (next: string) => {
     if (vfItem && next !== 'vf-review' && props.setState) {
       props.setState({ view: next === 'verify' ? undefined : next, vfItem: undefined });
@@ -378,7 +380,7 @@ function RoundWorkbench(props: ScreenProps & { round: RoundDetail; project: Proj
         <div className="flex flex-wrap items-center gap-3"><label htmlFor="rules-required" className="flex items-center gap-2 text-xs"><Checkbox id="rules-required" checked={required === 'true'} onCheckedChange={value => setRequired(String(value === true))} />{tx(roundText.requiredOnly)}</label><Choice label={tx(roundText.sortResults)} value={sort} onChange={setSort} options={[['ruleId', tx(roundText.sortRuleId)], ['result', tx(roundText.sortResult)], ['required', tx(roundText.sortRequired)]]} /></div>
       </div></TabsContent>
     </Tabs>
-    {resultsVisible && !overlay ? gateOpen && canShowGate ? ui.drawer({ title: tx(roundText.gateDecision), subtitle: tx(roundText.gateSubtitle(r.seq)), returnFocusRef, requestClose: () => setGateOpen(false), body: <GatePanel key={issueRefresh} api={api} ui={ui} round={r} actorId={props.actorId} completedAt={props.completedAt} {...(attempt ? { selectedAttempt: { id: attempt.id, attemptNo: attempt.attemptNo } } : {})} controller={gateController} vfSummary={vfSnapshot ? <Button size="toolbar" variant="link" className="h-auto justify-start whitespace-normal text-left" onClick={openVf}>{tx(vfText.gateSummary(vfSnapshot))}</Button> : null} /> }) : issue ? ui.issueDetail?.({
+    {resultsVisible && !overlay ? gateOpen && canShowGate ? ui.drawer({ title: tx(roundText.gateDecision), subtitle: tx(roundText.gateSubtitle(r.seq)), returnFocusRef, requestClose: () => { setGateOpen(false); if (props.state?.view === 'gate') props.setState?.({ view: undefined }); }, body: <GatePanel key={issueRefresh} api={api} ui={ui} round={r} actorId={props.actorId} completedAt={props.completedAt} {...(attempt ? { selectedAttempt: { id: attempt.id, attemptNo: attempt.attemptNo } } : {})} controller={gateController} vfSummary={vfSnapshot ? <Button size="toolbar" variant="link" className="h-auto justify-start whitespace-normal text-left" onClick={openVf}>{tx(vfText.gateSummary(vfSnapshot))}</Button> : null} /> }) : issue ? ui.issueDetail?.({
       issueId: issue, expectedProjectId: r.projectId, hostRoundId: r.id, returnFocusRef: issueReturnFocusRef, onClose: () => setIssue(''),
       ...(ui.sourceView ? { source: { roundId: r.id, files: r.sampleSet.files, open: openSource } } : {}),
     }) : null : null}

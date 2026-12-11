@@ -168,12 +168,17 @@ export const writeErrorText = {
 } as const;
 
 export const projectText = {
+  manage: { ko: '개발 건 관리', en: 'Manage project' }, workspace: { ko: '작업 공간', en: 'Workspace' },
+  modelSummary: { ko: '모델 요약', en: 'Model summary' }, model: { ko: '모델', en: 'Model' },
+  materials: { ko: '자료', en: 'Materials' }, receivedLogs: { ko: '받은 로그', en: 'Received logs' },
+  roundResults: { ko: '차수 상세', en: 'Round details' },
+  roundSeq: (seq: number): HostText => ({ ko: `${seq}차`, en: `Round ${seq}` }),
   project: { ko: '개발 건', en: 'Development project' }, unknownModel: { ko: '모델 확인 불가', en: 'Model unavailable' },
   roundOpen: { ko: 'Round 열기', en: 'Open Round' }, projectUpdate: { ko: '개발 건 수정', en: 'Update project' }, cancel: { ko: '개발 건 취소', en: 'Cancel project' }, reopen: { ko: '개발 건 재개', en: 'Reopen project' }, profile: { ko: '모델·SW 프로파일', en: 'Model · SW profile' },
   projectPermission: { ko: '개발 건 관리 권한이 없습니다.', en: 'You do not have permission to manage development projects.' }, roundPermission: { ko: 'Round 관리 권한이 없습니다.', en: 'You do not have permission to manage Rounds.' }, openRound: { ko: '이미 열린 Round가 있습니다.', en: 'An open Round already exists.' },
   software: { ko: 'SW', en: 'SW' }, owner: { ko: '담당', en: 'Owner' }, target: { ko: '목표일', en: 'Target date' }, unknownVersion: { ko: '버전 이름 확인 불가', en: 'Version name unavailable' }, undecided: { ko: '미정', en: 'TBD' },
   move: (stage: string): HostText => ({ ko: `${stage}로 이동`, en: `Move to ${stage}` }), projectTitle: (model: string): HostText => ({ ko: `${model} · 개발 건`, en: `${model} · Development project` }),
-  tabsLabel: { ko: '개발 건 상세', en: 'Development project detail' }, tabRounds: { ko: 'Round', en: 'Rounds' }, tabHistory: { ko: '이력', en: 'History' },
+  tabsLabel: { ko: '개발 건 상세', en: 'Development project detail' }, tabRounds: { ko: '차수 목록', en: 'Rounds' }, closeForLogs: { ko: '열린 차수의 이력에서 차수를 닫은 뒤 로그를 올리세요.', en: 'Close the open Round from its history, then upload the logs.' }, tabHistory: { ko: '이력', en: 'History' },
   noOpenRounds: { ko: '열린 Round가 없습니다. 샘플을 확정하고 Round를 열어 주세요.', en: 'No open Rounds. Confirm samples and open a Round.' }, roundsTableTitle: { ko: 'Round 목록', en: 'Rounds' },
   colRound: { ko: 'Round', en: 'Round' }, colExecution: sharedText.latestExecution, colVerdict: { ko: '완료 시도 판정', en: 'Attempt verdict' }, colCounts: { ko: '규칙 결과 · 사람 등록 항목', en: 'Results · Items' }, colGate: { ko: 'GATE', en: 'Gate' },
   historyTitle: { ko: '개발 건 이력', en: 'Development project history' },

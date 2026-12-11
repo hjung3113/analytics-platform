@@ -1,0 +1,42 @@
+import type { RoundWorkspace } from '@ap/contracts';
+
+export const WORKSPACE_STAGES = ['materials', 'logs', 'validate', 'review', 'send'] as const;
+type Stage = typeof WORKSPACE_STAGES[number];
+
+export function workspaceStages(workspace: RoundWorkspace) {
+  const { project, rounds, materials } = workspace;
+  const latest = rounds[0];
+  const open = rounds.find(round => round.id === project.openRound?.id);
+  const snapshot = open?.vfSnapshot;
+  const done: Record<Stage, boolean> = {
+    materials: materials.rows.length > 0,
+    logs: open?.roundLogFiles.rows.some(row => !row.deleted) === true,
+    validate: open?.latestAttempt?.outcome === 'succeeded',
+    review: !!snapshot && snapshot.pendingCount === 0 && !!open?.gateDecision,
+    send: false,
+  };
+  return {
+    open, latest, showRounds: rounds.length > 1, logSeq: latest?.seq ?? 1,
+    completed: WORKSPACE_STAGES.filter(stage => done[stage]),
+    next: WORKSPACE_STAGES.find(stage => !done[stage]) ?? 'send',
+  };
+}
+
+export function workspaceNext(workspace: RoundWorkspace, rights: { canRound: boolean; canGate: boolean; canReview?: boolean }) {
+  const { next, open } = workspaceStages(workspace);
+  const state = open?.validation;
+  const finalized = ['completed', 'cancelled'].includes(workspace.project.stage);
+  const roundPermission = rights.canRound ? null : 'roundPermission' as const;
+  switch (next) {
+    case 'materials': return { kind: next, reason: roundPermission } as const;
+    case 'logs': return { kind: open ? 'closeRound' : next, reason: finalized ? 'projectClosed' : roundPermission } as const;
+    case 'validate':
+      if (state === 'queued') return { kind: 'queued', reason: 'queued' } as const;
+      if (state === 'claimed') return { kind: 'running', reason: 'running' } as const;
+      return { kind: open?.latestRequestCreatedAt ? 'restart' : next, reason: roundPermission } as const;
+    case 'review':
+      if (open?.vfSnapshot?.pendingCount) return { kind: next, reason: rights.canReview ? null : 'reviewPermission' } as const;
+      return { kind: 'gate', reason: rights.canGate ? null : 'gatePermission' } as const;
+    case 'send': return { kind: next, reason: null } as const;
+  }
+}

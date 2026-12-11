@@ -49,6 +49,7 @@ export function ModelsScreen({ title, projectOwner, ProjectSoftwarePicker, ...pr
       { id: 'validation', size: MODEL_COL_SIZE[lang].validation, header: tx(modelsText.validation), sortable: false, cell: m => <StateBadge value={m.validation} /> },
       { id: 'gate', size: MODEL_COL_SIZE[lang].gate, header: 'Gate', sortable: false, cell: m => <GateBadge decision={m.gateDecision} /> },
       { id: 'pending', size: 80, header: tx(modelsText.colPending), sortable: false, cell: m => m.pendingRequests },
+      // Reserved column slot: roundStatus (차수 상태), log-lifecycle design §15.
       { id: 'updatedAt', size: 130, header: tx(modelsText.colUpdated), sortable: false, cell: m => <FeatureTimestamp at={m.updatedAt} notation="list" /> },
     ], rowAction: m => (!m.project || ['completed', 'cancelled'].includes(m.project.stage)) && canProject && m.active !== false ? <Button variant="secondary" size="toolbar" onClick={() => setCreating(m)}>{tx(modelsText.createProject)}</Button> : null })}</ReadView>
     {creating ? <LifecycleForm key={creating.id} {...props} name="projectCreate" title={tx(modelsText.createProject)} model={creating} initial={{ modelId: creating.id, kind: creating.project ? 'redevelopment' : 'new' }} projectOwner={projectOwner} ProjectSoftwarePicker={ProjectSoftwarePicker} onClose={() => setCreating(null)} onSuccess={r => { if (typeof r.data?.projectId === 'string') navigate('project', r.data.projectId); }} /> : null}

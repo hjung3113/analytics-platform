@@ -9,6 +9,7 @@ import { RoundScreen } from '../RoundScreen';
 import { Attempts, RequestsScreen } from '../RequestsScreen';
 import { MenuQueryHost } from '../../../lib/host/MenuQueryHost';
 import type { ReactNode } from 'react';
+import { LifecycleForm } from '../forms';
 import { GatePanel } from '../GatePanel';
 import { ActorName } from '../Discussion';
 import { fakeUi } from './presentation';
@@ -134,7 +135,8 @@ describe('log lifecycle screens', () => {
     expect(screen.queryByRole('button', { name: '개발 건 만들기' })).toBeNull();
   });
   it('only shows server-allowed stage actions', () => {
-    render(<ProjectScreen {...props({ projectDetail: project, rounds: { rows: [] } })} projectId={ID} />);
+    render(<ProjectScreen {...props({ projectDetail: project, roundWorkspace: { project, materials: { rows: [] }, rounds: [] } })} projectId={ID} />);
+    fireEvent.click(screen.getByRole('button', { name: '개발 건 관리' }));
     expect(screen.getByRole('button', { name: '베타로 이동' })).toBeVisible();
     expect(screen.queryByRole('button', { name: '완료로 이동' })).toBeNull();
   });
@@ -509,8 +511,7 @@ describe('mutation and recovery boundaries', () => {
   });
   it('opens a Round with the explicit sample order and no client spec pin or UI row keys', async () => {
     const user = userEvent.setup();
-    render(<ProjectScreen {...props({ projectDetail: project, rounds: { rows: [] } })} projectId={ID} />);
-    await user.click(screen.getByRole('button', { name: 'Round 열기' }));
+    render(<LifecycleForm {...props()} name="roundOpen" initial={{ projectId: ID }} title="Round 열기" onClose={vi.fn()} />);
     const form = within(screen.getByRole('dialog'));
     await user.type(form.getByRole('textbox', { name: '원본 소유자' }), 'fab-team');
     await user.type(form.getByRole('textbox', { name: '샘플 1 위치' }), 's3://samples/first.log');

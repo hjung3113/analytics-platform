@@ -6,6 +6,7 @@ import { opinionRules, unlinkedOpinions } from './opinions';
 import { readProjectMaterials } from './project-materials';
 import { mockRoundLogDeleted } from './round-logs';
 import { catalogSoftwareLabel } from './software';
+import { workspaceFixtureRules } from './workspace-fixtures';
 import { mockRoundVfSnapshot } from './vf-review/model';
 
 const syntheticWorker = { workerKind: 'validator', workerName: 'SYNTHETIC FIXTURE', executorVersion: '1.0' };
@@ -29,7 +30,9 @@ export function mockRoundState(round: StoredRound) {
 function failureEvidence(attemptId: string | undefined) {
   const byRule = new Map<string, number>();
   const byFile = new Map<string, Map<string, FailureLocation>>();
-  const results = attemptId === ATTEMPT_ID ? rules : attemptId === OPINION_ATTEMPT_ID ? opinionRules : [];
+  let results = workspaceFixtureRules[attemptId ?? ''] ?? [];
+  if (attemptId === ATTEMPT_ID) results = rules;
+  else if (attemptId === OPINION_ATTEMPT_ID) results = opinionRules;
   for (const rule of results) {
     if (rule.result !== 'FAIL') continue;
     const { ruleId } = rule;

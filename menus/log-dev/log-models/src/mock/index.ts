@@ -14,9 +14,11 @@ import {
   roundLogIdErrors, roundLogOpenErrors, storeMockRoundLogs, validateMockRoundLogDelete,
 } from './round-logs';
 import { mockRoundState, readMockRoundWorkspace } from './round-workspace';
+import { previewWorkspaceFixture, seedWorkspaceFixtures, workspaceFixtureRules } from './workspace-fixtures';
 export { PROJECT_ID, ROUND_ID, REQUEST_ID, ATTEMPT_ID, fixtureId, logModelsPeople, stageLifecycleFixture } from './fixtures';
 export { stageValidationIssue } from './issues';
-export function resetLifecycle() { resetFixtures(); resetIssues(); resetVfReview(); resetProjectMaterials(); resetReceivedLogs(); }
+export function resetLifecycle() { resetFixtures(); resetIssues(); resetVfReview(); resetProjectMaterials(); resetReceivedLogs(); seedWorkspaceFixtures(); }
+seedWorkspaceFixtures();
 
 type Params = Record<string, unknown>;
 function page<T>(rows: T[], params: Params) { const start = Number(params.page ?? 0) * Number(params.pageSize ?? 25); return { rows: rows.slice(start, start + Number(params.pageSize ?? 25)), total: rows.length }; }
@@ -154,8 +156,11 @@ function read(name: string, p: Params, actor: RoleId): unknown {
     return page(opinionHistory.filter(row => (!p.itemKey || row.itemKey === p.itemKey) && (!p.ruleResultId || row.ruleResultId === p.ruleResultId)), p);
   }
   if (name === 'ruleResults') {
-    if (p.attemptId !== ATTEMPT_ID && p.attemptId !== OPINION_ATTEMPT_ID) return { rows: [], total: 0 };
-    const selected = (p.attemptId === ATTEMPT_ID ? rules : opinionRules).filter(r => (!p.opinionGrade || (p.opinionGrade === 'none' ? !r.opinion : r.opinion?.grade.key === p.opinionGrade)) && (!p.results || (p.results as string[]).includes(r.result)) && (p.required === undefined || p.required === r.required));
+    const fixtureRules = workspaceFixtureRules[String(p.attemptId)] ?? [];
+    let attemptRules = fixtureRules;
+    if (p.attemptId === ATTEMPT_ID) attemptRules = rules;
+    else if (p.attemptId === OPINION_ATTEMPT_ID) attemptRules = opinionRules;
+    const selected = attemptRules.filter(r => (!p.opinionGrade || (p.opinionGrade === 'none' ? !r.opinion : r.opinion?.grade.key === p.opinionGrade)) && (!p.results || (p.results as string[]).includes(r.result)) && (p.required === undefined || p.required === r.required));
     const sort = (p.sorting as PageSort[] | undefined)?.[0];
     if (sort) selected.sort((a,b) => String(a[sort.id as 'ruleId']).localeCompare(String(b[sort.id as 'ruleId'])) * (sort.desc ? -1 : 1));
     return page(selected, p);
@@ -200,7 +205,7 @@ export const logLifecycleMock: readonly AnyMockEndpoint[] = [
       }
       const pinned = round.sampleSet.files.find(file => file.fileRef === `${ref.attachmentId}#${ref.entryName}`);
       if (!pinned) throw new MockRequestError('preview.not_found', 'ok');
-      const result = await previewClaimedLogEntry({ ...ref, sha256: pinned.sha256, line, limit, signal });
+      const result = await previewWorkspaceFixture(params) ?? await previewClaimedLogEntry({ ...ref, sha256: pinned.sha256, line, limit, signal });
       if (!result.ok) throw new MockRequestError(result.code, ROUND_LOG_PREVIEW_REFUSALS[result.code]);
       return result.data;
     },

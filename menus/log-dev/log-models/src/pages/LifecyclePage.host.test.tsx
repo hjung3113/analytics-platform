@@ -7,7 +7,7 @@ import { createRegistry, I18nProvider, PlatformProvider, useI18n } from '@ap/ker
 import { memoryStorage, settleQueries, testAdapter, testSession, ToastProbe } from '@ap/kernel/testing';
 import { stubCompactTableGeometry } from '@ap/components/testing';
 import { richContentPlainText, DetailPanelSlotProvider, useDetailPanelSlotHost } from '@ap/ui';
-import { groupId, spaceId, type ActionResponse, type ApiResponse, type MenuAction, type MenuQuery } from '@ap/contracts';
+import { groupId, spaceId, type ActionResponse, type ApiResponse, type MenuAction, type MenuQuery, type RoundWorkspace } from '@ap/contracts';
 import type { Model, Project, RequestDetail, RoundDetail, RuleResult } from '../endpoints';
 import { GATE_DECIDE, ISSUE_CONTRIBUTE, ISSUE_LINK, PROJECT_MANAGE, ROUND_MANAGE } from '../endpoints';
 
@@ -72,6 +72,13 @@ function mount(search = '', count = 1, route = 'round', extra: (typeof ISSUE_CON
     }
     if (q.endpoint === 'logLifecycle.rounds') return ok({ rows: [{ ...round, createdBy: ID }], total: 1 });
     if (q.endpoint === 'logLifecycle.projectDetail') return ok(project);
+    if (q.endpoint === 'logLifecycle.roundWorkspace') return ok({
+      project: { ...project, softwareLabel: null },
+      materials: { rows: [] },
+      rounds: [{ id: round.id, seq: round.seq, stage: round.stage, status: round.status, sampleCount: 0,
+        validation: null, gateDecision: null, latestRequestCreatedAt: null, latestAttempt: null,
+        roundLogFiles: { roundId: round.id, seq: round.seq, rows: [] }, latestOpinions: [], vfSnapshot: null, failureCount: 0, ruleChanges: null }],
+    } satisfies RoundWorkspace);
     if (q.endpoint === 'logLifecycle.roundDetail') return ok(round);
     if (q.endpoint === 'logLifecycle.requests') return ok({ rows: Array.from({ length: count }, (_, i) => request(i === 0 ? ID : i === 1 ? B : `cccccccc-cccc-4ccc-8ccc-${String(i).padStart(12, '0')}`)).slice(Number(p.page ?? 0) * 25, (Number(p.page ?? 0) + 1) * 25), total: count });
     if (q.endpoint === 'logLifecycle.requestDetail') return ok(request(String(p.requestId)));
@@ -263,8 +270,8 @@ describe('lifecycle interactions with the real Kernel host', () => {
     const node = `v/${ID}/p/none/m/${B}`;
     mount(`&node=${encodeURIComponent(node)}`, 1, 'project');
     await waitFor(() => expect(document.body.textContent).not.toContain('주소의 node'));
-    await waitFor(() => expect([...document.querySelectorAll('button')].some(b => b.textContent === 'Round 3')).toBe(true));
-    click(button('Round 3'));
+    await waitFor(() => expect([...document.querySelectorAll('button')].some(b => b.textContent === '차수 상세')).toBe(true));
+    click(button('차수 상세'));
     await waitFor(() => expect(window.location.pathname).toBe(`/logDev/log-model-round/${ID}/${ID}`));
     expect(query().get('node')).toBe(node);
   });
@@ -615,17 +622,12 @@ describe('review-final regressions (#1809)', () => {
     expect(query().get('rule')).toBe(B);
     expect(t.queries.some(q => q.endpoint === 'logLifecycle.ruleResults' && q.params.page === 1 && !q.params.results && !q.params.required && !q.params.opinionGrade)).toBe(true);
   });
-  it.each([false, true])('finishes all Project summary cells for a zero-request Round without a page-length issue total (issue rows served: %s)', async known => {
-    try {
-      if (known) extraRead = q => q.endpoint === 'logLifecycle.validationIssues' ? ok({ rows: [issueRow(B, '합성 항목 1'), issueRow(ID, '합성 항목 2')] }) : undefined;
-      const t = mount('', 0, 'project');
-      await waitFor(() => expect(document.body.textContent).toContain('완료 시도 없음'));
-      expect(document.body.textContent).toContain('규칙 결과 없음');
-      await waitFor(() => expect(document.body.textContent).toContain('사람 등록 항목 집계 불가'));
-      expect(document.body.textContent).not.toMatch(/사람 등록 항목 \d+건/);
-      expect(document.body.textContent).not.toContain('불러오는 중');
-      expect(t.queries.some(q => q.endpoint === 'logLifecycle.requestDetail')).toBe(false);
-    } finally { extraRead = null; }
+  it('shows the workspace for a zero-request Round with one projection read', async () => {
+    const t = mount('', 0, 'project');
+    await waitFor(() => expect(button('자료 올리기')).toBeTruthy());
+    expect(document.body.textContent).toContain('올린 자료가 없습니다.');
+    expect(document.body.textContent).toContain('3차 로그');
+    expect(t.queries.map(q => q.endpoint)).toEqual(['logLifecycle.roundWorkspace']);
   });
   it('keeps the exact issue opener connected and returns focus after close', async () => {
     try {
@@ -1508,16 +1510,13 @@ describe('F-1 lifecycle page head', () => {
     const detailTitle = route === 'round' ? 'ETCH-300 · Round 3' : 'ETCH-300 · 개발 건';
     await waitFor(() => expect(document.querySelector('h1')?.textContent).toContain(route === 'requests' ? '검증 실행 요청' : detailTitle));
   });
-  it('keeps blocked overflow reasons visible and returns form focus to more', async () => {
+  it('moves project editing into the management drawer and returns focus to more', async () => {
     mount('', 1, 'project');
     await waitFor(() => expect(document.querySelector('h1')?.textContent).toBe('ETCH-300 · 개발 건'));
     const more = element('header button[aria-haspopup="dialog"]');
     act(() => { more.focus(); more.click(); });
-    await waitFor(() => expect(button('Round 열기').getAttribute('aria-disabled')).toBe('true'));
-    const blocked = button('Round 열기');
-    expect(document.getElementById(blocked.getAttribute('aria-describedby')!)?.textContent).toBe('이미 열린 Round가 있습니다.');
-    click(blocked);
-    expect(blocked.isConnected).toBe(true);
+    click(button('개발 건 관리'));
+    await waitFor(() => expect(button('개발 건 수정')).toBeTruthy());
     click(button('개발 건 수정'));
     await waitFor(() => expect(document.querySelector('[role="dialog"][aria-modal="false"]')).toBeTruthy());
     click(button('닫기', element('[role="dialog"][aria-modal="false"]')));

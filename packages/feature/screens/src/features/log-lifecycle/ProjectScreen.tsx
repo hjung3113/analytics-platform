@@ -1,80 +1,140 @@
+import type { RoundWorkspace } from '@ap/contracts';
+import { useRef, useState, type ReactNode } from 'react';
+import { Button, FieldList, FieldRow, Tabs, TabsContent, TabsList, TabsTrigger } from '@ap/ui';
+import { useHostText, type HostText } from '../../lib/host/host-text';
+import { STAGE_TEXT, type Project, type Page, type ProjectEvent, type ScreenProps, type Params } from './contracts';
 import { useLifecycleNavigate } from './host';
 import { usePageValue } from './usePageValue';
-import { useRef, useState } from 'react';
-import { Button, FieldList, FieldRow, Tabs, TabsContent, TabsList, TabsTrigger } from '@ap/ui';
-import { STAGE_TEXT, type Params, type Page, type Project, type ProjectEvent, type Round, type ScreenProps } from './contracts';
-import { GateBadge, Pager, ReadView, Section, StageBadge, StageStepper } from './presentation';
+import { Pager, ReadView, Section } from './presentation';
 import { LifecycleForm } from './forms';
 import { RoundFrame } from './RoundScreen';
-import { RoundSummaryCell } from './RoundExecution';
+import { RequestRegister } from './RequestsScreen';
 import { projectText, sharedText } from './messages';
-import type { PageAction } from './contracts';
-import { useHostText, type HostText } from '../../lib/host/host-text';
+import { WorkspaceStages } from './WorkspaceStages';
+import { workspaceStages, type workspaceNext } from './workspace-stages';
 
-const PROJECT_ROUND_COL_SIZE = {
-  round: 96, execution: 136, verdict: 132, counts: 132, gate: 132,
-} as const;
+type WorkspaceSlots = {
+  materials(workspace: RoundWorkspace): ReactNode;
+  logs(workspace: RoundWorkspace, round: RoundWorkspace['rounds'][number] | undefined): ReactNode;
+};
+type ProjectProps = ScreenProps & { projectId: string; canReview?: boolean };
+type Form = { name: 'projectSetStage' | 'projectUpdate' | 'projectReopen'; initial: Params; label: HostText };
 
-type ProjectForm = { initial: Params } & (
-  | { name: 'roundOpen' }
-  | { name: 'projectSetStage'; stage: string; version: string }
-  | { name: 'projectUpdate' | 'projectReopen'; version: string }
-);
-
-function projectFormTitle(tx: (text: HostText) => string, form: ProjectForm): string {
-  switch (form.name) {
-    case 'roundOpen': return tx(projectText.roundOpen);
-    case 'projectUpdate': return tx(projectText.projectUpdate);
-    case 'projectReopen': return tx(projectText.reopen);
-    case 'projectSetStage': {
-      const { stage } = form;
-      if (stage === 'cancelled') return tx(projectText.cancel);
-      const stageLabel = STAGE_TEXT[stage] ? tx(STAGE_TEXT[stage]) : stage;
-      return tx(projectText.move(stageLabel));
-    }
-  }
+export function ProjectScreen(props: ProjectProps & { roundId?: string; files?: WorkspaceSlots }) {
+  if (props.roundId) return <ProjectRound key={props.roundId} {...props} roundId={props.roundId} />;
+  return <ProjectWorkspace {...props} />;
+}
+function ProjectRound(props: ProjectProps & { roundId: string }) {
+  const projectQuery = props.api.useRead<Project>('projectDetail', { projectId: props.projectId });
+  return <RoundFrame {...props} projectQuery={projectQuery} />;
 }
 
-export function ProjectScreen(props: ScreenProps & { projectId: string; roundId?: string }) {
-  const { lang, tx } = useHostText();
-  const { api, ui, projectId, roundId, canProject, canRound } = props;
-  const navigate = useLifecycleNavigate();
-  const project = api.useRead<Project>('projectDetail', { projectId });
-  const rounds = api.useRead<{ rows: Round[] }>('rounds', { projectId });
+function ProjectWorkspace(props: ProjectProps & { files?: WorkspaceSlots }) {
+  const { tx } = useHostText();
+  const { api, ui, projectId, files } = props;
+  const query = api.useRead<RoundWorkspace>('roundWorkspace', { projectId });
   const [tab, setTab] = usePageValue(props, 'tab', 'rounds');
-  const [eventPage, setEventPage] = usePageValue(props, 'page', 0);
-  const events = api.useRead<Page<ProjectEvent>>('projectEvents', { projectId, page: eventPage, pageSize: 25 }, tab === 'history' && !roundId);
-  const [form, setForm] = useState<ProjectForm | null>(null);
-  const actionReturnFocusRef = useRef<HTMLElement>(null);
-  if (roundId) return <RoundFrame key={roundId} {...props} roundId={roundId} projectId={projectId} projectQuery={project} roundsNotice={rounds.notice} />;
-  const p = project.status === 'done' ? project.data : null;
-  const secondaryActions: PageAction[] = [];
-  let primaryAction: PageAction | undefined;
-  if (p && !roundId) {
-    const forward = p.nextStages.find(stage => stage !== 'cancelled');
-    const formAction = (form: ProjectForm, allowed: boolean, reason: string): PageAction => ({
-      label: projectFormTitle(tx, form), allowed, reason, onSelect: () => setForm(form),
-    });
-    const projectPermission = tx(projectText.projectPermission);
-    const stageAction = (stage: string) => formAction({ name: 'projectSetStage', stage, initial: { id: p.id, toStage: stage, reason: '' }, version: p.version }, canProject, projectPermission);
-    const active = !['completed', 'cancelled'].includes(p.stage);
-    const openRound = formAction({ name: 'roundOpen', initial: { projectId } }, canRound && p.openRound === null, canRound ? tx(projectText.openRound) : tx(projectText.roundPermission));
-    if (canProject && forward) primaryAction = stageAction(forward);
-    else if (canRound && active && p.openRound === null) primaryAction = openRound;
-    if (active && primaryAction !== openRound) secondaryActions.push(openRound);
-    if (p.nextStages.length > 0) secondaryActions.push(formAction({ name: 'projectUpdate', initial: { id: p.id, ownerActorId: p.owner.id, softwareId: p.softwareId ?? '', targetDate: p.targetDate ?? '' }, version: p.version }, canProject, projectPermission));
-    secondaryActions.push(...p.nextStages.filter(stage => !(canProject && stage === forward)).map(stageAction));
-    if (p.reopenTo) secondaryActions.push(formAction({ name: 'projectReopen', initial: { id: p.id, reason: '' }, version: p.version }, canProject, projectPermission));
-    secondaryActions.push({ label: tx(projectText.profile), onSelect: () => navigate('model-profile', p.modelId, p.softwareId ?? undefined) });
+  const [page, setPage] = usePageValue(props, 'page', 0);
+  const events = api.useRead<Page<ProjectEvent>>('projectEvents', { projectId, page, pageSize: 25 }, tab === 'history');
+  const navigate = useLifecycleNavigate();
+  const [manage, setManage] = useState(false);
+  const returnFocus = useRef<HTMLElement>(null);
+  const data = query.status === 'done' && query.data?.project.id === projectId ? query.data : null;
+  return ui.page({
+    title: tx(projectText.projectTitle(data?.project.model?.code ?? tx(projectText.unknownModel))),
+    trust: { reasons: [], completedAt: query.completedAt },
+    actionReturnFocusRef: returnFocus,
+    secondaryActions: data ? [
+      { label: tx(projectText.manage), onSelect: () => setManage(true) },
+      { label: tx(projectText.profile), onSelect: () => navigate('model-profile', data.project.modelId, data.project.softwareId ?? undefined) },
+    ] : [],
+    children: <div className="grid min-w-0 gap-3 break-keep" data-testid="log-model-project">
+      <ReadView query={{ ...query, data }}>{workspace => <>
+        <WorkspaceBody {...props} workspace={workspace} {...(files ? { files } : {})} onWorkspace={() => setTab('rounds')} />
+        <Tabs value={tab === 'history' ? 'history' : 'rounds'} onValueChange={setTab}>
+          <TabsList aria-label={tx(projectText.tabsLabel)}><TabsTrigger value="rounds">{tx(projectText.workspace)}</TabsTrigger><TabsTrigger value="history">{tx(projectText.tabHistory)}</TabsTrigger></TabsList>
+          <TabsContent value="history"><Section title={tx(projectText.historyTitle)}><ReadView query={events}>{result => <>{ui.timeline(result.rows, projectId)}<Pager page={page} total={result.total} onChange={setPage} /></>}</ReadView></Section></TabsContent>
+        </Tabs>
+        {manage && <ProjectManagement {...props} returnFocus={returnFocus} onClose={() => setManage(false)} />}
+      </>}</ReadView>
+    </div>,
+  });
+}
+
+function WorkspaceBody({ workspace, files, onWorkspace, ...props }: ProjectProps & { workspace: RoundWorkspace; files?: WorkspaceSlots; onWorkspace(): void }) {
+  const { tx } = useHostText();
+  const navigate = useLifecycleNavigate();
+  const { project, rounds } = workspace;
+  const { latest, open, showRounds } = workspaceStages(workspace);
+  const [selection, setSelection] = useState('');
+  const [register, setRegister] = useState(false);
+  const materials = useRef<HTMLElement>(null);
+  const logs = useRef<HTMLElement>(null);
+  const selected = rounds.find(round => round.id === selection) ?? latest;
+  const round = (id: string, view?: 'history' | 'vf-review' | 'gate') => navigate('round', project.id, id, view ? { view } : undefined);
+  function next(kind: ReturnType<typeof workspaceNext>['kind']) {
+    switch (kind) {
+      case 'materials': onWorkspace(); materials.current?.focus(); break;
+      case 'logs': onWorkspace(); setSelection(''); logs.current?.focus(); break;
+      case 'closeRound': if (open) round(open.id, 'history'); break;
+      case 'validate': case 'restart': setRegister(true); break;
+      case 'review':
+        if (open?.vfSnapshot) navigate('round', project.id, open.id, { view: 'vf-review', request: open.vfSnapshot.requestId, attempt: open.vfSnapshot.attemptId });
+        break;
+      case 'gate': if (open) round(open.id, 'gate'); break;
+      case 'send': if (open) round(open.id); break;
+    }
   }
-  return ui.page({ title: tx(projectText.projectTitle(p?.model?.code ?? tx(projectText.unknownModel))), primaryAction, secondaryActions, actionReturnFocusRef, trust: { reasons: [], completedAt: project.completedAt }, children: <div className="grid min-w-0 gap-3 break-keep" data-testid="log-model-project"><ReadView query={project}>{p => <>
-    <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2"><FieldList layout="inline"><FieldRow label={tx(projectText.software)}>{p.softwareLabel ?? (p.softwareId ? tx(projectText.unknownVersion) : tx(sharedText.unassigned))}</FieldRow><FieldRow label={tx(projectText.owner)}>{p.owner.displayName || tx(sharedText.unknownName)}</FieldRow><FieldRow label={tx(projectText.target)}>{p.targetDate ?? tx(projectText.undecided)}</FieldRow></FieldList><div className="w-max max-w-full flex-auto"><StageStepper stage={p.stage} /></div>{p.stage === 'cancelled' ? <StageBadge stage={p.stage} /> : null}<GateBadge decision={p.gate.latest?.decision} /></div>
-      <Tabs value={tab} onValueChange={setTab}><TabsList aria-label={tx(projectText.tabsLabel)}><TabsTrigger value="rounds">{tx(projectText.tabRounds)}</TabsTrigger><TabsTrigger value="history">{tx(projectText.tabHistory)}</TabsTrigger></TabsList><TabsContent value="rounds"><ReadView query={rounds}>{data => data.rows.length === 0 ? <p className="text-sm text-text-secondary">{tx(projectText.noOpenRounds)}</p> : ui.table({ title: tx(projectText.roundsTableTitle), preferenceKey: 'log-lifecycle-rounds', rows: data.rows, columns: [
-        { id: 'round', ...(lang === 'en' ? { size: PROJECT_ROUND_COL_SIZE.round } : {}), header: tx(projectText.colRound), sortable: false, cell: r => <Button variant="link" size="toolbar" onClick={() => navigate('round', projectId, r.id)}>Round {r.seq}</Button> },
-        { id: 'execution', ...(lang === 'en' ? { size: PROJECT_ROUND_COL_SIZE.execution } : {}), header: tx(projectText.colExecution), sortable: false, cell: r => <RoundSummaryCell api={api} roundId={r.id} field="execution" /> },
-        { id: 'verdict', ...(lang === 'en' ? { size: PROJECT_ROUND_COL_SIZE.verdict } : {}), header: tx(projectText.colVerdict), sortable: false, cell: r => <RoundSummaryCell api={api} roundId={r.id} field="verdict" /> },
-        { id: 'counts', ...(lang === 'en' ? { size: PROJECT_ROUND_COL_SIZE.counts } : {}), header: tx(projectText.colCounts), sortable: false, cell: r => <RoundSummaryCell api={api} roundId={r.id} field="counts" /> },
-        { id: 'gate', ...(lang === 'en' ? { size: PROJECT_ROUND_COL_SIZE.gate } : {}), header: tx(projectText.colGate), sortable: false, cell: r => <GateBadge decision={r.gateDecision} /> },
-      ] })}</ReadView></TabsContent><TabsContent value="history"><Section title={tx(projectText.historyTitle)}><ReadView query={events}>{data => <>{ui.timeline(data.rows, projectId)}<Pager page={eventPage} total={data.total} onChange={setEventPage} /></>}</ReadView></Section></TabsContent></Tabs>
-  </>}</ReadView>{form ? <LifecycleForm key={JSON.stringify([form.name, form.initial])} {...props} {...form} title={projectFormTitle(tx, form)} returnFocusRef={actionReturnFocusRef} onClose={() => setForm(null)} /> : null}</div> });
+  const stage = Object.hasOwn(STAGE_TEXT, project.stage) ? STAGE_TEXT[project.stage] : undefined;
+  return <>
+    <WorkspaceStages workspace={workspace} rights={{ canRound: props.canRound, canGate: props.canGate === true, canReview: props.canReview === true }} onSelect={next} />
+    <div className="grid min-w-0 items-stretch grid-cols-2 gap-3">
+      <section className="grid min-w-0 content-start gap-2 rounded-md border border-border-subtle bg-surface-card p-3">
+        <h2 className="text-sm font-semibold">{tx(projectText.modelSummary)}</h2>
+        <FieldList>
+          <FieldRow label={tx(projectText.model)}>{project.model?.name ?? tx(projectText.unknownModel)}</FieldRow>
+          <FieldRow label={tx(projectText.software)}>{project.softwareLabel ?? tx(sharedText.unassigned)}</FieldRow>
+          <FieldRow label={tx(projectText.owner)}>{project.owner.displayName || tx(sharedText.unknownName)}</FieldRow>
+          <FieldRow label={tx(sharedText.stage)}>{stage ? tx(stage) : project.stage}</FieldRow>
+        </FieldList>
+      </section>
+      <section ref={materials} tabIndex={-1} aria-label={tx(projectText.materials)} className="grid min-w-0 content-start gap-2 rounded-md border border-border-subtle bg-surface-card p-3">
+        {files?.materials(workspace)}
+      </section>
+    </div>
+    <section ref={logs} tabIndex={-1} aria-label={tx(projectText.receivedLogs)} className="grid min-w-0 gap-2">
+      {showRounds && <ul aria-label={tx(projectText.tabRounds)} className="flex flex-wrap gap-2">{rounds.map(item =>
+        <li key={item.id}><Button variant="outline" size="toolbar" aria-pressed={item.id === selected?.id} onClick={() => setSelection(item.id)}>{tx(projectText.roundSeq(item.seq))}</Button></li>)}</ul>}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="text-sm font-semibold">{selected ? tx(projectText.roundSeq(selected.seq)) : tx(projectText.receivedLogs)}</h2>
+        {selected && <Button variant="link" size="toolbar" onClick={() => round(selected.id)}>{tx(projectText.roundResults)}</Button>}
+      </div>
+      {files?.logs(workspace, selected)}
+    </section>
+    {register && open && <RequestRegister {...props} fixedRound={open} onClose={() => setRegister(false)} />}
+  </>;
+}
+
+function ProjectManagement({ onClose, returnFocus, ...props }: ProjectProps & { onClose(): void; returnFocus: React.RefObject<HTMLElement | null> }) {
+  const { api, projectId, ui, canProject } = props;
+  const { tx } = useHostText();
+  const query = api.useRead<Project>('projectDetail', { projectId });
+  const [form, setForm] = useState<Form | null>(null);
+  if (form && query.data?.id === projectId) {
+    return <LifecycleForm {...props} {...form} title={tx(form.label)} version={query.data.version} returnFocusRef={returnFocus} onClose={onClose} />;
+  }
+  return ui.drawer({ title: tx(projectText.manage), requestClose: onClose, returnFocusRef: returnFocus, body: <ReadView query={query}>{p => {
+    if (p.id !== projectId) return null;
+    const controls: Form[] = p.nextStages.map(stage => ({
+      name: 'projectSetStage', label: stage === 'cancelled' ? projectText.cancel : projectText.move(STAGE_TEXT[stage] ? tx(STAGE_TEXT[stage]) : stage),
+      initial: { id: p.id, toStage: stage, reason: '' },
+    }));
+    if (p.nextStages.length) controls.unshift({ name: 'projectUpdate', label: projectText.projectUpdate,
+      initial: { id: p.id, ownerActorId: p.owner.id, softwareId: p.softwareId ?? '', targetDate: p.targetDate ?? '' } });
+    if (p.reopenTo) controls.push({ name: 'projectReopen', label: projectText.reopen, initial: { id: p.id, reason: '' } });
+    return <div className="grid justify-items-start gap-2">
+      {!canProject && <p className="text-sm">{tx(projectText.projectPermission)}</p>}
+      {controls.map(control => <Button key={tx(control.label)} variant="outline" disabled={!canProject} onClick={() => setForm(control)}>{tx(control.label)}</Button>)}
+    </div>;
+  }}</ReadView> });
 }

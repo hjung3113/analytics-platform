@@ -35,10 +35,11 @@ const reads = {
 };
 const queue = new Set(['diagnostics', 'diagnosticItem', 'requests', 'requestDetail', 'ruleResults', 'excerpt', 'evidenceStates', 'queueStatus', 'opinionScale', 'opinions']);
 export const endpoints: Record<string, EndpointSpec<Params, unknown>> = Object.fromEntries(Object.entries(reads).map(([name, params]) => [name, defineEndpoint<Params, unknown>({ id: `logLifecycle.${name}`, menuId: queue.has(name) ? 'log-validation-requests' : 'log-models', permission: 'platform:view', requiresScope: false, context: {}, kinds: [], mergeTimeDomain: false, paramKeys: keys(params) })]));
-endpoints.roundLogInspect = defineEndpoint<Params, { rows: RoundLogInspectRow[] }>({
+export const roundLogInspect = defineEndpoint<Params, { rows: RoundLogInspectRow[] }>({
   id: 'logLifecycle.roundLogInspect', menuId: 'log-models', permission: ROUND_MANAGE,
   requiresScope: false, context: {}, kinds: [], mergeTimeDomain: false, paramKeys: { attachmentIds: true },
 });
+endpoints.roundLogInspect = roundLogInspect;
 const roundLogFiles = defineEndpoint<Params, RoundLogFileList | null>({
   id: 'logLifecycle.roundLogFiles', menuId: 'log-models', permission: 'platform:view',
   requiresScope: false, context: {}, kinds: [], mergeTimeDomain: false, paramKeys: { roundId: true },
@@ -89,6 +90,11 @@ const issueInputs: Record<string, string[]> = {
 export function endpointNamed(name: string): EndpointSpec<Params, unknown> {
   const spec = endpoints[name];
   if (spec === undefined) throw new Error(`log-models has no read endpoint ${name}`);
+  return spec;
+}
+export function actionNamed(name: string): ActionSpec<Params, Record<string, unknown>> {
+  const spec = actions[name];
+  if (spec === undefined) throw new Error(`log-models has no action ${name}`);
   return spec;
 }
 actions.roundLogFileDelete = defineAction<Params, Record<string, unknown>>({

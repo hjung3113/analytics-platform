@@ -3,7 +3,7 @@ import { OutcomeView, useOutcomeLabel } from '@ap/components';
 import { useActorLabels, useEndpointRefreshEpoch, useI18n, useMenuAction, useMenuFetch, useMenuQuery, usePeopleNames, usePlatform, usePlatformQuery } from '@ap/kernel';
 import { defineEndpoint, isAnswered, isUuid, shortId, shortUuidsIn, type ApiResponse, type EndpointSpec, type Text } from '@ap/contracts';
 import { vfText, type Action, type LifecycleApi, type Params } from '@ap/feature-screens/operator-screens/log-lifecycle';
-import { actions, endpointNamed, endpoints, roundWorkspaceEndpoint } from '../endpoints';
+import { actionNamed, endpointNamed, endpoints, roundLogEntryPreviewEndpoint, roundWorkspaceEndpoint } from '../endpoints';
 import { lifecycleMessages } from '../messages';
 import type { IssueApi, IssueRead } from './issue/issueApi';
 
@@ -13,10 +13,11 @@ export const lifecycleIds = { isUuid, shortId, shortUuidsIn };
 const lookupEndpoints: Record<string, EndpointSpec<Params, unknown>> = Object.fromEntries(['vendors', 'processes'].map(name => [name, defineEndpoint<Params, unknown>({ id: `logKnowledge.${name}`, menuId: 'log-knowledge-catalog', permission: 'platform:view', requiresScope: false, context: {}, kinds: [], mergeTimeDomain: false, paramKeys: { q: true, page: true, pageSize: true, sorting: true, filters: true } })]));
 
 /** Source excerpts/evidence states and human validation records (#1808 N3: issue bodies, activity, Round discussion, titles). */
-const PROTECTED_READS = new Set(['excerpt', 'evidenceStates', 'diagnostics', 'diagnosticItem', 'validationIssues', 'validationIssueDetail', 'validationIssueActivity', 'roundDiscussion', 'vfReviewItems']);
+const PROTECTED_READS = new Set(['roundLogEntryPreview', 'excerpt', 'evidenceStates', 'diagnostics', 'diagnosticItem', 'validationIssues', 'validationIssueDetail', 'validationIssueActivity', 'roundDiscussion', 'vfReviewItems']);
+const previewSpec = defineEndpoint<Params, unknown>(roundLogEntryPreviewEndpoint);
 const workspaceSpec = defineEndpoint<Params, unknown>(roundWorkspaceEndpoint);
 // Request creation and item decisions bump the reads owned by their own menus.
-const workspaceReads = [roundWorkspaceEndpoint.id, endpointNamed('requests').id, endpointNamed('vfReviewItems').id];
+const workspaceReads = [roundWorkspaceEndpoint.id, endpointNamed('requests').id, endpointNamed('vfReviewItems').id, endpointNamed('projectDetail').id];
 const ROUND_EMPTY_TEXT: Partial<Record<string, Text>> = { rounds: lifecycleMessages.roundsEmpty, vfReviewItems: vfText.noSnapshot };
 /** A read's outcome by its short SDK name, rendered in the reader's current language wherever the element is shown. */
 function OutcomeName({ response }: { response: ApiResponse<unknown> }) { return useOutcomeLabel(response); }
@@ -30,7 +31,7 @@ function useRead<T>(name: string, params: Params, enabled = true, readKey?: stri
     ...(modelId ? [{ id: 'id', op: 'in', value: [modelId] }] : []),
   ] } : params;
   const workspace = name === 'roundWorkspace';
-  const spec = workspace ? workspaceSpec : endpoints[name] ?? lookupEndpoints[name];
+  const spec = endpoints[name] ?? lookupEndpoints[name] ?? (workspace ? workspaceSpec : undefined) ?? (name === 'roundLogEntryPreview' ? previewSpec : undefined);
   if (!spec) throw new Error(`Unknown lifecycle read: ${name}`);
   // Protected reads run on a per-instance query (the #1815 A3 mechanism): each mount (drawer open, page, list), endpoint
   // refresh epoch (#3477) and retry keys a new query instance so a cached body never outlives a close, invalidation or
@@ -58,9 +59,7 @@ function useRead<T>(name: string, params: Params, enabled = true, readKey?: stri
   return { response, status: response ? answered ? 'done' : 'error' : 'loading', completedAt: gated && !response ? null : query.completedAt, data: response?.data ?? null, denied: response?.outcome === 'forbidden', code: response && !answered ? response.message : undefined, notice, noticeLabel: notice && response ? <OutcomeName response={response} /> : undefined, retry };
 }
 function useAction(name: string): Action {
-  const spec = actions[name];
-  if (!spec) throw new Error(`Unknown lifecycle action: ${name}`);
-  return useMenuAction(spec);
+  return useMenuAction(actionNamed(name));
 }
 // People's labels join the page's one lookup (`PeopleNamesScope` below), so a screen asks for its names once, not per row.
 export const lifecycleApi: LifecycleApi & IssueApi = { useRead, useAction, useActorLabels, useActorNames: usePeopleNames };
