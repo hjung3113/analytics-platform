@@ -3,7 +3,9 @@
 // software, owner, stage pair, locks) is the handler's. Codes as the other modules: `required` (missing or wrong type),
 // `too_long`, `malformed`; plus `reason: required` when a cancel has no reason.
 
+import { ROUND_RESULT_SEND_KEYS } from '@ap/contract-schemas';
 import { ROUND_LOG_MAX_FILES } from '@ap/contract-schemas/log-archive-inspector';
+import { parseResultRecipient } from '@ap/feature-shared';
 import { z } from 'zod';
 import { attachmentIdList } from '../../../lib/input/attachment-ids.js';
 
@@ -60,6 +62,15 @@ export const LIFECYCLE_INPUT_SCHEMAS = {
     logUploads: z.object({ attachmentIds: roundLogAttachmentIds }, { invalid_type_error: 'malformed' }).strict('unexpected_field').optional(),
   }),
   roundClose: z.object({ id: uuid }),
+  roundResultSend: z.object({
+    roundId: uuid,
+    recipient: z.unknown().transform((raw, ctx) => {
+      const parsed = parseResultRecipient(raw);
+      if ('text' in parsed) return parsed.text;
+      ctx.addIssue({ code: 'custom', message: parsed.code });
+      return z.NEVER;
+    }),
+  }),
   roundEvidenceAttach: z.object({
     roundId: uuid,
     attachmentIds: attachmentIdList(uuid, EVIDENCE_ATTACH_MAX, NON_TEXT),
@@ -76,10 +87,11 @@ export const LIFECYCLE_INPUT_KEYS = {
   projectUpdate: ['id', 'ownerActorId', 'targetDate', 'softwareId'],
   roundOpen: ['projectId', 'sampleSet', 'logUploads', 'note'],
   roundClose: ['id'],
+  roundResultSend: Object.keys(ROUND_RESULT_SEND_KEYS),
   roundEvidenceAttach: ['roundId', 'attachmentIds'],
 } as const satisfies Record<LifecycleOp, readonly string[]>;
 
-const KNOWN = ['required', 'too_long', 'malformed', 'too_many', 'duplicate', 'unexpected_field'];
+const KNOWN = ['required', 'too_long', 'malformed', 'too_many', 'duplicate', 'unexpected_field', 'secret_detected'];
 function fieldErrors(error: z.ZodError): FieldError[] {
   const seen = new Set<string>();
   const out: FieldError[] = [];

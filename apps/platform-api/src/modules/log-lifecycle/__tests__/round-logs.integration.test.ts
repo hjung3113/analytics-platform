@@ -4,7 +4,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { gzipSync } from 'node:zlib';
 
 import { bootstrapHttpAdapter } from '@ap/http-adapter';
-import { sql as query } from 'drizzle-orm';
+import { and, count, desc, eq, sql as query } from 'drizzle-orm';
 import type { FastifyInstance, LightMyRequestResponse } from 'fastify';
 import FormData from 'form-data';
 import type { PoolClient } from 'pg';
@@ -12,6 +12,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { loadConfig } from '../../../config.js';
 import { createDb, dbOnClient, type DbHandle } from '../../../db/client.js';
+import { developmentEvents } from '../../../db/schema/log-lifecycle.js';
 import { hashToken } from '../../../lib/token-hash.js';
 import { SESSION_COOKIE_NAME } from '../../../middleware/require-session.js';
 import { buildServer } from '../../../server.js';
@@ -22,9 +23,11 @@ import { memoryStorage } from '../../../test-support/memory-storage.js';
 import { inspectLogArchive } from '../../attachments/log-archive.js';
 import { PREVIEW_BUDGET_MS } from '../../attachments/preview-window.js';
 import { zipFixture } from '../../attachments/__tests__/log-archive-fixture.js';
+import { ref, visibleSoftwareSql } from '../../log-knowledge/index.js';
 import { whileVfLockHeld } from './vf-test-locks.js';
 import { runMockWorker, type MockClaimBody } from '../../../../../../tooling/scripts/validation-worker-mock.mjs';
 import { listProjectEvents } from '../repositories/lifecycle-read.js';
+import { projectVisibleSql, roundVisibleSql } from '../repositories/access-visibility.js';
 
 const appUrl = process.env.DATABASE_URL ?? '';
 const migrateUrl = process.env.DATABASE_URL_MIGRATE ?? '';
@@ -130,6 +133,7 @@ describe.skipIf(!appUrl || !migrateUrl || !workspace)('received Round logs over 
       await sql('delete from voc.voc_attachments where uploaded_by_actor_id = any($1)', [actors]);
       await sql('delete from log_lifecycle.validation_round where project_id = any($1)', [projects]);
       await sql('delete from log_lifecycle.development_project where id = any($1)', [projects]);
+      await sql('delete from knowledge.software_version where created_by = any($1)', [adminActors]);
       await sql('delete from knowledge.equipment_model where created_by = any($1)', [adminActors]);
       await sql('delete from knowledge.vendor where id = $1', [vendorId]);
       await sql('delete from core.audit_log where actor_id = any($1)', [actors]);
@@ -1294,6 +1298,58 @@ describe.skipIf(!appUrl || !migrateUrl || !workspace)('received Round logs over 
   const removeReceived = (attachmentId: string, key = randomUUID()) =>
     act('roundLogFileDelete', { attachmentId, reason: 'Superseded copy' }, undefined, key);
 
+  it('stores pinned software on every Round-scoped event and filters those events in the rollback reader', async () => {
+    const projectId = await freshProject();
+    const { rows: [software] } = await sql(`insert into knowledge.software_version
+      (workspace_id,model_id,version_label,version_key,name,created_by,updated_by)
+      values ($1,$2,$3,$3,$3,$4,$4) returning id`, [workspace, modelId, randomUUID(), actorId]);
+    const softwareId = defined(software).id as string;
+    expect(await act('projectUpdate', { id: projectId, softwareId }, '1')).toMatchObject({ outcome: 'ok' });
+    const file = await stage('received.gz', gzipSync(log));
+    const opened = await open(projectId, file);
+    expect(opened.outcome).toBe('ok');
+    const { roundId } = opened.data as { roundId: string };
+    expect(await act('projectUpdate', { id: projectId, softwareId: null }, '2')).toMatchObject({ outcome: 'ok' });
+    expect(await act('roundResultSend', { roundId, recipient: 'Synthetic team' })).toMatchObject({ outcome: 'ok' });
+    expect(await act('projectUpdate', { id: projectId, targetDate: '2027-01-01' }, '3')).toMatchObject({ outcome: 'ok' });
+    expect(await removeReceived(file)).toMatchObject({ outcome: 'ok' });
+    const e = developmentEvents;
+    const stored = await db.db.select({ kind: e.kind, after: e.after }).from(e)
+      .where(and(eq(e.workspaceId, workspace), eq(e.projectId, projectId))).orderBy(e.seq);
+    for (const kind of ['round_logs_opened', 'result_sent', 'round_log_file_deleted']) {
+      expect.soft(stored.find(row => row.kind === kind), kind).toMatchObject({ after: { softwareId } });
+    }
+    const history = await read('projectEvents', { projectId, page: 0, pageSize: 25 });
+    expect(history.outcome).toBe('ok');
+    const shown = history.data as { rows: typeof stored };
+    for (const kind of ['round_logs_opened', 'result_sent', 'round_log_file_deleted']) {
+      const event = shown.rows.find(row => row.kind === kind);
+      expect.soft(event, kind).toBeDefined();
+      expect.soft(event?.after, kind).not.toHaveProperty('softwareId');
+    }
+    await sql("update knowledge.software_version set access_mode = 'restricted', row_version = row_version + 1 where id = $1", [softwareId]);
+    const viewer = { workspaceId: workspace, actorId: otherActorId };
+    const { rows: [visibility] } = await db.db.execute(query`select
+      ${projectVisibleSql(viewer, query`${projectId}::uuid`)} as project,
+      ${roundVisibleSql(viewer, query`${roundId}::uuid`)} as round`);
+    expect(visibility).toEqual({ project: true, round: false });
+
+    // Fixed rollback-reader WHERE from v0.61.0:apps/platform-api/src/modules/log-lifecycle/repositories/lifecycle-read.ts.
+    const where = and(eq(e.workspaceId, workspace), eq(e.projectId, projectId), projectVisibleSql(viewer, ref(e.projectId)),
+      query`((${e.before}->>'softwareId') is null or ${visibleSoftwareSql(viewer, query`(${ref(e.before)}->>'softwareId')::uuid`)})`,
+      query`((${e.after}->>'softwareId') is null or ${visibleSoftwareSql(viewer, query`(${ref(e.after)}->>'softwareId')::uuid`)})`,
+      query`(${e.kind} <> 'gate_decided' or exists (
+        select 1 from log_lifecycle.gate_decision event_gd
+        join log_lifecycle.validation_round event_r on event_r.workspace_id = event_gd.workspace_id and event_r.id = event_gd.round_id
+        where event_gd.workspace_id = ${e.workspaceId} and event_r.project_id = ${e.projectId}
+          and event_gd.id::text = ${e.after}->>'gateDecisionId' and ${roundVisibleSql(viewer, query`event_r.id`)}
+      ))`);
+    const rows = await db.db.select({ kind: e.kind }).from(e).where(where).orderBy(desc(e.seq));
+    const [total] = await db.db.select({ n: count() }).from(e).where(where);
+    expect.soft(rows).toEqual([{ kind: 'target_changed' }]);
+    expect.soft(total?.n).toBe(1);
+  });
+
   async function receivedRound() {
     const projectId = await freshProject();
     const file = await stage('received.zip', zipFixture([{ name: 'z.log', bytes: log }, { name: 'a.log', bytes: log }]));
@@ -1641,7 +1697,7 @@ describe.skipIf(!appUrl || !migrateUrl || !workspace)('received Round logs over 
         expect((await sql('select id from log_lifecycle.round_log_file_deletion where attachment_id = $1', [file])).rows)
           .toEqual(eventId ? [{ id: eventId }] : []);
         expect((await sql("select after from log_lifecycle.development_event where project_id = $1 and kind = 'round_log_file_deleted'", [projectId])).rows)
-          .toEqual(eventId ? [{ after: { roundId, attachmentId: file, eventId } }] : []);
+          .toEqual(eventId ? [{ after: { roundId, attachmentId: file, eventId, softwareId: software.id } }] : []);
         expect((await sql("select detail from core.audit_log where subject_id = $1 and event_type = 'lifecycle.round.log_file_deleted'", [roundId])).rows)
           .toEqual(eventId ? [{ detail: { attachmentId: file, eventId } }] : []);
       } finally {

@@ -193,6 +193,9 @@ export interface MenuActionDeclaration {
   /**
    * Judged before replay, and again on the transaction after the idempotency lock. `input` is the raw request input (not yet
    * validated: read it defensively) for a right that depends on it, e.g. the receiver of a handoff, so a cached replay is judged too.
+   * After shape and key checks, an action may opt in to concealing a viewer-bound target by throwing
+   * `MenuActionNotFoundError` before checking permission. This returns `not_found` before Scope resolution.
+   * The same refusal applies after the lock wait. Other actions follow permission then Scope then replay.
    */
   authorize(actor: PlatformActor, tx: Tx, input?: Record<string, unknown>): Promise<boolean>;
   /** Optional preflight visibility deferred until a fingerprint mismatch is known, to preserve the original refusal. */

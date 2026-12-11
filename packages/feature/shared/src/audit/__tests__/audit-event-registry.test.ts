@@ -165,6 +165,7 @@ const EXPECTED_AUDIT_EVENT_TYPES = [
   'lifecycle.project.reopened',
   'lifecycle.round.opened',
   'lifecycle.round.closed',
+  'lifecycle.round.result_sent',
   'lifecycle.round.evidence_attached',
   'lifecycle.round.evidence_ref_attached',
   'lifecycle.request.created',

@@ -16,5 +16,5 @@ export { ReadView, WriteError } from '../../features/log-lifecycle/presentation'
 export { sharedText } from '../../features/log-lifecycle/messages';
 export { vfText } from '../../features/log-lifecycle/VfReview.messages';
 export { sameVfBinding, vfConflictCode, vfReasonTooLong, vfReasonValidationError, type VfReasonUnit } from '../../features/log-lifecycle/VfReviewConflict';
-export { PROJECT_MATERIALS_PER_ATTACH, PROJECT_MATERIAL_UPLOAD_PROFILE, projectMaterialDeleteReason, reasonNamesFile, type ProjectMaterial, type ProjectMaterials } from '@ap/feature-shared';
+export { PROJECT_MATERIALS_PER_ATTACH, PROJECT_MATERIAL_UPLOAD_PROFILE, parseResultRecipient, projectMaterialDeleteReason, reasonNamesFile, type ProjectMaterial, type ProjectMaterials } from '@ap/feature-shared';
 export { EvidenceExcerptDrawer, EvidenceExcerptText } from '../../features/log-lifecycle/EvidenceExcerptDrawer';

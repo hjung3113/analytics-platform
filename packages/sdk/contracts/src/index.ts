@@ -116,4 +116,4 @@ export { ROUND_LOG_ENTRY_PREVIEW_ID, ROUND_LOG_ENTRY_PREVIEW_INVALID, ROUND_LOG_
 export { parseRoundLogFileRef, readRoundLogWindow, validRoundLogPreviewParams } from './round-log-entry-preview.js';
 
 export { VALIDATION_WORKER_KIND, VALIDATION_WORKER_KIND_MAX, VALIDATION_WORKER_NAME_MAX, type ValidationWorkerIdentity, type ValidationFileReadQuery } from './worker-identity.js';
-export { ROUND_WORKSPACE_ID, ROUND_WORKSPACE_PARAMS, type RoundLogFilesSummary, type RoundWorkspace, type RoundWorkspaceRequest } from './round-workspace.js';
+export { ROUND_RESULT_SEND_ID, ROUND_RESULT_SEND_KEYS, type RoundResultSendInput, type RoundResultSendReceipt, type RoundResultSent, ROUND_WORKSPACE_ID, ROUND_WORKSPACE_PARAMS, type RoundLogFilesSummary, type RoundWorkspace, type RoundWorkspaceRequest } from './round-workspace.js';

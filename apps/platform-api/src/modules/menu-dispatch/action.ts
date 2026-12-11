@@ -189,8 +189,13 @@ export function createMenuActionEngine(deps: MenuActionEngineDeps) {
 
     const forbidden = () =>
       answer(correlationId, 'forbidden', { message: `No permission ${spec.permission}` });
-    // Step 3, before any lock: a caller without permission takes no lock and reads nothing.
-    if (!(await declaration.authorize(actor, deps.db, input))) return forbidden();
+    // Step 3, before any lock: authorize can also conceal a missing or inaccessible target.
+    try {
+      if (!(await declaration.authorize(actor, deps.db, input))) return forbidden();
+    } catch (error) {
+      if (error instanceof MenuActionNotFoundError) return answer(correlationId, 'not_found');
+      throw error;
+    }
 
     const scopes = spec.requiresScope
       ? await resolveRequestScopes(deps.registry.scopeResolver, actor, context, signal)

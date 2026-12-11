@@ -3,7 +3,7 @@ import { projectMaterialDeleteReason } from '@ap/feature-shared';
 import { and, eq } from 'drizzle-orm';
 import { z } from 'zod';
 
-import { roundLogFileDeletions, roundLogFiles } from '../../db/schema/log-lifecycle.js';
+import { roundLogFileDeletions, roundLogFiles, validationRounds } from '../../db/schema/log-lifecycle.js';
 import type { Tx } from '../../db/tx.js';
 import { currentAuthContext } from '../../lib/auth-context.js';
 import { uuid } from '../../lib/input/fields.js';
@@ -23,12 +23,14 @@ const inputSchema: z.ZodType<RoundLogFileDeleteInput> = z.object({ attachmentId:
 export async function lockArchiveOwner(tx: Tx, actor: PlatformActor, attachmentId: string) {
   const workspaceId = actor.workspace_id;
   const viewer = viewerOf(actor);
-  const [file] = await tx.select({ roundId: roundLogFiles.roundId }).from(roundLogFiles)
+  const [file] = await tx.select({ roundId: validationRounds.id, ownerSoftwareId: validationRounds.ownerSoftwareId })
+    .from(roundLogFiles)
+    .innerJoin(validationRounds, and(eq(validationRounds.workspaceId, roundLogFiles.workspaceId), eq(validationRounds.id, roundLogFiles.roundId)))
     .where(and(eq(roundLogFiles.workspaceId, workspaceId), eq(roundLogFiles.attachmentId, attachmentId))).limit(1);
   if (!file) return null;
   const projectId = await projectIdOfRound(tx, workspaceId, file.roundId, viewer);
   if (!projectId || !(await lockRoundProject(tx, workspaceId, projectId, file.roundId, viewer))) return null;
-  return { projectId, roundId: file.roundId };
+  return { projectId, ...file };
 }
 
 export function roundLogFileDeleteAction(deps: LogLifecycleDeps): MenuActionDeclaration {
@@ -58,7 +60,7 @@ export function roundLogFileDeleteAction(deps: LogLifecycleDeps): MenuActionDecl
       const { attachmentId, reason } = inputSchema.parse(input);
       const target = await lockArchiveOwner(tx, actor, attachmentId);
       if (!target) throw new MenuActionNotFoundError();
-      const { roundId, projectId } = target;
+      const { roundId, projectId, ownerSoftwareId } = target;
       const workspaceId = actor.workspace_id;
       const actorId = actor.actor_id;
       const deleted: RoundLogFileDeleteReceipt | null = await deleteParentFile(tx, {
@@ -68,7 +70,10 @@ export function roundLogFileDeleteAction(deps: LogLifecycleDeps): MenuActionDecl
           .returning({ id: roundLogFileDeletions.id });
         if (!tombstone) throw new Error('Round log deletion did not return its tombstone id');
         await insertEvent(tx, { workspaceId, projectId, actorId, kind: 'round_log_file_deleted', before: {},
-          after: { roundId, attachmentId: id, eventId: tombstone.id } });
+          after: {
+            roundId, attachmentId: id, eventId: tombstone.id,
+            ...(ownerSoftwareId === null ? {} : { softwareId: ownerSoftwareId }),
+          } });
         return tombstone.id;
       }).catch(fieldErrors);
       if (!deleted) throw new MenuActionNotFoundError();

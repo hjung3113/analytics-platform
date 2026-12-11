@@ -2,7 +2,7 @@ import type { RoundWorkspace } from '@ap/contract-schemas';
 import { roundLogFileRef, roundLogFileResult } from '@ap/contract-schemas/log-archive-inspector';
 import { and, asc, desc, eq, inArray, sql } from 'drizzle-orm';
 
-import { executionAttempts as a, executionRequests as q, roundLogFiles as files, ruleResultEvidence as evidence, ruleResults as rules, vfReviewSnapshots } from '../../db/schema/log-lifecycle.js';
+import { executionAttempts as a, executionRequests as q, roundLogFiles as files, ruleResultEvidence as evidence, ruleResults as rules } from '../../db/schema/log-lifecycle.js';
 import type { DrizzleTx } from '../../db/tx.js';
 import { listAttachmentsByParent } from '../attachments/index.js';
 import { viewerOf } from '../log-knowledge/index.js';
@@ -11,8 +11,9 @@ import type { LogLifecycleDeps } from './deps.js';
 import { readWorkspaceGateAvailability } from './gate-availability.js';
 import { getProjectDetail, listRounds } from './repositories/lifecycle-read.js';
 import { listLatestOpinionSummaries } from './repositories/opinion-read.js';
+import { latestAttemptOrder, readLatestRoundSends } from './repositories/round-results.js';
 import { getQueueSettings } from './repositories/queue-write.js';
-import { readVfPendingCounts, readWorkspaceVfTips } from './repositories/vf-review-read.js';
+import { readVfPendingCounts, readWorkspaceVfTips, workspaceVfTipOrder } from './repositories/vf-review-read.js';
 
 type WorkspaceRound = RoundWorkspace['rounds'][number];
 type FailureLocation = NonNullable<WorkspaceRound['roundLogFiles']['rows'][number]['firstFailure']>;
@@ -42,6 +43,7 @@ export async function readRoundWorkspace(deps: LogLifecycleDeps, tx: DrizzleTx, 
   if (!rounds.length) return { project: { ...project, gateAvailability: null }, materials, rounds: [] };
 
   const ids = rounds.map(round => round.id);
+  const sends = await readLatestRoundSends(tx, workspaceId, projectId, ids);
   const latestRequests = await tx.selectDistinctOn([q.roundId], { roundId: q.roundId, createdAt: q.createdAt }).from(q)
     .where(and(eq(q.workspaceId, workspaceId), inArray(q.roundId, ids)))
     .orderBy(q.roundId, desc(q.createdAt), desc(q.id));
@@ -53,7 +55,7 @@ export async function readRoundWorkspace(deps: LogLifecycleDeps, tx: DrizzleTx, 
   }).from(a)
     .innerJoin(q, and(eq(q.workspaceId, a.workspaceId), eq(q.id, a.requestId)))
     .where(and(eq(q.workspaceId, workspaceId), inArray(q.roundId, ids), successful ? eq(a.outcome, 'succeeded') : undefined))
-    .orderBy(q.roundId, successful ? sql`${a.endedAt} desc nulls last` : desc(a.startedAt), desc(a.startedAt), desc(a.id));
+    .orderBy(q.roundId, ...(successful ? [sql`${a.endedAt} desc nulls last`] : []), ...latestAttemptOrder);
   const attempts = new Map((await latest(false)).map(({ roundId, hasEnded, ...attempt }) => [roundId, { hasEnded, attempt }]));
   const succeeded = new Map((await latest(true)).map(({ roundId, ...attempt }) => [roundId, attempt]));
   const activeRound = rounds.find(round => round.id === openRound?.id);
@@ -88,7 +90,7 @@ export async function readRoundWorkspace(deps: LogLifecycleDeps, tx: DrizzleTx, 
   const { opinionScale } = await getQueueSettings(tx, workspaceId);
   const latestOpinions = await listLatestOpinionSummaries(tx, workspaceId, [...attempts.values()].map(({ attempt }) => attempt.id), opinionScale);
   const tips = await readWorkspaceVfTips(tx, viewer, { openOnly: false, roundIds: ids })
-    .orderBy(desc(vfReviewSnapshots.recordedAt), desc(vfReviewSnapshots.verdictRevision), desc(vfReviewSnapshots.requestId));
+    .orderBy(...workspaceVfTipOrder);
   const selectedTips = new Map<string, typeof tips[number]>();
   for (const tip of tips) {
     if (!selectedTips.has(tip.roundId)) selectedTips.set(tip.roundId, tip);
@@ -135,6 +137,7 @@ export async function readRoundWorkspace(deps: LogLifecycleDeps, tx: DrizzleTx, 
       id: round.id, seq: round.seq, status: round.status, stage: round.stage, sampleCount: round.sampleCount,
       validation: round.validation ?? null, gateDecision: round.gateDecision ?? null,
       roundLogFiles: { roundId: round.id, seq: round.seq, rows }, latestAttempt,
+      resultSent: sends.get(round.id) ?? null,
       latestCompletedVerdict: success?.verdict ?? null,
       latestRequestCreatedAt: requestedAt.get(round.id) ?? null,
       latestOpinions: latestOpinions.get(latestAttempt?.id ?? '') ?? [],

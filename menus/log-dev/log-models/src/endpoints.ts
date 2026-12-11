@@ -3,7 +3,7 @@ import type { TipTapDoc } from '@ap/ui';
 import type { FilePreviewRequest, FilePreviewWindow, RoundLogFileList, RoundLogInspectRow, RowReferenceRead } from '@ap/contracts';
 import type { ValidationIssueDetail as LegacyIssueDetail, ValidationIssueState } from '@ap/feature-screens/operator-screens/log-lifecycle';
 /** logLifecycle menu-dispatch mirror. Stable IDs only; no sample locations or excerpts enter URL state. */
-import { defineAction, defineEndpoint, menuPermission, ROUND_WORKSPACE_ID, ROUND_WORKSPACE_PARAMS, type RoundWorkspace, type RoundWorkspaceRequest, ROUND_LOG_ENTRY_PREVIEW_ID, ROUND_LOG_ENTRY_PREVIEW_PARAMS, type RoundLogEntryPreview, type RoundLogEntryPreviewRequest, type ActionSpec, type AnyEndpointSpec, type EndpointSpec } from '@ap/contracts';
+import { defineAction, defineEndpoint, menuPermission, ROUND_RESULT_SEND_ID, ROUND_RESULT_SEND_KEYS, ROUND_WORKSPACE_ID, ROUND_WORKSPACE_PARAMS, type RoundWorkspace, type RoundWorkspaceRequest, ROUND_LOG_ENTRY_PREVIEW_ID, ROUND_LOG_ENTRY_PREVIEW_PARAMS, type RoundLogEntryPreview, type RoundLogEntryPreviewRequest, type ActionSpec, type AnyEndpointSpec, type EndpointSpec } from '@ap/contracts';
 
 export const PROJECT_MANAGE = menuPermission('lifecycle:project-manage');
 export const ROUND_MANAGE = menuPermission('lifecycle:round-manage');
@@ -97,6 +97,11 @@ export function actionNamed(name: string): ActionSpec<Params, Record<string, unk
   if (spec === undefined) throw new Error(`log-models has no action ${name}`);
   return spec;
 }
+actions.roundResultSend = defineAction<Params, Record<string, unknown>>({
+  id: ROUND_RESULT_SEND_ID, menuId: 'log-models', permission: ROUND_MANAGE,
+  requiresScope: false, concurrency: 'none', inputKeys: ROUND_RESULT_SEND_KEYS,
+  invalidates: [roundWorkspaceEndpoint, endpointNamed('projectEvents')],
+});
 actions.roundLogFileDelete = defineAction<Params, Record<string, unknown>>({
   id: 'logLifecycle.roundLogFileDelete', menuId: 'log-models', permission: 'console:access',
   requiresScope: false, concurrency: 'none', inputKeys: keys(['attachmentId', 'reason']),
@@ -119,7 +124,7 @@ const projectMaterials = defineEndpoint<{ projectId: string }, ProjectMaterials 
   requiresScope: false, context: {}, kinds: [], mergeTimeDomain: false, paramKeys: { projectId: true },
 });
 endpoints.projectMaterials = projectMaterials;
-export { PROJECT_MATERIALS_PER_ATTACH, PROJECT_MATERIAL_UPLOAD_PROFILE, projectMaterialDeleteReason, reasonNamesFile, type ProjectMaterial, type ProjectMaterials } from '@ap/feature-screens/operator-screens/log-lifecycle';
+export { PROJECT_MATERIALS_PER_ATTACH, PROJECT_MATERIAL_UPLOAD_PROFILE, parseResultRecipient, projectMaterialDeleteReason, reasonNamesFile, type ProjectMaterial, type ProjectMaterials } from '@ap/feature-screens/operator-screens/log-lifecycle';
 actions.projectMaterialAttach = defineAction<Params, Record<string, unknown>>({
   id: 'logLifecycle.projectMaterialAttach', menuId: 'log-models', permission: ROUND_MANAGE,
   requiresScope: false, concurrency: 'none', inputKeys: keys(['projectId', 'attachmentIds']), invalidates: [projectMaterials, roundWorkspaceEndpoint],

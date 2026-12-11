@@ -1,3 +1,4 @@
+import { ROUND_RESULT_SEND_ID, type RoundResultSendReceipt } from '@ap/contract-schemas';
 import { replayField, replayTargetsOf } from '../menu-dispatch/replay-targets.js';
 import { roundLogFiles, roundLogSampleSet } from '@ap/contract-schemas/log-archive-inspector';
 import { roundLogFiles as roundLogFileTable } from '../../db/schema/log-lifecycle.js';
@@ -11,12 +12,15 @@ import { viewerOf } from '../log-knowledge/index.js';
 import { LinkAttachmentsRejected, linkAttachments, readRoundLogUploads } from '../attachments/index.js';
 import type { EntityLinksActor, EntityLinksService } from '../entity-links/index.js';
 import { createAuditService } from '../core/audit/audit-service.js';
+import { currentAuthContext } from '../../lib/auth-context.js';
+import { isUuid } from '../../lib/input/fields.js';
 import type { Tx } from '../../db/tx.js';
 import {
   type ActionHandlerResult,
   type FieldError,
   type MenuActionDeclaration,
   MenuActionInvalidError,
+  MenuActionNotFoundError,
 } from '../menu-dispatch/types.js';
 import { type CheckService, applyAdminModuleBypass } from '../permissions/check-service.js';
 import type { PlatformActor } from '../platform-port/permissions.js';
@@ -35,8 +39,12 @@ import {
   mapUnique,
 } from './repositories/lifecycle-write.js';
 
+import { lockRoundProject, projectIdOfRound } from './repositories/gate.js';
+import { roundInWorkspace } from './repositories/lifecycle-read.js';
+import { readRoundSummaryRef } from './repositories/round-results.js';
+
 export const LIFECYCLE_ROUND_PERMISSION = 'lifecycle.round.manage';
-/** The menu permission the two actions declare: bootstrap lists it exactly for the users `LIFECYCLE_ROUND_PERMISSION` lets write (`platform-port/permissions.ts`). */
+/** The menu permission the Round actions declare: bootstrap lists it exactly for the users `LIFECYCLE_ROUND_PERMISSION` lets write (`platform-port/permissions.ts`). */
 export const LIFECYCLE_ROUND_MENU_PERMISSION = 'lifecycle:round-manage';
 
 const INVALIDATES = ['logLifecycle.models', 'logLifecycle.projectDetail', 'logLifecycle.rounds', 'logLifecycle.roundDetail', 'logLifecycle.roundEvidence'] as const;
@@ -59,7 +67,7 @@ export function roundActions(deps: RoundActionDeps): MenuActionDeclaration[] {
       await deps.checkService.checkCapability(actor, LIFECYCLE_ROUND_PERMISSION, { workspace_id: actor.workspace_id }, { tx }),
     ).allow;
 
-  const base = (op: 'roundOpen' | 'roundClose' | 'roundEvidenceAttach', concurrency: 'none' | 'version') => ({
+  const base = (op: 'roundOpen' | 'roundClose' | 'roundResultSend' | 'roundEvidenceAttach', concurrency: 'none' | 'version') => ({
     id: `logLifecycle.${op}`,
     menuId: LOG_MODELS_MENU_ID,
     inputKeys: LIFECYCLE_INPUT_KEYS[op],
@@ -119,7 +127,10 @@ export function roundActions(deps: RoundActionDeps): MenuActionDeclaration[] {
       await tx.insert(roundLogFileTable).values(files.map(file => ({ ...file, workspaceId: ws, roundId: round.id })));
       await insertEvent(tx, {
         workspaceId: ws, projectId: project.id, actorId: actor.actor_id, kind: 'round_logs_opened', before: {},
-        after: { roundId: round.id, roundSeq: round.seq, fileCount: files.length },
+        after: {
+          roundId: round.id, roundSeq: round.seq, fileCount: files.length,
+          ...(round.ownerSoftwareId === null ? {} : { softwareId: round.ownerSoftwareId }),
+        },
       });
     }
     await audit.record(tx, {
@@ -190,6 +201,52 @@ export function roundActions(deps: RoundActionDeps): MenuActionDeclaration[] {
     },
   };
 
+  const authorizeResultSend = async (actor: PlatformActor, tx: Tx) =>
+    currentAuthContext().kind === 'session' && authorize(actor, tx);
+  const roundResultSend: MenuActionDeclaration = {
+    receiptPaths: { targets: ['roundId'], metadata: { eventId: 'Result send event visible through its checked Round.' } },
+    replayTargets: (input, receipt) => replayTargetsOf(
+      ['lifecycle.round', input.roundId], ['lifecycle.round', replayField(receipt, 'roundId')],
+    ),
+    spec: { ...base('roundResultSend', 'none'), id: ROUND_RESULT_SEND_ID, invalidates: ['logLifecycle.roundWorkspace', 'logLifecycle.projectEvents'] },
+    async authorize(actor, tx, input) {
+      if (currentAuthContext().kind !== 'session') return false;
+      const roundId = input?.roundId;
+      if (typeof roundId === 'string' && isUuid(roundId)
+        && !(await roundInWorkspace(tx, actor.workspace_id, roundId, viewerOf(actor)))) throw new MenuActionNotFoundError();
+      return authorize(actor, tx);
+    },
+    authorizeAtCommit: authorizeResultSend,
+    validate: (input) => validateLifecycleInput('roundResultSend', input),
+    async handle(tx, actor, input): Promise<ActionHandlerResult> {
+      const parsed = parseLifecycleInput('roundResultSend', input);
+      if (!parsed.ok) throw new Error('action roundResultSend: validate passed but parse failed');
+      const { roundId, recipient } = parsed.value;
+      const viewer = viewerOf(actor);
+      const { workspaceId } = viewer;
+      const actorId = actor.actor_id;
+      const projectId = await projectIdOfRound(tx, workspaceId, roundId, viewer);
+      const project = projectId ? await lockRoundProject(tx, workspaceId, projectId, roundId, viewer) : null;
+      const round = project ? await lockRound(tx, workspaceId, roundId, viewer) : null;
+      if (!project || !round) throw new MenuActionNotFoundError();
+      if (project.stage === 'cancelled') throw invalid({ path: ['roundId'], code: 'project_cancelled' });
+      const summaryRef = await readRoundSummaryRef(tx, viewer, round.id);
+      const eventId = await insertEvent(tx, {
+        workspaceId, projectId: project.id, actorId, kind: 'result_sent', before: {},
+        after: {
+          roundId: round.id, recipient, summaryRef,
+          ...(round.ownerSoftwareId === null ? {} : { softwareId: round.ownerSoftwareId }),
+        },
+      });
+      await audit.record(tx, {
+        workspace_id: workspaceId, actor_id: actorId, event_type: 'lifecycle.round.result_sent',
+        subject_type: 'validation_round', subject_id: round.id, summary: 'validation round result sent',
+        detail: { projectId: project.id, eventId },
+      });
+      return { data: { roundId: round.id, eventId } satisfies RoundResultSendReceipt, version: null };
+    },
+  };
+
   // Manual validation attachment (#1451, D6): link pre-uploaded attachments (`POST /attachments`, uploaded by the caller) to a round
   // as parent kind `validation_round`. Write right = `lifecycle.round.manage` like the other round writes; only an open
   // round takes Evidence (a closed round is final). The link guard (unlinked, not archived, uploaded by the caller)
@@ -249,5 +306,5 @@ export function roundActions(deps: RoundActionDeps): MenuActionDeclaration[] {
     },
   };
 
-  return [roundOpen, roundClose, roundEvidenceAttach];
+  return [roundOpen, roundClose, roundResultSend, roundEvidenceAttach];
 }

@@ -1,4 +1,4 @@
-import { roundWorkspaceRequestSchema, roundWorkspaceSchema } from './round-workspace.ts';
+import { roundResultSendInputSchema, roundResultSendReceiptSchema, roundWorkspaceRequestSchema, roundWorkspaceSchema } from './round-workspace.ts';
 import { pageConditionOptionsResponseSchema, pageConditionGroupedOptionsResponseSchema } from './page-conditions.ts';
 export { pageConditionOptionsResponseSchema, pageConditionGroupedOptionsResponseSchema } from './page-conditions.ts';
 import * as diagnostic from './validation-diagnostic.ts';
@@ -280,6 +280,8 @@ export const SCHEMA_FILES: Readonly<Record<string, z.ZodType>> = {
   attachmentPreview: attachmentPreviewSchema,
   roundLogEntryPreviewRequest: roundLogEntryPreviewRequestSchema,
   roundLogEntryPreview: roundLogEntryPreviewSchema,
+  roundResultSendInput: roundResultSendInputSchema,
+  roundResultSendReceipt: roundResultSendReceiptSchema,
   roundWorkspaceRequest: roundWorkspaceRequestSchema,
   roundWorkspace: roundWorkspaceSchema,
   usageSummary: ports.usageSummarySchema,
@@ -380,5 +382,5 @@ export { roundLogEntryPreviewRequestSchema, roundLogEntryPreviewSchema } from '.
 
 export { VALIDATION_WORKER_KIND, VALIDATION_WORKER_KIND_MAX, VALIDATION_WORKER_NAME_MAX } from './validation-queue.ts';
 
-export { roundWorkspaceRequestSchema, roundWorkspaceSchema };
-export { ROUND_WORKSPACE_PARAMS, ROUND_WORKSPACE_ID, type RoundWorkspace } from './round-workspace.ts';
+export { roundResultSendInputSchema, roundResultSendReceiptSchema, roundWorkspaceRequestSchema, roundWorkspaceSchema };
+export { ROUND_RESULT_SEND_ID, ROUND_RESULT_SEND_KEYS, type RoundResultSendInput, type RoundResultSendReceipt, ROUND_WORKSPACE_PARAMS, ROUND_WORKSPACE_ID, type RoundWorkspace } from './round-workspace.ts';

@@ -1,0 +1,2 @@
+ALTER TABLE "log_lifecycle"."development_event" DROP CONSTRAINT "development_event_kind_check";--> statement-breakpoint
+ALTER TABLE "log_lifecycle"."development_event" ADD CONSTRAINT "development_event_kind_check" CHECK ("log_lifecycle"."development_event"."kind" in ('created','stage_changed','owner_changed','target_changed','cancelled','reopened','gate_decided','round_logs_opened','round_log_file_deleted','result_sent'));
