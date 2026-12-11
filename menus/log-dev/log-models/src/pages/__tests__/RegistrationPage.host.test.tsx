@@ -59,6 +59,7 @@ function mount({ key = modelId, project = true, round = true, refused = false, f
   let session = testSession(permissions, { user: { id: ownerId, name: '한지우' }, scopes });
   let modelReadBarrier: Promise<void> | undefined;
   let scopeBarrier: Promise<void> | undefined;
+  let logInspectionBarrier: Promise<void> | undefined;
   let existing = existingProject;
   const modelReads: boolean[] = [];
   let committedCreateKey: string | undefined;
@@ -84,6 +85,7 @@ function mount({ key = modelId, project = true, round = true, refused = false, f
         materials: { rows: [] }, rounds: [],
       } satisfies RoundWorkspace);
       if (req.endpoint === 'logLifecycle.roundLogInspect') {
+        if (logInspectionBarrier) await logInspectionBarrier;
         const { attachmentIds } = req.params as { attachmentIds: string[] };
         return ok({ rows: attachmentIds.map((id, i) => (refused || expireLogs) && i === 1
           ? { attachmentId: id, ok: false, fileName: null, archiveSha256: null, entries: [], totals: null, error: { path: ['attachmentIds', String(i)], code: expireLogs ? 'not_found' : refusalCode } }
@@ -124,12 +126,13 @@ function mount({ key = modelId, project = true, round = true, refused = false, f
   </PlatformProvider></I18nProvider>);
   return {
     actions, modelReads,
-    refresh: ({ expire = false, revokeRound = false, userId = ownerId, modelRead, scopeValidation }: {
-      expire?: boolean; revokeRound?: boolean; userId?: string; modelRead?: Promise<void>; scopeValidation?: Promise<void>;
+    refresh: ({ expire = false, revokeRound = false, userId = ownerId, modelRead, scopeValidation, logInspection }: {
+      expire?: boolean; revokeRound?: boolean; userId?: string; modelRead?: Promise<void>; scopeValidation?: Promise<void>; logInspection?: Promise<void>;
     } = {}) => act(() => {
       expireLogs = expire;
       modelReadBarrier = modelRead;
       scopeBarrier = scopeValidation;
+      logInspectionBarrier = logInspection;
       session = testSession(revokeRound ? permissions.filter(permission => permission !== ROUND_MANAGE) : permissions, { user: { id: userId, name: '한지우' }, scopes });
       listeners.forEach(listener => listener());
     }),
@@ -391,6 +394,31 @@ it('checks restored logs again and reports a refused staged file by position', a
   expect(await screen.findByRole('alert')).toHaveTextContent('파일 2');
   expect(button('다음')).toBeDisabled();
   expect(actions).toEqual([]);
+});
+
+it('keeps focus outside the form when restored log inspection advances the step', async () => {
+  const { refresh } = mount({ scoped: true });
+  await screen.findByText('MEM valid');
+  await review({ logs: true });
+
+  let finishInspection!: () => void;
+  const logInspection = new Promise<void>(resolve => { finishInspection = resolve; });
+  refresh({ logInspection });
+  await ready();
+  click('다음');
+  const next = button('다음');
+  expect(next).toBeEnabled();
+  next.focus();
+  click('다음');
+  expect(next).toBeDisabled();
+
+  const scopeControl = button('Change Scope');
+  scopeControl.focus();
+  expect(scopeControl).toHaveFocus();
+  await act(async () => finishInspection());
+
+  expect(await screen.findByRole('heading', { level: 2, name: '시작' })).toBeVisible();
+  expect(scopeControl).toHaveFocus();
 });
 
 it('disables start for staged material when round management is revoked', async () => {

@@ -48,15 +48,16 @@ function Wizard({ model, draftKey, projectOwner, refreshModel }: {
   const releaseGuard = useUnsavedGuard(!sameInput(draft, initial), { leaves: 'address', onDiscard: discard });
   const [stage, setStage] = useState<Stage>('model');
   const [dateValid, setDateValid] = useState(true);
-  const form = useRef<HTMLFormElement>(null);
   const stepHeading = useRef<HTMLHeadingElement>(null);
   const previousStage = useRef(stage);
   useLayoutEffect(() => {
     if (previousStage.current === stage) return;
     previousStage.current = stage;
-    const active = form.current?.ownerDocument.activeElement;
-    if (active?.isConnected && form.current?.contains(active) && !active.matches(':disabled') && !active.closest('[hidden]')) return;
-    stepHeading.current?.focus();
+    const heading = stepHeading.current;
+    if (!heading) return;
+    const { activeElement: active, body } = heading.ownerDocument;
+    if (active?.isConnected && active !== body && !active.matches(':disabled') && !active.closest('[hidden]')) return;
+    heading.focus();
   }, [stage]);
   const reasonId = useId();
   const ime = useImeEnterGuard();
@@ -129,7 +130,7 @@ function Wizard({ model, draftKey, projectOwner, refreshModel }: {
   }) ?? [];
   const batch = cursor.next === 'attach' ? documents : logs;
 
-  return <form ref={form} noValidate className="break-keep" onKeyDown={ime.onKeyDown} onCompositionStart={ime.onCompositionStart} onCompositionEnd={ime.onCompositionEnd}
+  return <form noValidate className="break-keep" onKeyDown={ime.onKeyDown} onCompositionStart={ime.onCompositionStart} onCompositionEnd={ime.onCompositionEnd}
     onSubmit={event => {
       if (stage === 'review') { event.preventDefault(); submit(); }
       else validation.handleSubmit({ ownerActorId: owner?.userId ?? '', softwareId: software?.id ?? '', targetDate })(event);
