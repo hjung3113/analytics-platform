@@ -1347,6 +1347,23 @@ describe('attempt diagnostics with the real Kernel host (#1815 B2)', () => {
   const row = { producer: 'synthetic-validator', itemKey: 'timing:segment:1', origin: 'rule', ruleResultId: rules[1]!.id, bodyState: 'live', title: '합성 진단', evidenceCount: 0, tableCount: 0, rowCounts: [] };
   const diagnostics = { access: 'granted', documents: [{ producer: row.producer, producerVersion: '1', schemaVersion: 1, itemCount: 1, createdAt: AT }], rows: [row], total: 1 };
   const diagnosticRead = (q: MenuQuery<Record<string, unknown>>) => q.endpoint === 'logLifecycle.diagnostics' ? ok(diagnostics) : q.endpoint === 'logLifecycle.diagnosticItem' ? ok({ item: { ...row, explanation: '합성 보호 진단 본문', evidenceRefs: [], tables: [] } }) : undefined;
+  it('restores and writes the diagnostic selection on the project workspace', async () => {
+    const selected = { ...row, itemKey: 'timing:segment:2', title: '두 번째 합성 진단' };
+    const copiedSelection = `${selected.producer}:${selected.itemKey}`;
+    mount(`&stage=validate&view=diagnostics&diagnostic=${encodeURIComponent(copiedSelection)}&diagnosticRule=${row.ruleResultId}`, 1, 'project', q => {
+      if (q.endpoint === 'logLifecycle.diagnostics') return ok({ ...diagnostics, rows: [row, selected], total: 2 });
+      if (q.endpoint === 'logLifecycle.diagnosticItem' && q.params.itemKey === selected.itemKey) {
+        return ok({ item: { ...selected, explanation: '복원된 진단 본문', evidenceRefs: [], tables: [] } });
+      }
+      return diagnosticRead(q);
+    });
+    await waitFor(() => expect(text('복원된 진단 본문')).toBe(true));
+    expect(within(container).getByRole('tab', { name: '진단' }).getAttribute('aria-selected')).toBe('true');
+    expect(button('규칙 필터 해제')).toBeTruthy();
+    click(button('합성 진단'));
+    await waitFor(() => expect(text('합성 보호 진단 본문')).toBe(true));
+    expect(query().get('diagnostic')).toBe(`${row.producer}:${row.itemKey}`);
+  });
   it('reads only on the diagnostic tab, selects with one history push and round-trips from a rule in one patch', async () => {
     const t = mount('', 1, 'round', diagnosticRead); await ready();
     expect(t.queries.filter(q => q.endpoint.includes('diagnostic'))).toHaveLength(0);

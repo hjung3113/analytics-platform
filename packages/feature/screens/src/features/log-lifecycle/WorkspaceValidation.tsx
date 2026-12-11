@@ -84,7 +84,7 @@ export function WorkspaceValidation({ api, ui, round, summary, completed, format
                   const lineNumber = formatCount(line);
                   return <Fragment key={line}>
                     {index > 0 && ', '}
-                    {file && previewEvidence ? <Button variant="link" size="toolbar" className="h-auto -mx-1"
+                    {file && previewEvidence ? <Button variant="link" size="icon-xs" className="h-auto w-auto"
                       aria-label={`${name} · ${tx(text.linePrefix(1))}${lineNumber}${tx(text.lineSuffix)}`} onClick={event => {
                         opener.current = event.currentTarget;
                         setDetail({ kind: 'archive', file, line });

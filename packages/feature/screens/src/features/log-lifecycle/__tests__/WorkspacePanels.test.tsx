@@ -209,10 +209,14 @@ it('groups and orders failure line numbers per file and keeps each preview link'
   }, { ...rule, evidence: [first, { ...first, line: 1 }, first, { ...first, fileRef: 'other' }] });
   fireEvent.click(stage('자동 검증'));
   const table = within(screen.getByRole('table', { name: '실패 규칙' }));
-  const files = table.getByRole('cell', { name: /합성.gz/ });
-  expect(files).toHaveTextContent('합성.gz · 1, 2번째 줄');
-  expect(files).toHaveTextContent('other · 2번째 줄');
-  fireEvent.click(within(files).getByRole('button', { name: '합성.gz · 1번째 줄' }));
+  const files = within(table.getByRole('cell', { name: /합성.gz/ }));
+  expect(files.getAllByRole('listitem').map(item => item.textContent)).toEqual([
+    '합성.gz · 1, 2번째 줄', 'other · 2번째 줄',
+  ]);
+  const firstLine = files.getByRole('button', { name: '합성.gz · 1번째 줄' });
+  const secondLine = files.getByRole('button', { name: '합성.gz · 2번째 줄' });
+  for (const link of [firstLine, secondLine]) expect(link).toHaveClass('p-0', 'w-auto');
+  fireEvent.click(firstLine);
   expect(previewEvidence).toHaveBeenCalledWith(id, expect.objectContaining({ fileRef: 'file' }), 1, expect.any(Object), expect.any(Function));
 });
 
