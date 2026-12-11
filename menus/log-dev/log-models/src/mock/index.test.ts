@@ -33,10 +33,13 @@ describe('synthetic lifecycle screen fixture', () => {
     const fileRef = `${attachmentId}#received.gz`;
     const hash = 'a'.repeat(64);
     round.receivedEntries = [{ attachmentId, entryName: 'received.gz', contentSha256: hash, order: 1, byteCount: 80, lineCount: 8 }];
-    const submitted = requests.find(row => row.id === REQUEST_ID)!.attempts[0]!;
+    const submittedRequest = requests.find(row => row.id === REQUEST_ID)!;
+    const submitted = submittedRequest.attempts[0]!;
     submitted.endedAt = '2026-11-07T00:45:00Z';
+    submittedRequest.endedAt = submitted.endedAt;
     submitted.verdict = 'fail';
-    requests.find(row => row.id === OPINION_REQUEST_ID)!.attempts[0]!.startedAt = '2026-11-07T00:31:00Z';
+    const later = requests.find(row => row.id === OPINION_REQUEST_ID)!;
+    later.attempts[0]!.startedAt = later.createdAt;
     const rule = rules[0]!;
     const ref = { fileRef, fileSha256: hash, hasExcerpt: false };
     rules.splice(0, rules.length,
