@@ -65,7 +65,8 @@ describe.skipIf(!runIntegration)('knowledge Item comments and activity', () => {
       payload: { action: `logKnowledge.${action}`, context: {}, input, expectedVersion, idempotencyKey },
     });
     expect(res.statusCode, res.body).toBe(200);
-    return res.json<Answer<T>>();
+    const answer = res.json<Answer<T>>();
+    return answer;
   }
 
   async function read<T>(who: Person, endpoint: string, params: Record<string, unknown>): Promise<Answer<T>> {

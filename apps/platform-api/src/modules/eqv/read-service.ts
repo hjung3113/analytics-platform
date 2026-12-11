@@ -7,6 +7,9 @@ import type { Tx } from '../../db/tx.js';
 import { checkEquipmentLayout, REVISION_PATTERN } from './domain/layout-checks.js';
 import { getRevision, listPublishedRevisions } from './repositories/eqv-read.js';
 
+/** The replay target key of a published layout revision, for another module's action that returns one. */
+export { replayRevisionKey } from './replay-revision-key.js';
+
 /** The picker list holds at most this many Revisions (newest first). */
 export const PUBLISHED_REVISION_LIST_MAX = 500;
 

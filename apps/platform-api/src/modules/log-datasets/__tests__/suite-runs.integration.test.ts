@@ -8,7 +8,7 @@ import { randomUUID } from 'node:crypto';
 
 import { validationClaimResponseSchema } from '@ap/contract-schemas';
 import type { FastifyInstance } from 'fastify';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { loadConfig } from '../../../config.js';
 import { type DbHandle, createDb } from '../../../db/client.js';
@@ -22,6 +22,18 @@ import { purgeExpiredExcerpts } from '../../log-lifecycle/excerpt-purge-job.js';
 import { toCodeKey } from '../../log-knowledge/domain/code-key.js';
 import { afterLockWait } from '../../log-lifecycle/__tests__/vf-test-locks.js';
 import type { DatasetSourceRead, DescribeFileResponse } from '../source-check.js';
+
+const beforePinsRead = vi.hoisted(() => ({ run: undefined as (() => Promise<void>) | undefined }));
+vi.mock('../repositories/suite-read.js', async importOriginal => {
+  const actual = await importOriginal<typeof import('../repositories/suite-read.js')>();
+  return {
+    ...actual,
+    async runItems(...args: Parameters<typeof actual.runItems>) {
+      await beforePinsRead.run?.();
+      return actual.runItems(...args);
+    },
+  };
+});
 
 const APP_URL = process.env.DATABASE_URL ?? '';
 const MIGRATE_URL = process.env.DATABASE_URL_MIGRATE ?? '';
@@ -117,12 +129,12 @@ describe.skipIf(!runIntegration)('regression suites and suite runs (#1479 D-c)',
     }
     return token;
   }
-  async function actOn(app: FastifyInstance, action: string, input: Record<string, unknown>, who: Person, expectedVersion?: string, menu = 'logDataset'): Promise<Answer> {
+  async function actOn(app: FastifyInstance, action: string, input: Record<string, unknown>, who: Person, expectedVersion?: string, menu = 'logDataset', idempotencyKey: string = randomUUID()): Promise<Answer> {
     const res = await app.inject({
       method: 'POST',
       url: '/api/v1/menu-action',
       headers: { 'content-type': 'application/json', ...cookieHeader(who.cookie), 'x-csrf-token': await csrfOf(app, who) },
-      payload: JSON.stringify({ action: `${menu}.${action}`, context: {}, input, idempotencyKey: randomUUID(), ...(expectedVersion === undefined ? {} : { expectedVersion }) }),
+      payload: JSON.stringify({ action: `${menu}.${action}`, context: {}, input, idempotencyKey, ...(expectedVersion === undefined ? {} : { expectedVersion }) }),
     });
     expect(res.statusCode, res.body).toBe(200);
     return res.json<Answer>();
@@ -493,6 +505,42 @@ describe.skipIf(!runIntegration)('regression suites and suite runs (#1479 D-c)',
       expect(fe(refused)).toEqual(['items.1.datasetId:no_approved_baseline', 'items.2.datasetId:archived']);
       expect(await runCount(suite.id)).toBe(0);
       expect(Number((await sql('select count(*)::int as c from log_lifecycle.execution_request where workspace_id = $1', [WORKSPACE_ID])).rows[0].c)).toBe(before);
+    });
+
+    it.each(['dispatcher', 'suite'] as const)('refuses a %s replay when a pinned dataset becomes private', async boundary => {
+      const hidden = await approvedDataset();
+      const visible = await approvedDataset();
+      const suite = await makeSuite([{ datasetId: hidden.ds.id }, { datasetId: visible.ds.id }]);
+      const key = randomUUID();
+      const retry = (outer: string) => actOn(withPort, 'suiteRun', { suiteId: suite.id, idempotencyKey: key }, runner, undefined, 'logDataset', outer);
+      const first = await retry(key);
+      expect(first.outcome).toBe('ok');
+      const dataset = await read('datasetDetail', { datasetId: hidden.ds.id }, admin);
+      expect(await act('datasetUpdate', { id: hidden.ds.id, shareScope: 'private' }, admin, String(dataset.data.version))).toMatchObject({ outcome: 'ok' });
+      expect(await retry(boundary === 'dispatcher' ? key : randomUUID())).toMatchObject({ outcome: 'not_found', data: null });
+      expect(await runCount(suite.id)).toBe(1);
+      expect((await audit(first.data.suiteRunId)).map(event => event.event_type)).toEqual(['dataset.suite_run_requested']);
+    });
+
+    it('judges all pins in the suite-key receipt read when sharing changes at its boundary', async () => {
+      const hidden = await approvedDataset();
+      const visible = await approvedDataset();
+      const suite = await makeSuite([{ datasetId: hidden.ds.id }, { datasetId: visible.ds.id }]);
+      const key = randomUUID();
+      const first = await run(suite.id, runner, key);
+      expect(first.outcome).toBe('ok');
+      let changed = false;
+      beforePinsRead.run = async () => {
+        await sql("update log_datasets.dataset set share_scope = 'private', row_version = row_version + 1 where id = $1", [hidden.ds.id]);
+        changed = true;
+      };
+      try {
+        expect(await run(suite.id, runner, key)).toMatchObject({ outcome: 'not_found', data: null });
+        expect(changed).toBe(true);
+        expect(await runCount(suite.id)).toBe(1);
+      } finally {
+        beforePinsRead.run = undefined;
+      }
     });
 
     it('is idempotent by (suite, actor, key): the same key answers the same run and writes and audits nothing more; another key or another actor starts a new run', async () => {

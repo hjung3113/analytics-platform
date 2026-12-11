@@ -1,3 +1,4 @@
+import { eqvReplayJudges } from './replay-judges.js';
 import type { Db } from '../../db/client.js';
 import type { MenuDispatchContribution } from '../menu-dispatch/types.js';
 import type { KnowledgeLookup } from '../log-knowledge/index.js';
@@ -21,5 +22,5 @@ export interface EqvContributionDeps extends EqvDeps {
 
 /** Layout, Template, equipment-option (#1645), Onboarding (#1658) and Sample Window·Fleet declarations for the menu-dispatch registry. */
 export function eqvContribution(deps: EqvContributionDeps): MenuDispatchContribution {
-  return { endpoints: [...eqvEndpoints(deps), ...onboardingEndpoints(deps)], actions: [...eqvActions(deps), ...onboardingActions(deps), ...windowActions(deps)], permissions: EQV_MENU_PERMISSIONS };
+  return { replayJudges: eqvReplayJudges(deps.knowledgeLookup), endpoints: [...eqvEndpoints(deps), ...onboardingEndpoints(deps)], actions: [...eqvActions(deps), ...onboardingActions(deps), ...windowActions(deps)], permissions: EQV_MENU_PERMISSIONS };
 }

@@ -247,7 +247,6 @@ GET-like menu-query  logKnowledge.search { q, ownerFilter, relation?, kind?, cur
 | 클라이언트 이용 이벤트에 질의 원문이 없다는 검증 — **미구현** | 서버가 저장한 감사·이용 이벤트만 검사한다. 클라이언트의 진입·체류 이벤트 생산자는 이 테스트가 구동하지 않는다 | Kernel/클라이언트 이용 이벤트 단위 테스트에 검색 주소 비포함 단언을 더할 때 |
 | 다른 메뉴 쓰기 직후 열린 검색의 자동 갱신 — **미구현** | 무효화 선언은 같은 메뉴 endpoint만 허용한다. 재진입·재실행으로 새 값을 읽는다 | Kernel이 메뉴 간 무효화 선언을 허용 |
 | 재색인 실행 경로 없음 — **미구현** | `startReindex`·`switchGeneration`·`rollbackGeneration`(`search-index.ts`)을 부르는 곳이 `search-index.integration.test.ts`뿐이고 `ops/`·`package.json`에 실행 수단이 없다. 정규화 규칙(`domain/search-normalize.ts`)을 바꾸면 기존 문서를 안전하게 다시 만들 길이 없고, backfill은 `done`이면 다시 돌지 않는다. 위험표의 «전체 재색인(새 생성)» 복구 약속이 운영에서 실행되지 않는다(후속 1순위, #1594 A-Q10) | 정규화 규칙을 바꾸는 변경, 색인 손상 의심, 또는 운영자가 화면에서 요구할 때 — throwaway가 아닌 운영 DB용 `ops/` 스크립트나 `knowledge.access.manage` 뒤의 운영 액션으로 연다 |
-| 재실행 판정의 모르는 키 기본 통과 — **미구현** | 지식·lifecycle의 `canReplay`는 키 이름 표에 없는 입력을 통과시킨다. 새 액션이 객체 id 입력을 추가할 때 판정 누락을 자동으로 검출하는 시험이 없어 숨은 객체의 저장 응답이 반환될 위험이 있다 | 새 액션이 객체 id 입력을 추가하거나 `canReplay`를 손볼 때 — 등록된 모든 액션의 객체 id 입력을 판정 대상 또는 객체가 아닌 입력으로 명시적으로 분류하고 누락을 검출한다 |
 
 ## 10. Open Decisions
 

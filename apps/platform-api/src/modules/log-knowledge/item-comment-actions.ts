@@ -1,3 +1,4 @@
+import { replayTargetsOf } from '../menu-dispatch/replay-targets.js';
 import { normalizeCommentDocument } from '@ap/contract-schemas/rich-content';
 import type { KnowledgeItemCommentResult } from '@ap/feature-shared';
 import { and, eq } from 'drizzle-orm';
@@ -65,6 +66,8 @@ export function itemCommentAction(deps: Pick<LogKnowledgeDeps, 'checkService'>):
   };
 
   return {
+    receiptPaths: { metadata: { commentId: 'Append-only comment visible through its checked Item.' } },
+    replayTargets: (input) => replayTargetsOf(['knowledge.item', input.id]),
     spec: {
       id: 'logKnowledge.itemComment',
       menuId: LOG_KNOWLEDGE_ITEMS_MENU_ID,

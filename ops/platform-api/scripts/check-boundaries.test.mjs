@@ -672,10 +672,22 @@ runCase(
       "import { j } from '../permissions/check-service.js';",
       "import { k } from '../core/audit/audit-service.js';",
       "import type { l } from '../menu-dispatch/types.js';",
+      "import { m } from '../menu-dispatch/replay-targets.js';",
     ].join('\n'),
   },
   true,
   'boundaries: OK',
+);
+
+runCase(
+  'rule 12 keeps the menu-dispatch receipt validator off the approved surface',
+  {
+    ...zero,
+    [join(MODULES, 'tasks', 'service.ts')]:
+      "import { receiptProblems } from '../menu-dispatch/receipt-path-validation.js';\n",
+  },
+  false,
+  [`${MODULES}/tasks/service.ts:1`],
 );
 
 runCase(

@@ -4,7 +4,7 @@
 // results never leak. The comparison is COMPUTED here at read time from the pinned baseline of the run item and the latest `succeeded`
 // attempt's rule results — nothing is copied or stored. Output: rule ids, classifications, counts and ids; no log text, no excerpt.
 
-import { and, asc, eq, sql } from 'drizzle-orm';
+import { and, asc, eq } from 'drizzle-orm';
 
 import { datasetRevisions, datasets, expectedBaselines, suiteReviewLabels, suiteRunItems, suiteRuns } from '../../../db/schema/log-datasets.js';
 import type { Tx } from '../../../db/tx.js';
@@ -21,6 +21,7 @@ import {
   computeCoverage,
   countClassifications,
 } from '../domain/comparison.js';
+import { datasetVisibleTo } from './dataset-write.js';
 import type { ReviewLabel } from '../domain/review-label-input.js';
 import { type RequestStateCounts, type SuiteRunState, countRequestStates, deriveRunState } from '../domain/suite-state.js';
 
@@ -99,7 +100,7 @@ export async function compareRun(
     .select({
       item: i,
       datasetName: d.name,
-      visible: sql<boolean>`(${d.shareScope} = 'workspace' or ${d.ownerActorId} = ${actorId})`,
+      visible: datasetVisibleTo(actorId),
       revisionSeq: r.seq,
       baselineSeq: b.seq,
       expectedScope: b.expectedScope,
@@ -188,7 +189,7 @@ export async function findLabelTarget(
         eq(i.suiteRunId, runId),
         eq(i.ordinal, ordinal),
         eq(i.datasetRevisionId, revisionId),
-        sql`(${d.shareScope} = 'workspace' or ${d.ownerActorId} = ${actorId})`,
+        datasetVisibleTo(actorId),
       ),
     )
     .limit(1);
@@ -201,9 +202,23 @@ export async function runVisibleTo(tx: Tx, workspaceId: string, actorId: string,
     .select({ id: i.id })
     .from(i)
     .innerJoin(d, and(eq(d.workspaceId, i.workspaceId), eq(d.id, i.datasetId)))
-    .where(and(eq(i.workspaceId, workspaceId), eq(i.suiteRunId, runId), sql`(${d.shareScope} = 'workspace' or ${d.ownerActorId} = ${actorId})`))
+    .where(and(eq(i.workspaceId, workspaceId), eq(i.suiteRunId, runId), datasetVisibleTo(actorId)))
     .limit(1);
   return Boolean(row);
+}
+
+/** A saved label is visible through its exact run item and the item's current dataset ACL. */
+export async function reviewLabelVisible(
+  tx: Tx, workspaceId: string, actorId: string, id: string, runId: string, revisionId: string, ordinal: number,
+): Promise<boolean> {
+  const l = suiteReviewLabels;
+  const [row] = await tx.select({ id: l.id }).from(l)
+    .innerJoin(i, and(eq(i.workspaceId, l.workspaceId), eq(i.suiteRunId, l.suiteRunId),
+      eq(i.ordinal, l.ordinal), eq(i.datasetRevisionId, l.datasetRevisionId)))
+    .innerJoin(d, and(eq(d.workspaceId, i.workspaceId), eq(d.id, i.datasetId)))
+    .where(and(eq(l.workspaceId, workspaceId), eq(l.id, id), eq(l.suiteRunId, runId),
+      eq(l.datasetRevisionId, revisionId), eq(l.ordinal, ordinal), datasetVisibleTo(actorId)));
+  return !!row;
 }
 
 /** The baseline's rule ids (scope and expectations) of a run item: a label may name any of them. */

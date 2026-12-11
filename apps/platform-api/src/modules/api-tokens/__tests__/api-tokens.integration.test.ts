@@ -3,6 +3,7 @@
 // the production menu declarations, so the intersection rule, the session-only rule and the Admin bypass are
 // exercised end to end. Run via `pnpm --filter @ap/platform-api test:integration`.
 
+import { noReplayTargets } from '../../menu-dispatch/replay-targets.js';
 import { randomUUID } from 'node:crypto';
 
 import type { FastifyInstance } from 'fastify';
@@ -65,6 +66,8 @@ describe.skipIf(!runIntegration)('API tokens: issue, revoke, auth hook, scope âˆ
     handle: async () => ({ outcome: 'ok', data: [{ hello: 'world' }] }),
   };
   const action = (id: string, cap: Parameters<CheckService['checkCapability']>[1], write: boolean): MenuActionDeclaration => ({
+    receiptPaths: {},
+    replayTargets: noReplayTargets('The synthetic action has no domain objects.'),
     spec: { id, menuId: PREFIX, inputKeys: [], permission: `itest:${id}`, requiresScope: false, concurrency: 'none', invalidates: [] },
     authorize: (actor, tx) => holds(actor, cap, tx),
     validate: () => [],

@@ -11,6 +11,8 @@
 import { type AliasRulesFile, latestBinding, layoutRevision, publishMapping, validateBindings } from '@eqv/core';
 
 import type { Tx } from '../../db/tx.js';
+import { replayRevisionKey } from './replay-revision-key.js';
+import { replayField, replayTargetsOf } from '../menu-dispatch/replay-targets.js';
 import { type FieldError, type MenuActionDeclaration, MenuActionForbiddenError, MenuActionInvalidError } from '../menu-dispatch/types.js';
 import { type EqvDeps, eqvAuthorize } from './authorize.js';
 import { recordAliasRules, recordMappingPublished, recordTypeDictionary } from './audit.js';
@@ -66,13 +68,16 @@ export function onboardingActions(deps: EqvDeps & { knowledgeLookup: ModelLookup
     const rowOf = (tx: Tx, ws: string, scope: MappingScopeRef) =>
       cfg.kind === 'alias_rules' ? read.getAliasRulesRow(tx, ws, scope) : read.getTypeDictionaryRow(tx, ws, scope);
     return {
+      receiptPaths: { targets: ['id'], fixed: ['version'] },
+      replayTargets: (input, receipt) => replayTargetsOf(
+        ['knowledge.vendor', input.vendorId],
+        ['knowledge.model', input.modelId],
+        ['eqv.equipment', input.equipmentId],
+        [`eqv.${cfg.kind}`, replayField(receipt, 'id')],
+      ),
       spec: { id: cfg.id, menuId: O, inputKeys: cfg.inputKeys, permission: EQV_RULES_EDIT_PERMISSION, requiresScope: false, concurrency: 'version', invalidates: cfg.invalidates },
       authorize: (actor, tx, input) => canWrite(actor, tx, input ?? {}),
       // A replay shows the stored answer only where a fresh call would still address the scope (a hidden Hub model or a missing equipment is "not there").
-      async canReplay(tx, actor, input) {
-        const parsed = parseScope(input, cfg.allowEquipment);
-        return parsed.ok && (await scopeAddressable(tx, deps.knowledgeLookup, actor, parsed.scope));
-      },
       validate(input) {
         const parsed = parseScope(input, cfg.allowEquipment);
         if (!parsed.ok) return parsed.errors;
@@ -142,6 +147,12 @@ export function onboardingActions(deps: EqvDeps & { knowledgeLookup: ModelLookup
   });
 
   const publish: MenuActionDeclaration = {
+    receiptPaths: { targets: ['bindingId'], fixed: ['mappingHash', 'version'] },
+    replayTargets: (input, receipt) => replayTargetsOf(
+      ['eqv.equipment', input.equipmentId],
+      ['eqv.revision', replayRevisionKey(input.layoutId, input.layoutRevision)],
+      ['eqv.binding', replayField(receipt, 'bindingId')],
+    ),
     spec: {
       id: 'eqv.publishMapping',
       menuId: O,
@@ -153,9 +164,6 @@ export function onboardingActions(deps: EqvDeps & { knowledgeLookup: ModelLookup
       invalidates: ['eqv.mappingVersions', 'eqv.bindings', 'eqv.fleet', 'eqv.sampleWindows'],
     },
     authorize: (actor, tx) => mappingPublish(actor, tx),
-    async canReplay(tx, actor, input) {
-      return isEquipmentId(input.equipmentId) && (await equipmentScope(tx, deps.knowledgeLookup, actor, input.equipmentId)) !== null;
-    },
     validate(input) {
       const errors: FieldError[] = [];
       if (!isEquipmentId(input.equipmentId)) errors.push({ path: ['equipmentId'], code: 'invalid' });

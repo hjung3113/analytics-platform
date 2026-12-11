@@ -4,6 +4,7 @@ import type { Tx } from '../../db/tx.js';
 import { currentAuthContext } from '../../lib/auth-context.js';
 import { HttpError } from '../../lib/errors.js';
 import { viewerOf } from '../log-knowledge/index.js';
+import { replayField, replayTargetsOf } from '../menu-dispatch/replay-targets.js';
 import { MenuActionForbiddenError, MenuActionInvalidError, type MenuActionDeclaration } from '../menu-dispatch/types.js';
 import { holdsMenuPermission, holdsPlatformPermission, type PlatformActor } from '../platform-port/permissions.js';
 import type { LogLifecycleDeps } from './deps.js';
@@ -88,6 +89,17 @@ function changeStateAction(deps: LogLifecycleDeps, service: ReturnType<typeof cr
     return !policy.humanOnly || actorIsHuman(tx, actor.workspace_id, actor.actor_id);
   };
   return {
+    receiptPaths: {
+      targets: ['issueId'],
+      fixed: ['state'],
+      metadata: { id: 'Append-only transition visible through its checked issue.' },
+    },
+    replayTargets: (input, receipt) => replayTargetsOf(
+      ['lifecycle.issue', input.issueId],
+      ['lifecycle.occurrence', input.occurrenceId],
+      ['lifecycle.issue', input.duplicateOfIssueId],
+      ['lifecycle.issue', replayField(receipt, 'issueId')],
+    ),
     spec: { id: 'logLifecycle.validationIssueChangeState', menuId: LOG_MODELS_MENU_ID, inputKeys: inputKeys.changeState, permission: 'lifecycle:issue-triage', requiresScope: false, concurrency: 'version', invalidates: INVALIDATES },
     async authorize(actor, tx, input) {
       // Every token is refused before any statement.
@@ -100,13 +112,6 @@ function changeStateAction(deps: LogLifecycleDeps, service: ReturnType<typeof cr
     validate(input) {
       const p = parseValidationIssueInput('changeState', input);
       return p.success ? [] : p.error.issues.map(e => ({ path: e.path.map(String), code: e.code === 'custom' ? e.message : 'malformed' }));
-    },
-    // A replay rejudges the rights after the target locks, like a fresh write: a grant lost while waiting is `forbidden`.
-    async canReplay(tx, actor, input) {
-      try { await lockValidationIssueTarget(tx, viewerOf(actor), 'changeState', input); }
-      catch (e) { if (notFound(e)) return false; throw e; }
-      if (!await allowed(actor, tx, input)) throw new MenuActionForbiddenError();
-      return true;
     },
     // The version is the issue's last transition seq ("0" before the first one); a stale one answers `conflict`.
     async currentVersion(tx, actor, input) {
@@ -139,26 +144,48 @@ function writeGate(deps: LogLifecycleDeps, op: ValidationIssueAction): { permiss
   return { permission: linking ? 'lifecycle:issue-link' : 'lifecycle:issue-contribute', holds: (actor, tx) => holdsMenuPermission(deps.checkService, actor, capability, { tx }) };
 }
 
+const issueReceiptPaths: Record<Exclude<ValidationIssueAction, 'changeState'>, MenuActionDeclaration['receiptPaths']> = {
+  create: { targets: ['id'] },
+  commentIssue: { targets: ['issueId'], metadata: { id: 'Append-only comment visible through its checked issue.' } },
+  correctField: { targets: ['issueId'], metadata: { id: 'Append-only correction event visible through its checked issue.' } },
+  linkOccurrence: { targets: ['id', 'issueId'] },
+  linkEvidence: { targets: ['id', 'issueId'] },
+  attachFiles: { targets: ['id', 'issueId'] },
+  commentRound: { metadata: { id: 'Append-only discussion comment visible through its checked Round.' } },
+  deleteFile: { targets: ['issueId'], metadata: { id: 'Deletion event of the checked issue.' } },
+};
+
 export function validationIssueActions(deps: LogLifecycleDeps): MenuActionDeclaration[] {
   const service = createValidationIssueService(deps);
   return Object.entries(operations).map(([name, op]): MenuActionDeclaration => {
     const gate = writeGate(deps, op);
     const allowed = (actor: PlatformActor, tx: Tx) => currentAuthContext().kind === 'session' && gate.holds(actor, tx);
     return {
+      receiptPaths: issueReceiptPaths[op],
+      replayTargets: (input, receipt) => replayTargetsOf(
+        ['lifecycle.project', input.projectId],
+        ['lifecycle.issue', input.issueId],
+        ['lifecycle.occurrence', input.occurrenceId],
+        ['lifecycle.round', input.firstRoundId ?? input.roundId],
+        ['lifecycle.attempt', input.attemptId],
+        ['lifecycle.issue', replayField(receipt, op === 'create' ? 'id' : 'issueId')],
+        ['lifecycle.issue', op === 'attachFiles' ? replayField(receipt, 'id') : undefined],
+        ['lifecycle.occurrence', op === 'linkOccurrence' || op === 'linkEvidence' ? replayField(receipt, 'id') : undefined],
+      ),
       spec: { id: `logLifecycle.${name}`, menuId: LOG_MODELS_MENU_ID, inputKeys: inputKeys[op], permission: gate.permission, requiresScope: false, concurrency: 'none', invalidates: INVALIDATES },
       async authorize(actor, tx, input) {
         if (currentAuthContext().kind !== 'session') return false;
         await visibleTarget(tx, actor, op, input);
         return allowed(actor, tx);
       },
-      authorizeAtCommit: async (actor, tx) => allowed(actor, tx),
+      async authorizeAtCommit(actor, tx, input) {
+        if (!await allowed(actor, tx)) return false;
+        await ownCorrection(tx, actor, op, input);
+        return true;
+      },
       validate(input) {
         const p = parseValidationIssueInput(op, input);
         return p.success ? [] : p.error.issues.map(e => ({ path: e.path.map(String), code: e.code === 'custom' ? e.message : 'malformed' }));
-      },
-      async canReplay(tx, actor, input) {
-        try { await lockValidationIssueTarget(tx, viewerOf(actor), op, input); await ownCorrection(tx, actor, op, input); return true; }
-        catch (e) { if (e instanceof HttpError && e.code === 'not_found.record') return false; throw e; }
       },
       async handle(tx, actor, input) {
         // Stabilize project -> Round -> owner ACL before the last permission judgment.

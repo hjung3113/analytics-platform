@@ -9,6 +9,7 @@ import { REQUIRED, uuid } from '../../lib/input/fields.js';
 import { deleteParentFile, LinkAttachmentsRejected, linkAttachments } from '../attachments/index.js';
 import { createAuditService } from '../core/audit/audit-service.js';
 import { viewerOf } from '../log-knowledge/index.js';
+import { replayField, replayList, replayTargetsOf } from '../menu-dispatch/replay-targets.js';
 import { MenuActionInvalidError, MenuActionNotFoundError, type MenuActionDeclaration } from '../menu-dispatch/types.js';
 import { holdsMenuPermission, holdsPlatformPermission, type PlatformActor } from '../platform-port/permissions.js';
 import type { LogLifecycleDeps } from './deps.js';
@@ -25,11 +26,15 @@ export function projectMaterialActions(deps: LogLifecycleDeps): MenuActionDeclar
   function action<T extends { projectId: string }>(
     name: string,
     permission: string,
+    receiptPaths: MenuActionDeclaration['receiptPaths'],
     schema: z.ZodObject<z.ZodRawShape, 'strip', z.ZodTypeAny, T>,
     allowed: NonNullable<MenuActionDeclaration['authorizeAtCommit']>,
     write: (tx: Tx, actor: PlatformActor, input: T) => Promise<Record<string, unknown>>,
+    replayTargets: MenuActionDeclaration['replayTargets'] = input => replayTargetsOf(['lifecycle.project', input.projectId]),
   ): MenuActionDeclaration {
     return {
+      receiptPaths,
+      replayTargets,
       spec: {
         id: `logLifecycle.${name}`, menuId: LOG_MODELS_MENU_ID, inputKeys: Object.keys(schema.shape),
         permission, requiresScope: false, concurrency: 'none', invalidates: ['logLifecycle.projectMaterials'],
@@ -39,9 +44,6 @@ export function projectMaterialActions(deps: LogLifecycleDeps): MenuActionDeclar
       validate(input) {
         const result = schema.safeParse(input);
         return result.success ? [] : result.error.issues.map(issue => ({ path: issue.path.map(String), code: issue.message }));
-      },
-      async canReplay(tx, actor, input) {
-        return !!await lockProject(tx, actor.workspace_id, schema.parse(input).projectId, viewerOf(actor));
       },
       async handle(tx, actor, input) {
         const parsed = schema.parse(input);
@@ -53,7 +55,7 @@ export function projectMaterialActions(deps: LogLifecycleDeps): MenuActionDeclar
   }
 
   return [
-    action('projectMaterialAttach', LIFECYCLE_ROUND_MENU_PERMISSION, attach,
+    action('projectMaterialAttach', LIFECYCLE_ROUND_MENU_PERMISSION, { targets: ['attachmentIds[]'] }, attach,
       (actor, tx) => holdsMenuPermission(deps.checkService, actor, LIFECYCLE_ROUND_PERMISSION, { tx }),
       async (tx, actor, input) => {
         const linked = await linkAttachments(tx, {
@@ -73,8 +75,21 @@ export function projectMaterialActions(deps: LogLifecycleDeps): MenuActionDeclar
           subject_id: input.projectId, summary: 'development project materials attached', detail: { attachmentIds },
         });
         return { attachmentIds };
+      },
+      (input, receipt) => {
+        const ids = new Set([...replayList(input.attachmentIds), ...replayList(replayField(receipt, 'attachmentIds'))]
+          .filter(id => typeof id === 'string').map(id => id.toLowerCase()));
+        return replayTargetsOf(
+          ['lifecycle.project', input.projectId],
+          ['lifecycle.projectMaterials', ids.size && JSON.stringify([input.projectId, ...ids])],
+        );
       }),
-    action('projectMaterialDelete', 'console:access', remove,
+    action('projectMaterialDelete', 'console:access', {
+      metadata: {
+        attachmentId: 'Tombstone of the file removed from the checked project.',
+        eventId: 'Deletion event of the checked project.',
+      },
+    }, remove,
       async (actor, tx) => currentAuthContext().kind === 'session'
         && holdsPlatformPermission(deps.checkService, actor, 'console:access', { tx }),
       async (tx, actor, input) => {

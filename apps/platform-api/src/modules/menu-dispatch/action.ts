@@ -20,12 +20,14 @@ import { HttpError } from '../../lib/errors.js';
 import { type PlatformActor, currentPlatformActor } from '../platform-port/permissions.js';
 import { resolveRequestScopes } from './query.js';
 import type { MenuDispatchRegistry } from './registry.js';
+import { receiptProblems } from './receipt-path-validation.js';
 import {
   type ActionAnswer,
   type ActionHandlerContext,
   type ActionOutcome,
   type FieldError,
   type MenuActionDeclaration,
+  type ReplayVisibility,
   MenuActionForbiddenError,
   MenuActionInvalidError,
   MenuActionNotFoundError,
@@ -118,7 +120,7 @@ export function judgeIdempotencyKey(key: unknown, format?: MenuActionDeclaration
 export interface MenuActionEngineDeps {
   db: Db;
   registry: MenuDispatchRegistry;
-  /** The actor as stored now, read on the transaction (default: `core.actors`); `null` = gone. Used for `authorizeAtCommit` only. */
+  /** The actor as stored now, read on the transaction (default: `core.actors`); `null` = gone. Used for declarations with `authorizeAtCommit`. */
   currentActor?: (tx: Tx, actor: PlatformActor) => Promise<PlatformActor | null>;
   /** Whether an API token is still active, read on the transaction. Required as soon as one declaration has `authorizeAtCommit`. */
   tokenIsActive?: (tokenId: string, tx: Tx) => Promise<boolean>;
@@ -139,14 +141,16 @@ export function createMenuActionEngine(deps: MenuActionEngineDeps) {
     declaration.authorizeAtCommit ? currentActor(tx, actor) : Promise.resolve(actor);
 
   /**
-   * The pre-commit judgment (#3431): the last statement of the write transaction for a declaration with `authorizeAtCommit`.
+   * The final authority check (#3431): write hooks and every matched replay, after target checks.
    * Throws to roll back: `auth.token_invalid` (HTTP 401) for a token no longer active, `MenuActionForbiddenError` for a lost right.
    */
-  async function judgeAtCommit(declaration: MenuActionDeclaration, tx: Tx, actor: PlatformActor, input: Record<string, unknown>) {
-    const hook = declaration.authorizeAtCommit;
+  async function judgeFinalAuthority(
+    declaration: MenuActionDeclaration, tx: Tx, actor: PlatformActor, input: Record<string, unknown>, replay = false,
+  ) {
+    const hook = declaration.authorizeAtCommit ?? (replay ? declaration.authorize : undefined);
     if (!hook) return;
     const auth = currentAuthContext();
-    if (auth.kind === 'token' && !(await (tokenIsActive as NonNullable<typeof tokenIsActive>)(auth.tokenId, tx))) {
+    if (auth.kind === 'token' && !(await tokenIsActive?.(auth.tokenId, tx))) {
       throw new HttpError('auth.token_invalid', 'API token is not valid');
     }
     const fresh = await currentActor(tx, actor);
@@ -177,6 +181,11 @@ export function createMenuActionEngine(deps: MenuActionEngineDeps) {
     const key = (shape.idempotencyKey as string).toLowerCase();
     const { declaration, input, expectedVersion, context } = shape;
     const { spec } = declaration;
+
+    const checkReceipt = (data: unknown, version: string | null) => {
+      const [problem] = receiptProblems(declaration.receiptPaths, data, version);
+      if (problem !== undefined) throw new Error(`action ${spec.id}: receipt path ${problem} is not declared`);
+    };
 
     const forbidden = () =>
       answer(correlationId, 'forbidden', { message: `No permission ${spec.permission}` });
@@ -214,10 +223,22 @@ export function createMenuActionEngine(deps: MenuActionEngineDeps) {
         // Step 5: replay.
         const hit = await idempotency.lookup(tx, actor.actor_id, key, requestHash);
         if (hit.kind === 'match') {
-          if (declaration.canReplay && !(await declaration.canReplay(tx, actor, input, hit.body as ActionAnswer))) return answer(correlationId, 'not_found');
-          return { ...(hit.body as ActionAnswer), replayed: true, correlationId };
+          const saved = hit.body as ActionAnswer;
+          checkReceipt(saved.data, saved.version);
+          let visibility: ReplayVisibility = 'visible';
+          for (const { kind, id } of declaration.replayTargets(input, saved.data)) {
+            const judge = deps.registry.replayJudge(kind);
+            if (!judge) throw new Error(`action ${spec.id}: no replay judge for ${kind}`);
+            visibility = await judge(tx, actor, id);
+            if (visibility !== 'visible') break;
+          }
+          await judgeFinalAuthority(declaration, tx, actor, input, true);
+          if (visibility === 'forbidden') return forbidden();
+          if (visibility !== 'visible') return answer(correlationId, 'not_found');
+          return { ...saved, replayed: true, correlationId };
         }
         if (hit.kind === 'mismatch') {
+          if (declaration.authorizeKeyMismatch && !await declaration.authorizeKeyMismatch(actor, tx, input)) return forbidden();
           return answer(correlationId, 'error', {
             message: 'idempotency_key_reuse',
             fieldErrors: [{ path: ['idempotencyKey'], code: 'idempotency_key_reuse' }],
@@ -261,24 +282,26 @@ export function createMenuActionEngine(deps: MenuActionEngineDeps) {
           if (spec.concurrency === 'version' && typeof written.version !== 'string') {
             throw new Error(`action ${spec.id}: a versioned write must return the new version`);
           }
-          result = answer(correlationId, 'ok', { data: written.data ?? null, version: written.version });
-          // Never answer `ok` for a write that cannot replay: roll the whole transaction back instead.
+          const data: unknown = JSON.parse(JSON.stringify(written.data ?? null));
+          result = answer(correlationId, 'ok', { data, version: written.version });
+          // Never answer `ok` for a write that cannot replay: roll back the dispatcher's transaction.
           if (!fitsReplayRecord(result)) throw new ReplayTooLargeError();
+          checkReceipt(data, written.version);
           await idempotency.record(tx, actor.actor_id, key, requestHash, 200, result, {
             responseBodyMaxBytes: MENU_ACTION_REPLAY_MAX_BYTES,
           });
         } catch (error) {
           // Any failure of a hooked write is judged before it is answered: a lost right (`forbidden`) or token (401) wins;
-          // otherwise the original failure stands. Nothing is written either way: the transaction rolls back.
+          // otherwise the original failure stands. The dispatcher's transaction rolls back either way.
           if (hooked) {
             await tx.execute(sql.raw(`ROLLBACK TO SAVEPOINT ${WRITE_SAVEPOINT}`));
-            await judgeAtCommit(declaration, tx, actor, input);
+            await judgeFinalAuthority(declaration, tx, actor, input);
           }
           throw error;
         }
         // Last statement before COMMIT: nothing the write waited on can come after this judgment. The savepoint is left
         // open (COMMIT releases it), so the success path pays one extra statement only.
-        await judgeAtCommit(declaration, tx, actor, input);
+        await judgeFinalAuthority(declaration, tx, actor, input);
         return result;
       });
     } catch (error) {

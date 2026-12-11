@@ -242,3 +242,9 @@ export async function listOwnOpenDrafts(tx: Tx, workspaceId: string, actorId: st
     .orderBy(desc(d.updatedAt), desc(d.id)).limit(Math.max(1, Math.min(50, Math.trunc(limit))));
   return rows.map(row => ({ ...row, version: String(row.version), updatedAt: iso(row.updatedAt) }));
 }
+
+export async function draftAccessVisible(tx: Tx, viewer: Viewer, id: string): Promise<boolean> {
+  const d = knowledgeDrafts;
+  const [row] = await tx.select({ id: d.id }).from(d).where(and(eq(d.workspaceId, viewer.workspaceId), eq(d.id, id), ownerVisible(viewer)));
+  return row !== undefined;
+}

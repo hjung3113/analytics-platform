@@ -1,3 +1,4 @@
+import { replayField, replayTargetsOf } from '../menu-dispatch/replay-targets.js';
 import { viewerOf } from '../log-knowledge/index.js';
 // The log explorer investigation write actions (#1468 b, design §3.2/§5): create, update (title / filters), add and
 // remove an evidence location, archive. Right: `explorer.investigate` (workspace-scoped; menu permission
@@ -84,6 +85,8 @@ export function investigationActions(deps: InvestigationDeps): MenuActionDeclara
   };
 
   const create: MenuActionDeclaration = {
+    receiptPaths: { targets: ['id'], fixed: ['version'] },
+    replayTargets: (input, receipt) => replayTargetsOf(['explorer.round', input.roundId], ['explorer.investigation', replayField(receipt, 'id')]),
     spec: base('investigationCreate', 'none'),
     authorize,
     validate: (input) => validateExplorerInput('investigationCreate', input),
@@ -122,6 +125,8 @@ export function investigationActions(deps: InvestigationDeps): MenuActionDeclara
   };
 
   const update: MenuActionDeclaration = {
+    receiptPaths: { fixed: ['version'] },
+    replayTargets: (input) => replayTargetsOf(['explorer.investigation', input.id]),
     spec: base('investigationUpdate', 'version'),
     authorize,
     validate: (input) => validateExplorerInput('investigationUpdate', input),
@@ -152,6 +157,8 @@ export function investigationActions(deps: InvestigationDeps): MenuActionDeclara
   };
 
   const evidenceAdd: MenuActionDeclaration = {
+    receiptPaths: { fixed: ['version'] },
+    replayTargets: (input) => replayTargetsOf(['explorer.investigation', input.id]),
     spec: base('evidenceAdd', 'version'),
     authorize,
     validate: (input) => validateExplorerInput('evidenceAdd', input),
@@ -177,6 +184,8 @@ export function investigationActions(deps: InvestigationDeps): MenuActionDeclara
   };
 
   const evidenceRemove: MenuActionDeclaration = {
+    receiptPaths: { fixed: ['version'] },
+    replayTargets: (input) => replayTargetsOf(['explorer.investigation', input.id]),
     spec: base('evidenceRemove', 'version'),
     authorize,
     validate: (input) => validateExplorerInput('evidenceRemove', input),
@@ -202,6 +211,8 @@ export function investigationActions(deps: InvestigationDeps): MenuActionDeclara
   };
 
   const archive: MenuActionDeclaration = {
+    receiptPaths: { fixed: ['version'] },
+    replayTargets: (input) => replayTargetsOf(['explorer.investigation', input.id]),
     spec: base('investigationArchive', 'version'),
     authorize,
     validate: (input) => validateExplorerInput('investigationArchive', input),

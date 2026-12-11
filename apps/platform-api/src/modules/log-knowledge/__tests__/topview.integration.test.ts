@@ -60,7 +60,7 @@ describe.skipIf(!runIntegration)('model Top View pointer (#1656)', () => {
     return { id, cookie, csrf: boot.json<{ csrfToken: string }>().csrfToken };
   }
 
-  async function act(action: string, input: Record<string, unknown>, opts: { who?: Person; expectedVersion?: string } = {}): Promise<Answer> {
+  async function act(action: string, input: Record<string, unknown>, opts: { who?: Person; expectedVersion?: string; idempotencyKey?: string } = {}): Promise<Answer> {
     const who = opts.who ?? admin;
     const res = await app.inject({
       method: 'POST',
@@ -70,14 +70,14 @@ describe.skipIf(!runIntegration)('model Top View pointer (#1656)', () => {
         action,
         context: {},
         input,
-        idempotencyKey: randomUUID(),
+        idempotencyKey: opts.idempotencyKey ?? randomUUID(),
         ...(opts.expectedVersion === undefined ? {} : { expectedVersion: opts.expectedVersion }),
       }),
     });
     expect(res.statusCode).toBe(200);
     return res.json<Answer>();
   }
-  const kw = (name: string, input: Record<string, unknown>, opts: { who?: Person; expectedVersion?: string } = {}) => act(`logKnowledge.${name}`, input, opts);
+  const kw = (name: string, input: Record<string, unknown>, opts: { who?: Person; expectedVersion?: string; idempotencyKey?: string } = {}) => act(`logKnowledge.${name}`, input, opts);
 
   async function read(endpoint: string, params: Record<string, unknown>, who: Person = reader) {
     const res = await app.inject({
@@ -266,6 +266,21 @@ describe.skipIf(!runIntegration)('model Top View pointer (#1656)', () => {
     expect(fe(await kw('linkTopView', { ...base, fromSoftwareId: hiddenSw }, { who: manager, expectedVersion: '0' }))).toContain('fromSoftwareId:software_not_of_model');
     expect(await linkRows(ids.model)).toEqual(rowsBefore);
     expect((await auditOf(ids.model)).length).toBe(auditBefore);
+  });
+
+  it('refuses a saved link after unlinking and still replays the unlink receipt', async () => {
+    const key = { modelId: ids.model, fromSoftwareId: ids.sw3 };
+    const idempotencyKey = randomUUID();
+    const link = () => kw('linkTopView', { ...key, layoutId, revision: ids.rev }, { who: manager, expectedVersion: '0', idempotencyKey });
+    const first = await link();
+    expect(first.outcome).toBe('ok');
+    expect(await link()).toMatchObject({ outcome: 'ok', replayed: true, data: first.data });
+    const unlinkKey = randomUUID();
+    const unlink = () => kw('unlinkTopView', key, { who: manager, expectedVersion: first.version as string, idempotencyKey: unlinkKey });
+    const removed = await unlink();
+    expect(removed.outcome).toBe('ok');
+    expect(await link()).toMatchObject({ outcome: 'not_found', data: null });
+    expect(await unlink()).toMatchObject({ outcome: 'ok', replayed: true, data: removed.data });
   });
 
   it('a token of an unlinked row never matches a row created later at the same key', async () => {

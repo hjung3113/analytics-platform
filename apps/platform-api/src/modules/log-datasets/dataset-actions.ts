@@ -7,6 +7,7 @@
 // Not here: baselines, suites, runs, comparison, review labels (nodes b-d). A candidate holds data references only: no field takes code.
 
 import type { AuditEventType } from '@ap/feature-shared';
+import { replayField, replayTargetsOf } from '../menu-dispatch/replay-targets.js';
 import { createAuditService } from '../core/audit/audit-service.js';
 import type { Tx } from '../../db/tx.js';
 import {
@@ -108,6 +109,8 @@ export function datasetActions(deps: LogDatasetsDeps): MenuActionDeclaration[] {
 
   // ---- datasetCreate ------------------------------------------------------------------------------------------
   const datasetCreate: MenuActionDeclaration = {
+    receiptPaths: { targets: ['datasetId'], fixed: ['version'] },
+    replayTargets: (_input, receipt) => replayTargetsOf(['datasets.dataset', replayField(receipt, 'datasetId')]),
     spec: base('datasetCreate', 'none'),
     authorize,
     validate: (input) => validateDatasetInput('datasetCreate', input),
@@ -136,6 +139,8 @@ export function datasetActions(deps: LogDatasetsDeps): MenuActionDeclaration[] {
 
   // ---- datasetUpdate ------------------------------------------------------------------------------------------
   const datasetUpdate: MenuActionDeclaration = {
+    receiptPaths: { fixed: ['version'] },
+    replayTargets: (input) => replayTargetsOf(['datasets.dataset', input.id]),
     spec: base('datasetUpdate', 'version'),
     authorize,
     validate: (input) => validateDatasetInput('datasetUpdate', input),
@@ -178,6 +183,8 @@ export function datasetActions(deps: LogDatasetsDeps): MenuActionDeclaration[] {
 
   // ---- datasetArchive -----------------------------------------------------------------------------------------
   const datasetArchive: MenuActionDeclaration = {
+    receiptPaths: { fixed: ['version'] },
+    replayTargets: (input) => replayTargetsOf(['datasets.dataset', input.id]),
     spec: base('datasetArchive', 'version'),
     authorize,
     validate: (input) => validateDatasetInput('datasetArchive', input),
@@ -198,6 +205,11 @@ export function datasetActions(deps: LogDatasetsDeps): MenuActionDeclaration[] {
 
   // ---- revisionCreate -----------------------------------------------------------------------------------------
   const revisionCreate: MenuActionDeclaration = {
+    receiptPaths: { targets: ['revisionId'], fixed: ['availability', 'digest'] },
+    replayTargets: (input, receipt) => replayTargetsOf(
+      ['datasets.dataset', input.datasetId],
+      ['datasets.revision', replayField(receipt, 'revisionId')],
+    ),
     spec: base('revisionCreate', 'none'),
     authorize,
     validate: (input) => validateDatasetInput('revisionCreate', input),
@@ -252,6 +264,10 @@ export function datasetActions(deps: LogDatasetsDeps): MenuActionDeclaration[] {
 
   // ---- candidateCreate ----------------------------------------------------------------------------------------
   const candidateCreate: MenuActionDeclaration = {
+    receiptPaths: { targets: ['candidateId'], fixed: ['version'] },
+    replayTargets: (_input, receipt) => replayTargetsOf(
+      ['datasets.candidate', replayField(receipt, 'candidateId')],
+    ),
     spec: base('candidateCreate', 'none'),
     authorize,
     validate: (input) => validateDatasetInput('candidateCreate', input),
@@ -286,6 +302,12 @@ export function datasetActions(deps: LogDatasetsDeps): MenuActionDeclaration[] {
 
   // ---- candidateDecide ----------------------------------------------------------------------------------------
   const candidateDecide: MenuActionDeclaration = {
+    receiptPaths: { targets: ['datasetId', 'revisionId'], fixed: ['version'] },
+    replayTargets: (input, receipt) => replayTargetsOf(
+      ['datasets.candidate', input.id],
+      ['datasets.dataset', replayField(receipt, 'datasetId')],
+      ['datasets.revision', replayField(receipt, 'revisionId')],
+    ),
     spec: base('candidateDecide', 'version'),
     authorize,
     validate: (input) => validateDatasetInput('candidateDecide', input),

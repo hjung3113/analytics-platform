@@ -7,6 +7,7 @@
 // transaction. SetActive to the value a row already has changes nothing and answers `ok` with the
 // current version.
 
+import { replayField, replayList, replayTargetsOf } from '../menu-dispatch/replay-targets.js';
 import type { Tx } from '../../db/tx.js';
 import {
   type ActionHandlerResult,
@@ -40,6 +41,12 @@ import {
 export const CATALOG_PERMISSION = 'knowledge.catalog.manage';
 /** The menu permission the twelve actions declare (and the menu manifest uses): bootstrap lists it exactly for the users `CATALOG_PERMISSION` lets write (`platform-port/permissions.ts`). */
 export const CATALOG_MENU_PERMISSION = 'knowledge:catalog-manage';
+
+const catalogReceiptPaths = {
+  targets: ['id'],
+  metadata: { code: 'Catalog display code or Software version label.', name: 'Catalog display name.' },
+  fixed: ['version'],
+};
 
 /** Read endpoints (same menu) that show the rows a write of this kind changes. */
 const INVALIDATES: Record<CatalogKind, readonly string[]> = {
@@ -150,9 +157,19 @@ export function catalogActions(deps: CatalogActionDeps): MenuActionDeclaration[]
     if (errors.length > 0) throw new MenuActionInvalidError(errors);
   }
 
+  const replayTargets = (kind: CatalogKind): MenuActionDeclaration['replayTargets'] => (input, receipt) => replayTargetsOf(
+    ['knowledge.vendor', input.vendorId],
+    ['knowledge.model', input.modelId],
+    ...replayList(input.processIds).map(id => ['knowledge.process', id] as const),
+    [`knowledge.${kind}`, input.id],
+    [`knowledge.${kind}`, replayField(receipt, 'id')],
+  );
+
   function create(kind: CatalogKind): MenuActionDeclaration {
     const parent = PARENT[kind];
     return {
+      receiptPaths: catalogReceiptPaths,
+      replayTargets: replayTargets(kind),
       spec: {
         id: `logKnowledge.${kind}Create`,
         menuId: LOG_KNOWLEDGE_MENU_ID,
@@ -203,6 +220,8 @@ export function catalogActions(deps: CatalogActionDeps): MenuActionDeclaration[]
 
   function update(kind: CatalogKind): MenuActionDeclaration {
     return {
+      receiptPaths: catalogReceiptPaths,
+      replayTargets: replayTargets(kind),
       spec: {
         id: `logKnowledge.${kind}Update`,
         menuId: LOG_KNOWLEDGE_MENU_ID,
@@ -262,6 +281,8 @@ export function catalogActions(deps: CatalogActionDeps): MenuActionDeclaration[]
 
   function setActive(kind: CatalogKind): MenuActionDeclaration {
     return {
+      receiptPaths: catalogReceiptPaths,
+      replayTargets: replayTargets(kind),
       spec: {
         id: `logKnowledge.${kind}SetActive`,
         menuId: LOG_KNOWLEDGE_MENU_ID,

@@ -495,6 +495,7 @@ const APPROVED_SURFACE_PATHS = new Set([
   'permissions/scope-service',
   'auth/session-service',
   'menu-dispatch/types',
+  'menu-dispatch/replay-targets', // pure helpers every action declaration uses to name its replay targets
   'platform-port/permissions',
   'entity-links/provider-types', // documented provider seam
 ]);

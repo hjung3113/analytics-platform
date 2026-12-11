@@ -8,7 +8,7 @@ import { vfFollowupActions, VF_FOLLOWUP_REQUEST_PERMISSION } from './vf-followup
 import { validationIssueActions, VALIDATION_ISSUE_PERMISSIONS } from './validation-issue-actions.js';
 import { issueAttachmentPreviewEndpoint } from './validation-issue-preview.js';
 import { vfItemIssueActions } from './vf-item-issue-actions.js';
-import { withLifecycleReplayAccess } from './replay-access.js';
+import { lifecycleReplayJudges } from './replay-judges.js';
 import type { MenuDispatchContribution } from '../menu-dispatch/types.js';
 import type { LogLifecycleContributionDeps } from './deps.js';
 import { LIFECYCLE_GATE_MENU_PERMISSION, LIFECYCLE_GATE_PERMISSION, gateActions } from './gate-actions.js';
@@ -29,8 +29,9 @@ export function logLifecycleContribution(deps: LogLifecycleContributionDeps): Me
       roundLogInspectEndpoint(deps),
       roundLogEntryPreviewEndpoint(deps),
     ],
+    replayJudges: lifecycleReplayJudges,
     actions: [
-      ...[...projectActions(deps), ...roundActions(deps), ...requestActions(deps), ...gateActions(deps)].map(withLifecycleReplayAccess),
+      ...projectActions(deps), ...roundActions(deps), ...requestActions(deps), ...gateActions(deps),
       ...validationIssueActions(deps),
       ...projectMaterialActions(deps),
       vfItemDecisionAction(deps),

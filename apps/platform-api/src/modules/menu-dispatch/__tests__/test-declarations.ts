@@ -1,6 +1,7 @@
 // DB-free declarations for the judgment tests: a configurable endpoint and action. The handlers record
 // that they were reached, so a test can assert that a refusal came before the handler.
 
+import { noReplayTargets } from '../replay-targets.js';
 import { createMenuDispatchRegistry } from '../registry.js';
 import type {
   ActionHandlerResult,
@@ -9,6 +10,7 @@ import type {
   FieldError,
   MenuActionDeclaration,
   MenuEndpointDeclaration,
+  ReplayJudge,
 } from '../types.js';
 
 export const endpointSpec = (over: Partial<EndpointDeclarationSpec> = {}): EndpointDeclarationSpec => ({
@@ -67,6 +69,8 @@ export function testAction(
       invalidates: [],
       ...over,
     },
+    receiptPaths: {},
+    replayTargets: noReplayTargets('The synthetic action has no domain objects.'),
     authorize: async () => hooks.allow ?? true,
     validate: hooks.validate ?? (() => []),
     currentVersion: async () => (hooks.version === undefined ? '1' : hooks.version),
@@ -81,12 +85,14 @@ export function testAction(
 export const registryOf = (
   endpoints: MenuEndpointDeclaration[] = [],
   actions: MenuActionDeclaration[] = [],
-) => createMenuDispatchRegistry([{ endpoints, actions }]);
+  replayJudges: Readonly<Record<string, ReplayJudge>> = {},
+) => createMenuDispatchRegistry([{ endpoints, actions, replayJudges }]);
 
 /** A registry that skips registration validation: for judgment of declarations startup refuses (Scope-bound, #1087). */
 export const unvalidatedRegistry = (declaration: MenuEndpointDeclaration) => ({
   endpoint: (id: string) => (id === declaration.spec.id ? declaration : undefined),
   action: () => undefined,
+  replayJudge: () => undefined,
   endpointIds: [declaration.spec.id],
   actionIds: [],
   permissions: [],

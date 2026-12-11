@@ -36,11 +36,6 @@ export function vfHumanAccess(
       if (id.success && !await target.visible(tx, viewerOf(actor), id.data)) throw vfRequestNotFound();
       return true;
     },
-    async canReplay(tx: Tx, actor: PlatformActor, input: Record<string, unknown>) {
-      await requireHuman(tx, actor);
-      const id = vfRowId.safeParse(input[target.idKey]);
-      return id.success && await target.visible(tx, viewerOf(actor), id.data);
-    },
     async requireAccess(tx: Tx, actor: PlatformActor, requestId: string) {
       await requireHuman(tx, actor);
       if (!await vfRequestVisible(tx, viewerOf(actor), requestId)) throw vfRequestNotFound();

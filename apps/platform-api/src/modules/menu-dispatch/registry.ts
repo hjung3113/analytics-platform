@@ -17,8 +17,10 @@ import type {
   MenuDispatchContribution,
   MenuEndpointDeclaration,
   MenuPermissionDeclaration,
+  ReplayJudge,
 } from './types.js';
 import { PLATFORM_PERMISSION_TABLE } from '../platform-port/permissions.js';
+import { isReceiptPathKey } from './receipt-path-validation.js';
 import type { ScopeResolver } from './scope-resolver.js';
 import { siteTimeDomainProblems, siteTimeDomainsOf, type SiteTimeDomainAssertion, type SiteTimeDomains } from './time-domain.js';
 import { CONTEXT_KEYS } from './types.js';
@@ -29,6 +31,7 @@ export interface MenuDispatchRegistry {
   readonly timeDomains?: SiteTimeDomains;
   endpoint(id: string): MenuEndpointDeclaration | undefined;
   action(id: string): MenuActionDeclaration | undefined;
+  replayJudge(kind: string): ReplayJudge | undefined;
   readonly endpointIds: readonly string[];
   readonly actionIds: readonly string[];
   /** Every module's menu permissions, in registration order. */
@@ -119,6 +122,25 @@ function actionProblems(
   const at = `action ${spec.id}`;
   const problems: string[] = [];
   if (spec.requiresScope && !scopeResolver) problems.push(`${at}: requiresScope is refused — ${SCOPE_BLOCKER}`);
+  if (typeof declaration.replayTargets !== 'function') problems.push(`${at}: replayTargets is required`);
+  if (!declaration.receiptPaths) {
+    problems.push(`${at}: receiptPaths is required`);
+  } else {
+    const { targets = [], metadata = {}, fixed = [] } = declaration.receiptPaths;
+    for (const [path, reason] of Object.entries(metadata)) {
+      if (!reason.trim()) problems.push(`${at}: receipt.${path} needs a metadata reason`);
+    }
+    for (const path of new Set([...targets, ...Object.keys(metadata), ...fixed])) {
+      const valid = path.split('.').every((segment, index) => {
+        const key = segment.replace(/(?:\[\])+$/, '');
+        // A leading array marker describes receipt data that is itself an array.
+        return isReceiptPathKey(key) || (index === 0 && key === '' && segment !== '');
+      });
+      if (!valid) problems.push(`${at}: invalid receipt path ${JSON.stringify(path)}`);
+      const classes = [targets.includes(path), Object.hasOwn(metadata, path), fixed.includes(path)];
+      if (classes.filter(Boolean).length > 1) problems.push(`${at}: receipt.${path} has multiple classifications`);
+    }
+  }
   if (spec.concurrency === 'version' && typeof declaration.currentVersion !== 'function') {
     problems.push(`${at}: concurrency 'version' needs a currentVersion reader`);
   }
@@ -140,6 +162,7 @@ export function createMenuDispatchRegistry(
 ): MenuDispatchRegistry {
   const endpoints = new Map<string, MenuEndpointDeclaration>();
   const actions = new Map<string, MenuActionDeclaration>();
+  const replayJudges = new Map<string, ReplayJudge>();
   const permissions = new Map<string, MenuPermissionDeclaration>();
   const problems: string[] = [];
   for (const contribution of contributions) {
@@ -152,6 +175,10 @@ export function createMenuDispatchRegistry(
       const { id } = declaration.spec;
       if (actions.has(id)) problems.push(`action ${id}: registered twice`);
       else actions.set(id, declaration);
+    }
+    for (const [kind, judge] of Object.entries(contribution.replayJudges ?? {})) {
+      if (replayJudges.has(kind)) problems.push(`replay judge ${kind}: registered twice`);
+      else replayJudges.set(kind, judge);
     }
     for (const declaration of contribution.permissions ?? []) {
       const { permission } = declaration;
@@ -178,6 +205,7 @@ export function createMenuDispatchRegistry(
     ...(timeDomains ? { timeDomains } : {}),
     endpoint: (id) => endpoints.get(id),
     action: (id) => actions.get(id),
+    replayJudge: (kind) => replayJudges.get(kind),
     endpointIds: [...endpoints.keys()],
     actionIds: [...actions.keys()],
     permissions: [...permissions.values()],

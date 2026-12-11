@@ -30,7 +30,7 @@ const url = '/api/v1/menu-action';
 const capability = 'lifecycle.followup.request';
 const LOCK_OBSERVATION_MS = 3_000;
 const digest = 'a'.repeat(64);
-const binding = { verdictRevision: 'rev-1', snapshotDigest: digest, claimDigest: digest, membershipDigest: digest, evidenceDigest: digest, ruleDigest: digest };
+const binding = { verdictRevision: randomUUID(), snapshotDigest: digest, claimDigest: digest, membershipDigest: digest, evidenceDigest: digest, ruleDigest: digest };
 const ref = { artifactId: 'a', sha256: digest, mediaType: 'application/json', locator: 'artifact:a', contentClass: 'synthetic' } as const;
 const item = { itemId: 'item-1', itemKind: 'single', reviewKind: 'defect_candidate', checkIds: ['R1'], memberCount: 1, contentRef: ref, membersRef: ref, evidenceRefs: [ref], ...binding } as const;
 const decisionInput = (requestId: string) => ({ ...binding, requestId, itemId: item.itemId, expectedVersion: 0, choice: 'confirm', reason: '검토 완료' });

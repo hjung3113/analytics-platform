@@ -435,6 +435,21 @@ describe.skipIf(!runIntegration)('log explorer evidence handoff (#1474 X-h)', ()
     });
   });
 
+  it('refuses an investigation creation receipt after access to its Round is lost', async () => {
+    const input = { title: `${TAG} round replay`, origin: 'round', roundId: await makeRound() };
+    const key = randomUUID();
+    const replay = () => act('investigationCreate', input, { key });
+    const first = await replay();
+    expect(first.outcome).toBe('ok');
+    expect(await replay()).toMatchObject({ outcome: 'ok', data: first.data, replayed: true });
+    try {
+      await sql("update knowledge.equipment_model set access_mode = 'restricted' where id = $1", [modelId]);
+      expect(await replay()).toMatchObject({ outcome: 'not_found', data: null, replayed: false });
+    } finally {
+      await sql("update knowledge.equipment_model set access_mode = 'internal' where id = $1", [modelId]);
+    }
+  });
+
   it.each(['round', 'create', 'append', 'sourceRound'])('C8: %s handoff replay rechecks source and receiver objects', async kind => {
     let source = await seed([REF(25)]);
     const roundId = await makeRound();

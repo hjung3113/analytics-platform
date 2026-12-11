@@ -9,6 +9,8 @@
 import { layoutRevision, promoteLayout, validateLayout } from '@eqv/core';
 
 import type { Tx } from '../../db/tx.js';
+import { replayRevisionKey } from './replay-revision-key.js';
+import { replayField, replayTargetsOf } from '../menu-dispatch/replay-targets.js';
 import { type FieldError, type MenuActionDeclaration, MenuActionForbiddenError, MenuActionInvalidError } from '../menu-dispatch/types.js';
 import { type EqvDeps, eqvAuthorize } from './authorize.js';
 import { recordDraft, recordRevisionPublished, recordTemplatePromoted } from './audit.js';
@@ -26,6 +28,12 @@ export function eqvActions(deps: EqvDeps): MenuActionDeclaration[] {
   const S = EQV_STUDIO_MENU_ID;
 
   const saveDraft: MenuActionDeclaration = {
+    receiptPaths: { targets: ['id', 'layoutId'], fixed: ['version'] },
+    replayTargets: (input, receipt) => replayTargetsOf(
+      ['eqv.draft', input.layoutId],
+      ['eqv.draftRow', replayField(receipt, 'id')],
+      ['eqv.draft', replayField(receipt, 'layoutId')],
+    ),
     spec: {
       id: 'eqv.saveDraft',
       menuId: S,
@@ -65,6 +73,12 @@ export function eqvActions(deps: EqvDeps): MenuActionDeclaration[] {
   };
 
   const publishRevision: MenuActionDeclaration = {
+    receiptPaths: { targets: ['id', 'layoutId'], fixed: ['revision'] },
+    replayTargets: (input, receipt) => replayTargetsOf(
+      ['eqv.draft', input.layoutId],
+      ['eqv.draft', replayField(receipt, 'layoutId')],
+      ['eqv.revisionRow', replayField(receipt, 'id')],
+    ),
     spec: {
       id: 'eqv.publishRevision',
       menuId: S,
@@ -102,6 +116,13 @@ export function eqvActions(deps: EqvDeps): MenuActionDeclaration[] {
   };
 
   const promoteTemplate: MenuActionDeclaration = {
+    receiptPaths: { targets: ['id', 'templateId'] },
+    replayTargets: (input, receipt) => replayTargetsOf(
+      ['eqv.revision', replayRevisionKey(input.layoutId, input.revision)],
+      ['eqv.template', input.templateId],
+      ['eqv.templateRow', replayField(receipt, 'id')],
+      ['eqv.template', replayField(receipt, 'templateId')],
+    ),
     spec: {
       id: 'eqv.promoteTemplate',
       menuId: S,

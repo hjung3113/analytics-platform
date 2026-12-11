@@ -7,6 +7,7 @@ import { buildInventory } from '@eqv/core';
 
 import type { Tx } from '../../db/tx.js';
 import { type AttachmentsService, PLATFORM_FILE_MAX_BYTES } from '../attachments/index.js';
+import { replayField, replayTargetsOf } from '../menu-dispatch/replay-targets.js';
 import { type FieldError, type MenuActionDeclaration, MenuActionForbiddenError, MenuActionInvalidError } from '../menu-dispatch/types.js';
 import { equipmentSubjectId, recordEquipmentRegistered, recordWindowImported, recordWindowReplaced, recordWindowRetired } from './audit.js';
 import { type EqvDeps, eqvAuthorize } from './authorize.js';
@@ -38,17 +39,22 @@ export function windowActions(deps: EqvDeps & { knowledgeLookup: ModelLookup; up
     if (!(await canImport(actor, tx))) throw new MenuActionForbiddenError();
     if (!(await equipmentScope(tx, deps.knowledgeLookup, actor, equipmentId))) throw invalid({ path: ['equipmentId'], code: 'not_found' });
   }
-  const canReplay: NonNullable<MenuActionDeclaration['canReplay']> = async (tx, actor, input) =>
-    isEquipmentId(input.equipmentId) && (await equipmentScope(tx, deps.knowledgeLookup, actor, input.equipmentId)) !== null;
   const windowInputErrors = (input: Record<string, unknown>): FieldError[] => [
     ...(isEquipmentId(input.equipmentId) ? [] : [{ path: ['equipmentId'], code: 'invalid' }]),
     ...(isWindowHex(input.windowHash) ? [] : [{ path: ['windowHash'], code: 'invalid' }]),
   ];
 
   const importWindow: MenuActionDeclaration = {
+    receiptPaths: {
+      fixed: ['counterpart', 'from', 'hash', 'state', 'to'],
+      metadata: {
+        dataGeneration: 'Opaque Data Generation of the uploaded source window.',
+        timeDomain: 'Opaque source time domain of the uploaded window.',
+      },
+    },
+    replayTargets: (input) => replayTargetsOf(['eqv.equipment', input.equipmentId]),
     spec: spec('eqv.importSampleWindow', ['equipmentId', 'uploadId'], WINDOW_INVALIDATES),
     authorize: (actor, tx) => canImport(actor, tx),
-    canReplay,
     validate: (input) => [
       ...(isEquipmentId(input.equipmentId) ? [] : [{ path: ['equipmentId'], code: 'invalid' }]),
       ...(isUuid(input.uploadId) ? [] : [{ path: ['uploadId'], code: 'invalid' }]),
@@ -106,9 +112,13 @@ export function windowActions(deps: EqvDeps & { knowledgeLookup: ModelLookup; up
   };
 
   const replaceWindow: MenuActionDeclaration = {
+    receiptPaths: { fixed: ['activeHash', 'equipmentId', 'replacedHash'] },
+    replayTargets: (input, receipt) => replayTargetsOf(
+      ['eqv.equipment', input.equipmentId],
+      ['eqv.equipment', replayField(receipt, 'equipmentId')],
+    ),
     spec: spec('eqv.replaceSampleWindow', ['equipmentId', 'windowHash'], WINDOW_INVALIDATES),
     authorize: (actor, tx) => canImport(actor, tx),
-    canReplay,
     validate: windowInputErrors,
     async handle(tx, actor, input) {
       const ws = actor.workspace_id;
@@ -129,9 +139,13 @@ export function windowActions(deps: EqvDeps & { knowledgeLookup: ModelLookup; up
   };
 
   const retireWindow: MenuActionDeclaration = {
+    receiptPaths: { fixed: ['equipmentId', 'retiredHash'] },
+    replayTargets: (input, receipt) => replayTargetsOf(
+      ['eqv.equipment', input.equipmentId],
+      ['eqv.equipment', replayField(receipt, 'equipmentId')],
+    ),
     spec: spec('eqv.retireSampleWindow', ['equipmentId', 'windowHash'], WINDOW_INVALIDATES),
     authorize: (actor, tx) => canImport(actor, tx),
-    canReplay,
     validate: windowInputErrors,
     async handle(tx, actor, input) {
       const ws = actor.workspace_id;
@@ -146,6 +160,13 @@ export function windowActions(deps: EqvDeps & { knowledgeLookup: ModelLookup; up
   };
 
   const register: MenuActionDeclaration = {
+    receiptPaths: { fixed: ['equipmentId'] },
+    replayTargets: (input, receipt) => replayTargetsOf(
+      ['knowledge.vendor', input.vendorId],
+      ['knowledge.model', input.modelId],
+      ['eqv.equipment', input.equipmentId],
+      ['eqv.equipment', replayField(receipt, 'equipmentId')],
+    ),
     spec: spec('eqv.registerEquipment', ['equipmentId', 'label', 'vendorId', 'modelId'], ['eqv.fleet', 'eqv.equipmentScopes']),
     authorize: (actor, tx) => canImport(actor, tx),
     validate: registerErrors,

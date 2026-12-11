@@ -4,13 +4,16 @@
 // `core.idempotency_keys`. Route-level against a real Postgres (throwaway DB only; run through
 // `pnpm --filter @ap/platform-api test:integration` as platform_app / platform_migrate).
 
+import { noReplayTargets } from '../replay-targets.js';
 import { randomUUID } from 'node:crypto';
 
+import { eq } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { loadConfig } from '../../../config.js';
 import { type DbHandle, createDb } from '../../../db/client.js';
+import { auditLog } from '../../../db/schema/core.js';
 import { SESSION_COOKIE_NAME } from '../../../middleware/require-session.js';
 import { buildServer } from '../../../server.js';
 import { insertActorRow } from '../../../test-support/actor-fixtures.js';
@@ -87,6 +90,8 @@ describe.skipIf(!runIntegration)('menu dispatch: menu-query + menu-action (#1193
       : [{ path: ['name'], code: 'required' }];
 
   const setAction: MenuActionDeclaration = {
+    receiptPaths: { metadata: { id: 'Synthetic row key.', name: 'Synthetic row name.' } },
+    replayTargets: noReplayTargets('The synthetic action has no domain objects.'),
     spec: {
       id: setId,
       menuId,
@@ -113,6 +118,8 @@ describe.skipIf(!runIntegration)('menu dispatch: menu-query + menu-action (#1193
   };
 
   const noteAction: MenuActionDeclaration = {
+    receiptPaths: { metadata: { id: 'Synthetic row key.' } },
+    replayTargets: noReplayTargets('The synthetic action has no domain objects.'),
     spec: {
       id: noteId,
       menuId,
@@ -137,6 +144,8 @@ describe.skipIf(!runIntegration)('menu dispatch: menu-query + menu-action (#1193
   let bigHandled = 0;
   /** Returns an answer over the replay bound: `ok` could never be replayed, so the engine must refuse it (F4). */
   const bigAction: MenuActionDeclaration = {
+    receiptPaths: { metadata: { text: 'Synthetic payload for the receipt size limit.' } },
+    replayTargets: noReplayTargets('The synthetic action has no domain objects.'),
     spec: {
       id: bigId,
       menuId,
@@ -154,9 +163,27 @@ describe.skipIf(!runIntegration)('menu dispatch: menu-query + menu-action (#1193
     },
   };
 
+  const undeclaredId = `${PREFIX}.undeclared`;
+  const auditId = randomUUID();
+  let undeclaredHandled = 0;
+  const undeclaredAction: MenuActionDeclaration = {
+    ...noteAction,
+    receiptPaths: {},
+    spec: { ...noteAction.spec, id: undeclaredId, inputKeys: ['timestamp'] },
+    validate: () => [],
+    handle: async (tx, actor, input) => {
+      undeclaredHandled += 1;
+      await tx.insert(auditLog).values({
+        id: auditId, workspaceId: actor.workspace_id, actorId: actor.actor_id,
+        eventType: 'itest.undeclared', subjectType: 'itest', subjectId: auditId, summary: 'Synthetic dispatcher write',
+      });
+      return { data: { unexpected: input.timestamp ? new Date('2026-01-01T00:00:00Z') : 'slug' }, version: null };
+    },
+  };
+
   const contribution: MenuDispatchContribution = {
     endpoints: [endpoint],
-    actions: [setAction, noteAction, bigAction],
+    actions: [setAction, noteAction, bigAction, undeclaredAction],
   };
 
   const cookieHeader = (cookie: string) => ({ cookie: `${SESSION_COOKIE_NAME}=${cookie}` });
@@ -250,6 +277,21 @@ describe.skipIf(!runIntegration)('menu dispatch: menu-query + menu-action (#1193
     await app?.close();
     await dbHandle?.close();
     await migrateHandle?.close();
+  });
+
+  it.each([
+    ['a string', {}],
+    ['a serialized Date', { timestamp: true }],
+  ])('rolls back an undeclared receipt with %s and lets the same key run the handler again', async (_value, input) => {
+    const key = randomUUID();
+    const handledBefore = undeclaredHandled;
+    for (const attempt of [1, 2]) {
+      const { res } = await act({ action: undeclaredId, input }, { key });
+      expect(res.statusCode).toBe(500);
+      expect(await migrateHandle.db.select({ id: auditLog.id }).from(auditLog).where(eq(auditLog.id, auditId))).toEqual([]);
+      expect(await storedRows(key, writer.id)).toEqual([]);
+      expect(undeclaredHandled - handledBefore).toBe(attempt);
+    }
   });
 
   it('serves a contributed endpoint through menu-query, and still serves home.notices', async () => {

@@ -11,6 +11,7 @@
 import { isDeepStrictEqual } from 'node:util';
 
 import type { AuditEventType } from '@ap/feature-shared';
+import { replayField, replayTargetsOf } from '../menu-dispatch/replay-targets.js';
 import { createAuditService } from '../core/audit/audit-service.js';
 import type { Tx } from '../../db/tx.js';
 import {
@@ -114,6 +115,11 @@ export function baselineActions(deps: LogDatasetsDeps): MenuActionDeclaration[] 
 
   // ---- baselineDraftCreate ------------------------------------------------------------------------------------
   const baselineDraftCreate: MenuActionDeclaration = {
+    receiptPaths: { targets: ['baselineId'], fixed: ['version'] },
+    replayTargets: (input, receipt) => replayTargetsOf(
+      ['datasets.revision', input.datasetRevisionId],
+      ['datasets.baseline', replayField(receipt, 'baselineId')],
+    ),
     spec: base('baselineDraftCreate', 'none'),
     authorize: (actor, tx) => allowed(actor, tx, DATASET_MANAGE_PERMISSION),
     validate: (input) => validateBaselineInput('baselineDraftCreate', input),
@@ -140,6 +146,8 @@ export function baselineActions(deps: LogDatasetsDeps): MenuActionDeclaration[] 
 
   // ---- baselineUpdateDraft ------------------------------------------------------------------------------------
   const baselineUpdateDraft: MenuActionDeclaration = {
+    receiptPaths: { fixed: ['version'] },
+    replayTargets: (input) => replayTargetsOf(['datasets.baseline', input.id]),
     spec: base('baselineUpdateDraft', 'version'),
     authorize: (actor, tx) => allowed(actor, tx, DATASET_MANAGE_PERMISSION),
     validate: (input) => validateBaselineInput('baselineUpdateDraft', input),
@@ -214,6 +222,11 @@ export function baselineActions(deps: LogDatasetsDeps): MenuActionDeclaration[] 
 
   // ---- baselineApprove ----------------------------------------------------------------------------------------
   const baselineApprove: MenuActionDeclaration = {
+    receiptPaths: { targets: ['supersededBaselineId'], fixed: ['version'] },
+    replayTargets: (input, receipt) => replayTargetsOf(
+      ['datasets.baseline', input.id],
+      ['datasets.baseline', replayField(receipt, 'supersededBaselineId')],
+    ),
     spec: base('baselineApprove', 'version', true),
     authorize: (actor, tx) => allowed(actor, tx, BASELINE_APPROVE_PERMISSION),
     validate: (input) => validateBaselineInput('baselineApprove', input),

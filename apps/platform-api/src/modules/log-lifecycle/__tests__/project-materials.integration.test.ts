@@ -44,9 +44,9 @@ describe.skipIf(!APP_URL || !MIGRATE_URL || !WORKSPACE)('development project mat
     const boot = await app.inject({ method: 'GET', url: '/api/v1/platform/bootstrap', headers: { cookie } });
     return { id, cookie, csrf: boot.json<{ csrfToken: string }>().csrfToken };
   }
-  const act = (who: Person, action: string, input: Record<string, unknown>) => app.inject({
+  const act = (who: Person, action: string, input: Record<string, unknown>, idempotencyKey = randomUUID()) => app.inject({
     method: 'POST', url: '/api/v1/menu-action', headers: { cookie: who.cookie, 'x-csrf-token': who.csrf },
-    payload: { action: `logLifecycle.${action}`, context: {}, input: { projectId, ...input }, idempotencyKey: randomUUID() },
+    payload: { action: `logLifecycle.${action}`, context: {}, input: { projectId, ...input }, idempotencyKey },
   });
   const list = (who: Person = viewer, target = projectId) => app.inject({
     method: 'POST', url: '/api/v1/menu-query', headers: { cookie: who.cookie },
@@ -183,6 +183,21 @@ describe.skipIf(!APP_URL || !MIGRATE_URL || !WORKSPACE)('development project mat
       .rejects.toMatchObject({ code: '23514' });
     expect((await sql("select detail from core.audit_log where event_type = 'lifecycle.project.material_deleted' and subject_id = $1", [projectId])).rows)
       .toContainEqual({ detail: { attachmentId, eventId: expect.any(String) } });
+  });
+
+  it('refuses a saved attach after the file is removed and still replays the deletion', async () => {
+    const attachmentId = await upload();
+    const attachKey = randomUUID();
+    const deleteKey = randomUUID();
+    const attach = () => act(manager, 'projectMaterialAttach', { attachmentIds: [attachmentId] }, attachKey);
+    const remove = () => act(admin, 'projectMaterialDelete', { attachmentId, reason: 'Replaced' }, deleteKey);
+    const added = (await attach()).json();
+    expect(added).toMatchObject({ outcome: 'ok', data: { attachmentIds: [attachmentId] } });
+    expect((await attach()).json()).toMatchObject({ outcome: 'ok', data: added.data, replayed: true });
+    const deleted = (await remove()).json();
+    expect(deleted.outcome).toBe('ok');
+    expect((await attach()).json()).toMatchObject({ outcome: 'not_found', data: null });
+    expect((await remove()).json()).toMatchObject({ outcome: 'ok', data: deleted.data, replayed: true });
   });
 
   it('keeps the list on the snapshot that admitted the viewer', async () => {

@@ -124,17 +124,16 @@ describe.skipIf(!runIntegration)('eqv module (#1645)', () => {
     Number((await sql(`select count(*) from eqv.${table} where ${where}`, params)).rows[0].count);
 
   /** Creates a draft (expectedVersion '0') and returns its layout id. */
-  async function createDraft(who: Person = admin): Promise<string> {
-    const layoutId = newLayoutId();
+  async function createDraft(who: Person = admin, layoutId = newLayoutId()): Promise<string> {
     const answer = await act('eqv.saveDraft', { layoutId, document: layoutFixture(layoutId) }, { who, expectedVersion: '0' });
-    expect(answer.outcome).toBe('ok');
+    expect(answer).toMatchObject({ outcome: 'ok', data: { layoutId } });
     return layoutId;
   }
   /** Draft → published Revision: returns [layoutId, revision]. */
-  async function publishOne(): Promise<[string, string]> {
-    const layoutId = await createDraft();
+  async function publishOne(id?: string): Promise<[string, string]> {
+    const layoutId = await createDraft(admin, id);
     const answer = await act('eqv.publishRevision', { layoutId }, { expectedVersion: '1' });
-    expect(answer.outcome).toBe('ok');
+    expect(answer).toMatchObject({ outcome: 'ok', data: { layoutId } });
     return [layoutId, answer.data.revision as string];
   }
 
@@ -424,8 +423,9 @@ describe.skipIf(!runIntegration)('eqv module (#1645)', () => {
 
   describe('promoteTemplate', () => {
     it('promotes a published Revision to a Template, with the audit row and the source pointer', async () => {
-      const [layoutId, revision] = await publishOne();
-      const templateId = `${TAG}-tpl`;
+      // EQV natural keys accept UUID spelling when the first hex digit is a letter.
+      const [layoutId, revision] = await publishOne(`a${randomUUID().slice(1)}`);
+      const templateId = `a${randomUUID().slice(1)}`;
       const answer = await act('eqv.promoteTemplate', { layoutId, revision, templateId, name: 'My template' });
       expect(answer).toMatchObject({ outcome: 'ok', data: { templateId } });
       const detail = await read('eqv.template', { templateId });

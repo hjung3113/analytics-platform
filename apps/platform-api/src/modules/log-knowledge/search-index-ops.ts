@@ -3,6 +3,7 @@
 // access-management menu behind `knowledge.access.manage` (session-only, Admin through the module bypass): the existing
 // admin-style knowledge capability, so no new capability or menu. Counts only, never an Item id. The requeue is not audited: it changes derived index state only, no source data (a new audit event type would need the cross-package audit registry).
 
+import { noReplayTargets } from '../menu-dispatch/replay-targets.js';
 import type { ActionHandlerResult, MenuActionDeclaration, MenuEndpointDeclaration } from '../menu-dispatch/types.js';
 import type { CheckService } from '../permissions/check-service.js';
 import { ACCESS_MENU_PERMISSION, accessManageAuthorize, accessMenuAuthorize } from './access-actions.js';
@@ -33,6 +34,8 @@ export function searchIndexEndpoints(deps: LogKnowledgeDeps): MenuEndpointDeclar
 
 export function searchIndexActions(deps: { checkService: CheckService }): MenuActionDeclaration[] {
   const requeue: MenuActionDeclaration = {
+    receiptPaths: {},
+    replayTargets: noReplayTargets('Search index maintenance returns only a workspace-wide count.'),
     spec: {
       id: 'logKnowledge.searchIndexRequeue',
       menuId: LOG_KNOWLEDGE_ACCESS_MENU_ID,

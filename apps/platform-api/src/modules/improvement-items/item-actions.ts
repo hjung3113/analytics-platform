@@ -10,6 +10,7 @@
 
 import { randomUUID } from 'node:crypto';
 
+import { replayField, replayTargetsOf } from '../menu-dispatch/replay-targets.js';
 import { createAuditService } from '../core/audit/audit-service.js';
 import type { Tx } from '../../db/tx.js';
 import {
@@ -198,6 +199,8 @@ export function itemActions(deps: ItemActionDeps): MenuActionDeclaration[] {
 
   // ---- create -------------------------------------------------------------------------------------------------
   const itemCreate: MenuActionDeclaration = {
+    receiptPaths: { targets: ['itemId'], fixed: ['version'] },
+    replayTargets: (_input, receipt) => replayTargetsOf(['improvement.item', replayField(receipt, 'itemId')]),
     spec: base('itemCreate', 'none'),
     authorize,
     validate(input) {
@@ -270,6 +273,8 @@ export function itemActions(deps: ItemActionDeps): MenuActionDeclaration[] {
 
   // ---- update -------------------------------------------------------------------------------------------------
   const itemUpdate: MenuActionDeclaration = {
+    receiptPaths: { fixed: ['version'] },
+    replayTargets: (input) => replayTargetsOf(['improvement.item', input.itemId]),
     spec: base('itemUpdate', 'version'),
     authorize,
     validate: (input) => validateItemInput('itemUpdate', input),
@@ -347,6 +352,8 @@ export function itemActions(deps: ItemActionDeps): MenuActionDeclaration[] {
 
   // ---- set status ---------------------------------------------------------------------------------------------
   const itemSetStatus: MenuActionDeclaration = {
+    receiptPaths: { fixed: ['version'] },
+    replayTargets: (input) => replayTargetsOf(['improvement.item', input.itemId]),
     spec: base('itemSetStatus', 'version'),
     authorize,
     validate: (input) => validateItemInput('itemSetStatus', input),
@@ -429,6 +436,8 @@ export function itemActions(deps: ItemActionDeps): MenuActionDeclaration[] {
 
   // ---- reopen -------------------------------------------------------------------------------------------------
   const itemReopen: MenuActionDeclaration = {
+    receiptPaths: { fixed: ['version'] },
+    replayTargets: (input) => replayTargetsOf(['improvement.item', input.itemId]),
     spec: base('itemReopen', 'version'),
     authorize,
     validate: (input) => validateItemInput('itemReopen', input),
@@ -460,6 +469,8 @@ export function itemActions(deps: ItemActionDeps): MenuActionDeclaration[] {
 
   // ---- assign -------------------------------------------------------------------------------------------------
   const itemAssign: MenuActionDeclaration = {
+    receiptPaths: { fixed: ['version'] },
+    replayTargets: (input) => replayTargetsOf(['improvement.item', input.itemId]),
     spec: base('itemAssign', 'version'),
     authorize,
     validate: (input) => validateItemInput('itemAssign', input),
@@ -488,6 +499,8 @@ export function itemActions(deps: ItemActionDeps): MenuActionDeclaration[] {
 
   // ---- link Quest ---------------------------------------------------------------------------------------------
   const itemLinkQuest: MenuActionDeclaration = {
+    receiptPaths: { fixed: ['version'] },
+    replayTargets: (input) => replayTargetsOf(['improvement.item', input.itemId]),
     spec: base('itemLinkQuest', 'version'),
     authorize,
     validate: (input) => validateItemInput('itemLinkQuest', input),

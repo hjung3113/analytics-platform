@@ -3,8 +3,9 @@
 // so a token of an unlinked row never matches a row created later at the same key), audited in the same transaction. The
 // Revision is read through the eqv read service (hash re-checked there); the Hub stores the pointer only.
 import type { Tx } from '../../db/tx.js';
+import { replayField, replayTargetsOf } from '../menu-dispatch/replay-targets.js';
 import { type FieldError, type MenuActionDeclaration, MenuActionInvalidError } from '../menu-dispatch/types.js';
-import { type EqvReadService, eqvReadService } from '../eqv/read-service.js';
+import { type EqvReadService, eqvReadService, replayRevisionKey } from '../eqv/read-service.js';
 import type { CheckService } from '../permissions/check-service.js';
 import { applyAdminModuleBypass } from '../permissions/check-service.js';
 import type { PlatformActor } from '../platform-port/permissions.js';
@@ -46,6 +47,16 @@ export function topViewActions(deps: TopViewActionDeps): MenuActionDeclaration[]
   }
 
   const link: MenuActionDeclaration = {
+    receiptPaths: {
+      targets: ['linkId'],
+      metadata: { version: 'Concurrency token that includes the separately checked Top View link ID.' },
+    },
+    replayTargets: (input, receipt) => replayTargetsOf(
+      ['knowledge.model', input.modelId],
+      ['knowledge.software', input.fromSoftwareId],
+      ['eqv.revision', replayRevisionKey(input.layoutId, input.revision)],
+      ['knowledge.topViewLink', replayField(receipt, 'linkId')],
+    ),
     spec: {
       id: 'logKnowledge.linkTopView',
       menuId: LOG_KNOWLEDGE_MODELS_MENU_ID,
@@ -92,6 +103,8 @@ export function topViewActions(deps: TopViewActionDeps): MenuActionDeclaration[]
   };
 
   const unlink: MenuActionDeclaration = {
+    receiptPaths: { metadata: { linkId: 'Tombstone of the removed pointer under the checked Model and start Software.' } },
+    replayTargets: (input) => replayTargetsOf(['knowledge.model', input.modelId], ['knowledge.software', input.fromSoftwareId]),
     spec: {
       id: 'logKnowledge.unlinkTopView',
       menuId: LOG_KNOWLEDGE_MODELS_MENU_ID,

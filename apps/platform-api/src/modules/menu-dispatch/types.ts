@@ -171,15 +171,32 @@ export interface ActionHandlerContext {
   signal?: AbortSignal;
 }
 
+export type ReplayVisibility = 'visible' | 'missing' | 'forbidden';
+export interface ReplayTarget { kind: string; id: string }
+export type ReplayJudge = (tx: Tx, actor: PlatformActor, id: string) => Promise<ReplayVisibility>;
+
+/** Every string-valued path of an ok answer's data (for example items[].id), classified. */
+export interface ReceiptPaths {
+  /** Paths replayTargets reads and judges. */
+  targets?: readonly string[];
+  /** ID-capable paths that are not judged, each with its reason. */
+  metadata?: Readonly<Record<string, string>>;
+  /** Wire formats that exclude UUID spelling, such as enums, counters, hashes and timestamps. */
+  fixed?: readonly string[];
+}
+
 export interface MenuActionDeclaration {
   spec: ActionDeclarationSpec;
-  /** Current object visibility before returning a matched saved answer; false answers not_found without replaying or rewriting. */
-  canReplay?(tx: Tx, actor: PlatformActor, input: Record<string, unknown>, saved: ActionAnswer): Promise<boolean>;
+  receiptPaths: ReceiptPaths;
+  /** Pure declaration of objects named by the request and receipt data, in judgment order. */
+  replayTargets(input: Record<string, unknown>, receipt: unknown): readonly ReplayTarget[];
   /**
    * Judged before replay, and again on the transaction after the idempotency lock. `input` is the raw request input (not yet
    * validated: read it defensively) for a right that depends on it, e.g. the receiver of a handoff, so a cached replay is judged too.
    */
   authorize(actor: PlatformActor, tx: Tx, input?: Record<string, unknown>): Promise<boolean>;
+  /** Optional preflight visibility deferred until a fingerprint mismatch is known, to preserve the original refusal. */
+  authorizeKeyMismatch?(actor: PlatformActor, tx: Tx, input: Record<string, unknown>): Promise<boolean>;
   /** Value check of `input` (keys are already judged); an empty list means valid. */
   validate(input: Record<string, unknown>): readonly FieldError[];
   /** Required for `concurrency: 'version'`. `null` = the target does not exist (`not_found`). Lock the target here. */
@@ -195,6 +212,7 @@ export interface MenuActionDeclaration {
    * Pre-commit judgment (#3431). When declared, the engine calls it as the LAST statement of the write transaction: after `handle`,
    * its audit rows and the idempotency record. `actor` is re-read from the database on `tx`. `false` answers `forbidden`; a throw of
    * `MenuActionInvalidError` / `MenuActionForbiddenError` answers as it does from `handle`. Either way the transaction rolls back.
+   * A matched replay uses this hook (or `authorize` when absent) with refreshed token and actor state, after judging targets.
    * It states the action's full right as it must hold AFTER the write, so it must not read state the action itself changes.
    */
   authorizeAtCommit?(actor: PlatformActor, tx: Tx, input: Record<string, unknown>): Promise<boolean>;
@@ -218,6 +236,7 @@ export interface MenuPermissionDeclaration {
 export interface MenuDispatchContribution {
   endpoints?: readonly MenuEndpointDeclaration[];
   actions?: readonly MenuActionDeclaration[];
+  replayJudges?: Readonly<Record<string, ReplayJudge>>;
   /** The menu permissions this module's declarations use; a new menu permission is added here, not in `platform-port/permissions.ts`. */
   permissions?: readonly MenuPermissionDeclaration[];
   /**

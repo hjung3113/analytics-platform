@@ -9,6 +9,7 @@
 
 import { createAuditService } from '../core/audit/audit-service.js';
 import type { Tx } from '../../db/tx.js';
+import { replayField, replayTargetsOf } from '../menu-dispatch/replay-targets.js';
 import { type ActionHandlerResult, type FieldError, type MenuActionDeclaration, MenuActionInvalidError } from '../menu-dispatch/types.js';
 import { applyAdminModuleBypass } from '../permissions/check-service.js';
 import { DATASET_MANAGE_MENU_PERMISSION, DATASET_MANAGE_PERMISSION } from './dataset-actions.js';
@@ -23,6 +24,10 @@ export function reviewLabelActions(deps: LogDatasetsDeps): MenuActionDeclaration
   const audit = createAuditService();
 
   const reviewLabelAdd: MenuActionDeclaration = {
+    receiptPaths: { targets: ['labelId'], fixed: ['at'] },
+    replayTargets: (input, receipt) => replayTargetsOf(
+      ['datasets.reviewLabel', JSON.stringify([replayField(receipt, 'labelId'), input.suiteRunId, input.datasetRevisionId, input.ordinal])],
+    ),
     spec: {
       id: 'logDataset.reviewLabelAdd',
       menuId: LOG_DATASETS_MENU_ID,

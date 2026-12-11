@@ -1,4 +1,3 @@
-import { withReplayAccess } from './replay-access.js';
 // The four paged catalog reads of the log knowledge hub as menu-dispatch declarations (#1193,
 // design v0.6 §7.1, ADR-0107). Read right: every active workspace session (`platform:view`, the rule the
 // Home menu uses). The workspace is the session actor's, never a param. A value the endpoint cannot
@@ -12,6 +11,7 @@ import type {
   MenuEndpointDeclaration,
   ParamsJudgment,
 } from '../menu-dispatch/types.js';
+import { knowledgeReplayJudges } from './replay-judges.js';
 import type { LogKnowledgeDeps } from './deps.js';
 import { holdsPlatformPermission } from '../platform-port/permissions.js';
 import { CATALOG_MENU_PERMISSION, CATALOG_PERMISSION, catalogActions } from './catalog-actions.js';
@@ -95,6 +95,7 @@ function declare(
 
 export function logKnowledgeContribution(deps: LogKnowledgeDeps): MenuDispatchContribution {
   return {
+    replayJudges: knowledgeReplayJudges,
     actions: [
       ...catalogActions({ checkService: deps.checkService }),
       ...itemActions({ checkService: deps.checkService }),
@@ -111,7 +112,7 @@ export function logKnowledgeContribution(deps: LogKnowledgeDeps): MenuDispatchCo
       ...accessActions({ checkService: deps.checkService }),
       ...searchIndexActions({ checkService: deps.checkService }),
       ...topViewActions(deps.eqvRead ? { checkService: deps.checkService, eqvRead: deps.eqvRead } : { checkService: deps.checkService }),
-    ].map(withReplayAccess),
+    ],
     permissions: [
       { permission: CATALOG_MENU_PERMISSION, capability: CATALOG_PERMISSION },
       { permission: ITEM_MENU_PERMISSION, capability: ITEM_PERMISSION },

@@ -72,11 +72,41 @@ export async function vfItemIssueTarget(tx: Tx, viewer: Viewer, key: VfItemKey):
   const snapshot = await currentVfReviewSnapshot(tx, viewer, key.requestId);
   const [item] = snapshot ? await vfReviewItemsById(tx, viewer, { requestId: key.requestId, verdictRevision: snapshot.verdictRevision, itemIds: [key.itemId] }) : [];
   if (!item) return null;
-  const { rows } = await tx.execute<{ project_id: string; round_id: string; project_visible: boolean }>(sql`select r.project_id, r.id as round_id,
-      ${projectVisibleSql(viewer, sql`r.project_id`)} as project_visible
+  return vfItemIssueRequestTarget(tx, viewer, key.requestId);
+}
+
+const visibleIssueRequest = (viewer: Viewer, requestId: string) => sql`
     from log_lifecycle.execution_request q
     join log_lifecycle.validation_round r on r.workspace_id = q.workspace_id and r.id = q.round_id
-    where q.workspace_id = ${viewer.workspaceId}::uuid and q.id = ${key.requestId}::uuid and ${requestVisibleSql(viewer, sql`q.id`)}`);
+    where q.workspace_id = ${viewer.workspaceId}::uuid and q.id = ${requestId}::uuid and ${requestVisibleSql(viewer, sql`q.id`)}`;
+
+/** The visible request and Round, independent of the current snapshot. */
+export async function vfItemIssueRequestTarget(tx: Tx, viewer: Viewer, requestId: string) {
+  const { rows } = await tx.execute<{ project_id: string; round_id: string; project_visible: boolean }>(sql`select r.project_id, r.id as round_id,
+      ${projectVisibleSql(viewer, sql`r.project_id`)} as project_visible ${visibleIssueRequest(viewer, requestId)}`);
   const row = rows[0];
   return row ? { projectId: row.project_id, roundId: row.round_id, projectVisible: row.project_visible === true } : null;
+}
+
+/** Judge both ends on one snapshot after taking the first lock of the issue write path. */
+export async function vfItemIssueReplayVisibility(tx: Tx, viewer: Viewer, requestId: string, issueIds: readonly string[]) {
+  const project = await tx.execute(sql`select p.id from log_lifecycle.development_project p
+    where p.workspace_id = ${viewer.workspaceId}::uuid and exists (
+      select 1 ${visibleIssueRequest(viewer, requestId)} and r.project_id = p.id)
+    for update`);
+  if (!project.rows.length) return 'missing';
+  // The current project SW, request Round owner and issue Round owner can differ. A single read judges them
+  // together after the wait, without holding one owner's ACL row while queuing behind another.
+  const { rows } = await tx.execute<{ project_visible: boolean; issues_visible: boolean }>(sql`select
+    ${projectVisibleSql(viewer, sql`r.project_id`)} as project_visible,
+    not exists (select 1 from unnest(${sql.param(issueIds)}::uuid[]) as target(id) where not exists (
+      select 1 from log_lifecycle.validation_issue i
+      where i.workspace_id = q.workspace_id and i.project_id = r.project_id and i.id = target.id
+        and ${issueVisibleSql(viewer, sql`i`)}
+    )) as issues_visible
+    ${visibleIssueRequest(viewer, requestId)}`);
+  const row = rows[0];
+  if (!row) return 'missing';
+  if (!row.project_visible) return 'forbidden';
+  return row.issues_visible ? 'visible' : 'missing';
 }

@@ -233,7 +233,8 @@ describe.skipIf(!APP_URL || !MIGRATE_URL || !WORKSPACE)('human validation issue 
   });
   it('links occurrences and evidence without Source rights and corrects only own text', async () => {
     expect((await act('validationIssueLinkOccurrence', input('validationIssueLinkOccurrence'), linker)).outcome).toBe('ok');
-    expect((await act('validationIssueLinkEvidence', input('validationIssueLinkEvidence'), linker)).outcome).toBe('ok');
+    const linked = await act('validationIssueLinkEvidence', input('validationIssueLinkEvidence'), linker);
+    expect(linked.outcome).toBe('ok');
     expect((await act('validationIssueCorrect')).outcome).toBe('ok');
     const other = await person();
     await grant(other, 'lifecycle.issue.contribute');

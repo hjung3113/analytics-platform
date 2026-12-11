@@ -1,3 +1,4 @@
+import { datasetReplayJudges } from './replay-judges.js';
 import type { MenuDispatchContribution } from '../menu-dispatch/types.js';
 import { comparisonEndpoints } from './comparison-endpoints.js';
 import { BASELINE_APPROVE_MENU_PERMISSION, BASELINE_APPROVE_PERMISSION, baselineActions } from './baseline-actions.js';
@@ -12,6 +13,7 @@ import type { LogDatasetsDeps } from './deps.js';
 export function logDatasetsContribution(deps: LogDatasetsDeps): MenuDispatchContribution {
   return {
     endpoints: [...datasetEndpoints(deps), ...baselineEndpoints(deps), ...suiteEndpoints(deps), ...comparisonEndpoints(deps)],
+    replayJudges: datasetReplayJudges,
     actions: [...datasetActions(deps), ...baselineActions(deps), ...suiteActions(deps), ...reviewLabelActions(deps)],
     permissions: [
       { permission: DATASET_MANAGE_MENU_PERMISSION, capability: DATASET_MANAGE_PERMISSION },

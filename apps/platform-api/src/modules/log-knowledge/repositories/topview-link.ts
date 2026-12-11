@@ -5,7 +5,7 @@ import { and, asc, eq, isNull, sql } from 'drizzle-orm';
 
 import { equipmentModels, modelTopviewLinks, softwareVersions } from '../../../db/schema/knowledge.js';
 import type { Tx } from '../../../db/tx.js';
-import { type Viewer, ref, visibleSoftwareSql } from './access-visibility.js';
+import { type Viewer, ref, visibleModelSql, visibleSoftwareSql } from './access-visibility.js';
 
 export interface TopViewSoftware {
   id: string;
@@ -33,6 +33,16 @@ export async function visibleModelSoftware(tx: Tx, viewer: Viewer, modelId: stri
   return rows;
 }
 
+const visibleStartSoftware = (viewer: Viewer) => sql`(${modelTopviewLinks.fromSoftwareId} is null
+  or ${visibleSoftwareSql(viewer, ref(modelTopviewLinks.fromSoftwareId))})`;
+
+export async function topViewLinkVisible(tx: Tx, viewer: Viewer, id: string): Promise<boolean> {
+  const l = modelTopviewLinks;
+  const [row] = await tx.select({ id: l.id }).from(l)
+    .where(and(eq(l.workspaceId, viewer.workspaceId), eq(l.id, id), visibleModelSql(viewer, ref(l.modelId)), visibleStartSoftware(viewer)));
+  return !!row;
+}
+
 /** The model's pointers whose start SW (when set) the viewer may see: a hidden SW leaves no id, version or row here. */
 export async function listModelLinks(tx: Tx, viewer: Viewer, modelId: string): Promise<TopViewLinkRow[]> {
   const l = modelTopviewLinks;
@@ -48,7 +58,7 @@ export async function listModelLinks(tx: Tx, viewer: Viewer, modelId: string): P
     })
     .from(l)
     .leftJoin(softwareVersions, and(eq(softwareVersions.workspaceId, l.workspaceId), eq(softwareVersions.id, l.fromSoftwareId)))
-    .where(and(eq(l.workspaceId, viewer.workspaceId), eq(l.modelId, modelId), sql`(${l.fromSoftwareId} is null or ${visibleSoftwareSql(viewer, ref(softwareVersions.id))})`))
+    .where(and(eq(l.workspaceId, viewer.workspaceId), eq(l.modelId, modelId), visibleStartSoftware(viewer)))
     .orderBy(asc(softwareVersions.releaseOrder), asc(l.id));
   return rows;
 }
