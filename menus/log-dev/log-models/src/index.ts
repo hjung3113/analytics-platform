@@ -23,7 +23,7 @@ export const manifests: MenuEntry[] = [
   {
     id: 'log-model-project', parent: 'log-models', navHidden: true, group: groupId('logModels'), label: { ko: '개발 건 상세', en: 'Development project detail' },
     description: { ko: '모델 개발 단계·Round·변경 이력', en: 'Model development stages, rounds and change history' }, path: '/log/models/:projectId', icon: Cpu, permission: 'platform:view', requiresScope: false, pageType: 'management',
-    context: contextCapabilities(), features: NO_FEATURES, pageKeys: roundPageKeys,
+    context: contextCapabilities(), features: NO_FEATURES, pageKeys: [...roundPageKeys, 'stage'],
     component: lazy(() => import('./pages/LifecyclePage')),
   },
   {

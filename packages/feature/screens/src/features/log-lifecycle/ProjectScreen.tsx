@@ -10,12 +10,13 @@ import { RoundFrame } from './RoundScreen';
 import { RequestRegister } from './RequestsScreen';
 import { projectText, sharedText, workspaceText } from './messages';
 import { WorkspaceStages } from './WorkspaceStages';
-import { workspaceStages, type WorkspaceStage, type workspaceNext } from './workspace-stages';
+import { isWorkspaceStage, workspaceStages, type WorkspaceStage, type workspaceNext } from './workspace-stages';
 import type { PreviewWorkspaceEvidence } from './WorkspaceValidation';
 import { WorkspaceSendPanel, type WorkspaceSendSlots } from './WorkspaceSendPanel';
 
 const panelAddress = {
-  view: undefined, request: undefined, attempt: undefined, rule: undefined, issue: undefined, vfItem: undefined,
+  view: undefined, requestsPage: undefined, rulesPage: undefined, result: undefined, required: undefined, sort: undefined,
+  request: undefined, attempt: undefined, rule: undefined, issue: undefined, vfItem: undefined,
   sourceFocus: undefined, sourceDrawer: undefined, sourceTab: undefined, diagnosticRule: undefined, diagnostic: undefined,
   sourceLogType: undefined, sourceModule: undefined, sourceEvent: undefined, sourceContextKey: undefined, sourceContextValue: undefined, sourceText: undefined,
 };
@@ -71,7 +72,7 @@ function ProjectWorkspace(props: ProjectProps & { files?: WorkspaceSlots }) {
           <Button ref={returnFocus} variant="outline" size="toolbar" onClick={() => setManage(true)}>{tx(projectText.manage)}</Button>
         </div>}
         <TabsContent value="rounds" forceMount hidden={history || !data}>
-          <WorkspaceBody {...props} workspace={history ? null : data} refreshing={!history && !data && query.refreshing === true} {...(files ? { files } : {})} />
+          <WorkspaceBody {...props} data={data} visible={!history} {...(files ? { files } : {})} />
         </TabsContent>
         {data && <TabsContent value="history"><Section title={tx(projectText.historyTitle)}><ReadView query={events}>{result => <>{ui.timeline(result.rows, projectId)}<Pager page={page} total={result.total} onChange={setPage} /></>}</ReadView></Section></TabsContent>}
       </Tabs>}
@@ -80,24 +81,31 @@ function ProjectWorkspace(props: ProjectProps & { files?: WorkspaceSlots }) {
   });
 }
 
-function WorkspaceBody({ workspace, refreshing, files, ...props }: ProjectProps & { workspace: RoundWorkspace | null; refreshing: boolean; files?: WorkspaceSlots }) {
+function WorkspaceBody({ data, visible, files, ...props }: ProjectProps & { data: RoundWorkspace | null; visible: boolean; files?: WorkspaceSlots }) {
+  const workspace = visible ? data : null;
   const { lang, tx } = useHostText();
   const navigate = useLifecycleNavigate();
   const project = workspace?.project;
   const rounds = workspace?.rounds ?? [];
-  // A protected refresh hides the panels but preserves the Round's in-flight write owners.
-  const [heldWorkspace, setHeldWorkspace] = useState(workspace);
-  const panelWorkspace = workspace ?? (refreshing ? heldWorkspace : null);
-  if (panelWorkspace !== heldWorkspace) setHeldWorkspace(panelWorkspace);
+  // ProjectWorkspace unmounts this owner when admission ends. While refreshing, retain its Round without exposing its data.
+  const [heldWorkspace, setHeldWorkspace] = useState(data);
+  if (data && data !== heldWorkspace) setHeldWorkspace(data);
+  const panelWorkspace = data ?? heldWorkspace;
   const stages = panelWorkspace ? workspaceStages(panelWorkspace) : null;
   const open = stages?.open;
   const [selection, setSelection] = useState('');
-  const [panel, setPanel] = useState<WorkspaceStage | null>(null);
+  const [stageValue, setStageValue] = usePageValue(props, 'stage', '');
   const [gateRound, setGateRound] = useState<string | null>(null);
-  let addressStage: WorkspaceStage | undefined;
-  if (props.state?.view === 'vf-review' || props.state?.view === 'gate') addressStage = 'review';
-  else if (props.state?.view) addressStage = 'validate';
-  const selectedStage = panel ?? addressStage ?? stages?.next ?? 'materials';
+  const view = props.state?.view;
+  const reviewView = view === 'vf-review' || view === 'verify' || view === 'gate';
+  let selectedStage = stages?.next ?? 'materials';
+  if (isWorkspaceStage(stageValue)) selectedStage = stageValue;
+  else if (view) selectedStage = reviewView ? 'review' : 'validate';
+  const roundMode = selectedStage === 'review' ? 'review' : 'validate';
+  const setRoundState: ScreenProps['setState'] = props.setState && ((patch, options) => {
+    // Navigation from a default or inferred stage makes its owner explicit in the same history entry.
+    props.setState?.(Object.hasOwn(patch, 'view') ? { ...patch, stage: roundMode } : patch, options);
+  });
   const formatCount = files?.formatCount ?? ((value: number) => new Intl.NumberFormat(lang).format(value));
   const [register, setRegister] = useState(false);
   const materials = useRef<HTMLElement>(null);
@@ -105,11 +113,12 @@ function WorkspaceBody({ workspace, refreshing, files, ...props }: ProjectProps 
   const selected = rounds.find(round => round.id === selection) ?? rounds[0];
   const round = (id: string, view?: 'history' | 'vf-review' | 'gate') => navigate('round', props.projectId, id, view ? { view } : undefined);
   function selectStage(stage: WorkspaceStage, options?: { gate: boolean }) {
-    pageMove(props, panelAddress, () => {
-      setPanel(stage);
-      setGateRound(options?.gate ? open?.id ?? null : null);
+    pageMove(props, { ...panelAddress, stage, view: options?.gate ? 'gate' : undefined }, () => {
       if (stage === 'materials') materials.current?.focus();
       if (stage === 'logs') logs.current?.focus();
+    }, () => {
+      setStageValue(stage);
+      setGateRound(options?.gate ? open?.id ?? null : null);
     });
   }
   function next(kind: ReturnType<typeof workspaceNext>['kind']) {
@@ -123,18 +132,24 @@ function WorkspaceBody({ workspace, refreshing, files, ...props }: ProjectProps 
       case 'send': selectStage('send'); break;
     }
   }
+  const showSend = !!workspace && selectedStage === 'send';
   const stage = project && Object.hasOwn(STAGE_TEXT, project.stage) ? STAGE_TEXT[project.stage] : undefined;
   return <div className="grid min-w-0 gap-3">
     {workspace && <WorkspaceStages workspace={workspace} rights={{ canRound: props.canRound, canGate: props.canGate === true, canReview: props.canReview === true }} selected={selectedStage} onStage={selectStage} onSelect={next} />}
-    {panelWorkspace && (selectedStage === 'validate' || selectedStage === 'review' || selectedStage === 'send') &&
+    {panelWorkspace && (selectedStage === 'validate' || selectedStage === 'review') &&
       <section hidden={!workspace} className="grid min-w-0 gap-3 rounded-md border border-border-subtle bg-surface-card p-4">
         <h2 className="text-sm font-semibold">{tx(workspaceText[selectedStage])}</h2>
         {!open && <p className="text-sm text-text-secondary">{tx(workspaceText.noRound)}</p>}
-        {open && selectedStage === 'send' && <WorkspaceSendPanel key={open.id} api={props.api} round={open} project={panelWorkspace.project} suspended={!workspace}
-          canRound={props.canRound} slots={files?.resultSend} formatCount={formatCount} />}
-        {open && selectedStage !== 'send' && <RoundFrame key={`${open.id}:${selectedStage}`} {...props} roundId={open.id}
+        {open && <RoundFrame key={`${open.id}:${roundMode}`} {...props} {...(setRoundState ? { setState: setRoundState } : {})} roundId={open.id}
           projectQuery={{ status: 'done', data: panelWorkspace.project, retry: () => undefined }}
-          workspaceRound={{ mode: selectedStage, round: open, formatCount, suspended: !workspace, gateRequested: gateRound === open.id, onGateClose: () => setGateRound(null), previewEvidence: files?.previewEvidence }} />}
+          workspaceRound={{ mode: roundMode, round: open, formatCount, suspended: !workspace, gateRequested: gateRound === open.id, onGateClose: () => setGateRound(null), previewEvidence: files?.previewEvidence }} />}
+      </section>}
+    {panelWorkspace && (open || showSend) &&
+      <section hidden={!showSend} className="grid min-w-0 gap-3 rounded-md border border-border-subtle bg-surface-card p-4">
+        {showSend && <h2 className="text-sm font-semibold">{tx(workspaceText.send)}</h2>}
+        {open ? <WorkspaceSendPanel key={open.id} api={props.api} round={open} project={panelWorkspace.project} suspended={!showSend}
+          canRound={props.canRound} slots={files?.resultSend} formatCount={formatCount} />
+          : <p className="text-sm text-text-secondary">{tx(workspaceText.noRound)}</p>}
       </section>}
     <div className="grid min-w-0 items-stretch grid-cols-2 gap-3">
       {project && <section className="grid min-w-0 content-start gap-2 rounded-md border border-border-subtle bg-surface-card p-3">

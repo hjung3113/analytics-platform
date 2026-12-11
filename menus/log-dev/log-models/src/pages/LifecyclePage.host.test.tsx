@@ -3,7 +3,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Cpu } from 'lucide-react';
-import { createRegistry, I18nProvider, PlatformProvider, useI18n } from '@ap/kernel';
+import { createRegistry, I18nProvider, PlatformProvider, useI18n, usePlatform } from '@ap/kernel';
 import { memoryStorage, settleQueries, testAdapter, testSession, ToastProbe } from '@ap/kernel/testing';
 import { stubCompactTableGeometry } from '@ap/components/testing';
 import { richContentPlainText, DetailPanelSlotProvider, useDetailPanelSlotHost } from '@ap/ui';
@@ -2124,22 +2124,23 @@ describe('workspace project lifetime and evidence', () => {
 });
 
 async function workspaceSend() {
+  let openRoundId = ID;
   let resultSent: NonNullable<RoundWorkspace['rounds'][number]['resultSent']> | null = null;
   const t = mount('', 0, 'project', q => q.endpoint === 'logLifecycle.roundWorkspace' ? ok({
-    project: { ...project, softwareLabel: null }, materials: { rows: [] },
-    rounds: [{ id: ID, seq: 3, stage: 'alpha', status: 'open', sampleCount: 0, validation: null, gateDecision: null,
-      latestRequestCreatedAt: null, latestAttempt: null, roundLogFiles: { roundId: ID, seq: 3, rows: [] },
+    project: { ...project, openRound: { id: openRoundId, seq: 3 }, softwareLabel: null }, materials: { rows: [] },
+    rounds: [{ id: openRoundId, seq: 3, stage: 'alpha', status: 'open', sampleCount: 0, validation: null, gateDecision: null,
+      latestRequestCreatedAt: null, latestAttempt: null, roundLogFiles: { roundId: openRoundId, seq: 3, rows: [] },
       latestOpinions: [], vfSnapshot: null, failureCount: 0, ruleChanges: null, resultSent }],
-  } satisfies RoundWorkspace) : undefined);
+  } satisfies RoundWorkspace) : q.endpoint === 'logLifecycle.roundDetail' && q.params.roundId === B ? ok({ ...round, id: B }) : undefined);
   await waitFor(() => expect(button('결과 보내기')).toBeTruthy());
   click(button('결과 보내기'));
-  await waitFor(() => expect(button('보냄').disabled).toBe(false));
+  await waitFor(() => expect(button('보냄 기록').disabled).toBe(false));
   change('form input', '합성 검증팀');
-  click(button('보냄'));
+  click(button('보냄 기록'));
   await waitFor(() => expect(t.sent[0]?.request).toMatchObject({
     action: 'logLifecycle.roundResultSend', input: { roundId: ID, recipient: '합성 검증팀' },
   }));
-  return { ...t, record: () => { resultSent = { at: AT, recipient: '합성 검증팀', actorId: ID }; } };
+  return { ...t, replaceRound: () => { openRoundId = B; }, record: () => { resultSent = { at: AT, recipient: '합성 검증팀', actorId: ID }; } };
 }
 
 it('refreshes the stage Round receipt after sending from the workspace', async () => {
@@ -2155,10 +2156,127 @@ it('rechecks an uncertain send with the original action key after refresh', asyn
   const t = await workspaceSend();
   await act(async () => { t.sent[0]?.resolve({ outcome: 'unknown', data: null, fieldErrors: [], replayed: false, version: null, correlationId: 'uncertain' }); });
   await waitFor(() => expect(button('같은 요청 다시 확인').disabled).toBe(false));
-  expect(button('보냄').disabled).toBe(true);
+  expect(button('보냄 기록').disabled).toBe(true);
   click(button('같은 요청 다시 확인'));
   await waitFor(() => expect(t.sent[1]?.request).toEqual(t.sent[0]?.request));
   t.record();
   await act(async () => { t.sent[1]?.resolve({ outcome: 'ok', data: { roundId: ID }, fieldErrors: [], replayed: true, version: null, correlationId: 'sent' }); });
   await waitFor(() => expect([...document.querySelectorAll('[role="status"]')].some(node => /^보냄 · .+ · 합성 검증팀$/.test(node.textContent ?? ''))).toBe(true));
+});
+
+it('keeps a pending send and its same-key retry across stage and History switches', async () => {
+  const t = await workspaceSend();
+  click(button('자동 검증'));
+  activateRoundTab('이력');
+  expect(query().get('tab')).toBe('history');
+  activateRoundTab('작업 공간');
+  click(button('결과 보내기'));
+  await waitFor(() => {
+    expect(button('보냄 기록').disabled).toBe(true);
+    expect(button('보냄 기록').getAttribute('aria-busy')).toBe('true');
+  });
+  click(button('보냄 기록'));
+  expect(t.sent).toHaveLength(1);
+  await act(async () => { t.sent[0]?.resolve({ outcome: 'unknown', data: null, fieldErrors: [], replayed: false, version: null, correlationId: 'uncertain' }); });
+  await waitFor(() => expect(button('같은 요청 다시 확인').disabled).toBe(false));
+  click(button('검수'));
+  click(button('결과 보내기'));
+  await waitFor(() => expect(button('같은 요청 다시 확인').disabled).toBe(false));
+  click(button('같은 요청 다시 확인'));
+  await waitFor(() => expect(t.sent[1]?.request).toEqual(t.sent[0]?.request));
+  t.replaceRound();
+  await act(async () => { t.sent[1]?.resolve({ outcome: 'unknown', data: null, fieldErrors: [], replayed: true, version: null, correlationId: 'uncertain' }); });
+  await waitFor(() => expect(button('보냄 기록').disabled).toBe(false));
+  expect(text('같은 요청 다시 확인')).toBe(false);
+  change('form input', '새 차수 검증팀');
+  click(button('보냄 기록'));
+  await waitFor(() => expect(t.sent[2]?.request.input).toEqual({ roundId: B, recipient: '새 차수 검증팀' }));
+});
+
+it('restores the selected stage and source record through history and a freshly mounted copied URL', async () => {
+  setRoundSourceView(function SourceProbe() {
+    const { pageParam, setPage } = usePlatform();
+    return pageParam('sourceDrawer') === 'record'
+      ? <div role="dialog">{pageParam('sourceFocus')}</div>
+      : <button type="button" onClick={() => setPage({ sourceFocus: '2:7', sourceDrawer: 'record' })}>Open synthetic source record</button>;
+  });
+  function expectRecord() {
+    expect(button('자동 검증').getAttribute('aria-pressed')).toBe('true');
+    expect(button('원본').getAttribute('aria-pressed')).toBe('true');
+    expect(document.querySelector('[role="dialog"]')?.textContent).toBe('2:7');
+  }
+  try {
+    mount('', 1, 'project');
+    await waitFor(() => expect(button('자동 검증')).toBeTruthy());
+    click(button('자동 검증'));
+    await waitFor(() => expect(button('원본')).toBeTruthy());
+    click(button('원본'));
+    click(button('Open synthetic source record'));
+    await waitFor(expectRecord);
+    expect(query().get('stage')).toBe('validate');
+    const copied = query();
+    copied.delete('v');
+    click(button('결과 보내기'));
+    expect(query().get('stage')).toBe('send');
+    expect(query().has('sourceFocus')).toBe(false);
+    async function traverse(direction: 'back' | 'forward') {
+      await act(async () => {
+        const arrived = new Promise<void>(resolve => window.addEventListener('popstate', () => resolve(), { once: true }));
+        window.history[direction]();
+        await arrived;
+      });
+    }
+    await traverse('back');
+    await waitFor(expectRecord);
+    await traverse('forward');
+    await waitFor(() => expect(button('결과 보내기').getAttribute('aria-pressed')).toBe('true'));
+    act(() => root.unmount());
+    root = createRoot(container);
+    mount('&' + copied.toString(), 1, 'project');
+    await waitFor(expectRecord);
+  } finally {
+    setRoundSourceView(null);
+  }
+});
+
+it.each([
+  ['source', '자동 검증', '원본'], ['diagnostics', '자동 검증', '진단'], ['results', '자동 검증', '결과·결함'],
+  ['vf-review', '검수', '로그 검증 항목'], ['verify', '검수', '결과·결함'],
+  ['verify&stage=validate', '자동 검증', '결과·결함'],
+])('restores the owning stage from a copied %s address', async (view, stage, tab) => {
+  mount('&view=' + view, 1, 'project');
+  await waitFor(() => {
+    expect(button(stage).getAttribute('aria-pressed')).toBe('true');
+    expect(button(tab).getAttribute('aria-pressed')).toBe('true');
+  });
+});
+
+it('restores the rule opened from VF under the review stage', async () => {
+  const ruleId = rules[1]!.id;
+  const item = { itemId: 'VF-001', itemKind: 'single', reviewKind: 'defect_candidate', reviewState: 'hold' };
+  const read: NonNullable<typeof extraRead> = q => {
+    if (q.endpoint !== 'logLifecycle.vfReviewItems') return undefined;
+    const selected = q.params.itemId ? { ...item, evidenceRefs: [], ruleResultIds: [ruleId], decisions: [] } : null;
+    return ok({ verdictRevision: 'synthetic', counts: { all: 1, pending: 0, stale: 0, hold: 1, missing: 0 },
+      rows: [item], nextCursor: null, selected, followups: { updateNeeded: false } });
+  };
+  function expectRule() {
+    expect(button('검수').getAttribute('aria-pressed')).toBe('true');
+    expect(button('결과·결함').getAttribute('aria-pressed')).toBe('true');
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain('규칙 상세');
+    expect(query().get('rule')).toBe(ruleId);
+  }
+  mount('&view=vf-review', 1, 'project', read);
+  await waitFor(() => expect(button('VF-001')).toBeTruthy());
+  click(button('VF-001'));
+  await waitFor(() => expect(button('규칙 결과 열기')).toBeTruthy());
+  click(button('규칙 결과 열기'));
+  await waitFor(expectRule);
+  expect(query().get('stage')).toBe('review');
+  const copied = query();
+  copied.delete('v');
+  act(() => root.unmount());
+  root = createRoot(container);
+  mount('&' + copied.toString(), 1, 'project', read);
+  await waitFor(expectRule);
 });

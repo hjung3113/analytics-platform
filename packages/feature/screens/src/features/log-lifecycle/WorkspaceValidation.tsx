@@ -1,6 +1,7 @@
 import { useRef, useState, type ReactNode, type RefObject } from 'react';
 import { Button, FieldList, FieldRow } from '@ap/ui';
 import { FeatureTimestamp } from '../../components/FeatureTimestamp';
+import { useHostIds } from '../../lib/host/host-seam';
 import { useHostText } from '../../lib/host/host-text';
 import { type OpinionEvidence, type Page, type RoundDetail, type RoundWorkspace, type RuleResult, type ScreenProps } from './contracts';
 import { RuleEvidence } from './EvidenceRows';
@@ -8,7 +9,7 @@ import { OpinionCell, OpinionHistory } from './Opinions';
 import { LIFECYCLE_PAGE_SIZE, Pager, ReadView, StateBadge } from './presentation';
 import { projectText, sharedText, workspaceText as text } from './messages';
 import { roundText } from './Round.messages';
-import { vfText } from './VfReview.messages';
+import type { decisiveReference } from './RoundExecution';
 
 type FileRow = RoundWorkspace['rounds'][number]['roundLogFiles']['rows'][number];
 export type PreviewWorkspaceEvidence = (roundId: string, file: FileRow, line: number, opener: RefObject<HTMLElement | null>, onClose: () => void) => ReactNode;
@@ -16,13 +17,14 @@ export type PreviewWorkspaceEvidence = (roundId: string, file: FileRow, line: nu
 type Detail = { kind: 'opinion'; key: string } | { kind: 'rule'; rule: RuleResult } |
   { kind: 'archive'; file: FileRow; line: number } | { kind: 'excerpt'; ruleId: string; index: number } | { kind: 'location'; evidence: OpinionEvidence[] };
 
-export function WorkspaceValidation({ api, ui, round, summary, formatCount, onOpenSource, excerpt, previewEvidence }: Pick<ScreenProps, 'api' | 'ui'> & {
-  round: RoundDetail; summary: RoundWorkspace['rounds'][number]; formatCount(value: number): string;
+export function WorkspaceValidation({ api, ui, round, summary, completed, formatCount, onOpenSource, excerpt, previewEvidence }: Pick<ScreenProps, 'api' | 'ui'> & {
+  round: RoundDetail; summary: RoundWorkspace['rounds'][number]; completed: ReturnType<typeof decisiveReference>; formatCount(value: number): string;
   onOpenSource(order: number, line: number): void;
   excerpt(id: string, index: number, onClose: () => void): ReactNode;
   previewEvidence?: PreviewWorkspaceEvidence | undefined;
 }) {
   const { tx } = useHostText();
+  const { shortUuidsIn } = useHostIds();
   const { latestAttempt: attempt, latestOpinions, vfSnapshot: snapshot } = summary;
   const [page, setPage] = useState(0);
   const opener = useRef<HTMLElement | null>(null);
@@ -30,36 +32,36 @@ export function WorkspaceValidation({ api, ui, round, summary, formatCount, onOp
   const active = summary.validation === 'queued' || summary.validation === 'claimed';
   const execution = active ? summary.validation : attempt?.outcome;
   const rules = api.useRead<Page<RuleResult>>('ruleResults', {
-    attemptId: attempt?.id, page, pageSize: LIFECYCLE_PAGE_SIZE, sorting: [{ id: 'ruleId', desc: false }], results: ['FAIL'],
-  }, !!attempt);
+    attemptId: completed?.attemptId, page, pageSize: LIFECYCLE_PAGE_SIZE, sorting: [{ id: 'ruleId', desc: false }], results: ['FAIL'],
+  }, !!completed);
   const unknown = tx(text.unknownWorker);
   const close = () => setDetail(null);
 
   return <div className="grid min-w-0 gap-3">
     <FieldList>
       <FieldRow label={tx(sharedText.latestExecution)}><StateBadge value={execution ?? 'none'} /></FieldRow>
-      <FieldRow label={tx(projectText.colVerdict)}><StateBadge value={summary.latestCompletedVerdict ?? attempt?.verdict ?? 'none'} /></FieldRow>
+      <FieldRow label={tx(projectText.colVerdict)}><StateBadge value={completed?.verdict ?? 'none'} /></FieldRow>
       <FieldRow label={tx(text.workerKind)}>{attempt?.workerKind?.trim() || unknown}</FieldRow>
       <FieldRow label={tx(text.workerName)}>{attempt?.workerName?.trim() || unknown}</FieldRow>
       <FieldRow label={tx(text.workerVersion)}>{attempt?.executorVersion?.trim() || unknown}</FieldRow>
       <FieldRow label={tx(text.runWindow)}>{attempt && execution !== 'queued' ? <><FeatureTimestamp at={attempt.startedAt} notation="summary" />{attempt.endedAt && <> · <FeatureTimestamp at={attempt.endedAt} notation="summary" /></>}</> : <FeatureTimestamp at={summary.latestRequestCreatedAt} notation="summary" />}</FieldRow>
       <FieldRow label={tx(text.latestOpinions)}>{attempt && latestOpinions.length ?
         <ul className="grid gap-1">{latestOpinions.map(opinion => <li key={opinion.itemKey} className="flex flex-wrap items-center gap-2">
-          <span className="break-all font-mono text-xs">{opinion.itemKey}</span>
+          <span className="break-all font-mono text-xs">{shortUuidsIn(opinion.itemKey)}</span>
           <OpinionCell itemKey={opinion.itemKey} opinion={opinion} onOpen={() => setDetail({ kind: 'opinion', key: opinion.itemKey })} />
         </li>)}</ul> : tx(roundText.noOpinion)}</FieldRow>
       {snapshot ? <>
         <FieldRow label={tx(text.items)}>{formatCount(snapshot.itemCount)}</FieldRow>
         <FieldRow label={tx(text.pending)}>{formatCount(snapshot.pendingCount)}</FieldRow>
         <FieldRow label={tx(text.snapshotAt)}><FeatureTimestamp at={snapshot.recordedAt} notation="summary" /></FieldRow>
-      </> : <FieldRow label={tx(text.snapshot)}>{tx(vfText.noSnapshot)}</FieldRow>}
+      </> : <FieldRow label={tx(text.snapshot)}>{tx(text.noSnapshot)}</FieldRow>}
     </FieldList>
-    {attempt && <ReadView query={rules}>{data => data.rows.length ? ui.table({
+    {completed && <ReadView query={rules}>{data => data.rows.length ? ui.table({
       title: tx(text.failedRules), compact: true, rows: data.rows, preferenceKey: 'log-workspace-failures',
       pagination: data.total > LIFECYCLE_PAGE_SIZE ? <Pager page={page} total={data.total} onChange={setPage} /> : null,
       columns: [
         { id: 'rule', header: tx(roundText.colRuleDetail), sortable: false, cell: rule =>
-          <Button variant="link" size="toolbar" className="h-auto whitespace-normal break-keep text-left" onClick={event => { opener.current = event.currentTarget; setDetail({ kind: 'rule', rule }); }}>{rule.ruleId} · {rule.expected ?? tx(sharedText.none)}</Button> },
+          <Button variant="link" size="toolbar" className="h-auto whitespace-normal break-keep text-left" onClick={event => { opener.current = event.currentTarget; setDetail({ kind: 'rule', rule }); }}>{shortUuidsIn(rule.ruleId)} · {rule.expected ?? tx(sharedText.none)}</Button> },
         { id: 'result', header: tx(roundText.colResult), sortable: false, cell: rule => <StateBadge value={rule.result} /> },
         { id: 'files', header: tx(text.exportFile), sortable: false, cell: rule => {
           const locations = new Map(rule.evidence.map(evidence => [`${evidence.fileRef}:${evidence.line}:${evidence.fileSha256}`, evidence]));
@@ -73,8 +75,8 @@ export function WorkspaceValidation({ api, ui, round, summary, formatCount, onOp
           })}</ul>;
         } },
       ],
-    }) : attempt.outcome === 'succeeded' && <p className="text-sm text-text-secondary">{tx(text.clean)}</p>}</ReadView>}
-    {detail?.kind === 'rule' && ui.drawer({ title: tx(roundText.ruleDetailTitle), subtitle: detail.rule.ruleId, returnFocusRef: opener, requestClose: close,
+    }) : <p className="text-sm text-text-secondary">{tx(text.clean)}</p>}</ReadView>}
+    {detail?.kind === 'rule' && ui.drawer({ title: tx(roundText.ruleDetailTitle), subtitle: shortUuidsIn(detail.rule.ruleId), returnFocusRef: opener, requestClose: close,
       body: <RuleEvidence api={api} round={round} rule={detail.rule} onOpenSource={onOpenSource}
         onExcerpt={index => setDetail({ kind: 'excerpt', ruleId: detail.rule.id, index })} />,
     })}

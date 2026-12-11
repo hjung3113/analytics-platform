@@ -11,7 +11,7 @@ import { LifecycleForm } from './forms';
 import { Attempts, QueueWindow, RequestRegister, engineProfileLabel } from './RequestsScreen';
 import { Choice, Disclosure, GateBadge, hasPageNavigation, LIFECYCLE_PAGE_SIZE, Pager, ReadView, Section, StateBadge } from './presentation';
 import { pageMove, usePageValue } from './usePageValue';
-import { useRoundExecution } from './RoundExecution';
+import { decisiveReference, useRoundExecution } from './RoundExecution';
 import { RuleEvidence } from './EvidenceRows';
 import { EvidenceExcerptDrawer, EvidenceExcerptText } from './EvidenceExcerptDrawer';
 import { Diagnostics } from './Diagnostics';
@@ -147,8 +147,8 @@ export function RoundFrame(props: ScreenProps & { roundId: string; projectId: st
   const { tx } = useHostText();
   const round = props.api.useRead<RoundDetail>('roundDetail', { roundId: props.roundId });
   const project = props.projectQuery.data;
-  const [localGateOpen, setLocalGateOpen] = useState(props.state?.view === 'gate');
-  const gateOpen = localGateOpen || props.workspaceRound?.gateRequested === true;
+  const [localGateOpen, setLocalGateOpen] = useState(!props.workspaceRound && props.state?.view === 'gate');
+  const gateOpen = localGateOpen || (!!props.workspaceRound && props.state?.view === 'gate') || props.workspaceRound?.gateRequested === true;
   const setGateOpen = (value: boolean) => {
     setLocalGateOpen(value);
     if (!value) props.workspaceRound?.onGateClose();
@@ -158,7 +158,7 @@ export function RoundFrame(props: ScreenProps & { roundId: string; projectId: st
   const defaultView = props.workspaceRound ? workspaceView : 'verify';
   const [pageView, setPageView] = usePageValue(props, 'view', defaultView, []);
   const [vfItem, setVfItem] = usePageValue(props, 'vfItem', '', []);
-  const pageTab = pageView === 'gate' ? 'verify' : pageView;
+  const pageTab = pageView === 'gate' || (props.workspaceRound && pageView === 'results') ? 'verify' : pageView;
   const view = vfItem && props.state?.request && props.state.attempt ? 'vf-review' : pageTab;
   const setView = (next: string) => {
     if (vfItem && next !== 'vf-review' && props.setState) {
@@ -363,6 +363,7 @@ function RoundWorkbench(props: ScreenProps & { round: RoundDetail; project: Roun
       resolveVfReport={props.resolveVfReport}
       onItem={openVfItem} onOpenRule={openVfRule} onOpenIssue={openVfIssue} onIssueChanged={onIssueChanged} onAnswer={reportVfTab} onWithdraw={vfAccess.withdraw} />;
   if (workspace?.suspended) return null;
+  const completed = workspace && view === 'workspace-validation' ? decisiveReference(r) : null;
   const navigation = [
     ['verify', roundText.tabVerify], ['diagnostics', diagnosticMessages.diagnostics], ['discussion', roundText.tabDiscussion],
     ['source', roundText.tabSource], ['history', roundText.tabHistory],
@@ -389,10 +390,10 @@ function RoundWorkbench(props: ScreenProps & { round: RoundDetail; project: Roun
         {navigation.map(([id, label]) => <Button key={id} size="toolbar" variant="ghost" aria-pressed={view === id} onClick={() => setView(id)}>{tx(label)}</Button>)}
         {workspace.mode === 'review' && canShowGate && <Button variant="secondary" size="toolbar" onClick={event => {
           returnFocusRef.current = event.currentTarget;
-          pageMove(props, { issue: undefined, vfItem: undefined }, () => setGateOpen(true));
+          pageMove(props, { view: 'gate', issue: undefined, vfItem: undefined }, () => {}, () => setGateOpen(true));
         }}>{tx(roundText.gateDecision)}</Button>}
       </div>
-      {view === 'workspace-validation' && <WorkspaceValidation key={workspace.round.latestAttempt?.id} api={api} ui={ui} round={r} summary={workspace.round}
+      {view === 'workspace-validation' && <WorkspaceValidation key={JSON.stringify([workspace.round.latestAttempt?.id, completed?.attemptId])} api={api} ui={ui} round={r} summary={workspace.round} completed={completed}
         formatCount={workspace.formatCount} onOpenSource={openSource} previewEvidence={workspace.previewEvidence}
         excerpt={(id, index, onClose) => <Excerpt api={api} ui={ui} ruleResultId={id} evidenceIndex={index} onClose={onClose} />} />}
       </> : <TabsList className={lang === 'en' ? 'shrink-0 self-start flex-wrap' : 'shrink-0 self-start'} aria-label={tx(roundText.viewsLabel)}><TabsTrigger value="verify">{tx(roundText.tabVerify)}</TabsTrigger><TabsTrigger ref={vfTabTrigger} value="vf-review">{tx(vfText.title)}{vfSnapshot && vfSnapshot.counts.pending > 0 ? <Badge variant="secondary">{vfSnapshot.counts.pending}</Badge> : null}</TabsTrigger><TabsTrigger value="diagnostics">{tx(diagnosticMessages.diagnostics)}</TabsTrigger><TabsTrigger value="discussion">{tx(roundText.tabDiscussion)}</TabsTrigger><TabsTrigger value="source">{tx(roundText.tabSource)}</TabsTrigger><TabsTrigger value="history">{tx(roundText.tabHistory)}</TabsTrigger></TabsList>}

@@ -3,6 +3,10 @@ import type { RoundWorkspace } from './contracts';
 export const WORKSPACE_STAGES = ['materials', 'logs', 'validate', 'review', 'send'] as const;
 export type WorkspaceStage = typeof WORKSPACE_STAGES[number];
 
+export function isWorkspaceStage(value: string): value is WorkspaceStage {
+  return WORKSPACE_STAGES.some(stage => stage === value);
+}
+
 export function workspaceStages(workspace: RoundWorkspace) {
   const { project, rounds, materials } = workspace;
   const latest = rounds[0];

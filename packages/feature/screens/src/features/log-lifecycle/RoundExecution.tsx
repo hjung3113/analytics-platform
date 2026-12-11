@@ -6,11 +6,11 @@ import { roundText } from './Round.messages';
 import { useHostText } from '../../lib/host/host-text';
 
 /** The server's decisive attempt is Round-wide, including results from an older request. */
-export function decisiveReference(round: RoundDetail): { requestId: string; attemptId: string } | null {
+export function decisiveReference(round: RoundDetail): { requestId: string; attemptId: string; verdict: string | null } | null {
   const basis = round.gateAvailability.basis;
   if (!basis || typeof basis !== 'object' || !('decisiveAttemptId' in basis) || !('attempts' in basis) || !Array.isArray(basis.attempts)) return null;
   const attempt = basis.attempts.find((a: unknown) => a && typeof a === 'object' && 'attemptId' in a && a.attemptId === basis.decisiveAttemptId);
-  return attempt && typeof attempt.requestId === 'string' && typeof attempt.attemptId === 'string' ? { requestId: attempt.requestId, attemptId: attempt.attemptId } : null;
+  return attempt && typeof attempt.requestId === 'string' && typeof attempt.attemptId === 'string' ? { requestId: attempt.requestId, attemptId: attempt.attemptId, verdict: typeof attempt.verdict === 'string' ? attempt.verdict : null } : null;
 }
 export function useRoundExecution(api: LifecycleApi, round: RoundDetail, selectedRequest = '', selectedAttempt = '') {
   const latest = api.useRead<Page<RequestRow>>('requests', { roundId: round.id, page: 0, pageSize: 1 });

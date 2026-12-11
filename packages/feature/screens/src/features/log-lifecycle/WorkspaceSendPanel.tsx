@@ -9,7 +9,7 @@ import { roundText } from './Round.messages';
 import { ReadView } from './presentation';
 
 export type WorkspaceSendSlots = {
-  sendForm(roundId: string, disabledReason: string, reasonId: string, sentLabel: string, suspended: boolean): ReactNode;
+  sendForm(roundId: string, disabledReason: string, reasonId: string, labels: { sent: string; submit: string }, suspended: boolean): ReactNode;
   exportResults(seq: number, headers: string[], rows: string[][], info: [string, string][], lang: 'ko' | 'en', signal: AbortSignal): Promise<void>;
 };
 export function WorkspaceSendPanel({ api, round, project, canRound, slots, formatCount, suspended }: Pick<ScreenProps, 'api' | 'canRound'> & {
@@ -28,50 +28,58 @@ export function WorkspaceSendPanel({ api, round, project, canRound, slots, forma
     exportRequest.current = null;
     setExporting(false);
   }, [suspended]);
-  const detail = api.useRead<RoundDetail>('roundDetail', { roundId: round.id });
+  const detail = api.useRead<RoundDetail>('roundDetail', { roundId: round.id }, !suspended);
   const disabledReason = !canRound ? tx(projectText.roundPermission) : '';
   const cancelled = project.stage === 'cancelled' ? tx(text.projectClosed) : '';
   const state = round.latestCompletedVerdict ?? round.latestAttempt?.verdict;
   const verdict = (state && Object.hasOwn(STATE_TEXT, state) ? STATE_TEXT[state] : undefined) ?? sharedText.noVerdict;
   const gate = (round.gateDecision && Object.hasOwn(GATE_TEXT, round.gateDecision) ? GATE_TEXT[round.gateDecision] : undefined) ?? GATE_TEXT.none ?? sharedText.none;
   const { vfSnapshot: snapshot, resultSent } = round;
-  return <ReadView query={detail}>{data => {
-    if (data.id !== round.id || data.projectId !== project.id) return <p role="alert">{tx(text.noRound)}</p>;
-    const info: [string, string][] = [
-      [tx(projectText.colVerdict), tx(verdict)],
-      [tx(projectText.colGate), tx(gate)],
-      [tx(text.failures), formatCount(round.failureCount)],
-      [tx(text.items), formatCount(snapshot?.itemCount ?? 0)],
-      [tx(text.pending), formatCount(snapshot?.pendingCount ?? 0)],
-      [tx(text.reviewOpinion), data.gateDecisions.at(-1)?.reason || tx(sharedText.none)],
-    ];
-    const mail = [[tx(projectText.model), project.model?.code ?? tx(projectText.unknownModel)],
-      [tx(projectText.colRound), tx(projectText.roundSeq(round.seq))], ...info].map(([label, value]) => `${label}: ${value}`).join('\n');
-    async function download() {
-      if (!slots || disabledReason || exporting) return;
-      const request = new AbortController();
-      exportRequest.current = request;
-      setExporting(true);
-      setExportFailed(false);
-      const headers = [tx(text.exportFile), tx(roundText.colResult), tx(text.firstFailure)];
-      const rows = round.roundLogFiles.rows.filter(file => !file.deleted).map(file => [
-        file.entryName, tx(STATE_TEXT[file.result]),
-        file.firstFailure ? `${file.firstFailure.ruleId} · ${formatCount(file.firstFailure.line)}` : tx(sharedText.none),
-      ]);
-      try { await slots.exportResults(round.seq, headers, rows, info, lang, request.signal); }
-      catch { if (!request.signal.aborted) setExportFailed(true); }
-      finally { if (!request.signal.aborted) setExporting(false); }
+  const data = detail.status === 'done' && !detail.notice ? detail.data : null;
+  const matchesRound = data?.id === round.id && data.projectId === project.id;
+  const showSummary = !suspended && matchesRound;
+  const snapshotRows: [string, string][] = snapshot ? [
+    [tx(text.items), formatCount(snapshot.itemCount)],
+    [tx(text.pending), formatCount(snapshot.pendingCount)],
+  ] : [[tx(text.snapshot), tx(text.noSnapshot)]];
+  const info: [string, string][] = showSummary ? [
+    [tx(projectText.colVerdict), tx(verdict)],
+    [tx(roundText.gate), tx(gate)],
+    [tx(text.failures), formatCount(round.failureCount)],
+    ...snapshotRows,
+    [tx(text.reviewOpinion), data.gateDecisions.at(-1)?.reason || tx(sharedText.none)],
+  ] : [];
+  const mail = [[tx(projectText.model), project.model?.code ?? tx(projectText.unknownModel)],
+    [tx(projectText.colRound), tx(projectText.roundSeq(round.seq))], ...info].map(([label, value]) => `${label}: ${value}`).join('\n');
+  async function download() {
+    if (!slots || !showSummary || disabledReason || exporting) return;
+    const request = new AbortController();
+    exportRequest.current = request;
+    setExporting(true);
+    setExportFailed(false);
+    const headers = [tx(text.exportFile), tx(roundText.colResult), tx(text.firstFailure)];
+    const rows = round.roundLogFiles.rows.filter(file => !file.deleted).map(file => [
+      file.entryName, tx(STATE_TEXT[file.result]),
+      file.firstFailure ? `${file.firstFailure.ruleId} · ${formatCount(file.firstFailure.line)}` : tx(sharedText.none),
+    ]);
+    try { await slots.exportResults(round.seq, headers, rows, info, lang, request.signal); }
+    catch { if (!request.signal.aborted) setExportFailed(true); }
+    finally {
+      if (exportRequest.current === request) exportRequest.current = null;
+      if (!request.signal.aborted) setExporting(false);
     }
-    return <div className="grid min-w-0 gap-3">
-      {!suspended && <FieldList>{info.map(([label, value]) => <FieldRow key={label} label={label}><span className="whitespace-pre-wrap [overflow-wrap:anywhere]">{value}</span></FieldRow>)}</FieldList>}
-      {!suspended && resultSent && <p role="status" className="break-keep text-sm [overflow-wrap:anywhere]">{tx(text.sent)} · <FeatureTimestamp at={resultSent.at} notation="summary" /> · {resultSent.recipient}</p>}
-      {slots?.sendForm(round.id, disabledReason || cancelled, reasonId, tx(text.sent), suspended)}
-      {!suspended && <div className="flex flex-wrap items-start gap-2">
-        {slots && <Button variant="secondary" size="toolbar" disabled={!!disabledReason || exporting} aria-describedby={disabledReason ? reasonId : undefined}
-          onClick={() => void download()}>{tx(text.xlsx)}</Button>}
-        <CopyEvidenceButton text={mail} label={tx(text.copyMail)} disabled={!!disabledReason} {...(disabledReason ? { describedBy: reasonId } : {})} />
-      </div>}
-      {!suspended && exportFailed && <p role="alert" className="text-sm text-text-danger-label">{tx(text.exportFailed)}</p>}
-    </div>;
-  }}</ReadView>;
+  }
+  return <div className="grid min-w-0 gap-3">
+    {!suspended && <ReadView query={detail}>{() => matchesRound
+      ? <FieldList>{info.map(([label, value]) => <FieldRow key={label} label={label}><span className="whitespace-pre-wrap [overflow-wrap:anywhere]">{value}</span></FieldRow>)}</FieldList>
+      : <p role="alert">{tx(text.noRound)}</p>}</ReadView>}
+    {showSummary && resultSent && <p role="status" className="break-keep text-sm [overflow-wrap:anywhere]">{tx(text.sent)} · <FeatureTimestamp at={resultSent.at} notation="summary" /> · {resultSent.recipient}</p>}
+    {slots?.sendForm(round.id, disabledReason || cancelled, reasonId, { sent: tx(text.sent), submit: tx(text.recordSend) }, !showSummary)}
+    {showSummary && <div className="flex flex-wrap items-start gap-2">
+      {slots && <Button variant="secondary" size="toolbar" disabled={!!disabledReason || exporting} aria-describedby={disabledReason ? reasonId : undefined}
+        onClick={() => void download()}>{tx(text.xlsx)}</Button>}
+      <CopyEvidenceButton text={mail} label={tx(text.copyMail)} disabled={!!disabledReason} {...(disabledReason ? { describedBy: reasonId } : {})} />
+    </div>}
+    {showSummary && exportFailed && <p role="alert" className="text-sm text-text-danger-label">{tx(text.exportFailed)}</p>}
+  </div>;
 }
