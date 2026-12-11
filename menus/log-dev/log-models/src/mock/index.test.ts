@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { emptyGlobal, type HierarchyNode, type HierarchyPage } from '@ap/contracts';
 import { logModelsActionsMock as logLifecycleActionsMock, logLifecycleMock, PROJECT_ID, ROUND_ID, REQUEST_ID, ATTEMPT_ID, resetLifecycle, fixtureId, setProjectMockSoftwareCatalog } from './index';
-import { models, requests, stageLifecycleFixture } from './fixtures';
+import { models, OPINION_ATTEMPT_ID, OPINION_REQUEST_ID, requests, rounds, rules, stageLifecycleFixture } from './fixtures';
 import type { RequestDetail, RuleResult, RoundDetail } from '../endpoints';
 import type { PageSort } from '@ap/contracts';
 
@@ -14,6 +14,39 @@ beforeEach(() => {
   setProjectMockSoftwareCatalog(modelId => modelId === fixtureId(1) ? [{ id: fixtureId(31), versionLabel: '3.2.1' }] : []);
 });
 describe('synthetic lifecycle screen fixture', () => {
+  it('matches the VF review pending count and validation window in the workspace', () => {
+    const review = read('vfReviewItems', { roundId: ROUND_ID, requestId: REQUEST_ID, attemptId: ATTEMPT_ID });
+    expect(review).toMatchObject({ counts: { pending: 3 } });
+    const request = requests.find(q => q.id === OPINION_REQUEST_ID)!;
+    const attempt = request.attempts.find(a => a.id === OPINION_ATTEMPT_ID)!;
+    expect(read('roundWorkspace', { projectId: PROJECT_ID })).toMatchObject({
+      rounds: expect.arrayContaining([expect.objectContaining({
+        id: ROUND_ID, vfSnapshot: expect.objectContaining({ pendingCount: 3 }),
+        latestRequestCreatedAt: request.createdAt,
+        latestAttempt: expect.objectContaining({ startedAt: attempt.startedAt, endedAt: attempt.endedAt }),
+      })]),
+    });
+  });
+  it('locates the first matching FAIL line of the most recent attempt in a received file', () => {
+    const round = rounds.find(row => row.id === ROUND_ID)!;
+    const attachmentId = fixtureId(996);
+    const fileRef = `${attachmentId}#received.gz`;
+    const hash = 'a'.repeat(64);
+    round.receivedEntries = [{ attachmentId, entryName: 'received.gz', contentSha256: hash, order: 1, byteCount: 80, lineCount: 8 }];
+    requests.find(row => row.id === REQUEST_ID)!.attempts[0]!.startedAt = '2026-11-07T00:45:00Z';
+    const rule = rules[0]!;
+    const ref = { fileRef, fileSha256: hash, hasExcerpt: false };
+    rules.splice(0, rules.length,
+      { ...rule, ruleId: 'a', result: 'FAIL', evidence: [{ ...ref, line: 4 }, { ...ref, line: 3 }, { ...ref, line: 1, fileSha256: 'b'.repeat(64) }] },
+      { ...rule, ruleId: 'b', result: 'PASS', evidence: [{ ...ref, line: 2 }] },
+    );
+    expect(read('roundWorkspace', { projectId: PROJECT_ID })).toMatchObject({
+      rounds: expect.arrayContaining([expect.objectContaining({
+        id: ROUND_ID, latestAttempt: expect.objectContaining({ id: ATTEMPT_ID }),
+        roundLogFiles: expect.objectContaining({ rows: [expect.objectContaining({ fileRef, firstFailure: { ruleId: 'a', line: 3 } })] }),
+      })]),
+    });
+  });
   it('serves the assembled hierarchy with four levels, two paths, unassigned models and paging', () => {
     const children = (parentId: string | null, extra: Params = {}) => read('hierarchy', { op: 'children', parentId, ...extra }) as HierarchyPage;
     const vendor = `v/${fixtureId(11)}`;

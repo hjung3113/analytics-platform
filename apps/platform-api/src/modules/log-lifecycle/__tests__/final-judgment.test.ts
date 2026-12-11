@@ -132,6 +132,9 @@ it.each([
   ['roundOpen', ['roundWorkspace']],
   ['projectMaterialAttach', ['projectMaterials', 'roundWorkspace']],
   ['projectMaterialDelete', ['projectMaterials', 'roundWorkspace']],
+  ['requestCreate', ['requests']],
+  ['itemDecide', ['vfReviewItems']],
+  ['gateDecide', ['roundWorkspace']],
 ] as const)('declares every affected read for logLifecycle.%s', (action, endpoints) => {
   const { actions } = logLifecycleContribution({ db: {}, checkService: {} } as never);
   const declaration = actions?.find(({ spec }) => spec.id === `logLifecycle.${action}`);

@@ -51,7 +51,7 @@ export function vfItemDecisionAction({ checkService }: { checkService: CheckServ
       requiresScope: false,
       concurrency: 'none',
       idempotencyKeyFormat: 'uuid-v4',
-      invalidates: [],
+      invalidates: ['logLifecycle.vfReviewItems'],
     },
     authorize,
     authorizeAtCommit: (actor, tx) => canAct(tx, actor),

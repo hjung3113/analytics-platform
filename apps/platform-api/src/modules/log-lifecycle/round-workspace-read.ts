@@ -9,9 +9,11 @@ import type { Viewer } from '../log-knowledge/index.js';
 import { getProjectDetail, listRounds } from './repositories/lifecycle-read.js';
 import { listLatestOpinionSummaries } from './repositories/opinion-read.js';
 import { getQueueSettings } from './repositories/queue-write.js';
-import { readWorkspaceVfTips } from './repositories/vf-review-read.js';
+import { readVfPendingCounts, readWorkspaceVfTips } from './repositories/vf-review-read.js';
 
 type WorkspaceRound = RoundWorkspace['rounds'][number];
+type FailureLocation = NonNullable<WorkspaceRound['roundLogFiles']['rows'][number]['firstFailure']>;
+type FailureCounts = { byRule: Map<string, number>; byFile: Map<string, Map<string, FailureLocation>>; total: number };
 
 function deltas(now: Map<string, number>, before: Map<string, number>): NonNullable<WorkspaceRound['ruleChanges']> {
   return [...new Set([...now.keys(), ...before.keys()])].sort().flatMap(ruleId => {
@@ -36,9 +38,13 @@ export async function readRoundWorkspace(tx: DrizzleTx, viewer: Viewer, projectI
   if (!rounds.length) return { project, materials, rounds: [] };
 
   const ids = rounds.map(round => round.id);
+  const latestRequests = await tx.selectDistinctOn([q.roundId], { roundId: q.roundId, createdAt: q.createdAt }).from(q)
+    .where(and(eq(q.workspaceId, workspaceId), inArray(q.roundId, ids)))
+    .orderBy(q.roundId, desc(q.createdAt), desc(q.id));
+  const requestedAt = new Map(latestRequests.map(row => [row.roundId, row.createdAt.toISOString()]));
   const latest = (successful: boolean) => tx.selectDistinctOn([q.roundId], {
     roundId: q.roundId, id: a.id, outcome: a.outcome, verdict: a.verdict, workerKind: a.workerKind, workerName: a.workerName,
-    executorVersion: a.executorVersion,
+    executorVersion: a.executorVersion, startedAt: a.startedAt, endedAt: a.endedAt,
     hasEnded: sql<boolean>`bool_or(${a.endedAt} is not null) over (partition by ${q.roundId})`,
   }).from(a)
     .innerJoin(q, and(eq(q.workspaceId, a.workspaceId), eq(q.id, a.requestId)))
@@ -48,20 +54,27 @@ export async function readRoundWorkspace(tx: DrizzleTx, viewer: Viewer, projectI
   const succeeded = new Map((await latest(true)).map(({ roundId, ...attempt }) => [roundId, attempt]));
   const pinned = await tx.select().from(files)
     .where(and(eq(files.workspaceId, workspaceId), inArray(files.roundId, ids))).orderBy(asc(files.order));
-  const successfulIds = [...succeeded.values()].map(attempt => attempt.id);
-  const failures = successfulIds.length ? await tx.select({
+  const evidenceAttemptIds = [...new Set([
+    ...[...succeeded.values()].map(attempt => attempt.id),
+    ...[...attempts.values()].map(({ attempt }) => attempt.id),
+  ])];
+  const failures = evidenceAttemptIds.length ? await tx.select({
     attemptId: rules.attemptId, ruleId: rules.ruleId, fileRef: evidence.fileRef, fileSha256: evidence.fileSha256,
-    count: sql<number>`count(*)::int`,
+    count: sql<number>`count(*)::int`, line: sql`min(${evidence.line})`.mapWith(evidence.line),
   }).from(rules)
     .innerJoin(evidence, and(eq(rules.workspaceId, evidence.workspaceId), eq(rules.id, evidence.ruleResultId)))
-    .where(and(eq(rules.workspaceId, workspaceId), eq(rules.result, 'FAIL'), inArray(rules.attemptId, successfulIds)))
+    .where(and(eq(rules.workspaceId, workspaceId), eq(rules.result, 'FAIL'), inArray(rules.attemptId, evidenceAttemptIds)))
     .groupBy(rules.attemptId, rules.ruleId, evidence.fileRef, evidence.fileSha256) : [];
-  const failureCounts = new Map<string, { byRule: Map<string, number>; byFile: Map<string, Set<string>>; total: number }>();
+  const failureCounts = new Map<string, FailureCounts>();
   for (const failure of failures) {
     const counts = failureCounts.get(failure.attemptId) ?? { byRule: new Map(), byFile: new Map(), total: 0 };
     counts.byRule.set(failure.ruleId, (counts.byRule.get(failure.ruleId) ?? 0) + failure.count);
-    const hashes = counts.byFile.get(failure.fileRef) ?? new Set<string>();
-    hashes.add(failure.fileSha256);
+    const hashes = counts.byFile.get(failure.fileRef) ?? new Map<string, FailureLocation>();
+    const existing = hashes.get(failure.fileSha256);
+    const { line, ruleId } = failure;
+    if (!existing || line < existing.line || (line === existing.line && ruleId < existing.ruleId)) {
+      hashes.set(failure.fileSha256, { line, ruleId });
+    }
     counts.byFile.set(failure.fileRef, hashes);
     counts.total += failure.count;
     failureCounts.set(failure.attemptId, counts);
@@ -69,15 +82,13 @@ export async function readRoundWorkspace(tx: DrizzleTx, viewer: Viewer, projectI
 
   const { opinionScale } = await getQueueSettings(tx, workspaceId);
   const latestOpinions = await listLatestOpinionSummaries(tx, workspaceId, [...attempts.values()].map(({ attempt }) => attempt.id), opinionScale);
-  const snapshots = new Map<string, NonNullable<WorkspaceRound['vfSnapshot']>>();
   const tips = await readWorkspaceVfTips(tx, viewer, { openOnly: false, roundIds: ids })
     .orderBy(desc(vfReviewSnapshots.recordedAt), desc(vfReviewSnapshots.verdictRevision), desc(vfReviewSnapshots.requestId));
+  const selectedTips = new Map<string, typeof tips[number]>();
   for (const tip of tips) {
-    if (!snapshots.has(tip.roundId)) snapshots.set(tip.roundId, {
-      requestId: tip.requestId, attemptId: tip.attemptId, verdictRevision: tip.verdictRevision,
-      itemCount: tip.itemCount, recordedAt: tip.recordedAt.toISOString(),
-    });
+    if (!selectedTips.has(tip.roundId)) selectedTips.set(tip.roundId, tip);
   }
+  const pending = await readVfPendingCounts(tx, workspaceId, [...selectedTips.values()]);
   const emptyCounts = new Map<string, number>();
   const failuresFor = (roundId: string) => failureCounts.get(succeeded.get(roundId)?.id ?? '');
   const attachmentMetadata = new Map<string, Map<string, boolean>>();
@@ -93,9 +104,12 @@ export async function readRoundWorkspace(tx: DrizzleTx, viewer: Viewer, projectI
   }
   return { project, materials, rounds: rounds.map((round, index): WorkspaceRound => {
     const latest = attempts.get(round.id);
-    const latestAttempt = latest?.attempt ?? null;
+    const attempt = latest?.attempt;
+    const latestAttempt = attempt ? { ...attempt, startedAt: attempt.startedAt.toISOString(), endedAt: attempt.endedAt?.toISOString() ?? null } : null;
+    const latestFailureFiles = attempt ? failureCounts.get(attempt.id)?.byFile : undefined;
     const success = succeeded.get(round.id);
     const counts = failuresFor(round.id);
+    const tip = selectedTips.get(round.id);
     // Compare consecutive Round numbers only. A hidden predecessor does not expose a delta.
     const previous = rounds[index + 1];
     const comparable = previous?.seq === round.seq - 1;
@@ -104,18 +118,25 @@ export async function readRoundWorkspace(tx: DrizzleTx, viewer: Viewer, projectI
       const fileRef = roundLogFileRef(row.attachmentId, row.entryName);
       const cited = counts?.byFile.get(fileRef)?.has(row.contentSha256) ?? false;
       const result = roundLogFileResult(success ?? (latest?.hasEnded ? { verdict: null } : undefined), cited);
+      const deleted = attachmentMetadata.get(round.id)?.get(row.attachmentId) ?? true;
       return {
         seq: row.order, fileRef, entryName: row.entryName, attachmentId: row.attachmentId, contentSha256: row.contentSha256,
         lineCount: row.lineCount, byteCount: row.byteCount, result,
-        deleted: attachmentMetadata.get(round.id)?.get(row.attachmentId) ?? true,
+        deleted,
         change: null,
+        firstFailure: deleted ? null : latestFailureFiles?.get(fileRef)?.get(row.contentSha256) ?? null,
       };
     });
     return {
       id: round.id, seq: round.seq, status: round.status, stage: round.stage, sampleCount: round.sampleCount,
       validation: round.validation ?? null, gateDecision: round.gateDecision ?? null,
       roundLogFiles: { roundId: round.id, seq: round.seq, rows }, latestAttempt,
-      latestOpinions: latestOpinions.get(latestAttempt?.id ?? '') ?? [], vfSnapshot: snapshots.get(round.id) ?? null,
+      latestRequestCreatedAt: requestedAt.get(round.id) ?? null,
+      latestOpinions: latestOpinions.get(latestAttempt?.id ?? '') ?? [],
+      vfSnapshot: tip ? {
+        requestId: tip.requestId, attemptId: tip.attemptId, verdictRevision: tip.verdictRevision,
+        itemCount: tip.itemCount, pendingCount: pending.get(tip.requestId) ?? 0, recordedAt: tip.recordedAt.toISOString(),
+      } : null,
       failureCount: counts?.total ?? 0,
       ruleChanges: comparable ? deltas(counts?.byRule ?? emptyCounts, previousCounts?.byRule ?? emptyCounts) : null,
     };

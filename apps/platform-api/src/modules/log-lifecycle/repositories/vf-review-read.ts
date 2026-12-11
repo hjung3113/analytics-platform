@@ -255,6 +255,26 @@ const decisionAliasRefs: VfSqlDecisionRefs = {
   ruleDigest: sql`d.rule_digest`,
 };
 
+/** Count the pending items of the caller's already-visible, selected snapshots in the same read transaction. */
+export async function readVfPendingCounts(
+  tx: DrizzleTx, workspaceId: string, tips: readonly Pick<WorkspaceVfTip, 'requestId' | 'verdictRevision'>[],
+) {
+  if (tips.length === 0) return new Map<string, number>();
+  const result = await tx.execute<{ request_id: string; pending_count: number }>(sql`
+    select i.request_id, count(*)::int as pending_count
+    from unnest(${sql.param(tips.map(tip => tip.requestId))}::uuid[],
+      ${sql.param(tips.map(tip => tip.verdictRevision))}::text[]) t(request_id, verdict_revision)
+    join log_lifecycle.vf_review_item i on i.workspace_id = ${workspaceId}::uuid
+      and i.request_id = t.request_id and i.verdict_revision = t.verdict_revision
+    left join log_lifecycle.vf_item_decision_current ptr on ptr.workspace_id = i.workspace_id
+      and ptr.request_id = i.request_id and ptr.item_id = i.item_id
+    left join log_lifecycle.vf_item_decision d on d.workspace_id = ptr.workspace_id and d.decision_id = ptr.decision_id
+    where ${vfPendingSql(itemAliasRefs, decisionAliasRefs)}
+    group by i.request_id
+  `);
+  return new Map(result.rows.map(row => [row.request_id, row.pending_count]));
+}
+
 function toDate(value: Date | string): Date {
   return value instanceof Date ? value : new Date(value);
 }

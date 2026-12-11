@@ -10,6 +10,7 @@ import { mockRoundVfSnapshot } from './vf-review/model';
 
 const syntheticWorker = { workerKind: 'validator', workerName: 'SYNTHETIC FIXTURE', executorVersion: '1.0' };
 const unknownWorker = { workerKind: null, workerName: null, executorVersion: null };
+type FailureLocation = NonNullable<RoundWorkspace['rounds'][number]['roundLogFiles']['rows'][number]['firstFailure']>;
 
 export function mockRoundState(round: StoredRound) {
   const roundRequests = requests.filter(request => request.roundId === round.id);
@@ -22,25 +23,36 @@ export function mockRoundState(round: StoredRound) {
   const validation = state === 'queued' || state === 'claimed' ? state : success?.verdict ?? 'none';
   const gateDecision = [...round.gateDecisions]
     .sort((a, b) => Date.parse(b.at) - Date.parse(a.at) || b.id.localeCompare(a.id))[0]?.decision ?? null;
-  return { summary: { validation, gateDecision }, attempts, success };
+  return { summary: { validation, gateDecision }, latestRequest, attempts, success };
 }
 
-function resultsFor(round: StoredRound) {
-  const { summary, attempts, success } = mockRoundState(round);
-  const latest = [...attempts].sort((a, b) => b.startedAt.localeCompare(a.startedAt) || b.id.localeCompare(a.id))[0];
+function failureEvidence(attemptId: string | undefined) {
   const byRule = new Map<string, number>();
-  const byFile = new Map<string, Set<string>>();
-  const results = success?.id === ATTEMPT_ID ? rules : success?.id === OPINION_ATTEMPT_ID ? opinionRules : [];
+  const byFile = new Map<string, Map<string, FailureLocation>>();
+  const results = attemptId === ATTEMPT_ID ? rules : attemptId === OPINION_ATTEMPT_ID ? opinionRules : [];
   for (const rule of results) {
     if (rule.result !== 'FAIL') continue;
-    byRule.set(rule.ruleId, rule.evidence.length);
-    for (const { fileRef, fileSha256 } of rule.evidence) {
-      const hashes = byFile.get(fileRef) ?? new Set<string>();
-      hashes.add(fileSha256);
+    const { ruleId } = rule;
+    byRule.set(ruleId, (byRule.get(ruleId) ?? 0) + rule.evidence.length);
+    for (const { fileRef, fileSha256, line } of rule.evidence) {
+      const hashes = byFile.get(fileRef) ?? new Map<string, FailureLocation>();
+      const existing = hashes.get(fileSha256);
+      if (!existing || line < existing.line || (line === existing.line && ruleId < existing.ruleId)) {
+        hashes.set(fileSha256, { line, ruleId });
+      }
       byFile.set(fileRef, hashes);
     }
   }
-  return { summary, latest, success, hasEnded: attempts.some(attempt => attempt.endedAt != null), byRule, byFile };
+  return { byRule, byFile };
+}
+
+function resultsFor(round: StoredRound) {
+  const { summary, latestRequest, attempts, success } = mockRoundState(round);
+  const latest = [...attempts].sort((a, b) => Date.parse(b.startedAt) - Date.parse(a.startedAt) || b.id.localeCompare(a.id))[0];
+  const successfulFailures = failureEvidence(success?.id);
+  const latestFailureFiles = latest?.id === success?.id ? successfulFailures.byFile : failureEvidence(latest?.id).byFile;
+  return { summary, latestRequest, latest, success, hasEnded: attempts.some(attempt => attempt.endedAt != null),
+    ...successfulFailures, latestFailureFiles };
 }
 
 export function readMockRoundWorkspace(projectId: string, actor: RoleId): RoundWorkspace | null {
@@ -55,7 +67,7 @@ export function readMockRoundWorkspace(projectId: string, actor: RoleId): RoundW
     project,
     materials: readProjectMaterials(projectId),
     rounds: projectRounds.map((round, index) => {
-      const { summary, latest, success, hasEnded, byRule, byFile } = results[index]!;
+      const { summary, latestRequest, latest, success, hasEnded, byRule, byFile, latestFailureFiles } = results[index]!;
       const previous = projectRounds[index + 1]?.seq === round.seq - 1 ? results[index + 1] : undefined;
       const ruleChanges = previous ? [...new Set([...byRule.keys(), ...previous.byRule.keys()])].sort().flatMap(ruleId => {
         const failDelta = (byRule.get(ruleId) ?? 0) - (previous.byRule.get(ruleId) ?? 0);
@@ -65,14 +77,18 @@ export function readMockRoundWorkspace(projectId: string, actor: RoleId): RoundW
         const fileRef = roundLogFileRef(entry.attachmentId, entry.entryName);
         const cited = byFile.get(fileRef)?.has(entry.contentSha256) ?? false;
         const result = roundLogFileResult(success ?? (hasEnded ? { verdict: null } : undefined), cited);
-        return { ...entry, seq: order, fileRef, result, deleted: mockRoundLogDeleted(round.id, entry.attachmentId), change: null };
+        const deleted = mockRoundLogDeleted(round.id, entry.attachmentId);
+        return { ...entry, seq: order, fileRef, result, deleted, change: null,
+          firstFailure: deleted ? null : latestFailureFiles.get(fileRef)?.get(entry.contentSha256) ?? null };
       });
       return {
         id: round.id, seq: round.seq, stage: round.stage, status: round.status, sampleCount: round.sampleSet.files.length,
         ...summary,
         roundLogFiles: { roundId: round.id, seq: round.seq, rows },
+        latestRequestCreatedAt: latestRequest?.createdAt ?? null,
         latestAttempt: latest ? {
           id: latest.id, outcome: latest.outcome, verdict: latest.verdict,
+          startedAt: latest.startedAt, endedAt: latest.endedAt,
           ...(latest.id === OPINION_ATTEMPT_ID ? syntheticWorker : unknownWorker),
         } : null,
         latestOpinions: latest?.id === OPINION_ATTEMPT_ID ? [

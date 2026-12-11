@@ -19,6 +19,7 @@ export interface RoundLogFilesSummary {
     result: 'pending' | 'pass' | 'fail' | 'unconfirmed';
     deleted: boolean;
     change: { failDelta: number } | null;
+    firstFailure: { line: number; ruleId: string } | null;
   }[];
 }
 
@@ -48,6 +49,7 @@ export interface RoundWorkspace {
     validation: string | null;
     gateDecision: string | null;
     roundLogFiles: RoundLogFilesSummary;
+    latestRequestCreatedAt: string | null;
     latestAttempt: {
       id: string;
       outcome: string;
@@ -55,6 +57,8 @@ export interface RoundWorkspace {
       workerKind: string | null;
       workerName: string | null;
       executorVersion: string | null;
+      startedAt: string;
+      endedAt: string | null;
     } | null;
     latestOpinions: {
       itemKey: string;
@@ -64,7 +68,7 @@ export interface RoundWorkspace {
       at: string;
       count: number;
     }[];
-    vfSnapshot: { requestId: string; attemptId: string; verdictRevision: string; itemCount: number; recordedAt: string } | null;
+    vfSnapshot: { requestId: string; attemptId: string; verdictRevision: string; itemCount: number; pendingCount: number; recordedAt: string } | null;
     failureCount: number;
     ruleChanges: { ruleId: string; failDelta: number }[] | null;
   }[];

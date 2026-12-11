@@ -76,7 +76,7 @@ export const actions: Record<string, ActionSpec<Params, Record<string, unknown>>
       permission: name === 'gateDecide' ? GATE_DECIDE : name.startsWith('project') ? PROJECT_MANAGE : ROUND_MANAGE,
       requiresScope: false, inputKeys: keys(input),
       concurrency: ['projectCreate', 'roundOpen', 'requestCreate'].includes(name) ? 'none' : 'version',
-      invalidates: name === 'roundOpen' ? [...reads, roundWorkspaceEndpoint] : reads,
+      invalidates: name === 'roundOpen' || name === 'gateDecide' ? [...reads, roundWorkspaceEndpoint] : reads,
     })];
   }),
 );
@@ -152,7 +152,7 @@ for (const [name, { input, permission }] of Object.entries(vfIssueInputs)) actio
   id: `logLifecycle.${name}`, menuId: 'log-model-round', permission, requiresScope: false, inputKeys: keys(input),
   concurrency: 'version', invalidates: [vfReviewItems],
 });
-export const endpointSpecs = [...Object.values(endpoints), issueAttachmentPreviewEndpoint, roundLogEntryPreviewEndpoint];
+export const endpointSpecs = [...Object.values(endpoints), issueAttachmentPreviewEndpoint, roundLogEntryPreviewEndpoint, roundWorkspaceEndpoint];
 
 export type { Model, Project, ProjectEvent, Round, RoundDetail, RequestRow, RequestDetail, RuleResult, Opinion, OpinionListRow, QueueStatus, GateDecision, CursorPage, ValidationIssueRow, IssueOccurrence, DiscussionComment, IssueHistoryEvent } from '@ap/feature-screens/operator-screens/log-lifecycle';
 export {

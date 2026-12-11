@@ -515,7 +515,7 @@ log-dev (기존 Space)
 | 올리기 프로필 `log-archive`, 압축 검사, `round_log_file`, `roundOpen.logUploads`, `roundLogInspect`, 권한·감사를 거친 압축 내려받기 | 서버 구현 완료(e1a) |
 | `roundLogFiles`·관리자 삭제 | 서버 구현 완료. 파일별 검증 결과를 읽을 때 계산하고, 삭제한 압축의 항목은 목록과 내려받기에서 제외 |
 | 개발 건 자료(부모 종류 `development_project`) | 서버 구현 완료([목록·첨부·삭제 API](../../../architecture/platform-api/api/log-lifecycle.md#development-project-materials-3933)) |
-| 작업자 종류·이름, lease 결합 파일 읽기, `roundWorkspace` 읽기 | 서버 구현 완료(f). 받은 로그가 있는 Round의 검증 실행 요청을 등록할 수 있다. [작업자 파일 읽기와 작업 공간 읽기](../../../architecture/platform-api/api/log-lifecycle.md#worker-rest-identity-and-file-read-adr-0117-amendment-4) |
+| 작업자 종류·이름, lease 결합 파일 읽기, `roundWorkspace` 읽기 | 서버 구현 완료(f, g1a). 받은 로그가 있는 Round의 검증 실행 요청을 등록할 수 있다. 작업 공간 읽기는 검증 실행 시간대, 결정이 필요한 항목 건수와 파일별 첫 실패 위치를 제공한다. [작업 공간 읽기](../../../architecture/platform-api/api/log-lifecycle.md#workspace-read) |
 | 개발 건 작업 공간 화면, 단계 패널, 작업 시작판, 등록 마법사 | 설계(#3933 시안 C가 확정된 시안이다) |
 | 설비사 확인 대기, 안정 키와 «차수 상태» 칸 | 설계([§14](#14-vf-검토), ADR-0185·0186). 만들지 않았다 |
 | Round 상태 `staged` | 만들지 않음(§9) |

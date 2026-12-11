@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 
-import { eq } from 'drizzle-orm';
+import { eq, sql as querySql } from 'drizzle-orm';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
@@ -280,6 +280,47 @@ describe.skipIf(!appUrl || !migrateUrl || !workspaceId)('vfReviewItems via menu-
         itemCount: 1, recordedAt: expect.any(String) },
     }] } });
     expect(result.body).not.toContain('private-detail');
+  });
+
+  it.each([
+    { state: 'decided', expected: 0 },
+    { state: 'undecided', expected: 1 },
+    { state: 'stale', expected: 1 },
+    { state: 'gate recorded', expected: 1 },
+  ])('matches the VF review pending count when $state', async ({ state, expected }) => {
+    const t = await target();
+    const itemId = 'review-item';
+    await publish(t, openRev, [
+      { itemId },
+      { itemId: 'held-item', reviewState: 'hold', holdReasonCode: 'no_samples' },
+    ]);
+    if (state === 'decided' || state === 'stale') await decide(t, itemId, openRev);
+    if (state === 'stale') {
+      const followupId = await followup(t, 'remerge');
+      await publish(t, nextRev, [{ itemId, evidenceDigest: changed }], { followupId, verdictRevision: openRev });
+    }
+    const gateId = randomUUID();
+    if (state === 'gate recorded') {
+      await sql(`insert into log_lifecycle.gate_decision
+        (id, workspace_id, round_id, from_stage, target_stage, decision, basis, reason, self_approved, actor_id)
+        values ($1,$2,$3,'registered','kickoff','approved','{}','synthetic decision',false,$4)`,
+      [gateId, workspaceId, t.roundId, reviewer.id]);
+    }
+    try {
+      const review = await query(t);
+      expect(review).toMatchObject({ outcome: 'ok', data: { counts: { pending: expected } } });
+      const workspace = await app.inject({ method: 'POST', url: '/api/v1/menu-query', headers: reviewer.headers,
+        payload: { endpoint: 'logLifecycle.roundWorkspace', context: {}, params: { projectId: t.projectId } } });
+      expect(workspace.json()).toMatchObject({ outcome: 'ok', data: { rounds: [{
+        id: t.roundId, vfSnapshot: { pendingCount: expected }, gateDecision: state === 'gate recorded' ? 'approved' : null,
+      }] } });
+    } finally {
+      if (state === 'gate recorded') await migrate.db.transaction(async tx => {
+        await tx.execute(querySql`alter table log_lifecycle.gate_decision disable trigger gate_decision_append_only`);
+        await tx.execute(querySql`delete from log_lifecycle.gate_decision where id = ${gateId}::uuid`);
+        await tx.execute(querySql`alter table log_lifecycle.gate_decision enable trigger gate_decision_append_only`);
+      });
+    }
   });
 
   it('pages by ASCII item ID, returns selected detail outside the filters, and checks the cursor binding', async () => {

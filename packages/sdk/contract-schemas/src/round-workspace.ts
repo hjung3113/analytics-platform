@@ -19,6 +19,7 @@ const roundLogFiles = z.strictObject({
     contentSha256: z.string().regex(/^[a-f0-9]{64}$/), lineCount: natural, byteCount: natural,
     result: z.enum(['pending', 'pass', 'fail', 'unconfirmed']), deleted: z.boolean(),
     change: z.strictObject({ failDelta: z.number().int() }).nullable(),
+    firstFailure: z.strictObject({ line: positive, ruleId: z.string() }).nullable(),
   })),
 });
 
@@ -35,13 +36,17 @@ export const roundWorkspaceSchema = z.strictObject({
   rounds: z.array(z.strictObject({
     id: uuid, seq: positive, status: z.string(), stage: z.string(), sampleCount: natural,
     validation: nullableText, gateDecision: nullableText, roundLogFiles,
+    latestRequestCreatedAt: instant.nullable(),
     latestAttempt: z.strictObject({
       id: uuid, outcome: z.string(), verdict: nullableText, workerKind: nullableText, workerName: nullableText, executorVersion: nullableText,
+      startedAt: instant, endedAt: instant.nullable(),
     }).nullable(),
     latestOpinions: z.array(z.strictObject({
       itemKey: z.string(), grade: scaleRef, mark: scaleRef.nullable(), hasNote: z.boolean(), at: instant, count: positive,
     })),
-    vfSnapshot: z.strictObject({ requestId: uuid, attemptId: uuid, verdictRevision: z.string(), itemCount: natural, recordedAt: instant }).nullable(),
+    vfSnapshot: z.strictObject({
+      requestId: uuid, attemptId: uuid, verdictRevision: z.string(), itemCount: natural, pendingCount: natural, recordedAt: instant,
+    }).nullable(),
     failureCount: natural,
     ruleChanges: z.array(z.strictObject({ ruleId: z.string(), failDelta: z.number().int() })).nullable(),
   })),

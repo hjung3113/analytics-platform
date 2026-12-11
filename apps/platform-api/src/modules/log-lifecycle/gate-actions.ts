@@ -87,7 +87,7 @@ export function gateActions(deps: GateActionDeps): MenuActionDeclaration[] {
       permission: LIFECYCLE_GATE_MENU_PERMISSION,
       requiresScope: false,
       concurrency: 'version',
-      invalidates: INVALIDATES,
+      invalidates: [...INVALIDATES, 'logLifecycle.roundWorkspace'],
     },
     authorize,
     authorizeAtCommit: authorize,
