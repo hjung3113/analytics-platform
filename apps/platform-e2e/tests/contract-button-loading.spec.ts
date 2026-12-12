@@ -7,6 +7,7 @@ type Box = { x: number; y: number; width: number; height: number };
 const BOX_TOLERANCE_PX = 1;
 const SPINNER_SIZE_PX = 16;
 const BUSY_OBSERVE_TIMEOUT_MS = 5_000;
+const BUSY_CLOCK_PAUSE_OFFSET_MS = 10_000;
 
 function expectSameBox(before: Box, after: Box, label: string) {
   expect(Math.abs(after.x - before.x), `${label} x`).toBeLessThanOrEqual(BOX_TOLERANCE_PX);
@@ -74,7 +75,7 @@ async function openButtonLoadingFixture(page: Page) {
 }
 
 test.describe('Button loading layout stability (#4065)', () => {
-  test('closing the fixture returns keyboard focus to the response scenario trigger', async ({ page }) => {
+  test('closing the fixture returns keyboard focus to the response scenario trigger', async ({ page }, testInfo) => {
     await signInAs(page, 'engineer');
     await page.goto('/bravo/metric-catalog?v=1&scopeId=MEM');
 
@@ -91,6 +92,7 @@ test.describe('Button loading layout stability (#4065)', () => {
     await page.keyboard.press('Escape');
     await expect(dialog).toBeHidden();
     await expect(scenarioTrigger).toBeFocused();
+    await evidence(page, testInfo, 'focus-restored-after-escape');
 
     await scenarioTrigger.press('Enter');
     await expect(fixtureButton).toBeVisible();
@@ -100,6 +102,7 @@ test.describe('Button loading layout stability (#4065)', () => {
     await dialog.getByRole('button', { name: '닫기', exact: true }).click();
     await expect(dialog).toBeHidden();
     await expect(scenarioTrigger).toBeFocused();
+    await evidence(page, testInfo, 'focus-restored-after-close');
   });
 
   test('text, icon-size, justify-between, and positioned buttons keep size, child/text positions, and element identity while loading', async ({ page }, testInfo) => {
@@ -411,10 +414,17 @@ test.describe('Button loading layout stability (#4065)', () => {
     }, BUSY_OBSERVE_TIMEOUT_MS);
 
     let busy: { apply: Box; cancel: Box };
+    let clockInstalled = false;
     try {
+      await page.clock.install();
+      clockInstalled = true;
+      const pageTime = await page.evaluate(() => Date.now());
+      await page.clock.pauseAt(new Date(pageTime + BUSY_CLOCK_PAUSE_OFFSET_MS));
       await processAll.click();
       busy = await busyObserver.evaluate(obs => obs.wait());
+      await evidence(page, testInfo, 'faceted-set-recompute-busy');
     } finally {
+      if (clockInstalled && !page.isClosed()) await page.clock.resume();
       if (!page.isClosed()) {
         await busyObserver.evaluate(obs => obs.disconnect());
       }
