@@ -1,7 +1,7 @@
 // Param judgments of the improvement item reads. Every refusal is a message for the engine's params judgment
 // (`error` outcome), never an empty page.
 
-import { IMPROVEMENT_TARGET_KINDS, type ImprovementItemStatus, type ImprovementTargetKind } from '@ap/feature-shared/enums';
+import { IMPROVEMENT_TARGET_KINDS, type ImprovementTargetKind } from '@ap/feature-shared/enums';
 import { unsafeText } from '../../../lib/text-safety.js';
 import type { FilterCondition } from '../../../lib/list-params/catalog-filters.js';
 import { PAGE_SIZE_MAX, parseListParams } from '../../../lib/list-params/list-params.js';
@@ -21,7 +21,9 @@ type Fail = { ok: false; message: string };
 const fail = (message: string): Fail => ({ ok: false, message });
 
 export interface ItemListQuery extends ListQuery {
-  conditions: ListQuery['conditions'] & { status?: FilterCondition & { values: ImprovementItemStatus[] } };
+  conditions: ListQuery['conditions'] & {
+    status?: Omit<FilterCondition, 'values'> & { values: (typeof ITEM_FILTER_SPECS)['status']['allowed'][number][] };
+  };
   target: { kind: ImprovementTargetKind; externalKey: string } | null;
 }
 export type ItemListParse = { ok: true; value: ItemListQuery } | Fail;
