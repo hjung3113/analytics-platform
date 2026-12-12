@@ -228,6 +228,23 @@ function FacetedSetBody({ index, title, facets, value, onApply, onOpenChange, al
   };
   const ready = status === 'ready';
   const awaitingCount = direct && (!ready || stale);
+  const applyLoading = awaitingCount && status !== 'error';
+  const showApplyCount = ready && !awaitingCount;
+  const [settledApplyLabel, setSettledApplyLabel] = useState<string | null>(() => (showApplyCount ? applyLabel : null));
+  if (showApplyCount && settledApplyLabel !== applyLabel) {
+    setSettledApplyLabel(applyLabel);
+  }
+  let applyContent: ReactNode = m('fsApply');
+  if (showApplyCount) {
+    applyContent = applyLabel;
+  } else if (applyLoading && settledApplyLabel) {
+    applyContent = (
+      <span className="inline-grid place-items-center">
+        <span className="col-start-1 row-start-1">{m('fsApply')}</span>
+        <span aria-hidden="true" className="col-start-1 row-start-1 opacity-0">{settledApplyLabel}</span>
+      </span>
+    );
+  }
   const settings = settingsSlot?.({ value: current, ready });
   const applyDisabled = !ready || pending || invalidRule || settings?.applyDisabled;
   const facetButtons = facets.map((facet, position) => {
@@ -352,10 +369,10 @@ function FacetedSetBody({ index, title, facets, value, onApply, onOpenChange, al
       {saveSlot?.({ value: current, ready, invalid: invalidRule, onSaved })}
       <div className="flex-1" />
       <Button variant="secondary" onClick={() => onOpenChange(false)}>{m('fsCancel')}</Button>
-      <Button aria-describedby={invalidRule ? `${id}-invalid` : undefined} loading={awaitingCount && status !== 'error'} disabled={applyDisabled} onClick={() => {
+      <Button aria-describedby={invalidRule ? `${id}-invalid` : undefined} loading={applyLoading} disabled={applyDisabled} onClick={() => {
         if (applyStarted.current || applyDisabled || awaitingCount) return;
         applyStarted.current = true; onApply(current); onOpenChange(false);
-      }}>{ready && !awaitingCount ? applyLabel : m('fsApply')}</Button>
+      }}>{applyContent}</Button>
     </div>
   </DialogContent>;
 }
