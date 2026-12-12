@@ -8,6 +8,7 @@ import {
   type AnswerableSurveysResponse,
   type MySurveyResponsesResponse,
   type SurveyResponseSubmission,
+  type SurveyResultDto,
   answerableSurveysResponseSchema,
   listSurveysResponseSchema,
   mySurveyResponsesResponseSchema,
@@ -17,9 +18,9 @@ import {
   surveyDtoSchema,
   surveyRespondentFormDtoSchema,
   surveyResponseSubmittedDtoSchema,
+  surveyResultDtoSchema,
   surveyTemplatesResponseSchema,
 } from '@ap/feature-shared';
-import { surveyResultsQueryKey, useSurveyResults } from './useSurveyResults';
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useRef } from 'react';
 import { surveyResultsReadDenialKeys } from '../policy/resultsReadDenial';
@@ -29,7 +30,7 @@ export const surveyKeys = {
   list: ['surveys'] as const,
   listScoped: (managedSystemId: string) => ['surveys', { managedSystemId }] as const,
   detail: (id: string) => ['surveys', id] as const,
-  results: surveyResultsQueryKey,
+  results: (id: string) => ['surveys', id, 'results'] as const,
   answerable: ['surveys', 'participation', 'answerable'] as const,
   myResponses: ['surveys', 'participation', 'history'] as const,
   respondentForm: (id: string) => ['surveys', 'participation', id, 'form'] as const,
@@ -167,7 +168,15 @@ export function useSurveys(
   });
 }
 
-export { useSurveyResults };
+export function useSurveyResults(id: string, enabled = true) {
+  return useQuery({
+    queryKey: surveyKeys.results(id),
+    queryFn: async ({ signal }): Promise<SurveyResultDto> =>
+      (await apiRequest('GET', apiPath`/surveys/${id}/results`, surveyResultDtoSchema, { signal })).data,
+    enabled: Boolean(id) && enabled,
+    retry: false,
+  });
+}
 
 export function useSurvey(id: string) {
   return useQuery({

@@ -2,8 +2,7 @@
 // States: loading skeleton → not-found → permission-blocked → error → full detail.
 // `SurveyDetail` (the standalone aside) frames the same pieces; the platform bridge draws the parts in its own drawer.
 
-import { useSurvey } from '../../hooks/useSurveys';
-import { useSurveyResults } from '../../hooks/useSurveyResults';
+import { useSurvey, useSurveyResults } from '../../hooks/useSurveys';
 import { useSurveyManageGate } from '../../routes/SurveyPermissionGate';
 import { SURVEY_TYPE_LABELS } from '../../../../lib/copy/enum-labels';
 import { GLOSSARY } from '../../../../lib/copy/glossary';
