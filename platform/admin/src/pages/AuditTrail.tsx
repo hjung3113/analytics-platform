@@ -1,7 +1,7 @@
 import { formatListTime, useMessages, PlatformLink, useI18n, usePlatform } from '@ap/kernel';
 import { ADMIN_MESSAGES } from '../messages';
 import { useMemo } from 'react';
-import { isUuid, shortId, type AuditEvent, type ColumnFilter } from '@ap/contracts';
+import { shortId, type AuditEvent, type ColumnFilter } from '@ap/contracts';
 import { Minus, ArrowRight } from 'lucide-react';
 import { useClearFiltersAction, useTableFilterDeclaration, type TableFilterDeclaration, ManagementLayout, RowAction, type PlatformColumn, PlatformDataTable, PlatformPage, TableUrlWarning, useTableUrlState } from '@ap/components';
 import { Button, Popover, PopoverContent, PopoverTrigger, StatusBadge } from '@ap/ui';
@@ -11,36 +11,26 @@ import { AUDIT_PINNED, auditFilterSpecs, auditTimeEntry, auditValueCheck, toAudi
 import { viewerTimeZone } from '../audit-window';
 
 const NO_FILTERS: ColumnFilter[] = [];
-const SHORT_ID_SUFFIX_LENGTH = 4;
 
 type AuditRow = AuditEvent & { targetDisplayId: string };
 
-function countLabels(labels: ReadonlyMap<string, string>): Map<string, number> {
-  const counts = new Map<string, number>();
-  for (const label of labels.values()) {
-    counts.set(label, (counts.get(label) ?? 0) + 1);
-  }
-  return counts;
-}
-
-/** Computes visible short IDs for unnamed targets on one page, adding a suffix (or full ID) when any labels collide. */
+/** Computes display labels for unnamed targets on one page: `shortId(id)`, or the full ID when its normalized label collides with another unnamed ID. */
 function unnamedTargetLabels(rows: readonly AuditEvent[]): Map<string, string> {
   const labels = new Map<string, string>();
+  const idsByNormalizedLabel = new Map<string, string[]>();
   for (const row of rows) {
-    if (row.target.label?.trim() || labels.has(row.target.id)) continue;
-    labels.set(row.target.id, shortId(row.target.id));
+    const { id, label } = row.target;
+    if (label?.trim() || labels.has(id)) continue;
+    const short = shortId(id);
+    labels.set(id, short);
+    const normalized = short.trim().replace(/\s+/g, ' ');
+    const group = idsByNormalizedLabel.get(normalized);
+    if (group) group.push(id);
+    else idsByNormalizedLabel.set(normalized, [id]);
   }
-  const shortCounts = countLabels(labels);
-  for (const [id, label] of labels) {
-    if ((shortCounts.get(label) ?? 0) > 1 && isUuid(id)) {
-      labels.set(id, `${label}${id.slice(-SHORT_ID_SUFFIX_LENGTH)}`);
-    }
-  }
-  const finalCounts = countLabels(labels);
-  for (const [id, label] of labels) {
-    if ((finalCounts.get(label) ?? 0) > 1) {
-      labels.set(id, id);
-    }
+  for (const ids of idsByNormalizedLabel.values()) {
+    if (ids.length <= 1) continue;
+    for (const id of ids) labels.set(id, id);
   }
   return labels;
 }

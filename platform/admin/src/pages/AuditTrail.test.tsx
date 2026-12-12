@@ -586,7 +586,7 @@ describe('AuditTrail filter model (ADR-0105, #1217 e2)', () => {
     } finally { restore(); }
   });
 
-  it('disambiguates unnamed UUID targets sharing the first eight characters in both 대상 ID cell and detail link (#4035 C6)', async () => {
+  it('shows full IDs for unnamed UUID targets sharing the first eight characters while keeping distinct prefixes short (#4035 C6)', async () => {
     const restore = withRowLayout();
     const [idA, idB, idUnique] = [
       '14730000-0000-4000-8000-000000000001',
@@ -600,11 +600,13 @@ describe('AuditTrail filter model (ADR-0105, #1217 e2)', () => {
         { ...EVENT, id: 'c3', target: { type: 'equipment', id: idUnique, scopeId: 'MEM' } },
       ]);
       const table = await screen.findByRole('table', { name: '변경 감사 목록' });
-      expect((await within(table).findByText('14730000…0001')).getAttribute('title')).toBe(idA);
-      expect(within(table).getByText('14730000…0002').getAttribute('title')).toBe(idB);
+      expect((await within(table).findByText(idA)).getAttribute('title')).toBe(idA);
+      expect(within(table).getByText(idB).getAttribute('title')).toBe(idB);
       expect(within(table).getByText('24730000…').getAttribute('title')).toBe(idUnique);
-      expect(within(table).getByRole('link', { name: '14730000…0001 상세' }).getAttribute('href')).toContain(idA);
-      expect(within(table).getByRole('link', { name: '14730000…0002 상세' }).getAttribute('href')).toContain(idB);
+      expect(within(table).queryByText('14730000…0001')).toBeNull();
+      expect(within(table).queryByText('14730000…0002')).toBeNull();
+      expect(within(table).getByRole('link', { name: `${idA} 상세` }).getAttribute('href')).toContain(idA);
+      expect(within(table).getByRole('link', { name: `${idB} 상세` }).getAttribute('href')).toContain(idB);
       expect(within(table).getByRole('link', { name: '24730000… 상세' }).getAttribute('href')).toContain(idUnique);
     } finally { restore(); }
   });
@@ -654,7 +656,7 @@ describe('AuditTrail filter model (ADR-0105, #1217 e2)', () => {
       const table = await screen.findByRole('table', { name: '변경 감사 목록' });
       const expected: Array<[string, string]> = [
         [uuidA, uuidA],
-        [uuidB, '14730000…0002'],
+        [uuidB, uuidB],
         [opaqueSuffixed, opaqueSuffixed],
         [uuidSingle, uuidSingle],
         [opaquePrefix, opaquePrefix],
@@ -670,6 +672,81 @@ describe('AuditTrail filter model (ADR-0105, #1217 e2)', () => {
       expect(linkNames).toEqual(expected.map(([, display]) => `${display} 상세`));
       for (const [id, display] of expected) {
         expect(within(table).getByRole('link', { name: `${display} 상세` }).getAttribute('href')).toContain(encodeURIComponent(id));
+      }
+    } finally { restore(); }
+  });
+
+  it('normalizes whitespace when checking unnamed target collisions so padded opaque IDs and UUIDs keep distinct cell text, accessible link names and destinations (#4035 C6)', async () => {
+    const restore = withRowLayout();
+    const [
+      uuidSharedA,
+      uuidSharedB,
+      uuidSharedC,
+      opaquePaddedSuffix,
+      uuidPaddedPrefixA,
+      opaquePaddedPrefixA,
+      uuidPaddedPrefixB,
+      opaquePaddedPrefixB,
+      uuidRepeated,
+    ] = [
+      '14730000-1111-4000-8000-000000000001',
+      '14730000-2222-4000-8000-000000000001',
+      '14730000-3333-4000-8000-000000000002',
+      '14730000…0002 ',
+      '34730000-0000-4000-8000-000000000003',
+      '34730000… ',
+      '44730000-0000-4000-8000-000000000004',
+      ' 44730000…\t',
+      '54730000-0000-4000-8000-000000000005',
+    ];
+    try {
+      renderAudit('/admin/audit', [
+        { ...EVENT, id: 'p1', target: { type: 'equipment', id: uuidSharedA, scopeId: 'MEM' } },
+        { ...EVENT, id: 'p2', target: { type: 'equipment', id: uuidSharedB, scopeId: 'MEM' } },
+        { ...EVENT, id: 'p3', target: { type: 'equipment', id: uuidSharedC, scopeId: 'MEM' } },
+        { ...EVENT, id: 'p4', target: { type: 'equipment', id: opaquePaddedSuffix, scopeId: 'MEM' } },
+        { ...EVENT, id: 'p5', target: { type: 'equipment', id: uuidPaddedPrefixA, scopeId: 'MEM' } },
+        { ...EVENT, id: 'p6', target: { type: 'equipment', id: opaquePaddedPrefixA, scopeId: 'MEM' } },
+        { ...EVENT, id: 'p7', target: { type: 'equipment', id: uuidPaddedPrefixB, scopeId: 'MEM' } },
+        { ...EVENT, id: 'p8', target: { type: 'equipment', id: opaquePaddedPrefixB, scopeId: 'MEM' } },
+        { ...EVENT, id: 'p9', target: { type: 'equipment', id: uuidRepeated, scopeId: 'MEM' } },
+        { ...EVENT, id: 'p10', target: { type: 'equipment', id: uuidRepeated, scopeId: 'MEM' } },
+      ]);
+      const table = await screen.findByRole('table', { name: '변경 감사 목록' });
+      const distinctExpected: Array<{ id: string; rawText: string; accessibleLabel: string }> = [
+        { id: uuidSharedA, rawText: uuidSharedA, accessibleLabel: uuidSharedA },
+        { id: uuidSharedB, rawText: uuidSharedB, accessibleLabel: uuidSharedB },
+        { id: uuidSharedC, rawText: uuidSharedC, accessibleLabel: uuidSharedC },
+        { id: opaquePaddedSuffix, rawText: opaquePaddedSuffix, accessibleLabel: '14730000…0002' },
+        { id: uuidPaddedPrefixA, rawText: uuidPaddedPrefixA, accessibleLabel: uuidPaddedPrefixA },
+        { id: opaquePaddedPrefixA, rawText: opaquePaddedPrefixA, accessibleLabel: '34730000…' },
+        { id: uuidPaddedPrefixB, rawText: uuidPaddedPrefixB, accessibleLabel: uuidPaddedPrefixB },
+        { id: opaquePaddedPrefixB, rawText: opaquePaddedPrefixB, accessibleLabel: '44730000…' },
+      ];
+      await waitFor(() => expect(within(table).getAllByRole('link')).toHaveLength(distinctExpected.length + 2));
+
+      const normalizedCellTexts = distinctExpected.map(({ id, rawText }) => {
+        const cell = within(table).getByTitle(id, { normalizer: value => value });
+        expect(cell.textContent).toBe(rawText);
+        return (cell.textContent ?? '').trim().replace(/\s+/g, ' ');
+      });
+      expect(new Set(normalizedCellTexts).size).toBe(distinctExpected.length);
+      expect(normalizedCellTexts).toEqual(distinctExpected.map(entry => entry.accessibleLabel));
+
+      const destinationPaths = distinctExpected.map(({ accessibleLabel }) => {
+        const link = within(table).getByRole('link', { name: `${accessibleLabel} 상세` });
+        return new URL(link.getAttribute('href') ?? '', 'http://localhost').pathname;
+      });
+      expect(new Set(destinationPaths).size).toBe(distinctExpected.length);
+      expect(destinationPaths).toEqual(distinctExpected.map(({ id }) => `/operations/equipment-detail/${encodeURIComponent(id)}`));
+
+      const repeatedCells = within(table).getAllByTitle(uuidRepeated, { normalizer: value => value });
+      expect(repeatedCells).toHaveLength(2);
+      expect(repeatedCells.map(cell => cell.textContent)).toEqual(['54730000…', '54730000…']);
+      const repeatedLinks = within(table).getAllByRole('link', { name: '54730000… 상세' });
+      expect(repeatedLinks).toHaveLength(2);
+      for (const link of repeatedLinks) {
+        expect(new URL(link.getAttribute('href') ?? '', 'http://localhost').pathname).toBe(`/operations/equipment-detail/${uuidRepeated}`);
       }
     } finally { restore(); }
   });
