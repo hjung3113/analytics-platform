@@ -1,18 +1,17 @@
 import { useId, useState, type ReactNode } from 'react';
 import { Panel, PlatformPage, QueryView } from '@ap/components';
-import { formatNumber, isUuid, menuPermission, type EndpointSpec } from '@ap/contracts';
-import { formatModelLabel, isClosedProjectStage, MODEL_SEARCH_MAX_LENGTH, projectText, STAGE_TEXT, STATE_TEXT, type Model } from '@ap/feature-screens/operator-screens/log-lifecycle';
+import { formatNumber, isUuid, menuPermission } from '@ap/contracts';
+import { formatModelLabel, isClosedProjectStage, MODEL_SEARCH_MAX_LENGTH, projectText, STAGE_TEXT } from '@ap/feature-screens/operator-screens/log-lifecycle';
 import { PlatformLink, useI18n, useMenuQuery, usePlatform, useScopeValidationId } from '@ap/kernel';
 import { Button, EmptyState, FormField, Input, useImeEnterGuard } from '@ap/ui';
-import { endpointNamed, ITEM_DECIDE, PROJECT_MANAGE, ROUND_MANAGE } from '../endpoints';
+import { ITEM_DECIDE, PROJECT_MANAGE, ROUND_MANAGE } from '../endpoints';
 import { lifecycleMessages, startBoardText as text } from '../messages';
+import { BoardProjectStatus, BoardReviewStatus, modelPickerParams, models, MODEL_PICKER_PAGE_SIZE, visibleRoundValidation, type ModelsQuery } from './StartBoardStatus';
 import { MissingModelRegistration } from './MissingModelRegistration';
 import { registrationText } from './registration.messages';
 
 const CATALOG_MANAGE = menuPermission('knowledge:catalog-manage');
-const PAGE_SIZE = 10;
 const emptyText = { register: { all: text.noModels, search: text.noModelMatch }, upload: { all: text.noProjects, search: text.noProjectMatch } };
-const models = endpointNamed('models') as EndpointSpec<Record<string, unknown>, { rows: Model[]; total: number }>;
 
 function Action({ label, reason, href, onClick, controls }: {
   label: string;
@@ -31,14 +30,17 @@ function Action({ label, reason, href, onClick, controls }: {
   </div>;
 }
 
-function TaskCard({ description, children }: { description: string; children: ReactNode }) {
+function TaskCard({ description, children, status }: { description: string; children: ReactNode; status?: ReactNode }) {
   return <Panel className="h-full" bodyClassName="flex h-full flex-col justify-between gap-4">
     <p className="t-body text-text-secondary">{description}</p>
-    {children}
+    <div>
+      {children}
+      <div className="min-h-16">{status}</div>
+    </div>
   </Panel>;
 }
 
-function ModelPicker({ task }: { task: 'register' | 'upload' }) {
+function ModelPicker({ task, firstUploadPage }: { task: 'register'; firstUploadPage?: never } | { task: 'upload'; firstUploadPage: ModelsQuery }) {
   const { tx, lang } = useI18n();
   const { linkTo } = usePlatform();
   const [draft, setDraft] = useState('');
@@ -46,10 +48,9 @@ function ModelPicker({ task }: { task: 'register' | 'upload' }) {
   const ime = useImeEnterGuard();
   const upload = task === 'upload';
   const title = tx(upload ? text.uploadPicker : text.registerPicker);
-  const result = useMenuQuery(models, {
-    q: page.q || null, page: page.index, pageSize: PAGE_SIZE,
-    ...(upload ? { filters: [{ id: 'stage', op: 'isNotEmpty' }] } : {}),
-  });
+  const reuseFirstPage = firstUploadPage !== undefined && page.index === 0 && !page.q;
+  const currentPage = useMenuQuery(models, modelPickerParams(page, { upload }), { enabled: !reuseFirstPage });
+  const result = reuseFirstPage ? firstUploadPage : currentPage;
   const empty = tx(emptyText[task][page.q ? 'search' : 'all']);
   const registration = upload && page.q ? <MissingModelRegistration /> : undefined;
   return <Panel title={title}>
@@ -74,10 +75,13 @@ function ModelPicker({ task }: { task: 'register' | 'upload' }) {
             }
             const name = `${formatModelLabel(row.code, row.name)} · ${row.vendorName}`;
             const stage = project && Object.hasOwn(STAGE_TEXT, project.stage) ? STAGE_TEXT[project.stage] : undefined;
-            const validation = Object.hasOwn(STATE_TEXT, row.validation) ? STATE_TEXT[row.validation] : undefined;
+            const latestRound = project?.latestRound;
+            const uploadBlocked = upload && latestRound?.status === 'open'
+              ? tx(text.uploadOpenRound(formatNumber(latestRound.seq, lang))) : undefined;
+            const validation = visibleRoundValidation(row);
             return <li key={row.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
               {href ? <Button asChild variant="link"><PlatformLink href={href}>{name}</PlatformLink></Button> : <span>{name}</span>}
-              <span className="t-caption text-text-secondary">{[!upload && project && tx(text.inProgress), stage && tx(stage), row.active === false && tx(text.inactiveModel), validation && tx(validation)].filter(Boolean).join(' · ')}</span>
+              <span className="t-caption text-text-secondary">{[!upload && project && tx(text.inProgress), stage && tx(stage), row.active === false && tx(text.inactiveModel), validation && tx(validation), uploadBlocked].filter(Boolean).join(' · ')}</span>
             </li>;
           })}
         </ul>
@@ -85,7 +89,7 @@ function ModelPicker({ task }: { task: 'register' | 'upload' }) {
           <span role="status">{tx(text.modelCount(formatNumber(data.total, lang)))}</span>
           <Button type="button" variant="secondary" disabled={page.index === 0}
             onClick={() => setPage(current => ({ ...current, index: current.index - 1 }))}>{tx(registrationText.back)}</Button>
-          <Button type="button" variant="secondary" disabled={(page.index + 1) * PAGE_SIZE >= data.total}
+          <Button type="button" variant="secondary" disabled={(page.index + 1) * MODEL_PICKER_PAGE_SIZE >= data.total}
             onClick={() => setPage(current => ({ ...current, index: current.index + 1 }))}>{tx(registrationText.next)}</Button>
         </div>
       </>;
@@ -115,22 +119,24 @@ function StartActions() {
   const chooserId = useId();
   const review = resolveLink('log-my-queue');
   const canUpload = can(ROUND_MANAGE);
+  const canReview = can(ITEM_DECIDE) && review.allowed;
+  const firstUploadPage = useMenuQuery(models, modelPickerParams({ q: '', index: 0 }, { upload: true }), { enabled: canUpload });
   return <>
     <div className="grid auto-rows-fr grid-cols-1 items-stretch gap-4 md:grid-cols-3">
       <TaskCard description={tx(text.registrationDescription)}>
         <Action label={tx(text.register)} href={linkTo('log-models', { page: { register: 'new' }, returnTo: true })}
           reason={can(PROJECT_MANAGE) ? undefined : tx(projectText.projectPermission)} />
       </TaskCard>
-      <TaskCard description={tx(text.uploadDescription)}>
+      <TaskCard description={tx(text.uploadDescription)} status={canUpload && <BoardProjectStatus query={firstUploadPage} />}>
         <Action label={tx(text.upload)} onClick={() => setChoosing(value => !value)}
           controls={{ id: chooserId, expanded: canUpload && choosing }} reason={canUpload ? undefined : tx(projectText.roundPermission)} />
       </TaskCard>
-      <TaskCard description={tx(text.reviewDescription)}>
+      <TaskCard description={tx(text.reviewDescription)} status={canReview && <BoardReviewStatus />}>
         <Action label={tx(text.review)} href={review.href ?? undefined}
-          reason={can(ITEM_DECIDE) && review.allowed ? undefined : tx(text.reviewDenied)} />
+          reason={canReview ? undefined : tx(text.reviewDenied)} />
       </TaskCard>
     </div>
-    <div id={chooserId} hidden={!canUpload || !choosing}>{canUpload && choosing && <ModelPicker task="upload" />}</div>
+    <div id={chooserId} hidden={!canUpload || !choosing}>{canUpload && choosing && <ModelPicker task="upload" firstUploadPage={firstUploadPage} />}</div>
   </>;
 }
 

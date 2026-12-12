@@ -9,6 +9,7 @@
     "./mock": "./src/mock/index.ts",
     "./round-source-slot": "./src/round-source-slot.ts",
     "./vf-item-view": "./src/vf-item-view.ts",
+    "./start-board-review-slot": "./src/start-board-review-slot.ts",
     "./styles.css": "./src/styles.css"
   },
   "scripts": {

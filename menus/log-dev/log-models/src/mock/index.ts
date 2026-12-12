@@ -20,6 +20,7 @@ import { previewWorkspaceFixture, seedWorkspaceFixtures, workspaceFixtureRules }
 export { PROJECT_ID, ROUND_ID, REQUEST_ID, ATTEMPT_ID, fixtureId, logModelsPeople, stageLifecycleFixture } from './fixtures';
 export { stageValidationIssue } from './issues';
 export { setLifecycleMockModelCatalog } from './model-catalog';
+export { mockVfWaitingRows } from './vf-review/model';
 export function resetLifecycle() { resetFixtures(); resetIssues(); resetVfReview(); resetProjectMaterials(); resetReceivedLogs(); seedWorkspaceFixtures(); }
 seedWorkspaceFixtures();
 
