@@ -40,26 +40,16 @@ function AssigneePicker({ conversion }: { conversion: UseTaskRequestConversionRe
   const [open, setOpen] = React.useState(false);
   const retryButton = React.useRef<HTMLButtonElement>(null);
   const picker = React.useRef<HTMLButtonElement>(null);
+  const lookupErrorId = React.useId();
   const ready = assigneeCandidates.kind === 'ready';
   const failed = assigneeCandidates.kind === 'error';
   const loading = assigneeCandidates.kind === 'loading';
-  const showPicker = ready || (!failed && !retryStarted);
-  const [pickerWasVisible, setPickerWasVisible] = React.useState(showPicker);
+  const canShowPicker = ready || (loading && assigneeCandidates.hasCachedResult && !retryStarted);
+  const [hasShownPicker, setHasShownPicker] = React.useState(canShowPicker);
+  const showPicker = hasShownPicker || canShowPicker;
 
+  if (canShowPicker && !hasShownPicker) setHasShownPicker(true);
   if (!ready && open) setOpen(false);
-
-  React.useLayoutEffect(() => {
-    // On failure, hand focus to the drawer before removing its focused control (§26).
-    if (failed && pickerWasVisible) {
-      const trigger = picker.current;
-      if (trigger && trigger.ownerDocument.activeElement === trigger) {
-        const panel = trigger.closest<HTMLElement>('[role="dialog"], aside[tabindex]');
-        const selectedTab = panel?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
-        (selectedTab ?? panel)?.focus({ preventScroll: true });
-      }
-    }
-    setPickerWasVisible(showPicker);
-  }, [failed, pickerWasVisible, showPicker]);
 
   React.useLayoutEffect(() => {
     if (!retryStarted || assigneeCandidates.kind !== 'ready') return;
@@ -72,31 +62,10 @@ function AssigneePicker({ conversion }: { conversion: UseTaskRequestConversionRe
 
   return (
     <>
-      <output className={loading && retryStarted ? 'text-xs text-text-muted' : 'sr-only'}>
+      <output className={loading && !showPicker ? 'text-xs text-text-muted' : 'sr-only'}>
         {loading ? TASK_REQUEST_COPY.assigneesLoading : null}
       </output>
-      {(assigneeCandidates.kind === 'error' || retryStarted) && (
-        <div className="flex items-center gap-2">
-          {assigneeCandidates.kind === 'error' && (
-            <p role="alert" className="text-xs text-accent-danger">{TASK_REQUEST_COPY.assigneesLoadFailed}</p>
-          )}
-          <Button
-            ref={retryButton}
-            type="button"
-            size="sm"
-            aria-disabled={assigneeCandidates.kind !== 'error' || undefined}
-            aria-busy={loading || undefined}
-            onClick={() => {
-              if (assigneeCandidates.kind !== 'error') return;
-              setRetryStarted(true);
-              assigneeCandidates.retry();
-            }}
-          >
-            {TASK_REQUEST_COPY.retry}
-          </Button>
-        </div>
-      )}
-      {(showPicker || (failed && pickerWasVisible)) && (
+      {showPicker && (
         <Select
           open={ready && open}
           onOpenChange={(next) => setOpen(ready && next)}
@@ -110,8 +79,9 @@ function AssigneePicker({ conversion }: { conversion: UseTaskRequestConversionRe
             aria-label={RESPONSIBILITY_COPY.actor}
             aria-disabled={!ready || undefined}
             aria-busy={loading || undefined}
+            aria-describedby={failed ? lookupErrorId : undefined}
           >
-            <SelectValue placeholder={TASK_REQUEST_COPY.assigneesLoading} />
+            <SelectValue placeholder={loading ? TASK_REQUEST_COPY.assigneesLoading : RESPONSIBILITY_COPY.selectActor} />
           </SelectTrigger>
           {ready && (
             <SelectContent>
@@ -129,6 +99,29 @@ function AssigneePicker({ conversion }: { conversion: UseTaskRequestConversionRe
             </SelectContent>
           )}
         </Select>
+      )}
+      {(failed || retryStarted) && (
+        <div className="flex items-center gap-2">
+          {failed && (
+            <p id={lookupErrorId} role="alert" className="text-xs text-accent-danger">
+              {TASK_REQUEST_COPY.assigneesLoadFailed}
+            </p>
+          )}
+          <Button
+            ref={retryButton}
+            type="button"
+            size="sm"
+            aria-disabled={!failed || undefined}
+            aria-busy={loading || undefined}
+            onClick={() => {
+              if (!failed) return;
+              setRetryStarted(true);
+              assigneeCandidates.retry();
+            }}
+          >
+            {TASK_REQUEST_COPY.retry}
+          </Button>
+        </div>
       )}
     </>
   );

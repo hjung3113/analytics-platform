@@ -46,7 +46,7 @@ export type AnalyticsAreaSelection =
     };
 
 type AssigneeCandidates =
-  | { kind: 'loading' }
+  | { kind: 'loading'; hasCachedResult: boolean }
   | { kind: 'error'; retry: () => void }
   | { kind: 'ready'; actors: ActorListItem[] };
 
@@ -187,7 +187,10 @@ export function useTaskRequestConversion({
     ...candidateOptions,
     enabled: convertOpen && canManage && responsibilityMode === 'actor',
   });
-  let assigneeCandidates: AssigneeCandidates = { kind: 'loading' };
+  let assigneeCandidates: AssigneeCandidates = {
+    kind: 'loading',
+    hasCachedResult: candidatesQuery.data !== undefined,
+  };
   if (candidatesQuery.fetchStatus === 'idle') {
     if (candidatesQuery.isError) {
       assigneeCandidates = { kind: 'error', retry: () => { void candidatesQuery.refetch(); } };

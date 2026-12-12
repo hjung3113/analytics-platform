@@ -1362,8 +1362,7 @@ it.each(['success', 'failure with picker focused', 'failure after Tab'] as const
     const picker = screen.getByRole('combobox', { name: '담당 사용자' });
     const submit = screen.getByTestId('task-request-convert-submit');
     const form = submit.closest('form');
-    const panel = picker.closest('aside');
-    if (!form || !panel) throw new Error('Expected the conversion form in a detail panel.');
+    if (!form) throw new Error('Expected the conversion form.');
     expect(submit).toBeEnabled();
     picker.focus();
     const refresh = deferred<{ data: { actors: typeof api.workspaceActors } }>();
@@ -1397,9 +1396,11 @@ it.each(['success', 'failure with picker focused', 'failure after Tab'] as const
         }
         await act(async () => refresh.reject(new Error('Synthetic candidate refresh failed')));
         expect(await screen.findByText('담당자 후보를 불러오지 못했습니다.')).toBeInTheDocument();
-        expect(picker).not.toBeInTheDocument();
+        expect(picker).toBeInTheDocument();
+        expect(picker).toHaveAttribute('aria-disabled', 'true');
+        expect(picker).not.toHaveTextContent(actor.display_name);
         expect(submit).toBeDisabled();
-        expect(outcome === 'failure after Tab' ? nextControl : panel).toHaveFocus();
+        expect(outcome === 'failure after Tab' ? nextControl : picker).toHaveFocus();
       }
     } finally {
       focusManager.setFocused(undefined);

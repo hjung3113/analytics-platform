@@ -202,11 +202,12 @@ Side effects are atomic:
 ```
 
 The conversion form loads eligible assignees for the Task Request's Primary
-Managed System. The assignee picker stays focusable during automatic refreshes.
+Managed System. Once shown, the assignee picker stays focusable during refreshes
+and after a refresh failure. While the lookup is pending or failed, the picker
+is unavailable and shows neither a previous choice nor candidate options.
 Choosing or submitting an explicit assignee requires a settled, successful lookup.
-If the lookup fails, the field offers Retry. When the picker disappears with
-focus, focus moves to the selected detail tab or to the panel itself if it has
-no tabs, following the [accessibility baseline](../../contract/platform-ui-contract/26-accessibility-baseline.md).
+If the lookup fails, the field shows an error and offers Retry. A first lookup
+that fails before the picker has appeared shows the error and Retry on their own.
 On success, focus moves from Retry to the picker if the user is still on Retry.
 Conversion checks any explicit assignee again when saving. An ineligible-assignee
 response clears that selection if it is still current and refreshes the
