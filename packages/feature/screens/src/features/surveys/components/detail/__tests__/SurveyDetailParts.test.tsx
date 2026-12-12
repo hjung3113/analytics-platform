@@ -91,6 +91,27 @@ describe('useSurveyDetailParts', () => {
     );
   });
 
+  it('shows the draft collection notice instead of availability unknown when a draft omits result_availability', async () => {
+    const fetch = globalThis.fetch;
+    const detailFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (new URL(String(input), 'http://localhost').pathname === `/surveys/${S1_ID}`) {
+        return new Response(JSON.stringify({ ...S1, status: 'draft' }), {
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      return fetch(input, init);
+    });
+    globalThis.fetch = detailFetch;
+    mount(S1_ID);
+    expect(
+      await screen.findByText('응답이 수집되면 요약과 패턴이 여기에 표시됩니다.'),
+    ).toBeInTheDocument();
+    expect(screen.queryByText('결과 공개 상태를 확인할 수 없습니다.')).not.toBeInTheDocument();
+    expect(detailFetch.mock.calls.map(([input]) => String(input)).join(' ')).not.toContain(
+      `/surveys/${S1_ID}/results`,
+    );
+  });
+
   it('renders not-found with a way back to the list', async () => {
     const onClose = mount(STALE_ID);
     await waitFor(() => expect(screen.getByTestId('view')).toHaveTextContent('not-found'));

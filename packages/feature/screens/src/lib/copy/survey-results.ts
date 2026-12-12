@@ -11,6 +11,7 @@ export const SURVEY_RESULTS_COPY = {
   responseTotal: (count: number) => `전체 응답 ${count}건`,
   excerptsSuppressed: '개인정보 보호 기준에 따라 발췌를 표시하지 않습니다.',
   findingExcerptsSuppressed: 'Finding 생성에 사용할 발췌를 표시하지 않습니다.',
+  availabilityDraft: '응답이 수집되면 요약과 패턴이 여기에 표시됩니다.',
   availabilityUnknown: '결과 공개 상태를 확인할 수 없습니다.',
   availability: {
     open: {

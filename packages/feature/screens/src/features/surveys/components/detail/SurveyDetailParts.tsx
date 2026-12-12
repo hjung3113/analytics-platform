@@ -71,6 +71,17 @@ export function useSurveyDetailNames(options?: { enabled?: boolean }): {
   return { managedSystemNamesById, actorNamesById };
 }
 
+function surveyAvailabilityCopy(
+  survey: Pick<
+    Survey & Pick<SurveyDetailDto, 'result_availability'>,
+    'status' | 'result_availability'
+  >,
+): string {
+  if (survey.status === 'draft') return SURVEY_RESULTS_COPY.availabilityDraft;
+  if (!survey.result_availability) return SURVEY_RESULTS_COPY.availabilityUnknown;
+  return SURVEY_RESULTS_COPY.availability[survey.status][survey.result_availability];
+}
+
 /** The named pieces of a loaded Survey detail, in the order the standalone aside lays them out. */
 export function surveyDetailPieces({
   survey,
@@ -88,10 +99,7 @@ export function surveyDetailPieces({
   actorNamesById: NamesById;
 }) {
   const questions = survey.questions ?? [];
-  const availabilityCopy =
-    survey.status !== 'draft' && survey.result_availability
-      ? SURVEY_RESULTS_COPY.availability[survey.status][survey.result_availability]
-      : SURVEY_RESULTS_COPY.availabilityUnknown;
+  const availabilityCopy = surveyAvailabilityCopy(survey);
   const operatorName = survey.operator_actor_id
     ? actorNamesById === undefined
       ? '—'
