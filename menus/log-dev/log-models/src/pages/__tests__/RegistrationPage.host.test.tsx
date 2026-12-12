@@ -4,7 +4,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Cpu } from 'lucide-react';
-import { groupId, spaceId, type ActionResponse, type ApiResponse, type MenuAction, type RoundWorkspace } from '@ap/contracts';
+import { groupId, spaceId, type ActionResponse, type ApiResponse, type MenuAction, type RoundWorkspace, type UploadFileResponse } from '@ap/contracts';
 import { createRegistry, I18nProvider, PlatformProvider, usePlatform } from '@ap/kernel';
 import { createFakeSavedViewStore, memoryStorage, testAdapter, testSession } from '@ap/kernel/testing';
 import { stubCompactTableGeometry } from '@ap/components/testing';
@@ -47,9 +47,11 @@ function ScopeControls() {
 let restore: (() => void) | undefined;
 afterEach(() => { cleanup(); restore?.(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
-function mount({ key = modelId, project = true, round = true, refused = false, fail = -1, refusalIndex = 0, unknown = false, expired = false, workspace = false, startLogRefusal, existingProject = false, scoped = false, lang, beforeWrite, beforeInspection, refuseReducedLogs, createConflict, missingCreateReceipt, advanceBeforeOpen }: {
+function mount({ key = modelId, project = true, round = true, refused = false, fail = -1, refusalIndex = 0, unknown = false, expired = false, workspace = false, startLogRefusal, existingProject = false, scoped = false, lang, beforeWrite, beforeUpload, uploadOverride, beforeInspection, refuseReducedLogs, createConflict, missingCreateReceipt, advanceBeforeOpen }: {
   key?: string; project?: boolean; round?: boolean; refused?: boolean | string; fail?: number; refusalIndex?: number; unknown?: boolean; expired?: boolean; workspace?: boolean; startLogRefusal?: string; existingProject?: boolean; scoped?: boolean;
   lang?: 'en'; beforeWrite?: (step: number) => Promise<void> | undefined;
+  beforeUpload?: Promise<void>;
+  uploadOverride?: (name: string, key: string) => UploadFileResponse | Promise<void> | undefined;
   beforeInspection?: (attachmentIds: string[]) => Promise<void> | undefined;
   refuseReducedLogs?: boolean; createConflict?: boolean; missingCreateReceipt?: boolean; advanceBeforeOpen?: boolean;
 } = {}) {
@@ -101,10 +103,17 @@ function mount({ key = modelId, project = true, round = true, refused = false, f
       }
       return ok(null);
     },
-    uploadFile: async file => ({
-      ...saved(null),
-      data: { id: logIds[logNames.indexOf(file.name)] ?? logIds[documentNames.indexOf(file.name)] ?? modelId, name: file.name, size: 1, mimeType: 'application/gzip' },
-    }),
+    uploadFile: async file => {
+      if (uploadOverride) {
+        const override = await uploadOverride(file.name, file.idempotencyKey);
+        if (override) return override;
+      }
+      if (beforeUpload) await beforeUpload;
+      return {
+        ...saved(null),
+        data: { id: logIds[logNames.indexOf(file.name)] ?? logIds[documentNames.indexOf(file.name)] ?? modelId, name: file.name, size: 1, mimeType: 'application/gzip' },
+      };
+    },
     menuAction: async action => {
       const step = steps.indexOf(action.action);
       const tried = actions.some(previous => previous.action === action.action);
@@ -194,6 +203,150 @@ it('opens the wizard from the model row and encodes its UUID', async () => {
   expect(new URLSearchParams(location.search).get('register')).toBe(modelId);
 });
 
+it('describes the disabled Next button while received logs are uploading', async () => {
+  let finish!: () => void;
+  const beforeUpload = new Promise<void>(resolve => { finish = resolve; });
+  mount({ beforeUpload });
+  await ready();
+  click('다음');
+  pick('.gz,.zip', logNames.slice(0, 2));
+  expect(button('다음')).toBeDisabled();
+  expect(button('다음')).toHaveAccessibleDescription('2개 대기 중 — 모두 올라가면 다음으로 갈 수 있습니다');
+  await act(async () => finish());
+  expect(button('다음')).toBeEnabled();
+  expect(button('다음')).not.toHaveAccessibleDescription();
+});
+
+it('describes both counts until the failed received log is retried in registration', async () => {
+  let finish!: () => void;
+  const pending = new Promise<void>(resolve => { finish = resolve; });
+  let attempts = 0;
+  mount({ uploadOverride: name => {
+    if (name === logNames[1]) return pending;
+    if (attempts++ === 0) return { ...saved(null), data: null, outcome: 'error' };
+    return undefined;
+  } });
+  await ready();
+  click('다음');
+  pick('.gz,.zip', logNames.slice(0, 2));
+  const retry = await screen.findByRole('button', { name: '다시 시도' });
+  expect(button('다음')).toBeDisabled();
+  await waitFor(() => expect(button('다음')).toHaveAccessibleDescription('1개 대기 중 · 1개 실패 — 실패한 파일은 다시 시도하세요'));
+
+  await act(async () => finish());
+  expect(button('다음')).toBeDisabled();
+  expect(button('다음')).toHaveAccessibleDescription('0개 대기 중 · 1개 실패 — 실패한 파일은 다시 시도하세요');
+
+  fireEvent.click(retry);
+  await waitFor(() => {
+    expect(button('다음')).toBeEnabled();
+    expect(button('다음')).not.toHaveAccessibleDescription();
+  });
+});
+
+it.each(['remove', 'replace', 'cancel'] as const)('retains 23 stored registration files and handles %s', async recovery => {
+  const badNames = ['bad.gz', 'also-bad.gz'];
+  const uploadOverride = vi.fn((name: string) => badNames.includes(name)
+    ? { ...saved(null), data: null, outcome: 'invalid' as const, fieldErrors: [{ path: ['file'], code: 'invalid_archive' }] }
+    : undefined);
+  const { actions } = mount({ uploadOverride });
+  await ready();
+  click('다음');
+  pick('.gz,.zip', [...logNames.slice(0, 23), badNames[0]!]);
+  await waitFor(() => expect(document.body.textContent).toContain('24개 중 23개 올림 · 대기 0 · 실패 1'));
+  expect(button('다음')).toBeDisabled();
+  expect(actions).toHaveLength(0);
+  const row = (name: string) => within(screen.getByText(name).closest('li')!);
+  if (recovery === 'cancel') {
+    click('올리기 취소');
+    expect(document.body.textContent).toContain('이미 올라간 파일 23개');
+    expect(button('로그 없이 등록')).toBeEnabled();
+    click('로그 없이 등록');
+    click('등록');
+    await waitFor(() => expect(location.pathname).toContain(projectId));
+    expect(actions.map(action => action.action)).toEqual([steps[0]]);
+    return;
+  }
+  if (recovery === 'remove') fireEvent.click(row(badNames[0]!).getByRole('button', { name: '목록에서 지우기' }));
+  else {
+    fireEvent.click(row(badNames[0]!).getByRole('button', { name: '다른 파일 선택' }));
+    pick('.gz,.zip', [badNames[1]!]);
+    await screen.findByText(badNames[1]!);
+    await waitFor(() => expect(document.body.textContent).toContain('24개 중 23개 올림 · 대기 0 · 실패 1'));
+    expect(button('다음')).toBeDisabled();
+    fireEvent.click(row(badNames[1]!).getByRole('button', { name: '다른 파일 선택' }));
+    pick('.gz,.zip', [logNames[23]!]);
+  }
+  await waitFor(() => expect(button('다음')).toBeEnabled());
+  expect(actions).toHaveLength(0);
+  click('다음');
+  const confirm = await screen.findByRole('button', { name: '등록하고 자동 검증 시작' });
+  expect(actions).toHaveLength(0);
+  fireEvent.click(confirm);
+  await waitFor(() => expect(actions.find(action => action.action === steps[2])?.input).toMatchObject({
+    logUploads: { attachmentIds: logIds.slice(0, recovery === 'remove' ? 23 : 24) },
+  }));
+  expect(uploadOverride).toHaveBeenCalledTimes(recovery === 'remove' ? 24 : 26);
+});
+
+it('allows skipping immediately after cancelling an occupied registration upload', async () => {
+  let finish!: () => void;
+  const beforeUpload = new Promise<void>(resolve => { finish = resolve; });
+  const uploadOverride = vi.fn();
+  const { actions } = mount({ beforeUpload, uploadOverride });
+  await ready();
+  click('다음');
+  pick('.gz,.zip', logNames.slice(0, 4));
+  await waitFor(() => expect(uploadOverride).toHaveBeenCalledTimes(2));
+  click('올리기 취소');
+  expect(document.body.textContent).toContain('파일 4개 올리기를 취소했습니다.');
+  click('로그 없이 등록');
+  await act(async () => finish());
+  click('등록');
+  await waitFor(() => expect(location.pathname).toContain(projectId));
+  expect(actions.map(action => action.action)).toEqual([steps[0]]);
+  expect(uploadOverride).toHaveBeenCalledTimes(2);
+});
+
+it('clears two relogin refusals without delivering an empty registration batch and isolates a new session', async () => {
+  const { refresh, actions } = mount({
+    uploadOverride: () => ({ ...saved(null), outcome: 'unknown', data: null, message: 'upload_relogin_required' }),
+  });
+  await ready();
+  click('다음');
+  pick('.gz,.zip', logNames.slice(0, 2));
+  await waitFor(() => expect(document.body.textContent).toContain('2개 중 0개 올림 · 대기 0 · 실패 2'));
+  const remove = (name: string) => fireEvent.click(within(screen.getByText(name).closest('li')!).getByRole('button', { name: '목록에서 지우기' }));
+  remove(logNames[0]!);
+  expect(button('로그 없이 등록')).toBeDisabled();
+  remove(logNames[1]!);
+  expect(button('로그 없이 등록')).toBeEnabled();
+  expect(actions).toHaveLength(0);
+  pick('.gz,.zip', [logNames[2]!]);
+  await waitFor(() => expect(screen.getByText(logNames[2]!)).toBeVisible());
+  refresh({ userId: modelId });
+  await ready();
+  click('다음');
+  expect(screen.queryByText(logNames[2]!)).toBeNull();
+  expect(button('로그 없이 등록')).toBeEnabled();
+  expect(actions).toHaveLength(0);
+});
+
+it.each(['last file', 'all files'] as const)('clears the upload summary when removing %s from staged registration logs', async clear => {
+  mount();
+  await ready();
+  click('다음');
+  pick('.gz,.zip', logNames.slice(0, 1));
+  const staged = await screen.findByRole('list', { name: '선택한 파일 1개' });
+  expect(document.body.textContent).toContain('올라간 파일 1개');
+  if (clear === 'last file') fireEvent.click(within(staged).getByRole('button', { name: `${logNames[0]} 선택에서 제거` }));
+  else click('선택한 파일 모두 지우기');
+  expect(staged).not.toBeInTheDocument();
+  expect(document.body.textContent).not.toContain('올라간 파일 1개');
+  expect(button('로그 없이 등록')).toBeEnabled();
+});
+
+
 it('focuses the wizard title after Enter on the model row action', async () => {
   mount({ key: '' });
   const action = await screen.findByRole('button', { name: '개발 건 만들기' });
@@ -250,6 +403,20 @@ it.each([['.txt', 'refused.exe'], ['.gz,.zip', 'refused.txt']] as const)(
     if (accept === '.gz,.zip') click('다음');
     pick(accept, [file]);
     const row = (await screen.findByText(file)).closest('li')!;
+    if (accept === '.gz,.zip') {
+      expect(within(row).queryByRole('alert')).toBeNull();
+      expect(row).toHaveTextContent(/지원하는|올릴 수/);
+      expect(button('다음')).toHaveAccessibleDescription('거절되거나 실패한 파일을 지우거나 다른 파일을 선택하세요.');
+      const count = '1개 중 0개 올림 · 대기 0 · 실패 1';
+      const notice = screen.getByText(count, { exact: false, selector: 'p:not([role])' });
+      expect(notice).toBeVisible();
+      expect(notice.closest('.sr-only')).toBeNull();
+      expect(row.compareDocumentPosition(notice)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+      const [status, ...duplicates] = screen.getAllByRole('status').filter(element => element.textContent?.includes(count));
+      expect(duplicates).toHaveLength(0);
+      expect(status).toHaveAttribute('aria-live', 'polite');
+      return;
+    }
     expect(within(row).getByRole('alert')).toBeVisible();
     const message = '파일 1개를 올리지 않았습니다.';
     const status = screen.getAllByRole('status').find(element => element.textContent === message)!;
@@ -888,4 +1055,17 @@ it('starts kickoff from an existing registered workspace with project management
     input: { id: projectId, toStage: 'kickoff', reason: '등록 시작' },
     expectedVersion: '1',
   });
+});
+
+it('renders pending received-log rows in file-name order for unsorted picks', async () => {
+  const beforeUpload = new Promise<void>(() => {});
+  mount({ beforeUpload });
+  await ready();
+  click('다음');
+  pick('.gz,.zip', ['log-10.gz', 'log-2.gz', 'log-1.gz']);
+  const first = await screen.findByText('log-1.gz');
+  const second = screen.getByText('log-2.gz');
+  const tenth = screen.getByText('log-10.gz');
+  expect(first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(second.compareDocumentPosition(tenth) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 });
