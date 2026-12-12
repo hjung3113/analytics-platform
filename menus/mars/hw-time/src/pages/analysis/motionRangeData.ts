@@ -1,4 +1,5 @@
-import type { HwTimeMotionDays } from '../../endpoints';
+import { isRecord } from '@ap/contracts';
+import { dateCodec, type HwTimeMotionDays } from '../../endpoints';
 
 export type MotionDateRange = { from: string; to: string };
 type EquipmentMean = { equipmentId: string; count: number; mean: number; delta: number };
@@ -8,6 +9,20 @@ type MotionRangeSummary = {
   means: ReadonlyMap<string, number>;
   runs: number;
 };
+
+const isFiniteNumber = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
+const isCount = (value: unknown): value is number => isFiniteNumber(value) && Number.isSafeInteger(value) && value >= 0;
+
+export function isHwTimeMotionDays(data: unknown): data is HwTimeMotionDays {
+  if (!isRecord(data) || !Array.isArray(data.bins) || !Array.isArray(data.days) || !isRecord(data.bounds)) return false;
+  const { bins, days, bounds } = data;
+  return (bounds.lower === null || isFiniteNumber(bounds.lower)) && (bounds.upper === null || isFiniteNumber(bounds.upper))
+    && bins.every(bin => isRecord(bin) && isFiniteNumber(bin.start) && isFiniteNumber(bin.end) && isCount(bin.count))
+    && days.every(day => isRecord(day) && typeof day.date === 'string' && dateCodec.decode(day.date) !== null
+      && Array.isArray(day.binCounts) && day.binCounts.length === bins.length && day.binCounts.every(isCount)
+      && Array.isArray(day.equipment) && day.equipment.every(row => isRecord(row)
+        && typeof row.equipmentId === 'string' && isCount(row.count) && row.count > 0 && isFiniteNumber(row.sumSeconds)));
+}
 
 export function summarizeMotionRange(data: Pick<HwTimeMotionDays, 'bins' | 'days'>, range: MotionDateRange | null, full?: MotionRangeSummary): MotionRangeSummary {
   const totals = new Map<string, { count: number; sum: number }>();

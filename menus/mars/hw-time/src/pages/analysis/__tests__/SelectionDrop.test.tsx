@@ -171,6 +171,10 @@ it('gives the keyboard menu and the drop identical saved panels, including a tab
 it('shows the panel rejection and refuses a chip of a different dimension', async () => {
   await mount([table()]);
   fireEvent.click(screen.getByRole('button', { name: 'Select date range' }));
+  const previous = screen.getByRole('tab', { name: '앞 단계' });
+  previous.focus();
+  fireEvent.keyDown(previous, { key: 'Enter' });
+  await waitFor(() => expect(previous.getAttribute('aria-selected')).toBe('true'));
   await dragTo('원본 표', TREND_RANGE_OUTPUT.key);
   expect(target('table')?.textContent).toBe('설비 선택만 붙잡을 수 있습니다.');
   expect(target('previous')?.textContent).toBe('분석 선택을 받을 수 없는 패널');

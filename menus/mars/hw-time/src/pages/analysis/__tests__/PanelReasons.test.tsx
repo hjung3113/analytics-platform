@@ -111,7 +111,7 @@ it.each(['empty', 'ok'] as const)('renders the SDK empty state for a histogram r
     ...answer(query), outcome, data: outcome === 'ok' ? emptyDistribution : null,
   };
   const open = vi.fn();
-  await renderOverview(`${drilled}&pins=distribution`, respond, {
+  await renderOverview(`${drilled}&trend=PM2/Chuck&pins=distribution`, respond, {
     realChart: 'hw-overview-distribution', slots: { contextBar: <EditorProbe open={open} /> },
   });
   const body = panel('distribution');

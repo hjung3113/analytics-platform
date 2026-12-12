@@ -94,7 +94,7 @@ describe('panel recipe', () => {
   });
   it('offers the item on each declared panel and restores its front without a variant key', async () => {
     const pins = Object.keys(panelDeclarations).map(id => `&pins=${id}`).join('');
-    window.history.replaceState(null, '', `/mars/hw-time?v=1&scopeId=MEM&roomNames=PHOTO&moduleType=PM&drillModule=PM1&drillMotion=Chuck${pins}`);
+    window.history.replaceState(null, '', `/mars/hw-time?v=1&scopeId=MEM&roomNames=PHOTO&moduleType=PM&drillModule=PM1&drillMotion=Chuck&trend=PM2/Chuck${pins}`);
     render(<I18nProvider><PlatformProvider adapter={adapter} registry={recipeRegistry}><HwTimePage params={{}} /></PlatformProvider></I18nProvider>);
     const region = await screen.findByRole('region', { name: 'panel default-trend' });
     fireEvent.click(within(region).getByRole('button', { name: '이 패널 만든 방법' }));

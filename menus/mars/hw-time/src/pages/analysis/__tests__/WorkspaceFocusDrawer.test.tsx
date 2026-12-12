@@ -241,7 +241,7 @@ it('lets the user clear a well-formed equipment ID missing from the focused read
 });
 
 it('opens heatmap detail with the raw table hidden behind its tab', async () => {
-  await renderOverview(heatmapLink + '&pins=table', respond, {
+  await renderOverview(heatmapLink + '&trend=PM2/Pump&pins=table', respond, {
     realWorkspace: true, showDetail: true, realChart: 'hw-overview-matrix',
   });
   const table = await screen.findByRole('tab', { name: '원본 표' });

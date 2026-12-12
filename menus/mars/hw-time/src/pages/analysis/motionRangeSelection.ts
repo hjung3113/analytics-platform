@@ -4,8 +4,9 @@ import type { MotionDateRange } from './motionRangeData';
 type RangeSnapshot = {
   local: MotionDateRange | null;
   dates: ReadonlyMap<string, string> | null;
+  trendUsesOwnConditions: boolean;
 };
-const initial: RangeSnapshot = { local: null, dates: null };
+const initial: RangeSnapshot = { local: null, dates: null, trendUsesOwnConditions: false };
 
 export function createMotionRangeSelection() {
   let snapshot = initial;
@@ -27,6 +28,10 @@ export function createMotionRangeSelection() {
     setDates(dates: ReadonlyMap<string, string>) {
       update({ ...snapshot, dates });
     },
+    setTrendUsesOwnConditions(trendUsesOwnConditions: boolean) {
+      if (trendUsesOwnConditions === snapshot.trendUsesOwnConditions) return;
+      update({ ...snapshot, trendUsesOwnConditions });
+    },
   };
 }
 
@@ -38,12 +43,12 @@ export type MotionRangeLink = {
 };
 
 export function useMotionRangeSelection(link?: MotionRangeLink) {
-  const { local, dates } = useSyncExternalStore(link?.store.subscribe ?? fallbackSubscribe, link?.store.read ?? fallbackRead, fallbackRead);
+  const { local, dates, trendUsesOwnConditions } = useSyncExternalStore(link?.store.subscribe ?? fallbackSubscribe, link?.store.read ?? fallbackRead, fallbackRead);
   const brush = link?.brush;
-  if (!brush) return { range: local, waiting: false };
+  if (!brush) return { range: local, waiting: false, trendUsesOwnConditions };
   const from = dates?.get(brush.from);
   const to = dates?.get(brush.to);
-  return { range: from && to && from <= to ? { from, to } : null, waiting: dates === null };
+  return { range: from && to && from <= to ? { from, to } : null, waiting: dates === null, trendUsesOwnConditions };
 }
 
 const fallbackSubscribe = () => () => {};

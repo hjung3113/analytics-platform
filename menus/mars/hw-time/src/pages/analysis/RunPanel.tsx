@@ -90,6 +90,11 @@ export function RunPanel({ kind, data, moduleId, motionId, motions, judgement, d
       trend: shapeRunTrend(daily.rows, settings, motions, lang) };
   }, [data, fields, filters, lang, motions, settings]);
   const linkStore = motionLink?.store;
+  const trendUsesOwnConditions = moduleTrend || projected.daily.rows.length !== data.daily.length;
+  useLayoutEffect(() => {
+    linkStore?.setTrendUsesOwnConditions(!selectionDisabled && trendUsesOwnConditions);
+    return () => linkStore?.setTrendUsesOwnConditions(false);
+  }, [linkStore, selectionDisabled, trendUsesOwnConditions]);
   useLayoutEffect(() => {
     if (!linkStore || selectionDisabled) return;
     const all = trendDateKeys(data.daily);
@@ -158,13 +163,15 @@ export function RunPanel({ kind, data, moduleId, motionId, motions, judgement, d
     <PopoverTrigger asChild><Button variant="ghost" size="icon-sm" aria-label={m('panelSettings')} title={m('panelSettings')}>{settingsIcon}</Button></PopoverTrigger>
     <PopoverContent align="start" aria-label={m('panelSettings')}><div className="flex max-h-96 flex-col gap-2 overflow-auto break-keep">{settingsContent}</div></PopoverContent>
   </Popover>;
+  const splitActions = <>{viewToggle}{settingsPopover}{rangeControl}</>;
   const panelHeader = <div className={joinTrendHeader ? 'flex min-w-0 flex-1 items-center gap-2 break-keep' : 'relative flex shrink-0 items-center gap-2 px-2 py-0.5'}>
     <h3 className="t-caption min-w-0 flex-1 truncate" title={subtitle}>{subtitle}</h3>
-    {rangeControl}{viewToggle}
-    {joinTrendHeader ? settingsPopover : <details>
+    {viewToggle}
+    {joinTrendHeader || motionLink ? settingsPopover : <details>
       <summary aria-label={m('panelSettings')} title={m('panelSettings')} className="flex size-7 cursor-pointer list-none items-center justify-center rounded-md text-text-secondary hover:bg-surface-row-hover focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus-ring">{settingsIcon}</summary>
       <div className="absolute inset-x-0 top-full z-10 flex max-h-96 flex-col gap-2 overflow-auto rounded-md border border-border-subtle bg-surface-popover p-3 shadow-md">{settingsContent}</div>
     </details>}
+    {rangeControl}
   </div>;
   return <section aria-label={m('runs', { module: moduleId, motion: motionId })} data-testid={`hw-overview-${kind}`} className="flex h-full min-h-0 flex-col">
     <p className="sr-only">{contextNote}</p>
@@ -177,7 +184,8 @@ export function RunPanel({ kind, data, moduleId, motionId, motions, judgement, d
           {analysisSelectionOutput && !selectionDisabled && <TrendRangeCandidates output={analysisSelectionOutput} categories={projected.trend.categories} />}
           <SmallMultiplesGrid series={multiples.series} sortOptions={multiples.sortOptions} title={subtitle} unit={HW_TIME_UNIT[lang]}
           boundLabels={projected.trend.boundLabels} showAxisControl showDensityControl analysisSelectionOutput={equipmentSelectionOutput}
-          selectionDisabled={selectionDisabled} table={multiples.table} actions={<>{rangeControl}{viewToggle}{settingsPopover}</>} /></div>}
+          selectionDisabled={selectionDisabled} table={multiples.table}
+          toolbarStart={motionLink ? splitActions : undefined} actions={motionLink ? undefined : splitActions} /></div>}
         {joinTrendHeader && <div className="flex min-h-min flex-1 flex-col"><RunTrendChart chartId="hw-overview-runs-trend" trend={projected.trend} description={contextNote} toolbarStart={panelHeader}
           analysisSelectionOutput={analysisSelectionOutput} nextAnalysisTarget={nextAnalysisTarget} motionLink={selectionDisabled ? undefined : motionLink} /></div>}
         {/* Prototype A (#2740): the split view is the grid alone; the daily verdict counts belong to the overlay. */}

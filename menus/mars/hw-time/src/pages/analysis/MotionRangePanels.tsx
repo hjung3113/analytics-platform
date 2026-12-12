@@ -1,5 +1,5 @@
-import { useCallback, useMemo, type ReactNode } from 'react';
-import { ArrowDown, PanelRight, X } from 'lucide-react';
+import { useCallback, useId, useMemo, type ReactNode } from 'react';
+import { ArrowDown, Link2, PanelRight, X } from 'lucide-react';
 import { formatNumber } from '@ap/contracts';
 import { useI18n, useMessages, type MenuQueryState } from '@ap/kernel';
 import { AnalysisChart, AnalysisChartFrame, LoadingBlock, OutcomeView, QueryView, RowAction, type ChartSeries, type HistogramSpec, type PanelWorkspaceLayout, useRowOrderMotion } from '@ap/components';
@@ -8,7 +8,7 @@ import { HW_TIME_UNIT, type HwTimeMotionDays, type HwTimeRunParams } from '../..
 import { HW_TIME_OVERVIEW_MESSAGES as O, HW_TIME_RANGE_MESSAGES as R, HW_TIME_STEPPED_MESSAGES as S } from '../../messages';
 import { formatSeconds } from '../../shared/format';
 import { EmptyPanelNotice } from './PanelNotice';
-import { summarizeMotionRange, type MotionDateRange } from './motionRangeData';
+import { isHwTimeMotionDays, summarizeMotionRange, type MotionDateRange } from './motionRangeData';
 import { useMotionRangeSelection, type MotionRangeLink } from './motionRangeSelection';
 import { DEFAULT_TREND_SHARE, DEFAULT_TREND_SLOT } from './stepped';
 
@@ -69,10 +69,15 @@ export function MotionAnswer({ id, link, query, color, focus, onOpen }: {
   focus: string | null;
   onOpen: (equipmentId: string) => void;
 }) {
+  const response = useMemo(() => {
+    const reply = query.response;
+    if (reply?.outcome !== 'ok' || isHwTimeMotionDays(reply.data)) return reply;
+    return { ...reply, outcome: 'error' as const, data: null, message: 'contract_violation: invalid HW Time motionDays' };
+  }, [query.response]);
   // A refresh keeps the old response in the query state. While it runs, show loading in each answer only.
   if (query.status === 'refreshing') return <LoadingBlock />;
-  if (query.response && query.status !== 'idle') {
-    return <OutcomeView compact response={query.response} onRetry={query.refetch}>{data =>
+  if (response && query.status !== 'idle') {
+    return <OutcomeView compact response={response} onRetry={query.refetch}>{data =>
       <MotionAnswerBody {...{ id, link, data, color, focus, onOpen }} />
     }</OutcomeView>;
   }
@@ -91,7 +96,8 @@ function MotionAnswerBody({ id, link, data, color, focus, onOpen }: {
 }) {
   const m = useMessages(R);
   const { lang } = useI18n();
-  const { range, waiting } = useMotionRangeSelection(link);
+  const { range, waiting, trendUsesOwnConditions } = useMotionRangeSelection(link);
+  const basisId = useId();
   const full = useMemo(() => summarizeMotionRange(data, null), [data]);
   const { from, to } = range ?? {};
   const result = useMemo(() => from && to ? summarizeMotionRange(data, { from, to }, full) : full, [data, full, from, to]);
@@ -105,11 +111,17 @@ function MotionAnswerBody({ id, link, data, color, focus, onOpen }: {
       case EQUIPMENT: body = <EquipmentList rows={result.rows} focus={focus} onOpen={onOpen} />; break;
     }
   }
+  const label = m(range ? 'linkedRange' : 'entirePeriod');
+  const population = m('population', { ...link.target, equipment: count(result.rows.length), runs: count(result.runs) });
+  const basis = trendUsesOwnConditions ? m('queryBasis') : null;
   return <div className="flex h-full min-h-0 flex-col">
-    <div data-motion-population="" className="flex shrink-0 flex-wrap items-baseline gap-x-2 border-b border-border-subtle px-2 py-1 t-caption text-text-secondary break-keep">
-      <strong className="text-text-primary">{displayRange(range, m('entirePeriod'))}</strong>
-      <span>{m('population', { ...link.target, equipment: count(result.rows.length), runs: count(result.runs) })}</span>
-      <span>{m('queryBasis')}</span>
+    <div data-motion-population="" role="group" aria-label={label} aria-describedby={basis ? basisId : undefined}
+      className="flex min-h-6 shrink-0 items-center gap-1.5 border-b border-border-subtle px-2 t-caption text-text-secondary">
+      <strong className="flex shrink-0 items-center gap-1 whitespace-nowrap text-text-primary">
+        <Link2 className="size-3 text-accent-primary" aria-hidden />{label}
+      </strong>
+      <span className="truncate" title={basis ? `${population}\n${basis}` : population}>{population}</span>
+      {basis && <span id={basisId} className="sr-only">{basis}</span>}
     </div>
     {body}
   </div>;

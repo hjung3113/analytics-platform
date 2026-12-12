@@ -11,6 +11,7 @@ import { LayoutDashboard } from 'lucide-react';
 import { HW_TIME_MOTION_COLORS, type HwTimeMatrix, type HwTimeMotionStats, type HwTimeRuns } from '../../endpoints';
 import { manifests } from '../../index';
 import { fixtureHierarchy, fixtureTypes } from './hierarchy.fixtures';
+import { emptyMotionDaysFixture } from './motionDays.fixture';
 
 const RealWorkspace = createContext(false);
 const RealChart = createContext<string | undefined>(undefined);
@@ -98,7 +99,7 @@ const runFixture: HwTimeRuns = {
 };
 runFixture.daily = runFixture.points.map(point => ({ ...point, at: '2026-09-19T00:00:00' }));
 export const answer = (request: MenuQuery): ApiResponse<unknown> => {
-  if (request.endpoint === 'hwTime.motionDays') return { outcome: 'empty', data: null, assessments: [], trust: null, correlationId: 'overview-fixture' };
+  if (request.endpoint === 'hwTime.motionDays') return { ...emptyMotionDaysFixture, assessments: [], trust: null, correlationId: 'overview-fixture' };
   const params = request.params as { moduleType: string };
   const data = request.endpoint === 'hwTime.hierarchy' ? fixtureHierarchy
     : request.endpoint === 'hwTime.matrix' ? fixtureMatrix(params.moduleType)

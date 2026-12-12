@@ -985,7 +985,7 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
   const answerTitles = [titles.breakdown, titles.linkedDistribution, titles.equipmentList];
   const answerWidths = [165, 145, 180];
   const motionPanels: PanelWorkspacePanel[] = motionLink ? MOTION_ANSWERS.map((id, index) => ({
-    id, title: answerTitles[index]!, minWidth: answerWidths[index]!, preferredHeight: 390, placement: { row: 'motion-answers' },
+    id, icon: ChartNoAxesCombined, title: answerTitles[index]!, minWidth: answerWidths[index]!, preferredHeight: 390, placement: { row: 'motion-answers' },
     render: () => <MotionAnswer id={id} link={motionLink} query={motionQuery} color={color} focus={focus} onOpen={openEquipment} />,
   })) : [];
   const panels: PanelWorkspacePanel[] = [

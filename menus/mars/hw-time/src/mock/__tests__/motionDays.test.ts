@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { aggregateMotionDays } from './motionDays';
+import { aggregateMotionDays } from '../motionDays';
 
 it('aggregates daily equipment sums and counts in full-period bins before sampling', () => {
   const runs = [

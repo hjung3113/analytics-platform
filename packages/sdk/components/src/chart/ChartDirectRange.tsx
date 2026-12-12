@@ -75,7 +75,7 @@ export function ChartDirectRange({ chart, categories, value, brushing, onChange 
     let spring = 0;
     let measure = 0;
     let leftOffset = 0;
-    const media = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const media = window.matchMedia?.('(prefers-reduced-motion: reduce)');
 
     const place = (node: HTMLElement, x: number, y: number, width: number, height: number) => {
       node.style.translate = `${x}px ${y}px`;
@@ -137,7 +137,7 @@ export function ChartDirectRange({ chart, categories, value, brushing, onChange 
       const point = (drag.lastX - leftOffset - plot.first) / plot.step - drag.offset;
       visual = changeRange(drag.grip, drag.initial, drag.anchor, point, live.current.categories.length);
       emitIndices([Math.round(visual[0]), Math.round(visual[1])]);
-      if (media.matches) visual = [Math.round(visual[0]), Math.round(visual[1])];
+      if (media?.matches) visual = [Math.round(visual[0]), Math.round(visual[1])];
       paint();
     }
     function down(event: PointerEvent) {
@@ -265,7 +265,7 @@ export function ChartDirectRange({ chart, categories, value, brushing, onChange 
     window.addEventListener('pointermove', pointerMove, true);
     window.addEventListener('pointerup', finish, true);
     window.addEventListener('pointercancel', finish, true);
-    media.addEventListener('change', stopSpring);
+    media?.addEventListener('change', stopSpring);
     return () => {
       control.current = null;
       cancel();
@@ -277,7 +277,7 @@ export function ChartDirectRange({ chart, categories, value, brushing, onChange 
       window.removeEventListener('pointermove', pointerMove, true);
       window.removeEventListener('pointerup', finish, true);
       window.removeEventListener('pointercancel', finish, true);
-      media.removeEventListener('change', stopSpring);
+      media?.removeEventListener('change', stopSpring);
     };
   }, [chart, host, brushing]);
 

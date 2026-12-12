@@ -14,6 +14,28 @@ async function visibleAnswers(page: Page) {
   for (const id of answerIds) await expect(pane(page, id)).toHaveAttribute('data-dock-visible', 'true');
 }
 
+async function expectPopulation(page: Page, panel: string, label: string) {
+  const population = pane(page, panel).getByRole('group', { name: label, exact: true });
+  await expect(population).toHaveText(new RegExp(`^${label}PM1 · Pump · 설비 [\\d,]+대 · [\\d,]+건$`));
+  await expect(population.locator('svg[aria-hidden="true"]')).toHaveCount(1);
+  expect(await population.locator('span[title]').evaluate(text => {
+    const line = text.getBoundingClientRect();
+    const labelBox = text.previousElementSibling!.getBoundingClientRect();
+    return text.scrollWidth <= text.clientWidth && Math.abs(labelBox.top - line.top) <= 1;
+  })).toBe(true);
+}
+
+async function expectTrendOrder(source: Locator, after: Locator) {
+  const split = source.getByRole('radio', { name: '나눠 보기' });
+  const settings = source.getByRole('button', { name: '패널 표시 설정', exact: true });
+  const range = source.locator('[data-motion-range]');
+  const clear = source.getByRole('button', { name: '구간 지우기', exact: true });
+  const controls = split.or(settings).or(range).or(clear).or(after);
+  await expect(controls).toHaveCount(5);
+  expect(await controls.evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-label') ?? node.textContent)))
+    .toEqual(['나눠 보기', '패널 표시 설정', await range.textContent(), '구간 지우기', await after.getAttribute('aria-label') ?? await after.textContent()]);
+}
+
 async function drag(page: Page, target: Locator, from: number, to: number) {
   const box = (await target.boundingBox())!;
   const x = (fraction: number) => box.x + box.width * fraction;
@@ -61,8 +83,13 @@ test('opens a deep link with local selection, preserves it in split and toggles 
   const rail = source.locator('[data-chart-direct-range]');
   const label = source.locator('[data-motion-range]');
   await expect(rail).toBeVisible();
+  for (const id of answerIds) await expectPopulation(page, id, '전체 기간');
+  await expect(pane(page, 'motion-equipment').getByRole('columnheader', { name: '건수', exact: true })).toBeVisible();
+  const trendControls = source.locator('header').filter({ has: page.locator('[data-motion-range]') });
+  await expectTrendOrder(source, trendControls.getByRole('button', { name: '확대', exact: true }));
   await drag(page, rail, 0.2, 0.55);
   await expect(label).toHaveText(/12-\d{2} → 12-\d{2}/);
+  for (const id of answerIds) await expectPopulation(page, id, '선택 구간');
   expect(query(page).has('trendRange')).toBe(false);
   const chosen = await label.innerText();
   const end = source.getByRole('slider', { name: '구간 끝', exact: true });
@@ -72,6 +99,7 @@ test('opens a deep link with local selection, preserves it in split and toggles 
   await expect(label).toHaveText(/12-09$/);
   await source.getByRole('radio', { name: '나눠 보기' }).click();
   await expect(source.getByRole('grid')).toBeVisible();
+  await expectTrendOrder(source, source.getByRole('button', { name: '표로 보기', exact: true }));
   await expect(rail).toHaveCount(0);
   await expect(label).toHaveText(/12-09$/);
   await source.getByRole('button', { name: '구간 지우기' }).click();
@@ -87,8 +115,14 @@ test('opens a deep link with local selection, preserves it in split and toggles 
   await equipment.getByRole('button', { name: /상세 열기$/ }).first().click();
   await expect.poll(() => query(page).has('focus')).toBe(true);
   await expect(pane(page, 'motion-distribution')).toHaveAttribute('data-dock-visible', 'false');
+  await expectPopulation(page, 'motion-breakdown', '전체 기간');
+  await expectPopulation(page, 'motion-equipment', '전체 기간');
   await page.getByRole('button', { name: '상세 닫기', exact: true }).click();
   await expect(pane(page, 'motion-distribution')).toHaveAttribute('data-dock-visible', 'true');
+  for (const id of ['previous', 'current', 'table']) {
+    await tab(page, id).click();
+    await expect(pane(page, id).getByText('조회 기간 전체 · 선택 구간 미적용', { exact: true })).toBeVisible();
+  }
 });
 
 test('adds three visible answers below a layout arranged before entering the drill', async ({ page }) => {

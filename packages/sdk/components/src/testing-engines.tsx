@@ -46,6 +46,7 @@ export function mockEchartsCanvas(): CanvasProbe & { handlers: Map<HTMLElement, 
       return {
         setOption: (option: unknown) => { probe.options.push(option); state = { ...state, ...(option as object) }; },
         getOption: () => state,
+        getDom: () => element,
         on: (name: string, handler: EngineEventHandler) => {
           const existing = listeners.get(name);
           if (existing) {

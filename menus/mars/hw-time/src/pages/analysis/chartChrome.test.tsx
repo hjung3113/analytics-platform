@@ -26,7 +26,7 @@ it('shows complete totals in the PHOTO overview when all equipment have PM, TR a
 it('opts all Bars into quiet summaries and moves scale captions into their descriptions', async () => {
   const components = await import('@ap/components');
   const frames = vi.spyOn(components, 'AnalysisChartFrame');
-  await renderOverview('&moduleType=PM&drillMotion=Pump&drillModule=PM2&pins=moduleMotions');
+  await renderOverview('&moduleType=PM&drillMotion=Pump&drillModule=PM2&pins=moduleMotions&trend=PM1/Pump');
   for (const [id, panelId] of [['hw-current', 'current'], ['hw-previous', 'previous'], ['hw-module-motions', 'moduleMotions']]) {
     const props = frames.mock.calls.filter(([p]) => p.chartId === id).at(-1)![0];
     expect(props).toMatchObject({ summary: 'quiet' });
@@ -81,7 +81,7 @@ it.each([
   const components = await import('@ap/components');
   const workspaces = vi.spyOn(components, 'PanelWorkspace');
   const frames = vi.spyOn(components, 'AnalysisChartFrame');
-  await renderOverview(search);
+  await renderOverview(search + (search.includes('drillModule') ? '&trend=PM1/Pump' : ''));
   const panels = workspaces.mock.calls.at(-1)![0].panels;
   expect(panels.find(panel => panel.id === 'current')?.title).toEqual(current);
   expect(panels.find(panel => panel.id === 'previous')?.title ?? null).toEqual(previous);

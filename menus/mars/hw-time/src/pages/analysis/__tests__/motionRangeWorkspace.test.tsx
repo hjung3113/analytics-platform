@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { answer, renderOverview } from './test-support';
+import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import { answer, renderOverview } from '../test-support';
 import { memoryStorage } from '@ap/kernel/testing';
 import type { ApiResponse, MenuQuery } from '@ap/contracts';
-import type { HwTimeMotionDays } from '../../endpoints';
+import type { HwTimeMotionDays } from '../../../endpoints';
 
 const moduleStep = '&moduleType=PM&drillMotion=Chuck&drillModule=PM1';
 const pins = '&pins=distribution&pins=table';
@@ -22,7 +22,7 @@ function respond(request: MenuQuery): ApiResponse<unknown> {
   if (request.endpoint === 'hwTime.distribution') return { ...response, data: { bins: [], bounds: data.bounds, total: 0, equipment: 0 } };
   if (request.endpoint === 'hwTime.motionDays') return { ...answer({ ...request, endpoint: 'hwTime.runs' }), data };
   if (request.endpoint !== 'hwTime.runs') return response;
-  const runs = response.data as import('../../endpoints').HwTimeRuns;
+  const runs = response.data as import('../../../endpoints').HwTimeRuns;
   return { ...response, data: { ...runs, daily: [...runs.daily, ...runs.daily.map(row => ({ ...row, at: '2026-09-20T00:00:00' }))] } };
 }
 
@@ -34,6 +34,7 @@ function layout() {
   };
 }
 
+beforeAll(() => { HTMLElement.prototype.scrollIntoView ??= vi.fn(); });
 beforeEach(() => {
   vi.stubGlobal('localStorage', memoryStorage());
   vi.stubGlobal('sessionStorage', memoryStorage());
@@ -116,4 +117,69 @@ it('keeps the existing tree, trend and tabs while only the three answers await d
   expect(screen.getByTestId('hw-overview-trend')).toBe(trend);
   expect(screen.getByRole('tablist', { name: 'workspace test tabs' })).toBe(tablist);
   expect(document.querySelectorAll('[data-motion-population]')).toHaveLength(3);
+});
+
+it.each([
+  ['', '전체 기간', 3],
+  ['&trendRange=09-20/09-20', '선택 구간', 2],
+] as const)('names the answer population in each panel for range %s', async (selection, label, runs) => {
+  await renderOverview(moduleStep + selection, respond);
+  const headers = [...document.querySelectorAll('[data-motion-population]')];
+  expect(headers.map(header => header.textContent)).toEqual(
+    Array<string>(3).fill(`${label}PM1 · Chuck · 설비 1대 · ${runs}건`),
+  );
+  for (const header of headers) expect(header.querySelector('svg[aria-hidden="true"]')).toBeTruthy();
+});
+
+it.each(['Module time', 'one equipment', 'all equipment'])('describes the answer basis only when %s changes the trend', async setting => {
+  await renderOverview(moduleStep, respond);
+  const trend = within(screen.getByTestId('hw-overview-trend'));
+  const populations = screen.getAllByRole('group', { name: '전체 기간' });
+  expect(populations).toHaveLength(3);
+  for (const population of populations) expect(population.getAttribute('aria-describedby')).toBeNull();
+  fireEvent.click(trend.getByRole('button', { name: '패널 표시 설정' }));
+  const settings = within(screen.getByRole('dialog', { name: '패널 표시 설정' }));
+  if (setting === 'Module time') {
+    fireEvent.keyDown(settings.getByRole('combobox', { name: '값' }), { key: 'ArrowDown' });
+    fireEvent.click(await screen.findByRole('option', { name: 'Module 시간' }));
+  } else {
+    fireEvent.click(settings.getByRole('button', { name: '필터 추가' }));
+    fireEvent.click(await screen.findByRole('button', { name: '설비' }));
+    const equipment = within(await screen.findByRole('dialog', { name: '설비' }));
+    fireEvent.click(equipment.getByRole('checkbox', { name: equipmentId }));
+    if (setting === 'all equipment') fireEvent.click(equipment.getByRole('checkbox', { name: 'PHOTO0105' }));
+    fireEvent.click(equipment.getByRole('button', { name: '적용' }));
+  }
+  for (const population of populations) {
+    expect(within(population).getByText('PM1 · Chuck · 설비 1대 · 3건', { exact: true })).toBeTruthy();
+    const description = population.getAttribute('aria-describedby');
+    expect(description && document.getElementById(description)?.textContent)
+      .toBe(setting === 'all equipment' ? null : '조회 조건 · 동작 시간');
+  }
+});
+
+it.each(['겹쳐 보기', '나눠 보기'])('puts the view and settings before the date range in %s', async view => {
+  await renderOverview(moduleStep + '&trendRange=09-20/09-20', respond);
+  const trend = within(screen.getByTestId('hw-overview-trend'));
+  fireEvent.click(trend.getByRole('radio', { name: view }));
+  const toggle = trend.getByRole('radio', { name: '나눠 보기' });
+  const settings = trend.getByLabelText('패널 표시 설정');
+  const range = screen.getByText('09-20', { selector: '[data-motion-range]' });
+  const clear = trend.getByRole('button', { name: '구간 지우기' });
+  expect(toggle.compareDocumentPosition(settings) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(settings.compareDocumentPosition(range) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(range.compareDocumentPosition(clear) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  if (view === '나눠 보기') {
+    const table = trend.getByRole('button', { name: '표로 보기' });
+    expect(clear.compareDocumentPosition(table) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  }
+});
+
+it('reports unreadable motionDays data in the answer panels and keeps the trend', async () => {
+  await renderOverview(moduleStep, request => request.endpoint === 'hwTime.motionDays'
+    ? { ...respond(request), data: { rows: [] } } : respond(request));
+  expect(screen.getByTestId('hw-overview-trend')).toBeTruthy();
+  for (const id of ['motion-breakdown', 'motion-distribution', 'motion-equipment']) {
+    expect(within(screen.getByRole('region', { name: `panel ${id}` })).getByRole('alert')).toBeTruthy();
+  }
 });
