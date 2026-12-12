@@ -1,0 +1,407 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { memoryStorage, testAdapter } from '@ap/kernel/testing';
+import { ANALYSIS_SELECTION_MAX_VALUES, I18nProvider, PlatformProvider, usePlatform } from '@ap/kernel';
+import { addressStateId, type AddressStateStore, type MenuQuery } from '@ap/contracts';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { hwTimeOverview, type HwTimeMatrix, type HwTimeRuns } from '../../../endpoints';
+import { manifests } from '../../../index';
+import { answer, fixtureMatrix, openPanelPicker, registry, renderOverview, requests, session } from '../test-support';
+
+const canvas = await vi.hoisted(async () => (await import('@ap/components/testing/engines')).mockEchartsCanvas());
+
+beforeEach(() => {
+  vi.stubGlobal('localStorage', memoryStorage());
+  vi.stubGlobal('sessionStorage', memoryStorage());
+  requests.length = 0;
+  canvas.options.length = 0;
+});
+afterEach(() => {
+  cleanup();
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  window.history.replaceState(null, '', '/');
+});
+
+const drill = '&moduleType=PM&drillMotion=Chuck&drillModule=PM1';
+const dayDrill = '&moduleType=PM&drillMotion=Chuck&motionBasis=day';
+const date = '2026-09-19';
+const over = { value: 9, lower: 3, upper: 4, status: 'over' } as const;
+function respond(request: MenuQuery) {
+  const response = answer(request);
+  if (request.endpoint === hwTimeOverview.equipmentDays.id) return {
+    ...response, data: { rows: ['SYNTH001', 'SYNTH002'].map(equipmentId => ({ equipmentId, date, judgement: over })) },
+  };
+  if (request.endpoint === hwTimeOverview.matrix.id) {
+    const { moduleType } = request.params as { moduleType: string };
+    const matrix = fixtureMatrix(moduleType);
+    return { ...response, data: { ...matrix, cells: matrix.cells.map(cell => ({
+      ...cell, motions: { ...cell.motions, ...(cell.motions.Chuck && { Chuck: over }) },
+    })) } };
+  }
+  return response;
+}
+
+const cases = [
+  { panel: 'current', chart: 'hw-equipment-days', address: dayDrill, key: 'markDayDrill', brush: true, daily: true },
+  { panel: 'equipmentDays', chart: 'hw-equipment-days', address: drill + '&pins=equipmentDays', key: 'markEquipmentDays', brush: true, daily: true },
+  { panel: 'heatmap', chart: 'hw-overview-matrix', address: drill + '&pins=heatmap', key: 'markHeatmap', brush: true },
+  { panel: 'scatter', chart: 'hw-overview-runs-scatter', address: drill + '&pins=scatter', key: 'markScatter', brush: true },
+  { panel: 'donut', chart: 'hw-verdict-donut', address: drill + '&pins=donut', key: 'markDonut', brush: false, point: 1 },
+  { panel: 'pareto', chart: 'hw-pareto', address: drill + '&pins=pareto', key: 'markPareto', brush: false },
+];
+const params = () => new URLSearchParams(window.location.search);
+const summary = (panel: ReturnType<typeof within>) => panel.getByRole('region', { name: '선택 요약' });
+const table = async (panel: ReturnType<typeof within>) => {
+  fireEvent.click(await panel.findByRole('button', { name: '표로 보기' }));
+  return within(await panel.findByRole('table'));
+};
+async function mount(chart: string, panel: string, address: string, response = respond) {
+  await renderOverview(address, response, { realChart: chart, showDetail: true, waitForData: panel !== 'current' });
+  const region = within(await screen.findByRole('region', { name: 'panel ' + panel }));
+  await region.findByRole('region', { name: '선택 요약' });
+  return region;
+}
+async function emit(panel: ReturnType<typeof within>, name: string, data: unknown) {
+  const image = await panel.findByRole('img');
+  await waitFor(() => expect(canvas.handlers.get(image)?.has(name)).toBe(true));
+  act(() => canvas.handlers.get(image)?.get(name)?.(data));
+}
+
+function markDrawing() {
+  type MarkStyle = { borderWidth?: number; shadowBlur?: number };
+  const options = canvas.options as { series?: { data?: { itemStyle?: MarkStyle }[] }[] }[];
+  return options.slice().reverse().find(option => option.series?.[0]?.data?.length)?.series?.[0]?.data
+    ?.map(mark => [mark.itemStyle?.borderWidth, mark.itemStyle?.shadowBlur]);
+}
+
+it.each(cases)('$panel table selection restores its checkbox and exact summary from a fresh address', async item => {
+  const panel = await mount(item.chart, item.panel, item.address);
+  await panel.findByRole('img');
+  await waitFor(() => expect(markDrawing()?.length).toBeGreaterThan(0));
+  const unselectedDrawing = markDrawing();
+  const checkboxes = (await table(panel)).getAllByRole('checkbox');
+  fireEvent.click(checkboxes[item.point ?? 0]!);
+  const selected = summary(panel).textContent;
+  const drawing = markDrawing();
+  expect(drawing).not.toEqual(unselectedDrawing);
+  expect(selected).not.toContain('선택 없음');
+  const mark = params().get(item.key);
+  expect(mark).toBeTruthy();
+  expect(params().has('date')).toBe(false);
+  expect(params().has('verdict')).toBe(false);
+  expect(params().has('focus')).toBe(false);
+
+  cleanup();
+  canvas.options.length = 0;
+  const reopened = await mount(item.chart, item.panel, item.address.split('&pins=')[0]! + '&' + new URLSearchParams([[item.key, mark!]]));
+  expect(summary(reopened).textContent).toBe(selected);
+  await reopened.findByRole('img');
+  await waitFor(() => expect(markDrawing()).toEqual(drawing));
+  expect(reopened.queryByRole('table')).toBeNull();
+  expect((await table(reopened)).getAllByRole('checkbox')[item.point ?? 0]?.getAttribute('aria-checked')).toBe('true');
+  fireEvent.click(reopened.getByRole('button', { name: '초기화' }));
+  expect(summary(reopened).textContent).toContain('선택 없음');
+  expect(params().has(item.key)).toBe(false);
+});
+
+it.each(cases)('$panel plot selection writes its mark without repurposing link filters', async item => {
+  const panel = await mount(item.chart, item.panel, item.address);
+  const count = requests.length;
+  const push = vi.spyOn(window.history, 'pushState');
+  await emit(panel, 'click', { componentType: 'series', seriesIndex: 0, dataIndex: item.point ?? 0 });
+  expect(params().get(item.key)).toBeTruthy();
+  expect(summary(panel).textContent).not.toContain('선택 없음');
+  expect(params().get('date')).toBe(item.daily ? date : null);
+  expect(params().has('verdict')).toBe(false);
+  expect(params().has('motionEquipment')).toBe(false);
+  expect(push).toHaveBeenCalledTimes(1);
+  const pushed = new URL(String(push.mock.calls[0]?.[2]), window.location.origin);
+  expect(pushed.searchParams.get(item.key)).toBe(params().get(item.key));
+  if (item.daily) expect(pushed.searchParams.get('date')).toBe(date);
+  else expect(requests).toHaveLength(count);
+});
+
+it.each(cases.filter(item => item.brush))('$panel commits Brush only on end and restores the mark set', async item => {
+  const panel = await mount(item.chart, item.panel, item.address);
+  fireEvent.click(panel.getByRole('button', { name: '구간 선택' }));
+  await emit(panel, 'brushselected', { batch: [{ selected: [{ seriesIndex: 0, dataIndex: [0, 1] }] }] });
+  expect(params().has(item.key)).toBe(false);
+  await emit(panel, 'brushEnd', {});
+  const marks = params().getAll(item.key);
+  expect(marks.length).toBeGreaterThan(0);
+  const selected = summary(panel).textContent;
+  cleanup();
+  const reopened = await mount(item.chart, item.panel, item.address + '&' + new URLSearchParams(marks.map(mark => [item.key, mark])));
+  expect(summary(reopened).textContent).toBe(selected);
+  expect(params().has('date')).toBe(false);
+});
+
+it.each(cases)('$panel opens an unknown mark with an empty selection', async item => {
+  const panel = await mount(item.chart, item.panel, item.address + '&' + new URLSearchParams([[item.key, 'missing-mark']]));
+  expect(summary(panel).textContent).toContain('선택 없음');
+  expect((await table(panel)).queryAllByRole('checkbox', { checked: true })).toHaveLength(0);
+});
+
+it.each(cases)('$panel drops a mark whose data is gone on reopening', async item => {
+  const panel = await mount(item.chart, item.panel, item.address);
+  fireEvent.click((await table(panel)).getAllByRole('checkbox')[item.point ?? 0]!);
+  const mark = params().get(item.key);
+  expect(mark).toBeTruthy();
+  const updated = (request: MenuQuery) => {
+    const response = respond(request);
+    if (request.endpoint === hwTimeOverview.equipmentDays.id) {
+      return { ...response, data: { rows: [{ equipmentId: 'SYNTH003', date, judgement: over }] } };
+    }
+    if (request.endpoint === hwTimeOverview.runs.id) {
+      const data = response.data as HwTimeRuns;
+      return { ...response, data: { ...data, points: data.points.map(point => ({ ...point, id: 'changed-' + point.id })) } };
+    }
+    if (request.endpoint !== hwTimeOverview.matrix.id) return response;
+    const data = response.data as HwTimeMatrix;
+    if (item.panel === 'donut') return { ...response, data: { ...data,
+      cells: data.cells.map(cell => ({ ...cell, motions: Object.fromEntries(Object.keys(cell.motions).map(motion => [motion, { ...over, status: 'normal' }])) })),
+    } };
+    if (item.panel === 'pareto') return { ...response, data: { ...data, cells: data.cells.filter(cell => cell.moduleId !== 'PM1') } };
+    return { ...response, data: { ...data, equipment: ['SYNTH003'], cells: data.cells.slice(0, data.modules.length).map(cell => ({ ...cell, equipmentId: 'SYNTH003' })) } };
+  };
+  cleanup();
+  const reopened = await mount(item.chart, item.panel, item.address + '&' + new URLSearchParams([[item.key, mark!]]), updated);
+  expect(summary(reopened).textContent).toContain('선택 없음');
+});
+
+it('clears the entire Brush set if one mark is missing', async () => {
+  const panel = await mount('hw-equipment-days', 'current', dayDrill);
+  fireEvent.click((await table(panel)).getAllByRole('checkbox')[0]!);
+  const mark = params().get('markDayDrill')!;
+  expect(mark).toBeTruthy();
+  cleanup();
+  const seed = new URLSearchParams([['markDayDrill', mark], ['markDayDrill', 'missing-mark']]);
+  const reopened = await mount('hw-equipment-days', 'current', dayDrill + '&' + seed);
+  expect(summary(reopened).textContent).toContain('선택 없음');
+});
+
+it('deletes a marked and pinned catalog panel in one write and restores both on Back', async () => {
+  function PinState() {
+    return <output aria-label="pins">{usePlatform().pageParams('pins').join(',')}</output>;
+  }
+  const pins = () => screen.getByRole('status', { name: 'pins' }).textContent;
+  await renderOverview(drill, respond, { realChart: 'hw-overview-matrix', children: <PinState /> });
+  fireEvent.click(within(await openPanelPicker()).getByRole('button', { name: '설비 × Module 히트맵' }));
+  const panel = within(await screen.findByRole('region', { name: 'panel heatmap' }));
+  fireEvent.click((await table(panel)).getAllByRole('checkbox')[0]!);
+  const selected = summary(panel).textContent;
+  const mark = params().get('markHeatmap');
+  expect(mark).toBeTruthy();
+  expect(pins()).toBe('heatmap');
+  const push = vi.spyOn(window.history, 'pushState');
+  fireEvent.click(panel.getByRole('button', { name: 'remove heatmap' }));
+  expect(params().has('markHeatmap')).toBe(false);
+  expect(pins()).toBe('');
+  expect(push).toHaveBeenCalledTimes(1);
+  act(() => window.history.back());
+  await waitFor(() => expect(pins()).toBe('heatmap'));
+  expect(params().get('markHeatmap')).toBe(mark);
+  const restored = within(await screen.findByRole('region', { name: 'panel heatmap' }));
+  await waitFor(() => expect(summary(restored).textContent).toBe(selected));
+});
+
+it('excludes absent matrix pairs from address marks while keeping observed zero and null', async () => {
+  const missing = JSON.stringify(['PM1', 'SYNTH001']);
+  const zero = JSON.stringify(['PM1', 'SYNTH002']);
+  const unknown = JSON.stringify(['PM1', 'SYNTH003']);
+  const sparse = (request: MenuQuery) => {
+    const response = respond(request);
+    if (request.endpoint !== hwTimeOverview.matrix.id) return response;
+    const data = response.data as HwTimeMatrix;
+    const template = data.cells.find(cell => cell.moduleId === 'PM1')!;
+    return { ...response, data: { ...data, modules: ['PM1'], equipment: ['SYNTH001', 'SYNTH002', 'SYNTH003'],
+      cells: [
+        { ...template, equipmentId: 'SYNTH002', motions: { Chuck: { ...over, value: 0 } } },
+        { ...template, equipmentId: 'SYNTH003', motions: {} },
+      ],
+    } };
+  };
+  const panel = await mount('hw-overview-matrix', 'heatmap', drill + '&pins=heatmap&' + new URLSearchParams([['markHeatmap', missing]]), sparse);
+  expect(summary(panel).textContent).toContain('선택 없음');
+  const checkbox = (await table(panel)).getByRole('checkbox', { name: /SYNTH001/ }) as HTMLButtonElement;
+  expect(checkbox.disabled).toBe(true);
+  const push = vi.spyOn(window.history, 'pushState');
+  await emit(panel, 'click', { componentType: 'series', seriesIndex: 0, dataIndex: 0 });
+  expect(push).not.toHaveBeenCalled();
+  fireEvent.click(panel.getByRole('button', { name: '구간 선택' }));
+  await emit(panel, 'brushselected', { batch: [{ selected: [{ seriesIndex: 0, dataIndex: [0, 1, 2] }] }] });
+  await emit(panel, 'brushEnd', {});
+  expect(params().getAll('markHeatmap')).toEqual([zero, unknown]);
+  const address = new URLSearchParams(params().getAll('markHeatmap').map(mark => ['markHeatmap', mark]));
+  cleanup();
+  const reopened = await mount('hw-overview-matrix', 'heatmap', drill + '&pins=heatmap&' + address, sparse);
+  expect(summary(reopened).textContent).toContain('2칸 선택');
+});
+
+it.each(['ko', 'en'] as const)('shows a localized non-blocking incoming cap notice in %s', async lang => {
+  const preferences = memoryStorage();
+  preferences.setItem('platform:lang', lang);
+  vi.stubGlobal('localStorage', preferences);
+  const key = 'markHeatmap';
+  const seed = new URLSearchParams(Array.from({ length: ANALYSIS_SELECTION_MAX_VALUES + 1 }, (_, i) => [key, JSON.stringify(['PM1', 'SYNTH' + i])]));
+  await renderOverview(drill + '&pins=heatmap&' + seed, respond, { realChart: 'hw-overview-matrix' });
+  const panel = within(await screen.findByRole('region', { name: 'panel heatmap' }));
+  expect(await panel.findByRole('img')).toBeTruthy();
+  expect(await screen.findByText(lang === 'ko' ? '최대 50개까지 선택할 수 있습니다.' : 'You can select up to 50 marks.')).toBeTruthy();
+  const selection = panel.getByRole('region', { name: lang === 'ko' ? '선택 요약' : 'Selection summary' });
+  expect(selection.textContent).toContain(lang === 'ko' ? '선택 없음' : 'No selection');
+});
+
+it('opens an unknown target quietly even when the address repeats it past the limit', async () => {
+  const seed = new URLSearchParams(Array.from({ length: ANALYSIS_SELECTION_MAX_VALUES + 1 }, () => ['markHeatmap', 'missing-mark']));
+  const panel = await mount('hw-overview-matrix', 'heatmap', drill + '&' + seed);
+  expect(summary(panel).textContent).toContain('선택 없음');
+  expect(screen.queryByText('최대 50개까지 선택할 수 있습니다.')).toBeNull();
+});
+
+it('stores the selected mark behind the Kernel short address', async () => {
+  const path = '/mars/hw-time';
+  const initial = path + '?v=1&scopeId=MEM&roomNames=PHOTO&from=2026-09-19T09:00:00&to=2026-09-26T09:00:00'
+    + drill + '&pins=scatter';
+  const puts: string[] = [];
+  const store: AddressStateStore = {
+    put: async href => { puts.push(href); return { ok: true, value: { id: addressStateId(href) } }; },
+    open: async () => ({ ok: false, reason: 'unavailable' }),
+  };
+  const { default: HwTimePage } = await import('../../../HwTimePage');
+  const components = await import('@ap/components');
+  const { AnalysisChart } = await vi.importActual<typeof components>('@ap/components');
+  vi.spyOn(components, 'AnalysisChart').mockImplementation(AnalysisChart);
+  window.history.replaceState(null, '', initial);
+  const adapter = testAdapter({ session: () => session, menuQuery: async request => respond(request) });
+  function ResolvedPage() {
+    const { route } = usePlatform();
+    return route?.menu.id === 'hw-time' ? <HwTimePage params={{}} /> : null;
+  }
+  render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry} addressMode="state" addressStates={store}>
+    <ResolvedPage />
+  </PlatformProvider></I18nProvider>);
+  const panel = within(await screen.findByRole('region', { name: 'panel scatter' }));
+  fireEvent.click((await table(panel)).getAllByRole('checkbox')[0]!);
+  expect(summary(panel).textContent).toContain('1개 선택');
+  await waitFor(() => {
+    const href = puts.find(candidate => new URL(candidate, window.location.origin).searchParams.has('markScatter'));
+    expect(href).toBeDefined();
+    expect(params().get('s')).toBe(addressStateId(href!));
+  });
+});
+
+it('leaves matrix Details as the only action that writes row and focus', async () => {
+  const panel = await mount('hw-overview-matrix', 'heatmap', drill + '&pins=heatmap');
+  fireEvent.click((await table(panel)).getAllByRole('checkbox')[0]!);
+  const selected = params().get('markHeatmap');
+  expect(selected).toBeTruthy();
+  expect(params().has('row')).toBe(false);
+  expect(params().has('focus')).toBe(false);
+  fireEvent.click(within(summary(panel)).getByRole('button', { name: '상세' }));
+  expect(params().get('row')).toBe(params().get('focus') + ' · PM1');
+  expect(params().get('markHeatmap')).toBe(selected);
+});
+
+it('applies the donut verdict only with Details and shares Reset while the verdict stays active', async () => {
+  const panel = await mount('hw-verdict-donut', 'donut', drill + '&pins=donut');
+  fireEvent.click((await table(panel)).getAllByRole('checkbox')[1]!);
+  fireEvent.click(within(summary(panel)).getByRole('button', { name: '상세' }));
+  expect(params().get('verdict')).toBe('over');
+  expect(params().has('markDonut')).toBe(false);
+  expect(summary(panel).textContent).toContain('상한 초과');
+  fireEvent.click(panel.getByRole('button', { name: '초기화' }));
+  expect(summary(panel).textContent).toContain('선택 없음');
+  const afterReset = params();
+  expect(afterReset.get('verdict')).toBe('over');
+  expect(afterReset.has('markDonut')).toBe(true);
+  cleanup();
+  const reopened = await mount('hw-verdict-donut', 'donut', drill + '&verdict=over&' + new URLSearchParams([['markDonut', afterReset.get('markDonut')!]]));
+  expect(summary(reopened).textContent).toContain('선택 없음');
+  fireEvent.click(reopened.getByRole('button', { name: '판정 상한 초과 필터 해제' }));
+  expect(params().has('markDonut')).toBe(false);
+  expect(params().has('verdict')).toBe(false);
+  expect(summary(reopened).textContent).toContain('선택 없음');
+});
+
+it('rejects a Brush and an incoming address beyond the mark limit', async () => {
+  const ids = Array.from({ length: ANALYSIS_SELECTION_MAX_VALUES + 1 }, (_, i) => 'SYNTH' + i);
+  const manyDays = (request: MenuQuery) => request.endpoint === hwTimeOverview.equipmentDays.id
+    ? { ...respond(request), data: { rows: ids.map(equipmentId => ({ equipmentId, date, judgement: over })) } }
+    : respond(request);
+  const panel = await mount('hw-equipment-days', 'current', dayDrill, manyDays);
+  fireEvent.click(panel.getByRole('button', { name: '구간 선택' }));
+  await emit(panel, 'brushselected', { batch: [{ selected: [{ seriesIndex: 0, dataIndex: ids.map((_, i) => i) }] }] });
+  await emit(panel, 'brushEnd', {});
+  expect(params().has('markDayDrill')).toBe(false);
+  expect(summary(panel).textContent).toContain('선택 없음');
+  cleanup();
+  const seed = new URLSearchParams(ids.map(equipmentId => ['markDayDrill', JSON.stringify([date, equipmentId])]));
+  const reopened = await mount('hw-equipment-days', 'current', dayDrill + '&' + seed, manyDays);
+  expect(summary(reopened).textContent).toContain('선택 없음');
+});
+
+function ResetControls() {
+  const { setGlobal, setPage } = usePlatform();
+  return <>
+    <button onClick={() => setGlobal({ roomNames: ['SYNTH'] })}>Change Context</button>
+    <button onClick={() => setPage({ drillModule: null })}>Change drill</button>
+    <button onClick={() => setPage({ drillMotion: 'Dechuck' })}>Change Motion</button>
+  </>;
+}
+it.each(['Change Context', 'Change drill'])('%s clears all categorical address keys', async action => {
+  const seed = new URLSearchParams(cases.map(item => [item.key, 'missing-mark']));
+  await renderOverview(drill + '&' + seed, respond, { children: <ResetControls /> });
+  fireEvent.click(screen.getByRole('button', { name: action }));
+  for (const item of cases) expect(params().has(item.key)).toBe(false);
+});
+
+it('discards the pending matrix Brush when the drill changes on the same chart', async () => {
+  await renderOverview(drill + '&pins=heatmap', respond, { realChart: 'hw-overview-matrix', children: <ResetControls /> });
+  const panel = within(screen.getByRole('region', { name: 'panel heatmap' }));
+  fireEvent.click(await panel.findByRole('button', { name: '구간 선택' }));
+  await emit(panel, 'brushselected', { batch: [{ selected: [{ seriesIndex: 0, dataIndex: [0] }] }] });
+  fireEvent.click(screen.getByRole('button', { name: 'Change Motion' }));
+  expect(params().get('drillMotion')).toBe('Dechuck');
+  await emit(panel, 'brushEnd', {});
+  expect(params().has('markHeatmap')).toBe(false);
+  expect(summary(panel).textContent).toContain('선택 없음');
+});
+
+it.each(['late completion', 'late update and completion', 'first update after Back'])('keeps the mark restored by Back after a Brush %s, then accepts a fresh empty Brush', async late => {
+  await renderOverview(drill + '&pins=heatmap', respond, { realChart: 'hw-overview-matrix', children: <ResetControls /> });
+  const panel = within(await screen.findByRole('region', { name: 'panel heatmap' }));
+  await emit(panel, 'click', { componentType: 'series', seriesIndex: 0, dataIndex: 0 });
+  const mark = params().get('markHeatmap');
+  expect(mark).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Change Motion' }));
+  fireEvent.click(await panel.findByRole('button', { name: '구간 선택' }));
+  const draw = { batch: [{ selected: [{ seriesIndex: 0, dataIndex: [1] }] }] };
+  if (late === 'first update after Back') {
+    vi.stubGlobal('PointerEvent', MouseEvent);
+    fireEvent.pointerDown(await panel.findByRole('img'), { button: 0 });
+  } else await emit(panel, 'brushselected', draw);
+  act(() => window.history.back());
+  await waitFor(() => expect(params().get('markHeatmap')).toBe(mark));
+  const push = vi.spyOn(window.history, 'pushState');
+  if (late !== 'late completion') await emit(panel, 'brushselected', draw);
+  await emit(panel, 'brushEnd', {});
+  expect(push).not.toHaveBeenCalled();
+  expect(params().get('markHeatmap')).toBe(mark);
+  await emit(panel, 'brushselected', { batch: [{ selected: [{ seriesIndex: 0, dataIndex: [] }] }] });
+  await emit(panel, 'brushEnd', {});
+  expect(push).toHaveBeenCalledTimes(1);
+  expect(params().has('markHeatmap')).toBe(false);
+});
+
+it('declares every categorical key for sharing and excludes it from saved views', () => {
+  const manifest = manifests[0]!;
+  for (const item of cases) {
+    expect(manifest.pageKeys).toContain(item.key);
+    expect(manifest.repeatedPageKeys).toContain(item.key);
+    expect(manifest.hiddenPageKeys).not.toContain(item.key);
+    expect(manifest.savedViewSupport?.pageKeys).not.toContain(item.key);
+  }
+  expect(manifest.savedViewSupport?.pageKeys).toContain('sort');
+});

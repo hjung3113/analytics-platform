@@ -18,6 +18,8 @@ export type PlatformMenuEntry = MenuMeta & {
   component?: LazyExoticComponent<ComponentType<PageProps>>;
   /** Stable support for an auto-Apply Saved View menu, available before its screen mounts. */
   savedViewSupport?: SavedViewSupport;
+  /** Transient page keys to drop when applying or previewing a saved view changes Context or drill. */
+  savedViewResetKeys?: readonly string[];
   /** A stable module-level Source builds the menu-owned, Context-independent hierarchy source. */
   navTree?: {
     label: Text;
@@ -43,6 +45,7 @@ export type ModuleMenuEntry = Omit<MenuMeta, 'group' | 'permission' | 'savedView
   icon: LucideIcon;
   component?: undefined;
   savedViewSupport?: undefined;
+  savedViewResetKeys?: undefined;
   moduleScreen: ComponentType<ModuleScreenProps>;
   /** Host features the module declared (`requires` ∪ `optional`) that this host provides; `mountModule` fills it. */
   moduleFeatures?: readonly HostFeature[];
@@ -528,6 +531,8 @@ export function createRegistry({ spaces, groups, menus: menusIn, permissions: de
     }
     const foreignReset = (m.contextResetKeys ?? []).find(k => !m.pageKeys.includes(k));
     if (foreignReset) fail(`Menu "${m.id}" contextResetKey "${foreignReset}" is not a declared pageKeys entry`);
+    const foreignViewReset = m.savedViewResetKeys?.find(key => !m.pageKeys.includes(key));
+    if (foreignViewReset !== undefined) fail(`Menu "${m.id}" savedViewResetKey "${foreignViewReset}" is not a declared pageKeys entry`);
     // Drill levels are page keys and contextResetKeys, at least one, never returnTo (06 §6.4, ADR-0063).
     if (m.drill) {
       const levels = m.drill.levels;

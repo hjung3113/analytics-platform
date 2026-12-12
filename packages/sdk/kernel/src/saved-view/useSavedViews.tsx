@@ -436,7 +436,7 @@ function useSavedViewController(
     // A relative period needs the server anchor; without one it is not restorable (absolute views still are).
     if (view.context.relativePeriod && anchor === null) return fail('unavailable');
     const current = live.current.host;
-    const result = restoreSavedView({ view: found.view, support, current: { global: current.global, page: current.page }, extras: current.extras, pathname: current.pathname, anchor, source, explicitEntry: live.current.explicitEntry });
+    const result = restoreSavedView({ view: found.view, support, current, extras: current.extras, pathname: current.pathname, anchor, source, explicitEntry: live.current.explicitEntry, menu: current.route?.menu });
     if (!result.ok) return fail(result.reason);
     if (!result.applied) { unchanged(); return { ok: true, unsupported: NO_UNSUPPORTED, excludedByScope: NO_KEYS }; }
     // One write: a default replaces the bare entry so Back leaves the app; a picked view is a normal push.

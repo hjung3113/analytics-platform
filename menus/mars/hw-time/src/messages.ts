@@ -236,6 +236,7 @@ export const HW_TIME_NEW_PANEL_MESSAGES = {
   verdict: { ko: '판정', en: 'Verdict' },
   date: { ko: '날짜', en: 'Date' },
   clearFilter: { ko: '{label} {value} 필터 해제', en: 'Clear {label} filter: {value}' },
+  markLimit: { ko: '최대 {limit}개까지 선택할 수 있습니다.', en: 'You can select up to {limit} marks.' },
   normal: { ko: '정상', en: 'Normal' },
   over: { ko: '상한 초과', en: 'Over upper limit' },
   under: { ko: '하한 미달', en: 'Under lower limit' },

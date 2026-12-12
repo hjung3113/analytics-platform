@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef } from 'react';
 import { useI18n, useMenuQuery, useMessages, usePlatform } from '@ap/kernel';
-import { PlatformDataTable, QueryView, RowAction, type PlatformColumn } from '@ap/components';
+import { PlatformDataTable, QueryView, RowAction, type AnalysisChartProps, type PlatformColumn } from '@ap/components';
 import { StatusBadge } from '@ap/ui';
 import { ChartScatter } from 'lucide-react';
 import { HW_TIME_UNIT, MOTION_EQUIPMENT_KEY, hwTimeOverview, type HtmStatus, type HwTimeMotionStats } from '../../endpoints';
@@ -53,8 +53,9 @@ export function MotionTablePanel({ moduleId, filter }: { moduleId: string; filte
   return <QueryView query={query}>{data => <MotionTable data={data} filter={filter} moduleId={moduleId} motionId={null}
     onMotion={motion => setPage({ drillMotion: motion, trend: null, focus: null })} />}</QueryView>;
 }
-export function RunQueryPanel({ kind, target, filter, verdict, date, equipmentSelectionInstanceId }: {
+export function RunQueryPanel({ kind, target, filter, verdict, date, equipmentSelectionInstanceId, markSelection }: {
   kind: 'trend' | 'scatter'; target: string; filter: HwTimeFilter; verdict?: HtmStatus | null; date?: string | null; equipmentSelectionInstanceId?: string;
+  markSelection?: AnalysisChartProps['markSelection'];
 }) {
   const { tx } = useI18n();
   const [moduleId, motionId] = target.split('/');
@@ -71,7 +72,8 @@ export function RunQueryPanel({ kind, target, filter, verdict, date, equipmentSe
   if (!type) return <PanelNotice title={tx(P.noTarget)} />;
   return <>{exclusion && <FilteredPanelNotice exclusions={exclusion} />}<div hidden={hidden} className={hidden ? 'hidden' : 'flex h-full min-h-0 flex-col'}>
     <QueryView fill query={query}>{(data, _response, { stale }) => <RunPanel key={`${target}/${query.completedAt}`} kind={kind} data={data} moduleId={moduleId!} motionId={motionId!} motions={checks.motions} date={kind === 'trend' ? date : undefined}
-      analysisSelectionOutput={kind === 'trend' ? trendOutput : undefined} equipmentSelectionOutput={equipmentOutput} selectionDisabled={stale} />}</QueryView>
+      analysisSelectionOutput={kind === 'trend' ? trendOutput : undefined} equipmentSelectionOutput={equipmentOutput} selectionDisabled={stale}
+      markSelection={markSelection} />}</QueryView>
   </div></>;
 }
 

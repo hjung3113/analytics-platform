@@ -173,6 +173,11 @@ describe('createRegistry validation (platform-packages.md §5)', () => {
     expect(() => createRegistry({ spaces: homeA, groups, menus: [menu('a', '/a', { primary: true, pageKeys: ['sort', 'page', 'bucket', 'bin'], contextResetKeys: ['page', 'bucket', 'bin'] })] })).not.toThrow();
   });
 
+  it('rejects saved view resets for undeclared page keys', () => {
+    const entry = menu('a', '/a', { primary: true, pageKeys: ['sort'], savedViewResetKeys: ['missing'] });
+    expect(() => createRegistry({ spaces: homeA, groups, menus: [entry] })).toThrow(/savedViewResetKey "missing" is not a declared pageKeys entry/);
+  });
+
   it('repeatedPageKeys and hiddenPageKeys must be declared pageKeys, listed once; carry sets and contextResetKeys may name them', () => {
     const make = (over: Record<string, unknown>) => () => createRegistry({ spaces: homeA, groups, menus: [menu('a', '/a', { primary: true, pageKeys: ['filter', 'tag', 'sort'], ...over })] });
     expect(make({ repeatedPageKeys: ['nope'] })).toThrow(/repeatedPageKeys key "nope" is not a declared page key/);
