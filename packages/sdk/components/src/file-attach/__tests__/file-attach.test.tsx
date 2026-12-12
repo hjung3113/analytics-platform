@@ -13,7 +13,7 @@ import userEvent from '@testing-library/user-event';
 import { House } from 'lucide-react';
 import type { ReactNode } from 'react';
 import { afterEach, describe, expect, expectTypeOf, it, vi } from 'vitest';
-import { FileAttachButton, type FileAttachButtonProps } from '../FileAttachButton';
+import { FileAttachButton, type FileAttachButtonProps, type FileAttachBatchDropZoneOptions, type FileAttachBatchReceipt } from '../FileAttachButton';
 import { FileLink } from '../FileLink';
 
 const registry = createRegistry({
@@ -48,14 +48,9 @@ function renderWithPorts(node: ReactNode, ports?: Ports) {
   return render(node, { wrapper: Providers });
 }
 
-function batchAttachment(dropZone: {
-  onBatchUploaded: (files: UploadedFile[]) => void;
-  onBatchCancelled?: () => void;
-  maxFiles?: number;
-  sortPending?: 'name';
-  onFiles?: NonNullable<FileAttachButtonProps['dropZone']>['onFiles'];
-}) {
-  return <FileAttachButton profile="data-file" accept={['.csv', '.batch.json']} dropZone={dropZone}>
+function batchAttachment(dropZone: Extract<FileAttachButtonProps, { onUploaded?: never }>['dropZone'], generation?: string) {
+  return <FileAttachButton profile="data-file" accept={['.csv', '.batch.json']} dropZone={dropZone}
+    {...(generation === undefined ? {} : { generation })}>
     {({ button, rows }) => <section aria-label="첨부">
       <header data-testid="attachment-header">{button}</header>
       <div>{rows}</div>
@@ -1038,4 +1033,143 @@ it('warns about the old attempt when replacing a timed-out upload', async () => 
   expect(uploadFile.mock.calls[0]?.[0].idempotencyKey).not.toBe(uploadFile.mock.calls[1]?.[0].idempotencyKey);
   expect(onBatchUploaded).toHaveBeenCalledExactlyOnceWith([uploaded]);
   expect(screen.getByRole('status')).toHaveTextContent('저장되었을 수 있습니다');
+});
+
+describe('batch handoff decisions', () => {
+  it('validates refusals against the delivered IDs and keeps private receipts for redelivery', async () => {
+    const archiveEntries = [{ name: 'log.txt', order: 1, sha256: 'hash', lineCount: 2, inflatedBytes: 3 }];
+    const first = { ...uploaded, archiveEntries };
+    const refused = { ...uploaded, id: 'refused', name: 'refused.csv' };
+    const uploadFile = vi.fn().mockResolvedValueOnce({ ...success, data: first }).mockResolvedValueOnce({ ...success, data: refused });
+    const onBatchHandoff = vi.fn().mockImplementationOnce((files: FileAttachBatchReceipt[]) => {
+      files[0]!.id = 'changed';
+      files[0]!.archiveEntries![0]!.name = 'changed.txt';
+      const [removed] = files.splice(1, 1);
+      removed!.name = 'changed.csv';
+      return { status: 'refused', items: [{ attachmentId: removed!.id, reason: { ko: '검사 거절', en: 'Inspection refused' } }] };
+    });
+    renderWithPorts(batchAttachment({ onBatchHandoff }), { uploadFile });
+    pick(makeFile(), makeFile(refused.name));
+    expect((await screen.findByText('검사 거절')).closest('li')).toHaveTextContent('refused.csv');
+    fireEvent.click(screen.getByRole('button', { name: '목록에서 지우기' }));
+    expect(onBatchHandoff.mock.calls[1]?.[0]).toEqual([{ ...uploaded, archiveEntries: [{ name: 'log.txt', order: 1, sha256: 'hash', lineCount: 2, inflatedBytes: 3 }] }]);
+    expect(uploadFile).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(['remove', 'replace'] as const)('redelivers only the clean receipts after %s', async operation => {
+    const first = { ...uploaded, id: 'first', name: 'first.csv' };
+    const refused = { ...uploaded, id: 'refused', name: 'refused.csv' };
+    const replacement = { ...uploaded, id: 'replacement', name: 'replacement.csv' };
+    const uploadFile = vi.fn().mockResolvedValueOnce({ ...success, data: first })
+      .mockResolvedValueOnce({ ...success, data: refused }).mockResolvedValueOnce({ ...success, data: replacement });
+    const onBatchHandoff = vi.fn().mockResolvedValueOnce({
+      status: 'refused', items: [{ attachmentId: refused.id, reason: { ko: '검사 한도 초과', en: 'Inspection limit exceeded' } }],
+    }).mockResolvedValueOnce({ status: 'accepted' });
+    renderWithPorts(batchAttachment({ onBatchHandoff }), { uploadFile });
+    pick(makeFile(first.name), makeFile(refused.name));
+    expect(await screen.findByText('검사 한도 초과')).toBeVisible();
+    expect(onBatchHandoff.mock.calls.map(([files]) => files)).toEqual([[first, refused]]);
+    if (operation === 'remove') fireEvent.click(screen.getByRole('button', { name: '목록에서 지우기' }));
+    else {
+      fireEvent.click(screen.getByRole('button', { name: '다른 파일 선택' }));
+      await act(async () => pick(makeFile(replacement.name)));
+      expect(uploadFile.mock.calls[2]?.[0].idempotencyKey).not.toBe(uploadFile.mock.calls[1]?.[0].idempotencyKey);
+    }
+    await waitFor(() => expect(onBatchHandoff.mock.calls.map(([files]) => files)).toEqual(
+      [[first, refused], operation === 'remove' ? [first] : [first, replacement]],
+    ));
+    expect(uploadFile).toHaveBeenCalledTimes(operation === 'remove' ? 2 : 3);
+    expect(screen.getByRole('status')).toHaveTextContent('선택에서 제외');
+  });
+
+  it.each(['continue', 'discard'] as const)('keeps held receipts until the user chooses to %s', async action => {
+    const onBatchCancelled = vi.fn();
+    const onBatchHandoff = vi.fn().mockResolvedValueOnce({ status: 'held', reason: { ko: '다시 확인하세요', en: 'Check again' } });
+    const uploadFile = vi.fn().mockResolvedValue(success);
+    renderWithPorts(batchAttachment({ onBatchHandoff, onBatchCancelled }), { uploadFile });
+    pick(makeFile());
+    expect(await screen.findByText('다시 확인하세요', { selector: 'p' })).toBeVisible();
+    expect(screen.getByRole('button', { name: '파일 선택' })).toHaveAttribute('aria-disabled', 'true');
+    fireEvent.click(screen.getByRole('button', { name: action === 'continue' ? '계속' : '선택한 파일 모두 지우기' }));
+    await waitFor(() => expect(onBatchHandoff).toHaveBeenCalledTimes(action === 'continue' ? 2 : 1));
+    expect(uploadFile).toHaveBeenCalledTimes(1);
+    if (action === 'continue') expect(onBatchHandoff.mock.calls[1]?.[0]).toEqual([uploaded]);
+    else {
+      expect(onBatchCancelled).toHaveBeenCalledOnce();
+      expect(screen.getByRole('status')).toHaveTextContent('이 선택에는 이미 올라간 파일 1개가 있었습니다.');
+    }
+  });
+
+  it('moves focus from the last refused row to the hold, then back to the chooser on acceptance', async () => {
+    const onBatchHandoff = vi.fn().mockResolvedValueOnce({ status: 'held', reason: { ko: '다시 확인하세요', en: 'Check again' } });
+    renderWithPorts(batchAttachment({ onBatchHandoff }), { uploadFile: vi.fn().mockResolvedValue(success) });
+    pick(makeFile(), new File(['text'], 'refused.exe'));
+    const remove = await screen.findByRole('button', { name: '목록에서 지우기' });
+    remove.focus();
+    fireEvent.click(remove);
+    const proceed = await screen.findByRole('button', { name: '계속' });
+    expect(proceed.parentElement).toHaveFocus();
+    fireEvent.click(proceed);
+    await waitFor(() => expect(screen.getByRole('button', { name: '파일 선택' })).toHaveFocus());
+  });
+
+  it.each([
+    { status: 'refused' },
+    { status: 'refused', items: [{ attachmentId: 'another-upload', reason: { ko: '거절', en: 'Refused' } }] },
+  ])('keeps receipts when a refusal answer does not identify a delivered row (%j)', async decision => {
+    const onBatchHandoff = vi.fn().mockResolvedValueOnce(decision);
+    const uploadFile = vi.fn().mockResolvedValue(success);
+    renderWithPorts(batchAttachment({ onBatchHandoff }), { uploadFile });
+    pick(makeFile());
+    fireEvent.click(await screen.findByRole('button', { name: '계속' }));
+    expect(onBatchHandoff.mock.calls.map(([files]) => files)).toEqual([[uploaded], [uploaded]]);
+    expect(uploadFile).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ['throw', (): unknown => { throw new Error('handoff failed'); }],
+    ['reject', (): unknown => Promise.reject(new Error('handoff failed'))],
+    ['false', (): unknown => false],
+    ['null', (): unknown => null],
+    ['unknown status', (): unknown => ({ status: 'unknown', items: [{ attachmentId: uploaded.id, reason: { ko: '거절', en: 'Refused' } }] })],
+    ['missing translation', (): unknown => ({ status: 'held', reason: { en: 'Wait' } })],
+    ['blank translation', (): unknown => ({ status: 'held', reason: { ko: ' ', en: 'Wait' } })],
+  ] as const)('keeps the ordered receipts and explains a failed handoff (%s)', async (_case, decide) => {
+    const second = { ...uploaded, id: 'second', name: 'second.csv' };
+    const uploadFile = vi.fn().mockResolvedValueOnce(success).mockResolvedValueOnce({ ...success, data: second });
+    const accept = vi.fn(() => ({ status: 'accepted' }));
+    const onBatchHandoff = vi.fn().mockImplementationOnce(decide).mockImplementation(accept);
+    renderWithPorts(batchAttachment({ onBatchHandoff }), { uploadFile });
+    pick(makeFile(), makeFile(second.name));
+    const proceed = await screen.findByRole('button', { name: '계속' });
+    expect(proceed.parentElement).toHaveTextContent('다시 확인');
+    expect(uploadFile.mock.calls.map(([file]) => file.name)).toEqual([expect.any(String), second.name]);
+    fireEvent.click(proceed);
+    await waitFor(() => expect(screen.queryByRole('button', { name: '계속' })).toBeNull());
+    expect(onBatchHandoff.mock.calls.map(([files]) => files)).toEqual([[uploaded, second], [uploaded, second]]);
+    expect(accept).toHaveBeenCalledOnce();
+    expect(uploadFile).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps the required delivery callback in the published legacy options', () => {
+    function deliver(options: FileAttachBatchDropZoneOptions, files: UploadedFile[]) {
+      options.onBatchUploaded(files);
+    }
+    const onBatchUploaded = vi.fn();
+    deliver({ onBatchUploaded }, [uploaded]);
+    expect(onBatchUploaded).toHaveBeenCalledExactlyOnceWith([uploaded]);
+  });
+
+  it('aborts the handoff and ignores its answer when the target changes', async () => {
+    let resolve!: (value: void) => void;
+    const onBatchHandoff = vi.fn((_files: FileAttachBatchReceipt[], _signal: AbortSignal) => new Promise<void>(finish => { resolve = finish; }));
+    const { rerender } = renderWithPorts(batchAttachment({ onBatchHandoff }), { uploadFile: vi.fn().mockResolvedValue(success) });
+    pick(makeFile());
+    await waitFor(() => expect(onBatchHandoff).toHaveBeenCalledOnce());
+    const signal = onBatchHandoff.mock.calls[0]?.[1];
+    rerender(batchAttachment({ onBatchHandoff }, 'other target'));
+    expect(signal?.aborted).toBe(true);
+    await act(async () => resolve());
+    expect(screen.getByRole('button', { name: '파일 선택' })).not.toHaveAttribute('aria-busy');
+  });
 });
