@@ -172,7 +172,9 @@ export function useSurveyResults(id: string, enabled = true) {
   return useQuery({
     queryKey: surveyKeys.results(id),
     queryFn: async ({ signal }): Promise<SurveyResultDto> =>
-      (await apiRequest('GET', apiPath`/surveys/${id}/results`, surveyResultDtoSchema, { signal })).data,
+      surveyResultDtoSchema.parse(
+        (await apiClient<unknown>('GET', apiPath`/surveys/${id}/results`, { signal })).data,
+      ),
     enabled: Boolean(id) && enabled,
     retry: false,
   });

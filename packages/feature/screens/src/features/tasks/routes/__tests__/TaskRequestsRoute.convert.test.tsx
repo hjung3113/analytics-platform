@@ -1120,3 +1120,51 @@ it('filters user-level and system audit actors out of the conversion assignee pi
   const options = (await readOptions('담당 사용자')).map((option) => option.textContent?.trim());
   expect(options).toEqual(['사용자 선택', '운영 관리자', '담당 개발자']);
 });
+
+it('blocks conversion when a selected assignee drops out of the assignable list after refresh', async () => {
+  const adminId = '60000000-0000-4000-8000-000000000011';
+  const devId = '60000000-0000-4000-8000-000000000012';
+  api.workspaceActors = [
+    { id: adminId, display_name: '운영 관리자', email: 'admin@example.test', role_level: 'admin', actor_type: 'internal_member' },
+    { id: devId, display_name: '담당 개발자', email: 'dev@example.test', role_level: 'developer', actor_type: 'internal_member' },
+  ];
+  const { queryClient } = await openConvertFormReturnsClient();
+  await chooseOption('담당자', '사용자 지정');
+  await chooseOption('담당 사용자', '담당 개발자');
+
+  // Refresh demotes the selected actor out of the assignable list.
+  api.workspaceActors = [
+    { id: adminId, display_name: '운영 관리자', email: 'admin@example.test', role_level: 'admin', actor_type: 'internal_member' },
+    { id: devId, display_name: '담당 개발자', email: 'dev@example.test', role_level: 'user', actor_type: 'internal_member' },
+  ];
+  await queryClient.invalidateQueries();
+
+  const submitBtn = screen.getByTestId('task-request-convert-submit');
+  await waitFor(() => {
+    expect(submitBtn).toBeDisabled();
+  });
+  expect(screen.getByTestId('task-request-convert-assignee-error')).toBeInTheDocument();
+
+  const callsBefore = api.convertTaskRequest.mock.calls.length;
+  fireEvent.click(submitBtn);
+  const form = submitBtn.closest('form');
+  expect(form).not.toBeNull();
+  if (form) fireEvent.submit(form);
+  await Promise.resolve();
+  expect(api.convertTaskRequest.mock.calls.length).toBe(callsBefore);
+
+  // Choosing a valid actor re-enables conversion and submits that actor.
+  await chooseOption('담당 사용자', '운영 관리자');
+  await waitFor(() => {
+    expect(submitBtn).toBeEnabled();
+  });
+  fireEvent.click(submitBtn);
+  await waitFor(() => {
+    expect(api.convertTaskRequest.mock.calls.length).toBe(callsBefore + 1);
+  });
+  expect(api.convertTaskRequest).toHaveBeenLastCalledWith(
+    taskRequest.id,
+    expect.objectContaining({ assignee_actor_id: adminId }),
+    expect.any(String),
+  );
+});

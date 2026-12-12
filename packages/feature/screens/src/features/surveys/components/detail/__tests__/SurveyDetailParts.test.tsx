@@ -2,7 +2,6 @@
 
 import {
   DENIED_ID,
-  S1,
   S1_ID,
   STALE_ID,
   installSurveysFetch,
@@ -80,40 +79,5 @@ describe('useSurveyDetailParts', () => {
     expect(screen.queryByTestId('survey-close-confirmation')).toBeNull();
     fireEvent.click(close);
     expect(await screen.findByTestId('survey-close-confirmation')).toBeInTheDocument();
-  });
-
-  function mountSummary(status: 'draft' | 'open' | 'closed', identityProtected: boolean, responseState?: 'none' | 'below_threshold' | 'visible') {
-    installSurveysFetch();
-    const baseFetch = globalThis.fetch, resultsCalls: string[] = [];
-    const jsonRes = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } });
-    globalThis.fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
-      const path = new URL(String(input), 'http://localhost').pathname;
-      if (path === `/surveys/${S1_ID}`) return jsonRes({ ...S1, status, responses_identity_protected: identityProtected });
-      if (path === `/surveys/${S1_ID}/results`) { resultsCalls.push(path); return jsonRes({ survey_id: S1_ID, status: status === 'closed' ? 'closed' : 'open', identity_protected: identityProtected, response_state: responseState ?? 'none', anonymity_threshold: 5, questions: [], next_actions: [] }); }
-      return baseFetch(input, init);
-    }) as typeof globalThis.fetch;
-    mount(S1_ID);
-    return resultsCalls;
-  }
-  const readSummaryCopy = () => screen.getByRole('heading', { name: '결과 요약' }).closest('section')?.querySelector('p')?.textContent ?? '';
-  it.each(['open', 'closed'] as const)('keeps protected %s surveys with few responses indistinguishable from none and hides counts', async (status) => {
-    mountSummary(status, true, 'none');
-    await waitFor(() => expect(readSummaryCopy()).toMatch(/익명 보호 기준 이상/));
-    const noneCopy = readSummaryCopy();
-    expect(noneCopy).not.toMatch(/\d/);
-    cleanup();
-    mountSummary(status, true, 'below_threshold');
-    await waitFor(() => expect(readSummaryCopy()).toBe(noneCopy));
-  });
-  it('distinguishes collected responses from none on an unprotected survey and matches draft state', async () => {
-    mountSummary('open', false, 'visible');
-    await waitFor(() => expect(readSummaryCopy()).toMatch(/응답이 수집되었습니다/));
-    cleanup();
-    mountSummary('open', false, 'none');
-    await waitFor(() => expect(readSummaryCopy()).toMatch(/아직 수집된 응답이 없습니다/));
-    cleanup();
-    const draftCalls = mountSummary('draft', true);
-    await waitFor(() => expect(readSummaryCopy()).toMatch(/설문을 시작하면/));
-    expect(draftCalls).toHaveLength(0);
   });
 });

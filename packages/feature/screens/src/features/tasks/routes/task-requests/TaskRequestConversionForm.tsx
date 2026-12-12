@@ -178,18 +178,24 @@ export function TaskRequestConversionForm({
                   {actor.display_name}
                 </SelectItem>
               ))}
+              {conversion.assigneeSelectionUnavailable && conversion.assigneeId !== '' && (
+                <SelectItem value={conversion.assigneeId} disabled>
+                  확인할 수 없음
+                </SelectItem>
+              )}
             </SelectContent>
           </Select>
         )}
-        {conversion.responsibilityMode === 'actor' && conversion.assigneeError !== null && (
-          <p
-            role="alert"
-            className="text-xs text-accent-danger"
-            data-testid="task-request-convert-assignee-error"
-          >
-            {conversion.assigneeError}
-          </p>
-        )}
+        {conversion.responsibilityMode === 'actor' &&
+          (conversion.assigneeError !== null || conversion.assigneeSelectionUnavailable) && (
+            <p
+              role="alert"
+              className="text-xs text-accent-danger"
+              data-testid="task-request-convert-assignee-error"
+            >
+              {conversion.assigneeError ?? RESPONSIBILITY_COPY.ineligibleForSystem}
+            </p>
+          )}
         {conversion.responsibilityMode === 'team' && (
           <Select
             value={conversion.teamId || NO_SELECTION}

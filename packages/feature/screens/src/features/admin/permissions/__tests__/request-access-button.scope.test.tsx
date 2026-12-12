@@ -230,4 +230,34 @@ describe('<RequestAccessButton> Site·공정 target', () => {
     // Still open: the caller owns `open`.
     expect(screen.getByTestId('permission-request-dialog')).toBeInTheDocument();
   });
+
+  it('blocks an unavailable fixed Site target with an accessible reason and sends zero POSTs', async () => {
+    const user = mount({ scopeTarget: { kind: 'site', site: 'SITE-C' }, returnRouteIntent: RETURN_ROUTE });
+    await user.click(screen.getByRole('button', { name: '권한 요청' }));
+
+    await choose(user, '범위 종류', 'Site 전체 (이후 추가되는 공정 포함)');
+    await user.type(screen.getByTestId('permission-request-reason'), '이미 보유한 Site 요청');
+
+    const submitButton = screen.getByRole('button', { name: '요청 제출' });
+    await waitFor(() => expect(submitButton).toBeDisabled());
+    expect(submitButton).toHaveAccessibleDescription();
+    await user.click(submitButton);
+    expect(posts()).toHaveLength(0);
+  });
+
+  it('blocks an unavailable exact 공정 target with an accessible reason and sends zero POSTs', async () => {
+    const user = mount({
+      scopeTarget: { kind: 'site_room', site: 'SITE-A', room: 'RA1' },
+      exactScopeTarget: true,
+      returnRouteIntent: RETURN_ROUTE,
+    });
+    await user.click(screen.getByRole('button', { name: '권한 요청' }));
+    await user.type(screen.getByTestId('permission-request-reason'), '이미 보유한 공정 요청');
+
+    const submitButton = screen.getByRole('button', { name: '요청 제출' });
+    await waitFor(() => expect(submitButton).toBeDisabled());
+    expect(submitButton).toHaveAccessibleDescription();
+    await user.click(submitButton);
+    expect(posts()).toHaveLength(0);
+  });
 });

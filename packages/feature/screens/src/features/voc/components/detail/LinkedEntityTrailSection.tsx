@@ -282,7 +282,11 @@ export function hasVisibleFollowUp(voc: VocDetailEnvelope, isReporterContext: bo
   );
 }
 
-interface TrailBranch { chain: EntityLinkTargetSummary[]; children: TrailBranch[]; }
+interface TrailBranch {
+  chain: EntityLinkTargetSummary[];
+  children: TrailBranch[];
+  convergesTo: EntityLinkTargetSummary[];
+}
 const entityKey = (s: EntityLinkTargetSummary) => `${s.type}:${s.id}`;
 
 function buildAllowedTrailBranches(links: readonly Extract<EntityLinkDto, { visibility_state: 'allowed' }>[]): TrailBranch[] {
@@ -309,17 +313,30 @@ function buildAllowedTrailBranches(links: readonly Extract<EntityLinkDto, { visi
   }
   const visited = new Set<string>();
   const build = (start: string): TrailBranch => {
-    const chain: EntityLinkTargetSummary[] = [], children: TrailBranch[] = [];
+    const chain: EntityLinkTargetSummary[] = [];
+    const children: TrailBranch[] = [];
+    const convergesTo: EntityLinkTargetSummary[] = [];
     for (let cur: string | undefined = start; cur !== undefined && !visited.has(cur); ) {
       visited.add(cur);
       const s = entities.get(cur);
       if (s) chain.push(s);
-      const next: string[] = (edges.get(cur) ?? []).filter((k) => !visited.has(k));
-      if (next.length === 1) { cur = next[0]; continue; }
+      const next: string[] = [];
+      for (const k of edges.get(cur) ?? []) {
+        if (visited.has(k)) {
+          const target = entities.get(k);
+          if (target) convergesTo.push(target);
+        } else {
+          next.push(k);
+        }
+      }
+      if (next.length === 1 && convergesTo.length === 0) {
+        cur = next[0];
+        continue;
+      }
       for (const c of next) if (!visited.has(c)) children.push(build(c));
       cur = undefined;
     }
-    return { chain, children };
+    return { chain, children, convergesTo };
   };
   return [...[...entities.keys()].filter((k) => !inDegree.get(k)), ...entities.keys()].flatMap((k) => (visited.has(k) ? [] : [build(k)]));
 }
@@ -379,12 +396,30 @@ function FollowUpTrail({
     };
   }
   const allowedBranches = buildAllowedTrailBranches(trail.links.filter((l): l is Extract<EntityLinkDto, { visibility_state: 'allowed' }> => l.visibility_state === 'allowed'));
-  const renderBranch = (b: TrailBranch): React.ReactElement => (
-    <div key={b.chain.map(entityKey).join('>')} className="flex flex-col gap-2">
-      <section aria-label={b.chain.map((s) => s.display_id).join(' → ')}><LinkedEntityTrail iconTone="quiet" nodes={b.chain.map(node)} /></section>
-      {b.children.length > 0 && <div className="ml-4 flex flex-col gap-2 border-l border-border-subtle pl-3">{b.children.map(renderBranch)}</div>}
-    </div>
-  );
+  const renderBranch = (b: TrailBranch): React.ReactElement => {
+    const chainLabel = b.chain.map((s) => s.display_id).join(' → ');
+    const sectionLabel =
+      b.convergesTo.length > 0
+        ? `${chainLabel} → ${b.convergesTo.map((s) => s.display_id).join(', ')}`
+        : chainLabel;
+    return (
+      <div key={b.chain.map(entityKey).join('>')} className="flex flex-col gap-2">
+        <section aria-label={sectionLabel}>
+          <LinkedEntityTrail iconTone="quiet" nodes={b.chain.map(node)} />
+          {b.convergesTo.length > 0 && (
+            <p className="mt-1 text-xs text-text-muted">
+              {`→ ${b.convergesTo.map((s) => s.display_id).join(', ')}`}
+            </p>
+          )}
+        </section>
+        {b.children.length > 0 && (
+          <div className="ml-4 flex flex-col gap-2 border-l border-border-subtle pl-3">
+            {b.children.map(renderBranch)}
+          </div>
+        )}
+      </div>
+    );
+  };
   return (
     <div className="flex flex-col gap-2" data-testid="voc-follow-up-trail">
       {trail.links.length === 0 && trail.cluster && (

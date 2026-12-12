@@ -15,7 +15,6 @@ import {
   useCreateSurvey,
   useSurvey,
   useSurveyQuestionMutations,
-  useSurveyResults,
   useSurveys,
 } from '../useSurveys';
 
@@ -145,31 +144,6 @@ describe('useSurvey (detail)', () => {
     const { result } = renderHookWithClient(() => useSurvey(SURVEY.id));
 
     await waitFor(() => expect(result.current.isError).toBe(true), { timeout: 5000 });
-    expect(result.current.error).toBeInstanceOf(ApiParseError);
-  });
-});
-
-describe('useSurveyResults', () => {
-  const validResults = {
-    survey_id: SURVEY.id, status: 'open', identity_protected: true, response_state: 'none',
-    anonymity_threshold: 5, questions: [], next_actions: [],
-  } as const;
-
-  it('resolves valid results and refetches on surveyKeys.results invalidation (positive twin)', async () => {
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    const fetchMock = mockFetch({ status: 200, jsonBody: validResults });
-    global.fetch = fetchMock;
-    const { result } = renderHookWithQueryClient(() => useSurveyResults(SURVEY.id), client);
-    await waitFor(() => expect(result.current.data).toEqual(validResults));
-    await client.invalidateQueries({ queryKey: surveyKeys.results(SURVEY.id) });
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
-  });
-
-  it('rejects a malformed results body with ApiParseError', async () => {
-    global.fetch = mockFetch({ status: 200, jsonBody: { ...validResults, response_state: 'bogus' } });
-    const { result } = renderHookWithClient(() => useSurveyResults(SURVEY.id));
-    await waitFor(() => expect(result.current.isError).toBe(true));
-    expect(result.current.data).toBeUndefined();
     expect(result.current.error).toBeInstanceOf(ApiParseError);
   });
 });

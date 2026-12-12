@@ -425,14 +425,32 @@ function RequestAccessDialog(props: RequestAccessButtonProps) {
   useLayoutEffect(() => {
     if (tracksEligibility && submitted) receiptConfirm.current?.focus();
   }, [tracksEligibility, submitted]);
-  const needsRoomCandidates = Boolean(open && scopeTarget && !exactTarget && scopeKind === 'site_room');
-  const scopeCandidates = usePermissionScopeCandidates(needsRoomCandidates);
-  const roomTargetState = needsRoomCandidates && scopeTarget
-    ? evaluateScopeTarget(scopeCandidates, { kind: 'site_room', site: scopeTarget.site, room: scopeRoom }, 'request', { showSite: false })
+  const needsScopeCandidates = Boolean(open && scopeTarget);
+  const scopeCandidates = usePermissionScopeCandidates(needsScopeCandidates);
+  const scopeTargetState = needsScopeCandidates && scopeTarget && scopeKind !== ''
+    ? evaluateScopeTarget(
+        scopeCandidates,
+        { kind: scopeKind, site: scopeTarget.site, room: scopeKind === 'site_room' ? scopeRoom : '' },
+        'request',
+      )
     : null;
+  let scopeHoldReason: string | undefined;
+  if (scopeTargetState !== null && scopeTargetState.kind !== 'ready') {
+    if (scopeTargetState.kind === 'missing-room' && !exactTarget && scopeRoom === '') {
+      scopeHoldReason = undefined;
+    } else if (scopeTargetState.kind === 'missing-site' || scopeTargetState.kind === 'missing-room') {
+      scopeHoldReason = copy.requestUnavailable;
+    } else {
+      scopeHoldReason = scopeTargetState.notice;
+    }
+  }
   const actionHeld = holdReason !== undefined || (tracksEligibility && mutation.isPending);
   const holdDescription = holdReason === undefined ? undefined : holdId;
   const holdNotice = holdReason !== undefined ? <p id={holdId} role="status">{holdReason}</p> : null;
+  const effectiveHoldReason = holdReason ?? scopeHoldReason;
+  const submitHeld = effectiveHoldReason !== undefined || (tracksEligibility && mutation.isPending);
+  const submitHoldDescription = effectiveHoldReason === undefined ? undefined : holdId;
+  const submitHoldNotice = effectiveHoldReason !== undefined ? <p id={holdId} role="status">{effectiveHoldReason}</p> : null;
 
   const dialog = (
       <Dialog open={open} onOpenChange={(next) => (next ? setOpen(true) : closeDialog())}>
@@ -539,13 +557,15 @@ function RequestAccessDialog(props: RequestAccessButtonProps) {
                 data-testid="permission-request-form"
                 onSubmit={(event) => {
                   event.preventDefault();
-                  if (actionHeld || mutation.isPending) return;
+                  if (submitHeld || mutation.isPending) return;
                   if (scopeTarget && scopeKind === '') {
                     setErrorMessage(PERMISSION_SCOPE_COPY.kindMissing);
                     return;
                   }
-                  if (roomTargetState && roomTargetState.kind !== 'ready') {
-                    if (roomTargetState.kind === 'missing-room') setErrorMessage(roomTargetState.notice);
+                  if (scopeTargetState && scopeTargetState.kind !== 'ready') {
+                    if (scopeTargetState.kind === 'missing-room' && !exactTarget && scopeRoom === '') {
+                      setErrorMessage(scopeTargetState.notice);
+                    }
                     return;
                   }
                   if (scopeTarget && scopeKind === 'site_room' && scopeRoom === '') {
@@ -693,13 +713,18 @@ function RequestAccessDialog(props: RequestAccessButtonProps) {
                     {errorMessage}
                   </p>
                 ) : null}
-                {holdNotice}
+                {submitHoldNotice}
                 <DialogFooter>
                   <Button type="button" variant="secondary" onClick={closeDialog}>
                     {GLOSSARY.cancel}
                   </Button>
-                  <Button type="submit" disabled={!tracksEligibility && mutation.isPending}
-                    aria-disabled={actionHeld || undefined} aria-describedby={holdDescription} className="aria-disabled:opacity-50">
+                  <Button
+                    type="submit"
+                    disabled={(!tracksEligibility && mutation.isPending) || scopeHoldReason !== undefined}
+                    aria-disabled={submitHeld || undefined}
+                    aria-describedby={submitHoldDescription}
+                    className="aria-disabled:opacity-50"
+                  >
                     요청 제출
                   </Button>
                 </DialogFooter>
