@@ -6,6 +6,9 @@ import { LAZY_MOUNT_WAIT } from '@ap/feature-bridge/testing';
 import { memoryStorage } from '@ap/kernel/testing';
 import { mountAt } from '../../test-support';
 
+// Load the real route before the test clock starts. A cold import can consume the test budget on CI.
+import '../FeatureSurveyFollowUp';
+
 const surveyId = '99999999-9999-4999-8999-999999999999';
 const responseId = '77777777-7777-4777-8777-777777777777';
 const questionId = '33333333-3333-4333-8333-333333333333';
