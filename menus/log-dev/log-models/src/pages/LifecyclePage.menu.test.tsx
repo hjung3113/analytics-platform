@@ -83,9 +83,9 @@ describe('MEN-8 lifecycle menu assertions', () => {
     await waitFor(() => expect(button('요청 등록')).toBeTruthy());
     click(button('요청 등록'));
     await waitFor(() => {
-      const label = [...document.querySelectorAll('label')].find(l => l.textContent === 'Round· 필수')!;
+      const label = [...document.querySelectorAll('label')].find(l => l.textContent === '차수· 필수')!;
       const input = document.getElementById(label.htmlFor) as HTMLInputElement;
-      expect(input.disabled).toBe(true); expect(input.value).toBe('Round 3'); expect(input.title).toBe(ROUND);
+      expect(input.disabled).toBe(true); expect(input.value).toBe('3차'); expect(input.title).toBe(ROUND);
     });
   });
   it('purged excerpt has unknown state without deletion claims or a read action', async () => {

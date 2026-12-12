@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRe
 import { EmbeddedPane, AuditTimeline, DataTrustIndicator, PageKeyWarning, PersonPicker, usePageKeyRules, DetailDrawer, PlatformDataTable, PlatformPage, HeaderOverflowItem } from '@ap/components';
 import { PeopleNamesScope, PlatformLink, formatText, useEndpointRefreshEpoch, useI18n, useMessages, usePlatform, useScopeValidationId, useTimeNotation, type PageProps } from '@ap/kernel';
 import { formatNumber, type AuditEvent, type Text } from '@ap/contracts';
-import { GATE_TEXT, STAGE_TEXT, isRequestPeriodValue, MenuQueryHost, ModelsScreen, isWorkspaceStage, ProjectScreen, RequestsScreen, type Presentation, type ProjectEvent, type ScreenProps, type TableParts } from '@ap/feature-screens/operator-screens/log-lifecycle';
+import { GATE_TEXT, STAGE_TEXT, isRequestPeriodValue, MenuQueryHost, MODEL_SEARCH_MAX_LENGTH, ModelsScreen, isWorkspaceStage, ProjectScreen, RequestsScreen, type Presentation, type ProjectEvent, type ScreenProps, type TableParts } from '@ap/feature-screens/operator-screens/log-lifecycle';
 import { roundSourceView } from '../round-source-slot';
 import { isUuid, isVfItemId, isDiagnosticSelection, PROJECT_MANAGE, ROUND_MANAGE, GATE_DECIDE, ITEM_DECIDE, ISSUE_CONTRIBUTE, ISSUE_LINK, ISSUE_TRIAGE } from '../endpoints';
 import { isModelHierarchyNodeId } from '../hierarchy';
@@ -26,7 +26,7 @@ function MetadataTable<T extends { id: string }>({ rows, title, columns, rowActi
 }
 /** Own keys only: history snapshots are server JSON, so a key like `constructor` must not resolve to an inherited member. */
 const own = <T,>(table: Readonly<Record<string, T>>, key: string): T | undefined => (Object.hasOwn(table, key) ? table[key] : undefined);
-function snapshot(value: unknown, lang: 'ko' | 'en'): string | null {
+export function formatProjectEventSnapshot(value: unknown, lang: 'ko' | 'en'): string | null {
   if (value === null || value === undefined) return null;
   if (typeof value !== 'object') return String(value);
   return Object.entries(value).map(([key, entry]) => {
@@ -34,12 +34,15 @@ function snapshot(value: unknown, lang: 'ko' | 'en'): string | null {
     const label = field ? formatText(field, lang) : key;
     let text: Text | undefined;
     switch (key) {
+      case 'kind': text = own(lifecycleMessages.timelineKinds, String(entry)); break;
       case 'stage':
       case 'targetStage': text = own(STAGE_TEXT, String(entry)); break;
       case 'decision': text = own(GATE_TEXT, String(entry)); break;
       default: if (entry === null) text = lifecycleMessages.unassigned;
     }
-    return `${label}: ${text ? formatText(text, lang) : String(entry)}`;
+    const identity = key === 'modelId' || key === 'ownerActorId' || key === 'softwareId';
+    const display = text ? formatText(text, lang) : identity ? lifecycleIds.shortUuidsIn(String(entry)) : String(entry);
+    return `${label}: ${display}`;
   }).join(' · ');
 }
 function ProjectTimeline({ events, projectId }: { events: ProjectEvent[]; projectId: string }) {
@@ -47,10 +50,11 @@ function ProjectTimeline({ events, projectId }: { events: ProjectEvent[]; projec
   const mapped: AuditEvent[] = events.map(e => {
     const event = own(lifecycleMessages.timelineEvents, e.kind);
     const label = event ? formatText(event, lang) : e.kind;
-    return { id: e.id, at: e.at, actor: e.actor.displayName || formatText(lifecycleMessages.unknownName, lang), action: e.kind === 'created' ? 'create' : 'update', source: 'user', target: { type: 'log_project', id: projectId, scopeId: null }, reason: e.reason ?? undefined, changes: { [label]: [snapshot(e.before, lang), snapshot(e.after, lang)] } };
+    return { id: e.id, at: e.at, actor: e.actor.displayName || formatText(lifecycleMessages.unknownName, lang), action: e.kind === 'created' ? 'create' : 'update', source: 'user', target: { type: 'log_project', id: projectId, scopeId: null }, reason: e.reason ?? undefined, changes: { [label]: [formatProjectEventSnapshot(e.before, lang), formatProjectEventSnapshot(e.after, lang)] } };
   });
   return <div className="min-w-0 [overflow-wrap:anywhere]"><AuditTimeline events={mapped} /></div>;
 }
+
 const roundSourceMessages = { roundSourceReadonly: lifecycleMessages.roundSourceReadonly };
 
 function RoundSourceSlot({ View, parts }: { View: NonNullable<ReturnType<typeof roundSourceView>>; parts: Parameters<NonNullable<Presentation['sourceView']>>[0] }) {
@@ -176,7 +180,7 @@ export default function LifecyclePage({ params = {} }: PageProps) {
     ...['request', 'attempt', 'rule', 'issue', 'vendorId', 'modelId'].map(key => ({ key, label: { ko: key, en: key }, valid: isUuid })),
     { key: 'processId', label: { ko: '공정', en: 'Process' }, valid: v => v === 'none' || isUuid(v) },
     ...['page', 'requestsPage', 'rulesPage'].map(key => ({ key, label: { ko: '페이지', en: 'Page' }, valid: (v: string) => /^[1-9]\d{0,6}$/.test(v) && Number(v) <= 1000001 })),
-    { key: 'q', label: { ko: '검색', en: 'Search' }, valid: v => v.length <= 200 },
+    { key: 'q', label: { ko: '검색', en: 'Search' }, valid: v => v.length <= MODEL_SEARCH_MAX_LENGTH },
     { key: 'stage', label: { ko: '개발 단계', en: 'Stage' }, valid: isWorkspace ? isWorkspaceStage : v => ['registered','kickoff','alpha','beta','completed','cancelled','empty'].includes(v) },
     { key: 'validation', label: { ko: '검증 상태', en: 'Validation' }, valid: v => ['none','queued','claimed','pass','fail','incomplete'].includes(v) },
     { key: 'state', label: { ko: '요청 상태', en: 'Request state' }, valid: v => ['queued','claimed','succeeded','failed','cancelled','expired'].includes(v) },
