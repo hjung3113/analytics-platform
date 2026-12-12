@@ -74,6 +74,34 @@ async function openButtonLoadingFixture(page: Page) {
 }
 
 test.describe('Button loading layout stability (#4065)', () => {
+  test('closing the fixture returns keyboard focus to the response scenario trigger', async ({ page }) => {
+    await signInAs(page, 'engineer');
+    await page.goto('/bravo/metric-catalog?v=1&scopeId=MEM');
+
+    const scenarioTrigger = page.getByRole('button', { name: '응답 시나리오', exact: true });
+    const fixtureButton = page.getByRole('button', { name: '버튼 로딩 예시', exact: true });
+    const dialog = page.getByRole('dialog', { name: '버튼 로딩 예시', exact: true });
+
+    await scenarioTrigger.focus();
+    await scenarioTrigger.press('Enter');
+    await expect(fixtureButton).toBeVisible();
+    await fixtureButton.focus();
+    await fixtureButton.press('Enter');
+    await expect(dialog).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+    await expect(scenarioTrigger).toBeFocused();
+
+    await scenarioTrigger.press('Enter');
+    await expect(fixtureButton).toBeVisible();
+    await fixtureButton.focus();
+    await fixtureButton.press('Enter');
+    await expect(dialog).toBeVisible();
+    await dialog.getByRole('button', { name: '닫기', exact: true }).click();
+    await expect(dialog).toBeHidden();
+    await expect(scenarioTrigger).toBeFocused();
+  });
+
   test('text, icon-size, justify-between, and positioned buttons keep size, child/text positions, and element identity while loading', async ({ page }, testInfo) => {
     const dialog = await openButtonLoadingFixture(page);
     const toggle = dialog.getByRole('button', { name: '로딩 전환', exact: true });

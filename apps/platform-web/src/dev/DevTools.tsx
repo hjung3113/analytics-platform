@@ -3,7 +3,7 @@ import { PanelCatalog } from './PanelCatalog';
 import { ColumnGroupsExample } from './ColumnGroupsExample';
 import { DEV_MESSAGES } from './messages';
 import { Check, FlaskConical, UserCog } from 'lucide-react';
-import { lazy, Suspense, useState, useSyncExternalStore } from 'react';
+import { lazy, Suspense, useRef, useState, useSyncExternalStore } from 'react';
 import { getRole, getScenario, setRole, setScenario, subscribeServer, type Scenario } from '@ap/mock-server';
 import { USERS, type RoleId } from '@ap/mock-server';
 import { SegmentedRadio } from '@ap/components';
@@ -38,6 +38,7 @@ export function DevTools() {
   const scenario = useSyncExternalStore(subscribeServer, getScenario);
   const role = useSyncExternalStore(subscribeServer, getRole);
   const editSim = useEditSimulation();
+  const scenarioTrigger = useRef<HTMLButtonElement>(null);
   const [scenarioOpen, setScenarioOpen] = useState(false);
   const [buttonLoadingOpen, setButtonLoadingOpen] = useState(false);
   const switchRole = (next: RoleId) => {
@@ -49,7 +50,12 @@ export function DevTools() {
     <PanelCatalog />
     <ColumnGroupsExample />
     <Dialog open={buttonLoadingOpen} onOpenChange={setButtonLoadingOpen}>
-      <DialogContent className="max-w-2xl">
+      <DialogContent className="max-w-2xl" onCloseAutoFocus={event => {
+        if (scenarioTrigger.current) {
+          event.preventDefault();
+          scenarioTrigger.current.focus();
+        }
+      }}>
         <DialogHeader>
           <DialogTitle>{m('buttonLoadingExample')}</DialogTitle>
           <DialogDescription>{m('buttonLoadingDescription')}</DialogDescription>
@@ -59,7 +65,7 @@ export function DevTools() {
     </Dialog>
     <Popover open={scenarioOpen} onOpenChange={setScenarioOpen}>
       <PopoverTrigger asChild>
-        <button type="button" aria-label={t('scenario')} title={t('scenario')}
+        <button ref={scenarioTrigger} type="button" aria-label={t('scenario')} title={t('scenario')}
           className={cn('relative grid size-8 place-items-center rounded-xs text-text-secondary hover:bg-surface-sunken', scenario !== 'normal' && 'bg-accent-warn-soft text-text-warning')}>
           <FlaskConical className="size-4" aria-hidden />
           {scenario !== 'normal' && <span aria-hidden className="absolute right-1 top-1 size-1.5 rounded-pill bg-accent-warn" />}
