@@ -108,6 +108,30 @@ beforeEach(() => {
 });
 
 describe('Survey result visibility', () => {
+  it.each([0, 2])('returns the total of %i only for an unprotected Survey', async (count) => {
+    vi.mocked(listQuestions).mockResolvedValue([choice]);
+    const answerCount = count === 0 ? 0 : 1;
+    vi.mocked(readSurveyResultAggregates).mockResolvedValue(
+      count === 0 ? [] : [{
+        question_id: choice.id,
+        question_kind: choice.kind,
+        bucket_key: null,
+        bucket_count: answerCount,
+      }],
+    );
+    vi.mocked(readApprovedResultExcerpts).mockResolvedValue([]);
+
+    seed('closed', false, count);
+    const result = await getSurveyResults(actor, surveyId);
+    expect(result).toHaveProperty('response_count', count);
+    expect(result.questions[0]).toMatchObject({ answer_count: answerCount });
+
+    seed('closed', true, count);
+    expect(await getSurveyResults(actor, surveyId)).not.toHaveProperty('response_count');
+    vi.mocked(checkSurveyPersonalResponseRead).mockResolvedValue(decision(true));
+    expect(await getSurveyResults(actor, surveyId)).not.toHaveProperty('response_count');
+  });
+
   it.each([1, 5])(
     'separates aggregate and excerpt visibility with a cohort of %i and single-answer buckets',
     async (count) => {

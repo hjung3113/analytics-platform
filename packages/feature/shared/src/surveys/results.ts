@@ -142,6 +142,7 @@ export const surveyResultDtoSchema = z
     survey_id: z.string().uuid(),
     status: z.enum(['open', 'closed']),
     identity_protected: z.boolean(),
+    response_count: z.number().int().nonnegative().optional(),
     response_state: surveyResponseStateSchema,
     anonymity_threshold: z.number().int().positive(),
     questions: z.array(surveyQuestionResultSchema),

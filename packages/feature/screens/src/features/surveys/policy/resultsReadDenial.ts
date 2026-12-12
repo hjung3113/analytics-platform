@@ -6,6 +6,13 @@ export interface SurveyReadDenial {
   blocked: boolean;
 }
 
+export function hasCurrentSurveyReadDenial(
+  denial: SurveyReadDenial | null | undefined,
+  dataUpdatedAt: number,
+): boolean {
+  return denial != null && !(dataUpdatedAt > denial.at);
+}
+
 /** Per-Survey marker keys; the marker carries no response data. */
 export const surveyResultsReadDenialKeys = {
   prefix: ['surveys', 'results-read-denial'] as const,
@@ -75,11 +82,11 @@ export function projectSurveyResultsRead<TResults, TFollowUp>({
   results: SurveyReadQuery<TResults>;
   followUpRead: SurveyReadQuery<TFollowUp>;
 }): { content: SurveyResultsReadContent<TResults>; followUp: TFollowUp | null } {
-  const denialRecovered =
-    denial !== null &&
-    results.dataUpdatedAt > denial.at &&
-    (surveyType !== 'outcome' || followUpRead.dataUpdatedAt > denial.at);
-  const activeDenial = denial !== null && !denialRecovered ? denial : null;
+  const activeDenial =
+    hasCurrentSurveyReadDenial(denial, results.dataUpdatedAt) ||
+    (surveyType === 'outcome' && hasCurrentSurveyReadDenial(denial, followUpRead.dataUpdatedAt))
+      ? denial
+      : null;
   const observedFollowUpDenial = projectSurveyReadDenial(
     followUpRead.error,
     followUpRead.errorUpdatedAt ?? 0,

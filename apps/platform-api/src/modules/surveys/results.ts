@@ -146,6 +146,7 @@ export function createSurveyResults(deps: SurveysServiceDeps) {
         survey_id: survey.id,
         status: survey.status,
         identity_protected: survey.responses_identity_protected,
+        ...(!survey.responses_identity_protected ? { response_count: responseCount } : {}),
         response_state: responseState,
         anonymity_threshold: anonymityThreshold,
         questions: questions.map((question) => {

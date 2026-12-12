@@ -4,6 +4,7 @@ import {
   DENIED_ID,
   S1,
   S1_ID,
+  S2,
   STALE_ID,
   installSurveysFetch,
 } from '../../../__tests__/surveys-seam-fixtures';
@@ -12,6 +13,8 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useSurveyDetailParts } from '../SurveyDetailParts';
+import { useSurveyResultsController } from '../../../hooks/useSurveyResultsController';
+import { surveyKeys } from '../../../hooks/useSurveys';
 
 const seam: HostSeam = {
   canLink: () => true,
@@ -93,6 +96,73 @@ describe('useSurveyDetailParts', () => {
     await waitFor(() => expect(screen.getByTestId('view')).toHaveTextContent('not-found'));
     fireEvent.click(screen.getByRole('button', { name: '설문 목록으로' }));
     expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([[403, 'permission.denied'], [404, 'not_found.record']])(
+    'hides cached availability on remount after a Results %i until detail recovers',
+    async (status, code) => {
+      function Results() {
+        useSurveyResultsController(S1_ID);
+        return null;
+      }
+      const queryClient = new QueryClient({ defaultOptions: { queries: { staleTime: Infinity } } });
+      const show = (child: React.ReactNode) => render(
+        <QueryClientProvider client={queryClient}>
+          <HostSeamProvider value={seam}>{child}</HostSeamProvider>
+        </QueryClientProvider>,
+      );
+      const parts = <Parts surveyId={S1_ID} onClose={vi.fn()} />;
+      const json = (body: unknown, status = 200) =>
+        new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+      let finishRecheck!: (response: Response) => void;
+      const recheck = new Promise<Response>((resolve) => { finishRecheck = resolve; });
+      const detail = vi.fn()
+        .mockImplementationOnce(async () => json({ ...S1, result_availability: 'visible' }))
+        .mockImplementation(() => recheck);
+      const fetch = globalThis.fetch;
+      globalThis.fetch = vi.fn(async (input, init) => {
+        const path = new URL(String(input), 'http://localhost').pathname;
+        if (path === `/surveys/${S1_ID}`) return detail();
+        if (path === `/surveys/${S1_ID}/results`) return json({ code }, status);
+        return fetch(input, init);
+      });
+
+      const visible = '지금까지 모인 응답의 결과를 볼 수 있습니다.';
+      const firstDrawer = show(parts);
+      expect(await screen.findByText(visible)).toBeInTheDocument();
+      firstDrawer.unmount();
+      const results = show(<Results />);
+      await waitFor(() => expect(queryClient.getQueryData(surveyKeys.resultsReadDenial(S1_ID)))
+        .toMatchObject({ blocked: status === 403, at: expect.any(Number) }));
+      results.unmount();
+
+      await queryClient.invalidateQueries({ queryKey: surveyKeys.detail(S1_ID), refetchType: 'none' });
+      show(parts);
+      expect(detail).toHaveBeenCalledTimes(2);
+      expect(screen.getByTestId('title')).toHaveTextContent('SRV-1 · 온보딩 설문');
+      expect(screen.getByText('결과 공개 상태를 확인할 수 없습니다.')).toBeInTheDocument();
+      expect(screen.queryByText(visible)).not.toBeInTheDocument();
+
+      const errorUpdatedAt = queryClient.getQueryState(surveyKeys.results(S1_ID))?.errorUpdatedAt ?? 0;
+      await waitFor(() => expect(Date.now()).toBeGreaterThan(errorUpdatedAt));
+      finishRecheck(json({ ...S1, result_availability: 'visible' }));
+      expect(await screen.findByText(visible)).toBeInTheDocument();
+    },
+  );
+
+  it('rejects detail for a different Survey ID', async () => {
+    const fetch = globalThis.fetch;
+    globalThis.fetch = vi.fn(async (input, init) => {
+      if (new URL(String(input), 'http://localhost').pathname === `/surveys/${S1_ID}`) {
+        return new Response(JSON.stringify({ ...S2, result_availability: 'visible' }), {
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      return fetch(input, init);
+    });
+    mount(S1_ID);
+    await waitFor(() => expect(screen.getByTestId('view')).toHaveTextContent('error'));
+    expect(screen.queryByText(S2.title)).not.toBeInTheDocument();
   });
 
   it('renders the blocked state for a permission denial', async () => {

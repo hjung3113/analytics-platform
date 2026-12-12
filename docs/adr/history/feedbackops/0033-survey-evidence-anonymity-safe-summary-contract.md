@@ -171,3 +171,7 @@ cohort and text-question minimums still govern approved excerpt disclosure and
 reuse regardless of the Survey protection setting. The aggregate exception
 honors the Survey's configured protection while preserving the existing
 evidence audience. See the [Survey Results API](../../../architecture/platform-api/api/surveys.md#get-surveysidresults--aggregate-only-safe-result-summary).
+
+On an unprotected Survey, readers can combine aggregates with the follow-up
+indicator and approved quotes to infer an individual response's rating or
+handling state. This is an accepted consequence of #4035 D3.

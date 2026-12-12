@@ -1,4 +1,4 @@
-import { apiPath, segment } from '../../../lib/api/path';
+import { apiPath, segment, withRequestedId } from '../../../lib/api/path';
 import { apiClient, apiRequest } from '../../../lib/api/client';
 import { mintIdempotencyKey } from '../../../lib/api/idempotency';
 import { type ApiError, ApiParseError } from '../../../lib/api/types';
@@ -22,9 +22,19 @@ import {
   surveyResultDtoSchema,
   surveyTemplatesResponseSchema,
 } from '@ap/feature-shared';
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useCallback, useRef } from 'react';
-import { surveyResultsReadDenialKeys } from '../policy/resultsReadDenial';
+import {
+  matchQuery,
+  useInfiniteQuery,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query';
+import { useCallback, useRef, useSyncExternalStore } from 'react';
+import {
+  type SurveyReadDenial,
+  hasCurrentSurveyReadDenial,
+  surveyResultsReadDenialKeys,
+} from '../policy/resultsReadDenial';
 import type { CreateSurveyInput, QuestionInput, Survey, SurveyPatchInput } from '../types';
 
 export const surveyKeys = {
@@ -182,13 +192,40 @@ export function useSurveyResults(id: string, enabled = true) {
 }
 
 export function useSurvey(id: string) {
-  return useQuery({
+  const queryClient = useQueryClient();
+  const subscribeToDenial = useCallback((onChange: () => void) => {
+    const queryKey = surveyKeys.resultsReadDenial(id);
+    // Subscribing directly keeps empty markers out of the sticky cache.
+    return queryClient.getQueryCache().subscribe((event) => {
+      if (
+        (event.type === 'updated' || event.type === 'removed') &&
+        matchQuery({ queryKey, exact: true }, event.query)
+      ) onChange();
+    });
+  }, [id, queryClient]);
+  const readDenial = () =>
+    queryClient.getQueryData<SurveyReadDenial>(surveyKeys.resultsReadDenial(id));
+  const denial = useSyncExternalStore(subscribeToDenial, readDenial, readDenial);
+  const detail = useQuery({
     queryKey: surveyKeys.detail(id),
     queryFn: async ({ signal }) =>
-      (await apiRequest<SurveyDetailDto>('GET', apiPath`/surveys/${id}`, surveyDetailDtoSchema, { signal })).data,
+      (await apiRequest<SurveyDetailDto>(
+        'GET',
+        apiPath`/surveys/${id}`,
+        withRequestedId(surveyDetailDtoSchema, id),
+        { signal },
+      )).data,
     enabled: Boolean(id),
     retry: false,
   });
+  const { data } = detail;
+  if (
+    data?.result_availability !== undefined &&
+    hasCurrentSurveyReadDenial(denial, detail.dataUpdatedAt)
+  ) {
+    return { ...detail, data: { ...data, result_availability: undefined } };
+  }
+  return detail;
 }
 
 export function useCreateSurvey() {

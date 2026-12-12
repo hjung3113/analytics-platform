@@ -314,6 +314,11 @@ export function SurveyResultsSummary({ survey, results, followUpRead }: SurveyRe
           {results.identity_protected && (
             <p className="mt-3 text-sm text-text-muted">신원 보호 응답</p>
           )}
+          {!results.identity_protected && results.response_count !== undefined && (
+            <p className="mt-3 text-sm text-text-muted">
+              {SURVEY_RESULTS_COPY.responseTotal(results.response_count)}
+            </p>
+          )}
           {hasOutcomeFollowUp &&
             (followUpRead === undefined ? (
               // Legacy direct-render branch keeps the develop-era Summary test green.

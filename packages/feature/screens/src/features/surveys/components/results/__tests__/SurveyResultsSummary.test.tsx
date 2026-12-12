@@ -370,6 +370,19 @@ describe('SurveyResultsSummary', () => {
     expect(screen.queryByText('응답이 5건 이상 모이면 결과가 표시됩니다.')).not.toBeInTheDocument();
   });
 
+  it.each([
+    [0, 'none'],
+    [15, 'visible'],
+  ] as const)('shows the unprotected Survey total of %i', (response_count, response_state) => {
+    const unprotected = { ...results, identity_protected: false, response_count, response_state };
+    const { rerender } = render(<SurveyResultsSummary survey={survey} results={unprotected} />);
+    const total = `전체 응답 ${response_count}건`;
+    expect(screen.getByText(total)).toBeInTheDocument();
+    if (response_state === 'visible') expect(screen.getByText('응답 2건')).toBeInTheDocument();
+    rerender(<SurveyResultsSummary survey={survey} results={results} />);
+    expect(screen.queryByText(total)).not.toBeInTheDocument();
+  });
+
   it('shows a text answer count while explaining suppressed excerpts', () => {
     renderWithClient(
       <SurveyResultsSummary

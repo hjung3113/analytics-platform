@@ -1,7 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import { deleteRecoveryFixtureParents } from '../../../test-support/recovery-fixtures.js';
 
-import { surveyDetailDtoSchema, surveyResultDtoSchema } from '@ap/feature-shared';
+import {
+  outcomeFollowUpReadDtoSchema,
+  surveyDetailDtoSchema,
+  surveyEvidenceCandidatesResponseSchema,
+  surveyResultDtoSchema,
+} from '@ap/feature-shared';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
@@ -147,13 +152,16 @@ describe.skipIf(!runIntegration)('survey result read route (#186)', () => {
     options: {
       status?: 'draft' | 'open' | 'closed';
       identityProtected?: boolean;
+      type?: 'validation' | 'outcome';
+      ratingMax?: number;
     } = {},
   ): Promise<SeededSurvey> {
     const status = options.status ?? 'open';
+    const identityProtected = options.identityProtected ?? true;
     const msId = await insertMsDirectly(appHandle, WORKSPACE_ID, uid(SLUG), 'Results MS');
     const survey = await migrateHandle.pool.query<{ id: string }>(
       `insert into survey.surveys (workspace_id,display_id,type,status,title,primary_managed_system_id,operator_actor_id,responses_identity_protected,created_by,opened_at,closed_at)
-       values ($1,$2,'validation',$3,$4,$5,$6,$7,$6,
+       values ($1,$2,$8,$3,$4,$5,$6,$7,$6,
                case when $3 in ('open','closed') then now() else null end,
                case when $3='closed' then now() else null end) returning id`,
       [
@@ -163,7 +171,8 @@ describe.skipIf(!runIntegration)('survey result read route (#186)', () => {
         `${SLUG} survey`,
         msId,
         adminId,
-        options.identityProtected ?? true,
+        identityProtected,
+        options.type ?? 'validation',
       ],
     );
     const id = survey.rows[0]?.id;
@@ -172,9 +181,9 @@ describe.skipIf(!runIntegration)('survey result read route (#186)', () => {
       `insert into survey.survey_questions (workspace_id,survey_id,kind,prompt,is_required,options,rating_min,rating_max,sort_order,branch_depth)
        values ($1,$2,'single_choice','Choice',false,'[{"key":"yes","label":"Yes"},{"key":"no","label":"No"}]',null,null,0,0),
               ($1,$2,'multiple_choice','Multiple',false,'[{"key":"a","label":"A"},{"key":"b","label":"B"}]',null,null,1,0),
-              ($1,$2,'rating','Rating',false,null,1,5,2,0),
+              ($1,$2,'rating','Rating',false,null,1,$3,2,0),
               ($1,$2,'text','Text',false,null,null,null,3,0) returning id,kind`,
-      [WORKSPACE_ID, id],
+      [WORKSPACE_ID, id, options.ratingMax ?? 5],
     );
     const questions = Object.fromEntries(rows.rows.map((row) => [row.kind, row.id]));
     const questionId = (kind: string) => {
@@ -192,8 +201,8 @@ describe.skipIf(!runIntegration)('survey result read route (#186)', () => {
         [WORKSPACE_ID, `${SLUG}-${responseId}`, `${SLUG}-${responseId}@example.test`],
       );
       await migrateHandle.pool.query(
-        'insert into survey.survey_responses (id,workspace_id,survey_id,respondent_actor_id,identity_protected,submitted_at) values ($1,$2,$3,$4,true,now())',
-        [responseId, WORKSPACE_ID, id, respondent.rows[0]?.id],
+        'insert into survey.survey_responses (id,workspace_id,survey_id,respondent_actor_id,identity_protected,submitted_at) values ($1,$2,$3,$4,$5,now())',
+        [responseId, WORKSPACE_ID, id, respondent.rows[0]?.id, identityProtected],
       );
       const add = async (kind: string, question: string, value: unknown) =>
         migrateHandle.pool.query(
@@ -623,6 +632,119 @@ describe.skipIf(!runIntegration)('survey result read route (#186)', () => {
         );
         expect(JSON.stringify(result)).not.toContain(approvalId);
       }
+    },
+  );
+
+  it.each([true, false])(
+    'keeps response handling state personal when an Outcome Survey has sparse ratings (protected %s)',
+    async (identityProtected) => {
+      const survey = await seed(
+        [{ rating: 1 }, ...Array.from({ length: 4 }, () => ({ rating: 5 }))],
+        { type: 'outcome', status: 'closed', identityProtected },
+      );
+      const reader = await dev();
+      await grant(reader.id, 'survey.read', survey.msId);
+      const readFollowUp = () => app.inject({
+        method: 'GET',
+        url: `/surveys/${survey.id}/outcome-follow-up`,
+        headers: { cookie: `${SESSION_COOKIE_NAME}=${reader.cookie}` },
+      });
+      const result = parse2xx(await get(survey.id, reader.cookie));
+      const rating = result.questions.find(
+        ({ question_id }) => question_id === survey.questions.rating,
+      );
+      const expectedRating = identityProtected
+        ? { visibility: 'suppressed', response_count: null }
+        : { visibility: 'visible', distribution: { low: 1, mid: 0, high: 4 } };
+      expect(rating).toMatchObject(expectedRating);
+
+      const followUp = await readFollowUp();
+      expect(followUp.statusCode).toBe(200);
+      expect(outcomeFollowUpReadDtoSchema.parse(followUp.json())).toEqual({
+        survey_id: survey.id,
+        classifiable: true,
+        follow_up_needed: true,
+        personal_access: false,
+        items: null,
+      });
+      const poorResponseId = defined(survey.responseIds[0]);
+      expect(followUp.body).not.toContain(poorResponseId);
+      expect(JSON.stringify(result)).not.toContain(poorResponseId);
+
+      await grant(reader.id, 'survey.read_personal_responses', survey.msId);
+      const holder = await readFollowUp();
+      expect(holder.statusCode).toBe(200);
+      expect(outcomeFollowUpReadDtoSchema.parse(holder.json()).items).toEqual([
+        expect.objectContaining({ response_id: poorResponseId, resolution: 'open' }),
+      ]);
+    },
+  );
+
+  it.each([true, false])(
+    'keeps singleton excerpts gated in Results and evidence candidates alongside an independently authorized quote (protected %s)',
+    async (identityProtected) => {
+      const survey = await seed(
+        [{ rating: 1, text: 'raw answer' }],
+        { identityProtected, ratingMax: 2 },
+      );
+      const responseId = defined(survey.responseIds[0]);
+      const approvalId = await approveExcerpt(survey, responseId);
+      await grant(adminId, 'survey.read_personal_responses', survey.msId);
+      const created = await app.inject({
+        method: 'POST',
+        url: `/survey-responses/${responseId}/create-finding`,
+        headers: {
+          cookie: `${SESSION_COOKIE_NAME}=${adminCookie}`,
+          'content-type': 'application/json',
+          'idempotency-key': randomUUID(),
+        },
+        payload: { severity: 'medium', approved_excerpt_ids: [approvalId] },
+      });
+      expect(created.statusCode).toBe(201);
+      const findingId = created.json<{ id: string }>().id;
+      const reader = await dev();
+      await grant(reader.id, 'survey.read', survey.msId);
+      await grant(reader.id, 'finding.read', survey.msId);
+      const headers = { cookie: `${SESSION_COOKIE_NAME}=${reader.cookie}` };
+
+      const linked = await app.inject({
+        method: 'GET',
+        url: `/findings/${findingId}/evidence-highlights`,
+        headers,
+      });
+      expect(linked.statusCode).toBe(200);
+      expect(linked.json().items).toEqual([
+        expect.objectContaining({ quote_or_summary: 'approved result excerpt' }),
+      ]);
+      expect(linked.body).not.toContain(responseId);
+
+      const result = parse2xx(await get(survey.id, reader.cookie));
+      if (identityProtected) {
+        expect(result.response_state).toBe('below_threshold');
+        expect(result.questions.every(({ visibility }) => visibility === 'suppressed')).toBe(true);
+        expect(result).not.toHaveProperty('response_count');
+      } else {
+        expect(result.response_count).toBe(1);
+        expect(result.questions).toEqual(expect.arrayContaining([
+          expect.objectContaining({ kind: 'rating', distribution: { low: 1, mid: 0, high: 0 } }),
+          expect.objectContaining({ kind: 'text', excerpts: [], excerpts_suppressed: true }),
+          expect.objectContaining({ question_id: survey.questions.single_choice, answer_count: 0 }),
+        ]));
+      }
+      expect(JSON.stringify(result)).not.toMatch(/approved result excerpt|raw answer/);
+      expect(JSON.stringify(result)).not.toContain(responseId);
+
+      const candidates = await app.inject({
+        method: 'GET',
+        url: `/surveys/${survey.id}/evidence-candidates`,
+        headers,
+      });
+      expect(candidates.statusCode).toBe(200);
+      expect(surveyEvidenceCandidatesResponseSchema.parse(candidates.json())).toEqual({
+        response_state: 'below_threshold',
+        items: [],
+        page: { has_more: false },
+      });
     },
   );
 
