@@ -1,4 +1,5 @@
 // VOC list predicate, list/count queries, and out-of-scope summary.
+import type { ReporterFacingStatus, VocSeverity } from '@ap/feature-shared/enums';
 import { sql } from 'drizzle-orm';
 import { escapeLikePattern } from '../../../lib/sql-like.js';
 
@@ -15,7 +16,7 @@ import type { Scope } from '../authorization.js';
 import { SEVERITY_ORDINAL, SORT_CONFIG } from '../cursor.js';
 import type { VocGroupedCountRow } from '../read-contract.js';
 import { vocFollowUpRootsSql } from '../read-projections.js';
-import { type VocReadRow, mapVocRow } from './repository-shared.js';
+import { type RawVocReadRow, type VocReadRow, mapVocRow } from './repository-shared.js';
 
 export function vocHasCurrentNoFollowUpDecision(workspaceId: string) {
   return sql`EXISTS (SELECT 1 FROM voc.no_follow_up_decisions nfd
@@ -40,8 +41,8 @@ export interface ListVocsRepoArgs {
     | 'no-task'
     | 'high-no-link'
     | 'waiting';
-  filterSeverity?: ('low' | 'medium' | 'high' | 'critical')[];
-  filterReporterFacingStatus?: string[];
+  filterSeverity?: (VocSeverity)[];
+  filterReporterFacingStatus?: ReporterFacingStatus[];
   filterOwner?: 'assigned' | 'unassigned';
   filterAnalyticsAreaUnset?: boolean;
   /** #606 exact match on the client error id. */
@@ -442,7 +443,7 @@ export async function listVocsForRead(
     `;
   }
 
-  const result = await (db as Db).execute<Record<string, unknown>>(querySql);
+  const result = await (db as Db).execute<RawVocReadRow>(querySql);
   const raw = result.rows;
 
   const hasMore = raw.length > limit;
@@ -499,7 +500,7 @@ export async function outOfScopeSummary(
   },
 ): Promise<{
   count: number;
-  severity_distribution: Record<'low' | 'medium' | 'high' | 'critical', number>;
+  severity_distribution: Record<VocSeverity, number>;
 } | null> {
   const { workspaceId, effectiveScope, readScope } = args;
 
@@ -525,7 +526,7 @@ export async function outOfScopeSummary(
   if (diffMsIds.length === 0) return null;
 
   // Count and histogram over VOCs in the diff MSs.
-  const result = await (db as Db).execute<{ severity: string | null; cnt: string }>(sql`
+  const result = await (db as Db).execute<{ severity: VocSeverity | null; cnt: string }>(sql`
     SELECT severity, COUNT(*)::text AS cnt
     FROM ${vocs}
     WHERE workspace_id = ${workspaceId}
@@ -540,7 +541,7 @@ export async function outOfScopeSummary(
   // Zero VOCs in diff → null.
   if (total === 0) return null;
 
-  const dist: Record<'low' | 'medium' | 'high' | 'critical', number> = {
+  const dist: Record<VocSeverity, number> = {
     low: 0,
     medium: 0,
     high: 0,
@@ -550,7 +551,7 @@ export async function outOfScopeSummary(
   for (const row of rows) {
     const sev = row.severity;
     if (sev && sev in dist) {
-      dist[sev as 'low' | 'medium' | 'high' | 'critical'] += Number.parseInt(row.cnt, 10);
+      dist[sev] += Number.parseInt(row.cnt, 10);
     }
     // null severity rows are excluded from histogram per spec.
   }

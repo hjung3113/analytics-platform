@@ -1,3 +1,4 @@
+import type { VocSeverity, VocSourceContext, VocTriageState } from '@ap/feature-shared/enums';
 import type { RecoveryRecorder } from '../dashboard/recorder.js';
 // apps/platform-api/src/modules/voc/service.ts
 // VOC application service. Owns transactions, sanitization,
@@ -42,12 +43,12 @@ export interface VocEnvelope {
   reporter_id: string;
   title: string;
   description_rich_content: unknown;
-  severity?: 'low' | 'medium' | 'high' | 'critical' | null;
+  severity?: VocSeverity | null;
   reporter_facing_status: ReporterFacingStatus;
-  triage_state: 'untriaged' | 'triaged' | 'needs_more_information' | 'dismissed_not_actionable';
+  triage_state: VocTriageState;
   owner_user_id?: string | null;
   owner_team_id?: string | null;
-  source_context: string;
+  source_context: VocSourceContext;
   trace_id?: string | null;
   created_at: string;
   updated_at: string;

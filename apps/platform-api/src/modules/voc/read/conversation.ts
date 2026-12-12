@@ -1,5 +1,5 @@
 // VOC conversation page read method.
-import type { ConversationEntry, GetConversationQuery } from '@ap/feature-shared';
+import { type ConversationEntry, type GetConversationQuery, conversationKindSchema } from '@ap/feature-shared';
 import { HttpError } from '../../../lib/errors.js';
 import { actorEffectiveScope, actorReadScope, actorTriageScope } from '../authorization.js';
 import type { ReadActorContext, VocReadServiceDeps } from '../read-service.js';
@@ -49,8 +49,9 @@ export function createVocConversationReader(deps: VocReadServiceDeps) {
     entryId: string;
   }): Promise<boolean> {
     const { actor, entryId } = args;
-    if (!['public_update', 'reporter_reply', 'internal_comment'].includes(args.kind)) return false;
-    const kind = args.kind as repoRead.ConversationKind;
+    const parsed = conversationKindSchema.safeParse(args.kind);
+    if (!parsed.success) return false;
+    const kind = parsed.data;
     const vocId = await repoRead.selectConversationEntryParent(deps.db, {
       workspaceId: actor.workspace_id,
       kind,

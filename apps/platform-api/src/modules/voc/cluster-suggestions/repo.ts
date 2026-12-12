@@ -1,3 +1,4 @@
+import type { VocClusterSuggestionState } from '@ap/feature-shared/enums';
 import { type SQL, sql } from 'drizzle-orm';
 import { sqlUuidArray } from '../../../db/sql-arrays.js';
 import type { Tx } from '../../../db/tx.js';
@@ -22,7 +23,7 @@ export interface SuggestionRow extends Record<string, unknown> {
   primary_managed_system_id: string;
   voc_a_id: string;
   voc_b_id: string;
-  state: 'pending' | 'discarded' | 'confirmed';
+  state: VocClusterSuggestionState;
   revision: number;
   provider: string;
   model: string;

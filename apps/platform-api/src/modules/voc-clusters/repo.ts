@@ -1,3 +1,5 @@
+import type { FindingConfidence, VocClusterStatus } from '@ap/feature-shared';
+import type { ReporterFacingStatus, VocSeverity } from '@ap/feature-shared/enums';
 import { sql } from 'drizzle-orm';
 
 import type { Db } from '../../db/client.js';
@@ -13,11 +15,11 @@ export interface VocClusterRow {
   display_id: string;
   title: string;
   summary: string | null;
-  severity: 'low' | 'medium' | 'high' | 'critical' | null;
-  confidence: 'low' | 'medium' | 'high' | null;
+  severity: VocSeverity | null;
+  confidence: FindingConfidence | null;
   rationale: string | null;
   owner_user_id: string | null;
-  status: 'draft' | 'confirmed';
+  status: VocClusterStatus;
   primary_managed_system_id: string;
   created_by: string;
   confirmed_by: string | null;
@@ -34,8 +36,8 @@ export interface VocClusterMemberRow {
   added_at: Date;
   display_id?: string;
   title?: string;
-  severity?: 'low' | 'medium' | 'high' | 'critical' | null;
-  reporter_facing_status?: string;
+  severity?: VocSeverity | null;
+  reporter_facing_status?: ReporterFacingStatus;
   primary_managed_system_id?: string;
   reporter_id?: string;
   archived_at?: Date | null;
@@ -45,18 +47,20 @@ function toDate(value: Date | string): Date {
   return value instanceof Date ? value : new Date(value);
 }
 
-function mapClusterRow(row: Record<string, unknown>): VocClusterRow {
+type RawClusterRow = Record<string, unknown> & Pick<VocClusterRow, 'severity' | 'confidence' | 'status'>;
+
+function mapClusterRow(row: RawClusterRow): VocClusterRow {
   return {
     id: row.id as string,
     workspace_id: row.workspace_id as string,
     display_id: row.display_id as string,
     title: row.title as string,
     summary: (row.summary as string | null) ?? null,
-    severity: (row.severity as VocClusterRow['severity']) ?? null,
-    confidence: (row.confidence as VocClusterRow['confidence']) ?? null,
+    severity: row.severity ?? null,
+    confidence: row.confidence ?? null,
     rationale: (row.rationale as string | null) ?? null,
     owner_user_id: (row.owner_user_id as string | null) ?? null,
-    status: row.status as VocClusterRow['status'],
+    status: row.status,
     primary_managed_system_id: row.primary_managed_system_id as string,
     created_by: row.created_by as string,
     confirmed_by: (row.confirmed_by as string | null) ?? null,
@@ -70,7 +74,9 @@ function mapClusterRow(row: Record<string, unknown>): VocClusterRow {
   };
 }
 
-function mapMemberRow(row: Record<string, unknown>): VocClusterMemberRow {
+type RawMemberRow = Record<string, unknown> & Pick<VocClusterMemberRow, 'severity' | 'reporter_facing_status'>;
+
+function mapMemberRow(row: RawMemberRow): VocClusterMemberRow {
   return {
     cluster_id: row.cluster_id as string,
     voc_id: row.voc_id as string,
@@ -79,10 +85,10 @@ function mapMemberRow(row: Record<string, unknown>): VocClusterMemberRow {
     ...(row.display_id !== undefined ? { display_id: row.display_id as string } : {}),
     ...(row.title !== undefined ? { title: row.title as string } : {}),
     ...(row.severity !== undefined
-      ? { severity: (row.severity as VocClusterMemberRow['severity']) ?? null }
+      ? { severity: row.severity ?? null }
       : {}),
     ...(row.reporter_facing_status !== undefined
-      ? { reporter_facing_status: row.reporter_facing_status as string }
+      ? { reporter_facing_status: row.reporter_facing_status }
       : {}),
     ...(row.primary_managed_system_id !== undefined
       ? { primary_managed_system_id: row.primary_managed_system_id as string }
@@ -132,7 +138,7 @@ export async function insertVocCluster(
     throw new Error('next_display_id returned empty');
   }
 
-  const result = await tx.execute<Record<string, unknown>>(sql`
+  const result = await tx.execute<RawClusterRow>(sql`
     INSERT INTO voc_cluster.voc_clusters (
       workspace_id, display_id, title, summary, severity, confidence, rationale, owner_user_id,
       status, primary_managed_system_id, created_by
@@ -160,7 +166,7 @@ export async function lockVocClusterById(
   tx: Tx,
   input: { workspaceId: string; clusterId: string },
 ): Promise<VocClusterRow | null> {
-  const result = await tx.execute<Record<string, unknown>>(sql`
+  const result = await tx.execute<RawClusterRow>(sql`
     SELECT
       c.id, c.workspace_id, c.display_id, c.title, c.summary, c.severity, c.confidence,
       c.rationale, c.owner_user_id, c.status, c.primary_managed_system_id, c.created_by,
@@ -183,7 +189,7 @@ export async function findVocClusterById(
   db: Db | Tx,
   input: { workspaceId: string; clusterId: string },
 ): Promise<VocClusterRow | null> {
-  const result = await (db as Db).execute<Record<string, unknown>>(sql`
+  const result = await (db as Db).execute<RawClusterRow>(sql`
     SELECT
       c.id, c.workspace_id, c.display_id, c.title, c.summary, c.severity, c.confidence,
       c.rationale, c.owner_user_id, c.status, c.primary_managed_system_id, c.created_by,
@@ -206,7 +212,7 @@ export async function listVocClustersByWorkspace(
   db: Db | Tx,
   input: { workspaceId: string; managedSystemId?: string },
 ): Promise<VocClusterRow[]> {
-  const result = await (db as Db).execute<Record<string, unknown>>(sql`
+  const result = await (db as Db).execute<RawClusterRow>(sql`
     SELECT
       c.id, c.workspace_id, c.display_id, c.title, c.summary, c.severity, c.confidence,
       c.rationale, c.owner_user_id, c.status, c.primary_managed_system_id, c.created_by,
@@ -303,7 +309,7 @@ export async function updateVocCluster(
     setClauses.push(sql`confirmed_at = now()`);
   }
 
-  const result = await tx.execute<Record<string, unknown>>(sql`
+  const result = await tx.execute<RawClusterRow>(sql`
     UPDATE voc_cluster.voc_clusters
     SET ${sql.join(setClauses, sql`, `)}
     WHERE id = ${input.clusterId}
@@ -342,7 +348,7 @@ export async function listVocClusterMembers(
   db: Db | Tx,
   input: { clusterId: string },
 ): Promise<VocClusterMemberRow[]> {
-  const result = await (db as Db).execute<Record<string, unknown>>(sql`
+  const result = await (db as Db).execute<RawMemberRow>(sql`
     SELECT m.cluster_id, m.voc_id, m.added_by, m.added_at,
            v.display_id, v.title, v.severity, v.reporter_facing_status,
            v.primary_managed_system_id, v.reporter_id, v.archived_at
@@ -359,7 +365,7 @@ export async function listVocClusterMembersForClusters(
   input: { clusterIds: string[] },
 ): Promise<VocClusterMemberRow[]> {
   if (input.clusterIds.length === 0) return [];
-  const result = await (db as Db).execute<Record<string, unknown>>(sql`
+  const result = await (db as Db).execute<RawMemberRow>(sql`
     SELECT m.cluster_id, m.voc_id, m.added_by, m.added_at,
            v.display_id, v.title, v.severity, v.reporter_facing_status,
            v.primary_managed_system_id, v.reporter_id, v.archived_at
@@ -375,8 +381,8 @@ export interface CandidatePeerPageRow {
   voc_id: string;
   display_id: string;
   title: string;
-  severity: 'low' | 'medium' | 'high' | 'critical' | null;
-  reporter_facing_status: string;
+  severity: VocSeverity | null;
+  reporter_facing_status: ReporterFacingStatus;
   reporter_id: string;
   cursor_timestamp: string;
 }
@@ -419,7 +425,7 @@ export async function listSameManagedSystemCandidatePeers(
       sql`(v.created_at, v.id) < (${input.cursor.timestamp}::timestamptz, ${input.cursor.id}::uuid)`,
     );
   }
-  const result = await (db as Db).execute<Record<string, unknown>>(sql`
+  const result = await (db as Db).execute<Record<string, unknown> & Pick<CandidatePeerPageRow, 'severity' | 'reporter_facing_status'>>(sql`
     SELECT v.created_at::text AS cursor_timestamp,
            v.id AS voc_id, v.display_id, v.title, v.severity, v.reporter_facing_status,
            v.reporter_id
@@ -432,8 +438,8 @@ export async function listSameManagedSystemCandidatePeers(
     voc_id: row.voc_id as string,
     display_id: row.display_id as string,
     title: row.title as string,
-    severity: (row.severity as CandidatePeerPageRow['severity']) ?? null,
-    reporter_facing_status: row.reporter_facing_status as string,
+    severity: row.severity ?? null,
+    reporter_facing_status: row.reporter_facing_status,
     reporter_id: row.reporter_id as string,
     cursor_timestamp: row.cursor_timestamp as string,
   }));
@@ -443,7 +449,7 @@ export async function insertVocClusterMember(
   tx: Tx,
   input: { clusterId: string; vocId: string; addedBy: string },
 ): Promise<{ row: VocClusterMemberRow; inserted: boolean }> {
-  const inserted = await tx.execute<Record<string, unknown>>(sql`
+  const inserted = await tx.execute<RawMemberRow>(sql`
     INSERT INTO voc_cluster.voc_cluster_members (cluster_id, voc_id, added_by)
     VALUES (${input.clusterId}, ${input.vocId}, ${input.addedBy})
     ON CONFLICT (cluster_id, voc_id) DO NOTHING
@@ -452,7 +458,7 @@ export async function insertVocClusterMember(
   const row = inserted.rows[0];
   if (row) return { row: mapMemberRow(row), inserted: true };
 
-  const existing = await tx.execute<Record<string, unknown>>(sql`
+  const existing = await tx.execute<RawMemberRow>(sql`
     SELECT cluster_id, voc_id, added_by, added_at
     FROM voc_cluster.voc_cluster_members
     WHERE cluster_id = ${input.clusterId}
@@ -468,7 +474,7 @@ export async function deleteVocClusterMember(
   tx: Tx,
   input: { clusterId: string; vocId: string },
 ): Promise<VocClusterMemberRow | null> {
-  const deleted = await tx.execute<Record<string, unknown>>(sql`
+  const deleted = await tx.execute<RawMemberRow>(sql`
     DELETE FROM voc_cluster.voc_cluster_members
     WHERE cluster_id = ${input.clusterId}
       AND voc_id = ${input.vocId}

@@ -21,3 +21,5 @@ export const ROLE_LEVEL_LABELS: Readonly<Record<RoleLevel, string>> = {
   developer: 'Developer',
   user: 'User',
 };
+
+export * from './voc.js';
