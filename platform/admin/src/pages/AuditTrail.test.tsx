@@ -632,6 +632,48 @@ describe('AuditTrail filter model (ADR-0105, #1217 e2)', () => {
     } finally { restore(); }
   });
 
+  it('resolves unnamed target label collisions across mixed UUID and opaque IDs on the whole page (#4035 C6)', async () => {
+    const restore = withRowLayout();
+    const [uuidA, uuidB, opaqueSuffixed, uuidSingle, opaquePrefix, opaqueSingleSuffixed] = [
+      '14730000-0000-4000-8000-000000000001',
+      '14730000-0000-4000-8000-000000000002',
+      '14730000…0001',
+      '24730000-0000-4000-8000-000000000009',
+      '24730000…',
+      '24730000…0009',
+    ];
+    try {
+      renderAudit('/admin/audit', [
+        { ...EVENT, id: 'x1', target: { type: 'equipment', id: uuidA, scopeId: 'MEM' } },
+        { ...EVENT, id: 'x2', target: { type: 'equipment', id: uuidB, scopeId: 'MEM' } },
+        { ...EVENT, id: 'x3', target: { type: 'equipment', id: opaqueSuffixed, scopeId: 'MEM' } },
+        { ...EVENT, id: 'x4', target: { type: 'equipment', id: uuidSingle, scopeId: 'MEM' } },
+        { ...EVENT, id: 'x5', target: { type: 'equipment', id: opaquePrefix, scopeId: 'MEM' } },
+        { ...EVENT, id: 'x6', target: { type: 'equipment', id: opaqueSingleSuffixed, scopeId: 'MEM' } },
+      ]);
+      const table = await screen.findByRole('table', { name: '변경 감사 목록' });
+      const expected: Array<[string, string]> = [
+        [uuidA, uuidA],
+        [uuidB, '14730000…0002'],
+        [opaqueSuffixed, opaqueSuffixed],
+        [uuidSingle, uuidSingle],
+        [opaquePrefix, opaquePrefix],
+        [opaqueSingleSuffixed, opaqueSingleSuffixed],
+      ];
+      await waitFor(() => expect(within(table).getAllByRole('link')).toHaveLength(expected.length));
+      const cellTexts = expected.map(([id]) => within(table).getByTitle(id).textContent ?? '');
+      const links = within(table).getAllByRole('link');
+      const linkNames = links.map(link => link.getAttribute('aria-label') ?? link.textContent ?? '');
+      expect(new Set(cellTexts).size).toBe(expected.length);
+      expect(new Set(linkNames).size).toBe(expected.length);
+      expect(cellTexts).toEqual(expected.map(([, display]) => display));
+      expect(linkNames).toEqual(expected.map(([, display]) => `${display} 상세`));
+      for (const [id, display] of expected) {
+        expect(within(table).getByRole('link', { name: `${display} 상세` }).getAttribute('href')).toContain(encodeURIComponent(id));
+      }
+    } finally { restore(); }
+  });
+
   // W-302 FIX1: 알 수 없는 대상 유형은 공통 라벨로 보인다. `constructor`·`toString`·`__proto__` 같은 상속 키도
   // 빈 셀이 되지 않는다(원래 Object.prototype의 속성을 찾아 label이 undefined였다).
   it('labels an unknown target type even if it matches an inherited key', async () => {

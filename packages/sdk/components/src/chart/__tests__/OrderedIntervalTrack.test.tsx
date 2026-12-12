@@ -838,3 +838,31 @@ it('preserves consumer lane, item, state and marker strings whole across tooltip
     URL.revokeObjectURL = originalRevoke;
   }
 });
+
+it('compares raw marker labels against the kind label while handling blank labels independently (#4035 C1)', () => {
+  mount({
+    markers: [
+      { kind: 'boundary', label: '파일 경계', order: 40 },
+      { kind: 'boundary', label: ' 파일 경계', order: 50 },
+      { kind: 'inversion', label: '시간 역전 ', order: 55 },
+      { kind: 'boundary', label: '   ', order: 60 },
+      { kind: 'boundary', label: '', order: 70 },
+    ],
+  });
+  const expected = [
+    '파일 경계 · 40',
+    '파일 경계 ·  파일 경계 · 50',
+    '시간 역전 · 시간 역전  · 55',
+    '파일 경계 · 60',
+    '파일 경계 · 70',
+  ];
+  const srLines = [...screen.getByRole('status').querySelectorAll('.sr-only > span')].map(
+    (span) => span.textContent,
+  );
+  expect(srLines).toEqual(expected);
+  fireEvent.click(screen.getByRole('button', { name: '표로 보기' }));
+  const captionLines = [...screen.getByRole('table').querySelectorAll('caption > span')].map(
+    (span) => span.textContent,
+  );
+  expect(captionLines).toEqual(expected);
+});

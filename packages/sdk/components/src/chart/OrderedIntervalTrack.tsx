@@ -242,10 +242,10 @@ function OrderedIntervalTrackSource(props: OrderedIntervalTrackProps) {
   }
   function markerText(marker: OrderedTrackMarker) {
     const kindLabel = m(MARKER_KIND_KEY[marker.kind]);
-    const trimmed = marker.label.trim();
+    const hasLabel = marker.label.trim() !== '';
     const parts: string[] = [];
-    if (!trimmed || trimmed !== kindLabel) parts.push(kindLabel);
-    if (trimmed) parts.push(marker.label);
+    if (!hasLabel || marker.label !== kindLabel) parts.push(kindLabel);
+    if (hasLabel) parts.push(marker.label);
     parts.push(displayOrder(marker.order));
     return parts.join(' · ');
   }

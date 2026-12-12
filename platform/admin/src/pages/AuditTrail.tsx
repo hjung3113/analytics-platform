@@ -15,29 +15,32 @@ const SHORT_ID_SUFFIX_LENGTH = 4;
 
 type AuditRow = AuditEvent & { targetDisplayId: string };
 
-/** Computes visible short IDs for unnamed targets on one page, adding a suffix (or full ID) when prefixes collide. */
-function unnamedTargetLabels(rows: readonly AuditEvent[]): Map<string, string> {
-  const byShort = new Map<string, Set<string>>();
-  for (const row of rows) {
-    if (row.target.label?.trim()) continue;
-    const short = shortId(row.target.id);
-    let ids = byShort.get(short);
-    if (!ids) {
-      ids = new Set();
-      byShort.set(short, ids);
-    }
-    ids.add(row.target.id);
+function countLabels(labels: ReadonlyMap<string, string>): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const label of labels.values()) {
+    counts.set(label, (counts.get(label) ?? 0) + 1);
   }
+  return counts;
+}
+
+/** Computes visible short IDs for unnamed targets on one page, adding a suffix (or full ID) when any labels collide. */
+function unnamedTargetLabels(rows: readonly AuditEvent[]): Map<string, string> {
   const labels = new Map<string, string>();
-  for (const [short, ids] of byShort) {
-    const list = [...ids];
-    if (list.length === 1) {
-      labels.set(list[0]!, short);
-      continue;
+  for (const row of rows) {
+    if (row.target.label?.trim() || labels.has(row.target.id)) continue;
+    labels.set(row.target.id, shortId(row.target.id));
+  }
+  const shortCounts = countLabels(labels);
+  for (const [id, label] of labels) {
+    if ((shortCounts.get(label) ?? 0) > 1 && isUuid(id)) {
+      labels.set(id, `${label}${id.slice(-SHORT_ID_SUFFIX_LENGTH)}`);
     }
-    const suffixed = list.map(id => (isUuid(id) ? `${short}${id.slice(-SHORT_ID_SUFFIX_LENGTH)}` : id));
-    const unique = new Set(suffixed).size === list.length;
-    list.forEach((id, index) => labels.set(id, unique ? suffixed[index]! : id));
+  }
+  const finalCounts = countLabels(labels);
+  for (const [id, label] of labels) {
+    if ((finalCounts.get(label) ?? 0) > 1) {
+      labels.set(id, id);
+    }
   }
   return labels;
 }
