@@ -116,7 +116,16 @@ export function useChartInstanceSelectionOutput(key: string | undefined, instanc
   const configured = use(AnalysisSelectionInstancesContext);
   const platform = usePlatformOptional();
   const screen = useWriteScreen(platform?.route ?? null);
-  if (use(LentPanelPlatformContext) !== null || !configured || configured.store !== screen?.analysisSelectionAvailability
+  if (use(LentPanelPlatformContext) !== null) {
+    const lent = use(LentPanelOutputsContext);
+    const receiver = lent?.receiver.route?.menu.id;
+    if (key === undefined || !lent?.keys.has(key) || receiver === undefined) return;
+    const binding = lent.receiver.registry.lentPanels(receiver).find(entry => entry.binding.source === lent.writerId);
+    const selection = binding?.source.outputs.find(output => output.key === key)?.selection;
+    // The selection hook maps the source key to the receiving key at the write boundary.
+    return selection && { key, shape: selection.shape, dimension: selection.dimension };
+  }
+  if (!configured || configured.store !== screen?.analysisSelectionAvailability
     || key === undefined || instanceId === undefined) return;
   const outputKey = chartInstanceOutput(configured.graph, key, instanceId);
   if (outputKey !== undefined) {
