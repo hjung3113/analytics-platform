@@ -213,7 +213,8 @@ describe('F-1 list page ownership', () => {
         await waitFor(() => expect(button('Round details')).toBeTruthy());
         expect(document.querySelector('[aria-label="Workspace progress"]')?.querySelectorAll('li')).toHaveLength(5);
         click(button('Manage project'));
-        await waitFor(() => expect(button('Move to Beta')).toBeTruthy());
+        await waitFor(() => expect(button('Cancel project')).toBeTruthy());
+        expect([...document.querySelectorAll('button')].map(el => computeAccessibleName(el))).not.toContain('Move to Beta');
         assertNoHangulUi();
         const historyTab = [...document.querySelectorAll<HTMLElement>('[role="tab"]')].find(t => t.textContent?.startsWith('History'));
         expect(historyTab).toBeTruthy();

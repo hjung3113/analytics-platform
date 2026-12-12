@@ -232,10 +232,9 @@ export function projectActions(deps: ProjectActionDeps): MenuActionDeclaration[]
       if (verdict === 'gate_required') throw invalid({ path: ['toStage'], code: 'gate_required' });
       if (verdict !== 'ok') throw invalid({ path: ['toStage'], code: 'illegal_transition' });
 
-      const from = row.stage;
       const to = value.toStage;
-      // Under the project row lock: an open Round stamped `registered` owns `registered → kickoff` via Gate; moving here would strand it in `round_stage_mismatch`.
-      if (from === 'registered' && to === 'kickoff' && await hasOpenRoundAtStage(tx, ws, row.id, 'registered')) {
+      // A legal move other than cancellation advances the stage. An open Round at that stage owns the move via Gate.
+      if (to !== 'cancelled' && await hasOpenRoundAtStage(tx, ws, row.id, row.stage)) {
         throw invalid({ path: ['toStage'], code: 'open_round_exists' });
       }
       return done(await moveStage(tx, actor, row, to, value.reason ?? null));

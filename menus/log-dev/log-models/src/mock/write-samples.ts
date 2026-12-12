@@ -44,7 +44,7 @@ const lifecycleSamples: Record<string, () => Record<string, unknown>> = {
     if (file === undefined) throw new Error('Conformance project files must be linked before sampling projectMaterialDelete');
     return { ...file, reason: 'Replaced with the approved revision' };
   },
-  projectSetStage: () => ({ id: stageLifecycleFixture().projectId, toStage: 'beta', reason: '적합성 단계 이동' }),
+  projectSetStage: () => ({ id: stageLifecycleFixture({ noOpenRound: true }).projectId, toStage: 'beta', reason: '적합성 단계 이동' }),
   projectReopen: () => ({ id: stageLifecycleFixture({ cancelled: true }).projectId, reason: '적합성 재개' }),
   projectUpdate: () => ({ id: stageLifecycleFixture().projectId, targetDate: '2026-12-01' }),
   roundOpen: () => ({ projectId: stageLifecycleFixture({ noOpenRound: true }).projectId, sampleSet: { sourceOwner: 'synthetic', files: [{ fileRef: 's3://synthetic/conformance.log', order: 1, sha256: 'a'.repeat(64) }] } }),

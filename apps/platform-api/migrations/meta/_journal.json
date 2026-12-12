@@ -1254,6 +1254,13 @@
       "when": 1797019632786,
       "tag": "0178_round_result_sent",
       "breakpoints": true
+    },
+    {
+      "idx": 179,
+      "version": "7",
+      "when": 1797063418466,
+      "tag": "0179_project_open_round_stage_guard",
+      "breakpoints": true
     }
   ]
 }

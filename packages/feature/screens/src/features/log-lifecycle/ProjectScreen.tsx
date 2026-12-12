@@ -114,7 +114,7 @@ function ProjectWorkspace(props: ProjectProps & { files?: WorkspaceSlots }) {
         </TabsContent>
         {data && <TabsContent value="history"><Section title={tx(projectText.historyTitle)}><ReadView query={events}>{result => <>{ui.timeline(result.rows, projectId)}<Pager page={page} total={result.total} onChange={setPage} /></>}</ReadView></Section></TabsContent>}
       </Tabs>}
-      {data && manage && <ProjectManagement {...props} returnFocus={returnFocus} onClose={() => setManage(false)} />}
+      {data && manage && <ProjectManagement {...props} openRound={workspaceStages(data).open} returnFocus={returnFocus} onClose={() => setManage(false)} />}
     </div>,
   });
 }
@@ -261,7 +261,7 @@ function WorkspaceBody({ data, visible, files, kickoffAction, onKickoffStart, on
   </div>;
 }
 
-function ProjectManagement({ onClose, returnFocus, ...props }: ProjectProps & { onClose(): void; returnFocus: React.RefObject<HTMLElement | null> }) {
+function ProjectManagement({ onClose, returnFocus, openRound, ...props }: ProjectProps & { onClose(): void; returnFocus: React.RefObject<HTMLElement | null>; openRound: RoundWorkspace['rounds'][number] | undefined }) {
   const { api, projectId, ui, canProject } = props;
   const { tx } = useHostText();
   const query = api.useRead<Project>('projectDetail', { projectId });
@@ -271,8 +271,8 @@ function ProjectManagement({ onClose, returnFocus, ...props }: ProjectProps & { 
   }
   return ui.drawer({ title: tx(projectText.manage), requestClose: onClose, returnFocusRef: returnFocus, body: <ReadView query={query}>{p => {
     if (p.id !== projectId) return null;
-    // Registration start owns registered → kickoff; keep server nextStages and Gate untouched.
-    const controls: Form[] = p.nextStages.filter(stage => stage !== 'kickoff').map(stage => ({
+    const gateOwnsMove = openRound?.status === 'open' && openRound.id === p.openRound?.id && openRound.stage === p.stage;
+    const controls: Form[] = p.nextStages.filter(stage => stage === 'cancelled' || (stage !== 'kickoff' && !gateOwnsMove)).map(stage => ({
       name: 'projectSetStage', label: stage === 'cancelled' ? projectText.cancel : projectText.move(STAGE_TEXT[stage] ? tx(STAGE_TEXT[stage]) : stage),
       initial: { id: p.id, toStage: stage, reason: '' },
     }));
