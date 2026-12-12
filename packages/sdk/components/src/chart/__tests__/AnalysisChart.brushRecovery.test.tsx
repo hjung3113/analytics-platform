@@ -5,7 +5,7 @@ import { testAdapter, testMenu, testSession, testSpace } from '@ap/kernel/testin
 import * as echarts from 'echarts/core';
 import { SVGRenderer } from 'echarts/renderers';
 import { House } from 'lucide-react';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, assert, expect, it, vi } from 'vitest';
 import { DeclaredQueryPanelContext } from '../../workspace/panelContext';
 import { AnalysisChart, type ChartSpec } from '../AnalysisChart';
 
@@ -59,8 +59,12 @@ it('keeps the Back-restored mark on the recovery press and clears it on a fresh 
   window.history.replaceState(null, '', '/?v=1&' + new URLSearchParams({ mark: JSON.stringify(['scatter', 'row', 'a']) }));
   render(<I18nProvider><PlatformProvider registry={registry} adapter={adapter}><Plot /></PlatformProvider></I18nProvider>);
   const image = await screen.findByRole('img', { name: 'Scatter' });
-  const chart = echarts.getInstanceByDom(image)!;
-  await waitFor(() => expect(chart.getOption()?.series).toBeDefined());
+  const chart = await waitFor(() => {
+    const instance = echarts.getInstanceByDom(image);
+    assert.isDefined(instance, 'Scatter chart instance is ready');
+    expect(instance.getOption()?.series).toBeDefined();
+    return instance;
+  });
   const summary = screen.getByRole('region', { name: '선택 요약' });
   expect(summary).toHaveTextContent('Alpha · 1개 선택');
   const button = screen.getByRole('button', { name: '구간 선택' });
