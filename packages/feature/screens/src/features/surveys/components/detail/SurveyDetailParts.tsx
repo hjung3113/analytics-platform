@@ -362,6 +362,7 @@ export function useSurveyDetailParts({
   return {
     id: data.display_id,
     objectTitle: data.title,
+    titleLines: 2,
     title:
       formatRecordDocumentTitle({ displayId: data.display_id, title: data.title }) ??
       data.display_id,
