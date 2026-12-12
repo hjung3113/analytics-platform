@@ -13,6 +13,10 @@ export type ModelsQuery = MenuQueryState<ModelParams, ModelPage>;
 export const models = endpointNamed('models') as EndpointSpec<ModelParams, ModelPage>;
 export const MODEL_PICKER_PAGE_SIZE = 10;
 
+export function visibleRoundValidation(model: Model) {
+  return model.project?.latestRound && Object.hasOwn(STATE_TEXT, model.validation) ? STATE_TEXT[model.validation] : undefined;
+}
+
 export function modelPickerParams({ q, index }: { q: string; index: number }, { upload }: { upload: boolean }): ModelParams {
   return {
     q: q || null, page: index, pageSize: MODEL_PICKER_PAGE_SIZE,
@@ -46,8 +50,9 @@ export function BoardProjectStatus({ query }: { query: ModelsQuery }) {
     content = <><p>{tx(text.noProjects)}</p><p>{tx(text.noProjectsNext)}</p></>;
   } else if (model?.project && data) {
     const { stage, latestRound } = model.project;
+    const validation = visibleRoundValidation(model);
     const badge = [Object.hasOwn(STAGE_TEXT, stage) && tx(STAGE_TEXT[stage]),
-      Object.hasOwn(STATE_TEXT, model.validation) && tx(STATE_TEXT[model.validation])].filter(Boolean).join(' · ');
+      validation && tx(validation)].filter(Boolean).join(' · ');
     content = <SummaryRow name={model.name} roundSeq={latestRound?.seq} badge={badge} additional={data.total - 1} />;
   } else {
     content = tx(text.statusError);

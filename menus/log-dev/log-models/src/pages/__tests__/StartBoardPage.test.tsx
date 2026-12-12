@@ -63,12 +63,15 @@ function mount({ upload = true, review = true, register = false, respond }: {
 const uploadButton = () => screen.getByRole('button', { name: '받은 로그 올리기' });
 const uploadEmpty = '진행 중인 개발 건이 없습니다.';
 const reviewEmpty = '검수할 차수가 없습니다.';
-const isNameLookup = (query: MenuQuery) => (query.params as { filters?: { id: string }[] }).filters?.some(filter => filter.id === 'id') ?? false;
+const filtersOf = (query: MenuQuery) => (query.params as { filters?: { id: string; op: string; value?: unknown }[] }).filters ?? [];
+const isNameLookup = (query: MenuQuery) => filtersOf(query).some(({ id, op, value }) =>
+  id === 'id' && op === 'in' && Array.isArray(value) && value.length === 1 && value[0] === modelId);
 
 it('summarizes one row per action using list status copy and reuses the first upload page', async () => {
   const query = mount({ respond: request => {
     if (request.endpoint === 'logLifecycle.vfMyQueue') return answer({ rows: [queueRow], total: 2 });
     if (isNameLookup(request)) return answer({ rows: [{ ...model, name: '합성 검수 모델' }], total: 1 });
+    if (filtersOf(request).some(filter => filter.id === 'id')) return answer({ rows: [], total: 0 });
     const additional = [2, 3].map(index => ({
       ...model, id: `aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa${index}`, name: `숨긴 다음 모델 ${index}`,
     }));
@@ -136,12 +139,28 @@ it('keeps summaries and requests behind their action permissions', async () => {
 
 it('fetches review data and the model name when only review is permitted', async () => {
   const query = mount({ upload: false, respond: request => request.endpoint === 'logLifecycle.vfMyQueue'
-    ? answer({ rows: [{ ...queueRow, waitingReason: 'undecided' }], total: 1 }) : answer({ rows: [model], total: 1 }) });
+    ? answer({ rows: [{ ...queueRow, waitingReason: 'undecided' }], total: 1 })
+    : answer(isNameLookup(request) ? { rows: [model], total: 1 } : { rows: [], total: 0 }) });
   expect(await screen.findByText('합성 모델 A')).toBeVisible();
   expect(screen.getByText('결정 필요')).toBeVisible();
   expect(uploadButton()).toBeDisabled();
   expect(query.mock.calls.map(([request]) => request.endpoint)).toEqual(['logLifecycle.vfMyQueue', 'logLifecycle.models']);
   expect(isNameLookup(query.mock.calls[1]![0])).toBe(true);
+});
+
+it.each(['board', 'upload', 'register'] as const)('shows the stage alone without a visible round (%s)', async view => {
+  mount({ register: view === 'register', review: false, respond: () => answer({
+    rows: [{ ...model, validation: 'none', project: { ...model.project!, latestRound: null } }], total: 1,
+  }) });
+  if (view === 'board') {
+    expect(await screen.findByText('알파')).toBeVisible();
+    expect(screen.queryByText(/검증 전/)).toBeNull();
+  } else {
+    if (view === 'upload') fireEvent.click(uploadButton());
+    const link = await screen.findByRole('link', { name: /합성 모델 A/ });
+    expect(link.closest('li')).toHaveTextContent('알파');
+    expect(link.closest('li')).not.toHaveTextContent('검증 전');
+  }
 });
 
 it.each([

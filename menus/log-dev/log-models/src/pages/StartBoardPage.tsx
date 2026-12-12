@@ -1,12 +1,12 @@
 import { useId, useState, type ReactNode } from 'react';
 import { Panel, PlatformPage, QueryView } from '@ap/components';
 import { formatNumber, isUuid, menuPermission } from '@ap/contracts';
-import { formatModelLabel, isClosedProjectStage, MODEL_SEARCH_MAX_LENGTH, projectText, STAGE_TEXT, STATE_TEXT } from '@ap/feature-screens/operator-screens/log-lifecycle';
+import { formatModelLabel, isClosedProjectStage, MODEL_SEARCH_MAX_LENGTH, projectText, STAGE_TEXT } from '@ap/feature-screens/operator-screens/log-lifecycle';
 import { PlatformLink, useI18n, useMenuQuery, usePlatform, useScopeValidationId } from '@ap/kernel';
 import { Button, EmptyState, FormField, Input, useImeEnterGuard } from '@ap/ui';
 import { ITEM_DECIDE, PROJECT_MANAGE, ROUND_MANAGE } from '../endpoints';
 import { lifecycleMessages, startBoardText as text } from '../messages';
-import { BoardProjectStatus, BoardReviewStatus, modelPickerParams, models, MODEL_PICKER_PAGE_SIZE, type ModelsQuery } from './StartBoardStatus';
+import { BoardProjectStatus, BoardReviewStatus, modelPickerParams, models, MODEL_PICKER_PAGE_SIZE, visibleRoundValidation, type ModelsQuery } from './StartBoardStatus';
 import { MissingModelRegistration } from './MissingModelRegistration';
 import { registrationText } from './registration.messages';
 
@@ -78,7 +78,7 @@ function ModelPicker({ task, firstUploadPage }: { task: 'register'; firstUploadP
             const latestRound = project?.latestRound;
             const uploadBlocked = upload && latestRound?.status === 'open'
               ? tx(text.uploadOpenRound(formatNumber(latestRound.seq, lang))) : undefined;
-            const validation = Object.hasOwn(STATE_TEXT, row.validation) ? STATE_TEXT[row.validation] : undefined;
+            const validation = visibleRoundValidation(row);
             return <li key={row.id} className="flex flex-wrap items-center justify-between gap-2 py-2">
               {href ? <Button asChild variant="link"><PlatformLink href={href}>{name}</PlatformLink></Button> : <span>{name}</span>}
               <span className="t-caption text-text-secondary">{[!upload && project && tx(text.inProgress), stage && tx(stage), row.active === false && tx(text.inactiveModel), validation && tx(validation), uploadBlocked].filter(Boolean).join(' · ')}</span>
