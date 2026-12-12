@@ -19,9 +19,9 @@ import { uid } from '../../../test-support/ids.js';
 import { grantCapability, revokeCapabilityGrant } from '../../../test-support/permissions-fixtures.js';
 import { createAuditService } from '../../core/audit/index.js';
 import type { MenuActionDeclaration, MenuDispatchContribution, MenuEndpointDeclaration } from '../../menu-dispatch/types.js';
-import { type CheckService, applyAdminModuleBypass, createCheckService } from '../../permissions/check-service.js';
+import { type ActorContext, type CheckService, applyAdminModuleBypass, createCheckService } from '../../permissions/check-service.js';
 import { recordStatements } from '../../../test-support/statement-recorder.js';
-import { createApiTokenService, LAST_USED_STAMP_INTERVAL_MS } from '../service.js';
+import { createApiTokenService, LAST_USED_STAMP_INTERVAL_MS, type TokenKind } from '../service.js';
 import { hashToken } from '../token-format.js';
 
 const APP_URL = process.env.DATABASE_URL ?? '';
@@ -53,7 +53,7 @@ describe.skipIf(!runIntegration)('API tokens: issue, revoke, auth hook, scope âˆ
   const writeId = `${PREFIX}.write`;
   const publishId = `${PREFIX}.publish`;
   const manageId = `${PREFIX}.manage`;
-  const holds = async (actor: { actor_id: string; workspace_id: string; role_level: string }, cap: Parameters<CheckService['checkCapability']>[1], tx?: Parameters<MenuActionDeclaration['authorize']>[1]) =>
+  const holds = async (actor: ActorContext, cap: Parameters<CheckService['checkCapability']>[1], tx?: Parameters<MenuActionDeclaration['authorize']>[1]) =>
     applyAdminModuleBypass(
       actor.role_level,
       cap,
@@ -105,7 +105,7 @@ describe.skipIf(!runIntegration)('API tokens: issue, revoke, auth hook, scope âˆ
   async function rawToken(over: {
     actorId: string;
     scopes: string[];
-    kind?: 'personal' | 'service';
+    kind?: TokenKind;
     createdBy?: string;
     expiresAt?: string | null;
     revoked?: boolean;
@@ -115,7 +115,7 @@ describe.skipIf(!runIntegration)('API tokens: issue, revoke, auth hook, scope âˆ
     const res = await migrate.pool.query<{ id: string }>(
       `insert into core.api_tokens (workspace_id, actor_id, kind, name, prefix, secret_hash, scopes, expires_at, revoked_at, created_by)
        values ($1,$2,$3,'raw',$4,$5,$6,$7,$8,$9) returning id`,
-      [WORKSPACE_ID, over.actorId, over.kind ?? 'personal', prefix, hashToken(value), over.scopes, over.expiresAt ?? null, over.revoked ? new Date() : null, over.createdBy ?? over.actorId],
+      [WORKSPACE_ID, over.actorId, (over.kind ?? 'personal') satisfies TokenKind, prefix, hashToken(value), over.scopes, over.expiresAt ?? null, over.revoked ? new Date() : null, over.createdBy ?? over.actorId],
     );
     return { value, id: res.rows[0]?.id as string };
   }
@@ -522,7 +522,7 @@ describe.skipIf(!runIntegration)('API tokens: issue, revoke, auth hook, scope âˆ
       expect(ids).toContain(old.id);
       expect(ids.at(-1)).toBe(old.id);
       expect([...ids].sort()).toEqual([old.id, ...newer].sort());
-      const ordered = await migrate.pool.query<{ id: string }>('select id from core.api_tokens where created_by = $1 and kind = $2 order by created_at desc, id desc', [owner.id, 'personal']);
+      const ordered = await migrate.pool.query<{ id: string }>('select id from core.api_tokens where created_by = $1 and kind = $2 order by created_at desc, id desc', [owner.id, 'personal' satisfies TokenKind]);
       expect(ids).toEqual(ordered.rows.map((r) => r.id));
     });
 

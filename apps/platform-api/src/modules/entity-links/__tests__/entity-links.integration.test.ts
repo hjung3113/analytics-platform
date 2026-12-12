@@ -10,6 +10,8 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vites
 import {
   type EntityLinkEntityType,
   type EntityLinkRelationType,
+  type EntityLinkStatus,
+  type EntityLinkVisibility,
   type NoManagedSystemEntityType,
   isNoManagedSystemEntityLinkPair,
   registeredEntityLinkPairs,
@@ -236,7 +238,7 @@ describe.skipIf(!runIntegration)('POST/GET /entity-links (#112)', () => {
     targetId: string;
     relationType?: string;
     managedSystemId: string;
-    visibility: 'internal_only' | 'summary_visible' | 'visible_to_reporter' | 'admin_only';
+    visibility: EntityLinkVisibility;
     /** Explicit timestamp text and id, for ordering tests; default is now() and a generated uuid. */
     createdAt?: string;
     id?: string;
@@ -257,7 +259,7 @@ describe.skipIf(!runIntegration)('POST/GET /entity-links (#112)', () => {
         input.targetType ?? 'voc',
         input.targetId,
         input.relationType ?? 'related_to',
-        input.visibility,
+        input.visibility satisfies EntityLinkVisibility,
         input.managedSystemId,
         adminActorId,
         input.createdAt ?? null,
@@ -984,7 +986,7 @@ describe.skipIf(!runIntegration)('POST/GET /entity-links (#112)', () => {
       });
       await migrateHandle.pool.query('update core.entity_links set status = $2 where id = $1', [
         hiddenId,
-        status,
+        status satisfies EntityLinkStatus,
       ]);
       const ordinary = await postEntityLink(adminCookie, sourceVoc.id, targetVoc.id);
       expect(ordinary.statusCode).toBe(201);

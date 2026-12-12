@@ -1,4 +1,4 @@
-import { ROLE_LEVEL_VALUES, type CapabilityName, type createDepartmentRuleSchema } from '@ap/feature-shared';
+import { ROLE_LEVEL_VALUES, type CapabilityName, type RoleLevel, type createDepartmentRuleSchema } from '@ap/feature-shared';
 import { and, asc, eq, isNull, ne } from 'drizzle-orm';
 import type { z } from 'zod';
 import type { Db } from '../../db/client.js';
@@ -80,7 +80,7 @@ export function createDepartmentRuleService(deps: Deps) {
   }
 
   async function validateRow(
-    tx: Tx, workspaceId: string, rule: RuleScope, capability: CapabilityName, recipientRole: string | undefined,
+    tx: Tx, workspaceId: string, rule: RuleScope, capability: CapabilityName, recipientRole: RoleLevel | undefined,
   ) {
     const siteGrant = capability === 'scope.read';
     if (!siteGrant && !rule.includesManagedSystem) {
@@ -174,7 +174,7 @@ export function createDepartmentRuleService(deps: Deps) {
     });
   }
 
-  async function applyRule(tx: DrizzleTx, rule: Rule, login: Login, role: string) {
+  async function applyRule(tx: DrizzleTx, rule: Rule, login: Login, role: RoleLevel) {
     const capabilities = await permissionGroupMembers(tx, rule.groupId);
     // A declaration removed since creation is unavailable. Other members can still be granted.
     const members = eligibleMembers(capabilities.filter(registry.has));

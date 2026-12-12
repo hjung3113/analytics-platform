@@ -7,7 +7,7 @@ import { createMenuDispatchRegistry } from '../registry.js';
 import { judgeQueryShape, runQuery } from '../query.js';
 import { registryOf, testEndpoint, unvalidatedRegistry } from './test-declarations.js';
 
-const actor = { actor_id: 'a', workspace_id: 'w', role_level: 'user' };
+const actor = { actor_id: 'a', workspace_id: 'w', role_level: 'user' as const };
 const run = (declarationRegistry: Parameters<typeof judgeQueryShape>[1], body: unknown) => {
   const shape = judgeQueryShape(body, declarationRegistry);
   return shape.ok ? runQuery(shape, actor, 'cid') : Promise.resolve(shape);

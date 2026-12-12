@@ -44,7 +44,7 @@ describe('VF personal queue authorization', () => {
     const actor = {
       workspace_id: '00000000-0000-4000-8000-000000000001',
       actor_id: '00000000-0000-4000-8000-000000000002',
-      role_level: 'user',
+      role_level: 'user' as const,
     };
 
     expect(await runAsToken('synthetic-token', ['workspace.read'], () => endpoint.authorize(actor))).toBe(false);

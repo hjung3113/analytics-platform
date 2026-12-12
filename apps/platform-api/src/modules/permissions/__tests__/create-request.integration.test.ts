@@ -7,6 +7,7 @@ import { deleteRecoveryFixtureParents } from '../../../test-support/recovery-fix
 
 import { randomUUID } from 'node:crypto';
 
+import type { RoleLevel } from '@ap/feature-shared/enums';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
@@ -129,7 +130,7 @@ describe.skipIf(!runIntegration)('POST /permission-requests', () => {
          (workspace_id, external_id, email, display_name, role_level, actor_type)
        values ($1, $2, $3, $2, $4, 'internal_member')
        returning id`,
-      [WORKSPACE_ID, externalId, `${randomUUID()}@example.test`, roleLevel],
+      [WORKSPACE_ID, externalId, `${randomUUID()}@example.test`, roleLevel satisfies RoleLevel],
     );
     const id = result.rows[0]?.id;
     if (!id) throw new Error(`notification test ${roleLevel} actor seed failed`);
@@ -634,7 +635,7 @@ describe.skipIf(!runIntegration)('POST /permission-requests', () => {
       notify: async () => {},
     });
 
-    const actor = await dbHandle.pool.query<{ id: string; roleLevel: string }>(
+    const actor = await dbHandle.pool.query<{ id: string; roleLevel: RoleLevel }>(
       `select id, role_level as "roleLevel" from core.actors where external_id = 'mock-user-1' and workspace_id = $1`,
       [WORKSPACE_ID],
     );

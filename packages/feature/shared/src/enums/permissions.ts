@@ -12,6 +12,12 @@ export const PERMISSION_REQUEST_STATUSES = [
 ] as const;
 export type PermissionRequestStatus = (typeof PERMISSION_REQUEST_STATUSES)[number];
 
+export const PERMISSION_DECISION_STATUSES = [
+  'approved',
+  'rejected',
+  'needs_more_info',
+] as const satisfies readonly PermissionRequestStatus[];
+
 export const OPEN_PERMISSION_REQUEST_STATUS_VALUES = [
   'pending',
   'needs_more_info',

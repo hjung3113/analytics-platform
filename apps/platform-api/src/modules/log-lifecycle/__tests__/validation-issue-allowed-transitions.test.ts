@@ -23,7 +23,7 @@ const ROUND_ID = '00000000-0000-4000-8000-000000000003';
 const ACTOR = {
   actor_id: '00000000-0000-4000-8000-000000000004',
   workspace_id: '00000000-0000-4000-8000-000000000005',
-  role_level: 'developer',
+  role_level: 'developer' as const,
 };
 
 const rights = ({

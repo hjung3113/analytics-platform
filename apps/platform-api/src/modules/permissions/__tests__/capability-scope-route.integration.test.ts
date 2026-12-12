@@ -1,3 +1,4 @@
+import type { RoleLevel } from '@ap/feature-shared/enums';
 import type { FastifyInstance } from 'fastify';
 import { Pool } from 'pg';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -102,7 +103,7 @@ describe.skipIf(!runIntegration)('GET /me/permissions/scope', () => {
     for (const actor of Object.values(ACTORS))
       await dbHandle.pool.query(
         'insert into core.actors (id, workspace_id, external_id, email, display_name, role_level) values ($1,$2,$3,$4,$3,$5)',
-        [actor.id, WORKSPACE_ID, actor.external, `${actor.external}@test.invalid`, actor.role],
+        [actor.id, WORKSPACE_ID, actor.external, `${actor.external}@test.invalid`, actor.role satisfies RoleLevel],
       );
     for (const [id, slug] of [
       [A, 'scope-215-a'],

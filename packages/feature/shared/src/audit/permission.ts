@@ -4,7 +4,7 @@
 // AUDIT_EVENT_DETAIL_SCHEMAS.
 
 import { z } from 'zod';
-import { OPEN_PERMISSION_REQUEST_STATUS_VALUES } from '../enums/permissions.js';
+import { OPEN_PERMISSION_REQUEST_STATUS_VALUES, PERMISSION_GROUP_KINDS } from '../enums/permissions.js';
 import { permissionGrantScopeFields, permissionScopeFields, requestedPermissionScopeFields, grantedPermissionScopeFields } from '../permissions/scope-kinds.js';
 
 import { capabilityNameSchema } from '../permissions/admin.js';
@@ -242,7 +242,7 @@ export const permissionGrantedDetailSchema = z
 export type PermissionGrantedDetail = z.infer<typeof permissionGrantedDetailSchema>;
 const permissionGroupDetailSchema = z.object({
   group_id: z.string().uuid(),
-  kind: z.enum(['operator', 'personal']),
+  kind: z.enum(PERMISSION_GROUP_KINDS),
   before_capabilities: z.array(z.string()),
   after_capabilities: z.array(z.string()),
   actor_ids: z.array(z.string().uuid()).optional(),

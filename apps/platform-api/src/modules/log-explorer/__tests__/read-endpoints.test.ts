@@ -12,7 +12,7 @@ import { createMemoryUsageStore } from '../testing/memory-usage-store.js';
 import { logExplorerReadEndpoints } from '../read-endpoints.js';
 
 const WS = '00000000-0000-4000-8000-000000000001';
-const ACTOR = { actor_id: '00000000-0000-4000-8000-0000000000a1', workspace_id: WS, role_level: 'user' };
+const ACTOR = { actor_id: '00000000-0000-4000-8000-0000000000a1', workspace_id: WS, role_level: 'user' as const };
 const KEY = Buffer.alloc(32, 7);
 
 interface Harness {

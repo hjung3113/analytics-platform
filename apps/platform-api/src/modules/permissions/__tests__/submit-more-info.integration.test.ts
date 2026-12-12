@@ -4,7 +4,7 @@ import { deleteRecoveryFixtureParents } from '../../../test-support/recovery-fix
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
-import { type Capability, isSensitiveCapability } from '@ap/feature-shared';
+import { type Capability, type PermissionRequestStatus, type RoleLevel, isSensitiveCapability } from '@ap/feature-shared';
 import { loadConfig } from '../../../config.js';
 import { type DbHandle, createDb } from '../../../db/client.js';
 import { SESSION_COOKIE_NAME } from '../../../middleware/require-session.js';
@@ -128,12 +128,12 @@ describe.skipIf(!runIntegration)('POST /permission-requests/:id/submit-more-info
     }
   }
 
-  async function createActor(roleLevel = 'developer', workspaceId = WORKSPACE_ID): Promise<Actor> {
+  async function createActor(roleLevel: RoleLevel = 'developer', workspaceId = WORKSPACE_ID): Promise<Actor> {
     const externalId = `${TEST_PREFIX}-${randomUUID()}`;
     const inserted = await migrateDb.pool.query<{ id: string }>(
       `insert into core.actors (workspace_id, external_id, email, display_name, role_level, actor_type)
        values ($1, $2, $3, $2, $4, 'internal_member') returning id`,
-      [workspaceId, externalId, `${externalId}@example.test`, roleLevel],
+      [workspaceId, externalId, `${externalId}@example.test`, roleLevel satisfies RoleLevel],
     );
     const id = inserted.rows[0]?.id;
     if (!id) throw new Error('test actor seed returned no id');
@@ -153,7 +153,7 @@ describe.skipIf(!runIntegration)('POST /permission-requests/:id/submit-more-info
     return sessionId;
   }
 
-  async function createLoggedInActor(roleLevel = 'developer'): Promise<Actor & { cookie: string }> {
+  async function createLoggedInActor(roleLevel: RoleLevel = 'developer'): Promise<Actor & { cookie: string }> {
     const actor = await createActor(roleLevel);
     return { ...actor, cookie: await loginAs(actor) };
   }
@@ -186,7 +186,7 @@ describe.skipIf(!runIntegration)('POST /permission-requests/:id/submit-more-info
     input: {
       workspaceId?: string;
       capability?: string;
-      status?: string;
+      status?: PermissionRequestStatus;
       managedSystemId?: string | null;
       objectType?: string | null;
       objectId?: string | null;
@@ -218,7 +218,7 @@ describe.skipIf(!runIntegration)('POST /permission-requests/:id/submit-more-info
         input.objectId ?? null,
         input.reason ?? `stored reason ${id}`,
         input.expiration ?? null,
-        input.status ?? 'needs_more_info',
+        (input.status ?? 'needs_more_info') satisfies PermissionRequestStatus,
       ],
     );
     requestIds.push(id);
@@ -483,7 +483,7 @@ describe.skipIf(!runIntegration)('POST /permission-requests/:id/submit-more-info
     await expectRejectedUnchanged(requestId, before, response, 404, 'not_found.record');
   });
 
-  it.each(['pending', 'approved'])('rejects a %s request as stale', async (status) => {
+  it.each(['pending', 'approved'] as const)('rejects a %s request as stale', async (status) => {
     const actor = await createLoggedInActor();
     const requestId = await seedRequest(actor.id, { status });
     const before = await captureState(requestId);
@@ -856,7 +856,7 @@ describe.skipIf(!runIntegration)('POST /permission-requests/:id/submit-more-info
     },
   );
 
-  it.each(['pending', 'needs_more_info'])(
+  it.each(['pending', 'needs_more_info'] as const)(
     'withdraws %s once, preserves history, and frees the exact open slot',
     async (status) => {
       const actor = await createLoggedInActor();

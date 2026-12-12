@@ -23,7 +23,7 @@ export type TokenKind = (typeof apiTokens.$inferSelect)['kind'];
 export interface TokenActor {
   actor_id: string;
   workspace_id: string;
-  role_level: string;
+  role_level: RoleLevel;
 }
 
 export interface TokenRow {

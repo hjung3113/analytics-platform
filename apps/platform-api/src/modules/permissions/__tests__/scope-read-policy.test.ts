@@ -9,7 +9,7 @@ describe('scope.read isolation from existing writes', () => {
     expect(CAPABILITY_META['scope.read']).toEqual({ sensitive: false, adminModuleBypass: 'none' });
     expect(TOKEN_SCOPE_CAPABILITIES).toContain('scope.read');
     expect(API_TOKEN_SCOPE_BUNDLES.flatMap(bundle => [...bundle.capabilities])).not.toContain('scope.read');
-    for (const role of ['admin', 'developer', 'user']) {
+    for (const role of ['admin', 'developer', 'user'] as const) {
       expect(decideFromRows({ actor_id: 'actor', workspace_id: 'workspace', role_level: role }, 'scope.read', { workspace_id: 'workspace' }, { denyRows: [], grantRows: [] }, new Date()).allow).toBe(false);
       expect(applyAdminModuleBypass(role, 'scope.read', { allow: false, reason: 'no_grant', requestable: null }).allow).toBe(false);
     }

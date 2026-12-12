@@ -554,7 +554,7 @@ describe.skipIf(!appUrl || !migrateUrl || !workspaceId)('VF Workspace queues via
     const endpoints = vfWorkspaceQueueEndpoints({
       db, checkService: createCheckService({ db }), knowledgeLookup: unused, entityLinks: unused, ruleCoverage: unused,
     });
-    const actor = { workspace_id: workspaceId, actor_id: reviewer.id, role_level: 'user' };
+    const actor = { workspace_id: workspaceId, actor_id: reviewer.id, role_level: 'user' as const };
     // HTTP sessions resolve the Actor and Workspace together. Use the same declaration and Actor for both calls.
     const args = { actor, scopes: [], context: {}, params: { limit: 1 }, correlationId: tag, sessionVersion: async () => 'v' };
     const confirmed = defined(endpoints.find(({ spec }) => spec.id === 'logLifecycle.vfDefects'), 'vfDefects declaration');

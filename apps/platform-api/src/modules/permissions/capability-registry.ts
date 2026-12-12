@@ -77,7 +77,7 @@ export interface CapabilityRegistry {
    * User exclusion list (ADR-0107). Declared: every Role Level outside the allow-list (ADR-0157 decision 6). Throws on an
    * unregistered name.
    */
-  excludesRole(name: string, roleLevel: string): boolean;
+  excludesRole(name: string, roleLevel: RoleLevel): boolean;
   /** Whether a member may file an ordinary request (`workspace.admin` and `scope.read` are not). Throws on an unregistered name. */
   isOrdinarilyRequestable(name: string): boolean;
   /** The declared row, or undefined for a platform or unknown name. */
@@ -173,7 +173,7 @@ export function createCapabilityRegistry(rows: readonly DeclaredCapabilityInput[
       if (isCapability(name)) return roleLevel === 'user' && NOT_FOR_USER_ROLE.has(name);
       const row = byId.get(name);
       if (!row) throw new UnknownCapabilityError(name);
-      return !(row.roleLevels as readonly string[]).includes(roleLevel);
+      return !row.roleLevels.includes(roleLevel);
     },
     isOrdinarilyRequestable(name) {
       if (isCapability(name)) return isOrdinarilyRequestable(name);

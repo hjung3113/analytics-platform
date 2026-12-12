@@ -1,4 +1,4 @@
-import type { FastifyPluginAsync } from 'fastify';
+import type { FastifyPluginAsync, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 
 import { fieldsFromZodIssues, HttpError, sendError } from '../../lib/errors.js';
@@ -29,7 +29,7 @@ export const savedViewsRoutes: FastifyPluginAsync<{
   rateLimitConfig?: { mutation?: Record<string, unknown>; read?: Record<string, unknown> };
 }> = async (app, opts) => {
   const guard = [requireSession(opts.sessionService), requireWorkspace(opts.workspaceId)];
-  const actor = (req: { session?: { actor_id: string; workspace_id: string; role_level: string } }) => {
+  const actor = (req: FastifyRequest) => {
     if (!req.session) throw new HttpError('internal.unexpected', 'session missing after middleware');
     return req.session;
   };

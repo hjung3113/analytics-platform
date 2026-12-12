@@ -18,7 +18,7 @@
 // path lands in Slice 2 #11; until then the inner SELECT returns an empty
 // set and `cascaded_analytics_area_ids` is `[]`.
 
-import type { VocCreateMode } from '@ap/feature-shared/enums';
+import { RESPONSIBILITY_DEFAULT_ROLES, type VocCreateMode } from '@ap/feature-shared/enums';
 import { and, asc, count, eq, isNull, sql } from 'drizzle-orm';
 import type { DatabaseError } from 'pg';
 
@@ -685,7 +685,7 @@ export function createManagedSystemService(deps: ManagedSystemServiceDeps) {
         .orderBy(asc(actors.displayName), asc(actors.id));
       const result: ManagedSystemDefaultCandidates = { owners: [], reviewers: [] };
       for (const candidate of candidates) {
-        for (const kind of ['owner', 'reviewer'] as const) {
+        for (const kind of RESPONSIBILITY_DEFAULT_ROLES) {
           const eligible = !(await responsibilityTargetFailure(
             tx,
             checkService,

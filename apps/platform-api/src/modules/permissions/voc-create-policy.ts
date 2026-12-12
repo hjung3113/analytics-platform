@@ -40,7 +40,7 @@ function isAlwaysOpen(system: VocCreateSystem): boolean {
 /** The one rule both entry points share; `denied`/`granted` come from the same deny and grant rows `checkCapability` reads. */
 function vocCreateAllowed(
   system: VocCreateSystem,
-  actor: { role_level: string },
+  actor: Pick<ActorContext, 'role_level'>,
   facts: { denied: boolean; granted: boolean },
 ): boolean {
   if (facts.denied) return false;
