@@ -91,7 +91,8 @@ function mount(search = '', { withProposal = false, fieldErrors = [] }: { withPr
 }
 
 function describedBy(field: HTMLElement) {
-  return document.getElementById(field.getAttribute('aria-describedby') ?? '')?.textContent;
+  const id = (field.getAttribute('aria-describedby') ?? '').split(' ').find(part => part.endsWith('-error'));
+  return id ? document.getElementById(id)?.textContent : undefined;
 }
 
 function expectEnglishDocument({ fixtureHeading }: { fixtureHeading?: HTMLElement } = {}) {

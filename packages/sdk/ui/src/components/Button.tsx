@@ -3,6 +3,7 @@ import { Slot } from '@radix-ui/react-slot';
 import { cva, type VariantProps } from 'class-variance-authority';
 import { Loader2 } from 'lucide-react';
 import { cn } from '../utils/cn.js';
+import { ButtonReason } from './ButtonReason.js';
 
 /**
  * Pack 17 shadcn-CVA Button. Per ADR-0021.
@@ -104,13 +105,9 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
       .join(' ');
     const withReason = (button: React.ReactElement) =>
       hasDisabledReasonProp ? (
-        <span className="inline-flex min-w-0 flex-col items-start gap-1">
+        <span className="ap-button-with-reason inline-flex min-w-0 flex-col items-start gap-1">
           {button}
-          {showDisabledReason && (
-            <span id={reasonId} className="max-w-full break-words text-xs text-text-muted">
-              {disabledReason}
-            </span>
-          )}
+          {showDisabledReason && <ButtonReason id={reasonId}>{disabledReason}</ButtonReason>}
         </span>
       ) : (
         button

@@ -4,7 +4,7 @@ import { PlatformLink, useI18n, useMenuAction, useMenuFetch, useMenuQuery, usePl
 import { DetailDrawer, OutcomeView } from '@ap/components';
 import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
-  Button, Callout, Combobox, FieldLabel, Input, MultiCombobox, StatusBadge, useImeEnterGuard, useValidatedSubmit,
+  Button, Callout, Combobox, FormField, Input, MultiCombobox, StatusBadge, useImeEnterGuard, useValidatedSubmit, type FormFieldControl,
 } from '@ap/ui';
 import {
   modelCreate, modelSetActive, modelUpdate, modelsEndpoint, processCreate, processSetActive, processUpdate, processesEndpoint, softwareCreate, softwareSetActive, softwareUpdate,
@@ -73,34 +73,25 @@ export function useCatalogRow(kind: CatalogKind, focus: string, rowsRef: RefObje
   return { lookup, reload: useCallback(() => setReloads(r => ({ key, n: (r.key === key ? r.n : 0) + 1 })), [key]) };
 }
 
-function Field({ id, label, error, hint, required, children }: { id: string; label: string; error?: string; hint?: string; required?: boolean; children: React.ReactNode }) {
-  return <div className="grid gap-1.5">
-    <FieldLabel htmlFor={id} required={required}>{label}</FieldLabel>
-    {children}
-    {hint && !error && <p id={`${id}-hint`} className="text-xs text-text-muted">{hint}</p>}
-    {error && <p id={`${id}-error`} className="text-xs text-text-danger-label">{error}</p>}
-  </div>;
-}
-
-type PickerProps = { id: string; invalid: boolean; describedBy: string | undefined };
+type PickerProps = { control: FormFieldControl };
 /** 설비사 / 모델 chooser of a new row: server search over the declared read, the chosen one kept visible while the text changes. */
-function ParentPicker({ kind, value, onChange, id, invalid, describedBy }: PickerProps & { kind: 'model' | 'software'; value: string; onChange: (value: string) => void }) {
+function ParentPicker({ kind, value, onChange, control }: PickerProps & { kind: 'model' | 'software'; value: string; onChange: (value: string) => void }) {
   const { t, tx, lang } = useI18n();
   const label = tx(PARENT_LABEL_TEXT[kind]);
   const picker = useOptionPicker(kind === 'model' ? vendorsEndpoint : modelsEndpoint);
   const { remembered: picked, remember: setPicked } = usePickerMemory<NamedCatalogRow | undefined>(picker.labelGeneration, undefined);
   const fallbackId = value && picked?.id !== value && !picker.options.some(option => option.value === value) ? value : undefined;
   const emptyModelSearch = kind === 'software' && picker.emptySearch;
-  return <><div title={fallbackId}><Combobox id={id} options={picker.options} getLabel={id => picked?.id === id ? toOption(picked, lang).label : shortId(id)} loading={picker.loading} hasMore={picker.hasMore} onLoadMore={picker.loadMore} moreLabel={tx(k.loadMoreOf(label))} value={value || null} filterOptions={false}
+  return <><div title={fallbackId}><Combobox {...control} options={picker.options} getLabel={id => picked?.id === id ? toOption(picked, lang).label : shortId(id)} loading={picker.loading} hasMore={picker.hasMore} onLoadMore={picker.loadMore} moreLabel={tx(k.loadMoreOf(label))} value={value || null} filterOptions={false}
     onChange={next => { setPicked(picker.rows.find(row => row.id === next)); onChange(next); }} onSearchChange={picker.setSearch}
     placeholder={tx(k.select(label))} searchPlaceholder={tx(k.searchIn(label))} listboxLabel={tx(k.list(label))} emptyText={picker.answer ? '' : picker.loading ? t('loading') : tx(c.noResults)}
     emptyContent={emptyModelSearch ? <MissingModelRegistration emptyText={tx(c.noResults)} /> : undefined}
-    aria-invalid={invalid} aria-describedby={describedBy} /></div>
+    /></div>
     {picker.answer && !emptyModelSearch && <OutcomeView response={picker.answer} onRetry={picker.retry} compact emptyText={tx(c.noResults)}>{() => null}</OutcomeView>}</>;
 }
 
 /** 공정 chooser: server search and load-more; chips of chosen processes keep their names while the list changes. */
-function ProcessPicker({ values, onChange, known, id, invalid, describedBy }: PickerProps & { values: string[]; onChange: (values: string[]) => void; known: ReadonlyMap<string, string> }) {
+function ProcessPicker({ values, onChange, known, control }: PickerProps & { values: string[]; onChange: (values: string[]) => void; known: ReadonlyMap<string, string> }) {
   const { t, tx, lang } = useI18n();
   const picker = useOptionPicker(processesEndpoint);
   const [initialGeneration] = useState(picker.labelGeneration);
@@ -121,12 +112,12 @@ function ProcessPicker({ values, onChange, known, id, invalid, describedBy }: Pi
   const options = [...picker.options, ...rememberedValues.map(rememberedOption)];
   const process = tx(k.process);
   const fallbackIds = values.filter(value => !seen.has(value) && !known.has(value) && !picker.options.some(option => option.value === value));
-  return <><div title={fallbackIds.length > 0 ? fallbackIds.join(' · ') : undefined}><MultiCombobox id={id} label={process} values={values} onValuesChange={onChange} options={options} getLabel={value => rememberedOption(value).label}
+  return <><div title={fallbackIds.length > 0 ? fallbackIds.join(' · ') : undefined}><MultiCombobox id={control.id} label={process} values={values} onValuesChange={onChange} options={options} getLabel={value => rememberedOption(value).label}
     search={picker.search} onSearchChange={picker.setSearch} loading={picker.loading}
     hasMore={picker.hasMore} onLoadMore={picker.loadMore}
     listboxLabel={tx(k.list(process))} emptyText={picker.answer ? '' : tx(c.noResults)} loadingText={t('loading')} retryLabel={t('retry')} placeholder={tx(k.select(process))} searchPlaceholder={tx(k.searchIn(process))}
     selectedSummaryLabel={n => tx(c.processCount(n))} moreLabel={tx(c.loadMore)} clearAllLabel={tx(c.clearAll)} removeLabel={name => tx(c.remove(name))}
-    aria-invalid={invalid} aria-describedby={describedBy} /></div>
+    aria-invalid={control['aria-invalid'] ?? false} aria-describedby={control['aria-describedby']} /></div>
     {picker.answer && <OutcomeView response={picker.answer} onRetry={picker.retry} compact emptyText={tx(c.noResults)}>{() => null}</OutcomeView>}</>;
 }
 
@@ -243,8 +234,6 @@ function CatalogForm({ kind, row, options, onWritten, onCreated, onReload, onClo
     if (error === 'required') return fieldErrorText(error, field, lang);
     return undefined;
   };
-  // The error while there is one, else the field's hint (Field renders one or the other).
-  const describedBy = (field: string, hint = false) => (err(field) ? `${uid}-${field}-error` : hint ? `${uid}-${field}-hint` : undefined);
   const parentLabel = tx(PARENT_LABEL_TEXT[kind === 'software' ? 'software' : 'model']);
   const processLabel = tx(k.process);
   const knownProcesses = new Map((model?.processes ?? []).map(p => [p.id, p.name] as const));
@@ -258,24 +247,24 @@ function CatalogForm({ kind, row, options, onWritten, onCreated, onReload, onClo
       <span key={failures} role="alert">{tx(c.reloadLosesInput)}</span>
     </Callout>}
     {banner?.kind === 'failed' && <Callout tone="red" title={tx(c.couldNotSave)} action={banner.retry ? <Button type="button" size="sm" variant="secondary" onClick={banner.retry}>{t('retry')}</Button> : undefined}><span key={failures} role="alert">{rejection['form'] ?? failureText(banner.outcome, lang)}</span></Callout>}
-    {(kind === 'model' || kind === 'software') && <Field id={`${uid}-${parentField}`} label={parentLabel} required error={err(parentField)}
+    {(kind === 'model' || kind === 'software') && <FormField id={`${uid}-${parentField}`} label={parentLabel} required error={err(parentField)}
       hint={isNew ? undefined : tx(c.parentFixedHint(kind, PARENT_LABEL_TEXT[kind]))}>
-      {isNew
-        ? <ParentPicker kind={kind} id={`${uid}-${parentField}`} value={values[parentField] ?? ''} onChange={value => set(parentField, value)} invalid={err(parentField) !== undefined} describedBy={describedBy(parentField)} />
-        : <p className="text-sm" id={`${uid}-${parentField}`}>{kind === 'model' ? model?.vendorName : options.models.find(o => o.value === values[parentField])?.label ?? values[parentField]}</p>}
-    </Field>}
+      {control => isNew
+        ? <ParentPicker kind={kind} control={control} value={values[parentField] ?? ''} onChange={value => set(parentField, value)} />
+        : <p className="text-sm" id={control.id}>{kind === 'model' ? model?.vendorName : options.models.find(o => o.value === values[parentField])?.label ?? values[parentField]}</p>}
+    </FormField>}
     <div className="grid grid-cols-2 gap-3">
-      <Field id={`${uid}-${codeField}`} label={tx(kind === 'software' ? c.versionLabel : codeRequired ? k.code : c.codeOptional)} required={codeRequired} error={err(codeField)}
+      <FormField id={`${uid}-${codeField}`} label={tx(kind === 'software' ? c.versionLabel : codeRequired ? k.code : c.codeOptional)} required={codeRequired} error={err(codeField)}
         {...(codeRequired ? {} : { hint: tx(c.codeDerived) })}>
-        <Input id={`${uid}-${codeField}`} value={values[codeField]} onChange={e => set(codeField, e.target.value)} aria-invalid={err(codeField) !== undefined} aria-describedby={describedBy(codeField, !codeRequired)} />
-      </Field>
-      <Field id={`${uid}-name`} label={tx(kind === 'software' ? c.nameOptional : k.name)} required={kind !== 'software'} error={err('name')}>
-        <Input id={`${uid}-name`} value={values['name']} onChange={e => set('name', e.target.value)} aria-invalid={err('name') !== undefined} aria-describedby={describedBy('name')} />
-      </Field>
+        {control => <Input {...control} value={values[codeField]} onChange={e => set(codeField, e.target.value)} />}
+      </FormField>
+      <FormField id={`${uid}-name`} label={tx(kind === 'software' ? c.nameOptional : k.name)} required={kind !== 'software'} error={err('name')}>
+        {control => <Input {...control} value={values['name']} onChange={e => set('name', e.target.value)} />}
+      </FormField>
     </div>
-    {kind === 'model' && <Field id={`${uid}-processIds`} label={processLabel} error={err('processIds')} hint={tx(c.processHint)}>
-      <ProcessPicker id={`${uid}-processIds`} values={processIds} onChange={next => { setProcessIds(next); check.clearError('processIds'); }} known={knownProcesses} invalid={err('processIds') !== undefined} describedBy={describedBy('processIds', true)} />
-    </Field>}
+    {kind === 'model' && <FormField id={`${uid}-processIds`} label={processLabel} error={err('processIds')} hint={tx(c.processHint)}>
+      {control => <ProcessPicker control={control} values={processIds} onChange={next => { setProcessIds(next); check.clearError('processIds'); }} known={knownProcesses} />}
+    </FormField>}
     <div className="sticky bottom-0 z-10 -mx-5 mt-auto flex items-center justify-between gap-2 border-t border-border-subtle bg-surface-detail px-5 py-3">
       <div>{row?.active && <Button type="button" variant="secondary" disabled={busy} onClick={() => setConfirming(true)}>{tx(c.deactivate)}</Button>}</div>
       <div className="flex gap-2">

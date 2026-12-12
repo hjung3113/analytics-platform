@@ -386,7 +386,7 @@ function BoundInputs({ fields, onCommit, columns = 'stack', ...props }: {
   const [draft, setDraft] = useState({ source, texts: fields.map(field => field.value) });
   if (draft.source !== source) setDraft({ source, texts: fields.map(field => field.value) });
   return <div className={columns === 'pair' ? 'grid min-w-0 grid-cols-2 gap-2' : 'grid min-w-0 gap-2'}>
-    {fields.map((field, index) => <div key={index} className="grid min-w-0 gap-1">
+    {fields.map((field, index) => <div key={index} className="grid min-w-0 content-start gap-1">
       <Label htmlFor={`${prefix}-${index}`}>{field.label}</Label>
       <Input id={`${prefix}-${index}`} type={field.type} step={field.step} inputMode={field.inputMode} {...props} value={draft.texts[index]}
         onChange={event => setDraft({ source, texts: draft.texts.map((text, i) => i === index ? event.target.value : text) })} onBlur={() => { if (JSON.stringify(draft.texts) !== source) onCommit(draft.texts); }} />

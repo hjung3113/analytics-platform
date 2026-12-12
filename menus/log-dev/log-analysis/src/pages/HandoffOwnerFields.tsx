@@ -40,7 +40,7 @@ export function HandoffOwnerFields({ uid, value, onChange, disabled, errors }: {
     setOptions(previous => page === 0 ? next : [...previous, ...next.filter(row => !previous.some(p => p.value === row.value))]);
   }, [answer, data, page]);
   const hasMore = data !== null && (page + 1) * 20 < data.total;
-  return <div className="grid gap-1.5">
+  return <div className="grid content-start gap-1.5">
     <FieldLabel htmlFor={`${uid}-model`} required>{t('ownerTargetLabel')}</FieldLabel>
     <div className="grid gap-2">
       <RadioGroup appearance="segmented" aria-label={t('ownerKindAria')} disabled={disabled} value={value.ownerKind} onValueChange={kind => onChange({ ownerKind: kind === 'software' ? 'software' : 'model', softwareId: '' })}>

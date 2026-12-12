@@ -2,7 +2,7 @@ import { shortId, type FieldError } from '@ap/contracts';
 import { useEffect, useId, useRef, useState } from 'react';
 import { formatListTime, PlatformLink, useI18n, useMenuAction, useMenuQuery, usePlatform } from '@ap/kernel';
 import { OutcomeView, QueryView } from '@ap/components';
-import { Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, FieldLabel, useValidatedSubmit, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@ap/ui';
+import { Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, FieldLabel, FormField, useValidatedSubmit, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@ap/ui';
 import {
   linkTopView, modelTopViewEndpoint, topViewRevisionOptionsEndpoint, unlinkTopView,
   type ModelTopViewData, type TopViewLinkItem, type TopViewSoftwareOption,
@@ -82,7 +82,7 @@ function LinkDialog({ modelId, software, links, onClose, onDone }: { modelId: st
       {/* Each submit clears the last answer first, so a repeated identical rejection mounts its alert again. */}
       <form noValidate className="contents" onSubmit={event => { if (link.pending) { event.preventDefault(); return; } setRejection(null); pickCheck.handleSubmit({ pick })(event); }}>
       <div className="grid gap-4 break-keep">
-        <div className="grid gap-1.5"><FieldLabel htmlFor="topview-revision">Revision</FieldLabel>
+        <div className="grid content-start gap-1.5"><FieldLabel htmlFor="topview-revision">Revision</FieldLabel>
           <Select value={pick} onValueChange={value => { setPick(value); pickCheck.clearError('pick'); setRejection(prev => prev?.kind === 'invalid' ? { ...prev, hideRevision: true } : prev); }}><SelectTrigger id="topview-revision" appearance="field" aria-invalid={errors['revision'] !== undefined} aria-describedby={errorId('revision')}><SelectValue placeholder={tx(m.pickPublished)} /></SelectTrigger>
             <SelectContent>{rows.map(r => <SelectItem key={revisionKey(r)} value={revisionKey(r)}><span className="t-mono" title={r.layoutId}>{shortId(r.layoutId)}</span>{' · '}<span className="t-mono" title={r.revision}>{shortRevision(r.revision)}</span>{` · ${formatListTime(r.publishedAt)}`}</SelectItem>)}</SelectContent></Select>
           {!options.response && <p role="status" className="text-xs text-text-muted">{tx(m.revisionLoading)}</p>}
@@ -90,11 +90,10 @@ function LinkDialog({ modelId, software, links, onClose, onDone }: { modelId: st
           {options.response && <OutcomeView response={options.response} onRetry={options.refetch} compact emptyText={tx(m.noRevision)}>{() => null}</OutcomeView>}
           {errors['revision'] && <p id={errorId('revision')} className="text-xs text-text-danger-label">{errors['revision']}</p>}
         </div>
-        <div className="grid gap-1.5"><FieldLabel htmlFor="topview-start">{tx(m.startSw)}</FieldLabel>
-          <Select value={start} onValueChange={setStart}><SelectTrigger id="topview-start" appearance="field" aria-invalid={errors['fromSoftwareId'] !== undefined} aria-describedby={errorId('fromSoftwareId')}><SelectValue /></SelectTrigger>
-            <SelectContent><SelectItem value={START_DEFAULT}>{tx(m.modelDefault)}</SelectItem>{software.map(s => <SelectItem key={s.softwareId} value={s.softwareId}>{s.version}</SelectItem>)}</SelectContent></Select>
-          {errors['fromSoftwareId'] && <p id={errorId('fromSoftwareId')} className="text-xs text-text-danger-label">{errors['fromSoftwareId']}</p>}
-        </div>
+        <FormField id="topview-start" label={tx(m.startSw)} error={errors['fromSoftwareId']}>
+          {control => <Select value={start} onValueChange={setStart}><SelectTrigger {...control} appearance="field"><SelectValue /></SelectTrigger>
+            <SelectContent><SelectItem value={START_DEFAULT}>{tx(m.modelDefault)}</SelectItem>{software.map(s => <SelectItem key={s.softwareId} value={s.softwareId}>{s.version}</SelectItem>)}</SelectContent></Select>}
+        </FormField>
         {existing && <p className="break-keep rounded-md border border-border-subtle bg-surface-sunken p-3 text-xs text-text-secondary">{tx(m.replaceLead(startLabel(existing.fromSoftwareVersion, lang)))}<span className="font-mono break-all">{existing.layoutId}</span>{tx(m.replaceTail(startLabel(existing.fromSoftwareVersion, lang)))}</p>}
         {errors['form'] && <p role="alert" className="break-keep text-xs text-text-danger-label">{errors['form']}</p>}
       </div>

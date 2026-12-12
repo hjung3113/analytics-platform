@@ -4,23 +4,13 @@ import type { ApiResponse, PageResult, Text } from '@ap/contracts';
 import { MissingModelRegistration } from '../MissingModelRegistration';
 import { OutcomeView } from '@ap/components';
 import { useI18n, useMenuFetch, type Key } from '@ap/kernel';
-import { Button, Combobox, DirtyConfirmation, FieldLabel, Input, RadioGroup, RadioGroupItem, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Textarea } from '@ap/ui';
+import { Button, Combobox, DirtyConfirmation, FieldLabel, FormField, Input, RadioGroup, RadioGroupItem, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@ap/ui';
 import { ITEM_LIMITS, EVIDENCE_SOURCE_KINDS, modelsEndpoint, softwareVersionsEndpoint, type CatalogPageParams, type EvidenceSourceKind } from '../../endpoints';
 import { catalogMessages, commonMessages, itemMessages, modelsMessages } from '../../messages';
 import { useOptionPicker, usePickerMemory, toOption, type Option } from '../useCatalogOptions';
 import { emptyEvidence, evidenceKey, type EvidenceRow, type WriteForm } from './itemWriteModel';
 import { evidenceKindLabel, rowsText } from './itemModel';
 import { shortId, isAnswered } from '@ap/contracts';
-
-export function Field({ id, label, error, hint, required, badge, children }: { id: string; label: string; error?: string | undefined; hint?: string; required?: boolean; badge?: string; children: React.ReactNode }) {
-  const { t } = useI18n();
-  return <div className="grid gap-1.5">
-    <FieldLabel htmlFor={id} required={required} requiredMark="text" requiredText={t('requiredMark')}>{label}{badge && <span className="ml-1.5 rounded-sm border border-border-default px-1 text-tiny font-normal text-text-muted">{badge}</span>}</FieldLabel>
-    {children}
-    {hint && !error && <p id={`${id}-hint`} className="text-xs text-text-muted">{hint}</p>}
-    {error && <p id={`${id}-error`} className="text-xs text-text-danger-label">{error}</p>}
-  </div>;
-}
 
 /** The chosen option's label survives a changing list; a value given without a label (an address `owner`) is read once by id. */
 function useChosenOption(endpoint: typeof modelsEndpoint | typeof softwareVersionsEndpoint, value: string, { options, labelGeneration }: ReturnType<typeof useOptionPicker>) {
@@ -75,29 +65,33 @@ function SoftwarePicker({ modelId, value, onChange, id, invalid, describedBy }: 
 
 /** 소유 종류 (모델 | SW 버전) → 모델 → (SW 버전). Changing the model clears the SW version; switching to 모델 drops it. */
 export function OwnerPicker({ uid, form, onChange, error }: { uid: string; form: Pick<WriteForm, 'ownerKind' | 'modelId' | 'softwareId'>; onChange: (patch: Partial<WriteForm>) => void; error: string | undefined }) {
-  const { tx } = useI18n();
-  const describedBy = error ? `${uid}-owner-error` : undefined;
-  return <Field id={`${uid}-owner`} label={tx(itemMessages.ownerTarget)} required error={error} hint={tx(itemMessages.oneOwner)}>
+  const { t, tx } = useI18n();
+  const id = `${uid}-owner`;
+  const describedBy = error ? `${id}-error` : undefined;
+  return <div className="grid content-start gap-1.5">
+    <FieldLabel htmlFor={id} required requiredMark="text" requiredText={t('requiredMark')}>{tx(itemMessages.ownerTarget)}</FieldLabel>
     <div className="grid gap-2">
       <RadioGroup appearance="segmented" aria-label={tx(itemMessages.ownerKind)} value={form.ownerKind} onValueChange={next => onChange({ ownerKind: next === 'software' ? 'software' : 'model', softwareId: '' })}>
         <RadioGroupItem appearance="segmented" value="model">{tx(commonMessages.model)}</RadioGroupItem>
         <RadioGroupItem appearance="segmented" value="software">{tx(commonMessages.swVersion)}</RadioGroupItem>
       </RadioGroup>
-      <ModelPicker id={`${uid}-owner`} value={form.modelId} onChange={modelId => onChange({ modelId, softwareId: '' })} invalid={error !== undefined} describedBy={describedBy} />
+      <ModelPicker id={id} value={form.modelId} onChange={modelId => onChange({ modelId, softwareId: '' })} invalid={error !== undefined} describedBy={describedBy} />
       {form.ownerKind === 'software' && (form.modelId === '' ? <p className="text-xs text-text-muted">{tx(itemMessages.chooseModelFirst)}</p>
-        : <SoftwarePicker key={form.modelId} id={`${uid}-owner-sw`} modelId={form.modelId} value={form.softwareId} onChange={softwareId => onChange({ softwareId })} invalid={error !== undefined} describedBy={describedBy} />)}
+        : <SoftwarePicker key={form.modelId} id={`${id}-sw`} modelId={form.modelId} value={form.softwareId} onChange={softwareId => onChange({ softwareId })} invalid={error !== undefined} describedBy={describedBy} />)}
     </div>
-  </Field>;
+    {!error && <p id={`${id}-hint`} className="text-xs text-text-muted">{tx(itemMessages.oneOwner)}</p>}
+    {error && <p id={`${id}-error`} className="text-xs text-text-danger-label">{error}</p>}
+  </div>;
 }
 
 export function EvidenceEditor({ uid, rows, onChange, errors }: { uid: string; rows: EvidenceRow[]; onChange: (rows: EvidenceRow[]) => void; errors: Record<string, string> }) {
-  const { lang, tx } = useI18n();
+  const { lang, t, tx } = useI18n();
   const patch = (i: number, change: Partial<EvidenceRow>) => onChange(rows.map((row, at) => (at === i ? { ...row, ...change } : row)));
   const text = (i: number, field: Exclude<keyof EvidenceRow, 'file'>, label: string, required = false) => {
     const key = evidenceKey(i, field), id = `${uid}-ev-${i}-${field}`;
-    return <Field key={field} id={id} label={label} required={required} error={errors[key]}>
-      <Input id={id} value={rows[i]![field]} onChange={e => patch(i, { [field]: e.target.value })} aria-invalid={errors[key] !== undefined} aria-describedby={errors[key] ? `${id}-error` : undefined} />
-    </Field>;
+    return <FormField key={field} id={id} label={label} required={required} requiredMark="text" requiredText={t('requiredMark')} error={errors[key]}>
+      {control => <Input {...control} value={rows[i]![field]} onChange={e => patch(i, { [field]: e.target.value })} />}
+    </FormField>;
   };
   // Field, row and list errors are tied to their control or group (#2574 C2): no live role, focus on the first invalid input announces them.
   const listErrorId = `${uid}-ev-list-error`, rowErrorId = (i: number) => `${uid}-ev-${i}-error`;
@@ -109,12 +103,12 @@ export function EvidenceEditor({ uid, rows, onChange, errors }: { uid: string; r
       </legend>
       {errors[`evidence.${i}`] && <p id={rowErrorId(i)} className="text-xs text-text-danger-label">{errors[`evidence.${i}`]}</p>}
       {row.file ? <CarriedFileField id={`${uid}-ev-${i}-file`} row={row} file={row.file} errorId={errors[`evidence.${i}`] ? rowErrorId(i) : undefined} /> : <>
-      <Field id={`${uid}-ev-${i}-sourceKind`} label={tx(itemMessages.sourceKind)} error={errors[evidenceKey(i, 'sourceKind')]}>
-        <Select value={row.sourceKind} onValueChange={next => patch(i, { sourceKind: next as EvidenceSourceKind })}>
-          <SelectTrigger appearance="field" id={`${uid}-ev-${i}-sourceKind`} aria-invalid={errors[evidenceKey(i, 'sourceKind')] !== undefined} aria-describedby={errors[evidenceKey(i, 'sourceKind')] ? `${uid}-ev-${i}-sourceKind-error` : undefined}><SelectValue placeholder={tx(itemMessages.chooseKind)} /></SelectTrigger>
+      <FormField id={`${uid}-ev-${i}-sourceKind`} label={tx(itemMessages.sourceKind)} error={errors[evidenceKey(i, 'sourceKind')]}>
+        {control => <Select value={row.sourceKind} onValueChange={next => patch(i, { sourceKind: next as EvidenceSourceKind })}>
+          <SelectTrigger appearance="field" {...control}><SelectValue placeholder={tx(itemMessages.chooseKind)} /></SelectTrigger>
           <SelectContent>{EVIDENCE_SOURCE_KINDS.filter(kind => kind !== 'attachment' || row.sourceKind === kind).map(kind => <SelectItem key={kind} value={kind}>{evidenceKindLabel(kind, lang)}</SelectItem>)}</SelectContent>
-        </Select>
-      </Field>
+        </Select>}
+      </FormField>
       <div className="grid grid-cols-2 gap-2">{text(i, 'sourceOwner', tx(itemMessages.sourceOwner), true)}{text(i, 'sourceRef', tx(itemMessages.reference), true)}</div>
       <div className="grid grid-cols-3 gap-2">{text(i, 'sourceVersion', tx(modelsMessages.version))}{text(i, 'contentHash', tx(itemMessages.hash))}{text(i, 'locator', tx(itemMessages.location))}</div>
       {text(i, 'note', tx(commonMessages.note))}
@@ -131,9 +125,9 @@ export function EvidenceEditor({ uid, rows, onChange, errors }: { uid: string; r
  */
 function CarriedFileField({ id, row, file, errorId }: { id: string; row: EvidenceRow; file: NonNullable<EvidenceRow['file']>; errorId: string | undefined }) {
   const { tx } = useI18n();
-  return <Field id={id} label={tx(itemMessages.attachmentEvidence)} hint={row.locator === '' ? undefined : rowsText(row.locator, tx)}>
-    <Input id={id} readOnly value={file.state === 'active' ? file.name : tx(itemMessages.deletedFile)} aria-invalid={errorId !== undefined} aria-describedby={errorId} />
-  </Field>;
+  return <FormField id={id} label={tx(itemMessages.attachmentEvidence)} hint={row.locator === '' ? undefined : rowsText(row.locator, tx)} describedBy={errorId}>
+    {control => <Input {...control} readOnly value={file.state === 'active' ? file.name : tx(itemMessages.deletedFile)} aria-invalid={errorId !== undefined} />}
+  </FormField>;
 }
 
 /** Another way out of a drawer than closing it (a tab that unmounts the form, a view that replaces the drawer), with its own question. */
