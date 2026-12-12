@@ -40,8 +40,8 @@ Leads read [lead.md](.agents/conductor/lead.md) and PROFILE §§Flow, Size and p
 
 ## Verification
 
-- PR CI runs lint, typecheck, changed-package tests and selected E2E. [CI schedule](.agents/conductor/PROFILE.md#pre-go-live)
-- Full E2E, backend integration and release-only gates run on main push and manual runs. [CI schedule](.agents/conductor/PROFILE.md#pre-go-live)
+- PR CI runs lint, typecheck, changed-package tests, selected E2E, and—when the PR touches the server or a contract—backend integration (including real-server conformance). [CI schedule](.agents/conductor/PROFILE.md#pre-go-live)
+- Full E2E and release-only gates run on main push and manual runs (which also always run backend integration). [CI schedule](.agents/conductor/PROFILE.md#pre-go-live)
 - During work use shared-cache package checks and before push run `pnpm pr:check`. For local gates, fix rounds and rebases see PROFILE §Verify. For docs-only changes run `pnpm docs:links`.
 - **Desktop capture scope.** Captures and visual QA cover desktop only. Check changed screens at 1440×900. Run targeted E2E in `apps/platform-e2e`. Full local E2E reproduces CI failures.
 - GitHub protects `main` with the Platform workspace and E2E checks, and blocks force pushes and deletions.

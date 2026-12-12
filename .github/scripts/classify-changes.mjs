@@ -289,16 +289,25 @@ function selfTest() {
   for (const f of [
     'apps/platform-api/migrations/new.sql', 'ops/platform-api/scripts/ci/gate.sh',
     'packages/sdk/contracts/src/a.ts', 'packages/sdk/contract-schemas/src/a.ts',
+    'packages/sdk/contract-schemas/endpoints.json', 'packages/host/server-conformance/src/a.ts',
     'packages/host/http-adapter/src/a.ts', 'packages/feature/shared/src/a.ts',
     'packages/eqv/core/src/a.ts', 'tooling/eslint/src/a.js', 'tooling/tsconfig/base.json',
     'menus/log-dev/log-analysis/src/endpoints.ts', 'packages/feature/screens/src/a.ts',
     'docs/architecture/platform-api/api/platform-port.md', 'pnpm-lock.yaml',
     '.github/workflows/ci.yml', 'unknown/a.ts',
-    // Manifests: the root, both server roots, a shared server dependency, and a deleted or moved package (unknown tree).
-    'package.json', 'apps/platform-api/package.json', 'ops/platform-api/package.json', 'packages/sdk/contracts/package.json',
+    // Manifests: the root, both server roots, shared server/contract dependencies, and a deleted or moved package (unknown tree).
+    'package.json', 'apps/platform-api/package.json', 'ops/platform-api/package.json',
+    'packages/sdk/contracts/package.json', 'packages/sdk/contract-schemas/package.json',
+    'packages/host/server-conformance/package.json', 'packages/host/http-adapter/package.json',
     'packages/removed-pkg/package.json',
   ]) check(`server: pr ${f} → true`, server('pull_request', [f]), T);
-  for (const f of ['packages/sdk/ui/src/a.tsx', 'menus/mars/hw-time/src/a.tsx', 'menus/mars/hw-time/package.json', 'menus/mars/hw-time/CHANGELOG.md', 'docs/INDEX.md']) {
+  for (const f of [
+    'packages/sdk/ui/src/a.tsx', 'packages/sdk/components/src/a.tsx',
+    'packages/sdk/kernel/src/a.ts', 'packages/sdk/shell/src/a.tsx',
+    'apps/platform-web/src/a.tsx', 'platform/home/src/a.tsx',
+    'menus/mars/hw-time/src/a.tsx', 'menus/mars/hw-time/package.json', 'menus/mars/hw-time/CHANGELOG.md',
+    'menus/log-dev/log-analysis/src/a.tsx', 'docs/INDEX.md',
+  ]) {
     check(`server: pr ${f} → false`, server('pull_request', [f]), F);
   }
   for (const f of ['docs/contract/kernel.md', 'docs/contract/components/13-10-05-component-notes.md']) {
