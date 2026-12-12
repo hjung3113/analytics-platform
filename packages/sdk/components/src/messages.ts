@@ -12,7 +12,12 @@ export const COMPONENTS_MESSAGES = {
   fileAttachReading: { ko: '파일과 폴더를 읽는 중', en: 'Reading files and folders' },
   fileAttachSelectionStatus: { ko: '파일 {accepted}개 선택, {rejected}개 거절', en: 'Files accepted: {accepted}. Rejected: {rejected}.' },
   fileAttachSelectionRefused: { ko: '파일 {count}개를 올리지 않았습니다.', en: 'Files not uploaded: {count}.' },
-  fileAttachSelectionAbandoned: { ko: '나머지 파일 {count}개를 올리지 않았습니다.', en: 'Remaining files not uploaded: {count}.' },
+  fileAttachResolveBatch: { ko: '올린 파일 {successful}개를 유지합니다. 계속하려면 거절 또는 실패한 파일 {rejected}개를 처리하세요.', en: 'Keeping {successful} uploaded files. Resolve the {rejected} rejected or failed files to continue.' },
+  fileAttachAbandonedUnconfirmed: {
+    ko: '확인하지 못한 파일이 연결 없이 저장되었을 수 있습니다.',
+    en: 'An unconfirmed file may have been stored without being attached.',
+  },
+  fileAttachCancelledWithStored: { ko: '파일 {count}개 묶음을 취소했습니다. 이미 올라간 파일 {stored}개는 저장되어 있으며 이 작업에 연결하지 않았습니다.', en: 'Cancelled the batch of {count} files. The {stored} already uploaded files are stored and were left unattached.' },
   fileAttachSelectionCancelled: { ko: '파일 {count}개 올리기를 취소했습니다.', en: 'Upload cancelled for {count} files.' },
   fileAttachTooMany: { ko: '한 번에 파일 {limit}개까지 올릴 수 있습니다.', en: 'Up to {limit} files can be uploaded at a time.' },
   fileAttachReadFailed: { ko: '파일이나 폴더를 읽지 못했습니다.', en: 'Could not read this file or folder.' },

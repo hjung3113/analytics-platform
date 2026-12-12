@@ -50,6 +50,7 @@ function renderWithPorts(node: ReactNode, ports?: Ports) {
 
 function batchAttachment(dropZone: {
   onBatchUploaded: (files: UploadedFile[]) => void;
+  onBatchCancelled?: () => void;
   maxFiles?: number;
   onFiles?: NonNullable<FileAttachButtonProps['dropZone']>['onFiles'];
 }) {
@@ -582,6 +583,20 @@ describe('FileAttachButton drop zone', () => {
     expect(openPicker).toHaveBeenCalledOnce();
   });
 
+  it.each([[], ['.DS_Store']].map(names => ({ names })))('unlocks the picker after dropping a folder with $names', async ({ names }) => {
+    const uploadFile = vi.fn();
+    renderWithPorts(attachment({ dropZone: {} }), { uploadFile });
+    const directory = folder('empty', names.map(name => fileEntry(makeFile(name))));
+    await act(async () => fireEvent.drop(dropZone(), { dataTransfer: { items: [fileItem(directory)], files: [] } }));
+    const openPicker = vi.spyOn(picker(), 'click');
+    const button = screen.getByRole('button', { name: '파일 선택' });
+    expect(button).not.toHaveAttribute('aria-busy');
+    expect(picker()).toBeEnabled();
+    fireEvent.click(button);
+    expect(openPicker).toHaveBeenCalledOnce();
+    expect(uploadFile).not.toHaveBeenCalled();
+  });
+
   it('updates the mounted live region on two batches with identical counts', async () => {
     const uploadFile = vi.fn().mockResolvedValue(success);
     renderWithPorts(attachment({ dropZone: {} }), { uploadFile });
@@ -662,7 +677,30 @@ describe('FileLink', () => {
   });
 });
 
-describe('atomic attachment selection', () => {
+describe('batch attachment selection', () => {
+  it.each(['client_timeout', 'upload_relogin_required'])('warns when removing an unconfirmed upload (%s)', async message => {
+    const onBatchUploaded = vi.fn();
+    renderWithPorts(batchAttachment({ onBatchUploaded }), {
+      uploadFile: vi.fn().mockResolvedValue({ ...failure, outcome: 'unknown', message }),
+    });
+    pick(makeFile());
+    fireEvent.click(await screen.findByRole('button', { name: '목록에서 지우기' }));
+    expect(screen.getByRole('status')).toHaveTextContent('저장되었을 수 있습니다');
+    expect(onBatchUploaded).not.toHaveBeenCalled();
+  });
+
+  it('moves focus into the retained list until all refused rows are removed', () => {
+    renderWithPorts(batchAttachment({ onBatchUploaded: vi.fn() }), { uploadFile: vi.fn() });
+    pick(makeFile('first.txt'), makeFile('second.txt'));
+    const [first, second] = screen.getAllByRole('button', { name: '목록에서 지우기' });
+    first!.focus();
+    fireEvent.click(first!);
+    expect(second!.closest('ul')).toHaveFocus();
+    second!.focus();
+    fireEvent.click(second!);
+    expect(screen.getByRole('button', { name: '파일 선택' })).toHaveFocus();
+  });
+
   it('recovers after cancellation and ignores the cancelled receipt', async () => {
     const abandoned = pendingUpload();
     const onBatchUploaded = vi.fn();
@@ -670,99 +708,52 @@ describe('atomic attachment selection', () => {
     renderWithPorts(batchAttachment({ onBatchUploaded }), { uploadFile });
     pick(makeFile('cancel.csv'));
     fireEvent.click(screen.getByRole('button', { name: '올리기 취소' }));
+    expect(screen.getByRole('status')).toHaveTextContent('저장되었을 수 있습니다');
     pick(makeFile('replacement.csv'));
     await waitFor(() => expect(onBatchUploaded).toHaveBeenCalledExactlyOnceWith([uploaded]));
     await act(async () => abandoned.resolve(success));
     expect(onBatchUploaded).toHaveBeenCalledTimes(1);
   });
 
-  it('rejects a mixed selection as a unit and admits a subsequent valid selection', async () => {
+  it('admits files up to the limit and delivers them after removing the excess row', async () => {
     const onBatchUploaded = vi.fn();
     const uploadFile = vi.fn().mockResolvedValue(success);
     renderWithPorts(batchAttachment({ maxFiles: 1, onBatchUploaded }), { uploadFile });
     pick(makeFile(), makeFile('over-limit.csv'));
     expect(screen.getByRole('alert')).toBeVisible();
-    expect(uploadFile).not.toHaveBeenCalled();
-    expect(within(screen.getByRole('status')).getByText('파일 2개를 올리지 않았습니다.')).toBeInTheDocument();
-    expect(screen.queryByText('over-limit.csv')).toBeVisible();
-    expect(screen.queryByText('rows.csv')).toBeNull();
-    pick(makeFile());
-    await waitFor(() => expect(onBatchUploaded).toHaveBeenCalledExactlyOnceWith([uploaded]));
-    expect(screen.queryByText('over-limit.csv')).toBeNull();
-    expect(screen.queryByText('파일 2개를 올리지 않았습니다.')).toBeNull();
-  });
-
-  it('abandons stored siblings on a terminal upload refusal and admits a replacement', async () => {
-    const onBatchUploaded = vi.fn();
-    const refusal = pendingUpload();
-    const replacement = { ...uploaded, id: 'replacement' };
-    const uploadFile = vi.fn().mockResolvedValueOnce(success).mockReturnValueOnce(refusal.promise)
-      .mockResolvedValueOnce({ ...success, data: replacement });
-    renderWithPorts(batchAttachment({ onBatchUploaded }), { uploadFile });
-    pick(makeFile('stored.csv'), makeFile('refused.csv'));
-    await waitFor(() => expect(screen.queryByText('stored.csv')).toBeNull());
-    await act(async () => refusal.resolve({ ...success, outcome: 'invalid', data: null,
-      fieldErrors: [{ path: ['file'], code: 'unsupported_type' }] }));
-    expect(within(screen.getByText('refused.csv').closest('li')!).getByRole('alert')).toBeVisible();
+    expect(uploadFile).toHaveBeenCalledTimes(1);
     expect(onBatchUploaded).not.toHaveBeenCalled();
-    pick(makeFile('replacement.csv'));
-    await waitFor(() => expect(onBatchUploaded).toHaveBeenCalledExactlyOnceWith([replacement]));
+    fireEvent.click(within(screen.getByText('over-limit.csv').closest('li')!).getByRole('button', { name: '목록에서 지우기' }));
+    await waitFor(() => expect(onBatchUploaded).toHaveBeenCalledExactlyOnceWith([uploaded]));
   });
 
-  it('shows a mixed type refusal in the rows and status while reporting locally valid files', () => {
-    const uploadFile = vi.fn();
+  it('sends the locally valid file and reports the selection to onFiles', () => {
+    const uploadFile = vi.fn().mockReturnValue(pendingUpload().promise);
     const onFiles = vi.fn();
     renderWithPorts(batchAttachment({ onBatchUploaded: vi.fn(), onFiles }), { uploadFile });
     const valid = makeFile();
     const invalid = makeFile('wrong.pdf');
-
     pick(valid, invalid);
-
-    expect(uploadFile).not.toHaveBeenCalled();
+    expect(uploadFile).toHaveBeenCalledTimes(1);
     expect(onFiles).toHaveBeenCalledExactlyOnceWith([valid], [{ file: invalid, reason: 'type' }]);
-    expect(screen.getByRole('status')).toHaveTextContent(/^파일 2개를 올리지 않았습니다\.$/);
-    expect(within(screen.getByRole('region', { name: '첨부' })).getAllByText('파일 2개를 올리지 않았습니다.')
-      .find(element => !element.closest('[role="status"]'))).toBeVisible();
+    expect(screen.getByRole('status')).toHaveTextContent('거절 또는 실패한 파일 1개를 처리하세요.');
     expect(screen.getByText(invalid.name)).toBeVisible();
-    expect(screen.queryByText(valid.name)).toBeNull();
   });
 
-  it('refuses a folder with an unreadable entry and a readable sibling as a unit', async () => {
-    const uploadFile = vi.fn();
-    renderWithPorts(batchAttachment({ onBatchUploaded: vi.fn() }), { uploadFile });
-    const readable = makeFile();
+  it('keeps an unreadable entry and uploads its readable sibling', async () => {
+    const uploadFile = vi.fn().mockResolvedValue(success);
+    const onBatchUploaded = vi.fn();
+    renderWithPorts(batchAttachment({ onBatchUploaded }), { uploadFile });
     const unreadable = {
       ...fileEntry(makeFile('locked.csv')),
       file: (_read: unknown, fail: (error: Error) => void) => fail(new Error()),
     };
-    const directory = folder('logs', [unreadable, fileEntry(readable)]);
+    const directory = folder('logs', [unreadable, fileEntry(makeFile())]);
     fireEvent.drop(dropZone(), { dataTransfer: { items: [fileItem(directory)], files: [] } });
 
-    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('파일 2개를 올리지 않았습니다.'));
-    expect(uploadFile).not.toHaveBeenCalled();
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('올린 파일 1개를 유지합니다.'));
+    expect(uploadFile).toHaveBeenCalledTimes(1);
     expect(screen.getByText('locked.csv')).toBeVisible();
-    expect(screen.queryByText(readable.name)).toBeNull();
-  });
-
-  it('reports abandonment of both a stored and an in-flight sibling', async () => {
-    const onBatchUploaded = vi.fn();
-    const refusal = pendingUpload();
-    const inFlight = pendingUpload();
-    const uploadFile = vi.fn().mockResolvedValueOnce(success).mockReturnValueOnce(refusal.promise)
-      .mockReturnValueOnce(inFlight.promise);
-    renderWithPorts(batchAttachment({ onBatchUploaded }), { uploadFile });
-    pick(makeFile('stored.csv'), makeFile('refused.csv'), makeFile('in-flight.csv'));
-    await waitFor(() => expect(uploadFile).toHaveBeenCalledTimes(3));
-    const signal = uploadFile.mock.calls[2]![1] as AbortSignal;
-
-    await act(async () => refusal.resolve({ ...success, outcome: 'invalid', data: null,
-      fieldErrors: [{ path: ['file'], code: 'unsupported_type' }] }));
-
-    expect(signal.aborted).toBe(true);
-    expect(screen.getByText('refused.csv')).toBeVisible();
-    expect(screen.getByRole('status')).toHaveTextContent('나머지 파일 2개를 올리지 않았습니다.');
-    expect(screen.getAllByText('나머지 파일 2개를 올리지 않았습니다.')).toHaveLength(2);
-    await act(async () => inFlight.resolve(success));
     expect(onBatchUploaded).not.toHaveBeenCalled();
   });
 
@@ -793,18 +784,18 @@ describe('atomic attachment selection', () => {
     </FileAttachButton>, { uploadFile });
     pick(new File(['damaged'], 'first.zip'), new File(['damaged'], 'second.zip'));
 
-    const refusal = await screen.findByRole('alert');
+    const [refusal] = await screen.findAllByRole('alert');
     const status = screen.getByRole('status');
-    const message = '나머지 파일 1개를 올리지 않았습니다.';
+    const message = '올린 파일 0개를 유지합니다. 계속하려면 거절 또는 실패한 파일 2개를 처리하세요.';
     const visibleNotice = screen.getAllByText(message).find(element => !status.contains(element))!;
     expect(status).toHaveTextContent(message);
     expect(visibleNotice).toBeVisible();
-    const first = noticePlacement === 'after-rows' ? refusal : visibleNotice;
-    const second = noticePlacement === 'after-rows' ? visibleNotice : refusal;
+    const first = noticePlacement === 'after-rows' ? refusal! : visibleNotice;
+    const second = noticePlacement === 'after-rows' ? visibleNotice : refusal!;
     expect(first.compareDocumentPosition(second)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
   });
 
-  it('ends an attachment batch on an invalid archive and unlocks the picker', async () => {
+  it('keeps the in-flight sibling and leaves the picker locked after an invalid archive', async () => {
     const onBatchUploaded = vi.fn();
     const refusal = pendingUpload();
     const sibling = pendingUpload();
@@ -831,17 +822,15 @@ describe('atomic attachment selection', () => {
     await act(async () => refusal.resolve({ ...success, outcome: 'invalid', data: null,
       fieldErrors: [{ path: ['file'], code: 'invalid_archive' }] }));
 
-    expect(signal.aborted).toBe(true);
-    const status = screen.getByRole('status');
-    const notice = '나머지 파일 1개를 올리지 않았습니다.';
-    expect(status).toHaveTextContent(notice);
-    expect(screen.getAllByText(notice).find(element => !status.contains(element))).toBeVisible();
+    expect(signal.aborted).toBe(false);
     expect(screen.queryByRole('button', { name: '다시 시도' })).toBeNull();
-    expect(selectFiles).not.toHaveAttribute('aria-disabled', 'true');
+    expect(selectFiles).toHaveAttribute('aria-disabled', 'true');
     fireEvent.click(selectFiles);
-    expect(openPicker).toHaveBeenCalledTimes(1);
+    expect(openPicker).not.toHaveBeenCalled();
     await act(async () => sibling.resolve(success));
     expect(onBatchUploaded).not.toHaveBeenCalled();
+    fireEvent.click(within(screen.getByText('damaged.zip').closest('li')!).getByRole('button', { name: '목록에서 지우기' }));
+    expect(onBatchUploaded).toHaveBeenCalledExactlyOnceWith([uploaded]);
   });
 
   it('skips system metadata files inside dropped folders and checks loose files normally', async () => {

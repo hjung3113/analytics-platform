@@ -2113,15 +2113,15 @@ describe('workspace project lifetime and evidence', () => {
     });
     await waitFor(() => expect(button('2차')).toBeTruthy());
     pickFile(logs, 'synthetic.zip', 'refused.txt');
-    await waitFor(() => expect(text('refused.txt')).toBe(true));
-    const notice = Array.from(document.querySelectorAll('p')).find(row => row.textContent === '파일 2개를 올리지 않았습니다.');
+    await waitFor(() => expect(document.body.textContent).toContain('올린 파일 1개를 유지합니다.'));
+    const notice = Array.from(document.querySelectorAll('p')).find(row => row.textContent?.includes('올린 파일 1개를 유지합니다.'));
     expect(notice).toBeTruthy();
     expect(notice?.closest('[hidden]')).toBeNull();
     expect(t.queries.some(q => q.endpoint === 'logLifecycle.roundLogInspect')).toBe(false);
     expect(t.sent).toHaveLength(0);
 
-    pickFile(logs, 'inspect.zip');
-    await waitFor(() => expect(text('inspect.zip · 압축 파일 거절')).toBe(true));
+    click(element('li:has([title="refused.txt"]) button[aria-label="목록에서 지우기"]'));
+    await waitFor(() => expect(text('synthetic.zip · 압축 파일 거절')).toBe(true));
     expect(t.sent).toHaveLength(0);
     click(button('다시 선택'));
     pickFile(logs, 'cancel.zip');

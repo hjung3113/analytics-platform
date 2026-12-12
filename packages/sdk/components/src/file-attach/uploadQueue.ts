@@ -39,7 +39,7 @@ type Event =
   | { type: 'settled'; entry: Entry; result: UploadSettled }
   | { type: 'remove'; ids: ReadonlySet<string> }
   | { type: 'enabled'; enabled: boolean }
-  | { type: 'reset' | 'wake' };
+  | { type: 'reset' | 'cancel' | 'wake' };
 type Effect =
   | { type: 'send'; entry: Entry }
   | { type: 'fail'; entry: Entry; reason: Refusal['reason'] }
@@ -90,7 +90,8 @@ export function step(state: State, event: Event, now: number): [State, Effect[]]
       break;
     }
     case 'reset':
-      return [{ ...createUploadState(state), enabled: state.enabled }, [{ type: 'pause', pause: null }]];
+    case 'cancel':
+      return [{ ...createUploadState(state), enabled: state.enabled, running: event.type === 'cancel' ? state.running : [] }, [{ type: 'pause', pause: null }]];
     case 'enabled':
       state = { ...state, enabled: event.enabled };
       break;
@@ -142,6 +143,7 @@ export function createUploadQueue(options: Options = {}) {
     setEnabled: (enabled: boolean) => dispatch({ type: 'enabled', enabled }),
     add: (id: string, send: Entry['send'], fail: Entry['fail']) => dispatch({ type: 'add', entry: { id, send, fail } }),
     remove: (ids: readonly string[]) => dispatch({ type: 'remove', ids: new Set(ids) }),
+    cancel: () => dispatch({ type: 'cancel' }),
     reset: () => dispatch({ type: 'reset' }),
   };
 }
