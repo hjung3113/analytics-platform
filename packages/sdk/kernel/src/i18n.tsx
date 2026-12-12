@@ -465,7 +465,7 @@ export function objectParticle(name: string): '을' | '를' {
 /** Korean directional particle. Vowels, final ㄹ and non-Hangul endings take 로. */
 function directionParticle(name: string): '으로' | '로' {
   const rieulIndex = 8;
-  const final = hangulFinalIndex(name);
+  const final = hangulFinalIndex(name.normalize('NFC'));
   return final === 0 || final === rieulIndex ? '로' : '으로';
 }
 

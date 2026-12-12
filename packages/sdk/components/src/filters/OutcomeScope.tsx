@@ -3,7 +3,7 @@ import { readQueryRecovery, type ApiResponse } from '@ap/contracts';
 import { errorGuidance, useI18n, useMessages, type QueryState } from '@ap/kernel';
 import { Button, cn, Popover, PopoverContent, PopoverTrigger } from '@ap/ui';
 import { useOutcomeRecovery } from '../state/OutcomeActions';
-import { outcomeIsBlocked, outcomePresentation, outcomeTone } from '../state/outcomePresentation';
+import { type classifyOutcome, outcomeIsBlocked, outcomePresentation, outcomeTone } from '../state/outcomePresentation';
 import { COMPONENTS_MESSAGES } from '../messages';
 import { itemAt } from '../itemAt';
 
@@ -116,10 +116,18 @@ export function useSharedOutcomeNotice(response: Widget['response'], retry: () =
   return { grouped: true as const, bannerId: raw.slice('1|'.length) || undefined };
 }
 
-/** How many shared-cause banners the scope shows now; 0 outside an OutcomeScope. */
-export function useOutcomeBannerCount() {
+/** The shared failure line, used in both empty and retained-result widgets. */
+export function useGroupedFailureNotice(groupedKind: ReturnType<typeof classifyOutcome> | undefined, statusLabel: string | undefined) {
+  const { t } = useI18n();
   const store = useContext(OutcomeContext);
-  return useSyncExternalStore(store?.subscribe ?? subscribeNone, () => store?.getSnapshot().length ?? 0, () => 0);
+  const failure = groupedKind === 'failure';
+  const generic = failure && statusLabel === t('sharedOutcomeError');
+  const several = useSyncExternalStore((generic && store?.subscribe) || subscribeNone,
+    () => generic && (store?.getSnapshot().length ?? 0) > 1, () => false);
+  if (!failure) return undefined;
+  return statusLabel && (!generic || several)
+    ? t('sharedOutcomeNoticeFailedFor', { status: statusLabel })
+    : t('sharedOutcomeNoticeFailed');
 }
 
 /** `compact` (page bodies): a one-line strip with the same group, tone, retry and live rules; the sentence truncates and `자세히` shows it in full. */

@@ -5,7 +5,7 @@ import { formatInstant, type ApiResponse } from '@ap/contracts';
 import { useI18n, useMessages, type QueryState } from '@ap/kernel';
 import { Button, cn, Popover, PopoverContent, PopoverTrigger, SkeletonBlocks, SkeletonRows, TransientOverlayScope } from '@ap/ui';
 import { Panel } from '../archetypes/Panel';
-import { useSharedOutcomeNotice } from '../filters/OutcomeScope';
+import { useGroupedFailureNotice, useSharedOutcomeNotice } from '../filters/OutcomeScope';
 import { DockChartPaneId, useDockPendingChart } from '../dock/DockChartHead';
 import { useContextEditorOpener } from '../filters/QueryBarStatus';
 import { COMPONENTS_MESSAGES } from '../messages';
@@ -86,15 +86,13 @@ function usePanelSeconds(visible: boolean, cancel?: () => void) {
   return elapsed.seconds;
 }
 
-function PanelOutcomeDetails({ response, grouped, priorLabel, refusalLabel, inlineRecovery, onRetry }: {
-  response: ApiResponse<unknown>; grouped: boolean; priorLabel?: string; refusalLabel?: string; inlineRecovery: boolean; onRetry: () => void;
+function PanelOutcomeDetails({ response, grouped, priorLabel, label, isRefusal, iconOnly, inlineRecovery, onRetry }: {
+  response: ApiResponse<unknown>; grouped: boolean; priorLabel?: string; label: string; isRefusal: boolean; iconOnly: boolean; inlineRecovery: boolean; onRetry: () => void;
 }) {
   const i18n = useI18n();
   const { t } = i18n;
   const m = useMessages(COMPONENTS_MESSAGES);
   const state = outcomePresentation(response, i18n);
-  const isRefusal = refusalLabel !== undefined;
-  const label = refusalLabel ?? t('sharedOutcomeNoticeFailed');
   const detailsId = useId();
   const [details, setDetails] = useState(false);
   const [open, setOpen] = useState(false);
@@ -109,9 +107,9 @@ function PanelOutcomeDetails({ response, grouped, priorLabel, refusalLabel, inli
   return <PanelBadge tone="neutral">
     {priorLabel}
     <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild><Button type="button" size={priorLabel ? 'icon-xs' : 'toolbar'} variant="ghost" aria-label={label}>
+      <PopoverTrigger asChild><Button type="button" size={iconOnly ? 'icon-xs' : 'toolbar'} variant="ghost" aria-label={label}>
         {!isRefusal && <CircleAlert aria-hidden className="size-4 text-text-danger" />}
-        {!priorLabel && <span className={inlineRecovery ? undefined : 't-badge'}>{label}</span>}
+        {!iconOnly && <span className={inlineRecovery ? undefined : 't-badge'}>{label}</span>}
       </Button></PopoverTrigger>
       <PopoverContent aria-label={label} padding="compact" align="start" className="max-w-sm break-words" onCloseAutoFocus={event => {
         setDetails(false);
@@ -211,9 +209,14 @@ export function QueryPanel<T>({ query, panel, children, fallback, emptyAction, r
   const narrowHeader = workspace ? (width ?? 0) < INLINE_ERROR_MIN_WIDTH : width !== null && width > 0 && width < INLINE_ERROR_MIN_WIDTH;
   const notice = useSharedOutcomeNotice(query.cancelled || query.showingPrevious ? null : response, query.refetch, panel.title, query.status, focus);
   const error = response && outcomeTone(response) === 'danger' ? response : null;
-  const groupedLabel = notice.grouped && response ? outcomePresentation(response, i18n)?.label : undefined;
-  const refusalLabel = response && classifyOutcome(response.outcome) === 'refusal' ? groupedLabel : undefined;
-  const failureLabel = error && groupedLabel !== t('sharedOutcomeError') ? groupedLabel : undefined;
+  const groupedResponse = notice.grouped ? response : null;
+  const groupedKind = groupedResponse ? classifyOutcome(groupedResponse.outcome) : undefined;
+  const groupedLabel = groupedResponse ? outcomePresentation(groupedResponse, i18n)?.label : undefined;
+  const refusalLabel = groupedKind === 'refusal' ? groupedLabel : undefined;
+  const groupedFailure = useGroupedFailureNotice(groupedKind, groupedLabel);
+  const plainFailure = t('sharedOutcomeNoticeFailed');
+  const failureNotice = groupedFailure ?? plainFailure;
+  const hasFailureCause = failureNotice !== plainFailure;
   const prior = error && !query.cancelled ? query.previousResult : undefined;
   const stale = Boolean(prior) || query.showingPrevious === true;
   // A keep-previous refresh keeps the drawn result mounted (06 §19 keepPrevious, #1365). The body becomes inert;
@@ -249,7 +252,6 @@ export function QueryPanel<T>({ query, panel, children, fallback, emptyAction, r
   const announceFailure = prior !== undefined && !loading && !notice.grouped;
   const delayLabel = stale ? t('refreshingPrevious') : t(result ? 'refreshing' : 'loading');
   const selection = empty ? panel.selection : undefined;
-  const failureNotice = failureLabel ? t('sharedOutcomeNoticeFailedFor', { status: failureLabel }) : t('sharedOutcomeNoticeFailed');
   let stateLabel: ReactNode = <span role={notice.grouped ? undefined : 'alert'} className="inline-flex items-center gap-1"><CircleAlert className="size-4 text-text-danger" aria-hidden />{failureNotice}</span>;
   if (query.cancelled) stateLabel = m('panelCancelled');
   else if (selection) stateLabel = <span>{m('panelSelectionEmpty', { selection: selection.label })}</span>;
@@ -273,9 +275,10 @@ export function QueryPanel<T>({ query, panel, children, fallback, emptyAction, r
     {inlineDelay && delayActions}
     {query.cancelled && <PanelBadge>{m('panelCancelled')}{retry}</PanelBadge>}
     {visibleOutcome && <PanelOutcomeDetails response={visibleOutcome} grouped={notice.grouped} priorLabel={priorLabel}
-      refusalLabel={refusalLabel} inlineRecovery={visibleError !== null && !compactError} onRetry={retryQuery} />}
+      label={refusalLabel ?? failureNotice} isRefusal={refusalLabel !== undefined} iconOnly={Boolean(priorLabel) || (compactError && hasFailureCause)}
+      inlineRecovery={visibleError !== null && !compactError} onRetry={retryQuery} />}
     <span role={announceFailure ? 'status' : undefined} aria-live="polite" aria-atomic="true" aria-label={panel.title} className="sr-only">
-      {announceFailure && `${t('sharedOutcomeNoticeFailed')} · ${priorLabel ?? ''}`}
+      {announceFailure && `${failureNotice} · ${priorLabel ?? ''}`}
     </span>
   </>;
   const delayOverflow = useMemo(() => !inlineDelay && (narrowQuery || cancelQuery) ? (item: QueryMenuItem) => <>
@@ -292,6 +295,7 @@ export function QueryPanel<T>({ query, panel, children, fallback, emptyAction, r
     <QueryPanelContentContext.Provider value={priorContent ? 'prior' : 'current'}>
       {/* eslint-disable-next-line shadcn/no-inline-styles -- the menu declares the runtime plot minimum */}
       <div className={cn('relative flex flex-col', workspace && 'min-h-0 flex-1', fill && 'flex-auto')} style={workspace || (panel.kind === 'kpi' && result) ? undefined : { minHeight: panel.height }} aria-busy={loading}>
+        {prior && visibleError && hasFailureCause && <p className="px-3 py-1 text-xs text-text-secondary [overflow-wrap:anywhere]">{failureNotice}</p>}
         {result && <div inert={refreshingPrevious || undefined} className={cn(dimmed && 'opacity-40 grayscale', resultLayout)}>
           <TransientOverlayScope active={!stale}>{children(result.data as T, result, { stale })}</TransientOverlayScope>
         </div>}

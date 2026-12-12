@@ -321,11 +321,16 @@ it('announces automatic Apply only after a required Scope is chosen', async () =
   window.history.replaceState(null, '', '/');
   render(<I18nProvider><PlatformProvider registry={chosen} adapter={testAdapter({ session: () => session, validateScope: () => validation })}><Probe /><QueryBar /></PlatformProvider></I18nProvider>);
   const applying = '조건을 적용하고 있습니다.';
+  expect.soft(screen.getByLabelText('시작일')).toBeDisabled();
+  expect.soft(screen.getByLabelText('종료일 (포함)')).toBeDisabled();
+  expect(screen.getByText('Scope를 선택하고 권한 확인을 완료하세요.')).toBeVisible();
+  expect(screen.queryByText(applying)).toBeNull();
   expect(screen.queryByText(applying, { selector: '[aria-live="polite"]' })).toBeNull();
   expect(window.location.search).toBe('');
 
   act(() => platform.setGlobal({ scopeId: 'MEM' }));
   expect(screen.getByText(applying, { selector: '[aria-live="polite"]' })).toBeInTheDocument();
+  expect(screen.getByText(applying, { selector: 'p' })).toBeVisible();
   await act(async () => validate({ status: 'valid', grantedRooms: [] }));
   await waitFor(() => expect(platform.global.from).toBe('2026-09-25T00:00:00'));
   expect(screen.queryByText(applying, { selector: '[aria-live="polite"]' })).toBeNull();

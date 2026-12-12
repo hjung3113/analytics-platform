@@ -11,6 +11,9 @@ import { DetailPanelSlotProvider, useDetailPanelSlotHost } from '@ap/ui';
 import { useI18n } from '@ap/kernel';
 import { QueryBarStatusContext } from '../QueryBarStatus';
 import { itemAt } from '../../itemAt';
+import { DockChartPaneId } from '../../dock/DockChartHead';
+import { InWorkspacePanelProvider } from '../../workspace/panelContext';
+import { WorkspaceQueryHeads, useWorkspaceQuerySlot } from '../../workspace/WorkspaceQueryHeads';
 
 const response = (outcome: ApiResponse<unknown>['outcome'] = 'error', message = 'Same response', assessments: Assessment[] = []): ApiResponse<unknown> =>
   ({ outcome, message, assessments, data: null, trust: null, correlationId: 'corr-widget',
@@ -18,7 +21,7 @@ const response = (outcome: ApiResponse<unknown>['outcome'] = 'error', message = 
 const query = (r = response(), retry = vi.fn()): QueryState<unknown> => ({ response: r, refetch: retry, missing: [], completedAt: null, status: 'done' });
 const Widget = ({ q, name = 'Widget A', hide = false }: { q: QueryState<unknown>; name?: string; hide?: boolean }) =>
   <QueryView query={q} widgetName={name} hideWidgetName={hide}>{() => <p>Success</p>}</QueryView>;
-const Page = ({ children }: { children: ReactNode }) => <I18nProvider><div data-outcome-focus-target role="region" aria-label="Page content" tabIndex={-1}><OutcomeScope><OutcomeBanners />{children}</OutcomeScope></div></I18nProvider>;
+const Page = ({ children, compact }: { children: ReactNode; compact?: boolean }) => <I18nProvider><div data-outcome-focus-target role="region" aria-label="Page content" tabIndex={-1}><OutcomeScope><OutcomeBanners compact={compact} />{children}</OutcomeScope></div></I18nProvider>;
 function textWithoutDetail(node: HTMLElement) {
   const clone = node.cloneNode(true) as HTMLElement;
   clone.querySelectorAll('[role="note"]').forEach(note => note.remove());
@@ -26,9 +29,67 @@ function textWithoutDetail(node: HTMLElement) {
 }
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
+function WorkspacePanel({ q, name }: { q: QueryState<unknown>; name: string }) {
+  const head = useWorkspaceQuerySlot(name, 'signal');
+  return <InWorkspacePanelProvider value>
+    <div ref={head} />
+    <DockChartPaneId.Provider value={name}>
+      <QueryView query={q} panel={{ title: name, kind: 'chart', height: 100 }}>{() => <p>Previous data</p>}</QueryView>
+    </DockChartPaneId.Provider>
+  </InWorkspacePanelProvider>;
+}
+
+it.each([
+  ['time_domain_unverified', '집계 불가'],
+  ['customGroup blocked: synthetic (not-found)', '조회 안 함'],
+] as const)('names a single grouped cause in workspace panels (%s)', (message, cause) => {
+  const q = query(response('error', message));
+  render(<Page compact><WorkspaceQueryHeads>
+    <WorkspacePanel q={q} name="Trend" /><WorkspacePanel q={q} name="Heatmap" />
+    <InWorkspacePanelProvider value><Widget q={q} name="Undeclared" /></InWorkspacePanelProvider>
+  </WorkspaceQueryHeads></Page>);
+  const banner = screen.getByRole('group', { name: '패널 상태 요약' });
+  expect(banner).toHaveTextContent(cause);
+  for (const name of ['Trend', 'Heatmap']) {
+    const region = screen.getByRole('region', { name });
+    expect(region).toHaveAttribute('aria-describedby', banner.id);
+    expect(within(region).getByText(`불러오지 못함(${cause})`)).toBeVisible();
+  }
+  expect(screen.getByRole('group', { name: 'Undeclared' })).toHaveTextContent(`불러오지 못함(${cause})`);
+});
+
+it('names the aggregation failure in each page-flow widget with one banner', () => {
+  const q = query(response('error', 'time_domain_unverified'));
+  render(<Page compact><Widget q={q} name="Trend" /><Widget q={q} name="Heatmap" /></Page>);
+  const banner = screen.getByRole('group', { name: '위젯 상태 요약' });
+  expect(banner).toHaveTextContent('집계 불가');
+  for (const name of ['Trend', 'Heatmap']) {
+    const widget = screen.getByRole('group', { name });
+    expect(widget).toHaveAttribute('aria-describedby', banner.id);
+    expect(within(widget).getByText('불러오지 못함(집계 불가)')).toBeVisible();
+  }
+});
+
+it('shows the grouped cause beside retained data and names its details trigger and dialog', () => {
+  const q = { ...query(response('error', 'time_domain_unverified')),
+    previousResult: { response: { ...response('ok'), data: 'Previous data' }, completedAt: Date.now() } };
+  render(<Page compact><WorkspaceQueryHeads>
+    <WorkspacePanel q={q} name="Trend" /><Widget q={q} name="Heatmap" />
+  </WorkspaceQueryHeads></Page>);
+  expect(screen.getByRole('group', { name: '패널 상태 요약' })).toHaveTextContent('집계 불가');
+  const region = within(screen.getByRole('region', { name: 'Trend' }));
+  const notice = '불러오지 못함(집계 불가)';
+  expect(region.getByText('Previous data')).toBeVisible();
+  expect.soft(region.queryByText(notice)).toBeVisible();
+  const trigger = screen.getByRole('button', { name: notice });
+  fireEvent.click(trigger);
+  expect(screen.getByRole('dialog', { name: notice })).toBeVisible();
+});
+
 it.each([
   ['time_domain_unverified', false, '불러오지 못함(집계 불가)'],
   ['Unavailable', false, '불러오지 못함'],
+  ['Unavailable', true, '불러오지 못함(서버 오류)'],
   ['time_domain_unverified', true, '불러오지 못함(집계 불가)'],
 ] as const)('labels a grouped panel failure (%s, second banner: %s)', (message, secondBanner, text) => {
   const q = query(response('error', message));

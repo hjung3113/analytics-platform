@@ -29,11 +29,16 @@ export type QueryBarProps = {
 
 type WorkspaceEditorSurface = 'popover' | 'retained' | 'pinned';
 
+function isQueryApplying({ route, global, queryDraft, queryPolicy }: ReturnType<typeof useHostPlatform>) {
+  const scopeChosen = !route?.menu.requiresScope || global.scopeId !== null;
+  return scopeChosen && (queryDraft.applying || queryPolicy.autoApplyingDefault === true);
+}
+
 /** Remount transient editor state on logical screen/session switches; Kernel owns retained drafts. */
 export function QueryBar(props: QueryBarProps) {
-  const { queryPolicy, queryDraft } = useHostPlatform();
+  const platform = useHostPlatform();
   const m = useMessages(SHELL_MESSAGES);
-  const pending = queryDraft.applying || queryPolicy.autoApplyingDefault === true;
+  const pending = isQueryApplying(platform);
   const applyingText = m('queryApplying');
   const screenKey = useScreenIdentity();
   const [saidFor, setSaidFor] = useState(screenKey);
@@ -237,7 +242,7 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
   const groups = useCustomGroupOptions({ scopeId: g.scopeId, selectedGroupIds: g.condition?.[CUSTOM_GROUP_AXIS] ?? NO_GROUPS, canEditCondition: cap.condition === 'apply' });
   const reasons = missing.map(item => ({ key: item.key, reason: item.key === 'customGroupMembershipBasis' ? m('customGroupCurrentOnly') : queryMissingSentence(lang, item.label) }));
   if (route.menu.requiresScope && (scope.status !== 'valid' || scope.validatedFor !== session)) reasons.push({ key: 'scope', reason: m('queryScopeRequired') });
-  if (applying || pendingDefault) reasons.push({ key: 'commit', reason: m('queryApplying') });
+  if (isQueryApplying(platform)) reasons.push({ key: 'commit', reason: m('queryApplying') });
   const periodInputInvalid = invalidDates?.source === source;
   if (periodInputInvalid) reasons.push({ key: 'period-input', reason: m('queryInvalidPeriodInput') });
   if (editError) reasons.push({ key: 'edit', reason: editError });

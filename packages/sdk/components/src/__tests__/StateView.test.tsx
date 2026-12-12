@@ -77,15 +77,15 @@ describe('grouped outcome notices (#3068)', () => {
   });
 
   it.each([
-    ['error', '서버 오류', 'too_large', '조회 과대'],
-    ['timeout', '시간 초과', 'forbidden', '권한 없음'],
-  ] as const)('keeps %s failure wording when a refusal group shares the page', (failure, failureLabel, refusal, refusalLabel) => {
+    ['error', '불러오지 못함', '서버 오류', 'too_large', '조회 과대'],
+    ['timeout', '불러오지 못함(시간 초과)', '시간 초과', 'forbidden', '권한 없음'],
+  ] as const)('keeps %s failure wording when a refusal group shares the page', (failure, singleBannerNotice, failureLabel, refusal, refusalLabel) => {
     const page = (showRefusal: boolean) => <I18nProvider><OutcomeScope><OutcomeBanners compact />
       {widget('지표', failure)}{widget('추세', failure)}
       {showRefusal && <>{widget('집계', refusal)}{widget('표', refusal)}</>}
     </OutcomeScope></I18nProvider>;
     const { rerender } = render(page(false));
-    expect(within(screen.getByRole('group', { name: '지표' })).getByText('불러오지 못함')).toBeVisible();
+    expect(within(screen.getByRole('group', { name: '지표' })).getByText(singleBannerNotice)).toBeVisible();
 
     rerender(page(true));
     expect(screen.getAllByRole('group', { name: '위젯 상태 요약' })).toHaveLength(2);

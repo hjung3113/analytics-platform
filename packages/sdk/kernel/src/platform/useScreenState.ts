@@ -436,8 +436,7 @@ export function useScreenState(app: AppValue, source: ScreenSource): { screen: S
 
   const waitingForSavedView = stage === 'held' || stage === 'deciding';
   const defaultPeriod = defaultQueryPeriod(route?.menu ?? null, defaultRangeTo);
-  const scopeChosen = !routeMenu?.requiresScope || global.scopeId !== null;
-  const autoApplyingDefault = scopeChosen && stage !== 'closed' && stage !== 'pane' && (defaultPeriod !== null || waitingForSavedView);
+  const autoApplyingDefault = stage !== 'closed' && stage !== 'pane' && (defaultPeriod !== null || waitingForSavedView);
   const canAutoApply = stage === 'pane' || stage === 'settled' || stage === 'period';
   const entryKey = entryKeyForStage(stage, key);
   // Chart selections are applied immediately. Keep them out of the editable Apply draft and its history.

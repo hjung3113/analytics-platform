@@ -394,7 +394,7 @@ it('names the recorded source menu in the arrival chip and its return link', asy
   expect(zone().getByRole('link', { name: 'HW Time로 돌아가기 (선택 유지)' })).toHaveAttribute('href', arrival.href);
 });
 
-it.each([['플랫폼 홈', '으로'], ['설문', '으로'], ['목록', '으로'], ['파일', '로'], ['화면', '으로'], ['개요', '로'], ['SDK 2', '로']])(
+it.each([['플랫폼 홈', '으로'], ['플랫폼 홈'.normalize('NFD'), '으로'], ['설문', '으로'], ['목록', '으로'], ['파일', '로'], ['화면', '으로'], ['개요', '로'], ['SDK 2', '로']])(
   'adds %s the directional particle %s in a named return link', async (name, particle) => {
     const arrival = { href: '/?v=1&equip=E2', origin: { menuLabel: { ko: name, en: name } } };
     await mountSelections('', undefined, undefined, content => {

@@ -277,9 +277,10 @@ it.each([
     <QueryView query={failure} panel={{ ...panel, title: '오류 추세' }}>{data => data}</QueryView>
   </OutcomeScope></I18nProvider>);
   const failurePanel = within(screen.getByRole('region', { name: '오류 지표' }));
-  const failureButton = failurePanel.getByRole('button', { name: '불러오지 못함' });
+  const failureNotice = '불러오지 못함(서버 오류)';
+  const failureButton = failurePanel.getByRole('button', { name: failureNotice });
   expect(failureButton.querySelector('svg')).toHaveClass('text-text-danger');
-  expect(failurePanel.getByRole('group', { name: '오류 지표' })).toHaveTextContent('불러오지 못함');
+  expect(failurePanel.getByRole('group', { name: '오류 지표' })).toHaveTextContent(failureNotice);
   expect(failurePanel.queryByRole('alert')).toBeNull();
 
   const refusalPanel = within(screen.getByRole('region', { name: '추세' }));

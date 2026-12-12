@@ -1,6 +1,6 @@
 import { AnalysisSectionContext } from './archetypes/AnalysisSectionContext';
 import { useInQueryPanel, useInWorkspacePanel } from './workspace/panelContext';
-import { useOutcomeBannerCount, useSharedOutcomeNotice } from './filters/OutcomeScope';
+import { useGroupedFailureNotice, useSharedOutcomeNotice } from './filters/OutcomeScope';
 import { useQueryBarStatus, useRequestContextEditor } from './filters/QueryBarStatus';
 import { useOutcomeRecovery } from './state/OutcomeActions';
 import { QueryRefreshNotice } from './state/QueryRefreshNotice';
@@ -67,14 +67,8 @@ function GroupedStateMessage({ action, correlationId, detail, bannerId, statusLa
   const { t } = useI18n();
   const nameId = useId();
   const panel = useInQueryPanel();
-  // Refusals and empty results name their banner's status. Failures only add the status when several banners exist.
-  const several = useOutcomeBannerCount() > 1;
-  let notice: string;
-  if (outcomeKind === 'failure') {
-    notice = several && statusLabel ? t('sharedOutcomeNoticeFailedFor', { status: statusLabel }) : t('sharedOutcomeNoticeFailed');
-  } else {
-    notice = statusLabel ? t('sharedOutcomeNoticeFor', { status: statusLabel }) : t('sharedOutcomeNotice');
-  }
+  const failureNotice = useGroupedFailureNotice(outcomeKind, statusLabel);
+  const notice = failureNotice ?? (statusLabel ? t('sharedOutcomeNoticeFor', { status: statusLabel }) : t('sharedOutcomeNotice'));
   return <div data-widget-state role="group" aria-labelledby={widgetName && !hideWidgetName ? nameId : undefined} aria-label={hideWidgetName ? widgetName : undefined} aria-describedby={bannerId} className={cn('min-w-0 p-3 text-text-secondary', !panel && 'rounded-md bg-surface-sunken')}>
     {widgetName && !hideWidgetName && <p id={nameId} className="mb-1.5 text-sm font-semibold">{widgetName}</p>}
     <p className="text-xs leading-4">{notice}</p>
