@@ -31,9 +31,10 @@ describe.skipIf(!runIntegration)('permission request status CHECK', () => {
          from pg_catalog.pg_constraint c
         where c.conrelid = 'permission.permission_requests'::regclass
           and c.contype = 'c'
-          and (select a.attnum
-                 from pg_catalog.pg_attribute a
-                where a.attrelid = c.conrelid and a.attname = 'status' and not a.attisdropped) = any(c.conkey)`,
+          and (0 = any(c.conkey)
+               or (select a.attnum
+                     from pg_catalog.pg_attribute a
+                    where a.attrelid = c.conrelid and a.attname = 'status' and not a.attisdropped) = any(c.conkey))`,
     );
     const names = rows.map(({ conname }) => conname);
     expect(names, `Expected one CHECK referencing permission.permission_requests.status. ${guidance}`).toHaveLength(1);
