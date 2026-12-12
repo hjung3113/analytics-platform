@@ -42,6 +42,7 @@ const {
       isSuccess?: boolean;
       error?: unknown;
       dataUpdatedAt?: number;
+      readStartedAt?: number;
       errorUpdatedAt?: number;
     } => ({
       data: undefined,
@@ -459,7 +460,7 @@ describe('/surveys/:surveyId/results route', () => {
     await router.navigate({ to: '/surveys/$surveyId/results', params: { surveyId } });
 
     expect(await screen.findByText('설문 결과를 찾을 수 없습니다.')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: '다시 시도' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '다시 시도' })).toBeInTheDocument();
   });
 
   it('keeps permission denied distinct from a failed results read', async () => {
@@ -481,7 +482,9 @@ describe('/surveys/:surveyId/results route', () => {
     expect(deniedHeading.closest('[aria-live="polite"]')).toBeInTheDocument();
     expect(deniedHeading.closest('[data-state="denied"]')).toHaveClass('max-w-lg');
     expect(screen.queryByText('설문 결과를 찾을 수 없습니다.')).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: '다시 시도' })).not.toBeInTheDocument();
+    const retry = screen.getByRole('button', { name: '다시 시도' });
+    expect(retry).toBeInTheDocument();
+    expect(deniedHeading.closest('[data-state="denied"]')).not.toContainElement(retry);
   });
 
   it.each([
@@ -1109,7 +1112,7 @@ describe('/surveys/:surveyId/results route', () => {
       isLoading: false,
       isError: false,
       isSuccess: true,
-      dataUpdatedAt: 3000,
+      readStartedAt: 2500,
     });
     useOutcomeFollowUp.mockReturnValue({
       data: holderFollowUpData(),
@@ -1129,7 +1132,7 @@ describe('/surveys/:surveyId/results route', () => {
       isLoading: false,
       isError: false,
       isSuccess: true,
-      dataUpdatedAt: 3000,
+      readStartedAt: 2500,
     });
     await remountResultsRoute();
 
@@ -1182,7 +1185,7 @@ describe('/surveys/:surveyId/results route', () => {
       isLoading: false,
       isError: false,
       isSuccess: true,
-      dataUpdatedAt: 3000,
+      readStartedAt: 2500,
     });
     useOutcomeFollowUp.mockReturnValue({
       data: holderFollowUpData(),

@@ -1953,6 +1953,37 @@ describe.skipIf(!runIntegration)('POST /survey-responses/:id/create-finding (#18
     expect(audits.rows).toEqual([]);
   });
 
+  it('shows unprotected aggregate counts and refuses an approved excerpt attachment below threshold', async () => {
+    const source = await seed('open', false);
+    const approval = await migrateHandle.pool.query<{ id: string }>(
+      `insert into survey.survey_response_excerpt_approvals (workspace_id,survey_id,response_id,question_id,redacted_excerpt,approved_by)
+       values ($1,$2,$3,$4,$5,$6) returning id`,
+      [WORKSPACE_ID, source.surveyId, source.responseId, source.questionId, APPROVED, adminId],
+    );
+    const result = await app.inject({
+      method: 'GET',
+      url: `/surveys/${source.surveyId}/results`,
+      headers: { cookie: `${SESSION_COOKIE_NAME}=${adminCookie}` },
+    });
+    expect(result.statusCode).toBe(200);
+    expect(surveyResultDtoSchema.parse(result.json())).toMatchObject({
+      response_state: 'visible',
+      questions: [{ answer_count: 1, excerpts: [], excerpts_suppressed: true }],
+    });
+    expect(result.body).not.toContain(APPROVED);
+
+    const target = await attachmentTarget(source.msId);
+    const before = await attachmentResidue(target.id, adminId);
+    const rejected = await attach(adminCookie, target.id, {
+      approved_excerpt_id: approval.rows[0]?.id,
+    });
+    expect(rejected.statusCode).toBe(422);
+    expect(rejected.json()).toMatchObject({
+      detail: { fields: [{ path: ['approved_excerpt_id'], code: 'invalid' }] },
+    });
+    expect(await attachmentResidue(target.id, adminId)).toEqual(before);
+  });
+
   it('#1109 a source-granted Developer still needs an independent target-system grant', async () => {
     const source = await safeAttachmentSource();
     const otherSystem = await insertMsDirectly(

@@ -4,14 +4,14 @@ import type { ApiError } from '../../../lib/api/types';
 import { invalidateRecovery } from '../../../lib/query/recovery';
 import {
   type OutcomeFollowUpMarkedResult,
-  type OutcomeFollowUpReadDto,
   type OutcomeFollowUpReopenedResult,
   outcomeFollowUpMarkedResultSchema,
   outcomeFollowUpReadDtoSchema,
   outcomeFollowUpReopenedResultSchema,
 } from '@ap/feature-shared';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { surveyKeys } from './useSurveys';
+import { unwrapSurveyRead, useTrackedSurveyRead } from '../policy/resultsReadDenial';
 
 interface OutcomeFollowUpDecisionVariables {
   responseId: string;
@@ -31,7 +31,7 @@ function invalidateOutcomeFollowUp(
 }
 
 export function useOutcomeFollowUp(surveyId: string, enabled = true) {
-  return useQuery<OutcomeFollowUpReadDto>({
+  return unwrapSurveyRead(useTrackedSurveyRead(surveyId, {
     queryKey: surveyKeys.outcomeFollowUp(surveyId),
     queryFn: async ({ signal }) =>
       (
@@ -46,7 +46,7 @@ export function useOutcomeFollowUp(surveyId: string, enabled = true) {
     retry: false,
     staleTime: 60_000,
     refetchOnWindowFocus: false,
-  });
+  }));
 }
 
 export function useMarkOutcomeFollowUpNoAction(surveyId: string) {
