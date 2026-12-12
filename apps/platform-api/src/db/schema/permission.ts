@@ -209,6 +209,7 @@ export const permissionRequests = permissionSchema.table(
     returnRouteIntent: text('return_route_intent'),
     revision: integer('revision').notNull().default(1),
     // The status CHECK is owned by migration 0058, outside Drizzle's snapshot.
+    // See modules/permissions/__tests__/permission-request-status-check.integration.test.ts.
     status: text('status', { enum: PERMISSION_REQUEST_STATUSES }).notNull(),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
