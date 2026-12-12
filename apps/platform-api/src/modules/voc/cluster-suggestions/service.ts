@@ -4,8 +4,10 @@ import type {
   VocClusterSuggestionItem,
   VocClusterSuggestionsResponse,
 } from '@ap/feature-shared';
+import type { VocClusterSuggestionState } from '@ap/feature-shared/enums';
 import { sql } from 'drizzle-orm';
 import type { Db } from '../../../db/client.js';
+import { stateLiteral } from '../../../db/schema/check-values.js';
 import { lockRecoveryCommand } from '../../../db/recovery-command-lock.js';
 import type { Tx } from '../../../db/tx.js';
 import { HttpError } from '../../../lib/errors.js';
@@ -236,7 +238,7 @@ export function createVocClusterSuggestionsService(deps: SuggestionDeps) {
         if (action === 'discard') {
           if (row.state === 'pending') {
             const updated = await tx.execute<SuggestionRow>(sql`UPDATE voc.voc_cluster_suggestions
-              SET state = 'discarded', discarded_by_actor_id = ${args.actor.actor_id}, discarded_at = clock_timestamp(),
+              SET state = ${stateLiteral<VocClusterSuggestionState>('discarded')}, discarded_by_actor_id = ${args.actor.actor_id}, discarded_at = clock_timestamp(),
                 revision = revision + 1 WHERE id = ${row.id} RETURNING *`);
             Object.assign(row, updated.rows[0]);
             await audit(tx, args.actor, row, 'discarded');
@@ -304,7 +306,7 @@ export function createVocClusterSuggestionsService(deps: SuggestionDeps) {
               input: { status: 'confirmed' },
             });
             const updated =
-              await tx.execute<SuggestionRow>(sql`UPDATE voc.voc_cluster_suggestions SET state = 'confirmed',
+              await tx.execute<SuggestionRow>(sql`UPDATE voc.voc_cluster_suggestions SET state = ${stateLiteral<VocClusterSuggestionState>('confirmed')},
               voc_cluster_id = ${clusterId}, confirmed_by_actor_id = ${args.actor.actor_id}, confirmed_at = now(),
               revision = revision + 1 WHERE id = ${row.id} RETURNING *`);
             Object.assign(row, updated.rows[0]);
@@ -315,7 +317,7 @@ export function createVocClusterSuggestionsService(deps: SuggestionDeps) {
             if (row.state === 'discarded') {
               if (pending.length >= SUGGESTION_PENDING_CAP) return stale(row);
               const updated =
-                await tx.execute<SuggestionRow>(sql`UPDATE voc.voc_cluster_suggestions SET state = 'pending',
+                await tx.execute<SuggestionRow>(sql`UPDATE voc.voc_cluster_suggestions SET state = ${stateLiteral<VocClusterSuggestionState>('pending')},
                 discarded_by_actor_id = NULL, discarded_at = NULL, revision = revision + 1 WHERE id = ${row.id} RETURNING *`);
               Object.assign(row, updated.rows[0]);
               await audit(tx, args.actor, row, 'restored');

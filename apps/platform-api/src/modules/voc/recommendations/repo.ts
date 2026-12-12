@@ -4,10 +4,11 @@
 // suppression key: the similarity read model (FO ADR-0034 D5/D6, computed on
 // read) and the durable decision table (FO ADR-0034 D3).
 
-import type { ReporterFacingStatus, VocSeverity } from '@ap/feature-shared/enums';
+import type { ReporterFacingStatus, VocRecommendationState, VocSeverity } from '@ap/feature-shared/enums';
 import { sql } from 'drizzle-orm';
 
 import type { Db } from '../../../db/client.js';
+import { stateLiteral } from '../../../db/schema/check-values.js';
 import type { Tx } from '../../../db/tx.js';
 import { type Scope, similarVocVisibilityPredicate } from '../authorization.js';
 
@@ -117,7 +118,7 @@ export async function selectVocRecommendations(
             WHERE d.source_voc_id = ${sourceVocId}
               AND d.candidate_voc_id = candidates.id
               AND d.embedding_version = ${embeddingVersion}
-              AND (d.state = 'confirmed' OR d.scope_key = candidates.scope_key)
+              AND (d.state = ${stateLiteral<VocRecommendationState>('confirmed')} OR d.scope_key = candidates.scope_key)
          )
     )
     SELECT id, display_id, title, severity, reporter_facing_status,
@@ -218,7 +219,7 @@ export async function insertRecommendationDismissal(
       (workspace_id, source_voc_id, candidate_voc_id, embedding_version, state, scope_key, decided_by)
     VALUES
       (${args.workspaceId}, ${args.sourceVocId}, ${args.candidateVocId},
-       ${args.embeddingVersion}, 'dismissed', ${args.scopeKey}, ${args.actorId})
+       ${args.embeddingVersion}, ${stateLiteral<VocRecommendationState>('dismissed')}, ${args.scopeKey}, ${args.actorId})
     ON CONFLICT ON CONSTRAINT voc_recommendation_decisions_pair_scope_version_uq
     DO NOTHING
   `);
@@ -249,10 +250,10 @@ export async function upsertRecommendationConfirmation(
        cluster_id, decided_by)
     VALUES
       (${args.workspaceId}, ${args.sourceVocId}, ${args.candidateVocId},
-       ${args.embeddingVersion}, 'confirmed', ${args.scopeKey}, ${args.clusterId}, ${args.actorId})
+       ${args.embeddingVersion}, ${stateLiteral<VocRecommendationState>('confirmed')}, ${args.scopeKey}, ${args.clusterId}, ${args.actorId})
     ON CONFLICT ON CONSTRAINT voc_recommendation_decisions_pair_scope_version_uq
     DO UPDATE SET
-      state = 'confirmed',
+      state = ${stateLiteral<VocRecommendationState>('confirmed')},
       cluster_id = excluded.cluster_id,
       decided_by = excluded.decided_by,
       decided_at = now()
