@@ -51,7 +51,13 @@ import { permissionRequestProgress } from '../lib/api/permission-request-progres
 import { permissionScopeCandidatesKey, usePermissionScopeCandidates } from '../lib/api/permission-scope-candidates';
 import { ApiError } from '../lib/api/types';
 import { FeatureTimestamp } from './FeatureTimestamp';
-import { PermissionScopeTargetFields, evaluateScopeTarget } from './PermissionScopeTargetFields';
+import {
+  PermissionScopeCandidatesStatus,
+  PermissionScopeTargetFields,
+  type ScopeTargetState,
+  evaluateScopeCandidates,
+  evaluateScopeTarget,
+} from './PermissionScopeTargetFields';
 import { permissionCardExitAction } from './permission-card-actions';
 import { PERMISSION_REQUEST_FLOW_COPY, PERMISSION_REQUESTS_PAGE_COPY } from '../lib/copy/permission-requests';
 import { getCapabilityDisplayLabel } from '../lib/copy/capabilities';
@@ -427,13 +433,19 @@ function RequestAccessDialog(props: RequestAccessButtonProps) {
   }, [tracksEligibility, submitted]);
   const needsScopeCandidates = Boolean(open && scopeTarget);
   const scopeCandidates = usePermissionScopeCandidates(needsScopeCandidates);
-  const scopeTargetState = needsScopeCandidates && scopeTarget && scopeKind !== ''
-    ? evaluateScopeTarget(
+  const scopeReadState = needsScopeCandidates ? evaluateScopeCandidates(scopeCandidates) : null;
+  let scopeTargetState: ScopeTargetState | null = null;
+  if (scopeReadState !== null) {
+    if (scopeReadState.kind !== 'ready') {
+      scopeTargetState = scopeReadState;
+    } else if (scopeTarget && scopeKind !== '') {
+      scopeTargetState = evaluateScopeTarget(
         scopeCandidates,
         { kind: scopeKind, site: scopeTarget.site, room: scopeKind === 'site_room' ? scopeRoom : '' },
         'request',
-      )
-    : null;
+      );
+    }
+  }
   let scopeHoldReason: string | undefined;
   if (scopeTargetState !== null && scopeTargetState.kind !== 'ready') {
     if (scopeTargetState.kind === 'missing-room' && !exactTarget && scopeRoom === '') {
@@ -444,13 +456,44 @@ function RequestAccessDialog(props: RequestAccessButtonProps) {
       scopeHoldReason = scopeTargetState.notice;
     }
   }
+  const scopeStatusId = `${holdId}-scope-status`;
+  const inlineScopeReadStatus = scopeReadState !== null && scopeReadState.kind !== 'ready';
   const actionHeld = holdReason !== undefined || (tracksEligibility && mutation.isPending);
   const holdDescription = holdReason === undefined ? undefined : holdId;
   const holdNotice = holdReason !== undefined ? <p id={holdId} role="status">{holdReason}</p> : null;
   const effectiveHoldReason = holdReason ?? scopeHoldReason;
   const submitHeld = effectiveHoldReason !== undefined || (tracksEligibility && mutation.isPending);
-  const submitHoldDescription = effectiveHoldReason === undefined ? undefined : holdId;
-  const submitHoldNotice = effectiveHoldReason !== undefined ? <p id={holdId} role="status">{effectiveHoldReason}</p> : null;
+  let submitHoldDescription: string | undefined;
+  if (holdReason !== undefined) {
+    submitHoldDescription = holdId;
+  } else if (inlineScopeReadStatus) {
+    submitHoldDescription = scopeStatusId;
+  } else if (effectiveHoldReason !== undefined) {
+    submitHoldDescription = holdId;
+  }
+  const showBottomHoldNotice =
+    effectiveHoldReason !== undefined && (holdReason !== undefined || !inlineScopeReadStatus);
+  const submitHoldNotice = showBottomHoldNotice ? <p id={holdId} role="status">{effectiveHoldReason}</p> : null;
+  let scopeFields: ReactNode = null;
+  if (inlineScopeReadStatus) {
+    scopeFields = (
+      <PermissionScopeCandidatesStatus id={scopeStatusId} candidates={scopeCandidates} />
+    );
+  } else if (scopeTarget && !exactTarget && scopeKind === 'site_room') {
+    scopeFields = (
+      <PermissionScopeTargetFields
+        idPrefix="permission-request-scope"
+        mode="request"
+        showSite={false}
+        disabled={mutation.isPending}
+        draft={{ kind: 'site_room', site: scopeTarget.site, room: scopeRoom }}
+        onChange={(next) => {
+          setScopeRoom(next.room);
+          setErrorMessage(null);
+        }}
+      />
+    );
+  }
 
   const dialog = (
       <Dialog open={open} onOpenChange={(next) => (next ? setOpen(true) : closeDialog())}>
@@ -558,6 +601,7 @@ function RequestAccessDialog(props: RequestAccessButtonProps) {
                 onSubmit={(event) => {
                   event.preventDefault();
                   if (submitHeld || mutation.isPending) return;
+                  if (scopeReadState && scopeReadState.kind !== 'ready') return;
                   if (scopeTarget && scopeKind === '') {
                     setErrorMessage(PERMISSION_SCOPE_COPY.kindMissing);
                     return;
@@ -634,19 +678,7 @@ function RequestAccessDialog(props: RequestAccessButtonProps) {
                         </SelectContent>
                       </Select>
                     </div>}
-                    {!exactTarget && scopeKind === 'site_room' ? (
-                      <PermissionScopeTargetFields
-                        idPrefix="permission-request-scope"
-                        mode="request"
-                        showSite={false}
-                        disabled={mutation.isPending}
-                        draft={{ kind: 'site_room', site: scopeTarget.site, room: scopeRoom }}
-                        onChange={(next) => {
-                          setScopeRoom(next.room);
-                          setErrorMessage(null);
-                        }}
-                      />
-                    ) : null}
+                    {scopeFields}
                   </>
                 ) : (
                   <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-2 rounded-md border border-border-subtle bg-surface-card p-3 text-sm">

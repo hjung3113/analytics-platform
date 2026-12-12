@@ -1,5 +1,5 @@
 import type { EntityLinkDto } from '@ap/feature-shared';
-import { render, screen } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -390,8 +390,20 @@ describe('<LinkedEntityTrailSection>', () => {
       for (const label of ['운영자 전용 Finding', '개선 요청 A', '개선 요청 B', '운영자 전용 Task']) {
         expect(screen.getAllByText(label)).toHaveLength(1);
       }
-      expect(screen.getByRole('region', { name: 'REQ-1042A → TASK-42' })).toBeInTheDocument();
-      expect(screen.getByRole('region', { name: 'REQ-1042B → TASK-42' })).toBeInTheDocument();
+      const regionA = screen.getByRole('region', { name: 'REQ-1042A에서 TASK-42에 연결됨' });
+      const regionB = screen.getByRole('region', { name: 'REQ-1042B에서 TASK-42에 연결됨' });
+      const primaryRegion = reversed ? regionB : regionA;
+      const convergingRegion = reversed ? regionA : regionB;
+
+      // The single Task node carries the visible identifier the converging reference points to.
+      expect(within(primaryRegion).getByText('운영자 전용 Task')).toBeInTheDocument();
+      expect(within(primaryRegion).getByText('TASK-42 · in_progress')).toBeInTheDocument();
+      expect(within(primaryRegion).queryByText('TASK-42에 연결됨')).not.toBeInTheDocument();
+
+      // The converging branch names the same visible Task identifier with explicit localized relationship text.
+      expect(within(convergingRegion).getByText('TASK-42에 연결됨')).toBeInTheDocument();
+      expect(within(convergingRegion).queryByText('운영자 전용 Task')).not.toBeInTheDocument();
+      expect(within(convergingRegion).queryByText('→ TASK-42')).not.toBeInTheDocument();
     },
   );
 });

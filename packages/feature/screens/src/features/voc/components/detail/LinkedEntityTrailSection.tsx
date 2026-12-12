@@ -379,36 +379,46 @@ function FollowUpTrail({
     const { kind, handler } = target;
     const open = kind && handler && (canOpen?.(kind, summary.id) ?? true) ? handler : undefined;
     const title = summary.type === 'task_request' ? summary.requested_outcome : summary.title;
+    const meta = ((): string => {
+      switch (summary.type) {
+        case 'finding':
+          return summary.display_id;
+        case 'task': {
+          const status = TASK_STATUS_LABELS[summary.status as TaskStatus] ?? summary.status;
+          return `${summary.display_id} · ${status}`;
+        }
+        case 'task_request':
+          return TASK_REQUEST_STATUS_LABELS[summary.status as TaskRequestStatus] ?? summary.status;
+        case 'survey':
+        case 'voc_cluster':
+          return summary.status;
+        default: {
+          const exhaustive: never = summary;
+          return exhaustive;
+        }
+      }
+    })();
     return {
       type: summary.type === 'voc_cluster' ? 'cluster' : summary.type,
       id: summary.id,
       display_id: summary.display_id,
       title,
-      meta:
-        summary.type === 'finding'
-          ? summary.display_id
-          : summary.type === 'task'
-            ? (TASK_STATUS_LABELS[summary.status as TaskStatus] ?? summary.status)
-            : summary.type === 'task_request'
-              ? (TASK_REQUEST_STATUS_LABELS[summary.status as TaskRequestStatus] ?? summary.status)
-              : summary.status,
+      meta,
       ...(open ? { onNavigate: () => open(summary.id) } : {}),
     };
   }
   const allowedBranches = buildAllowedTrailBranches(trail.links.filter((l): l is Extract<EntityLinkDto, { visibility_state: 'allowed' }> => l.visibility_state === 'allowed'));
   const renderBranch = (b: TrailBranch): React.ReactElement => {
-    const chainLabel = b.chain.map((s) => s.display_id).join(' → ');
-    const sectionLabel =
-      b.convergesTo.length > 0
-        ? `${chainLabel} → ${b.convergesTo.map((s) => s.display_id).join(', ')}`
-        : chainLabel;
+    const chainIds = b.chain.map((s) => s.display_id);
+    const targetIds = b.convergesTo.map((s) => s.display_id);
+    const sectionLabel = VOC_FOLLOW_UP_COPY.trailBranchRegion(chainIds, targetIds);
     return (
       <div key={b.chain.map(entityKey).join('>')} className="flex flex-col gap-2">
         <section aria-label={sectionLabel}>
           <LinkedEntityTrail iconTone="quiet" nodes={b.chain.map(node)} />
-          {b.convergesTo.length > 0 && (
+          {targetIds.length > 0 && (
             <p className="mt-1 text-xs text-text-muted">
-              {`→ ${b.convergesTo.map((s) => s.display_id).join(', ')}`}
+              {VOC_FOLLOW_UP_COPY.linkedTo(targetIds.join(', '))}
             </p>
           )}
         </section>
