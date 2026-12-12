@@ -1,3 +1,4 @@
+import { MissingModelRegistration } from './MissingModelRegistration';
 import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type SyntheticEvent } from 'react';
 import { EmbeddedPane, AuditTimeline, DataTrustIndicator, PageKeyWarning, PersonPicker, usePageKeyRules, DetailDrawer, PlatformDataTable, PlatformPage, HeaderOverflowItem } from '@ap/components';
 import { PeopleNamesScope, PlatformLink, formatText, useEndpointRefreshEpoch, useI18n, useMessages, usePlatform, useScopeValidationId, useTimeNotation, type PageProps } from '@ap/kernel';
@@ -220,6 +221,6 @@ export default function LifecyclePage({ params = {} }: PageProps) {
       search: searchPeople,
       initialOptions: ownerCandidates,
       initialOptionsLabel: tx(lifecycleMessages.ownerCandidates),
-    } : undefined} /> : <ModelsScreen {...props} title={tx(lifecycleMessages.models)} />}
+    } : undefined} /> : <ModelsScreen {...props} emptySearchAction={<MissingModelRegistration />} title={tx(lifecycleMessages.models)} />}
   </PeopleNamesScope></IssueCommentScope></div></ReplacedScreen.Provider></MenuQueryHost>;
 }

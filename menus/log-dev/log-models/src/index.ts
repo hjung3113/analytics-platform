@@ -9,6 +9,8 @@ import type { MenuEntry } from '@ap/kernel';
 import { ModelHierarchySource, modelHierarchyCurrentNode, modelHierarchyIcon } from './hierarchy';
 import { lifecycleMessages } from './messages';
 
+const EmptySearchAction = lazy(() => import('./pages/MissingModelRegistration').then(module => ({ default: module.MissingModelRegistration })));
+
 const roundPageKeys = ['node', 'tab', 'page', 'requestsPage', 'rulesPage', 'request', 'attempt', 'result', 'required', 'sort', 'rule', 'issue', 'view', 'sourceTab', 'sourceFocus', 'sourceDrawer', 'sourceLogType', 'sourceModule', 'sourceEvent', 'sourceContextKey', 'sourceContextValue', 'sourceText', 'diagnostic', 'diagnosticRule', 'vfItem'] as const;
 
 export const manifests: MenuEntry[] = [
@@ -17,7 +19,7 @@ export const manifests: MenuEntry[] = [
     description: lifecycleMessages.startBoardDescription,
     path: '/log/start-board', icon: LayoutDashboard, permission: 'platform:view', requiresScope: false, pageType: 'overview',
     context: contextCapabilities(), features: NO_FEATURES, pageKeys: [],
-    linkTargets: { optional: ['log-my-queue'] },
+    linkTargets: { optional: ['log-my-queue', 'log-models'] },
     component: lazy(() => import('./pages/StartBoardPage')),
   },
   {
@@ -26,7 +28,7 @@ export const manifests: MenuEntry[] = [
     path: '/log/models', icon: Cpu, permission: 'platform:view', requiresScope: false, pageType: 'management',
     context: contextCapabilities(), features: NO_FEATURES, pageKeys: ['register', 'q', 'stage', 'validation', 'vendorId', 'processId', 'modelId', 'active', 'page', 'sort'],
     linkTargets: { optional: ['log-knowledge-catalog'] },
-    navTree: { label: { ko: '모델 계층', en: 'Model hierarchy' }, mode: 'tree', Source: ModelHierarchySource, levelIcon: modelHierarchyIcon, currentNodeId: modelHierarchyCurrentNode },
+    navTree: { label: { ko: '모델 계층', en: 'Model hierarchy' }, mode: 'tree', Source: ModelHierarchySource, EmptySearchAction, levelIcon: modelHierarchyIcon, currentNodeId: modelHierarchyCurrentNode },
     component: lazy(() => import('./pages/LifecyclePage')),
   },
   {

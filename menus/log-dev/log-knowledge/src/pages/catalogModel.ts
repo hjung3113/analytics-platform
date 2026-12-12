@@ -3,7 +3,7 @@
  * field-error code, the impact sentence of a deactivation and the links between tabs. No React here, so the rules are
  * unit-tested without a DOM.
  */
-import { encodeFilterParams, type ColumnFilter, type FieldError, type Text } from '@ap/contracts';
+import { encodeFilterParams, type ApiResponse, type PageResult, type ColumnFilter, type FieldError, type Text } from '@ap/contracts';
 import type { Lang } from '@ap/kernel';
 import { catalogMessages } from '../messages';
 import type { ModelRow, ProcessRow, SoftwareRow, VendorRow } from '../endpoints';
@@ -92,4 +92,11 @@ export function failureText(outcome: string, lang: Lang = 'ko'): string {
   if (outcome === 'not_found') return catalogMessages.notFound[lang];
   if (outcome === 'invalid') return catalogMessages.invalid[lang];
   return catalogMessages.couldNotSaveRetry[lang];
+}
+
+/** Catalog reads preserve the page envelope on zero matches. Show that as an empty search in the table. */
+export function modelSearchResult<T extends PageResult<unknown>>(response: ApiResponse<T>, searching: boolean): ApiResponse<T> {
+  return searching && response.outcome === 'ok' && response.data?.total === 0 && response.data.rows.length === 0
+    ? { ...response, outcome: 'empty' }
+    : response;
 }

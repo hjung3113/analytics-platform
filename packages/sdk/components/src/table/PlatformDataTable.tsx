@@ -233,6 +233,8 @@ type TableBaseProps<T> = {
   fill?: boolean;
   /** The empty result's action. Absent: while column filters are applied the table offers `조건 초기화` (clears them); with none applied there is no button. A passed node replaces that default. */
   emptyAction?: ReactNode;
+  /** Extra empty-result recovery alongside the existing default or custom action. */
+  additionalEmptyAction?: ReactNode;
   /**
    * The read's own sentence for an answered zero-row result (for example «등록된 지표가 없습니다.»).
    * It replaces the generic title and body, drops the folded trace and keeps the result out of a shared banner.
@@ -654,7 +656,8 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
     const reset = tableContext.commitScope() !== 'none';
     if (!grid || showOutcome) cellNavigation.reconcileFocus({ reset });
   });
-  const outcomeContent = showOutcome ? <div ref={pager.outcome} onFocus={pager.onOutcomeFocus} onBlur={pager.onOutcomeBlur} className={cn('p-3', !grid && 'border-t border-border-subtle')}><OutcomeContent response={shown} onRetry={retry} emptyText={emptyText} emptyBody={p.emptyBody} emptyAction={p.emptyAction ?? (effectiveFilters.length > 0 ? <Button type="button" size="sm" variant="secondary" onClick={() => { columnFilters.clear(); droppedNote.reset(); }}>{t('clearConditions')}</Button> : undefined)} grouped={groupedOutcome} bannerId={outcomeBannerId} busy={loading} compact={groupedOutcome || undefined} widgetName={p.ariaLabel} hideWidgetName>{() => null}</OutcomeContent></div> : null;
+  const emptyAction = p.emptyAction ?? (effectiveFilters.length > 0 ? <Button type="button" size="sm" variant="secondary" onClick={() => { columnFilters.clear(); droppedNote.reset(); }}>{t('clearConditions')}</Button> : undefined);
+  const outcomeContent = showOutcome ? <div ref={pager.outcome} onFocus={pager.onOutcomeFocus} onBlur={pager.onOutcomeBlur} className={cn('p-3', !grid && 'border-t border-border-subtle')}><OutcomeContent response={shown} onRetry={retry} emptyText={emptyText} emptyBody={p.emptyBody} emptyAction={p.additionalEmptyAction ? <>{emptyAction}{p.additionalEmptyAction}</> : emptyAction} grouped={groupedOutcome} bannerId={outcomeBannerId} busy={loading} compact={groupedOutcome || undefined} widgetName={p.ariaLabel} hideWidgetName>{() => null}</OutcomeContent></div> : null;
 
   const toolbarSearch = p.search && <ToolbarSearchSizeProvider>{p.search}</ToolbarSearchSizeProvider>;
   const tableSection = <section ref={section} tabIndex={-1} aria-label={p.ariaLabel} aria-describedby={p.subtitle && !p.pageOwnedToolbar ? descriptionId : undefined} onKeyDown={onShortcut} style={sizeVars} data-table-size={tableSize} className={cn('flex flex-col rounded-lg border border-border-subtle bg-surface-card', embedded && 'rounded-none border-0 shadow-none', p.fill && 'min-h-0 max-h-full shrink')}>

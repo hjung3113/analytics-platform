@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
 import { Suspense } from 'react';
 import { cleanup, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
-import { menuPermission, type Permission, type SavedViewStore } from '@ap/contracts';
+import { encodeFilterParams, menuPermission, type Permission, type SavedViewStore } from '@ap/contracts';
 import { I18nProvider, PlatformProvider, usePlatform } from '@ap/kernel';
 import { AppShell } from '@ap/shell';
 import { DetailPanelSlotProvider, useDetailPanelSlotHost } from '@ap/ui';
@@ -273,4 +274,76 @@ it('opens the board and the first queue from the rail while keeping personal rev
   expect(primary().getByRole('link', { name: '로그 검증 결함 큐' })).toBeVisible();
   const recent = within(await screen.findByRole('region', { name: '최근 방문' }));
   expect(await recent.findByRole('link', { name: '최근 방문: ' + personal })).toBeVisible();
+});
+
+const missingRegistration = '찾는 모델이 없으면 새로 등록';
+
+it.each([
+  ['catalog', catalogRoute, true],
+  ['catalog', catalogRoute, false],
+  ['browser', '/log-dev/log-knowledge-models', true],
+  ['browser', '/log-dev/log-knowledge-models', false],
+] as const)('keeps clear conditions alongside registration in %s (%s, allowed %s)', async (_, path, allowed) => {
+  const url = new URLSearchParams({ v: '1', tab: 'model', q: 'SYNTHETIC-NO-MATCH' });
+  for (const filter of encodeFilterParams([{ id: 'active', op: 'in', value: ['true'] }])) url.append('filter', filter);
+  open(`${path}?${url}`, allowed ? undefined : []);
+  const clear = await screen.findByRole('button', { name: '조건 초기화' });
+  if (allowed) {
+    expect(await screen.findByRole('link', { name: missingRegistration })).toHaveAttribute('href', expect.stringContaining('register=new'));
+  } else {
+    const refused = await screen.findByRole('button', { name: missingRegistration });
+    expect(refused).toBeDisabled();
+    expect(refused).toHaveAccessibleDescription(/개발 건 관리 권한/);
+  }
+  fireEvent.click(clear);
+  await waitFor(() => expect(new URLSearchParams(location.search).has('filter')).toBe(false));
+  expect(new URLSearchParams(location.search).get('q')).toBe('SYNTHETIC-NO-MATCH');
+});
+
+it('spaces the live empty Model list status from its registration link', async () => {
+  open('/log-dev/log-models?v=1');
+  fireEvent.change(await screen.findByRole('searchbox'), { target: { value: '  SYNTHETIC-NO-MATCH  ' } });
+  const action = await screen.findByRole('link', { name: missingRegistration });
+  expect(action.parentElement).toHaveClass('gap-2');
+  expect(action.parentElement?.querySelector('[role=status]')).toHaveTextContent(/조건에 맞는 모델이 없습니다/);
+});
+
+it('offers registration after searching the model hierarchy', async () => {
+  open('/log-dev/log-models?v=1', undefined, { shell: true });
+  const rail = await screen.findByRole('button', { name: '로그 개발 프로세스' });
+  if (rail.getAttribute('aria-expanded') === 'false') fireEvent.click(rail);
+  fireEvent.change(await screen.findByPlaceholderText('항목 검색…'), { target: { value: 'SYNTHETIC-NO-MATCH' } });
+  expect(await screen.findByRole('link', { name: missingRegistration })).toHaveAttribute('href', expect.stringContaining('register=new'));
+});
+
+it('offers registration after searching the upload picker', async () => {
+  open('/log-dev/log-start-board?v=1');
+  fireEvent.click(await screen.findByRole('button', { name: '받은 로그 올리기' }));
+  fireEvent.change(await screen.findByRole('searchbox', { name: searchLabel }), { target: { value: 'SYNTHETIC-NO-MATCH' } });
+  fireEvent.click(screen.getByRole('button', { name: '검색' }));
+  expect(await screen.findByRole('link', { name: missingRegistration })).toHaveAttribute('href', expect.stringContaining('register=new'));
+});
+
+async function activateEmptyRegistration(search: HTMLElement) {
+  const user = userEvent.setup();
+  const link = await screen.findByRole('link', { name: missingRegistration });
+  expect(link).toHaveAttribute('href', expect.stringContaining('register=new'));
+  search.focus();
+  await user.tab();
+  expect(link).toHaveFocus();
+  await user.keyboard('{Enter}');
+}
+
+it.each([
+  ['SW owner', `${catalogRoute}?v=1&tab=software&focus=new`],
+  ['Item owner', '/log-dev/log-knowledge-items?v=1&focus=new'],
+])('offers registration from an empty %s model search', async (_, path) => {
+  open(path);
+  fireEvent.click(await screen.findByRole('combobox', { name: /^(모델|소유 대상)/ }));
+  const search = await screen.findByPlaceholderText(/^모델 (검색|코드·이름 검색)$/);
+  fireEvent.change(search, { target: { value: 'SYNTHETIC-NO-MATCH' } });
+  await activateEmptyRegistration(search);
+  const exit = screen.queryByRole('alertdialog', { name: '저장하지 않은 변경이 있습니다' });
+  if (exit) fireEvent.click(within(exit).getByRole('button', { name: '변경 버리고 이동' }));
+  expect(await screen.findByRole('heading', { name: '개발 건 등록' })).toBeVisible();
 });

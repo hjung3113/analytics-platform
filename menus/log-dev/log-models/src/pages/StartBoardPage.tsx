@@ -6,6 +6,7 @@ import { PlatformLink, useI18n, useMenuQuery, usePlatform, useScopeValidationId 
 import { Button, EmptyState, FormField, Input, useImeEnterGuard } from '@ap/ui';
 import { endpointNamed, ITEM_DECIDE, PROJECT_MANAGE, ROUND_MANAGE } from '../endpoints';
 import { lifecycleMessages, startBoardText as text } from '../messages';
+import { MissingModelRegistration } from './MissingModelRegistration';
 import { registrationText } from './registration.messages';
 
 const CATALOG_MANAGE = menuPermission('knowledge:catalog-manage');
@@ -50,6 +51,7 @@ function ModelPicker({ task }: { task: 'register' | 'upload' }) {
     ...(upload ? { filters: [{ id: 'stage', op: 'isNotEmpty' }] } : {}),
   });
   const empty = tx(emptyText[task][page.q ? 'search' : 'all']);
+  const registration = upload && page.q ? <MissingModelRegistration /> : undefined;
   return <Panel title={title}>
     <form className="mb-4" role="search" onKeyDown={ime.onKeyDown} onCompositionStart={ime.onCompositionStart} onCompositionEnd={ime.onCompositionEnd}
       onSubmit={event => { event.preventDefault(); setPage({ q: draft.trim(), index: 0 }); }}>
@@ -57,8 +59,8 @@ function ModelPicker({ task }: { task: 'register' | 'upload' }) {
         {control => <Input {...control} type="search" maxLength={MODEL_SEARCH_MAX_LENGTH} value={draft} onChange={event => setDraft(event.target.value)} />}
       </FormField>
     </form>
-    <QueryView query={result} emptyText={empty} compact>{data => {
-      if (data.rows.length === 0) return <EmptyState title={empty} />;
+    <QueryView query={result} emptyText={empty} emptyAction={registration} compact>{(data, _, { stale }) => {
+      if (data.rows.length === 0) return <EmptyState title={empty} action={!stale && data.total === 0 ? registration : undefined} />;
       return <>
         <ul className="divide-y divide-border-subtle">
           {data.rows.map(row => {
