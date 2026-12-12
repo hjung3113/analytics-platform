@@ -28,6 +28,7 @@ import { useLifecycleNavigate } from './host';
 
 type WorkspaceRoundOptions = {
   mode: 'validate' | 'review';
+  initialView?: 'history' | 'verify';
   round: RoundWorkspace['rounds'][number];
   formatCount(value: number): string;
   gateRequested: boolean;
@@ -154,7 +155,7 @@ export function RoundFrame(props: ScreenProps & { roundId: string; projectId: st
   };
   const returnFocusRef = useRef<HTMLElement | null>(null);
   const workspaceView = props.workspaceRound?.mode === 'validate' ? 'workspace-validation' : 'vf-review';
-  const defaultView = props.workspaceRound ? workspaceView : 'verify';
+  const defaultView = props.workspaceRound ? props.workspaceRound.initialView ?? workspaceView : 'verify';
   const [pageView, setPageView] = usePageValue(props, 'view', defaultView, []);
   const [vfItem, setVfItem] = usePageValue(props, 'vfItem', '', []);
   const pageTab = pageView === 'gate' || (props.workspaceRound && pageView === 'results') ? 'verify' : pageView;

@@ -24,7 +24,9 @@ const panelAddress = {
 type WorkspaceSlots = {
   materials(projectId: string, rows: RoundWorkspace['materials']['rows']): ReactNode;
   materialUpload(projectId: string): ReactNode;
-  logUpload(projectId: string, project: RoundWorkspace['project'] | null): ReactNode;
+  logUpload(projectId: string, project: RoundWorkspace['project'] | null, recovery: {
+    refresh(): void; onHandoffActiveChange(active: boolean): void;
+  }): ReactNode;
   logs(round: RoundWorkspace['rounds'][number]): ReactNode;
   formatCount?(value: number): string;
   previewEvidence?: PreviewWorkspaceEvidence;
@@ -142,6 +144,9 @@ function WorkspaceBody({ data, visible, files, kickoffAction, onKickoffStart, on
   const [selection, setSelection] = useState('');
   const [stageValue, setStageValue] = usePageValue(props, 'stage', '');
   const [gateRound, setGateRound] = useState<string | null>(null);
+  const [recoveringLogs, setRecoveringLogs] = useState(false);
+  const [roundEntry, setRoundEntry] = useState<{ view: 'history' | 'verify'; revision: number }>();
+  const roundPanel = useRef<HTMLElement>(null);
   const view = props.state?.view;
   const reviewView = view === 'vf-review' || view === 'verify' || view === 'gate';
   let selectedStage = stages?.next ?? 'materials';
@@ -158,23 +163,33 @@ function WorkspaceBody({ data, visible, files, kickoffAction, onKickoffStart, on
   const logs = useRef<HTMLElement>(null);
   const selected = rounds.find(round => round.id === selection) ?? rounds[0];
   const round = (id: string, view?: 'history' | 'vf-review' | 'gate') => navigate('round', props.projectId, id, view ? { view } : undefined);
-  function selectStage(stage: WorkspaceStage, options?: { gate: boolean }) {
-    pageMove(props, { ...panelAddress, stage, view: options?.gate ? 'gate' : undefined }, () => {
+  function selectStage(stage: WorkspaceStage, options?: { view: 'gate' | 'history' | 'verify' }) {
+    const view = options?.view;
+    pageMove(props, { ...panelAddress, stage, view }, () => {
       if (stage === 'materials') materials.current?.focus();
       if (stage === 'logs') logs.current?.focus();
+      if (view === 'history' || view === 'verify') roundPanel.current?.focus();
     }, () => {
       setStageValue(stage);
-      setGateRound(options?.gate ? open?.id ?? null : null);
+      setGateRound(view === 'gate' ? open?.id ?? null : null);
+      setRoundEntry(view === 'history' || view === 'verify' ? old => ({ view, revision: (old?.revision ?? 0) + 1 }) : undefined);
     });
+  }
+  function openRoundDetails(id: string, view?: 'gate' | 'history') {
+    if (recoveringLogs && id === open?.id) {
+      selectStage(view === 'gate' ? 'review' : 'validate', { view: view ?? 'verify' });
+    } else {
+      round(id, view);
+    }
   }
   function next(kind: ReturnType<typeof workspaceNext>['kind']) {
     switch (kind) {
       case 'materials': materials.current?.focus(); break;
       case 'logs': setSelection(''); logs.current?.focus(); break;
-      case 'closeRound': if (open) round(open.id, 'history'); break;
+      case 'closeRound': if (open) openRoundDetails(open.id, 'history'); break;
       case 'validate': case 'restart': setRegister(true); break;
       case 'review': selectStage('review'); break;
-      case 'gate': selectStage('review', { gate: true }); break;
+      case 'gate': selectStage('review', { view: 'gate' }); break;
       case 'send': selectStage('send'); break;
     }
   }
@@ -214,15 +229,15 @@ function WorkspaceBody({ data, visible, files, kickoffAction, onKickoffStart, on
       error: kickoffError,
       onStart: startKickoff,
       onRetry: retryKickoff,
-      onOpenRound: (roundId, options) => round(roundId, options?.gate ? 'gate' : undefined),
+      onOpenRound: (roundId, options) => openRoundDetails(roundId, options?.gate ? 'gate' : undefined),
     }} />}
     {panelWorkspace && (selectedStage === 'validate' || selectedStage === 'review') &&
-      <section hidden={!workspace} className="grid min-w-0 gap-3 rounded-md border border-border-subtle bg-surface-card p-4">
+      <section ref={roundPanel} tabIndex={-1} hidden={!workspace} className="grid min-w-0 gap-3 rounded-md border border-border-subtle bg-surface-card p-4">
         <h2 className="text-sm font-semibold">{tx(workspaceText[selectedStage])}</h2>
         {!open && <p className="text-sm text-text-secondary">{tx(workspaceText.noRoundOpenHint)}</p>}
-        {open && <RoundFrame key={`${open.id}:${roundMode}`} {...props} {...(setRoundState ? { setState: setRoundState } : {})} roundId={open.id}
+        {open && <RoundFrame key={`${open.id}:${roundMode}:${roundEntry?.revision ?? 0}`} {...props} {...(setRoundState ? { setState: setRoundState } : {})} roundId={open.id}
           projectQuery={{ status: 'done', data: panelWorkspace.project, retry: () => undefined }}
-          workspaceRound={{ mode: roundMode, round: open, formatCount, suspended: !workspace, gateRequested: gateRound === open.id, onGateClose: () => setGateRound(null), previewEvidence: files?.previewEvidence }} />}
+          workspaceRound={{ mode: roundMode, ...(roundEntry ? { initialView: roundEntry.view } : {}), round: open, formatCount, suspended: !workspace, gateRequested: gateRound === open.id, onGateClose: () => setGateRound(null), previewEvidence: files?.previewEvidence }} />}
       </section>}
     {panelWorkspace && (open || showSend) &&
       <section hidden={!showSend} className="grid min-w-0 gap-3 rounded-md border border-border-subtle bg-surface-card p-4">
@@ -252,9 +267,9 @@ function WorkspaceBody({ data, visible, files, kickoffAction, onKickoffStart, on
         <li key={item.id}><Button variant="outline" size="toolbar" aria-pressed={item.id === selected?.id} onClick={() => setSelection(item.id)}>{tx(projectText.roundSeq(item.seq))}</Button></li>)}</ul>}
       {workspace && <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-sm font-semibold">{selected ? tx(projectText.roundSeq(selected.seq)) : tx(projectText.receivedLogs)}</h2>
-        {selected && <Button variant="link" size="toolbar" onClick={() => round(selected.id)}>{tx(projectText.roundResults)}</Button>}
+        {selected && <Button variant="link" size="toolbar" onClick={() => openRoundDetails(selected.id)}>{tx(projectText.roundResults)}</Button>}
       </div>}
-      {files?.logUpload(props.projectId, project ?? null)}
+      {files?.logUpload(props.projectId, project ?? null, { refresh: onRefresh, onHandoffActiveChange: setRecoveringLogs })}
       {selected && files?.logs(selected)}
     </section>
     {workspace && register && open && <RequestRegister {...props} fixedRound={open} onClose={() => setRegister(false)} />}

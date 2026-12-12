@@ -1,13 +1,14 @@
-import { useActionOutcome } from '@ap/components';
-import { compareNaturalText, formatNumber, ROUND_LOG_MAX_FILES, validRoundLogPreviewParams, type ActionResult, type RoundLogEntryPreview, type RoundWorkspace, type UploadedFile } from '@ap/contracts';
-import { EvidenceExcerptDrawer, EvidenceExcerptText, isClosedProjectStage, ReadView, STATE_TEXT, WriteError, type Presentation } from '@ap/feature-screens/operator-screens/log-lifecycle';
+import { useActionOutcome, type FileAttachBatchDecision, type FileAttachBatchReceipt } from '@ap/components';
+import { compareNaturalText, formatNumber, ROUND_LOG_MAX_FILES, validRoundLogPreviewParams, type ActionResult, type RoundLogEntryPreview, type RoundWorkspace, type Text } from '@ap/contracts';
+import { EvidenceExcerptDrawer, EvidenceExcerptText, isClosedProjectStage, ReadView, STATE_TEXT, type Presentation } from '@ap/feature-screens/operator-screens/log-lifecycle';
 import { useI18n, useMenuAction, useMenuFetch, usePlatform } from '@ap/kernel';
 import { Button, ShortHash, StatusBadge } from '@ap/ui';
 import { Fragment, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { actionNamed, roundLogInspectEndpoint, ROUND_MANAGE } from '../endpoints';
 import { lifecycleApi } from './lifecycleApi';
 import { WorkspaceUpload } from './WorkspaceUpload';
-import { fileRefusalText, workspaceFilesText as text } from './workspace-files.messages';
+import { inspectRoundUploads, roundLogRefusals } from './round-log-handoff';
+import { workspaceFilesText as text } from './workspace-files.messages';
 
 type Round = RoundWorkspace['rounds'][number];
 type FileRow = Round['roundLogFiles']['rows'][number];
@@ -73,62 +74,57 @@ function EntryExcerpt({ ui, roundId, file, line, opener, onClose }: {
   </EvidenceExcerptDrawer>;
 }
 
-export function WorkspaceLogUpload({ projectId, project }: { projectId: string; project: RoundWorkspace['project'] | null }) {
+export function WorkspaceLogUpload({ projectId, project, refresh, onHandoffActiveChange }: {
+  projectId: string; project: RoundWorkspace['project'] | null;
+  refresh(): void; onHandoffActiveChange(active: boolean): void;
+}) {
   const { lang, tx } = useI18n();
   const { can } = usePlatform();
   const open = useMenuAction(actionNamed('roundOpen'));
   const inspect = useMenuFetch(roundLogInspectEndpoint);
   const outcome = useActionOutcome();
-  const [state, setState] = useState<'idle' | 'checking' | 'failed'>('idle');
-  const [refused, setRefused] = useState<{ name: string; code?: string | undefined }[]>([]);
-  const [failure, setFailure] = useState<ActionResult<Record<string, unknown>> | null>(null);
-  const request = useRef<AbortController | null>(null);
-  useLayoutEffect(() => () => request.current?.abort(), []);
-  let reason: string | undefined;
-  if (!can(ROUND_MANAGE)) reason = tx(text.noPermission);
-  else if (project && isClosedProjectStage(project.stage)) reason = tx(text.projectClosed);
-  else if (project?.openRound) reason = tx(text.nextRound);
-  else if (!inspect.ready) reason = tx(text.batchBusy);
+  const [retry, setRetry] = useState<{ send: NonNullable<ActionResult<Record<string, unknown>>['retry']> } | null>(null);
+  useLayoutEffect(() => () => onHandoffActiveChange(false), [onHandoffActiveChange]);
+  let reason: Text | undefined;
+  if (!can(ROUND_MANAGE)) reason = text.noPermission;
+  else if (project && !retry && isClosedProjectStage(project.stage)) reason = text.projectClosed;
+  // A same-key confirmation can recover the receipt of the write that opened the visible Round.
+  else if (project?.openRound && !retry) reason = text.nextRound;
+  else if (!project || !open.ready || (!retry && !inspect.ready)) reason = text.batchBusy;
+  const readiness = useRef(reason);
+  useLayoutEffect(() => { readiness.current = reason; }, [reason]);
 
-  function report(result: ActionResult<Record<string, unknown>>) {
-    const success = result.outcome === 'ok';
-    outcome.report(success ? { ok: true, value: result.data } : { ok: false, reason: 'unavailable' }, {
-      success: tx(text.opened), onError: () => { setFailure(result); setState('failed'); },
-    });
-    if (success) setState('idle');
-  }
-  async function save(files: UploadedFile[]) {
-    const controller = new AbortController();
-    request.current = controller;
+  async function save(files: FileAttachBatchReceipt[], signal: AbortSignal): Promise<FileAttachBatchDecision | void> {
+    onHandoffActiveChange(true);
+    if (readiness.current) return { status: 'held', reason: readiness.current };
     const attachmentIds = files.map(file => file.id);
-    setState('checking');
-    try {
-      const response = await inspect.fetch({ attachmentIds }, controller.signal);
-      if (controller.signal.aborted) return;
-      const rows = response.data?.rows;
-      if (response.outcome !== 'ok' || rows?.length !== files.length || rows.some((row, i) => row.attachmentId !== attachmentIds[i])) {
-        setState('failed');
-        return;
-      }
-      const names = new Map(files.map(file => [file.id, file.name]));
-      const rejected = rows.flatMap(row => row.ok ? [] : [{ name: names.get(row.attachmentId) ?? row.attachmentId, code: row.error.code }]);
-      if (rejected.length) { setRefused(rejected); setState('failed'); return; }
-      const result = await open.run({ projectId, logUploads: { attachmentIds } });
-      if (!controller.signal.aborted) report(result);
-    } catch {
-      if (!controller.signal.aborted) setState('failed');
+    if (!retry) {
+      const rows = await inspectRoundUploads(inspect.fetch, attachmentIds, signal);
+      if (!rows) return { status: 'held', reason: text.inspectionFailed };
+      const refused = roundLogRefusals(rows);
+      if (refused) return refused;
+      if (readiness.current) return { status: 'held', reason: readiness.current };
     }
+    if (signal.aborted) return;
+    const result = await (retry ? retry.send() : open.run({ projectId, logUploads: { attachmentIds } }));
+    if (signal.aborted) return;
+    setRetry(result.retry ? { send: result.retry } : null);
+    if (result.outcome === 'ok') {
+      onHandoffActiveChange(false);
+      outcome.report({ ok: true, value: result.data }, { success: tx(text.opened), onError: () => {} });
+      return { status: 'accepted' };
+    }
+    if (result.fieldErrors.some(field => field.code === 'open_round_exists')) {
+      // A locked concurrent-open refusal is invalid and does not invalidate the Kernel reads.
+      if (result.outcome === 'invalid') refresh();
+      return { status: 'held', reason: text.nextRound };
+    }
+    return { status: 'held', reason: text.openFailed };
   }
 
   const pendingBatchHint = project?.nextRoundSeq != null
     ? text.roundAfterUpload(formatNumber(project.nextRoundSeq, lang))
     : text.roundAfterUploadUnnumbered;
   return <WorkspaceUpload waitStatus={{ pendingBatchHint }} profile="log-archive" accept={WORKSPACE_LOG_EXTENSIONS} limit={ROUND_LOG_MAX_FILES} label={text.logDrop}
-    reason={reason} pending={state === 'checking' || open.pending}
-    onReady={files => { void save(files); }} onReset={() => { setRefused([]); setFailure(null); setState('idle'); }}
-    notice={state === 'failed' && <>
-      {refused.length > 0 ? <ul className="grid gap-1">{refused.map((row, i) => <li key={i} role="alert" className="text-xs text-text-danger-label">
-        {row.name} · {tx(fileRefusalText('logs', row.code))}
-      </li>)}</ul> : failure ? <WriteError result={failure} onRetry={() => { void failure.retry?.().then(report).catch(() => setState('failed')); }} /> : <p role="alert" className="text-xs text-text-danger-label">{tx(text.batchFailed)}</p>}
-    </>} />;
+    reason={reason && tx(reason)} pending={false} onBatchHandoff={save} onReset={() => { setRetry(null); onHandoffActiveChange(false); }} />;
 }

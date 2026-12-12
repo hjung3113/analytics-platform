@@ -123,7 +123,7 @@ export function RegistrationAttachments({ kind, ids, batch, locked, reason, step
         label={logs ? filesText.logDrop : filesText.materialDrop}
         limit={logs ? ROUND_LOG_MAX_FILES : PROJECT_MATERIALS_PER_ATTACH}
         {...(!logs ? { hint: filesText.materialHint } : {})} pending={checking} disabled={locked} reason={reason}
-        notice={batch.notice} noticePlacement="after-rows" onSelection={batch.onSelection} onReady={batch.onReady} onReset={batch.reset} />
+        notice={batch.notice} noticePlacement="after-rows" onSelection={batch.onSelection} onBatchUploaded={batch.onReady} onReset={batch.reset} />
     </div>
     {stagedCount > 0 && <>
       <div className="grid gap-1">

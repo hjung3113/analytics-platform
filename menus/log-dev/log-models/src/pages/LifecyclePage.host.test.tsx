@@ -10,7 +10,7 @@ import { createRegistry, I18nProvider, PlatformProvider, useI18n, usePlatform } 
 import { memoryStorage, settleQueries, testAdapter, testSession, ToastProbe } from '@ap/kernel/testing';
 import { stubCompactTableGeometry } from '@ap/components/testing';
 import { richContentPlainText, DetailPanelSlotProvider, useDetailPanelSlotHost } from '@ap/ui';
-import { groupId, spaceId, type ActionResponse, type ApiResponse, type MenuAction, type MenuQuery, type RoundWorkspace, type UploadFileInput, type UploadedFile } from '@ap/contracts';
+import { groupId, roundLogBudgetCutoff, roundLogRefusal, roundLogUpload, spaceId, type ActionResponse, type ApiResponse, type MenuAction, type MenuQuery, type RoundWorkspace, type UploadFileInput, type UploadedFile } from '@ap/contracts';
 import type { Model, Project, RequestDetail, RoundDetail, RuleResult } from '../endpoints';
 import { GATE_DECIDE, ISSUE_CONTRIBUTE, ISSUE_LINK, PROJECT_MANAGE, ROUND_MANAGE } from '../endpoints';
 
@@ -2143,9 +2143,10 @@ describe('workspace project lifetime and evidence', () => {
     expect(t.sent).toHaveLength(0);
 
     click(element('li:has([title="refused.txt"]) button[aria-label="목록에서 지우기"]'));
-    await waitFor(() => expect(text('synthetic.zip · 압축 파일 거절')).toBe(true));
+    const rejected = 'li:has([title="synthetic.zip"])';
+    await waitFor(() => expect(element(rejected).textContent).toContain('압축 파일 거절'));
     expect(t.sent).toHaveLength(0);
-    click(button('다시 선택'));
+    click(element(`${rejected} button[aria-label="목록에서 지우기"]`));
     pickFile(logs, 'cancel.zip');
     await waitFor(() => expect(button('올리기 취소')).toBeTruthy());
     click(button('올리기 취소'));
@@ -2215,6 +2216,21 @@ describe('workspace project lifetime and evidence', () => {
     expect(t.sent).toHaveLength(0);
   });
 
+  it('keeps the forecast conditional when the server refuses to open the Round', async () => {
+    const t = mount('', 0, 'project', q => projected(q) ?? (q.endpoint === 'logLifecycle.roundLogInspect'
+      ? ok({ rows: [{ attachmentId: B, ok: true }] }) : undefined), { uploadFile: async file => reply(file) });
+    await waitFor(() => expect(button('2차')).toBeTruthy());
+    pickFile(logs, 'synthetic.zip');
+    await waitFor(() => expect(t.sent[0]?.request.action).toBe('logLifecycle.roundOpen'));
+    await act(async () => t.sent[0]!.resolve({ ...saved, outcome: 'conflict', data: null, fieldErrors: [{ path: ['projectId'], code: 'open_round_exists' }] }));
+    await waitFor(() => expect(button('선택한 파일 모두 지우기')).toBeTruthy());
+    expect(document.body.textContent).toContain('열린 차수를 닫은 뒤');
+    expect(document.body.textContent).not.toContain('차수를 열었습니다.');
+    click(button('계속'));
+    await waitFor(() => expect(t.sent[1]?.request.input).toEqual(t.sent[0]?.request.input));
+    await act(async () => respondOk(t.sent[1]!));
+  });
+
   it('keeps the received log table in natural file order with stable ties', async () => {
     const names = ['capture-10.log', 'capture-02.log', 'capture-2.log', 'capture-1.log'];
     const roundLogFiles = { ...projectedRound.roundLogFiles, rows: names.map((entryName, index) => ({
@@ -2227,6 +2243,184 @@ describe('workspace project lifetime and evidence', () => {
     for (const [index, cell] of ordered.slice(1).entries()) {
       expect(ordered[index]!.compareDocumentPosition(cell)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
     }
+  });
+
+  it.each(['remove', 'replace'] as const)('recovers a stored archive beyond the Round budget by %s', async repair => {
+    const names = Array.from({ length: 11 }, (_, index) => `budget-${index}.zip`);
+    const ids = names.map((_, index) => `abcd0000-1111-4000-8000-${String(index + 1).padStart(12, '0')}`);
+    const replacement = 'smaller.zip';
+    const uploadFile = vi.fn(async (file: UploadFileInput) => ({
+      ...reply(file), data: { ...reply(file).data!, id: ids[names.indexOf(file.name)] ?? B },
+    }));
+    const t = mount('', 0, 'project', q => {
+      if (q.endpoint !== 'logLifecycle.roundLogInspect') return projected(q);
+      const selected = q.params.attachmentIds as string[];
+      const rows = selected.map(id => {
+        const index = ids.indexOf(id);
+        const count = id === B ? 1 : index === 9 ? 99 : 100;
+        return { ...roundLogUpload(id, names[index] ?? replacement, 'a'.repeat(64), { files: count, bytes: count, inflatedBytes: count },
+          Array.from({ length: count }, (_, index) => ({ name: `entry-${index + 1}.log`, sha256: 'b'.repeat(64), lineCount: 1, inflatedBytes: 1, order: index + 1 }))), ok: true, error: null } as const;
+      });
+      const cutoff = roundLogBudgetCutoff(rows.map(row => row.totals));
+      return ok({ rows: rows.map((row, index) => index >= cutoff ? roundLogRefusal(row.attachmentId, index, 'log_total_too_large') : row) });
+    }, { uploadFile });
+    await waitFor(() => expect(button('2차')).toBeTruthy());
+    pickFile(logs, ...names);
+    const row = `li:has([title="${names[10]}"])`;
+    await waitFor(() => expect(document.querySelector(row)?.textContent).toContain('차수 로그 한도 초과'));
+    expect(t.sent).toHaveLength(0);
+    if (repair === 'remove') click(element(`${row} button[aria-label="목록에서 지우기"]`));
+    else {
+      click(button('다른 파일 선택', element(row)));
+      pickFile(logs, replacement);
+      expect(uploadFile.mock.calls.at(-1)?.[0].idempotencyKey).not.toBe(uploadFile.mock.calls[10]?.[0].idempotencyKey);
+    }
+    const clean = repair === 'remove' ? ids.slice(0, 10) : [...ids.slice(0, 10), B];
+    await waitFor(() => expect(t.sent[0]?.request).toMatchObject({ action: 'logLifecycle.roundOpen', input: { logUploads: { attachmentIds: clean } } }));
+    expect(t.queries.filter(q => q.endpoint === 'logLifecycle.roundLogInspect').map(q => q.params.attachmentIds)).toEqual([ids, clean]);
+    expect(uploadFile).toHaveBeenCalledTimes(repair === 'remove' ? 11 : 12);
+    expect(t.sent).toHaveLength(1);
+    await act(async () => respondOk(t.sent[0]!));
+  });
+
+  it.each(['before', 'during'] as const)('holds stored receipts when an open Round appears %s recovered inspection', async timing => {
+    let visibleOpen = false;
+    let finishInspection: ((result: ApiResponse<never>) => void) | undefined;
+    const clean = ok({ rows: [{ attachmentId: B, ok: true }] });
+    const uploadFile = vi.fn(async (file: UploadFileInput) => reply(file));
+    const t = mount('', 0, 'project', q => {
+      if (q.endpoint === 'logLifecycle.roundWorkspace') return ok({
+        ...data, project: { ...data.project, openRound: visibleOpen ? { id: ID, seq: 3 } : null },
+      });
+      if (q.endpoint === 'logLifecycle.roundLogInspect') {
+        if (timing === 'during' && !finishInspection) return new Promise(resolve => { finishInspection = resolve; });
+        return clean;
+      }
+    }, { uploadFile });
+    await waitFor(() => expect(button('2차')).toBeTruthy());
+    pickFile(logs, 'kept.zip', 'bad.txt');
+    const remove = 'li:has([title="bad.txt"]) button[aria-label="목록에서 지우기"]';
+    await waitFor(() => expect(element(remove)).toBeTruthy());
+
+    async function refresh(expectedOpen: boolean, index: number) {
+      visibleOpen = expectedOpen;
+      pickFile(materials, `refresh-${index}.pdf`);
+      await waitFor(() => expect(t.sent[index]?.request.action).toBe('logLifecycle.projectMaterialAttach'));
+      await act(async () => respondOk(t.sent[index]!));
+      await waitFor(() => expect(button('파일 선택', element(`[role="group"]${logs}`)).disabled).toBe(expectedOpen));
+    }
+    if (timing === 'before') {
+      await refresh(true, 0);
+      click(element(remove));
+      expect(t.queries.some(q => q.endpoint === 'logLifecycle.roundLogInspect')).toBe(false);
+    } else {
+      click(element(remove));
+      await waitFor(() => expect(finishInspection).toBeDefined());
+      await refresh(true, 0);
+      await act(async () => finishInspection?.(clean));
+    }
+    await waitFor(() => expect(button('계속').disabled).toBe(true));
+    expect(t.sent).toHaveLength(1);
+    await refresh(false, 1);
+    click(button('계속'));
+    await waitFor(() => expect(t.sent[2]?.request).toMatchObject({ action: 'logLifecycle.roundOpen', input: { logUploads: { attachmentIds: [B] } } }));
+    expect(uploadFile.mock.calls.filter(([file]) => file.name === 'kept.zip')).toHaveLength(1);
+    await act(async () => respondOk(t.sent[2]!));
+  });
+
+  it.each(['next action', 'Round details', 'inline history', 'kickoff shortcut'] as const)(
+    'refreshes a concurrent-open refusal and keeps uploaded logs while closing through %s', async entry => {
+      let roundState: 'absent' | 'open' | 'closed' = 'absent';
+      const uploadFile = vi.fn(async (file: UploadFileInput) => reply(file));
+      const t = mount('', 0, 'project', q => {
+        if (q.endpoint === 'logLifecycle.roundWorkspace') return ok({
+          ...data,
+          project: { ...data.project, stage: entry === 'kickoff shortcut' && roundState === 'open' ? 'registered' : 'alpha',
+            openRound: roundState === 'open' ? { id: ID, seq: round.seq } : null },
+          materials: { rows: [{ id: B, name: 'spec.pdf', sizeBytes: 1, mimeType: 'application/pdf', uploadedByActorId: ID, linkedAt: AT }] },
+          rounds: [{ ...projectedRound, id: ID, seq: round.seq, status: roundState === 'open' ? 'open' : 'closed',
+            roundLogFiles: { roundId: ID, seq: round.seq, rows: [] } }],
+        });
+        if (q.endpoint === 'logLifecycle.roundDetail') return ok(round);
+        if (q.endpoint === 'logLifecycle.roundLogInspect') return ok({ rows: [{ attachmentId: B, ok: true }] });
+      }, { uploadFile });
+      const upload = () => button('파일 선택', element(`[role="group"]${logs}`));
+      await waitFor(() => expect(upload().disabled).toBe(false));
+      pickFile(logs, 'kept.zip');
+      await waitFor(() => expect(t.sent[0]?.request.action).toBe('logLifecycle.roundOpen'));
+      roundState = 'open';
+      await act(async () => t.sent[0]!.resolve({ ...saved, outcome: 'invalid', data: null,
+        fieldErrors: [{ path: ['projectId'], code: 'open_round_exists' }] }));
+      await waitFor(() => {
+        expect(t.queries.filter(q => q.endpoint === 'logLifecycle.roundWorkspace')).toHaveLength(2);
+        expect(button('계속').disabled).toBe(true);
+      });
+
+      switch (entry) {
+        case 'next action': click(button('받은 로그 올리기')); break;
+        case 'Round details': click(button('차수 상세')); break;
+        case 'inline history': click(button('자동 검증')); break;
+        case 'kickoff shortcut':
+          click(button('3차 Gate 열기'));
+          await waitFor(() => expect(workspaceRoundTab('설정·이력').closest('[hidden]')).toBeNull());
+          click(element('[role="dialog"] button[aria-label="상세 닫기"]'));
+          break;
+      }
+      expect(location.pathname).toBe(`/logDev/log-model-project/${ID}`);
+      if (entry !== 'next action') {
+        await waitFor(() => expect(workspaceRoundTab('설정·이력').closest('[hidden]')).toBeNull());
+        fireEvent.mouseDown(workspaceRoundTab('설정·이력'), { button: 0 });
+      }
+      await waitFor(() => expect(button('Round 종료').closest('[hidden]')).toBeNull());
+      click(button('Round 종료'));
+      click(button('Round 종료', element('[role="dialog"]')));
+      await waitFor(() => expect(t.sent[1]?.request).toMatchObject({ action: 'logLifecycle.roundClose', input: { id: ID } }));
+      roundState = 'closed';
+      await act(async () => respondOk(t.sent[1]!));
+
+      await waitFor(() => expect(button('계속').disabled).toBe(false));
+      click(button('계속'));
+      await waitFor(() => expect(t.sent[2]?.request).toMatchObject({ action: 'logLifecycle.roundOpen', input: t.sent[0]?.request.input }));
+      expect(t.sent[2]?.request.idempotencyKey).not.toBe(t.sent[0]?.request.idempotencyKey);
+      expect(uploadFile).toHaveBeenCalledOnce();
+      expect(t.queries.filter(q => q.endpoint === 'logLifecycle.roundLogInspect').map(q => q.params.attachmentIds)).toEqual([[B], [B]]);
+      await act(async () => respondOk(t.sent[2]!));
+    },
+  );
+
+  it.each(['inspection', 'write', 'cancelled write'] as const)('continues a held %s with the same stored receipt', async failure => {
+    let inspections = 0;
+    let visibleOpen = false;
+    let refreshedOpen = false;
+    const uploadFile = vi.fn(async (file: UploadFileInput) => reply(file));
+    const t = mount('', 0, 'project', q => {
+      if (q.endpoint === 'logLifecycle.roundWorkspace' && visibleOpen) {
+        refreshedOpen = true;
+        return ok({ ...data, project: { ...data.project, stage: failure === 'cancelled write' ? 'cancelled' : data.project.stage, openRound: { id: ID, seq: 3 } } });
+      }
+      if (q.endpoint !== 'logLifecycle.roundLogInspect') return projected(q);
+      inspections += 1;
+      if (failure === 'inspection' && inspections === 1) return ok(null);
+      return ok({ rows: [{ attachmentId: B, ok: true }] });
+    }, { uploadFile });
+    await waitFor(() => expect(button('2차')).toBeTruthy());
+    pickFile(logs, 'kept.zip');
+    if (failure !== 'inspection') {
+      await waitFor(() => expect(t.sent[0]?.request.action).toBe('logLifecycle.roundOpen'));
+      visibleOpen = true;
+      await act(async () => t.sent[0]!.resolve({ ...saved, outcome: 'unknown', data: null }));
+      await waitFor(() => expect(refreshedOpen).toBe(true));
+    }
+    await waitFor(() => expect(button('계속').disabled).toBe(false));
+    const firstWrite = t.sent[0]?.request;
+    click(button('계속'));
+    await waitFor(() => expect(t.sent.at(-1)?.request).toMatchObject({ action: 'logLifecycle.roundOpen', input: { logUploads: { attachmentIds: [B] } } }));
+    expect(t.sent).toHaveLength(failure === 'inspection' ? 1 : 2);
+    if (firstWrite) expect(t.sent[1]?.request).toMatchObject({ idempotencyKey: firstWrite.idempotencyKey, input: firstWrite.input });
+    expect(inspections).toBe(failure === 'inspection' ? 2 : 1);
+    expect(uploadFile).toHaveBeenCalledTimes(1);
+    await act(async () => respondOk(t.sent.at(-1)!));
+    if (failure === 'cancelled write') await waitFor(() => expect(button('파일 선택', element(`[role="group"]${logs}`)).disabled).toBe(true));
   });
 
   it('shows the active run, its last completed verdict and pending review while materials own the action', async () => {
