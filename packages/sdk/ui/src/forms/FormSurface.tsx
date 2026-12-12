@@ -4,6 +4,7 @@ import {
 } from 'react';
 import { Loader2 } from 'lucide-react';
 import { Button } from '../components/Button';
+import { ButtonReason } from '../components/ButtonReason';
 import { DirtyConfirmation } from '../feedback/DirtyConfirmation';
 import { KeyboardShortcut } from '../components/KeyboardShortcut';
 import { useSurfacePaused } from '../SurfacePauseScope';
@@ -249,12 +250,12 @@ export function FormSurfaceSubmit({
     </Button>
   );
   return (
-    <span className="relative inline-flex min-w-0 flex-col items-start gap-1">
+    <span className="ap-button-with-reason relative inline-flex min-w-0 flex-col items-start gap-1">
       {button}
-      <span role="status" id={pending ? reasonId : undefined} className="w-0 min-w-full break-keep break-words text-xs text-text-muted empty:absolute empty:min-w-0">
+      <ButtonReason role="status" id={pending ? reasonId : undefined}>
         {pending ? visibleReason : null}
-      </span>
-      {!pending && visibleReason && <span id={reasonId} className="w-0 min-w-full break-keep break-words text-xs text-text-muted">{visibleReason}</span>}
+      </ButtonReason>
+      {!pending && visibleReason && <ButtonReason id={reasonId}>{visibleReason}</ButtonReason>}
     </span>
   );
 }

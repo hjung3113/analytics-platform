@@ -1188,8 +1188,62 @@ test.describe('로그 지식 허브 카탈로그 관리 (#1194)', () => {
   });
 });
 
-const INTERSECTION_RATIO_TOLERANCE = 0.01;
+const INTERSECTION_TOLERANCE_PX = 1;
 const SELF_OVERFLOW_TOLERANCE_PX = 1;
+const REASON_MIN_READABLE_REM = 15;
+const WIDE_BUTTON_REM = 16;
+const REASON_MAX_LINES = 2;
+const LAYOUT_TOLERANCE_PX = 1;
+const LONG_IMPORT_REASON = '이전 작업을 이어서 하거나 새로 시작하면 검사할 수 있습니다.';
+
+async function measureReasonLayout(reason: Locator, scope: Locator) {
+  const scopeHandle = await scope.elementHandle();
+  try {
+    return await reason.evaluate(async (el, { container, tolerance }) => {
+      await document.fonts.ready;
+      const rect = el.getBoundingClientRect();
+      const intersects = (box: DOMRect) =>
+        box.left < rect.right - tolerance && box.right > rect.left + tolerance
+        && box.top < rect.bottom - tolerance && box.bottom > rect.top + tolerance;
+      const visible = (element: Element) =>
+        element.checkVisibility({ opacityProperty: true, visibilityProperty: true });
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      const lineTops = new Set(Array.from(range.getClientRects()).filter(box => box.width > 0).map(box => Math.round(box.top)));
+
+      const overlaps: string[] = [];
+      for (const control of container.querySelectorAll('button, a, input, select, textarea, [role="button"]')) {
+        if (!el.contains(control) && visible(control) && intersects(control.getBoundingClientRect())) {
+          overlaps.push(control.getAttribute('aria-label') || control.textContent?.trim() || control.tagName);
+        }
+      }
+      const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT);
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        if (!node.textContent?.trim() || el.contains(node) || !node.parentElement || !visible(node.parentElement)) continue;
+        range.selectNodeContents(node);
+        if (Array.from(range.getClientRects()).some(intersects)) overlaps.push(node.textContent.trim());
+      }
+
+      return {
+        rect: rect.toJSON() as Pick<DOMRect, 'x' | 'y' | 'right' | 'bottom' | 'width' | 'height'>,
+        remPx: parseFloat(getComputedStyle(document.documentElement).fontSize),
+        lineCount: lineTops.size,
+        overlaps,
+      };
+    }, { container: scopeHandle, tolerance: LAYOUT_TOLERANCE_PX });
+  } finally {
+    await scopeHandle.dispose();
+  }
+}
+
+async function expectReadableReason(reason: Locator, scope: Locator) {
+  const layout = await measureReasonLayout(reason, scope);
+  expect(layout.rect.width, 'reason should have about 15rem of readable width')
+    .toBeGreaterThanOrEqual(layout.remPx * REASON_MIN_READABLE_REM - LAYOUT_TOLERANCE_PX);
+  expect(layout.lineCount, 'reason should fit in at most two lines').toBeLessThanOrEqual(REASON_MAX_LINES);
+  expect(layout.overlaps, 'reason should clear other controls and text').toEqual([]);
+  return layout;
+}
 
 /** Asserts that a rendered reason element is unclipped by itself, the viewport, and every clipping ancestor. */
 async function expectReasonUnclipped(reason: Locator) {
@@ -1242,7 +1296,6 @@ async function expectReasonUnclipped(reason: Locator) {
     const { boundingClientRect: b, intersectionRect: i } = entry;
     const style = getComputedStyle(el);
     return {
-      intersectionRatio: entry.intersectionRatio,
       bounding: { left: b.left, top: b.top, right: b.right, bottom: b.bottom, width: b.width, height: b.height },
       intersection: { left: i.left, top: i.top, right: i.right, bottom: i.bottom, width: i.width, height: i.height },
       scrollWidth: el.scrollWidth,
@@ -1253,7 +1306,6 @@ async function expectReasonUnclipped(reason: Locator) {
     };
   });
 
-  const minRatio = 1 - INTERSECTION_RATIO_TOLERANCE;
   const fmtRect = (r: { left: number; top: number; right: number; bottom: number; width: number; height: number }) =>
     `[${r.left.toFixed(1)}, ${r.top.toFixed(1)}, ${r.right.toFixed(1)}, ${r.bottom.toFixed(1)}] (${r.width.toFixed(1)}×${r.height.toFixed(1)})`;
 
@@ -1269,9 +1321,17 @@ async function expectReasonUnclipped(reason: Locator) {
   ).toBeLessThanOrEqual(metrics.clientHeight + SELF_OVERFLOW_TOLERANCE_PX);
   expect(metrics.textOverflow, `reason text truncated with text-overflow=${metrics.textOverflow}`).not.toBe('ellipsis');
   expect(
-    metrics.intersectionRatio,
-    `reason clipped: intersectionRatio=${metrics.intersectionRatio.toFixed(3)} (< ${minRatio}), bounding=${fmtRect(metrics.bounding)}, intersection=${fmtRect(metrics.intersection)}`,
-  ).toBeGreaterThanOrEqual(minRatio);
+    metrics.intersection.width > 0 && metrics.intersection.height > 0,
+    `reason does not intersect the viewport or clipping ancestors: bounding=${fmtRect(metrics.bounding)}, intersection=${fmtRect(metrics.intersection)}`,
+  ).toBe(true);
+  expect(
+    metrics.intersection.width,
+    `reason clipped horizontally: visible width=${metrics.intersection.width.toFixed(1)}px, bounding width=${metrics.bounding.width.toFixed(1)}px (more than ${INTERSECTION_TOLERANCE_PX}px missing); bounding=${fmtRect(metrics.bounding)}, intersection=${fmtRect(metrics.intersection)}`,
+  ).toBeGreaterThanOrEqual(metrics.bounding.width - INTERSECTION_TOLERANCE_PX);
+  expect(
+    metrics.intersection.height,
+    `reason clipped vertically: visible height=${metrics.intersection.height.toFixed(1)}px, bounding height=${metrics.bounding.height.toFixed(1)}px (more than ${INTERSECTION_TOLERANCE_PX}px missing); bounding=${fmtRect(metrics.bounding)}, intersection=${fmtRect(metrics.intersection)}`,
+  ).toBeGreaterThanOrEqual(metrics.bounding.height - INTERSECTION_TOLERANCE_PX);
 }
 
 test.describe('비활성·저장 사유가 버튼의 가로 위치를 바꾸지 않는다', () => {
@@ -1301,11 +1361,17 @@ test.describe('비활성·저장 사유가 버튼의 가로 위치를 바꾸지 
     const reasonId = await checkBtn.getAttribute('aria-describedby');
     expect(reasonId).toBeTruthy();
     const reason = page.locator(`[id="${reasonId}"]`);
-    await expect(reason).toContainText('이전 작업을 이어서 하거나 새로 시작하면 검사할 수 있습니다.');
+    await expect(reason).toContainText(LONG_IMPORT_REASON);
     await expectReasonUnclipped(reason);
 
     const withReasonBox = await checkBtn.boundingBox();
     expect(withReasonBox).not.toBeNull();
+    const footer = page.locator('footer').filter({ has: checkBtn });
+    const footerWithReason = (await footer.boundingBox())!;
+    const { rect } = await expectReadableReason(reason, footer);
+    expect(Math.abs(rect.right - (withReasonBox!.x + withReasonBox!.width))).toBeLessThanOrEqual(LAYOUT_TOLERANCE_PX);
+    expect(rect.x).toBeLessThan(withReasonBox!.x - LAYOUT_TOLERANCE_PX);
+    expect(rect.bottom).toBeLessThanOrEqual(footerWithReason.y + footerWithReason.height + LAYOUT_TOLERANCE_PX);
     await evidence(page, testInfo, 'button-reason-right-aligned-with-reason');
 
     await page.getByRole('button', { name: '새로 시작', exact: true }).click();
@@ -1316,6 +1382,8 @@ test.describe('비활성·저장 사유가 버튼의 가로 위치를 바꾸지 
 
     expect(Math.abs(withReasonBox!.x - withoutReasonBox!.x)).toBeLessThanOrEqual(1);
     expect(Math.abs(withReasonBox!.width - withoutReasonBox!.width)).toBeLessThanOrEqual(1);
+    const footerWithoutReason = (await footer.boundingBox())!;
+    expect(footerWithReason.height).toBeGreaterThan(footerWithoutReason.height + LAYOUT_TOLERANCE_PX);
     await evidence(page, testInfo, 'button-reason-right-aligned-without-reason');
   });
 
@@ -1350,6 +1418,14 @@ test.describe('비활성·저장 사유가 버튼의 가로 위치를 바꾸지 
     expect(cancelWith).not.toBeNull();
     await evidence(page, testInfo, 'form-surface-submit-left-aligned-with-reason');
 
+    const assignee = properties.getByRole('term').filter({ hasText: /^담당$/ });
+    const assigneeWithReason = (await assignee.boundingBox())!;
+    const { rect } = await expectReadableReason(reason, properties);
+    expect(Math.abs(rect.x - submitWith!.x)).toBeLessThanOrEqual(LAYOUT_TOLERANCE_PX);
+    expect(rect.right).toBeGreaterThan(submitWith!.x + submitWith!.width + LAYOUT_TOLERANCE_PX);
+    expect(rect.y).toBeGreaterThanOrEqual(cancelWith!.y + cancelWith!.height - LAYOUT_TOLERANCE_PX);
+    expect(assigneeWithReason.y).toBeGreaterThanOrEqual(rect.bottom - LAYOUT_TOLERANCE_PX);
+
     await properties.getByRole('textbox', { name: '결정 사유 (한 줄)' }).fill('위치 확인 사유');
     await expect(submitBtn).not.toHaveAttribute('aria-disabled', 'true');
     await expect(reason).toHaveCount(0);
@@ -1363,6 +1439,8 @@ test.describe('비활성·저장 사유가 버튼의 가로 위치를 바꾸지 
     expect(Math.abs(submitWith!.width - submitWithout!.width)).toBeLessThanOrEqual(1);
     expect(Math.abs(cancelWith!.x - cancelWithout!.x)).toBeLessThanOrEqual(1);
     expect(Math.abs(cancelWith!.width - cancelWithout!.width)).toBeLessThanOrEqual(1);
+    const assigneeWithoutReason = (await assignee.boundingBox())!;
+    expect(assigneeWithReason.y).toBeGreaterThan(assigneeWithoutReason.y + LAYOUT_TOLERANCE_PX);
   });
 
   test('오른쪽 정렬 줄의 FormSurfaceSubmit 저장 중 스피너가 단축키 칸을 대신해 버튼과 옆 버튼이 움직이지 않는다', async ({ page }, testInfo) => {
@@ -1375,10 +1453,32 @@ test.describe('비활성·저장 사유가 버튼의 가로 위치를 바꾸지 
 
     const dialog = page.getByRole('dialog', { name: '뷰 저장' });
     await expect(dialog).toBeVisible();
-    await dialog.getByLabel('뷰 이름').fill('저장 중 위치 확인');
-
     const submitBtn = dialog.getByRole('button', { name: '저장', exact: true });
     const cancelBtn = dialog.getByRole('button', { name: '취소', exact: true });
+    await expect(submitBtn).toHaveAttribute('aria-disabled', 'true');
+    await dialog.evaluate(el => Promise.all(el.getAnimations().map(a => a.finished)));
+    const blockedReasonId = await submitBtn.getAttribute('aria-describedby');
+    expect(blockedReasonId).toBeTruthy();
+    const blockedReason = dialog.locator(`[id="${blockedReasonId}"]`);
+    await expect(blockedReason).toHaveText('이름을 입력하세요.');
+    // This screen's own disabled reason fits the button. Use the import sentence to exercise the shared layout.
+    await blockedReason.evaluate((el, text) => { el.textContent = text; }, LONG_IMPORT_REASON);
+    await expectReasonUnclipped(blockedReason);
+    const submitBlocked = (await submitBtn.boundingBox())!;
+    const cancelBlocked = (await cancelBtn.boundingBox())!;
+    const { rect } = await expectReadableReason(blockedReason, dialog);
+    expect(Math.abs(rect.right - (submitBlocked.x + submitBlocked.width))).toBeLessThanOrEqual(LAYOUT_TOLERANCE_PX);
+    expect(rect.x).toBeLessThan(submitBlocked.x - LAYOUT_TOLERANCE_PX);
+    await evidence(page, testInfo, 'form-surface-submit-readable-end-aligned');
+
+    await submitBtn.evaluate((el, rem) => { el.style.minWidth = `${rem}rem`; }, WIDE_BUTTON_REM);
+    const wideButton = (await submitBtn.boundingBox())!;
+    const wideReason = (await blockedReason.boundingBox())!;
+    expect(Math.abs(wideReason.width - wideButton.width)).toBeLessThanOrEqual(LAYOUT_TOLERANCE_PX);
+    expect(Math.abs(wideReason.x - wideButton.x)).toBeLessThanOrEqual(LAYOUT_TOLERANCE_PX);
+    await submitBtn.evaluate(el => { el.style.removeProperty('min-width'); });
+
+    await dialog.getByLabel('뷰 이름').fill('저장 중 위치 확인');
     await expect(submitBtn).not.toHaveAttribute('aria-disabled', 'true');
     // Wait for the dialog's zoom-in open animation to settle before recording idle coordinates.
     await dialog.evaluate(el => Promise.all(el.getAnimations().map(a => a.finished)));
@@ -1408,6 +1508,8 @@ test.describe('비활성·저장 사유가 버튼의 가로 위치를 바꾸지 
     const idleInner = await readLabelAndChip();
     expect(submitIdle).not.toBeNull();
     expect(cancelIdle).not.toBeNull();
+    expect(Math.abs(submitBlocked.x - submitIdle!.x)).toBeLessThanOrEqual(LAYOUT_TOLERANCE_PX);
+    expect(Math.abs(cancelBlocked.x - cancelIdle!.x)).toBeLessThanOrEqual(LAYOUT_TOLERANCE_PX);
     expect(idleInner.labelX).not.toBeNull();
     expect(idleInner.chipVisibility).toBe('visible');
     expect(idleInner.spinnerVisibility).toBeNull();
@@ -1434,6 +1536,11 @@ test.describe('비활성·저장 사유가 버튼의 가로 위치를 바꾸지 
       const pendingInner = await readLabelAndChip();
       expect(submitPending).not.toBeNull();
       expect(cancelPending).not.toBeNull();
+      const shortReason = await measureReasonLayout(statusReason, dialog);
+      expect(shortReason.lineCount).toBe(1);
+      expect(Math.abs(shortReason.rect.width - submitPending!.width)).toBeLessThanOrEqual(LAYOUT_TOLERANCE_PX);
+      expect(Math.abs(shortReason.rect.x - submitPending!.x)).toBeLessThanOrEqual(LAYOUT_TOLERANCE_PX);
+      expect(shortReason.overlaps).toEqual([]);
 
       expect(Math.abs(submitPending!.x - submitIdle!.x)).toBeLessThanOrEqual(1);
       expect(Math.abs(submitPending!.width - submitIdle!.width)).toBeLessThanOrEqual(1);

@@ -83,6 +83,34 @@
   }
 }
 
+/* Keep the description in flow without contributing to the button wrapper's intrinsic width. */
+@layer components {
+  .ap-button-reason {
+    display: flex;
+    inline-size: 0;
+    min-inline-size: 100%;
+  }
+
+  .ap-button-reason > span {
+    flex: none;
+    inline-size: max-content;
+    min-inline-size: 100%;
+    max-inline-size: max(100%, min(15rem, 100cqi));
+  }
+
+  /* Keep an empty live region mounted without reserving a flex gap. */
+  .ap-button-reason:has(> [role="status"]:empty) {
+    position: absolute;
+    min-inline-size: 0;
+  }
+}
+
+@utility button-reason-end {
+  & > .ap-button-with-reason > .ap-button-reason {
+    justify-content: end;
+  }
+}
+
 /* Shared by bordered scroll areas; shell-scroll remains a platform-entry alias. */
 @utility scrollbar-panel {
   scrollbar-width: thin;
