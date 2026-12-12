@@ -1,6 +1,14 @@
+import type {
+  EntityLinkEntityType,
+  EntityLinkRelationType,
+  EntityLinkStatus,
+  FindingStatus,
+  TaskStatus,
+} from '@ap/feature-shared';
 import { sql } from 'drizzle-orm';
 
 import type { Db } from '../../db/client.js';
+import { stateLiteral } from '../../db/schema/check-values.js';
 import { sqlUuidArray } from '../../db/sql-arrays.js';
 import { findingExecutionPredicate, findingRecoveryPredicate } from '../findings/index.js';
 import { type Scope, scopeIncludes, scopeIsNonEmpty } from '../permissions/scope-service.js';
@@ -54,7 +62,7 @@ export async function countActiveFindings(
   return count(
     db,
     sql`SELECT count(*)::int AS count FROM finding.findings f
-    WHERE f.workspace_id = ${workspaceId} AND f.status = 'active'
+    WHERE f.workspace_id = ${workspaceId} AND f.status = ${stateLiteral<FindingStatus>('active')}
       AND ${scopePredicate('f.primary_managed_system_id', scope, managedSystemId)}`,
   );
 }
@@ -68,7 +76,7 @@ export async function countActiveFindingsWithExecution(
   return count(
     db,
     sql`SELECT count(*)::int AS count FROM finding.findings f
-    WHERE f.workspace_id = ${workspaceId} AND f.status = 'active'
+    WHERE f.workspace_id = ${workspaceId} AND f.status = ${stateLiteral<FindingStatus>('active')}
       AND ${scopePredicate('f.primary_managed_system_id', scope, managedSystemId)}
       AND ${findingExecutionPredicate()}`,
   );
@@ -136,7 +144,7 @@ export async function countReleasedTasksWithPublicUpdate(
       count(*)::int AS total
     FROM task.tasks t
     WHERE t.workspace_id = ${workspaceId}
-      AND t.status = 'released'
+      AND t.status = ${stateLiteral<TaskStatus>('released')}
       AND ${scopePredicate('t.primary_managed_system_id', scope, managedSystemId)}
       AND EXISTS (
         SELECT 1
@@ -146,11 +154,11 @@ export async function countReleasedTasksWithPublicUpdate(
          AND voc.workspace_id = link.workspace_id
          AND voc.archived_at IS NULL
         WHERE link.workspace_id = t.workspace_id
-          AND link.source_type = 'voc'
-          AND link.target_type = 'task'
+          AND link.source_type = ${stateLiteral<EntityLinkEntityType>('voc')}
+          AND link.target_type = ${stateLiteral<EntityLinkEntityType>('task')}
           AND link.target_id = t.id
-          AND link.relation_type = 'evidence_of'
-          AND link.status = 'active'
+          AND link.relation_type = ${stateLiteral<EntityLinkRelationType>('evidence_of')}
+          AND link.status = ${stateLiteral<EntityLinkStatus>('active')}
       )
   `);
   return { value: Number(result.rows[0]?.value ?? 0), total: Number(result.rows[0]?.total ?? 0) };
