@@ -8,21 +8,6 @@ import { allocateStackRows, enteringStackWeights, fitRows, withDeclaredPreferenc
 import { reconcileStage, singleGroup } from './stage';
 import type { Ctx, RowHeightOrigin, WorkspacePreset, WorkspaceSpec, WorkspaceState } from './types';
 
-const absentIntentLimit = 16;
-
-function panelIntents(state: WorkspaceState, known: ReadonlySet<string>, primary: string): WorkspaceState['panels'] {
-  if (!state.panels) return undefined;
-  const entries = Object.entries(state.panels);
-  const valid = entries.filter(([id, intent]) => id !== primary
-    && (intent.place.at !== 'free' || intent.edge || intent.slot || intent.home));
-  // A declaration change can be temporary. Bound old v2 entries independently of the current declaration.
-  const absent = valid.filter(([id]) => !known.has(id));
-  const drop = new Set(absent.slice(0, Math.max(0, absent.length - absentIntentLimit)).map(([id]) => id));
-  const kept = drop.size ? valid.filter(([id]) => !drop.has(id)) : valid;
-  if (kept.length === entries.length) return state.panels;
-  return kept.length ? Object.fromEntries(kept) : undefined;
-}
-
 function declaredWeights(branch: Record<string, unknown>, count: number): number[] | undefined {
   const { sizes } = branch;
   if (!Array.isArray(sizes) || sizes.length !== count) return undefined;
@@ -94,7 +79,11 @@ export function normalizeWorkspace(state: WorkspaceState, ctx: Ctx, origin: RowH
   const layout = repairedLayout(state.layout);
   if (!layout) return initializedWorkspace(ctx, { mode: state.layout.mode, presetId: preset });
   const known = new Set(spec.panelIds);
-  const panels = panelIntents(state, known, spec.primaryId);
+  const selected = state.panels && Object.entries(state.panels).filter(([id, intent]) =>
+    (known.has(id) || spec.awayIds?.has(id)) && id !== spec.primaryId
+      && (intent.place.at !== 'free' || intent.edge || intent.slot || intent.home));
+  const panels = selected?.length === Object.keys(state.panels ?? {}).length ? state.panels
+    : selected?.length ? Object.fromEntries(selected) : undefined;
 
   let repaired = layout === state.layout && preset === state.preset && panels === state.panels
     ? state : { ...state, layout, preset };

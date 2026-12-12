@@ -868,7 +868,8 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
   const defaultTrend = step === 4 && !!typeId && !!motionId && !!moduleId && target === `${moduleId}/${motionId}`
     && declaredExtras.some(({ id, item }) => id === 'trend' && item?.requirement === undefined);
   const linked = defaultTrend && !filterExclusion(filter, typeId, moduleId, motionId);
-  const extraPanels = linked ? declaredExtras.filter(({ item }) => item?.id !== 'distribution') : declaredExtras;
+  const awayExtras = new Set(linked ? declaredExtras.filter(({ item }) => item?.id === 'distribution').map(({ id }) => id) : []);
+  const extraPanels = awayExtras.size ? declaredExtras.filter(({ id }) => !awayExtras.has(id)) : declaredExtras;
   const trendParams = { moduleType: typeId ?? '', drillModule: moduleId ?? '', drillMotion: motionId ?? '' };
   const motionParams = { ...trendParams, ...(verdict ? { verdict } : {}), ...(date ? { date } : {}) };
   const trendQuery = useMenuQuery(hwTimeOverview.runs, trendParams, { enabled: defaultTrend });
@@ -1059,7 +1060,9 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
           }
           case 'trend': {
             const display = projectDisplayInputs(panelDeclarations.trend, panelContext);
-            return trendTarget ? <RunQueryPanel kind={panel} target={trendTarget} filter={filter} date={display.date}
+            // The previous gesture must end with its store even when both generations have a null range.
+            return trendTarget ? <RunQueryPanel key={id === 'trend' && linked ? generation : undefined}
+              kind={panel} target={trendTarget} filter={filter} date={display.date}
               equipmentSelectionInstanceId={step === 4 ? id : undefined}
               sharedTrendQuery={defaultTrend && id === 'trend' ? trendQuery : undefined}
               motionLink={id === 'trend' ? motionLink : undefined} /> : <PanelNotice title={tx(P.noTarget)} />;
@@ -1271,6 +1274,7 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
       }}
       onChange={editSettings} />}
     <FilterNoticeScope filter={filter}><PanelWorkspace panels={workspacePanels} presets={presets} initialPreset="step" initialMode="fit"
+      awayPanels={Array.from(awayExtras, workspaceSlot)}
       defaultLayoutRevision={linked ? 'motion' : 'classic'}
       compactLayout={compactMotion ? motionLayout(extraIds, { compact: true }) : undefined} compactBelow={compactMotion ? Infinity : 0}
       panelSplits={{

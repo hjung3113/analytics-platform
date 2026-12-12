@@ -129,6 +129,8 @@ export type PanelWorkspaceProps = {
   /** Return the recipe opener for this declaration and slot, or omit it if no recipe is available. */
   panelRecipe?: (declarationId: string, slotId: string) => (() => void) | undefined;
   panels: readonly PanelWorkspacePanel[];
+  /** Temporarily absent panel IDs whose layout intent should survive until they return. Declared IDs are ignored. */
+  awayPanels?: readonly string[];
   /**
    * Placement when a layout already exists and a panel joins. `{ before, share }` splits off that percentage
    * immediately to the left of the named panel's group, or falls back to the usual placement if the anchor is
@@ -141,9 +143,9 @@ export type PanelWorkspaceProps = {
   initialPreset: string;
   /** Reapply the declared default in place when this revision changes and the layout has no stored preference or local edit. */
   defaultLayoutRevision?: string;
-  /** Preset shown below `compactBelow` (in memory only). Without it the panels stack into one tab group (display only). */
+  /** Preset shown below `compactBelow` (in memory only). Choose either this or `compactLayout`. */
   compactPreset?: string;
-  /** Display-only arrangement below `compactBelow`. Takes precedence over `compactPreset` and has no preset command. */
+  /** Display-only arrangement below `compactBelow`. Choose either this or `compactPreset`. Adds no preset command. */
   compactLayout?: PanelWorkspaceLayout;
   /** Static identifier of this workspace within its menu (`^[a-z][a-z0-9._-]{0,63}$`): part of the local preference key. */
   persistKey: string;
@@ -173,7 +175,7 @@ export type PanelWorkspaceProps = {
   /**
    * Panels permanently removed by the consumer (for example a bulk reset dropping un-pinned extra panels) when a finite `seq` changes.
    * Clears kept dock places (`departures`, `marked`, `receivers`, and per-panel intents, including records already normalised out of memory)
-   * as well as maximize/peek for non-primary IDs absent from `panels`, while panels omitted without this signal keep their place for step-time absence.
+   * as well as maximize/peek for non-primary IDs absent from `panels`, including IDs listed in `awayPanels`.
    * Non-finite `seq`, mount values, and `persistenceScope` transitions are ignored.
    */
   removedPanels?: { ids: readonly string[]; seq: number } | null;
@@ -230,8 +232,10 @@ const panelRemove = (id: string, primaryId: string, panel: PanelWorkspacePanel |
 
 /** Development-only diagnostics; production renders on with the repair rules of the state. */
 function useDevChecks(props: PanelWorkspaceProps) {
-  const { panels, presets, initialPreset, compactPreset, stackPreset, persistKey } = props;
-  const signature = JSON.stringify([panels.map(panel => [panel.id, panel.primary === true]), presets.map(preset => preset.id), initialPreset, compactPreset, stackPreset, persistKey]);
+  const { panels, awayPanels, presets, initialPreset, compactPreset, stackPreset, persistKey } = props;
+  const hasCompactLayout = props.compactLayout !== undefined;
+  const signature = JSON.stringify([panels.map(panel => [panel.id, panel.primary === true]), awayPanels, presets.map(preset => preset.id),
+    initialPreset, compactPreset, hasCompactLayout, stackPreset, persistKey]);
   useEffect(() => {
     if (process.env.NODE_ENV === 'production') return;
     const problems: string[] = [];
@@ -239,8 +243,12 @@ function useDevChecks(props: PanelWorkspaceProps) {
     if (!WORKSPACE_ID.test(persistKey)) problems.push(`persistKey "${persistKey}" must match ${String(WORKSPACE_ID)}`);
     for (const panel of panels) if (!WORKSPACE_PANEL_ID.test(panel.id)) problems.push(`panel id "${panel.id}" must match ${String(WORKSPACE_PANEL_ID)}`);
     if (new Set(panels.map(panel => panel.id)).size !== panels.length) problems.push('panel ids must be unique');
+    for (const id of new Set(awayPanels)) {
+      if (panels.some(panel => panel.id === id)) problems.push(`awayPanels contains declared panel "${id}" (ignored)`);
+    }
     if (!presets.some(preset => preset.id === initialPreset)) problems.push(`initialPreset "${initialPreset}" is not a preset`);
     if (compactPreset !== undefined && !presets.some(preset => preset.id === compactPreset)) problems.push(`compactPreset "${compactPreset}" is not a preset`);
+    if (compactPreset !== undefined && hasCompactLayout) problems.push('choose either compactPreset or compactLayout');
     if (stackPreset !== undefined && !presets.some(preset => preset.id === stackPreset)) problems.push(`stackPreset "${stackPreset}" is not a preset`);
     if (problems.length > 0) console.error(`[PanelWorkspace] ${problems.join('; ')}`);
   // eslint-disable-next-line react-hooks/exhaustive-deps -- `signature` serialises exactly the inputs read above, so the check re-runs only when they change, not on every new array identity
@@ -257,8 +265,8 @@ function useDevChecks(props: PanelWorkspaceProps) {
  *   state and queries are untouched. A hidden panel's subtree unmounts: state that must survive hiding lives above the workspace.
  * - **Toolbar or host.** Alone, a toolbar row sits above the panels. Inside a `WorkspaceCommandsHost` (the board pane) there is no
  *   toolbar and the same commands go to the host's menu.
- * - **Compact.** Under `compactBelow` the `compactPreset` arrangement shows, in memory only: what the user does there is not stored and
- *   the stored layout returns on widening. Without `compactPreset` the panels stack into one tab group.
+ * - **Compact.** Under `compactBelow`, use either `compactPreset` or `compactLayout` to project a temporary arrangement. Edits belong to
+ *   that arrangement and the stored layout returns on widening. With neither declaration the panels stack into one tab group.
  * - **Local preference.** `platform:workspace:v2:<user>:<menu>:<persistKey>` in `localStorage` (written 300 ms after a change, flushed on
  *   unmount and `pagehide`); read once on mount and again when `persistenceScope` changes, never by a query. Without a user or a routed menu it stays in memory. Two panes showing
  *   the same menu and `persistKey` share it; the last writer wins. Maximize is never stored.
@@ -303,7 +311,7 @@ type WorkspacePersistence = {
   storage: WorkspaceStorageTarget;
 };
 
-function WorkspaceBody({ panels, panelSplits, presets: given, initialPreset, defaultLayoutRevision, compactPreset, compactLayout, stackPreset, label, compactBelow = DEFAULT_COMPACT_BELOW, initialMode, revealRequest, removedPanels, toolbarActions, analysisPanelAddition, panelMenuItems, panelAddDrag, panelRecipe, edges = DEFAULT_EDGES, persistenceScope, keys, storage: storageTarget, dragScope, canHoldSelection }: PanelWorkspaceProps & WorkspacePersistence & { dragScope: object; canHoldSelection: boolean }) {
+function WorkspaceBody({ panels, awayPanels, panelSplits, presets: given, initialPreset, defaultLayoutRevision, compactPreset, compactLayout, stackPreset, label, compactBelow = DEFAULT_COMPACT_BELOW, initialMode, revealRequest, removedPanels, toolbarActions, analysisPanelAddition, panelMenuItems, panelAddDrag, panelRecipe, edges = DEFAULT_EDGES, persistenceScope, keys, storage: storageTarget, dragScope, canHoldSelection }: PanelWorkspaceProps & WorkspacePersistence & { dragScope: object; canHoldSelection: boolean }) {
   const readOnly = useReadOnlyPreviewTabs() !== null;
   const densePage = useCompactPageDensity();
   const { tx } = useI18n();
@@ -331,7 +339,9 @@ function WorkspaceBody({ panels, panelSplits, presets: given, initialPreset, def
     const value: WorkspacePanelSplit = 'before' in split ? { before: split.before, share: units } : { below: units };
     return [[id, value] as const];
   }));
-  const spec: WorkspaceSpec = { panelIds: panels.map(panel => panel.id), primaryId, presets, initialPreset, rowMinimum, initialMode, stackPreset, below, panelSplits: splitUnits, sharedRows, preferredHeights: declaredHeights, rowPreferred };
+  const panelIds = panels.map(panel => panel.id);
+  const away = awayPanels?.length ? new Set(awayPanels.filter(id => !panelIds.includes(id))) : undefined;
+  const spec: WorkspaceSpec = { panelIds, awayIds: away, primaryId, presets, initialPreset, rowMinimum, initialMode, stackPreset, below, panelSplits: splitUnits, sharedRows, preferredHeights: declaredHeights, rowPreferred };
   const titleOf = (id: string) => { const panel = panels.find(candidate => candidate.id === id); return panel ? tx(panel.title) : id; };
   /** The panel's badge with its description localised. */
   const summaryOf = (id: string) => { const panel = panels.find(candidate => candidate.id === id); const summary = panel?.collapse && panel.collapse.summary !== undefined ? panel.collapse.summary : panel?.minimize?.summary; return summary ? tx(summary) : ''; };
@@ -348,13 +358,13 @@ function WorkspaceBody({ panels, panelSplits, presets: given, initialPreset, def
     () => ({ state: session.opened.state, edit: null, caps: null }),
   );
   const { state: storedState, edit, caps } = local;
-  const panelIdentity = JSON.stringify([primaryId, spec.panelIds, initialPreset, initialMode, stackPreset, defaultLayoutRevision, below, sharedRows, panelSplits,
+  const panelIdentity = JSON.stringify([primaryId, spec.panelIds, away && [...away].sort(), initialPreset, initialMode, stackPreset, defaultLayoutRevision, below, sharedRows, panelSplits,
     panels.map(panel => [panel.id, panel.minHeight, panel.minWidth, panel.preferredHeight]), presets.map(preset => [preset.id, preset.layout])]);
   const declaration = { identity: panelIdentity, ids: spec.panelIds, defaultLayoutRevision };
   const [seenPanels, setSeenPanels] = useState(declaration);
   const removedSeq = validRemovedSeq(removedPanels);
   const [seenRemovedSeq, setSeenRemovedSeq] = useState<number | null>(() => removedSeq);
-  // Width of the workspace: under `compactBelow` with a compact preset the arrangement is the preset's, in memory.
+  // Below `compactBelow` the declared compact arrangement is shown in memory.
   // Only the side of `compactBelow` is state: a resize that stays on one side re-renders nothing (#823).
   const [narrow, setNarrow] = useState(false);
   const [edgesNarrow, setEdgesNarrow] = useState(false);
@@ -370,14 +380,18 @@ function WorkspaceBody({ panels, panelSplits, presets: given, initialPreset, def
     observer.observe(element);
     return () => { observer.disconnect(); };
   }, [compactBelow]);
-  const compactSpec = compactLayout !== undefined
+  const useCompactLayout = compactLayout !== undefined && compactPreset === undefined;
+  const compactSpec = useCompactLayout
     ? { ...presets.find(preset => preset.id === initialPreset) ?? presets[0]!, layout: compactLayout }
-    : presets.find(preset => preset.id === compactPreset);
-  const compact = compactSpec !== undefined && narrow;
-  const compactCtx = compactLayout !== undefined && compactSpec
+    : compactLayout === undefined ? presets.find(preset => preset.id === compactPreset) : undefined;
+  const compactKey = narrow && compactSpec ? JSON.stringify([compactSpec.id, compactSpec.layout]) : null;
+  const compact = compactKey !== null;
+  const compactCtx = useCompactLayout && compactSpec
     ? { spec: { ...spec, presets: presets.map(preset => preset.id === compactSpec.id ? compactSpec : preset) }, viewport: null }
     : { spec, viewport: null };
-  const [compactState, setCompactState] = useState<WorkspaceState | null>(null);
+  const [compactEdit, setCompactEdit] = useState<{ key: string; state: WorkspaceState } | null>(null);
+  const compactState = compactEdit?.key === compactKey ? compactEdit.state : null;
+  if (compactEdit !== null && compactState === null) setCompactEdit(null);
   const [maximized, setMaximized] = useState<string | null>(null);
   const [peek, setPeek] = useState<DockFloatingPanel | null>(null);
 
@@ -391,7 +405,7 @@ function WorkspaceBody({ panels, panelSplits, presets: given, initialPreset, def
     setLocal({ state: next.opened.state, edit: null, caps: null });
     setSeenPanels(declaration);
     setSeenRemovedSeq(removedSeq);
-    setCompactState(null);
+    setCompactEdit(null);
     setMaximized(null);
     setPeek(null);
   } else if (removing || seenPanels.identity !== panelIdentity) {
@@ -431,19 +445,18 @@ function WorkspaceBody({ panels, panelSplits, presets: given, initialPreset, def
     if (reconciled.state !== storedState || reconciled.caps !== caps || nextEdit !== edit) {
       setLocal({ ...reconciled, edit: nextEdit });
     }
-    if (compactState !== null) {
+    if (compactKey !== null && compactState !== null) {
       const compactDeleted = deleteCommand
-        ? applyCommand(compactState, deleteCommand, { spec, viewport: null })
+        ? applyCommand(compactState, deleteCommand, compactCtx)
         : compactState;
-      const nextCompact = declarationChanged ? normalizeWorkspace(compactDeleted, { spec, viewport: null }) : compactDeleted;
-      if (nextCompact !== compactState) setCompactState(nextCompact);
+      const nextCompact = declarationChanged ? normalizeWorkspace(compactDeleted, compactCtx) : compactDeleted;
+      if (nextCompact !== compactState) setCompactEdit({ key: compactKey, state: nextCompact });
     }
   } else if (!session.viewportSettled && storedState.layout.mode === 'stack' && !narrow && viewport !== null) {
     const { state, opened, caps } = settleOpeningRows(storedState, session.opened, { spec, viewport });
     setSession({ ...session, viewportSettled: true, opened });
     setLocal({ state, edit, caps });
   }
-  if (!compact && compactState !== null) setCompactState(null);
   const stored = storedState;
   const derived = compactSpec && compact ? applyCommand({ ...stored, layout: { mode: 'fit', root: dockRoot(stored.layout) } },
     { type: 'preset', id: compactSpec.id }, compactCtx) : stored;
@@ -472,8 +485,8 @@ function WorkspaceBody({ panels, panelSplits, presets: given, initialPreset, def
   }, [stackActive]);
   useRegisterPageFlow(stackActive);
 
-  const live = useRef({ compact, narrow, derived, ctx, compactCtx, maxRow, stackActive, panels, primaryId, hasStoredState: session.opened.hasStoredState });
-  useLayoutEffect(() => { live.current = { compact, narrow, derived, ctx, compactCtx, maxRow, stackActive, panels, primaryId, hasStoredState: session.opened.hasStoredState }; });
+  const live = useRef({ compactKey, narrow, derived, ctx, compactCtx, maxRow, stackActive, panels, primaryId, hasStoredState: session.opened.hasStoredState });
+  useLayoutEffect(() => { live.current = { compactKey, narrow, derived, ctx, compactCtx, maxRow, stackActive, panels, primaryId, hasStoredState: session.opened.hasStoredState }; });
   /** px that make one row fill what the page shows: the scroll container less the workspace offset, toolbar and its gap, and page bottom padding. */
   const oneRowHeight = useCallback(() => {
     const element = root.current;
@@ -494,9 +507,13 @@ function WorkspaceBody({ panels, panelSplits, presets: given, initialPreset, def
     oneRow: oneRowHeight(),
   }), [oneRowHeight]);
   const dispatch = useCallback((...commands: Command[]) => {
-    const { compact, derived, ctx, compactCtx } = live.current;
-    if (compact) {
-      setCompactState(previous => commands.reduce((state, command) => applyCommand(state, command, compactCtx), previous ?? derived));
+    const { compactKey, derived, ctx, compactCtx } = live.current;
+    if (compactKey !== null) {
+      setCompactEdit(previous => ({
+        key: compactKey,
+        state: commands.reduce((state, command) => applyCommand(state, command, compactCtx),
+          previous?.key === compactKey ? previous.state : derived),
+      }));
     } else {
       const context = { ...ctx, viewport: live.current.narrow ? null : readViewport() };
       const edit: LocalEdit = { consumed: false };
@@ -508,7 +525,7 @@ function WorkspaceBody({ panels, panelSplits, presets: given, initialPreset, def
     }
   }, [readViewport]);
   const removePanel = useCallback((id: string, onRemove?: () => void) => {
-    const { compact, narrow, derived, ctx, panels: livePanels, primaryId: livePrimary, hasStoredState } = live.current;
+    const { compactKey, narrow, derived, ctx, compactCtx, panels: livePanels, primaryId: livePrimary, hasStoredState } = live.current;
     if (id === livePrimary) return;
     const panel = livePanels.find(candidate => candidate.id === id);
     if (panel?.keep) return;
@@ -519,7 +536,7 @@ function WorkspaceBody({ panels, panelSplits, presets: given, initialPreset, def
     const command: Command = { type: 'delete', panelId: id };
     // The callback removes the declaration. Purge the record here so its hidden intent cannot survive as a step absence.
     const spec = { ...ctx.spec, panelIds: ctx.spec.panelIds.filter(panelId => panelId !== id) };
-    const context = { spec, viewport: compact || narrow ? null : readViewport() };
+    const context = { spec, viewport: narrow ? null : readViewport() };
     const edit: LocalEdit = { consumed: false };
     setLocal(previous => {
       const next = applyWorkspaceCommands(previous, [command], context);
@@ -527,8 +544,12 @@ function WorkspaceBody({ panels, panelSplits, presets: given, initialPreset, def
       const shouldWrite = next.state !== previous.state && (previous.edit !== null || hasStoredState);
       return { ...next, edit: shouldWrite ? edit : previous.edit };
     });
-    if (compact) {
-      setCompactState(previous => applyCommand(previous ?? derived, command, { spec, viewport: null }));
+    if (compactKey !== null) {
+      const compactRemoval = { ...compactCtx, spec: { ...compactCtx.spec, panelIds: spec.panelIds } };
+      setCompactEdit(previous => ({
+        key: compactKey,
+        state: applyCommand(previous?.key === compactKey ? previous.state : derived, command, compactRemoval),
+      }));
     }
     callback();
   }, [readViewport]);
@@ -615,21 +636,24 @@ function WorkspaceBody({ panels, panelSplits, presets: given, initialPreset, def
   const edgeOf = (id: string) => !edgesNarrow && panels.find(panel => panel.id === id)?.collapse !== false && !isFloating(id) ? rememberedEdge(id) : null;
   const shape = JSON.stringify({
     narrow,
+    temporary: compact && useCompactLayout,
     stack: stored.layout.mode === 'stack',
     presets: presets.map(preset => [preset.id, tx(preset.label)]),
     current: state.preset,
     hidden: hiddenIds.filter(id => edgesNarrow || (!edgeOf(id) && !isFloating(id))).map(id => [id, titleOf(id), badgeOf(id)?.description ?? null, badgeOf(id)?.tone === 'warning', null]),
   });
   const commands = useMemo<readonly WorkspaceCommand[]>(() => {
-    const parsed = JSON.parse(shape) as { narrow: boolean; stack: boolean; presets: [string, string][]; current: string; hidden: [string, string, string | null, boolean, string | null][] };
+    const parsed = JSON.parse(shape) as { narrow: boolean; temporary: boolean; stack: boolean; presets: [string, string][]; current: string; hidden: [string, string, string | null, boolean, string | null][] };
+    const presetReason = parsed.temporary ? 'workspaceTemporaryLayout' : 'workspaceCompactPresetOff';
+    const modeReason = parsed.temporary ? 'workspaceTemporaryLayout' : 'workspaceModeOff';
     return [
       ...parsed.presets.map(([id, text]): WorkspaceCommand => ({
-        id: `${PRESET_PREFIX}${id}`, label: text, kind: 'radio', checked: id === parsed.current, disabled: parsed.narrow, description: parsed.narrow ? m('workspaceCompactPresetOff') : undefined,
+        id: `${PRESET_PREFIX}${id}`, label: text, kind: 'radio', checked: id === parsed.current, disabled: parsed.narrow, description: parsed.narrow ? m(presetReason) : undefined,
         run: () => { if (!live.current.narrow) dispatch({ type: 'preset', id }); },
       })),
       ...(['fit', 'stack'] as const).map((mode): WorkspaceCommand => ({
         id: `${MODE_PREFIX}${mode}`, label: m(mode === 'fit' ? 'workspaceModeFit' : 'workspaceModeStack'), kind: 'radio', group: 'mode', groupLabel: m('workspaceHeightMode'),
-        checked: (mode === 'stack') === parsed.stack, disabled: parsed.narrow, description: parsed.narrow ? m('workspaceModeOff') : undefined, run: () => { setMode(mode); },
+        checked: (mode === 'stack') === parsed.stack, disabled: parsed.narrow, description: parsed.narrow ? m(modeReason) : undefined, run: () => { setMode(mode); },
       })),
       ...parsed.hidden.map(([id, text, description, warning, chip]): WorkspaceCommand => ({
         id: `${SHOW_PREFIX}${id}`, label: m('workspaceShowPanel', { title: text }), kind: 'action', description: description ?? undefined, warning: warning || undefined, chip: chip ?? undefined,

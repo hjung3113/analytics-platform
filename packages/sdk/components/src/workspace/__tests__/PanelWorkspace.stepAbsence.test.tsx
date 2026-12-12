@@ -26,7 +26,8 @@ function setup() {
   const panels = (a: boolean) => a ? [main, table, answer] : [main, distribution, table];
   const workspace = (a: boolean, props: Partial<PanelWorkspaceProps> = {}) => <I18nProvider>
     <PanelWorkspace label={title('Workspace')} persistKey="step-absence" persistence={{ key, storage }}
-      panels={panels(a)} defaultLayoutRevision={a ? 'motion' : 'classic'} initialPreset="step" initialMode="fit" compactBelow={0}
+      panels={panels(a)} awayPanels={a ? ['distribution'] : undefined}
+      defaultLayoutRevision={a ? 'motion' : 'classic'} initialPreset="step" initialMode="fit" compactBelow={0}
       presets={[{ id: 'step', label: title('Step'), layout: a
         ? { type: 'branch', dir: 'column', sizes: [2, 1], children: [group('main', 'table'), group('answer')] }
         : group('main', 'distribution', 'table') }]}
@@ -100,7 +101,10 @@ it.each([
 
 it('restores a hidden panel across an ordinary step switch after saving the new step', async () => {
   const { workspace, flush } = setup();
-  const ordinary = (panels: PanelWorkspaceProps['panels']) => workspace(false, { panels, defaultLayoutRevision: undefined });
+  const ordinary = (panels: PanelWorkspaceProps['panels']) => workspace(false, {
+    panels, defaultLayoutRevision: undefined,
+    awayPanels: panels.includes(distribution) ? undefined : ['distribution'],
+  });
   const view = render(ordinary([main, distribution, table]));
   await chooseDistribution('숨기기');
   view.rerender(ordinary([main, table]));
@@ -125,7 +129,9 @@ it('purges hidden intent when the already-absent panel is permanently removed', 
   expect(await screen.findByRole('tab', { name: 'Distribution' })).toBeInTheDocument();
 });
 
-it('bounds stored absent intents without trimming the current step’s own hidden panel', async () => {
+it.each([
+  [false, 'restore'], [true, 'restore'], [false, 'live'], [true, 'live'],
+] as const)('keeps only declared or away hidden intents (away: %s, %s)', async (away, entry) => {
   const { storage, workspace, flush } = setup();
   const absent = Array.from({ length: 20 }, (_, index) => `absent-${index}`);
   const saved: WorkspaceState = {
@@ -133,11 +139,60 @@ it('bounds stored absent intents without trimming the current step’s own hidde
     panels: Object.fromEntries(['table', ...absent].map(id => [id, { place: { at: 'hidden' } }])),
   };
   storage.setItem(`${key}:v2`, JSON.stringify(saved));
-  render(workspace(true));
+  const withdrawn = workspace(true, { awayPanels: away ? absent : undefined });
+  if (entry === 'live') {
+    const view = render(workspace(true, {
+      awayPanels: undefined,
+      panels: [main, table, answer, ...absent.map(id => panel(id, id))],
+    }));
+    expect(screen.getByRole('button', { name: '숨긴 패널 21' })).toBeEnabled();
+    view.rerender(withdrawn);
+  } else {
+    render(withdrawn);
+  }
   await screen.findByRole('tab', { name: 'Answer' });
   expect(screen.getByRole('button', { name: '숨긴 패널 1' })).toBeEnabled();
   await stack();
-  expect(Object.keys(flush()?.panels ?? {})).toEqual(['table', ...absent.slice(-16)]);
+  expect(Object.keys(flush()?.panels ?? {})).toEqual(away ? ['table', ...absent] : ['table']);
+});
+
+it('drops retained intent when a still-absent ID leaves the away declaration', async () => {
+  const { workspace, flush } = setup();
+  const view = render(workspace(false));
+  await chooseDistribution('숨기기');
+  view.rerender(workspace(true));
+  expect(flush()?.panels?.distribution?.place.at).toBe('hidden');
+  view.rerender(workspace(true, { awayPanels: [] }));
+  expect(flush()?.panels?.distribution).toBeUndefined();
+  view.rerender(workspace(false));
+  expect(await screen.findByRole('tab', { name: 'Distribution' })).toBeInTheDocument();
+});
+
+it('docks a reused slot that was hidden and then withdrawn without an away declaration', async () => {
+  const { workspace } = setup();
+  const item = panel('item-1', 'Item');
+  const withItem = workspace(false, { panels: [main, item], presets: [{ id: 'step', label: title('Step'), layout: group('main', 'item-1') }] });
+  const view = render(withItem);
+  await userEvent.click(await screen.findByRole('tab', { name: 'Item' }));
+  await userEvent.click(screen.getByRole('button', { name: 'Item 동작' }));
+  await userEvent.click(await screen.findByRole('menuitem', { name: '숨기기' }));
+  view.rerender(workspace(false, { panels: [main] }));
+  view.rerender(withItem);
+  await waitFor(() => expect(groupsOnScreen()).toEqual([['main', 'item-1']]));
+});
+
+it.each([false, true])('restores the old tab index only for an away panel (away: %s)', async away => {
+  const { workspace } = setup();
+  const a = { ...panel('a', 'A'), primary: true };
+  const x = panel('x', 'X');
+  const b = panel('b', 'B');
+  const presets = [{ id: 'step', label: title('Step'), layout: group('a', 'x', 'b') }];
+  const view = render(workspace(false, { panels: [a, x, b], presets }));
+  await screen.findByRole('tab', { name: 'X' });
+  view.rerender(workspace(false, { panels: [a, b], presets, awayPanels: away ? ['x'] : undefined }));
+  await waitFor(() => expect(groupsOnScreen()).toEqual([['a', 'b']]));
+  view.rerender(workspace(false, { panels: [a, x, b], presets }));
+  await waitFor(() => expect(groupsOnScreen()).toEqual(away ? [['a', 'x', 'b']] : [['a', 'b', 'x']]));
 });
 
 it('reopens a v2 A preference saved without a distribution entry', async () => {

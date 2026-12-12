@@ -30,7 +30,7 @@ describe('workspace edge preference (#2435)', () => {
     expect(observe(applyCommand(state, { type: 'pinOpen', panelId: 'side' }, ctx)).collapsed).toEqual({ side: edge });
     expect(applyCommand(state, { type: 'collapse', panelId: 'main', edge }, ctx)).toBe(state);
   });
-  it('keeps absent floating intents in v2, drops the primary intent and validates numbers', () => {
+  it('drops unknown and primary floating ids, validates numbers, writes version 2', () => {
     const { panelId: _panelId, ...geometry } = box;
     const savedSpec = { ...spec, primaryId: 'former-primary', panelIds: [...spec.panelIds, 'ghost', 'former-primary'] };
     const saved = workspacePreferenceRecord(savedSpec, { commands: [
@@ -44,8 +44,8 @@ describe('workspace edge preference (#2435)', () => {
     ] });
     const state = readWorkspace(saved, spec, ctx);
     expect(state.version).toBe(2); // O-1 owner decision
-    expect(observe(state).floating).toEqual([box, { panelId: 'ghost', ...geometry }]);
-    expect(observe(state).collapsed).toEqual({ side: 'left', ghost: 'top' });
+    expect(observe(state).floating).toEqual([box]);
+    expect(observe(state).collapsed).toEqual({ side: 'left' });
     expect(clampFloatingPanel(box, { width: 800, height: 600 })).toEqual({ ...box, x: 240, y: 0 });
   });
   it('floating round-trips the engine model without joining the grid', () => {

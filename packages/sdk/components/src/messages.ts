@@ -999,6 +999,7 @@ export const COMPONENTS_MESSAGES = {
   workspaceModeFit: { ko: '화면 맞춤', en: 'Fit to screen' },
   workspaceModeStack: { ko: '아래로 쌓기', en: 'Stack downward' },
   workspaceModeOff: { ko: '좁은 폭에서는 화면 맞춤으로 보입니다', en: 'Shown fitted to the screen at this width' },
+  workspaceTemporaryLayout: { ko: '임시 배치를 표시합니다.', en: 'Showing a temporary layout.' },
   workspaceMoveBelow: { ko: '아래 새 줄로 옮기기', en: 'Move to a new row below' },
   workspaceDropBelow: { ko: '여기에 놓으면 아래에 새 줄', en: 'Drop here for a new row below' },
   workspaceCompactPresetOff: { ko: '좁은 폭에서는 한 묶음으로 보입니다', en: 'Shown as one group at this width' },

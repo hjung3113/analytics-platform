@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { act, cleanup, render } from '@testing-library/react';
+import { flushSync } from 'react-dom';
 import { I18nProvider } from '@ap/kernel';
 import type { ECharts } from 'echarts/core';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -42,8 +43,8 @@ function gesture() {
     off: vi.fn(),
   } as unknown as ECharts;
   const onChange = vi.fn();
-  const view = (categories: string[], value: Selection | null = null) => <I18nProvider>
-    <ChartDirectRange chart={chart} categories={categories} value={value} brushing={false} onChange={onChange} />
+  const view = (categories: string[], value: Selection | null = null, callback = onChange) => <I18nProvider>
+    <ChartDirectRange chart={chart} categories={categories} value={value} brushing={false} onChange={callback} />
   </I18nProvider>;
   const mounted = render(view(['25', '26', '27']));
   const flush = () => act(() => {
@@ -53,11 +54,161 @@ function gesture() {
   const rail = host.querySelector('[data-chart-direct-range]')!;
   const start = () => { pointer(rail, 'pointerdown', 20); pointer(window, 'pointermove', 60); };
   return {
-    onChange, host, flush, start,
-    changeCategories: (categories: string[], value?: Selection) => mounted.rerender(view(categories, value)),
+    onChange, host, rail, flush, start, frames,
+    changeCategories: (categories: string[], value?: Selection | null, callback?: typeof onChange) => mounted.rerender(view(categories, value, callback)),
     geometry: (size: number, spacing: number) => { width = size; step = spacing; rendered?.(); },
   };
 }
+
+const categories = ['25', '26', '27'];
+const preview = { from: '25', to: '26' };
+const replacement = { from: '26', to: '27' };
+
+function expectBand(host: HTMLElement, value: Selection, left: number, width: number) {
+  const band = host.querySelector('[data-chart-direct-range]')!.previousElementSibling as HTMLElement;
+  expect(band.hidden).toBe(false);
+  expect(band.style.translate).toBe(`${left}px 24px`);
+  expect(band.style.width).toBe(`${width}px`);
+  for (const [grip, label] of [['start', value.from], ['end', value.to]]) {
+    const handle = host.querySelector(`[data-range-grip="${grip}"]`)!;
+    expect(handle).toHaveAttribute('data-active');
+    expect(handle).toHaveAttribute('aria-valuetext', label);
+    expect(handle.firstElementChild).not.toHaveAttribute('hidden');
+  }
+}
+
+it('paints an external range on new categories immediately and calls neither callback', () => {
+  const { host, onChange, flush, start, changeCategories } = gesture();
+  start();
+  flush();
+  expect(onChange).toHaveBeenLastCalledWith(preview);
+  onChange.mockClear();
+  const latest = vi.fn();
+  changeCategories(['26', '27', '28'], replacement, latest);
+  expectBand(host, replacement, 0, 80);
+  expect(host.hasPointerCapture(1)).toBe(false);
+  expect(onChange).not.toHaveBeenCalled();
+  expect(latest).not.toHaveBeenCalled();
+});
+
+it('ends a moved gesture replaced on the same axis without emitting on later moves', () => {
+  const { host, onChange, flush, start, changeCategories } = gesture();
+  start();
+  flush();
+  onChange.mockClear();
+  changeCategories(categories, replacement);
+  expect(host.hasPointerCapture(1)).toBe(false);
+  pointer(window, 'pointermove', 100);
+  pointer(window, 'pointerup', 100);
+  flush();
+  expect(onChange).not.toHaveBeenCalled();
+  expectBand(host, replacement, 40, 80);
+});
+
+it('keeps an external replacement committed by the preview callback in the same frame', () => {
+  const { host, flush, start, changeCategories } = gesture();
+  const latest = vi.fn();
+  const replacePreview = vi.fn(() => flushSync(() => changeCategories(categories, replacement, latest)));
+  changeCategories(categories, null, replacePreview);
+  start();
+  flush();
+  expect(replacePreview.mock.calls).toEqual([[preview]]);
+  expect(latest).not.toHaveBeenCalled();
+  expect(host.hasPointerCapture(1)).toBe(false);
+  expectBand(host, replacement, 40, 80);
+});
+
+it('paints an external replacement during a press and leaves it on release', () => {
+  const { host, rail, onChange, changeCategories } = gesture();
+  pointer(rail, 'pointerdown', 20);
+  changeCategories(categories, replacement);
+  pointer(window, 'pointerup', 20);
+  expect(onChange).not.toHaveBeenCalled();
+  expectBand(host, replacement, 40, 80);
+});
+
+it('starts a new rail selection after the consumer clears the first point', () => {
+  const { rail, onChange, changeCategories } = gesture();
+  pointer(rail, 'pointerdown', 20);
+  pointer(window, 'pointerup', 20);
+  const first = { from: '25', to: '25' };
+  expect(onChange.mock.calls).toEqual([[first]]);
+  changeCategories(categories, first);
+  changeCategories(categories, null);
+  pointer(rail, 'pointerdown', 100);
+  pointer(window, 'pointerup', 100);
+  expect(onChange.mock.calls).toEqual([[first], [{ from: '27', to: '27' }]]);
+});
+
+it('rolls back an invalidated gesture exactly once through the latest callback', () => {
+  const { host, onChange, flush, start, changeCategories } = gesture();
+  start();
+  flush();
+  const latest = vi.fn();
+  changeCategories(['26', '27', '28'], null, latest);
+  pointer(window, 'pointerup', 100);
+  flush();
+  expect(onChange.mock.calls).toEqual([[preview]]);
+  expect(latest.mock.calls).toEqual([[null]]);
+  expect(host.hasPointerCapture(1)).toBe(false);
+});
+
+it('clears the rollback range when its original endpoints are missing on the new axis', () => {
+  const { host, onChange, flush, start, changeCategories } = gesture();
+  const before = { from: '25', to: '25' };
+  changeCategories(categories, before);
+  start();
+  flush();
+  changeCategories(['26', '27', '28'], before);
+  expect(onChange.mock.calls).toEqual([[preview], [null]]);
+  const band = host.querySelector('[data-chart-direct-range]')!.previousElementSibling;
+  expect(band).toHaveAttribute('hidden');
+  expect(host.querySelector('[data-range-grip="start"]')).not.toHaveAttribute('data-active');
+});
+
+it('recognizes a late echo of an earlier emission and continues the drag', () => {
+  const { host, onChange, flush, start, changeCategories } = gesture();
+  start();
+  flush();
+  pointer(window, 'pointermove', 100);
+  flush();
+  expect(onChange.mock.calls).toEqual([[preview], [{ from: '25', to: '27' }]]);
+  changeCategories(categories, preview);
+  expect(host.hasPointerCapture(1)).toBe(true);
+  pointer(window, 'pointermove', 20);
+  flush();
+  expect(onChange).toHaveBeenLastCalledWith({ from: '25', to: '25' });
+});
+
+it('rolls back on pointercancel with valid geometry and a pending move, then accepts another drag', () => {
+  const { host, onChange, flush, start, frames, geometry } = gesture();
+  start();
+  flush();
+  pointer(window, 'pointermove', 100);
+  geometry(120, 40);
+  expect(frames.size).toBe(2);
+  pointer(window, 'pointercancel', 100);
+  expect(frames.size).toBe(0);
+  expect(host.hasPointerCapture(1)).toBe(false);
+  expect(host).not.toHaveAttribute('data-direct-range-moving');
+  expect(onChange.mock.calls).toEqual([[preview], [null]]);
+  start();
+  flush();
+  expect(onChange.mock.calls).toEqual([[preview], [null], [preview]]);
+});
+
+it('commits pointerup while an unchanged plot measurement is pending', () => {
+  const { host, onChange, flush, start, geometry, frames } = gesture();
+  start();
+  geometry(120, 40);
+  expect(frames.size).toBe(2);
+  pointer(window, 'pointerup', 100);
+  expect(frames.size).toBe(0);
+  expect(host.hasPointerCapture(1)).toBe(false);
+  expect(host).not.toHaveAttribute('data-direct-range-moving');
+  flush();
+  expect(onChange.mock.calls).toEqual([[{ from: '25', to: '27' }]]);
+});
 
 it.each(['replacement', 'zoom'] as const)('restores the previous range when %s changes a live drag', change => {
   const { onChange, host, flush, start, changeCategories, geometry } = gesture();

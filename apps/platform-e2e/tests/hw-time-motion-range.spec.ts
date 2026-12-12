@@ -37,12 +37,12 @@ async function expectTrendOrder(source: Locator, after: Locator) {
 }
 
 async function drag(page: Page, target: Locator, from: number, to: number) {
+  const start = (await target.boundingBox())!;
+  await target.hover({ position: { x: start.width * from, y: start.height / 2 } });
   const box = (await target.boundingBox())!;
-  const x = (fraction: number) => box.x + box.width * fraction;
   const y = box.y + box.height / 2;
-  await page.mouse.move(x(from), y);
   await page.mouse.down();
-  await page.mouse.move(x(to), y, { steps: 12 });
+  await page.mouse.move(box.x + box.width * to, y, { steps: 12 });
   await page.mouse.up();
 }
 
@@ -224,4 +224,113 @@ test('offers one preset and preserves an edited layout through the drawer and re
   await expect(workspace).toHaveAttribute('data-workspace-mode', 'stack');
   await expect(tab(page, 'current')).toHaveAttribute('aria-selected', 'true');
   expect(await stored()).toEqual(edited);
+});
+
+// Simulate arrival from another panel link without remounting the application.
+async function replaceLink(page: Page, address: string) {
+  await page.evaluate(url => {
+    history.replaceState(null, '', url);
+    window.dispatchEvent(new PopStateEvent('popstate'));
+  }, address);
+}
+
+for (const intent of ['docked', 'hidden', 'floating'] as const) {
+  test(`keeps the pinned classic distribution ${intent} across A and reload`, async ({ page }) => {
+    const classic = drillPath + pins + '&trend=PM2/Pump';
+    const linked = drillPath + pins;
+    const floating = page.locator('[data-dock-floating="distribution"]');
+    const activePins = () => page.evaluate(() => new URLSearchParams(history.state?.apHidden?.pairs).getAll('pins'));
+    const dockedOrder = () => tab(page, 'distribution').locator('xpath=ancestor::*[@role="tablist"][1]')
+      .locator('[data-tab-panel-id]').evaluateAll(tabs => tabs.map(tab => tab.getAttribute('data-tab-panel-id')));
+    const expectClassic = async () => {
+      if (intent === 'hidden') {
+        await expect(tab(page, 'distribution')).toHaveCount(0);
+        await page.getByRole('button', { name: /숨긴 패널 1/ }).click();
+        await expect(page.getByRole('menuitem', { name: /분포.*다시 보기|다시 보기.*분포/ })).toBeVisible();
+        await page.keyboard.press('Escape');
+      } else {
+        await expect(tab(page, 'distribution')).toBeVisible();
+        await expect(floating).toHaveCount(intent === 'floating' ? 1 : 0);
+      }
+      expect(await activePins()).toContain('distribution');
+    };
+
+    await page.goto(classic);
+    await expect(tab(page, 'distribution')).toBeVisible();
+    if (intent === 'docked') {
+      await layoutMenu(page).click();
+      await page.getByRole('menuitemradio', { name: '아래로 쌓기' }).click();
+    } else {
+      await tab(page, 'distribution').press('Shift+F10');
+      await page.getByRole('menuitem', { name: intent === 'hidden' ? '숨기기' : '띄우기', exact: true }).click();
+    }
+    await expectClassic();
+    const stored = () => page.evaluate(key => localStorage.getItem(key + ':scopes'), layoutKey);
+    await expect.poll(stored).not.toBeNull();
+    const originalOrder = intent === 'docked' ? await dockedOrder() : [];
+    const expectA = async () => {
+      await expect(pane(page, 'motion-equipment')).toBeVisible();
+      await expect(tab(page, 'distribution')).toHaveCount(0);
+      await expect(pane(page, 'distribution')).toHaveCount(0);
+      await expect(floating).toHaveCount(0);
+      expect(await activePins()).toContain('distribution');
+      await expect(page.getByRole('menuitem', { name: /다시 보기.*분포|분포.*다시 보기/ })).toHaveCount(0);
+      await page.getByRole('button', { name: '패널 추가', exact: true }).click();
+      await expect(page.getByRole('dialog', { name: '패널 추가' }).getByRole('button', { name: /히스토그램/ })).toHaveCount(0);
+      await page.keyboard.press('Escape');
+    };
+    const expectReturn = async () => {
+      await expectClassic();
+      if (intent === 'docked') await expect.poll(dockedOrder).toEqual(originalOrder);
+    };
+    await replaceLink(page, linked);
+    await expectA();
+    await replaceLink(page, classic);
+    await expectReturn();
+    await replaceLink(page, linked);
+    await expectA();
+    await expect.poll(stored).toContain('motion-equipment');
+    await page.reload();
+    await expectA();
+    await replaceLink(page, classic);
+    await expectReturn();
+  });
+}
+
+test('adds a panel to the compact tab group after editing tabs with the drawer open', async ({ page }) => {
+  await page.goto(drillPath);
+  await visibleAnswers(page);
+  await pane(page, 'motion-equipment').getByRole('button', { name: /상세 열기$/ }).first().click();
+  await expect(page.locator('[data-panel-workspace]')).toHaveAttribute('data-workspace-compact', '');
+  await tab(page, 'tree').click();
+  await expect(tab(page, 'tree')).toHaveAttribute('aria-selected', 'true');
+  await page.getByRole('button', { name: '패널 추가', exact: true }).click();
+  await page.getByRole('dialog', { name: '패널 추가' }).getByRole('button', { name: /판정 비율 도넛/ }).click();
+  const compactTabs = tab(page, 'motion-equipment').locator('xpath=ancestor::*[@role="tablist"][1]');
+  await expect(compactTabs.locator(tab(page, 'donut'))).toHaveCount(1);
+  await expect(tab(page, 'motion-breakdown')).toHaveAttribute('aria-selected', 'true');
+});
+
+test('a verdict link ends an in-flight range edit and leaves the new answers on the full period', async ({ page }) => {
+  await page.goto(drillPath);
+  await visibleAnswers(page);
+  const source = trend(page);
+  const rail = source.locator('[data-chart-direct-range]');
+  const label = source.locator('[data-motion-range]');
+  await expect(rail).toBeVisible();
+  const box = (await rail.boundingBox())!;
+  const y = box.y + box.height / 2;
+  await page.mouse.move(box.x + box.width * 0.3, y);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width * 0.75, y, { steps: 8 });
+  await expect(source.locator('[data-direct-range-moving]')).toHaveCount(1);
+  await expect(label).not.toHaveText('전체 기간');
+  await replaceLink(page, drillPath + '&verdict=unjudgeable');
+  await expect(label).toHaveText('전체 기간');
+  expect(await source.locator('[data-direct-range-moving]').count()).toBe(0);
+  await page.mouse.move(box.x + box.width * 0.9, y, { steps: 8 });
+  await page.mouse.up();
+  await expect(source.locator('[data-direct-range-moving]')).toHaveCount(0);
+  await expect(label).toHaveText('전체 기간');
+  for (const id of answerIds) await expectPopulation(page, id, '전체 기간');
 });

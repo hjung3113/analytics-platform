@@ -61,6 +61,7 @@ export type SharedRow = { id: string; panels: readonly string[] };
 
 export type WorkspaceSpec = {
   panelIds: readonly string[];
+  awayIds?: ReadonlySet<string>;
   primaryId: string;
   presets: readonly WorkspacePreset[];
   initialPreset: string;
