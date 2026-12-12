@@ -159,7 +159,7 @@ const INLINE_SPECS: AnyEndpointSpec[] = [
 /** Reads only an admin session passes (`console:access` is the workspace-admin rule); the pool's developers cannot. */
 const ADMIN_ONLY_ENDPOINTS: readonly string[] = ['logExplorer.usage'];
 
-/** In the snapshot (the mock serves them) but answered `Unknown endpoint` by this server: no module contributes them yet. */
+/** In the snapshot (the mock serves them) but not registered as implemented endpoints by this server: explicitly declared unimplemented reads (EQV replay) answer `endpoint_not_implemented`, and the rest answer `Unknown endpoint`. */
 const NOT_REGISTERED: readonly string[] = [
   'improvement.quest',
   'improvement.questSearch',
@@ -169,7 +169,7 @@ const NOT_REGISTERED: readonly string[] = [
   'metrics.definition',
   'metrics.pair',
   'metrics.usage',
-  // The Top View viewer's replay reads (`@ap/menu-topview`, #1659) are mock-only until #1607 step 9's server endpoints (blocked on #1087).
+  // The Top View viewer's replay reads (`@ap/menu-topview`, #1659) are explicitly declared unimplemented (`endpoint_not_implemented`, #4035) until #1607 step 9's server endpoints (blocked on #1087).
   'eqv.topview-context',
   'eqv.topview-events',
   // MARS Configuration (`@ap/menu-configuration`, #2434) is mock-only: the CFG comparison has no core-server endpoints yet.
@@ -922,7 +922,7 @@ describe.skipIf(!runIntegration)('platform port server conformance (#674)', () =
       const covered = menuCases.map((c) => c.spec.id);
       // A registered endpoint outside both lists (a module added a read, or the snapshot lags) fails here by name.
       expect(registered).toEqual([...covered, ...Object.keys(MENU_LEFT_OUT)].sort());
-      // A snapshot endpoint no module registers is answered `Unknown endpoint`; once one is registered it needs a case.
+      // A snapshot endpoint no module registers as implemented stays out of `endpointIds` (`endpoint_not_implemented` when explicitly listed as unimplemented, otherwise `Unknown endpoint`); once registered it needs a case.
       expect(registered.filter((id) => NOT_REGISTERED.includes(id))).toEqual([]);
       expect(registered.filter((id) => registry.endpoint(id)?.spec.requiresScope)).toEqual([]);
       // Compare inline specs and the EQV, VF review and attachment preview declarations from the SDK snapshot.

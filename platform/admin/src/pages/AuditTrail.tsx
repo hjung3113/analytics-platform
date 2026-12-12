@@ -1,7 +1,7 @@
 import { formatListTime, useMessages, PlatformLink, useI18n, usePlatform } from '@ap/kernel';
 import { ADMIN_MESSAGES } from '../messages';
 import { useMemo } from 'react';
-import { shortId, type AuditEvent, type ColumnFilter } from '@ap/contracts';
+import { isUuid, shortId, type AuditEvent, type ColumnFilter } from '@ap/contracts';
 import { Minus, ArrowRight } from 'lucide-react';
 import { useClearFiltersAction, useTableFilterDeclaration, type TableFilterDeclaration, ManagementLayout, RowAction, type PlatformColumn, PlatformDataTable, PlatformPage, TableUrlWarning, useTableUrlState } from '@ap/components';
 import { Button, Popover, PopoverContent, PopoverTrigger, StatusBadge } from '@ap/ui';
@@ -11,6 +11,36 @@ import { AUDIT_PINNED, auditFilterSpecs, auditTimeEntry, auditValueCheck, toAudi
 import { viewerTimeZone } from '../audit-window';
 
 const NO_FILTERS: ColumnFilter[] = [];
+const SHORT_ID_SUFFIX_LENGTH = 4;
+
+type AuditRow = AuditEvent & { targetDisplayId: string };
+
+/** Computes visible short IDs for unnamed targets on one page, adding a suffix (or full ID) when prefixes collide. */
+function unnamedTargetLabels(rows: readonly AuditEvent[]): Map<string, string> {
+  const byShort = new Map<string, Set<string>>();
+  for (const row of rows) {
+    if (row.target.label?.trim()) continue;
+    const short = shortId(row.target.id);
+    let ids = byShort.get(short);
+    if (!ids) {
+      ids = new Set();
+      byShort.set(short, ids);
+    }
+    ids.add(row.target.id);
+  }
+  const labels = new Map<string, string>();
+  for (const [short, ids] of byShort) {
+    const list = [...ids];
+    if (list.length === 1) {
+      labels.set(list[0]!, short);
+      continue;
+    }
+    const suffixed = list.map(id => (isUuid(id) ? `${short}${id.slice(-SHORT_ID_SUFFIX_LENGTH)}` : id));
+    const unique = new Set(suffixed).size === list.length;
+    list.forEach((id, index) => labels.set(id, unique ? suffixed[index]! : id));
+  }
+  return labels;
+}
 
 function displayChoices(rows: readonly AuditEvent[], read: (row: AuditEvent) => { value: string; label?: string; context?: string | null }) {
   const names = new Map<string, { label: string; context?: string | null }>();
@@ -68,7 +98,7 @@ export default function AuditTrail() {
   const clearButton = useClearFiltersAction({ filterKey: urlFilters.key, hasFilters: conditions.length > 0 });
   const selectedType = conditions.find(condition => condition.id === 'targetType' && condition.op === 'equals');
   const targetType = selectedType?.op === 'equals' ? selectedType.value : undefined;
-  const columns = useMemo<PlatformColumn<AuditEvent>[]>(() => [
+  const columns = useMemo<PlatformColumn<AuditRow>[]>(() => [
     { ...filterColumnProps('at'), size: 125, cell: row => <time dateTime={row.at} className="tabular">{formatListTime(row.at, { timeZone })}</time> },
     { ...filterColumnProps('actor'), size: 112, isCellEmpty: row => !row.actorLabel?.trim(),
       filterChoices: rows => displayChoices(rows, row => ({ value: row.actor, label: row.actorLabel, context: SOURCE_LABEL[row.source][lang] })),
@@ -82,7 +112,7 @@ export default function AuditTrail() {
       filterChoices: rows => displayChoices(rows.filter(row => row.target.type === targetType), row => ({
         value: row.target.id, label: row.target.label, context: row.target.scopeId,
       })),
-      cell: row => row.target.label?.trim() || <span className="t-mono text-text-muted" title={row.target.id}>{shortId(row.target.id)}</span> },
+      cell: row => row.target.label?.trim() || <span className="t-mono text-text-muted" title={row.target.id}>{row.targetDisplayId}</span> },
     { id: 'changes', header: m('auditTrailChangedFields'), sortable: false, size: 126,
       cell: row => row.changes ? m('auditTrailChangeCount', { count: String(Object.keys(row.changes).length) }) : '—' },
     { id: 'original', header: m('auditTrailOriginal'), sortable: false, size: 125, cell: row => <AuditOriginal event={row} /> },
@@ -92,7 +122,7 @@ export default function AuditTrail() {
   return <PlatformPage description={m('auditTrailMasterChangeLogAcrossAllSitesRow')}>
     <ManagementLayout
       table={invalid ? <TableUrlWarning sentences={sentences} recoverKeys={recoverKeys} cause={cause} /> :
-    <PlatformDataTable<AuditEvent>
+    <PlatformDataTable<AuditRow>
         // #1167 B-1: the page head already shows this title; keep it for the outline only, the table's name is ariaLabel.
         title={m('auditTrailAuditTrail')}
         hideTitle
@@ -104,9 +134,13 @@ export default function AuditTrail() {
         loadPage={async (pageQuery, signal) => {
           // The port answers AuditTrailPage { items, total }; the table wants PageResult { rows, total }.
           const response = await adapter.auditTrail({ ...toAuditQuery(pageQuery.filters ?? NO_FILTERS, { page: pageQuery.page + 1, pageSize: 25, sorting: pageQuery.sorting }), includeLabels: true }, signal);
+          const displayIds = response.data === null ? null : unnamedTargetLabels(response.data.items);
           return {
             outcome: response.outcome,
-            data: response.data === null ? null : { rows: [...response.data.items], total: response.data.total },
+            data: response.data === null ? null : {
+              rows: response.data.items.map(item => ({ ...item, targetDisplayId: displayIds!.get(item.target.id) ?? shortId(item.target.id) })),
+              total: response.data.total,
+            },
             assessments: response.assessments,
             trust: response.trust,
             correlationId: response.correlationId,
@@ -116,8 +150,7 @@ export default function AuditTrail() {
         emptyAction={clearButton}
         rowAction={(row, { compact }) => {
           const link = auditDestination(resolveLink, row.target);
-          const name = m('auditTrailDetail', { id: row.target.label?.trim() || shortId(row.target.id) });
-
+          const name = m('auditTrailDetail', { id: row.target.label?.trim() || row.targetDisplayId });
           if (link.ok) return <RowAction compact={compact} icon={ArrowRight} label={name} text={m('auditTrailDetail2')} link={<PlatformLink href={link.href} />} />;
           const none = m('auditTrailNoDetailPage');
           return <span className={compact ? 'flex size-8 items-center justify-center text-text-muted' : 'text-xs text-text-muted'} title={m('auditTrailNoDetailScreenForThisTarget')}>

@@ -762,4 +762,79 @@ it('says 불완전 and 파일 경계 once per cell and caption (#4035 item 11)',
   expect(table.querySelector('caption')!.textContent).toBe('파일 경계 · 40');
 });
 
-
+it('preserves consumer lane, item, state and marker strings whole across tooltip, summaries, table, caption and CSV (#4035 C1)', async () => {
+  const blobs: Blob[] = [];
+  const originalCreate = URL.createObjectURL;
+  const originalRevoke = URL.revokeObjectURL;
+  URL.createObjectURL = (blob: Blob) => { blobs.push(blob); return 'blob:c1'; };
+  URL.revokeObjectURL = () => {};
+  vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+  try {
+    const laneLabel = 'Line A · Stage · Line A';
+    const itemLabel = 'Line A · Step · Line A';
+    const stateLabel = 'Start · Middle · Start';
+    mount({
+      lanes: [
+        { laneKey: 'a', label: laneLabel },
+        { laneKey: 'r', label: 'Robot 1' },
+      ],
+      states: {
+        compound: { label: stateLabel, colorToken: 'chart-series-1' },
+        active: { label: '동작', colorToken: 'chart-series-2' },
+      },
+      items: [
+        { id: 'c1', laneKey: 'a', orderStart: 10, orderEnd: 80, state: 'compound', label: itemLabel },
+        { id: 'mars-carry', laneKey: 'r', orderStart: 20, orderEnd: 60, state: 'active', label: '파일 경계 이월', carryover: true },
+      ],
+      markers: [
+        { kind: 'boundary', label: 'Part A · Part B · Part A', order: 30 },
+        { kind: 'boundary', label: '40', order: 40 },
+        { kind: 'boundary', label: '파일 B · 파일 경계', order: 50 },
+        { kind: 'inversion', label: '시간 역전', order: 60 },
+      ],
+      exportActions: { exportAllowed: true },
+    });
+    const expectedText = `${laneLabel} · ${itemLabel} · ${stateLabel} · 10–80`;
+    // Tooltip, focused summary, and selected summary keep every consumer label whole.
+    const canvas = screen.getByRole('img', { name: 'Track' });
+    fireEvent.pointerMove(canvas, { clientX: 260, clientY: 12 });
+    expect(screen.getByRole('tooltip')).toHaveTextContent(expectedText);
+    const root = screen.getByRole('region', { name: 'Track' });
+    expect(screen.getByRole('status')).toHaveTextContent(expectedText);
+    fireEvent.keyDown(root, { key: 'Enter' });
+    expect(screen.getByRole('region', { name: '선택 요약' })).toHaveTextContent(expectedText);
+    // MARS-style carryover item: item label is preserved whole, generated carryover reason suppressed only on exact full match.
+    fireEvent.keyDown(root, { key: 'ArrowDown' });
+    fireEvent.keyDown(root, { key: 'Enter' });
+    expect(screen.getByRole('region', { name: '선택 요약' })).toHaveTextContent('Robot 1 · 파일 경계 이월 · 동작 · 불완전 · 20–60');
+    // Table cells and caption preserve repeated-segment consumer strings and coordinates, dropping generated marker kind only on exact full match.
+    fireEvent.click(screen.getByRole('button', { name: '표로 보기' }));
+    const table = screen.getByRole('table');
+    const bodyRows = within(table).getAllByRole('row').slice(1).map((row) => within(row).getAllByRole('cell').map((cell) => cell.textContent ?? ''));
+    expect(bodyRows[0]).toEqual([laneLabel, itemLabel, '10', '80', stateLabel, '70']);
+    expect(bodyRows[1]).toEqual(['Robot 1', '파일 경계 이월', '20', '60', '동작 · 파일 경계 이월 · 불완전', '40']);
+    const captionLines = [...table.querySelectorAll('caption > span')].map((span) => span.textContent);
+    expect(captionLines).toEqual([
+      '파일 경계 · Part A · Part B · Part A · 30',
+      '파일 경계 · 40 · 40',
+      '파일 경계 · 파일 B · 파일 경계 · 50',
+      '시간 역전 · 60',
+    ]);
+    // CSV preserves the full consumer strings too.
+    fireEvent.click(screen.getByRole('button', { name: '내보내기' }));
+    fireEvent.click(within(screen.getByRole('dialog', { name: '내보내기' })).getByRole('button', { name: '내보내기 CSV' }));
+    const csvText = await new Promise<string>((resolve) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result).replace(/^\uFEFF/, '').trim());
+      reader.readAsText(blobs[0]!);
+    });
+    expect(csvText.split(/\r?\n/).slice(1)).toEqual([
+      '줄,항목,시작,끝,상태,길이',
+      `${laneLabel},${itemLabel},10,80,${stateLabel},70`,
+      'Robot 1,파일 경계 이월,20,60,동작 · 파일 경계 이월 · 불완전,40',
+    ]);
+  } finally {
+    URL.createObjectURL = originalCreate;
+    URL.revokeObjectURL = originalRevoke;
+  }
+});

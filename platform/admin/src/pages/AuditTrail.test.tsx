@@ -586,6 +586,52 @@ describe('AuditTrail filter model (ADR-0105, #1217 e2)', () => {
     } finally { restore(); }
   });
 
+  it('disambiguates unnamed UUID targets sharing the first eight characters in both 대상 ID cell and detail link (#4035 C6)', async () => {
+    const restore = withRowLayout();
+    const [idA, idB, idUnique] = [
+      '14730000-0000-4000-8000-000000000001',
+      '14730000-0000-4000-8000-000000000002',
+      '24730000-0000-4000-8000-000000000009',
+    ];
+    try {
+      renderAudit('/admin/audit', [
+        { ...EVENT, id: 'c1', target: { type: 'equipment', id: idA, scopeId: 'MEM' } },
+        { ...EVENT, id: 'c2', target: { type: 'equipment', id: idB, scopeId: 'MEM' } },
+        { ...EVENT, id: 'c3', target: { type: 'equipment', id: idUnique, scopeId: 'MEM' } },
+      ]);
+      const table = await screen.findByRole('table', { name: '변경 감사 목록' });
+      expect((await within(table).findByText('14730000…0001')).getAttribute('title')).toBe(idA);
+      expect(within(table).getByText('14730000…0002').getAttribute('title')).toBe(idB);
+      expect(within(table).getByText('24730000…').getAttribute('title')).toBe(idUnique);
+      expect(within(table).getByRole('link', { name: '14730000…0001 상세' }).getAttribute('href')).toContain(idA);
+      expect(within(table).getByRole('link', { name: '14730000…0002 상세' }).getAttribute('href')).toContain(idB);
+      expect(within(table).getByRole('link', { name: '24730000… 상세' }).getAttribute('href')).toContain(idUnique);
+    } finally { restore(); }
+  });
+
+  it('falls back to full UUID when colliding unnamed targets share both first eight and last four characters, and keeps duplicate rows of one ID short (#4035 C6)', async () => {
+    const restore = withRowLayout();
+    const [idMidA, idMidB, idSame] = [
+      '14730000-1111-4000-8000-000000000001',
+      '14730000-2222-4000-8000-000000000001',
+      '94730000-0000-4000-8000-000000000009',
+    ];
+    try {
+      renderAudit('/admin/audit', [
+        { ...EVENT, id: 'm1', target: { type: 'equipment', id: idMidA, scopeId: 'MEM' } },
+        { ...EVENT, id: 'm2', target: { type: 'equipment', id: idMidB, scopeId: 'MEM' } },
+        { ...EVENT, id: 's1', target: { type: 'equipment', id: idSame, scopeId: 'MEM' } },
+        { ...EVENT, id: 's2', target: { type: 'equipment', id: idSame, scopeId: 'MEM' } },
+      ]);
+      const table = await screen.findByRole('table', { name: '변경 감사 목록' });
+      expect((await within(table).findByText(idMidA)).getAttribute('title')).toBe(idMidA);
+      expect(within(table).getByText(idMidB).getAttribute('title')).toBe(idMidB);
+      expect(within(table).getAllByText('94730000…')).toHaveLength(2);
+      expect(within(table).getByRole('link', { name: `${idMidA} 상세` }).getAttribute('href')).toContain(idMidA);
+      expect(within(table).getByRole('link', { name: `${idMidB} 상세` }).getAttribute('href')).toContain(idMidB);
+    } finally { restore(); }
+  });
+
   // W-302 FIX1: 알 수 없는 대상 유형은 공통 라벨로 보인다. `constructor`·`toString`·`__proto__` 같은 상속 키도
   // 빈 셀이 되지 않는다(원래 Object.prototype의 속성을 찾아 label이 undefined였다).
   it('labels an unknown target type even if it matches an inherited key', async () => {

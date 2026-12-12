@@ -35,7 +35,7 @@ const LAYOUT_FILE_HINT = '설비 Layout JSON(*.layout.json) 파일을 고르세�
 const IMPORT_ERROR_META = {
   unreadable: { code: 'unreadable', text: '파일을 읽을 수 없습니다.', hint: LAYOUT_FILE_HINT },
   not_json: { code: 'not_json', text: 'JSON 형식으로 읽을 수 없는 파일입니다.', hint: LAYOUT_FILE_HINT },
-  not_equipment_layout: { code: 'kind_not_equipment_layout', text: '설비 Layout(equipment-layout) 파일만 가져올 수 있습니다.', hint: `kind가 equipment-layout인 ${LAYOUT_FILE_HINT}` },
+  not_equipment_layout: { code: 'kind_not_equipment_layout', text: 'EV Template 파일은 가져올 수 없습니다. 설비 Layout 파일만 가져올 수 있습니다.', hint: LAYOUT_FILE_HINT },
 } as const;
 
 export const layoutIssueText = (code: LayoutIssueCode): string => LAYOUT_ISSUE_TEXT[code];
@@ -55,5 +55,3 @@ export function layoutImportError(kind: keyof typeof IMPORT_ERROR_META, detail?:
   const { code, text, hint } = IMPORT_ERROR_META[kind];
   return { lines: [{ code, text }], hint, details: detail ? [detail] : [] };
 }
-
-

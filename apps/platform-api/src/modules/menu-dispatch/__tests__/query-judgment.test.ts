@@ -250,9 +250,15 @@ describe('unimplemented endpoints (#4035 item 10)', () => {
 
   it('lets a later contribution implement an endpoint marked unimplemented by another contribution', () => {
     const { declaration } = testEndpoint({ id: 'eqv.topview-context' });
-    const registry = createMenuDispatchRegistry([{ unimplementedEndpoints: ['eqv.topview-context'] }, { endpoints: [declaration] }]);
-    expect(judgeQueryShape({ endpoint: 'eqv.topview-context', context: {}, params: { q: 'x' } }, registry)).toMatchObject({ ok: true });
+    const unimplementedOnly = createMenuDispatchRegistry([{ unimplementedEndpoints: ['eqv.topview-context'] }]);
+    expect(unimplementedOnly.isUnimplementedEndpoint?.('eqv.topview-context')).toBe(true);
+    expect(judgeQueryShape({ endpoint: 'eqv.topview-context', context: {}, params: { q: 'x' } }, unimplementedOnly)).toEqual({
+      ok: false,
+      message: 'endpoint_not_implemented',
+    });
+
+    const overridden = createMenuDispatchRegistry([{ unimplementedEndpoints: ['eqv.topview-context'] }, { endpoints: [declaration] }]);
+    expect(overridden.isUnimplementedEndpoint?.('eqv.topview-context')).toBe(false);
+    expect(judgeQueryShape({ endpoint: 'eqv.topview-context', context: {}, params: { q: 'x' } }, overridden)).toMatchObject({ ok: true });
   });
 });
-
-

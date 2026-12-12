@@ -24,5 +24,3 @@ export interface EqvContributionDeps extends EqvDeps {
 export function eqvContribution(deps: EqvContributionDeps): MenuDispatchContribution {
   return { replayJudges: eqvReplayJudges(deps.knowledgeLookup), endpoints: [...eqvEndpoints(deps), ...onboardingEndpoints(deps)], unimplementedEndpoints: ['eqv.topview-context', 'eqv.topview-events'], actions: [...eqvActions(deps), ...onboardingActions(deps), ...windowActions(deps)], permissions: EQV_MENU_PERMISSIONS };
 }
-
-

@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { promoteLayout, type EquipmentLayoutDocument } from '@eqv/core';
 import EqvStudio from './EqvStudio';
 import { FIXTURE, createServer, mountAt, type Roles, type Server } from './test-support';
 
@@ -286,6 +287,24 @@ describe('import', () => {
     const details = screen.getByText('자세히').closest('details')!;
     expect(details.open).toBe(false);
     expect(details.textContent).toContain(rawDetail);
+  });
+
+  it('importing a valid EV Template gives Korean file-choice guidance without raw schema words and folds the discriminator under 자세히 (#4035 C5)', async () => {
+    const templateDoc = promoteLayout(FIXTURE as unknown as EquipmentLayoutDocument, {
+      templateId: 'sample-template',
+      name: 'Sample template',
+      layoutRevision: `sha256:${'a'.repeat(64)}`,
+    });
+    await mount('edit');
+    fireEvent.change(screen.getByTestId('layout-import-input'), { target: { files: [new File([JSON.stringify(templateDoc)], 'sample.template.json', { type: 'application/json' })] } });
+    expect(await screen.findByText('가져오기 실패', {}, slow)).toBeTruthy();
+    const alert = screen.getByRole('alert');
+    expect(alert.textContent).toContain('EV Template');
+    expect(alert.textContent).toContain('*.layout.json');
+    expect(alert.textContent).not.toMatch(/\bkind\b|equipment-layout|kind_not_equipment_layout/i);
+    const details = screen.getByText('자세히').closest('details')!;
+    expect(details.open).toBe(false);
+    expect(details.textContent).toContain('kind_not_equipment_layout · kind: template');
   });
 
   it('empty-state bad import and non-JSON file use the same Korean guidance and folded diagnostics (#4035 item 9)', async () => {
