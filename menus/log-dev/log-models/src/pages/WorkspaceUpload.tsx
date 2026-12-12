@@ -27,12 +27,12 @@ export function WorkspaceUpload({ profile, accept, limit, label, hint, reason, p
   return <FileAttachButton generation={generation} profile={profile} accept={accept}
     disabled={disabled || pending || !!reason || !!notice} {...(reason ? { disabledReason: reason } : {})}
     dropZone={{ idleText: label, ...(hint ? { hint } : {}), maxFiles: limit, ...(onSelection ? { onFiles: onSelection } : {}),
-      ...(noticePlacement ? { noticePlacement } : {}), onBatchUploaded: onReady }}>
+      ...(noticePlacement ? { noticePlacement } : {}), onBatchUploaded: onReady, onBatchCancelled: onReset }}>
     {({ button, rows }) => <>{button}
       {rows}
       {pending && <p role="status" className="text-xs text-text-secondary">{tx(text.batchBusy)}</p>}
       {notice}
-      {(rows || notice) && !pending && !disabled && <Button type="button" size="toolbar" variant="outline" className="justify-self-start" onClick={() => {
+      {notice && !pending && !disabled && <Button type="button" size="toolbar" variant="outline" className="justify-self-start" onClick={() => {
         setGeneration(value => value + 1);
         onReset();
       }}>{tx(text.clearBatch)}</Button>}

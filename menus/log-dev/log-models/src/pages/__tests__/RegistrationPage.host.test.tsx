@@ -587,11 +587,23 @@ it('bounds the accepted list of 24 receipts and keeps refused files outside it',
 
   pick('.gz,.zip', [...logNames.slice(0, 23), 'refused.txt']);
   const refusal = await screen.findByText('refused.txt');
-  expect(refusal.closest('.max-h-40.overflow-y-auto')).toBeNull();
   expect(list).not.toBeInTheDocument();
-  expect(screen.getAllByText('파일 24개를 올리지 않았습니다.').some(element => !element.closest('.sr-only'))).toBe(true);
-  expect(button('다시 선택')).toBeEnabled();
+  expect(button('다음')).toBeDisabled();
+  fireEvent.click(within(refusal.closest('li')!).getByRole('button', { name: '목록에서 지우기' }));
+  expect(await screen.findByRole('list', { name: '선택한 파일 23개' })).toHaveClass('max-h-40', 'overflow-y-auto');
   expect(screen.queryByText(/파일이 거절되면 묶음 전체/)).not.toBeInTheDocument();
+});
+
+it.each([
+  ['materials', '.txt', '다음'],
+  ['logs', '.gz,.zip', '로그 없이 등록'],
+])('releases the %s step when its only refused upload is removed', async (step, accept, action) => {
+  mount();
+  await ready();
+  if (step === 'logs') click('다음');
+  pick(accept, ['refused.exe']);
+  fireEvent.click(await screen.findByRole('button', { name: '목록에서 지우기' }));
+  expect(button(action)).toBeEnabled();
 });
 
 it('explains the disabled next action while no logs are selected', async () => {
