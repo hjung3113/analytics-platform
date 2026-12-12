@@ -1142,7 +1142,7 @@ function createRecoveryReader(deps: {
           : sql`NULL::timestamptz`;
       await tx.execute(sql`INSERT INTO dashboard.recovery_presentations
           (workspace_id,recovery_item_id,actor_id,occurrence,state,snoozed_until)
-          VALUES (${actor.workspace_id}::uuid,${token},${actor.actor_id}::uuid,${stored.occurrence},${state},${until})
+          VALUES (${actor.workspace_id}::uuid,${token},${actor.actor_id}::uuid,${stored.occurrence},${state satisfies RecoveryPresentationState},${until})
           ON CONFLICT (workspace_id,recovery_item_id,actor_id,occurrence)
           DO UPDATE SET state=EXCLUDED.state,snoozed_until=EXCLUDED.snoozed_until`);
     });
