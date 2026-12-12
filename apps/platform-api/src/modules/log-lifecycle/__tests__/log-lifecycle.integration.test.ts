@@ -86,7 +86,7 @@ describe.skipIf(!runIntegration)('log lifecycle (#1444 c)', () => {
   async function act(
     action: string,
     input: Record<string, unknown>,
-    opts: { who?: Person; expectedVersion?: string; key?: string } = {},
+    opts: { who?: Person; expectedVersion?: string; key?: string; status?: 500 } = {},
   ): Promise<Answer> {
     const who = opts.who ?? admin;
     const res = await app.inject({
@@ -101,7 +101,7 @@ describe.skipIf(!runIntegration)('log lifecycle (#1444 c)', () => {
         ...(opts.expectedVersion === undefined ? {} : { expectedVersion: opts.expectedVersion }),
       }),
     });
-    expect(res.statusCode, res.body).toBe(200);
+    expect(res.statusCode, res.body).toBe(opts.status ?? 200);
     return res.json<Answer>();
   }
 
@@ -314,6 +314,74 @@ describe.skipIf(!runIntegration)('log lifecycle (#1444 c)', () => {
       const rows = await audit(project.id);
       expect(rows.map((r) => [r.event_type, r.subject_type, r.actor_id])).toEqual([['lifecycle.project.created', 'development_project', admin.id]]);
       expect(rows[0]?.detail).toEqual({ modelId: softwareModel, softwareId: software, kind: 'new', ownerActorId: owner.id });
+    });
+
+    it('creates at kickoff with the post-move version and replays the same receipt', async () => {
+      const input = { modelId: await newModel(), kind: 'new', ownerActorId: owner.id, kickoff: { reason: '등록 시작' } };
+      const opts = { who: developerGranted, key: randomUUID() };
+      const created = await act('projectCreate', input, opts);
+      expect(created.outcome, JSON.stringify(created)).toBe('ok');
+      const projectId = created.data.projectId as string;
+      expect((await read('projectDetail', { projectId }, developerGranted)).data).toMatchObject({ stage: 'kickoff', version: '2' });
+      expect(created.data).toEqual({ projectId, version: '2' });
+
+      const replay = await act('projectCreate', input, opts);
+      expect(replay).toMatchObject({ outcome: 'ok', replayed: true, data: created.data });
+      expect(await events(projectId)).toHaveLength(2);
+      expect(await audit(projectId)).toHaveLength(2);
+    });
+
+    it('records the same kickoff events and audits as creation followed by a manual move', async () => {
+      const reason = '등록 시작';
+      const started = await makeProject({ kickoff: { reason } });
+      const manual = await makeProject();
+      await setStage(manual.id, manual.version, 'kickoff', reason);
+
+      // Audit timestamps can tie within a transaction; event seq proves the history order.
+      const byType = (a: { event_type: string }, b: { event_type: string }) => a.event_type.localeCompare(b.event_type);
+      const audits = (await audit(started.id)).sort(byType);
+      expect(audits).toMatchObject([
+        { event_type: 'lifecycle.project.created' },
+        { event_type: 'lifecycle.project.stage_changed', detail: { from: 'registered', to: 'kickoff' } },
+      ]);
+      const manualAudits = (await audit(manual.id)).sort(byType);
+      expect(audits).toEqual(manualAudits.map(row => row.event_type === 'lifecycle.project.created'
+        ? { ...row, detail: { ...row.detail, modelId: started.modelId } } : row));
+
+      const history = await events(started.id);
+      expect(history).toMatchObject([
+        { seq: 1, kind: 'created', after: { stage: 'registered' } },
+        { seq: 2, kind: 'stage_changed', before: { stage: 'registered' }, after: { stage: 'kickoff' }, reason },
+      ]);
+      const manualHistory = await events(manual.id);
+      expect(history).toEqual(manualHistory.map(event => event.kind === 'created'
+        ? { ...event, after: { ...event.after, modelId: started.modelId } } : event));
+    });
+
+    it('stamps the first Round at kickoff and keeps its alpha Gate available', async () => {
+      const project = await makeProject({ kickoff: { reason: '등록 시작' } }, developerGranted);
+      const opened = await openRound(project.id, {}, developerGranted);
+      expect(opened.outcome, JSON.stringify(opened)).toBe('ok');
+      const round = await read('roundDetail', { roundId: opened.data.roundId });
+      expect(round.data).toMatchObject({ stage: 'kickoff', gateAvailability: { targetStage: 'alpha', reasons: [] } });
+    });
+
+    it('rolls back the project, created event and audit when the kickoff write fails', async () => {
+      const modelId = await newModel();
+      const constraint = `test_kickoff_${modelId.replaceAll('-', '')}`;
+      const input = { modelId, kind: 'new', ownerActorId: owner.id, kickoff: { reason: '등록 시작' } };
+      const key = randomUUID();
+      await sql(`alter table log_lifecycle.development_project add constraint ${constraint} check (model_id <> '${modelId}' or stage <> 'kickoff') not valid`);
+      try {
+        const result = await act('projectCreate', input, { key, status: 500 });
+        expect(result).toMatchObject({ code: 'internal.unexpected' });
+        expect((await sql('select 1 from log_lifecycle.development_project where model_id = $1', [modelId])).rowCount).toBe(0);
+        expect((await sql("select 1 from log_lifecycle.development_event where after->>'modelId' = $1", [modelId])).rowCount).toBe(0);
+        expect((await sql("select 1 from core.audit_log where detail->>'modelId' = $1", [modelId])).rowCount).toBe(0);
+      } finally {
+        await sql(`alter table log_lifecycle.development_project drop constraint ${constraint}`);
+      }
+      expect(await act('projectCreate', input, { key })).toMatchObject({ outcome: 'ok', replayed: false, data: { version: '2' } });
     });
 
     it('replays the same idempotency key to the same project and refuses a changed body under that key', async () => {

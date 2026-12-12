@@ -42,6 +42,7 @@ export const LIFECYCLE_INPUT_SCHEMAS = {
     kind: enumOf(PROJECT_KINDS),
     ownerActorId: uuid,
     targetDate: clearableDay,
+    kickoff: z.object({ reason: requiredText(REASON_MAX) }, { invalid_type_error: 'malformed' }).strict('unexpected_field').optional(),
   }),
   projectSetStage: z
     .object({ id: uuid, toStage: enumOf(STAGES), reason: clearableText(REASON_MAX) })
@@ -81,7 +82,7 @@ export type LifecycleOp = keyof typeof LIFECYCLE_INPUT_SCHEMAS;
 export type LifecycleInput<Op extends LifecycleOp> = z.infer<(typeof LIFECYCLE_INPUT_SCHEMAS)[Op]>;
 
 export const LIFECYCLE_INPUT_KEYS = {
-  projectCreate: ['modelId', 'softwareId', 'kind', 'ownerActorId', 'targetDate'],
+  projectCreate: ['modelId', 'softwareId', 'kind', 'ownerActorId', 'targetDate', 'kickoff'],
   projectSetStage: ['id', 'toStage', 'reason'],
   projectReopen: ['id', 'reason'],
   projectUpdate: ['id', 'ownerActorId', 'targetDate', 'softwareId'],

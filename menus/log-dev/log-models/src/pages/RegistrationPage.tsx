@@ -7,7 +7,7 @@ import {
 import { PlatformLink, useI18n, usePlatform, useSessionDraft, useUnsavedGuard } from '@ap/kernel';
 import { Button, FieldList, FieldRow, FormLayout, Stepper, useImeEnterGuard, useValidatedSubmit } from '@ap/ui';
 import { useId, useLayoutEffect, useRef, useState } from 'react';
-import { GATE_DECIDE, PROJECT_MANAGE, ROUND_MANAGE } from '../endpoints';
+import { PROJECT_MANAGE, ROUND_MANAGE } from '../endpoints';
 import { lifecycleApi } from './lifecycleApi';
 import { ProjectSoftwarePicker } from './ProjectSoftwarePicker';
 import { FileRefusals, RegistrationAttachments, useRegistrationBatch } from './RegistrationAttachments';
@@ -68,7 +68,6 @@ function Wizard({ model, draftKey, projectOwner, refreshModel }: {
   const { state, start } = useRegistrationStart();
   const { cursor } = state;
   const failure = state.status === 'failed' ? state.result : null;
-  const existingRound = state.status === 'failed' ? state.existingRound ?? null : null;
   const openProject = model.project && !isClosedProjectStage(model.project.stage) ? model.project : null;
   const existing = cursor.next === 'create' && (
     failure?.fieldErrors.some(field => field.code === 'open_project_exists') ||
@@ -76,13 +75,10 @@ function Wizard({ model, draftKey, projectOwner, refreshModel }: {
   );
   const running = state.status === 'running';
   const locked = running || failure?.outcome === 'unknown';
-  const activeWrites = registrationWrites.filter(({ id }) => id === 'create' || id === 'kickoff' || (id === 'attach' ? draft.documents.length : draft.logs.length));
+  const activeWrites = registrationWrites.filter(({ id }) => id === 'create' || (id === 'attach' ? draft.documents.length : draft.logs.length));
   const writeIndex = registrationWrites.findIndex(({ id }) => id === cursor.next);
   const denied = activeWrites.find(write => !can(write.permission));
   const reason = denied && tx(denied.permission === PROJECT_MANAGE ? projectText.projectPermission : projectText.roundPermission);
-  const canGate = can(GATE_DECIDE);
-  const existingRoundPage = canGate ? { page: { view: 'gate' } } : {};
-  const existingRoundSeq = existingRound ? formatNumber(existingRound.seq, lang) : '';
   const uploadReason = can(ROUND_MANAGE) ? undefined : tx(projectText.roundPermission);
   const workspace = (projectId: string) => linkTo('log-model-project', { params: { projectId } });
   const linkedProject = cursor.next === 'create' ? undefined : cursor.projectId;
@@ -219,12 +215,6 @@ function Wizard({ model, draftKey, projectOwner, refreshModel }: {
         </section>
         {fileErrors.length > 0 && <FileRefusals rows={fileErrors} label={batch.label} kind={attaching ? 'documents' : 'logs'} />}
         {!existing && !fileErrors.length && <WriteError result={failure && { ...failure, fieldErrors: otherErrors }} />}
-        {failure && linkedProject && isUuid(linkedProject) && existingRound && isUuid(existingRound.id) && <p className="t-body">
-          <PlatformLink className="text-accent-primary underline" href={linkTo('log-model-round', { params: { projectId: linkedProject, roundId: existingRound.id }, ...existingRoundPage })}>
-            {tx(canGate ? text.openRoundGate(existingRoundSeq) : text.openRound(existingRoundSeq))}
-          </PlatformLink>
-          {' · '}{tx(canGate ? text.existingRegisteredRound(existingRoundSeq) : text.existingRegisteredRoundNoGate(existingRoundSeq))}
-        </p>}
         {failure && linkedProject && isUuid(linkedProject) && <p className="t-body">
           <PlatformLink className="text-accent-primary underline" href={workspace(linkedProject)}>{tx(text.workspace)}</PlatformLink>
           {' · '}{tx(text.continueInWorkspace)}

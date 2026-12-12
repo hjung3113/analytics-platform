@@ -150,6 +150,7 @@ export const samples: Record<string, readonly Sample[]> = {
   ],
   logLifecycle: [
     ['projectCreate', { kind: 'new', ownerActorId: d, targetDate: '2026-01-01', modelId: a, softwareId: b }, { projectId: c }, [['knowledge.model', a], ['knowledge.software', b], ['lifecycle.project', c]], { 'input.ownerActorId': 'Workspace Actor assigned as Project owner.' }],
+    ['projectCreate', { modelId: a, kind: 'new', ownerActorId: d, kickoff: { reason: 'Start' } }, { projectId: c, version: '2' }, [['knowledge.model', a], ['lifecycle.project', c]], { 'input.ownerActorId': 'Workspace Actor assigned as Project owner.' }],
     ['projectSetStage', { id: a, toStage: 'kickoff', reason: note }, {}, [['lifecycle.project', a]]],
     ['projectReopen', { id: a, reason: note }, {}, [['lifecycle.project', a]]],
     ['projectUpdate', { ownerActorId: c, targetDate: '2026-01-01', id: a, softwareId: b }, {}, [['lifecycle.project', a], ['knowledge.software', b]],

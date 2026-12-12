@@ -67,7 +67,7 @@ Revision이 바뀌어도 유지되는 Module·Event 식별자.
 _Avoid_: 과제 — «과제» 단독은 Quest 전용이다. 모델 카탈로그의 Model, 개선 아이템과도 다른 객체다.
 
 **개발 단계** (코드 `stage`):
-개발 건이 놓인 닫힌 단계 집합 `registered → kickoff → alpha → beta → completed`와 어느 단계에서든 `cancelled`. 화면 이름은 등록·착수·알파·베타·완료(취소는 별도 배지)이며, 등록 마법사의 «시작»이 개발 건 생성 직후 `registered → kickoff`(착수)로 옮긴다. 이유: 등록 시작과 착수가 두 번 밟는 수동 단계처럼 갈리지 않게 하고 첫 차수가 착수 단계로 기록되게 하기 위해서다. 따라서 «개발 건 관리» 서랍은 «착수로 이동»을 두지 않는다. 되돌림은 reopen 한 동작만, 이력에 남긴다.
+개발 건이 놓인 닫힌 단계 집합 `registered → kickoff → alpha → beta → completed`와 어느 단계에서든 `cancelled`. 화면 이름은 등록·착수·알파·베타·완료(취소는 별도 배지)이며, 등록 마법사의 «시작»이 개발 건을 생성하고 같은 트랜잭션에서 `registered → kickoff`(착수)로 옮긴다. 이유: 등록 시작과 착수가 두 번 밟는 수동 단계처럼 갈리지 않게 하고 첫 차수가 착수 단계로 기록되게 하기 위해서다. 따라서 «개발 건 관리» 서랍은 «착수로 이동»을 두지 않는다. 되돌림은 reopen 한 동작만, 이력에 남긴다.
 
 **Round** (검증 Round, 코드 `validation_round`):
 한 개발 건 안에서 샘플 목록과 명세 고정값(`spec_pin`)을 고정하고 검증 실행 요청을 거는 한 회차. 화면에서는 «N차»(«1차 로그»·«다음 차수»)로 쓴다. Round를 열 때 샘플 목록과 명세 고정값이 고정되고(삽입 뒤 불변), 바꾸려면 새 Round를 연다. Round는 만들 때 개발 건의 모델·SW(`owner_model_id`·`owner_software_id`)를 불변으로 기록하고, 읽기·쓰기·Gate 권한은 개발 건의 현재 SW가 아니라 이 기록으로 판정한다. 소유를 알 수 없는 옛 Round는 관리자만 본다([log-lifecycle API](docs/architecture/platform-api/api/log-lifecycle.md#immutable-round-ownership-2111)).
@@ -89,7 +89,7 @@ _Avoid_: 샘플 — 샘플 목록은 Round의 파일 참조 목록 전체다. «
 _Avoid_: 대시보드, 홈 — 홈은 플랫폼 전역 첫 화면이다.
 
 **등록 마법사**:
-기존 모델의 개발 건을 등록하며 자료와 첫 차수의 받은 로그를 올리는 화면을 가리키는 내부 설계 용어. 화면 제목은 «개발 건 등록»(영어 «New project»). 마지막 «시작» 단계에서 개발 건 생성 직후 착수(`kickoff`)로 옮기고, 로그를 함께 올리면 첫 차수를 착수 단계로 열어 자동 검증을 요청한다.
+기존 모델의 개발 건을 등록하며 자료와 첫 차수의 받은 로그를 올리는 화면을 가리키는 내부 설계 용어. 화면 제목은 «개발 건 등록»(영어 «New project»). 마지막 «시작» 단계에서 개발 건 등록과 착수(`kickoff`)를 한 트랜잭션에서 처리하고, 로그를 함께 올리면 첫 차수를 착수 단계로 열어 자동 검증을 요청한다.
 
 **Source** (Source 소유자, 코드 `sourceOwner`):
 원본 로그와 Parser 결과를 가진 사내 시스템. 플랫폼은 Source의 원본을 저장하지 않고 위치·해시만 두며, 열람은 요청마다 Source 소유자의 ACL을 따른다. 로그 탐색은 서버의 `SourceReadPort`로 읽는다. 사람이 올린 **받은 로그**는 Source에 있지 않고 그 `sourceOwner`는 고정값 `platform-attachment`가 된다(#3933, 구현 전).

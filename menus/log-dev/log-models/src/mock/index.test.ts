@@ -14,6 +14,20 @@ beforeEach(() => {
   setProjectMockSoftwareCatalog(modelId => modelId === fixtureId(1) ? [{ id: fixtureId(31), versionLabel: '3.2.1' }] : []);
 });
 describe('synthetic lifecycle screen fixture', () => {
+  it('creates a project at kickoff and opens its first Round at kickoff', () => {
+    const { modelId } = stageLifecycleFixture({ withoutProject: true });
+    const created = write('projectCreate', { modelId, ownerActorId: 'admin', kind: 'new', kickoff: { reason: '등록 시작' } });
+    expect(created).toEqual({ data: { projectId: expect.any(String), version: '2' }, version: null });
+    const { projectId } = created?.data as { projectId: string };
+    expect(read('projectDetail', { projectId })).toMatchObject({ stage: 'kickoff', version: '2' });
+    expect(read('projectEvents', { projectId })).toMatchObject({ rows: [
+      { seq: 2, kind: 'stage_changed', before: { stage: 'registered' }, after: { stage: 'kickoff' }, reason: '등록 시작' },
+      { seq: 1, kind: 'created', after: { stage: 'registered' } },
+    ] });
+    const opened = write('roundOpen', { projectId, sampleSet: { files: [], sourceOwner: 'fab-team' } });
+    const { roundId } = opened?.data as { roundId: string };
+    expect(read('roundDetail', { roundId })).toMatchObject({ stage: 'kickoff', gateAvailability: { targetStage: 'alpha' } });
+  });
   it('matches the VF review pending count and validation window in the workspace', () => {
     const review = read('vfReviewItems', { roundId: ROUND_ID, requestId: REQUEST_ID, attemptId: ATTEMPT_ID });
     expect(review).toMatchObject({ counts: { pending: 3 } });

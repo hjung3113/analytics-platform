@@ -26,7 +26,7 @@ const registry = createRegistry({
   groups: [{ id: groupId('logModels'), label: { ko: '모델', en: 'Models' }, icon: Cpu, space: spaceId('logDev') }],
   menus: manifests,
 });
-const steps = ['projectCreate', 'projectSetStage', 'projectMaterialAttach', 'roundOpen', 'requestCreate'].map(step => `logLifecycle.${step}`);
+const steps = ['projectCreate', 'projectMaterialAttach', 'roundOpen', 'requestCreate'].map(step => `logLifecycle.${step}`);
 const logNames = Array.from({ length: 24 }, (_, hour) => `log-${String(hour).padStart(2, '0')}.gz`);
 const logIds = logNames.map((_, hour) => `dddddddd-dddd-4ddd-8ddd-${String(hour).padStart(12, '0')}`);
 const documentNames = ['spec-a.pdf', 'spec-b.pdf'];
@@ -47,16 +47,11 @@ function ScopeControls() {
 let restore: (() => void) | undefined;
 afterEach(() => { cleanup(); restore?.(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
-function mount({ key = modelId, project = true, round = true, gate = false, refused = false, fail = -1, refusalIndex = 0, unknown = false, expired = false, workspace = false, startLogRefusal, existingProject = false, scoped = false, lang, beforeWrite, beforeInspection, refuseReducedLogs, createConflict, missingCreateReceipt, kickoffState, kickoffFailure, kickoffDetailOverride, kickoffOpenRound, trackWorkspaceStage }: {
-  key?: string; project?: boolean; round?: boolean; gate?: boolean; refused?: boolean | string; fail?: number; refusalIndex?: number; unknown?: boolean; expired?: boolean; workspace?: boolean; startLogRefusal?: string; existingProject?: boolean; scoped?: boolean;
+function mount({ key = modelId, project = true, round = true, refused = false, fail = -1, refusalIndex = 0, unknown = false, expired = false, workspace = false, startLogRefusal, existingProject = false, scoped = false, lang, beforeWrite, beforeInspection, refuseReducedLogs, createConflict, missingCreateReceipt }: {
+  key?: string; project?: boolean; round?: boolean; refused?: boolean | string; fail?: number; refusalIndex?: number; unknown?: boolean; expired?: boolean; workspace?: boolean; startLogRefusal?: string; existingProject?: boolean; scoped?: boolean;
   lang?: 'en'; beforeWrite?: (step: number) => Promise<void> | undefined;
   beforeInspection?: (attachmentIds: string[]) => Promise<void> | undefined;
   refuseReducedLogs?: boolean; createConflict?: boolean; missingCreateReceipt?: boolean;
-  kickoffState?: { stage: string; version: string };
-  kickoffFailure?: 'conflict' | 'illegal_transition' | 'forbidden' | 'error_then_conflict' | 'open_round_exists';
-  kickoffDetailOverride?: unknown;
-  kickoffOpenRound?: { id: string; seq: number };
-  trackWorkspaceStage?: boolean;
 } = {}) {
   const storage = memoryStorage();
   if (lang) storage.setItem('platform:lang', lang);
@@ -65,7 +60,7 @@ function mount({ key = modelId, project = true, round = true, gate = false, refu
   restore = stubCompactTableGeometry(900);
   const actions: MenuAction[] = [];
   const listeners = new Set<() => void>();
-  const permissions = ['platform:view' as const, ...(project ? [PROJECT_MANAGE] : []), ...(round ? [ROUND_MANAGE] : []), ...(gate ? [GATE_DECIDE] : [])];
+  const permissions = ['platform:view' as const, ...(project ? [PROJECT_MANAGE] : []), ...(round ? [ROUND_MANAGE] : [])];
   const scopes = scoped ? ['MEM', 'OTHER'].map(id => ({ id, label: id, grantedRooms: 1, totalRooms: 1 })) : [];
   let session = testSession(permissions, { user: { id: ownerId, name: '한지우' }, scopes });
   let modelReadBarrier: Promise<void> | undefined;
@@ -73,7 +68,6 @@ function mount({ key = modelId, project = true, round = true, gate = false, refu
   let logInspectionBarrier: Promise<void> | undefined;
   let existing = existingProject;
   let workspaceStage = 'registered';
-  let workspaceVersion = '1';
   const modelReads: boolean[] = [];
   let committedCreateKey: string | undefined;
   let expireLogs = false;
@@ -89,24 +83,14 @@ function mount({ key = modelId, project = true, round = true, gate = false, refu
       if (req.endpoint === 'logLifecycle.models') {
         if (modelReadBarrier) await modelReadBarrier;
         modelReads.push(existing);
-        return ok({ rows: [{ ...model, project: existing ? { projectId, stage: 'registered', latestRound: null } : null }], total: 1 });
+        return ok({ rows: [{ ...model, project: existing ? { projectId, stage: workspaceStage, latestRound: null } : null }], total: 1 });
       }
       if (req.endpoint === 'logLifecycle.roundWorkspace') return ok({
         project: { id: projectId, modelId, model: { code: model.code, name: model.name, vendorName: model.vendorName },
-          kind: 'new', stage: trackWorkspaceStage ? workspaceStage : 'registered', softwareId: null, softwareLabel: null, owner: { id: ownerId, displayName: '한지우' },
-          targetDate: null, openRound: null, version: trackWorkspaceStage ? workspaceVersion : '1' },
+          kind: 'new', stage: workspaceStage, softwareId: null, softwareLabel: null, owner: { id: ownerId, displayName: '한지우' },
+          targetDate: null, openRound: null, version: workspaceStage === 'registered' ? '1' : '2' },
         materials: { rows: [] }, rounds: [],
       } satisfies RoundWorkspace);
-      if (req.endpoint === 'logLifecycle.projectDetail') {
-        if (kickoffDetailOverride !== undefined) return ok(kickoffDetailOverride);
-        return ok({
-          id: projectId, modelId, model: { code: model.code, name: model.name, vendorName: model.vendorName },
-          kind: 'new', stage: kickoffState?.stage ?? 'kickoff', softwareId: null, softwareLabel: null,
-          owner: { id: ownerId, displayName: '한지우' }, targetDate: null,
-          nextStages: kickoffState?.stage === 'registered' ? ['kickoff', 'cancelled'] : kickoffState?.stage === 'kickoff' ? ['alpha', 'cancelled'] : [],
-          reopenTo: null, openRound: kickoffOpenRound ?? null, gateTarget: null, gate: { latest: null }, version: kickoffState?.version ?? '2',
-        });
-      }
       if (req.endpoint === 'logLifecycle.roundLogInspect') {
         if (logInspectionBarrier) await logInspectionBarrier;
         const { attachmentIds } = req.params as { attachmentIds: string[] };
@@ -126,41 +110,35 @@ function mount({ key = modelId, project = true, round = true, gate = false, refu
       const tried = actions.some(previous => previous.action === action.action);
       actions.push(action);
       if (beforeWrite) await beforeWrite(step);
-      if (step === 0 && committedCreateKey && action.idempotencyKey === committedCreateKey) return { ...saved({ projectId, version: '1' }), replayed: true };
+      if (step === 0 && committedCreateKey && action.idempotencyKey === committedCreateKey) return { ...saved({ projectId, version: '2' }), replayed: true };
       if (step === 0 && createConflict) existing = true;
       if (step === 0 && existing) return invalid(['modelId'], 'open_project_exists');
-      if (step === 1 && kickoffFailure) {
-        if (kickoffFailure === 'forbidden') return { ...saved(null), outcome: 'forbidden', message: 'No permission' };
-        if (kickoffFailure === 'open_round_exists') return invalid(['toStage'], 'open_round_exists');
-        if (kickoffFailure === 'conflict' && action.expectedVersion === '1') return { ...saved(null), outcome: 'conflict', version: kickoffState?.version ?? '2' };
-        if (kickoffFailure === 'illegal_transition') return invalid(['toStage'], 'illegal_transition');
-        if (kickoffFailure === 'error_then_conflict') {
-          return !tried
-            ? { ...saved(null), outcome: 'error', message: 'transient' }
-            : { ...saved(null), outcome: 'conflict', version: kickoffState?.version ?? '2' };
-        }
+      if (action.action === 'logLifecycle.projectSetStage') {
+        workspaceStage = 'kickoff';
+        return { ...saved({ version: '2' }), version: '2' };
       }
       if (step === fail && !tried) {
         if (unknown) {
           if (step === 0) {
             existing = true;
+            workspaceStage = 'kickoff';
             committedCreateKey = action.idempotencyKey;
           }
           throw new Error('simulated lost response');
         }
-        if (expired) return step === 3
+        if (expired) return step === 2
           ? invalid(['logUploads', 'attachmentIds', String(refusalIndex)], 'not_found')
           : invalid(['attachmentIds', String(refusalIndex)], 'invalid');
         return invalid([], 'malformed');
       }
-      if (step === 0) { existing = true; return saved(missingCreateReceipt ? null : { projectId, version: '1' }); }
-      if (step === 1) {
-        if (trackWorkspaceStage) { workspaceStage = 'kickoff'; workspaceVersion = '2'; }
-        return { ...saved({ version: '2' }), version: '2' };
+      if (step === 0) {
+        existing = true;
+        workspaceStage = 'kickoff';
+        return saved(missingCreateReceipt ? null : { projectId, version: '2' });
       }
-      if (step === 2) return saved({ attachmentIds: [modelId] });
-      if (step === 3 && startLogRefusal) return invalid(['logUploads', 'attachmentIds', '0'], startLogRefusal);
-      if (step === 3) return saved({ roundId, seq: 1 });
+      if (step === 1) return saved({ attachmentIds: [modelId] });
+      if (step === 2 && startLogRefusal) return invalid(['logUploads', 'attachmentIds', '0'], startLogRefusal);
+      if (step === 2) return saved({ roundId, seq: 1 });
       return saved({ requestId: modelId, version: '1' });
     },
   });
@@ -238,7 +216,7 @@ it('shows a staged text document with its size and lets the user remove it', asy
   await review();
   click('등록');
   await waitFor(() => expect(location.pathname).toContain(projectId));
-  expect(actions.map(action => action.action)).toEqual(steps.slice(0, 2));
+  expect(actions.map(action => action.action)).toEqual(steps.slice(0, 1));
 });
 
 it('uses full-width owner and SW fields with a separately focusable inset owner clear action', async () => {
@@ -301,7 +279,7 @@ it('warns for a malformed registration page key', async () => {
   expect(screen.queryByLabelText('목표일')).toBeNull();
 });
 
-it('sends real adapter payloads for all five ordered writes and lands on the workspace', async () => {
+it('sends real adapter payloads for all four ordered writes and lands on the workspace', async () => {
   const { actions } = mount();
   await review({ documents: true, logs: true });
   expect(screen.getByText('24개')).toBeVisible();
@@ -310,8 +288,7 @@ it('sends real adapter payloads for all five ordered writes and lands on the wor
   expect(actions.map(action => action.action)).toEqual(steps);
   expect(await screen.findByRole('heading', { name: 'MODEL-A · 개발 건' })).toBeVisible();
   expect(actions.map(action => action.input)).toEqual([
-    { modelId, kind: 'new', ownerActorId: ownerId, targetDate: null, softwareId: null },
-    { id: projectId, toStage: 'kickoff', reason: '등록 시작' },
+    { modelId, kind: 'new', ownerActorId: ownerId, targetDate: null, softwareId: null, kickoff: { reason: '등록 시작' } },
     { projectId, attachmentIds: [modelId] },
     { projectId, logUploads: { attachmentIds: logIds } },
     { roundId, priority: 1 },
@@ -319,9 +296,9 @@ it('sends real adapter payloads for all five ordered writes and lands on the wor
 });
 
 it.each([
-  [false, false, steps.slice(0, 2)],
-  [true, false, steps.slice(0, 3)],
-  [false, true, [...steps.slice(0, 2), ...steps.slice(3)]],
+  [false, false, steps.slice(0, 1)],
+  [true, false, steps.slice(0, 2)],
+  [false, true, [...steps.slice(0, 1), ...steps.slice(2)]],
 ] as const)('skips absent batches (documents=%s, logs=%s)', async (documents, logs, expected) => {
   const { actions } = mount({ round: documents || logs });
   await review({ documents, logs });
@@ -345,14 +322,14 @@ it.each(steps.map((step, index) => [step, index] as const))('continues at %s aft
 });
 
 it('rechecks an unknown result with the same idempotency key', async () => {
-  const { actions } = mount({ fail: 3, unknown: true });
+  const { actions } = mount({ fail: 2, unknown: true });
   await review({ logs: true });
   click('등록하고 자동 검증 시작');
   await screen.findByRole('alert');
   click('다시 시도');
   await waitFor(() => expect(location.pathname).toContain(projectId));
-  expect(actions.map(action => action.action)).toEqual([steps[0], steps[1], steps[3], steps[3], steps[4]]);
-  expect(actions[2]?.idempotencyKey).toBe(actions[3]?.idempotencyKey);
+  expect(actions.map(action => action.action)).toEqual([steps[0], steps[2], steps[2], steps[3]]);
+  expect(actions[1]?.idempotencyKey).toBe(actions[2]?.idempotencyKey);
 });
 
 it('blocks start when one archive is refused', async () => {
@@ -367,7 +344,7 @@ it('blocks start when one archive is refused', async () => {
 });
 
 it('shows the expired material by file after a generation remount', async () => {
-  const { actions, refresh } = mount({ fail: 2, expired: true });
+  const { actions, refresh } = mount({ fail: 1, expired: true });
   await ready();
   pick('.pdf', ['spec.pdf']);
   await screen.findByText('spec.pdf');
@@ -377,11 +354,11 @@ it('shows the expired material by file after a generation remount', async () => 
   click('로그 없이 등록');
   click('등록');
   expect(await screen.findByRole('alert')).toHaveTextContent('파일 1');
-  expect(actions.map(action => action.action)).toEqual(steps.slice(0, 3));
+  expect(actions.map(action => action.action)).toEqual(steps.slice(0, 2));
 });
 
 it('restores only input after a partial success and links the existing workspace immediately', async () => {
-  const { actions, refresh } = mount({ fail: 2 });
+  const { actions, refresh } = mount({ fail: 1 });
   await ready();
   click('+7일');
   const date = (screen.getByLabelText('목표일') as HTMLInputElement).value;
@@ -392,7 +369,7 @@ it('restores only input after a partial success and links the existing workspace
   expect(await ready()).toHaveValue(date);
   expect(await screen.findByText('파일 1')).toBeVisible();
   expect(screen.getByRole('link', { name: '작업 공간 열기' })).toHaveAttribute('href', expect.stringContaining(projectId));
-  expect(actions.map(action => action.action)).toEqual(steps.slice(0, 3));
+  expect(actions.map(action => action.action)).toEqual(steps.slice(0, 2));
 });
 
 it('links the existing workspace on every step and prevents another create', async () => {
@@ -421,9 +398,10 @@ it('replays an unknown create with its original key after the model refetch show
   expect(button('다시 시도')).toBeEnabled();
   click('다시 시도');
   await waitFor(() => expect(location.pathname).toContain(projectId));
-  expect(actions.map(action => action.action)).toEqual([steps[0], steps[0], steps[1]]);
+  expect(actions.map(action => action.action)).toEqual([steps[0], steps[0]]);
   expect(actions[0]?.idempotencyKey).toEqual(expect.any(String));
   expect(actions[1]?.idempotencyKey).toBe(actions[0]?.idempotencyKey);
+  expect(actions[1]?.input).toEqual(actions[0]?.input);
 });
 
 it('discards input on full success', async () => {
@@ -636,7 +614,7 @@ it('rechecks the log batch and excludes a removed archive from registration', as
   expect((await screen.findByText('받은 로그', { selector: 'dt' })).nextElementSibling).toHaveTextContent('1개');
   click('등록하고 자동 검증 시작');
   await waitFor(() => expect(location.pathname).toContain(projectId));
-  expect(actions.find(action => action.action === steps[3])?.input).toMatchObject({
+  expect(actions.find(action => action.action === steps[2])?.input).toMatchObject({
     logUploads: { attachmentIds: [logIds[1]] },
   });
 });
@@ -705,25 +683,22 @@ it('labels a write that has not started yet', async () => {
   mount();
   await review();
   expect(screen.getByRole('heading', { name: '시작하면 할 일' })).toBeVisible();
-  const [createRow, kickoffRow] = within(screen.getByRole('list', { name: '시작하면 할 일' })).getAllByRole('listitem');
-  expect(createRow).toHaveTextContent(/개발 건 만들기.*시작 전/);
+  const createRow = within(screen.getByRole('list', { name: '시작하면 할 일' })).getByRole('listitem');
+  expect(createRow).toHaveTextContent(/개발 건 등록 및 착수.*시작 전/);
   expect(createRow).not.toHaveAttribute('aria-current');
-  expect(kickoffRow).toHaveTextContent(/착수 시작.*시작 전/);
-  expect(kickoffRow).not.toHaveAttribute('aria-current');
 });
 
 it('marks completed, active, failed and pending writes as the cursor moves', async () => {
   let release!: () => void;
   const materialWrite = new Promise<void>(resolve => { release = resolve; });
-  mount({ fail: 2, beforeWrite: step => step === 2 ? materialWrite : undefined });
+  mount({ fail: 1, beforeWrite: step => step === 1 ? materialWrite : undefined });
   await review({ documents: true, logs: true });
   const list = screen.getByRole('list', { name: '시작하면 할 일' });
-  const [create, kickoff, attach, open, request] = within(list).getAllByRole('listitem');
+  const [create, attach, open, request] = within(list).getAllByRole('listitem');
   click('등록하고 자동 검증 시작');
   await waitFor(() => expect(attach).toHaveTextContent('진행 중'));
   expect(attach).toHaveAttribute('aria-current', 'step');
   expect(create).toHaveTextContent('완료');
-  expect(kickoff).toHaveTextContent('완료');
   expect(open).toHaveTextContent('시작 전');
   expect(request).toHaveTextContent('시작 전');
   await act(async () => release());
@@ -733,14 +708,14 @@ it('marks completed, active, failed and pending writes as the cursor moves', asy
 
 
 it.each([
-  ['removed document', '.pdf', documentNames, 2, 0],
-  ['removed log', '.gz,.zip', logNames, 3, 0],
-  ['remaining log', '.gz,.zip', logNames, 3, 1],
+  ['removed document', '.pdf', documentNames, 1, 0],
+  ['removed log', '.gz,.zip', logNames, 2, 0],
+  ['remaining log', '.gz,.zip', logNames, 2, 1],
 ] as const)('tracks the %s write refusal and retries only the remaining file', async (_case, accept, names, fail, refusalIndex) => {
   const { actions } = mount({ fail, expired: true, refusalIndex });
   const removed = names[0]!;
   const kept = names[1]!;
-  const logs = fail === 3;
+  const logs = fail === 2;
   await ready();
   if (logs) click('다음');
   pick(accept, [removed, kept]);
@@ -771,7 +746,7 @@ it.each([
     { projectId, ...input(logIds.slice(1, 2)) },
   ]);
   expect(writes[0]!.idempotencyKey).not.toBe(writes[1]!.idempotencyKey);
-  expect(actions.map(action => action.action)).toEqual(logs ? [steps[0], steps[1], steps[3], steps[3], steps[4]] : [steps[0], steps[1], steps[2], steps[2]]);
+  expect(actions.map(action => action.action)).toEqual(logs ? [steps[0], steps[2], steps[2], steps[3]] : [steps[0], steps[1], steps[1]]);
 });
 
 it.each([
@@ -839,21 +814,18 @@ it('shows plain failure when an unknown outcome has no retry callback', async ()
   expect(actions.map(action => action.action)).toEqual([steps[0]]);
 });
 
-it('moves the project into kickoff with the localized reason before opening the first round', async () => {
+it('creates at kickoff with the localized reason before opening the first round', async () => {
   const { actions } = mount();
   await review({ documents: true, logs: true });
   click('등록하고 자동 검증 시작');
   await waitFor(() => expect(location.pathname).toContain(projectId));
   expect(actions.map(action => action.action)).toEqual([
     'logLifecycle.projectCreate',
-    'logLifecycle.projectSetStage',
     'logLifecycle.projectMaterialAttach',
     'logLifecycle.roundOpen',
     'logLifecycle.requestCreate',
   ]);
-  const kickoff = actions[1]!;
-  expect(kickoff.input).toEqual({ id: projectId, toStage: 'kickoff', reason: '등록 시작' });
-  expect(kickoff.expectedVersion).toBe('1');
+  expect(actions[0]?.input).toMatchObject({ kickoff: { reason: '등록 시작' } });
 });
 
 it('uses the English registration start reason when registering without logs in English mode', async () => {
@@ -865,146 +837,22 @@ it('uses the English registration start reason when registering without logs in 
   await waitFor(() => expect(location.pathname).toContain(projectId));
   expect(actions.map(action => action.action)).toEqual([
     'logLifecycle.projectCreate',
-    'logLifecycle.projectSetStage',
   ]);
-  expect(actions[1]?.input).toEqual({ id: projectId, toStage: 'kickoff', reason: 'Registration start' });
-  expect(actions[1]?.expectedVersion).toBe('1');
+  expect(actions[0]?.input).toMatchObject({ kickoff: { reason: 'Registration start' } });
 });
 
-it.each(['conflict', 'illegal_transition', 'error_then_conflict'] as const)(
-  'treats an already-kickoff project as done without failing (%s)',
-  async failureMode => {
-    const { actions } = mount({ kickoffState: { stage: 'kickoff', version: '2' }, kickoffFailure: failureMode });
-    await review({ logs: true });
-    click('등록하고 자동 검증 시작');
-    if (failureMode === 'error_then_conflict') {
-      await screen.findByRole('alert');
-      click('다시 시도');
-    }
-    await waitFor(() => expect(location.pathname).toContain(projectId));
-    expect(actions.map(action => action.action)).toEqual(
-      failureMode === 'error_then_conflict'
-        ? ['logLifecycle.projectCreate', 'logLifecycle.projectSetStage', 'logLifecycle.projectSetStage', 'logLifecycle.roundOpen', 'logLifecycle.requestCreate']
-        : ['logLifecycle.projectCreate', 'logLifecycle.projectSetStage', 'logLifecycle.roundOpen', 'logLifecycle.requestCreate'],
-    );
-  },
-);
-
-it('retries kickoff once with the refreshed version when the project is still registered', async () => {
-  const { actions } = mount({ kickoffState: { stage: 'registered', version: '2' }, kickoffFailure: 'conflict' });
-  await review({ logs: true });
-  click('등록하고 자동 검증 시작');
-  await waitFor(() => expect(location.pathname).toContain(projectId));
-  const kickoffCalls = actions.filter(action => action.action === 'logLifecycle.projectSetStage');
-  expect(kickoffCalls.map(action => action.expectedVersion)).toEqual(['1', '2']);
-});
-
-it('fails visibly without opening a round when a kickoff conflict comes from a cancelled project', async () => {
-  const { actions } = mount({ kickoffState: { stage: 'cancelled', version: '2' }, kickoffFailure: 'conflict' });
-  await review({ logs: true });
-  click('등록하고 자동 검증 시작');
-  await screen.findByRole('alert');
-  expect(actions.map(action => action.action)).toEqual([
-    'logLifecycle.projectCreate',
-    'logLifecycle.projectSetStage',
-  ]);
-  expect(screen.getByRole('link', { name: '작업 공간 열기' })).toHaveAttribute('href', expect.stringContaining(projectId));
-});
-
-it('surfaces a forbidden kickoff move visibly with a workspace link instead of silently continuing', async () => {
-  const { actions } = mount({ kickoffFailure: 'forbidden' });
-  await review({ logs: true });
-  click('등록하고 자동 검증 시작');
-  await screen.findByRole('alert');
-  expect(actions.map(action => action.action)).toEqual([
-    'logLifecycle.projectCreate',
-    'logLifecycle.projectSetStage',
-  ]);
-  expect(screen.getByRole('link', { name: '작업 공간 열기' })).toHaveAttribute('href', expect.stringContaining(projectId));
-});
-
-it('rechecks an unknown kickoff result with the same idempotency key and expectedVersion', async () => {
-  const { actions } = mount({ fail: 1, unknown: true });
-  await review({ logs: true });
-  click('등록하고 자동 검증 시작');
-  await screen.findByRole('alert');
-  click('다시 시도');
-  await waitFor(() => expect(location.pathname).toContain(projectId));
-  expect(actions.map(action => action.action)).toEqual([steps[0], steps[1], steps[1], steps[3], steps[4]]);
-  expect(actions[1]?.idempotencyKey).toBe(actions[2]?.idempotencyKey);
-  expect(actions[1]?.expectedVersion).toBe('1');
-  expect(actions[2]?.expectedVersion).toBe('1');
-});
-
-it('resumes kickoff from the workspace with project management as the only write permission after leaving the wizard', async () => {
-  const { actions } = mount({ project: true, round: false, fail: 1, trackWorkspaceStage: true });
-  await review();
-  click('등록');
-  await screen.findByRole('alert');
-  expect(actions.map(action => action.action)).toEqual([steps[0], steps[1]]);
-
-  const workspaceLink = screen.getByRole('link', { name: '작업 공간 열기' });
-  fireEvent.click(workspaceLink);
+it('starts kickoff from an existing registered workspace with project management as the only write permission', async () => {
+  const { actions } = mount({ round: false, workspace: true });
   const startKickoff = await screen.findByRole('button', { name: '착수 시작' });
   expect(startKickoff).toBeEnabled();
   expect(screen.getByRole('button', { name: '자료 올리기' })).toBeDisabled();
 
   fireEvent.click(startKickoff);
   await waitFor(() => expect(screen.queryByRole('button', { name: '착수 시작' })).toBeNull());
-  const resumed = actions.at(-1)!;
-  expect(resumed.action).toBe('logLifecycle.projectSetStage');
-  expect(resumed.input).toEqual({ id: projectId, toStage: 'kickoff', reason: '등록 시작' });
-  expect(resumed.expectedVersion).toBe('1');
-});
-
-it('surfaces the existing registered Round and its Gate path when kickoff is refused with open_round_exists', async () => {
-  const { actions } = mount({
-    gate: true,
-    kickoffFailure: 'open_round_exists',
-    kickoffState: { stage: 'registered', version: '1' },
-    kickoffOpenRound: { id: roundId, seq: 1 },
+  expect(actions).toHaveLength(1);
+  expect(actions[0]).toMatchObject({
+    action: 'logLifecycle.projectSetStage',
+    input: { id: projectId, toStage: 'kickoff', reason: '등록 시작' },
+    expectedVersion: '1',
   });
-  await review({ logs: true });
-  click('등록하고 자동 검증 시작');
-  expect(await screen.findByRole('alert')).toHaveTextContent('이미 열린 Round가 있습니다.');
-  expect(actions.map(action => action.action)).toEqual([steps[0], steps[1]]);
-  const gateLink = screen.getByRole('link', { name: '1차 Gate 열기' });
-  expect(gateLink).toHaveAttribute('href', expect.stringContaining(roundId));
-  expect(gateLink).toHaveAttribute('href', expect.stringContaining('view=gate'));
-  expect(screen.getByRole('link', { name: '작업 공간 열기' })).toHaveAttribute('href', expect.stringContaining(projectId));
-});
-
-it.each([
-  { lang: 'ko' as const, gate: false, label: '1차 열기', note: 'Gate 권한이 있는 담당자가 진행합니다' },
-  { lang: 'en' as const, gate: false, label: 'Open Round 1', note: 'Someone with Gate permission decides the Gate' },
-  { lang: 'en' as const, gate: true, label: 'Open Round 1 Gate', note: 'Use its Gate decision to enter Kickoff' },
-])('gates the existing registered Round shortcut on GATE_DECIDE ($lang, gate=$gate)', async ({ lang, gate, label, note }) => {
-  mount({ ...(lang === 'en' ? { lang } : {}), gate, kickoffFailure: 'open_round_exists', kickoffState: { stage: 'registered', version: '1' }, kickoffOpenRound: { id: roundId, seq: 1 } });
-  if (lang === 'en') { await screen.findByLabelText('Target date'); click('Next'); click('Register without logs'); click('Register'); }
-  else { await review(); click('등록'); }
-  await screen.findByRole('alert');
-  expect(screen.queryByRole('link', { name: gate ? 'Open Round 1' : /Gate/ })).toBeNull();
-  const roundLink = screen.getByRole('link', { name: label });
-  expect(roundLink).toHaveAttribute('href', expect.stringContaining(roundId));
-  expect(roundLink.getAttribute('href')).toEqual(gate ? expect.stringContaining('view=gate') : expect.not.stringContaining('view=gate'));
-  expect(screen.getByText(new RegExp(note))).toBeVisible();
-});
-
-it.each([
-  ['missing id', { stage: 'kickoff' }],
-  ['non-string id', { id: 42, stage: 'kickoff' }],
-  ['array payload', []],
-  ['null payload', null],
-  ['primitive payload', 'unexpected'],
-] as const)('preserves the original conflict and retry when kickoff reconciliation returns a malformed ok payload (%s)', async (_label, payload) => {
-  const { actions } = mount({ kickoffFailure: 'conflict', kickoffDetailOverride: payload });
-  await review({ logs: true });
-  click('등록하고 자동 검증 시작');
-  const alert = await screen.findByRole('alert');
-  expect(alert).toHaveTextContent('다른 변경이 먼저 저장되었습니다.');
-  expect(alert).not.toHaveTextContent('처리 결과를 확인하지 못했습니다.');
-  const retryButton = button('다시 시도');
-  expect(retryButton).toBeEnabled();
-  fireEvent.click(retryButton);
-  await waitFor(() => expect(actions.filter(action => action.action === steps[1])).toHaveLength(2));
 });
