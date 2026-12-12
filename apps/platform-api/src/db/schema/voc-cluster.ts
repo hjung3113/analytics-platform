@@ -1,3 +1,8 @@
+import {
+  VOC_CLUSTER_CONFIDENCES,
+  VOC_CLUSTER_STATUSES,
+  VOC_SEVERITIES,
+} from '@ap/feature-shared/enums';
 import { sql } from 'drizzle-orm';
 import {
   check,
@@ -10,6 +15,7 @@ import {
   uuid,
 } from 'drizzle-orm/pg-core';
 
+import { checkValues } from './check-values.js';
 import { actors, managedSystems, workspaces } from './core.js';
 import { vocs } from './voc.js';
 
@@ -25,11 +31,11 @@ export const vocClusters = vocClusterSchema.table(
     displayId: text('display_id').notNull(),
     title: text('title').notNull(),
     summary: text('summary'),
-    severity: text('severity'),
-    confidence: text('confidence'),
+    severity: text('severity', { enum: VOC_SEVERITIES }),
+    confidence: text('confidence', { enum: VOC_CLUSTER_CONFIDENCES }),
     rationale: text('rationale'),
     ownerUserId: uuid('owner_user_id').references(() => actors.id),
-    status: text('status').notNull().default('draft'),
+    status: text('status', { enum: VOC_CLUSTER_STATUSES }).notNull().default('draft'),
     primaryManagedSystemId: uuid('primary_managed_system_id')
       .notNull()
       .references(() => managedSystems.id),
@@ -50,14 +56,14 @@ export const vocClusters = vocClusterSchema.table(
       t.workspaceId,
       t.primaryManagedSystemId,
     ),
-    statusCheck: check('voc_clusters_status_check', sql`${t.status} in ('draft','confirmed')`),
+    statusCheck: check('voc_clusters_status_check', sql`${t.status} in ${checkValues(VOC_CLUSTER_STATUSES)}`),
     severityCheck: check(
       'voc_clusters_severity_check',
-      sql`${t.severity} is null or ${t.severity} in ('low','medium','high','critical')`,
+      sql`${t.severity} is null or ${t.severity} in ${checkValues(VOC_SEVERITIES)}`,
     ),
     confidenceCheck: check(
       'voc_clusters_confidence_check',
-      sql`${t.confidence} is null or ${t.confidence} in ('low','medium','high')`,
+      sql`${t.confidence} is null or ${t.confidence} in ${checkValues(VOC_CLUSTER_CONFIDENCES)}`,
     ),
   }),
 );

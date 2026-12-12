@@ -18,7 +18,7 @@ import { runIdempotentCommand } from '../../core/idempotency/idempotent-command.
 import { lockManagedSystem } from '../../managed-systems/index.js';
 import { selectVocForUpdate, updateVocDescriptionFields } from '../repo.js';
 import type { CreateVocActor, VocEnvelope, VocServiceDeps } from '../service.js';
-import { type ReporterFacingStatus, nextReporterStates } from '../transitions.js';
+import { nextReporterStates } from '../transitions.js';
 import { composeEnvelope } from './compose-envelope.js';
 
 import { actorEffectiveScope, inReporterArm } from '../authorization.js';
@@ -190,7 +190,7 @@ export function createVocEditDescriptionCommands(deps: VocServiceDeps) {
     if (Object.keys(changes).length === 0) {
       // Breadcrumb: no-op edit, idempotency will cache the result.
       const nextStates = await nextReporterStates(
-        row.reporterFacingStatus as ReporterFacingStatus,
+        row.reporterFacingStatus,
         tx,
       );
       return composeEnvelope(row, nextStates, isReporterArm);
@@ -240,7 +240,7 @@ export function createVocEditDescriptionCommands(deps: VocServiceDeps) {
     }
 
     const nextStates = await nextReporterStates(
-      updatedRow.reporterFacingStatus as ReporterFacingStatus,
+      updatedRow.reporterFacingStatus,
       tx,
     );
     return composeEnvelope(updatedRow, nextStates, isReporterArm);

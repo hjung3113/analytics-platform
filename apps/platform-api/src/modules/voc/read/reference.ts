@@ -1,5 +1,4 @@
 // VOC reference visibility resolution for cross-module read consumers.
-import type { ReporterFacingStatusEnum } from '@ap/feature-shared';
 import { HttpError } from '../../../lib/errors.js';
 import type {
   ReadActorContext,
@@ -54,7 +53,7 @@ export function createVocReferenceReader(
           id: access.row.id,
           display_id: access.row.displayId,
           title: access.row.title,
-          reporter_facing_status: access.row.reporterFacingStatus as ReporterFacingStatusEnum,
+          reporter_facing_status: access.row.reporterFacingStatus,
         };
       }
       return { visibility_state: 'summary_visible' };

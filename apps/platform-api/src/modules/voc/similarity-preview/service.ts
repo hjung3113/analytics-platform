@@ -1,3 +1,4 @@
+import type { VocSimilarityPreviewOutcome } from '@ap/feature-shared/enums';
 import type {
   SimilarityPreviewAvailabilityResponse,
   SimilarityPreviewRequest,
@@ -136,7 +137,7 @@ export function createSimilarityPreviewService(deps: {
       }
       throw new HttpError('internal.unexpected', 'preview reservation failed');
     }
-    const log = (outcome: string) =>
+    const log = (outcome: VocSimilarityPreviewOutcome) =>
       deps.log.info(`voc.similarity_preview.${outcome}`, {
         workspace: actor.workspace_id,
         actor: actor.actor_id,

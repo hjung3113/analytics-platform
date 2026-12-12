@@ -1,4 +1,6 @@
 import { z } from 'zod';
+
+import { VOC_CLUSTER_CONFIDENCES, VOC_SEVERITIES } from '../enums/voc.js';
 import { listLimitSchema, listPageSchema } from '../list-page.js';
 import { surveyTypeSchema } from '../surveys/dto.js';
 
@@ -7,10 +9,10 @@ import { findingStatusSchema } from './status.js';
 export { findingStatusSchema } from './status.js';
 export type { FindingStatus } from './status.js';
 
-export const findingSeveritySchema = z.enum(['low', 'medium', 'high', 'critical']);
+export const findingSeveritySchema = z.enum(VOC_SEVERITIES);
 export type FindingSeverity = z.infer<typeof findingSeveritySchema>;
 
-export const findingConfidenceSchema = z.enum(['low', 'medium', 'high']);
+export const findingConfidenceSchema = z.enum(VOC_CLUSTER_CONFIDENCES);
 export type FindingConfidence = z.infer<typeof findingConfidenceSchema>;
 
 export const evidenceHighlightSourceTypeSchema = z.enum(['voc', 'survey_response', 'note']);

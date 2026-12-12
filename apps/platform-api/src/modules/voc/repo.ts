@@ -3,6 +3,7 @@
 // other voc.* tables stay behind their own repos. Mirrors the AA module
 // shape so callers can be reviewed against the same template.
 
+import type { VocSeverity, VocSourceContext, VocTriageState } from '@ap/feature-shared/enums';
 import { and, count, eq, sql } from 'drizzle-orm';
 
 import {
@@ -28,13 +29,13 @@ export interface LockedVoc {
   displayId: string;
   title: string;
   descriptionRichContent: unknown;
-  severity: 'low' | 'medium' | 'high' | 'critical' | null;
-  reporterFacingStatus: string;
-  triageState: 'untriaged' | 'triaged' | 'needs_more_information' | 'dismissed_not_actionable';
+  severity: VocSeverity | null;
+  reporterFacingStatus: ReporterFacingStatus;
+  triageState: VocTriageState;
   triageStateReviewPostponedAt: Date | null;
   ownerUserId: string | null;
   ownerTeamId: string | null;
-  sourceContext: string;
+  sourceContext: VocSourceContext;
   archivedAt: Date | null;
   createdAt: Date;
   updatedAt: Date;
@@ -54,13 +55,13 @@ export async function selectVocForUpdate(
     display_id: string;
     title: string;
     description_rich_content: unknown;
-    severity: string | null;
-    reporter_facing_status: string;
-    triage_state: string;
+    severity: VocSeverity | null;
+    reporter_facing_status: ReporterFacingStatus;
+    triage_state: VocTriageState;
     triage_state_review_postponed_at: Date | string | null;
     owner_user_id: string | null;
     owner_team_id: string | null;
-    source_context: string;
+    source_context: VocSourceContext;
     archived_at: Date | string | null;
     created_at: Date | string;
     updated_at: Date | string;
@@ -87,9 +88,9 @@ export async function selectVocForUpdate(
     displayId: row.display_id,
     title: row.title,
     descriptionRichContent: row.description_rich_content,
-    severity: row.severity as LockedVoc['severity'],
+    severity: row.severity,
     reporterFacingStatus: row.reporter_facing_status,
-    triageState: row.triage_state as LockedVoc['triageState'],
+    triageState: row.triage_state,
     triageStateReviewPostponedAt: toDateOrNull(row.triage_state_review_postponed_at),
     ownerUserId: row.owner_user_id,
     ownerTeamId: row.owner_team_id,
@@ -120,7 +121,7 @@ export interface InsertVocInput {
   reporterId: string;
   title: string;
   descriptionRichContent: unknown;
-  sourceContext: string;
+  sourceContext: VocSourceContext;
   traceId?: string | null;
 }
 
@@ -284,13 +285,13 @@ export async function updateVocDescriptionFields(
     display_id: string;
     title: string;
     description_rich_content: unknown;
-    severity: string | null;
-    reporter_facing_status: string;
-    triage_state: string;
+    severity: VocSeverity | null;
+    reporter_facing_status: ReporterFacingStatus;
+    triage_state: VocTriageState;
     triage_state_review_postponed_at: Date | string | null;
     owner_user_id: string | null;
     owner_team_id: string | null;
-    source_context: string;
+    source_context: VocSourceContext;
     archived_at: Date | string | null;
     created_at: Date | string;
     updated_at: Date | string;
@@ -321,9 +322,9 @@ export async function updateVocDescriptionFields(
     displayId: row.display_id,
     title: row.title,
     descriptionRichContent: row.description_rich_content,
-    severity: row.severity as LockedVoc['severity'],
+    severity: row.severity,
     reporterFacingStatus: row.reporter_facing_status,
-    triageState: row.triage_state as LockedVoc['triageState'],
+    triageState: row.triage_state,
     triageStateReviewPostponedAt: toDateOrNull(row.triage_state_review_postponed_at),
     ownerUserId: row.owner_user_id,
     ownerTeamId: row.owner_team_id,

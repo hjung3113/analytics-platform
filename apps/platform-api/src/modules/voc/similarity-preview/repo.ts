@@ -1,3 +1,4 @@
+import type { VocSimilarityPreviewOutcome, VocSimilarityPreviewPeriod } from '@ap/feature-shared/enums';
 import type { SimilarityPreviewResponse } from '@ap/feature-shared';
 import { sql } from 'drizzle-orm';
 import type { Db } from '../../../db/client.js';
@@ -26,7 +27,7 @@ export interface PreviewKey {
 export interface PreviewRow extends PreviewIdentity {
   id: string;
   request_hash: string;
-  outcome: 'reserved' | 'succeeded' | 'failed' | 'timed_out' | 'outcome_unknown';
+  outcome: VocSimilarityPreviewOutcome;
   vector: string | null;
   vector_expires_at: Date | null;
 }
@@ -91,7 +92,7 @@ export async function candidates(
 export class BudgetDenied extends Error {
   constructor(
     readonly scope: 'workspace' | 'actor',
-    readonly period: 'minute' | 'day',
+    readonly period: VocSimilarityPreviewPeriod,
     readonly retryAfter: number,
   ) {
     super('preview budget denied');

@@ -13,6 +13,19 @@
 // Tasks 4–7 will append additional table exports to this file.
 
 import type { LogArchiveEntry } from '@ap/contract-schemas/log-archive-inspector';
+import {
+  ATTACHMENT_INTAKE_PROFILES,
+  ATTACHMENT_PARENT_KINDS,
+  REPORTER_FACING_STATUSES,
+  SOURCE_CONTEXTS,
+  VOC_CLUSTER_SUGGESTION_STATES,
+  VOC_CONVERSATION_KINDS,
+  VOC_RECOMMENDATION_STATES,
+  VOC_SEVERITIES,
+  VOC_SIMILARITY_PREVIEW_OUTCOMES,
+  VOC_SIMILARITY_PREVIEW_PERIODS,
+  VOC_TRIAGE_STATES,
+} from '@ap/feature-shared/enums';
 import { sql } from 'drizzle-orm';
 import {
   type AnyPgColumn,
@@ -32,6 +45,7 @@ import {
   uuid,
 } from 'drizzle-orm/pg-core';
 
+import { checkValue, checkValues } from './check-values.js';
 import { actors, analyticsAreas, entityLinks, managedSystems, teams, workspaces } from './core.js';
 import { tasks } from './task.js';
 import { vocClusters } from './voc-cluster.js';
@@ -68,15 +82,15 @@ export const vocs = vocSchema.table(
       .references(() => actors.id),
     title: text('title').notNull(),
     descriptionRichContent: jsonb('description_rich_content').notNull(),
-    severity: text('severity'),
-    reporterFacingStatus: text('reporter_facing_status').notNull().default('received'),
-    triageState: text('triage_state').notNull().default('untriaged'),
+    severity: text('severity', { enum: VOC_SEVERITIES }),
+    reporterFacingStatus: text('reporter_facing_status', { enum: REPORTER_FACING_STATUSES }).notNull().default('received'),
+    triageState: text('triage_state', { enum: VOC_TRIAGE_STATES }).notNull().default('untriaged'),
     triageStateReviewPostponedAt: timestamp('triage_state_review_postponed_at', {
       withTimezone: true,
     }),
     ownerUserId: uuid('owner_user_id').references(() => actors.id),
     ownerTeamId: uuid('owner_team_id').references(() => teams.id),
-    sourceContext: text('source_context').notNull(),
+    sourceContext: text('source_context', { enum: SOURCE_CONTEXTS }).notNull(),
     // Client error correlation id the reporter attached (#606); a lookup key only.
     traceId: text('trace_id'),
     // cluster_id reserved per spec; no FK (cluster service out of scope).
@@ -109,19 +123,19 @@ export const vocs = vocSchema.table(
     activeIdx: index('vocs_active_idx').on(t.workspaceId).where(sql`${t.archivedAt} IS NULL`),
     severityEnum: check(
       'vocs_severity_enum',
-      sql`${t.severity} IS NULL OR ${t.severity} IN ('low','medium','high','critical')`,
+      sql`${t.severity} IS NULL OR ${t.severity} IN ${checkValues(VOC_SEVERITIES)}`,
     ),
     reporterFacingStatusEnum: check(
       'vocs_reporter_facing_status_enum',
-      sql`${t.reporterFacingStatus} IN ('received','reviewing','assigned','progress','prep','resolved','reopened','closed')`,
+      sql`${t.reporterFacingStatus} IN ${checkValues(REPORTER_FACING_STATUSES)}`,
     ),
     triageStateEnum: check(
       'vocs_triage_state_enum',
-      sql`${t.triageState} IN ('untriaged','triaged','needs_more_information','dismissed_not_actionable')`,
+      sql`${t.triageState} IN ${checkValues(VOC_TRIAGE_STATES)}`,
     ),
     sourceContextEnum: check(
       'vocs_source_context_enum',
-      sql`${t.sourceContext} IN ('direct_use','proxy_report','operational_discovery','stakeholder_request')`,
+      sql`${t.sourceContext} IN ${checkValues(SOURCE_CONTEXTS)}`,
     ),
     ownerXor: check('vocs_owner_xor', sql`${t.ownerUserId} IS NULL OR ${t.ownerTeamId} IS NULL`),
   }),
@@ -194,7 +208,7 @@ export const vocRecommendationDecisions = vocSchema.table(
       .notNull()
       .references(() => vocs.id, { onDelete: 'cascade' }),
     embeddingVersion: integer('embedding_version').notNull(),
-    state: text('state').notNull(),
+    state: text('state', { enum: VOC_RECOMMENDATION_STATES }).notNull(),
     scopeKey: text('scope_key').notNull(),
     clusterId: uuid('cluster_id'),
     decidedBy: uuid('decided_by')
@@ -215,7 +229,7 @@ export const vocRecommendationDecisions = vocSchema.table(
     ),
     stateEnum: check(
       'voc_recommendation_decisions_state_check',
-      sql`${t.state} IN ('dismissed','confirmed')`,
+      sql`${t.state} IN ${checkValues(VOC_RECOMMENDATION_STATES)}`,
     ),
     versionPositive: check(
       'voc_recommendation_decisions_version_positive',
@@ -299,8 +313,8 @@ export const vocPublicUpdates = vocSchema.table(
       .references(() => actors.id),
     // nullable: skip-path rows carry NULL body (migration 0012).
     bodyRichContent: jsonb('body_rich_content'),
-    reporterFacingStatusBefore: text('reporter_facing_status_before').notNull(),
-    reporterFacingStatusAfter: text('reporter_facing_status_after').notNull(),
+    reporterFacingStatusBefore: text('reporter_facing_status_before', { enum: REPORTER_FACING_STATUSES }).notNull(),
+    reporterFacingStatusAfter: text('reporter_facing_status_after', { enum: REPORTER_FACING_STATUSES }).notNull(),
     skipPublicUpdate: boolean('skip_public_update').notNull().default(false),
     skipReason: text('skip_reason'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
@@ -309,11 +323,11 @@ export const vocPublicUpdates = vocSchema.table(
     vocCreatedIdx: index('voc_public_updates_voc_created_idx').on(t.vocId, t.createdAt),
     statusBeforeEnum: check(
       'voc_public_updates_status_before_enum',
-      sql`${t.reporterFacingStatusBefore} IN ('received','reviewing','assigned','progress','prep','resolved','reopened','closed')`,
+      sql`${t.reporterFacingStatusBefore} IN ${checkValues(REPORTER_FACING_STATUSES)}`,
     ),
     statusAfterEnum: check(
       'voc_public_updates_status_after_enum',
-      sql`${t.reporterFacingStatusAfter} IN ('received','reviewing','assigned','progress','prep','resolved','reopened','closed')`,
+      sql`${t.reporterFacingStatusAfter} IN ${checkValues(REPORTER_FACING_STATUSES)}`,
     ),
     // Migration 0012 + 0013: full skip-row invariants.
     // skip=true  ⇒ body NULL, skip_reason ≥ 8 trimmed, status_before <> status_after
@@ -440,7 +454,7 @@ export const vocAttachments = vocSchema.table(
     id: uuid('id').primaryKey().defaultRandom(),
     vocId: uuid('voc_id').references(() => vocs.id, { onDelete: 'cascade' }),
     commentId: uuid('comment_id'),
-    commentKind: text('comment_kind'),
+    commentKind: text('comment_kind', { enum: VOC_CONVERSATION_KINDS }),
     name: text('name').notNull(),
     sizeBytes: bigint('size_bytes', { mode: 'number' }).notNull(),
     mimeType: text('mime_type').notNull(),
@@ -460,11 +474,11 @@ export const vocAttachments = vocSchema.table(
     linkedAt: timestamp('linked_at', { withTimezone: true }),
     // VOC links use voc_id or comment_id. Validation round, issue and 지식 Item links use parent_id without an FK.
     // Their parent belongs to another module, which owns authorization. Unlinked uploads leave all IDs NULL.
-    parentKind: text('parent_kind'),
+    parentKind: text('parent_kind', { enum: ATTACHMENT_PARENT_KINDS }),
     parentId: uuid('parent_id'),
     // Migration 0158 (#3807): the upload profile whose intake stored the row. Only a `data-file` row passed that
     // profile's type and content judgment, so only it may become validation issue or 지식 Item evidence; never inferred from `sha256`.
-    intakeProfile: text('intake_profile').notNull().default('default'),
+    intakeProfile: text('intake_profile', { enum: ATTACHMENT_INTAKE_PROFILES }).notNull().default('default'),
     archiveEntries: jsonb('archive_entries').$type<LogArchiveEntry[]>(),
     archiveEntryCount: integer('archive_entry_count'),
     archiveInflatedBytes: bigint('archive_inflated_bytes', { mode: 'number' }),
@@ -498,7 +512,7 @@ export const vocAttachments = vocSchema.table(
     commentKindPair: check(
       'voc_attachments_comment_kind_pair',
       sql`(${t.commentId} is null and ${t.commentKind} is null)
-        or (${t.commentId} is not null and ${t.commentKind} in ('public_update','reporter_reply','internal_comment'))`,
+        or (${t.commentId} is not null and ${t.commentKind} in ${checkValues(VOC_CONVERSATION_KINDS)})`,
     ),
     eraseCheck: check(
       'voc_attachments_erase_check',
@@ -507,19 +521,26 @@ export const vocAttachments = vocSchema.table(
     ),
     parentKindCheck: check(
       'voc_attachments_parent_kind_check',
-      sql`((${t.parentKind} is null and ${t.parentId} is null)
+      (() => {
+        const roundKinds = ATTACHMENT_PARENT_KINDS.filter(
+          (kind) => kind === 'validation_round' || kind === 'validation_round_log',
+        );
+        const otherKinds = ATTACHMENT_PARENT_KINDS.filter(
+          (kind) => kind !== 'voc' && kind !== 'validation_round' && kind !== 'validation_round_log',
+        );
+        const otherParents = otherKinds.map(
+          (kind) => sql`(${t.parentKind} = ${sql.raw(checkValue(kind))} and ${t.parentId} is not null
+            and ${t.vocId} is null and ${t.commentId} is null)`,
+        );
+        return sql`((${t.parentKind} is null and ${t.parentId} is null)
         or (${t.parentKind} = 'voc' and ${t.parentId} is null)
-        or (${t.parentKind} in ('validation_round','validation_round_log') and ${t.parentId} is not null
+        or (${t.parentKind} in ${checkValues(roundKinds)} and ${t.parentId} is not null
             and ${t.vocId} is null and ${t.commentId} is null)
-        or (${t.parentKind} = 'validation_issue' and ${t.parentId} is not null
-            and ${t.vocId} is null and ${t.commentId} is null)
-        or (${t.parentKind} = 'knowledge_item' and ${t.parentId} is not null
-            and ${t.vocId} is null and ${t.commentId} is null)
-        or (${t.parentKind} = 'development_project' and ${t.parentId} is not null
-            and ${t.vocId} is null and ${t.commentId} is null)) is true`,
+        or ${sql.join(otherParents, sql.raw('\n        or '))}) is true`;
+      })(),
     ),
     sha256Check: check('voc_attachments_sha256_check', sql`${t.sha256} ~ '^[0-9a-f]{64}$'`),
-    intakeProfileCheck: check('voc_attachments_intake_profile_check', sql`${t.intakeProfile} in ('default','data-file','log-archive')`),
+    intakeProfileCheck: check('voc_attachments_intake_profile_check', sql`${t.intakeProfile} in ${checkValues(ATTACHMENT_INTAKE_PROFILES)}`),
     dataFileHashCheck: check(
       'voc_attachments_data_file_sha256_check',
       sql`${t.intakeProfile} <> 'data-file' or ${t.sha256} is not null`,
@@ -573,8 +594,8 @@ export const vocPermissionDecisionsSeedFixture = vocSchema.table(
 export const reporterFacingStatusTransitions = vocSchema.table(
   'reporter_facing_status_transitions',
   {
-    fromStatus: text('from_status').notNull(),
-    toStatus: text('to_status').notNull(),
+    fromStatus: text('from_status', { enum: REPORTER_FACING_STATUSES }).notNull(),
+    toStatus: text('to_status', { enum: REPORTER_FACING_STATUSES }).notNull(),
     allowed: boolean('allowed').notNull(),
     forbiddenReason: text('forbidden_reason'),
   },
@@ -582,11 +603,11 @@ export const reporterFacingStatusTransitions = vocSchema.table(
     pk: primaryKey({ columns: [t.fromStatus, t.toStatus] }),
     rfstFromEnum: check(
       'rfst_from_enum',
-      sql`${t.fromStatus} IN ('received','reviewing','assigned','progress','prep','resolved','reopened','closed')`,
+      sql`${t.fromStatus} IN ${checkValues(REPORTER_FACING_STATUSES)}`,
     ),
     rfstToEnum: check(
       'rfst_to_enum',
-      sql`${t.toStatus} IN ('received','reviewing','assigned','progress','prep','resolved','reopened','closed')`,
+      sql`${t.toStatus} IN ${checkValues(REPORTER_FACING_STATUSES)}`,
     ),
     rfstAllowedNoReason: check(
       'rfst_allowed_no_reason',
@@ -617,7 +638,7 @@ export const vocClusterSuggestions = vocSchema.table(
     vocBId: uuid('voc_b_id')
       .notNull()
       .references(() => vocs.id),
-    state: text('state').notNull().default('pending'),
+    state: text('state', { enum: VOC_CLUSTER_SUGGESTION_STATES }).notNull().default('pending'),
     revision: integer('revision').notNull().default(1),
     provider: text('provider').notNull(),
     model: text('model').notNull(),
@@ -657,11 +678,19 @@ export const vocClusterSuggestions = vocSchema.table(
     ),
     lifecycleCheck: check(
       'voc_cluster_suggestions_lifecycle_check',
-      sql`
-      (${t.state} = 'pending' AND ${t.discardedByActorId} IS NULL AND ${t.discardedAt} IS NULL AND ${t.confirmedByActorId} IS NULL AND ${t.confirmedAt} IS NULL AND ${t.vocClusterId} IS NULL)
-      OR (${t.state} = 'discarded' AND ${t.discardedByActorId} IS NOT NULL AND ${t.discardedAt} IS NOT NULL AND ${t.confirmedByActorId} IS NULL AND ${t.confirmedAt} IS NULL AND ${t.vocClusterId} IS NULL)
-      OR (${t.state} = 'confirmed' AND ${t.discardedByActorId} IS NULL AND ${t.discardedAt} IS NULL AND ${t.confirmedByActorId} IS NOT NULL AND ${t.confirmedAt} IS NOT NULL AND ${t.vocClusterId} IS NOT NULL)
-    `,
+      (() => {
+        const lifecycleChecks = {
+          pending: sql`${t.discardedByActorId} IS NULL AND ${t.discardedAt} IS NULL AND ${t.confirmedByActorId} IS NULL AND ${t.confirmedAt} IS NULL AND ${t.vocClusterId} IS NULL`,
+          discarded: sql`${t.discardedByActorId} IS NOT NULL AND ${t.discardedAt} IS NOT NULL AND ${t.confirmedByActorId} IS NULL AND ${t.confirmedAt} IS NULL AND ${t.vocClusterId} IS NULL`,
+          confirmed: sql`${t.discardedByActorId} IS NULL AND ${t.discardedAt} IS NULL AND ${t.confirmedByActorId} IS NOT NULL AND ${t.confirmedAt} IS NOT NULL AND ${t.vocClusterId} IS NOT NULL`,
+        };
+        const branches = VOC_CLUSTER_SUGGESTION_STATES.map(
+          (state) => sql`(${t.state} = ${sql.raw(checkValue(state))} AND ${lifecycleChecks[state]})`,
+        );
+        return sql`
+      ${sql.join(branches, sql.raw('\n      OR '))}
+    `;
+      })(),
     ),
   }),
 );
@@ -753,7 +782,7 @@ export const vocSimilarityPreviewRequests = vocSchema.table(
     model: text('model').notNull(),
     dimensions: integer('dimensions').notNull(),
     embeddingVersion: integer('embedding_version').notNull(),
-    outcome: text('outcome').notNull().default('reserved'),
+    outcome: text('outcome', { enum: VOC_SIMILARITY_PREVIEW_OUTCOMES }).notNull().default('reserved'),
     reservedAt: timestamp('reserved_at', { withTimezone: true }).notNull().defaultNow(),
     completedAt: timestamp('completed_at', { withTimezone: true }),
     expiresAt: timestamp('expires_at', { withTimezone: true }).notNull(),
@@ -769,7 +798,7 @@ export const vocSimilarityPreviewRequests = vocSchema.table(
     expiry: index('voc_similarity_preview_requests_expiry_idx').on(t.expiresAt),
     outcome: check(
       'voc_similarity_preview_requests_outcome_ck',
-      sql`${t.outcome} IN ('reserved','succeeded','failed','timed_out','outcome_unknown')`,
+      sql`${t.outcome} IN ${checkValues(VOC_SIMILARITY_PREVIEW_OUTCOMES)}`,
     ),
     dimensions: check(
       'voc_similarity_preview_requests_dimensions_ck',
@@ -790,7 +819,7 @@ export const vocSimilarityPreviewBudgets = vocSchema.table(
     scope: text('scope').notNull(),
     actorId: uuid('actor_id').references(() => actors.id),
     scopeKey: text('scope_key').notNull(),
-    period: text('period').notNull(),
+    period: text('period', { enum: VOC_SIMILARITY_PREVIEW_PERIODS }).notNull(),
     windowStart: timestamp('window_start', { withTimezone: true }).notNull(),
     usedAttempts: integer('used_attempts').notNull(),
   },
@@ -803,7 +832,7 @@ export const vocSimilarityPreviewBudgets = vocSchema.table(
       'voc_similarity_preview_budgets_scope_ck',
       sql`(${t.scope}='workspace' AND ${t.actorId} IS NULL AND ${t.scopeKey}='workspace') OR (${t.scope}='actor' AND ${t.actorId} IS NOT NULL AND ${t.scopeKey}=${t.actorId}::text)`,
     ),
-    period: check('voc_similarity_preview_budgets_period_ck', sql`${t.period} IN ('minute','day')`),
+    period: check('voc_similarity_preview_budgets_period_ck', sql`${t.period} IN ${checkValues(VOC_SIMILARITY_PREVIEW_PERIODS)}`),
     attempts: check('voc_similarity_preview_budgets_attempts_ck', sql`${t.usedAttempts} >= 0`),
   }),
 );

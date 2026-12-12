@@ -4,6 +4,7 @@
 // suppression key: the similarity read model (FO ADR-0034 D5/D6, computed on
 // read) and the durable decision table (FO ADR-0034 D3).
 
+import type { ReporterFacingStatus, VocSeverity } from '@ap/feature-shared/enums';
 import { sql } from 'drizzle-orm';
 
 import type { Db } from '../../../db/client.js';
@@ -16,8 +17,8 @@ export interface VocRecommendationRow {
   voc_id: string;
   display_id: string;
   title: string;
-  severity: 'low' | 'medium' | 'high' | 'critical' | null;
-  reporter_facing_status: string;
+  severity: VocSeverity | null;
+  reporter_facing_status: ReporterFacingStatus;
   primary_managed_system_id: string;
   score: number;
 }
@@ -74,7 +75,11 @@ export async function selectVocRecommendations(
   const visible = similarVocVisibilityPredicate(readScope, actorId, sql`c`);
   const scopeKey = dismissalScopeKeySql(readScope, actorId, sql`c.primary_managed_system_id`);
 
-  const result = await (db as Db).execute<Record<string, unknown>>(sql`
+  const result = await (db as Db).execute<Omit<VocRecommendationRow, 'voc_id' | 'score'> & {
+    id: string;
+    score: number | string;
+    total: number | string;
+  }>(sql`
     WITH source AS (
       SELECT se.workspace_id, se.embedding, se.embedding_version
         FROM voc.voc_embeddings se
@@ -124,12 +129,12 @@ export async function selectVocRecommendations(
   `);
 
   const items = result.rows.map((row) => ({
-    voc_id: row.id as string,
-    display_id: row.display_id as string,
-    title: row.title as string,
-    severity: (row.severity as VocRecommendationRow['severity']) ?? null,
-    reporter_facing_status: row.reporter_facing_status as string,
-    primary_managed_system_id: row.primary_managed_system_id as string,
+    voc_id: row.id,
+    display_id: row.display_id,
+    title: row.title,
+    severity: row.severity ?? null,
+    reporter_facing_status: row.reporter_facing_status,
+    primary_managed_system_id: row.primary_managed_system_id,
     score: Number(row.score),
   }));
   return { items, total: Number(result.rows[0]?.total ?? 0) };

@@ -1,4 +1,6 @@
 // VOC public update, reporter reply, and internal comment page query.
+import type { ConversationKind } from '@ap/feature-shared';
+import type { ReporterFacingStatus } from '@ap/feature-shared/enums';
 import { sql } from 'drizzle-orm';
 
 import type { Db } from '../../../db/client.js';
@@ -14,7 +16,7 @@ import { toDate } from './repository-shared.js';
 
 // ── selectConversationPage ────────────────────────────────────────────────────
 
-export type ConversationKind = 'public_update' | 'reporter_reply' | 'internal_comment';
+export type { ConversationKind } from '@ap/feature-shared';
 
 export interface ConversationRow {
   id: string;
@@ -24,8 +26,8 @@ export interface ConversationRow {
   createdAt: Date;
   visibility: 'public' | 'reporter' | 'internal';
   // public_update extras:
-  reporterFacingStatusBefore?: string;
-  reporterFacingStatusAfter?: string;
+  reporterFacingStatusBefore?: ReporterFacingStatus;
+  reporterFacingStatusAfter?: ReporterFacingStatus;
   skipPublicUpdate?: boolean;
   skipReason?: string | null;
 }
@@ -168,14 +170,22 @@ export async function selectConversationPage(
     LIMIT ${fetchLimit}
   `;
 
-  const result = await (db as Db).execute<Record<string, unknown>>(querySql);
+  type RawConversationRow = Record<string, unknown> & (
+    | {
+        kind: 'public_update';
+        reporter_facing_status_before: ReporterFacingStatus;
+        reporter_facing_status_after: ReporterFacingStatus;
+      }
+    | { kind: Exclude<ConversationKind, 'public_update'> }
+  );
+  const result = await (db as Db).execute<RawConversationRow>(querySql);
   const raw = result.rows;
 
   const hasMore = raw.length > limit;
   const sliced = hasMore ? raw.slice(0, limit) : raw;
 
   const entries: ConversationRow[] = sliced.map((row) => {
-    const kind = row.kind as ConversationKind;
+    const kind = row.kind;
     const base: ConversationRow = {
       id: row.id as string,
       kind,
@@ -185,8 +195,8 @@ export async function selectConversationPage(
       visibility: row.visibility as 'public' | 'reporter' | 'internal',
     };
     if (kind === 'public_update') {
-      base.reporterFacingStatusBefore = row.reporter_facing_status_before as string;
-      base.reporterFacingStatusAfter = row.reporter_facing_status_after as string;
+      base.reporterFacingStatusBefore = row.reporter_facing_status_before;
+      base.reporterFacingStatusAfter = row.reporter_facing_status_after;
       base.skipPublicUpdate = row.skip_public_update as boolean;
       base.skipReason = (row.skip_reason as string | null) ?? null;
     }

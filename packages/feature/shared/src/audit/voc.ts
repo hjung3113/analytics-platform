@@ -4,30 +4,18 @@
 
 import { z } from 'zod';
 
+import { REPORTER_FACING_STATUSES, SOURCE_CONTEXTS, VOC_SEVERITIES } from '../enums/voc.js';
+
 import { attachmentRefSchema } from '../vocs/create-request.js';
 
 // ── Helpers ────────────────────────────────────────────────────────────────
 const uuid = () => z.string().uuid();
 
-const severitySchema = z.enum(['low', 'medium', 'high', 'critical']);
+const severitySchema = z.enum(VOC_SEVERITIES);
 
-const reporterFacingStatusSchema = z.enum([
-  'received',
-  'reviewing',
-  'assigned',
-  'progress',
-  'prep',
-  'resolved',
-  'reopened',
-  'closed',
-]);
+const reporterFacingStatusSchema = z.enum(REPORTER_FACING_STATUSES);
 
-const sourceContextSchema = z.enum([
-  'direct_use',
-  'proxy_report',
-  'operational_discovery',
-  'stakeholder_request',
-]);
+const sourceContextSchema = z.enum(SOURCE_CONTEXTS);
 
 // ── voc_created ────────────────────────────────────────────────────────────
 export const vocCreatedDetailSchema = z.object({
