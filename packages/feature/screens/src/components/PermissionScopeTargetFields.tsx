@@ -56,6 +56,25 @@ export function scopeTargetMissing(draft: PermissionScopeTargetDraft): 'site' | 
   return null;
 }
 
+export type ScopeTargetState = { kind: 'loading' | 'error' | 'no-sites' | 'no-rooms' | 'missing-site' | 'missing-room'; notice: string } | { kind: 'ready' };
+
+export function evaluateScopeTarget(
+  candidates: { isPending: boolean; isError: boolean; data?: readonly PermissionScopeCatalogCandidate[] | undefined },
+  draft: PermissionScopeTargetDraft,
+  mode: 'request' | 'grant',
+  { showSite = true }: { showSite?: boolean } = {},
+): ScopeTargetState {
+  if (candidates.isPending) return { kind: 'loading', notice: COPY.loading };
+  if (candidates.isError || !candidates.data) return { kind: 'error', notice: COPY.loadError };
+  const sites = scopeSitesFor(candidates.data, draft.kind, mode);
+  if (showSite && sites.length === 0) return { kind: 'no-sites', notice: COPY.noSites };
+  if (!(showSite ? sites.some((c) => c.site === draft.site) : draft.site !== '')) return { kind: 'missing-site', notice: COPY.siteMissing };
+  if (draft.kind !== 'site_room') return { kind: 'ready' };
+  const rooms = scopeRoomsFor(candidates.data, draft.site, mode);
+  if (rooms.length === 0) return { kind: 'no-rooms', notice: COPY.noRooms };
+  return rooms.includes(draft.room) ? { kind: 'ready' } : { kind: 'missing-room', notice: COPY.roomMissing };
+}
+
 export function PermissionScopeTargetFields({
   idPrefix,
   draft,
@@ -82,16 +101,18 @@ export function PermissionScopeTargetFields({
 }): React.ReactElement {
   const candidates = usePermissionScopeCandidates(true);
 
+  const statusId = `${idPrefix}-status`;
+
   if (candidates.isPending) {
     return (
-      <output className="flex flex-col gap-2" aria-label={COPY.loading}>
+      <output id={statusId} className="flex flex-col gap-2" aria-label={COPY.loading}>
         <Skeleton className="h-10 w-full" />
       </output>
     );
   }
   if (candidates.isError) {
     return (
-      <div className="flex items-center gap-2 text-sm text-text-danger-label">
+      <div id={statusId} className="flex items-center gap-2 text-sm text-text-danger-label">
         <p>{COPY.loadError}</p>
         <Button type="button" size="sm" variant="ghost" onClick={() => void candidates.refetch()}>
           {COPY.retry}
@@ -109,7 +130,7 @@ export function PermissionScopeTargetFields({
   return (
     <>
       {/* No choice left: the notice alone, without a label, picker or "select" prompt (#2409). */}
-      {showSite && sites.length === 0 && <p className="text-sm text-text-muted">{COPY.noSites}</p>}
+      {showSite && sites.length === 0 && <p id={statusId} className="text-sm text-text-muted">{COPY.noSites}</p>}
       {showSite && sites.length > 0 && (
         <div className="flex flex-col gap-2">
           <FieldLabel htmlFor={siteId} required requiredMark="text">{COPY.site}</FieldLabel>
@@ -146,7 +167,7 @@ export function PermissionScopeTargetFields({
         </div>
       )}
       {draft.kind === 'site_room' && !(showSite && sites.length === 0) && noRooms && (
-        <p className="text-sm text-text-muted">{COPY.noRooms}</p>
+        <p id={statusId} className="text-sm text-text-muted">{COPY.noRooms}</p>
       )}
       {draft.kind === 'site_room' && !(showSite && sites.length === 0) && !noRooms && (
         <div className="flex flex-col gap-2">

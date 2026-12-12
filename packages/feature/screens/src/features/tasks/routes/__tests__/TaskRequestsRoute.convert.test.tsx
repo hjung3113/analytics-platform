@@ -1106,3 +1106,17 @@ it('names a default team candidate absent from every queue row', async () => {
     if (resolve) vi.mocked(resolveActors).mockImplementation(resolve);
   }
 });
+
+it('filters user-level and system audit actors out of the conversion assignee picker', async () => {
+  api.workspaceActors = [
+    { id: '60000000-0000-4000-8000-000000000011', display_name: '운영 관리자', email: 'admin@example.test', role_level: 'admin', actor_type: 'internal_member' },
+    { id: '60000000-0000-4000-8000-000000000012', display_name: '담당 개발자', email: 'dev@example.test', role_level: 'developer', actor_type: 'internal_member' },
+    { id: '60000000-0000-4000-8000-000000000013', display_name: '일반 사용자', email: 'user@example.test', role_level: 'user', actor_type: 'internal_member' },
+    { id: '60000000-0000-4000-8000-000000000014', display_name: '시스템 감사 계정', email: 'system@platform.local', role_level: 'admin', actor_type: 'internal_member' },
+    { id: '60000000-0000-4000-8000-000000000015', display_name: '배치 시스템', email: 'batch@example.test', role_level: 'admin', actor_type: 'system' },
+  ];
+  await openConvertForm();
+  await chooseOption('담당자', '사용자 지정');
+  const options = (await readOptions('담당 사용자')).map((option) => option.textContent?.trim());
+  expect(options).toEqual(['사용자 선택', '운영 관리자', '담당 개발자']);
+});

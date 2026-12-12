@@ -3,11 +3,14 @@
 // `SurveyDetail` (the standalone aside) frames the same pieces; the platform bridge draws the parts in its own drawer.
 
 import { useSurvey } from '../../hooks/useSurveys';
+import { useSurveyResults } from '../../hooks/useSurveyResults';
 import { useSurveyManageGate } from '../../routes/SurveyPermissionGate';
 import { SURVEY_TYPE_LABELS } from '../../../../lib/copy/enum-labels';
 import { GLOSSARY } from '../../../../lib/copy/glossary';
 import { PERMISSION_BLOCKED_REASONS } from '../../../../lib/copy/permission-reasons';
 import { SURVEY_PARTICIPATION_COPY } from '../../../../lib/copy/survey-participation';
+import { SURVEY_DETAIL_COPY } from '../../../../lib/copy/surveys';
+import type { SurveyResultDto } from '@ap/feature-shared';
 import { useManagedSystemNamesResult } from '../../../../lib/cross-system/useManagedSystemNames';
 import { useWorkspaceActors } from '../../../../lib/cross-system/useWorkspaceActors';
 import type { DetailParts } from '../../../../lib/host/detail-parts';
@@ -69,6 +72,21 @@ export function useSurveyDetailNames(options?: { enabled?: boolean }): {
   return { managedSystemNamesById, actorNamesById };
 }
 
+export function surveyDetailResultsNotice(survey: Pick<Survey, 'status' | 'responses_identity_protected'>, responseState?: SurveyResultDto['response_state']): string {
+  if (survey.status === 'draft') return SURVEY_DETAIL_COPY.resultsDraft;
+  const pick = (open: string, closed: string) => (survey.status === 'closed' ? closed : open);
+  if (responseState === undefined) return pick(SURVEY_DETAIL_COPY.resultsCheckOpen, SURVEY_DETAIL_COPY.resultsCheckClosed);
+  if (survey.responses_identity_protected) {
+    // Protected surveys keep zero and below-threshold counts indistinguishable.
+    return responseState === 'visible'
+      ? pick(SURVEY_DETAIL_COPY.resultsAvailableOpen, SURVEY_DETAIL_COPY.resultsAvailableClosed)
+      : pick(SURVEY_DETAIL_COPY.resultsProtectedPendingOpen, SURVEY_DETAIL_COPY.resultsProtectedPendingClosed);
+  }
+  return responseState === 'none'
+    ? pick(SURVEY_DETAIL_COPY.resultsEmptyOpen, SURVEY_DETAIL_COPY.resultsEmptyClosed)
+    : pick(SURVEY_DETAIL_COPY.resultsAvailableOpen, SURVEY_DETAIL_COPY.resultsAvailableClosed);
+}
+
 /** The named pieces of a loaded Survey detail, in the order the standalone aside lays them out. */
 export function surveyDetailPieces({
   survey,
@@ -77,6 +95,7 @@ export function surveyDetailPieces({
   closing,
   managedSystemNamesById,
   actorNamesById,
+  responseState,
 }: {
   survey: Survey;
   canManage: boolean;
@@ -84,6 +103,7 @@ export function surveyDetailPieces({
   closing: SurveyClosing;
   managedSystemNamesById: NamesById;
   actorNamesById: NamesById;
+  responseState?: SurveyResultDto['response_state'];
 }) {
   const questions = survey.questions ?? [];
   const operatorName = survey.operator_actor_id
@@ -149,7 +169,7 @@ export function surveyDetailPieces({
           )}
         </div>
         <p className="rounded bg-surface-canvas p-3 text-sm text-text-muted">
-          응답이 수집되면 요약과 패턴이 여기에 표시됩니다.
+          {surveyDetailResultsNotice(survey, responseState)}
         </p>
       </section>
       {!canEditQuestions && (
@@ -290,6 +310,7 @@ export function useSurveyDetailParts({
 }: UseSurveyDetailPartsArgs): SurveyDetailParts {
   const { canLink } = useHostSeam();
   const { data, isLoading, isError, isSuccess, isFetching, error } = useSurvey(surveyId);
+  const resultsQuery = useSurveyResults(surveyId, data !== undefined && data.status !== 'draft');
   const gate = useSurveyManageGate(data?.primary_managed_system_id);
   const { managedSystemNamesById, actorNamesById } = useSurveyDetailNames();
   const closing = useSurveyClosing(surveyId);
@@ -352,6 +373,7 @@ export function useSurveyDetailParts({
     closing,
     managedSystemNamesById,
     actorNamesById,
+    ...(resultsQuery.data ? { responseState: resultsQuery.data.response_state } : {}),
   });
   return {
     id: data.display_id,

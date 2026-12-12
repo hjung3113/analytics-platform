@@ -339,4 +339,26 @@ describe('<LinkedEntityTrailSection>', () => {
       expect(screen.getAllByText('FIN-1042')).toHaveLength(expected);
     },
   );
+
+  it.each([['chain', false], ['shortcut alongside chain', true]] as const)(
+    'renders each shared entity once in relationship order (%s)',
+    (_name, withShortcut) => {
+      const finding = allowedFindingLink('created_finding');
+      const task = allowedTaskLink();
+      if (finding.visibility_state !== 'allowed' || task.visibility_state !== 'allowed') throw new Error('expected allowed');
+      const requestId = '66666666-6666-4666-8666-666666666666';
+      const requestSummary = { type: 'task_request' as const, id: requestId, display_id: 'REQ-1042', source_type: 'finding', source_id: IDS.finding, evidence_summary: '근거', requested_outcome: '개선 요청', status: 'approved', primary_managed_system_id: IDS.system, requester_actor_id: IDS.actor };
+      const links: EntityLinkDto[] = [
+        ...(withShortcut ? [{ ...task, id: '11111111-1111-4111-8111-111111111100', source_type: 'finding' as const, source_id: IDS.finding, relation_type: 'requested_task' as const, source_summary: finding.target_summary }] : []),
+        { ...finding, id: '11111111-1111-4111-8111-111111111101' },
+        { ...finding, id: '11111111-1111-4111-8111-111111111102', source_type: 'finding' as const, source_id: IDS.finding, target_type: 'task_request' as const, target_id: requestId, relation_type: 'requested_task' as const, source_summary: finding.target_summary, target_summary: requestSummary },
+        { ...task, id: '11111111-1111-4111-8111-111111111103', source_type: 'task_request' as const, source_id: requestId, relation_type: 'converted_to' as const, source_summary: requestSummary },
+      ];
+      const { container } = render(<LinkedEntityTrailSection trails={[{ origin: 'direct', links }]} isReporterContext={false} />);
+      for (const label of ['운영자 전용 Finding', '개선 요청', '운영자 전용 Task']) expect(screen.getAllByText(label)).toHaveLength(1);
+      const text = container.textContent ?? '';
+      expect(text.indexOf('운영자 전용 Finding')).toBeLessThan(text.indexOf('개선 요청'));
+      expect(text.indexOf('개선 요청')).toBeLessThan(text.indexOf('운영자 전용 Task'));
+    },
+  );
 });

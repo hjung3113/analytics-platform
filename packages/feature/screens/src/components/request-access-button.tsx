@@ -48,10 +48,10 @@ import {
   permissionRequestsMineKey,
 } from '../lib/api/permission-requests';
 import { permissionRequestProgress } from '../lib/api/permission-request-progress';
-import { permissionScopeCandidatesKey } from '../lib/api/permission-scope-candidates';
+import { permissionScopeCandidatesKey, usePermissionScopeCandidates } from '../lib/api/permission-scope-candidates';
 import { ApiError } from '../lib/api/types';
 import { FeatureTimestamp } from './FeatureTimestamp';
-import { PermissionScopeTargetFields } from './PermissionScopeTargetFields';
+import { PermissionScopeTargetFields, evaluateScopeTarget } from './PermissionScopeTargetFields';
 import { permissionCardExitAction } from './permission-card-actions';
 import { PERMISSION_REQUEST_FLOW_COPY, PERMISSION_REQUESTS_PAGE_COPY } from '../lib/copy/permission-requests';
 import { getCapabilityDisplayLabel } from '../lib/copy/capabilities';
@@ -425,6 +425,11 @@ function RequestAccessDialog(props: RequestAccessButtonProps) {
   useLayoutEffect(() => {
     if (tracksEligibility && submitted) receiptConfirm.current?.focus();
   }, [tracksEligibility, submitted]);
+  const needsRoomCandidates = Boolean(open && scopeTarget && !exactTarget && scopeKind === 'site_room');
+  const scopeCandidates = usePermissionScopeCandidates(needsRoomCandidates);
+  const roomTargetState = needsRoomCandidates && scopeTarget
+    ? evaluateScopeTarget(scopeCandidates, { kind: 'site_room', site: scopeTarget.site, room: scopeRoom }, 'request', { showSite: false })
+    : null;
   const actionHeld = holdReason !== undefined || (tracksEligibility && mutation.isPending);
   const holdDescription = holdReason === undefined ? undefined : holdId;
   const holdNotice = holdReason !== undefined ? <p id={holdId} role="status">{holdReason}</p> : null;
@@ -537,6 +542,10 @@ function RequestAccessDialog(props: RequestAccessButtonProps) {
                   if (actionHeld || mutation.isPending) return;
                   if (scopeTarget && scopeKind === '') {
                     setErrorMessage(PERMISSION_SCOPE_COPY.kindMissing);
+                    return;
+                  }
+                  if (roomTargetState && roomTargetState.kind !== 'ready') {
+                    if (roomTargetState.kind === 'missing-room') setErrorMessage(roomTargetState.notice);
                     return;
                   }
                   if (scopeTarget && scopeKind === 'site_room' && scopeRoom === '') {

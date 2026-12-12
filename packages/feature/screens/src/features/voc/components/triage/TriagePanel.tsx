@@ -184,7 +184,7 @@ export function TriagePanel({
       </div>
 
       {/* Section nav — grouped per FO ADR-0051; no shared nav behavior changes. */}
-      <DetailPanelSectionNav sections={triageSections} scrollRef={scrollRef} />
+      <DetailPanelSectionNav key={voc.id} sections={triageSections} scrollRef={scrollRef} />
 
       {/* Scrollable body — V1b document rhythm (no dividers, typographic-only hierarchy) */}
       <div ref={scrollRef} className="flex-1 overflow-y-auto pt-7 pr-6 pb-8 pl-6">
