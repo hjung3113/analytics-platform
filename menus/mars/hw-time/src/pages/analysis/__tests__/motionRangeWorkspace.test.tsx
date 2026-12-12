@@ -2,7 +2,7 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { answer, renderOverview } from '../test-support';
-import { useMenuQuery } from '@ap/kernel';
+import { useMenuQuery, usePlatform } from '@ap/kernel';
 import { hwTimeOverview } from '../../../endpoints';
 import { memoryStorage } from '@ap/kernel/testing';
 import type { ApiResponse, MenuQuery } from '@ap/contracts';
@@ -188,6 +188,50 @@ it.each(['Module time', 'one equipment', 'all equipment'])('describes the answer
     const description = population.getAttribute('aria-describedby');
     expect(description && document.getElementById(description)?.textContent)
       .toBe(setting === 'all equipment' ? null : '조회 조건 · 동작 시간');
+  }
+});
+
+it('preserves the linked trend view, value and panel filter across verdict and date changes', async () => {
+  function Links() {
+    const { setPage } = usePlatform();
+    return <>
+      <button onClick={() => setPage({ verdict: 'over' })}>Set verdict</button>
+      <button onClick={() => setPage({ verdict: null })}>Clear verdict</button>
+      <button onClick={() => setPage({ date: '2026-09-20' })}>Set date</button>
+    </>;
+  }
+
+  await renderOverview(moduleStep, respond, { children: <Links /> });
+  const trend = () => within(screen.getByTestId('hw-overview-trend'));
+  const settingsTrigger = () => trend().getByRole('button', { name: '패널 표시 설정' });
+  const openSettings = async () => {
+    fireEvent.click(settingsTrigger());
+    return within(await screen.findByRole('dialog', { name: '패널 표시 설정' }));
+  };
+  const split = () => trend().getByRole('radio', { name: '나눠 보기' });
+  const settings = await openSettings();
+  fireEvent.click(settings.getByRole('button', { name: '필터 추가' }));
+  fireEvent.click(await screen.findByRole('button', { name: '설비' }));
+  const equipment = within(await screen.findByRole('dialog', { name: '설비' }));
+  fireEvent.click(equipment.getByRole('checkbox', { name: equipmentId }));
+  fireEvent.click(equipment.getByRole('button', { name: '적용' }));
+  fireEvent.keyDown(settings.getByRole('combobox', { name: '값' }), { key: 'ArrowDown' });
+  fireEvent.click(await screen.findByRole('option', { name: 'Module 시간' }));
+  fireEvent.click(settingsTrigger());
+  fireEvent.click(split());
+
+  for (const [action, key, value] of [
+    ['Set verdict', 'verdict', 'over'],
+    ['Clear verdict', 'verdict', null],
+    ['Set date', 'date', '2026-09-20'],
+  ] as const) {
+    fireEvent.click(screen.getByRole('button', { name: action }));
+    await waitFor(() => expect(new URLSearchParams(location.search).get(key)).toBe(value));
+    expect.soft(split().getAttribute('aria-checked'), action).toBe('true');
+    const current = await openSettings();
+    expect.soft(current.getByRole('combobox', { name: '값' }).textContent, action).toBe('Module 시간');
+    expect.soft(current.queryByRole('button', { name: `설비: ${equipmentId}` }), action).toBeTruthy();
+    fireEvent.click(settingsTrigger());
   }
 });
 

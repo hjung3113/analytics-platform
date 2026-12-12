@@ -1,6 +1,6 @@
 import type { Locator, Page } from '@playwright/test';
 import { expect, test } from './origin-guard';
-import { query, signInAs } from './support';
+import { evidence, query, signInAs } from './support';
 
 const queryPath = '/mars/hw-time?v=1&scopeId=MEM&roomNames=PHOTO&from=2026-12-03T00:00:00&to=2026-12-11T00:00:00';
 const drillPath = queryPath + '&moduleType=PM&drillMotion=Pump&drillModule=PM1';
@@ -311,7 +311,7 @@ test('adds a panel to the compact tab group after editing tabs with the drawer o
   await expect(tab(page, 'motion-breakdown')).toHaveAttribute('aria-selected', 'true');
 });
 
-test('a verdict link ends an in-flight range edit and leaves the new answers on the full period', async ({ page }) => {
+test('an in-flight range edit continues in the current answers after a verdict link', async ({ page }, testInfo) => {
   await page.goto(drillPath);
   await visibleAnswers(page);
   const source = trend(page);
@@ -327,10 +327,30 @@ test('a verdict link ends an in-flight range edit and leaves the new answers on 
   await expect(label).not.toHaveText('전체 기간');
   await replaceLink(page, drillPath + '&verdict=unjudgeable');
   await expect(label).toHaveText('전체 기간');
-  expect(await source.locator('[data-direct-range-moving]').count()).toBe(0);
   await page.mouse.move(box.x + box.width * 0.9, y, { steps: 8 });
   await page.mouse.up();
   await expect(source.locator('[data-direct-range-moving]')).toHaveCount(0);
+  for (const id of answerIds) await expectPopulation(page, id, '선택 구간');
+  await expect(label).toHaveText(/^12-\d{2} → 12-\d{2}$/);
+  const selected = await label.innerText();
+  const band = source.getByRole('slider', { name: '구간 이동', exact: true });
+  await expect(band).toHaveAttribute('aria-valuetext', selected.replace(' → ', ' – '));
+  await expect(band).toHaveAttribute('data-active', '');
+  const [from, to] = selected.split(' → ').map(date => Number(date.slice(3)));
+  const runs = 30 * (to! - from! + 1);
+  for (const id of answerIds) {
+    await expect(pane(page, id).getByRole('group', { name: '선택 구간', exact: true }))
+      .toHaveText(`선택 구간PM1 · Pump · 설비 10대 · ${runs}건`);
+  }
+  await evidence(page, testInfo, 'verdict-link-current-range');
+
+  await source.getByRole('button', { name: '구간 지우기', exact: true }).click();
   await expect(label).toHaveText('전체 기간');
-  for (const id of answerIds) await expectPopulation(page, id, '전체 기간');
+  await expect(band).toHaveAttribute('tabindex', '-1');
+  await expect(band).not.toHaveAttribute('data-active', '');
+  for (const id of answerIds) {
+    await expectPopulation(page, id, '전체 기간');
+    await expect(pane(page, id).getByRole('group', { name: '전체 기간', exact: true }))
+      .toHaveText('전체 기간PM1 · Pump · 설비 10대 · 240건');
+  }
 });

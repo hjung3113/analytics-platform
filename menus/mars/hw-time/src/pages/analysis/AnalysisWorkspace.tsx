@@ -1060,8 +1060,7 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
           }
           case 'trend': {
             const display = projectDisplayInputs(panelDeclarations.trend, panelContext);
-            // The previous gesture must end with its store even when both generations have a null range.
-            return trendTarget ? <RunQueryPanel key={id === 'trend' && linked ? generation : undefined}
+            return trendTarget ? <RunQueryPanel
               kind={panel} target={trendTarget} filter={filter} date={display.date}
               equipmentSelectionInstanceId={step === 4 ? id : undefined}
               sharedTrendQuery={defaultTrend && id === 'trend' ? trendQuery : undefined}
