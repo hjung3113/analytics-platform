@@ -359,6 +359,46 @@ describe('SurveyResultsSummary', () => {
     expect(within(emptyState).queryByRole('button')).toBeNull();
   });
 
+  it('shows unprotected zero-response copy without a threshold', () => {
+    renderWithClient(
+      <SurveyResultsSummary
+        survey={survey}
+        results={{ ...results, identity_protected: false, status: 'open', response_state: 'none' }}
+      />,
+    );
+    expect(screen.getByText('응답이 들어오면 결과가 표시됩니다.')).toBeInTheDocument();
+    expect(screen.queryByText('응답이 5건 이상 모이면 결과가 표시됩니다.')).not.toBeInTheDocument();
+  });
+
+  it('shows a text answer count while explaining suppressed excerpts', () => {
+    renderWithClient(
+      <SurveyResultsSummary
+        survey={survey}
+        results={{
+          ...results,
+          identity_protected: false,
+          questions: [
+            {
+              question_id: ids.text,
+              visibility: 'visible',
+              kind: 'text',
+              answer_count: 1,
+              distribution: null,
+              excerpts: [],
+              excerpts_suppressed: true,
+            },
+          ],
+        }}
+      />,
+    );
+    expect(screen.getByText('응답 1건')).toBeInTheDocument();
+    expect(screen.getByText('개인정보 보호 기준에 따라 발췌를 표시하지 않습니다.')).toBeInTheDocument();
+    expect(screen.queryByText('승인된 발췌가 없습니다.')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Finding 생성' })).toBeDisabled();
+    expect(screen.getByText('Finding 생성에 사용할 발췌를 표시하지 않습니다.')).toBeInTheDocument();
+    expect(screen.queryByText('접근 가능한 응답에 승인된 발췌가 없습니다.')).not.toBeInTheDocument();
+  });
+
   it('shows below-threshold copy without exposing a response count', () => {
     const questions = results.questions.map((question) => ({
       question_id: question.question_id,

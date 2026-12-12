@@ -2,6 +2,7 @@
 
 import {
   DENIED_ID,
+  S1,
   S1_ID,
   STALE_ID,
   installSurveysFetch,
@@ -58,6 +59,33 @@ describe('useSurveyDetailParts', () => {
     await waitFor(() => expect(screen.getByTestId('view')).toHaveTextContent('full'));
     expect(screen.getByTestId('title')).toHaveTextContent('SRV-1 · 온보딩 설문');
     expect(screen.getByText('질문이 없습니다.')).toBeInTheDocument();
+  });
+
+  it.each([
+    ['open', 'none', '아직 응답이 없습니다.'],
+    ['closed', 'none', '응답 없이 종료된 설문입니다.'],
+    ['open', 'below_threshold', '응답이 더 모이면 결과를 볼 수 있습니다.'],
+    ['closed', 'below_threshold', '응답 수가 공개 기준에 미치지 않아 결과가 숨겨져 있습니다.'],
+    ['open', 'visible', '지금까지 모인 응답의 결과를 볼 수 있습니다.'],
+    ['closed', 'visible', '수집이 끝난 설문의 결과를 볼 수 있습니다.'],
+    ['open', undefined, '결과 공개 상태를 확인할 수 없습니다.'],
+    ['closed', 'future_state', '결과 공개 상태를 확인할 수 없습니다.'],
+  ])('shows %s drawer copy for availability %s', async (status, result_availability, copy) => {
+    const fetch = globalThis.fetch;
+    const detailFetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (new URL(String(input), 'http://localhost').pathname === `/surveys/${S1_ID}`) {
+        return new Response(JSON.stringify({ ...S1, status, result_availability }), {
+          headers: { 'content-type': 'application/json' },
+        });
+      }
+      return fetch(input, init);
+    });
+    globalThis.fetch = detailFetch;
+    mount(S1_ID);
+    expect(await screen.findByText(copy)).toBeInTheDocument();
+    expect(detailFetch.mock.calls.map(([input]) => String(input)).join(' ')).not.toContain(
+      `/surveys/${S1_ID}/results`,
+    );
   });
 
   it('renders not-found with a way back to the list', async () => {

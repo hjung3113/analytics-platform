@@ -8,11 +8,13 @@ import { SURVEY_TYPE_LABELS } from '../../../../lib/copy/enum-labels';
 import { GLOSSARY } from '../../../../lib/copy/glossary';
 import { PERMISSION_BLOCKED_REASONS } from '../../../../lib/copy/permission-reasons';
 import { SURVEY_PARTICIPATION_COPY } from '../../../../lib/copy/survey-participation';
+import { SURVEY_RESULTS_COPY } from '../../../../lib/copy/survey-results';
 import { useManagedSystemNamesResult } from '../../../../lib/cross-system/useManagedSystemNames';
 import { useWorkspaceActors } from '../../../../lib/cross-system/useWorkspaceActors';
 import type { DetailParts } from '../../../../lib/host/detail-parts';
 import { formatRecordDocumentTitle } from '../../../../lib/host/document-title-format';
 import { HostLink, useHostSeam, useHostTitle } from '../../../../lib/host/host-seam';
+import type { SurveyDetailDto } from '@ap/feature-shared';
 import { Button, EmptyState, PermissionBlockedPanel, SkeletonBlocks } from '@ap/ui';
 import { ArrowRight } from 'lucide-react';
 import * as React from 'react';
@@ -78,7 +80,7 @@ export function surveyDetailPieces({
   managedSystemNamesById,
   actorNamesById,
 }: {
-  survey: Survey;
+  survey: Survey & Pick<SurveyDetailDto, 'result_availability'>;
   canManage: boolean;
   canLink: (to: string) => boolean;
   closing: SurveyClosing;
@@ -86,6 +88,10 @@ export function surveyDetailPieces({
   actorNamesById: NamesById;
 }) {
   const questions = survey.questions ?? [];
+  const availabilityCopy =
+    survey.status !== 'draft' && survey.result_availability
+      ? SURVEY_RESULTS_COPY.availability[survey.status][survey.result_availability]
+      : SURVEY_RESULTS_COPY.availabilityUnknown;
   const operatorName = survey.operator_actor_id
     ? actorNamesById === undefined
       ? '—'
@@ -149,7 +155,7 @@ export function surveyDetailPieces({
           )}
         </div>
         <p className="rounded bg-surface-canvas p-3 text-sm text-text-muted">
-          응답이 수집되면 요약과 패턴이 여기에 표시됩니다.
+          {availabilityCopy}
         </p>
       </section>
       {!canEditQuestions && (

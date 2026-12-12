@@ -17,6 +17,7 @@ import {
 } from './repo-evidence.js';
 import { findSurvey, listQuestions } from './repo-read.js';
 import { readSurveyResultAggregates, readSurveyResultResponseCount } from './repo-results.js';
+import { resolveSurveyResultVisibility } from './result-visibility.js';
 import type { SurveysActor, SurveysServiceDeps } from './service.js';
 
 type ResultExcerptRow = {
@@ -56,14 +57,20 @@ export function createSurveyResults(deps: SurveysServiceDeps) {
             requireElevatedRole: false,
           }),
         ]);
-      // Active approvals retain shipped action continuity even when question
-      // aggregates are suppressed. Approval-free discovery needs a visible cohort;
-      // personal access alone must not introduce new request_task actions.
+      const { responseState, hideSmallAggregates, cohortBelowThreshold } =
+        resolveSurveyResultVisibility({
+          responseCount,
+          anonymityThreshold,
+          identityProtected: survey.responses_identity_protected,
+          holder,
+        });
+      // Approval-free discovery requires the cohort minimum for every Survey.
+      // An active approval qualifies independently.
       const derivedFindings = await listDerivedFindingsForSurvey(
         tx,
         actor.workspace_id,
         survey.id,
-        responseCount >= anonymityThreshold,
+        !cohortBelowThreshold,
       );
       const findingReadScope = await actorFindingReadScope(tx, actor, {
         requireElevatedRole: true,
@@ -131,12 +138,6 @@ export function createSurveyResults(deps: SurveysServiceDeps) {
         managed_system_id: survey.primary_managed_system_id,
       };
       const availability = findingManage.allow ? 'allowed' : 'blocked_requestable';
-      const responseState =
-        responseCount === 0
-          ? 'none'
-          : responseCount < anonymityThreshold && !holder
-            ? 'below_threshold'
-            : 'visible';
       const actionPermission =
         !findingManage.allow && findingManage.requestable !== null
           ? { requestable_permission: requestablePermission }
@@ -148,20 +149,22 @@ export function createSurveyResults(deps: SurveysServiceDeps) {
         response_state: responseState,
         anonymity_threshold: anonymityThreshold,
         questions: questions.map((question) => {
-          if (!holder && responseCount < anonymityThreshold) return suppressed(question.id);
+          if (hideSmallAggregates && cohortBelowThreshold) return suppressed(question.id);
           const rows = rowsByQuestion.get(question.id) ?? [];
           const answerCount = rows.find((row) => row.bucket_key === null)?.bucket_count ?? 0;
           if (question.kind === 'text') {
-            return answerCount > 0 && answerCount < anonymityThreshold && !holder
-              ? suppressed(question.id)
-              : {
-                  question_id: question.id,
-                  visibility: 'visible' as const,
-                  kind: 'text' as const,
-                  answer_count: answerCount,
-                  distribution: null,
-                  excerpts: excerptsByQuestion.get(question.id) ?? [],
-                };
+            const textBelowThreshold = answerCount > 0 && answerCount < anonymityThreshold;
+            if (hideSmallAggregates && textBelowThreshold) return suppressed(question.id);
+            const suppressExcerpts = !holder && (cohortBelowThreshold || textBelowThreshold);
+            return {
+              question_id: question.id,
+              visibility: 'visible' as const,
+              kind: 'text' as const,
+              answer_count: answerCount,
+              distribution: null,
+              excerpts: suppressExcerpts ? [] : (excerptsByQuestion.get(question.id) ?? []),
+              ...(suppressExcerpts ? { excerpts_suppressed: true } : {}),
+            };
           }
           if (question.kind === 'rating') {
             const distribution = { low: 0, mid: 0, high: 0 };
@@ -181,7 +184,7 @@ export function createSurveyResults(deps: SurveysServiceDeps) {
               ] += row.bucket_count;
             }
             if (
-              !holder &&
+              hideSmallAggregates &&
               Object.values(distribution).some((count) => count > 0 && count < anonymityThreshold)
             )
               return suppressed(question.id);
@@ -203,7 +206,7 @@ export function createSurveyResults(deps: SurveysServiceDeps) {
             count: rowCounts.get(option.key) ?? 0,
           }));
           if (
-            !holder &&
+            hideSmallAggregates &&
             option_buckets.some((bucket) => bucket.count > 0 && bucket.count < anonymityThreshold)
           )
             return suppressed(question.id);

@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { deleteRecoveryFixtureParents } from '../../../test-support/recovery-fixtures.js';
 
-import { surveyResultDtoSchema } from '@ap/feature-shared';
+import { surveyDetailDtoSchema, surveyResultDtoSchema } from '@ap/feature-shared';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
@@ -577,6 +577,54 @@ describe.skipIf(!runIntegration)('survey result read route (#186)', () => {
       }
     }
   });
+
+  it.each([
+    ['open', false, 0, false, 'none'],
+    ['closed', true, 0, false, 'none'],
+    ['open', true, 1, false, 'below_threshold'],
+    ['closed', true, 1, true, 'visible'],
+    ['closed', false, 1, false, 'visible'],
+    ['open', true, 5, false, 'visible'],
+  ] as const)(
+    'shares result availability with %s detail (protected %s, count %i, personal %s)',
+    async (status, identityProtected, count, holder, expected) => {
+      const survey = await seed(full(count), { status, identityProtected });
+      const approvalId = count ? await approveExcerpt(survey, defined(survey.responseIds[0])) : null;
+      const reader = await dev();
+      const detail = () => app.inject({
+        method: 'GET',
+        url: `/surveys/${survey.id}`,
+        headers: { cookie: `${SESSION_COOKIE_NAME}=${reader.cookie}` },
+      });
+
+      expect((await detail()).statusCode).toBe(404);
+      expect((await get(survey.id, reader.cookie)).statusCode).toBe(404);
+      await grant(reader.id, 'survey.read', survey.msId);
+      if (holder) await grant(reader.id, 'survey.read_personal_responses', survey.msId);
+
+      const response = await detail();
+      expect(response.statusCode).toBe(200);
+      expect(surveyDetailDtoSchema.parse(response.json()).result_availability).toBe(expected);
+      expect(response.body).not.toMatch(/"(?:response_count|answer_count|anonymity_threshold|excerpts)"/);
+      const audits = () => migrateHandle.pool.query(
+        "select id from core.audit_log where actor_id=$1 and event_type='survey_response_personal_read'",
+        [reader.id],
+      );
+      expect((await audits()).rows).toEqual([]);
+
+      const result = parse2xx(await get(survey.id, reader.cookie));
+      expect(result.response_state).toBe(expected);
+      if (holder) expect((await audits()).rows).toHaveLength(1);
+      if (!identityProtected && count === 1) {
+        expect(result.questions.map((question) => 'answer_count' in question && question.answer_count))
+          .toEqual([1, 1, 1, 1]);
+        expect(result.questions).toContainEqual(
+          expect.objectContaining({ kind: 'text', excerpts: [], excerpts_suppressed: true }),
+        );
+        expect(JSON.stringify(result)).not.toContain(approvalId);
+      }
+    },
+  );
 
   it('discovers zero-excerpt derived Findings without personal access under both system gates', async () => {
     const survey = await seed(full(5));

@@ -163,3 +163,11 @@ Audit identifiers/Actor attribution and append-only history remain unchanged;
 #740 removes raw app audit SELECT and preserves controlled operator access. No
 public Survey link or Survey Response→VOC conversion is introduced. This amendment
 records the accepted target contract, not completed schema/API delivery.
+
+## Amendment — Unprotected Survey result aggregates (#4035)
+
+Apply small-count result hiding to identity-protected Surveys. The configured
+cohort and text-question minimums still govern approved excerpt disclosure and
+reuse regardless of the Survey protection setting. The aggregate exception
+honors the Survey's configured protection while preserving the existing
+evidence audience. See the [Survey Results API](../../../architecture/platform-api/api/surveys.md#get-surveysidresults--aggregate-only-safe-result-summary).

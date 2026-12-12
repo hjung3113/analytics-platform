@@ -396,6 +396,14 @@ immutable). An Actor with no answerable Surveys receives
 `200 { items: [], page: { has_more: false } }`. Errors: `validation.failed`,
 `auth.session_invalid`, and `rate_limited.actor`.
 
+### GET /surveys/:id — Survey detail
+
+The detail read uses the same workspace lookup and `survey.read` gate as Results. It
+returns the Survey DTO and its questions. Open and closed Surveys also return
+`result_availability` with the same per-actor value as Results' `response_state`,
+including the personal-holder exception. Drafts omit the field. The availability
+projection contains no counts or excerpt data and writes no personal-read audit.
+
 ### GET /surveys/:id/results — aggregate-only safe result summary
 
 This read-only endpoint requires a session and matching workspace context. It first looks up the Survey by `(workspace_id, survey_id)`, then checks `survey.read` on the Survey's primary Managed System. A missing, cross-workspace, or denied Survey returns `404 not_found.record`; an explicit deny also returns 404 so the route does not disclose existence. Admin role may satisfy `survey.read` under the normal Survey authorization rule, but does not bypass the anonymity policy.
@@ -404,9 +412,32 @@ This read-only endpoint requires a session and matching workspace context. It fi
 
 The query schema is a strict empty object. Result filters are deferred because responses do not retain immutable cohort dimensions and overlapping filtered cohorts would permit subtraction attacks. Future filters require stored cohort snapshots plus an explicit privacy policy.
 
-Every result includes `response_state: "none" | "below_threshold" | "visible"` and the resolved positive-integer `anonymity_threshold`. A total response count of zero returns `"none"` for every actor because no individual response can be inferred; non-holders still receive the existing suppressed question shape, while holders retain visible questions with zero answer counts. For a non-holder with one through `anonymity_threshold - 1` responses, the state is `"below_threshold"` and every question stays suppressed using `{ question_id, visibility: "suppressed", response_count: null, suppression: { code: "anonymity_threshold" } }`, without a numeric cohort count. A holder of `survey.read_personal_responses` receives `"visible"` for a nonzero cohort below the threshold; cohorts at or above the threshold are `"visible"` for every actor. The configured workspace threshold defaults to `5` when no workspace-settings row exists. At or above the threshold, a choice or rating question is also fully suppressed when any positive exposed option or collapsed rating-band count is below it. Text is suppressed when its positive answer count is below it. Zero-count buckets do not trigger low-bucket suppression.
+Every result includes `response_state: "none" | "below_threshold" | "visible"`
+and the resolved positive-integer `anonymity_threshold` (default `5`). Zero
+responses return `"none"` for everyone. For an identity-protected Survey read
+by a non-holder, a cohort below the threshold suppresses every question and a
+nonzero cohort returns `"below_threshold"`. The suppressed shape is
+`{ question_id, visibility: "suppressed", response_count: null, suppression: { code: "anonymity_threshold" } }`.
+At or above the threshold, any positive below-threshold option count, collapsed
+rating-band count, or text answer count suppresses its question. Zero-count
+buckets do not trigger question-level suppression.
 
-Visible choice results contain configured option `key`, `label`, and count plus the question answer count. Visible rating results contain only deterministic `low`, `mid`, and `high` counts derived from the configured rating domain; raw values and averages are not returned. Visible text results contain only `answer_count`, `distribution: null`, and active approved `excerpts: [{ id, text }]`; holders of `survey.read_personal_responses` additionally receive excerpt `response_id`. Non-holders never receive that key. Question order follows the Survey configuration and `identity_protected` mirrors the Survey setting.
+An unprotected Survey (`responses_identity_protected=false`) and any Survey read
+by a personal holder return the question aggregates regardless of cohort size or
+distribution. Their nonzero cohorts return `"visible"`. Visible choice results
+include option keys, labels, and counts. Visible rating results include the
+`low`, `mid`, and `high` band counts. All visible questions include `answer_count`.
+Question order follows the Survey configuration, and `identity_protected` mirrors
+the Survey setting.
+
+Visible text results include `distribution: null` and active approved
+`excerpts: [{ id, text }]`. Personal holders also receive excerpt `response_id`.
+For every Survey, excerpts for non-holders still require the cohort minimum and
+are withheld for a positive below-threshold text answer count. A visible text
+result subject to either gate returns `excerpts: []` and `excerpts_suppressed: true`
+regardless of approval existence. Individual response access, evidence-picker
+eligibility, attachment revalidation, approval-free derived Finding discovery,
+and Outcome follow-up classification retain their own existing thresholds.
 
 ### GET /surveys/:id/outcome-follow-up — outcome follow-up read (FO ADR-0055 part C)
 

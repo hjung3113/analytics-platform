@@ -7,6 +7,7 @@ import type { ListSurveysQuery } from '@ap/feature-shared';
 import {
   type AnswerableSurveysResponse,
   type MySurveyResponsesResponse,
+  type SurveyDetailDto,
   type SurveyResponseSubmission,
   type SurveyResultDto,
   answerableSurveysResponseSchema,
@@ -184,7 +185,7 @@ export function useSurvey(id: string) {
   return useQuery({
     queryKey: surveyKeys.detail(id),
     queryFn: async ({ signal }) =>
-      (await apiRequest<Survey>('GET', apiPath`/surveys/${id}`, surveyDetailDtoSchema, { signal })).data,
+      (await apiRequest<SurveyDetailDto>('GET', apiPath`/surveys/${id}`, surveyDetailDtoSchema, { signal })).data,
     enabled: Boolean(id),
     retry: false,
   });
