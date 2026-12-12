@@ -6,7 +6,7 @@ import type { HostText } from '../../lib/host/host-text';
 
 const koOf = (map: Record<string, HostText>): Record<string, string> => Object.fromEntries(Object.entries(map).map(([k, v]) => [k, v.ko]));
 export const STAGES = ['registered', 'kickoff', 'alpha', 'beta', 'completed'] as const;
-export const isClosedProjectStage = (stage: string) => stage === 'completed' || stage === 'cancelled';
+export { isClosedProjectStage } from '@ap/feature-shared';
 export const STAGE_TEXT: Record<string, HostText> = { registered: { ko: '등록', en: 'Registered' }, kickoff: { ko: '착수', en: 'Kickoff' }, alpha: { ko: '알파', en: 'Alpha' }, beta: { ko: '베타', en: 'Beta' }, completed: { ko: '완료', en: 'Completed' }, cancelled: { ko: '취소', en: 'Cancelled' } };
 export const STAGE_LABEL: Record<string, string> = koOf(STAGE_TEXT);
 const stateText = {
