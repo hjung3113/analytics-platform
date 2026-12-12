@@ -37,12 +37,17 @@ export function StageStepper({ stage }: { stage: string }) {
     completed={STAGES.filter((_, index) => index < currentIndex)}
   />;
 }
-export function ReadView<T>({ query, empty, children }: { query: ReadState<T>; empty?: string; children(data: T): ReactNode }) {
+export function ReadEmpty({ text, action }: { text: string; action?: ReactNode }) {
+  const status = <p role="status" className="text-sm text-text-secondary">{text}</p>;
+  return action ? <div className="grid justify-items-start gap-2">{status}{action}</div> : status;
+}
+
+export function ReadView<T>({ query, empty, emptyAction, children }: { query: ReadState<T>; empty?: string; emptyAction?: ReactNode; children(data: T): ReactNode }) {
   const { tx } = useHostText();
   if (query.status === 'loading') return <p role="status" className="text-sm text-text-secondary">{tx(sharedText.loading)}</p>;
   if (query.notice) return query.notice;
   if (query.status === 'error') return <Callout size="compact" tone="red" title={query.denied ? tx(sharedText.denied) : tx(sharedText.loadError)} action={<Button type="button" variant="secondary" size="toolbar" onClick={query.retry}>{tx(sharedText.retry)}</Button>}>{null}</Callout>;
-  if (!query.data) return <p role="status" className="text-sm text-text-secondary">{empty ?? tx(sharedText.notFound)}</p>;
+  if (!query.data) return <ReadEmpty text={empty ?? tx(sharedText.notFound)} action={emptyAction} />;
   return children(query.data);
 }
 export function Choice({ label, value, onChange, options, disabled = false }: { label: string; value: string; onChange(value: string): void; options: readonly (readonly [string, string])[]; disabled?: boolean }) { return <div className="grid min-w-0 gap-2"><span className="text-xs text-text-secondary">{label}</span><Select value={value} onValueChange={onChange} disabled={disabled}><SelectTrigger aria-label={label}><SelectValue /></SelectTrigger><SelectContent>{options.map(([id, text]) => <SelectItem key={id} value={id}>{text}</SelectItem>)}</SelectContent></Select></div>; }

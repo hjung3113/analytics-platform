@@ -620,6 +620,9 @@ importers:
       '@ap/contracts':
         specifier: workspace:*
         version: link:../../../packages/sdk/contracts
+      '@ap/feature-screens':
+        specifier: workspace:*
+        version: link:../../../packages/feature/screens
       '@ap/kernel':
         specifier: workspace:*
         version: link:../../../packages/sdk/kernel

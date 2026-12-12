@@ -14,6 +14,7 @@ import { ACTIVE_ONLY, PROJECT_MODEL_CREATE, failureText, fieldErrorText, impactT
 import { catalogMessages as c, commonMessages as k, PARENT_LABEL_TEXT, TAB_LABEL_TEXT } from '../messages';
 import { toOption, useOptionPicker, usePickerMemory, type NamedCatalogRow, type Option } from './useCatalogOptions';
 import { closeGuardCopy, useCloseGuard, type GuardedLeave } from './items/ItemFormParts';
+import { MissingModelRegistration } from './MissingModelRegistration';
 import { withFieldsSummary } from './fieldRejection';
 
 type Write = ActionSpec<Record<string, unknown>, CatalogSummary>;
@@ -89,11 +90,13 @@ function ParentPicker({ kind, value, onChange, id, invalid, describedBy }: Picke
   const picker = useOptionPicker(kind === 'model' ? vendorsEndpoint : modelsEndpoint);
   const { remembered: picked, remember: setPicked } = usePickerMemory<NamedCatalogRow | undefined>(picker.labelGeneration, undefined);
   const fallbackId = value && picked?.id !== value && !picker.options.some(option => option.value === value) ? value : undefined;
+  const emptyModelSearch = kind === 'software' && picker.emptySearch;
   return <><div title={fallbackId}><Combobox id={id} options={picker.options} getLabel={id => picked?.id === id ? toOption(picked, lang).label : shortId(id)} loading={picker.loading} hasMore={picker.hasMore} onLoadMore={picker.loadMore} moreLabel={tx(k.loadMoreOf(label))} value={value || null} filterOptions={false}
     onChange={next => { setPicked(picker.rows.find(row => row.id === next)); onChange(next); }} onSearchChange={picker.setSearch}
     placeholder={tx(k.select(label))} searchPlaceholder={tx(k.searchIn(label))} listboxLabel={tx(k.list(label))} emptyText={picker.answer ? '' : picker.loading ? t('loading') : tx(c.noResults)}
+    emptyContent={emptyModelSearch ? <MissingModelRegistration emptyText={tx(c.noResults)} /> : undefined}
     aria-invalid={invalid} aria-describedby={describedBy} /></div>
-    {picker.answer && <OutcomeView response={picker.answer} onRetry={picker.retry} compact emptyText={tx(c.noResults)}>{() => null}</OutcomeView>}</>;
+    {picker.answer && !emptyModelSearch && <OutcomeView response={picker.answer} onRetry={picker.retry} compact emptyText={tx(c.noResults)}>{() => null}</OutcomeView>}</>;
 }
 
 /** 공정 chooser: server search and load-more; chips of chosen processes keep their names while the list changes. */

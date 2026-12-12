@@ -19,6 +19,7 @@
   },
   "dependencies": {
     "@ap/contracts": "workspace:*",
+    "@ap/feature-screens": "workspace:*",
     "@ap/kernel": "workspace:*",
     "lucide-react": "^1.87.0",
     "@ap/mock-server": "workspace:*",

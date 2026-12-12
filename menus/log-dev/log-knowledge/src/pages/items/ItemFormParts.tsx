@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Plus, X } from 'lucide-react';
 import type { ApiResponse, PageResult, Text } from '@ap/contracts';
+import { MissingModelRegistration } from '../MissingModelRegistration';
 import { OutcomeView } from '@ap/components';
 import { useI18n, useMenuFetch, type Key } from '@ap/kernel';
 import { Button, Combobox, DirtyConfirmation, FieldLabel, Input, RadioGroup, RadioGroupItem, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Textarea } from '@ap/ui';
@@ -55,8 +56,9 @@ function ModelPicker({ value, onChange, id, invalid, describedBy }: PickerShared
   return <><div title={fallbackId}><Combobox id={id} options={picker.options} getLabel={id => known?.value === id ? known.label : shortId(id)} loading={picker.loading} hasMore={picker.hasMore} onLoadMore={picker.loadMore} moreLabel={tx(commonMessages.loadMoreOf(tx(itemMessages.modelOptions)))} value={value || null} filterOptions={false}
     onChange={next => { remember(picker.options.find(o => o.value === next) ?? null); onChange(next); }} onSearchChange={picker.setSearch}
     placeholder={tx(commonMessages.select(tx(commonMessages.model)))} searchPlaceholder={tx(modelsMessages.searchPlaceholder)} listboxLabel={tx(modelsMessages.list)}
+    emptyContent={picker.emptySearch ? <MissingModelRegistration emptyText={tx(catalogMessages.noResults)} /> : undefined}
     emptyText={picker.answer ? '' : picker.loading ? t('loading') : tx(catalogMessages.noResults)} aria-invalid={invalid} aria-describedby={describedBy} /></div>
-    {picker.answer && <OutcomeView response={picker.answer} onRetry={picker.retry} compact emptyText={tx(catalogMessages.noResults)}>{() => null}</OutcomeView>}</>;
+    {picker.answer && !picker.emptySearch && <OutcomeView response={picker.answer} onRetry={picker.retry} compact emptyText={tx(catalogMessages.noResults)}>{() => null}</OutcomeView>}</>;
 }
 /** Active SW versions of one model; keyed by the model by the caller, so a model change starts a fresh list. */
 function SoftwarePicker({ modelId, value, onChange, id, invalid, describedBy }: PickerShared & { modelId: string; value: string; onChange: (value: string) => void }) {

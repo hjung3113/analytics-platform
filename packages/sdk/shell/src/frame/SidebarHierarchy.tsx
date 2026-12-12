@@ -27,8 +27,9 @@ function HierarchySection({ menu, declaration, source }: { menu: MenuEntry; decl
   const ownsRoute = route?.menu.id === menu.id || (route?.menu.navHidden && route.menu.parent === menu.id);
   const currentNodeId = ownsRoute && route ? declaration.currentNodeId?.({ menuId: route.menu.id, params: route.params, page: pageParam }) ?? null : null;
   const label = tx(declaration.label);
+  const EmptySearchAction = declaration.EmptySearchAction;
   // A stale nav chunk shows a retry inside the section, keeping its title (#1876).
   return <div role="group" aria-label={label}><p className={cn(SIDEBAR_GROUP_TITLE, 'mt-3.5')}>{label}</p>
-    <ShellBoundary><Suspense fallback={<div className="h-8" aria-busy="true" />}><HierarchyNav menuId={menu.id} label={label} source={source} state={state} mode={declaration.mode} levelIcon={declaration.levelIcon} currentNodeId={currentNodeId} /></Suspense></ShellBoundary>
+    <ShellBoundary><Suspense fallback={<div className="h-8" aria-busy="true" />}><HierarchyNav menuId={menu.id} label={label} source={source} state={state} mode={declaration.mode} levelIcon={declaration.levelIcon} currentNodeId={currentNodeId} emptySearchAction={EmptySearchAction ? <EmptySearchAction /> : undefined} /></Suspense></ShellBoundary>
   </div>;
 }
