@@ -17,7 +17,7 @@ import { emptyCauses, emptyOutcomeText } from './emptyCause';
 import { useOutcomeRecovery } from './OutcomeActions';
 import { useElementSize } from './useElementSize';
 import { classifyOutcome, outcomeDiagnostic, outcomePresentation, outcomeTone } from './outcomePresentation';
-import { chartTrustText, trustInstantText, type ChartTrust } from './trustFormat';
+import { chartTrustText, trustCoverageText, trustInstantText, type ChartTrust } from './trustFormat';
 
 export type QueryPanelOptions<T> = {
   title: string;
@@ -50,6 +50,18 @@ const INLINE_ACTION_MIN_WIDTH = 640;
 // A first-load error chip («불러오지 못함 · 다시 시도») keeps its retry inline on a half-width panel; only a header narrower than this moves it to ⋯.
 const INLINE_ERROR_MIN_WIDTH = 420;
 const recoveryOptions = { singleAction: true, retrySize: 'toolbar' } as const;
+
+function retainedTrustFooter(custom: ChartTrust | undefined, fallbackSource: string, lang: 'ko' | 'en') {
+  if (!custom) return { source: fallbackSource };
+  if ('updatedAt' in custom) {
+    return {
+      source: custom.source,
+      updated: trustInstantText(custom.updatedAt, lang, 'minute'),
+      coverage: trustCoverageText(custom.coverage, lang),
+    };
+  }
+  return custom;
+}
 
 function PanelPlaceholder<T>({ panel, loading }: { panel: QueryPanelOptions<T>; loading: boolean }) {
   if (!loading && panel.kind !== 'kpi') return null;
@@ -232,14 +244,15 @@ export function QueryPanel<T>({ query, panel, children, fallback, emptyAction, r
   const emptyExplanation = causes.length ? emptyOutcomeText(causes, t).body : undefined;
   const trust = !loading && !query.cancelled && response?.outcome === 'ok'
     ? chartTrustText(panel.footerTrust ? panel.footerTrust(response.data as T, response) : response.trust, lang) : undefined;
+  const customShownTrust = result && panel.footerTrust ? panel.footerTrust(result.data as T, result) : undefined;
   // The drawn result's Trust (current, refreshing or previous): a chart drawing that same result folds its source line into this footer.
-  const shownTrust = result ? chartTrustText(panel.footerTrust ? panel.footerTrust(result.data as T, result) : result.trust, lang) ?? null : null;
+  const shownTrust = result ? chartTrustText(panel.footerTrust ? customShownTrust : result.trust, lang) ?? null : null;
   // A declared workspace panel prints the drawn result's Trust (its chart folds into this line); the page flow keeps the settled one.
   const footerTrust = workspace ? shownTrust : trust;
   const source = footerTrust?.source ?? result?.trust?.source ?? response?.trust?.source ?? '—';
   const visibleError = !loading && !query.cancelled ? error : null;
   const retainedFailure = prior && visibleError && hasFailureCause ? prior : null;
-  const retainedFooter = workspace && panel.footerTrust ? shownTrust ?? { source } : { source };
+  const retainedFooter = retainedTrustFooter(customShownTrust, source, lang);
   const dataTrust = retainedFailure
     ? <DataTrustIndicatorContent compact hideProvisional className="h-7 min-h-0 shrink-0 gap-1 px-1" retainedFooter={retainedFooter}
         trust={retainedFailure.response.trust} assessments={retainedFailure.response.assessments} />

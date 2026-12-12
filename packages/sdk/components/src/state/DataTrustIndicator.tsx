@@ -28,6 +28,13 @@ const REASON_KEY: Record<NonNullable<Assessment['reason']>, keyof typeof COMPONE
   check_failed: 'trustReasonCheckFailed',
 };
 
+function noTrustSummaryKey({ hasUpdated, hasCoverage }: { hasUpdated: boolean; hasCoverage: boolean }): keyof typeof COMPONENTS_MESSAGES {
+  if (hasUpdated && hasCoverage) return 'trustNoTrustSummaryFinalUnknown';
+  if (hasUpdated) return 'trustNoTrustSummaryNoCoverage';
+  if (hasCoverage) return 'trustNoTrustSummaryNoUpdated';
+  return 'trustNoTrustSummary';
+}
+
 type DataTrustIndicatorProps = {
   className?: string;
   /** Header yield (#303): keep the summary name on title/aria and show the dot. */
@@ -51,7 +58,7 @@ type DataTrustIndicatorProps = {
  * Data Trust vocabulary (§18): one compressed line, details in a popover.
  * `clear` is a narrow, source-backed claim; `unknown` is always shown, never folded into healthy.
  */
-export function DataTrustIndicator(props: DataTrustIndicatorProps) {
+export function DataTrustIndicator(props: DataTrustIndicatorProps): import("react").JSX.Element | null {
   return <DataTrustIndicatorContent {...props} />;
 }
 
@@ -74,21 +81,24 @@ export function DataTrustIndicatorContent({ trust: providedTrust, assessments: p
   if (!assessments || (!trust && !retainedFooter && !(showWithoutTrust && assessments.length))) return null;
   const confirmed = assessments.filter(a => a.state === 'confirmed');
   const unknown = assessments.filter(a => a.state === 'unknown');
+  const noEvidence = !trust && assessments.length === 0;
   const mixed = (trust?.sourceLogicVersions?.length ?? 0) >= 2;
   const mixedText = m('trustLogicMixed');
   const collapsed = compact || summary;
-  const tone: Tone = (collapsed && mixed) || confirmed.length ? 'warning' : unknown.length ? 'neutral' : 'success';
-  const headline = confirmed.length
-    ? m('trustConfirmedIssues', { count: confirmed.length })
-    : unknown.length
-      ? m('trustPartialUnconfirmedCount', { count: unknown.length })
-      : m('trustNoConfirmedIssues');
+  const noTrustText = m('trustNoTrust');
+  let tone: Tone = 'success';
+  if ((collapsed && mixed) || confirmed.length) tone = 'warning';
+  else if (unknown.length || noEvidence) tone = 'neutral';
+  let headline = m('trustNoConfirmedIssues');
+  if (confirmed.length) headline = m('trustConfirmedIssues', { count: confirmed.length });
+  else if (unknown.length) headline = m('trustPartialUnconfirmedCount', { count: unknown.length });
+  else if (noEvidence) headline = noTrustText;
   const coverageText = trust ? `${t('coverage')} ${trustCoverageText(trust.coverage, lang)}` : '';
   const updatedText = trust ? `${t('updated')} ${trustInstantText(trust.updatedAt, lang)}` : '';
-  const noTrustText = m('trustNoTrust');
-  const shortStatus = confirmed.length
-    ? m('trustIssues', { count: confirmed.length })
-    : unknown.length ? m('trustPartlyUnconfirmed') : m('trustNoIssues');
+  let shortStatus = m('trustNoIssues');
+  if (confirmed.length) shortStatus = m('trustIssues', { count: confirmed.length });
+  else if (unknown.length) shortStatus = m('trustPartlyUnconfirmed');
+  else if (noEvidence) shortStatus = noTrustText;
   // Wrapping form: a line break may fall between the fragments, never inside one.
   const fragment = cn('tabular', wrap && 'whitespace-nowrap');
   // Wrapping form (not collapsed): the dot travels with the headline and the info icon with the last fragment, so a break falls only between fragments and neither sits alone on a line.
@@ -99,7 +109,13 @@ export function DataTrustIndicatorContent({ trust: providedTrust, assessments: p
   const detailsSource = retainedFooter?.source ?? trust?.source;
   const detailsUpdated = retainedFooter?.updated ?? (trust && trustInstantText(trust.updatedAt, lang, 'minute'));
   const detailsCoverage = retainedFooter?.coverage ?? (trust && trustCoverageText(trust.coverage, lang));
-  const summaryName = `${trust ? `${headline} · ${coverageText} · ${updatedText}` : `${headline} · ${noTrustText}`}${collapsed && mixed ? ` · ${mixedText}` : ''}`;
+  const hasDetailsUpdated = detailsUpdated != null;
+  const hasDetailsCoverage = detailsCoverage != null;
+  let summaryBase: string;
+  if (noEvidence) summaryBase = noTrustText;
+  else if (trust) summaryBase = `${headline} · ${coverageText} · ${updatedText}`;
+  else summaryBase = `${headline} · ${noTrustText}`;
+  const summaryName = collapsed && mixed ? `${summaryBase} · ${mixedText}` : summaryBase;
   if (probe) {
     // The words come from `data-text` through a pseudo-element: they size the line but are not text nodes, so nothing else finds them twice.
     const ghost = (text: string, cls?: string) => <span data-text={text} className={cn('after:content-[attr(data-text)]', cls)} />;
@@ -135,11 +151,11 @@ export function DataTrustIndicatorContent({ trust: providedTrust, assessments: p
     </PopoverTrigger>
     <PopoverContent align="end" className="w-80">
       <p className="t-card-title mb-2">{t('dataTrust')}</p>
-      {!trust && <p className="text-text-secondary">{m('trustNoTrustSummary')}</p>}
+      {!trust && <p className="text-text-secondary">{m(noTrustSummaryKey({ hasUpdated: hasDetailsUpdated, hasCoverage: hasDetailsCoverage }))}</p>}
       {(trust || retainedFooter) && <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 tabular">
-        {detailsUpdated != null && <><dt className="text-text-secondary">{t('updated')}</dt><dd>{detailsUpdated}</dd></>}
+        {hasDetailsUpdated && <><dt className="text-text-secondary">{t('updated')}</dt><dd>{detailsUpdated}</dd></>}
         {trust && <><dt className="text-text-secondary">{t('dataThrough')}</dt><dd>{trustInstantText(trust.dataThrough, lang, 'minute')}</dd></>}
-        {detailsCoverage != null && <><dt className="text-text-secondary">{t('coverage')}</dt><dd>{detailsCoverage}</dd></>}
+        {hasDetailsCoverage && <><dt className="text-text-secondary">{t('coverage')}</dt><dd>{detailsCoverage}</dd></>}
         {trust?.metricVersion && <><dt className="text-text-secondary">{t('metricVersion')}</dt><dd>{/^\d+$/.test(trust.metricVersion) ? formatMetricVersion(trust.metricVersion) : trust.metricVersion}</dd></>}
         {!!trust?.sourceLogicVersions?.length && <><dt className="text-text-secondary">{m('trustSourceLogicVersions')}</dt><dd>{trust.sourceLogicVersions.join(', ')}</dd></>}
         {trust && <><dt className="text-text-secondary">{t('status')}</dt><dd>{trust.provisional ? t('provisional') : t('final')}</dd></>}

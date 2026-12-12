@@ -854,6 +854,18 @@ export const COMPONENTS_MESSAGES = {
     ko: '응답에 Trust 없음 · 갱신 시각·커버리지·확정 여부를 알 수 없습니다.',
     en: 'No Trust in the response · update time, coverage and final status are unknown.',
   },
+  trustNoTrustSummaryNoUpdated: {
+    ko: '응답에 Trust 없음 · 갱신 시각·확정 여부를 알 수 없습니다.',
+    en: 'No Trust in the response · update time and final status are unknown.',
+  },
+  trustNoTrustSummaryNoCoverage: {
+    ko: '응답에 Trust 없음 · 커버리지·확정 여부를 알 수 없습니다.',
+    en: 'No Trust in the response · coverage and final status are unknown.',
+  },
+  trustNoTrustSummaryFinalUnknown: {
+    ko: '응답에 Trust 없음 · 확정 여부를 알 수 없습니다.',
+    en: 'No Trust in the response · final status is unknown.',
+  },
   trustUnknownReasonFallback: { ko: '이유를 확인하지 못했습니다', en: 'The reason could not be confirmed' },
   trustClearExplanation: {
     ko: '문제 없음은 그 항목의 문제가 없음을 원천이 확인했다는 뜻입니다.',
