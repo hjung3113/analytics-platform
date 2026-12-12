@@ -11,6 +11,7 @@ import {
 import { SurveyResultHeader } from '../components/results/SurveyResultHeader';
 import { useOutcomeFollowUp } from '../hooks/useOutcomeFollowUp';
 import { useSurvey, useSurveyResults } from '../hooks/useSurveys';
+import { hasCurrentSurveyReadDenial, useSurveyReadDenial } from '../policy/resultsReadDenial';
 import { PERMISSION_BLOCKED_REASONS } from '../../../lib/copy/permission-reasons';
 import type { ClosableDetailParts } from '../../../lib/host/detail-parts';
 import { formatRecordDocumentTitle } from '../../../lib/host/document-title-format';
@@ -40,6 +41,13 @@ export function SurveyFollowUpScreen({
   const canReadResults =
     gate.canRead && followUp.data?.classifiable === true && followUp.data.personal_access === true;
   const results = useSurveyResults(surveyId, canReadResults);
+  const denial = useSurveyReadDenial(
+    surveyId,
+    canReadResults ? results : undefined,
+    canReadFollowUp ? followUp : undefined,
+  );
+  const followUpBlocked = hasCurrentSurveyReadDenial(denial, followUp.readStartedAt);
+  const resultsBlocked = hasCurrentSurveyReadDenial(denial, results.readStartedAt);
   useHostTitle(
     surveyQuery.isSuccess && !surveyQuery.isFetching && gate.canRead
       ? formatRecordDocumentTitle({
@@ -81,7 +89,7 @@ export function SurveyFollowUpScreen({
       </div>
     );
   }
-  if (followUp.isError || !followUp.data) {
+  if (followUp.isError || followUpBlocked || !followUp.data) {
     return (
       <div className="flex min-h-0 flex-1 flex-col">
         <SurveyResultHeader activeTab="follow-up" followUpRead={null} survey={surveyQuery.data} />
@@ -101,8 +109,8 @@ export function SurveyFollowUpScreen({
   return (
     <OutcomeFollowUpReview
       followUpRead={followUp.data}
-      results={results.data}
-      resultsError={results.isError}
+      results={resultsBlocked ? undefined : results.data}
+      resultsError={results.isError || resultsBlocked}
       resultsLoading={results.isLoading}
       survey={surveyQuery.data}
       {...(selection !== undefined ? { selection } : {})}

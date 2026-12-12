@@ -42,6 +42,7 @@ const {
       isSuccess?: boolean;
       error?: unknown;
       dataUpdatedAt?: number;
+      readStartedAt?: number;
       errorUpdatedAt?: number;
     } => ({
       data: undefined,
@@ -1109,7 +1110,7 @@ describe('/surveys/:surveyId/results route', () => {
       isLoading: false,
       isError: false,
       isSuccess: true,
-      dataUpdatedAt: 3000,
+      readStartedAt: 2500,
     });
     useOutcomeFollowUp.mockReturnValue({
       data: holderFollowUpData(),
@@ -1129,7 +1130,7 @@ describe('/surveys/:surveyId/results route', () => {
       isLoading: false,
       isError: false,
       isSuccess: true,
-      dataUpdatedAt: 3000,
+      readStartedAt: 2500,
     });
     await remountResultsRoute();
 
@@ -1182,7 +1183,7 @@ describe('/surveys/:surveyId/results route', () => {
       isLoading: false,
       isError: false,
       isSuccess: true,
-      dataUpdatedAt: 3000,
+      readStartedAt: 2500,
     });
     useOutcomeFollowUp.mockReturnValue({
       data: holderFollowUpData(),

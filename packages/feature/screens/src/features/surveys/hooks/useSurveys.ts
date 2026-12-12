@@ -23,17 +23,19 @@ import {
   surveyTemplatesResponseSchema,
 } from '@ap/feature-shared';
 import {
-  matchQuery,
   useInfiniteQuery,
   useMutation,
   useQuery,
   useQueryClient,
 } from '@tanstack/react-query';
-import { useCallback, useRef, useSyncExternalStore } from 'react';
+import { useCallback, useRef } from 'react';
 import {
-  type SurveyReadDenial,
+  type SurveyRead,
   hasCurrentSurveyReadDenial,
   surveyResultsReadDenialKeys,
+  unwrapSurveyRead,
+  useSurveyReadDenial,
+  useTrackedSurveyRead,
 } from '../policy/resultsReadDenial';
 import type { CreateSurveyInput, QuestionInput, Survey, SurveyPatchInput } from '../types';
 
@@ -180,7 +182,7 @@ export function useSurveys(
 }
 
 export function useSurveyResults(id: string, enabled = true) {
-  return useQuery({
+  return unwrapSurveyRead(useTrackedSurveyRead({
     queryKey: surveyKeys.results(id),
     queryFn: async ({ signal }): Promise<SurveyResultDto> =>
       surveyResultDtoSchema.parse(
@@ -188,25 +190,21 @@ export function useSurveyResults(id: string, enabled = true) {
       ),
     enabled: Boolean(id) && enabled,
     retry: false,
-  });
+  }));
 }
 
 export function useSurvey(id: string) {
-  const queryClient = useQueryClient();
-  const subscribeToDenial = useCallback((onChange: () => void) => {
-    const queryKey = surveyKeys.resultsReadDenial(id);
-    // Subscribing directly keeps empty markers out of the sticky cache.
-    return queryClient.getQueryCache().subscribe((event) => {
-      if (
-        (event.type === 'updated' || event.type === 'removed') &&
-        matchQuery({ queryKey, exact: true }, event.query)
-      ) onChange();
-    });
-  }, [id, queryClient]);
-  const readDenial = () =>
-    queryClient.getQueryData<SurveyReadDenial>(surveyKeys.resultsReadDenial(id));
-  const denial = useSyncExternalStore(subscribeToDenial, readDenial, readDenial);
-  const detail = useQuery({
+  const denial = useSurveyReadDenial(id);
+  const select = useCallback(({ data, readStartedAt }: SurveyRead<SurveyDetailDto>) => {
+    if (
+      data.result_availability !== undefined &&
+      hasCurrentSurveyReadDenial(denial, readStartedAt)
+    ) {
+      return { ...data, result_availability: undefined };
+    }
+    return data;
+  }, [denial]);
+  return useTrackedSurveyRead({
     queryKey: surveyKeys.detail(id),
     queryFn: async ({ signal }) =>
       (await apiRequest<SurveyDetailDto>(
@@ -217,15 +215,8 @@ export function useSurvey(id: string) {
       )).data,
     enabled: Boolean(id),
     retry: false,
+    select,
   });
-  const { data } = detail;
-  if (
-    data?.result_availability !== undefined &&
-    hasCurrentSurveyReadDenial(denial, detail.dataUpdatedAt)
-  ) {
-    return { ...detail, data: { ...data, result_availability: undefined } };
-  }
-  return detail;
 }
 
 export function useCreateSurvey() {
