@@ -234,6 +234,7 @@ export const COMPONENTS_MESSAGES = {
   fsClear: { ko: '모두 지우기', en: 'Clear all' },
   fsSelectItem: { ko: '{id} 선택', en: 'Select {id}' },
   fsSelectAllResults: { ko: '조회된 {kind} {count} 전체 선택', en: 'Select all {count} found ({kind})' },
+  fsSelectAllResultsWithoutCount: { ko: '조회된 {kind} 전체 선택', en: 'Select all found ({kind})' },
   fsClearResults: { ko: '조회된 {kind} 선택 해제', en: 'Clear {kind} found' },
   fsSelectAllHint: { ko: '전체 선택은 지금 조회된 결과를 고정 선택으로 담습니다. 조건이 바뀌어도 따라가려면 체크하지 않고 조건으로 적용하세요.', en: 'Select all fixes the results found now. To keep following the rule, apply it without checking rows.' },
   fsName: { ko: '이름', en: 'Name' },
