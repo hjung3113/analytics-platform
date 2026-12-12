@@ -39,11 +39,15 @@ beforeAll(async () => {
 });
 
 beforeEach(() => {
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
+  vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
   previousRole = getRole();
   setRole('admin');
 });
 afterEach(() => {
   cleanup();
+  vi.unstubAllGlobals();
+  localStorage.clear();
   resetLifecycle();
   resetCatalog();
   setRole(previousRole);
@@ -239,4 +243,34 @@ it.each([
       expect(button).toHaveAccessibleDescription(/권한/);
     }
   }
+});
+
+it('opens the board and the first queue from the rail while keeping personal review discoverable', async () => {
+  localStorage.setItem('platform:favorites:' + adapter.session().user.id, JSON.stringify(['log-my-queue']));
+  open('/log-dev/log-rules?v=1', undefined, { shell: true });
+  const sections = within(await screen.findByRole('group', { name: '시스템 섹션' }));
+  const primary = () => within(screen.getByRole('navigation', { name: '주 메뉴' }));
+  const personal = '내 로그 검증 대기';
+  expect(sections.getAllByRole('button').map(button => button.getAttribute('aria-label'))).toEqual([
+    '로그 개발 프로세스', '대기열', '기준', '지식 허브', '로그 분석',
+  ]);
+  fireEvent.click(sections.getByRole('button', { name: '로그 개발 프로세스' }));
+  expect(await screen.findByRole('button', { name: '받은 로그 올리기' })).toBeVisible();
+  expect(location.pathname).toBe('/log-dev/log-start-board');
+  expect(primary().queryByRole('link', { name: personal })).toBeNull();
+  expect(within(screen.getByRole('region', { name: '즐겨찾기' })).getByRole('link', { name: personal })).toBeVisible();
+
+  fireEvent.click(screen.getByRole('button', { name: '메뉴 검색…' }));
+  const search = await within(await screen.findByRole('dialog')).findByRole('combobox');
+  fireEvent.change(search, { target: { value: personal } });
+  fireEvent.click(await screen.findByRole('option', { name: new RegExp(personal) }));
+  await waitFor(() => expect(location.pathname).toBe('/log-dev/log-my-queue'));
+  expect(primary().queryByRole('link', { name: personal })).toBeNull();
+
+  fireEvent.click(sections.getByRole('button', { name: '대기열' }));
+  await waitFor(() => expect(location.pathname).toBe('/log-dev/log-validation-requests'));
+  expect(await primary().findByRole('link', { name: '검증 실행 요청' })).toBeVisible();
+  expect(primary().getByRole('link', { name: '로그 검증 결함 큐' })).toBeVisible();
+  const recent = within(await screen.findByRole('region', { name: '최근 방문' }));
+  expect(await recent.findByRole('link', { name: '최근 방문: ' + personal })).toBeVisible();
 });

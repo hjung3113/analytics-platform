@@ -1,5 +1,6 @@
 import { type GroupDef, type MenuEntry, routeParamNames } from '@ap/kernel';
 import { useHostPlatform } from '@ap/kernel/host';
+import { isSidebarMenu } from './sidebarVisibility';
 
 export type SystemSection = { group: GroupDef; items: MenuEntry[] };
 
@@ -12,7 +13,7 @@ export function useSystemSections(): { sections: SystemSection[]; currentGroupId
   const { currentSpace, sidebarSpace, route, visibleMenus, registry } = useHostPlatform();
   if (currentSpace === null || sidebarSpace?.id !== currentSpace.id || route === null) return null;
   const sections = registry.groups.filter(group => group.space === currentSpace.id)
-    .map(group => ({ group, items: visibleMenus.filter(menu => !menu.navHidden && menu.group === group.id) }))
+    .map(group => ({ group, items: visibleMenus.filter(menu => isSidebarMenu(menu) && menu.group === group.id) }))
     .filter(section => section.items.length > 0);
   // A hidden detail screen keeps its parent menu's section active.
   const activeMenu = route.menu.navHidden && route.menu.parent ? registry.menuById(route.menu.parent) : route.menu;

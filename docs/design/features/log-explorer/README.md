@@ -187,13 +187,12 @@ POST /api/v1/log-explorer/export   { investigationId | sampleSet, query, range, 
 
 ```text
 log-dev
-├─ logModels (기존)       모델 목록 · 검증 실행 요청
-└─ logAnalysis (신설)     「로그 분석」
+└─ logAnalysis            로그 분석
    ├─ 로그 탐색           log-explorer       /log/explorer                     [Analysis Workspace, 신규]
    └─ (navHidden)         log-explorer-view  /log/explorer/:investigationId
 ```
 
-- 새 **화면**은 1개이고(목록은 진입 서랍/선택기로 흡수) 새 **그룹**은 1개다. 메뉴 패키지는 `menus/log-dev/log-analysis`(`@ap/menu-log-analysis`)로 `pnpm gen:menu`를 쓴다. 그룹 순서는 `logModels` 뒤.
+- 로그 탐색은 `menus/log-dev/log-analysis`(`@ap/menu-log-analysis`)가 소유한다. 로그 분석은 지식 허브 아래에 둔다([ADR-0065](../../../adr/0065-log-dev-and-improvement-spaces-work-queue-first.md)).
 - 소유자가 신규 3화면(탐색 1 + 데이터셋 2, [log-test-datasets](https://github.com/hjung3113/analytics-platform/pull/1458))을 승인했다(2026-11-07).
 - 시각이 바뀌므로 구현 전 `?variant=` 2–3안을 아티팩트로 컨펌받는다(시퀀스 SDK 조각 시안은 §6.6).
 - Round 상세의 «원본/시퀀스» 탭은 `log-lifecycle` 화면(노드 f)의 탭 슬롯에 `LogInvestigationView`를 꽂는다. Sequence를 별도 메뉴로 분리하는 재검토 조건은 §9.

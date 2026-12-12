@@ -122,10 +122,10 @@ describe('workspace assembly (#260)', () => {
       ['clas', 'clas'],
       ['logMyWork', 'log-dev'],
       ['logModels', 'log-dev'],
-      ['logAnalysis', 'log-dev'],
       ['logCross', 'log-dev'],
       ['logRules', 'log-dev'],
       ['logKnowledge', 'log-dev'],
+      ['logAnalysis', 'log-dev'],
       ['dashboard', 'flow'],
       ['voc', 'flow'],
       ['findings', 'flow'],
@@ -251,13 +251,13 @@ describe('workspace assembly (#260)', () => {
       expect(registry.menuById(id).pageKeys).toEqual(expect.arrayContaining(['managedSystem', 'returnTo']));
       expect(registry.spaceOf(registry.menuById(id))?.id).toBe(accessIds.includes(id) ? 'operations' : 'flow');
     }
-    // #252 (ADR-0065): work-queue first; every menu is planned and open to every signed-in user for now.
-    expect(SPACE_DEFS[4]).toMatchObject({ label: { ko: '표준 로그 개발', en: 'Standard log development' }, homeMenuId: 'log-my-queue' });
+    // ADR-0065 amendment (#3933): the start board is the Log Dev home.
+    expect(SPACE_DEFS[4]).toMatchObject({ label: { ko: '표준 로그 개발', en: 'Standard log development' }, homeMenuId: 'log-start-board' });
     // #1323 (ADR-0106 amendment 2): the 개선 실행 space is retired; improvement items live in the platform DB.
     expect(SPACE_DEFS[4].permission).toBeUndefined();
     const planned = registry.menus.filter(menu => registry.spaceOf(menu)?.id === 'log-dev');
     expect(planned.map(menu => menu.id)).toEqual([
-      'log-my-queue', 'log-recent-models', 'log-start-board', 'log-models', 'log-model-project', 'log-model-round', 'log-validation-requests', 'log-defects', 'log-partner-reviews', 'log-rules', 'log-rule', 'log-datasets', 'log-dataset', 'log-dataset-run', 'log-knowledge-search', 'log-knowledge-models', 'log-knowledge-model', 'log-knowledge-spec', 'log-knowledge-items', 'log-knowledge-item', 'log-knowledge-catalog', 'log-explorer', 'log-explorer-view',
+      'log-start-board', 'log-models', 'log-model-project', 'log-model-round', 'log-validation-requests', 'log-my-queue', 'log-recent-models', 'log-defects', 'log-partner-reviews', 'log-rules', 'log-rule', 'log-datasets', 'log-dataset', 'log-dataset-run', 'log-knowledge-search', 'log-knowledge-models', 'log-knowledge-model', 'log-knowledge-spec', 'log-knowledge-items', 'log-knowledge-item', 'log-knowledge-catalog', 'log-explorer', 'log-explorer-view',
     ]);
     // #1194 r: the catalog management menu is the one admin-capability menu (design v0.6 §2.1); the rest stay open to every signed-in user.
     // #1194 b: it has its screen now, so only the others are component-less planned menus.
@@ -271,7 +271,7 @@ describe('workspace assembly (#260)', () => {
       expect(registry.menuById(id).hiddenPageKeys).toEqual(['filter']);
     }
     // #1197 s1: 모델 탐색 (the group's primary) and its hidden 모델 프로파일 child have screens too.
-    expect(planned.filter(menu => menu.component).map(menu => menu.id)).toEqual(['log-my-queue', 'log-start-board', 'log-models', 'log-model-project', 'log-model-round', 'log-validation-requests', 'log-defects', 'log-rules', 'log-rule', 'log-datasets', 'log-dataset', 'log-dataset-run', 'log-knowledge-search', 'log-knowledge-models', 'log-knowledge-model', 'log-knowledge-spec', 'log-knowledge-items', 'log-knowledge-item', 'log-knowledge-catalog', 'log-explorer', 'log-explorer-view']);
+    expect(planned.filter(menu => menu.component).map(menu => menu.id)).toEqual(['log-start-board', 'log-models', 'log-model-project', 'log-model-round', 'log-validation-requests', 'log-my-queue', 'log-defects', 'log-rules', 'log-rule', 'log-datasets', 'log-dataset', 'log-dataset-run', 'log-knowledge-search', 'log-knowledge-models', 'log-knowledge-model', 'log-knowledge-spec', 'log-knowledge-items', 'log-knowledge-item', 'log-knowledge-catalog', 'log-explorer', 'log-explorer-view']);
     expect(registry.menuById('log-knowledge-model')).toMatchObject({ parent: 'log-knowledge-models', navHidden: true });
     expect(registry.menus.filter(menu => menu.group === 'logKnowledge' && menu.primary).map(menu => menu.id)).toEqual(['log-knowledge-search']);
     // #1197 s2: the item list and its navHidden detail screen have components too.

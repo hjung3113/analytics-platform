@@ -4,7 +4,7 @@
  * live in their own menu package (docs/integration/platform-packages.md §5); the app concatenates them.
  */
 import {
-  BarChart3, BookOpen, Boxes, ClipboardCheck, ClipboardList, Cpu, Database, FileSearch, ScrollText, Gauge, Inbox, KeyRound, Server, LayoutDashboard, LineChart, ListChecks, ListTodo, Megaphone, Ruler, Settings, ShieldCheck, SlidersHorizontal, Timer, UserRound, Waves, Workflow, CircleGauge,
+  BarChart3, BookOpen, Boxes, ClipboardCheck, ClipboardList, Cpu, Database, ScrollText, Gauge, Inbox, KeyRound, Server, LayoutDashboard, LineChart, ListChecks, ListTodo, Megaphone, Ruler, Settings, ShieldCheck, SlidersHorizontal, Timer, UserRound, Waves, Workflow, CircleGauge,
   PenTool, Map as MapIcon,
 } from 'lucide-react';
 import type { CreateRegistryInput } from '@ap/app-host';
@@ -67,11 +67,11 @@ export const GROUPS: GroupDef[] = [
   { id: groupId('metrics'), label: { ko: '지표관리', en: 'Metrics' }, icon: Gauge, space: spaceId('bravo') },
   { id: groupId('clas'), label: { ko: 'CLAS', en: 'CLAS' }, icon: LineChart, space: spaceId('clas') },
   { id: groupId('logMyWork'), label: { ko: '내 작업', en: 'My work' }, icon: Inbox, space: spaceId('log-dev') },
-  { id: groupId('logModels'), label: { ko: '모델', en: 'Models' }, icon: Cpu, space: spaceId('log-dev') },
-  { id: groupId('logAnalysis'), label: { ko: '로그 분석', en: 'Log analysis' }, icon: ScrollText, space: spaceId('log-dev') },
-  { id: groupId('logCross'), label: { ko: '전체 모아 보기', en: 'Across models' }, icon: FileSearch, space: spaceId('log-dev') },
+  { id: groupId('logModels'), label: { ko: '로그 개발 프로세스', en: 'Log development process' }, icon: Workflow, space: spaceId('log-dev') },
+  { id: groupId('logCross'), label: { ko: '대기열', en: 'Queues' }, icon: Inbox, space: spaceId('log-dev') },
   { id: groupId('logRules'), label: { ko: '기준', en: 'Rules' }, icon: Ruler, space: spaceId('log-dev') },
-  { id: groupId('logKnowledge'), label: { ko: '로그 지식 허브', en: 'Log Knowledge' }, icon: BookOpen, space: spaceId('log-dev') },
+  { id: groupId('logKnowledge'), label: { ko: '지식 허브', en: 'Knowledge hub' }, icon: BookOpen, space: spaceId('log-dev') },
+  { id: groupId('logAnalysis'), label: { ko: '로그 분석', en: 'Log analysis' }, icon: ScrollText, space: spaceId('log-dev') },
   { id: groupId('dashboard'), label: { ko: '대시보드', en: 'Dashboard' }, icon: ListTodo, space: spaceId('flow'), hideLabelWhenSingle: true },
   { id: groupId('voc'), label: { ko: 'VOC 처리', en: 'VOC handling' }, icon: Inbox, space: spaceId('flow') },
   { id: groupId('findings'), label: { ko: 'Finding', en: 'Finding' }, icon: ListChecks, space: spaceId('flow') },
@@ -97,7 +97,7 @@ export const SPACES = [
   { id: spaceId('bravo'), label: { ko: 'BRAVO', en: 'BRAVO' }, subtitle: { ko: '지표관리', en: 'Metrics' }, description: { ko: '지표 정의 · 버전 · 발행', en: 'Metric definitions · Versions · Releases' }, homeMenuId: 'metric-catalog', feedbackTracking: true, scopePresentation: 'hidden' },
   { id: spaceId('clas'), label: { ko: 'CLAS', en: 'CLAS' }, subtitle: { ko: '설비 동작시간', en: 'Equipment operation time' }, description: { ko: '설비별 동작시간 · 동작 흐름', en: 'Operation time and flow by equipment' }, homeMenuId: 'operation-time', feedbackTracking: true },
   { id: spaceId('tools'), label: { ko: '도구', en: 'Tools' }, subtitle: { ko: '설비 Top View', en: 'Equipment Top View' }, description: { ko: '설비 레이아웃 Top View · 로그 재생', en: 'Equipment layout Top View · Log replay' }, homeMenuId: 'eqv:topview', scopePresentation: 'hidden' },
-  { id: spaceId('log-dev'), label: { ko: '표준 로그 개발', en: 'Standard log development' }, description: { ko: '설비 모델별 로그 개발 단계 · 검증', en: 'Log development stages by equipment model · Validation' }, homeMenuId: 'log-my-queue', scopePresentation: 'hidden', feedbackTracking: true },
+  { id: spaceId('log-dev'), label: { ko: '표준 로그 개발', en: 'Standard log development' }, description: { ko: '설비 모델별 로그 개발 단계 · 검증', en: 'Log development stages by equipment model · Validation' }, homeMenuId: 'log-start-board', scopePresentation: 'hidden', feedbackTracking: true },
   { id: spaceId('flow'), label: { ko: '업무 흐름', en: 'Workflow' }, description: { ko: 'VOC 판단 → Task 실행 → 설문으로 효과 확인', en: 'VOC assessment → Task execution → Effect checks with surveys' }, homeMenuId: 'dashboard', scopePresentation: 'hidden' },
   { id: spaceId('operations'), label: { ko: '운영 콘솔', en: 'Operations console' }, description: { ko: '플랫폼 관리 · 권한', en: 'Platform administration · Access' }, homeMenuId: 'admin-roles', scopePresentation: 'hidden' },
 ] satisfies readonly SpaceDef[];
@@ -134,8 +134,8 @@ export const MENUS: MenuEntry[] = [
   ...metrics,
   ...noticeVoc,
   ...admin,
-  ...logMyWork,
   ...logModels,
+  ...logMyWork,
   ...logCross,
   ...logRules,
   ...logKnowledge,
@@ -195,8 +195,29 @@ const APP_RESERVED_ROOTS = ['home', 'survey', 'voc', 'notifications', 'notices',
  */
 const RETIRED_MENUS: readonly RetiredMenu[] = (['steps', 'compare', 'overview', 'table'] as const).map(view => ({ id: `hw-time-${view}`, successor: 'hw-time', paths: [`/hw-time/${view}`] }));
 
+/** These groups compose menus from independent Log Dev packages. Route identities stay menu-owned. */
+function placeLogDevelopmentMenus(menus: readonly MenuEntry[]): MenuEntry[] {
+  return menus.map(menu => {
+    if (menu.module !== undefined) return menu;
+    switch (menu.id) {
+      case 'log-my-queue':
+      case 'log-recent-models':
+        return { ...menu, group: groupId('logModels'), primary: false };
+      case 'log-validation-requests':
+        return { ...menu, group: groupId('logCross'), primary: true };
+      case 'log-defects':
+        return { ...menu, primary: false };
+      default:
+        return menu;
+    }
+  });
+}
+
+/** The generator needs the personal-review package's ownership row. The app places both destinations in logModels. */
+const registryGroups = GROUPS.filter(group => group.id !== groupId('logMyWork'));
+
 /** Full declarations for mock fixtures and direct Registry tests. */
-export const declarations: CreateRegistryInput = { spaces: SPACES, groups: GROUPS, menus: placeGlobalGroups(configureHome(MENUS)), permissions: PERMISSIONS, carrySets: CARRY_SETS, platformHomeMenuId: 'home', reservedRoots: APP_RESERVED_ROOTS, retiredMenus: RETIRED_MENUS };
+export const declarations: CreateRegistryInput = { spaces: SPACES, groups: registryGroups, menus: placeGlobalGroups(placeLogDevelopmentMenus(configureHome(MENUS))), permissions: PERMISSIONS, carrySets: CARRY_SETS, platformHomeMenuId: 'home', reservedRoots: APP_RESERVED_ROOTS, retiredMenus: RETIRED_MENUS };
 
 const MOCK_ONLY_GROUPS = new Set<GroupDef['id']>(waferRuns.map(menu => menu.group));
 
@@ -206,7 +227,7 @@ export const mockOnlyMenuIds: ReadonlySet<string> = new Set(declarations.menus.f
 /** Default Host declarations and the input to the real-server declaration snapshot. */
 export const realDeclarations: CreateRegistryInput = {
   ...declarations,
-  groups: GROUPS.filter(group => !MOCK_ONLY_GROUPS.has(group.id)),
+  groups: registryGroups.filter(group => !MOCK_ONLY_GROUPS.has(group.id)),
   menus: declarations.menus.filter(menu => !mockOnlyMenuIds.has(menu.id)),
 };
 
