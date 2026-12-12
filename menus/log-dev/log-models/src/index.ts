@@ -48,6 +48,7 @@ export const manifests: MenuEntry[] = [
     description: { ko: '차수별 검증 실행 요청·시도·결과와 취소 이력', en: 'Round validation requests, attempts and results' },
     path: '/log/validation-requests', icon: ListChecks, permission: 'platform:view', requiresScope: false, pageType: 'management',
     context: contextCapabilities(), features: NO_FEATURES, pageKeys: ['request', 'state', 'page', 'priority', 'modelId', 'requestedFrom', 'requestedTo'],
+    linkTargets: { optional: ['log-models'] },
     component: lazy(() => import('./pages/LifecyclePage')),
   },
 ];

@@ -2,10 +2,10 @@ import { useHostIds } from '../../lib/host/host-seam';
 import { useLifecycleNavigate } from './host';
 import { FeatureTimestamp, useFeatureTime } from '../../components/FeatureTimestamp';
 import { usePageValue } from './usePageValue';
-import { useRef, useState } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import { Button, Checkbox, FormField, InfoTip, Input, Label, RadioGroup, RadioGroupItem, StatusBadge, useImeEnterGuard, useValidatedSubmit, type ValidationErrors } from '@ap/ui';
 import { STATE_TEXT, type Attempt, type Model, type Page, type QueueStatus, type ReadState, type RoundDetail, type RequestDetail, type RequestRow, type Round, type ScreenProps, type WriteResult } from './contracts';
-import { Choice, ChoiceField, Disclosure, formatModelLabel, GateBadge, Pager, ReadView, Section, StateBadge, writeFailure, WriteError } from './presentation';
+import { Choice, ChoiceField, Disclosure, formatModelLabel, GateBadge, Pager, ReadEmpty, ReadView, Section, StateBadge, writeFailure, WriteError } from './presentation';
 import { LifecycleForm } from './forms';
 import { RuleSetCell } from './RuleSetCell';
 import { formText, projectText, requestsText, requestsWriteErrorText, sharedText, unclaimedProfileText } from './messages';
@@ -119,7 +119,9 @@ function EngineProfileChoice({ control, profiles, value, onChange, disabled, err
   />;
 }
 
-export function RequestRegister(props: ScreenProps & { fixedRound?: { id: string; seq: number }; onClose(): void }) {
+const DEFAULT_PRIORITY = '1';
+
+export function RequestRegister(props: ScreenProps & { fixedRound?: { id: string; seq: number }; emptyModelSearchAction?: ReactNode; onClose(): void }) {
   const { tx } = useHostText();
   const ime = useImeEnterGuard();
   const navigate = useLifecycleNavigate();
@@ -132,17 +134,17 @@ export function RequestRegister(props: ScreenProps & { fixedRound?: { id: string
   const [projectId, setProjectId] = useState('');
   const rounds = api.useRead<{ rows: Round[] }>('rounds', { projectId }, !fixedRound && !!projectId);
   const [roundId, setRoundId] = useState(fixedRound?.id ?? 'none');
-  const [priority, setPriority] = useState('1');
+  const [priority, setPriority] = useState(DEFAULT_PRIORITY);
   const [immediate, setImmediate] = useState(false);
   const [result, setResult] = useState<WriteResult | null>(null);
   const [profile, setProfile] = useState<ProfileSelection>({ kind: 'unset' });
-  const [profilePicker, setProfilePicker] = useState<{ control: ProfileControl; shown: boolean } | null>(null);
+  const [profilePicker, setProfilePicker] = useState<{ control: ProfileControl; shown: boolean; initialRef: string | null } | null>(null);
   const profiles = queue.data?.engineProfiles;
   const defaultProfile = queue.data?.defaultEngineProfile ?? null;
   if (queue.status === 'done' && profiles !== undefined) {
     if (profile.kind === 'unset') setProfile({ kind: 'selected', ref: defaultProfile });
     // Choose the control at the first catalog read. Once shown, keep it mounted on refresh.
-    if (!profilePicker) setProfilePicker({ control: profiles.length + 1 <= 4 ? 'radio' : 'select', shown: profiles.length > 0 });
+    if (!profilePicker) setProfilePicker({ control: profiles.length + 1 <= 4 ? 'radio' : 'select', shown: profiles.length > 0, initialRef: defaultProfile });
     else if (!profilePicker.shown && profiles.length > 0) setProfilePicker({ ...profilePicker, shown: true });
   }
   const engineProfileRef = profile.kind === 'unset' ? defaultProfile : profile.ref;
@@ -185,20 +187,24 @@ export function RequestRegister(props: ScreenProps & { fixedRound?: { id: string
       return deliver(() => create.run({ roundId, priority: Number(priority), immediate, ...(profile.kind === 'unset' ? {} : { engineProfileRef: ref }) }), ref);
     },
   });
+  const dirty = !!projectId || roundId !== (fixedRound?.id ?? 'none') || priority !== DEFAULT_PRIORITY || immediate
+    || (profilePicker !== null && engineProfileRef !== profilePicker.initialRef);
+  const noOpenProject = tx(requestsText.noOpenProject);
+  const registration = !locked && modelQ.trim() ? props.emptyModelSearchAction : undefined;
   const errorText = (code: string | undefined) => (code === 'projectRequired' || code === 'roundRequired' ? tx(formText[code]) : code);
   const chooseProject = (id: string) => { setProjectId(id); setRoundId('none'); clearError('projectId'); clearError('roundId'); };
-  return ui.drawer({ title: tx(requestsText.register), subtitle: tx(requestsText.registerSubtitle), requestClose: () => { if (!create.pending) onClose(); }, body: <form onKeyDown={ime.onKeyDown} onCompositionStart={ime.onCompositionStart} onCompositionEnd={ime.onCompositionEnd} className="grid gap-5 break-keep" onSubmit={handleSubmit({ projectId, roundId, engineProfileRef })}>
+  return ui.drawer({ dirty, title: tx(requestsText.register), subtitle: tx(requestsText.registerSubtitle), requestClose: () => { if (!create.pending) onClose(); }, body: <form onKeyDown={ime.onKeyDown} onCompositionStart={ime.onCompositionStart} onCompositionEnd={ime.onCompositionEnd} className="grid gap-5 break-keep" onSubmit={handleSubmit({ projectId, roundId, engineProfileRef })}>
     {fixedRound ? <FormField id="fixed-round" label={tx(requestsText.roundLabel)} required requiredMark="text" requiredText={tx(sharedText.requiredMark)} hint={tx(requestsText.fixedRoundHint(fixedRound.seq))}>{control => <Input {...control} inputSize="toolbar" disabled title={fixedRound.id} value={tx(projectText.roundSeq(fixedRound.seq))} />}</FormField> : <>
       {/* The model search is live: Enter has nothing to apply, so it never submits the request (IME Enter included). */}
       <div className="grid gap-2"><Label htmlFor="request-model">{tx(requestsText.modelSearch)}</Label><Input id="request-model" inputSize="toolbar" value={modelQ} disabled={locked} onKeyDown={e => { if (ime.isComposingEnter(e) || e.key === 'Enter') e.preventDefault(); }} onChange={e => { setModelQ(e.target.value); setModelPage(0); chooseProject(''); }} /></div>
-      <ReadView query={models}>{data => <><ChoiceField id="request-project" label={tx(requestsText.selectProject)} value={projectId || 'none'} disabled={locked} error={errorText(errors.projectId)} onChange={id => chooseProject(id === 'none' ? '' : id)} options={[[ 'none', tx(requestsText.selectOpenProject) ], ...data.rows.flatMap(m => m.project ? [[m.project.projectId, formatModelLabel(m.code, m.name)] as const] : [])]} /><Pager page={modelPage} total={data.total} onChange={page => { setModelPage(page); chooseProject(''); }} />{data.rows.every(m => !m.project) ? <p className="text-xs">{tx(requestsText.noOpenProject)}</p> : null}</>}</ReadView>
+      <ReadView query={models} empty={noOpenProject} emptyAction={registration}>{data => <><ChoiceField id="request-project" label={tx(requestsText.selectProject)} value={projectId || 'none'} disabled={locked} error={errorText(errors.projectId)} onChange={id => chooseProject(id === 'none' ? '' : id)} options={[[ 'none', tx(requestsText.selectOpenProject) ], ...data.rows.flatMap(m => m.project ? [[m.project.projectId, formatModelLabel(m.code, m.name)] as const] : [])]} /><Pager page={modelPage} total={data.total} onChange={page => { setModelPage(page); chooseProject(''); }} />{data.rows.every(m => !m.project) ? <ReadEmpty text={noOpenProject} action={data.total === 0 && data.rows.length === 0 ? registration : undefined} /> : null}</>}</ReadView>
       {projectId ? <ReadView query={rounds}>{data => {
         const openRounds = data.rows.filter(r => r.status === 'open');
         return <div className="grid gap-2">
           <ChoiceField id="request-round" label={tx(requestsText.roundLabel)} value={roundId} onChange={id => { setRoundId(id); clearError('roundId'); }} disabled={locked} error={errorText(errors.roundId)} options={[[ 'none', tx(requestsText.selectOpenRound) ], ...openRounds.map(r => [r.id, tx(projectText.roundSeq(r.seq))] as const)]} />
           {openRounds.length === 0 ? <div className="flex flex-wrap items-center gap-2 text-xs text-text-secondary">
             <span>{tx(requestsText.noOpenRound)}</span>
-            <Button type="button" variant="link" size="toolbar" onClick={() => { onClose(); navigate('project', projectId); }}>{tx(requestsText.openWorkspaceForLogs)}</Button>
+            <Button type="button" variant="link" size="toolbar" onClick={() => navigate('project', projectId)}>{tx(requestsText.openWorkspaceForLogs)}</Button>
           </div> : null}
         </div>;
       }}</ReadView> : null}
@@ -243,7 +249,7 @@ const REQUEST_COL_SIZE = {
   en: { priority: 124, attempts: 96, requester: 108 },
 } as const;
 
-export function RequestsScreen(props: ScreenProps & { fixedRound?: { id: string; seq: number }; register?: boolean; /** The screen's name from the host (the menu label); the package default when absent. */ title?: string }) {
+export function RequestsScreen(props: ScreenProps & { fixedRound?: { id: string; seq: number }; register?: boolean; emptyModelSearchAction?: ReactNode; /** The screen's name from the host (the menu label); the package default when absent. */ title?: string }) {
   const ids = useHostIds();
   const { lang, tx } = useHostText();
   const { api, ui, canRound, selection, setSelection, title } = props;

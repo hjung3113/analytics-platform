@@ -5,6 +5,7 @@ import { OutcomeView } from '@ap/components';
 import { Combobox, FieldLabel, Label, RadioGroup, RadioGroupItem } from '@ap/ui';
 import { handoffModelsEndpoint, handoffSoftwareEndpoint, type HandoffModel } from '../endpoints';
 import { EXPLORER_MESSAGES } from '../messages';
+import { MissingModelRegistration } from './MissingModelRegistration';
 import { useSourceRead } from './useSourceRead';
 
 export type HandoffOwner = { ownerKind: 'model' | 'software'; modelId: string; softwareId: string };
@@ -27,6 +28,8 @@ export function HandoffOwnerFields({ uid, value, onChange, disabled, errors }: {
   const models = useSourceRead(handoffModelsEndpoint, { q: search || null, page, pageSize: 20 });
   const answer = models.cancelled ? null : models.response;
   const data = answer?.outcome === 'ok' ? answer.data : null;
+  const noModels = answer?.outcome === 'empty' || (data?.total === 0 && data.rows.length === 0);
+  const emptyModelSearch = !disabled && !models.loading && search.trim() !== '' && noModels;
   const visibleOptions = answer?.outcome === 'forbidden' ? [] : options;
   useEffect(() => {
     if (!data) {
@@ -46,10 +49,11 @@ export function HandoffOwnerFields({ uid, value, onChange, disabled, errors }: {
       <div title={value.modelId && picked?.value !== value.modelId && !options.some(option => option.value === value.modelId) ? value.modelId : undefined}>
         <Combobox id={`${uid}-model`} aria-invalid={!!errors.model} aria-describedby={`${uid}-owner-hint${errors.model ? ` ${uid}-model-error` : ''}`} options={visibleOptions} getLabel={id => answer?.outcome !== 'forbidden' && picked?.value === id ? picked.label : shortId(id)} value={value.modelId || null} disabled={disabled} filterOptions={false}
           onChange={modelId => { setPicked(options.find(row => row.value === modelId) ?? null); onChange({ modelId, softwareId: '' }); }}
+          emptyContent={emptyModelSearch ? <MissingModelRegistration emptyText={t('noResults')} /> : undefined}
           onSearchChange={q => { setSearch(q); setPage(0); setOptions([]); }} placeholder={t('selectModelPlaceholder')} searchPlaceholder={t('searchModelPlaceholder')} listboxLabel={t('modelListAria')} emptyText={models.loading ? kt('loading') : t('noResults')} loading={models.loading} hasMore={hasMore} onLoadMore={() => setPage(n => n + 1)} moreLabel={t('loadMoreModels')} />
       </div>
       {errors.model && <p id={`${uid}-model-error`} className="text-xs text-text-danger-label">{errors.model}</p>}
-      {answer && answer.outcome !== 'ok' && <OutcomeView compact response={answer} onRetry={models.retry} emptyText={t('noResults')}>{() => null}</OutcomeView>}
+      {answer && answer.outcome !== 'ok' && !emptyModelSearch && <OutcomeView compact response={answer} onRetry={models.retry} emptyText={t('noResults')}>{() => null}</OutcomeView>}
       {value.ownerKind === 'software' && <SoftwarePicker key={value.modelId} id={`${uid}-software`} hintId={`${uid}-owner-hint`} error={errors.software} modelId={value.modelId} value={value.softwareId} disabled={disabled} onChange={softwareId => onChange({ softwareId })} />}
     </div>
     <p id={`${uid}-owner-hint`} className="text-xs text-text-muted">{t('ownerTargetHint')}</p>
