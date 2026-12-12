@@ -1211,15 +1211,17 @@ async function measureReasonLayout(reason: Locator, scope: Locator) {
       range.selectNodeContents(el);
       const renderedLineRects = Array.from(range.getClientRects()).filter(box => box.width > 0);
       const lineTops = new Set(renderedLineRects.map(box => Math.round(box.top)));
-      const textLinesByTop = new Map<number, { left: number; right: number }>();
+      const textLinesByTop = new Map<number, { top: number; bottom: number; left: number; right: number }>();
       for (const box of renderedLineRects) {
         const top = Math.round(box.top);
         const line = textLinesByTop.get(top);
         if (line) {
+          line.top = Math.min(line.top, box.top);
+          line.bottom = Math.max(line.bottom, box.bottom);
           line.left = Math.min(line.left, box.left);
           line.right = Math.max(line.right, box.right);
         } else {
-          textLinesByTop.set(top, { left: box.left, right: box.right });
+          textLinesByTop.set(top, { top: box.top, bottom: box.bottom, left: box.left, right: box.right });
         }
       }
 
@@ -1242,7 +1244,7 @@ async function measureReasonLayout(reason: Locator, scope: Locator) {
         lineCount: lineTops.size,
         textLines: [...textLinesByTop.entries()]
           .sort(([topA], [topB]) => topA - topB)
-          .map(([top, line]) => ({ top, ...line })),
+          .map(([, line]) => line),
         overlaps,
       };
     }, { container: scopeHandle, tolerance: LAYOUT_TOLERANCE_PX });
@@ -1263,7 +1265,11 @@ async function expectReadableReason(reason: Locator, scope: Locator) {
 function expectReasonTextAligned(layout: Awaited<ReturnType<typeof measureReasonLayout>>, alignment: 'start' | 'end') {
   expect(layout.textLines.length, 'reason text should wrap across multiple rendered lines').toBeGreaterThan(1);
   const expectedEdge = alignment === 'end' ? layout.rect.right : layout.rect.x;
-  for (const [index, line] of layout.textLines.entries()) {
+  expectReasonLinesAligned(layout.textLines, alignment, expectedEdge);
+}
+
+function expectReasonLinesAligned(textLines: Awaited<ReturnType<typeof measureReasonLayout>>['textLines'], alignment: 'start' | 'end', expectedEdge: number) {
+  for (const [index, line] of textLines.entries()) {
     const textEdge = alignment === 'end' ? line.right : line.left;
     expect(
       Math.abs(textEdge - expectedEdge),
@@ -1403,6 +1409,39 @@ test.describe('비활성·저장 사유가 버튼의 가로 위치를 바꾸지 
     expect(rect.bottom).toBeLessThanOrEqual(footerWithReason.y + footerWithReason.height + LAYOUT_TOLERANCE_PX);
     await evidence(page, testInfo, 'button-reason-right-aligned-with-reason');
 
+    await test.step('920px에서 사이드바와 VOC 등록 드로어를 열어도 검사 사유가 잘리지 않는다', async () => {
+      await page.setViewportSize({ width: 920, height: 900 });
+      const rail = page.getByRole('navigation', { name: '시스템 레일' });
+      const section = rail.locator('button[aria-current="true"][aria-expanded]');
+      if (await section.getAttribute('aria-expanded') === 'false') await section.click();
+      await expect(page.getByRole('button', { name: '사이드바 접기' })).toBeVisible();
+      await rail.getByRole('button', { name: 'VOC 등록', exact: true }).click();
+      const drawer = page.getByRole('complementary', { name: 'VOC 등록' });
+      await expect(drawer).toBeVisible();
+
+      await reason.scrollIntoViewIfNeeded();
+      const { textLines } = await measureReasonLayout(reason, footer);
+      const button = (await checkBtn.boundingBox())!;
+      const visibleMain = await page.getByRole('main').evaluate(el => {
+        const box = el.getBoundingClientRect();
+        const left = box.left + el.clientLeft;
+        const top = box.top + el.clientTop;
+        return { left, top, right: left + el.clientWidth, bottom: top + el.clientHeight };
+      });
+      expect(textLines.length).toBeGreaterThan(0);
+      for (const [index, line] of textLines.entries()) {
+        expect(line.left, `reason line ${index + 1} starts inside main`).toBeGreaterThanOrEqual(visibleMain.left - LAYOUT_TOLERANCE_PX);
+        expect(line.right, `reason line ${index + 1} ends inside main`).toBeLessThanOrEqual(visibleMain.right + LAYOUT_TOLERANCE_PX);
+        expect(line.top, `reason line ${index + 1} starts below the top of main`).toBeGreaterThanOrEqual(visibleMain.top - LAYOUT_TOLERANCE_PX);
+        expect(line.bottom, `reason line ${index + 1} ends above the bottom of main`).toBeLessThanOrEqual(visibleMain.bottom + LAYOUT_TOLERANCE_PX);
+      }
+      expectReasonLinesAligned(textLines, 'end', button.x + button.width);
+
+      await drawer.getByRole('button', { name: '닫기', exact: true }).click();
+      await expect(drawer).toBeHidden();
+      await page.setViewportSize({ width: 1440, height: 900 });
+    });
+
     await page.getByRole('button', { name: '새로 시작', exact: true }).click();
     await expect(checkBtn).toBeEnabled();
     await expect(reason).toHaveCount(0);
@@ -1497,7 +1536,8 @@ test.describe('비활성·저장 사유가 버튼의 가로 위치를 바꾸지 
     await expectReasonUnclipped(blockedReason);
     const submitBlocked = (await submitBtn.boundingBox())!;
     const cancelBlocked = (await cancelBtn.boundingBox())!;
-    const { rect } = await expectReadableReason(blockedReason, dialog);
+    const { rect, textLines } = await expectReadableReason(blockedReason, dialog);
+    expectReasonLinesAligned(textLines, 'end', submitBlocked.x + submitBlocked.width);
     expect(Math.abs(rect.right - (submitBlocked.x + submitBlocked.width))).toBeLessThanOrEqual(LAYOUT_TOLERANCE_PX);
     expect(rect.x).toBeLessThan(submitBlocked.x - LAYOUT_TOLERANCE_PX);
     await evidence(page, testInfo, 'form-surface-submit-readable-end-aligned');
@@ -1569,6 +1609,7 @@ test.describe('비활성·저장 사유가 버튼의 가로 위치를 바꾸지 
       expect(cancelPending).not.toBeNull();
       const shortReason = await measureReasonLayout(statusReason, dialog);
       expect(shortReason.lineCount).toBe(1);
+      expectReasonLinesAligned(shortReason.textLines, 'end', submitPending!.x + submitPending!.width);
       expect(Math.abs(shortReason.rect.width - submitPending!.width)).toBeLessThanOrEqual(LAYOUT_TOLERANCE_PX);
       expect(Math.abs(shortReason.rect.x - submitPending!.x)).toBeLessThanOrEqual(LAYOUT_TOLERANCE_PX);
       expect(shortReason.overlaps).toEqual([]);
