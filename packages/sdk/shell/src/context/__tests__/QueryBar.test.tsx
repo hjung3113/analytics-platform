@@ -274,7 +274,7 @@ it('merges consumer page diagnostics into the only Apply gate', async () => {
   const gate = screen.getByText('집계: 허용되지 않은 값').closest('[role]') as HTMLElement;
   expect(gate).toHaveAttribute('role', 'status');
   expect(screen.getByRole('region', { name: '조회 조건' })).toContainElement(gate);
-  expect(gate.parentElement).toHaveClass('px-3');
+  expect(gate.parentElement?.closest('.px-3')).toContainElement(gate);
 });
 
 it('allows an optional-Scope apply menu to commit without a Scope', async () => {
@@ -288,7 +288,7 @@ it('allows an optional-Scope apply menu to commit without a Scope', async () => 
   expect(window.location.search).toContain('from=');
   expect(window.location.search).not.toContain('scopeId');
 });
-function mountFirstEntry(autoApplyDefault: boolean) {
+function mountFirstEntry(autoApplyDefault: boolean, Bar = GlobalContextBar) {
   const menu = registry.menus[0];
   if (menu.module !== undefined) throw new Error('Expected a platform menu');
   const support = { menuId: menu.id, menuSchemaVersion: 1, contextKeys: ['time'] as const, pageKeys: [] };
@@ -305,12 +305,60 @@ function mountFirstEntry(autoApplyDefault: boolean) {
   function Page() {
     useSavedViewSupport(support);
     draft = useQueryDraft();
-    return <GlobalContextBar />;
+    return <Bar />;
   }
   window.history.replaceState(null, '', '/');
   render(<I18nProvider><PlatformProvider registry={chosen} adapter={testAdapter({ session: () => session })} savedViews={store}><Page /></PlatformProvider></I18nProvider>);
   return { release, lookup, period };
 }
+it('publishes the first diagnostic during automatic Apply into the already mounted status', async () => {
+  let addIssue!: () => void;
+  function Bar() {
+    const [issues, setIssues] = useState<QueryBarExtension['issues']>([]);
+    addIssue = () => setIssues([{ key: 'revision', label: 'Revision', reason: 'Choose a valid revision' }]);
+    return <QueryBarExtensionContext.Provider value={{ pageSummary: [], issues }}><GlobalContextBar /></QueryBarExtensionContext.Provider>;
+  }
+  const { lookup, release } = mountFirstEntry(true, Bar);
+  await waitFor(() => expect(lookup).toHaveBeenCalledTimes(1));
+  const apply = screen.getByRole('button', { name: '적용' });
+  const description = document.getElementById(apply.getAttribute('aria-describedby')!)!;
+  const applying = within(description).getByText('조건을 적용하고 있습니다.');
+  const region = within(description).getByRole('status');
+  expect(region).toBeEmptyDOMElement();
+  expect(applying).toBeVisible();
+  expect(applying.parentElement).toBe(region.parentElement);
+
+  act(() => addIssue());
+  expect(within(description).getByRole('status')).toBe(region);
+  expect(region).toHaveTextContent('Revision: Choose a valid revision');
+  expect(region).not.toHaveTextContent(applying.textContent!);
+  expect(apply).toHaveAccessibleDescription(expect.stringContaining('Revision: Choose a valid revision'));
+
+  await act(async () => release());
+  expect(within(description).getByRole('status')).toBe(region);
+  expect(region).toHaveTextContent('Revision: Choose a valid revision');
+});
+
+it('keeps a consumer commit diagnostic in the live list during and after Apply', async () => {
+  const reason = 'Revision: Choose a valid revision';
+  function Bar() {
+    return <QueryBarExtensionContext.Provider value={{ pageSummary: [], issues: [{ key: 'commit', label: 'Revision', reason: 'Choose a valid revision' }] }}><GlobalContextBar /></QueryBarExtensionContext.Provider>;
+  }
+  const { lookup, release } = mountFirstEntry(true, Bar);
+  await waitFor(() => expect(lookup).toHaveBeenCalledTimes(1));
+  const apply = screen.getByRole('button', { name: '적용' });
+  const description = document.getElementById(apply.getAttribute('aria-describedby')!)!;
+  const region = within(description).getByRole('status');
+  expect(within(region).getByText(reason)).toBeVisible();
+  expect(apply).toHaveAccessibleDescription(expect.stringContaining(reason));
+  expect(within(description).getByText('조건을 적용하고 있습니다.')).toBeVisible();
+
+  await act(async () => release());
+  expect(within(description).getByRole('status')).toBe(region);
+  expect(within(region).getByText(reason)).toBeVisible();
+  expect(within(description).queryByText('조건을 적용하고 있습니다.')).toBeNull();
+});
+
 it('announces automatic Apply only after a required Scope is chosen', async () => {
   const chosen = createRegistry({ spaces: registry.spaces, groups: registry.groups,
     menus: registry.menus.map(menu => ({ ...menu, query: { mode: 'apply' as const, autoApplyDefault: true } })),

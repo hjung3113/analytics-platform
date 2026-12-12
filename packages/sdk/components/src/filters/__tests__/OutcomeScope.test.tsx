@@ -6,6 +6,7 @@ import { memoryStorage } from '@ap/kernel/testing';
 import type { ApiResponse, Assessment } from '@ap/contracts';
 import { OutcomeBanners, OutcomeScope, useSharedOutcome } from '../OutcomeScope';
 import { OutcomeView, QueryView, StateMessage } from '../../StateView';
+import { trustInstantText, type TrustFooterText } from '../../state/trustFormat';
 import { DetailDrawer } from '../../drawer/DetailDrawer';
 import { DetailPanelSlotProvider, useDetailPanelSlotHost } from '@ap/ui';
 import { useI18n } from '@ap/kernel';
@@ -29,12 +30,12 @@ function textWithoutDetail(node: HTMLElement) {
 }
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
-function WorkspacePanel({ q, name }: { q: QueryState<unknown>; name: string }) {
+function WorkspacePanel({ q, name, footerTrust }: { q: QueryState<unknown>; name: string; footerTrust?: () => TrustFooterText }) {
   const head = useWorkspaceQuerySlot(name, 'signal');
   return <InWorkspacePanelProvider value>
     <div ref={head} />
     <DockChartPaneId.Provider value={name}>
-      <QueryView query={q} panel={{ title: name, kind: 'chart', height: 100 }}>{() => <p>Previous data</p>}</QueryView>
+      <QueryView query={q} panel={{ title: name, kind: 'chart', height: 100, footerTrust }}>{() => <p>Previous data</p>}</QueryView>
     </DockChartPaneId.Provider>
   </InWorkspacePanelProvider>;
 }
@@ -86,12 +87,22 @@ it('shows the grouped cause beside retained data and names its details trigger a
   expect(screen.getByRole('dialog', { name: notice })).toBeVisible();
 });
 
-it.each(['workspace', 'page-flow'] as const)('puts a retained grouped failure cause at the start of the Trust footer without adding a body element (%s)', mode => {
+it.each([
+  ['workspace', 'ko', '불러오지 못함(집계 불가)', '데이터 신뢰'],
+  ['workspace', 'en', 'Could not load (cannot aggregate)', 'Data trust'],
+  ['page-flow', 'ko', '불러오지 못함(집계 불가)', '데이터 신뢰'],
+  ['page-flow', 'en', 'Could not load (cannot aggregate)', 'Data trust'],
+] as const)('uses the existing footer for the whole retained cause and moves source details into Trust (%s, %s)', (mode, lang, notice, trustName) => {
+  const storage = memoryStorage();
+  storage.setItem('platform:lang', lang);
+  vi.stubGlobal('localStorage', storage);
   const trust = { source: 'mart.productivity_hourly', updatedAt: '2026-09-26T00:02:00Z', dataThrough: '2026-09-26T08:00:00+09:00', coverage: 0.987, provisional: false };
+  const workspaceTrust = { source: 'panel-source', updated: 'panel-updated', coverage: 'panel-coverage' };
+  const expectedSource = mode === 'workspace' ? workspaceTrust.source : trust.source;
   const okResponse: ApiResponse<unknown> = { ...response('ok'), data: 'Previous data', trust };
   const renderPanel = (q: QueryState<unknown>) => <Page compact><WorkspaceQueryHeads>
     {mode === 'workspace'
-      ? <WorkspacePanel q={q} name="Trend" />
+      ? <WorkspacePanel q={q} name="Trend" footerTrust={() => workspaceTrust} />
       : <QueryView query={q} panel={{ title: 'Trend', kind: 'chart', height: 100 }}>{() => <p>Previous data</p>}</QueryView>}
     <Widget q={q} name="Heatmap" />
   </WorkspaceQueryHeads></Page>;
@@ -100,9 +111,10 @@ it.each(['workspace', 'page-flow'] as const)('puts a retained grouped failure ca
   const body = regionEl.querySelector('[aria-busy]')!;
   const footer = regionEl.querySelector('footer')!;
   const baselineChildren = body.children.length;
-  expect(footer).not.toHaveTextContent('불러오지 못함');
+  expect(footer.firstElementChild).toHaveClass('truncate');
+  expect(footer.firstElementChild).toHaveTextContent(expectedSource);
+  const baselineFooter = footer.innerHTML;
 
-  const notice = '불러오지 못함(집계 불가)';
   const failed = { ...query(response('error', 'time_domain_unverified')),
     previousResult: { response: okResponse, completedAt: Date.now() } };
   rerender(renderPanel(failed));
@@ -111,18 +123,33 @@ it.each(['workspace', 'page-flow'] as const)('puts a retained grouped failure ca
   expect(footer).toHaveClass('h-8');
   const cause = within(footer).getByText(notice, { exact: true });
   expect(cause).toBeVisible();
-  expect(cause).toHaveClass('shrink-0');
-  expect(cause.nextElementSibling).toHaveClass('truncate');
-  expect(cause.nextElementSibling).toHaveTextContent('mart.productivity_hourly');
+  expect(cause.parentElement).toBe(footer);
+  expect(cause).toHaveClass('whitespace-normal', 'leading-4', 'wrap-anywhere');
+  expect(footer).not.toHaveTextContent(/panel-source|panel-updated|panel-coverage|mart\.productivity_hourly|98\.7%/);
   expect(cause.closest('[aria-live], [role="status"], [role="alert"], [role="log"]')).toBeNull();
   fireEvent.click(screen.getByRole('button', { name: notice }));
   expect(screen.getByRole('dialog', { name: notice })).toBeVisible();
+  fireEvent.keyDown(document, { key: 'Escape' });
+
+  const trustTrigger = within(regionEl).getByRole('button', { name: trustName });
+  expect(trustTrigger.closest(mode === 'workspace' ? 'footer' : 'header')).not.toBeNull();
+  expect(trustTrigger.querySelector('[data-trust-short]')).toBeNull();
+  fireEvent.click(trustTrigger);
+  const details = within(screen.getByRole('dialog'));
+  expect(details.getByText(expectedSource)).toBeVisible();
+  expect(details.getByText(mode === 'workspace' ? workspaceTrust.updated : trustInstantText(trust.updatedAt, lang, 'minute'))).toBeVisible();
+  expect(details.getByText(mode === 'workspace' ? workspaceTrust.coverage : '98.7%')).toBeVisible();
+  fireEvent.keyDown(document, { key: 'Escape' });
 
   const generic = { ...query(response('error', 'Unavailable')),
     previousResult: { response: okResponse, completedAt: Date.now() } };
   rerender(renderPanel(generic));
   expect(body.children).toHaveLength(baselineChildren);
-  expect(footer).not.toHaveTextContent('불러오지 못함');
+  expect(footer).not.toHaveTextContent(notice);
+  expect(footer.firstElementChild).toHaveClass('truncate');
+  expect(footer.firstElementChild).toHaveTextContent(expectedSource);
+  rerender(renderPanel(query(okResponse)));
+  expect(footer.innerHTML).toBe(baselineFooter);
 });
 
 it.each([

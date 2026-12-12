@@ -108,6 +108,8 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
   const [touched, setTouched] = useState(false);
   const [previousWorkspace, setPreviousWorkspace] = useState(workspace);
   const { host: editorHost, adopt: adoptEditor } = useMovableHost({ enabled: !board, className: 'contents' });
+  // Keep the live region mounted when Apply folds the editor or the editor moves between surfaces.
+  const { host: diagnosticsHost, adopt: adoptDiagnostics } = useMovableHost({ enabled: true, className: 'contents' });
   const [ownedEvents] = useState(() => new WeakSet<Event>());
   const focusPin = useRef(false);
   const collapsed = useRef(false); // Close autofocus runs after the surface unmounts.
@@ -240,15 +242,16 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
   const cap = route.menu.context;
   // A chosen custom group the query will refuse (ADR-0164): resolved here, where it outlives the folding editor, and said with the other reasons before Apply.
   const groups = useCustomGroupOptions({ scopeId: g.scopeId, selectedGroupIds: g.condition?.[CUSTOM_GROUP_AXIS] ?? NO_GROUPS, canEditCondition: cap.condition === 'apply' });
+  const applyingReason = isQueryApplying(platform) ? m('queryApplying') : null;
   const reasons = missing.map(item => ({ key: item.key, reason: item.key === 'customGroupMembershipBasis' ? m('customGroupCurrentOnly') : queryMissingSentence(lang, item.label) }));
   if (route.menu.requiresScope && (scope.status !== 'valid' || scope.validatedFor !== session)) reasons.push({ key: 'scope', reason: m('queryScopeRequired') });
-  if (isQueryApplying(platform)) reasons.push({ key: 'commit', reason: m('queryApplying') });
   const periodInputInvalid = invalidDates?.source === source;
   if (periodInputInvalid) reasons.push({ key: 'period-input', reason: m('queryInvalidPeriodInput') });
   if (editError) reasons.push({ key: 'edit', reason: editError });
   for (const issue of extension?.issues ?? []) reasons.push({ key: issue.key, reason: `${issue.label}: ${issue.reason}` });
   for (const group of groups.blocked) reasons.push({ key: `customGroup:${group.id}`, reason: m('customGroupBlockedNote', { id: group.id, reason: group.reason }) });
-  if (!canApply && !reasons.length) reasons.push({ key: 'validation', reason: m('queryValidationError') });
+  if (!canApply && !reasons.length && !applyingReason) reasons.push({ key: 'validation', reason: m('queryValidationError') });
+  const hasIssues = Boolean(applyingReason) || reasons.length > 0;
   const reasonId = `${id}-reasons`;
   const summaryOptions = { lang, axes: equipmentAxes, context: cap, pageSummary: extension?.pageSummary };
   // The seeded default period is not a change (#913) but is not applied either: until Apply the summary still reads as the draft.
@@ -293,18 +296,18 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
   const applied = formatQuerySummary(global, { ...summaryOptions, pageSummary: extension?.appliedPageSummary, preset: summaryPreset(conditionPreset, 'applied') });
   const foldedSummary = editing ? summary : applied;
   const invalid = (key: string) => missing.some(item => item.key === key);
-  const liveReasons = reasons.filter(r => r.key !== 'commit');
-  const applyingReason = reasons.find(r => r.key === 'commit');
-  const liveReasonNodes = liveReasons.map(r => conditionEditorKeys.includes(r.key)
+  const liveReasonNodes = reasons.map(r => (!workspace || expanded) && conditionEditorKeys.includes(r.key)
     ? <Button key={r.key} type="button" variant="outline" size="toolbar" onClick={event => requestEditor({ key: r.key, opener: event.currentTarget })}>{r.reason}</Button>
     : <p key={r.key}>{r.reason}</p>);
-  const alertRole = applyingReason ? undefined : 'status';
-  const issueBody = applyingReason
-    ? <>{liveReasons.length > 0 && <div role="status" className="flex flex-wrap items-center gap-1">{liveReasonNodes}</div>}<p>{applyingReason.reason}</p></>
-    : liveReasonNodes;
-  const issues = reasons.length
-    ? <Alert id={reasonId} role={alertRole}><AlertDescription><div className="flex flex-wrap items-center gap-1 break-keep">{issueBody}</div></AlertDescription></Alert>
-    : <span id={reasonId} className="sr-only" />;
+  const diagnostics = diagnosticsHost && createPortal(
+    <Alert id={reasonId} role={undefined} className={hasIssues ? undefined : 'contents'}>
+      <AlertDescription>
+        <div className="flex flex-wrap items-center gap-1 break-keep">
+          <div role="status" className="flex flex-wrap items-center gap-1 empty:absolute">{liveReasonNodes}</div>
+          {applyingReason && <p>{applyingReason}</p>}
+        </div>
+      </AlertDescription>
+    </Alert>, diagnosticsHost);
   const revertDraft = () => { revert(); setInvalidDates(null); setEditError(null); };
   const resetDraft = () => { reset(); setInvalidDates(null); setEditError(null); };
   const draftStatus = changes > 0 ? <span className="text-xs text-text-secondary">{m('queryUnappliedChanges', { count: changes })}</span>
@@ -312,7 +315,7 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
   const applyAction = <>
     <TooltipProvider delayDuration={200}><Tooltip><TooltipTrigger asChild>
       <span className={extension?.applyHint !== undefined ? 'inline-flex cursor-not-allowed opacity-50' : 'inline-flex'}>
-        <Button type="button" size="toolbar" disabled={pendingDefault || (extension?.applyHint === undefined && (!canApply || reasons.length > 0))} aria-disabled={extension?.applyHint !== undefined ? true : undefined}
+        <Button type="button" size="toolbar" disabled={pendingDefault || (extension?.applyHint === undefined && (!canApply || hasIssues))} aria-disabled={extension?.applyHint !== undefined ? true : undefined}
           aria-describedby={extension?.applyHint === undefined ? reasonId : `${reasonId} ${reasonId}-apply-hint`} onClick={event => {
             if (extension?.applyHint !== undefined) return;
             focusedApply.current = document.activeElement === event.currentTarget ? event.currentTarget : null;
@@ -415,7 +418,7 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
       </span>)}
       {!hasFields && editorPin}
     </div>}
-    {board && <><p className="text-xs [overflow-wrap:anywhere]">{m('queryEditingConditions')} · {summary}</p><p className="text-xs [overflow-wrap:anywhere]">{m('queryAppliedConditions')} · {applied}</p>{actions}{issues}<Button type="button" variant="ghost" size="toolbar" onClick={() => toggle(false)}>{t('close')}</Button></>}
+    {board && <><p className="text-xs [overflow-wrap:anywhere]">{m('queryEditingConditions')} · {summary}</p><p className="text-xs [overflow-wrap:anywhere]">{m('queryAppliedConditions')} · {applied}</p>{actions}<div ref={adoptDiagnostics} className="contents" /><Button type="button" variant="ghost" size="toolbar" onClick={() => toggle(false)}>{t('close')}</Button></>}
   </div>;
   const editorPortal = editorHost && expanded ? createPortal(content, editorHost, 'editor') : null;
   const toolPortals = <>
@@ -423,11 +426,12 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
     <QueryBarTools.Provider key="view" value={builtInView ? tools : null}>{stableView.portal}</QueryBarTools.Provider>
   </>;
   // The editor and tool hosts move separately in the DOM. Their portals share one React capture boundary.
-  const editorPortals = board ? toolPortals : <div key="editor-portals" className="contents"
+  const editorPortals = board ? <>{toolPortals}{diagnostics}</> : <div key="editor-portals" className="contents"
     onFocusCapture={expanded ? recordInteraction : undefined} onPointerDownCapture={expanded ? recordInteraction : undefined}
     onKeyDown={event => { if (inlineEditor.current) closeInlineOnEscape(event, inlineEditor.current); }}>
     {editorPortal}
     {toolPortals}
+    {diagnostics}
   </div>;
   const trigger = <Button ref={disclosure} type="button" variant="secondary" size="toolbar" aria-label={expanded ? m('queryCollapseConditions') : m('queryExpandConditions')} aria-expanded={expanded} aria-controls={`${id}-editor`} onClick={board ? undefined : () => toggle(!expanded)}>{expanded ? <ChevronUp aria-hidden className="size-4" /> : <ChevronDown aria-hidden className="size-4" />}{label?.visible ?? m('queryConditionsTitle')}</Button>;
   if (workspace) {
@@ -454,7 +458,7 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
     };
     const editorBody = <>
       <div ref={adoptEditor} className="contents" />
-      {issues}
+      <div ref={adoptDiagnostics} className="contents" />
       {actions}
     </>;
     return <>
@@ -506,7 +510,7 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
         </Popover>
       </section>
       <div ref={setPagePinTarget} className="empty:hidden" />
-      {!expanded && <span id={reasonId} className="sr-only">{reasons.map(reason => reason.reason).join(' · ')}</span>}
+      {!expanded && <div ref={adoptDiagnostics} className={applyingReason ? `${inset} pb-2` : 'sr-only'} />}
       {inline && expanded && <section ref={inlineEditor} role="region" aria-label={region} id={editorId}
         data-context-editor-pinned={pinned ? '' : undefined} data-context-editor-retained={pinned ? undefined : ''}
         className={`border-b border-border-chrome bg-surface-band py-2 ${inset}`} onKeyDown={closeInlineOnEscape}>{editorBody}</section>}
@@ -532,7 +536,7 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
     </div>
     {!board && !expanded && <WorkspaceQueryBarRow />}
     {!board && expanded && <div ref={adoptEditor} className="contents" />}
-    {(!board || !expanded) && <div className={reasons.length ? `${inset} pb-2` : undefined}>{issues}</div>}
+    {(!board || !expanded) && <div ref={adoptDiagnostics} className={hasIssues ? `${inset} pb-2` : undefined} />}
     {!board && expanded && <div className={`${inset} pb-3`}>{actions}</div>}
   </section>
     {editorPortals}

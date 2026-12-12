@@ -12,7 +12,7 @@ import { COMPONENTS_MESSAGES } from '../messages';
 import { PanelBadge } from '../workspace/PanelBadge';
 import { DeclaredQueryPanelContext, QueryPanelContentContext, useInQueryPanel, useInWorkspacePanel, WorkspacePanelVisibleContext } from '../workspace/panelContext';
 import { usePublishWorkspaceQueryOverflow, useWorkspaceQueryHead, type QueryMenuItem } from '../workspace/WorkspaceQueryHeads';
-import { DataTrustIndicator } from './DataTrustIndicator';
+import { DataTrustIndicatorContent } from './DataTrustIndicator';
 import { emptyCauses, emptyOutcomeText } from './emptyCause';
 import { useOutcomeRecovery } from './OutcomeActions';
 import { useElementSize } from './useElementSize';
@@ -238,14 +238,17 @@ export function QueryPanel<T>({ query, panel, children, fallback, emptyAction, r
   const footerTrust = workspace ? shownTrust : trust;
   const source = footerTrust?.source ?? result?.trust?.source ?? response?.trust?.source ?? '—';
   const visibleError = !loading && !query.cancelled ? error : null;
-  const retainedCause = prior && visibleError && hasFailureCause ? failureNotice : null;
-  const dataTrust = <DataTrustIndicator summary query={query} />;
-  const footer = <footer className={cn('flex h-8 items-center border-t border-border-subtle px-4 text-tiny text-text-muted', workspace && 'shrink-0 justify-between gap-2')}>
-    <span className="flex min-w-0 items-center gap-1 overflow-hidden">
-      {retainedCause && <span className="shrink-0 whitespace-nowrap text-text-secondary">{retainedCause}</span>}
-      <span className="min-w-0 truncate">{retainedCause && '· '}{t('source')} <span className="t-mono">{source}</span>
-        {footerTrust && <> · {t('updated')} {footerTrust.updated} · {t('coverage')} {footerTrust.coverage}</>}</span>
-    </span>
+  const retainedFailure = prior && visibleError && hasFailureCause ? prior : null;
+  const retainedFooter = workspace && panel.footerTrust ? shownTrust ?? { source } : { source };
+  const dataTrust = retainedFailure
+    ? <DataTrustIndicatorContent compact hideProvisional className="h-7 min-h-0 shrink-0 gap-1 px-1" retainedFooter={retainedFooter}
+        trust={retainedFailure.response.trust} assessments={retainedFailure.response.assessments} />
+    : <DataTrustIndicatorContent summary query={query} />;
+  const footer = <footer className={cn('flex h-8 items-center border-t border-border-subtle px-4 text-tiny text-text-muted', workspace && 'shrink-0 justify-between gap-2', retainedFailure && 'px-2')}>
+    {retainedFailure
+      ? <span className="min-w-0 flex-1 wrap-anywhere leading-4 whitespace-normal text-text-secondary">{failureNotice}</span>
+      : <span className="truncate">{t('source')} <span className="t-mono">{source}</span>
+        {footerTrust && <> · {t('updated')} {footerTrust.updated} · {t('coverage')} {footerTrust.coverage}</>}</span>}
     {workspace && dataTrust}
   </footer>;
   const trustUpdated = prior && trustInstantText(prior.response.trust?.updatedAt, lang);
