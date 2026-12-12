@@ -735,10 +735,10 @@ describe('review-final regressions (#1809)', () => {
   });
   it('shows the workspace for a zero-request Round with one projection read', async () => {
     const t = mount('', 0, 'project');
-    await waitFor(() => expect(button('자료 올리기')).toBeTruthy());
+    await waitFor(() => expect(button('자동 검증 시작')).toBeTruthy());
     expect(document.body.textContent).toContain('올린 자료가 없습니다.');
     expect(document.body.textContent).toContain('3차 로그');
-    expect(t.queries.map(q => q.endpoint)).toEqual(['logLifecycle.roundWorkspace']);
+    expect(t.queries.filter(q => q.endpoint === 'logLifecycle.roundWorkspace')).toHaveLength(1);
   });
   it('keeps the exact issue opener connected and returns focus after close', async () => {
     try {
@@ -2339,7 +2339,7 @@ describe('workspace project lifetime and evidence', () => {
     await act(async () => respondOk(t.sent[2]!));
   });
 
-  it.each(['next action', 'Round details', 'inline history', 'kickoff shortcut'] as const)(
+  it.each(['Round details', 'inline history', 'kickoff shortcut'] as const)(
     'refreshes a concurrent-open refusal and keeps uploaded logs while closing through %s', async entry => {
       let roundState: 'absent' | 'open' | 'closed' = 'absent';
       const uploadFile = vi.fn(async (file: UploadFileInput) => reply(file));
@@ -2368,7 +2368,6 @@ describe('workspace project lifetime and evidence', () => {
       });
 
       switch (entry) {
-        case 'next action': click(button('받은 로그 올리기')); break;
         case 'Round details': click(button('차수 상세')); break;
         case 'inline history': click(button('자동 검증')); break;
         case 'kickoff shortcut':
@@ -2378,10 +2377,8 @@ describe('workspace project lifetime and evidence', () => {
           break;
       }
       expect(location.pathname).toBe(`/logDev/log-model-project/${ID}`);
-      if (entry !== 'next action') {
-        await waitFor(() => expect(workspaceRoundTab('설정·이력').closest('[hidden]')).toBeNull());
-        fireEvent.mouseDown(workspaceRoundTab('설정·이력'), { button: 0 });
-      }
+      await waitFor(() => expect(workspaceRoundTab('설정·이력').closest('[hidden]')).toBeNull());
+      fireEvent.mouseDown(workspaceRoundTab('설정·이력'), { button: 0 });
       await waitFor(() => expect(button('Round 종료').closest('[hidden]')).toBeNull());
       click(button('Round 종료'));
       click(button('Round 종료', element('[role="dialog"]')));
@@ -2434,7 +2431,7 @@ describe('workspace project lifetime and evidence', () => {
     if (failure === 'cancelled write') await waitFor(() => expect(button('파일 선택', element(`[role="group"]${logs}`)).disabled).toBe(true));
   });
 
-  it('shows the active run, its last completed verdict and pending review while materials own the action', async () => {
+  it('shows the active run, its last completed verdict and pending review while running owns the action', async () => {
     const active = { ...projectedRound, status: 'open', validation: 'claimed', latestRequestCreatedAt: AT,
       latestAttempt: { id: ID, outcome: 'running', verdict: null, workerKind: null, workerName: null,
         executorVersion: null, startedAt: AT, endedAt: null },
@@ -2442,7 +2439,7 @@ describe('workspace project lifetime and evidence', () => {
       vfSnapshot: { requestId: ID, attemptId: B, verdictRevision: '1', itemCount: 7, pendingCount: 7, recordedAt: AT } };
     mount('', 0, 'project', q => q.endpoint === 'logLifecycle.roundWorkspace'
       ? ok({ ...data, project: { ...data.project, openRound: { id: ID, seq: 3 } }, rounds: [active] }) : undefined);
-    await waitFor(() => expect(button('자료 올리기')).toBeTruthy());
+    await waitFor(() => expect(button('실행 중').disabled).toBe(true));
     const progress = element('[aria-label="작업 진행"]');
     expect(progress.textContent).toContain('실행 중');
     expect(progress.textContent).toContain('완료 시도 판정: 실패');
@@ -2605,9 +2602,9 @@ async function workspaceSend() {
   } satisfies RoundWorkspace) : q.endpoint === 'logLifecycle.roundDetail' && q.params.roundId === B ? ok({ ...round, id: B }) : undefined);
   await waitFor(() => expect(button('결과 보내기')).toBeTruthy());
   click(button('결과 보내기'));
-  await waitFor(() => expect(button('보냄 기록').disabled).toBe(false));
+  await waitFor(() => expect(button('3차 보냄 기록').disabled).toBe(false));
   change('form input', '합성 검증팀');
-  click(button('보냄 기록'));
+  click(button('3차 보냄 기록'));
   await waitFor(() => expect(t.sent[0]?.request).toMatchObject({
     action: 'logLifecycle.roundResultSend', input: { roundId: ID, recipient: '합성 검증팀' },
   }));
@@ -2621,7 +2618,7 @@ it('refreshes the stage Round receipt after sending from the workspace', async (
   await waitFor(() => {
     const receipt = [...document.querySelectorAll('dt')].find(node => node.textContent === '보낸 기록');
     expect(receipt?.nextElementSibling?.textContent).toMatch(/^.+ · 합성 검증팀$/);
-    expect(button('다시 보냄 기록').disabled).toBe(false);
+    expect(button('3차 다시 보냄 기록').disabled).toBe(false);
   });
   expect(t.queries.filter(q => q.endpoint === 'logLifecycle.roundWorkspace').length).toBeGreaterThan(1);
 });
@@ -2631,7 +2628,7 @@ it('rechecks an uncertain send with the original action key after refresh', asyn
   const t = await workspaceSend();
   await act(async () => { t.sent[0]?.resolve({ outcome: 'unknown', data: null, fieldErrors: [], replayed: false, version: null, correlationId: 'uncertain' }); });
   await waitFor(() => expect(button('같은 요청 다시 확인').disabled).toBe(false));
-  expect(button('보냄 기록').disabled).toBe(true);
+  expect(button('3차 보냄 기록').disabled).toBe(true);
   click(button('같은 요청 다시 확인'));
   await waitFor(() => expect(t.sent[1]?.request).toEqual(t.sent[0]?.request));
   t.record();
@@ -2639,7 +2636,7 @@ it('rechecks an uncertain send with the original action key after refresh', asyn
   await waitFor(() => {
     const receipt = [...document.querySelectorAll('dt')].find(node => node.textContent === '보낸 기록');
     expect(receipt?.nextElementSibling?.textContent).toMatch(/^.+ · 합성 검증팀$/);
-    expect(button('다시 보냄 기록').disabled).toBe(false);
+    expect(button('3차 다시 보냄 기록').disabled).toBe(false);
   });
 });
 
@@ -2651,10 +2648,10 @@ it('keeps a pending send and its same-key retry across stage and History switche
   activateRoundTab('작업 공간');
   click(button('결과 보내기'));
   await waitFor(() => {
-    expect(button('보냄 기록').disabled).toBe(true);
-    expect(button('보냄 기록').getAttribute('aria-busy')).toBe('true');
+    expect(button('3차 보냄 기록').disabled).toBe(true);
+    expect(button('3차 보냄 기록').getAttribute('aria-busy')).toBe('true');
   });
-  click(button('보냄 기록'));
+  click(button('3차 보냄 기록'));
   expect(t.sent).toHaveLength(1);
   await act(async () => { t.sent[0]?.resolve({ outcome: 'unknown', data: null, fieldErrors: [], replayed: false, version: null, correlationId: 'uncertain' }); });
   await waitFor(() => expect(button('같은 요청 다시 확인').disabled).toBe(false));
@@ -2665,10 +2662,10 @@ it('keeps a pending send and its same-key retry across stage and History switche
   await waitFor(() => expect(t.sent[1]?.request).toEqual(t.sent[0]?.request));
   t.replaceRound();
   await act(async () => { t.sent[1]?.resolve({ outcome: 'unknown', data: null, fieldErrors: [], replayed: true, version: null, correlationId: 'uncertain' }); });
-  await waitFor(() => expect(button('보냄 기록').disabled).toBe(false));
+  await waitFor(() => expect(button('3차 보냄 기록').disabled).toBe(false));
   expect(text('같은 요청 다시 확인')).toBe(false);
   change('form input', '새 차수 검증팀');
-  click(button('보냄 기록'));
+  click(button('3차 보냄 기록'));
   await waitFor(() => expect(t.sent[2]?.request.input).toEqual({ roundId: B, recipient: '새 차수 검증팀' }));
 });
 

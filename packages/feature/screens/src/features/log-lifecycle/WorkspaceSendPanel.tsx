@@ -79,7 +79,7 @@ export function WorkspaceSendPanel({ api, round, project, canRound, slots, forma
       : <p role="alert">{tx(text.noRound)}</p>}</ReadView>}
     {showSummary && !reviewComplete && !resultSent && !cancelled && <p className="text-xs text-text-secondary">{tx(text.sendNeedsReview)}</p>}
     {slots?.sendForm(round.id, disabledReason || cancelled, reasonId,
-      { sent: tx(text.sent), submit: tx(resultSent ? text.recordSendAgain : text.recordSend) }, !showSummary)}
+      { sent: tx(text.sent), submit: tx(projectText.roundAction(round.seq, resultSent ? text.recordSendAgain : text.recordSend)) }, !showSummary)}
     {showSummary && <div className="flex flex-wrap items-start gap-2">
       {slots && <Button variant="secondary" size="toolbar" disabled={!!disabledReason || exporting} aria-describedby={disabledReason ? reasonId : undefined}
         onClick={() => void download()}>{tx(text.xlsx)}</Button>}

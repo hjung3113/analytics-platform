@@ -245,6 +245,7 @@ export const workspaceText = {
     ko: `${seq}차가 등록 단계로 열려 있습니다. Gate 결정은 Gate 권한이 있는 담당자가 진행합니다.`,
     en: `Round ${seq} is already open in Registered. Someone with Gate permission decides the Gate.`,
   }),
+  returnToRound: (seq: number): HostText => ({ ko: `${seq}차로 돌아가기`, en: `Back to Round ${seq}` }),
   openRound: (seq: number): HostText => ({ ko: `${seq}차 열기`, en: `Open Round ${seq}` }),
   openRoundGate: (seq: number): HostText => ({ ko: `${seq}차 Gate 열기`, en: `Open Round ${seq} Gate` }),
 } as const;
@@ -254,6 +255,7 @@ export const projectText = {
   modelSummary: { ko: '모델 요약', en: 'Model summary' }, model: { ko: '모델', en: 'Model' },
   materials: { ko: '자료', en: 'Materials' }, receivedLogs: { ko: '받은 로그', en: 'Received logs' },
   roundResults: { ko: '차수 상세', en: 'Round details' },
+  roundAction: (seq: number, action: HostText): HostText => ({ ko: `${seq}차 ${action.ko}`, en: `Round ${seq} · ${action.en}` }),
   roundSeq: (seq: number): HostText => ({ ko: `${seq}차`, en: `Round ${seq}` }),
   project: { ko: '개발 건', en: 'Development project' }, unknownModel: { ko: '모델 확인 불가', en: 'Model unavailable' },
   roundOpen: { ko: 'Round 열기', en: 'Open Round' }, projectUpdate: { ko: '개발 건 수정', en: 'Update project' }, cancel: { ko: '개발 건 취소', en: 'Cancel project' }, reopen: { ko: '개발 건 재개', en: 'Reopen project' }, profile: { ko: '모델·SW 프로파일', en: 'Model · SW profile' },
