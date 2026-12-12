@@ -21,20 +21,30 @@
 //      outside these runtime allowances under dependencies, peerDependencies or optionalDependencies.
 //      One lint-only exception (#1102): the exact root `eslint.config.js` of a package whose lint runs on ESLint may import
 //      exactly `@ap/eslint-config` (a devDependency). Runtime files, nested lookalikes, subpaths and other `@ap/*` stay denied.
-//  12. Non-test source in apps/platform-api/src/modules/<A>/** importing modules/<B>/** (A != B) must land on an approved
-//      surface (APPROVED_SURFACE_FILES below; docs/02-domain-module-boundaries.md «Approved cross-module surfaces»).
+//  12. Non-test source in apps/platform-api/src/modules/<A>/** importing modules/<B>/** (A != B) must land on an entry
+//      explicitly listed in check-boundaries.surfaces.json (each entry = module-relative target without extension +
+//      one-line reason, plus optional `typeOnly: true`; docs/02-domain-module-boundaries.md «Approved cross-module
+//      surfaces»). File names and `core/*` do not auto-approve anything. A bare module-directory import resolves to
+//      `<module>/index` and is approved only if that entry is listed. A stale surface entry (target file missing on
+//      disk, or not imported by any other module) fails the check.
 //      Existing off-surface pairs are frozen in check-boundaries.baseline.json (exact `importing file -> target file`
 //      pairs). A pair not in the baseline fails; a baseline pair that no longer exists also fails, so the baseline only
 //      shrinks. `--shrink-baseline` rewrites the file with the stale pairs removed (never adds); `--init-baseline`
 //      writes it once when it does not exist yet. Growth is checked against the merge-base's baseline file (see
 //      checkBaselineGrowth): a pair the branch adds, or a baseline file the merge-base has and the tree lacks, fails
 //      unless a commit in <merge-base>..HEAD carries `Boundary-Baseline-Growth: #<issue> <reason>`.
-//      Documented seams (entity-links/provider-types, */recovery-read, and dashboard/recorder for type-only imports)
-//      are approved surfaces, not baseline pairs.
 
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
+import {
+  existsSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs';
 import { basename, dirname, join, relative, resolve, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 import ts from 'typescript';
 
@@ -476,35 +486,22 @@ for (const rule of RULES) {
   }
 }
 
-// Rule 12: approved cross-module surfaces, as docs/02-domain-module-boundaries.md «Approved cross-module surfaces» and
-// docs/00-architecture.md «Dependency Direction» name them. Module-root file names (extension-less):
-const APPROVED_SURFACE_NAMES = new Set([
-  'recovery-read', // leaf recovery read seam of findings, permissions, surveys, tasks, voc, voc-clusters
-  'index',
-  'commands',
-  'read-projections',
-  'read-service',
-  'authorization',
-  'read-contract',
-]);
-// Named by module and file. The permission check API and the wiring every menu route and session-aware handler needs:
-// without these, routine new code could only pass by hand-editing the baseline.
-const APPROVED_SURFACE_PATHS = new Set([
-  'core/responsibility-read-projections',
-  'permissions/check-service',
-  'permissions/scope-service',
-  'auth/session-service',
-  'menu-dispatch/types',
-  'menu-dispatch/replay-targets', // pure helpers every action declaration uses to name its replay targets
-  'platform-port/permissions',
-  'entity-links/provider-types', // documented provider seam
-]);
-// Approved for type-only imports: the seam the boundary doc describes is an injected type interface, and the same file
-// also exports the runtime recorder factory and recovery lock.
-const TYPE_ONLY_SURFACE_PATHS = new Set(['dashboard/recorder']);
-// `domain modules -> core interfaces/types`: anything under core (rule 6 still bars its repositories).
-const APPROVED_SURFACE_MODULES = new Set(['core']);
+// Rule 12: explicit list of approved cross-module surfaces (ops/platform-api/scripts/check-boundaries.surfaces.json;
+// docs/02-domain-module-boundaries.md «Approved cross-module surfaces»).
+const REAL_REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
+const SURFACES_FILE = join(ROOT, FEATURE_OPS, 'scripts', 'check-boundaries.surfaces.json');
 const BASELINE_FILE = join(ROOT, FEATURE_OPS, 'scripts', 'check-boundaries.baseline.json');
+const SURFACE_TARGET_PATTERN = /^[a-z0-9][a-z0-9_-]*\/.+$/;
+const DISALLOWED_SURFACE_EXTENSION = /\.(?:[jt]sx?|mts|cts)$/;
+const SURFACE_SOURCE_EXTENSIONS = ['.ts', '.tsx', '.js', '.jsx'];
+
+function isRealRepoRoot() {
+  try {
+    return realpathSync(ROOT) === realpathSync(REAL_REPO_ROOT);
+  } catch {
+    return resolve(ROOT) === REAL_REPO_ROOT;
+  }
+}
 
 function surfaceKey(target) {
   const rel = relative(join(ROOT, BACKEND_MODULES), target).split(sep).join('/');
@@ -515,22 +512,98 @@ function surfaceKey(target) {
     .replace(/\.cts$/, '.cjs');
 }
 
-function isApprovedSurface(key) {
-  const parts = key.split('/');
-  if (parts.length === 1) return true; // the module directory itself resolves to its barrel
-  if (APPROVED_SURFACE_MODULES.has(parts[0]) || APPROVED_SURFACE_PATHS.has(key)) return true;
-  return parts.length === 2 && APPROVED_SURFACE_NAMES.has(parts[1]);
+function surfaceCandidates(target) {
+  if (target.endsWith('.mjs')) return [`${target.slice(0, -4)}.mts`, target];
+  if (target.endsWith('.cjs')) return [`${target.slice(0, -4)}.cts`, target];
+  return SURFACE_SOURCE_EXTENSIONS.map((ext) => `${target}${ext}`);
+}
+
+function surfaceFileExists(modulesRoot, target) {
+  return surfaceCandidates(target).some((rel) => {
+    try {
+      return statSync(join(modulesRoot, rel)).isFile();
+    } catch {
+      return false;
+    }
+  });
+}
+
+function loadSurfaces() {
+  const path = SURFACES_FILE;
+  const rel = relative(ROOT, path).split(sep).join('/');
+  if (!existsSync(path)) {
+    if (isRealRepoRoot()) {
+      console.error(`[boundary] ${rel} is missing; the cross-module surface list is required`);
+      return { path, rel, surfaces: new Map(), loadErrors: 1 };
+    }
+    // A fixture tree (FEATURE_PATHS_REPO_ROOT) may omit the surface list when it tests rules with no
+    // approved cross-module surfaces; the real repository always requires its own list file above.
+    return { path, rel, surfaces: new Map(), loadErrors: 0 };
+  }
+  const parsed = JSON.parse(readFileSync(path, 'utf8'));
+  const surfaces = new Map();
+  let loadErrors = 0;
+  if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.surfaces)) {
+    console.error(`[boundary] ${rel}: expected { "surfaces": [...] }`);
+    return { path, rel, surfaces, loadErrors: 1 };
+  }
+  for (const [index, entry] of parsed.surfaces.entries()) {
+    if (!entry || typeof entry !== 'object') {
+      loadErrors++;
+      console.error(`[boundary] ${rel}: entry #${index + 1} must be an object`);
+      continue;
+    }
+    const { target, reason, typeOnly } = entry;
+    const hasInvalidTarget =
+      typeof target !== 'string' ||
+      !SURFACE_TARGET_PATTERN.test(target) ||
+      DISALLOWED_SURFACE_EXTENSION.test(target) ||
+      target.split('/').some((part) => part === '' || part === '.' || part === '..');
+    if (hasInvalidTarget) {
+      loadErrors++;
+      console.error(
+        `[boundary] ${rel}: entry #${index + 1} has invalid module-relative target (${String(target)})`,
+      );
+      continue;
+    }
+    if (surfaces.has(target)) {
+      loadErrors++;
+      console.error(`[boundary] ${rel}: duplicate surface entry (${target})`);
+      continue;
+    }
+    if (
+      typeof reason !== 'string' ||
+      reason.trim().length === 0 ||
+      reason.includes('\n') ||
+      reason.includes('\r')
+    ) {
+      loadErrors++;
+      console.error(
+        `[boundary] ${rel}: surface entry (${target}) must carry a non-empty one-line reason`,
+      );
+      continue;
+    }
+    if (typeOnly !== undefined && typeof typeOnly !== 'boolean') {
+      loadErrors++;
+      console.error(`[boundary] ${rel}: surface entry (${target}) typeOnly must be a boolean`);
+      continue;
+    }
+    surfaces.set(target, { reason, typeOnly: typeOnly === true });
+  }
+  return { path, rel, surfaces, loadErrors };
 }
 
 // Every off-surface pair `importing file -> target file` (repository-relative, extension kept as written in the
-// import with .js normalised to the resolved path), with the first line it appears on.
-function collectOffSurfacePairs() {
+// import with .js normalised to the resolved path), with the first line it appears on, plus the set of listed
+// surfaces actually imported by at least one other module.
+function collectCrossModuleImports(surfaces) {
   const pairs = new Map();
+  const usedSurfaces = new Set();
   const modulesRoot = join(ROOT, BACKEND_MODULES);
   try {
     statSync(modulesRoot);
   } catch {
-    return pairs;
+    return { pairs, usedSurfaces, modulesRoot };
   }
   for (const file of walk(modulesRoot)) {
     if (isTestPath(file)) continue;
@@ -543,13 +616,19 @@ function collectOffSurfacePairs() {
       const target = resolve(dirname(file), specifier);
       const targetSegment = moduleSegment(target);
       if (!srcSegment || !targetSegment || srcSegment === targetSegment) continue;
-      if (isApprovedSurface(surfaceKey(target))) continue;
-      if (typeOnly && TYPE_ONLY_SURFACE_PATHS.has(surfaceKey(target))) continue;
-      const pair = `${relative(ROOT, file).split(sep).join('/')} -> ${surfaceKey(target)}`;
+      const key = surfaceKey(target);
+      // A bare module-directory import (`../foo`) counts as its barrel (`foo/index`) and is approved only if listed.
+      const lookupKey = key.includes('/') ? key : `${key}/index`;
+      const surface = surfaces.get(lookupKey);
+      if (surface && (!surface.typeOnly || typeOnly)) {
+        usedSurfaces.add(lookupKey);
+        continue;
+      }
+      const pair = `${relative(ROOT, file).split(sep).join('/')} -> ${key}`;
       if (!pairs.has(pair)) pairs.set(pair, line);
     }
   }
-  return pairs;
+  return { pairs, usedSurfaces, modulesRoot };
 }
 
 function loadBaseline() {
@@ -631,7 +710,8 @@ function checkBaselineGrowth(headPairs) {
 }
 
 function checkOffSurfaceBaseline() {
-  const found = collectOffSurfacePairs();
+  const { rel: surfacesRel, surfaces, loadErrors } = loadSurfaces();
+  const { pairs: found, usedSurfaces, modulesRoot } = collectCrossModuleImports(surfaces);
   const { path, total, pairs: baseline } = loadBaseline();
   const flags = new Set(process.argv.slice(2));
   if (flags.has('--init-baseline')) {
@@ -646,7 +726,20 @@ function checkOffSurfaceBaseline() {
     return 0;
   }
   const known = baseline ?? new Set();
-  let count = checkBaselineGrowth(baseline);
+  let count = loadErrors + checkBaselineGrowth(baseline);
+  for (const target of surfaces.keys()) {
+    if (!surfaceFileExists(modulesRoot, target)) {
+      count++;
+      console.error(
+        `[boundary] ${surfacesRel}: surface entry no longer exists (${target}); remove it from the surface list`,
+      );
+    } else if (!usedSurfaces.has(target)) {
+      count++;
+      console.error(
+        `[boundary] ${surfacesRel}: surface entry is not imported by any other module (${target}); remove it from the surface list`,
+      );
+    }
+  }
   if (baseline !== null && total !== baseline.size) {
     count++;
     console.error(
@@ -659,7 +752,7 @@ function checkOffSurfaceBaseline() {
     console.error(
       [
         `[boundary] ${pair.split(' -> ')[0]}:${line}: cross-module import is not an approved surface (${pair});`,
-        'import an approved surface of the target module',
+        'import an entry listed in ops/platform-api/scripts/check-boundaries.surfaces.json',
         '(docs/02-domain-module-boundaries.md «Approved cross-module surfaces»).',
         'The baseline may only shrink: a pair added relative to the merge-base fails unless a commit carries',
         'a `Boundary-Baseline-Growth: #<issue> <reason>` trailer.',
