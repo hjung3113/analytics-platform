@@ -2,6 +2,7 @@
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { fireEvent, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Cpu } from 'lucide-react';
 import { createRegistry, I18nProvider, PlatformProvider, useI18n, usePlatform } from '@ap/kernel';
@@ -2147,6 +2148,42 @@ describe('workspace project lifetime and evidence', () => {
     expect(text(error, element('[role="dialog"] form'))).toBe(false);
     expect(element(selector).hasAttribute('aria-invalid')).toBe(false);
   });
+});
+
+it.each([false, true])('preserves newer focus through a delayed hosted kickoff (History blurred: %s)', async blurHistory => {
+  const registered: RoundWorkspace = {
+    project: { ...project, stage: 'registered', openRound: null, softwareLabel: null },
+    materials: { rows: [] }, rounds: [],
+  };
+  const kickoff: RoundWorkspace = { ...registered, project: { ...registered.project, stage: 'kickoff', version: '8' } };
+  let resolveRefresh!: (answer: ApiResponse<never>) => void;
+  const refreshed = new Promise<ApiResponse<never>>(resolve => { resolveRefresh = resolve; });
+  const workspaceReads = vi.fn()
+    .mockReturnValueOnce(ok(registered))
+    .mockReturnValue(refreshed);
+  const t = mount('', 0, 'project', q => q.endpoint === 'logLifecycle.roundWorkspace' ? workspaceReads()
+    : q.endpoint === 'logLifecycle.projectEvents' ? ok({ rows: [], total: 0 }) : undefined);
+  const user = userEvent.setup();
+  await waitFor(() => expect(button('착수 시작')).toBeTruthy());
+  act(() => button('착수 시작').focus());
+  await user.keyboard('{Enter}');
+  await waitFor(() => expect(t.sent[0]?.request).toMatchObject({ action: 'logLifecycle.projectSetStage', input: { toStage: 'kickoff' } }));
+  const history = within(container).getByRole('tab', { name: '이력' });
+  act(() => history.focus());
+  await user.keyboard('{Enter}');
+  expect(query().get('tab')).toBe('history');
+  expect(document.activeElement === history).toBe(true);
+
+  await act(async () => t.sent[0]!.resolve({ outcome: 'ok', data: { projectId: ID }, version: '8', fieldErrors: [], replayed: false, correlationId: 'kickoff' }));
+  await waitFor(() => expect(workspaceReads).toHaveBeenCalledTimes(2));
+  expect(within(container).queryByRole('button', { name: '개발 건 관리' })).toBeNull();
+  expect(document.activeElement === history).toBe(true);
+  if (blurHistory) act(() => history.blur());
+
+  await act(async () => resolveRefresh(ok(kickoff)));
+  await waitFor(() => expect(button('개발 건 관리')).toBeTruthy());
+  expect(history.getAttribute('aria-selected')).toBe('true');
+  expect(document.activeElement === (blurHistory ? document.body : history)).toBe(true);
 });
 
 async function workspaceSend() {

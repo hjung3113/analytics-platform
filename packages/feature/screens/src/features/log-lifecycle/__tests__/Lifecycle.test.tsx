@@ -207,6 +207,40 @@ describe('log lifecycle screens', () => {
     expect(screen.getByRole('button', { name: '개발 건 관리' })).toHaveFocus();
   });
 
+  it('returns focus to the workspace if a successful kickoff cannot refresh it', async () => {
+    const registered: Project = { ...project, stage: 'registered' };
+    const navigate = vi.fn();
+    const workspace = (failed = false) => <MenuQueryHost navigate={navigate}>
+      <ProjectScreen {...props({ roundWorkspace: { project: registered, materials: { rows: [] }, rounds: [] } },
+        failed ? { status: 'error', data: null } : {})} projectId={ID} />
+    </MenuQueryHost>;
+    run.mockResolvedValueOnce({ outcome: 'ok', data: {}, fieldErrors: [], version: '8' });
+    const view = renderBase(workspace());
+    screen.getByRole('button', { name: '착수 시작' }).focus();
+    await userEvent.setup().keyboard('{Enter}');
+    view.rerender(workspace(true));
+    expect(screen.getByTestId('log-model-project')).toHaveFocus();
+  });
+
+  it.each(['alpha', 'cancelled'] as const)('retires kickoff confirmation after the workspace reads %s', async stage => {
+    const registered: Project = { ...project, stage: 'registered', version: '7' };
+    const kickoff: Project = { ...registered, stage: 'kickoff', version: '8' };
+    const navigate = vi.fn();
+    const workspace = (current: Project) => <MenuQueryHost navigate={navigate}>
+      <ProjectScreen {...props({ roundWorkspace: { project: current, materials: { rows: [] }, rounds: [] } })} projectId={ID} />
+    </MenuQueryHost>;
+    run.mockResolvedValueOnce({ outcome: 'ok', data: {}, fieldErrors: [], version: '8' });
+    const view = renderBase(workspace(registered));
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: '착수 시작' })));
+    view.rerender(workspace(kickoff));
+    const status = screen.getByText('개발 건을 착수했습니다.');
+
+    view.rerender(workspace({ ...kickoff, stage, version: '9' }));
+    expect(status).toBeEmptyDOMElement();
+    view.rerender(workspace({ ...kickoff, version: '10' }));
+    expect(status).toBeEmptyDOMElement();
+  });
+
   it.each(['kickoff', 'alpha', 'beta', 'completed', 'cancelled'])('hides workspace kickoff when project stage is %s', stage => {
     const current: Project = { ...project, stage, openRound: null };
     render(<ProjectScreen {...props({ projectDetail: current, roundWorkspace: { project: current, materials: { rows: [] }, rounds: [] } })} projectId={ID} />);

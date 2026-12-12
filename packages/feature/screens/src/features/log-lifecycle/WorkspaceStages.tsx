@@ -1,4 +1,4 @@
-import { useId, type ReactNode } from 'react';
+import { useId, type MouseEventHandler, type ReactNode } from 'react';
 import { Button, Stepper } from '@ap/ui';
 import { useHostText } from '../../lib/host/host-text';
 import { FeatureTimestamp } from '../../components/FeatureTimestamp';
@@ -22,8 +22,8 @@ export type WorkspaceKickoff = {
   allowed: boolean;
   pending: boolean;
   error: WriteResult | null;
-  onStart(): void;
-  onRetry(): void;
+  onStart: MouseEventHandler<HTMLButtonElement>;
+  onRetry: MouseEventHandler<HTMLButtonElement>;
   onOpenRound(roundId: string, options?: { gate?: boolean }): void;
 };
 
