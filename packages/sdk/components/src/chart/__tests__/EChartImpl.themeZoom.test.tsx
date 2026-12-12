@@ -492,8 +492,10 @@ describe('EChartImpl applies whole options and keeps live zoom (#3607)', () => {
     const label = 'zoom-reset-interaction';
     const draw = (option: ReturnType<typeof makeOption>) => <I18nProvider><EChart option={option} ariaLabel={label} /></I18nProvider>;
     const mountChart = async (option: ReturnType<typeof makeOption>) => {
-      const { findByRole, rerender } = render(draw(option));
-      const chart = echarts.getInstanceByDom(await findByRole('img', { name: label }))!;
+      const { getByRole, rerender } = render(draw(option));
+      // Flush the lazy reveal and the engine's mount effects: the image is in the DOM before the engine starts.
+      await act(() => vi.dynamicImportSettled());
+      const chart = echarts.getInstanceByDom(getByRole('img', { name: label }))!;
       return { chart, apply: (next: ReturnType<typeof makeOption>) => rerender(draw(next)) };
     };
     const pointer = (chart: ECharts, type: 'mousedown' | 'mousemove' | 'mouseup', x: number, y: number) => {

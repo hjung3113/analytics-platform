@@ -58,7 +58,9 @@ it('keeps the Back-restored mark on the recovery press and clears it on a fresh 
   }
   window.history.replaceState(null, '', '/?v=1&' + new URLSearchParams({ mark: JSON.stringify(['scatter', 'row', 'a']) }));
   render(<I18nProvider><PlatformProvider registry={registry} adapter={adapter}><Plot /></PlatformProvider></I18nProvider>);
-  const image = await screen.findByRole('img', { name: 'Scatter' });
+  // Flush the lazy reveal and the engine's mount effects: the image is in the DOM before the engine starts.
+  await act(() => vi.dynamicImportSettled());
+  const image = screen.getByRole('img', { name: 'Scatter' });
   const chart = echarts.getInstanceByDom(image)!;
   await waitFor(() => expect(chart.getOption()?.series).toBeDefined());
   const summary = screen.getByRole('region', { name: '선택 요약' });
