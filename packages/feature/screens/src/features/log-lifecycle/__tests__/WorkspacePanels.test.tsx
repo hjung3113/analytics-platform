@@ -350,3 +350,42 @@ it('registers validation for round 2 when open and offers no request or Gate dec
   expect(screen.queryByRole('button', { name: 'Gate 결정' })).toBeNull();
   expect(screen.getByRole('heading', { name: '2차 검수' })).toBeVisible();
 });
+
+it.each([
+  { visibility: 'visible', expectedAddress: newerId, expectedRound: '2차 로그' },
+  { visibility: 'hidden', expectedAddress: undefined, expectedRound: '1차 로그' },
+])('waits for the refreshed workspace before selecting a $visibility receipt Round', ({ visibility, expectedAddress, expectedRound }) => {
+  const previous = { ...round, status: 'closed' };
+  const opened = { ...round, id: newerId, seq: 2, roundLogFiles: { roundId: newerId, seq: 2, rows: [] } };
+  const writeAddress = vi.fn();
+  function Host({ refreshed }: { refreshed: boolean }) {
+    const [refreshing, setRefreshing] = useState(false);
+    const [state, setState] = useState<Record<string, string | undefined>>({ round: previous.id, stage: 'logs' });
+    const rounds = refreshed && visibility === 'visible' ? [opened, previous] : [previous];
+    const workspace = { project: { ...project, openRound: rounds.length === 2 ? opened : null }, rounds, materials: { rows: [] } };
+    const api: ScreenProps['api'] = {
+      useRead: <T,>(name: string) => ({
+        status: refreshing && !refreshed ? 'loading' : 'done', refreshing: refreshing && !refreshed,
+        data: (name === 'roundWorkspace' && (!refreshing || refreshed) ? workspace : null) as T | null,
+        retry: () => setRefreshing(true),
+      }),
+      useAction: () => ({ pending: false, run: vi.fn() }),
+    };
+    return <MenuQueryHost navigate={vi.fn()}><ProjectScreen api={api} ui={ui} actorId={id} projectId={id} canRound canProject
+      state={Object.fromEntries(Object.entries(state).filter((entry): entry is [string, string] => entry[1] !== undefined))} setState={patch => {
+        writeAddress(patch);
+        setState(old => ({ ...old, ...patch }));
+      }} setSelection={vi.fn()} files={{ materials: () => null, materialUpload: () => null, logs: () => null,
+        logUpload: (_id, _project, { onRoundOpened }) => {
+          const confirm: (roundId: string) => void = onRoundOpened;
+          return <button type="button" onClick={() => confirm(newerId)}>Confirm synthetic upload</button>;
+        },
+      }} /></MenuQueryHost>;
+  }
+  const page = render(<Host refreshed={false} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Confirm synthetic upload' }));
+  expect(writeAddress).not.toHaveBeenCalled();
+  page.rerender(<Host refreshed />);
+  expect(writeAddress).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ round: expectedAddress, stage: undefined, view: undefined }));
+  expect(stage(expectedRound)).toBeVisible();
+});

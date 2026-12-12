@@ -1,6 +1,6 @@
 export { MissingModelRegistration } from '../../features/log-lifecycle/MissingModelRegistration';
 export { ModelsScreen, MODEL_SEARCH_MAX_LENGTH } from '../../features/log-lifecycle/ModelsScreen';
-export { ProjectScreen } from '../../features/log-lifecycle/ProjectScreen';
+export { ProjectScreen, workspaceRoundPanelAddress } from '../../features/log-lifecycle/ProjectScreen';
 export { isWorkspaceStage } from '../../features/log-lifecycle/workspace-stages';
 export { RequestsScreen } from '../../features/log-lifecycle/RequestsScreen';
 export type { Project, Round, RoundDetail, ProjectSoftwarePickerProps, RequestRow, RequestDetail, RuleResult, Opinion, OpinionListRow, QueueStatus, GateDecision, CursorPage, ValidationIssueRow, ValidationIssueState, ValidationIssueDetail, IssueOccurrence, DiscussionComment, IssueHistoryEvent, LifecycleApi, Presentation, ScreenProps, Model, ProjectEvent, Column, TableParts, DrawerParts, Params, ReadState, Action, WriteResult, VfItemDetailParts } from '../../features/log-lifecycle/contracts';

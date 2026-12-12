@@ -15,18 +15,18 @@ import { isWorkspaceStage, workspaceStages, type WorkspaceStage } from './worksp
 import type { PreviewWorkspaceEvidence } from './WorkspaceValidation';
 import { WorkspaceSendPanel, type WorkspaceSendSlots } from './WorkspaceSendPanel';
 
-const panelAddress = {
+export const workspaceRoundPanelAddress = {
   view: undefined, requestsPage: undefined, rulesPage: undefined, result: undefined, required: undefined, sort: undefined,
   request: undefined, attempt: undefined, rule: undefined, issue: undefined, vfItem: undefined,
   sourceFocus: undefined, sourceDrawer: undefined, sourceTab: undefined, diagnosticRule: undefined, diagnostic: undefined,
   sourceLogType: undefined, sourceModule: undefined, sourceEvent: undefined, sourceContextKey: undefined, sourceContextValue: undefined, sourceText: undefined,
-};
+} as const;
 
 type WorkspaceSlots = {
   materials(projectId: string, rows: RoundWorkspace['materials']['rows']): ReactNode;
   materialUpload(projectId: string): ReactNode;
   logUpload(projectId: string, project: RoundWorkspace['project'] | null, recovery: {
-    refresh(): void; onHandoffActiveChange(active: boolean): void; onRoundOpened(): void;
+    refresh(): void; onHandoffActiveChange(active: boolean): void; onRoundOpened(roundId: string | undefined): void;
   }): ReactNode;
   logs(round: RoundWorkspace['rounds'][number]): ReactNode;
   formatCount?(value: number): string;
@@ -139,31 +139,48 @@ function WorkspaceBody({ data, visible, files, kickoffAction, onKickoffStart, on
   const [heldWorkspace, setHeldWorkspace] = useState(data);
   if (data && data !== heldWorkspace) setHeldWorkspace(data);
   const panelWorkspace = data ?? heldWorkspace;
+  const [receiptRoundId, setReceiptRoundId] = useState<string | null>(null);
   const addressRound = props.state?.round;
-  const selection = addressRound && isUuid(addressRound) ? addressRound.toLowerCase() : undefined;
+  const resolvingReceipt = data !== null && receiptRoundId !== null;
+  const requestedRound = resolvingReceipt ? receiptRoundId : addressRound;
+  const selection = requestedRound && isUuid(requestedRound) ? requestedRound.toLowerCase() : undefined;
   const rights = { canRound: props.canRound, canGate: props.canGate === true, canReview: props.canReview === true };
   const stages = panelWorkspace ? workspaceStages(panelWorkspace, selection, rights) : null;
   const { open, selected } = stages ?? {};
   const [stageValue, setStageValue] = usePageValue(props, 'stage', '', []);
   const [recoveringLogs, setRecoveringLogs] = useState(false);
   const roundPanel = useRef<HTMLElement>(null);
-  const hasRoundAddress = Object.keys(panelAddress).some(key => props.state?.[key] !== undefined);
+  const hasRoundAddress = Object.keys(workspaceRoundPanelAddress).some(key => props.state?.[key] !== undefined);
   const unavailableRound = addressRound !== undefined && (!selection || selected?.id !== selection);
-  const discardRoundAddress = unavailableRound || !selected;
+  const discardRoundAddress = resolvingReceipt || unavailableRound || !selected;
   // Ignore orphaned keys in the same render that resolves the fallback Round.
   const roundState = discardRoundAddress && props.state
-    ? Object.fromEntries(Object.entries(props.state).filter(([key]) => !Object.hasOwn(panelAddress, key)))
+    ? Object.fromEntries(Object.entries(props.state).filter(([key]) => !Object.hasOwn(workspaceRoundPanelAddress, key)))
     : props.state;
   const { setState } = props;
   useLayoutEffect(() => {
     if (!data) return;
-    if (unavailableRound || (!selected && hasRoundAddress)) setState?.({ ...panelAddress, round: undefined }, { replace: true });
+    if (receiptRoundId !== null) {
+      setReceiptRoundId(null);
+      setState?.({ ...workspaceRoundPanelAddress, round: selected?.id === receiptRoundId ? receiptRoundId : undefined, stage: undefined });
+      return;
+    }
+    if (unavailableRound || (!selected && hasRoundAddress)) setState?.({ ...workspaceRoundPanelAddress, round: undefined }, { replace: true });
     else if (addressRound === undefined && hasRoundAddress && selected) setState?.({ round: selected.id }, { replace: true });
-  }, [data, addressRound, unavailableRound, hasRoundAddress, selected, setState]);
+  }, [data, receiptRoundId, addressRound, unavailableRound, hasRoundAddress, selected, setState]);
+  function selectOpenedRound(roundId: string | undefined) {
+    if (roundId === undefined) {
+      setState?.({ ...workspaceRoundPanelAddress, round: undefined, stage: undefined });
+      return;
+    }
+    // Start a read after the receipt arrives so even a previous refresh cannot settle this selection.
+    setReceiptRoundId(roundId);
+    onRefresh();
+  }
   const view = roundState?.view;
   const reviewView = view === 'vf-review' || view === 'verify' || view === 'gate';
   let selectedStage: WorkspaceStage = stages?.next ?? 'materials';
-  if (isWorkspaceStage(stageValue)) selectedStage = stageValue;
+  if (!resolvingReceipt && isWorkspaceStage(stageValue)) selectedStage = stageValue;
   else if (view) selectedStage = reviewView ? 'review' : 'validate';
   const roundMode = selectedStage === 'review' ? 'review' : 'validate';
   const setRoundState: ScreenProps['setState'] = props.setState && ((patch, options) => {
@@ -175,12 +192,12 @@ function WorkspaceBody({ data, visible, files, kickoffAction, onKickoffStart, on
   const logs = useRef<HTMLElement>(null);
   const round = (id: string, view?: 'history' | 'vf-review' | 'gate') => navigate('round', props.projectId, id, view ? { view } : undefined);
   function chooseRound(id: string) {
-    if (id !== selected?.id) setState?.({ ...panelAddress, round: id });
+    if (id !== selected?.id) setState?.({ ...workspaceRoundPanelAddress, round: id });
   }
   function selectStage(stage: WorkspaceStage, options?: { view: 'gate' | 'history' | 'verify'; roundId?: string }) {
     const view = options?.view;
     const target = options?.roundId ?? (view ? selected?.id : addressRound);
-    pageMove(props, { ...panelAddress, stage, view, round: target }, () => {
+    pageMove(props, { ...workspaceRoundPanelAddress, stage, view, round: target }, () => {
       if (stage === 'materials') materials.current?.focus();
       if (stage === 'logs') logs.current?.focus();
       if (view === 'history' || view === 'verify') roundPanel.current?.focus();
@@ -285,7 +302,7 @@ function WorkspaceBody({ data, visible, files, kickoffAction, onKickoffStart, on
         {selected && <Button variant="link" size="toolbar" onClick={() => openRoundDetails(selected.id)}>{tx(projectText.roundResults)}</Button>}
       </div>}
       {files?.logUpload(props.projectId, project ?? null, { refresh: onRefresh, onHandoffActiveChange: setRecoveringLogs,
-        onRoundOpened: () => setState?.({ ...panelAddress, round: undefined, stage: undefined }) })}
+        onRoundOpened: selectOpenedRound })}
       {workspace && selected && files?.logs(selected)}
     </section>
   </div>;

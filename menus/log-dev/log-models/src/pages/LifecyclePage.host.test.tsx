@@ -2062,6 +2062,31 @@ describe('workspace project lifetime and evidence', () => {
     await act(async () => t.sent[0]!.resolve({ ...saved, data: { roundId: ID, seq: 3 }, fieldErrors: [] }));
     await waitFor(() => expect(button('3차').getAttribute('aria-pressed')).toBe('true'));
     expect(button('자동 검증 시작')).toBeEnabled();
+    expect(query().get('round')).toBe(ID);
+  });
+
+  it('selects the closed Round from a same-key upload receipt while a later Round is open', async () => {
+    const laterId = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+    const laterRound = { ...projectedRound, id: laterId, seq: 4, status: 'open', roundLogFiles: { roundId: laterId, seq: 4, rows: [] } };
+    let unknown = false;
+    const t = mount('', 0, 'project', q => {
+      if (q.endpoint === 'logLifecycle.roundLogInspect') return ok({ rows: [{ attachmentId: B, ok: true }] });
+      if (q.endpoint === 'logLifecycle.roundWorkspace' && unknown) return ok({
+        ...data, project: { ...data.project, openRound: { id: laterId, seq: 4 } }, rounds: [laterRound, ...data.rounds],
+      });
+      return projected(q);
+    }, { uploadFile: async file => reply(file) });
+    await waitFor(() => expect(button('2차')).toBeTruthy());
+    pickFile(logs, 'synthetic.zip');
+    await waitFor(() => expect(t.sent[0]?.request.action).toBe('logLifecycle.roundOpen'));
+    unknown = true;
+    await act(async () => t.sent[0]!.resolve({ ...saved, outcome: 'unknown', data: null, fieldErrors: [] }));
+    await waitFor(() => expect(button('4차').getAttribute('aria-pressed')).toBe('true'));
+    click(button('계속'));
+    await waitFor(() => expect(t.sent[1]?.request).toEqual(t.sent[0]?.request));
+    await act(async () => t.sent[1]!.resolve({ ...saved, replayed: true, data: { roundId: ID, seq: 3 }, fieldErrors: [] }));
+    await waitFor(() => expect(button('3차').getAttribute('aria-pressed')).toBe('true'));
+    expect(query().get('round')).toBe(ID);
   });
 
   it('accepts an uppercase UUID on the workspace and management paths', async () => {
@@ -2827,12 +2852,31 @@ it('replaces a legacy Round address with the visible default Round', async () =>
   expect(t.history).not.toHaveBeenCalled();
 });
 
-it.each([B, 'malformed'])('discards Round-local address keys for the unavailable Round %s', async roundId => {
-  const t = mount(`&round=${roundId}&stage=review&view=gate&issue=${B}&requestsPage=2`, 0, 'project');
+it('discards Round-local address keys for a well-formed unavailable Round', async () => {
+  const t = mount(`&round=${B}&stage=review&view=gate&issue=${B}&requestsPage=2`, 0, 'project');
   await waitFor(() => expect(button('검수').getAttribute('aria-pressed')).toBe('true'));
   for (const key of ['round', 'view', 'issue', 'requestsPage']) expect(query().has(key)).toBe(false);
   expect(workspaceGateReason()).toBeNull();
   expect(t.history).not.toHaveBeenCalled();
+});
+
+it('warns for malformed Round syntax and clears dependent keys in the same recovery', async () => {
+  const t = mount(`&round=malformed&stage=review&view=gate&issue=${B}&requestsPage=2`, 0, 'project');
+  await waitFor(() => expect(document.querySelector('[role="alert"]')?.textContent ?? '').toContain('malformed'));
+  expect(t.queries.filter(q => q.endpoint === 'logLifecycle.roundWorkspace')).toHaveLength(0);
+  expect(query().get('round')).toBe('malformed');
+  expect(t.history).not.toHaveBeenCalled();
+
+  click(button('초기화'));
+  await waitFor(() => expect(button('검수').getAttribute('aria-pressed')).toBe('true'));
+  expect(t.history).toHaveBeenCalledTimes(1);
+  const recovered = new URL(String(t.history.mock.calls[0]?.[2]), location.origin).searchParams;
+  for (const key of ['round', 'view', 'issue', 'requestsPage']) {
+    expect(recovered.has(key)).toBe(false);
+    expect(query().has(key)).toBe(false);
+  }
+  expect(query().get('stage')).toBe('review');
+  expect(workspaceGateReason()).toBeNull();
 });
 
 it.each(['rule', 'defect'])('replaces the workspace Gate with the selected %s and restores it on Back', async kind => {
