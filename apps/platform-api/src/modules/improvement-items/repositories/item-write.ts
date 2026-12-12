@@ -4,6 +4,12 @@
 // `item_no`, `created_*`), INSERT on the three data tables and DELETE on `item_target` only (migration 0094); the
 // guard trigger refuses a missing `row_version` bump, an illegal status pair and a changed identity column.
 
+import type {
+  ImprovementEffectResult,
+  ImprovementItemEventType,
+  ImprovementItemStatus,
+  ImprovementTargetKind,
+} from '@ap/feature-shared/enums';
 import { and, eq, sql } from 'drizzle-orm';
 
 import { actors } from '../../../db/schema/core.js';
@@ -13,7 +19,7 @@ import type { FieldError } from '../../menu-dispatch/types.js';
 
 export type ItemWriteRow = typeof improvementItems.$inferSelect;
 export interface TargetSnapshot {
-  kind: string;
+  kind: ImprovementTargetKind;
   externalKey: string;
   displayName: string;
 }
@@ -122,13 +128,13 @@ export interface ItemPatch {
   problem?: string;
   action?: string | null;
   actionDate?: string | null;
-  status?: string;
+  status?: ImprovementItemStatus;
   assigneeId?: string | null;
   questId?: string | null;
   questTitleSnapshot?: string | null;
   originMenuId?: string | null;
   originContext?: Record<string, unknown> | null;
-  effectResult?: string | null;
+  effectResult?: ImprovementEffectResult | null;
   effectNote?: string | null;
   effectCompareLink?: string | null;
   dropReason?: string | null;
@@ -150,15 +156,13 @@ export async function patchItem(tx: Tx, workspaceId: string, itemId: string, act
   return row.v;
 }
 
-export type ItemEventType = 'created' | 'updated' | 'status_changed' | 'assigned' | 'quest_linked' | 'reopened';
-
 export async function insertEvent(
   tx: Tx,
   v: {
     workspaceId: string;
     itemId: string;
     actorId: string;
-    eventType: ItemEventType;
+    eventType: ImprovementItemEventType;
     changes: { before: Record<string, unknown>; after: Record<string, unknown> };
     reason?: string | null;
   },

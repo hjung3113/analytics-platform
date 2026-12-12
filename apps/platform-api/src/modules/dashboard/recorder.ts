@@ -1,5 +1,6 @@
-import type { RecoveryCategory } from '@ap/feature-shared';
+import type { RecoveryCategory, RecoveryEvidence, RecoveryIdentityState } from '@ap/feature-shared';
 import { sql } from 'drizzle-orm';
+import { stateLiteral } from '../../db/schema/check-values.js';
 import { requireRecoveryCommandLock } from '../../db/recovery-command-lock.js';
 import type { Tx } from '../../db/tx.js';
 import { recoveryIdentity } from './identity.js';
@@ -71,13 +72,13 @@ export function createRecoveryRecorder(readers: RecoveryTruthReaders): RecoveryR
     workspaceId: string,
     truth: RecoveryTruth,
     prior: RecoveryTruth | undefined,
-    evidence: 'command' | 'observation',
+    evidence: RecoveryEvidence,
     actorId: string | null,
     action: string | null,
   ) {
     const token = recoveryIdentity(truth.category, truth.source_id);
-    const state = truth.withdrawn ? 'withdrawn' : truth.active ? 'active' : 'resolved';
-    const beforeState = prior
+    const state: RecoveryIdentityState = truth.withdrawn ? 'withdrawn' : truth.active ? 'active' : 'resolved';
+    const beforeState: RecoveryIdentityState | undefined = prior
       ? prior.withdrawn
         ? 'withdrawn'
         : prior.active
@@ -90,10 +91,10 @@ export function createRecoveryRecorder(readers: RecoveryTruthReaders): RecoveryR
     if (seedActive)
       await tx.execute(sql`INSERT INTO dashboard.recovery_identities
       (workspace_id,recovery_item_id,category,source_id,managed_system_id,occurrence,state)
-      VALUES (${workspaceId}::uuid,${token},${truth.category},${truth.source_id}::uuid,${truth.system_id}::uuid,1,'active')
+      VALUES (${workspaceId}::uuid,${token},${truth.category},${truth.source_id}::uuid,${truth.system_id}::uuid,1,${stateLiteral<RecoveryIdentityState>('active')})
       ON CONFLICT (workspace_id,recovery_item_id) DO NOTHING`);
     const stored = (
-      await tx.execute<{ occurrence: number; state: string }>(sql`SELECT occurrence,state
+      await tx.execute<{ occurrence: number; state: RecoveryIdentityState }>(sql`SELECT occurrence,state
       FROM dashboard.recovery_identities WHERE workspace_id=${workspaceId}::uuid AND recovery_item_id=${token} FOR UPDATE`)
     ).rows[0];
     if (!stored) return; // Never fabricate a resolved episode for a never-observed gap.
