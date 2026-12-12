@@ -7,9 +7,7 @@ const RATE_LIMIT_WINDOW_SECONDS = 60;
 const MIN_RETRY_SECONDS = 1;
 const MAX_TIMER_MS = 2 ** 31 - 1;
 
-type Refusal = NonNullable<UploadFileResponse['capacity']>;
-
-function uploadRetryDelay(capacity: Refusal): number {
+export function uploadRetryDelay(capacity: NonNullable<UploadFileResponse['capacity']>): number {
   const seconds = capacity.retryAfterSeconds;
   if (seconds === undefined || !Number.isSafeInteger(seconds) || seconds < 0) {
     return capacity.reason === 'busy' ? BUSY_RETRY_SECONDS : RATE_LIMIT_WINDOW_SECONDS;
@@ -17,6 +15,7 @@ function uploadRetryDelay(capacity: Refusal): number {
   return Math.max(seconds, MIN_RETRY_SECONDS);
 }
 
+type Refusal = NonNullable<UploadFileResponse['capacity']>;
 export type UploadSettled = 'uploaded' | Refusal | undefined;
 type Entry = { id: string; send: () => Promise<UploadSettled>; fail: (reason: Refusal['reason']) => void };
 type Pause = { reason: Refusal['reason']; until: number };
@@ -120,16 +119,14 @@ export function createUploadQueue(options: Options = {}) {
   }
 
   function dispatch(event: Event) {
-    const now = Date.now();
+    const now = performance.now();
     const [next, effects] = step(state, event, now);
     if (next === state && !effects.length) return;
     state = next;
     clearTimeout(timer);
     for (const effect of effects) {
       switch (effect.type) {
-        case 'send':
-          if (state.running.includes(effect.entry)) void run(effect.entry);
-          break;
+        case 'send': if (state.running.includes(effect.entry)) void run(effect.entry); break;
         case 'fail': effect.entry.fail(effect.reason); break;
         case 'pause':
           options.onPause?.(effect.pause && { ...effect.pause, seconds: Math.ceil((effect.pause.until - now) / 1000) });
