@@ -126,7 +126,14 @@ export function captureDepartures(
   const markedIds = new Set(marked);
   const present = layout.mode === 'fit' ? panelOrder(layout.root) : layout.rows.flatMap(({ node }) => panelOrder(node));
   const captured = slots.flatMap((slot) => {
-    const panelId = slot.panels.reduce<string | undefined>((latest, id) => markedIds.has(id) ? id : latest, undefined);
+    const moved = slot.panels.reduce<string | undefined>((latest, id) => markedIds.has(id) ? id : latest, undefined);
+    // Ordinary arrivals append. Remember a departing tab if that would change its order among surviving tabs.
+    const remaining = slot.remaining;
+    const beforeSurvivor = 'tab' in slot && remaining?.type === 'group'
+      && slot.tab.group.length === remaining.panels.length + 1
+      && slot.tab.group.slice(slot.tab.at + 1).some(id => remaining.panels.includes(id));
+    const tab = beforeSurvivor ? slot.panels[0] : undefined;
+    const panelId = moved ?? tab;
     if (panelId === undefined) return [];
     const root = before?.mode === 'fit' ? before.root : before?.rows[slot.row ?? 0]?.node;
     const origin = root && nodeAt(root, slot.path);

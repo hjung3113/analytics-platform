@@ -1,0 +1,159 @@
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterAll, afterEach, beforeAll, expect, it } from 'vitest';
+import { I18nProvider } from '@ap/kernel';
+import { memoryStorage } from '@ap/kernel/testing';
+import { groupsOnScreen, installResizeObserver } from '../../dock/__tests__/harness';
+import { PanelWorkspace, type PanelWorkspaceProps } from '../PanelWorkspace';
+import type { WorkspaceState } from '../state/types';
+
+const observer = installResizeObserver();
+beforeAll(() => { observer.resize(1200, 600); });
+afterAll(() => { observer.restore(); });
+afterEach(cleanup);
+
+const key = 'test:step-absence';
+const title = (value: string) => ({ ko: value, en: value });
+const group = (...panels: string[]) => ({ type: 'group' as const, panels });
+const panel = (id: string, name: string) => ({ id, title: title(name), render: () => <div>{name} body</div> });
+const main = { ...panel('main', 'Main'), primary: true };
+const table = panel('table', 'Table');
+const distribution = panel('distribution', 'Distribution');
+const answer = { ...panel('answer', 'Answer'), placement: { row: 'answers' } };
+
+function setup() {
+  const storage = memoryStorage();
+  const panels = (a: boolean) => a ? [main, table, answer] : [main, distribution, table];
+  const workspace = (a: boolean, props: Partial<PanelWorkspaceProps> = {}) => <I18nProvider>
+    <PanelWorkspace label={title('Workspace')} persistKey="step-absence" persistence={{ key, storage }}
+      panels={panels(a)} defaultLayoutRevision={a ? 'motion' : 'classic'} initialPreset="step" initialMode="fit" compactBelow={0}
+      presets={[{ id: 'step', label: title('Step'), layout: a
+        ? { type: 'branch', dir: 'column', sizes: [2, 1], children: [group('main', 'table'), group('answer')] }
+        : group('main', 'distribution', 'table') }]}
+      {...props} />
+  </I18nProvider>;
+  const flush = () => {
+    fireEvent(window, new Event('pagehide'));
+    const saved = storage.getItem(`${key}:v2`);
+    return saved === null ? null : JSON.parse(saved) as WorkspaceState;
+  };
+  return { storage, workspace, flush };
+}
+
+async function chooseDistribution(item: string) {
+  const tab = await screen.findByRole('tab', { name: 'Distribution' });
+  fireEvent.keyDown(tab, { key: 'F10', shiftKey: true });
+  await userEvent.click(await screen.findByRole('menuitem', { name: item }));
+}
+
+async function stack() {
+  await userEvent.click(screen.getByRole('button', { name: '높이 방식' }));
+  await userEvent.click(await screen.findByRole('menuitemradio', { name: '아래로 쌓기' }));
+}
+
+const floating = () => document.querySelector('[data-dock-floating="distribution"]');
+
+it.each([
+  ['docked', false], ['hidden', false], ['floating', false],
+  ['docked', true], ['hidden', true], ['floating', true],
+  ['separate row', true],
+] as const)('restores the %s distribution across A (reload in A: %s)', async (intent, reload) => {
+  const { workspace, flush } = setup();
+  const classic = render(workspace(false));
+  await screen.findByRole('tab', { name: 'Distribution' });
+  await stack();
+  if (intent === 'hidden') await chooseDistribution('숨기기');
+  if (intent === 'floating') await chooseDistribution('띄우기');
+  if (intent === 'separate row') await chooseDistribution('아래 새 줄로 옮기기');
+  const before = flush();
+  expect(before?.layout.mode).toBe('stack');
+
+  classic.rerender(workspace(true));
+  await screen.findByRole('tab', { name: 'Answer' });
+  if (reload) {
+    flush();
+    classic.unmount();
+  }
+  const a = reload ? render(workspace(true)) : classic;
+  await screen.findByRole('tab', { name: 'Answer' });
+  expect(screen.queryByRole('tab', { name: 'Distribution' })).toBeNull();
+  expect(floating()).toBeNull();
+  expect(screen.getByRole('button', { name: '숨긴 패널 0' })).toBeDisabled();
+  await userEvent.click(screen.getByRole('button', { name: /^(Main|Table) 동작$/ }));
+  expect(screen.queryByRole('menuitem', { name: /Distribution/ })).toBeNull();
+  await userEvent.keyboard('{Escape}');
+
+  a.rerender(workspace(false));
+  if (intent === 'docked' || intent === 'separate row') {
+    const groups = intent === 'docked' ? [['main', 'distribution', 'table']] : [['main', 'table'], ['distribution']];
+    await waitFor(() => expect(groupsOnScreen()).toEqual(groups));
+    expect(document.querySelector('[data-workspace-mode]')).toHaveAttribute('data-workspace-mode', 'stack');
+  } else if (intent === 'hidden') {
+    expect(screen.queryByRole('tab', { name: 'Distribution' })).toBeNull();
+    await userEvent.click(await screen.findByRole('button', { name: '숨긴 패널 1' }));
+    expect(screen.getByRole('menuitem', { name: 'Distribution 다시 보기' })).toBeVisible();
+  } else {
+    await waitFor(() => expect(floating()).toBeInTheDocument());
+  }
+  if (intent === 'hidden' || intent === 'floating') expect(flush()?.panels?.distribution).toEqual(before?.panels?.distribution);
+});
+
+it('restores a hidden panel across an ordinary step switch after saving the new step', async () => {
+  const { workspace, flush } = setup();
+  const ordinary = (panels: PanelWorkspaceProps['panels']) => workspace(false, { panels, defaultLayoutRevision: undefined });
+  const view = render(ordinary([main, distribution, table]));
+  await chooseDistribution('숨기기');
+  view.rerender(ordinary([main, table]));
+  await stack();
+  flush();
+  view.unmount();
+  const returned = render(ordinary([main, table]));
+  returned.rerender(ordinary([main, distribution, table]));
+  expect(await screen.findByRole('button', { name: '숨긴 패널 1' })).toBeEnabled();
+  expect(screen.queryByRole('tab', { name: 'Distribution' })).toBeNull();
+});
+
+it('purges hidden intent when the already-absent panel is permanently removed', async () => {
+  const { workspace, flush } = setup();
+  const view = render(workspace(false));
+  await chooseDistribution('숨기기');
+  view.rerender(workspace(true));
+  expect(flush()?.panels?.distribution?.place).toEqual({ at: 'hidden' });
+  view.rerender(workspace(true, { removedPanels: { seq: 1, ids: ['distribution'] } }));
+  expect(flush()?.panels?.distribution).toBeUndefined();
+  view.rerender(workspace(false));
+  expect(await screen.findByRole('tab', { name: 'Distribution' })).toBeInTheDocument();
+});
+
+it('bounds stored absent intents without trimming the current step’s own hidden panel', async () => {
+  const { storage, workspace, flush } = setup();
+  const absent = Array.from({ length: 20 }, (_, index) => `absent-${index}`);
+  const saved: WorkspaceState = {
+    version: 2, preset: 'step', layout: { mode: 'fit', root: { ...group('main', 'answer'), active: 'main' } },
+    panels: Object.fromEntries(['table', ...absent].map(id => [id, { place: { at: 'hidden' } }])),
+  };
+  storage.setItem(`${key}:v2`, JSON.stringify(saved));
+  render(workspace(true));
+  await screen.findByRole('tab', { name: 'Answer' });
+  expect(screen.getByRole('button', { name: '숨긴 패널 1' })).toBeEnabled();
+  await stack();
+  expect(Object.keys(flush()?.panels ?? {})).toEqual(['table', ...absent.slice(-16)]);
+});
+
+it('reopens a v2 A preference saved without a distribution entry', async () => {
+  const { storage, workspace } = setup();
+  const saved: WorkspaceState = {
+    version: 2, preset: 'step', layout: { mode: 'fit', root: {
+      type: 'branch', dir: 'row', sizes: [1, 1], children: [
+        { ...group('main', 'table'), active: 'table' }, { ...group('answer'), active: 'answer' },
+      ],
+    } },
+  };
+  storage.setItem(`${key}:v2`, JSON.stringify(saved));
+  render(workspace(true));
+  await screen.findByRole('tab', { name: 'Answer' });
+  expect(groupsOnScreen()).toEqual([['main', 'table'], ['answer']]);
+  expect(screen.getByRole('tab', { name: 'Table' })).toHaveAttribute('aria-selected', 'true');
+  expect(screen.getByRole('button', { name: '숨긴 패널 0' })).toBeDisabled();
+  expect(storage.getItem(`${key}:v2`)).toBe(JSON.stringify(saved));
+});

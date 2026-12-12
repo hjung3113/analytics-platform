@@ -273,9 +273,9 @@ describe('normalizeWorkspaceState', () => {
     expect(panelOrder(readFixture(raw, spec).layout).sort()).toEqual([...IDS].sort());
   });
 
-  it('keeps hidden panels out of the tree, and drops the primary, unknown ids and duplicates from the hidden list', () => {
+  it('keeps hidden panels out of the tree, retains absent intent, and drops primary and malformed intents', () => {
     const state = readFixture(hostile.invalidHiddenIntents, spec);
-    expect(state.hidden).toEqual(['detail']);
+    expect(state.hidden).toEqual(['detail', 'ghost']);
     expect(panelOrder(state.layout)).not.toContain('detail');
     expect(panelOrder(state.layout)).toContain('trend');
   });

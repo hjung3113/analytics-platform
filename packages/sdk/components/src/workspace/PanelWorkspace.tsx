@@ -402,7 +402,7 @@ function WorkspaceBody({ panels, panelSplits, presets: given, initialPreset, def
       ? [...new Set(removedPanels.ids)].filter(id => id !== primaryId && !spec.panelIds.includes(id))
       : [];
     if (maximized !== null && deleteIds.includes(maximized)) setMaximized(null);
-    if (peek !== null && deleteIds.includes(peek.panelId)) setPeek(null);
+    if (peek !== null && !spec.panelIds.includes(peek.panelId)) setPeek(null);
     const deleteCommand: Command | null = deleteIds.length > 0
       ? { type: 'delete', panelId: deleteIds[0]!, panelIds: deleteIds.slice(1) }
       : null;
@@ -517,7 +517,9 @@ function WorkspaceBody({ panels, panelSplits, presets: given, initialPreset, def
     setMaximized(current => current === id ? null : current);
     setPeek(current => current?.panelId === id ? null : current);
     const command: Command = { type: 'delete', panelId: id };
-    const context = { ...ctx, viewport: compact || narrow ? null : readViewport() };
+    // The callback removes the declaration. Purge the record here so its hidden intent cannot survive as a step absence.
+    const spec = { ...ctx.spec, panelIds: ctx.spec.panelIds.filter(panelId => panelId !== id) };
+    const context = { spec, viewport: compact || narrow ? null : readViewport() };
     const edit: LocalEdit = { consumed: false };
     setLocal(previous => {
       const next = applyWorkspaceCommands(previous, [command], context);
@@ -526,7 +528,7 @@ function WorkspaceBody({ panels, panelSplits, presets: given, initialPreset, def
       return { ...next, edit: shouldWrite ? edit : previous.edit };
     });
     if (compact) {
-      setCompactState(previous => applyCommand(previous ?? derived, command, { ...ctx, viewport: null }));
+      setCompactState(previous => applyCommand(previous ?? derived, command, { spec, viewport: null }));
     }
     callback();
   }, [readViewport]);
@@ -604,7 +606,8 @@ function WorkspaceBody({ panels, panelSplits, presets: given, initialPreset, def
     return () => { resize?.disconnect(); mutations?.disconnect(); window.removeEventListener('resize', measure); };
   }, [narrow, visible, readViewport]);
 
-  const isFloating = (id: string) => panels.find(panel => panel.id === id)?.float !== false && state.panels?.[id]?.place.at === 'float';
+  const isFloating = (id: string) => state.panels?.[id]?.place.at === 'float'
+    && panels.some(panel => panel.id === id && panel.float !== false);
   const rememberedEdge = (id: string) => {
     const edge = state.panels?.[id]?.edge;
     return edge === 'left' || edge === 'top' ? edge : null;
