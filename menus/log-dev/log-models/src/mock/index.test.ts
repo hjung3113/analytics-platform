@@ -45,6 +45,29 @@ describe('synthetic lifecycle screen fixture', () => {
     expect(read('roundDetail', { roundId })).toMatchObject({ stage: 'alpha' });
   });
 
+  it.each(['kickoff', 'alpha', 'beta'])('refuses a move to %s while the current stage has an open Round', toStage => {
+    const { modelId } = stageLifecycleFixture({ withoutProject: true });
+    const { projectId } = write('projectCreate', { modelId, ownerActorId: 'admin', kind: 'new' })?.data as { projectId: string };
+    for (const stage of ['kickoff', 'alpha', 'beta']) {
+      if (stage === toStage) break;
+      write('projectSetStage', { id: projectId, toStage: stage, reason: 'advance' });
+    }
+    write('roundOpen', { projectId, sampleSet: { files: [], sourceOwner: 'fab-team' } });
+    expect(() => write('projectSetStage', { id: projectId, toStage, reason: 'advance' })).toThrow(expect.objectContaining({
+      fieldErrors: [{ path: ['toStage'], code: 'open_round_exists' }],
+    }));
+    expect(write('projectSetStage', { id: projectId, toStage: 'cancelled', reason: 'stop' })).toBeDefined();
+  });
+
+  it('restores kickoff when reopening a cancelled project whose Round is still open', () => {
+    const { modelId } = stageLifecycleFixture({ withoutProject: true });
+    const { projectId } = write('projectCreate', { modelId, ownerActorId: 'admin', kind: 'new', kickoff: { reason: 'start' } })?.data as { projectId: string };
+    const { roundId } = write('roundOpen', { projectId, sampleSet: { files: [], sourceOwner: 'fab-team' } })?.data as { roundId: string };
+    write('projectSetStage', { id: projectId, toStage: 'cancelled', reason: 'stop' });
+    write('projectReopen', { id: projectId, reason: 'resume' });
+    expect(read('projectDetail', { projectId })).toMatchObject({ stage: 'kickoff', openRound: { id: roundId } });
+  });
+
   it('matches the VF review pending count and validation window in the workspace', () => {
     const review = read('vfReviewItems', { roundId: ROUND_ID, requestId: REQUEST_ID, attemptId: ATTEMPT_ID });
     expect(review).toMatchObject({ counts: { pending: 3 } });

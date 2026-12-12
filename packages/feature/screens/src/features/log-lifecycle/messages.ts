@@ -152,6 +152,7 @@ export const writeErrorText = {
   recheck: { ko: '같은 요청 다시 확인', en: 'Re-check same request' },
   defaultField: { ko: '입력값', en: 'Input' },
   defaultReason: { ko: '현재 상태와 입력값을 확인해 주세요.', en: 'Check the current state and input.' },
+  stageBlockedByRound: { ko: '열린 차수의 Gate에서 다음 단계로 옮길지 결정합니다.', en: 'The open Round’s Gate controls this move.' },
   fields: {
     engineProfileRef: engineProfile,
     modelId: { ko: '모델', en: 'Model' }, softwareId: { ko: 'SW', en: 'SW' }, ownerActorId: { ko: '담당', en: 'Owner' }, targetDate: { ko: '목표일', en: 'Target date' }, toStage: sharedText.stage,

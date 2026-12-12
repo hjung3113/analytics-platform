@@ -33,7 +33,7 @@ function refreshProject(p: Project, actor = 'synthetic', event?: Pick<typeof eve
   p.version = String(Number(p.version) + 1);
   p.nextStages = p.stage === 'registered' ? ['kickoff', 'cancelled'] : p.stage === 'kickoff' ? ['alpha', 'cancelled'] : p.stage === 'alpha' ? ['beta', 'cancelled'] : p.stage === 'beta' ? ['cancelled'] : [];
   p.gateTarget = p.stage === 'registered' ? 'kickoff' : p.stage === 'kickoff' ? 'alpha' : p.stage === 'alpha' ? 'beta' : p.stage === 'beta' ? 'completed' : null;
-  p.reopenTo = p.stage === 'cancelled' ? 'alpha' : p.stage === 'completed' ? 'beta' : null;
+  p.reopenTo = p.stage === 'cancelled' ? p.reopenTo : p.stage === 'completed' ? 'beta' : null;
   const m = models.find(m => m.id === p.modelId); if (m) { m.project = p.nextStages.length ? { projectId: p.id, stage: p.stage, latestRound: p.openRound ? { ...p.openRound, status: 'open' } : null } : null; m.updatedAt = new Date().toISOString(); }
   events.push({ id: crypto.randomUUID(), projectId: p.id, kind: 'stage_changed', actor: personRef(LIFECYCLE_PEOPLE, actor), at: new Date().toISOString(), before: null, after: { stage: p.stage }, reason: null, ...event });
 }
@@ -378,9 +378,10 @@ export const logModelsActionsMock: readonly AnyMockAction[] = Object.entries(act
     }
     if (name === 'projectSetStage') {
       if (!p.nextStages.includes(String(input.toStage))) throw new MockActionInvalid([field('toStage', 'illegal_transition')]);
-      if (p.stage === 'registered' && input.toStage === 'kickoff' && p.openRound && roundOf(p.openRound.id)?.stage === 'registered') {
+      if (input.toStage !== 'cancelled' && roundOf(p.openRound?.id)?.stage === p.stage) {
         throw new MockActionInvalid([field('toStage', 'open_round_exists')]);
       }
+      if (input.toStage === 'cancelled') p.reopenTo = p.stage;
       p.stage = String(input.toStage);
     }
     if (name === 'projectReopen') p.stage = p.reopenTo ?? p.stage;

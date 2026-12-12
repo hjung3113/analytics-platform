@@ -78,7 +78,9 @@ export function WriteError({ result, onRetry, retryDisabled = false, labels }: {
     <p>{message}</p>
     {result.fieldErrors.map(f => {
       const field = f.path[0] ?? '';
-      return <p key={f.path.join('.')}>{tx(labels?.fields[field] ?? writeErrorText.fields[field] ?? writeErrorText.defaultField)}: {tx(labels?.reasons[f.code] ?? REASON_TEXT[f.code] ?? writeErrorText.reasons[f.code] ?? writeErrorText.defaultReason)}</p>;
+      const reason = labels?.reasons[f.code]
+        ?? (field === 'toStage' && f.code === 'open_round_exists' ? writeErrorText.stageBlockedByRound : REASON_TEXT[f.code] ?? writeErrorText.reasons[f.code] ?? writeErrorText.defaultReason);
+      return <p key={f.path.join('.')}>{tx(labels?.fields[field] ?? writeErrorText.fields[field] ?? writeErrorText.defaultField)}: {tx(reason)}</p>;
     })}
     {result.retry && onRetry ? <Button type="button" variant="secondary" size="toolbar" disabled={retryDisabled} onClick={onRetry}>{tx(writeErrorText.recheck)}</Button> : null}
   </div>;

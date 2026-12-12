@@ -13,6 +13,7 @@ import { SESSION_COOKIE_NAME } from '../../../middleware/require-session.js';
 import { buildServer } from '../../../server.js';
 import { insertActorRow } from '../../../test-support/actor-fixtures.js';
 import { loginAs } from '../../../test-support/auth.js';
+import { defined } from '../../../test-support/defined.js';
 import { toCodeKey } from '../../log-knowledge/index.js';
 import { afterLockWait } from './vf-test-locks.js';
 
@@ -274,6 +275,87 @@ describe.skipIf(!runIntegration)('log lifecycle Gate decision (#1446 e)', () => 
       expect(a.outcome, JSON.stringify(a)).toBe('ok');
       const has = async (who: Person) => (await app.inject({ method: 'GET', url: '/api/v1/platform/bootstrap', headers: cookieHeader(who.cookie) })).json<{ session: { user: { permissions: string[] } } }>().session.user.permissions.includes('lifecycle:gate-decide');
       expect([await has(admin), await has(decider), await has(plain), await has(user)]).toEqual([true, true, false, false]);
+    });
+  });
+
+  describe('open Round stage ownership', () => {
+    const forwardPairs = [['registered', 'kickoff'], ['kickoff', 'alpha'], ['alpha', 'beta']] as const;
+
+    it.each(forwardPairs)('refuses manual %s → %s through the API', async (from, to) => {
+      const { projectId } = await makeRound(from);
+      const before = await projectRow(projectId);
+      const auditBefore = await sql('select count(*) from core.audit_log where subject_id = $1', [projectId]);
+      const result = await act('projectSetStage', { id: projectId, toStage: to }, admin, String(before.row_version));
+      expect(result.outcome).toBe('invalid');
+      expect(fe(result)).toEqual(['toStage:open_round_exists']);
+      expect(await projectRow(projectId)).toEqual(before);
+      expect((await sql('select count(*) from core.audit_log where subject_id = $1', [projectId])).rows).toEqual(auditBefore.rows);
+    });
+
+    it.each(forwardPairs)('refuses direct SQL %s → %s with an open Round', async (from, to) => {
+      const { projectId } = await makeRound(from);
+      await expect(dbHandle.pool.query(
+        'update log_lifecycle.development_project set stage = $2, row_version = row_version + 1 where id = $1',
+        [projectId, to],
+      )).rejects.toMatchObject({ code: '23514', constraint: 'project_open_round_stage_guard' });
+    });
+
+    it.each(forwardPairs)('lets the Gate move %s → %s and keeps the Round open', async (from, to) => {
+      const round = await makeRound(from);
+      await seedAttempt(round.roundId, 'pass');
+      expect(await decide(round, { targetStage: to, decision: 'approved' })).toMatchObject({ outcome: 'ok' });
+      expect(await projectRow(round.projectId)).toMatchObject({ stage: to });
+      expect((await sql('select stage, status from log_lifecycle.validation_round where id = $1', [round.roundId])).rows)
+        .toEqual([{ stage: from, status: 'open' }]);
+      expect(await gateAudit(round.roundId)).toHaveLength(1);
+    });
+
+    it('allows cancellation and reopening with an open Round', async () => {
+      const { projectId, roundId } = await makeRound('alpha');
+      const cancel = await act('projectSetStage', { id: projectId, toStage: 'cancelled', reason: 'stop' }, admin, await version(projectId));
+      expect(cancel.outcome).toBe('ok');
+      const reopen = await act('projectReopen', { id: projectId, reason: 'resume' }, admin, await version(projectId));
+      expect(reopen.outcome).toBe('ok');
+      expect(await projectRow(projectId)).toMatchObject({ stage: 'alpha' });
+      expect((await sql('select status from log_lifecycle.validation_round where id = $1', [roundId])).rows).toEqual([{ status: 'open' }]);
+      expect((await events(projectId)).slice(-2).map(event => event.kind)).toEqual(['cancelled', 'reopened']);
+    });
+
+    it.each(['API', 'SQL'])('allows a move through %s with an open Round from an earlier stage', async (channel) => {
+      const round = await makeRound('registered');
+      await seedAttempt(round.roundId, 'pass');
+      expect(await decide(round, { targetStage: 'kickoff', decision: 'approved' })).toMatchObject({ outcome: 'ok' });
+      if (channel === 'API') {
+        expect(await act('projectSetStage', { id: round.projectId, toStage: 'alpha' }, admin, await version(round.projectId)))
+          .toMatchObject({ outcome: 'ok' });
+      } else {
+        await dbHandle.pool.query(
+          "update log_lifecycle.development_project set stage = 'alpha', row_version = row_version + 1 where id = $1",
+          [round.projectId],
+        );
+      }
+      expect(await projectRow(round.projectId)).toMatchObject({ stage: 'alpha' });
+    });
+
+    it('does not let a committed Gate decision authorize direct SQL', async () => {
+      const { projectId, roundId } = await makeRound('alpha');
+      const client = await dbHandle.pool.connect();
+      try {
+        await client.query('begin');
+        // A matching timestamp alone cannot tie a committed decision to the update transaction.
+        const { rows } = await client.query<{ at: string }>('select transaction_timestamp()::text as at');
+        const { at } = defined(rows[0], 'transaction timestamp');
+        await sql(`insert into log_lifecycle.gate_decision
+          (workspace_id, round_id, from_stage, target_stage, decision, basis, reason, self_approved, actor_id, at)
+          values ($1, $2, 'alpha', 'beta', 'approved', '{}', 'prior decision', false, $3, $4)`, [WORKSPACE_ID, roundId, admin.id, at]);
+        await expect(client.query(
+          "update log_lifecycle.development_project set stage = 'beta', row_version = row_version + 1 where id = $1",
+          [projectId],
+        )).rejects.toMatchObject({ code: '23514', constraint: 'project_open_round_stage_guard' });
+      } finally {
+        await client.query('rollback');
+        client.release();
+      }
     });
   });
 

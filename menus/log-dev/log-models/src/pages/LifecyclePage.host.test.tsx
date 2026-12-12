@@ -1648,6 +1648,15 @@ describe('F-1 lifecycle page head', () => {
     click(button('닫기', element('[role="dialog"][aria-modal="false"]')));
     await waitFor(() => expect(document.activeElement).toBe(opener));
   });
+  it('keeps cancellation in the management drawer when the open Round owns the forward move', async () => {
+    mount('', 1, 'project', q => q.endpoint === 'logLifecycle.projectDetail'
+      ? ok({ ...project, nextStages: ['beta', 'cancelled'] }) : undefined);
+    await waitFor(() => expect(button('개발 건 관리')).toBeTruthy());
+    click(button('개발 건 관리'));
+    await waitFor(() => expect(button('개발 건 수정')).toBeTruthy());
+    expect(button('개발 건 취소').disabled).toBe(false);
+    expect(within(element('[role="dialog"]')).queryByRole('button', { name: '베타로 이동' })).toBeNull();
+  });
   it('places counted filters in the table toolbar and restores focus on Escape', async () => {
     mount('&priority=2', 1, 'requests', q => q.endpoint === 'logLifecycle.queueStatus' ? ok({ runWindow: { timezone: 'Asia/Seoul', weekday: { fromHour: 9, toHour: 18 }, weekendAllDay: true }, serverAt: AT, immediateLimit: 2, withinWindow: false }) : undefined);
     await waitFor(() => expect(button('추가 필터 (1)')).toBeTruthy());

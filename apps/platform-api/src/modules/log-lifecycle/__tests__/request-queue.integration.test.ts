@@ -77,6 +77,7 @@ describe.skipIf(!runIntegration)('validation request queue (#1445 d)', { timeout
   let admin: Person;
   let user: Person;
   let manager: Person; // developer with lifecycle.round.manage
+  let gateDecider: Person;
   let reader: Person; // developer, excerpt reader of SOURCE
   let owner: Person;
   let systemA = '';
@@ -151,7 +152,11 @@ describe.skipIf(!runIntegration)('validation request queue (#1445 d)', { timeout
     expect(p.outcome, JSON.stringify(p)).toBe('ok');
     const r = await act('roundOpen', { projectId: p.data.projectId, sampleSet: sample });
     expect(r.outcome, JSON.stringify(r)).toBe('ok');
-    return { projectId: p.data.projectId as string, roundId: r.data.roundId as string, modelId, digest: sampleManifestDigest(sample) };
+    return { projectId: p.data.projectId as string, roundId: r.data.roundId as string, projectVersion: p.data.version as string, modelId, digest: sampleManifestDigest(sample) };
+  }
+  async function approveKickoff(roundId: string, expectedVersion: string) {
+    const result = await act('gateDecide', { roundId, targetStage: 'kickoff', decision: 'approved', reason: 'verified' }, { who: gateDecider, expectedVersion });
+    expect(result.outcome, JSON.stringify(result)).toBe('ok');
   }
   /** Registers a request and returns its id. */
   async function makeRequest(roundId: string, over: Record<string, unknown> = {}, who: Person = admin) {
@@ -198,6 +203,7 @@ describe.skipIf(!runIntegration)('validation request queue (#1445 d)', { timeout
     admin = await person('admin');
     user = await person('user');
     manager = await person('developer');
+    gateDecider = await person('developer');
     reader = await person('developer');
     owner = await person('developer');
     await sql(
@@ -207,6 +213,10 @@ describe.skipIf(!runIntegration)('validation request queue (#1445 d)', { timeout
     await sql(
       `insert into permission.permission_grants (workspace_id, actor_id, capability, managed_system_id, granted_by_actor_id) values ($1, $2, 'lifecycle.project.manage', null, $3)`,
       [WORKSPACE_ID, owner.id, admin.id],
+    );
+    await sql(
+      `insert into permission.permission_grants (workspace_id, actor_id, capability, managed_system_id, granted_by_actor_id) values ($1, $2, $3, null, $4)`,
+      [WORKSPACE_ID, gateDecider.id, LIFECYCLE_GATE_PERMISSION, admin.id],
     );
     systemA = (await sql("select id from core.actors where workspace_id = $1 and external_id = 'system'", [WORKSPACE_ID])).rows[0].id as string;
     systemB = (
@@ -276,6 +286,9 @@ describe.skipIf(!runIntegration)('validation request queue (#1445 d)', { timeout
     const client = await migrate.pool.connect();
     try {
       await client.query('begin');
+      await client.query('alter table log_lifecycle.gate_decision disable trigger gate_decision_append_only');
+      await client.query('delete from log_lifecycle.gate_decision where actor_id = $1', [gateDecider.id]);
+      await client.query('alter table log_lifecycle.gate_decision enable trigger gate_decision_append_only');
       await client.query('alter table log_lifecycle.development_event disable trigger development_event_append_only');
       await client.query('delete from log_lifecycle.development_event where actor_id = any($1)', [actorIds]);
       await client.query('alter table log_lifecycle.development_event enable trigger development_event_append_only');
@@ -424,13 +437,13 @@ describe.skipIf(!runIntegration)('validation request queue (#1445 d)', { timeout
     { name: 'fail', result: 'FAIL', moveStage: false, allowed: true },
     { name: 'stage mismatch', result: 'PASS', moveStage: true, allowed: false },
   ])('agrees with the Round Detail Gate for $name', async ({ result, moveStage, allowed }) => {
-    const { projectId, roundId } = await makeRound();
+    const { projectId, roundId, projectVersion } = await makeRound();
     const { id } = await makeRequest(roundId);
     const claimed = (await claim()).json();
     const saved = await post(workerA, `/requests/${id}/result`, resultBody(claimed, [rule('R1', result)]));
     expect(saved.statusCode, saved.body).toBe(200);
     if (moveStage) {
-      await sql("update log_lifecycle.development_project set stage = 'kickoff', row_version = row_version + 1 where id = $1", [projectId]);
+      await approveKickoff(roundId, projectVersion);
     }
 
     const workspace = await read('roundWorkspace', { projectId });
@@ -442,12 +455,12 @@ describe.skipIf(!runIntegration)('validation request queue (#1445 d)', { timeout
   });
 
   it('reports a blocked Gate on an open Round without a VF snapshot', async () => {
-    const { projectId, roundId } = await makeRound();
+    const { projectId, roundId, projectVersion } = await makeRound();
     const { id } = await makeRequest(roundId);
     const claimed = (await claim()).json();
     const saved = await post(workerA, `/requests/${id}/result`, resultBody(claimed, [rule('R1', 'PASS')]));
     expect(saved.statusCode).toBe(200);
-    await sql("update log_lifecycle.development_project set stage = 'kickoff', row_version = row_version + 1 where id = $1", [projectId]);
+    await approveKickoff(roundId, projectVersion);
     expect(await read('roundWorkspace', { projectId })).toMatchObject({ outcome: 'ok', data: {
       project: { gateAvailability: { allowed: false, reasons: ['round_stage_mismatch'] } },
       rounds: [{ id: roundId, vfSnapshot: null, latestCompletedVerdict: 'pass' }],
