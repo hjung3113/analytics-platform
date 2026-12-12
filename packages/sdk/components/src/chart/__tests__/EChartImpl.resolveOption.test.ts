@@ -9,7 +9,6 @@ it('resolves the same typography from the injected environment regardless of doc
     axisText: { fontSize: 12, fontWeight: 400, color: 'black' },
     markSize: 12,
     tooltipHost: () => null,
-    reducedMotion: false,
   };
   try {
     root.style.setProperty('--font-sans', 'first-font');
