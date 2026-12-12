@@ -5,17 +5,27 @@ import {
 } from '@eqv/core';
 import type { HostProps } from './host-props.js';
 import type { TopviewContextParams, TopviewEventsParams } from './endpoints.js';
-import { REPLAY_TOO_LARGE_KO } from './messages.js';
+import { REPLAY_TOO_LARGE_KO, REPLAY_UNIMPLEMENTED_BODY_KO, REPLAY_UNIMPLEMENTED_TITLE_KO } from './messages.js';
+
+/** Structured `outcome: 'error'` code emitted by `platform-api` menu-dispatch for declared unimplemented endpoints. */
+export const ENDPOINT_NOT_IMPLEMENTED_CODE = 'endpoint_not_implemented';
+
+/** Leading machine code before a colon or middle-dot separator (same rule as `@ap/kernel`'s `errorGuidance`). */
+const errorCodeOf = (raw: string | undefined): string =>
+  raw?.split(' · ', 1)[0]?.split(':', 1)[0]?.trim() ?? '';
 
 /** What the reads said about the data (EV#187): shown as the one Data Trust line, never as stacked notices. `unknown` stays `unknown`, never `clear`. */
 export type Trusted = { trust: Trust | null; assessments: Assessment[] };
 /** `errorId` is the server's correlation id when the failure came from a response; a failure raised on the client has none. */
 export type LoadFailure = { kind: 'failed'; tone: 'danger' | 'warning'; title: string; message: string; errorId: string | null } & Trusted;
+/** Replay endpoints are intentionally unimplemented on this server (`endpoint_not_implemented`). */
+export type LoadUnsupported = { kind: 'unsupported'; title: string; message: string; errorId: string | null } & Trusted;
 /** What one load settles to. `forbidden` and `empty` carry no data; `ready` is a verified, complete `ReplayInput`. `notices` are the Binding-context checks only. */
 export type Settled =
   | ({ kind: 'ready'; input: ReplayInput; notices: string[] } & Trusted)
   | ({ kind: 'empty' } & Trusted)
   | { kind: 'forbidden'; response: ApiResponse<unknown> }
+  | LoadUnsupported
   | LoadFailure;
 
 /** The two declared reads, as the Kernel's `useMenuFetch` gives them (each projects the applied Context itself). */
@@ -56,7 +66,11 @@ function step<T>(response: ApiResponse<T>, acc: Acc): Step<T> {
     case 'forbidden': return { ok: false, settled: { kind: 'forbidden', response } };
     case 'timeout': return { ok: false, settled: failure('warning', '응답 시간 초과', '서버가 제때 응답하지 않았습니다', acc, response.correlationId) };
     case 'too_large': return { ok: false, settled: failure('warning', '구간이 너무 큽니다', REPLAY_TOO_LARGE_KO, acc, response.correlationId) };
-    case 'error': return { ok: false, settled: failure('danger', '불러오지 못했습니다', text || '서버 오류', acc, response.correlationId) };
+    case 'error':
+      if (errorCodeOf(response.message) === ENDPOINT_NOT_IMPLEMENTED_CODE) {
+        return { ok: false, settled: { kind: 'unsupported', title: REPLAY_UNIMPLEMENTED_TITLE_KO, message: REPLAY_UNIMPLEMENTED_BODY_KO, errorId: response.correlationId ?? null, trust: acc.trust, assessments: [...acc.assessments] } };
+      }
+      return { ok: false, settled: failure('danger', '불러오지 못했습니다', text || '서버 오류', acc, response.correlationId) };
   }
 }
 

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { Db } from '../../../db/client.js';
 import { createMenuDispatchRegistry } from '../../menu-dispatch/registry.js';
+import { judgeQueryShape } from '../../menu-dispatch/query.js';
 import type { CheckService } from '../../permissions/check-service.js';
 import { eqvContribution } from '../index.js';
 import { EQV_FOCUS_MENU_ID, EQV_ONBOARDING_MENU_ID, EQV_STUDIO_MENU_ID } from '../menu.js';
@@ -32,7 +33,16 @@ describe('eqv declarations (#1645)', () => {
     expect(registry.endpointIds).not.toContain('eqv.topview-events');
   });
 
+  it('marks replay reads as unimplemented without registering them and keeps typos as Unknown endpoint (#4035 item 10)', () => {
+    const registry = createMenuDispatchRegistry([contribution]);
+    for (const endpoint of ['eqv.topview-context', 'eqv.topview-events']) {
+      expect(judgeQueryShape({ endpoint, context: {}, params: {} }, registry)).toEqual({ ok: false, message: 'endpoint_not_implemented' });
+    }
+    expect(judgeQueryShape({ endpoint: 'eqv.topview-typo', context: {}, params: {} }, registry)).toEqual({ ok: false, message: 'Unknown endpoint' });
+  });
+
   it('puts every read except the equipment options, and every action, on the studio menu', () => {
+
     const studioReads = (contribution.endpoints ?? []).filter((e) => e.spec.menuId !== EQV_ONBOARDING_MENU_ID);
     for (const { spec } of studioReads) {
       expect(spec.menuId, spec.id).toBe(spec.id === 'eqv.equipment-options' ? EQV_FOCUS_MENU_ID : EQV_STUDIO_MENU_ID);

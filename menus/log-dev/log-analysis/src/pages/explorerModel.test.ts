@@ -15,6 +15,15 @@ describe('investigation projection (#1473)', () => {
     expect(data.items[1].orderEnd).toBeUndefined();
     expect(data.items[1].carryover).toBe(true);
   });
+  it('omits raw internal period state values from sequence item labels (#4035 item 11)', () => {
+    const data = sequenceData(set, [
+      { fileRef: 'first', startLine: 1, endLine: 150, state: 'period', incomplete: false, synthetic: true },
+      { fileRef: 'second', startLine: 1, endLine: null, state: 'incomplete', incomplete: true, synthetic: true },
+    ]);
+    expect(data.items.map(i => i.label)).toEqual(['first:1', 'second:1']);
+    expect(data.items.every(i => !/\b(period|incomplete)\b/.test(i.label))).toBe(true);
+  });
+
   it('highlights the containing period without changing the selected raw location', () => {
     const periods = [{ fileRef: 'first', startLine: 5, endLine: 9, state: 'run', incomplete: false, synthetic: true }];
     expect(periodSelectionOf(set, periods, '1:7')).toBe('1:5');

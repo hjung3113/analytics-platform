@@ -520,8 +520,11 @@ export const COMPONENTS_MESSAGES = {
   intervalUnreceived: { ko: '미수신', en: 'Unreceived' },
   intervalPointEvent: { ko: '점 이벤트', en: 'Point event' },
   intervalEndUnknownIncomplete: { ko: '종료 미확인 · 불완전', en: 'End unknown · Incomplete' },
+  intervalBoundaryCarryover: { ko: '파일 경계 이월', en: 'Boundary carryover' },
   intervalBoundaryCarryoverIncomplete: { ko: '파일 경계 이월 · 불완전', en: 'Boundary carryover · Incomplete' },
+  intervalIncomplete: { ko: '불완전', en: 'Incomplete' },
   intervalFileBoundary: { ko: '파일 경계', en: 'File boundary' },
+
   intervalTimeInversion: { ko: '시간 역전', en: 'Time inversion' },
   intervalPartialBoundary: { ko: '부분 결과 경계', en: 'Partial boundary' },
   intervalHelp: {
