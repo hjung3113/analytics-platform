@@ -9,6 +9,7 @@ import { GLOSSARY } from '../../../../lib/copy/glossary';
 import { TASK_REQUEST_COPY } from '../../../../lib/copy/task-requests';
 import { RESPONSIBILITY_COPY } from '../../../../lib/copy/tasks';
 import { analyticsAreasCatalogQuery } from '../../../../lib/cross-system/analyticsAreasCatalog';
+import type { WorkspaceActor } from '../../../../lib/cross-system/useWorkspaceActors';
 import { zodIssueMessage } from '../../../../lib/forms/zodIssueMessage';
 import { useHostNavigate, useHostNotice, useHostSeam } from '../../../../lib/host/host-seam';
 import { searchHref } from '../../../../lib/host/search';
@@ -32,6 +33,7 @@ export interface UseTaskRequestConversionArgs {
   currentRole: string | null;
   defaultAnalyticsAreaId?: string | null;
   defaultAnalyticsAreaResolved?: boolean;
+  assignableActors?: readonly WorkspaceActor[];
 }
 
 export type AnalyticsAreaSelection =
@@ -63,6 +65,8 @@ export interface UseTaskRequestConversionResult {
   setAssigneeId: (value: string) => void;
   /** The server's reason for rejecting the chosen assignee (ineligible for this Managed System); null otherwise. */
   assigneeError: string | null;
+  /** Held assignee id is no longer present in the current filtered assignable list. */
+  assigneeSelectionUnavailable?: boolean;
   dueDate: string;
   setDueDate: (value: string) => void;
   milestoneId: string;
@@ -93,6 +97,7 @@ export function useTaskRequestConversion({
   currentRole,
   defaultAnalyticsAreaId = null,
   defaultAnalyticsAreaResolved = true,
+  assignableActors,
 }: UseTaskRequestConversionArgs): UseTaskRequestConversionResult {
   const queryClient = useQueryClient();
   const navigate = useHostNavigate();
@@ -358,6 +363,12 @@ export function useTaskRequestConversion({
     },
   });
 
+  const assigneeSelectionUnavailable =
+    responsibilityMode === 'actor' &&
+    convertAssigneeId.trim() !== '' &&
+    assignableActors !== undefined &&
+    !assignableActors.some((actor) => actor.id === convertAssigneeId);
+
   function submit(event: React.FormEvent<HTMLFormElement>): void {
     event.preventDefault();
     setAssigneeError(null);
@@ -369,6 +380,7 @@ export function useTaskRequestConversion({
       return;
     }
     if (analyticsAreaSelection.kind === 'unresolved' || selectedAnalyticsAreaUnavailable) return;
+    if (assigneeSelectionUnavailable) return;
     const titleResult = convertTaskRequestRequestSchema.shape.title.safeParse(convertTitle);
     if (!titleResult.success) {
       const issue = titleResult.error.issues[0];
@@ -409,6 +421,7 @@ export function useTaskRequestConversion({
       setAssigneeError(null);
     },
     assigneeError,
+    assigneeSelectionUnavailable,
     dueDate: convertDueDate,
     setDueDate: setConvertDueDate,
     milestoneId: convertMilestoneId,
@@ -437,6 +450,7 @@ export function useTaskRequestConversion({
       canConvertTaskRequest(item.status) &&
       canManage &&
       (responsibilityMode !== 'actor' || convertAssigneeId.trim() !== '') &&
+      !assigneeSelectionUnavailable &&
       (responsibilityMode !== 'team' || teamId.trim() !== '') &&
       analyticsAreaChoiceInitialized &&
       analyticsAreaSelection.kind !== 'unresolved' &&

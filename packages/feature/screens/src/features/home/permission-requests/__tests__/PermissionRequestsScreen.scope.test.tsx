@@ -24,6 +24,7 @@ const json = (body: unknown, status = 200) =>
 type Call = { path: string; method: string; body: unknown };
 let calls: Call[] = [];
 let listRows: unknown[] = [];
+let scopeCandidates = scopeCandidatesBody();
 
 function installFetch() {
   calls = [];
@@ -33,7 +34,7 @@ function installFetch() {
     calls.push({ path, method, body: typeof init?.body === 'string' ? JSON.parse(init.body) : undefined });
     if (path === '/api/features/managed-systems') return json({ items: [], total: 0 });
     if (path === '/api/features/permission-requests/scope-candidates')
-      return json(scopeCandidatesBody());
+      return json(scopeCandidates);
     if (path === '/api/features/permission-requests/mine') return json({ requests: listRows });
     if (path === '/api/features/permission-requests' && method === 'POST')
       return json(scopeCreateResultBody(ID_ROOM, 'site_room', 'SITE-A', 'RA2'), 201);
@@ -94,6 +95,7 @@ const originalFetch = globalThis.fetch;
 beforeEach(() => {
   configureApiClient({ basePath: '/api/features' });
   listRows = [];
+  scopeCandidates = scopeCandidatesBody();
   installFetch();
 });
 afterEach(() => {
@@ -158,6 +160,21 @@ describe('새 권한 요청 — Site·공정', () => {
       requested_scope_site: 'SITE-B',
       reason: 'Site 조회',
     });
+  });
+
+  it.each(['Site 전체 (이후 추가되는 공정 포함)', 'Site·공정'])('blocks scope pick/submit with only no-sites notice when no Site is selectable (%s)', async (kind) => {
+    scopeCandidates = { sites: [{ site: 'SITE-C', label: 'Synthetic C', siteGranted: true, rooms: [{ room: 'RC1', granted: true }] }] };
+    const { user } = mount();
+    await choose(user, '요청 대상', kind);
+    expect(await screen.findByText('선택할 수 있는 Site가 없습니다')).toBeInTheDocument();
+    expect(screen.queryByText('Site를 선택하세요.')).not.toBeInTheDocument();
+    expect(screen.queryByRole('combobox', { name: 'Site' })).not.toBeInTheDocument();
+    const submit = screen.getByRole('button', { name: '요청 보내기' });
+    expect(submit).toHaveAttribute('aria-disabled', 'true');
+    await user.type(reasonBox(), 'Site 권한 필요');
+    await user.click(submit);
+    expect(posts()).toHaveLength(0);
+    expect(screen.queryByText('Site를 선택하세요.')).not.toBeInTheDocument();
   });
 });
 

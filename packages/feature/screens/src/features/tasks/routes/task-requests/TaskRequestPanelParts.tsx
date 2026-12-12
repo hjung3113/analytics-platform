@@ -31,6 +31,7 @@ import { type NameMaps, TaskRequestBadge } from './TaskRequestRow';
 import { TaskRequestSourceSection } from './TaskRequestSourceSection';
 import { useTaskRequestDecision } from './useTaskRequestDecision';
 import { useTaskRequestPanelController } from './useTaskRequestPanelController';
+import { filterEligibleResponsibilityActors } from '../../../../lib/cross-system/eligibleResponsibilityActors';
 
 // FO ADR-0057 A2 amendment: keep panel navigation in Korean and preserve domain nouns.
 export function buildTaskRequestSections(showDecisionSummary: boolean): PanelSection[] {
@@ -126,8 +127,12 @@ export function TaskRequestPanelBody({
     onDecisionComplete?.(result);
   }, [decision.result, onDecisionComplete, fullscreen]);
 
+  const assignableActors = React.useMemo(
+    () => filterEligibleResponsibilityActors(eligibleActors),
+    [eligibleActors],
+  );
   const { sourceFindingQuery, conversion, link, resultingTask, taskForOutcome } =
-    useTaskRequestPanelController({ item, currentRole });
+    useTaskRequestPanelController({ item, currentRole, assignableActors });
   const showDecisionSummary = item.status === 'converted' || item.status === 'rejected';
   // Known-team candidates for the conversion form's team picker: the Managed
   // System defaults plus every team the queue context already names (FO ADR-0067).

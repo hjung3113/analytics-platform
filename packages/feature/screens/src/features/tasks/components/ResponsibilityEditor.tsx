@@ -4,6 +4,7 @@ import { ApiError } from '../../../lib/api/types';
 import { mintIdempotencyKey } from '../../../lib/api/idempotency';
 import { GLOSSARY } from '../../../lib/copy/glossary';
 import { RESPONSIBILITY_COPY } from '../../../lib/copy/tasks';
+import { filterEligibleResponsibilityActors } from '../../../lib/cross-system/eligibleResponsibilityActors';
 import { useWorkspaceActors } from '../../../lib/cross-system/useWorkspaceActors';
 import { useHostSeam } from '../../../lib/host/host-seam';
 import { shortId } from '../../../lib/identity';
@@ -39,9 +40,7 @@ export function useResponsibilityIdentityNames(actorId: string | null, teamIds: 
  */
 export function useEligibleResponsibilityActors(enabled: boolean) {
   const actorOptions = useWorkspaceActors({ enabled });
-  return (actorOptions.actors ?? []).filter(
-    (actor) => actor.actor_type === 'internal_member' && actor.role_level !== 'user',
-  );
+  return filterEligibleResponsibilityActors(actorOptions.actors);
 }
 
 export function ResponsibilityEditor({

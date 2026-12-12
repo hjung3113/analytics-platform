@@ -1,6 +1,7 @@
 import { TASK_PRIORITY_LABELS } from '../../../../lib/copy/enum-labels';
 import { TASK_REQUEST_COPY } from '../../../../lib/copy/task-requests';
 import { MILESTONE_LABEL, RESPONSIBILITY_COPY, TASK_MILESTONE_COPY } from '../../../../lib/copy/tasks';
+import { filterEligibleResponsibilityActors } from '../../../../lib/cross-system/eligibleResponsibilityActors';
 import type { WorkspaceActor } from '../../../../lib/cross-system/useWorkspaceActors';
 import { shortId } from '../../../../lib/identity';
 import type { TaskPriority } from '@ap/feature-shared';
@@ -51,6 +52,10 @@ export function TaskRequestConversionForm({
   React.useEffect(() => {
     conversion.titleInputRef.current?.focus();
   }, [conversion.titleInputRef]);
+  const assignableActors = React.useMemo(
+    () => filterEligibleResponsibilityActors(eligibleActors),
+    [eligibleActors],
+  );
   const candidateTeamIds = [
     ...new Set([...teamCandidates, ...(conversion.teamId ? [conversion.teamId] : [])]),
   ];
@@ -168,23 +173,29 @@ export function TaskRequestConversionForm({
             </SelectTrigger>
             <SelectContent>
               <SelectItem value={NO_SELECTION}>{RESPONSIBILITY_COPY.selectActor}</SelectItem>
-              {eligibleActors.map((actor) => (
+              {assignableActors.map((actor) => (
                 <SelectItem key={actor.id} value={actor.id}>
                   {actor.display_name}
                 </SelectItem>
               ))}
+              {conversion.assigneeSelectionUnavailable && conversion.assigneeId !== '' && (
+                <SelectItem value={conversion.assigneeId} disabled>
+                  확인할 수 없음
+                </SelectItem>
+              )}
             </SelectContent>
           </Select>
         )}
-        {conversion.responsibilityMode === 'actor' && conversion.assigneeError !== null && (
-          <p
-            role="alert"
-            className="text-xs text-accent-danger"
-            data-testid="task-request-convert-assignee-error"
-          >
-            {conversion.assigneeError}
-          </p>
-        )}
+        {conversion.responsibilityMode === 'actor' &&
+          (conversion.assigneeError !== null || conversion.assigneeSelectionUnavailable) && (
+            <p
+              role="alert"
+              className="text-xs text-accent-danger"
+              data-testid="task-request-convert-assignee-error"
+            >
+              {conversion.assigneeError ?? RESPONSIBILITY_COPY.ineligibleForSystem}
+            </p>
+          )}
         {conversion.responsibilityMode === 'team' && (
           <Select
             value={conversion.teamId || NO_SELECTION}

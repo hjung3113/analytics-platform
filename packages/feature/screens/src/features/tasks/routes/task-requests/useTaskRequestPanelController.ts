@@ -1,5 +1,6 @@
 import { useFindingDetail } from '../../../findings/hooks/useFindingDetail';
 import type { TaskDto, TaskRequestDto } from '@ap/feature-shared';
+import type { WorkspaceActor } from '../../../../lib/cross-system/useWorkspaceActors';
 
 import { useTaskRequestConversion } from './useTaskRequestConversion';
 import { useTaskRequestConvertedTaskLink } from './useTaskRequestConvertedTaskLink';
@@ -8,9 +9,11 @@ import { useTaskRequestLink } from './useTaskRequestLink';
 export function useTaskRequestPanelController({
   item,
   currentRole,
+  assignableActors,
 }: {
   item: TaskRequestDto;
   currentRole: string | null;
+  assignableActors?: readonly WorkspaceActor[];
 }) {
   const sourceFindingQuery = useFindingDetail(
     item.source_type === 'finding' ? item.source_id : null,
@@ -27,6 +30,7 @@ export function useTaskRequestPanelController({
       item.source_type !== 'finding' ||
       (sourceFindingQuery.isSuccess && sourceFindingQuery.data?.id === item.source_id) ||
       sourceFindingQuery.isError,
+    ...(assignableActors !== undefined ? { assignableActors } : {}),
   });
   const link = useTaskRequestLink({ item, currentRole });
   const resultingTask: TaskDto | null =

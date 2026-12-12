@@ -59,6 +59,9 @@ export function useTriagePanelController({
   const vocDetailQuery = useVocDetail(voc.id);
   // Ref for the scrollable body — used by DetailPanelSectionNav to observe anchors
   const scrollRef = React.useRef<HTMLDivElement>(null);
+  React.useLayoutEffect(() => {
+    if (scrollRef.current) scrollRef.current.scrollTop = 0;
+  }, [voc.id]);
 
   // The VOC-scoped advisory list shares the mutation eligibility validator.
   const candidates: OwnerCandidate[] = React.useMemo(() => {

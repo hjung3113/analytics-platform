@@ -15,10 +15,14 @@ import { meBridgeQueryOptions, permissionCheckQueryOptions, permissionRequestsMi
 import { catalogManage, eqvView, findingAccessRegistry, ID_A, ID_B, json, registry, stubFetch, switchableAdapter, TestRoutes } from './feature/test-support';
 
 const MINE = '/api/features/permission-requests/mine';
+const CANDIDATES = '/api/features/permission-requests/scope-candidates';
 const CREATE = '/api/features/permission-requests';
 const REQUEST_ID = 'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeee1';
 const AT = '2026-11-13T00:00:00.000Z';
 const SITE: PermissionRequestTarget = { kind: 'site', site: 'site-alpha' };
+const SITE_CANDIDATES = {
+  sites: [{ site: 'site-alpha', label: 'Site alpha', rooms: [{ room: 'room-one', granted: false }], siteGranted: false }],
+};
 const ME = '/api/features/me';
 const SYSTEMS = '/api/features/managed-systems';
 const CHECK = '/api/features/me/permissions/check';
@@ -186,11 +190,12 @@ describe('accessRequest slot', () => {
       let rows: unknown[] = [];
       const calls = stubFetch((path, method) => {
         if (path === MINE) return json({ requests: rows });
+        if (path === CANDIDATES) return json(SITE_CANDIDATES);
         if (path === CREATE && method === 'POST') {
           rows = [mineRow('site-alpha')];
           return json({ id: REQUEST_ID, status: 'pending', created_at: AT, requested_scope_kind: 'site', requested_scope_site: 'site-alpha', requested_scope_room: null }, 201);
         }
-        return json({ sites: [] });
+        throw new Error(`Unexpected request: ${method} ${path}`);
       });
       mount(SITE);
       // The status link is the 권한 요청 menu's address as the Kernel builds it (`linkTo`), not a hard-coded path.
@@ -217,8 +222,9 @@ describe('accessRequest slot', () => {
     it('a duplicate 409 keeps the dialog open with the status notice and a working link, and refetches the mine list (#1907)', async () => {
       const calls = stubFetch((path, method) => {
         if (path === MINE) return json({ requests: [] });
+        if (path === CANDIDATES) return json(SITE_CANDIDATES);
         if (path === CREATE && method === 'POST') return json({ code: 'conflict.permission_request_duplicate', message: 'dup' }, 409);
-        return json({ sites: [] });
+        throw new Error(`Unexpected request: ${method} ${path}`);
       });
       mount(SITE);
       await waitFor(() => expect(screen.getByTestId('state').textContent).toContain('pending=false'));

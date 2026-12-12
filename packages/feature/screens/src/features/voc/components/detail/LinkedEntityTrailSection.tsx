@@ -282,6 +282,65 @@ export function hasVisibleFollowUp(voc: VocDetailEnvelope, isReporterContext: bo
   );
 }
 
+interface TrailBranch {
+  chain: EntityLinkTargetSummary[];
+  children: TrailBranch[];
+  convergesTo: EntityLinkTargetSummary[];
+}
+const entityKey = (s: EntityLinkTargetSummary) => `${s.type}:${s.id}`;
+
+function buildAllowedTrailBranches(links: readonly Extract<EntityLinkDto, { visibility_state: 'allowed' }>[]): TrailBranch[] {
+  const entities = new Map<string, EntityLinkTargetSummary>(), rawEdges = new Map<string, string[]>();
+  const add = (s: EntityLinkTargetSummary) => { const k = entityKey(s); if (!entities.has(k)) entities.set(k, s); return k; };
+  for (const l of links) {
+    const src = l.source_summary ? add(l.source_summary) : null, dst = l.target_summary ? add(l.target_summary) : null;
+    if (src && dst && src !== dst) rawEdges.set(src, [...new Set([...(rawEdges.get(src) ?? []), dst])]);
+  }
+  const reachableOther = (start: string, target: string) => {
+    const stack = (rawEdges.get(start) ?? []).filter((n) => n !== target);
+    for (const seen = new Set(stack); stack.length > 0; ) {
+      const cur = stack.pop();
+      if (cur === target) return true;
+      for (const n of (cur ? rawEdges.get(cur) : undefined) ?? []) if (!seen.has(n)) { seen.add(n); stack.push(n); }
+    }
+    return false;
+  };
+  const edges = new Map<string, string[]>(), inDegree = new Map<string, number>();
+  for (const [src, targets] of rawEdges) {
+    const direct = targets.filter((t) => !reachableOther(src, t));
+    edges.set(src, direct);
+    for (const t of direct) inDegree.set(t, (inDegree.get(t) ?? 0) + 1);
+  }
+  const visited = new Set<string>();
+  const build = (start: string): TrailBranch => {
+    const chain: EntityLinkTargetSummary[] = [];
+    const children: TrailBranch[] = [];
+    const convergesTo: EntityLinkTargetSummary[] = [];
+    for (let cur: string | undefined = start; cur !== undefined && !visited.has(cur); ) {
+      visited.add(cur);
+      const s = entities.get(cur);
+      if (s) chain.push(s);
+      const next: string[] = [];
+      for (const k of edges.get(cur) ?? []) {
+        if (visited.has(k)) {
+          const target = entities.get(k);
+          if (target) convergesTo.push(target);
+        } else {
+          next.push(k);
+        }
+      }
+      if (next.length === 1 && convergesTo.length === 0) {
+        cur = next[0];
+        continue;
+      }
+      for (const c of next) if (!visited.has(c)) children.push(build(c));
+      cur = undefined;
+    }
+    return { chain, children, convergesTo };
+  };
+  return [...[...entities.keys()].filter((k) => !inDegree.get(k)), ...entities.keys()].flatMap((k) => (visited.has(k) ? [] : [build(k)]));
+}
+
 function FollowUpTrail({
   trail,
   onOpenTask,
@@ -320,29 +379,65 @@ function FollowUpTrail({
     const { kind, handler } = target;
     const open = kind && handler && (canOpen?.(kind, summary.id) ?? true) ? handler : undefined;
     const title = summary.type === 'task_request' ? summary.requested_outcome : summary.title;
+    const meta = ((): string => {
+      switch (summary.type) {
+        case 'finding':
+          return summary.display_id;
+        case 'task': {
+          const status = TASK_STATUS_LABELS[summary.status as TaskStatus] ?? summary.status;
+          return `${summary.display_id} · ${status}`;
+        }
+        case 'task_request':
+          return TASK_REQUEST_STATUS_LABELS[summary.status as TaskRequestStatus] ?? summary.status;
+        case 'survey':
+        case 'voc_cluster':
+          return summary.status;
+        default: {
+          const exhaustive: never = summary;
+          return exhaustive;
+        }
+      }
+    })();
     return {
       type: summary.type === 'voc_cluster' ? 'cluster' : summary.type,
       id: summary.id,
       display_id: summary.display_id,
       title,
-      meta:
-        summary.type === 'finding'
-          ? summary.display_id
-          : summary.type === 'task'
-            ? (TASK_STATUS_LABELS[summary.status as TaskStatus] ?? summary.status)
-            : summary.type === 'task_request'
-              ? (TASK_REQUEST_STATUS_LABELS[summary.status as TaskRequestStatus] ?? summary.status)
-              : summary.status,
+      meta,
       ...(open ? { onNavigate: () => open(summary.id) } : {}),
     };
   }
+  const allowedBranches = buildAllowedTrailBranches(trail.links.filter((l): l is Extract<EntityLinkDto, { visibility_state: 'allowed' }> => l.visibility_state === 'allowed'));
+  const renderBranch = (b: TrailBranch): React.ReactElement => {
+    const chainIds = b.chain.map((s) => s.display_id);
+    const targetIds = b.convergesTo.map((s) => s.display_id);
+    const sectionLabel = VOC_FOLLOW_UP_COPY.trailBranchRegion(chainIds, targetIds);
+    return (
+      <div key={b.chain.map(entityKey).join('>')} className="flex flex-col gap-2">
+        <section aria-label={sectionLabel}>
+          <LinkedEntityTrail iconTone="quiet" nodes={b.chain.map(node)} />
+          {targetIds.length > 0 && (
+            <p className="mt-1 text-xs text-text-muted">
+              {VOC_FOLLOW_UP_COPY.linkedTo(targetIds.join(', '))}
+            </p>
+          )}
+        </section>
+        {b.children.length > 0 && (
+          <div className="ml-4 flex flex-col gap-2 border-l border-border-subtle pl-3">
+            {b.children.map(renderBranch)}
+          </div>
+        )}
+      </div>
+    );
+  };
   return (
     <div className="flex flex-col gap-2" data-testid="voc-follow-up-trail">
       {trail.links.length === 0 && trail.cluster && (
         <LinkedEntityTrail iconTone="quiet" nodes={[node(trail.cluster)]} />
       )}
+      {allowedBranches.map(renderBranch)}
       {trail.links.map((link) => {
-        if (link.visibility_state === 'hidden') return null;
+        if (link.visibility_state === 'hidden' || link.visibility_state === 'allowed') return null;
         if (link.visibility_state === 'summary_visible')
           return isTaskLink(link) && !isFindingLink(link) ? (
             <TaskLink key={link.id} link={link} isReporterContext={false} canOpen={canOpen} />
@@ -361,17 +456,7 @@ function FollowUpTrail({
               }
             />
           );
-        const summaries = [link.source_summary, link.target_summary].filter(
-          (summary) => summary !== undefined,
-        );
-        return (
-          <section
-            key={link.id}
-            aria-label={`${link.source_summary?.display_id ?? ''} → ${link.target_summary?.display_id ?? ''}`}
-          >
-            <LinkedEntityTrail iconTone="quiet" nodes={summaries.map(node)} />
-          </section>
-        );
+        return null;
       })}
     </div>
   );
