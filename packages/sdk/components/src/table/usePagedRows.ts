@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { clientCorrelationId, type ApiResponse, type GroupedPageResult, type PageGroup, type TableQuery, isAnswered } from '@ap/contracts';
+import { clientCorrelationId, type ApiResponse, type GroupedPageResult, type TableQuery, isAnswered } from '@ap/contracts';
 import { isTransientReadError, useKeptAnswers } from '@ap/kernel/host';
 import type { LocalPageReader, RowsSource } from './useRowsSource';
 import type { useTableView } from './useTableView';
@@ -44,7 +44,8 @@ export function pageView<T>(request: PageRequest<T>, settled: SettledPage<T> | n
   const current = settled?.request.context === request.context ? settled : null;
   const shown = current?.response ?? null;
   const shownPage = current?.request.page ?? request.page;
-  const data = shown?.outcome === 'ok' ? shown.data! : { rows: [] as T[], total: shown?.data?.total ?? 0, groups: undefined as PageGroup[] | undefined };
+  const data: GroupedPageResult<T> | null = shown?.outcome === 'ok' ? shown.data : { rows: [], total: shown?.data?.total ?? 0, groups: undefined };
+  if (data == null) throw new TypeError('A successful table page requires response data');
 
   const pageCount = Math.max(1, Math.ceil(data.total / pageSize));
   // 06 §19: a failed lookup (error·timeout·forbidden·too_large) is not a zero — only a successful

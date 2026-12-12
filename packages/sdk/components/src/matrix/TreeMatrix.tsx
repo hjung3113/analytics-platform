@@ -147,23 +147,29 @@ export function TreeMatrix<N extends MatrixNode>({ nodes, columns, identityColum
     return [identity, ...shown.filter(column => column.id !== identityColumn && column.pin === 'left'), ...shown.filter(column => column.id !== identityColumn && !column.pin), ...shown.filter(column => column.id !== identityColumn && column.pin === 'right')];
   }, [columns, identity, identityColumn, hiddenColumns, onlyMatchingColumns, emphasis.length, matching.union]);
   const widthPreset = (column: MatrixColumn) => column.width ?? (column.id === identityColumn ? 'identity' : 'value');
-  const widths = new Map(visible.map(column => [column.id, WIDTH[widthPreset(column)] * step.widthScale]));
+  const widthOf = (column: MatrixColumn) => WIDTH[widthPreset(column)] * step.widthScale;
   const left = new Map<string, number>();
   const right = new Map<string, number>();
   let leftWidth = 0;
   const emphasisWidth = emphasis.length > 0 ? WIDTH.compact * step.widthScale : 0;
   let rightWidth = emphasisWidth;
-  for (const column of visible) if (column.id === identityColumn || column.pin === 'left') { left.set(column.id, leftWidth); leftWidth += widths.get(column.id)!; }
-  for (const column of [...visible].reverse()) if (column.pin === 'right' && column.id !== identityColumn) { right.set(column.id, rightWidth); rightWidth += widths.get(column.id)!; }
+  for (const column of visible) if (column.id === identityColumn || column.pin === 'left') { left.set(column.id, leftWidth); leftWidth += widthOf(column); }
+  for (const column of [...visible].reverse()) if (column.pin === 'right' && column.id !== identityColumn) { right.set(column.id, rightWidth); rightWidth += widthOf(column); }
   const isFlexibleCompact = (column: MatrixColumn) => column.width === 'compact' && !left.has(column.id) && !right.has(column.id);
   const columnLayoutClass = (column: MatrixColumn) => cn(
     left.has(column.id) && 'sticky left-(--matrix-left) z-10',
     right.has(column.id) && 'sticky right-(--matrix-right) z-10',
     isFlexibleCompact(column) && 'min-w-(--matrix-compact-min-width) grow shrink overflow-hidden [&>*]:min-w-0 [&>*]:truncate',
   );
+  const emphasisCount = (node: N) => {
+    const match = matching.entries.get(node.id);
+    if (!match) return undefined;
+    const count = match.columns.size;
+    return formatEmphasisCount?.(count, node) ?? m('matchCount', { count });
+  };
   const selectionVisible = nodes.some(node => node.id === selectedCell?.row) && visible.some(column => column.id === selectedCell?.column);
   const compactCount = visible.filter(isFlexibleCompact).length;
-  const fixedWidth = visible.reduce((sum, column) => isFlexibleCompact(column) ? sum : sum + widths.get(column.id)!, emphasisWidth);
+  const fixedWidth = visible.reduce((sum, column) => isFlexibleCompact(column) ? sum : sum + widthOf(column), emphasisWidth);
   const vars = {
     '--ap-table-row-h': `${rowHeight}px`,
     '--matrix-left-width': `${leftWidth}px`, '--matrix-right-width': `${rightWidth}px`,
@@ -289,7 +295,7 @@ export function TreeMatrix<N extends MatrixNode>({ nodes, columns, identityColum
           {edgeFade('left', 'sunken')}
           {visible.map((column, index) => <MatrixColumnHeader key={column.id} index={index} label={column.label} note={column.headerNote}
             valueWidth={widthPreset(column) === 'value'}
-            style={{ '--matrix-width': `${widths.get(column.id)}px`, '--matrix-left': `${left.get(column.id) ?? 0}px`, '--matrix-right': `${right.get(column.id) ?? 0}px` } as CSSProperties}
+            style={{ '--matrix-width': `${widthOf(column)}px`, '--matrix-left': `${left.get(column.id) ?? 0}px`, '--matrix-right': `${right.get(column.id) ?? 0}px` } as CSSProperties}
             className={columnLayoutClass(column)} />)}
           {emphasis.length > 0 && <MatrixColumnHeader index={visible.length} label={emphasisColumnLabel ?? m('emphasis')}
             style={{ '--matrix-width': `${emphasisWidth}px` } as CSSProperties} className="sticky right-0 z-10" />}
@@ -309,7 +315,7 @@ export function TreeMatrix<N extends MatrixNode>({ nodes, columns, identityColum
             const cellContent = wrapText ? <div>{content}</div> : content;
             return <MatrixCellBox key={column.id} role="gridcell" data-matrix-column={column.id} aria-colindex={columnIndex + 1} aria-selected={selected}
               tabIndex={selected || (!selectionVisible && rowIndex === 0 && columnIndex === 0) ? 0 : -1}
-              style={{ '--matrix-width': `${widths.get(column.id)}px`, '--matrix-left': `${left.get(column.id) ?? 0}px`, '--matrix-right': `${right.get(column.id) ?? 0}px` } as CSSProperties}
+              style={{ '--matrix-width': `${widthOf(column)}px`, '--matrix-left': `${left.get(column.id) ?? 0}px`, '--matrix-right': `${right.get(column.id) ?? 0}px` } as CSSProperties}
               className={cn(CELL, node.kind === 'group' ? 'bg-surface-sunken' : 'bg-surface-card', columnLayoutClass(column), tone && MATRIX_TONE_CLASS[tone],
                 selected && 'bg-surface-row-selected ring-2 ring-inset ring-border-selected', emphasized && 'outline outline-1 -outline-offset-4 outline-dashed outline-accent-primary')}
               showOverflowTitle={isFlexibleCompact(column)}
@@ -334,7 +340,7 @@ export function TreeMatrix<N extends MatrixNode>({ nodes, columns, identityColum
             </MatrixCellBox>;
           })}
           {emphasis.length > 0 && <div role="gridcell" aria-colindex={visible.length + 1} style={{ '--matrix-width': `${WIDTH.compact * step.widthScale}px` } as CSSProperties} className={cn(CELL, 'sticky right-0 z-10', node.kind === 'group' ? 'bg-surface-sunken' : 'bg-surface-card')}>
-            {matching.entries.has(node.id) && (formatEmphasisCount?.(matching.entries.get(node.id)!.columns.size, node) ?? m('matchCount', { count: matching.entries.get(node.id)!.columns.size }))}
+            {emphasisCount(node)}
           </div>}
           {edgeFade('right', node.kind === 'group' ? 'sunken' : 'card')}
         </div>)}

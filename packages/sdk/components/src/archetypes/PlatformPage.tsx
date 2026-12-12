@@ -330,18 +330,23 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
     if (target?.isConnected) focusPageDestination(target);
     else focusPageFallback(root.current);
   });
-  const menu = route!.menu;
+  if (!route) throw new TypeError('PlatformPage requires an active menu route');
+  const { menu, params } = route;
   // `분석 보드에 열기…` (docs/16 §6): the app's slot item, only on the main screen of a menu that declares board support and the user can open.
   const boardEntry = !inPane && menu.features.board === true && canOpen(menu.id) ? slots.boardEntry : null;
   // Items the app adds to every analysis screen's `⋯` (#1424): the same main-screen gate as the board entry; the page keys are the ones this menu declares.
   const analysisSlot = slots.analysisActions;
   const AnalysisActions = !inPane && (analysisSlot?.pageTypes ?? ['analysis']).includes(menu.pageType) && (analysisSlot?.appliesTo?.(menu.id) ?? true) ? analysisSlot?.Actions : undefined;
-  const analysisPage = Object.fromEntries(menu.pageKeys.flatMap(key => { const values = pageParams(key); return values.length === 0 ? [] : [[key, menu.repeatedPageKeys?.includes(key) ? values : values[0]!]]; }));
+  const analysisPage = Object.fromEntries(menu.pageKeys.flatMap(key => {
+    const values = pageParams(key);
+    const [first] = values;
+    return first === undefined ? [] : [[key, menu.repeatedPageKeys?.includes(key) ? values : first]];
+  }));
   const analysisSubject = Object.fromEntries(Object.entries(menu.subjectPageKeys ?? {}).flatMap(([kind, key]) => { const value = analysisPage[key]; return typeof value === 'string' ? [[kind, value]] : []; }));
   const analysisActions = AnalysisActions ? <AnalysisActions menuId={menu.id} global={global} page={analysisPage} {...(Object.keys(analysisSubject).length ? { subject: analysisSubject } : {})} /> : null;
   // Match analysisActions: header additions are main-screen only; pane headers belong to their host.
   const objectGroups = !inPane ? Object.entries(menu.subjectLinks ?? {}).flatMap(([kind, source]) => {
-    const id = source === true ? analysisSubject[kind] : route!.params[source.param];
+    const id = source === true ? analysisSubject[kind] : params[source.param];
     if (!id) return [];
     const links = objectLinks({ kind, id }, { returnTo: true });
     if (!links.length) return [];

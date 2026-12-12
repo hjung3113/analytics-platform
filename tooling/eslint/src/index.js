@@ -6,6 +6,7 @@ import reactHooks from 'eslint-plugin-react-hooks';
 import { PACKAGE_PREFIX } from './prefix.js';
 import { FEATURE_PACKAGES } from './feature-packages.js';
 import { featureBridgeEntrySources } from './feature-bridge-entries.js';
+import { isComponentsNonNullException } from './components-non-null-exceptions.js';
 import { isMenuNonNullException } from './menu-non-null-exceptions.js';
 import { EQV_PACKAGES, EQV_UI_PACKAGE } from './eqv-packages.js';
 import noHandBuiltUrl from './hand-built-url.js';
@@ -455,8 +456,8 @@ const BUILD_OUTPUT = { ignores: ['dist/**'] };
 const IME_ENTER_GUARD = { files: ['**/*.{ts,tsx}'], ignores: TEST_ENTRY_FILES, rules: { 'ap/ime-enter-guard': 'error' } };
 
 // #2180: asserting existence hides the missing-value case. Enabled preset by preset as their sites are fixed (#2181: the
-// per-preset counts are in issue #2181); on in contracts, ui, kernel, shell, app-host, http-adapter, the app, the feature bridge
-// and the menu presets. Tests may assert fixture invariants, and so may a menu's `src/mock/**`: it is test data too (#2181).
+// per-preset counts are in issue #2181); on in contracts, ui, kernel, shell, app-host, http-adapter, the app, the feature bridge,
+// components and the menu presets. Tests may assert fixture invariants, and so may a menu's `src/mock/**`: it is test data too (#2181).
 const NON_NULL = {
   files: ['**/*.{ts,tsx}'],
   ignores: [...TEST_ENTRY_FILES, 'src/mock/**'],
@@ -465,6 +466,7 @@ const NON_NULL = {
 };
 
 // ESLint passes absolute filenames to ignore matchers, including when a menu uses defineConfig({ extends }).
+const COMPONENTS_NON_NULL = { ...NON_NULL, ignores: [...NON_NULL.ignores, isComponentsNonNullException] };
 const MENU_NON_NULL = { ...NON_NULL, ignores: [...NON_NULL.ignores, isMenuNonNullException] };
 
 // #2181: instants and numbers print through the Kernel notation or the contracts formatters, never a direct `toLocale*String`,
@@ -583,6 +585,7 @@ function dockImportBoundary(files, extra) {
 
 /** @type {import('eslint').Linter.Config[]} */
 export const components = [
+  COMPONENTS_NON_NULL,
   REACT_HOOKS,
   ...SDK_SYNTAX,
   BUILD_OUTPUT,

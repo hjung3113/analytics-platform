@@ -39,8 +39,9 @@ export function ViewRow({ entry, selected, diagnosis, reasonsOpen, onSelect, onT
   const { lang } = useI18n();
   const m = useMessages(COMPONENTS_MESSAGES);
   const panelId = useId();
-  const denied = 'denied' in entry && entry.denied === true;
-  const hasReason = denied || (diagnosis !== undefined && diagnosis.status !== 'ok');
+  const denied = entry.denied === true;
+  const reason: ViewDiagnosis | undefined = denied ? { status: 'denied', reasons: [entry.reason] } : diagnosis;
+  const hasReason = reason !== undefined && reason.status !== 'ok';
   return <li className="border-b border-border-subtle py-1.5">
     <div className="flex items-center gap-2">
       {denied
@@ -49,12 +50,12 @@ export function ViewRow({ entry, selected, diagnosis, reasonsOpen, onSelect, onT
           type="button" ref={rowRef} onClick={onSelect} aria-current={selected ? 'true' : undefined}
           className="min-w-0 flex-1 rounded-md px-2 py-1 text-left hover:bg-surface-raised focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus-ring">
           <span className="flex items-center gap-2">
-            <span className="min-w-0 truncate text-sm font-semibold text-text-primary">{(entry as SavedViewEntry).view.name}</span>
-            <StatusBadge tone={APPROVAL_TONE[(entry as SavedViewEntry).view.approval]}>{approvalText((entry as SavedViewEntry).view.approval, lang)}</StatusBadge>
+            <span className="min-w-0 truncate text-sm font-semibold text-text-primary">{entry.view.name}</span>
+            <StatusBadge tone={APPROVAL_TONE[entry.view.approval]}>{approvalText(entry.view.approval, lang)}</StatusBadge>
             {diagnosis?.status === 'stale' && <StatusBadge tone="warning">{m('svStale')}</StatusBadge>}
           </span>
           <span className="block truncate text-xs text-text-muted">
-            {`${personName((entry as SavedViewEntry).view.ownerId)} · ${formatTime((entry as SavedViewEntry).view.updatedAt)}${meta ? ` · ${meta}` : ''}`}
+            {`${personName(entry.view.ownerId)} · ${formatTime(entry.view.updatedAt)}${meta ? ` · ${meta}` : ''}`}
           </span>
         </button>}
       {hasReason && <Button type="button" variant="ghost" size="sm" ref={reasonRef} aria-expanded={reasonsOpen} aria-controls={panelId} onClick={onToggleReasons}>
@@ -62,7 +63,7 @@ export function ViewRow({ entry, selected, diagnosis, reasonsOpen, onSelect, onT
       </Button>}
     </div>
     {hasReason && reasonsOpen && <div id={panelId} className="px-2 pt-1.5">
-      <ReasonPanel id={denied ? entry.id : (entry as SavedViewEntry).view.id} diagnosis={denied ? { status: 'denied', reasons: [(entry as DeniedSavedView).reason] } : diagnosis!} />
+      <ReasonPanel id={denied ? entry.id : entry.view.id} diagnosis={reason} />
     </div>}
   </li>;
 }

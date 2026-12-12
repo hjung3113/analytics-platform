@@ -78,7 +78,7 @@ const GROUP_LABEL_KEY = {
 const SEARCH_FROM = 8;
 
 /** `+ 필터`: a searchable list of every filterable field (grouped), then the editor for the chosen one in the same popover. */
-function AddFilter({ fields, filters, lang, onApply, limit, check }: { fields: readonly ResolvedFilterField[]; filters: readonly ColumnFilter[]; lang: Lang; onApply: Apply; limit: Limit; check?: ValueCheck }) {
+function AddFilter({ fields, filters, lang, onApply, limit, check }: { fields: readonly ResolvedFilterField[]; filters: readonly ColumnFilter[]; lang: Lang; onApply: (field: ResolvedFilterField, next: ColumnFilter | null) => void; limit: Limit; check?: ValueCheck }) {
   const i18n = useI18n();
   const m = useMessages(COMPONENTS_MESSAGES);
   const [open, setOpen] = useState(false);
@@ -108,7 +108,7 @@ function AddFilter({ fields, filters, lang, onApply, limit, check }: { fields: r
     </PopoverTrigger>
     {open && <PopoverContent align="start" className={cn(field ? 'w-80' : 'w-72', field && hasInstantPresets(field) && 'w-96 max-w-(--radix-popover-content-available-width)')} aria-labelledby={field ? editTitle : pickTitle}>
       {field
-        ? <FilterEditorForm field={field} active={filters.find(f => f.id === field.id)} lang={lang} titleId={editTitle} limit={next => limit(field.id, next)} check={fieldCheck(field, filters, fields, check)} onApply={next => { setOpen(false); setChosen(null); onApply(field.id, next); }} />
+        ? <FilterEditorForm field={field} active={filters.find(f => f.id === field.id)} lang={lang} titleId={editTitle} limit={next => limit(field.id, next)} check={fieldCheck(field, filters, fields, check)} onApply={next => { setOpen(false); setChosen(null); onApply(field, next); }} />
         : <div ref={list} className="space-y-2" onKeyDown={move}>
           <p id={pickTitle} className="t-card-title">{m('tableFilterAdd')}</p>
           {fields.length > SEARCH_FROM && <Input autoFocus type="search" aria-label={m('tableFilterFindField')} placeholder={m('tableFilterFindField')} value={query} onChange={e => setQuery(e.target.value)} />}
@@ -178,7 +178,7 @@ export function FilterLine({ fields, filters, lang, dropped, onChange, onClear, 
     {scope && <span data-filter-scope className="inline-flex h-6 shrink-0 items-center rounded-md bg-surface-sunken px-2 font-medium text-text-secondary">{scope}</span>}
     {pinned.map(f => <FieldSlot key={f.id} field={f} active={filters.find(c => c.id === f.id)} lang={lang} onApply={next => change(f, next)} onRemove={() => change(f, null)} limit={limit} check={fieldCheck(f, filters, fields, check)} />)}
     {others.map(({ field, filter }) => <FieldSlot key={field.id} field={field} active={filter} lang={lang} onApply={next => change(field, next)} onRemove={() => change(field, null)} limit={limit} check={fieldCheck(field, filters, fields, check)} />)}
-    <AddFilter fields={fields} filters={filters} lang={lang} limit={limit} check={check} onApply={(id, next) => change(fields.find(f => f.id === id)!, next)} />
+    <AddFilter fields={fields} filters={filters} lang={lang} limit={limit} check={check} onApply={change} />
     <span role="status" data-filter-dropped className={dropped.length > 0 ? 'text-text-muted' : 'sr-only'}>{dropped.length > 0 ? m('tableFilterDroppedNotice', { fields: dropped.join(', ') }) : ''}</span>
     {filters.length > 0 && <Button type="button" variant="ghost" size="toolbar" className="h-6" onClick={() => { onClear(); setRefocus('[data-filter-add]'); }}>{m('tableFilterClearAll')}</Button>}
   </div>;
