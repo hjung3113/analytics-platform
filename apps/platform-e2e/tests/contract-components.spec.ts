@@ -1,4 +1,4 @@
-import { type Page } from '@playwright/test';
+import { type Locator, type Page } from '@playwright/test';
 import { expect, test } from './origin-guard';
 import { liveContextActions, PERIOD } from './contract-helpers';
 import { browserPreferenceKey, expectAppliedChip, pageConditions, queryEditor, workspaceLayout, contextBar, evidence, expandPageHead, expandQueryBar, fitWorkspace, pickTargetRoom, query, queryBar, setScenario, signInAs, tableStatusLine } from './support';
@@ -1188,6 +1188,81 @@ test.describe('로그 지식 허브 카탈로그 관리 (#1194)', () => {
   });
 });
 
+/** Asserts that a rendered reason element is unclipped by itself, the viewport, and every clipping ancestor. */
+async function expectReasonUnclipped(reason: Locator) {
+  await expect(reason).toBeVisible();
+  await reason.scrollIntoViewIfNeeded();
+  const metrics = await reason.evaluate(el => {
+    const style = getComputedStyle(el);
+    const rect = el.getBoundingClientRect();
+    const clippingFailures: string[] = [];
+
+    let crossedFixed = style.position === 'fixed';
+    for (let ancestor = el.parentElement; ancestor; ancestor = ancestor.parentElement) {
+      const aStyle = getComputedStyle(ancestor);
+      const isFixedContainingBlock = aStyle.transform !== 'none'
+        || aStyle.perspective !== 'none'
+        || aStyle.filter !== 'none'
+        || aStyle.backdropFilter !== 'none'
+        || aStyle.contain.includes('paint')
+        || aStyle.contain.includes('layout')
+        || aStyle.contain.includes('strict')
+        || aStyle.contain.includes('content')
+        || aStyle.willChange.includes('transform');
+      if (crossedFixed && !isFixedContainingBlock) continue;
+      const isRoot = ancestor === document.documentElement || ancestor === document.body;
+      const clipsX = aStyle.overflowX !== 'visible';
+      const clipsY = aStyle.overflowY !== 'visible';
+      if (!isRoot && (clipsX || clipsY)) {
+        const aRect = ancestor.getBoundingClientRect();
+        const clipLeft = aRect.left + ancestor.clientLeft;
+        const clipTop = aRect.top + ancestor.clientTop;
+        const clipRight = clipLeft + ancestor.clientWidth;
+        const clipBottom = clipTop + ancestor.clientHeight;
+        if (clipsX && (rect.left < clipLeft - 1 || rect.right > clipRight + 1)) {
+          clippingFailures.push(
+            `horizontal clip by <${ancestor.tagName.toLowerCase()}> (overflow-x: ${aStyle.overflowX}): reason [${rect.left.toFixed(1)}, ${rect.right.toFixed(1)}] outside [${clipLeft.toFixed(1)}, ${clipRight.toFixed(1)}]`,
+          );
+        }
+        if (clipsY && (rect.top < clipTop - 1 || rect.bottom > clipBottom + 1)) {
+          clippingFailures.push(
+            `vertical clip by <${ancestor.tagName.toLowerCase()}> (overflow-y: ${aStyle.overflowY}): reason [${rect.top.toFixed(1)}, ${rect.bottom.toFixed(1)}] outside [${clipTop.toFixed(1)}, ${clipBottom.toFixed(1)}]`,
+          );
+        }
+      }
+      if (aStyle.position === 'fixed') crossedFixed = true;
+    }
+
+    return {
+      width: rect.width,
+      height: rect.height,
+      scrollWidth: el.scrollWidth,
+      clientWidth: el.clientWidth,
+      scrollHeight: el.scrollHeight,
+      clientHeight: el.clientHeight,
+      textOverflow: style.textOverflow,
+      left: rect.left,
+      top: rect.top,
+      right: rect.right,
+      bottom: rect.bottom,
+      viewportWidth: window.innerWidth,
+      viewportHeight: window.innerHeight,
+      clippingFailures,
+    };
+  });
+
+  expect(metrics.width).toBeGreaterThan(0);
+  expect(metrics.height).toBeGreaterThan(0);
+  expect(metrics.scrollWidth).toBeLessThanOrEqual(metrics.clientWidth + 1);
+  expect(metrics.scrollHeight).toBeLessThanOrEqual(metrics.clientHeight + 1);
+  expect(metrics.textOverflow).not.toBe('ellipsis');
+  expect(metrics.left).toBeGreaterThanOrEqual(-1);
+  expect(metrics.top).toBeGreaterThanOrEqual(-1);
+  expect(metrics.right).toBeLessThanOrEqual(metrics.viewportWidth + 1);
+  expect(metrics.bottom).toBeLessThanOrEqual(metrics.viewportHeight + 1);
+  expect(metrics.clippingFailures).toEqual([]);
+}
+
 test.describe('비활성·저장 사유가 버튼의 가로 위치를 바꾸지 않는다', () => {
   test('오른쪽 정렬 줄의 Button disabledReason이 생기고 사라져도 버튼 위치가 같고 사유가 잘리지 않는다', async ({ page }, testInfo) => {
     await page.setViewportSize({ width: 1440, height: 900 });
@@ -1215,28 +1290,8 @@ test.describe('비활성·저장 사유가 버튼의 가로 위치를 바꾸지 
     const reasonId = await checkBtn.getAttribute('aria-describedby');
     expect(reasonId).toBeTruthy();
     const reason = page.locator(`[id="${reasonId}"]`);
-    await expect(reason).toBeVisible();
     await expect(reason).toContainText('이전 작업을 이어서 하거나 새로 시작하면 검사할 수 있습니다.');
-
-    const reasonMetrics = await reason.evaluate(el => {
-      const style = getComputedStyle(el);
-      const rect = el.getBoundingClientRect();
-      return {
-        scrollWidth: el.scrollWidth,
-        clientWidth: el.clientWidth,
-        scrollHeight: el.scrollHeight,
-        clientHeight: el.clientHeight,
-        overflowX: style.overflowX,
-        textOverflow: style.textOverflow,
-        right: rect.right,
-        left: rect.left,
-      };
-    });
-    expect(reasonMetrics.scrollWidth).toBeLessThanOrEqual(reasonMetrics.clientWidth + 1);
-    expect(reasonMetrics.scrollHeight).toBeLessThanOrEqual(reasonMetrics.clientHeight + 1);
-    expect(reasonMetrics.textOverflow).not.toBe('ellipsis');
-    expect(reasonMetrics.left).toBeGreaterThanOrEqual(0);
-    expect(reasonMetrics.right).toBeLessThanOrEqual(1440);
+    await expectReasonUnclipped(reason);
 
     const withReasonBox = await checkBtn.boundingBox();
     expect(withReasonBox).not.toBeNull();
@@ -1269,19 +1324,14 @@ test.describe('비활성·저장 사유가 버튼의 가로 위치를 바꾸지 
     const reasonId = await submitBtn.getAttribute('aria-describedby');
     expect(reasonId).toBeTruthy();
     const reason = page.locator(`[id="${reasonId}"]`);
-    await expect(reason).toBeVisible();
     await expect(reason).toContainText('결정 사유를 입력해 주세요.');
 
-    const reasonMetrics = await reason.evaluate(el => ({
-      scrollWidth: el.scrollWidth,
-      clientWidth: el.clientWidth,
-      scrollHeight: el.scrollHeight,
-      clientHeight: el.clientHeight,
-      textOverflow: getComputedStyle(el).textOverflow,
-    }));
-    expect(reasonMetrics.scrollWidth).toBeLessThanOrEqual(reasonMetrics.clientWidth + 1);
-    expect(reasonMetrics.scrollHeight).toBeLessThanOrEqual(reasonMetrics.clientHeight + 1);
-    expect(reasonMetrics.textOverflow).not.toBe('ellipsis');
+    // Every mock FormSurfaceSubmit string is narrower than the button with its shortcut chip; expand the rendered
+    // reason text wider than the button so reverting the width rule measurably pushes the sibling button right.
+    const wideReason = '이전 승인 검토와 상태 변경 기록을 모두 확인한 뒤 결정 사유를 입력해 주세요.';
+    await reason.evaluate((el, text) => { el.textContent = text; }, wideReason);
+    await expect(reason).toHaveText(wideReason);
+    await expectReasonUnclipped(reason);
 
     const submitWith = await submitBtn.boundingBox();
     const cancelWith = await cancelBtn.boundingBox();
@@ -1299,6 +1349,96 @@ test.describe('비활성·저장 사유가 버튼의 가로 위치를 바꾸지 
     expect(cancelWithout).not.toBeNull();
 
     expect(Math.abs(submitWith!.x - submitWithout!.x)).toBeLessThanOrEqual(1);
+    expect(Math.abs(submitWith!.width - submitWithout!.width)).toBeLessThanOrEqual(1);
     expect(Math.abs(cancelWith!.x - cancelWithout!.x)).toBeLessThanOrEqual(1);
+    expect(Math.abs(cancelWith!.width - cancelWithout!.width)).toBeLessThanOrEqual(1);
+  });
+
+  test('오른쪽 정렬 줄의 FormSurfaceSubmit 저장 중 스피너가 단축키 칸을 대신해 버튼과 옆 버튼이 움직이지 않는다', async ({ page }, testInfo) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await signInAs(page, 'admin');
+    await page.goto(`/analytics/cycle-time?v=1&scopeId=MEM&roomNames=PHOTO&${PERIOD}`);
+    await expandQueryBar(page);
+    await queryEditor(page).getByRole('button', { name: '저장', exact: true }).click();
+    await page.getByRole('menuitem', { name: /새 뷰로 저장|내 복사본으로 저장/ }).click();
+
+    const dialog = page.getByRole('dialog', { name: '뷰 저장' });
+    await expect(dialog).toBeVisible();
+    await dialog.getByLabel('뷰 이름').fill('저장 중 위치 확인');
+
+    const submitBtn = dialog.getByRole('button', { name: '저장', exact: true });
+    const cancelBtn = dialog.getByRole('button', { name: '취소', exact: true });
+    await expect(submitBtn).not.toHaveAttribute('aria-disabled', 'true');
+    // Wait for the dialog's zoom-in open animation to settle before recording idle coordinates.
+    await dialog.evaluate(el => Promise.all(el.getAnimations().map(a => a.finished)));
+
+    const readLabelAndChip = () => submitBtn.evaluate(btn => {
+      const textNode = [...btn.childNodes].find(node => node.nodeType === Node.TEXT_NODE && (node.textContent ?? '').trim().length > 0);
+      const range = document.createRange();
+      if (textNode) range.selectNodeContents(textNode);
+      const labelRect = textNode ? range.getBoundingClientRect() : null;
+      const chip = btn.querySelector('span[aria-hidden] > span');
+      const chipRect = chip?.getBoundingClientRect() ?? null;
+      const spinner = btn.querySelector('svg.animate-spin');
+      const spinnerRect = spinner?.getBoundingClientRect() ?? null;
+      return {
+        labelX: labelRect?.x ?? null,
+        chipVisibility: chip ? getComputedStyle(chip).visibility : null,
+        chipCenterX: chipRect ? chipRect.x + chipRect.width / 2 : null,
+        chipCenterY: chipRect ? chipRect.y + chipRect.height / 2 : null,
+        spinnerVisibility: spinner ? getComputedStyle(spinner).visibility : null,
+        spinnerCenterX: spinnerRect ? spinnerRect.x + spinnerRect.width / 2 : null,
+        spinnerCenterY: spinnerRect ? spinnerRect.y + spinnerRect.height / 2 : null,
+      };
+    });
+
+    const submitIdle = await submitBtn.boundingBox();
+    const cancelIdle = await cancelBtn.boundingBox();
+    const idleInner = await readLabelAndChip();
+    expect(submitIdle).not.toBeNull();
+    expect(cancelIdle).not.toBeNull();
+    expect(idleInner.labelX).not.toBeNull();
+    expect(idleInner.chipVisibility).toBe('visible');
+    expect(idleInner.spinnerVisibility).toBeNull();
+
+    // Hold the mock saved-view store transaction lock so the write stays genuinely pending.
+    const lockHandle = await page.evaluateHandle(() => new Promise<{ release: () => void }>(resolve => {
+      void navigator.locks.request('platform:saved-views:v1', () => new Promise<void>(release => {
+        resolve({ release });
+      }));
+    }));
+
+    try {
+      await submitBtn.click();
+      await expect(submitBtn).toHaveAttribute('aria-busy', 'true');
+      await expect(submitBtn).toHaveAttribute('aria-disabled', 'true');
+      const reasonId = await submitBtn.getAttribute('aria-describedby');
+      expect(reasonId).toBeTruthy();
+      const statusReason = dialog.locator(`[id="${reasonId}"]`);
+      await expect(statusReason).toHaveText('저장 중');
+      await expectReasonUnclipped(statusReason);
+
+      const submitPending = await submitBtn.boundingBox();
+      const cancelPending = await cancelBtn.boundingBox();
+      const pendingInner = await readLabelAndChip();
+      expect(submitPending).not.toBeNull();
+      expect(cancelPending).not.toBeNull();
+
+      expect(Math.abs(submitPending!.x - submitIdle!.x)).toBeLessThanOrEqual(1);
+      expect(Math.abs(submitPending!.width - submitIdle!.width)).toBeLessThanOrEqual(1);
+      expect(Math.abs(cancelPending!.x - cancelIdle!.x)).toBeLessThanOrEqual(1);
+      expect(Math.abs(cancelPending!.width - cancelIdle!.width)).toBeLessThanOrEqual(1);
+      expect(Math.abs(pendingInner.labelX! - idleInner.labelX!)).toBeLessThanOrEqual(1);
+      expect(pendingInner.chipVisibility).toBe('hidden');
+      expect(pendingInner.spinnerVisibility).toBe('visible');
+      expect(Math.abs(pendingInner.spinnerCenterX! - pendingInner.chipCenterX!)).toBeLessThanOrEqual(1);
+      expect(Math.abs(pendingInner.spinnerCenterY! - pendingInner.chipCenterY!)).toBeLessThanOrEqual(1);
+      await evidence(page, testInfo, 'form-surface-submit-pending-right-aligned');
+    } finally {
+      await lockHandle.evaluate(lock => lock.release());
+      await lockHandle.dispose();
+    }
+
+    await expect(dialog).toHaveCount(0);
   });
 });

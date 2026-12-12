@@ -201,3 +201,30 @@ it('announces saving in an existing polite region and describes the focused subm
   await act(async () => settle());
   expect(status).toBeEmptyDOMElement();
 });
+
+it('replaces the shortcut chip visually with a spinner while pending without changing accessible name or aria state', async () => {
+  let settle!: () => void;
+  mount({ onSubmit: vi.fn(() => new Promise<void>(resolve => { settle = resolve; })) });
+  fireEvent.change(screen.getByRole('textbox', { name: 'Name' }), { target: { value: 'Name' } });
+  const save = screen.getByRole('button', { name: 'Save' });
+  const chip = save.querySelector('span[aria-hidden] > span');
+  expect(chip).not.toBeNull();
+  expect(chip).toHaveTextContent('Ctrl/⌘ + Enter');
+  expect(chip).not.toHaveClass('invisible');
+  expect(save.querySelector('svg')).toBeNull();
+
+  await userEvent.click(save);
+  expect(screen.getByRole('button', { name: 'Save' })).toBe(save);
+  expect(save).toHaveAttribute('aria-busy', 'true');
+  expect(save).toHaveAttribute('aria-disabled', 'true');
+  expect(chip).toHaveClass('invisible');
+  const spinner = save.querySelector('svg');
+  expect(spinner).not.toBeNull();
+  expect(spinner?.parentElement).toBe(chip?.parentElement);
+  expect(save.firstChild?.nodeType).toBe(Node.TEXT_NODE);
+  expect(save.firstChild?.textContent).toBe('Save');
+
+  await act(async () => settle());
+  expect(chip).not.toHaveClass('invisible');
+  expect(save.querySelector('svg')).toBeNull();
+});

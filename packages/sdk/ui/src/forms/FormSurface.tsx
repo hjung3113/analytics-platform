@@ -241,9 +241,11 @@ export function FormSurfaceSubmit({
     <Button {...buttonProps} type="submit" aria-keyshortcuts="Control+Enter Meta+Enter" aria-busy={pending || undefined}
       aria-disabled={pending || Boolean(disabledReason) || undefined} aria-describedby={description || undefined}
     >
-      {pending && <Loader2 className="size-4 animate-spin" aria-hidden />}
       {children}
-      <span aria-hidden><KeyboardShortcut>Ctrl/⌘ + Enter</KeyboardShortcut></span>
+      <span aria-hidden className="relative inline-flex items-center justify-center">
+        <KeyboardShortcut className={pending ? 'invisible' : undefined}>Ctrl/⌘ + Enter</KeyboardShortcut>
+        {pending && <Loader2 className="absolute size-4 animate-spin" />}
+      </span>
     </Button>
   );
   return (
