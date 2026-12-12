@@ -592,12 +592,14 @@ function referenceAdapter(state: RefState, breaks: ReadonlySet<string> = new Set
     readPreferences: async () => prefsAnswer(prefsOf()),
     patchPreferences: async patch => {
       const body = patch as Record<string, unknown>;
-      const set = (patch.set ?? {}) as Record<string, JsonValue>;
+      const set = { ...patch.set };
       const remove = patch.remove ?? [];
       const keys = [...Object.keys(set), ...remove];
       const identity = Object.keys(body).some(k => k !== 'set' && k !== 'remove');
       const overlap = remove.some(k => k in set);
       if ((identity && !breaks.has('prefs-identity')) || (overlap && !breaks.has('prefs-overlap')) || keys.some(k => !PREF_KEY.test(k))) return err('invalid patch');
+      if (keys.includes('motion') && breaks.has('prefs-motion-rejected')) return err('invalid patch');
+      if (breaks.has('prefs-motion-dropped')) delete set.motion;
       const store = prefsOf();
       if (breaks.has('prefs-overwrite')) store.values = {};
       for (const k of remove) delete store.values[k];
@@ -1307,6 +1309,8 @@ describe('server conformance kit (#145)', () => {
 
   // ADR-0098: one break per preferences/people/notices rule; each must fail its own check(s).
   it.each([
+    ['prefs-motion-rejected', ['port · patchPreferences stores, merges and removes keys; null is a value']],
+    ['prefs-motion-dropped', ['port · patchPreferences stores, merges and removes keys; null is a value']],
     ['prefs-overwrite', ['port · patchPreferences stores, merges and removes keys; null is a value']],
     ['prefs-overlap', ['port · patchPreferences rejects overlapping set/remove, bad keys and a forged identity, and writes nothing']],
     ['prefs-identity', ['port · patchPreferences rejects overlapping set/remove, bad keys and a forged identity, and writes nothing', 'port · importPreferences keeps server values, saves missing keys once, and is a no-op afterwards']],

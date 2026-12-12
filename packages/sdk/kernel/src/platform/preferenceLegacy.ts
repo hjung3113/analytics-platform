@@ -1,4 +1,4 @@
-import type { JsonValue } from '@ap/contracts';
+import { MOTION_PREFERENCE_STORAGE_KEY, parseMotionPreference, type JsonValue } from '@ap/contracts';
 import { decodeFavorites, decodeRecent, decodeScopeId } from './preferences';
 
 export type LegacyCandidates = {
@@ -60,9 +60,8 @@ export async function collectLegacyPreferences(store: Storage, userId: string, t
   try {
     const lang = store.getItem('platform:lang');
     if (lang === 'en' || lang === 'ko') values.lang = lang;
-    // The UI owns the live setting. Carry only the browser values it can read.
-    const motion = store.getItem('platform:motion');
-    if (motion === 'follow' || motion === 'on' || motion === 'reduce') values.motion = motion;
+    const motion = parseMotionPreference(store.getItem(MOTION_PREFERENCE_STORAGE_KEY));
+    if (motion !== undefined) values.motion = motion;
   } catch { /* unreadable storage: nothing to carry */ }
   const rawKeys: string[] = [];
   try {

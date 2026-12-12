@@ -143,3 +143,44 @@ it('stops polling a removed row after its exit animation finishes', async () => 
     vi.restoreAllMocks();
   }
 });
+
+it.each(['choice', 'OS'] as const)('removes exiting rows when the %s switches to reduced motion', async (source) => {
+  vi.useFakeTimers();
+  vi.spyOn(Math, 'random').mockReturnValue(0.5);
+  environment = installListMotionEnvironment();
+  const media = Object.assign(new EventTarget(), { matches: false });
+  vi.stubGlobal('matchMedia', () => media);
+  const { useListMotion } = await import('../useListMotion');
+  const { applyMotionPreference } = await import('../motionPreference');
+  function List({ ids }: { ids: string[] }) {
+    const ref = useListMotion();
+    return <div ref={ref}>{ids.map(id => <button key={id}>{id}</button>)}</div>;
+  }
+  const view = render(<List ids={['a', 'b', 'c']} />);
+  try {
+    await act(async () => { await vi.advanceTimersByTimeAsync(2500); });
+    const removed = [view.getByText('a'), view.getByText('b')];
+    const remaining = view.getByText('c');
+    view.rerender(<List ids={['c']} />);
+    await act(async () => {});
+    expect(removed.every(row => row.isConnected)).toBe(true);
+    expect(environment.animate).toHaveBeenCalled();
+
+    await act(async () => {
+      if (source === 'choice') applyMotionPreference('reduce');
+      else {
+        media.matches = true;
+        media.dispatchEvent(new Event('change'));
+      }
+    });
+    for (const row of removed) expect(row.isConnected).toBe(false);
+    expect(view.getByRole('button', { name: 'c' })).toBe(remaining);
+    remaining.focus();
+    expect(remaining).toHaveFocus();
+  } finally {
+    view.unmount();
+    vi.clearAllTimers();
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  }
+});

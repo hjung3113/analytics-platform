@@ -7,7 +7,7 @@ import type { ECharts } from 'echarts/core';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ComponentProps } from 'react';
 import { I18nProvider } from '@ap/kernel';
-import { prefersReducedMotion } from '@ap/ui';
+import { applyMotionPreference, prefersReducedMotion } from '@ap/ui';
 import EChartImpl, { resolveOption } from '../EChartImpl';
 import { baseTextStyle, EChart } from '../EChart';
 import { chartAxisTextStyle, chartMarkFontSize } from '../chartMarks';
@@ -1008,4 +1008,74 @@ describe('EChartImpl applies whole options and keeps live zoom (#3607)', () => {
     rerender(draw(makeOption(-100), label));
     expect(liveZoom(chart)).toMatchObject({ rangeMode: ['value', 'percent'], startValue: -100, end: 70 });
   });
+});
+
+it.each(['flat', 'media'] as const)('changes live pointer and highlight motion without resetting the open chart (%s)', (shape) => {
+  const previous = document.documentElement.getAttribute('data-motion');
+  applyMotionPreference('on');
+  const drawing = {
+    animationDurationUpdate: 300,
+    stateAnimation: { duration: 300 },
+    xAxis: { type: 'category', data: CATEGORIES },
+    yAxis: {},
+    tooltip: { trigger: 'axis', axisPointer: { type: 'line' } },
+    brush: { xAxisIndex: 0 },
+    dataZoom: { type: 'inside', start: 0, end: 100 },
+    series: [{ type: 'bar', data: [1, 2, 3, 4], emphasis: { itemStyle: { color: 'red' } } }],
+  };
+  const option = shape === 'flat' ? drawing : {
+    baseOption: drawing,
+    media: [{ query: { minWidth: 1 }, option: { tooltip: { axisPointer: { animation: 'auto' } }, series: { animation: true } } }],
+  };
+  const { chart, getByRole, unmount } = mount(option, 'live motion');
+  const pointer = (category: string) => {
+    chart.dispatchAction({ type: 'updateAxisPointer', x: chart.convertToPixel({ xAxisIndex: 0 }, category), y: 100 });
+    chart.getZr().flush();
+  };
+  const highlight = () => {
+    chart.dispatchAction({ type: 'highlight', seriesIndex: 0, dataIndex: 2 });
+    chart.getZr().flush();
+  };
+  const elements = () => chart.getZr().storage.getDisplayList();
+  const pointerAnimating = () => elements().some(el => el.type === 'Line' && el.animators.length > 0);
+  const highlightAnimating = () => elements().some(el => el.animators.some(animator => (
+    '__fromStateTransition' in animator && animator.__fromStateTransition === 'emphasis'
+  )));
+  const brushModel = () => (chart as unknown as {
+    getModel(): { getComponent(type: 'brush'): { areas: unknown[] } };
+  }).getModel().getComponent('brush');
+  try {
+    chart.dispatchAction({ type: 'dataZoom', start: 25, end: 100 });
+    chart.dispatchAction({ type: 'brush', areas: [{ brushType: 'lineX', xAxisIndex: 0, coordRange: [1, 2] }] });
+    chart.getZr().flush();
+    const zoom = liveZoom(chart);
+    const brush = brushModel();
+    const areas = structuredClone(brush.areas);
+    expect(areas).toHaveLength(1);
+    pointer('b');
+    pointer('c');
+    expect(pointerAnimating()).toBe(true);
+
+    act(() => applyMotionPreference('reduce'));
+    pointer('d');
+    expect(pointerAnimating()).toBe(false);
+    highlight();
+    expect(highlightAnimating()).toBe(false);
+
+    act(() => applyMotionPreference('on'));
+    pointer('b');
+    expect(pointerAnimating()).toBe(true);
+    chart.dispatchAction({ type: 'downplay', seriesIndex: 0, dataIndex: 2 });
+    chart.getZr().flush();
+    highlight();
+    expect(highlightAnimating()).toBe(true);
+    expect(echarts.getInstanceByDom(getByRole('img'))).toBe(chart);
+    expect(liveZoom(chart)).toEqual(zoom);
+    expect(brushModel()).toBe(brush);
+    expect(brushModel().areas).toEqual(areas);
+  } finally {
+    unmount();
+    if (previous === null) document.documentElement.removeAttribute('data-motion');
+    else document.documentElement.setAttribute('data-motion', previous);
+  }
 });

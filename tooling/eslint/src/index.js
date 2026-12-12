@@ -527,12 +527,23 @@ const SDK_SYNTAX = [
   { files: TEST_ENTRY_FILES, rules: { 'no-restricted-syntax': ['error', ...REACT_FLOOR_SYNTAX] } },
 ];
 
+const UI_RESTRICTION = { allow: [], denyReact: false, mockAllowed: false, allowRadix: true };
+const UI_MOTION_RESTRICTION = { ...UI_RESTRICTION, allow: ['contracts'] };
+
 /** @type {import('eslint').Linter.Config[]} */
 export const ui = [
   REACT_HOOKS,
   ...SDK_SYNTAX,
   BUILD_OUTPUT,
-  layerConfig({ restriction: { allow: [], denyReact: false, mockAllowed: false, allowRadix: true } }),
+  layerConfig({ restriction: UI_RESTRICTION }),
+  {
+    // Share the DOM-free motion vocabulary with Kernel while keeping the other primitives independent.
+    files: ['src/utils/motionPreference.ts', 'src/utils/__tests__/motionPreference.test.ts'],
+    rules: {
+      'no-restricted-imports': importRestrictions(UI_MOTION_RESTRICTION),
+      'ap/restricted-import-source': ['error', importSourceOptions(UI_MOTION_RESTRICTION)],
+    },
+  },
   designSystem({ componentSource: true }),
   IME_ENTER_GUARD,
   directLocaleFormat(),  NON_NULL,

@@ -47,16 +47,51 @@ echarts.registerProcessor(echarts.PRIORITY.PROCESSOR.FILTER - 1, {
 });
 
 /** One option node: a global `animation` flag plus a series array or a single series object. */
-type AnimationOption = { animation?: boolean; series?: unknown };
+type AnimationOption = { animation?: boolean | 'auto' | null; series?: unknown; [key: string]: unknown };
 
-/** Copies the node with `animation` forced off here and on every series entry; never mutates the input. */
-function animationOff<T extends AnimationOption>(option: T): T {
-  const next = { ...option, animation: false } as T;
+const POINTER_AXES = ['xAxis', 'yAxis', 'radiusAxis', 'angleAxis', 'singleAxis', 'parallelAxis'] as const;
+
+function withPointerMotion(next: AnimationOption, policy: 'reduce' | 'restore', base?: AnimationOption) {
+  const map = (key: string) => {
+    if (next[key] === undefined) return;
+    const standalonePointer = key === 'axisPointer';
+    const defaults = optionEntries(base?.[key]);
+    const update = (entry: unknown, index: number) => {
+      if (!isOptionObject(entry)) return entry;
+      const pointer = standalonePointer ? entry : entry.axisPointer;
+      const baseEntry = defaults[index];
+      const basePointer = standalonePointer || !isOptionObject(baseEntry) ? baseEntry : baseEntry.axisPointer;
+      const original = isOptionObject(pointer) ? pointer : {};
+      const defaultAnimation = key === 'tooltip' ? 'auto' : null;
+      const inherited = isOptionObject(basePointer) && basePointer.animation !== undefined ? basePointer.animation : defaultAnimation;
+      const restored = original.animation === undefined ? inherited : original.animation;
+      const updated = { ...original, animation: policy === 'reduce' ? false : restored };
+      return standalonePointer ? updated : { ...entry, axisPointer: updated };
+    };
+    next[key] = Array.isArray(next[key]) ? next[key].map(update) : update(next[key], 0);
+  };
+  // Tooltip's default axis pointer animation is "auto", which bypasses the global motion flag.
+  for (const key of ['axisPointer', 'tooltip', ...POINTER_AXES]) map(key);
+}
+
+/** Apply the motion override to an option layer without editing the consumer's objects. */
+function withMotion<T extends AnimationOption>(option: T, policy: 'reduce' | 'restore', base?: AnimationOption): T {
+  const inherited = base?.animation === undefined ? 'auto' : base.animation;
+  const restored = option.animation === undefined ? inherited : option.animation;
+  const animation = policy === 'reduce' ? false : restored;
+  const next = { ...option, animation };
   if (option.series !== undefined) {
-    next.series = Array.isArray(option.series)
-      ? option.series.map(entry => animationOff(entry as AnimationOption))
-      : animationOff(option.series as AnimationOption);
+    const defaults = optionEntries(base?.series).filter(isOptionObject);
+    const series = (entry: unknown, index: number) => {
+      if (!isOptionObject(entry)) return entry;
+      const fallback = entry.id === undefined ? defaults[index] : defaults.find(item => item.id === entry.id);
+      // null on a series restores inheritance from the global setting in ECharts.
+      const restored = entry.animation === undefined ? fallback?.animation ?? null : entry.animation;
+      return { ...entry, animation: policy === 'reduce' ? false : restored };
+    };
+    next.series = Array.isArray(option.series) ? option.series.map(series) : series(option.series, 0);
   }
+  withPointerMotion(next, policy, base);
   return next;
 }
 
@@ -311,6 +346,7 @@ type OptionEnvironment = {
   markSize: number;
   tooltipHost: () => HTMLElement | null;
   reducedMotion: boolean;
+  restoreMotion?: boolean;
 };
 
 export function resolveOption(option: EChartsCoreOption, env: OptionEnvironment): EChartsCoreOption {
@@ -321,18 +357,14 @@ export function resolveOption(option: EChartsCoreOption, env: OptionEnvironment)
     const toHost = (entry: unknown) => (isOptionObject(entry) && entry.appendTo === undefined ? { ...entry, appendTo: env.tooltipHost } : entry);
     merged.tooltip = Array.isArray(merged.tooltip) ? merged.tooltip.map(toHost) : toHost(merged.tooltip);
   }
-  // Canvas never sees the CSS reduced-motion rules (06 §26), so the OS preference is enforced here, re-read on
-  // every setOption and applied after the consumer merge: a series-level `animation` beats the global flag
-  // (echarts 6.1 Series.js), so both are forced off in every shape echarts accepts — the top level, baseOption
-  // (OptionManager makes it the effective option) and each media[].option override (Global.js merges it last).
-  // Copies only: the consumer's option object is never mutated. With motion allowed nothing is overridden.
-  let next = merged;
-  if (env.reducedMotion) {
-    const forced = animationOff(merged);
-    if (forced.baseOption !== undefined) forced.baseOption = animationOff(forced.baseOption);
-    if (forced.media !== undefined) forced.media = forced.media.map(entry => (entry.option ? { ...entry, option: animationOff(entry.option) } : entry));
-    next = forced;
-  }
+  // ECharts can read animation at the series and media layers before consulting the global option.
+  if (!env.reducedMotion && !env.restoreMotion) return merged;
+  const policy = env.reducedMotion ? 'reduce' : 'restore';
+  const next = withMotion(merged, policy);
+  if (merged.baseOption !== undefined) next.baseOption = withMotion(merged.baseOption, policy);
+  if (merged.media !== undefined) next.media = merged.media.map(entry => (
+    entry.option ? { ...entry, option: withMotion(entry.option, policy, merged.baseOption ?? merged) } : entry
+  ));
   return next;
 }
 
@@ -380,9 +412,10 @@ function keepsSeries(previous: unknown, next: unknown) {
 
 export function applyOption(
   instance: ECharts, previous: AppliedOption | null, next: EChartsCoreOption,
-  { zoomed, defaultHost, markContinuity, retained }: {
+  { zoomed, defaultHost, markContinuity, retained, motionOnly }: {
     zoomed: { current: boolean }; defaultHost: () => HTMLElement | null; markContinuity?: boolean;
     retained?: { current: boolean };
+    motionOnly?: boolean;
   },
 ): boolean {
   const wasZoomed = zoomed.current;
@@ -393,9 +426,9 @@ export function applyOption(
   const movedTooltip = previous && tooltipDestinationChanged(previous.resolved, next, defaultHost);
   const keepMarks = !!(markContinuity && previous && 'replaceMerge' in mode && !fresh && !movedTooltip
     && zoomShape(next.dataZoom) === EMPTY_ZOOM_SHAPE && keepsSeries(previous.resolved.series, next.series));
-  if (retained) retained.current = keepMarks;
+  if (retained) retained.current = keepMarks || !!motionOnly;
   // Matching ids still merge under replaceMerge. Empty series and any components that need a fresh model first.
-  if ('replaceMerge' in mode && !keepMarks) {
+  if (!motionOnly && 'replaceMerge' in mode && !keepMarks) {
     const empty: Record<string, []> = { series: [] };
     for (const key of fresh ?? []) empty[key] = [];
     // A matching id reuses the tooltip view under replaceMerge; the HTML tooltip selects its parent only on init.
@@ -410,7 +443,8 @@ export function applyOption(
     if (dom) pendingZoom.set(dom, pending);
     try {
       // Let the same zrender frame apply the option and paint the first animation step.
-      instance.setOption(next, keepMarks ? { ...mode, lazyUpdate: true } : mode);
+      const settings = motionOnly ? { silent: true } : mode;
+      instance.setOption(next, !motionOnly && keepMarks ? { ...settings, lazyUpdate: true } : settings);
     } finally {
       if (dom) pendingZoom.delete(dom);
     }
@@ -434,6 +468,7 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
   const chart = useRef<ECharts | null>(null);
   const ready = useRef(false);
   const applied = useRef<AppliedOption | null>(null);
+  const applyMotion = useRef<(() => void) | null>(null);
   const zoomed = useRef(false);
   const getTooltipHost = useCallback(() => tooltipHost.current, []);
   const appliedBrushCursor = useRef<BrushCursor>(undefined);
@@ -479,15 +514,19 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
       try { instance.dispose(); } catch { try { zr?.handler?.dispose(); } catch { /* the engine is already unusable */ } }
     };
     const unsubscribe = subscribeMotion(() => {
-      if (!prefersReducedMotion() || instance.isDisposed?.()) return;
-      const zr = instance.getZr?.();
-      for (const element of zr?.storage?.getDisplayList?.() ?? []) element.stopAnimation(undefined, true);
-      zr?.refresh?.();
+      if (instance.isDisposed?.()) return;
+      if (prefersReducedMotion()) {
+        const zr = instance.getZr?.();
+        for (const element of zr?.storage?.getDisplayList?.() ?? []) element.stopAnimation(undefined, true);
+        zr?.refresh?.();
+      }
+      applyMotion.current?.();
     });
     callbacks.current.onInit?.(instance);
     return () => {
       unsubscribe();
       releaseFailed.current = null;
+      applyMotion.current = null;
       if (!failed) {
         observer?.disconnect();
         if (!instance.isDisposed?.()) instance.dispose();
@@ -498,36 +537,48 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
 
   useEffect(() => {
     const instance = chart.current;
-    if (!instance || !el.current) return;
-    const axisText = chartAxisTextStyle(el.current);
-    const envKey = JSON.stringify([themeRevision, axisText]);
-    const previous = applied.current;
-    if (!markContinuity || previous?.envKey !== envKey) refreshThemeAxisText(instance, axisText);
-    const reducedMotion = prefersReducedMotion();
-    // Stable ids still let the engine reuse bars. Calm draws their final geometry on the next paint.
-    const drawing: EChartsCoreOption = markContinuity ? {
-      ...option, animationDuration: 0, animationDurationUpdate: 0,
-    } : option;
-    const next = resolveOption(drawing, {
-      axisText,
-      baseText: { ...baseTextStyle },
-      markSize: chartMarkFontSize(el.current),
-      tooltipHost: getTooltipHost,
-      reducedMotion,
-    });
-    const retained = { current: false };
-    if (!applyOption(instance, previous, next, { zoomed, defaultHost: getTooltipHost, markContinuity, retained })) {
-      // Release now: zrender stops its animation loop first, so the half-built layer is never painted on the next frame.
-      chart.current = null;
-      releaseFailed.current?.();
-      setUnavailable(true);
-      return;
-    }
-    // Listen only once the first draw succeeded: a chart that failed it keeps nothing registered (#1862).
-    if (!previous) instance.on('datazoom', () => { zoomed.current = true; });
-    applied.current = { resolved: next, envKey };
-    // An option application can replace the Brush model.
-    if (!retained.current) appliedBrushCursor.current = undefined;
+    const element = el.current;
+    if (!instance || !element) return;
+    let lastReducedMotion: boolean;
+    const draw = ({ motionOnly }: { motionOnly: boolean }) => {
+      if (chart.current !== instance) return;
+      const reducedMotion = prefersReducedMotion();
+      if (motionOnly && reducedMotion === lastReducedMotion) return;
+
+      const axisText = chartAxisTextStyle(element);
+      const envKey = JSON.stringify([themeRevision, axisText]);
+      const previous = applied.current;
+      if (!motionOnly && (!markContinuity || previous?.envKey !== envKey)) refreshThemeAxisText(instance, axisText);
+      // Stable ids still let the engine reuse bars. Calm draws their final geometry on the next paint.
+      const drawing: EChartsCoreOption = markContinuity ? {
+        ...option, animationDuration: 0, animationDurationUpdate: 0,
+      } : option;
+      const next = resolveOption(drawing, {
+        axisText,
+        baseText: { ...baseTextStyle },
+        markSize: chartMarkFontSize(element),
+        tooltipHost: getTooltipHost,
+        reducedMotion,
+        restoreMotion: motionOnly,
+      });
+      const retained = { current: false };
+      if (!applyOption(instance, previous, next, { zoomed, defaultHost: getTooltipHost, markContinuity, retained, motionOnly })) {
+        // Release now: zrender stops its animation loop first, so the half-built layer is never painted on the next frame.
+        chart.current = null;
+        releaseFailed.current?.();
+        setUnavailable(true);
+        return;
+      }
+      // Listen only once the first draw succeeded: a chart that failed it keeps nothing registered (#1862).
+      if (!previous) instance.on('datazoom', () => { zoomed.current = true; });
+      applied.current = { resolved: next, envKey };
+      lastReducedMotion = reducedMotion;
+      if (!retained.current) appliedBrushCursor.current = undefined;
+    };
+    draw({ motionOnly: false });
+    // A preference change merges the same drawing into the live models before the next input.
+    applyMotion.current = () => draw({ motionOnly: true });
+    return () => { applyMotion.current = null; };
   }, [option, themeRevision, getTooltipHost, markContinuity]);
 
   // Handlers are read through `events` at call time; only a changed set of event names rebinds.

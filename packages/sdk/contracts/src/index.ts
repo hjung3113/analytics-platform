@@ -44,6 +44,7 @@ export { isRecord } from './guards.js';
 export * from './host/host.js';
 export * from './i18n.js';
 export * from './values/instant.js';
+export { MOTION_PREFERENCE_STORAGE_KEY, parseMotionPreference, type MotionPreference } from './values/motion-preference.js';
 export * from './menu/menu.js';
 export * from './menu/menu-query.js';
 export * from './values/measure.js';

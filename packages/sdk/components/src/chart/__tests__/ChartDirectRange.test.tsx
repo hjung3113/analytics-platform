@@ -310,10 +310,10 @@ it('re-grabs the visible handle during release and rolls back to the controlled 
   pointer(handle, 'pointerdown', 104);
   expect(band.style.width).toBe(releasingWidth);
   expect(frames.size).toBe(0);
-  pointer(window, 'pointermove', 88);
+  pointer(window, 'pointermove', 80);
   flush();
   expect(onChange).toHaveBeenLastCalledWith(preview, 'drag');
-  pointer(window, 'pointercancel', 88);
+  pointer(window, 'pointercancel', 80);
   expect(onChange).toHaveBeenLastCalledWith(released);
   expectBand(host, released, 0, 120);
 });
@@ -331,4 +331,26 @@ it('stops the release spring when the release callback commits an external range
   expect(host.hasPointerCapture(1)).toBe(false);
   expect(host).not.toHaveAttribute('data-direct-range-moving');
   expectBand(host, replacement, 40, 80);
+});
+
+it.each(['on', 'reduce'] as const)('uses the same controlled dates when re-grabbing during release with motion %s', (choice) => {
+  applyMotionPreference(choice);
+  const { host, start, flush, onChange, changeCategories } = gesture();
+  const dates = ['25', '26', '27', '28', '29'];
+  changeCategories(dates);
+  start();
+  flush();
+  pointer(window, 'pointerup', 116);
+  const released = { from: '25', to: '27' };
+  expect(onChange).toHaveBeenLastCalledWith(released, 'drag');
+  changeCategories(dates, released);
+  onChange.mockClear();
+
+  const end = host.querySelector('[data-range-grip="end"]')!;
+  pointer(end, 'pointerdown', 136);
+  pointer(window, 'pointermove', 146);
+  flush();
+  pointer(window, 'pointerup', 146);
+  expect(onChange).not.toHaveBeenCalled();
+  expect(end).toHaveAttribute('aria-valuetext', '27');
 });

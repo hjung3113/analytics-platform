@@ -1,21 +1,16 @@
+import { MOTION_PREFERENCE_STORAGE_KEY, parseMotionPreference, type MotionPreference } from '@ap/contracts';
 import { useSyncExternalStore } from 'react';
 import { readLocalStorage, writeLocalStorage } from './storage.js';
 
-export type MotionPreference = 'follow' | 'on' | 'reduce';
-
-const STORAGE = 'platform:motion';
+export { parseMotionPreference, type MotionPreference };
 const QUERY = '(prefers-reduced-motion: reduce)';
 const follow = (): MotionPreference => 'follow';
 const listeners = new Set<() => void>();
 let media: MediaQueryList | undefined;
 let boundMatchMedia: typeof window.matchMedia | undefined;
 
-export function parseMotionPreference(value: unknown): MotionPreference | undefined {
-  return value === 'follow' || value === 'on' || value === 'reduce' ? value : undefined;
-}
-
 export function readBrowserMotionPreference(): MotionPreference {
-  return readLocalStorage(STORAGE, value => parseMotionPreference(value) ?? 'follow', 'follow');
+  return readLocalStorage(MOTION_PREFERENCE_STORAGE_KEY, value => parseMotionPreference(value) ?? 'follow', 'follow');
 }
 
 function readPreference(): MotionPreference {
@@ -38,7 +33,7 @@ export function applyMotionPreference(preference: MotionPreference) {
 }
 
 export function setBrowserMotionPreference(preference: MotionPreference) {
-  writeLocalStorage(STORAGE, preference);
+  writeLocalStorage(MOTION_PREFERENCE_STORAGE_KEY, preference);
   applyMotionPreference(preference);
 }
 

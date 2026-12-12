@@ -45,3 +45,11 @@ it('finishes a smooth scroll at its destination when motion is reduced', () => {
   applyMotionPreference('reduce');
   expect(scroller.scrollTo).toHaveBeenCalledWith({ left: 70, behavior: 'auto' });
 });
+
+it('uses the DOM-free contract parser and browser key', async () => {
+  const contract = await import('@ap/contracts');
+  const { parseMotionPreference } = await import('../motionPreference.js');
+  expect(parseMotionPreference).toBe(contract.parseMotionPreference);
+  localStorage.setItem(contract.MOTION_PREFERENCE_STORAGE_KEY, 'on');
+  expect(readBrowserMotionPreference()).toBe('on');
+});

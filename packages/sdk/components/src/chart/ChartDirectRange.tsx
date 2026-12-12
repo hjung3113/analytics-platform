@@ -15,7 +15,7 @@ export type ChartDirectRangeOptions = {
 type Rect = { x: number; y: number; width: number; height: number };
 type Geometry = Rect & { first: number; step: number };
 type Drag = {
-  pointer: number; grip: RangeGrip; initial: RangeIndices; anchor: number; offset: number;
+  pointer: number; grip: RangeGrip; initial: RangeIndices; visualStart: RangeIndices; anchor: number; startX: number;
   lastX: number; at: number; velocity: number; moved: boolean; rail: boolean;
   before: Selection | null; last: Selection | null; emitted: Set<string>;
 };
@@ -161,14 +161,28 @@ export function ChartDirectRange({ chart, categories, value, brushing, onChange 
       if (!drag?.moved) host!.removeAttribute('data-direct-range-moving');
       paint();
     }
+    function dragPosition(gesture: Drag, initial: RangeIndices, clientX: number, geometry: Geometry) {
+      const delta = (clientX - gesture.startX) / geometry.step;
+      switch (gesture.grip) {
+        case 'start': return initial[0] + delta;
+        case 'end': return initial[1] + delta;
+        case 'band': return gesture.anchor + delta;
+        case 'sweep': return (clientX - leftOffset - geometry.first) / geometry.step;
+      }
+    }
     function update() {
       redraw = 0;
       flushMeasure();
       if (!drag || !plot) return;
-      const point = (drag.lastX - leftOffset - plot.first) / plot.step - drag.offset;
-      const next = changeRange(drag.grip, drag.initial, drag.anchor, point, live.current.categories.length);
+      const count = live.current.categories.length;
+      const point = dragPosition(drag, drag.initial, drag.lastX, plot);
+      const next = changeRange(drag.grip, drag.initial, drag.anchor, point, count);
       const rounded: RangeIndices = [Math.round(next[0]), Math.round(next[1])];
-      visual = prefersReducedMotion() ? rounded : next;
+      visual = next;
+      if (prefersReducedMotion()) visual = rounded;
+      else if (drag.visualStart !== drag.initial) {
+        visual = changeRange(drag.grip, drag.visualStart, drag.anchor, dragPosition(drag, drag.visualStart, drag.lastX, plot), count);
+      }
       emitIndices(rounded, drag);
       paint();
     }
@@ -185,16 +199,17 @@ export function ChartDirectRange({ chart, categories, value, brushing, onChange 
       const inPlot = x >= plot.x && x <= plot.x + plot.width && y >= plot.y && y <= plot.y + plot.height;
       if (!grip && !inPlot) return;
       const before = live.current.value;
-      const range = visual ?? resolvedRange(live.current.categories, before);
+      const range = resolvedRange(live.current.categories, before);
       const initial: RangeIndices = range ?? [0, live.current.categories.length - 1];
+      // An interrupted spring supplies the paint position only. Selection starts at the controlled dates.
+      const visualStart = visual ?? initial;
       stopSpring({ preserveVisual: true });
       const point = (x - plot.first) / plot.step;
       const railPress = grip?.dataset.rangeGrip === 'sweep';
       const inside = range && point >= initial[0] - 0.5 && point <= initial[1] + 0.5;
       const kind = (grip?.dataset.rangeGrip as RangeGrip | undefined) ?? (inside ? 'band' : 'sweep');
       const anchor = kind === 'sweep' ? Math.max(0, Math.min(live.current.categories.length - 1, Math.round(point))) : point;
-      const offset = kind === 'start' ? point - initial[0] : kind === 'end' ? point - initial[1] : 0;
-      drag = { pointer: event.pointerId, grip: kind, anchor, offset, initial, lastX: event.clientX, at: event.timeStamp,
+      drag = { pointer: event.pointerId, grip: kind, anchor, initial, visualStart, startX: event.clientX, lastX: event.clientX, at: event.timeStamp,
         velocity: 0, moved: false, rail: railPress, before, last: before, emitted: new Set() };
     }
     function pointerMove(event: PointerEvent) {
@@ -259,16 +274,18 @@ export function ChartDirectRange({ chart, categories, value, brushing, onChange 
         stopSpring();
         return;
       }
-      const point = (event.clientX - leftOffset - plot.first) / plot.step - ended.offset;
+      const point = dragPosition(ended, ended.initial, event.clientX, plot);
       const count = live.current.categories.length;
       const speed = event.timeStamp - ended.at > RANGE_RELEASE.rest ? 0 : ended.velocity;
-      const last = changeRange(ended.grip, ended.initial, ended.anchor, point, count);
       const target = settleRange(ended.grip, ended.initial, ended.anchor, point, count);
       if (prefersReducedMotion()) {
         stopSpring();
         emitIndices(target, ended);
         return;
       }
+      const last = changeRange(
+        ended.grip, ended.visualStart, ended.anchor, dragPosition(ended, ended.visualStart, event.clientX, plot), count,
+      );
       springTarget = { from: live.current.categories[target[0]]!, to: live.current.categories[target[1]]! };
       const started = performance.now();
       function animate(now: number) {
