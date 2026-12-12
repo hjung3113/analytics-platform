@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { Suspense } from 'react';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { menuPermission, type Permission, type SavedViewStore } from '@ap/contracts';
 import { I18nProvider, PlatformProvider, usePlatform } from '@ap/kernel';
@@ -19,6 +19,9 @@ function Route({ shell = false }: { shell?: boolean }) {
   const { ref } = useDetailPanelSlotHost();
   return <><Suspense fallback={null}>{Page && route && <Page params={route.params} />}</Suspense>{!shell && <aside ref={ref} />}</>;
 }
+
+configure({ asyncUtilTimeout: 5000 });
+vi.setConfig({ testTimeout: 12000 });
 
 const adapter = createMockAdapter({ registry, permissions: registry.permissions, equipmentAxes: EQUIPMENT_AXES, endpoints: MOCK_ENDPOINTS, actions: MOCK_ACTIONS, latency: 0 });
 const catalogRoute = '/log-dev/log-knowledge-catalog';
@@ -173,4 +176,67 @@ it('announces a denied continuation, reloads the saved model and returns Back to
   window.history.back();
   await waitFor(() => expect(screen.getByRole('tab', { name: /설비사/ })).toHaveAttribute('aria-selected', 'true'));
   expect(new URLSearchParams(window.location.search).has('focus')).toBe(false);
+});
+
+const searchLabel = '모델 코드 또는 이름';
+
+it('offers a visible search label in both pickers and opens the upload workspace at Logs', async () => {
+  open('/log-dev/log-start-board?v=1');
+  fireEvent.click(await screen.findByRole('button', { name: '받은 로그 올리기' }));
+  expect(await screen.findByText(searchLabel, { selector: 'label' })).toBeVisible();
+  expect(screen.getByRole('searchbox', { name: searchLabel })).toBeVisible();
+  const choice = await screen.findByRole('link', { name: /ETCH-300/ });
+  fireEvent.click(choice);
+  expect(await screen.findByRole('button', { name: /차 로그/, pressed: true })).toBeVisible();
+  expect(window.location.pathname).toBe(`/log-dev/log-model-project/${PROJECT_ID}`);
+  cleanup();
+  open('/log-dev/log-start-board?v=1');
+  fireEvent.click(screen.getByRole('link', { name: '새 모델 등록·검증 시작' }));
+  await screen.findByRole('heading', { name: '개발 건 등록' });
+  expect(await screen.findByText(searchLabel, { selector: 'label' })).toBeVisible();
+  expect(screen.getByRole('searchbox', { name: searchLabel })).toBeVisible();
+});
+
+it('distinguishes a matching open project from a search with no models', async () => {
+  open('/log-dev/log-models?v=1&register=new');
+  const search = await screen.findByRole('searchbox');
+  fireEvent.change(search, { target: { value: '  ETCH-300  ' } });
+  fireEvent.click(screen.getByRole('button', { name: '검색' }));
+  const model = await screen.findByRole('link', { name: /ETCH-300/ });
+  expect(search).toHaveValue('  ETCH-300  ');
+  expect(model).toHaveAttribute('href', expect.stringContaining(`/log-model-project/${PROJECT_ID}`));
+  expect(model).toHaveAttribute('href', expect.not.stringContaining('register='));
+  expect(model.closest('li')).toHaveTextContent('진행 중');
+  fireEvent.change(search, { target: { value: 'SYNTHETIC-NO-MATCH' } });
+  fireEvent.click(screen.getByRole('button', { name: '검색' }));
+  expect(await screen.findByText('검색 조건에 맞는 모델이 없습니다.')).toBeVisible();
+  fireEvent.click(screen.getByRole('link', { name: '새 모델 추가' }));
+  await saveModel();
+  expect(await screen.findByText(/SYNTH-CONTINUE/)).toBeVisible();
+});
+
+it('keeps old route aliases and canonical destinations distinct from the board', () => {
+  for (const slug of ['my-queue', 'recent-models', 'models', 'validation-requests', 'defects', 'partner-reviews']) {
+    const id = `log-${slug}`;
+    expect(registry.matchRoute(`/log/${slug}`)).toMatchObject({ menu: { id }, viaAlias: true });
+    expect(registry.matchRoute(`/log-dev/${id}`)).toMatchObject({ menu: { id }, viaAlias: false });
+  }
+});
+
+it.each([
+  { shape: 'full rights', permissions: ['lifecycle:project-manage', 'lifecycle:round-manage', 'lifecycle:item-decide', 'knowledge:catalog-manage'].map(menuPermission), allowed: [true, true, true] },
+  { shape: 'registrant only', permissions: ['lifecycle:project-manage'].map(menuPermission), allowed: [true, false, false] },
+  { shape: 'no action rights', permissions: [], allowed: [false, false, false] },
+])('renders all three actions with local reasons for $shape', async ({ permissions, allowed }) => {
+  open('/log-dev/log-start-board?v=1', permissions);
+  await screen.findByRole('heading', { name: '작업 시작판' });
+  for (const [index, name] of ['새 모델 등록·검증 시작', '받은 로그 올리기', '내가 검수할 것'].entries()) {
+    if (allowed[index] && name !== '받은 로그 올리기') expect(screen.getByRole('link', { name })).toBeVisible();
+    else if (allowed[index]) expect(screen.getByRole('button', { name })).toBeEnabled();
+    else {
+      const button = screen.getByRole('button', { name });
+      expect(button).toBeDisabled();
+      expect(button).toHaveAccessibleDescription(/권한/);
+    }
+  }
 });

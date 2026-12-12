@@ -6,7 +6,7 @@ import { createRegistry } from '@ap/kernel';
 import { groupId } from '@ap/contracts';
 
 it('registers table and request menus with hidden stable-ID project/Round children', () => {
-  expect(manifests.filter(m => !m.navHidden).map(m => m.id)).toEqual(['log-models', 'log-validation-requests']);
+  expect(manifests.filter(m => !m.navHidden).map(m => m.id)).toEqual(['log-start-board', 'log-models', 'log-validation-requests']);
   expect(manifests.find(m => m.id === 'log-model-project')).toMatchObject({ parent: 'log-models', navHidden: true, path: '/log/models/:projectId' });
   expect(manifests.find(m => m.id === 'log-model-round')).toMatchObject({ parent: 'log-models', navHidden: true, path: '/log/models/:projectId/rounds/:roundId' });
   expect(manifests.every(m => m.requiresScope === false && m.component)).toBe(true);
@@ -14,6 +14,7 @@ it('registers table and request menus with hidden stable-ID project/Round childr
 
 it('gives every menu an English name of its own, hidden details included (#3690)', () => {
   expect(manifests.map(m => [m.id, m.label.en])).toEqual([
+    ['log-start-board', 'Start board'],
     ['log-models', 'Model stages'],
     ['log-model-project', 'Development project detail'],
     ['log-model-round', 'Round detail'],

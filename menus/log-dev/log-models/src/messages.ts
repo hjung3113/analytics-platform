@@ -1,5 +1,7 @@
 /** Labels for menu-owned diagnostic URL state and the screens' names. */
 export const lifecycleMessages = {
+  startBoard: { ko: '작업 시작판', en: 'Start board' },
+  startBoardDescription: { ko: '모델을 등록하고, 받은 로그를 올리고, 검수할 항목을 확인합니다.', en: 'Register models, upload received logs, and find items to review.' },
   roundsEmpty: { ko: '이 개발 건의 Round가 없습니다.', en: 'No Rounds for this development project.' },
   /** The list screens' names (#3728): the manifest label and the screen header read one text, so the two cannot drift. */
   models: { ko: '모델 목록', en: 'Model stages' },
@@ -206,4 +208,27 @@ export const fileMessages = {
   historyDeleted: { ko: '첨부 삭제', en: 'File deleted' },
   more: { ko: '이전 첨부 보기', en: 'Show earlier attachments' },
   listFailed: { ko: '첨부 목록을 불러오지 못했습니다.', en: 'Could not load attachments.' },
+} as const;
+
+export const startBoardText = {
+  register: { ko: '새 모델 등록·검증 시작', en: 'Register a model and start validation' },
+  upload: { ko: '받은 로그 올리기', en: 'Upload received logs' },
+  review: { ko: '내가 검수할 것', en: 'My review work' },
+  registrationDescription: { ko: '모델 정보와 자료를 등록하고 첫 차수 검증을 시작합니다.', en: 'Register model details and materials, then start validation for the first round.' },
+  uploadDescription: { ko: '진행 중인 개발 건을 골라 다음 차수에 쓸 로그를 올립니다.', en: 'Choose an in-progress project to upload logs for its next round.' },
+  reviewDescription: { ko: '내가 결정할 수 있는 로그 검증 항목을 확인합니다.', en: 'See the log validation items you can decide.' },
+  reviewDenied: { ko: '로그 검증 항목 결정 권한이 없습니다.', en: 'You do not have permission to decide log validation items.' },
+  uploadPicker: { ko: '진행 중인 개발 건 선택', en: 'Choose an in-progress project' },
+  registerPicker: { ko: '모델 선택', en: 'Choose a model' },
+  searchSubmit: { ko: '검색', en: 'Search' },
+  search: { ko: '모델 코드 또는 이름', en: 'Model code or name' },
+  noProjects: { ko: '진행 중인 개발 건이 없습니다.', en: 'There are no in-progress projects.' },
+  noProjectMatch: { ko: '검색 조건에 맞는 진행 중 개발 건이 없습니다.', en: 'No in-progress projects match your search.' },
+  noModels: { ko: '등록된 모델이 없습니다.', en: 'There are no catalog models.' },
+  noModelMatch: { ko: '검색 조건에 맞는 모델이 없습니다.', en: 'No models match your search.' },
+  inProgress: { ko: '진행 중', en: 'In progress' },
+  inactiveModel: { ko: '비활성 모델', en: 'Inactive model' },
+  createCatalogModel: { ko: '새 모델 추가', en: 'Add a new model' },
+  catalogDenied: { ko: '카탈로그에 모델을 추가할 권한이 없습니다.', en: 'You do not have permission to add models to the catalog.' },
+  modelCount: (count: string) => ({ ko: `모델 ${count}개`, en: `Models: ${count}` }),
 } as const;

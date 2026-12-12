@@ -1,9 +1,9 @@
 /**
- * @ap/menu-log-models — logModels group manifests (표준 로그 개발 — 모델, #252, ADR-0065).
+ * @ap/menu-log-models — Log Dev menus for the start board, model development and validation requests (ADR-0065).
  * Result-first Round workbench (#1809), lifecycle tables and validation requests (#1447).
  */
 import { lazy } from 'react';
-import { Cpu, ListChecks } from 'lucide-react';
+import { Cpu, LayoutDashboard, ListChecks } from 'lucide-react';
 import { NO_FEATURES, contextCapabilities, groupId } from '@ap/contracts';
 import type { MenuEntry } from '@ap/kernel';
 import { ModelHierarchySource, modelHierarchyCurrentNode, modelHierarchyIcon } from './hierarchy';
@@ -13,10 +13,19 @@ const roundPageKeys = ['node', 'tab', 'page', 'requestsPage', 'rulesPage', 'requ
 
 export const manifests: MenuEntry[] = [
   {
-    id: 'log-models', primary: true, group: groupId('logModels'), label: lifecycleMessages.models,
+    id: 'log-start-board', primary: true, group: groupId('logModels'), label: lifecycleMessages.startBoard,
+    description: lifecycleMessages.startBoardDescription,
+    path: '/log/start-board', icon: LayoutDashboard, permission: 'platform:view', requiresScope: false, pageType: 'overview',
+    context: contextCapabilities(), features: NO_FEATURES, pageKeys: [],
+    linkTargets: { optional: ['log-my-queue'] },
+    component: lazy(() => import('./pages/StartBoardPage')),
+  },
+  {
+    id: 'log-models', group: groupId('logModels'), label: lifecycleMessages.models,
     description: { ko: '설비 모델별 개발 단계·검증 Round·Gate 결정', en: 'Development stages, validation rounds and human Gate decisions' },
     path: '/log/models', icon: Cpu, permission: 'platform:view', requiresScope: false, pageType: 'management',
     context: contextCapabilities(), features: NO_FEATURES, pageKeys: ['register', 'q', 'stage', 'validation', 'vendorId', 'processId', 'modelId', 'active', 'page', 'sort'],
+    linkTargets: { optional: ['log-knowledge-catalog'] },
     navTree: { label: { ko: '모델 계층', en: 'Model hierarchy' }, mode: 'tree', Source: ModelHierarchySource, levelIcon: modelHierarchyIcon, currentNodeId: modelHierarchyCurrentNode },
     component: lazy(() => import('./pages/LifecyclePage')),
   },
