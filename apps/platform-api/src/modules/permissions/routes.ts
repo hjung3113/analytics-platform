@@ -3,6 +3,7 @@
 // jobs are: parse + validate query params, look up the actor's role_level,
 // call the service, and shape the response envelope.
 
+import { PERMISSION_REQUEST_STATUSES } from '@ap/feature-shared/enums';
 import type { FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
 
@@ -57,6 +58,10 @@ import type { SelectedReadService } from './selected-read-service.js';
 // Export the exact parser used by the approve route so its shared-contract
 // binding can be asserted without booting Fastify or opening a database.
 export const approvePermissionRequestBodySchema = approvePermissionRequestSchema;
+
+const permissionRequestReviewQuerySchema = z.object({
+  status: z.enum([...PERMISSION_REQUEST_STATUSES, 'all']).optional(),
+});
 
 export interface PermissionsRoutesOptions {
   sessionService: SessionService;
@@ -550,22 +555,7 @@ export const permissionsRoutes: FastifyPluginAsync<PermissionsRoutesOptions> = a
         role_level: sess.role_level,
       };
 
-      const parsed = z
-        .object({
-          status: z
-            .enum([
-              'pending',
-              'needs_more_info',
-              'approved',
-              'rejected',
-              'cancelled',
-              'expired',
-              'revoked',
-              'all',
-            ])
-            .optional(),
-        })
-        .safeParse(req.query);
+      const parsed = permissionRequestReviewQuerySchema.safeParse(req.query);
       if (!parsed.success) {
         return sendError(reply, 'validation.failed', 'invalid query parameters', {
           fields: fieldsFromZodIssues(parsed.error.issues),
@@ -585,22 +575,7 @@ export const permissionsRoutes: FastifyPluginAsync<PermissionsRoutesOptions> = a
     handler: async (req, reply) => {
       const sess = req.session;
       if (!sess) throw new HttpError('internal.unexpected', 'session missing after middleware');
-      const parsed = z
-        .object({
-          status: z
-            .enum([
-              'pending',
-              'needs_more_info',
-              'approved',
-              'rejected',
-              'cancelled',
-              'expired',
-              'revoked',
-              'all',
-            ])
-            .optional(),
-        })
-        .safeParse(req.query);
+      const parsed = permissionRequestReviewQuerySchema.safeParse(req.query);
       if (!parsed.success) {
         return sendError(reply, 'validation.failed', 'invalid query parameters', {
           fields: fieldsFromZodIssues(parsed.error.issues),

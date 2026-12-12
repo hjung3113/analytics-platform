@@ -1,3 +1,4 @@
+import type { PermissionSelfApproval } from '@ap/feature-shared/enums';
 import { assertNoOverlappingDeny } from './deny-overlap.js';
 import type { ScopeCatalog } from './scope-catalog.js';
 import { assertScopeNarrowing, requestScope, requestedScopeFields, grantedScopeFields, scopeFields } from './site-scope-policy.js';
@@ -14,6 +15,7 @@ import type { DatabaseError } from 'pg';
 
 import {
   type ApprovePermissionRequest,
+  OPEN_PERMISSION_REQUEST_STATUSES,
   type DecidePermissionRequestBatch,
   type DecidePermissionRequestBatchResult,
   type AuditEventType,
@@ -51,7 +53,7 @@ export interface DecisionServiceDeps {
   resolveWorkspaceSettings: (
     dbOrTx: Db | Tx,
     workspaceId: string,
-  ) => Promise<{ permission_self_approval: 'allowed' | 'forbidden' }>;
+  ) => Promise<{ permission_self_approval: PermissionSelfApproval }>;
 }
 
 export interface DecisionOptions {
@@ -76,10 +78,6 @@ type DecisionBody = {
   expiration?: string | null | undefined;
   self_approval?: SelfApprovalEnvelope | undefined;
 };
-type DecidableStatus = 'pending' | 'needs_more_info';
-
-const DECIDABLE_STATUSES: readonly DecidableStatus[] = ['pending', 'needs_more_info'];
-
 export function createDecisionService(deps: DecisionServiceDeps) {
   async function decide(
     actor: ActorContext,
@@ -155,7 +153,7 @@ export function createDecisionService(deps: DecisionServiceDeps) {
         const request = rows[0];
         if (!request) throw new HttpError('not_found.record', 'permission request not found');
         if (
-          !DECIDABLE_STATUSES.includes(request.status as DecidableStatus) ||
+          !OPEN_PERMISSION_REQUEST_STATUSES.has(request.status) ||
           request.revision !== body.expected_revision
         ) {
           throw new HttpError(
@@ -486,7 +484,7 @@ export function createDecisionService(deps: DecisionServiceDeps) {
         if (!refreshed.allow) throw new HttpError('permission.denied', 'workspace.admin required');
       }
       const run = async (): Promise<{ status: number; body: DecidePermissionRequestBatchResult }> => {
-        const rows = locked.rows.filter((row) => DECIDABLE_STATUSES.includes(row.status as DecidableStatus));
+        const rows = locked.rows.filter((row) => OPEN_PERMISSION_REQUEST_STATUSES.has(row.status));
         assertBatchRevisions(rows, body.expected_revisions);
         const approveIds = new Set(body.approve_ids?.map((id) => id.toLowerCase()) ?? []);
         if (body.action === 'approve' && (!approveIds.size || approveIds.size !== body.approve_ids?.length ||

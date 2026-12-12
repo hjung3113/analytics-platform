@@ -7,6 +7,7 @@
 import type { FastifyPluginAsync, FastifyRequest } from 'fastify';
 import { z } from 'zod';
 
+import { API_TOKEN_KINDS } from '../../db/schema/core.js';
 import { HttpError } from '../../lib/errors.js';
 import { requireSession } from '../../middleware/require-session.js';
 import { requireWorkspace } from '../../middleware/require-workspace.js';
@@ -29,7 +30,7 @@ const pageQuery = {
 const personalListQuery = z.object(pageQuery);
 const serviceListQuery = z.object({
   ...pageQuery,
-  kind: z.enum(['personal', 'service']).optional(),
+  kind: z.enum(API_TOKEN_KINDS).optional(),
   noExpiry: z
     .enum(['true', 'false'])
     .optional()

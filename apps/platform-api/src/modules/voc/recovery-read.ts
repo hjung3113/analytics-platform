@@ -1,3 +1,4 @@
+import type { EntityLinkStatus } from '@ap/feature-shared/enums';
 import type { ReporterFacingStatus } from '@ap/feature-shared/enums';
 import { type SQL, sql } from 'drizzle-orm';
 import type { Db } from '../../db/client.js';
@@ -71,7 +72,7 @@ export function releasedTaskUnresolvedVocPredicate(workspaceId: string, taskId: 
     ON v.id = link.source_id AND v.workspace_id = link.workspace_id
     WHERE link.workspace_id = ${workspaceId}::uuid AND link.source_type = 'voc'
     AND link.target_type = 'task' AND link.target_id = ${taskId}
-    AND link.relation_type = 'evidence_of' AND link.status = 'active'
+    AND link.relation_type = 'evidence_of' AND link.status = ${stateLiteral<EntityLinkStatus>('active')}
     AND v.archived_at IS NULL AND v.reporter_facing_status NOT IN (${stateLiteral<ReporterFacingStatus>('resolved')}, ${stateLiteral<ReporterFacingStatus>('closed')}))`;
 }
 
@@ -93,7 +94,7 @@ export function releasedTaskVocRecoverySql(args: {
     ON v.id = link.source_id AND v.workspace_id = link.workspace_id
     WHERE link.workspace_id = ${args.workspaceId}::uuid AND link.source_type = 'voc'
     AND link.target_type = 'task' AND link.target_id = ${args.taskId}
-    AND link.relation_type = 'evidence_of' AND link.status = 'active'
+    AND link.relation_type = 'evidence_of' AND link.status = ${stateLiteral<EntityLinkStatus>('active')}
     AND v.archived_at IS NULL AND v.reporter_facing_status NOT IN (${stateLiteral<ReporterFacingStatus>('resolved')}, ${stateLiteral<ReporterFacingStatus>('closed')})
     AND ${visible} AND ${canRepair} AND ${managedSystemIsLiveSql(sql`v.primary_managed_system_id`)}
     ORDER BY v.id LIMIT 1`;
@@ -126,7 +127,7 @@ export async function readTaskRecoveryVocs(
       ON v.id = link.source_id AND v.workspace_id = link.workspace_id
     WHERE link.workspace_id = ${args.workspaceId}::uuid AND link.source_type = 'voc'
       AND link.target_type = 'task' AND link.target_id = ANY(${sqlUuidArray(args.taskIds)})
-      AND link.relation_type = 'evidence_of' AND link.status = 'active'
+      AND link.relation_type = 'evidence_of' AND link.status = ${stateLiteral<EntityLinkStatus>('active')}
       AND v.archived_at IS NULL AND v.reporter_facing_status NOT IN (${stateLiteral<ReporterFacingStatus>('resolved')}, ${stateLiteral<ReporterFacingStatus>('closed')})
       AND ${similarVocVisibilityPredicate(args.readScope, args.actorId, sql`v`)}
   ), owners AS (

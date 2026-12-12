@@ -2,22 +2,13 @@ import { z } from 'zod';
 import { requestedPermissionScopeFields, grantedPermissionScopeFields, permissionScopeFields } from './scope-kinds.js';
 import { permissionScopeCandidateSchema } from './submit-more-info.js';
 import { ROLE_LEVEL_VALUES } from '../enums/index.js';
+import { PERMISSION_SELF_APPROVAL_VALUES } from '../enums/core.js';
+import { OPEN_PERMISSION_REQUEST_STATUS_VALUES, PERMISSION_REQUEST_STATUSES, type PermissionRequestStatus } from '../enums/permissions.js';
 
-export const permissionRequestStatusSchema = z.enum([
-  'pending',
-  'needs_more_info',
-  'approved',
-  'rejected',
-  'cancelled',
-  'expired',
-  'revoked',
-]);
-export type PermissionRequestStatus = z.infer<typeof permissionRequestStatusSchema>;
+export type { PermissionRequestStatus } from '../enums/permissions.js';
+export const permissionRequestStatusSchema = z.enum(PERMISSION_REQUEST_STATUSES);
 /** Statuses a requester can still act on (withdraw, supplement): the request is not decided yet. */
-export const OPEN_PERMISSION_REQUEST_STATUSES: ReadonlySet<PermissionRequestStatus> = new Set([
-  'pending',
-  'needs_more_info',
-]);
+export const OPEN_PERMISSION_REQUEST_STATUSES: ReadonlySet<PermissionRequestStatus> = new Set(OPEN_PERMISSION_REQUEST_STATUS_VALUES);
 
 const scopeSchema = z.object({ managed_system_id: z.string().uuid().nullable() }).strict();
 export const permissionMatchingDenySchema = scopeSchema.extend({ id: z.string().uuid() });
@@ -164,7 +155,7 @@ export const permissionRequestAdminDetailSchema = permissionSelectedRequestSchem
       capability: z.literal('workspace.admin'),
       allowed: z.literal(true),
       is_requester: z.boolean(),
-      permission_self_approval: z.enum(['allowed', 'forbidden']),
+      permission_self_approval: z.enum(PERMISSION_SELF_APPROVAL_VALUES),
       self_approval_required: z.boolean(),
     })
     .strict(),

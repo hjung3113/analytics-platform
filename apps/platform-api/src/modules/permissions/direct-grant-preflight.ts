@@ -1,5 +1,6 @@
 import type { CapabilityName, PermissionGrantPreflight } from '@ap/feature-shared';
 import { and, asc, eq, inArray, isNull } from 'drizzle-orm';
+import { OPEN_PERMISSION_REQUEST_STATUS_VALUES } from '@ap/feature-shared/enums';
 import { permissionRequests } from '../../db/schema/permission.js';
 import type { Tx } from '../../db/tx.js';
 import { overlappingDenies } from './deny-overlap.js';
@@ -29,7 +30,7 @@ export async function directGrantPreflight(
           : eq(permissionRequests.requestedManagedSystemId, managedSystemId),
         isNull(permissionRequests.requestedObjectType),
         isNull(permissionRequests.requestedObjectId),
-        inArray(permissionRequests.status, ['pending', 'needs_more_info']),
+        inArray(permissionRequests.status, [...OPEN_PERMISSION_REQUEST_STATUS_VALUES]),
       ),
     )
     .orderBy(asc(permissionRequests.createdAt), asc(permissionRequests.id))

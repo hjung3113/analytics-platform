@@ -18,6 +18,7 @@
 // path lands in Slice 2 #11; until then the inner SELECT returns an empty
 // set and `cascaded_analytics_area_ids` is `[]`.
 
+import type { VocCreateMode } from '@ap/feature-shared/enums';
 import { and, asc, count, eq, isNull, sql } from 'drizzle-orm';
 import type { DatabaseError } from 'pg';
 
@@ -88,7 +89,7 @@ export interface UpdateManagedSystemBody {
   default_reviewer_actor_id?: string | null | undefined;
   default_reviewer_team_id?: string | null | undefined;
   /** #1358 (ADR-0113): who may file a VOC here. The 「플랫폼」 system accepts only `open`. */
-  voc_create_mode?: 'open' | 'restricted' | undefined;
+  voc_create_mode?: VocCreateMode | undefined;
 }
 
 export interface ManagedSystemDto {
@@ -101,7 +102,7 @@ export interface ManagedSystemDto {
   default_owner_team_id: string | null;
   default_reviewer_actor_id: string | null;
   default_reviewer_team_id: string | null;
-  voc_create_mode: string;
+  voc_create_mode: VocCreateMode;
   archived_at: string | null;
   archived_by_actor_id: string | null;
   created_at: string;
@@ -335,7 +336,7 @@ export function createManagedSystemService(deps: ManagedSystemServiceDeps) {
           defaultOwnerTeamId: string | null;
           defaultReviewerActorId: string | null;
           defaultReviewerTeamId: string | null;
-          vocCreateMode: string;
+          vocCreateMode: VocCreateMode;
         }> = {};
 
         if (body.name !== undefined && body.name !== existing.name) {
