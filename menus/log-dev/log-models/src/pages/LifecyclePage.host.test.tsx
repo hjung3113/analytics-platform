@@ -2044,6 +2044,26 @@ describe('workspace project lifetime and evidence', () => {
   const materials = ':has(input[accept*=".doc"])';
   const projected = (q: MenuQuery<Record<string, unknown>>) => q.endpoint === 'logLifecycle.roundWorkspace' ? ok(data) : undefined;
 
+  it('selects the Round opened by this upload while an earlier Round is pinned', async () => {
+    let opened = false;
+    const t = mount('', 0, 'project', q => {
+      if (q.endpoint === 'logLifecycle.roundLogInspect') return ok({ rows: [{ attachmentId: B, ok: true }] });
+      if (q.endpoint === 'logLifecycle.roundWorkspace' && opened) return ok({
+        ...data, project: { ...data.project, openRound: { id: ID, seq: 3 } },
+        rounds: [{ ...projectedRound, status: 'open' }, data.rounds[1]],
+      });
+      return projected(q);
+    }, { uploadFile: async file => reply(file) });
+    await waitFor(() => expect(button('2차')).toBeTruthy());
+    click(button('2차'));
+    pickFile(logs, 'synthetic.zip');
+    await waitFor(() => expect(t.sent[0]?.request.action).toBe('logLifecycle.roundOpen'));
+    opened = true;
+    await act(async () => t.sent[0]!.resolve({ ...saved, data: { roundId: ID, seq: 3 }, fieldErrors: [] }));
+    await waitFor(() => expect(button('3차').getAttribute('aria-pressed')).toBe('true'));
+    expect(button('자동 검증 시작')).toBeEnabled();
+  });
+
   it('accepts an uppercase UUID on the workspace and management paths', async () => {
     const t = mount('', 0, 'project', projected, { projectId: ID.toUpperCase() });
     await waitFor(() => expect(button('차수 상세')).toBeTruthy());
@@ -2669,21 +2689,36 @@ it('keeps a pending send and its same-key retry across stage and History switche
   await waitFor(() => expect(t.sent[2]?.request.input).toEqual({ roundId: B, recipient: '새 차수 검증팀' }));
 });
 
+const historyRound: RoundWorkspace['rounds'][number] = {
+  id: ID, seq: 3, stage: 'alpha', status: 'open', sampleCount: 0, validation: null, gateDecision: null,
+  latestRequestCreatedAt: null, latestAttempt: null, roundLogFiles: { roundId: ID, seq: 3, rows: [] },
+  latestOpinions: [], vfSnapshot: null, failureCount: 0, ruleChanges: null,
+};
+const historicalRound = { ...historyRound, id: B, seq: 2, status: 'closed', roundLogFiles: { roundId: B, seq: 2, rows: [] } };
+const twoRoundRead = (q: MenuQuery<Record<string, unknown>>) => {
+  if (q.endpoint === 'logLifecycle.roundWorkspace') return ok({
+    project: { ...project, softwareLabel: null }, materials: { rows: [] }, rounds: [historyRound, historicalRound],
+  } satisfies RoundWorkspace);
+  if (q.endpoint === 'logLifecycle.roundDetail' && q.params.roundId === B) return ok({ ...round, ...historicalRound });
+  return undefined;
+};
+
 it('restores the selected stage and source record through history and a freshly mounted copied URL', async () => {
-  setRoundSourceView(function SourceProbe() {
+  setRoundSourceView(function SourceProbe({ roundId }) {
     const { pageParam, setPage } = usePlatform();
     return pageParam('sourceDrawer') === 'record'
-      ? <div role="dialog">{pageParam('sourceFocus')}</div>
+      ? <div role="dialog">{roundId} · {pageParam('sourceFocus')}</div>
       : <button type="button" onClick={() => setPage({ sourceFocus: '2:7', sourceDrawer: 'record' })}>Open synthetic source record</button>;
   });
   function expectRecord() {
     expect(button('자동 검증').getAttribute('aria-pressed')).toBe('true');
     expect(workspaceRoundTab('원본').getAttribute('aria-selected')).toBe('true');
-    expect(document.querySelector('[role="dialog"]')?.textContent).toBe('2:7');
+    expect(document.querySelector('[role="dialog"]')?.textContent).toBe(`${B} · 2:7`);
   }
   try {
-    mount('', 1, 'project');
+    mount('', 1, 'project', twoRoundRead);
     await waitFor(() => expect(button('자동 검증')).toBeTruthy());
+    click(button('2차'));
     click(button('자동 검증'));
     await waitFor(() => expect(workspaceRoundTab('원본')).toBeTruthy());
     act(() => fireEvent.mouseDown(workspaceRoundTab('원본'), { button: 0 }));
@@ -2692,16 +2727,18 @@ it('restores the selected stage and source record through history and a freshly 
     expect(query().get('stage')).toBe('validate');
     const copied = query();
     copied.delete('v');
-    click(button('결과 보내기'));
-    expect(query().get('stage')).toBe('send');
+    click(button('3차'));
+    expect(button('3차').getAttribute('aria-pressed')).toBe('true');
     expect(query().has('sourceFocus')).toBe(false);
     await traverse('back');
     await waitFor(expectRecord);
     await traverse('forward');
-    await waitFor(() => expect(button('결과 보내기').getAttribute('aria-pressed')).toBe('true'));
+    await waitFor(() => expect(button('3차').getAttribute('aria-pressed')).toBe('true'));
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(copied.get('round')).toBe(B);
     act(() => root.unmount());
     root = createRoot(container);
-    mount('&' + copied.toString(), 1, 'project');
+    mount('&' + copied.toString(), 1, 'project', twoRoundRead);
     await waitFor(expectRecord);
   } finally {
     setRoundSourceView(null);
@@ -2759,6 +2796,44 @@ async function openWorkspaceGate() {
   expect(query().get('view')).toBe('gate');
   expect(query().get('stage')).toBe('review');
 }
+
+it('restores a Gate to its Round through Back and Forward and writes to that Round', async () => {
+  const t = mount('&view=verify', 1, 'project', twoRoundRead);
+  await openWorkspaceGate();
+  click(button('2차'));
+  await waitFor(() => expect(button('2차').getAttribute('aria-pressed')).toBe('true'));
+  expect(workspaceGateReason()).toBeNull();
+  expect(query().has('view')).toBe(false);
+  await traverse('back');
+  await waitFor(() => expect(workspaceGateReason()).not.toBeNull());
+  expect(button('3차').getAttribute('aria-pressed')).toBe('true');
+  expect(query().get('round')).toBe(ID);
+  await traverse('forward');
+  expect(button('2차').getAttribute('aria-pressed')).toBe('true');
+  expect(workspaceGateReason()).toBeNull();
+  await traverse('back');
+  await waitFor(() => expect(workspaceGateReason()).not.toBeNull());
+  click(element('[role="radio"][value="approved"]'));
+  change('input[id^="gate-reason"]', '합성 검토 완료');
+  click(button('Gate 결정 기록'));
+  click(button('기록', element('[role="alertdialog"]')));
+  await waitFor(() => expect(t.sent[0]?.request).toMatchObject({ action: 'logLifecycle.gateDecide', input: { roundId: ID } }));
+});
+
+it('replaces a legacy Round address with the visible default Round', async () => {
+  const t = mount('&view=source&sourceFocus=2:7', 0, 'project', twoRoundRead);
+  await waitFor(() => expect(query().get('round')).toBe(ID));
+  expect(query().get('sourceFocus')).toBe('2:7');
+  expect(t.history).not.toHaveBeenCalled();
+});
+
+it.each([B, 'malformed'])('discards Round-local address keys for the unavailable Round %s', async roundId => {
+  const t = mount(`&round=${roundId}&stage=review&view=gate&issue=${B}&requestsPage=2`, 0, 'project');
+  await waitFor(() => expect(button('검수').getAttribute('aria-pressed')).toBe('true'));
+  for (const key of ['round', 'view', 'issue', 'requestsPage']) expect(query().has(key)).toBe(false);
+  expect(workspaceGateReason()).toBeNull();
+  expect(t.history).not.toHaveBeenCalled();
+});
 
 it.each(['rule', 'defect'])('replaces the workspace Gate with the selected %s and restores it on Back', async kind => {
   function expectDetail() {

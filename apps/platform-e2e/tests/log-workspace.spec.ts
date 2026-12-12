@@ -61,6 +61,12 @@ test('development workspace records the recipient and refreshes the sent result'
   await page.getByRole('button', { name: '차수 상세' }).click();
   await expect(page).toHaveURL(/\/log-model-round\//);
   await page.goBack();
+  await expect(stages.getByRole('button', { name: '1차 로그' })).toBeVisible();
+  await expect(sendStage).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.getByRole('heading', { name: '1차 결과 보내기' })).toBeVisible();
+  await expect(rounds.getByRole('button', { name: '1차', exact: true })).toHaveAttribute('aria-pressed', 'true');
+  await expect(rounds.getByRole('button', { name: '2차', exact: true })).toHaveAttribute('aria-pressed', 'false');
+  await rounds.getByRole('button', { name: '2차', exact: true }).click();
   await expect(stages.getByRole('button', { name: '2차 로그' })).toBeVisible();
   await expect(sendStage).toHaveAttribute('aria-pressed', 'true');
   await expect(page.getByRole('heading', { name: '2차 결과 보내기' })).toBeVisible();

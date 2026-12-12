@@ -290,7 +290,7 @@ function roundSelection() {
   return { current, past, navigate, send, run, view };
 }
 
-it('opens the visible open round from a legacy send URL and returns to it from round detail', () => {
+it('opens the visible open round from a legacy send URL and restores the selected round from round detail', () => {
   const { view, past, current, navigate } = roundSelection();
   const page = render(view());
   expect(screen.getByRole('heading', { name: '3차 결과 보내기' })).toBeVisible();
@@ -302,14 +302,16 @@ it('opens the visible open round from a legacy send URL and returns to it from r
   page.rerender(view([past, current], current, past.id));
   page.rerender(view());
   expect(stage('결과 보내기')).toHaveAttribute('aria-pressed', 'true');
-  expect(stage('3차 로그')).toBeVisible();
-  expect(screen.getByRole('heading', { name: '3차 결과 보내기' })).toBeVisible();
+  expect(stage('2차 로그')).toBeVisible();
+  expect(screen.getByRole('heading', { name: '2차 결과 보내기' })).toBeVisible();
 });
 
 it('records a send for the selected historical round and returns to the open round without writing', () => {
   const { view, past, send } = roundSelection();
   render(view());
   fireEvent.click(screen.getByRole('button', { name: '2차' }));
+  expect.soft(screen.getByRole('button', { name: '2차' })).toHaveClass('aria-pressed:bg-surface-row-selected');
+  expect.soft(screen.getByRole('list', { name: '작업 진행' }).querySelector('[aria-current="step"]')).toBeNull();
   expect(stage('2차 로그')).toBeVisible();
   expect(screen.getByRole('heading', { name: '2차 결과 보내기' })).toBeVisible();
   fireEvent.click(screen.getByRole('button', { name: '2차 다시 보냄 기록' }));

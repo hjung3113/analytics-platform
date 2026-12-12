@@ -1,4 +1,4 @@
-import { useId, type MouseEventHandler, type ReactNode } from 'react';
+import { useId, useState, type MouseEventHandler, type ReactNode } from 'react';
 import { Button, Stepper } from '@ap/ui';
 import { useHostText } from '../../lib/host/host-text';
 import { FeatureTimestamp } from '../../components/FeatureTimestamp';
@@ -27,18 +27,20 @@ export type WorkspaceKickoff = {
   onOpenRound(roundId: string, options?: { gate?: boolean }): void;
 };
 
-export function WorkspaceStages({ workspace, rights, selection, selected, onStage, onSelect, kickoff }: {
+export function WorkspaceStages({ workspace, rights, selection, selected, onStage, onSelect, requestForm, kickoff }: {
   workspace: RoundWorkspace;
   rights: NonNullable<Parameters<typeof workspaceStages>[2]>;
   selection?: string | undefined;
   selected: WorkspaceStage;
   onStage(stage: WorkspaceStage): void;
   onSelect(kind: ReturnType<typeof workspaceStages>['action']['kind'] | 'materials'): void;
+  requestForm?: ((onClose: () => void) => ReactNode) | undefined;
   kickoff?: WorkspaceKickoff;
 }) {
   const { tx } = useHostText();
   const reasonId = useId();
   const kickoffReasonId = useId();
+  const [registering, setRegistering] = useState(false);
   const { next, completed, logSeq, open, selected: round, action } = workspaceStages(workspace, selection, rights);
   const pending = round?.vfSnapshot?.pendingCount;
   const gate = round?.id === open?.id ? workspace.project.gateAvailability : null;
@@ -98,7 +100,7 @@ export function WorkspaceStages({ workspace, rights, selection, selected, onStag
   const showKickoff = kickoff && workspace.project.stage === 'registered' && (!open || round?.id === open.id);
   const kickoffDisabled = !kickoff?.allowed || kickoff.pending || kickoff.error?.outcome === 'unknown';
   return <section className="grid min-w-0 gap-3 rounded-md border border-border-subtle bg-surface-card p-4">
-    <Stepper steps={steps} current={next} completed={completed} aria-label={tx(text.title)} completedLabel={tx(sharedText.stageDone)} />
+    <Stepper steps={steps} current={round?.status === 'closed' ? null : next} completed={completed} aria-label={tx(text.title)} completedLabel={tx(sharedText.stageDone)} />
     <div className="flex flex-wrap items-start gap-4">
       {showKickoff && <div className="grid justify-items-start gap-1">
         <span className="text-xs text-text-secondary">{tx(sharedText.stage)}</span>
@@ -114,11 +116,15 @@ export function WorkspaceStages({ workspace, rights, selection, selected, onStag
       <div className="grid justify-items-start gap-1">
         <span className="text-xs text-text-secondary">{tx(text.next)}</span>
         <div className="flex flex-wrap items-center gap-2">
-          <Button type="button" variant="primary" disabled={action.reason !== null} aria-describedby={reasonId} onClick={() => onSelect(action.kind)}>{label}</Button>
+          <Button type="button" variant="primary" disabled={action.reason !== null} aria-describedby={reasonId} onClick={() => {
+            if (requestForm && (action.kind === 'validate' || action.kind === 'restart')) setRegistering(true);
+            else onSelect(action.kind);
+          }}>{label}</Button>
           {action.kind === 'logs' && !round && !completed.includes('materials') && action.reason !== 'projectClosed' && <Button type="button" variant="secondary" disabled={!rights.canRound} aria-describedby={!rights.canRound ? reasonId : undefined} onClick={() => onSelect('materials')}>{tx(text.uploadMaterials)}</Button>}
         </div>
         <p id={reasonId} className="min-h-5 text-xs text-text-secondary">{reason}</p>
       </div>
     </div>
+    {registering && requestForm?.(() => setRegistering(false))}
   </section>;
 }

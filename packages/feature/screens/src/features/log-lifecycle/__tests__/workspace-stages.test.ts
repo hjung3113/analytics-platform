@@ -24,7 +24,8 @@ const complete: RoundWorkspace = {
 describe('development workspace progress', () => {
   it.each([
     ['logs', { ...complete, project: { ...complete.project, openRound: null }, rounds: [] }],
-    ['validate', { ...complete, rounds: [{ ...completeRound, latestAttempt: null, latestRequestCreatedAt: null, validation: 'none' }] }],
+    ['validate', { ...complete, rounds: [{ ...completeRound, gateDecision: null, latestAttempt: null, latestRequestCreatedAt: null, validation: 'none' }] }],
+    ['send', { ...complete, rounds: [{ ...completeRound, gateDecision: 'exception', latestAttempt: null, latestRequestCreatedAt: null, validation: 'none', vfSnapshot: null }] }],
     ['send', { ...complete, rounds: [{ ...completeRound, vfSnapshot: null }] }],
     ['review', { ...complete, materials: { rows: [] }, rounds: [{ ...completeRound, validation: 'fail',
       latestAttempt: { ...latestAttempt, verdict: 'fail' }, gateDecision: null, vfSnapshot: { ...vfSnapshot, pendingCount: 1 },
@@ -44,6 +45,11 @@ describe('development workspace progress', () => {
     const data = { ...complete, project: { ...complete.project, openRound: null }, rounds: [] };
     expect(workspaceNext(data, { canRound: false, canGate: false })).toMatchObject({ kind: 'logs', reason: 'roundPermission' });
     expect(workspaceNext(data, { canRound: true, canGate: false })).toMatchObject({ kind: 'logs', reason: null });
+  });
+
+  it('offers no send action on a cancelled project with an open round and recorded Gate', () => {
+    const data = { ...complete, project: { ...complete.project, stage: 'cancelled' } };
+    expect(workspaceNext(data, { canRound: true, canGate: true })).toEqual({ kind: 'logs', reason: 'projectClosed' });
   });
 
   it('checks the permissions for both review actions', () => {
@@ -69,7 +75,7 @@ describe('development workspace progress', () => {
     ['restart', 'none', { ...latestAttempt, outcome: 'failed' }],
     ['restart', 'none', { ...latestAttempt, outcome: 'lease_expired' }],
   ] as const)('derives the automatic validation action (%s)', (kind, validation, attempt) => {
-    const data = { ...complete, materials: { rows: [] }, rounds: [{ ...completeRound, validation, latestAttempt: attempt,
+    const data = { ...complete, materials: { rows: [] }, rounds: [{ ...completeRound, gateDecision: kind === 'restart' ? null : 'exception', validation, latestAttempt: attempt,
       roundLogFiles: { ...completeRound.roundLogFiles, rows: [] } }] };
     expect(workspaceNext(data, { canRound: true, canGate: true }).kind).toBe(kind);
   });

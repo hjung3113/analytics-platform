@@ -7,6 +7,9 @@ import { CopyEvidenceButton } from './CopyEvidenceButton';
 import { projectText, sharedText, workspaceText as text } from './messages';
 import { roundText } from './Round.messages';
 import { ReadView } from './presentation';
+import { roundSendBlock } from './workspace-stages';
+
+const sendBlockedText = { projectClosed: text.projectClosed, roundPermission: projectText.roundPermission };
 
 export type WorkspaceSendSlots = {
   sendForm(roundId: string, disabledReason: string, reasonId: string, labels: { sent: string; submit: string }, suspended: boolean): ReactNode;
@@ -30,7 +33,8 @@ export function WorkspaceSendPanel({ api, round, project, canRound, slots, forma
   }, [suspended]);
   const detail = api.useRead<RoundDetail>('roundDetail', { roundId: round.id }, !suspended);
   const disabledReason = !canRound ? tx(projectText.roundPermission) : '';
-  const cancelled = project.stage === 'cancelled' ? tx(text.projectClosed) : '';
+  const sendBlock = roundSendBlock(project.stage, canRound);
+  const sendReason = sendBlock ? tx(sendBlockedText[sendBlock]) : '';
   const reviewComplete = (!round.vfSnapshot || round.vfSnapshot.pendingCount === 0) && !!round.gateDecision;
   const state = round.latestCompletedVerdict ?? round.latestAttempt?.verdict;
   const verdict = (state && Object.hasOwn(STATE_TEXT, state) ? STATE_TEXT[state] : undefined) ?? sharedText.noVerdict;
@@ -77,8 +81,8 @@ export function WorkspaceSendPanel({ api, round, project, canRound, slots, forma
         {resultSent && <FieldRow label={tx(text.sentReceipt)}><span className="break-keep [overflow-wrap:anywhere]"><FeatureTimestamp at={resultSent.at} notation="summary" /> · {resultSent.recipient}</span></FieldRow>}
       </FieldList>
       : <p role="alert">{tx(text.noRound)}</p>}</ReadView>}
-    {showSummary && !reviewComplete && !resultSent && !cancelled && <p className="text-xs text-text-secondary">{tx(text.sendNeedsReview)}</p>}
-    {slots?.sendForm(round.id, disabledReason || cancelled, reasonId,
+    {showSummary && !reviewComplete && !resultSent && sendBlock !== 'projectClosed' && <p className="text-xs text-text-secondary">{tx(text.sendNeedsReview)}</p>}
+    {slots?.sendForm(round.id, sendReason, reasonId,
       { sent: tx(text.sent), submit: tx(projectText.roundAction(round.seq, resultSent ? text.recordSendAgain : text.recordSend)) }, !showSummary)}
     {showSummary && <div className="flex flex-wrap items-start gap-2">
       {slots && <Button variant="secondary" size="toolbar" disabled={!!disabledReason || exporting} aria-describedby={disabledReason ? reasonId : undefined}

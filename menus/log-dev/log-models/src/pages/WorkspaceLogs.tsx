@@ -74,9 +74,9 @@ function EntryExcerpt({ ui, roundId, file, line, opener, onClose }: {
   </EvidenceExcerptDrawer>;
 }
 
-export function WorkspaceLogUpload({ projectId, project, refresh, onHandoffActiveChange }: {
+export function WorkspaceLogUpload({ projectId, project, refresh, onHandoffActiveChange, onRoundOpened }: {
   projectId: string; project: RoundWorkspace['project'] | null;
-  refresh(): void; onHandoffActiveChange(active: boolean): void;
+  refresh(): void; onHandoffActiveChange(active: boolean): void; onRoundOpened(): void;
 }) {
   const { lang, tx } = useI18n();
   const { can } = usePlatform();
@@ -111,6 +111,7 @@ export function WorkspaceLogUpload({ projectId, project, refresh, onHandoffActiv
     setRetry(result.retry ? { send: result.retry } : null);
     if (result.outcome === 'ok') {
       onHandoffActiveChange(false);
+      onRoundOpened();
       outcome.report({ ok: true, value: result.data }, { success: tx(text.opened), onError: () => {} });
       return { status: 'accepted' };
     }
