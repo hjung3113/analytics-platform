@@ -50,7 +50,7 @@ export async function insertFinding(tx: Tx, input: InsertFindingInput): Promise<
     )
     VALUES (
       ${input.workspaceId}, ${displayId}, ${input.primaryManagedSystemId}, ${input.title},
-      ${input.summary}, ${input.sourceType}, ${input.sourceId}, 0, ${input.severity},
+      ${input.summary}, ${input.sourceType}, ${input.sourceId}, 0, ${input.severity satisfies FindingSeverity},
       ${input.confidence}, ${stateLiteral<FindingStatus>('draft')}, ${input.analyticsAreaId}, ${input.createdBy}, ${input.ownerActorId ?? null}, ${input.ownerTeamId ?? null}
     )
     RETURNING
@@ -217,7 +217,7 @@ export async function updateFindingStatus(
 ): Promise<FindingReadRow> {
   const result = await tx.execute<FindingReadRowSql>(sql`
     UPDATE finding.findings
-    SET status = ${input.status},
+    SET status = ${input.status satisfies FindingStatus},
         updated_at = now()
     WHERE id = ${input.findingId}
       AND workspace_id = ${input.workspaceId}
@@ -249,7 +249,7 @@ export async function insertFindingComment(
     )
     VALUES (
       ${input.workspaceId}, ${input.findingId}, ${input.actorId}, ${input.kind},
-      ${input.fromStatus}, ${input.toStatus},
+      ${input.fromStatus satisfies FindingStatus | null}, ${input.toStatus satisfies FindingStatus | null},
       ${JSON.stringify(input.bodyRichContent)}::jsonb
     )
     RETURNING id, finding_id, actor_id, kind, from_status, to_status, body_rich_content,
