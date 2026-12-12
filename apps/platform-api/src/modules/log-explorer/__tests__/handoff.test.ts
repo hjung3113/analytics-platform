@@ -88,7 +88,7 @@ describe('Source resolution and hash mismatch', () => {
 
 
 describe('handoff ACL cancellation boundary (C4)', () => {
-  const actor = { actor_id: ID, workspace_id: OTHER, role_level: 'developer' };
+  const actor = { actor_id: ID, workspace_id: OTHER, role_level: 'developer' as const };
   it.each([
     ['pre-batch', 2, 'timeout'], ['post-batch', 3, 'timeout'],
     ['pre-batch', 2, 'cancel'], ['post-batch', 3, 'cancel'],

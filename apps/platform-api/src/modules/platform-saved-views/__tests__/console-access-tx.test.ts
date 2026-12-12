@@ -12,7 +12,7 @@ const WS = '11111111-1111-4111-8111-111111111111';
 const ACTOR = {
   actor_id: '22222222-2222-4222-8222-222222222222',
   workspace_id: WS,
-  role_level: 'user',
+  role_level: 'user' as const,
 };
 
 const checkServiceOf = (allow: (tx: unknown) => boolean) => {

@@ -1,3 +1,6 @@
+// The API checks this tuple against the SDK wire contract.
+export const API_TOKEN_KINDS = ['personal', 'service'] as const;
+
 export const PERMISSION_SELF_APPROVAL_VALUES = ['allowed', 'forbidden'] as const;
 export type PermissionSelfApproval = (typeof PERMISSION_SELF_APPROVAL_VALUES)[number];
 

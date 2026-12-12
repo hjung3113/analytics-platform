@@ -28,7 +28,7 @@
 
 import { and, eq, inArray, isNull } from 'drizzle-orm';
 
-import { type CapabilityName, isCapability, roleLevelMayHold } from '@ap/feature-shared';
+import { type CapabilityName, type RoleLevel, isCapability, roleLevelMayHold } from '@ap/feature-shared';
 import type { Db } from '../../db/client.js';
 import { permissionDenies, permissionGrants } from '../../db/schema/permission.js';
 import type { Tx } from '../../db/tx.js';
@@ -116,7 +116,7 @@ export type CapabilityScope = { kind: 'all' } | { kind: 'scoped'; managed_system
 export interface ActorContext {
   actor_id: string;
   workspace_id: string;
-  role_level: string; // 'admin' | 'developer' | 'user' (lower-case in DB)
+  role_level: RoleLevel;
 }
 
 export interface CheckScope {
@@ -701,7 +701,7 @@ async function scopeFromRows(
  * bypassed — a cross-workspace actor is not this workspace's Admin.
  */
 export function applyAdminModuleBypass(
-  roleLevel: string,
+  roleLevel: RoleLevel,
   capability: CapabilityName,
   decision: Decision,
   capabilities: CapabilityRegistry = PLATFORM_CAPABILITY_REGISTRY,
@@ -725,7 +725,7 @@ export function applyAdminModuleBypass(
   }
 }
 
-function roleSatisfies(roleLevel: string, capability: CapabilityName): boolean {
+function roleSatisfies(roleLevel: RoleLevel, capability: CapabilityName): boolean {
   // role_level is stored lower-case (core.actors CHECK constraint).
   if (roleLevel === 'admin') {
     // admin role implicitly satisfies voc.triage and voc.read (workspace-wide);

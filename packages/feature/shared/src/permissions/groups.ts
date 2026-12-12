@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { PERMISSION_GROUP_KINDS } from '../enums/permissions.js';
+import { PERMISSION_DECISION_STATUSES, PERMISSION_GROUP_KINDS } from '../enums/permissions.js';
 
 import { capabilityNameSchema, PERMISSION_BATCH_MAX_ITEMS } from './admin.js';
 
@@ -108,7 +108,7 @@ export const decidePermissionRequestBatchResultSchema = z
         z
           .object({
             id: z.string().uuid(),
-            status: z.enum(['approved', 'rejected', 'needs_more_info']),
+            status: z.enum(PERMISSION_DECISION_STATUSES),
             grant_id: z.string().uuid().optional(),
           })
           .strict(),

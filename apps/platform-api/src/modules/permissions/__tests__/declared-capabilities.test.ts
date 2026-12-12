@@ -4,6 +4,7 @@
 import {
   CAPABILITIES,
   DECLARED_CAPABILITY_PREFIX,
+  type RoleLevel,
   TOKEN_ONLY_SCOPES,
   isDeclaredCapabilityId,
 } from '@ap/feature-shared';
@@ -25,7 +26,7 @@ const VIEW = 'ext.widget.view';
 const ANNOTATE = 'ext.widget.annotate';
 const registry = createCapabilityRegistry([{ id: VIEW, sessionOnly: false, sensitive: false, roleLevels: ['admin', 'developer', 'user'] }, { id: ANNOTATE }]);
 const ws = '00000000-0000-4000-8000-000000000002';
-const actorOf = (role_level: string) => ({ actor_id: '00000000-0000-4000-8000-000000000001', workspace_id: ws, role_level });
+const actorOf = (role_level: RoleLevel) => ({ actor_id: '00000000-0000-4000-8000-000000000001', workspace_id: ws, role_level });
 const noTx = new Proxy({}, { get() { throw new Error('the database must not be read for a declared capability'); } }) as Tx;
 const activeGrant = { id: 'g1', managedSystemId: null, revokedAt: null, expiresAt: null };
 const now = new Date('2026-11-13T00:00:00Z');
@@ -67,7 +68,7 @@ describe('closed defaults (decision 2)', () => {
     expect(registry.excludesRole(ANNOTATE, 'user')).toBe(true);
     expect(registry.excludesRole(ANNOTATE, 'developer')).toBe(false);
     // A Role Level the platform does not know yet is outside every allow-list (closed).
-    expect(registry.excludesRole(ANNOTATE, 'auditor')).toBe(true);
+    expect(registry.excludesRole(ANNOTATE, 'auditor' as RoleLevel)).toBe(true);
     expect(relaxesDefaults(registry.declared(ANNOTATE) ?? (() => { throw new Error('missing'); })())).toBe(false);
     expect(relaxesDefaults(registry.declared(VIEW) ?? (() => { throw new Error('missing'); })())).toBe(true);
   });

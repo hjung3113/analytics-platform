@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { expect, it, vi } from 'vitest';
 
 import { runAsToken } from '../../../lib/auth-context.js';
+import type { PlatformActor } from '../../platform-port/permissions.js';
 import { createMenuActionEngine } from '../action.js';
 import { registryOf, testAction } from './test-declarations.js';
 
@@ -49,8 +50,8 @@ it.each(['match', 'mismatch'] as const)('judges a %s receipt under the key lock 
 
 it.each(['visible', 'missing'] as const)('judges authority lost during a %s replay target wait', async visibility => {
   const { declaration } = testAction();
-  const requestActor = { actor_id: 'a', workspace_id: 'w', role_level: 'admin' };
-  let actor = requestActor;
+  const requestActor = { actor_id: 'a', workspace_id: 'w', role_level: 'admin' } as const;
+  let actor: PlatformActor = requestActor;
   let startTarget: () => void = () => undefined;
   let judgeTarget: (result: typeof visibility) => void = () => undefined;
   const started = new Promise<void>(resolve => { startTarget = resolve; });

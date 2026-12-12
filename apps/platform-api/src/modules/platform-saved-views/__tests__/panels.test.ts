@@ -16,7 +16,7 @@ vi.mock('../repository.js', () => ({
   writeView: vi.fn(),
 }));
 
-const session = { actorId: 'actor', workspaceId: 'workspace', roleLevel: 'user' };
+const session = { actorId: 'actor', workspaceId: 'workspace', roleLevel: 'user' as const };
 const checkService = { checkCapability: async () => ({ allow: false }) } as unknown as CheckService;
 const db = { transaction: async (work: () => Promise<unknown>) => work() } as unknown as Db;
 const id = '11111111-1111-4111-8111-111111111111';

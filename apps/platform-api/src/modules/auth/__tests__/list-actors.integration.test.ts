@@ -3,6 +3,7 @@
 // Verifies the route closes the FE→BE drift exposed by Triage OwnerPicker:
 // shape, auth gating, sort order, and workspace param sentinel.
 
+import type { ActorType } from '@ap/feature-shared/enums';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
@@ -161,11 +162,11 @@ describe.skipIf(!runIntegration)('GET /actors actorType filter', () => {
     cookie = await loginAs(app, 'mock-admin-1');
   });
   afterAll(async () => { await app?.close(); await dbHandle?.close(); });
-  it.each(['system', 'internal_member'])('returns only workspace actors of type %s', async actorType => {
+  it.each(['system', 'internal_member'] as const)('returns only workspace actors of type %s', async actorType => {
     const response = await app.inject({ method: 'GET', url: `/actors?workspace=current&actorType=${actorType}`, headers: { cookie: `${SESSION_COOKIE_NAME}=${cookie}` } });
     expect(response.statusCode).toBe(200);
     const body = response.json() as { actors: { id: string; actor_type: string }[] };
-    const expected = await dbHandle.pool.query<{ id: string }>('select id from core.actors where workspace_id = $1 and actor_type = $2 order by display_name, id', [WORKSPACE_ID, actorType]);
+    const expected = await dbHandle.pool.query<{ id: string }>('select id from core.actors where workspace_id = $1 and actor_type = $2 order by display_name, id', [WORKSPACE_ID, actorType satisfies ActorType]);
     expect(body.actors.map(actor => actor.id)).toEqual(expected.rows.map(actor => actor.id));
     expect(body.actors.length).toBeGreaterThan(0);
     expect(body.actors.every(actor => actor.actor_type === actorType)).toBe(true);
