@@ -11,10 +11,22 @@ type FrameMark = [target: string, kind: 'point', pointKey: string]
 type Binding = NonNullable<AnalysisChartFrameProps['markSelection']>;
 
 export const frameTarget = (...parts: string[]) => JSON.stringify(parts);
+const TREND_FRAME_KINDS = { overlay: 'trend', verdicts: 'trendVerdicts' } as const;
 export const trendFrameTargets = (slot: string, target: string) => ({
-  overlay: frameTarget('trend', slot, target),
-  verdicts: frameTarget('trendVerdicts', slot, target),
+  overlay: frameTarget(TREND_FRAME_KINDS.overlay, slot, target),
+  verdicts: frameTarget(TREND_FRAME_KINDS.verdicts, slot, target),
 });
+
+export function isTrendFrameForSlot(target: string, slot: string): boolean {
+  try {
+    const parts: unknown = JSON.parse(target);
+    return Array.isArray(parts) && parts.length === 3 && parts[1] === slot && typeof parts[2] === 'string'
+      && (parts[0] === TREND_FRAME_KINDS.overlay || parts[0] === TREND_FRAME_KINDS.verdicts);
+  } catch {
+    // A malformed target has no trend slot.
+    return false;
+  }
+}
 
 export function frameMarksOverLimit(values: readonly string[]) {
   return values.length > ANALYSIS_SELECTION_MAX_VALUES || values.some(value => value.length > MAX_MARK_LENGTH);
@@ -38,11 +50,11 @@ export function hasFrameMarks(values: readonly string[], target: string) {
   return readMarks(values).some(mark => mark[0] === target);
 }
 
-export function withoutFrameMarks(values: readonly string[], targets: readonly string[]) {
+export function withoutFrameMarks(values: readonly string[], ownsTarget: (target: string) => boolean) {
   if (frameMarksOverLimit(values)) return;
   const retained = values.filter(raw => {
     const mark = decodeMark(raw);
-    return !mark || !targets.includes(mark[0]);
+    return !mark || !ownsTarget(mark[0]);
   });
   if (retained.length < values.length) return retained;
 }
@@ -55,9 +67,14 @@ export function useFrameMarks(target: string | undefined, onWritten?: () => void
   const own = JSON.stringify(marks.filter(mark => mark[0] === target));
   const onChange = useStableCallback<Parameters<Binding['onChange']>, void>((patch, options) => {
     if (!platform || target === undefined) return;
-    const next = marks.filter(([id, kind]) => id !== target || (kind === 'point' ? patch.pointKeys === undefined : patch.range === undefined));
-    for (const key of patch.pointKeys ?? []) next.push([target, 'point', key]);
-    if (patch.range) next.push([target, 'range', patch.range.from, patch.range.to]);
+    const isPatched = ([id, kind]: FrameMark) => id === target && (kind === 'point' ? patch.pointKeys !== undefined : patch.range !== undefined);
+    const additions: FrameMark[] = [];
+    for (const key of patch.pointKeys ?? []) additions.push([target, 'point', key]);
+    if (patch.range) additions.push([target, 'range', patch.range.from, patch.range.to]);
+    const current = new Set(marks.filter(isPatched).map(mark => JSON.stringify(mark)));
+    const proposed = new Set(additions.map(mark => JSON.stringify(mark)));
+    if (proposed.size === current.size && [...proposed].every(value => current.has(value))) return;
+    const next = [...marks.filter(mark => !isPatched(mark)), ...additions];
     const values = next.map(mark => JSON.stringify(mark));
     if (frameMarksOverLimit(values)) {
       platform.toast(formatText(HW_TIME_NEW_PANEL_MESSAGES.markLimit, lang, { limit: ANALYSIS_SELECTION_MAX_VALUES }), { tone: 'warning' });

@@ -14,7 +14,7 @@ import { useHwTimeLevel } from '../../shared/data';
 import { htmEmphasisStatus, htmStatusView } from '../../shared/htm';
 import { DAY_BASIS_ID, HW_TIME_DRILL, MOTION_BASIS_KEY } from '../../shared/historySummary';
 import { CHART_MARK_KEYS, FRAME_MARK_KEY } from '../../shared/chartMarkKeys';
-import { frameMarksOverLimit, frameTarget, hasFrameMarks, trendFrameTargets, useFrameMarks, withoutFrameMarks } from '../../shared/useFrameMarks';
+import { frameMarksOverLimit, frameTarget, hasFrameMarks, isTrendFrameForSlot, useFrameMarks, withoutFrameMarks } from '../../shared/useFrameMarks';
 import { equipmentDaysDisplay, useHwTimeFilterKeys, type HwTimeFilter } from '../../shared/useHwTimeFilter';
 import { HwTimeFilterContext } from '../../shared/HwTimeFilterContext';
 import { isHierarchyId, isHwTimeHierarchy, modulesForMotion, NO_TYPES, typeForTrend } from '../../shared/hierarchy';
@@ -280,7 +280,9 @@ const BarsChart = memo(function BarsChart({ depth, matrices, typeId, motionId, m
         hideEmptyCategories: true,
         activeCategory,
         revealActive: true,
-        onActiveCategoryChange: (row, via) => setPage({ row }, { replace: true, preserveSelectionUndo: !!analysisSelectionOutput && via === 'pointer' }),
+        onActiveCategoryChange: (nextRow, via) => {
+          if (nextRow !== row) setPage({ row: nextRow }, { replace: true, preserveSelectionUndo: !!analysisSelectionOutput && via === 'pointer' });
+        },
         valueLabels: 'both',
         totalUnit: true,
       }} emphasisFocus="none" size="fill" fillMin={CHART_FILL_MIN}
@@ -1026,9 +1028,13 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
       const retainPanel = fromAddress && item ? () => { savedPanels.add(item.id); } : undefined;
       const markSelection = markKey ? marksFor(markKey, retainPanel) : undefined;
       const onRemove = instance || fromAddress ? () => {
-        const frameTargets = item?.id === 'moduleMotions' ? [frameTarget(id)]
-          : item?.id === 'trend' && trendTarget ? Object.values(trendFrameTargets(id, trendTarget)) : [];
-        const remainingFrameMarks = frameTargets.length ? withoutFrameMarks(pageParams(FRAME_MARK_KEY), frameTargets) : undefined;
+        const frameMarks = pageParams(FRAME_MARK_KEY);
+        let remainingFrameMarks: readonly string[] | undefined;
+        if (item?.id === 'trend') remainingFrameMarks = withoutFrameMarks(frameMarks, target => isTrendFrameForSlot(target, id));
+        if (item?.id === 'moduleMotions') {
+          const ownTarget = frameTarget(id);
+          remainingFrameMarks = withoutFrameMarks(frameMarks, target => target === ownTarget);
+        }
         const clearsMarks = markKey !== undefined || remainingFrameMarks !== undefined;
         const markPatch = {
           ...(markKey ? { [markKey]: null } : {}),

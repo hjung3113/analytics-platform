@@ -226,6 +226,42 @@ it('Reset pushes a mark clear when the output is already empty', async () => {
   expect(push).toHaveBeenCalledTimes(1);
 });
 
+it('writes no history when the same Module Motion point is clicked twice', async () => {
+  const panel = await addMotionPanel();
+  const [series] = frameSeries(panel, 'hw-module-motions');
+  const click = { seriesId: series!.id, dataIndex: 0 };
+  await emit(panel, 'click', click);
+  expect(params().getAll('markFrame')).toHaveLength(1);
+  const before = window.location.search;
+  const push = vi.spyOn(window.history, 'pushState');
+  const replace = vi.spyOn(window.history, 'replaceState');
+  await emit(panel, 'click', click);
+  expect.soft(push).not.toHaveBeenCalled();
+  expect(replace).not.toHaveBeenCalled();
+  expect(window.location.search).toBe(before);
+});
+
+it.each([{ action: '초기화', output: null }, { action: '지우기', output: 'SYNTH001' }])(
+  'writes no mark history for $action when only another chart is marked', async ({ action, output }) => {
+    const otherMark = JSON.stringify([JSON.stringify(['previous']), 'point', JSON.stringify(['PM1', 'SYNTH001'])]);
+    const search = new URLSearchParams([['markFrame', otherMark], ['row', 'SYNTH001']]);
+    if (output) search.set('motionEquipment', output);
+    const address = drill + '&pins=moduleMotions&' + search;
+    const panel = await mount('hw-module-motions', 'moduleMotions', address);
+    expect(params().getAll('markFrame')).toEqual([otherMark]);
+    expect(params().get('motionEquipment')).toBe(output);
+    const push = vi.spyOn(window.history, 'pushState');
+    const replace = vi.spyOn(window.history, 'replaceState');
+    fireEvent.click(panel.getByRole('button', { name: action }));
+    expect.soft(push).toHaveBeenCalledTimes(output ? 1 : 0);
+    // The first push can stamp the departure entry's history index. It still has its output.
+    const rewrittenAfterClear = replace.mock.calls.filter(([, , url]) => typeof url === 'string'
+      && !new URL(url, window.location.origin).searchParams.has('motionEquipment'));
+    expect(rewrittenAfterClear).toHaveLength(0);
+    expect(params().has('motionEquipment')).toBe(false);
+    expect(params().getAll('markFrame')).toEqual([otherMark]);
+  });
+
 it.each([
   { chart: 'hw-overview-runs-trend', published: true },
   { chart: 'hw-overview-runs-trend-verdicts', published: false },
@@ -246,6 +282,30 @@ it.each([
   expect(params().has('trendRange')).toBe(false);
   expect(panelAddress('pins')).toBe('');
   expect(params().getAll('markFrame')).toEqual([otherMark]);
+  expect(push).toHaveBeenCalledTimes(1);
+});
+
+it.each(['hw-overview-runs-trend', 'hw-overview-runs-trend-verdicts'])('removes both targets of %s from the removed trend slot', async chart => {
+  const otherSlotMark = JSON.stringify([JSON.stringify(['trend', 'other-slot', 'PM2/Chuck']), 'point', JSON.stringify(['sample', date])]);
+  await renderOverview('&moduleType=PM&drillMotion=Chuck&trend=PM2/Chuck&' + new URLSearchParams([['markFrame', otherSlotMark]]),
+    frameReply, { realChart: chart, children: <PanelAddress /> });
+  fireEvent.click(await screen.findByRole('button', { name: 'pin trend' }));
+  const trend = within(await screen.findByRole('region', { name: 'panel trend' }));
+  const select = async () => {
+    const frame = within(await trend.findByRole('region', { name: chart }));
+    const [series] = frameSeries(frame, chart);
+    await emit(frame, 'click', { seriesId: series!.id, dataIndex: 0 });
+  };
+  await select();
+  const earlier = params().getAll('markFrame');
+  expect(earlier).toHaveLength(2);
+  fireEvent.click(await screen.findByRole('button', { name: 'point action hw-current trend' }));
+  expect(panelAddress('trend')).toBe('PM1/Chuck');
+  await select();
+  expect(params().getAll('markFrame')).toHaveLength(3);
+  const push = vi.spyOn(window.history, 'pushState');
+  fireEvent.click(trend.getByRole('button', { name: 'remove trend' }));
+  expect(params().getAll('markFrame')).toEqual([otherSlotMark]);
   expect(push).toHaveBeenCalledTimes(1);
 });
 

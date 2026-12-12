@@ -1,3 +1,5 @@
+import { isAppRelativePath, isWellFormedText } from '@ap/contracts';
+
 /** Browser boundary. All inputs and non-null reads are base-free app-relative URLs. */
 export type PlatformLocation = {
   /** null means the browser pathname is outside this deployment. */
@@ -87,4 +89,15 @@ export function isAppPath(href: string): boolean {
 /** Any path segment of `pathname` is a dot segment, by the {@link isDotSegment} rule. */
 export function hasDotSegment(pathname: string): boolean {
   return pathname.split('/').some(isDotSegment);
+}
+
+/** Validates a stored app address without applying pathname rules to encoded query values. */
+export function storedAppAddress(href: string): { pathname: string; search: string } | null {
+  if (/[#\\\u0000-\u001F\u007F]/.test(href) || !isWellFormedText(href)) return null;
+  // A malformed escape would otherwise be repaired by URLSearchParams.
+  try { decodeURIComponent(href); } catch { return null; }
+  const q = href.indexOf('?');
+  const pathname = q === -1 ? href : href.slice(0, q);
+  if (!isAppRelativePath(pathname) || hasDotSegment(pathname)) return null;
+  return { pathname, search: q === -1 ? '' : href.slice(q) };
 }
