@@ -2484,7 +2484,7 @@ describe('workspace project lifetime and evidence', () => {
       vfSnapshot: { requestId: ID, attemptId: B, verdictRevision: '1', itemCount: 7, pendingCount: 7, recordedAt: AT } };
     mount('', 0, 'project', q => q.endpoint === 'logLifecycle.roundWorkspace'
       ? ok({ ...data, project: { ...data.project, openRound: { id: ID, seq: 3 } }, rounds: [active] }) : undefined);
-    await waitFor(() => expect(button('실행 중').disabled).toBe(true));
+    await waitFor(() => expect(text('검증이 끝나면 결과가 여기 나옵니다.')).toBe(true));
     const progress = element('[aria-label="작업 진행"]');
     expect(progress.textContent).toContain('실행 중');
     expect(progress.textContent).toContain('완료 시도 판정: 실패');
@@ -2663,7 +2663,7 @@ it('refreshes the stage Round receipt after sending from the workspace', async (
   await waitFor(() => {
     const receipt = [...document.querySelectorAll('dt')].find(node => node.textContent === '보낸 기록');
     expect(receipt?.nextElementSibling?.textContent).toMatch(/^.+ · 합성 검증팀$/);
-    expect(button('3차 다시 보냄 기록').disabled).toBe(false);
+    expect(button('3차 보냄 다시 기록').disabled).toBe(false);
   });
   expect(t.queries.filter(q => q.endpoint === 'logLifecycle.roundWorkspace').length).toBeGreaterThan(1);
 });
@@ -2681,7 +2681,7 @@ it('rechecks an uncertain send with the original action key after refresh', asyn
   await waitFor(() => {
     const receipt = [...document.querySelectorAll('dt')].find(node => node.textContent === '보낸 기록');
     expect(receipt?.nextElementSibling?.textContent).toMatch(/^.+ · 합성 검증팀$/);
-    expect(button('3차 다시 보냄 기록').disabled).toBe(false);
+    expect(button('3차 보냄 다시 기록').disabled).toBe(false);
   });
 });
 

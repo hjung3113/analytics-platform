@@ -48,7 +48,7 @@ test('development workspace records the recipient and refreshes the sent result'
   await page.getByRole('button', { name: '2차 보냄 기록', exact: true }).click();
   const receipt = page.locator('dl').filter({ has: page.getByText('보낸 기록', { exact: true }) });
   await expect(receipt.getByText(/^.+ · 합성 E2E 검증팀$/)).toBeVisible();
-  await expect(page.getByRole('button', { name: '2차 다시 보냄 기록', exact: true })).toBeVisible();
+  await expect(page.getByRole('button', { name: '2차 보냄 다시 기록', exact: true })).toBeVisible();
   await expect(stages.getByText('보냄', { exact: true })).toBeVisible();
   const rounds = page.getByRole('list', { name: '차수 목록', exact: true });
   await rounds.getByRole('button', { name: '1차', exact: true }).click();

@@ -5,12 +5,12 @@ import { FeatureTimestamp } from '../../components/FeatureTimestamp';
 import { GATE_TEXT, REASON_TEXT, STATE_TEXT, type RoundWorkspace, type WriteResult } from './contracts';
 import { gateText } from './Gate.messages';
 import { projectText, sharedText, workspaceText as text } from './messages';
-import { WriteError } from './presentation';
+import { StateBadge, WriteError } from './presentation';
 import { WORKSPACE_STAGES, workspaceStages, type WorkspaceStage } from './workspace-stages';
 
 const actionText = {
   logs: text.uploadLogs,
-  validate: text.start, queued: STATE_TEXT.queued, running: STATE_TEXT.claimed, restart: text.restart,
+  validate: text.start, restart: text.restart,
   review: text.reviewAction, gate: text.gate, send: text.results,
 };
 const reasons = {
@@ -78,17 +78,18 @@ export function WorkspaceStages({ workspace, rights, selection, selected, onStag
     return { id, label: <><Button type="button" size="toolbar" variant={selected === id ? 'toggle' : 'ghost'}
       aria-pressed={selected === id} className="h-auto justify-start whitespace-normal break-keep text-left" onClick={() => onStage(id)}>{tx(label)}</Button><span className="block font-normal text-text-secondary">{statuses[id]}</span></> };
   });
-  let label: string;
+  const waiting = action.kind === 'queued' || action.kind === 'running';
+  let label: string | undefined;
   if (action.kind === 'returnToOpen') label = tx(text.returnToRound(action.seq));
   else if (action.kind === 'review' && pending) label = tx(text.reviewCount(pending));
-  else label = tx(actionText[action.kind]);
+  else if (!waiting) label = tx(actionText[action.kind]);
   let reason: ReactNode = null;
   switch (action.reason) {
     case 'queued':
-      reason = queuedSince;
+      reason = tx(text.queuedHint);
       break;
     case 'running':
-      reason = runningSince;
+      reason = tx(text.runningHint);
       break;
     case 'gateUnavailable': reason = gateReasons || tx(gateText.availabilityUnknown); break;
     case null:
@@ -115,12 +116,17 @@ export function WorkspaceStages({ workspace, rights, selection, selected, onStag
       </div>}
       <div className="grid justify-items-start gap-1">
         <span className="text-xs text-text-secondary">{tx(text.next)}</span>
-        <div className="flex flex-wrap items-center gap-2">
-          <Button type="button" variant="primary" disabled={action.reason !== null} aria-describedby={reasonId} onClick={() => {
-            if (requestForm && (action.kind === 'validate' || action.kind === 'restart')) setRegistering(true);
-            else onSelect(action.kind);
-          }}>{label}</Button>
-          {action.kind === 'logs' && !round && !completed.includes('materials') && action.reason !== 'projectClosed' && <Button type="button" variant="secondary" disabled={!rights.canRound} aria-describedby={!rights.canRound ? reasonId : undefined} onClick={() => onSelect('materials')}>{tx(text.uploadMaterials)}</Button>}
+        <div className="flex min-h-10 flex-wrap items-center gap-2">
+          {waiting ? <>
+            <StateBadge value={execution} />
+            <span className="whitespace-nowrap text-xs text-text-secondary">{action.kind === 'queued' ? queuedSince : runningSince}</span>
+          </> : <>
+            <Button type="button" variant="primary" disabled={action.reason !== null} aria-describedby={reasonId} onClick={() => {
+              if (requestForm && (action.kind === 'validate' || action.kind === 'restart')) setRegistering(true);
+              else onSelect(action.kind);
+            }}>{label}</Button>
+            {action.kind === 'logs' && !round && !completed.includes('materials') && action.reason !== 'projectClosed' && <Button type="button" variant="secondary" disabled={!rights.canRound} aria-describedby={!rights.canRound ? reasonId : undefined} onClick={() => onSelect('materials')}>{tx(text.uploadMaterials)}</Button>}
+          </>}
         </div>
         <p id={reasonId} className="min-h-5 text-xs text-text-secondary">{reason}</p>
       </div>

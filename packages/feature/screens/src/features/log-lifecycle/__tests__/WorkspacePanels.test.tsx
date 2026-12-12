@@ -33,7 +33,7 @@ const rule: RuleResult = { id, ruleId: 'SYN-01', expected: '합성 규칙', obse
 const decision: GateDecision = { id, decision: 'approved', targetStage: 'beta', reason: '합성 검수 완료', decidedBy: project.owner, at,
   selfApproved: false, exception: null, basis: null, basisSummary: { attemptCount: 1, decisiveVerdict: 'fail', evidenceLinkCount: 1 } };
 const detail = { ...round, projectId: id, sampleSet: { files: [{ fileRef: 'file', order: 1, sha256: 'a'.repeat(64) }] } };
-function open(selected: typeof round, files?: NonNullable<Parameters<typeof ProjectScreen>[0]['files']>, failure = rule) {
+function open(selected: typeof round, files?: NonNullable<Parameters<typeof ProjectScreen>[0]['files']>, failure = rule, lang?: 'ko' | 'en') {
   const navigate = vi.fn();
   const completed = selected.latestCompletedVerdict ?? (selected.latestAttempt?.outcome === 'succeeded' ? selected.latestAttempt.verdict : null);
   const basis = completed !== null ? { decisiveAttemptId: id, decisiveVerdict: completed,
@@ -57,7 +57,7 @@ function open(selected: typeof round, files?: NonNullable<Parameters<typeof Proj
     const data = name === 'ruleResults' ? { rows, total: rows.length } : values[name] ?? null;
     return { status: 'done', data: data as T | null, retry: vi.fn() };
   }, useAction: () => ({ pending: false, run: vi.fn() }) };
-  render(<MenuQueryHost navigate={navigate}><ProjectScreen projectId={id} api={api} ui={ui} actorId={id} {...(files ? { files } : {})} canRound canProject setSelection={vi.fn()} /></MenuQueryHost>);
+  render(<MenuQueryHost navigate={navigate} lang={lang}><ProjectScreen projectId={id} api={api} ui={ui} actorId={id} {...(files ? { files } : {})} canRound canProject setSelection={vi.fn()} /></MenuQueryHost>);
   return navigate;
 }
 function stage(name: string) {
@@ -69,6 +69,25 @@ it('opens the next stage by default', () => {
   open(round);
   expect(stage('자동 검증')).toHaveAttribute('aria-pressed', 'true');
   expect(screen.getByRole('heading', { name: '1차 자동 검증' })).toBeVisible();
+});
+it.each([
+  { lang: 'ko', validation: 'queued', next: '다음 할 일', latest: '최신 실행', label: '요청 대기', hint: '검증이 실행되면 결과가 여기 나옵니다.' },
+  { lang: 'ko', validation: 'claimed', next: '다음 할 일', latest: '최신 실행', label: '실행 중', hint: '검증이 끝나면 결과가 여기 나옵니다.' },
+  { lang: 'en', validation: 'queued', next: 'Next action', latest: 'Latest execution', label: 'Queued', hint: 'Results will appear here when validation runs.' },
+  { lang: 'en', validation: 'claimed', next: 'Next action', latest: 'Latest execution', label: 'Running', hint: 'Results will appear here when validation finishes.' },
+] as const)('shows $validation validation as a read-only next step in $lang', ({ lang, validation, next, latest, label, hint }) => {
+  const requestAt = '2026-11-02T00:00:00Z';
+  open({ ...round, validation, latestRequestCreatedAt: requestAt,
+    latestAttempt: validation === 'queued' ? latestAttempt : { ...latestAttempt, outcome: 'running', endedAt: null, verdict: null },
+  }, undefined, rule, lang);
+  const nextBlock = screen.getByText(next).parentElement;
+  const latestValue = screen.getByText(latest).nextElementSibling;
+  if (!nextBlock || !(latestValue instanceof HTMLElement)) throw new Error('Expected next action and latest execution containers');
+  const latestBadge = within(latestValue).getByText(label);
+  expect.soft(within(nextBlock).queryByRole('button')).toBeNull();
+  expect.soft(within(nextBlock).queryByText(label)?.isEqualNode(latestBadge)).toBe(true);
+  expect.soft([...nextBlock.querySelectorAll('time')].map(time => time.dateTime)).toEqual([validation === 'queued' ? requestAt : at]);
+  expect.soft(within(nextBlock).queryByText(hint)).toBeVisible();
 });
 it.each([
   [latestAttempt, ['validator', 'SYNTHETIC', '1.0']],
@@ -241,7 +260,7 @@ it.each([false, true])('shows the send receipt and matching action for recorded=
     expect(receipt?.closest('dl')).not.toBeNull();
     expect(receipt?.nextElementSibling).toHaveTextContent(new RegExp(`^.+ · ${recipient}$`));
   } else expect(receipt).toBeNull();
-  expect(screen.getByRole('button', { name: recorded ? '1차 다시 보냄 기록' : '1차 보냄 기록' })).toBeVisible();
+  expect(screen.getByRole('button', { name: recorded ? '1차 보냄 다시 기록' : '1차 보냄 기록' })).toBeVisible();
 });
 
 it('applies the shared selected-stage surface separately from the current step', () => {
@@ -314,7 +333,7 @@ it('records a send for the selected historical round and returns to the open rou
   expect.soft(screen.getByRole('list', { name: '작업 진행' }).querySelector('[aria-current="step"]')).toBeNull();
   expect(stage('2차 로그')).toBeVisible();
   expect(screen.getByRole('heading', { name: '2차 결과 보내기' })).toBeVisible();
-  fireEvent.click(screen.getByRole('button', { name: '2차 다시 보냄 기록' }));
+  fireEvent.click(screen.getByRole('button', { name: '2차 보냄 다시 기록' }));
   expect(send).toHaveBeenCalledExactlyOnceWith(past.id);
   fireEvent.click(screen.getByRole('button', { name: '3차로 돌아가기' }));
   expect(screen.getByRole('heading', { name: '3차 결과 보내기' })).toBeVisible();
