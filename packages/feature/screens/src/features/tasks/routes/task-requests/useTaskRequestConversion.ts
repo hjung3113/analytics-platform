@@ -15,6 +15,7 @@ import { searchHref } from '../../../../lib/host/search';
 import { invalidateNavCounts } from '../../../../lib/query/navCounts';
 import {
   type ActorListItem,
+  type ConvertTaskRequestRequest,
   type MilestoneDto,
   type TaskDto,
   type TaskPriority,
@@ -22,7 +23,7 @@ import {
   convertTaskRequestRequestSchema,
   taskPrioritySchema,
 } from '@ap/feature-shared';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { queryOptions, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import * as React from 'react';
 
 import { TASK_TITLE_MAX_LENGTH, canConvertTaskRequest, defaultConvertTitle } from './predicates';
@@ -46,8 +47,24 @@ export type AnalyticsAreaSelection =
 
 type AssigneeCandidates =
   | { kind: 'loading' }
-  | { kind: 'error'; retry: () => void; retrying: boolean }
+  | { kind: 'error'; retry: () => void }
   | { kind: 'ready'; actors: ActorListItem[] };
+
+function assigneeCandidateOptions(workspaceId: string, managedSystemId: string) {
+  return queryOptions({
+    queryKey: ['task-assignee-candidates', workspaceId, managedSystemId] as const,
+    queryFn: ({ signal }) => listTaskAssigneeCandidates(managedSystemId, signal),
+    staleTime: 0,
+    retry: false,
+  });
+}
+
+type ConversionSubmission = {
+  requestId: string;
+  body: ConvertTaskRequestRequest;
+  selectionKey: string;
+  candidates: ReturnType<typeof assigneeCandidateOptions> | null;
+};
 
 export const TASK_PRIORITIES: readonly TaskPriority[] = taskPrioritySchema.options;
 
@@ -165,21 +182,18 @@ export function useTaskRequestConversion({
   const canManage = currentRole === 'admin' || manageCheck.data?.state === 'approved';
 
   // The host clears the feature QueryClient on session changes. Keep these reads scoped to the target.
+  const candidateOptions = assigneeCandidateOptions(item.workspace_id, item.primary_managed_system_id);
   const candidatesQuery = useQuery({
-    queryKey: ['task-assignee-candidates', item.workspace_id, item.primary_managed_system_id],
-    queryFn: ({ signal }) => listTaskAssigneeCandidates(item.primary_managed_system_id, signal),
+    ...candidateOptions,
     enabled: convertOpen && canManage && responsibilityMode === 'actor',
-    retry: false,
   });
   let assigneeCandidates: AssigneeCandidates = { kind: 'loading' };
-  if (candidatesQuery.isError) {
-    assigneeCandidates = {
-      kind: 'error',
-      retry: () => { void candidatesQuery.refetch(); },
-      retrying: candidatesQuery.isFetching,
-    };
-  } else if (candidatesQuery.isSuccess) {
-    assigneeCandidates = { kind: 'ready', actors: candidatesQuery.data };
+  if (candidatesQuery.fetchStatus === 'idle') {
+    if (candidatesQuery.isError) {
+      assigneeCandidates = { kind: 'error', retry: () => { void candidatesQuery.refetch(); } };
+    } else if (candidatesQuery.isSuccess) {
+      assigneeCandidates = { kind: 'ready', actors: candidatesQuery.data };
+    }
   }
 
   const analyticsAreasQuery = useQuery({
@@ -290,37 +304,22 @@ export function useTaskRequestConversion({
 
   // A rejection is about the responsibility selection that was submitted; one that settles after
   // the user changed the mode or assignee must not put its field error on the new selection.
-  const currentSelectionKey = `${responsibilityMode}:${convertAssigneeId.trim()}`;
+  const currentSelectionKey = JSON.stringify([
+    item.workspace_id, item.primary_managed_system_id, selectedRequestId,
+    responsibilityMode, convertAssigneeId.trim(),
+  ]);
   const currentSelectionRef = React.useRef(currentSelectionKey);
-  currentSelectionRef.current = currentSelectionKey;
-  const submittedSelectionRef = React.useRef<string | null>(null);
+  React.useLayoutEffect(() => {
+    currentSelectionRef.current = currentSelectionKey;
+  }, [currentSelectionKey]);
 
-  // eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- react-query's `void` variables type makes mutate() take no argument; `undefined` would force mutate(undefined) at every call site (the former Biome rule allowed void call-site type arguments)
-  const convertMutation = useMutation<TaskDto, Error, void>({
-    mutationFn: async () => {
-      const title = convertTitle.trim();
-      return convertTaskRequest(
-        item.id,
-        {
-          title,
-          priority: convertPriority,
-          ...(responsibilityMode === 'automatic'
-            ? {}
-            : responsibilityMode === 'actor'
-              ? { assignee_actor_id: convertAssigneeId.trim(), assignee_team_id: null }
-              : responsibilityMode === 'team'
-                ? { assignee_actor_id: null, assignee_team_id: teamId.trim() }
-                : { assignee_actor_id: null, assignee_team_id: null }),
-          due_date: convertDueDate.trim() || null,
-          milestone_id: convertMilestoneId || null,
-          analytics_area_id:
-            convertAnalyticsAreaSelection.kind === 'active' && !selectedAnalyticsAreaUnavailable
-              ? convertAnalyticsAreaSelection.id
-              : null,
-        },
-        mintIdempotencyKey(),
-      );
-    },
+  const convertMutation = useMutation({
+    mutationFn: ({ requestId, body }: ConversionSubmission) =>
+      convertTaskRequest(requestId, body, mintIdempotencyKey()),
+    onMutate: ({ candidates }) => candidates && queryClient.getQueryCache().find({
+      queryKey: candidates.queryKey,
+      exact: true,
+    }),
     onSuccess: async (task) => {
       invalidateNavCounts(queryClient);
       void queryClient.invalidateQueries({ queryKey: ['task-requests'] });
@@ -363,7 +362,7 @@ export function useTaskRequestConversion({
       });
       setConvertOpen(false);
     },
-    onError: (err) => {
+    onError: (err, { candidates, selectionKey }, submittedQuery) => {
       // The server names the rule (an Actor without finding.manage on this Managed System is `ineligible_actor`);
       // the generic validation copy would not say which field or why.
       const ineligible =
@@ -376,9 +375,19 @@ export function useTaskRequestConversion({
             Array.isArray(field.path) &&
             field.path[0] === 'assignee_actor_id',
         );
-      if (ineligible) {
-        if (submittedSelectionRef.current !== currentSelectionRef.current) return;
-        setAssigneeError(RESPONSIBILITY_COPY.ineligibleForSystem);
+      if (ineligible && candidates) {
+        const filters = { queryKey: candidates.queryKey, exact: true };
+        // A late rejection must not repopulate a QueryClient cleared on session retirement.
+        if (!submittedQuery || queryClient.getQueryCache().find(filters) !== submittedQuery) return;
+        if (selectionKey === currentSelectionRef.current) {
+          setConvertAssigneeId('');
+          setAssigneeError(RESPONSIBILITY_COPY.ineligibleForSystem);
+        }
+        void queryClient.resetQueries(filters);
+        // Join the reset's refetch when observed, or start it if the user has moved to another picker.
+        void queryClient.fetchQuery(candidates).catch(() => {
+          // The query's error state is rendered in the picker.
+        });
         return;
       }
       notifyError(mapUnknownError(err).message);
@@ -396,7 +405,6 @@ export function useTaskRequestConversion({
 
   function submit(event: React.FormEvent<HTMLFormElement>): void {
     event.preventDefault();
-    setAssigneeError(null);
     // R2 + R4 — a selection made from retained cache cannot ride once its
     // read has failed terminally, and a held id omitted from a successful
     // refreshed list is equally unavailable; only an explicit None ('') is
@@ -405,7 +413,7 @@ export function useTaskRequestConversion({
       return;
     }
     if (analyticsAreaSelection.kind === 'unresolved' || selectedAnalyticsAreaUnavailable) return;
-    if (!assigneeReady) return;
+    if (!assigneeReady || convertMutation.isPending) return;
     const titleResult = convertTaskRequestRequestSchema.shape.title.safeParse(convertTitle);
     if (!titleResult.success) {
       const issue = titleResult.error.issues[0];
@@ -414,8 +422,29 @@ export function useTaskRequestConversion({
       return;
     }
     setConvertTitleError(null);
-    submittedSelectionRef.current = currentSelectionKey;
-    convertMutation.mutate();
+    setAssigneeError(null);
+    convertMutation.mutate({
+      requestId: item.id,
+      selectionKey: currentSelectionKey,
+      candidates: responsibilityMode === 'actor' ? candidateOptions : null,
+      body: {
+        title: titleResult.data,
+        priority: convertPriority,
+        ...(responsibilityMode === 'automatic'
+          ? {}
+          : responsibilityMode === 'actor'
+            ? { assignee_actor_id: convertAssigneeId.trim(), assignee_team_id: null }
+            : responsibilityMode === 'team'
+              ? { assignee_actor_id: null, assignee_team_id: teamId.trim() }
+              : { assignee_actor_id: null, assignee_team_id: null }),
+        due_date: convertDueDate.trim() || null,
+        milestone_id: convertMilestoneId || null,
+        analytics_area_id:
+          convertAnalyticsAreaSelection.kind === 'active' && !selectedAnalyticsAreaUnavailable
+            ? convertAnalyticsAreaSelection.id
+            : null,
+      },
+    });
   }
 
   return {

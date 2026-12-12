@@ -34,6 +34,74 @@ function CandidateTeamOptions({ ids, names }: { ids: readonly string[]; names: N
   ));
 }
 
+function AssigneePicker({ conversion }: { conversion: UseTaskRequestConversionResult }) {
+  const { assigneeCandidates } = conversion;
+  const [retryStarted, setRetryStarted] = React.useState(false);
+  const retryButton = React.useRef<HTMLButtonElement>(null);
+  const picker = React.useRef<HTMLButtonElement>(null);
+
+  React.useLayoutEffect(() => {
+    if (!retryStarted || assigneeCandidates.kind !== 'ready') return;
+    // Retry stays mounted until the picker is available, so focus can move directly between them.
+    if (retryButton.current === retryButton.current?.ownerDocument.activeElement) {
+      picker.current?.focus();
+    }
+    setRetryStarted(false);
+  }, [assigneeCandidates.kind, retryStarted]);
+
+  return (
+    <>
+      {assigneeCandidates.kind === 'loading' && (
+        <output className="text-xs text-text-muted">{TASK_REQUEST_COPY.assigneesLoading}</output>
+      )}
+      {(assigneeCandidates.kind === 'error' || retryStarted) && (
+        <div className="flex items-center gap-2">
+          {assigneeCandidates.kind === 'error' && (
+            <p role="alert" className="text-xs text-accent-danger">{TASK_REQUEST_COPY.assigneesLoadFailed}</p>
+          )}
+          <Button
+            ref={retryButton}
+            type="button"
+            size="sm"
+            aria-disabled={assigneeCandidates.kind !== 'error' || undefined}
+            aria-busy={assigneeCandidates.kind === 'loading' || undefined}
+            onClick={() => {
+              if (assigneeCandidates.kind !== 'error') return;
+              setRetryStarted(true);
+              assigneeCandidates.retry();
+            }}
+          >
+            {TASK_REQUEST_COPY.retry}
+          </Button>
+        </div>
+      )}
+      {assigneeCandidates.kind === 'ready' && (
+        <Select
+          value={conversion.assigneeId || NO_SELECTION}
+          onValueChange={(value) => conversion.setAssigneeId(value === NO_SELECTION ? '' : value)}
+        >
+          <SelectTrigger ref={picker} aria-label={RESPONSIBILITY_COPY.actor}>
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value={NO_SELECTION}>{RESPONSIBILITY_COPY.selectActor}</SelectItem>
+            {assigneeCandidates.actors.map((actor) => (
+              <SelectItem key={actor.id} value={actor.id}>
+                {actor.display_name}
+              </SelectItem>
+            ))}
+            {conversion.assigneeSelectionUnavailable && conversion.assigneeId !== '' && (
+              <SelectItem value={conversion.assigneeId} disabled>
+                확인할 수 없음
+              </SelectItem>
+            )}
+          </SelectContent>
+        </Select>
+      )}
+    </>
+  );
+}
+
 export function TaskRequestConversionForm({
   conversion,
   teamCandidates,
@@ -48,7 +116,6 @@ export function TaskRequestConversionForm({
   React.useEffect(() => {
     conversion.titleInputRef.current?.focus();
   }, [conversion.titleInputRef]);
-  const { assigneeCandidates } = conversion;
   const candidateTeamIds = [
     ...new Set([...teamCandidates, ...(conversion.teamId ? [conversion.teamId] : [])]),
   ];
@@ -156,40 +223,7 @@ export function TaskRequestConversionForm({
         {conversion.responsibilityMode === 'automatic' && (
           <p className="text-xs text-text-muted">{TASK_REQUEST_COPY.automaticNote}</p>
         )}
-        {conversion.responsibilityMode === 'actor' && assigneeCandidates.kind === 'loading' && (
-          <output className="text-xs text-text-muted">{TASK_REQUEST_COPY.assigneesLoading}</output>
-        )}
-        {conversion.responsibilityMode === 'actor' && assigneeCandidates.kind === 'error' && (
-          <div className="flex items-center gap-2">
-            <p role="alert" className="text-xs text-accent-danger">{TASK_REQUEST_COPY.assigneesLoadFailed}</p>
-            <Button type="button" size="sm" onClick={assigneeCandidates.retry} loading={assigneeCandidates.retrying}>
-              {TASK_REQUEST_COPY.retry}
-            </Button>
-          </div>
-        )}
-        {conversion.responsibilityMode === 'actor' && assigneeCandidates.kind === 'ready' && (
-          <Select
-            value={conversion.assigneeId || NO_SELECTION}
-            onValueChange={(value) => conversion.setAssigneeId(value === NO_SELECTION ? '' : value)}
-          >
-            <SelectTrigger aria-label={RESPONSIBILITY_COPY.actor}>
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value={NO_SELECTION}>{RESPONSIBILITY_COPY.selectActor}</SelectItem>
-              {assigneeCandidates.actors.map((actor) => (
-                <SelectItem key={actor.id} value={actor.id}>
-                  {actor.display_name}
-                </SelectItem>
-              ))}
-              {conversion.assigneeSelectionUnavailable && conversion.assigneeId !== '' && (
-                <SelectItem value={conversion.assigneeId} disabled>
-                  확인할 수 없음
-                </SelectItem>
-              )}
-            </SelectContent>
-          </Select>
-        )}
+        {conversion.responsibilityMode === 'actor' && <AssigneePicker conversion={conversion} />}
         {conversion.responsibilityMode === 'actor' &&
           (conversion.assigneeError !== null || conversion.assigneeSelectionUnavailable) && (
             <p

@@ -202,8 +202,12 @@ Side effects are atomic:
 ```
 
 The conversion form loads eligible assignees for the Task Request's Primary
-Managed System. If the lookup fails, the assignee field shows the failure and
-offers a retry. Conversion checks any explicit assignee again when saving.
+Managed System. Explicit assignee choices require a settled, successful lookup.
+If the lookup fails, the field offers Retry. On success, focus moves from Retry
+to the picker if the user is still on Retry. Conversion checks any explicit
+assignee again when saving. An ineligible-assignee response clears that selection
+if it is still current and refreshes the candidates for the submitted Managed
+System.
 
 The conversion form inherits the source Finding's Analytics Area only when the
 Area is active and present in the form's options. If it is archived or
