@@ -4,6 +4,7 @@ import { rulesMessages } from '../messages';
 import { Button, Combobox, FieldLabel, type ComboboxOption } from '@ap/ui';
 import { modelOptionsEndpoint, softwareOptionsEndpoint, type ModelOption, type SoftwareOption } from '../endpoints';
 import { clientCorrelationId, isAnswered, shortId, type ApiResponse } from '@ap/contracts';
+import { MissingModelRegistration } from './MissingModelRegistration';
 import { OutcomeView } from '@ap/components';
 
 const PAGE = 20;
@@ -52,7 +53,8 @@ function useModelOptions() {
     return () => controller.current?.abort();
   }, [search, nonce, run]);
   const loadMore = () => { if (state.loading) return; const next = new AbortController(); controller.current = next; void run(search, state.page + 1, next.signal); };
-  return { ...state, setSearch, loadMore, retry: () => setNonce(n => n + 1), hasMore: state.search === search && (state.page + 1) * PAGE < state.total };
+  const emptySearch = !state.loading && search.trim() !== '' && state.search === search && state.total === 0 && state.rows.length === 0;
+  return { ...state, setSearch, emptySearch, loadMore, retry: () => setNonce(n => n + 1), hasMore: state.search === search && (state.page + 1) * PAGE < state.total };
 }
 
 function useSoftwareOptions(modelId: string | null) {
@@ -85,10 +87,14 @@ function CoverageOptions({ modelId, softwareId, onChange }: CoveragePickerProps)
   useEffect(() => { if (modelRefused) setPicked(null); }, [modelRefused]);
   const modelRows: ComboboxOption[] = models.rows.map(row => ({ value: row.id, label: modelLabel(row, lang) }));
   const retainedModelLabel = (id: string) => picked?.id === id && !modelRefused ? modelLabel(picked, lang) : shortId(id);
-  const retained: ComboboxOption | null = modelId && !models.rows.some(row => row.id === modelId) ? { value: modelId, label: retainedModelLabel(modelId) } : null;
-  const modelOptions = retained ? [retained, ...modelRows] : modelRows;
-  const fallbackModelId = retained && !(picked?.id === modelId && !modelRefused) ? retained.value : undefined;
+  const offPageModelId = modelId && !models.rows.some(row => row.id === modelId) ? modelId : undefined;
+  const fallbackModelId = picked?.id === offPageModelId && !modelRefused ? undefined : offPageModelId;
   const fallbackSoftwareId = softwareId && !software.rows.some(o => o.id === softwareId) ? softwareId : undefined;
+  const emptyModelSearch = models.emptySearch && modelAnswer !== null && isAnswered(modelAnswer.outcome);
+  // Keep the retained choice selectable while preserving the settled empty search and its registration action.
+  const modelOptions = offPageModelId && !modelRefused && !emptyModelSearch
+    ? [{ value: offPageModelId, label: retainedModelLabel(offPageModelId) }, ...modelRows]
+    : modelRows;
   const modelNotice = modelAnswer && modelAnswer.outcome !== 'ok' && (modelAnswer.outcome !== 'empty' || models.rows.length === 0);
   const softwareNotice = softwareAnswer && softwareAnswer.outcome !== 'ok';
   const softwareOptions: ComboboxOption[] = [{ value: MODEL_BASE, label: m.modelBasisOption[lang] }, ...(fallbackSoftwareId ? [{ value: fallbackSoftwareId, label: shortId(fallbackSoftwareId) }] : []), ...software.rows.map(row => ({ value: row.id, label: softwareLabel(row, lang) }))];
@@ -96,7 +102,7 @@ function CoverageOptions({ modelId, softwareId, onChange }: CoveragePickerProps)
     <div className="flex min-w-0 items-center gap-2" title={fallbackModelId}>
       <FieldLabel htmlFor="coverage-model">{m.model[lang]}</FieldLabel>
       {/* eslint-disable-next-line shadcn/no-restyle -- Combobox has no toolbar size yet; this row is 32px toolbar controls (DESIGN.md), the conductor chose className over an SDK prop */}
-      <Combobox id="coverage-model" className="h-8 w-80 bg-surface-sunken px-2.5 py-0" options={modelOptions} value={modelId} filterOptions={false} onSearchChange={models.setSearch}
+      <Combobox id="coverage-model" className="h-8 w-80 bg-surface-sunken px-2.5 py-0" options={modelOptions} getLabel={retainedModelLabel} value={modelId} filterOptions={false} onSearchChange={models.setSearch}
         onChange={next => {
           const fetched = models.rows.find(row => row.id === next);
           setPicked(previous => fetched ?? (previous?.id === next ? previous : null));
@@ -104,8 +110,9 @@ function CoverageOptions({ modelId, softwareId, onChange }: CoveragePickerProps)
         }}
         placeholder={m.selectModel[lang]} searchPlaceholder={m.searchModel[lang]} listboxLabel={m.modelList[lang]}
         {...(models.hasMore ? { footerText: m.partialList[lang] } : {})}
-        emptyText={models.loading ? t('loading') : m.noResults[lang]} />
-      {modelNotice && <OutcomeView compact response={modelAnswer} onRetry={models.retry} emptyText={m.noResults[lang]}>{() => null}</OutcomeView>}
+        emptyText={models.loading ? t('loading') : m.noResults[lang]}
+        emptyContent={emptyModelSearch ? <MissingModelRegistration emptyText={m.noResults[lang]} /> : undefined} />
+      {modelNotice && !emptyModelSearch && <OutcomeView compact response={modelAnswer} onRetry={models.retry} emptyText={m.noResults[lang]}>{() => null}</OutcomeView>}
       {!modelNotice && models.hasMore && <Button type="button" size="toolbar" variant="ghost" disabled={models.loading} onClick={models.loadMore}>{models.loading ? t('loading') : m.moreModels[lang]}</Button>}
     </div>
     <div className="flex min-w-0 items-center gap-2" title={fallbackSoftwareId}>

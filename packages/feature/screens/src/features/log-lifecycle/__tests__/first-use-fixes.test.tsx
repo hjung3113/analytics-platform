@@ -184,7 +184,7 @@ describe('W-4030 first-use fixes in log-lifecycle', () => {
     expect(screen.getByRole('combobox', { name: '차수' })).toHaveTextContent('열린 차수 선택');
     const link = screen.getByRole('button', { name: '개발 건 작업 공간으로 이동' });
     fireEvent.click(link);
-    expect(onClose).toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
     expect(navigate).toHaveBeenCalledWith(`/log/models/${encodeURIComponent(id)}`);
   });
 

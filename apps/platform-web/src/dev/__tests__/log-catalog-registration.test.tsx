@@ -347,3 +347,69 @@ it.each([
   if (exit) fireEvent.click(within(exit).getByRole('button', { name: '변경 버리고 이동' }));
   expect(await screen.findByRole('heading', { name: '개발 건 등록' })).toBeVisible();
 });
+
+async function confirmRegistrationExit(assertDraft: () => void, activate = async () => {
+  fireEvent.click(await screen.findByRole('link', { name: missingRegistration }));
+}) {
+  const source = window.location.pathname;
+  const follow = async () => {
+    await activate();
+    return within(await screen.findByRole('alertdialog', { name: '저장하지 않은 변경이 있습니다' }));
+  };
+  fireEvent.click((await follow()).getByRole('button', { name: '머무르기' }));
+  await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+  expect(window.location.pathname).toBe(source);
+  assertDraft();
+  fireEvent.click((await follow()).getByRole('button', { name: '변경 버리고 이동' }));
+  expect(await screen.findByRole('heading', { name: '개발 건 등록' })).toBeVisible();
+}
+
+it('keeps the Knowledge handoff text on Stay and leaves on Discard after keyboard registration', async () => {
+  setRole('engineer');
+  open('/log-dev/log-explorer-view/14730000-0000-4000-8000-000000000008?v=1&drawer=basket', undefined, { shell: true });
+  fireEvent.keyDown(await screen.findByRole('button', { name: '넘기기' }), { key: 'Enter' });
+  fireEvent.keyDown(await screen.findByRole('menuitem', { name: '지식 초안' }), { key: 'Enter' });
+  const handoff = within(await screen.findByRole('dialog', { name: '지식 초안으로 넘기기' }));
+  const title = handoff.getByRole('textbox', { name: /제목/ });
+  const observation = handoff.getByRole('textbox', { name: /관찰 사실/ });
+  fireEvent.change(title, { target: { value: 'Synthetic title' } });
+  fireEvent.change(observation, { target: { value: 'Synthetic observation' } });
+  const picker = handoff.getByRole('combobox', { name: /소유 대상|모델/ });
+  await confirmRegistrationExit(() => {
+    expect(title).toHaveValue('Synthetic title');
+    expect(observation).toHaveValue('Synthetic observation');
+  }, async () => {
+    if (picker.getAttribute('aria-expanded') === 'false') fireEvent.click(picker);
+    const search = await screen.findByPlaceholderText('모델 코드·이름 검색');
+    fireEvent.change(search, { target: { value: 'SYNTHETIC-NO-MATCH' } });
+    await activateEmptyRegistration(search);
+  });
+});
+
+it('keeps the validation request draft on Stay and leaves on Discard', async () => {
+  open('/log-dev/log-validation-requests?v=1', undefined, { shell: true });
+  fireEvent.click(await screen.findByRole('button', { name: '요청 등록' }));
+  const immediate = await screen.findByRole('checkbox', { name: '즉시 실행' });
+  fireEvent.click(immediate);
+  fireEvent.change(screen.getByLabelText('모델 검색'), { target: { value: 'SYNTHETIC-NO-MATCH' } });
+  await confirmRegistrationExit(() => expect(immediate).toBeChecked());
+});
+
+it('offers registration from an empty Coverage model search', async () => {
+  open('/log-dev/log-rules?v=1&tab=coverage');
+  const picker = await screen.findByRole('combobox', { name: '모델' });
+  fireEvent.click(picker);
+  const [option] = await screen.findAllByRole('option');
+  if (!option?.textContent) throw new Error('Expected a labeled Coverage model');
+  const chosen = option.textContent;
+  fireEvent.click(option);
+  expect(picker).toHaveTextContent(chosen);
+  fireEvent.click(picker);
+  const search = await screen.findByPlaceholderText('모델 코드·이름 검색');
+  fireEvent.change(search, { target: { value: 'SYNTHETIC-NO-MATCH' } });
+  await screen.findByRole('link', { name: missingRegistration });
+  expect(picker).toHaveTextContent(chosen);
+  expect(screen.queryByRole('option')).toBeNull();
+  await activateEmptyRegistration(search);
+  expect(await screen.findByRole('heading', { name: '개발 건 등록' })).toBeVisible();
+});

@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { OutcomeView } from '@ap/components';
 import type { ActionResult } from '@ap/contracts';
-import { formatListTime, useI18n, useMenuAction, useMessages } from '@ap/kernel';
+import { formatListTime, useI18n, useMenuAction, useMessages, useUnsavedGuard } from '@ap/kernel';
 import { Button, Callout, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DirtyConfirmation, FieldLabel, Input, Label, RadioGroup, RadioGroupItem, Skeleton, StatusBadge, Tabs, TabsContent, TabsList, TabsTrigger, Textarea } from '@ap/ui';
 import { evidenceHandoff, handoffCheckEndpoint, handoffDraftsEndpoint, type HandoffResult, type Investigation } from '../endpoints';
 import { EXPLORER_MESSAGES, msg, type ExplorerMessageKey, type MessageRef } from '../messages';
@@ -69,6 +69,7 @@ export function KnowledgeHandoffDialog({ investigation, onClose, onDone, onClose
   const [retryMode, setRetryMode] = useState(mode);
   const pending = busy || send.pending;
   const locked = pending || again !== null;
+  useUnsavedGuard(dirty, { message: t('dirtyCloseMessage') });
   const error = errorRefs.length ? [...new Set(errorRefs.map(ref => t(ref.key, ref.params)))].join(' · ') : '';
   useEffect(() => {
     if (pending || (errorRefs.length === 0 && !conflict)) return;
