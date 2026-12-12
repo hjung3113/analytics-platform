@@ -1,4 +1,4 @@
-import { resolveActors } from '../../../../lib/api/actors';
+import { listTaskAssigneeCandidates, resolveActors } from '../../../../lib/api/actors';
 import { GENERIC_ERROR_MESSAGE, mapUnknownError } from '../../../../lib/api/errorMapper';
 import { mintIdempotencyKey } from '../../../../lib/api/idempotency';
 import { listMilestones } from '../../../../lib/api/milestones';
@@ -9,12 +9,12 @@ import { GLOSSARY } from '../../../../lib/copy/glossary';
 import { TASK_REQUEST_COPY } from '../../../../lib/copy/task-requests';
 import { RESPONSIBILITY_COPY } from '../../../../lib/copy/tasks';
 import { analyticsAreasCatalogQuery } from '../../../../lib/cross-system/analyticsAreasCatalog';
-import type { WorkspaceActor } from '../../../../lib/cross-system/useWorkspaceActors';
 import { zodIssueMessage } from '../../../../lib/forms/zodIssueMessage';
 import { useHostNavigate, useHostNotice, useHostSeam } from '../../../../lib/host/host-seam';
 import { searchHref } from '../../../../lib/host/search';
 import { invalidateNavCounts } from '../../../../lib/query/navCounts';
 import {
+  type ActorListItem,
   type MilestoneDto,
   type TaskDto,
   type TaskPriority,
@@ -33,7 +33,6 @@ export interface UseTaskRequestConversionArgs {
   currentRole: string | null;
   defaultAnalyticsAreaId?: string | null;
   defaultAnalyticsAreaResolved?: boolean;
-  assignableActors?: readonly WorkspaceActor[];
 }
 
 export type AnalyticsAreaSelection =
@@ -44,6 +43,11 @@ export type AnalyticsAreaSelection =
       reason: 'source-unavailable' | 'selection-unavailable';
       unavailableId: string;
     };
+
+type AssigneeCandidates =
+  | { kind: 'loading' }
+  | { kind: 'error'; retry: () => void; retrying: boolean }
+  | { kind: 'ready'; actors: ActorListItem[] };
 
 export const TASK_PRIORITIES: readonly TaskPriority[] = taskPrioritySchema.options;
 
@@ -65,6 +69,7 @@ export interface UseTaskRequestConversionResult {
   setAssigneeId: (value: string) => void;
   /** The server's reason for rejecting the chosen assignee (ineligible for this Managed System); null otherwise. */
   assigneeError: string | null;
+  assigneeCandidates: AssigneeCandidates;
   /** Held assignee id is no longer present in the current filtered assignable list. */
   assigneeSelectionUnavailable?: boolean;
   dueDate: string;
@@ -97,7 +102,6 @@ export function useTaskRequestConversion({
   currentRole,
   defaultAnalyticsAreaId = null,
   defaultAnalyticsAreaResolved = true,
-  assignableActors,
 }: UseTaskRequestConversionArgs): UseTaskRequestConversionResult {
   const queryClient = useQueryClient();
   const navigate = useHostNavigate();
@@ -159,6 +163,24 @@ export function useTaskRequestConversion({
     staleTime: 60 * 1000,
   });
   const canManage = currentRole === 'admin' || manageCheck.data?.state === 'approved';
+
+  // The host clears the feature QueryClient on session changes. Keep these reads scoped to the target.
+  const candidatesQuery = useQuery({
+    queryKey: ['task-assignee-candidates', item.workspace_id, item.primary_managed_system_id],
+    queryFn: ({ signal }) => listTaskAssigneeCandidates(item.primary_managed_system_id, signal),
+    enabled: convertOpen && canManage && responsibilityMode === 'actor',
+    retry: false,
+  });
+  let assigneeCandidates: AssigneeCandidates = { kind: 'loading' };
+  if (candidatesQuery.isError) {
+    assigneeCandidates = {
+      kind: 'error',
+      retry: () => { void candidatesQuery.refetch(); },
+      retrying: candidatesQuery.isFetching,
+    };
+  } else if (candidatesQuery.isSuccess) {
+    assigneeCandidates = { kind: 'ready', actors: candidatesQuery.data };
+  }
 
   const analyticsAreasQuery = useQuery({
     ...analyticsAreasCatalogQuery(item.primary_managed_system_id),
@@ -366,8 +388,11 @@ export function useTaskRequestConversion({
   const assigneeSelectionUnavailable =
     responsibilityMode === 'actor' &&
     convertAssigneeId.trim() !== '' &&
-    assignableActors !== undefined &&
-    !assignableActors.some((actor) => actor.id === convertAssigneeId);
+    assigneeCandidates.kind === 'ready' &&
+    !assigneeCandidates.actors.some((actor) => actor.id === convertAssigneeId);
+  const assigneeReady =
+    responsibilityMode !== 'actor' ||
+    (assigneeCandidates.kind === 'ready' && convertAssigneeId.trim() !== '' && !assigneeSelectionUnavailable);
 
   function submit(event: React.FormEvent<HTMLFormElement>): void {
     event.preventDefault();
@@ -380,7 +405,7 @@ export function useTaskRequestConversion({
       return;
     }
     if (analyticsAreaSelection.kind === 'unresolved' || selectedAnalyticsAreaUnavailable) return;
-    if (assigneeSelectionUnavailable) return;
+    if (!assigneeReady) return;
     const titleResult = convertTaskRequestRequestSchema.shape.title.safeParse(convertTitle);
     if (!titleResult.success) {
       const issue = titleResult.error.issues[0];
@@ -421,6 +446,7 @@ export function useTaskRequestConversion({
       setAssigneeError(null);
     },
     assigneeError,
+    assigneeCandidates,
     assigneeSelectionUnavailable,
     dueDate: convertDueDate,
     setDueDate: setConvertDueDate,
@@ -449,8 +475,7 @@ export function useTaskRequestConversion({
     canSubmit:
       canConvertTaskRequest(item.status) &&
       canManage &&
-      (responsibilityMode !== 'actor' || convertAssigneeId.trim() !== '') &&
-      !assigneeSelectionUnavailable &&
+      assigneeReady &&
       (responsibilityMode !== 'team' || teamId.trim() !== '') &&
       analyticsAreaChoiceInitialized &&
       analyticsAreaSelection.kind !== 'unresolved' &&

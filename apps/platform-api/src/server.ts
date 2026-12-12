@@ -183,7 +183,7 @@ import {
   surveysRoutes,
 } from './modules/surveys/index.js';
 import { createTaskRequestsService, taskRequestsRoutes } from './modules/task-requests/index.js';
-import { createTasksService, taskRecoveryProjection, tasksRoutes } from './modules/tasks/index.js';
+import { createTaskAssigneeCandidatesReader, createTasksService, taskRecoveryProjection, tasksRoutes } from './modules/tasks/index.js';
 import { createVocClustersService, vocClustersRoutes } from './modules/voc-clusters/index.js';
 import { createEmbeddingProvider, isEmbeddingEnabled } from './modules/voc/embedding/factory.js';
 import type { EmbeddingProvider } from './modules/voc/embedding/port.js';
@@ -629,6 +629,7 @@ export async function buildServer(opts: BuildServerOptions): Promise<FastifyInst
   // available.
   await app.register(listActorsRoutes, {
     db: dbHandle.db,
+    readTaskAssignees: createTaskAssigneeCandidatesReader(dbHandle.db, checkService),
     sessionService,
     workspaceId,
   });

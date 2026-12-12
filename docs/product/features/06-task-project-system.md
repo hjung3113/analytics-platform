@@ -201,6 +201,10 @@ Side effects are atomic:
 - audit task_created_from_request
 ```
 
+The conversion form loads eligible assignees for the Task Request's Primary
+Managed System. If the lookup fails, the assignee field shows the failure and
+offers a retry. Conversion checks any explicit assignee again when saving.
+
 The conversion form inherits the source Finding's Analytics Area only when the
 Area is active and present in the form's options. If it is archived or
 unavailable, show an unresolved `Analytics Area 선택 필요` value and a Korean

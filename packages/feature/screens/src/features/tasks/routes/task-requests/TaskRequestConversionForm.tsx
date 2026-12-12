@@ -1,8 +1,6 @@
 import { TASK_PRIORITY_LABELS } from '../../../../lib/copy/enum-labels';
 import { TASK_REQUEST_COPY } from '../../../../lib/copy/task-requests';
 import { MILESTONE_LABEL, RESPONSIBILITY_COPY, TASK_MILESTONE_COPY } from '../../../../lib/copy/tasks';
-import { filterEligibleResponsibilityActors } from '../../../../lib/cross-system/eligibleResponsibilityActors';
-import type { WorkspaceActor } from '../../../../lib/cross-system/useWorkspaceActors';
 import { shortId } from '../../../../lib/identity';
 import type { TaskPriority } from '@ap/feature-shared';
 import {
@@ -40,22 +38,17 @@ export function TaskRequestConversionForm({
   conversion,
   teamCandidates,
   names,
-  eligibleActors,
 }: {
   conversion: UseTaskRequestConversionResult;
   /** Team ids already known in context (Managed System defaults, queue teams). */
   teamCandidates: readonly string[];
   names: NameMaps;
-  eligibleActors: readonly WorkspaceActor[];
 }) {
   const ime = useImeEnterGuard();
   React.useEffect(() => {
     conversion.titleInputRef.current?.focus();
   }, [conversion.titleInputRef]);
-  const assignableActors = React.useMemo(
-    () => filterEligibleResponsibilityActors(eligibleActors),
-    [eligibleActors],
-  );
+  const { assigneeCandidates } = conversion;
   const candidateTeamIds = [
     ...new Set([...teamCandidates, ...(conversion.teamId ? [conversion.teamId] : [])]),
   ];
@@ -163,7 +156,18 @@ export function TaskRequestConversionForm({
         {conversion.responsibilityMode === 'automatic' && (
           <p className="text-xs text-text-muted">{TASK_REQUEST_COPY.automaticNote}</p>
         )}
-        {conversion.responsibilityMode === 'actor' && (
+        {conversion.responsibilityMode === 'actor' && assigneeCandidates.kind === 'loading' && (
+          <output className="text-xs text-text-muted">{TASK_REQUEST_COPY.assigneesLoading}</output>
+        )}
+        {conversion.responsibilityMode === 'actor' && assigneeCandidates.kind === 'error' && (
+          <div className="flex items-center gap-2">
+            <p role="alert" className="text-xs text-accent-danger">{TASK_REQUEST_COPY.assigneesLoadFailed}</p>
+            <Button type="button" size="sm" onClick={assigneeCandidates.retry} loading={assigneeCandidates.retrying}>
+              {TASK_REQUEST_COPY.retry}
+            </Button>
+          </div>
+        )}
+        {conversion.responsibilityMode === 'actor' && assigneeCandidates.kind === 'ready' && (
           <Select
             value={conversion.assigneeId || NO_SELECTION}
             onValueChange={(value) => conversion.setAssigneeId(value === NO_SELECTION ? '' : value)}
@@ -173,7 +177,7 @@ export function TaskRequestConversionForm({
             </SelectTrigger>
             <SelectContent>
               <SelectItem value={NO_SELECTION}>{RESPONSIBILITY_COPY.selectActor}</SelectItem>
-              {assignableActors.map((actor) => (
+              {assigneeCandidates.actors.map((actor) => (
                 <SelectItem key={actor.id} value={actor.id}>
                   {actor.display_name}
                 </SelectItem>

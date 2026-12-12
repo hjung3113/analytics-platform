@@ -78,7 +78,7 @@ export async function checkFindingRead(
 }
 
 export async function checkFindingManage(
-  checkService: CheckService,
+  checkService: Pick<CheckService, 'checkCapability'>,
   actor: FindingAuthorizationActor,
   managedSystemId: string,
   policy: FindingPointAuthorizationPolicy,

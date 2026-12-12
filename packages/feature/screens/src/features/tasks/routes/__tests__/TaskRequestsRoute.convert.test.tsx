@@ -21,12 +21,12 @@ import { useLayoutEffect, useSyncExternalStore } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 async function chooseOption(label: string, optionName: string): Promise<void> {
-  fireEvent.click(screen.getByRole('combobox', { name: label }));
+  fireEvent.click(await screen.findByRole('combobox', { name: label }));
   fireEvent.click(await screen.findByRole('option', { name: optionName }));
 }
 
 async function readOptions(label: string): Promise<HTMLElement[]> {
-  fireEvent.click(screen.getByRole('combobox', { name: label }));
+  fireEvent.click(await screen.findByRole('combobox', { name: label }));
   return screen.findAllByRole('option');
 }
 
@@ -35,7 +35,7 @@ const api = vi.hoisted(() => ({
   convertTaskRequest: vi.fn(),
   fetchAnalyticsAreas: vi.fn(),
   useFindingDetail: vi.fn(),
-  // Options the conversion pickers read through useWorkspaceActors.
+  // Workspace directory fixtures, also used by scoped responses unless overridden.
   workspaceActors: [] as Array<{
     id: string;
     display_name: string;
@@ -185,9 +185,7 @@ vi.mock('../../../../lib/api/registry-reads', async (importOriginal) => ({
     items: [{ id: taskRequest.primary_managed_system_id, name: 'Billing Ops' }],
   })),
 }));
-// The conversion pickers and the reviewer filter read their candidate actors
-// through useWorkspaceActors; mocking it keeps the suite's "no API mutation"
-// assertions free of candidate reads.
+// The reviewer filter still reads the workspace directory.
 vi.mock('../../../../lib/cross-system/useWorkspaceActors', () => ({
   useWorkspaceActors: () => ({ actors: api.workspaceActors }),
 }));
@@ -232,6 +230,17 @@ vi.mock('../../../../lib/api/tasks', async (importOriginal) => ({
     barrel.linkExistingTask(...args),
   listTasks: (...args: Parameters<typeof barrel.listTasks>) => barrel.listTasks(...args),
 }));
+const candidateRead = vi.hoisted(() => vi.fn());
+vi.mock('../../../../lib/api/client', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../../lib/api/client')>();
+  return {
+    ...actual,
+    apiRequest: (...args: Parameters<typeof actual.apiRequest>) =>
+      args[1].startsWith('/actors?workspace=current&taskAssigneeManagedSystemId=')
+        ? candidateRead(...args)
+        : actual.apiRequest(...args),
+  };
+});
 vi.mock('../../../../lib/api/actors', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../../lib/api/actors')>()),
   resolveActors: (...args: Parameters<typeof barrel.resolveActors>) =>
@@ -275,6 +284,8 @@ beforeEach(() => {
     isError: false,
   });
   api.workspaceActors = [];
+  candidateRead.mockReset();
+  candidateRead.mockImplementation(async () => ({ data: { actors: api.workspaceActors } }));
   vi.mocked(listMilestones).mockReset();
   toast.success.mockReset();
   vi.mocked(listMilestones).mockImplementation(async (options) => ({
@@ -1107,14 +1118,16 @@ it('names a default team candidate absent from every queue row', async () => {
   }
 });
 
-it('filters user-level and system audit actors out of the conversion assignee picker', async () => {
+it('uses the scoped response instead of the workspace directory for conversion assignees', async () => {
   api.workspaceActors = [
     { id: '60000000-0000-4000-8000-000000000011', display_name: '운영 관리자', email: 'admin@example.test', role_level: 'admin', actor_type: 'internal_member' },
     { id: '60000000-0000-4000-8000-000000000012', display_name: '담당 개발자', email: 'dev@example.test', role_level: 'developer', actor_type: 'internal_member' },
     { id: '60000000-0000-4000-8000-000000000013', display_name: '일반 사용자', email: 'user@example.test', role_level: 'user', actor_type: 'internal_member' },
     { id: '60000000-0000-4000-8000-000000000014', display_name: '시스템 감사 계정', email: 'system@platform.local', role_level: 'admin', actor_type: 'internal_member' },
     { id: '60000000-0000-4000-8000-000000000015', display_name: '배치 시스템', email: 'batch@example.test', role_level: 'admin', actor_type: 'system' },
+    { id: '60000000-0000-4000-8000-000000000016', display_name: '다른 시스템 개발자', email: 'other@example.test', role_level: 'developer', actor_type: 'internal_member' },
   ];
+  candidateRead.mockResolvedValue({ data: { actors: api.workspaceActors.slice(0, 2) } });
   await openConvertForm();
   await chooseOption('담당자', '사용자 지정');
   const options = (await readOptions('담당 사용자')).map((option) => option.textContent?.trim());
@@ -1132,11 +1145,8 @@ it('blocks conversion when a selected assignee drops out of the assignable list 
   await chooseOption('담당자', '사용자 지정');
   await chooseOption('담당 사용자', '담당 개발자');
 
-  // Refresh demotes the selected actor out of the assignable list.
-  api.workspaceActors = [
-    { id: adminId, display_name: '운영 관리자', email: 'admin@example.test', role_level: 'admin', actor_type: 'internal_member' },
-    { id: devId, display_name: '담당 개발자', email: 'dev@example.test', role_level: 'user', actor_type: 'internal_member' },
-  ];
+  // The target system's refreshed candidate response omits the selected developer.
+  candidateRead.mockResolvedValue({ data: { actors: api.workspaceActors.filter((actor) => actor.id !== devId) } });
   await queryClient.invalidateQueries();
 
   const submitBtn = screen.getByTestId('task-request-convert-submit');
@@ -1167,4 +1177,32 @@ it('blocks conversion when a selected assignee drops out of the assignable list 
     expect.objectContaining({ assignee_actor_id: adminId }),
     expect.any(String),
   );
+});
+
+it('reports a failed system-scoped assignee lookup and retries it in the conversion form', async () => {
+  const candidatePath = `/actors?workspace=current&taskAssigneeManagedSystemId=${taskRequest.primary_managed_system_id}`;
+  const actor = {
+    id: '60000000-0000-4000-8000-000000000019',
+    display_name: '전환 가능 담당자',
+    email: 'assignable@example.test',
+    role_level: 'developer',
+    actor_type: 'internal_member',
+  };
+  const read = vi.fn()
+    .mockRejectedValueOnce(new Error('Synthetic candidate read failed'))
+    .mockResolvedValue({ data: { actors: [actor] } });
+  candidateRead.mockImplementation(read);
+  await openConvertForm();
+  await chooseOption('담당자', '사용자 지정');
+
+  expect(await screen.findByText('담당자 후보를 불러오지 못했습니다.')).toBeInTheDocument();
+  expect(screen.queryByRole('combobox', { name: '담당 사용자' })).not.toBeInTheDocument();
+  expect(screen.getByTestId('task-request-convert-submit')).toBeDisabled();
+  fireEvent.click(screen.getByRole('button', { name: '다시 시도' }));
+  fireEvent.click(await screen.findByRole('combobox', { name: '담당 사용자' }));
+  expect(await screen.findByRole('option', { name: actor.display_name })).toBeInTheDocument();
+  expect(read.mock.calls.map(([method, path]) => [method, path])).toEqual([
+    ['GET', candidatePath],
+    ['GET', candidatePath],
+  ]);
 });
