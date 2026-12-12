@@ -6,6 +6,7 @@ type Box = { x: number; y: number; width: number; height: number };
 
 const BOX_TOLERANCE_PX = 1;
 const SPINNER_SIZE_PX = 16;
+const BUSY_OBSERVE_TIMEOUT_MS = 5_000;
 
 function expectSameBox(before: Box, after: Box, label: string) {
   expect(Math.abs(after.x - before.x), `${label} x`).toBeLessThanOrEqual(BOX_TOLERANCE_PX);
@@ -52,6 +53,13 @@ async function expectCenteredSpinner(button: Locator, buttonBox: Box, label: str
   expect(Math.abs(cssSize.height - SPINNER_SIZE_PX), `${label} spinner css height`).toBeLessThanOrEqual(BOX_TOLERANCE_PX);
 }
 
+async function waitForDialogAnimations(dialog: Locator): Promise<void> {
+  // Wait for the dialog's own opening animations (e.g. zoom-in-95), not descendant infinite animations.
+  await dialog.evaluate(async el => {
+    await Promise.allSettled(el.getAnimations().map(a => a.finished));
+  });
+}
+
 async function openButtonLoadingFixture(page: Page) {
   await signInAs(page, 'engineer');
   await page.goto('/bravo/metric-catalog?v=1&scopeId=MEM');
@@ -61,6 +69,7 @@ async function openButtonLoadingFixture(page: Page) {
   await expect(dialog.getByTestId('label-button')).toBeVisible();
   // Wait after fixture text mounts so subset webfonts finish loading before measuring boxes.
   await page.evaluate(async () => { await document.fonts.ready; });
+  await waitForDialogAnimations(dialog);
   return dialog;
 }
 
@@ -318,6 +327,7 @@ test.describe('Button loading layout stability (#4065)', () => {
     const cancelBtn = dialog.getByRole('button', { name: '취소', exact: true }).last();
     await expect(applyBtn).toBeEnabled();
     await page.evaluate(async () => { await document.fonts.ready; });
+    await waitForDialogAnimations(dialog);
 
     const process = dialog.getByRole('button', { name: /^공정 / });
     if (await process.getAttribute('aria-expanded') !== 'true') await process.click();
@@ -327,31 +337,61 @@ test.describe('Button loading layout stability (#4065)', () => {
     const idleApply = (await applyBtn.boundingBox())!;
     const idleCancel = (await cancelBtn.boundingBox())!;
 
-    // Capture exact bounding boxes the instant aria-busy="true" commits during the 120ms settle interval.
-    const observeBusy = dialog.evaluate(dialogEl => new Promise<{ apply: Box; cancel: Box }>((resolve, reject) => {
+    // Install the observer before clicking so it cannot miss the 120ms busy interval.
+    const busyObserver = await dialog.evaluateHandle((dialogEl, timeoutMs) => {
       const buttons = [...dialogEl.querySelectorAll('button')];
       const applyEl = buttons.find(b => b.textContent?.includes('조건 적용'));
       const cancelEl = [...buttons].reverse().find(b => b.textContent?.trim() === '취소');
       if (!applyEl || !cancelEl) {
-        reject(new Error('Apply/Cancel buttons not found'));
-        return;
+        throw new Error('Apply/Cancel buttons not found');
       }
       const read = (el: Element): Box => {
         const r = el.getBoundingClientRect();
         return { x: r.x, y: r.y, width: r.width, height: r.height };
       };
-      const timer = setTimeout(() => { observer.disconnect(); reject(new Error('Timed out waiting for aria-busy')); }, 5000);
+      let captured: { apply: Box; cancel: Box } | null = null;
+      let onCapture: ((boxes: { apply: Box; cancel: Box }) => void) | null = null;
       const observer = new MutationObserver(() => {
         if (applyEl.getAttribute('aria-busy') === 'true') {
-          clearTimeout(timer);
           observer.disconnect();
-          resolve({ apply: read(applyEl), cancel: read(cancelEl) });
+          captured = { apply: read(applyEl), cancel: read(cancelEl) };
+          onCapture?.(captured);
         }
       });
       observer.observe(applyEl, { attributes: true, attributeFilter: ['aria-busy'] });
-    }));
+      return {
+        wait: () => {
+          if (captured) return Promise.resolve(captured);
+          return new Promise<{ apply: Box; cancel: Box }>((resolve, reject) => {
+            const timer = setTimeout(() => {
+              observer.disconnect();
+              onCapture = null;
+              reject(new Error('Timed out waiting for aria-busy'));
+            }, timeoutMs);
+            onCapture = boxes => {
+              clearTimeout(timer);
+              onCapture = null;
+              resolve(boxes);
+            };
+          });
+        },
+        disconnect: () => {
+          observer.disconnect();
+          onCapture = null;
+        },
+      };
+    }, BUSY_OBSERVE_TIMEOUT_MS);
 
-    const [busy] = await Promise.all([observeBusy, processAll.click()]);
+    let busy: { apply: Box; cancel: Box };
+    try {
+      await processAll.click();
+      busy = await busyObserver.evaluate(obs => obs.wait());
+    } finally {
+      if (!page.isClosed()) {
+        await busyObserver.evaluate(obs => obs.disconnect());
+      }
+      await busyObserver.dispose();
+    }
     expectSameBox(idleApply, busy.apply, 'FacetedSetDialog Apply while recomputing');
     expectSameBox(idleCancel, busy.cancel, 'FacetedSetDialog Cancel while recomputing');
 
