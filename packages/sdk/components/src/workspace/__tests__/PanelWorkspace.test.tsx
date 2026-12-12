@@ -193,6 +193,35 @@ beforeEach(() => {
 afterEach(() => { dockProps.inspectFloating = undefined; cleanup(); vi.useRealTimers(); configure({ asyncUtilTimeout: 1000 }); vi.unstubAllGlobals(); window.history.replaceState(null, '', '/'); });
 
 describe('PanelWorkspace: remount 0, query 0', () => {
+  it('follows the new default on an untouched workspace without replacing retained panels', async () => {
+    const app = mountWorkspace({ defaultLayoutRevision: 'normal' });
+    await ready();
+    const queryCount = menuQuery.mock.calls.length;
+    const before = groups();
+    const root = screen.getByRole('region', { name: '작업 영역 패널' });
+    app.rerender(shell(<PanelWorkspace {...BASE} defaultLayoutRevision="linked" initialPreset="focus" />));
+    await waitFor(() => expect(groups()).toEqual([['trend'], ['detail', 'kpi', 'selector']]));
+    expect(screen.getByRole('region', { name: '작업 영역 패널' })).toBe(root);
+    expect(mounts).toEqual({ trend: 1, selector: 1, detail: 1, kpi: 1 });
+    expect(menuQuery.mock.calls).toHaveLength(queryCount);
+    app.rerender(shell(<PanelWorkspace {...BASE} defaultLayoutRevision="normal" />));
+    await waitFor(() => expect(groups()).toEqual(before));
+    expect(mounts).toEqual({ trend: 1, selector: 1, detail: 1, kpi: 1 });
+    expect(written()).toEqual([]);
+  });
+
+  it.each(['during the opening', 'before the opening'])('keeps a layout arranged %s and gives new answers their own groups', async when => {
+    if (when === 'before the opening') save({ preset: 'focus' });
+    const app = mountWorkspace({ defaultLayoutRevision: 'normal' });
+    await ready();
+    if (when === 'during the opening') await choose('집중');
+    const preset = { ...PRESETS[0]!, layout: group(['trend', 'selector', 'detail', 'kpi', 'answer1', 'answer2']) };
+    const answers = ['answer1', 'answer2'].map(id => ({ id, title: { ko: id, en: id }, placement: { row: 'answers' }, render: () => <Probe id={id} /> }));
+    app.rerender(shell(<PanelWorkspace {...BASE} defaultLayoutRevision="linked" panels={[...PANELS, ...answers]} presets={[preset]} />));
+    await waitFor(() => expect(groups()).toEqual([['trend'], ['detail', 'kpi', 'selector'], ['answer1'], ['answer2']]));
+    expect(mounts).toMatchObject({ trend: 1, selector: 1, detail: 1, kpi: 1 });
+  });
+
   it('renders the initial preset', async () => {
     mountWorkspace();
     await ready();

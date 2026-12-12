@@ -11,6 +11,7 @@ import { htmStatusText, htmStatusView } from '../../shared/htm';
 import { typeForTrend } from '../../shared/hierarchy';
 import type { HwTimeFilter } from '../../shared/useHwTimeFilter';
 import { RunPanel } from './RunPanel';
+import type { MotionRangeLink } from './motionRangeSelection';
 import { EmptyPanelNotice, FilteredPanelNotice, PanelNotice, filterExclusion } from './PanelNotice';
 
 type MotionRow = HwTimeMotionStats['rows'][number];
@@ -53,8 +54,8 @@ export function MotionTablePanel({ moduleId, filter }: { moduleId: string; filte
   return <QueryView query={query}>{data => <MotionTable data={data} filter={filter} moduleId={moduleId} motionId={null}
     onMotion={motion => setPage({ drillMotion: motion, trend: null, focus: null })} />}</QueryView>;
 }
-export function RunQueryPanel({ kind, target, filter, verdict, date, equipmentSelectionInstanceId }: {
-  kind: 'trend' | 'scatter'; target: string; filter: HwTimeFilter; verdict?: HtmStatus | null; date?: string | null; equipmentSelectionInstanceId?: string;
+export function RunQueryPanel({ kind, target, filter, verdict, date, equipmentSelectionInstanceId, motionLink }: {
+  kind: 'trend' | 'scatter'; target: string; filter: HwTimeFilter; verdict?: HtmStatus | null; date?: string | null; equipmentSelectionInstanceId?: string; motionLink?: MotionRangeLink;
 }) {
   const { tx } = useI18n();
   const [moduleId, motionId] = target.split('/');
@@ -71,7 +72,7 @@ export function RunQueryPanel({ kind, target, filter, verdict, date, equipmentSe
   if (!type) return <PanelNotice title={tx(P.noTarget)} />;
   return <>{exclusion && <FilteredPanelNotice exclusions={exclusion} />}<div hidden={hidden} className={hidden ? 'hidden' : 'flex h-full min-h-0 flex-col'}>
     <QueryView fill query={query}>{(data, _response, { stale }) => <RunPanel key={`${target}/${query.completedAt}`} kind={kind} data={data} moduleId={moduleId!} motionId={motionId!} motions={checks.motions} date={kind === 'trend' ? date : undefined}
-      analysisSelectionOutput={kind === 'trend' ? trendOutput : undefined} equipmentSelectionOutput={equipmentOutput} selectionDisabled={stale} />}</QueryView>
+      analysisSelectionOutput={kind === 'trend' ? trendOutput : undefined} equipmentSelectionOutput={equipmentOutput} selectionDisabled={stale} motionLink={motionLink} />}</QueryView>
   </div></>;
 }
 

@@ -1191,6 +1191,40 @@
     "mergeTimeDomain": true
   },
   {
+    "id": "hwTime.motionDays",
+    "menuId": "hw-time",
+    "paramKeys": [
+      "moduleType",
+      "drillModule",
+      "drillMotion",
+      "verdict",
+      "date"
+    ],
+    "permission": "analytics:view",
+    "requiresScope": true,
+    "context": {
+      "time": "apply",
+      "roomNames": "apply",
+      "line": "apply",
+      "prcGroup": "apply",
+      "condition": "apply",
+      "selection": "apply"
+    },
+    "requiredAnyContext": [
+      "roomNames",
+      "line",
+      "prcGroup",
+      "condition",
+      "selection"
+    ],
+    "kinds": [
+      "collection",
+      "processing_delay",
+      "coverage"
+    ],
+    "mergeTimeDomain": true
+  },
+  {
     "id": "hwTime.motionStats",
     "menuId": "hw-time",
     "paramKeys": [

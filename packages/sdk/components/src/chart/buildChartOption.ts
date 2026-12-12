@@ -69,6 +69,11 @@ export function buildHistogramOption({ spec, bins, rows, countLabel, selectedKey
   for (const value of referenceValues(references, 'x', { bandExtent: 'optional' })) { min = Math.min(min, value); max = Math.max(max, value); }
   const yReferences = referenceValues(references, 'y', { bandExtent: 'required' });
   const bands = referenceBandData(theme, references);
+  const fixedMax = spec.yMax !== undefined && Number.isFinite(spec.yMax) && spec.yMax > 0
+    ? Math.max(spec.yMax, ...bins.map(bin => bin.count), ...yReferences) : undefined;
+  const continuity = spec.markContinuity;
+  const lines = referenceLineOption(theme, references, { histogramMidpoint: min / 2 + max / 2 });
+  const automaticMax = yReferences.length ? (extent: { max: number }) => Math.max(extent.max, ...yReferences) : undefined;
   const statusPeaks: number[] = [];
   for (const [i, bin] of bins.entries()) {
     const status = itemAt(rows, i).status;
@@ -80,6 +85,7 @@ export function buildHistogramOption({ spec, bins, rows, countLabel, selectedKey
     } else statusPeaks.push(i);
   }
   return {
+    ...(continuity ? { dataZoom: [] } : {}),
     grid: { top: 32, bottom: 56, left: 40, right: 40, outerBoundsMode: 'same', outerBoundsContain: 'axisLabel' },
     tooltip: kindItemTooltip<{ dataIndex: number; seriesIndex?: number }>(p => {
       if (p.seriesIndex !== undefined && p.seriesIndex !== 0) return undefined;
@@ -87,13 +93,14 @@ export function buildHistogramOption({ spec, bins, rows, countLabel, selectedKey
       if (!row) return undefined;
       return [`${row.label} ${spec.xUnit}`, `${countLabel}: ${row.value}`, percent(row.share ?? 0), row.status ? statusText(row.status) : undefined];
     }),
-    xAxis: { type: 'value', min, max, name: `${spec.xLabel} (${spec.xUnit})`, nameLocation: 'middle', nameGap: 32,
+    xAxis: { type: 'value', min, max, ...(continuity ? { animation: false } : {}), name: `${spec.xLabel} (${spec.xUnit})`, nameLocation: 'middle', nameGap: 32,
       splitNumber: DEFAULT_TICKS, axisLine: theme.axisLine, axisLabel: { ...theme.axisLabel, hideOverlap: true }, splitLine: { show: false } },
     yAxis: { type: 'value', min: Math.min(0, ...yReferences),
-      ...(yReferences.length ? { max: (extent: { max: number }) => Math.max(extent.max, ...yReferences) } : {}),
+            ...(fixedMax !== undefined || automaticMax ? { max: fixedMax ?? automaticMax } : {}),
+      ...(continuity ? { animation: false } : {}),
       minInterval: 1, name: countLabel, axisLine: theme.axisLine, axisLabel: valueAxisLabel(theme.axisLabel), splitLine: theme.splitLine },
     series: [
-      { type: 'custom', clip: true, emphasis: { disabled: true }, encode: { x: [0, 1], y: 2 },
+      { type: 'custom', ...(continuity ? { id: 'histogram-bins' } : {}), clip: true, emphasis: { disabled: true }, encode: { x: [0, 1], y: 2 },
         renderItem: (params: { dataIndex: number }, api: { value: (dimension: number) => unknown; coord: (point: unknown[]) => number[]; visual: (key: string) => string }) => {
           const [left, top] = api.coord([api.value(0), api.value(2)]);
           const [right, baseline] = api.coord([api.value(1), 0]);
@@ -101,17 +108,18 @@ export function buildHistogramOption({ spec, bins, rows, countLabel, selectedKey
           const width = Math.max(0, (right ?? NaN) - (left ?? NaN));
           const height = Math.max(0, (baseline ?? NaN) - (top ?? NaN));
           return { type: 'rect', shape: { x: left, y: top, width, height },
+            ...(continuity ? { transition: ['shape'] } : {}),
             style: { fill: api.visual('color'), ...(selected ? { stroke: token('chart-selection-outline'), lineWidth: selectionRing(selected) } : {}) } };
         },
-        data: bins.map((bin, i) => ({ value: [bin.start, bin.end, bin.count], itemStyle: { color: itemAt(rows, i).status ? statusColor(itemAt(rows, i).status!) : token('chart-series-1') } })),
-        markLine: referenceLineOption(theme, references, { histogramMidpoint: min / 2 + max / 2 }),
+        data: bins.map((bin, i) => ({ ...(continuity ? { id: itemAt(rows, i).key } : {}), value: [bin.start, bin.end, bin.count], itemStyle: { color: itemAt(rows, i).status ? statusColor(itemAt(rows, i).status!) : token('chart-series-1') } })),
+        ...(!continuity || lines.data?.length ? { markLine: lines } : {}),
         ...(bands.length ? { markArea: { silent: true, data: bands } } : {}),
       },
-      { type: 'scatter', silent: true, tooltip: { show: false }, symbolSize: 0, z: 3,
+      ...(!continuity || statusPeaks.length ? [{ type: 'scatter', ...(continuity ? { id: 'histogram-status' } : {}), silent: true, tooltip: { show: false }, symbolSize: 0, z: 3,
         data: statusPeaks.map(i => {
           const bin = itemAt(bins, i);
           return { value: [bin.start + (bin.end - bin.start) / 2, bin.count], label: { ...statusMarker(itemAt(rows, i).status!), position: 'top' } };
-        }) },
+        }) }] : []),
     ],
   };
 }
@@ -187,6 +195,8 @@ export type ChartOptionInput = {
   categoryOther?: { key: string; label: string; groupLabel: string };
   zoom: readonly [number, number];
   brushMode: boolean;
+  directRange?: boolean;
+  markContinuity?: boolean;
   selection: Selection | null;
   annotations: readonly { text: string; from: string; to: string }[];
   noteSpans: readonly { from: number; to: number }[];
@@ -727,7 +737,7 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
       : { type: 'category', data: categories, axisLine: theme.axisLine, axisTick: { alignWithLabel: true }, ...(other ? { axisLabel: { formatter: axisLabel } } : {}) },
     yAxis: horizontal ? { type: 'category', data: categories, inverse: true, axisLine: theme.axisLine, axisLabel: { interval: i.rowPitch !== undefined ? 0 : 'auto', ...(i.rowPitch !== undefined ? { width: rowAxisLabelWidth(pitchGutter), overflow: 'truncate', ellipsis: '…' } : {}), ...measuredAxisFont, ...horizontalAxisLabel, ...(groupLayout ? { width: groupLayout.axisWidth, overflow: 'truncate' } : {}) }, axisTick: { alignWithLabel: true } } : i.rightAxis ? [valueAxis, rightValueAxis(rightAxisName)] : valueAxis,
     // Row-pitch mode: the inner scroller is the only viewport. A dataZoom window on top would make the selection summary, Brush and export ambiguous (ADR-0079).
-    dataZoom: horizontal && i.rowPitch !== undefined ? [] : [{ type: 'inside', ...(horizontal ? { yAxisIndex: 0 } : { xAxisIndex: 0 }), ...(groups ? { filterMode: 'weakFilter' } : {}), start: i.zoom[0], end: i.zoom[1], zoomOnMouseWheel: 'shift', moveOnMouseMove: !i.brushMode }],
+    dataZoom: horizontal && i.rowPitch !== undefined ? [] : [{ type: 'inside', ...(horizontal ? { yAxisIndex: 0 } : { xAxisIndex: 0 }), ...(groups ? { filterMode: 'weakFilter' } : {}), start: i.zoom[0], end: i.zoom[1], zoomOnMouseWheel: 'shift', moveOnMouseMove: i.brushMode ? false : i.directRange ? 'shift' : true }],
     // A rowPitch chart is updated in place (`dataZoom: []` merges, #3669), and an update empties the series first, so its bars are drawn
     // again. With the 120 ms entry animation they would grow from zero on every selection, and a click or the second press of a
     // double-click on the bar misses until they are full again. Without it they stand at their place at once, as a rebuild drew them.
@@ -817,7 +827,12 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
             // The rich glyph identifies the rendered status even when category zoom filters and renumbers the rows.
             labelLayout: (p: { text: string; labelRect: LabelRect; rect: LabelRect }) => p.text.startsWith('{status|') ? {} : segmentLayout(p),
           } : {}),
-          data: xType === 'time' ? s.points.map(([x, y], index) => { const point = datum(x, y, index); return typeof point === 'object' && point !== null ? { ...point, value: [toMs(x), y] } : [toMs(x), y]; }) : s.points.map(([x, y], index) => datum(x, y, index)),
+          data: s.points.map(([x, y], index) => {
+            const point = datum(x, y, index);
+            if (xType === 'time') return typeof point === 'object' && point !== null ? { ...point, value: [toMs(x), y] } : [toMs(x), y];
+            if (i.markContinuity) return typeof point === 'object' && point !== null ? { ...point, id: x } : { id: x, value: point };
+            return point;
+          }),
         };
         // Transparent, silent, no emphasis and out of the axis tooltip (`tooltip.show === false`, ECharts 6): it only pushes the next piece to its lane start.
         const spacer = lanes && n > 0 ? [{

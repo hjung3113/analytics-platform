@@ -30,7 +30,7 @@ import { createPortal } from 'react-dom';
 import { useWorkspaceEdgeSlot, WorkspaceEdgeSlotBoundary } from './edgeSlot';
 import { readWorkspacePreference, scopedWorkspaceStorage, standaloneWorkspaceKeys, storedWorkspaceDeletesPanels, workspaceStorageKeys, type PanelWorkspaceStorage, type PreferenceWrite, type WorkspaceStorageTarget } from './state/storage';
 import { applyCommand } from './state/commands';
-import { normalizeWorkspace } from './state/read';
+import { readWorkspace, normalizeWorkspace } from './state/read';
 import { layoutForDisplay, type RowCaps } from './state/rows';
 import { applyWorkspaceCommands, openScope, reconcileWorkspaceDeclaration, settleOpeningRows, type LocalEdit } from './state/scope';
 import { useWorkspacePreference } from './useWorkspacePreference';
@@ -139,6 +139,8 @@ export type PanelWorkspaceProps = {
   panelSplits?: Readonly<Record<string, WorkspacePanelSplit>>;
   presets: readonly PanelWorkspacePreset[];
   initialPreset: string;
+  /** Reapply the declared default in place when this revision changes and the layout has no stored preference or local edit. */
+  defaultLayoutRevision?: string;
   /** Preset shown below `compactBelow` (in memory only). Without it the panels stack into one tab group (display only). */
   compactPreset?: string;
   /** Static identifier of this workspace within its menu (`^[a-z][a-z0-9._-]{0,63}$`): part of the local preference key. */
@@ -299,7 +301,7 @@ type WorkspacePersistence = {
   storage: WorkspaceStorageTarget;
 };
 
-function WorkspaceBody({ panels, panelSplits, presets: given, initialPreset, compactPreset, stackPreset, label, compactBelow = DEFAULT_COMPACT_BELOW, initialMode, revealRequest, removedPanels, toolbarActions, analysisPanelAddition, panelMenuItems, panelAddDrag, panelRecipe, edges = DEFAULT_EDGES, persistenceScope, keys, storage: storageTarget, dragScope, canHoldSelection }: PanelWorkspaceProps & WorkspacePersistence & { dragScope: object; canHoldSelection: boolean }) {
+function WorkspaceBody({ panels, panelSplits, presets: given, initialPreset, defaultLayoutRevision, compactPreset, stackPreset, label, compactBelow = DEFAULT_COMPACT_BELOW, initialMode, revealRequest, removedPanels, toolbarActions, analysisPanelAddition, panelMenuItems, panelAddDrag, panelRecipe, edges = DEFAULT_EDGES, persistenceScope, keys, storage: storageTarget, dragScope, canHoldSelection }: PanelWorkspaceProps & WorkspacePersistence & { dragScope: object; canHoldSelection: boolean }) {
   const readOnly = useReadOnlyPreviewTabs() !== null;
   const densePage = useCompactPageDensity();
   const { tx } = useI18n();
@@ -344,9 +346,10 @@ function WorkspaceBody({ panels, panelSplits, presets: given, initialPreset, com
     () => ({ state: session.opened.state, edit: null, caps: null }),
   );
   const { state: storedState, edit, caps } = local;
-  const panelIdentity = JSON.stringify([primaryId, spec.panelIds, initialPreset, initialMode, stackPreset, below, sharedRows, panelSplits,
+  const panelIdentity = JSON.stringify([primaryId, spec.panelIds, initialPreset, initialMode, stackPreset, defaultLayoutRevision, below, sharedRows, panelSplits,
     panels.map(panel => [panel.id, panel.minHeight, panel.minWidth, panel.preferredHeight]), presets.map(preset => [preset.id, preset.layout])]);
-  const [seenPanels, setSeenPanels] = useState({ identity: panelIdentity, ids: spec.panelIds });
+  const declaration = { identity: panelIdentity, ids: spec.panelIds, defaultLayoutRevision };
+  const [seenPanels, setSeenPanels] = useState(declaration);
   const removedSeq = validRemovedSeq(removedPanels);
   const [seenRemovedSeq, setSeenRemovedSeq] = useState<number | null>(() => removedSeq);
   // Width of the workspace: under `compactBelow` with a compact preset the arrangement is the preset's, in memory.
@@ -379,7 +382,7 @@ function WorkspaceBody({ panels, panelSplits, presets: given, initialPreset, com
     });
     setSession(next);
     setLocal({ state: next.opened.state, edit: null, caps: null });
-    setSeenPanels({ identity: panelIdentity, ids: spec.panelIds });
+    setSeenPanels(declaration);
     setSeenRemovedSeq(removedSeq);
     setCompactState(null);
     setMaximized(null);
@@ -387,7 +390,7 @@ function WorkspaceBody({ panels, panelSplits, presets: given, initialPreset, com
   } else if (removing || seenPanels.identity !== panelIdentity) {
     const declarationChanged = seenPanels.identity !== panelIdentity;
     if (removing) setSeenRemovedSeq(removedSeq);
-    if (declarationChanged) setSeenPanels({ identity: panelIdentity, ids: spec.panelIds });
+    if (declarationChanged) setSeenPanels(declaration);
     const deleteIds = removing && removedPanels
       ? [...new Set(removedPanels.ids)].filter(id => id !== primaryId && !spec.panelIds.includes(id))
       : [];
@@ -399,9 +402,16 @@ function WorkspaceBody({ panels, panelSplits, presets: given, initialPreset, com
     const afterDeletes = deleteCommand
       ? applyWorkspaceCommands({ state: storedState, caps }, [deleteCommand], ctx)
       : { state: storedState, caps };
-    const reconciled = declarationChanged
-      ? reconcileWorkspaceDeclaration(afterDeletes, ctx)
-      : afterDeletes;
+    const followDefault = defaultLayoutRevision !== undefined && defaultLayoutRevision !== seenPanels.defaultLayoutRevision
+      && !session.opened.hasStoredState && edit === null;
+    let reconciled = afterDeletes;
+    if (followDefault) {
+      const state = readWorkspace(null, spec, ctx);
+      reconciled = { state, caps: null };
+      setSession({ ...session, opened: { ...session.opened, state } });
+    } else if (declarationChanged) {
+      reconciled = reconcileWorkspaceDeclaration(afterDeletes, ctx);
+    }
     const deletedChange = afterDeletes.state !== storedState;
     const memoryDeleteWrite = deletedChange && (edit !== null || session.opened.hasStoredState);
     const pendingDeparture = session.departure && !session.departure.edit.consumed ? session.departure : null;

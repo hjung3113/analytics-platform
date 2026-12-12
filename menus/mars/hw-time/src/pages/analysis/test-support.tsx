@@ -98,6 +98,7 @@ const runFixture: HwTimeRuns = {
 };
 runFixture.daily = runFixture.points.map(point => ({ ...point, at: '2026-09-19T00:00:00' }));
 export const answer = (request: MenuQuery): ApiResponse<unknown> => {
+  if (request.endpoint === 'hwTime.motionDays') return { outcome: 'empty', data: null, assessments: [], trust: null, correlationId: 'overview-fixture' };
   const params = request.params as { moduleType: string };
   const data = request.endpoint === 'hwTime.hierarchy' ? fixtureHierarchy
     : request.endpoint === 'hwTime.matrix' ? fixtureMatrix(params.moduleType)

@@ -28,6 +28,7 @@ boxPlot은 원자료 대신 호출자가 계산한 통계를 받으며 min/max�
 - `ScatterSpec.selectedId`는 그려진 점을 선택한다. 클릭·초기화·Brush 뒤에는 ID나 전역 Context가 바뀔 때까지 차트 안 선택을 유지한다.
 - `BoxPlotSpec.selectedId`는 그려진 그룹을 선택한다. 클릭·초기화 뒤에는 ID나 전역 Context가 바뀔 때까지 차트 안 선택을 유지한다.
 - `ParetoSpec.selectedId`는 그려진 원본 항목을 선택한다. 클릭·초기화 뒤에는 ID나 전역 Context가 바뀔 때까지 차트 안 선택을 유지한다.
+- `HistogramSpec.yMax` fixes the count-axis maximum when the bins describe a subset of a common population. Set `markContinuity` with stable bin edges to animate counts between snapshots. A changed bin series or zoom policy uses the ordinary chart replacement rules.
 - `HistogramSpec.selectedBin`은 시작·끝이 모두 같은 bin을 선택한다. 이 prop을 주면 클릭·표 선택·초기화가 가능하며, 경계 값이나 전역 Context가 바뀔 때까지 차트 안 선택을 유지한다.
 
 네 선택 prop에서 `null`·그려지지 않은 값은 선택 없음이며, 생략하면 기존 동작을 유지한다.

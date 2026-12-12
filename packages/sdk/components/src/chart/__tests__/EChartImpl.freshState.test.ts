@@ -467,3 +467,13 @@ describe('Guards — pass without false fresh/rebuild triggers (E5, N1, C2 id:nu
     });
   });
 });
+
+it('enqueues one compatible continuity update without removing the retained series', () => {
+  const chart = createChart();
+  const first = baseOption({ dataZoom: [], series: [{ id: 's', type: 'bar', data: [{ id: 'a', value: 1 }] }] });
+  const next = { ...first, series: [{ id: 's', type: 'bar', data: [{ id: 'a', value: 2 }] }] };
+  applyOption(chart, null, first, defaultCtx());
+  const apply = vi.spyOn(chart, 'setOption');
+  applyOption(chart, { resolved: first, envKey: 'test' }, next, { ...defaultCtx(), markContinuity: true });
+  expect(apply).toHaveBeenCalledExactlyOnceWith(next, expect.objectContaining({ lazyUpdate: true }));
+});

@@ -9,9 +9,10 @@ const TWO_DAYS = '&from=2026-09-24T00:00:00&to=2026-09-26T00:00:00';
 const MOTION_ROW = 'PHOTO0103 · PM1';
 const workspace = (page: Page) => page.getByRole('region', { name: 'HW Time 분석 영역', exact: true });
 const panel = (page: Page, id: string) => workspace(page).locator(`[data-dock-panel="${id}"]`);
-// #2740 ②: «HTM 추세» opens in «나눠 보기» (one shared-axis tile per equipment); the overlaid chart is «겹쳐 보기».
+// The linked Motion drill starts in «겹쳐 보기». Other trend contexts retain their existing view.
 const defaultTrend = (page: Page) => panel(page, 'default-trend');
 const trendGrid = (page: Page) => defaultTrend(page).getByRole('grid');
+const showSplit = (page: Page) => defaultTrend(page).getByRole('radio', { name: '나눠 보기', exact: true }).click();
 const showOverlay = (page: Page) => defaultTrend(page).getByRole('radio', { name: '겹쳐 보기', exact: true }).click();
 const chartMore = (page: Page, id: string) => {
   const head = workspace(page).locator(`[data-dock-group-actions][data-dock-active="${id}"]`);
@@ -157,7 +158,7 @@ test.describe('HW Time narrow docked chart header', () => {
   test('keeps the tab title and controls apart with the panel settings drawer open', async ({ page }, testInfo) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await signInAs(page, 'engineer');
-    await page.goto(`${SCREEN}&roomNames=PHOTO&from=2026-09-24T09:00:00&to=2026-09-26T09:00:00&moduleType=PM&drillMotion=Pump&drillModule=PM1&pins=table&motionEquipment=PHOTO0103&motionEquipment=PHOTO0105`);
+    await page.goto(`${SCREEN}&roomNames=PHOTO&from=2026-09-24T09:00:00&to=2026-09-26T09:00:00&moduleType=PM&drillMotion=Pump&drillModule=PM1&trend=PM2/Pump&pins=table&motionEquipment=PHOTO0103&motionEquipment=PHOTO0105`);
     await workspace(page).getByRole('tab', { name: '원본 표', exact: true }).click();
     await workspace(page).getByRole('button', { name: '원본 표 동작', exact: true }).click();
     await page.getByRole('menuitem', { name: '패널 설정', exact: true }).click();
@@ -314,7 +315,8 @@ test.describe('분석 선택 메뉴 간 링크 (#2735)', () => {
     await showOverlay(page);
     const trend = defaultTrend(page).getByRole('region', { name: '추세', exact: true });
     await expect(trend.getByRole('img', { name: /^추세:/ })).toBeVisible();
-    await trend.getByRole('button', { name: '구간 선택', exact: true }).press('Enter');
+    await trend.getByRole('button', { name: '추세 더보기', exact: true }).press('Enter');
+    await page.getByRole('dialog', { name: '추세 더보기 메뉴', exact: true }).getByRole('button', { name: '구간 선택', exact: true }).press('Enter');
     const rangeForm = page.getByRole('dialog', { name: '시작과 끝으로 구간 선택', exact: true });
     await rangeForm.getByRole('combobox', { name: '구간 끝' }).click();
     await page.getByRole('option', { name: '09-24', exact: true }).click();
@@ -462,6 +464,7 @@ test.describe('HW Time stepped workspace — drill, options, add and pin', () =>
       await expect(panel(page, 'current').getByRole('group', { name: '범례', exact: true })).toHaveCount(0);
       await drill(page, 'PM/Pump/PM2');
       await expect.poll(() => query(page).get('drillModule')).toBe('PM2');
+      await showSplit(page);
       await expect(trendGrid(page)).toBeVisible();
       await expect(panel(page, 'scatter')).toHaveCount(0);
       await expect(panel(page, 'current')).toContainText('PM2');
@@ -470,6 +473,7 @@ test.describe('HW Time stepped workspace — drill, options, add and pin', () =>
       await evidence(page, testInfo, `hw-stepped-${viewport.width}`);
       await page.reload();
       await expect(node(page, 'PM/Pump/PM2')).toHaveAttribute('aria-current', 'true');
+      await showSplit(page);
       await expect(trendGrid(page)).toBeVisible();
       await expect.poll(() => page.locator('main').evaluate(main => main.scrollWidth - main.clientWidth)).toBeLessThanOrEqual(1);
     });
@@ -539,6 +543,7 @@ test.describe('HW Time stepped workspace — drill, options, add and pin', () =>
 
   test('add list gives disabled reasons, and tree checks persist without new reads', async ({ page }) => {
     await page.goto(`${TARGETED_SCREEN}${TWO_DAYS}&moduleType=PM&drillMotion=Chuck&drillModule=PM1`);
+    await showSplit(page);
     await expect(trendGrid(page)).toBeVisible();
     await showOverlay(page);
     await expect(defaultTrend(page).getByRole('img', { name: /^추세:/ })).toBeVisible();
@@ -584,9 +589,11 @@ test.describe('HW Time stepped workspace — drill, options, add and pin', () =>
     });
     await page.goto('/board?sheet=hw-legacy');
     await expect(panel(page, 'tree')).toBeVisible();
+    await showSplit(page);
     await expect(trendGrid(page)).toBeVisible();
     expect(new URL(page.url()).pathname).toBe('/board');
     await page.reload();
+    await showSplit(page);
     await expect(trendGrid(page)).toBeVisible();
     const saved = await page.evaluate(() => localStorage.getItem('platform:board:v2:engineer') ?? '');
     expect(saved).toContain('"menuId":"hw-time"');
@@ -635,7 +642,7 @@ test.describe('HW Time query history — drill steps from the SDK (#2770)', () =
 });
 
 test.describe('HW Time kept placement (#3451)', () => {
-  const PM1_STEP = `${SCREEN}&roomNames=PHOTO${TWO_DAYS}&moduleType=PM&drillMotion=Chuck&drillModule=PM1`;
+  const PM1_STEP = `${SCREEN}&roomNames=PHOTO${TWO_DAYS}&moduleType=PM&drillMotion=Chuck&drillModule=PM1&trend=PM2/Chuck`;
   const MOTION_STEP = `${SCREEN}&roomNames=PHOTO${TWO_DAYS}&moduleType=PM&drillMotion=Chuck`;
   const HISTOGRAM = '분포 · 히스토그램';
   const box = async (page: Page, id: string) => (await panel(page, id).boundingBox())!;
@@ -666,6 +673,7 @@ test.describe('HW Time kept placement (#3451)', () => {
 
     await page.getByRole('button', { name: 'PM1 단계로 이동', exact: true }).click();
     await expect.poll(() => query(page).get('drillModule')).toBe('PM1');
+    await page.goto(PM1_STEP);
     await add(page, HISTOGRAM);
 
     const histogramTab = workspace(page).getByRole('tab', { name: HISTOGRAM, exact: true });
@@ -696,7 +704,7 @@ test.describe('HW Time workspace layout — stack track gaps (#3531)', () => {
         layout: { mode: 'stack', rows: children.map((node, index) => ({ node, px: px[index] })) },
         preferredSeen: Object.fromEntries(allPanels.map((id) => [id, 20_000])),
       });
-      await page.goto(`${TARGETED_SCREEN}${TWO_DAYS}&moduleType=PM&drillMotion=Pump&drillModule=PM1&pins=table`);
+      await page.goto(`${TARGETED_SCREEN}${TWO_DAYS}&moduleType=PM&drillMotion=Pump&drillModule=PM1&trend=PM2/Pump&pins=table`);
       const separators = workspace(page).locator('[data-dock-row-separator]');
       await expect(separators).toHaveCount(count);
       await expect.poll(() => separators.evaluateAll((nodes) => nodes.map((node) => Number(node.getAttribute('aria-valuenow'))))).toEqual(px);
@@ -742,7 +750,7 @@ test.describe('HW Time narrow heatmap table spacing (#3655)', () => {
   test('keeps neighbouring cell texts apart and the selection controls on one line', async ({ page }, testInfo) => {
     await page.setViewportSize({ width: 1440, height: 900 });
     await signInAs(page, 'engineer');
-    await page.goto(`${SCREEN}&roomNames=PHOTO&from=2026-09-24T00:00:00&to=2026-09-26T00:00:00&moduleType=PM&drillMotion=Pump&drillModule=PM1&pins=heatmap&pins=table&focus=PHOTO0103`);
+    await page.goto(`${SCREEN}&roomNames=PHOTO&from=2026-09-24T00:00:00&to=2026-09-26T00:00:00&moduleType=PM&drillMotion=Pump&drillModule=PM1&trend=PM2/Pump&pins=heatmap&pins=table&focus=PHOTO0103`);
     const heat = panel(page, 'heatmap');
     const table = heat.getByRole('table');
     // The heatmap shares a dock group with other panels; its tab is not the selected one on entry.

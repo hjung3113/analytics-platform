@@ -27,7 +27,7 @@ const NO_EQUIPMENT_IDS = new Set([
   'equipment.master.makers',
   'analytics.productivity.kpis', 'analytics.productivity.trend', 'analytics.productivity.breakdown',
   'analytics.cycle.kpi', 'analytics.cycle.trend', 'analytics.cycle.dist',
-  'hwTime.hierarchy', 'hwTime.motionStats', 'hwTime.distribution', 'hwTime.boundHistory',
+  'hwTime.hierarchy', 'hwTime.motionStats', 'hwTime.distribution', 'hwTime.motionDays', 'hwTime.boundHistory',
   'configuration.lending', 'configuration.tree-navigation',
 ]);
 
@@ -268,6 +268,7 @@ describe('HW Time matrix equipment membership', () => {
     ['hwTime.motionStats', pmModule],
     ['hwTime.runs', pmMotion],
     ['hwTime.distribution', pmMotion],
+    ['hwTime.motionDays', pmMotion],
     ['hwTime.equipmentDays', pmMotion],
   ] as const)('%s refuses 65 resolved equipment before generating observations', async (id, params) => {
     const endpoint = endpoints.find(entry => entry.spec.id === id);
@@ -295,6 +296,8 @@ describe('HW Time matrix equipment membership', () => {
     ['hwTime.motionStats', alternateModule, { rows: [expect.objectContaining({ judgement: expect.objectContaining({ value: expect.any(Number) }) })] }],
     ['hwTime.runs', alternateDrill, { total: 24, daily: expect.arrayContaining([expect.objectContaining(alternateRow)]) }],
     ['hwTime.distribution', alternateDrill, { total: 24, equipment: 1 }],
+    ['hwTime.motionDays', alternateDrill, { days: expect.arrayContaining([{ date: expect.any(String),
+      equipment: [expect.objectContaining({ equipmentId: alternateEquipment })], binCounts: expect.any(Array) }]) }],
     ['hwTime.equipmentDays', alternateDrill, { rows: expect.arrayContaining([expect.objectContaining(alternateRow)]) }],
     ['hwTime.levelRows', { moduleType: 'AL' }, { rows: [expect.objectContaining(alternateRow)] }],
     ['hwTime.tableRows', { moduleType: 'AL', ...page }, { rows: [expect.objectContaining(alternateRow)], total: 1 }],
