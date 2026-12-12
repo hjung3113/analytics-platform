@@ -11,6 +11,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -65,7 +66,7 @@ function fixtureArgs(root, ...flags) {
   ];
 }
 
-function copyProductionEntry(tmp) {
+function copyProductionEntry(tmp, withoutDrizzleDriver) {
   const root = resolve(dirname(SCRIPT), '../../..');
   for (const rel of [
     join(FEATURE_OPS, 'scripts', 'check-boundaries.mjs'),
@@ -79,15 +80,36 @@ function copyProductionEntry(tmp) {
     copyFileSync(join(root, rel), dest);
   }
   symlinkSync(join(root, FEATURE_OPS, 'node_modules'), join(tmp, FEATURE_OPS, 'node_modules'));
-  mkdirSync(join(tmp, FEATURE_BACKEND), { recursive: true });
-  symlinkSync(
-    join(root, FEATURE_BACKEND, 'node_modules'),
-    join(tmp, FEATURE_BACKEND, 'node_modules'),
-  );
+  const dependencies = join(root, FEATURE_BACKEND, 'node_modules');
+  const fixtureDependencies = join(tmp, FEATURE_BACKEND, 'node_modules');
+  mkdirSync(dirname(fixtureDependencies), { recursive: true });
+  if (withoutDrizzleDriver) {
+    // Keep the real package exports and pg-core declarations, masking only the driver.
+    mkdirSync(join(fixtureDependencies, 'drizzle-orm'), { recursive: true });
+    for (const entry of readdirSync(dependencies)) {
+      if (entry !== 'drizzle-orm')
+        symlinkSync(join(dependencies, entry), join(fixtureDependencies, entry));
+    }
+    for (const entry of readdirSync(join(dependencies, 'drizzle-orm'))) {
+      if (entry !== 'node-postgres')
+        symlinkSync(
+          join(dependencies, 'drizzle-orm', entry),
+          join(fixtureDependencies, 'drizzle-orm', entry),
+        );
+    }
+  } else {
+    symlinkSync(dependencies, fixtureDependencies);
+  }
   return join(tmp, FEATURE_OPS, 'scripts', 'check-boundaries.mjs');
 }
 
-function runCase(name, files, expectExit0, expectOutput, { flag, production } = {}) {
+function runCase(
+  name,
+  files,
+  expectExit0,
+  expectOutput,
+  { flag, production, withoutDrizzleDriver } = {},
+) {
   const tmp = mkdtempSync(join(tmpdir(), 'boundary-test-'));
   try {
     for (const [rel, content] of Object.entries(files)) {
@@ -99,7 +121,9 @@ function runCase(name, files, expectExit0, expectOutput, { flag, production } = 
     let exit = 0;
     const flags = flag ? [flag] : [];
     const redirect = join(tmp, 'redirect');
-    const args = production ? [copyProductionEntry(tmp), ...flags] : fixtureArgs(tmp, ...flags);
+    const args = production
+      ? [copyProductionEntry(tmp, withoutDrizzleDriver), ...flags]
+      : fixtureArgs(tmp, ...flags);
     if (production) mkdirSync(dirname(join(redirect, BASELINE)), { recursive: true });
     try {
       stdout = execFileSync('node', args, {
@@ -1341,6 +1365,18 @@ const importCases = [
     `${dbImport}const pinned: Db = db; pinned.query.permissionGrants.findFirst();`,
   ],
   ['relational-query-bracket', `${dbImport}db.query['permissionGrants'].findMany();`],
+  [
+    'relational-query-optional',
+    `${dbImport}declare const pinned: Db | undefined; pinned?.query.permissionGrants.findFirst();`,
+  ],
+  [
+    'relational-query-optional-bracket',
+    `${dbImport}declare const pinned: Db | null; pinned?.query['permissionGrants'].findFirst();`,
+  ],
+  [
+    'relational-query-optional-query-bracket',
+    `${dbImport}declare const pinned: Db | undefined; pinned?.['query']['permissionGrants'].findFirst();`,
+  ],
 ];
 
 const builderCases = [
@@ -1484,6 +1520,7 @@ runCase(
       'db.select({ record: sharedTable }).from(sharedTable).leftJoin(other, sql`true`);',
       'db.query.shared.findMany();',
       'declare const req: { query: { permissionGrants: string } }; req.query.permissionGrants;',
+      'declare const optionalReq: typeof req | undefined; optionalReq?.query.permissionGrants;',
       'const cache = new Map(); cache.delete(sharedTable);',
       'db.execute(sql`select * from finding.findings, ${sharedTable} for update`);',
       '// db.execute(sql`DELETE FROM finding.findings`);',
@@ -1578,6 +1615,18 @@ runCase(
   false,
   ['off-owner table import', 'finding.findings'],
   { production: true },
+);
+
+runCase(
+  'production requires the Drizzle driver declarations even with pg-core intact',
+  {
+    ...schemaTree,
+    [SURFACES]: surfacesOf(),
+    [SCHEMA_USER]: `${dbImport}db.query.shared.findMany();`,
+  },
+  false,
+  ['cannot resolve drizzle-orm/node-postgres declarations', '\n1 boundary violation(s)'],
+  { production: true, withoutDrizzleDriver: true },
 );
 
 if (failures > 0) {

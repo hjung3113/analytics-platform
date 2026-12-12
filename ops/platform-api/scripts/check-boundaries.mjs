@@ -879,7 +879,7 @@ function checkSchemaTables(root, requireLists) {
   const moduleFiles = sourceFiles.filter(
     (file) => isWithinPath(modulesRoot, file) && !isTestPath(root, file),
   );
-  const { relations, accesses } = collectSchemaAccess({
+  const scan = collectSchemaAccess({
     schemaFiles,
     moduleFiles,
     fixtureDependencies: requireLists ? undefined : join(CHECKOUT_ROOT, FEATURE_BACKEND),
@@ -889,6 +889,8 @@ function checkSchemaTables(root, requireLists) {
     pathOf,
     error,
   });
+  if (!scan) return errors;
+  const { relations, accesses } = scan;
 
   const ownershipRel = pathOf(ownershipPath);
   const modules = new Set(moduleFiles.map((file) => moduleSegment(root, file)));

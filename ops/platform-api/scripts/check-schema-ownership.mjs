@@ -33,26 +33,28 @@ function identifier(text) {
 }
 
 function createProgram(files, fixtureDependencies) {
-  if (!fixtureDependencies) return ts.createProgram(files, OPTIONS);
-
-  // Fixtures live outside the checkout. Resolve their relative imports there and fall back
-  // to the checker checkout for installed packages.
   const host = ts.createCompilerHost(OPTIONS);
   const cache = ts.createModuleResolutionCache(
     host.getCurrentDirectory(),
     host.getCanonicalFileName,
     OPTIONS,
   );
-  host.resolveModuleNameLiterals = (literals, file, _redirect, options, source) =>
-    literals.map((literal) => {
-      const mode = ts.getModeForUsageLocation(source, literal, options);
-      const resolveFrom = (from) =>
-        ts.resolveModuleName(literal.text, from, options, host, cache, undefined, mode);
-      const result = resolveFrom(file);
-      if (result.resolvedModule || ts.isExternalModuleNameRelative(literal.text)) return result;
-      return resolveFrom(join(fixtureDependencies, 'src', 'fixture.ts'));
-    });
-  return ts.createProgram(files, OPTIONS, host);
+  const resolve = (name, file, mode) => {
+    const resolveFrom = (from) =>
+      ts.resolveModuleName(name, from, OPTIONS, host, cache, undefined, mode);
+    const result = resolveFrom(file);
+    if (!fixtureDependencies || result.resolvedModule || ts.isExternalModuleNameRelative(name))
+      return result;
+    return resolveFrom(join(fixtureDependencies, 'src', 'fixture.ts'));
+  };
+  if (fixtureDependencies) {
+    // Resolve fixture-relative imports in the fixture, with installed packages as a fallback.
+    host.resolveModuleNameLiterals = (literals, file, _redirect, options, source) =>
+      literals.map((literal) =>
+        resolve(literal.text, file, ts.getModeForUsageLocation(source, literal, options)),
+      );
+  }
+  return { program: ts.createProgram(files, OPTIONS, host), resolve };
 }
 
 export function collectSchemaAccess({
@@ -67,7 +69,7 @@ export function collectSchemaAccess({
 }) {
   const files = [...schemaFiles, ...moduleFiles];
   if (existsSync(dbClient)) files.push(dbClient);
-  const program = createProgram(files, fixtureDependencies);
+  const { program, resolve } = createProgram(files, fixtureDependencies);
   const checker = program.getTypeChecker();
   const sourceOf = (file) => program.getSourceFile(file);
   const unalias = (symbol) =>
@@ -76,6 +78,34 @@ export function collectSchemaAccess({
     const symbol = type?.getProperty(name);
     return symbol && checker.getTypeOfSymbol(symbol);
   };
+
+  // A partial dependency install can disable the typed rules while the inventory still passes.
+  const client = sourceOf(dbClient);
+  for (const name of ['drizzle-orm/node-postgres', 'drizzle-orm/pg-core']) {
+    const { resolvedModule } = resolve(name, dbClient, client?.impliedNodeFormat);
+    if (!/\.d\.[cm]?ts$/.test(resolvedModule?.resolvedFileName ?? '')) {
+      error(
+        `${pathOf(dbClient)}: Rule 13 cannot resolve ${name} declarations. Run pnpm install --frozen-lockfile from the workspace root.`,
+      );
+      return;
+    }
+  }
+  const clientSymbol = client && checker.getSymbolAtLocation(client);
+  const db =
+    clientSymbol && checker.getExportsOfModule(clientSymbol).find(({ name }) => name === 'Db');
+  const dbType = db && checker.getDeclaredTypeOfSymbol(unalias(db));
+  const missingMember = [...WRITE_METHODS, 'query'].find(
+    (name) => !dbType?.getProperty(name)?.declarations?.some(fromDrizzle),
+  );
+  const fullSchema = propertyType(dbType, '_')?.getProperty('fullSchema');
+  const missing = missingMember ?? (fullSchema ? undefined : '_.fullSchema');
+  if (missing) {
+    error(
+      `${pathOf(dbClient)}: Rule 13 cannot resolve Db.${missing}. Check that the exported Db type carries the Drizzle database declarations and schema.`,
+    );
+    return;
+  }
+
   const literal = (type) => (type?.isStringLiteral() ? type.value : undefined);
   const ownersByName = new Map();
   for (const table of owners.keys()) {
@@ -194,7 +224,8 @@ export function collectSchemaAccess({
         const key = propertyName(node);
         const query = node.expression;
         if (key && propertyName(query) === 'query') {
-          const handle = checker.getTypeAtLocation(query.expression);
+          const receiver = checker.getTypeAtLocation(query.expression);
+          const handle = query.questionDotToken ? receiver.getNonNullableType() : receiver;
           if (handle.getProperty('query')?.declarations?.some(fromDrizzle)) {
             const schema = propertyType(propertyType(handle, '_'), 'fullSchema');
             record(node, 'import', propertyType(schema, key));
