@@ -1,4 +1,14 @@
+import type {
+  EvidenceHighlightImportance,
+  EvidenceHighlightSentiment,
+  EvidenceHighlightSourceType,
+  FindingConfidence,
+  FindingSeverity,
+  FindingSourceType,
+  FindingStatus,
+} from '@ap/feature-shared';
 import { sql } from 'drizzle-orm';
+import { stateLiteral } from '../../db/schema/check-values.js';
 import type { ListCursor } from '../../lib/list-cursor.js';
 import { escapeLikePattern } from '../../lib/sql-like.js';
 import type { Scope, ScopeActorContext } from '../permissions/scope-service.js';
@@ -17,12 +27,12 @@ export interface FindingReadRow {
   primary_managed_system_id: string;
   title: string;
   summary: string;
-  source_type: 'voc' | 'voc_cluster' | 'survey' | 'survey_response' | 'manual';
+  source_type: FindingSourceType;
   source_id: string | null;
   evidence_count: number;
-  severity: 'low' | 'medium' | 'high' | 'critical';
-  confidence: 'low' | 'medium' | 'high' | null;
-  status: 'draft' | 'active' | 'not_actionable' | 'converted' | 'archived';
+  severity: FindingSeverity;
+  confidence: FindingConfidence | null;
+  status: FindingStatus;
   owner_actor_id: string | null;
   owner_team_id: string | null;
   analytics_area_id: string | null;
@@ -37,7 +47,10 @@ function toDate(value: Date | string): Date {
   return value instanceof Date ? value : new Date(value);
 }
 
-export function mapFindingRow(row: Record<string, unknown>): FindingReadRow {
+export type FindingReadRowSql = Record<string, unknown> &
+  Pick<FindingReadRow, 'source_type' | 'severity' | 'confidence' | 'status'>;
+
+export function mapFindingRow(row: FindingReadRowSql): FindingReadRow {
   return {
     ...(row.cursor_timestamp == null ? {} : { cursor_timestamp: String(row.cursor_timestamp) }),
     id: row.id as string,
@@ -46,12 +59,12 @@ export function mapFindingRow(row: Record<string, unknown>): FindingReadRow {
     primary_managed_system_id: row.primary_managed_system_id as string,
     title: row.title as string,
     summary: row.summary as string,
-    source_type: row.source_type as FindingReadRow['source_type'],
+    source_type: row.source_type,
     source_id: (row.source_id as string | null) ?? null,
     evidence_count: Number(row.evidence_count),
-    severity: row.severity as FindingReadRow['severity'],
-    confidence: (row.confidence as FindingReadRow['confidence']) ?? null,
-    status: row.status as FindingReadRow['status'],
+    severity: row.severity,
+    confidence: row.confidence ?? null,
+    status: row.status,
     owner_actor_id: (row.owner_actor_id as string | null) ?? null,
     owner_team_id: (row.owner_team_id as string | null) ?? null,
     analytics_area_id: (row.analytics_area_id as string | null) ?? null,
@@ -67,7 +80,7 @@ export async function findFindingById(
   db: Db | Tx,
   input: { workspaceId: string; findingId: string },
 ): Promise<FindingReadRow | null> {
-  const result = await (db as Db).execute<Record<string, unknown>>(sql`
+  const result = await (db as Db).execute<FindingReadRowSql>(sql`
     SELECT
       id, workspace_id, display_id, primary_managed_system_id, title, summary, source_type,
       source_id, evidence_count, severity, confidence, status, analytics_area_id,
@@ -108,7 +121,7 @@ interface ListInput {
   managedSystemId?: string;
   execution?: 'none';
   analyticsAreaId?: string;
-  status?: 'active';
+  status?: Extract<FindingStatus, 'active'>;
   ownerActorId?: string;
   ownerTeamId?: string;
   assignment?: 'assigned' | 'unassigned';
@@ -164,7 +177,7 @@ export async function listFindingsByWorkspace(
     predicates.push(
       sql`(f.created_at, f.id) < (${input.cursor.timestamp}::timestamptz, ${input.cursor.id}::uuid)`,
     );
-  const result = await (db as Db).execute<Record<string, unknown>>(sql`
+  const result = await (db as Db).execute<FindingReadRowSql>(sql`
     SELECT
       f.created_at::text AS cursor_timestamp,
       f.id, f.workspace_id, f.display_id, f.primary_managed_system_id, f.title, f.summary, f.source_type,
@@ -268,12 +281,12 @@ export type EvidenceInventoryRow = {
   id: string;
   finding_id: string;
   primary_managed_system_id: string;
-  source_type: 'voc' | 'survey_response' | 'note';
+  source_type: EvidenceHighlightSourceType;
   source_id: string | null;
   quote_or_summary: string | null;
   analytics_area_id: string | null;
-  sentiment: 'negative' | 'neutral' | 'positive' | null;
-  importance: 'low' | 'medium' | 'high' | null;
+  sentiment: EvidenceHighlightSentiment | null;
+  importance: EvidenceHighlightImportance | null;
   created_at: Date;
   cursor_timestamp: string;
   finding_display_id: string;
@@ -334,8 +347,8 @@ export async function countGroupedFindingsForReport(
   }>(sql`
     SELECT f.primary_managed_system_id AS managed_system_id, f.analytics_area_id,
       count(*)::int AS total,
-      count(*) FILTER (WHERE f.status = 'active')::int AS active,
-      count(*) FILTER (WHERE f.status = 'active' AND ${findingExecutionPredicate()})::int AS execution,
+      count(*) FILTER (WHERE f.status = ${stateLiteral<FindingStatus>('active')})::int AS active,
+      count(*) FILTER (WHERE f.status = ${stateLiteral<FindingStatus>('active')} AND ${findingExecutionPredicate()})::int AS execution,
       count(*) FILTER (WHERE ${findingRecoveryPredicate()})::int AS no_execution
     FROM finding.findings f WHERE ${sql.join(listPredicates(base), sql` AND `)}
     GROUP BY f.primary_managed_system_id, f.analytics_area_id

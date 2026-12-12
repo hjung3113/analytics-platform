@@ -7,6 +7,7 @@
 // AUDIT_EVENT_DETAIL_SCHEMAS.
 
 import { z } from 'zod';
+import { taskRequestStatusSchema } from '../task-requests/index.js';
 const resolution = {
   default_resolved: z.boolean().optional(),
   source_rule: z
@@ -71,20 +72,12 @@ export type TaskRequestCreatedFromVocClusterDetail = z.infer<
   typeof taskRequestCreatedFromVocClusterDetailSchema
 >;
 
-const taskRequestStatusDetailSchema = z.enum([
-  'pending_review',
-  'approved',
-  'rejected',
-  'needs_more_evidence',
-  'converted',
-]);
-
 // One decision schema backs all three review-queue events (approved /
 // rejected / needs_more_evidence); the map registers it three times.
 export const taskRequestDecisionDetailSchema = z.object({
   task_request_id: z.string().uuid(),
-  from_status: taskRequestStatusDetailSchema,
-  to_status: taskRequestStatusDetailSchema,
+  from_status: taskRequestStatusSchema,
+  to_status: taskRequestStatusSchema,
   reviewer_actor_id: z.string().uuid(),
   reason: z.string().min(1).max(4000).optional(),
   note: z.string().min(1).max(4000).optional(),

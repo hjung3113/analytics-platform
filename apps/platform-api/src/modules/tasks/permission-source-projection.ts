@@ -1,3 +1,4 @@
+import type { TaskStatus } from '@ap/feature-shared';
 import type { PermissionSourceSummary } from '@ap/feature-shared';
 import { sql } from 'drizzle-orm';
 import type { Tx } from '../../db/tx.js';
@@ -22,7 +23,7 @@ export async function permissionTaskSourceSummary(
   const result = await db.execute<{
     id: string;
     display_id: string;
-    status: string;
+    status: TaskStatus;
     primary_managed_system_id: string;
   }>(sql`select id, display_id, status, primary_managed_system_id
     from task.tasks where workspace_id = ${actor.workspace_id} and id = ${id} limit 1`);

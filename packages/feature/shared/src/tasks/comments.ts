@@ -1,11 +1,13 @@
 import { z } from 'zod';
+import { TASK_COMMENT_KINDS } from '../enums/tasks.js';
 
 import { tipTapDocSchema } from '../vocs/create-request.js';
 import { isTipTapDocBlank } from '../vocs/rich-content.js';
 import { taskStatusSchema } from './status.js';
 
-export const taskCommentKindSchema = z.enum(['note', 'status_change']);
-export type TaskCommentKind = z.infer<typeof taskCommentKindSchema>;
+export type { TaskCommentKind } from '../enums/tasks.js';
+
+export const taskCommentKindSchema = z.enum(TASK_COMMENT_KINDS);
 
 export const taskCommentDtoSchema = z
   .object({
