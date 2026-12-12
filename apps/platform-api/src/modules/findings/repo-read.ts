@@ -147,7 +147,7 @@ function listPredicates(input: ListInput) {
   if (input.analyticsAreaId === 'unset') predicates.push(sql`f.analytics_area_id IS NULL`);
   else if (input.analyticsAreaId !== undefined)
     predicates.push(sql`f.analytics_area_id = ${input.analyticsAreaId}::uuid`);
-  if (input.status !== undefined) predicates.push(sql`f.status = ${input.status}`);
+  if (input.status !== undefined) predicates.push(sql`f.status = ${input.status satisfies Extract<FindingStatus, 'active'>}`);
   if (input.ownerActorId !== undefined)
     predicates.push(sql`f.owner_actor_id = ${input.ownerActorId}`);
   if (input.ownerTeamId !== undefined) predicates.push(sql`f.owner_team_id = ${input.ownerTeamId}`);
