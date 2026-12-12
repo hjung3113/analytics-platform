@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 
+import type { EntityLinkStatus } from '@ap/feature-shared';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
@@ -239,7 +240,7 @@ describe.skipIf(!runIntegration)('VOC cluster link existing Finding (#127)', () 
     );
     const relation = await ops.pool.query<{ relation_type: string }>(
       'select relation_type from core.entity_links where source_id=$1 and target_id=$2 and status=$3',
-      [clusterId, targetFindingId, 'active'],
+      [clusterId, targetFindingId, 'active' satisfies EntityLinkStatus],
     );
     expect(relation.rows).toEqual([{ relation_type: 'evidence_of' }]);
     const visible = await app.inject({
