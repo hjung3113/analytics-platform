@@ -78,7 +78,7 @@ export function heatmapValues(data: HwTimeMatrix, checks: Checks, motion: string
     if (!motion || checked.includes(motion)) modules.add(id);
   }
   return matrixRows(data, modules).map(({ equipmentId, moduleId, observation: cell }) => {
-    if (!cell) return { x: moduleId, y: equipmentId, value: null, actionable: false };
+    if (!cell) return { x: moduleId, y: equipmentId, value: null, actionable: false, markSelectable: false };
     const checked = checks.motionsByModule.get(moduleId)!;
     const picked = motion ? cell.motions[motion] : undefined;
     const value = motion ? picked?.value ?? null : checkedSum(cell, checked);

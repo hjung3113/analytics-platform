@@ -67,6 +67,15 @@ const heatWithInactiveCell: HeatmapSpec = {
   cells: [{ x: 'empty', y: 'Y', value: null, actionable: false }, { ...heat.cells[0]!, actionable: true }],
 };
 
+it('keeps an unshareable heatmap cell selectable by a local chart', async () => {
+  mount({ ...heatWithInactiveCell, cells: heatWithInactiveCell.cells.map(cell => ({ ...cell, markSelectable: false })) });
+  await screen.findByRole('img');
+  fireEvent.click(screen.getByRole('button', { name: '표로 보기' }));
+  const checkbox = within(screen.getByRole('row', { name: /empty/ })).getByRole('checkbox');
+  fireEvent.click(checkbox);
+  expect(checkbox).toBeChecked();
+});
+
 it.each(['click', 'dblclick'] as const)('skips a non-actionable cell and activates its sibling on canvas %s', async on => {
   const onActivate = vi.fn();
   mount({ ...heatWithInactiveCell, cellActivation: { on, onActivate } });

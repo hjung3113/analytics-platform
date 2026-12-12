@@ -13,7 +13,7 @@ import { formatSeconds } from '../../shared/format';
 import { useHwTimeLevel } from '../../shared/data';
 import { htmEmphasisStatus, htmStatusView } from '../../shared/htm';
 import { DAY_BASIS_ID, HW_TIME_DRILL, MOTION_BASIS_KEY } from '../../shared/historySummary';
-import { CHART_MARK_KEYS } from '../../shared/chartMarkKeys';
+import { CHART_MARK_KEYS, CHART_MARK_PAGE_KEYS } from '../../shared/chartMarkKeys';
 import { equipmentDaysDisplay, useHwTimeFilterKeys, type HwTimeFilter } from '../../shared/useHwTimeFilter';
 import { HwTimeFilterContext } from '../../shared/HwTimeFilterContext';
 import { isHierarchyId, isHwTimeHierarchy, modulesForMotion, NO_TYPES, typeForTrend } from '../../shared/hierarchy';
@@ -513,11 +513,26 @@ function WorkspaceFocusDrawer({ focus, opens, onClose }: { focus: string; opens:
   return <TableRowDetailDrawer focus={focus} level={0} detail={detail} reveal={opens} onClose={onClose} />;
 }
 
+function readChartMarks(read: MenuPlatform['pageParams']) {
+  const marks = new Map<string, readonly string[]>();
+  let overLimit = false;
+  for (const key of CHART_MARK_PAGE_KEYS) {
+    const raw = read(key);
+    if (raw.length === 0) continue;
+    const decoded = parseAnalysisSelection('set', raw);
+    marks.set(key, decoded?.shape === 'set' ? decoded.values : []);
+    // A nonempty set has one rejection reason in the set codec: too many distinct values.
+    if (decoded === null && raw.some(value => value !== '')) overLimit = true;
+  }
+  return { marks, overLimit };
+}
+
 export function AnalysisWorkspace() {
   const syntaxFilter = useHwTimeFilterKeys();
   const { t, lang } = useI18n();
   const m = useMessages(S);
   const { pageParam, pageParams, setPage, session, revision } = usePlatform();
+  const { marks, overLimit } = useMemo(() => readChartMarks(pageParams), [pageParams]);
   const context = useQueryContext();
   const [detailOpens, setDetailOpens] = useState(0);
   const detailOpened = useCallback(() => setDetailOpens(count => count + 1), []);
@@ -595,6 +610,8 @@ export function AnalysisWorkspace() {
       ? m('selectionInvalid', { limit: ANALYSIS_SELECTION_MAX_VALUES }) : sentence);
     return <PageKeyWarning sentences={sentences} onRecover={keys.recover} />;
   }
+  const markNotice = overLimit && <StateMessage compact tone="warning"
+    icon={<TriangleAlert className="size-4" aria-hidden />} title={formatText(N.markLimit, lang, { limit: ANALYSIS_SELECTION_MAX_VALUES })} />;
   const warning = membership.invalid ? <PageKeyWarning sentences={membership.sentences} onRecover={membership.recover} /> : null;
   const focus = pageParam('focus');
   const closeFocus = () => setPage({ focus: null });
@@ -602,17 +619,18 @@ export function AnalysisWorkspace() {
     const guidance = t('stateIdleSeeQueryBar');
     const missingDetail = types && focus !== null && <TableRowDetailDrawer key={JSON.stringify([workspaceOwner, focus])}
       focus={focus} level={0} detail={{ kind: 'missing' }} onClose={closeFocus} />;
-    if (reply?.outcome === 'ok' && types) return <>{warning}<StateMessage icon={<Inbox className="size-4" aria-hidden />} title={t('stateEmpty')} body={guidance} />{missingDetail}</>;
+    if (reply?.outcome === 'ok' && types) return <>{markNotice}{warning}<StateMessage icon={<Inbox className="size-4" aria-hidden />} title={t('stateEmpty')} body={guidance} />{missingDetail}</>;
     const query = reply?.outcome === 'ok' ? { ...hierarchy, response: { ...reply, outcome: 'error' as const, data: null,
       message: 'contract_violation: invalid HW Time hierarchy' } } : hierarchy;
-    return <>{warning}<QueryView fill query={query} emptyAction={<p>{guidance}</p>}>{() => null}</QueryView>{missingDetail}</>;
+    return <>{markNotice}{warning}<QueryView fill query={query} emptyAction={<p>{guidance}</p>}>{() => null}</QueryView>{missingDetail}</>;
   }
-  if (warning) return warning;
+  if (warning) return <>{markNotice}{warning}</>;
   const typeIds = types.map(type => type.id);
   const required = step <= 2 ? typeIds : [typeId!];
   return <HwTimeFilterContext value={filter}><AnalysisSelectionInstances instances={publisher.instances} publishers={publisher.owners}>
+    {markNotice}
     <DrillLayout fill>
-      <DetailOpenContext value={detailOpened}><MatrixSources types={typeIds} required={required}>{queries => <WorkspacePanels key={workspaceOwner} {...{ owner, step, queries, filter, typeId, motionId, moduleId, options, trend, pins, savedPanels, catalog, publisher }} values={state.values} onChange={state.setValue}
+      <DetailOpenContext value={detailOpened}><MatrixSources types={typeIds} required={required}>{queries => <WorkspacePanels key={workspaceOwner} {...{ owner, step, queries, filter, typeId, motionId, moduleId, options, trend, pins, savedPanels, catalog, publisher, marks }} values={state.values} onChange={state.setValue}
         onDrill={id => {
           const [type, motion, module] = id.split('/');
           const sameMotion = !!motion && type === typeId && motion === motionId;
@@ -800,8 +818,9 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
   step: Step; trend: string | null; pins: ReturnType<typeof usePinnedPanels>; onDrill: (id: string) => void;
   catalog: ReturnType<typeof panelCatalog>; publisher: ReturnType<typeof selectionPublisher>;
   savedPanels: ReturnType<typeof useWorkspacePanels>;
+  marks: ReadonlyMap<string, readonly string[]>;
 }) {
-  const { owner, step, queries, filter, typeId, motionId, moduleId, trend, pins, onDrill, savedPanels, catalog, publisher } = props;
+  const { owner, step, queries, filter, typeId, motionId, moduleId, trend, pins, onDrill, savedPanels, catalog, publisher, marks } = props;
   const { pendingRemoval, deliverRemoved } = savedPanels;
   const currentViewId = savedPanels.config.viewId;
   useLayoutEffect(() => {
@@ -864,7 +883,7 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
   // A shared highlight can reopen its known catalog chart. Custom definitions and other panel inputs are untouched.
   const addressPanels = catalog.flatMap(item => {
     const key = catalogMarkKey(item.id);
-    return key && pageParams(key).length > 0 && item.id !== dayPanel?.id
+    return key && marks.has(key) && item.id !== dayPanel?.id
       && !placedPanels.some(panel => panel.item?.id === item.id || panel.id === item.id)
       ? [{ id: item.id, item, instance: undefined, heldFrom: undefined }] : [];
   });
@@ -953,9 +972,6 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
   const limitReason = { ko: formatText(limitMessage, 'ko', limitParams), en: formatText(limitMessage, 'en', limitParams) };
   const currentTitle = barsTitle({ ...props, depth: step, dayBasis: dayPanel !== null });
   const marksFor = (key: string, retainPanel?: () => void): NonNullable<AnalysisChartProps['markSelection']> => {
-    const raw = pageParams(key);
-    const decoded = parseAnalysisSelection('set', raw);
-    const keysFromAddress = decoded?.shape === 'set' ? decoded.values : [];
     const write = (keys: readonly string[], filters: { date?: string | null } = {}) => {
       if (keys.length > ANALYSIS_SELECTION_MAX_VALUES) {
         toast(formatText(N.markLimit, lang, { limit: ANALYSIS_SELECTION_MAX_VALUES }), { tone: 'warning' });
@@ -968,7 +984,7 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
     };
     const daily = key === CHART_MARK_KEYS.equipmentDays || key === CHART_MARK_KEYS.dayDrill;
     return {
-      keys: raw.length === 0 ? undefined : keysFromAddress,
+      keys: marks.get(key),
       onChange: write,
       onCellActivate: daily ? (cell, keys) => write(keys, { date: cell.x === date ? null : cell.x }) : undefined,
     };
@@ -1004,9 +1020,12 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
       const retainPanel = fromAddress && item ? () => { savedPanels.add(item.id); } : undefined;
       const markSelection = markKey ? marksFor(markKey, retainPanel) : undefined;
       const onRemove = instance || fromAddress ? () => {
-        if (markKey) setPage({ [markKey]: null });
-        if (!instance) return;
+        if (!instance) {
+          if (markKey) setPage({ [markKey]: null });
+          return;
+        }
         savedPanels.remove(instance.id);
+        const markPatch = markKey ? { [markKey]: null } : {};
         if (item?.id === 'table') {
           const remaining = extraPanels.filter(extra => extra.item?.id === 'table' && extra.id !== id);
           // Keep the pin when a remaining table satisfies it. Otherwise the pin would open a replacement.
@@ -1016,8 +1035,14 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
           setPage({ trend: null, [TREND_RANGE_OUTPUT.key]: null, pins: remainingPins.length > 0 ? remainingPins : null });
         } else if (item && catalogPinSlot(savedPanels.config, item.id) === id) {
           savedPanels.forgetPin(item.id);
+          if (markKey && pins.isPinned(item.id)) {
+            const remainingPins = pins.pinned.filter(pin => pin !== item.id);
+            setPage({ ...markPatch, pins: remainingPins.length > 0 ? remainingPins : null });
+            return;
+          }
           pins.unpin(item.id);
         }
+        if (markKey) setPage(markPatch);
       } : undefined;
       if (instance?.source.kind === 'chart') {
         const { config } = instance.source;

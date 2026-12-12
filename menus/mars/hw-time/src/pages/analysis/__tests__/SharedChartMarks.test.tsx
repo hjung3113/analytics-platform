@@ -6,7 +6,7 @@ import { addressStateId, type AddressStateStore, type MenuQuery } from '@ap/cont
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { hwTimeOverview, type HwTimeMatrix, type HwTimeRuns } from '../../../endpoints';
 import { manifests } from '../../../index';
-import { answer, fixtureMatrix, registry, renderOverview, requests, session } from '../test-support';
+import { answer, fixtureMatrix, openPanelPicker, registry, renderOverview, requests, session } from '../test-support';
 
 const canvas = await vi.hoisted(async () => (await import('@ap/components/testing/engines')).mockEchartsCanvas());
 
@@ -181,6 +181,85 @@ it('clears the entire Brush set if one mark is missing', async () => {
   expect(summary(reopened).textContent).toContain('선택 없음');
 });
 
+it('deletes a marked and pinned catalog panel in one write and restores both on Back', async () => {
+  function PinState() {
+    return <output aria-label="pins">{usePlatform().pageParams('pins').join(',')}</output>;
+  }
+  const pins = () => screen.getByRole('status', { name: 'pins' }).textContent;
+  await renderOverview(drill, respond, { realChart: 'hw-overview-matrix', children: <PinState /> });
+  fireEvent.click(within(await openPanelPicker()).getByRole('button', { name: '설비 × Module 히트맵' }));
+  const panel = within(await screen.findByRole('region', { name: 'panel heatmap' }));
+  fireEvent.click((await table(panel)).getAllByRole('checkbox')[0]!);
+  const selected = summary(panel).textContent;
+  const mark = params().get('markHeatmap');
+  expect(mark).toBeTruthy();
+  expect(pins()).toBe('heatmap');
+  const push = vi.spyOn(window.history, 'pushState');
+  fireEvent.click(panel.getByRole('button', { name: 'remove heatmap' }));
+  expect(params().has('markHeatmap')).toBe(false);
+  expect(pins()).toBe('');
+  expect(push).toHaveBeenCalledTimes(1);
+  act(() => window.history.back());
+  await waitFor(() => expect(pins()).toBe('heatmap'));
+  expect(params().get('markHeatmap')).toBe(mark);
+  const restored = within(await screen.findByRole('region', { name: 'panel heatmap' }));
+  await waitFor(() => expect(summary(restored).textContent).toBe(selected));
+});
+
+it('excludes absent matrix pairs from address marks while keeping observed zero and null', async () => {
+  const missing = JSON.stringify(['PM1', 'SYNTH001']);
+  const zero = JSON.stringify(['PM1', 'SYNTH002']);
+  const unknown = JSON.stringify(['PM1', 'SYNTH003']);
+  const sparse = (request: MenuQuery) => {
+    const response = respond(request);
+    if (request.endpoint !== hwTimeOverview.matrix.id) return response;
+    const data = response.data as HwTimeMatrix;
+    const template = data.cells.find(cell => cell.moduleId === 'PM1')!;
+    return { ...response, data: { ...data, modules: ['PM1'], equipment: ['SYNTH001', 'SYNTH002', 'SYNTH003'],
+      cells: [
+        { ...template, equipmentId: 'SYNTH002', motions: { Chuck: { ...over, value: 0 } } },
+        { ...template, equipmentId: 'SYNTH003', motions: {} },
+      ],
+    } };
+  };
+  const panel = await mount('hw-overview-matrix', 'heatmap', drill + '&pins=heatmap&' + new URLSearchParams([['markHeatmap', missing]]), sparse);
+  expect(summary(panel).textContent).toContain('선택 없음');
+  const checkbox = (await table(panel)).getByRole('checkbox', { name: /SYNTH001/ }) as HTMLButtonElement;
+  expect(checkbox.disabled).toBe(true);
+  const push = vi.spyOn(window.history, 'pushState');
+  await emit(panel, 'click', { componentType: 'series', seriesIndex: 0, dataIndex: 0 });
+  expect(push).not.toHaveBeenCalled();
+  fireEvent.click(panel.getByRole('button', { name: '구간 선택' }));
+  await emit(panel, 'brushselected', { batch: [{ selected: [{ seriesIndex: 0, dataIndex: [0, 1, 2] }] }] });
+  await emit(panel, 'brushEnd', {});
+  expect(params().getAll('markHeatmap')).toEqual([zero, unknown]);
+  const address = new URLSearchParams(params().getAll('markHeatmap').map(mark => ['markHeatmap', mark]));
+  cleanup();
+  const reopened = await mount('hw-overview-matrix', 'heatmap', drill + '&pins=heatmap&' + address, sparse);
+  expect(summary(reopened).textContent).toContain('2칸 선택');
+});
+
+it.each(['ko', 'en'] as const)('shows a localized non-blocking incoming cap notice in %s', async lang => {
+  const preferences = memoryStorage();
+  preferences.setItem('platform:lang', lang);
+  vi.stubGlobal('localStorage', preferences);
+  const key = 'markHeatmap';
+  const seed = new URLSearchParams(Array.from({ length: ANALYSIS_SELECTION_MAX_VALUES + 1 }, (_, i) => [key, JSON.stringify(['PM1', 'SYNTH' + i])]));
+  await renderOverview(drill + '&pins=heatmap&' + seed, respond, { realChart: 'hw-overview-matrix' });
+  const panel = within(await screen.findByRole('region', { name: 'panel heatmap' }));
+  expect(await panel.findByRole('img')).toBeTruthy();
+  expect(await screen.findByText(lang === 'ko' ? '최대 50개까지 선택할 수 있습니다.' : 'You can select up to 50 marks.')).toBeTruthy();
+  const selection = panel.getByRole('region', { name: lang === 'ko' ? '선택 요약' : 'Selection summary' });
+  expect(selection.textContent).toContain(lang === 'ko' ? '선택 없음' : 'No selection');
+});
+
+it('opens an unknown target quietly even when the address repeats it past the limit', async () => {
+  const seed = new URLSearchParams(Array.from({ length: ANALYSIS_SELECTION_MAX_VALUES + 1 }, () => ['markHeatmap', 'missing-mark']));
+  const panel = await mount('hw-overview-matrix', 'heatmap', drill + '&' + seed);
+  expect(summary(panel).textContent).toContain('선택 없음');
+  expect(screen.queryByText('최대 50개까지 선택할 수 있습니다.')).toBeNull();
+});
+
 it('stores the selected mark behind the Kernel short address', async () => {
   const path = '/mars/hw-time';
   const initial = path + '?v=1&scopeId=MEM&roomNames=PHOTO&from=2026-09-19T09:00:00&to=2026-09-26T09:00:00'
@@ -288,6 +367,32 @@ it('discards the pending matrix Brush when the drill changes on the same chart',
   await emit(panel, 'brushEnd', {});
   expect(params().has('markHeatmap')).toBe(false);
   expect(summary(panel).textContent).toContain('선택 없음');
+});
+
+it.each(['late completion', 'late update and completion', 'first update after Back'])('keeps the mark restored by Back after a Brush %s, then accepts a fresh empty Brush', async late => {
+  await renderOverview(drill + '&pins=heatmap', respond, { realChart: 'hw-overview-matrix', children: <ResetControls /> });
+  const panel = within(await screen.findByRole('region', { name: 'panel heatmap' }));
+  await emit(panel, 'click', { componentType: 'series', seriesIndex: 0, dataIndex: 0 });
+  const mark = params().get('markHeatmap');
+  expect(mark).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Change Motion' }));
+  fireEvent.click(await panel.findByRole('button', { name: '구간 선택' }));
+  const draw = { batch: [{ selected: [{ seriesIndex: 0, dataIndex: [1] }] }] };
+  if (late === 'first update after Back') {
+    vi.stubGlobal('PointerEvent', MouseEvent);
+    fireEvent.pointerDown(await panel.findByRole('img'), { button: 0 });
+  } else await emit(panel, 'brushselected', draw);
+  act(() => window.history.back());
+  await waitFor(() => expect(params().get('markHeatmap')).toBe(mark));
+  const push = vi.spyOn(window.history, 'pushState');
+  if (late !== 'late completion') await emit(panel, 'brushselected', draw);
+  await emit(panel, 'brushEnd', {});
+  expect(push).not.toHaveBeenCalled();
+  expect(params().get('markHeatmap')).toBe(mark);
+  await emit(panel, 'brushselected', { batch: [{ selected: [{ seriesIndex: 0, dataIndex: [] }] }] });
+  await emit(panel, 'brushEnd', {});
+  expect(push).toHaveBeenCalledTimes(1);
+  expect(params().has('markHeatmap')).toBe(false);
 });
 
 it('declares every categorical key for sharing and excludes it from saved views', () => {

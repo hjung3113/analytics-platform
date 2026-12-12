@@ -40,11 +40,14 @@ import { addsToSelection, useCtrlPrimaryPress, type PointerGesture } from '../se
 
 /** ECharts series mouse event; `event.event` is the native event. */
 type PlotEvent = { componentType?: string; seriesIndex: number; dataIndex: number; event?: { event?: PointerGesture & { preventDefault?: () => void } } };
+type PendingBrush = { kind: 'idle' | 'invalidated' } | { kind: 'pending'; keys: string[] };
 
 export type HeatmapCell = {
   x: string; y: string; value: number | null; status?: ChartStatus; category?: string;
   /** Set to false to disable Details and cell activation while keeping the cell selectable. */
   actionable?: boolean;
+  /** Set to false for a placeholder that has no mark to share through markSelection. */
+  markSelectable?: boolean;
 };
 export type HeatmapCategory = { id: string; label: Text; tone: Tone };
 export type HeatmapSpec = ChartReferenceOptions & {
@@ -238,7 +241,7 @@ export function AnalysisChart(p: AnalysisChartProps) {
   const [selected, setSelected] = useState<string[] | null>(unfollowed);
   const [selectionFromTable, setSelectionFromTable] = useState(false);
   const [previousFollowed, setPreviousFollowed] = useState(followedKey);
-  const brushedKeys = useRef<string[]>([]);
+  const brush = useRef<PendingBrush>({ kind: 'idle' });
   const [brushMode, setBrushMode] = useState(false);
   const ctrlPress = useCtrlPrimaryPress();
   const [instanceReady, setInstanceReady] = useState(0);
@@ -293,10 +296,11 @@ export function AnalysisChart(p: AnalysisChartProps) {
   const [previousContext, setPreviousContext] = useState(contextKey);
   const bound = p.markSelection !== undefined;
   const boundKeys = p.markSelection?.keys;
+  const brushAddress = bound ? JSON.stringify([platform?.url, boundKeys]) : undefined;
   const sharesDonutMarks = bound && spec.kind === 'donut';
-  const markKeys = useMemo(() => sharesDonutMarks
-    ? new Set(rows.filter(row => row.value !== 0 && keySet.has(row.key)).map(row => row.key))
-    : keySet, [sharesDonutMarks, rows, keySet]);
+  const markKeys = useMemo(() => bound && (sharesDonutMarks || spec.kind === 'heatmap')
+    ? new Set(rows.filter(row => row.markSelectable !== false && (!sharesDonutMarks || row.value !== 0) && keySet.has(row.key)).map(row => row.key))
+    : keySet, [bound, sharesDonutMarks, spec.kind, rows, keySet]);
   const following = bound ? boundKeys === undefined && followedKey !== undefined : selected === null;
   const followingEmptyChart = following && empty;
   // The selection summary unmounts when a followed chart empties; if it held focus, hand it to the table toggle (or the chart).
@@ -320,8 +324,9 @@ export function AnalysisChart(p: AnalysisChartProps) {
     if (!bound && selected !== null) return selected.filter(key => keySet.has(key));
     if (followedKey == null || empty) return [];
     const drawn = extended ? extended.seriesKeys.some(keys => keys.includes(followedKey)) : keySet.has(followedKey);
+    if (bound && spec.kind === 'heatmap' && !markKeys.has(followedKey)) return [];
     return drawn ? [followedKey] : [];
-  }, [previousContext, contextKey, bound, boundKeys, singleSelect, selected, followedKey, keySet, markKeys, extended, empty]);
+  }, [previousContext, contextKey, bound, boundKeys, singleSelect, selected, followedKey, keySet, markKeys, extended, empty, spec.kind]);
   const activeSet = useMemo(() => new Set(active), [active]);
   if (previousContext !== contextKey) {
     setPreviousContext(contextKey);
@@ -331,17 +336,21 @@ export function AnalysisChart(p: AnalysisChartProps) {
   else if (previousFollowed !== followedKey) setSelected(unfollowed);
   else if (!bound && selected !== null && active.length !== selected.length) setSelected(active);
   if (previousFollowed !== followedKey) setPreviousFollowed(followedKey);
-  useEffect(() => { brushedKeys.current = []; if (brushable) clearBrush(chart.current); }, [contextKey, brushable]);
-  useEffect(() => { brushedKeys.current = []; setBrushMode(false); }, [spec.kind]);
+  // ECharts can keep emitting from the old drag after an address change clears the cover.
+  useLayoutEffect(() => {
+    if (brush.current.kind === 'pending') brush.current = { kind: bound ? 'invalidated' : 'idle' };
+  }, [bound, brushAddress, contextKey, spec.kind]);
+  useEffect(() => { if (brushable) clearBrush(chart.current, { silent: bound }); }, [contextKey, brushable, bound]);
+  useEffect(() => { setBrushMode(false); }, [spec.kind]);
   const changeSelection = (update: (previous: string[] | null) => string[], commit = p.markSelection?.onChange) => {
     if (commit) commit(update(active));
     else setSelected(update);
   };
   const reset = () => {
-    brushedKeys.current = [];
+    if (brush.current.kind === 'pending') brush.current = { kind: bound ? 'invalidated' : 'idle' };
     changeSelection(() => []);
     setSelectionFromTable(false);
-    if (brushable) clearBrush(chart.current);
+    if (brushable) clearBrush(chart.current, { silent: bound });
     if (spec.kind === 'donut') spec.onSelectedChange?.(null);
   };
   const toggle = (key: string, source: 'plot' | 'table', commit?: NonNullable<AnalysisChartProps['markSelection']>['onChange']) => {
@@ -686,6 +695,9 @@ export function AnalysisChart(p: AnalysisChartProps) {
     <AnalysisChartPart enabled={section !== null} body bounded={chrome === 'standard' && size === 'fill'}>
       <ChartLegendLayout enabled={showLegend && chrome === 'standard'} fill={size === 'fill' && !fittedDonut} fitted={fittedDonut} placement={p.legendPlacement} legend={standardLegend} caption={p.legendCaption}>
       {!expanded ? null : empty ? emptyBody : <div ref={fill.ref} role={canDrill ? 'group' : rowFloor ? 'region' : undefined}
+        onPointerDownCapture={bound && brushMode ? event => {
+          if (event.button === 0) brush.current = { kind: 'pending', keys: [] };
+        } : undefined}
         aria-label={canDrill ? m('chartPointsGroup') : undefined} aria-labelledby={rowFloor && !canDrill ? titleId : undefined}
         tabIndex={rowFloor || canDrill ? 0 : undefined} onKeyDown={canDrill ? event => {
           if (event.key !== 'Enter' || brushMode) return;
@@ -716,10 +728,27 @@ export function AnalysisChart(p: AnalysisChartProps) {
           } } : {}),
           finished: (_, instance) => measureGrid(instance),
           globalcursortaken: params => { if (brushable) setBrushMode(params.key === 'brush' && params.brushOption?.brushType === 'rect'); },
-          brushselected: params => { if (!brushable) return; const selections: { seriesIndex: number; dataIndex: number[] }[] = params.batch?.[0]?.selected ?? []; brushedKeys.current = [...new Set(selections.flatMap(s => s.dataIndex.flatMap(i => { const key = extended ? extended.seriesKeys[s.seriesIndex]?.[i] : s.seriesIndex === 0 ? rows[i]?.key : undefined; return key ? [key] : []; })))]; },
+          brushselected: params => {
+            if (!brushable || brush.current.kind === 'invalidated') return;
+            const selections: { seriesIndex: number; dataIndex: number[] }[] = params.batch?.[0]?.selected ?? [];
+            const keys = selections.flatMap(({ seriesIndex, dataIndex }) => {
+              if (!extended && seriesIndex !== 0) return [];
+              return dataIndex.flatMap(index => {
+                const key = plotKey(seriesIndex, index);
+                return key ? [key] : [];
+              });
+            });
+            brush.current = { kind: 'pending', keys: [...new Set(keys)] };
+          },
           brushEnd: () => {
             if (!brushable) return;
-            const next = brushedKeys.current.filter(key => keySet.has(key));
+            const pending = brush.current;
+            if (bound) {
+              brush.current = { kind: 'idle' };
+              if (pending.kind === 'invalidated') clearBrush(chart.current, { silent: true });
+              if (pending.kind !== 'pending') return;
+            }
+            const next = pending.kind === 'pending' ? pending.keys.filter(key => markKeys.has(key)) : [];
             const nextSet = new Set(next);
             if (spec.kind === 'heatmap') setSelectionFromTable(false);
             changeSelection(old => old !== null && old.length === next.length && old.every(key => nextSet.has(key)) ? old : next);
@@ -754,8 +783,11 @@ export function AnalysisChart(p: AnalysisChartProps) {
   </section>;
 }
 
-function clearBrush(chart: ECharts | null) {
-  if (chart && !chart.isDisposed?.()) chart.dispatchAction({ type: 'brush', areas: [] });
+function clearBrush(chart: ECharts | null, { silent }: { silent: boolean }) {
+  if (!chart || chart.isDisposed?.()) return;
+  const clear = { type: 'brush', areas: [] };
+  if (silent) chart.dispatchAction(clear, { silent });
+  else chart.dispatchAction(clear);
 }
 
 function HeatmapRamp({ ramp, inline = false }: { ramp: ThemeColorToken[]; inline?: boolean }) {

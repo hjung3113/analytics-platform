@@ -4,7 +4,9 @@
 
 `AnalysisChart.markSelection`은 해당 차트의 강조와 선택 요약을 제어한다. 메뉴는 클릭·표의 체크·Brush 완료·초기화가 내보낸 키를 `onChange`로 받아 그대로 `keys`에 넘긴다. `keys`를 생략하면 차트 사양의 초기 선택을 따르고, 빈 배열은 선택을 지운다. 현재 선택 가능한 마크와 일치하지 않는 키가 있으면 선택 전체를 비운다. 도넛에서 값이 0인 조각은 공유할 마크가 없다.
 
-메뉴가 이 선택을 공유하면 전용 반복 page 키를 선언하고 `set` 코덱과 `ANALYSIS_SELECTION_MAX_VALUES` 한도를 적용한다. 그 키는 Context·드릴 변경 때 지우며 저장된 뷰에서 제외한다. 복원은 강조와 요약만 갱신한다. 조회 조건과 상세 동작은 각 차트의 명시적 동작으로 적용한다.
+`HeatmapCell.markSelectable: false`인 셀은 공유 선택에서 제외한다. 주소 전환으로 무효가 된 Brush는 쓰지 않으며, 유효한 빈 Brush는 선택을 지운다.
+
+전용 반복 page 키는 `set` 코덱을 쓴다. `ANALYSIS_SELECTION_MAX_VALUES`를 넘는 주소는 선택을 비우고 한도를 안내한다. Context·드릴 변경 시 키를 지우고 저장된 뷰에서 제외한다. 뷰 적용은 [Kernel §21.3](../kernel/21-03-selector-save-address.md#213-선택기저장주소-decided)을 따른다. 복원은 강조와 요약만 갱신한다.
 
 히트맵에 클릭 활성화가 설정되어 있고 `markSelection.onCellActivate`를 넘기면, 활성화 가능한 캔버스 클릭에서 셀 좌표와 갱신할 선택 키를 함께 받는다. 메뉴가 두 값을 한 주소 갱신으로 반영할 수 있다. 선택 요약의 활성화 버튼과 더블클릭은 차트 사양의 콜백을 사용한다. `markSelection`을 생략한 차트는 로컬 선택을 쓴다.
 
