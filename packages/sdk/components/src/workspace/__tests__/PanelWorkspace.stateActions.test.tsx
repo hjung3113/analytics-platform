@@ -358,8 +358,8 @@ const queryEdgeChip = (id: string, edge?: 'left' | 'top') => document.querySelec
 );
 const queryDraftInput = () => queryBody(SUBJECT_ID)?.querySelector<HTMLInputElement>(`input[aria-label="${DRAFT_INPUT_LABEL}"]`) ?? null;
 
-function dispatchPointer(target: Window | Element, type: string, x: number) {
-  const event = new MouseEvent(type, { bubbles: true, cancelable: true, button: 0, clientX: x, clientY: DRAG_Y });
+function dispatchPointer(target: Window | Element, type: string, x: number, button = 0) {
+  const event = new MouseEvent(type, { bubbles: true, cancelable: true, button, clientX: x, clientY: DRAG_Y });
   fireEvent(target, Object.assign(event, { pointerId: 1, isPrimary: true }));
 }
 
@@ -790,10 +790,50 @@ describe('PanelWorkspace state × action contract table (#4032)', () => {
 });
 
 describe('PanelWorkspace peek and selection chip press (#4077)', () => {
-  it.each([
+  const peekEdges = [
     { state: 'peekedLeft' as const, collapsed: 'collapsedLeft' as const, edge: 'left' as const },
     { state: 'peekedTop' as const, collapsed: 'collapsedTop' as const, edge: 'top' as const },
-  ])('dismisses $state when pressing elsewhere in the context bar', async ({ state, collapsed, edge }) => {
+  ];
+
+  it.each(peekEdges)('keeps $state open on a plain click on the draggable selection chip and closes editor before peek on Escape', async ({ state, collapsed, edge }) => {
+    const ctx = await mountInState(state);
+    const mountsBefore = ctx.mounts();
+    const chip = screen.getByRole('region', { name: 'Selection bar' }).querySelector<HTMLButtonElement>('[data-analysis-chip-edit="equipment"]')!;
+    expect(chip).toHaveClass('cursor-grab');
+
+    await ctx.user.click(chip);
+    await assertState(state);
+    expect(ctx.mounts()).toBe(mountsBefore);
+    expect(queryDraftInput()?.value).toBe(DRAFT_VALUE);
+    expect(ctx.onDrop).not.toHaveBeenCalled();
+
+    const editor = await screen.findByRole('dialog', { name: 'equipment E1' });
+    await waitFor(() => expect(editor.contains(document.activeElement)).toBe(true));
+
+    await ctx.user.keyboard('{Escape}');
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'equipment E1' })).toBeNull());
+    await assertState(state);
+    await waitFor(() => expect(chip).toHaveFocus());
+
+    await ctx.user.keyboard('{Escape}');
+    await assertState(collapsed);
+    await waitFor(() => expect(queryEdgeChip(SUBJECT_ID, edge)).toHaveFocus());
+  });
+
+  it.each(peekEdges)('dismisses $state when pressing the draggable selection chip with a button startGesture refuses', async ({ state, collapsed, edge }) => {
+    const ctx = await mountInState(state);
+    const chip = screen.getByRole('region', { name: 'Selection bar' }).querySelector<HTMLButtonElement>('[data-analysis-chip-edit="equipment"]')!;
+    expect(chip).toHaveClass('cursor-grab');
+
+    dispatchPointer(chip, 'pointerdown', DRAG_START_X, 2);
+    await assertState(collapsed);
+    dispatchPointer(window, 'pointerup', DRAG_START_X, 2);
+    await waitFor(() => expect(queryEdgeChip(SUBJECT_ID, edge)).toHaveFocus());
+    expect(screen.queryByRole('dialog', { name: 'equipment E1' })).toBeNull();
+    expect(ctx.onDrop).not.toHaveBeenCalled();
+  });
+
+  it.each(peekEdges)('dismisses $state when pressing elsewhere in the context bar', async ({ state, collapsed, edge }) => {
     const ctx = await mountInState(state);
     await ctx.user.click(screen.getByRole('region', { name: 'Selection bar' }));
     await assertState(collapsed);
