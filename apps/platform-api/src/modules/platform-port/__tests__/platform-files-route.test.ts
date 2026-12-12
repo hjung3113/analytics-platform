@@ -9,12 +9,15 @@ import { gzipSync } from 'node:zlib';
 
 import cookiePlugin from '@fastify/cookie';
 import multipart from '@fastify/multipart';
+import rateLimit from '@fastify/rate-limit';
 import Fastify, { type FastifyInstance } from 'fastify';
 import FormData from 'form-data';
 import { DATA_FILE_UPLOAD_TIMEOUT_MS } from '@ap/contract-schemas/data-file-policy';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 
 import { HttpError } from '../../../lib/errors.js';
+import { registerHttpErrorHandler } from '../../../lib/http-error-handler.js';
+import { buildRateLimitTiers } from '../../../lib/rate-limit-tiers.js';
 import { hashRequestBody } from '../../core/idempotency/canonicalize.js';
 import { SESSION_COOKIE_NAME } from '../../../middleware/require-session.js';
 import {
@@ -535,6 +538,61 @@ describe('request-body budgets of the upload routes (#3807 rq12 Q49)', () => {
 });
 
 describe('received log archive route', () => {
+  it.each([
+    ['accepts all 24 hourly archives', '/api/v1/platform/files/log-archive', 24, 200, 200],
+    ['refuses the 121st archive in one window', '/api/v1/platform/files/log-archive', 121, 200, 429],
+    ['keeps the generic file route at 20 per minute', '/api/v1/platform/files', 21, 200, 429],
+    ['keeps the attachment route at 20 per minute', '/attachments', 21, 201, 429],
+  ] as const)('%s', async (_name, url, count, allowed, last) => {
+    const app = Fastify();
+    const admission = createUploadAdmission(2);
+    const rateLimitConfig = buildRateLimitTiers(async () => 'synthetic-actor');
+    const intake: AttachmentsService['intakeLogArchive'] = (req, args) => intakeLogArchive({
+      newUploadObject: () => ({ attachmentId: randomUUID(), storageKey: 'synthetic' }),
+      async putObject({ bytes }) { for await (const chunk of bytes) void chunk; },
+      async discardObject() {},
+      async recordUpload({ object, filename, sizeBytes, mimeType }) {
+        return {
+          status: 201, replayed: false,
+          body: { id: object.attachmentId, name: filename, size_bytes: sizeBytes, mime_type: mimeType } as never,
+        };
+      },
+    }, req, args);
+    try {
+      await app.register(rateLimit, {
+        global: false,
+        errorResponseBuilder: (_req, ctx) => ({
+          code: 'rate_limited.actor', message: 'rate limit exceeded',
+          detail: { retry_after_seconds: Math.ceil(ctx.ttl / 1000) },
+        }),
+      });
+      registerHttpErrorHandler(app);
+      await app.register(cookiePlugin);
+      await app.register(multipart, { limits: { fileSize: MULTIPART_CEILING_BYTES, files: 1 } });
+      const options = { sessionService, attachmentsService, uploadAdmission: admission, workspaceId: WS, rateLimitConfig };
+      await app.register(attachmentsRoutes, options);
+      await app.register(platformFilesRoutes, {
+        ...options, prefix: '/api/v1/platform', checkService: {} as CheckService,
+        attachmentsService: { ...attachmentsService, intakeLogArchive: intake },
+        canUploadLogArchive: async () => true,
+      });
+      const archive = url.endsWith('/log-archive');
+      const { payload, headers } = form([archive
+        ? { bytes: gzipSync('synthetic log\n'), filename: 'hour.gz', contentType: 'application/gzip' }
+        : { bytes: Buffer.from('{}'), filename: 'synthetic.json', contentType: 'application/json' }]);
+      for (let index = 1; index <= count; index += 1) {
+        const response = await app.inject({
+          method: 'POST', url, payload,
+          headers: { ...headers, cookie: `${SESSION_COOKIE_NAME}=good`, 'x-csrf-token': 'tok', 'idempotency-key': randomUUID() },
+        });
+        expect(response.statusCode, `upload ${index}`).toBe(index === count ? last : allowed);
+        if (response.statusCode === 200) expect(response.json()).toMatchObject({ outcome: 'ok' });
+      }
+    } finally {
+      await app.close();
+    }
+  });
+
   it('discards the staged archive and frees the admission slot when the client disconnects', async () => {
     function barrier() {
       let open!: () => void;

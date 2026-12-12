@@ -26,6 +26,7 @@ const RATE_LIMIT_TIER_PROBES = [
   ['read', '/issue-153-read-probe'],
   ['reporterEdit', '/issue-153-reporter-edit-probe'],
   ['attachmentMutation', '/issue-153-attachment-mutation-probe'],
+  ['receivedLogUpload', '/issue-4030-received-log-upload-probe'],
   ['triage', '/issue-635-triage-probe'],
 ] as const;
 
@@ -101,7 +102,8 @@ function createDbHandle(opts: {
   let sessionLookupCount = 0;
 
   const db = {
-    execute: async (query: unknown): Promise<{ rows: FakeSession[] }> => {
+    select: () => ({ from: () => ({ where: () => ({ limit: async () => [] }) }) }),
+    execute: async (query: unknown) => {
       // The boot-time declared-capability sync and counts (ADR-0157) are not session lookups.
       if (isBootDeclaredCapabilityQuery(query)) return { rows: [] };
       sessionLookupCount += 1;
@@ -111,6 +113,12 @@ function createDbHandle(opts: {
       const token = extractSqlParams(query).find((param) => typeof param === 'string');
       // The session id is the SHA-256 digest of the cookie value.
       const session = typeof token === 'string' ? Object.entries(sessions).find(([cookie]) => createHash('sha256').update(cookie).digest('hex') === token)?.[1] : undefined;
+      if (session && sqlText(query).includes('WITH touched AS')) {
+        return { rows: [{
+          ...session, session_id: token, session_workspace_id: session.workspace_id,
+          actor_workspace_id: session.workspace_id, actor_type: 'internal_member', role_level: 'user',
+        }] };
+      }
       return { rows: session ? [session] : [] };
     },
   } as unknown as Db;
@@ -270,6 +278,60 @@ describe('global rate limit actor resolution', () => {
       Array(5).fill(200),
     );
     expect(dbHandle.sessionLookupCount()).toBe(1);
+  });
+
+  it('counts received logs separately from attachments for the same actor', async () => {
+    const actor = '10000000-0000-4000-8000-000000000001';
+    const dbHandle = createDbHandle({ sessions: { 'session-a': { workspace_id: WORKSPACE_ID, actor_id: actor } } });
+    app = await buildFakeServer(dbHandle);
+    const headers = { cookie: sessionCookie('session-a') };
+    expect(await statusesFor(app, 1, headers, '/issue-4030-received-log-upload-probe')).toEqual([200]);
+    expect(await statusesFor(app, 1, headers, '/issue-153-attachment-mutation-probe')).toEqual([200]);
+    const key = `${WORKSPACE_ID}:${actor}`;
+    expect(dbHandle.rateLimitRows()).toEqual([
+      { key, routeGroup: 'attachment_mutation', counter: 1 },
+      { key, routeGroup: 'received_log_upload', counter: 1 },
+    ]);
+  });
+
+  it('keeps the production archive route at the base IP limit for missing and unresolved sessions', async () => {
+    const dbHandle = createDbHandle({});
+    app = await buildServer({ config: config(), dbHandle });
+    const statuses = new Map<string, number[]>();
+    for (const [index, suffix] of ['', '/log-archive'].entries()) {
+      const responses: number[] = [];
+      for (let request = 1; request <= 21; request += 1) {
+        const response = await app.inject({
+          method: 'POST', url: `/api/v1/platform/files${suffix}`, remoteAddress: `192.0.2.${index + 1}`,
+          ...(request % 2 === 0 ? { headers: { cookie: sessionCookie('unresolved') } } : {}),
+        });
+        responses.push(response.statusCode);
+      }
+      statuses.set(suffix, responses);
+    }
+    expect(statuses.get('')).toEqual([...Array(20).fill(401), 429]);
+    expect(statuses.get('/log-archive')).toEqual(statuses.get(''));
+    expect(dbHandle.rateLimitRows()).toContainEqual({
+      key: '192.0.2.2', routeGroup: 'received_log_upload', counter: 21,
+    });
+  });
+
+  it('limits a resolved session actor at request 121 on the production archive route', async () => {
+    const actor = '10000000-0000-4000-8000-000000000001';
+    const dbHandle = createDbHandle({ sessions: { 'session-a': { workspace_id: WORKSPACE_ID, actor_id: actor } } });
+    app = await buildServer({ config: config(), dbHandle });
+    for (let request = 1; request <= 121; request += 1) {
+      const response = await app.inject({
+        method: 'POST', url: '/api/v1/platform/files/log-archive',
+        headers: { cookie: sessionCookie('session-a') },
+      });
+      // These requests exercise the real limiter while a later gate refuses the bodyless upload.
+      expect(response.statusCode, `request ${request}`).toBe(request === 121 ? 429 : 403);
+      if (request === 1) expect(response.json()).toMatchObject({ code: 'csrf.invalid' });
+    }
+    expect(dbHandle.rateLimitRows()).toContainEqual({
+      key: `${WORKSPACE_ID}:${actor}`, routeGroup: 'received_log_upload', counter: 121,
+    });
   });
 
   it('uses a 50/min IP bucket without a session cookie', async () => {
