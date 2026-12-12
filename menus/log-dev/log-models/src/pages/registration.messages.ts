@@ -11,6 +11,11 @@ export const registrationText = {
     ko: '로그를 선택하세요. 건너뛰려면 «로그 없이 등록»을 누르세요.',
     en: 'Select logs, or choose Register without logs to skip this step.',
   },
+  uploadingLogs: { ko: '받은 로그를 올리는 중입니다.', en: 'Uploading received logs.' },
+  confirmAfterLogs: {
+    ko: '파일 검사를 통과하면 다음 단계에서 등록을 확인할 수 있습니다.',
+    en: 'Once the files pass inspection, you can confirm registration in the next step.',
+  },
   register: { ko: '등록', en: 'Register' },
   start: { ko: '등록하고 자동 검증 시작', en: 'Register and start automated validation' },
   retry: { ko: '다시 시도', en: 'Try again' },

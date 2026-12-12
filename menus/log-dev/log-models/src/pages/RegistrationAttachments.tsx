@@ -1,3 +1,4 @@
+import type { FileAttachBatchDropZoneOptions } from '@ap/components';
 import { formatNumber, isUuid, ROUND_LOG_MAX_FILES, type UploadedFile } from '@ap/contracts';
 import { useI18n, useMenuFetch } from '@ap/kernel';
 import { Button } from '@ap/ui';
@@ -21,6 +22,7 @@ export function useRegistrationBatch(ids: string[], setIds: (ids: string[]) => v
   const inspect = useMenuFetch(roundLogInspectEndpoint);
   const [state, setState] = useState<BatchState>({ status: 'unchecked' });
   const [files, setFiles] = useState<Pick<UploadedFile, 'id' | 'name' | 'size'>[]>([]);
+  const [generation, setGeneration] = useState(0);
   const check = useRef<AbortController | null>(null);
   useLayoutEffect(() => () => check.current?.abort(), []);
   const { status } = state;
@@ -54,7 +56,8 @@ export function useRegistrationBatch(ids: string[], setIds: (ids: string[]) => v
   }
 
   const label = (index: number) => files[index]?.name ?? tx(text.filePosition(formatNumber(index + 1, lang)));
-  const reset = () => { setIds([]); setFiles([]); setState({ status: 'ready', count: 0 }); };
+  const onCancel = () => { setIds([]); setFiles([]); setState({ status: 'ready', count: 0 }); };
+  const reset = () => { onCancel(); setGeneration(value => value + 1); };
   const remove = (id: string) => {
     const remaining = ids.filter(value => value !== id);
     if (!remaining.length) {
@@ -78,8 +81,13 @@ export function useRegistrationBatch(ids: string[], setIds: (ids: string[]) => v
     }
   };
 
+  let inspectionReason: string | undefined;
+  if (status === 'checking') inspectionReason = tx(filesText.batchBusy);
+  if (status === 'failed') inspectionReason = tx(filesText.batchFailed);
+  if (state.status === 'refused') inspectionReason = tx(text.inspectionRefused(formatNumber(state.selected, lang)));
+
   return {
-    label, size: (index: number) => files[index]?.size, remove, reset, onReady,
+    label, size: (index: number) => files[index]?.size, remove, reset, onCancel, onReady, generation, inspectionReason, uploading: status === 'uploading',
     count: state.status === 'ready' ? state.count : 0, checking: status === 'checking',
     blocked: status === 'uploading' || status === 'checking' || status === 'failed' || status === 'refused',
     validate: () => ids.length && status === 'unchecked' && kind === 'logs' ? inspectLogs(ids) : Promise.resolve(true),
@@ -94,9 +102,10 @@ export function useRegistrationBatch(ids: string[], setIds: (ids: string[]) => v
   };
 }
 
-export function RegistrationAttachments({ kind, ids, batch, locked, reason, stepHeading }: {
+export function RegistrationAttachments({ kind, ids, batch, locked, reason, stepHeading, onWaitingReasonChange }: {
   kind: AttachmentKind; ids: string[]; batch: ReturnType<typeof useRegistrationBatch>; locked: boolean; reason?: string | undefined;
   stepHeading: RefObject<HTMLHeadingElement | null>;
+  onWaitingReasonChange?: NonNullable<FileAttachBatchDropZoneOptions['waitStatus']>['onWaitingReasonChange'];
 }) {
   const { lang, tx } = useI18n();
   const listLabelId = useId();
@@ -123,7 +132,11 @@ export function RegistrationAttachments({ kind, ids, batch, locked, reason, step
         label={logs ? filesText.logDrop : filesText.materialDrop}
         limit={logs ? ROUND_LOG_MAX_FILES : PROJECT_MATERIALS_PER_ATTACH}
         {...(!logs ? { hint: filesText.materialHint } : {})} pending={checking} disabled={locked} reason={reason}
-        notice={batch.notice} noticePlacement="after-rows" onSelection={batch.onSelection} onBatchUploaded={batch.onReady} onReset={batch.reset} />
+        {...(logs ? { waitStatus: {
+          pendingBatchHint: text.confirmAfterLogs, ...(onWaitingReasonChange ? { onWaitingReasonChange } : {}),
+        } } : {})}
+        generation={batch.generation} notice={batch.notice} noticePlacement="after-rows" onSelection={batch.onSelection}
+        onBatchUploaded={batch.onReady} onCancel={batch.onCancel} onReset={batch.reset} />
     </div>
     {stagedCount > 0 && <>
       <div className="grid gap-1">
@@ -144,7 +157,7 @@ export function RegistrationAttachments({ kind, ids, batch, locked, reason, step
           })}
         </ul>
       </div>
-      <Button type="button" size="toolbar" variant="outline" className="justify-self-start self-start" disabled={locked || batch.checking} onClick={batch.reset}>{tx(filesText.clearBatch)}</Button>
+      <Button type="button" size="toolbar" variant="outline" className="justify-self-start self-start" disabled={locked || batch.checking} onClick={batch.reset}>{tx(logs ? filesText.clearLogBatch : filesText.clearBatch)}</Button>
     </>}
   </>;
 }
