@@ -1188,135 +1188,90 @@ test.describe('로그 지식 허브 카탈로그 관리 (#1194)', () => {
   });
 });
 
+const INTERSECTION_RATIO_TOLERANCE = 0.01;
+const SELF_OVERFLOW_TOLERANCE_PX = 1;
+
 /** Asserts that a rendered reason element is unclipped by itself, the viewport, and every clipping ancestor. */
 async function expectReasonUnclipped(reason: Locator) {
   await expect(reason).toBeVisible();
-  const metrics = await reason.evaluate(el => {
-    const style = getComputedStyle(el);
-    const isFixedContainingBlock = (aStyle: CSSStyleDeclaration) =>
-      aStyle.transform !== 'none'
-      || aStyle.perspective !== 'none'
-      || aStyle.filter !== 'none'
-      || aStyle.backdropFilter !== 'none'
-      || aStyle.contain.includes('paint')
-      || aStyle.contain.includes('layout')
-      || aStyle.contain.includes('strict')
-      || aStyle.contain.includes('content')
-      || aStyle.willChange.includes('transform');
+  const metrics = await reason.evaluate(async el => {
+    const html = document.documentElement;
+    const body = document.body;
+    const scrollingEl = document.scrollingElement ?? html;
+    const htmlStyle = getComputedStyle(html);
+    const bodyStyle = body ? getComputedStyle(body) : null;
+    const bodyPropagates = htmlStyle.overflowX === 'visible' && htmlStyle.overflowY === 'visible';
     const userScrollable: Record<string, true> = { auto: true, scroll: true };
     const viewportScrollable: Record<string, true> = { visible: true, auto: true, scroll: true };
-    const scrollDelta = (start: number, end: number, clipStart: number, clipEnd: number) => {
-      if (start < clipStart && end < clipEnd) return Math.max(start - clipStart, end - clipEnd);
-      if (end > clipEnd && start > clipStart) return Math.min(end - clipEnd, start - clipStart);
-      return 0;
-    };
 
-    const htmlStyle = getComputedStyle(document.documentElement);
-    const bodyStyle = document.body ? getComputedStyle(document.body) : null;
-    const bodyPropagatesToViewport = htmlStyle.overflowX === 'visible' && htmlStyle.overflowY === 'visible';
-
-    // Bring the reason into view only through user-scrollable ancestors (auto/scroll) and the document
-    // so non-scrollable clipping ancestors (overflow: hidden/clip) keep their original scroll offsets.
-    let crossedFixed = style.position === 'fixed';
+    // Record scroll offsets of ancestors a user cannot scroll so scrollIntoView cannot reveal clipped content.
+    const locked: Array<{ node: Element; lockX: boolean; lockY: boolean; left: number; top: number }> = [];
     for (let ancestor = el.parentElement; ancestor; ancestor = ancestor.parentElement) {
-      const aStyle = getComputedStyle(ancestor);
-      if (crossedFixed && !isFixedContainingBlock(aStyle)) continue;
-      if (crossedFixed) crossedFixed = false;
-      const isViewportElement = ancestor === document.documentElement
-        || (ancestor === document.body && bodyPropagatesToViewport);
-      if (!isViewportElement) {
-        const canScrollX = userScrollable[aStyle.overflowX] === true && ancestor.scrollWidth > ancestor.clientWidth;
-        const canScrollY = userScrollable[aStyle.overflowY] === true && ancestor.scrollHeight > ancestor.clientHeight;
-        if (canScrollX || canScrollY) {
-          const currentRect = el.getBoundingClientRect();
-          const aRect = ancestor.getBoundingClientRect();
-          const clipLeft = aRect.left + ancestor.clientLeft;
-          const clipTop = aRect.top + ancestor.clientTop;
-          const dx = canScrollX ? scrollDelta(currentRect.left, currentRect.right, clipLeft, clipLeft + ancestor.clientWidth) : 0;
-          const dy = canScrollY ? scrollDelta(currentRect.top, currentRect.bottom, clipTop, clipTop + ancestor.clientHeight) : 0;
-          if (dx !== 0 || dy !== 0) {
-            ancestor.scrollBy({ left: dx, top: dy, behavior: 'instant' });
-          }
-        }
-      }
-      if (aStyle.position === 'fixed') crossedFixed = true;
-    }
-
-    if (!crossedFixed) {
-      const docEl = document.scrollingElement ?? document.documentElement;
-      const viewportOverflowX = bodyPropagatesToViewport && bodyStyle ? bodyStyle.overflowX : htmlStyle.overflowX;
-      const viewportOverflowY = bodyPropagatesToViewport && bodyStyle ? bodyStyle.overflowY : htmlStyle.overflowY;
-      const canScrollDocX = viewportScrollable[viewportOverflowX] === true && docEl.scrollWidth > docEl.clientWidth;
-      const canScrollDocY = viewportScrollable[viewportOverflowY] === true && docEl.scrollHeight > docEl.clientHeight;
-      if (canScrollDocX || canScrollDocY) {
-        const currentRect = el.getBoundingClientRect();
-        const dx = canScrollDocX ? scrollDelta(currentRect.left, currentRect.right, 0, docEl.clientWidth) : 0;
-        const dy = canScrollDocY ? scrollDelta(currentRect.top, currentRect.bottom, 0, docEl.clientHeight) : 0;
-        if (dx !== 0 || dy !== 0) {
-          window.scrollBy({ left: dx, top: dy, behavior: 'instant' });
-        }
+      if (ancestor === scrollingEl) {
+        const vpStyle = bodyPropagates && bodyStyle ? bodyStyle : htmlStyle;
+        const lockX = viewportScrollable[vpStyle.overflowX] !== true;
+        const lockY = viewportScrollable[vpStyle.overflowY] !== true;
+        if (lockX || lockY) locked.push({ node: ancestor, lockX, lockY, left: ancestor.scrollLeft, top: ancestor.scrollTop });
+      } else if (!(ancestor === body && bodyPropagates)) {
+        const aStyle = getComputedStyle(ancestor);
+        const lockX = userScrollable[aStyle.overflowX] !== true;
+        const lockY = userScrollable[aStyle.overflowY] !== true;
+        if (lockX || lockY) locked.push({ node: ancestor, lockX, lockY, left: ancestor.scrollLeft, top: ancestor.scrollTop });
       }
     }
 
-    const rect = el.getBoundingClientRect();
-    const clippingFailures: string[] = [];
-
-    crossedFixed = style.position === 'fixed';
-    for (let ancestor = el.parentElement; ancestor; ancestor = ancestor.parentElement) {
-      const aStyle = getComputedStyle(ancestor);
-      if (crossedFixed && !isFixedContainingBlock(aStyle)) continue;
-      if (crossedFixed) crossedFixed = false;
-      const isRoot = ancestor === document.documentElement || ancestor === document.body;
-      const clipsX = aStyle.overflowX !== 'visible';
-      const clipsY = aStyle.overflowY !== 'visible';
-      if (!isRoot && (clipsX || clipsY)) {
-        const aRect = ancestor.getBoundingClientRect();
-        const clipLeft = aRect.left + ancestor.clientLeft;
-        const clipTop = aRect.top + ancestor.clientTop;
-        const clipRight = clipLeft + ancestor.clientWidth;
-        const clipBottom = clipTop + ancestor.clientHeight;
-        if (clipsX && (rect.left < clipLeft - 1 || rect.right > clipRight + 1)) {
-          clippingFailures.push(
-            `horizontal clip by <${ancestor.tagName.toLowerCase()}> (overflow-x: ${aStyle.overflowX}): reason [${rect.left.toFixed(1)}, ${rect.right.toFixed(1)}] outside [${clipLeft.toFixed(1)}, ${clipRight.toFixed(1)}]`,
-          );
-        }
-        if (clipsY && (rect.top < clipTop - 1 || rect.bottom > clipBottom + 1)) {
-          clippingFailures.push(
-            `vertical clip by <${ancestor.tagName.toLowerCase()}> (overflow-y: ${aStyle.overflowY}): reason [${rect.top.toFixed(1)}, ${rect.bottom.toFixed(1)}] outside [${clipTop.toFixed(1)}, ${clipBottom.toFixed(1)}]`,
-          );
-        }
+    el.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
+    for (const saved of locked) {
+      const nextLeft = saved.lockX ? saved.left : saved.node.scrollLeft;
+      const nextTop = saved.lockY ? saved.top : saved.node.scrollTop;
+      if (nextLeft !== saved.node.scrollLeft || nextTop !== saved.node.scrollTop) {
+        saved.node.scrollTo({ left: nextLeft, top: nextTop, behavior: 'instant' });
       }
-      if (aStyle.position === 'fixed') crossedFixed = true;
     }
 
+    const entry = await new Promise<IntersectionObserverEntry>(resolve => {
+      const observer = new IntersectionObserver(entries => {
+        const latest = entries[entries.length - 1];
+        if (!latest) return;
+        observer.disconnect();
+        resolve(latest);
+      });
+      observer.observe(el);
+    });
+
+    const { boundingClientRect: b, intersectionRect: i } = entry;
+    const style = getComputedStyle(el);
     return {
-      width: rect.width,
-      height: rect.height,
+      intersectionRatio: entry.intersectionRatio,
+      bounding: { left: b.left, top: b.top, right: b.right, bottom: b.bottom, width: b.width, height: b.height },
+      intersection: { left: i.left, top: i.top, right: i.right, bottom: i.bottom, width: i.width, height: i.height },
       scrollWidth: el.scrollWidth,
       clientWidth: el.clientWidth,
       scrollHeight: el.scrollHeight,
       clientHeight: el.clientHeight,
       textOverflow: style.textOverflow,
-      left: rect.left,
-      top: rect.top,
-      right: rect.right,
-      bottom: rect.bottom,
-      viewportWidth: window.innerWidth,
-      viewportHeight: window.innerHeight,
-      clippingFailures,
     };
   });
 
-  expect(metrics.width).toBeGreaterThan(0);
-  expect(metrics.height).toBeGreaterThan(0);
-  expect(metrics.scrollWidth).toBeLessThanOrEqual(metrics.clientWidth + 1);
-  expect(metrics.scrollHeight).toBeLessThanOrEqual(metrics.clientHeight + 1);
-  expect(metrics.textOverflow).not.toBe('ellipsis');
-  expect(metrics.left).toBeGreaterThanOrEqual(-1);
-  expect(metrics.top).toBeGreaterThanOrEqual(-1);
-  expect(metrics.right).toBeLessThanOrEqual(metrics.viewportWidth + 1);
-  expect(metrics.bottom).toBeLessThanOrEqual(metrics.viewportHeight + 1);
-  expect(metrics.clippingFailures).toEqual([]);
+  const minRatio = 1 - INTERSECTION_RATIO_TOLERANCE;
+  const fmtRect = (r: { left: number; top: number; right: number; bottom: number; width: number; height: number }) =>
+    `[${r.left.toFixed(1)}, ${r.top.toFixed(1)}, ${r.right.toFixed(1)}, ${r.bottom.toFixed(1)}] (${r.width.toFixed(1)}×${r.height.toFixed(1)})`;
+
+  expect(metrics.bounding.width, `reason has zero width: bounding=${fmtRect(metrics.bounding)}`).toBeGreaterThan(0);
+  expect(metrics.bounding.height, `reason has zero height: bounding=${fmtRect(metrics.bounding)}`).toBeGreaterThan(0);
+  expect(
+    metrics.scrollWidth,
+    `reason text overflows horizontally: scrollWidth=${metrics.scrollWidth}, clientWidth=${metrics.clientWidth}`,
+  ).toBeLessThanOrEqual(metrics.clientWidth + SELF_OVERFLOW_TOLERANCE_PX);
+  expect(
+    metrics.scrollHeight,
+    `reason text overflows vertically: scrollHeight=${metrics.scrollHeight}, clientHeight=${metrics.clientHeight}`,
+  ).toBeLessThanOrEqual(metrics.clientHeight + SELF_OVERFLOW_TOLERANCE_PX);
+  expect(metrics.textOverflow, `reason text truncated with text-overflow=${metrics.textOverflow}`).not.toBe('ellipsis');
+  expect(
+    metrics.intersectionRatio,
+    `reason clipped: intersectionRatio=${metrics.intersectionRatio.toFixed(3)} (< ${minRatio}), bounding=${fmtRect(metrics.bounding)}, intersection=${fmtRect(metrics.intersection)}`,
+  ).toBeGreaterThanOrEqual(minRatio);
 }
 
 test.describe('비활성·저장 사유가 버튼의 가로 위치를 바꾸지 않는다', () => {

@@ -243,7 +243,7 @@ export function FormSurfaceSubmit({
     >
       {children}
       <span aria-hidden className="relative inline-flex items-center justify-center">
-        <KeyboardShortcut className={pending ? 'invisible' : undefined}>Ctrl/⌘ + Enter</KeyboardShortcut>
+        <KeyboardShortcut className={pending ? 'invisible' : ''}>Ctrl/⌘ + Enter</KeyboardShortcut>
         {pending && <Loader2 className="absolute size-4 animate-spin" />}
       </span>
     </Button>
