@@ -1209,7 +1209,19 @@ async function measureReasonLayout(reason: Locator, scope: Locator) {
         element.checkVisibility({ opacityProperty: true, visibilityProperty: true });
       const range = document.createRange();
       range.selectNodeContents(el);
-      const lineTops = new Set(Array.from(range.getClientRects()).filter(box => box.width > 0).map(box => Math.round(box.top)));
+      const renderedLineRects = Array.from(range.getClientRects()).filter(box => box.width > 0);
+      const lineTops = new Set(renderedLineRects.map(box => Math.round(box.top)));
+      const textLinesByTop = new Map<number, { left: number; right: number }>();
+      for (const box of renderedLineRects) {
+        const top = Math.round(box.top);
+        const line = textLinesByTop.get(top);
+        if (line) {
+          line.left = Math.min(line.left, box.left);
+          line.right = Math.max(line.right, box.right);
+        } else {
+          textLinesByTop.set(top, { left: box.left, right: box.right });
+        }
+      }
 
       const overlaps: string[] = [];
       for (const control of container.querySelectorAll('button, a, input, select, textarea, [role="button"]')) {
@@ -1228,6 +1240,9 @@ async function measureReasonLayout(reason: Locator, scope: Locator) {
         rect: rect.toJSON() as Pick<DOMRect, 'x' | 'y' | 'right' | 'bottom' | 'width' | 'height'>,
         remPx: parseFloat(getComputedStyle(document.documentElement).fontSize),
         lineCount: lineTops.size,
+        textLines: [...textLinesByTop.entries()]
+          .sort(([topA], [topB]) => topA - topB)
+          .map(([top, line]) => ({ top, ...line })),
         overlaps,
       };
     }, { container: scopeHandle, tolerance: LAYOUT_TOLERANCE_PX });
@@ -1243,6 +1258,18 @@ async function expectReadableReason(reason: Locator, scope: Locator) {
   expect(layout.lineCount, 'reason should fit in at most two lines').toBeLessThanOrEqual(REASON_MAX_LINES);
   expect(layout.overlaps, 'reason should clear other controls and text').toEqual([]);
   return layout;
+}
+
+function expectReasonTextAligned(layout: Awaited<ReturnType<typeof measureReasonLayout>>, alignment: 'start' | 'end') {
+  expect(layout.textLines.length, 'reason text should wrap across multiple rendered lines').toBeGreaterThan(1);
+  const expectedEdge = alignment === 'end' ? layout.rect.right : layout.rect.x;
+  for (const [index, line] of layout.textLines.entries()) {
+    const textEdge = alignment === 'end' ? line.right : line.left;
+    expect(
+      Math.abs(textEdge - expectedEdge),
+      `reason line ${index + 1} should align to its ${alignment} edge within ${LAYOUT_TOLERANCE_PX}px`,
+    ).toBeLessThanOrEqual(LAYOUT_TOLERANCE_PX);
+  }
 }
 
 /** Asserts that a rendered reason element is unclipped by itself, the viewport, and every clipping ancestor. */
@@ -1368,7 +1395,9 @@ test.describe('비활성·저장 사유가 버튼의 가로 위치를 바꾸지 
     expect(withReasonBox).not.toBeNull();
     const footer = page.locator('footer').filter({ has: checkBtn });
     const footerWithReason = (await footer.boundingBox())!;
-    const { rect } = await expectReadableReason(reason, footer);
+    const layout = await expectReadableReason(reason, footer);
+    const { rect } = layout;
+    expectReasonTextAligned(layout, 'end');
     expect(Math.abs(rect.right - (withReasonBox!.x + withReasonBox!.width))).toBeLessThanOrEqual(LAYOUT_TOLERANCE_PX);
     expect(rect.x).toBeLessThan(withReasonBox!.x - LAYOUT_TOLERANCE_PX);
     expect(rect.bottom).toBeLessThanOrEqual(footerWithReason.y + footerWithReason.height + LAYOUT_TOLERANCE_PX);
@@ -1420,7 +1449,9 @@ test.describe('비활성·저장 사유가 버튼의 가로 위치를 바꾸지 
 
     const assignee = properties.getByRole('term').filter({ hasText: /^담당$/ });
     const assigneeWithReason = (await assignee.boundingBox())!;
-    const { rect } = await expectReadableReason(reason, properties);
+    const layout = await expectReadableReason(reason, properties);
+    const { rect } = layout;
+    expectReasonTextAligned(layout, 'start');
     expect(Math.abs(rect.x - submitWith!.x)).toBeLessThanOrEqual(LAYOUT_TOLERANCE_PX);
     expect(rect.right).toBeGreaterThan(submitWith!.x + submitWith!.width + LAYOUT_TOLERANCE_PX);
     expect(rect.y).toBeGreaterThanOrEqual(cancelWith!.y + cancelWith!.height - LAYOUT_TOLERANCE_PX);

@@ -108,6 +108,7 @@
 @utility button-reason-end {
   & > .ap-button-with-reason > .ap-button-reason {
     justify-content: end;
+    text-align: end;
   }
 }
 
