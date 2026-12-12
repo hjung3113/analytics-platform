@@ -164,7 +164,7 @@ function WorkspaceBody({ data, visible, files, onRefresh, ...props }: ProjectPro
       error: kickoffError,
       onStart: startKickoff,
       onRetry: retryKickoff,
-      onOpenRoundGate: roundId => round(roundId, 'gate'),
+      onOpenRound: (roundId, options) => round(roundId, options?.gate ? 'gate' : undefined),
     }} />}
     {panelWorkspace && (selectedStage === 'validate' || selectedStage === 'review') &&
       <section hidden={!workspace} className="grid min-w-0 gap-3 rounded-md border border-border-subtle bg-surface-card p-4">

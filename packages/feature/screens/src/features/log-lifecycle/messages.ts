@@ -225,6 +225,11 @@ export const workspaceText = {
     ko: `${seq}차가 등록 단계로 열려 있습니다. Gate 결정으로 착수에 진입하세요.`,
     en: `Round ${seq} is already open in Registered. Use its Gate decision to enter Kickoff.`,
   }),
+  kickoffOpenRoundNoGate: (seq: number): HostText => ({
+    ko: `${seq}차가 등록 단계로 열려 있습니다. Gate 결정은 Gate 권한이 있는 담당자가 진행합니다.`,
+    en: `Round ${seq} is already open in Registered. Someone with Gate permission decides the Gate.`,
+  }),
+  openRound: (seq: number): HostText => ({ ko: `${seq}차 열기`, en: `Open Round ${seq}` }),
   openRoundGate: (seq: number): HostText => ({ ko: `${seq}차 Gate 열기`, en: `Open Round ${seq} Gate` }),
 } as const;
 

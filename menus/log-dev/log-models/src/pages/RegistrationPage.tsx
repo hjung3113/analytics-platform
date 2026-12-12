@@ -7,7 +7,7 @@ import {
 import { PlatformLink, useI18n, usePlatform, useSessionDraft, useUnsavedGuard } from '@ap/kernel';
 import { Button, FieldList, FieldRow, FormLayout, Stepper, useImeEnterGuard, useValidatedSubmit } from '@ap/ui';
 import { useId, useLayoutEffect, useRef, useState } from 'react';
-import { PROJECT_MANAGE, ROUND_MANAGE } from '../endpoints';
+import { GATE_DECIDE, PROJECT_MANAGE, ROUND_MANAGE } from '../endpoints';
 import { lifecycleApi } from './lifecycleApi';
 import { ProjectSoftwarePicker } from './ProjectSoftwarePicker';
 import { FileRefusals, RegistrationAttachments, useRegistrationBatch } from './RegistrationAttachments';
@@ -80,6 +80,9 @@ function Wizard({ model, draftKey, projectOwner, refreshModel }: {
   const writeIndex = registrationWrites.findIndex(({ id }) => id === cursor.next);
   const denied = activeWrites.find(write => !can(write.permission));
   const reason = denied && tx(denied.permission === PROJECT_MANAGE ? projectText.projectPermission : projectText.roundPermission);
+  const canGate = can(GATE_DECIDE);
+  const existingRoundPage = canGate ? { page: { view: 'gate' } } : {};
+  const existingRoundSeq = existingRound ? formatNumber(existingRound.seq, lang) : '';
   const uploadReason = can(ROUND_MANAGE) ? undefined : tx(projectText.roundPermission);
   const workspace = (projectId: string) => linkTo('log-model-project', { params: { projectId } });
   const linkedProject = cursor.next === 'create' ? undefined : cursor.projectId;
@@ -217,10 +220,10 @@ function Wizard({ model, draftKey, projectOwner, refreshModel }: {
         {fileErrors.length > 0 && <FileRefusals rows={fileErrors} label={batch.label} kind={attaching ? 'documents' : 'logs'} />}
         {!existing && !fileErrors.length && <WriteError result={failure && { ...failure, fieldErrors: otherErrors }} />}
         {failure && linkedProject && isUuid(linkedProject) && existingRound && isUuid(existingRound.id) && <p className="t-body">
-          <PlatformLink className="text-accent-primary underline" href={linkTo('log-model-round', { params: { projectId: linkedProject, roundId: existingRound.id }, page: { view: 'gate' } })}>
-            {tx(text.openRoundGate(formatNumber(existingRound.seq, lang)))}
+          <PlatformLink className="text-accent-primary underline" href={linkTo('log-model-round', { params: { projectId: linkedProject, roundId: existingRound.id }, ...existingRoundPage })}>
+            {tx(canGate ? text.openRoundGate(existingRoundSeq) : text.openRound(existingRoundSeq))}
           </PlatformLink>
-          {' · '}{tx(text.existingRegisteredRound(formatNumber(existingRound.seq, lang)))}
+          {' · '}{tx(canGate ? text.existingRegisteredRound(existingRoundSeq) : text.existingRegisteredRoundNoGate(existingRoundSeq))}
         </p>}
         {failure && linkedProject && isUuid(linkedProject) && <p className="t-body">
           <PlatformLink className="text-accent-primary underline" href={workspace(linkedProject)}>{tx(text.workspace)}</PlatformLink>

@@ -24,7 +24,7 @@ export type WorkspaceKickoff = {
   error: WriteResult | null;
   onStart(): void;
   onRetry(): void;
-  onOpenRoundGate(roundId: string): void;
+  onOpenRound(roundId: string, options?: { gate?: boolean }): void;
 };
 
 export function WorkspaceStages({ workspace, rights, selected, onStage, onSelect, kickoff }: {
@@ -102,8 +102,8 @@ export function WorkspaceStages({ workspace, rights, selected, onStage, onSelect
       {showKickoff && <div className="grid justify-items-start gap-1">
         <span className="text-xs text-text-secondary">{tx(sharedText.stage)}</span>
         {openRound ? <>
-          <Button type="button" variant="secondary" onClick={() => kickoff.onOpenRoundGate(openRound.id)}>{tx(text.openRoundGate(openRound.seq))}</Button>
-          <p className="min-h-5 text-xs text-text-secondary">{tx(text.kickoffOpenRound(openRound.seq))}</p>
+          <Button type="button" variant="secondary" onClick={() => kickoff.onOpenRound(openRound.id, { gate: rights.canGate })}>{tx(rights.canGate ? text.openRoundGate(openRound.seq) : text.openRound(openRound.seq))}</Button>
+          <p className="min-h-5 text-xs text-text-secondary">{tx(rights.canGate ? text.kickoffOpenRound(openRound.seq) : text.kickoffOpenRoundNoGate(openRound.seq))}</p>
         </> : <>
           <Button type="button" variant="secondary" disabled={kickoffDisabled} aria-describedby={kickoffReasonId} onClick={kickoff.onStart}>{tx(text.kickoff)}</Button>
           <p id={kickoffReasonId} className="min-h-5 text-xs text-text-secondary">{!kickoff.allowed ? tx(projectText.projectPermission) : null}</p>

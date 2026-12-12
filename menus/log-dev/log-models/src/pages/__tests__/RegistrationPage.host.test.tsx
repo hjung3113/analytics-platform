@@ -8,7 +8,7 @@ import { groupId, spaceId, type ActionResponse, type ApiResponse, type MenuActio
 import { createRegistry, I18nProvider, PlatformProvider, usePlatform } from '@ap/kernel';
 import { createFakeSavedViewStore, memoryStorage, testAdapter, testSession } from '@ap/kernel/testing';
 import { stubCompactTableGeometry } from '@ap/components/testing';
-import { PROJECT_MANAGE, ROUND_MANAGE, type Model } from '../../endpoints';
+import { GATE_DECIDE, PROJECT_MANAGE, ROUND_MANAGE, type Model } from '../../endpoints';
 import { manifests } from '../../index';
 import LifecyclePage from '../LifecyclePage';
 
@@ -21,7 +21,7 @@ const model: Model = {
   updatedAt: '2026-11-07T00:00:00Z', validation: 'none', pendingRequests: 0, gateDecision: null, project: null,
 };
 const registry = createRegistry({
-  permissions: [PROJECT_MANAGE, ROUND_MANAGE],
+  permissions: [PROJECT_MANAGE, ROUND_MANAGE, GATE_DECIDE],
   spaces: [{ id: spaceId('logDev'), label: { ko: '로그', en: 'Log' }, description: { ko: '로그 개발', en: 'Log development' }, homeMenuId: 'log-models' }],
   groups: [{ id: groupId('logModels'), label: { ko: '모델', en: 'Models' }, icon: Cpu, space: spaceId('logDev') }],
   menus: manifests,
@@ -47,8 +47,8 @@ function ScopeControls() {
 let restore: (() => void) | undefined;
 afterEach(() => { cleanup(); restore?.(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
-function mount({ key = modelId, project = true, round = true, refused = false, fail = -1, refusalIndex = 0, unknown = false, expired = false, workspace = false, startLogRefusal, existingProject = false, scoped = false, lang, beforeWrite, beforeInspection, refuseReducedLogs, createConflict, missingCreateReceipt, kickoffState, kickoffFailure, kickoffDetailOverride, kickoffOpenRound, trackWorkspaceStage }: {
-  key?: string; project?: boolean; round?: boolean; refused?: boolean | string; fail?: number; refusalIndex?: number; unknown?: boolean; expired?: boolean; workspace?: boolean; startLogRefusal?: string; existingProject?: boolean; scoped?: boolean;
+function mount({ key = modelId, project = true, round = true, gate = false, refused = false, fail = -1, refusalIndex = 0, unknown = false, expired = false, workspace = false, startLogRefusal, existingProject = false, scoped = false, lang, beforeWrite, beforeInspection, refuseReducedLogs, createConflict, missingCreateReceipt, kickoffState, kickoffFailure, kickoffDetailOverride, kickoffOpenRound, trackWorkspaceStage }: {
+  key?: string; project?: boolean; round?: boolean; gate?: boolean; refused?: boolean | string; fail?: number; refusalIndex?: number; unknown?: boolean; expired?: boolean; workspace?: boolean; startLogRefusal?: string; existingProject?: boolean; scoped?: boolean;
   lang?: 'en'; beforeWrite?: (step: number) => Promise<void> | undefined;
   beforeInspection?: (attachmentIds: string[]) => Promise<void> | undefined;
   refuseReducedLogs?: boolean; createConflict?: boolean; missingCreateReceipt?: boolean;
@@ -65,7 +65,7 @@ function mount({ key = modelId, project = true, round = true, refused = false, f
   restore = stubCompactTableGeometry(900);
   const actions: MenuAction[] = [];
   const listeners = new Set<() => void>();
-  const permissions = ['platform:view' as const, ...(project ? [PROJECT_MANAGE] : []), ...(round ? [ROUND_MANAGE] : [])];
+  const permissions = ['platform:view' as const, ...(project ? [PROJECT_MANAGE] : []), ...(round ? [ROUND_MANAGE] : []), ...(gate ? [GATE_DECIDE] : [])];
   const scopes = scoped ? ['MEM', 'OTHER'].map(id => ({ id, label: id, grantedRooms: 1, totalRooms: 1 })) : [];
   let session = testSession(permissions, { user: { id: ownerId, name: '한지우' }, scopes });
   let modelReadBarrier: Promise<void> | undefined;
@@ -959,6 +959,7 @@ it('resumes kickoff from the workspace with project management as the only write
 
 it('surfaces the existing registered Round and its Gate path when kickoff is refused with open_round_exists', async () => {
   const { actions } = mount({
+    gate: true,
     kickoffFailure: 'open_round_exists',
     kickoffState: { stage: 'registered', version: '1' },
     kickoffOpenRound: { id: roundId, seq: 1 },
@@ -971,6 +972,22 @@ it('surfaces the existing registered Round and its Gate path when kickoff is ref
   expect(gateLink).toHaveAttribute('href', expect.stringContaining(roundId));
   expect(gateLink).toHaveAttribute('href', expect.stringContaining('view=gate'));
   expect(screen.getByRole('link', { name: '작업 공간 열기' })).toHaveAttribute('href', expect.stringContaining(projectId));
+});
+
+it.each([
+  { lang: 'ko' as const, gate: false, label: '1차 열기', note: 'Gate 권한이 있는 담당자가 진행합니다' },
+  { lang: 'en' as const, gate: false, label: 'Open Round 1', note: 'Someone with Gate permission decides the Gate' },
+  { lang: 'en' as const, gate: true, label: 'Open Round 1 Gate', note: 'Use its Gate decision to enter Kickoff' },
+])('gates the existing registered Round shortcut on GATE_DECIDE ($lang, gate=$gate)', async ({ lang, gate, label, note }) => {
+  mount({ ...(lang === 'en' ? { lang } : {}), gate, kickoffFailure: 'open_round_exists', kickoffState: { stage: 'registered', version: '1' }, kickoffOpenRound: { id: roundId, seq: 1 } });
+  if (lang === 'en') { await screen.findByLabelText('Target date'); click('Next'); click('Register without logs'); click('Register'); }
+  else { await review(); click('등록'); }
+  await screen.findByRole('alert');
+  expect(screen.queryByRole('link', { name: gate ? 'Open Round 1' : /Gate/ })).toBeNull();
+  const roundLink = screen.getByRole('link', { name: label });
+  expect(roundLink).toHaveAttribute('href', expect.stringContaining(roundId));
+  expect(roundLink.getAttribute('href')).toEqual(gate ? expect.stringContaining('view=gate') : expect.not.stringContaining('view=gate'));
+  expect(screen.getByText(new RegExp(note))).toBeVisible();
 });
 
 it.each([

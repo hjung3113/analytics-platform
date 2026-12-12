@@ -185,12 +185,26 @@ describe('log lifecycle screens', () => {
     const roundId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
     const registered: Project = { ...project, stage: 'registered', nextStages: ['kickoff', 'cancelled'], gateTarget: 'kickoff', openRound: { id: roundId, seq: 1 } };
     const navigate = vi.fn();
-    renderBase(<MenuQueryHost navigate={navigate}><ProjectScreen {...props({ projectDetail: registered, roundWorkspace: { project: registered, materials: { rows: [] }, rounds: [] } })} projectId={ID} /></MenuQueryHost>);
+    renderBase(<MenuQueryHost navigate={navigate}><ProjectScreen {...props({ projectDetail: registered, roundWorkspace: { project: registered, materials: { rows: [] }, rounds: [] } })} projectId={ID} canGate /></MenuQueryHost>);
     expect(screen.queryByRole('button', { name: '착수 시작' })).toBeNull();
     const gateButton = screen.getByRole('button', { name: '1차 Gate 열기' });
     expect(gateButton).toBeEnabled();
     fireEvent.click(gateButton);
     expect(navigate).toHaveBeenCalledWith(`/log/models/${ID}/rounds/${roundId}?view=gate`);
+  });
+  it.each([
+    { lang: 'ko' as const, canGate: false as boolean | undefined, label: '1차 열기', note: 'Gate 권한이 있는 담당자가 진행합니다', query: '' },
+    { lang: 'en' as const, canGate: undefined as boolean | undefined, label: 'Open Round 1', note: 'Someone with Gate permission decides the Gate', query: '' },
+    { lang: 'en' as const, canGate: true as boolean | undefined, label: 'Open Round 1 Gate', note: 'Use its Gate decision to enter Kickoff', query: '?view=gate' },
+  ])('gates the registered open-Round workspace shortcut on canGate ($lang, canGate=$canGate)', ({ lang, canGate, label, note, query }) => {
+    const roundId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+    const registered: Project = { ...project, stage: 'registered', nextStages: ['kickoff', 'cancelled'], gateTarget: 'kickoff', openRound: { id: roundId, seq: 1 } };
+    const navigate = vi.fn();
+    renderBase(<MenuQueryHost navigate={navigate} lang={lang}><ProjectScreen {...props({ projectDetail: registered, roundWorkspace: { project: registered, materials: { rows: [] }, rounds: [] } })} projectId={ID} {...(canGate !== undefined ? { canGate } : {})} /></MenuQueryHost>);
+    expect(screen.queryByRole('button', { name: canGate ? 'Open Round 1' : /Gate/ })).toBeNull();
+    expect(screen.getByText(new RegExp(note))).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: label }));
+    expect(navigate).toHaveBeenCalledWith(`/log/models/${ID}/rounds/${roundId}${query}`);
   });
   it.each(['permission_denied', 'round_not_current', 'round_stage_mismatch', 'verdict_not_pass', 'software_required'])('shows the server Gate refusal %s', reason => {
     render(<GatePanel {...props()} round={gate([reason])} />);
