@@ -32,11 +32,15 @@ import * as React from 'react';
 
 export interface UseCommittedSearchDraftOptions {
   committed: string;
+  /** Refuse a write while keeping the draft available for editing. */
+  validate?: (draft: string) => boolean;
+  /** Keep the raw draft when a trimming writer skips or acknowledges its URL update. */
+  preserveWhitespace?: boolean;
   /** Return false when this write does not change `committed`. */
   write: (draft: string, base: string) => boolean | undefined;
 }
 
-export function useCommittedSearchDraft({ committed, write }: UseCommittedSearchDraftOptions): {
+export function useCommittedSearchDraft({ committed, validate, preserveWhitespace, write }: UseCommittedSearchDraftOptions): {
   draft: string;
   setDraft: (value: string) => void;
   commit: () => void;
@@ -55,15 +59,15 @@ export function useCommittedSearchDraft({ committed, write }: UseCommittedSearch
       const pending = pendingWriteRef.current;
       const base = pending !== undefined ? pending.draft : committed;
       // Already written (pending or acknowledged) — do not write it again.
-      if (next === base) return;
+      if (next === base || validate?.(next) === false) return;
       pendingWriteRef.current = { draft: next, base };
       draftAheadOfRef.current = undefined;
       if (write(next, base) === false) {
         pendingWriteRef.current = undefined;
-        setDraftState(committed);
+        if (!preserveWhitespace) setDraftState(committed);
       }
     },
-    [committed, write],
+    [committed, validate, preserveWhitespace, write],
   );
 
   function setDraft(value: string): void {
@@ -85,6 +89,12 @@ export function useCommittedSearchDraft({ committed, write }: UseCommittedSearch
 
   React.useEffect(() => {
     const pending = pendingWriteRef.current;
+    if (preserveWhitespace) {
+      pendingWriteRef.current = undefined;
+      draftAheadOfRef.current = undefined;
+      if (committed !== pending?.draft.trim()) setDraftState(committed);
+      return;
+    }
     if (pending !== undefined && committed.trim() === pending.draft.trim()) {
       pendingWriteRef.current = undefined;
     } else if (
@@ -111,7 +121,7 @@ export function useCommittedSearchDraft({ committed, write }: UseCommittedSearch
       return;
     }
     setDraftState(committed);
-  }, [committed]);
+  }, [committed, preserveWhitespace]);
 
   React.useEffect(() => {
     if (draft === committed) return;

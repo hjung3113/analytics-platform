@@ -142,7 +142,7 @@ test.describe('log-lifecycle screens (06 §6·§12·§17·§22)', () => {
     await page.goto(`/log-dev/log-validation-requests?request=${REQUEST}`);
     await expect(page.getByRole('heading', { name: '검증 실행 요청 상세' })).toBeVisible();
     await expect(page.getByRole('region', { name: '시도 이력', exact: true })).toBeVisible();
-    await page.getByRole('button', { name: 'Round 결과 열기' }).click();
+    await page.getByRole('button', { name: '차수 결과 열기' }).click();
     await expect(page).toHaveURL(new RegExp(roundPath));
     await evidence(page, testInfo, 'request-round-route');
   });

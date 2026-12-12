@@ -2,7 +2,7 @@ import { useState, type RefObject } from 'react';
 import { Button, FormField, Input, Textarea, useImeEnterGuard, useValidatedSubmit, type ValidationErrors } from '@ap/ui';
 import { randomUuidV4 } from '../../lib/api/idempotency';
 import { type Model, type Params, type ScreenProps, type WriteResult } from './contracts';
-import { writeFailure, WriteError } from './presentation';
+import { formatModelLabel, writeFailure, WriteError } from './presentation';
 import { formText, sharedText } from './messages';
 import { useHostText } from '../../lib/host/host-text';
 
@@ -68,7 +68,8 @@ export function LifecycleForm({ api, ui, name, title, initial, version, model, r
   }
   const body = <form onKeyDown={ime.onKeyDown} onCompositionStart={ime.onCompositionStart} onCompositionEnd={ime.onCompositionEnd} className="grid gap-4 break-keep" onSubmit={handleSubmit(fields)}>
     {name === 'projectUpdate' && <>
-      <p className="text-sm">{model?.code} · {model?.name}</p>
+      <p className="text-sm">{formatModelLabel(model?.code, model?.name)}</p>
+
       {input('ownerActorId', tx(formText.ownerActorId))}
       {input('softwareId', tx(formText.softwareId), false)}
       {input('targetDate', tx(formText.targetDate), false, 'date')}

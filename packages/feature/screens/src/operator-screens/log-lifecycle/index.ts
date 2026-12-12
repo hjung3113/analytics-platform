@@ -1,4 +1,4 @@
-export { ModelsScreen } from '../../features/log-lifecycle/ModelsScreen';
+export { ModelsScreen, MODEL_SEARCH_MAX_LENGTH } from '../../features/log-lifecycle/ModelsScreen';
 export { ProjectScreen } from '../../features/log-lifecycle/ProjectScreen';
 export { isWorkspaceStage } from '../../features/log-lifecycle/workspace-stages';
 export { RequestsScreen } from '../../features/log-lifecycle/RequestsScreen';
@@ -13,7 +13,8 @@ export { postSaveItemId, useVfWriteController } from '../../features/log-lifecyc
 export type { VfWriteController, VfWriteControllerOptions } from '../../features/log-lifecycle/VfWriteController';
 export { useVfAccess, VfDecisionBadges, withdrawal } from '../../features/log-lifecycle/VfReviewPanel';
 // #3809: the VF item detail moved to the log-models menu (ADR-0133 move); it keeps the screen's copy, rules and write owner.
-export { ReadView, WriteError } from '../../features/log-lifecycle/presentation';
+export { formatModelLabel, ReadView, WriteError } from '../../features/log-lifecycle/presentation';
+
 export { formText, projectText, sharedText, writeErrorText } from '../../features/log-lifecycle/messages';
 export { vfText } from '../../features/log-lifecycle/VfReview.messages';
 export { sameVfBinding, vfConflictCode, vfReasonTooLong, vfReasonValidationError, type VfReasonUnit } from '../../features/log-lifecycle/VfReviewConflict';

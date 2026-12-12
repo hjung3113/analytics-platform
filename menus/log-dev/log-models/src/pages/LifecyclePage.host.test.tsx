@@ -257,12 +257,108 @@ describe('lifecycle interactions with the real Kernel host', () => {
     act(() => root.render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}><DetailPanelSlotProvider><LifecyclePage params={{}} /><DetailHost /></DetailPanelSlotProvider></PlatformProvider></I18nProvider>));
     await waitFor(() => expect(queries.find(q => q.endpoint === 'logLifecycle.models')?.params.filters).toContainEqual(condition));
   });
+  it('keeps an overlong model search editable and commits the next valid draft once', async () => {
+    const t = mount('&q=MODEL&page=2', 1, 'models');
+    await waitFor(() => expect(t.queries.some(q => q.endpoint === 'logLifecycle.models' && q.params.q === 'MODEL')).toBe(true));
+    const replace = vi.spyOn(window.history, 'replaceState');
+    const selector = 'input[type="search"]';
+    const search = element(selector) as HTMLInputElement;
+    const pasted = 'x'.repeat(201);
+    const waitForDebounce = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 350)); });
+
+    act(() => search.focus());
+    change(selector, pasted);
+    await waitForDebounce();
+    expect(document.querySelector(selector)).toBe(search);
+    expect(document.activeElement).toBe(search);
+    expect(search.value).toBe(pasted);
+    expect(within(element('[data-testid="log-models"]')).getByRole('alert').textContent).toBe('검색어를 200자 이내로 입력해 주세요.');
+    expect(query().get('q')).toBe('MODEL');
+    expect(query().get('page')).toBe('2');
+    expect(t.history).not.toHaveBeenCalled();
+    expect(replace).not.toHaveBeenCalled();
+
+    change(selector, 'MODEL-');
+    change(selector, 'MODEL-B');
+    expect(query().get('q')).toBe('MODEL');
+    await waitForDebounce();
+    await waitFor(() => expect(t.queries.some(q => q.endpoint === 'logLifecycle.models' && q.params.q === 'MODEL-B' && q.params.page === 0)).toBe(true));
+    expect(query().get('q')).toBe('MODEL-B');
+    expect(query().has('page')).toBe(false);
+    expect(within(element('[data-testid="log-models"]')).queryByRole('alert')).toBeNull();
+    expect(t.history).not.toHaveBeenCalled();
+    expect(replace).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['before', 'after'] as const)('keeps a model search space typed %s the first URL acknowledgement', async timing => {
+    window.history.replaceState(null, '', '/logDev/log-models?v=1&q=Restored');
+    window.history.pushState(null, '', window.location.href);
+    mount('', 1, 'models');
+    const search = await within(document.body).findByRole('searchbox', { name: '모델 코드·이름 검색' }) as HTMLInputElement;
+    const replace = vi.spyOn(window.history, 'replaceState');
+    const selector = 'input[type="search"]';
+    const waitForDebounce = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 350)); });
+
+    change(selector, timing === 'before' ? 'Alpha ' : 'Alpha');
+    await waitForDebounce();
+    expect(query().get('q')).toBe('Alpha');
+    expect(replace).toHaveBeenCalledTimes(1);
+    replace.mockClear();
+
+    if (timing === 'after') {
+      change(selector, `${search.value} `);
+      await waitForDebounce();
+    }
+    expect(search.value).toBe('Alpha ');
+    expect(replace).not.toHaveBeenCalled();
+
+    change(selector, `${search.value}Beta`);
+    await waitForDebounce();
+    expect(search.value).toBe('Alpha Beta');
+    expect(replace).toHaveBeenCalledTimes(1);
+    expect(query().get('q')).toBe('Alpha Beta');
+
+    change(selector, `${search.value} `);
+    await waitForDebounce();
+    await traverse('back');
+    expect(search.value).toBe('Restored');
+    expect(query().get('q')).toBe('Restored');
+    expect(replace).toHaveBeenCalledTimes(1);
+  });
+
   it('uses the small button variant for request registration in the page head', async () => {
     mount('', 1, 'requests');
     await waitFor(() => {
       expect(button('요청 등록', element('header')).className.split(' ')).toEqual(expect.arrayContaining(['h-8', 'px-3']));
     });
   });
+  it('uses 차수 in the requests menu description in the page head', async () => {
+    mount('', 1, 'requests');
+    await waitFor(() => {
+      expect(within(element('header')).getByTitle('차수별 검증 실행 요청·시도·결과와 취소 이력')).toBeTruthy();
+    });
+  });
+  it('uses 차수 in request registration errors returned by the server', async () => {
+    const t = mount('', 1, 'requests', q => q.endpoint === 'logLifecycle.queueStatus' ? ok({ runWindow: { timezone: 'Asia/Seoul', weekday: { fromHour: 9, toHour: 18 }, weekendAllDay: true }, serverAt: AT, immediateLimit: 2, withinWindow: true }) : undefined);
+    await waitFor(() => expect(button('요청 등록')).toBeTruthy());
+    click(button('요청 등록'));
+    await waitFor(() => expect(document.querySelector('[role="combobox"]#request-project')).not.toBeNull());
+    click(element('[role="combobox"]#request-project'));
+    click(await within(document.body).findByRole('option', { name: 'MODEL-B · 다른 모델' }));
+    await waitFor(() => expect(document.querySelector('[role="combobox"]#request-round')).not.toBeNull());
+    click(element('[role="combobox"]#request-round'));
+    click(await within(document.body).findByRole('option', { name: `${round.seq}차` }));
+    const drawer = element('[role="dialog"]');
+    click(button('요청 등록', drawer));
+    await waitFor(() => expect(t.sent[0]?.request.action).toBe('logLifecycle.requestCreate'));
+
+    await act(async () => t.sent[0]!.resolve({
+      outcome: 'invalid', data: null, version: null, replayed: false, correlationId: 'synthetic',
+      fieldErrors: [{ path: ['roundId'], code: 'round_closed' }],
+    }));
+    expect(within(drawer).getByRole('alert').textContent).toContain('차수: 종료된 차수에는 요청을 등록할 수 없습니다.');
+  });
+
   it('keeps request registration model search independent from the requests modelId filter', async () => {
     const t = mount(`&modelId=${ID}`, 1, 'requests');
     await waitFor(() => expect(t.queries.some(q => q.endpoint === 'logLifecycle.requests' && q.params.modelId === ID)).toBe(true));
@@ -407,9 +503,11 @@ describe('lifecycle interactions with the real Kernel host', () => {
     await waitFor(() => expect(document.querySelector('[role="dialog"]')).not.toBeNull());
     await waitFor(() => expect(document.querySelector(`[data-row-id="${ID}"][aria-current="true"] [data-active-row-marker]`)).not.toBeNull());
     const drawer = element('[role="dialog"]');
+    expect(within(document.body).getByRole('columnheader', { name: '차수' })).toBeTruthy();
+    expect(drawer.textContent).toContain('· 3차');
     expect(drawer.querySelector('section[aria-label="시도 이력"]')).not.toBeNull();
     expect(drawer.querySelector('[role="table"]')).toBeNull();
-    expect(button('Round 결과 열기', drawer)).toBeTruthy();
+    expect(button('차수 결과 열기', drawer)).toBeTruthy();
   });
   it.each(['gate', 'close', 'register'])('consumes a %s retry rejection after a session change', async kind => {
     const t = mount(); await ready();
@@ -565,8 +663,8 @@ describe('result-first selection (#1809)', () => {
   });
   it('opens the request’s completed attempt directly in Round results', async () => {
     mount(`&request=${ID}`, 1, 'requests');
-    await waitFor(() => expect(document.querySelector('[role="dialog"]')?.textContent).toContain('Round 결과 열기'));
-    click(button('Round 결과 열기', element('[role="dialog"]')));
+    await waitFor(() => expect(document.querySelector('[role="dialog"]')?.textContent).toContain('차수 결과 열기'));
+    click(button('차수 결과 열기', element('[role="dialog"]')));
     await waitFor(() => expect(window.location.pathname).toBe(`/logDev/log-model-round/${ID}/${ID}`));
     expect(query().get('request')).toBe(ID);
     expect(query().get('attempt')).toBe(ID);
@@ -1822,12 +1920,12 @@ describe('validation requests: 0 rows (#3728)', () => {
     expect(filterButton()).toHaveLength(1);
     const filters = filterButton()[0]!;
     await act(async () => { release(); await settleQueries(); });
-    await waitFor(() => expect(text('검증 실행 요청이 없습니다. Round를 열고 요청을 등록해 주세요.')).toBe(true));
+    await waitFor(() => expect(text('검증 실행 요청이 없습니다. 차수를 열고 요청을 등록해 주세요.')).toBe(true));
     expect(document.body.textContent).not.toContain('조건을 바꿔');
     expect(buttonsNamed('필터 해제')).toHaveLength(0);
-    expect(guidance('검증 실행 요청이 없습니다. Round를 열고 요청을 등록해 주세요.')).toHaveLength(1);
+    expect(guidance('검증 실행 요청이 없습니다. 차수를 열고 요청을 등록해 주세요.')).toHaveLength(1);
     // The guidance takes the whole action row, so the table's trace-number line wraps below it instead of floating beside it.
-    expect(guidance('검증 실행 요청이 없습니다. Round를 열고 요청을 등록해 주세요.')[0]!.parentElement!.className).toContain('w-full');
+    expect(guidance('검증 실행 요청이 없습니다. 차수를 열고 요청을 등록해 주세요.')[0]!.parentElement!.className).toContain('w-full');
     // The same button node survives loading → 0 rows: an open filter popover would otherwise close and drop keyboard focus.
     expect(filterButton()[0]).toBe(filters);
     expect(filters.closest('[data-table-page-controls]')).toBeTruthy();
@@ -1836,7 +1934,7 @@ describe('validation requests: 0 rows (#3728)', () => {
   it('shows one filtered message with one clear action', async () => {
     mount('&state=failed', 0, 'requests');
     await waitFor(() => expect(text('조건에 맞는 검증 실행 요청이 없습니다. 필터를 변경하거나 해제해 주세요.')).toBe(true));
-    expect(document.body.textContent).not.toContain('Round를 열고 요청을 등록해 주세요.');
+    expect(document.body.textContent).not.toContain('차수를 열고 요청을 등록해 주세요.');
     expect(document.body.textContent).not.toContain('조건을 바꿔');
     expect(buttonsNamed('필터 해제')).toHaveLength(1);
     expect(guidance('조건에 맞는 검증 실행 요청이 없습니다. 필터를 변경하거나 해제해 주세요.')).toHaveLength(1);
@@ -1849,7 +1947,7 @@ describe('validation requests: 0 rows (#3728)', () => {
     await waitFor(() => expect(document.body.textContent).toContain('데이터를 불러오지 못했습니다'));
     expect(document.body.textContent).not.toContain('검증 실행 요청이 없습니다');
     expect(guidance('조건에 맞는 검증 실행 요청이 없습니다. 필터를 변경하거나 해제해 주세요.')).toHaveLength(0);
-    expect(guidance('검증 실행 요청이 없습니다. Round를 열고 요청을 등록해 주세요.')).toHaveLength(0);
+    expect(guidance('검증 실행 요청이 없습니다. 차수를 열고 요청을 등록해 주세요.')).toHaveLength(0);
     expect(buttonsNamed('필터 해제')).toHaveLength(0);
     expect(filterButton()).toHaveLength(1);
   });

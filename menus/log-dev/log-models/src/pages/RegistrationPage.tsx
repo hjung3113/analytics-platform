@@ -1,7 +1,7 @@
 import { useActionOutcome } from '@ap/components';
 import { formatNumber, isUuid, type Text } from '@ap/contracts';
 import {
-  formText, isClosedProjectStage, projectText, sharedText, writeErrorText, ProjectRegistrationFields, ReadView, WriteError,
+  formatModelLabel, formText, isClosedProjectStage, projectText, sharedText, writeErrorText, ProjectRegistrationFields, ReadView, WriteError,
   type Model, type Presentation, type ProjectOwnerInput, type ProjectRegistrationInput, type WriteResult,
 } from '@ap/feature-screens/operator-screens/log-lifecycle';
 import { PlatformLink, useI18n, usePlatform, useSessionDraft, useUnsavedGuard } from '@ap/kernel';
@@ -176,7 +176,7 @@ function Wizard({ model, draftKey, projectOwner, refreshModel }: {
         </p>}
       </>}
       <div hidden={stage !== 'model'}><div className="grid gap-4">
-        <p className="t-body">{model.code} · {model.name}</p>
+        <p className="t-body">{formatModelLabel(model.code, model.name)}</p>
         <ProjectRegistrationFields modelId={model.id} value={draft.form} errors={validation.errors}
           locked={locked || cursor.next !== 'create'} dateValid={dateValid} setDateValid={setDateValid}
           projectOwner={projectOwner} ProjectSoftwarePicker={ProjectSoftwarePicker} onChange={(key, value) => {
@@ -192,7 +192,8 @@ function Wizard({ model, draftKey, projectOwner, refreshModel }: {
       </div></div>
       {stage === 'review' && <>
         <FieldList>
-          <FieldRow label={tx(projectText.model)}>{model.code} · {model.name}</FieldRow>
+          <FieldRow label={tx(projectText.model)}>{formatModelLabel(model.code, model.name)}</FieldRow>
+
           <FieldRow label={tx(formText.projectKind)}>{tx(kind === 'new' ? formText.kindNew : formText.kindRedevelopment)}</FieldRow>
           <FieldRow label={tx(projectText.owner)}>{owner?.displayName ?? tx(sharedText.unassigned)}</FieldRow>
           <FieldRow label={tx(projectText.software)}>{software?.label ?? tx(sharedText.unassigned)}</FieldRow>

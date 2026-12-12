@@ -31,6 +31,7 @@ export function WorkspaceSendPanel({ api, round, project, canRound, slots, forma
   const detail = api.useRead<RoundDetail>('roundDetail', { roundId: round.id }, !suspended);
   const disabledReason = !canRound ? tx(projectText.roundPermission) : '';
   const cancelled = project.stage === 'cancelled' ? tx(text.projectClosed) : '';
+  const reviewComplete = (!round.vfSnapshot || round.vfSnapshot.pendingCount === 0) && !!round.gateDecision;
   const state = round.latestCompletedVerdict ?? round.latestAttempt?.verdict;
   const verdict = (state && Object.hasOwn(STATE_TEXT, state) ? STATE_TEXT[state] : undefined) ?? sharedText.noVerdict;
   const gate = (round.gateDecision && Object.hasOwn(GATE_TEXT, round.gateDecision) ? GATE_TEXT[round.gateDecision] : undefined) ?? GATE_TEXT.none ?? sharedText.none;
@@ -76,6 +77,7 @@ export function WorkspaceSendPanel({ api, round, project, canRound, slots, forma
         {resultSent && <FieldRow label={tx(text.sentReceipt)}><span className="break-keep [overflow-wrap:anywhere]"><FeatureTimestamp at={resultSent.at} notation="summary" /> · {resultSent.recipient}</span></FieldRow>}
       </FieldList>
       : <p role="alert">{tx(text.noRound)}</p>}</ReadView>}
+    {showSummary && !reviewComplete && !resultSent && !cancelled && <p className="text-xs text-text-secondary">{tx(text.sendNeedsReview)}</p>}
     {slots?.sendForm(round.id, disabledReason || cancelled, reasonId,
       { sent: tx(text.sent), submit: tx(resultSent ? text.recordSendAgain : text.recordSend) }, !showSummary)}
     {showSummary && <div className="flex flex-wrap items-start gap-2">

@@ -23,9 +23,15 @@ export const lifecycleMessages = {
     round_logs_opened: { ko: '받은 로그로 차수 열기', en: 'Round opened with received logs' },
   } as Record<string, { readonly ko: string; readonly en: string }>,
   timelineFields: {
-    stage: { ko: '단계', en: 'Stage' }, ownerActorId: { ko: '담당 ID', en: 'Owner ID' }, targetDate: { ko: '목표일', en: 'Target date' }, softwareId: { ko: 'SW ID', en: 'SW ID' },
+    kind: { ko: '유형', en: 'Type' }, modelId: { ko: '모델', en: 'Model' },
+    stage: { ko: '단계', en: 'Stage' }, ownerActorId: { ko: '담당', en: 'Owner' }, targetDate: { ko: '목표일', en: 'Target date' }, softwareId: { ko: 'SW', en: 'SW' },
     decision: { ko: '결정', en: 'Decision' }, targetStage: { ko: '대상 단계', en: 'Target stage' }, gateDecisionId: { ko: '결정 ID', en: 'Decision ID' }, selfApproved: { ko: '자기 승인', en: 'Self-approved' },
   } as Record<string, { readonly ko: string; readonly en: string }>,
+  timelineKinds: {
+    new: { ko: '신규', en: 'New' },
+    redevelopment: { ko: '재개발', en: 'Redevelopment' },
+  } as Record<string, { readonly ko: string; readonly en: string }>,
+
 } as const;
 
 export const issueText = {

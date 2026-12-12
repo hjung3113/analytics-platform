@@ -23,13 +23,13 @@ it('clears the development project and Round when the model page changes', async
   const run = mount();
   fireEvent.click(screen.getByRole('combobox', { name: '개발 건 선택' }));
   fireEvent.click(await screen.findByRole('option', { name: 'MODEL-A · Synthetic model' }));
-  fireEvent.click(screen.getByRole('combobox', { name: 'Round' }));
-  fireEvent.click(await screen.findByRole('option', { name: 'Round 1' }));
+  fireEvent.click(screen.getByRole('combobox', { name: '차수' }));
+  fireEvent.click(await screen.findByRole('option', { name: '1차' }));
   expect(screen.getByRole('button', { name: '요청 등록' })).toBeEnabled();
   // The pager inside the form only turns the page; it never submits the request with the old Round.
   fireEvent.click(screen.getByRole('button', { name: '다음' }));
   expect(run).not.toHaveBeenCalled();
-  expect(screen.queryByRole('combobox', { name: 'Round' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('combobox', { name: '차수' })).not.toBeInTheDocument();
   // #2574: the cleared choice is reported on submit instead of disabling the button.
   fireEvent.click(screen.getByRole('button', { name: '요청 등록' }));
   expectFieldError(screen.getByRole('combobox', { name: '개발 건 선택' }), '개발 건을 선택해 주세요.');
@@ -41,13 +41,13 @@ it('marks the Round required with «· 필수», shows its error on submit and f
   const run = mount();
   fireEvent.click(screen.getByRole('combobox', { name: '개발 건 선택' }));
   fireEvent.click(await screen.findByRole('option', { name: 'MODEL-A · Synthetic model' }));
-  const round = screen.getByRole('combobox', { name: 'Round' });
-  expect(document.querySelector(`label[for="${round.id}"]`)?.textContent).toBe('Round· 필수');
+  const round = screen.getByRole('combobox', { name: '차수' });
+  expect(document.querySelector(`label[for="${round.id}"]`)?.textContent).toBe('차수· 필수');
   expect(round).toHaveAttribute('aria-required', 'true');
   const submit = screen.getByRole('button', { name: '요청 등록' });
   expect(submit).toBeEnabled();
   fireEvent.click(submit);
-  expectFieldError(round, 'Round를 선택해 주세요.');
+  expectFieldError(round, '차수를 선택해 주세요.');
   expect(round).toHaveFocus();
   expect(run).not.toHaveBeenCalled();
 });
@@ -56,9 +56,9 @@ it('sends the same request payload as before once a Round is chosen', async () =
   fireEvent.click(screen.getByRole('combobox', { name: '개발 건 선택' }));
   fireEvent.click(await screen.findByRole('option', { name: 'MODEL-A · Synthetic model' }));
   fireEvent.click(screen.getByRole('button', { name: '요청 등록' }));
-  fireEvent.click(screen.getByRole('combobox', { name: 'Round' }));
-  fireEvent.click(await screen.findByRole('option', { name: 'Round 1' }));
-  expect(screen.getByRole('combobox', { name: 'Round' })).not.toHaveAttribute('aria-invalid');
+  fireEvent.click(screen.getByRole('combobox', { name: '차수' }));
+  fireEvent.click(await screen.findByRole('option', { name: '1차' }));
+  expect(screen.getByRole('combobox', { name: '차수' })).not.toHaveAttribute('aria-invalid');
   fireEvent.click(screen.getByRole('button', { name: '요청 등록' }));
   expect(run).toHaveBeenCalledWith({ roundId: 'round-a', priority: 1, immediate: false });
 });

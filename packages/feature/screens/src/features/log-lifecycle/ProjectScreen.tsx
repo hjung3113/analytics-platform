@@ -219,7 +219,7 @@ function WorkspaceBody({ data, visible, files, kickoffAction, onKickoffStart, on
     {panelWorkspace && (selectedStage === 'validate' || selectedStage === 'review') &&
       <section hidden={!workspace} className="grid min-w-0 gap-3 rounded-md border border-border-subtle bg-surface-card p-4">
         <h2 className="text-sm font-semibold">{tx(workspaceText[selectedStage])}</h2>
-        {!open && <p className="text-sm text-text-secondary">{tx(workspaceText.noRound)}</p>}
+        {!open && <p className="text-sm text-text-secondary">{tx(workspaceText.noRoundOpenHint)}</p>}
         {open && <RoundFrame key={`${open.id}:${roundMode}`} {...props} {...(setRoundState ? { setState: setRoundState } : {})} roundId={open.id}
           projectQuery={{ status: 'done', data: panelWorkspace.project, retry: () => undefined }}
           workspaceRound={{ mode: roundMode, round: open, formatCount, suspended: !workspace, gateRequested: gateRound === open.id, onGateClose: () => setGateRound(null), previewEvidence: files?.previewEvidence }} />}
@@ -229,7 +229,8 @@ function WorkspaceBody({ data, visible, files, kickoffAction, onKickoffStart, on
         {showSend && <h2 className="text-sm font-semibold">{tx(workspaceText.send)}</h2>}
         {open ? <WorkspaceSendPanel key={open.id} api={props.api} round={open} project={panelWorkspace.project} suspended={!showSend}
           canRound={props.canRound} slots={files?.resultSend} formatCount={formatCount} />
-          : <p className="text-sm text-text-secondary">{tx(workspaceText.noRound)}</p>}
+          : <p className="text-sm text-text-secondary">{tx(workspaceText.noRoundOpenHint)}</p>}
+
       </section>}
     <div className="grid min-w-0 items-stretch grid-cols-2 gap-3">
       {project && <section className="grid min-w-0 content-start gap-2 rounded-md border border-border-subtle bg-surface-card p-3">

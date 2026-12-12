@@ -13,7 +13,7 @@ export const sharedText = {
   decision: { ko: '결정', en: 'Decision' },
   evidenceLocation: { ko: '근거 위치', en: 'Evidence location' },
   issueTotalUnavailable: { ko: '사람 등록 항목 집계 불가', en: 'Human-reported item count unavailable' },
-  all: { ko: '전체', en: 'All' }, requiredMark: { ko: '· 필수', en: '· Required' }, unassigned: { ko: '미지정', en: 'Not set' }, unknownName: { ko: '이름 확인 불가', en: 'Name unavailable' }, noVerdict: { ko: '판정 없음', en: 'No verdict' },
+  all: { ko: '전체', en: 'All' }, clear: { ko: '지우기', en: 'Clear' }, requiredMark: { ko: '· 필수', en: '· Required' }, unassigned: { ko: '미지정', en: 'Not set' }, unknownName: { ko: '이름 확인 불가', en: 'Name unavailable' }, noVerdict: { ko: '판정 없음', en: 'No verdict' },
   stage: { ko: '개발 단계', en: 'Stage' }, stageDone: { ko: '완료', en: 'Completed' },
   required: { ko: '필수', en: 'Required' }, optional: { ko: '선택', en: 'Optional' }, none: { ko: '없음', en: 'None' },
   title: { ko: '제목', en: 'Title' }, description: { ko: '설명', en: 'Description' }, expected: { ko: '기대', en: 'Expected' }, observed: { ko: '관측', en: 'Observed' }, actual: { ko: '실제', en: 'Actual' }, repro: { ko: '재현 절차', en: 'Reproduction steps' },
@@ -35,6 +35,7 @@ export const sharedText = {
 
 export const modelsText = {
   title: { ko: '모델 목록', en: 'Model stages' }, search: { ko: '모델 코드·이름 검색', en: 'Search model code or name' }, filters: { ko: '모델 필터·정렬', en: 'Filter & sort models' },
+  searchTooLong: (max: number): HostText => ({ ko: `검색어를 ${max}자 이내로 입력해 주세요.`, en: `Enter ${max} characters or fewer.` }),
   stage: sharedText.stage, allStages: { ko: '전체 단계', en: 'All stages' }, noProject: { ko: '개발 건 없음', en: 'No project' },
   validation: { ko: '검증 상태', en: 'Validation' }, allStates: { ko: '전체 상태', en: 'All states' }, maker: { ko: '설비사', en: 'Maker' }, process: { ko: '공정', en: 'Process' },
   active: { ko: '활성', en: 'Active' }, activeTrue: { ko: '활성', en: 'Active' }, activeFalse: { ko: '비활성', en: 'Inactive' },
@@ -59,12 +60,15 @@ export const requestsText = {
   profilesLoading: { ko: '실행 프로파일을 확인하는 중입니다.', en: 'Checking engine profiles.' },
   profilesUnavailable: { ko: '실행 프로파일을 불러오지 못했습니다. 다시 조회해 주세요.', en: 'Could not load engine profiles. Retry the read.' },
   title: { ko: '검증 실행 요청', en: 'Validation requests' }, register: { ko: '요청 등록', en: 'Register request' }, registering: { ko: '등록 중…', en: 'Registering…' },
-  registerSubtitle: { ko: 'Round의 샘플·명세 검증을 요청합니다', en: 'Validate Round samples & spec' },
+  registerSubtitle: { ko: '차수의 샘플·명세 검증을 요청합니다', en: 'Validate Round samples & spec' },
   modelSearch: { ko: '모델 검색', en: 'Search models' },
   selectProject: { ko: '개발 건 선택', en: 'Development project' }, selectOpenProject: { ko: '모델의 열린 개발 건 선택', en: 'Select an open development project' },
   noOpenProject: { ko: '선택할 개발 건이 없습니다. 모델에서 개발 건을 먼저 만들어 주세요.', en: 'No development project to select. Create one from a model first.' },
-  selectOpenRound: { ko: '열린 Round 선택', en: 'Select an open Round' },
-  sampleReadonlyNote: { ko: 'Round의 샘플과 명세는 읽기 전용입니다. 샘플을 바꾸려면 새 Round를 열어 주세요.', en: 'A Round’s samples and specification are read-only. Open a new Round to change samples.' },
+  roundLabel: { ko: '차수', en: 'Round' },
+  selectOpenRound: { ko: '열린 차수 선택', en: 'Select an open Round' },
+  noOpenRound: { ko: '열린 차수가 없습니다. 개발 건 작업 공간에서 받은 로그를 올리면 차수가 열립니다.', en: 'No open Round. Upload received logs in the project workspace to open a Round.' },
+  openWorkspaceForLogs: { ko: '개발 건 작업 공간으로 이동', en: 'Open project workspace' },
+  sampleReadonlyNote: { ko: '차수의 샘플과 명세는 읽기 전용입니다. 샘플을 바꾸려면 새 차수를 열어 주세요.', en: 'A Round’s samples and specification are read-only. Open a new Round to change samples.' },
   priority: { ko: '우선순위', en: 'Priority' }, priority0: { ko: '0 · 낮음', en: '0 · Low' }, priority1: { ko: '1 · 보통', en: '1 · Normal' }, priority2: { ko: '2 · 높음', en: '2 · High' },
   immediate: { ko: '즉시 실행', en: 'Allow outside the run window' },
   immediateHelp: { ko: '시간대 밖에서도 가져갈 수 있습니다. 시작을 보장하지 않으며 우선순위와 별개입니다. 작업자 토큰이 필요합니다.', en: 'Can be claimed outside the run window. Does not guarantee immediate start and is separate from priority. Requires a worker token.' },
@@ -80,7 +84,7 @@ export const requestsText = {
   attemptHistory: { ko: '시도 이력', en: 'Attempt history' },
   attemptLabel: (n: number): HostText => ({ ko: `시도 ${n}`, en: `Attempt ${n}` }),
   colAttempt: sharedText.attempt, colRunState: { ko: '실행 상태', en: 'Run state' }, colServerVerdict: { ko: '서버 판정', en: 'Server verdict' },
-  fixedRoundHint: (seq: number): HostText => ({ ko: `Round ${seq} · 이 Round로 고정`, en: `Round ${seq} · Selection locked` }),
+  fixedRoundHint: (seq: number): HostText => ({ ko: `${seq}차 · 이 차수로 고정`, en: `Round ${seq} · Selection locked` }),
   worker: { ko: '작업자', en: 'Worker' }, ruleSet: { ko: '규칙 세트', en: 'RuleSet' }, started: { ko: '시작', en: 'Started' },
   requiredUnchecked: (count: number): HostText => ({ ko: ` · 필수 규칙 ${count}건 미검증`, en: ` · ${count} required ${countedNoun(count, 'rule')} not checked` }),
   manifestMismatch: { ko: ' · 샘플 매니페스트 불일치', en: ' · Sample manifest mismatch' },
@@ -89,14 +93,14 @@ export const requestsText = {
   gateChecking: { ko: '확인 중', en: 'checking' }, gateUnavailable: { ko: '확인 불가', en: 'unavailable' },
   priorityLine: (priority: number): HostText => ({ ko: `우선순위 ${priority}`, en: `Priority ${priority}` }),
   immediateTag: { ko: ' · 즉시', en: ' · Immediate' }, leaseExpires: { ko: 'lease 만료 ', en: 'Lease expires ' },
-  openRoundResults: { ko: 'Round 결과 열기', en: 'Open Round results' },
+  openRoundResults: { ko: '차수 결과 열기', en: 'Open Round results' },
   cancelReason: (reason: string): HostText => ({ ko: `취소 사유: ${reason}`, en: `Cancellation reason: ${reason}` }),
   endedNote: { ko: '종료된 요청은 다시 실행되지 않습니다. 재실행하려면 새 요청을 등록해 주세요.', en: 'Ended requests cannot be re-run. Register a new request to run again.' },
   filters: (count: number): HostText => ({ ko: `추가 필터 (${count})`, en: `More filters (${count})` }),
   modelId: { ko: '모델 ID', en: 'Model ID' }, modelIdInvalid: { ko: '모델 ID는 UUID 형식이어야 합니다.', en: 'Model ID must be a valid UUID.' },
   requestedFrom: { ko: '요청 시작', en: 'Requested from' }, requestedTo: { ko: '요청 종료, 미포함', en: 'Requested to (exclusive)' }, requestState: { ko: '요청 상태', en: 'Request state' },
   emptyFiltered: { ko: '조건에 맞는 검증 실행 요청이 없습니다. 필터를 변경하거나 해제해 주세요.', en: 'No validation requests match your filters. Change or clear your filters.' },
-  empty: { ko: '검증 실행 요청이 없습니다. Round를 열고 요청을 등록해 주세요.', en: 'No validation requests. Open a Round and register a request.' },
+  empty: { ko: '검증 실행 요청이 없습니다. 차수를 열고 요청을 등록해 주세요.', en: 'No validation requests. Open a Round and register a request.' },
   clearFilters: { ko: '필터 해제', en: 'Clear filters' }, colRequest: { ko: '요청', en: 'Request' }, colModelSw: { ko: '모델·SW', en: 'Model · SW' },
   colState: { ko: '상태', en: 'State' }, colProgress: { ko: '진행', en: 'Progress' }, colAttempts: { ko: '시도', en: 'Attempts' }, colRequester: { ko: '요청자', en: 'Requester' },
   queuedMinutes: (minutes: number): HostText => ({ ko: `대기 ${minutes}분`, en: `Queued ${minutes}m` }),
@@ -116,7 +120,7 @@ export const formText = {
   sampleShaMalformed: { ko: 'SHA-256은 16진수 64자로 입력해 주세요.', en: 'Enter 64 hex characters for SHA-256.' }, riskActorRequired: { ko: '위험 수용자 Actor ID를 입력해 주세요.', en: 'Enter a risk accepter Actor ID.' },
   scopeRequired: { ko: '예외 범위를 입력해 주세요.', en: 'Enter an exception scope.' }, decisionRequired: { ko: '결정을 선택해 주세요.', en: 'Select a decision.' },
   noDecisionAllowed: { ko: '서버가 허용한 결정이 없습니다.', en: 'No server-allowed decision is available.' }, projectRequired: { ko: '개발 건을 선택해 주세요.', en: 'Select a development project.' },
-  roundRequired: { ko: 'Round를 선택해 주세요.', en: 'Select a Round.' }, commentRequired: { ko: '댓글을 입력해 주세요.', en: 'Enter a comment.' },
+  roundRequired: { ko: '차수를 선택해 주세요.', en: 'Select a Round.' }, commentRequired: { ko: '댓글을 입력해 주세요.', en: 'Enter a comment.' },
   issueTitleRequired: { ko: '제목을 입력해 주세요.', en: 'Enter a title.' }, issueBodyRequired: { ko: '설명을 입력해 주세요.', en: 'Enter a description.' },
   tooLong: (limit: number): HostText => ({ ko: `${limit}자 이하로 줄여 주세요.`, en: `Use ${limit} ${countedNoun(limit, 'character')} or fewer.` }),
   projectKind: { ko: '개발 종류', en: 'Project kind' }, kindNew: { ko: '신규', en: 'New' }, kindRedevelopment: { ko: '재개발', en: 'Redevelopment' },
@@ -137,6 +141,8 @@ export const formText = {
   moveUp: { ko: '위로', en: 'Move up' }, removeSample: { ko: '샘플 제외', en: 'Remove sample' }, addSample: { ko: '샘플 추가', en: 'Add sample' }, note: { ko: '메모', en: 'Note' },
   roundCloseNote: { ko: 'Round 종료는 되돌릴 수 없습니다. 샘플과 결과는 이력으로 보존됩니다.', en: 'Closing a Round cannot be undone. Samples and results are preserved in history.' },
 } as const;
+
+const closedRoundRequest = { ko: '종료된 Round에는 요청을 등록할 수 없습니다.', en: 'Cannot register requests on a closed Round.' };
 
 export const writeErrorText = {
   conflict: { ko: '다른 변경이 먼저 저장되었습니다. 최신 내용을 확인한 뒤 다시 기록해 주세요.', en: 'Another change was saved first. Review the latest data and try again.' },
@@ -161,11 +167,16 @@ export const writeErrorText = {
     not_found: { ko: '대상을 찾을 수 없습니다.', en: 'Target not found.' }, inactive: { ko: '비활성 대상입니다.', en: 'Target is inactive.' },
     too_long: { ko: '입력값이 너무 깁니다.', en: 'Input is too long.' }, illegal_transition: { ko: '현재 상태에서는 변경할 수 없습니다.', en: 'Cannot change in the current state.' },
     open_project_exists: { ko: '이미 열린 개발 건이 있습니다.', en: 'An open development project already exists.' }, open_round_exists: { ko: '이미 열린 Round가 있습니다.', en: 'An open Round already exists.' },
-    round_closed: { ko: '종료된 Round에는 요청을 등록할 수 없습니다.', en: 'Cannot register requests on a closed Round.' },
+    round_closed: closedRoundRequest,
     'queue.immediate_limit': { ko: '즉시 요청 한도에 도달했습니다.', en: 'Immediate request limit reached.' },
     secret_detected: { ko: '비밀 정보로 보이는 값은 저장할 수 없습니다.', en: 'Values that look like secrets cannot be saved.' },
   } as Record<string, HostText>,
 } as const;
+
+export const requestsWriteErrorText = {
+  fields: { roundId: requestsText.roundLabel },
+  reasons: { round_closed: { ...closedRoundRequest, ko: '종료된 차수에는 요청을 등록할 수 없습니다.' } },
+};
 
 export const workspaceText = {
   title: { ko: '작업 진행', en: 'Workspace progress' },
@@ -183,6 +194,8 @@ export const workspaceText = {
   recordSendAgain: { ko: '다시 보냄 기록', en: 'Record resend' },
   recordSend: { ko: '보냄 기록', en: 'Record send' },
   noRound: { ko: '열린 차수가 없습니다.', en: 'No open round.' },
+  noRoundOpenHint: { ko: '받은 로그를 올리면 차수가 열립니다.', en: 'Upload received logs to open a round.' },
+  sendNeedsReview: { ko: '검수까지 마치면 최종 결과를 보낼 수 있습니다. 검수 전에도 보냄 기록은 남길 수 있습니다.', en: 'Complete review to send the final results. You can still record a send before review.' },
   details: { ko: '실행 정보', en: 'Execution details' },
   workerKind: { ko: '작업자 종류', en: 'Worker kind' },
   workerName: { ko: '작업자 이름', en: 'Worker name' },

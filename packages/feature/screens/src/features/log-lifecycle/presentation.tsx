@@ -5,6 +5,12 @@ import { GATE_TEXT, REASON_TEXT, STAGES, STAGE_TEXT, STATE_TEXT, type ReadState,
 import { sharedText, writeErrorText } from './messages';
 import { useHostText } from '../../lib/host/host-text';
 
+export function formatModelLabel(code: string | null | undefined, name: string | null | undefined): string {
+  const c = code?.trim() ?? '';
+  const n = name?.trim() ?? '';
+  if (c && n) return c === n ? c : `${c} · ${n}`;
+  return c || n;
+}
 export function StateBadge({ value }: { value: string | null | undefined }) {
   const { tx } = useHostText();
   const good = value === 'pass' || value === 'PASS' || value === 'succeeded';
@@ -64,11 +70,18 @@ export function ChoiceField({ id, label, value, onChange, options, hint, error, 
 export const LIFECYCLE_PAGE_SIZE = 25;
 export function hasPageNavigation(page: number, total: number) { return page > 0 || total > LIFECYCLE_PAGE_SIZE; }
 export function Pager({ page, total, size = LIFECYCLE_PAGE_SIZE, onChange }: { page: number; total: number; size?: number; onChange(page: number): void }) { const { tx } = useHostText(); return <div className="flex min-w-0 flex-wrap items-center justify-end gap-2 text-xs"><span>{tx(sharedText.pageSummary(total, page + 1))}</span><Button type="button" variant="secondary" size="toolbar" disabled={page === 0} onClick={() => onChange(page - 1)}>{tx(sharedText.previous)}</Button><Button type="button" variant="secondary" size="toolbar" disabled={(page + 1) * size >= total} onClick={() => onChange(page + 1)}>{tx(sharedText.next)}</Button></div>; }
-export function WriteError({ result, onRetry, retryDisabled = false }: { result: WriteResult | null; onRetry?: MouseEventHandler<HTMLButtonElement>; /** A request of the same action is in flight; the retry waits for it. */ retryDisabled?: boolean }) {
+export function WriteError({ result, onRetry, retryDisabled = false, labels }: { result: WriteResult | null; onRetry?: MouseEventHandler<HTMLButtonElement>; /** A request of the same action is in flight; the retry waits for it. */ retryDisabled?: boolean; labels?: Pick<typeof writeErrorText, 'fields' | 'reasons'> | undefined }) {
   const { tx } = useHostText();
   if (!result || result.outcome === 'ok') return null;
   const message = result.outcome === 'conflict' ? tx(writeErrorText.conflict) : result.outcome === 'forbidden' ? tx(writeErrorText.forbidden) : result.outcome === 'unknown' ? tx(writeErrorText.unknown) : tx(writeErrorText.error);
-  return <div role="alert" className="space-y-2 text-sm text-text-danger-label"><p>{message}</p>{result.fieldErrors.map(f => <p key={f.path.join('.')}>{tx(writeErrorText.fields[f.path[0] ?? ''] ?? writeErrorText.defaultField)}: {tx(REASON_TEXT[f.code] ?? writeErrorText.reasons[f.code] ?? writeErrorText.defaultReason)}</p>)}{result.retry && onRetry ? <Button type="button" variant="secondary" size="toolbar" disabled={retryDisabled} onClick={onRetry}>{tx(writeErrorText.recheck)}</Button> : null}</div>;
+  return <div role="alert" className="space-y-2 text-sm text-text-danger-label">
+    <p>{message}</p>
+    {result.fieldErrors.map(f => {
+      const field = f.path[0] ?? '';
+      return <p key={f.path.join('.')}>{tx(labels?.fields[field] ?? writeErrorText.fields[field] ?? writeErrorText.defaultField)}: {tx(labels?.reasons[f.code] ?? REASON_TEXT[f.code] ?? writeErrorText.reasons[f.code] ?? writeErrorText.defaultReason)}</p>;
+    })}
+    {result.retry && onRetry ? <Button type="button" variant="secondary" size="toolbar" disabled={retryDisabled} onClick={onRetry}>{tx(writeErrorText.recheck)}</Button> : null}
+  </div>;
 }
 export function Section({ title, children }: { title: string; children: ReactNode }) { return <section className="grid min-w-0 grid-cols-1 gap-3"><h2 className="text-sm font-semibold">{title}</h2>{children}</section>; }
 

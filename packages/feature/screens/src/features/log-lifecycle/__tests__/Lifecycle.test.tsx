@@ -64,7 +64,7 @@ describe('log lifecycle screens', () => {
   });
   it.each([['models', ModelsScreen], ['requests', RequestsScreen]] as const)('%s explains its empty state', (name, Component) => {
     render(<Component {...props({ [name]: { rows: [], total: 0 } })} />);
-    expect(screen.getByText(name === 'models' ? '등록된 모델이 없습니다.' : '검증 실행 요청이 없습니다. Round를 열고 요청을 등록해 주세요.')).toBeVisible();
+    expect(screen.getByText(name === 'models' ? '등록된 모델이 없습니다.' : '검증 실행 요청이 없습니다. 차수를 열고 요청을 등록해 주세요.')).toBeVisible();
   });
   it('shows the same short request label when the current page changes', async () => {
     const first = 'aaaaaaaa-a000-4000-8000-000000000001';
@@ -482,13 +482,13 @@ describe('log lifecycle screens', () => {
   });
   it('fixes the Round when request registration starts there', async () => {
     render(<RequestsScreen {...props({ requests: { rows: [], total: 0 } })} fixedRound={{ id: ID, seq: 3 }} register />);
-    const fixed = within(screen.getByRole('dialog')).getByRole('textbox', { name: 'Round' });
-    expect(fixed).toHaveValue('Round 3');
+    const fixed = within(screen.getByRole('dialog')).getByRole('textbox', { name: '차수' });
+    expect(fixed).toHaveValue('3차');
     expect(fixed).toHaveAttribute('title', ID);
     expect(fixed).toBeDisabled();
     // #2574 follow-up C1: the same «· 필수» mark as the other lifecycle forms, not «(필수)» in the label text.
-    expect(document.querySelector(`label[for="${fixed.id}"]`)?.textContent).toBe('Round· 필수');
-    expect(fixed).toHaveAccessibleDescription('Round 3 · 이 Round로 고정');
+    expect(document.querySelector(`label[for="${fixed.id}"]`)?.textContent).toBe('차수· 필수');
+    expect(fixed).toHaveAccessibleDescription('3차 · 이 차수로 고정');
   });
 });
 
@@ -622,7 +622,7 @@ describe('mutation and recovery boundaries', () => {
     const user = userEvent.setup();
     render(<RequestsScreen {...props({ requests: { rows: [], total: 0 } })} fixedRound={{ id: ID, seq: 3 }} register />);
     const form = within(screen.getByRole('dialog'));
-    expect(form.getByRole('textbox', { name: 'Round' })).toHaveValue('Round 3');
+    expect(form.getByRole('textbox', { name: '차수' })).toHaveValue('3차');
     await user.click(form.getByRole('checkbox', { name: '즉시 실행' }));
     await user.click(form.getByRole('button', { name: '요청 등록' }));
     expect(run).toHaveBeenCalledWith({ roundId: ID, priority: 1, immediate: true });

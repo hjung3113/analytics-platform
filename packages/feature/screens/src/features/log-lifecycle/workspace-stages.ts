@@ -19,10 +19,11 @@ export function workspaceStages(workspace: RoundWorkspace) {
     review: (!snapshot || snapshot.pendingCount === 0) && !!open?.gateDecision,
     send: !!open?.resultSent,
   };
+  const bothEmpty = !done.materials && !project.openRound && rounds.length === 0;
   return {
     open, latest, showRounds: rounds.length > 1, logSeq: latest?.seq ?? 1,
     completed: WORKSPACE_STAGES.filter(stage => done[stage]),
-    next: WORKSPACE_STAGES.find(stage => !done[stage]) ?? 'send',
+    next: bothEmpty ? 'logs' : (WORKSPACE_STAGES.find(stage => !done[stage]) ?? 'send'),
   };
 }
 

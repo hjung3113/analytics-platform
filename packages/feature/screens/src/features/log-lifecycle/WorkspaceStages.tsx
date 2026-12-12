@@ -112,7 +112,10 @@ export function WorkspaceStages({ workspace, rights, selected, onStage, onSelect
       </div>}
       <div className="grid justify-items-start gap-1">
         <span className="text-xs text-text-secondary">{tx(text.next)}</span>
-        <Button type="button" variant="primary" disabled={action.reason !== null} aria-describedby={reasonId} onClick={() => onSelect(action.kind)}>{label}</Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button type="button" variant="primary" disabled={action.reason !== null} aria-describedby={reasonId} onClick={() => onSelect(action.kind)}>{label}</Button>
+          {action.kind === 'logs' && !completed.includes('materials') && <Button type="button" variant="secondary" disabled={!rights.canRound} aria-describedby={!rights.canRound ? reasonId : undefined} onClick={() => onSelect('materials')}>{tx(text.uploadMaterials)}</Button>}
+        </div>
         <p id={reasonId} className="min-h-5 text-xs text-text-secondary">{reason}</p>
       </div>
     </div>
