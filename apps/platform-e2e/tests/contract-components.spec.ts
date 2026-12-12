@@ -1191,25 +1191,81 @@ test.describe('로그 지식 허브 카탈로그 관리 (#1194)', () => {
 /** Asserts that a rendered reason element is unclipped by itself, the viewport, and every clipping ancestor. */
 async function expectReasonUnclipped(reason: Locator) {
   await expect(reason).toBeVisible();
-  await reason.scrollIntoViewIfNeeded();
   const metrics = await reason.evaluate(el => {
     const style = getComputedStyle(el);
-    const rect = el.getBoundingClientRect();
-    const clippingFailures: string[] = [];
+    const isFixedContainingBlock = (aStyle: CSSStyleDeclaration) =>
+      aStyle.transform !== 'none'
+      || aStyle.perspective !== 'none'
+      || aStyle.filter !== 'none'
+      || aStyle.backdropFilter !== 'none'
+      || aStyle.contain.includes('paint')
+      || aStyle.contain.includes('layout')
+      || aStyle.contain.includes('strict')
+      || aStyle.contain.includes('content')
+      || aStyle.willChange.includes('transform');
+    const userScrollable: Record<string, true> = { auto: true, scroll: true };
+    const viewportScrollable: Record<string, true> = { visible: true, auto: true, scroll: true };
+    const scrollDelta = (start: number, end: number, clipStart: number, clipEnd: number) => {
+      if (start < clipStart && end < clipEnd) return Math.max(start - clipStart, end - clipEnd);
+      if (end > clipEnd && start > clipStart) return Math.min(end - clipEnd, start - clipStart);
+      return 0;
+    };
 
+    const htmlStyle = getComputedStyle(document.documentElement);
+    const bodyStyle = document.body ? getComputedStyle(document.body) : null;
+    const bodyPropagatesToViewport = htmlStyle.overflowX === 'visible' && htmlStyle.overflowY === 'visible';
+
+    // Bring the reason into view only through user-scrollable ancestors (auto/scroll) and the document
+    // so non-scrollable clipping ancestors (overflow: hidden/clip) keep their original scroll offsets.
     let crossedFixed = style.position === 'fixed';
     for (let ancestor = el.parentElement; ancestor; ancestor = ancestor.parentElement) {
       const aStyle = getComputedStyle(ancestor);
-      const isFixedContainingBlock = aStyle.transform !== 'none'
-        || aStyle.perspective !== 'none'
-        || aStyle.filter !== 'none'
-        || aStyle.backdropFilter !== 'none'
-        || aStyle.contain.includes('paint')
-        || aStyle.contain.includes('layout')
-        || aStyle.contain.includes('strict')
-        || aStyle.contain.includes('content')
-        || aStyle.willChange.includes('transform');
-      if (crossedFixed && !isFixedContainingBlock) continue;
+      if (crossedFixed && !isFixedContainingBlock(aStyle)) continue;
+      if (crossedFixed) crossedFixed = false;
+      const isViewportElement = ancestor === document.documentElement
+        || (ancestor === document.body && bodyPropagatesToViewport);
+      if (!isViewportElement) {
+        const canScrollX = userScrollable[aStyle.overflowX] === true && ancestor.scrollWidth > ancestor.clientWidth;
+        const canScrollY = userScrollable[aStyle.overflowY] === true && ancestor.scrollHeight > ancestor.clientHeight;
+        if (canScrollX || canScrollY) {
+          const currentRect = el.getBoundingClientRect();
+          const aRect = ancestor.getBoundingClientRect();
+          const clipLeft = aRect.left + ancestor.clientLeft;
+          const clipTop = aRect.top + ancestor.clientTop;
+          const dx = canScrollX ? scrollDelta(currentRect.left, currentRect.right, clipLeft, clipLeft + ancestor.clientWidth) : 0;
+          const dy = canScrollY ? scrollDelta(currentRect.top, currentRect.bottom, clipTop, clipTop + ancestor.clientHeight) : 0;
+          if (dx !== 0 || dy !== 0) {
+            ancestor.scrollBy({ left: dx, top: dy, behavior: 'instant' });
+          }
+        }
+      }
+      if (aStyle.position === 'fixed') crossedFixed = true;
+    }
+
+    if (!crossedFixed) {
+      const docEl = document.scrollingElement ?? document.documentElement;
+      const viewportOverflowX = bodyPropagatesToViewport && bodyStyle ? bodyStyle.overflowX : htmlStyle.overflowX;
+      const viewportOverflowY = bodyPropagatesToViewport && bodyStyle ? bodyStyle.overflowY : htmlStyle.overflowY;
+      const canScrollDocX = viewportScrollable[viewportOverflowX] === true && docEl.scrollWidth > docEl.clientWidth;
+      const canScrollDocY = viewportScrollable[viewportOverflowY] === true && docEl.scrollHeight > docEl.clientHeight;
+      if (canScrollDocX || canScrollDocY) {
+        const currentRect = el.getBoundingClientRect();
+        const dx = canScrollDocX ? scrollDelta(currentRect.left, currentRect.right, 0, docEl.clientWidth) : 0;
+        const dy = canScrollDocY ? scrollDelta(currentRect.top, currentRect.bottom, 0, docEl.clientHeight) : 0;
+        if (dx !== 0 || dy !== 0) {
+          window.scrollBy({ left: dx, top: dy, behavior: 'instant' });
+        }
+      }
+    }
+
+    const rect = el.getBoundingClientRect();
+    const clippingFailures: string[] = [];
+
+    crossedFixed = style.position === 'fixed';
+    for (let ancestor = el.parentElement; ancestor; ancestor = ancestor.parentElement) {
+      const aStyle = getComputedStyle(ancestor);
+      if (crossedFixed && !isFixedContainingBlock(aStyle)) continue;
+      if (crossedFixed) crossedFixed = false;
       const isRoot = ancestor === document.documentElement || ancestor === document.body;
       const clipsX = aStyle.overflowX !== 'visible';
       const clipsY = aStyle.overflowY !== 'visible';
