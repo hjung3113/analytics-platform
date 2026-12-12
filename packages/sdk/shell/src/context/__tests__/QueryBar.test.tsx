@@ -318,22 +318,35 @@ it('announces automatic Apply only after a required Scope is chosen', async () =
   let validate!: (scope: Awaited<ReturnType<PlatformAdapter['validateScope']>>) => void;
   const validation = new Promise<Awaited<ReturnType<PlatformAdapter['validateScope']>>>(resolve => { validate = resolve; });
   const session = testSession(['platform:view']);
+  const liveSelector = '[aria-live="polite"], [aria-live="assertive"], [role="status"], [role="alert"], [role="log"], output';
+  const liveSources = (text: string) => [...document.querySelectorAll(liveSelector)]
+    .filter(node => node.getAttribute('aria-live') !== 'off' && node.textContent?.includes(text));
   window.history.replaceState(null, '', '/');
   render(<I18nProvider><PlatformProvider registry={chosen} adapter={testAdapter({ session: () => session, validateScope: () => validation })}><Probe /><QueryBar /></PlatformProvider></I18nProvider>);
   const applying = '조건을 적용하고 있습니다.';
+  const scopeReason = 'Scope를 선택하고 권한 확인을 완료하세요.';
   expect.soft(screen.getByLabelText('시작일')).toBeDisabled();
   expect.soft(screen.getByLabelText('종료일 (포함)')).toBeDisabled();
-  expect(screen.getByText('Scope를 선택하고 권한 확인을 완료하세요.')).toBeVisible();
+  expect(screen.getByText(scopeReason)).toBeVisible();
+  expect(liveSources(scopeReason)).toHaveLength(1);
   expect(screen.queryByText(applying)).toBeNull();
-  expect(screen.queryByText(applying, { selector: '[aria-live="polite"]' })).toBeNull();
+  expect(liveSources(applying)).toHaveLength(0);
   expect(window.location.search).toBe('');
 
   act(() => platform.setGlobal({ scopeId: 'MEM' }));
-  expect(screen.getByText(applying, { selector: '[aria-live="polite"]' })).toBeInTheDocument();
-  expect(screen.getByText(applying, { selector: 'p' })).toBeVisible();
+  const persistentAnnouncer = screen.getByText(applying, { selector: '[aria-live="polite"]' });
+  expect(persistentAnnouncer).toBeInTheDocument();
+  expect(liveSources(applying)).toEqual([persistentAnnouncer]);
+  const visibleApplying = screen.getByText(applying, { selector: 'p' });
+  expect(visibleApplying).toBeVisible();
+  expect(visibleApplying.closest(liveSelector)).toBeNull();
+  expect(screen.getByRole('button', { name: '적용' })).toHaveAccessibleDescription(expect.stringContaining(applying));
+  expect(liveSources(scopeReason)).toHaveLength(1);
+  expect(screen.getByRole('status')).toHaveTextContent(scopeReason);
+  expect(screen.getByRole('status')).not.toHaveTextContent(applying);
   await act(async () => validate({ status: 'valid', grantedRooms: [] }));
   await waitFor(() => expect(platform.global.from).toBe('2026-09-25T00:00:00'));
-  expect(screen.queryByText(applying, { selector: '[aria-live="polite"]' })).toBeNull();
+  expect(liveSources(applying)).toHaveLength(0);
 });
 it('disables period inputs, the target dialog and Apply while the first-entry lookup is held', async () => {
   const { lookup } = mountFirstEntry(true);

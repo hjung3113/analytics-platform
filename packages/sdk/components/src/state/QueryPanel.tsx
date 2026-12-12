@@ -237,10 +237,15 @@ export function QueryPanel<T>({ query, panel, children, fallback, emptyAction, r
   // A declared workspace panel prints the drawn result's Trust (its chart folds into this line); the page flow keeps the settled one.
   const footerTrust = workspace ? shownTrust : trust;
   const source = footerTrust?.source ?? result?.trust?.source ?? response?.trust?.source ?? '—';
+  const visibleError = !loading && !query.cancelled ? error : null;
+  const retainedCause = prior && visibleError && hasFailureCause ? failureNotice : null;
   const dataTrust = <DataTrustIndicator summary query={query} />;
   const footer = <footer className={cn('flex h-8 items-center border-t border-border-subtle px-4 text-tiny text-text-muted', workspace && 'shrink-0 justify-between gap-2')}>
-    <span className="truncate">{t('source')} <span className="t-mono">{source}</span>
-      {footerTrust && <> · {t('updated')} {footerTrust.updated} · {t('coverage')} {footerTrust.coverage}</>}</span>
+    <span className="flex min-w-0 items-center gap-1 overflow-hidden">
+      {retainedCause && <span className="shrink-0 whitespace-nowrap text-text-secondary">{retainedCause}</span>}
+      <span className="min-w-0 truncate">{retainedCause && '· '}{t('source')} <span className="t-mono">{source}</span>
+        {footerTrust && <> · {t('updated')} {footerTrust.updated} · {t('coverage')} {footerTrust.coverage}</>}</span>
+    </span>
     {workspace && dataTrust}
   </footer>;
   const trustUpdated = prior && trustInstantText(prior.response.trust?.updatedAt, lang);
@@ -263,7 +268,6 @@ export function QueryPanel<T>({ query, panel, children, fallback, emptyAction, r
   const narrowAction = narrowQuery && <Button size="toolbar" variant="ghost" onClick={() => runMenuAction(() => narrowQuery())}>{m('panelNarrow')}</Button>;
   const cancelAction = cancelQuery && <Button size="toolbar" variant="ghost" onClick={() => runMenuAction(cancelQuery)}>{t('cancel')}</Button>;
   const delayActions = <>{narrowAction}{cancelAction}</>;
-  const visibleError = !loading && !query.cancelled ? error : null;
   const visibleOutcome = !loading && !query.cancelled && refusalLabel ? response : visibleError;
   const compactError = narrowHeader && visibleError !== null && !priorLabel;
   const signal = <>
@@ -295,7 +299,6 @@ export function QueryPanel<T>({ query, panel, children, fallback, emptyAction, r
     <QueryPanelContentContext.Provider value={priorContent ? 'prior' : 'current'}>
       {/* eslint-disable-next-line shadcn/no-inline-styles -- the menu declares the runtime plot minimum */}
       <div className={cn('relative flex flex-col', workspace && 'min-h-0 flex-1', fill && 'flex-auto')} style={workspace || (panel.kind === 'kpi' && result) ? undefined : { minHeight: panel.height }} aria-busy={loading}>
-        {prior && visibleError && hasFailureCause && <p className="px-3 py-1 text-xs text-text-secondary [overflow-wrap:anywhere]">{failureNotice}</p>}
         {result && <div inert={refreshingPrevious || undefined} className={cn(dimmed && 'opacity-40 grayscale', resultLayout)}>
           <TransientOverlayScope active={!stale}>{children(result.data as T, result, { stale })}</TransientOverlayScope>
         </div>}

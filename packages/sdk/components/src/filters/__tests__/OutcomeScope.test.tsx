@@ -86,6 +86,45 @@ it('shows the grouped cause beside retained data and names its details trigger a
   expect(screen.getByRole('dialog', { name: notice })).toBeVisible();
 });
 
+it.each(['workspace', 'page-flow'] as const)('puts a retained grouped failure cause at the start of the Trust footer without adding a body element (%s)', mode => {
+  const trust = { source: 'mart.productivity_hourly', updatedAt: '2026-09-26T00:02:00Z', dataThrough: '2026-09-26T08:00:00+09:00', coverage: 0.987, provisional: false };
+  const okResponse: ApiResponse<unknown> = { ...response('ok'), data: 'Previous data', trust };
+  const renderPanel = (q: QueryState<unknown>) => <Page compact><WorkspaceQueryHeads>
+    {mode === 'workspace'
+      ? <WorkspacePanel q={q} name="Trend" />
+      : <QueryView query={q} panel={{ title: 'Trend', kind: 'chart', height: 100 }}>{() => <p>Previous data</p>}</QueryView>}
+    <Widget q={q} name="Heatmap" />
+  </WorkspaceQueryHeads></Page>;
+  const { rerender } = render(renderPanel(query(okResponse)));
+  const regionEl = screen.getByRole('region', { name: 'Trend' });
+  const body = regionEl.querySelector('[aria-busy]')!;
+  const footer = regionEl.querySelector('footer')!;
+  const baselineChildren = body.children.length;
+  expect(footer).not.toHaveTextContent('불러오지 못함');
+
+  const notice = '불러오지 못함(집계 불가)';
+  const failed = { ...query(response('error', 'time_domain_unverified')),
+    previousResult: { response: okResponse, completedAt: Date.now() } };
+  rerender(renderPanel(failed));
+  expect(body.children).toHaveLength(baselineChildren);
+  expect(body).not.toHaveTextContent(notice);
+  expect(footer).toHaveClass('h-8');
+  const cause = within(footer).getByText(notice, { exact: true });
+  expect(cause).toBeVisible();
+  expect(cause).toHaveClass('shrink-0');
+  expect(cause.nextElementSibling).toHaveClass('truncate');
+  expect(cause.nextElementSibling).toHaveTextContent('mart.productivity_hourly');
+  expect(cause.closest('[aria-live], [role="status"], [role="alert"], [role="log"]')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: notice }));
+  expect(screen.getByRole('dialog', { name: notice })).toBeVisible();
+
+  const generic = { ...query(response('error', 'Unavailable')),
+    previousResult: { response: okResponse, completedAt: Date.now() } };
+  rerender(renderPanel(generic));
+  expect(body.children).toHaveLength(baselineChildren);
+  expect(footer).not.toHaveTextContent('불러오지 못함');
+});
+
 it.each([
   ['time_domain_unverified', false, '불러오지 못함(집계 불가)'],
   ['Unavailable', false, '불러오지 못함'],

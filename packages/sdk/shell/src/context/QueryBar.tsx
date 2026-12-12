@@ -293,10 +293,17 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
   const applied = formatQuerySummary(global, { ...summaryOptions, pageSummary: extension?.appliedPageSummary, preset: summaryPreset(conditionPreset, 'applied') });
   const foldedSummary = editing ? summary : applied;
   const invalid = (key: string) => missing.some(item => item.key === key);
+  const liveReasons = reasons.filter(r => r.key !== 'commit');
+  const applyingReason = reasons.find(r => r.key === 'commit');
+  const liveReasonNodes = liveReasons.map(r => conditionEditorKeys.includes(r.key)
+    ? <Button key={r.key} type="button" variant="outline" size="toolbar" onClick={event => requestEditor({ key: r.key, opener: event.currentTarget })}>{r.reason}</Button>
+    : <p key={r.key}>{r.reason}</p>);
+  const alertRole = applyingReason ? undefined : 'status';
+  const issueBody = applyingReason
+    ? <>{liveReasons.length > 0 && <div role="status" className="flex flex-wrap items-center gap-1">{liveReasonNodes}</div>}<p>{applyingReason.reason}</p></>
+    : liveReasonNodes;
   const issues = reasons.length
-    ? <Alert id={reasonId} role="status"><AlertDescription><div className="flex flex-wrap items-center gap-1 break-keep">{reasons.map(r => conditionEditorKeys.includes(r.key)
-      ? <Button key={r.key} type="button" variant="outline" size="toolbar" onClick={event => requestEditor({ key: r.key, opener: event.currentTarget })}>{r.reason}</Button>
-      : <p key={r.key}>{r.reason}</p>)}</div></AlertDescription></Alert>
+    ? <Alert id={reasonId} role={alertRole}><AlertDescription><div className="flex flex-wrap items-center gap-1 break-keep">{issueBody}</div></AlertDescription></Alert>
     : <span id={reasonId} className="sr-only" />;
   const revertDraft = () => { revert(); setInvalidDates(null); setEditError(null); };
   const resetDraft = () => { reset(); setInvalidDates(null); setEditError(null); };
