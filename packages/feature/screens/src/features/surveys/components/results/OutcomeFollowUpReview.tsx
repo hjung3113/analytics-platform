@@ -461,6 +461,7 @@ export function OutcomeFollowUpReview({
   results,
   resultsError = false,
   resultsLoading = false,
+  resultsRetryAction,
   selection,
   renderDetail,
 }: {
@@ -469,6 +470,7 @@ export function OutcomeFollowUpReview({
   results?: SurveyResultDto | undefined;
   resultsError?: boolean;
   resultsLoading?: boolean;
+  resultsRetryAction?: ReactNode;
   /** Controlled mode (the platform page key): nothing auto-selects, every change goes through `onSelect`. */
   selection?: OutcomeFollowUpSelection | undefined;
   renderDetail?: ((parts: ClosableDetailParts) => ReactNode) | undefined;
@@ -683,9 +685,10 @@ export function OutcomeFollowUpReview({
       {selectedItem && renderDetail ? detail(renderDetail) : null}
       {decisionNotice && <DecisionNotice message={decisionNotice} />}
       {resultsError && (
-        <output className="sr-only">
-          승인된 발췌를 불러오지 못했습니다. Finding 생성을 사용할 수 없습니다.
-        </output>
+        <div className={resultsRetryAction ? 'flex items-center gap-2 p-4 text-sm' : 'sr-only'}>
+          <output>승인된 발췌를 불러오지 못했습니다. Finding 생성을 사용할 수 없습니다.</output>
+          {resultsRetryAction}
+        </div>
       )}
     </div>
   );

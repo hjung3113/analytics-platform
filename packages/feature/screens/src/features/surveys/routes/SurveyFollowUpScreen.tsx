@@ -11,8 +11,9 @@ import {
 import { SurveyResultHeader } from '../components/results/SurveyResultHeader';
 import { useOutcomeFollowUp } from '../hooks/useOutcomeFollowUp';
 import { useSurvey, useSurveyResults } from '../hooks/useSurveys';
-import { hasCurrentSurveyReadDenial, useSurveyReadDenial } from '../policy/resultsReadDenial';
+import { hasCurrentSurveyReadDenial, retrySurveyReads, useSurveyReadDenial } from '../policy/resultsReadDenial';
 import { PERMISSION_BLOCKED_REASONS } from '../../../lib/copy/permission-reasons';
+import { SURVEY_RESULTS_COPY } from '../../../lib/copy/survey-results';
 import type { ClosableDetailParts } from '../../../lib/host/detail-parts';
 import { formatRecordDocumentTitle } from '../../../lib/host/document-title-format';
 import { useHostTitle } from '../../../lib/host/host-seam';
@@ -81,6 +82,15 @@ export function SurveyFollowUpScreen({
   if (surveyQuery.data.type !== 'outcome' || surveyQuery.data.status === 'draft') {
     return <SurveyFollowUpUnavailable survey={surveyQuery.data} />;
   }
+  const retryAction = (
+    <Button
+      onClick={() => retrySurveyReads(denial, followUp, canReadResults ? results : undefined)}
+      type="button"
+      variant="secondary"
+    >
+      {SURVEY_RESULTS_COPY.retry}
+    </Button>
+  );
   if (followUp.isLoading) {
     return (
       <div className="flex min-h-0 flex-1 flex-col">
@@ -94,11 +104,7 @@ export function SurveyFollowUpScreen({
       <div className="flex min-h-0 flex-1 flex-col">
         <SurveyResultHeader activeTab="follow-up" followUpRead={null} survey={surveyQuery.data} />
         <EmptyState
-          action={
-            <Button onClick={() => void followUp.refetch()} type="button">
-              다시 시도
-            </Button>
-          }
+          action={retryAction}
           body="잠시 후 다시 시도해 주세요."
           title="후속 검토를 불러오지 못했습니다."
         />
@@ -112,6 +118,7 @@ export function SurveyFollowUpScreen({
       results={resultsBlocked ? undefined : results.data}
       resultsError={results.isError || resultsBlocked}
       resultsLoading={results.isLoading}
+      resultsRetryAction={canReadResults ? retryAction : undefined}
       survey={surveyQuery.data}
       {...(selection !== undefined ? { selection } : {})}
       {...(renderDetail !== undefined ? { renderDetail } : {})}

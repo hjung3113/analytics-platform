@@ -460,7 +460,7 @@ describe('/surveys/:surveyId/results route', () => {
     await router.navigate({ to: '/surveys/$surveyId/results', params: { surveyId } });
 
     expect(await screen.findByText('설문 결과를 찾을 수 없습니다.')).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: '다시 시도' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '다시 시도' })).toBeInTheDocument();
   });
 
   it('keeps permission denied distinct from a failed results read', async () => {
@@ -482,7 +482,7 @@ describe('/surveys/:surveyId/results route', () => {
     expect(deniedHeading.closest('[aria-live="polite"]')).toBeInTheDocument();
     expect(deniedHeading.closest('[data-state="denied"]')).toHaveClass('max-w-lg');
     expect(screen.queryByText('설문 결과를 찾을 수 없습니다.')).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: '다시 시도' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: '다시 시도' })).toBeInTheDocument();
   });
 
   it.each([

@@ -29,14 +29,24 @@ async function trackSurveyRead<T>(read: () => Promise<T>): Promise<SurveyRead<T>
   }
 }
 
-export function useTrackedSurveyRead<T, TSelected = SurveyRead<T>>({
+export function useTrackedSurveyRead<T, TSelected = SurveyRead<T>>(surveyId: string, {
   queryFn,
   ...options
 }: Omit<UseQueryOptions<SurveyRead<T>, Error, TSelected>, 'queryFn'> & {
   queryFn: (context: QueryFunctionContext) => Promise<T>;
 }) {
+  const queryClient = useQueryClient();
+  const { staleTime } = queryClient.defaultQueryOptions(options);
   return useQuery({
     ...options,
+    // Let enabled observers recheck quarantined data on mount or when their gate opens.
+    staleTime: (query) => {
+      const denial = queryClient.getQueryData<SurveyReadDenial>(
+        surveyResultsReadDenialKeys.bySurvey(surveyId),
+      );
+      if (hasCurrentSurveyReadDenial(denial, query.state.data?.readStartedAt)) return 0;
+      return typeof staleTime === 'function' ? staleTime(query) : (staleTime ?? 0);
+    },
     queryFn: (context) => trackSurveyRead(() => queryFn(context)),
   });
 }
@@ -144,6 +154,17 @@ export interface SurveyReadQuery<T> {
   isError: boolean;
   isLoading: boolean;
   isSuccess: boolean;
+}
+
+type RetryableRead = Pick<SurveyReadQuery<unknown>, 'data' | 'isError' | 'readStartedAt'> &
+  Pick<UseQueryResult, 'refetch'>;
+
+export function retrySurveyReads(denial: SurveyReadDenial | null, ...reads: (RetryableRead | undefined)[]) {
+  for (const read of reads) {
+    if (read && (!read.data || read.isError || hasCurrentSurveyReadDenial(denial, read.readStartedAt))) {
+      void read.refetch({ cancelRefetch: false });
+    }
+  }
 }
 
 export type SurveyResultsReadContent<T> =

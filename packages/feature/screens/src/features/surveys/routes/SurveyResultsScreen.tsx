@@ -8,11 +8,12 @@ import { useSurveyResultsController } from '../hooks/useSurveyResultsController'
 import { mapUnknownError } from '../../../lib/api/errorMapper';
 import { ApiError, isPermissionDenied } from '../../../lib/api/types';
 import { PERMISSION_BLOCKED_REASONS } from '../../../lib/copy/permission-reasons';
-import { EmptyState, PermissionBlockedPanel, WorkbenchShell } from '@ap/ui';
+import { SURVEY_RESULTS_COPY } from '../../../lib/copy/survey-results';
+import { Button, EmptyState, PermissionBlockedPanel, WorkbenchShell } from '@ap/ui';
 import type { ReactNode } from 'react';
 
 export function SurveyResultsScreen({ surveyId }: { surveyId: string }) {
-  const { survey, gate, content, followUp, resultsAreSuccessful, refetchResults } =
+  const { survey, gate, content, followUp, resultsAreSuccessful, canRetryDeniedReads, refetchResults } =
     useSurveyResultsController(surveyId);
 
   if (isPermissionDenied(survey.error)) {
@@ -73,14 +74,23 @@ export function SurveyResultsScreen({ surveyId }: { surveyId: string }) {
     );
   }
 
+  const retryAction = canRetryDeniedReads ? (
+    <Button onClick={refetchResults} type="button" variant="secondary">
+      {SURVEY_RESULTS_COPY.retry}
+    </Button>
+  ) : undefined;
   let resultsContent: ReactNode;
   switch (content.kind) {
     case 'permission-denied':
-      resultsContent = <SurveyPermissionDeniedState />;
+      resultsContent = <SurveyPermissionDeniedState retryAction={retryAction} />;
       break;
     case 'not-found':
       resultsContent = (
-        <EmptyState body="결과를 불러올 수 없습니다." title="설문 결과를 찾을 수 없습니다." />
+        <EmptyState
+          action={retryAction}
+          body="결과를 불러올 수 없습니다."
+          title="설문 결과를 찾을 수 없습니다."
+        />
       );
       break;
     case 'loading':
@@ -94,10 +104,8 @@ export function SurveyResultsScreen({ surveyId }: { surveyId: string }) {
             title="결과를 불러오지 못했습니다."
             body={mapUnknownError(content.error).message}
             action={{
-              label: '다시 시도',
-              onClick: () => {
-                void refetchResults();
-              },
+              label: SURVEY_RESULTS_COPY.retry,
+              onClick: refetchResults,
             }}
           />
         </div>
@@ -122,13 +130,14 @@ export function SurveyResultsScreen({ surveyId }: { surveyId: string }) {
   );
 }
 
-function SurveyPermissionDeniedState() {
+function SurveyPermissionDeniedState({ retryAction }: { retryAction?: ReactNode }) {
   return (
     <div className="p-6">
       <PermissionBlockedPanel
         layout="card"
         category="설문 결과"
         reason={PERMISSION_BLOCKED_REASONS.surveyResult}
+        requestAction={retryAction}
         state="denied"
       />
     </div>

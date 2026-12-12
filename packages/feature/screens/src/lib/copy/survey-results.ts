@@ -3,6 +3,7 @@ import type { SurveyResponseState } from '@ap/feature-shared';
 const CLOSED_WITHOUT_RESPONSES = '응답 없이 종료된 설문입니다.';
 
 export const SURVEY_RESULTS_COPY = {
+  retry: '다시 시도',
   unprotectedEmpty: {
     open: '응답이 들어오면 결과가 표시됩니다.',
     closed: CLOSED_WITHOUT_RESPONSES,

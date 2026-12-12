@@ -31,7 +31,7 @@ function invalidateOutcomeFollowUp(
 }
 
 export function useOutcomeFollowUp(surveyId: string, enabled = true) {
-  return unwrapSurveyRead(useTrackedSurveyRead({
+  return unwrapSurveyRead(useTrackedSurveyRead(surveyId, {
     queryKey: surveyKeys.outcomeFollowUp(surveyId),
     queryFn: async ({ signal }) =>
       (

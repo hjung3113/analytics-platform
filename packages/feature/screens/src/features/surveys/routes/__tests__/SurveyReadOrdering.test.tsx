@@ -3,10 +3,11 @@ import { useSurveyResultsController } from '../../hooks/useSurveyResultsControll
 import { surveyKeys } from '../../hooks/useSurveys';
 import { HostSeamProvider, type HostSeam } from '../../../../lib/host/host-seam';
 import { QueryClient, QueryClientProvider, useIsFetching } from '@tanstack/react-query';
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { beforeEach, expect, it, vi } from 'vitest';
 import { SurveyFollowUpScreen } from '../SurveyFollowUpScreen';
+import { SurveyResultsScreen } from '../SurveyResultsScreen';
 
 const seam: HostSeam = {
   canLink: () => true,
@@ -58,6 +59,54 @@ const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 
 beforeEach(installSurveysFetch);
+
+it.each(['reopen', 'retry'] as const)('recovers Outcome Results on %s', async (recovery) => {
+  const queryClient = new QueryClient();
+  let authorized = false;
+  let finishFollowUp!: (response: Response) => void;
+  const pendingFollowUp = new Promise<Response>((resolve) => { finishFollowUp = resolve; });
+  const followUpFetch = vi.fn(async () => json(reads['outcome-follow-up'].body))
+    .mockImplementationOnce(() => pendingFollowUp);
+  const resultsFetch = vi.fn(async () => authorized
+    ? json(reads.results.body)
+    : json({ code: 'not_found.record' }, 404));
+  const fetch = globalThis.fetch;
+  globalThis.fetch = vi.fn(async (input, init) => {
+    const path = new URL(String(input), 'http://localhost').pathname;
+    if (path === `/surveys/${S1_ID}`) return json({ ...S1, type: 'outcome', status: 'closed' });
+    if (path === `/surveys/${S1_ID}/outcome-follow-up`) return followUpFetch();
+    if (path === `/surveys/${S1_ID}/results`) return resultsFetch();
+    return fetch(input, init);
+  });
+  const show = () => render(
+    <QueryClientProvider client={queryClient}>
+      <HostSeamProvider value={{ ...seam, notify: () => '', dismiss: () => {}, useHere: () => '/' }}>
+        <SurveyResultsScreen surveyId={S1_ID} />
+      </HostSeamProvider>
+    </QueryClientProvider>,
+  );
+  const view = show();
+  const denied = '설문 결과를 찾을 수 없습니다.';
+  const ready = '질문 요약과 응답 분포입니다.';
+  expect(await screen.findByText(denied)).toBeInTheDocument();
+  await act(async () => { finishFollowUp(json(reads['outcome-follow-up'].body)); });
+  await waitFor(() => expect(queryClient.isFetching()).toBe(0));
+  expect(screen.getByText(denied)).toBeInTheDocument();
+  expect(screen.queryByText(ready)).not.toBeInTheDocument();
+  expect(resultsFetch).toHaveBeenCalledTimes(1);
+  expect(followUpFetch).toHaveBeenCalledTimes(1);
+
+  authorized = true;
+  if (recovery === 'reopen') {
+    view.unmount();
+    show();
+  } else {
+    fireEvent.click(screen.getByRole('button', { name: '다시 시도' }));
+  }
+  expect(await screen.findByText(ready)).toBeInTheDocument();
+  expect(resultsFetch).toHaveBeenCalledTimes(2);
+  expect(followUpFetch).toHaveBeenCalledTimes(2);
+});
 
 it.each([
   ['results', 'outcome-follow-up'],

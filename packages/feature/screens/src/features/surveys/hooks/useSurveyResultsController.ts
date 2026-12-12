@@ -1,6 +1,6 @@
 import { useOutcomeFollowUp } from './useOutcomeFollowUp';
 import { useSurvey, useSurveyResults } from './useSurveys';
-import { projectSurveyResultsRead, useSurveyReadDenial } from '../policy/resultsReadDenial';
+import { projectSurveyResultsRead, retrySurveyReads, useSurveyReadDenial } from '../policy/resultsReadDenial';
 import { useSurveyReadGate } from '../routes/SurveyPermissionGate';
 import { formatRecordDocumentTitle } from '../../../lib/host/document-title-format';
 import { useHostTitle } from '../../../lib/host/host-seam';
@@ -9,10 +9,8 @@ export function useSurveyResultsController(surveyId: string) {
   const survey = useSurvey(surveyId);
   const gate = useSurveyReadGate(survey.data?.primary_managed_system_id);
   const results = useSurveyResults(surveyId, gate.canRead);
-  const followUpRead = useOutcomeFollowUp(
-    surveyId,
-    gate.canRead && survey.data?.type === 'outcome',
-  );
+  const canReadFollowUp = gate.canRead && survey.data?.type === 'outcome';
+  const followUpRead = useOutcomeFollowUp(surveyId, canReadFollowUp);
   useHostTitle(
     survey.isSuccess && !survey.isFetching && gate.canRead
       ? formatRecordDocumentTitle({
@@ -41,6 +39,9 @@ export function useSurveyResultsController(surveyId: string) {
     content: projection.content,
     followUp: projection.followUp,
     resultsAreSuccessful: results.isSuccess,
-    refetchResults: results.refetch,
+    canRetryDeniedReads: denial !== null,
+    refetchResults: () => {
+      if (gate.canRead) retrySurveyReads(denial, results, canReadFollowUp ? followUpRead : undefined);
+    },
   };
 }

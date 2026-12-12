@@ -182,7 +182,7 @@ export function useSurveys(
 }
 
 export function useSurveyResults(id: string, enabled = true) {
-  return unwrapSurveyRead(useTrackedSurveyRead({
+  return unwrapSurveyRead(useTrackedSurveyRead(id, {
     queryKey: surveyKeys.results(id),
     queryFn: async ({ signal }): Promise<SurveyResultDto> =>
       surveyResultDtoSchema.parse(
@@ -204,7 +204,7 @@ export function useSurvey(id: string) {
     }
     return data;
   }, [denial]);
-  return useTrackedSurveyRead({
+  return useTrackedSurveyRead(id, {
     queryKey: surveyKeys.detail(id),
     queryFn: async ({ signal }) =>
       (await apiRequest<SurveyDetailDto>(
