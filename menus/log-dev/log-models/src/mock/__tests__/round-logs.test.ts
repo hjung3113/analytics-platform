@@ -394,3 +394,44 @@ it.each(['matching', 'stale'] as const)('agrees on file results for %s evidence 
   expect(await act('roundLogFileDelete', { attachmentId, reason: 'Duplicate received data' })).toMatchObject({ outcome: 'ok' });
   await workspace(true);
 });
+
+it('reports nextRoundSeq over all project Rounds for uploaders and null for viewers', async () => {
+  setRole('admin');
+  const { projectId } = stageLifecycleFixture({ noOpenRound: true, roundOwnerReaders: ['admin'] });
+  const adapter = createMockAdapter({
+    endpoints: logLifecycleMock.filter(item => item.spec.menuId === 'log-models'),
+    actions: logModelsActionsMock.filter(item => ['logLifecycle.roundOpen', 'logLifecycle.roundClose'].includes(item.spec.id)),
+    latency: 0,
+    registry: { menus: [{ id: 'log-models', permission: 'platform:view', requiresScope: false } as unknown as Parameters<typeof createMockAdapter>[0]['registry']['menus'][number]] },
+    permissions: [...KERNEL_PERMISSIONS, ROUND_MANAGE],
+  });
+  const opened = await adapter.menuAction({
+    action: 'logLifecycle.roundOpen', context: {}, idempotencyKey: crypto.randomUUID(),
+    input: { projectId, sampleSet: { sourceOwner: 'synthetic', files: [{ fileRef: 's3://synthetic/a.log', order: 1, sha256: 'a'.repeat(64) }] } },
+  });
+  expect(opened.outcome).toBe('ok');
+  const { roundId } = opened.data as { roundId: string };
+  expect((await adapter.menuAction({
+    action: 'logLifecycle.roundClose', context: {}, idempotencyKey: crypto.randomUUID(), expectedVersion: '1', input: { id: roundId },
+  })).outcome).toBe('ok');
+
+  setRole('engineer');
+  expect(await adapter.menuQuery({ endpoint: 'logLifecycle.roundWorkspace', context: {}, params: { projectId } })).toMatchObject({
+    outcome: 'ok', data: { project: { id: projectId, nextRoundSeq: 2 }, rounds: [] },
+  });
+  setRole('viewer');
+  expect(await adapter.menuQuery({ endpoint: 'logLifecycle.roundWorkspace', context: {}, params: { projectId } })).toMatchObject({
+    outcome: 'ok', data: { project: { id: projectId, nextRoundSeq: null }, rounds: [] },
+  });
+
+  const restricted = createMockAdapter({
+    endpoints: logLifecycleMock.filter(item => item.spec.id === 'logLifecycle.roundWorkspace'),
+    latency: 0,
+    registry: { menus: [{ id: 'log-models', permission: 'platform:view', requiresScope: false } as unknown as Parameters<typeof createMockAdapter>[0]['registry']['menus'][number]] },
+    permissions: KERNEL_PERMISSIONS,
+  });
+  setRole('engineer');
+  expect(await restricted.menuQuery({ endpoint: 'logLifecycle.roundWorkspace', context: {}, params: { projectId } })).toMatchObject({
+    outcome: 'ok', data: { project: { id: projectId, nextRoundSeq: null }, rounds: [] },
+  });
+});

@@ -55,6 +55,8 @@ export interface RoundWorkspace {
     targetDate: string | null;
     version: string;
     openRound: { id: string; seq: number } | null;
+    /** Next Round sequence the server will allocate, for actors who can open Rounds; null otherwise. */
+    nextRoundSeq?: number | null;
     /** Server readiness for any Gate decision on the visible open Round. */
     gateAvailability?: { allowed: boolean; reasons: string[] } | null;
   };

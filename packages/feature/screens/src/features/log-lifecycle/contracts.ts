@@ -40,6 +40,7 @@ export type Project = { id: string; modelId: string; model: { code: string; name
 export type RoundWorkspace = {
   project: Pick<Project, 'id' | 'modelId' | 'model' | 'softwareId' | 'stage' | 'kind' | 'owner' | 'targetDate' | 'version' | 'openRound'> & {
     softwareLabel: string | null;
+    nextRoundSeq?: number | null;
     gateAvailability?: { allowed: boolean; reasons: string[] } | null;
   };
   materials: {

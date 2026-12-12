@@ -156,12 +156,18 @@ export interface NewRound {
   note: string | null;
 }
 
-/** Inserts the next round (seq = max + 1 under the project lock). */
-export async function insertRound(tx: Tx, v: NewRound): Promise<RoundRow> {
+/** Next Round sequence allocated for this project (`max(seq) + 1` over all Rounds). */
+export async function nextRoundSeq(tx: Tx, workspaceId: string, projectId: string): Promise<number> {
   const [next] = await tx
     .select({ n: sql<number>`coalesce(max(${r.seq}), 0) + 1` })
     .from(r)
-    .where(and(eq(r.workspaceId, v.workspaceId), eq(r.projectId, v.projectId)));
+    .where(and(eq(r.workspaceId, workspaceId), eq(r.projectId, projectId)));
+  return Number(next?.n ?? 1);
+}
+
+/** Inserts the next round (seq = max + 1 under the project lock). */
+export async function insertRound(tx: Tx, v: NewRound): Promise<RoundRow> {
+  const seq = await nextRoundSeq(tx, v.workspaceId, v.projectId);
   const [row] = await tx
     .insert(r)
     .values({
@@ -169,7 +175,7 @@ export async function insertRound(tx: Tx, v: NewRound): Promise<RoundRow> {
       projectId: v.projectId,
       ownerModelId: v.ownerModelId,
       ownerSoftwareId: v.ownerSoftwareId,
-      seq: Number(next?.n ?? 1),
+      seq,
       stage: v.stage,
       status: 'open',
       sampleSet: v.sampleSet,
