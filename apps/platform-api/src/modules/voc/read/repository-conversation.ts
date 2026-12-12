@@ -4,6 +4,7 @@ import type { ReporterFacingStatus } from '@ap/feature-shared/enums';
 import { sql } from 'drizzle-orm';
 
 import type { Db } from '../../../db/client.js';
+import { stateLiteral } from '../../../db/schema/check-values.js';
 import {
   vocInternalComments,
   vocPublicUpdates,
@@ -70,7 +71,7 @@ export async function selectConversationPage(
       : sql`true`;
     branches.push(sql`
       SELECT
-        pu.id, 'public_update'::text AS kind, pu.actor_id,
+        pu.id, ${stateLiteral<ConversationKind>('public_update')}::text AS kind, pu.actor_id,
         pu.body_rich_content, pu.created_at, pu.created_at::text AS _created_at_raw,
         'public'::text AS visibility,
         pu.reporter_facing_status_before,
@@ -97,7 +98,7 @@ export async function selectConversationPage(
     if (canTriage) {
       branches.push(sql`
         SELECT
-          rr.id, 'reporter_reply'::text AS kind, rr.actor_id,
+          rr.id, ${stateLiteral<ConversationKind>('reporter_reply')}::text AS kind, rr.actor_id,
           rr.body_rich_content, rr.created_at, rr.created_at::text AS _created_at_raw,
           'reporter'::text AS visibility,
           NULL::text AS reporter_facing_status_before,
@@ -113,7 +114,7 @@ export async function selectConversationPage(
     } else if (isReporter) {
       branches.push(sql`
         SELECT
-          rr.id, 'reporter_reply'::text AS kind, rr.actor_id,
+          rr.id, ${stateLiteral<ConversationKind>('reporter_reply')}::text AS kind, rr.actor_id,
           rr.body_rich_content, rr.created_at, rr.created_at::text AS _created_at_raw,
           'reporter'::text AS visibility,
           NULL::text AS reporter_facing_status_before,
@@ -139,7 +140,7 @@ export async function selectConversationPage(
       : sql`true`;
     branches.push(sql`
       SELECT
-        ic.id, 'internal_comment'::text AS kind, ic.actor_id,
+        ic.id, ${stateLiteral<ConversationKind>('internal_comment')}::text AS kind, ic.actor_id,
         ic.body_rich_content, ic.created_at, ic.created_at::text AS _created_at_raw,
         'internal'::text AS visibility,
         NULL::text AS reporter_facing_status_before,

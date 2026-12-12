@@ -1,8 +1,9 @@
-import type { FindingConfidence, VocClusterStatus } from '@ap/feature-shared';
-import type { ReporterFacingStatus, VocSeverity } from '@ap/feature-shared/enums';
+import type { VocClusterStatus } from '@ap/feature-shared';
+import type { ReporterFacingStatus, VOC_CLUSTER_CONFIDENCES, VocSeverity } from '@ap/feature-shared/enums';
 import { sql } from 'drizzle-orm';
 
 import type { Db } from '../../db/client.js';
+import { stateLiteral } from '../../db/schema/check-values.js';
 import { sqlUuidArray } from '../../db/sql-arrays.js';
 import type { Tx } from '../../db/tx.js';
 import { escapeLikePattern } from '../../lib/sql-like.js';
@@ -16,7 +17,7 @@ export interface VocClusterRow {
   title: string;
   summary: string | null;
   severity: VocSeverity | null;
-  confidence: FindingConfidence | null;
+  confidence: (typeof VOC_CLUSTER_CONFIDENCES)[number] | null;
   rationale: string | null;
   owner_user_id: string | null;
   status: VocClusterStatus;
@@ -145,7 +146,7 @@ export async function insertVocCluster(
     )
     VALUES (
       ${input.workspaceId}, ${displayId}, ${input.title}, ${input.summary}, ${input.severity},
-      ${input.confidence}, ${input.rationale}, ${input.ownerUserId}, 'draft',
+      ${input.confidence}, ${input.rationale}, ${input.ownerUserId}, ${stateLiteral<VocClusterStatus>('draft')},
       ${input.primaryManagedSystemId}, ${input.createdBy}
     )
     RETURNING

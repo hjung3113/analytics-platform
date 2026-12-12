@@ -1,5 +1,6 @@
-import type { VocClusterSuggestionState } from '@ap/feature-shared/enums';
+import type { VocClusterSuggestionState, VocRecommendationState } from '@ap/feature-shared/enums';
 import { type SQL, sql } from 'drizzle-orm';
+import { stateLiteral } from '../../../db/schema/check-values.js';
 import { sqlUuidArray } from '../../../db/sql-arrays.js';
 import type { Tx } from '../../../db/tx.js';
 import { managedSystemIsLiveSql } from '../../managed-systems/read-projections.js';
@@ -92,7 +93,7 @@ export function livePairPredicate(s: SQL, version: number): SQL {
       WHERE c.workspace_id = ${s}.workspace_id AND c.primary_managed_system_id = ${s}.primary_managed_system_id
         AND m.voc_id IN (${s}.voc_a_id, ${s}.voc_b_id))
     AND NOT EXISTS (SELECT 1 FROM voc.voc_recommendation_decisions d
-      WHERE d.workspace_id = ${s}.workspace_id AND d.embedding_version = ${version} AND d.state = 'dismissed'
+      WHERE d.workspace_id = ${s}.workspace_id AND d.embedding_version = ${version} AND d.state = ${stateLiteral<VocRecommendationState>('dismissed')}
         AND ((d.source_voc_id = ${s}.voc_a_id AND d.candidate_voc_id = ${s}.voc_b_id)
           OR (d.source_voc_id = ${s}.voc_b_id AND d.candidate_voc_id = ${s}.voc_a_id)))`;
 }
@@ -174,7 +175,7 @@ export async function pendingPage(
       ? sql`true`
       : sql`s.primary_managed_system_id = ANY(${sqlUuidArray(visibility.findingScope.managedSystemIds)})`;
   const result = await tx.execute<SuggestionRow>(sql`SELECT s.* FROM voc.voc_cluster_suggestions s
-    WHERE s.workspace_id = ${ws} AND s.state = 'pending'
+    WHERE s.workspace_id = ${ws} AND s.state = ${stateLiteral<VocClusterSuggestionState>('pending')}
       ${ms ? sql`AND s.primary_managed_system_id = ${ms}` : sql``}
       AND ${finding}
       ${
