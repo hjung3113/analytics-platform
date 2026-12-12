@@ -53,15 +53,27 @@ export type FileAttachBatchDropZoneOptions = BatchOptions & {
   onBatchUploaded: (files: UploadedFile[]) => void;
   onBatchHandoff?: never;
 };
+export type FileAttachStagedBatch = {
+  /** Keep this ID across renders. Use a new object for each intentional inspection or retry. */
+  requestId: object;
+  /** Unlinked receipts owned by the caller. The uploader snapshots them on admission. */
+  receipts: readonly FileAttachBatchReceipt[];
+  /** The uploader has left the draft with the caller. A busy request can be tried again. */
+  onUnavailable?: (reason: 'busy' | 'invalid') => void;
+};
+
 export type FileAttachHandoffDropZoneOptions = BatchOptions & {
+  /** Optional staged inspection request, consumed once by the current upload owner. */
+  stagedBatch?: FileAttachStagedBatch;
   onBatchUploaded?: never;
   /**
    * Receives stored files in selection order. Return void or accepted to release them, refused to
    * return only the identified rows for removal or replacement, or held to offer Continue or discard.
    * Continue redelivers the same receipts. The consumer owns confirmation of any uncertain write.
    * Disposal aborts the signal. An exception or an unusable decision holds every receipt.
+   * Only the initial delivery of a staged request includes its request ID.
    */
-  onBatchHandoff: (files: FileAttachBatchReceipt[], signal: AbortSignal) => FileAttachBatchDecision | void | Promise<FileAttachBatchDecision | void>;
+  onBatchHandoff: (files: FileAttachBatchReceipt[], signal: AbortSignal, stagedRequestId?: object) => FileAttachBatchDecision | void | Promise<FileAttachBatchDecision | void>;
 };
 
 type FileAttachCommonProps = {
@@ -97,9 +109,12 @@ type UploadRow = PickedFile & (
   | { state: 'failed'; reason: UploadFailureReason; code?: string | undefined }
   | { state: 'refused'; refusal: Refusal }
 ) | { id: string; name: string; state: 'unreadable' }
-  | { id: string; state: 'declined'; receipt: UploadedFile; reason: Text };
+  | { id: string; state: 'declined'; receipt: FileAttachBatchReceipt; reason: Text };
 
-type BatchFile = { state: 'rejected' | 'pending' | 'failed' } | { state: 'stored' | 'declined'; receipt: UploadedFile };
+type StoredReceipt = { state: 'stored'; receipt: UploadedFile } | { state: 'staged'; receipt: FileAttachBatchReceipt };
+type BatchFile = StoredReceipt | { state: 'rejected' | 'pending' | 'failed' } | { state: 'declined'; receipt: FileAttachBatchReceipt };
+const isStored = (file: BatchFile): file is StoredReceipt => file.state === 'stored' || file.state === 'staged';
+type StagedClaim = { owner: object; attempted: boolean };
 type HandoffStatus = { status: 'checking' } | { status: 'held'; reason?: Text };
 type SelectionNotice = { kind: 'refused'; count: number } | { kind: 'cancelled' | 'discarded'; count: number; stored: number };
 
@@ -178,13 +193,14 @@ function batchFileLimit(limit: number | undefined): number {
 export function FileAttachButton(props: FileAttachButtonProps) {
   const { adapter, isCurrentGeneration } = useHostPlatform();
   const screen = useScreenIdentity();
+  const [stagedClaims] = useState(() => new WeakMap<object, StagedClaim>());
   const key = JSON.stringify([screen, props.generation, props.profile, props.accept, !!props.dropZone, !!props.dropZone?.onBatchUploaded, !!props.dropZone?.onBatchHandoff, !!props.dropZone?.waitStatus, props.dropZone?.sortPending]);
-  return <FileUploadSession key={key} {...props} adapter={adapter} isCurrentGeneration={isCurrentGeneration} />;
+  return <FileUploadSession key={key} {...props} adapter={adapter} isCurrentGeneration={isCurrentGeneration} stagedClaims={stagedClaims} />;
 }
 
 function FileUploadSession({
-  profile, accept, onUploaded, multiple, dropZone, disabled, disabledReason, label, children, adapter, isCurrentGeneration,
-}: FileAttachButtonProps & { adapter: PlatformAdapter; isCurrentGeneration: () => boolean }) {
+  profile, accept, onUploaded, multiple, dropZone, disabled, disabledReason, label, children, adapter, isCurrentGeneration, stagedClaims,
+}: FileAttachButtonProps & { adapter: PlatformAdapter; isCurrentGeneration: () => boolean; stagedClaims: WeakMap<object, StagedClaim> }) {
   const m = useMessages(COMPONENTS_MESSAGES);
   const { t, tx, lang } = useI18n();
   const baseId = useId();
@@ -332,7 +348,7 @@ function FileUploadSession({
     replacement.current = null;
     setBatchActive(false);
     setSelectionNotice({ kind: handoffStatus?.status === 'held' ? 'discarded' : 'cancelled', count: current.size,
-      stored: [...current.values()].filter(entry => entry.state === 'stored' || entry.state === 'declined').length });
+      stored: [...current.values()].filter(entry => isStored(entry) || entry.state === 'declined').length });
     if (uncertain.current.size || requests.current.size) setAbandoned(true);
     uncertain.current.clear();
     setSuccessful(0);
@@ -350,7 +366,7 @@ function FileUploadSession({
     setBatchActive(false);
   }
 
-  async function handOff(current: Map<string, BatchFile>, files: UploadedFile[], decide: FileAttachHandoffDropZoneOptions['onBatchHandoff']) {
+  async function handOff(current: Map<string, BatchFile>, files: FileAttachBatchReceipt[], decide: FileAttachHandoffDropZoneOptions['onBatchHandoff'], ...staged: [requestId?: object]) {
     const controller = new AbortController();
     handoff.current = controller;
     setHandoffStatus({ status: 'checking' });
@@ -358,7 +374,7 @@ function FileUploadSession({
     for (const { id } of files) delivered.set(id, (delivered.get(id) ?? 0) + 1);
     let decision: HandoffDecision;
     try {
-      decision = parseHandoffDecision(await decide(files.map(copyReceipt), controller.signal), delivered);
+      decision = parseHandoffDecision(await decide(files.map(copyReceipt), controller.signal, ...staged), delivered);
     } catch {
       // A failed handoff keeps every receipt for an explicit retry or discard.
       decision = { status: 'held' };
@@ -372,7 +388,7 @@ function FileUploadSession({
       setHandoffStatus(decision);
     } else {
       const refused = [...current].flatMap(([id, entry]) => {
-        if (entry.state !== 'stored') return [];
+        if (!isStored(entry)) return [];
         const reason = decision.reasons.get(entry.receipt.id);
         return reason ? [{ id, receipt: entry.receipt, reason }] : [];
       });
@@ -385,19 +401,63 @@ function FileUploadSession({
     }
   }
 
-  function finishBatch(current: Map<string, BatchFile>) {
+  function finishBatch(current: Map<string, BatchFile>, ...staged: [requestId?: object]) {
     if (handoff.current || !isCurrentGeneration()) return;
-    const files = [...current.values()].flatMap(entry => entry.state === 'stored' ? [entry.receipt] : []);
-    if (files.length !== current.size) return;
+    const entries = [...current.values()];
+    if (!entries.every(isStored)) return;
     const decide = receive.current.onBatchHandoff;
-    if (files.length && decide) {
-      void handOff(current, files, decide);
+    if (entries.length && decide) {
+      void handOff(current, entries.map(entry => entry.receipt), decide, ...staged);
       return;
     }
     completeBatch();
-    if (files.length) receive.current.onBatchUploaded?.(files);
-    else receive.current.onBatchCancelled?.();
+    if (!entries.length) receive.current.onBatchCancelled?.();
+    else if (entries.every(entry => entry.state === 'stored')) {
+      receive.current.onBatchUploaded?.(entries.map(entry => entry.receipt));
+    }
   }
+
+  const stagedBatch = dropZone?.onBatchHandoff ? dropZone.stagedBatch : undefined;
+  useEffect(() => {
+    if (!stagedBatch) return;
+    const { requestId, receipts: stagedReceipts, onUnavailable } = stagedBatch;
+    const claim = stagedClaims.get(requestId) ?? { owner: picker, attempted: false };
+    if (claim.owner !== picker || claim.attempted) return;
+    stagedClaims.set(requestId, claim);
+
+    // Start after effect setup and cleanup replay. Only the committed picker can admit work.
+    let active = true;
+    queueMicrotask(() => {
+      if (!active || !picker.current || !isCurrentGeneration()) return;
+      claim.attempted = true;
+      if (!canAccept() || scan.current) {
+        onUnavailable?.('busy');
+        return;
+      }
+      const current = new Map<string, BatchFile>();
+      for (const receipt of stagedReceipts) {
+        if (!receipt.id.trim() || current.has(receipt.id)) {
+          onUnavailable?.('invalid');
+          return;
+        }
+        current.set(receipt.id, { state: 'staged', receipt: copyReceipt(receipt) });
+      }
+      if (!current.size) {
+        onUnavailable?.('invalid');
+        return;
+      }
+      receipts.current = current;
+      setRows([]);
+      setAbandoned(false);
+      setExcluded(0);
+      setSelectionNotice(null);
+      setDropStatus(null);
+      setSuccessful(current.size);
+      setBatchActive(true);
+      finishBatch(current, requestId);
+    });
+    return () => { active = false; };
+  });
 
   function excludeStored(row: BatchFile | undefined) {
     if (row?.state === 'declined') setExcluded(count => count + 1);
