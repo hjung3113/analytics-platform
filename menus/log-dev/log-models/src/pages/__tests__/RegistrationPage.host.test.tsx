@@ -197,7 +197,7 @@ async function review({ documents = false, logs = false } = {}) {
   await ready();
   if (documents) {
     pick('.pdf', ['spec.pdf']);
-    await screen.findByText('spec.pdf');
+    await within(await screen.findByRole('list', { name: '선택한 파일 1개' })).findByText('spec.pdf');
   }
   click('다음');
   if (logs) {
@@ -582,7 +582,7 @@ it('blocks start when one archive is refused', async () => {
   await ready();
   click('다음');
   pick('.gz,.zip', logNames.slice(0, 2));
-  expect((await screen.findByText(logNames[1]!)).closest('li')).toHaveTextContent('이미 연결된 파일입니다.');
+  await waitFor(() => expect(screen.getByText(logNames[1]!).closest('li')).toHaveTextContent('이미 연결된 파일입니다.'));
   expect(button('다음')).toBeDisabled();
   expect(button('로그 없이 등록')).toBeDisabled();
   expect(actions).toEqual([]);
@@ -592,7 +592,7 @@ it('shows the expired material by file after a generation remount', async () => 
   const { actions, refresh } = mount({ fail: 1, expired: true });
   await ready();
   pick('.pdf', ['spec.pdf']);
-  await screen.findByText('spec.pdf');
+  await within(await screen.findByRole('list', { name: '선택한 파일 1개' })).findByText('spec.pdf');
   refresh();
   await screen.findByText('파일 1');
   click('다음');
@@ -921,8 +921,7 @@ describe.each(['wizard', 'workspace'] as const)('%s archive inspection', surface
     }
     await screen.findByRole('group', { name: '받은 로그 또는 폴더 끌어 놓기' });
     pick('.gz,.zip', logNames.slice(0, 2));
-    const row = (await screen.findByText(logNames[1]!)).closest('li')!;
-    expect(row).toHaveTextContent(reason);
+    await waitFor(() => expect(screen.getByText(logNames[1]!).closest('li')).toHaveTextContent(reason));
   });
 });
 
@@ -1081,6 +1080,7 @@ it.each(['remove', 'next'] as const)('keeps staged logs when %s is attempted dur
   attempt();
   if (action === 'remove') {
     await screen.findByRole('list', { name: '선택한 파일 1개' });
+    await waitFor(() => expect(button('다음')).toBeEnabled());
     click('다음');
   }
   const confirm = await screen.findByRole('button', { name: '등록하고 자동 검증 시작' });
