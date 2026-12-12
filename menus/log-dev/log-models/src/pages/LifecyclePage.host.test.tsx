@@ -2,7 +2,7 @@
 import '@testing-library/jest-dom/vitest';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { fireEvent, within } from '@testing-library/react';
+import { fireEvent, waitFor as waitForDom, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Cpu } from 'lucide-react';
@@ -833,6 +833,12 @@ describe('human validation records with the real Kernel host (#1808 N3)', () => 
   }
   const dialog = () => element('[role="dialog"]');
   const commentBox = () => element(editorSelector);
+  const waitForEditableComment = (draft?: string) => waitForDom(() => {
+    const drawer = within(document.body).getByRole('dialog');
+    const editor = within(drawer).getByRole('textbox', { name: '댓글 작성' });
+    expect(editor).toHaveAttribute('contenteditable', 'true');
+    if (draft !== undefined) expect(editor.textContent).toBe(draft);
+  });
 
   it('puts issue registration and settings in the compact title row before the description and table', async () => {
     try {
@@ -911,21 +917,24 @@ describe('human validation records with the real Kernel host (#1808 N3)', () => 
     expect(Object.keys(t.server.actions[0]!.input as object)).not.toContain('ruleResultId');
     // Another person with the contribute grant: the session change remounts and the drawer is restored from `issue`.
     t.switchActor(B);
-    await waitFor(() => expect(commentBox()).toBeTruthy());
+    await waitForEditableComment();
     expect(dialog().textContent).toContain('사용자 aaaaaaaa');
     pasteComment('다른 사람 첫 댓글');
     click(button('댓글 남기기', dialog()));
-    await waitFor(() => expect(text('다른 사람 첫 댓글')).toBe(true));
+    const activityHas = (body: string) => text(body, element('[data-detail-region="activity"] ol', dialog()));
+    await waitForDom(() => expect(activityHas('다른 사람 첫 댓글')).toBe(true));
+    await waitForEditableComment('');
     pasteComment('탭 전환 초안');
     activateRoundTab('Round 토론');
     await waitFor(() => expect(document.querySelector(editorSelector)).toBeNull());
     activateRoundTab('결과·결함');
-    await waitFor(() => expect(commentBox().textContent).toBe('탭 전환 초안'));
+    await waitForEditableComment('탭 전환 초안');
     click(button('댓글 남기기', dialog()));
     await waitFor(() => expect(text('이전 활동')).toBe(true));
     expect(text('다른 사람 첫 댓글')).toBe(false);
     click(button('이전 활동', dialog()));
-    await waitFor(() => expect(text('탭 전환 초안')).toBe(true));
+    await waitForDom(() => expect(activityHas('다른 사람 첫 댓글')).toBe(true));
+    expect(activityHas('탭 전환 초안')).toBe(true);
     expect(text('다른 사람 첫 댓글')).toBe(true);
     expect(t.server.queries.some(q => q.endpoint === 'logLifecycle.validationIssueActivity' && q.params.cursor === 'page-2' && q.params.issueId === B)).toBe(true);
     const comments = t.server.actions.filter(a => a.action === 'logLifecycle.validationIssueComment');
@@ -999,7 +1008,7 @@ describe('human validation records with the real Kernel host (#1808 N3)', () => 
       extraRead = q => q.endpoint === 'logLifecycle.validationIssueDetail' ? ok(issueDetail(B, '합성 항목', '합성 설명'))
         : q.endpoint === 'logLifecycle.validationIssueActivity' ? ok({ rows: [] }) : undefined;
       const t = mount(`&issue=${B}`, 1, 'round', [ISSUE_CONTRIBUTE]);
-      await waitFor(() => expect(commentBox()).toBeTruthy());
+      await waitForEditableComment();
       pasteComment('합성 서식', '<p><strong>합성 서식</strong></p>');
       click(button('댓글 남기기', dialog()));
       await waitFor(() => expect(t.sent).toHaveLength(1));
@@ -1009,7 +1018,7 @@ describe('human validation records with the real Kernel host (#1808 N3)', () => 
       await waitFor(() => expect(dialog().textContent).toContain('댓글이 글자 수 제한을 넘었습니다.'));
       expect(commentBox().querySelector('strong')?.textContent).toBe('합성 서식');
       // The editor applies `editable` in a passive effect, after the commit that painted the rejection.
-      await waitFor(() => expect(commentBox().getAttribute('contenteditable')).toBe('true'));
+      await waitForEditableComment();
       expect(t.sent[0]!.request.input).toMatchObject({ issueId: B, bodyRichContent: {
         content: [{ content: [{ text: '합성 서식', marks: [{ type: 'bold' }] }] }],
       } });
@@ -1183,7 +1192,7 @@ describe('human validation records with the real Kernel host (#1808 N3)', () => 
       click(button('이전 활동', dialog()));
       await waitFor(() => expect(text('합성 댓글 1')).toBe(true));
       expect([...dialog().querySelectorAll('button')].some(b => b.textContent === '이전 활동')).toBe(false);
-      await waitFor(() => expect(commentBox()).toBeTruthy());
+      await waitForEditableComment();
       pasteComment('새 댓글 52');
       click(button('댓글 남기기', dialog()));
       await waitFor(() => expect(t.sent).toHaveLength(1));
@@ -1217,7 +1226,7 @@ describe('human validation records with the real Kernel host (#1808 N3)', () => 
     try {
       const t = mount(`&issue=${B.toUpperCase()}`, 1, 'round', [ISSUE_CONTRIBUTE]);
       await waitFor(() => expect(text('기존 댓글', dialog())).toBe(true));
-      await waitFor(() => expect(commentBox()).toBeTruthy());
+      await waitForEditableComment();
       expect(text('합성 본문', dialog())).toBe(true);
       click(button('발생 더 보기', dialog()));
       await waitFor(() => expect(t.queries.some(q => q.params.cursor === 'case-page-2' && q.params.issueId === B)).toBe(true));
@@ -1245,7 +1254,7 @@ describe('human validation records with the real Kernel host (#1808 N3)', () => 
   }
 
   async function startCommentReview(t: ReturnType<typeof mountCommentReview>) {
-    await waitFor(() => expect(commentBox()).toBeTruthy());
+    await waitForEditableComment();
     pasteComment('재시도할 댓글');
     click(button('댓글 남기기', dialog()));
     await waitFor(() => expect(t.sent).toHaveLength(1));
@@ -1329,7 +1338,7 @@ describe('human validation records with the real Kernel host (#1808 N3)', () => 
     t.server.issues.push(issueDetail(B, '합성 항목', '합성 본문'));
     await waitFor(() => expect(text('합성 항목')).toBe(true));
     click(button('합성 항목'));
-    await waitFor(() => expect(commentBox()).toBeTruthy());
+    await waitForEditableComment();
     const original = commentBox();
     pasteComment('보낼 댓글');
     const submit = button('댓글 남기기', dialog());
@@ -1348,7 +1357,7 @@ describe('human validation records with the real Kernel host (#1808 N3)', () => 
     t.server.issues.push(issueDetail(B, '합성 항목', '합성 본문'));
     await waitFor(() => expect(text('합성 항목')).toBe(true));
     click(button('합성 항목'));
-    await waitFor(() => expect(commentBox()).toBeTruthy());
+    await waitForEditableComment();
     const original = commentBox();
     pasteComment('단축키 댓글');
     act(() => original.focus());
@@ -1384,6 +1393,7 @@ describe('human validation records with the real Kernel host (#1808 N3)', () => 
       await waitFor(() => expect(text('항목 B', region())).toBe(true));
       click(button('항목 A', region()));
       await waitFor(() => expect(dialog().textContent).toContain('항목 A 설명'));
+      await waitForEditableComment();
       pasteComment('초안 A');
       click(button('댓글 남기기', dialog()));
       await waitFor(() => expect(t.sent).toHaveLength(1));
@@ -1391,6 +1401,7 @@ describe('human validation records with the real Kernel host (#1808 N3)', () => 
       await waitFor(() => expect(retry()).toBeTruthy());
       click(button('항목 B', region()));
       await waitFor(() => expect(dialog().textContent).toContain('항목 B 설명'));
+      await waitForEditableComment();
       pasteComment('초안 B');
       click(button('댓글 남기기', dialog()));
       await waitFor(() => expect(t.sent).toHaveLength(2));
@@ -1418,7 +1429,7 @@ describe('human validation records with the real Kernel host (#1808 N3)', () => 
     try {
       extraRead = q => q.endpoint === 'logLifecycle.validationIssues' ? ok({ rows: [issueRow(B, '합성 항목')] }) : q.endpoint === 'logLifecycle.validationIssueDetail' ? ok(issueDetail(B, '합성 항목', '합성 본문')) : q.endpoint.startsWith('logLifecycle.validationIssue') ? ok({ rows: [] }) : undefined;
       const t = mount(`&issue=${B}`, 1, 'round', [ISSUE_CONTRIBUTE]); await ready();
-      await waitFor(() => expect(commentBox()).toBeTruthy());
+      await waitForEditableComment();
       pasteComment('한 번만 저장');
       const submit = button('댓글 남기기', dialog());
       await act(async () => { submit.click(); submit.click(); await Promise.resolve(); });
@@ -1438,7 +1449,7 @@ describe('human validation records with the real Kernel host (#1808 N3)', () => 
       expect(t.sent[1]!.request).toBe(t.sent[0]!.request);
       await act(async () => { t.sent[1]!.resolve({ ...response('ok', { id: ID, issueId: B }, 'comment-unknown'), replayed: true }); await settleQueries(); });
       await waitFor(() => expect(text('댓글을 남겼습니다.', element('[aria-label="toasts"]'))).toBe(true));
-      expect(commentBox().textContent).toBe('');
+      await waitForEditableComment('');
     } finally { extraRead = null; }
   });
 });
