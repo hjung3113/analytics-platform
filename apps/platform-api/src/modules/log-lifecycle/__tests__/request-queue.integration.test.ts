@@ -301,6 +301,7 @@ describe.skipIf(!runIntegration)('validation request queue (#1445 d)', { timeout
     } finally {
       client.release();
     }
+    await sql('delete from knowledge.software_version where workspace_id = $1 and created_by = any($2)', [WORKSPACE_ID, actorIds]);
     await sql('delete from knowledge.equipment_model where workspace_id = $1 and created_by = any($2)', [WORKSPACE_ID, actorIds]);
     await sql('delete from knowledge.vendor where workspace_id = $1 and created_by = any($2)', [WORKSPACE_ID, actorIds]);
     await sql('delete from core.api_tokens where workspace_id = $1 and (created_by = any($2) or actor_id = any($2))', [WORKSPACE_ID, actorIds]);
@@ -481,6 +482,46 @@ describe.skipIf(!runIntegration)('validation request queue (#1445 d)', { timeout
     for (const id of [projectId, foreignId, randomUUID()]) {
       expect(await read('roundWorkspace', { projectId: id }, user)).toMatchObject({ outcome: 'ok', data: null });
     }
+  });
+
+  it('reports nextRoundSeq for Round managers across hidden Rounds and returns null for viewers', async () => {
+    const modelId = await catalog('equipment_model', `${TAG}-m${n++}`, { vendor_id: vendorId });
+    const { rows: [sw] } = await sql(
+      `insert into knowledge.software_version (workspace_id, model_id, version_label, version_key, name, created_by, updated_by)
+       values ($1, $2, '1.0', '1.0', '1.0', $3, $3) returning id`,
+      [WORKSPACE_ID, modelId, admin.id],
+    );
+    const created = await act('projectCreate', { modelId, softwareId: sw.id, kind: 'new', ownerActorId: owner.id });
+    expect(created.outcome, JSON.stringify(created)).toBe('ok');
+    const projectId = created.data.projectId as string;
+    const r1 = await act('roundOpen', { projectId, sampleSet: SAMPLE() });
+    expect(r1.outcome, JSON.stringify(r1)).toBe('ok');
+    expect((await act('roundClose', { id: r1.data.roundId }, { expectedVersion: '1' })).outcome).toBe('ok');
+    expect((await act('projectUpdate', { id: projectId, softwareId: null }, { expectedVersion: '1' })).outcome).toBe('ok');
+    await sql("update knowledge.software_version set access_mode = 'restricted', row_version = row_version + 1 where id = $1", [sw.id]);
+
+    // Round 1 is hidden: visible rounds is empty, yet the next allocated sequence is 2.
+    expect(await read('roundWorkspace', { projectId }, manager)).toMatchObject({
+      outcome: 'ok', data: { project: { id: projectId, nextRoundSeq: 2 }, rounds: [] },
+    });
+    expect(await read('roundWorkspace', { projectId }, user)).toMatchObject({
+      outcome: 'ok', data: { project: { id: projectId, nextRoundSeq: null }, rounds: [] },
+    });
+
+    const r2 = await act('roundOpen', { projectId, sampleSet: SAMPLE() }, { who: manager });
+    expect(r2).toMatchObject({ outcome: 'ok', data: { seq: 2 } });
+    expect((await act('roundClose', { id: r2.data.roundId }, { who: manager, expectedVersion: '1' })).outcome).toBe('ok');
+
+    // Only Round 2 is visible (count + 1 = 2), while max(seq) + 1 = 3.
+    const workspace = await read('roundWorkspace', { projectId }, manager);
+    expect(workspace).toMatchObject({
+      outcome: 'ok', data: { project: { id: projectId, nextRoundSeq: 3 }, rounds: [{ id: r2.data.roundId, seq: 2 }] },
+    });
+    expect(await read('roundWorkspace', { projectId }, user)).toMatchObject({
+      outcome: 'ok', data: { project: { id: projectId, nextRoundSeq: null }, rounds: [{ id: r2.data.roundId, seq: 2 }] },
+    });
+    const r3 = await act('roundOpen', { projectId, sampleSet: SAMPLE() }, { who: manager });
+    expect(r3).toMatchObject({ outcome: 'ok', data: { seq: workspace.data.project.nextRoundSeq } });
   });
 
   it('compares consecutive Rounds by rule and counts only FAIL evidence', async () => {

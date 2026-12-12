@@ -10,9 +10,10 @@ export type MockEndpoint<P, T, Result extends T | Promise<T> = T> = {
   /**
    * Receives only neutralized input: equipment already resolved by the engine, `context` with non-applied keys reset to
    * "no constraint", and `actor` — the session actor pinned when the request arrived (sources keyed by who asks).
+   * The dispatcher supplies `can` for the pinned permission vocabulary. Direct test calls may omit it.
    * Throw `MockRequestError` to refuse a request only the data can judge (e.g. a cursor issued to another actor).
    */
-  handle: (input: { equipment: Equipment[]; context: GlobalContext; params: P; actor: RoleId; signal?: AbortSignal | undefined }) => Result;
+  handle: (input: { equipment: Equipment[]; context: GlobalContext; params: P; actor: RoleId; can?: (permission: string) => boolean; signal?: AbortSignal | undefined }) => Result;
   isEmpty?: (data: T) => boolean;
   /** Overrides period-based Data Trust for non-empty, well-formed mart responses. */
   provisional?: (input: { data: T; params: P; context: GlobalContext }) => boolean;
@@ -187,7 +188,7 @@ export async function serveEndpoint(
       isEmpty: endpoint.isEmpty,
       provisionalOf: endpoint.provisional ? data => endpoint.provisional!({ data, params: req.params, context: global }) : undefined,
       responseMetadata: endpoint.responseMetadata,
-      compute: ({ equipment, role }) => endpoint.handle({ equipment, context: global, params: req.params, actor: role, signal }),
+      compute: ({ equipment, role, can }) => endpoint.handle({ equipment, context: global, params: req.params, actor: role, can, signal }),
       probeSample: opts?.probeSamples && endpoint.probeSample
         ? ({ equipment, role }) => endpoint.probeSample!({ equipment, context: global, params: req.params, actor: role })
         : undefined,

@@ -1,6 +1,6 @@
 import { isRecord, isWellFormedText, ROUND_LOG_ENTRY_PREVIEW_INVALID, ROUND_LOG_PREVIEW_REFUSALS, parseRoundLogFileRef, validRoundLogPreviewParams, type ColumnFilter, type FieldError, type PageSort } from '@ap/contracts';
 import { inspectStagedRoundLogs, defineMockAction, defineMockAsyncEndpoint, defineMockEndpoint, mockFilePreview, mockPreviewParamsError, previewClaimedLogEntry, MockRequestError, MockActionInvalid, personRef, type AnyMockAction, type AnyMockEndpoint, type RoleId } from '@ap/mock-server';
-import { actions, endpoints, issueAttachmentPreviewEndpoint, roundLogEntryPreviewEndpoint, roundLogInspectEndpoint, roundWorkspaceEndpoint, isUuid, isDiagnosticProducer, isDiagnosticItemKey, type Project, type RoundDetail } from '../endpoints';
+import { actions, endpoints, issueAttachmentPreviewEndpoint, roundLogEntryPreviewEndpoint, roundLogInspectEndpoint, roundWorkspaceEndpoint, ROUND_MANAGE, isUuid, isDiagnosticProducer, isDiagnosticItemKey, type Project, type RoundDetail } from '../endpoints';
 import { ATTEMPT_ID, LIFECYCLE_PEOPLE, OPINION_ATTEMPT_ID, events, excerptReaders, excerpts, findMaterialProject, models, projects, requests, roundOwner, rounds, rules, visibleMockLogRound, type StoredRound, resetLifecycle as resetFixtures } from './fixtures';
 import { isProjectMaterialAction, readProjectMaterials, resetProjectMaterials, validateProjectMaterialAction, writeProjectMaterials } from './project-materials';
 import { ISSUE_ACTIONS, ISSUE_READS, findIssuePreviewFile, handleIssueAction, issueStateVersion, mayChangeState, readIssues, resetIssues, validateIssueAction, validateIssueRead } from './issues';
@@ -14,7 +14,7 @@ import {
   roundLogIdErrors, roundLogOpenErrors, storeMockRoundLogs, validateMockRoundLogDelete,
 } from './round-logs';
 import { mockRoundResultSendTargetVisible, sendMockRoundResult, validateMockRoundResultSend } from './round-result-send';
-import { mockRoundState, readMockRoundWorkspace } from './round-workspace';
+import { mockRoundState, nextMockRoundSeq, readMockRoundWorkspace } from './round-workspace';
 import { previewWorkspaceFixture, seedWorkspaceFixtures, workspaceFixtureRules } from './workspace-fixtures';
 export { PROJECT_ID, ROUND_ID, REQUEST_ID, ATTEMPT_ID, fixtureId, logModelsPeople, stageLifecycleFixture } from './fixtures';
 export { stageValidationIssue } from './issues';
@@ -215,7 +215,7 @@ export const logLifecycleMock: readonly AnyMockEndpoint[] = [
   defineMockEndpoint(roundWorkspaceEndpoint, {
     mart: false,
     validate: ({ params }) => typeof params.projectId === 'string' && isUuid(params.projectId) ? null : 'projectId must be a uuid string',
-    handle: ({ params, actor }) => readMockRoundWorkspace(params.projectId.toLowerCase(), actor, availability),
+    handle: ({ params, actor, can }) => readMockRoundWorkspace(params.projectId.toLowerCase(), actor, { canOpenRound: can?.(ROUND_MANAGE) === true }, availability),
   }),
   defineMockEndpoint(roundLogInspectEndpoint, {
     mart: false,
@@ -309,7 +309,7 @@ export const logModelsActionsMock: readonly AnyMockAction[] = Object.entries(act
       const received = attachmentIds.length ? mockRoundLogContents(actor, attachmentIds) : undefined;
       const sampleSet = received?.sampleSet ?? input.sampleSet as RoundDetail['sampleSet'];
       if (p.openRound) throw new MockActionInvalid([field('projectId', 'open_round_exists')]);
-      const r: StoredRound = { ...structuredClone(rounds[0]!), ...roundOwner(p), id: crypto.randomUUID(), projectId: p.id, seq: Math.max(0, ...rounds.filter(r => r.projectId === p.id).map(r => r.seq)) + 1, stage: p.stage, status: 'open', gateDecisions: [], sampleSet, hasReceivedLogs: attachmentIds.length > 0, receivedEntries: received?.files ?? [], note: String(input.note ?? ''), createdAt: new Date().toISOString() };
+      const r: StoredRound = { ...structuredClone(rounds[0]!), ...roundOwner(p), id: crypto.randomUUID(), projectId: p.id, seq: nextMockRoundSeq(p.id), stage: p.stage, status: 'open', gateDecisions: [], sampleSet, hasReceivedLogs: attachmentIds.length > 0, receivedEntries: received?.files ?? [], note: String(input.note ?? ''), createdAt: new Date().toISOString() };
       if (received) {
         uploads.claimUploads?.(attachmentIds);
         storeMockRoundLogs(r.id, received.names);

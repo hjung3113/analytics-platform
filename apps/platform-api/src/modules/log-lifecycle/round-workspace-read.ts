@@ -6,10 +6,12 @@ import { executionAttempts as a, executionRequests as q, roundLogFiles as files,
 import type { DrizzleTx } from '../../db/tx.js';
 import { listAttachmentsByParent } from '../attachments/index.js';
 import { viewerOf } from '../log-knowledge/index.js';
-import type { PlatformActor } from '../platform-port/permissions.js';
+import { holdsMenuPermission, type PlatformActor } from '../platform-port/permissions.js';
 import type { LogLifecycleDeps } from './deps.js';
 import { readWorkspaceGateAvailability } from './gate-availability.js';
 import { getProjectDetail, listRounds } from './repositories/lifecycle-read.js';
+import { nextRoundSeq as readNextRoundSeq } from './repositories/lifecycle-write.js';
+import { LIFECYCLE_ROUND_PERMISSION } from './round-actions.js';
 import { listLatestOpinionSummaries } from './repositories/opinion-read.js';
 import { latestAttemptOrder, readLatestRoundSends } from './repositories/round-results.js';
 import { getQueueSettings } from './repositories/queue-write.js';
@@ -39,7 +41,9 @@ export async function readRoundWorkspace(deps: LogLifecycleDeps, tx: DrizzleTx, 
   const { id, modelId, model, softwareId, softwareLabel, kind, stage, owner, targetDate, version, openRound } = detail;
   const materials = await readProjectMaterials(tx, workspaceId, projectId);
   const { rows: rounds } = await listRounds(tx, workspaceId, projectId, viewer);
-  const project = { id, modelId, model, softwareId, softwareLabel, kind, stage, owner, targetDate, version, openRound };
+  const canOpenRound = await holdsMenuPermission(deps.checkService, actor, LIFECYCLE_ROUND_PERMISSION, { tx });
+  const nextRoundSeq = canOpenRound ? await readNextRoundSeq(tx, workspaceId, projectId) : null;
+  const project = { id, modelId, model, softwareId, softwareLabel, kind, stage, owner, targetDate, version, openRound, nextRoundSeq };
   if (!rounds.length) return { project: { ...project, gateAvailability: null }, materials, rounds: [] };
 
   const ids = rounds.map(round => round.id);

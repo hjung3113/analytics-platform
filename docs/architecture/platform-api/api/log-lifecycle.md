@@ -717,6 +717,7 @@ curl --fail --silent --show-error -H "Authorization: Bearer ${VALIDATION_WORKER_
 
 | Field | Value |
 | --- | --- |
+| `project.nextRoundSeq` | Next Round sequence (`coalesce(max(seq), 0) + 1` over all Rounds of the project, matching `roundOpen`) when the caller holds `lifecycle.round.manage`; `null` otherwise so hidden Rounds are not disclosed to viewers who cannot open Rounds. Older servers may omit the field. |
 | `project.gateAvailability` | For the visible open Round, `{ allowed, reasons }` reports whether the caller can record any Gate decision and the existing Gate refusal codes if blocked. It applies the same decisive-attempt and eligibility rules as `roundDetail`. Permission and attempt reads use the workspace snapshot. `null` when no open Round is visible. |
 | `rounds[].resultSent` | Latest `result_sent` by project event sequence for that Round, as `{ at, recipient, actorId }`, or `null` before any send. Anyone who can see the Round in this workspace can see its recipient. Older servers may omit the field. |
 | `rounds[].latestCompletedVerdict` | Verdict of the latest successful submission, even while a newer request is queued or running. `null` before the first verdict. |

@@ -32,6 +32,7 @@ export const roundWorkspaceSchema = z.strictObject({
     softwareId: uuid.nullable(), softwareLabel: nullableText, kind: z.string(), stage: z.string(),
     owner: z.strictObject({ id: uuid, displayName: z.string() }), targetDate: nullableText, version: z.string(),
     openRound: z.strictObject({ id: uuid, seq: positive }).nullable(),
+    nextRoundSeq: positive.nullable().optional(),
     gateAvailability: z.strictObject({ allowed: z.boolean(), reasons: z.array(z.string()) }).nullable().optional(),
   }),
   materials: z.strictObject({ rows: z.array(z.strictObject({

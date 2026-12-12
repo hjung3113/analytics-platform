@@ -186,7 +186,7 @@ export type ServeOptions<T> = {
    */
   mart?: boolean;
   /** `role` is the request's pinned session actor, for sources keyed by who asks (my VOCs). */
-  compute: (ctx: { equipment: Equipment[]; role: RoleId }) => T | Promise<T>;
+  compute: (ctx: { equipment: Equipment[]; role: RoleId; can: (permission: string) => boolean }) => T | Promise<T>;
   isEmpty?: (data: T) => boolean;
   /** @internal Replaces an `isEmpty` answer the seed gave; never the empty or malformed scenario's (MP-03). */
   probeSample?: (ctx: { equipment: Equipment[]; role: RoleId }) => T;
@@ -305,13 +305,15 @@ export async function serve<T>(o: ServeOptions<T>): Promise<ApiResponse<T>> {
   const globalScenario = scenario;
   const s = endpointOutcome ? 'normal' : globalScenario;
   const requestRole = o.role ?? role;
+  const permissions: readonly string[] = activeWorld().users[requestRole].permissions;
+  const can = (permission: string) => permissions.includes(permission);
   const correlationId = nextCorrelation();
   await sleep(queryDelay(o.latency, s), o.signal);
   const base = { correlationId, data: null, trust: null, assessments: [] as Assessment[] };
   // Menu permission (§17): the same rule as menu visibility and route access, re-validated per request
   // with the pinned role. A missing permission outranks every response scenario.
   const requiredPermissions = o.extraPermissions ? [o.permission, ...o.extraPermissions] : [o.permission];
-  const missingPermission = requiredPermissions.find(perm => !activeWorld().users[requestRole].permissions.includes(perm));
+  const missingPermission = requiredPermissions.find(perm => !can(perm));
   if (missingPermission) return { ...base, outcome: 'forbidden', message: `No permission ${missingPermission}` };
   if (s === 'timeout') return { ...base, outcome: 'timeout', recovery: { retryable: true }, message: '조회가 30초 제한을 넘었습니다' };
   if (s === 'error') return { ...base, outcome: 'error', recovery: { retryable: true }, message: '상류 mart 쿼리가 실패했습니다' };
@@ -392,7 +394,7 @@ export async function serve<T>(o: ServeOptions<T>): Promise<ApiResponse<T>> {
 
   const equipment = mart && s === 'empty' ? [] : resolved.rows;
   // malformed: an ok envelope whose data does not match the declared shape, so a page that trusts it throws while rendering.
-  const seeded = s === 'malformed' ? ({} as T) : await o.compute({ equipment, role: requestRole });
+  const seeded = s === 'malformed' ? ({} as T) : await o.compute({ equipment, role: requestRole, can });
   o.signal?.throwIfAborted();
   // A probe sample stands in for an empty the seed gave, never for one a scenario made; row cap and metadata then judge the sample.
   const computed = o.probeSample && s !== 'malformed' && !(mart && s === 'empty') && o.isEmpty?.(seeded) === true
