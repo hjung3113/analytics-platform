@@ -66,6 +66,8 @@ export const LOG_LIFECYCLE_SUBJECT_TYPES = ['development_project', 'validation_r
 const STAGE = z.enum(['registered', 'kickoff', 'alpha', 'beta', 'completed', 'cancelled']);
 const OPEN_STAGE = z.enum(['registered', 'kickoff', 'alpha', 'beta']);
 
+export const isClosedProjectStage = (stage: string): boolean => stage === 'completed' || stage === 'cancelled';
+
 export const lifecycleProjectCreatedDetailSchema = z
   .object({
     modelId: z.string().uuid(),

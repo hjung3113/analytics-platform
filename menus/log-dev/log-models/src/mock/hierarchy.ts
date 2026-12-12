@@ -1,19 +1,20 @@
 import type { HierarchyNode, HierarchyPage } from '@ap/contracts';
-import { models, projects } from './fixtures';
+import type { RoleId } from '@ap/mock-server';
+import { readModels } from './model-catalog';
 import { catalogSoftwareVersions } from './software';
 
 type Params = Record<string, unknown>;
 const cursors = new Map<string, { binding: string; after: string }>();
-function graph(): HierarchyNode[] {
+function graph(actor: RoleId): HierarchyNode[] {
   const nodes = new Map<string, HierarchyNode>();
-  for (const model of models) {
+  for (const model of readModels(actor)) {
     const v = `v/${model.vendorId}`;
     nodes.set(v, { id: v, parentId: null, kind: 'vendor', label: model.vendorName, hasChildren: false, target: { menuId: 'log-models', page: { vendorId: model.vendorId } } });
-    const project = projects.find(p => p.modelId === model.id && !['completed', 'cancelled'].includes(p.stage));
+    const { project } = model;
     const softwareVersions = catalogSoftwareVersions(model.id);
     for (const process of model.processes.length ? model.processes : [{ id: 'none', name: '미분류' }]) {
       const p = `${v}/p/${process.id}`, m = `${p}/m/${model.id}`;
-      const target: HierarchyNode['target'] = project ? { menuId: 'log-model-project', params: { projectId: project.id }, page: { node: m } } : { menuId: 'log-models', page: { vendorId: model.vendorId, processId: process.id, modelId: model.id } };
+      const target: HierarchyNode['target'] = project ? { menuId: 'log-model-project', params: { projectId: project.projectId }, page: { node: m } } : { menuId: 'log-models', page: { vendorId: model.vendorId, processId: process.id, modelId: model.id } };
       nodes.set(p, { id: p, parentId: v, kind: 'process', label: process.name, hasChildren: false, target: { menuId: 'log-models', page: { vendorId: model.vendorId, processId: process.id } } });
       nodes.set(m, { id: m, parentId: p, kind: 'model', label: model.name, hasChildren: false, target });
       for (const { id: softwareId, versionLabel: label } of softwareVersions) {
@@ -33,8 +34,8 @@ export function validateHierarchy(p: Params): string | null {
   if (p.cursor !== undefined && (typeof p.cursor !== 'string' || !cursors.has(p.cursor))) return 'cursor_invalid';
   return p.op === 'search' && (typeof p.query !== 'string' || !p.query.trim() || p.query.length > 200) ? 'invalid query' : null;
 }
-export function readHierarchy(p: Params, actor: string): HierarchyPage | HierarchyNode[] | { failure: 'deleted' | 'error' } {
-  const nodes = graph();
+export function readHierarchy(p: Params, actor: RoleId): HierarchyPage | HierarchyNode[] | { failure: 'deleted' | 'error' } {
+  const nodes = graph(actor);
   if (p.op === 'ancestors') {
     let node = nodes.find(n => n.id === p.nodeId);
     if (!node) return { failure: 'deleted' };
