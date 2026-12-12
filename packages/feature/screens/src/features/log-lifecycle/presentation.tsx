@@ -50,7 +50,7 @@ export function ReadView<T>({ query, empty, emptyAction, children }: { query: Re
   if (!query.data) return <ReadEmpty text={empty ?? tx(sharedText.notFound)} action={emptyAction} />;
   return children(query.data);
 }
-export function Choice({ label, value, onChange, options, disabled = false }: { label: string; value: string; onChange(value: string): void; options: readonly (readonly [string, string])[]; disabled?: boolean }) { return <div className="grid min-w-0 gap-2"><span className="text-xs text-text-secondary">{label}</span><Select value={value} onValueChange={onChange} disabled={disabled}><SelectTrigger aria-label={label}><SelectValue /></SelectTrigger><SelectContent>{options.map(([id, text]) => <SelectItem key={id} value={id}>{text}</SelectItem>)}</SelectContent></Select></div>; }
+export function Choice({ label, value, onChange, options, disabled = false }: { label: string; value: string; onChange(value: string): void; options: readonly (readonly [string, string])[]; disabled?: boolean }) { return <div className="grid min-w-0 content-start gap-2"><span className="text-xs text-text-secondary">{label}</span><Select value={value} onValueChange={onChange} disabled={disabled}><SelectTrigger aria-label={label}><SelectValue /></SelectTrigger><SelectContent>{options.map(([id, text]) => <SelectItem key={id} value={id}>{text}</SelectItem>)}</SelectContent></Select></div>; }
 /** A select validated on submit (#2574): `FormField` names it, marks it «· 필수» and ties its error to the trigger. */
 export function ChoiceField({ id, label, value, onChange, options, hint, error, errorRole, disabled = false, required = true }: {
   id: string;

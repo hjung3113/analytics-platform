@@ -33,7 +33,7 @@ function ChoiceField({ label, required, error, value, choices, disabled, onChang
   const id = useId();
   const errorId = `${id}-error`;
   const invalidAt = error ? Math.max(0, choices.findIndex(choice => choice.id === value)) : -1;
-  return <div className="grid gap-1.5">
+  return <div className="grid content-start gap-1.5">
     <FieldLabel id={`${id}-label`} {...(required ? { required: true } : {})}>{label}</FieldLabel>
     {choices.length ? <RadioGroup aria-labelledby={`${id}-label`} aria-describedby={error ? errorId : undefined} aria-required={required || undefined}
       value={value || null} onValueChange={onChange} disabled={disabled}>
@@ -73,8 +73,6 @@ function AssigneeField({ fields, required, issue, actorId }: AssigneeProps) {
 /** The SDK combobox over the platform people search; the fixed choices stay first while the typed text searches the rest. */
 function AssigneeSearch({ fields, required, choices, search }: Pick<AssigneeProps, 'fields' | 'required'> & { choices: readonly ComboboxOption[]; search: PeopleSearch }) {
   const { tx } = useI18n();
-  const id = useId();
-  const errorId = `${id}-error`;
   const [query, setQuery] = useState('');
   const people = usePeopleSearch(search, query);
   // A searched person stays named after the search text (and with it the results) is cleared.
@@ -86,20 +84,19 @@ function AssigneeSearch({ fields, required, choices, search }: Pick<AssigneeProp
   let status: string | undefined;
   if (people.status === 'loading') status = tx(issueText.peopleSearching);
   else if (people.status === 'ready' && people.results.length === 0) status = tx(issueText.peopleSearchEmpty);
-  return <div className="grid gap-1.5">
-    <FieldLabel htmlFor={id} {...(required ? { required: true } : {})}>{tx(issueText.assignee)}</FieldLabel>
-    <Combobox id={id} options={options} value={fields.values.assigneeActorId || null} filterOptions={false} disabled={fields.disabled}
-      getLabel={value => picked?.value === value ? picked.label : undefined} loading={people.status === 'loading'}
-      onSearchChange={setQuery} onChange={value => { setPicked(options.find(option => option.value === value) ?? null); fields.setValue('assigneeActorId', value); }}
-      placeholder={tx(issueText.assigneePlaceholder)} searchPlaceholder={tx(issueText.peopleSearchPlaceholder)} listboxLabel={tx(issueText.assignee)}
-      emptyText={tx(issueText.peopleSearchEmpty)} loadingText={tx(issueText.peopleSearching)} footerText={status}
-      aria-invalid={!!error} aria-required={required || undefined} aria-describedby={error ? errorId : undefined} />
-    {people.status === 'error' ? <div className="flex flex-wrap items-center gap-2">
-      <p role="alert" className="t-caption">{tx(issueText.peopleSearchError)}</p>
-      <Button type="button" size="sm" variant="outline" onClick={people.retry}>{tx(issueText.retry)}</Button>
-    </div> : null}
-    {error ? <p id={errorId} className="break-keep text-xs text-text-danger-label">{error}</p> : null}
-  </div>;
+  return <FormField label={tx(issueText.assignee)} required={required} error={error}>
+    {control => <>
+      <Combobox {...control} options={options} value={fields.values.assigneeActorId || null} filterOptions={false} disabled={fields.disabled}
+        getLabel={value => picked?.value === value ? picked.label : undefined} loading={people.status === 'loading'}
+        onSearchChange={setQuery} onChange={value => { setPicked(options.find(option => option.value === value) ?? null); fields.setValue('assigneeActorId', value); }}
+        placeholder={tx(issueText.assigneePlaceholder)} searchPlaceholder={tx(issueText.peopleSearchPlaceholder)} listboxLabel={tx(issueText.assignee)}
+        emptyText={tx(issueText.peopleSearchEmpty)} loadingText={tx(issueText.peopleSearching)} footerText={status} />
+      {people.status === 'error' ? <div className="flex flex-wrap items-center gap-2">
+        <p role="alert" className="t-caption">{tx(issueText.peopleSearchError)}</p>
+        <Button type="button" size="sm" variant="outline" onClick={people.retry}>{tx(issueText.retry)}</Button>
+      </div> : null}
+    </>}
+  </FormField>;
 }
 
 /** The item's comments, newest first, read through the same activity read as the stream (comments only). */
