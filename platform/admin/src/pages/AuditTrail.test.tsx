@@ -564,6 +564,28 @@ describe('AuditTrail filter model (ADR-0105, #1217 e2)', () => {
     } finally { restore(); }
   });
 
+  it('shows shortId with full title for unnamed targets in 대상 ID and row action while keeping named targets and filter choices (#4035 item 12)', async () => {
+    const restore = withRowLayout();
+    const [idA, idB, idNamed] = ['14730000-0000-4000-8000-000000000001', '24730000-0000-4000-8000-000000000002', '34730000-0000-4000-8000-000000000003'];
+    try {
+      const f = renderAudit('/admin/audit?filter=targetType:equals:equipment', [
+        { ...EVENT, id: 'u1', target: { type: 'equipment', id: idA, scopeId: 'MEM' } },
+        { ...EVENT, id: 'u2', target: { type: 'equipment', id: idB, scopeId: 'MEM' } },
+        { ...EVENT, id: 'n1', target: { type: 'equipment', id: idNamed, scopeId: 'MEM', label: 'ETCH0101' } },
+      ]);
+      const table = await screen.findByRole('table', { name: '변경 감사 목록' });
+      expect((await within(table).findByText('14730000…')).getAttribute('title')).toBe(idA);
+      expect(within(table).getByText('24730000…').getAttribute('title')).toBe(idB);
+      expect(within(table).getAllByText('설비')).toHaveLength(3);
+      for (const name of ['14730000… 상세', '24730000… 상세', 'ETCH0101 상세']) expect(within(table).getByRole('link', { name })).toBeTruthy();
+      fireEvent.click(screen.getByRole('button', { name: '대상 ID 필터' }));
+      const dialog = await screen.findByRole('dialog', { name: '대상 ID' });
+      fireEvent.click(await within(dialog).findByRole('radio', { name: 'ETCH0101' }));
+      apply(dialog);
+      await waitFor(() => expect(f.calls.at(-1)).toMatchObject({ type: 'equipment', targetId: idNamed }));
+    } finally { restore(); }
+  });
+
   // W-302 FIX1: 알 수 없는 대상 유형은 공통 라벨로 보인다. `constructor`·`toString`·`__proto__` 같은 상속 키도
   // 빈 셀이 되지 않는다(원래 Object.prototype의 속성을 찾아 label이 undefined였다).
   it('labels an unknown target type even if it matches an inherited key', async () => {
@@ -575,7 +597,9 @@ describe('AuditTrail filter model (ADR-0105, #1217 e2)', () => {
       renderAudit('/admin/audit', [{ ...EVENT, id: 'a2', target: { type: 'constructor', id: 'X-1', scopeId: null } }]);
       const table = await screen.findByRole('table', { name: '변경 감사 목록' });
       // Rows arrive after the table mounts (loading state); wait for them before reading cells synchronously.
-      expect(await within(table).findAllByText('알 수 없는 유형')).toHaveLength(2);
+      expect(await within(table).findAllByText('알 수 없는 유형')).toHaveLength(1);
+      expect(within(table).getByText('X-1').getAttribute('title')).toBe('X-1');
+
     } finally {
       if (originalOffsetHeight) Object.defineProperty(HTMLElement.prototype, 'offsetHeight', originalOffsetHeight);
       if (originalOffsetWidth) Object.defineProperty(HTMLElement.prototype, 'offsetWidth', originalOffsetWidth);
@@ -593,7 +617,9 @@ describe('AuditTrail filter model (ADR-0105, #1217 e2)', () => {
       renderAudit('/admin/audit', [{ ...EVENT, id: 'a2', target: { type: 'constructor', id: 'X-1', scopeId: null } }]);
       const table = await screen.findByRole('table', { name: '변경 감사 목록' });
       // Rows arrive after the table mounts (loading state); wait for them before reading cells synchronously.
-      expect(await within(table).findAllByText('알 수 없는 유형')).toHaveLength(2);
+      expect(await within(table).findAllByText('알 수 없는 유형')).toHaveLength(1);
+      expect(within(table).getByText('X-1').getAttribute('title')).toBe('X-1');
+
     } finally {
       if (originalOffsetHeight) Object.defineProperty(HTMLElement.prototype, 'offsetHeight', originalOffsetHeight);
       if (originalOffsetWidth) Object.defineProperty(HTMLElement.prototype, 'offsetWidth', originalOffsetWidth);

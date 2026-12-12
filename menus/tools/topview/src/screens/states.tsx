@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { CalendarClock, CalendarX2, Cpu, Inbox, ServerCrash, ShieldAlert } from 'lucide-react';
+import { CalendarClock, CalendarX2, Cpu, Inbox, Info, ServerCrash, ShieldAlert } from 'lucide-react';
 import type { Trust } from '@ap/contracts';
 import { DataTrustIndicator, LoadingBlock, OutcomeView, Panel, StateMessage } from '@ap/components';
 import { Button } from '@ap/ui';
@@ -46,7 +46,10 @@ export function stateFor(props: HostProps, load: ReplayLoad | null, screen: 'top
       if (screen === 'focus') return <OutcomeView response={load.response} onRetry={retry}>{() => null}</OutcomeView>;
       return <StateMessage tone="warning" icon={icon(ShieldAlert)} title="접근 권한이 필요합니다" body="이 설비를 볼 권한이 없습니다."
         action={<Button size="sm" variant="secondary" onClick={retry}>다시 시도</Button>} />;
+    case 'unsupported':
+      return <><TrustLine trust={load.trust} assessments={load.assessments} /><StateMessage tone="neutral" icon={icon(Info)} title={load.title} body={load.message} {...(load.errorId === null ? {} : { correlationId: load.errorId })} /></>;
     case 'failed':
       return <><TrustLine trust={load.trust} assessments={load.assessments} /><StateMessage tone={load.tone} icon={icon(ServerCrash)} title={load.title} body={load.message} {...(load.errorId === null ? {} : { correlationId: load.errorId })} /></>;
   }
+
 }

@@ -272,6 +272,36 @@ describe('import', () => {
     expect(within(title().parentElement!).queryByText('저장 안 됨')).toBeNull();
   });
 
+  it.each([
+    ['schema failure', () => file({ id: 'nope' }), '설비 Layout JSON 형식이 아닙니다.', 'schema ·'],
+    ['duplicate id', () => file({ ...FIXTURE, components: [FIXTURE.components[0], FIXTURE.components[0]] }), '같은 ID가 중복되어 있습니다.', 'Duplicate ID:'],
+  ])('import %s shows Korean guidance and folds English validation detail under 자세히 (#4035 item 9)', async (_name, makeFile, summary, rawDetail) => {
+    await mount('edit');
+    fireEvent.change(screen.getByTestId('layout-import-input'), { target: { files: [makeFile()] } });
+    expect(await screen.findByText('가져오기 실패', {}, slow)).toBeTruthy();
+    const alert = screen.getByRole('alert');
+    expect(alert.textContent).toContain(summary);
+    expect(alert.textContent).toContain('*.layout.json');
+    expect(alert.textContent).not.toMatch(/Invalid input|Invalid option|Duplicate ID:|expected/i);
+    const details = screen.getByText('자세히').closest('details')!;
+    expect(details.open).toBe(false);
+    expect(details.textContent).toContain(rawDetail);
+  });
+
+  it('empty-state bad import and non-JSON file use the same Korean guidance and folded diagnostics (#4035 item 9)', async () => {
+    server.state.drafts.clear();
+    mountAt(server, 'edit', <EqvStudio />);
+    const input = await screen.findByTestId('layout-import-input', {}, slow);
+    fireEvent.change(input, { target: { files: [file({ id: 'nope' })] } });
+    expect(await screen.findByText('가져오기 실패', {}, slow)).toBeTruthy();
+    expect(screen.getByRole('alert').textContent).toContain('*.layout.json');
+    expect(screen.getByRole('alert').textContent).not.toMatch(/Invalid input|expected/i);
+    expect(screen.getByText('자세히').closest('details')!.open).toBe(false);
+    fireEvent.change(input, { target: { files: [new File(['{not json'], 'broken.json', { type: 'application/json' })] } });
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('JSON 형식으로 읽을 수 없는 파일입니다.'), slow);
+    expect(screen.getByRole('alert').textContent).toContain('*.layout.json');
+  });
+
   it('is offered to an editor in the empty state when there is no Layout, and not to a viewer', async () => {
     server.state.drafts.clear();
     mountAt(server, 'viewer', <EqvStudio />);

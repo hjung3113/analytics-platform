@@ -42,6 +42,22 @@ import {
 } from './orderedIntervalTypes';
 import { itemAt } from '../itemAt';
 
+const MARKER_KIND_KEY = {
+  boundary: 'intervalFileBoundary',
+  inversion: 'intervalTimeInversion',
+  partial: 'intervalPartialBoundary',
+} as const;
+
+/** Joins ` · `-separated parts, splitting compound labels and dropping empty or repeated segments in first-seen order. */
+function joinUniqueParts(parts: readonly (string | null | undefined)[]): string {
+  const seen = new Set<string>();
+  for (const part of parts) {
+    if (!part) continue;
+    for (const raw of part.split(' · ')) { const s = raw.trim(); if (s) seen.add(s); }
+  }
+  return [...seen].join(' · ');
+}
+
 /** Consumer-declared order intervals. No pairing, timestamp sorting or domain interpretation. */
 export function OrderedIntervalTrack(props: OrderedIntervalTrackProps) {
   return <OrderedIntervalTrackSource key={props.sourceKey} {...props} />;
@@ -203,14 +219,24 @@ function OrderedIntervalTrackSource(props: OrderedIntervalTrackProps) {
     setSelection(item?.id ?? null);
     props.onSelect?.(item);
   }
+
   function itemState(item: OrderedTrackItem) {
-    return `${props.states[item.state]?.label ?? item.state}${item.kind === 'point' ? ` · ${m('intervalPointEvent')}` : item.orderEnd === undefined ? ` · ${m('intervalEndUnknownIncomplete')}` : ''}${item.carryover ? ` · ${m('intervalBoundaryCarryoverIncomplete')}` : ''}`;
+    const open = item.kind !== 'point' && item.orderEnd === undefined;
+    return joinUniqueParts([
+      props.states[item.state]?.label ?? item.state,
+      item.kind === 'point' ? m('intervalPointEvent') : null,
+      open ? m('laneEndUnknown') : null,
+      item.carryover ? m('intervalBoundaryCarryover') : null,
+      open || item.carryover ? m('intervalIncomplete') : null,
+    ]);
   }
   function itemOrder(item: OrderedTrackItem) {
-    return `${displayOrder(item.orderStart)}${item.kind === 'point' ? '' : `–${item.orderEnd === undefined ? m('intervalEndUnknownIncomplete') : displayOrder(item.orderEnd)}`}`;
+    if (item.kind === 'point') return displayOrder(item.orderStart);
+    const end = item.orderEnd === undefined ? m('laneEndUnknown') : displayOrder(item.orderEnd);
+    return `${displayOrder(item.orderStart)}–${end}`;
   }
   function itemText(item: OrderedTrackItem) {
-    return `${props.lanes.find((lane) => lane.laneKey === item.laneKey)?.label ?? ''} · ${item.label} · ${props.states[item.state]?.label ?? item.state} · ${itemOrder(item)}${item.kind === 'point' ? ` · ${m('intervalPointEvent')}` : ''}${item.carryover ? ` · ${m('intervalBoundaryCarryoverIncomplete')}` : ''}`;
+    return joinUniqueParts([props.lanes.find((lane) => lane.laneKey === item.laneKey)?.label ?? '', item.label, itemState(item), itemOrder(item)]);
   }
   function rangeAnnotations() {
     return (
@@ -219,17 +245,11 @@ function OrderedIntervalTrackSource(props: OrderedIntervalTrackProps) {
           .filter((marker) => marker.order >= view[0] && marker.order <= view[1])
           .map((marker) => (
             <span className="block" key={`${marker.kind}:${marker.order}:${marker.label}`}>
-              {m(
-                marker.kind === 'boundary'
-                  ? 'intervalFileBoundary'
-                  : marker.kind === 'inversion'
-                    ? 'intervalTimeInversion'
-                    : 'intervalPartialBoundary',
-              )}{' '}
-              · {marker.label} · {displayOrder(marker.order)}
+              {joinUniqueParts([m(MARKER_KIND_KEY[marker.kind]), marker.label, displayOrder(marker.order)])}
             </span>
           ))}
         {visiblePartialGaps(props.partialGaps, view).map((gap) => (
+
           <span className="block" key={`${gap.orderStart}:${gap.orderEnd}`}>
             {m('intervalUnreceived')}: {displayOrder(gap.orderStart)}–
             {displayOrder(gap.orderEnd)}

@@ -748,3 +748,18 @@ it('does not repeat a range request when an unmemoized loader reports state to i
   await screen.findByText('ready');
   expect(loader).toHaveBeenCalledTimes(1);
 });
+
+it('says 불완전 and 파일 경계 once per cell and caption (#4035 item 11)', () => {
+  mount({
+    states: { incomplete: { label: '불완전', colorToken: 'chart-series-3' }, ok: { label: '완료', colorToken: 'chart-series-1' } },
+    items: [{ id: 'both', laneKey: 'a', orderStart: 1, orderEnd: undefined, state: 'incomplete', label: 'a:1', carryover: true }, { id: 'ok-both', laneKey: 'a', orderStart: 5, orderEnd: undefined, state: 'ok', label: 'a:5', carryover: true }],
+    markers: [{ kind: 'boundary', label: '파일 경계', order: 40 }],
+  });
+  fireEvent.click(screen.getByRole('button', { name: '표로 보기' }));
+  const table = screen.getByRole('table');
+  const states = within(table).getAllByRole('row').slice(1).map((row) => within(row).getAllByRole('cell')[4]!.textContent ?? '');
+  expect(states).toEqual(['불완전 · 종료 미확인 · 파일 경계 이월', '완료 · 종료 미확인 · 파일 경계 이월 · 불완전']);
+  expect(table.querySelector('caption')!.textContent).toBe('파일 경계 · 40');
+});
+
+

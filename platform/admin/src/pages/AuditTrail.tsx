@@ -1,7 +1,7 @@
 import { formatListTime, useMessages, PlatformLink, useI18n, usePlatform } from '@ap/kernel';
 import { ADMIN_MESSAGES } from '../messages';
 import { useMemo } from 'react';
-import { type AuditEvent, type ColumnFilter } from '@ap/contracts';
+import { shortId, type AuditEvent, type ColumnFilter } from '@ap/contracts';
 import { Minus, ArrowRight } from 'lucide-react';
 import { useClearFiltersAction, useTableFilterDeclaration, type TableFilterDeclaration, ManagementLayout, RowAction, type PlatformColumn, PlatformDataTable, PlatformPage, TableUrlWarning, useTableUrlState } from '@ap/components';
 import { Button, Popover, PopoverContent, PopoverTrigger, StatusBadge } from '@ap/ui';
@@ -82,7 +82,7 @@ export default function AuditTrail() {
       filterChoices: rows => displayChoices(rows.filter(row => row.target.type === targetType), row => ({
         value: row.target.id, label: row.target.label, context: row.target.scopeId,
       })),
-      cell: row => row.target.label?.trim() || <span className="text-text-muted">{auditTypeLabel(row.target.type)[lang]}</span> },
+      cell: row => row.target.label?.trim() || <span className="t-mono text-text-muted" title={row.target.id}>{shortId(row.target.id)}</span> },
     { id: 'changes', header: m('auditTrailChangedFields'), sortable: false, size: 126,
       cell: row => row.changes ? m('auditTrailChangeCount', { count: String(Object.keys(row.changes).length) }) : '—' },
     { id: 'original', header: m('auditTrailOriginal'), sortable: false, size: 125, cell: row => <AuditOriginal event={row} /> },
@@ -116,7 +116,8 @@ export default function AuditTrail() {
         emptyAction={clearButton}
         rowAction={(row, { compact }) => {
           const link = auditDestination(resolveLink, row.target);
-          const name = m('auditTrailDetail', { id: row.target.label?.trim() || auditTypeLabel(row.target.type)[lang] });
+          const name = m('auditTrailDetail', { id: row.target.label?.trim() || shortId(row.target.id) });
+
           if (link.ok) return <RowAction compact={compact} icon={ArrowRight} label={name} text={m('auditTrailDetail2')} link={<PlatformLink href={link.href} />} />;
           const none = m('auditTrailNoDetailPage');
           return <span className={compact ? 'flex size-8 items-center justify-center text-text-muted' : 'text-xs text-text-muted'} title={m('auditTrailNoDetailScreenForThisTarget')}>

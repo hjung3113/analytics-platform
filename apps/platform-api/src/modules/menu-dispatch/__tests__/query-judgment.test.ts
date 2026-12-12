@@ -238,3 +238,21 @@ it('requires one complete alternative and accepts an explicit empty set', () => 
   expect(judgeQueryShape({ ...body, context: { ...body.context, metricId: 'M' } }, registry)).toMatchObject({ ok: false });
   expect(judgeQueryShape({ ...body, context: { ...body.context, lineNames: [] } }, registry)).toMatchObject({ ok: true });
 });
+
+describe('unimplemented endpoints (#4035 item 10)', () => {
+  it('returns endpoint_not_implemented for declared unimplemented endpoints while keeping Unknown endpoint for typos', () => {
+    const { declaration } = testEndpoint({ id: 'test.implemented' });
+    const registry = createMenuDispatchRegistry([{ endpoints: [declaration], unimplementedEndpoints: ['test.unimplemented'] }]);
+    expect(judgeQueryShape({ endpoint: 'test.unimplemented', context: {}, params: {} }, registry)).toEqual({ ok: false, message: 'endpoint_not_implemented' });
+    expect(judgeQueryShape({ endpoint: 'test.typo', context: {}, params: {} }, registry)).toEqual({ ok: false, message: 'Unknown endpoint' });
+    expect(registry.endpointIds).toEqual(['test.implemented']);
+  });
+
+  it('lets a later contribution implement an endpoint marked unimplemented by another contribution', () => {
+    const { declaration } = testEndpoint({ id: 'eqv.topview-context' });
+    const registry = createMenuDispatchRegistry([{ unimplementedEndpoints: ['eqv.topview-context'] }, { endpoints: [declaration] }]);
+    expect(judgeQueryShape({ endpoint: 'eqv.topview-context', context: {}, params: { q: 'x' } }, registry)).toMatchObject({ ok: true });
+  });
+});
+
+
