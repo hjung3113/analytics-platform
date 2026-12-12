@@ -21,6 +21,8 @@ export const registrationText = {
   failed: { ko: '실패', en: 'Failed' },
   failedRetry: { ko: '실패 — 다시 시도', en: 'Failed — try again' },
   create: { ko: '개발 건 만들기', en: 'Create development project' },
+  kickoff: { ko: '착수 시작', en: 'Start kickoff' },
+  kickoffReason: { ko: '등록 시작', en: 'Registration start' },
   attach: { ko: '자료 연결', en: 'Attach materials' },
   open: { ko: '첫 차수 열기', en: 'Open first round' },
   request: { ko: '자동 검증 요청', en: 'Request automated validation' },

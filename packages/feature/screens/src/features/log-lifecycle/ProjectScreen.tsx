@@ -190,7 +190,8 @@ function ProjectManagement({ onClose, returnFocus, ...props }: ProjectProps & { 
   }
   return ui.drawer({ title: tx(projectText.manage), requestClose: onClose, returnFocusRef: returnFocus, body: <ReadView query={query}>{p => {
     if (p.id !== projectId) return null;
-    const controls: Form[] = p.nextStages.map(stage => ({
+    // Registration start owns registered → kickoff; keep server nextStages and Gate untouched.
+    const controls: Form[] = p.nextStages.filter(stage => stage !== 'kickoff').map(stage => ({
       name: 'projectSetStage', label: stage === 'cancelled' ? projectText.cancel : projectText.move(STAGE_TEXT[stage] ? tx(STAGE_TEXT[stage]) : stage),
       initial: { id: p.id, toStage: stage, reason: '' },
     }));

@@ -140,6 +140,20 @@ describe('log lifecycle screens', () => {
     expect(screen.getByRole('button', { name: '베타로 이동' })).toBeVisible();
     expect(screen.queryByRole('button', { name: '완료로 이동' })).toBeNull();
   });
+  it('omits moving to kickoff from the management drawer of a registered project while keeping update, cancel and other stage moves', () => {
+    const registered: Project = { ...project, stage: 'registered', nextStages: ['kickoff', 'cancelled'], gateTarget: 'kickoff' };
+    const view = render(<ProjectScreen {...props({ projectDetail: registered, roundWorkspace: { project: registered, materials: { rows: [] }, rounds: [] } })} projectId={ID} />);
+    fireEvent.click(screen.getByRole('button', { name: '개발 건 관리' }));
+    const drawer = within(screen.getByRole('dialog'));
+    expect(drawer.getByRole('button', { name: '개발 건 수정' })).toBeVisible();
+    expect(drawer.getByRole('button', { name: '개발 건 취소' })).toBeVisible();
+    expect(drawer.queryByRole('button', { name: '착수로 이동' })).toBeNull();
+
+    const kickoffProject: Project = { ...project, stage: 'kickoff', nextStages: ['alpha', 'cancelled'], gateTarget: 'alpha' };
+    view.rerender(<MenuQueryHost navigate={vi.fn()}><ProjectScreen {...props({ projectDetail: kickoffProject, roundWorkspace: { project: kickoffProject, materials: { rows: [] }, rounds: [] } })} projectId={ID} /></MenuQueryHost>);
+    expect(drawer.getByRole('button', { name: '알파로 이동' })).toBeVisible();
+    expect(drawer.getByRole('button', { name: '개발 건 취소' })).toBeVisible();
+  });
   it.each(['permission_denied', 'round_not_current', 'round_stage_mismatch', 'verdict_not_pass', 'software_required'])('shows the server Gate refusal %s', reason => {
     render(<GatePanel {...props()} round={gate([reason])} />);
     expect(screen.getByRole('radio', { name: '승인' })).toBeDisabled();

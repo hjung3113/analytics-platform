@@ -38,6 +38,7 @@ interface Answer {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- wire JSON read by path in assertions
   data: any;
   version: string | null;
+  replayed?: boolean;
   fieldErrors: { path: string[]; code: string }[];
   message?: string;
 }
@@ -387,6 +388,61 @@ describe.skipIf(!runIntegration)('log lifecycle (#1444 c)', () => {
       expect((await projectRow(project.id)).row_version).toBe(6);
       const types = (await audit(project.id)).map((r) => r.event_type);
       expect(types).toEqual(['lifecycle.project.created', 'lifecycle.project.stage_changed', 'lifecycle.project.stage_changed', 'lifecycle.project.cancelled', 'lifecycle.project.reopened', 'lifecycle.project.stage_changed']);
+    });
+
+    it('start-sequence projectSetStage registered → kickoff records stage_changed event + audit, stamps the opened round as kickoff, and replays cleanly', async () => {
+      const project = await makeProject({}, developerGranted);
+      expect(project.version).toBe('1');
+      const key = randomUUID();
+      const moved = await act(
+        'projectSetStage',
+        { id: project.id, toStage: 'kickoff', reason: '등록 시작' },
+        { who: developerGranted, expectedVersion: project.version, key },
+      );
+      expect(moved.outcome, JSON.stringify(moved)).toBe('ok');
+      expect(moved.version).toBe('2');
+
+      const replayed = await act(
+        'projectSetStage',
+        { id: project.id, toStage: 'kickoff', reason: '등록 시작' },
+        { who: developerGranted, expectedVersion: project.version, key },
+      );
+      expect(replayed.outcome).toBe('ok');
+      expect(replayed.replayed).toBe(true);
+      expect(replayed.version).toBe('2');
+
+      const opened = await openRound(project.id, {}, developerGranted);
+      expect(opened.outcome, JSON.stringify(opened)).toBe('ok');
+      const roundRows = await rounds(project.id);
+      expect(roundRows).toHaveLength(1);
+      expect(roundRows[0]?.stage).toBe('kickoff');
+      expect((await projectRow(project.id)).row_version).toBe(2);
+
+      const ev = await events(project.id);
+      expect(ev.map((e) => [e.seq, e.kind])).toEqual([[1, 'created'], [2, 'stage_changed']]);
+      expect(ev[1]).toMatchObject({
+        before: { stage: 'registered' },
+        after: { stage: 'kickoff' },
+        reason: '등록 시작',
+        actor_id: developerGranted.id,
+      });
+
+      const auditRows = await audit(project.id);
+      expect(auditRows.map((r) => r.event_type)).toEqual(['lifecycle.project.created', 'lifecycle.project.stage_changed']);
+      expect(auditRows[1]).toMatchObject({
+        subject_type: 'development_project',
+        actor_id: developerGranted.id,
+        detail: { from: 'registered', to: 'kickoff' },
+      });
+      expect(auditRows[1]?.detail).not.toHaveProperty('reason');
+
+      const staleRetry = await act('projectSetStage', { id: project.id, toStage: 'kickoff', reason: '등록 시작' }, { who: developerGranted, expectedVersion: project.version });
+      expect(staleRetry.outcome).toBe('conflict');
+      expect(staleRetry.version).toBe('2');
+      const sameStageRetry = await act('projectSetStage', { id: project.id, toStage: 'kickoff', reason: '등록 시작' }, { who: developerGranted, expectedVersion: '2' });
+      expect(sameStageRetry.outcome).toBe('invalid');
+      expect(fe(sameStageRetry)).toEqual(['toStage:illegal_transition']);
+      expect((await read('projectDetail', { projectId: project.id }, developerGranted)).data).toMatchObject({ stage: 'kickoff', version: '2' });
     });
 
     it.each([
