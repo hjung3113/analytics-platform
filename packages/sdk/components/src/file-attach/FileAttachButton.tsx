@@ -6,7 +6,7 @@ import { CircleAlert, File, Loader2, Paperclip, RotateCw, Upload, X } from 'luci
 import { useId, useLayoutEffect, useRef, useState, type DragEvent, type ReactNode } from 'react';
 import { COMPONENTS_MESSAGES } from '../messages';
 import { readDroppedFiles } from './droppedFiles';
-import { createUploadQueue, uploadRetryDelay } from './uploadQueue';
+import { createUploadQueue, type UploadSettled } from './uploadQueue';
 
 export type FileAttachRejection =
   | { file: File; reason: 'size' | 'type' | 'count' }
@@ -152,7 +152,7 @@ function FileUploadSession({
   useLayoutEffect(() => {
     const active = requests.current;
     return () => {
-      queue.clear();
+      queue.reset();
       for (const controller of active.values()) controller.abort();
       active.clear();
     };
@@ -192,7 +192,6 @@ function FileUploadSession({
   }
 
   function removeRow(id: string) {
-    queue.remove(id);
     requests.current.get(id)?.abort();
     requests.current.delete(id);
     restorePickerFocus(id);
@@ -205,12 +204,16 @@ function FileUploadSession({
     receipts.current = null;
     setBatchActive(false);
     setSelectionNotice({ kind, count: current.count - (retainId ? 1 : 0) });
-    for (const id of current.pending.keys()) if (id !== retainId) removeRow(id);
+    const discarded = [...current.pending.keys()].filter(id => id !== retainId);
+    // Drop all waiting rows before dispatch. Aborted uploads keep their slots until settlement.
+    queue.remove(discarded.filter(id => !requests.current.has(id)));
+    for (const id of discarded) removeRow(id);
   }
 
   function dismiss(id: string) {
-    if (receipts.current?.pending.has(id)) abandonBatch('cancelled');
-    else removeRow(id);
+    if (receipts.current?.pending.has(id)) return abandonBatch('cancelled');
+    if (!requests.current.has(id)) queue.remove([id]);
+    removeRow(id);
   }
 
   function receiveFile(id: string, stored: UploadedFile) {
@@ -231,7 +234,7 @@ function FileUploadSession({
     receive.current.onBatchUploaded?.(current.received);
   }
 
-  async function upload({ id, file }: PickedFile, { queued }: { queued: boolean }) {
+  async function upload({ id, file }: PickedFile, { queued }: { queued: boolean }): Promise<UploadSettled> {
     if (!adapter.uploadFile || !isCurrentGeneration() || requests.current.has(id)) return;
     const controller = new AbortController();
     requests.current.set(id, controller);
@@ -242,7 +245,7 @@ function FileUploadSession({
     let stored: UploadedFile | null = null;
     let failureReason: UploadFailureReason = 'upload';
     let refusal: ServerRefusal | undefined;
-    let retryDelay: number | undefined;
+    let capacity: Exclude<UploadSettled, 'uploaded'>;
     try {
       const response = await adapter.uploadFile({
         file, name: file.name, profile, idempotencyKey: id,
@@ -255,7 +258,7 @@ function FileUploadSession({
       }, controller.signal);
       if (response.outcome === 'ok') stored = response.data;
       else if (response.message === UPLOAD_RELOGIN_REQUIRED) failureReason = 'relogin';
-      else if (queued && response.capacity) retryDelay = uploadRetryDelay(response.capacity);
+      else if (queued && response.capacity) capacity = response.capacity;
       else refusal = fileRefusal(response);
     } catch {
       // Some adapters reject on cancellation or transport failure. A live failure gets the same retry as a server error.
@@ -264,15 +267,16 @@ function FileUploadSession({
     if (!isCurrent()) return;
     if (stored === null) {
       requests.current.delete(id);
-      if (retryDelay !== undefined) {
+      if (capacity) {
         putRow({ id, file, state: 'queued' });
-        return retryDelay;
+        return capacity;
       }
       if (refusal || failureReason === 'relogin') abandonBatch('abandoned', id);
       putRow(refusal ? { id, file, state: 'refused', refusal: { reason: refusal } } : { id, file, state: 'failed', reason: failureReason });
       return;
     }
     receiveFile(id, stored);
+    return 'uploaded';
   }
 
   function submit(picked: PickedFile) {
@@ -281,7 +285,7 @@ function FileUploadSession({
     if (queued) {
       restorePickerFocus(picked.id);
       putRow({ ...picked, state: 'queued' });
-      queue.add(picked.id, () => upload(picked, { queued }));
+      queue.add(picked.id, () => upload(picked, { queued }), () => putRow({ ...picked, state: 'failed', reason: 'upload' }));
     } else {
       void upload(picked, { queued });
     }
