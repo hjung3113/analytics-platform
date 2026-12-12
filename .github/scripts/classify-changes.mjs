@@ -57,8 +57,8 @@ export function sdkChanged({ event, files }) {
 const SERVER_PACKAGES = ['apps/platform-api', 'ops/platform-api'];
 // A workspace manifest is judged by the dependency graph below (read from the checked-out PR merge ref), like any other file in its package; only the root one is setup.
 const SERVER_SETUP = /^(?:\.github\/|patches\/|tooling\/(?:sdk|tsconfig)\/|(?:\.nvmrc|\.npmrc|\.pnpmfile\.[cm]?js|package\.json|pnpm-(?:lock|workspace)\.yaml|turbo\.json|\.dockerignore)$)|(?:^|\/)migrations\//;
-// Server-consumed menu declaration sources (matches `declarationModules()` in apps/platform-web/scripts/menu-declaration-snapshot.ts plus its registry input).
-const SERVER_DECLARATIONS = /^(?:(?:menus\/[^/]+\/[^/]+|platform\/[^/]+)\/src\/endpoints\.ts|apps\/platform-web\/src\/menus\.ts)$/;
+// Server-consumed declarations, their permission inputs, and the web snapshot producer and activation.
+const SERVER_DECLARATIONS = /^(?:(?:menus\/[^/]+\/[^/]+|platform\/[^/]+)\/src\/(?:endpoints|permission)|apps\/platform-web\/(?:src\/menus|scripts\/(?:assembly-choice|menu-declaration-snapshot)|vite\.config))\.ts$/;
 const REPO_PATH = /^[\w./@+-]+$/;
 
 const DEPENDENCY_FIELDS = ['dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies'];
@@ -332,6 +332,14 @@ function selfTest() {
     check(`server: pr ${f} → false`, server('pull_request', [f]), F);
   }
   for (const f of [
+    'apps/platform-web/scripts/menu-declaration-snapshot.ts',
+    'apps/platform-web/scripts/assembly-choice.ts',
+    'apps/platform-web/vite.config.ts',
+  ]) {
+    check(`repo file exists: ${f}`, existsSync(join(repoRoot, f)), true);
+    check(`server: snapshot source ${f} → true`, server('pull_request', [f]), T);
+  }
+  for (const f of [
     'apps/platform-web/src/menus.ts',
     'menus/log-dev/log-rules/src/pages/RulesScreen.tsx',
     'platform/improvement-items/src/pages/ImprovementItems.tsx',
@@ -355,9 +363,14 @@ function selfTest() {
   for (const f of declarationEndpoints) {
     check(`server: declaration ${f} → true`, server('pull_request', [f]), T);
     const pkgDir = posix.dirname(posix.dirname(f));
+    const permission = `${pkgDir}/src/permission.ts`;
+    if (existsSync(join(repoRoot, permission))) {
+      check(`server: declaration permission ${permission} → true`, server('pull_request', [permission]), T);
+    }
     check(`server: neighbouring screen ${pkgDir}/src/Screen.tsx → false`, server('pull_request', [`${pkgDir}/src/Screen.tsx`]), F);
     check(`server: neighbouring manifest ${pkgDir}/package.json → false`, server('pull_request', [`${pkgDir}/package.json`]), F);
   }
+  check('server: platform declaration permission → true', server('pull_request', ['platform/improvement-items/src/permission.ts']), T);
   for (const f of ['docs/contract/kernel.md', 'docs/contract/components/13-10-05-component-notes.md']) {
     check(`contract-only pr ${f} → code=true server=false`, [pr([f]).code, server('pull_request', [f])], [T, F]);
   }
