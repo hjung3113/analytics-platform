@@ -11,9 +11,12 @@ export function newComponentSize(layout: LayoutDocument, asset: string): { width
     return Math.max(footprint.width, footprint.height) * component.transform.scale;
   }).sort((a, b) => a - b);
   const middle = Math.floor(longerSides.length / 2);
-  const median = longerSides.length % 2 ? longerSides[middle]!
-    : (longerSides[middle - 1]! + longerSides[middle]!) / 2;
-  const primitive = PRIMITIVE_CATALOG.find((entry) => entry.name === asset)!;
+  const low = longerSides[Math.floor((longerSides.length - 1) / 2)];
+  const high = longerSides[middle];
+  if (low === undefined || high === undefined) throw new Error('Component sizing requires a non-empty layout');
+  const median = longerSides.length % 2 ? high : (low + high) / 2;
+  const primitive = PRIMITIVE_CATALOG.find((entry) => entry.name === asset);
+  if (primitive === undefined) throw new Error(`Unknown primitive for component sizing: ${asset}`);
   const scale = median / Math.max(primitive.width, primitive.height);
   return { width: round3(primitive.width * scale), height: round3(primitive.height * scale) };
 }

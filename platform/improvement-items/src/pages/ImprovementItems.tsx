@@ -29,7 +29,7 @@ function ItemTable({ q, view, onClear }: { q: string; view: View; onClear: () =>
   const { invalid, sentences, recoverKeys, cause } = tableState;
   const urlState: TableUrlState | undefined = tableState.urlState && { ...tableState.urlState, onChange: (next, reason) => {
     if (next.filters && next.filters.length === 0 && view !== 'all') clearToAll.current = true;
-    tableState.urlState!.onChange(next, reason);
+    tableState.urlState?.onChange(next, reason);
     clearToAll.current = false;
   } };
   const search = <SearchInput aria-label={c.search} placeholder={c.search} value={draft.value} onValueChange={value => setDraft({ applied: q, value })} onCommit={() => setPage({ q: draft.value.trim() || null, page: null })} />;
@@ -57,7 +57,14 @@ function ItemTable({ q, view, onClear }: { q: string; view: View; onClear: () =>
     { id: 'targets', header: c.target, size: 150, sortable: false, exportValue: row => row.restricted ? c.restricted : row.targets.map(t => formatTarget(t, c)).join(' · '), cell: row => <span className="whitespace-normal break-words">{row.restricted ? c.restricted : row.targets.map(t => formatTarget(t, c)).join(' · ') || c.unset}</span> },
     { id: 'actionDate', header: c.actionDate, size: 120, sortable: false, cell: row => row.actionDate ?? c.unset },
   ], [c, linkTo, specs]);
-  const fields = useMemo<TableFilterField[]>(() => [{ id: 'questLinked', label: IMPROVEMENT_ITEMS_MESSAGES.improvementItemsQuestLink, spec: specs.questLinked!, pinned: 3 }, { id: 'origin', label: IMPROVEMENT_ITEMS_MESSAGES.improvementItemsAnalysisSource, spec: specs.origin! }], [specs]);
+  const fields = useMemo<TableFilterField[]>(() => {
+    const { questLinked, origin } = specs;
+    if (questLinked === undefined || origin === undefined) throw new Error('Improvement item filters require questLinked and origin specs');
+    return [
+      { id: 'questLinked', label: IMPROVEMENT_ITEMS_MESSAGES.improvementItemsQuestLink, spec: questLinked, pinned: 3 },
+      { id: 'origin', label: IMPROVEMENT_ITEMS_MESSAGES.improvementItemsAnalysisSource, spec: origin },
+    ];
+  }, [specs]);
   if (invalid) return <TableUrlWarning search={search} sentences={sentences} recoverKeys={recoverKeys} cause={cause} />;
   // Quest ID entry sits in the table toolbar (#2306): a visible «Quest ID» prefix, the full accessible name kept.
   const questControls = <div className="flex min-w-0 items-center gap-2">

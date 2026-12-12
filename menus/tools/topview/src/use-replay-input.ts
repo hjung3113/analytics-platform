@@ -41,17 +41,18 @@ export function useReplayScreen(): { props: HostProps; load: ReplayLoad | null; 
   const [settled, setSettled] = useState<{ key: string; load: Settled } | null>(null);
   // A settled result belongs to one request: any other key (an invalid input included) discards it, so revisiting a key waits for a new one.
   if (settled !== null && settled.key !== loadKey) setSettled(null);
-  const read = useEffectEvent((id: string, signal: AbortSignal) => loadReplayInput({ context: context.fetch, events: events.fetch }, id, signal, { from: from!, to: to! }));
+  const read = useEffectEvent((id: string, signal: AbortSignal, period: { from: string; to: string }) =>
+    loadReplayInput({ context: context.fetch, events: events.fetch }, id, signal, period));
 
   useEffect(() => {
-    if (!loadable || equipment === null || !gateOpen) return;
+    if (equipment === null || from === null || to === null || !gateOpen) return;
     const controller = new AbortController();
-    void read(equipment, controller.signal).then((load) => {
+    void read(equipment, controller.signal, { from, to }).then((load) => {
       if (load === null || controller.signal.aborted) return;
       setSettled({ key: loadKey, load });
     });
     return () => controller.abort();
-  }, [loadable, gateOpen, equipment, loadKey]);
+  }, [gateOpen, equipment, from, to, loadKey]);
 
   if (!loadable) return { props, load: null, resetKey, generation, retry };
   return { props, load: settled?.key === loadKey ? settled.load : { kind: 'loading' }, resetKey, generation, retry };

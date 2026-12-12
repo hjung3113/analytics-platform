@@ -8,7 +8,8 @@ export function snapshotOrigin(menu: Pick<MenuEntry, 'id' | 'pageKeys'>, global:
   for (const key of menu.pageKeys) {
     if (key === 'returnTo') continue;
     const values = pairs.filter(([name]) => name === key).map(([, value]) => value);
-    if (values.length) page[key] = values.length === 1 ? values[0]! : values;
+    const [first] = values;
+    if (first !== undefined) page[key] = values.length === 1 ? first : values;
   }
   return { menuId: menu.id, context: structuredClone({ ...global, page }) };
 }
@@ -40,7 +41,8 @@ export function suggestedTargets(origin: Origin | null, subjectKeys?: Readonly<P
     return typeof value === 'string' && value.trim() ? value : null;
   };
   const equipment = declared('equipment'), process = declared('process');
-  if (equipment || process) return [equipment ? { kind: 'equipment', externalKey: equipment, displayName: equipment } : { kind: 'process', externalKey: process!, displayName: process! }];
+  if (equipment) return [{ kind: 'equipment', externalKey: equipment, displayName: equipment }];
+  if (process) return [{ kind: 'process', externalKey: process, displayName: process }];
   const ids = Array.isArray(origin.context.selection) ? origin.context.selection.filter((id): id is string => typeof id === 'string' && !!id.trim()) : [];
   return [...new Set(ids)].map(id => ({ kind: 'equipment', externalKey: id, displayName: id }));
 }

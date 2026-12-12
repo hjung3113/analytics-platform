@@ -61,7 +61,11 @@ function columnModel(data: EquipmentResult, params: PivotParams, equipment: read
       id: item.key, header: item.item, headerLabel: item.key, columnGroup: ids, sortable: false,
       cell: row => <span className="min-w-0 truncate t-mono">{row.values[item.id].value ?? '—'}</span>,
       cellTone: row => valueTone(meanings.get(row.id)),
-      cellLabel: row => `${row.id} · ${pathLabel} · ${item.item} (${item.filename}) · ${row.values[item.id].value ?? '—'} · ${m(meanings.get(row.id)!)}`,
+      cellLabel: row => {
+        const meaning = meanings.get(row.id);
+        if (meaning === undefined) throw new Error(`Missing configuration value meaning for ${row.id}`);
+        return `${row.id} · ${pathLabel} · ${item.item} (${item.filename}) · ${row.values[item.id].value ?? '—'} · ${m(meaning)}`;
+      },
     });
   }
   return { columns, groups };

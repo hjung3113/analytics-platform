@@ -7,7 +7,7 @@ import { formatNumber, parseDateTime } from '@ap/contracts';
 import { type PageProps, PlatformLink, useI18n, usePlatform, useMenuQuery } from '@ap/kernel';
 import { DataTrustIndicator, Panel, PlatformPage, QueryView, ReturnLink, StateMessage } from '@ap/components';
 import { Button, FieldList, FieldRow, InfoTip, StatusBadge, Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@ap/ui';
-import { isAnchor, OCCURRENCE_ENTITY_TYPES, occurrenceEndpoint, resolveMetric, type Segment, type SegmentKind } from '../endpoints';
+import { isAnchor, OCCURRENCE_ENTITY_TYPES, occurrenceEndpoint, resolveMetric, type OccurrenceResult, type Segment, type SegmentKind } from '../endpoints';
 
 const SEGMENT_CLASS: Record<SegmentKind, string> = {
   XFR: 'bg-chart-blue',
@@ -28,10 +28,11 @@ export default function ExecutionDetail({ params }: PageProps) {
   const metricVersion = metric.kind === 'unconfirmed' ? null : metric.metricVersion;
   const restored = returnOrigin().accepted;
 
-  const query = useMenuQuery(
+  const queryParams = { equipmentId, entityType, anchor, metricVersion };
+  const query = useMenuQuery<typeof queryParams, OccurrenceResult>(
     occurrenceEndpoint,
-    { equipmentId, entityType: entityType!, anchor: anchor!, metricVersion: metricVersion! },
-    valid && metricVersion !== null,
+    queryParams,
+    { enabled: valid && metricVersion !== null },
   );
 
   const found = query.response?.data;
