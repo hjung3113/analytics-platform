@@ -45,7 +45,7 @@ export async function insertVocRow(
     primaryManagedSystemId: string;
     reporterId: string;
     title?: string;
-    severity?: 'low' | 'medium' | 'high' | 'critical';
+    severity?: VocSeverity;
   },
 ): Promise<{ id: string }> {
   const res = await dbHandle.pool.query<{ id: string }>(
@@ -64,7 +64,7 @@ export async function insertVocRow(
       input.primaryManagedSystemId,
       input.reporterId,
       input.title ?? 'Seed VOC',
-      input.severity satisfies VocSeverity | undefined ?? null satisfies VocSeverity | null,
+      (input.severity satisfies VocSeverity | undefined) ?? (null satisfies VocSeverity | null),
     ],
   );
   const id = res.rows[0]?.id;

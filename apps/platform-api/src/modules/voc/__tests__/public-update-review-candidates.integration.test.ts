@@ -10,7 +10,7 @@ import { randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
-import { vocSummaryEnvelopeSchema } from '@ap/feature-shared';
+import { type ReporterFacingStatus, vocSummaryEnvelopeSchema } from '@ap/feature-shared';
 
 import { loadConfig } from '../../../config.js';
 import { type DbHandle, createDb } from '../../../db/client.js';
@@ -160,7 +160,7 @@ describe.skipIf(!runIntegration)('released Task review-candidate routes (#180)',
     );
     if (opts.reporterFacingStatus && opts.reporterFacingStatus !== 'received') {
       await dbHandle.pool.query('update voc.vocs set reporter_facing_status = $1 where id = $2', [
-        opts.reporterFacingStatus,
+        opts.reporterFacingStatus satisfies ReporterFacingStatus,
         voc.id,
       ]);
     }
