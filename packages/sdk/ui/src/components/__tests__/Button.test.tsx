@@ -56,3 +56,30 @@ it('does not add the canvas-band override to primary buttons', () => {
   const { getByRole } = render(<Button>Save</Button>);
   expect(getByRole('button')).not.toHaveClass('on-canvas-band:bg-transparent');
 });
+
+it('keeps the accessible name, aria-busy, and label in the DOM with opacity-0 while overlaying the spinner when loading', () => {
+  const { getByRole, getByText } = render(<Button loading>Save</Button>);
+  const button = getByRole('button', { name: 'Save' });
+  expect(button).toHaveAttribute('aria-busy', 'true');
+  expect(button).toBeDisabled();
+
+  const label = getByText('Save');
+  expect(label).toHaveClass('opacity-0');
+  expect(label).not.toHaveClass('invisible', 'hidden');
+
+  const spinner = button.querySelector('svg.animate-spin');
+  expect(spinner).not.toBeNull();
+  expect(spinner?.closest('[aria-hidden="true"]')).not.toBeNull();
+  expect(spinner?.closest('.opacity-0')).toBeNull();
+});
+
+it('keeps disabledReason visible and outside the opacity-0 label wrapper while loading', () => {
+  const { getByRole, getByText } = render(
+    <Button loading disabledReason="Saving in progress">Save</Button>,
+  );
+  const button = getByRole('button', { name: 'Save' });
+  const reason = getByText('Saving in progress');
+  expect(reason).toBeVisible();
+  expect(reason.closest('.opacity-0')).toBeNull();
+  expect(button.getAttribute('aria-describedby')).toBe(reason.id);
+});

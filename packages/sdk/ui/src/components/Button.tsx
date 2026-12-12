@@ -15,7 +15,7 @@ import { ButtonReason } from './ButtonReason.js';
  * contract that conflicts with spinner injection.
  */
 const buttonVariants = cva(
-  'inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-md text-sm font-medium ring-offset-surface-canvas transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus-ring focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50',
+  'relative inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-md text-sm font-medium ring-offset-surface-canvas transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus-ring focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50',
   {
     variants: {
       variant: {
@@ -159,8 +159,20 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
       >
         {loading ? (
           <>
-            <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
-            {children}
+            <span
+              className={cn(
+                'inline-flex w-full [align-items:inherit] [justify-content:inherit] opacity-0',
+                spacing === 'compact' || size === 'toolbar' ? 'gap-1.5' : 'gap-2',
+              )}
+            >
+              {children}
+            </span>
+            <span
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0 flex items-center justify-center"
+            >
+              <Loader2 className="h-4 w-4 animate-spin" />
+            </span>
           </>
         ) : (
           children
