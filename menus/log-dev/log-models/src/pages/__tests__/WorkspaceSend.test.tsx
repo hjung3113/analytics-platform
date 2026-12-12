@@ -17,6 +17,20 @@ vi.mock('@ap/kernel', async importOriginal => ({
 const roundId = '14470000-0000-4000-8000-000000000393';
 afterEach(() => { cleanup(); vi.clearAllMocks(); vi.unstubAllGlobals(); });
 
+it('keeps the recipient and send action together above the validation message', () => {
+  render(<WorkspaceSendForm roundId={roundId} sentLabel="보냄" submitLabel="보냄 기록" />);
+  const field = screen.getByRole('textbox', { name: '받는 사람' });
+  const button = screen.getByRole('button', { name: '보냄 기록' });
+  const row = field.parentElement?.parentElement;
+  expect(row).toHaveClass('flex', 'items-center');
+  expect(row).toContainElement(button);
+  expect(field).toHaveClass('h-10');
+  expect(button).toHaveClass('h-10');
+
+  fireEvent.click(button);
+  expect(row).not.toContainElement(screen.getByText('받는 사람을 입력하세요.'));
+});
+
 it('shows a field error for an empty recipient before sending', () => {
   render(<WorkspaceSendForm roundId={roundId} sentLabel="보냄" submitLabel="보냄 기록" />);
   fireEvent.click(screen.getByRole('button', { name: '보냄 기록' }));

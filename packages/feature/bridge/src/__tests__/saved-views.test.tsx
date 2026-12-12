@@ -172,6 +172,18 @@ describe('savedViewsSlot', () => {
 });
 
 describe('save', () => {
+  it('centres the name input and save button in the same 32px row', async () => {
+    await mount('/flow/inbox');
+    const field = input()!;
+    const row = field.form!;
+    const save = row.querySelector('button[type="submit"]')!;
+    expect(field.parentElement).toBe(row);
+    expect(save.parentElement).toBe(row);
+    expect([...row.classList]).toEqual(expect.arrayContaining(['flex', 'items-center']));
+    expect(field.classList.contains('h-8')).toBe(true);
+    expect(save.classList.contains('h-8')).toBe(true);
+  });
+
   it('posts the mapped inbox filter', async () => {
     await mount('/flow/inbox?q=abc&severity=high&managedSystem=ms1&area=x&focus=9');
     await settle();

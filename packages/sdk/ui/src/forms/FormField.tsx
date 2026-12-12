@@ -23,6 +23,8 @@ export interface FormFieldProps {
   requiredText?: string;
   /** Tooltip help beside the label (`FieldLabel` `tip`). */
   tip?: string;
+  /** Action alongside the input, above the hint and error. */
+  action?: ReactNode;
   /** Always shown while it exists; it keeps its place when an error appears. */
   hint?: ReactNode;
   /** Shown below the hint; the input gets `aria-invalid`. Set it on submit or when the input is left, not per keystroke. */
@@ -46,7 +48,7 @@ const present = (node: ReactNode) => node !== undefined && node !== null && node
  * together, so the form announces once and moves focus to the first invalid input on submit. A single server rejection may
  * opt into `errorRole="alert"`.
  */
-export function FormField({ label, required, showRequiredMark = true, requiredMark, requiredText, tip, hint, error, errorRole, id, describedBy, className, children }: FormFieldProps) {
+export function FormField({ label, required, showRequiredMark = true, requiredMark, requiredText, tip, action, hint, error, errorRole, id, describedBy, className, children }: FormFieldProps) {
   const generated = useId();
   const fieldId = id ?? generated;
   const hasHint = present(hint);
@@ -69,7 +71,12 @@ export function FormField({ label, required, showRequiredMark = true, requiredMa
       >
         {label}
       </FieldLabel>
-      {children(control)}
+      {present(action) ? (
+        <div className="flex items-center gap-2">
+          <div className="grid min-w-0 flex-1">{children(control)}</div>
+          <div className="flex shrink-0 empty:hidden">{action}</div>
+        </div>
+      ) : children(control)}
       {hasHint && <p id={`${fieldId}-hint`} className="text-xs text-text-muted break-keep">{hint}</p>}
       {hasError && <p id={`${fieldId}-error`} role={errorRole} className="text-xs text-text-danger-label break-keep">{error}</p>}
     </div>

@@ -897,6 +897,22 @@ describe('keyboard range, bar snap, and compare clip (06 §16, #307)', () => {
   });
 });
 
+it('centres the annotation input and both actions in the same 32px row', async () => {
+  mount(fixture().adapter, on);
+  fireEvent.click(await screen.findByText('fake-brush'));
+  fireEvent.click(screen.getByRole('button', { name: '주석' }));
+  const input = screen.getByRole('textbox', { name: '주석 내용' });
+  const row = input.parentElement!;
+  expect(row).toHaveClass('flex', 'items-center');
+  expect(input).toHaveClass('h-8');
+  for (const button of within(row).getAllByRole('button')) {
+    expect(button).toHaveClass('h-8');
+  }
+  expect(within(row).getByRole('button', { name: '저장' })).toBeVisible();
+  expect(within(row).getByRole('button', { name: '취소' })).toBeVisible();
+  expect(input).toHaveFocus();
+});
+
 describe('author-only annotation delete (#399, ADR-0041)', () => {
   const note = (id: string, text: string, mine: boolean, over: Partial<ChartAnnotation> = {}): ChartAnnotation =>
     ({ id, chartId: 'chart-1', scopeId: 'MEM', from: '2026-09-01T00:00:00', to: '2026-09-02T00:00:00', text, at: '2026-09-29T09:00', mine, ...over });

@@ -23,18 +23,18 @@ afterEach(() => { cleanup(); vi.useRealTimers(); });
 
 it.each([undefined, 'outside', 'inside'] as const)('keeps a separate keyboard clear action with placement %s', async clearPlacement => {
   const user = userEvent.setup();
-  const onChange = vi.fn();
+  const onChange = vi.fn(() => document.activeElement);
   mount({ value: release, onChange, clearPlacement });
   const trigger = field();
   const clear = screen.getByRole('button', { name: '제어 SW 선택 해제' });
-  expect(trigger.parentElement).toBe(clear.parentElement);
   expect(trigger).toHaveClass('w-full');
   if (clearPlacement === 'inside') {
+    expect(trigger.parentElement).toBe(clear.parentElement);
     expect(trigger.parentElement).toHaveClass('relative');
     expect(clear).toHaveClass('absolute', 'end-1');
     expect(trigger).toHaveClass('grid', 'grid-cols-[minmax(0,1fr)_auto_calc(var(--spacing)*8)]');
   } else {
-    expect(trigger.parentElement).toHaveClass('grid-cols-[minmax(0,1fr)_auto]', 'gap-1.5');
+    expect(trigger.closest('.flex.items-center.gap-2')?.lastElementChild).toContainElement(clear);
     expect(clear).not.toHaveClass('absolute');
     expect(trigger).toHaveClass('flex');
   }
@@ -44,6 +44,7 @@ it.each([undefined, 'outside', 'inside'] as const)('keeps a separate keyboard cl
   expect(clear).toHaveFocus();
   await user.keyboard('{Enter}');
   expect(onChange).toHaveBeenCalledExactlyOnceWith(null);
+  if (clearPlacement !== 'inside') expect(onChange).toHaveReturnedWith(trigger);
   expect(trigger).toHaveFocus();
   expect(clear).not.toBeInTheDocument();
   expect(trigger).toHaveClass('w-full');
@@ -71,6 +72,28 @@ it('searches by name and uses the same single line after keyboard selection', as
   expect(field()).toHaveTextContent('제어 SW (v3.2)');
   expect(field()).toHaveAccessibleDescription('제어 SW (v3.2)');
   expect(field()).toHaveFocus();
+});
+
+it('keeps the trigger in the FormField action row across selection and clear', async () => {
+  const user = userEvent.setup();
+  mount({ initialOptions: [release] });
+  const trigger = field();
+  const row = trigger.closest('.flex.items-center.gap-2');
+  expect(row).toBeVisible();
+  expect(row?.lastElementChild).toHaveClass('empty:hidden');
+  expect(row?.lastElementChild).toBeEmptyDOMElement();
+
+  await user.click(trigger);
+  await user.click(screen.getByRole('option', { name: '제어 SW (v3.2)' }));
+  const clear = screen.getByRole('button', { name: '제어 SW 선택 해제' });
+  expect(row?.firstElementChild).toContainElement(trigger);
+  expect(row?.lastElementChild).toContainElement(clear);
+  expect(field()).toBe(trigger);
+
+  await user.click(clear);
+  expect(field()).toBe(trigger);
+  expect(trigger).toHaveFocus();
+  expect(row?.lastElementChild).toBeEmptyDOMElement();
 });
 
 it.each(['button', 'Backspace'] as const)('clears the optional value via %s', async gesture => {

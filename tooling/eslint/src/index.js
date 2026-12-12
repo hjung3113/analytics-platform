@@ -16,6 +16,7 @@ import noLangCopyTernary from './no-lang-copy-ternary.js';
 import noColorVarShorthand from './no-color-var-shorthand.js';
 import noBrowserRandomUuid from './no-browser-random-uuid.js';
 import imeEnterGuard from './ime-enter-guard.js';
+import formFieldAction from './form-field-action.js';
 import noDirectLocaleFormat from './no-direct-locale-format.js';
 import requireApiPath from './require-api-path.js';
 import { featureServer, featureShared, featureUi, featureScreenPaths } from './feature.js';
@@ -347,6 +348,7 @@ function layerConfig({ restriction, extraRules = {} }) {
           'no-lang-copy-ternary': noLangCopyTernary,
           'no-color-var-shorthand': noColorVarShorthand,
           'ime-enter-guard': imeEnterGuard,
+          'form-field-action': formFieldAction,
           'no-direct-locale-format': noDirectLocaleFormat,
         },
       },
@@ -405,6 +407,7 @@ const DESIGN_SYSTEM_RULES = {
   'shadcn/no-unknown-classes': 'error',
   'shadcn/require-static-classes': 'error',
   'ap/no-color-var-shorthand': 'error',
+  'ap/form-field-action': 'error',
 };
 // Where the primitives are defined (the ui package) they style themselves, as in feature packages/ui: no restyle
 // or static-class check; arbitrary layout values stay allowed.
@@ -827,7 +830,7 @@ const eqvBanOnlyFor = (allowEqvPackages = []) => ({
   // One `ap` plugin per preset array: flat config rejects a second definition of the same plugin name. The screens-only
   // `no-browser-random-uuid`, `require-api-path` and `ime-enter-guard` are registered here (dormant in every other feature preset)
   // so `featureScreensPreset` can enable them without redefining `ap`; `no-direct-locale-format` likewise for the screens and shared presets.
-  plugins: { ap: { rules: { 'restricted-import-source': restrictedImportSource, 'no-browser-random-uuid': noBrowserRandomUuid, 'require-api-path': requireApiPath, 'ime-enter-guard': imeEnterGuard, 'no-direct-locale-format': noDirectLocaleFormat } } },
+  plugins: { ap: { rules: { 'restricted-import-source': restrictedImportSource, 'no-browser-random-uuid': noBrowserRandomUuid, 'require-api-path': requireApiPath, 'ime-enter-guard': imeEnterGuard, 'no-direct-locale-format': noDirectLocaleFormat, 'form-field-action': formFieldAction } } },
   rules: {
     'no-restricted-imports': ['error', { patterns: [{ regex: eqvRegex([], allowEqvPackages), message: EQV_MESSAGE }] }],
     'ap/restricted-import-source': ['error', { eqvOnly: true, eqvMessage: EQV_MESSAGE, allowEqvPackages }],

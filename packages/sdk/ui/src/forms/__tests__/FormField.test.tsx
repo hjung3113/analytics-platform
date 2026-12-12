@@ -1,5 +1,6 @@
 import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, expect, it } from 'vitest';
+import { Button } from '../../components/Button';
 import { Combobox } from '../../components/shadcn/combobox';
 import { Input } from '../../components/shadcn/input';
 import { MultiCombobox } from '../../components/shadcn/multi-combobox';
@@ -7,6 +8,23 @@ import { Textarea } from '../../components/shadcn/textarea';
 import { FormField } from '../FormField';
 
 afterEach(cleanup);
+
+it.each([{}, { error: '받는 사람을 확인해 주세요.' }])('aligns the input and action independently of help and error text (%j)', ({ error }) => {
+  const hint = '이메일 주소를 입력해 주세요.';
+  render(<FormField label="받는 사람" id="recipient" required hint={hint} error={error} describedBy="extra"
+    action={<Button type="button">보냄 기록</Button>}>
+    {control => <Input {...control} />}
+  </FormField>);
+  const input = screen.getByRole('textbox', { name: /받는 사람/ });
+  const button = screen.getByRole('button', { name: '보냄 기록' });
+  const row = input.parentElement?.parentElement;
+  expect(row).toHaveClass('flex', 'items-center', 'gap-2');
+  expect(button.parentElement?.parentElement).toBe(row);
+  expect(row).not.toContainElement(screen.getByText(hint));
+  if (error) expect(row).not.toContainElement(screen.getByText(error));
+  expect(input).toHaveAttribute('aria-describedby', error ? 'recipient-hint recipient-error extra' : 'recipient-hint extra');
+  expect(input).toBeRequired();
+});
 
 it('links the label, then hint, error and extra ids to the one input, and marks invalid and required', () => {
   render(<FormField label="제목" required hint="30자 이하" error="입력 길이가 너무 깁니다" describedBy="extra" id="t">

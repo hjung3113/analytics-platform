@@ -1,7 +1,8 @@
 import type { Meta, StoryObj } from '@storybook/react-vite';
+import { expect, within } from 'storybook/test';
 import { useState } from 'react';
 import { isEquipmentId } from '@ap/contracts';
-import { Checkbox, FieldLabel, FormField, Input, Label, LineErrorList, RequiredMark, Textarea, validateLines } from '@ap/ui';
+import { Button, Checkbox, FieldLabel, FormField, Input, Label, LineErrorList, RequiredMark, Textarea, validateLines } from '@ap/ui';
 import { guidedPage } from '../guidance';
 
 /**
@@ -36,6 +37,23 @@ export const Required: Story = { args: { required: true, tip: '설비 대장에 
 
 /** 제출 뒤 오류: 도움말은 남고 그 아래 오류가 더해지며 입력 테두리가 danger가 된다. */
 export const WithError: Story = { args: { required: true, error: '등록되지 않은 설비 ID입니다.', children: control => <Input {...control} defaultValue="EQ9999" /> } };
+
+export const WithAction: Story = {
+  args: { action: <Button type="button">확인</Button> },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement);
+    const input = canvas.getByRole('textbox', { name: /^설비 ID/ }).getBoundingClientRect();
+    const button = canvas.getByRole('button', { name: '확인' }).getBoundingClientRect();
+    await expect(input.height).toBeGreaterThan(0);
+    await expect(button.top).toBe(input.top);
+    await expect(button.bottom).toBe(input.bottom);
+  },
+};
+
+export const WithActionAndError: Story = {
+  ...WithAction,
+  args: { ...WithAction.args, ...WithError.args },
+};
 
 /** `FieldLabel`·`RequiredMark`·`Label`: 필수 표식 두 모양(`*`, «· 필수»), 구역 라벨(`appearance="section"`), 체크박스 옆 기본 `Label`. */
 export const Labels: Story = {

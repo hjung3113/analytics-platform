@@ -71,14 +71,12 @@ export function WorkspaceSendForm({ roundId, sentLabel, submitLabel, disabledRea
     setTransportError(false);
     validation.handleSubmit({ recipient: parseResultRecipient(recipient) })(event);
   }}>
-    <div className="flex flex-wrap items-start gap-2">
-      <FormField label={tx(text.recipient)} required error={validation.errors.recipient}
-        {...(serverFieldError ? { errorRole: 'alert' as const } : {})} {...(reason ? { describedBy: disabledId } : {})}>
-        {control => <Input {...control} value={recipient} disabled={blocked}
-          onChange={event => { setRecipient(event.currentTarget.value); setServerFieldError(false); validation.clearError('recipient'); }} />}
-      </FormField>
-      <Button variant="primary" type="submit" className="mt-6" loading={action.pending} disabled={blocked} aria-describedby={reason ? disabledId : undefined}>{submitLabel}</Button>
-    </div>
+    <FormField label={tx(text.recipient)} required error={validation.errors.recipient}
+      action={<Button variant="primary" type="submit" loading={action.pending} disabled={blocked} aria-describedby={reason ? disabledId : undefined}>{submitLabel}</Button>}
+      {...(serverFieldError ? { errorRole: 'alert' as const } : {})} {...(reason ? { describedBy: disabledId } : {})}>
+      {control => <Input {...control} value={recipient} disabled={blocked}
+        onChange={event => { setRecipient(event.currentTarget.value); setServerFieldError(false); validation.clearError('recipient'); }} />}
+    </FormField>
     <p id={disabledId} className="min-h-5 text-xs text-text-secondary">{reason}</p>
     {transportError && <p role="alert" className="text-sm text-text-danger-label">{tx(text.unavailable)}</p>}
     <WriteError result={failure} retryDisabled={disabled} onRetry={() => {
