@@ -1,10 +1,11 @@
-import type { FileAttachBatchDropZoneOptions } from '@ap/components';
-import { formatNumber, isUuid, ROUND_LOG_MAX_FILES, type UploadedFile } from '@ap/contracts';
+import type { FileAttachBatchDecision, FileAttachBatchDropZoneOptions, FileAttachBatchReceipt, FileAttachStagedBatch } from '@ap/components';
+import { formatNumber, isUuid, ROUND_LOG_MAX_FILES, type RoundLogInspectRow, type Text, type UploadedFile } from '@ap/contracts';
 import { useI18n, useMenuFetch } from '@ap/kernel';
 import { Button } from '@ap/ui';
 import { X } from 'lucide-react';
 import { useId, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { PROJECT_MATERIALS_PER_ATTACH, PROJECT_MATERIAL_UPLOAD_PROFILE, roundLogInspectEndpoint } from '../endpoints';
+import { inspectRoundUploads, roundLogRefusals } from './round-log-handoff';
 import { WorkspaceUpload } from './WorkspaceUpload';
 import { WORKSPACE_LOG_EXTENSIONS } from './WorkspaceLogs';
 import { WORKSPACE_MATERIAL_EXTENSIONS, WorkspaceFileRow } from './WorkspaceMaterials';
@@ -12,94 +13,115 @@ import { fileRefusalText, workspaceFilesText as filesText, type AttachmentKind }
 import { registrationText as text } from './registration.messages';
 
 type Refusal = { index: number; code: string };
-type BatchState =
-  | { status: 'ready'; count: number }
-  | { status: 'unchecked' | 'checking' | 'failed' | 'uploading' }
-  | { status: 'refused'; rows: Refusal[]; selected: number };
+type EditableBatch = ({ status: 'ready'; count: number } | { status: 'unchecked' }) & { stagedNotice?: Text };
+type BatchState = EditableBatch
+  | { status: 'staged'; request: FileAttachStagedBatch; onAccepted: (() => void) | undefined }
+  | { status: 'handoff'; showStaged: boolean }
+  | { status: 'failed' | 'uploading' | 'repairing' | 'held' };
 
 export function useRegistrationBatch(ids: string[], setIds: (ids: string[]) => void, kind: AttachmentKind) {
   const { lang, tx } = useI18n();
   const inspect = useMenuFetch(roundLogInspectEndpoint);
   const [state, setState] = useState<BatchState>({ status: 'unchecked' });
-  const [files, setFiles] = useState<Pick<UploadedFile, 'id' | 'name' | 'size'>[]>([]);
+  const [files, setFiles] = useState<FileAttachBatchReceipt[]>([]);
   const [generation, setGeneration] = useState(0);
-  const check = useRef<AbortController | null>(null);
-  useLayoutEffect(() => () => check.current?.abort(), []);
   const { status } = state;
 
-  async function inspectLogs(attachmentIds: string[]) {
-    if (check.current) return false;
-    const controller = new AbortController();
-    check.current = controller;
-    setState({ status: 'checking' });
-    try {
-      const result = await inspect.fetch({ attachmentIds }, controller.signal);
-      if (controller.signal.aborted) return false;
-      const rows = result.data?.rows;
-      if (result.outcome === 'ok' && rows?.length === attachmentIds.length && rows.every((row, i) => row.attachmentId === attachmentIds[i])) {
-        const refused = rows.flatMap((row, index) => row.ok ? [] : [{ index, code: row.error.code }]);
-        if (refused.length) {
-          setState({ status: 'refused', rows: refused, selected: attachmentIds.length });
-          return false;
-        }
-        const count = rows.reduce((sum, row) => sum + (row.totals?.files ?? 0), 0);
-        setState({ status: 'ready', count });
-        return true;
-      }
-    } catch {
-      if (controller.signal.aborted) return false;
-    } finally {
-      check.current = null;
-    }
-    setState({ status: 'failed' });
-    return false;
-  }
-
-  const label = (index: number) => files[index]?.name ?? tx(text.filePosition(formatNumber(index + 1, lang)));
+  const lookup = (id: string) => files.find(file => file.id === id);
+  const label = (index: number) => lookup(ids[index] ?? '')?.name ?? tx(text.filePosition(formatNumber(index + 1, lang)));
   const onCancel = () => { setIds([]); setFiles([]); setState({ status: 'ready', count: 0 }); };
   const reset = () => { onCancel(); setGeneration(value => value + 1); };
+  function inspectStaged(attachmentIds: string[], onAccepted?: () => void) {
+    if (state.status !== 'ready' && state.status !== 'unchecked') return;
+    const requestId = {};
+    const receipts = attachmentIds.map(id => lookup(id) ?? { id, name: label(ids.indexOf(id)) });
+    setState({
+      status: 'staged', onAccepted,
+      request: {
+        requestId, receipts,
+        onUnavailable(reason) {
+          const stagedNotice = reason === 'busy' ? text.stagedBusy : text.stagedInvalid;
+          setState(current => {
+            if (current.status !== 'staged' || current.request.requestId !== requestId) return current;
+            return { ...state, stagedNotice };
+          });
+        },
+      },
+    });
+  }
   const remove = (id: string) => {
     const remaining = ids.filter(value => value !== id);
     if (!remaining.length) {
       reset();
       return;
     }
+    if (kind === 'logs') {
+      inspectStaged(remaining);
+      return;
+    }
     setFiles(current => current.filter(file => file.id !== id));
     setIds(remaining);
-    if (kind === 'logs') void inspectLogs(remaining);
-    else setState({ status: 'ready', count: remaining.length });
+    setState({ status: 'ready', count: remaining.length });
   };
   const onReady = (uploaded: UploadedFile[]) => {
     const next = uploaded.map(file => file.id);
     setFiles(uploaded.map(({ id, name, size }) => ({ id, name, size })));
     if (!next.every(isUuid) || new Set(next).size !== next.length) { setState({ status: 'failed' }); return; }
-    if (kind === 'logs') {
-      void inspectLogs(next).then(accepted => { if (accepted) setIds(next); });
-    } else {
-      setIds(next);
-      setState({ status: 'ready', count: next.length });
-    }
+    setIds(next);
+    setState({ status: 'ready', count: next.length });
   };
+  async function onHandoff(uploaded: FileAttachBatchReceipt[], signal: AbortSignal, requestId?: object): Promise<FileAttachBatchDecision | void> {
+    const staged = state.status === 'staged' && state.request.requestId === requestId ? state : undefined;
+    const attachmentIds = uploaded.map(file => file.id);
+    if (staged) setIds(attachmentIds);
+    setState({ status: 'handoff', showStaged: !!staged });
+    const rows = await inspectRoundUploads(inspect.fetch, attachmentIds, signal);
+    if (signal.aborted) return;
+    if (!rows) {
+      setState({ status: 'held' });
+      return { status: 'held', reason: filesText.inspectionFailed };
+    }
+    const refused = roundLogRefusals(rows);
+    if (refused) {
+      setState({ status: 'repairing' });
+      return refused;
+    }
+    setFiles(uploaded);
+    setIds(attachmentIds);
+    setState({ status: 'ready', count: logCount(rows) });
+    staged?.onAccepted?.();
+    return { status: 'accepted' };
+  }
 
   let inspectionReason: string | undefined;
-  if (status === 'checking') inspectionReason = tx(filesText.batchBusy);
+  const checking = status === 'staged' || status === 'handoff';
+  if (checking) inspectionReason = tx(filesText.batchBusy);
+  if (status === 'held') inspectionReason = tx(filesText.inspectionFailed);
   if (status === 'failed') inspectionReason = tx(filesText.batchFailed);
-  if (state.status === 'refused') inspectionReason = tx(text.inspectionRefused(formatNumber(state.selected, lang)));
 
   return {
-    label, size: (index: number) => files[index]?.size, remove, reset, onCancel, onReady, generation, inspectionReason, uploading: status === 'uploading',
-    count: state.status === 'ready' ? state.count : 0, checking: status === 'checking',
-    blocked: status === 'uploading' || status === 'checking' || status === 'failed' || status === 'refused',
-    validate: () => ids.length && status === 'unchecked' && kind === 'logs' ? inspectLogs(ids) : Promise.resolve(true),
+    label, size: (index: number) => lookup(ids[index] ?? '')?.size, remove, reset, onCancel, onReady, onHandoff, generation, inspectionReason,
+    uploading: status === 'uploading' || status === 'repairing',
+    count: state.status === 'ready' ? state.count : 0, checking,
+    stagedBatch: state.status === 'staged' ? state.request : undefined,
+    stagedNotice: (state.status === 'ready' || state.status === 'unchecked') && state.stagedNotice,
+    ownsStagedRows: status === 'repairing' || status === 'held' || (state.status === 'handoff' && !state.showStaged),
+    blocked: status !== 'unchecked' && status !== 'ready',
+    validate(onAccepted: () => void) {
+      if (ids.length && status === 'unchecked' && kind === 'logs') inspectStaged(ids, onAccepted);
+      else onAccepted();
+    },
     onSelection: () => {
       setIds([]);
       setFiles([]);
       setState({ status: 'uploading' });
     },
-    notice: state.status === 'refused' ? <FileRefusals rows={state.rows} label={label} kind={kind}
-      summary={tx(text.inspectionRefused(formatNumber(state.selected, lang)))} />
-      : status === 'failed' && <p role="alert" className="text-xs text-text-danger-label">{tx(filesText.batchFailed)}</p>,
+    notice: status === 'failed' && <p role="alert" className="text-xs text-text-danger-label">{tx(filesText.batchFailed)}</p>,
   };
+}
+
+function logCount(rows: readonly RoundLogInspectRow[]) {
+  return rows.reduce((sum, row) => sum + (row.totals?.files ?? 0), 0);
 }
 
 export function RegistrationAttachments({ kind, ids, batch, locked, reason, stepHeading, onWaitingReasonChange }: {
@@ -112,7 +134,10 @@ export function RegistrationAttachments({ kind, ids, batch, locked, reason, step
   const logs = kind === 'logs';
   const upload = useRef<HTMLDivElement>(null);
   const restoreFocus = useRef(false);
-  const stagedCount = batch.notice ? 0 : ids.length;
+  const displayedRows = batch.stagedBatch?.receipts ?? ids.map((id, index) => ({
+    id, name: batch.label(index), size: batch.size(index),
+  }));
+  const stagedCount = batch.notice || batch.ownsStagedRows ? 0 : displayedRows.length;
   const { checking } = batch;
 
   useLayoutEffect(() => {
@@ -121,8 +146,9 @@ export function RegistrationAttachments({ kind, ids, batch, locked, reason, step
     const region = upload.current;
     if (stagedCount || !region || region.closest('[hidden]')) return;
     if (region.ownerDocument.activeElement !== region.ownerDocument.body) return;
+    const rows = region.querySelector<HTMLUListElement>('ul[tabindex="0"]');
     const chooser = region.querySelector<HTMLButtonElement>('[role="group"] button:not(:disabled):not([aria-disabled="true"])');
-    (chooser ?? stepHeading.current)?.focus();
+    (rows ?? chooser ?? stepHeading.current)?.focus();
   }, [checking, stagedCount, stepHeading]);
 
   return <>
@@ -131,30 +157,30 @@ export function RegistrationAttachments({ kind, ids, batch, locked, reason, step
         accept={logs ? WORKSPACE_LOG_EXTENSIONS : WORKSPACE_MATERIAL_EXTENSIONS}
         label={logs ? filesText.logDrop : filesText.materialDrop}
         limit={logs ? ROUND_LOG_MAX_FILES : PROJECT_MATERIALS_PER_ATTACH}
-        {...(!logs ? { hint: filesText.materialHint } : {})} pending={checking} disabled={locked} reason={reason}
-        {...(logs ? { waitStatus: {
+        {...(!logs ? { hint: filesText.materialHint } : {})} pending={false} disabled={locked} reason={reason}
+        {...(logs ? { onBatchHandoff: batch.onHandoff,
+          ...(batch.stagedBatch && { stagedBatch: batch.stagedBatch }), waitStatus: {
           pendingBatchHint: text.confirmAfterLogs, ...(onWaitingReasonChange ? { onWaitingReasonChange } : {}),
-        } } : {})}
+        } } : { onBatchUploaded: batch.onReady })}
         generation={batch.generation} notice={batch.notice} noticePlacement="after-rows" onSelection={batch.onSelection}
-        onBatchUploaded={batch.onReady} onCancel={batch.onCancel} onReset={batch.reset} />
+        onCancel={batch.onCancel} onReset={batch.reset} />
     </div>
+    {batch.stagedNotice && <p role="status" className="t-caption text-text-secondary">{tx(batch.stagedNotice)}</p>}
     {stagedCount > 0 && <>
       <div className="grid gap-1">
-        <p id={listLabelId} className="t-caption text-text-secondary">{tx(text.selectedFiles(formatNumber(ids.length, lang)))}</p>
+        <p id={listLabelId} className="t-caption text-text-secondary">{tx(text.selectedFiles(formatNumber(stagedCount, lang)))}</p>
         <ul aria-labelledby={listLabelId} tabIndex={0} className="grid max-h-40 gap-1 overflow-y-auto text-sm">
-          {ids.map((id, index) => {
-            const name = batch.label(index);
-            return <WorkspaceFileRow key={id} id={id} name={name} size={batch.size(index)}
+          {displayedRows.map(({ id, name, size }) =>
+            <WorkspaceFileRow key={id} id={id} name={name} size={size}
               action={<Button type="button" size="icon-xs" variant="ghost" aria-label={tx(text.removeFile(name))}
                 disabled={locked || batch.checking} onClick={event => {
                   const button = event.currentTarget;
                   if (button.ownerDocument.activeElement === button) {
                     restoreFocus.current = true;
-                    if (ids.length > 1) button.closest('ul')?.focus();
+                    if (stagedCount > 1) button.closest('ul')?.focus();
                   }
                   batch.remove(id);
-                }}><X className="size-4" aria-hidden /></Button>} />;
-          })}
+                }}><X className="size-4" aria-hidden /></Button>} />)}
         </ul>
       </div>
       <Button type="button" size="toolbar" variant="outline" className="justify-self-start self-start" disabled={locked || batch.checking} onClick={batch.reset}>{tx(logs ? filesText.clearLogBatch : filesText.clearBatch)}</Button>
@@ -162,10 +188,9 @@ export function RegistrationAttachments({ kind, ids, batch, locked, reason, step
   </>;
 }
 
-export function FileRefusals({ rows, label, kind, summary }: { rows: Refusal[]; label(index: number): string; kind: AttachmentKind; summary?: string }) {
+export function FileRefusals({ rows, label, kind }: { rows: Refusal[]; label(index: number): string; kind: AttachmentKind }) {
   const { tx } = useI18n();
   return <div role="alert" className="grid gap-1 text-sm text-text-danger-label">
-    {summary && <p>{summary}</p>}
     <ul className="grid gap-1">{rows.map(({ index, code }) =>
       <li key={index}>{label(index)} · {tx(fileRefusalText(kind, code))}</li>
     )}</ul>

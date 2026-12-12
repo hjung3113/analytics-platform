@@ -97,9 +97,9 @@ function Wizard({ model, draftKey, projectOwner, refreshModel }: {
       ...(!values.ownerActorId ? { ownerActorId: tx(formText.ownerSelectionRequired) } : {}),
       ...(!dateValid ? { targetDate: tx(formText.targetDateInvalid) } : {}),
     }),
-    onValid: async () => {
+    onValid: () => {
       if (stage === 'model' && !documents.blocked) setStage('logs');
-      if (stage === 'logs' && !logs.blocked && await logs.validate()) setStage('review');
+      if (stage === 'logs' && !logs.blocked) logs.validate(() => setStage(current => current === 'logs' ? 'review' : current));
     },
   });
 

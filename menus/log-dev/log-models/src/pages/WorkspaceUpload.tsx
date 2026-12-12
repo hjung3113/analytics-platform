@@ -22,7 +22,7 @@ type WorkspaceUploadProps = {
   onCancel?(): void;
   onReset(): void;
 } & (Pick<FileAttachBatchDropZoneOptions, 'onBatchUploaded' | 'onBatchHandoff'>
-  | Pick<FileAttachHandoffDropZoneOptions, 'onBatchUploaded' | 'onBatchHandoff'>);
+  | Pick<FileAttachHandoffDropZoneOptions, 'onBatchUploaded' | 'onBatchHandoff' | 'stagedBatch'>);
 
 export function WorkspaceUpload({ profile, accept, limit, label, hint, reason, pending, disabled, notice, noticePlacement, onSelection, waitStatus, generation, onCancel, onReset, ...receiver }: WorkspaceUploadProps) {
   const { tx } = useI18n();
