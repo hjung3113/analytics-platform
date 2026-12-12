@@ -69,6 +69,7 @@ function copyProductionEntry(tmp) {
   const root = resolve(dirname(SCRIPT), '../../..');
   for (const rel of [
     join(FEATURE_OPS, 'scripts', 'check-boundaries.mjs'),
+    join(FEATURE_OPS, 'scripts', 'check-schema-ownership.mjs'),
     join(FEATURE_OPS, 'paths.mjs'),
     'tooling/eslint/src/feature-packages.js',
     'tooling/eslint/src/prefix.js',
@@ -1274,6 +1275,188 @@ for (const flag of ['--init-baseline', '--shrink-baseline']) {
     );
   }
 }
+
+// Rule 13: table ownership, shared reads, and exact frozen exceptions.
+const SCHEMA_DIR = join(FEATURE_BACKEND, 'src/db/schema');
+const SCHEMA_OWNERS = join(FEATURE_OPS, 'scripts/check-boundaries.schema-owners.json');
+const SCHEMA_BASELINE = join(FEATURE_OPS, 'scripts/check-boundaries.schema-baseline.json');
+const SCHEMA_USER = join(MODULES, 'tasks', 'schema-fixture.ts');
+const schemaOwnersOf = (owners, sharedReads = {}) =>
+  JSON.stringify({ owners: Object.entries(owners), sharedReads });
+const schemaTree = {
+  [join(MODULES, 'findings/index.ts')]: 'export {};',
+  [join(SCHEMA_DIR, 'finding.ts')]:
+    "import { pgSchema } from 'drizzle-orm/pg-core';\n" +
+    "const findingSchema = pgSchema('finding');\n" +
+    "export const findings = findingSchema.table('findings', {});\n",
+  [join(SCHEMA_DIR, 'index.ts')]: "export { findings as records } from './finding.js';\n",
+  [SCHEMA_OWNERS]: schemaOwnersOf({ 'finding.findings': 'findings' }),
+  [SCHEMA_BASELINE]: baselineOf(),
+};
+
+for (const [form, source] of [
+  ['named import', "import { findings as rows } from '../../db/schema/finding.js';"],
+  ['namespace import', "import * as schema from '../../db/schema/finding.js';"],
+  ['index import', "import { records } from '../../db/schema/index.js';"],
+  ['named re-export', "export { records as rows } from '../../db/schema/index.js';"],
+  ['star re-export', "export * from '../../db/schema/index.js';"],
+  ['namespace re-export', "export * as schema from '../../db/schema/index.js';"],
+  ['dynamic import', "const schema = await import('../../db/schema/index.js');"],
+]) {
+  runCase(`rule 13 denies an off-owner ${form}`, { ...schemaTree, [SCHEMA_USER]: source }, false, [
+    'off-owner table import',
+    'finding.findings',
+  ]);
+}
+
+for (const sql of [
+  'UPDATE finding.findings SET x = 1',
+  'insert into "finding" . "findings" (x) values (1)',
+  'DELETE FROM finding.findings',
+]) {
+  runCase(
+    `rule 13 denies raw writes: ${sql}`,
+    { ...schemaTree, [SCHEMA_USER]: `db.execute(sql\`${sql}\`);` },
+    false,
+    ['off-owner table write', 'finding.findings'],
+  );
+}
+
+runCase(
+  'rule 13 denies an ownerless table',
+  { ...schemaTree, [SCHEMA_USER]: 'export {};', [SCHEMA_OWNERS]: schemaOwnersOf({}) },
+  false,
+  ['table has no owner', 'finding.findings'],
+);
+
+runCase(
+  'rule 13 denies a stale owner',
+  {
+    ...schemaTree,
+    [SCHEMA_USER]: 'export {};',
+    [SCHEMA_OWNERS]: schemaOwnersOf({
+      'finding.findings': 'findings',
+      'finding.removed': 'findings',
+    }),
+  },
+  false,
+  ['owner entry no longer names a table', 'finding.removed'],
+);
+
+const sharedFindings = schemaOwnersOf(
+  { 'finding.findings': 'findings' },
+  { 'finding.findings': 'Fixture read projection' },
+);
+for (const method of ['insert', 'update', 'delete']) {
+  runCase(
+    `rule 13 denies query-builder ${method} on shared-read tables`,
+    {
+      ...schemaTree,
+      [SCHEMA_OWNERS]: sharedFindings,
+      [SCHEMA_USER]: `import * as schema from '../../db/schema/index.js';\nconst { records: table } = schema; db.${method}(table);`,
+    },
+    false,
+    ['off-owner table write', 'finding.findings'],
+  );
+}
+
+runCase(
+  'rule 13 denies writes with a schema table interpolated into SQL',
+  {
+    ...schemaTree,
+    [SCHEMA_OWNERS]: sharedFindings,
+    [SCHEMA_USER]:
+      "import { records } from '../../db/schema/index.js';\n" +
+      'db.execute(sql`WITH input AS (SELECT 1) UPDATE ${records} SET x = 1`);',
+  },
+  false,
+  ['off-owner table write', 'finding.findings'],
+);
+
+runCase(
+  'rule 13 permits owner writes, shared imports and off-owner raw reads',
+  {
+    ...schemaTree,
+    [SCHEMA_OWNERS]: sharedFindings,
+    [SCHEMA_USER]:
+      "import { records } from '../../db/schema/index.js'; db.select().from(records);\n" +
+      "db.execute(sql`SELECT 'UPDATE finding.findings' FROM finding.findings FOR UPDATE`);\n" +
+      '// db.execute(sql`DELETE FROM finding.findings`);',
+    [join(MODULES, 'findings/write.ts')]:
+      "import { findings } from '../../db/schema/finding.js'; db.update(findings);",
+  },
+  true,
+  ['boundaries: OK'],
+);
+
+const schemaImportPair = `${SCHEMA_USER} -> import finding.findings`;
+runCase(
+  'rule 13 a frozen import does not grant a write',
+  {
+    ...schemaTree,
+    [SCHEMA_BASELINE]: baselineOf(schemaImportPair),
+    [SCHEMA_USER]: "import { records } from '../../db/schema/index.js'; db.update(records);",
+  },
+  false,
+  ['off-owner table write'],
+);
+
+runCase(
+  'rule 13 rejects a stale frozen pair',
+  { ...schemaTree, [SCHEMA_USER]: 'export {};', [SCHEMA_BASELINE]: baselineOf(schemaImportPair) },
+  false,
+  ['schema baseline pair no longer exists', schemaImportPair],
+);
+
+runCase(
+  'rule 13 rejects duplicate table owners',
+  {
+    ...schemaTree,
+    [SCHEMA_USER]: 'export {};',
+    [SCHEMA_OWNERS]: JSON.stringify({
+      owners: [
+        ['finding.findings', 'findings'],
+        ['finding.findings', 'tasks'],
+      ],
+      sharedReads: {},
+    }),
+  },
+  false,
+  ['duplicate table owner entry'],
+);
+
+const schemaWithImport = {
+  ...schemaTree,
+  [SCHEMA_USER]: "import { records } from '../../db/schema/index.js';",
+  [SCHEMA_BASELINE]: baselineOf(schemaImportPair),
+};
+
+gitCase('rule 13 prevents growth even with the rule 12 trailer', {
+  base: { ...schemaTree, [SCHEMA_USER]: 'export {};' },
+  head: schemaWithImport,
+  trailer: 'Boundary-Baseline-Growth: #4031 fixture reason',
+  expectExit0: false,
+  expectOutput: ['schema baseline pair added since the merge-base', schemaImportPair],
+});
+
+gitCase('rule 13 permits removing a frozen import and its baseline pair', {
+  base: schemaWithImport,
+  head: { ...schemaTree, [SCHEMA_USER]: 'export {};' },
+  expectExit0: true,
+  expectOutput: ['boundaries: OK'],
+});
+
+runCase(
+  'production checks schema ownership in its own checkout',
+  {
+    ...schemaTree,
+    [SURFACES]: surfacesOf(),
+    [SCHEMA_USER]: "import { records } from '../../db/schema/index.js';",
+  },
+  false,
+  ['off-owner table import', 'finding.findings'],
+  { production: true },
+);
 
 if (failures > 0) {
   console.error(`\n${failures} test case(s) failed`);

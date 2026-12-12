@@ -187,6 +187,14 @@ Rule 12 (#1642, tightened in #4031) enforces these surfaces: a non-test import f
 
 When adding or changing a checker rule, add a focused fixture case in `scripts/check-boundaries.test.mjs` for that rule; run it with `node scripts/check-boundaries.test.mjs` because `pnpm check:boundaries` runs only the checker. Rule 10 rejects raw SQL references to `core.managed_systems` and `core.analytics_areas`, and imports of the owner tables' Drizzle symbols (`managedSystems`, `analyticsAreas` from `db/schema/core`), outside their owner modules; tests and migrations are excluded, and `src/test-support` is also barred from importing those symbols.
 
+### Table ownership
+
+Rule 13 (#4031) checks non-test source under `apps/platform-api/src/modules/`. Add one entry per Drizzle table to `ops/platform-api/scripts/check-boundaries.schema-owners.json`, keyed by its qualified SQL name. The checker verifies that every declared table has one owner and that each entry names a current table and module. The updatable `core.entity_links_app` view belongs to Entity Links and follows the same rule.
+
+A module may import its own tables and the tables listed under `sharedReads`, each with a one-line rationale. The check follows aliases, namespace imports and re-exports, including the schema index. Only the owner may write through Drizzle `insert`, `update` or `delete`, or through raw SQL with a statically recognizable target. A shared read grants no write access. Rule 13 allows raw SQL reads and Rule 10 continues to protect the two Core owner tables.
+
+`ops/platform-api/scripts/check-boundaries.schema-baseline.json` freezes existing off-owner uses by source file, access kind and qualified SQL name. Remove the corresponding entry and update `total` when the last use in that file goes away. PR CI rejects new and stale exceptions. The Rule 12 commit trailer does not authorize growth of the schema baseline.
+
 ### VOC detail follow-up read (#1225)
 
 VOC owns `read-projections.ts:vocFollowUpRootsSql`, the canonical presence-root

@@ -33,6 +33,8 @@
 //      writes it once when it does not exist yet. Growth is checked against the merge-base's baseline file (see
 //      checkBaselineGrowth): a pair the branch adds, or a baseline file the merge-base has and the tree lacks, fails
 //      unless a commit in <merge-base>..HEAD carries `Boundary-Baseline-Growth: #<issue> <reason>`.
+//  13. Non-test module source may import its own tables and explicit shared reads. Writes require ownership.
+//      Existing off-owner file/table/access triples are frozen in a separate, strictly shrink-only baseline.
 
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from 'node:fs';
@@ -50,6 +52,7 @@ import {
   FEATURE_SHARED,
   FEATURE_UI,
 } from '../paths.mjs';
+import { collectSchemaAccess } from './check-schema-ownership.mjs';
 
 // Paths come from ops/platform-api/paths.mjs (the feature path map); the rules below name the same places by the
 // map's constants, and messages print repository-relative paths.
@@ -665,7 +668,7 @@ const GROWTH_TRAILER_VALUE = /^#\d+[ \t]+\S/;
 // Events that run after the PR gate. Any other event compares, so a future trigger is not exempt by default.
 const GROWTH_SKIPPED_EVENTS = new Set(['push', 'workflow_dispatch']);
 
-function checkBaselineGrowth(root, path, headPairs) {
+function checkBaselineGrowth(root, path, headPairs, { strict = false } = {}) {
   if (GROWTH_SKIPPED_EVENTS.has(process.env.GITHUB_EVENT_NAME)) return 0;
   const base = process.env.FEATURE_LINT_BASE || 'origin/main';
   const git = (...args) =>
@@ -703,6 +706,14 @@ function checkBaselineGrowth(root, path, headPairs) {
   const basePairs = new Set(JSON.parse(baseText).pairs);
   const added = [...headPairs].filter((pair) => !basePairs.has(pair));
   if (added.length === 0) return 0;
+  if (strict) {
+    for (const pair of added) {
+      console.error(
+        `[boundary] ${rel}: schema baseline pair added since the merge-base (${pair}); the schema baseline may only shrink`,
+      );
+    }
+    return added.length;
+  }
   // git parses the trailer block, so a matching line in the message body does not count.
   const trailers = git(
     'log',
@@ -833,10 +844,97 @@ function checkManifest(root, dir) {
   return violations;
 }
 
+function checkSchemaTables(root, requireLists) {
+  const scripts = join(root, FEATURE_OPS, 'scripts');
+  const ownershipPath = join(scripts, 'check-boundaries.schema-owners.json');
+  const baselinePath = join(scripts, 'check-boundaries.schema-baseline.json');
+  const backendSource = join(root, FEATURE_BACKEND, 'src');
+  const schemaRoot = join(backendSource, 'db/schema');
+  const modulesRoot = join(root, BACKEND_MODULES);
+  const pathOf = (file) => relative(root, file).split(sep).join('/');
+  if (!requireLists && !existsSync(schemaRoot) && !existsSync(ownershipPath)) return 0;
+  let errors = 0;
+  const error = (message) => {
+    errors++;
+    console.error(`[boundary] ${message}`);
+  };
+  for (const file of [ownershipPath, baselinePath]) {
+    if (!existsSync(file)) error(`${pathOf(file)}: the schema ownership check requires this file`);
+  }
+  if (errors) return errors;
+
+  const { owners, sharedReads } = JSON.parse(readFileSync(ownershipPath, 'utf8'));
+  const ownerEntries = new Map(owners);
+  if (owners.length !== ownerEntries.size)
+    error(`${pathOf(ownershipPath)}: duplicate table owner entry`);
+  const sharedEntries = new Map(Object.entries(sharedReads));
+  const sourceFiles = existsSync(backendSource) ? walk(backendSource) : [];
+  const schemaFiles = sourceFiles.filter(
+    (file) => isWithinPath(schemaRoot, file) && !isTestPath(root, file),
+  );
+  const moduleFiles = sourceFiles.filter(
+    (file) => isWithinPath(modulesRoot, file) && !isTestPath(root, file),
+  );
+  const { relations, accesses } = collectSchemaAccess({
+    root,
+    schemaFiles,
+    moduleFiles,
+    sourceFiles,
+    moduleOf: (file) => moduleSegment(root, file),
+    pathOf,
+    error,
+  });
+
+  const ownershipRel = pathOf(ownershipPath);
+  const modules = new Set(moduleFiles.map((file) => moduleSegment(root, file)));
+  for (const [table, file] of relations) {
+    if (!ownerEntries.has(table)) error(`${pathOf(file)}: table has no owner (${table})`);
+  }
+  for (const [table, owner] of ownerEntries) {
+    if (!relations.has(table))
+      error(`${ownershipRel}: owner entry no longer names a table (${table})`);
+    if (!modules.has(owner)) error(`${ownershipRel}: unknown module owner (${table} -> ${owner})`);
+  }
+  for (const [table, reason] of sharedEntries) {
+    if (!relations.has(table))
+      error(`${ownershipRel}: shared-read entry no longer names a table (${table})`);
+    if (typeof reason !== 'string' || !reason.trim() || /[\r\n]/.test(reason)) {
+      error(`${ownershipRel}: shared-read entry requires a non-empty one-line reason (${table})`);
+    }
+  }
+
+  const { total, pairs } = loadBaseline(baselinePath);
+  if (total !== pairs.size)
+    error(`${pathOf(baselinePath)}: schema baseline total differs from its pairs`);
+  const found = new Set();
+  for (const { table, module, file, kind, line } of accesses) {
+    const owner = ownerEntries.get(table);
+    if (!owner || owner === module || (kind === 'import' && sharedEntries.has(table))) continue;
+    const pair = `${file} -> ${kind} ${table}`;
+    if (found.has(pair)) continue;
+    found.add(pair);
+    if (!pairs.has(pair))
+      error(`${file}:${line}: off-owner table ${kind} for ${table} (owned by ${owner})`);
+  }
+  for (const pair of pairs) {
+    if (!found.has(pair)) {
+      error(
+        `${pathOf(baselinePath)}: schema baseline pair no longer exists (${pair}); delete the line and update total`,
+      );
+    }
+  }
+  return errors + checkBaselineGrowth(root, baselinePath, pairs, { strict: true });
+}
+
+export function checkSchemaOwnership() {
+  return checkSchemaTables(CHECKOUT_ROOT, true) === 0 ? 0 : 1;
+}
+
 function checkBoundaries(root, args, requireSurfaceList) {
   let violations = 0;
   for (const rule of RULES) violations += checkRule(root, rule);
   violations += checkOffSurfaceBaseline(root, new Set(args), requireSurfaceList);
+  violations += checkSchemaTables(root, requireSurfaceList);
   for (const dir of MANIFEST_DIRS) violations += checkManifest(root, dir);
 
   if (violations > 0) {
