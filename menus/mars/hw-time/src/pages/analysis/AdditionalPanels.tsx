@@ -11,7 +11,7 @@ import { htmStatusText, htmStatusView } from '../../shared/htm';
 import { typeForTrend } from '../../shared/hierarchy';
 import type { HwTimeFilter } from '../../shared/useHwTimeFilter';
 import { RunPanel } from './RunPanel';
-import type { MotionRangeLink } from './motionRangeSelection';
+import type { MotionRangeLink, TrendQuery } from './motionRangeSelection';
 import { EmptyPanelNotice, FilteredPanelNotice, PanelNotice, filterExclusion } from './PanelNotice';
 
 type MotionRow = HwTimeMotionStats['rows'][number];
@@ -54,14 +54,16 @@ export function MotionTablePanel({ moduleId, filter }: { moduleId: string; filte
   return <QueryView query={query}>{data => <MotionTable data={data} filter={filter} moduleId={moduleId} motionId={null}
     onMotion={motion => setPage({ drillMotion: motion, trend: null, focus: null })} />}</QueryView>;
 }
-export function RunQueryPanel({ kind, target, filter, verdict, date, equipmentSelectionInstanceId, motionLink }: {
-  kind: 'trend' | 'scatter'; target: string; filter: HwTimeFilter; verdict?: HtmStatus | null; date?: string | null; equipmentSelectionInstanceId?: string; motionLink?: MotionRangeLink;
+export function RunQueryPanel({ kind, target, filter, verdict, date, equipmentSelectionInstanceId, sharedTrendQuery, motionLink }: {
+  kind: 'trend' | 'scatter'; target: string; filter: HwTimeFilter; verdict?: HtmStatus | null; date?: string | null;
+  equipmentSelectionInstanceId?: string; sharedTrendQuery?: TrendQuery; motionLink?: MotionRangeLink;
 }) {
   const { tx } = useI18n();
   const [moduleId, motionId] = target.split('/');
   const type = typeForTrend(filter.types, target, filter.moduleType?.id);
-  const query = useMenuQuery(hwTimeOverview.runs, { moduleType: type?.id ?? '', drillModule: moduleId!, drillMotion: motionId!,
-    ...(kind === 'scatter' && verdict ? { verdict } : {}), ...(kind === 'scatter' && date ? { date } : {}) }, { enabled: type !== undefined });
+  const panelQuery = useMenuQuery(hwTimeOverview.runs, { moduleType: type?.id ?? '', drillModule: moduleId!, drillMotion: motionId!,
+    ...(kind === 'scatter' && verdict ? { verdict } : {}), ...(kind === 'scatter' && date ? { date } : {}) }, { enabled: type !== undefined && !sharedTrendQuery });
+  const query = sharedTrendQuery ?? panelQuery;
   const checks = filter.selectionFor(type?.id ?? '');
   const exclusion = type && filterExclusion(filter, type.id, moduleId ?? null, motionId ?? null);
   const hidden = exclusion !== undefined;

@@ -143,6 +143,8 @@ export type PanelWorkspaceProps = {
   defaultLayoutRevision?: string;
   /** Preset shown below `compactBelow` (in memory only). Without it the panels stack into one tab group (display only). */
   compactPreset?: string;
+  /** Display-only arrangement below `compactBelow`. Takes precedence over `compactPreset` and has no preset command. */
+  compactLayout?: PanelWorkspaceLayout;
   /** Static identifier of this workspace within its menu (`^[a-z][a-z0-9._-]{0,63}$`): part of the local preference key. */
   persistKey: string;
   /** Accessible name of the region. */
@@ -301,7 +303,7 @@ type WorkspacePersistence = {
   storage: WorkspaceStorageTarget;
 };
 
-function WorkspaceBody({ panels, panelSplits, presets: given, initialPreset, defaultLayoutRevision, compactPreset, stackPreset, label, compactBelow = DEFAULT_COMPACT_BELOW, initialMode, revealRequest, removedPanels, toolbarActions, analysisPanelAddition, panelMenuItems, panelAddDrag, panelRecipe, edges = DEFAULT_EDGES, persistenceScope, keys, storage: storageTarget, dragScope, canHoldSelection }: PanelWorkspaceProps & WorkspacePersistence & { dragScope: object; canHoldSelection: boolean }) {
+function WorkspaceBody({ panels, panelSplits, presets: given, initialPreset, defaultLayoutRevision, compactPreset, compactLayout, stackPreset, label, compactBelow = DEFAULT_COMPACT_BELOW, initialMode, revealRequest, removedPanels, toolbarActions, analysisPanelAddition, panelMenuItems, panelAddDrag, panelRecipe, edges = DEFAULT_EDGES, persistenceScope, keys, storage: storageTarget, dragScope, canHoldSelection }: PanelWorkspaceProps & WorkspacePersistence & { dragScope: object; canHoldSelection: boolean }) {
   const readOnly = useReadOnlyPreviewTabs() !== null;
   const densePage = useCompactPageDensity();
   const { tx } = useI18n();
@@ -368,8 +370,13 @@ function WorkspaceBody({ panels, panelSplits, presets: given, initialPreset, def
     observer.observe(element);
     return () => { observer.disconnect(); };
   }, [compactBelow]);
-  const compactSpec = compactPreset === undefined ? undefined : presets.find(preset => preset.id === compactPreset);
+  const compactSpec = compactLayout !== undefined
+    ? { ...presets.find(preset => preset.id === initialPreset) ?? presets[0]!, layout: compactLayout }
+    : presets.find(preset => preset.id === compactPreset);
   const compact = compactSpec !== undefined && narrow;
+  const compactCtx = compactLayout !== undefined && compactSpec
+    ? { spec: { ...spec, presets: presets.map(preset => preset.id === compactSpec.id ? compactSpec : preset) }, viewport: null }
+    : { spec, viewport: null };
   const [compactState, setCompactState] = useState<WorkspaceState | null>(null);
   const [maximized, setMaximized] = useState<string | null>(null);
   const [peek, setPeek] = useState<DockFloatingPanel | null>(null);
@@ -439,7 +446,7 @@ function WorkspaceBody({ panels, panelSplits, presets: given, initialPreset, def
   if (!compact && compactState !== null) setCompactState(null);
   const stored = storedState;
   const derived = compactSpec && compact ? applyCommand({ ...stored, layout: { mode: 'fit', root: dockRoot(stored.layout) } },
-    { type: 'preset', id: compactSpec.id }, { spec, viewport: null }) : stored;
+    { type: 'preset', id: compactSpec.id }, compactCtx) : stored;
   const state = compact ? (compactState ?? derived) : stored;
   const docked = useMemo(() => dockRoot(state.layout), [state.layout]);
   const shown = panelOrder(docked);
@@ -465,8 +472,8 @@ function WorkspaceBody({ panels, panelSplits, presets: given, initialPreset, def
   }, [stackActive]);
   useRegisterPageFlow(stackActive);
 
-  const live = useRef({ compact, narrow, derived, ctx, maxRow, stackActive, panels, primaryId, hasStoredState: session.opened.hasStoredState });
-  useLayoutEffect(() => { live.current = { compact, narrow, derived, ctx, maxRow, stackActive, panels, primaryId, hasStoredState: session.opened.hasStoredState }; });
+  const live = useRef({ compact, narrow, derived, ctx, compactCtx, maxRow, stackActive, panels, primaryId, hasStoredState: session.opened.hasStoredState });
+  useLayoutEffect(() => { live.current = { compact, narrow, derived, ctx, compactCtx, maxRow, stackActive, panels, primaryId, hasStoredState: session.opened.hasStoredState }; });
   /** px that make one row fill what the page shows: the scroll container less the workspace offset, toolbar and its gap, and page bottom padding. */
   const oneRowHeight = useCallback(() => {
     const element = root.current;
@@ -487,11 +494,11 @@ function WorkspaceBody({ panels, panelSplits, presets: given, initialPreset, def
     oneRow: oneRowHeight(),
   }), [oneRowHeight]);
   const dispatch = useCallback((...commands: Command[]) => {
-    const { compact, derived, ctx } = live.current;
-    const context = { ...ctx, viewport: compact || live.current.narrow ? null : readViewport() };
+    const { compact, derived, ctx, compactCtx } = live.current;
     if (compact) {
-      setCompactState(previous => commands.reduce((state, command) => applyCommand(state, command, context), previous ?? derived));
+      setCompactState(previous => commands.reduce((state, command) => applyCommand(state, command, compactCtx), previous ?? derived));
     } else {
+      const context = { ...ctx, viewport: live.current.narrow ? null : readViewport() };
       const edit: LocalEdit = { consumed: false };
       setLocal(previous => {
         const next = applyWorkspaceCommands(previous, commands, context);

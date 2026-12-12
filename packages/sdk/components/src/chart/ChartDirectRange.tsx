@@ -16,7 +16,8 @@ type Rect = { x: number; y: number; width: number; height: number };
 type Geometry = Rect & { first: number; step: number };
 type Drag = {
   pointer: number; grip: RangeGrip; initial: RangeIndices; anchor: number; offset: number;
-  lastX: number; at: number; velocity: number; moved: boolean; rail: boolean; before: Selection | null;
+  lastX: number; at: number; velocity: number; moved: boolean; rail: boolean;
+  before: Selection | null; onChange: ChartDirectRangeOptions['onChange'];
 };
 
 const DRAG_DISTANCE = 4;
@@ -52,10 +53,11 @@ export function ChartDirectRange({ chart, categories, value, brushing, onChange 
   const [host, setHost] = useState<HTMLElement | null>(null);
   const layer = useRef<HTMLDivElement>(null);
   const live = useRef({ categories, value, onChange });
-  const control = useRef<{ sync: () => void; cancel: () => void } | null>(null);
+  const control = useRef<{ sync: (previous: readonly string[]) => void; cancel: () => void } | null>(null);
   useLayoutEffect(() => {
+    const previous = live.current.categories;
     live.current = { categories, value, onChange };
-    control.current?.sync();
+    control.current?.sync(previous);
   }, [categories, value, onChange]);
   useEffect(() => {
     if (!chart.isDisposed?.()) setHost(chart.getDom().parentElement);
@@ -108,16 +110,26 @@ export function ChartDirectRange({ chart, categories, value, brushing, onChange 
     }
     function readPlot() {
       measure = 0;
-      if (!chart.isDisposed?.()) plot = geometryOf(chart);
+      const previous = plot;
+      plot = chart.isDisposed?.() ? null : geometryOf(chart);
+      if (drag && (!previous || !plot || previous.first !== plot.first || previous.step !== plot.step
+        || previous.x !== plot.x || previous.width !== plot.width || leftOffset !== host!.getBoundingClientRect().left)) {
+        cancelGesture();
+      }
       paint();
     }
     function queueMeasure() {
       if (!measure) measure = requestAnimationFrame(readPlot);
     }
-    function emit(next: Selection | null) {
+    function flushMeasure() {
+      if (!measure) return;
+      cancelAnimationFrame(measure);
+      readPlot();
+    }
+    function emit(next: Selection | null, notify = live.current.onChange) {
       if (matchRange(next, published)) return;
       published = next;
-      live.current.onChange(next);
+      notify(next);
     }
     function emitIndices([a, b]: RangeIndices) {
       const from = live.current.categories[a];
@@ -133,6 +145,7 @@ export function ChartDirectRange({ chart, categories, value, brushing, onChange 
     }
     function update() {
       redraw = 0;
+      flushMeasure();
       if (!drag || !plot) return;
       const point = (drag.lastX - leftOffset - plot.first) / plot.step - drag.offset;
       visual = changeRange(drag.grip, drag.initial, drag.anchor, point, live.current.categories.length);
@@ -142,6 +155,7 @@ export function ChartDirectRange({ chart, categories, value, brushing, onChange 
     }
     function down(event: PointerEvent) {
       suppressClick = false;
+      flushMeasure();
       if (!plot || drag || event.button !== 0 || !event.isPrimary || event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) return;
       const bounds = host!.getBoundingClientRect();
       leftOffset = bounds.left;
@@ -158,7 +172,7 @@ export function ChartDirectRange({ chart, categories, value, brushing, onChange 
       const kind = (grip?.dataset.rangeGrip as RangeGrip | undefined) ?? (inside ? 'band' : 'sweep');
       const anchor = kind === 'sweep' ? Math.max(0, Math.min(live.current.categories.length - 1, Math.round(point))) : point;
       const offset = kind === 'start' ? point - initial[0] : kind === 'end' ? point - initial[1] : 0;
-      drag = { pointer: event.pointerId, grip: kind, anchor, offset, initial, lastX: event.clientX, at: event.timeStamp, velocity: 0, moved: false, rail: railPress, before: published };
+      drag = { pointer: event.pointerId, grip: kind, anchor, offset, initial, lastX: event.clientX, at: event.timeStamp, velocity: 0, moved: false, rail: railPress, before: published, onChange: live.current.onChange };
     }
     function pointerMove(event: PointerEvent) {
       if (!drag || drag.pointer !== event.pointerId || !plot) return;
@@ -175,27 +189,42 @@ export function ChartDirectRange({ chart, categories, value, brushing, onChange 
       drag.at = event.timeStamp;
       if (!redraw) redraw = requestAnimationFrame(update);
     }
-    function finish(event: PointerEvent) {
-      if (!plot || !drag || event.pointerId !== drag.pointer) return;
+    function detachDrag() {
       const ended = drag;
-      const commit = event.type === 'pointerup';
       drag = null;
       cancelAnimationFrame(redraw);
       redraw = 0;
+      if (ended && host!.hasPointerCapture(ended.pointer)) host!.releasePointerCapture(ended.pointer);
+      if (ended?.moved) suppressClick = true;
+      return ended;
+    }
+    function cancelGesture() {
+      const ended = detachDrag();
+      anchorClick = null;
+      if (ended) emit(ended.before, ended.onChange);
+      stopSpring();
+    }
+    function finish(event: PointerEvent) {
+      if (!drag || event.pointerId !== drag.pointer) return;
+      if (event.type !== 'pointerup') {
+        cancelGesture();
+        return;
+      }
+      flushMeasure();
+      if (!drag) return;
+      if (!plot || leftOffset !== host!.getBoundingClientRect().left) {
+        cancelGesture();
+        return;
+      }
+      const ended = detachDrag()!;
       if (!ended.moved) {
-        if (commit && ended.rail) {
+        if (ended.rail) {
           const hit = ended.anchor;
           const other = anchorClick ?? hit;
           anchorClick = anchorClick === null ? hit : null;
           emitIndices([Math.min(hit, other), Math.max(hit, other)]);
         }
         paint();
-        return;
-      }
-      suppressClick = true;
-      if (!commit) {
-        emit(ended.before);
-        stopSpring();
         return;
       }
       const point = (event.clientX - leftOffset - plot.first) / plot.step - ended.offset;
@@ -244,14 +273,18 @@ export function ChartDirectRange({ chart, categories, value, brushing, onChange 
       emit(null);
     }
     function cancel() {
-      drag = null;
+      detachDrag();
       anchorClick = null;
-      cancelAnimationFrame(redraw);
-      redraw = 0;
       stopSpring();
     }
 
-    control.current = { sync: () => {
+    control.current = { sync: previous => {
+      const { categories } = live.current;
+      if (previous !== categories && (previous.length !== categories.length || previous.some((value, index) => value !== categories[index]))) {
+        const interrupted = drag?.moved;
+        cancelGesture();
+        if (interrupted) return;
+      }
       if (drag || matchRange(live.current.value, published)) return;
       published = live.current.value;
       if (published) paint();
@@ -259,24 +292,34 @@ export function ChartDirectRange({ chart, categories, value, brushing, onChange 
     }, cancel };
     queueMeasure();
     chart.on('rendered', queueMeasure);
+    chart.on('datazoom', queueMeasure);
     host.addEventListener('pointerdown', down, true);
     host.addEventListener('click', filterClick, true);
     host.addEventListener('dblclick', clearBand, true);
+    host.addEventListener('lostpointercapture', finish);
     window.addEventListener('pointermove', pointerMove, true);
     window.addEventListener('pointerup', finish, true);
     window.addEventListener('pointercancel', finish, true);
+    window.addEventListener('blur', cancelGesture);
+    window.addEventListener('scroll', queueMeasure, true);
     media?.addEventListener('change', stopSpring);
     return () => {
       control.current = null;
-      cancel();
+      cancelGesture();
       cancelAnimationFrame(measure);
-      if (!chart.isDisposed?.()) chart.off('rendered', queueMeasure);
+      if (!chart.isDisposed?.()) {
+        chart.off('rendered', queueMeasure);
+        chart.off('datazoom', queueMeasure);
+      }
       host.removeEventListener('pointerdown', down, true);
       host.removeEventListener('click', filterClick, true);
       host.removeEventListener('dblclick', clearBand, true);
+      host.removeEventListener('lostpointercapture', finish);
       window.removeEventListener('pointermove', pointerMove, true);
       window.removeEventListener('pointerup', finish, true);
       window.removeEventListener('pointercancel', finish, true);
+      window.removeEventListener('blur', cancelGesture);
+      window.removeEventListener('scroll', queueMeasure, true);
       media?.removeEventListener('change', stopSpring);
     };
   }, [chart, host, brushing]);

@@ -1,4 +1,5 @@
 import { calendarPeriod, emptyGlobal, isAnswered, isRecord, missingRequiredContext, projectContext, shift, type AnyEndpointSpec, type GlobalContext, type PlatformAdapter } from '@ap/contracts';
+import { testAdapter } from '@ap/kernel/testing';
 import { describe, expect, it } from 'vitest';
 import { createMockAdapter, EQUIPMENT, getRole, jobsForEquipmentDay, setRole, type RoleId } from '@ap/mock-server';
 import { MOCK_ENDPOINTS } from '../../dev/mock-assembly';
@@ -27,7 +28,7 @@ const NO_EQUIPMENT_IDS = new Set([
   'equipment.master.makers',
   'analytics.productivity.kpis', 'analytics.productivity.trend', 'analytics.productivity.breakdown',
   'analytics.cycle.kpi', 'analytics.cycle.trend', 'analytics.cycle.dist',
-  'hwTime.hierarchy', 'hwTime.motionStats', 'hwTime.distribution', 'hwTime.motionDays', 'hwTime.boundHistory',
+  'hwTime.hierarchy', 'hwTime.motionStats', 'hwTime.distribution', 'hwTime.boundHistory',
   'configuration.lending', 'configuration.tree-navigation',
 ]);
 
@@ -174,6 +175,20 @@ async function asRole<T>(role: RoleId, check: () => Promise<T>): Promise<T> {
 }
 
 describeMockScope(samples, adapter, new Set(EQUIPMENT.map(row => row.equipmentId)), SAMPLE_CONTEXT, check => asRole('admin', check));
+
+it('requires an equipment ID in a successful motionDays scope sample', () => asRole('admin', async () => {
+  const spec = endpointSpec('hwTime.motionDays');
+  const sample = { spec, params: params[spec.id] ?? {}, context: sampleContext(spec.id) };
+  const missingIds = testAdapter({ session: adapter.session, defaultRangeTo: adapter.defaultRangeTo, menuQuery: async () => ({
+    outcome: 'ok', data: { bounds: { lower: null, upper: null }, bins: [], days: [] }, assessments: [], trust: null, correlationId: 'scope-fixture',
+  }) });
+  const master = new Set(EQUIPMENT.map(row => row.equipmentId));
+  const real = await scanMockScope([sample], adapter, master, SAMPLE_CONTEXT);
+  expect(real.violations).toEqual([]);
+  expect(real.references).toBeGreaterThan(0);
+  const fault = await scanMockScope([sample], missingIds, master, SAMPLE_CONTEXT);
+  expect(fault.violations).toEqual([`${spec.menuId} · ${spec.id}: successful sample yielded zero equipment IDs`]);
+}));
 
 it('reads the applied sample when the default period answers empty', () => asRole('admin', async () => {
   // An empty default answer must not end the check: the applied sample can still name equipment outside the master.

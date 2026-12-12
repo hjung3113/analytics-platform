@@ -660,7 +660,7 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
     && displayed.length > 0 && displayed.every(series => series.kind === 'line') ? p.directRange : undefined;
   const directEnabled = direct !== undefined;
   const directChange = (next: Selection | null) => {
-    if (selection) {
+    if (selection || selectionOutput.selection?.shape === 'range') {
       rangeActions.clear();
       writeRange(null);
     }

@@ -24,7 +24,7 @@ import { MotionTablePanel, RunQueryPanel } from './AdditionalPanels';
 import { EmptyPanelNotice, FilterNoticeScope, FilteredPanelNotice, PanelNotice, PanelSelectionNotice, filterExclusion } from './PanelNotice';
 import { DistributionPanel } from './DistributionPanel';
 import { FullPeriodTab, MOTION_ANSWERS, MotionAnswer, motionLayout } from './MotionRangePanels';
-import { createMotionRangeSelection, type MotionRangeLink } from './motionRangeSelection';
+import { createMotionRangeSelection, useTrendRangeDates, type MotionRangeLink } from './motionRangeSelection';
 import { HW_TIME_FILTER_KEYS } from '../../shared/useHwTimeFilter';
 import { useStableCallback } from '../../shared/useStableCallback';
 import { BoundHistoryPanel, EquipmentDaysPanel, ParetoPanel, VerdictDonut } from './NewPanels';
@@ -860,12 +860,14 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
   const verdict = verdictCodec.decode(pageParam('verdict') ?? '');
   const date = pageParam('date');
   const target = panelRunTarget('trend', projectQueryInputs(panelDeclarations.trend, workspacePanelContext({ step, typeId, motionId, moduleId, trend })));
-  const linked = step === 4 && !!typeId && !!motionId && !!moduleId && target === `${moduleId}/${motionId}`
-    && declaredExtras.some(({ id, item }) => id === 'trend' && item?.requirement === undefined)
-    && !filterExclusion(filter, typeId, moduleId, motionId);
+  const defaultTrend = step === 4 && !!typeId && !!motionId && !!moduleId && target === `${moduleId}/${motionId}`
+    && declaredExtras.some(({ id, item }) => id === 'trend' && item?.requirement === undefined);
+  const linked = defaultTrend && !filterExclusion(filter, typeId, moduleId, motionId);
   const extraPanels = linked ? declaredExtras.filter(({ item }) => item?.id !== 'distribution') : declaredExtras;
-  const motionParams = { moduleType: typeId ?? '', drillModule: moduleId ?? '', drillMotion: motionId ?? '',
-    ...(verdict ? { verdict } : {}), ...(date ? { date } : {}) };
+  const trendParams = { moduleType: typeId ?? '', drillModule: moduleId ?? '', drillMotion: motionId ?? '' };
+  const motionParams = { ...trendParams, ...(verdict ? { verdict } : {}), ...(date ? { date } : {}) };
+  const trendQuery = useMenuQuery(hwTimeOverview.runs, trendParams, { enabled: defaultTrend });
+  const trendDates = useTrendRangeDates(trendQuery);
   const generation = JSON.stringify([owner, context, linked, motionParams]);
   const rangeStore = useMemo(createMotionRangeSelection, [generation]);
   const brush = parseAnalysisSelection('range', pageParams(TREND_RANGE_OUTPUT.key));
@@ -876,7 +878,7 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
     if (brushFrom && brushTo) rangeStore.setLocal(null);
   }, [rangeStore, brushFrom, brushTo]);
   const clearBrush = () => setPage({ [TREND_RANGE_OUTPUT.key]: null });
-  const motionLink: MotionRangeLink | undefined = linked ? { store: rangeStore, brush: brushRange, clearBrush,
+  const motionLink: MotionRangeLink | undefined = linked ? { store: rangeStore, brush: brushRange, clearBrush, trendDates,
     target: { module: motionParams.drillModule, motion: motionParams.drillMotion } } : undefined;
   const motionQuery = useMenuQuery(hwTimeOverview.motionDays, motionParams, { enabled: linked });
   const focus = pageParam('focus');
@@ -1053,7 +1055,9 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
           case 'trend': {
             const display = projectDisplayInputs(panelDeclarations.trend, panelContext);
             return trendTarget ? <RunQueryPanel kind={panel} target={trendTarget} filter={filter} date={display.date}
-              equipmentSelectionInstanceId={step === 4 ? id : undefined} motionLink={id === 'trend' ? motionLink : undefined} /> : <PanelNotice title={tx(P.noTarget)} />;
+              equipmentSelectionInstanceId={step === 4 ? id : undefined}
+              sharedTrendQuery={defaultTrend && id === 'trend' ? trendQuery : undefined}
+              motionLink={id === 'trend' ? motionLink : undefined} /> : <PanelNotice title={tx(P.noTarget)} />;
           }
           case 'scatter': {
             const input = projectQueryInputs(panelDeclarations.scatter, panelContext);
@@ -1229,10 +1233,7 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
     };
   });
   const stepLayout = stepPreset(step, extraIds);
-  const presets = linked ? [
-    { ...stepLayout, layout: motionLayout(extraIds, { compact: false }) },
-    { ...stepLayout, id: 'motion-compact', layout: motionLayout(extraIds, { compact: true }) },
-  ] : [stepLayout];
+  const presets = [linked ? { ...stepLayout, layout: motionLayout(extraIds, { compact: false }) } : stepLayout];
   return <div ref={workspaceRoot} className="flex min-h-0 flex-1 flex-col gap-2">
     {filter.empty && <p role="status" className="text-sm text-text-secondary">{common('filterNoneSelected')}</p>}
     {savedPanels.config.kind === 'unreadable' && <StateMessage compact tone="warning" icon={<TriangleAlert className="size-4" aria-hidden />} title={workspace('unreadablePanels')} />}
@@ -1266,7 +1267,7 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
       onChange={editSettings} />}
     <FilterNoticeScope filter={filter}><PanelWorkspace panels={workspacePanels} presets={presets} initialPreset="step" initialMode="fit"
       defaultLayoutRevision={linked ? 'motion' : 'classic'}
-      compactPreset={compactMotion ? 'motion-compact' : undefined} compactBelow={compactMotion ? Infinity : 0}
+      compactLayout={compactMotion ? motionLayout(extraIds, { compact: true }) : undefined} compactBelow={compactMotion ? Infinity : 0}
       panelSplits={{
         previous: { before: 'current', share: PREVIOUS_CHART_SHARE },
         ...(step === 4 && { [DEFAULT_TREND_SLOT]: { below: DEFAULT_TREND_SHARE } }),

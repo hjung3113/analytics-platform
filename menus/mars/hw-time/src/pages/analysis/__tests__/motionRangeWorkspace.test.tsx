@@ -2,6 +2,8 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import { answer, renderOverview } from '../test-support';
+import { useMenuQuery } from '@ap/kernel';
+import { hwTimeOverview } from '../../../endpoints';
 import { memoryStorage } from '@ap/kernel/testing';
 import type { ApiResponse, MenuQuery } from '@ap/contracts';
 import type { HwTimeMotionDays } from '../../../endpoints';
@@ -181,5 +183,62 @@ it('reports unreadable motionDays data in the answer panels and keeps the trend'
   expect(screen.getByTestId('hw-overview-trend')).toBeTruthy();
   for (const id of ['motion-breakdown', 'motion-distribution', 'motion-equipment']) {
     expect(within(screen.getByRole('region', { name: `panel ${id}` })).getByRole('alert')).toBeTruthy();
+  }
+});
+
+const answerPanels = ['motion-breakdown', 'motion-distribution', 'motion-equipment'];
+const populations = () => [...document.querySelectorAll('[data-motion-population]')].map(node => node.textContent);
+async function expectPopulations(label: string, runs: number) {
+  await waitFor(() => expect(populations()).toEqual(Array<string>(3).fill(`${label}PM1 · Chuck · 설비 1대 · ${runs}건`)));
+}
+
+it.each(['error', 'empty', 'no candidates'] as const)('uses motionDays when a shared Brush meets a trend with %s', async outcome => {
+  let complete: (() => void) | undefined;
+  let retry = false;
+  await renderOverview(moduleStep + '&trendRange=09-20/09-20', request => {
+    if (request.endpoint !== 'hwTime.runs' || retry) return respond(request);
+    const runs = respond(request);
+    const reply = outcome === 'no candidates'
+      ? { ...runs, data: { ...runs.data as import('../../../endpoints').HwTimeRuns, daily: [] } }
+      : { ...runs, outcome, data: null, ...(outcome === 'error' && { recovery: { retryable: true } }) };
+    return new Promise(resolve => { complete = () => resolve(reply); });
+  });
+  for (const id of answerPanels) expect(within(screen.getByRole('region', { name: `panel ${id}` })).getByRole('status')).toBeTruthy();
+  expect(populations()).toEqual([]);
+  await act(async () => complete?.());
+  await expectPopulations('전체 기간', 3);
+  if (outcome === 'error') {
+    retry = true;
+    fireEvent.click(within(screen.getByRole('region', { name: 'panel default-trend' })).getByRole('button', { name: '다시 시도' }));
+    await expectPopulations('선택 구간', 2);
+  }
+});
+
+function RefreshTrend() {
+  const query = useMenuQuery(hwTimeOverview.runs, { moduleType: 'PM', drillModule: 'PM1', drillMotion: 'Chuck' });
+  return <button onClick={query.refetch}>Refresh fixture trend</button>;
+}
+
+it('withdraws the Brush date map when the trend response is replaced by a failure', async () => {
+  let replace = false;
+  await renderOverview(moduleStep + '&trendRange=09-20/09-20', request =>
+    request.endpoint === 'hwTime.runs' && replace ? { ...respond(request), outcome: 'error', data: null } : respond(request),
+  { children: <RefreshTrend /> });
+  await expectPopulations('선택 구간', 2);
+  replace = true;
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh fixture trend' }));
+  await expectPopulations('전체 기간', 3);
+});
+
+it.each(['empty', 'ok'] as const)('shows empty answer panels in A for a motionDays response of %s', async outcome => {
+  await renderOverview(moduleStep, request => request.endpoint === 'hwTime.motionDays' ? {
+    ...respond(request), outcome, data: outcome === 'empty' ? null : { ...data, days: [] },
+  } : respond(request));
+  expect(screen.getByTestId('hw-overview-trend')).toBeTruthy();
+  for (const id of answerPanels) {
+    const body = within(screen.getByRole('region', { name: `panel ${id}` }));
+    expect(body.getByText('조건에 맞는 결과가 없습니다')).toBeTruthy();
+    expect(body.getByText(/조회는 성공했고 결과가 0건입니다/)).toBeTruthy();
+    expect(body.queryByRole('table')).toBeNull();
   }
 });

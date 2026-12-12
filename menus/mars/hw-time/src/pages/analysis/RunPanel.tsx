@@ -9,7 +9,7 @@ import { HW_TIME_NEW_PANEL_MESSAGES as N, HW_TIME_OVERVIEW_MESSAGES, HW_TIME_PAN
 import { htmEmphasisStatus, htmStatusText, htmStatusView } from '../../shared/htm';
 import { applyRunPanelFilters, changeRunPanelFilters, runPanelFilterFields, validatePanelFilters } from './runPanelFilters';
 import { runValue, shapeRunScatter, type RunScatterSettings } from './runScatterData';
-import { DEFAULT_RUN_TREND_SETTINGS, shapeRunTrend, trendDateKeys } from './runTrendData';
+import { DEFAULT_RUN_TREND_SETTINGS, shapeRunTrend } from './runTrendData';
 import { ConditionsPanelNotice, EmptyPanelNotice, PanelNotice } from './PanelNotice';
 import { RunTrendChart } from './RunTrendChart';
 import { MotionRangeControl } from './MotionRangePanels';
@@ -97,11 +97,10 @@ export function RunPanel({ kind, data, moduleId, motionId, motions, judgement, d
   }, [linkStore, selectionDisabled, trendUsesOwnConditions]);
   useLayoutEffect(() => {
     if (!linkStore || selectionDisabled) return;
-    const all = trendDateKeys(data.daily);
     const current = projected.trend;
-    const labels = new Map(all.categories.map((label, i) => [label, all.dates[i]!]));
-    for (const [i, label] of current.categories.entries()) labels.set(label, current.dates[i]!);
-    linkStore.setDates(labels);
+    const labels = new Map(current.categories.map((label, index) => [label, current.dates[index]!]));
+    linkStore.setProjectedDates({ kind: 'ready', source: data.daily, labels });
+    return () => linkStore.setProjectedDates(null);
   }, [data.daily, linkStore, projected.trend, selectionDisabled]);
   const rangeControl = motionLink && <MotionRangeControl link={motionLink} />;
   const observations = kind === 'scatter' ? projected.sampled.rows : projected.daily.rows;

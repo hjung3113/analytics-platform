@@ -159,3 +159,69 @@ test('a direct edit clears a restored Brush range and reduced motion keeps the s
   await page.emulateMedia({ reducedMotion: 'reduce' });
   expect(await select()).toBe(regular);
 });
+
+test.describe('overwriting an undrawable Brush', () => {
+  for (const source of ['panel date filter', 'shared address'] as const) {
+    test(source, async ({ page }) => {
+      const hiddenByFilter = source === 'panel date filter';
+      const brush = hiddenByFilter ? '12-03/12-04' : '12-01/12-02';
+      await page.goto(drillPath + '&trendRange=' + brush);
+      const plot = trend(page);
+      const next = plot.getByRole('group', { name: '다음 분석' });
+      const label = plot.locator('[data-motion-range]');
+      if (hiddenByFilter) {
+        await expect(next).toBeVisible();
+        await plot.getByRole('button', { name: '패널 표시 설정' }).click();
+        const settings = page.getByRole('dialog', { name: '패널 표시 설정' });
+        await settings.getByRole('button', { name: '필터 추가' }).click();
+        await page.getByRole('button', { name: '기간', exact: true }).click();
+        const dates = page.getByRole('dialog', { name: '기간', exact: true });
+        await dates.locator('input[type="date"]').first().fill('2026-12-05');
+        await dates.getByRole('button', { name: '적용', exact: true }).click();
+        await page.keyboard.press('Escape');
+      }
+      await expect(next).toHaveCount(0);
+      expect(query(page).get('trendRange')).toBe(brush);
+      await drag(page, plot.locator('[data-chart-direct-range]'), 0.41, 0.75);
+      await expect.poll(() => query(page).has('trendRange')).toBe(false);
+      await expect(label).toHaveText(/^12-(0[5-9]|10) → 12-(0[5-9]|10)$/);
+      const population = answerIds.map(id => pane(page, id).getByRole('group', { name: '선택 구간' }));
+      for (const panel of population) await expect(panel).toBeVisible();
+      const [from, to] = (await label.innerText()).split(' → ').map(date => Number(date.slice(3)));
+      const count = `PM1 · Pump · 설비 10대 · ${30 * (to! - from! + 1)}건`;
+      for (const panel of population) {
+        await expect(panel.locator('span[title]')).toHaveText(count);
+        if (hiddenByFilter) await expect(panel).toHaveAccessibleDescription('조회 조건 · 동작 시간');
+      }
+      await expect(next).toHaveCount(0);
+    });
+  }
+});
+
+const layoutKey = 'platform:workspace:v2:admin:hw-time:hw-time-v2';
+const layoutMenu = (page: Page) => page.getByRole('button', { name: '배치', exact: true });
+
+test('offers one preset and preserves an edited layout through the drawer and reload', async ({ page }) => {
+  await page.goto(drillPath);
+  await visibleAnswers(page);
+  await layoutMenu(page).click();
+  const menu = page.getByRole('menu', { name: '배치', exact: true });
+  await expect(menu.getByRole('menuitemradio', { name: '연결 패널', exact: true })).toHaveCount(1);
+  await menu.getByRole('menuitemradio', { name: '아래로 쌓기' }).click();
+  const workspace = page.locator('[data-panel-workspace]');
+  await expect(workspace).toHaveAttribute('data-workspace-mode', 'stack');
+  await tab(page, 'current').click();
+  await expect(tab(page, 'current')).toHaveAttribute('aria-selected', 'true');
+  const stored = () => page.evaluate(key => [localStorage.getItem(key), localStorage.getItem(key + ':scopes')], layoutKey);
+  await expect.poll(async () => (await stored()).some(value => value?.includes('stack') && /active.{0,6}current/.test(value))).toBe(true);
+  const edited = await stored();
+  await pane(page, 'motion-equipment').getByRole('button', { name: /상세 열기$/ }).first().click();
+  await expect(workspace).toHaveAttribute('data-workspace-compact', '');
+  await page.getByRole('button', { name: '상세 닫기' }).click();
+  await expect(workspace).toHaveAttribute('data-workspace-mode', 'stack');
+  await expect(tab(page, 'current')).toHaveAttribute('aria-selected', 'true');
+  await page.reload();
+  await expect(workspace).toHaveAttribute('data-workspace-mode', 'stack');
+  await expect(tab(page, 'current')).toHaveAttribute('aria-selected', 'true');
+  expect(await stored()).toEqual(edited);
+});

@@ -1,12 +1,31 @@
-import { useSyncExternalStore } from 'react';
+import { useMemo, useSyncExternalStore } from 'react';
+import type { MenuQueryState } from '@ap/kernel';
+import type { HwTimeRunQueryParams, HwTimeRuns } from '../../endpoints';
 import type { MotionDateRange } from './motionRangeData';
+import { trendDateKeys } from './runTrendData';
+
+export type TrendQuery = MenuQueryState<HwTimeRunQueryParams, HwTimeRuns>;
+type TrendDates = { kind: 'pending' | 'failed' | 'none' }
+  | { kind: 'ready'; source: HwTimeRuns['daily']; labels: ReadonlyMap<string, string> };
+
+export function useTrendRangeDates(query: TrendQuery): TrendDates {
+  const response = query.showingPrevious ? null : query.response;
+  const source = response?.outcome === 'ok' ? response.data?.daily : undefined;
+  return useMemo(() => {
+    if (!response && (query.status === 'loading' || query.status === 'refreshing')) return { kind: 'pending' };
+    if (response && response.outcome !== 'ok' && response.outcome !== 'empty') return { kind: 'failed' };
+    if (!source?.length) return { kind: 'none' };
+    const { categories, dates } = trendDateKeys(source);
+    return { kind: 'ready', source, labels: new Map(categories.map((label, index) => [label, dates[index]!])) };
+  }, [query.status, response, source]);
+}
 
 type RangeSnapshot = {
   local: MotionDateRange | null;
-  dates: ReadonlyMap<string, string> | null;
+  projected: Extract<TrendDates, { kind: 'ready' }> | null;
   trendUsesOwnConditions: boolean;
 };
-const initial: RangeSnapshot = { local: null, dates: null, trendUsesOwnConditions: false };
+const initial: RangeSnapshot = { local: null, projected: null, trendUsesOwnConditions: false };
 
 export function createMotionRangeSelection() {
   let snapshot = initial;
@@ -25,8 +44,8 @@ export function createMotionRangeSelection() {
       if (local?.from === snapshot.local?.from && local?.to === snapshot.local?.to) return;
       update({ ...snapshot, local });
     },
-    setDates(dates: ReadonlyMap<string, string>) {
-      update({ ...snapshot, dates });
+    setProjectedDates(projected: RangeSnapshot['projected']) {
+      if (snapshot.projected !== projected) update({ ...snapshot, projected });
     },
     setTrendUsesOwnConditions(trendUsesOwnConditions: boolean) {
       if (trendUsesOwnConditions === snapshot.trendUsesOwnConditions) return;
@@ -39,16 +58,19 @@ export type MotionRangeLink = {
   store: ReturnType<typeof createMotionRangeSelection>;
   brush: MotionDateRange | null;
   clearBrush: () => void;
+  trendDates: TrendDates;
   target: { module: string; motion: string };
 };
 
 export function useMotionRangeSelection(link?: MotionRangeLink) {
-  const { local, dates, trendUsesOwnConditions } = useSyncExternalStore(link?.store.subscribe ?? fallbackSubscribe, link?.store.read ?? fallbackRead, fallbackRead);
-  const brush = link?.brush;
-  if (!brush) return { range: local, waiting: false, trendUsesOwnConditions };
-  const from = dates?.get(brush.from);
-  const to = dates?.get(brush.to);
-  return { range: from && to && from <= to ? { from, to } : null, waiting: dates === null, trendUsesOwnConditions };
+  const { local, projected, trendUsesOwnConditions } = useSyncExternalStore(link?.store.subscribe ?? fallbackSubscribe, link?.store.read ?? fallbackRead, fallbackRead);
+  if (!link?.brush) return { range: local, waiting: false, trendUsesOwnConditions };
+  const { brush, trendDates: dates } = link;
+  if (dates.kind !== 'ready') return { range: null, waiting: dates.kind === 'pending', trendUsesOwnConditions };
+  const projectedLabels = projected?.source === dates.source ? projected.labels : undefined;
+  const from = projectedLabels?.get(brush.from) ?? dates.labels.get(brush.from);
+  const to = projectedLabels?.get(brush.to) ?? dates.labels.get(brush.to);
+  return { range: from && to && from <= to ? { from, to } : null, waiting: false, trendUsesOwnConditions };
 }
 
 const fallbackSubscribe = () => () => {};
