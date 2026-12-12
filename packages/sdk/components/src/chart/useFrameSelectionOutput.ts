@@ -83,11 +83,13 @@ export function useFrameSelectionOutput(
   }
   if (rangeOutput) selection = drawnUrlRange;
   if (outputSuspended) selection = null;
-  const selectOutput = output && !priorResult ? selectionOutput.select : undefined;
+  const selectOutput = output && !priorResult ? selectionOutput.selectWithResult : undefined;
   const selectSet = setOutput ? selectOutput : undefined;
+  const clearOutput = useCallback(() => (setOutput || rangeOutput) && selectOutput?.(null) === 'written',
+    [setOutput, rangeOutput, selectOutput]);
   const writeRange = useCallback((next: Selection | null) => {
-    if (rangeOutput) return selectOutput?.(next && { shape: 'range', from: next.from, to: next.to });
-    if (!priorResult && !outputSuspended) markSelection?.onChange({ range: next });
+    if (rangeOutput) selectOutput?.(next && { shape: 'range', from: next.from, to: next.to });
+    else if (!priorResult && !outputSuspended) markSelection?.onChange({ range: next });
   }, [rangeOutput, selectOutput, priorResult, outputSuspended, markSelection]);
   useEffect(() => {
     if (!rangeOutput && !outputSuspended) return;
@@ -95,5 +97,5 @@ export function useFrameSelectionOutput(
     rangeActions.setDraft(null);
     closeEditor();
   }, [rangeOutput, outputSuspended, output?.panelId, output?.key, urlFrom, urlTo, rangeActions, closeEditor]);
-  return { setOutput, rangeOutput, selectionOutput, urlSet, selection, selectSet, writeRange };
+  return { setOutput, rangeOutput, selectionOutput, urlSet, selection, selectSet, clearOutput, writeRange };
 }

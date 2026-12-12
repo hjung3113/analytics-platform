@@ -45,7 +45,7 @@ it('restores an exact series point and writes point picks and reset through the 
   expect(onChange).toHaveBeenLastCalledWith({ pointKeys: [JSON.stringify(['a', 'a'])] }, { replace: false });
   fireEvent.click(screen.getByRole('button', { name: / 더보기$/ }));
   fireEvent.click(await screen.findByRole('button', { name: /표로 보기/ }));
-  fireEvent.click(screen.getByRole('button', { name: 'c · A' }));
+  fireEvent.click(screen.getByRole('button', { name: 'c · A · 3' }));
   expect(onChange).toHaveBeenLastCalledWith({ pointKeys: [JSON.stringify(['a', 'c'])] }, { replace: false });
   fireEvent.click(screen.getByRole('button', { name: '초기화' }));
   expect(onChange).toHaveBeenLastCalledWith({ pointKeys: [], range: null }, { replace: false });

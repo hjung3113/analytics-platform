@@ -53,7 +53,7 @@ export function FrameTable({
           const key = chartPointKey(point);
           const selectable = pointSelection?.pointKeys.has(key);
           return <td key={series.id} className="px-3 py-1 text-right">{selectable && pointSelection
-            ? <Button type="button" variant="ghost" size="toolbar" aria-label={`${xType === 'time' ? fmt(x) : categoryTableLabel(x)} · ${series.name}`}
+            ? <Button type="button" variant="toggle" size="toolbar" aria-label={`${xType === 'time' ? fmt(x) : categoryTableLabel(x)} · ${series.name} · ${text}`}
               aria-pressed={pointSelection.selectedPointKeys.includes(key)} onClick={event => pointSelection.choosePoint(point, { add: addsToSelection(event) })}>{text}</Button>
             : text}</td>;
         })}

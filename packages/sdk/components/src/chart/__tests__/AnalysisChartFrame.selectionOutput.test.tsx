@@ -237,6 +237,20 @@ const setChart = (series = A) => render(<I18nProvider><PlatformProvider adapter=
     analysisSelectionOutput={setOutput} nextAnalysis />
 </PlatformProvider></I18nProvider>);
 
+it.each([['set', setRegistry, setOutput], ['range', rangeRegistry, output]] as const)(
+  'clears an exact point without replacing history when the %s output is already empty', async (_shape, registry, output) => {
+    window.history.replaceState(null, '', '/?v=1&scopeId=MEM');
+    const onChange = vi.fn();
+    render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}>
+      <AnalysisChartFrame chartId="exact" title="Exact" series={[A]} unit="s" xType="category" nextAnalysis
+        analysisSelectionOutput={output} markSelection={{ pointKeys: [JSON.stringify(['a', 'b'])], onChange }} />
+    </PlatformProvider></I18nProvider>);
+    await screen.findByRole('img');
+    fireEvent.click(within(nextRow()).getByRole('button', { name: '지우기' }));
+    expect(onChange).toHaveBeenCalledWith({ pointKeys: [], range: null }, { replace: false });
+  },
+);
+
 it.each([false, true])('keeps legacy behavior unless nextAnalysis is enabled (%s)', async nextAnalysis => {
   const from = '2026-09-01T00:00:00';
   const mid = '2026-09-01T01:00:00';

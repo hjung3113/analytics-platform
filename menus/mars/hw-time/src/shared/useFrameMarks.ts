@@ -11,6 +11,10 @@ type FrameMark = [target: string, kind: 'point', pointKey: string]
 type Binding = NonNullable<AnalysisChartFrameProps['markSelection']>;
 
 export const frameTarget = (...parts: string[]) => JSON.stringify(parts);
+export const trendFrameTargets = (slot: string, target: string) => ({
+  overlay: frameTarget('trend', slot, target),
+  verdicts: frameTarget('trendVerdicts', slot, target),
+});
 
 export function frameMarksOverLimit(values: readonly string[]) {
   return values.length > ANALYSIS_SELECTION_MAX_VALUES || values.some(value => value.length > MAX_MARK_LENGTH);
@@ -34,8 +38,13 @@ export function hasFrameMarks(values: readonly string[], target: string) {
   return readMarks(values).some(mark => mark[0] === target);
 }
 
-export function withoutFrameMarks(values: readonly string[], target: string) {
-  return readMarks(values).filter(mark => mark[0] !== target).map(mark => JSON.stringify(mark));
+export function withoutFrameMarks(values: readonly string[], targets: readonly string[]) {
+  if (frameMarksOverLimit(values)) return;
+  const retained = values.filter(raw => {
+    const mark = decodeMark(raw);
+    return !mark || !targets.includes(mark[0]);
+  });
+  if (retained.length < values.length) return retained;
 }
 
 export function useFrameMarks(target: string | undefined, onWritten?: () => void): Binding | undefined {

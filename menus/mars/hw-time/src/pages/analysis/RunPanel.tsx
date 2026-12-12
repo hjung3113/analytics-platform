@@ -7,7 +7,7 @@ import { Button, Popover, PopoverContent, PopoverTrigger, Select, SelectContent,
 import { HW_TIME_UNIT, type HtmJudgement, type HwTimeRunObservation, type HwTimeRuns } from '../../endpoints';
 import { HW_TIME_NEW_PANEL_MESSAGES as N, HW_TIME_OVERVIEW_MESSAGES, HW_TIME_PANEL_MESSAGES as P } from '../../messages';
 import { htmEmphasisStatus, htmStatusText, htmStatusView } from '../../shared/htm';
-import { frameTarget, useFrameMarks } from '../../shared/useFrameMarks';
+import { trendFrameTargets, useFrameMarks } from '../../shared/useFrameMarks';
 import { applyRunPanelFilters, changeRunPanelFilters, runPanelFilterFields, validatePanelFilters } from './runPanelFilters';
 import { runValue, shapeRunScatter, type RunScatterSettings } from './runScatterData';
 import { DEFAULT_RUN_TREND_SETTINGS, shapeRunTrend } from './runTrendData';
@@ -59,8 +59,9 @@ export function RunPanel({ kind, data, moduleId, motionId, motions, judgement, d
   const [filters, setFilters] = useState<ColumnFilter[]>([]);
   const [nextAnalysisTarget, setNextAnalysisTarget] = useState<HTMLDivElement | null>(null);
   const [chosenView, setTrendView] = useState<TrendView>();
-  const overlayMarks = useFrameMarks(trendAddress && frameTarget('trend', ...trendAddress));
-  const verdictMarks = useFrameMarks(trendAddress && frameTarget('trendVerdicts', ...trendAddress));
+  const targets = trendAddress && trendFrameTargets(...trendAddress);
+  const overlayMarks = useFrameMarks(targets?.overlay);
+  const verdictMarks = useFrameMarks(targets?.verdicts);
   const platform = usePlatformOptional();
   const viewControl = useRef<HTMLDivElement>(null);
   const restoreViewFocus = useRef(false);

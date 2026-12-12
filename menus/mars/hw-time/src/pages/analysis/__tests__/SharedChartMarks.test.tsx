@@ -100,6 +100,174 @@ it.each([
 
 const pointText = (scope: ReturnType<typeof within>) => scope.getByText(/ · /, { selector: 'p[aria-live="polite"]:not([aria-atomic])' });
 
+function frameSeries(region: ReturnType<typeof within>, chart: string) {
+  return (JSON.parse(region.getByTestId(chart).textContent!) as {
+    series: { id: string; name: string; points: [string, number | null][] }[];
+  }).series;
+}
+
+it.each(['plot Enter', 'toolbar', 'keyboard movement then Enter'])('uses the restored picker through %s', async via => {
+  const original = await mount('hw-current', 'current', '');
+  const series = frameSeries(original, 'hw-current').find(({ id }) => id === 'TR')!;
+  await emit(original, 'click', { seriesId: series.id, dataIndex: 0 });
+  expect(pointText(original).textContent).toContain(series.name);
+  const address = copiedPage();
+  expect(params().get('row')).toBe(series.points[0]![0]);
+  cleanup();
+  const reopened = await mount('hw-current', 'current', address);
+  const picker = await reopened.findByRole<HTMLSelectElement>('combobox', { name: '차트 지점 선택' });
+  expect.soft(picker.selectedOptions[0]?.textContent).toContain(series.name);
+  if (via === 'toolbar') fireEvent.click(reopened.getByRole('button', { name: '선택 지점 실행' }));
+  else {
+    if (via === 'keyboard movement then Enter') {
+      fireEvent.change(picker, { target: { value: JSON.stringify(['PM', series.points[0]![0]]) } });
+      expect(picker.selectedOptions[0]?.textContent).toContain('PM');
+      expect(pointText(reopened).textContent).toContain('TR');
+    }
+    const plot = reopened.getByRole('group', { name: '차트 지점' });
+    plot.focus();
+    fireEvent.keyDown(plot, { key: 'Enter' });
+  }
+  expect(params().get('moduleType')).toBe(via === 'keyboard movement then Enter' ? 'PM' : 'TR');
+});
+
+it('names a selectable Frame cell by row, series and formatted value and restores its pressed state', async () => {
+  const original = await mount('hw-current', 'current', '');
+  const series = frameSeries(original, 'hw-current')[0]!;
+  const [row] = series.points[0]!;
+  const cellIn = async (region: ReturnType<typeof within>) => {
+    const cells = await table(region);
+    const button = cells.getAllByRole('button')[0]!;
+    expect(button.textContent).toMatch(/\d/);
+    return cells.getByRole('button', { name: `${row} · ${series.name} · ${button.textContent}` });
+  };
+  const unselected = await cellIn(original);
+  expect(unselected.getAttribute('aria-pressed')).toBe('false');
+  fireEvent.click(unselected);
+  expect(unselected.getAttribute('aria-pressed')).toBe('true');
+  const address = copiedPage();
+  cleanup();
+  const reopened = await mount('hw-current', 'current', address);
+  const selected = await cellIn(reopened);
+  expect(selected.getAttribute('aria-pressed')).toBe('true');
+  expect(selected.classList.contains('aria-pressed:border-border-selected')).toBe(true);
+});
+
+function PanelAddress() {
+  const { pageParam, pageParams, setPage } = usePlatform();
+  return <><output aria-label="pins">{pageParams('pins').join(',')}</output><output aria-label="trend">{pageParam('trend')}</output>
+    <button onClick={() => setPage({ motionEquipment: null }, { replace: true })}>Clear output only</button></>;
+}
+
+const panelAddress = (key: string) => screen.getByRole('status', { name: key }).textContent;
+
+async function addMotionPanel() {
+  await renderOverview(drill, respond, { realChart: 'hw-module-motions', children: <PanelAddress /> });
+  fireEvent.click(within(await openPanelPicker()).getByRole('button', { name: 'PM1 · Motion별' }));
+  const panel = within(await screen.findByRole('region', { name: 'panel moduleMotions' }));
+  await panel.findByRole('region', { name: '선택 요약' });
+  return panel;
+}
+
+it('opens a shared address from a user-built chart without errors or stray selection', async () => {
+  await renderOverview(drill, respond, { realChart: 'hw-chart-1' });
+  const picker = within(await openPanelPicker());
+  fireEvent.click(picker.getByRole('radio', { name: '막대' }));
+  fireEvent.click(picker.getByRole('radio', { name: 'Module 평균 동작시간' }));
+  fireEvent.click(picker.getByRole('radio', { name: '설비' }));
+  fireEvent.click(picker.getByRole('button', { name: '더하기' }));
+  const original = within(await screen.findByRole('region', { name: 'hw-chart-1' }));
+  fireEvent.click(await original.findByRole('button', { name: '이 지점만 선택' }));
+  expect(params().getAll('chart-1.selection')).toHaveLength(1);
+  const address = copiedPage();
+  cleanup();
+  const reopened = await mount('hw-current', 'current', address);
+  expect(screen.queryByTestId('hw-chart-1')).toBeNull();
+  expect(screen.queryByRole('alert')).toBeNull();
+  expect(reopened.queryByText(/ · /, { selector: 'p[aria-live="polite"]:not([aria-atomic])' })).toBeNull();
+});
+
+it('pushes one entry per exact point even when its published equipment stays the same', async () => {
+  const panel = await addMotionPanel();
+  const [first, second] = frameSeries(panel, 'hw-module-motions');
+  expect(first!.points[0]![0]).toBe(second!.points[0]![0]);
+  const push = vi.spyOn(window.history, 'pushState');
+  await emit(panel, 'click', { seriesId: first!.id, dataIndex: 0 });
+  const mark = params().get('markFrame');
+  const equipment = params().getAll('motionEquipment');
+  expect(mark).toBeTruthy();
+  expect(equipment).toHaveLength(1);
+  expect(push).toHaveBeenCalledTimes(1);
+  push.mockClear();
+  await emit(panel, 'click', { seriesId: second!.id, dataIndex: 0 });
+  expect(params().getAll('motionEquipment')).toEqual(equipment);
+  expect(params().get('markFrame')).not.toBe(mark);
+  expect(push).toHaveBeenCalledTimes(1);
+  act(() => window.history.back());
+  await waitFor(() => expect(params().get('markFrame')).toBe(mark));
+  expect(pointText(panel).textContent).toContain(first!.name);
+  const picker = panel.getByRole<HTMLSelectElement>('combobox', { name: '차트 지점 선택' });
+  expect(picker.selectedOptions[0]?.textContent).toContain(first!.name);
+  act(() => window.history.forward());
+  await waitFor(() => expect(pointText(panel).textContent).toContain(second!.name));
+  expect(picker.selectedOptions[0]?.textContent).toContain(second!.name);
+});
+
+it('Reset pushes a mark clear when the output is already empty', async () => {
+  const panel = await addMotionPanel();
+  const [series] = frameSeries(panel, 'hw-module-motions');
+  await emit(panel, 'click', { seriesId: series!.id, dataIndex: 0 });
+  fireEvent.click(screen.getByRole('button', { name: 'Clear output only' }));
+  expect(params().has('motionEquipment')).toBe(false);
+  expect(pointText(panel).textContent).toContain(series!.name);
+  const push = vi.spyOn(window.history, 'pushState');
+  fireEvent.click(panel.getByRole('button', { name: '초기화' }));
+  expect(params().has('markFrame')).toBe(false);
+  expect(push).toHaveBeenCalledTimes(1);
+});
+
+it.each([
+  { chart: 'hw-overview-runs-trend', published: true },
+  { chart: 'hw-overview-runs-trend-verdicts', published: false },
+])('removes $chart selections with the trend panel and preserves another panel’s marks', async ({ chart, published }) => {
+  const otherMark = JSON.stringify([JSON.stringify(['previous']), 'point', JSON.stringify(['PM1', 'SYNTH001'])]);
+  await renderOverview('&moduleType=PM&drillMotion=Chuck&trend=PM1/Chuck&' + new URLSearchParams([['markFrame', otherMark]]), frameReply, { realChart: chart, children: <PanelAddress /> });
+  fireEvent.click(await screen.findByRole('button', { name: 'pin trend' }));
+  const trend = within(await screen.findByRole('region', { name: 'panel trend' }));
+  const frame = within(await trend.findByRole('region', { name: chart }));
+  const [series] = frameSeries(frame, chart);
+  await emit(frame, 'click', { seriesId: series!.id, dataIndex: 0 });
+  await emit(frame, 'brushEnd', { areas: [{ coordRange: [0, 1] }] });
+  expect(params().getAll('markFrame')).toHaveLength(published ? 2 : 3);
+  expect(params().has('trendRange')).toBe(published);
+  const push = vi.spyOn(window.history, 'pushState');
+  fireEvent.click(trend.getByRole('button', { name: 'remove trend' }));
+  expect(panelAddress('trend')).toBe('');
+  expect(params().has('trendRange')).toBe(false);
+  expect(panelAddress('pins')).toBe('');
+  expect(params().getAll('markFrame')).toEqual([otherMark]);
+  expect(push).toHaveBeenCalledTimes(1);
+});
+
+it('removes a pinned Frame mark and restores the pin and mark together on Back', async () => {
+  const panel = await addMotionPanel();
+  const [series] = frameSeries(panel, 'hw-module-motions');
+  await emit(panel, 'click', { seriesId: series!.id, dataIndex: 0 });
+  const mark = params().get('markFrame');
+  expect(mark).toBeTruthy();
+  expect(panelAddress('pins')).toBe('moduleMotions');
+  const push = vi.spyOn(window.history, 'pushState');
+  fireEvent.click(panel.getByRole('button', { name: 'remove moduleMotions' }));
+  expect(panelAddress('pins')).toBe('');
+  expect(params().has('markFrame')).toBe(false);
+  expect(push).toHaveBeenCalledTimes(1);
+  act(() => window.history.back());
+  await waitFor(() => expect(panelAddress('pins')).toBe('moduleMotions'));
+  expect(params().get('markFrame')).toBe(mark);
+  const restored = within(await screen.findByRole('region', { name: 'panel moduleMotions' }));
+  await waitFor(() => expect(pointText(restored).textContent).toContain(series!.name));
+});
+
 it.each(['reset', 'remove'])('can %s an extra Module Motion chart reopened by its address mark alone', async action => {
   const original = await mount('hw-module-motions', 'moduleMotions', drill + '&pins=moduleMotions');
   const { series } = JSON.parse(original.getByTestId('hw-module-motions').textContent!) as { series: { id: string }[] };

@@ -62,11 +62,12 @@ export function lentPanelOutputs(receiver: HostPlatform, writerId: string, outpu
   const allowed = new Set(keys.values());
   // `current` is the binding's call-time session and revision check, shared with its queries (R2 C2).
   const alive = () => !signal.aborted && current();
-  // Only the patch travels: no history, focus or other write option of the receiver (R2 C1).
-  const setPage = (patch: Parameters<HostPlatform['setPage']>[0]) => {
+  // A bound writer may observe completion of its mapped patch. It cannot choose the receiver's history or focus (R2 C1).
+  const setPage: LentPanelOutputs['receiver']['setPage'] = (patch, options) => {
     if (!alive()) return;
     if (!Object.keys(patch).every(key => allowed.has(key))) throw new Error('A lent panel writes only the receiving keys its binding maps');
-    receiver.setPage(patch);
+    if (options?.onWritten) receiver.setPage(patch, { onWritten: options.onWritten });
+    else receiver.setPage(patch);
   };
   const { route, pageParam, pageParams, registry } = receiver;
   return { receiver: { route, pageParam, pageParams, registry, setPage }, writerId, keys, alive };

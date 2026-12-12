@@ -649,7 +649,7 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
   const labelOf = (x: string) => groupedRowText(rowGroups, x);
   const categoryTableLabel = (x: string) => x === categoryOther?.key ? categoryOther.groupLabel : rowLabel(rowGroups, x);
   const timeBounds = useMemo(() => (xType === 'time' ? timeBoundaries(p.series, global.from, global.to) : []), [xType, p.series, global.from, global.to]);
-  const { setOutput, rangeOutput, selectionOutput, urlSet, selection, selectSet, writeRange } = useFrameSelectionOutput({
+  const { setOutput, rangeOutput, selectionOutput, urlSet, selection, selectSet, clearOutput, writeRange } = useFrameSelectionOutput({
     outputShape: host.outputShape, xType, realCategories, rowGroups, timeBounds, series: p.series, output, range,
     outputSuspended, priorResult, rangeActions, closeEditor, markSelection: p.markSelection, startAlign,
   });
@@ -781,11 +781,10 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
   const onVisibleSeriesChange = p.onVisibleSeriesChange;
   const resetLocal = useCallback(() => {
     setHidden(new Set()); onVisibleSeriesChange?.(allSeries.map(s => s.id)); setSelectedPointKey(null); closePointMenu(); setCompare(false); rangeActions.buttonReset(); setRangeEditorOpen(false);
-    const publishedRange = rangeOutput && writeRange(null) === true;
-    const published = selectSet?.(null) === true || publishedRange;
-    p.markSelection?.onChange({ pointKeys: [], range: null }, { replace: published });
+    const outputWritten = clearOutput();
+    p.markSelection?.onChange({ pointKeys: [], range: null }, { replace: outputWritten });
     closeEditor(); resetPointSelection([]);
-  }, [closeEditor, onVisibleSeriesChange, allSeries, setSelectedPointKey, closePointMenu, rangeActions, setRangeEditorOpen, rangeOutput, writeRange, selectSet, p.markSelection, resetPointSelection]);
+  }, [closeEditor, onVisibleSeriesChange, allSeries, setSelectedPointKey, closePointMenu, rangeActions, setRangeEditorOpen, clearOutput, p.markSelection, resetPointSelection]);
   useAnnotationDeleteFocus(editor, { annotateButton, brushToggle });
 
   const showKeyboard = !zoomOnly && !outputSuspended && xType === 'time' && global.to !== null && timeBounds.length >= 2;
@@ -1240,12 +1239,11 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
     } else focusAndQueueReveal(brushToggle.current);
     rangeActions.clear();
     setRangeEditorOpen(false);
-    const publishedRange = rangeOutput && writeRange(null) === true;
     if (p.nextAnalysis) {
-      const published = selectSet?.(null) === true || publishedRange;
+      const outputWritten = clearOutput();
       resetPointSelection([]);
-      p.markSelection?.onChange({ pointKeys: [], range: null }, { replace: published });
-    } else if (!rangeOutput) writeRange(null);
+      p.markSelection?.onChange({ pointKeys: [], range: null }, { replace: outputWritten });
+    } else writeRange(null);
   }}>{t('clear')}</Button>;
 
   const quickRanges = showKeyboard && <div role="group" aria-label={m('chartQuickRange')} className="flex items-center gap-1">

@@ -14,7 +14,7 @@ import { useHwTimeLevel } from '../../shared/data';
 import { htmEmphasisStatus, htmStatusView } from '../../shared/htm';
 import { DAY_BASIS_ID, HW_TIME_DRILL, MOTION_BASIS_KEY } from '../../shared/historySummary';
 import { CHART_MARK_KEYS, FRAME_MARK_KEY } from '../../shared/chartMarkKeys';
-import { frameMarksOverLimit, frameTarget, hasFrameMarks, useFrameMarks, withoutFrameMarks } from '../../shared/useFrameMarks';
+import { frameMarksOverLimit, frameTarget, hasFrameMarks, trendFrameTargets, useFrameMarks, withoutFrameMarks } from '../../shared/useFrameMarks';
 import { equipmentDaysDisplay, useHwTimeFilterKeys, type HwTimeFilter } from '../../shared/useHwTimeFilter';
 import { HwTimeFilterContext } from '../../shared/HwTimeFilterContext';
 import { isHierarchyId, isHwTimeHierarchy, modulesForMotion, NO_TYPES, typeForTrend } from '../../shared/hierarchy';
@@ -1026,15 +1026,16 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
       const retainPanel = fromAddress && item ? () => { savedPanels.add(item.id); } : undefined;
       const markSelection = markKey ? marksFor(markKey, retainPanel) : undefined;
       const onRemove = instance || fromAddress ? () => {
-        const frameTargetId = item?.id === 'moduleMotions' ? frameTarget(id) : undefined;
-        const frameMarks = pageParams(FRAME_MARK_KEY);
-        const removeFrameMarks = frameTargetId && hasFrameMarks(frameMarks, frameTargetId);
+        const frameTargets = item?.id === 'moduleMotions' ? [frameTarget(id)]
+          : item?.id === 'trend' && trendTarget ? Object.values(trendFrameTargets(id, trendTarget)) : [];
+        const remainingFrameMarks = frameTargets.length ? withoutFrameMarks(pageParams(FRAME_MARK_KEY), frameTargets) : undefined;
+        const clearsMarks = markKey !== undefined || remainingFrameMarks !== undefined;
         const markPatch = {
           ...(markKey ? { [markKey]: null } : {}),
-          ...(removeFrameMarks ? { [FRAME_MARK_KEY]: withoutFrameMarks(frameMarks, frameTargetId) } : {}),
+          ...(remainingFrameMarks ? { [FRAME_MARK_KEY]: remainingFrameMarks } : {}),
         };
         if (!instance) {
-          if (markKey || removeFrameMarks) setPage(markPatch);
+          if (clearsMarks) setPage(markPatch);
           return;
         }
         savedPanels.remove(instance.id);
@@ -1044,17 +1045,18 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
           if (!fillsTablePin(remaining)) pins.unpin('table');
         } else if (id === 'trend' && trend) {
           const remainingPins = pins.pinned.filter(pin => pin !== id);
-          setPage({ trend: null, [TREND_RANGE_OUTPUT.key]: null, pins: remainingPins.length > 0 ? remainingPins : null });
+          setPage({ ...markPatch, trend: null, [TREND_RANGE_OUTPUT.key]: null, pins: remainingPins.length > 0 ? remainingPins : null });
+          return;
         } else if (item && catalogPinSlot(savedPanels.config, item.id) === id) {
           savedPanels.forgetPin(item.id);
-          if (markKey && pins.isPinned(item.id)) {
+          if (clearsMarks && pins.isPinned(item.id)) {
             const remainingPins = pins.pinned.filter(pin => pin !== item.id);
             setPage({ ...markPatch, pins: remainingPins.length > 0 ? remainingPins : null });
             return;
           }
           pins.unpin(item.id);
         }
-        if (markKey || removeFrameMarks) setPage(markPatch);
+        if (clearsMarks) setPage(markPatch);
       } : undefined;
       if (instance?.source.kind === 'chart') {
         const { config } = instance.source;
