@@ -322,7 +322,7 @@ function WorkspaceBody({ panels, awayPanels, panelSplits, presets: given, initia
   const panelMinimums = new Map(panels.map(panel => [panel.id, { minWidth: panel.minWidth, minHeight: panel.minHeight }]));
   const rowMinimum = rowMinimumOf(panelMinimums);
   const declaredHeights = new Map(panels.flatMap(panel => (validPreferred(panel.preferredHeight) ? [[panel.id, panel.preferredHeight] as const] : [])));
-  const rowPreferred = declaredHeights.size > 0 ? rowPreferredOf(declaredHeights, panelMinimums, dockTheme(true).gap) : undefined;
+  const rowPreferred = declaredHeights.size > 0 ? rowPreferredOf(declaredHeights, panelMinimums, dockTheme.gap) : undefined;
   const below = panels.filter(panel => panel.placement === 'below' && panel.id !== primaryId).map(panel => panel.id);
   const declaredRows = new Map<string, string[]>();
   for (const panel of panels) {

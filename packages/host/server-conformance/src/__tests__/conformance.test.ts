@@ -117,7 +117,7 @@ function referenceAdapter(state: RefState, breaks: ReadonlySet<string> = new Set
   };
   const prefsAnswer = (store: { values: Record<string, JsonValue>; importedAt: string | null }): ApiResponse<PreferencesSnapshot> =>
     ({ ...envelope, outcome: 'ok', data: { values: { ...store.values }, importedAt: store.importedAt } });
-  const PREF_KEY = /^(?:favorites|recents|lastScope|lang|columns:[A-Za-z0-9_.-]{1,100})$/;
+  const PREF_KEY = /^(?:favorites|recents|lastScope|lang|motion|columns:[A-Za-z0-9_.-]{1,100})$/;
   type StoredNotice = Notice & { n: number; deleted?: boolean };
   const noticeRows: StoredNotice[] = [];
   let noticeSeq = 0;

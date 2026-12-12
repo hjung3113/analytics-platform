@@ -640,7 +640,7 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
         <span className={refreshing ? 'contents' : 'invisible pointer-events-none absolute w-0 overflow-hidden'}>
           <span ref={refreshSpan.ref} aria-hidden={!refreshing || undefined} role={refreshing && !groupedOutcome ? 'status' : undefined}
             className="inline-flex w-max items-center gap-1">
-            <Loader2 className={cn('size-3', refreshing && 'animate-spin motion-reduce:animate-none')} aria-hidden />{t('refreshing')}
+            <Loader2 className={cn('size-3', refreshing && 'animate-spin')} aria-hidden />{t('refreshing')}
           </span>
         </span>
         {shown && <DataTrustIndicator trust={shown.trust} assessments={shown.assessments} className="min-h-6" wrap summary={statusNarrow} />}

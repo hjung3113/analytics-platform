@@ -5,14 +5,22 @@ import { installListMotionEnvironment } from './list-motion-environment';
 let environment: ReturnType<typeof installListMotionEnvironment>;
 afterEach(() => {
   cleanup();
+  document.documentElement.removeAttribute('data-motion');
   environment.restore();
 });
 
 it.each([
-  ['enabled', false, true, true],
-  ['reduced motion', true, true, false],
-  ['missing tokens', false, false, false],
-] as const)('animates child mutations only when %s', async (_, reduced, tokens, enabled) => {
+  ['enabled', false, true, true, undefined],
+  ['reduced motion', true, true, false, undefined],
+  ['missing tokens', false, false, false, undefined],
+  ['follow under OS reduce', true, true, false, 'follow'],
+  ['follow under OS no preference', false, true, true, 'follow'],
+  ['on under OS reduce', true, true, true, 'on'],
+  ['on under OS no preference', false, true, true, 'on'],
+  ['reduce under OS no preference', false, true, false, 'reduce'],
+  ['reduce under OS reduce', true, true, false, 'reduce'],
+] as const)('animates child mutations only when %s', async (_, reduced, tokens, enabled, setting) => {
+  if (setting) document.documentElement.dataset.motion = setting;
   environment = installListMotionEnvironment(reduced, tokens);
   const { useListMotion } = await import('../useListMotion');
   function List({ ids }: { ids: string[] }) {

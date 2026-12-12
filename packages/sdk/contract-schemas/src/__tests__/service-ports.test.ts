@@ -76,7 +76,7 @@ describe('uploadedFileSchema', () => {
 });
 
 describe('preferences', () => {
-  it.each(['favorites', 'recents', 'lastScope', 'lang', 'columns:equipment.list'])('accepts key %s', (key) => {
+  it.each(['favorites', 'recents', 'lastScope', 'lang', 'motion', 'columns:equipment.list'])('accepts key %s', (key) => {
     expect(preferenceKeySchema.safeParse(key).success).toBe(true);
   });
 

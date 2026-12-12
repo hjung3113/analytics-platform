@@ -46,7 +46,7 @@ function readJson(store: Storage, key: string): unknown {
 
 /**
  * The browser records this account may carry to the server once: the exact current-user favorites / recent / lastScope keys,
- * the browser-wide language (ADR-0098 §2) and namespaced table preferences. Nothing is deleted or modified here.
+ * the browser-wide language and motion choices (ADR-0098 §2) and namespaced table preferences. Nothing is deleted or modified here.
  */
 export async function collectLegacyPreferences(store: Storage, userId: string, tableKey: (rawKey: string) => Promise<string | null>): Promise<LegacyCandidates> {
   const values: Record<string, JsonValue> = {};
@@ -60,6 +60,9 @@ export async function collectLegacyPreferences(store: Storage, userId: string, t
   try {
     const lang = store.getItem('platform:lang');
     if (lang === 'en' || lang === 'ko') values.lang = lang;
+    // The UI owns the live setting. Carry only the browser values it can read.
+    const motion = store.getItem('platform:motion');
+    if (motion === 'follow' || motion === 'on' || motion === 'reduce') values.motion = motion;
   } catch { /* unreadable storage: nothing to carry */ }
   const rawKeys: string[] = [];
   try {

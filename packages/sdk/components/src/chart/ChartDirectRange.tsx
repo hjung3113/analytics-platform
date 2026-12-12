@@ -2,14 +2,14 @@ import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from
 import { createPortal } from 'react-dom';
 import type { ECharts } from 'echarts/core';
 import { useMessages } from '@ap/kernel';
-import { prefersReducedMotion } from '@ap/ui';
+import { prefersReducedMotion, subscribeMotion } from '@ap/ui';
 import { COMPONENTS_MESSAGES } from '../messages';
 import { changeRange, RANGE_RELEASE, settleRange, springRange, type RangeGrip, type RangeIndices } from './directRange';
 import type { Selection } from './useChartRange';
 
 export type ChartDirectRangeOptions = {
   value: Selection | null;
-  onChange: (range: Selection | null) => void;
+  onChange: (range: Selection | null, source?: 'drag') => void;
 };
 
 type Rect = { x: number; y: number; width: number; height: number };
@@ -83,7 +83,6 @@ export function ChartDirectRange({ chart, categories, value, brushing, onChange 
     let measure = 0;
     let leftOffset = 0;
     let topOffset = 0;
-    const media = window.matchMedia?.('(prefers-reduced-motion: reduce)');
 
     const place = (node: HTMLElement, x: number, y: number, width: number, height: number) => {
       node.style.translate = `${x}px ${y}px`;
@@ -139,24 +138,26 @@ export function ChartDirectRange({ chart, categories, value, brushing, onChange 
       cancelAnimationFrame(measure);
       readPlot();
     }
-    function emit(next: Selection | null, gesture = drag) {
+    function emit(next: Selection | null, gesture?: Drag) {
       if (matchRange(next, gesture ? gesture.last : live.current.value)) return;
       if (gesture) {
         gesture.last = next;
         gesture.emitted.add(rangeKey(next));
+        live.current.onChange(next, 'drag');
+      } else {
+        live.current.onChange(next);
       }
-      live.current.onChange(next);
     }
-    function emitIndices([a, b]: RangeIndices, gesture = drag) {
+    function emitIndices([a, b]: RangeIndices, gesture?: Drag) {
       const from = live.current.categories[a];
       const to = live.current.categories[b];
       if (from !== undefined && to !== undefined) emit({ from, to }, gesture);
     }
-    function stopSpring() {
+    function stopSpring({ preserveVisual = false } = {}) {
       cancelAnimationFrame(spring);
       spring = 0;
       springTarget = null;
-      visual = null;
+      if (!preserveVisual) visual = null;
       if (!drag?.moved) host!.removeAttribute('data-direct-range-moving');
       paint();
     }
@@ -167,8 +168,8 @@ export function ChartDirectRange({ chart, categories, value, brushing, onChange 
       const point = (drag.lastX - leftOffset - plot.first) / plot.step - drag.offset;
       const next = changeRange(drag.grip, drag.initial, drag.anchor, point, live.current.categories.length);
       const rounded: RangeIndices = [Math.round(next[0]), Math.round(next[1])];
-      visual = media?.matches ? rounded : next;
-      emitIndices(rounded);
+      visual = prefersReducedMotion() ? rounded : next;
+      emitIndices(rounded, drag);
       paint();
     }
     function down(event: PointerEvent) {
@@ -184,9 +185,9 @@ export function ChartDirectRange({ chart, categories, value, brushing, onChange 
       const inPlot = x >= plot.x && x <= plot.x + plot.width && y >= plot.y && y <= plot.y + plot.height;
       if (!grip && !inPlot) return;
       const before = live.current.value;
-      const range = resolvedRange(live.current.categories, before);
+      const range = visual ?? resolvedRange(live.current.categories, before);
       const initial: RangeIndices = range ?? [0, live.current.categories.length - 1];
-      stopSpring();
+      stopSpring({ preserveVisual: true });
       const point = (x - plot.first) / plot.step;
       const railPress = grip?.dataset.rangeGrip === 'sweep';
       const inside = range && point >= initial[0] - 0.5 && point <= initial[1] + 0.5;
@@ -255,20 +256,20 @@ export function ChartDirectRange({ chart, categories, value, brushing, onChange 
           anchorClick = anchorClick === null ? hit : null;
           emitIndices([Math.min(hit, other), Math.max(hit, other)]);
         }
-        paint();
+        stopSpring();
         return;
       }
       const point = (event.clientX - leftOffset - plot.first) / plot.step - ended.offset;
       const count = live.current.categories.length;
       const speed = event.timeStamp - ended.at > RANGE_RELEASE.rest ? 0 : ended.velocity;
       const last = changeRange(ended.grip, ended.initial, ended.anchor, point, count);
-      const target = settleRange(ended.grip, ended.initial, ended.anchor, point, count, speed);
-      springTarget = { from: live.current.categories[target[0]]!, to: live.current.categories[target[1]]! };
+      const target = settleRange(ended.grip, ended.initial, ended.anchor, point, count);
       if (prefersReducedMotion()) {
         stopSpring();
         emitIndices(target, ended);
         return;
       }
+      springTarget = { from: live.current.categories[target[0]]!, to: live.current.categories[target[1]]! };
       const started = performance.now();
       function animate(now: number) {
         const elapsed = now - started;
@@ -282,7 +283,9 @@ export function ChartDirectRange({ chart, categories, value, brushing, onChange 
         spring = requestAnimationFrame(animate);
       }
       visual = last;
+      host!.setAttribute('data-direct-range-moving', '');
       spring = requestAnimationFrame(animate);
+      paint();
       emitIndices(target, ended);
     }
     function filterClick(event: MouseEvent) {
@@ -319,7 +322,7 @@ export function ChartDirectRange({ chart, categories, value, brushing, onChange 
       if (external) cancel();
       else if (axisChanged) {
         cancelGesture();
-      } else if (spring && !matchRange(value, springTarget)) {
+      } else if (spring && !matchRange(value, previousValue) && !matchRange(value, springTarget)) {
         stopSpring();
       }
       if (value === null && previousValue !== null) anchorClick = null;
@@ -337,7 +340,15 @@ export function ChartDirectRange({ chart, categories, value, brushing, onChange 
     window.addEventListener('pointercancel', finish, true);
     window.addEventListener('blur', cancelGesture);
     window.addEventListener('scroll', queueMeasure, true);
-    media?.addEventListener('change', stopSpring);
+    const unsubscribe = subscribeMotion(() => {
+      if (prefersReducedMotion()) {
+        stopSpring();
+        if (drag?.moved) {
+          cancelAnimationFrame(redraw);
+          update();
+        }
+      }
+    });
     return () => {
       control.current = null;
       cancelGesture();
@@ -355,7 +366,7 @@ export function ChartDirectRange({ chart, categories, value, brushing, onChange 
       window.removeEventListener('pointercancel', finish, true);
       window.removeEventListener('blur', cancelGesture);
       window.removeEventListener('scroll', queueMeasure, true);
-      media?.removeEventListener('change', stopSpring);
+      unsubscribe();
     };
   }, [chart, host, brushing]);
 

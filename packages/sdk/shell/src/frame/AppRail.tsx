@@ -3,6 +3,7 @@ import { CircleHelp, House, LayoutGrid, Languages, LogOut, MessageSquarePlus, Se
 import { type MenuEntry, useI18n, useMessages } from '@ap/kernel';
 import { isImplementedMenu, useHostPlatform } from '@ap/kernel/host';
 import { cn, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger, Popover, PopoverContent, PopoverTrigger, shortcutLabel, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@ap/ui';
+import { MotionPreferenceMenu } from './MotionPreference';
 import { SystemSwitcher } from './SystemSwitcher';
 import { undeclaredOnlySections, UndeclaredBoundary } from './undeclared';
 import { placeableMenus } from '../board/boardMenus';
@@ -134,6 +135,7 @@ export function AppRail({ sidebar }: { sidebar?: RailSidebar }) {
           <DropdownMenuItem onSelect={event => { event.preventDefault(); setLang(lang === 'ko' ? 'en' : 'ko'); }}>
             <Languages className="mr-2 size-3.5" aria-hidden />{t('language')} <span className="ml-auto text-caption text-text-muted">{m('languageSwitchLabel')}</span>
           </DropdownMenuItem>
+          <MotionPreferenceMenu />
           <DropdownMenuSeparator />
           <DropdownMenuItem disabled><LogOut className="mr-2 size-3.5" aria-hidden />{t('signOut')} <span className="ml-auto text-caption">{t('signOutUnavailable')}</span></DropdownMenuItem>
         </DropdownMenuContent>

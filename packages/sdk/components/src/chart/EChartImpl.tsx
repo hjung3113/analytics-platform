@@ -5,7 +5,7 @@ import { BrushComponent, DataZoomComponent, GraphicComponent, GridComponent, Mar
 import { LabelLayout } from 'echarts/features';
 import { CanvasRenderer } from 'echarts/renderers';
 import type { ECharts, EChartsCoreOption } from 'echarts/core';
-import { cn, prefersReducedMotion, readMotionTiming } from '@ap/ui';
+import { cn, prefersReducedMotion, subscribeMotion } from '@ap/ui';
 import { useThemeRevision } from '@ap/ui/theme';
 import { isOptionObject, sameDrawing } from './chartDrawing';
 import { baseTextStyle, type BrushCursor, type EChartInternalProps } from './EChart';
@@ -314,7 +314,7 @@ type OptionEnvironment = {
 };
 
 export function resolveOption(option: EChartsCoreOption, env: OptionEnvironment): EChartsCoreOption {
-  const merged = applyChartTypography({ textStyle: env.baseText, animationDuration: 120, useUTC: true, ...option }, env);
+  const merged = applyChartTypography({ textStyle: env.baseText, animationDuration: 0, animationDurationUpdate: 0, useUTC: true, ...option }, env);
   // The sibling host keeps an HTML tooltip outside the named image. A destination the caller declared (a selector, an element or a
   // callback) stands, in the one tooltip object or in each entry of a tooltip array; only an entry without one moves to the host.
   if (merged.tooltip !== undefined) {
@@ -463,7 +463,11 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
       return;
     }
     chart.current = instance;
-    const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => { instance.resize(); callbacks.current.onResize?.(instance.getWidth()); }) : null;
+    const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(entries => {
+      const size = entries?.[0]?.contentRect;
+      if (!size || size.width !== instance.getWidth() || size.height !== instance.getHeight()) instance.resize();
+      callbacks.current.onResize?.(instance.getWidth());
+    }) : null;
     observer?.observe(el.current);
     let failed = false;
     releaseFailed.current = () => {
@@ -474,8 +478,15 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
       // it removes the DOM listeners of its handler: remove those here so nothing stays registered on the detached node.
       try { instance.dispose(); } catch { try { zr?.handler?.dispose(); } catch { /* the engine is already unusable */ } }
     };
+    const unsubscribe = subscribeMotion(() => {
+      if (!prefersReducedMotion() || instance.isDisposed?.()) return;
+      const zr = instance.getZr?.();
+      for (const element of zr?.storage?.getDisplayList?.() ?? []) element.stopAnimation(undefined, true);
+      zr?.refresh?.();
+    });
     callbacks.current.onInit?.(instance);
     return () => {
+      unsubscribe();
       releaseFailed.current = null;
       if (!failed) {
         observer?.disconnect();
@@ -493,10 +504,10 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
     const previous = applied.current;
     if (!markContinuity || previous?.envKey !== envKey) refreshThemeAxisText(instance, axisText);
     const reducedMotion = prefersReducedMotion();
-    const timing = markContinuity ? readMotionTiming('fast', 'standard') : undefined;
-    const drawing: EChartsCoreOption = timing ? { ...option, animationDurationUpdate: timing.durationMs,
-      // zrender 6 accepts cubic-bezier strings alongside its typed easing names.
-      animationEasingUpdate: (timing.easing || option.animationEasingUpdate) as EChartsCoreOption['animationEasingUpdate'] } : option;
+    // Stable ids still let the engine reuse bars. Calm draws their final geometry on the next paint.
+    const drawing: EChartsCoreOption = markContinuity ? {
+      ...option, animationDuration: 0, animationDurationUpdate: 0,
+    } : option;
     const next = resolveOption(drawing, {
       axisText,
       baseText: { ...baseTextStyle },

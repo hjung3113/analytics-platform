@@ -306,16 +306,39 @@
   letter-spacing: 0.025em;
 }
 
-/* Keep a nonzero duration so Radix Presence receives animationend on exit. */
+/* Presence needs an animationend to release a closing Radix layer. */
+:root[data-motion='reduce'],
+:root[data-motion='reduce'] *,
+:root[data-motion='reduce'] ::before,
+:root[data-motion='reduce'] ::after {
+  animation-duration: 0.01ms !important;
+  animation-delay: 0ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0ms !important;
+  transition-delay: 0ms !important;
+  scroll-behavior: auto !important;
+}
+
 @media (prefers-reduced-motion: reduce) {
-  *,
-  ::before,
-  ::after {
+  :root:not([data-motion='on']),
+  :root:not([data-motion='on']) *,
+  :root:not([data-motion='on']) ::before,
+  :root:not([data-motion='on']) ::after {
     animation-duration: 0.01ms !important;
+    animation-delay: 0ms !important;
     animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
+    transition-duration: 0ms !important;
+    transition-delay: 0ms !important;
     scroll-behavior: auto !important;
   }
+}
+
+@keyframes detail-drawer-enter {
+  from { translate: 10px; opacity: 0; }
+}
+
+.detail-drawer-enter {
+  animation: detail-drawer-enter var(--motion-duration-slow) var(--motion-ease-enter);
 }
 
 /* Engine DOM: reserve the contextual controls inside their block, away from preceding text. */

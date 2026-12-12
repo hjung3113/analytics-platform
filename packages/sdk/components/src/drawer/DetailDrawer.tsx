@@ -303,7 +303,7 @@ function DetailContent({ identity, focusOnOpen, host, superseded, id: recordId, 
       movingTo.current = to instanceof HTMLElement ? to : null;
     }}
     onKeyDown={onKeyDown}
-    className={cn('flex h-full min-h-0 w-full flex-col bg-surface-detail', tabs.some(tb => tb.regions !== undefined) && '@container/detail-panel')}>
+    className={cn('flex h-full min-h-0 w-full flex-col bg-surface-detail', !pausedNow && 'detail-drawer-enter', tabs.some(tb => tb.regions !== undefined) && '@container/detail-panel')}>
     {!missing && paneLabel && <p data-detail-pane-label className="truncate px-5 pt-2 text-xs text-text-muted">{paneLabel}</p>}
     <DetailPanelHeader id={displayId} idTitle={fullId} title={missing ? undefined : heading} titleLines={titleLines} headingId={`${id}-t`}
       onClose={onClose} closeRef={close} closeLabel={m('drawerCloseDetails')} showExpand={!missing}

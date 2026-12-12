@@ -96,7 +96,7 @@ function MotionAnswerBody({ id, link, data, color, focus, onOpen }: {
 }) {
   const m = useMessages(R);
   const { lang } = useI18n();
-  const { range, waiting, trendUsesOwnConditions } = useMotionRangeSelection(link);
+  const { range, dragUpdate, waiting, trendUsesOwnConditions } = useMotionRangeSelection(link);
   const basisId = useId();
   const full = useMemo(() => summarizeMotionRange(data, null), [data]);
   const { from, to } = range ?? {};
@@ -108,7 +108,7 @@ function MotionAnswerBody({ id, link, data, color, focus, onOpen }: {
     switch (id) {
       case BREAKDOWN: body = <EquipmentMeans rows={result.rows} color={color} />; break;
       case DISTRIBUTION: body = <RangeDistribution bins={result.bins} full={full.bins} bounds={data.bounds} />; break;
-      case EQUIPMENT: body = <EquipmentList rows={result.rows} focus={focus} onOpen={onOpen} />; break;
+      case EQUIPMENT: body = <EquipmentList rows={result.rows} dragUpdate={dragUpdate} focus={focus} onOpen={onOpen} />; break;
     }
   }
   const label = m(range ? 'linkedRange' : 'entirePeriod');
@@ -162,13 +162,13 @@ function RangeDistribution({ bins, full, bounds }: { bins: Summary['bins']; full
     spec={spec} size="fill" toolsReveal="always" />;
 }
 
-function EquipmentList({ rows, focus, onOpen }: { rows: Summary['rows']; focus: string | null; onOpen: (id: string) => void }) {
+function EquipmentList({ rows, focus, onOpen, dragUpdate }: { rows: Summary['rows']; focus: string | null; onOpen: (id: string) => void; dragUpdate?: object }) {
   const m = useMessages(R);
   const o = useMessages(O);
   const { lang } = useI18n();
   const delta = useMemo(() => new Intl.NumberFormat(lang, { minimumFractionDigits: 3, maximumFractionDigits: 3, signDisplay: 'exceptZero' }), [lang]);
   const keys = useMemo(() => rows.map(row => row.equipmentId), [rows]);
-  const body = useRowOrderMotion(keys);
+  const body = useRowOrderMotion(keys, { dragUpdate });
   return <div className="scrollbar-panel min-h-0 overflow-auto">
     <Table density="compact">
       <TableCaption srOnly>{m('equipmentList')}</TableCaption>

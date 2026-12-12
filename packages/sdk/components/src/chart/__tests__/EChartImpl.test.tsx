@@ -2,13 +2,14 @@ import { cleanup, render, waitFor } from '@testing-library/react';
 import { useLayoutEffect } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type * as EChartsCore from 'echarts/core';
+import { applyMotionPreference } from '@ap/ui';
 import { init } from 'echarts/core';
 import EChartImpl from '../EChartImpl';
 
 type EChartsModule = typeof EChartsCore;
 
 // The real EChartImpl runs, but the echarts instance is fake: init is mocked, setOption calls are recorded.
-const state = vi.hoisted(() => ({ setOption: vi.fn(), dispatchAction: vi.fn(), width: 640 }));
+const state = vi.hoisted(() => ({ setOption: vi.fn(), dispatchAction: vi.fn(), stopAnimation: vi.fn(), resize: vi.fn(), width: 640 }));
 
 vi.mock('echarts/core', async importOriginal => {
   const actual = await importOriginal<EChartsModule>();
@@ -16,7 +17,8 @@ vi.mock('echarts/core', async importOriginal => {
     ...actual,
     init: vi.fn(() => ({
       setOption: state.setOption,
-      on: vi.fn(), off: vi.fn(), resize: vi.fn(), dispose: vi.fn(), dispatchAction: state.dispatchAction, getWidth: () => state.width,
+      getZr: () => ({ flush: vi.fn(), storage: { getDisplayList: () => [{ stopAnimation: state.stopAnimation }] } }),
+      on: vi.fn(), off: vi.fn(), resize: state.resize, getHeight: () => 120, dispose: vi.fn(), dispatchAction: state.dispatchAction, getWidth: () => state.width,
     })),
   };
 });
@@ -37,8 +39,8 @@ const option: EChartsCore.EChartsCoreOption = {
   ],
 };
 
-beforeEach(() => { state.setOption.mockClear(); state.dispatchAction.mockClear(); });
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+beforeEach(() => { state.setOption.mockClear(); state.dispatchAction.mockClear(); state.stopAnimation.mockClear(); state.resize.mockClear(); });
+afterEach(() => { cleanup(); document.documentElement.removeAttribute('data-motion'); vi.unstubAllGlobals(); });
 
 describe('EChartImpl brush cursor', () => {
   const cursor = { brushType: 'lineX', brushMode: 'single' } as const;
@@ -211,6 +213,23 @@ describe('EChartImpl reduced-motion (#297, 06 §26)', () => {
     expect(merged.series[0].data).toEqual([[1, 2]]);
   });
 
+  it.each([
+    ['follow', false, true], ['follow', true, false], ['on', false, true],
+    ['on', true, true], ['reduce', false, false], ['reduce', true, false],
+  ] as const)('draws with choice %s and OS reduce %s', (choice, os, animates) => {
+    stubReducedMotion(os);
+    applyMotionPreference(choice);
+    render(<EChartImpl option={option} ariaLabel="plot" />);
+    expect(state.setOption.mock.lastCall?.[0].animation).toBe(animates);
+  });
+
+  it('finishes current chart elements when the setting changes to Reduce', () => {
+    applyMotionPreference('on');
+    render(<EChartImpl option={option} ariaLabel="plot" />);
+    applyMotionPreference('reduce');
+    expect(state.stopAnimation).toHaveBeenCalledWith(undefined, true);
+  });
+
   it('keeps consumer animation on when motion is allowed', () => {
     stubReducedMotion(false);
     render(<EChartImpl option={option} ariaLabel="plot" height={120} />);
@@ -324,6 +343,15 @@ describe('reduced motion holds in every accepted option shape (#297 F1, 06 §26)
 });
 
 describe('EChartImpl resize (#399 F3)', () => {
+  it('skips redraw when the observer delivers the size the chart already has', () => {
+    let notify: ResizeObserverCallback | undefined;
+    vi.stubGlobal('ResizeObserver', class { constructor(cb: ResizeObserverCallback) { notify = cb; } observe() {} disconnect() {} });
+    const onResize = vi.fn();
+    render(<EChartImpl option={option} ariaLabel="plot" height={120} onResize={onResize} />);
+    notify?.([{ contentRect: { width: 640, height: 120 } } as ResizeObserverEntry], {} as ResizeObserver);
+    expect(state.resize).not.toHaveBeenCalled();
+    expect(onResize).toHaveBeenCalledWith(640);
+  });
   it('reports the new plot width after its container resizes', () => {
     stubReducedMotion(false);
     let notify: () => void = () => {};

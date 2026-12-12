@@ -31,11 +31,11 @@ export function RunTrendChart({ chartId, trend, description, toolbarStart, analy
   const valueFormat = useCallback((value: number) => formatSeconds(value, lang), [lang]);
   const directRange: AnalysisChartFrameProps['directRange'] = motionLink ? {
     value: from && to ? { from, to } : null,
-    onChange: next => {
+    onChange: (next, source) => {
       if (!next) { motionLink.store.setLocal(null); return; }
       const first = trend.dates[trend.categories.indexOf(next.from)];
       const last = trend.dates[trend.categories.indexOf(next.to)];
-      if (first && last) motionLink.store.setLocal({ from: first, to: last });
+      if (first && last) motionLink.store.setLocal({ from: first, to: last }, source);
     },
   } : undefined;
   return <AnalysisChartFrame summary="quiet" legendPlacement="side" toolsReveal="hover" description={description} chartId={chartId}
