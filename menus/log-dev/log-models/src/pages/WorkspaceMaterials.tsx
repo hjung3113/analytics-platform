@@ -23,7 +23,7 @@ export function WorkspaceMaterialUpload({ projectId }: { projectId: string }) {
     hint={text.materialHint} reason={can(ROUND_MANAGE) ? undefined : tx(text.noPermission)} pending={attach.pending}
     notice={attachResult && <WriteError result={attachResult} retryDisabled={attach.pending}
       onRetry={() => { void attachResult.retry?.().then(reportAttach, () => setAttachResult(missingReceipt)); }} />}
-    onReset={() => setAttachResult(null)} onReady={files => {
+    onReset={() => setAttachResult(null)} onBatchUploaded={files => {
       void attach.run({ projectId, attachmentIds: files.map(file => file.id) }).then(reportAttach, () => setAttachResult(missingReceipt));
     }} />;
 }

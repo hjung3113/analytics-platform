@@ -206,7 +206,7 @@ export default function LifecyclePage({ params = {} }: PageProps) {
     {keys.invalid ? ui.page({ title: tx(platform.route?.menu.label ?? lifecycleMessages.pageFallback), children: <PageKeyWarning sentences={keys.sentences} onRecover={keys.recover} /> }) : invalid ? ui.page({ title: tx(lifecycleMessages.pageFallback), children: <p role="alert" className="text-sm">{tx(lifecycleMessages.invalidId)}</p> }) : projectId ? <ProjectScreen key={projectId} {...props} projectId={projectId} canReview={can(ITEM_DECIDE)} {...(roundId ? { roundId } : { files: {
       materials: (id, rows) => <WorkspaceMaterials projectId={id} rows={rows} />,
       materialUpload: id => <WorkspaceMaterialUpload key={String(props.canRound)} projectId={id} />,
-      logUpload: (id, project) => <WorkspaceLogUpload key={String(props.canRound)} projectId={id} project={project} />,
+      logUpload: (id, project, recovery) => <WorkspaceLogUpload key={String(props.canRound)} projectId={id} project={project} {...recovery} />,
       formatCount: count => formatNumber(count, lang),
       resultSend: {
         sendForm: (id, disabledReason, reasonId, labels, suspended) => <WorkspaceSendForm key={id} roundId={id} sentLabel={labels.sent} submitLabel={labels.submit} suspended={suspended} disabledReason={disabledReason} reasonId={reasonId} />,

@@ -660,6 +660,11 @@ describe.each(['wizard', 'workspace'] as const)('%s archive inspection', surface
     }
     await screen.findByRole('group', { name: '받은 로그 또는 폴더 끌어 놓기' });
     pick('.gz,.zip', logNames.slice(0, 2));
+    if (workspace) {
+      const row = (await screen.findByText(logNames[1]!)).closest('li')!;
+      expect(row).toHaveTextContent(reason);
+      return;
+    }
     expect(await screen.findByText(`${logNames[1]} · ${reason}`)).toBeVisible();
   });
 });
