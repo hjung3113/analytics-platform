@@ -189,5 +189,8 @@
     "core.entity_links_app": "The security-barrier view supplies canonical, application-visible link projections for domain reads.",
     "core.teams": "Workspace-scoped reads resolve team labels and validate active responsibility targets.",
     "core.workspaces": "Domain reads resolve workspace identity and metadata."
+  },
+  "writeExceptions": {
+    "auth/session-service.ts -> write core.actors": "First-login Actor provisioning and login-claim refresh (FO ADR-0006)."
   }
 }

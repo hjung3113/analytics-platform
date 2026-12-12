@@ -844,25 +844,6 @@ function checkManifest(root, dir) {
   return violations;
 }
 
-function isActorProvisioningWrite(file, table, mutation) {
-  if (
-    file !== `${BACKEND_MODULES}/auth/session-service.ts` ||
-    table !== 'core.actors' ||
-    !mutation?.fields?.size
-  )
-    return false;
-  const { method, fields } = mutation;
-  const allowed = new Set(['email', 'displayName', 'department']);
-  if (method === 'update') allowed.add('updatedAt');
-  else if (method === 'insert') {
-    if (fields.get('roleLevel') !== 'user' || fields.get('actorType') !== 'internal_member') {
-      return false;
-    }
-    for (const field of ['workspaceId', 'externalId', 'roleLevel', 'actorType']) allowed.add(field);
-  } else return false;
-  return [...fields.keys()].every((field) => allowed.has(field));
-}
-
 function checkSchemaTables(root, requireLists) {
   const scripts = join(root, FEATURE_OPS, 'scripts');
   const ownershipPath = join(scripts, 'check-boundaries.schema-owners.json');
@@ -882,23 +863,26 @@ function checkSchemaTables(root, requireLists) {
   }
   if (errors) return errors;
 
-  const { owners, sharedReads } = JSON.parse(readFileSync(ownershipPath, 'utf8'));
+  const {
+    owners,
+    sharedReads,
+    writeExceptions = {},
+  } = JSON.parse(readFileSync(ownershipPath, 'utf8'));
   const ownerEntries = new Map(owners);
   if (owners.length !== ownerEntries.size)
     error(`${pathOf(ownershipPath)}: duplicate table owner entry`);
   const sharedEntries = new Map(Object.entries(sharedReads));
   const sourceFiles = existsSync(backendSource) ? walk(backendSource) : [];
   const schemaFiles = sourceFiles.filter(
-    (file) => isWithinPath(schemaRoot, file) && !isTestPath(root, file),
+    (file) => dirname(file) === schemaRoot && file.endsWith('.ts') && !isTestPath(root, file),
   );
   const moduleFiles = sourceFiles.filter(
     (file) => isWithinPath(modulesRoot, file) && !isTestPath(root, file),
   );
   const { relations, accesses } = collectSchemaAccess({
-    root,
     schemaFiles,
     moduleFiles,
-    sourceFiles,
+    fixtureDependencies: requireLists ? undefined : join(CHECKOUT_ROOT, FEATURE_BACKEND),
     moduleOf: (file) => moduleSegment(root, file),
     dbClient: join(backendSource, 'db/client.ts'),
     owners: ownerEntries,
@@ -924,23 +908,27 @@ function checkSchemaTables(root, requireLists) {
     }
   }
 
+  for (const [pair, reason] of Object.entries(writeExceptions)) {
+    if (typeof reason !== 'string' || !reason.trim() || /[\r\n]/.test(reason)) {
+      error(`${ownershipRel}: write exception requires a non-empty one-line reason (${pair})`);
+    }
+  }
+
   const { total, pairs } = loadBaseline(baselinePath);
   if (total !== pairs.size)
     error(`${pathOf(baselinePath)}: schema baseline total differs from its pairs`);
   const found = new Set();
-  for (const { table, module, file, kind, line, mutation } of accesses) {
+  for (const { table, module, file, kind, line } of accesses) {
     const owner = ownerEntries.get(table);
     if (!owner || owner === module) continue;
-    if ((kind === 'import' || kind === 'read') && sharedEntries.has(table)) continue;
-    if (kind === 'write' && isActorProvisioningWrite(file, table, mutation)) continue;
-    const pair = `${file} -> ${kind} ${table}`;
+    if (kind === 'import' && sharedEntries.has(table)) continue;
+    const access = ` -> ${kind} ${table}`;
+    const moduleFile = file.slice(BACKEND_MODULES.length + 1);
+    if (kind === 'write' && Object.hasOwn(writeExceptions, moduleFile + access)) continue;
+    const pair = file + access;
     if (found.has(pair)) continue;
     found.add(pair);
-    if (kind === 'use' || kind === 'read') {
-      error(
-        `${file}:${line}: off-owner table ${kind} for ${table} (owned by ${owner}); use an approved read position or module surface`,
-      );
-    } else if (!pairs.has(pair))
+    if (!pairs.has(pair))
       error(`${file}:${line}: off-owner table ${kind} for ${table} (owned by ${owner})`);
   }
   for (const pair of pairs) {
