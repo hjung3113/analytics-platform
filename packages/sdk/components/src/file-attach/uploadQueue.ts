@@ -17,7 +17,7 @@ export function uploadRetryDelay(capacity: NonNullable<UploadFileResponse['capac
 
 type Refusal = NonNullable<UploadFileResponse['capacity']>;
 export type UploadSettled = 'uploaded' | Refusal | undefined;
-type Entry = { id: string; send: () => Promise<UploadSettled>; fail: (reason: Refusal['reason']) => void };
+export type UploadEntry = { id: string; name?: string; ordinal?: number; send: () => Promise<UploadSettled>; fail: (reason: Refusal['reason']) => void };
 type Pause = { reason: Refusal['reason']; until: number };
 export type UploadPause = Pause & { seconds: number };
 type Options = {
@@ -28,22 +28,23 @@ type Options = {
 type State = Pick<Options, 'compare'> & {
   giveUpAfterMs: number;
   enabled: boolean;
-  waiting: readonly Entry[];
-  running: readonly Entry[];
+  waiting: readonly UploadEntry[];
+  running: readonly UploadEntry[];
   pause: Pause | null;
   stalledSince: number | null;
   // A shorter refusal from a sibling still in flight cannot reopen a failed episode.
   gaveUp: boolean;
 };
 type Event =
-  | { type: 'add'; entry: Entry }
-  | { type: 'settled'; entry: Entry; result: UploadSettled }
+  | { type: 'add'; entry: UploadEntry }
+  | { type: 'addBatch'; entries: readonly UploadEntry[] }
+  | { type: 'settled'; entry: UploadEntry; result: UploadSettled }
   | { type: 'remove'; ids: ReadonlySet<string> }
   | { type: 'enabled'; enabled: boolean }
   | { type: 'reset' | 'cancel' | 'wake' };
 type Effect =
-  | { type: 'send'; entry: Entry }
-  | { type: 'fail'; entry: Entry; reason: Refusal['reason'] }
+  | { type: 'send'; entry: UploadEntry }
+  | { type: 'fail'; entry: UploadEntry; reason: Refusal['reason'] }
   | { type: 'pause'; pause: Pause | null }
   | { type: 'wake'; at: number };
 
@@ -51,18 +52,42 @@ export function createUploadState({ giveUpAfterMs = Infinity, compare }: Options
   return { giveUpAfterMs, compare, enabled: false, waiting: [], running: [], pause: null, stalledSince: null, gaveUp: false };
 }
 
-function enqueue({ waiting, compare }: State, entry: Entry) {
-  const index = compare ? waiting.findIndex(item => compare(entry.id, item.id) < 0) : -1;
+export function compareUploadNames(
+  compare: NonNullable<Options['compare']>,
+  left: { name: string; ordinal?: number | undefined },
+  right: { name: string; ordinal?: number | undefined },
+) {
+  return compare(left.name, right.name) || (left.ordinal ?? 0) - (right.ordinal ?? 0);
+}
+
+function enqueue({ waiting, compare }: State, entry: UploadEntry) {
+  const index = compare ? waiting.findIndex(item => compareEntries(compare, entry, item) < 0) : -1;
   return index < 0 ? [...waiting, entry] : [...waiting.slice(0, index), entry, ...waiting.slice(index)];
+}
+
+function compareEntries(compare: NonNullable<Options['compare']>, left: UploadEntry, right: UploadEntry) {
+  return compareUploadNames(compare, { name: left.name ?? left.id, ordinal: left.ordinal }, { name: right.name ?? right.id, ordinal: right.ordinal });
 }
 
 export function step(state: State, event: Event, now: number): [State, Effect[]] {
   const effects: Effect[] = [];
   switch (event.type) {
     case 'add':
-      if (state.waiting.some(entry => entry.id === event.entry.id) || state.running.some(entry => entry.id === event.entry.id)) return [state, effects];
-      state = { ...state, waiting: enqueue(state, event.entry), stalledSince: null, gaveUp: false };
+    case 'addBatch': {
+      const ids = new Set([...state.waiting, ...state.running].map(item => item.id));
+      const waiting = [...state.waiting];
+      const entries = event.type === 'add' ? [event.entry] : event.entries;
+      for (const entry of entries) {
+        if (ids.has(entry.id)) continue;
+        ids.add(entry.id);
+        waiting.push(entry);
+      }
+      if (waiting.length === state.waiting.length) return [state, effects];
+      const compare = state.compare;
+      if (compare) waiting.sort((left, right) => compareEntries(compare, left, right));
+      state = { ...state, waiting, stalledSince: null, gaveUp: false };
       break;
+    }
     case 'settled': {
       const { entry, result } = event;
       if (!state.running.includes(entry)) return [state, effects];
@@ -86,7 +111,7 @@ export function step(state: State, event: Event, now: number): [State, Effect[]]
       break;
     }
     case 'remove': {
-      const keep = (entry: Entry) => !event.ids.has(entry.id);
+      const keep = (entry: UploadEntry) => !event.ids.has(entry.id);
       state = { ...state, waiting: state.waiting.filter(keep), running: state.running.filter(keep) };
       break;
     }
@@ -111,7 +136,7 @@ export function createUploadQueue(options: Options = {}) {
   let state = createUploadState(options);
   let timer: ReturnType<typeof setTimeout> | undefined;
 
-  async function run(entry: Entry) {
+  async function run(entry: UploadEntry) {
     let result: UploadSettled;
     try {
       result = await entry.send();
@@ -142,7 +167,8 @@ export function createUploadQueue(options: Options = {}) {
 
   return {
     setEnabled: (enabled: boolean) => dispatch({ type: 'enabled', enabled }),
-    add: (id: string, send: Entry['send'], fail: Entry['fail']) => dispatch({ type: 'add', entry: { id, send, fail } }),
+    add: (id: string, send: UploadEntry['send'], fail: UploadEntry['fail']) => dispatch({ type: 'add', entry: { id, send, fail } }),
+    addBatch: (entries: readonly UploadEntry[]) => dispatch({ type: 'addBatch', entries }),
     remove: (ids: readonly string[]) => dispatch({ type: 'remove', ids: new Set(ids) }),
     cancel: () => dispatch({ type: 'cancel' }),
     reset: () => dispatch({ type: 'reset' }),
