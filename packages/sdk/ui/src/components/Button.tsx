@@ -107,7 +107,7 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
         <span className="inline-flex min-w-0 flex-col items-start gap-1">
           {button}
           {showDisabledReason && (
-            <span id={reasonId} className="max-w-full break-words text-xs text-text-muted">
+            <span id={reasonId} className="w-0 min-w-full break-keep break-words text-xs text-text-muted">
               {disabledReason}
             </span>
           )}

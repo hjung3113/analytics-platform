@@ -247,12 +247,12 @@ export function FormSurfaceSubmit({
     </Button>
   );
   return (
-    <span className="inline-flex min-w-0 flex-col items-start gap-1">
+    <span className="relative inline-flex min-w-0 flex-col items-start gap-1">
       {button}
-      <span role="status" id={pending ? reasonId : undefined} className="text-xs text-text-muted empty:absolute">
+      <span role="status" id={pending ? reasonId : undefined} className="w-0 min-w-full break-keep break-words text-xs text-text-muted empty:absolute empty:min-w-0">
         {pending ? visibleReason : null}
       </span>
-      {!pending && visibleReason && <span id={reasonId} className="text-xs text-text-muted">{visibleReason}</span>}
+      {!pending && visibleReason && <span id={reasonId} className="w-0 min-w-full break-keep break-words text-xs text-text-muted">{visibleReason}</span>}
     </span>
   );
 }

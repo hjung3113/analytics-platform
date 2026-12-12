@@ -1158,4 +1158,147 @@ test.describe('로그 지식 허브 카탈로그 관리 (#1194)', () => {
     await expect(code).toHaveValue('a-100');
     await expect(code).toHaveAttribute('aria-invalid', 'true');
   });
+
+  test('나란히 놓인 두 필드 중 한쪽에만 도움말이나 오류가 있어도 입력 칸의 윗선이 같다', async ({ page }, testInfo) => {
+    // Hint on one side: 모델 등록 drawer has a hint under 코드 (선택) and none under 이름.
+    await page.getByRole('button', { name: '모델 등록', exact: true }).click();
+    const code = page.getByRole('textbox', { name: /^코드/ });
+    const name = page.getByRole('textbox', { name: /^이름/ });
+    await expect(page.getByText('비우면 이름으로 정해집니다')).toBeVisible();
+    const hintCodeBox = await code.boundingBox();
+    const hintNameBox = await name.boundingBox();
+    expect(hintCodeBox).not.toBeNull();
+    expect(hintNameBox).not.toBeNull();
+    expect(Math.abs(hintCodeBox!.y - hintNameBox!.y)).toBeLessThanOrEqual(1);
+    await evidence(page, testInfo, 'formfield-align-hint-one-side');
+
+    // Error on one side: A-200 수정 has no hints on either side; clearing 코드 shows an error only on 코드.
+    await page.getByRole('button', { name: '취소', exact: true }).click();
+    await page.getByRole('button', { name: 'A-200 수정' }).click();
+    await code.fill('');
+    await page.getByRole('button', { name: '저장', exact: true }).click();
+    await expect(code).toHaveAttribute('aria-invalid', 'true');
+    await expect(page.getByText('필수 항목입니다')).toBeVisible();
+    const errorCodeBox = await code.boundingBox();
+    const errorNameBox = await name.boundingBox();
+    expect(errorCodeBox).not.toBeNull();
+    expect(errorNameBox).not.toBeNull();
+    expect(Math.abs(errorCodeBox!.y - errorNameBox!.y)).toBeLessThanOrEqual(1);
+    await evidence(page, testInfo, 'formfield-align-error-one-side');
+  });
+});
+
+test.describe('비활성·저장 사유가 버튼의 가로 위치를 바꾸지 않는다', () => {
+  test('오른쪽 정렬 줄의 Button disabledReason이 생기고 사라져도 버튼 위치가 같고 사유가 잘리지 않는다', async ({ page }, testInfo) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await signInAs(page, 'admin');
+    await page.goto('/log/knowledge/catalog?tab=model');
+    await page.getByRole('button', { name: '가져오기' }).click();
+    const maker = page.getByRole('table', { name: '붙여넣을 목록' }).getByRole('textbox', { name: '1 · 설비사명' });
+    await maker.focus();
+    await maker.evaluate((input, text) => {
+      const clipboardData = new DataTransfer();
+      clipboardData.setData('text/plain', text);
+      input.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }));
+    }, '설비사명\t공정명\t모델명\nAlpha Semicap\tEtch\tAlignProbe 1');
+    await page.getByRole('button', { name: '검사', exact: true }).click();
+    await expect(page.getByRole('heading', { name: '4. 적용 결과' })).toBeVisible();
+    const nav = page.getByRole('navigation', { name: '주 메뉴' });
+    await nav.getByRole('link', { name: '모델 탐색', exact: true }).click();
+    await expect(page.getByRole('heading', { name: '모델 탐색', level: 1 })).toBeVisible();
+    await nav.getByRole('link', { name: '카탈로그 관리', exact: true }).click();
+    await expect(page.getByRole('heading', { name: '카탈로그 관리', level: 1 })).toBeVisible();
+    await page.getByRole('button', { name: '가져오기' }).click();
+
+    const checkBtn = page.getByRole('button', { name: '검사', exact: true });
+    await expect(checkBtn).toBeDisabled();
+    const reasonId = await checkBtn.getAttribute('aria-describedby');
+    expect(reasonId).toBeTruthy();
+    const reason = page.locator(`[id="${reasonId}"]`);
+    await expect(reason).toBeVisible();
+    await expect(reason).toContainText('이전 작업을 이어서 하거나 새로 시작하면 검사할 수 있습니다.');
+
+    const reasonMetrics = await reason.evaluate(el => {
+      const style = getComputedStyle(el);
+      const rect = el.getBoundingClientRect();
+      return {
+        scrollWidth: el.scrollWidth,
+        clientWidth: el.clientWidth,
+        scrollHeight: el.scrollHeight,
+        clientHeight: el.clientHeight,
+        overflowX: style.overflowX,
+        textOverflow: style.textOverflow,
+        right: rect.right,
+        left: rect.left,
+      };
+    });
+    expect(reasonMetrics.scrollWidth).toBeLessThanOrEqual(reasonMetrics.clientWidth + 1);
+    expect(reasonMetrics.scrollHeight).toBeLessThanOrEqual(reasonMetrics.clientHeight + 1);
+    expect(reasonMetrics.textOverflow).not.toBe('ellipsis');
+    expect(reasonMetrics.left).toBeGreaterThanOrEqual(0);
+    expect(reasonMetrics.right).toBeLessThanOrEqual(1440);
+
+    const withReasonBox = await checkBtn.boundingBox();
+    expect(withReasonBox).not.toBeNull();
+    await evidence(page, testInfo, 'button-reason-right-aligned-with-reason');
+
+    await page.getByRole('button', { name: '새로 시작', exact: true }).click();
+    await expect(checkBtn).toBeEnabled();
+    await expect(reason).toHaveCount(0);
+    const withoutReasonBox = await checkBtn.boundingBox();
+    expect(withoutReasonBox).not.toBeNull();
+
+    expect(Math.abs(withReasonBox!.x - withoutReasonBox!.x)).toBeLessThanOrEqual(1);
+    expect(Math.abs(withReasonBox!.width - withoutReasonBox!.width)).toBeLessThanOrEqual(1);
+    await evidence(page, testInfo, 'button-reason-right-aligned-without-reason');
+  });
+
+  test('왼쪽 정렬 줄의 FormSurfaceSubmit disabledReason이 생기고 사라져도 버튼과 옆 버튼 위치가 같다', async ({ page }, testInfo) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await signInAs(page, 'admin');
+    await page.goto('/log-dev/log-model-round/14470000-0000-4000-8000-000000000101/14470000-0000-4000-8000-000000000201?issue=14470000-0000-4000-8000-000001808501');
+    const drawer = page.getByRole('dialog', { name: /VI-1/ });
+    const properties = drawer.getByRole('region', { name: '속성' });
+    await properties.getByRole('button', { name: '상태 변경' }).click();
+    await properties.getByRole('radio', { name: '기각' }).click();
+
+    const form = properties.locator('form');
+    const submitBtn = form.getByRole('button', { name: '기각' });
+    const cancelBtn = form.getByRole('button', { name: '취소', exact: true });
+    await expect(submitBtn).toHaveAttribute('aria-disabled', 'true');
+    const reasonId = await submitBtn.getAttribute('aria-describedby');
+    expect(reasonId).toBeTruthy();
+    const reason = page.locator(`[id="${reasonId}"]`);
+    await expect(reason).toBeVisible();
+    await expect(reason).toContainText('결정 사유를 입력해 주세요.');
+
+    const reasonMetrics = await reason.evaluate(el => ({
+      scrollWidth: el.scrollWidth,
+      clientWidth: el.clientWidth,
+      scrollHeight: el.scrollHeight,
+      clientHeight: el.clientHeight,
+      textOverflow: getComputedStyle(el).textOverflow,
+    }));
+    expect(reasonMetrics.scrollWidth).toBeLessThanOrEqual(reasonMetrics.clientWidth + 1);
+    expect(reasonMetrics.scrollHeight).toBeLessThanOrEqual(reasonMetrics.clientHeight + 1);
+    expect(reasonMetrics.textOverflow).not.toBe('ellipsis');
+
+    const submitWith = await submitBtn.boundingBox();
+    const cancelWith = await cancelBtn.boundingBox();
+    expect(submitWith).not.toBeNull();
+    expect(cancelWith).not.toBeNull();
+    await evidence(page, testInfo, 'form-surface-submit-left-aligned-with-reason');
+
+    await properties.getByRole('textbox', { name: '결정 사유 (한 줄)' }).fill('위치 확인 사유');
+    await expect(submitBtn).not.toHaveAttribute('aria-disabled', 'true');
+    await expect(reason).toHaveCount(0);
+
+    const submitWithout = await submitBtn.boundingBox();
+    const cancelWithout = await cancelBtn.boundingBox();
+    expect(submitWithout).not.toBeNull();
+    expect(cancelWithout).not.toBeNull();
+
+    expect(Math.abs(submitWith!.x - submitWithout!.x)).toBeLessThanOrEqual(1);
+    expect(Math.abs(cancelWith!.x - cancelWithout!.x)).toBeLessThanOrEqual(1);
+  });
 });
