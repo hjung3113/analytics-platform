@@ -64,7 +64,7 @@ export const roundWorkspaceEndpoint = defineEndpoint<RoundWorkspaceRequest, Roun
   requiresScope: false, context: {}, kinds: [], mergeTimeDomain: false, paramKeys: ROUND_WORKSPACE_PARAMS,
 });
 const actionInputs: Record<string, string[]> = {
-  projectCreate: ['modelId', 'softwareId', 'kind', 'ownerActorId', 'targetDate', 'kickoff'], projectSetStage: ['id', 'toStage', 'reason'], projectReopen: ['id', 'reason'], projectUpdate: ['id', 'ownerActorId', 'targetDate', 'softwareId'], roundOpen: ['projectId', 'sampleSet', 'logUploads', 'note'], roundClose: ['id'], requestCreate: ['roundId', 'priority', 'immediate', 'engineProfileRef', 'maxAttempts'], requestCancel: ['id', 'reason'], requestRestore: ['id'], gateDecide: ['roundId', 'targetStage', 'decision', 'reason', 'exception'],
+  projectCreate: ['modelId', 'softwareId', 'kind', 'ownerActorId', 'targetDate', 'kickoff'], projectSetStage: ['id', 'toStage', 'reason'], projectReopen: ['id', 'reason'], projectUpdate: ['id', 'ownerActorId', 'targetDate', 'softwareId'], roundOpen: ['projectId', 'sampleSet', 'logUploads', 'note', 'expectedStage'], roundClose: ['id'], requestCreate: ['roundId', 'priority', 'immediate', 'engineProfileRef', 'maxAttempts'], requestCancel: ['id', 'reason'], requestRestore: ['id'], gateDecide: ['roundId', 'targetStage', 'decision', 'reason', 'exception'],
 };
 export const actions: Record<string, ActionSpec<Params, Record<string, unknown>>> = Object.fromEntries(
   Object.entries(actionInputs).map(([name, input]) => {

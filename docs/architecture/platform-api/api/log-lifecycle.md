@@ -285,7 +285,7 @@ documented deleted-path result. Reads with unknown parameter keys answer
 | `logLifecycle.projectSetStage` | `id`, `toStage`, `reason?` (required for `cancelled`) | `expectedVersion` |
 | `logLifecycle.projectReopen` | `id`, `reason` | `expectedVersion` |
 | `logLifecycle.projectUpdate` | `id`, `ownerActorId?`, `targetDate?` (null clears), `softwareId?` (null clears) | `expectedVersion` |
-| `logLifecycle.roundOpen` | `projectId`, `sampleSet`, `note?`, or `logUploads` instead of `sampleSet` ([#3933](#received-round-logs-3933)) | none (`idempotencyKey`) |
+| `logLifecycle.roundOpen` | `projectId`, `sampleSet` or `logUploads`, `note?`, `expectedStage?` ([#3933](#received-round-logs-3933)) | none (`idempotencyKey`) |
 | `logLifecycle.roundClose` | `id` | `expectedVersion` |
 | `logLifecycle.roundResultSend` | `roundId` (UUID), `recipient` (1–200 characters after trimming) | none (`idempotencyKey`) |
 | `logLifecycle.roundEvidenceAttach` | `roundId`, `attachmentIds` (1–20, unique uuids) | none (`idempotencyKey`) |
@@ -354,6 +354,8 @@ Error codes: `invalid` field errors — `['toStage'] gate_required | illegal_tra
 ### Rounds
 
 A round opens only on an open project (`projectId: project_not_open`), at most one round per project is `open` (partial unique index `validation_round_open_project_uq` → `projectId: open_round_exists`), `seq` is 1..n per project without gaps (allocated as `max + 1` under the project row lock, `FOR UPDATE`; the same lock orders event `seq`), `stage` is the project's stage at open. `owner_model_id`, `owner_software_id`, `sample_set`, `sample_manifest_digest`, `spec_pin`, `project_id`, `seq`, `stage` and `note` are immutable from insert (guard `log_lifecycle.round_guard` + no column grant); there is no sample-edit action. Only `status open→closed` (+ `closed_at/by`, `updated_*`, `row_version + 1`) may change; closed is final (`roundClose` on a closed round: `id: illegal_transition`).
+
+`roundOpen.expectedStage` accepts a project stage from `registered|kickoff|alpha|beta|completed|cancelled`. An invalid value returns `expectedStage: malformed`. The server compares it against the visible project under the project row lock, before inspecting or linking staged logs or inserting a Round. A mismatch returns `invalid` with `expectedStage: project_stage_changed`. The registration wizard sends `kickoff` and links to the existing workspace on refusal. Ordinary workspace uploads omit the field and open at the current stage of an open project.
 
 **Spec pin (server-computed).** At open the server asks log-knowledge `getEffectiveSpecPin(model, softwareId|null)`: `null` when the model has no published revision, else `{ revisionId, changeSetDigest }` where `changeSetDigest` = SHA-256 hex of `canonicalJson` (sorted keys) of the applicable change list in apply order `(start release order, created_at, id)`, each change as `{ id, targetKind, targetKey, changeKind, change }` (`change` = `change_json`); `[]` when the project has no `softwareId` or no change applies. The pin lives with log-knowledge's effective spec; log-lifecycle only stores it.
 
@@ -672,7 +674,7 @@ Inspect and open judge the Round budget from the stored entry counts, compressed
 
 | Action | `input` | Concurrency |
 | --- | --- | --- |
-| `logLifecycle.roundOpen` (extended) | `projectId`, exactly one of `sampleSet` or `logUploads` (`{ attachmentIds: uuid[] }`, 1–1000), `note?` | none (`idempotencyKey`) |
+| `logLifecycle.roundOpen` (extended) | `projectId`, exactly one of `sampleSet` or `logUploads` (`{ attachmentIds: uuid[] }`, 1–1000), `note?`, `expectedStage?` | none (`idempotencyKey`) |
 | `logLifecycle.roundLogFileDelete` (session with `console:access`) | `attachmentId`, `reason` (1–500) | none |
 
 With `logUploads` the dispatcher checks replay under the idempotency lock before the handler reads project or attachment rows. The server locks the visible project and checks its stage, locks the caller’s Workspace attachments by ascending UUID, and checks staging eligibility and batch totals from the stored metadata. It builds `sample_set` server-side (`fileRef` = `attachmentId#entryName`, `sha256` = entry `contentSha256`, `sourceOwner` = `platform-attachment`, order = name order of all entries across the uploads), writes the `round_log_file` rows and links the attachments with parent kind `validation_round_log` in one transaction with the existing `lifecycle.round.opened` audit and a `round_logs_opened` development event. Staging expiry uses the database wall clock after the attachment lock wait. The replay receipt commits in the same transaction. The `round_logs_opened` event records `{ roundId, roundSeq, fileCount }` and the [rollback visibility field](#history-and-sequence-allocation). The project history applies immutable Round visibility before paging or counting these events. One refused upload refuses the whole call and opens nothing. Existing Round rules apply unchanged (`projectId: project_not_open | open_round_exists | not_found`, immutable `sample_set`). Sending both `sampleSet` and `logUploads`, or neither, is `malformed`.

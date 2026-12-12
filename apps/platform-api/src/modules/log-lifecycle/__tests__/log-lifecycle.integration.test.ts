@@ -360,7 +360,7 @@ describe.skipIf(!runIntegration)('log lifecycle (#1444 c)', () => {
 
     it('stamps the first Round at kickoff and keeps its alpha Gate available', async () => {
       const project = await makeProject({ kickoff: { reason: '등록 시작' } }, developerGranted);
-      const opened = await openRound(project.id, {}, developerGranted);
+      const opened = await openRound(project.id, { expectedStage: 'kickoff' }, developerGranted);
       expect(opened.outcome, JSON.stringify(opened)).toBe('ok');
       const round = await read('roundDetail', { roundId: opened.data.roundId });
       expect(round.data).toMatchObject({ stage: 'kickoff', gateAvailability: { targetStage: 'alpha', reasons: [] } });

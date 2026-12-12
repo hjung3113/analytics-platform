@@ -155,7 +155,7 @@ export const samples: Record<string, readonly Sample[]> = {
     ['projectReopen', { id: a, reason: note }, {}, [['lifecycle.project', a]]],
     ['projectUpdate', { ownerActorId: c, targetDate: '2026-01-01', id: a, softwareId: b }, {}, [['lifecycle.project', a], ['knowledge.software', b]],
       { 'input.ownerActorId': 'Workspace Actor assigned as Project owner.' }],
-    ['roundOpen', { sampleSet, logUploads: [], note, projectId: a }, { roundId: b }, [['lifecycle.project', a], ['lifecycle.round', b]]],
+    ['roundOpen', { sampleSet, logUploads: [], note, projectId: a, expectedStage: 'kickoff' }, { roundId: b }, [['lifecycle.project', a], ['lifecycle.round', b]]],
     ['roundLogFileDelete', { attachmentId: a, reason: note }, { attachmentId: a, eventId: c }, [['lifecycle.roundLogArchive', a]]],
     ['roundLogFileDelete', { attachmentId: a, reason: note }, { attachmentId: b, eventId: c },
       [['lifecycle.roundLogArchive', a], ['lifecycle.roundLogArchive', b]]],

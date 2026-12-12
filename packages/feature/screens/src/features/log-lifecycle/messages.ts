@@ -220,6 +220,8 @@ export const workspaceText = {
   reviewPermission: { ko: '검수 항목을 결정할 권한이 없습니다.', en: 'You do not have permission to decide review items.' },
   projectClosed: { ko: '완료되거나 취소된 개발 건은 차수를 열 수 없습니다.', en: 'Completed or cancelled projects cannot open a Round.' },
   kickoff: { ko: '착수 시작', en: 'Start kickoff' },
+  kickoffPending: { ko: '착수 중…', en: 'Starting kickoff…' },
+  kickoffSuccess: { ko: '개발 건을 착수했습니다.', en: 'The project has entered kickoff.' },
   kickoffReason: { ko: '등록 시작', en: 'Registration start' },
   kickoffOpenRound: (seq: number): HostText => ({
     ko: `${seq}차가 등록 단계로 열려 있습니다. Gate 결정으로 착수에 진입하세요.`,

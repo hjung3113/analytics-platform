@@ -76,7 +76,7 @@ export function useRegistrationStart() {
             break;
           case 'open':
             if (!logs.length) { onSuccess(cursor.projectId); return; }
-            result = await (retry?.() ?? open.run({ projectId: cursor.projectId, logUploads: { attachmentIds: logs } }));
+            result = await (retry?.() ?? open.run({ projectId: cursor.projectId, expectedStage: 'kickoff', logUploads: { attachmentIds: logs } }));
             break;
           case 'request':
             result = await (retry?.() ?? request.run({ roundId: cursor.roundId, priority: DEFAULT_PRIORITY }));

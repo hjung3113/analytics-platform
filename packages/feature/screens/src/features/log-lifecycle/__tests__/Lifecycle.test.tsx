@@ -1,7 +1,7 @@
-import { cleanup, fireEvent, render as renderBase, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render as renderBase, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { GateDecision, LifecycleApi, Model, RequestDetail, RuleResult, Presentation, Project, ReadState, RoundDetail, ScreenProps } from '../contracts';
+import type { GateDecision, LifecycleApi, Model, RequestDetail, RuleResult, Presentation, Project, ReadState, RoundDetail, ScreenProps, WriteResult } from '../contracts';
 import { StageBadge, StageStepper } from '../presentation';
 import { ModelsScreen } from '../ModelsScreen';
 import { ProjectScreen } from '../ProjectScreen';
@@ -176,6 +176,37 @@ describe('log lifecycle screens', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Start kickoff' }));
     expect(run).toHaveBeenCalledWith({ id: ID, toStage: 'kickoff', reason: 'Registration start' }, { expectedVersion: '7' });
   });
+  it('announces keyboard kickoff and focuses project management after the refreshed workspace returns', async () => {
+    let resolveWrite!: (result: WriteResult) => void;
+    run.mockReturnValueOnce(new Promise<WriteResult>(resolve => { resolveWrite = resolve; }));
+    const registered: Project = { ...project, stage: 'registered', openRound: null, version: '7' };
+    const kickoff: Project = { ...registered, stage: 'kickoff', version: '8' };
+    const navigate = vi.fn();
+    const workspace = (project: Project, pending = false, refreshing = false) => {
+      const viewProps = props({ roundWorkspace: { project, materials: { rows: [] }, rounds: [] } },
+        refreshing ? { status: 'loading', refreshing: true } : {});
+      viewProps.api.useAction = () => ({ pending, run });
+      return <MenuQueryHost navigate={navigate}><ProjectScreen {...viewProps} projectId={ID} /></MenuQueryHost>;
+    };
+    const view = renderBase(workspace(registered));
+    const start = screen.getByRole('button', { name: '착수 시작' });
+    start.focus();
+    await userEvent.setup().keyboard('{Enter}');
+    expect(run).toHaveBeenCalledWith({ id: ID, toStage: 'kickoff', reason: '등록 시작' }, { expectedVersion: '7' });
+    view.rerender(workspace(registered, true));
+    const status = screen.getByText('착수 중…');
+    expect(status).toHaveAttribute('role', 'status');
+    expect(start).toBeDisabled();
+
+    view.rerender(workspace(registered, true, true));
+    await act(async () => { resolveWrite({ outcome: 'ok', data: {}, fieldErrors: [], version: '8' }); });
+    view.rerender(workspace(kickoff));
+    expect(status).toHaveTextContent('개발 건을 착수했습니다.');
+    expect(status).toBeVisible();
+    expect(screen.queryByRole('button', { name: '착수 시작' })).toBeNull();
+    expect(screen.getByRole('button', { name: '개발 건 관리' })).toHaveFocus();
+  });
+
   it.each(['kickoff', 'alpha', 'beta', 'completed', 'cancelled'])('hides workspace kickoff when project stage is %s', stage => {
     const current: Project = { ...project, stage, openRound: null };
     render(<ProjectScreen {...props({ projectDetail: current, roundWorkspace: { project: current, materials: { rows: [] }, rounds: [] } })} projectId={ID} />);

@@ -47,11 +47,11 @@ function ScopeControls() {
 let restore: (() => void) | undefined;
 afterEach(() => { cleanup(); restore?.(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
-function mount({ key = modelId, project = true, round = true, refused = false, fail = -1, refusalIndex = 0, unknown = false, expired = false, workspace = false, startLogRefusal, existingProject = false, scoped = false, lang, beforeWrite, beforeInspection, refuseReducedLogs, createConflict, missingCreateReceipt }: {
+function mount({ key = modelId, project = true, round = true, refused = false, fail = -1, refusalIndex = 0, unknown = false, expired = false, workspace = false, startLogRefusal, existingProject = false, scoped = false, lang, beforeWrite, beforeInspection, refuseReducedLogs, createConflict, missingCreateReceipt, advanceBeforeOpen }: {
   key?: string; project?: boolean; round?: boolean; refused?: boolean | string; fail?: number; refusalIndex?: number; unknown?: boolean; expired?: boolean; workspace?: boolean; startLogRefusal?: string; existingProject?: boolean; scoped?: boolean;
   lang?: 'en'; beforeWrite?: (step: number) => Promise<void> | undefined;
   beforeInspection?: (attachmentIds: string[]) => Promise<void> | undefined;
-  refuseReducedLogs?: boolean; createConflict?: boolean; missingCreateReceipt?: boolean;
+  refuseReducedLogs?: boolean; createConflict?: boolean; missingCreateReceipt?: boolean; advanceBeforeOpen?: boolean;
 } = {}) {
   const storage = memoryStorage();
   if (lang) storage.setItem('platform:lang', lang);
@@ -137,6 +137,10 @@ function mount({ key = modelId, project = true, round = true, refused = false, f
         return saved(missingCreateReceipt ? null : { projectId, version: '2' });
       }
       if (step === 1) return saved({ attachmentIds: [modelId] });
+      if (step === 2 && advanceBeforeOpen) {
+        workspaceStage = 'alpha';
+        if ((action.input as Record<string, unknown>).expectedStage === 'kickoff') return invalid(['expectedStage'], 'project_stage_changed');
+      }
       if (step === 2 && startLogRefusal) return invalid(['logUploads', 'attachmentIds', '0'], startLogRefusal);
       if (step === 2) return saved({ roundId, seq: 1 });
       return saved({ requestId: modelId, version: '1' });
@@ -290,7 +294,7 @@ it('sends real adapter payloads for all four ordered writes and lands on the wor
   expect(actions.map(action => action.input)).toEqual([
     { modelId, kind: 'new', ownerActorId: ownerId, targetDate: null, softwareId: null, kickoff: { reason: '등록 시작' } },
     { projectId, attachmentIds: [modelId] },
-    { projectId, logUploads: { attachmentIds: logIds } },
+    { projectId, expectedStage: 'kickoff', logUploads: { attachmentIds: logIds } },
     { roundId, priority: 1 },
   ]);
 });
@@ -740,7 +744,7 @@ it.each([
   click('다시 시도');
   await waitFor(() => expect(location.pathname).toContain(projectId));
   const writes = actions.filter(action => action.action === steps[fail]);
-  const input = (attachmentIds: string[]) => logs ? { logUploads: { attachmentIds } } : { attachmentIds };
+  const input = (attachmentIds: string[]) => logs ? { expectedStage: 'kickoff', logUploads: { attachmentIds } } : { attachmentIds };
   expect(writes.map(action => action.input)).toEqual([
     { projectId, ...input(logIds.slice(0, 2)) },
     { projectId, ...input(logIds.slice(1, 2)) },
@@ -796,8 +800,8 @@ it('shows plain failure and the existing workspace link after a create conflict'
   const link = await screen.findByRole('link', { name: '작업 공간 열기' });
   expect(link).toHaveAttribute('href', expect.stringContaining(projectId));
   expect(button('다시 시도')).toBeDisabled();
-  const [task] = within(screen.getByRole('list', { name: '시작하면 할 일' })).getAllByRole('listitem');
-  expect(within(task!).getByText('실패')).toBeVisible();
+  const task = within(screen.getByRole('list', { name: '시작하면 할 일' })).getByRole('listitem');
+  expect(within(task).getByText('실패')).toBeVisible();
   expect(actions.map(action => action.action)).toEqual([steps[0]]);
 });
 
@@ -809,9 +813,21 @@ it('shows plain failure when an unknown outcome has no retry callback', async ()
   click('Register');
   await screen.findByRole('alert');
   expect(button('Try again')).toBeDisabled();
-  const [task] = within(screen.getByRole('list', { name: 'Tasks on start' })).getAllByRole('listitem');
-  expect(within(task!).getByText('Failed')).toBeVisible();
+  const task = within(screen.getByRole('list', { name: 'Tasks on start' })).getByRole('listitem');
+  expect(within(task).getByText('Failed')).toBeVisible();
   expect(actions.map(action => action.action)).toEqual([steps[0]]);
+});
+
+it('explains the stage change and links the workspace when the first Round is refused', async () => {
+  const { actions } = mount({ advanceBeforeOpen: true });
+  await review({ logs: true });
+  click('등록하고 자동 검증 시작');
+  expect(await screen.findByRole('alert')).toHaveTextContent('개발 단계가 바뀌었습니다');
+  const workspace = screen.getByRole('link', { name: '작업 공간 열기' });
+  expect(workspace).toHaveAttribute('href', expect.stringContaining(`/logDev/log-model-project/${projectId}`));
+  expect(button('다시 시도')).toBeDisabled();
+  expect(actions.map(action => action.action)).toEqual([steps[0], steps[2]]);
+  expect(actions[1]?.input).toMatchObject({ expectedStage: 'kickoff' });
 });
 
 it('creates at kickoff with the localized reason before opening the first round', async () => {

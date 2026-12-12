@@ -148,10 +148,34 @@ describe.skipIf(!appUrl || !migrateUrl || !workspace)('received Round logs over 
     }
   });
 
+  async function freshModel() {
+    return String((await sql('insert into knowledge.equipment_model (workspace_id,vendor_id,code,code_key,name,created_by,updated_by) values ($1,$2,$3,$3,$3,$4,$4) returning id', [workspace, vendorId, randomUUID(), actorId])).rows[0].id);
+  }
+
   async function freshProject() {
-    modelId = String((await sql('insert into knowledge.equipment_model (workspace_id,vendor_id,code,code_key,name,created_by,updated_by) values ($1,$2,$3,$3,$3,$4,$4) returning id', [workspace, vendorId, randomUUID(), actorId])).rows[0].id);
+    modelId = await freshModel();
     return project();
   }
+
+  it('refuses the wizard Round after an Alpha move and leaves the staged log available', async () => {
+    const created = await act('projectCreate', { modelId: await freshModel(), kind: 'new', ownerActorId: actorId, kickoff: { reason: 'Registration start' } });
+    expect(created).toMatchObject({ outcome: 'ok', data: { version: '2' } });
+    const { projectId, version } = created.data as { projectId: string; version: string };
+    projects.push(projectId);
+    const file = await stage('received.gz', gzipSync(log));
+    expect(await act('projectSetStage', { id: projectId, toStage: 'alpha', reason: 'Advance to Alpha' }, version)).toMatchObject({ outcome: 'ok' });
+
+    const key = randomUUID();
+    expect(await act('roundOpen', { projectId, expectedStage: 'kickoff', logUploads: { attachmentIds: [file] } }, undefined, key))
+      .toMatchObject({ outcome: 'invalid', fieldErrors: [{ path: ['expectedStage'], code: 'project_stage_changed' }] });
+    await expectNoOpen(projectId, [file], key);
+    expect(await read('roundLogInspect', { attachmentIds: [file] })).toMatchObject({ data: { rows: [{ ok: true }] } });
+
+    const ordinary = await open(projectId, file);
+    expect(ordinary.outcome).toBe('ok');
+    const { roundId } = ordinary.data as { roundId: string };
+    expect(await read('roundDetail', { roundId })).toMatchObject({ data: { stage: 'alpha' } });
+  });
 
   it('resolves only a pinned entry and returns the window from its cited physical line through HTTP', async () => {
     const projectId = await freshProject();

@@ -73,6 +73,7 @@ function Wizard({ model, draftKey, projectOwner, refreshModel }: {
     failure?.fieldErrors.some(field => field.code === 'open_project_exists') ||
     (state.status === 'idle' && openProject !== null)
   );
+  const stageChanged = cursor.next === 'open' && failure?.fieldErrors.some(field => field.code === 'project_stage_changed');
   const running = state.status === 'running';
   const locked = running || failure?.outcome === 'unknown';
   const activeWrites = registrationWrites.filter(({ id }) => id === 'create' || (id === 'attach' ? draft.documents.length : draft.logs.length));
@@ -86,7 +87,7 @@ function Wizard({ model, draftKey, projectOwner, refreshModel }: {
   const startLabel = failure ? text.retry : readyLabel;
   const stageIndex = steps.indexOf(stage);
   const showLogHint = stage === 'logs' && !draft.logs.length && !logs.blocked;
-  const startDisabled = !!reason || running || !!existing || (locked && !failure?.retry) || documents.blocked || logs.blocked;
+  const startDisabled = !!reason || running || !!existing || stageChanged || (locked && !failure?.retry) || documents.blocked || logs.blocked;
   const completedWrites = activeWrites.filter(write => registrationWrites.indexOf(write) < writeIndex).map(write => write.id);
 
   const validation = useValidatedSubmit<{ ownerActorId: string; softwareId: string; targetDate: string }>({
@@ -214,7 +215,9 @@ function Wizard({ model, draftKey, projectOwner, refreshModel }: {
           </div>
         </section>
         {fileErrors.length > 0 && <FileRefusals rows={fileErrors} label={batch.label} kind={attaching ? 'documents' : 'logs'} />}
-        {!existing && !fileErrors.length && <WriteError result={failure && { ...failure, fieldErrors: otherErrors }} />}
+        {stageChanged
+          ? <p role="alert" className="text-sm text-text-danger-label">{tx(text.stageChanged)}</p>
+          : !existing && !fileErrors.length && <WriteError result={failure && { ...failure, fieldErrors: otherErrors }} />}
         {failure && linkedProject && isUuid(linkedProject) && <p className="t-body">
           <PlatformLink className="text-accent-primary underline" href={workspace(linkedProject)}>{tx(text.workspace)}</PlatformLink>
           {' · '}{tx(text.continueInWorkspace)}

@@ -26,6 +26,7 @@ export const registrationText = {
   open: { ko: '첫 차수 열기', en: 'Open first round' },
   request: { ko: '자동 검증 요청', en: 'Request automated validation' },
   existing: { ko: '이미 진행 중인 개발 건이 있습니다', en: 'A development project is already in progress' },
+  stageChanged: { ko: '개발 단계가 바뀌었습니다. 작업 공간에서 현재 단계를 확인하세요.', en: 'The project stage changed. Check the current stage in the workspace.' },
   workspace: { ko: '작업 공간 열기', en: 'Open workspace' },
   continueInWorkspace: { ko: '작업 공간에서도 남은 단계를 이어갈 수 있습니다.', en: 'You can continue the remaining steps in the workspace.' },
   modelMissing: { ko: '이 모델을 열 수 없습니다.', en: 'Could not open this model.' },

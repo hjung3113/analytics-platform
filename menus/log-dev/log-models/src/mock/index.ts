@@ -28,6 +28,7 @@ const roundOf = (id: unknown) => rounds.find(r => r.id === id);
 const requestOf = (id: unknown) => requests.find(r => r.id === id);
 const engineProfiles = ['VF (synthetic)', 'Validator (synthetic)'];
 const defaultEngineProfile = 'VF (synthetic)';
+const projectStages = ['registered', 'kickoff', 'alpha', 'beta', 'completed', 'cancelled'];
 function refreshProject(p: Project, actor = 'synthetic', event?: Pick<typeof events[number], 'kind' | 'before' | 'reason'>) {
   p.version = String(Number(p.version) + 1);
   p.nextStages = p.stage === 'registered' ? ['kickoff', 'cancelled'] : p.stage === 'kickoff' ? ['alpha', 'cancelled'] : p.stage === 'alpha' ? ['beta', 'cancelled'] : p.stage === 'beta' ? ['cancelled'] : [];
@@ -255,7 +256,13 @@ export const logModelsActionsMock: readonly AnyMockAction[] = Object.entries(act
       if ([...reason].length > 2000) return [field('kickoff.reason', 'too_long')];
       if (!reason.trim()) return [field('kickoff.reason', 'required')];
     }
-    if (name === 'roundOpen' && (input.logUploads !== undefined || input.sampleSet === undefined)) return roundLogOpenErrors(input);
+    if (name === 'roundOpen') {
+      const errors = input.logUploads !== undefined || input.sampleSet === undefined ? roundLogOpenErrors(input) : [];
+      if (input.expectedStage !== undefined && (typeof input.expectedStage !== 'string' || !projectStages.includes(input.expectedStage))) {
+        return [field('expectedStage', 'malformed'), ...errors];
+      }
+      return errors;
+    }
     if (name === 'roundResultSend') return validateMockRoundResultSend(input);
     if (name === 'roundLogFileDelete') return validateMockRoundLogDelete(input);
     if (isProjectMaterialAction(name)) return validateProjectMaterialAction(name, input);
@@ -294,6 +301,7 @@ export const logModelsActionsMock: readonly AnyMockAction[] = Object.entries(act
     if (name === 'roundOpen') {
       const p = findMaterialProject(String(input.projectId).toLowerCase(), actor);
       if (!p) throw new MockActionInvalid([field('projectId', 'not_found')]);
+      if (input.expectedStage !== undefined && p.stage !== input.expectedStage) throw new MockActionInvalid([field('expectedStage', 'project_stage_changed')]);
       if (p.stage === 'cancelled' || p.stage === 'completed') throw new MockActionInvalid([field('projectId', 'project_not_open')]);
       const attachmentIds = ((input.logUploads as { attachmentIds: string[] } | undefined)?.attachmentIds ?? []).map(id => id.toLowerCase());
       const received = attachmentIds.length ? mockRoundLogContents(actor, attachmentIds) : undefined;
