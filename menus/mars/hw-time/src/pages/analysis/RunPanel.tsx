@@ -1,6 +1,6 @@
 import { SlidersHorizontal } from 'lucide-react';
 import { useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { AnalysisChart, AnalysisChartFrame, FilterLine, SegmentedRadio, SmallMultiplesGrid, type AnalysisChartFrameProps, type ScatterSpec, type SmallMultiplesGridProps } from '@ap/components';
+import { AnalysisChart, AnalysisChartFrame, FilterLine, SegmentedRadio, SmallMultiplesGrid, type AnalysisChartFrameProps, type AnalysisChartProps, type ScatterSpec, type SmallMultiplesGridProps } from '@ap/components';
 import type { ColumnFilter } from '@ap/contracts';
 import { useAnalysisSelectionOutput, useI18n, useMessages } from '@ap/kernel';
 import { Button, Popover, PopoverContent, PopoverTrigger, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, StatusBadge } from '@ap/ui';
@@ -39,11 +39,12 @@ function Setting<T extends string>({ label, value, options, onChange }: { label:
 }
 
 /** Keyed by query generation at the caller so display settings and filters stay local to one authorised population. */
-export function RunPanel({ kind, data, moduleId, motionId, motions, judgement, date, analysisSelectionOutput, equipmentSelectionOutput, selectionDisabled }: {
+export function RunPanel({ kind, data, moduleId, motionId, motions, judgement, date, analysisSelectionOutput, equipmentSelectionOutput, selectionDisabled, markSelection }: {
   kind: 'scatter' | 'trend'; data: HwTimeRuns; moduleId: string; motionId: string; motions: readonly string[]; judgement?: HtmJudgement; date?: string | null;
   analysisSelectionOutput?: AnalysisChartFrameProps['analysisSelectionOutput'];
   equipmentSelectionOutput?: NonNullable<SmallMultiplesGridProps['analysisSelectionOutput']>;
   selectionDisabled?: boolean;
+  markSelection?: AnalysisChartProps['markSelection'];
 }) {
   const m = useMessages(HW_TIME_OVERVIEW_MESSAGES);
   const n = useMessages(N);
@@ -154,7 +155,7 @@ export function RunPanel({ kind, data, moduleId, motionId, motions, judgement, d
     <p className="sr-only">{contextNote}</p>
     {!joinTrendHeader && !splitTrend && panelHeader}
     {kind === 'scatter' && <div className="flex min-h-0 flex-1 flex-col">
-        <div className="flex min-h-0 flex-1 flex-col"><AnalysisChart legendPlacement="bottom" toolsReveal="always" legendCaption={contextNote} description={contextNote} chartId="hw-overview-runs-scatter" emptyContent={emptyContent} title={m('distribution')} spec={scatter} unit={HW_TIME_UNIT[lang]} size="fill" /></div>
+        <div className="flex min-h-0 flex-1 flex-col"><AnalysisChart legendPlacement="bottom" toolsReveal="always" legendCaption={contextNote} description={contextNote} chartId="hw-overview-runs-scatter" emptyContent={emptyContent} title={m('distribution')} spec={scatter} unit={HW_TIME_UNIT[lang]} size="fill" markSelection={selectionDisabled && markSelection ? { keys: [], onChange: () => {} } : markSelection} /></div>
       </div>}
       {kind === 'trend' && (hasTrendDates || multiples) && <div className="flex min-h-0 flex-1 flex-col overflow-auto">
         {multiples && <div className="flex min-h-48 flex-1 flex-col">
