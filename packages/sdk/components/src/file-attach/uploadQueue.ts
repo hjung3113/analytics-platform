@@ -19,10 +19,11 @@ type Refusal = NonNullable<UploadFileResponse['capacity']>;
 export type UploadSettled = 'uploaded' | Refusal | undefined;
 type Entry = { id: string; send: () => Promise<UploadSettled>; fail: (reason: Refusal['reason']) => void };
 type Pause = { reason: Refusal['reason']; until: number };
+export type UploadPause = Pause & { seconds: number };
 type Options = {
   giveUpAfterMs?: number;
   compare?: (a: string, b: string) => number;
-  onPause?: (pause: (Pause & { seconds: number }) | null) => void;
+  onPause?: (pause: UploadPause | null) => void;
 };
 type State = Pick<Options, 'compare'> & {
   giveUpAfterMs: number;
