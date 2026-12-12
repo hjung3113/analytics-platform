@@ -88,6 +88,19 @@ function fillPanelView(instances: PanelInstance[]): PanelInstance[] {
 
 const emptyTrend: PanelInstance = { id: 'trend', source: { kind: 'declared', panel: 'trend' }, inputs: [], outputs: [] };
 
+it('shows the raw row’s applied date range even when a single heatmap day is selected', async () => {
+  const tableRow = { id: 'SYNTH1', equipmentId: 'SYNTH1', values: {}, total: 12 };
+  await renderOverview('&date=2026-09-22', request => request.endpoint === hwTime.tableRows.id
+    ? { ...answer(request), data: { rows: [tableRow], total: 1 } }
+    : answer(request), { realWorkspace: true });
+  const picker = within(await openPanelPicker());
+  fireEvent.click(picker.getByRole('button', { name: '원본 표' }));
+  const table = within(await screen.findByRole('table', { name: 'HW Time 동작시간 표' }));
+  expect(table.getByRole('columnheader', { name: '조회 날짜' })).toBeTruthy();
+  const row = within(await table.findByRole('row', { name: /SYNTH1/ }));
+  expect(row.getByRole('cell', { name: '2026-09-19 ~ 2026-09-26' })).toBeTruthy();
+});
+
 it('reserves room for a carried trend when adding a panel after drilling down (#2999 C1)', async () => {
   const publisher: PanelInstance = { id: 'held-source', source: { kind: 'declared', panel: 'moduleMotions' }, inputs: [],
     outputs: [{ key: MOTION_EQUIPMENT_KEY, dimension: EQUIPMENT_SELECTION_DIMENSION, shape: 'set' }] };

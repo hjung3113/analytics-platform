@@ -19,6 +19,7 @@
 `docs/contract/platform-ui-contract.md` §9 "설비관리" 그룹의 첫 화면. Management archetype(§12.3)을 그대로 쓴다.
 
 - 설비 마스터 목록 `/mars/equipment-master`(그룹의 대표 목적지): 검색·필터 + `PlatformDataTable`. 행의 [보기]로 상세 Drawer를 연다(`focus` page key).
+  - 기본 열 배치에서 설비 ID는 왼쪽에 고정하고 상태를 두 번째 데이터 열에 둔다. 사용자가 저장한 열 설정은 우선한다.
 - 상세 Drawer: 속성 · 유효구간 이력 · Audit 3탭(`tab`). 헤더의 [전체 화면]으로 이동한다.
 - 설비 상세 전체 화면 `/mars/equipment-detail/:equipmentId`(목록의 자식, 사이드바에 노출하지 않음): 같은 탭에 "관련 분석"이 더해지고 `returnTo`로 이전 화면에 복귀한다.
 - 다른 화면에서 `equipment_id` 딥링크로 들어오면 목록을 거치지 않고 바로 상세 전체 화면이 열린다.

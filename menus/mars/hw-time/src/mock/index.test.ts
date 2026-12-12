@@ -158,6 +158,24 @@ describe('HW Time level rows', () => {
 });
 
 describe('HW Time trends and table endpoints', () => {
+  it('returns every calendar day in a two-week query, excluding the end midnight', async () => {
+    const selection = ['ETCH0138'];
+    const result = await data<HwTimeTrendData>(hwTime.trend.id, { rowIds: selection }, {
+      from: '2026-09-12T00:00:00', to: '2026-09-26T00:00:00', selection,
+    });
+    expect(result.rows[0]?.points.map(point => point.at)).toEqual(
+      Array.from({ length: 14 }, (_, day) => `2026-09-${day + 12}`),
+    );
+  });
+
+  it('reports a size limit for a syntax-valid period that would generate years of daily points', async () => {
+    const selection = ['ETCH0138'];
+    const result = await query<HwTimeTrendData>(hwTime.trend.id, { rowIds: selection }, {
+      from: '2026-09-12T00:00:00', to: '2030-09-12T00:00:00', selection,
+    });
+    expect(result).toMatchObject({ outcome: 'too_large', data: null });
+  });
+
   it('applies equipment selection before paging and shares that population with level rows and export', async () => {
     const motionEquipment = ['PHOTO0105', 'PHOTO0111'];
     const page = await data<HwTimeTableData>(hwTime.tableRows.id, { motionEquipment, page: 1, pageSize: 1, sorting: [] });

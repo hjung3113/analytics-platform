@@ -6,6 +6,11 @@ import { HW_TIME_CONTEXT, hwTime, hwTimeOverview } from './endpoints';
 import { CHART_MARK_PAGE_KEYS } from './shared/chartMarkKeys';
 
 describe('manifest', () => {
+  it('declares everyday Korean and English search terms for operation time', () => {
+    expect(manifests.find(menu => menu.id === 'hw-time')?.keywords)
+      .toMatchObject({ ko: expect.arrayContaining(['가동', '동작시간']), en: expect.arrayContaining(['operation time']) });
+  });
+
   it('declares moduleMotions as the writer of the repeated equipment selection consumed by the raw table, and trend as the date range output', () => {
     const menu = manifests[0]!;
     expect(menu.pageKeys).toContain('motionEquipment');

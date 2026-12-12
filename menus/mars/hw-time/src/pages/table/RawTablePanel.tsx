@@ -10,7 +10,7 @@ import { panelDeclarations } from '../analysis/panelDeclaration';
  */
 import { ChevronRight, Inbox, PanelRight } from 'lucide-react';
 import { useCallback, useMemo, useState } from 'react';
-import { useI18n, useMenuFetch, usePlatform, type PageProps } from '@ap/kernel';
+import { useI18n, useMenuFetch, usePlatform, useQueryContext, type PageProps } from '@ap/kernel';
 import {
   LoadingBlock, encodeTableSort, PageKeyWarning, PlatformDataTable, QueryView, RowAction, StateMessage, TableUrlWarning, useTableUrlState, type PlatformColumn, type TableUrlState,
 } from '@ap/components';
@@ -30,7 +30,7 @@ import { TableRowDetailDrawer, TableRowMissing } from './TableRowDetailDrawer';
 import {
   auxiliaryText, columnSizeOf, drillParams, exportFilterSummary, exportNumber, exportParams, levelOf, levelRowsOf, seriesColumnId, sortFields, unitOf, valueText, type TableLevel,
 } from './tableData';
-import { isAnswered } from '@ap/contracts';
+import { isAnswered, periodDates } from '@ap/contracts';
 
 const NO_ROWS: HwTimeRow[] = [];
 
@@ -104,6 +104,8 @@ export default function RawTablePanel({ linked = false, equipment, highlightedRo
   const m = useMessages(HW_TIME_MESSAGES);
   const { lang } = useI18n();
   const { pageParam, setPage } = usePlatform();
+  const { start, end } = periodDates(useQueryContext());
+  const dates = start === end ? start : `${start} ~ ${end}`;
   const filter = useHwTimeFilterContext();
   const module = linked ? null : pageParam('drillModule');
   const motion = linked ? null : pageParam('drillMotion');
@@ -173,7 +175,13 @@ export default function RawTablePanel({ linked = false, equipment, highlightedRo
     setPage({ moduleType: typeId, drillMotion: motion, drillModule: motion ? value : null, row: null, trend: null, focus: null,
       [MOTION_BASIS_KEY]: motion && typeId === pageParam('moduleType') ? pageParam(MOTION_BASIS_KEY) : null });
   }, [filter, pageParam, responseType, setPage]);
-  const columns = useRawTableColumns(level, motion, activeSeries, { projected: checkedSeries !== undefined, enter: filter?.moduleType || responseType ? enter : undefined });
+  const rawColumns = useRawTableColumns(level, motion, activeSeries, { projected: checkedSeries !== undefined, enter: filter?.moduleType || responseType ? enter : undefined });
+  const columns = useMemo<PlatformColumn<HwTimeTableRow>[]>(() => [
+    ...rawColumns.slice(0, 1),
+    // Series column IDs are sortable keys. The hyphen keeps this display-only ID outside their namespace.
+    { id: 'query-dates', header: m('tablePageQueryDates'), size: 200, sortable: false, value: () => dates },
+    ...rawColumns.slice(1),
+  ], [rawColumns, m, dates]);
 
   const megRows = listed.length - dataRows.length;
   const rowCount = megRows > 0 ? (m('tablePageSubItemRowsMegRows', { length: String(dataRows.length), megRows: String(megRows) }))
