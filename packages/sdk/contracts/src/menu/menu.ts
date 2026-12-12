@@ -215,6 +215,8 @@ export type MenuMeta = {
   keywords?: { ko?: readonly string[]; en?: readonly string[] };
   /** Detail/destination routes are reachable through Context Links, not the sidebar. */
   navHidden?: boolean;
+  /** Omit the menu from regular sidebar sections while keeping search, favorites and recent visits. */
+  sidebarHidden?: boolean;
   /**
    * Sub-items drawn under this menu's sidebar row (expanded sidebar only; 06 §8, ADR-0081). Each view links to this menu with its `page` preset.
    * Each preset has at least one key; keys must be declared `pageKeys`, not a carry-set page key (those follow the current screen) and not `focus`; ids are unique

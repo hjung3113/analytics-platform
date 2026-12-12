@@ -3,6 +3,7 @@ import type { SpaceDef } from '@ap/contracts';
 import type { GroupDef, MenuEntry, UndeclaredMenu } from '@ap/kernel';
 import { useHostPlatform } from '@ap/kernel/host';
 import { ShellBoundary } from './ShellBoundary';
+import { isSidebarMenu } from './sidebarVisibility';
 
 // Operator-only diagnostics (#1846, #2201): a menu no server declaration grants to anyone is not in `visibleMenus`; the app's `undeclaredMenus` list
 // draws it greyed where it would be, and a section or space whose menus are ALL such is drawn greyed too (06 §7, operator exception).
@@ -35,12 +36,12 @@ export function UndeclaredBoundary({ children }: { children: UndeclaredRender })
 }
 
 export type UndeclaredEntry = { menu: MenuEntry; undeclaredPermission: string };
-/** The listed menus of one group that the actor cannot see; a listed menu the actor can actually see, a detail screen (`navHidden`) and an unknown id never count. */
+/** The listed menus of one group that the actor cannot see; a listed menu the actor can actually see, a menu hidden from the sidebar and an unknown id never count. */
 function undeclaredIn(groupId: string, undeclared: readonly UndeclaredMenu[], menus: readonly MenuEntry[], shown: ReadonlySet<string>): UndeclaredEntry[] {
   const found: UndeclaredEntry[] = [];
   for (const { menuId, permission } of undeclared) {
     const menu = menus.find(m => m.id === menuId);
-    if (menu !== undefined && menu.group === groupId && !menu.navHidden && !shown.has(menu.id)) found.push({ menu, undeclaredPermission: permission });
+    if (menu !== undefined && menu.group === groupId && isSidebarMenu(menu) && !shown.has(menu.id)) found.push({ menu, undeclaredPermission: permission });
   }
   return found;
 }
@@ -61,7 +62,7 @@ export type UndeclaredSection = { group: GroupDef; permissions: string };
 /** Groups of `spaceId` with no visible menu and at least one undeclared one, in Registry order (the rail's dimmed section buttons). */
 export function undeclaredOnlySections(spaceId: string, groups: readonly GroupDef[], menus: readonly MenuEntry[], visibleMenus: readonly MenuEntry[], undeclared: readonly UndeclaredMenu[]): UndeclaredSection[] {
   if (undeclared.length === 0) return [];
-  return groups.filter(group => group.space === spaceId && !visibleMenus.some(menu => !menu.navHidden && menu.group === group.id)).flatMap(group => {
+  return groups.filter(group => group.space === spaceId && !visibleMenus.some(menu => isSidebarMenu(menu) && menu.group === group.id)).flatMap(group => {
     const found = undeclaredIn(group.id, undeclared, menus, new Set());
     return found.length === 0 ? [] : [{ group, permissions: permissionsOf(found) }];
   });
@@ -73,7 +74,7 @@ export function undeclaredOnlySpaces(spaces: readonly SpaceDef[], accessible: re
   if (undeclared.length === 0) return [];
   return spaces.filter(space => !accessible.some(open => open.id === space.id)).flatMap(space => {
     const own = groups.filter(group => group.space === space.id);
-    if (own.some(group => visibleMenus.some(menu => !menu.navHidden && menu.group === group.id))) return [];
+    if (own.some(group => visibleMenus.some(menu => isSidebarMenu(menu) && menu.group === group.id))) return [];
     const found = own.flatMap(group => undeclaredIn(group.id, undeclared, menus, new Set()));
     return found.length === 0 ? [] : [{ space, permissions: permissionsOf(found) }];
   });

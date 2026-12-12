@@ -40,6 +40,8 @@ Registry는 `navTree`와 `navHidden`의 병존, `navViews`의 병존(빈 배열 
 
 화면(`component` 또는 `moduleScreen`) 없이 manifest만 등록한 메뉴도 허용한다. 사이드바와 명령 팔레트에 「예정」으로 표시하며, `navHidden: true`를 함께 선언하면 사이드바·명령 팔레트·즐겨찾기에서 숨기고 직접 주소로만 연다. 직접 주소에서는 준비 중인 메뉴를 `Panel`에 이름 붙이고, 같은 그룹 또는 공간에서 권한상 열 수 있는 구현 화면을 「지금 쓸 수 있는 화면」으로 안내한다. 링크가 성립하는 공개 정적 경로만 표시한다.
 
+**사이드바 행 숨김:** `sidebarHidden: true`는 일반 사이드바 행과 레일 그룹 진입 후보에서만 뺀다. 검색·즐겨찾기·최근 방문은 기존 판정을 따른다.
+
 **팔레트 검색 선언:** 메뉴의 선택적 `searchAliases: readonly string[]`는 이름과 기존 검색어에 매칭 후보를 더한다. `paletteDescription: Text`는 검색 결과 이름 아래, 전체 경로 위에 한 줄 설명을 제공한다. 생략하면 기존 검색과 설명 없는 행을 유지한다. Registry의 메뉴 가시성·권한·공간 진입 판정은 그대로다.
 
 **조회 실행 선언(Decided, [ADR-0061](../../adr/0061-query-draft-applied-address-and-required-gate.md)):** Registry는 `pageType: 'analysis'`의 생략된 조회 모드를 `apply`로, 다른 페이지 유형의 생략된 모드를 live로 해석한다([ADR-0170](../../adr/0170-analysis-apply-and-saved-view-defaults.md)). `query: { mode: 'live' }`로 일괄 적용을 명시적으로 끌 수 있으며, live 선언에는 Apply 전용 필드(`autoApplyDefault`·`applyPeriodOnLegacyEntry`·`required`)를 둘 수 없다. Apply 선언은 `autoApplyDefault`와 `required.context`·`required.anyContext`·`required.page`로 첫 진입 및 필수값을 설정한다. `required.context`는 모든 키, `required.anyContext`는 하나 이상의 키가 있어야 한다. `anyContext`는 비어 있지 않고 중복 없는 목록이며 `time`이나 `required.context`의 키를 포함할 수 없다. Apply는 time capability가 apply여야 하며 필수 Context는 메뉴가 apply하는 알려진 키, 필수 page는 `pageKeys`와 비어 있지 않은 ko/en label이어야 한다. Scope는 `requiresScope`로 선언한다. 엔드포인트의 선택적 `requiredContext`와 `requiredAnyContext`도 그 엔드포인트가 apply하는 키만 받는다. Apply 메뉴와 엔드포인트가 함께 apply하는 키의 명시적 required 선언은 일치해야 한다(등록 검증). 메뉴의 `anyContext`를 모두 적용하는 엔드포인트는 같은 키 집합을 `requiredAnyContext`에 선언한다.
