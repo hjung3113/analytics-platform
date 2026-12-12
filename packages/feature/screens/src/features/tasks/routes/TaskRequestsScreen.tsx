@@ -330,7 +330,6 @@ export function TaskRequestsScreen({ autoSelect, renderDetail, titleInHeader, re
               buildTaskRequestPanelParts({
                 item: panelItem,
                 names: retainedPanel?.names ?? queue.names,
-                eligibleActors,
                 currentActorId: queue.currentActorId,
                 currentRole: queue.currentRole,
                 // #2530: decisions only for a row of the shown list. The post-decision handoff keeps its own item.

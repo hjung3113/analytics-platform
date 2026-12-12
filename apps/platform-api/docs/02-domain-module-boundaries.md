@@ -474,6 +474,8 @@ and personal Results/creation contracts.
 Task Request and Task share the Task-owned `tasks/responsibility.ts` destination resolver.
 It consumes `managed-systems/index.ts` locked defaults/diagnostics, Auth's public Actor lock,
 Finding's public authorization and `analytics-areas/index.ts` locked owner-team input.
+The scoped Auth actor list uses an injected Task reader to check conversion
+authority and evaluate the same assignment rule with a batched Permission snapshot.
 Core's `core/responsibility-read-projections.ts` exports `findResponsibilityTeam` for transaction-aware
 same-workspace active-team input; destinations retain eligibility and all assignment writes.
 The Analytics Area lock preserves its prior signature and adds `owner_team_id` for both
@@ -482,9 +484,10 @@ source workers. Cluster has no direct Area and no member-derived rule.
 ### Managed System preview parent projection (#1099)
 
 `managed-systems/index.ts` exports `readManagedSystemState(db, workspaceId, id)`:
-non-locking ID/archive state within the workspace, solely for draft-preview parent
-validation. It grants no candidate read permission; VOC resolves scope via
-`actorReadScope` and uses `similarVocVisibilityPredicate` for every candidate read.
+non-locking ID/archive state within the workspace, for draft-preview parent
+validation and Task assignee candidate target lookup. It grants no candidate
+read permission; VOC resolves scope via `actorReadScope` and uses
+`similarVocVisibilityPredicate` for every candidate read.
 
 ### Finding execution projection after generic detach (#1174a)
 

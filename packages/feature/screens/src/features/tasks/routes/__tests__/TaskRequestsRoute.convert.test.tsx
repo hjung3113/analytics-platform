@@ -14,20 +14,31 @@ import {
   convertTaskRequestRequestSchema,
   taskPrioritySchema,
 } from '@ap/feature-shared';
-import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
+import { focusManager, QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import type * as React from 'react';
 import { useLayoutEffect, useSyncExternalStore } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 async function chooseOption(label: string, optionName: string): Promise<void> {
-  fireEvent.click(screen.getByRole('combobox', { name: label }));
+  fireEvent.click(await screen.findByRole('combobox', { name: label }));
   fireEvent.click(await screen.findByRole('option', { name: optionName }));
 }
 
 async function readOptions(label: string): Promise<HTMLElement[]> {
-  fireEvent.click(screen.getByRole('combobox', { name: label }));
+  fireEvent.click(await screen.findByRole('combobox', { name: label }));
   return screen.findAllByRole('option');
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason: unknown) => void;
+  const promise = new Promise<T>((done, fail) => {
+    resolve = done;
+    reject = fail;
+  });
+  return { promise, resolve, reject };
 }
 
 const api = vi.hoisted(() => ({
@@ -35,7 +46,7 @@ const api = vi.hoisted(() => ({
   convertTaskRequest: vi.fn(),
   fetchAnalyticsAreas: vi.fn(),
   useFindingDetail: vi.fn(),
-  // Options the conversion pickers read through useWorkspaceActors.
+  // Workspace directory fixtures, also used by scoped responses unless overridden.
   workspaceActors: [] as Array<{
     id: string;
     display_name: string;
@@ -185,9 +196,7 @@ vi.mock('../../../../lib/api/registry-reads', async (importOriginal) => ({
     items: [{ id: taskRequest.primary_managed_system_id, name: 'Billing Ops' }],
   })),
 }));
-// The conversion pickers and the reviewer filter read their candidate actors
-// through useWorkspaceActors; mocking it keeps the suite's "no API mutation"
-// assertions free of candidate reads.
+// The reviewer filter still reads the workspace directory.
 vi.mock('../../../../lib/cross-system/useWorkspaceActors', () => ({
   useWorkspaceActors: () => ({ actors: api.workspaceActors }),
 }));
@@ -232,6 +241,17 @@ vi.mock('../../../../lib/api/tasks', async (importOriginal) => ({
     barrel.linkExistingTask(...args),
   listTasks: (...args: Parameters<typeof barrel.listTasks>) => barrel.listTasks(...args),
 }));
+const candidateRead = vi.hoisted(() => vi.fn());
+vi.mock('../../../../lib/api/client', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../../../lib/api/client')>();
+  return {
+    ...actual,
+    apiRequest: (...args: Parameters<typeof actual.apiRequest>) =>
+      args[1].startsWith('/actors?workspace=current&taskAssigneeManagedSystemId=')
+        ? candidateRead(...args)
+        : actual.apiRequest(...args),
+  };
+});
 vi.mock('../../../../lib/api/actors', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../../lib/api/actors')>()),
   resolveActors: (...args: Parameters<typeof barrel.resolveActors>) =>
@@ -275,6 +295,8 @@ beforeEach(() => {
     isError: false,
   });
   api.workspaceActors = [];
+  candidateRead.mockReset();
+  candidateRead.mockImplementation(async () => ({ data: { actors: api.workspaceActors } }));
   vi.mocked(listMilestones).mockReset();
   toast.success.mockReset();
   vi.mocked(listMilestones).mockImplementation(async (options) => ({
@@ -412,6 +434,13 @@ describe('TaskRequestsRoute conversion priority labels', () => {
 
   it('#1159 UX-2 names the cause beside the actor picker when the server rejects the assignee as ineligible for the 시스템', async () => {
     const id = '60000000-0000-0000-0000-000000000006';
+    const eligibleActor = {
+      id: '70000000-0000-0000-0000-000000000007',
+      display_name: '다른 개발자',
+      email: 'eligible@example.test',
+      role_level: 'developer' as const,
+      actor_type: 'internal_member' as const,
+    };
     api.workspaceActors = [
       {
         id,
@@ -420,6 +449,7 @@ describe('TaskRequestsRoute conversion priority labels', () => {
         role_level: 'developer',
         actor_type: 'internal_member',
       },
+      eligibleActor,
     ];
     api.convertTaskRequest.mockReset();
     api.convertTaskRequest.mockRejectedValueOnce(
@@ -429,16 +459,40 @@ describe('TaskRequestsRoute conversion priority labels', () => {
         detail: { fields: [{ path: ['assignee_actor_id'], code: 'ineligible_actor' }] },
       }),
     );
+    api.convertTaskRequest.mockResolvedValueOnce({ id: 'task-7', display_id: 'TASK-7' });
     await openConvertForm();
     await chooseOption('담당자', '사용자 지정');
     await chooseOption('담당 사용자', '담당 개발자');
-    fireEvent.click(screen.getByTestId('task-request-convert-submit'));
+    const refresh = deferred<{ data: { actors: typeof api.workspaceActors } }>();
+    candidateRead.mockReturnValueOnce(refresh.promise);
+    const submit = screen.getByTestId('task-request-convert-submit');
+    fireEvent.click(submit);
     const reason = await screen.findByTestId('task-request-convert-assignee-error');
     expect(reason).toHaveTextContent(RESPONSIBILITY_COPY.ineligibleForSystem);
     expect(reason).toHaveAttribute('role', 'alert');
-    // Picking another assignee clears the reason.
-    await chooseOption('담당자', '자동 배정');
+    expect(candidateRead).toHaveBeenCalledTimes(2);
+    expect(screen.getByRole('combobox', { name: '담당 사용자' })).toHaveAttribute('aria-disabled', 'true');
+    await act(async () => refresh.resolve({ data: { actors: [eligibleActor] } }));
+
+    const picker = await screen.findByRole('combobox', { name: '담당 사용자' });
+    expect(submit).toBeDisabled();
+    const form = submit.closest('form');
+    if (!form) throw new Error('Expected the conversion form.');
+    await act(async () => { fireEvent.submit(form); });
+    expect(api.convertTaskRequest).toHaveBeenCalledTimes(1);
+    fireEvent.click(picker);
+    expect(screen.queryByRole('option', { name: '담당 개발자' })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('option', { name: eligibleActor.display_name }));
     expect(screen.queryByTestId('task-request-convert-assignee-error')).not.toBeInTheDocument();
+    expect(submit).toBeEnabled();
+    fireEvent.click(submit);
+    await waitFor(() => {
+      expect(api.convertTaskRequest).toHaveBeenLastCalledWith(
+        taskRequest.id,
+        expect.objectContaining({ assignee_actor_id: eligibleActor.id }),
+        expect.any(String),
+      );
+    });
   });
 
   it('#1159 ignores an ineligible-assignee rejection that settles after the assignee changed', async () => {
@@ -467,6 +521,10 @@ describe('TaskRequestsRoute conversion priority labels', () => {
     fireEvent.click(screen.getByTestId('task-request-convert-submit'));
     await waitFor(() => expect(api.convertTaskRequest).toHaveBeenCalled());
     await chooseOption('담당 사용자', '다른 개발자');
+    const picker = screen.getByRole('combobox', { name: '담당 사용자' });
+    picker.focus();
+    const refresh = deferred<{ data: { actors: typeof api.workspaceActors } }>();
+    candidateRead.mockReturnValueOnce(refresh.promise);
     await act(async () => {
       reject(
         new ApiError(422, {
@@ -476,6 +534,65 @@ describe('TaskRequestsRoute conversion priority labels', () => {
         }),
       );
     });
+    expect(await screen.findByText('담당자 후보를 불러오는 중…', { selector: 'output' })).toBeInTheDocument();
+    expect(picker).toHaveFocus();
+    expect(picker).toHaveAttribute('aria-disabled', 'true');
+    expect(picker).not.toHaveTextContent('다른 개발자');
+    const submit = screen.getByTestId('task-request-convert-submit');
+    expect(submit).toBeDisabled();
+    expect(screen.queryByTestId('task-request-convert-assignee-error')).not.toBeInTheDocument();
+    await act(async () => refresh.resolve({ data: { actors: api.workspaceActors.slice(1) } }));
+    await waitFor(() => expect(submit).toBeEnabled());
+    expect(picker).toHaveFocus();
+    expect(picker).toHaveTextContent('다른 개발자');
+  });
+
+  it('refreshes the submitted Managed System when a late rejection arrives after the target changed', async () => {
+    const actor = {
+      id: '60000000-0000-0000-0000-000000000006',
+      display_name: '담당 개발자',
+      email: 'developer@example.test',
+      role_level: 'developer' as const,
+      actor_type: 'internal_member' as const,
+    };
+    const pathFor = (id: string) => `/actors?workspace=current&taskAssigneeManagedSystemId=${id}`;
+    const submittedPath = pathFor(taskRequest.primary_managed_system_id);
+    const currentPath = pathFor(milestoneOtherSystemId);
+    api.workspaceActors = [actor];
+    const mutation = deferred<never>();
+    api.convertTaskRequest.mockReset().mockReturnValueOnce(mutation.promise);
+    const { queryClient } = await openConvertFormReturnsClient();
+    await chooseOption('담당자', '사용자 지정');
+    await chooseOption('담당 사용자', actor.display_name);
+    fireEvent.click(screen.getByTestId('task-request-convert-submit'));
+    await waitFor(() => expect(api.convertTaskRequest).toHaveBeenCalledTimes(1));
+
+    const updatedRequest = { ...taskRequest, primary_managed_system_id: milestoneOtherSystemId };
+    act(() => {
+      queryClient.setQueryData(['task-requests', undefined, 'pages', 'approved'], {
+        pages: [taskRequestPage([updatedRequest], { status: 'approved' })],
+        pageParams: [undefined],
+      });
+    });
+    await waitFor(() => {
+      expect(candidateRead.mock.calls.map(([, path]) => path)).toEqual([submittedPath, currentPath]);
+      expect(screen.getByRole('combobox', { name: '담당 사용자' })).toHaveTextContent(actor.display_name);
+    });
+    candidateRead.mockResolvedValueOnce({ data: { actors: [] } });
+    await act(async () => {
+      mutation.reject(new ApiError(422, {
+        code: 'validation.failed',
+        message: 'invalid responsibility',
+        detail: { fields: [{ path: ['assignee_actor_id'], code: 'ineligible_actor' }] },
+      }));
+    });
+
+    await waitFor(() => {
+      expect(candidateRead.mock.calls.map(([, path]) => path)).toEqual([
+        submittedPath, currentPath, submittedPath,
+      ]);
+    });
+    expect(screen.getByRole('combobox', { name: '담당 사용자' })).toHaveTextContent(actor.display_name);
     expect(screen.queryByTestId('task-request-convert-assignee-error')).not.toBeInTheDocument();
   });
 
@@ -1107,14 +1224,16 @@ it('names a default team candidate absent from every queue row', async () => {
   }
 });
 
-it('filters user-level and system audit actors out of the conversion assignee picker', async () => {
+it('uses the scoped response instead of the workspace directory for conversion assignees', async () => {
   api.workspaceActors = [
     { id: '60000000-0000-4000-8000-000000000011', display_name: '운영 관리자', email: 'admin@example.test', role_level: 'admin', actor_type: 'internal_member' },
     { id: '60000000-0000-4000-8000-000000000012', display_name: '담당 개발자', email: 'dev@example.test', role_level: 'developer', actor_type: 'internal_member' },
     { id: '60000000-0000-4000-8000-000000000013', display_name: '일반 사용자', email: 'user@example.test', role_level: 'user', actor_type: 'internal_member' },
     { id: '60000000-0000-4000-8000-000000000014', display_name: '시스템 감사 계정', email: 'system@platform.local', role_level: 'admin', actor_type: 'internal_member' },
     { id: '60000000-0000-4000-8000-000000000015', display_name: '배치 시스템', email: 'batch@example.test', role_level: 'admin', actor_type: 'system' },
+    { id: '60000000-0000-4000-8000-000000000016', display_name: '다른 시스템 개발자', email: 'other@example.test', role_level: 'developer', actor_type: 'internal_member' },
   ];
+  candidateRead.mockResolvedValue({ data: { actors: api.workspaceActors.slice(0, 2) } });
   await openConvertForm();
   await chooseOption('담당자', '사용자 지정');
   const options = (await readOptions('담당 사용자')).map((option) => option.textContent?.trim());
@@ -1132,11 +1251,8 @@ it('blocks conversion when a selected assignee drops out of the assignable list 
   await chooseOption('담당자', '사용자 지정');
   await chooseOption('담당 사용자', '담당 개발자');
 
-  // Refresh demotes the selected actor out of the assignable list.
-  api.workspaceActors = [
-    { id: adminId, display_name: '운영 관리자', email: 'admin@example.test', role_level: 'admin', actor_type: 'internal_member' },
-    { id: devId, display_name: '담당 개발자', email: 'dev@example.test', role_level: 'user', actor_type: 'internal_member' },
-  ];
+  // The target system's refreshed candidate response omits the selected developer.
+  candidateRead.mockResolvedValue({ data: { actors: api.workspaceActors.filter((actor) => actor.id !== devId) } });
   await queryClient.invalidateQueries();
 
   const submitBtn = screen.getByTestId('task-request-convert-submit');
@@ -1167,4 +1283,153 @@ it('blocks conversion when a selected assignee drops out of the assignable list 
     expect.objectContaining({ assignee_actor_id: adminId }),
     expect.any(String),
   );
+});
+
+it('reports a failed system-scoped assignee lookup and retries it in the conversion form', async () => {
+  const candidatePath = `/actors?workspace=current&taskAssigneeManagedSystemId=${taskRequest.primary_managed_system_id}`;
+  const actor = {
+    id: '60000000-0000-4000-8000-000000000019',
+    display_name: '전환 가능 담당자',
+    email: 'assignable@example.test',
+    role_level: 'developer',
+    actor_type: 'internal_member',
+  };
+  const read = vi.fn()
+    .mockRejectedValueOnce(new Error('Synthetic candidate read failed'))
+    .mockResolvedValue({ data: { actors: [actor] } });
+  candidateRead.mockImplementation(read);
+  await openConvertForm();
+  await chooseOption('담당자', '사용자 지정');
+
+  expect(await screen.findByText('담당자 후보를 불러오지 못했습니다.')).toBeInTheDocument();
+  expect(screen.queryByRole('combobox', { name: '담당 사용자' })).not.toBeInTheDocument();
+  expect(screen.getByTestId('task-request-convert-submit')).toBeDisabled();
+  fireEvent.click(screen.getByRole('button', { name: '다시 시도' }));
+  fireEvent.click(await screen.findByRole('combobox', { name: '담당 사용자' }));
+  expect(await screen.findByRole('option', { name: actor.display_name })).toBeInTheDocument();
+  expect(read.mock.calls.map(([method, path]) => [method, path])).toEqual([
+    ['GET', candidatePath],
+    ['GET', candidatePath],
+  ]);
+});
+
+it('hides cached choices while opening the explicit assignee picker refreshes them', async () => {
+  const cachedActor = {
+    id: '60000000-0000-4000-8000-000000000019',
+    display_name: 'Cached Developer',
+    email: 'cached@example.test',
+    role_level: 'developer' as const,
+    actor_type: 'internal_member' as const,
+  };
+  const { queryClient } = await openConvertFormReturnsClient();
+  queryClient.setQueryData(
+    ['task-assignee-candidates', taskRequest.workspace_id, taskRequest.primary_managed_system_id],
+    [cachedActor],
+  );
+  const refresh = deferred<{ data: { actors: typeof api.workspaceActors } }>();
+  candidateRead.mockReturnValueOnce(refresh.promise);
+  await chooseOption('담당자', '사용자 지정');
+
+  expect(await screen.findByText('담당자 후보를 불러오는 중…', { selector: 'output' })).toBeInTheDocument();
+  const picker = screen.getByRole('combobox', { name: '담당 사용자' });
+  picker.focus();
+  expect(picker).toHaveFocus();
+  expect(picker).toHaveAttribute('aria-disabled', 'true');
+  fireEvent.click(picker);
+  expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
+  await act(async () => refresh.resolve({ data: { actors: [] } }));
+  await waitFor(() => expect(picker).not.toHaveAttribute('aria-disabled'));
+  expect(picker).toHaveFocus();
+  expect((await readOptions('담당 사용자')).map((option) => option.textContent)).toEqual(['사용자 선택']);
+});
+
+it.each(['success', 'failure with picker focused', 'failure after Tab'] as const)(
+  'keeps the assignee field focus safe on tab-return refresh: %s',
+  async (outcome) => {
+    const user = userEvent.setup();
+    const actor = {
+      id: '60000000-0000-4000-8000-000000000019',
+      display_name: 'Current Developer',
+      email: 'current@example.test',
+      role_level: 'developer' as const,
+      actor_type: 'internal_member' as const,
+    };
+    api.workspaceActors = [actor];
+    api.convertTaskRequest.mockClear();
+    await openConvertForm();
+    await chooseOption('담당자', '사용자 지정');
+    await chooseOption('담당 사용자', actor.display_name);
+    const picker = screen.getByRole('combobox', { name: '담당 사용자' });
+    const submit = screen.getByTestId('task-request-convert-submit');
+    const form = submit.closest('form');
+    if (!form) throw new Error('Expected the conversion form.');
+    expect(submit).toBeEnabled();
+    picker.focus();
+    const refresh = deferred<{ data: { actors: typeof api.workspaceActors } }>();
+    candidateRead.mockReturnValueOnce(refresh.promise);
+
+    try {
+      act(() => {
+        focusManager.setFocused(false);
+        focusManager.setFocused(true);
+      });
+      expect(await screen.findByText('담당자 후보를 불러오는 중…', { selector: 'output' })).toBeInTheDocument();
+      expect(picker).toHaveFocus();
+      expect(picker).toHaveAttribute('aria-busy', 'true');
+      expect(picker).not.toHaveTextContent(actor.display_name);
+      await user.keyboard('{Enter}[Space]{ArrowDown}');
+      expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
+      expect(submit).toBeDisabled();
+      fireEvent.submit(form);
+      expect(api.convertTaskRequest).not.toHaveBeenCalled();
+
+      if (outcome === 'success') {
+        await act(async () => refresh.resolve({ data: { actors: [actor] } }));
+        await waitFor(() => expect(submit).toBeEnabled());
+        expect(picker).toHaveFocus();
+        expect(picker).toHaveTextContent(actor.display_name);
+      } else {
+        const nextControl = screen.getByRole('combobox', { name: '분석 영역' });
+        if (outcome === 'failure after Tab') {
+          await user.tab();
+          expect(nextControl).toHaveFocus();
+        }
+        await act(async () => refresh.reject(new Error('Synthetic candidate refresh failed')));
+        expect(await screen.findByText('담당자 후보를 불러오지 못했습니다.')).toBeInTheDocument();
+        expect(picker).toBeInTheDocument();
+        expect(picker).toHaveAttribute('aria-disabled', 'true');
+        expect(picker).not.toHaveTextContent(actor.display_name);
+        expect(submit).toBeDisabled();
+        expect(outcome === 'failure after Tab' ? nextControl : picker).toHaveFocus();
+      }
+    } finally {
+      focusManager.setFocused(undefined);
+    }
+  },
+);
+
+it.each(['stay at Retry', 'tab away'])('preserves keyboard focus when candidates retry and users %s', async (action) => {
+  const user = userEvent.setup();
+  const refresh = deferred<{ data: { actors: typeof api.workspaceActors } }>();
+  candidateRead
+    .mockRejectedValueOnce(new Error('Synthetic candidate read failed'))
+    .mockReturnValueOnce(refresh.promise);
+  await openConvertForm();
+  await chooseOption('담당자', '사용자 지정');
+  const retry = await screen.findByRole('button', { name: '다시 시도' });
+  retry.focus();
+  await user.keyboard('{Enter}');
+
+  expect(await screen.findByText('담당자 후보를 불러오는 중…')).toBeInTheDocument();
+  expect(retry).toHaveFocus();
+  expect(retry).toHaveAttribute('aria-disabled', 'true');
+  const nextControl = screen.getByRole('combobox', { name: '분석 영역' });
+  if (action === 'tab away') {
+    await user.tab();
+    expect(nextControl).toHaveFocus();
+  }
+
+  await act(async () => refresh.resolve({ data: { actors: [] } }));
+  const picker = await screen.findByRole('combobox', { name: '담당 사용자' });
+  expect(action === 'stay at Retry' ? picker : nextControl).toHaveFocus();
 });
