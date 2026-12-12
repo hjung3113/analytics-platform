@@ -14,8 +14,12 @@ export type AddressStatePutTier = {
   routeGroup: string;
 };
 
+const ATTACHMENT_MUTATION_MAX = 20;
+const RECEIVED_LOG_UPLOAD_MAX = 120;
+
 export function buildRateLimitTiers(
   keyGenerator: (req: FastifyRequest) => Promise<string>,
+  receivedLogKeyGenerator = keyGenerator,
 ): {
   similarityPreview: Record<string, unknown>;
   mutation: Record<string, unknown>;
@@ -25,6 +29,7 @@ export function buildRateLimitTiers(
   triage: Record<string, unknown>;
   reporterEdit: Record<string, unknown>;
   attachmentMutation: Record<string, unknown>;
+  receivedLogUpload: Record<string, unknown>;
   addressStatePut: AddressStatePutTier;
 } {
   return {
@@ -78,10 +83,20 @@ export function buildRateLimitTiers(
     // documented follow-up: it depends on the same admin-role helper called
     // out for the read tier above; once that lands, both tiers gain `skip`.
     attachmentMutation: {
-      max: 20,
+      max: ATTACHMENT_MUTATION_MAX,
       timeWindow: '1 minute',
       keyGenerator,
       routeGroup: 'attachment_mutation',
+    },
+    // Admit all 24 hourly files in one selection. A 1,000-file Round spans about nine minutes.
+    // Bound admitted bytes to 120 × 32 MiB per minute per workspace and actor.
+    // Requests without a resolved session actor keep the attachment mutation ceiling per IP.
+    // The client sends two at a time. Shared server admission and the 32 MiB archive cap bound concurrent work.
+    receivedLogUpload: {
+      max: (req: FastifyRequest, key: string) => key === req.ip ? ATTACHMENT_MUTATION_MAX : RECEIVED_LOG_UPLOAD_MAX,
+      timeWindow: '1 minute',
+      keyGenerator: receivedLogKeyGenerator,
+      routeGroup: 'received_log_upload',
     },
   };
 }

@@ -480,7 +480,7 @@ export async function buildServer(opts: BuildServerOptions): Promise<FastifyInst
   // Token mutations (`config.tokenMutation`) use the size of the mutation tier (lib/rate-limit-tiers.ts) on their own key.
   const TOKEN_MUTATION_SUFFIX = ':mutation';
   const TOKEN_MUTATION_MAX = buildRateLimitTiers(async () => '').mutation.max as number;
-  const resolveRateLimitActorKey = async (req: FastifyRequest): Promise<string> => {
+  const actorAwareKeyGenerator = async (req: FastifyRequest): Promise<string> => {
     // ADR-0116 decision 8: a Bearer call that authenticates has its own bucket `<workspace>:token:<id>`; a route that
     // declares `config.tokenMutation` gets a separate mutation-sized bucket (`…:mutation`). Every rejected
     // authentication (unknown, malformed, revoked, expired, wrong owner) and an empty Bearer credential is counted in
@@ -498,6 +498,10 @@ export async function buildServer(opts: BuildServerOptions): Promise<FastifyInst
       }
       return req.ip;
     }
+    return sessionActorKey(req);
+  };
+
+  async function sessionActorKey(req: FastifyRequest): Promise<string> {
     const raw = req.cookies?.[SESSION_COOKIE_NAME];
     const token = typeof raw === 'string' ? raw : undefined;
     if (token) {
@@ -517,11 +521,7 @@ export async function buildServer(opts: BuildServerOptions): Promise<FastifyInst
       }
     }
     return req.ip;
-  };
-
-  const actorAwareKeyGenerator = async (req: FastifyRequest): Promise<string> => {
-    return resolveRateLimitActorKey(req);
-  };
+  }
 
   await app.register(rateLimit, {
     global: true,
@@ -553,7 +553,9 @@ export async function buildServer(opts: BuildServerOptions): Promise<FastifyInst
   // Per-route tiers (FO ADR-0015:11-13) — lib/rate-limit-tiers.ts. The actor
   // key generator stays here: it closes over sessionService and the
   // rate-limit actor cache, both wired above.
-  app.decorate('rateLimitConfig', buildRateLimitTiers(actorAwareKeyGenerator));
+  app.decorate('rateLimitConfig', buildRateLimitTiers(actorAwareKeyGenerator, async req =>
+    bearerValue(req.headers.authorization) === null ? sessionActorKey(req) : req.ip,
+  ));
 
   // ADR-0116 token gate: after the rate limiter (a failed Bearer call counts in the IP bucket), before any route.
   installTokenGate(app as unknown as FastifyInstance, { tokens: apiTokenService });
@@ -1424,6 +1426,7 @@ export async function buildServer(opts: BuildServerOptions): Promise<FastifyInst
     workspaceId,
     rateLimitConfig: {
       attachmentMutation: app.rateLimitConfig.attachmentMutation,
+      receivedLogUpload: app.rateLimitConfig.receivedLogUpload,
     },
   });
 

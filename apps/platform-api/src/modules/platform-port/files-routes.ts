@@ -98,7 +98,7 @@ export interface PlatformFilesRoutesOptions {
   uploadAdmission: UploadAdmission;
   workspaceId: string;
   canUploadLogArchive?: (actor: ReturnType<typeof platformActorOf>) => Promise<boolean>;
-  rateLimitConfig?: { attachmentMutation: Record<string, unknown> };
+  rateLimitConfig?: { attachmentMutation: Record<string, unknown>; receivedLogUpload: Record<string, unknown> };
 }
 
 export const platformFilesRoutes: FastifyPluginAsync<PlatformFilesRoutesOptions> = async (
@@ -245,7 +245,11 @@ export const platformFilesRoutes: FastifyPluginAsync<PlatformFilesRoutesOptions>
         }),
         config: {
           ...(requestBodyTimeoutMs === undefined ? {} : { requestBodyTimeoutMs }),
-          ...(opts.rateLimitConfig ? { rateLimit: opts.rateLimitConfig.attachmentMutation as never } : {}),
+          ...(opts.rateLimitConfig ? {
+            rateLimit: (path === PLATFORM_LOG_ARCHIVE_PATH
+              ? opts.rateLimitConfig.receivedLogUpload
+              : opts.rateLimitConfig.attachmentMutation) as never,
+          } : {}),
         },
       },
       async (req, reply) => {

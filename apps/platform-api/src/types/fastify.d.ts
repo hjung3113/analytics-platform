@@ -57,6 +57,7 @@ declare module 'fastify' {
       triage: Record<string, unknown>;
       reporterEdit: Record<string, unknown>;
       attachmentMutation: Record<string, unknown>;
+      receivedLogUpload: Record<string, unknown>;
       addressStatePut: AddressStatePutTier;
     };
   }

@@ -69,6 +69,8 @@ Which of the 32 `PlatformAdapter` methods this server answers. `implemented`: se
 
 `POST /api/v1/platform/files/log-archive`(#3933)는 받은 로그 올리기 경로다. 공통 게이트에 Round 관리 권한(`lifecycle:round-manage`)을 더하고, gzip 또는 ZIP 파일을 압축 상태로 최대 32 MiB까지 받는다. 성공 응답의 `data`에는 압축 파일의 `sha256`과 엔트리별 이름·순서·해시·줄 수·압축 해제 바이트 수를 담은 `archiveEntries`가 추가된다. 검사 거절은 `invalid`와 `fieldErrors`의 `file` 오류 코드로 답한다. 전체 영수증 필드와 거절 코드는 [받은 로그 올리기 계약](attachments.md#received-log-upload-3933)에 있다.
 
+받은 로그 올리기 전용 등급(`receivedLogUpload`)은 쿠키 세션에서 확인한 작업 공간과 행위자마다 분당 120건이다. 세션이 없거나 행위자를 확인할 수 없으면 요청 IP마다 분당 20건을 적용한다. 새 제한 구간에는 하루치 24개를 한 번에 선택해 올릴 수 있다. 차수당 최대 1,000개는 대기 시간과 함께 약 9분에 걸쳐 올린다. 이 한도로 작업 공간과 행위자마다 분당 수락하는 압축 파일의 총 크기를 120 × 32 MiB로 제한한다. HTTP 429로 거절된 요청, 그 뒤의 재시도, 같은 멱등 키로 저장 결과를 다시 받는 요청도 각각 한 건으로 센다. 클라이언트는 동시에 2개씩 보내고, 서버는 공통 동시 올리기 슬롯과 파일당 32 MiB 압축 한도로 동시 작업을 제한한다. 이 요청 한도를 넘으면 HTTP 429와 `Retry-After`를 돌려준다.
+
 답은 `ActionResponse<{ id, name, size, mimeType }>`이고 판정된 결과는 모두 HTTP 200이다: `ok`(같은 키·같은 파일의 재시도는 `replayed: true`), `invalid`(`fieldErrors`의 `code`: `too_large`·`unsupported_type`·`invalid_filename`·`too_many_parts`·`required`·`malformed`, 헤더 문제는 `path: ['headers', …]`), `conflict`(같은 키, 다른 파일), `forbidden`(`platform:view` 없음), `error`(저장소 장애, 또는 동시 올리기 슬롯이 없을 때 `Retry-After: 5`). 세션 없음 401, 다른 작업 공간 세션 403, CSRF 실패 403 `csrf.invalid`은 HTTP 오류다.
 
 ## 감사 응답
