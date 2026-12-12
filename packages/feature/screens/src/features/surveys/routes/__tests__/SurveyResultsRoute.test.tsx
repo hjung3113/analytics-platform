@@ -482,7 +482,9 @@ describe('/surveys/:surveyId/results route', () => {
     expect(deniedHeading.closest('[aria-live="polite"]')).toBeInTheDocument();
     expect(deniedHeading.closest('[data-state="denied"]')).toHaveClass('max-w-lg');
     expect(screen.queryByText('설문 결과를 찾을 수 없습니다.')).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: '다시 시도' })).toBeInTheDocument();
+    const retry = screen.getByRole('button', { name: '다시 시도' });
+    expect(retry).toBeInTheDocument();
+    expect(deniedHeading.closest('[data-state="denied"]')).not.toContainElement(retry);
   });
 
   it.each([

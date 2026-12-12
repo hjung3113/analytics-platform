@@ -136,10 +136,11 @@ function SurveyPermissionDeniedState({ retryAction }: { retryAction?: ReactNode 
       <PermissionBlockedPanel
         layout="card"
         category="설문 결과"
+        className={retryAction ? 'mb-3' : ''}
         reason={PERMISSION_BLOCKED_REASONS.surveyResult}
-        requestAction={retryAction}
         state="denied"
       />
+      {retryAction && <div className="mx-auto max-w-lg">{retryAction}</div>}
     </div>
   );
 }
