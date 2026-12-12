@@ -15,7 +15,7 @@ import { ButtonReason } from './ButtonReason.js';
  * contract that conflicts with spinner injection.
  */
 const buttonVariants = cva(
-  'relative inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-md text-sm font-medium ring-offset-surface-canvas transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus-ring focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50',
+  'inline-flex items-center justify-center gap-2 whitespace-nowrap rounded-md text-sm font-medium ring-offset-surface-canvas transition-colors focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus-ring focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50',
   {
     variants: {
       variant: {
@@ -150,32 +150,31 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
           spacing === 'compact' && 'gap-1.5',
           padding === 'compact' && 'px-2',
           wrapText && 'h-auto min-h-8 py-1 whitespace-normal',
+          !asChild && loading && 'relative',
           className,
+          !asChild &&
+            loading &&
+            // eslint-disable-next-line shadcn/no-arbitrary-values -- transparent text-fill hides bare text nodes while keeping color intact for the currentColor spinner SVG (#4065)
+            '[-webkit-text-fill-color:transparent] decoration-transparent [&>*:not([data-button-spinner])]:opacity-0',
         )}
         aria-busy={loading ? 'true' : undefined}
         disabled={disabled || loading}
         aria-describedby={buttonDescribedBy || undefined}
         {...props}
       >
-        {loading ? (
-          <>
-            <span
-              className={cn(
-                'inline-flex w-full [align-items:inherit] [justify-content:inherit] opacity-0',
-                spacing === 'compact' || size === 'toolbar' ? 'gap-1.5' : 'gap-2',
-              )}
-            >
-              {children}
-            </span>
-            <span
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-0 flex items-center justify-center"
-            >
-              <Loader2 className="h-4 w-4 animate-spin" />
-            </span>
-          </>
-        ) : (
+        {asChild ? (
           children
+        ) : (
+          <>
+            {children}
+            {loading && (
+              <Loader2
+                data-button-spinner=""
+                aria-hidden="true"
+                className="pointer-events-none animate-spin data-[button-spinner]:absolute data-[button-spinner]:inset-0 data-[button-spinner]:m-auto data-[button-spinner]:h-4 data-[button-spinner]:w-4"
+              />
+            )}
+          </>
         )}
       </Comp>,
     );

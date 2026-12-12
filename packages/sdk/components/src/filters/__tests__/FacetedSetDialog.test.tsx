@@ -401,6 +401,25 @@ it('keeps the results table visible and waits for the latest rule count before a
   expect(apply).toHaveBeenCalledExactlyOnceWith({ rule: { color: ['red'] }, fixed: null });
 });
 
+it('keeps the accessible name truthful while reserving the last settled label width during direct-mode recompute', async () => {
+  render(<I18nProvider><FacetedSetDialog open onOpenChange={vi.fn()} title="Choose" facets={facets} items={items}
+    value={{ rule: {}, fixed: null }} onApply={vi.fn()} applyMode="direct" initialFacet="color" /></I18nProvider>);
+  expect(screen.getByRole('button', { name: '조건 적용 · 2' })).toBeEnabled();
+
+  fireEvent.click(within(screen.getByRole('group', { name: 'Color' })).getByRole('button', { name: 'red만 선택' }));
+  const busy = screen.getByRole('button', { name: '적용' });
+  expect(busy).toHaveAttribute('aria-busy', 'true');
+  expect(busy).toBeDisabled();
+
+  // The last settled label reserves width in the same grid cell without entering the accessible name.
+  const sizer = within(busy).getByText('조건 적용 · 2');
+  expect(sizer).toHaveAttribute('aria-hidden', 'true');
+  expect(sizer).toHaveClass('col-start-1', 'row-start-1');
+  expect(within(busy).getByText('적용')).toHaveClass('col-start-1', 'row-start-1');
+
+  await screen.findByRole('button', { name: '조건 적용 · 1' });
+});
+
 it('in direct mode Escape closes an open facet before closing the dialog', async () => {
   const onOpenChange = vi.fn();
   const user = userEvent.setup();

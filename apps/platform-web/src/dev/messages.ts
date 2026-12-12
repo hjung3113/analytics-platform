@@ -23,6 +23,10 @@ export const DEV_MESSAGES = {
   columnGroupsMark: { ko: '행 표시', en: 'Mark row' },
 
   panelCatalog: { ko: '패널 카탈로그', en: 'Panel catalog' },
+  buttonLoadingExample: { ko: '버튼 로딩 예시', en: 'Button loading examples' },
+  buttonLoadingDescription: { ko: '로딩 중 버튼 크기·이웃 위치·자식 배치가 유지되는지 확인합니다.', en: 'Check that button size, neighbour positions, and child layout stay fixed while loading.' },
+  buttonLoadingToggle: { ko: '로딩 전환', en: 'Toggle loading' },
+
   panelCatalogDescription: { ko: '메뉴가 등록한 패널의 입력·출력과 권한을 확인합니다.', en: 'Inspect registered panel inputs, outputs and permissions.' },
   panelKeyFilter: { ko: '키 필터', en: 'Key filter' },
   panelId: { ko: '패널', en: 'Panel' },

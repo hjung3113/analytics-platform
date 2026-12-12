@@ -3,12 +3,14 @@ import { PanelCatalog } from './PanelCatalog';
 import { ColumnGroupsExample } from './ColumnGroupsExample';
 import { DEV_MESSAGES } from './messages';
 import { Check, FlaskConical, UserCog } from 'lucide-react';
-import { useSyncExternalStore } from 'react';
+import { lazy, Suspense, useState, useSyncExternalStore } from 'react';
 import { getRole, getScenario, setRole, setScenario, subscribeServer, type Scenario } from '@ap/mock-server';
 import { USERS, type RoleId } from '@ap/mock-server';
 import { SegmentedRadio } from '@ap/components';
 import { EditSimulationSection, useEditSimulation } from './EditSimulation';
-import { cn, DropdownMenu, DropdownMenuContent, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger, Popover, PopoverContent, PopoverTrigger } from '@ap/ui';
+import { cn, Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DropdownMenu, DropdownMenuContent, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger, Popover, PopoverContent, PopoverTrigger } from '@ap/ui';
+
+const ButtonLoadingFixture = lazy(() => import('./button-loading-fixture'));
 
 /**
  * Mock-server controls: response scenario and signed-in role (a stand-in for SSO). They change server state only;
@@ -36,6 +38,8 @@ export function DevTools() {
   const scenario = useSyncExternalStore(subscribeServer, getScenario);
   const role = useSyncExternalStore(subscribeServer, getRole);
   const editSim = useEditSimulation();
+  const [scenarioOpen, setScenarioOpen] = useState(false);
+  const [buttonLoadingOpen, setButtonLoadingOpen] = useState(false);
   const switchRole = (next: RoleId) => {
     setRole(next);
     toast(m('devToolsRoleSwitchedPermissionsAndScopeReValidated', { roleKo: USERS[next].title.ko, roleEn: USERS[next].title.en }));
@@ -44,7 +48,16 @@ export function DevTools() {
   return <>
     <PanelCatalog />
     <ColumnGroupsExample />
-    <Popover>
+    <Dialog open={buttonLoadingOpen} onOpenChange={setButtonLoadingOpen}>
+      <DialogContent className="max-w-2xl">
+        <DialogHeader>
+          <DialogTitle>{m('buttonLoadingExample')}</DialogTitle>
+          <DialogDescription>{m('buttonLoadingDescription')}</DialogDescription>
+        </DialogHeader>
+        <Suspense fallback={null}><ButtonLoadingFixture /></Suspense>
+      </DialogContent>
+    </Dialog>
+    <Popover open={scenarioOpen} onOpenChange={setScenarioOpen}>
       <PopoverTrigger asChild>
         <button type="button" aria-label={t('scenario')} title={t('scenario')}
           className={cn('relative grid size-8 place-items-center rounded-xs text-text-secondary hover:bg-surface-sunken', scenario !== 'normal' && 'bg-accent-warn-soft text-text-warning')}>
@@ -75,6 +88,18 @@ export function DevTools() {
           ].map(l => <li key={l.url}><button type="button" className="w-full rounded-sm px-2 py-1 text-left text-accent-primary hover:bg-surface-sunken hover:underline" onClick={() => navigate(l.url)}>{l[lang]}</button></li>)}
         </ul>
         <EditSimulationSection sim={editSim} />
+        <div className="mt-3 border-t border-border-subtle pt-2">
+          <button
+            type="button"
+            className="w-full rounded-sm px-2 py-1 text-left text-xs text-accent-primary hover:bg-surface-sunken hover:underline"
+            onClick={() => {
+              setScenarioOpen(false);
+              setButtonLoadingOpen(true);
+            }}
+          >
+            {m('buttonLoadingExample')}
+          </button>
+        </div>
       </PopoverContent>
     </Popover>
     <DropdownMenu>
