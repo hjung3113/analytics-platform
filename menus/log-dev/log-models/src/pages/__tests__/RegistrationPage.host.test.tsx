@@ -8,7 +8,7 @@ import { groupId, spaceId, type ActionResponse, type ApiResponse, type MenuActio
 import { createRegistry, I18nProvider, PlatformProvider, usePlatform } from '@ap/kernel';
 import { createFakeSavedViewStore, memoryStorage, testAdapter, testSession } from '@ap/kernel/testing';
 import { stubCompactTableGeometry } from '@ap/components/testing';
-import { PROJECT_MANAGE, ROUND_MANAGE, type Model } from '../../endpoints';
+import { GATE_DECIDE, PROJECT_MANAGE, ROUND_MANAGE, type Model } from '../../endpoints';
 import { manifests } from '../../index';
 import LifecyclePage from '../LifecyclePage';
 
@@ -21,7 +21,7 @@ const model: Model = {
   updatedAt: '2026-11-07T00:00:00Z', validation: 'none', pendingRequests: 0, gateDecision: null, project: null,
 };
 const registry = createRegistry({
-  permissions: [PROJECT_MANAGE, ROUND_MANAGE],
+  permissions: [PROJECT_MANAGE, ROUND_MANAGE, GATE_DECIDE],
   spaces: [{ id: spaceId('logDev'), label: { ko: '로그', en: 'Log' }, description: { ko: '로그 개발', en: 'Log development' }, homeMenuId: 'log-models' }],
   groups: [{ id: groupId('logModels'), label: { ko: '모델', en: 'Models' }, icon: Cpu, space: spaceId('logDev') }],
   menus: manifests,
@@ -47,11 +47,11 @@ function ScopeControls() {
 let restore: (() => void) | undefined;
 afterEach(() => { cleanup(); restore?.(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
-function mount({ key = modelId, project = true, round = true, refused = false, fail = -1, refusalIndex = 0, unknown = false, expired = false, workspace = false, startLogRefusal, existingProject = false, scoped = false, lang, beforeWrite, beforeInspection, refuseReducedLogs, createConflict, missingCreateReceipt }: {
+function mount({ key = modelId, project = true, round = true, refused = false, fail = -1, refusalIndex = 0, unknown = false, expired = false, workspace = false, startLogRefusal, existingProject = false, scoped = false, lang, beforeWrite, beforeInspection, refuseReducedLogs, createConflict, missingCreateReceipt, advanceBeforeOpen }: {
   key?: string; project?: boolean; round?: boolean; refused?: boolean | string; fail?: number; refusalIndex?: number; unknown?: boolean; expired?: boolean; workspace?: boolean; startLogRefusal?: string; existingProject?: boolean; scoped?: boolean;
   lang?: 'en'; beforeWrite?: (step: number) => Promise<void> | undefined;
   beforeInspection?: (attachmentIds: string[]) => Promise<void> | undefined;
-  refuseReducedLogs?: boolean; createConflict?: boolean; missingCreateReceipt?: boolean;
+  refuseReducedLogs?: boolean; createConflict?: boolean; missingCreateReceipt?: boolean; advanceBeforeOpen?: boolean;
 } = {}) {
   const storage = memoryStorage();
   if (lang) storage.setItem('platform:lang', lang);
@@ -67,6 +67,7 @@ function mount({ key = modelId, project = true, round = true, refused = false, f
   let scopeBarrier: Promise<void> | undefined;
   let logInspectionBarrier: Promise<void> | undefined;
   let existing = existingProject;
+  let workspaceStage = 'registered';
   const modelReads: boolean[] = [];
   let committedCreateKey: string | undefined;
   let expireLogs = false;
@@ -82,12 +83,12 @@ function mount({ key = modelId, project = true, round = true, refused = false, f
       if (req.endpoint === 'logLifecycle.models') {
         if (modelReadBarrier) await modelReadBarrier;
         modelReads.push(existing);
-        return ok({ rows: [{ ...model, project: existing ? { projectId, stage: 'registered', latestRound: null } : null }], total: 1 });
+        return ok({ rows: [{ ...model, project: existing ? { projectId, stage: workspaceStage, latestRound: null } : null }], total: 1 });
       }
       if (req.endpoint === 'logLifecycle.roundWorkspace') return ok({
         project: { id: projectId, modelId, model: { code: model.code, name: model.name, vendorName: model.vendorName },
-          kind: 'new', stage: 'registered', softwareId: null, softwareLabel: null, owner: { id: ownerId, displayName: '한지우' },
-          targetDate: null, openRound: null, version: '1' },
+          kind: 'new', stage: workspaceStage, softwareId: null, softwareLabel: null, owner: { id: ownerId, displayName: '한지우' },
+          targetDate: null, openRound: null, version: workspaceStage === 'registered' ? '1' : '2' },
         materials: { rows: [] }, rounds: [],
       } satisfies RoundWorkspace);
       if (req.endpoint === 'logLifecycle.roundLogInspect') {
@@ -109,13 +110,18 @@ function mount({ key = modelId, project = true, round = true, refused = false, f
       const tried = actions.some(previous => previous.action === action.action);
       actions.push(action);
       if (beforeWrite) await beforeWrite(step);
-      if (step === 0 && committedCreateKey && action.idempotencyKey === committedCreateKey) return { ...saved({ projectId }), replayed: true };
+      if (step === 0 && committedCreateKey && action.idempotencyKey === committedCreateKey) return { ...saved({ projectId, version: '2' }), replayed: true };
       if (step === 0 && createConflict) existing = true;
       if (step === 0 && existing) return invalid(['modelId'], 'open_project_exists');
+      if (action.action === 'logLifecycle.projectSetStage') {
+        workspaceStage = 'kickoff';
+        return { ...saved({ version: '2' }), version: '2' };
+      }
       if (step === fail && !tried) {
         if (unknown) {
           if (step === 0) {
             existing = true;
+            workspaceStage = 'kickoff';
             committedCreateKey = action.idempotencyKey;
           }
           throw new Error('simulated lost response');
@@ -125,8 +131,16 @@ function mount({ key = modelId, project = true, round = true, refused = false, f
           : invalid(['attachmentIds', String(refusalIndex)], 'invalid');
         return invalid([], 'malformed');
       }
-      if (step === 0) { existing = true; return saved(missingCreateReceipt ? null : { projectId }); }
+      if (step === 0) {
+        existing = true;
+        workspaceStage = 'kickoff';
+        return saved(missingCreateReceipt ? null : { projectId, version: '2' });
+      }
       if (step === 1) return saved({ attachmentIds: [modelId] });
+      if (step === 2 && advanceBeforeOpen) {
+        workspaceStage = 'alpha';
+        if ((action.input as Record<string, unknown>).expectedStage === 'kickoff') return invalid(['expectedStage'], 'project_stage_changed');
+      }
       if (step === 2 && startLogRefusal) return invalid(['logUploads', 'attachmentIds', '0'], startLogRefusal);
       if (step === 2) return saved({ roundId, seq: 1 });
       return saved({ requestId: modelId, version: '1' });
@@ -206,7 +220,7 @@ it('shows a staged text document with its size and lets the user remove it', asy
   await review();
   click('등록');
   await waitFor(() => expect(location.pathname).toContain(projectId));
-  expect(actions.map(action => action.action)).toEqual([steps[0]]);
+  expect(actions.map(action => action.action)).toEqual(steps.slice(0, 1));
 });
 
 it('uses full-width owner and SW fields with a separately focusable inset owner clear action', async () => {
@@ -278,17 +292,17 @@ it('sends real adapter payloads for all four ordered writes and lands on the wor
   expect(actions.map(action => action.action)).toEqual(steps);
   expect(await screen.findByRole('heading', { name: 'MODEL-A · 개발 건' })).toBeVisible();
   expect(actions.map(action => action.input)).toEqual([
-    { modelId, kind: 'new', ownerActorId: ownerId, targetDate: null, softwareId: null },
+    { modelId, kind: 'new', ownerActorId: ownerId, targetDate: null, softwareId: null, kickoff: { reason: '등록 시작' } },
     { projectId, attachmentIds: [modelId] },
-    { projectId, logUploads: { attachmentIds: logIds } },
+    { projectId, expectedStage: 'kickoff', logUploads: { attachmentIds: logIds } },
     { roundId, priority: 1 },
   ]);
 });
 
 it.each([
-  [false, false, [steps[0]]],
+  [false, false, steps.slice(0, 1)],
   [true, false, steps.slice(0, 2)],
-  [false, true, [steps[0], ...steps.slice(2)]],
+  [false, true, [...steps.slice(0, 1), ...steps.slice(2)]],
 ] as const)('skips absent batches (documents=%s, logs=%s)', async (documents, logs, expected) => {
   const { actions } = mount({ round: documents || logs });
   await review({ documents, logs });
@@ -391,6 +405,7 @@ it('replays an unknown create with its original key after the model refetch show
   expect(actions.map(action => action.action)).toEqual([steps[0], steps[0]]);
   expect(actions[0]?.idempotencyKey).toEqual(expect.any(String));
   expect(actions[1]?.idempotencyKey).toBe(actions[0]?.idempotencyKey);
+  expect(actions[1]?.input).toEqual(actions[0]?.input);
 });
 
 it('discards input on full success', async () => {
@@ -672,9 +687,9 @@ it('labels a write that has not started yet', async () => {
   mount();
   await review();
   expect(screen.getByRole('heading', { name: '시작하면 할 일' })).toBeVisible();
-  const row = within(screen.getByRole('list', { name: '시작하면 할 일' })).getByRole('listitem');
-  expect(row).toHaveTextContent(/개발 건 만들기.*시작 전/);
-  expect(row).not.toHaveAttribute('aria-current');
+  const createRow = within(screen.getByRole('list', { name: '시작하면 할 일' })).getByRole('listitem');
+  expect(createRow).toHaveTextContent(/개발 건 등록 및 착수.*시작 전/);
+  expect(createRow).not.toHaveAttribute('aria-current');
 });
 
 it('marks completed, active, failed and pending writes as the cursor moves', async () => {
@@ -729,7 +744,7 @@ it.each([
   click('다시 시도');
   await waitFor(() => expect(location.pathname).toContain(projectId));
   const writes = actions.filter(action => action.action === steps[fail]);
-  const input = (attachmentIds: string[]) => logs ? { logUploads: { attachmentIds } } : { attachmentIds };
+  const input = (attachmentIds: string[]) => logs ? { expectedStage: 'kickoff', logUploads: { attachmentIds } } : { attachmentIds };
   expect(writes.map(action => action.input)).toEqual([
     { projectId, ...input(logIds.slice(0, 2)) },
     { projectId, ...input(logIds.slice(1, 2)) },
@@ -801,4 +816,59 @@ it('shows plain failure when an unknown outcome has no retry callback', async ()
   const task = within(screen.getByRole('list', { name: 'Tasks on start' })).getByRole('listitem');
   expect(within(task).getByText('Failed')).toBeVisible();
   expect(actions.map(action => action.action)).toEqual([steps[0]]);
+});
+
+it('explains the stage change and links the workspace when the first Round is refused', async () => {
+  const { actions } = mount({ advanceBeforeOpen: true });
+  await review({ logs: true });
+  click('등록하고 자동 검증 시작');
+  expect(await screen.findByRole('alert')).toHaveTextContent('개발 단계가 바뀌었습니다');
+  const workspace = screen.getByRole('link', { name: '작업 공간 열기' });
+  expect(workspace).toHaveAttribute('href', expect.stringContaining(`/logDev/log-model-project/${projectId}`));
+  expect(button('다시 시도')).toBeDisabled();
+  expect(actions.map(action => action.action)).toEqual([steps[0], steps[2]]);
+  expect(actions[1]?.input).toMatchObject({ expectedStage: 'kickoff' });
+});
+
+it('creates at kickoff with the localized reason before opening the first round', async () => {
+  const { actions } = mount();
+  await review({ documents: true, logs: true });
+  click('등록하고 자동 검증 시작');
+  await waitFor(() => expect(location.pathname).toContain(projectId));
+  expect(actions.map(action => action.action)).toEqual([
+    'logLifecycle.projectCreate',
+    'logLifecycle.projectMaterialAttach',
+    'logLifecycle.roundOpen',
+    'logLifecycle.requestCreate',
+  ]);
+  expect(actions[0]?.input).toMatchObject({ kickoff: { reason: '등록 시작' } });
+});
+
+it('uses the English registration start reason when registering without logs in English mode', async () => {
+  const { actions } = mount({ lang: 'en', round: false });
+  await screen.findByLabelText('Target date');
+  click('Next');
+  click('Register without logs');
+  click('Register');
+  await waitFor(() => expect(location.pathname).toContain(projectId));
+  expect(actions.map(action => action.action)).toEqual([
+    'logLifecycle.projectCreate',
+  ]);
+  expect(actions[0]?.input).toMatchObject({ kickoff: { reason: 'Registration start' } });
+});
+
+it('starts kickoff from an existing registered workspace with project management as the only write permission', async () => {
+  const { actions } = mount({ round: false, workspace: true });
+  const startKickoff = await screen.findByRole('button', { name: '착수 시작' });
+  expect(startKickoff).toBeEnabled();
+  expect(screen.getByRole('button', { name: '자료 올리기' })).toBeDisabled();
+
+  fireEvent.click(startKickoff);
+  await waitFor(() => expect(screen.queryByRole('button', { name: '착수 시작' })).toBeNull());
+  expect(actions).toHaveLength(1);
+  expect(actions[0]).toMatchObject({
+    action: 'logLifecycle.projectSetStage',
+    input: { id: projectId, toStage: 'kickoff', reason: '등록 시작' },
+    expectedVersion: '1',
+  });
 });

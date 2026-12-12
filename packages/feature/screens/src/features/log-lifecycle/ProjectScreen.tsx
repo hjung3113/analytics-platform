@@ -1,10 +1,10 @@
-import { useRef, useState, type ReactNode } from 'react';
+import { useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { Button, FieldList, FieldRow, Tabs, TabsContent, TabsList, TabsTrigger } from '@ap/ui';
 import { useHostText, type HostText } from '../../lib/host/host-text';
-import { STAGE_TEXT, type Project, type Page, type ProjectEvent, type RoundWorkspace, type ScreenProps, type Params } from './contracts';
+import { STAGE_TEXT, type Project, type Page, type ProjectEvent, type RoundWorkspace, type ScreenProps, type Params, type WriteResult } from './contracts';
 import { useLifecycleNavigate } from './host';
 import { pageMove, usePageValue } from './usePageValue';
-import { Pager, ReadView, Section } from './presentation';
+import { Pager, ReadView, Section, writeFailure } from './presentation';
 import { LifecycleForm } from './forms';
 import { RoundFrame } from './RoundScreen';
 import { RequestRegister } from './RequestsScreen';
@@ -52,27 +52,65 @@ function ProjectWorkspace(props: ProjectProps & { files?: WorkspaceSlots }) {
   const navigate = useLifecycleNavigate();
   const [manage, setManage] = useState(false);
   const returnFocus = useRef<HTMLButtonElement>(null);
+  const workspaceRoot = useRef<HTMLDivElement>(null);
+  const kickoffAction = api.useAction('projectSetStage');
+  const [completedKickoff, setCompletedKickoff] = useState<{ fromVersion: string; expired: boolean } | null>(null);
+  const kickoffFocus = useRef<AbortController | null>(null);
   const data = query.status === 'done' && query.data?.project.id === projectId ? query.data : null;
   const [admitted, setAdmitted] = useState(false);
-  // Only retain the project upload owners during a read of the already admitted project.
+  // Retain data-independent controls and upload owners while rechecking an admitted project.
   const keepWorkspace = !!data || (admitted && query.refreshing === true);
   if (admitted !== keepWorkspace) setAdmitted(keepWorkspace);
   const history = tab === 'history';
+  const stillRegistered = data?.project.stage === 'registered' && data.project.version === completedKickoff?.fromVersion;
+  if (completedKickoff && !completedKickoff.expired && data && !stillRegistered && data.project.stage !== 'kickoff') {
+    setCompletedKickoff({ ...completedKickoff, expired: true });
+  }
+
+  useLayoutEffect(() => () => kickoffFocus.current?.abort(), []);
+  useLayoutEffect(() => {
+    const focus = kickoffFocus.current;
+    if (!focus || !completedKickoff || query.status === 'loading' || stillRegistered) return;
+    kickoffFocus.current = null;
+    if (focus.signal.aborted) return;
+    focus.abort();
+    const target = returnFocus.current ?? workspaceRoot.current;
+    if (target && target.ownerDocument.activeElement === target.ownerDocument.body) target.focus({ preventScroll: true });
+  }, [completedKickoff, query.status, stillRegistered]);
+
+  function trackKickoffFocus(button: HTMLButtonElement) {
+    setCompletedKickoff(null);
+    kickoffFocus.current?.abort();
+    const focus = new AbortController();
+    kickoffFocus.current = focus;
+    const doc = button.ownerDocument;
+    if (doc.activeElement !== button) focus.abort();
+    // Native disabling or detaching the opener may leave focus on body. A newer interaction ends our claim to focus.
+    const cancel = () => focus.abort();
+    doc.addEventListener('focusin', cancel, { capture: true, signal: focus.signal });
+    doc.addEventListener('pointerdown', cancel, { capture: true, signal: focus.signal });
+    return cancel;
+  }
+
+  const kickoffStatus = kickoffAction.pending ? tx(workspaceText.kickoffPending)
+    : keepWorkspace && completedKickoff && !completedKickoff.expired ? tx(workspaceText.kickoffSuccess) : '';
   return ui.page({
     title: tx(projectText.projectTitle(data?.project.model?.code ?? tx(projectText.unknownModel))),
     trust: { reasons: [], completedAt: query.completedAt },
     secondaryActions: data ? [
       { label: tx(projectText.profile), onSelect: () => navigate('model-profile', data.project.modelId, data.project.softwareId ?? undefined) },
     ] : [],
-    children: <div className="grid min-w-0 gap-3 break-keep" data-testid="log-model-project">
+    children: <div ref={workspaceRoot} tabIndex={-1} className="grid min-w-0 gap-3 break-keep" data-testid="log-model-project">
+      <p role="status" className="text-sm text-text-secondary empty:absolute">{kickoffStatus}</p>
       {!data && <ReadView query={{ ...query, data }}>{() => null}</ReadView>}
       {keepWorkspace && <Tabs value={history ? 'history' : 'rounds'} onValueChange={setTab}>
-        {data && <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2">
           <TabsList className="min-w-0 flex-1" aria-label={tx(projectText.tabsLabel)}><TabsTrigger value="rounds">{tx(projectText.workspace)}</TabsTrigger><TabsTrigger value="history">{tx(projectText.tabHistory)}</TabsTrigger></TabsList>
-          <Button ref={returnFocus} variant="outline" size="toolbar" onClick={() => setManage(true)}>{tx(projectText.manage)}</Button>
-        </div>}
+          {data && <Button ref={returnFocus} variant="outline" size="toolbar" onClick={() => setManage(true)}>{tx(projectText.manage)}</Button>}
+        </div>
         <TabsContent value="rounds" forceMount hidden={history || !data}>
-          <WorkspaceBody {...props} data={data} visible={!history} {...(files ? { files } : {})} />
+          <WorkspaceBody {...props} data={data} visible={!history} kickoffAction={kickoffAction} onKickoffStart={trackKickoffFocus}
+            onKickoffComplete={fromVersion => setCompletedKickoff({ fromVersion, expired: false })} onRefresh={query.retry} {...(files ? { files } : {})} />
         </TabsContent>
         {data && <TabsContent value="history"><Section title={tx(projectText.historyTitle)}><ReadView query={events}>{result => <>{ui.timeline(result.rows, projectId)}<Pager page={page} total={result.total} onChange={setPage} /></>}</ReadView></Section></TabsContent>}
       </Tabs>}
@@ -81,11 +119,19 @@ function ProjectWorkspace(props: ProjectProps & { files?: WorkspaceSlots }) {
   });
 }
 
-function WorkspaceBody({ data, visible, files, ...props }: ProjectProps & { data: RoundWorkspace | null; visible: boolean; files?: WorkspaceSlots }) {
+function WorkspaceBody({ data, visible, files, kickoffAction, onKickoffStart, onKickoffComplete, onRefresh, ...props }: ProjectProps & {
+  data: RoundWorkspace | null; visible: boolean; files?: WorkspaceSlots;
+  kickoffAction: ReturnType<ProjectProps['api']['useAction']>;
+  onKickoffStart(button: HTMLButtonElement): () => void;
+  onKickoffComplete(fromVersion: string): void;
+  onRefresh(): void;
+}) {
   const workspace = visible ? data : null;
   const { lang, tx } = useHostText();
   const navigate = useLifecycleNavigate();
   const project = workspace?.project;
+  const [kickoffResult, setKickoffResult] = useState<WriteResult | null>(null);
+  const kickoffError = project?.stage === 'registered' && kickoffResult && kickoffResult.outcome !== 'ok' ? kickoffResult : null;
   const rounds = workspace?.rounds ?? [];
   // ProjectWorkspace unmounts this owner when admission ends. While refreshing, retain its Round without exposing its data.
   const [heldWorkspace, setHeldWorkspace] = useState(data);
@@ -132,10 +178,44 @@ function WorkspaceBody({ data, visible, files, ...props }: ProjectProps & { data
       case 'send': selectStage('send'); break;
     }
   }
+  async function runKickoff(button: HTMLButtonElement, fromVersion: string, write: () => Promise<WriteResult>) {
+    const cancelFocus = onKickoffStart(button);
+    try {
+      const result = await write();
+      if (result.outcome === 'ok') {
+        setKickoffResult(null);
+        onKickoffComplete(fromVersion);
+        return;
+      }
+      cancelFocus();
+      setKickoffResult(result);
+      if (result.outcome === 'conflict' || result.fieldErrors.some(field => field.code === 'open_round_exists')) onRefresh();
+    } catch (cause) {
+      cancelFocus();
+      const failure = writeFailure(cause);
+      if (failure) setKickoffResult(failure);
+    }
+  }
+  const startKickoff = (event: MouseEvent<HTMLButtonElement>) => {
+    if (!project || project.stage !== 'registered' || project.openRound || !props.canProject || kickoffAction.pending) return;
+    setKickoffResult(null);
+    void runKickoff(event.currentTarget, project.version, () => kickoffAction.run({ id: project.id, toStage: 'kickoff', reason: tx(workspaceText.kickoffReason) }, { expectedVersion: project.version }));
+  };
+  const retryKickoff = (event: MouseEvent<HTMLButtonElement>) => {
+    const retry = kickoffError?.retry;
+    if (project && retry && !kickoffAction.pending) void runKickoff(event.currentTarget, project.version, retry);
+  };
   const showSend = !!workspace && selectedStage === 'send';
   const stage = project && Object.hasOwn(STAGE_TEXT, project.stage) ? STAGE_TEXT[project.stage] : undefined;
   return <div className="grid min-w-0 gap-3">
-    {workspace && <WorkspaceStages workspace={workspace} rights={{ canRound: props.canRound, canGate: props.canGate === true, canReview: props.canReview === true }} selected={selectedStage} onStage={selectStage} onSelect={next} />}
+    {workspace && <WorkspaceStages workspace={workspace} rights={{ canRound: props.canRound, canGate: props.canGate === true, canReview: props.canReview === true }} selected={selectedStage} onStage={selectStage} onSelect={next} kickoff={{
+      allowed: props.canProject,
+      pending: kickoffAction.pending,
+      error: kickoffError,
+      onStart: startKickoff,
+      onRetry: retryKickoff,
+      onOpenRound: (roundId, options) => round(roundId, options?.gate ? 'gate' : undefined),
+    }} />}
     {panelWorkspace && (selectedStage === 'validate' || selectedStage === 'review') &&
       <section hidden={!workspace} className="grid min-w-0 gap-3 rounded-md border border-border-subtle bg-surface-card p-4">
         <h2 className="text-sm font-semibold">{tx(workspaceText[selectedStage])}</h2>
@@ -190,7 +270,8 @@ function ProjectManagement({ onClose, returnFocus, ...props }: ProjectProps & { 
   }
   return ui.drawer({ title: tx(projectText.manage), requestClose: onClose, returnFocusRef: returnFocus, body: <ReadView query={query}>{p => {
     if (p.id !== projectId) return null;
-    const controls: Form[] = p.nextStages.map(stage => ({
+    // Registration start owns registered → kickoff; keep server nextStages and Gate untouched.
+    const controls: Form[] = p.nextStages.filter(stage => stage !== 'kickoff').map(stage => ({
       name: 'projectSetStage', label: stage === 'cancelled' ? projectText.cancel : projectText.move(STAGE_TEXT[stage] ? tx(STAGE_TEXT[stage]) : stage),
       initial: { id: p.id, toStage: stage, reason: '' },
     }));

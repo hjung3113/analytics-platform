@@ -148,7 +148,7 @@ export const writeErrorText = {
   defaultReason: { ko: '현재 상태와 입력값을 확인해 주세요.', en: 'Check the current state and input.' },
   fields: {
     engineProfileRef: engineProfile,
-    modelId: { ko: '모델', en: 'Model' }, softwareId: { ko: 'SW', en: 'SW' }, ownerActorId: { ko: '담당', en: 'Owner' }, targetDate: { ko: '목표일', en: 'Target date' },
+    modelId: { ko: '모델', en: 'Model' }, softwareId: { ko: 'SW', en: 'SW' }, ownerActorId: { ko: '담당', en: 'Owner' }, targetDate: { ko: '목표일', en: 'Target date' }, toStage: sharedText.stage,
     reason: { ko: '사유', en: 'Reason' }, sourceOwner: { ko: '원본 소유자', en: 'Source owner' }, priority: { ko: '우선순위', en: 'Priority' }, roundId: { ko: 'Round', en: 'Round' },
     sampleSet: { ko: '샘플 목록', en: 'Sample set' }, exception: { ko: '예외', en: 'Exception' }, decision: sharedText.decision, title: { ko: '제목', en: 'Title' },
     body: { ko: '내용', en: 'Body' }, expected: { ko: '기대', en: 'Expected' }, actual: { ko: '실제', en: 'Actual' }, repro: { ko: '재현 절차', en: 'Reproduction steps' },
@@ -219,6 +219,20 @@ export const workspaceText = {
   results: { ko: '결과 보기', en: 'View results' },
   reviewPermission: { ko: '검수 항목을 결정할 권한이 없습니다.', en: 'You do not have permission to decide review items.' },
   projectClosed: { ko: '완료되거나 취소된 개발 건은 차수를 열 수 없습니다.', en: 'Completed or cancelled projects cannot open a Round.' },
+  kickoff: { ko: '착수 시작', en: 'Start kickoff' },
+  kickoffPending: { ko: '착수 중…', en: 'Starting kickoff…' },
+  kickoffSuccess: { ko: '개발 건을 착수했습니다.', en: 'The project has entered kickoff.' },
+  kickoffReason: { ko: '등록 시작', en: 'Registration start' },
+  kickoffOpenRound: (seq: number): HostText => ({
+    ko: `${seq}차가 등록 단계로 열려 있습니다. Gate 결정으로 착수에 진입하세요.`,
+    en: `Round ${seq} is already open in Registered. Use its Gate decision to enter Kickoff.`,
+  }),
+  kickoffOpenRoundNoGate: (seq: number): HostText => ({
+    ko: `${seq}차가 등록 단계로 열려 있습니다. Gate 결정은 Gate 권한이 있는 담당자가 진행합니다.`,
+    en: `Round ${seq} is already open in Registered. Someone with Gate permission decides the Gate.`,
+  }),
+  openRound: (seq: number): HostText => ({ ko: `${seq}차 열기`, en: `Open Round ${seq}` }),
+  openRoundGate: (seq: number): HostText => ({ ko: `${seq}차 Gate 열기`, en: `Open Round ${seq} Gate` }),
 } as const;
 
 export const projectText = {

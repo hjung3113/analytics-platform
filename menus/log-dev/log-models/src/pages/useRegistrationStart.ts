@@ -1,6 +1,6 @@
 import { isUuid } from '@ap/contracts';
 import type { ProjectRegistrationInput, WriteResult } from '@ap/feature-screens/operator-screens/log-lifecycle';
-import { useMenuAction } from '@ap/kernel';
+import { useI18n, useMenuAction } from '@ap/kernel';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { actionNamed } from '../endpoints';
 import { registrationText as text } from './registration.messages';
@@ -30,7 +30,14 @@ type State =
 const missingReceipt: WriteResult = { outcome: 'unknown', data: null, version: null, fieldErrors: [] };
 type Input = { modelId: string; fields: ProjectRegistrationInput; documents: string[]; logs: string[] };
 
+function attachmentsForStep(step: Step, documents: readonly string[], logs: readonly string[]): readonly string[] {
+  if (step === 'attach') return documents;
+  if (step === 'open') return logs;
+  return [];
+}
+
 export function useRegistrationStart() {
+  const { tx } = useI18n();
   const create = useMenuAction(createProject);
   const attach = useMenuAction(attachMaterials);
   const open = useMenuAction(openRound);
@@ -48,12 +55,20 @@ export function useRegistrationStart() {
     try {
       while (true) {
         setState({ status: 'running', cursor });
-        const submittedAttachmentIds = retry && state.status === 'failed' ? state.submittedAttachmentIds
-          : cursor.next === 'attach' ? documents : cursor.next === 'open' ? logs : [];
+        const submittedAttachmentIds = retry && state.status === 'failed'
+          ? state.submittedAttachmentIds
+          : attachmentsForStep(cursor.next, documents, logs);
         let result: WriteResult;
         switch (cursor.next) {
           case 'create':
-            result = await (retry?.() ?? create.run({ modelId, kind: fields.kind, ownerActorId: fields.owner?.userId, softwareId: fields.software?.id ?? null, targetDate: fields.targetDate || null }));
+            result = await (retry?.() ?? create.run({
+              modelId,
+              kind: fields.kind,
+              ownerActorId: fields.owner?.userId,
+              softwareId: fields.software?.id ?? null,
+              targetDate: fields.targetDate || null,
+              kickoff: { reason: tx(text.kickoffReason) },
+            }));
             break;
           case 'attach':
             if (!documents.length) { cursor = { next: 'open', projectId: cursor.projectId }; continue; }
@@ -61,7 +76,7 @@ export function useRegistrationStart() {
             break;
           case 'open':
             if (!logs.length) { onSuccess(cursor.projectId); return; }
-            result = await (retry?.() ?? open.run({ projectId: cursor.projectId, logUploads: { attachmentIds: logs } }));
+            result = await (retry?.() ?? open.run({ projectId: cursor.projectId, expectedStage: 'kickoff', logUploads: { attachmentIds: logs } }));
             break;
           case 'request':
             result = await (retry?.() ?? request.run({ roundId: cursor.roundId, priority: DEFAULT_PRIORITY }));

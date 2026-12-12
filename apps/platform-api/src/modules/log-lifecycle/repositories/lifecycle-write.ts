@@ -184,6 +184,16 @@ export async function insertRound(tx: Tx, v: NewRound): Promise<RoundRow> {
   return row;
 }
 
+/** True when the project already holds an open Round stamped at `stage` (checked under the project row lock). */
+export async function hasOpenRoundAtStage(tx: Tx, workspaceId: string, projectId: string, stage: string): Promise<boolean> {
+  const [row] = await tx
+    .select({ id: r.id })
+    .from(r)
+    .where(and(eq(r.workspaceId, workspaceId), eq(r.projectId, projectId), eq(r.status, 'open'), eq(r.stage, stage)))
+    .limit(1);
+  return row !== undefined;
+}
+
 export async function closeRound(tx: Tx, workspaceId: string, roundId: string, actorId: string): Promise<number> {
   const [row] = await tx
     .update(r)

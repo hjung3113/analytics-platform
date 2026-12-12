@@ -63,7 +63,7 @@ v0.30.0 묶음(소유자 2026-11-07): **#1108**([ADR-0118](../../../adr/0118-dyn
 
 `id`, `workspace_id`, `model_id`, `software_id?`, `kind`(`new`·`redevelopment`), `stage`, `owner_actor_id`, `target_date?`, `row_version`, 생성·수정 시각.
 
-- `stage` 닫힌 집합 후보: `registered → kickoff → alpha → beta → completed`, 어느 단계에서든 `cancelled`. 되돌림은 `reopen` 한 동작(사유 필수)만, 이력에 남긴다([improvement-items 상태 흐름](../improvement-items.md)과 같은 형태). **레거시 7단계·4진행 상태의 이름과 매핑은 이관 슬라이스 몫이고, 여기서 이름을 정하지 않는다**(Open Decision D1).
+- `stage` 닫힌 집합 후보: `registered → kickoff → alpha → beta → completed`, 어느 단계에서든 `cancelled`. 등록 마법사의 «시작»이 개발 건 생성 직후 `registered → kickoff`(착수)로 옮겨 첫 차수가 착수 단계로 열리게 하며, «개발 건 관리» 서랍은 «착수로 이동»을 두지 않는다(등록 시작과 착수가 별도 수동 단계처럼 보이지 않게 하기 위함). 되돌림은 `reopen` 한 동작(사유 필수)만, 이력에 남긴다([improvement-items 상태 흐름](../improvement-items.md)과 같은 형태). **레거시 7단계·4진행 상태의 이름과 매핑은 이관 슬라이스 몫이고, 여기서 이름을 정하지 않는다**(Open Decision D1).
 - 한 모델에 열린(`completed`·`cancelled` 아닌) 개발 건은 하나만(`unique (workspace_id, model_id) where stage not in (...)`). 재개발은 새 개발 건(`kind='redevelopment'`)다. 레거시 «공정+설비사+모델» 키를 PK로 쓰지 않는다.
 - `software_id`는 비어도 등록된다. SW별 Gate 승인(`beta`→`completed`)은 `software_id`가 있어야 한다.
 
@@ -189,7 +189,7 @@ log-lifecycle/
 | `logLifecycle.projectSetStage` | `id`, `toStage`, `reason?` | version |
 | `logLifecycle.projectReopen` | `id`, `reason` | version |
 | `logLifecycle.projectUpdate` | `id`, `ownerActorId?`, `targetDate?`, `softwareId?` | version |
-| `logLifecycle.roundOpen` | `projectId`, `sampleSet` 또는 `logUploads`(`{ attachmentIds }`, 미연결 `log-archive` 업로드 ID 목록, #3933) 중 하나, `note?` (`spec_pin`은 서버가 열 때 `log-knowledge` 읽기 포트로 고정, #1444) | none |
+| `logLifecycle.roundOpen` | `projectId`, `sampleSet` 또는 `logUploads`(`{ attachmentIds }`, 미연결 `log-archive` 업로드 ID 목록, #3933) 중 하나, `note?`, `expectedStage?` (`spec_pin`은 서버가 열 때 `log-knowledge` 읽기 포트로 고정, #1444) | none |
 | `logLifecycle.roundClose` | `id` | version |
 | `logLifecycle.roundEvidenceAttach` | `roundId`, `attachmentIds` (수동 검증 첨부, #1451) | none (idempotencyKey) |
 | `logLifecycle.requestCreate` | `roundId`, `priority`, `immediate?`, `engineProfileRef?` (생략 시 기본값, null이면 프로파일 없음) | none (idempotencyKey) |
@@ -237,7 +237,7 @@ log-dev (기존 Space)
 
 **개발 건 상세 (Management 상세)**
 - [개발 건 작업 공간](#15-받은-로그와-개발-건-작업-공간-3933)에 다음 할 일, 모델 요약, 자료와 차수 로그를 표시한다. 본문 이력은 `AuditTimeline`을 사용한다.
-- 개발 건 관리에서 담당·SW·목표일을 수정하고 서버가 허용한 단계로 이동한다.
+- 개발 건 관리에서 담당·SW·목표일을 수정하고 서버가 허용한 단계 중 «착수로 이동»을 제외한 단계 이동·취소·재개를 연다(착수 진입은 등록 시작이 맡는다).
 
 **Round 상세**
 - 구역: 샘플 목록(순서·파일 참조·해시, 요청 후 읽기 전용), 고정된 명세(`spec_pin`, 없으면 `미고정`), 요청·시도 표(상태·lease 만료 시각·시도 번호), 규칙 결과 표(결과·필수·기대/관측·근거 위치), Gate 결정 이력 + 「Gate 결정」 패널(세션 전용, 서버가 결정 가능 여부와 이유를 `DataTrustIndicator` 문구로 보여줌).
@@ -337,7 +337,7 @@ log-dev (기존 Space)
 
 ## 12. 노드 f As-built (#1447, #1809)
 
-- 소유자 2026-11-12 확정 수정 A. 내부 단계 값은 그대로 두고 화면은 등록·착수·알파·베타·완료의 5단계, 취소는 별도 배지로 표시한다. 용어는 «개발 건». Gate는 헤더 상태와 우측 상세 슬롯으로 제공하고 검증 판정과 구분한다.
+- 소유자 2026-11-12 확정 수정 A. 내부 단계 값은 그대로 두고 화면은 등록·착수·알파·베타·완료의 5단계, 취소는 별도 배지로 표시한다. 용어는 «개발 건». 등록 마법사의 «시작»이 생성 직후 착수(`kickoff`)로 옮기므로 «개발 건 관리» 서랍에는 «착수로 이동»을 표시하지 않는다(등록 시작과 착수가 별도 수동 단계로 보이지 않게 하기 위함). Gate는 헤더 상태와 우측 상세 슬롯으로 제공하고 검증 판정과 구분한다.
 - 모델 표(`/log/models`), 숨은 개발 건·Round 상세(`/log/models/:projectId[/rounds/:roundId]`), 검증 실행 요청(`/log/validation-requests`). 화면은 `packages/feature/screens/src/features/log-lifecycle/`, 메뉴 조립은 `menus/log-dev/log-models/`. 조회·쓰기는 기존 Kernel menu-query/action 훅을 주입하고, 이동은 feature host seam을 통해 `linkTo`로 연결한다. 모델 표는 `includeClosedProjects: true`로 열린 개발 건을 우선하고 없으면 최근 종료·취소 건을 표시한다(A2). 기존 API의 기본값은 열린 개발 건만으로 유지하며, 종료·취소 행에서도 새 개발 건을 만들 수 있다.
 - 모델 검색·단계/검증/설비사/공정/활성 필터·정렬·페이지, 요청 상태/우선순위/모델/기간 필터·선택, 규칙 결과/필수/정렬·선택 시도와 상세 탭을 주소에서 복원한다. 샘플 위치·해시·발췌·사유는 URL에 넣지 않는다.
 - Round의 요청 목록은 `requestsPage`, 규칙 결과는 `rulesPage`(각각 1부터 시작, 생략 = 첫 페이지)를 쓴다. 요청 페이지 변경은 요청·시도 선택과 규칙 페이지를, 요청 선택은 시도·규칙 페이지를, 시도 선택과 규칙 필터·정렬 변경은 규칙 페이지를 한 URL 변경에서 초기화한다. 모델·검증 실행 요청 목록과 이력의 기존 `page`는 유지한다.
@@ -557,8 +557,8 @@ log-dev (기존 Space)
 
 **개발 건 작업 공간**(개발 건 상세 화면). 기존 Round 상세의 결과·결함·진단·토론·원본 탭과 Gate 서랍은 단계 패널 안에서 그대로 쓴다.
 
-- 상단 탭으로 작업 공간과 이력을 전환한다. 탭 옆 «개발 건 관리»에서 단계 이동·수정·취소·재개를 연다.
-- 위쪽에 공통 `Stepper` 단계 표시와 «다음 할 일» 버튼 하나. 그 아래에 항상 보이는 모델 요약 구역(모델·SW·담당·개발 단계)과 자료 목록(올리기·내려받기).
+- 상단 탭으로 작업 공간과 이력을 전환한다. 탭 옆 «개발 건 관리»에서 «착수로 이동»을 제외한 단계 이동·수정·취소·재개를 연다(착수 진입은 등록 시작이 맡는다).
+- 위쪽에 공통 `Stepper` 단계 표시와 «다음 할 일» 버튼 하나. 개발 단계가 `registered`이고 열린 Round가 없을 때만 이 구역에 «착수 시작» 버튼을 둔다(`lifecycle:project-manage` 권한만 필요하며, 권한이 없으면 비활성 이유를 표시하고, `projectSetStage(registered → kickoff, 사유 «등록 시작»)`을 현재 버전으로 호출한다; `registered`가 아니면 숨긴다). `registered`에서 열린 차수를 볼 수 있으면 «착수 시작» 대신 Gate 권한이 있는 사용자에게는 «N차 Gate 열기», 그 외에는 «N차 열기»를 표시한다. 그 아래에 항상 보이는 모델 요약 구역(모델·SW·담당·개발 단계)과 자료 목록(올리기·내려받기).
 - Round 목록은 Round가 둘 이상일 때만 보인다. 하나면 제목에 «1차»만 보인다. 이유: 목록이 길면 로그 표이 밀려난다.
 - 선택한 Round의 차수 로그 파일 표: 이름 순서(시간 순), 짧은 해시(복사, 전체 값은 도구 설명), 줄 수, 자동 검증 결과(대기·통과·실패·미확인). 행을 열면 그 파일의 실패 근거(«파일, 줄»)로 간다.
 - 받은 로그 올리기는 파일 여러 개 선택과 폴더 끌어 놓기를 받는다(24개가 기본 경우). 올리기 중·거절·한도 초과는 파일별 행으로 보이고, 묶음 중 하나가 실패하면 Round를 열지 않는다. 이유: 실패를 조용히 빼면 사용자가 빠진 파일을 모른다.
@@ -572,9 +572,9 @@ log-dev (기존 Space)
 
 **개발 건 등록**(영어 «New project», 내부 설계 용어 «등록 마법사»). 모델 정보·자료 → 첫 차수 로그 → 시작 순서로 진행한다. 모델 목록에서 선택한 모델의 개발 종류·담당자·SW 버전·목표일과 자료를 입력한다. 받은 로그는 묶음 전체를 확인한 뒤 다음 단계로 넘어간다. 시작 화면 요약에서 개발 종류와 목표일을 확인한다. 목표일을 입력하지 않았으면 «미지정»으로 표시한다.
 
-«시작하면 할 일»에서 실행할 단계와 상태를 확인한다. 시작 버튼 한 번으로 `projectCreate` → 자료가 있으면 `projectMaterialAttach` → 로그가 있으면 `roundOpen(logUploads)` → 차수를 열었으면 `requestCreate`(기본 우선순위·엔진 프로필) 순서로 처리한다. «로그 없이 등록»도 가능하다. 등록을 마치면 개발 건 작업 공간으로 이동한다. 자료와 로그 없이 등록했으면 첫 할 일은 «자료 올리기»다.
+«시작하면 할 일»에서 실행할 단계와 상태를 확인한다. 시작 버튼을 누르면 `projectCreate(kickoff: { reason })`로 등록과 착수를 한 트랜잭션에서 처리한다. 사유는 «등록 시작»이다. 이어서 자료가 있으면 `projectMaterialAttach`, 로그가 있으면 `roundOpen(logUploads, expectedStage: 'kickoff')`, 차수를 열었으면 `requestCreate`(기본 우선순위·엔진 프로필)를 호출한다. 첫 차수는 착수 단계로 기록된다. 차수를 열기 전에 개발 단계가 바뀌면 차수 열기를 거절하고 작업 공간 링크를 표시한다. «로그 없이 등록»도 착수 단계까지 진행한다. 등록을 마치면 개발 건 작업 공간으로 이동한다. 자료와 로그 없이 등록했으면 첫 할 일은 «자료 올리기»다.
 
-마법사가 열린 동안 응답으로 확인된 단계는 건너뛰고, 실패한 단계부터 다시 시도한다. 결과를 확인하지 못한 요청은 같은 멱등 키로 재확인한다. 중간에 그만두면 작업 공간에서 남은 단계를 이어갈 수 있다.
+마법사가 열린 동안 응답으로 확인된 단계는 건너뛴다. 재시도할 수 있는 오류는 실패한 단계부터 다시 시도한다. 단계 변경으로 차수 열기가 거절되면 표시된 작업 공간 링크로 이동한다. 결과를 확인하지 못한 요청은 같은 멱등 키로 재확인한다. 중간에 그만두면 작업 공간에서 자료 연결이나 차수 열기 등 남은 단계를 이어갈 수 있다. 기존에 `registered`로 남았거나 그 단계로 재개된 건은 열린 차수가 없을 때 작업 공간의 «착수 시작»으로 착수한다(`lifecycle:project-manage`). 등록 단계에서 열린 차수가 있으면 서버가 `toStage: open_round_exists`로 착수 이동을 거절한다. 해당 차수를 볼 수 있는 사용자는 작업 공간에서 차수를 열 수 있으며 Gate 권한이 있는 담당자는 차수의 Gate에서 착수로 옮길 수 있다.
 
 모델에 진행 중인 개발 건이 있으면 첫 단계부터 모든 단계에 작업 공간 링크를 표시하고 새 등록을 막는다. 등록 요청이 진행 중인 개발 건을 이유로 거절된 경우에도 작업 공간으로 연결한다. 등록 결과를 확인하지 못해 같은 키로 다시 시도하는 동안에는 조회에서 개발 건이 확인되어도 재시도를 허용한다.
 

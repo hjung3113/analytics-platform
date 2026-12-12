@@ -7,7 +7,7 @@ import {
 import { PlatformLink, useI18n, usePlatform, useSessionDraft, useUnsavedGuard } from '@ap/kernel';
 import { Button, FieldList, FieldRow, FormLayout, Stepper, useImeEnterGuard, useValidatedSubmit } from '@ap/ui';
 import { useId, useLayoutEffect, useRef, useState } from 'react';
-import { ROUND_MANAGE } from '../endpoints';
+import { PROJECT_MANAGE, ROUND_MANAGE } from '../endpoints';
 import { lifecycleApi } from './lifecycleApi';
 import { ProjectSoftwarePicker } from './ProjectSoftwarePicker';
 import { FileRefusals, RegistrationAttachments, useRegistrationBatch } from './RegistrationAttachments';
@@ -17,6 +17,7 @@ import { registrationWrites, useRegistrationStart } from './useRegistrationStart
 const stepLabels = { model: text.modelStep, logs: text.logStep, review: text.startStep } as const;
 type Stage = keyof typeof stepLabels;
 const steps = Object.keys(stepLabels) as Stage[];
+const ATTACH_STEP_INDEX = registrationWrites.findIndex(({ id }) => id === 'attach');
 type Draft = { form: ProjectRegistrationInput; documents: string[]; logs: string[] };
 const errorFields = { owner: 'ownerActorId', software: 'softwareId', targetDate: 'targetDate', kind: undefined } as const;
 const sameInput = (a: Draft, b: Draft) => JSON.stringify(a) === JSON.stringify(b);
@@ -72,12 +73,13 @@ function Wizard({ model, draftKey, projectOwner, refreshModel }: {
     failure?.fieldErrors.some(field => field.code === 'open_project_exists') ||
     (state.status === 'idle' && openProject !== null)
   );
+  const stageChanged = cursor.next === 'open' && failure?.fieldErrors.some(field => field.code === 'project_stage_changed');
   const running = state.status === 'running';
   const locked = running || failure?.outcome === 'unknown';
   const activeWrites = registrationWrites.filter(({ id }) => id === 'create' || (id === 'attach' ? draft.documents.length : draft.logs.length));
   const writeIndex = registrationWrites.findIndex(({ id }) => id === cursor.next);
   const denied = activeWrites.find(write => !can(write.permission));
-  const reason = denied && tx(denied.id === 'create' ? projectText.projectPermission : projectText.roundPermission);
+  const reason = denied && tx(denied.permission === PROJECT_MANAGE ? projectText.projectPermission : projectText.roundPermission);
   const uploadReason = can(ROUND_MANAGE) ? undefined : tx(projectText.roundPermission);
   const workspace = (projectId: string) => linkTo('log-model-project', { params: { projectId } });
   const linkedProject = cursor.next === 'create' ? undefined : cursor.projectId;
@@ -85,7 +87,7 @@ function Wizard({ model, draftKey, projectOwner, refreshModel }: {
   const startLabel = failure ? text.retry : readyLabel;
   const stageIndex = steps.indexOf(stage);
   const showLogHint = stage === 'logs' && !draft.logs.length && !logs.blocked;
-  const startDisabled = !!reason || running || !!existing || (locked && !failure?.retry) || documents.blocked || logs.blocked;
+  const startDisabled = !!reason || running || !!existing || stageChanged || (locked && !failure?.retry) || documents.blocked || logs.blocked;
   const completedWrites = activeWrites.filter(write => registrationWrites.indexOf(write) < writeIndex).map(write => write.id);
 
   const validation = useValidatedSubmit<{ ownerActorId: string; softwareId: string; targetDate: string }>({
@@ -182,7 +184,7 @@ function Wizard({ model, draftKey, projectOwner, refreshModel }: {
             const errorField = errorFields[key];
             if (errorField) validation.clearError(errorField);
           }} />
-        <RegistrationAttachments kind="documents" ids={draft.documents} batch={documents} locked={locked || writeIndex > 1} reason={uploadReason} stepHeading={stepHeading} />
+        <RegistrationAttachments kind="documents" ids={draft.documents} batch={documents} locked={locked || writeIndex > ATTACH_STEP_INDEX} reason={uploadReason} stepHeading={stepHeading} />
       </div></div>
 
       <div hidden={stage !== 'logs'}><div className="grid gap-4">
@@ -213,7 +215,9 @@ function Wizard({ model, draftKey, projectOwner, refreshModel }: {
           </div>
         </section>
         {fileErrors.length > 0 && <FileRefusals rows={fileErrors} label={batch.label} kind={attaching ? 'documents' : 'logs'} />}
-        {!existing && !fileErrors.length && <WriteError result={failure && { ...failure, fieldErrors: otherErrors }} />}
+        {stageChanged
+          ? <p role="alert" className="text-sm text-text-danger-label">{tx(text.stageChanged)}</p>
+          : !existing && !fileErrors.length && <WriteError result={failure && { ...failure, fieldErrors: otherErrors }} />}
         {failure && linkedProject && isUuid(linkedProject) && <p className="t-body">
           <PlatformLink className="text-accent-primary underline" href={workspace(linkedProject)}>{tx(text.workspace)}</PlatformLink>
           {' · '}{tx(text.continueInWorkspace)}

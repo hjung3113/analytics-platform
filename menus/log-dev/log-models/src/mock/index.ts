@@ -1,4 +1,4 @@
-import { isRecord, ROUND_LOG_ENTRY_PREVIEW_INVALID, ROUND_LOG_PREVIEW_REFUSALS, parseRoundLogFileRef, validRoundLogPreviewParams, type ColumnFilter, type FieldError, type PageSort } from '@ap/contracts';
+import { isRecord, isWellFormedText, ROUND_LOG_ENTRY_PREVIEW_INVALID, ROUND_LOG_PREVIEW_REFUSALS, parseRoundLogFileRef, validRoundLogPreviewParams, type ColumnFilter, type FieldError, type PageSort } from '@ap/contracts';
 import { inspectStagedRoundLogs, defineMockAction, defineMockAsyncEndpoint, defineMockEndpoint, mockFilePreview, mockPreviewParamsError, previewClaimedLogEntry, MockRequestError, MockActionInvalid, personRef, type AnyMockAction, type AnyMockEndpoint, type RoleId } from '@ap/mock-server';
 import { actions, endpoints, issueAttachmentPreviewEndpoint, roundLogEntryPreviewEndpoint, roundLogInspectEndpoint, roundWorkspaceEndpoint, isUuid, isDiagnosticProducer, isDiagnosticItemKey, type Project, type RoundDetail } from '../endpoints';
 import { ATTEMPT_ID, LIFECYCLE_PEOPLE, OPINION_ATTEMPT_ID, events, excerptReaders, excerpts, findMaterialProject, models, projects, requests, roundOwner, rounds, rules, visibleMockLogRound, type StoredRound, resetLifecycle as resetFixtures } from './fixtures';
@@ -28,13 +28,14 @@ const roundOf = (id: unknown) => rounds.find(r => r.id === id);
 const requestOf = (id: unknown) => requests.find(r => r.id === id);
 const engineProfiles = ['VF (synthetic)', 'Validator (synthetic)'];
 const defaultEngineProfile = 'VF (synthetic)';
-function refreshProject(p: Project, actor = 'synthetic') {
+const projectStages = ['registered', 'kickoff', 'alpha', 'beta', 'completed', 'cancelled'];
+function refreshProject(p: Project, actor = 'synthetic', event?: Pick<typeof events[number], 'kind' | 'before' | 'reason'>) {
   p.version = String(Number(p.version) + 1);
   p.nextStages = p.stage === 'registered' ? ['kickoff', 'cancelled'] : p.stage === 'kickoff' ? ['alpha', 'cancelled'] : p.stage === 'alpha' ? ['beta', 'cancelled'] : p.stage === 'beta' ? ['cancelled'] : [];
   p.gateTarget = p.stage === 'registered' ? 'kickoff' : p.stage === 'kickoff' ? 'alpha' : p.stage === 'alpha' ? 'beta' : p.stage === 'beta' ? 'completed' : null;
   p.reopenTo = p.stage === 'cancelled' ? 'alpha' : p.stage === 'completed' ? 'beta' : null;
   const m = models.find(m => m.id === p.modelId); if (m) { m.project = p.nextStages.length ? { projectId: p.id, stage: p.stage, latestRound: p.openRound ? { ...p.openRound, status: 'open' } : null } : null; m.updatedAt = new Date().toISOString(); }
-  events.push({ id: crypto.randomUUID(), projectId: p.id, kind: 'stage_changed', actor: personRef(LIFECYCLE_PEOPLE, actor), at: new Date().toISOString(), before: null, after: { stage: p.stage }, reason: null });
+  events.push({ id: crypto.randomUUID(), projectId: p.id, kind: 'stage_changed', actor: personRef(LIFECYCLE_PEOPLE, actor), at: new Date().toISOString(), before: null, after: { stage: p.stage }, reason: null, ...event });
 }
 const publicRound = ({ ownerModelId: _modelId, ownerSoftwareId: _softwareId, hasReceivedLogs: _hasReceivedLogs, receivedEntries: _receivedEntries, ...round }: StoredRound): RoundDetail => round;
 const field = (path: string, code: string): FieldError => ({ path: path.split('.'), code });
@@ -246,7 +247,22 @@ export const logModelsActionsMock: readonly AnyMockAction[] = Object.entries(act
   ...(name === 'validationIssueChangeState' ? { authorize: ({ input, can }) => mayChangeState(input, can) } : {}),
   version: ({ input }) => isVfIssueCommand(name) ? vfIssueVersion(name, input) : (versionOf[name] ?? (i => findProject(i.id)?.version ?? null))(input),
   validate: input => {
-    if (name === 'roundOpen' && (input.logUploads !== undefined || input.sampleSet === undefined)) return roundLogOpenErrors(input);
+    if (name === 'projectCreate' && input.kickoff !== undefined) {
+      if (!isRecord(input.kickoff)) return [field('kickoff', 'malformed')];
+      if (Object.keys(input.kickoff).some(key => key !== 'reason')) return [field('kickoff', 'unexpected_field')];
+      const { reason } = input.kickoff;
+      if (typeof reason !== 'string') return [field('kickoff.reason', 'required')];
+      if (!isWellFormedText(reason)) return [field('kickoff.reason', 'malformed')];
+      if ([...reason].length > 2000) return [field('kickoff.reason', 'too_long')];
+      if (!reason.trim()) return [field('kickoff.reason', 'required')];
+    }
+    if (name === 'roundOpen') {
+      const errors = input.logUploads !== undefined || input.sampleSet === undefined ? roundLogOpenErrors(input) : [];
+      if (input.expectedStage !== undefined && (typeof input.expectedStage !== 'string' || !projectStages.includes(input.expectedStage))) {
+        return [field('expectedStage', 'malformed'), ...errors];
+      }
+      return errors;
+    }
     if (name === 'roundResultSend') return validateMockRoundResultSend(input);
     if (name === 'roundLogFileDelete') return validateMockRoundLogDelete(input);
     if (isProjectMaterialAction(name)) return validateProjectMaterialAction(name, input);
@@ -273,11 +289,19 @@ export const logModelsActionsMock: readonly AnyMockAction[] = Object.entries(act
         owner: personRef(LIFECYCLE_PEOPLE, String(input.ownerActorId)), targetDate: typeof input.targetDate === 'string' ? input.targetDate : null,
         nextStages: [], reopenTo: null, openRound: null, gateTarget: null, version: '0', gate: { latest: null },
       };
-      projects.push(p); refreshProject(p, actor); return { data: { projectId: p.id, version: p.version }, version: p.version };
+      projects.push(p);
+      const kickoff = input.kickoff as { reason: string } | undefined;
+      refreshProject(p, actor, kickoff && { kind: 'created', before: {}, reason: null });
+      if (kickoff) {
+        p.stage = 'kickoff';
+        refreshProject(p, actor, { kind: 'stage_changed', before: { stage: 'registered' }, reason: kickoff.reason.trim() });
+      }
+      return { data: { projectId: p.id, version: p.version }, version: kickoff ? null : p.version };
     }
     if (name === 'roundOpen') {
       const p = findMaterialProject(String(input.projectId).toLowerCase(), actor);
       if (!p) throw new MockActionInvalid([field('projectId', 'not_found')]);
+      if (input.expectedStage !== undefined && p.stage !== input.expectedStage) throw new MockActionInvalid([field('expectedStage', 'project_stage_changed')]);
       if (p.stage === 'cancelled' || p.stage === 'completed') throw new MockActionInvalid([field('projectId', 'project_not_open')]);
       const attachmentIds = ((input.logUploads as { attachmentIds: string[] } | undefined)?.attachmentIds ?? []).map(id => id.toLowerCase());
       const received = attachmentIds.length ? mockRoundLogContents(actor, attachmentIds) : undefined;
@@ -352,7 +376,13 @@ export const logModelsActionsMock: readonly AnyMockAction[] = Object.entries(act
       if (input.ownerActorId) p.owner = personRef(LIFECYCLE_PEOPLE, String(input.ownerActorId));
       if ('targetDate' in input) p.targetDate = input.targetDate as string | null;
     }
-    if (name === 'projectSetStage') { if (!p.nextStages.includes(String(input.toStage))) throw new MockActionInvalid([field('toStage', 'illegal_transition')]); p.stage = String(input.toStage); }
+    if (name === 'projectSetStage') {
+      if (!p.nextStages.includes(String(input.toStage))) throw new MockActionInvalid([field('toStage', 'illegal_transition')]);
+      if (p.stage === 'registered' && input.toStage === 'kickoff' && p.openRound && roundOf(p.openRound.id)?.stage === 'registered') {
+        throw new MockActionInvalid([field('toStage', 'open_round_exists')]);
+      }
+      p.stage = String(input.toStage);
+    }
     if (name === 'projectReopen') p.stage = p.reopenTo ?? p.stage;
     refreshProject(p, actor); return { data: { projectId: p.id, version: p.version }, version: p.version };
   },

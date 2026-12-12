@@ -32,6 +32,7 @@ import {
   type ProjectPatch,
   type ProjectRow,
   actorInWorkspace,
+  hasOpenRoundAtStage,
   insertEvent,
   insertProject,
   lockProject,
@@ -50,6 +51,7 @@ const INVALIDATES = [
   'logLifecycle.projectDetail',
   'logLifecycle.projectEvents',
   'logLifecycle.rounds',
+  'logLifecycle.roundWorkspace',
 ] as const;
 
 export interface ProjectActionDeps {
@@ -127,6 +129,25 @@ export function projectActions(deps: ProjectActionDeps): MenuActionDeclaration[]
     }
   }
 
+  async function moveStage(tx: Tx, actor: PlatformActor, row: ProjectRow, to: ProjectRow['stage'], reason: string | null) {
+    const ws = actor.workspace_id;
+    const from = row.stage;
+    const version = await patchProject(tx, ws, row.id, actor.actor_id, { stage: to });
+    const cancelled = to === 'cancelled';
+    await insertEvent(tx, {
+      workspaceId: ws,
+      projectId: row.id,
+      actorId: actor.actor_id,
+      kind: cancelled ? 'cancelled' : 'stage_changed',
+      before: { stage: from },
+      after: { stage: to },
+      reason,
+    });
+    if (cancelled) await record(tx, actor, 'cancelled', row.id, { from });
+    else await record(tx, actor, 'stage_changed', row.id, { from, to });
+    return version;
+  }
+
   // ---- create -------------------------------------------------------------------------------------------------
   const projectCreate: MenuActionDeclaration = {
     receiptPaths: { targets: ['projectId'], fixed: ['version'] },
@@ -185,7 +206,10 @@ export function projectActions(deps: ProjectActionDeps): MenuActionDeclaration[]
         kind: project.kind,
         ownerActorId: project.ownerActorId,
       });
-      return { data: { projectId: project.id, version: String(project.rowVersion) }, version: null };
+      const version = value.kickoff
+        ? await moveStage(tx, actor, project, 'kickoff', value.kickoff.reason)
+        : project.rowVersion;
+      return { data: { projectId: project.id, version: String(version) }, version: null };
     },
   };
 
@@ -210,20 +234,11 @@ export function projectActions(deps: ProjectActionDeps): MenuActionDeclaration[]
 
       const from = row.stage;
       const to = value.toStage;
-      const version = await patchProject(tx, ws, row.id, actor.actor_id, { stage: to });
-      const cancelled = to === 'cancelled';
-      await insertEvent(tx, {
-        workspaceId: ws,
-        projectId: row.id,
-        actorId: actor.actor_id,
-        kind: cancelled ? 'cancelled' : 'stage_changed',
-        before: { stage: from },
-        after: { stage: to },
-        reason: value.reason ?? null,
-      });
-      if (cancelled) await record(tx, actor, 'cancelled', row.id, { from });
-      else await record(tx, actor, 'stage_changed', row.id, { from, to });
-      return done(version);
+      // Under the project row lock: an open Round stamped `registered` owns `registered → kickoff` via Gate; moving here would strand it in `round_stage_mismatch`.
+      if (from === 'registered' && to === 'kickoff' && await hasOpenRoundAtStage(tx, ws, row.id, 'registered')) {
+        throw invalid({ path: ['toStage'], code: 'open_round_exists' });
+      }
+      return done(await moveStage(tx, actor, row, to, value.reason ?? null));
     },
   };
 

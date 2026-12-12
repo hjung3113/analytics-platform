@@ -1,7 +1,7 @@
-import { cleanup, fireEvent, render as renderBase, screen, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render as renderBase, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { GateDecision, LifecycleApi, Model, RequestDetail, RuleResult, Presentation, Project, ReadState, RoundDetail, ScreenProps } from '../contracts';
+import type { GateDecision, LifecycleApi, Model, RequestDetail, RuleResult, Presentation, Project, ReadState, RoundDetail, ScreenProps, WriteResult } from '../contracts';
 import { StageBadge, StageStepper } from '../presentation';
 import { ModelsScreen } from '../ModelsScreen';
 import { ProjectScreen } from '../ProjectScreen';
@@ -139,6 +139,137 @@ describe('log lifecycle screens', () => {
     fireEvent.click(screen.getByRole('button', { name: '개발 건 관리' }));
     expect(screen.getByRole('button', { name: '베타로 이동' })).toBeVisible();
     expect(screen.queryByRole('button', { name: '완료로 이동' })).toBeNull();
+  });
+  it('omits moving to kickoff from the management drawer of a registered project while keeping update, cancel and other stage moves', () => {
+    const registered: Project = { ...project, stage: 'registered', nextStages: ['kickoff', 'cancelled'], gateTarget: 'kickoff' };
+    const view = render(<ProjectScreen {...props({ projectDetail: registered, roundWorkspace: { project: registered, materials: { rows: [] }, rounds: [] } })} projectId={ID} />);
+    fireEvent.click(screen.getByRole('button', { name: '개발 건 관리' }));
+    const drawer = within(screen.getByRole('dialog'));
+    expect(drawer.getByRole('button', { name: '개발 건 수정' })).toBeVisible();
+    expect(drawer.getByRole('button', { name: '개발 건 취소' })).toBeVisible();
+    expect(drawer.queryByRole('button', { name: '착수로 이동' })).toBeNull();
+
+    const kickoffProject: Project = { ...project, stage: 'kickoff', nextStages: ['alpha', 'cancelled'], gateTarget: 'alpha' };
+    view.rerender(<MenuQueryHost navigate={vi.fn()}><ProjectScreen {...props({ projectDetail: kickoffProject, roundWorkspace: { project: kickoffProject, materials: { rows: [] }, rounds: [] } })} projectId={ID} /></MenuQueryHost>);
+    expect(drawer.getByRole('button', { name: '알파로 이동' })).toBeVisible();
+    expect(drawer.getByRole('button', { name: '개발 건 취소' })).toBeVisible();
+  });
+  it('offers workspace kickoff only for a registered project without an open Round and requires only project permission', async () => {
+    const registered: Project = { ...project, stage: 'registered', nextStages: ['kickoff', 'cancelled'], gateTarget: 'kickoff', openRound: null, version: '7' };
+    const actions: string[] = [];
+    const base = props({ projectDetail: registered, roundWorkspace: { project: registered, materials: { rows: [] }, rounds: [] } });
+    const api: LifecycleApi = { ...base.api, useAction: name => { actions.push(name); return { pending: false, run }; } };
+    const view = render(<ProjectScreen {...base} api={api} projectId={ID} canProject canRound={false} canGate={false} canReview={false} />);
+    const start = screen.getByRole('button', { name: '착수 시작' });
+    expect(start).toBeEnabled();
+    fireEvent.click(start);
+    expect(run).toHaveBeenCalledWith({ id: ID, toStage: 'kickoff', reason: '등록 시작' }, { expectedVersion: '7' });
+    expect(actions).toContain('projectSetStage');
+
+    view.rerender(<MenuQueryHost navigate={vi.fn()}><ProjectScreen {...base} api={api} projectId={ID} canProject={false} canRound={false} canGate={false} canReview={false} /></MenuQueryHost>);
+    const denied = screen.getByRole('button', { name: '착수 시작' });
+    expect(denied).toBeDisabled();
+    expect(denied).toHaveAccessibleDescription('개발 건 관리 권한이 없습니다.');
+
+    run.mockClear();
+    view.rerender(<MenuQueryHost navigate={vi.fn()} lang="en"><ProjectScreen {...base} api={api} projectId={ID} canProject canRound={false} /></MenuQueryHost>);
+    fireEvent.click(screen.getByRole('button', { name: 'Start kickoff' }));
+    expect(run).toHaveBeenCalledWith({ id: ID, toStage: 'kickoff', reason: 'Registration start' }, { expectedVersion: '7' });
+  });
+  it('announces keyboard kickoff and focuses project management after the refreshed workspace returns', async () => {
+    let resolveWrite!: (result: WriteResult) => void;
+    run.mockReturnValueOnce(new Promise<WriteResult>(resolve => { resolveWrite = resolve; }));
+    const registered: Project = { ...project, stage: 'registered', openRound: null, version: '7' };
+    const kickoff: Project = { ...registered, stage: 'kickoff', version: '8' };
+    const navigate = vi.fn();
+    const workspace = (project: Project, pending = false, refreshing = false) => {
+      const viewProps = props({ roundWorkspace: { project, materials: { rows: [] }, rounds: [] } },
+        refreshing ? { status: 'loading', refreshing: true } : {});
+      viewProps.api.useAction = () => ({ pending, run });
+      return <MenuQueryHost navigate={navigate}><ProjectScreen {...viewProps} projectId={ID} /></MenuQueryHost>;
+    };
+    const view = renderBase(workspace(registered));
+    const start = screen.getByRole('button', { name: '착수 시작' });
+    start.focus();
+    await userEvent.setup().keyboard('{Enter}');
+    expect(run).toHaveBeenCalledWith({ id: ID, toStage: 'kickoff', reason: '등록 시작' }, { expectedVersion: '7' });
+    view.rerender(workspace(registered, true));
+    const status = screen.getByText('착수 중…');
+    expect(status).toHaveAttribute('role', 'status');
+    expect(start).toBeDisabled();
+
+    view.rerender(workspace(registered, true, true));
+    await act(async () => { resolveWrite({ outcome: 'ok', data: {}, fieldErrors: [], version: '8' }); });
+    view.rerender(workspace(kickoff));
+    expect(status).toHaveTextContent('개발 건을 착수했습니다.');
+    expect(status).toBeVisible();
+    expect(screen.queryByRole('button', { name: '착수 시작' })).toBeNull();
+    expect(screen.getByRole('button', { name: '개발 건 관리' })).toHaveFocus();
+  });
+
+  it('returns focus to the workspace if a successful kickoff cannot refresh it', async () => {
+    const registered: Project = { ...project, stage: 'registered' };
+    const navigate = vi.fn();
+    const workspace = (failed = false) => <MenuQueryHost navigate={navigate}>
+      <ProjectScreen {...props({ roundWorkspace: { project: registered, materials: { rows: [] }, rounds: [] } },
+        failed ? { status: 'error', data: null } : {})} projectId={ID} />
+    </MenuQueryHost>;
+    run.mockResolvedValueOnce({ outcome: 'ok', data: {}, fieldErrors: [], version: '8' });
+    const view = renderBase(workspace());
+    screen.getByRole('button', { name: '착수 시작' }).focus();
+    await userEvent.setup().keyboard('{Enter}');
+    view.rerender(workspace(true));
+    expect(screen.getByTestId('log-model-project')).toHaveFocus();
+  });
+
+  it.each(['alpha', 'cancelled'] as const)('retires kickoff confirmation after the workspace reads %s', async stage => {
+    const registered: Project = { ...project, stage: 'registered', version: '7' };
+    const kickoff: Project = { ...registered, stage: 'kickoff', version: '8' };
+    const navigate = vi.fn();
+    const workspace = (current: Project) => <MenuQueryHost navigate={navigate}>
+      <ProjectScreen {...props({ roundWorkspace: { project: current, materials: { rows: [] }, rounds: [] } })} projectId={ID} />
+    </MenuQueryHost>;
+    run.mockResolvedValueOnce({ outcome: 'ok', data: {}, fieldErrors: [], version: '8' });
+    const view = renderBase(workspace(registered));
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: '착수 시작' })));
+    view.rerender(workspace(kickoff));
+    const status = screen.getByText('개발 건을 착수했습니다.');
+
+    view.rerender(workspace({ ...kickoff, stage, version: '9' }));
+    expect(status).toBeEmptyDOMElement();
+    view.rerender(workspace({ ...kickoff, version: '10' }));
+    expect(status).toBeEmptyDOMElement();
+  });
+
+  it.each(['kickoff', 'alpha', 'beta', 'completed', 'cancelled'])('hides workspace kickoff when project stage is %s', stage => {
+    const current: Project = { ...project, stage, openRound: null };
+    render(<ProjectScreen {...props({ projectDetail: current, roundWorkspace: { project: current, materials: { rows: [] }, rounds: [] } })} projectId={ID} />);
+    expect(screen.queryByRole('button', { name: '착수 시작' })).toBeNull();
+  });
+  it('surfaces the open Round Gate path instead of workspace kickoff when a registered project already has an open Round', () => {
+    const roundId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+    const registered: Project = { ...project, stage: 'registered', nextStages: ['kickoff', 'cancelled'], gateTarget: 'kickoff', openRound: { id: roundId, seq: 1 } };
+    const navigate = vi.fn();
+    renderBase(<MenuQueryHost navigate={navigate}><ProjectScreen {...props({ projectDetail: registered, roundWorkspace: { project: registered, materials: { rows: [] }, rounds: [] } })} projectId={ID} canGate /></MenuQueryHost>);
+    expect(screen.queryByRole('button', { name: '착수 시작' })).toBeNull();
+    const gateButton = screen.getByRole('button', { name: '1차 Gate 열기' });
+    expect(gateButton).toBeEnabled();
+    fireEvent.click(gateButton);
+    expect(navigate).toHaveBeenCalledWith(`/log/models/${ID}/rounds/${roundId}?view=gate`);
+  });
+  it.each([
+    { lang: 'ko' as const, canGate: false as boolean | undefined, label: '1차 열기', note: 'Gate 권한이 있는 담당자가 진행합니다', query: '' },
+    { lang: 'en' as const, canGate: undefined as boolean | undefined, label: 'Open Round 1', note: 'Someone with Gate permission decides the Gate', query: '' },
+    { lang: 'en' as const, canGate: true as boolean | undefined, label: 'Open Round 1 Gate', note: 'Use its Gate decision to enter Kickoff', query: '?view=gate' },
+  ])('gates the registered open-Round workspace shortcut on canGate ($lang, canGate=$canGate)', ({ lang, canGate, label, note, query }) => {
+    const roundId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+    const registered: Project = { ...project, stage: 'registered', nextStages: ['kickoff', 'cancelled'], gateTarget: 'kickoff', openRound: { id: roundId, seq: 1 } };
+    const navigate = vi.fn();
+    renderBase(<MenuQueryHost navigate={navigate} lang={lang}><ProjectScreen {...props({ projectDetail: registered, roundWorkspace: { project: registered, materials: { rows: [] }, rounds: [] } })} projectId={ID} {...(canGate !== undefined ? { canGate } : {})} /></MenuQueryHost>);
+    expect(screen.queryByRole('button', { name: canGate ? 'Open Round 1' : /Gate/ })).toBeNull();
+    expect(screen.getByText(new RegExp(note))).toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: label }));
+    expect(navigate).toHaveBeenCalledWith(`/log/models/${ID}/rounds/${roundId}${query}`);
   });
   it.each(['permission_denied', 'round_not_current', 'round_stage_mismatch', 'verdict_not_pass', 'software_required'])('shows the server Gate refusal %s', reason => {
     render(<GatePanel {...props()} round={gate([reason])} />);

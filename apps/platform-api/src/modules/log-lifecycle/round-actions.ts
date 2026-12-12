@@ -84,6 +84,9 @@ export function roundActions(deps: RoundActionDeps): MenuActionDeclaration[] {
     // The project row lock orders concurrent opens of one project: the second waits, then sees the first's open round.
     const project = await lockProject(tx, ws, value.projectId, viewerOf(actor));
     if (!project) throw invalid({ path: ['projectId'], code: 'not_found' });
+    if (value.expectedStage !== undefined && project.stage !== value.expectedStage) {
+      throw invalid({ path: ['expectedStage'], code: 'project_stage_changed' });
+    }
     if (!isOpenStage(project.stage)) throw invalid({ path: ['projectId'], code: 'project_not_open' });
     const attachmentIds = 'logUploads' in value ? value.logUploads.attachmentIds : [];
     const rows = attachmentIds.length ? await readRoundLogUploads(tx, actor, attachmentIds, { lock: 'for-open' }) : [];
