@@ -14,6 +14,9 @@ const TEXT = {
   ko: {
     group: '링크 복사', conditions: '현재 조건 공유', menu: '메뉴 주소 복사', choose: '링크 복사 방식 선택',
     conditionsHelp: '적용된 조건의 링크를 복사합니다. 편집 중인 변경은 제외합니다.', menuHelp: '조건 없이 메뉴 주소만 복사합니다.',
+    paneConditionsHelp: '선택한 칸의 화면과 적용된 조건을 담은 링크를 복사합니다. 보드 배치와 편집 중인 변경은 빠집니다.',
+    paneConditionsDone: '선택한 칸의 화면 링크를 복사했습니다. 보드 배치와 편집 중인 변경은 빠집니다.',
+    paneShortDone: '선택한 칸의 화면 링크입니다.',
     conditionsDone: '현재 적용된 조건의 링크를 복사했습니다. 편집 중인 변경은 제외됩니다.', held: '붙잡은 패널은 저장해야 전달됩니다.', menuDone: '조건 없는 메뉴 주소를 복사했습니다.',
     conditionsFailed: '현재 조건 링크를 복사하지 못했습니다.', menuFailed: '메뉴 주소를 복사하지 못했습니다.',
     address: '주소 복사', addressHelp: '현재 화면의 적용 주소를 복사합니다.', addressDone: '주소를 복사했습니다.',
@@ -31,6 +34,9 @@ const TEXT = {
   en: {
     group: 'Copy link', conditions: 'Share current conditions', menu: 'Copy menu address', choose: 'Choose link to copy',
     conditionsHelp: 'Copies a link to the applied conditions. Changes being edited are excluded.', menuHelp: 'Copies the menu address only, without conditions.',
+    paneConditionsHelp: 'Copies a link to the selected pane’s screen and applied conditions. Board layout and draft changes are excluded.',
+    paneConditionsDone: 'Copied the selected pane’s screen and applied conditions. Board layout and draft changes are excluded.',
+    paneShortDone: 'This link opens the selected pane’s screen.',
     conditionsDone: 'Copied a link to the currently applied conditions. Changes being edited are excluded.', held: 'Held panels travel only in a saved view.', menuDone: 'Copied the menu address without conditions.',
     conditionsFailed: 'Could not copy the current conditions link.', menuFailed: 'Could not copy the menu address.',
     address: 'Copy address', addressHelp: 'Copies the address with the applied conditions.', addressDone: 'Copied the address.',
@@ -63,6 +69,7 @@ const ShareSession = createContext<{
   /** The trigger that started the request may already be gone. */
   issuing: boolean;
   canCopyAddress: boolean;
+  conditionsHelp: string;
   fallback: CopyTarget | null;
   share: (kind: CopyKind) => Promise<void>;
   close: () => void;
@@ -119,6 +126,9 @@ export function ShareControlSession({ children }: { children: ReactNode }) {
   };
   const { lang } = useI18n();
   const text = TEXT[lang];
+  const inPane = screenMode === 'pane';
+  const conditionsHelp = inPane ? text.paneConditionsHelp : text.conditionsHelp;
+  const conditionsDone = inPane ? text.paneConditionsDone : text.conditionsDone;
   const address = screenMode === 'main' && addressStateMode && route && ensureAddressStored && url.includes('?') ? { source: url, ensureStored: ensureAddressStored } : null;
   const inputs = { route, global, page, absoluteUrl, address };
   const latest = useLatestRef(inputs);
@@ -128,9 +138,9 @@ export function ShareControlSession({ children }: { children: ReactNode }) {
   const stale = field !== null && fallback === null;
   useEffect(() => { if (stale) setField(null); }, [stale]);
   const conditionsOptions = { absolute: true, failureText: text.conditionsFailed };
-  const copyConditions = useCopyLink(text.conditionsDone, conditionsOptions);
+  const copyConditions = useCopyLink(conditionsDone, conditionsOptions);
   // Held panel values never reach the address (ADR-0176), so the conditions link says how to pass them on (#2862).
-  const copyConditionsHeld = useCopyLink(`${text.conditionsDone} ${text.held}`, conditionsOptions);
+  const copyConditionsHeld = useCopyLink(`${conditionsDone} ${text.held}`, conditionsOptions);
   const holdsPanels = useHoldsPanels();
   const copyMenu = useCopyLink(text.menuDone, { absolute: true, failureText: text.menuFailed });
   const copyStoredAddress = useCopyLink(text.addressDone, { absolute: true, failureText: text.addressFailed });
@@ -194,7 +204,8 @@ export function ShareControlSession({ children }: { children: ReactNode }) {
         toast(text.shortExpired, { tone: 'warning' });
       } else {
         const done = text.shortDone(Math.max(1, Math.round(remainingMs / DAY_MS)));
-        toast(held ? `${done} ${text.held}` : done);
+        const notice = inPane ? `${done} ${text.paneShortDone}` : done;
+        toast(held ? `${notice} ${text.held}` : notice);
       }
       return;
     }
@@ -240,7 +251,7 @@ export function ShareControlSession({ children }: { children: ReactNode }) {
   });
   const pending = issuingFor?.issued === issued ? issuingFor.kind : null;
   const issuing = pending !== null;
-  return <ShareSession.Provider value={{ busy: busyFor === issued, issuing, canCopyAddress: address !== null, fallback, share, close: () => setField(null), retry }}>
+  return <ShareSession.Provider value={{ busy: busyFor === issued, issuing, canCopyAddress: address !== null, conditionsHelp, fallback, share, close: () => setField(null), retry }}>
     {children}
     {/* Stays mounted outside the folded menu and the actions popover, which close on the click that starts issuing.
         Portalled to the body like the QueryBar status region, so a modal's hideOthers never mutes it or reshapes what it hides. */}
@@ -271,7 +282,7 @@ export function ShareControl({ compact = false, align = 'end', overflowRef, rend
   const { lang } = useI18n();
   const text = TEXT[lang];
   const id = useId();
-  const { busy, issuing, canCopyAddress, share } = useShareControlSession();
+  const { busy, issuing, canCopyAddress, conditionsHelp, share } = useShareControlSession();
   const measuring = useContext(MeasuringContext);
   const origin = useRef<'main' | 'chevron'>('main');
   const mainRef = useRef<HTMLButtonElement>(null);
@@ -287,7 +298,7 @@ export function ShareControl({ compact = false, align = 'end', overflowRef, rend
     {text.address}
   </DropdownMenuItem> : null;
   const control = renderOverflow && overflowRef
-    ? renderOverflow({ label: text.conditions, description: text.conditionsHelp, busy, issuing, copy: () => copyFrom('conditions', 'main'), addressItem })
+    ? renderOverflow({ label: text.conditions, description: conditionsHelp, busy, issuing, copy: () => copyFrom('conditions', 'main'), addressItem })
     : <span role="group" aria-label={text.group} className="flex items-center">
       <Tooltip>
         <TooltipTrigger asChild>
@@ -301,16 +312,16 @@ export function ShareControl({ compact = false, align = 'end', overflowRef, rend
             </span>}
           </Button>
         </TooltipTrigger>
-        <TooltipContent size="sm">{text.conditionsHelp}</TooltipContent>
+        <TooltipContent size="sm">{conditionsHelp}</TooltipContent>
       </Tooltip>
-      <span id={conditionsHelpId} className="sr-only">{text.conditionsHelp}</span>
+      <span id={conditionsHelpId} className="sr-only">{conditionsHelp}</span>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <Button ref={chevronRef} type="button" variant="secondary" size="toolbar" aria-label={text.choose} aria-disabled={busy || undefined}><ChevronDown className="size-3.5" aria-hidden /></Button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align={align} collisionPadding={8}>
           <DropdownMenuItem aria-describedby={conditionsHelpId} onSelect={() => copyFrom('conditions', 'chevron')}>
-            <span className="grid gap-0.5"><span>{text.conditions}</span><span aria-hidden className="text-xs text-text-secondary">{text.conditionsHelp}</span></span>
+            <span className="grid gap-0.5"><span>{text.conditions}</span><span aria-hidden className="text-xs text-text-secondary">{conditionsHelp}</span></span>
           </DropdownMenuItem>
           {addressItem}
           <DropdownMenuItem aria-describedby={menuHelpId} onSelect={() => copyFrom('menu', 'chevron')}>

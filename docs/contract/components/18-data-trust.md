@@ -20,6 +20,8 @@ Status        Provisional
 
 상세는 Popover로 확장한다.
 
+요약의 미확인 안내는 수집·처리 지연·커버리지 등 확인하지 못한 데이터 평가 항목을 이름으로 표시한다.
+
 숫자를 보이지 않는 절(예: 지표 상세의 정의)에는 Data Trust를 그리지 않는다. 응답 봉투의 trust는 그 조회의 신뢰이지 절이 말하는 대상(버전의 발행·초안·폐기 상태)의 신뢰가 아니다.
 
 Trust의 시각(`updatedAt`·`dataThrough`·평가 `observedAt`)은 오프셋이 붙은 실제 시점이다. 한 줄·Popover·차트 꼬리말·표 내보내기 「조회 정보」 시트·잠정 데이터 토스트는 모두 `@ap/components`의 같은 Trust 표시 함수를 거친다: `formatInstant`로 보는 사람의 시간대에 맞추고(한 줄·꼬리말 `MM-DD HH:mm`, Popover·시트·토스트 `YYYY-MM-DD HH:mm`), 커버리지 없음은 어디서나 「미확인」이다. 오프셋 없는 값은 화면을 깨뜨리지 않고 「—」로 보인다.

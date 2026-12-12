@@ -122,7 +122,7 @@ export default function ProductivityOverview(_: PageProps) {
       const o = c.occupancy; const po = p?.occupancy ?? null;
       return <StatCard key={kpi} {...shared} label={m('productivityOverviewPhysicalOccupancy')} value={o ? n1(o.pct) : '—'} unit="%"
         comparison={{ kind: 'absolute', current: o?.pct ?? null, previous: po?.pct ?? null, good: 'up', noChangeBand: OCCUPANCY_NO_CHANGE_PP,
-          formatValue: v => `${n1(v)}%`, formatChange: v => `${n1(v)}pp` }}
+          formatValue: v => `${n1(v)}%`, formatChange: v => `${n1(v)}pp`, formatNoChangeBand: v => m('productivityOverviewBandUnit', { value: formatNumber(v, lang) }) }}
         caption={o ? `${n1(o.num)}h / ${n1(o.den)}h · ${formatMetricVersion(METRIC_VERSIONS.occupancy)}` : m('productivityOverviewDenominator0NotConfirmedNot0')} />;
     }
     if (kpi === 'dwell') {

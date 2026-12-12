@@ -93,16 +93,16 @@ it('keeps menu arrival focus on the title when a missing target opens the query 
   fireEvent.click(screen.getByRole('link', { name: 'Configuration' }));
   const popover = await screen.findByRole('dialog', { name: '조회 조건' });
   expect(within(popover).getByLabelText('시작일')).toHaveValue('2026-09-25');
-  expect(within(popover).getByRole('button', { name: '대상을 선택하세요' })).toBeVisible();
+  expect(within(popover).getByRole('button', { name: '조회할 설비나 그룹을 선택하세요' })).toBeVisible();
   expect(screen.getByRole('heading', { level: 1, name: 'Configuration' })).toHaveFocus();
   await userEvent.tab();
-  expect(screen.getByRole('button', { name: '즐겨찾기에 추가' })).toHaveFocus();
+  expect(screen.getByRole('button', { name: '화면을 즐겨찾기에 추가' })).toHaveFocus();
   expect(popover).not.toBeInTheDocument();
 
   fireEvent.click(screen.getByRole('link', { name: 'Home' }));
   fireEvent.click(await screen.findByRole('link', { name: 'Configuration' }));
   const reopened = await screen.findByRole('dialog', { name: '조회 조건' });
-  expect(within(reopened).getByRole('button', { name: '대상을 선택하세요' })).toBeVisible();
+  expect(within(reopened).getByRole('button', { name: '조회할 설비나 그룹을 선택하세요' })).toBeVisible();
   expect(screen.getByRole('heading', { level: 1, name: 'Configuration' })).toHaveFocus();
 });
 

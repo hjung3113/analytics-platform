@@ -403,7 +403,7 @@ test.describe('HW Time stepped workspace — drill, options, add and pin', () =>
     await evidence(page, testInfo, 'hw-time-waiting-for-target');
     const bar = queryBar(page);
     // An idle screen opens the query bar, whose editor covers the body; its missing-target button opens the same picker.
-    await queryEditor(page, bar).getByRole('button', { name: '대상을 선택하세요', exact: true }).click();
+    await queryEditor(page, bar).getByRole('button', { name: '조회할 설비나 그룹을 선택하세요', exact: true }).click();
     const dialog = page.getByRole('dialog', { name: '대상', exact: true });
     const process = dialog.getByRole('button', { name: /^공정 / });
     if (await process.getAttribute('aria-expanded') !== 'true') await process.click();

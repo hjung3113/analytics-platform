@@ -707,9 +707,31 @@ it.each([['bar', barRegion], ['body', idleBody]] as const)('opens the target pic
   mountPage('&from=2026-01-01T01:00:00&to=2026-01-02T01:00:00', false, false, undefined, targetRegistry);
   await waitFor(() => expect(platform.scope.status).toBe('valid'));
   expect(send).not.toHaveBeenCalled();
-  fireEvent.click(within(region()).getByRole('button', { name: '대상을 선택하세요' }));
+  fireEvent.click(within(region()).getByRole('button', { name: '조회할 설비나 그룹을 선택하세요' }));
   expect(await screen.findByRole('dialog', { name: '대상' })).toBeVisible();
 });
+it.each([
+  ['missing', '조회할 설비나 그룹을 선택하세요'],
+  ['draft only', '고른 대상을 조회에 사용하려면 적용을 누르세요.'],
+] as const)('gives the next step when the target is %s', async (state, guidance) => {
+  const targetRegistry = createRegistry({
+    groups: registry.groups, spaces: registry.spaces,
+    menus: registry.menus.map(menu => ({ ...menu, query: { mode: 'apply' as const, required: { anyContext: ['roomNames', 'prcGroup', 'selection'] } } })),
+  });
+  mountPage('&from=2026-01-01T01:00:00&to=2026-01-02T01:00:00', false, false, undefined, targetRegistry);
+  await waitFor(() => expect(platform.scope.status).toBe('valid'));
+  expect(await screen.findByRole('button', { name: /설비 선택 · 전체 1대/ })).toBeVisible();
+  if (state === 'draft only') {
+    act(() => { draft.setDraftGlobal({ prcGroups: ['P1'] }); });
+    expect(screen.getByRole('button', { name: /PRC 그룹 1개/ })).toBeVisible();
+    expect(within(idleBody()).getByText(guidance)).toBeVisible();
+    expect(within(idleBody()).queryByRole('button', { name: /선택하세요/ })).toBeNull();
+  } else {
+    expect(within(idleBody()).getByRole('button', { name: guidance })).toBeVisible();
+  }
+  expect(send).not.toHaveBeenCalled();
+});
+
 function barRegion() { return screen.getByRole('region', { name: '조회 조건' }); }
 it('moves focus to a genuinely missing period from the idle body', async () => {
   mountPage('', true, false, { defaultRangeTo: () => null });

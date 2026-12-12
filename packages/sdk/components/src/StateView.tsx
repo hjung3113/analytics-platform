@@ -9,7 +9,9 @@ import { emptyCauses } from './state/emptyCause';
 import { classifyOutcome, outcomeDiagnostic, outcomeIsBlocked, outcomePresentation, outcomeTone } from './state/outcomePresentation';
 import { HelpCircle } from 'lucide-react';
 import { useContext, useId, useState, type ReactNode } from 'react';
-import { queryMissingSentence, type QueryState, useI18n } from '@ap/kernel';
+import { queryMissingSentence, type QueryState, useI18n, useMessages } from '@ap/kernel';
+import { useHostPlatformOptional } from '@ap/kernel/host';
+import { COMPONENTS_MESSAGES } from './messages';
 import type { ApiResponse } from '@ap/contracts';
 import { Button, cn, Skeleton } from '@ap/ui';
 
@@ -183,13 +185,19 @@ export function QueryView<T>({ query, children, skeletonRows, skeletonHeight, em
   const ownEmpty = !!emptyText && query.response?.outcome === 'empty';
   const { grouped, bannerId } = useSharedOutcomeNotice(panel || query.showingPrevious || ownEmpty ? null : query.response, query.refetch, widgetName, query.status);
   const barStatus = useQueryBarStatus();
+  const draft = useHostPlatformOptional()?.queryDraft;
+  const m = useMessages(COMPONENTS_MESSAGES);
   const requestEditor = useRequestContextEditor();
   const actionable = query.missing.some(item => barStatus?.conditionEditorKeys?.includes(item.key) || (item.key === 'time' && barStatus?.periodAwaitingApply));
   const idleReasons = (actionable || !barStatus || !query.missing.every(item => barStatus.reasonKeys.includes(item.key)))
     ? <ul>{query.missing.map(item => {
-      const text = queryMissingSentence(lang, item.label);
       if (item.key === 'time' && barStatus?.periodAwaitingApply) return <li key={item.key}>{t('statePeriodAwaitingApply')}</li>;
-      if (barStatus?.conditionEditorKeys?.includes(item.key)) return <li key={item.key}><Button type="button" variant="outline" size="toolbar" onClick={event => requestEditor({ key: item.key, opener: event.currentTarget })}>{text}</Button></li>;
+      const canOpenEditor = barStatus?.conditionEditorKeys?.includes(item.key);
+      if (item.key === 'required.anyContext' && canOpenEditor && draft?.mode === 'apply' && !draft.missing.some(reason => reason.key === item.key)) {
+        return <li key={item.key}>{m('targetAwaitingApply')}</li>;
+      }
+      const text = queryMissingSentence(lang, item.label);
+      if (canOpenEditor) return <li key={item.key}><Button type="button" variant="outline" size="toolbar" onClick={event => requestEditor({ key: item.key, opener: event.currentTarget })}>{text}</Button></li>;
       return <li key={item.key}>{text}</li>;
     })}</ul> : t('stateIdleSeeQueryBar');
   const idle = <StateMessage icon={<HelpCircle className="size-4" aria-hidden />} title={t('stateIdle')}

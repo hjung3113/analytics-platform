@@ -89,15 +89,16 @@ export function DataTrustIndicatorContent({ trust: providedTrust, assessments: p
   let tone: Tone = 'success';
   if ((collapsed && mixed) || confirmed.length) tone = 'warning';
   else if (unknown.length || noEvidence) tone = 'neutral';
+  const unknownChecks = unknown.length ? m('trustChecksUnconfirmed', { checks: unknown.map(a => m(KIND_KEY[a.kind])).join(', ') }) : null;
   let headline = m('trustNoConfirmedIssues');
   if (confirmed.length) headline = m('trustConfirmedIssues', { count: confirmed.length });
-  else if (unknown.length) headline = m('trustPartialUnconfirmedCount', { count: unknown.length });
+  else if (unknownChecks) headline = unknownChecks;
   else if (noEvidence) headline = noTrustText;
   const coverageText = trust ? `${t('coverage')} ${trustCoverageText(trust.coverage, lang)}` : '';
   const updatedText = trust ? `${t('updated')} ${trustInstantText(trust.updatedAt, lang)}` : '';
   let shortStatus = m('trustNoIssues');
   if (confirmed.length) shortStatus = m('trustIssues', { count: confirmed.length });
-  else if (unknown.length) shortStatus = m('trustPartlyUnconfirmed');
+  else if (unknownChecks) shortStatus = unknownChecks;
   else if (noEvidence) shortStatus = noTrustText;
   // Wrapping form: a line break may fall between the fragments, never inside one.
   const fragment = cn('tabular', wrap && 'whitespace-nowrap');

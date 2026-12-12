@@ -21,6 +21,8 @@ export type StatCardComparison = {
   formatValue: (value: number) => string;
   /** Formats the unsigned absolute change in the metric's unit. The pill supplies the direction. */
   formatChange: (magnitude: number) => string;
+  /** Formats the unsigned positive band in the metric’s unit. Omit to show the judgment alone. */
+  formatNoChangeBand?: (band: number) => string;
 };
 
 export type StatCardProps = {
@@ -49,6 +51,7 @@ function ComparisonRows({ comparison, children }: { comparison: StatCardComparis
   const m = useMessages(COMPONENTS_MESSAGES);
   const { lang } = useI18n();
   const { current, previous, kind, good, noChangeBand = 0, formatValue, formatChange } = comparison;
+  const band = Number.isFinite(noChangeBand) && noChangeBand > 0 ? noChangeBand : 0;
   const prior = previous !== null && Number.isFinite(previous) ? formatValue(previous) : '—';
   const hasObservations = current !== null && previous !== null;
   const change = hasObservations ? current - previous : NaN;
@@ -58,7 +61,6 @@ function ComparisonRows({ comparison, children }: { comparison: StatCardComparis
   let direction: 'up' | 'down' | undefined;
   if (hasObservations && Number.isFinite(change)) {
     const magnitude = Math.abs(change);
-    const band = Number.isFinite(noChangeBand) && noChangeBand > 0 ? noChangeBand : 0;
     // Whole numbers subtract exactly, so they compare strictly; only fractional inputs get a rounding tolerance
     // (0.8 − 0.7 is 0.10000000000000009, still inside a band of 0.1).
     const exact = Number.isSafeInteger(current) && Number.isSafeInteger(previous);
@@ -79,12 +81,17 @@ function ComparisonRows({ comparison, children }: { comparison: StatCardComparis
     }
   }
   const priorLine = m('statComparisonPrior', { value: prior });
+  const bandText = flat && band > 0 && comparison.formatNoChangeBand
+    ? m('statComparisonBand', { band: comparison.formatNoChangeBand(band) })
+    : null;
   return <>
     <span className={compactValueRow}>
       {children}
       <span className={cn('t-delta rounded-pill px-1.5', comparisonTone[tone],
-        flat ? 'shrink-0' : 'inline-grid min-w-min grid-cols-[auto_minmax(0,1fr)] items-baseline')}>
-        {flat ? m('statComparisonNoChange') : <>
+        flat && 'max-w-full shrink-0 wrap-anywhere whitespace-normal',
+        !flat && 'inline-grid min-w-min grid-cols-[auto_minmax(0,1fr)] items-baseline')}>
+        {flat && (bandText ? <><span>{m('statComparisonNoChange')}</span> · <span>{bandText}</span></> : m('statComparisonNoChange'))}
+        {!flat && <>
           {direction && (kind === 'value'
             ? <span className="col-start-1 row-start-1 whitespace-pre">{m('statComparisonPriorLabel')}{' '}</span>
             : <span aria-hidden="true" className="col-start-1 row-start-1 whitespace-pre">{direction === 'up' ? '▲ ' : '▼ '}</span>)}
@@ -94,7 +101,7 @@ function ComparisonRows({ comparison, children }: { comparison: StatCardComparis
         {tone !== 'neutral' && <span className="sr-only"> {m(tone === 'improved' ? 'statComparisonImproved' : 'statComparisonWorsened')}</span>}
       </span>
     </span>
-    {(kind !== 'value' || !direction) && <span title={priorLine} className="col-start-1 row-start-3 truncate text-xs text-text-secondary">{priorLine}</span>}
+    {(kind !== 'value' || !direction) && <span title={priorLine} className="col-start-1 row-start-3 min-w-0 wrap-anywhere whitespace-normal text-xs text-text-secondary">{priorLine}</span>}
   </>;
 }
 

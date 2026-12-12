@@ -169,7 +169,8 @@ describe('DataTrustIndicator showWithoutTrust (#1769)', () => {
     render(<I18nProvider><DataTrustIndicator trust={null} assessments={[...unknown]} showWithoutTrust /></I18nProvider>);
     const text = details().textContent ?? '';
     expect(text).toContain('응답에 Trust 없음');
-    expect(text).not.toMatch(/커버리지|갱신/);
+    expect(text).toContain('데이터 커버리지 미확인');
+    expect(text).not.toMatch(/·\s*커버리지|갱신/);
     fireEvent.click(screen.getByRole('button', { name: '데이터 신뢰' }));
     expect(screen.getByText(/갱신 시각·커버리지·확정 여부를 알 수 없습니다/)).toBeTruthy();
     expect(screen.queryByText('확정')).toBeNull();
@@ -180,7 +181,8 @@ describe('DataTrustIndicator showWithoutTrust (#1769)', () => {
       const { container, unmount } = render(<I18nProvider><DataTrustIndicator trust={null} assessments={[...unknown]} showWithoutTrust {...form} /></I18nProvider>);
       const button = screen.getByRole('button', { name: /데이터 신뢰/ });
       expect(button.getAttribute('title')).toContain('응답에 Trust 없음');
-      expect(button.getAttribute('title')).not.toMatch(/커버리지|갱신/);
+      expect(button.getAttribute('title')).toContain('데이터 커버리지 미확인');
+      expect(button.getAttribute('title')).not.toMatch(/·\s*커버리지|갱신/);
       expect(container.textContent).not.toMatch(/잠정|확정|로직 버전 혼재/);
       unmount();
     }
@@ -190,7 +192,8 @@ describe('DataTrustIndicator showWithoutTrust (#1769)', () => {
     expect(container.querySelector('[aria-hidden]')).not.toBeNull();
     const words = [...container.querySelectorAll('[data-text]')].map(e => e.getAttribute('data-text')).join(' ');
     expect(words).toContain('응답에 Trust 없음');
-    expect(words).not.toMatch(/커버리지|갱신/);
+    expect(words).toContain('데이터 커버리지 미확인');
+    expect(words).not.toMatch(/·\s*커버리지|갱신/);
   });
   it('still renders nothing when there are no assessment items', () => {
     const { container } = render(<I18nProvider><DataTrustIndicator trust={null} assessments={[]} showWithoutTrust /></I18nProvider>);
@@ -260,4 +263,15 @@ describe('DataTrustIndicator retained footer without Trust (C7, C8)', () => {
     const { container } = render(<I18nProvider><DataTrustIndicator trust={null} assessments={[]} /></I18nProvider>);
     expect(container.textContent).toBe('');
   });
+});
+
+it.each([false, true])('names the unconfirmed collection check (summary %s)', summary => {
+  render(<I18nProvider><DataTrustIndicator trust={trust} assessments={[
+    { kind: 'collection', state: 'unknown', reason: 'check_failed' },
+    { kind: 'coverage', state: 'clear', statusSource: 'fixture', observedAt: '2026-10-16T09:00:00Z' },
+  ]} summary={summary} /></I18nProvider>);
+  const button = screen.getByRole('button', { name: /데이터 신뢰/ });
+  expect(button).toHaveAttribute('title', expect.stringContaining('데이터 수집 미확인'));
+  expect(button).toHaveTextContent('데이터 수집 미확인');
+  if (summary) expect(button).toHaveAccessibleName(/데이터 수집 미확인/);
 });

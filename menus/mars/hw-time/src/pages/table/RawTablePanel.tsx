@@ -73,7 +73,7 @@ export function useRawTableColumns(level: TableLevel, motion: string | null, act
           const judgement = worstJudgement(project(row).judgements);
           if (!judgement || row.auxiliary) return null;
           const status = htmStatusView(judgement, lang);
-          return <StatusBadge tone={status?.tone ?? 'neutral'}>{htmStatusText(judgement, lang)}</StatusBadge>;
+          return <StatusBadge tone={status?.tone ?? 'neutral'} className="min-w-0 whitespace-normal">{htmStatusText(judgement, lang)}</StatusBadge>;
         },
       },
       {
