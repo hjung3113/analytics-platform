@@ -10,7 +10,7 @@ import {
   modelCreate, modelSetActive, modelUpdate, modelsEndpoint, processCreate, processSetActive, processUpdate, processesEndpoint, softwareCreate, softwareSetActive, softwareUpdate,
   softwareVersionsEndpoint, vendorCreate, vendorSetActive, vendorUpdate, vendorsEndpoint, type CatalogPageParams, type CatalogSummary, type ModelRow, type SoftwareRow,
 } from '../endpoints';
-import { ACTIVE_ONLY, failureText, fieldErrorText, impactText, mapFieldErrors, type Banner, type CatalogKind, type CatalogRow } from './catalogModel';
+import { ACTIVE_ONLY, PROJECT_MODEL_CREATE, failureText, fieldErrorText, impactText, mapFieldErrors, type Banner, type CatalogKind, type CatalogRow } from './catalogModel';
 import { catalogMessages as c, commonMessages as k, PARENT_LABEL_TEXT, TAB_LABEL_TEXT } from '../messages';
 import { toOption, useOptionPicker, usePickerMemory, type NamedCatalogRow, type Option } from './useCatalogOptions';
 import { closeGuardCopy, useCloseGuard, type GuardedLeave } from './items/ItemFormParts';
@@ -148,9 +148,9 @@ function ModelSoftware({ modelId }: { modelId: string }) {
   </div>;
 }
 
-function CatalogForm({ kind, row, options, onWritten, onReload, onClose, markDirty, released }: {
+function CatalogForm({ kind, row, options, onWritten, onCreated, onReload, onClose, markDirty, released }: {
   kind: CatalogKind; row: CatalogRow | null; options: { vendors: Option[]; processes: Option[]; models: Option[] };
-  onWritten: () => void; onReload: () => void; onClose: () => void; markDirty: (dirty: boolean) => void; released: boolean;
+  onWritten: () => void; onCreated?: (id: string) => void; onReload: () => void; onClose: () => void; markDirty: (dirty: boolean) => void; released: boolean;
 }) {
   const { setPage, toast } = usePlatform();
   const { t, tx, lang } = useI18n();
@@ -181,7 +181,10 @@ function CatalogForm({ kind, row, options, onWritten, onReload, onClose, markDir
   useEffect(() => { markDirty(dirty); }, [dirty, markDirty]);
   useEffect(() => () => markDirty(false), [markDirty]);
   useUnsavedGuard(dirty && !released && createdId === null, { leaves: 'address' });
-  const openCreated = useEffectEvent((id: string) => setPage({ focus: id }));
+  const openCreated = useEffectEvent((id: string) => {
+    if (onCreated) onCreated(id);
+    else setPage({ focus: id });
+  });
   useEffect(() => { if (createdId !== null) openCreated(createdId); }, [createdId]);
 
   function settle(res: ActionResult<CatalogSummary>, onOk: (data: CatalogSummary | null) => void) {
@@ -292,27 +295,27 @@ function CatalogForm({ kind, row, options, onWritten, onReload, onClose, markDir
   </form>;
 }
 
-export function CatalogDrawer({ kind, focus, rowsRef, options, onWritten, leaveRef }: {
+export function CatalogDrawer({ kind, focus, rowsRef, options, onWritten, onCreated, leaveRef }: {
   kind: CatalogKind; focus: string; rowsRef: RefObject<Map<string, CatalogRow>>;
-  options: { vendors: Option[]; processes: Option[]; models: Option[] }; onWritten: () => void;
+  options: { vendors: Option[]; processes: Option[]; models: Option[] }; onWritten: () => void; onCreated?: (id: string) => void;
   /** Filled with the guard's `leave` while the drawer is open, so a page view that replaces the drawer (가져오기) asks first (#1542). */
   leaveRef: RefObject<((next: GuardedLeave) => void) | null>;
 }) {
   const { setPage } = usePlatform();
   const { t, tx } = useI18n();
-  const { lookup, reload } = useCatalogRow(kind, focus, rowsRef);
+  const isNew = focus === PROJECT_MODEL_CREATE || focus === NO_ROW;
+  const { lookup, reload } = useCatalogRow(kind, isNew ? NO_ROW : focus, rowsRef);
   const [tab, setTab] = useState('info');
-  // Closing turns the unsaved guard off first (`released`) and writes the address after that commit (ADR-0115, as the improvement create drawer).
-  const [released, setReleased] = useState(false);
-  const closeNow = useEffectEvent(() => setPage({ focus: null }));
-  useEffect(() => { if (released) closeNow(); }, [released]);
-  useEffect(() => { setReleased(false); }, [focus]);
-  const release = () => setReleased(true);
-  const guard = useCloseGuard(release, closeGuardCopy(t, tx));
-  const requestClose = () => guard.leave({
-    run: release, title: tx(c.closeTitle), message: tx(c.closeMessage), confirmLabel: t('close'),
-  });
-  useEffect(() => { leaveRef.current = guard.leave; return () => { leaveRef.current = null; }; }, [leaveRef, guard.leave]);
+  // A local confirmation releases the address guard before closing or opening Import.
+  const [departure, setDeparture] = useState<(() => void) | null>(null);
+  useEffect(() => { departure?.(); }, [departure]);
+  const release = (run: () => void) => setDeparture(() => run);
+  const guard = useCloseGuard(() => release(() => setPage({ focus: null })), closeGuardCopy(t, tx));
+  const { leave } = guard;
+  useEffect(() => {
+    leaveRef.current = next => leave({ ...next, run: () => release(next.run) });
+    return () => { leaveRef.current = null; };
+  }, [leaveRef, leave]);
   // The SW 버전 tab unmounts the 정보 form, so switching away from it asks like closing (#1542).
   const changeTab = (next: string) => {
     if (tab !== 'info' || next === 'info') { setTab(next); return; }
@@ -326,12 +329,12 @@ export function CatalogDrawer({ kind, focus, rowsRef, options, onWritten, leaveR
   const body = lookup.state === 'loading' ? <p className="text-sm text-text-muted">{t('loading')}</p>
     : lookup.state === 'missing' ? <p role="alert" className="text-sm">{tx(c.rowMissing)}</p>
     : lookup.state === 'error' ? <OutcomeView response={lookup.response} onRetry={reload} compact emptyText={tx(c.rowMissing)}>{() => null}</OutcomeView>
-    : <CatalogForm key={`${focus}:${row?.version ?? 'new'}`} kind={kind} row={row} options={options} onWritten={onWritten} onReload={reload} onClose={requestClose} markDirty={guard.markDirty} released={released} />;
+    : <CatalogForm key={`${focus}:${row?.version ?? 'new'}`} kind={kind} row={row} options={options} onWritten={onWritten} onCreated={onCreated} onReload={reload} onClose={guard.request} markDirty={guard.markDirty} released={departure !== null} />;
   const tabs = kind === 'model' && row
     ? [{ id: 'info', label: tx(k.info), content: body }, { id: 'software', label: tx(k.swVersion), content: <ModelSoftware modelId={row.id} /> }]
     : [{ id: 'info', label: tx(k.info), content: body }];
-  return <><DetailDrawer key={focus} id={row?.code} title={focus === NO_ROW ? tx(c.add(tx(TAB_LABEL_TEXT[kind]))) : row?.name ?? tx(TAB_LABEL_TEXT[kind])}
-    subtitle={tx(c.subtitle)} copyPage={focus === NO_ROW ? null : undefined} onClose={requestClose} tab={tabs.some(t => t.id === tab) ? tab : 'info'} onTabChange={changeTab} tabs={tabs} />
+  return <><DetailDrawer key={focus} id={row?.code} title={isNew ? tx(c.add(tx(TAB_LABEL_TEXT[kind]))) : row?.name ?? tx(TAB_LABEL_TEXT[kind])}
+    subtitle={tx(c.subtitle)} copyPage={isNew ? null : undefined} onClose={guard.request} tab={tabs.some(t => t.id === tab) ? tab : 'info'} onTabChange={changeTab} tabs={tabs} />
     {guard.dialog}
   </>;
 }

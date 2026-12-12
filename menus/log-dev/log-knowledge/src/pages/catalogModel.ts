@@ -18,8 +18,10 @@ export type CatalogRow = VendorRow | ProcessRow | ModelRow | SoftwareRow;
 export const isCatalogTab = (raw: string): raw is CatalogKind => (CATALOG_TABS as readonly string[]).includes(raw);
 export const tabOf = (raw: string | null): CatalogKind | 'invalid' => (raw === null ? DEFAULT_TAB : isCatalogTab(raw) ? raw : 'invalid');
 
-/** Page key `focus`: a row id or `new`. */
-export const isFocusValue = (raw: string): boolean => raw === 'new' || isUuid(raw);
+export const PROJECT_MODEL_CREATE = 'new-project-model';
+
+/** Page key `focus`: a row id or a create mode. */
+export const isFocusValue = (raw: string): boolean => raw === 'new' || raw === PROJECT_MODEL_CREATE || isUuid(raw);
 
 /** The pinned 상태 filter every tab opens with: active rows only. */
 export const ACTIVE_ONLY: ColumnFilter = { id: 'active', op: 'in', value: ['true'] };
