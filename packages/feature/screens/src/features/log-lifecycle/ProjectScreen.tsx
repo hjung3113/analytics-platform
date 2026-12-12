@@ -1,10 +1,10 @@
 import { useRef, useState, type ReactNode } from 'react';
 import { Button, FieldList, FieldRow, Tabs, TabsContent, TabsList, TabsTrigger } from '@ap/ui';
 import { useHostText, type HostText } from '../../lib/host/host-text';
-import { STAGE_TEXT, type Project, type Page, type ProjectEvent, type RoundWorkspace, type ScreenProps, type Params } from './contracts';
+import { STAGE_TEXT, type Project, type Page, type ProjectEvent, type RoundWorkspace, type ScreenProps, type Params, type WriteResult } from './contracts';
 import { useLifecycleNavigate } from './host';
 import { pageMove, usePageValue } from './usePageValue';
-import { Pager, ReadView, Section } from './presentation';
+import { Pager, ReadView, Section, writeFailure } from './presentation';
 import { LifecycleForm } from './forms';
 import { RoundFrame } from './RoundScreen';
 import { RequestRegister } from './RequestsScreen';
@@ -72,7 +72,7 @@ function ProjectWorkspace(props: ProjectProps & { files?: WorkspaceSlots }) {
           <Button ref={returnFocus} variant="outline" size="toolbar" onClick={() => setManage(true)}>{tx(projectText.manage)}</Button>
         </div>}
         <TabsContent value="rounds" forceMount hidden={history || !data}>
-          <WorkspaceBody {...props} data={data} visible={!history} {...(files ? { files } : {})} />
+          <WorkspaceBody {...props} data={data} visible={!history} onRefresh={query.retry} {...(files ? { files } : {})} />
         </TabsContent>
         {data && <TabsContent value="history"><Section title={tx(projectText.historyTitle)}><ReadView query={events}>{result => <>{ui.timeline(result.rows, projectId)}<Pager page={page} total={result.total} onChange={setPage} /></>}</ReadView></Section></TabsContent>}
       </Tabs>}
@@ -81,11 +81,14 @@ function ProjectWorkspace(props: ProjectProps & { files?: WorkspaceSlots }) {
   });
 }
 
-function WorkspaceBody({ data, visible, files, ...props }: ProjectProps & { data: RoundWorkspace | null; visible: boolean; files?: WorkspaceSlots }) {
+function WorkspaceBody({ data, visible, files, onRefresh, ...props }: ProjectProps & { data: RoundWorkspace | null; visible: boolean; files?: WorkspaceSlots; onRefresh(): void }) {
   const workspace = visible ? data : null;
   const { lang, tx } = useHostText();
   const navigate = useLifecycleNavigate();
   const project = workspace?.project;
+  const kickoffAction = props.api.useAction('projectSetStage');
+  const [kickoffResult, setKickoffResult] = useState<WriteResult | null>(null);
+  const kickoffError = project?.stage === 'registered' && kickoffResult && kickoffResult.outcome !== 'ok' ? kickoffResult : null;
   const rounds = workspace?.rounds ?? [];
   // ProjectWorkspace unmounts this owner when admission ends. While refreshing, retain its Round without exposing its data.
   const [heldWorkspace, setHeldWorkspace] = useState(data);
@@ -132,10 +135,37 @@ function WorkspaceBody({ data, visible, files, ...props }: ProjectProps & { data
       case 'send': selectStage('send'); break;
     }
   }
+  async function runKickoff(write: () => Promise<WriteResult>) {
+    try {
+      const result = await write();
+      if (result.outcome === 'ok') { setKickoffResult(null); return; }
+      setKickoffResult(result);
+      if (result.outcome === 'conflict' || result.fieldErrors.some(field => field.code === 'open_round_exists')) onRefresh();
+    } catch (cause) {
+      const failure = writeFailure(cause);
+      if (failure) setKickoffResult(failure);
+    }
+  }
+  const startKickoff = () => {
+    if (!project || project.stage !== 'registered' || project.openRound || !props.canProject || kickoffAction.pending) return;
+    setKickoffResult(null);
+    void runKickoff(() => kickoffAction.run({ id: project.id, toStage: 'kickoff', reason: tx(workspaceText.kickoffReason) }, { expectedVersion: project.version }));
+  };
+  const retryKickoff = () => {
+    const retry = kickoffError?.retry;
+    if (retry && !kickoffAction.pending) void runKickoff(retry);
+  };
   const showSend = !!workspace && selectedStage === 'send';
   const stage = project && Object.hasOwn(STAGE_TEXT, project.stage) ? STAGE_TEXT[project.stage] : undefined;
   return <div className="grid min-w-0 gap-3">
-    {workspace && <WorkspaceStages workspace={workspace} rights={{ canRound: props.canRound, canGate: props.canGate === true, canReview: props.canReview === true }} selected={selectedStage} onStage={selectStage} onSelect={next} />}
+    {workspace && <WorkspaceStages workspace={workspace} rights={{ canRound: props.canRound, canGate: props.canGate === true, canReview: props.canReview === true }} selected={selectedStage} onStage={selectStage} onSelect={next} kickoff={{
+      allowed: props.canProject,
+      pending: kickoffAction.pending,
+      error: kickoffError,
+      onStart: startKickoff,
+      onRetry: retryKickoff,
+      onOpenRoundGate: roundId => round(roundId, 'gate'),
+    }} />}
     {panelWorkspace && (selectedStage === 'validate' || selectedStage === 'review') &&
       <section hidden={!workspace} className="grid min-w-0 gap-3 rounded-md border border-border-subtle bg-surface-card p-4">
         <h2 className="text-sm font-semibold">{tx(workspaceText[selectedStage])}</h2>

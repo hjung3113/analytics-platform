@@ -338,7 +338,7 @@ Stages: `registered, kickoff, alpha, beta, completed, cancelled`. Open stages ar
 
 | Action | Legal moves | Event kind |
 | --- | --- | --- |
-| `projectSetStage` | `registered→kickoff` (called by the registration start sequence with reason «등록 시작»/«Registration start» before `roundOpen` so the first Round records `kickoff`; omitted from the management drawer to avoid a duplicate manual step), `kickoff→alpha`, `alpha→beta`; `cancelled` from any open stage (reason required) | `stage_changed` / `cancelled` |
+| `projectSetStage` | `registered→kickoff` (called by the registration start sequence and the workspace «착수 시작» recovery action with reason «등록 시작»/«Registration start» before `roundOpen` so the first Round records `kickoff`; refused under the project row lock with `toStage: open_round_exists` when a Round is already `open` at `registered` so that Round keeps its Gate `registered→kickoff` path instead of hitting `round_stage_mismatch`; omitted from the management drawer to avoid a duplicate manual step), `kickoff→alpha`, `alpha→beta`; `cancelled` from any open stage (reason required) | `stage_changed` / `cancelled` |
 | `projectReopen` | `cancelled →` the `before.stage` of the last `cancelled` event; `completed → beta` | `reopened` |
 | (node e, the Gate only) | `beta → completed` | `gate_decided` |
 
@@ -346,7 +346,7 @@ Stages: `registered, kickoff, alpha, beta, completed, cancelled`. Open stages ar
 
 `projectCreate` checks that the model exists in the workspace and is active (`modelId: not_found | inactive`), that `softwareId` is a version of that model (`softwareId: not_found`, also in `projectUpdate`) and that `ownerActorId` is an actor of the workspace (`ownerActorId: not_found`), all through the log-knowledge read port (`knowledgeLookup`: `getModel`, `getSoftware`, `getEffectiveSpecPin`). One open project per model: a second one is `modelId: open_project_exists` (create) or `id: open_project_exists` (reopen), mapped from the partial unique index `development_project_open_model_uq (workspace_id, model_id) where stage not in ('completed','cancelled')`. `projectUpdate` is refused on a completed or cancelled project (`id: project_not_open`). It writes `owner_changed` for an owner change and `target_changed` for a `targetDate` and/or `softwareId` change; `before`/`after` carry only the changed fields.
 
-Error codes: `invalid` field errors — `['toStage'] gate_required | illegal_transition`, `['id'] illegal_transition` (bad reopen, closing a closed round), `['modelId'|'id'] open_project_exists`, `['projectId'] open_round_exists | project_not_open | not_found`, `['reason'] required`, plus the input codes `required`, `malformed`, `too_long`. `conflict` is only the version mismatch.
+Error codes: `invalid` field errors — `['toStage'] gate_required | illegal_transition | open_round_exists` (`open_round_exists` only on `registered→kickoff` while an open Round exists at `registered`), `['id'] illegal_transition` (bad reopen, closing a closed round), `['modelId'|'id'] open_project_exists`, `['projectId'] open_round_exists | project_not_open | not_found`, `['reason'] required`, plus the input codes `required`, `malformed`, `too_long`. `conflict` is only the version mismatch. Project writes invalidate `logLifecycle.roundWorkspace` alongside `models`, `projectDetail`, `projectEvents` and `rounds`.
 
 ### Rounds
 

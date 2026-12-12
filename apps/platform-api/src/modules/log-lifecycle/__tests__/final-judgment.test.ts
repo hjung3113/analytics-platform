@@ -140,3 +140,9 @@ it.each([
   const declaration = actions?.find(({ spec }) => spec.id === `logLifecycle.${action}`);
   expect(declaration?.spec.invalidates).toEqual(expect.arrayContaining(endpoints.map(endpoint => `logLifecycle.${endpoint}`)));
 });
+
+it('declares roundWorkspace invalidation for logLifecycle.projectSetStage', () => {
+  const { actions } = logLifecycleContribution({ db: {}, checkService: {} } as never);
+  const declaration = actions?.find(({ spec }) => spec.id === 'logLifecycle.projectSetStage');
+  expect(declaration?.spec.invalidates).toContain('logLifecycle.roundWorkspace');
+});

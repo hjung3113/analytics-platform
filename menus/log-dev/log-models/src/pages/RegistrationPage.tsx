@@ -68,6 +68,7 @@ function Wizard({ model, draftKey, projectOwner, refreshModel }: {
   const { state, start } = useRegistrationStart();
   const { cursor } = state;
   const failure = state.status === 'failed' ? state.result : null;
+  const existingRound = state.status === 'failed' ? state.existingRound ?? null : null;
   const openProject = model.project && !isClosedProjectStage(model.project.stage) ? model.project : null;
   const existing = cursor.next === 'create' && (
     failure?.fieldErrors.some(field => field.code === 'open_project_exists') ||
@@ -215,6 +216,12 @@ function Wizard({ model, draftKey, projectOwner, refreshModel }: {
         </section>
         {fileErrors.length > 0 && <FileRefusals rows={fileErrors} label={batch.label} kind={attaching ? 'documents' : 'logs'} />}
         {!existing && !fileErrors.length && <WriteError result={failure && { ...failure, fieldErrors: otherErrors }} />}
+        {failure && linkedProject && isUuid(linkedProject) && existingRound && isUuid(existingRound.id) && <p className="t-body">
+          <PlatformLink className="text-accent-primary underline" href={linkTo('log-model-round', { params: { projectId: linkedProject, roundId: existingRound.id }, page: { view: 'gate' } })}>
+            {tx(text.openRoundGate(formatNumber(existingRound.seq, lang)))}
+          </PlatformLink>
+          {' · '}{tx(text.existingRegisteredRound(formatNumber(existingRound.seq, lang)))}
+        </p>}
         {failure && linkedProject && isUuid(linkedProject) && <p className="t-body">
           <PlatformLink className="text-accent-primary underline" href={workspace(linkedProject)}>{tx(text.workspace)}</PlatformLink>
           {' · '}{tx(text.continueInWorkspace)}

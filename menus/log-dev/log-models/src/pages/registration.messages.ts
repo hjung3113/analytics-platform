@@ -29,6 +29,11 @@ export const registrationText = {
   existing: { ko: '이미 진행 중인 개발 건이 있습니다', en: 'A development project is already in progress' },
   workspace: { ko: '작업 공간 열기', en: 'Open workspace' },
   continueInWorkspace: { ko: '작업 공간에서도 남은 단계를 이어갈 수 있습니다.', en: 'You can continue the remaining steps in the workspace.' },
+  openRoundGate: (seq: string) => ({ ko: `${seq}차 Gate 열기`, en: `Open Round ${seq} Gate` }),
+  existingRegisteredRound: (seq: string) => ({
+    ko: `${seq}차가 등록 단계로 이미 열려 있습니다. Gate 결정으로 착수에 진입하세요.`,
+    en: `Round ${seq} is already open in Registered. Use its Gate decision to enter Kickoff.`,
+  }),
   modelMissing: { ko: '이 모델을 열 수 없습니다.', en: 'Could not open this model.' },
   saved: { ko: '개발 건을 등록했습니다.', en: 'Development project registered.' },
   queued: { ko: '개발 건을 등록하고 자동 검증을 요청했습니다.', en: 'Development project registered and automated validation requested.' },

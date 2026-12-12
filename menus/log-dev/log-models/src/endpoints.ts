@@ -71,7 +71,7 @@ export const actions: Record<string, ActionSpec<Params, Record<string, unknown>>
     const menuId = name.startsWith('request') ? 'log-validation-requests' : 'log-models';
     const invalidates: AnyEndpointSpec[] = Object.values(endpoints).filter(e => e.menuId === menuId && e.id !== 'logLifecycle.excerpt');
     if (name === 'roundOpen') invalidates.push(roundLogInspectEndpoint, roundWorkspaceEndpoint);
-    if (name === 'gateDecide') invalidates.push(roundWorkspaceEndpoint);
+    if (name === 'gateDecide' || name.startsWith('project')) invalidates.push(roundWorkspaceEndpoint);
     return [name, defineAction<Params, Record<string, unknown>>({
       id: `logLifecycle.${name}`, menuId,
       permission: name === 'gateDecide' ? GATE_DECIDE : name.startsWith('project') ? PROJECT_MANAGE : ROUND_MANAGE,

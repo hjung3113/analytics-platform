@@ -352,7 +352,13 @@ export const logModelsActionsMock: readonly AnyMockAction[] = Object.entries(act
       if (input.ownerActorId) p.owner = personRef(LIFECYCLE_PEOPLE, String(input.ownerActorId));
       if ('targetDate' in input) p.targetDate = input.targetDate as string | null;
     }
-    if (name === 'projectSetStage') { if (!p.nextStages.includes(String(input.toStage))) throw new MockActionInvalid([field('toStage', 'illegal_transition')]); p.stage = String(input.toStage); }
+    if (name === 'projectSetStage') {
+      if (!p.nextStages.includes(String(input.toStage))) throw new MockActionInvalid([field('toStage', 'illegal_transition')]);
+      if (p.stage === 'registered' && input.toStage === 'kickoff' && p.openRound && roundOf(p.openRound.id)?.stage === 'registered') {
+        throw new MockActionInvalid([field('toStage', 'open_round_exists')]);
+      }
+      p.stage = String(input.toStage);
+    }
     if (name === 'projectReopen') p.stage = p.reopenTo ?? p.stage;
     refreshProject(p, actor); return { data: { projectId: p.id, version: p.version }, version: p.version };
   },

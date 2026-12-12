@@ -445,6 +445,77 @@ describe.skipIf(!runIntegration)('log lifecycle (#1444 c)', () => {
       expect((await read('projectDetail', { projectId: project.id }, developerGranted)).data).toMatchObject({ stage: 'kickoff', version: '2' });
     });
 
+    it('refuses projectSetStage registered → kickoff under lock when an open Round exists at registered, preserving the Round Gate path and allowing kickoff after close', async () => {
+      const project = await makeProject({}, developerGranted);
+      const opened = await openRound(project.id, {}, developerGranted);
+      expect(opened.outcome, JSON.stringify(opened)).toBe('ok');
+      const roundId = opened.data.roundId as string;
+
+      const blocked = await act(
+        'projectSetStage',
+        { id: project.id, toStage: 'kickoff', reason: '등록 시작' },
+        { who: developerGranted, expectedVersion: project.version },
+      );
+      expect(blocked.outcome, JSON.stringify(blocked)).toBe('invalid');
+      expect(fe(blocked)).toEqual(['toStage:open_round_exists']);
+      expect(await projectRow(project.id)).toMatchObject({ stage: 'registered', row_version: 1 });
+      expect(await events(project.id)).toHaveLength(1);
+      expect((await audit(project.id)).map((r) => r.event_type)).toEqual(['lifecycle.project.created']);
+
+      // The open Round at registered stays eligible for Gate (no round_stage_mismatch).
+      const roundDetail = await read('roundDetail', { roundId }, admin);
+      expect(roundDetail.outcome).toBe('ok');
+      expect(roundDetail.data).toMatchObject({
+        stage: 'registered',
+        gateAvailability: expect.objectContaining({
+          targetStage: 'kickoff',
+          reasons: [],
+        }),
+      });
+
+      // Closing the registered Round unblocks registered → kickoff.
+      const closed = await act('roundClose', { id: roundId }, { who: developerGranted, expectedVersion: opened.data.version as string });
+      expect(closed.outcome, JSON.stringify(closed)).toBe('ok');
+      const resumed = await act(
+        'projectSetStage',
+        { id: project.id, toStage: 'kickoff', reason: '등록 시작' },
+        { who: developerGranted, expectedVersion: project.version },
+      );
+      expect(resumed.outcome, JSON.stringify(resumed)).toBe('ok');
+      expect(await projectRow(project.id)).toMatchObject({ stage: 'kickoff', row_version: 2 });
+
+      // Cancelling a registered project with an open Round remains allowed.
+      const cancelTarget = await makeProject({}, developerGranted);
+      expect((await openRound(cancelTarget.id, {}, developerGranted)).outcome).toBe('ok');
+      const cancelled = await act(
+        'projectSetStage',
+        { id: cancelTarget.id, toStage: 'cancelled', reason: '중단' },
+        { who: developerGranted, expectedVersion: cancelTarget.version },
+      );
+      expect(cancelled.outcome, JSON.stringify(cancelled)).toBe('ok');
+    });
+
+    it('parallel roundOpen and projectSetStage registered → kickoff never leave a registered Round under a kickoff project', async () => {
+      const project = await makeProject({}, developerGranted);
+      const [opened, moved] = await Promise.all([
+        openRound(project.id, {}, developerGranted),
+        act('projectSetStage', { id: project.id, toStage: 'kickoff', reason: '등록 시작' }, { who: developerGranted, expectedVersion: project.version }),
+      ]);
+      expect(opened.outcome).toBe('ok');
+      const row = await projectRow(project.id);
+      const [round] = await rounds(project.id);
+      expect(round?.stage).toBe(row.stage);
+      if (moved.outcome === 'ok') {
+        expect(row.stage).toBe('kickoff');
+        expect(round?.stage).toBe('kickoff');
+      } else {
+        expect(moved.outcome).toBe('invalid');
+        expect(fe(moved)).toEqual(['toStage:open_round_exists']);
+        expect(row.stage).toBe('registered');
+        expect(round?.stage).toBe('registered');
+      }
+    });
+
     it.each([
       ['a skipped step', 'alpha', 'toStage:illegal_transition'],
       ['the same stage', 'registered', 'toStage:illegal_transition'],

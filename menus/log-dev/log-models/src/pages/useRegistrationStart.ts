@@ -1,5 +1,5 @@
-import { isUuid } from '@ap/contracts';
-import type { Project, ProjectRegistrationInput, WriteResult } from '@ap/feature-screens/operator-screens/log-lifecycle';
+import { isRecord, isUuid } from '@ap/contracts';
+import type { ProjectRegistrationInput, WriteResult } from '@ap/feature-screens/operator-screens/log-lifecycle';
 import { useI18n, useMenuAction, useMenuFetch } from '@ap/kernel';
 import { useLayoutEffect, useRef, useState } from 'react';
 import { actionNamed, endpointNamed } from '../endpoints';
@@ -28,11 +28,13 @@ type Cursor =
   | { next: 'kickoff'; projectId: string; projectVersion: string }
   | { next: 'attach' | 'open'; projectId: string }
   | { next: 'request'; projectId: string; roundId: string };
+export type ExistingRoundRef = { id: string; seq: number };
 type State =
   | { status: 'idle' | 'running'; cursor: Cursor }
-  | { status: 'failed'; cursor: Cursor; result: WriteResult; submittedAttachmentIds: readonly string[] };
+  | { status: 'failed'; cursor: Cursor; result: WriteResult; submittedAttachmentIds: readonly string[]; existingRound?: ExistingRoundRef | null };
 type KickoffStateCheck =
   | { kind: 'already_kickoff' }
+  | { kind: 'registered_open_round'; round: ExistingRoundRef; version: string | null }
   | { kind: 'registered_version'; version: string }
   | { kind: 'other' };
 
@@ -42,6 +44,17 @@ type Input = { modelId: string; fields: ProjectRegistrationInput; documents: str
 function isKickoffRecheckable(result: WriteResult): boolean {
   return result.outcome === 'conflict'
     || (result.outcome === 'invalid' && result.fieldErrors.some(field => field.path[0] === 'toStage' && field.code === 'illegal_transition'));
+}
+
+function hasOpenRoundConflict(result: WriteResult): boolean {
+  return result.outcome === 'invalid' && result.fieldErrors.some(field => field.code === 'open_round_exists');
+}
+
+function parseOpenRound(value: unknown): ExistingRoundRef | null {
+  if (!isRecord(value)) return null;
+  if (typeof value.id !== 'string' || !isUuid(value.id)) return null;
+  if (typeof value.seq !== 'number' || !Number.isInteger(value.seq) || value.seq < 1) return null;
+  return { id: value.id, seq: value.seq };
 }
 
 function createdVersion(result: WriteResult): string | null {
@@ -69,13 +82,25 @@ export function useRegistrationStart() {
   useLayoutEffect(() => () => flight.current?.abort(), []);
 
   async function checkKickoffState(projectId: string, signal: AbortSignal): Promise<KickoffStateCheck> {
-    const response = await readProject.fetch({ projectId }, signal);
+    let response;
+    try {
+      response = await readProject.fetch({ projectId }, signal);
+    } catch (error) {
+      if (signal.aborted || (error instanceof DOMException && error.name === 'AbortError')) throw error;
+      // Reconciliation read failed; preserve the original kickoff write result so retry stays available.
+      return { kind: 'other' };
+    }
     if (response.outcome !== 'ok') return { kind: 'other' };
-    const detail = response.data as Project | null;
-    if (!detail || detail.id.toLowerCase() !== projectId.toLowerCase()) return { kind: 'other' };
+    const detail = response.data;
+    if (!isRecord(detail) || typeof detail.id !== 'string' || detail.id.toLowerCase() !== projectId.toLowerCase()) {
+      return { kind: 'other' };
+    }
     if (detail.stage === KICKOFF_STAGE) return { kind: 'already_kickoff' };
-    if (detail.stage === 'registered' && typeof detail.version === 'string' && detail.version) {
-      return { kind: 'registered_version', version: detail.version };
+    if (detail.stage === 'registered') {
+      const version = typeof detail.version === 'string' && detail.version ? detail.version : null;
+      const round = parseOpenRound(detail.openRound);
+      if (round) return { kind: 'registered_open_round', round, version };
+      if (version) return { kind: 'registered_version', version };
     }
     return { kind: 'other' };
   }
@@ -92,6 +117,7 @@ export function useRegistrationStart() {
         const submittedAttachmentIds = retry && state.status === 'failed'
           ? state.submittedAttachmentIds
           : attachmentsForStep(cursor.next, documents, logs);
+        let existingRound: ExistingRoundRef | null = null;
         let result: WriteResult;
         switch (cursor.next) {
           case 'create':
@@ -104,7 +130,11 @@ export function useRegistrationStart() {
               { expectedVersion: cursor.projectVersion },
             ));
             if (controller.signal.aborted) return;
-            if (isKickoffRecheckable(result)) {
+            if (hasOpenRoundConflict(result)) {
+              const checked = await checkKickoffState(cursor.projectId, controller.signal);
+              if (controller.signal.aborted) return;
+              if (checked.kind === 'registered_open_round') existingRound = checked.round;
+            } else if (isKickoffRecheckable(result)) {
               const checked = await checkKickoffState(cursor.projectId, controller.signal);
               if (controller.signal.aborted) return;
               if (checked.kind === 'already_kickoff') {
@@ -112,21 +142,17 @@ export function useRegistrationStart() {
                 retry = undefined;
                 continue;
               }
-              if (checked.kind === 'registered_version' && checked.version !== cursor.projectVersion) {
-                cursor = { ...cursor, projectVersion: checked.version };
-                result = await setStage.run(
-                  { id: cursor.projectId, toStage: KICKOFF_STAGE, reason },
-                  { expectedVersion: checked.version },
-                );
+              if (checked.kind === 'registered_open_round') existingRound = checked.round;
+              const nextVersion = checked.kind === 'registered_version' || checked.kind === 'registered_open_round' ? checked.version : null;
+              if (nextVersion && nextVersion !== cursor.projectVersion) {
+                cursor = { ...cursor, projectVersion: nextVersion };
+                result = await setStage.run({ id: cursor.projectId, toStage: KICKOFF_STAGE, reason }, { expectedVersion: nextVersion });
                 if (controller.signal.aborted) return;
-                if (isKickoffRecheckable(result)) {
+                if (hasOpenRoundConflict(result) || isKickoffRecheckable(result)) {
                   const after = await checkKickoffState(cursor.projectId, controller.signal);
                   if (controller.signal.aborted) return;
-                  if (after.kind === 'already_kickoff') {
-                    cursor = { next: 'attach', projectId: cursor.projectId };
-                    retry = undefined;
-                    continue;
-                  }
+                  if (after.kind === 'already_kickoff') { cursor = { next: 'attach', projectId: cursor.projectId }; retry = undefined; continue; }
+                  if (after.kind === 'registered_open_round') existingRound = after.round;
                 }
               }
             }
@@ -148,7 +174,7 @@ export function useRegistrationStart() {
         const next = acknowledge(cursor, result);
         if (!next) {
           const failure = result.outcome === 'ok' ? missingReceipt : result;
-          setState({ status: 'failed', cursor, result: failure, submittedAttachmentIds });
+          setState({ status: 'failed', cursor, result: failure, submittedAttachmentIds, existingRound });
           onFailure(cursor.next, failure);
           return;
         }

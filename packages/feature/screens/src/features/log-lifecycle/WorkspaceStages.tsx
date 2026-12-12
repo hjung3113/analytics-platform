@@ -2,9 +2,10 @@ import { useId, type ReactNode } from 'react';
 import { Button, Stepper } from '@ap/ui';
 import { useHostText } from '../../lib/host/host-text';
 import { FeatureTimestamp } from '../../components/FeatureTimestamp';
-import { GATE_TEXT, REASON_TEXT, STATE_TEXT, type RoundWorkspace } from './contracts';
+import { GATE_TEXT, REASON_TEXT, STATE_TEXT, type RoundWorkspace, type WriteResult } from './contracts';
 import { gateText } from './Gate.messages';
 import { projectText, sharedText, workspaceText as text } from './messages';
+import { WriteError } from './presentation';
 import { WORKSPACE_STAGES, workspaceNext, workspaceStages, type WorkspaceStage } from './workspace-stages';
 
 const actionText = {
@@ -17,15 +18,26 @@ const reasons = {
   gatePermission: REASON_TEXT.permission_denied ?? gateText.availabilityUnknown, projectClosed: text.projectClosed,
 };
 
-export function WorkspaceStages({ workspace, rights, selected, onStage, onSelect }: {
+export type WorkspaceKickoff = {
+  allowed: boolean;
+  pending: boolean;
+  error: WriteResult | null;
+  onStart(): void;
+  onRetry(): void;
+  onOpenRoundGate(roundId: string): void;
+};
+
+export function WorkspaceStages({ workspace, rights, selected, onStage, onSelect, kickoff }: {
   workspace: RoundWorkspace;
   rights: Parameters<typeof workspaceNext>[1];
   selected: WorkspaceStage;
   onStage(stage: WorkspaceStage): void;
   onSelect(kind: ReturnType<typeof workspaceNext>['kind']): void;
+  kickoff?: WorkspaceKickoff;
 }) {
   const { tx } = useHostText();
   const reasonId = useId();
+  const kickoffReasonId = useId();
   const { next, completed, logSeq, open } = workspaceStages(workspace);
   const action = workspaceNext(workspace, rights);
   const pending = open?.vfSnapshot?.pendingCount;
@@ -81,12 +93,28 @@ export function WorkspaceStages({ workspace, rights, selected, onStage, onSelect
       break;
     default: reason = tx(reasons[action.reason]);
   }
+  const openRound = workspace.project.openRound;
+  const showKickoff = kickoff && workspace.project.stage === 'registered';
+  const kickoffDisabled = !kickoff?.allowed || kickoff.pending || kickoff.error?.outcome === 'unknown';
   return <section className="grid min-w-0 gap-3 rounded-md border border-border-subtle bg-surface-card p-4">
     <Stepper steps={steps} current={next} completed={completed} aria-label={tx(text.title)} completedLabel={tx(sharedText.stageDone)} />
-    <div className="grid justify-items-start gap-1">
-      <span className="text-xs text-text-secondary">{tx(text.next)}</span>
-      <Button type="button" variant="primary" disabled={action.reason !== null} aria-describedby={reasonId} onClick={() => onSelect(action.kind)}>{label}</Button>
-      <p id={reasonId} className="min-h-5 text-xs text-text-secondary">{reason}</p>
+    <div className="flex flex-wrap items-start gap-4">
+      {showKickoff && <div className="grid justify-items-start gap-1">
+        <span className="text-xs text-text-secondary">{tx(sharedText.stage)}</span>
+        {openRound ? <>
+          <Button type="button" variant="secondary" onClick={() => kickoff.onOpenRoundGate(openRound.id)}>{tx(text.openRoundGate(openRound.seq))}</Button>
+          <p className="min-h-5 text-xs text-text-secondary">{tx(text.kickoffOpenRound(openRound.seq))}</p>
+        </> : <>
+          <Button type="button" variant="secondary" disabled={kickoffDisabled} aria-describedby={kickoffReasonId} onClick={kickoff.onStart}>{tx(text.kickoff)}</Button>
+          <p id={kickoffReasonId} className="min-h-5 text-xs text-text-secondary">{!kickoff.allowed ? tx(projectText.projectPermission) : null}</p>
+        </>}
+        {kickoff.error && <WriteError result={kickoff.error} retryDisabled={kickoff.pending} onRetry={kickoff.onRetry} />}
+      </div>}
+      <div className="grid justify-items-start gap-1">
+        <span className="text-xs text-text-secondary">{tx(text.next)}</span>
+        <Button type="button" variant="primary" disabled={action.reason !== null} aria-describedby={reasonId} onClick={() => onSelect(action.kind)}>{label}</Button>
+        <p id={reasonId} className="min-h-5 text-xs text-text-secondary">{reason}</p>
+      </div>
     </div>
   </section>;
 }

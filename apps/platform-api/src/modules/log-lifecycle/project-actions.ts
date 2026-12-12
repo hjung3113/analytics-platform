@@ -32,6 +32,7 @@ import {
   type ProjectPatch,
   type ProjectRow,
   actorInWorkspace,
+  hasOpenRoundAtStage,
   insertEvent,
   insertProject,
   lockProject,
@@ -50,6 +51,7 @@ const INVALIDATES = [
   'logLifecycle.projectDetail',
   'logLifecycle.projectEvents',
   'logLifecycle.rounds',
+  'logLifecycle.roundWorkspace',
 ] as const;
 
 export interface ProjectActionDeps {
@@ -210,6 +212,10 @@ export function projectActions(deps: ProjectActionDeps): MenuActionDeclaration[]
 
       const from = row.stage;
       const to = value.toStage;
+      // Under the project row lock: an open Round stamped `registered` owns `registered → kickoff` via Gate; moving here would strand it in `round_stage_mismatch`.
+      if (from === 'registered' && to === 'kickoff' && await hasOpenRoundAtStage(tx, ws, row.id, 'registered')) {
+        throw invalid({ path: ['toStage'], code: 'open_round_exists' });
+      }
       const version = await patchProject(tx, ws, row.id, actor.actor_id, { stage: to });
       const cancelled = to === 'cancelled';
       await insertEvent(tx, {
