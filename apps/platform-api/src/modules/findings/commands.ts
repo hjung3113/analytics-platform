@@ -1,3 +1,4 @@
+import type { FindingConfidence, FindingSeverity } from '@ap/feature-shared';
 import type { Tx } from '../../db/tx.js';
 import { HttpError } from '../../lib/errors.js';
 import { assertActiveAnalyticsAreaForManagedSystem } from '../analytics-areas/index.js';
@@ -21,8 +22,8 @@ export interface CreateFindingFromVocClusterInput {
   title: string;
   summary: string;
   sourceId: string;
-  severity: 'low' | 'medium' | 'high' | 'critical';
-  confidence: 'low' | 'medium' | 'high' | null;
+  severity: FindingSeverity;
+  confidence: FindingConfidence | null;
   analyticsAreaId: string | null;
   createdBy: string;
 }

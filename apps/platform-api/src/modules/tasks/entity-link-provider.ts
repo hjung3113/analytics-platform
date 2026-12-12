@@ -79,7 +79,7 @@ async function getTaskReporterSummary(
   workspaceId: string,
   taskId: string,
 ): Promise<ReporterSummaryResult> {
-  const result = await db.execute<{ title: string; status: unknown }>(sql`
+  const result = await db.execute<{ title: string; status: TaskStatus }>(sql`
     SELECT title, status
       FROM task.tasks
      WHERE id = ${taskId}
@@ -99,7 +99,7 @@ async function getTaskReporterSummaries(
 ): Promise<Map<string, ReporterSummaryResult>> {
   if (taskIds.length === 0) return new Map();
 
-  const result = await db.execute<{ id: string; title: string; status: unknown }>(sql`
+  const result = await db.execute<{ id: string; title: string; status: TaskStatus }>(sql`
     SELECT id, title, status
       FROM task.tasks
      WHERE workspace_id = ${workspaceId}

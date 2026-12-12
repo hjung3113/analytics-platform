@@ -1,11 +1,21 @@
 import { sql } from 'drizzle-orm';
 
-import type { FindingCommentKind, FindingStatus } from '@ap/feature-shared';
+import { stateLiteral } from '../../db/schema/check-values.js';
+import type {
+  EvidenceHighlightImportance,
+  EvidenceHighlightSentiment,
+  EvidenceHighlightSourceType,
+  FindingCommentKind,
+  FindingConfidence,
+  FindingSeverity,
+  FindingSourceType,
+  FindingStatus,
+} from '@ap/feature-shared';
 
 import type { Db } from '../../db/client.js';
 import { sqlUuidArray } from '../../db/sql-arrays.js';
 import type { Tx } from '../../db/tx.js';
-import type { FindingReadRow } from './repo-read.js';
+import type { FindingReadRow, FindingReadRowSql } from './repo-read.js';
 import { mapFindingRow } from './repo-read.js';
 
 export interface InsertFindingInput {
@@ -15,10 +25,10 @@ export interface InsertFindingInput {
   primaryManagedSystemId: string;
   title: string;
   summary: string;
-  sourceType: 'voc' | 'voc_cluster' | 'survey_response';
+  sourceType: Extract<FindingSourceType, 'voc' | 'voc_cluster' | 'survey_response'>;
   sourceId: string | null;
-  severity: 'low' | 'medium' | 'high' | 'critical';
-  confidence: 'low' | 'medium' | 'high' | null;
+  severity: FindingSeverity;
+  confidence: FindingConfidence | null;
   analyticsAreaId: string | null;
   createdBy: string;
 }
@@ -32,7 +42,7 @@ export async function insertFinding(tx: Tx, input: InsertFindingInput): Promise<
     throw new Error('next_display_id returned empty');
   }
 
-  const result = await tx.execute<Record<string, unknown>>(sql`
+  const result = await tx.execute<FindingReadRowSql>(sql`
     INSERT INTO finding.findings (
       workspace_id, display_id, primary_managed_system_id, title, summary, source_type,
       source_id, evidence_count, severity, confidence, status,
@@ -41,7 +51,7 @@ export async function insertFinding(tx: Tx, input: InsertFindingInput): Promise<
     VALUES (
       ${input.workspaceId}, ${displayId}, ${input.primaryManagedSystemId}, ${input.title},
       ${input.summary}, ${input.sourceType}, ${input.sourceId}, 0, ${input.severity},
-      ${input.confidence}, 'draft', ${input.analyticsAreaId}, ${input.createdBy}, ${input.ownerActorId ?? null}, ${input.ownerTeamId ?? null}
+      ${input.confidence}, ${stateLiteral<FindingStatus>('draft')}, ${input.analyticsAreaId}, ${input.createdBy}, ${input.ownerActorId ?? null}, ${input.ownerTeamId ?? null}
     )
     RETURNING
       id, workspace_id, display_id, primary_managed_system_id, title, summary, source_type,
@@ -58,13 +68,13 @@ export interface EvidenceHighlightRow {
   workspace_id: string;
   finding_id: string;
   primary_managed_system_id: string;
-  source_type: 'voc' | 'survey_response' | 'note';
+  source_type: EvidenceHighlightSourceType;
   source_id: string | null;
   approved_excerpt_id: string | null;
   quote_or_summary: string | null;
   analytics_area_id: string | null;
-  sentiment: 'negative' | 'neutral' | 'positive' | null;
-  importance: 'low' | 'medium' | 'high' | null;
+  sentiment: EvidenceHighlightSentiment | null;
+  importance: EvidenceHighlightImportance | null;
   created_by: string;
   created_at: Date;
 }
@@ -88,33 +98,39 @@ export interface FindingCommentRow {
   created_at_raw: string;
 }
 
-function mapFindingCommentRow(row: Record<string, unknown>): FindingCommentRow {
+type FindingCommentRowSql = Record<string, unknown> &
+  Pick<FindingCommentRow, 'kind' | 'from_status' | 'to_status'>;
+
+function mapFindingCommentRow(row: FindingCommentRowSql): FindingCommentRow {
   return {
     id: row.id as string,
     finding_id: row.finding_id as string,
     actor_id: row.actor_id as string,
-    kind: row.kind as FindingCommentKind,
-    from_status: (row.from_status as FindingStatus | null) ?? null,
-    to_status: (row.to_status as FindingStatus | null) ?? null,
+    kind: row.kind,
+    from_status: row.from_status ?? null,
+    to_status: row.to_status ?? null,
     body_rich_content: row.body_rich_content,
     created_at: toDate(row.created_at as Date | string),
     created_at_raw: String(row.created_at_raw ?? row.created_at),
   };
 }
 
-export function mapEvidenceHighlightRow(row: Record<string, unknown>): EvidenceHighlightRow {
+type EvidenceHighlightRowSql = Record<string, unknown> &
+  Pick<EvidenceHighlightRow, 'source_type' | 'sentiment' | 'importance'>;
+
+export function mapEvidenceHighlightRow(row: EvidenceHighlightRowSql): EvidenceHighlightRow {
   return {
     id: row.id as string,
     workspace_id: row.workspace_id as string,
     finding_id: row.finding_id as string,
     primary_managed_system_id: row.primary_managed_system_id as string,
-    source_type: row.source_type as EvidenceHighlightRow['source_type'],
+    source_type: row.source_type,
     source_id: (row.source_id as string | null) ?? null,
     approved_excerpt_id: (row.approved_excerpt_id as string | null) ?? null,
     quote_or_summary: (row.quote_or_summary as string | null) ?? null,
     analytics_area_id: (row.analytics_area_id as string | null) ?? null,
-    sentiment: (row.sentiment as EvidenceHighlightRow['sentiment']) ?? null,
-    importance: (row.importance as EvidenceHighlightRow['importance']) ?? null,
+    sentiment: row.sentiment ?? null,
+    importance: row.importance ?? null,
     created_by: row.created_by as string,
     created_at: toDate(row.created_at as Date | string),
   };
@@ -124,7 +140,7 @@ export async function lockFindingById(
   tx: Tx,
   input: { workspaceId: string; findingId: string },
 ): Promise<FindingReadRow | null> {
-  const result = await tx.execute<Record<string, unknown>>(sql`
+  const result = await tx.execute<FindingReadRowSql>(sql`
     SELECT
       id, workspace_id, display_id, primary_managed_system_id, title, summary, source_type,
       source_id, evidence_count, severity, confidence, status, analytics_area_id,
@@ -144,17 +160,17 @@ export async function insertEvidenceHighlight(
     workspaceId: string;
     findingId: string;
     primaryManagedSystemId: string;
-    sourceType: 'voc' | 'survey_response' | 'note';
+    sourceType: EvidenceHighlightSourceType;
     sourceId: string | null;
     approvedExcerptId: string | null;
     quoteOrSummary: string | null;
     analyticsAreaId: string | null;
-    sentiment: 'negative' | 'neutral' | 'positive' | null;
-    importance: 'low' | 'medium' | 'high' | null;
+    sentiment: EvidenceHighlightSentiment | null;
+    importance: EvidenceHighlightImportance | null;
     createdBy: string;
   },
 ): Promise<EvidenceHighlightRow> {
-  const result = await tx.execute<Record<string, unknown>>(sql`
+  const result = await tx.execute<EvidenceHighlightRowSql>(sql`
     INSERT INTO finding.evidence_highlights (
       workspace_id, finding_id, primary_managed_system_id, source_type,
       source_id, approved_excerpt_id, quote_or_summary, analytics_area_id, sentiment, importance, created_by
@@ -199,7 +215,7 @@ export async function updateFindingStatus(
     status: FindingReadRow['status'];
   },
 ): Promise<FindingReadRow> {
-  const result = await tx.execute<Record<string, unknown>>(sql`
+  const result = await tx.execute<FindingReadRowSql>(sql`
     UPDATE finding.findings
     SET status = ${input.status},
         updated_at = now()
@@ -227,7 +243,7 @@ export async function insertFindingComment(
     bodyRichContent: unknown;
   },
 ): Promise<FindingCommentRow> {
-  const result = await tx.execute<Record<string, unknown>>(sql`
+  const result = await tx.execute<FindingCommentRowSql>(sql`
     INSERT INTO finding.finding_comments (
       workspace_id, finding_id, actor_id, kind, from_status, to_status, body_rich_content
     )
@@ -261,7 +277,7 @@ export async function listFindingComments(
         )
       `
     : sql``;
-  const result = await (db as Db).execute<Record<string, unknown>>(sql`
+  const result = await (db as Db).execute<FindingCommentRowSql>(sql`
     SELECT id, finding_id, actor_id, kind, from_status, to_status, body_rich_content,
       created_at, created_at::text AS created_at_raw
     FROM finding.finding_comments
@@ -282,7 +298,7 @@ export async function updateFindingLinkedTask(
   tx: Tx,
   input: { workspaceId: string; findingId: string; taskId: string | null },
 ): Promise<FindingReadRow> {
-  const result = await tx.execute<Record<string, unknown>>(sql`
+  const result = await tx.execute<FindingReadRowSql>(sql`
     UPDATE finding.findings
     SET linked_task_id = ${input.taskId},
         updated_at = now()
@@ -302,7 +318,7 @@ export async function listEvidenceHighlightsByFinding(
   db: Db | Tx,
   input: { workspaceId: string; findingId: string },
 ): Promise<EvidenceHighlightRow[]> {
-  const result = await (db as Db).execute<Record<string, unknown>>(sql`
+  const result = await (db as Db).execute<EvidenceHighlightRowSql>(sql`
     SELECT
       id, workspace_id, finding_id, primary_managed_system_id, source_type,
       source_id, approved_excerpt_id, quote_or_summary, analytics_area_id, sentiment, importance,
@@ -370,7 +386,7 @@ export async function updateFindingOwner(
     ownerTeamId: string | null;
   },
 ): Promise<FindingReadRow> {
-  const result = await tx.execute<Record<string, unknown>>(sql`
+  const result = await tx.execute<FindingReadRowSql>(sql`
     UPDATE finding.findings SET owner_actor_id=${input.ownerActorId}, owner_team_id=${input.ownerTeamId}, updated_at=now()
     WHERE workspace_id=${input.workspaceId} AND id=${input.findingId}
     RETURNING *

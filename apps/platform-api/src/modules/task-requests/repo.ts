@@ -1,4 +1,6 @@
+import type { TaskRequestSourceType, TaskRequestStatus } from '@ap/feature-shared';
 import { type SQL, sql } from 'drizzle-orm';
+import { stateLiteral } from '../../db/schema/check-values.js';
 import type { ListCursor } from '../../lib/list-cursor.js';
 
 import type { Db } from '../../db/client.js';
@@ -6,7 +8,7 @@ import type { Tx } from '../../db/tx.js';
 
 /** Pending-review status rule; `statusColumn` is the status column reference. */
 export function pendingTaskRequestPredicate(statusColumn: SQL): SQL {
-  return sql`${statusColumn} = 'pending_review'`;
+  return sql`${statusColumn} = ${stateLiteral<TaskRequestStatus>('pending_review')}`;
 }
 
 export interface TaskRequestRow {
@@ -14,13 +16,13 @@ export interface TaskRequestRow {
   id: string;
   workspace_id: string;
   display_id: string;
-  source_type: 'finding' | 'voc' | 'voc_cluster';
+  source_type: TaskRequestSourceType;
   source_id: string;
   primary_managed_system_id: string;
   evidence_summary: string;
   requested_outcome: string;
   requester_actor_id: string;
-  status: 'pending_review' | 'approved' | 'rejected' | 'needs_more_evidence' | 'converted';
+  status: TaskRequestStatus;
   assigned_reviewer_actor_id: string | null;
   assigned_reviewer_team_id: string | null;
   reviewer_actor_id: string | null;
@@ -38,19 +40,21 @@ function toDate(value: Date | string): Date {
   return value instanceof Date ? value : new Date(value);
 }
 
-function mapTaskRequestRow(row: Record<string, unknown>): TaskRequestRow {
+type TaskRequestRowSql = Record<string, unknown> & Pick<TaskRequestRow, 'source_type' | 'status'>;
+
+function mapTaskRequestRow(row: TaskRequestRowSql): TaskRequestRow {
   return {
     ...(row.cursor_timestamp == null ? {} : { cursor_timestamp: String(row.cursor_timestamp) }),
     id: row.id as string,
     workspace_id: row.workspace_id as string,
     display_id: row.display_id as string,
-    source_type: row.source_type as TaskRequestRow['source_type'],
+    source_type: row.source_type,
     source_id: row.source_id as string,
     primary_managed_system_id: row.primary_managed_system_id as string,
     evidence_summary: row.evidence_summary as string,
     requested_outcome: row.requested_outcome as string,
     requester_actor_id: row.requester_actor_id as string,
-    status: row.status as TaskRequestRow['status'],
+    status: row.status,
     assigned_reviewer_actor_id: (row.assigned_reviewer_actor_id as string | null) ?? null,
     assigned_reviewer_team_id: (row.assigned_reviewer_team_id as string | null) ?? null,
     reviewer_actor_id: (row.reviewer_actor_id as string | null) ?? null,
@@ -96,7 +100,7 @@ export async function insertTaskRequest(
     throw new Error('next_display_id returned empty');
   }
 
-  const result = await tx.execute<Record<string, unknown>>(sql`
+  const result = await tx.execute<TaskRequestRowSql>(sql`
     INSERT INTO task_request.task_requests (
       workspace_id, display_id, source_type, source_id, primary_managed_system_id,
       evidence_summary, requested_outcome, requester_actor_id, status, assigned_reviewer_actor_id, assigned_reviewer_team_id
@@ -104,7 +108,7 @@ export async function insertTaskRequest(
     VALUES (
       ${input.workspaceId}, ${displayId}, ${input.sourceType}, ${input.sourceId},
       ${input.primaryManagedSystemId}, ${input.evidenceSummary},
-      ${input.requestedOutcome}, ${input.requesterActorId}, 'pending_review',
+      ${input.requestedOutcome}, ${input.requesterActorId}, ${stateLiteral<TaskRequestStatus>('pending_review')},
       ${input.assignedReviewerActorId ?? null}, ${input.assignedReviewerTeamId ?? null}
     )
     RETURNING
@@ -122,7 +126,7 @@ export async function findTaskRequestById(
   db: Db | Tx,
   input: { workspaceId: string; taskRequestId: string },
 ): Promise<TaskRequestRow | null> {
-  const result = await (db as Db).execute<Record<string, unknown>>(sql`
+  const result = await (db as Db).execute<TaskRequestRowSql>(sql`
     SELECT
       id, workspace_id, display_id, source_type, source_id, primary_managed_system_id,
       evidence_summary, requested_outcome, requester_actor_id, status,
@@ -163,7 +167,7 @@ export async function lockTaskRequestById(
   tx: Tx,
   input: { workspaceId: string; taskRequestId: string },
 ): Promise<TaskRequestRow | null> {
-  const result = await tx.execute<Record<string, unknown>>(sql`
+  const result = await tx.execute<TaskRequestRowSql>(sql`
     SELECT
       id, workspace_id, display_id, source_type, source_id, primary_managed_system_id,
       evidence_summary, requested_outcome, requester_actor_id, status,
@@ -221,7 +225,7 @@ export async function listTaskRequestsByWorkspace(
     predicates.push(
       sql`(tr.created_at, tr.id) < (${input.cursor.timestamp}::timestamptz, ${input.cursor.id}::uuid)`,
     );
-  const result = await (db as Db).execute<Record<string, unknown>>(sql`
+  const result = await (db as Db).execute<TaskRequestRowSql>(sql`
     SELECT
       tr.created_at::text AS cursor_timestamp,
       tr.id, tr.workspace_id, tr.display_id, tr.source_type, tr.source_id,
@@ -234,18 +238,18 @@ export async function listTaskRequestsByWorkspace(
       v.reporter_id AS source_voc_reporter_id
     FROM task_request.task_requests tr
     LEFT JOIN finding.findings f
-      ON tr.source_type = 'finding'
+      ON tr.source_type = ${stateLiteral<TaskRequestSourceType>('finding')}
      AND f.id = tr.source_id
      AND f.workspace_id = tr.workspace_id
      AND f.primary_managed_system_id = tr.primary_managed_system_id
     LEFT JOIN voc.vocs v
-      ON tr.source_type = 'voc'
+      ON tr.source_type = ${stateLiteral<TaskRequestSourceType>('voc')}
      AND v.id = tr.source_id
      AND v.workspace_id = tr.workspace_id
      AND v.primary_managed_system_id = tr.primary_managed_system_id
      AND v.archived_at IS NULL
     LEFT JOIN voc_cluster.voc_clusters c
-      ON tr.source_type = 'voc_cluster'
+      ON tr.source_type = ${stateLiteral<TaskRequestSourceType>('voc_cluster')}
      AND c.id = tr.source_id
      AND c.workspace_id = tr.workspace_id
      AND c.primary_managed_system_id = tr.primary_managed_system_id
@@ -304,7 +308,7 @@ export async function updateTaskRequestDecision(
     decisionReason: string | null;
   },
 ): Promise<TaskRequestRow> {
-  const result = await tx.execute<Record<string, unknown>>(sql`
+  const result = await tx.execute<TaskRequestRowSql>(sql`
     UPDATE task_request.task_requests
        SET status = ${input.status},
            reviewer_actor_id = ${input.reviewerActorId},
@@ -331,7 +335,7 @@ export async function markTaskRequestConverted(
 ): Promise<void> {
   await tx.execute(sql`
     UPDATE task_request.task_requests
-       SET status = 'converted',
+       SET status = ${stateLiteral<TaskRequestStatus>('converted')},
            updated_at = now()
      WHERE id = ${input.taskRequestId}
        AND workspace_id = ${input.workspaceId}

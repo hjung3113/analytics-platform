@@ -13,6 +13,7 @@ import {
   type TaskCommentDto,
   type TaskDetailDto,
   type TaskDto,
+  type TaskPriority,
   LIST_DEFAULT_LIMIT,
   registeredEntityLinkPairSchema,
   splitTaskListTokens,
@@ -1116,7 +1117,7 @@ export function createTasksService(deps: TasksServiceDeps) {
 
   async function listTasks(args: {
     actor: TasksActor;
-    query: ListTasksQuery;
+    query: Omit<ListTasksQuery, 'priority'> & { priorities?: TaskPriority[] };
   }): Promise<ListTasksResponse> {
     if (!hasElevatedFindingRole(args.actor)) {
       throw findingRoleRequired('open the Task list');
@@ -1147,9 +1148,7 @@ export function createTasksService(deps: TasksServiceDeps) {
       ...(args.query.status !== undefined ? { status: args.query.status } : {}),
       ...(assigneeActorIds.length > 0 ? { assigneeActorIds } : {}),
       ...(assigneeTokens.includes('unassigned') ? { assigneeUnassigned: true } : {}),
-      ...(args.query.priority === undefined
-        ? {}
-        : { priorities: splitTaskListTokens(args.query.priority) }),
+      ...(args.query.priorities === undefined ? {} : { priorities: args.query.priorities }),
       ...(args.query.assignee_team_id === undefined
         ? {}
         : { assigneeTeamId: args.query.assignee_team_id }),
