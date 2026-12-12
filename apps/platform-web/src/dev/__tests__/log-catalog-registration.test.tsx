@@ -1,0 +1,176 @@
+// @vitest-environment jsdom
+import { Suspense } from 'react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import { menuPermission, type Permission, type SavedViewStore } from '@ap/contracts';
+import { I18nProvider, PlatformProvider, usePlatform } from '@ap/kernel';
+import { AppShell } from '@ap/shell';
+import { DetailPanelSlotProvider, useDetailPanelSlotHost } from '@ap/ui';
+import { resetCatalog } from '@ap/menu-log-knowledge/mock';
+import { PROJECT_ID, resetLifecycle } from '@ap/menu-log-models/mock';
+import { createMockAdapter, getRole, setRole } from '@ap/mock-server';
+import { createAssembly, MOCK_ACTIONS, MOCK_ENDPOINTS } from '../mock-assembly';
+import { EQUIPMENT_AXES } from '../../equipmentAxes';
+import { registry } from '../../menus';
+
+function Route({ shell = false }: { shell?: boolean }) {
+  const { route } = usePlatform();
+  const Page = route?.menu.component;
+  const { ref } = useDetailPanelSlotHost();
+  return <><Suspense fallback={null}>{Page && route && <Page params={route.params} />}</Suspense>{!shell && <aside ref={ref} />}</>;
+}
+
+const adapter = createMockAdapter({ registry, permissions: registry.permissions, equipmentAxes: EQUIPMENT_AXES, endpoints: MOCK_ENDPOINTS, actions: MOCK_ACTIONS, latency: 0 });
+const catalogRoute = '/log-dev/log-knowledge-catalog';
+const linkedCreate = `${catalogRoute}?v=1&tab=model&focus=new-project-model`;
+const modelName = 'Synthetic continuation model';
+const query = (endpoint: string, params: Record<string, unknown>) => adapter.menuQuery({ endpoint, params, context: {} });
+let previousRole: ReturnType<typeof getRole>;
+let savedViews: SavedViewStore;
+
+beforeAll(async () => {
+  Object.defineProperty(HTMLElement.prototype, 'scrollTo', { configurable: true, value: vi.fn() });
+  const assembly = await createAssembly({ registry });
+  if (!('adapter' in assembly) || !assembly.savedViews) throw new Error('Mock people directory is unavailable');
+  savedViews = assembly.savedViews;
+});
+
+beforeEach(() => {
+  previousRole = getRole();
+  setRole('admin');
+});
+afterEach(() => {
+  cleanup();
+  resetLifecycle();
+  resetCatalog();
+  setRole(previousRole);
+  window.history.replaceState(null, '', '/');
+});
+
+function open(path: string, permissions?: Permission[], { shell = false } = {}) {
+  window.history.replaceState(null, '', path);
+  const session = adapter.session();
+  const overridden = { ...session, user: { ...session.user, permissions: ['platform:view' as const, ...(permissions ?? [])] } };
+  render(<I18nProvider><PlatformProvider adapter={permissions ? { ...adapter, session: () => overridden } : adapter} registry={registry} equipmentAxes={EQUIPMENT_AXES} savedViews={savedViews}>
+    {shell ? <AppShell><Route shell /></AppShell> : <DetailPanelSlotProvider><Route /></DetailPanelSlotProvider>}
+  </PlatformProvider></I18nProvider>);
+}
+
+async function saveModel() {
+  fireEvent.click(await screen.findByRole('combobox', { name: /설비사/ }));
+  fireEvent.click(await screen.findByRole('option', { name: 'Alpha Semicap' }));
+  fireEvent.change(screen.getByLabelText(/^코드/), { target: { value: 'SYNTH-CONTINUE' } });
+  fireEvent.change(screen.getByLabelText(/^이름/), { target: { value: modelName } });
+  fireEvent.click(screen.getByRole('button', { name: '저장' }));
+}
+
+it('opens the project wizard for the model just saved by the catalog drawer', async () => {
+  open(linkedCreate);
+  expect(await screen.findByRole('heading', { name: '모델 등록' })).toBeVisible();
+  await saveModel();
+  expect(await screen.findByRole('heading', { name: '개발 건 등록' })).toBeVisible();
+  expect(await screen.findByText(/SYNTH-CONTINUE/)).toBeVisible();
+  expect(window.location.pathname).toBe('/log-dev/log-models');
+  const modelId = new URLSearchParams(window.location.search).get('register');
+  fireEvent.click(screen.getByRole('button', { name: '다음' }));
+  fireEvent.click(await screen.findByRole('button', { name: '로그 없이 등록' }));
+  fireEvent.click(await screen.findByRole('button', { name: '등록' }));
+  await waitFor(() => expect(window.location.pathname).toMatch(/^[/]log-dev[/]log-model-project[/]/));
+  const projectId = window.location.pathname.split('/').at(-1);
+  const read = await query('logLifecycle.models', { filters: [{ id: 'id', op: 'in', value: [modelId] }] });
+  expect(read.data).toMatchObject({ rows: [{ id: modelId, project: { projectId } }] });
+});
+
+it('clears the continuation on tab change and leaves an ordinary save in the catalog', async () => {
+  open(linkedCreate);
+  expect(await screen.findByRole('heading', { name: '모델 등록' })).toBeVisible();
+  for (const name of [/설비사/, /모델/]) {
+    const tab = screen.getByRole('tab', { name });
+    fireEvent.mouseDown(tab, { button: 0 });
+    await waitFor(() => expect(tab).toHaveAttribute('aria-selected', 'true'));
+    expect(new URLSearchParams(window.location.search).has('focus')).toBe(false);
+  }
+  fireEvent.click(screen.getByRole('button', { name: '모델 등록' }));
+  await saveModel();
+  expect(await screen.findByRole('heading', { name: modelName })).toBeVisible();
+  expect(window.location.pathname).toBe(catalogRoute);
+});
+
+it('reads a catalog-created model in hierarchy and starts its project through lifecycle', async () => {
+  const write = (action: string, input: Record<string, unknown>) => adapter.menuAction({ action, input, context: {}, idempotencyKey: crypto.randomUUID() });
+  const saved = await write('logKnowledge.modelCreate', {
+    code: 'SYNTH-IDENTITY', name: modelName, vendorId: '00000001-0000-4000-8000-000000000001', processIds: [],
+  });
+  expect(saved.outcome).toBe('ok');
+  const { id } = saved.data as { id: string };
+  const started = await write('logLifecycle.projectCreate', { modelId: id, kind: 'new', ownerActorId: 'admin' });
+  expect(started.outcome).toBe('ok');
+  const { projectId } = started.data as { projectId: string };
+  const read = await query('logLifecycle.models', { filters: [{ id: 'id', op: 'in', value: [id] }] });
+  expect(read.data).toMatchObject({ rows: [{ id, project: { projectId, stage: 'registered' } }] });
+  const hierarchy = await query('logLifecycle.hierarchy', { op: 'search', query: modelName });
+  expect(hierarchy.data).toMatchObject({ nodes: [expect.objectContaining({ target: { menuId: 'log-model-project', params: { projectId }, page: expect.any(Object) } })] });
+});
+
+it.each([false, true])('filters the selected project with includeClosedProjects=%s', async includeClosedProjects => {
+  const filters = async (op: string, value?: string[]) => {
+    const read = await query('logLifecycle.models', { ...(includeClosedProjects && { includeClosedProjects }), filters: [{ id: 'stage', op, value }] });
+    expect(read.outcome).toBe('ok');
+    return (read.data as { rows: { code: string; project: { stage: string; projectId: string } | null }[] }).rows;
+  };
+  const closed = { code: 'CMP-120', project: expect.objectContaining({ stage: 'cancelled' }) };
+  const present = await filters('isNotEmpty');
+  expect(present).toContainEqual(expect.objectContaining({ code: 'ETCH-300', project: expect.objectContaining({ projectId: PROJECT_ID }) }));
+  expect(present.some(row => row.code === closed.code)).toBe(includeClosedProjects);
+  const absent = await filters('isEmpty');
+  expect(absent).toContainEqual(expect.objectContaining({ code: 'CLEAN-90', project: null }));
+  expect(absent.some(row => row.code === closed.code)).toBe(!includeClosedProjects);
+  expect(await filters('in', ['cancelled'])).toEqual(includeClosedProjects ? [expect.objectContaining(closed)] : []);
+  expect(await filters('notIn', ['registered', 'kickoff', 'alpha', 'beta', 'completed'])).toEqual(includeClosedProjects ? [expect.objectContaining(closed)] : []);
+});
+
+it('keeps a linked draft on Stay and starts a clean ordinary Add on Discard', async () => {
+  open(linkedCreate, undefined, { shell: true });
+  const code = await screen.findByLabelText(/^코드/);
+  fireEvent.change(code, { target: { value: 'ABANDONED' } });
+  const add = screen.getByRole('button', { name: '모델 등록' });
+  const prompt = async () => {
+    fireEvent.click(add);
+    return within(await screen.findByRole('alertdialog', { name: '저장하지 않은 변경이 있습니다' }));
+  };
+  fireEvent.click((await prompt()).getByRole('button', { name: '머무르기' }));
+  expect(code).toHaveValue('ABANDONED');
+  expect(window.location.search).toContain('focus=new-project-model');
+  fireEvent.click((await prompt()).getByRole('button', { name: '변경 버리고 이동' }));
+  await waitFor(() => expect(new URLSearchParams(window.location.search).get('focus')).toBe('new'));
+  expect(screen.getByLabelText(/^코드/)).toHaveValue('');
+});
+
+it.each(['exit', 'reload'])('consumes linked creation when choosing Import and then %s', async next => {
+  open(linkedCreate, undefined, { shell: true });
+  fireEvent.change(await screen.findByLabelText(/^코드/), { target: { value: 'ABANDONED' } });
+  fireEvent.click(screen.getByRole('button', { name: '가져오기' }));
+  fireEvent.click(await screen.findByRole('button', { name: '가져오기로 이동' }));
+  await screen.findByRole('list', { name: '가져오기 단계' });
+  if (next === 'exit') fireEvent.click(screen.getByRole('button', { name: '목록으로' }));
+  else { const address = window.location.href; cleanup(); open(address); }
+  await screen.findByRole('button', { name: '모델 등록' });
+  expect(screen.queryByRole('heading', { name: '모델 등록' })).toBeNull();
+  expect(new URLSearchParams(window.location.search).has('focus')).toBe(false);
+});
+
+it('announces a denied continuation, reloads the saved model and returns Back to the prior page', async () => {
+  window.history.replaceState(null, '', `${catalogRoute}?v=1&tab=vendor`);
+  window.history.pushState(null, '', linkedCreate);
+  const rights = [menuPermission('knowledge:catalog-manage')];
+  open(linkedCreate, rights, { shell: true });
+  await saveModel();
+  await screen.findByRole('heading', { name: modelName });
+  expect(await screen.findByText('개발 건 등록 권한이 없습니다.')).toBeVisible();
+  cleanup();
+  open(window.location.href, rights);
+  await screen.findByRole('heading', { name: modelName });
+  window.history.back();
+  await waitFor(() => expect(screen.getByRole('tab', { name: /설비사/ })).toHaveAttribute('aria-selected', 'true'));
+  expect(new URLSearchParams(window.location.search).has('focus')).toBe(false);
+});

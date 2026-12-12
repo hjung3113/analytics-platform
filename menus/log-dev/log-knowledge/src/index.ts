@@ -65,7 +65,7 @@ export const manifests: MenuEntry[] = [
         roleRequired: { ko: 'Developer 이상', en: 'Developer or higher' },
       },
     },
-    context: contextCapabilities(), features: { ...NO_FEATURES, export: true }, pageKeys: ['tab', 'q', 'filter', 'sort', 'page', 'focus'], repeatedPageKeys: ['filter'], hiddenPageKeys: ['filter'], contextResetKeys: ['page'],
+    context: contextCapabilities(), features: { ...NO_FEATURES, export: true }, pageKeys: ['tab', 'q', 'filter', 'sort', 'page', 'focus'], linkTargets: { optional: ['log-models'] }, repeatedPageKeys: ['filter'], hiddenPageKeys: ['filter'], contextResetKeys: ['page'],
     component: lazy(() => import('./pages/CatalogManagement')),
   },
 ];

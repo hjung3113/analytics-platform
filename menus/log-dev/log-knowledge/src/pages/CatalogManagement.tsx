@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { Plus } from 'lucide-react';
 import type { CatalogPageParams } from '../endpoints';
-import type { EndpointSpec } from '@ap/contracts';
+import { isUuid, menuPermission, type EndpointSpec } from '@ap/contracts';
 import { useI18n, useMenuQuery, usePlatform } from '@ap/kernel';
 import { ManagementLayout, PageKeyWarning, QueryView, PlatformPage, usePageKeyRules } from '@ap/components';
 import { Button, Tabs, TabsList, TabsTrigger } from '@ap/ui';
-import { CATALOG_TABS, DEFAULT_TAB, defaultFilterParams, isCatalogTab, isFocusValue, tabOf, tabPatch, type CatalogKind, type CatalogRow } from './catalogModel';
+import { CATALOG_TABS, DEFAULT_TAB, PROJECT_MODEL_CREATE, defaultFilterParams, isCatalogTab, isFocusValue, tabOf, tabPatch, type CatalogKind, type CatalogRow } from './catalogModel';
 import { catalogMessages as c, TAB_LABEL_TEXT } from '../messages';
 import { CatalogDrawer } from './CatalogDrawer';
 import { CatalogTable } from './CatalogTable';
@@ -14,10 +14,6 @@ import { useCatalogOptions } from './useCatalogOptions';
 import { vendorsEndpoint, processesEndpoint, modelsEndpoint, softwareVersionsEndpoint } from '../endpoints';
 import type { GuardedLeave } from './items/ItemFormParts';
 
-const RULES = [
-  { key: 'tab', label: c.keyTab, valid: isCatalogTab },
-  { key: 'focus', label: c.keyFocus, valid: isFocusValue },
-];
 const COUNT_PARAMS = { q: null, page: 0, pageSize: 1, sorting: [] };
 const TOTAL_ENDPOINTS = { vendor: vendorsEndpoint, process: processesEndpoint, model: modelsEndpoint, software: softwareVersionsEndpoint };
 function useCatalogTotal(kind: CatalogKind) {
@@ -58,14 +54,27 @@ const nextMountKey = () => ++mounts;
 
 /**
  * 로그 지식 허브 카탈로그 관리 (#1194, owner-confirmed variant A): four tabs (page key `tab`, default 모델), a server-paged table per tab
- * and one detail drawer (`focus` = row id or `new`) for create and edit. Every table condition is the hidden repeated key `filter`.
+ * and one detail drawer (`focus` = row id or a create mode) for create and edit. Every table condition is the hidden repeated key `filter`.
  */
 export default function CatalogManagement() {
-  const { pageParam, pageParams, setPage } = usePlatform();
+  const { pageParam, pageParams, setPage, can, resolveLink, navigate, toast } = usePlatform();
   const { tx } = useI18n();
-  const keys = usePageKeyRules(RULES);
   const tab = tabOf(pageParam('tab'));
+  const keys = usePageKeyRules([
+    { key: 'tab', label: c.keyTab, valid: isCatalogTab },
+    { key: 'focus', label: c.keyFocus, valid: value => isFocusValue(value) && (value !== PROJECT_MODEL_CREATE || tab === 'model') },
+  ]);
   const q = pageParam('q') ?? '', focus = pageParam('focus');
+  const continueRegistration = tab === 'model' && focus === PROJECT_MODEL_CREATE;
+  const openProjectRegistration = (modelId: string) => {
+    const mayRegister = can(menuPermission('lifecycle:project-manage'));
+    if (mayRegister && isUuid(modelId)) {
+      const target = resolveLink('log-models', { page: { register: modelId } });
+      if (target.allowed) { navigate(target.href, { focus: 'page', replace: true }); return; }
+    }
+    toast(tx(mayRegister ? c.projectRegistrationUnavailable : c.projectRegistrationDenied), { tone: 'warning' });
+    setPage({ focus: modelId }, { replace: true });
+  };
   // Server reads are not refreshed by a write (backlog #502), so a write remounts the table, which reads its URL page again.
   const [revision, setRevision] = useState(0);
   // Pages each tab already read: switching back to a tab shows them at once instead of reading again (#2380). A write clears it with the remount.
@@ -77,7 +86,10 @@ export default function CatalogManagement() {
   const [importing, setImporting] = useState(false);
   const drawerLeave = useRef<((next: GuardedLeave) => void) | null>(null);
   const startImport = () => {
-    const enter = () => setImporting(true);
+    const enter = () => {
+      if (continueRegistration) setPage({ focus: null }, { replace: true });
+      setImporting(true);
+    };
     if (drawerLeave.current) drawerLeave.current({ run: enter, title: tx(c.importTitle), message: tx(c.importMessage), confirmLabel: tx(c.importConfirm) });
     else enter();
   };
@@ -94,11 +106,11 @@ export default function CatalogManagement() {
 
   const body = keys.invalid || kind === null ? <PageKeyWarning sentences={keys.sentences} onRecover={keys.recover} /> : <div className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-3 *:min-w-0">
     <CatalogTabs revision={revision} kind={kind} onChange={next => { if (isCatalogTab(next)) setPage(tabPatch({ tab: next, filter: defaultFilterParams() })); }} />
-    <CatalogTable key={`${kind}:${revision}`} kind={kind} onImport={kind === 'software' ? undefined : startImport} q={q} focus={focus} rowsRef={rowsRef} options={options} labels={options.labels} rememberLinkLabel={options.rememberLinkLabel} cacheKey={`log-knowledge-catalog:${mountKey}:${kind}:${revision}`} />
+    <CatalogTable key={`${kind}:${revision}`} kind={kind} onImport={kind === 'software' ? undefined : startImport} q={q} focus={continueRegistration ? 'new' : focus} rowsRef={rowsRef} options={options} labels={options.labels} rememberLinkLabel={options.rememberLinkLabel} cacheKey={`log-knowledge-catalog:${mountKey}:${kind}:${revision}`} />
   </div>;
   return <PlatformPage description={tx(c.description)}
     primaryAction={kind && !importing && <Button type="button" size="sm" onClick={() => setPage({ focus: 'new' })}><Plus className="size-3.5" aria-hidden />{tx(c.add(tx(TAB_LABEL_TEXT[kind])))}</Button>}>
     {importing ? <ImportWizard onExit={() => { setImporting(false); written(); }} /> : <ManagementLayout table={body}
-      drawer={!keys.invalid && kind && focus && <CatalogDrawer kind={kind} focus={focus} rowsRef={rowsRef} options={options} onWritten={written} leaveRef={drawerLeave} />} />}
+      drawer={!keys.invalid && kind && focus && <CatalogDrawer key={`${kind}:${focus}`} kind={kind} focus={focus} rowsRef={rowsRef} options={options} onWritten={written} onCreated={continueRegistration ? openProjectRegistration : undefined} leaveRef={drawerLeave} />} />}
   </PlatformPage>;
 }

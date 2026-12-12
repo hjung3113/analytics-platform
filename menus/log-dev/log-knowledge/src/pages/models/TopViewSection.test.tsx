@@ -26,11 +26,17 @@ const unlinked = { target: { softwareId: 's2', version: 'v2.0' }, resolved: null
 const studio = { id: 'eqv-studio', primary: true, group: groupId('topviewStudio'), label: { ko: '레이아웃', en: 'Layouts' }, description: { ko: '편집', en: 'Edit' }, path: '/tools/eqv-studio', icon: PenTool,
   permission: menuPermission('eqv-studio:view'), requiresScope: false, context: contextCapabilities({ time: 'unsupported', roomNames: 'unsupported', condition: 'unsupported', selection: 'unsupported' }),
   pageType: 'catalog' as const, features: NO_FEATURES, pageKeys: ['layout', 'revision', 'template'], component: lazy(async () => ({ default: () => null })) };
+const models = { id: 'log-models', primary: true, group: groupId('logModels'), label: { ko: '모델 목록', en: 'Models' }, description: { ko: '모델 등록', en: 'Model registration' }, path: '/log/models', icon: PenTool,
+  permission: 'platform:view' as const, requiresScope: false, context: contextCapabilities(), pageType: 'management' as const, features: NO_FEATURES, pageKeys: ['register'], component: lazy(async () => ({ default: () => null })) };
 const space = { id: spaceId('logDev'), label: { ko: '로그', en: 'Log' }, description: { ko: '목적', en: 'Purpose' }, homeMenuId: 'log-knowledge-models' };
-const groups = [{ id: groupId('logKnowledge'), label: { ko: '지식', en: 'Knowledge' }, icon: PenTool, space: spaceId('logDev') }, { id: groupId('topviewStudio'), label: { ko: '스튜디오', en: 'Studio' }, icon: PenTool, space: spaceId('logDev') }];
+const groups = [
+  { id: groupId('logKnowledge'), label: { ko: '지식', en: 'Knowledge' }, icon: PenTool, space: spaceId('logDev') },
+  { id: groupId('logModels'), label: { ko: '모델', en: 'Models' }, icon: PenTool, space: spaceId('logDev') },
+];
+const studioGroup = { id: groupId('topviewStudio'), label: { ko: '스튜디오', en: 'Studio' }, icon: PenTool, space: spaceId('logDev') };
 const registryWith = (withStudio: boolean) => createRegistry({
-  permissions: [menuPermission('knowledge:catalog-manage'), menuPermission('eqv-studio:view')], spaces: [space], groups: withStudio ? [...groups] : [groups[0]!],
-  menus: withStudio ? [...manifests, studio] : manifests,
+  permissions: [menuPermission('knowledge:catalog-manage'), menuPermission('eqv-studio:view')], spaces: [space], groups: withStudio ? [...groups, studioGroup] : groups,
+  menus: withStudio ? [...manifests, models, studio] : [...manifests, models],
 });
 
 let queries: MenuQuery[] = [];
