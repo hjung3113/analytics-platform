@@ -1,4 +1,4 @@
-import { formatNumber, LOG_ARCHIVE_REFUSALS, randomUuidV4, UPLOAD_FILE_MAX_BYTES_BY_PROFILE, UPLOAD_RELOGIN_REQUIRED, type ActionResponse, type PlatformAdapter, type Text, type UploadedFile, type UploadFileProfile } from '@ap/contracts';
+import { compareNaturalText, formatNumber, LOG_ARCHIVE_REFUSALS, randomUuidV4, UPLOAD_FILE_MAX_BYTES_BY_PROFILE, UPLOAD_RELOGIN_REQUIRED, type ActionResponse, type PlatformAdapter, type Text, type UploadedFile, type UploadFileProfile } from '@ap/contracts';
 import { formatFileSize, useI18n, useMessages } from '@ap/kernel';
 import { useHostPlatform, useScreenIdentity } from '@ap/kernel/host';
 import { Button, cn, ProgressMeter } from '@ap/ui';
@@ -7,7 +7,7 @@ import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type 
 import { COMPONENTS_MESSAGES } from '../messages';
 import { readDroppedFiles } from './droppedFiles';
 import { UploadBatchStatus } from './UploadBatchStatus';
-import { createUploadQueue, type UploadPause, type UploadSettled } from './uploadQueue';
+import { compareUploadNames, createUploadQueue, type UploadEntry, type UploadPause, type UploadSettled } from './uploadQueue';
 
 export type FileAttachRejection =
   | { file: File; reason: 'size' | 'type' | 'count' }
@@ -20,6 +20,8 @@ type DropZoneIntake = {
   maxFiles?: number;
   idleText?: Text;
   hint?: Text;
+  /** Orders pending rows and sends by filename, including numeric segments. Toggling starts a new session. */
+  sortPending?: 'name';
   /** Enables upload progress, bounded capacity waits and batch status. Toggling starts a new session. */
   waitStatus?: {
     pendingBatchHint?: Text;
@@ -65,7 +67,7 @@ type LocalRefusal =
   | { reason: 'type'; extensions: string };
 type ServerRefusal = 'profile-size' | 'format' | 'content' | 'name' | 'archive' | 'archive-content';
 type Refusal = LocalRefusal | { reason: ServerRefusal };
-type PickedFile = { id: string; file: File; attemptId?: string };
+type PickedFile = { id: string; file: File; ordinal: number; attemptId?: string };
 type UploadRow = PickedFile & (
   | { state: 'queued' }
   | { state: 'uploading'; percent?: number }
@@ -120,7 +122,7 @@ function batchFileLimit(limit: number | undefined): number {
 export function FileAttachButton(props: FileAttachButtonProps) {
   const { adapter, isCurrentGeneration } = useHostPlatform();
   const screen = useScreenIdentity();
-  const key = JSON.stringify([screen, props.generation, props.profile, props.accept, !!props.dropZone, !!props.dropZone?.onBatchUploaded, !!props.dropZone?.waitStatus]);
+  const key = JSON.stringify([screen, props.generation, props.profile, props.accept, !!props.dropZone, !!props.dropZone?.onBatchUploaded, !!props.dropZone?.waitStatus, props.dropZone?.sortPending]);
   return <FileUploadSession key={key} {...props} adapter={adapter} isCurrentGeneration={isCurrentGeneration} />;
 }
 
@@ -153,8 +155,13 @@ function FileUploadSession({
   const scan = useRef<AbortController>(null);
   const dragDepth = useRef(0);
   const waitStatus = dropZone?.waitStatus;
+  const sortByName = dropZone?.sortPending === 'name';
+  const ordinal = useRef(0);
   const [pause, setPause] = useState<UploadPause | null>(null);
-  const [queue] = useState(() => createUploadQueue(waitStatus ? { giveUpAfterMs: GIVE_UP_MS, onPause: setPause } : undefined));
+  const [queue] = useState(() => createUploadQueue({
+    ...(waitStatus && { giveUpAfterMs: GIVE_UP_MS, onPause: setPause }),
+    ...(sortByName && { compare: compareNaturalText }),
+  }));
   const batch = useRef(0);
   const [rows, setRows] = useState<UploadRow[]>([]);
   const [dropStatus, setDropStatus] = useState<DropStatus>(null);
@@ -360,19 +367,26 @@ function FileUploadSession({
     return 'uploaded';
   }
 
-  function submit(picked: PickedFile) {
+  function submit(picked: readonly PickedFile[]) {
     if (!canPick || !isCurrentGeneration()) return;
-    const queued = !!dropZone;
-    if (queued) {
-      restorePickerFocus(picked.id);
-      putRow({ ...picked, state: 'queued' });
-      queue.add(picked.id, () => upload(picked, { queued }), reason => {
-        receipts.current?.set(picked.id, { state: 'failed' });
-        putRow({ ...picked, state: 'failed', reason });
-      });
-    } else {
-      void upload(picked, { queued });
+    if (!dropZone) {
+      for (const file of picked) void upload(file, { queued: false });
+      return;
     }
+    const entries: UploadEntry[] = picked.map(file => {
+      const { id, ordinal } = file;
+      restorePickerFocus(id);
+      putRow({ ...file, state: 'queued' });
+      return {
+        id, name: file.file.name, ordinal,
+        send: () => upload(file, { queued: true }),
+        fail: reason => {
+          receipts.current?.set(id, { state: 'failed' });
+          putRow({ ...file, state: 'failed', reason });
+        },
+      };
+    });
+    queue.addBatch(entries);
   }
 
   function localRefusal(file: File, admitted: number): LocalRefusal | undefined {
@@ -391,14 +405,14 @@ function FileUploadSession({
     const admitted = [...current].filter(([key, file]) => key !== id && file.state !== 'rejected').length;
     const refusal = localRefusal(file, admitted);
     if (uncertain.current.delete(id)) setAbandoned(true);
-    const picked = { file, id, attemptId: randomUuidV4() };
+    const picked = { file, id, ordinal: ordinal.current++, attemptId: randomUuidV4() };
     setSelectionNotice(null);
     if (refusal) {
       current.set(id, { state: 'rejected' });
       putRow({ ...picked, state: 'refused', refusal });
     } else {
       current.set(id, { state: 'pending' });
-      submit(picked);
+      submit([picked]);
     }
   }
 
@@ -414,7 +428,7 @@ function FileUploadSession({
     const accepted: PickedFile[] = [];
     const rejected: FileAttachRejection[] = [];
     for (const file of files) {
-      const picked = { file, id: randomUuidV4() };
+      const picked = { file, id: randomUuidV4(), ordinal: ordinal.current++ };
       const refusal = localRefusal(file, accepted.length);
       current?.set(picked.id, { state: refusal ? 'rejected' : 'pending' });
       if (refusal) {
@@ -440,7 +454,7 @@ function FileUploadSession({
       setDropStatus({ batch: batch.current, accepted: accepted.length, rejected: rejected.length });
       receive.current.onFiles?.(accepted.map(picked => picked.file), rejected);
     }
-    for (const picked of accepted) submit(picked);
+    submit(accepted);
   }
 
   async function handleDrop(event: DragEvent<HTMLDivElement>) {
@@ -551,13 +565,20 @@ function FileUploadSession({
     hint={batchActive ? waitStatus.pendingBatchHint : undefined} pause={pause} capacitySummary={capacitySummary}
     onCancel={batchActive ? cancelBatch : undefined} onRetryAll={canPick && retryable.length >= 2 ? () => {
       (batchActive ? list.current : opener.current)?.focus();
-      retryable.forEach(submit);
+      submit(retryable);
     } : undefined} />;
 
+  const orderedRows = sortByName ? [...rows].sort((left, right) => {
+    const leftPending = left.state === 'queued' || left.state === 'uploading';
+    const rightPending = right.state === 'queued' || right.state === 'uploading';
+    if (leftPending && rightPending) return compareUploadNames(compareNaturalText,
+      { name: left.file.name, ordinal: left.ordinal }, { name: right.file.name, ordinal: right.ordinal });
+    return Number(rightPending) - Number(leftPending);
+  }) : rows;
   const uploadRows = rows.length === 0 ? null : <ul ref={restoreListFocus}
     aria-label={waitStatus ? m('fileAttachRows') : undefined} tabIndex={atomic || waitStatus ? 0 : undefined}
     className={cn('grid w-full gap-1.5', waitStatus && 'max-h-40 overflow-y-auto focus-visible:outline focus-visible:outline-accent-primary')}>
-    {rows.map(row => {
+    {orderedRows.map(row => {
       const { id, state } = row;
       const name = state === 'unreadable' ? row.name : row.file.name;
       const uploading = state === 'uploading';
@@ -585,7 +606,7 @@ function FileUploadSession({
           <div className="ml-auto flex shrink-0 items-center gap-1">
             {uploading && row.percent !== undefined && <span aria-hidden="true" className="t-caption tabular-nums">{row.percent}%</span>}
             {state === 'failed' && row.reason !== 'relogin' && <Button type="button" variant="outline" size="toolbar" disabled={disabled} aria-describedby={nameId}
-              onClick={() => submit(row)}>
+              onClick={() => submit([row])}>
               <RotateCw className="size-4" aria-hidden="true" />{t('retry')}
             </Button>}
             {batchActive && replaceable && <Button type="button" variant="outline" size="toolbar" disabled={!canPick}

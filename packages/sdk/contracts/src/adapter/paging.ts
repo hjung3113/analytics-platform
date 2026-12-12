@@ -8,7 +8,7 @@ export type PageQuery = { page: number; pageSize: number; sorting: PageSort[] };
 export type PageResult<T> = { rows: T[]; total: number };
 
 /** Natural order for text (#2218): digit runs compare as numbers (`EQ2` before `EQ10`) and case is ignored. The locale is the runtime's own; `PageQuery` carries none. */
-const textOrder = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
+export const compareNaturalText = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' }).compare;
 
 /** Kind precedence for a column that mixes value kinds, so the order stays transitive: numbers, then booleans, then text, then anything else (dates and the like). */
 const kindRank = (v: unknown): number => typeof v === 'number' || typeof v === 'bigint' ? 0 : typeof v === 'boolean' ? 1 : typeof v === 'string' ? 2 : 3;
@@ -32,7 +32,7 @@ export function sortRows<T>(rows: readonly T[], sorting: PageSort[], accessor: (
 function compareValues(av: unknown, bv: unknown): number {
   const ar = kindRank(av); const br = kindRank(bv);
   if (ar !== br) return ar < br ? -1 : 1;
-  if (typeof av === 'string' && typeof bv === 'string') return textOrder.compare(av, bv);
+  if (typeof av === 'string' && typeof bv === 'string') return compareNaturalText(av, bv);
   return (av as number) < (bv as number) ? -1 : (av as number) > (bv as number) ? 1 : 0;
 }
 

@@ -93,6 +93,62 @@ it('coalesces live totals while keeping the visible count current and announces 
   expect(announced()).toContain('올라간 파일 4개 · 대기 0 · 실패 0');
 });
 
+it('explains failures and retries every failed file with its original key', async () => {
+  const { attempts, finish, pick } = setup();
+  pick('network', 'server', 'limit');
+  await finish(0, { ...failure, message: 'network_error' });
+  expect(screen.queryByRole('button', { name: '모두 다시 시도' })).toBeNull();
+  await finish(1, { ...failure, message: 'storage_error' });
+  expect(screen.getByRole('button', { name: '모두 다시 시도' })).toBeVisible();
+  await finish(2, { ...failure, capacity: { reason: 'rate_limit', retryAfterSeconds: 901 } });
+  expect(screen.getByText('네트워크 연결이 끊겼습니다.')).toBeVisible();
+  expect(screen.getByText('서버에서 파일을 올리지 못했습니다. 다시 시도하세요.')).toBeVisible();
+  expect(screen.getByText('올리기 한도에 걸렸습니다.')).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: '모두 다시 시도' }));
+  await finish(3, stored);
+  expect(attempts.slice(3).map(({ input }) => input.idempotencyKey)).toEqual(attempts.slice(0, 3).map(({ input }) => input.idempotencyKey));
+});
+
+it.each(['type_mismatch', 'invalid_archive'])('explains %s with recovery copy and offers a replacement', async code => {
+  const { attempts, finish, pick } = setup();
+  pick('bad');
+  await finish(0, { ...failure, outcome: 'invalid', fieldErrors: [{ path: ['file'], code }] });
+  const row = screen.getByText('bad.zip').closest('li')!;
+  expect(row).toHaveTextContent('파일 내용이 압축 형식과 맞지 않습니다. 올바른 .gz 또는 .zip 파일을 선택하세요.');
+  expect(row).not.toHaveTextContent(code);
+  const open = vi.spyOn(document.querySelector<HTMLInputElement>('input[type=file]')!, 'click');
+  const replace = screen.getByRole('button', { name: '다른 파일 선택' });
+  replace.focus();
+  fireEvent.click(replace);
+  expect(open).toHaveBeenCalledOnce();
+  pick('bad');
+  expect(screen.getByRole('list', { name: '올리는 파일' })).toHaveFocus();
+  expect(attempts[1]?.input.idempotencyKey).not.toBe(attempts[0]?.input.idempotencyKey);
+});
+
+it('announces capacity give-up once and keeps the reasons on every row', async () => {
+  const { finish, pick } = setup();
+  pick('a', 'b', 'c');
+  for (const index of [0, 1]) await finish(index, { ...failure, capacity: { reason: 'busy', retryAfterSeconds: 901 } });
+  expect(screen.queryAllByRole('alert')).toHaveLength(0);
+  expect(screen.getAllByText('파일을 올릴 수 있는 자리가 나지 않았습니다.')).toHaveLength(3);
+  expect(screen.getAllByRole('status').filter(node => node.textContent?.includes('실패 3'))).toHaveLength(1);
+  expect(screen.getAllByRole('status').map(node => node.textContent).join()).toContain('파일을 올릴 수 있는 자리가 나지 않았습니다.');
+});
+
+it.each([
+  ['client_timeout', '올리기 응답 시간이 지났습니다.'],
+  ['invalid_envelope', '파일이 올라갔는지 확인하지 못했습니다.'],
+  ['http_500', '파일이 올라갔는지 확인하지 못했습니다.'],
+])('describes %s without claiming a refusal and retries with the same key', async (message, reason) => {
+  const { attempts, finish, pick } = setup();
+  pick('a');
+  await finish(0, { ...failure, outcome: 'unknown', message });
+  expect(screen.getByText(reason)).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: '다시 시도' }));
+  expect(attempts[1]?.input.idempotencyKey).toBe(attempts[0]?.input.idempotencyKey);
+});
+
 it('replays the live reason to a replacement subscriber and resets when the option toggles', () => {
   const first = vi.fn(), second = vi.fn();
   const { attempts, pick, update } = setup(true, first);

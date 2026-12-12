@@ -52,6 +52,7 @@ function batchAttachment(dropZone: {
   onBatchUploaded: (files: UploadedFile[]) => void;
   onBatchCancelled?: () => void;
   maxFiles?: number;
+  sortPending?: 'name';
   onFiles?: NonNullable<FileAttachButtonProps['dropZone']>['onFiles'];
 }) {
   return <FileAttachButton profile="data-file" accept={['.csv', '.batch.json']} dropZone={dropZone}>
@@ -287,6 +288,85 @@ function folder(name: string, ...batches: unknown[][]) {
 }
 
 describe('FileAttachButton drop zone', () => {
+  describe.each([{ waitStatus: undefined }, { waitStatus: {} }])('with waitStatus=$waitStatus', ({ waitStatus }) => {
+    it.each([
+      { sortPending: undefined, rows: ['file10', 'file4', 'file2', 'file02', 'file3', 'file1'],
+        sends: ['file10', 'file4', 'file2', 'file02', 'file3', 'file1'] },
+      { sortPending: 'name', rows: ['file1', 'file2', 'file02', 'file3', 'file4', 'file10'],
+        sends: ['file2', 'file02', 'file1', 'file3', 'file4', 'file10'] },
+    ] as const)('orders pending rows and sends across selections with sortPending=$sortPending', async ({ sortPending, rows, sends }) => {
+      const active = pendingUpload();
+      const uploadFile = vi.fn<NonNullable<Ports['uploadFile']>>()
+        .mockReturnValueOnce(active.promise).mockReturnValueOnce(active.promise).mockResolvedValue(success);
+      const onFiles = vi.fn();
+      const first = ['file10', 'file4', 'file2', 'file02'].map(name => makeFile(`${name}.csv`));
+      const second = ['file3', 'file1'].map(name => makeFile(`${name}.csv`));
+      renderWithPorts(attachment({ dropZone: { ...(sortPending && { sortPending }), ...(waitStatus && { waitStatus }), onFiles } }), { uploadFile });
+      pick(...first);
+      pick(...second);
+      expect(onFiles.mock.calls).toEqual([[first, []], [second, []]]);
+      expect.soft(screen.getAllByRole('listitem').map(row => row.querySelector('[title]')?.textContent))
+        .toEqual(rows.map(name => `${name}.csv`));
+      await act(async () => active.resolve(success));
+      expect(uploadFile.mock.calls.map(([{ name }]) => name)).toEqual(sends.map(name => `${name}.csv`));
+    });
+  });
+
+  it('rejoins the pending rows and send queue by name on Retry', async () => {
+    const active = pendingUpload();
+    const uploadFile = vi.fn<NonNullable<Ports['uploadFile']>>()
+      .mockResolvedValueOnce(failure).mockReturnValueOnce(active.promise).mockReturnValueOnce(active.promise)
+      .mockResolvedValue(success);
+    renderWithPorts(attachment({ dropZone: { sortPending: 'name' } }), { uploadFile });
+    pick(makeFile('file2.csv'));
+    const retry = await screen.findByRole('button', { name: '다시 시도' });
+    pick(makeFile('file1.csv'), makeFile('file3.csv'), makeFile('file10.csv'));
+    fireEvent.click(retry);
+    expect.soft(screen.getAllByRole('listitem').map(row => row.querySelector('[title]')?.textContent))
+      .toEqual(['file1.csv', 'file2.csv', 'file3.csv', 'file10.csv']);
+    await act(async () => active.resolve(success));
+    expect(uploadFile.mock.calls.map(([{ name }]) => name))
+      .toEqual(['file2.csv', 'file1.csv', 'file3.csv', 'file2.csv', 'file10.csv']);
+    expect(uploadFile.mock.calls[3]![0].idempotencyKey).toBe(uploadFile.mock.calls[0]![0].idempotencyKey);
+  });
+
+  it('requeues equal numeric filenames in the same order as the rows and delivers in picker order', async () => {
+    vi.useFakeTimers();
+    try {
+      const capacity = { ...failure, capacity: { reason: 'busy' as const, retryAfterSeconds: 1 } };
+      const files = ['file10.csv', 'file02.csv', 'file2.csv', 'file002.csv'];
+      const onBatchUploaded = vi.fn();
+      const uploadFile = vi.fn<NonNullable<Ports['uploadFile']>>()
+        .mockResolvedValueOnce(capacity).mockResolvedValueOnce(capacity)
+        .mockImplementation(async ({ name }) => ({ ...success, data: { ...uploaded, name } }));
+      renderWithPorts(batchAttachment({ sortPending: 'name', maxFiles: 4, onBatchUploaded }), { uploadFile });
+      pick(...files.map(makeFile), makeFile('file1.csv'));
+      await act(async () => vi.advanceTimersByTimeAsync(0));
+      expect(screen.getByText('file1.csv').closest('li')).toHaveTextContent('한 번에 파일 4개까지');
+      const names = () => uploadFile.mock.calls.map(([{ name }]) => name);
+      expect(names()).toEqual(files.slice(1, 3));
+      const ordered = ['file02.csv', 'file2.csv', 'file002.csv', 'file10.csv'];
+      expect(screen.getAllByRole('listitem').map(row => row.querySelector('[title]')?.textContent)
+        .filter(name => name !== 'file1.csv')).toEqual(ordered);
+      await act(async () => vi.advanceTimersByTimeAsync(1000));
+      expect(names()).toEqual([...files.slice(1, 3), ...ordered]);
+      expect(onBatchUploaded).not.toHaveBeenCalled();
+      fireEvent.click(within(screen.getByText('file1.csv').closest('li')!).getByRole('button', { name: '목록에서 지우기' }));
+      expect(onBatchUploaded).toHaveBeenCalledExactlyOnceWith(files.map(name => ({ ...uploaded, name })));
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('starts a new upload session if the sorting option changes', () => {
+    const uploadFile = vi.fn<NonNullable<Ports['uploadFile']>>().mockReturnValue(pendingUpload().promise);
+    const { rerender } = renderWithPorts(attachment({ dropZone: {} }), { uploadFile });
+    pick(makeFile('a.csv'));
+    rerender(attachment({ dropZone: { sortPending: 'name' } }));
+    expect(uploadFile.mock.calls[0]![1]?.aborted).toBe(true);
+    expect(screen.queryByText('a.csv')).toBeNull();
+  });
+
   it('uses the browser file list when directory entries are unavailable and keeps adapter progress', async () => {
     const pending = pendingUpload();
     const uploadFile = vi.fn((_input: UploadFileInput) => pending.promise);
