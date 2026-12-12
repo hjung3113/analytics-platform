@@ -1,3 +1,4 @@
+import { CORE_SAVED_VIEW_SURFACES, type SavedViewSurface } from '@ap/feature-shared/enums';
 import { and, asc, eq } from 'drizzle-orm';
 import type { DatabaseError } from 'pg';
 import { z } from 'zod';
@@ -14,8 +15,8 @@ import { savedViews } from '../../db/schema/core.js';
 import { HttpError } from '../../lib/errors.js';
 import type { ActorContext } from '../permissions/check-service.js';
 
-export const savedViewSurfaceSchema = z.enum(['voc', 'tasks', 'task_requests', 'findings']);
-export type SavedViewSurface = z.infer<typeof savedViewSurfaceSchema>;
+export const savedViewSurfaceSchema = z.enum(CORE_SAVED_VIEW_SURFACES);
+export type { SavedViewSurface };
 
 // Keep this next to the persisted-view boundary rather than accepting an
 // untyped JSON object. Paging keys are transient and excluded from the strict

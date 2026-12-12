@@ -1,6 +1,8 @@
 // SQL for platform saved views. Reads and writes are workspace-fenced. The destination id check runs
 // after a scoped source check. Callers pass the transaction handle and own the policy.
 
+import type { ActorType } from '@ap/feature-shared/enums';
+import { stateLiteral } from '../../db/schema/check-values.js';
 import { type SQL, getTableColumns, sql } from 'drizzle-orm';
 
 import { sqlUuidArray } from '../../db/sql-arrays.js';
@@ -369,10 +371,10 @@ interface GroupRow extends Record<string, unknown> {
 const GROUP_COLUMNS = sql`g.id, g.name,
   coalesce((select jsonb_agg(jsonb_build_object('id', a.id, 'displayName', a.display_name, 'department', a.department) order by a.display_name, a.id)
             from platform.saved_view_group_members m join core.actors a on a.id = m.actor_id
-            where m.group_id = g.id and m.is_member and a.workspace_id = g.workspace_id and a.actor_type = 'internal_member'), '[]'::jsonb) as members,
+            where m.group_id = g.id and m.is_member and a.workspace_id = g.workspace_id and a.actor_type = ${stateLiteral<ActorType>('internal_member')}), '[]'::jsonb) as members,
   coalesce((select array_agg(m.actor_id::text order by m.actor_id)
             from platform.saved_view_group_members m join core.actors a on a.id = m.actor_id
-            where m.group_id = g.id and m.is_manager and a.workspace_id = g.workspace_id and a.actor_type = 'internal_member'), '{}') as manager_ids`;
+            where m.group_id = g.id and m.is_manager and a.workspace_id = g.workspace_id and a.actor_type = ${stateLiteral<ActorType>('internal_member')}), '{}') as manager_ids`;
 
 const toGroup = (r: GroupRow): GroupRecord => ({
   id: r.id,
@@ -483,7 +485,7 @@ export async function peopleByIds(
   if (ids.length === 0) return [];
   const { rows } = await tx.execute<{ id: string; display_name: string; department: string | null }>(sql`
     select id::text as id, display_name, department from core.actors
-    where workspace_id = ${workspaceId} and actor_type = 'internal_member' and id = any(${sqlUuidArray(ids)})
+    where workspace_id = ${workspaceId} and actor_type = ${stateLiteral<ActorType>('internal_member')} and id = any(${sqlUuidArray(ids)})
     order by display_name, id`);
   return rows.map((r) => ({ id: r.id, displayName: r.display_name, department: r.department }));
 }
@@ -498,7 +500,7 @@ export async function searchPeopleByName(
 ): Promise<PersonRow[]> {
   const { rows } = await tx.execute<{ id: string; display_name: string; department: string | null }>(sql`
     select id::text as id, display_name, department from core.actors
-    where workspace_id = ${workspaceId} and actor_type = 'internal_member' and display_name ilike ${`%${escapeLike(query)}%`}
+    where workspace_id = ${workspaceId} and actor_type = ${stateLiteral<ActorType>('internal_member')} and display_name ilike ${`%${escapeLike(query)}%`}
     order by display_name, id limit ${limit}`);
   return rows.map((r) => ({ id: r.id, displayName: r.display_name, department: r.department }));
 }

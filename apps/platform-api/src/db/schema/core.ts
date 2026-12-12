@@ -11,6 +11,21 @@
 //
 // No application code reads these tables yet (Slice 1 foundation only).
 
+import { apiTokenKindSchema } from '@ap/contract-schemas';
+import {
+  ACTOR_TYPE_VALUES,
+  CORE_SAVED_VIEW_SURFACES,
+  ENTITY_LINK_STATUSES,
+  ENTITY_LINK_VISIBILITIES,
+  PERMISSION_SELF_APPROVAL_VALUES,
+  RESPONSIBILITY_DEFAULT_FAILURE_CATEGORIES,
+  RESPONSIBILITY_DEFAULT_ROLES,
+  RESPONSIBILITY_DEFAULT_RULES,
+  RESPONSIBILITY_DEFAULT_WORKFLOWS,
+  ROLE_LEVEL_VALUES,
+  VOC_CREATE_MODES,
+  type EntityLinkStatus,
+} from '@ap/feature-shared/enums';
 import type { CoverageThresholds } from '@ap/feature-shared';
 import { sql } from 'drizzle-orm';
 import {
@@ -29,7 +44,13 @@ import {
   uuid,
 } from 'drizzle-orm/pg-core';
 
+import { checkValues, stateLiteral } from './check-values.js';
+
 export const coreSchema = pgSchema('core');
+
+type ApiTokenKind = (typeof apiTokenKindSchema.options)[number];
+// Zod 4 exposes enum options as an array. Drizzle and Zod 3 require a nonempty tuple.
+export const API_TOKEN_KINDS = apiTokenKindSchema.options as [ApiTokenKind, ...ApiTokenKind[]];
 
 export const displayCounters = coreSchema.table(
   'display_counters',
@@ -68,7 +89,7 @@ export const workspaceSettings = coreSchema.table(
     vocClusterSuggestionsEnabled: boolean('voc_cluster_suggestions_enabled')
       .notNull()
       .default(false),
-    permissionSelfApproval: text('permission_self_approval').notNull().default('allowed'),
+    permissionSelfApproval: text('permission_self_approval', { enum: PERMISSION_SELF_APPROVAL_VALUES }).notNull().default('allowed'),
     surveyAnonymityThreshold: integer('survey_anonymity_threshold').notNull().default(5),
     coverageThresholds: jsonb('coverage_thresholds')
       .$type<Partial<CoverageThresholds>>()
@@ -80,7 +101,7 @@ export const workspaceSettings = coreSchema.table(
   (t) => ({
     permissionSelfApprovalCheck: check(
       'workspace_settings_permission_self_approval_check',
-      sql`${t.permissionSelfApproval} in ('allowed','forbidden')`,
+      sql`${t.permissionSelfApproval} in ${checkValues(PERMISSION_SELF_APPROVAL_VALUES)}`,
     ),
     surveyAnonymityThresholdCheck: check(
       'workspace_settings_survey_anonymity_threshold_check',
@@ -107,8 +128,8 @@ export const actors = coreSchema.table(
     department: text('department'),
     email: text('email').notNull(),
     displayName: text('display_name').notNull(),
-    roleLevel: text('role_level').notNull(),
-    actorType: text('actor_type').notNull().default('internal_member'),
+    roleLevel: text('role_level', { enum: ROLE_LEVEL_VALUES }).notNull(),
+    actorType: text('actor_type', { enum: ACTOR_TYPE_VALUES }).notNull().default('internal_member'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
@@ -121,11 +142,11 @@ export const actors = coreSchema.table(
     workspaceEmailUq: uniqueIndex('actors_workspace_email_uq').on(t.workspaceId, t.email),
     roleLevelCheck: check(
       'actors_role_level_check',
-      sql`${t.roleLevel} in ('admin','developer','user')`,
+      sql`${t.roleLevel} in ${checkValues(ROLE_LEVEL_VALUES)}`,
     ),
     actorTypeCheck: check(
       'actors_actor_type_check',
-      sql`${t.actorType} in ('internal_member','system')`,
+      sql`${t.actorType} in ${checkValues(ACTOR_TYPE_VALUES)}`,
     ),
   }),
 );
@@ -147,7 +168,7 @@ export const savedViews = coreSchema.table(
     actorId: uuid('actor_id')
       .notNull()
       .references(() => actors.id, { onDelete: 'cascade' }),
-    surface: text('surface').notNull(),
+    surface: text('surface', { enum: CORE_SAVED_VIEW_SURFACES }).notNull(),
     name: text('name').notNull(),
     filterPayload: jsonb('filter_payload').notNull(),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
@@ -168,7 +189,7 @@ export const savedViews = coreSchema.table(
     ),
     surfaceCheck: check(
       'saved_views_surface_check',
-      sql`${t.surface} IN ('voc', 'tasks', 'task_requests', 'findings')`,
+      sql`${t.surface} IN ${checkValues(CORE_SAVED_VIEW_SURFACES, ', ')}`,
     ),
     nameNotBlank: check('saved_views_name_not_blank', sql`length(btrim(${t.name})) > 0`),
   }),
@@ -223,7 +244,7 @@ export const apiTokens = coreSchema.table(
     actorId: uuid('actor_id')
       .notNull()
       .references(() => actors.id),
-    kind: text('kind').notNull(),
+    kind: text('kind', { enum: API_TOKEN_KINDS }).notNull(),
     name: text('name').notNull(),
     prefix: text('prefix').notNull(),
     secretHash: text('secret_hash').notNull(),
@@ -242,7 +263,7 @@ export const apiTokens = coreSchema.table(
     secretHashUq: uniqueIndex('api_tokens_secret_hash_uq').on(t.secretHash),
     workspaceActorIdx: index('api_tokens_workspace_actor_idx').on(t.workspaceId, t.actorId),
     workspaceCreatedIdx: index('api_tokens_workspace_created_idx').on(t.workspaceId, t.createdAt.desc()),
-    kindCheck: check('api_tokens_kind_check', sql`${t.kind} in ('personal','service')`),
+    kindCheck: check('api_tokens_kind_check', sql`${t.kind} in ${checkValues(API_TOKEN_KINDS)}`),
   }),
 );
 
@@ -417,7 +438,7 @@ export const managedSystems = coreSchema.table(
       () => actors.id,
     ),
     // #1358 (ADR-0113): who may file a VOC here. `open` = anyone not denied, `restricted` = Admin and `voc.create` holders.
-    vocCreateMode: text('voc_create_mode').notNull().default('open'),
+    vocCreateMode: text('voc_create_mode', { enum: VOC_CREATE_MODES }).notNull().default('open'),
     archivedAt: timestamp('archived_at', { withTimezone: true }),
     archivedByActorId: uuid('archived_by_actor_id').references(() => actors.id),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
@@ -426,7 +447,7 @@ export const managedSystems = coreSchema.table(
   (t) => ({
     vocCreateModeCheck: check(
       'managed_systems_voc_create_mode_check',
-      sql`${t.vocCreateMode} in ('open','restricted')`,
+      sql`${t.vocCreateMode} in ${checkValues(VOC_CREATE_MODES)}`,
     ),
     workspaceIdx: index('managed_systems_workspace_idx').on(t.workspaceId),
     workspaceSlugActiveUq: uniqueIndex('managed_systems_workspace_slug_active_uq')
@@ -503,8 +524,8 @@ export const entityLinks = coreSchema.table(
     targetType: text('target_type').notNull(),
     targetId: uuid('target_id').notNull(),
     relationType: text('relation_type').notNull(),
-    visibility: text('visibility').notNull().default('internal_only'),
-    status: text('status').notNull().default('active'),
+    visibility: text('visibility', { enum: ENTITY_LINK_VISIBILITIES }).notNull().default('internal_only'),
+    status: text('status', { enum: ENTITY_LINK_STATUSES }).notNull().default('active'),
     // ADR-0123: NULL only for the registered no-Managed-System tuples (entity_links_managed_system_check).
     managedSystemId: uuid('managed_system_id').references(() => managedSystems.id),
     createdBy: uuid('created_by')
@@ -528,11 +549,11 @@ export const entityLinks = coreSchema.table(
     ),
     visibilityCheck: check(
       'entity_links_visibility_check',
-      sql`${t.visibility} in ('internal_only','summary_visible','visible_to_reporter','admin_only')`,
+      sql`${t.visibility} in ${checkValues(ENTITY_LINK_VISIBILITIES)}`,
     ),
     statusCheck: check(
       'entity_links_status_check',
-      sql`${t.status} in ('active','stale','detached','revoked')`,
+      sql`${t.status} in ${checkValues(ENTITY_LINK_STATUSES)}`,
     ),
     notSelfCheck: check(
       'entity_links_not_self_check',
@@ -540,13 +561,13 @@ export const entityLinks = coreSchema.table(
     ),
     activeUniqueIdx: uniqueIndex('entity_links_active_unique_idx')
       .on(t.workspaceId, t.sourceType, t.sourceId, t.targetType, t.targetId, t.relationType)
-      .where(sql`${t.status} = 'active'`),
+      .where(sql`${t.status} = ${stateLiteral<EntityLinkStatus>('active')}`),
     activeSourceIdx: index('entity_links_active_source_idx')
       .on(t.workspaceId, t.sourceType, t.sourceId)
-      .where(sql`${t.status} = 'active'`),
+      .where(sql`${t.status} = ${stateLiteral<EntityLinkStatus>('active')}`),
     activeTargetIdx: index('entity_links_active_target_idx')
       .on(t.workspaceId, t.targetType, t.targetId)
-      .where(sql`${t.status} = 'active'`),
+      .where(sql`${t.status} = ${stateLiteral<EntityLinkStatus>('active')}`),
     workspaceMsStatusIdx: index('entity_links_workspace_ms_status_idx').on(
       t.workspaceId,
       t.managedSystemId,
@@ -618,10 +639,10 @@ export const responsibilityDefaultFailures = coreSchema.table(
     managedSystemId: uuid('managed_system_id')
       .notNull()
       .references(() => managedSystems.id),
-    workflow: text('workflow').notNull(),
-    responsibility: text('responsibility').notNull(),
-    rule: text('rule').notNull(),
-    category: text('category').notNull(),
+    workflow: text('workflow', { enum: RESPONSIBILITY_DEFAULT_WORKFLOWS }).notNull(),
+    responsibility: text('responsibility', { enum: RESPONSIBILITY_DEFAULT_ROLES }).notNull(),
+    rule: text('rule', { enum: RESPONSIBILITY_DEFAULT_RULES }).notNull(),
+    category: text('category', { enum: RESPONSIBILITY_DEFAULT_FAILURE_CATEGORIES }).notNull(),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => ({
@@ -630,19 +651,19 @@ export const responsibilityDefaultFailures = coreSchema.table(
     ).on(t.workspaceId, t.managedSystemId, t.createdAt),
     workflowCheck: check(
       'responsibility_default_failures_workflow_check',
-      sql`${t.workflow} IN ('voc','finding','task_request','task')`,
+      sql`${t.workflow} IN ${checkValues(RESPONSIBILITY_DEFAULT_WORKFLOWS)}`,
     ),
     responsibilityCheck: check(
       'responsibility_default_failures_responsibility_check',
-      sql`${t.responsibility} IN ('owner','reviewer')`,
+      sql`${t.responsibility} IN ${checkValues(RESPONSIBILITY_DEFAULT_ROLES)}`,
     ),
     ruleCheck: check(
       'responsibility_default_failures_rule_check',
-      sql`${t.rule} IN ('managed_system_owner','managed_system_reviewer','analytics_area_owner')`,
+      sql`${t.rule} IN ${checkValues(RESPONSIBILITY_DEFAULT_RULES)}`,
     ),
     categoryCheck: check(
       'responsibility_default_failures_category_check',
-      sql`${t.category} IN ('missing','invalid_pair','foreign_workspace','archived_team','ineligible_actor')`,
+      sql`${t.category} IN ${checkValues(RESPONSIBILITY_DEFAULT_FAILURE_CATEGORIES)}`,
     ),
   }),
 );

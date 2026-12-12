@@ -1,3 +1,4 @@
+import type { PermissionGroupKind } from '@ap/feature-shared/enums';
 import { and, asc, eq, isNull, or, sql } from 'drizzle-orm';
 import type { DatabaseError } from 'pg';
 import {
@@ -73,7 +74,7 @@ export async function permissionGroupMembers(tx: Tx, id: string) {
 
 export function createGroupService(deps: { db: Db; checkService: CheckService; auditService: AuditService; idempotencyService: IdempotencyService }) {
   const registry = capabilitiesOf(deps.checkService);
-  function validateCapabilities(kind: string, capabilities: string[]) {
+  function validateCapabilities(kind: PermissionGroupKind, capabilities: string[]) {
     const seen = new Set<string>();
     capabilities.forEach((capability, index) => {
       if (!registry.has(capability) || seen.has(capability) ||

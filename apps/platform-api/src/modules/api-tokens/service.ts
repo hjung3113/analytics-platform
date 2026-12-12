@@ -1,6 +1,7 @@
 // API token application service (ADR-0116, #1442): issue, list, revoke, authenticate.
 // The token value exists only in the issue response; storage, audit, logs, errors and lists carry the prefix at most.
 
+import type { RoleLevel } from '@ap/feature-shared/enums';
 import { DECLARED_CAPABILITY_PREFIX, isTokenOnlyScope } from '@ap/feature-shared';
 import { and, desc, eq, isNull, lt, or, sql } from 'drizzle-orm';
 
@@ -17,7 +18,7 @@ import { isoInstantSql } from '../../lib/pg-timestamp.js';
 
 export const LAST_USED_STAMP_INTERVAL_MS = 60_000;
 
-export type TokenKind = 'personal' | 'service';
+export type TokenKind = (typeof apiTokens.$inferSelect)['kind'];
 
 export interface TokenActor {
   actor_id: string;
@@ -47,7 +48,7 @@ export type TokenAuthResult =
       tokenId: string;
       actorId: string;
       workspaceId: string;
-      roleLevel: string;
+      roleLevel: RoleLevel;
       actor: ActorRecord;
       scopes: string[];
       kind: TokenKind;
@@ -92,7 +93,7 @@ export function createApiTokenService(deps: ApiTokenServiceDeps) {
     const reference = (r.lastUsedAt ?? r.createdAt).getTime();
     return {
       id: r.id,
-      kind: r.kind as TokenKind,
+      kind: r.kind,
       name: r.name,
       prefix: r.prefix,
       scopes: r.scopes,
@@ -294,7 +295,7 @@ export function createApiTokenService(deps: ApiTokenServiceDeps) {
         summary: `${current.kind} API token revoked`,
         detail: {
           token_id: current.id,
-          kind: current.kind as TokenKind,
+          kind: current.kind,
           prefix: current.prefix,
           scopes: current.scopes,
         },
@@ -370,7 +371,7 @@ export function createApiTokenService(deps: ApiTokenServiceDeps) {
         actorType: hit.actor.actorType,
       },
       scopes: t.scopes,
-      kind: t.kind as TokenKind,
+      kind: t.kind,
     };
   }
 

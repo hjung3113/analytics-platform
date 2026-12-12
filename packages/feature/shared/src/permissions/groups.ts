@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { PERMISSION_GROUP_KINDS } from '../enums/permissions.js';
 
 import { capabilityNameSchema, PERMISSION_BATCH_MAX_ITEMS } from './admin.js';
 
@@ -7,8 +8,7 @@ import { capabilityNameSchema, PERMISSION_BATCH_MAX_ITEMS } from './admin.js';
  * a group stay per-capability rows; `permission_group_id` on them is the origin only. Contract:
  * docs/architecture/platform-api/api/permissions.md §Permission groups.
  */
-export const PERMISSION_GROUP_KINDS = ['operator', 'personal'] as const;
-export type PermissionGroupKind = (typeof PERMISSION_GROUP_KINDS)[number];
+export { PERMISSION_GROUP_KINDS, type PermissionGroupKind } from '../enums/permissions.js';
 
 export const PERMISSION_GROUP_NAME_MAX = 80;
 export const PERMISSION_GROUP_DESCRIPTION_MAX = 500;

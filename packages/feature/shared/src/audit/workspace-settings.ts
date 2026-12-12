@@ -4,6 +4,7 @@
 // AUDIT_EVENT_DETAIL_SCHEMAS.
 
 import { z } from 'zod';
+import { PERMISSION_SELF_APPROVAL_VALUES } from '../enums/core.js';
 
 import { COVERAGE_METRIC_IDS, coverageThresholdPairSchema } from '../dashboard.js';
 
@@ -37,8 +38,8 @@ export const workspaceSettingsUpdatedDetailSchema = z
           .optional(),
         permission_self_approval: z
           .object({
-            from: z.enum(['allowed', 'forbidden']),
-            to: z.enum(['allowed', 'forbidden']),
+            from: z.enum(PERMISSION_SELF_APPROVAL_VALUES),
+            to: z.enum(PERMISSION_SELF_APPROVAL_VALUES),
           })
           .strict()
           .optional(),

@@ -1,3 +1,5 @@
+import { OPEN_PERMISSION_REQUEST_STATUSES } from '@ap/feature-shared';
+import { PERMISSION_REQUEST_STATUSES, type PermissionRequestStatus } from '@ap/feature-shared/enums';
 import { assertNoOverlappingDeny } from './deny-overlap.js';
 import type { ScopeCatalog } from './scope-catalog.js';
 import { findCoveringSiteGrant, requestScope, requestedScopeFields, scopeFields, scopeCatalogCandidates } from './site-scope-policy.js';
@@ -114,16 +116,7 @@ const PERMISSION_REQUESTED: AuditEventType = 'permission_requested';
 const PERMISSION_MORE_INFO_SUBMITTED: AuditEventType = 'permission_more_info_submitted';
 
 const ACTIVE_STATUSES = RECOVERY_PERMISSION_ACTIVE_STATUSES;
-const REVIEW_STATUSES = [
-  'pending',
-  'needs_more_info',
-  'approved',
-  'rejected',
-  'cancelled',
-  'expired',
-  'revoked',
-] as const;
-export type PermissionRequestReviewStatus = (typeof REVIEW_STATUSES)[number] | 'all';
+export type PermissionRequestReviewStatus = PermissionRequestStatus | 'all';
 
 export function createRequestService(deps: RequestServiceDeps) {
   const { db, checkService, auditService, idempotencyService } = deps;
@@ -693,7 +686,7 @@ export function createRequestService(deps: RequestServiceDeps) {
         const request = rows[0];
         if (!request) throw new HttpError('not_found.record', 'permission request not found');
         if (
-          !ACTIVE_STATUSES.includes(request.status as 'pending' | 'needs_more_info') ||
+          !OPEN_PERMISSION_REQUEST_STATUSES.has(request.status) ||
           request.revision !== body.expected_revision
         ) {
           throw new HttpError(
@@ -771,7 +764,7 @@ export function createRequestService(deps: RequestServiceDeps) {
     }
 
     const selectedStatuses =
-      status === undefined ? ACTIVE_STATUSES : status === 'all' ? REVIEW_STATUSES : [status];
+      status === undefined ? ACTIVE_STATUSES : status === 'all' ? PERMISSION_REQUEST_STATUSES : [status];
     const rows = await db
       .select({
         id: permissionRequests.id,

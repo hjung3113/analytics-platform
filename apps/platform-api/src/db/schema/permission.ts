@@ -15,8 +15,16 @@
 //   condition from the predicate; uniqueness is enforced over non-revoked, non-superseded
 //   rows and expiry is enforced at write time in the permission service.
 
+import {
+  OPEN_PERMISSION_REQUEST_STATUS_VALUES,
+  PERMISSION_GROUP_KINDS,
+  PERMISSION_REQUEST_STATUSES,
+  type PermissionGroupKind,
+} from '@ap/feature-shared/enums';
 import { sql } from 'drizzle-orm';
 import { boolean, check, index, integer, pgSchema, primaryKey, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
+
+import { checkValues, stateLiteral } from './check-values.js';
 
 // NOTE: Drizzle-kit's CJS loader cannot resolve the `.js` re-write that
 // NodeNext requires at runtime for cross-file `.ts` imports, so we declare
@@ -31,17 +39,17 @@ export const permissionGroups = permissionSchema.table('permission_groups', {
   workspaceId: uuid('workspace_id').notNull(),
   name: text('name').notNull(),
   description: text('description'),
-  kind: text('kind').notNull(),
+  kind: text('kind', { enum: PERMISSION_GROUP_KINDS }).notNull(),
   ownerActorId: uuid('owner_actor_id').notNull(),
   createdAt: timestamp('created_at', { withTimezone: true, precision: 3 }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { withTimezone: true, precision: 3 }).notNull().defaultNow(),
   archivedAt: timestamp('archived_at', { withTimezone: true, precision: 3 }),
 }, (t) => ({
-  kindCheck: check('permission_groups_kind_check', sql`${t.kind} IN ('operator', 'personal')`),
+  kindCheck: check('permission_groups_kind_check', sql`${t.kind} IN ${checkValues(PERMISSION_GROUP_KINDS, ', ')}`),
   operatorName: uniqueIndex('permission_groups_operator_name_uq').on(t.workspaceId, t.name)
-    .where(sql`${t.archivedAt} IS NULL AND ${t.kind} = 'operator'`),
+    .where(sql`${t.archivedAt} IS NULL AND ${t.kind} = ${stateLiteral<PermissionGroupKind>('operator')}`),
   personalName: uniqueIndex('permission_groups_personal_name_uq').on(t.workspaceId, t.ownerActorId, t.name)
-    .where(sql`${t.archivedAt} IS NULL AND ${t.kind} = 'personal'`),
+    .where(sql`${t.archivedAt} IS NULL AND ${t.kind} = ${stateLiteral<PermissionGroupKind>('personal')}`),
 }));
 
 export const permissionGroupCapabilities = permissionSchema.table('permission_group_capabilities', {
@@ -199,20 +207,16 @@ export const permissionRequests = permissionSchema.table(
     sourceObjectId: uuid('source_object_id'),
     sourceActionId: text('source_action_id'),
     returnRouteIntent: text('return_route_intent'),
-    // status: pending | needs_more_info | approved | rejected | cancelled | expired | revoked
-    // (docs/architecture/platform-api/05-permission-policy.md). Enforced as text + CHECK
-    // in hand-edited migration SQL; constraint kept out of Drizzle to avoid
-    // duplicating the enum list in two places before the capability vocab
-    // file lands in S1.3.
     revision: integer('revision').notNull().default(1),
-    status: text('status').notNull(),
+    // The status CHECK is owned by migration 0058, outside Drizzle's snapshot.
+    status: text('status', { enum: PERMISSION_REQUEST_STATUSES }).notNull(),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => ({
     recoveryOpenIdx: index('permission_requests_recovery_open_idx')
       .on(t.workspaceId, t.id)
-      .where(sql`${t.status} IN ('pending', 'needs_more_info')`),
+      .where(sql`${t.status} IN ${checkValues(OPEN_PERMISSION_REQUEST_STATUS_VALUES, ', ')}`),
     batchIdx: index('permission_requests_workspace_batch_idx').on(t.workspaceId, t.batchId)
       .where(sql`${t.batchId} IS NOT NULL`),
     workspaceRequesterIdx: index('permission_requests_workspace_requester_idx').on(
@@ -232,6 +236,6 @@ export const permissionRequests = permissionSchema.table(
     )`),
     activeUniq: uniqueIndex('permission_requests_active_uq')
       .on(t.workspaceId, t.requesterActorId, t.requestedCapability, t.requestedScopeKind, t.requestedScopeSite, t.requestedScopeRoom)
-      .where(sql`${t.status} in ('pending','needs_more_info')`),
+      .where(sql`${t.status} in ${checkValues(OPEN_PERMISSION_REQUEST_STATUS_VALUES)}`),
   }),
 );

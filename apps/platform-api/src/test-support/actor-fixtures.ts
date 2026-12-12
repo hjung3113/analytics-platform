@@ -1,5 +1,5 @@
 import type { DbHandle } from '../db/client.js';
-import type { RoleLevel } from '@ap/feature-shared';
+import type { ActorType, RoleLevel } from '@ap/feature-shared';
 
 export async function insertActorRow(
   dbHandle: DbHandle,
@@ -9,7 +9,7 @@ export async function insertActorRow(
     email?: string;
     displayName?: string;
     roleLevel: RoleLevel;
-    actorType?: 'internal_member' | 'system';
+    actorType?: ActorType;
   },
 ): Promise<{ id: string }> {
   const res = await dbHandle.pool.query<{ id: string }>(
@@ -23,8 +23,8 @@ export async function insertActorRow(
       input.externalId,
       input.email ?? `${input.externalId}@local`,
       input.displayName ?? input.externalId,
-      input.roleLevel,
-      input.actorType ?? 'internal_member',
+      input.roleLevel satisfies RoleLevel,
+      (input.actorType ?? 'internal_member') satisfies ActorType,
     ],
   );
   const id = res.rows[0]?.id;
