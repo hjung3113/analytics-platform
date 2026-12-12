@@ -17,16 +17,18 @@ type WorkspaceUploadProps = {
   notice?: ReactNode;
   noticePlacement?: FileAttachBatchDropZoneOptions['noticePlacement'];
   onSelection?: FileAttachBatchDropZoneOptions['onFiles'];
+  waitStatus?: FileAttachBatchDropZoneOptions['waitStatus'];
   onReset(): void;
   onReady(files: UploadedFile[]): void;
 };
 
-export function WorkspaceUpload({ profile, accept, limit, label, hint, reason, pending, disabled, notice, noticePlacement, onSelection, onReset, onReady }: WorkspaceUploadProps) {
+export function WorkspaceUpload({ profile, accept, limit, label, hint, reason, pending, disabled, notice, noticePlacement, onSelection, waitStatus, onReset, onReady }: WorkspaceUploadProps) {
   const { tx } = useI18n();
   const [generation, setGeneration] = useState(0);
   return <FileAttachButton generation={generation} profile={profile} accept={accept}
     disabled={disabled || pending || !!reason || !!notice} {...(reason ? { disabledReason: reason } : {})}
     dropZone={{ idleText: label, ...(hint ? { hint } : {}), maxFiles: limit, ...(onSelection ? { onFiles: onSelection } : {}),
+      ...(waitStatus ? { waitStatus, sortPending: 'name' } : {}),
       ...(noticePlacement ? { noticePlacement } : {}), onBatchUploaded: onReady, onBatchCancelled: onReset }}>
     {({ button, rows }) => <>{button}
       {rows}

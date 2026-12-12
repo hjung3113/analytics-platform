@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import '@testing-library/jest-dom/vitest';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { fireEvent, within } from '@testing-library/react';
@@ -2078,6 +2079,25 @@ describe('workspace project lifetime and evidence', () => {
     await act(async () => respondOk(t.sent[1]!));
   });
 
+  it.each([
+    ['filtered earlier rounds', { ...data, project: { ...data.project, nextRoundSeq: 5 }, rounds: [{ ...projectedRound, seq: 4 }] }, 'ko', '파일 검사를 통과하면 5차를 열 수 있습니다.'],
+    ['all earlier rounds hidden', { ...data, project: { ...data.project, nextRoundSeq: 3 }, rounds: [] }, 'ko', '파일 검사를 통과하면 3차를 열 수 있습니다.'],
+    ['unavailable nextRoundSeq (null)', { ...data, project: { ...data.project, nextRoundSeq: null } }, 'ko', '파일 검사를 통과하면 다음 차수를 열 수 있습니다.'],
+    ['omitted nextRoundSeq in English', { ...data, project: { ...project, softwareLabel: null, openRound: null } }, 'en', 'The next Round can open if the files pass inspection.'],
+  ] as const)('shows the authoritative or unnumbered round hint for %s', async (_label, workspaceData, lang, expected) => {
+    if (lang === 'en') {
+      const english = memoryStorage();
+      english.setItem('platform:lang', 'en');
+      vi.stubGlobal('localStorage', english);
+    }
+    mount('', 0, 'project', q => q.endpoint === 'logLifecycle.roundWorkspace' ? ok(workspaceData) : undefined, {
+      uploadFile: () => new Promise(() => {}),
+    });
+    await waitFor(() => expect(document.querySelector('input[accept=".gz,.zip"]')).toBeTruthy());
+    pickFile(logs, 'first.zip');
+    await waitFor(() => expect(document.body.textContent).toContain(expected));
+  });
+
   it('conceals a pending workspace and cancels its active upload on loss of project visibility', async () => {
     let denyRefresh: ((value: ApiResponse<never>) => void) | undefined;
     let refresh = false;
@@ -2113,10 +2133,12 @@ describe('workspace project lifetime and evidence', () => {
     });
     await waitFor(() => expect(button('2차')).toBeTruthy());
     pickFile(logs, 'synthetic.zip', 'refused.txt');
-    await waitFor(() => expect(document.body.textContent).toContain('올린 파일 1개를 유지합니다.'));
-    const notice = Array.from(document.querySelectorAll('p')).find(row => row.textContent?.includes('올린 파일 1개를 유지합니다.'));
-    expect(notice).toBeTruthy();
-    expect(notice?.closest('[hidden]')).toBeNull();
+    const count = '2개 중 1개 올림 · 대기 0 · 실패 1';
+    const notice = await within(document.body).findByText(count, { exact: false, selector: 'p:not([role])' });
+    expect(notice).toBeVisible();
+    expect(notice.closest('.sr-only')).toBeNull();
+    expect(notice.compareDocumentPosition(element('li:has([title="refused.txt"])'))).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(within(document.body).getAllByRole('status').filter(status => status.textContent?.includes(count))).toHaveLength(1);
     expect(t.queries.some(q => q.endpoint === 'logLifecycle.roundLogInspect')).toBe(false);
     expect(t.sent).toHaveLength(0);
 
@@ -2125,12 +2147,86 @@ describe('workspace project lifetime and evidence', () => {
     expect(t.sent).toHaveLength(0);
     click(button('다시 선택'));
     pickFile(logs, 'cancel.zip');
-    await waitFor(() => expect(element('button[aria-label="올리기 취소"]')).toBeTruthy());
-    click(element('button[aria-label="올리기 취소"]'));
+    await waitFor(() => expect(button('올리기 취소')).toBeTruthy());
+    click(button('올리기 취소'));
     inspectionAccepted = true;
     pickFile(logs, 'replacement.zip');
     await waitFor(() => expect(t.sent[0]?.request.action).toBe('logLifecycle.roundOpen'));
     await act(async () => respondOk(t.sent[0]!));
+  });
+
+  it.each(['remove', 'replace', 'cancel'] as const)('retains 23 stored workspace files and handles %s', async recovery => {
+    const names = Array.from({ length: 24 }, (_, index) => `log-${index + 1}.zip`);
+    const ids = names.map((_, index) => `abcd0000-1111-4000-8000-${String(index + 1).padStart(12, '0')}`);
+    const refused = 'bad.zip';
+    const uploadFile = vi.fn(async (file: UploadFileInput): Promise<ActionResponse<UploadedFile>> => file.name === refused
+      ? { ...reply(file), outcome: 'invalid', data: null, fieldErrors: [{ path: ['file'], code: 'invalid_archive' }] }
+      : { ...reply(file), data: { ...reply(file).data!, id: ids[names.indexOf(file.name)]! } });
+    const t = mount('', 0, 'project', q => projected(q) ?? (q.endpoint === 'logLifecycle.roundLogInspect'
+      ? ok({ rows: (q.params.attachmentIds as string[]).map(attachmentId => ({ attachmentId, ok: true })) }) : undefined), { uploadFile });
+    await waitFor(() => expect(button('2차')).toBeTruthy());
+    pickFile(logs, ...names.slice(0, 23), refused);
+    await waitFor(() => expect(document.body.textContent).toContain('24개 중 23개 올림 · 대기 0 · 실패 1'));
+    expect(uploadFile).toHaveBeenCalledTimes(24);
+    expect(t.sent).toHaveLength(0);
+    expect(t.queries.some(q => q.endpoint === 'logLifecycle.roundLogInspect')).toBe(false);
+    const selector = 'li:has([title="bad.zip"])';
+    if (recovery === 'cancel') {
+      click(button('올리기 취소'));
+      expect(document.body.textContent).toContain('이미 올라간 파일 23개');
+      expect(t.sent).toHaveLength(0);
+      expect(document.querySelector(selector)).toBeNull();
+      return;
+    }
+    if (recovery === 'remove') click(element(`${selector} button[aria-label="목록에서 지우기"]`));
+    else {
+      click(button('다른 파일 선택', element(selector)));
+      pickFile(logs, refused);
+      await waitFor(() => expect(document.body.textContent).toContain('24개 중 23개 올림 · 대기 0 · 실패 1'));
+      expect(t.sent).toHaveLength(0);
+      click(button('다른 파일 선택', element(selector)));
+      pickFile(logs, names[23]!);
+    }
+    await waitFor(() => expect(t.sent[0]?.request).toMatchObject({
+      action: 'logLifecycle.roundOpen',
+      input: { logUploads: { attachmentIds: ids.slice(0, recovery === 'remove' ? 23 : 24) } },
+    }));
+    expect(uploadFile).toHaveBeenCalledTimes(recovery === 'remove' ? 24 : 26);
+    await act(async () => respondOk(t.sent[0]!));
+  });
+
+  it('keeps both rejected rows after relogin is requested and clears the batch on session change', async () => {
+    const t = mount('', 0, 'project', projected, {
+      uploadFile: async file => ({ ...reply(file), outcome: 'unknown', data: null, message: 'upload_relogin_required' }),
+    });
+    await waitFor(() => expect(button('2차')).toBeTruthy());
+    pickFile(logs, 'first.zip', 'second.zip');
+    await waitFor(() => expect(document.body.textContent).toContain('2개 중 0개 올림 · 대기 0 · 실패 2'));
+    const remove = (name: string) => click(element(`li:has([title="${name}"]) button[aria-label="목록에서 지우기"]`));
+    remove('first.zip');
+    expect(document.body.textContent).toContain('1개 중 0개 올림 · 대기 0 · 실패 1');
+    remove('second.zip');
+    expect(t.sent).toHaveLength(0);
+    pickFile(logs, 'next.zip');
+    await waitFor(() => expect(document.body.textContent).toContain('다시 로그인한 뒤'));
+    t.switchSession();
+    await waitFor(() => expect(button('2차')).toBeTruthy());
+    expect(document.querySelector('[title="next.zip"]')).toBeNull();
+    expect(t.sent).toHaveLength(0);
+  });
+
+  it('keeps the received log table in natural file order with stable ties', async () => {
+    const names = ['capture-10.log', 'capture-02.log', 'capture-2.log', 'capture-1.log'];
+    const roundLogFiles = { ...projectedRound.roundLogFiles, rows: names.map((entryName, index) => ({
+      ...projectedRound.roundLogFiles.rows[0]!, seq: index + 1, entryName, fileRef: `${B}#${entryName}`,
+    })) };
+    mount('', 0, 'project', q => q.endpoint === 'logLifecycle.roundWorkspace'
+      ? ok({ ...data, rounds: [{ ...projectedRound, roundLogFiles }] }) : undefined);
+    await waitFor(() => expect(button(names[0]!)).toBeTruthy());
+    const ordered = [names[3]!, names[1]!, names[2]!, names[0]!].map(name => button(name));
+    for (const [index, cell] of ordered.slice(1).entries()) {
+      expect(ordered[index]!.compareDocumentPosition(cell)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    }
   });
 
   it('shows the active run, its last completed verdict and pending review while materials own the action', async () => {

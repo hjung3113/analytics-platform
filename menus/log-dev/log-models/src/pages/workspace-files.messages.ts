@@ -21,6 +21,8 @@ export const workspaceFilesText = {
   clearBatch: { ko: '다시 선택', en: 'Select again' },
   batchBusy: { ko: '파일 묶음 확인 중', en: 'Checking the file batch' },
   batchFailed: { ko: '파일 묶음을 저장했는지 확인할 수 없습니다.', en: 'Could not confirm that the file batch was saved.' },
+  roundAfterUpload: (n: string) => ({ ko: `파일 검사를 통과하면 ${n}차를 열 수 있습니다.`, en: `Round ${n} can open if the files pass inspection.` }),
+  roundAfterUploadUnnumbered: { ko: '파일 검사를 통과하면 다음 차수를 열 수 있습니다.', en: 'The next Round can open if the files pass inspection.' },
   batchOverLimit: { ko: '차수 로그 한도 초과', en: 'Round log budget exceeded' },
   archiveRefused: { ko: '압축 파일 거절', en: 'Archive refused' },
   opened: { ko: '차수를 열었습니다.', en: 'Round opened.' },
