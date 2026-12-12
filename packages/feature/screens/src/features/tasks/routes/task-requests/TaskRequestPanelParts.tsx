@@ -283,7 +283,7 @@ export function buildTaskRequestPanelParts(props: TaskRequestPanelProps): TaskRe
 /** The standalone frame: today's `<aside>` with its header around the parts. */
 export function TaskRequestPanelFrame({ parts }: { parts: TaskRequestPanelParts }) {
   return (
-    <aside className="flex h-full flex-col bg-surface-detail">
+    <aside tabIndex={-1} className="flex h-full flex-col bg-surface-detail">
       <DetailPanelHeader
         {...DETAIL_PANEL_KICKERS.task_request}
         id={parts.displayId}

@@ -37,8 +37,29 @@ function CandidateTeamOptions({ ids, names }: { ids: readonly string[]; names: N
 function AssigneePicker({ conversion }: { conversion: UseTaskRequestConversionResult }) {
   const { assigneeCandidates } = conversion;
   const [retryStarted, setRetryStarted] = React.useState(false);
+  const [open, setOpen] = React.useState(false);
   const retryButton = React.useRef<HTMLButtonElement>(null);
   const picker = React.useRef<HTMLButtonElement>(null);
+  const ready = assigneeCandidates.kind === 'ready';
+  const failed = assigneeCandidates.kind === 'error';
+  const loading = assigneeCandidates.kind === 'loading';
+  const showPicker = ready || (!failed && !retryStarted);
+  const [pickerWasVisible, setPickerWasVisible] = React.useState(showPicker);
+
+  if (!ready && open) setOpen(false);
+
+  React.useLayoutEffect(() => {
+    // On failure, hand focus to the drawer before removing its focused control (§26).
+    if (failed && pickerWasVisible) {
+      const trigger = picker.current;
+      if (trigger && trigger.ownerDocument.activeElement === trigger) {
+        const panel = trigger.closest<HTMLElement>('[role="dialog"], aside[tabindex]');
+        const selectedTab = panel?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]');
+        (selectedTab ?? panel)?.focus({ preventScroll: true });
+      }
+    }
+    setPickerWasVisible(showPicker);
+  }, [failed, pickerWasVisible, showPicker]);
 
   React.useLayoutEffect(() => {
     if (!retryStarted || assigneeCandidates.kind !== 'ready') return;
@@ -51,9 +72,9 @@ function AssigneePicker({ conversion }: { conversion: UseTaskRequestConversionRe
 
   return (
     <>
-      {assigneeCandidates.kind === 'loading' && (
-        <output className="text-xs text-text-muted">{TASK_REQUEST_COPY.assigneesLoading}</output>
-      )}
+      <output className={loading && retryStarted ? 'text-xs text-text-muted' : 'sr-only'}>
+        {loading ? TASK_REQUEST_COPY.assigneesLoading : null}
+      </output>
       {(assigneeCandidates.kind === 'error' || retryStarted) && (
         <div className="flex items-center gap-2">
           {assigneeCandidates.kind === 'error' && (
@@ -64,7 +85,7 @@ function AssigneePicker({ conversion }: { conversion: UseTaskRequestConversionRe
             type="button"
             size="sm"
             aria-disabled={assigneeCandidates.kind !== 'error' || undefined}
-            aria-busy={assigneeCandidates.kind === 'loading' || undefined}
+            aria-busy={loading || undefined}
             onClick={() => {
               if (assigneeCandidates.kind !== 'error') return;
               setRetryStarted(true);
@@ -75,27 +96,38 @@ function AssigneePicker({ conversion }: { conversion: UseTaskRequestConversionRe
           </Button>
         </div>
       )}
-      {assigneeCandidates.kind === 'ready' && (
+      {(showPicker || (failed && pickerWasVisible)) && (
         <Select
-          value={conversion.assigneeId || NO_SELECTION}
-          onValueChange={(value) => conversion.setAssigneeId(value === NO_SELECTION ? '' : value)}
+          open={ready && open}
+          onOpenChange={(next) => setOpen(ready && next)}
+          value={ready ? conversion.assigneeId || NO_SELECTION : ''}
+          onValueChange={(value) => {
+            if (ready) conversion.setAssigneeId(value === NO_SELECTION ? '' : value);
+          }}
         >
-          <SelectTrigger ref={picker} aria-label={RESPONSIBILITY_COPY.actor}>
-            <SelectValue />
+          <SelectTrigger
+            ref={picker}
+            aria-label={RESPONSIBILITY_COPY.actor}
+            aria-disabled={!ready || undefined}
+            aria-busy={loading || undefined}
+          >
+            <SelectValue placeholder={TASK_REQUEST_COPY.assigneesLoading} />
           </SelectTrigger>
-          <SelectContent>
-            <SelectItem value={NO_SELECTION}>{RESPONSIBILITY_COPY.selectActor}</SelectItem>
-            {assigneeCandidates.actors.map((actor) => (
-              <SelectItem key={actor.id} value={actor.id}>
-                {actor.display_name}
-              </SelectItem>
-            ))}
-            {conversion.assigneeSelectionUnavailable && conversion.assigneeId !== '' && (
-              <SelectItem value={conversion.assigneeId} disabled>
-                확인할 수 없음
-              </SelectItem>
-            )}
-          </SelectContent>
+          {ready && (
+            <SelectContent>
+              <SelectItem value={NO_SELECTION}>{RESPONSIBILITY_COPY.selectActor}</SelectItem>
+              {assigneeCandidates.actors.map((actor) => (
+                <SelectItem key={actor.id} value={actor.id}>
+                  {actor.display_name}
+                </SelectItem>
+              ))}
+              {conversion.assigneeSelectionUnavailable && conversion.assigneeId !== '' && (
+                <SelectItem value={conversion.assigneeId} disabled>
+                  확인할 수 없음
+                </SelectItem>
+              )}
+            </SelectContent>
+          )}
         </Select>
       )}
     </>

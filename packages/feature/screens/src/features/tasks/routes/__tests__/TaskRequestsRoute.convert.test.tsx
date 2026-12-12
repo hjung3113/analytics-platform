@@ -14,7 +14,7 @@ import {
   convertTaskRequestRequestSchema,
   taskPrioritySchema,
 } from '@ap/feature-shared';
-import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
+import { focusManager, QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type * as React from 'react';
@@ -471,7 +471,7 @@ describe('TaskRequestsRoute conversion priority labels', () => {
     expect(reason).toHaveTextContent(RESPONSIBILITY_COPY.ineligibleForSystem);
     expect(reason).toHaveAttribute('role', 'alert');
     expect(candidateRead).toHaveBeenCalledTimes(2);
-    expect(screen.queryByRole('combobox', { name: '담당 사용자' })).not.toBeInTheDocument();
+    expect(screen.getByRole('combobox', { name: '담당 사용자' })).toHaveAttribute('aria-disabled', 'true');
     await act(async () => refresh.resolve({ data: { actors: [eligibleActor] } }));
 
     const picker = await screen.findByRole('combobox', { name: '담당 사용자' });
@@ -521,6 +521,10 @@ describe('TaskRequestsRoute conversion priority labels', () => {
     fireEvent.click(screen.getByTestId('task-request-convert-submit'));
     await waitFor(() => expect(api.convertTaskRequest).toHaveBeenCalled());
     await chooseOption('담당 사용자', '다른 개발자');
+    const picker = screen.getByRole('combobox', { name: '담당 사용자' });
+    picker.focus();
+    const refresh = deferred<{ data: { actors: typeof api.workspaceActors } }>();
+    candidateRead.mockReturnValueOnce(refresh.promise);
     await act(async () => {
       reject(
         new ApiError(422, {
@@ -530,7 +534,17 @@ describe('TaskRequestsRoute conversion priority labels', () => {
         }),
       );
     });
+    expect(await screen.findByText('담당자 후보를 불러오는 중…', { selector: 'output' })).toBeInTheDocument();
+    expect(picker).toHaveFocus();
+    expect(picker).toHaveAttribute('aria-disabled', 'true');
+    expect(picker).not.toHaveTextContent('다른 개발자');
+    const submit = screen.getByTestId('task-request-convert-submit');
+    expect(submit).toBeDisabled();
     expect(screen.queryByTestId('task-request-convert-assignee-error')).not.toBeInTheDocument();
+    await act(async () => refresh.resolve({ data: { actors: api.workspaceActors.slice(1) } }));
+    await waitFor(() => expect(submit).toBeEnabled());
+    expect(picker).toHaveFocus();
+    expect(picker).toHaveTextContent('다른 개발자');
   });
 
   it('refreshes the submitted Managed System when a late rejection arrives after the target changed', async () => {
@@ -1316,11 +1330,82 @@ it('hides cached choices while opening the explicit assignee picker refreshes th
   candidateRead.mockReturnValueOnce(refresh.promise);
   await chooseOption('담당자', '사용자 지정');
 
-  expect(await screen.findByText('담당자 후보를 불러오는 중…')).toBeInTheDocument();
-  expect(screen.queryByRole('combobox', { name: '담당 사용자' })).not.toBeInTheDocument();
+  expect(await screen.findByText('담당자 후보를 불러오는 중…', { selector: 'output' })).toBeInTheDocument();
+  const picker = screen.getByRole('combobox', { name: '담당 사용자' });
+  picker.focus();
+  expect(picker).toHaveFocus();
+  expect(picker).toHaveAttribute('aria-disabled', 'true');
+  fireEvent.click(picker);
+  expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
   await act(async () => refresh.resolve({ data: { actors: [] } }));
+  await waitFor(() => expect(picker).not.toHaveAttribute('aria-disabled'));
+  expect(picker).toHaveFocus();
   expect((await readOptions('담당 사용자')).map((option) => option.textContent)).toEqual(['사용자 선택']);
 });
+
+it.each(['success', 'failure with picker focused', 'failure after Tab'] as const)(
+  'keeps the assignee field focus safe on tab-return refresh: %s',
+  async (outcome) => {
+    const user = userEvent.setup();
+    const actor = {
+      id: '60000000-0000-4000-8000-000000000019',
+      display_name: 'Current Developer',
+      email: 'current@example.test',
+      role_level: 'developer' as const,
+      actor_type: 'internal_member' as const,
+    };
+    api.workspaceActors = [actor];
+    api.convertTaskRequest.mockClear();
+    await openConvertForm();
+    await chooseOption('담당자', '사용자 지정');
+    await chooseOption('담당 사용자', actor.display_name);
+    const picker = screen.getByRole('combobox', { name: '담당 사용자' });
+    const submit = screen.getByTestId('task-request-convert-submit');
+    const form = submit.closest('form');
+    const panel = picker.closest('aside');
+    if (!form || !panel) throw new Error('Expected the conversion form in a detail panel.');
+    expect(submit).toBeEnabled();
+    picker.focus();
+    const refresh = deferred<{ data: { actors: typeof api.workspaceActors } }>();
+    candidateRead.mockReturnValueOnce(refresh.promise);
+
+    try {
+      act(() => {
+        focusManager.setFocused(false);
+        focusManager.setFocused(true);
+      });
+      expect(await screen.findByText('담당자 후보를 불러오는 중…', { selector: 'output' })).toBeInTheDocument();
+      expect(picker).toHaveFocus();
+      expect(picker).toHaveAttribute('aria-busy', 'true');
+      expect(picker).not.toHaveTextContent(actor.display_name);
+      await user.keyboard('{Enter}[Space]{ArrowDown}');
+      expect(screen.queryByRole('listbox')).not.toBeInTheDocument();
+      expect(submit).toBeDisabled();
+      fireEvent.submit(form);
+      expect(api.convertTaskRequest).not.toHaveBeenCalled();
+
+      if (outcome === 'success') {
+        await act(async () => refresh.resolve({ data: { actors: [actor] } }));
+        await waitFor(() => expect(submit).toBeEnabled());
+        expect(picker).toHaveFocus();
+        expect(picker).toHaveTextContent(actor.display_name);
+      } else {
+        const nextControl = screen.getByRole('combobox', { name: '분석 영역' });
+        if (outcome === 'failure after Tab') {
+          await user.tab();
+          expect(nextControl).toHaveFocus();
+        }
+        await act(async () => refresh.reject(new Error('Synthetic candidate refresh failed')));
+        expect(await screen.findByText('담당자 후보를 불러오지 못했습니다.')).toBeInTheDocument();
+        expect(picker).not.toBeInTheDocument();
+        expect(submit).toBeDisabled();
+        expect(outcome === 'failure after Tab' ? nextControl : panel).toHaveFocus();
+      }
+    } finally {
+      focusManager.setFocused(undefined);
+    }
+  },
+);
 
 it.each(['stay at Retry', 'tab away'])('preserves keyboard focus when candidates retry and users %s', async (action) => {
   const user = userEvent.setup();
