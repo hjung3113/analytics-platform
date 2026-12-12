@@ -13,6 +13,7 @@ import { IssueDetail } from './issue/IssueDetail';
 import { useIssueComments } from './issue/IssueComposer';
 import { VfItemDetail } from './vf-item/VfItemDetail';
 import { RegistrationPage } from './RegistrationPage';
+import { RegistrationEntry } from './StartBoardPage';
 import { registrationText } from './registration.messages';
 import { exportWorkspaceResults, WorkspaceSendForm } from './WorkspaceSend';
 import { workspaceEntryExcerpt, WorkspaceLogTable, WorkspaceLogUpload } from './WorkspaceLogs';
@@ -175,7 +176,7 @@ export default function LifecyclePage({ params = {} }: PageProps) {
   const selection = pageParam('request');
   const register = pageParam('register');
   const keys = usePageKeyRules([
-    { key: 'register', label: registrationText.title, valid: isUuid },
+    { key: 'register', label: registrationText.title, valid: value => value === 'new' || isUuid(value) },
     { key: 'node', label: { ko: '계층 노드', en: 'Hierarchy node' }, valid: isModelHierarchyNodeId },
     ...['request', 'attempt', 'rule', 'issue', 'vendorId', 'modelId'].map(key => ({ key, label: { ko: key, en: key }, valid: isUuid })),
     { key: 'processId', label: { ko: '공정', en: 'Process' }, valid: v => v === 'none' || isUuid(v) },
@@ -214,7 +215,7 @@ export default function LifecyclePage({ params = {} }: PageProps) {
       },
       previewEvidence: (id, file, line, opener, onClose) => workspaceEntryExcerpt({ ui, roundId: id, file, line, opener, onClose }),
       logs: round => <WorkspaceLogTable key={round.id} ui={ui} round={round} />,
-    } })} /> : platform.route?.menu.id === 'log-validation-requests' ? <RequestsScreen {...props} title={tx(lifecycleMessages.requests)} /> : register && isUuid(register) ? <RegistrationPage key={register.toLowerCase()} ui={ui} modelId={register.toLowerCase()} draftScope={platform.global.scopeId} projectOwner={searchPeople ? {
+    } })} /> : platform.route?.menu.id === 'log-validation-requests' ? <RequestsScreen {...props} title={tx(lifecycleMessages.requests)} /> : register === 'new' ? <RegistrationEntry /> : register && isUuid(register) ? <RegistrationPage key={register.toLowerCase()} ui={ui} modelId={register.toLowerCase()} draftScope={platform.global.scopeId} projectOwner={searchPeople ? {
       Picker: PersonPicker,
       search: searchPeople,
       initialOptions: ownerCandidates,
