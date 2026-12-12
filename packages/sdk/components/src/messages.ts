@@ -12,6 +12,7 @@ export const COMPONENTS_MESSAGES = {
   fileAttachReading: { ko: '파일과 폴더를 읽는 중', en: 'Reading files and folders' },
   fileAttachSelectionStatus: { ko: '파일 {accepted}개 선택, {rejected}개 거절', en: 'Files accepted: {accepted}. Rejected: {rejected}.' },
   fileAttachSelectionRefused: { ko: '파일 {count}개를 올리지 않았습니다.', en: 'Files not uploaded: {count}.' },
+  fileAttachReplace: { ko: '다른 파일 선택', en: 'Choose a different file' },
   fileAttachResolveBatch: { ko: '올린 파일 {successful}개를 유지합니다. 계속하려면 거절 또는 실패한 파일 {rejected}개를 처리하세요.', en: 'Keeping {successful} uploaded files. Resolve the {rejected} rejected or failed files to continue.' },
   fileAttachAbandonedUnconfirmed: {
     ko: '확인하지 못한 파일이 연결 없이 저장되었을 수 있습니다.',

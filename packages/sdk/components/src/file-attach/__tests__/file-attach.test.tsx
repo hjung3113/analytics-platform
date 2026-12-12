@@ -876,3 +876,86 @@ it('requires exactly one receipt handler in its declared delivery mode', () => {
   // @ts-expect-error Batch delivery must be declared through dropZone.
   expectTypeOf({ ...common, onBatchUploaded: receipt }).toExtend<FileAttachButtonProps>();
 });
+
+it.each(['remove', 'replace', 'cancel'] as const)('keeps 23 of 24 receipts until the refused row is resolved by %s', async action => {
+  const onBatchUploaded = vi.fn();
+  const onBatchCancelled = vi.fn();
+  const uploadFile = vi.fn(async ({ name }: UploadFileInput) => name === 'bad.csv'
+    ? { ...failure, outcome: 'invalid' as const, fieldErrors: [{ path: ['file'], code: 'unsupported_type' }] }
+    : { ...success, data: { ...uploaded, name } });
+  renderWithPorts(batchAttachment({ onBatchUploaded, onBatchCancelled }), { uploadFile });
+  const names = Array.from({ length: 23 }, (_, index) => `good-${index}.csv`);
+  pick(makeFile('bad.csv'), ...names.map(makeFile));
+  await waitFor(() => expect(uploadFile).toHaveBeenCalledTimes(24));
+  await waitFor(() => expect(screen.queryByText(names[22]!)).toBeNull());
+  expect(onBatchUploaded).not.toHaveBeenCalled();
+  const row = screen.getByText('bad.csv').closest('li')!;
+  if (action === 'replace') {
+    fireEvent.click(within(row).getByRole('button', { name: '다른 파일 선택' }));
+    await act(async () => pick(makeFile('bad.csv')));
+    expect(screen.getByText('bad.csv')).toBeVisible();
+    expect(onBatchUploaded).not.toHaveBeenCalled();
+    fireEvent.click(within(row).getByRole('button', { name: '다른 파일 선택' }));
+    await act(async () => pick(makeFile('replacement.csv')));
+    expect(uploadFile.mock.calls.slice(24).map(([file]) => file.name)).toEqual(['bad.csv', 'replacement.csv']);
+  } else {
+    const name = action === 'cancel' ? '올리기 취소' : '목록에서 지우기';
+    fireEvent.click((action === 'cancel' ? screen : within(row)).getByRole('button', { name }));
+  }
+  if (action === 'cancel') {
+    expect(onBatchCancelled).toHaveBeenCalledOnce();
+    expect(onBatchUploaded).not.toHaveBeenCalled();
+    expect(screen.getByRole('status')).toHaveTextContent('이미 올라간 파일 23개');
+  } else {
+    const remaining = action === 'replace' ? ['replacement.csv', ...names] : names;
+    await waitFor(() => expect(onBatchUploaded).toHaveBeenCalledExactlyOnceWith(
+      remaining.map(name => ({ ...uploaded, name })),
+    ));
+  }
+});
+
+it.each(['local', 'relogin'] as const)('requires resolving both %s failures and delivers no empty batch', async cause => {
+  const onBatchUploaded = vi.fn(), onBatchCancelled = vi.fn();
+  const uploadFile = vi.fn().mockResolvedValue({ ...failure, outcome: 'unknown', message: 'upload_relogin_required' });
+  renderWithPorts(batchAttachment({ onBatchUploaded, onBatchCancelled }), { uploadFile });
+  const extension = cause === 'local' ? 'txt' : 'csv';
+  pick(makeFile(`a.${extension}`), makeFile(`b.${extension}`));
+  const [first, second] = await screen.findAllByRole('button', { name: '목록에서 지우기' });
+  fireEvent.click(first!);
+  expect(onBatchCancelled).not.toHaveBeenCalled();
+  fireEvent.click(second!);
+  expect(onBatchCancelled).toHaveBeenCalledOnce();
+  expect(onBatchUploaded).not.toHaveBeenCalled();
+  expect(screen.getByRole('button', { name: '파일 선택' })).not.toHaveAttribute('aria-disabled');
+});
+
+it('keeps both slots occupied until cancelled adapters settle', async () => {
+  const sends = Array.from({ length: 4 }, pendingUpload);
+  const uploadFile = vi.fn((_input: UploadFileInput, _signal?: AbortSignal) => sends[uploadFile.mock.calls.length - 1]!.promise);
+  const onBatchUploaded = vi.fn();
+  renderWithPorts(batchAttachment({ onBatchUploaded }), { uploadFile });
+  pick(makeFile('one.csv'), makeFile('two.csv'));
+  fireEvent.click(within(screen.getByText('one.csv').closest('li')!).getByRole('button', { name: '올리기 취소' }));
+  pick(makeFile('new-one.csv'), makeFile('new-two.csv'));
+  expect(uploadFile).toHaveBeenCalledTimes(2);
+  expect(uploadFile.mock.calls.every(([, signal]) => signal?.aborted)).toBe(true);
+  await act(async () => sends[0]!.resolve(success));
+  expect(uploadFile).toHaveBeenCalledTimes(3);
+  await act(async () => sends[1]!.resolve(success));
+  expect(uploadFile).toHaveBeenCalledTimes(4);
+  expect(onBatchUploaded).not.toHaveBeenCalled();
+  await act(async () => sends.slice(2).forEach(send => send.resolve(success)));
+  expect(onBatchUploaded).toHaveBeenCalledExactlyOnceWith([uploaded, uploaded]);
+});
+
+it('warns about the old attempt when replacing a timed-out upload', async () => {
+  const onBatchUploaded = vi.fn();
+  const uploadFile = vi.fn().mockResolvedValueOnce({ ...failure, outcome: 'unknown', message: 'client_timeout' }).mockResolvedValueOnce(success);
+  renderWithPorts(batchAttachment({ onBatchUploaded }), { uploadFile });
+  pick(makeFile());
+  fireEvent.click(await screen.findByRole('button', { name: '다른 파일 선택' }));
+  await act(async () => pick(makeFile('replacement.csv')));
+  expect(uploadFile.mock.calls[0]?.[0].idempotencyKey).not.toBe(uploadFile.mock.calls[1]?.[0].idempotencyKey);
+  expect(onBatchUploaded).toHaveBeenCalledExactlyOnceWith([uploaded]);
+  expect(screen.getByRole('status')).toHaveTextContent('저장되었을 수 있습니다');
+});
