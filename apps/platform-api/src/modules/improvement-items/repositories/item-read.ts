@@ -7,7 +7,7 @@ import type {
   ImprovementItemStatus,
   ImprovementTargetKind,
 } from '@ap/feature-shared/enums';
-import { type SQL, and, asc, count, desc, eq, exists, ilike, inArray, isNotNull, isNull, notInArray, or } from 'drizzle-orm';
+import { type GetColumnData, type SQL, and, asc, count, desc, eq, exists, ilike, inArray, isNotNull, isNull, notInArray, or } from 'drizzle-orm';
 import { type AnyPgColumn, alias } from 'drizzle-orm/pg-core';
 
 import { actors } from '../../../db/schema/core.js';
@@ -113,13 +113,16 @@ async function targetsOf(tx: Tx, workspaceId: string, itemIds: string[]): Promis
 }
 
 /** `in` / `notIn` over a nullable column: `notIn` drops rows without a value too. `isEmpty` / `isNotEmpty` test the null. */
-function columnFilter(column: AnyPgColumn, condition: FilterCondition | undefined): SQL | undefined {
+function columnFilter<Column extends AnyPgColumn>(
+  column: Column,
+  condition: (Omit<FilterCondition, 'values'> & { values: NoInfer<GetColumnData<Column, 'raw'>>[] }) | undefined,
+): SQL | undefined {
   if (!condition) return undefined;
   switch (condition.op) {
     case 'in':
-      return inArray(column, condition.values);
+      return inArray<Column>(column, condition.values);
     case 'notIn':
-      return and(isNotNull(column), notInArray(column, condition.values));
+      return and(isNotNull(column), notInArray<Column>(column, condition.values));
     case 'isEmpty':
       return isNull(column);
     default:

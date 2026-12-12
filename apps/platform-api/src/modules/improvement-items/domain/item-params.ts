@@ -1,8 +1,9 @@
 // Param judgments of the improvement item reads. Every refusal is a message for the engine's params judgment
 // (`error` outcome), never an empty page.
 
-import { IMPROVEMENT_TARGET_KINDS, type ImprovementTargetKind } from '@ap/feature-shared/enums';
+import { IMPROVEMENT_TARGET_KINDS, type ImprovementItemStatus, type ImprovementTargetKind } from '@ap/feature-shared/enums';
 import { unsafeText } from '../../../lib/text-safety.js';
+import type { FilterCondition } from '../../../lib/list-params/catalog-filters.js';
 import { PAGE_SIZE_MAX, parseListParams } from '../../../lib/list-params/list-params.js';
 import type { ListQuery } from '../../../lib/list-params/types.js';
 import { ITEM_FILTER_SPECS, TEXT_FIELD_MAX } from './item-filters.js';
@@ -20,6 +21,7 @@ type Fail = { ok: false; message: string };
 const fail = (message: string): Fail => ({ ok: false, message });
 
 export interface ItemListQuery extends ListQuery {
+  conditions: ListQuery['conditions'] & { status?: FilterCondition & { values: ImprovementItemStatus[] } };
   target: { kind: ImprovementTargetKind; externalKey: string } | null;
 }
 export type ItemListParse = { ok: true; value: ItemListQuery } | Fail;
@@ -28,8 +30,10 @@ export type ItemListParse = { ok: true; value: ItemListQuery } | Fail;
 export function parseItemListParams(params: Record<string, unknown>): ItemListParse {
   const parsed = parseListParams(params, ITEM_SORT_IDS, ITEM_FILTER_SPECS, ITEM_DEFAULT_SORT);
   if (!parsed.ok) return parsed;
+  // ITEM_FILTER_SPECS validates every status value against IMPROVEMENT_ITEM_STATUSES.
+  const conditions = parsed.value.conditions as ItemListQuery['conditions'];
   const { targetKind, targetKey } = params;
-  if (targetKind === undefined && targetKey === undefined) return { ok: true, value: { ...parsed.value, target: null } };
+  if (targetKind === undefined && targetKey === undefined) return { ok: true, value: { ...parsed.value, conditions, target: null } };
   if (targetKind === undefined || targetKey === undefined) return fail('targetKind and targetKey come together');
   const kind = IMPROVEMENT_TARGET_KINDS.find((value) => value === targetKind);
   if (kind === undefined) {
@@ -43,7 +47,7 @@ export function parseItemListParams(params: Record<string, unknown>): ItemListPa
   ) {
     return fail(`targetKey must be non-blank text of at most ${TEXT_FIELD_MAX} characters`);
   }
-  return { ok: true, value: { ...parsed.value, target: { kind, externalKey: targetKey } } };
+  return { ok: true, value: { ...parsed.value, conditions, target: { kind, externalKey: targetKey } } };
 }
 
 export type DetailKey = { itemId: string } | { itemNo: number };
