@@ -1133,32 +1133,6 @@ describe('real-engine chart motion', () => {
     document.documentElement.removeAttribute('data-motion');
   });
 
-  it('draws visible line symbols immediately by default in motion-on mode', () => {
-    setMotion('on');
-    const option = { ...motionDrawing, series: [{ type: 'line', showSymbol: true, data: [1, 2, 3, 4] }] };
-    const paints: boolean[] = [];
-    render(<EChartImpl option={option} ariaLabel="line symbols" onInit={chart => {
-      chart.on('rendered', () => { paints.push(chart.getZr().animation.isFinished()); });
-    }} />);
-    expect(paints[0]).toBe(true);
-  });
-
-  it('removes a dropped bar immediately from a reused series by default in motion-on mode', async () => {
-    setMotion('on');
-    const option = { ...motionDrawing, dataZoom: [], series: [bars()] };
-    const { chart, rerender } = draw(option, 'bar leave default');
-    const dropped = chart.getZr().storage.getDisplayList().filter(el => el.type === 'rect').at(-1);
-    expect(dropped).toBeDefined();
-    const paints: boolean[] = [];
-    chart.on('rendered', () => { paints.push(chart.getZr().storage.getDisplayList().includes(dropped!)); });
-    rerender(<EChartImpl option={{ ...option, series: [bars(marks([1, 2, 3]))] }} ariaLabel="bar leave default" markContinuity />);
-    expect(paints).toHaveLength(0);
-    await frame();
-    expect(paints[0]).toBe(false);
-    expect(dropped!.parent).toBeNull();
-    expect(chart.getZr().animation.isFinished()).toBe(true);
-  });
-
   const animatedLine = { type: 'line', showSymbol: true, data: [1, 2, 3, 4] };
   it.each([
     ['global', { ...motionDrawing, animation: true, series: [animatedLine] }],
@@ -1228,19 +1202,6 @@ describe('real-engine chart motion', () => {
     expect(pointAnimation(chart)).toBe(true);
     expect(zr.storage.getDisplayList().some(el => el.animators.some(animator =>
       '__fromStateTransition' in animator && animator.__fromStateTransition === 'emphasis'))).toBe(true);
-  });
-
-  it('lets an external lazy option supersede the SDK drawing', async () => {
-    setMotion('on');
-    const option = { ...motionDrawing, dataZoom: [], series: [bars()] };
-    const label = 'superseded lazy drawing';
-    const { chart, rerender } = draw(option, label);
-    const applied = vi.spyOn(chart, 'setOption');
-    rerender(<EChartImpl option={{ ...option, series: [bars(marks([1, 2, 3]))] }} ariaLabel={label} markContinuity />);
-    expect(applied).toHaveBeenLastCalledWith(expect.anything(), expect.objectContaining({ lazyUpdate: true }));
-    chart.setOption({ series: [bars(marks([1, 2]))] }, { lazyUpdate: true });
-    await frame();
-    expect(chart.getZr().storage.getDisplayList().some(el => el.animators.some(animator => animator.scope === 'leave'))).toBe(true);
   });
 
   it('leaves zoom, legend and Brush actions on the engine motion path', async () => {
@@ -1462,7 +1423,7 @@ describe('real-engine chart motion', () => {
 
   it('completes the leave callback for a dropped bar on the first reduced paint', async () => {
     setMotion('on');
-    const option = { ...motionDrawing, dataZoom: [], animation: true, series: [bars()] };
+    const option = { ...motionDrawing, dataZoom: [], series: [bars()] };
     const { chart, rerender } = draw(option, 'bar leave');
     const dropped = chart.getZr().storage.getDisplayList().filter(el => el.type === 'rect').at(-1)!;
     rerender(<EChartImpl option={{ ...option, series: [bars(marks([1, 2, 3]))] }} ariaLabel="bar leave" markContinuity />);

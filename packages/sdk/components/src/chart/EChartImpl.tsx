@@ -12,7 +12,7 @@ import { baseTextStyle, type BrushCursor, type EChartInternalProps } from './ECh
 import { ChartUnavailable, reportChartUnavailable } from './ChartUnavailable';
 import { CHART_HEIGHTS, CHART_THEME_AXIS_KEYS, chartAxisTextStyle, chartEChartsTheme, chartMarkFontSize } from './chartMarks';
 import { useChartFontGeneration } from './chartTextMeasure';
-import { gatePaint, refreshReducedPaint, setDrawingOption } from './chartMotion';
+import { gatePaint, refreshReducedPaint } from './chartMotion';
 
 echarts.use([LineChart, BarChart, BoxplotChart, CustomChart, PieChart, ScatterChart, GraphicComponent, GridComponent, TooltipComponent, DataZoomComponent, BrushComponent, ToolboxComponent, MarkAreaComponent, MarkLineComponent, LabelLayout, CanvasRenderer]);
 
@@ -384,7 +384,7 @@ export function applyOption(
     if (dom) pendingZoom.set(dom, pending);
     try {
       // Let the same zrender frame apply the option and paint the reused marks.
-      setDrawingOption(instance, next, keepMarks ? { ...mode, lazyUpdate: true } : mode);
+      instance.setOption(next, keepMarks ? { ...mode, lazyUpdate: true } : mode);
     } finally {
       if (dom) pendingZoom.delete(dom);
     }
@@ -392,7 +392,7 @@ export function applyOption(
   } else {
     // zrender acquires its canvas context during the first draw. Later render errors propagate.
     try {
-      setDrawingOption(instance, next, mode);
+      instance.setOption(next, mode);
     } catch (cause) {
       reportChartUnavailable(cause);
       return false;
