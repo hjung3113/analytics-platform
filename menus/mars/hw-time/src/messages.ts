@@ -295,6 +295,7 @@ export const HW_TIME_RANGE_MESSAGES = {
   previousStep: { ko: '앞 단계', en: 'Previous step' },
   currentStep: { ko: '현재 단계', en: 'Current step' },
   unrelated: { ko: '조회 기간 전체 · 선택 구간 미적용', en: 'Full query period · Selection not applied' },
+  drawerPopulation: { ko: '합성 데이터 · 조회 기간 전체', en: 'Synthetic data · full query period' },
   runCount: { ko: '건수', en: 'Runs' },
   fullPeriodDelta: { ko: '전체 대비 ({unit})', en: 'Δ from full ({unit})' },
   equipmentDetails: { ko: '{equipment} 상세 열기', en: 'Open {equipment} details' },

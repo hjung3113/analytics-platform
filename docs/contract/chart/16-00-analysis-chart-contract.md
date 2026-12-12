@@ -35,6 +35,8 @@ Primary candidate는 `../architecture/frontend-ui-ux.md`에 따라 Apache EChart
 
 `AnalysisChartFrame`의 그림 위에서 수정키 없는 휠은 가장 가까운 스크롤 컨테이너를 그대로 스크롤하고(프레임이 막지 않는다), Shift+휠이 확대이며 키보드·포인터 대안은 툴바 `확대`·`축소`·`왼쪽으로 이동`·`오른쪽으로 이동` 버튼이다. 이동은 현재 창 너비의 절반이며 양 끝에서 멈춘다. 축소는 창 너비를 두 배로 넓히고 전체 구간에서 멈춘다. 이 조작은 선택 구간·비교·시리즈 표시·주석 초안을 유지한다. `directRange`가 연결된 범주 선 차트는 플롯을 끌어 범위를 고르고 Shift+끌기로 확대 창을 이동한다. 범위 끝과 이동 손잡이는 방향키·Home·End를 받으며 Escape는 범위를 지운다. 놓을 때 날짜 범주에 맞춘다. 동작 줄이기는 움직임만 없애고 범위 값에는 영향을 주지 않는다.
 
+`directRange`의 끝 손잡이 막대는 플롯에 표시된 선택 구간의 양쪽 경계선 가운데에 맞춘다.
+
 **기준선과 기준 띠.** `AnalysisChartFrame.referenceMarks`와 직교 축을 쓰는 `AnalysisChart`의 `spec.referenceMarks`는 같은 `readonly ChartReferenceMark[]`를 받는다.
 
 - 선은 `{ type: 'line'; axis: 'x' | 'y'; value: number; label: string; kind?: 'spec' | 'target' | 'previous' | 'statistic' }`으로 선언한다. `kind`는 기준의 의미를 기록한다. 기존 라벨 배치와 토큰 색을 따르며 `tone`을 주면 상태 토큰 색을 쓴다. Pareto의 누적 목표선(기본 80%)에 별도 기준을 더할 수 있고, Pareto의 y 기준은 누적 비율 축(0–100)에 그린다.

@@ -22,6 +22,7 @@ type Drag = {
 
 const DRAG_DISTANCE = 4;
 const RAIL_HEIGHT = 24;
+const BAND_BORDER_WIDTH = 1;
 const DIRECTION = new Map([['ArrowLeft', -1], ['ArrowDown', -1], ['ArrowRight', 1], ['ArrowUp', 1]]);
 
 function geometryOf(chart: ECharts): Geometry | null {
@@ -67,6 +68,8 @@ export function ChartDirectRange({ chart, categories, value, brushing, onChange 
     if (!host || !overlay || brushing) return;
     const [before, after, band, rail, start, end, move] = Array.from(overlay.children) as HTMLElement[];
     if (!before || !after || !band || !rail || !start || !end || !move) return;
+    const startBar = start.firstElementChild as HTMLElement;
+    const endBar = end.firstElementChild as HTMLElement;
     let plot: Geometry | null = null;
     let drag: Drag | null = null;
     let visual: RangeIndices | null = null;
@@ -102,6 +105,10 @@ export function ChartDirectRange({ chart, categories, value, brushing, onChange 
       place(band!, lo, y, hi - lo, height);
       place(start!, lo, top, target, y - top);
       place(end!, hi - target, top, target, y - top);
+      // Keep the hit targets inside the band and center each bar over its one-pixel border.
+      const barOffset = Math.max(0, target - BAND_BORDER_WIDTH) / 2;
+      startBar.style.translate = `${-barOffset}px`;
+      endBar.style.translate = `${barOffset}px`;
       place(move!, lo + target, top, Math.max(RAIL_HEIGHT, hi - lo - 2 * target), y - top);
       for (const node of [before!, after!, band!]) node.hidden = !selected;
       start!.toggleAttribute('data-active', selected && from >= x - 1);
@@ -350,7 +357,7 @@ export function ChartDirectRange({ chart, categories, value, brushing, onChange 
 
   const area = 'absolute left-0 top-0';
   const handle = `${area} pointer-events-none flex cursor-ew-resize touch-none items-end justify-center focus-visible:outline focus-visible:outline-accent-primary data-[active]:pointer-events-auto`;
-  const marker = <span aria-hidden="true" className="pointer-events-none h-4 w-1 rounded-sm bg-accent-primary" />;
+  const marker = <span aria-hidden="true" hidden={!value} className="pointer-events-none h-4 w-1 shrink-0 rounded-sm bg-accent-primary" />;
   return host && createPortal(<div ref={layer} hidden={brushing} className="pointer-events-none absolute inset-0" onKeyDown={event => {
     if (event.key === 'Escape' && !event.defaultPrevented) key('band', event);
   }}>
@@ -359,9 +366,9 @@ export function ChartDirectRange({ chart, categories, value, brushing, onChange 
     <div hidden className={`${area} border-x border-accent-primary`} />
     <div data-chart-direct-range="" data-range-grip="sweep" className={`${area} pointer-events-auto cursor-crosshair touch-none`} />
     <button type="button" role="slider" data-range-grip="start" className={handle} aria-label={m('chartDirectStart')}
-      aria-valuemin={1} aria-valuemax={b + 1} aria-valuenow={a + 1} aria-valuetext={categories[a]} onKeyDown={event => key('start', event)}>{value && marker}</button>
+      aria-valuemin={1} aria-valuemax={b + 1} aria-valuenow={a + 1} aria-valuetext={categories[a]} onKeyDown={event => key('start', event)}>{marker}</button>
     <button type="button" role="slider" data-range-grip="end" className={handle} aria-label={m('chartDirectEnd')}
-      aria-valuemin={a + 1} aria-valuemax={categories.length} aria-valuenow={b + 1} aria-valuetext={categories[b]} onKeyDown={event => key('end', event)}>{value && marker}</button>
+      aria-valuemin={a + 1} aria-valuemax={categories.length} aria-valuenow={b + 1} aria-valuetext={categories[b]} onKeyDown={event => key('end', event)}>{marker}</button>
     <button type="button" role="slider" data-range-grip="band" tabIndex={value ? 0 : -1}
       className={`${area} pointer-events-none cursor-grab touch-none focus-visible:outline focus-visible:outline-accent-primary data-[active]:pointer-events-auto`}
       aria-label={m('chartDirectMove')} aria-valuemin={1} aria-valuemax={categories.length - (b - a)}

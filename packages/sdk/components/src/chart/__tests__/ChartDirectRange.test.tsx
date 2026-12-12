@@ -101,3 +101,27 @@ it('updates the band when an idle chart receives new categories and a new contro
   changeCategories(['26', '27', '28'], { from: '26', to: '27' });
   expect(start.hasAttribute('data-active')).toBe(true);
 });
+
+it.each([
+  ['plot edges', 160, 40, ['25', '26', '27', '28'], { from: '25', to: '28' }],
+  ['one interior category', 80, 20, ['25', '26', '27', '28'], { from: '26', to: '26' }],
+] as const)('centers the visible handles on the band lines at %s', (_, width, step, categories, value) => {
+  const { host, changeCategories, geometry, flush } = gesture();
+  geometry(width, step);
+  changeCategories([...categories], value);
+  flush();
+
+  const rail = host.querySelector<HTMLElement>('[data-chart-direct-range]')!;
+  const band = rail.previousElementSibling as HTMLElement;
+  const translateX = (node: HTMLElement) => parseFloat(node.style.translate) || 0;
+  const left = translateX(band);
+  const right = left + parseFloat(band.style.width);
+  for (const [grip, line] of [['start', left + 0.5], ['end', right - 0.5]] as const) {
+    const button = host.querySelector<HTMLButtonElement>(`[data-range-grip="${grip}"]`)!;
+    const bar = button.firstElementChild as HTMLElement;
+    expect(bar.hidden).toBe(false);
+    // The bar's flex position is centered in the hit target before its paint offset.
+    const barCenter = translateX(button) + parseFloat(button.style.width) / 2 + translateX(bar);
+    expect(barCenter).toBeCloseTo(line);
+  }
+});

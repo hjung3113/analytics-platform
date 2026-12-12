@@ -500,7 +500,10 @@ function useWorkspacePanels(owner: string, query: string, step: Step, {
     additionOverflows: (id: string) => overflows(planAdd(config, id, step)) };
 }
 
-function WorkspaceFocusDrawer({ focus, opens, onClose }: { focus: string; opens: number; onClose: () => void }) {
+function WorkspaceFocusDrawer({ focus, opens, moduleStep, onClose }: {
+  focus: string; opens: number; moduleStep: boolean; onClose: () => void;
+}) {
+  const m = useMessages(HW_TIME_RANGE_MESSAGES);
   // Use the linked table's root grain, with the equipment from the address as the only panel-level selection.
   const query = useHwTimeLevel({ ...drillParams(null, null), [MOTION_EQUIPMENT_KEY]: [focus] });
   const response = query.showingPrevious ? null : query.response;
@@ -509,7 +512,8 @@ function WorkspaceFocusDrawer({ focus, opens, onClose }: { focus: string; opens:
   let detail: TableRowDetail = { kind: 'query', query };
   if (data && row) detail = { kind: 'row', data, row };
   else if (data || response?.outcome === 'empty') detail = { kind: 'missing' };
-  return <TableRowDetailDrawer focus={focus} level={0} detail={detail} reveal={opens} onClose={onClose} />;
+  const subtitle = moduleStep && detail.kind === 'row' ? m('drawerPopulation') : undefined;
+  return <TableRowDetailDrawer focus={focus} level={0} detail={detail} subtitle={subtitle} reveal={opens} onClose={onClose} />;
 }
 
 export function AnalysisWorkspace() {
@@ -620,7 +624,8 @@ export function AnalysisWorkspace() {
         }} />}</MatrixSources></DetailOpenContext>
     </DrillLayout>
   </AnalysisSelectionInstances>
-    {focus !== null && <WorkspaceFocusDrawer key={JSON.stringify([workspaceOwner, focus])} focus={focus} opens={detailOpens} onClose={closeFocus} />}
+    {focus !== null && <WorkspaceFocusDrawer key={JSON.stringify([workspaceOwner, focus])} focus={focus} opens={detailOpens}
+      moduleStep={step === 4} onClose={closeFocus} />}
   </HwTimeFilterContext>;
 }
 /** Keep the hover subscription inside the chart assigned to the selection source. */

@@ -88,6 +88,37 @@ it('feeds restored Brush dates into the answers, keeps them in split and clears 
   expect(await list.findByText('2.67')).toBeTruthy();
 });
 
+it.each([
+  ['ko', 'PHOTO0103 상세 열기', '합성 데이터 · 조회 기간 전체'],
+  ['en', 'Open PHOTO0103 details', 'Synthetic data · full query period'],
+] as const)('labels equipment detail as full query period with a selected range in %s', async (lang, trigger, subtitle) => {
+  const storage = memoryStorage();
+  storage.setItem('platform:lang', lang);
+  vi.stubGlobal('localStorage', storage);
+  await renderOverview(moduleStep + '&trendRange=09-20/09-20', request => {
+    if (request.endpoint !== 'hwTime.levelRows') return respond(request);
+    return { ...answer(request), data: {
+      level: 0, series: [{ id: 'PM1', name: 'PM1', color: 'chart-1' }],
+      rows: [{ id: equipmentId, equipmentId, values: { PM1: 12.34 }, total: 12.34 }],
+      totals: { values: { PM1: 12.34 }, total: 12.34 }, limits: { maxRows: 120 },
+    } };
+  }, { showDetail: true });
+  const list = within(screen.getByRole('region', { name: 'panel motion-equipment' }));
+  expect(await list.findByText('3.00')).toBeTruthy();
+  fireEvent.click(await list.findByRole('button', { name: trigger }));
+
+  const drawer = within(await screen.findByRole('dialog', { name: /PHOTO0103/ }));
+  expect(await drawer.findByText(/^12\.34 /)).toBeTruthy();
+  expect(drawer.getByText(subtitle)).toBeTruthy();
+});
+
+it('keeps the row-detail subtitle when equipment detail has no data', async () => {
+  await renderOverview(moduleStep + '&trendRange=09-20/09-20&focus=PHOTO0103', respond, { showDetail: true });
+  const drawer = within(await screen.findByRole('dialog', { name: /PHOTO0103/ }));
+  expect(await drawer.findByText('이 단계에 없는 행입니다.')).toBeTruthy();
+  expect(drawer.getByText('행 상세 · 합성 데이터')).toBeTruthy();
+});
+
 it.each(['error', 'too_large'] as const)('keeps the workspace and trend in place for an answer query with outcome %s', async outcome => {
   await renderOverview(moduleStep, request => request.endpoint === 'hwTime.motionDays'
     ? { ...respond(request), data: null, outcome } : respond(request));
