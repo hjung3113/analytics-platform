@@ -1,16 +1,19 @@
 import type { useMessages } from '@ap/kernel';
+import { Button } from '@ap/ui';
 import type { COMPONENTS_MESSAGES } from '../messages';
 import type { AnalysisChartFrameProps, ChartSeries } from './AnalysisChartFrame';
 import type { BoundProjection } from './chartBounds';
 import { rowGroup, type ChartRowGroups } from './chartRowGroups';
-import { statusText, type ChartStatus } from './chartStatus';
+import { chartPointKey, statusText, type ChartStatus } from './chartStatus';
+import type { useFramePointSelection } from './useFramePoints';
+import { addsToSelection } from '../selectionGesture';
 import type { useCategoryVisibility } from './projectCategoryVisibility';
 import { itemAt } from '../itemAt';
 
 type TableProjection = ReturnType<typeof useCategoryVisibility>['table'];
 export function FrameTable({
   rows, titleId, rowGroups, xType, fmt, visible, columnName, totals, totalName, bounds, statusEnabled,
-  categoryValueMarks, rowLabels, categoryTableLabel, tableFormat, emptyLabels, format, missingText, statusParts, formatMark, m,
+  categoryValueMarks, rowLabels, categoryTableLabel, tableFormat, emptyLabels, format, missingText, statusParts, formatMark, m, pointSelection,
 }: {
   rows: readonly (readonly [string, readonly (number | string | null)[]])[];
   titleId: string;
@@ -33,6 +36,7 @@ export function FrameTable({
   statusParts: (x: string) => readonly { id: string; name: string; status: ChartStatus }[];
   formatMark: (value: number | undefined) => string;
   m: ReturnType<typeof useMessages<keyof typeof COMPONENTS_MESSAGES>>;
+  pointSelection?: Pick<ReturnType<typeof useFramePointSelection>, 'pointKeys' | 'selectedPointKeys' | 'choosePoint'>;
 }) {
   return <div className="mx-4 mb-2 max-h-56 overflow-auto rounded-md border border-border-subtle">
     <table aria-labelledby={titleId} className="t-body w-full tabular">
@@ -42,7 +46,17 @@ export function FrameTable({
       </tr></thead>
       <tbody>{rows.map(([x, values]) => <tr key={x} className="border-t border-border-subtle">
         <>{rowGroups && <td className="px-3 py-1">{rowGroup(rowGroups, x)}</td>}<td className="px-3 py-1">{xType === 'time' ? fmt(x) : categoryTableLabel(x)}</td></>
-        {values.map((v, i) => <td key={itemAt(visible, i).id} className="px-3 py-1 text-right">{typeof v === 'number' ? tableFormat(itemAt(visible, i))(v) : v ?? emptyLabels?.get(x) ?? '—'}</td>)}
+        {values.map((v, i) => {
+          const series = itemAt(visible, i);
+          const text = typeof v === 'number' ? tableFormat(series)(v) : v ?? emptyLabels?.get(x) ?? '—';
+          const point = { seriesId: series.id, x, value: typeof v === 'number' ? v : null };
+          const key = chartPointKey(point);
+          const selectable = pointSelection?.pointKeys.has(key);
+          return <td key={series.id} className="px-3 py-1 text-right">{selectable && pointSelection
+            ? <Button type="button" variant="ghost" size="toolbar" aria-label={`${xType === 'time' ? fmt(x) : categoryTableLabel(x)} · ${series.name}`}
+              aria-pressed={pointSelection.selectedPointKeys.includes(key)} onClick={event => pointSelection.choosePoint(point, { add: addsToSelection(event) })}>{text}</Button>
+            : text}</td>;
+        })}
         {totals && totals.size > 0 && <td className="px-3 py-1 text-right">{(() => { const t = totals.get(x); return t ? (t.partial ? `≥ ${format(t.value)} (${missingText(t.missing)})` : format(t.value)) : '—'; })()}</td>}
         {bounds && [bounds.at(x).lower, bounds.at(x).upper].map((value, index) => <td key={`bound-${index}`} className="px-3 py-1 text-right">{value === undefined ? '' : format(value)}</td>)}
         {statusEnabled && <td className="px-3 py-1">{statusParts(x).map(({ id, name, status }) => <div key={id}>{name}: {statusText(status)}</div>)}</td>}

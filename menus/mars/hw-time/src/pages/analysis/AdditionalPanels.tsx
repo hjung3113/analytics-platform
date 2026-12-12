@@ -53,9 +53,10 @@ export function MotionTablePanel({ moduleId, filter }: { moduleId: string; filte
   return <QueryView query={query}>{data => <MotionTable data={data} filter={filter} moduleId={moduleId} motionId={null}
     onMotion={motion => setPage({ drillMotion: motion, trend: null, focus: null })} />}</QueryView>;
 }
-export function RunQueryPanel({ kind, target, filter, verdict, date, equipmentSelectionInstanceId, markSelection }: {
+export function RunQueryPanel({ kind, target, filter, verdict, date, equipmentSelectionInstanceId, markSelection, trendSlot }: {
   kind: 'trend' | 'scatter'; target: string; filter: HwTimeFilter; verdict?: HtmStatus | null; date?: string | null; equipmentSelectionInstanceId?: string;
   markSelection?: AnalysisChartProps['markSelection'];
+  trendSlot?: string;
 }) {
   const { tx } = useI18n();
   const [moduleId, motionId] = target.split('/');
@@ -73,7 +74,7 @@ export function RunQueryPanel({ kind, target, filter, verdict, date, equipmentSe
   return <>{exclusion && <FilteredPanelNotice exclusions={exclusion} />}<div hidden={hidden} className={hidden ? 'hidden' : 'flex h-full min-h-0 flex-col'}>
     <QueryView fill query={query}>{(data, _response, { stale }) => <RunPanel key={`${target}/${query.completedAt}`} kind={kind} data={data} moduleId={moduleId!} motionId={motionId!} motions={checks.motions} date={kind === 'trend' ? date : undefined}
       analysisSelectionOutput={kind === 'trend' ? trendOutput : undefined} equipmentSelectionOutput={equipmentOutput} selectionDisabled={stale}
-      markSelection={markSelection} />}</QueryView>
+      markSelection={markSelection} trendAddress={trendSlot === undefined ? undefined : [trendSlot, target]} />}</QueryView>
   </div></>;
 }
 

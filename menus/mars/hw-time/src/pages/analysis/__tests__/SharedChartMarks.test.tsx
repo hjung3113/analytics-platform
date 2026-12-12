@@ -4,7 +4,7 @@ import { memoryStorage, testAdapter } from '@ap/kernel/testing';
 import { ANALYSIS_SELECTION_MAX_VALUES, I18nProvider, PlatformProvider, usePlatform } from '@ap/kernel';
 import { addressStateId, type AddressStateStore, type MenuQuery } from '@ap/contracts';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { hwTimeOverview, type HwTimeMatrix, type HwTimeRuns } from '../../../endpoints';
+import { hwTime, hwTimeOverview, type HwTimeMatrix, type HwTimeRuns } from '../../../endpoints';
 import { manifests } from '../../../index';
 import { answer, fixtureMatrix, openPanelPicker, registry, renderOverview, requests, session } from '../test-support';
 
@@ -51,6 +51,11 @@ const cases = [
   { panel: 'pareto', chart: 'hw-pareto', address: drill + '&pins=pareto', key: 'markPareto', brush: false },
 ];
 const params = () => new URLSearchParams(window.location.search);
+function copiedPage() {
+  const copied = params();
+  for (const key of ['view', 'v', 'scopeId', 'from', 'to', 'roomNames']) copied.delete(key);
+  return '&' + copied;
+}
 const summary = (panel: ReturnType<typeof within>) => panel.getByRole('region', { name: '선택 요약' });
 const table = async (panel: ReturnType<typeof within>) => {
   fireEvent.click(await panel.findByRole('button', { name: '표로 보기' }));
@@ -68,17 +73,137 @@ async function emit(panel: ReturnType<typeof within>, name: string, data: unknow
   act(() => canvas.handlers.get(image)?.get(name)?.(data));
 }
 
+it.each([
+  { panel: 'current', chart: 'hw-current', address: '' },
+  { panel: 'previous', chart: 'hw-previous', address: '&moduleType=PM' },
+  { panel: 'moduleMotions', chart: 'hw-module-motions', address: drill + '&pins=moduleMotions' },
+])('$panel restores its Frame point and local Brush from the copied address', async ({ panel, chart, address }) => {
+  let region = await mount(chart, panel, address);
+  const frame = JSON.parse(region.getByTestId(chart).textContent!) as { series: { id: string }[] };
+  await emit(region, 'click', { seriesId: frame.series[0]!.id, dataIndex: 0 });
+  expect(params().getAll('markFrame')).toHaveLength(1);
+  const pointAddress = copiedPage();
+  const pointSummary = pointText(region).textContent;
+  cleanup();
+  region = await mount(chart, panel, pointAddress);
+  expect(pointText(region).textContent).toBe(pointSummary);
+  await emit(region, 'brushEnd', { areas: [{ coordRange: [0, 1] }] });
+  const rangeSummary = summary(region).textContent;
+  expect(rangeSummary).toContain('선택 구간:');
+  const rangeAddress = copiedPage();
+  cleanup();
+  region = await mount(chart, panel, rangeAddress);
+  expect(summary(region).textContent).toBe(rangeSummary);
+  fireEvent.click(region.getByRole('button', { name: '초기화' }));
+  expect(params().has('markFrame')).toBe(false);
+});
+
+const pointText = (scope: ReturnType<typeof within>) => scope.getByText(/ · /, { selector: 'p[aria-live="polite"]:not([aria-atomic])' });
+
+it.each(['reset', 'remove'])('can %s an extra Module Motion chart reopened by its address mark alone', async action => {
+  const original = await mount('hw-module-motions', 'moduleMotions', drill + '&pins=moduleMotions');
+  const { series } = JSON.parse(original.getByTestId('hw-module-motions').textContent!) as { series: { id: string }[] };
+  await emit(original, 'click', { seriesId: series[0]!.id, dataIndex: 0 });
+  const mark = params().get('markFrame')!;
+  cleanup();
+  const reopened = await mount('hw-module-motions', 'moduleMotions', drill + '&' + new URLSearchParams([['markFrame', mark]]));
+  expect(pointText(reopened)).toBeTruthy();
+  fireEvent.click(reopened.getByRole('button', { name: action === 'reset' ? '초기화' : 'remove moduleMotions' }));
+  expect(params().has('markFrame')).toBe(false);
+  if (action === 'reset') expect(screen.getByRole('region', { name: 'panel moduleMotions' })).toBeTruthy();
+});
+
+const drawerEquipment = 'SYNTH001';
+function frameReply(request: MenuQuery) {
+  const response = respond(request);
+  if (request.endpoint === hwTimeOverview.runs.id) {
+    const data = response.data as HwTimeRuns;
+    return { ...response, data: { ...data, daily: [...data.daily, ...data.daily.map(row => ({ ...row, at: '2026-09-20T00:00:00' }))] } };
+  }
+  if (request.endpoint === hwTime.levelRows.id) return { ...response, data: {
+    level: 0, limits: { maxRows: 120 }, series: ['PM1', 'PM2'].map(id => ({ id, name: id, color: 'chart-blue' })),
+    rows: [{ id: drawerEquipment, equipmentId: drawerEquipment, values: { PM1: 2, PM2: 4 }, total: 6 }],
+    totals: { values: {}, total: null },
+  } };
+  if (request.endpoint === hwTime.trend.id) return { ...response, data: {
+    limits: { maxRows: 8 }, rows: [{ id: drawerEquipment, points: [{ at: date, value: 4 }, { at: '2026-09-20', value: 6 }] }],
+  } };
+  return response;
+}
+
+it.each([
+  { chart: 'hw-overview-runs-trend', published: true },
+  { chart: 'hw-overview-runs-trend-verdicts', published: false },
+  { chart: 'hw-time-table-drawer-stack', drawer: true, published: false },
+  { chart: 'hw-time-table-drawer-trend', drawer: true, published: false },
+])('$chart restores from a fresh mount without changing the equipment channel', async ({ chart, drawer, published }) => {
+  const address = drawer ? `&focus=${drawerEquipment}` : drill + '&trend=PM1/Chuck';
+  const open = async (search: string) => {
+    await renderOverview(search, frameReply, { realChart: chart, showDetail: true });
+    return within(await screen.findByRole('region', { name: chart }));
+  };
+  await renderOverview(address, frameReply, { realChart: chart, showDetail: true });
+  if (!drawer) fireEvent.click(await screen.findByRole('radio', { name: '겹쳐 보기' }));
+  const original = within(await screen.findByRole('region', { name: chart }));
+  const frame = JSON.parse(original.getByTestId(chart).textContent!) as { series: { id: string }[] };
+  await emit(original, 'click', { seriesId: frame.series[0]!.id, dataIndex: 0 });
+  expect(params().getAll('markFrame')).toHaveLength(1);
+  const selection = pointText(original).textContent;
+  const pointAddress = copiedPage();
+  expect(params().has('motionEquipment')).toBe(false);
+  cleanup();
+  const reopened = await open(pointAddress);
+  expect(pointText(reopened).textContent).toBe(selection);
+  await emit(reopened, 'brushEnd', { areas: [{ coordRange: [0, drawer && chart.endsWith('stack') ? 0 : 1] }] });
+  const range = summary(reopened).textContent;
+  expect(range).toContain('선택 구간:');
+  expect(params().getAll('markFrame')).toHaveLength(published ? 1 : 2);
+  expect(params().has('trendRange')).toBe(published);
+  const rangeAddress = copiedPage();
+  cleanup();
+  expect(summary(await open(rangeAddress)).textContent).toBe(range);
+});
+
+it('drops bounded Frame marks from Context and drill transitions and excludes them from saved views', async () => {
+  function Transitions() {
+    const { setGlobal, setPage } = usePlatform();
+    return <>
+      <button onClick={() => setGlobal({ from: '2026-09-20T09:00:00' })}>Change test Context</button>
+      <button onClick={() => setPage({ drillModule: 'PM1' })}>Change test drill</button>
+    </>;
+  }
+  const mark = JSON.stringify([JSON.stringify(['current']), 'point', JSON.stringify(['unknown-series', 'SYNTH001'])]);
+  const address = '&moduleType=PM&drillMotion=Chuck&' + new URLSearchParams([['markFrame', mark]]);
+  for (const change of ['Change test Context', 'Change test drill']) {
+    await renderOverview(address, respond, { children: <Transitions />, realChart: 'hw-current' });
+    const frame = within(screen.getByRole('region', { name: 'hw-current' }));
+    expect(frame.queryByText(/ · /, { selector: 'p[aria-live="polite"]:not([aria-atomic])' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: change }));
+    expect(params().has('markFrame')).toBe(false);
+    cleanup();
+  }
+  const excessive = new URLSearchParams(Array.from({ length: ANALYSIS_SELECTION_MAX_VALUES + 1 }, (_, index) =>
+    ['markFrame', JSON.stringify([JSON.stringify(['current']), 'point', JSON.stringify(['unknown-series', `SYNTH${index}`])])]));
+  await renderOverview('&' + excessive, respond, { realChart: 'hw-current' });
+  expect(screen.getByText(/최대 50개까지 선택/)).toBeTruthy();
+  expect(manifests[0]?.savedViewSupport?.pageKeys).not.toContain('markFrame');
+  expect(manifests[0]?.savedViewResetKeys).toContain('markFrame');
+});
+
 function markDrawing() {
   type MarkStyle = { borderWidth?: number; shadowBlur?: number };
-  const options = canvas.options as { series?: { data?: { itemStyle?: MarkStyle }[] }[] }[];
-  return options.slice().reverse().find(option => option.series?.[0]?.data?.length)?.series?.[0]?.data
-    ?.map(mark => [mark.itemStyle?.borderWidth, mark.itemStyle?.shadowBlur]);
+  const options = canvas.options as { series?: { id?: string; data?: { itemStyle?: MarkStyle }[] }[] }[];
+  const series = options.slice().reverse().find(option => option.series?.[0]?.data?.length)?.series;
+  return {
+    marks: series?.[0]?.data?.map(mark => [mark.itemStyle?.borderWidth, mark.itemStyle?.shadowBlur]),
+    heatmapRing: series?.find(item => item.id === '__selectionOutline')?.data,
+  };
 }
 
 it.each(cases)('$panel table selection restores its checkbox and exact summary from a fresh address', async item => {
   const panel = await mount(item.chart, item.panel, item.address);
   await panel.findByRole('img');
-  await waitFor(() => expect(markDrawing()?.length).toBeGreaterThan(0));
+  await waitFor(() => expect(markDrawing().marks?.length).toBeGreaterThan(0));
   const unselectedDrawing = markDrawing();
   const checkboxes = (await table(panel)).getAllByRole('checkbox');
   fireEvent.click(checkboxes[item.point ?? 0]!);

@@ -119,7 +119,7 @@ export function useFramePointActivation(
 
 export function useFramePointSelection(
   { pointEntries, priorResult, plotPointControls, compactChrome, pointOwner, chartId, xType,
-    activeCategory, setOutput, urlSet, selectSet, pointActions, hasPointActions }: {
+    activeCategory, setOutput, urlSet, selectSet, pointActions, hasPointActions, markSelection }: {
     pointEntries: FramePointEntry[];
     priorResult: boolean;
     plotPointControls: boolean;
@@ -133,6 +133,7 @@ export function useFramePointSelection(
     selectSet: ReturnType<typeof useFrameSelectionOutput>['selectSet'];
     pointActions: AnalysisChartFrameProps['pointActions'];
     hasPointActions: boolean;
+    markSelection: AnalysisChartFrameProps['markSelection'];
   },
 ) {
   const pointIdentity = JSON.stringify([chartId, xType]);
@@ -173,19 +174,24 @@ export function useFramePointSelection(
     setPicker(previous => key === previous.key ? previous : { ...previous, key });
   }, []);
   const selectedPointKeys = useMemo(() => {
+    if (markSelection?.pointKeys !== undefined) {
+      return !priorResult && markSelection.pointKeys.every(key => pointKeys.has(key)) ? markSelection.pointKeys : NO_POINT_KEYS;
+    }
     if (!setOutput) return localPointKeys;
     const values = new Set(urlSet?.values);
     return pointEntries.filter(({ point }) => values.has(point.x)).map(({ key }) => key);
-  }, [setOutput, urlSet, pointEntries, localPointKeys]);
+  }, [setOutput, urlSet, pointEntries, localPointKeys, markSelection?.pointKeys, pointKeys, priorResult]);
   const chosenPoints = useMemo(() => {
-    if (setOutput || !selectedPointKeys.length) return [];
+    if ((setOutput && markSelection?.pointKeys === undefined) || !selectedPointKeys.length) return [];
     const chosen = new Set(selectedPointKeys);
     return pointEntries.filter(entry => chosen.has(entry.key));
-  }, [pointEntries, selectedPointKeys, setOutput]);
-  const selectedPoint = pickedPoint?.point ?? points[0];
+  }, [pointEntries, selectedPointKeys, setOutput, markSelection?.pointKeys]);
+  const restoredPoint = markSelection?.pointKeys === undefined ? undefined : chosenPoints[0]?.point;
+  const selectedPoint = pickedPoint?.point ?? restoredPoint ?? points[0];
   const choosePoint = useCallback((point: ChartPoint, { add }: { add: boolean }) => {
     const key = chartPointKey(point);
     setSelectedPointKey(key);
+    let published = false;
     if (selectSet) {
       const previous = urlSet?.values ?? [];
       let values = [point.x];
@@ -194,14 +200,24 @@ export function useFramePointSelection(
         else if (previous.length >= ANALYSIS_SELECTION_MAX_VALUES) return;
         else values = [...previous, point.x];
       }
-      selectSet(values.length ? { shape: 'set', values } : null);
+      published = selectSet(values.length ? { shape: 'set', values } : null);
+    }
+    if (markSelection) {
+      let next = [key];
+      if (add) next = selectedPointKeys.includes(key) ? selectedPointKeys.filter(value => value !== key) : [...selectedPointKeys, key];
+      if (selectSet && add && urlSet?.values.includes(point.x)) {
+        const removed = new Set(pointEntries.filter(entry => entry.point.x === point.x).map(entry => entry.key));
+        next = selectedPointKeys.filter(value => !removed.has(value));
+      }
+      markSelection.onChange({ pointKeys: next }, { replace: published });
       return;
     }
+    if (selectSet) return;
     setSelectedPointKeys(previous => {
       if (add) return previous.includes(key) ? previous : [...previous, key];
       return previous.length === 1 && previous[0] === key ? previous : [key];
     });
-  }, [setSelectedPointKey, setSelectedPointKeys, selectSet, urlSet]);
+  }, [setSelectedPointKey, setSelectedPointKeys, selectSet, urlSet, markSelection, selectedPointKeys, pointEntries]);
   const actionsFor = useCallback((point: ChartPoint): readonly ChartPointAction[] => (typeof pointActions === 'function' ? pointActions(point) : pointActions ?? []), [pointActions]);
   const selectedActions = useMemo(() => (selectedPoint ? actionsFor(selectedPoint) : []), [selectedPoint, actionsFor]);
   const noActions = hasPointActions && selectedActions.length === 0;

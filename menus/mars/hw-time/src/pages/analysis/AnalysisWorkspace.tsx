@@ -4,7 +4,7 @@ import { isAnswered, panelOutputRef, readChartPanel, PANEL_INSTANCE_INPUTS_MAX, 
 import { ANALYSIS_SELECTION_MAX_VALUES, analysisSelectionParam, holdsSelection, namesInstance, AnalysisSelectionInstances, formatText, HeldAnalysisSelections, parseAnalysisSelection, useAnalysisSelectionInputs, useAnalysisSelectionOutput, useAnalysisSelectionReader, useI18n, useMenuQuery, useMessages, usePlatform, useQueryContext, useSavedViewPanels, type AnalysisSelectionChip, type MenuQueryState, type MenuPlatform, type Text } from '@ap/kernel';
 import {
   AnalysisChart, AnalysisChartFrame, DrillLayout, LegendTree, LoadingBlock, PageKeyWarning, PanelAddMenu, PanelOptions, PanelSettingsDrawer, type PanelSettingsSection, PanelWorkspace, QueryView, StateMessage,
-  getAnalysisSelectionFilterBadge, resolveAnalysisSelectionFilter, usePanelOptions, usePinnedPanels, type AnalysisChartProps, type ChartPoint, type ChartPointAction, type LegendTreeNode, type NextAnalysisRows, type PanelOption, type PanelOptionValues, type PanelWorkspacePanel, type PanelWorkspaceProps,
+  getAnalysisSelectionFilterBadge, resolveAnalysisSelectionFilter, usePanelOptions, usePinnedPanels, type AnalysisChartFrameProps, type AnalysisChartProps, type ChartPoint, type ChartPointAction, type LegendTreeNode, type NextAnalysisRows, type PanelOption, type PanelOptionValues, type PanelWorkspacePanel, type PanelWorkspaceProps,
 } from '@ap/components';
 import { HW_TIME_EQUIPMENT_ID_PATTERN, HW_TIME_MAX_ROWS, HW_TIME_UNIT, MOTION_EQUIPMENT_KEY, hwTime, hwTimeOverview, validPanelDate, verdictCodec, type HtmStatus, type HwTimeMatrix, type HwTimeMatrixParams, type HwTimePanelParams, type HwTimeTableParams, type HwTimeTableRow } from '../../endpoints';
 import { HW_TIME_MESSAGES, HW_TIME_NEW_PANEL_MESSAGES as N, HW_TIME_OVERVIEW_MESSAGES, HW_TIME_PANEL_MESSAGES as P, HW_TIME_STEPPED_MESSAGES as S, HW_TIME_WORKSPACE_MESSAGES } from '../../messages';
@@ -13,7 +13,8 @@ import { formatSeconds } from '../../shared/format';
 import { useHwTimeLevel } from '../../shared/data';
 import { htmEmphasisStatus, htmStatusView } from '../../shared/htm';
 import { DAY_BASIS_ID, HW_TIME_DRILL, MOTION_BASIS_KEY } from '../../shared/historySummary';
-import { CHART_MARK_KEYS, CHART_MARK_PAGE_KEYS } from '../../shared/chartMarkKeys';
+import { CHART_MARK_KEYS, FRAME_MARK_KEY } from '../../shared/chartMarkKeys';
+import { frameMarksOverLimit, frameTarget, hasFrameMarks, useFrameMarks, withoutFrameMarks } from '../../shared/useFrameMarks';
 import { equipmentDaysDisplay, useHwTimeFilterKeys, type HwTimeFilter } from '../../shared/useHwTimeFilter';
 import { HwTimeFilterContext } from '../../shared/HwTimeFilterContext';
 import { isHierarchyId, isHwTimeHierarchy, modulesForMotion, NO_TYPES, typeForTrend } from '../../shared/hierarchy';
@@ -130,6 +131,8 @@ type BarsProps = {
   previous?: boolean; allMotions?: boolean;
   analysisSelectionOutput?: { panelId: string; key: string; instanceId?: string } | null;
   highlightedValues?: readonly string[];
+  markTarget?: string;
+  retainMarkedPanel?: () => void;
 };
 const noHighlightedEquipment: readonly string[] = [];
 /** The localized drill title of a slot; `dayBasis` names the step-3 «일별» heatmap (its catalogue name) instead of the Motion bars (#3046). */
@@ -157,6 +160,7 @@ function Bars(props: BarsProps) {
 }
 
 type BarsChartProps = Omit<BarsProps, 'queries'> & {
+  markSelection?: AnalysisChartFrameProps['markSelection'];
   matrices: Record<string, HwTimeMatrix | undefined>;
   /** The address's active row: the chart highlights and reveals it. */
   row: string | null;
@@ -173,18 +177,19 @@ function useMatrices(queries: MatrixQueries) {
 }
 
 /** Reads the address values the chart draws and hands the chart stable inputs, so a table sort or page change leaves it unrendered (#3641). */
-function BarsContent({ queries, depth, typeId, motionId, moduleId, filter, values, onOpenTrend, previous = false, allMotions = false, analysisSelectionOutput, highlightedValues }: BarsProps) {
+function BarsContent({ queries, depth, typeId, motionId, moduleId, filter, values, onOpenTrend, previous = false, allMotions = false, analysisSelectionOutput, highlightedValues, markTarget, retainMarkedPanel }: BarsProps) {
   const { pageParam, setPage } = usePlatform();
   const matrices = useMatrices(queries);
   const row = pageParam('row');
   const verdict = verdictCodec.decode(pageParam('verdict') ?? '');
   const revealTrend = useStableCallback(onOpenTrend);
   const write = useStableCallback(setPage);
+  const markSelection = useFrameMarks(markTarget ?? frameTarget(previous ? 'previous' : 'current'), retainMarkedPanel);
   return <BarsChart depth={depth} typeId={typeId} motionId={motionId} moduleId={moduleId} filter={filter} values={values} onOpenTrend={revealTrend} setPage={write}
-    previous={previous} allMotions={allMotions} analysisSelectionOutput={analysisSelectionOutput} highlightedValues={highlightedValues} matrices={matrices} row={row} verdict={verdict} />;
+    previous={previous} allMotions={allMotions} analysisSelectionOutput={analysisSelectionOutput} highlightedValues={highlightedValues} matrices={matrices} row={row} verdict={verdict} markSelection={markSelection} />;
 }
 
-const BarsChart = memo(function BarsChart({ depth, matrices, typeId, motionId, moduleId, filter, values, onOpenTrend: revealTrend, previous = false, allMotions = false, analysisSelectionOutput, highlightedValues, row, verdict, setPage }: BarsChartProps) {
+const BarsChart = memo(function BarsChart({ depth, matrices, typeId, motionId, moduleId, filter, values, onOpenTrend: revealTrend, previous = false, allMotions = false, analysisSelectionOutput, highlightedValues, row, verdict, setPage, markSelection }: BarsChartProps) {
   const m = useMessages(S);
   const overview = useMessages(HW_TIME_OVERVIEW_MESSAGES);
   const { lang } = useI18n();
@@ -261,7 +266,7 @@ const BarsChart = memo(function BarsChart({ depth, matrices, typeId, motionId, m
   } : undefined;
   return <div className="flex h-full min-h-0 flex-col">
     <AnalysisChartFrame chartId={chartId} title={title[lang]} summary="quiet" tooltipMode="item"
-      highlightedValues={highlightedValues} analysisSelectionOutput={analysisSelectionOutput}
+      highlightedValues={highlightedValues} analysisSelectionOutput={analysisSelectionOutput} markSelection={markSelection}
       nextAnalysis={analysisSelectionOutput !== undefined || !!nextAnalysisPointDrill} nextAnalysisPointDrill={nextAnalysisPointDrill} nextAnalysisRows={sourceRows}
       series={shaped.series} unit={HW_TIME_UNIT[lang]} valueFormat={value => formatSeconds(value, lang)} description={<>{overview('synthetic')}<br />{scaleText}</>}
       legend={legend} visibleSeriesIds={shaped.visibleSeriesIds} onVisibleSeriesChange={legend ? onVisibleSeriesChange : undefined}
@@ -515,8 +520,8 @@ function WorkspaceFocusDrawer({ focus, opens, onClose }: { focus: string; opens:
 
 function readChartMarks(read: MenuPlatform['pageParams']) {
   const marks = new Map<string, readonly string[]>();
-  let overLimit = false;
-  for (const key of CHART_MARK_PAGE_KEYS) {
+  let overLimit = frameMarksOverLimit(read(FRAME_MARK_KEY));
+  for (const key of Object.values(CHART_MARK_KEYS)) {
     const raw = read(key);
     if (raw.length === 0) continue;
     const decoded = parseAnalysisSelection('set', raw);
@@ -883,8 +888,9 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
   // A shared highlight can reopen its known catalog chart. Custom definitions and other panel inputs are untouched.
   const addressPanels = catalog.flatMap(item => {
     const key = catalogMarkKey(item.id);
-    return key && marks.has(key) && item.id !== dayPanel?.id
-      && !placedPanels.some(panel => panel.item?.id === item.id || panel.id === item.id)
+    const categorical = key && marks.has(key) && item.id !== dayPanel?.id && !placedPanels.some(panel => panel.item?.id === item.id);
+    const frame = item.id === 'moduleMotions' && hasFrameMarks(pageParams(FRAME_MARK_KEY), frameTarget(item.id));
+    return (categorical || frame) && !placedPanels.some(panel => panel.id === item.id)
       ? [{ id: item.id, item, instance: undefined, heldFrom: undefined }] : [];
   });
   const extraPanels = [...placedPanels, ...addressPanels];
@@ -1020,12 +1026,18 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
       const retainPanel = fromAddress && item ? () => { savedPanels.add(item.id); } : undefined;
       const markSelection = markKey ? marksFor(markKey, retainPanel) : undefined;
       const onRemove = instance || fromAddress ? () => {
+        const frameTargetId = item?.id === 'moduleMotions' ? frameTarget(id) : undefined;
+        const frameMarks = pageParams(FRAME_MARK_KEY);
+        const removeFrameMarks = frameTargetId && hasFrameMarks(frameMarks, frameTargetId);
+        const markPatch = {
+          ...(markKey ? { [markKey]: null } : {}),
+          ...(removeFrameMarks ? { [FRAME_MARK_KEY]: withoutFrameMarks(frameMarks, frameTargetId) } : {}),
+        };
         if (!instance) {
-          if (markKey) setPage({ [markKey]: null });
+          if (markKey || removeFrameMarks) setPage(markPatch);
           return;
         }
         savedPanels.remove(instance.id);
-        const markPatch = markKey ? { [markKey]: null } : {};
         if (item?.id === 'table') {
           const remaining = extraPanels.filter(extra => extra.item?.id === 'table' && extra.id !== id);
           // Keep the pin when a remaining table satisfies it. Otherwise the pin would open a replacement.
@@ -1042,7 +1054,7 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
           }
           pins.unpin(item.id);
         }
-        if (markKey) setPage(markPatch);
+        if (markKey || removeFrameMarks) setPage(markPatch);
       } : undefined;
       if (instance?.source.kind === 'chart') {
         const { config } = instance.source;
@@ -1080,7 +1092,7 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
           case 'trend': {
             const display = projectDisplayInputs(panelDeclarations.trend, panelContext);
             return trendTarget ? <RunQueryPanel kind={panel} target={trendTarget} filter={filter} date={display.date}
-              equipmentSelectionInstanceId={step === 4 ? id : undefined} /> : <PanelNotice title={tx(P.noTarget)} />;
+              trendSlot={id} equipmentSelectionInstanceId={step === 4 ? id : undefined} /> : <PanelNotice title={tx(P.noTarget)} />;
           }
           case 'scatter': {
             const input = projectQueryInputs(panelDeclarations.scatter, panelContext);
@@ -1094,7 +1106,8 @@ function WorkspacePanels(props: Omit<BarsProps, 'depth' | 'previous' | 'allMotio
           case 'moduleMotions': {
             const input = projectQueryInputs(panelDeclarations.moduleMotions, panelContext);
             const display = projectDisplayInputs(panelDeclarations.moduleMotions, panelContext);
-            return <SelectionSourceBars {...barInputs} typeId={input.moduleType} moduleId={display.drillModule} depth={4} allMotions instanceId={sourceSlot === id ? sourceId : undefined} />;
+            return <SelectionSourceBars {...barInputs} typeId={input.moduleType} moduleId={display.drillModule} depth={4} allMotions
+              markTarget={frameTarget(id)} retainMarkedPanel={retainPanel} instanceId={sourceSlot === id ? sourceId : undefined} />;
           }
           case 'table': {
             if (heldTable) return <HeldTablePanel instance={heldTable} instances={savedInstances} local={secondTable} source={tableSource} />;

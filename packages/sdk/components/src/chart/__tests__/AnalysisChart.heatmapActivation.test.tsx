@@ -11,6 +11,21 @@ afterEach(cleanup);
 const heat: HeatmapSpec = { kind: 'heatmap', xLabels: ['X', 'empty'], yLabels: ['Y'], cells: [{ x: 'X', y: 'Y', value: 0, status: { tone: 'danger', label: 'High' } }] };
 const gesture = (name: 'click' | 'dblclick', params = { componentType: 'series', seriesIndex: 0, dataIndex: 0 }) => act(() => plot.onEvents?.[name]?.(params, {} as never));
 
+it('draws the selected heatmap outline as a pixel rectangle above the status rings', async () => {
+  mount(heat);
+  await screen.findByRole('img');
+  gesture('click');
+  type Ring = { id: string; type: string; z: number; silent: boolean; renderItem: (params: unknown, api: {
+    value: (dimension: number) => number; coord: () => number[];
+  }) => unknown };
+  const series = (plot.option as { series: Ring[] }).series;
+  const ring = series.find(item => item.id === '__selectionOutline');
+  expect(ring).toMatchObject({ type: 'custom', silent: true });
+  expect(ring!.z).toBeGreaterThan(series.find(item => item.id === '__statusOutline')!.z);
+  expect(ring!.renderItem(null, { value: () => 0, coord: () => [100, 50] }))
+    .toMatchObject({ type: 'rect', style: { fill: 'none', lineWidth: 1.5 } });
+});
+
 it('activates on click while keeping selection and Details separate', async () => {
   const onActivate = vi.fn(); const onCellClick = vi.fn();
   mount({ ...heat, cellActivation: { on: 'click', onActivate }, onCellClick });

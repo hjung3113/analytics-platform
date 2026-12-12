@@ -3,7 +3,7 @@ import { JudgementSummary } from '../JudgementSummary';
 import { HW_TIME_MESSAGES } from '../../messages';
 import { useCallback, useMemo } from 'react';
 import { useI18n } from '@ap/kernel';
-import { AnalysisChartFrame, orderRows, type ChartPoint } from '@ap/components';
+import { AnalysisChartFrame, orderRows, type AnalysisChartFrameProps, type ChartPoint } from '@ap/components';
 import type { ThemeColorToken } from '@ap/ui/theme';
 import { HW_TIME_UNIT, type HwTimeBlock, type HwTimeRow } from '../../endpoints';
 import { formatSeconds, missingText, rowIdLabel } from '../format';
@@ -15,6 +15,7 @@ export type StackPanelProps = {
   chartId: string;
   title: string;
   block: HwTimeBlock;
+  markSelection?: AnalysisChartFrameProps['markSelection'];
   /** Series ids shown (controlled by the caller's legend). */
   visibleSeriesIds: readonly string[];
   onVisibleSeriesChange?: (ids: string[]) => void;
@@ -59,7 +60,7 @@ export function sortRows(rows: readonly HwTimeRow[], sort: StackSort): HwTimeRow
 }
 
 /** Stacked horizontal bars over one block. Free of layout: the caller sizes the container and owns the query. */
-export function StackPanel({ showJudgement, chartId, title, block, visibleSeriesIds, onVisibleSeriesChange, sort = null, startAlign, minMax, rowPitch = DEFAULT_ROW_PITCH, activeRowId, onActiveRowChange, revealActive, fillMin = DETAIL_FILL_MIN, onActivate, rowActions }: StackPanelProps) {
+export function StackPanel({ showJudgement, chartId, title, block, visibleSeriesIds, onVisibleSeriesChange, sort = null, startAlign, minMax, rowPitch = DEFAULT_ROW_PITCH, activeRowId, onActiveRowChange, revealActive, fillMin = DETAIL_FILL_MIN, onActivate, rowActions, markSelection }: StackPanelProps) {
   const m = useMessages(HW_TIME_MESSAGES);
   const { lang } = useI18n();
   const rows = useMemo(() => sortRows(block.rows, sort), [block.rows, sort]);
@@ -76,7 +77,7 @@ export function StackPanel({ showJudgement, chartId, title, block, visibleSeries
   const rowOf = (point: ChartPoint) => byLabel.get(point.x);
   const isPointSelectable = useCallback((point: ChartPoint) => byLabel.has(point.x), [byLabel]);
   return <div className="flex min-h-0 flex-1 flex-col gap-1">
-    <AnalysisChartFrame emphasisFocus="none"
+    <AnalysisChartFrame emphasisFocus="none" markSelection={markSelection}
       chartId={chartId} title={title} description={unmeasuredNote} xType="category" orientation="horizontal" stacked size="fill" fillMin={fillMin}
       horizontal={{
         rowPitch: rowPitch ?? undefined,

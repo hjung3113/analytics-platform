@@ -30,6 +30,42 @@ afterEach(cleanup);
 const A: ChartSeries = { id: 'a', name: 'A', color: 'chart-blue', kind: 'bar', points: [['a', 1], ['b', 2], ['c', 3]] };
 const B: ChartSeries = { id: 'b', name: 'B', color: 'chart-series-3', kind: 'bar', points: [['a', 1], ['c', 3]] };
 
+it('restores an exact series point and writes point picks and reset through the binding', async () => {
+  window.history.replaceState(null, '', '/?v=1&scopeId=MEM');
+  const onChange = vi.fn();
+  const pointKey = JSON.stringify(['b', 'a']);
+  const props = { series: [A, B], xType: 'category', markSelection: { pointKeys: [pointKey], onChange } } satisfies Partial<AnalysisChartFrameProps>;
+  const view = render(tree(props));
+  await screen.findByRole('img');
+  expect(screen.getByText('a · B · 1 s')).toBeInTheDocument();
+  expect(screen.queryByText('a · A · 1 s')).toBeNull();
+  expect(dataOf('b')[0]).toMatchObject({ itemStyle: { borderWidth: 1.5 } });
+  expect(dataOf('a')[0]).toBe(1);
+  act(() => plot.onEvents?.click?.({ seriesId: 'a', dataIndex: 0 }, {} as never));
+  expect(onChange).toHaveBeenLastCalledWith({ pointKeys: [JSON.stringify(['a', 'a'])] }, { replace: false });
+  fireEvent.click(screen.getByRole('button', { name: / 더보기$/ }));
+  fireEvent.click(await screen.findByRole('button', { name: /표로 보기/ }));
+  fireEvent.click(screen.getByRole('button', { name: 'c · A' }));
+  expect(onChange).toHaveBeenLastCalledWith({ pointKeys: [JSON.stringify(['a', 'c'])] }, { replace: false });
+  fireEvent.click(screen.getByRole('button', { name: '초기화' }));
+  expect(onChange).toHaveBeenLastCalledWith({ pointKeys: [], range: null }, { replace: false });
+  view.rerender(tree({ ...props, series: [A] }));
+  expect(screen.queryByText('a · B · 1 s')).toBeNull();
+});
+
+it('restores a local range, writes Brush, and ignores absent endpoints', async () => {
+  window.history.replaceState(null, '', '/?v=1&scopeId=MEM');
+  const onChange = vi.fn();
+  const props = { series: [A], xType: 'category', markSelection: { range: { from: 'a', to: 'c' }, onChange } } satisfies Partial<AnalysisChartFrameProps>;
+  const view = render(tree(props));
+  await screen.findByRole('img');
+  expect(summary()).toHaveTextContent('선택 구간: a – c');
+  brush([1, 2]);
+  expect(onChange).toHaveBeenLastCalledWith({ range: { from: 'b', to: 'c' } });
+  view.rerender(tree({ ...props, series: [{ ...A, points: [['a', 1], ['b', 2]] }] }));
+  expect(screen.queryByText(/선택 구간: a/)).toBeNull();
+});
+
 it('outlines matching values across series and clears the emphasis without selecting them', async () => {
   window.history.replaceState(null, '', '/?v=1&scopeId=MEM');
   const props = { series: [A, B], xType: 'category', orientation: 'horizontal' } satisfies Partial<AnalysisChartFrameProps>;
