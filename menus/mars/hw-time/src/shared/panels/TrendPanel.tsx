@@ -3,7 +3,7 @@ import { HW_TIME_MESSAGES } from '../../messages';
 import { LineChart } from 'lucide-react';
 import { useMemo } from 'react';
 import { useI18n, usePlatform, type QueryState } from '@ap/kernel';
-import { AnalysisChartFrame, QueryView, StateMessage } from '@ap/components';
+import { AnalysisChartFrame, QueryView, StateMessage, type AnalysisChartFrameProps } from '@ap/components';
 import { Button } from '@ap/ui';
 import type { ThemeColorToken } from '@ap/ui/theme';
 import { HW_TIME_UNIT, type HwTimeTrendData } from '../../endpoints';
@@ -22,13 +22,14 @@ export type TrendPanelProps = {
   description?: string;
   /** The least plot height, px; the Frame raises anything below 160 to 160. Default 160. */
   fillMin?: number;
+  markSelection?: AnalysisChartFrameProps['markSelection'];
 };
 
 /** The least trend plot height (the Frame's own floor): a short trend section fits with two rows open at 1280×800. */
 const TREND_FILL_MIN = 160;
 
 /** Daily line per row. No rows → an instruction, not a query. Free of layout. */
-export function TrendPanel({ chartId, title, rowIds, query, level, description, fillMin = TREND_FILL_MIN }: TrendPanelProps) {
+export function TrendPanel({ chartId, title, rowIds, query, level, description, fillMin = TREND_FILL_MIN, markSelection }: TrendPanelProps) {
   const m = useMessages(HW_TIME_MESSAGES);
   const { setPage } = usePlatform();
   const response = query.response;
@@ -43,11 +44,11 @@ export function TrendPanel({ chartId, title, rowIds, query, level, description, 
       {missing.map(id => <div key={id} className="flex items-center gap-2"><span>{rowIdLabel(id)}</span><Button variant="secondary" size="sm" aria-label={m('trendPanelRemoveRowFromTrend', { row: rowIdLabel(id) })} onClick={() => setPage({ trend: rowIds.filter(row => row !== id).join(',') || null })}>{m('trendPanelRemove')}</Button></div>)}
     </div>}
     <QueryView query={query} widgetName={title} hideWidgetName skeletonRows={3} fill>
-    {data => <TrendChart chartId={chartId} title={title} description={description} data={data} fillMin={fillMin} />}
+    {data => <TrendChart chartId={chartId} title={title} description={description} data={data} fillMin={fillMin} markSelection={markSelection} />}
   </QueryView></div>;
 }
 
-function TrendChart({ chartId, title, description, data, fillMin }: { chartId: string; title: string; description?: string; data: HwTimeTrendData; fillMin: number }) {
+function TrendChart({ chartId, title, description, data, fillMin, markSelection }: { chartId: string; title: string; description?: string; data: HwTimeTrendData; fillMin: number; markSelection?: AnalysisChartFrameProps['markSelection'] }) {
   const { lang } = useI18n();
   const series = useMemo(() => data.rows.map((row, index) => ({
     id: row.id, name: rowIdLabel(row.id), color: TREND_COLORS[index % TREND_COLORS.length]!, kind: 'line' as const,
@@ -55,6 +56,6 @@ function TrendChart({ chartId, title, description, data, fillMin }: { chartId: s
   })), [data.rows]);
   return <div className="flex flex-1 flex-col">
     <AnalysisChartFrame emphasisFocus="none" chartId={chartId} title={title} description={description} xType="category" size="fill" fillMin={fillMin} series={series}
-      unit={HW_TIME_UNIT[lang]} valueFormat={value => formatSeconds(value, lang)} canApplyRange={false} />
+      unit={HW_TIME_UNIT[lang]} valueFormat={value => formatSeconds(value, lang)} canApplyRange={false} markSelection={markSelection} />
   </div>;
 }

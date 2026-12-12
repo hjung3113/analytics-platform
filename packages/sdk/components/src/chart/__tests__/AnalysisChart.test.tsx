@@ -141,7 +141,7 @@ describe('AnalysisChart donut', () => {
   });
 });
 
-type CapturedOption = { series: { type: string; emphasis: { focus: string }; data: { value: unknown; name?: string; itemStyle: { color: string; borderColor: string; borderWidth: number; borderType?: string } }[] }[]; brush: { inBrush: object; outOfBrush: object }; tooltip: { formatter: (params: { dataIndex: number }) => string } };
+type CapturedOption = { series: { id?: string; type: string; emphasis: { focus: string }; data: { value: unknown; name?: string; itemStyle: { color: string; borderColor: string; borderWidth: number; borderType?: string } }[] }[]; brush: { inBrush: object; outOfBrush: object }; tooltip: { formatter: (params: { dataIndex: number }) => string } };
 const option = () => plot.option as CapturedOption;
 const clickPlot = (index: number) => act(() => plot.onEvents?.click?.({ componentType: 'series', dataIndex: index }, {} as never));
 const brushPlot = (indices: number[]) => act(() => plot.onEvents?.brushselected?.({ batch: [{ selected: [{ seriesIndex: 0, dataIndex: indices }] }] }, {} as never));
@@ -168,7 +168,8 @@ it('uses dashed unknown markers and outline selection without changing ramp colo
   brushPlot([0, 1]);
   act(() => plot.onEvents?.brushEnd?.({}, {} as never));
   expect(selection()).toHaveTextContent('2칸 선택');
-  expect(itemAt(itemAt(option().series, 0)?.data, 0).itemStyle).toMatchObject({ color, borderColor: readColorToken('chart-selection-outline'), borderWidth: 1.5 });
+  expect(itemAt(itemAt(option().series, 0)?.data, 0).itemStyle.color).toBe(color);
+  expect(option().series.find(serie => serie.id === '__selectionOutline')).toMatchObject({ type: 'custom', silent: true });
   expect(option().series[0]?.emphasis.focus).toBe('none');
   expect(option().brush.inBrush).toEqual({}); expect(option().brush.outOfBrush).toEqual({});
 });

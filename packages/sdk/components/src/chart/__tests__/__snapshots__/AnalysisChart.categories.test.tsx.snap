@@ -57,9 +57,9 @@ exports[`default heatmap keeps numeric rendering, events, tooltip, table and CSV
         "data": [
           {
             "itemStyle": {
-              "borderColor": "rgb(20,40,160)",
-              "borderType": "solid",
-              "borderWidth": 1.5,
+              "borderColor": "rgb(102,112,131)",
+              "borderType": "dashed",
+              "borderWidth": 0,
               "color": "rgb(165,99,0)",
             },
             "value": [
@@ -83,6 +83,7 @@ exports[`default heatmap keeps numeric rendering, events, tooltip, table and CSV
           },
         ],
         "emphasis": {
+          "disabled": true,
           "focus": "none",
         },
         "symbol": "rect",
@@ -91,6 +92,27 @@ exports[`default heatmap keeps numeric rendering, events, tooltip, table and CSV
           0,
         ],
         "type": "scatter",
+      },
+      {
+        "animation": false,
+        "clip": true,
+        "data": [
+          [
+            0,
+            0,
+            0,
+          ],
+        ],
+        "emphasis": {
+          "disabled": true,
+        },
+        "id": "__selectionOutline",
+        "silent": true,
+        "tooltip": {
+          "show": false,
+        },
+        "type": "custom",
+        "z": 5,
       },
     ],
     "toolbox": {

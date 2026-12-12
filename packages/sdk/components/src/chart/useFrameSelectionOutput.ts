@@ -29,7 +29,7 @@ export function useFrameOutputSuspended(
 
 export function useFrameSelectionOutput(
   { outputShape, xType, realCategories, rowGroups, timeBounds, series, output, range, outputSuspended,
-    priorResult, rangeActions, closeEditor }: {
+    priorResult, rangeActions, closeEditor, markSelection, startAlign }: {
     outputShape: AnalysisSelectionShape | undefined;
     xType: NonNullable<AnalysisChartFrameProps['xType']>;
     realCategories: readonly string[];
@@ -42,6 +42,8 @@ export function useFrameSelectionOutput(
     priorResult: boolean;
     rangeActions: ReturnType<typeof useChartRange>['actions'];
     closeEditor: AnnotationEditor['closeEditor'];
+    markSelection: AnalysisChartFrameProps['markSelection'];
+    startAlign: boolean;
   },
 ) {
   const setOutput = outputShape === 'set';
@@ -66,18 +68,34 @@ export function useFrameSelectionOutput(
     ? urlStartIndex >= 0 && urlEndIndex >= urlStartIndex
     : compareRangeTimes(urlRange.from, urlRange.to) < 0);
   const drawnUrlRange = validUrlRange ? urlRange : null;
-  let selection = rangeOutput ? drawnUrlRange : range.selection;
+  let selection = range.selection;
+  if (markSelection) {
+    const restored = markSelection.range;
+    const candidates = xType === 'time' ? timeBounds : realCategories;
+    const from = restored ? candidates.indexOf(restored.from) : -1;
+    const to = restored ? candidates.indexOf(restored.to) : -1;
+    selection = null;
+    if (!startAlign && !priorResult && restored && from >= 0 && to >= 0) {
+      if (from <= to) selection = restored;
+      else if (xType === 'category') selection = { from: restored.to, to: restored.from };
+      if (xType === 'time' && from === to) selection = null;
+    }
+  }
+  if (rangeOutput) selection = drawnUrlRange;
   if (outputSuspended) selection = null;
-  const selectOutput = output && !priorResult ? selectionOutput.select : undefined;
+  const selectOutput = output && !priorResult ? selectionOutput.selectWithResult : undefined;
   const selectSet = setOutput ? selectOutput : undefined;
+  const clearOutput = useCallback(() => (setOutput || rangeOutput) && selectOutput?.(null) === 'written',
+    [setOutput, rangeOutput, selectOutput]);
   const writeRange = useCallback((next: Selection | null) => {
     if (rangeOutput) selectOutput?.(next && { shape: 'range', from: next.from, to: next.to });
-  }, [rangeOutput, selectOutput]);
+    else if (!priorResult && !outputSuspended) markSelection?.onChange({ range: next });
+  }, [rangeOutput, selectOutput, priorResult, outputSuspended, markSelection]);
   useEffect(() => {
     if (!rangeOutput && !outputSuspended) return;
     rangeActions.setPreview(null);
     rangeActions.setDraft(null);
     closeEditor();
   }, [rangeOutput, outputSuspended, output?.panelId, output?.key, urlFrom, urlTo, rangeActions, closeEditor]);
-  return { setOutput, rangeOutput, selectionOutput, urlSet, selection, selectSet, writeRange };
+  return { setOutput, rangeOutput, selectionOutput, urlSet, selection, selectSet, clearOutput, writeRange };
 }

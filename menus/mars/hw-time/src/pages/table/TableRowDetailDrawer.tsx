@@ -8,6 +8,7 @@ import { useHwTimeTrend, type useHwTimeLevel } from '../../shared/data';
 import { formatSeconds, missingText, rowIdLabel } from '../../shared/format';
 import { StackPanel } from '../../shared/panels/StackPanel';
 import { TrendPanel } from '../../shared/panels/TrendPanel';
+import { frameTarget, useFrameMarks } from '../../shared/useFrameMarks';
 import { unitOf, type TableLevel } from './tableData';
 
 /** One line per series of the row: colour swatch (the series' theme token), name and value with unit; a missing value reads 미측정. */
@@ -31,15 +32,17 @@ function TableRowDetailBody({ block, row, level }: { block: HwTimeBlock; row: Hw
   const { lang } = useI18n();
   const trendable = isHwTimeTrendId(row.id);
   const trend = useHwTimeTrend(trendable ? [row.id] : [], trendable);
+  const breakdownMarks = useFrameMarks(frameTarget('drawerBreakdown', row.id));
+  const dailyMarks = useFrameMarks(frameTarget('drawerTrend', row.id));
   const description = level === 0 ? m('tablePageEquipmentDailyTotal') : m('tablePageSubItemDailyTotalOverAllModules');
   return <div className="flex flex-col gap-3">
     <div className="flex h-40 flex-col">
       <StackPanel chartId="hw-time-table-drawer-stack" title={m('tablePageOperationTimeBreakdown')} block={block}
-        visibleSeriesIds={block.series.map(item => item.id)} />
+        visibleSeriesIds={block.series.map(item => item.id)} markSelection={breakdownMarks} />
     </div>
     <SeriesLegend series={block.series} values={row.values} lang={lang} />
     <div className="flex flex-col"><TrendPanel chartId="hw-time-table-drawer-trend" title={m('tablePageDailyTrend')} rowIds={[row.id]} query={trend} level={level}
-      description={description} /></div>
+      description={description} markSelection={dailyMarks} /></div>
   </div>;
 }
 

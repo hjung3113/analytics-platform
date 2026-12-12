@@ -237,6 +237,7 @@ export type ChartOptionInput = {
   /** Append the axis unit to bar-end total labels and measure the resulting text. */
   totalUnit?: boolean;
   selectedPointKeys?: readonly string[];
+  exactPointOutline?: boolean;
   /** Rendered text for selected plot data, keyed by series and datum index. */
   selectedPointText?: ReadonlyMap<string, string>;
   highlightedValues?: readonly string[];
@@ -771,7 +772,8 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
           // A line point is a hollow symbol stroked in the series colour, which hides a datum border: a selected one is a solid circle in its own
           // colour, a little larger, so the ring shows around it (UX-2).
           const solidPoint = kind === 'line' ? { symbol: 'circle', symbolSize: CHART_MARKS.selectedPointSize } : {};
-          const highlightBar = kind === 'bar' && y !== null && highlightedValues.has(x);
+          const highlightBar = kind === 'bar' && y !== null && (highlightedValues.has(x)
+            || (i.exactPointOutline && selectedPoints.has(key) && (isActive || mark || status)));
           if (!isActive && !mark && !status) {
             if (!label) return y;
             const borderWidth = selectionRing(true);

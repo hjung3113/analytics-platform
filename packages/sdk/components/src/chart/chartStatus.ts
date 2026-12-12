@@ -1,7 +1,7 @@
 import type { ThemeColorToken } from '@ap/ui/theme';
 import type { ChartPoint, ChartSeries } from './AnalysisChartFrame';
 import { chartTheme, token } from './EChart';
-import { chartMarkFontSize } from './chartMarks';
+import { chartMarkFontSize, CHART_MARKS } from './chartMarks';
 import { helperSeriesId } from './helperSeriesId';
 import { itemAt } from '../itemAt';
 
@@ -77,6 +77,27 @@ export function statusRing(size: number) {
  * as pixel rectangles of a custom series: a scatter symbol is a unit path scaled to its size, which stretches its stroke
  * unevenly on a non-square cell (thick sides, thin top and bottom) and lets it spill past the cell.
  */
+function heatmapRing(baseId: string, z: number, items: readonly { value: (number | null)[]; stroke: string }[],
+  [width = 0, height = 0]: readonly number[], lineWidth: number, inset: number, takenSeriesIds: Set<string>) {
+  return {
+    id: helperSeriesId(baseId, takenSeriesIds), type: 'custom', z, silent: true, animation: false, clip: true, tooltip: { show: false }, emphasis: { disabled: true },
+    data: items.map((c, index) => [c.value[0], c.value[1], index]),
+    renderItem: (_params: unknown, api: { value: (dimension: number) => unknown; coord: (point: unknown[]) => number[] }) => {
+      const [cx = 0, cy = 0] = api.coord([api.value(0), api.value(1)]);
+      const shape = { x: cx - width / 2 + inset, y: cy - height / 2 + inset, width: Math.max(0, width - 2 * inset), height: Math.max(0, height - 2 * inset) };
+      return { type: 'rect', ignore: width <= 0 || height <= 0, shape, style: { fill: 'none', stroke: items[Number(api.value(2))]!.stroke, lineWidth }, blur: { style: { opacity: 1 } } };
+    },
+  };
+}
+
+export function heatmapSelectionOutlines(values: readonly (number | null)[][], symbolSize: readonly number[], takenSeriesIds: Set<string>) {
+  if (!values.length) return [];
+  const stroke = token('chart-selection-outline');
+  const width = CHART_MARKS.selectionRingWidth;
+  // Center the stroke on the cell perimeter, leaving its inset status rings readable.
+  return [heatmapRing('__selectionOutline', 5, values.map(value => ({ value, stroke })), symbolSize, width, 0, takenSeriesIds)];
+}
+
 export function heatmapStatusOutlines(cells: readonly { value: (number | null)[]; status: ChartStatus; fill: string; opacity?: number }[], symbolSize: number[], takenSeriesIds: Set<string>) {
   if (!cells.length) return [];
   const [width = 0, height = 0] = symbolSize;
@@ -84,19 +105,10 @@ export function heatmapStatusOutlines(cells: readonly { value: (number | null)[]
   const drawn = width > 0 && height > 0;
   const { border, backing: backingWidth } = statusRing(drawn ? Math.min(width, height) : Infinity);
   const data = cells.map(c => ({ ...c, effective: statusFill(c.fill, c.opacity ?? 0.8) }));
-  const ring = (baseId: string, z: number, items: readonly { value: (number | null)[]; stroke: string }[], lineWidth: number, inset: number) => ({
-    id: helperSeriesId(baseId, takenSeriesIds), type: 'custom', z, silent: true, animation: false, clip: true, tooltip: { show: false }, emphasis: { disabled: true },
-    data: items.map((c, index) => [c.value[0], c.value[1], index]),
-    renderItem: (_params: unknown, api: { value: (dimension: number) => unknown; coord: (point: unknown[]) => number[] }) => {
-      const [cx = 0, cy = 0] = api.coord([api.value(0), api.value(1)]);
-      const shape = { x: cx - width / 2 + inset, y: cy - height / 2 + inset, width: Math.max(0, width - 2 * inset), height: Math.max(0, height - 2 * inset) };
-      return { type: 'rect', ignore: !drawn, shape, style: { fill: 'none', stroke: items[Number(api.value(2))]!.stroke, lineWidth }, blur: { style: { opacity: 1 } } };
-    },
-  });
   const backings = backingWidth ? data.flatMap(c => { const stroke = statusBacking(c.status, c.effective); return stroke ? [{ value: c.value, stroke }] : []; }) : [];
   return [
-    ...(backings.length ? [ring('__statusBacking', 3, backings, backingWidth, border + backingWidth / 2)] : []),
-    ring('__statusOutline', 4, data.map(c => ({ value: c.value, stroke: statusBorderColor(c.status, c.effective) })), border, border / 2),
+    ...(backings.length ? [heatmapRing('__statusBacking', 3, backings, symbolSize, backingWidth, border + backingWidth / 2, takenSeriesIds)] : []),
+    heatmapRing('__statusOutline', 4, data.map(c => ({ value: c.value, stroke: statusBorderColor(c.status, c.effective) })), symbolSize, border, border / 2, takenSeriesIds),
   ];
 }
 export const statusKey = (status: ChartStatus) => JSON.stringify([status.tone, status.label]);

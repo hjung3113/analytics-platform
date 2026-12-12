@@ -22,7 +22,8 @@ const SINGLE_TIME_BAND_RATIO = 0.8;
  * the native bar draws no status border. Bar chip highlights use this geometry as a separate stroke.
  */
 export function barStatusBackingSeries(input: ChartOptionInput, statuses: ReadonlyMap<string, ChartStatus>, lanes: LaneLayout | null, highlightedValues: ReadonlySet<string>, nativeBarBorders: ReadonlyMap<string, number>, takenSeriesIds: Set<string>): CustomSeriesOption[] {
-  if (!statuses.size && !highlightedValues.size) return [];
+  const exact = new Set(input.exactPointOutline ? input.selectedPointKeys : undefined);
+  if (!statuses.size && !highlightedValues.size && !exact.size) return [];
   const bars = input.displayed.filter(s => input.horizontal || s.kind === 'bar');
   const count = input.stacked ? 1 : bars.length;
   const alignedByIndex = input.explicitStack && input.xType === 'time';
@@ -34,7 +35,8 @@ export function barStatusBackingSeries(input: ChartOptionInput, statuses: Readon
     const pieces = series.points.flatMap(([x, value], index) => {
       const key = chartPointKey({ seriesId: series.id, x });
       const status = statuses.get(key);
-      const highlighted = highlightedValues.has(x);
+      const selected = exact.has(key) && nativeBarBorders.has(key);
+      const highlighted = selected || highlightedValues.has(x);
       if ((!status && !highlighted) || value === null || !Number.isFinite(value)) return [];
       const fill = itemAt(input.palette.series, n).fill;
       const backing = status && statusBacking(status, fill);
@@ -48,7 +50,7 @@ export function barStatusBackingSeries(input: ChartOptionInput, statuses: Readon
         if (typeof v === 'number' && Number.isFinite(v) && (v >= 0) === (value >= 0)) start += v;
       }
       const category = input.xType === 'time' ? toMs(x) : input.categories.indexOf(x);
-      return [{ category, start, end: start + value, backing, stroke, highlighted, nativeBorder: nativeBarBorders.get(key) ?? 0 }];
+      return [{ category, start, end: start + value, backing, stroke, selected, highlighted, nativeBorder: nativeBarBorders.get(key) ?? 0 }];
     });
     if (!pieces.length) return [];
     const renderItem: RenderItem = (params, api) => {
@@ -59,7 +61,8 @@ export function barStatusBackingSeries(input: ChartOptionInput, statuses: Readon
       let layout: { width: number; offset: number } | undefined = layouts?.[input.stacked ? 0 : slot];
       if (!layout) {
         // Time axes do not expose barLayout. Use the same minimum interval and category gap.
-        const singleTimeHighlight = highlightedValues.size > 0 && times.length === 1;
+        const hasHighlights = highlightedValues.size > 0 || exact.size > 0;
+        const singleTimeHighlight = hasHighlights && times.length === 1;
         let band: number;
         if (singleTimeHighlight) {
           const plot = params.coordSys;
@@ -70,7 +73,7 @@ export function barStatusBackingSeries(input: ChartOptionInput, statuses: Readon
         }
         const width = Math.max(1, Math.min(BAR_MAX_WIDTH, band * (1 - CATEGORY_GAP) / (count + (count - 1) * BAR_GAP)));
         const totalWidth = width * (count + (count - 1) * BAR_GAP);
-        const slotIndex = alignedByIndex || (input.stacked && highlightedValues.size > 0) ? 0 : slot;
+        const slotIndex = alignedByIndex || (input.stacked && hasHighlights) ? 0 : slot;
         layout = { width, offset: -totalWidth / 2 + slotIndex * width * (1 + BAR_GAP) };
       }
       const piece = itemAt(pieces, pieceIndex);
@@ -98,7 +101,7 @@ export function barStatusBackingSeries(input: ChartOptionInput, statuses: Readon
       const lineWidth = Math.min(HIGHLIGHT_WIDTH, (shortSide - 2 * inset) / 4);
       return { type: 'group', children: [...children, {
         type: 'rect', shape: rect(inset + lineWidth / 2),
-        style: { fill: 'none', stroke: input.palette.selection, lineWidth, lineDash: [4, 2] },
+        style: { fill: 'none', stroke: input.palette.selection, lineWidth, ...(piece.selected ? {} : { lineDash: [4, 2] }) },
       }] };
     };
     return [{
