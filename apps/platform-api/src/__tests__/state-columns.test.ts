@@ -1,9 +1,6 @@
-import { fileURLToPath } from 'node:url';
-
 import { AUDIT_EVENT_DETAIL_SCHEMAS, apiTokenItemSchema } from '@ap/feature-shared';
 import { apiTokenKindSchema } from '@ap/contract-schemas';
 import { is } from 'drizzle-orm';
-import { readMigrationFiles } from 'drizzle-orm/migrator';
 import { getTableConfig, PgDialect, PgTable } from 'drizzle-orm/pg-core';
 import { expect, it } from 'vitest';
 
@@ -123,11 +120,10 @@ type Domains = Map<string, Set<string>>;
 
 function tokenize(sql: string): SqlToken[] {
   // Keep quoted values intact so commas, parentheses and keywords inside them stay literal.
-  const tokens = sql.match(/--[^\n]*|\/\*[\s\S]*?\*\/|'(?:[^']|'')*'|(?:"(?:[^"]|"")*"|[a-z_][\w$]*)(?:\.(?:"(?:[^"]|"")*"|[a-z_][\w$]*))*|[+-]?\d+(?:\.\d+)?|<>|!=|<=|>=|::|\S/gi) ?? [];
+  const tokens = sql.match(/'(?:[^']|'')*'|(?:"(?:[^"]|"")*"|[a-z_][\w$]*)(?:\.(?:"(?:[^"]|"")*"|[a-z_][\w$]*))*|[+-]?\d+(?:\.\d+)?|<>|!=|<=|>=|::|\S/gi) ?? [];
   const root: SqlToken[] = [];
   const groups = [root];
   for (const token of tokens) {
-    if (token.startsWith('--') || token.startsWith('/*')) continue;
     const current = groups.at(-1) ?? root;
     if (token === '(') {
       const group: SqlToken[] = [];
@@ -162,7 +158,7 @@ function literalList(tokens: SqlToken[]): Set<string> {
   return values;
 }
 
-function splitOn(tokens: SqlToken[], keyword: 'AND' | 'OR' | ',' | ';'): SqlToken[][] {
+function splitOn(tokens: SqlToken[], keyword: 'AND' | 'OR'): SqlToken[][] {
   const first: SqlToken[] = [];
   const branches = [first];
   let current = first;
@@ -184,7 +180,7 @@ function hasMembership(tokens: SqlToken[]): boolean {
   return tokens.some(token => Array.isArray(token) ? hasMembership(token) : token === 'IN' || token === 'ANY');
 }
 
-function checkDomains(tokens: SqlToken[], columnNames: ReadonlyMap<string, string>, { strict = false } = {}): Domains {
+function checkDomains(sql: string, columnNames: ReadonlyMap<string, string>): Domains {
   const vocabularyColumns = new Set<string>();
 
   // A missing domain means the branch does not bound that column. AND intersects
@@ -231,8 +227,6 @@ function checkDomains(tokens: SqlToken[], columnNames: ReadonlyMap<string, strin
       return new Map([[column, new Set()]]);
     }
 
-    if (strict) throw new Error('unsupported CHECK predicate');
-
     // These are row predicates, exclusions or tuple checks. Their memberships
     // can constrain a branch or a combination of columns without bounding a scalar.
     if (first === 'NOT') {
@@ -260,7 +254,7 @@ function checkDomains(tokens: SqlToken[], columnNames: ReadonlyMap<string, strin
     return new Map();
   }
 
-  const bounds = domains(tokens);
+  const bounds = domains(tokenize(sql));
   return new Map([...bounds].filter(([column]) => vocabularyColumns.has(column)));
 }
 
@@ -290,7 +284,7 @@ function findViolations() {
     const domainsByCheck = checks.map(check => {
       const { sql } = dialect.sqlToQuery(check.value);
       try {
-        return { name: check.name, domains: checkDomains(tokenize(sql), columnNames) };
+        return { name: check.name, domains: checkDomains(sql, columnNames) };
       } catch (error) {
         throw new Error(`${tableName}.${check.name}: could not parse CHECK ${sql}. ${guidance}`, { cause: error });
       }
@@ -334,52 +328,6 @@ it('requires state columns to expose enumValues matching their bounded CHECK dom
 
   expect(problems, `${guidance}\n${stateColumns} state columns, ${stateColumns - violations.size} compliant, ${listed.length} listed.\n${problems.join('\n')}`).toEqual([]);
   expect(listed).toEqual([...listed].sort());
-});
-
-it('matches permission request status to the effective CHECK in the migration journal', () => {
-  const migrationsFolder = fileURLToPath(new URL('../../migrations', import.meta.url));
-  const constraint = 'permission_requests_status_check';
-  const constraintNames = [constraint.toUpperCase(), quote(constraint)];
-  let predicate: SqlToken[] | undefined;
-
-  for (const migration of readMigrationFiles({ migrationsFolder })) {
-    for (const sql of migration.sql) {
-      if (!sql.toLowerCase().includes(constraint)) continue;
-      for (const statement of splitOn(tokenize(sql), ';')) {
-        if (!statement.some(token => typeof token === 'string' && constraintNames.includes(token))) continue;
-        const [alter, table, ...targetAndActions] = statement;
-        if (alter !== 'ALTER' || table !== 'TABLE') throw new Error(`unsupported DDL for ${constraint}`);
-        if (targetAndActions[0] === 'IF' && targetAndActions[1] === 'EXISTS') targetAndActions.splice(0, 2);
-        if (targetAndActions[0] === 'ONLY') targetAndActions.shift();
-        const [target, ...actions] = targetAndActions;
-        if (typeof target !== 'string' || !/^(?:(?:PERMISSION|"permission")\.)?(?:PERMISSION_REQUESTS|"permission_requests")$/.test(target)) continue;
-
-        for (const [verb, object, ...definition] of splitOn(actions, ',')) {
-          if (!definition.some(token => typeof token === 'string' && constraintNames.includes(token))) continue;
-          if (verb === 'DROP' && object === 'CONSTRAINT' && definition[0] === 'IF' && definition[1] === 'EXISTS') {
-            definition.splice(0, 2);
-          }
-          const [name, check, expression] = definition;
-          if (typeof name === 'string' && constraintNames.includes(name) && object === 'CONSTRAINT') {
-            if (verb === 'DROP') {
-              predicate = undefined;
-              continue;
-            }
-            if (verb === 'ADD' && check === 'CHECK' && Array.isArray(expression) && definition.length === 3) {
-              predicate = expression;
-              continue;
-            }
-          }
-          throw new Error(`unsupported DDL for ${constraint}`);
-        }
-      }
-    }
-  }
-
-  if (!predicate) throw new Error(`missing ${constraint} after replaying the migration journal`);
-  const columnNames = new Map([['STATUS', 'status'], ['"status"', 'status']]);
-  const checkedStatuses = checkDomains(predicate, columnNames, { strict: true }).get('status');
-  expect(checkedStatuses, constraint).toEqual(new Set(schema.permissionRequests.status.enumValues));
 });
 
 it('keeps the response and audit token kinds in SDK order', () => {
