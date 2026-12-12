@@ -3,10 +3,9 @@ import { catalogMessages, commonMessages, itemMessages, searchMessages, specMess
 import { useId, useLayoutEffect, useRef, useState } from 'react';
 import { ChevronUp, Pencil, Plus, X } from 'lucide-react';
 import { useI18n, useMenuQuery } from '@ap/kernel';
-import { Button, FocusTooltip, RadioGroup, RadioGroupItem, Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue, StatusBadge } from '@ap/ui';
+import { Button, FieldLabel, FocusTooltip, FormField, RadioGroup, RadioGroupItem, Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue, StatusBadge } from '@ap/ui';
 import { ITEM_RELATION_LIMITS, modelSpecEndpoint } from '../../endpoints';
 import { eventsOf, eventIdentity } from '../spec/specModel';
-import { Field } from './ItemFormParts';
 import { EventKeyPicker } from './EventKeyPicker';
 import { emptyRelation, type RelationRow } from './itemRelationModel';
 import { isAnswered } from '@ap/contracts';
@@ -56,14 +55,14 @@ export function RelationEditor({ rows, onChange, options, errors, specReady, dis
           {editing && <RelationCollapseButton label={collapseLabel} onCollapse={() => { focusRequest.current = { index }; setExpanded(null); }} />}
         </legend>
         {editing ? <div className="grid gap-2">
-          <div className="grid grid-cols-2 items-end gap-2"><Field id={`${uid}-${index}-kind`} label={tx(searchMessages.kind)}><Select value={row.kind} disabled={disabled} onValueChange={next => patch(index, { kind: next === 'expected' ? 'expected' : 'observed' })}>
-            <SelectTrigger id={`${uid}-${index}-kind`} data-relation-input><SelectValue /></SelectTrigger><SelectContent><SelectGroup><SelectItem value="observed">{tx(itemMessages.observed)}</SelectItem><SelectItem value="expected">{tx(itemMessages.expectedRelation)}</SelectItem></SelectGroup></SelectContent>
-          </Select></Field><Field id={`${uid}-${index}-order`} label={tx(searchMessages.order)}><RadioGroup id={`${uid}-${index}-order`} appearance="segmented" aria-label={tx(searchMessages.order)} value={row.predicate} disabled={disabled} onValueChange={next => patch(index, { predicate: next === 'after' ? 'after' : 'before' })}>
+          <div className="grid grid-cols-2 items-end gap-2"><FormField id={`${uid}-${index}-kind`} label={tx(searchMessages.kind)}>{control => <Select value={row.kind} disabled={disabled} onValueChange={next => patch(index, { kind: next === 'expected' ? 'expected' : 'observed' })}>
+            <SelectTrigger {...control} data-relation-input><SelectValue /></SelectTrigger><SelectContent><SelectGroup><SelectItem value="observed">{tx(itemMessages.observed)}</SelectItem><SelectItem value="expected">{tx(itemMessages.expectedRelation)}</SelectItem></SelectGroup></SelectContent>
+          </Select>}</FormField><div className="grid content-start gap-1.5"><FieldLabel id={`${uid}-${index}-order-label`}>{tx(searchMessages.order)}</FieldLabel><RadioGroup id={`${uid}-${index}-order`} appearance="segmented" aria-label={tx(searchMessages.order)} value={row.predicate} disabled={disabled} onValueChange={next => patch(index, { predicate: next === 'after' ? 'after' : 'before' })}>
             <RadioGroupItem appearance="segmented" value="before">{tx(searchMessages.before)}</RadioGroupItem><RadioGroupItem appearance="segmented" value="after">{tx(searchMessages.after)}</RadioGroupItem>
-          </RadioGroup></Field></div>
-          {(['source', 'target'] as const).map((side, at) => <Field key={side} id={`${uid}-${index}-${side}`} label={`Event ${at === 0 ? 'A' : 'B'}`}>
-            <EventKeyPicker id={`${uid}-${index}-${side}`} value={row[side]} onChange={key => patch(index, { [side]: key })} options={options} disabled={disabled} invalid={!!error} describedBy={error ? `${uid}-${index}-error` : undefined} />
-          </Field>)}
+          </RadioGroup></div></div>
+          {(['source', 'target'] as const).map((side, at) => <FormField key={side} id={`${uid}-${index}-${side}`} label={`Event ${at === 0 ? 'A' : 'B'}`} describedBy={error ? `${uid}-${index}-error` : undefined}>
+            {control => <EventKeyPicker id={control.id} value={row[side]} onChange={key => patch(index, { [side]: key })} options={options} disabled={disabled} invalid={!!error} describedBy={control['aria-describedby']} />}
+          </FormField>)}
         </div> : <div className="flex min-w-0 items-center gap-2"><div className="grid min-w-0 flex-1 gap-1">
           <div><StatusBadge tone={row.kind === 'expected' ? 'warning' : 'neutral'}>{row.kind === 'expected' ? tx(itemMessages.expectedRelation) : tx(itemMessages.observed)}</StatusBadge></div>
           <p className="text-xs text-text-secondary"><span className="t-mono break-all">{row.source || 'Event A'}</span>{tx(itemMessages.relationConnector(row.predicate))}

@@ -1,6 +1,6 @@
 # 15. 멀티 워크스페이스 v2 — UI·IA·화면 설계
 
-상태: **Decided — UX 구성 원칙(2026-10-08 사용자 승인). 공간 마지막 화면 복원은 사용자+공간별 탭 세션([ADR-0028](../adr/0028-workspace-shell-launcher-pinned-feedbackops-global-utilities.md), [06 §9.1](../contract/kernel/09-information-architecture.md#91-업무-시스템-decided))** / **구현됨 — 사용자 설정 포트와 실서버 저장(#1104b); 저장 항목·이전·로컬 fallback은 [Kernel §4](../contract/kernel.md)와 ADR-0098을 따른다** / **Decided — 표준 로그 개발 메뉴 구성(개선 실행 공간은 2026-11-04 접음, [ADR-0065](../adr/0065-log-dev-and-improvement-spaces-work-queue-first.md), 2026-10-21, 화면은 예정)** / **Decided — Managed System 매핑(앱 정적 표, 공간당 하나, [ADR-0045](../adr/0045-feedbackops-entry-link-mapping-and-scope.md), 2026-10-19)** / **Open — 인증**. FeedbackOps는 플랫폼에 합류한다([ADR-0066](../adr/0066-feedbackops-merges-into-platform.md)). **Decided(방향, 2026-10-18) — 시스템 전환기 + 시스템별 레일([ADR-0042](../adr/0042-system-switcher-and-system-owned-rail.md)); 화면 사양 §3.2 Decided(2026-10-19, 전환기 A안).**
+상태: **Decided — UX 구성 원칙(2026-10-08 사용자 승인). 공간 마지막 화면 복원은 사용자+공간별 탭 세션([ADR-0028](../adr/0028-workspace-shell-launcher-pinned-feedbackops-global-utilities.md), [06 §9.1](../contract/kernel/09-information-architecture.md#91-업무-시스템-decided))** / **구현됨 — 사용자 설정 포트와 실서버 저장(#1104b); 저장 항목·이전·로컬 fallback은 [Kernel §4](../contract/kernel.md)와 ADR-0098을 따른다** / **구현됨 — 표준 로그 개발 작업 시작판과 메뉴 구성([ADR-0065](../adr/0065-log-dev-and-improvement-spaces-work-queue-first.md), #3933)** / **Decided — Managed System 매핑(앱 정적 표, 공간당 하나, [ADR-0045](../adr/0045-feedbackops-entry-link-mapping-and-scope.md), 2026-10-19)** / **Open — 인증**. FeedbackOps는 플랫폼에 합류한다([ADR-0066](../adr/0066-feedbackops-merges-into-platform.md)). **Decided(방향, 2026-10-18) — 시스템 전환기 + 시스템별 레일([ADR-0042](../adr/0042-system-switcher-and-system-owned-rail.md)); 화면 사양 §3.2 Decided(2026-10-19, 전환기 A안).**
 
 > 이 문서는 **업무 시스템별 화면**의 화면 설계·도입 계획이다. 플랫폼 전체 Navigation/Context/Permission의 단일 계약은 [06 §9·9.1](../contract/kernel/09-information-architecture.md#9-information-architecture)이고, 이 문서는 이를 소비하는 상세 설계다. 기존 백엔드/DB의 소유권이나 구현 완료를 선언하지 않는다.
 
@@ -18,7 +18,7 @@
 | --- | --- | --- |
 | 생산성 분석 엔지니어 | 설비/기간별 분석 → 상세 → 관련 로그·개선 과제 | 분석 전용 메뉴, 컨텍스트 보존, 명시적 교차 링크 |
 | 지표 관리자 | 지표 정의·버전·발행·영향도 조회 | 지표 전용 카탈로그/이력·관리 메뉴 |
-| 표준 로그 개발 담당자 | 모델·개발 단계·검증 Round·결함·협력사 검토 | 내 로그 검증 대기에서 모델 상세로, 검증용 고밀도 표·상세(ADR-0065) |
+| 표준 로그 개발 담당자 | 모델·개발 단계·검증 Round·결함·협력사 검토 | 작업 시작판에서 개발 건 등록·로그 업로드·내 검수로 이동하고, 대기열에서 검증 요청과 결함을 확인(ADR-0065) |
 | 개선 담당자 | 분석 인사이트의 현장 적용, 과제·적용 이력·실적 | 개선 워크플로와 실적 비교 화면 |
 | 개발·운영 담당자 | 서버 앱·적재 파이프라인·가공 상태·운영 설정 | 운영 전용 콘솔, 접근 권한 |
 | 업무 시스템 사용자 | 시스템별 VOC·Task·설문 이용 | 현재 시스템으로 자동 범위를 좁힌 공통 협업 메뉴 |
@@ -39,11 +39,14 @@ Equipment Platform
 │   ├── BRAVO (지표관리)
 │   │   ├── 지표 카탈로그 · 정의/버전 · 발행/이력 · 사용처
 │   │   └── [이 시스템의 협업] VOC · Task · 설문
-│   ├── 표준 로그 개발 (ADR-0065, 메뉴는 모두 예정)
-│   │   ├── 내 작업: 내 로그 검증 대기 · 최근 모델(주소로만 열림, 사이드바 숨김)
-│   │   ├── 모델: 모델 목록 (상세 안: 단계 → 검증 Round → 재검증 · 협력사 검토 XLSX)
-│   │   ├── 전체 모아 보기: 로그 검증 결함 큐 · 협력사 검토 현황(주소로만 열림, 사이드바 숨김)
-│   │   ├── 기준: 검증 규칙
+│   ├── 표준 로그 개발 (ADR-0065)
+│   │   ├── 로그 개발 프로세스: 작업 시작판(공간 홈) · 모델 목록
+│   │   │   ├── 작업 시작판의 «내가 검수할 것» → 내 로그 검증 대기(사이드바 행 숨김)
+│   │   │   └── 모델 상세: 단계 → 검증 Round → 재검증 · 협력사 검토 XLSX
+│   │   ├── 대기열: 검증 실행 요청(첫 화면) · 로그 검증 결함 큐
+│   │   ├── 기준: 검증 규칙 · 데이터셋
+│   │   ├── 지식 허브: 통합 검색 · 모델 탐색 · 전체 기술 Item · 카탈로그 관리
+│   │   ├── 로그 분석: 로그 탐색
 │   │   └── [이 시스템의 협업] VOC · Task · 설문
 ├── 지원 워크스페이스: 개발·운영 콘솔 (권한자)
 │   ├── 서버 앱 / 적재·파서 파이프라인 / 배치·작업 이력

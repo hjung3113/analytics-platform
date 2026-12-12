@@ -59,7 +59,7 @@ export async function lockManagedSystem(
     : null;
 }
 
-/** Active-parent validation projection only; confers no VOC read scope. */
+/** Workspace-scoped parent lookup for validation. Callers enforce their own permissions. */
 export async function readManagedSystemState(
   db: Tx,
   workspaceId: string,

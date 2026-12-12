@@ -922,6 +922,21 @@ rows.push(
   { file: 'menus/log-dev/log-my-work/src/pages/MyQueuePage.tsx', code: `import { VfItemView } from '@ap/menu-log-models/vf-item-view';`, rule: 'no-restricted-imports' },
   { file: 'menus/log-dev/log-my-work/src/pages/MyQueuePage.tsx', code: `import { setVfItemView } from '@ap/menu-log-cross/vf-item-slot';`, rule: 'no-restricted-imports' },
 );
+describe('Log Dev start board review source', () => {
+  it.each([
+    ['@ap/menu-log-models/start-board-review-slot', 'setStartBoardReviewSource', 'menus/log-dev/log-my-work/src/index.ts'],
+    ['@ap/menu-log-my-work/start-board-review', 'startBoardReviewSource', 'menus/log-dev/log-models/src/index.ts'],
+  ])('joins %s only at the platform composition root', async (source, binding, otherMenu) => {
+    const statement = `import { ${binding} } from '${source}';`;
+    const composition = await lint('apps/platform-web/src/main.tsx', statement);
+    expect(composition.some(message => message.ruleId === 'no-restricted-imports')).toBe(false);
+    for (const file of [otherMenu, 'apps/platform-web/src/slots.ts']) {
+      const blocked = await lint(file, statement);
+      expect(blocked.some(message => message.ruleId === 'no-restricted-imports')).toBe(true);
+    }
+  });
+});
+
 // The home 내 할 일 slot is main.tsx-only too (#657); `src/slots.ts` receives the value as a parameter.
 rows.push(
   { file: 'apps/platform-web/src/main.tsx', code: `import { homeTodoSlot } from '@ap/feature-bridge/home-todo-slot';`, rule: '' },

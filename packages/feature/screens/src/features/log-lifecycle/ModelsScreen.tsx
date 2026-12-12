@@ -2,11 +2,11 @@ import { useHostIds } from '../../lib/host/host-seam';
 import { useLifecycleNavigate } from './host';
 import { FeatureTimestamp } from '../../components/FeatureTimestamp';
 import { usePageValue } from './usePageValue';
-import { useCallback, useId } from 'react';
+import { useCallback, useId, type ReactNode } from 'react';
 import { Button, SearchInput, useImeEnterGuard } from '@ap/ui';
 import { STAGES, STAGE_TEXT, STATE_TEXT, isClosedProjectStage, type Model, type Page, type ScreenProps } from './contracts';
 import { useCommittedSearchDraft } from '../../lib/useCommittedSearchDraft';
-import { Choice, Disclosure, GateBadge, Pager, ReadView, StageBadge, StateBadge } from './presentation';
+import { Choice, Disclosure, GateBadge, Pager, ReadEmpty, ReadView, StageBadge, StateBadge } from './presentation';
 import { CatalogChoice } from './CatalogChoice';
 import { modelsText, sharedText } from './messages';
 import { useHostText } from '../../lib/host/host-text';
@@ -19,7 +19,7 @@ export const MODEL_SEARCH_MAX_LENGTH = 200;
 
 const validSearchDraft = (draft: string) => draft.trim().length <= MODEL_SEARCH_MAX_LENGTH;
 
-export function ModelsScreen({ title, ...props }: ScreenProps & { /** The screen's name from the host (the menu label); the package default when absent. */ title?: string }) {
+export function ModelsScreen({ title, emptySearchAction, ...props }: ScreenProps & { /** The screen's name from the host (the menu label); the package default when absent. */ title?: string; emptySearchAction?: ReactNode }) {
   const { shortUuidsIn } = useHostIds();
   const { lang, tx } = useHostText();
   const ime = useImeEnterGuard();
@@ -44,6 +44,8 @@ export function ModelsScreen({ title, ...props }: ScreenProps & { /** The screen
   const [sort, setSort] = usePageValue(props, 'sort', 'code');
   const [page, setPage] = usePageValue(props, 'page', 0);
   const query = api.useRead<Page<Model>>('models', { includeClosedProjects: true, q: q || null, page, pageSize: 25, sorting: [{ id: sort, desc: sort === 'updatedAt' }], filters: [...(vendorId === 'all' ? [] : [{ id: 'vendorId', op: 'in', value: [vendorId] }]), ...(processId === 'all' ? [] : [{ id: 'processes', op: 'in', value: [processId] }]), ...(active === 'all' ? [] : [{ id: 'active', op: 'in', value: [active] }]), ...(stage === 'all' ? [] : [{ id: 'stage', op: stage === 'empty' ? 'isEmpty' : 'in', ...(stage === 'empty' ? {} : { value: [stage] }) }]), ...(validation === 'all' ? [] : [{ id: 'validation', op: 'in', value: [validation] }])] });
+  const empty = tx(modelId || q || stage !== 'all' || validation !== 'all' || vendorId !== 'all' || processId !== 'all' || active !== 'all' ? modelsText.emptyFiltered : modelsText.empty);
+  const registration = q.trim() ? emptySearchAction : undefined;
   return ui.page({ title: title ?? tx(modelsText.title), trust: { reasons: [], completedAt: query.completedAt }, children: <div className="grid min-w-0 grid-cols-1 gap-4 break-keep" data-testid="log-models">
     <div className="flex min-w-0 flex-wrap items-start gap-3">
       <form role="search" aria-describedby={searchError ? searchErrorId : undefined} className="min-w-0 max-w-sm flex-1"
@@ -59,7 +61,7 @@ export function ModelsScreen({ title, ...props }: ScreenProps & { /** The screen
       </Disclosure>
     </div>
     {modelId && <div className="flex flex-wrap items-center gap-2 text-sm"><span title={modelId}>{tx(modelsText.modelId(shortUuidsIn(modelId)))}</span><Button variant="secondary" size="toolbar" onClick={() => setModelId('')}>{tx(modelsText.clearModelId)}</Button></div>}
-    <ReadView query={query}>{data => data.rows.length === 0 ? <p role="status" className="text-sm text-text-secondary">{modelId || q || stage !== 'all' || validation !== 'all' || vendorId !== 'all' || processId !== 'all' || active !== 'all' ? tx(modelsText.emptyFiltered) : tx(modelsText.empty)}</p> : ui.table({ title: tx(modelsText.title), rows: data.rows, preferenceKey: 'log-lifecycle-models', summary: tx(modelsText.summary(data.total)), pagination: <Pager page={page} total={data.total} onChange={setPage} />, columns: [
+    <ReadView query={query} empty={empty} emptyAction={registration}>{data => data.rows.length === 0 ? <ReadEmpty text={empty} action={data.total === 0 ? registration : undefined} /> : ui.table({ title: tx(modelsText.title), rows: data.rows, preferenceKey: 'log-lifecycle-models', summary: tx(modelsText.summary(data.total)), pagination: <Pager page={page} total={data.total} onChange={setPage} />, columns: [
       { id: 'model', size: 110, header: tx(modelsText.colModel), sortable: false, cell: m => <Button variant="link" size="toolbar" onClick={() => m.project ? navigate('project', m.project.projectId) : navigate('model-profile', m.id)}>{m.code}</Button> },
       { id: 'vendorName', size: 130, header: tx(modelsText.colMaker), sortable: false, cell: m => m.vendorName },
       { id: 'processes', size: 110, header: tx(modelsText.process), sortable: false, cell: m => m.processes.map(p => p.name).join(' · ') || tx(modelsText.unclassified) },

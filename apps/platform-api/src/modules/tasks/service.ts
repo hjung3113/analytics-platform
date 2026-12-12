@@ -25,7 +25,7 @@ import { lockRecoveryCommand } from '../../db/recovery-command-lock.js';
 import { decodeListCursor, encodeListCursor } from '../../lib/list-cursor.js';
 import type { RecoveryRecorder } from '../dashboard/recorder.js';
 import { actorTaskListScope } from './list-scope.js';
-import { resolveTaskResponsibility } from './responsibility.js';
+import { checkTaskConversionManage, resolveTaskResponsibility } from './responsibility.js';
 
 import type { Db } from '../../db/client.js';
 import type { Tx } from '../../db/tx.js';
@@ -617,11 +617,10 @@ export function createTasksService(deps: TasksServiceDeps) {
           if (!taskRequest) throw new HttpError('not_found.record', 'task request not found');
 
           const canManage = (
-            await checkFindingManage(
+            await checkTaskConversionManage(
               deps.checkService,
               args.actor,
               taskRequest.primary_managed_system_id,
-              { requireElevatedRole: true },
               { tx },
             )
           ).allow;

@@ -28,6 +28,7 @@ import {
   MY_QUEUE_PERMISSION,
   vfMyQueue,
   VF_MY_QUEUE_ORDERS,
+  VF_MY_QUEUE_INVALIDATED_BY,
   type VfMyQueueOrder,
   type VfMyQueueResponse,
   type VfMyQueueRow,
@@ -105,7 +106,7 @@ export default function MyQueuePage(_props: PageProps) {
     stacks: STACKS,
     empty: EMPTY_RESPONSE,
     // Sent decisions and issue writes invalidate the VF read even after their drawer generation ends.
-    alsoInvalidatedBy: ['logLifecycle.vfReviewItems'],
+    alsoInvalidatedBy: VF_MY_QUEUE_INVALIDATED_BY,
     params: ({ queue: cursor }) => ({ order, limit: PAGE_LIMIT, ...(cursor ? { cursor } : {}) }),
   });
   const cursor = list.cursor.queue;

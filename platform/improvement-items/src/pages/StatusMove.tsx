@@ -1,10 +1,10 @@
 import { useId, useState } from 'react';
 import { useMenuAction, useMenuFetch, usePlatform, useUnsavedGuard } from '@ap/kernel';
-import { Button, Callout, Checkbox, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Textarea } from '@ap/ui';
+import { Button, Callout, Checkbox, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, FormField, Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Textarea } from '@ap/ui';
 import { FORWARD, REOPEN, detailEndpoint, itemReopen, itemSetStatus, type Effect, type ItemRow, type Status } from '../endpoints';
 import { moveErrors } from '../model';
 import { useCopy } from '../messages';
-import { Field, ItemStatus } from './parts';
+import { ItemStatus } from './parts';
 function MoveDialog({ item, move, compareLink, onClose }: { item: ItemRow; compareLink: string | null; move: Status | 'reopen'; onClose: () => void }) {
   const c = useCopy(), uid = useId();
   const statusAction = useMenuAction(itemSetStatus), reopenAction = useMenuAction(itemReopen), latest = useMenuFetch(detailEndpoint);
@@ -47,10 +47,10 @@ function MoveDialog({ item, move, compareLink, onClose }: { item: ItemRow; compa
       {reviewed && <div role="status" className="space-y-2 rounded-md border border-border-subtle bg-surface-sunken p-3 text-sm text-text-secondary"><p>{c.recheck}</p><p>{base.problem}</p><p>{c.action}: {base.action ?? c.unset}</p><p>{c.actionDate}: {base.actionDate ?? c.unset}</p></div>}
       {!legal && <p role="alert">{c.failed}</p>}
       {missing.length > 0 && <p role="alert" className="text-sm text-text-danger-label">{c.inputError}{missing.map(k => labels[k]).join(' · ')}</p>}
-      {['in_progress', 'done'].includes(move) && <Field id={`${uid}-action`} label={c.requiredAction}><Textarea id={`${uid}-action`} maxLength={2000} value={action} aria-invalid={missing.includes('action')} onChange={e => setAction(e.target.value)} /></Field>}
-      {move === 'done' && <Field id={`${uid}-date`} label={c.requiredDate}><Input id={`${uid}-date`} type="date" value={actionDate} aria-invalid={missing.includes('actionDate')} onChange={e => setDate(e.target.value)} /></Field>}
-      {move === 'verified' && <><Field id={`${uid}-effect`} label={c.result}><Select value={effect} onValueChange={v => setEffect(v as Effect)}><SelectTrigger id={`${uid}-effect`} aria-invalid={missing.includes('effect')}><SelectValue placeholder={c.resultPlaceholder} /></SelectTrigger><SelectContent>{Object.entries(c.effects).map(([v, label]) => <SelectItem key={v} value={v}>{label}</SelectItem>)}</SelectContent></Select></Field><Field id={`${uid}-note`} label={c.note}><Textarea id={`${uid}-note`} value={note} maxLength={2000} onChange={e => setNote(e.target.value)} /></Field>{currentComparison && <Field id={`${uid}-compare`} label={c.comparisonSave}><Checkbox id={`${uid}-compare`} checked={saveComparison} onCheckedChange={v => setSaveComparison(v === true)} /></Field>}</>}
-      {(move === 'dropped' || move === 'reopen') && <Field id={`${uid}-reason`} label={c.reason}><Textarea id={`${uid}-reason`} value={reason} maxLength={2000} aria-invalid={missing.includes('reason')} onChange={e => setReason(e.target.value)} /></Field>}
+      {['in_progress', 'done'].includes(move) && <FormField id={`${uid}-action`} label={c.requiredAction}>{control => <Textarea {...control} maxLength={2000} value={action} aria-invalid={missing.includes('action') || undefined} onChange={e => setAction(e.target.value)} />}</FormField>}
+      {move === 'done' && <FormField id={`${uid}-date`} label={c.requiredDate}>{control => <Input {...control} type="date" value={actionDate} aria-invalid={missing.includes('actionDate') || undefined} onChange={e => setDate(e.target.value)} />}</FormField>}
+      {move === 'verified' && <><FormField id={`${uid}-effect`} label={c.result}>{control => <Select value={effect} onValueChange={v => setEffect(v as Effect)}><SelectTrigger {...control} aria-invalid={missing.includes('effect') || undefined}><SelectValue placeholder={c.resultPlaceholder} /></SelectTrigger><SelectContent>{Object.entries(c.effects).map(([v, label]) => <SelectItem key={v} value={v}>{label}</SelectItem>)}</SelectContent></Select>}</FormField><FormField id={`${uid}-note`} label={c.note}>{control => <Textarea {...control} value={note} maxLength={2000} onChange={e => setNote(e.target.value)} />}</FormField>{currentComparison && <FormField id={`${uid}-compare`} label={c.comparisonSave}>{control => <Checkbox {...control} checked={saveComparison} onCheckedChange={v => setSaveComparison(v === true)} />}</FormField>}</>}
+      {(move === 'dropped' || move === 'reopen') && <FormField id={`${uid}-reason`} label={c.reason}>{control => <Textarea {...control} value={reason} maxLength={2000} aria-invalid={missing.includes('reason') || undefined} onChange={e => setReason(e.target.value)} />}</FormField>}
       <DialogFooter><Button type="button" variant="secondary" disabled={busy} onClick={requestClose}>{c.cancel}</Button><Button type="submit" disabled={busy || conflict || !legal || !(move === 'reopen' ? reopenAction.ready : statusAction.ready)}>{busy ? c.saving : c.confirm}</Button></DialogFooter>
     </form>
   </DialogContent></Dialog>

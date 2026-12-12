@@ -3,7 +3,7 @@ import { Info, PanelRight } from 'lucide-react';
 import { isAnswered, type ApiResponse, type PageResult } from '@ap/contracts';
 import { useI18n, useMenuAction, useMenuQuery, useMessages, usePlatform, type Lang, type PageProps } from '@ap/kernel';
 import { HeaderOverflowItem, OrderedIntervalTrack, OutcomeView, PageKeyWarning, Panel, PlatformDataTable, PlatformPage, RowAction, StateMessage, useHeaderOverflowDialog, usePageKeyRules, type PlatformColumn } from '@ap/components';
-import { Button, Input, Label, Popover, PopoverContent, PopoverTrigger, Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue, SearchInput, Skeleton, StatusBadge, Tabs, TabsList, TabsTrigger, useImeEnterGuard } from '@ap/ui';
+import { Button, FormField, Input, Popover, PopoverContent, PopoverTrigger, Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue, SearchInput, Skeleton, StatusBadge, Tabs, TabsList, TabsTrigger, useImeEnterGuard } from '@ap/ui';
 import { investigationsEndpoint, investigationDetailEndpoint, investigationUpdate, isUuid, periodsEndpoint, recordsEndpoint, type Investigation, type InvestigationFilters, type SampleSet, type SourceRow } from '../endpoints';
 import { EXPLORER_MESSAGES, msg, type ExplorerMessageKey, type MessageRef } from '../messages';
 import { BasketDrawer, ExportDialog, RecordDrawer, RoundStartButton, SampleDialog, SourceNotice, useRoundInvestigationStart } from './ExplorerPanels';
@@ -192,10 +192,9 @@ export function InvestigationScreen({ investigation, picker, embedded = false, p
         if (filterIme.isComposingEnter(event)) { event.preventDefault(); return; }
         if (event.key === 'Enter') { event.preventDefault(); applyFilters(); }
       }}>
-        {FILTER_BAR_KEYS.map((key, index) => <div key={key} className="grid gap-1.5">
-          <Label htmlFor={`log-explorer-${key}`}>{t(FILTER_LABEL_KEY[key])}</Label>
-          <Input id={`log-explorer-${key}`} ref={index === 0 ? firstFilterRef : undefined} data-testid={key} maxLength={FILTER_MAX_LENGTH[key]} value={String(filters.draft[key] ?? '')} onChange={event => { const value = event.currentTarget.value.slice(0, FILTER_MAX_LENGTH[key]); setFilters(f => ({ ...f, draft: { ...f.draft, [key]: value } })); }} />
-        </div>)}
+        {FILTER_BAR_KEYS.map((key, index) => <FormField key={key} id={`log-explorer-${key}`} label={t(FILTER_LABEL_KEY[key])}>
+          {control => <Input {...control} ref={index === 0 ? firstFilterRef : undefined} data-testid={key} maxLength={FILTER_MAX_LENGTH[key]} value={String(filters.draft[key] ?? '')} onChange={event => { const value = event.currentTarget.value.slice(0, FILTER_MAX_LENGTH[key]); setFilters(f => ({ ...f, draft: { ...f.draft, [key]: value } })); }} />}
+        </FormField>)}
         <p className="text-xs text-text-secondary">{t('periodRangeUnsupported')}</p>
         {contextInvalid && <p role="alert" className="text-xs text-text-danger-label">{t('contextPairRequired')}</p>}
         <div className="flex flex-wrap justify-end gap-2 border-t border-border-subtle pt-3">

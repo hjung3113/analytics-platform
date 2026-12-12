@@ -309,7 +309,12 @@ export function createCheckService(deps: CheckServiceDeps) {
         return decideFromRows(
           actor,
           capability,
-          { workspace_id: actor.workspace_id },
+          {
+            workspace_id: actor.workspace_id,
+            ...(judgment?.managedSystemId === undefined
+              ? {}
+              : { managed_system_id: judgment.managedSystemId }),
+          },
           rowsOf(actor, capability),
           rightNow,
           capabilities,
@@ -353,8 +358,11 @@ export function capabilitiesOf(checkService: Pick<CheckService, 'capabilities'>)
 
 /** Decisions and scopes of a preloaded set of (actor, capability) pairs; reading a pair that was not loaded throws. */
 export interface CapabilitySnapshot {
-  /** What `checkCapability(actor, capability, { workspace_id: actor.workspace_id })` answers. */
-  decision(actor: ActorContext, capability: CapabilityName, options?: { auditTokenDenials: boolean }): Decision;
+  /** What the point check answers in the actor's workspace, optionally at one Managed System. */
+  decision(actor: ActorContext, capability: CapabilityName, options?: {
+    auditTokenDenials?: boolean;
+    managedSystemId?: string;
+  }): Decision;
   /** What `capabilityScope(actor, capability, { workspace_id: actor.workspace_id })` answers. */
   scope(actor: ActorContext, capability: CapabilityName, options?: { auditTokenDenials: boolean }): Promise<CapabilityScope>;
 }

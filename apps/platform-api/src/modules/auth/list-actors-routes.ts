@@ -6,7 +6,7 @@
 // gap. The pre-existing AGENTS.md / apps/platform-api/docs/02-domain-module-
 // boundaries.md keep actor reads under `core` ownership, but auth/ already
 // owns the actor identity surface (`/me`, `/auth/mock-login`) and the
-// list-actors read is tiny + permission-trivial — colocating it here keeps
+// base list is a small workspace read — colocating it here keeps
 // the actor-read concept in one module.
 //
 // Contract:
@@ -14,9 +14,13 @@
 //   - Workspace: resolved from session; `workspace` query param is a pinned
 //     sentinel and must equal `current`. Other values → 422 validation.failed.
 //   - Optional actorType=internal_member|system restricts the workspace list.
+//   - Optional taskAssigneeManagedSystemId restricts the list to Task assignees
+//     and requires conversion permission on the target.
 //   - Response: { actors: Array<{ id, display_name, email, role_level, actor_type }> }
 //     ordered by display_name ASC, id ASC for stable iteration.
 
+import type { ActorListItem, RoleLevel } from '@ap/feature-shared';
+import { ACTOR_TYPE_VALUES } from '@ap/feature-shared/enums';
 import { and, eq, inArray } from 'drizzle-orm';
 import type { FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
@@ -27,13 +31,13 @@ import { HttpError } from '../../lib/errors.js';
 import { requireSession } from '../../middleware/require-session.js';
 import { requireWorkspace } from '../../middleware/require-workspace.js';
 import type { SessionService } from './session-service.js';
-import { ACTOR_TYPE_VALUES } from '@ap/feature-shared/enums';
 
 // Pinned sentinel. Future iterations may resolve other workspace tokens, but
 // today the only legal value is `current` (== caller's session workspace).
 const listActorsQuerySchema = z.object({
   workspace: z.literal('current'),
   actorType: z.enum(ACTOR_TYPE_VALUES).optional(),
+  taskAssigneeManagedSystemId: z.string().uuid().optional(),
 });
 
 // GET /actors/resolve — bulk id→display-name lookup for owner chips (issue #87).
@@ -56,6 +60,11 @@ export interface ListActorsRoutesOptions {
   db: DbHandle['db'];
   sessionService: SessionService;
   workspaceId: string;
+  readTaskAssignees: (
+    requester: { actor_id: string; workspace_id: string; role_level: RoleLevel },
+    managedSystemId: string,
+    readActors: () => Promise<ActorListItem[]>,
+  ) => Promise<ActorListItem[]>;
 }
 
 export const listActorsRoutes: FastifyPluginAsync<ListActorsRoutesOptions> = async (app, opts) => {
@@ -66,34 +75,40 @@ export const listActorsRoutes: FastifyPluginAsync<ListActorsRoutesOptions> = asy
     url: '/actors',
     preHandler: [requireSession(sessionService), requireWorkspace(workspaceId)],
     schema: { querystring: listActorsQuerySchema },
-    handler: async (req) => {
+    handler: async (req, reply) => {
       const sess = req.session;
       if (!sess) throw new HttpError('internal.unexpected', 'session missing after middleware');
 
       const query = req.query as z.infer<typeof listActorsQuerySchema>;
-      // ORDER BY display_name ASC, id ASC. Drizzle's relational query API
-      // would also work but we already have the table object imported and
-      // the result set is tiny — keep the SELECT direct.
-      const rows = await db
-        .select({
-          id: actors.id,
-          displayName: actors.displayName,
-          email: actors.email,
-          roleLevel: actors.roleLevel,
-          actorType: actors.actorType,
-        })
-        .from(actors)
-        .where(and(eq(actors.workspaceId, sess.workspace_id), query.actorType ? eq(actors.actorType, query.actorType) : undefined))
-        .orderBy(actors.displayName, actors.id);
+      const actorWorkspaceId = sess.workspace_id;
+      async function readActors(): Promise<ActorListItem[]> {
+        const rows = await db
+          .select({
+            id: actors.id,
+            displayName: actors.displayName,
+            email: actors.email,
+            roleLevel: actors.roleLevel,
+            actorType: actors.actorType,
+          })
+          .from(actors)
+          .where(and(eq(actors.workspaceId, actorWorkspaceId), query.actorType ? eq(actors.actorType, query.actorType) : undefined))
+          .orderBy(actors.displayName, actors.id);
 
+        return rows.map((row) => ({
+          id: row.id,
+          display_name: row.displayName,
+          email: row.email,
+          role_level: row.roleLevel,
+          actor_type: row.actorType,
+        }));
+      }
+
+      if (query.taskAssigneeManagedSystemId === undefined) {
+        return { actors: await readActors() };
+      }
+      reply.header('cache-control', 'no-store');
       return {
-        actors: rows.map((r) => ({
-          id: r.id,
-          display_name: r.displayName,
-          email: r.email,
-          role_level: r.roleLevel,
-          actor_type: r.actorType,
-        })),
+        actors: await opts.readTaskAssignees(sess, query.taskAssigneeManagedSystemId, readActors),
       };
     },
   });

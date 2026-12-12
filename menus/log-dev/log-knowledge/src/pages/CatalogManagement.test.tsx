@@ -238,7 +238,7 @@ describe('catalog drawer writes', () => {
     answer = () => ({ outcome: 'invalid', fieldErrors: [{ path: ['code'], code: 'duplicate' }] });
     fireEvent.click(screen.getByRole('button', { name: '저장' }));
     const message = await screen.findByText('같은 코드가 이미 있습니다');
-    expect(message.getAttribute('id')).toBe(code.getAttribute('aria-describedby'));
+    expect(code.getAttribute('aria-describedby')?.split(' ')).toContain(message.getAttribute('id'));
     expect(code.getAttribute('aria-invalid')).toBe('true');
     // The field error is the input's description, not a live alert; the form announces the rejection once.
     expect(message.getAttribute('role')).toBeNull();

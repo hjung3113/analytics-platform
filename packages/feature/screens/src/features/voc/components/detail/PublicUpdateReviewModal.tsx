@@ -16,7 +16,7 @@ import {
   DialogFooter,
   DialogHeader,
   DialogTitle,
-  FieldLabel,
+  FormField,
   Input,
   Select,
   SelectContent,
@@ -175,15 +175,15 @@ export function PublicUpdateReviewModal({
                 </SelectContent>
               </Select>
             </div>
-            <div className="grid gap-1.5 text-sm">
-              <FieldLabel htmlFor="public-update-review-message">담당자 답변</FieldLabel>
-              <Textarea
-                id="public-update-review-message"
-                value={message}
-                onChange={(e) => setMessage(e.target.value)}
-                className="mt-1"
-              />
-            </div>
+            <FormField id="public-update-review-message" label="담당자 답변">
+              {(control) => (
+                <Textarea
+                  {...control}
+                  value={message}
+                  onChange={(e) => setMessage(e.target.value)}
+                />
+              )}
+            </FormField>
             <div className="text-sm">
               <label htmlFor="public-update-reporter-status">{GLOSSARY.reporterFacingStatus}</label>
               <Select
@@ -209,17 +209,15 @@ export function PublicUpdateReviewModal({
                 </SelectContent>
               </Select>
             </div>
-            <div className="grid gap-1.5 text-sm">
-              <FieldLabel htmlFor="public-update-review-dismissal-reason">
-                {GLOSSARY.dismissReason}
-              </FieldLabel>
-              <Input
-                id="public-update-review-dismissal-reason"
-                value={dismissalReason}
-                onChange={(e) => setDismissalReason(e.target.value)}
-                className="mt-1"
-              />
-            </div>
+            <FormField id="public-update-review-dismissal-reason" label={GLOSSARY.dismissReason}>
+              {(control) => (
+                <Input
+                  {...control}
+                  value={dismissalReason}
+                  onChange={(e) => setDismissalReason(e.target.value)}
+                />
+              )}
+            </FormField>
           </div>
         )}
         <DialogFooter>

@@ -20,7 +20,7 @@ function mount(spec: HeatmapSpec, chrome?: 'standard') {
   return { ...view, update: (next: HeatmapSpec) => view.rerender(wrap(next)) };
 }
 type Datum = { itemStyle: { color: string }; label?: { show: boolean; color: string; formatter: string; rich?: unknown } };
-const option = () => plot.option as { series: { z?: number; data: Datum[] }[]; tooltip: { formatter: (params: { dataIndex: number }) => string } };
+const option = () => plot.option as { series: { id?: string; z?: number; data: Datum[] }[]; tooltip: { formatter: (params: { dataIndex: number }) => string } };
 
 it('names held values in the legend, tooltip, accessible description and table', async () => {
   mount({ ...heat, nullLabel: '비교 보류' });
@@ -36,12 +36,13 @@ it('names held values in the legend, tooltip, accessible description and table',
 it('follows the controlled cell coordinates across updates and clears the border on null', async () => {
   const view = mount({ ...heat, selectedCell: { x: 'A', y: 'Row' } });
   await screen.findByRole('img');
-  const borders = () => option().series[0]?.data.map(d => d.itemStyle);
-  expect(borders()).toMatchObject([{ borderWidth: 1.5, borderType: 'solid' }, { borderType: 'dashed' }]);
+  const outline = () => option().series.find(series => series.id === '__selectionOutline')?.data;
+  expect(outline()).toEqual([[0, 0, 0]]);
   view.update({ ...heat, selectedCell: { x: 'B', y: 'Row' } });
-  expect(borders()).toMatchObject([{ borderWidth: 0 }, { borderWidth: 1.5, borderType: 'solid' }]);
+  expect(outline()).toEqual([[1, 0, 0]]);
   view.update({ ...heat, selectedCell: null });
-  expect(borders()).toMatchObject([{ borderWidth: 0 }, { borderWidth: 1, borderType: 'dashed' }]);
+  expect(outline()).toBeUndefined();
+  expect(option().series[0]?.data.map(d => d.itemStyle)).toMatchObject([{ borderWidth: 0 }, { borderWidth: 1, borderType: 'dashed' }]);
 });
 
 it('uses the highlighted cell in the selection summary on initial render, update and clear', async () => {

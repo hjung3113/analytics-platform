@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type SyntheticEvent } from 'react';
 import { EmbeddedPane, AuditTimeline, DataTrustIndicator, PageKeyWarning, PersonPicker, usePageKeyRules, DetailDrawer, PlatformDataTable, PlatformPage, HeaderOverflowItem } from '@ap/components';
-import { PeopleNamesScope, PlatformLink, formatText, useEndpointRefreshEpoch, useI18n, useMessages, usePlatform, useScopeValidationId, useTimeNotation, type PageProps } from '@ap/kernel';
+import { PeopleNamesScope, PlatformLink, formatText, useEndpointRefreshEpoch, useI18n, useMessages, usePlatform, useScopeValidationId, useTimeNotation, useUnsavedGuard, type PageProps } from '@ap/kernel';
 import { formatNumber, type AuditEvent, type Text } from '@ap/contracts';
 import { GATE_TEXT, STAGE_TEXT, isRequestPeriodValue, MenuQueryHost, MODEL_SEARCH_MAX_LENGTH, ModelsScreen, isWorkspaceStage, ProjectScreen, RequestsScreen, type Presentation, type ProjectEvent, type ScreenProps, type TableParts } from '@ap/feature-screens/operator-screens/log-lifecycle';
 import { roundSourceView } from '../round-source-slot';
@@ -13,6 +13,7 @@ import { IssueDetail } from './issue/IssueDetail';
 import { useIssueComments } from './issue/IssueComposer';
 import { VfItemDetail } from './vf-item/VfItemDetail';
 import { RegistrationPage } from './RegistrationPage';
+import { MissingModelRegistration } from './MissingModelRegistration';
 import { RegistrationEntry } from './StartBoardPage';
 import { registrationText } from './registration.messages';
 import { exportWorkspaceResults, WorkspaceSendForm } from './WorkspaceSend';
@@ -98,6 +99,7 @@ function LifecycleFrame({ parts }: { parts: Parameters<Presentation['page']>[0] 
 }
 function LifecycleDrawer({ parts }: { parts: Parameters<Presentation['drawer']>[0] }) {
   const { tx } = useI18n();
+  useUnsavedGuard(parts.dirty ?? false);
   return <DetailDrawer id={parts.id} title={parts.title} copyPage={null} subtitle={parts.subtitle} onClose={parts.requestClose} returnFocusRef={parts.returnFocusRef} tabs={[{ id: 'detail', label: tx(lifecycleMessages.detailTab), content: parts.body }]} />;
 }
 const IssueCommentHost = createContext<ReturnType<typeof useIssueComments> | null>(null);
@@ -215,11 +217,11 @@ export default function LifecyclePage({ params = {} }: PageProps) {
       },
       previewEvidence: (id, file, line, opener, onClose) => workspaceEntryExcerpt({ ui, roundId: id, file, line, opener, onClose }),
       logs: round => <WorkspaceLogTable key={round.id} ui={ui} round={round} />,
-    } })} /> : platform.route?.menu.id === 'log-validation-requests' ? <RequestsScreen {...props} title={tx(lifecycleMessages.requests)} /> : register === 'new' ? <RegistrationEntry /> : register && isUuid(register) ? <RegistrationPage key={register.toLowerCase()} ui={ui} modelId={register.toLowerCase()} draftScope={platform.global.scopeId} projectOwner={searchPeople ? {
+    } })} /> : platform.route?.menu.id === 'log-validation-requests' ? <RequestsScreen {...props} emptyModelSearchAction={<MissingModelRegistration />} title={tx(lifecycleMessages.requests)} /> : register === 'new' ? <RegistrationEntry /> : register && isUuid(register) ? <RegistrationPage key={register.toLowerCase()} ui={ui} modelId={register.toLowerCase()} draftScope={platform.global.scopeId} projectOwner={searchPeople ? {
       Picker: PersonPicker,
       search: searchPeople,
       initialOptions: ownerCandidates,
       initialOptionsLabel: tx(lifecycleMessages.ownerCandidates),
-    } : undefined} /> : <ModelsScreen {...props} title={tx(lifecycleMessages.models)} />}
+    } : undefined} /> : <ModelsScreen {...props} emptySearchAction={<MissingModelRegistration />} title={tx(lifecycleMessages.models)} />}
   </PeopleNamesScope></IssueCommentScope></div></ReplacedScreen.Provider></MenuQueryHost>;
 }

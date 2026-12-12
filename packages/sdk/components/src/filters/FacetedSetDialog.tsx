@@ -53,6 +53,7 @@ export interface FacetedSetDialogProps {
   saveSlot?: (props: { value: FacetedSetValue; ready: boolean; invalid: boolean; onSaved(selection: { facetId: string; value: string }): void }) => ReactNode;
 }
 const SETTLE_RESULTS_MS = 120;
+const UNKNOWN_ROW_COUNT = -1;
 const ROW_HEIGHT = 36;
 const INITIAL_RESULT_HEIGHT = 360;
 const INITIAL_RESULT_WIDTH = 1100;
@@ -92,6 +93,8 @@ function FacetedSetBody({ index, title, facets, value, onApply, onOpenChange, al
   const [queriedDraft, setQueriedDraft] = useState(draft.rule);
   const queriedRule = useMemo(() => normalizeFacetedRule(index, queriedDraft), [index, queriedDraft]);
   const stale = !sameFacetedRule(rule, queriedRule);
+  const ready = status === 'ready';
+  const awaitingCount = direct && (!ready || stale);
   const [expanded, setExpanded] = useState(() => new Set(initialFacet && facets.some(facet => facet.id === initialFacet)
     ? [initialFacet] : Object.keys(value.rule).filter(key => {
       const picks = value.rule[key];
@@ -191,7 +194,7 @@ function FacetedSetBody({ index, title, facets, value, onApply, onOpenChange, al
   };
   const query = search.trim().toLocaleLowerCase();
   const suggestions = useMemo(() => {
-    if (!query || status !== 'ready') return [];
+    if (!query || !ready) return [];
     const values: { key: string; label: string; facet?: string; value: string }[] = [];
     for (const facet of facets) {
       for (const [pick, amount] of evaluation.counts.get(facet.id) ?? []) {
@@ -202,13 +205,14 @@ function FacetedSetBody({ index, title, facets, value, onApply, onOpenChange, al
         });
       }
     }
+    if (awaitingCount) return values;
     for (const itemIndex of queried.matches) {
       const item = itemAt(index.items, itemIndex);
       if (item.id.toLocaleLowerCase().includes(query)) values.push({ key: JSON.stringify([item.id]), value: item.id,
         label: m('fsItemSuggestion', { kind: itemKindLabel ?? m('fsItem'), id: item.id }) });
     }
     return values;
-  }, [query, status, facets, evaluation.counts, queried.matches, index, valueLabel, formatCount, itemKindLabel, m]);
+  }, [query, ready, facets, evaluation.counts, awaitingCount, queried.matches, index, valueLabel, formatCount, itemKindLabel, m]);
   const onSaved = (selection: { facetId: string; value: string }) => {
     const { facetId, value } = selection;
     setDraft(previous => ({ ...previous, rule: { ...previous.rule, [facetId]: [...new Set([...requiredRulePicks(previous.rule, facetId), value])] } }));
@@ -226,8 +230,23 @@ function FacetedSetBody({ index, title, facets, value, onApply, onOpenChange, al
       setSaveState('error');
     } finally { saveStarted.current = false; }
   };
-  const ready = status === 'ready';
-  const awaitingCount = direct && (!ready || stale);
+  const applyLoading = awaitingCount && status !== 'error';
+  const showApplyCount = ready && !awaitingCount;
+  const [settledApplyLabel, setSettledApplyLabel] = useState<string | null>(() => (showApplyCount ? applyLabel : null));
+  if (showApplyCount && settledApplyLabel !== applyLabel) {
+    setSettledApplyLabel(applyLabel);
+  }
+  let applyContent: ReactNode = m('fsApply');
+  if (showApplyCount) {
+    applyContent = applyLabel;
+  } else if (applyLoading && settledApplyLabel) {
+    applyContent = (
+      <span className="inline-grid place-items-center">
+        <span className="col-start-1 row-start-1">{m('fsApply')}</span>
+        <span aria-hidden="true" className="col-start-1 row-start-1 opacity-0">{settledApplyLabel}</span>
+      </span>
+    );
+  }
   const settings = settingsSlot?.({ value: current, ready });
   const applyDisabled = !ready || pending || invalidRule || settings?.applyDisabled;
   const facetButtons = facets.map((facet, position) => {
@@ -265,8 +284,8 @@ function FacetedSetBody({ index, title, facets, value, onApply, onOpenChange, al
     <fieldset disabled={!ready || pending} className="min-h-0 min-w-0 flex flex-1 flex-col gap-3">
       <Label htmlFor={`${id}-search`}>{m('fsSearch')}</Label>
       <Input className="shrink-0" id={`${id}-search`} value={search} onChange={event => { setSearch(event.target.value); setSearchLimit(SEARCH_PAGE_SIZE); }} />
-      {query && ready && <div role="group" aria-label={m('fsSuggestions')} className="max-h-40 shrink-0 overflow-auto rounded-md border border-border-subtle p-2">
-        <p className="text-xs text-text-secondary">{m('fsSuggestionCount', { count: formatNumber(suggestions.length, lang) })}</p>
+      {query && ready && (!awaitingCount || suggestions.length > 0) && <div role="group" aria-label={m('fsSuggestions')} className="max-h-40 shrink-0 overflow-auto rounded-md border border-border-subtle p-2">
+        {!awaitingCount && <p className="text-xs text-text-secondary">{m('fsSuggestionCount', { count: formatNumber(suggestions.length, lang) })}</p>}
         {suggestions.slice(0, searchLimit).map(suggestion => <Button key={suggestion.key} variant="ghost" className="w-full justify-start" onClick={() => {
           if (suggestion.facet !== undefined) addPick(suggestion.facet, suggestion.value);
           else {
@@ -298,26 +317,33 @@ function FacetedSetBody({ index, title, facets, value, onApply, onOpenChange, al
         </div>; })}
       </div>}
       {ready && <>
-        <div className="flex shrink-0 items-center gap-3" role="status"><StatusBadge tone="neutral">{awaitingCount ? m('fsUpdating') : mode}</StatusBadge><span>{m('fsResults', { count: formatCount(queried.matches.length) })}</span>{bulk && <Button variant="ghost" size="sm" disabled={bulkBlocked || selectedInResults === 0} onClick={() => setResults('clear')}>{m('fsClearResults', { kind: itemKindLabel ?? m('fsItem') })}</Button>}{!direct && <Button variant="secondary" disabled={!stale} onClick={() => { setQueriedDraft(rule); setTargetId(null); virtual.scrollToOffset(0); }}>{m('fsQuery')}</Button>}</div>
+        <div className="flex shrink-0 items-center gap-3" role="status">
+          <StatusBadge tone="neutral">{awaitingCount ? m('fsUpdating') : mode}</StatusBadge>
+          <span aria-hidden={awaitingCount || undefined} className={awaitingCount ? 'invisible' : undefined}>{m('fsResults', { count: formatCount(queried.matches.length) })}</span>
+          {bulk && <Button variant="ghost" size="sm" disabled={bulkBlocked || selectedInResults === 0} onClick={() => setResults('clear')}>{m('fsClearResults', { kind: itemKindLabel ?? m('fsItem') })}</Button>}
+          {!direct && <Button variant="secondary" disabled={!stale} onClick={() => { setQueriedDraft(rule); setTargetId(null); virtual.scrollToOffset(0); }}>{m('fsQuery')}</Button>}
+        </div>
         {bulk && <p className="shrink-0 text-sm text-text-secondary">{m('fsSelectAllHint')}</p>}
         {stale && <p id={`${id}-stale`} aria-live="polite" className="shrink-0 text-sm text-text-secondary">{m(direct ? 'fsUpdating' : 'fsStale')}</p>}
-        {allowFixed && outside.length > 0 && <div className="max-h-24 shrink-0 overflow-auto rounded-md border border-border-subtle p-2">
+        {allowFixed && !awaitingCount && outside.length > 0 && <div className="max-h-24 shrink-0 overflow-auto rounded-md border border-border-subtle p-2">
           <p>{m('fsOutside', { count: formatCount(outside.length) })}</p>
           {outside.map(item => <label key={item} className="mr-4 inline-flex items-center gap-2"><Checkbox checked aria-label={m('fsOutsideItem', { id: item })} onCheckedChange={() => toggleItem(item)} />{item}</label>)}
         </div>}
       </>}
       {status === 'loading' && <div role="status" aria-label={m('fsLoading')} className="flex-1 space-y-3"><SkeletonRows count={5} size="regular" /></div>}
       {status === 'error' && <div role="alert" className="flex flex-1 flex-col items-start gap-3"><p>{m('fsError')}</p>{errorDetail && <p className="text-sm text-text-secondary">{errorDetail}</p>}</div>}
-      {ready && <div role="table" aria-label={m('fsResultTable')} aria-describedby={stale ? `${id}-stale` : undefined} data-stale={stale} aria-rowcount={queried.matches.length + 1} aria-colcount={columns.length + (allowFixed ? 2 : 1)} className={cn('flex min-h-0 flex-1 flex-col overflow-hidden rounded-md border border-border-subtle', stale && 'text-text-muted')}>
+      {ready && <div role="table" aria-label={m('fsResultTable')} aria-describedby={stale ? `${id}-stale` : undefined} data-stale={stale} aria-rowcount={awaitingCount ? UNKNOWN_ROW_COUNT : queried.matches.length + 1} aria-colcount={columns.length + (allowFixed ? 2 : 1)} className={cn('flex min-h-0 flex-1 flex-col overflow-hidden rounded-md border border-border-subtle', stale && 'text-text-muted')}>
         <div role="row" aria-rowindex={1} className="flex shrink-0 items-center border-b border-border-subtle bg-surface-sunken text-sm font-semibold h-9">
           {allowFixed && <span role="columnheader" className="w-12 shrink-0 px-3">{bulk
             ? <Checkbox checked={resultsChecked} disabled={bulkBlocked || resultIds.length === 0} onCheckedChange={() => setResults('toggle')}
-              aria-label={m('fsSelectAllResults', { kind: itemKindLabel ?? m('fsItem'), count: formatCount(resultIds.length) })} />
+              aria-label={awaitingCount
+                ? m('fsSelectAllResultsWithoutCount', { kind: itemKindLabel ?? m('fsItem') })
+                : m('fsSelectAllResults', { kind: itemKindLabel ?? m('fsItem'), count: formatCount(resultIds.length) })} />
             : m('fsSelect')}</span>}<span role="columnheader" className="min-w-0 flex-1 px-3">{m('fsId')}</span>
           {columns.map(column => <span key={column.id} role="columnheader" className="min-w-0 flex-1 px-3">{column.label}</span>)}
         </div>
         <div ref={scroll} data-faceted-results className="min-h-0 flex-1 overflow-auto">
-          {queried.matches.length === 0 && <div className="flex h-full flex-col items-center justify-center gap-3 p-4"><p>{m('fsEmpty')}</p><Button variant="secondary" onClick={clear}>{m('fsClear')}</Button></div>}
+          {!awaitingCount && queried.matches.length === 0 && <div className="flex h-full flex-col items-center justify-center gap-3 p-4"><p>{m('fsEmpty')}</p><Button variant="secondary" onClick={clear}>{m('fsClear')}</Button></div>}
           <div className="relative w-full h-(--fs-total-height)" style={{ '--fs-total-height': `${virtual.getTotalSize()}px` } as CSSProperties}>
             {visibleRows.map(row => {
               const item = itemAt(index.items, itemAt(queried.matches, row.index));
@@ -352,10 +378,10 @@ function FacetedSetBody({ index, title, facets, value, onApply, onOpenChange, al
       {saveSlot?.({ value: current, ready, invalid: invalidRule, onSaved })}
       <div className="flex-1" />
       <Button variant="secondary" onClick={() => onOpenChange(false)}>{m('fsCancel')}</Button>
-      <Button aria-describedby={invalidRule ? `${id}-invalid` : undefined} loading={awaitingCount && status !== 'error'} disabled={applyDisabled} onClick={() => {
+      <Button aria-describedby={invalidRule ? `${id}-invalid` : undefined} loading={applyLoading} disabled={applyDisabled} onClick={() => {
         if (applyStarted.current || applyDisabled || awaitingCount) return;
         applyStarted.current = true; onApply(current); onOpenChange(false);
-      }}>{ready && !awaitingCount ? applyLabel : m('fsApply')}</Button>
+      }}>{applyContent}</Button>
     </div>
   </DialogContent>;
 }

@@ -1,3 +1,4 @@
+export { MissingModelRegistration } from '../../features/log-lifecycle/MissingModelRegistration';
 export { ModelsScreen, MODEL_SEARCH_MAX_LENGTH } from '../../features/log-lifecycle/ModelsScreen';
 export { ProjectScreen } from '../../features/log-lifecycle/ProjectScreen';
 export { isWorkspaceStage } from '../../features/log-lifecycle/workspace-stages';

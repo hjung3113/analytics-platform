@@ -4,6 +4,7 @@ import {
 } from 'react';
 import { Loader2 } from 'lucide-react';
 import { Button } from '../components/Button';
+import { ButtonReason } from '../components/ButtonReason';
 import { DirtyConfirmation } from '../feedback/DirtyConfirmation';
 import { KeyboardShortcut } from '../components/KeyboardShortcut';
 import { useSurfacePaused } from '../SurfacePauseScope';
@@ -241,18 +242,20 @@ export function FormSurfaceSubmit({
     <Button {...buttonProps} type="submit" aria-keyshortcuts="Control+Enter Meta+Enter" aria-busy={pending || undefined}
       aria-disabled={pending || Boolean(disabledReason) || undefined} aria-describedby={description || undefined}
     >
-      {pending && <Loader2 className="size-4 animate-spin" aria-hidden />}
       {children}
-      <span aria-hidden><KeyboardShortcut>Ctrl/⌘ + Enter</KeyboardShortcut></span>
+      <span aria-hidden className="relative inline-flex items-center justify-center">
+        <KeyboardShortcut className={pending ? 'invisible' : ''}>Ctrl/⌘ + Enter</KeyboardShortcut>
+        {pending && <Loader2 className="absolute size-4 animate-spin" />}
+      </span>
     </Button>
   );
   return (
-    <span className="inline-flex min-w-0 flex-col items-start gap-1">
+    <span className="ap-button-with-reason relative inline-flex min-w-0 flex-col items-start gap-1">
       {button}
-      <span role="status" id={pending ? reasonId : undefined} className="text-xs text-text-muted empty:absolute">
+      <ButtonReason role="status" id={pending ? reasonId : undefined}>
         {pending ? visibleReason : null}
-      </span>
-      {!pending && visibleReason && <span id={reasonId} className="text-xs text-text-muted">{visibleReason}</span>}
+      </ButtonReason>
+      {!pending && visibleReason && <ButtonReason id={reasonId}>{visibleReason}</ButtonReason>}
     </span>
   );
 }

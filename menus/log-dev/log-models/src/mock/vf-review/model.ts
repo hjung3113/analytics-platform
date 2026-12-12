@@ -5,7 +5,7 @@ import {
   VF_LEGACY_CLASS_BY_CHOICE, VF_RECOMMENDATION_AGREEMENT_REASON, type VfDecisionClass, type VfBinding, type VfChoice, type VfDecision, type VfDetail, type VfException,
   type VfFollowup, type VfFrozenDecision, type VfIssueLink, type VfReview, type VfRow,
 } from '../../endpoints';
-import { ATTEMPT_ID, DEFECT_QUEUE_TARGETS, LIFECYCLE_PEOPLE, REQUEST_ID, fixtureId, requests, rounds, stageLifecycleFixture } from '../fixtures';
+import { ATTEMPT_ID, DEFECT_QUEUE_TARGETS, LIFECYCLE_PEOPLE, REQUEST_ID, fixtureId, requests, rounds, stageLifecycleFixture, visibleMockLogRound } from '../fixtures';
 import { roundSoftwareLabel } from '../software';
 import { handleIssueAction, issueProject, stageValidationIssue, validateIssueAction } from '../issues';
 
@@ -17,12 +17,13 @@ type StoredDecision = Omit<VfDecision, 'classification'> & {
 };
 type Item = {
   id: string; reviewKind: VfRow['reviewKind']; state: VfRow['reviewState']; seedStale?: true;
-  reasonCode: string; decisions: StoredDecision[];
+  reasonCode: string; decisions: StoredDecision[]; waitingSince?: string;
 };
 type Followup = VfFollowup & { cancelReason?: string };
 type Snapshot = { attemptId: string; items: Item[]; followups: Followup[] };
 const REVISION = 'synthetic-v2';
 const AT = '2026-12-01T00:20:00Z';
+const SEED_WAITING_SINCE = '2026-12-01T00:05:00Z';
 const MOCK_LEASE_MS = 60_000;
 const HISTORY_LIMIT = 50;
 const CURSOR_MAX = 4096;
@@ -68,10 +69,10 @@ function defectQueueItems(): Item[][] {
 function seedItems(): Item[] {
   return [
     { id: 'VF-001', reviewKind: 'defect_candidate', state: 'decidable', reasonCode: 'event_order_mismatch', decisions: [{ ...seededDecision(342651, 'confirm', '두 이벤트의 순서가 명세와 다릅니다.'), verdictRevision: 'synthetic-v1', snapshotDigest: mockDigest('synthetic-v1-snapshot') }] },
-    { id: 'VF-002', reviewKind: 'defect_candidate', state: 'decidable', reasonCode: 'end_event_missing', decisions: [] },
+    { id: 'VF-002', reviewKind: 'defect_candidate', state: 'decidable', reasonCode: 'end_event_missing', decisions: [], waitingSince: SEED_WAITING_SINCE },
     { id: 'VF-003', reviewKind: 'defect_candidate', state: 'hold', reasonCode: 'format_evidence_insufficient', decisions: [] },
-    { id: 'VF-004', reviewKind: 'defect_candidate', state: 'decidable', reasonCode: 'field_range_exceeded', seedStale: true, decisions: [seededDecision(342654, 'confirm', '필드 값이 허용 범위를 벗어납니다.')] },
-    { id: 'VF-005', reviewKind: 'defect_candidate', state: 'decidable', reasonCode: 'required_field_missing', decisions: [] },
+    { id: 'VF-004', reviewKind: 'defect_candidate', state: 'decidable', reasonCode: 'field_range_exceeded', seedStale: true, decisions: [seededDecision(342654, 'confirm', '필드 값이 허용 범위를 벗어납니다.')], waitingSince: '2026-12-01T00:27:00Z' },
+    { id: 'VF-005', reviewKind: 'defect_candidate', state: 'decidable', reasonCode: 'required_field_missing', decisions: [], waitingSince: SEED_WAITING_SINCE },
     { id: 'VF-006', reviewKind: 'review_candidate', state: 'missing', reasonCode: 'start_header_missing', decisions: [seededDecision(342656, 'close_unverified', '스냅샷에서 항목을 찾지 못했습니다.')] },
   ];
 }
@@ -93,7 +94,7 @@ export function resetVfReview() {
     createdAt: AT, verdictRevision: 'synthetic-v1', decisionSetDigest: mockDigest([]),
   });
   snapshots.set(REQUEST_ID, { attemptId: ATTEMPT_ID, items: seedItems(), followups: [applied] });
-  // VF-003 (hold) is in neither workspace queue mock, so its hidden link stays consistent with their `none` rows.
+  // VF-003 is on hold and is excluded from both workspace queues.
   issueLinks.set(linkKey(REQUEST_ID, 'VF-003'), { issueId: HIDDEN_ISSUE_ID, hidden: true });
   defectQueueItems().forEach((items, i) => snapshots.set(DEFECT_QUEUE_TARGETS[i]!.requestId, { attemptId: DEFECT_QUEUE_TARGETS[i]!.attemptId, items, followups: [] }));
 }
@@ -169,7 +170,34 @@ function decisionState(item: Item) {
   const stored = item.decisions[0];
   const stale = item.seedStale === true && item.decisions.length === 1;
   const current = stale || item.state === 'missing' ? undefined : stored;
-  return { stored, stale, current, pending: item.state === 'decidable' && !current };
+  const pending = item.state === 'decidable' && !current;
+  const reason = stale ? 'binding_changed' as const : 'undecided' as const;
+  return { stored, stale, current, pending, waitingReason: pending ? reason : null };
+}
+
+function itemIssueLink(requestId: string, itemId: string) {
+  const link = issueLinks.get(linkKey(requestId, itemId));
+  const issueLink = issueLinkState(link !== undefined, link?.hidden === false);
+  return { issueLink, validationIssueId: issueLink === 'visible' ? link?.issueId ?? null : null };
+}
+
+export function mockVfWaitingRows(actor: RoleId) {
+  return [...snapshots].flatMap(([requestId, snapshot]) => {
+    const request = requestOf(requestId);
+    if (!request) return [];
+    const round = visibleMockLogRound(request.roundId, actor);
+    if (round?.status !== 'open') return [];
+    return snapshot.items.flatMap(item => {
+      const { waitingReason } = decisionState(item);
+      if (waitingReason === null) return [];
+      return [{
+        requestId, attemptId: snapshot.attemptId, projectId: request.projectId, roundId: round.id,
+        modelId: request.modelId, modelCode: request.modelCode, softwareId: round.ownerSoftwareId, roundSeq: round.seq,
+        itemId: item.id, itemKind: 'single' as const, reviewKind: item.reviewKind, reviewState: item.state,
+        waitingSince: item.waitingSince ?? AT, waitingReason, ...itemIssueLink(requestId, item.id),
+      }];
+    });
+  });
 }
 
 function projection(request: NonNullable<ReturnType<typeof requestOf>>, snapshot: Snapshot) {
@@ -182,7 +210,7 @@ function projection(request: NonNullable<ReturnType<typeof requestOf>>, snapshot
   const excluded: VfReview['apply']['excluded'] = [];
   const frozen: VfFrozenDecision[] = [];
   const rows = items.map((item): VfRow => {
-    const { stored, stale, current, pending } = decisionState(item);
+    const { stored, stale, current, pending, waitingReason } = decisionState(item);
     const decision = stored ? summary(stored) : null;
     const currentDecision = current ? decision : null;
     const previousDecision = currentDecision ? null : decision;
@@ -198,13 +226,11 @@ function projection(request: NonNullable<ReturnType<typeof requestOf>>, snapshot
     } else if (item.state !== 'missing') {
       excluded.push({ ...classification, reason: item.state === 'hold' ? 'hold' : stale ? 'stale' : 'pending' });
     }
-    const link = issueLinks.get(linkKey(requestId, item.id));
-    const issueLink = issueLinkState(link !== undefined, link?.hidden === false);
     return {
       ...classification, requestId, roundId, attemptId, projectId, modelId, modelCode, softwareLabel, roundSeq,
-      reviewState: item.state, stale, pending, waitingReason: pending ? (stale ? 'binding_changed' : 'undecided') : null,
+      reviewState: item.state, stale, pending, waitingReason,
       decisionVersion: decision?.version ?? 0, currentDecision, previousDecision,
-      issueLink, validationIssueId: issueLink === 'visible' ? link?.issueId ?? null : null,
+      ...itemIssueLink(requestId, item.id),
       confirmedDefect: item.state === 'decidable' && currentDecision !== null && isDefect(item, stored),
       staleReconfirmEligible: pending && stale && isDefect(item, stored),
       applyState: applied ? (applied.decisionId === currentDecision?.decisionId ? 'applied' : 'changed') : 'unapplied',

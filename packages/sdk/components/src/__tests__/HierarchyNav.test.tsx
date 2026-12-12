@@ -222,6 +222,31 @@ describe('HierarchyNav (#1448)', () => {
     mount({ resolveAncestors: async () => [], listChildren: async () => ({ nodes: [] }) }, { currentNodeId: 'missing' });
     await screen.findByText('삭제되었거나 이동된 항목입니다.');
   });
+  it('shows recovery only for a settled empty search', async () => {
+    let finish!: (result: { nodes: HierarchyNode[] }) => void;
+    const source: HierarchySource = {
+      resolveAncestors: async () => [],
+      listChildren: async () => ({ nodes: [] }),
+      searchNodes: ({ query }) => query === 'empty'
+        ? new Promise(resolve => { finish = resolve; })
+        : Promise.reject(new HierarchyFailure('error')),
+    };
+    mount(source, { emptySearchAction: <a href="/new">Create item</a> });
+    const recovery = () => screen.queryByRole('link', { name: 'Create item' });
+    const search = screen.getByRole('searchbox');
+    await screen.findByText('항목이 없습니다.');
+    expect(recovery()).toBeNull();
+    fireEvent.change(search, { target: { value: 'empty' } });
+    await waitFor(() => expect(finish).toBeTypeOf('function'));
+    expect(recovery()).toBeNull();
+    await act(async () => finish({ nodes: [] }));
+    expect(await screen.findByRole('link', { name: 'Create item' })).toBeVisible();
+    fireEvent.change(search, { target: { value: 'failed' } });
+    expect(recovery()).toBeNull();
+    await screen.findByRole('button', { name: '다시 시도' });
+    expect(recovery()).toBeNull();
+  });
+
   it('debounces search, aborts superseded queries and drops late results', async () => {
     let late!: (page: { nodes: HierarchyNode[] }) => void;
     const source: HierarchySource = { resolveAncestors: async () => [], listChildren: async () => ({ nodes: [node('root')] }), searchNodes: vi.fn(({ query }) => query === 'old' ? new Promise<{ nodes: HierarchyNode[] }>(resolve => { late = resolve; }) : Promise.resolve({ nodes: [node('latest')] })) };

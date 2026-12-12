@@ -31,7 +31,6 @@ import { type NameMaps, TaskRequestBadge } from './TaskRequestRow';
 import { TaskRequestSourceSection } from './TaskRequestSourceSection';
 import { useTaskRequestDecision } from './useTaskRequestDecision';
 import { useTaskRequestPanelController } from './useTaskRequestPanelController';
-import { filterEligibleResponsibilityActors } from '../../../../lib/cross-system/eligibleResponsibilityActors';
 
 // FO ADR-0057 A2 amendment: keep panel navigation in Korean and preserve domain nouns.
 export function buildTaskRequestSections(showDecisionSummary: boolean): PanelSection[] {
@@ -49,6 +48,7 @@ export function buildTaskRequestSections(showDecisionSummary: boolean): PanelSec
 export interface TaskRequestPanelProps extends DetailPartsOptions {
   item: TaskRequestDto;
   names: NameMaps;
+  /** @deprecated Conversion loads candidates for the request’s Managed System. */
   eligibleActors?: readonly WorkspaceActor[];
   currentActorId: string | null;
   currentRole: string | null;
@@ -92,7 +92,6 @@ function TaskRequestHeaderActions({ requestId }: { requestId: string }): React.R
 export function TaskRequestPanelBody({
   item,
   names,
-  eligibleActors = [],
   currentActorId,
   currentRole,
   onDecisionComplete,
@@ -127,12 +126,8 @@ export function TaskRequestPanelBody({
     onDecisionComplete?.(result);
   }, [decision.result, onDecisionComplete, fullscreen]);
 
-  const assignableActors = React.useMemo(
-    () => filterEligibleResponsibilityActors(eligibleActors),
-    [eligibleActors],
-  );
   const { sourceFindingQuery, conversion, link, resultingTask, taskForOutcome } =
-    useTaskRequestPanelController({ item, currentRole, assignableActors });
+    useTaskRequestPanelController({ item, currentRole });
   const showDecisionSummary = item.status === 'converted' || item.status === 'rejected';
   // Known-team candidates for the conversion form's team picker: the Managed
   // System defaults plus every team the queue context already names (FO ADR-0067).
@@ -203,7 +198,6 @@ export function TaskRequestPanelBody({
             conversion={conversion}
             link={link}
             teamCandidates={conversionTeamCandidates}
-            eligibleActors={eligibleActors}
             recentlyApproved={recentlyApproved}
             hasNextRequest={hasNextRequest}
             {...(onNextRequest === undefined ? {} : { onNextRequest })}
