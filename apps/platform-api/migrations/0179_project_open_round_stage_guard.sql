@@ -19,7 +19,9 @@ BEGIN
 	) THEN
 		RAISE EXCEPTION 'development project % cannot move from % to %', OLD.id, OLD.stage, NEW.stage USING ERRCODE = '23514';
 	END IF;
-	-- After pair validation, this covers the three manual forward moves. Gate writes its decision before updating the project.
+	-- This guard keeps forward moves from stranding a Round. The app role can insert a qualifying decision in the same transaction, so the app enforces Gate authorization.
+	-- Reopen restores the pre-cancel stage or returns completed to beta, so the app never revisits a guarded source stage after approval.
+	-- Writers are assumed to use Read Committed (the app's isolation).
 	IF OLD.stage IN ('registered', 'kickoff', 'alpha') AND NEW.stage NOT IN (OLD.stage, 'cancelled') AND EXISTS (
 		SELECT 1 FROM log_lifecycle.validation_round r
 		WHERE r.workspace_id = OLD.workspace_id AND r.project_id = OLD.id AND r.stage = OLD.stage AND r.status = 'open'
@@ -27,13 +29,7 @@ BEGIN
 			SELECT 1 FROM log_lifecycle.gate_decision d
 			WHERE d.workspace_id = r.workspace_id AND d.round_id = r.id
 				AND d.from_stage = OLD.stage AND d.target_stage = NEW.stage
-				AND d.actor_id = NEW.updated_by AND d.decision IN ('approved', 'exception')
-				AND d.at = transaction_timestamp()
-				-- The insert is inside the dispatcher's savepoint, so xmin can be a subtransaction ID.
-				AND d.xmin IN (
-					SELECT transactionid FROM pg_catalog.pg_locks
-					WHERE pid = pg_backend_pid() AND locktype = 'transactionid' AND mode = 'ExclusiveLock' AND granted
-				)
+				AND d.decision IN ('approved', 'exception')
 		)
 	) THEN
 		RAISE EXCEPTION 'development project % has an open Round at %', OLD.id, OLD.stage

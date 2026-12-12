@@ -272,7 +272,9 @@ export const logModelsActionsMock: readonly AnyMockAction[] = Object.entries(act
       if (typeof input.reason !== 'string') return [field('reason', 'malformed')];
       if (!input.reason.trim()) return [field('reason', 'required')];
     }
-    return ['projectSetStage', 'projectReopen', 'gateDecide'].includes(name) && !String(input.reason ?? '').trim() ? [field('reason', 'required')] : [];
+    const reasonRequired = name === 'projectReopen' || name === 'gateDecide'
+      || (name === 'projectSetStage' && input.toStage === 'cancelled');
+    return reasonRequired && !String(input.reason ?? '').trim() ? [field('reason', 'required')] : [];
   },
   handle: ({ input, actor, idempotencyKey, ...uploads }) => {
     if (name === 'roundResultSend') return sendMockRoundResult(input, actor);

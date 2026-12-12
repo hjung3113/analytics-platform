@@ -59,6 +59,19 @@ describe('synthetic lifecycle screen fixture', () => {
     expect(write('projectSetStage', { id: projectId, toStage: 'cancelled', reason: 'stop' })).toBeDefined();
   });
 
+  it('reports the open Round for a forward move with no reason', () => {
+    const { modelId } = stageLifecycleFixture({ withoutProject: true });
+    const { projectId } = write('projectCreate', { modelId, ownerActorId: 'admin', kind: 'new' })?.data as { projectId: string };
+    write('roundOpen', { projectId, sampleSet: { files: [], sourceOwner: 'fab-team' } });
+    const input = { id: projectId, toStage: 'kickoff' };
+    const setStage = logLifecycleActionsMock.find(action => action.spec.id === 'logLifecycle.projectSetStage');
+    expect(setStage?.validate?.(input)).toEqual([]);
+    expect(() => write('projectSetStage', input)).toThrow(expect.objectContaining({
+      fieldErrors: [{ path: ['toStage'], code: 'open_round_exists' }],
+    }));
+    expect(setStage?.validate?.({ ...input, toStage: 'cancelled' })).toEqual([{ path: ['reason'], code: 'required' }]);
+  });
+
   it('restores kickoff when reopening a cancelled project whose Round is still open', () => {
     const { modelId } = stageLifecycleFixture({ withoutProject: true });
     const { projectId } = write('projectCreate', { modelId, ownerActorId: 'admin', kind: 'new', kickoff: { reason: 'start' } })?.data as { projectId: string };

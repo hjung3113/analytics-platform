@@ -13,7 +13,6 @@ import { SESSION_COOKIE_NAME } from '../../../middleware/require-session.js';
 import { buildServer } from '../../../server.js';
 import { insertActorRow } from '../../../test-support/actor-fixtures.js';
 import { loginAs } from '../../../test-support/auth.js';
-import { defined } from '../../../test-support/defined.js';
 import { toCodeKey } from '../../log-knowledge/index.js';
 import { afterLockWait } from './vf-test-locks.js';
 
@@ -337,21 +336,21 @@ describe.skipIf(!runIntegration)('log lifecycle Gate decision (#1446 e)', () => 
       expect(await projectRow(round.projectId)).toMatchObject({ stage: 'alpha' });
     });
 
-    it('does not let a committed Gate decision authorize direct SQL', async () => {
+    it('allows a Gate move after the approving decision’s savepoint is released', async () => {
       const { projectId, roundId } = await makeRound('alpha');
       const client = await dbHandle.pool.connect();
       try {
         await client.query('begin');
-        // A matching timestamp alone cannot tie a committed decision to the update transaction.
-        const { rows } = await client.query<{ at: string }>('select transaction_timestamp()::text as at');
-        const { at } = defined(rows[0], 'transaction timestamp');
-        await sql(`insert into log_lifecycle.gate_decision
-          (workspace_id, round_id, from_stage, target_stage, decision, basis, reason, self_approved, actor_id, at)
-          values ($1, $2, 'alpha', 'beta', 'approved', '{}', 'prior decision', false, $3, $4)`, [WORKSPACE_ID, roundId, admin.id, at]);
-        await expect(client.query(
-          "update log_lifecycle.development_project set stage = 'beta', row_version = row_version + 1 where id = $1",
-          [projectId],
-        )).rejects.toMatchObject({ code: '23514', constraint: 'project_open_round_stage_guard' });
+        await client.query('savepoint gate_decision');
+        await client.query(`insert into log_lifecycle.gate_decision
+          (workspace_id, round_id, from_stage, target_stage, decision, basis, reason, self_approved, actor_id)
+          values ($1, $2, 'alpha', 'beta', 'approved', '{}', 'approved in savepoint', false, $3)`, [WORKSPACE_ID, roundId, admin.id]);
+        await client.query('release savepoint gate_decision');
+        const { rows } = await client.query(
+          "update log_lifecycle.development_project set stage = 'beta', updated_by = $2, row_version = row_version + 1 where id = $1 returning stage",
+          [projectId, admin.id],
+        );
+        expect(rows).toEqual([{ stage: 'beta' }]);
       } finally {
         await client.query('rollback');
         client.release();

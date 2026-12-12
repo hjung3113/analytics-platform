@@ -1,4 +1,4 @@
-import { readFileSync, readdirSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 
 import { describe, expect, it } from 'vitest';
 
@@ -58,12 +58,18 @@ describe('reopenTarget', () => {
 });
 
 describe('LEGAL_STAGE_PAIRS vs the guard trigger SQL (drift)', () => {
-  // The migration that defines `log_lifecycle.project_guard` (its file name is a drizzle-generated tag).
   const dir = new URL('../../../../migrations/', import.meta.url);
-  const file = readdirSync(dir).find((f) => f.endsWith('.sql') && readFileSync(new URL(f, dir), 'utf8').includes('log_lifecycle.project_guard()'));
+  const journal = JSON.parse(readFileSync(new URL('meta/_journal.json', dir), 'utf8')) as { entries: { tag: string }[] };
+  const definition = /\bCREATE\s+(?:OR\s+REPLACE\s+)?FUNCTION\s+log_lifecycle\.project_guard\s*\(/i;
+  const file = journal.entries.map(({ tag }) => `${tag}.sql`)
+    .findLast(name => definition.test(readFileSync(new URL(name, dir), 'utf8')));
 
   it('finds the migration', () => {
     expect(file).toBeDefined();
+  });
+
+  it('reads the guard that protects open Rounds', () => {
+    expect(readFileSync(new URL(file as string, dir), 'utf8').includes('project_open_round_stage_guard'), file).toBe(true);
   });
 
   it('lists exactly the same from -> to pairs', () => {
