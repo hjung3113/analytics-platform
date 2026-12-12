@@ -269,7 +269,9 @@ export function AnalysisChart(p: AnalysisChartProps) {
     warnedOther.current = blockedOther;
   }, [blockedOther]);
   const brushable = isBrushableKind(spec.kind);
-  const brushType = brushMode ? 'rect' : false;
+  const brushType: 'rect' | false = brushMode ? 'rect' : false;
+  const liveBrushType = useRef(brushType);
+  useLayoutEffect(() => { liveBrushType.current = brushType; }, [brushType]);
   const singleSelect = isSingleSelectKind(spec.kind);
   const { cells, rows, total, extended } = useMemo(() => chartData(spec, lang, p.unit), [spec, lang, p.unit]);
   const empty = extended ? extended.empty : spec.kind === 'heatmap' ? !cells.length : total === 0;
@@ -336,10 +338,12 @@ export function AnalysisChart(p: AnalysisChartProps) {
   else if (previousFollowed !== followedKey) setSelected(unfollowed);
   else if (!bound && selected !== null && active.length !== selected.length) setSelected(active);
   if (previousFollowed !== followedKey) setPreviousFollowed(followedKey);
-  // ECharts can keep emitting from the old drag after an address change clears the cover.
-  useLayoutEffect(() => {
-    if (brush.current.kind === 'pending') brush.current = { kind: bound ? 'invalidated' : 'idle' };
-  }, [bound, brushAddress, contextKey, spec.kind]);
+  const invalidateBrush = useCallback(() => {
+    if (brush.current.kind !== 'pending') return;
+    brush.current = { kind: bound ? 'invalidated' : 'idle' };
+    if (bound) cancelBrushDrag(chart.current, liveBrushType.current);
+  }, [bound]);
+  useLayoutEffect(invalidateBrush, [invalidateBrush, brushAddress, contextKey, spec.kind]);
   useEffect(() => { if (brushable) clearBrush(chart.current, { silent: bound }); }, [contextKey, brushable, bound]);
   useEffect(() => { setBrushMode(false); }, [spec.kind]);
   const changeSelection = (update: (previous: string[] | null) => string[], commit = p.markSelection?.onChange) => {
@@ -347,7 +351,7 @@ export function AnalysisChart(p: AnalysisChartProps) {
     else setSelected(update);
   };
   const reset = () => {
-    if (brush.current.kind === 'pending') brush.current = { kind: bound ? 'invalidated' : 'idle' };
+    invalidateBrush();
     changeSelection(() => []);
     setSelectionFromTable(false);
     if (brushable) clearBrush(chart.current, { silent: bound });
@@ -788,6 +792,15 @@ function clearBrush(chart: ECharts | null, { silent }: { silent: boolean }) {
   const clear = { type: 'brush', areas: [] };
   if (silent) chart.dispatchAction(clear, { silent });
   else chart.dispatchAction(clear);
+}
+
+function cancelBrushDrag(chart: ECharts | null, brushType: 'rect' | false) {
+  if (!chart || chart.isDisposed?.()) return;
+  // Clearing areas or disabling the cursor leaves ECharts 6.1's old drag active.
+  // Replace just the anonymous Brush component so the next press starts on a fresh controller.
+  chart.setOption({ brush: brushOptions().brush }, { replaceMerge: ['brush'], silent: true });
+  chart.dispatchAction({ type: 'takeGlobalCursor', key: 'brush', brushOption: { brushType, brushMode: 'single' } }, { silent: true });
+  chart.getZr?.().flush();
 }
 
 function HeatmapRamp({ ramp, inline = false }: { ramp: ThemeColorToken[]; inline?: boolean }) {
