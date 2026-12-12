@@ -72,6 +72,18 @@ it('blocks bulk selection while the result is stale, so an old result is never s
   expect(screen.getByRole('checkbox', { name: '조회된 항목 125 전체 선택' })).toBeEnabled();
 });
 
+it('keeps the bulk checkbox count-free and disabled during direct-mode recompute', async () => {
+  open({ applyMode: 'direct' });
+  expect(header()).toBeEnabled();
+
+  fireEvent.click(within(screen.getByRole('group', { name: 'Line' })).getByRole('checkbox', { name: 'L2' }));
+  const bulk = within(screen.getByRole('table')).getByRole('checkbox', { name: /전체 선택/ });
+  expect(bulk).toHaveAccessibleName('조회된 항목 전체 선택');
+  expect(bulk).toBeDisabled();
+
+  expect(await screen.findByRole('checkbox', { name: '조회된 항목 125 전체 선택' })).toBeEnabled();
+});
+
 it('keeps the facet «All» and the result «select all found» apart, and is off by default', () => {
   open();
   expect(within(screen.getByRole('group', { name: 'Line' })).getByRole('checkbox', { name: '전체' })).toBeInTheDocument();

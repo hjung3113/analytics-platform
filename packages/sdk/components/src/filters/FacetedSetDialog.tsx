@@ -53,6 +53,7 @@ export interface FacetedSetDialogProps {
   saveSlot?: (props: { value: FacetedSetValue; ready: boolean; invalid: boolean; onSaved(selection: { facetId: string; value: string }): void }) => ReactNode;
 }
 const SETTLE_RESULTS_MS = 120;
+const UNKNOWN_ROW_COUNT = -1;
 const ROW_HEIGHT = 36;
 const INITIAL_RESULT_HEIGHT = 360;
 const INITIAL_RESULT_WIDTH = 1100;
@@ -315,7 +316,7 @@ function FacetedSetBody({ index, title, facets, value, onApply, onOpenChange, al
         </div>; })}
       </div>}
       {ready && <>
-        <div className="flex shrink-0 items-center gap-3" role="status"><StatusBadge tone="neutral">{awaitingCount ? m('fsUpdating') : mode}</StatusBadge><span>{m('fsResults', { count: formatCount(queried.matches.length) })}</span>{bulk && <Button variant="ghost" size="sm" disabled={bulkBlocked || selectedInResults === 0} onClick={() => setResults('clear')}>{m('fsClearResults', { kind: itemKindLabel ?? m('fsItem') })}</Button>}{!direct && <Button variant="secondary" disabled={!stale} onClick={() => { setQueriedDraft(rule); setTargetId(null); virtual.scrollToOffset(0); }}>{m('fsQuery')}</Button>}</div>
+        <div className="flex shrink-0 items-center gap-3" role="status"><StatusBadge tone="neutral">{awaitingCount ? m('fsUpdating') : mode}</StatusBadge>{!awaitingCount && <span>{m('fsResults', { count: formatCount(queried.matches.length) })}</span>}{bulk && <Button variant="ghost" size="sm" disabled={bulkBlocked || selectedInResults === 0} onClick={() => setResults('clear')}>{m('fsClearResults', { kind: itemKindLabel ?? m('fsItem') })}</Button>}{!direct && <Button variant="secondary" disabled={!stale} onClick={() => { setQueriedDraft(rule); setTargetId(null); virtual.scrollToOffset(0); }}>{m('fsQuery')}</Button>}</div>
         {bulk && <p className="shrink-0 text-sm text-text-secondary">{m('fsSelectAllHint')}</p>}
         {stale && <p id={`${id}-stale`} aria-live="polite" className="shrink-0 text-sm text-text-secondary">{m(direct ? 'fsUpdating' : 'fsStale')}</p>}
         {allowFixed && outside.length > 0 && <div className="max-h-24 shrink-0 overflow-auto rounded-md border border-border-subtle p-2">
@@ -325,11 +326,13 @@ function FacetedSetBody({ index, title, facets, value, onApply, onOpenChange, al
       </>}
       {status === 'loading' && <div role="status" aria-label={m('fsLoading')} className="flex-1 space-y-3"><SkeletonRows count={5} size="regular" /></div>}
       {status === 'error' && <div role="alert" className="flex flex-1 flex-col items-start gap-3"><p>{m('fsError')}</p>{errorDetail && <p className="text-sm text-text-secondary">{errorDetail}</p>}</div>}
-      {ready && <div role="table" aria-label={m('fsResultTable')} aria-describedby={stale ? `${id}-stale` : undefined} data-stale={stale} aria-rowcount={queried.matches.length + 1} aria-colcount={columns.length + (allowFixed ? 2 : 1)} className={cn('flex min-h-0 flex-1 flex-col overflow-hidden rounded-md border border-border-subtle', stale && 'text-text-muted')}>
+      {ready && <div role="table" aria-label={m('fsResultTable')} aria-describedby={stale ? `${id}-stale` : undefined} data-stale={stale} aria-rowcount={awaitingCount ? UNKNOWN_ROW_COUNT : queried.matches.length + 1} aria-colcount={columns.length + (allowFixed ? 2 : 1)} className={cn('flex min-h-0 flex-1 flex-col overflow-hidden rounded-md border border-border-subtle', stale && 'text-text-muted')}>
         <div role="row" aria-rowindex={1} className="flex shrink-0 items-center border-b border-border-subtle bg-surface-sunken text-sm font-semibold h-9">
           {allowFixed && <span role="columnheader" className="w-12 shrink-0 px-3">{bulk
             ? <Checkbox checked={resultsChecked} disabled={bulkBlocked || resultIds.length === 0} onCheckedChange={() => setResults('toggle')}
-              aria-label={m('fsSelectAllResults', { kind: itemKindLabel ?? m('fsItem'), count: formatCount(resultIds.length) })} />
+              aria-label={awaitingCount
+                ? m('fsSelectAllResultsWithoutCount', { kind: itemKindLabel ?? m('fsItem') })
+                : m('fsSelectAllResults', { kind: itemKindLabel ?? m('fsItem'), count: formatCount(resultIds.length) })} />
             : m('fsSelect')}</span>}<span role="columnheader" className="min-w-0 flex-1 px-3">{m('fsId')}</span>
           {columns.map(column => <span key={column.id} role="columnheader" className="min-w-0 flex-1 px-3">{column.label}</span>)}
         </div>

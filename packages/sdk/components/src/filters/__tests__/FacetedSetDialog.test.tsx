@@ -401,6 +401,33 @@ it('keeps the results table visible and waits for the latest rule count before a
   expect(apply).toHaveBeenCalledExactlyOnceWith({ rule: { color: ['red'] }, fixed: null });
 });
 
+it('announces the new result count only after direct-mode recompute', async () => {
+  render(<I18nProvider><FacetedSetDialog open onOpenChange={vi.fn()} title="Choose" facets={facets} items={items}
+    value={{ rule: {}, fixed: null }} onApply={vi.fn()} applyMode="direct" initialFacet="color" /></I18nProvider>);
+  const status = screen.getByRole('status');
+  expect(status).toHaveTextContent('결과 2');
+
+  fireEvent.click(within(screen.getByRole('group', { name: 'Color' })).getByRole('button', { name: 'red만 선택' }));
+  expect(status).toHaveTextContent('결과를 계산 중입니다.');
+  expect(status).not.toHaveTextContent('결과 2');
+
+  await within(status).findByText('결과 1');
+});
+
+it('reports an unknown table row count while keeping the previous rows visible during direct-mode recompute', async () => {
+  render(<I18nProvider><FacetedSetDialog open onOpenChange={vi.fn()} title="Choose" facets={facets} items={items}
+    value={{ rule: {}, fixed: null }} onApply={vi.fn()} applyMode="direct" initialFacet="color" /></I18nProvider>);
+  const table = screen.getByRole('table');
+  expect(table).toHaveAttribute('aria-rowcount', '3');
+
+  fireEvent.click(within(screen.getByRole('group', { name: 'Color' })).getByRole('button', { name: 'red만 선택' }));
+  expect(table).toHaveAttribute('aria-rowcount', '-1');
+  expect(table).toHaveAttribute('data-stale', 'true');
+  expect(within(table).getByRole('row', { name: 'two' })).toBeVisible();
+
+  await waitFor(() => expect(table).toHaveAttribute('aria-rowcount', '2'));
+});
+
 it('keeps the accessible name truthful while reserving the last settled label width during direct-mode recompute', async () => {
   render(<I18nProvider><FacetedSetDialog open onOpenChange={vi.fn()} title="Choose" facets={facets} items={items}
     value={{ rule: {}, fixed: null }} onApply={vi.fn()} applyMode="direct" initialFacet="color" /></I18nProvider>);
