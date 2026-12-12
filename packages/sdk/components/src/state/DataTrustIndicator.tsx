@@ -2,7 +2,7 @@ import { Info } from 'lucide-react';
 import { useI18n, useMessages, type QueryState } from '@ap/kernel';
 import { type Assessment, formatMetricVersion, type Trust } from '@ap/contracts';
 import { cn, Dot, Popover, PopoverContent, PopoverTrigger, StatusBadge, type Tone } from '@ap/ui';
-import { trustCoverageText, trustInstantText } from './trustFormat';
+import { trustCoverageText, trustInstantText, type TrustFooterText } from './trustFormat';
 import { COMPONENTS_MESSAGES } from '../messages';
 
 const KIND_KEY: Record<Assessment['kind'], keyof typeof COMPONENTS_MESSAGES> = {
@@ -28,11 +28,14 @@ const REASON_KEY: Record<NonNullable<Assessment['reason']>, keyof typeof COMPONE
   check_failed: 'trustReasonCheckFailed',
 };
 
-/**
- * Data Trust vocabulary (§18): one compressed line, details in a popover.
- * `clear` is a narrow, source-backed claim; `unknown` is always shown, never folded into healthy.
- */
-export function DataTrustIndicator({ trust: providedTrust, assessments: providedAssessments, className, compact = false, hideProvisional = false, wrap = false, summary = false, probe, showWithoutTrust = false, query }: {
+function noTrustSummaryKey({ hasUpdated, hasCoverage }: { hasUpdated: boolean; hasCoverage: boolean }): keyof typeof COMPONENTS_MESSAGES {
+  if (hasUpdated && hasCoverage) return 'trustNoTrustSummaryFinalUnknown';
+  if (hasUpdated) return 'trustNoTrustSummaryNoCoverage';
+  if (hasCoverage) return 'trustNoTrustSummaryNoUpdated';
+  return 'trustNoTrustSummary';
+}
+
+type DataTrustIndicatorProps = {
   className?: string;
   /** Header yield (#303): keep the summary name on title/aria and show the dot. */
   compact?: boolean;
@@ -49,7 +52,19 @@ export function DataTrustIndicator({ trust: providedTrust, assessments: provided
 } & (
   | { trust: Trust | null; assessments: Assessment[]; query?: never }
   | { query: Pick<QueryState<unknown>, 'status' | 'response' | 'cancelled'>; trust?: never; assessments?: never }
-)) {
+);
+
+/**
+ * Data Trust vocabulary (§18): one compressed line, details in a popover.
+ * `clear` is a narrow, source-backed claim; `unknown` is always shown, never folded into healthy.
+ */
+export function DataTrustIndicator(props: DataTrustIndicatorProps): import("react").JSX.Element | null {
+  return <DataTrustIndicatorContent {...props} />;
+}
+
+export function DataTrustIndicatorContent({ trust: providedTrust, assessments: providedAssessments, className, compact = false, hideProvisional = false, wrap = false, summary = false, probe, showWithoutTrust = false, query, retainedFooter }: DataTrustIndicatorProps & {
+  retainedFooter?: Pick<TrustFooterText, 'source'> & Partial<TrustFooterText>;
+}) {
   const { t, lang } = useI18n();
   const m = useMessages(COMPONENTS_MESSAGES);
   const trust = query ? query.response?.trust ?? null : providedTrust;
@@ -63,24 +78,27 @@ export function DataTrustIndicator({ trust: providedTrust, assessments: provided
       <Dot tone="neutral" /><span className="sr-only">{t('dataTrust')} · </span>{m(state)}
     </span>;
   }
-  if (!assessments || (!trust && !(showWithoutTrust && assessments.length))) return null;
+  if (!assessments || (!trust && !retainedFooter && !(showWithoutTrust && assessments.length))) return null;
   const confirmed = assessments.filter(a => a.state === 'confirmed');
   const unknown = assessments.filter(a => a.state === 'unknown');
+  const noEvidence = !trust && assessments.length === 0;
   const mixed = (trust?.sourceLogicVersions?.length ?? 0) >= 2;
   const mixedText = m('trustLogicMixed');
   const collapsed = compact || summary;
-  const tone: Tone = (collapsed && mixed) || confirmed.length ? 'warning' : unknown.length ? 'neutral' : 'success';
-  const headline = confirmed.length
-    ? m('trustConfirmedIssues', { count: confirmed.length })
-    : unknown.length
-      ? m('trustPartialUnconfirmedCount', { count: unknown.length })
-      : m('trustNoConfirmedIssues');
+  const noTrustText = m('trustNoTrust');
+  let tone: Tone = 'success';
+  if ((collapsed && mixed) || confirmed.length) tone = 'warning';
+  else if (unknown.length || noEvidence) tone = 'neutral';
+  let headline = m('trustNoConfirmedIssues');
+  if (confirmed.length) headline = m('trustConfirmedIssues', { count: confirmed.length });
+  else if (unknown.length) headline = m('trustPartialUnconfirmedCount', { count: unknown.length });
+  else if (noEvidence) headline = noTrustText;
   const coverageText = trust ? `${t('coverage')} ${trustCoverageText(trust.coverage, lang)}` : '';
   const updatedText = trust ? `${t('updated')} ${trustInstantText(trust.updatedAt, lang)}` : '';
-  const noTrustText = m('trustNoTrust');
-  const shortStatus = confirmed.length
-    ? m('trustIssues', { count: confirmed.length })
-    : unknown.length ? m('trustPartlyUnconfirmed') : m('trustNoIssues');
+  let shortStatus = m('trustNoIssues');
+  if (confirmed.length) shortStatus = m('trustIssues', { count: confirmed.length });
+  else if (unknown.length) shortStatus = m('trustPartlyUnconfirmed');
+  else if (noEvidence) shortStatus = noTrustText;
   // Wrapping form: a line break may fall between the fragments, never inside one.
   const fragment = cn('tabular', wrap && 'whitespace-nowrap');
   // Wrapping form (not collapsed): the dot travels with the headline and the info icon with the last fragment, so a break falls only between fragments and neither sits alone on a line.
@@ -88,7 +106,16 @@ export function DataTrustIndicator({ trust: providedTrust, assessments: provided
   const unit = 'inline-flex items-center gap-2 whitespace-nowrap';
   const infoIcon = <Info className="size-3.5 text-text-muted" aria-hidden />;
   const detailsText = t('outcomeDetails');
-  const summaryName = `${trust ? `${headline} · ${coverageText} · ${updatedText}` : `${headline} · ${noTrustText}`}${collapsed && mixed ? ` · ${mixedText}` : ''}`;
+  const detailsSource = retainedFooter?.source ?? trust?.source;
+  const detailsUpdated = retainedFooter?.updated ?? (trust && trustInstantText(trust.updatedAt, lang, 'minute'));
+  const detailsCoverage = retainedFooter?.coverage ?? (trust && trustCoverageText(trust.coverage, lang));
+  const hasDetailsUpdated = detailsUpdated != null;
+  const hasDetailsCoverage = detailsCoverage != null;
+  let summaryBase: string;
+  if (noEvidence) summaryBase = noTrustText;
+  else if (trust) summaryBase = `${headline} · ${coverageText} · ${updatedText}`;
+  else summaryBase = `${headline} · ${noTrustText}`;
+  const summaryName = collapsed && mixed ? `${summaryBase} · ${mixedText}` : summaryBase;
   if (probe) {
     // The words come from `data-text` through a pseudo-element: they size the line but are not text nodes, so nothing else finds them twice.
     const ghost = (text: string, cls?: string) => <span data-text={text} className={cn('after:content-[attr(data-text)]', cls)} />;
@@ -106,7 +133,7 @@ export function DataTrustIndicator({ trust: providedTrust, assessments: provided
       <button type="button" className={cn('group/trust inline-flex min-h-8 items-center gap-2 rounded-sm px-2 text-xs text-text-secondary hover:bg-surface-sunken', wrap && 'min-w-0 max-w-full flex-wrap text-left', className)} aria-label={summary ? `${t('dataTrust')} · ${shortStatus} · ${detailsText}${mixed ? ` · ${mixedText}` : ''}` : compact && mixed ? summaryName : mixed ? `${t('dataTrust')} · ${mixedText}` : t('dataTrust')} title={summaryName}>
         {!grouped && <Dot tone={tone} />}
         {summary && <span data-trust-short className="inline-flex items-center gap-2 whitespace-nowrap"><span className="tabular">{shortStatus}</span><span className="text-text-disabled" aria-hidden>·</span><span className="text-accent-primary underline-offset-2 group-hover/trust:underline">{detailsText}</span></span>}
-        <span data-trust-summary-details className={cn('inline-flex items-center gap-2', wrap && 'min-w-0 flex-wrap justify-start gap-y-0 text-left', (compact || summary) && 'sr-only')}>
+        {!retainedFooter && <span data-trust-summary-details className={cn('inline-flex items-center gap-2', wrap && 'min-w-0 flex-wrap justify-start gap-y-0 text-left', (compact || summary) && 'sr-only')}>
           {grouped ? <span className={unit}><Dot tone={tone} /><span className={fragment}>{headline}</span></span> : <span className={fragment}>{headline}</span>}
           <span className="text-text-disabled" aria-hidden>·</span>
           {trust ? <>
@@ -116,7 +143,7 @@ export function DataTrustIndicator({ trust: providedTrust, assessments: provided
           </> : <>
             {grouped ? <span className={unit}><span className={fragment}>{noTrustText}</span>{infoIcon}</span> : <span className={fragment}>{noTrustText}</span>}
           </>}
-        </span>
+        </span>}
         {trust?.provisional && !hideProvisional && !summary && <StatusBadge tone="warning">{t('provisional')}</StatusBadge>}
         {mixed && !hideProvisional && !summary && <StatusBadge tone="warning">{mixedText}</StatusBadge>}
         {!grouped && infoIcon}
@@ -124,15 +151,16 @@ export function DataTrustIndicator({ trust: providedTrust, assessments: provided
     </PopoverTrigger>
     <PopoverContent align="end" className="w-80">
       <p className="t-card-title mb-2">{t('dataTrust')}</p>
-      {trust ? <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 tabular">
-        <dt className="text-text-secondary">{t('updated')}</dt><dd>{trustInstantText(trust.updatedAt, lang, 'minute')}</dd>
-        <dt className="text-text-secondary">{t('dataThrough')}</dt><dd>{trustInstantText(trust.dataThrough, lang, 'minute')}</dd>
-        <dt className="text-text-secondary">{t('coverage')}</dt><dd>{trustCoverageText(trust.coverage, lang)}</dd>
-        {trust.metricVersion && <><dt className="text-text-secondary">{t('metricVersion')}</dt><dd>{/^\d+$/.test(trust.metricVersion) ? formatMetricVersion(trust.metricVersion) : trust.metricVersion}</dd></>}
-        {!!trust.sourceLogicVersions?.length && <><dt className="text-text-secondary">{m('trustSourceLogicVersions')}</dt><dd>{trust.sourceLogicVersions.join(', ')}</dd></>}
-        <dt className="text-text-secondary">{t('status')}</dt><dd>{trust.provisional ? t('provisional') : t('final')}</dd>
-        <dt className="text-text-secondary">{t('source')}</dt><dd className="t-mono">{trust.source}</dd>
-      </dl> : <p className="text-text-secondary">{m('trustNoTrustSummary')}</p>}
+      {!trust && <p className="text-text-secondary">{m(noTrustSummaryKey({ hasUpdated: hasDetailsUpdated, hasCoverage: hasDetailsCoverage }))}</p>}
+      {(trust || retainedFooter) && <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 tabular">
+        {hasDetailsUpdated && <><dt className="text-text-secondary">{t('updated')}</dt><dd>{detailsUpdated}</dd></>}
+        {trust && <><dt className="text-text-secondary">{t('dataThrough')}</dt><dd>{trustInstantText(trust.dataThrough, lang, 'minute')}</dd></>}
+        {hasDetailsCoverage && <><dt className="text-text-secondary">{t('coverage')}</dt><dd>{detailsCoverage}</dd></>}
+        {trust?.metricVersion && <><dt className="text-text-secondary">{t('metricVersion')}</dt><dd>{/^\d+$/.test(trust.metricVersion) ? formatMetricVersion(trust.metricVersion) : trust.metricVersion}</dd></>}
+        {!!trust?.sourceLogicVersions?.length && <><dt className="text-text-secondary">{m('trustSourceLogicVersions')}</dt><dd>{trust.sourceLogicVersions.join(', ')}</dd></>}
+        {trust && <><dt className="text-text-secondary">{t('status')}</dt><dd>{trust.provisional ? t('provisional') : t('final')}</dd></>}
+        <dt className="text-text-secondary">{t('source')}</dt><dd className="t-mono">{detailsSource}</dd>
+      </dl>}
       <ul className="mt-3 space-y-1.5 border-t border-border-subtle pt-2">
         {assessments.map(a => <li key={a.kind} className="flex items-start justify-between gap-2">
           <span>{m(KIND_KEY[a.kind])}</span>

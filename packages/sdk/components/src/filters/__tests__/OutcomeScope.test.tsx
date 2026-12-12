@@ -6,11 +6,15 @@ import { memoryStorage } from '@ap/kernel/testing';
 import type { ApiResponse, Assessment } from '@ap/contracts';
 import { OutcomeBanners, OutcomeScope, useSharedOutcome } from '../OutcomeScope';
 import { OutcomeView, QueryView, StateMessage } from '../../StateView';
+import { trustInstantText, type TrustFooterText } from '../../state/trustFormat';
 import { DetailDrawer } from '../../drawer/DetailDrawer';
 import { DetailPanelSlotProvider, useDetailPanelSlotHost } from '@ap/ui';
 import { useI18n } from '@ap/kernel';
 import { QueryBarStatusContext } from '../QueryBarStatus';
 import { itemAt } from '../../itemAt';
+import { DockChartPaneId } from '../../dock/DockChartHead';
+import { InWorkspacePanelProvider } from '../../workspace/panelContext';
+import { WorkspaceQueryHeads, useWorkspaceQuerySlot } from '../../workspace/WorkspaceQueryHeads';
 
 const response = (outcome: ApiResponse<unknown>['outcome'] = 'error', message = 'Same response', assessments: Assessment[] = []): ApiResponse<unknown> =>
   ({ outcome, message, assessments, data: null, trust: null, correlationId: 'corr-widget',
@@ -18,13 +22,227 @@ const response = (outcome: ApiResponse<unknown>['outcome'] = 'error', message = 
 const query = (r = response(), retry = vi.fn()): QueryState<unknown> => ({ response: r, refetch: retry, missing: [], completedAt: null, status: 'done' });
 const Widget = ({ q, name = 'Widget A', hide = false }: { q: QueryState<unknown>; name?: string; hide?: boolean }) =>
   <QueryView query={q} widgetName={name} hideWidgetName={hide}>{() => <p>Success</p>}</QueryView>;
-const Page = ({ children }: { children: ReactNode }) => <I18nProvider><div data-outcome-focus-target role="region" aria-label="Page content" tabIndex={-1}><OutcomeScope><OutcomeBanners />{children}</OutcomeScope></div></I18nProvider>;
+const Page = ({ children, compact }: { children: ReactNode; compact?: boolean }) => <I18nProvider><div data-outcome-focus-target role="region" aria-label="Page content" tabIndex={-1}><OutcomeScope><OutcomeBanners compact={compact} />{children}</OutcomeScope></div></I18nProvider>;
 function textWithoutDetail(node: HTMLElement) {
   const clone = node.cloneNode(true) as HTMLElement;
   clone.querySelectorAll('[role="note"]').forEach(note => note.remove());
   return clone.textContent ?? '';
 }
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+
+function WorkspacePanel({ q, name, footerTrust }: { q: QueryState<unknown>; name: string; footerTrust?: () => TrustFooterText }) {
+  const head = useWorkspaceQuerySlot(name, 'signal');
+  return <InWorkspacePanelProvider value>
+    <div ref={head} />
+    <DockChartPaneId.Provider value={name}>
+      <QueryView query={q} panel={{ title: name, kind: 'chart', height: 100, footerTrust }}>{() => <p>Previous data</p>}</QueryView>
+    </DockChartPaneId.Provider>
+  </InWorkspacePanelProvider>;
+}
+
+it.each([
+  ['time_domain_unverified', '집계 불가'],
+  ['customGroup blocked: synthetic (not-found)', '조회 안 함'],
+] as const)('names a single grouped cause in workspace panels (%s)', (message, cause) => {
+  const q = query(response('error', message));
+  render(<Page compact><WorkspaceQueryHeads>
+    <WorkspacePanel q={q} name="Trend" /><WorkspacePanel q={q} name="Heatmap" />
+    <InWorkspacePanelProvider value><Widget q={q} name="Undeclared" /></InWorkspacePanelProvider>
+  </WorkspaceQueryHeads></Page>);
+  const banner = screen.getByRole('group', { name: '패널 상태 요약' });
+  expect(banner).toHaveTextContent(cause);
+  for (const name of ['Trend', 'Heatmap']) {
+    const region = screen.getByRole('region', { name });
+    expect(region).toHaveAttribute('aria-describedby', banner.id);
+    expect(within(region).getByText(`불러오지 못함(${cause})`)).toBeVisible();
+  }
+  expect(screen.getByRole('group', { name: 'Undeclared' })).toHaveTextContent(`불러오지 못함(${cause})`);
+});
+
+it('names the aggregation failure in each page-flow widget with one banner', () => {
+  const q = query(response('error', 'time_domain_unverified'));
+  render(<Page compact><Widget q={q} name="Trend" /><Widget q={q} name="Heatmap" /></Page>);
+  const banner = screen.getByRole('group', { name: '위젯 상태 요약' });
+  expect(banner).toHaveTextContent('집계 불가');
+  for (const name of ['Trend', 'Heatmap']) {
+    const widget = screen.getByRole('group', { name });
+    expect(widget).toHaveAttribute('aria-describedby', banner.id);
+    expect(within(widget).getByText('불러오지 못함(집계 불가)')).toBeVisible();
+  }
+});
+
+it('shows the grouped cause beside retained data and names its details trigger and dialog', () => {
+  const q = { ...query(response('error', 'time_domain_unverified')),
+    previousResult: { response: { ...response('ok'), data: 'Previous data' }, completedAt: Date.now() } };
+  render(<Page compact><WorkspaceQueryHeads>
+    <WorkspacePanel q={q} name="Trend" /><Widget q={q} name="Heatmap" />
+  </WorkspaceQueryHeads></Page>);
+  expect(screen.getByRole('group', { name: '패널 상태 요약' })).toHaveTextContent('집계 불가');
+  const region = within(screen.getByRole('region', { name: 'Trend' }));
+  const notice = '불러오지 못함(집계 불가)';
+  expect(region.getByText('Previous data')).toBeVisible();
+  expect.soft(region.queryByText(notice)).toBeVisible();
+  const trigger = screen.getByRole('button', { name: notice });
+  fireEvent.click(trigger);
+  expect(screen.getByRole('dialog', { name: notice })).toBeVisible();
+});
+
+it.each([
+  ['workspace', 'ko', 'custom', '불러오지 못함(집계 불가)', '데이터 신뢰'],
+  ['workspace', 'en', 'custom', 'Could not load (cannot aggregate)', 'Data trust'],
+  ['workspace', 'ko', 'raw', '불러오지 못함(집계 불가)', '데이터 신뢰'],
+  ['page-flow', 'ko', 'raw', '불러오지 못함(집계 불가)', '데이터 신뢰'],
+  ['page-flow', 'en', 'raw', 'Could not load (cannot aggregate)', 'Data trust'],
+  ['page-flow', 'ko', 'custom', '불러오지 못함(집계 불가)', '데이터 신뢰'],
+  ['page-flow', 'en', 'custom', 'Could not load (cannot aggregate)', 'Data trust'],
+] as const)('uses the existing footer for the whole retained cause and moves source details into Trust (%s, %s, %s)', (mode, lang, trustMode, notice, trustName) => {
+  const storage = memoryStorage();
+  storage.setItem('platform:lang', lang);
+  vi.stubGlobal('localStorage', storage);
+  const trust = { source: 'mart.productivity_hourly', updatedAt: '2026-09-26T00:02:00Z', dataThrough: '2026-09-26T08:00:00+09:00', coverage: 0.987, provisional: false };
+  const customTrust = { source: 'panel-source', updated: 'panel-updated', coverage: 'panel-coverage' };
+  const footerTrust = trustMode === 'custom' ? () => customTrust : undefined;
+  const expectedSource = trustMode === 'custom' ? customTrust.source : trust.source;
+  const expectedGenericSource = mode === 'workspace' && trustMode === 'custom' ? customTrust.source : trust.source;
+  const okResponse: ApiResponse<unknown> = { ...response('ok'), data: 'Previous data', trust };
+  const renderPanel = (q: QueryState<unknown>) => <Page compact><WorkspaceQueryHeads>
+    {mode === 'workspace'
+      ? <WorkspacePanel q={q} name="Trend" footerTrust={footerTrust} />
+      : <QueryView query={q} panel={{ title: 'Trend', kind: 'chart', height: 100, footerTrust }}>{() => <p>Previous data</p>}</QueryView>}
+    <Widget q={q} name="Heatmap" />
+  </WorkspaceQueryHeads></Page>;
+  const { rerender } = render(renderPanel(query(okResponse)));
+  const regionEl = screen.getByRole('region', { name: 'Trend' });
+  const body = regionEl.querySelector('[aria-busy]')!;
+  const footer = regionEl.querySelector('footer')!;
+  const baselineChildren = body.children.length;
+  expect(footer.firstElementChild).toHaveClass('truncate');
+  expect(footer.firstElementChild).toHaveTextContent(expectedSource);
+  const baselineFooter = footer.innerHTML;
+
+  const failed = { ...query(response('error', 'time_domain_unverified')),
+    previousResult: { response: okResponse, completedAt: Date.now() } };
+  rerender(renderPanel(failed));
+  expect(body.children).toHaveLength(baselineChildren);
+  expect(body).not.toHaveTextContent(notice);
+  expect(footer).toHaveClass('h-8');
+  const cause = within(footer).getByText(notice, { exact: true });
+  expect(cause).toBeVisible();
+  expect(cause.parentElement).toBe(footer);
+  expect(cause).toHaveClass('whitespace-normal', 'leading-4', 'wrap-anywhere');
+  expect(footer).not.toHaveTextContent(/panel-source|panel-updated|panel-coverage|mart\.productivity_hourly|98\.7%/);
+  expect(cause.closest('[aria-live], [role="status"], [role="alert"], [role="log"]')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: notice }));
+  expect(screen.getByRole('dialog', { name: notice })).toBeVisible();
+  fireEvent.keyDown(document, { key: 'Escape' });
+
+  const trustTrigger = within(regionEl).getByRole('button', { name: trustName });
+  expect(trustTrigger.closest(mode === 'workspace' ? 'footer' : 'header')).not.toBeNull();
+  expect(trustTrigger.querySelector('[data-trust-short]')).toBeNull();
+  fireEvent.click(trustTrigger);
+  const details = within(screen.getByRole('dialog'));
+  expect(details.getByText(expectedSource)).toBeVisible();
+  expect(details.getByText(trustMode === 'custom' ? customTrust.updated : trustInstantText(trust.updatedAt, lang, 'minute'))).toBeVisible();
+  expect(details.getByText(trustMode === 'custom' ? customTrust.coverage : '98.7%')).toBeVisible();
+  fireEvent.keyDown(document, { key: 'Escape' });
+
+  const generic = { ...query(response('error', 'Unavailable')),
+    previousResult: { response: okResponse, completedAt: Date.now() } };
+  rerender(renderPanel(generic));
+  expect(body.children).toHaveLength(baselineChildren);
+  expect(footer).not.toHaveTextContent(notice);
+  expect(footer.firstElementChild).toHaveClass('truncate');
+  expect(footer.firstElementChild).toHaveTextContent(expectedGenericSource);
+  rerender(renderPanel(query(okResponse)));
+  expect(footer.innerHTML).toBe(baselineFooter);
+});
+
+it.each([
+  ['workspace', 'ko', '데이터 신뢰', '응답에 Trust 없음', '확인된 이슈 없음', '응답에 Trust 없음 · 갱신 시각·커버리지·확정 여부를 알 수 없습니다.', '응답에 Trust 없음 · 확정 여부를 알 수 없습니다.', /갱신 시각|커버리지/],
+  ['workspace', 'en', 'Data trust', 'No Trust in the response', 'No confirmed issues', 'No Trust in the response · update time, coverage and final status are unknown.', 'No Trust in the response · final status is unknown.', /update time|coverage/i],
+  ['page-flow', 'ko', '데이터 신뢰', '응답에 Trust 없음', '확인된 이슈 없음', '응답에 Trust 없음 · 갱신 시각·커버리지·확정 여부를 알 수 없습니다.', '응답에 Trust 없음 · 확정 여부를 알 수 없습니다.', /갱신 시각|커버리지/],
+  ['page-flow', 'en', 'Data trust', 'No Trust in the response', 'No confirmed issues', 'No Trust in the response · update time, coverage and final status are unknown.', 'No Trust in the response · final status is unknown.', /update time|coverage/i],
+] as const)('uses neutral no-Trust status and avoids contradicting custom footer values on a retained no-Trust response (%s, %s)', (mode, lang, trustName, noTrust, noIssues, rawNotice, customNotice, suppliedUnknown) => {
+  const storage = memoryStorage();
+  storage.setItem('platform:lang', lang);
+  vi.stubGlobal('localStorage', storage);
+  const customTrust = { source: 'panel-source', updated: 'panel-updated', coverage: 'panel-coverage' };
+  const okWithoutTrust: ApiResponse<unknown> = { ...response('ok'), data: 'Previous data', trust: null, assessments: [] };
+  const failed = { ...query(response('error', 'time_domain_unverified')),
+    previousResult: { response: okWithoutTrust, completedAt: Date.now() } };
+
+  for (const withCustom of [false, true]) {
+    const footerTrust = withCustom ? () => customTrust : undefined;
+    const view = render(<Page compact><WorkspaceQueryHeads>
+      {mode === 'workspace'
+        ? <WorkspacePanel q={failed} name="Trend" footerTrust={footerTrust} />
+        : <QueryView query={failed} panel={{ title: 'Trend', kind: 'chart', height: 100, footerTrust }}>{() => <p>Previous data</p>}</QueryView>}
+      <Widget q={failed} name="Heatmap" />
+    </WorkspaceQueryHeads></Page>);
+    const regionEl = screen.getByRole('region', { name: 'Trend' });
+    const trigger = within(regionEl).getByRole('button', { name: trustName });
+    expect(trigger.firstElementChild).toHaveClass('bg-accent-neutral');
+    expect(trigger.firstElementChild).not.toHaveClass('bg-accent-success');
+    expect(trigger).toHaveAttribute('title', noTrust);
+    expect(trigger.getAttribute('title')).not.toContain(noIssues);
+    fireEvent.click(trigger);
+    const dialog = screen.getByRole('dialog');
+    const noticeParagraph = dialog.querySelector('p.text-text-secondary')!;
+    if (withCustom) {
+      expect(noticeParagraph).toHaveTextContent(customNotice);
+      expect(noticeParagraph.textContent).not.toMatch(suppliedUnknown);
+      expect(within(dialog).getByText(customTrust.source)).toBeVisible();
+      expect(within(dialog).getByText(customTrust.updated)).toBeVisible();
+      expect(within(dialog).getByText(customTrust.coverage)).toBeVisible();
+    } else {
+      expect(noticeParagraph).toHaveTextContent(rawNotice);
+      expect(within(dialog).getByText('—')).toBeVisible();
+    }
+    fireEvent.keyDown(document, { key: 'Escape' });
+    view.unmount();
+  }
+});
+
+it.each(['workspace', 'page-flow'] as const)('falls back to raw Trust fields when footerTrust returns a Trust override (%s)', mode => {
+  const trust = { source: 'mart.productivity_hourly', updatedAt: '2026-09-26T00:02:00Z', dataThrough: '2026-09-26T08:00:00+09:00', coverage: 0.987, provisional: false };
+  const okResponse: ApiResponse<unknown> = { ...response('ok'), data: 'Previous data', trust };
+  const failed = { ...query(response('error', 'time_domain_unverified')),
+    previousResult: { response: okResponse, completedAt: Date.now() } };
+  const footerTrust = (_data: unknown, res: ApiResponse<unknown>) => res.trust ? { ...res.trust, source: 'panel-source' } : null;
+  render(<Page compact><WorkspaceQueryHeads>
+    {mode === 'workspace'
+      ? <InWorkspacePanelProvider value><DockChartPaneId.Provider value="Trend">
+          <QueryView query={failed} panel={{ title: 'Trend', kind: 'chart', height: 100, footerTrust }}>{() => <p>Previous data</p>}</QueryView>
+        </DockChartPaneId.Provider></InWorkspacePanelProvider>
+      : <QueryView query={failed} panel={{ title: 'Trend', kind: 'chart', height: 100, footerTrust }}>{() => <p>Previous data</p>}</QueryView>}
+    <Widget q={failed} name="Heatmap" />
+  </WorkspaceQueryHeads></Page>);
+  const regionEl = screen.getByRole('region', { name: 'Trend' });
+  fireEvent.click(within(regionEl).getByRole('button', { name: '데이터 신뢰' }));
+  const details = within(screen.getByRole('dialog'));
+  expect(details.getByText('panel-source')).toBeVisible();
+  expect(details.getByText(trustInstantText(trust.updatedAt, 'ko', 'minute'))).toBeVisible();
+  expect(details.getByText('98.7%')).toBeVisible();
+});
+
+it.each([
+  ['time_domain_unverified', false, '불러오지 못함(집계 불가)'],
+  ['Unavailable', false, '불러오지 못함'],
+  ['Unavailable', true, '불러오지 못함(서버 오류)'],
+  ['time_domain_unverified', true, '불러오지 못함(집계 불가)'],
+] as const)('labels a grouped panel failure (%s, second banner: %s)', (message, secondBanner, text) => {
+  const q = query(response('error', message));
+  const other = query(response('error', 'Different'));
+  render(<Page>
+    <QueryView query={q} panel={{ title: 'Panel A', kind: 'chart', height: 100 }}>{() => null}</QueryView>
+    <Widget q={q} name="Panel peer" />
+    {secondBanner && <><Widget q={other} name="Other A" /><Widget q={other} name="Other B" /></>}
+  </Page>);
+  const panel = screen.getByRole('group', { name: 'Panel A' });
+  expect(within(panel).getByText(text, { exact: true })).toBeVisible();
+  expect(panel.closest('[aria-describedby]')).toHaveAccessibleDescription(expect.stringContaining('Panel A'));
+  if (secondBanner) expect(screen.getByRole('group', { name: 'Other A' })).toHaveTextContent('불러오지 못함(서버 오류)');
+});
 
 it.each([
   ['too_large', 'fixed_equipment_limit: 25/24', 'status', 'Query too large',

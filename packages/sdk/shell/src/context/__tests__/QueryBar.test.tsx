@@ -86,10 +86,21 @@ it('shows the period as one readable range and no ISO interval (#913)', async ()
   mount();
   await waitFor(() => expect(platform.scope.status).toBe('valid'));
   const group = screen.getByRole('group', { name: '기간' });
-  expect(group).toHaveTextContent('12-31 → 01-01 (1일)');
+  expect(group).toHaveTextContent('12-31 → 12-31 (1일)');
   expect(document.body.textContent).not.toMatch(/\[2026-|\[2025-/);
   fireEvent.click(screen.getByRole('button', { name: '최근 7일' }));
-  expect(screen.getByRole('group', { name: '기간' })).toHaveTextContent('12-26 → 01-02 (7일)');
+  expect(screen.getByRole('group', { name: '기간' })).toHaveTextContent('12-26 → 01-01 (7일)');
+});
+it('applies an inclusive picker end as the following midnight in the URL and query', async () => {
+  mount('&roomNames=PHOTO');
+  await waitFor(() => expect(platform.scope.status).toBe('valid'));
+  fireEvent.click(screen.getByRole('button', { name: '직접 범위' }));
+  fireEvent.change(screen.getByLabelText('종료일 (포함)'), { target: { value: '2026-01-02' } });
+  expect(screen.getByRole('group', { name: '기간' })).toHaveTextContent('12-31 → 01-02 (3일)');
+  fireEvent.click(screen.getByRole('button', { name: '적용' }));
+  const to = '2026-01-03T00:00:00';
+  await waitFor(() => expect(send).toHaveBeenCalledWith(expect.objectContaining({ context: expect.objectContaining({ to }) }), expect.any(AbortSignal)));
+  expect(new URLSearchParams(window.location.search).get('to')).toBe(to);
 });
 it('does not count the seeded default period as a change, before or after Revert (#913)', async () => {
   mount();
@@ -100,7 +111,7 @@ it('does not count the seeded default period as a change, before or after Revert
   fireEvent.click(screen.getByRole('button', { name: '초안 되돌리기' }));
   expect(screen.queryByText(/미적용 변경/)).toBeNull();
   expect(screen.queryByText(/기간을 선택하세요/)).toBeNull();
-  expect(screen.getByRole('group', { name: '기간' })).toHaveTextContent('12-31 → 01-01 (1일)');
+  expect(screen.getByRole('group', { name: '기간' })).toHaveTextContent('12-31 → 12-31 (1일)');
   // `오늘` moves both ends of the period: still one change (#913 UX-2).
   fireEvent.click(screen.getByRole('button', { name: '오늘' }));
   expect(screen.getByText('미적용 변경 1개 · 공유에서 제외')).toBeTruthy();
@@ -263,7 +274,7 @@ it('merges consumer page diagnostics into the only Apply gate', async () => {
   const gate = screen.getByText('집계: 허용되지 않은 값').closest('[role]') as HTMLElement;
   expect(gate).toHaveAttribute('role', 'status');
   expect(screen.getByRole('region', { name: '조회 조건' })).toContainElement(gate);
-  expect(gate.parentElement).toHaveClass('px-3');
+  expect(gate.parentElement?.closest('.px-3')).toContainElement(gate);
 });
 
 it('allows an optional-Scope apply menu to commit without a Scope', async () => {
@@ -277,7 +288,7 @@ it('allows an optional-Scope apply menu to commit without a Scope', async () => 
   expect(window.location.search).toContain('from=');
   expect(window.location.search).not.toContain('scopeId');
 });
-function mountFirstEntry(autoApplyDefault: boolean) {
+function mountFirstEntry(autoApplyDefault: boolean, Bar = GlobalContextBar) {
   const menu = registry.menus[0];
   if (menu.module !== undefined) throw new Error('Expected a platform menu');
   const support = { menuId: menu.id, menuSchemaVersion: 1, contextKeys: ['time'] as const, pageKeys: [] };
@@ -294,12 +305,97 @@ function mountFirstEntry(autoApplyDefault: boolean) {
   function Page() {
     useSavedViewSupport(support);
     draft = useQueryDraft();
-    return <GlobalContextBar />;
+    return <Bar />;
   }
   window.history.replaceState(null, '', '/');
   render(<I18nProvider><PlatformProvider registry={chosen} adapter={testAdapter({ session: () => session })} savedViews={store}><Page /></PlatformProvider></I18nProvider>);
   return { release, lookup, period };
 }
+it('publishes the first diagnostic during automatic Apply into the already mounted status', async () => {
+  let addIssue!: () => void;
+  function Bar() {
+    const [issues, setIssues] = useState<QueryBarExtension['issues']>([]);
+    addIssue = () => setIssues([{ key: 'revision', label: 'Revision', reason: 'Choose a valid revision' }]);
+    return <QueryBarExtensionContext.Provider value={{ pageSummary: [], issues }}><GlobalContextBar /></QueryBarExtensionContext.Provider>;
+  }
+  const { lookup, release } = mountFirstEntry(true, Bar);
+  await waitFor(() => expect(lookup).toHaveBeenCalledTimes(1));
+  const apply = screen.getByRole('button', { name: '적용' });
+  const description = document.getElementById(apply.getAttribute('aria-describedby')!)!;
+  const applying = within(description).getByText('조건을 적용하고 있습니다.');
+  const region = within(description).getByRole('status');
+  expect(region).toBeEmptyDOMElement();
+  expect(applying).toBeVisible();
+  expect(applying.parentElement).toBe(region.parentElement);
+
+  act(() => addIssue());
+  expect(within(description).getByRole('status')).toBe(region);
+  expect(region).toHaveTextContent('Revision: Choose a valid revision');
+  expect(region).not.toHaveTextContent(applying.textContent!);
+  expect(apply).toHaveAccessibleDescription(expect.stringContaining('Revision: Choose a valid revision'));
+
+  await act(async () => release());
+  expect(within(description).getByRole('status')).toBe(region);
+  expect(region).toHaveTextContent('Revision: Choose a valid revision');
+});
+
+it('keeps a consumer commit diagnostic in the live list during and after Apply', async () => {
+  const reason = 'Revision: Choose a valid revision';
+  function Bar() {
+    return <QueryBarExtensionContext.Provider value={{ pageSummary: [], issues: [{ key: 'commit', label: 'Revision', reason: 'Choose a valid revision' }] }}><GlobalContextBar /></QueryBarExtensionContext.Provider>;
+  }
+  const { lookup, release } = mountFirstEntry(true, Bar);
+  await waitFor(() => expect(lookup).toHaveBeenCalledTimes(1));
+  const apply = screen.getByRole('button', { name: '적용' });
+  const description = document.getElementById(apply.getAttribute('aria-describedby')!)!;
+  const region = within(description).getByRole('status');
+  expect(within(region).getByText(reason)).toBeVisible();
+  expect(apply).toHaveAccessibleDescription(expect.stringContaining(reason));
+  expect(within(description).getByText('조건을 적용하고 있습니다.')).toBeVisible();
+
+  await act(async () => release());
+  expect(within(description).getByRole('status')).toBe(region);
+  expect(within(region).getByText(reason)).toBeVisible();
+  expect(within(description).queryByText('조건을 적용하고 있습니다.')).toBeNull();
+});
+
+it('announces automatic Apply only after a required Scope is chosen', async () => {
+  const chosen = createRegistry({ spaces: registry.spaces, groups: registry.groups,
+    menus: registry.menus.map(menu => ({ ...menu, query: { mode: 'apply' as const, autoApplyDefault: true } })),
+  });
+  let validate!: (scope: Awaited<ReturnType<PlatformAdapter['validateScope']>>) => void;
+  const validation = new Promise<Awaited<ReturnType<PlatformAdapter['validateScope']>>>(resolve => { validate = resolve; });
+  const session = testSession(['platform:view']);
+  const liveSelector = '[aria-live="polite"], [aria-live="assertive"], [role="status"], [role="alert"], [role="log"], output';
+  const liveSources = (text: string) => [...document.querySelectorAll(liveSelector)]
+    .filter(node => node.getAttribute('aria-live') !== 'off' && node.textContent?.includes(text));
+  window.history.replaceState(null, '', '/');
+  render(<I18nProvider><PlatformProvider registry={chosen} adapter={testAdapter({ session: () => session, validateScope: () => validation })}><Probe /><QueryBar /></PlatformProvider></I18nProvider>);
+  const applying = '조건을 적용하고 있습니다.';
+  const scopeReason = 'Scope를 선택하고 권한 확인을 완료하세요.';
+  expect.soft(screen.getByLabelText('시작일')).toBeDisabled();
+  expect.soft(screen.getByLabelText('종료일 (포함)')).toBeDisabled();
+  expect(screen.getByText(scopeReason)).toBeVisible();
+  expect(liveSources(scopeReason)).toHaveLength(1);
+  expect(screen.queryByText(applying)).toBeNull();
+  expect(liveSources(applying)).toHaveLength(0);
+  expect(window.location.search).toBe('');
+
+  act(() => platform.setGlobal({ scopeId: 'MEM' }));
+  const persistentAnnouncer = screen.getByText(applying, { selector: '[aria-live="polite"]' });
+  expect(persistentAnnouncer).toBeInTheDocument();
+  expect(liveSources(applying)).toEqual([persistentAnnouncer]);
+  const visibleApplying = screen.getByText(applying, { selector: 'p' });
+  expect(visibleApplying).toBeVisible();
+  expect(visibleApplying.closest(liveSelector)).toBeNull();
+  expect(screen.getByRole('button', { name: '적용' })).toHaveAccessibleDescription(expect.stringContaining(applying));
+  expect(liveSources(scopeReason)).toHaveLength(1);
+  expect(screen.getByRole('status')).toHaveTextContent(scopeReason);
+  expect(screen.getByRole('status')).not.toHaveTextContent(applying);
+  await act(async () => validate({ status: 'valid', grantedRooms: [] }));
+  await waitFor(() => expect(platform.global.from).toBe('2026-09-25T00:00:00'));
+  expect(liveSources(applying)).toHaveLength(0);
+});
 it('disables period inputs, the target dialog and Apply while the first-entry lookup is held', async () => {
   const { lookup } = mountFirstEntry(true);
   await waitFor(() => expect(lookup).toHaveBeenCalledTimes(1));

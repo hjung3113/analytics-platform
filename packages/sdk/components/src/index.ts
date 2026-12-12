@@ -32,7 +32,7 @@ export type { FilePreviewFetch } from './file-preview/usePreviewWindows';
 export type { FilePreviewInitialRange, FilePreviewRange } from './file-preview/rowRange';
 export { useCommentSends, type CommentSend, type CommentSendComposerProps, type CommentSendResult, type CommentSends, type CommentSendsOptions } from './activity/useCommentSends';
 export { copyText, useCopyLink } from './state/copyText';
-export * from './state/DataTrustIndicator';
+export { DataTrustIndicator } from './state/DataTrustIndicator';
 export type { ChartTrust } from './state/trustFormat';
 export * from './drawer/DetailDrawer';
 export { DetailRegions, useDetailPartLoading, useDetailReading } from './drawer/DetailRegions';

@@ -63,7 +63,7 @@ export function calendarPeriod(anchor: string | null, preset: 'today' | 'yesterd
   return periodFromDates({ start: start.slice(0, 10), end: end.slice(0, 10) });
 }
 
-/** Calendar summary with the exclusive end, e.g. `09-19 → 09-26 (7일)` (06 §6.3). */
+/** Calendar summary showing the last included day for date-grain ranges, e.g. `09-19 → 09-25 (7일)` (06 §6.3). */
 export function formatPeriod(from: string | null, to: string | null, lang: 'ko' | 'en'): string {
   const start = from === null ? null : parseDateTime(from, 'from');
   const end = to === null ? null : parseDateTime(to, 'to');
@@ -75,6 +75,9 @@ export function formatPeriod(from: string | null, to: string | null, lang: 'ko' 
   }
   const days = start && end ? (end.getTime() - start.getTime()) / (HOURS_PER_DAY * 3_600_000) : 0;
   const span = days > 0 ? ` (${days}${lang === 'ko' ? '일' : 'd'})` : '';
+  if (end && to?.endsWith(MIDNIGHT) && (from === null || (from.endsWith(MIDNIGHT) && days > 0))) {
+    end.setUTCDate(end.getUTCDate() - 1);
+  }
   const dateLabel = (date: Date | null) => {
     if (!date) return '—';
     const month = String(date.getUTCMonth() + 1).padStart(2, '0');

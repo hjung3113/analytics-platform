@@ -389,7 +389,7 @@ describe('SavedViewControl in the query tool row', () => {
       render(<I18nProvider><PlatformProvider registry={chosen} adapter={testAdapter({ session: () => session })} savedViews={store}><Probe /><GlobalContextBar /></PlatformProvider></I18nProvider>);
       await act(async () => {});
       expect(store.reads).toContain('get');
-      expect(screen.getByRole('status')).toHaveTextContent('조건을 적용하고 있습니다.');
+      expect(screen.getByText('조건을 적용하고 있습니다.', { selector: 'p' })).toBeVisible();
       expect(selector()).toBeDisabled();
 
       await act(async () => vi.advanceTimersByTimeAsync(3000));

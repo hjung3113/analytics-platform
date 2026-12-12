@@ -151,7 +151,7 @@ export const COMPONENTS_MESSAGES = {
   analysisSelectionActions: { ko: '{chip} 동작', en: 'Actions for {chip}' },
   analysisSelectionArrivalPrefix: { ko: '이전 화면에서:', en: 'From previous screen:' },
   analysisSelectionArrivalNamedPrefix: { ko: '{menu}에서:', en: 'From {menu}:' },
-  analysisSelectionArrivalNamedBack: { ko: '{menu}로 돌아가기 (선택 유지)', en: 'Back to {menu} (keeps the selection)' },
+  analysisSelectionArrivalNamedBack: { ko: '{menu:direction} 돌아가기 (선택 유지)', en: 'Back to {menu} (keeps the selection)' },
   analysisSelectionArrivalBack: { ko: '이전 화면으로 돌아가기 (선택 유지)', en: 'Back to previous screen (keeps the selection)' },
   analysisSelectionClear: { ko: '{dimension} 선택 지우기', en: 'Clear {dimension} selection' },
   analysisSelectionClearAll: { ko: '모두 지우기', en: 'Clear all' },
@@ -853,6 +853,18 @@ export const COMPONENTS_MESSAGES = {
   trustNoTrustSummary: {
     ko: '응답에 Trust 없음 · 갱신 시각·커버리지·확정 여부를 알 수 없습니다.',
     en: 'No Trust in the response · update time, coverage and final status are unknown.',
+  },
+  trustNoTrustSummaryNoUpdated: {
+    ko: '응답에 Trust 없음 · 갱신 시각·확정 여부를 알 수 없습니다.',
+    en: 'No Trust in the response · update time and final status are unknown.',
+  },
+  trustNoTrustSummaryNoCoverage: {
+    ko: '응답에 Trust 없음 · 커버리지·확정 여부를 알 수 없습니다.',
+    en: 'No Trust in the response · coverage and final status are unknown.',
+  },
+  trustNoTrustSummaryFinalUnknown: {
+    ko: '응답에 Trust 없음 · 확정 여부를 알 수 없습니다.',
+    en: 'No Trust in the response · final status is unknown.',
   },
   trustUnknownReasonFallback: { ko: '이유를 확인하지 못했습니다', en: 'The reason could not be confirmed' },
   trustClearExplanation: {

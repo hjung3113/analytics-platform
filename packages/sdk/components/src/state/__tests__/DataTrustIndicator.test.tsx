@@ -1,9 +1,9 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, expectTypeOf, it } from 'vitest';
 import type { Trust } from '@ap/contracts';
 import { I18nProvider, useI18n } from '@ap/kernel';
-import { useEffect } from 'react';
-import { DataTrustIndicator } from '../DataTrustIndicator';
+import { useEffect, type JSX } from 'react';
+import { DataTrustIndicator, DataTrustIndicatorContent } from '../DataTrustIndicator';
 
 afterEach(cleanup);
 
@@ -218,5 +218,46 @@ describe('DataTrustIndicator shared Trust formatter (#2009, #2044)', () => {
   it('shows 「—」 for an offset-less update time instead of crashing the screen', () => {
     render(<I18nProvider><DataTrustIndicator trust={{ ...trust, updatedAt: '2026-10-16T09:00:00' }} assessments={[]} /></I18nProvider>);
     expect(details()).toHaveTextContent('갱신 —');
+  });
+});
+
+describe('DataTrustIndicator retained footer without Trust (C7, C8)', () => {
+  function English() {
+    const { setLang } = useI18n();
+    useEffect(() => setLang('en'), [setLang]);
+    return null;
+  }
+
+  it('keeps the public DataTrustIndicator return type as JSX.Element | null', () => {
+    expectTypeOf<ReturnType<typeof DataTrustIndicator>>().toEqualTypeOf<JSX.Element | null>();
+  });
+
+  it.each([
+    ['ko', 'none', '데이터 신뢰', '응답에 Trust 없음', '확인된 이슈 없음', { source: '—' }, '응답에 Trust 없음 · 갱신 시각·커버리지·확정 여부를 알 수 없습니다.'],
+    ['en', 'none', 'Data trust', 'No Trust in the response', 'No confirmed issues', { source: '—' }, 'No Trust in the response · update time, coverage and final status are unknown.'],
+    ['ko', 'updated+coverage', '데이터 신뢰', '응답에 Trust 없음', '확인된 이슈 없음', { source: 'panel-source', updated: 'panel-updated', coverage: 'panel-coverage' }, '응답에 Trust 없음 · 확정 여부를 알 수 없습니다.'],
+    ['en', 'updated+coverage', 'Data trust', 'No Trust in the response', 'No confirmed issues', { source: 'panel-source', updated: 'panel-updated', coverage: 'panel-coverage' }, 'No Trust in the response · final status is unknown.'],
+    ['ko', 'updated-only', '데이터 신뢰', '응답에 Trust 없음', '확인된 이슈 없음', { source: 'panel-source', updated: 'panel-updated' }, '응답에 Trust 없음 · 커버리지·확정 여부를 알 수 없습니다.'],
+    ['en', 'updated-only', 'Data trust', 'No Trust in the response', 'No confirmed issues', { source: 'panel-source', updated: 'panel-updated' }, 'No Trust in the response · coverage and final status are unknown.'],
+    ['ko', 'coverage-only', '데이터 신뢰', '응답에 Trust 없음', '확인된 이슈 없음', { source: 'panel-source', coverage: 'panel-coverage' }, '응답에 Trust 없음 · 갱신 시각·확정 여부를 알 수 없습니다.'],
+    ['en', 'coverage-only', 'Data trust', 'No Trust in the response', 'No confirmed issues', { source: 'panel-source', coverage: 'panel-coverage' }, 'No Trust in the response · update time and final status are unknown.'],
+  ] as const)('%s (%s): reports neutral no-Trust status and only missing metadata', (lang, _label, triggerName, noTrust, noIssues, retainedFooter, expectedNotice) => {
+    render(<I18nProvider>{lang === 'en' && <English />}<DataTrustIndicatorContent compact hideProvisional retainedFooter={retainedFooter} trust={null} assessments={[]} /></I18nProvider>);
+    const button = screen.getByRole('button', { name: triggerName });
+    expect(button.firstElementChild).toHaveClass('bg-accent-neutral');
+    expect(button.firstElementChild).not.toHaveClass('bg-accent-success');
+    expect(button).toHaveAttribute('title', noTrust);
+    expect(button.getAttribute('title')).not.toContain(noIssues);
+    fireEvent.click(button);
+    const dialog = screen.getByRole('dialog');
+    expect(dialog.querySelector('p.text-text-secondary')).toHaveTextContent(expectedNotice);
+    expect(dialog).toHaveTextContent(retainedFooter.source);
+    if ('updated' in retainedFooter) expect(dialog).toHaveTextContent(retainedFooter.updated);
+    if ('coverage' in retainedFooter) expect(dialog).toHaveTextContent(retainedFooter.coverage);
+  });
+
+  it('keeps public DataTrustIndicator returning null when trust is null and assessments are empty', () => {
+    const { container } = render(<I18nProvider><DataTrustIndicator trust={null} assessments={[]} /></I18nProvider>);
+    expect(container.textContent).toBe('');
   });
 });

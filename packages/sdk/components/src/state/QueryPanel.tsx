@@ -5,19 +5,19 @@ import { formatInstant, type ApiResponse } from '@ap/contracts';
 import { useI18n, useMessages, type QueryState } from '@ap/kernel';
 import { Button, cn, Popover, PopoverContent, PopoverTrigger, SkeletonBlocks, SkeletonRows, TransientOverlayScope } from '@ap/ui';
 import { Panel } from '../archetypes/Panel';
-import { useSharedOutcomeNotice } from '../filters/OutcomeScope';
+import { useGroupedFailureNotice, useSharedOutcomeNotice } from '../filters/OutcomeScope';
 import { DockChartPaneId, useDockPendingChart } from '../dock/DockChartHead';
 import { useContextEditorOpener } from '../filters/QueryBarStatus';
 import { COMPONENTS_MESSAGES } from '../messages';
 import { PanelBadge } from '../workspace/PanelBadge';
 import { DeclaredQueryPanelContext, QueryPanelContentContext, useInQueryPanel, useInWorkspacePanel, WorkspacePanelVisibleContext } from '../workspace/panelContext';
 import { usePublishWorkspaceQueryOverflow, useWorkspaceQueryHead, type QueryMenuItem } from '../workspace/WorkspaceQueryHeads';
-import { DataTrustIndicator } from './DataTrustIndicator';
+import { DataTrustIndicatorContent } from './DataTrustIndicator';
 import { emptyCauses, emptyOutcomeText } from './emptyCause';
 import { useOutcomeRecovery } from './OutcomeActions';
 import { useElementSize } from './useElementSize';
 import { classifyOutcome, outcomeDiagnostic, outcomePresentation, outcomeTone } from './outcomePresentation';
-import { chartTrustText, trustInstantText, type ChartTrust } from './trustFormat';
+import { chartTrustText, trustCoverageText, trustInstantText, type ChartTrust } from './trustFormat';
 
 export type QueryPanelOptions<T> = {
   title: string;
@@ -50,6 +50,18 @@ const INLINE_ACTION_MIN_WIDTH = 640;
 // A first-load error chip («불러오지 못함 · 다시 시도») keeps its retry inline on a half-width panel; only a header narrower than this moves it to ⋯.
 const INLINE_ERROR_MIN_WIDTH = 420;
 const recoveryOptions = { singleAction: true, retrySize: 'toolbar' } as const;
+
+function retainedTrustFooter(custom: ChartTrust | undefined, fallbackSource: string, lang: 'ko' | 'en') {
+  if (!custom) return { source: fallbackSource };
+  if ('updatedAt' in custom) {
+    return {
+      source: custom.source,
+      updated: trustInstantText(custom.updatedAt, lang, 'minute'),
+      coverage: trustCoverageText(custom.coverage, lang),
+    };
+  }
+  return custom;
+}
 
 function PanelPlaceholder<T>({ panel, loading }: { panel: QueryPanelOptions<T>; loading: boolean }) {
   if (!loading && panel.kind !== 'kpi') return null;
@@ -86,15 +98,13 @@ function usePanelSeconds(visible: boolean, cancel?: () => void) {
   return elapsed.seconds;
 }
 
-function PanelOutcomeDetails({ response, grouped, priorLabel, refusalLabel, inlineRecovery, onRetry }: {
-  response: ApiResponse<unknown>; grouped: boolean; priorLabel?: string; refusalLabel?: string; inlineRecovery: boolean; onRetry: () => void;
+function PanelOutcomeDetails({ response, grouped, priorLabel, label, isRefusal, iconOnly, inlineRecovery, onRetry }: {
+  response: ApiResponse<unknown>; grouped: boolean; priorLabel?: string; label: string; isRefusal: boolean; iconOnly: boolean; inlineRecovery: boolean; onRetry: () => void;
 }) {
   const i18n = useI18n();
   const { t } = i18n;
   const m = useMessages(COMPONENTS_MESSAGES);
   const state = outcomePresentation(response, i18n);
-  const isRefusal = refusalLabel !== undefined;
-  const label = refusalLabel ?? t('sharedOutcomeNoticeFailed');
   const detailsId = useId();
   const [details, setDetails] = useState(false);
   const [open, setOpen] = useState(false);
@@ -109,9 +119,9 @@ function PanelOutcomeDetails({ response, grouped, priorLabel, refusalLabel, inli
   return <PanelBadge tone="neutral">
     {priorLabel}
     <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild><Button type="button" size={priorLabel ? 'icon-xs' : 'toolbar'} variant="ghost" aria-label={label}>
+      <PopoverTrigger asChild><Button type="button" size={iconOnly ? 'icon-xs' : 'toolbar'} variant="ghost" aria-label={label}>
         {!isRefusal && <CircleAlert aria-hidden className="size-4 text-text-danger" />}
-        {!priorLabel && <span className={inlineRecovery ? undefined : 't-badge'}>{label}</span>}
+        {!iconOnly && <span className={inlineRecovery ? undefined : 't-badge'}>{label}</span>}
       </Button></PopoverTrigger>
       <PopoverContent aria-label={label} padding="compact" align="start" className="max-w-sm break-words" onCloseAutoFocus={event => {
         setDetails(false);
@@ -211,8 +221,14 @@ export function QueryPanel<T>({ query, panel, children, fallback, emptyAction, r
   const narrowHeader = workspace ? (width ?? 0) < INLINE_ERROR_MIN_WIDTH : width !== null && width > 0 && width < INLINE_ERROR_MIN_WIDTH;
   const notice = useSharedOutcomeNotice(query.cancelled || query.showingPrevious ? null : response, query.refetch, panel.title, query.status, focus);
   const error = response && outcomeTone(response) === 'danger' ? response : null;
-  const refusalLabel = notice.grouped && response && classifyOutcome(response.outcome) === 'refusal'
-    ? outcomePresentation(response, i18n)?.label : undefined;
+  const groupedResponse = notice.grouped ? response : null;
+  const groupedKind = groupedResponse ? classifyOutcome(groupedResponse.outcome) : undefined;
+  const groupedLabel = groupedResponse ? outcomePresentation(groupedResponse, i18n)?.label : undefined;
+  const refusalLabel = groupedKind === 'refusal' ? groupedLabel : undefined;
+  const groupedFailure = useGroupedFailureNotice(groupedKind, groupedLabel);
+  const plainFailure = t('sharedOutcomeNoticeFailed');
+  const failureNotice = groupedFailure ?? plainFailure;
+  const hasFailureCause = failureNotice !== plainFailure;
   const prior = error && !query.cancelled ? query.previousResult : undefined;
   const stale = Boolean(prior) || query.showingPrevious === true;
   // A keep-previous refresh keeps the drawn result mounted (06 §19 keepPrevious, #1365). The body becomes inert;
@@ -228,15 +244,24 @@ export function QueryPanel<T>({ query, panel, children, fallback, emptyAction, r
   const emptyExplanation = causes.length ? emptyOutcomeText(causes, t).body : undefined;
   const trust = !loading && !query.cancelled && response?.outcome === 'ok'
     ? chartTrustText(panel.footerTrust ? panel.footerTrust(response.data as T, response) : response.trust, lang) : undefined;
+  const customShownTrust = result && panel.footerTrust ? panel.footerTrust(result.data as T, result) : undefined;
   // The drawn result's Trust (current, refreshing or previous): a chart drawing that same result folds its source line into this footer.
-  const shownTrust = result ? chartTrustText(panel.footerTrust ? panel.footerTrust(result.data as T, result) : result.trust, lang) ?? null : null;
+  const shownTrust = result ? chartTrustText(panel.footerTrust ? customShownTrust : result.trust, lang) ?? null : null;
   // A declared workspace panel prints the drawn result's Trust (its chart folds into this line); the page flow keeps the settled one.
   const footerTrust = workspace ? shownTrust : trust;
   const source = footerTrust?.source ?? result?.trust?.source ?? response?.trust?.source ?? '—';
-  const dataTrust = <DataTrustIndicator summary query={query} />;
-  const footer = <footer className={cn('flex h-8 items-center border-t border-border-subtle px-4 text-tiny text-text-muted', workspace && 'shrink-0 justify-between gap-2')}>
-    <span className="truncate">{t('source')} <span className="t-mono">{source}</span>
-      {footerTrust && <> · {t('updated')} {footerTrust.updated} · {t('coverage')} {footerTrust.coverage}</>}</span>
+  const visibleError = !loading && !query.cancelled ? error : null;
+  const retainedFailure = prior && visibleError && hasFailureCause ? prior : null;
+  const retainedFooter = retainedTrustFooter(customShownTrust, source, lang);
+  const dataTrust = retainedFailure
+    ? <DataTrustIndicatorContent compact hideProvisional className="h-7 min-h-0 shrink-0 gap-1 px-1" retainedFooter={retainedFooter}
+        trust={retainedFailure.response.trust} assessments={retainedFailure.response.assessments} />
+    : <DataTrustIndicatorContent summary query={query} />;
+  const footer = <footer className={cn('flex h-8 items-center border-t border-border-subtle px-4 text-tiny text-text-muted', workspace && 'shrink-0 justify-between gap-2', retainedFailure && 'px-2')}>
+    {retainedFailure
+      ? <span className="min-w-0 flex-1 wrap-anywhere leading-4 whitespace-normal text-text-secondary">{failureNotice}</span>
+      : <span className="truncate">{t('source')} <span className="t-mono">{source}</span>
+        {footerTrust && <> · {t('updated')} {footerTrust.updated} · {t('coverage')} {footerTrust.coverage}</>}</span>}
     {workspace && dataTrust}
   </footer>;
   const trustUpdated = prior && trustInstantText(prior.response.trust?.updatedAt, lang);
@@ -248,7 +273,7 @@ export function QueryPanel<T>({ query, panel, children, fallback, emptyAction, r
   const announceFailure = prior !== undefined && !loading && !notice.grouped;
   const delayLabel = stale ? t('refreshingPrevious') : t(result ? 'refreshing' : 'loading');
   const selection = empty ? panel.selection : undefined;
-  let stateLabel: ReactNode = <span role={notice.grouped ? undefined : 'alert'} className="inline-flex items-center gap-1"><CircleAlert className="size-4 text-text-danger" aria-hidden />{t('sharedOutcomeNoticeFailed')}</span>;
+  let stateLabel: ReactNode = <span role={notice.grouped ? undefined : 'alert'} className="inline-flex items-center gap-1"><CircleAlert className="size-4 text-text-danger" aria-hidden />{failureNotice}</span>;
   if (query.cancelled) stateLabel = m('panelCancelled');
   else if (selection) stateLabel = <span>{m('panelSelectionEmpty', { selection: selection.label })}</span>;
   else if (empty) stateLabel = m('panelEmpty');
@@ -259,7 +284,6 @@ export function QueryPanel<T>({ query, panel, children, fallback, emptyAction, r
   const narrowAction = narrowQuery && <Button size="toolbar" variant="ghost" onClick={() => runMenuAction(() => narrowQuery())}>{m('panelNarrow')}</Button>;
   const cancelAction = cancelQuery && <Button size="toolbar" variant="ghost" onClick={() => runMenuAction(cancelQuery)}>{t('cancel')}</Button>;
   const delayActions = <>{narrowAction}{cancelAction}</>;
-  const visibleError = !loading && !query.cancelled ? error : null;
   const visibleOutcome = !loading && !query.cancelled && refusalLabel ? response : visibleError;
   const compactError = narrowHeader && visibleError !== null && !priorLabel;
   const signal = <>
@@ -271,9 +295,10 @@ export function QueryPanel<T>({ query, panel, children, fallback, emptyAction, r
     {inlineDelay && delayActions}
     {query.cancelled && <PanelBadge>{m('panelCancelled')}{retry}</PanelBadge>}
     {visibleOutcome && <PanelOutcomeDetails response={visibleOutcome} grouped={notice.grouped} priorLabel={priorLabel}
-      refusalLabel={refusalLabel} inlineRecovery={visibleError !== null && !compactError} onRetry={retryQuery} />}
+      label={refusalLabel ?? failureNotice} isRefusal={refusalLabel !== undefined} iconOnly={Boolean(priorLabel) || (compactError && hasFailureCause)}
+      inlineRecovery={visibleError !== null && !compactError} onRetry={retryQuery} />}
     <span role={announceFailure ? 'status' : undefined} aria-live="polite" aria-atomic="true" aria-label={panel.title} className="sr-only">
-      {announceFailure && `${t('sharedOutcomeNoticeFailed')} · ${priorLabel ?? ''}`}
+      {announceFailure && `${failureNotice} · ${priorLabel ?? ''}`}
     </span>
   </>;
   const delayOverflow = useMemo(() => !inlineDelay && (narrowQuery || cancelQuery) ? (item: QueryMenuItem) => <>

@@ -7,6 +7,8 @@
 
 **문구 표 (Decided):** 화면에 보이는 한·영 문구는 문구 표에 둔다. SDK 화면이 같이 쓰는 말은 Kernel 사전(`useI18n().t`), 한 패키지(SDK 패키지·메뉴·플랫폼 기능)만 쓰는 문구는 그 패키지의 `messages.ts`(키 → `Text` = `{ ko, en }`)에 두고 `useMessages(표)`나 `formatText(문구, lang, 값)`로 읽는다. 값을 끼우는 자리는 `{name}`으로 적는다. 한 파일로 모으지 않는 이유는 Kernel이 메뉴를 알게 되어 의존 방향을 깨기 때문이다. `@ap/ui`는 Kernel을 모르므로 문구를 prop으로 받고 ko/en 표를 내보낸다. 코드 안의 `lang === 'ko' ? '…' : '…'` 삼항은 lint `ap/no-lang-copy-ternary`가 막는다(한 말이 파일마다 다르게 번역되고, 영문 누락을 찾을 수 없으며, 문구를 한곳에서 검수할 수 없다). 문구가 아닌 분기(한국어 조사, 날짜 형식)는 사유를 붙인 `eslint-disable-next-line`으로 남긴다. 시험 파일은 두 언어의 기대 문구를 쓸 수 있다. 규칙은 kernel·shell·components, 모든 메뉴·플랫폼 기능 패키지와 앱(`apps/platform-web`)에 켜져 있다.
 
+한국어 방향 조사가 필요한 자리는 `{name:direction}`으로 적는다. 받침이 ㄹ이거나 받침이 없으면 「로」, 그 밖의 받침에는 「으로」를 붙인다. 한글 음절로 끝나지 않는 값에는 「로」를 붙인다. 조사 판정에는 NFC로 정규화한 값을 쓰고, 표시하는 값은 입력 그대로 둔다. 영어에서는 값만 표시한다.
+
 ### Token value source (Decided — ADR-0011)
 
 공유 색·반경·간격·폰트·본문 값의 원본은 플랫폼이다: [tokens.css](../../../packages/sdk/ui/src/styles/tokens.css)·[semantic.css](../../../packages/sdk/ui/src/styles/semantic.css)·[theme.css](../../../packages/sdk/ui/src/styles/theme.css)·[compat.css](../../../packages/sdk/ui/src/styles/compat.css)는 FeedbackOps `a8d768b8`에서 `@ap/ui`로 옮겼고([ADR-0046](../../adr/0046-design-system-source-moves-to-platform-whole-package.md)) 값은 그대로다. 소비 순서·본문·레이어 없는 webfont 규칙은 [FO ADR-0058](../../adr/history/feedbackops/0058-tailwind-v4-css-first-theme.md) §2(이전 시점의 설명)를 따른다. 기능 `src/ui`는 SDK의 토큰·primitive를 소비하며 도메인 배지·선택기·관계 표현을 소유한다. 공유 디자인 토큰의 별도 사본을 소유하지 않는다. 플랫폼이 별도 값 스케일을 만들지 않는다([ADR-0011](../../adr/0011-design-direction-feedbackops-shell.md)).
