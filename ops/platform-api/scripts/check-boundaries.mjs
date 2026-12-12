@@ -844,6 +844,25 @@ function checkManifest(root, dir) {
   return violations;
 }
 
+function isActorProvisioningWrite(file, table, mutation) {
+  if (
+    file !== `${BACKEND_MODULES}/auth/session-service.ts` ||
+    table !== 'core.actors' ||
+    !mutation?.fields?.size
+  )
+    return false;
+  const { method, fields } = mutation;
+  const allowed = new Set(['email', 'displayName', 'department']);
+  if (method === 'update') allowed.add('updatedAt');
+  else if (method === 'insert') {
+    if (fields.get('roleLevel') !== 'user' || fields.get('actorType') !== 'internal_member') {
+      return false;
+    }
+    for (const field of ['workspaceId', 'externalId', 'roleLevel', 'actorType']) allowed.add(field);
+  } else return false;
+  return [...fields.keys()].every((field) => allowed.has(field));
+}
+
 function checkSchemaTables(root, requireLists) {
   const scripts = join(root, FEATURE_OPS, 'scripts');
   const ownershipPath = join(scripts, 'check-boundaries.schema-owners.json');
@@ -881,6 +900,8 @@ function checkSchemaTables(root, requireLists) {
     moduleFiles,
     sourceFiles,
     moduleOf: (file) => moduleSegment(root, file),
+    dbClient: join(backendSource, 'db/client.ts'),
+    owners: ownerEntries,
     pathOf,
     error,
   });
@@ -907,13 +928,19 @@ function checkSchemaTables(root, requireLists) {
   if (total !== pairs.size)
     error(`${pathOf(baselinePath)}: schema baseline total differs from its pairs`);
   const found = new Set();
-  for (const { table, module, file, kind, line } of accesses) {
+  for (const { table, module, file, kind, line, mutation } of accesses) {
     const owner = ownerEntries.get(table);
-    if (!owner || owner === module || (kind === 'import' && sharedEntries.has(table))) continue;
+    if (!owner || owner === module) continue;
+    if ((kind === 'import' || kind === 'read') && sharedEntries.has(table)) continue;
+    if (kind === 'write' && isActorProvisioningWrite(file, table, mutation)) continue;
     const pair = `${file} -> ${kind} ${table}`;
     if (found.has(pair)) continue;
     found.add(pair);
-    if (!pairs.has(pair))
+    if (kind === 'use' || kind === 'read') {
+      error(
+        `${file}:${line}: off-owner table ${kind} for ${table} (owned by ${owner}); use an approved read position or module surface`,
+      );
+    } else if (!pairs.has(pair))
       error(`${file}:${line}: off-owner table ${kind} for ${table} (owned by ${owner})`);
   }
   for (const pair of pairs) {
@@ -924,10 +951,6 @@ function checkSchemaTables(root, requireLists) {
     }
   }
   return errors + checkBaselineGrowth(root, baselinePath, pairs, { strict: true });
-}
-
-export function checkSchemaOwnership() {
-  return checkSchemaTables(CHECKOUT_ROOT, true) === 0 ? 0 : 1;
 }
 
 function checkBoundaries(root, args, requireSurfaceList) {

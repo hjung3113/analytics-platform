@@ -1,6 +1,6 @@
 {
   "owners": [
-    ["core.actors", "auth"],
+    ["core.actors", "core"],
     ["core.analytics_areas", "analytics-areas"],
     ["core.api_tokens", "api-tokens"],
     ["core.audit_log", "core"],
@@ -187,7 +187,7 @@
   "sharedReads": {
     "core.actors": "Workspace-scoped Actor identity and display fields are joined into domain read models.",
     "core.entity_links_app": "The security-barrier view supplies canonical, application-visible link projections for domain reads.",
-    "core.teams": "Domain reads resolve team membership and responsibility display information.",
+    "core.teams": "Workspace-scoped reads resolve team labels and validate active responsibility targets.",
     "core.workspaces": "Domain reads resolve workspace identity and metadata."
   }
 }
