@@ -211,8 +211,9 @@ export function QueryPanel<T>({ query, panel, children, fallback, emptyAction, r
   const narrowHeader = workspace ? (width ?? 0) < INLINE_ERROR_MIN_WIDTH : width !== null && width > 0 && width < INLINE_ERROR_MIN_WIDTH;
   const notice = useSharedOutcomeNotice(query.cancelled || query.showingPrevious ? null : response, query.refetch, panel.title, query.status, focus);
   const error = response && outcomeTone(response) === 'danger' ? response : null;
-  const refusalLabel = notice.grouped && response && classifyOutcome(response.outcome) === 'refusal'
-    ? outcomePresentation(response, i18n)?.label : undefined;
+  const groupedLabel = notice.grouped && response ? outcomePresentation(response, i18n)?.label : undefined;
+  const refusalLabel = response && classifyOutcome(response.outcome) === 'refusal' ? groupedLabel : undefined;
+  const failureLabel = error && groupedLabel !== t('sharedOutcomeError') ? groupedLabel : undefined;
   const prior = error && !query.cancelled ? query.previousResult : undefined;
   const stale = Boolean(prior) || query.showingPrevious === true;
   // A keep-previous refresh keeps the drawn result mounted (06 §19 keepPrevious, #1365). The body becomes inert;
@@ -248,7 +249,8 @@ export function QueryPanel<T>({ query, panel, children, fallback, emptyAction, r
   const announceFailure = prior !== undefined && !loading && !notice.grouped;
   const delayLabel = stale ? t('refreshingPrevious') : t(result ? 'refreshing' : 'loading');
   const selection = empty ? panel.selection : undefined;
-  let stateLabel: ReactNode = <span role={notice.grouped ? undefined : 'alert'} className="inline-flex items-center gap-1"><CircleAlert className="size-4 text-text-danger" aria-hidden />{t('sharedOutcomeNoticeFailed')}</span>;
+  const failureNotice = failureLabel ? t('sharedOutcomeNoticeFailedFor', { status: failureLabel }) : t('sharedOutcomeNoticeFailed');
+  let stateLabel: ReactNode = <span role={notice.grouped ? undefined : 'alert'} className="inline-flex items-center gap-1"><CircleAlert className="size-4 text-text-danger" aria-hidden />{failureNotice}</span>;
   if (query.cancelled) stateLabel = m('panelCancelled');
   else if (selection) stateLabel = <span>{m('panelSelectionEmpty', { selection: selection.label })}</span>;
   else if (empty) stateLabel = m('panelEmpty');

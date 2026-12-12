@@ -78,6 +78,13 @@ describe('PlatformPage return row (#760, ADR-0081 UX-10)', () => {
     expect(screen.queryByText(/에서 왔습니다/)).toBeNull();
   });
 
+  it('uses 으로 after a recorded menu name with a final consonant', () => {
+    const origin = '/mars/mars-other?v=1';
+    mount(origin, undefined, <OpenDetail href={`/carry/vocs?v=1&returnTo=${enc(origin)}`} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Open detail' }));
+    expect(screen.getByRole('link', { name: '← 다른 화면으로 돌아가기' })).toHaveAttribute('href', origin);
+  });
+
   it('does not announce reverted Context when the row link is followed (the space carries none by design)', () => {
     mount(`/carry/vocs?v=1&returnTo=${enc('/?v=1&scopeId=MEM&from=2026-09-25T09:00:00&to=2026-09-26T09:00:00')}`);
     fireEvent.click(screen.getByRole('link', { name: '← 이전 화면으로 돌아가기' }));

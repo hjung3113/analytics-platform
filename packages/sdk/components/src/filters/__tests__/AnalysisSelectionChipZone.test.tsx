@@ -394,6 +394,17 @@ it('names the recorded source menu in the arrival chip and its return link', asy
   expect(zone().getByRole('link', { name: 'HW Time로 돌아가기 (선택 유지)' })).toHaveAttribute('href', arrival.href);
 });
 
+it.each([['플랫폼 홈', '으로'], ['설문', '으로'], ['목록', '으로'], ['파일', '로'], ['화면', '으로'], ['개요', '로'], ['SDK 2', '로']])(
+  'adds %s the directional particle %s in a named return link', async (name, particle) => {
+    const arrival = { href: '/?v=1&equip=E2', origin: { menuLabel: { ko: name, en: name } } };
+    await mountSelections('', undefined, undefined, content => {
+      vi.mocked(useAnalysisSelectionChips).mockReturnValue({ chips: [{ ...time, source: undefined, arrival }], clear, clearAll });
+      return content;
+    });
+    expect(zone().getByRole('link', { name: `${name}${particle} 돌아가기 (선택 유지)` })).toHaveAttribute('href', arrival.href);
+  },
+);
+
 it.each([false, true])('shows the not-applied status only without a reader (hasReader=%s)', async hasReader => {
   const actual = await vi.importActual<typeof import('@ap/kernel')>('@ap/kernel');
   vi.mocked(useAnalysisSelectionChips).mockImplementation(actual.useAnalysisSelectionChips);

@@ -118,7 +118,7 @@ const dict = {
   shareArrivalNotice: { ko: '공유된 조건입니다 · {issuedAt} 기준 · 내 권한으로 다시 조회했습니다.', en: 'Shared conditions · As of {issuedAt} · Queried using your access.' },
   back: { ko: '뒤로', en: 'Back' },
   returnContextReverted: { ko: '출발 화면의 Context로 돌아왔습니다. 상세에서 바꾼 항목을 되돌렸습니다: {items}', en: 'Returned to the starting context. Reverted: {items}.' },
-  returnRowBack: { ko: '← {menu}로 돌아가기', en: '← Back to {menu}' },
+  returnRowBack: { ko: '← {menu:direction} 돌아가기', en: '← Back to {menu}' },
   returnRowPrevious: { ko: '← 이전 화면으로 돌아가기', en: '← Back to previous screen' },
   returnLinkPrevious: { ko: '← 이전 화면', en: '← Previous screen' },
   returnRowFrom: { ko: '{system}에서 왔습니다', en: 'From {system}' },
@@ -309,9 +309,14 @@ function initialLang(): Lang {
 
 export type TextParams = Record<string, string | number>;
 
-/** One message in `lang`, `{name}` placeholders filled from `params` (an unknown name stays as written). */
+/** Fill `{name}` from `params` and append the Korean directional particle for `{name:direction}`. Unknown names stay as written. */
 export function formatText(text: Text, lang: Lang, params?: TextParams): string {
-  return text[lang].replace(/\{(\w+)\}/g, (token, name: string) => params?.[name] === undefined ? token : String(params[name]));
+  return text[lang].replace(/\{(\w+)(:direction)?\}/g, (token, name: string, direction: string | undefined) => {
+    const param = params?.[name];
+    if (param === undefined) return token;
+    const value = String(param);
+    return direction && lang === 'ko' ? value + directionParticle(value) : value;
+  });
 }
 
 /** A verdict carries both languages without needing an active I18nProvider. */
@@ -440,18 +445,28 @@ export function userFacingEntries(): readonly { key: string; ko: string; en: str
 
 const INVALID_URL_KEY = { value: 'invalidUrlValue', filter: 'invalidUrlFilter', plain: 'invalidUrlPlain', drillGap: 'invalidUrlDrillGap' } as const satisfies Record<string, Key>;
 
-/** Korean topic particle by the final-consonant of the last character; anything that is not a Hangul syllable takes 는. */
-export function topicParticle(name: string): '은' | '는' {
+/** Hangul syllables encode the final consonant as the last of three indices. Zero has no final consonant. */
+function hangulFinalIndex(name: string): number {
   const code = name.charCodeAt(name.length - 1);
   const syllable = code >= 0xac00 && code <= 0xd7a3;
-  return syllable && (code - 0xac00) % 28 !== 0 ? '은' : '는';
+  return syllable ? (code - 0xac00) % 28 : 0;
+}
+
+/** Korean topic particle by the final-consonant of the last character; anything that is not a Hangul syllable takes 는. */
+export function topicParticle(name: string): '은' | '는' {
+  return hangulFinalIndex(name) !== 0 ? '은' : '는';
 }
 
 /** Korean object particle by the final-consonant of the last character; anything that is not a Hangul syllable takes 를. */
 export function objectParticle(name: string): '을' | '를' {
-  const code = name.charCodeAt(name.length - 1);
-  const syllable = code >= 0xac00 && code <= 0xd7a3;
-  return syllable && (code - 0xac00) % 28 !== 0 ? '을' : '를';
+  return hangulFinalIndex(name) !== 0 ? '을' : '를';
+}
+
+/** Korean directional particle. Vowels, final ㄹ and non-Hangul endings take 로. */
+function directionParticle(name: string): '으로' | '로' {
+  const rieulIndex = 8;
+  const final = hangulFinalIndex(name);
+  return final === 0 || final === rieulIndex ? '로' : '으로';
 }
 
 /** Missing-condition line shared by the query bar and the result area, so both name the field and particle the same way. */

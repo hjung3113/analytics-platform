@@ -71,6 +71,9 @@ test.describe('딥링크 복원 (06 §6.4)', () => {
     await page.goto('/mars/productivity-overview?v=1&scopeId=MEM');
     await expect.poll(() => query(page).get('to')).toBe('2026-09-26T00:00:00');
     expect(query(page).get('from')).toBe('2026-09-25T00:00:00');
+    const period = await contextEditor(page, '기간: 09-25 → 09-25 (1일)');
+    await expect(period.locator).toBeVisible();
+    await period.close();
     const preset = await periodPreset(page, '어제');
     await expect(preset.locator).toHaveAttribute('aria-pressed', 'true');
     await page.getByRole('dialog', { name: '기간', exact: true }).getByRole('button', { name: '취소', exact: true }).click();

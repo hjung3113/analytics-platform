@@ -27,6 +27,24 @@ function textWithoutDetail(node: HTMLElement) {
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 it.each([
+  ['time_domain_unverified', false, '불러오지 못함(집계 불가)'],
+  ['Unavailable', false, '불러오지 못함'],
+  ['time_domain_unverified', true, '불러오지 못함(집계 불가)'],
+] as const)('labels a grouped panel failure (%s, second banner: %s)', (message, secondBanner, text) => {
+  const q = query(response('error', message));
+  const other = query(response('error', 'Different'));
+  render(<Page>
+    <QueryView query={q} panel={{ title: 'Panel A', kind: 'chart', height: 100 }}>{() => null}</QueryView>
+    <Widget q={q} name="Panel peer" />
+    {secondBanner && <><Widget q={other} name="Other A" /><Widget q={other} name="Other B" /></>}
+  </Page>);
+  const panel = screen.getByRole('group', { name: 'Panel A' });
+  expect(within(panel).getByText(text, { exact: true })).toBeVisible();
+  expect(panel.closest('[aria-describedby]')).toHaveAccessibleDescription(expect.stringContaining('Panel A'));
+  if (secondBanner) expect(screen.getByRole('group', { name: 'Other A' })).toHaveTextContent('불러오지 못함(서버 오류)');
+});
+
+it.each([
   ['too_large', 'fixed_equipment_limit: 25/24', 'status', 'Query too large',
     'You selected 25 pieces of equipment. The limit is 24. Select 24 or fewer and query again.'],
   ['error', 'time_domain_unverified · fixed_equipment_limit: 36/24', 'alert', 'Unable to load data',

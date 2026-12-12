@@ -37,6 +37,18 @@ describe('query summary period (#913)', () => {
     expect(time?.value).toBe(formatPeriod(from, to, lang));
     expect(formatQuerySummary({ ...global, from, to }, { lang })).not.toContain('[20');
   });
+  it.each([
+    ['2026-09-19T00:00:00', '2026-09-26T00:00:00', '09-19 → 09-25 (7일)'],
+    ['2026-09-25T00:00:00', '2026-09-26T00:00:00', '09-25 → 09-25 (1일)'],
+    ['2026-01-30T00:00:00', '2026-02-02T00:00:00', '01-30 → 02-01 (3일)'],
+    ['2026-12-31T00:00:00', '2027-01-01T00:00:00', '12-31 → 12-31 (1일)'],
+    [null, '2026-10-01T00:00:00', '— → 09-30'],
+    ['2026-09-25T09:00:00', '2026-09-26T00:00:00', '09-25 → 09-26 (1일)'],
+    ['2026-09-25T00:00:00', '2026-09-25T00:00:00', '09-25 → 09-25'],
+    ['2026-09-26T00:00:00', '2026-09-25T00:00:00', '09-26 → 09-25'],
+  ] as const)('formats %s through %s as %s', (from, to, text) => {
+    expect(formatPeriod(from, to, 'ko')).toBe(text);
+  });
   it('keeps an open end visible', () => {
     expect(querySummaryItems({ ...global, from: '2026-09-25T09:00:00' }, { lang: 'ko' }).find(item => item.key === 'time')?.value).toBe('09-25 → —');
     expect(formatPeriod(null, '2026-12-31T09:00:00', 'ko')).toBe('— → 01-01');

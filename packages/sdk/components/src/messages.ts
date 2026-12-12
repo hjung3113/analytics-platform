@@ -151,7 +151,7 @@ export const COMPONENTS_MESSAGES = {
   analysisSelectionActions: { ko: '{chip} 동작', en: 'Actions for {chip}' },
   analysisSelectionArrivalPrefix: { ko: '이전 화면에서:', en: 'From previous screen:' },
   analysisSelectionArrivalNamedPrefix: { ko: '{menu}에서:', en: 'From {menu}:' },
-  analysisSelectionArrivalNamedBack: { ko: '{menu}로 돌아가기 (선택 유지)', en: 'Back to {menu} (keeps the selection)' },
+  analysisSelectionArrivalNamedBack: { ko: '{menu:direction} 돌아가기 (선택 유지)', en: 'Back to {menu} (keeps the selection)' },
   analysisSelectionArrivalBack: { ko: '이전 화면으로 돌아가기 (선택 유지)', en: 'Back to previous screen (keeps the selection)' },
   analysisSelectionClear: { ko: '{dimension} 선택 지우기', en: 'Clear {dimension} selection' },
   analysisSelectionClearAll: { ko: '모두 지우기', en: 'Clear all' },

@@ -188,8 +188,8 @@ test.describe('분석 보드 계약 (16 §4–§7, ADR-0049·0051)', () => {
 
     await boardPane(page, 2).getByRole('button', { name: '칸 2 선택' }).click();
     await boardPeriodPreset(page, 2, '최근 7일');
-    await expect(boardContext(page, 2).getByRole('button', { name: '기간: 09-20 → 09-27 (7일)' })).toBeVisible();
-    await expect(boardPaneHead(page, 2).locator('[data-pane-chip="time"]')).toHaveText('기간 09-20 → 09-27 (7일)');
+    await expect(boardContext(page, 2).getByRole('button', { name: '기간: 09-20 → 09-26 (7일)' })).toBeVisible();
+    await expect(boardPaneHead(page, 2).locator('[data-pane-chip="time"]')).toHaveText('기간 09-20 → 09-26 (7일)');
     await expect(firstHead.locator('[data-pane-chip="time"]')).toHaveText(originalPeriodChip);
     await expect(firstRoomChip).toBeVisible();
 
@@ -248,7 +248,7 @@ test.describe('분석 보드 계약 (16 §4–§7, ADR-0049·0051)', () => {
     await expect(boardPaneHead(page, 1)).toContainText('사이클타임 상세');
     await expect(cycleTimeBody(page, 1)).toBeVisible();
     await boardPeriodPreset(page, 1, '어제');
-    const changedPeriod = '09-25 → 09-26 (1일)';
+    const changedPeriod = '09-25 → 09-25 (1일)';
     await expect(boardContext(page, 1)).toContainText(changedPeriod);
 
     await page.reload();
