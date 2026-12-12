@@ -83,6 +83,7 @@ exports[`default heatmap keeps numeric rendering, events, tooltip, table and CSV
           },
         ],
         "emphasis": {
+          "disabled": true,
           "focus": "none",
         },
         "symbol": "rect",

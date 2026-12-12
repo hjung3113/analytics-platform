@@ -431,7 +431,8 @@ export function AnalysisChart(p: AnalysisChartProps) {
       xAxis: { type: 'category', data: spec.xLabels, axisLine: theme.axisLine, axisLabel: { ...theme.axisLabel, interval: 'auto', hideOverlap: true }, splitLine: theme.splitLine },
       yAxis: { type: 'category', data: spec.yLabels, axisLine: theme.axisLine, axisLabel: { ...theme.axisLabel, interval: rowFloor ? 0 : 'auto', hideOverlap: !rowFloor }, splitLine: theme.splitLine },
       ...brushOptions(),
-      series: [{ type: 'scatter', symbol: 'rect', symbolSize, emphasis: { focus: 'none' }, ...referenceMarkOptions(theme, spec.referenceMarks), data: cells.map(c => ({
+      // Cells fill their slots. Selection uses the separate outline without scaling or recoloring the fill.
+      series: [{ type: 'scatter', symbol: 'rect', symbolSize, emphasis: { focus: 'none', disabled: true }, ...referenceMarkOptions(theme, spec.referenceMarks), data: cells.map(c => ({
         value: cellValue(c),
         itemStyle: cellStyle(c),
         ...(categories || (c.status && !borderOnly) ? { label: { ...cellLabel(c), position: 'inside' } } : {}),
