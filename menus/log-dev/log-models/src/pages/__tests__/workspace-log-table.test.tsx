@@ -28,17 +28,48 @@ const ui = {
   drawer: ({ body }) => <section>{body}</section>,
 } satisfies Partial<Presentation>;
 
-function show() {
-  render(<I18nProvider><WorkspaceLogTable ui={ui as Presentation} round={round} /></I18nProvider>);
+function show(target: Round = round) {
+  render(<I18nProvider><WorkspaceLogTable ui={ui as Presentation} round={target} /></I18nProvider>);
 }
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 it('renders each file result and locale-formatted line count', () => {
   show();
-  for (const [index, label] of ['대기', '통과', '실패', '미확인'].entries()) {
-    expect(within(screen.getAllByRole('row')[index]!).getByText(label)).toBeTruthy();
+  for (const [entryName, label] of [
+    ['synthetic-0.gz', '대기'],
+    ['synthetic-1.gz', '통과'],
+    [name, '실패'],
+    ['synthetic-3.gz', '미확인'],
+  ] as const) {
+    const row = screen.getByText(entryName).closest('tr');
+    expect(row).not.toBeNull();
+    expect(within(row!).getByText(label)).toBeTruthy();
   }
   expect(screen.getAllByText('1,000')).toHaveLength(4);
+});
+
+it('orders files by natural filename and keeps server order for equal names', () => {
+  const unsorted = {
+    id,
+    roundLogFiles: {
+      rows: [
+        { fileRef: `${id}#a`, entryName: 'synthetic-10.gz', contentSha256: hash, lineCount: 10, result: 'pending', deleted: false, firstFailure: null },
+        { fileRef: `${id}#b`, entryName: 'synthetic-2.gz', contentSha256: hash, lineCount: 20, result: 'pass', deleted: false, firstFailure: null },
+        { fileRef: `${id}#c`, entryName: 'synthetic-2.gz', contentSha256: hash, lineCount: 30, result: 'unconfirmed', deleted: false, firstFailure: null },
+        { fileRef: `${id}#d`, entryName: 'synthetic-1.gz', contentSha256: hash, lineCount: 40, result: 'fail', deleted: false, firstFailure: null },
+      ],
+    },
+  } as Round;
+  show(unsorted);
+  const rows = screen.getAllByRole('row');
+  expect(rows.map(row => within(row).getByText(/^synthetic-\d+\.gz$/).textContent)).toEqual([
+    'synthetic-1.gz',
+    'synthetic-2.gz',
+    'synthetic-2.gz',
+    'synthetic-10.gz',
+  ]);
+  expect(within(rows[1]!).getByText('20')).toBeTruthy();
+  expect(within(rows[2]!).getByText('30')).toBeTruthy();
 });
 
 it('shows the full hash on focus and copies the same full value', async () => {

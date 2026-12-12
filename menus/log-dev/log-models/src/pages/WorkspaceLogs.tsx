@@ -1,5 +1,5 @@
 import { useActionOutcome } from '@ap/components';
-import { formatNumber, ROUND_LOG_MAX_FILES, validRoundLogPreviewParams, type ActionResult, type RoundLogEntryPreview, type RoundWorkspace, type UploadedFile } from '@ap/contracts';
+import { compareNaturalText, formatNumber, ROUND_LOG_MAX_FILES, validRoundLogPreviewParams, type ActionResult, type RoundLogEntryPreview, type RoundWorkspace, type UploadedFile } from '@ap/contracts';
 import { EvidenceExcerptDrawer, EvidenceExcerptText, isClosedProjectStage, ReadView, STATE_TEXT, WriteError, type Presentation } from '@ap/feature-screens/operator-screens/log-lifecycle';
 import { useI18n, useMenuAction, useMenuFetch, usePlatform } from '@ap/kernel';
 import { Button, ShortHash, StatusBadge } from '@ap/ui';
@@ -19,7 +19,9 @@ export function WorkspaceLogTable({ ui, round }: { ui: Presentation; round: Roun
   const { lang, tx } = useI18n();
   const [reference, setReference] = useState<string | null>(null);
   const opener = useRef<HTMLElement>(null);
-  const rows = round.roundLogFiles.rows.filter(row => !row.deleted).map(row => ({ ...row, id: row.fileRef }));
+  const rows = round.roundLogFiles.rows.filter(row => !row.deleted)
+    .sort((left, right) => compareNaturalText(left.entryName, right.entryName))
+    .map(row => ({ ...row, id: row.fileRef }));
   const selected = rows.find(row => row.fileRef === reference);
   return <>
     {ui.table({
@@ -72,7 +74,7 @@ function EntryExcerpt({ ui, roundId, file, line, opener, onClose }: {
 }
 
 export function WorkspaceLogUpload({ projectId, project }: { projectId: string; project: RoundWorkspace['project'] | null }) {
-  const { tx } = useI18n();
+  const { lang, tx } = useI18n();
   const { can } = usePlatform();
   const open = useMenuAction(actionNamed('roundOpen'));
   const inspect = useMenuFetch(roundLogInspectEndpoint);
@@ -118,7 +120,10 @@ export function WorkspaceLogUpload({ projectId, project }: { projectId: string; 
     }
   }
 
-  return <WorkspaceUpload profile="log-archive" accept={WORKSPACE_LOG_EXTENSIONS} limit={ROUND_LOG_MAX_FILES} label={text.logDrop}
+  const pendingBatchHint = project?.nextRoundSeq != null
+    ? text.roundAfterUpload(formatNumber(project.nextRoundSeq, lang))
+    : text.roundAfterUploadUnnumbered;
+  return <WorkspaceUpload waitStatus={{ pendingBatchHint }} profile="log-archive" accept={WORKSPACE_LOG_EXTENSIONS} limit={ROUND_LOG_MAX_FILES} label={text.logDrop}
     reason={reason} pending={state === 'checking' || open.pending}
     onReady={files => { void save(files); }} onReset={() => { setRefused([]); setFailure(null); setState('idle'); }}
     notice={state === 'failed' && <>
