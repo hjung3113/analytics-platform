@@ -271,35 +271,221 @@ function assertPrBudget(jobs, limit, outputs, changesResult) {
   assert.ok(slots <= limit, `PR can use ${slots} runner slots (budget ${limit}) with ${JSON.stringify(outputs)}`);
 }
 
+const stepOutputExpr = /^\$\{\{ steps\.([\w-]+)\.outputs\.(\w+) \}\}$/;
+
+// Model the real `changes` job chain in ci.yml: classifier step → selector step env → changes job outputs.
+function resolveChangesJob(yaml, { isPr = true, classify, e2e }) {
+  const changesJob = parse(yaml).jobs?.changes;
+  assert.ok(changesJob && Array.isArray(changesJob.steps), 'missing changes job steps');
+  const classifyIdx = changesJob.steps.findIndex((step) => typeof step.run === 'string' && step.run.includes('.github/scripts/classify-changes.mjs'));
+  const selectorIdx = changesJob.steps.findIndex((step) => typeof step.run === 'string' && step.run.includes('.github/scripts/select-e2e.mjs'));
+  assert.ok(classifyIdx >= 0, 'missing classify-changes.mjs step in changes job');
+  assert.ok(selectorIdx >= 0, 'missing select-e2e.mjs step in changes job');
+  assert.ok(classifyIdx < selectorIdx, 'classify-changes.mjs step must precede select-e2e.mjs');
+  const classifyStep = changesJob.steps[classifyIdx];
+  const selectorStep = changesJob.steps[selectorIdx];
+  assert.ok(classifyStep.id, 'classify step must declare an id');
+  assert.ok(selectorStep.id, 'selector step must declare an id');
+
+  const stepOutputs = {
+    [classifyStep.id]: Object.fromEntries(Object.entries(classify).map(([k, v]) => [k, String(v)])),
+  };
+  const resolveStepRef = (expr, allowedSteps) => {
+    const match = stepOutputExpr.exec(String(expr).trim());
+    if (!match) return undefined;
+    const [, stepId, key] = match;
+    if (!allowedSteps.has(stepId)) return undefined;
+    return stepOutputs[stepId]?.[key];
+  };
+
+  const priorSteps = new Set([classifyStep.id]);
+  const selectorEnv = {};
+  for (const [key, value] of Object.entries(selectorStep.env ?? {})) {
+    const text = String(value);
+    selectorEnv[key] = text.includes('steps.') ? resolveStepRef(text, priorSteps) : text;
+  }
+
+  const limits = matrixParallel({
+    isPr,
+    server: selectorEnv.SERVER,
+    e2e: e2e.e2e,
+    total: e2e.total ?? 1,
+  });
+  stepOutputs[selectorStep.id] = Object.fromEntries(
+    Object.entries({
+      e2e: e2e.e2e,
+      e2e_base_path: e2e.e2e_base_path ?? 'false',
+      e2e_shards: e2e.e2e_shards ?? '[1]',
+      e2e_total: String(e2e.total ?? 1),
+      e2e_kit: String(!isPr),
+      ...limits,
+    }).map(([k, v]) => [k, String(v)]),
+  );
+
+  const allSteps = new Set(changesJob.steps.map((step) => step.id).filter(Boolean));
+  const outputs = {};
+  for (const [outKey, expr] of Object.entries(changesJob.outputs ?? {})) {
+    const match = stepOutputExpr.exec(String(expr).trim());
+    assert.ok(match, `unsupported changes.outputs.${outKey} expression: ${expr}`);
+    const [, stepId, key] = match;
+    assert.ok(allSteps.has(stepId), `changes.outputs.${outKey} references unknown step ${stepId}`);
+    if (Object.hasOwn(stepOutputs, stepId) && stepOutputs[stepId][key] !== undefined) {
+      outputs[outKey] = stepOutputs[stepId][key];
+    }
+  }
+  return { selectorEnv, outputs };
+}
+
+// Evaluate a required aggregate job's `if:` under GitHub Actions status-function rules:
+// omitting a status function (`always()`, `cancelled()`, `success()`, `failure()`) makes GitHub prepend `success() &&`,
+// which skips the job whenever any prerequisite failed or was skipped.
+function requiredAggregateRuns(condition, { event, cancelled = false, needResults, outputs = {} }) {
+  const allSucceeded = needResults.every((result) => result === 'success');
+  const anyFailed = needResults.some((result) => result === 'failure');
+  if (condition === undefined) return !cancelled && allSucceeded;
+  assert.match(condition, /^\$\{\{ .+ \}\}$/);
+  const expr = condition.slice(4, -3).trim();
+  const hasStatusFn = /\b(?:always|cancelled|success|failure)\(\)/.test(expr);
+  const terms = expr
+    .replace(comparableOutput, (expression, key, fallback) => {
+      assert.equal(fallback, '', `unsupported comparison fallback: ${expression}`);
+      return `changes.${key}`;
+    })
+    .split(' && ');
+  const evalTerm = (term) => {
+    if (term === 'always()') return true;
+    if (term === '!cancelled()') return !cancelled;
+    if (term === 'cancelled()') return cancelled;
+    if (term === 'success()') return !cancelled && allSucceeded;
+    if (term === 'failure()') return !cancelled && anyFailed;
+    const match = /^(github\.event_name|changes\.(\w+)) (==|!=) '([^']+)'$/.exec(term);
+    assert.ok(match, `unsupported required aggregate condition term: ${term}`);
+    const value = match[2] ? resultGuard(match[2], '', outputs) : event;
+    return (value === match[4]) === (match[3] === '==');
+  };
+  const explicit = terms.every(evalTerm);
+  return hasStatusFn ? explicit : (!cancelled && allSucceeded && explicit);
+}
+
+test('changes job wires classifier step → selector env SERVER → job outputs → consumers', () => {
+  const parsed = parse(workflow);
+  const jobs = workflowJobs(workflow);
+  const consumed = new Set([...workflow.matchAll(/needs\.changes\.outputs\.(\w+)/g)].map(([, key]) => key));
+  const declared = new Set(Object.keys(parsed.jobs.changes.outputs ?? {}));
+  assert.deepEqual([...consumed].filter((key) => !declared.has(key)), [], 'every consumed changes output must be declared on jobs.changes.outputs');
+
+  // Non-server PR with multi-shard E2E: classifier's server=false must reach select-e2e.mjs so E2E gets 3 parallel shards instead of 2.
+  const nonServerMultiE2e = resolveChangesJob(workflow, {
+    isPr: true,
+    classify: { code: 'true', server: 'false' },
+    e2e: { e2e: 'all', total: 8, e2e_shards: '[1,2,3,4,5,6,7,8]' },
+  });
+  assert.equal(nonServerMultiE2e.selectorEnv.SERVER, 'false', 'selector step must receive SERVER from classify step');
+  assert.equal(nonServerMultiE2e.outputs.server, 'false');
+  assert.equal(nonServerMultiE2e.outputs.e2e_parallel, '3', 'non-server multi-shard E2E must not be throttled to 2');
+  assert.equal(prJobActive(jobs.get('feature-integration').condition, nonServerMultiE2e.outputs), false);
+  assert.equal(prJobActive(jobs.get('platform-contracts-e2e-shard').condition, nonServerMultiE2e.outputs), true);
+  assert.equal(prSlots(jobs, nonServerMultiE2e.outputs), 9);
+
+  // Server-only PR: integration_parallel=3 must be published by jobs.changes.outputs so consumers do not fall back to 2.
+  const serverOnly = resolveChangesJob(workflow, {
+    isPr: true,
+    classify: { code: 'true', server: 'true' },
+    e2e: { e2e: 'none', total: 1 },
+  });
+  assert.equal(serverOnly.selectorEnv.SERVER, 'true');
+  assert.equal(serverOnly.outputs.server, 'true');
+  assert.equal(serverOnly.outputs.integration_parallel, '3', 'server-only PR must publish integration_parallel=3');
+  assert.equal(prJobActive(jobs.get('feature-integration').condition, serverOnly.outputs), true);
+  assert.equal(prJobActive(jobs.get('platform-contracts-e2e-shard').condition, serverOnly.outputs), false);
+  assert.equal(prSlots(jobs, serverOnly.outputs), 9);
+
+  // Server PR with multi-shard E2E: both suites share 2 + 2 through the published outputs.
+  const bothSuites = resolveChangesJob(workflow, {
+    isPr: true,
+    classify: { code: 'true', server: 'true' },
+    e2e: { e2e: 'all', total: 8, e2e_shards: '[1,2,3,4,5,6,7,8]' },
+  });
+  assert.equal(bothSuites.outputs.e2e_parallel, '2');
+  assert.equal(bothSuites.outputs.integration_parallel, '2');
+  assert.equal(prSlots(jobs, bothSuites.outputs), 10);
+});
+
+test('both required aggregate jobs run on live events when a prerequisite failed or was skipped', () => {
+  const parsed = parse(workflow);
+  const required = [
+    { id: 'platform-workspace', name: 'Platform workspace (pnpm monorepo)', verdictSteps: ['All workspace gates succeeded'] },
+    { id: 'platform-contracts-e2e', name: 'Platform contracts (E2E)', verdictSteps: ['SDK upgrade verdict', 'Shard verdict'] },
+  ];
+  const needMatrices = [
+    ['success', 'success'],
+    ['success', 'failure'],
+    ['success', 'skipped'],
+    ['failure', 'skipped'],
+    ['skipped', 'skipped'],
+  ];
+  const outputStates = [
+    { code: 'true', server: 'true', e2e: 'all' },
+    { code: 'true', server: 'false', e2e: 'none' },
+    { code: 'false', server: 'false', e2e: 'none' },
+    {},
+  ];
+  for (const { id, name, verdictSteps } of required) {
+    const job = parsed.jobs[id];
+    assert.ok(job, `missing required aggregate job ${id}`);
+    assert.equal(job.name, name);
+    for (const event of ['pull_request', 'push', 'workflow_dispatch']) {
+      for (const needResults of needMatrices) {
+        for (const outputs of outputStates) {
+          assert.equal(
+            requiredAggregateRuns(job.if, { event, cancelled: false, needResults, outputs }),
+            true,
+            `${id} skipped on ${event} with needs=${JSON.stringify(needResults)} outputs=${JSON.stringify(outputs)}`,
+          );
+        }
+      }
+      for (const stepName of verdictSteps) {
+        const step = job.steps.find((s) => s.name === stepName);
+        assert.ok(step, `missing verdict step "${stepName}" in ${id}`);
+        if (step.if !== undefined) {
+          assert.equal(
+            requiredAggregateRuns(step.if, { event, cancelled: false, needResults: ['failure', 'skipped'], outputs: { code: 'false', server: 'false', e2e: 'none' } }),
+            true,
+            `${id} step "${stepName}" skipped on ${event}`,
+          );
+        }
+      }
+    }
+  }
+});
+
 test('PR job graph stays within the CI runner slot budget', () => {
   const budget = JSON.parse(readFileSync(new URL('../ci-budget.json', import.meta.url), 'utf8'));
   const jobs = workflowJobs(workflow);
+  const wired = (classify, e2e) => resolveChangesJob(workflow, { isPr: true, classify, e2e }).outputs;
   const scenarios = [
     ...['true', ''].flatMap((code) => ['true', 'false', ''].flatMap((server) =>
-      ['all', 'none', 'base-path-only', 'contract-shell.spec.ts', ''].map((e2e) => ({
-        code, server, e2e, ...matrixParallel({ isPr: true, server, e2e }),
-      })))),
-    { code: 'false', server: 'false', e2e: 'none' },
+      ['all', 'none', 'base-path-only', 'contract-shell.spec.ts', ''].map((e2e) =>
+        wired({ code, server }, { e2e })))),
+    wired({ code: 'false', server: 'false' }, { e2e: 'none' }),
     { code: '', server: '', e2e: '' }, // The entire changes job failed and only YAML fallbacks are available.
     // #3471, #4032: a large selection splits into up to eight shards; non-server PRs run three at once, server PRs share 2 + 2.
-    ...['true', 'false'].map((server) => ({
-      code: 'true', server, e2e: 'contract-board.spec.ts contract-shell.spec.ts',
-      ...matrixParallel({ isPr: true, server, e2e: 'contract-board.spec.ts contract-shell.spec.ts', total: 8 }),
-    })),
+    ...['true', 'false'].map((server) =>
+      wired({ code: 'true', server }, { e2e: 'contract-board.spec.ts contract-shell.spec.ts', total: 8 })),
   ];
   for (const outputs of scenarios) assertPrBudget(jobs, budget.maxParallelPrJobs, outputs);
   // #3100, #3471, #4032: a single suite runs up to 3 shards; a server PR with a 1-shard E2E runs 3 + 1;
   // when both need multiple shards (or changes fails), each gets 2 so 6 workspace + 4 = budget.
-  const screenSelection = { code: 'true', server: 'false', e2e: 'contract-shell.spec.ts', ...matrixParallel({ isPr: true, server: 'false', e2e: 'contract-shell.spec.ts', total: 1 }) };
-  const screenFailSafe = { code: 'true', server: 'false', e2e: 'all', e2e_shards: '[1,2,3,4,5,6,7,8]', ...matrixParallel({ isPr: true, server: 'false', e2e: 'all' }) };
+  const screenSelection = wired({ code: 'true', server: 'false' }, { e2e: 'contract-shell.spec.ts', total: 1 });
+  const screenFailSafe = wired({ code: 'true', server: 'false' }, { e2e: 'all', total: 8, e2e_shards: '[1,2,3,4,5,6,7,8]' });
   assert.equal(prSlots(jobs, screenFailSafe) - prSlots(jobs, screenSelection), 2);
-  const serverOnly = { code: 'true', server: 'true', e2e: 'none', ...matrixParallel({ isPr: true, server: 'true', e2e: 'none' }) };
+  const serverOnly = wired({ code: 'true', server: 'true' }, { e2e: 'none', total: 1 });
   assert.equal(prSlots(jobs, serverOnly), 9);
-  const serverPlusSmallE2e = { code: 'true', server: 'true', e2e: 'contract-shell.spec.ts', ...matrixParallel({ isPr: true, server: 'true', e2e: 'contract-shell.spec.ts', total: 1 }) };
+  const serverPlusSmallE2e = wired({ code: 'true', server: 'true' }, { e2e: 'contract-shell.spec.ts', total: 1 });
   assert.equal(prSlots(jobs, serverPlusSmallE2e), budget.maxParallelPrJobs);
-  const both = { code: 'true', server: 'true', e2e: 'all', e2e_shards: '[1,2,3,4,5,6,7,8]', ...matrixParallel({ isPr: true, server: 'true', e2e: 'all' }) };
-  assert.equal(both.e2e_parallel, 2);
-  assert.equal(both.integration_parallel, 2);
+  const both = wired({ code: 'true', server: 'true' }, { e2e: 'all', total: 8, e2e_shards: '[1,2,3,4,5,6,7,8]' });
+  assert.equal(both.e2e_parallel, '2');
+  assert.equal(both.integration_parallel, '2');
   assert.equal(prSlots(jobs, both), budget.maxParallelPrJobs);
   assert.equal(prSlots(jobs, {}, 'failure'), budget.maxParallelPrJobs);
   assert.equal(prSlots(workflowJobs('jobs:\n  setup:\n    runs-on: ubuntu-latest\n  a:\n    needs: setup\n  b:\n    needs: setup\n'), {}), 2);

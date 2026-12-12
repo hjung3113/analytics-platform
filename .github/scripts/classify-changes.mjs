@@ -15,7 +15,7 @@
 //   node .github/scripts/classify-changes.mjs                 reads EVENT, BASE, HEAD (pull_request), BEFORE, SHA (push), FULL_INPUT (dispatch); writes $GITHUB_OUTPUT once
 //   node .github/scripts/classify-changes.mjs --self-test
 import { execFileSync } from 'node:child_process';
-import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, matchesGlob, posix, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -57,6 +57,8 @@ export function sdkChanged({ event, files }) {
 const SERVER_PACKAGES = ['apps/platform-api', 'ops/platform-api'];
 // A workspace manifest is judged by the dependency graph below (read from the checked-out PR merge ref), like any other file in its package; only the root one is setup.
 const SERVER_SETUP = /^(?:\.github\/|patches\/|tooling\/(?:sdk|tsconfig)\/|(?:\.nvmrc|\.npmrc|\.pnpmfile\.[cm]?js|package\.json|pnpm-(?:lock|workspace)\.yaml|turbo\.json|\.dockerignore)$)|(?:^|\/)migrations\//;
+// Server-consumed menu declaration sources (matches `declarationModules()` in apps/platform-web/scripts/menu-declaration-snapshot.ts plus its registry input).
+const SERVER_DECLARATIONS = /^(?:(?:menus\/[^/]+\/[^/]+|platform\/[^/]+)\/src\/endpoints\.ts|apps\/platform-web\/src\/menus\.ts)$/;
 const REPO_PATH = /^[\w./@+-]+$/;
 
 const DEPENDENCY_FIELDS = ['dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies'];
@@ -116,12 +118,22 @@ export function serverChanged({ event, files }, cwd) {
   const inputs = JSON.parse(read('apps/platform-api/turbo.json')).tasks.test.inputs
     .filter((input) => input !== '$TURBO_DEFAULT$')
     .map((input) => {
-      if (typeof input !== 'string' || !input.startsWith('$TURBO_ROOT$/')) throw new Error('unrecognized API test input');
-      return input.slice('$TURBO_ROOT$/'.length);
+      if (typeof input !== 'string') throw new Error('unrecognized API test input');
+      const negated = input.startsWith('!');
+      const raw = negated ? input.slice(1) : input;
+      if (!raw.startsWith('$TURBO_ROOT$/') || raw.length === '$TURBO_ROOT$/'.length) {
+        throw new Error(`unrecognized API test input: ${input}`);
+      }
+      return { negated, pattern: raw.slice('$TURBO_ROOT$/'.length) };
     });
+  const includedInputs = inputs.filter((entry) => !entry.negated).map((entry) => entry.pattern);
+  const excludedInputs = inputs.filter((entry) => entry.negated).map((entry) => entry.pattern);
+  const matchesInputs = (file) =>
+    includedInputs.some((pattern) => matchesGlob(file, pattern)) &&
+    !excludedInputs.some((pattern) => matchesGlob(file, pattern));
   const inDir = (file, dirs) => [...dirs].some((dir) => file.startsWith(`${dir}/`));
   return String(files.some((file) => {
-    if (inputs.some((pattern) => matchesGlob(file, pattern))) return true;
+    if (SERVER_DECLARATIONS.test(file) || matchesInputs(file)) return true;
     if (docsOnly(file)) return false;
     // Markdown outside every workspace is read by API tests only through a declared input, so the CODE_READS_MD entries
     // that feed other packages' tests (Storybook quotes the contract) do not reach the API suite.
@@ -285,7 +297,8 @@ function selfTest() {
   check('sdk: pr tooling/tsconfig → true', sdk('pull_request', ['tooling/tsconfig/base.json']), T);
   check('sdk: pr diff unknown → true', sdk('pull_request', null), T);
   check('sdk: push → true', sdk('push', ['docs/a.md']), T);
-  const server = (event, files) => serverChanged({ event, files }, resolve(fileURLToPath(import.meta.url), '../../..'));
+  const repoRoot = resolve(fileURLToPath(import.meta.url), '../../..');
+  const server = (event, files) => serverChanged({ event, files }, repoRoot);
   for (const f of [
     'apps/platform-api/migrations/new.sql', 'ops/platform-api/scripts/ci/gate.sh',
     'packages/sdk/contracts/src/a.ts', 'packages/sdk/contract-schemas/src/a.ts',
@@ -293,6 +306,8 @@ function selfTest() {
     'packages/host/http-adapter/src/a.ts', 'packages/feature/shared/src/a.ts',
     'packages/eqv/core/src/a.ts', 'tooling/eslint/src/a.js', 'tooling/tsconfig/base.json',
     'menus/log-dev/log-analysis/src/endpoints.ts', 'packages/feature/screens/src/a.ts',
+    'packages/feature/screens/src/lib/api/tasks.ts', 'packages/feature/screens/src/components/FeatureTimestamp.tsx',
+    'apps/platform-web/src/menus.ts',
     'docs/architecture/platform-api/api/platform-port.md', 'pnpm-lock.yaml',
     '.github/workflows/ci.yml', 'unknown/a.ts',
     // Manifests: the root, both server roots, shared server/contract dependencies, and a deleted or moved package (unknown tree).
@@ -304,11 +319,44 @@ function selfTest() {
   for (const f of [
     'packages/sdk/ui/src/a.tsx', 'packages/sdk/components/src/a.tsx',
     'packages/sdk/kernel/src/a.ts', 'packages/sdk/shell/src/a.tsx',
-    'apps/platform-web/src/a.tsx', 'platform/home/src/a.tsx',
+    'apps/platform-web/src/a.tsx', 'apps/platform-web/package.json', 'platform/home/src/a.tsx',
     'menus/mars/hw-time/src/a.tsx', 'menus/mars/hw-time/package.json', 'menus/mars/hw-time/CHANGELOG.md',
-    'menus/log-dev/log-analysis/src/a.tsx', 'docs/INDEX.md',
+    'menus/log-dev/log-analysis/src/a.tsx', 'menus/log-dev/log-rules/src/pages/RulesScreen.tsx',
+    'platform/improvement-items/src/pages/ImprovementItems.tsx', 'docs/INDEX.md',
+    // Feature screens CSS, frontend tests and non-TS files are not read by fe-call-endpoints-exist.test.ts.
+    'packages/feature/screens/src/styles.css',
+    'packages/feature/screens/src/__tests__/ime-form-guard.test.ts',
+    'packages/feature/screens/src/ui/__tests__/pickers.test.tsx',
+    'packages/feature/screens/src/lib/api/api-unparsed-allowlist.txt',
   ]) {
     check(`server: pr ${f} → false`, server('pull_request', [f]), F);
+  }
+  for (const f of [
+    'apps/platform-web/src/menus.ts',
+    'menus/log-dev/log-rules/src/pages/RulesScreen.tsx',
+    'platform/improvement-items/src/pages/ImprovementItems.tsx',
+    'packages/feature/screens/src/styles.css',
+    'packages/feature/screens/src/__tests__/ime-form-guard.test.ts',
+    'packages/feature/screens/src/ui/__tests__/pickers.test.tsx',
+    'packages/feature/screens/src/lib/api/tasks.ts',
+  ]) check(`repo file exists: ${f}`, existsSync(join(repoRoot, f)), true);
+  // Walk the real repo with the same layout as declarationModules() in apps/platform-web/scripts/menu-declaration-snapshot.ts.
+  const subdirs = (dir) => (existsSync(dir)
+    ? readdirSync(dir, { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => join(dir, entry.name))
+    : []);
+  const declarationDirs = [...subdirs(join(repoRoot, 'menus')).flatMap(subdirs), ...subdirs(join(repoRoot, 'platform'))];
+  const declarationEndpoints = declarationDirs
+    .map((dir) => join(dir, 'src', 'endpoints.ts'))
+    .filter((abs) => existsSync(abs))
+    .map((abs) => posix.normalize(abs.slice(repoRoot.length + 1).replaceAll('\\', '/')))
+    .sort();
+  check('declaration walk finds menu endpoints.ts', declarationEndpoints.some((f) => f.startsWith('menus/')), true);
+  check('declaration walk finds platform endpoints.ts', declarationEndpoints.some((f) => f.startsWith('platform/')), true);
+  for (const f of declarationEndpoints) {
+    check(`server: declaration ${f} → true`, server('pull_request', [f]), T);
+    const pkgDir = posix.dirname(posix.dirname(f));
+    check(`server: neighbouring screen ${pkgDir}/src/Screen.tsx → false`, server('pull_request', [`${pkgDir}/src/Screen.tsx`]), F);
+    check(`server: neighbouring manifest ${pkgDir}/package.json → false`, server('pull_request', [`${pkgDir}/package.json`]), F);
   }
   for (const f of ['docs/contract/kernel.md', 'docs/contract/components/13-10-05-component-notes.md']) {
     check(`contract-only pr ${f} → code=true server=false`, [pr([f]).code, server('pull_request', [f])], [T, F]);
@@ -374,8 +422,30 @@ function selfTest() {
     api.optionalDependencies['@ap/alias'] = 'workspace:../../packages/provider';
     writeFileSync(join(dir, 'apps/platform-api/package.json'), JSON.stringify(api));
     check('relative workspace specifier reaches provider', impact('packages/provider/src/a.ts'), T);
+    writeFileSync(join(dir, 'apps/platform-api/turbo.json'), JSON.stringify({
+      tasks: {
+        test: {
+          inputs: [
+            '$TURBO_DEFAULT$',
+            '$TURBO_ROOT$/packages/alias/src/**/*.ts',
+            '!$TURBO_ROOT$/packages/alias/src/**/__tests__/**',
+          ],
+        },
+      },
+    }));
+    check('negated turbo input excludes top-level __tests__', impact('packages/alias/src/__tests__/a.test.ts'), F);
+    check('negated turbo input excludes nested __tests__', impact('packages/alias/src/ui/__tests__/a.test.ts'), F);
+    check('narrowed turbo input excludes non-matching extension', impact('packages/alias/src/styles.css'), F);
+    check('narrowed turbo input keeps non-test source', impact('packages/alias/src/api.ts'), T);
+    for (const badInput of ['!packages/alias/src/**', 'packages/alias/src/**', '!$TURBO_ROOT$/', '$TURBO_ROOT$/', { globs: [] }]) {
+      writeFileSync(join(dir, 'apps/platform-api/turbo.json'), JSON.stringify({ tasks: { test: { inputs: ['$TURBO_DEFAULT$', badInput] } } }));
+      let threw = false;
+      try { impact('packages/alias/src/a.ts'); } catch (error) { threw = /unrecognized API test input/.test(error.message); }
+      check(`rejects unrecognized turbo input ${JSON.stringify(badInput)}`, threw, true);
+    }
 
     check('git dispatch: needs no git', run(env({ EVENT: 'workflow_dispatch', FULL_INPUT: 'true' }), join(dir, 'does-not-exist')).result, out(T, T, T));
+
     check('git pr: not a repository → everything cold', run(env({ EVENT: 'pull_request', BASE: base, HEAD: code }), tmpdir()).result, out(T, T, T));
   } finally {
     rmSync(dir, { recursive: true, force: true });
