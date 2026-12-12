@@ -353,6 +353,42 @@ it('drops the draft and receipt when a selected round disappears and does not re
   expect(stage('3차 로그')).toBeVisible();
 });
 
+it('clears the send recipient when the unpinned default moves to a new open Round', () => {
+  const { view, current, send } = roundSelection();
+  const page = render(view([current]));
+  expect(screen.getByRole('heading', { name: '3차 결과 보내기' })).toBeVisible();
+  const recipient = screen.getByRole('textbox', { name: '받는 사람' });
+  fireEvent.change(recipient, { target: { value: '합성 검증팀' } });
+  expect(recipient).toHaveValue('합성 검증팀');
+
+  const opened = { ...round, seq: 4, roundLogFiles: { ...round.roundLogFiles, seq: 4 } };
+  page.rerender(view([opened, { ...current, status: 'closed' }], opened));
+
+  expect(screen.getByRole('heading', { name: '4차 결과 보내기' })).toBeVisible();
+  expect(screen.getByRole('textbox', { name: '받는 사람' })).toHaveValue('');
+  expect(send).not.toHaveBeenCalled();
+});
+
+it('discards the request draft when the unpinned default moves to a new open Round', () => {
+  const { view, current, run } = roundSelection();
+  const page = render(view([current]));
+  fireEvent.click(screen.getByRole('button', { name: '자동 검증 시작' }));
+  const dialog = within(screen.getByRole('dialog'));
+  expect(dialog.getByDisplayValue('3차')).toBeDisabled();
+  fireEvent.click(dialog.getByRole('checkbox'));
+  expect(dialog.getByRole('checkbox')).toBeChecked();
+
+  const opened = { ...round, seq: 4, roundLogFiles: { ...round.roundLogFiles, seq: 4 } };
+  page.rerender(view([opened, { ...current, status: 'closed' }], opened));
+
+  expect(screen.queryByRole('dialog')).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: '자동 검증 시작' }));
+  const newDialog = within(screen.getByRole('dialog'));
+  expect(newDialog.getByDisplayValue('4차')).toBeDisabled();
+  expect(newDialog.getByRole('checkbox')).not.toBeChecked();
+  expect(run).not.toHaveBeenCalled();
+});
+
 it('registers validation for round 2 when open and offers no request or Gate decision when closed', () => {
   const { view, past, run } = roundSelection();
   const earlier = { ...past, status: 'open' };

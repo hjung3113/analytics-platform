@@ -102,7 +102,14 @@ function mount(search = '', count = 1, route = 'round', extra: (typeof ISSUE_CON
   window.history.replaceState(null, '', route === 'models' ? `/logDev/log-models?v=1${search}` : route === 'requests' ? `/logDev/log-validation-requests?v=1${search}` : route === 'project' ? `/logDev/log-model-project/${projectId}?v=1${search}` : `/logDev/log-model-round/${ID}/${ID}?v=1${search}`);
   const history = vi.spyOn(window.history, 'pushState');
   act(() => root.render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}><DetailPanelSlotProvider><LifecyclePage params={route === 'requests' || route === 'models' ? {} : { projectId, ...(route === 'round' ? { roundId: ID } : {}) }} /><DetailHost /><ToastProbe /><LanguageProbe /></DetailPanelSlotProvider></PlatformProvider></I18nProvider>));
-  return { queries, sent, history, switchSession: () => act(() => { session = testSession(permissions, { user: { id: B } }); listeners.forEach(l => l()); }) };
+  return {
+    queries, sent, history,
+    switchSession: () => act(() => { session = testSession(permissions, { user: { id: B } }); listeners.forEach(l => l()); }),
+    setGatePermission: ({ enabled }: { enabled: boolean }) => act(() => {
+      session = testSession(enabled ? permissions : permissions.filter(permission => permission !== GATE_DECIDE), { user: { id: ID } });
+      listeners.forEach(l => l());
+    }),
+  };
 }
 const issueRow = (id: string, title: string) => ({ id, projectId: ID, firstRoundId: ID, title, reporterActorId: ID, createdAt: AT, lastActivityAt: AT, commentCount: 0, occurrenceCount: 0, roundCount: 0 });
 const issueDetail = (id: string, title: string, body: string): ValidationIssueDetail => ({
@@ -2843,6 +2850,97 @@ it('restores a Gate to its Round through Back and Forward and writes to that Rou
   click(button('Gate 결정 기록'));
   click(button('기록', element('[role="alertdialog"]')));
   await waitFor(() => expect(t.sent[0]?.request).toMatchObject({ action: 'logLifecycle.gateDecide', input: { roundId: ID } }));
+});
+
+const gateDraftReason = '합성 Gate 사유';
+function typeWorkspaceGateDraft() {
+  change('input[id^="gate-reason"]', gateDraftReason);
+  expect(workspaceGateReason()).toHaveValue(gateDraftReason);
+}
+
+it('closes a typed workspace Gate on permission loss and restores an empty Gate', async () => {
+  const t = mount('&view=verify', 1, 'project', twoRoundRead);
+  await openWorkspaceGate();
+  typeWorkspaceGateDraft();
+
+  t.setGatePermission({ enabled: false });
+  await waitFor(() => {
+    expect(workspaceRoundTab('결과·결함').getAttribute('aria-selected')).toBe('true');
+    expect(workspaceGateReason()).toBeNull();
+  });
+  expect(query().get('view')).toBe('gate');
+
+  t.setGatePermission({ enabled: true });
+  await waitFor(() => expect(workspaceGateReason()).toHaveValue(''));
+  expect(query().get('round')).toBe(ID);
+  expect(t.sent).toHaveLength(0);
+});
+
+async function refreshWithGateDraft(nextRounds: RoundWorkspace['rounds']) {
+  let refreshed = false;
+  const t = mount('&view=verify', 1, 'project', q => {
+    if (refreshed && q.endpoint === 'logLifecycle.roundWorkspace') {
+      const openRound = nextRounds.find(item => item.status === 'open') ?? null;
+      return ok({
+        project: { ...project, softwareLabel: null, openRound },
+        materials: { rows: [] },
+        rounds: nextRounds,
+      } satisfies RoundWorkspace);
+    }
+    if (refreshed && q.endpoint === 'logLifecycle.roundDetail') {
+      const updated = nextRounds.find(item => item.id === q.params.roundId);
+      if (updated) return ok({ ...round, ...updated });
+    }
+    return twoRoundRead(q);
+  }, {
+    uploadFile: async file => ({
+      outcome: 'ok', data: { id: B, name: file.name, size: file.file.size, mimeType: 'application/pdf' },
+      fieldErrors: [], version: null, replayed: false, correlationId: 'synthetic-upload',
+    }),
+  });
+  await openWorkspaceGate();
+  typeWorkspaceGateDraft();
+  expect(query().get('round')).toBe(ID);
+
+  // A material attach invalidates the workspace read within the mounted session.
+  const picker = element('input[accept*=".pdf"]');
+  fireEvent.change(picker, { target: { files: [new File(['synthetic'], 'synthetic.pdf', { type: 'application/pdf' })] } });
+  await waitFor(() => expect(t.sent[0]?.request.action).toBe('logLifecycle.projectMaterialAttach'));
+  refreshed = true;
+  await act(async () => t.sent[0]!.resolve({
+    outcome: 'ok', data: {}, fieldErrors: [], version: null, replayed: false, correlationId: 'synthetic-attach',
+  }));
+  return t;
+}
+
+it('closes a typed workspace Gate when its pinned Round closes', async () => {
+  const t = await refreshWithGateDraft([{ ...historyRound, status: 'closed' }, historicalRound]);
+
+  await waitFor(() => {
+    expect(button('3차').getAttribute('aria-pressed')).toBe('true');
+    expect(workspaceRoundTab('결과·결함').getAttribute('aria-selected')).toBe('true');
+    expect(workspaceGateReason()).toBeNull();
+  });
+  expect(query().get('round')).toBe(ID);
+  expect(within(container).queryByRole('button', { name: /^Gate 결정$/ })).toBeNull();
+  expect(t.sent.map(({ request }) => request.action)).toEqual(['logLifecycle.projectMaterialAttach']);
+});
+
+it('discards a typed workspace Gate when its pinned Round disappears', async () => {
+  const replacementId = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+  const replacement = { ...historyRound, id: replacementId, seq: 4, roundLogFiles: { roundId: replacementId, seq: 4, rows: [] } };
+  const t = await refreshWithGateDraft([replacement, historicalRound]);
+
+  await waitFor(() => {
+    expect(within(container).getByRole('heading', { name: '4차 검수' })).toBeVisible();
+    expect(workspaceGateReason()).toBeNull();
+    expect(query().has('round')).toBe(false);
+    expect(query().has('view')).toBe(false);
+  });
+  click(button('Gate 결정'));
+  await waitFor(() => expect(workspaceGateReason()).toHaveValue(''));
+  expect(query().get('round')).toBe(replacementId);
+  expect(t.sent.map(({ request }) => request.action)).toEqual(['logLifecycle.projectMaterialAttach']);
 });
 
 it('replaces a legacy Round address with the visible default Round', async () => {
