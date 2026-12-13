@@ -626,9 +626,10 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
   }
   const resultCount = <span className={cn('min-w-0 tabular wrap-anywhere', !mergeToolbar && 'ml-auto')} aria-live={groupedOutcome ? 'off' : 'polite'}>{resultSummary}
     {/* Inside the count's live region: a status that appears already filled is often not read. */}
-    {refreshing && <span className="ml-2 inline-flex w-max items-center gap-1 align-bottom">
+    {/* The gap is spaces so that it hangs at the line end, not indents the wrapped line. */}
+    {refreshing && <><span className="whitespace-pre-wrap">{'  '}</span><span className="inline-flex w-max items-center gap-1 align-bottom">
       <Loader2 className="size-3 animate-spin motion-reduce:animate-none" aria-hidden />{t('refreshing')}
-    </span>}
+    </span></>}
   </span>;
   const resultLine = (
     <div data-table-status-line className={cn('relative flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-text-muted', p.fill && 'shrink-0', !mergeToolbar && 'min-h-9 border-t border-border-subtle px-3 py-1.5')}>
