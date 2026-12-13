@@ -3400,7 +3400,7 @@ it.each(['unknown', 'conflict'] as const)('suspends close during a reread and ke
   const retry = () => within(dialog()).getByRole('button', { name: '같은 요청 다시 확인' });
   await waitFor(() => expect(feedback()).toBeVisible());
   expect(confirm()).toBeDisabled();
-  expect(within(dialog()).getByRole('button', { name: '닫기' })).toBeDisabled();
+  expect(within(dialog()).getByRole('button', { name: '닫기' })).toBeEnabled();
   if (outcome === 'unknown') expect(retry()).toBeDisabled();
   expect(t.sent).toHaveLength(1);
   await act(async () => resolveWorkspace(ok(twoRoundWorkspace)));

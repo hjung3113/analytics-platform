@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import type { ReadState, WriteResult } from './contracts';
-import type { Admission } from './readAdmission';
+import { nextStepDecision, type Admission } from './readAdmission';
 
 type Proof = Pick<ReadState<unknown>, 'completedAt' | 'data' | 'retry' | 'refreshing' | 'status'>;
 type Refusal = { result: WriteResult; answer: { completedAt: number | null | undefined; data: unknown }; sawUnsettled: boolean; proven: boolean };
@@ -29,12 +29,14 @@ export function useWriteAdmission(identity: string, admission: Admission, proof:
   const { generation } = current;
   const awaitingProof = !!current.refusal && !current.refusal.proven;
   const active = !lost && !awaitingProof;
-  const live = useRef({ generation, active, proof });
+  const decision = nextStepDecision(admission, active);
+  const live = useRef({ generation, active, admission, proof });
   useLayoutEffect(() => {
-    live.current = { generation, active, proof };
+    live.current = { generation, active, admission, proof };
     return () => { live.current.active = false; };
-  }, [generation, active, proof]);
+  }, [generation, active, admission, proof]);
   const isCurrent = () => live.current.active && live.current.generation === generation;
+  const nextStep = () => nextStepDecision(live.current.admission, isCurrent());
   function refuse(result: WriteResult) {
     if (!isCurrent()) return;
     const { completedAt, data, retry } = live.current.proof;
@@ -48,6 +50,6 @@ export function useWriteAdmission(identity: string, admission: Admission, proof:
     if (current.refusal?.proven) setStored(previous => previous === current ? { ...previous, refusal: null } : previous);
   }
 
-  return { generation, active, canSubmit: active && admission === 'held', awaitingProof,
-    refusal: current.refusal?.result ?? null, isCurrent, refuse, acknowledge };
+  return { generation, active, admission, decision, canSubmit: decision === 'send', awaitingProof,
+    refusal: current.refusal?.result ?? null, isCurrent, nextStep, refuse, acknowledge };
 }

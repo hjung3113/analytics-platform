@@ -1,9 +1,9 @@
 import { FileLink } from '@ap/components';
-import { WriteError, type WriteResult } from '@ap/feature-screens/operator-screens/log-lifecycle';
+import { combineAdmissions, nextStepDecision, WriteError, type Admission, type WriteResult } from '@ap/feature-screens/operator-screens/log-lifecycle';
 import type { RoundWorkspace } from '@ap/contracts';
 import { formatFileSize, useI18n, useMenuAction, usePlatform } from '@ap/kernel';
 import { Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, FormField, FormSurfaceSubmit, Textarea, useFormSurface } from '@ap/ui';
-import { useId, useState, type ReactNode } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { actionNamed, PROJECT_MATERIALS_PER_ATTACH, PROJECT_MATERIAL_UPLOAD_PROFILE, ROUND_MANAGE } from '../endpoints';
 import { WorkspaceUpload } from './WorkspaceUpload';
 import { workspaceFilesText as text } from './workspace-files.messages';
@@ -12,19 +12,67 @@ const deleteAction = actionNamed('projectMaterialDelete');
 export const WORKSPACE_MATERIAL_EXTENSIONS = ['.doc', '.xls', '.ppt', '.json', '.xlsx', '.pptx', '.docx', '.pdf', '.txt', '.png', '.jpg', '.jpeg', '.gif', '.webp'] as const;
 type Material = RoundWorkspace['materials']['rows'][number];
 const missingReceipt: WriteResult = { outcome: 'unknown', data: null, fieldErrors: [], version: null };
+const forbiddenAttach: WriteResult = { outcome: 'forbidden', data: null, fieldErrors: [], version: null };
 
-export function WorkspaceMaterialUpload({ projectId }: { projectId: string }) {
+export function WorkspaceMaterialUpload({ projectId, admission = 'held' }: { projectId: string; admission?: Admission }) {
   const { tx } = useI18n();
   const { can } = usePlatform();
+  const canManage = can(ROUND_MANAGE);
   const attach = useMenuAction(actionNamed('projectMaterialAttach'));
   const [attachResult, setAttachResult] = useState<WriteResult | null>(null);
+  const [pendingBatch, setPendingBatch] = useState<{ projectId: string; attachmentIds: string[] } | null>(null);
+  const [uploadGeneration, setUploadGeneration] = useState(0);
+  const [hadManage, setHadManage] = useState(canManage);
+  // Changing manage permission starts a new upload generation to abort in-flight storage requests without
+  // remounting the owner, so a held batch discarded on permission loss can surface its refusal notice.
+  if (hadManage !== canManage) {
+    setHadManage(canManage);
+    setUploadGeneration(value => value + 1);
+  }
+  const writeAdmission = combineAdmissions(
+    canManage ? 'held' : 'lost',
+    admission,
+    attach.ready ? 'held' : 'proving',
+  );
+  const decision = nextStepDecision(writeAdmission);
   const reportAttach = (result: WriteResult) => setAttachResult(result.outcome === 'ok' ? null : result);
-  return <WorkspaceUpload profile={PROJECT_MATERIAL_UPLOAD_PROFILE} accept={WORKSPACE_MATERIAL_EXTENSIONS} limit={PROJECT_MATERIALS_PER_ATTACH} label={text.materialDrop}
-    hint={text.materialHint} reason={can(ROUND_MANAGE) ? undefined : tx(text.noPermission)} pending={attach.pending}
-    notice={attachResult && <WriteError result={attachResult} retryDisabled={attach.pending}
-      onRetry={() => { void attachResult.retry?.().then(reportAttach, () => setAttachResult(missingReceipt)); }} />}
-    onReset={() => setAttachResult(null)} onBatchUploaded={files => {
-      void attach.run({ projectId, attachmentIds: files.map(file => file.id) }).then(reportAttach, () => setAttachResult(missingReceipt));
+  const sendAttach = (targetProjectId: string, attachmentIds: string[]) => {
+    void attach.run({ projectId: targetProjectId, attachmentIds }).then(reportAttach, () => setAttachResult(missingReceipt));
+  };
+  const live = useRef({ writeAdmission, sendAttach, active: true });
+  useLayoutEffect(() => {
+    live.current = { writeAdmission, sendAttach, active: true };
+    return () => { live.current.active = false; };
+  });
+  const dispatched = useRef<object | null>(null);
+  useEffect(() => {
+    if (!pendingBatch || decision === 'wait') return;
+    if (dispatched.current === pendingBatch) return;
+    dispatched.current = pendingBatch;
+    setPendingBatch(null);
+    if (pendingBatch.projectId !== projectId) return;
+    if (decision === 'send') live.current.sendAttach(pendingBatch.projectId, pendingBatch.attachmentIds);
+    else setAttachResult(forbiddenAttach);
+  }, [decision, pendingBatch, projectId]);
+  const busy = attach.pending || pendingBatch !== null;
+  const reset = () => {
+    setPendingBatch(null);
+    setAttachResult(null);
+    setUploadGeneration(value => value + 1);
+  };
+  return <WorkspaceUpload generation={uploadGeneration} profile={PROJECT_MATERIAL_UPLOAD_PROFILE} accept={WORKSPACE_MATERIAL_EXTENSIONS} limit={PROJECT_MATERIALS_PER_ATTACH} label={text.materialDrop}
+    hint={text.materialHint} reason={canManage ? undefined : tx(text.noPermission)} pending={busy}
+    notice={attachResult && <WriteError result={attachResult} retryDisabled={busy || decision !== 'send'}
+      onRetry={() => {
+        if (nextStepDecision(live.current.writeAdmission, live.current.active) !== 'send') return;
+        void attachResult.retry?.().then(reportAttach, () => setAttachResult(missingReceipt));
+      }} />}
+    onReset={reset} onBatchUploaded={files => {
+      const attachmentIds = files.map(file => file.id);
+      const step = nextStepDecision(live.current.writeAdmission, live.current.active);
+      if (step === 'send') live.current.sendAttach(projectId, attachmentIds);
+      else if (step === 'wait') setPendingBatch({ projectId, attachmentIds });
+      else setAttachResult(forbiddenAttach);
     }} />;
 }
 
