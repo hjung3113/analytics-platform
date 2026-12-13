@@ -92,12 +92,12 @@ describe('auditValueCheck (the port rules, before any query)', () => {
 
 describe('action filter wording (#4037 10-06)', () => {
   it.each([
-    ['ko', ['생성', '등록', '제출', '발급', '부여', '추가', '연결']],
-    ['en', ['Created', 'Registered', 'Submitted', 'Issued', 'Granted', 'Added', 'Linked']],
-  ] as const)('the create option names every word the table shows for a create (%s)', (lang, words) => {
+    ['ko', '생성·등록·제출·발급·추가·연결'],
+    ['en', 'Created · Registered · Submitted · Issued · Added · Linked'],
+  ] as const)('the create option names exactly the words the table shows for a create (%s)', (lang, label) => {
     const spec = auditFilterSpecs(lang).action;
     if (spec.kind !== 'enum') throw new Error('action is an enum field');
     const create = spec.options.find(option => option.value === 'create')!.label;
-    for (const word of words) expect(create).toContain(word);
+    expect(create).toBe(label);
   });
 });
