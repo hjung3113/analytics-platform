@@ -640,7 +640,7 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
   const resultCountGroup = resultSummaryText ? (
     <span ref={countSpan.ref} className={cn('flex min-w-0 max-w-full flex-wrap items-baseline gap-1 tabular', !mergeToolbar && 'ml-auto')}>
       {resultCount}
-      <span className="min-w-0 whitespace-normal wrap-anywhere">
+      <span className="min-w-0 whitespace-normal wrap-anywhere break-keep">
         <span aria-hidden="true"> · </span><span>{resultSummaryText}</span>
       </span>
     </span>

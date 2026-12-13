@@ -149,7 +149,7 @@ describe('PlatformDataTable hidden page title (#1234)', () => {
     const periodText = screen.getByText(period);
     expect(countText).toHaveClass('whitespace-nowrap');
     const periodItem = periodText.parentElement;
-    expect(periodItem).toHaveClass('min-w-0', 'whitespace-normal', 'wrap-anywhere');
+    expect(periodItem).toHaveClass('min-w-0', 'whitespace-normal', 'wrap-anywhere', 'break-keep');
     expect(countText.parentElement).toContainElement(periodItem);
     expect(countText.parentElement).toHaveClass('flex', 'flex-wrap', 'max-w-full');
   });
