@@ -177,6 +177,40 @@ describe.skipIf(!appUrl || !migrateUrl || !workspace)('received Round logs over 
     expect(await read('roundDetail', { roundId })).toMatchObject({ data: { stage: 'alpha' } });
   });
 
+  it('fences a numbered upload after another actor opens and closes its Round and replays a saved numbered receipt', async () => {
+    const projectId = await freshProject();
+    const file = await stage('held.gz', gzipSync(log));
+    expect(await read('roundWorkspace', { projectId })).toMatchObject({ data: { project: { nextRoundSeq: 1 } } });
+
+    const cookie = `${SESSION_COOKIE_NAME}=${await loginAs(app, deleteAdminExternalId)}`;
+    const boot = await app.inject({ url: '/api/v1/platform/bootstrap', headers: { cookie } });
+    const csrf = boot.json<{ csrfToken: string }>().csrfToken;
+    const otherAction = async (name: string, input: Record<string, unknown>, expectedVersion?: string) => (await app.inject({
+      method: 'POST', url: '/api/v1/menu-action', headers: { cookie, 'x-csrf-token': csrf },
+      payload: { action: `logLifecycle.${name}`, context: {}, input, idempotencyKey: randomUUID(),
+        ...(expectedVersion === undefined ? {} : { expectedVersion }) },
+    })).json();
+    const competingFile = await stage('other.gz', gzipSync(log), { uploader: deleteAdminId });
+    const competing = await otherAction('roundOpen', { projectId, logUploads: { attachmentIds: [competingFile] } });
+    expect(competing).toMatchObject({ outcome: 'ok', data: { seq: 1 } });
+    expect(await otherAction('roundClose', { id: competing.data.roundId }, competing.data.version)).toMatchObject({ outcome: 'ok' });
+
+    const input = { projectId, expectedRoundSeq: 1, logUploads: { attachmentIds: [file] } };
+    expect(await act('roundOpen', input)).toMatchObject({ outcome: 'invalid', fieldErrors: [{ path: ['expectedRoundSeq'], code: 'round_seq_changed' }] });
+    expect(await read('roundWorkspace', { projectId })).toMatchObject({ data: { project: { openRound: null, nextRoundSeq: 2 } } });
+    expect((await sql('select seq from log_lifecycle.validation_round where project_id = $1', [projectId])).rows).toEqual([{ seq: 1 }]);
+    expect((await sql('select round_id from log_lifecycle.round_log_file where attachment_id = $1', [file])).rows).toEqual([]);
+    expect(await read('roundLogInspect', { attachmentIds: [file] })).toMatchObject({ data: { rows: [{ ok: true }] } });
+
+    const updatedInput = { ...input, expectedRoundSeq: 2 };
+    const key = randomUUID();
+    const opened = await act('roundOpen', updatedInput, undefined, key);
+    expect(opened).toMatchObject({ outcome: 'ok', data: { seq: 2 } });
+    const { roundId, version } = opened.data as { roundId: string; version: string };
+    expect(await act('roundClose', { id: roundId }, version)).toMatchObject({ outcome: 'ok' });
+    expect(await act('roundOpen', updatedInput, undefined, key)).toMatchObject({ outcome: 'ok', data: opened.data, replayed: true });
+  });
+
   it('resolves only a pinned entry and returns the window from its cited physical line through HTTP', async () => {
     const projectId = await freshProject();
     const file = await stage('received.zip', zipFixture([

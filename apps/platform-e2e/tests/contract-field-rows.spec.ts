@@ -1,0 +1,259 @@
+import type { Locator } from '@playwright/test';
+import { expect, test } from './origin-guard';
+import { evidence } from './support';
+
+const PX_TOLERANCE = 1;
+
+test.beforeEach(async ({ page }) => {
+  await page.route('**/field-rows-fixture', route => route.fulfill({
+    contentType: 'text/html',
+    body: '<!doctype html><html lang="ko"><meta charset="utf-8"><title>권한 정보</title><div id="fixture"></div><script type="module" src="/src/dev/__tests__/field-rows.fixture.tsx"></script></html>',
+  }));
+  await page.goto('/field-rows-fixture');
+  await expect(page.getByRole('heading', { name: '권한 상세' })).toBeVisible();
+  await page.evaluate(async () => { await document.fonts.ready; });
+});
+
+test('FieldRow aligns wrapped text to the left on the label baseline (#4085)', async ({ page }, testInfo) => {
+  const list = page.getByRole('region', { name: '좁은 상세' });
+  const value = list.getByRole('definition').first();
+  const geometry = await value.evaluate(el => {
+    const range = document.createRange();
+    range.selectNodeContents(el.querySelector('span:last-child')!);
+    const lines = Array.from(range.getClientRects());
+    return {
+      lines: lines.length,
+      leftOffsets: lines.map(line => Math.abs(line.left - el.getBoundingClientRect().left)),
+      baselineOffset: Math.abs(el.firstElementChild!.getBoundingClientRect().top - el.previousElementSibling!.firstElementChild!.getBoundingClientRect().top),
+    };
+  });
+  expect(geometry.lines).toBeGreaterThan(1);
+  expect(Math.max(...geometry.leftOffsets), 'wrapped line starts').toBeLessThanOrEqual(PX_TOLERANCE);
+  expect(geometry.baselineOffset, 'first baseline').toBeLessThanOrEqual(PX_TOLERANCE);
+
+  const identifier = list.getByText(/^identifier/);
+  const identifierGeometry = await identifier.evaluate(el => {
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    const valueRight = el.parentElement!.getBoundingClientRect().right;
+    return Array.from(range.getClientRects()).map(line => line.right - valueRight);
+  });
+  expect(identifierGeometry.length).toBeGreaterThan(1);
+  expect(Math.max(...identifierGeometry), 'unbroken identifier stays inside its value box').toBeLessThanOrEqual(PX_TOLERANCE);
+  await evidence(page, testInfo, 'wrapped-field-row');
+});
+
+test('FieldRow keeps a one-line value and controls at the row end (#4085)', async ({ page }) => {
+  const list = page.getByRole('region', { name: '좁은 상세' });
+  for (const value of [
+    list.getByText('2026-12-13'),
+    list.getByText('사용 중'),
+    list.getByRole('button', { name: '열기' }),
+    list.getByRole('button', { name: '새로고침' }),
+    list.getByRole('textbox', { name: '입력' }),
+  ]) {
+    const offset = await value.evaluate(el => {
+      const row = el.closest('dd')!.parentElement!;
+      const right = row.getBoundingClientRect().right - parseFloat(getComputedStyle(row).paddingRight);
+      const label = row.firstElementChild!.getBoundingClientRect();
+      const content = el.getBoundingClientRect();
+      return { right: Math.abs(right - content.right), center: Math.abs((label.top + label.bottom - content.top - content.bottom) / 2) };
+    });
+    await expect(value).toBeVisible();
+    expect(offset.right, 'row content edge').toBeLessThanOrEqual(PX_TOLERANCE);
+    expect(offset.center, 'vertical center').toBeLessThanOrEqual(PX_TOLERANCE);
+  }
+});
+
+test('FieldList columns respond to the list width and preserve full-width rows (#4085)', async ({ page }, testInfo) => {
+  const card = page.getByRole('region', { name: '열 배치' });
+  // One pixel below each threshold as well as on it.
+  for (const { width, columns } of [
+    { width: 27, columns: 1 }, { width: 28 - 1 / 16, columns: 1 }, { width: 28, columns: 2 },
+    { width: 52 - 1 / 16, columns: 2 }, { width: 52, columns: 3 },
+  ]) {
+    const geometry = await card.evaluate((section, width) => {
+      const list = section.querySelector('dl')!;
+      list.closest<HTMLElement>('.w-full')!.style.width = `${width}rem`;
+      const listBox = list.getBoundingClientRect();
+      const [entry, long, , status] = Array.from(list.children);
+      const entryBox = entry!.getBoundingClientRect();
+      const longLabel = long!.firstElementChild!;
+      const longValue = long!.lastElementChild!;
+      const firstLineTop = (el: Element) => {
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        return range.getClientRects()[0]!.top;
+      };
+      return {
+        width: listBox.width,
+        rem: parseFloat(getComputedStyle(document.documentElement).fontSize),
+        rows: Array.from(list.children).map(row => {
+          const box = row.getBoundingClientRect();
+          return { left: box.left, width: box.width, labelTop: row.querySelector('dt')?.getBoundingClientRect().top };
+        }),
+        // Where the value is drawn, which can differ from where its stretched track starts.
+        drawnOffsets: [0, 1, 2, 3, 4, 5, 6, 9].map(index => {
+          const value = list.children[index]!.querySelector('dd')!;
+          const range = document.createRange();
+          range.selectNodeContents(value);
+          const drawn = value.firstElementChild?.getBoundingClientRect() ?? range.getClientRects()[0]!;
+          return Math.abs(drawn.left - value.getBoundingClientRect().left);
+        }),
+        entryGap: entry!.lastElementChild!.getBoundingClientRect().left - entry!.firstElementChild!.getBoundingClientRect().right,
+        entryRightOffset: entryBox.right - parseFloat(getComputedStyle(entry!).paddingRight) - entry!.lastElementChild!.getBoundingClientRect().right,
+        statusValueLeft: status!.lastElementChild!.getBoundingClientRect().left,
+        entryValueLeft: entry!.lastElementChild!.getBoundingClientRect().left,
+        longLabelWidth: longLabel.getBoundingClientRect().width,
+        longLabelHeight: longLabel.getBoundingClientRect().height,
+        longLabelLineHeight: parseFloat(getComputedStyle(longLabel).lineHeight),
+        firstLineOffset: Math.abs(firstLineTop(longLabel) - firstLineTop(longValue)),
+      };
+    }, width);
+
+    const firstColumn = geometry.rows[0]!.left;
+    expect(geometry.rows.slice(1).findIndex(row => row.left === firstColumn) + 1, `${width}rem first row`).toBe(columns);
+    for (const row of geometry.rows.slice(6, 9)) {
+      expect(Math.abs(row.width - geometry.width), 'narrative, explicit layout and non-row child span the list').toBeLessThanOrEqual(PX_TOLERANCE);
+    }
+    if (columns === 1) {
+      expect(geometry.entryRightOffset, 'narrow row value stays at the end').toBeLessThanOrEqual(PX_TOLERANCE);
+    } else {
+      for (let start = 0; start < 6; start += columns) {
+        const labelTops = geometry.rows.slice(start, start + columns).map(row => row.labelTop!);
+        expect(Math.max(...labelTops) - Math.min(...labelTops), 'labels align across columns').toBeLessThanOrEqual(PX_TOLERANCE);
+      }
+      expect(geometry.entryGap, 'label and value sit together').toBeLessThanOrEqual(geometry.rem);
+      expect(Math.max(...geometry.drawnOffsets), `${width}rem values are drawn at their track start`).toBeLessThanOrEqual(PX_TOLERANCE);
+      expect(geometry.longLabelWidth, 'label track cap').toBeLessThanOrEqual(7 * geometry.rem + PX_TOLERANCE);
+      expect(geometry.longLabelHeight, 'long label wraps').toBeGreaterThan(geometry.longLabelLineHeight);
+      expect(geometry.firstLineOffset, 'long label and value share a first line').toBeLessThanOrEqual(PX_TOLERANCE);
+    }
+    if (columns === 3) {
+      expect(Math.abs(geometry.entryValueLeft - geometry.statusValueLeft), 'values share a track across rows').toBeLessThanOrEqual(PX_TOLERANCE);
+    }
+  }
+  await evidence(page, testInfo, 'column-field-list');
+});
+
+test('a wide FieldRow shares the first column value edge (#4085)', async ({ page }, testInfo) => {
+  const list = page.getByRole('region', { name: '열 배치' }).locator('dl');
+  const { first, description, owner } = await list.evaluate(el => {
+    const values = el.querySelectorAll(':scope > div > dd');
+    return {
+      first: values[0]!.getBoundingClientRect().left,
+      description: values[6]!.getBoundingClientRect().left,
+      owner: values[9]!.getBoundingClientRect().left,
+    };
+  });
+  expect(Math.abs(description - first), 'description aligns with the first column value').toBeLessThanOrEqual(PX_TOLERANCE);
+  expect(Math.abs(description - owner), 'description aligns with the owner value').toBeLessThanOrEqual(PX_TOLERANCE);
+  await evidence(page, testInfo, 'wide-field-value');
+});
+
+test('FieldList separates columns with a larger gap than labels and values (#4085)', async ({ page }, testInfo) => {
+  const list = page.getByRole('region', { name: '열 배치' }).locator('dl');
+  const { labelGap, columnGap, rem } = await list.evaluate(el => {
+    const [longLabel, longValue] = el.children[1]!.children;
+    const nextLabel = el.children[2]!.firstElementChild!;
+    return {
+      labelGap: longValue!.getBoundingClientRect().left - longLabel!.getBoundingClientRect().right,
+      columnGap: nextLabel.getBoundingClientRect().left - longValue!.getBoundingClientRect().right,
+      rem: parseFloat(getComputedStyle(document.documentElement).fontSize),
+    };
+  });
+  expect(Math.abs(labelGap - 0.75 * rem), 'label to value gap stays at 0.75rem').toBeLessThanOrEqual(PX_TOLERANCE);
+  expect(columnGap, 'space between the long value and the next label').toBeGreaterThanOrEqual(1.5 * rem - PX_TOLERANCE);
+  await evidence(page, testInfo, 'field-list-column-gap');
+});
+
+test('a wide FieldList without the opt-in keeps one list of end-aligned rows (#4085)', async ({ page }) => {
+  const list = page.getByRole('region', { name: '기본 배치' }).locator('dl');
+  const gaps = await list.evaluate(el => Array.from(el.children).filter(row => row.querySelector('dd')).map(row => {
+    const box = row.getBoundingClientRect();
+    const value = row.querySelector('dd')!.getBoundingClientRect();
+    return {
+      width: Math.abs(box.width - el.getBoundingClientRect().width),
+      right: Math.abs(box.right - parseFloat(getComputedStyle(row).paddingRight) - value.right),
+    };
+  }));
+  expect(Math.max(...gaps.map(gap => gap.width)), 'full-width rows').toBeLessThanOrEqual(PX_TOLERANCE);
+  expect(Math.max(...gaps.map(gap => gap.right)), 'end-aligned values').toBeLessThanOrEqual(PX_TOLERANCE);
+});
+
+test('FieldRow aligns stacked short lines at the row end or column start (#4085)', async ({ page }) => {
+  const single = page.getByRole('region', { name: '기본 값 묶음' });
+  const columns = page.getByRole('region', { name: '열 값 묶음' });
+  for (const [region, edge] of [[single, 'right'], [columns, 'left']] as const) {
+    for (const line of [
+      region.getByTestId('stack-name'),
+      region.getByTestId('stack-id'),
+      region.getByText('voc.read'),
+      region.getByTestId('stack-approval'),
+      region.getByRole('listitem').first().getByText('요청 조회'),
+      region.getByTestId('stack-evidence'),
+    ]) {
+      const offset = await line.evaluate((el, edge) => {
+        const value = el.closest('dd')!;
+        const valueBox = value.getBoundingClientRect();
+        const row = value.parentElement!;
+        const start = edge === 'right'
+          ? row.getBoundingClientRect().right - parseFloat(getComputedStyle(row).paddingRight)
+          : valueBox.left;
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        // The last item on the key line is the status badge.
+        const badge = el.nextElementSibling?.matches('.t-badge') ? el.nextElementSibling : null;
+        const lineEdge = edge === 'right' && badge
+          ? badge.getBoundingClientRect().right
+          : range.getBoundingClientRect()[edge];
+        return Math.abs(lineEdge - start);
+      }, edge);
+      expect(offset, `${await line.textContent()} at the ${edge} edge`).toBeLessThanOrEqual(PX_TOLERANCE);
+    }
+  }
+
+  const foldedLineOffsets = await single.getByTestId('stack-capability').evaluate(el => {
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    const valueLeft = el.closest('dd')!.getBoundingClientRect().left;
+    return Array.from(range.getClientRects(), line => Math.abs(line.left - valueLeft));
+  });
+  expect(foldedLineOffsets.length).toBeGreaterThan(1);
+  expect(Math.max(...foldedLineOffsets), 'wrapped stack item starts at the left').toBeLessThanOrEqual(PX_TOLERANCE);
+});
+
+test('FieldRow keeps both lines of a UserChip on one edge (#4085)', async ({ page }) => {
+  const single = page.getByRole('region', { name: '기본 사용자' });
+  const columns = page.getByRole('region', { name: '열 사용자' });
+  const edges = (name: Locator) => name.evaluate(el => {
+    const lines = (node: Element) => {
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      return Array.from(range.getClientRects());
+    };
+    const value = el.closest('dd')!;
+    const row = value.parentElement!;
+    const sub = el.nextElementSibling!;
+    return {
+      rowEnd: row.getBoundingClientRect().right - parseFloat(getComputedStyle(row).paddingRight),
+      name: lines(el)[0]!,
+      sub: lines(sub).map(line => ({ left: line.left, right: line.right })),
+      subStart: sub.getBoundingClientRect().left,
+    };
+  });
+
+  const short = await edges(single.getByText('김지민'));
+  expect(short.sub).toHaveLength(1);
+  expect(Math.abs(short.name.right - short.rowEnd), 'short name at the row end').toBeLessThanOrEqual(PX_TOLERANCE);
+  expect(Math.abs(short.sub[0]!.right - short.rowEnd), 'short second line at the row end').toBeLessThanOrEqual(PX_TOLERANCE);
+
+  const long = await edges(single.getByText('이수현'));
+  expect(long.sub.length).toBeGreaterThan(1);
+  expect(Math.abs(long.name.right - long.rowEnd), 'name stays at the row end over a wrapped line').toBeLessThanOrEqual(PX_TOLERANCE);
+  expect(Math.max(...long.sub.map(line => Math.abs(line.left - long.subStart))), 'wrapped second line starts at the left')
+    .toBeLessThanOrEqual(PX_TOLERANCE);
+
+  const inColumn = await edges(columns.getByText('김지민'));
+  expect(Math.abs(inColumn.name.left - inColumn.sub[0]!.left), 'both lines share the column start').toBeLessThanOrEqual(PX_TOLERANCE);
+});

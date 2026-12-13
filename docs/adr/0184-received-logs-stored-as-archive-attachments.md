@@ -56,5 +56,5 @@
 
 - 저장·올리기·읽기 계약: [log-lifecycle API](../architecture/platform-api/api/log-lifecycle.md#received-round-logs-3933), [attachments.md](../architecture/platform-api/api/attachments.md), [04 데이터베이스](../../apps/platform-api/docs/04-database-and-migrations.md#received-round-logs-3933). 데이터 모델·작업 공간 화면: [log-lifecycle 설계 §15](../design/features/log-lifecycle/README.md#15-받은-로그와-개발-건-작업-공간-3933).
 - [ADR-0119](0119-log-explorer-source-read-port-and-evidence-refs.md) 결정 1·3은 Round의 받은 로그에 한해 이 결정이 더 좁힌다. [ADR-0117](0117-validation-request-queue-claim-lease-heartbeat.md)은 개정 4(작업자 종류, lease 결합 읽기)를 더한다.
-- 메뉴는 넷(로그 개발 프로세스·대기열·기준·지식 허브)이고 공간의 첫 화면은 작업 시작판이다([ADR-0065](0065-log-dev-and-improvement-spaces-work-queue-first.md#개정-2026-12-09-3933-작업-시작판과-네-메뉴)).
+- 메뉴는 넷(로그 개발 프로세스·대기열·기준·지식 허브)이고 공간의 첫 화면은 «개발 작업»이다([ADR-0065](0065-log-dev-and-improvement-spaces-work-queue-first.md#개정-2026-12-13-3933-개발-작업과-두-목록)).
 - 필수 시험: 둘째 Round가 첫 Round의 파일을 물려받지 않는다(회귀), 읽기 권한은 Round 가시성과 같다(다른 Workspace·숨은·없는 Round 거절), 열람마다 감사 한 줄과 감사 실패 시 열람 실패, lease가 끝난 뒤 작업자 읽기 거절, 한도를 넘는 압축(비율·총량) 거절.

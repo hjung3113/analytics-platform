@@ -130,7 +130,7 @@ export function useGroupedFailureNotice(groupedKind: ReturnType<typeof classifyO
     : t('sharedOutcomeNoticeFailed');
 }
 
-/** `compact` (page bodies): a one-line strip with the same group, tone, retry and live rules; the sentence truncates and `자세히` shows it in full. */
+/** Page bodies use a compact strip. Details carries the full reason and evidence. */
 function OutcomeBanner({ group, onRetry, compact = false }: { group: Group; onRetry: () => void; compact?: boolean }) {
   const i18n = useI18n();
   const { t } = i18n;
@@ -177,7 +177,7 @@ function OutcomeBanner({ group, onRetry, compact = false }: { group: Group; onRe
       : <span key={widget.id} className="shrink-0">{widget.name}</span>))}
   </span>;
   if (compact) {
-    const inlineText = notice.fixedEquipmentReason ?? recovery.evidence
+    const inlineText = notice.fixedEquipmentReason ?? recovery.equipmentSummary ?? recovery.evidence
       ?? ((outcome === 'error' && errorGuidance(response.message).code === null) || outcome === 'timeout' ? summary : body);
     const border = danger ? 'border-text-danger/28 bg-accent-danger-soft' : warning ? 'border-border-control bg-accent-warn-soft text-text-warning-label' : 'border-border-strong bg-surface-card';
     return <section id={group.bannerId} ref={banner} data-outcome-banner data-outcome-compact role="group" aria-label={region}
@@ -189,14 +189,17 @@ function OutcomeBanner({ group, onRetry, compact = false }: { group: Group; onRe
       {!panels && names.length > 0 && <span className="sr-only">{names.join(' · ')}</span>}
       <Popover>
         <PopoverTrigger asChild><Button type="button" size="toolbar" variant="ghost" className="shrink-0">{t('outcomeDetails')}</Button></PopoverTrigger>
-        <PopoverContent data-outcome-details={detailsId} aria-labelledby={titleId} align="end" padding="compact" className="max-w-sm"
+        <PopoverContent data-outcome-details={detailsId} aria-labelledby={titleId} align="end" padding="compact"
+          className={recovery.equipmentSummary
+            ? 'max-h-(--radix-popover-content-available-height) max-w-(--radix-popover-content-available-width) overflow-y-auto'
+            : 'max-w-sm'}
           onCloseAutoFocus={event => { if (unmounting.current) event.preventDefault(); }}>
           <div className="text-xs text-text-secondary">
             <p id={titleId} className={cn('mb-1 text-sm font-semibold', danger ? 'text-text-danger-label' : warning ? 'text-text-warning-label' : 'text-text-secondary')}>{title}</p>
             <p>{summary}</p>
             {names.length > 0 && <p className="mt-1">{names.join(' · ')}</p>}
             <div className="mt-1 break-keep">{body}</div>
-            {recovery.evidence && <p className="mt-1 break-words">{recovery.evidence}</p>}
+            {recovery.evidence && <p className={cn('mt-1 break-words', recovery.equipmentSummary && 'select-text wrap-anywhere')}>{recovery.evidence}</p>}
           </div>
         </PopoverContent>
       </Popover>

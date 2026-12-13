@@ -28,17 +28,19 @@ export function WorkspaceMaterialUpload({ projectId }: { projectId: string }) {
     }} />;
 }
 
-export function WorkspaceMaterials({ projectId, rows }: { projectId: string; rows: readonly Material[] }) {
+export function WorkspaceMaterials({ projectId, rows }: { projectId: string; rows: readonly Material[] | null }) {
   const { tx } = useI18n();
   const { can } = usePlatform();
   const [deleting, setDeleting] = useState<Material | null>(null);
+  const canDelete = can(deleteAction.permission);
+  const target = deleting && (rows ? rows.find(file => file.id === deleting.id) : deleting);
+  if (deleting && (!canDelete || !target)) setDeleting(null);
   return <>
-    <h2 className="text-sm font-semibold">{tx(text.materials)}</h2>
-    {rows.length ? <ul className="grid gap-1">{rows.map(file =>
+    {rows && (rows.length ? <ul className="grid gap-1">{rows.map(file =>
       <WorkspaceFileRow key={file.id} id={file.id} name={file.name} size={file.sizeBytes}
-        action={can(deleteAction.permission) && <Button variant="ghost" size="toolbar" onClick={() => setDeleting(file)}>{tx(text.deleteFile(file.name))}</Button>} />
-    )}</ul> : <p className="text-xs text-text-secondary">{tx(text.noMaterials)}</p>}
-    {deleting && <MaterialDeleteDialog key={deleting.id} projectId={projectId} material={deleting} onClose={() => setDeleting(null)} />}
+        action={canDelete && <Button variant="ghost" size="toolbar" onClick={() => setDeleting(file)}>{tx(text.deleteFile(file.name))}</Button>} />
+    )}</ul> : <p className="text-xs text-text-secondary">{tx(text.noMaterials)}</p>)}
+    {canDelete && target && <MaterialDeleteDialog key={target.id} projectId={projectId} material={target} suspended={rows === null} onClose={() => setDeleting(null)} />}
   </>;
 }
 
@@ -52,7 +54,7 @@ export function WorkspaceFileRow({ id, name, size, action }: {
   </li>;
 }
 
-function MaterialDeleteDialog({ projectId, material, onClose }: { projectId: string; material: Material; onClose: () => void }) {
+function MaterialDeleteDialog({ projectId, material, suspended, onClose }: { projectId: string; material: Material; suspended: boolean; onClose: () => void }) {
   const { tx } = useI18n();
   const remove = useMenuAction(deleteAction);
   const [reason, setReason] = useState('');
@@ -68,6 +70,7 @@ function MaterialDeleteDialog({ projectId, material, onClose }: { projectId: str
   };
   const surface = useFormSurface({
     modal: true,
+    active: !suspended,
     values: { reason },
     defaults: { reason: '' },
     onClose,
@@ -78,6 +81,7 @@ function MaterialDeleteDialog({ projectId, material, onClose }: { projectId: str
       .then(reportDelete, () => setDeleteResult(missingReceipt)),
   });
   const pending = surface.pending || remove.pending;
+  if (suspended) return null;
   return <Dialog open onOpenChange={open => { if (!pending) surface.onOpenChange(open); }}>
     <DialogContent onOpenAutoFocus={surface.onOpenAutoFocus}>
       <DialogHeader><DialogTitle>{tx(text.deleteFile(material.name))}</DialogTitle><DialogDescription>{tx(text.materialDelete)}</DialogDescription></DialogHeader>

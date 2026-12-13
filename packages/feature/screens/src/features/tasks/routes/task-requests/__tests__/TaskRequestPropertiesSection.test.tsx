@@ -1,10 +1,12 @@
 import { resolveActors } from '../../../../../lib/api';
 import { assignTaskRequestReviewer } from '../../../../../lib/api/task-requests';
-import type { TaskRequestDto } from '@ap/feature-shared';
+import type { ActorListItem, TaskRequestDto } from '@ap/feature-shared';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 import { TaskRequestPropertiesSection } from '../TaskRequestPropertiesSection';
+
+const candidates = vi.hoisted(() => ({ scoped: vi.fn(), workspace: [] as ActorListItem[] }));
 
 vi.mock('../../../../../lib/api', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../../../lib/api')>()),
@@ -12,11 +14,12 @@ vi.mock('../../../../../lib/api', async (importOriginal) => ({
 }));
 vi.mock('../../../../../lib/api/actors', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../../../lib/api/actors')>()),
+  listTaskAssigneeCandidates: candidates.scoped,
   resolveActors: (...args: Parameters<typeof resolveActors>) => resolveActors(...args),
 }));
 vi.mock('../../../../../lib/api/task-requests', () => ({ assignTaskRequestReviewer: vi.fn() }));
 vi.mock('../../../../../lib/cross-system/useWorkspaceActors', () => ({
-  useWorkspaceActors: () => ({ actors: [] }),
+  useWorkspaceActors: () => ({ actors: candidates.workspace }),
 }));
 
 const item: TaskRequestDto = {
@@ -54,6 +57,33 @@ function renderProperties(current: TaskRequestDto, canAssign?: boolean) {
   const view = render(props(current));
   return { ...view, refetch: (request: TaskRequestDto) => view.rerender(props(request)) };
 }
+
+it('offers only Developers the Task Request Managed System can assign as reviewer', async () => {
+  const eligible = {
+    id: '70000000-0000-4000-8000-000000000007',
+    display_name: 'Assignable Developer',
+    email: 'eligible@example.test',
+    role_level: 'developer' as const,
+    actor_type: 'internal_member' as const,
+  };
+  const ineligible = {
+    ...eligible,
+    id: '80000000-0000-4000-8000-000000000008',
+    display_name: 'Developer without a grant',
+    email: 'ineligible@example.test',
+  };
+  candidates.workspace = [eligible, ineligible];
+  candidates.scoped.mockImplementation(async (systemId) =>
+    systemId === item.primary_managed_system_id ? [eligible] : [],
+  );
+  renderProperties(item, true);
+  fireEvent.click(screen.getByRole('button', { name: '배정 수정' }));
+  fireEvent.click(screen.getByRole('combobox', { name: '배정 방식' }));
+  fireEvent.click(await screen.findByRole('option', { name: '사용자 지정' }));
+  fireEvent.click(await screen.findByRole('combobox', { name: '담당 사용자' }));
+  expect(await screen.findByRole('option', { name: eligible.display_name })).toBeInTheDocument();
+  expect(screen.queryByRole('option', { name: ineligible.display_name })).not.toBeInTheDocument();
+});
 
 describe('Task Request responsibility detail', () => {
   it('retains save focus across an updated_at refetch', async () => {

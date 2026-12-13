@@ -40,8 +40,13 @@ beforeEach(() => {
   adapter = adapterFor();
 });
 
+beforeEach(() => {
+  vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(420);
+  vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(1000);
+});
 afterEach(() => {
   act(() => retire?.());
+  vi.restoreAllMocks();
   retire = undefined;
   document.body.innerHTML = '';
   window.history.replaceState(null, '', '/');
@@ -49,14 +54,14 @@ afterEach(() => {
   setRole(previousRole);
 });
 
-it('boots the Start Board with queue copy and refreshes the mounted card after the last VF decision', async () => {
+it('boots the Start Board with queue copy and refreshes the mounted list after the last VF decision', async () => {
   document.body.innerHTML = '<div id="root"></div>';
   window.history.replaceState(null, '', '/log/start-board?v=1');
   await act(async () => { await import('../../main'); });
   const find = (copy: string) => screen.findByText(copy, {}, { timeout: 5_000 });
-  const waitingBadge = await find('결정 필요');
-  const review = within(waitingBadge.closest<HTMLElement>('[role="status"]')!);
-  expect(review.getByText('외 2건')).toBeVisible();
+  const reviewHeading = await screen.findByRole('heading', { name: '검수 대기' }, { timeout: 5_000 });
+  const review = within(reviewHeading.closest('section')!);
+  expect(await review.findByText('3건')).toBeVisible();
 
   const decide = async (itemId: string) => {
     const detail = await adapter.menuQuery({
@@ -74,13 +79,13 @@ it('boots the Start Board with queue copy and refreshes the mounted card after t
   };
 
   await decide('VF-002');
-  expect(await review.findByText('외 1건')).toBeVisible();
+  expect(await review.findByText('2건')).toBeVisible();
   await decide('VF-005');
   expect(await find('근거 변경 · 다시 결정')).toBeVisible();
   await decide('VF-004');
-  expect(await find('검수할 차수가 없습니다.')).toBeVisible();
+  expect(await find('지금 결정할 검수 항목이 없습니다.')).toBeVisible();
   Object.defineProperty(screen.getByRole('main'), 'scrollTo', { value: vi.fn() });
-  fireEvent.click(screen.getByRole('link', { name: '내가 검수할 것' }));
+  fireEvent.click(review.getByRole('link', { name: '전체 보기' }));
   expect(await find('결정할 로그 검증 항목이 없습니다.')).toBeVisible();
 }, 30_000);
 

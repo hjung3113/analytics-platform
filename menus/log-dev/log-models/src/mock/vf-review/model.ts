@@ -193,7 +193,7 @@ export function mockVfWaitingRows(actor: RoleId) {
       return [{
         requestId, attemptId: snapshot.attemptId, projectId: request.projectId, roundId: round.id,
         modelId: request.modelId, modelCode: request.modelCode, softwareId: round.ownerSoftwareId, roundSeq: round.seq,
-        itemId: item.id, itemKind: 'single' as const, reviewKind: item.reviewKind, reviewState: item.state,
+        itemId: item.id, checkIds: mockCheckIds(item), itemKind: 'single' as const, reviewKind: item.reviewKind, reviewState: item.state,
         waitingSince: item.waitingSince ?? AT, waitingReason, ...itemIssueLink(requestId, item.id),
       }];
     });
@@ -251,6 +251,8 @@ function projection(request: NonNullable<ReturnType<typeof requestOf>>, snapshot
 
 const matchesException = (row: VfRow, chip: VfException) =>
   chip === 'stale' ? row.pending && row.stale : chip === row.reviewState;
+const mockCheckIds = (item: Item) => [item.id];
+
 function detail(row: VfRow, item: Item): VfDetail {
   const locator = `artifact:vf-review.${item.id}`;
   const file = rounds.find(round => round.id === row.roundId)?.sampleSet.files[0];
@@ -268,7 +270,7 @@ function detail(row: VfRow, item: Item): VfDetail {
       checks: [{ checkId: item.id, expected: '기준 이벤트', observed: defect ? '다른 이벤트' : '기준 이벤트' }],
     },
     logRefs: file ? [{ fileRef: file.fileRef, lineRange: { start: 1, end: 1 }, role: defect ? 'defect' : 'related' }] : [],
-    checkIds: [item.id], memberCount: 1,
+    checkIds: mockCheckIds(item), memberCount: 1,
     decisions: item.decisions.slice(0, HISTORY_LIMIT).map(d => ({ ...summary(d), reason: d.reason })),
     hasMoreDecisions: item.decisions.length > HISTORY_LIMIT,
   };

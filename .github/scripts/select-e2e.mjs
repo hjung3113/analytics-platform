@@ -8,9 +8,9 @@
 //   e2e_shards     JSON matrix: 8 for 'all'; for a PR spec selection one shard per SHARD_BUDGET_SECONDS of estimated test time (1..8, #3471)
 //   e2e_total      number of shards in the matrix
 //   e2e_kit        'true' on push and dispatch; kit browser checks are release-only
-//   e2e_parallel   shards at once: the whole matrix outside PRs; PR_ALL_PARALLEL for a PR fail-safe 'all'; min(e2e_total, PR_ALL_PARALLEL) for a PR selection
+//   e2e_parallel / integration_parallel  PR runner-budget limits (.github/ci-budget.json); full matrix sizes outside PRs (#3100, #3471, #4032)
 //
-// PR rules (#3355, owner 2026-11-30: PR CI runs only what the PR changed; smoke and integration run on main push and before a release):
+// PR rules (#3355, #4032: PR CI runs only the E2E specs it changed; full mock E2E runs on main push and manual runs; DB integration runs on server/contract PRs and main push):
 //   apps/platform-e2e/tests/<x>.spec.ts that still exists → that spec (base-path.spec.ts → base-path run)
 //   a deleted or renamed spec                            → needs nothing
 //   a test file the main config collects but cannot be named (nested, `.test.*`), or a spec file name outside [A-Za-z0-9_.-]
@@ -23,7 +23,7 @@
 // Fail-safe: an exception (the time estimate included) prints e2e=all e2e_base_path=true e2e_shards=[1,2,3,4,5,6,7,8] e2e_total=8 and exits 0 (stderr says why).
 // If the job itself fails the outputs are empty and ci.yml treats empty as "run everything".
 //
-//   node .github/scripts/select-e2e.mjs      reads EVENT, BASE, HEAD (pull_request), FULL_INPUT; writes $GITHUB_OUTPUT once
+//   node .github/scripts/select-e2e.mjs      reads EVENT, BASE, HEAD (pull_request), SERVER (classifier output), FULL_INPUT; writes $GITHUB_OUTPUT once
 //   node .github/scripts/select-e2e.mjs --self-test
 import { execFileSync } from 'node:child_process';
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -49,14 +49,17 @@ const SAFE_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]*\.spec\.ts$/;
 const TEST_CALL = /\btest(?:\.(?:only|skip|fixme|fail|slow))?\s*\(/g;
 
 const FULL_SHARDS = 8;
+const INTEGRATION_SHARDS = 3;
 // #3471: estimated test time one shard of a PR selection may get, 600 s, chosen from #3469's numbers. The shard job's timeout is 30 minutes, and
 // CI is slower per test than the weights (measured on one worker): #3469's 13 specs (329 tests) estimate at about 30 minutes, and its single
 // shard passed 276 tests before it was cancelled at 30 minutes, setup included. The margin covers setup, that slower pace and the undercount
 // seen in the current suite (320 counted call sites against 329 tests for #3469). It does not cover a new loop that registers many tests at one
 // call site: such a spec still counts as its call sites.
 export const SHARD_BUDGET_SECONDS = 600;
-// A PR fail-safe 'all' runs its eight shards three at a time, so it stays inside the PR runner budget (.github/ci-budget.json).
+// Six workspace jobs leave four PR slots in .github/ci-budget.json (budget 10; two PRs fit the account's 20 runners):
+// one suite alone uses up to three shards; a server PR with a one-shard E2E runs 3 + 1 = 4; when both need more than one shard, each gets two (2 + 2 = 4; #3100, #4032).
 export const PR_ALL_PARALLEL = 3;
+export const SHARED_PARALLEL = 2;
 // The largest matrix a PR may get (the fail-safe 'all'); the workflow budget test sizes dynamic matrices with it.
 export const maxPrE2eShards = FULL_SHARDS;
 const matrix = (total) => ({
@@ -66,10 +69,16 @@ const matrix = (total) => ({
 const ALL = Object.freeze({ e2e: 'all', e2e_base_path: 'true', ...matrix(FULL_SHARDS) });
 const NONE = Object.freeze({ e2e: 'none', e2e_base_path: 'false', ...matrix(1) });
 
-/** Shards at once for a result: the whole matrix outside PRs; on a PR PR_ALL_PARALLEL for a fail-safe 'all', otherwise as many as the selection has, at most PR_ALL_PARALLEL. */
-export function e2eParallel({ isPr, e2e, total = 1 }) {
-  if (!isPr) return FULL_SHARDS;
-  return e2e === 'all' ? PR_ALL_PARALLEL : Math.min(total, PR_ALL_PARALLEL);
+/** Shards at once for both matrices: full size outside PRs; on a PR stay inside .github/ci-budget.json (six workspace jobs + at most four suite shards). */
+export function matrixParallel({ isPr, server = 'true', e2e, total = 1 }) {
+  if (!isPr) return { e2e_parallel: FULL_SHARDS, integration_parallel: INTEGRATION_SHARDS };
+  const e2eActive = e2e !== 'none';
+  const serverActive = server !== 'false';
+  const e2eUnshared = e2e === 'all' || !e2e ? PR_ALL_PARALLEL : Math.min(Math.max(1, total), PR_ALL_PARALLEL);
+  if (e2eActive && serverActive && e2eUnshared > 1) {
+    return { e2e_parallel: SHARED_PARALLEL, integration_parallel: SHARED_PARALLEL };
+  }
+  return { e2e_parallel: e2eUnshared, integration_parallel: INTEGRATION_SHARDS };
 }
 
 /**
@@ -162,8 +171,8 @@ export function main({ env = process.env, cwd = process.cwd(), stdout = process.
   }
   if (files) stdout.write(`changed files:\n${files.join('\n')}\n`);
   const isPr = env.EVENT === 'pull_request';
-  const parallel = e2eParallel({ isPr, e2e: result.e2e, total: Number(result.e2e_total) });
-  const text = Object.entries({ ...result, e2e_parallel: String(parallel), e2e_kit: String(!isPr) }).map(([k, v]) => `${k}=${v}`).join('\n') + '\n';
+  const limits = matrixParallel({ isPr, server: env.SERVER, e2e: result.e2e, total: Number(result.e2e_total) });
+  const text = Object.entries({ ...result, ...limits, e2e_kit: String(!isPr) }).map(([k, v]) => `${k}=${v}`).join('\n') + '\n';
   stdout.write(text);
   if (env.GITHUB_OUTPUT) appendFileSync(env.GITHUB_OUTPUT, text);
 }
@@ -223,9 +232,10 @@ function selfTest() {
     'eqv-onboarding.spec.ts', 'eqv.spec.ts', 'hw-time.spec.ts'];
   const at = (seconds) => ({ estimate: () => seconds });
   check('size: #3469 13 specs, 329 tests → more than one shard', pr(SPECS_3469.map((n) => `${T}${n}`), { exists: () => true, ...at(1837) }), sized(SPECS_3469.join(' '), 4));
-  check('size: #3469 parallel stays within the cap', e2eParallel({ isPr: true, e2e: SPECS_3469.join(' '), total: 4 }), 3);
+  check('size: #3469 parallel stays within the cap (non-server PR)', matrixParallel({ isPr: true, server: 'false', e2e: SPECS_3469.join(' '), total: 4 }), { e2e_parallel: 3, integration_parallel: 3 });
+  check('size: #3469 parallel shares slots with integration on a server PR', matrixParallel({ isPr: true, server: 'true', e2e: SPECS_3469.join(' '), total: 4 }), { e2e_parallel: 2, integration_parallel: 2 });
   check('size: a small selection → one shard', pr([`${T}eqv.spec.ts`], at(30)), sub('eqv.spec.ts'));
-  check('size: parallel of a small selection', e2eParallel({ isPr: true, e2e: 'eqv.spec.ts', total: 1 }), 1);
+  check('size: parallel of a small selection', matrixParallel({ isPr: true, server: 'false', e2e: 'eqv.spec.ts', total: 1 }), { e2e_parallel: 1, integration_parallel: 3 });
   check('size: exactly one budget → one shard', pr([`${T}eqv.spec.ts`], at(SHARD_BUDGET_SECONDS)), sub('eqv.spec.ts'));
   check('size: budget + 1 s → two shards', pr([`${T}eqv.spec.ts`], at(SHARD_BUDGET_SECONDS + 1)), sized('eqv.spec.ts', 2));
   check('size: a huge estimate clamps to FULL_SHARDS', pr([`${T}eqv.spec.ts`], at(1e9)), sized('eqv.spec.ts', FULL_SHARDS));
@@ -249,11 +259,14 @@ function selfTest() {
     check(`push: ${f} → all`, push([f]), ALLV);
   }
   check('push: baseline unknown (null) → all', push(null), ALLV);
-  // Parallelism: push and dispatch run the whole matrix; a PR selection as many shards at once as it has, at most PR_ALL_PARALLEL; a PR fail-safe all at most PR_ALL_PARALLEL.
-  check('parallel: push', e2eParallel({ isPr: false, e2e: 'all' }), FULL_SHARDS);
-  check('parallel: PR selection', e2eParallel({ isPr: true, e2e: 'hw-time.spec.ts' }), 1);
-  check('parallel: PR none', e2eParallel({ isPr: true, e2e: 'none' }), 1);
-  check('parallel: PR fail-safe all', e2eParallel({ isPr: true, e2e: 'all' }), PR_ALL_PARALLEL);
+  // Parallelism: push and dispatch run both full matrices; a PR keeps total suite slots within the 4 left by workspace jobs.
+  check('parallel: push', matrixParallel({ isPr: false, server: 'true', e2e: 'all' }), { e2e_parallel: FULL_SHARDS, integration_parallel: INTEGRATION_SHARDS });
+  check('parallel: PR non-server selection (1 shard)', matrixParallel({ isPr: true, server: 'false', e2e: 'hw-time.spec.ts' }), { e2e_parallel: 1, integration_parallel: INTEGRATION_SHARDS });
+  check('parallel: PR server selection (1 shard)', matrixParallel({ isPr: true, server: 'true', e2e: 'hw-time.spec.ts', total: 1 }), { e2e_parallel: 1, integration_parallel: INTEGRATION_SHARDS });
+  check('parallel: PR server + no E2E runs all 3 integration shards', matrixParallel({ isPr: true, server: 'true', e2e: 'none' }), { e2e_parallel: 1, integration_parallel: INTEGRATION_SHARDS });
+  check('parallel: PR non-server fail-safe all uses 3 E2E shards', matrixParallel({ isPr: true, server: 'false', e2e: 'all' }), { e2e_parallel: PR_ALL_PARALLEL, integration_parallel: INTEGRATION_SHARDS });
+  check('parallel: PR server fail-safe all shares 2 + 2', matrixParallel({ isPr: true, server: 'true', e2e: 'all' }), { e2e_parallel: SHARED_PARALLEL, integration_parallel: SHARED_PARALLEL });
+  check('parallel: PR unknown SERVER fail-safe shares 2 + 2', matrixParallel({ isPr: true, server: undefined, e2e: 'all' }), { e2e_parallel: SHARED_PARALLEL, integration_parallel: SHARED_PARALLEL });
 
   // Real git: a temporary repository (removed at the end). `run` reads the environment and the checkout.
   const dir = mkdtempSync(join(tmpdir(), 'select-e2e-'));

@@ -1,10 +1,10 @@
-import { listTaskAssigneeCandidates, resolveActors } from '../../../../lib/api/actors';
+import { resolveActors } from '../../../../lib/api/actors';
 import { GENERIC_ERROR_MESSAGE, mapUnknownError } from '../../../../lib/api/errorMapper';
 import { mintIdempotencyKey } from '../../../../lib/api/idempotency';
 import { listMilestones } from '../../../../lib/api/milestones';
 import { fetchPermissionCheckViaClient } from '../../../../lib/api/permission-reads';
 import { convertTaskRequest } from '../../../../lib/api/tasks';
-import { ApiError, isPermissionDenied } from '../../../../lib/api/types';
+import { isPermissionDenied } from '../../../../lib/api/types';
 import { GLOSSARY } from '../../../../lib/copy/glossary';
 import { TASK_REQUEST_COPY } from '../../../../lib/copy/task-requests';
 import { RESPONSIBILITY_COPY } from '../../../../lib/copy/tasks';
@@ -14,7 +14,6 @@ import { useHostNavigate, useHostNotice, useHostSeam } from '../../../../lib/hos
 import { searchHref } from '../../../../lib/host/search';
 import { invalidateNavCounts } from '../../../../lib/query/navCounts';
 import {
-  type ActorListItem,
   type ConvertTaskRequestRequest,
   type MilestoneDto,
   type TaskDto,
@@ -23,9 +22,15 @@ import {
   convertTaskRequestRequestSchema,
   taskPrioritySchema,
 } from '@ap/feature-shared';
-import { queryOptions, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import * as React from 'react';
 
+import {
+  isIneligibleTaskResponsibilityActor,
+  type RefreshTaskAssigneeCandidates,
+  type TaskAssigneeCandidates,
+  useTaskAssigneeCandidates,
+} from '../../useTaskAssigneeCandidates';
 import { TASK_TITLE_MAX_LENGTH, canConvertTaskRequest, defaultConvertTitle } from './predicates';
 import { permissionCheckQueryKey } from '../../../../lib/cross-system/usePermissionCheckBridge';
 
@@ -45,25 +50,11 @@ export type AnalyticsAreaSelection =
       unavailableId: string;
     };
 
-type AssigneeCandidates =
-  | { kind: 'loading'; hasCachedResult: boolean }
-  | { kind: 'error'; retry: () => void }
-  | { kind: 'ready'; actors: ActorListItem[] };
-
-function assigneeCandidateOptions(workspaceId: string, managedSystemId: string) {
-  return queryOptions({
-    queryKey: ['task-assignee-candidates', workspaceId, managedSystemId] as const,
-    queryFn: ({ signal }) => listTaskAssigneeCandidates(managedSystemId, signal),
-    staleTime: 0,
-    retry: false,
-  });
-}
-
 type ConversionSubmission = {
   requestId: string;
   body: ConvertTaskRequestRequest;
   selectionKey: string;
-  candidates: ReturnType<typeof assigneeCandidateOptions> | null;
+  refreshCandidates: RefreshTaskAssigneeCandidates | null;
 };
 
 export const TASK_PRIORITIES: readonly TaskPriority[] = taskPrioritySchema.options;
@@ -86,7 +77,7 @@ export interface UseTaskRequestConversionResult {
   setAssigneeId: (value: string) => void;
   /** The server's reason for rejecting the chosen assignee (ineligible for this Managed System); null otherwise. */
   assigneeError: string | null;
-  assigneeCandidates: AssigneeCandidates;
+  assigneeCandidates: TaskAssigneeCandidates;
   /** Held assignee id is no longer present in the current filtered assignable list. */
   assigneeSelectionUnavailable?: boolean;
   dueDate: string;
@@ -181,23 +172,11 @@ export function useTaskRequestConversion({
   });
   const canManage = currentRole === 'admin' || manageCheck.data?.state === 'approved';
 
-  // The host clears the feature QueryClient on session changes. Keep these reads scoped to the target.
-  const candidateOptions = assigneeCandidateOptions(item.workspace_id, item.primary_managed_system_id);
-  const candidatesQuery = useQuery({
-    ...candidateOptions,
+  const { candidates: assigneeCandidates, captureRefresh } = useTaskAssigneeCandidates({
+    workspaceId: item.workspace_id,
+    managedSystemId: item.primary_managed_system_id,
     enabled: convertOpen && canManage && responsibilityMode === 'actor',
   });
-  let assigneeCandidates: AssigneeCandidates = {
-    kind: 'loading',
-    hasCachedResult: candidatesQuery.data !== undefined,
-  };
-  if (candidatesQuery.fetchStatus === 'idle') {
-    if (candidatesQuery.isError) {
-      assigneeCandidates = { kind: 'error', retry: () => { void candidatesQuery.refetch(); } };
-    } else if (candidatesQuery.isSuccess) {
-      assigneeCandidates = { kind: 'ready', actors: candidatesQuery.data };
-    }
-  }
 
   const analyticsAreasQuery = useQuery({
     ...analyticsAreasCatalogQuery(item.primary_managed_system_id),
@@ -319,10 +298,6 @@ export function useTaskRequestConversion({
   const convertMutation = useMutation({
     mutationFn: ({ requestId, body }: ConversionSubmission) =>
       convertTaskRequest(requestId, body, mintIdempotencyKey()),
-    onMutate: ({ candidates }) => candidates && queryClient.getQueryCache().find({
-      queryKey: candidates.queryKey,
-      exact: true,
-    }),
     onSuccess: async (task) => {
       invalidateNavCounts(queryClient);
       void queryClient.invalidateQueries({ queryKey: ['task-requests'] });
@@ -365,32 +340,12 @@ export function useTaskRequestConversion({
       });
       setConvertOpen(false);
     },
-    onError: (err, { candidates, selectionKey }, submittedQuery) => {
-      // The server names the rule (an Actor without finding.manage on this Managed System is `ineligible_actor`);
-      // the generic validation copy would not say which field or why.
-      const ineligible =
-        err instanceof ApiError &&
-        err.code === 'validation.failed' &&
-        Array.isArray(err.detail?.fields) &&
-        err.detail.fields.some(
-          (field: { path?: unknown; code?: unknown }) =>
-            field.code === 'ineligible_actor' &&
-            Array.isArray(field.path) &&
-            field.path[0] === 'assignee_actor_id',
-        );
-      if (ineligible && candidates) {
-        const filters = { queryKey: candidates.queryKey, exact: true };
-        // A late rejection must not repopulate a QueryClient cleared on session retirement.
-        if (!submittedQuery || queryClient.getQueryCache().find(filters) !== submittedQuery) return;
-        if (selectionKey === currentSelectionRef.current) {
+    onError: (err, { refreshCandidates, selectionKey }) => {
+      if (refreshCandidates && isIneligibleTaskResponsibilityActor(err)) {
+        if (refreshCandidates() && selectionKey === currentSelectionRef.current) {
           setConvertAssigneeId('');
           setAssigneeError(RESPONSIBILITY_COPY.ineligibleForSystem);
         }
-        void queryClient.resetQueries(filters);
-        // Join the reset's refetch when observed, or start it if the user has moved to another picker.
-        void queryClient.fetchQuery(candidates).catch(() => {
-          // The query's error state is rendered in the picker.
-        });
         return;
       }
       notifyError(mapUnknownError(err).message);
@@ -429,7 +384,7 @@ export function useTaskRequestConversion({
     convertMutation.mutate({
       requestId: item.id,
       selectionKey: currentSelectionKey,
-      candidates: responsibilityMode === 'actor' ? candidateOptions : null,
+      refreshCandidates: responsibilityMode === 'actor' ? captureRefresh() : null,
       body: {
         title: titleResult.data,
         priority: convertPriority,

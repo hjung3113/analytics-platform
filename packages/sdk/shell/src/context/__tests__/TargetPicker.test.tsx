@@ -26,7 +26,7 @@ it('applies one process rule from authorized facts, with columns restricted to e
   const dialog = await screen.findByRole('dialog', { name: '대상' });
   await waitFor(() => expect(within(dialog).getByRole('button', { name: /조건 적용 · 2대/ })).toBeEnabled());
   fireEvent.click(within(dialog).getByRole('button', { name: /공정 2개/ }));
-  fireEvent.click(within(dialog).getByRole('button', { name: 'PHOTO만 선택' }));
+  fireEvent.click(within(within(dialog).getByRole('button', { name: 'PHOTO만 선택' })).getByText('PHOTO'));
   fireEvent.click(await within(dialog).findByRole('button', { name: '조건 적용 · 1대' }));
   expect(apply).toHaveBeenCalledWith({ roomNames: ['PHOTO'] });
 });
@@ -108,7 +108,7 @@ it('saves a rule group with public roomNames and shared-group visibility, then s
   await within(dialog).findByRole('table');
   await waitFor(() => expect(within(dialog).getByRole('button', { name: /공정 2개/ })).toBeVisible());
   fireEvent.click(within(dialog).getByRole('button', { name: /공정 2개/ }));
-  fireEvent.click(within(dialog).getByRole('button', { name: 'PHOTO만 선택' }));
+  fireEvent.click(within(within(dialog).getByRole('button', { name: 'PHOTO만 선택' })).getByText('PHOTO'));
   fireEvent.click(within(dialog).getByRole('button', { name: '그룹으로 저장' }));
   fireEvent.change(within(dialog).getByRole('textbox', { name: '이름' }), { target: { value: 'Photo only' } });
   await within(dialog).findByRole('radio', { name: '공유 그룹 · Ops' });
@@ -254,7 +254,7 @@ it('writes a required room as its authorized values when the dialog applies "all
   const dialog = await screen.findByRole('dialog', { name: '대상' });
   await waitFor(() => expect(within(dialog).getByRole('button', { name: /조건 적용 · 2대/ })).toBeEnabled());
   fireEvent.click(within(dialog).getByRole('button', { name: /공정 1개/ }));
-  fireEvent.click(within(dialog).getByRole('button', { name: 'PHOTO만 선택' }));
+  fireEvent.click(within(within(dialog).getByRole('button', { name: 'PHOTO만 선택' })).getByText('PHOTO'));
   fireEvent.click(within(dialog).getByRole('button', { name: '조건 적용 · 2대' }));
   expect(apply).toHaveBeenCalledWith({ roomNames: ['PHOTO'] });
 });
@@ -322,7 +322,7 @@ it.each(['revision notification', 'adapter replacement'] as const)('discards an 
   fireEvent.click(screen.getByRole('button', { name: '대상 전체' }));
   await screen.findByRole('button', { name: '조건 적용 · 2대' });
   fireEvent.click(screen.getByRole('button', { name: /공정 2개/ }));
-  fireEvent.click(screen.getByRole('button', { name: 'PHOTO만 선택' }));
+  fireEvent.click(within(screen.getByRole('button', { name: 'PHOTO만 선택' })).getByText('PHOTO'));
   expect(await screen.findByRole('button', { name: '조건 적용 · 1대' })).toBeEnabled();
   if (change === 'revision notification') await act(async () => { listeners.forEach(listener => listener()); });
   else rerender(tree(makeAdapter()));
@@ -410,10 +410,11 @@ it.each([
   { label: 'a Line gap', hasLine: [true, false], roomFallback: true, lineNames: null, roomNames: ['ETCH', 'PHOTO'] },
   { label: 'no Line values', hasLine: [false, false], roomFallback: true, lineNames: null, roomNames: ['ETCH', 'PHOTO'] },
   { label: 'no complete alternative', hasLine: [true, false], roomFallback: false, lineNames: null, roomNames: null },
-])('materializes a required All alternative with $label', async ({ hasLine, roomFallback, lineNames, roomNames }) => {
+  { label: 'a Line gap after choosing the L1 name', hasLine: [true, false], roomFallback: true, lineNames: ['L1'], roomNames: null, pickLine: true },
+])('applies the target rule with $label', async ({ hasLine, roomFallback, lineNames, roomNames, pickLine }) => {
   vi.stubGlobal('localStorage', memoryStorage());
   window.history.replaceState(null, '', '/?scopeId=MEM');
-  const apply = vi.fn();
+  const apply = vi.fn<(patch: Partial<GlobalContext>) => void>();
   const session = testSession(['platform:view']);
   const cap = { ...noContext, time: 'apply', roomNames: 'apply', line: 'apply', recipe: 'apply' } as const;
   const targetRegistry = createRegistry({
@@ -426,15 +427,34 @@ it.each([
   const items = facts.items.map((item, index) => ({
     ...item, axes: { ...item.axes, lineNames: hasLine[index] ? item.axes.lineNames : [] },
   }));
-  render(<I18nProvider><PlatformProvider registry={targetRegistry} adapter={testAdapter({ session: () => session, listEquipmentFacts: async () => ({ ...facts, items }) })}>
-    <TargetPicker global={baseGlobal} cap={cap} onChange={apply} />
-  </PlatformProvider></I18nProvider>);
+  const adapter = testAdapter({ session: () => session, listEquipmentFacts: async () => ({ ...facts, items }) });
+  const picker = (global: GlobalContext) => <I18nProvider><PlatformProvider registry={targetRegistry} adapter={adapter}>
+    <TargetPicker global={global} cap={cap} onChange={apply} />
+  </PlatformProvider></I18nProvider>;
+  const { rerender } = render(picker(baseGlobal));
   fireEvent.click(screen.getByRole('button', { name: '대상 전체' }));
   const dialog = await screen.findByRole('dialog', { name: '대상' });
-  const button = await within(dialog).findByRole('button', { name: '조건 적용 · 2대' });
+  const expectOnlyL1 = async (dialog: HTMLElement) => {
+    const table = within(await within(dialog).findByRole('table'));
+    await waitFor(() => {
+      expect(table.getByRole('row', { name: 'E1' })).toBeVisible();
+      expect(table.queryByRole('row', { name: 'E2' })).toBeNull();
+    });
+  };
+  if (pickLine) {
+    fireEvent.click(await within(dialog).findByRole('button', { name: /Line 1개/ }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'L1만 선택' }));
+    await expectOnlyL1(dialog);
+  }
+  const button = await within(dialog).findByRole('button', { name: pickLine ? '조건 적용 · 1대' : '조건 적용 · 2대' });
   await waitFor(() => expect(button).toBeEnabled());
   fireEvent.click(button);
   expect(apply).toHaveBeenCalledWith({ roomNames, lineNames });
+  if (pickLine) {
+    rerender(picker({ ...baseGlobal, ...apply.mock.calls[0]?.[0] }));
+    fireEvent.click(screen.getByRole('button', { name: /^대상 조건/ }));
+    await expectOnlyL1(await screen.findByRole('dialog', { name: '대상' }));
+  }
 });
 
 it('materializes All when the only carried Condition is outside the preset', async () => {
@@ -462,4 +482,47 @@ it('materializes All when the only carried Condition is outside the preset', asy
   await waitFor(() => expect(button).toBeEnabled());
   fireEvent.click(button);
   expect(apply).toHaveBeenCalledWith({ roomNames: null, condition: { ...condition, team: ['T1', 'T2'] } });
+});
+
+it.each([
+  { label: 'after choosing the L1 name', initialLineNames: null as GlobalContext['lineNames'] },
+  { label: 'starting from an already applied L1', initialLineNames: ['L1'] as GlobalContext['lineNames'] },
+])('keeps an explicit sole-value Line rule when the same value is picked again from search ($label)', async ({ initialLineNames }) => {
+  vi.stubGlobal('localStorage', memoryStorage());
+  window.history.replaceState(null, '', '/?scopeId=MEM');
+  const apply = vi.fn<(patch: Partial<GlobalContext>) => void>();
+  const session = testSession(['platform:view']);
+  const cap = { ...noContext, time: 'apply', roomNames: 'apply', line: 'apply', recipe: 'apply' } as const;
+  const targetRegistry = createRegistry({
+    spaces: registry.spaces, groups: registry.groups,
+    menus: registry.menus.map(menu => ({ ...menu, context: cap, query: {
+      mode: 'apply' as const,
+      required: { anyContext: ['recipe', 'line', 'roomNames'] },
+    } })),
+  });
+  const items = facts.items.map((item, index) => ({
+    ...item, axes: { ...item.axes, lineNames: index === 0 ? item.axes.lineNames : [] },
+  }));
+  const adapter = testAdapter({ session: () => session, listEquipmentFacts: async () => ({ ...facts, items }) });
+  render(<I18nProvider><PlatformProvider registry={targetRegistry} adapter={adapter}>
+    <TargetPicker global={{ ...baseGlobal, lineNames: initialLineNames }} cap={cap} onChange={apply} />
+  </PlatformProvider></I18nProvider>);
+  fireEvent.click(await screen.findByRole('button', { name: initialLineNames ? /^대상 조건/ : '대상 전체' }));
+  const dialog = await screen.findByRole('dialog', { name: '대상' });
+  await within(dialog).findByRole('table');
+  if (!initialLineNames) {
+    fireEvent.click(await within(dialog).findByRole('button', { name: /Line 1개/ }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'L1만 선택' }));
+  }
+  fireEvent.change(within(dialog).getByRole('textbox', { name: '값 또는 항목 ID 검색' }), { target: { value: 'L1' } });
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Line · L1 (1대)' }));
+  const button = await within(dialog).findByRole('button', { name: '조건 적용 · 1대' });
+  await waitFor(() => expect(button).toBeEnabled());
+  const table = within(within(dialog).getByRole('table'));
+  await waitFor(() => {
+    expect(table.getByRole('row', { name: 'E1' })).toBeVisible();
+    expect(table.queryByRole('row', { name: 'E2' })).toBeNull();
+  });
+  fireEvent.click(button);
+  expect(apply).toHaveBeenCalledWith({ roomNames: null, lineNames: ['L1'] });
 });

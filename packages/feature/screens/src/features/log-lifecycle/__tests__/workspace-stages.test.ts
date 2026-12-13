@@ -23,37 +23,43 @@ const complete: RoundWorkspace = {
 
 describe('development workspace progress', () => {
   it.each([
-    ['materials', { ...complete, materials: { rows: [] } }],
-    ['logs', { ...complete, project: { ...complete.project, openRound: null } }],
-    ['logs', { ...complete, rounds: [{ ...completeRound, roundLogFiles: { ...completeRound.roundLogFiles, rows: [] } }] }],
-    ['logs', { ...complete, rounds: [{ ...completeRound, roundLogFiles: { ...completeRound.roundLogFiles,
-      rows: completeRound.roundLogFiles.rows.map(row => ({ ...row, deleted: true })) } }] }],
-    ['validate', { ...complete, rounds: [{ ...completeRound, latestAttempt: null }] }],
-    // §15: a recorded Gate completes review when there is no VF snapshot.
+    ['logs', { ...complete, project: { ...complete.project, openRound: null }, rounds: [] }],
+    ['validate', { ...complete, rounds: [{ ...completeRound, gateDecision: null, latestAttempt: null, latestRequestCreatedAt: null, validation: 'none' }] }],
+    ['send', { ...complete, rounds: [{ ...completeRound, gateDecision: 'exception', latestAttempt: null, latestRequestCreatedAt: null, validation: 'none', vfSnapshot: null }] }],
     ['send', { ...complete, rounds: [{ ...completeRound, vfSnapshot: null }] }],
-    ['review', { ...complete, rounds: [{ ...completeRound, vfSnapshot: { ...vfSnapshot, pendingCount: 1 } }] }],
-    ['review', { ...complete, rounds: [{ ...completeRound, gateDecision: null }] }],
-    ['send', complete],
-  ] satisfies [string, RoundWorkspace][])('takes the first incomplete stage (%s)', (expected, data) => {
-    expect(workspaceStages(data).next).toBe(expected);
+    ['review', { ...complete, materials: { rows: [] }, rounds: [{ ...completeRound, validation: 'fail',
+      latestAttempt: { ...latestAttempt, verdict: 'fail' }, gateDecision: null, vfSnapshot: { ...vfSnapshot, pendingCount: 1 },
+      roundLogFiles: { ...completeRound.roundLogFiles, rows: [] } }] }],
+    ['gate', { ...complete, rounds: [{ ...completeRound, gateDecision: null }] }],
+    ['send', { ...complete, rounds: [{ ...completeRound, vfSnapshot: { ...vfSnapshot, pendingCount: 1 } }] }],
+  ] satisfies [string, RoundWorkspace][])('offers the next available action (%s)', (expected, data) => {
+    expect(workspaceNext(data, { canRound: true, canGate: true, canReview: true }).kind).toBe(expected);
   });
 
-  it('uses the latest Round number and hides the Round list for a single Round', () => {
-    expect(workspaceStages(complete)).toMatchObject({ logSeq: 3, showRounds: false });
-    expect(workspaceStages({ ...complete, rounds: [...complete.rounds, { ...completeRound, seq: 2, id: 'older' }] }).showRounds).toBe(true);
+  it('uses the open Round unless a visible Round is explicitly selected', () => {
+    const older = { ...completeRound, seq: 2, id: 'older', status: 'closed' };
+    const workspace = { ...complete, rounds: [older, completeRound] };
+    expect(workspaceStages(workspace).selected?.seq).toBe(3);
+    expect(workspaceStages(workspace, older.id).selected?.seq).toBe(2);
   });
 
   it('explains why a next action is disabled for a viewer', () => {
-    const data = { ...complete, materials: { rows: [] } };
-    expect(workspaceNext(data, { canRound: false, canGate: false })).toMatchObject({ kind: 'materials', reason: 'roundPermission' });
-    expect(workspaceNext(data, { canRound: true, canGate: false })).toMatchObject({ kind: 'materials', reason: null });
+    const data = { ...complete, project: { ...complete.project, openRound: null }, rounds: [] };
+    expect(workspaceNext(data, { canRound: false, canGate: false })).toMatchObject({ kind: 'logs', reason: 'roundPermission' });
+    expect(workspaceNext(data, { canRound: true, canGate: false })).toMatchObject({ kind: 'logs', reason: null });
+  });
+
+  it('offers no send action on a cancelled project with an open round and recorded Gate', () => {
+    const data = { ...complete, project: { ...complete.project, stage: 'cancelled' } };
+    expect(workspaceNext(data, { canRound: true, canGate: true })).toEqual({ kind: 'logs', reason: 'projectClosed' });
   });
 
   it('checks the permissions for both review actions', () => {
-    const data = { ...complete, rounds: [{ ...completeRound, vfSnapshot: { ...vfSnapshot, pendingCount: 1 } }] };
+    const data = { ...complete, rounds: [{ ...completeRound, gateDecision: null, vfSnapshot: { ...vfSnapshot, pendingCount: 1 } }] };
     const viewer = { canRound: false, canGate: false, canReview: false };
     expect(workspaceNext(data, viewer)).toMatchObject({ kind: 'review', reason: 'reviewPermission' });
     expect(workspaceNext(data, { ...viewer, canReview: true })).toMatchObject({ kind: 'review', reason: null });
+    expect(workspaceNext(data, { ...viewer, canGate: true })).toMatchObject({ kind: 'gate', reason: null });
     const noSnapshot = { ...complete, rounds: [{ ...completeRound, vfSnapshot: null, gateDecision: null }] };
     expect(workspaceNext(noSnapshot, viewer)).toMatchObject({ kind: 'gate', reason: 'gatePermission' });
     expect(workspaceNext(noSnapshot, { ...viewer, canGate: true })).toMatchObject({ kind: 'gate', reason: null });
@@ -71,7 +77,8 @@ describe('development workspace progress', () => {
     ['restart', 'none', { ...latestAttempt, outcome: 'failed' }],
     ['restart', 'none', { ...latestAttempt, outcome: 'lease_expired' }],
   ] as const)('derives the automatic validation action (%s)', (kind, validation, attempt) => {
-    const data = { ...complete, rounds: [{ ...completeRound, validation, latestAttempt: attempt }] };
+    const data = { ...complete, materials: { rows: [] }, rounds: [{ ...completeRound, gateDecision: kind === 'restart' ? null : 'exception', validation, latestAttempt: attempt,
+      roundLogFiles: { ...completeRound.roundLogFiles, rows: [] } }] };
     expect(workspaceNext(data, { canRound: true, canGate: true }).kind).toBe(kind);
   });
 });
@@ -81,6 +88,6 @@ it('completes send only when the open Round has a send record', () => {
   const other = { ...completeRound, id: 'older', resultSent: sent };
   expect(workspaceStages({ ...complete, rounds: [completeRound, other] }).completed).not.toContain('send');
   expect(workspaceStages({ ...complete, rounds: [{ ...completeRound, resultSent: sent }, other] })).toMatchObject({
-    completed: ['materials', 'logs', 'validate', 'review', 'send'], next: 'send',
+    completed: ['logs', 'validate', 'review', 'gate', 'send'], next: 'send',
   });
 });

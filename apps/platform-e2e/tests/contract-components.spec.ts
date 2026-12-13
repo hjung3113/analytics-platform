@@ -1465,6 +1465,8 @@ test.describe('비활성·저장 사유가 버튼의 가로 위치를 바꾸지 
     await properties.getByRole('radio', { name: '기각' }).click();
 
     const form = properties.locator('form');
+    // The basis comments load after the form opens and are taller than their loading line, so they move the submit row.
+    await expect(form.getByRole('radio', { name: /합성 댓글/ })).toBeVisible();
     const submitBtn = form.getByRole('button', { name: '기각' });
     const cancelBtn = form.getByRole('button', { name: '취소', exact: true });
     await expect(submitBtn).toHaveAttribute('aria-disabled', 'true');
