@@ -84,7 +84,7 @@ Route to `impl-complex` (full tier) for a Kernel contract plus consumers, 3+ pac
 6. Run `python3 $ENGINE/worker-hygiene.py <worktree>`.
 7. Public SDK API changes: build, inspect `pnpm sdk:api --report`, run `pnpm sdk:test` and validate the fragment with `pnpm sdk:changelog --check`. CSS removals require `css-removal-ok` and a rerun.
 8. Before push run `pnpm pr:check --body-file <path>` with the expected title and labels when different from local defaults. The [pre-push hook](../../.githooks/pre-push) guards committed diffs offline. Set `PR_BODY_FILE` to check the intended body during push. Push ready PRs one at a time, waiting for each PR's CI.
-9. Fix rounds repeat affected steps 1–3, screen gates, hygiene and step 7 if its inputs changed. Skip builds and probes with unchanged inputs. Push the whole round once without rebasing. Rebase only on merge-precheck exit 3 or conflict, then repeat fix checks. Final head needs hygiene.
+9. Fix rounds repeat affected steps 1–3, screen gates, hygiene and step 7 if its inputs changed. Skip builds and probes with unchanged inputs. Push the whole round once without rebasing. Rebase only when GitHub reports a conflict or ship exits 25, then repeat fix checks. Final head needs hygiene.
 
 ## Browser evidence
 
