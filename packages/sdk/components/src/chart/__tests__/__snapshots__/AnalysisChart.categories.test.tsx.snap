@@ -103,7 +103,7 @@ exports[`default heatmap keeps numeric rendering, events, tooltip, table and CSV
       },
       {
         "animation": false,
-        "clip": true,
+        "clip": false,
         "data": [
           [
             0,

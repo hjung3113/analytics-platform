@@ -26,7 +26,8 @@ import { categoryOtherBlocked, categoryOtherWarning, validCategoryTopN, type Cat
 import { AnalysisSectionContext, resolveAnalysisChartSize, analysisChartHeight, fillChartHeight, FILL_CARD_CLASS, FILL_PLOT_CLASS, type ChartSize } from '../archetypes/AnalysisSectionContext';
 import { useElementSize } from '../state/useElementSize';
 import { ChartStatusLegend } from './ChartStatusLegend';
-import { distinctStatuses, heatmapOutlineColors, heatmapSelectionOutlines, heatmapStatusLabelSize, heatmapStatusOutlines, statusColorToken, statusMarker, statusText, type ChartStatus } from './chartStatus';
+import { ChartStatusText } from './ChartStatusText';
+import { distinctStatuses, heatmapOutlineColors, heatmapSelectionOutlines, heatmapStatusLabelSize, heatmapStatusOutlines, statusColor, statusColorToken, statusMarker, statusText, type ChartStatus } from './chartStatus';
 import { AnalysisChartPart, ChartHeading, ChartTrustFooter, ChartLegendLabel, ChartLegendLayout } from './analysisChartFrameParts';
 import { DeclaredQueryPanelContext, useEmbeddedChrome, useInWorkspacePanel, WorkspacePanelVisibleContext } from '../workspace/panelContext';
 import { useHeldDrawing } from './chartDrawing';
@@ -290,6 +291,12 @@ export function AnalysisChart(p: AnalysisChartProps) {
   const showLegend = !(empty && p.emptyContent != null);
   const statusLegend = useMemo(() => distinctStatuses(cells.map(c => c.status)), [cells]);
   const hasStatuses = statusLegend.length > 0;
+  const summaryStatusColors = useMemo(() => {
+    void themeRevision;
+    const colors = new Map<ChartStatus['tone'], string>();
+    for (const status of statusLegend) if (!colors.has(status.tone)) colors.set(status.tone, statusColor(status));
+    return colors;
+  }, [statusLegend, themeRevision]);
   // `fill`: the plot box takes the height its container leaves; a top-N bar keeps its row-count height only until that is measured.
   const fill = useElementSize(size === 'fill');
   const fittedDonut = spec.kind === 'donut' && size === 'fill' && chrome === 'standard';
@@ -478,7 +485,7 @@ export function AnalysisChart(p: AnalysisChartProps) {
       return [
         { type: 'scatter', symbol: 'rect', symbolSize: size, itemStyle: { opacity: 1 }, emphasis: { disabled: true, focus: 'none', scale: false, itemStyle: { color: 'inherit', opacity: 1 } }, ...referenceMarkOptions(theme, spec.referenceMarks), data },
         ...heatmapStatusOutlines(statusCells, size, takenIds, paint.status),
-        ...heatmapSelectionOutlines(selectionItems, size, takenIds, selectionStroke, paint.gutter),
+        ...heatmapSelectionOutlines(selectionItems, size, takenIds, selectionStroke, paint.gutter, () => tone('surface-card')),
       ];
     };
     const option: EChartsCoreOption = extended ? extended.option(active, topN ? topNSplit : undefined) : spec.kind === 'heatmap' ? {
@@ -817,7 +824,7 @@ export function AnalysisChart(p: AnalysisChartProps) {
       {topN && expanded && <ChartGestureHint point={rows.length > 0} additive={!singleSelect} drill={canDrill} />}
       {selectionEnabled && !followingEmptyChart && <section onFocus={() => { summaryHadFocus.current = true; }} onBlur={(event) => { releaseFocusLater(event.currentTarget, () => { summaryHadFocus.current = false; }); }} tabIndex={compactChrome && !(spec.kind === 'heatmap' && spec.cellActivation) && !selectedActionRow?.drill ? 0 : undefined} aria-label={m('chartSelectionSummaryRegion')} className={cn(compactChrome ? 'flex max-h-16 shrink-0 flex-wrap items-center gap-x-2 gap-y-0.5 overflow-y-auto px-2 py-0.5 text-xs text-text-secondary' : 'px-4 py-2 text-xs text-text-secondary', !compactChrome && (embedded ? 'border-t border-border-subtle' : 'bg-surface-sunken'))}>
         {selectionSummary}
-        {hasStatuses && summaryRows.filter(row => row.status).map(row => <p key={row.key}>{row.label}: {statusText(row.status)}</p>)}
+        {hasStatuses && summaryRows.map(row => row.status && <p key={row.key}>{row.label}: <ChartStatusText status={row.status} color={summaryStatusColors.get(row.status.tone)} /></p>)}
         {spec.kind === 'heatmap' && spec.cellActivation && <Button size={compactChrome ? 'icon-xs' : 'toolbar'} variant="ghost" aria-label={compactChrome ? m('chartActivatePoint') : undefined} title={compactChrome ? m('chartActivatePoint') : undefined} disabled={brushMode || !selectedCell || selectedCell.actionable === false} onClick={() => { if (!brushMode && selectedCell) spec.cellActivation?.onActivate(selectedCell.x, selectedCell.y); }}>{compactChrome ? <Play className="size-3.5" aria-hidden /> : m('chartActivatePoint')}</Button>}
         {(selectedActionRow?.drill || showDisabledHeatmapDetails) && <Button size={compactChrome ? 'icon-xs' : 'toolbar'} variant="ghost" aria-label={compactChrome ? m('chartDetails') : undefined} title={compactChrome ? m('chartDetails') : undefined} disabled={!selectedActionRow?.drill} onClick={selectedActionRow?.drill}>{compactChrome ? <ExternalLink className="size-3.5" aria-hidden /> : m('chartDetails')}</Button>}
       </section>}
