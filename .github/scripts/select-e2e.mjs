@@ -10,11 +10,12 @@
 //   e2e_kit        'true' on push and dispatch; kit browser checks are release-only
 //   e2e_parallel / integration_parallel  PR runner-budget limits (.github/ci-budget.json); full matrix sizes outside PRs (#3100, #3471, #4032)
 //
-// PR rules (#3355, #4032: PR CI runs only the E2E specs it changed; full mock E2E runs on main push and manual runs; DB integration runs on server/contract PRs and main push):
+// PR rules (#3355, #4032: PR CI runs the E2E specs it changed, plus the watched ones below; full mock E2E runs on main push and manual runs; DB integration runs on server/contract PRs and main push):
 //   apps/platform-e2e/tests/<x>.spec.ts that still exists → that spec (base-path.spec.ts → base-path run)
 //   a deleted or renamed spec                            → needs nothing
 //   a test file the main config collects but cannot be named (nested, `.test.*`), or a spec file name outside [A-Za-z0-9_.-]
 //     (it would become a regex filter)                    → all
+//   packages/sdk/components/src/{chart,dock,drawer}/ source → also the four WATCHED_SPECS (#4044); not __tests__/, *.test.* or *.md
 //   every other path (product code, helpers, config, docs) → needs nothing; main push runs every spec after the merge
 // A PR selection's shard count comes from its estimated test time (#3471): test calls counted statically in each spec × that file's seconds a test
 // (apps/platform-e2e/shard-weights.json). The count is an estimate calibrated on the observed suite (see TEST_CALL below); the budget's margin
@@ -42,6 +43,10 @@ const E2E_TEST_FILE = /^apps\/platform-e2e\/tests\/.*\.(?:spec|test)\.[cm]?[jt]s
 // Playwright reads positional arguments as regexes. Allow plain names starting with a letter or digit.
 // `.` can over-match; other regex metacharacters or line breaks could miss a file or inject output lines.
 const SAFE_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]*\.spec\.ts$/;
+// #4044: main went red three times after chart, dock or drawer merges, because a PR that changes only product code ran no spec.
+// A PR that changes this SDK code also runs these specs. Tests and documents beside the code cannot change what a browser shows.
+const WATCHED_SOURCE = /^packages\/sdk\/components\/src\/(?:chart|dock|drawer)\/(?!(?:.*\/)?__tests__\/)(?!.*(?:\.test\.[cm]?[jt]sx?|\.md)$)/;
+const WATCHED_SPECS = ['contract-board.spec.ts', 'contract-chart.spec.ts', 'log-lifecycle.spec.ts', 'menu-depths.spec.ts'];
 // A static count of matching call sites in a spec's source: `test(` and its modifiers, never `test.describe(` or `test.step(`; two on one line
 // count two, and a literal `test.each(...)` counts none. Calibrated on the observed suite, not exact: a loop that registers many tests at one
 // call site counts once, and nothing bounds that
@@ -107,6 +112,7 @@ export function select({ event, files, fullInput, exists, estimate }) {
       continue;
     }
     if (E2E_TEST_FILE.test(path)) return { ...ALL };
+    if (WATCHED_SOURCE.test(path)) for (const name of WATCHED_SPECS) if (exists(name)) specs.add(name);
   }
   const names = [...specs].sort();
   const base = String(basePath);
@@ -194,7 +200,7 @@ function selfTest() {
   const pr = (files, extra = {}) => select({ event: 'pull_request', files, exists, estimate: () => 0, ...extra });
   const push = (files) => select({ event: 'push', files, exists });
 
-  // Product code, helpers and config alone run no E2E on a PR; main push runs every spec after the merge (#3355).
+  // Product code outside the watched SDK folders, helpers and config alone run no E2E on a PR; main push runs every spec after the merge (#3355).
   for (const f of [
     'packages/sdk/ui/src/a.tsx', 'packages/sdk/kernel/src/a.ts', 'packages/host/mock-server/src/a.ts', 'packages/feature/screens/src/a.ts',
     'apps/platform-web/src/a.tsx', 'apps/platform-web/vite.config.ts', 'menus/mars/hw-time/src/a.ts', 'platform/access/src/a.tsx',
@@ -204,6 +210,21 @@ function selfTest() {
     'apps/platform-e2e/tests-real/console.admin.real.spec.ts', 'apps/platform-e2e/tests-kit/kit.spec.ts', 'README.md', '.agents/conductor/PROFILE.md',
   ]) check(`none: PR ${f}`, pr([f]), NONEV);
   check('none: PR code + helper + docs', pr(['packages/sdk/ui/src/a.tsx', `${T}support.ts`, 'a.md']), NONEV);
+  // SDK chart, dock and drawer code (#4044): the specs that broke main after such merges also run on the PR.
+  const WATCH_SPECS = 'contract-board.spec.ts contract-chart.spec.ts log-lifecycle.spec.ts menu-depths.spec.ts';
+  const C = 'packages/sdk/components/src/';
+  const all = { exists: () => true };
+  for (const f of [`${C}chart/EChartImpl.tsx`, `${C}dock/DockEngine.tsx`, `${C}drawer/DetailDrawer.tsx`, `${C}chart/nested/a.ts`, `${C}dock/dock.css`]) {
+    check(`watch: PR ${f}`, pr([f], all), sub(WATCH_SPECS));
+  }
+  for (const f of [`${C}chart/__tests__/EChartImpl.redraw.test.tsx`, `${C}chart/__tests__/helpers.ts`, `${C}dock/a.test.tsx`, `${C}chart/AGENTS.md`,
+    `${C}table/Table.tsx`, `${C}chartless/a.ts`, 'packages/sdk/ui/src/chart/a.ts']) {
+    check(`watch: none for PR ${f}`, pr([f], all), NONEV);
+  }
+  check('watch: with a changed spec → union, sorted, deduplicated', pr([`${C}dock/DockEngine.tsx`, `${T}hw-time.spec.ts`, `${T}menu-depths.spec.ts`], all),
+    sub('contract-board.spec.ts contract-chart.spec.ts hw-time.spec.ts log-lifecycle.spec.ts menu-depths.spec.ts'));
+  check('watch: a watched spec missing from the checkout is not named', pr([`${C}chart/EChartImpl.tsx`]), sub('contract-board.spec.ts'));
+  check('watch: every watched spec exists in this repository', WATCHED_SPECS.filter((n) => !existsSync(fileURLToPath(new URL(`../../${SPEC_DIR}/${n}`, import.meta.url)))), []);
   // Spec changes: only the changed specs, on as many shards as their estimated test time needs (one for a small selection).
   check('spec: one existing spec', pr([`${T}hw-time.spec.ts`]), sub('hw-time.spec.ts'));
   check('spec: with product code', pr(['menus/mars/hw-time/src/a.ts', `${T}hw-time.spec.ts`]), sub('hw-time.spec.ts'));
