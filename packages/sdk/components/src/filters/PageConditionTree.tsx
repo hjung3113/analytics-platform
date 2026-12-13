@@ -26,8 +26,7 @@ function treeRows(snapshot: TreeSnapshot, expanded: ReadonlySet<string>): Row[] 
   const visited = new Set<string>();
   const rootPage = snapshot.pages.get(null)?.value;
   const stack: Row[] = rootPage ? rootPage.nodes.map((node, index) => ({ node, depth: 0, position: index + 1, total: rootPage.totalCount })).reverse() : [];
-  while (stack.length) {
-    const row = stack.pop()!;
+  for (let row = stack.pop(); row !== undefined; row = stack.pop()) {
     if (visited.has(row.node.id)) continue;
     visited.add(row.node.id); rows.push(row);
     const page = snapshot.pages.get(row.node.id);

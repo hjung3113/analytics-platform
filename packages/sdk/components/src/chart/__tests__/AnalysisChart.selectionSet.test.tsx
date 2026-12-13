@@ -79,8 +79,8 @@ it('heatmap: the selection layer targets only the chosen cells; cells keep their
   expect(run.marks[2]!.itemStyle.color).toBe(run.marks[3]!.itemStyle.color);
 });
 
-it.each(['scatter', 'heatmap'])('%s: the rectangle brush band is the selection outline over a 10%% fill of it', async kind => {
-  const { option } = await selectFixed(kind);
+it('scatter: the rectangle brush band is the selection outline over a 10% fill of it', async () => {
+  const { option } = await selectFixed('scatter');
   const [r, g, b] = outline.match(/\d+/g)!;
   expect(option.brush?.brushStyle).toEqual({ borderColor: outline, borderWidth: 1, color: `rgba(${r},${g},${b},0.1)` });
 });

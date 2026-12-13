@@ -38,8 +38,9 @@ export function buildGroupedItems<R extends { id: string }>(rows: readonly R[], 
     const key = keyOfRow(row);
     if (key !== current) {
       current = key;
-      const group = meta.get(key)!;
-      const rowsOnPage = counts.get(key)!;
+      const group = meta.get(key);
+      const rowsOnPage = counts.get(key);
+      if (!group || rowsOnPage === undefined) throw new TypeError(`Missing row group metadata or count for ${key}`);
       items.push({ kind: 'group', key: `group:${key}`, group, rowsOnPage, collapsed: collapsed.has(key), continued: group.continued === true });
     }
     if (!collapsed.has(key)) items.push({ kind: 'row', key: row.id, row });

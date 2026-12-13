@@ -7,18 +7,18 @@ import {
   Button, Callout, FieldLabel, FieldList, FieldRow, Input, Table, TableBody, TableCaption, TableCell, TableHead, TableHeader, TableRow, useImeEnterGuard,
 } from '@ap/ui';
 import { TEMPLATE_ID_PATTERN } from '../endpoints';
-import { COLLECTIONS } from '../model/layout-changes';
+import { COLLECTIONS, type CollectionName } from '../model/layout-changes';
 import { shortHash, type PublishBaseline } from '../model/status';
 import { errorFor, fieldErrorCode } from '../model/text';
 
-const COLLECTION_LABELS: Record<string, string> = { levels: 'Level', components: 'Component', physicalInterfaces: 'Physical Interface', transferCapabilities: 'Transfer Capability', processRoutes: '공정 경로' };
+const COLLECTION_LABELS: Record<CollectionName, string> = { levels: 'Level', components: 'Component', physicalInterfaces: 'Physical Interface', transferCapabilities: 'Transfer Capability', processRoutes: '공정 경로' };
 const CHANGE_COLUMNS = ['항목', 'ID', '변경'] as const;
 const CHANGE_LABEL = { added: '추가', removed: '삭제', changed: '변경' } as const;
 
 function ChangeList({ changes }: { changes: Extract<PublishBaseline, { kind: 'compared' }>['changes'] }) {
   const rows = [
     ...changes.header.map(name => ({ item: '머리 필드', id: name, change: CHANGE_LABEL.changed })),
-    ...COLLECTIONS.flatMap(name => (['added', 'removed', 'changed'] as const).flatMap(kind => changes.collections[name][kind].map(id => ({ item: COLLECTION_LABELS[name]!, id, change: CHANGE_LABEL[kind] })))),
+    ...COLLECTIONS.flatMap(name => (['added', 'removed', 'changed'] as const).flatMap(kind => changes.collections[name][kind].map(id => ({ item: COLLECTION_LABELS[name], id, change: CHANGE_LABEL[kind] })))),
   ];
   if (rows.length === 0) return <p className="text-xs text-text-secondary">변경 없음</p>;
   const count = (change: string) => rows.filter(r => r.change === change).length;

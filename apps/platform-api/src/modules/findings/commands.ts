@@ -4,6 +4,8 @@ import { HttpError } from '../../lib/errors.js';
 import { assertActiveAnalyticsAreaForManagedSystem } from '../analytics-areas/index.js';
 import { lockManagedSystem } from '../managed-systems/index.js';
 import type { CheckService } from '../permissions/check-service.js';
+import type { FindingOwnerInput } from './domain/owner.js';
+import { canLinkFindingWithoutTask } from './domain/transitions.js';
 import type { FindingReadRow } from './repo-read.js';
 import { insertFinding, lockFindingById, updateFindingLinkedTask } from './repo.js';
 import { resolveOwner } from './responsibility.js';
@@ -14,9 +16,7 @@ import { resolveOwner } from './responsibility.js';
  * ./repo.js directly.
  */
 
-export interface CreateFindingFromVocClusterInput {
-  owner_actor_id?: string | null | undefined;
-  owner_team_id?: string | null | undefined;
+export interface CreateFindingFromVocClusterInput extends FindingOwnerInput {
   workspaceId: string;
   primaryManagedSystemId: string;
   title: string;
@@ -82,7 +82,7 @@ export async function linkTaskToFinding(
     workspaceId: input.workspaceId,
     findingId: input.findingId,
   });
-  if (finding?.linked_task_id === null) {
+  if (canLinkFindingWithoutTask(finding)) {
     return updateFindingLinkedTask(tx, {
       workspaceId: input.workspaceId,
       findingId: finding.id,

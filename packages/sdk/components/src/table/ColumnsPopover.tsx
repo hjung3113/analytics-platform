@@ -82,7 +82,10 @@ export function ColumnsPopover<T>({
   };
   function closeGroupEditor(focus = true) {
     const draft = groupEditor.draft;
-    if (focus && draft.kind !== 'idle') focusGroup(draft.kind === 'rename' || draft.id ? groupMenuId(draft.id!) : groupNewId);
+    if (focus && draft.kind !== 'idle') {
+      const id = draft.id;
+      focusGroup(id !== undefined && (draft.kind === 'rename' || id) ? groupMenuId(id) : groupNewId);
+    }
     groupEditor.cancel();
   }
   function announceGroup(message: 'tableGroupCreated' | 'tableGroupChanged' | 'tableGroupRemoved', name: string) {

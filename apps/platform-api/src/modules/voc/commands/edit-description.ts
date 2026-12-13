@@ -16,6 +16,7 @@ import {
 } from '../../attachments/index.js';
 import { runIdempotentCommand } from '../../core/idempotency/idempotent-command.js';
 import { lockManagedSystem } from '../../managed-systems/index.js';
+import { canEditVocDescription } from '../domain/triage-review.js';
 import { selectVocForUpdate, updateVocDescriptionFields } from '../repo.js';
 import type { CreateVocActor, VocEnvelope, VocServiceDeps } from '../service.js';
 import { nextReporterStates } from '../transitions.js';
@@ -64,7 +65,7 @@ export function createVocEditDescriptionCommands(deps: VocServiceDeps) {
     }
 
     // 3. Triage state gate: only untriaged VOCs can have description edited.
-    if (row.triageState !== 'untriaged') {
+    if (!canEditVocDescription(row.triageState)) {
       throw new HttpError(
         'conflict.triage_already_committed',
         'voc triage has already been committed; description can no longer be edited',

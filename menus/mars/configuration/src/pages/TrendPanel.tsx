@@ -35,10 +35,14 @@ function NumericTrend({ history, itemId, period, reference, trust, assessments, 
   const order = { [NEUTRAL]: 0, [REFERENCE]: 2 };
   const rank = (color: keyof typeof trendSwatches) => color === NEUTRAL || color === REFERENCE ? order[color] : 1;
   const equipmentLabel = (id: string) => id === reference ? `${id} · ${m('reference')}` : id;
-  const lines = history.series.map(({ equipment, points }) => ({
-    id: equipment, name: equipmentLabel(equipment), color: colors.get(equipment)!, points: historyPoints(points, period.to),
-    kind: 'line', step: 'end',
-  } satisfies ChartSeries)).sort((a, b) => rank(a.color) - rank(b.color));
+  const lines = history.series.map(({ equipment, points }) => {
+    const color = colors.get(equipment);
+    if (color === undefined) throw new Error(`Missing configuration trend color for ${equipment}`);
+    return {
+      id: equipment, name: equipmentLabel(equipment), color, points: historyPoints(points, period.to),
+      kind: 'line', step: 'end',
+    } satisfies ChartSeries;
+  }).sort((a, b) => rank(a.color) - rank(b.color));
   const count = lines.filter(line => line.color === NEUTRAL).length;
   const legend: LegendEntry[] = lines.filter(line => line.color !== NEUTRAL).map(line => ({ value: line.name, color: line.color }));
   if (count > 0) legend.unshift({ value: m('trendRemainder', { count }), color: NEUTRAL });

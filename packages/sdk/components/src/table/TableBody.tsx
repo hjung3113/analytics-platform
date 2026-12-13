@@ -273,7 +273,11 @@ export function TableBody<T>({
                     cellClassName={cn(cellBase, 't-body border-b border-border-subtle bg-surface-sunken')} labelClassName="t-body"
                     lead={{ style: { width: displayedSize(leading), flexShrink: 0 }, span: leading.length, stickyLeft: displayedSize(table.getLeftVisibleLeafColumns()), subtotal: leadSubtotal ? { id: leadSubtotal.id } : undefined }}
                     leadingCells={hasColumnGroups ? leading.map(c => ({ id: c.id, subtotal: subtotalIds.has(c.id), style: cellStyle(c), className: cn(lineClass(c.id), c.getIsPinned() === 'right' && pinEdge) })) : undefined}
-                    renderCells={(cells, render) => renderCells(cells, cell => table.getColumn(cell.id)!, render)}
+                    renderCells={(cells, render) => renderCells(cells, cell => {
+                      const column = table.getColumn(cell.id);
+                      if (!column) throw new TypeError(`Missing displayed column ${cell.id} for group header`);
+                      return column;
+                    }, render)}
                     trailing={trailing.map(c => ({ id: c.id, subtotal: subtotalIds.has(c.id), style: cellStyle(c), className: cn(lineClass(c.id), c.getIsPinned() === 'right' && pinEdge) }))} />
                 </div>;
               }

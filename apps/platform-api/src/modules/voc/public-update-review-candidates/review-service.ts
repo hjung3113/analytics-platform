@@ -17,6 +17,7 @@ import type { CheckService } from '../../permissions/check-service.js';
 import type { ConversationService } from '../conversation-service.js';
 import type { VocReadService } from '../read-service.js';
 import { selectVocForUpdate } from '../repo.js';
+import { actionPublicUpdateReviewCandidate, dismissPublicUpdateReviewCandidate } from './repo.js';
 
 export interface ReviewCandidateActor {
   actor_id: string;
@@ -115,19 +116,13 @@ export function createPublicUpdateReviewCandidateService(deps: {
         vocId: args.vocId,
         input: args.input.public_update,
       });
-      const changed = await args.tx.execute<{ id: string }>(sql`
-        UPDATE voc.public_update_review_candidates
-           SET status = 'actioned',
-               resolved_by_actor_id = ${args.actor.actor_id},
-               resolved_at = now(),
-               actioned_public_update_id = ${publicUpdate.public_update.id},
-               updated_at = now()
-         WHERE id = ${args.input.candidate_id}
-           AND workspace_id = ${args.actor.workspace_id}
-           AND voc_id = ${args.vocId}
-           AND status = 'pending'
-        RETURNING id
-      `);
+      const changed = await actionPublicUpdateReviewCandidate(args.tx, {
+        actorId: args.actor.actor_id,
+        workspaceId: args.actor.workspace_id,
+        candidateId: args.input.candidate_id,
+        vocId: args.vocId,
+        publicUpdateId: publicUpdate.public_update.id,
+      });
       if (!changed.rows[0]) {
         throw new HttpError('conflict.stale_write', 'review candidate is already resolved');
       }
@@ -138,19 +133,13 @@ export function createPublicUpdateReviewCandidateService(deps: {
       });
     }
 
-    const changed = await args.tx.execute<{ id: string }>(sql`
-      UPDATE voc.public_update_review_candidates
-         SET status = 'dismissed',
-             resolved_by_actor_id = ${args.actor.actor_id},
-             resolved_at = now(),
-             dismissal_reason = ${args.input.dismissal_reason},
-             updated_at = now()
-       WHERE id = ${args.input.candidate_id}
-         AND workspace_id = ${args.actor.workspace_id}
-         AND voc_id = ${args.vocId}
-         AND status = 'pending'
-      RETURNING id
-    `);
+    const changed = await dismissPublicUpdateReviewCandidate(args.tx, {
+      actorId: args.actor.actor_id,
+      workspaceId: args.actor.workspace_id,
+      candidateId: args.input.candidate_id,
+      vocId: args.vocId,
+      dismissalReason: args.input.dismissal_reason,
+    });
     if (!changed.rows[0]) {
       throw new HttpError('conflict.stale_write', 'review candidate is already resolved');
     }

@@ -19,6 +19,7 @@
 import { LOG_ARCHIVE_MAX_BYTES, type LogArchiveEntry } from '@ap/contract-schemas/log-archive-inspector';
 import { PROJECT_MATERIAL_UPLOAD_PROFILE } from '@ap/feature-shared';
 import { sql } from 'drizzle-orm';
+import type pg from 'pg';
 
 import type { Tx } from '../../db/tx.js';
 import type { AttachmentParentKind } from './parent-kinds.js';
@@ -370,4 +371,26 @@ export function toAttachmentRefForAudit(row: LinkedAttachmentRow): {
     // canonical `storage_key` (post-C2 rename). Internal-only field.
     storage_uri: row.storage_key,
   };
+}
+
+export async function claimUnlinkedAttachment(client: pg.PoolClient, attachmentId: string) {
+  return client.query(
+    'UPDATE voc.voc_attachments SET archived_at = coalesce(archived_at, now()) WHERE id = $1',
+    [attachmentId],
+  );
+}
+
+export async function deleteClaimedUnlinkedAttachment(pool: pg.Pool, attachmentId: string) {
+  return pool.query(
+    `DELETE FROM voc.voc_attachments WHERE id = $1
+        AND archived_at IS NOT NULL AND voc_id IS NULL AND comment_id IS NULL AND parent_id IS NULL`,
+    [attachmentId],
+  );
+}
+
+export async function markAttachmentBytesErased(pool: pg.Pool, attachmentId: string) {
+  return pool.query(
+    'UPDATE voc.voc_attachments SET bytes_erased_at = now() WHERE id = $1 AND bytes_erased_at IS NULL',
+    [attachmentId],
+  );
 }

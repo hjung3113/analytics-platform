@@ -1,5 +1,5 @@
 import type { MilestoneStatusFilter } from '@ap/feature-shared';
-import { sql } from 'drizzle-orm';
+import { type SQL, sql } from 'drizzle-orm';
 
 import type { Db } from '../../db/client.js';
 import type { Tx } from '../../db/tx.js';
@@ -47,6 +47,11 @@ const MILESTONE_SELECT = sql`
   owner_actor_id, analytics_area_id, start_date::text AS start_date,
   target_date::text AS target_date, created_by, created_at, updated_at
 `;
+
+/** Set-based insert for the throwaway preview scale seed. */
+export async function insertMilestoneScaleFixture(tx: Tx, insertBody: SQL): Promise<void> {
+  await tx.execute(sql`insert into task.milestones ${insertBody}`);
+}
 
 // Omitted status leaves the column default ('planning'). FO ADR-0050.
 export async function insertMilestone(

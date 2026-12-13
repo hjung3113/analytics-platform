@@ -4,6 +4,7 @@
 // (GET /vocs/:id/recommendations, confirm, dismiss).
 
 import type { ReporterFacingStatus, VocSeverity } from '@ap/feature-shared/enums';
+import { canConfirmRecommendation, isRecommendationPair } from '../domain/recommendation.js';
 import type { Db } from '../../../db/client.js';
 import { lockRecoveryCommand } from '../../../db/recovery-command-lock.js';
 import type { Tx } from '../../../db/tx.js';
@@ -197,7 +198,7 @@ export function createVocRecommendationsService(deps: VocRecommendationsServiceD
     sourceVocId: string,
     candidateVocId: string,
   ): Promise<{ source: RecommendationVocRow; candidate: RecommendationVocRow; readScope: Scope }> {
-    if (sourceVocId === candidateVocId) {
+    if (!isRecommendationPair(sourceVocId, candidateVocId)) {
       throw new HttpError('validation.failed', 'a VOC cannot be its own recommendation', {
         fields: [{ path: ['candidate_voc_id'], code: 'invalid' }],
       });
@@ -281,7 +282,7 @@ export function createVocRecommendationsService(deps: VocRecommendationsServiceD
       // cluster service rejects an out-of-system member), so a cross-system
       // pair has nowhere to be confirmed *to*. Reject explicitly rather than
       // letting it surface as a confusing member-level validation error.
-      if (source.primary_managed_system_id !== candidate.primary_managed_system_id) {
+      if (!canConfirmRecommendation(source.primary_managed_system_id, candidate.primary_managed_system_id)) {
         throw new HttpError(
           'validation.failed',
           'recommendation pair spans two managed systems and cannot form a cluster',

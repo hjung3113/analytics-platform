@@ -41,9 +41,13 @@ export function sanitizeColumnGroups(value: unknown): StoredColumnGroups | undef
 
 /** Only declared grouping structure participates: translation, widths and new plain columns are harmless. */
 export function columnGroupBasis(columns: readonly GroupedColumn[], groups: ColumnGroups | undefined): string {
-  const grouped = columns.filter(c => c.columnGroup?.length);
-  const top = new Set(grouped.map(c => c.columnGroup![0]));
-  return JSON.stringify([grouped.map(c => [c.id, c.columnGroup]), Object.keys(groups ?? {}).filter(id => top.has(id))]);
+  const top = new Set<string | undefined>();
+  const grouped = columns.flatMap(({ id, columnGroup }) => {
+    if (!columnGroup?.length) return [];
+    top.add(columnGroup[0]);
+    return [[id, columnGroup]];
+  });
+  return JSON.stringify([grouped, Object.keys(groups ?? {}).filter(id => top.has(id))]);
 }
 
 /** One substitution for every screen, pin, order, engine, aria and transfer consumer. Invalid merges fall back as a pair. */
@@ -72,7 +76,11 @@ export function effectiveColumnGroups<C extends GroupedColumn>(columns: C[], dec
     return { ...c, columnGroup };
   });
   const byId = new Map(mapped.map(c => [c.id, c]));
-  const ordered = groupedOrder(mapped, []).map(id => byId.get(id)!);
+  const ordered = groupedOrder(mapped, []).map(id => {
+    const column = byId.get(id);
+    if (!column) throw new TypeError(`Column order contains unknown column ${id}`);
+    return column;
+  });
   if (columnGroupErrors(ordered, labels).length) return declared;
   return { columns: ordered, columnGroups: labels };
 }

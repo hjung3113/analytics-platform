@@ -1,0 +1,556 @@
+import path from 'node:path';
+import ts from 'typescript';
+import { describe, expect, it } from 'vitest';
+
+const SRC = path.resolve(__dirname, '..');
+const SOURCE_SCAN_TIMEOUT_MS = 30_000;
+
+interface StateWriteBoundary {
+  schema: string;
+  table: string;
+  tableSource: string;
+  tableExport: string;
+  writerFile: string;
+  includeInserts?: boolean;
+  writers: Record<string, readonly string[]>;
+  writeExceptions: readonly string[];
+}
+
+const boundaries: readonly StateWriteBoundary[] = [
+  {
+    schema: 'task',
+    table: 'tasks',
+    tableSource: 'db/schema/task.ts',
+    tableExport: 'tasks',
+    writerFile: 'modules/tasks/repo.ts',
+    includeInserts: true,
+    writers: {
+      insertTask: ['modules/tasks/service.ts'],
+      insertTaskScaleFixture: ['modules/tasks/index.ts', 'seed/scale-fixtures.ts'],
+      updateTaskMilestone: ['modules/tasks/service.ts'],
+      updateTaskResponsibility: ['modules/tasks/service.ts'],
+      updateTaskStatus: ['modules/tasks/service.ts'],
+    },
+    writeExceptions: [],
+  },
+  {
+    schema: 'task',
+    table: 'task_comments',
+    tableSource: 'db/schema/task.ts',
+    tableExport: 'taskComments',
+    writerFile: 'modules/tasks/repo.ts',
+    includeInserts: true,
+    writers: { insertTaskComment: ['modules/tasks/service.ts'] },
+    writeExceptions: [],
+  },
+  {
+    schema: 'task',
+    table: 'milestones',
+    tableSource: 'db/schema/task.ts',
+    tableExport: 'milestones',
+    writerFile: 'modules/milestones/repo.ts',
+    includeInserts: true,
+    writers: {
+      insertMilestone: ['modules/milestones/service.ts'],
+      insertMilestoneScaleFixture: ['modules/milestones/index.ts', 'seed/scale-fixtures.ts'],
+      updateMilestone: ['modules/milestones/service.ts'],
+    },
+    writeExceptions: [],
+  },
+  {
+    schema: 'task_request',
+    table: 'task_requests',
+    tableSource: 'db/schema/task-request.ts',
+    tableExport: 'taskRequests',
+    writerFile: 'modules/task-requests/repo.ts',
+    includeInserts: true,
+    writers: {
+      alignConvertedTaskRequestScaleFixtureTimestamp: ['modules/task-requests/index.ts', 'seed/scale-fixtures.ts'],
+      insertTaskRequest: ['modules/task-requests/service.ts'],
+      insertTaskRequestScaleFixture: ['modules/task-requests/index.ts', 'seed/scale-fixtures.ts'],
+      markTaskRequestConverted: ['modules/task-requests/commands.ts'],
+      updateAssignedReviewer: ['modules/task-requests/service.ts'],
+      updateTaskRequestDecision: ['modules/task-requests/service.ts'],
+    },
+    writeExceptions: [],
+  },
+  {
+    schema: 'finding',
+    table: 'findings',
+    tableSource: 'db/schema/finding.ts',
+    tableExport: 'findings',
+    writerFile: 'modules/findings/repo.ts',
+    writers: {
+      incrementFindingEvidenceCount: ['modules/findings/creation.ts', 'modules/findings/evidence.ts'],
+      updateFindingLinkedTask: [
+        'modules/findings/commands.ts',
+        'modules/findings/execution-projection.ts',
+        'modules/findings/record.ts',
+      ],
+      updateFindingOwner: ['modules/findings/record.ts'],
+      updateFindingStatus: ['modules/findings/record.ts'],
+    },
+    // The throwaway preview scale seed builds historical Finding-to-Task conversions.
+    writeExceptions: ['seed/scale-fixtures.ts'],
+  },
+  {
+    schema: 'voc',
+    table: 'vocs',
+    tableSource: 'db/schema/voc.ts',
+    tableExport: 'vocs',
+    writerFile: 'modules/voc/repo.ts',
+    includeInserts: true,
+    writers: {
+      insertVoc: ['modules/voc/commands/create.ts'],
+      updateVocDescriptionFields: ['modules/voc/commands/edit-description.ts'],
+      updateVocReporterStatus: ['modules/voc/conversation-service.ts'],
+      updateVocTriage: ['modules/voc/commands/update-triage.ts'],
+    },
+    // The dev seed inserts and refreshes fixture VOCs outside product commands.
+    writeExceptions: ['seed/voc-fixtures.ts'],
+  },
+  {
+    schema: 'voc',
+    table: 'voc_recommendation_decisions',
+    tableSource: 'db/schema/voc.ts',
+    tableExport: 'vocRecommendationDecisions',
+    writerFile: 'modules/voc/recommendations/repo.ts',
+    includeInserts: true,
+    writers: {
+      insertRecommendationDismissal: ['modules/voc/recommendations/service.ts'],
+      upsertRecommendationConfirmation: ['modules/voc/recommendations/service.ts'],
+    },
+    writeExceptions: [],
+  },
+  {
+    schema: 'voc',
+    table: 'public_update_review_candidates',
+    tableSource: 'db/schema/voc.ts',
+    tableExport: 'publicUpdateReviewCandidates',
+    writerFile: 'modules/voc/public-update-review-candidates/repo.ts',
+    includeInserts: true,
+    writers: {
+      insertPublicUpdateReviewCandidate: ['modules/voc/public-update-review-candidates/service.ts'],
+      actionPublicUpdateReviewCandidate: ['modules/voc/public-update-review-candidates/review-service.ts'],
+      dismissPublicUpdateReviewCandidate: ['modules/voc/public-update-review-candidates/review-service.ts'],
+    },
+    writeExceptions: [],
+  },
+  {
+    schema: 'voc',
+    table: 'voc_attachments',
+    tableSource: 'db/schema/voc.ts',
+    tableExport: 'vocAttachments',
+    writerFile: 'modules/attachments/repo.ts',
+    includeInserts: true,
+    writers: {
+      insertAttachment: ['modules/attachments/service.ts'],
+      linkAttachments: [
+        'modules/attachments/index.ts',
+        'modules/log-knowledge/repositories/item-attachments.ts',
+        'modules/log-lifecycle/project-material-actions.ts',
+        'modules/log-lifecycle/repositories/validation-issue-attachments.ts',
+        'modules/log-lifecycle/round-actions.ts',
+        'modules/voc/commands/create.ts',
+        'modules/voc/commands/edit-description.ts',
+        'modules/voc/conversation-service.ts',
+      ],
+      eraseLinkedAttachment: ['modules/attachments/delete-parent-file.ts'],
+      claimUnlinkedAttachment: [
+        'modules/attachments/index.ts',
+        'modules/core/jobs/purge-unlinked-attachments.ts',
+      ],
+      deleteClaimedUnlinkedAttachment: [
+        'modules/attachments/index.ts',
+        'modules/core/jobs/purge-unlinked-attachments.ts',
+      ],
+      markAttachmentBytesErased: [
+        'modules/attachments/index.ts',
+        'modules/core/jobs/purge-unlinked-attachments.ts',
+      ],
+    },
+    writeExceptions: [],
+  },
+  {
+    schema: 'voc',
+    table: 'voc_cluster_suggestions',
+    tableSource: 'db/schema/voc.ts',
+    tableExport: 'vocClusterSuggestions',
+    writerFile: 'modules/voc/cluster-suggestions/repo.ts',
+    includeInserts: true,
+    writers: {
+      discardSuggestion: ['modules/voc/cluster-suggestions/service.ts'],
+      confirmSuggestion: ['modules/voc/cluster-suggestions/service.ts'],
+      restoreSuggestion: ['modules/voc/cluster-suggestions/service.ts'],
+      upsertPendingSuggestion: ['modules/voc/jobs/cluster-suggestions.ts'],
+    },
+    writeExceptions: [],
+  },
+  {
+    schema: 'voc',
+    table: 'voc_similarity_preview_requests',
+    tableSource: 'db/schema/voc.ts',
+    tableExport: 'vocSimilarityPreviewRequests',
+    writerFile: 'modules/voc/similarity-preview/repo.ts',
+    includeInserts: true,
+    writers: {
+      reserve: ['modules/voc/similarity-preview/service.ts'],
+      complete: ['modules/voc/similarity-preview/service.ts'],
+      cleanupPreview: ['modules/voc/similarity-preview/cleanup.ts'],
+    },
+    writeExceptions: [],
+  },
+  {
+    schema: 'voc',
+    table: 'no_follow_up_decisions',
+    tableSource: 'db/schema/voc.ts',
+    tableExport: 'vocNoFollowUpDecisions',
+    writerFile: 'modules/voc/no-follow-up-repository.ts',
+    includeInserts: true,
+    writers: {
+      recordVocNoFollowUp: ['modules/voc/commands/no-follow-up.ts'],
+      withdrawVocNoFollowUp: ['modules/voc/commands/no-follow-up.ts'],
+    },
+    writeExceptions: [],
+  },
+];
+
+const compilerOptions: ts.CompilerOptions = {
+  module: ts.ModuleKind.NodeNext,
+  noLib: true,
+  noResolve: true,
+  types: [],
+};
+
+function unalias(checker: ts.TypeChecker, symbol: ts.Symbol | undefined): ts.Symbol | undefined {
+  return symbol && (symbol.flags & ts.SymbolFlags.Alias) ? checker.getAliasedSymbol(symbol) : symbol;
+}
+
+function exportedSymbol(checker: ts.TypeChecker, source: ts.SourceFile, name: string) {
+  const module = checker.getSymbolAtLocation(source);
+  const symbol = module && checker.getExportsOfModule(module).find((item) => item.name === name);
+  return unalias(checker, symbol);
+}
+
+function memberName(node: ts.Expression): string | undefined {
+  if (ts.isPropertyAccessExpression(node)) return node.name.text;
+  if (ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression)) {
+    return node.argumentExpression.text;
+  }
+  return undefined;
+}
+
+function tableArgumentSymbol(checker: ts.TypeChecker, node: ts.Expression): ts.Symbol | undefined {
+  if (ts.isParenthesizedExpression(node)) return tableArgumentSymbol(checker, node.expression);
+  if (ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression)) {
+    return unalias(checker, checker.getSymbolAtLocation(node.argumentExpression));
+  }
+  return unalias(checker, checker.getSymbolAtLocation(node));
+}
+
+function sqlStringArgument(checker: ts.TypeChecker, arg: ts.Expression): ts.Expression | undefined {
+  if (!ts.isIdentifier(arg)) return arg;
+
+  const declaration = checker.getSymbolAtLocation(arg)?.valueDeclaration;
+  if (declaration && ts.isVariableDeclaration(declaration) &&
+    ts.isVariableDeclarationList(declaration.parent) && declaration.parent.flags & ts.NodeFlags.Const
+  ) {
+    return declaration.initializer;
+  }
+  return undefined;
+}
+
+type SqlText = string | {
+  head: string;
+  spans: { symbol: ts.Symbol | undefined; text: string }[];
+};
+
+type WriteTarget =
+  | { kind: 'table'; symbol: ts.Symbol; insert: boolean }
+  | { kind: 'sql'; text: SqlText };
+
+function writeTarget(checker: ts.TypeChecker, node: ts.Node): WriteTarget | undefined {
+  const taggedSql = ts.isTaggedTemplateExpression(node) && ts.isIdentifier(node.tag) && node.tag.text === 'sql';
+  let sql: ts.Expression | undefined;
+  if (taggedSql) {
+    sql = node.template;
+  } else if (ts.isCallExpression(node)) {
+    const callee = node.expression;
+    const method = memberName(callee);
+    const arg = node.arguments[0];
+    if (!arg) return undefined;
+    if (method === 'update' || method === 'delete' || method === 'insert') {
+      const symbol = tableArgumentSymbol(checker, arg);
+      return symbol && { kind: 'table', symbol, insert: method === 'insert' };
+    }
+    const rawSql = method === 'raw' && ts.isPropertyAccessExpression(callee) &&
+      ts.isIdentifier(callee.expression) && callee.expression.text === 'sql';
+    if (method === 'query' || method === 'execute' || rawSql) sql = sqlStringArgument(checker, arg);
+  }
+
+  if (!sql) return undefined;
+  if (ts.isStringLiteralLike(sql)) return { kind: 'sql', text: sql.text };
+  if (!ts.isTemplateExpression(sql)) return undefined;
+  return {
+    kind: 'sql',
+    text: {
+      head: sql.head.text,
+      spans: sql.templateSpans.map((span) => ({
+        symbol: taggedSql ? tableArgumentSymbol(checker, span.expression) : undefined,
+        text: span.literal.text,
+      })),
+    },
+  };
+}
+
+function writesTable(boundary: StateWriteBoundary, tableSymbol: ts.Symbol) {
+  const { schema, table, includeInserts } = boundary;
+  const qualifiedName = `(?:"${schema}"|${schema})\\s*\\.\\s*(?:"${table}"|${table})`;
+  const writeVerbs = includeInserts ? 'UPDATE|DELETE\\s+FROM|INSERT\\s+INTO' : 'UPDATE|DELETE\\s+FROM';
+  const write = new RegExp(
+    `\\b(?:${writeVerbs})\\s+${qualifiedName}(?![\\w$"])`,
+    'i',
+  );
+
+  return (target: WriteTarget): boolean => {
+    if (target.kind === 'table') {
+      return target.symbol === tableSymbol && (!target.insert || boundary.includeInserts === true);
+    }
+    const sql = target.text;
+    let text: string;
+    if (typeof sql === 'string') text = sql;
+    else {
+      text = sql.head;
+      for (const span of sql.spans) {
+        // Drizzle renders a schema table as a qualified identifier. Keep every other hole opaque.
+        text += (span.symbol === tableSymbol ? `"${schema}"."${table}"` : '\0') + span.text;
+      }
+    }
+    // Ignore SQL and TypeScript line comments inside literal text.
+    return write.test(text.replace(/^[ \t]*(?:--|\/\/).*$/gm, ''));
+  };
+}
+
+function importedSymbol(checker: ts.TypeChecker, node: ts.Node): ts.Symbol | undefined {
+  if (ts.isImportSpecifier(node) || ts.isExportSpecifier(node)) {
+    return checker.getSymbolAtLocation(node.name);
+  }
+  if (ts.isImportClause(node) && node.name) {
+    return checker.getSymbolAtLocation(node.name);
+  }
+
+  let moduleSpecifier: ts.Expression | undefined;
+  if (ts.isImportDeclaration(node) && node.importClause?.namedBindings &&
+    ts.isNamespaceImport(node.importClause.namedBindings)
+  ) {
+    moduleSpecifier = node.moduleSpecifier;
+  } else if (ts.isExportDeclaration(node) && (!node.exportClause || ts.isNamespaceExport(node.exportClause))) {
+    moduleSpecifier = node.moduleSpecifier;
+  } else if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
+    moduleSpecifier = node.arguments[0];
+  }
+
+  if (!moduleSpecifier || !ts.isStringLiteralLike(moduleSpecifier)) return undefined;
+  return checker.getSymbolAtLocation(moduleSpecifier);
+}
+
+// Resolve exports by symbol, so a barrel can rename a writer without concealing it.
+// A namespace import or literal import() receives every writer exported by the
+// namespace, even when the caller never selects a particular member.
+function importedWriters(checker: ts.TypeChecker, writers: ReadonlyMap<ts.Symbol, string>) {
+  const cache = new Map<ts.Symbol, readonly string[]>();
+  function referencedWriters(symbol: ts.Symbol, seen: Set<ts.Symbol>): string[] {
+    const target = unalias(checker, symbol);
+    if (!target) return [];
+    const writer = writers.get(target);
+    if (writer) return [writer];
+    if (!(target.flags & ts.SymbolFlags.Module) || seen.has(target)) return [];
+    seen.add(target);
+    return checker.getExportsOfModule(target).flatMap((item) => referencedWriters(item, seen));
+  }
+
+  return (symbol: ts.Symbol): readonly string[] => {
+    const cached = cache.get(symbol);
+    if (cached) return cached;
+    const found = referencedWriters(symbol, new Set());
+    cache.set(symbol, found);
+    return found;
+  };
+}
+
+interface SourceSites {
+  source: ts.SourceFile;
+  file: string;
+  writes: { node: ts.Node; target: WriteTarget; owner: ts.Symbol | undefined }[];
+  imports: Set<ts.Symbol>;
+}
+
+function scanSources(program: ts.Program, root: string, rows: readonly StateWriteBoundary[]): SourceSites[] {
+  const checker = program.getTypeChecker();
+  const writerSources = new Set(rows.map((row) => program.getSourceFile(path.join(root, row.writerFile))));
+  const sites: SourceSites[] = [];
+  for (const source of program.getSourceFiles()) {
+    const file = path.relative(root, source.fileName).split(path.sep).join('/');
+    const writes: SourceSites['writes'] = [];
+    const imports: SourceSites['imports'] = new Set();
+    function visit(node: ts.Node, owner?: ts.Symbol): void {
+      const target = writeTarget(checker, node);
+      if (target) writes.push({ node, target, owner });
+      const imported = importedSymbol(checker, node);
+      if (imported) imports.add(imported);
+      ts.forEachChild(node, (child) => visit(child, owner));
+    }
+
+    for (const statement of source.statements) {
+      // A repo writer is declared as a top-level function or exported variable.
+      if (writerSources.has(source) && ts.isVariableStatement(statement)) {
+        for (const declaration of statement.declarationList.declarations) {
+          visit(declaration, checker.getSymbolAtLocation(declaration.name));
+        }
+      } else {
+        const owner = writerSources.has(source) && ts.isFunctionDeclaration(statement) && statement.name
+          ? checker.getSymbolAtLocation(statement.name)
+          : undefined;
+        visit(statement, owner);
+      }
+    }
+    if (writes.length || imports.size) sites.push({ source, file, writes, imports });
+  }
+  return sites;
+}
+
+function verifyBoundary(
+  program: ts.Program,
+  root: string,
+  boundary: StateWriteBoundary,
+  sites = scanSources(program, root, [boundary]),
+): string[] {
+  const checker = program.getTypeChecker();
+  const table = `${boundary.schema}.${boundary.table}`;
+  const tableSource = program.getSourceFile(path.join(root, boundary.tableSource));
+  const writerSource = program.getSourceFile(path.join(root, boundary.writerFile));
+  const tableSymbol = tableSource && exportedSymbol(checker, tableSource, boundary.tableExport);
+  if (!tableSymbol) return [`${table}: fix the missing table export in ${boundary.tableSource}`];
+  if (!writerSource) return [`${table}: fix the missing writer file ${boundary.writerFile}`];
+
+  const problems: string[] = [];
+  const writers = new Map<ts.Symbol, string>();
+  const importers = new Map<string, Set<string>>();
+  const writtenBy = new Set<string>();
+  for (const name of Object.keys(boundary.writers)) {
+    const symbol = exportedSymbol(checker, writerSource, name);
+    if (symbol) writers.set(symbol, name);
+    else problems.push(`${table}: restore ${name} or remove its stale writer row`);
+    importers.set(name, new Set());
+  }
+
+  const matchesTable = writesTable(boundary, tableSymbol);
+  const matchesWriters = importedWriters(checker, writers);
+  for (const { source, file, writes, imports } of sites) {
+    for (const { node, target, owner } of writes) {
+      if (!matchesTable(target)) continue;
+      const writer = source === writerSource && owner && writers.get(owner);
+      if (file === boundary.writerFile && writer) writtenBy.add(writer);
+      else if (!boundary.writeExceptions.includes(file)) {
+        const { line } = source.getLineAndCharacterOfPosition(node.getStart(source));
+        problems.push(`${file}:${line + 1}: route the ${table} write through a listed writer in ${boundary.writerFile}`);
+      }
+    }
+
+    for (const symbol of imports) {
+      for (const writer of matchesWriters(symbol)) importers.get(writer)?.add(file);
+    }
+  }
+
+  for (const [name, expected] of Object.entries(boundary.writers)) {
+    if (!writtenBy.has(name)) problems.push(`${table}: restore the write in ${name} or remove its stale writer row`);
+    const actual = importers.get(name) ?? new Set<string>();
+    for (const file of actual) {
+      if (!expected.includes(file)) problems.push(`${file}: remove the import or re-export of ${name}; use the owning module's application seam`);
+    }
+    for (const file of expected) {
+      if (!actual.has(file)) problems.push(`${file}: restore the import of ${name} or remove this stale importer row`);
+    }
+  }
+  return problems.sort();
+}
+
+describe('state write boundary (#4031)', () => {
+  let program: ts.Program | undefined;
+  let sites: SourceSites[] | undefined;
+  it.each(boundaries.map((boundary) => [`${boundary.schema}.${boundary.table}`, boundary] as const))(
+    'pins %s writes and writer imports',
+    (_table, boundary) => {
+      // Use product and seed sources as roots so both scans skip test fixtures
+      // while the checker can still follow local schema and writer re-exports.
+      program ??= ts.createProgram(
+        ts.sys.readDirectory(SRC, ['.ts', '.tsx', '.mts', '.cts'], ['**/__tests__/**', '**/test-support/**']),
+        compilerOptions,
+      );
+      sites ??= scanSources(program, SRC, boundaries);
+      expect(verifyBoundary(program, SRC, boundary, sites)).toEqual([]);
+    },
+    SOURCE_SCAN_TIMEOUT_MS,
+  );
+});
+
+describe('state write boundary SQL scan', () => {
+  const boundary: StateWriteBoundary = {
+    schema: 'finding',
+    table: 'findings',
+    tableSource: 'schema.ts',
+    tableExport: 'findings',
+    writerFile: 'schema.ts',
+    writers: {},
+    writeExceptions: [],
+  };
+  const boundaryWithInserts = { ...boundary, includeInserts: true };
+
+  it.each([
+    ['UPDATE with a direct table import', 'sql`UPDATE ${findings} SET status = ${status}`', true],
+    ['DELETE with an aliased table import', 'sql`DELETE FROM ${aliasedFindings}`', true],
+    ['UPDATE with a namespace table import', 'sql`UPDATE ${schema.findings} SET status = ${status}`', true],
+    ['DELETE with a namespace element access', 'sql`DELETE FROM ${schema["findings"]}`', true],
+    ['a table interpolation in a read', 'sql`SELECT * FROM ${findings} FOR UPDATE`', false],
+    ['a different table symbol', 'sql`DELETE FROM ${schema.other}`', false],
+    ['a diagnostic error', "throw new Error('Could not update finding.findings')", false],
+    ['a diagnostic log', 'logger.error(`Could not update finding.findings: ${reason}`)', false],
+    ['an unused SQL string', "const statement = 'DELETE FROM finding.findings'", false],
+    ['a Drizzle tag with literal SQL', 'sql`UPDATE finding.findings SET status = ${status}`', true],
+    ['a query string', 'pool.query(\'DELETE FROM "finding"."findings"\')', true],
+    ['an execute template', 'db.execute(`UPDATE finding.findings SET status = ${status}`)', true],
+    ['a query const', "const statement = 'DELETE FROM finding.findings'; pool.query(statement)", true],
+    ['an execute const', 'const statement = `DELETE FROM finding.findings WHERE id = ${id}`; db.execute(statement)', true],
+    ['a Drizzle raw string', "db.execute(sql.raw('DELETE FROM finding.findings'))", true],
+    ['INSERT with a table import', 'sql`INSERT INTO ${findings} DEFAULT VALUES`', true, boundaryWithInserts],
+    ['INSERT after a SQL line comment', 'sql`-- Seed a row\nINSERT INTO finding.findings DEFAULT VALUES`', true, boundaryWithInserts],
+    ['an INSERT query const', `const statement = 'INSERT INTO "finding"."findings" DEFAULT VALUES'; pool.query(statement)`, true, boundaryWithInserts],
+    ['an INSERT execute template', 'db.execute(`INSERT INTO finding.findings VALUES (${id})`)', true, boundaryWithInserts],
+    ['an INSERT raw string', "db.execute(sql.raw('INSERT INTO finding.findings DEFAULT VALUES'))", true, boundaryWithInserts],
+    ['a diagnostic INSERT string', "logger.error('INSERT INTO finding.findings failed')", false, boundaryWithInserts],
+    ['an INSERT in a SQL line comment', 'sql`-- INSERT INTO finding.findings DEFAULT VALUES\nSELECT 1`', false, boundaryWithInserts],
+    ['an INSERT for a boundary that only pins updates and deletes', 'sql`INSERT INTO finding.findings DEFAULT VALUES`', false],
+  ] as const)('scans %s', (_label, code, writes, scanBoundary: StateWriteBoundary = boundary) => {
+    const sources = new Map([
+      [path.join(SRC, boundary.tableSource), 'export const findings = {}; export const other = {};'],
+      [path.join(SRC, 'consumer.ts'), `
+        import { sql } from 'drizzle-orm';
+        import { findings, findings as aliasedFindings } from './schema.js';
+        import * as schema from './schema.js';
+        ${code}
+      `],
+    ]);
+    const host = ts.createCompilerHost(compilerOptions);
+    const fileExists = host.fileExists;
+    host.fileExists = (file) => sources.has(file) || fileExists(file);
+    host.getSourceFile = (file, languageVersion) => {
+      const source = sources.get(file);
+      return source === undefined ? undefined : ts.createSourceFile(file, source, languageVersion);
+    };
+    const program = ts.createProgram([...sources.keys()], compilerOptions, host);
+
+    expect(verifyBoundary(program, SRC, scanBoundary)).toEqual(
+      writes ? [expect.stringContaining('route the finding.findings write')] : [],
+    );
+  });
+});

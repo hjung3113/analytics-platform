@@ -679,6 +679,7 @@ function WorkspaceBody({ panels, awayPanels, panelSplits, presets: given, initia
   }, []);
   const focusEdge = useCallback((id: string) => { focusSoon(() => edgeButtons.current.get(id)); }, []);
   const [edgeTooltipEscapes] = useState(() => new WeakSet<globalThis.KeyboardEvent>());
+  const [selectionDragPresses] = useState(() => new WeakSet<PointerEvent>());
   const activePeek = !edgesNarrow && peek && state.panels?.[peek.panelId]?.place.at === 'edge' ? peek : null;
   const dismissPeek = useCallback(() => {
     setPeek(null);
@@ -688,6 +689,10 @@ function WorkspaceBody({ panels, awayPanels, panelSplits, presets: given, initia
     // Radix calls this before it prevents the native Escape event to dismiss the tooltip.
     if (!event.defaultPrevented) edgeTooltipEscapes.add(event);
   };
+  const rememberSelectionDragPress = useCallback((event: PointerEvent) => {
+    // Selection chip presses belong to this workspace's drag gesture before they reach the document listener.
+    selectionDragPresses.add(event);
+  }, [selectionDragPresses]);
   const dismissPeekOnEscape = useCallback((event: globalThis.KeyboardEvent) => {
     if (event.key !== 'Escape' || (event.defaultPrevented && !edgeTooltipEscapes.has(event))
       || document.querySelector('[role="menu"][data-state="open"]')) return false;
@@ -699,6 +704,7 @@ function WorkspaceBody({ panels, awayPanels, panelSplits, presets: given, initia
     if (!activePeek) return;
     const outside = (event: PointerEvent) => {
       if (!(event.target instanceof Element)) return;
+      if (selectionDragPresses.has(event)) return;
       if (event.target.closest('[data-workspace-edge-panel], [role="menu"], [data-radix-popper-content-wrapper]')) return;
       // The engine draws a floating group's content in an overlay under its `[data-dock-panel]` host, beside the group element, not inside it.
       const group = event.target.closest<HTMLElement>('[data-dock-floating]');
@@ -716,7 +722,7 @@ function WorkspaceBody({ panels, awayPanels, panelSplits, presets: given, initia
     document.addEventListener('pointerdown', outside);
     document.addEventListener('keydown', escape);
     return () => { document.removeEventListener('pointerdown', outside); document.removeEventListener('keydown', escape); };
-  }, [activePeek, dismissPeek, dismissPeekOnEscape]);
+  }, [activePeek, dismissPeek, dismissPeekOnEscape, selectionDragPresses]);
   const floatingPanels = edgesNarrow ? [] : [...Object.entries(state.panels ?? {}).flatMap(([panelId, { place }]) => place.at === 'float' && isFloating(panelId) ? [{ panelId, ...place.box }] : []), ...(activePeek ? [activePeek] : [])];
   const peekPanel = panels.find(panel => panel.id === activePeek?.panelId);
   const peekHeightFloor = Math.max(PEEK_BODY_FLOOR, peekPanel?.preferredHeight ?? 0, peekPanel?.minHeight ?? 0) + PEEK_HEADER_HEIGHT;
@@ -992,7 +998,7 @@ function WorkspaceBody({ panels, awayPanels, panelSplits, presets: given, initia
               renderGroupActions={groupActions} mergeChartHead
               separatorLabel={info => info.after.length === 0 ? m('workspaceSeparatorRowBottom', { before: titleOf(info.before[0]!) }) : m(info.dir === 'row' ? 'workspaceSeparatorColumns' : 'workspaceSeparatorRows', { before: titleOf(info.before[0]!), after: titleOf(info.after[0]!) })}
               narrow={compactSpec ? false : narrow} /></WorkspaceQueryHeads>
-            {canHoldSelection && <WorkspaceSelectionDrag root={fitSlot} panels={panels} />}
+            {canHoldSelection && <WorkspaceSelectionDrag root={fitSlot} panels={panels} onPress={rememberSelectionDragPress} />}
             {panelAddDrag && <>{addDrag.overlays}<p role="status" data-panel-add-status className={addDrag.status ? 'pointer-events-none fixed bottom-4 left-1/2 z-40 -translate-x-1/2 rounded-md border border-border-subtle bg-surface-canvas px-2 py-1 text-sm text-text-primary' : 'sr-only'}>{addDrag.status}</p></>}
           </div>
         </div>

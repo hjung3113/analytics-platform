@@ -46,7 +46,8 @@ export function CreateDrawer({ origin: initialOrigin, onClose }: { origin: Origi
     if (result.outcome === 'ok' && result.data) { toast(c.created); setCreatedId(result.data.itemId); return; }
     if (result.fieldErrors.some(field => field.code === 'too_long' && field.path.length === 2 && field.path[0] === 'origin' && field.path[1] === 'context')) { setServerOriginTooLarge(true); setError(''); setRetry(null); return; }
     setError(result.outcome === 'unknown' ? c.unknown : result.outcome === 'forbidden' ? c.denied : c.failed);
-    setRetry(result.retry ? () => () => { void result.retry!().then(settle).catch(() => setError(c.failed)); } : null);
+    const retry = result.retry;
+    setRetry(retry ? () => () => { void retry().then(settle).catch(() => setError(c.failed)); } : null);
   }
   function save() {
     setRetry(null);

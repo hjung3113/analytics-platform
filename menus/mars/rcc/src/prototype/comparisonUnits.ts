@@ -18,7 +18,7 @@ export const FACET_OPTIONS = Object.fromEntries(ALL_FACETS.map(facet => [
   facet, [...new Set(COHORTS.map(usage => usageFacets(usage)[facet]))],
 ]));
 
-export type ComparisonUnit = { id: string; label: string; usages: readonly Cohort[] };
+export type ComparisonUnit = { id: string; label: string; usages: readonly [Cohort, ...Cohort[]] };
 
 export function comparisonUnits(mode: ComparisonMode, rule: FacetedSetValue['rule'], usages: readonly Cohort[] = COHORTS): ComparisonUnit[] {
   const filtered = usages.filter(usage => {
@@ -26,7 +26,7 @@ export function comparisonUnits(mode: ComparisonMode, rule: FacetedSetValue['rul
     return MODE_FACETS[mode].every(facet => !Object.hasOwn(rule, facet) || rule[facet].includes(values[facet]));
   });
   if (mode === 'ppid') {
-    const byPpid = new Map<string, Cohort[]>();
+    const byPpid = new Map<string, [Cohort, ...Cohort[]]>();
     for (const usage of filtered) {
       const group = byPpid.get(usage.ppid);
       if (group) group.push(usage);
@@ -44,6 +44,6 @@ export const FACET_RESULTS: Record<ComparisonMode, Pick<FacetedSetDialogProps, '
     items: comparisonUnits('ppid', {}).map(unit => ({ id: unit.label, facets: { ppid: unit.id } })),
     resultColumns: [],
   },
-  recipe: { items: comparisonUnits('recipe', {}).map(unit => ({ id: unit.label, facets: usageFacets(unit.usages[0]!) })) },
-  combined: { items: comparisonUnits('combined', {}).map(unit => ({ id: unit.label, facets: usageFacets(unit.usages[0]!) })) },
+  recipe: { items: comparisonUnits('recipe', {}).map(unit => ({ id: unit.label, facets: usageFacets(unit.usages[0]) })) },
+  combined: { items: comparisonUnits('combined', {}).map(unit => ({ id: unit.label, facets: usageFacets(unit.usages[0]) })) },
 };

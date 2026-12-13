@@ -4,4 +4,4 @@ export {
   type MilestonesServiceDeps,
 } from './service.js';
 export { milestonesRoutes, type MilestonesRoutesOptions } from './routes.js';
-export { lockMilestone, type MilestoneRow } from './repo.js';
+export { insertMilestoneScaleFixture, lockMilestone, type MilestoneRow } from './repo.js';

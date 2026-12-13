@@ -4,7 +4,13 @@ export {
   type TaskRequestsServiceDeps,
 } from './service.js';
 export { taskRequestsRoutes, type TaskRequestsRoutesOptions } from './routes.js';
-export { findTaskRequestById, pendingTaskRequestPredicate, type TaskRequestRow } from './repo.js';
+export {
+  alignConvertedTaskRequestScaleFixtureTimestamp,
+  findTaskRequestById,
+  insertTaskRequestScaleFixture,
+  pendingTaskRequestPredicate,
+  type TaskRequestRow,
+} from './repo.js';
 export {
   lockTaskRequestForUpdate,
   markTaskRequestConverted,

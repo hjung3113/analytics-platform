@@ -14,6 +14,9 @@ import { HttpError } from '../../lib/errors.js';
 import { decodeListCursor, encodeListCursor } from '../../lib/list-cursor.js';
 import { createEntityLink as insertActiveEntityLink } from '../entity-links/index.js';
 import { lockTaskById } from '../tasks/index.js';
+import { decideFindingOwnerPatch } from './domain/owner.js';
+import { decideFindingStatusTransition, isUserDirectedStatusTarget } from './domain/status.js';
+import { decideFindingTaskLink } from './domain/transitions.js';
 import { activeFindingTaskLinks } from './execution-projection.js';
 import { actorFindingListScope, findingListRoleRequired } from './list-scope.js';
 import {
@@ -35,26 +38,6 @@ import { checkFindingManage } from './authorization.js';
 import type { FindingsActor, FindingsServiceDeps } from './service.js';
 
 import { validateOwner } from './responsibility.js';
-
-const USER_DIRECTED_STATUS_TARGETS = [
-  'draft',
-  'active',
-  'not_actionable',
-] as const satisfies readonly FindingStatus[];
-const ALLOWED_STATUS_TRANSITIONS: Record<
-  (typeof USER_DIRECTED_STATUS_TARGETS)[number],
-  ReadonlyArray<(typeof USER_DIRECTED_STATUS_TARGETS)[number]>
-> = {
-  draft: ['active', 'not_actionable'],
-  active: ['not_actionable'],
-  not_actionable: ['active'],
-};
-
-function isUserDirectedStatusTarget(
-  status: FindingStatus,
-): status is (typeof USER_DIRECTED_STATUS_TARGETS)[number] {
-  return USER_DIRECTED_STATUS_TARGETS.some((target) => target === status);
-}
 
 function statusChangeBody(reason: string | undefined): unknown {
   if (reason === undefined) return { type: 'doc', content: [{ type: 'paragraph' }] };
@@ -225,11 +208,9 @@ export function createFindingRecord(deps: FindingsServiceDeps) {
             ? toDto(row, source)
             : { id: row.id, updated_at: row.updated_at.toISOString() };
 
-          if (input.owner_actor_id !== undefined || input.owner_team_id !== undefined) {
-            const ownerActorId =
-              input.owner_actor_id === undefined ? finding.owner_actor_id : input.owner_actor_id;
-            const ownerTeamId =
-              input.owner_team_id === undefined ? finding.owner_team_id : input.owner_team_id;
+          const ownerPatch = decideFindingOwnerPatch(finding, input);
+          if (ownerPatch) {
+            const { actorId: ownerActorId, teamId: ownerTeamId, changed } = ownerPatch;
             const failure = await validateOwner(
               tx,
               deps,
@@ -244,7 +225,7 @@ export function createFindingRecord(deps: FindingsServiceDeps) {
                   { path: [ownerTeamId ? 'owner_team_id' : 'owner_actor_id'], code: failure },
                 ],
               });
-            if (ownerActorId !== finding.owner_actor_id || ownerTeamId !== finding.owner_team_id) {
+            if (changed) {
               const previous = finding;
               finding = await updateFindingOwner(tx, {
                 workspaceId: actor.workspace_id,
@@ -298,7 +279,8 @@ export function createFindingRecord(deps: FindingsServiceDeps) {
             findingId: finding.id,
           });
 
-          if (input.status === finding.status) {
+          const transition = decideFindingStatusTransition(finding.status, input.status);
+          if (transition === 'unchanged') {
             if (responseRecoveries)
               await deps.outcomeRecoveryRecorder?.finish(
                 tx,
@@ -311,7 +293,7 @@ export function createFindingRecord(deps: FindingsServiceDeps) {
             return { status: 200, body: responseBody(finding, source) };
           }
 
-          if (!isUserDirectedStatusTarget(finding.status)) {
+          if (transition === 'terminal_source') {
             throw new HttpError(
               'validation.failed',
               'finding status cannot transition from its current state in this slice',
@@ -319,8 +301,7 @@ export function createFindingRecord(deps: FindingsServiceDeps) {
             );
           }
 
-          const allowedTargets = ALLOWED_STATUS_TRANSITIONS[finding.status];
-          if (!allowedTargets.includes(input.status)) {
+          if (transition === 'invalid_transition') {
             throw new HttpError('validation.failed', 'invalid finding status transition', {
               fields: [{ path: ['status'], code: 'invalid_transition' }],
             });
@@ -438,16 +419,17 @@ export function createFindingRecord(deps: FindingsServiceDeps) {
             workspaceId: actor.workspace_id,
             findingId: finding.id,
           });
-          if (activeTaskLinks.length > 0) {
-            if (activeTaskLinks.every((link) => link.target_id === task.id)) {
-              const source = await findCreatedFindingSourceLink(tx, {
-                workspaceId: actor.workspace_id,
-                findingId: finding.id,
-              });
-              if (recovery)
-                await deps.recoveryRecorder?.finish(tx, recovery, actor.actor_id, 'linkTask');
-              return { status: 200, body: toDto(finding, source) };
-            }
+          const transition = decideFindingTaskLink(activeTaskLinks, task.id);
+          if (transition === 'unchanged') {
+            const source = await findCreatedFindingSourceLink(tx, {
+              workspaceId: actor.workspace_id,
+              findingId: finding.id,
+            });
+            if (recovery)
+              await deps.recoveryRecorder?.finish(tx, recovery, actor.actor_id, 'linkTask');
+            return { status: 200, body: toDto(finding, source) };
+          }
+          if (transition === 'already_linked') {
             throw new HttpError('validation.failed', 'finding is already linked to a task', {
               fields: [{ path: ['linked_task_id'], code: 'already_linked' }],
             });

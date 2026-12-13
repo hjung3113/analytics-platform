@@ -52,3 +52,41 @@ export async function insertPublicUpdateReviewCandidate(
       }
     : null;
 }
+
+export async function actionPublicUpdateReviewCandidate(
+  tx: Tx,
+  args: { actorId: string; workspaceId: string; candidateId: string; vocId: string; publicUpdateId: string },
+) {
+  return tx.execute<{ id: string }>(sql`
+        UPDATE voc.public_update_review_candidates
+           SET status = 'actioned',
+               resolved_by_actor_id = ${args.actorId},
+               resolved_at = now(),
+               actioned_public_update_id = ${args.publicUpdateId},
+               updated_at = now()
+         WHERE id = ${args.candidateId}
+           AND workspace_id = ${args.workspaceId}
+           AND voc_id = ${args.vocId}
+           AND status = 'pending'
+        RETURNING id
+      `);
+}
+
+export async function dismissPublicUpdateReviewCandidate(
+  tx: Tx,
+  args: { actorId: string; workspaceId: string; candidateId: string; vocId: string; dismissalReason: string },
+) {
+  return tx.execute<{ id: string }>(sql`
+      UPDATE voc.public_update_review_candidates
+         SET status = 'dismissed',
+             resolved_by_actor_id = ${args.actorId},
+             resolved_at = now(),
+             dismissal_reason = ${args.dismissalReason},
+             updated_at = now()
+       WHERE id = ${args.candidateId}
+         AND workspace_id = ${args.workspaceId}
+         AND voc_id = ${args.vocId}
+         AND status = 'pending'
+      RETURNING id
+    `);
+}

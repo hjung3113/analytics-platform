@@ -7,7 +7,7 @@ export type PanGroup = { id: string; width: number; widths: number[] };
 type Geometry = PanGroup & { content: number; max: number; variable: string };
 type Edges = { left: boolean; right: boolean };
 type Gesture = { kind: 'idle' } | {
-  kind: 'armed' | 'panning'; id: string; startX: number; startY: number; startOffset: number; offset: number;
+  kind: 'armed' | 'panning'; group: Geometry; startX: number; startY: number; startOffset: number; offset: number;
 };
 const DRAG_THRESHOLD = 4;
 const CLIP = '[data-column-group-clip]';
@@ -23,7 +23,11 @@ export function useColumnGroupPan(input: PanGroup[], tablePresent: boolean, pref
   const groups = useMemo(() => new Map((JSON.parse(signature) as PanGroup[]).map(group => {
     const content = group.widths.reduce((sum, width) => sum + width, 0);
     // Encode id code points, never the display index (moving/hiding another group cannot rename this variable).
-    const variable = `--ap-group-pan-${Array.from(group.id, char => char.codePointAt(0)!.toString(16)).join('-')}`;
+    const variable = `--ap-group-pan-${Array.from(group.id, char => {
+      const code = char.codePointAt(0);
+      if (code === undefined) throw new TypeError('Column group ID iterator yielded an empty character');
+      return code.toString(16);
+    }).join('-')}`;
     return [group.id, { ...group, content, max: groupPanMax(content, group.width), variable } satisfies Geometry];
   })), [signature]);
   const [offsets, setOffsets] = useState<Record<string, number>>({});
@@ -58,7 +62,8 @@ export function useColumnGroupPan(input: PanGroup[], tablePresent: boolean, pref
       if (!(target instanceof Element)) return undefined;
       const box = target.closest<HTMLElement>(CLIP);
       if (!box || box.closest('[role=table], [role=grid]') !== node) return undefined;
-      const group = groups.get(box.dataset.groupId!);
+      const id = box.dataset.groupId;
+      const group = id === undefined ? undefined : groups.get(id);
       return group ? { group, box } : undefined;
     };
     const paint = (group: Geometry, offset: number) => {
@@ -92,9 +97,9 @@ export function useColumnGroupPan(input: PanGroup[], tablePresent: boolean, pref
         if (frame !== null) { ownerWindow.cancelAnimationFrame(frame); frame = null; }
         node.classList.remove('select-none', 'cursor-grabbing');
         delete node.dataset.columnGroupPanning;
-        if (ended.kind === 'panning') commit(hit.group, live.current[ended.id] ?? ended.startOffset);
+        if (ended.kind === 'panning') commit(ended.group, live.current[ended.group.id] ?? ended.startOffset);
       }, { id: event.pointerId, target: event.target });
-      gesture = { kind: 'armed', id: hit.group.id, startX: event.clientX, startY: event.clientY, startOffset: live.current[hit.group.id] ?? 0, offset: live.current[hit.group.id] ?? 0 };
+      gesture = { kind: 'armed', group: hit.group, startX: event.clientX, startY: event.clientY, startOffset: live.current[hit.group.id] ?? 0, offset: live.current[hit.group.id] ?? 0 };
       ownerWindow.addEventListener('pointermove', move, { passive: false });
       ownerWindow.addEventListener('pointerup', finish);
       ownerWindow.addEventListener('pointercancel', finish);
@@ -112,7 +117,7 @@ export function useColumnGroupPan(input: PanGroup[], tablePresent: boolean, pref
         node.dataset.columnGroupPanning = 'true';
       }
       event.preventDefault();
-      const group = groups.get(gesture.id)!;
+      const { group } = gesture;
       gesture.offset = clampGroupPan(gesture.startOffset - dx, group.content, group.width);
       updateEdges(group, gesture.offset);
       if (frame === null) frame = ownerWindow.requestAnimationFrame(() => {
@@ -125,7 +130,7 @@ export function useColumnGroupPan(input: PanGroup[], tablePresent: boolean, pref
       if (event.type === 'lostpointercapture' && !ownsCaptureLoss(event)) return;
       const ended = gesture;
       if (ended.kind === 'panning') {
-        const group = groups.get(ended.id)!;
+        const { group } = ended;
         paint(group, snapGroupPan(ended.offset, group.widths, group.width));
       }
       stop();

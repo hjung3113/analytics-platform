@@ -216,6 +216,29 @@ export async function insertInternalComment(
   return { id: row.id, created_at: row.createdAt };
 }
 
+export type VocTriagePatch = {
+  severity?: VocSeverity | null;
+  ownerUserId?: string | null;
+  ownerTeamId?: string | null;
+  analyticsAreaId?: string | null;
+  triageState?: VocTriageState;
+  triageStateReviewPostponedAt?: ReturnType<typeof sql> | null;
+};
+
+export async function updateVocTriage(
+  tx: Tx,
+  workspaceId: string,
+  vocId: string,
+  patch: VocTriagePatch,
+) {
+  const updatedRows = await tx
+    .update(vocs)
+    .set({ ...patch, updatedAt: sql`NOW()` })
+    .where(and(eq(vocs.id, vocId), eq(vocs.workspaceId, workspaceId)))
+    .returning();
+  return updatedRows[0];
+}
+
 // ── updateVocReporterStatus ────────────────────────────────────────────────
 // Bumps reporter_facing_status and updated_at on voc.vocs.
 // Caller must have already locked the row via selectVocForUpdate within the

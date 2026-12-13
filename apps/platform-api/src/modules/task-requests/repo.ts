@@ -78,6 +78,21 @@ function mapTaskRequestRow(row: TaskRequestRowSql): TaskRequestRow {
   };
 }
 
+/** Set-based insert for the throwaway preview scale seed. */
+export async function insertTaskRequestScaleFixture(tx: Tx, insertBody: SQL): Promise<void> {
+  await tx.execute(sql`insert into task_request.task_requests ${insertBody}`);
+}
+
+/** Align a seeded converted request with the time its Task was created. */
+export async function alignConvertedTaskRequestScaleFixtureTimestamp(
+  tx: Tx,
+  input: { taskRequestId: string; workspaceId: string; taskCreatedAt: string },
+): Promise<void> {
+  await tx.execute(sql`update task_request.task_requests
+        set updated_at=greatest(updated_at, ${input.taskCreatedAt}::timestamptz)
+        where id=${input.taskRequestId} and workspace_id=${input.workspaceId}`);
+}
+
 export async function insertTaskRequest(
   tx: Tx,
   input: {

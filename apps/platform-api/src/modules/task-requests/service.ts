@@ -4,6 +4,11 @@ import { LIST_DEFAULT_LIMIT, type ListTaskRequestsResponse } from '@ap/feature-s
 import { lockRecoveryCommand } from '../../db/recovery-command-lock.js';
 import { decodeListCursor, encodeListCursor } from '../../lib/list-cursor.js';
 import type { RecoveryRecorder } from '../dashboard/recorder.js';
+import {
+  decideTaskRequestReview,
+  hasTaskResponsibilityChanged,
+  type TaskRequestDecisionAction,
+} from '../tasks/index.js';
 import { resolveTaskResponsibility } from '../tasks/responsibility.js';
 
 import {
@@ -66,7 +71,6 @@ export interface TaskRequestsServiceDeps {
   notify: NotificationNotifier;
 }
 
-type TaskRequestDecisionAction = 'approve' | 'reject' | 'request_more_evidence';
 type TaskRequestSourceLink = {
   link_id: string;
   source_id: string;
@@ -74,21 +78,6 @@ type TaskRequestSourceLink = {
   display_id?: string;
   title?: string;
   evidence_count?: number;
-};
-
-const ALLOWED_TASK_REQUEST_TRANSITIONS: Record<
-  TaskRequestDecisionAction,
-  ReadonlyArray<TaskRequestStatus>
-> = {
-  approve: ['pending_review', 'needs_more_evidence'],
-  reject: ['pending_review', 'needs_more_evidence'],
-  request_more_evidence: ['pending_review'],
-};
-
-const TARGET_STATUS_BY_ACTION: Record<TaskRequestDecisionAction, TaskRequestStatus> = {
-  approve: 'approved',
-  reject: 'rejected',
-  request_more_evidence: 'needs_more_evidence',
 };
 
 const EVENT_TYPE_BY_ACTION: Record<
@@ -757,7 +746,6 @@ export function createTaskRequestsService(deps: TaskRequestsServiceDeps) {
     idempotencyKey: string;
     requestHash: string;
   }): Promise<{ status: number; body: TaskRequestDto }> {
-    const targetStatus = TARGET_STATUS_BY_ACTION[args.action];
     return deps.db.transaction(async (tx) => {
       return deps.idempotencyService.runIdempotent(
         tx,
@@ -816,11 +804,12 @@ export function createTaskRequestsService(deps: TaskRequestsServiceDeps) {
             }
           }
 
-          if (taskRequest.status === targetStatus) {
+          const { targetStatus, verdict } = decideTaskRequestReview(taskRequest.status, args.action);
+          if (verdict === 'unchanged') {
             return { status: 200, body: taskRequestToDto(taskRequest) };
           }
 
-          if (!ALLOWED_TASK_REQUEST_TRANSITIONS[args.action].includes(taskRequest.status)) {
+          if (verdict === 'invalid_transition') {
             throw new HttpError('validation.failed', 'invalid task request status transition', {
               fields: [{ path: ['status'], code: 'invalid_transition' }],
             });
@@ -925,10 +914,10 @@ export function createTaskRequestsService(deps: TaskRequestsServiceDeps) {
             actorId: args.input.assigned_reviewer_actor_id,
             teamId: args.input.assigned_reviewer_team_id,
           });
-          if (
-            row.assigned_reviewer_actor_id === responsibility.actorId &&
-            row.assigned_reviewer_team_id === responsibility.teamId
-          ) {
+          if (!hasTaskResponsibilityChanged(
+            { actorId: row.assigned_reviewer_actor_id, teamId: row.assigned_reviewer_team_id },
+            responsibility,
+          )) {
             return { status: 200, body: taskRequestToDto(row) };
           }
           const updated = await updateAssignedReviewer(tx, {

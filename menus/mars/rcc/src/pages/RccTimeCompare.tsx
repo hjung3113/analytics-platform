@@ -12,7 +12,7 @@ import {
   FACET_OPTIONS, FACET_RESULTS, MODES, MODE_FACETS, comparisonUnits, type ComparisonMode,
 } from '../prototype/comparisonUnits';
 import {
-  DAYS, STRUCTURES, STRUCTURE_TYPES, daysInPeriod, equipmentForTarget,
+  DAY_COVERAGE, STRUCTURES, STRUCTURE_TYPES, daysInPeriod, equipmentForTarget,
 } from '../prototype/timeCompareFixture';
 import { RccDrillPanels } from './RccDrillPanels';
 
@@ -105,7 +105,7 @@ function RccComparison() {
   const unsupported = membershipBasis === 'asOf' || Boolean(condition?.[CUSTOM_GROUP_AXIS]?.length);
   if (unsupported) body = <EmptyState title={m('targetEmpty')} body={m('targetUnsupported')} />;
   else if (!targets.length) body = <EmptyState title={m('targetEmpty')} body={m('targetCoverage')} />;
-  else if (!days.length) body = <EmptyState title={m('periodEmpty')} body={m('periodCoverage', { start: DAYS[0]!, end: DAYS.at(-1)! })} />;
+  else if (!days.length) body = <EmptyState title={m('periodEmpty')} body={m('periodCoverage', DAY_COVERAGE)} />;
   else if (!unit) body = <EmptyState title={m('cohortEmpty')} />;
   else body = <RccDrillPanels {...{ units, unit, usage, step, targets, days, structure, counts, baseline, equipment }}
     depth={drill.depth} resetDrill={RESET_DRILL} targetCount={targetCount} />;

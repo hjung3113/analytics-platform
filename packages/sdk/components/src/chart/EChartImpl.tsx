@@ -9,11 +9,11 @@ import { cn, subscribeMotion } from '@ap/ui';
 import { useThemeRevision } from '@ap/ui/theme';
 import { WorkspacePanelVisibleContext } from '../workspace/panelContext';
 import { isOptionObject, sameDrawing } from './chartDrawing';
-import { baseTextStyle, type BrushCursor, type EChartInternalProps } from './EChart';
+import { baseTextStyle, token, type BrushCursor, type EChartInternalProps } from './EChart';
 import { ChartUnavailable, reportChartUnavailable } from './ChartUnavailable';
-import { CHART_HEIGHTS, CHART_THEME_AXIS_KEYS, chartAxisTextStyle, chartEChartsTheme, chartMarkFontSize } from './chartMarks';
-import { heatmapSymbolSize } from './analysisChartGeometry';
-import { HeatmapGridContext, heatmapGridByDom } from './heatmapGridContext';
+import { CHART_HEIGHTS, CHART_MARKS, CHART_THEME_AXIS_KEYS, chartAxisTextStyle, chartEChartsTheme, chartMarkFontSize } from './chartMarks';
+import { heatmapCellRadius, heatmapSymbol, heatmapSymbolSize } from './analysisChartGeometry';
+import { HeatmapGridContext, heatmapGridByDom, heatmapHoverByDom, heatmapSizeByGrid } from './heatmapGridContext';
 import { useChartFontGeneration } from './chartTextMeasure';
 import { gatePaint, refreshReducedPaint } from './chartMotion';
 
@@ -53,6 +53,7 @@ echarts.registerProcessor(echarts.PRIORITY.PROCESSOR.FILTER - 1, {
 
 // Size AnalysisChart heatmap cells from the laid-out grid inside the same setOption/resize pass.
 // Guarded with `in` so Vitest partial module mocks without `registerVisual` do not throw on property access.
+const canShareHeatmapPath = 'registerUpdateLifecycle' in echarts && typeof echarts.registerUpdateLifecycle === 'function';
 if ('registerVisual' in echarts && typeof echarts.registerVisual === 'function' && echarts.PRIORITY?.VISUAL?.CHART_ITEM !== undefined) {
   echarts.registerVisual(echarts.PRIORITY.VISUAL.CHART_ITEM + 1, (ecModel, api) => {
     const dom = api.getDom();
@@ -64,14 +65,55 @@ if ('registerVisual' in echarts && typeof echarts.registerVisual === 'function' 
     const rect = grid?.coordinateSystem?.getRect();
     // A grid with no room still counts as sized here: `heatmapSymbolSize` gives 0, and the outlines keep reading the live cell.
     if (!rect) return;
-    const size = heatmapSymbolSize(rect.width, rect.height, heatmap.xCount, heatmap.yCount);
+    const measuredSize = heatmapSymbolSize(rect.width, rect.height, heatmap.spec.xCount, heatmap.spec.yCount);
+    const previousSize = heatmapSizeByGrid.get(heatmap.spec);
+    const size = previousSize?.[0] === measuredSize[0] && previousSize[1] === measuredSize[1] ? previousSize : measuredSize;
     const series = ecModel.getSeriesByIndex(0);
     if (!series || series.subType !== 'scatter') return;
     const data = series.getData();
     data.setVisual('symbolSize', size);
-    data.each(index => data.setItemVisual(index, 'symbolSize', size));
+    data.setVisual('symbol', canShareHeatmapPath ? 'rect' : heatmapSymbol(size));
+    heatmapSizeByGrid.set(heatmap.spec, size);
+    data.each(index => {
+      const item = data.getRawDataItem(index) as {
+        label?: { show: boolean; formatter: () => string };
+        emphasis?: { label?: { show: boolean } };
+      };
+      if (!item.label) return;
+      const show = item.label.formatter() !== '';
+      item.label.show = show;
+      // ECharts 6.1 copies the original show flag into each item's emphasis label before the visual stage.
+      // Leaving it true builds text and state styles for empty labels even with native emphasis disabled.
+      if (item.emphasis?.label) item.emphasis.label.show = show;
+    });
+    heatmapHoverByDom.get(dom)?.();
     (series.option as { symbolSize?: [number, number] }).symbolSize = size;
     heatmap.measured = true;
+  });
+}
+
+if (canShareHeatmapPath) {
+  const paths = new WeakMap<[number, number], ReturnType<typeof echarts.graphic.makePath>['buildPath']>();
+  echarts.registerUpdateLifecycle('series:afterupdate', (ecModel, api) => {
+    const dom = api.getDom();
+    const grid = dom && heatmapGridByDom.get(dom);
+    const size = grid && heatmapSizeByGrid.get(grid.spec);
+    const series = size && ecModel.getSeriesByIndex(0);
+    if (!size || !series || series.subType !== 'scatter' || size[0] <= 0 || size[1] <= 0) return;
+
+    // Scatter keeps its symbol, hit testing and Brush behavior. Share the rounded path across its marks
+    // instead of asking ECharts to parse the same SVG per cell and replace each mark on resize.
+    let buildPath = paths.get(size);
+    if (!buildPath) {
+      const path = echarts.graphic.makePath(heatmapSymbol(size).slice('path://'.length), {}, new echarts.graphic.BoundingRect(-1, -1, 2, 2));
+      paths.set(size, buildPath = path.buildPath);
+    }
+    series.getData().eachItemGraphicEl(symbol => {
+      const path = symbol instanceof echarts.graphic.Group ? symbol.childAt(0) : undefined;
+      if (!path || !('buildPath' in path) || !('dirtyShape' in path) || typeof path.dirtyShape !== 'function' || path.buildPath === buildPath) return;
+      path.buildPath = buildPath;
+      path.dirtyShape();
+    });
   });
 }
 
@@ -511,8 +553,8 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
 
     if (heatmapGrid) {
       const current = heatmapGridByDom.get(element);
-      if (!current || current.xCount !== heatmapGrid.xCount || current.yCount !== heatmapGrid.yCount) {
-        heatmapGridByDom.set(element, { ...heatmapGrid, measured: false });
+      if (current?.spec !== heatmapGrid) {
+        heatmapGridByDom.set(element, { spec: heatmapGrid, measured: false });
       }
     } else {
       heatmapGridByDom.delete(element);
@@ -636,6 +678,37 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
     let catchingUp = false;
     const paint = gatePaint(instance, () => latest.current.visible || catchingUp);
     chart.current = { instance, paint };
+    // One silent display element for the pointer, independent of the series, Brush and option redraws.
+    let hover: InstanceType<typeof echarts.graphic.Rect> | undefined;
+    heatmapHoverByDom.set(node, point => {
+      if (!point) {
+        if (hover) instance.getZr().remove(hover);
+        hover = undefined;
+        return;
+      }
+      const grid = heatmapGridByDom.get(node);
+      const size = grid && heatmapSizeByGrid.get(grid.spec);
+      if (!size || size[0] <= 0 || size[1] <= 0 || !latest.current.visible) return;
+      const [width, height] = size;
+      const [x, y] = instance.convertToPixel('grid', point);
+      if (x === undefined || y === undefined || !Number.isFinite(x) || !Number.isFinite(y)) return;
+      const lineWidth = Math.min(CHART_MARKS.heatmapHoverWidth, width / 2, height / 2);
+      const shape = {
+        x: x - (width + lineWidth) / 2,
+        y: y - (height + lineWidth) / 2,
+        width: width + lineWidth,
+        height: height + lineWidth,
+        r: heatmapCellRadius(width, height) + lineWidth / 2,
+      };
+      if (hover) hover.setShape(shape);
+      else {
+        hover = new echarts.graphic.Rect({
+          shape, silent: true, z: 4, z2: 1,
+          style: { fill: 'none', stroke: token('chart-selection-outline'), opacity: CHART_MARKS.heatmapHoverOpacity, lineWidth },
+        });
+        instance.getZr().add(hover);
+      }
+    });
     let resizeFrame: number | null = null;
     const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(entries => {
       const rect = entries?.[0]?.contentRect;
@@ -702,6 +775,7 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
       if (resizeFrame !== null) cancelAnimationFrame(resizeFrame);
       cancelOptionFrame();
       heatmapGridByDom.delete(node);
+      heatmapHoverByDom.delete(node);
       releaseFailed.current = null;
       if (!failed) {
         observer?.disconnect();
