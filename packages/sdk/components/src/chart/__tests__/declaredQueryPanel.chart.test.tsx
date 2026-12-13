@@ -43,9 +43,11 @@ function Workspace({ value, visible, onPointClick, footerTrust }: { value: Query
   </Dock></InWorkspacePanelProvider></DockChartHeadProvider></I18nProvider>;
 }
 /** The panel trust detail carries source and coverage of the drawn result once the chart folds its indicator into it (#3094, #4036). */
+// A chart given no assessments claims no status, so its button is the bare name.
+const TRUST_NAME = /^데이터 신뢰( · 문제 없음)?$/;
 const COVERAGE = () => chartTrustText(trust, 'ko')!.coverage;
 function expectSingleTrustDetail(expectedSource = SOURCE) {
-  const buttons = screen.getAllByRole('button', { name: '데이터 신뢰 · 문제 없음' });
+  const buttons = screen.getAllByRole('button', { name: TRUST_NAME });
   expect(buttons).toHaveLength(1);
   fireEvent.click(buttons[0]!);
   const dialog = screen.getByRole('dialog');
@@ -113,7 +115,7 @@ it('keeps one trust indicator on the previous result after an error', async () =
 it('keeps the chart indicator during a refresh when the panel footer Trust differs', async () => {
   render(<Workspace value={query('refreshing', ok())} footerTrust />);
   await screen.findByRole('img', { name: 'plot' });
-  const buttons = screen.getAllByRole('button', { name: '데이터 신뢰 · 문제 없음' });
+  const buttons = screen.getAllByRole('button', { name: TRUST_NAME });
   expect(buttons).toHaveLength(2);
   fireEvent.click(buttons[0]!);
   expect(screen.getByRole('dialog')).toHaveTextContent(SOURCE);
@@ -138,7 +140,7 @@ it('applies a new point callback during an equal refresh without redrawing', asy
 it('keeps the chart indicator when the panel footer Trust differs', async () => {
   render(<Workspace value={query('done', ok())} footerTrust />);
   await screen.findByTestId('dock-toolbar');
-  const buttons = screen.getAllByRole('button', { name: '데이터 신뢰 · 문제 없음' });
+  const buttons = screen.getAllByRole('button', { name: TRUST_NAME });
   expect(buttons).toHaveLength(2);
   fireEvent.click(buttons[0]!);
   expect(screen.getByRole('dialog')).toHaveTextContent(SOURCE);
@@ -182,14 +184,14 @@ it('keeps one trust indicator and page-flow redraw and zoom, including a previou
 it('shows one trust indicator per chart+panel sharing a result in both workspace and page-flow (#4036)', async () => {
   const ws = render(<Workspace value={query('done', ok())} />);
   await screen.findByRole('img', { name: 'plot' });
-  expect(screen.getAllByRole('button', { name: '데이터 신뢰 · 문제 없음' })).toHaveLength(1);
+  expect(screen.getAllByRole('button', { name: TRUST_NAME })).toHaveLength(1);
   expect(ws.container.textContent).not.toContain(SOURCE);
   ws.unmount();
 
   const flow = render(<I18nProvider>
     <QueryView query={query('done', ok())} panel={{ title: '추세', kind: 'chart', height: 320 }}>{(_data, response) => <Frame trust={response.trust} />}</QueryView>
   </I18nProvider>);
-  expect(screen.getAllByRole('button', { name: '데이터 신뢰 · 문제 없음' })).toHaveLength(1);
+  expect(screen.getAllByRole('button', { name: TRUST_NAME })).toHaveLength(1);
   expect(flow.container.textContent).not.toContain(SOURCE);
   fireEvent.click(screen.getByRole('button', { name: '데이터 신뢰 · 문제 없음' }));
   expect(screen.getByRole('dialog')).toHaveTextContent(SOURCE);
@@ -201,6 +203,6 @@ it('keeps a separate trust indicator for a chart with the same footer text and d
       {(_data, response) => <Frame trust={{ ...response.trust!, provisional: true }} />}
     </QueryView>
   </I18nProvider>);
-  expect(screen.getByRole('button', { name: '데이터 신뢰 · 문제 없음 · 잠정' })).toHaveTextContent('잠정');
+  expect(screen.getByRole('button', { name: '데이터 신뢰 · 잠정' })).toHaveTextContent('잠정');
   expect(screen.getByRole('button', { name: '데이터 신뢰 · 문제 없음' })).toBeInTheDocument();
 });

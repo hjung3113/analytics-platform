@@ -300,3 +300,17 @@ it.each([
   expect(note).toHaveTextContent('추적 번호: trace-A');
   expect(note).toHaveTextContent(message);
 });
+
+// #4036: a panel that draws a result keeps that result's Trust button beside any query-state notice, because its chart omits its own.
+it.each([
+  { name: 'a cancelled refresh', state: { ...query('done'), cancelled: true as const }, reply: 'ok' as const },
+  { name: 'a plain error over the previous result', state: query('done'), reply: 'error' as const },
+  { name: 'a retry after an error', state: query('refreshing'), reply: 'error' as const },
+])('keeps the drawn result Trust and the state notice on $name', ({ state, reply: outcome }) => {
+  const trust = { updatedAt: '2026-10-02T09:00:00+09:00', dataThrough: '2026-10-02T08:00:00+09:00', coverage: 1, provisional: true, source: 'mart' };
+  const drawn = { ...reply('ok'), trust };
+  render(view(outcome === 'ok' ? { ...state, response: drawn } : { ...state, response: reply('error'), previousResult: { response: drawn, completedAt: Date.now() } }));
+  expect(screen.getByText('결과 A')).toBeVisible();
+  expect(screen.getByRole('button', { name: /^데이터 신뢰 · .*잠정/ })).toBeVisible();
+  expect(screen.getByText('확인 불가')).toBeInTheDocument();
+});

@@ -12,7 +12,7 @@ import { COMPONENTS_MESSAGES } from '../messages';
 import { PanelBadge } from '../workspace/PanelBadge';
 import { DeclaredQueryPanelContext, QueryPanelContentContext, QueryPanelTrustContext, useInQueryPanel, useInWorkspacePanel, WorkspacePanelVisibleContext } from '../workspace/panelContext';
 import { usePublishWorkspaceQueryOverflow, useWorkspaceQueryHead, type QueryMenuItem } from '../workspace/WorkspaceQueryHeads';
-import { DataTrustIndicatorContent } from './DataTrustIndicator';
+import { DataTrustIndicatorContent, isQueryTrustNotice } from './DataTrustIndicator';
 import { emptyCauses, emptyOutcomeText } from './emptyCause';
 import { useOutcomeRecovery } from './OutcomeActions';
 import { useElementSize } from './useElementSize';
@@ -252,10 +252,14 @@ export function QueryPanel<T>({ query, panel, children, fallback, emptyAction, r
   const retainedFailure = retained && hasFailureCause ? retained : null;
   const retainedFooter = panelTrustDetails(customShownTrust, source, lang);
   const customFooterDetails = customShownTrust ? panelTrustDetails(customShownTrust, source, lang) : undefined;
-  const dataTrust = retained
-    ? <DataTrustIndicatorContent className="min-h-6" wrap footerDetails={retainedFooter}
-        trust={retained.response.trust} assessments={retained.response.assessments} />
-    : <DataTrustIndicatorContent className="min-h-6" wrap footerDetails={customFooterDetails} query={query} />;
+  // A drawn result always keeps its own Trust button, so its chart can omit a duplicate. The query-state notice stands
+  // beside it; a failure with a named cause is already worded in the footer.
+  const showNotice = !retainedFailure && isQueryTrustNotice(query, Boolean(customFooterDetails));
+  const dataTrust = <>
+    {showNotice && <DataTrustIndicatorContent className="min-h-6" wrap footerDetails={customFooterDetails} query={query} />}
+    {result && <DataTrustIndicatorContent className="min-h-6" wrap footerDetails={retained ? retainedFooter : customFooterDetails}
+      trust={result.trust} assessments={result.assessments} />}
+  </>;
   const footer = workspace
     ? <footer className={cn('flex min-h-8 shrink-0 items-center gap-2 border-t border-border-subtle text-tiny text-text-muted', retainedFailure ? 'justify-between px-2' : 'justify-end px-4')}>
         {retainedFailure && <span className="min-w-0 flex-1 wrap-anywhere leading-4 whitespace-normal text-text-secondary">{failureNotice}</span>}

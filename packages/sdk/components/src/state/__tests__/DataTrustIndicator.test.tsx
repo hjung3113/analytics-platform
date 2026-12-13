@@ -315,3 +315,11 @@ describe('DataTrustIndicator icon/warning presentation (#4036)', () => {
     expect(button).toHaveFocus();
   });
 });
+
+it('announces one confirmed problem once however many indicators show it (#4036)', () => {
+  const assessments = [{ kind: 'collection', state: 'confirmed', statusSource: 'fixture', observedAt: '2026-10-16T09:00:00+09:00' }] as const;
+  const indicator = <DataTrustIndicator trust={trust} assessments={[...assessments]} />;
+  const view = render(<I18nProvider>{indicator}{indicator}{indicator}</I18nProvider>);
+  const spoken = [...view.container.querySelectorAll('[aria-live="polite"]')].map(region => region.textContent).filter(Boolean);
+  expect(spoken).toEqual(['데이터 신뢰 · 데이터 수집 누락']);
+});

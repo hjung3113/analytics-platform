@@ -347,6 +347,24 @@ describe('page header yield order (#303)', () => {
     expect((view.container.querySelector('header')!.firstElementChild as HTMLElement).style.minWidth).toBe(leftMin);
   });
 
+  it('remeasures the title floor when a web font finishes loading (#4036)', async () => {
+    headerWidths();
+    let textWidth = 81;
+    const createRange = document.createRange.bind(document);
+    vi.spyOn(document, 'createRange').mockImplementation(() => Object.assign(createRange(), {
+      getBoundingClientRect: () => ({ width: textWidth }) as DOMRect,
+    }));
+    const fonts = new EventTarget();
+    Object.defineProperty(document, 'fonts', { configurable: true, value: fonts });
+    window.history.replaceState(null, '', '/?v=1&scopeId=MEM');
+    render(page(vi.fn()));
+    await screen.findByText('page body');
+    textWidth = 95;
+    act(() => { fonts.dispatchEvent(new Event('loadingdone')); });
+    expect(screen.getByRole('heading', { level: 1 }).style.minWidth).toBe('95px');
+    Reflect.deleteProperty(document, 'fonts');
+  });
+
   it.each(['{Enter}', ' '])('selects a secondary action with %s and returns focus; Escape also returns focus', async key => {
     const user = userEvent.setup();
     headerWidths();

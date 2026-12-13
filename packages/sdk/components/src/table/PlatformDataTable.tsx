@@ -624,15 +624,17 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
       else resultSummary = m(data.total === 1 ? 'tableSummaryPageOne' : 'tableSummaryPage', { total, page: shownPage + 1, pages: pageCount });
     }
   }
-  const resultCount = <span className={cn('min-w-0 tabular wrap-anywhere', !mergeToolbar && 'ml-auto')} aria-live={groupedOutcome ? 'off' : 'polite'}>{resultSummary}</span>;
+  const resultCount = <span className={cn('min-w-0 tabular wrap-anywhere', !mergeToolbar && 'ml-auto')} aria-live={groupedOutcome ? 'off' : 'polite'}>{resultSummary}
+    {/* Inside the count's live region: a status that appears already filled is often not read. */}
+    {refreshing && <span role={groupedOutcome ? undefined : 'status'} className="ml-2 inline-flex w-max items-center gap-1 align-bottom">
+      <Loader2 className="size-3 animate-spin motion-reduce:animate-none" aria-hidden />{t('refreshing')}
+    </span>}
+  </span>;
   const resultLine = (
     <div data-table-status-line className={cn('relative flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-text-muted', p.fill && 'shrink-0', !mergeToolbar && 'min-h-9 border-t border-border-subtle px-3 py-1.5')}>
       {!mergeToolbar && filterLine}
       {descriptionByCount ? <span className="inline-flex min-w-0 items-center gap-2"><ToolbarDescription subtitle={p.subtitle} lang={lang} descriptionId={descriptionId} />{resultCount}</span> : resultCount}
       <span className="relative flex min-w-0 max-w-full flex-wrap items-center gap-2">
-        {refreshing && <span role={groupedOutcome ? undefined : 'status'} className="inline-flex w-max items-center gap-1">
-          <Loader2 className="size-3 animate-spin motion-reduce:animate-none" aria-hidden />{t('refreshing')}
-        </span>}
         {shown && <DataTrustIndicatorContent trust={shown.trust} assessments={shown.assessments} className="min-h-6" wrap />}
       </span>
     </div>

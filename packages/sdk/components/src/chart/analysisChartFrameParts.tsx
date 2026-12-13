@@ -79,7 +79,7 @@ export function ChartTrustFooter({ trust: input, assessments, metricVersion, sin
   if (!showTrust && !metricVersion) return null;
   const footerDetails = input && !('updatedAt' in input) ? input : undefined;
   return <footer className="flex shrink-0 flex-wrap items-center gap-2 border-t border-border-subtle px-4 py-1 t-caption tabular">
-    {showTrust && <DataTrustIndicatorContent trust={contractsTrust} assessments={assessments ?? []} footerDetails={footerDetails} wrap className="min-h-6" />}
+    {showTrust && <DataTrustIndicatorContent trust={contractsTrust} assessments={assessments} footerDetails={footerDetails} wrap className="min-h-6" />}
     {metricVersion && <span className={item}>{t('metricVersion')} {formatMetricVersion(metricVersion)}</span>}
   </footer>;
 }

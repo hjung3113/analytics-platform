@@ -255,13 +255,16 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
     // No direct measure() here: the [headerYield] layout effect below measures once on mount, after this assignment.
     if (typeof ResizeObserver === 'undefined') return;
     const observer = new ResizeObserver(measure);
+    // A late web font changes the title's text width without resizing anything observed.
+    const fonts: FontFaceSet | undefined = document.fonts;
+    fonts?.addEventListener('loadingdone', measure);
     // Data Trust text or actions arriving later widen the content without resizing the header.
     for (const child of Array.from(pageHeader.current?.children ?? [])) observer.observe(child);
     if (titleLeadElement.current) observer.observe(titleLeadElement.current);
     observer.observe(header);
     const inlineBar = root.current?.querySelector('[data-query-bar]');
     if (inlineBar) observer.observe(inlineBar);
-    return () => observer.disconnect();
+    return () => { observer.disconnect(); fonts?.removeEventListener('loadingdone', measure); };
   }, [shareArrival, leadKey]);
   useLayoutEffect(() => {
     if (!restoreDescriptionFocus.current) return;

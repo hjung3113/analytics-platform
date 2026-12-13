@@ -55,7 +55,7 @@ describe.each(FRAMES)('%s trust footer', (_name, frame) => {
     const el = footer()!;
     expect(el.textContent).toBe('');
     const button = el.querySelector('button')!;
-    expect(button).toHaveAttribute('aria-label', '데이터 신뢰 · 문제 없음');
+    expect(button).toHaveAttribute('aria-label', '데이터 신뢰');
     fireEvent.click(button);
     const dialog = screen.getByRole('dialog');
     expect(dialog).toHaveTextContent('mart.productivity_hourly');
@@ -78,9 +78,10 @@ describe.each(FRAMES)('%s trust footer', (_name, frame) => {
     const el = footer()!;
     expect(el.textContent).toBe('');
     const button = el.querySelector('button')!;
-    expect(button).toHaveAttribute('aria-label', '데이터 신뢰 · 응답에 Trust 없음');
+    expect(button).toHaveAttribute('aria-label', '데이터 신뢰');
     fireEvent.click(button);
     const dialog = screen.getByRole('dialog');
+    expect(dialog).not.toHaveTextContent('Trust 없음');
     expect(dialog).toHaveTextContent('src');
     expect(dialog).toHaveTextContent('as given');
     expect(dialog).toHaveTextContent('Complete');
@@ -119,9 +120,10 @@ describe('ChartTrustFooter declared panel (#3094, #4036)', () => {
     const el = view.container.querySelector('footer')!;
     expect(el.textContent).toBe('');
     const button = el.querySelector('button')!;
-    expect(button).toHaveAttribute('aria-label', '데이터 신뢰 · 응답에 Trust 없음');
+    expect(button).toHaveAttribute('aria-label', '데이터 신뢰');
     fireEvent.click(button);
     const dialog = screen.getByRole('dialog');
+    expect(dialog).not.toHaveTextContent('Trust 없음');
     expect(dialog).toHaveTextContent('src');
     expect(dialog).toHaveTextContent('as given');
     expect(dialog).toHaveTextContent('Complete');

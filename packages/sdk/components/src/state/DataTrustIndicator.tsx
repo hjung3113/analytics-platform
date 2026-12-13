@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Database, TriangleAlert } from 'lucide-react';
 import { useI18n, useMessages, type QueryState } from '@ap/kernel';
 import { type Assessment, formatMetricVersion, type Trust } from '@ap/contracts';
@@ -53,6 +53,14 @@ function noTrustSummaryKey({ hasUpdated, hasCoverage }: { hasUpdated: boolean; h
   return 'trustNoTrustSummary';
 }
 
+/** Whether a query state is worded as a notice (checking / no result / unavailable) instead of a Trust button. */
+export function isQueryTrustNotice(query: Pick<QueryState<unknown>, 'status' | 'response' | 'cancelled'>, hasDetails: boolean) {
+  return query.status === 'loading' || query.response?.outcome !== 'ok' || (!query.response.trust && !hasDetails) || Boolean(query.cancelled);
+}
+
+/** Which indicator speaks each warning: a page draws one result's problem in several places and says it once. */
+const announcers = new Map<string, symbol>();
+
 type DataTrustIndicatorProps = {
   className?: string;
   /** @deprecated Clear/unconfirmed trust is always icon-only; confirmed problems and badges never yield (#4036). */
@@ -82,9 +90,12 @@ export function DataTrustIndicator(props: DataTrustIndicatorProps): import("reac
   return <DataTrustIndicatorContent {...props} />;
 }
 
-export function DataTrustIndicatorContent({ trust: providedTrust, assessments: providedAssessments, className, wrap = false, probe, showWithoutTrust = false, query, footerDetails: customDetails }: DataTrustIndicatorProps & {
-  footerDetails?: Pick<TrustFooterText, 'source'> & Partial<TrustFooterText>;
-}) {
+type DataTrustIndicatorContentProps = (DataTrustIndicatorProps
+  /* A chart given no assessments: the indicator claims no status. */
+  | { trust: Trust | null; assessments?: undefined; query?: never; className?: string; wrap?: boolean; probe?: undefined; showWithoutTrust?: boolean }
+) & { footerDetails?: Pick<TrustFooterText, 'source'> & Partial<TrustFooterText> };
+
+export function DataTrustIndicatorContent({ trust: providedTrust, assessments: providedAssessments, className, wrap = false, probe, showWithoutTrust = false, query, footerDetails: customDetails }: DataTrustIndicatorContentProps) {
   const { t, lang } = useI18n();
   const m = useMessages(COMPONENTS_MESSAGES);
   const [announced, setAnnounced] = useState('');
@@ -94,12 +105,12 @@ export function DataTrustIndicatorContent({ trust: providedTrust, assessments: p
 
   const queryOutcome = query?.response?.outcome;
   const queryLoading = query ? query.status === 'loading' : false;
-  const showQueryNotice = Boolean(query && (queryLoading || queryOutcome !== 'ok' || (!trust && !customDetails) || query.cancelled));
-  const emptyResult = !showQueryNotice && (!assessments || (!trust && !customDetails && !(showWithoutTrust && assessments.length)));
+  const showQueryNotice = Boolean(query && isQueryTrustNotice(query, Boolean(customDetails)));
+  const emptyResult = !showQueryNotice && !trust && !customDetails && !(showWithoutTrust && assessments?.length);
   const interactive = !showQueryNotice && !emptyResult && !probe;
 
   const confirmed = interactive
-    ? assessments
+    ? (assessments ?? [])
         .filter(a => a.state === 'confirmed')
         .sort((a, b) => PROBLEM_PRIORITY.indexOf(a.kind) - PROBLEM_PRIORITY.indexOf(b.kind))
     : [];
@@ -109,8 +120,14 @@ export function DataTrustIndicatorContent({ trust: providedTrust, assessments: p
     : undefined;
   const announcement = warning ? `${t('dataTrust')} · ${warning}` : '';
 
+  const self = useRef(Symbol('trust'));
   useEffect(() => {
-    if (announcement !== announced) setAnnounced(announcement);
+    const me = self.current;
+    const speaks = announcement !== '' && !announcers.has(announcement);
+    if (speaks) announcers.set(announcement, me);
+    const next = speaks ? announcement : '';
+    if (next !== announced) setAnnounced(next);
+    return () => { if (speaks && announcers.get(announcement) === me) announcers.delete(announcement); };
   }, [announcement, announced]);
 
   if (showQueryNotice && query) {
@@ -122,21 +139,23 @@ export function DataTrustIndicatorContent({ trust: providedTrust, assessments: p
   }
   if (emptyResult || probe) return null;
 
-  const unknown = assessments.filter(a => a.state === 'unknown');
-  const noEvidence = !trust && assessments.length === 0;
+  // Not supplied is not «none reported»: without assessments there is no status to word.
+  const supplied = assessments !== undefined;
+  const unknown = assessments?.filter(a => a.state === 'unknown') ?? [];
+  const noEvidence = !trust && !assessments?.length;
   const mixed = (trust?.sourceLogicVersions?.length ?? 0) >= 2;
   const mixedText = m('trustLogicMixed');
   const noTrustText = m('trustNoTrust');
 
-  let status = m('trustStateClear');
+  let status: string | undefined;
   if (warning) status = warning;
   else if (unknown.length) status = m('trustSomeUnconfirmed');
-  else if (noEvidence) status = noTrustText;
+  else if (supplied) status = noEvidence ? noTrustText : m('trustStateClear');
 
   const accessibleName = [
     t('dataTrust'),
     status,
-    !trust && !noEvidence && noTrustText,
+    supplied && !trust && !noEvidence && noTrustText,
     trust?.provisional && t('provisional'),
     mixed && mixedText,
   ].filter(Boolean).join(' · ');
@@ -174,8 +193,8 @@ export function DataTrustIndicatorContent({ trust: providedTrust, assessments: p
       </PopoverTrigger>
       <PopoverContent align="end" className="w-80">
         <p className="t-card-title mb-2">{t('dataTrust')}</p>
-        {!noEvidence && <p className="mb-2 text-text-secondary">{status}</p>}
-        {!trust && <p className="mb-2 text-text-secondary">{m(noTrustSummaryKey({ hasUpdated: hasDetailsUpdated, hasCoverage: hasDetailsCoverage }))}</p>}
+        {!noEvidence && status && <p className="mb-2 text-text-secondary">{status}</p>}
+        {!trust && supplied && <p className="mb-2 text-text-secondary">{m(noTrustSummaryKey({ hasUpdated: hasDetailsUpdated, hasCoverage: hasDetailsCoverage }))}</p>}
         {(trust || customDetails) && <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 tabular">
           {hasDetailsUpdated && <><dt className="text-text-secondary">{t('updated')}</dt><dd>{detailsUpdated}</dd></>}
           {trust && <><dt className="text-text-secondary">{t('dataThrough')}</dt><dd>{trustInstantText(trust.dataThrough, lang, 'minute')}</dd></>}
@@ -185,7 +204,7 @@ export function DataTrustIndicatorContent({ trust: providedTrust, assessments: p
           {trust && <><dt className="text-text-secondary">{t('status')}</dt><dd>{trust.provisional ? t('provisional') : t('final')}</dd></>}
           <dt className="text-text-secondary">{t('source')}</dt><dd className="t-mono">{detailsSource}</dd>
         </dl>}
-        <ul className="mt-3 space-y-1.5 border-t border-border-subtle pt-2">
+        {supplied && <><ul className="mt-3 space-y-1.5 border-t border-border-subtle pt-2">
           {assessments.map(a => <li key={a.kind} className="flex items-start justify-between gap-2">
             <span>{m(KIND_KEY[a.kind])}</span>
             <span className="min-w-0 wrap-anywhere text-right">
@@ -199,7 +218,7 @@ export function DataTrustIndicatorContent({ trust: providedTrust, assessments: p
             </span>
           </li>)}
         </ul>
-        <p className="mt-2 text-tiny text-text-secondary">{m('trustClearExplanation')}</p>
+        <p className="mt-2 text-tiny text-text-secondary">{m('trustClearExplanation')}</p></>}
       </PopoverContent>
     </Popover>
     <span aria-live="polite" aria-atomic="true" className="sr-only">{announced}</span>
