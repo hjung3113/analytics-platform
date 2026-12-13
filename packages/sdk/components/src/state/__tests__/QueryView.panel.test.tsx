@@ -1,12 +1,15 @@
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { useContext } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { memoryStorage } from '@ap/kernel/testing';
 import { I18nProvider, type QueryState } from '@ap/kernel';
 import type { ApiResponse } from '@ap/contracts';
 import { QueryView } from '../../StateView';
+import { DockChartPaneId } from '../../dock/DockChartHead';
 import { OutcomeBanners, OutcomeScope } from '../../filters/OutcomeScope';
 import { QueryBarStatusContext } from '../../filters/QueryBarStatus';
+import { DeclaredQueryPanelContext, InWorkspacePanelProvider, QueryPanelTrustContext } from '../../workspace/panelContext';
 import { itemAt } from '../../itemAt';
 
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.unstubAllGlobals(); });
@@ -313,4 +316,68 @@ it.each([
   expect(screen.getByText('결과 A')).toBeVisible();
   expect(screen.getByRole('button', { name: /^데이터 신뢰 · .*잠정/ })).toBeVisible();
   expect(screen.getByText('확인 불가')).toBeInTheDocument();
+});
+
+it.each(['page-flow', 'workspace'] as const)('shows the empty response Trust button beside «결과 없음» and keeps chart dedupe keyed on a drawn result (%s, R2)', mode => {
+  const trust = { updatedAt: '2026-10-02T09:00:00+09:00', dataThrough: '2026-10-02T08:00:00+09:00', coverage: 1, provisional: false, source: 'mart.empty_ok' };
+  const emptyWithTrust: ApiResponse<string> = { outcome: 'empty', data: null, assessments: [], trust, correlationId: 'empty-trust' };
+  let seenDeclared: unknown = 'unset';
+  let seenPanelTrust: unknown = 'unset';
+  function ContextProbe() {
+    seenDeclared = useContext(DeclaredQueryPanelContext);
+    seenPanelTrust = useContext(QueryPanelTrustContext);
+    return null;
+  }
+  const tree = <I18nProvider>
+    <InWorkspacePanelProvider value={mode === 'workspace'}>
+      <DockChartPaneId.Provider value={mode === 'workspace' ? 'pane' : null}>
+        <QueryView query={query('done', emptyWithTrust)} panel={panel} emptyAction={<ContextProbe />}>{data => <p>{data}</p>}</QueryView>
+      </DockChartPaneId.Provider>
+    </InWorkspacePanelProvider>
+  </I18nProvider>;
+  render(tree);
+  expect(screen.getByText('결과 없음')).toBeInTheDocument();
+  const button = screen.getByRole('button', { name: '데이터 신뢰 · 문제 없음' });
+  expect(button).toBeVisible();
+  fireEvent.click(button);
+  expect(screen.getByRole('dialog')).toHaveTextContent('mart.empty_ok');
+  expect(seenDeclared).toEqual(mode === 'workspace' ? { trust: null, lang: 'ko' } : null);
+  expect(seenPanelTrust).toBeNull();
+});
+
+it.each([
+  ['empty-no-trust', query('done', reply('empty')), '결과 없음'],
+  ['error-no-trust', query('done', reply('error')), '확인 불가'],
+  ['forbidden-no-trust', query('done', reply('forbidden')), '확인 불가'],
+  ['cancelled-no-trust', { ...query('done'), cancelled: true as const }, '확인 불가'],
+] as const)('keeps no-Trust %s reply as notice only in workspace and page flow (R2)', (_name, state, notice) => {
+  for (const mode of ['page-flow', 'workspace'] as const) {
+    const { unmount } = render(<I18nProvider>
+      <InWorkspacePanelProvider value={mode === 'workspace'}>
+        <DockChartPaneId.Provider value={mode === 'workspace' ? 'pane' : null}>
+          <QueryView query={state} panel={panel}>{data => <p>{data}</p>}</QueryView>
+        </DockChartPaneId.Provider>
+      </InWorkspacePanelProvider>
+    </I18nProvider>);
+    expect(screen.getByText(notice)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /데이터 신뢰|Data trust/ })).toBeNull();
+    unmount();
+  }
+});
+
+it.each(['page-flow', 'workspace'] as const)('draws no phantom Trust button on plain error over a no-Trust previous result (%s, R3)', mode => {
+  const state: QueryState<string> = {
+    ...query('done', reply('error')),
+    previousResult: { response: reply('ok'), completedAt: Date.now() },
+  };
+  render(<I18nProvider>
+    <InWorkspacePanelProvider value={mode === 'workspace'}>
+      <DockChartPaneId.Provider value={mode === 'workspace' ? 'pane' : null}>
+        <QueryView query={state} panel={panel}>{data => <p>{data}</p>}</QueryView>
+      </DockChartPaneId.Provider>
+    </InWorkspacePanelProvider>
+  </I18nProvider>);
+  expect(screen.getByText('결과 A')).toBeVisible();
+  expect(screen.getByText('확인 불가')).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: /데이터 신뢰|Data trust/ })).toBeNull();
 });

@@ -139,4 +139,18 @@ describe('ChartTrustFooter declared panel (#3094, #4036)', () => {
     expect(button).toHaveTextContent('잠정');
     expect(button).toHaveTextContent('로직 버전 혼재');
   });
+
+  it('shows confirmed problem label without claiming no-Trust for a formatted text triple with assessments (R5, #4036)', () => {
+    mountIn(<ChartTrustFooter
+      trust={{ source: 'src', updated: 'as given', coverage: 'Complete' }}
+      assessments={[{ kind: 'collection', state: 'confirmed', reason: 'check_failed' }]}
+    />);
+    const button = screen.getByRole('button', { name: '데이터 신뢰 · 데이터 수집 누락' });
+    expect(button).toHaveTextContent('데이터 수집 누락');
+    expect(button.getAttribute('title')).not.toContain('Trust 없음');
+    fireEvent.click(button);
+    const dialog = screen.getByRole('dialog');
+    expect(dialog).not.toHaveTextContent('Trust 없음');
+    expect(dialog).toHaveTextContent('src');
+  });
 });

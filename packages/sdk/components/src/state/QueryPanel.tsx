@@ -51,8 +51,8 @@ const INLINE_ACTION_MIN_WIDTH = 640;
 const INLINE_ERROR_MIN_WIDTH = 420;
 const recoveryOptions = { singleAction: true, retrySize: 'toolbar' } as const;
 
-function panelTrustDetails(custom: ChartTrust | undefined, fallbackSource: string, lang: 'ko' | 'en') {
-  if (!custom) return { source: fallbackSource };
+function panelTrustDetails(custom: ChartTrust | undefined, lang: 'ko' | 'en') {
+  if (!custom) return undefined;
   if ('updatedAt' in custom) {
     return {
       source: custom.source,
@@ -250,15 +250,17 @@ export function QueryPanel<T>({ query, panel, children, fallback, emptyAction, r
   const visibleError = !loading && !query.cancelled ? error : null;
   const retained = prior && visibleError ? prior : null;
   const retainedFailure = retained && hasFailureCause ? retained : null;
-  const retainedFooter = panelTrustDetails(customShownTrust, source, lang);
-  const customFooterDetails = customShownTrust ? panelTrustDetails(customShownTrust, source, lang) : undefined;
-  // A drawn result always keeps its own Trust button, so its chart can omit a duplicate. The query-state notice stands
-  // beside it; a failure with a named cause is already worded in the footer.
+  const customFooterDetails = panelTrustDetails(customShownTrust, lang);
+  const trustResponse = result ?? (!loading && !query.cancelled && response?.trust ? response : undefined);
+  // A drawn result or an empty reply carrying Trust keeps its own Trust button, so a chart can omit a duplicate.
+  // The query-state notice stands beside it; a failure with a named cause is already worded in the footer.
   const showNotice = !retainedFailure && isQueryTrustNotice(query, Boolean(customFooterDetails));
+  // A named failure takes the footer line, so a previous result without Trust keeps a button that says so.
+  const trustDetails = customFooterDetails ?? (retainedFailure && !retainedFailure.response.trust ? { source } : undefined);
   const dataTrust = <>
     {showNotice && <DataTrustIndicatorContent className="min-h-6" wrap footerDetails={customFooterDetails} query={query} />}
-    {result && <DataTrustIndicatorContent className="min-h-6" wrap footerDetails={retained ? retainedFooter : customFooterDetails}
-      trust={result.trust} assessments={result.assessments} />}
+    {trustResponse && <DataTrustIndicatorContent className="min-h-6" wrap footerDetails={trustDetails} responseBacked
+      trust={trustResponse.trust} assessments={trustResponse.assessments} />}
   </>;
   const footer = workspace
     ? <footer className={cn('flex min-h-8 shrink-0 items-center gap-2 border-t border-border-subtle text-tiny text-text-muted', retainedFailure ? 'justify-between px-2' : 'justify-end px-4')}>

@@ -626,7 +626,7 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
   }
   const resultCount = <span className={cn('min-w-0 tabular wrap-anywhere', !mergeToolbar && 'ml-auto')} aria-live={groupedOutcome ? 'off' : 'polite'}>{resultSummary}
     {/* Inside the count's live region: a status that appears already filled is often not read. */}
-    {refreshing && <span role={groupedOutcome ? undefined : 'status'} className="ml-2 inline-flex w-max items-center gap-1 align-bottom">
+    {refreshing && <span className="ml-2 inline-flex w-max items-center gap-1 align-bottom">
       <Loader2 className="size-3 animate-spin motion-reduce:animate-none" aria-hidden />{t('refreshing')}
     </span>}
   </span>;

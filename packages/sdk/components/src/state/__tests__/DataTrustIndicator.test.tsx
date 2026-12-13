@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, expectTypeOf, it } from 'vitest';
 import type { Trust } from '@ap/contracts';
 import { I18nProvider, useI18n } from '@ap/kernel';
-import { useEffect, type JSX } from 'react';
+import { StrictMode, useEffect, useState, type JSX } from 'react';
 import { DataTrustIndicator, DataTrustIndicatorContent } from '../DataTrustIndicator';
 
 afterEach(cleanup);
@@ -166,7 +166,7 @@ describe('DataTrustIndicator shared Trust formatter (#2009, #2044)', () => {
   });
 });
 
-describe('DataTrustIndicator retained footer without Trust (C7, C8)', () => {
+describe('DataTrustIndicator formatted-only details without Trust (R5, #4036)', () => {
   function English() {
     const { setLang } = useI18n();
     useEffect(() => setLang('en'), [setLang]);
@@ -178,27 +178,47 @@ describe('DataTrustIndicator retained footer without Trust (C7, C8)', () => {
   });
 
   it.each([
-    ['ko', 'none', '데이터 신뢰 · 응답에 Trust 없음', '응답에 Trust 없음', '문제 없음', { source: '—' }, '응답에 Trust 없음 · 갱신 시각·커버리지·확정 여부를 알 수 없습니다.'],
-    ['en', 'none', 'Data trust · No Trust in the response', 'No Trust in the response', 'No issue', { source: '—' }, 'No Trust in the response · update time, coverage and final status are unknown.'],
-    ['ko', 'updated+coverage', '데이터 신뢰 · 응답에 Trust 없음', '응답에 Trust 없음', '문제 없음', { source: 'panel-source', updated: 'panel-updated', coverage: 'panel-coverage' }, '응답에 Trust 없음 · 확정 여부를 알 수 없습니다.'],
-    ['en', 'updated+coverage', 'Data trust · No Trust in the response', 'No Trust in the response', 'No issue', { source: 'panel-source', updated: 'panel-updated', coverage: 'panel-coverage' }, 'No Trust in the response · final status is unknown.'],
-    ['ko', 'updated-only', '데이터 신뢰 · 응답에 Trust 없음', '응답에 Trust 없음', '문제 없음', { source: 'panel-source', updated: 'panel-updated' }, '응답에 Trust 없음 · 커버리지·확정 여부를 알 수 없습니다.'],
-    ['en', 'updated-only', 'Data trust · No Trust in the response', 'No Trust in the response', 'No issue', { source: 'panel-source', updated: 'panel-updated' }, 'No Trust in the response · coverage and final status are unknown.'],
-    ['ko', 'coverage-only', '데이터 신뢰 · 응답에 Trust 없음', '응답에 Trust 없음', '문제 없음', { source: 'panel-source', coverage: 'panel-coverage' }, '응답에 Trust 없음 · 갱신 시각·확정 여부를 알 수 없습니다.'],
-    ['en', 'coverage-only', 'Data trust · No Trust in the response', 'No Trust in the response', 'No issue', { source: 'panel-source', coverage: 'panel-coverage' }, 'No Trust in the response · update time and final status are unknown.'],
-  ] as const)('%s (%s): reports no-Trust status and only missing metadata', (lang, _label, triggerName, noTrust, noIssues, retainedFooter, expectedNotice) => {
-    render(<I18nProvider>{lang === 'en' && <English />}<DataTrustIndicatorContent footerDetails={retainedFooter} trust={null} assessments={[]} /></I18nProvider>);
+    ['ko', 'none', '데이터 신뢰', { source: '—' }],
+    ['en', 'none', 'Data trust', { source: '—' }],
+    ['ko', 'updated+coverage', '데이터 신뢰', { source: 'panel-source', updated: 'panel-updated', coverage: 'panel-coverage' }],
+    ['en', 'updated+coverage', 'Data trust', { source: 'panel-source', updated: 'panel-updated', coverage: 'panel-coverage' }],
+    ['ko', 'updated-only', '데이터 신뢰', { source: 'panel-source', updated: 'panel-updated' }],
+    ['en', 'updated-only', 'Data trust', { source: 'panel-source', updated: 'panel-updated' }],
+    ['ko', 'coverage-only', '데이터 신뢰', { source: 'panel-source', coverage: 'panel-coverage' }],
+    ['en', 'coverage-only', 'Data trust', { source: 'panel-source', coverage: 'panel-coverage' }],
+  ] as const)('%s (%s): claims neither a status nor a missing Trust when custom footerDetails are supplied with empty assessments', (lang, _label, triggerName, customDetails) => {
+    render(<I18nProvider>{lang === 'en' && <English />}<DataTrustIndicatorContent footerDetails={customDetails} trust={null} assessments={[]} /></I18nProvider>);
     const button = screen.getByRole('button', { name: triggerName });
     expect(button.querySelector('svg.lucide-database')).not.toBeNull();
     expect(button).toHaveAttribute('title', triggerName);
-    expect(button.getAttribute('title')).toContain(noTrust);
-    expect(button.getAttribute('title')).not.toContain(noIssues);
+    expect(button.getAttribute('title')).not.toMatch(/Trust 없음|No Trust/);
     fireEvent.click(button);
     const dialog = screen.getByRole('dialog');
-    expect(dialog.querySelector('p.text-text-secondary')).toHaveTextContent(expectedNotice);
-    expect(dialog).toHaveTextContent(retainedFooter.source);
-    if ('updated' in retainedFooter) expect(dialog).toHaveTextContent(retainedFooter.updated);
-    if ('coverage' in retainedFooter) expect(dialog).toHaveTextContent(retainedFooter.coverage);
+    expect(dialog.querySelector('p.text-text-secondary')).toBeNull();
+    expect(dialog).not.toHaveTextContent(/Trust 없음|No Trust/);
+    expect(dialog).toHaveTextContent(customDetails.source);
+    if ('updated' in customDetails) expect(dialog).toHaveTextContent(customDetails.updated);
+    if ('coverage' in customDetails) expect(dialog).toHaveTextContent(customDetails.coverage);
+  });
+
+  it.each([
+    ['ko', undefined, '데이터 신뢰', null],
+    ['en', undefined, 'Data trust', null],
+    ['ko', [{ kind: 'collection', state: 'confirmed', reason: 'check_failed' }] as const, '데이터 신뢰 · 데이터 수집 누락', '데이터 수집 누락'],
+    ['en', [{ kind: 'collection', state: 'confirmed', reason: 'check_failed' }] as const, 'Data trust · Collection gap', 'Collection gap'],
+    ['ko', [{ kind: 'coverage', state: 'unknown', reason: 'check_failed' }] as const, '데이터 신뢰 · 일부 항목 미확인', '일부 항목 미확인'],
+    ['en', [{ kind: 'coverage', state: 'unknown', reason: 'check_failed' }] as const, 'Data trust · Some checks unconfirmed', 'Some checks unconfirmed'],
+  ] as const)('%s (assessments=%o): never claims no-Trust for formatted-only details', (lang, assessments, expectedName, expectedStatus) => {
+    const customDetails = { source: 'synthetic-fixture', updated: '2026-11-08 09:00', coverage: '1–2000' };
+    render(<I18nProvider>{lang === 'en' && <English />}<DataTrustIndicatorContent footerDetails={customDetails} trust={null} assessments={assessments ? [...assessments] : undefined} /></I18nProvider>);
+    const button = screen.getByRole('button', { name: expectedName });
+    expect(button).toHaveAttribute('title', expectedName);
+    expect(button.getAttribute('title')).not.toMatch(/Trust 없음|No Trust/);
+    fireEvent.click(button);
+    const dialog = screen.getByRole('dialog');
+    expect(dialog).not.toHaveTextContent(/Trust 없음|No Trust/);
+    if (expectedStatus) expect(dialog.querySelector('p.text-text-secondary')).toHaveTextContent(expectedStatus);
+    expect(dialog).toHaveTextContent('synthetic-fixture');
   });
 
   it('keeps public DataTrustIndicator returning null when trust is null and assessments are empty', () => {
@@ -322,4 +342,68 @@ it('announces one confirmed problem once however many indicators show it (#4036)
   const view = render(<I18nProvider>{indicator}{indicator}{indicator}</I18nProvider>);
   const spoken = [...view.container.querySelectorAll('[aria-live="polite"]')].map(region => region.textContent).filter(Boolean);
   expect(spoken).toEqual(['데이터 신뢰 · 데이터 수집 누락']);
+});
+
+it('keeps a warning silent on a later joiner after the speaker unmounts while a sibling stays, and speaks again once all unmount (#4036)', () => {
+  const assessments = [{ kind: 'collection', state: 'confirmed', statusSource: 'fixture', observedAt: '2026-10-16T09:00:00+09:00' }] as const;
+  const item = (key: string) => <DataTrustIndicator key={key} trust={trust} assessments={[...assessments]} />;
+  const spoken = (container: HTMLElement) => [...container.querySelectorAll('[aria-live="polite"]')].map(n => n.textContent).filter(Boolean);
+
+  const view = render(<I18nProvider>{item('a')}{item('b')}</I18nProvider>);
+  expect(spoken(view.container)).toEqual(['데이터 신뢰 · 데이터 수집 누락']);
+
+  // Speaker ('a') unmounts while sibling ('b') remains mounted, then a new indicator ('c') mounts: still silent.
+  view.rerender(<I18nProvider>{item('b')}</I18nProvider>);
+  expect(spoken(view.container)).toEqual([]);
+  view.rerender(<I18nProvider>{item('b')}{item('c')}</I18nProvider>);
+  expect(spoken(view.container)).toEqual([]);
+
+  // All unmount, then one mounts: speaks once again.
+  view.rerender(<I18nProvider>{null}</I18nProvider>);
+  view.rerender(<I18nProvider>{item('d')}</I18nProvider>);
+  expect(spoken(view.container)).toEqual(['데이터 신뢰 · 데이터 수집 누락']);
+});
+
+it('speaks a warning once inside StrictMode and avoids double announcement on staggered earlier-sibling arrival (#4036)', async () => {
+  const assessments = [{ kind: 'collection', state: 'confirmed', statusSource: 'fixture', observedAt: '2026-10-16T09:00:00+09:00' }] as const;
+  const spoken = (container: HTMLElement) => [...container.querySelectorAll('[aria-live="polite"]')].map(n => n.textContent).filter(Boolean);
+
+  const singleStrict = render(<StrictMode><I18nProvider>
+    <DataTrustIndicator trust={trust} assessments={[...assessments]} />
+  </I18nProvider></StrictMode>);
+  expect(spoken(singleStrict.container)).toEqual(['데이터 신뢰 · 데이터 수집 누락']);
+  singleStrict.unmount();
+
+  const strict = render(<StrictMode><I18nProvider>
+    <DataTrustIndicator trust={trust} assessments={[...assessments]} />
+    <DataTrustIndicator trust={trust} assessments={[...assessments]} />
+  </I18nProvider></StrictMode>);
+  expect(spoken(strict.container)).toEqual(['데이터 신뢰 · 데이터 수집 누락']);
+  strict.unmount();
+
+  function Staggered() {
+    const [earlierWarn, setEarlierWarn] = useState(false);
+    useEffect(() => { setEarlierWarn(true); }, []);
+    return <I18nProvider>
+      <DataTrustIndicator trust={trust} assessments={earlierWarn ? [...assessments] : []} />
+      <DataTrustIndicator trust={trust} assessments={[...assessments]} />
+    </I18nProvider>;
+  }
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  const announcements: string[] = [];
+  const observer = new MutationObserver(() => {
+    for (const region of host.querySelectorAll('[aria-live="polite"]')) {
+      if (region.textContent) announcements.push(region.textContent);
+    }
+  });
+  observer.observe(host, { childList: true, characterData: true, subtree: true });
+  const staggered = render(<Staggered />, { container: host });
+  await Promise.resolve();
+  observer.disconnect();
+  expect(staggered.container.querySelectorAll('button')).toHaveLength(2);
+  expect([...staggered.container.querySelectorAll('[aria-live="polite"]')].map(r => r.textContent)).toEqual(['', '데이터 신뢰 · 데이터 수집 누락']);
+  expect(announcements).toEqual(['데이터 신뢰 · 데이터 수집 누락']);
+  staggered.unmount();
+  host.remove();
 });
