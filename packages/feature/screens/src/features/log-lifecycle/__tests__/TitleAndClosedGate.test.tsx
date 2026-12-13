@@ -145,6 +145,20 @@ describe('ProjectScreen page title across read and recheck states (#4133)', () =
       </MenuQueryHost>,
     );
     expect(screen.getByRole('heading', { level: 1 }).textContent).toBe(expectedLoading);
+
+    // Refreshing a cached empty, mismatched or refused answer must also stay neutral until settled
+    for (const cachedNegative of [
+      read<RoundWorkspace>({ status: 'done', refreshing: true, data: null }),
+      read<RoundWorkspace>({ status: 'done', refreshing: true, data: { ...baseWorkspace, project: { ...baseWorkspace.project, id: OTHER_ID } } }),
+      read<RoundWorkspace>({ status: 'error', denied: true, refreshing: true, data: null }),
+    ]) {
+      view.rerender(
+        <MenuQueryHost navigate={vi.fn()} lang={lang}>
+          <ProjectScreen {...makeProps({ roundWorkspace: cachedNegative })} projectId={PROJECT_ID} />
+        </MenuQueryHost>,
+      );
+      expect(screen.getByRole('heading', { level: 1 }).textContent).toBe(expectedLoading);
+    }
   });
 
   it.each([
@@ -165,15 +179,49 @@ describe('ProjectScreen page title across read and recheck states (#4133)', () =
 
 describe('RoundScreen page title across read and recheck states (#4133)', () => {
   it.each([
-    { lang: 'ko', expectedLoading: '차수', expectedModelOnly: 'ETCH-300 · 차수', expectedFull: 'ETCH-300 · 3차' },
-    { lang: 'en', expectedLoading: 'Round', expectedModelOnly: 'ETCH-300 · Round', expectedFull: 'ETCH-300 · Round 3' },
-  ] as const)('uses a neutral loading title while project access is read or rechecked and drops cached model code ($lang)', ({ lang, expectedLoading, expectedModelOnly, expectedFull }) => {
+    { lang: 'ko', expectedLoading: '차수', expectedFull: 'ETCH-300 · 3차' },
+    { lang: 'en', expectedLoading: 'Round', expectedFull: 'ETCH-300 · Round 3' },
+  ] as const)('uses a neutral loading title while either read is loading or refreshing and drops cached model/round ($lang)', ({ lang, expectedLoading, expectedFull }) => {
     const view = render(
       <MenuQueryHost navigate={vi.fn()} lang={lang}>
         <ProjectScreen
           {...makeProps({
             projectDetail: read({ status: 'loading' }),
             roundDetail: read({ status: 'loading' }),
+            requests: read({ status: 'done', data: { rows: [], total: 0 } }),
+            validationIssues: read({ status: 'done', data: { rows: [] } }),
+          })}
+          projectId={PROJECT_ID}
+          roundId={ROUND_ID}
+        />
+      </MenuQueryHost>,
+    );
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe(expectedLoading);
+
+    // Order A: projectDetail settles first while roundDetail is still loading — stay neutral
+    view.rerender(
+      <MenuQueryHost navigate={vi.fn()} lang={lang}>
+        <ProjectScreen
+          {...makeProps({
+            projectDetail: read({ status: 'done', data: baseProject }),
+            roundDetail: read({ status: 'loading' }),
+            requests: read({ status: 'done', data: { rows: [], total: 0 } }),
+            validationIssues: read({ status: 'done', data: { rows: [] } }),
+          })}
+          projectId={PROJECT_ID}
+          roundId={ROUND_ID}
+        />
+      </MenuQueryHost>,
+    );
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe(expectedLoading);
+
+    // Order B: roundDetail settles first while projectDetail is still loading — stay neutral
+    view.rerender(
+      <MenuQueryHost navigate={vi.fn()} lang={lang}>
+        <ProjectScreen
+          {...makeProps({
+            projectDetail: read({ status: 'loading' }),
+            roundDetail: read({ status: 'done', data: baseRound }),
             requests: read({ status: 'done', data: { rows: [], total: 0 } }),
             validationIssues: read({ status: 'done', data: { rows: [] } }),
           })}
@@ -235,7 +283,7 @@ describe('RoundScreen page title across read and recheck states (#4133)', () => 
     );
     expect(screen.getByRole('heading', { level: 1 }).textContent).toBe(expectedLoading);
 
-    // Project held, round rechecking with stale round data — drops stale round seq
+    // Project held, round rechecking with stale round data — neutral (no model code or round number)
     view.rerender(
       <MenuQueryHost navigate={vi.fn()} lang={lang}>
         <ProjectScreen
@@ -250,7 +298,54 @@ describe('RoundScreen page title across read and recheck states (#4133)', () => 
         />
       </MenuQueryHost>,
     );
-    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe(expectedModelOnly);
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe(expectedLoading);
+
+    // Refreshing cached empty, mismatched or refused projectDetail or roundDetail stays neutral
+    const negativeProjects: ReadState<Project>[] = [
+      read<Project>({ status: 'done', refreshing: true, data: null }),
+      read<Project>({ status: 'done', refreshing: true, data: { ...baseProject, id: OTHER_ID } }),
+      read<Project>({ status: 'error', denied: true, refreshing: true, data: null }),
+    ];
+    for (const projectDetail of negativeProjects) {
+      view.rerender(
+        <MenuQueryHost navigate={vi.fn()} lang={lang}>
+          <ProjectScreen
+            {...makeProps({
+              projectDetail,
+              roundDetail: read({ status: 'done', data: baseRound }),
+              requests: read({ status: 'done', data: { rows: [], total: 0 } }),
+              validationIssues: read({ status: 'done', data: { rows: [] } }),
+            })}
+            projectId={PROJECT_ID}
+            roundId={ROUND_ID}
+          />
+        </MenuQueryHost>,
+      );
+      expect(screen.getByRole('heading', { level: 1 }).textContent).toBe(expectedLoading);
+    }
+
+    const negativeRounds: ReadState<RoundDetail>[] = [
+      read<RoundDetail>({ status: 'done', refreshing: true, data: null }),
+      read<RoundDetail>({ status: 'done', refreshing: true, data: { ...baseRound, id: OTHER_ID } }),
+      read<RoundDetail>({ status: 'error', denied: true, refreshing: true, data: null }),
+    ];
+    for (const roundDetail of negativeRounds) {
+      view.rerender(
+        <MenuQueryHost navigate={vi.fn()} lang={lang}>
+          <ProjectScreen
+            {...makeProps({
+              projectDetail: read({ status: 'done', data: baseProject }),
+              roundDetail,
+              requests: read({ status: 'done', data: { rows: [], total: 0 } }),
+              validationIssues: read({ status: 'done', data: { rows: [] } }),
+            })}
+            projectId={PROJECT_ID}
+            roundId={ROUND_ID}
+          />
+        </MenuQueryHost>,
+      );
+      expect(screen.getByRole('heading', { level: 1 }).textContent).toBe(expectedLoading);
+    }
   });
 
   it.each([
@@ -258,7 +353,10 @@ describe('RoundScreen page title across read and recheck states (#4133)', () => 
     { label: 'refused project read', projectDetail: read({ status: 'error', denied: true }), roundDetail: read({ status: 'done', data: baseRound }), expected: '모델 확인 불가 · 차수' },
     { label: 'failed project read', projectDetail: read({ status: 'error', denied: false }), roundDetail: read({ status: 'done', data: baseRound }), expected: '모델 확인 불가 · 차수' },
     { label: 'answered missing project', projectDetail: read({ status: 'done', data: null }), roundDetail: read({ status: 'done', data: baseRound }), expected: '모델 확인 불가 · 차수' },
-  ])('keeps «모델 확인 불가» on RoundScreen for $label', ({ projectDetail, roundDetail, expected }) => {
+    { label: 'settled missing round with permitted project', projectDetail: read({ status: 'done', data: baseProject }), roundDetail: read({ status: 'done', data: null }), expected: 'ETCH-300 · 차수' },
+    { label: 'settled refused round with permitted project', projectDetail: read({ status: 'done', data: baseProject }), roundDetail: read({ status: 'error', denied: true }), expected: 'ETCH-300 · 차수' },
+    { label: 'settled failed round with permitted project', projectDetail: read({ status: 'done', data: baseProject }), roundDetail: read({ status: 'error', denied: false }), expected: 'ETCH-300 · 차수' },
+  ])('keeps settled title on RoundScreen for $label', ({ projectDetail, roundDetail, expected }) => {
     render(
       <MenuQueryHost navigate={vi.fn()}>
         <ProjectScreen
@@ -276,8 +374,8 @@ describe('RoundScreen page title across read and recheck states (#4133)', () => 
     expect(screen.getByRole('heading', { level: 1 }).textContent).toBe(expected);
   });
 
-  it('uses RoundScreen prop project directly and omits stale round seq while roundDetail is loading', () => {
-    render(
+  it('keeps direct RoundScreen title neutral while roundDetail is loading or refreshing and shows model + seq once settled', () => {
+    const view = render(
       <MenuQueryHost navigate={vi.fn()}>
         <RoundScreen
           {...makeProps({ roundDetail: read({ status: 'loading' }) })}
@@ -286,7 +384,29 @@ describe('RoundScreen page title across read and recheck states (#4133)', () => 
         />
       </MenuQueryHost>,
     );
-    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('ETCH-300 · 차수');
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('차수');
+
+    view.rerender(
+      <MenuQueryHost navigate={vi.fn()}>
+        <RoundScreen
+          {...makeProps({ roundDetail: read({ status: 'done', refreshing: true, data: baseRound }) })}
+          project={baseProject}
+          roundId={ROUND_ID}
+        />
+      </MenuQueryHost>,
+    );
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('차수');
+
+    view.rerender(
+      <MenuQueryHost navigate={vi.fn()}>
+        <RoundScreen
+          {...makeProps({ roundDetail: read({ status: 'done', data: baseRound }) })}
+          project={baseProject}
+          roundId={ROUND_ID}
+        />
+      </MenuQueryHost>,
+    );
+    expect(screen.getByRole('heading', { level: 1 }).textContent).toBe('ETCH-300 · 3차');
   });
 });
 

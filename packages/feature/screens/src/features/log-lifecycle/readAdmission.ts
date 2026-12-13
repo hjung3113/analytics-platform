@@ -22,10 +22,9 @@ export function nextStepDecision(admission: Admission, active = true): NextStepD
   return admission === 'held' ? 'send' : 'wait';
 }
 
-/** True while the read has no settled answer yet (initial load or access recheck), never for an answered loss or settled error. */
+/** True while a read is still in flight (initial load or refresh, even over a cached empty, mismatched or refused answer). */
 export function isReadPending(
   read: Pick<ReadState<unknown>, 'status' | 'refreshing'>,
-  admission: Admission,
 ): boolean {
-  return admission === 'proving' && (read.status === 'loading' || read.refreshing === true);
+  return read.status === 'loading' || read.refreshing === true;
 }

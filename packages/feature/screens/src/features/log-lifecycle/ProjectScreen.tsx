@@ -105,7 +105,7 @@ function ProjectWorkspace(props: WorkspaceProps) {
 
   const kickoffStatus = kickoffAction.pending ? tx(workspaceText.kickoffPending)
     : keepWorkspace && completedKickoff && !completedKickoff.expired ? tx(workspaceText.kickoffSuccess) : '';
-  const title = isReadPending(query, admission)
+  const title = isReadPending(query)
     ? tx(projectText.project)
     : tx(projectText.projectTitle(data?.project.model?.code ?? tx(projectText.unknownModel)));
   return ui.page({

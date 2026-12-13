@@ -224,7 +224,7 @@ function StandaloneRoundFrame(frame: RoundFrameViewProps) {
   </>;
   const confirmedProject = projectAdmission === 'held' ? project : null;
   const confirmedRound = roundAdmission === 'held' ? activeRound : null;
-  const title = isReadPending(props.projectQuery, projectAdmission)
+  const title = isReadPending(props.projectQuery) || isReadPending(round)
     ? tx(requestsText.roundLabel)
     : tx(roundText.roundTitle(confirmedProject?.model?.code ?? tx(projectText.unknownModel), confirmedRound?.seq));
   return props.ui.page({ title, description: view === 'source' && activeRound ? tx(roundText.sourceInfo(activeRound.sampleSet.files.length)) : undefined, crumbs: [{ projectId: props.projectId }], primaryAction: canDecide ? { label: tx(roundText.gateDecision), onSelect: openGate } : undefined, actionReturnFocusRef: returnFocusRef, layout: 'fill', trust: { reasons: [], completedAt: round.completedAt }, children });
