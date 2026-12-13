@@ -36,7 +36,7 @@ import {
   claimUnlinkedAttachment,
   deleteClaimedUnlinkedAttachment,
   markAttachmentBytesErased,
-} from '../../attachments/repo.js';
+} from '../../attachments/index.js';
 
 /** Queue name. Format: `<module>.<action>` per FO ADR-0009. */
 export const ATTACHMENTS_PURGE_QUEUE = 'core.attachments_purge';

@@ -99,9 +99,18 @@ const boundaries: readonly StateWriteBoundary[] = [
         'modules/voc/conversation-service.ts',
       ],
       eraseLinkedAttachment: ['modules/attachments/delete-parent-file.ts'],
-      claimUnlinkedAttachment: ['modules/core/jobs/purge-unlinked-attachments.ts'],
-      deleteClaimedUnlinkedAttachment: ['modules/core/jobs/purge-unlinked-attachments.ts'],
-      markAttachmentBytesErased: ['modules/core/jobs/purge-unlinked-attachments.ts'],
+      claimUnlinkedAttachment: [
+        'modules/attachments/index.ts',
+        'modules/core/jobs/purge-unlinked-attachments.ts',
+      ],
+      deleteClaimedUnlinkedAttachment: [
+        'modules/attachments/index.ts',
+        'modules/core/jobs/purge-unlinked-attachments.ts',
+      ],
+      markAttachmentBytesErased: [
+        'modules/attachments/index.ts',
+        'modules/core/jobs/purge-unlinked-attachments.ts',
+      ],
     },
     writeExceptions: [],
   },

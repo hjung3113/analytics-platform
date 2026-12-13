@@ -29,8 +29,11 @@ export { inspectLogArchive, intakeLogArchive, type LogArchiveIntakeResult } from
 export type { DataFileIntakeResult } from './data-file-intake.js';
 export {
   LinkAttachmentsRejected,
+  claimUnlinkedAttachment,
+  deleteClaimedUnlinkedAttachment,
   linkAttachments,
   linkRejectedFields,
+  markAttachmentBytesErased,
   toAttachmentRefForAudit,
 } from './repo.js';
 export {
