@@ -1,5 +1,5 @@
 import { createRoot } from 'react-dom/client';
-import { Button, DatePicker, FieldList, FieldRow, Input, PanelSectionTitle, StatusBadge, UserChip } from '@ap/ui';
+import { Button, DatePicker, FieldList, FieldRow, Input, PanelSectionTitle, SeverityIndicator, StatusBadge, StatusBadgeFrame, UserChip } from '@ap/ui';
 import '../../style.css';
 
 // An empty inline box exposes the actual first baseline without affecting text wrapping.
@@ -110,6 +110,18 @@ function PanelRows() {
   );
 }
 
+// A badge that leads with a textless indicator, beside a plain value.
+function SeverityRows({ columns }: { columns?: boolean }) {
+  return (
+    <FieldList columns={columns}>
+      <FieldRow label="심각도">
+        <StatusBadgeFrame appearance="severity" indicator={<SeverityIndicator severity="high" decorative />}>높음</StatusBadgeFrame>
+      </FieldRow>
+      <FieldRow label="신뢰도">확인됨</FieldRow>
+    </FieldList>
+  );
+}
+
 // Date fields keep their whole value: these lists start columns later than text lists.
 function DateRows() {
   return (
@@ -154,6 +166,12 @@ createRoot(root).render(
     </section>
     <section aria-label="넓은 패널" className="w-[48rem]">
       <PanelRows />
+    </section>
+    <section aria-label="좁은 심각도" className="w-[19rem]">
+      <SeverityRows />
+    </section>
+    <section aria-label="열 심각도" className="w-[48rem]">
+      <SeverityRows columns />
     </section>
     {[28, 31, 35, 48].map((rem) => (
       <section key={rem} aria-label={`날짜 ${rem}rem`} style={{ width: `${rem}rem` }}>

@@ -319,3 +319,22 @@ test('FieldList columns with date fields never cut a date (#4085)', async ({ pag
   }
   await evidence(page, testInfo, 'field-list-date-columns');
 });
+
+test('a badge that leads with an indicator sits on its label line (#4085)', async ({ page }, testInfo) => {
+  for (const name of ['좁은 심각도', '열 심각도']) {
+    const offset = await page.getByRole('region', { name }).evaluate(el => {
+      // Line centres, because the badge text is one step smaller than the label.
+      const textCentre = (node: Node) => {
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        const box = range.getClientRects()[0]!;
+        return box.top + box.height / 2;
+      };
+      const [label, value] = el.querySelector('dl > div')!.children;
+      const text = Array.from(value!.firstElementChild!.childNodes).find(node => node.textContent === '높음')!;
+      return textCentre(text) - textCentre(label!);
+    });
+    expect(Math.abs(offset), name).toBeLessThanOrEqual(PX_TOLERANCE);
+  }
+  await evidence(page, testInfo, 'severity-badge-line');
+});
