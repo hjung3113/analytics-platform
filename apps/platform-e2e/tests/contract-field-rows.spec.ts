@@ -1,3 +1,4 @@
+import type { Locator } from '@playwright/test';
 import { expect, test } from './origin-guard';
 import { evidence } from './support';
 
@@ -66,7 +67,11 @@ test('FieldRow keeps a one-line value and controls at the row end (#4085)', asyn
 
 test('FieldList columns respond to the list width and preserve full-width rows (#4085)', async ({ page }, testInfo) => {
   const card = page.getByRole('region', { name: '열 배치' });
-  for (const { width, columns } of [{ width: 27, columns: 1 }, { width: 28, columns: 2 }, { width: 52, columns: 3 }]) {
+  // One pixel below each threshold as well as on it.
+  for (const { width, columns } of [
+    { width: 27, columns: 1 }, { width: 28 - 1 / 16, columns: 1 }, { width: 28, columns: 2 },
+    { width: 52 - 1 / 16, columns: 2 }, { width: 52, columns: 3 },
+  ]) {
     const geometry = await card.evaluate((section, width) => {
       const list = section.querySelector('dl')!;
       list.closest<HTMLElement>('.w-full')!.style.width = `${width}rem`;
@@ -86,6 +91,14 @@ test('FieldList columns respond to the list width and preserve full-width rows (
         rows: Array.from(list.children).map(row => {
           const box = row.getBoundingClientRect();
           return { left: box.left, width: box.width, labelTop: row.querySelector('dt')?.getBoundingClientRect().top };
+        }),
+        // Where the value is drawn, which can differ from where its stretched track starts.
+        drawnOffsets: [0, 1, 2, 3, 4, 5, 6, 9].map(index => {
+          const value = list.children[index]!.querySelector('dd')!;
+          const range = document.createRange();
+          range.selectNodeContents(value);
+          const drawn = value.firstElementChild?.getBoundingClientRect() ?? range.getClientRects()[0]!;
+          return Math.abs(drawn.left - value.getBoundingClientRect().left);
         }),
         entryGap: entry!.lastElementChild!.getBoundingClientRect().left - entry!.firstElementChild!.getBoundingClientRect().right,
         entryRightOffset: entryBox.right - parseFloat(getComputedStyle(entry!).paddingRight) - entry!.lastElementChild!.getBoundingClientRect().right,
@@ -111,6 +124,7 @@ test('FieldList columns respond to the list width and preserve full-width rows (
         expect(Math.max(...labelTops) - Math.min(...labelTops), 'labels align across columns').toBeLessThanOrEqual(PX_TOLERANCE);
       }
       expect(geometry.entryGap, 'label and value sit together').toBeLessThanOrEqual(geometry.rem);
+      expect(Math.max(...geometry.drawnOffsets), `${width}rem values are drawn at their track start`).toBeLessThanOrEqual(PX_TOLERANCE);
       expect(geometry.longLabelWidth, 'label track cap').toBeLessThanOrEqual(7 * geometry.rem + PX_TOLERANCE);
       expect(geometry.longLabelHeight, 'long label wraps').toBeGreaterThan(geometry.longLabelLineHeight);
       expect(geometry.firstLineOffset, 'long label and value share a first line').toBeLessThanOrEqual(PX_TOLERANCE);
@@ -129,7 +143,7 @@ test('a wide FieldRow shares the first column value edge (#4085)', async ({ page
     return {
       first: values[0]!.getBoundingClientRect().left,
       description: values[6]!.getBoundingClientRect().left,
-      owner: values[8]!.getBoundingClientRect().left,
+      owner: values[9]!.getBoundingClientRect().left,
     };
   });
   expect(Math.abs(description - first), 'description aligns with the first column value').toBeLessThanOrEqual(PX_TOLERANCE);
@@ -207,4 +221,39 @@ test('FieldRow aligns stacked short lines at the row end or column start (#4085)
   });
   expect(foldedLineOffsets.length).toBeGreaterThan(1);
   expect(Math.max(...foldedLineOffsets), 'wrapped stack item starts at the left').toBeLessThanOrEqual(PX_TOLERANCE);
+});
+
+test('FieldRow keeps both lines of a UserChip on one edge (#4085)', async ({ page }) => {
+  const single = page.getByRole('region', { name: '기본 사용자' });
+  const columns = page.getByRole('region', { name: '열 사용자' });
+  const edges = (name: Locator) => name.evaluate(el => {
+    const lines = (node: Element) => {
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      return Array.from(range.getClientRects());
+    };
+    const value = el.closest('dd')!;
+    const row = value.parentElement!;
+    const sub = el.nextElementSibling!;
+    return {
+      rowEnd: row.getBoundingClientRect().right - parseFloat(getComputedStyle(row).paddingRight),
+      name: lines(el)[0]!,
+      sub: lines(sub).map(line => ({ left: line.left, right: line.right })),
+      subStart: sub.getBoundingClientRect().left,
+    };
+  });
+
+  const short = await edges(single.getByText('김지민'));
+  expect(short.sub).toHaveLength(1);
+  expect(Math.abs(short.name.right - short.rowEnd), 'short name at the row end').toBeLessThanOrEqual(PX_TOLERANCE);
+  expect(Math.abs(short.sub[0]!.right - short.rowEnd), 'short second line at the row end').toBeLessThanOrEqual(PX_TOLERANCE);
+
+  const long = await edges(single.getByText('이수현'));
+  expect(long.sub.length).toBeGreaterThan(1);
+  expect(Math.abs(long.name.right - long.rowEnd), 'name stays at the row end over a wrapped line').toBeLessThanOrEqual(PX_TOLERANCE);
+  expect(Math.max(...long.sub.map(line => Math.abs(line.left - long.subStart))), 'wrapped second line starts at the left')
+    .toBeLessThanOrEqual(PX_TOLERANCE);
+
+  const inColumn = await edges(columns.getByText('김지민'));
+  expect(Math.abs(inColumn.name.left - inColumn.sub[0]!.left), 'both lines share the column start').toBeLessThanOrEqual(PX_TOLERANCE);
 });

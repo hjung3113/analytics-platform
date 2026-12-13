@@ -90,6 +90,8 @@ export function FieldRow({
           'min-w-0 break-keep wrap-anywhere text-left',
           // Short stack items hug the row end. Items that wrap fill the available width and keep their left alignment.
           '[&>:is(div,span).flex-col>*,&>:is(ul,ol)>li,&>div:has(+div),&>div+div]:[margin-inline-start:var(--field-stack-margin,auto)]',
+          // A shared piece that nests its stack deeper marks it with data-field-stack.
+          '[&_[data-field-stack]>*]:[margin-inline-start:var(--field-stack-margin,auto)]',
           '[&>:is(ul,ol)>li,&>div:has(+div),&>div+div]:w-fit',
         ] : 'text-right',
         mono && 't-mono',

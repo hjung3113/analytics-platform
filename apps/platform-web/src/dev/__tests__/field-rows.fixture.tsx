@@ -1,5 +1,5 @@
 import { createRoot } from 'react-dom/client';
-import { Button, FieldList, FieldRow, Input, StatusBadge } from '@ap/ui';
+import { Button, FieldList, FieldRow, Input, StatusBadge, UserChip } from '@ap/ui';
 import '../../style.css';
 
 // An empty inline box exposes the actual first baseline without affecting text wrapping.
@@ -38,7 +38,7 @@ function ColumnRows({ columns }: { columns?: boolean }) {
       <FieldRow label="식별자">GRANT-4085</FieldRow>
       <FieldRow label="설명" wide>승인 이력과 권한 범위를 확인할 수 있습니다.</FieldRow>
       <FieldRow label="별도 배치" layout="default">명시한 기본 배치</FieldRow>
-      <div>목록 전체 공통 안내</div>
+      <div><dt className="text-text-muted">목록 안내</dt><dd>목록 전체 공통 안내</dd></div>
       <FieldRow label="소유 조직">운영팀</FieldRow>
     </FieldList>
   );
@@ -82,6 +82,20 @@ function StackedRows({ columns }: { columns?: boolean }) {
   );
 }
 
+// The chip nests its name and second line one level below the value.
+function ChipRows({ columns }: { columns?: boolean }) {
+  return (
+    <FieldList columns={columns}>
+      <FieldRow label="본인 승인">
+        <UserChip user={{ display_name: '김지민' }} sub="jimin.kim@example.test" />
+      </FieldRow>
+      <FieldRow label="검토자">
+        <UserChip user={{ display_name: '이수현' }} sub={`${'reviewer.'.repeat(6)}@example.test`} />
+      </FieldRow>
+    </FieldList>
+  );
+}
+
 const root = document.getElementById('fixture');
 if (!root) throw new Error('Field rows fixture requires a mount point.');
 
@@ -103,6 +117,12 @@ createRoot(root).render(
     </section>
     <section aria-label="열 값 묶음" className="w-[58rem]">
       <StackedRows columns />
+    </section>
+    <section aria-label="기본 사용자" className="w-[19rem]">
+      <ChipRows />
+    </section>
+    <section aria-label="열 사용자" className="w-[58rem]">
+      <ChipRows columns />
     </section>
   </main>,
 );
