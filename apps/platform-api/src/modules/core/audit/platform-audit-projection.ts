@@ -74,6 +74,47 @@ const nameKindByField = new Map<string, NameKind>([
   ['owner_team_id', 'team'],
 ]);
 
+function loginId(email: string): string {
+  return email.split('@', 1)[0] ?? email;
+}
+
+async function settingsActorLabels(tx: Tx, workspaceId: string, ids: Set<string>) {
+  const labels = new Map<string, string>();
+  if (ids.size === 0) return labels;
+  const referenced = await tx
+    .select({ id: actors.id, name: actors.displayName, email: actors.email })
+    .from(actors)
+    .where(and(eq(actors.workspaceId, workspaceId), inArray(actors.id, [...ids])));
+  if (referenced.length === 0) return labels;
+  const names = [...new Set(referenced.map((actor) => actor.name))];
+  const peers = await tx
+    .select({ id: actors.id, name: actors.displayName, email: actors.email })
+    .from(actors)
+    .where(and(
+      eq(actors.workspaceId, workspaceId),
+      eq(actors.actorType, 'internal_member'),
+      inArray(actors.displayName, names),
+    ));
+  const peersByName = new Map<string, typeof peers>();
+  for (const peer of peers) {
+    const group = peersByName.get(peer.name);
+    if (group) group.push(peer);
+    else peersByName.set(peer.name, [peer]);
+  }
+  for (const actor of referenced) {
+    const others = peersByName.get(actor.name)?.filter((peer) => peer.id !== actor.id) ?? [];
+    if (others.length === 0) {
+      labels.set(actor.id, actor.name);
+      continue;
+    }
+    const login = loginId(actor.email);
+    const foldedLogin = login.toLowerCase();
+    const needsFullEmail = others.some((peer) => loginId(peer.email).toLowerCase() === foldedLogin);
+    labels.set(actor.id, `${actor.name} · ${needsFullEmail ? actor.email : login}`);
+  }
+  return labels;
+}
+
 async function labelSettingsChanges(tx: Tx, workspaceId: string, rows: PlatformAuditRow[]) {
   const ids = { actor: new Set<string>(), team: new Set<string>() };
   for (const row of rows) {
@@ -89,17 +130,12 @@ async function labelSettingsChanges(tx: Tx, workspaceId: string, rows: PlatformA
   }
   if (ids.actor.size === 0 && ids.team.size === 0) return;
 
-  const found = await tx
-    .select({ id: actors.id, name: actors.displayName, kind: sql<NameKind>`'actor'` })
-    .from(actors)
-    .where(and(eq(actors.workspaceId, workspaceId), inArray(actors.id, [...ids.actor])))
-    .unionAll(
-      tx.select({ id: teams.id, name: teams.name, kind: sql<NameKind>`'team'` })
-        .from(teams)
-        .where(and(eq(teams.workspaceId, workspaceId), inArray(teams.id, [...ids.team]))),
-    );
-  const names = { actor: new Map<string, string>(), team: new Map<string, string>() };
-  for (const { id, name, kind } of found) names[kind].set(id, name);
+  const actorLabels = await settingsActorLabels(tx, workspaceId, ids.actor);
+  const foundTeams = ids.team.size === 0 ? [] : await tx
+    .select({ id: teams.id, name: teams.name })
+    .from(teams)
+    .where(and(eq(teams.workspaceId, workspaceId), inArray(teams.id, [...ids.team])));
+  const names = { actor: actorLabels, team: new Map(foundTeams.map(({ id, name }) => [id, name])) };
 
   for (const row of rows) {
     const changes = row.changes;
@@ -109,7 +145,7 @@ async function labelSettingsChanges(tx: Tx, workspaceId: string, rows: PlatformA
       if (!kind) continue;
       const beforeName = before === null ? undefined : names[kind].get(before.toLowerCase());
       const afterName = after === null ? undefined : names[kind].get(after.toLowerCase());
-      if (before !== null && after !== null && beforeName !== undefined && beforeName === afterName) {
+      if (kind === 'team' && before !== null && after !== null && beforeName !== undefined && beforeName === afterName) {
         const idPrefixLength = 8;
         changes[field] = [
           `${beforeName} · ${before.slice(0, idPrefixLength)}`,
