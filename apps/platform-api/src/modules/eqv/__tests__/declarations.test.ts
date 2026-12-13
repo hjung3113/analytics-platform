@@ -67,7 +67,7 @@ describe('eqv declarations (#1645)', () => {
     expect(byId.get('eqv.saveAliasRules')).toMatchObject({ menuId: EQV_ONBOARDING_MENU_ID, concurrency: 'version', permission: 'eqv-studio:rules-edit' });
     expect(byId.get('eqv.saveTypeDictionary')).toMatchObject({ menuId: EQV_ONBOARDING_MENU_ID, concurrency: 'version', permission: 'eqv-studio:rules-edit' });
     expect(byId.get('eqv.publishMapping')).toMatchObject({ menuId: EQV_ONBOARDING_MENU_ID, concurrency: 'version', permission: 'eqv-studio:mapping-publish' });
-    for (const id of ['eqv.importSampleWindow', 'eqv.replaceSampleWindow', 'eqv.retireSampleWindow', 'eqv.registerEquipment']) {
+    for (const id of ['eqv.importSampleWindow', 'eqv.replaceSampleWindow', 'eqv.retireSampleWindow', 'eqv.registerEquipment'] as const) {
       expect(byId.get(id), id).toMatchObject({ menuId: EQV_ONBOARDING_MENU_ID, concurrency: 'none', permission: 'eqv-studio:window-import', requiresScope: false });
     }
     expect(byId.get('eqv.publishMapping')?.inputKeys).toEqual(['equipmentId', 'layoutId', 'layoutRevision', 'windowHash', 'effectiveFrom', 'expectedMappingHash']);

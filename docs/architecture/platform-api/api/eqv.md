@@ -14,6 +14,8 @@ Menu `eqv-studio` unless noted. Reads that find nothing by id answer `empty`; a 
 
 Each typed `eqv` read declares its phantom wire input type, allowed param keys and existing hand parser together (`modules/eqv/domain/read-params.ts`). The API typecheck compares each typed read's inferred response and input contract against `menus/tools/topview-studio/src/endpoints.ts` and `menus/tools/topview/src/endpoints.ts` (`ClosedWire`), and `eqv-read-menu-drift.test.ts` checks the registered read inventory, allowed keys and input judgment without a DB.
 
+The ten `eqv` actions keep their receipt data inferred from the write or projection. The plain action input types and the dispatch allow-lists share their keys through `modules/eqv/domain/action-input.ts`. The API typecheck compares receipts, input types, and required and allowed keys against the Studio action specs. `eqv-action-menu-drift.test.ts` also checks the registered action inventory and the existing hand validators without a DB.
+
 | Endpoint | Params | Data |
 | --- | --- | --- |
 | `eqv.layouts` | — | `{ rows: { id, layoutId, version, updatedAt }[] }` |

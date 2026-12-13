@@ -8,12 +8,12 @@
 // a `conflict`. A per-layout advisory lock taken in `currentVersion` makes a creation race a conflict for the loser.
 import { layoutRevision, promoteLayout, validateLayout } from '@eqv/core';
 
-import type { Tx } from '../../db/tx.js';
 import { replayRevisionKey } from './replay-revision-key.js';
 import { replayField, replayTargetsOf } from '../menu-dispatch/replay-targets.js';
-import { type FieldError, type MenuActionDeclaration, MenuActionForbiddenError, MenuActionInvalidError } from '../menu-dispatch/types.js';
+import { type FieldError, type MenuActionDeclaration, markTypedHandler, MenuActionForbiddenError, MenuActionInvalidError } from '../menu-dispatch/types.js';
 import { type EqvDeps, eqvAuthorize } from './authorize.js';
 import { recordDraft, recordRevisionPublished, recordTemplatePromoted } from './audit.js';
+import { actionInput, type PromoteTemplateWire, type PublishRevisionWire, type RawActionInput, type SaveDraftWire } from './domain/action-input.js';
 import { checkEquipmentLayout, isBundledTemplateId, isLayoutId, nameProblem, REVISION_PATTERN } from './domain/layout-checks.js';
 import { EQV_EDIT_CAPABILITY, EQV_EDIT_PERMISSION, EQV_PUBLISH_CAPABILITY, EQV_PUBLISH_PERMISSION, EQV_STUDIO_MENU_ID } from './menu.js';
 import * as write from './repositories/eqv-write.js';
@@ -22,12 +22,12 @@ import { lockKey } from './repositories/eqv-write.js';
 const invalid = (...errors: FieldError[]) => new MenuActionInvalidError(errors);
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 
-export function eqvActions(deps: EqvDeps): MenuActionDeclaration[] {
+export function eqvActions(deps: EqvDeps) {
   const edit = eqvAuthorize(deps, EQV_EDIT_CAPABILITY);
   const publish = eqvAuthorize(deps, EQV_PUBLISH_CAPABILITY);
   const S = EQV_STUDIO_MENU_ID;
 
-  const saveDraft: MenuActionDeclaration = {
+  const saveDraft = markTypedHandler({
     receiptPaths: { targets: ['id', 'layoutId'], fixed: ['version'] },
     replayTargets: (input, receipt) => replayTargetsOf(
       ['eqv.draft', input.layoutId],
@@ -35,16 +35,16 @@ export function eqvActions(deps: EqvDeps): MenuActionDeclaration[] {
       ['eqv.draft', replayField(receipt, 'layoutId')],
     ),
     spec: {
-      id: 'eqv.saveDraft',
+      id: 'eqv.saveDraft' as const,
       menuId: S,
-      inputKeys: ['layoutId', 'document'],
+      ...actionInput<SaveDraftWire>()(['layoutId', 'document']),
       permission: EQV_EDIT_PERMISSION,
       requiresScope: false,
       concurrency: 'version',
       invalidates: ['eqv.layouts', 'eqv.layoutDraft'],
     },
     authorize: (actor, tx) => edit(actor, tx),
-    validate(input) {
+    validate(input: RawActionInput<SaveDraftWire>) {
       if (!isLayoutId(input.layoutId)) return [{ path: ['layoutId'], code: 'invalid' }];
       if (!isObject(input.document)) return [{ path: ['document'], code: 'invalid' }];
       const checked = checkEquipmentLayout(input.layoutId, input.document);
@@ -70,9 +70,9 @@ export function eqvActions(deps: EqvDeps): MenuActionDeclaration[] {
       await recordDraft({ tx, actor, type: 'saved', subjectId: row.id, layoutId, version: row.version, summary: `Layout ${layoutId} draft saved` });
       return { data: { id: row.id, layoutId, version: String(row.version) }, version: String(row.version) };
     },
-  };
+  } satisfies MenuActionDeclaration);
 
-  const publishRevision: MenuActionDeclaration = {
+  const publishRevision = markTypedHandler({
     receiptPaths: { targets: ['id', 'layoutId'], fixed: ['revision'] },
     replayTargets: (input, receipt) => replayTargetsOf(
       ['eqv.draft', input.layoutId],
@@ -80,16 +80,16 @@ export function eqvActions(deps: EqvDeps): MenuActionDeclaration[] {
       ['eqv.revisionRow', replayField(receipt, 'id')],
     ),
     spec: {
-      id: 'eqv.publishRevision',
+      id: 'eqv.publishRevision' as const,
       menuId: S,
-      inputKeys: ['layoutId'],
+      ...actionInput<PublishRevisionWire>()(['layoutId']),
       permission: EQV_PUBLISH_PERMISSION,
       requiresScope: false,
       concurrency: 'version',
       invalidates: ['eqv.layoutRevisions', 'eqv.layoutRevision'],
     },
     authorize: (actor, tx) => publish(actor, tx),
-    validate: (input) => (isLayoutId(input.layoutId) ? [] : [{ path: ['layoutId'], code: 'invalid' }]),
+    validate: (input: RawActionInput<PublishRevisionWire>) => (isLayoutId(input.layoutId) ? [] : [{ path: ['layoutId'], code: 'invalid' }]),
     // The version the author saw is the draft's: only that draft is published. No draft → null → not_found.
     async currentVersion(tx, actor, input) {
       const row = await write.lockedDraft(tx, actor.workspace_id, String(input.layoutId));
@@ -113,9 +113,9 @@ export function eqvActions(deps: EqvDeps): MenuActionDeclaration[] {
       });
       return { data: { id: row.id, layoutId, revision, created: true }, version };
     },
-  };
+  } satisfies MenuActionDeclaration);
 
-  const promoteTemplate: MenuActionDeclaration = {
+  const promoteTemplate = markTypedHandler({
     receiptPaths: { targets: ['id', 'templateId'] },
     replayTargets: (input, receipt) => replayTargetsOf(
       ['eqv.revision', replayRevisionKey(input.layoutId, input.revision)],
@@ -124,16 +124,16 @@ export function eqvActions(deps: EqvDeps): MenuActionDeclaration[] {
       ['eqv.template', replayField(receipt, 'templateId')],
     ),
     spec: {
-      id: 'eqv.promoteTemplate',
+      id: 'eqv.promoteTemplate' as const,
       menuId: S,
-      inputKeys: ['layoutId', 'revision', 'templateId', 'name'],
+      ...actionInput<PromoteTemplateWire>()(['layoutId', 'revision', 'templateId', 'name']),
       permission: EQV_PUBLISH_PERMISSION,
       requiresScope: false,
       concurrency: 'none',
       invalidates: ['eqv.templates', 'eqv.template'],
     },
     authorize: (actor, tx) => publish(actor, tx),
-    validate(input) {
+    validate(input: RawActionInput<PromoteTemplateWire>) {
       const errors: FieldError[] = [];
       if (!isLayoutId(input.layoutId)) errors.push({ path: ['layoutId'], code: 'invalid' });
       if (typeof input.revision !== 'string' || !REVISION_PATTERN.test(input.revision)) errors.push({ path: ['revision'], code: 'invalid' });
@@ -143,7 +143,7 @@ export function eqvActions(deps: EqvDeps): MenuActionDeclaration[] {
       if (name) errors.push(name);
       return errors;
     },
-    async handle(tx: Tx, actor, input) {
+    async handle(tx, actor, input) {
       const layoutId = String(input.layoutId);
       const revision = String(input.revision);
       const templateId = String(input.templateId);
@@ -176,7 +176,7 @@ export function eqvActions(deps: EqvDeps): MenuActionDeclaration[] {
       await recordTemplatePromoted({ tx, actor, subjectId: row.id, templateId, layoutId, revision, summary: `Template ${templateId} promoted` });
       return { data: { id: row.id, templateId }, version: null };
     },
-  };
+  } satisfies MenuActionDeclaration);
 
-  return [saveDraft, publishRevision, promoteTemplate];
+  return [saveDraft, publishRevision, promoteTemplate] as const;
 }

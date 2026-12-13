@@ -178,7 +178,7 @@ export const saveAliasRules = defineAction<SaveScopedInput, SaveScopedResult>({
   id: 'eqv.saveAliasRules', menuId: EQV_ONBOARDING_MENU_ID, inputKeys: { ...SCOPE_KEYS, document: true }, permission: RULES_EDIT_PERMISSION,
   requiresScope: false, concurrency: 'version', invalidates: [aliasRulesEndpoint, fleetEndpoint],
 });
-export const saveTypeDictionary = defineAction<Omit<SaveScopedInput, 'equipmentId'>, SaveScopedResult>({
+export const saveTypeDictionary = defineAction<DictionaryScopeParams & { document: JsonDocument }, SaveScopedResult>({
   id: 'eqv.saveTypeDictionary', menuId: EQV_ONBOARDING_MENU_ID, inputKeys: { level: true, vendorId: true, modelId: true, document: true }, permission: RULES_EDIT_PERMISSION,
   requiresScope: false, concurrency: 'version', invalidates: [typeDictionaryEndpoint, fleetEndpoint],
 });

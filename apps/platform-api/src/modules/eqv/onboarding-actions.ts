@@ -13,9 +13,10 @@ import { type AliasRulesFile, latestBinding, layoutRevision, publishMapping, val
 import type { Tx } from '../../db/tx.js';
 import { replayRevisionKey } from './replay-revision-key.js';
 import { replayField, replayTargetsOf } from '../menu-dispatch/replay-targets.js';
-import { type FieldError, type MenuActionDeclaration, MenuActionForbiddenError, MenuActionInvalidError } from '../menu-dispatch/types.js';
+import { type FieldError, type MenuActionDeclaration, markTypedHandler, MenuActionForbiddenError, MenuActionInvalidError } from '../menu-dispatch/types.js';
 import { type EqvDeps, eqvAuthorize } from './authorize.js';
 import { recordAliasRules, recordMappingPublished, recordTypeDictionary } from './audit.js';
+import { actionInput, type PublishMappingWire, type RawActionInput, type SaveAliasRulesWire, type SaveTypeDictionaryWire } from './domain/action-input.js';
 import { checkEquipmentLayout, isLayoutId, REVISION_PATTERN } from './domain/layout-checks.js';
 import {
   checkAliasRules,
@@ -46,11 +47,12 @@ import { getWindowRow } from './repositories/window-read.js';
 
 const invalid = (...errors: FieldError[]) => new MenuActionInvalidError(errors);
 
-export function onboardingActions(deps: EqvDeps & { knowledgeLookup: ModelLookup }): MenuActionDeclaration[] {
+export function onboardingActions(deps: EqvDeps & { knowledgeLookup: ModelLookup }) {
   const rulesEdit = eqvAuthorize(deps, EQV_RULES_EDIT_CAPABILITY);
   const globalEdit = eqvAuthorize(deps, EQV_DICTIONARY_GLOBAL_EDIT_CAPABILITY);
   const mappingPublish = eqvAuthorize(deps, EQV_MAPPING_PUBLISH_CAPABILITY);
   const O = EQV_ONBOARDING_MENU_ID;
+  const scopedSpec = { menuId: O, permission: EQV_RULES_EDIT_PERMISSION, requiresScope: false, concurrency: 'version' } as const;
 
   /** The capability a request needs by its level; an unreadable level needs `eqv.rules.edit` (validate refuses it right after). */
   const canWrite = (actor: Parameters<typeof rulesEdit>[0], tx: Tx | undefined, input: Record<string, unknown>) =>
@@ -58,13 +60,10 @@ export function onboardingActions(deps: EqvDeps & { knowledgeLookup: ModelLookup
 
   /** The two scoped saves differ only in their table, verdict, audit row and allowed levels. */
   function scopedSave(cfg: {
-    id: 'eqv.saveAliasRules' | 'eqv.saveTypeDictionary';
     kind: 'alias_rules' | 'type_dictionary';
     allowEquipment: boolean;
     check: (scope: MappingScopeRef, document: unknown) => { ok: true; file: unknown } | { ok: false; errors: FieldError[] };
-    inputKeys: readonly string[];
-    invalidates: readonly string[];
-  }): MenuActionDeclaration {
+  }) {
     const rowOf = (tx: Tx, ws: string, scope: MappingScopeRef) =>
       cfg.kind === 'alias_rules' ? read.getAliasRulesRow(tx, ws, scope) : read.getTypeDictionaryRow(tx, ws, scope);
     return {
@@ -75,10 +74,9 @@ export function onboardingActions(deps: EqvDeps & { knowledgeLookup: ModelLookup
         ['eqv.equipment', input.equipmentId],
         [`eqv.${cfg.kind}`, replayField(receipt, 'id')],
       ),
-      spec: { id: cfg.id, menuId: O, inputKeys: cfg.inputKeys, permission: EQV_RULES_EDIT_PERMISSION, requiresScope: false, concurrency: 'version', invalidates: cfg.invalidates },
       authorize: (actor, tx, input) => canWrite(actor, tx, input ?? {}),
       // A replay shows the stored answer only where a fresh call would still address the scope (a hidden Hub model or a missing equipment is "not there").
-      validate(input) {
+      validate(input: RawActionInput<SaveAliasRulesWire>) {
         const parsed = parseScope(input, cfg.allowEquipment);
         if (!parsed.ok) return parsed.errors;
         if (!isObject(input.document)) return [{ path: ['document'], code: 'invalid' }];
@@ -114,7 +112,7 @@ export function onboardingActions(deps: EqvDeps & { knowledgeLookup: ModelLookup
         const existing = await rowOf(tx, actor.workspace_id, scope);
         const record = cfg.kind === 'alias_rules' ? recordAliasRules : recordTypeDictionary;
         const label = cfg.kind === 'alias_rules' ? 'Alias rules' : 'Type Dictionary';
-        let row: { id: string; version: number };
+        let row;
         if (!existing) {
           const values = { workspaceId: actor.workspace_id, scope, document, actorId: actor.actor_id };
           row = cfg.kind === 'alias_rules' ? await write.insertAliasRules(tx, values) : await write.insertTypeDictionary(tx, values);
@@ -126,27 +124,29 @@ export function onboardingActions(deps: EqvDeps & { knowledgeLookup: ModelLookup
         }
         return { data: { id: row.id, version: String(row.version) }, version: String(row.version) };
       },
-    };
+    } satisfies Omit<MenuActionDeclaration, 'spec'>;
   }
 
-  const saveAliasRules = scopedSave({
-    id: 'eqv.saveAliasRules',
-    kind: 'alias_rules',
-    allowEquipment: true,
-    check: checkAliasRules,
-    inputKeys: ['level', 'vendorId', 'modelId', 'equipmentId', 'document'],
-    invalidates: ['eqv.aliasRules', 'eqv.fleet'],
-  });
-  const saveTypeDictionary = scopedSave({
-    id: 'eqv.saveTypeDictionary',
-    kind: 'type_dictionary',
-    allowEquipment: false,
-    check: checkTypeDictionary,
-    inputKeys: ['level', 'vendorId', 'modelId', 'document'],
-    invalidates: ['eqv.typeDictionary', 'eqv.fleet'],
-  });
+  const saveAliasRules = markTypedHandler({
+    spec: {
+      ...scopedSpec,
+      id: 'eqv.saveAliasRules' as const,
+      ...actionInput<SaveAliasRulesWire>()(['level', 'vendorId', 'modelId', 'equipmentId', 'document']),
+      invalidates: ['eqv.aliasRules', 'eqv.fleet'],
+    },
+    ...scopedSave({ kind: 'alias_rules', allowEquipment: true, check: checkAliasRules }),
+  } satisfies MenuActionDeclaration);
+  const saveTypeDictionary = markTypedHandler({
+    spec: {
+      ...scopedSpec,
+      id: 'eqv.saveTypeDictionary' as const,
+      ...actionInput<SaveTypeDictionaryWire>()(['level', 'vendorId', 'modelId', 'document']),
+      invalidates: ['eqv.typeDictionary', 'eqv.fleet'],
+    },
+    ...scopedSave({ kind: 'type_dictionary', allowEquipment: false, check: checkTypeDictionary }),
+  } satisfies MenuActionDeclaration);
 
-  const publish: MenuActionDeclaration = {
+  const publish = markTypedHandler({
     receiptPaths: { targets: ['bindingId'], fixed: ['mappingHash', 'version'] },
     replayTargets: (input, receipt) => replayTargetsOf(
       ['eqv.equipment', input.equipmentId],
@@ -154,9 +154,9 @@ export function onboardingActions(deps: EqvDeps & { knowledgeLookup: ModelLookup
       ['eqv.binding', replayField(receipt, 'bindingId')],
     ),
     spec: {
-      id: 'eqv.publishMapping',
+      id: 'eqv.publishMapping' as const,
       menuId: O,
-      inputKeys: ['equipmentId', 'layoutId', 'layoutRevision', 'windowHash', 'effectiveFrom', 'expectedMappingHash'],
+      ...actionInput<PublishMappingWire>()(['equipmentId', 'layoutId', 'layoutRevision', 'windowHash', 'effectiveFrom', 'expectedMappingHash']),
       permission: EQV_MAPPING_PUBLISH_PERMISSION,
       requiresScope: false,
       concurrency: 'version',
@@ -164,7 +164,7 @@ export function onboardingActions(deps: EqvDeps & { knowledgeLookup: ModelLookup
       invalidates: ['eqv.mappingVersions', 'eqv.bindings', 'eqv.fleet', 'eqv.sampleWindows'],
     },
     authorize: (actor, tx) => mappingPublish(actor, tx),
-    validate(input) {
+    validate(input: RawActionInput<PublishMappingWire>) {
       const errors: FieldError[] = [];
       if (!isEquipmentId(input.equipmentId)) errors.push({ path: ['equipmentId'], code: 'invalid' });
       if (!isLayoutId(input.layoutId)) errors.push({ path: ['layoutId'], code: 'invalid' });
@@ -271,7 +271,7 @@ export function onboardingActions(deps: EqvDeps & { knowledgeLookup: ModelLookup
       });
       return { data: { mappingHash: mapping.hash, bindingId: binding.id, version: String(after.length) }, version: String(after.length) };
     },
-  };
+  } satisfies MenuActionDeclaration);
 
-  return [saveAliasRules, saveTypeDictionary, publish];
+  return [saveAliasRules, saveTypeDictionary, publish] as const;
 }

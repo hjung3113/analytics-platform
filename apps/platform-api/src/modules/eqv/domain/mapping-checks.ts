@@ -24,6 +24,7 @@ export const EQUIPMENT_ID_MAX = 10;
 export const EQUIPMENT_ID_PATTERN = /^[A-Za-z0-9]{1,10}$/;
 
 export type ScopeLevel = 'global' | 'maker' | 'model' | 'equipment';
+export type ScopeWire = { level: ScopeLevel; vendorId?: string; modelId?: string; equipmentId?: string };
 export type MappingScopeRef =
   | { level: 'global' }
   | { level: 'maker'; vendorId: string }
@@ -40,7 +41,7 @@ export type ParsedScope = { ok: true; scope: MappingScopeRef } | { ok: false; er
  * Reads `{ level, vendorId?, modelId?, equipmentId? }` strictly: exactly the ids the level needs are present (a surplus id is refused, not
  * ignored, so a client cannot address one scope and be answered for another).
  */
-export function parseScope(input: Record<string, unknown>, allowEquipment: boolean): ParsedScope {
+export function parseScope(input: Partial<Record<keyof ScopeWire, unknown>>, allowEquipment: boolean): ParsedScope {
   const level = input.level;
   const needs: Record<ScopeLevel, readonly ('vendorId' | 'modelId' | 'equipmentId')[]> = {
     global: [],
