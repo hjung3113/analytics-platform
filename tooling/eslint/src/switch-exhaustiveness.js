@@ -15,7 +15,7 @@ const lintSwitches = Symbol('lintSwitches');
 
 for (const [file, { switches }] of Object.entries(switchExhaustivenessExceptions)) {
   // A deleted or renamed file cannot report its stale entry from a rule listener.
-  if (!existsSync(resolve(repoRoot, file)) || switches.length === 0) {
+  if (!existsSync(resolve(repoRoot, file)) || Object.keys(switches).length === 0) {
     throw new Error(`Stale switch exception for ${file}: the path is missing or has no listed switches.`);
   }
 }
@@ -44,6 +44,24 @@ const switchParser = {
   },
 };
 
+function switchSite(sourceCode, node) {
+  const declarations = sourceCode.getAncestors(node)
+    .filter(ancestor => ancestor.type === 'FunctionDeclaration' && ancestor.id)
+    .map(ancestor => ancestor.id.name);
+  const expression = sourceCode.getTokens(node.discriminant).map(token => {
+    if (token.type !== 'String') return token.value;
+    const literal = sourceCode.getNodeByRangeIndex(token.range[0]);
+    return literal?.type === 'Literal' ? JSON.stringify(literal.value) : token.value;
+  }).join(' ');
+  return `${declarations.join('/')}: ${expression}`;
+}
+
+function missingMembers(problem) {
+  // The pinned upstream rule joins its TypeScript type displays with " | ".
+  // A quoted string member can itself contain that separator.
+  return problem.data.missingBranches.match(/(?:"(?:\\.|[^"\\])*"|[^"|])+/g).map(member => member.trim());
+}
+
 const switchRule = {
   meta: upstreamRule.meta,
   create(context) {
@@ -52,26 +70,47 @@ const switchRule = {
     if (!exception) return upstreamRule.create(context);
 
     const { reason, switches } = exception;
-    const outstanding = [...switches];
+    const sites = new Map();
+    const problems = new Map();
     const listeners = upstreamRule.create(Object.create(context, {
       report: {
         value(problem) {
-          const index = outstanding.findIndex(([expression, missing]) =>
-            context.sourceCode.getText(problem.node) === expression && problem.data?.missingBranches === missing);
-          if (index < 0) context.report(problem);
-          else outstanding.splice(index, 1);
+          if (problem.messageId === 'switchIsNotExhaustive') problems.set(problem.node.parent, problem);
+          else context.report(problem);
         },
       },
     }));
     return {
-      ...listeners,
-      'Program:exit'(node) {
-        for (const [expression, missing] of outstanding) {
-          context.report({
-            node,
-            message: `Stale switch exception for ${expression} (${missing}). Update the shrink-only list. ${reason}`,
-          });
+      SwitchStatement(node) {
+        const site = switchSite(context.sourceCode, node);
+        if (Object.hasOwn(switches, site)) {
+          // Count exhaustive switches too. An ambiguous site cannot claim an allowance.
+          sites.set(site, sites.has(site) ? null : node);
         }
+        listeners.SwitchStatement(node);
+      },
+      'Program:exit'(node) {
+        for (const [site, allowed] of Object.entries(switches)) {
+          const statement = sites.get(site);
+          const problem = problems.get(statement);
+          const missing = problem ? missingMembers(problem) : [];
+          for (const member of allowed) {
+            if (!missing.includes(member)) {
+              context.report({
+                node,
+                message: `Stale switch exception for ${site} (${member}). Update the shrink-only list. ${reason}`,
+              });
+            }
+          }
+          const unallowed = missing.filter(member => !allowed.includes(member));
+          if (unallowed.length === missing.length) continue;
+          problems.delete(statement);
+          if (unallowed.length > 0) {
+            // The upstream suggestion would also add the allowed branches.
+            context.report({ ...problem, data: { missingBranches: unallowed.join(' | ') }, suggest: [] });
+          }
+        }
+        for (const problem of problems.values()) context.report(problem);
       },
     };
   },
