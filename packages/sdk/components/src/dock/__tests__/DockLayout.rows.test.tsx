@@ -128,7 +128,7 @@ it('reports a workspace keyboard resize in integer units at the layout address',
   }));
 });
 
-it('keeps engine drag enabled in fit mode and stops both engine backends on an owned docked tab', async () => {
+it('keeps engine drag enabled in fit mode and cancels native dragstart on an owned docked tab', async () => {
   render(<I18nProvider><DockLayoutBase
     layout={fitFixture(row([50, 50], group(['a', 'b']), group(['c'])))}
     panels={[...panels, { id: 'd', title: 'd', render: () => <p>d</p> }]}
@@ -151,10 +151,35 @@ it('keeps engine drag enabled in fit mode and stops both engine backends on an o
   expect(cancelled(dockedTab)).toBe(true);
   expect(cancelled(strip)).toBe(false);
   expect(cancelled(floatingTab)).toBe(false);
+});
+
+it.each([
+  { pointerType: 'mouse', expectedPresses: 1 },
+  { pointerType: 'touch', expectedPresses: 0 },
+  { pointerType: 'pen', expectedPresses: 0 },
+])('passes an owned $pointerType press to the tab and document $expectedPresses time(s)', async ({ pointerType, expectedPresses }) => {
+  render(<I18nProvider><DockLayoutBase
+    layout={fitFixture(row([50, 50], group(['a', 'b']), group(['c'])))}
+    panels={panels} pointerMove={{ project: () => null, scope: {} }}
+    onEdit={vi.fn()} separatorLabel={label} label="Fit" />
+  </I18nProvider>);
+  await ready();
+  const dockedTab = screen.getByRole('tab', { name: '패널 a' });
   const enginePress = vi.fn();
+  const outsidePress = vi.fn();
+  const press = new PointerEvent('pointerdown', { bubbles: true, cancelable: true, button: 0, pointerType });
+  // The jsdom PointerEvent shim inherits MouseEvent and ignores pointerType in its init data.
+  Object.defineProperty(press, 'pointerType', { value: pointerType });
   dockedTab.addEventListener('pointerdown', enginePress, { once: true });
-  fireEvent.pointerDown(dockedTab, { button: 0 });
-  expect(enginePress).not.toHaveBeenCalled();
+  document.addEventListener('pointerdown', outsidePress);
+  try {
+    fireEvent(dockedTab, press);
+    expect(press.defaultPrevented).toBe(true);
+    expect(enginePress).toHaveBeenCalledTimes(expectedPresses);
+    expect(outsidePress).toHaveBeenCalledTimes(expectedPresses);
+  } finally {
+    document.removeEventListener('pointerdown', outsidePress);
+  }
 });
 
 it('relays a fit group dragend to the target content when the dropzone is its sibling', async () => {

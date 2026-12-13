@@ -475,9 +475,10 @@ export function DockLayoutBase(props: WorkspaceDockProps) {
     }}
     onPointerDownCapture={event => {
       if (pressMove.current?.(event.nativeEvent)) {
-        // Dockview also arms a pointer backend on touch and pen, even on a prevented press.
         event.preventDefault();
-        event.stopPropagation();
+        // On desktop, Dockview's pointer backend arms on touch and pen even on a prevented press.
+        // Stopping those presses here also keeps them from reaching document listeners.
+        if (event.pointerType === 'touch' || event.pointerType === 'pen') event.stopPropagation();
         return;
       }
       const tab = event.button === 0 ? tabOf(event.target, container.current) : null;

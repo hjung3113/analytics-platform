@@ -1097,6 +1097,27 @@ test.describe('메뉴 작업 영역 (ADR-0067 3b)', () => {
     await expect(peek).toBeVisible();
     await evidence(page, testInfo, 'workspace-float-reloaded-2435');
   });
+  test('화면 맞춤에서 격자 탭을 마우스로 누르면 펼쳐 보기가 닫힌다', async ({ page }, testInfo) => {
+    await page.goto(CYCLE);
+    await workspaceReady(page);
+    await groupOf(page, TITLES.summary).getByRole('button', { name: `${TITLES.summary} 동작`, exact: true }).click();
+    await page.getByRole('menuitem', { name: '왼쪽으로 접기', exact: true }).click();
+    const rail = page.locator('[data-workspace-edge="left"]').getByRole('button', { name: new RegExp(`^${TITLES.summary}( ·|$)`) });
+    await rail.click();
+    const peek = workspace(page).locator('[data-dock-floating="summary"]');
+    await expect(peek).toBeVisible();
+
+    await groupOf(page, TITLES.trend).getByRole('tab', { name: TITLES.trend, exact: true }).hover();
+    await page.mouse.down();
+    try {
+      await expect(peek).toHaveCount(0);
+      await expect(rail).toHaveAttribute('aria-expanded', 'false');
+      await evidence(page, testInfo, 'workspace-fit-grid-tab-dismisses-peek');
+    } finally {
+      await page.mouse.up();
+    }
+  });
+
   /** The plot the user sees: the canvas box clipped by every scrolling or clipping ancestor (a canvas can be taller than the window it sits in). */
   const visiblePlotBox = (page: Page) => workspace(page).getByRole('region', { name: TITLES.trend, exact: true }).locator('canvas').first().evaluate(canvas => {
     const box = canvas.getBoundingClientRect();
