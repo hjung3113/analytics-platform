@@ -8,10 +8,20 @@ import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
 
 import { catalogReports, ruleSetRevisions, ruleTargets, rules } from '../../../db/schema/log-rules.js';
 import type { Tx } from '../../../db/tx.js';
-import type { CoverageCatalogInput, CoverageRevision, CoverageRule, RuleSupport } from '../domain/coverage.js';
 import { loadGroups } from './catalog-read.js';
 
-export async function loadCoverageCatalog(tx: Tx, workspaceId: string): Promise<CoverageCatalogInput> {
+function groupBy<T, K>(items: readonly T[], keyOf: (item: T) => K) {
+  const out = new Map<K, [T, ...T[]]>();
+  for (const item of items) {
+    const key = keyOf(item);
+    const bucket = out.get(key);
+    if (bucket) bucket.push(item);
+    else out.set(key, [item]);
+  }
+  return out;
+}
+
+export async function loadCoverageCatalog(tx: Tx, workspaceId: string) {
   const [report] = await tx
     .select({ id: catalogReports.id })
     .from(catalogReports)
@@ -27,7 +37,7 @@ export async function loadCoverageCatalog(tx: Tx, workspaceId: string): Promise<
     .from(ruleSetRevisions)
     .where(and(eq(ruleSetRevisions.workspaceId, workspaceId), inArray(ruleSetRevisions.id, ids)));
   const digestById = new Map(digests.map((d) => [d.id, d.revisionDigest]));
-  const revisions: CoverageRevision[] = current.map((c) => ({
+  const revisions = current.map((c) => ({
     ruleSetKey: c.ruleSetKey,
     revision: c.revision,
     resultRef: c.resultRef,
@@ -51,20 +61,28 @@ export async function loadCoverageCatalog(tx: Tx, workspaceId: string): Promise<
         sql`coalesce(array_length(${ruleTargets.requirementIds}, 1), 0) > 0`,
       ),
     );
-  const merged = new Map<string, CoverageRule & { ids: Set<string> }>();
+  const paired = [];
   for (const row of rows) {
     const rev = byId.get(row.revisionId);
-    if (!rev) continue;
-    let entry = merged.get(row.ruleId);
-    if (!entry) {
-      entry = { ruleSetKey: rev.ruleSetKey, revision: rev.revision, ruleKey: row.ruleKey, support: row.support as RuleSupport, requirementIds: [], ids: new Set() };
-      merged.set(row.ruleId, entry);
-    }
-    for (const id of row.requirementIds) entry.ids.add(id);
+    if (rev) paired.push({ row, rev });
   }
+  const catalogRules = [...groupBy(paired, ({ row }) => row.ruleId).values()].map((entries) => {
+    const [{ row, rev }] = entries;
+    const reqIds = new Set<string>();
+    for (const entry of entries) {
+      for (const id of entry.row.requirementIds) reqIds.add(id);
+    }
+    return {
+      ruleSetKey: rev.ruleSetKey,
+      revision: rev.revision,
+      ruleKey: row.ruleKey,
+      support: row.support,
+      requirementIds: [...reqIds],
+    };
+  });
   return {
     received: true,
     revisions,
-    rules: [...merged.values()].map(({ ids, ...rule }) => ({ ...rule, requirementIds: [...ids] })),
+    rules: catalogRules,
   };
 }

@@ -6,7 +6,7 @@ import { and, asc, desc, eq, gt, isNull, sql } from 'drizzle-orm';
 import { noticeDeletions, notices } from '../../db/schema/platform.js';
 import { moveRow, type RowMove, type RowMoveResult } from '../../lib/tombstone/row-move.js';
 import type { DrizzleTx, Tx } from '../../db/tx.js';
-import type { HomeNotice, Notice, NoticeDraft } from './types.js';
+import type { Notice, NoticeDraft } from './types.js';
 import { versionOf } from './types.js';
 
 type Row = typeof notices.$inferSelect;
@@ -25,7 +25,7 @@ export function toNotice(row: Row): Notice {
   };
 }
 
-export function toHomeNotice(row: Row): HomeNotice {
+export function toHomeNotice(row: Row) {
   return {
     id: row.id,
     title: { ko: row.titleKo, en: row.titleEn },
@@ -177,7 +177,7 @@ export async function listHomeNotices(
   workspaceId: string,
   targetScopeId: string | null,
   nowWallClock: string,
-): Promise<HomeNotice[]> {
+) {
   const rows = await tx
     .select()
     .from(notices)

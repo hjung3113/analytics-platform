@@ -9,7 +9,7 @@ import type { AnyPgColumn } from 'drizzle-orm/pg-core';
 import { catalogReports, ruleSetRevisions, ruleTargets, rules } from '../../../db/schema/log-rules.js';
 import type { Tx } from '../../../db/tx.js';
 import type { FilterCondition } from '../../../lib/list-params/catalog-filters.js';
-import type { ListQuery, Page } from '../../../lib/list-params/types.js';
+import type { ListQuery } from '../../../lib/list-params/types.js';
 import { escapeLikePattern } from '../../../lib/sql-like.js';
 import type { RuleQuery } from '../domain/catalog-params.js';
 import { SUPPORTS } from '../domain/catalog-params.js';
@@ -22,6 +22,17 @@ import {
 } from '../domain/revision-order.js';
 
 const iso = (value: Date | string): string => (value instanceof Date ? value : new Date(value)).toISOString();
+
+function groupBy<T, K>(items: readonly T[], keyOf: (item: T) => K) {
+  const out = new Map<K, [T, ...T[]]>();
+  for (const item of items) {
+    const key = keyOf(item);
+    const bucket = out.get(key);
+    if (bucket) bucket.push(item);
+    else out.set(key, [item]);
+  }
+  return out;
+}
 
 const rv = ruleSetRevisions;
 const rl = rules;
@@ -50,7 +61,7 @@ export interface RuleSetGroup {
  * Every RuleSet of the current catalog (optionally one key). A key reported by two sources in the current reports is
  * shown from the most recently reported one (a key is the stable id; the Validator is expected to be one source).
  */
-export async function loadGroups(tx: Tx, workspaceId: string, ruleSetKey?: string): Promise<RuleSetGroup[]> {
+export async function loadGroups(tx: Tx, workspaceId: string, ruleSetKey?: string) {
   const rows = await tx
     .select({
       id: rv.id,
@@ -75,21 +86,23 @@ export async function loadGroups(tx: Tx, workspaceId: string, ruleSetKey?: strin
       ),
     )
     .orderBy(desc(catalogReports.reportedAt), desc(catalogReports.id));
-  const grouped = new Map<string, { head: (typeof rows)[number]; revisions: RevisionRow[] }>();
+  const headReportId = new Map<string, string>();
+  const kept = [];
   for (const row of rows) {
-    const found = grouped.get(row.ruleSetKey);
-    if (found && found.head.reportId !== row.reportId) continue;
-    const revision: RevisionRow = {
+    const seen = headReportId.get(row.ruleSetKey);
+    if (seen !== undefined && seen !== row.reportId) continue;
+    if (seen === undefined) headReportId.set(row.ruleSetKey, row.reportId);
+    kept.push(row);
+  }
+  return [...groupBy(kept, (r) => r.ruleSetKey).values()].map((groupRows) => {
+    const [head] = groupRows;
+    const revisions = groupRows.map((row) => ({
       id: row.id,
       revision: row.revision,
       resultRef: row.resultRef,
-      status: row.status as 'active' | 'retired',
+      status: row.status,
       supersedes: row.supersedes,
-    };
-    if (found) found.revisions.push(revision);
-    else grouped.set(row.ruleSetKey, { head: row, revisions: [revision] });
-  }
-  return [...grouped.values()].map(({ head, revisions }) => {
+    }));
     const ordered = orderRevisions(revisions);
     const { current, headCount } = currentRevision(ordered);
     return {
@@ -116,7 +129,7 @@ export interface SupportCounts {
   unknown: number;
   total: number;
 }
-const emptyCounts = (): SupportCounts => ({ supported: 0, partial: 0, unsupported: 0, unknown: 0, total: 0 });
+const emptyCounts = () => ({ supported: 0, partial: 0, unsupported: 0, unknown: 0, total: 0 });
 
 export interface RuleSetRow {
   ruleSetKey: string;
@@ -137,8 +150,8 @@ function inList(condition: FilterCondition | undefined, value: string): boolean 
   return condition.op === 'notIn' ? !condition.values.includes(value) : condition.values.includes(value);
 }
 
-async function countsByRevision(tx: Tx, workspaceId: string, revisionIds: string[]): Promise<Map<string, SupportCounts>> {
-  const out = new Map<string, SupportCounts>();
+async function countsByRevision(tx: Tx, workspaceId: string, revisionIds: string[]) {
+  const out = new Map(revisionIds.map((id) => [id, emptyCounts()]));
   if (revisionIds.length === 0) return out;
   const rows = await tx
     .select({ revisionId: rl.ruleSetRevisionId, support: rl.support, n: count() })
@@ -147,7 +160,7 @@ async function countsByRevision(tx: Tx, workspaceId: string, revisionIds: string
     .groupBy(rl.ruleSetRevisionId, rl.support);
   for (const row of rows) {
     const c = out.get(row.revisionId) ?? emptyCounts();
-    if ((SUPPORTS as readonly string[]).includes(row.support)) c[row.support as keyof Omit<SupportCounts, 'total'>] += Number(row.n);
+    if (SUPPORTS.includes(row.support)) c[row.support] += Number(row.n);
     c.total += Number(row.n);
     out.set(row.revisionId, c);
   }
@@ -155,7 +168,7 @@ async function countsByRevision(tx: Tx, workspaceId: string, revisionIds: string
 }
 
 /** RuleSets are few (a report carries at most 50), so the list is filtered, sorted and paged in memory over the current catalog. */
-export async function listRuleSets(tx: Tx, q: ListQuery): Promise<Page<RuleSetRow>> {
+export async function listRuleSets(tx: Tx, q: ListQuery) {
   const groups = await loadGroups(tx, q.workspaceId);
   const needle = q.q === null || q.q.trim() === '' ? null : q.q.trim().toLowerCase();
   const kept = groups.filter(
@@ -181,7 +194,7 @@ export async function listRuleSets(tx: Tx, q: ListQuery): Promise<Page<RuleSetRo
         : null,
       ambiguousCurrent: g.headCount > 1,
       supportCounts: (g.current && counts.get(g.current.id)) || emptyCounts(),
-    } satisfies RuleSetRow,
+    },
     reportedAt: g.reportedAt.getTime(),
   }));
   const value = (r: (typeof rows)[number], id: string): string | number => {
@@ -311,7 +324,7 @@ function presenceFilter(condition: FilterCondition | undefined, present: SQL): S
 
 const SUPPORT_RANK = sql`case ${rl.support} when 'supported' then 0 when 'partial' then 1 when 'unsupported' then 2 else 3 end`;
 
-export async function listRules(tx: Tx, q: RuleQuery): Promise<Page<RuleRow>> {
+export async function listRules(tx: Tx, q: RuleQuery) {
   const groups = await loadGroups(tx, q.workspaceId);
   const currentIds = groups.flatMap((g) => (g.current ? [g.current.id] : []));
   if (currentIds.length === 0) return { total: 0, rows: [] };
@@ -390,7 +403,7 @@ export async function listRules(tx: Tx, q: RuleQuery): Promise<Page<RuleRow>> {
       title: r.title,
       summary: r.summary,
       support: r.support,
-      scope: (r.scope as Record<string, unknown> | null) ?? null,
+      scope: r.scope ?? null,
       requiredDefault: r.requiredDefault,
       targetCount: Number(r.targetCount),
       requirementIdCount: Number(r.requirementIdCount),
@@ -424,7 +437,7 @@ export async function getRuleDetail(
   tx: Tx,
   workspaceId: string,
   input: { ruleSetKey: string; ruleKey: string },
-): Promise<RuleDetail | null> {
+) {
   const group = (await loadGroups(tx, workspaceId, input.ruleSetKey))[0];
   if (!group) return null;
   const ruleRows = await tx
@@ -459,7 +472,7 @@ export async function getRuleDetail(
     title: rule.title,
     summary: rule.summary,
     support: rule.support,
-    scope: (rule.scope as Record<string, unknown> | null) ?? null,
+    scope: rule.scope ?? null,
     requiredDefault: rule.requiredDefault,
     targets,
     revisions: group.revisions.map((r) => ({
@@ -490,7 +503,7 @@ export interface CatalogStatus {
   requirementIdsDeclared: boolean | null;
 }
 
-export async function getCatalogStatus(tx: Tx, workspaceId: string): Promise<CatalogStatus> {
+export async function getCatalogStatus(tx: Tx, workspaceId: string) {
   const reports = await tx
     .select({ sourceSystem: catalogReports.sourceSystem, validatorVersion: catalogReports.validatorVersion, reportedAt: catalogReports.reportedAt })
     .from(catalogReports)

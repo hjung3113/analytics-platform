@@ -10,6 +10,7 @@ import {
   validationCatalogReportSchema,
 } from '@ap/contract-schemas';
 
+import type { CatalogRuleScope } from '../../../db/schema/log-rules.js';
 import { findSecretPattern } from '../../../lib/secret-text.js';
 import { hasControlCharacter } from './secret-patterns.js';
 
@@ -29,7 +30,7 @@ export interface ReportRule {
   title: string;
   summary: string;
   support: 'supported' | 'partial' | 'unsupported' | 'unknown';
-  scope?: Record<string, unknown> | undefined;
+  scope?: CatalogRuleScope | undefined;
   requiredDefault?: boolean | undefined;
   targets?: ReportTarget[] | undefined;
 }

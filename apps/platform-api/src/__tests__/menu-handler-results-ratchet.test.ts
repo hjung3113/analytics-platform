@@ -16,7 +16,6 @@ vi.mock(import('../modules/log-lifecycle/index.js'), async importOriginal => ({
 // Remove an ID when its handler is typed or retired.
 const legacy = {
   endpoint: [
-    'home.notices',
     'logDataset.baselineDetail',
     'logDataset.baselines',
     'logDataset.comparison',
@@ -38,15 +37,8 @@ const legacy = {
     'logExplorer.records',
     'logExplorer.usage',
     'logExplorer.window',
-    'logRules.catalogStatus',
-    'logRules.coverage',
-    'logRules.coverageSummary',
-    'logRules.modelOptions',
-    'logRules.ruleDetail',
+    // Held: server returns `currentRevision: string | null` (catalog-read.ts:294), while the read-only menu type declares `CurrentRevision | null` (menus/log-dev/log-rules/src/endpoints.ts:48).
     'logRules.ruleSetDetail',
-    'logRules.ruleSets',
-    'logRules.rules',
-    'logRules.softwareOptions',
   ],
   action: [
     'logDataset.baselineApprove',

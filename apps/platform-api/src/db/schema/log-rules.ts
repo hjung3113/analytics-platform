@@ -1,3 +1,4 @@
+import type { validationCatalogReportSchema } from '@ap/contract-schemas';
 import { sql } from 'drizzle-orm';
 import {
   boolean,
@@ -13,6 +14,7 @@ import {
   uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core';
+import type { z } from 'zod/v4';
 import { actors, workspaces } from './core.js';
 
 // Log rules (#1491 node R-a, design docs/design/features/log-rules/README.md §3, ADR-0122): the rule catalog the
@@ -23,8 +25,15 @@ import { actors, workspaces } from './core.js';
 export const logRulesSchema = pgSchema('log_rules');
 
 const OUTCOMES = "('accepted','rejected')";
-const REVISION_STATUSES = "('active','retired')";
-const SUPPORTS = "('supported','partial','unsupported','unknown')";
+const REVISION_STATUS_VALUES = ['active', 'retired'] as const;
+const SUPPORT_VALUES = ['supported', 'partial', 'unsupported', 'unknown'] as const;
+const sqlEnum = (values: readonly string[]) => `(${values.map((v) => `'${v}'`).join(',')})`;
+const REVISION_STATUSES = sqlEnum(REVISION_STATUS_VALUES);
+const SUPPORTS = sqlEnum(SUPPORT_VALUES);
+
+export type CatalogRuleScope = NonNullable<
+  z.output<typeof validationCatalogReportSchema>['ruleSets'][number]['rules'][number]['scope']
+>;
 
 export const catalogReports = logRulesSchema.table(
   'catalog_report',
@@ -90,7 +99,7 @@ export const ruleSetRevisions = logRulesSchema.table(
     revisionDigest: text('revision_digest').notNull(),
     /** Not part of the v0 report body: reserved for a Validator that reports it. */
     releasedAt: timestamp('released_at', { withTimezone: true }),
-    status: text('status').notNull(),
+    status: text('status', { enum: REVISION_STATUS_VALUES }).notNull(),
     /** The Validator-reported revision this one replaces (an opaque string; the only continuity claim). */
     supersedes: text('supersedes'),
   },
@@ -126,9 +135,9 @@ export const rules = logRulesSchema.table(
     ruleKey: text('rule_key').notNull(),
     title: text('title').notNull(),
     summary: text('summary').notNull(),
-    support: text('support').notNull(),
+    support: text('support', { enum: SUPPORT_VALUES }).notNull(),
     /** Closed keys: logTypes[], processes[], modelIds[], softwareRange?, inputFormats[] (validated at the boundary). */
-    scope: jsonb('scope'),
+    scope: jsonb('scope').$type<CatalogRuleScope>(),
     requiredDefault: boolean('required_default'),
     ruleDigest: text('rule_digest').notNull(),
   },

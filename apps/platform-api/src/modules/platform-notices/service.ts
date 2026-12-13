@@ -104,14 +104,14 @@ export function createPlatformNoticeService(deps: NoticeServiceDeps) {
   async function homeNotices(
     actor: PlatformActor,
     targetScopeId: string | null,
-  ): Promise<HomeNoticesResult> {
+  ) {
     const rows = await listHomeNotices(
       deps.db,
       actor.workspace_id,
       targetScopeId,
       seoulWallClock(now()),
     );
-    return rows.length === 0 ? { outcome: 'empty', data: null } : { outcome: 'ok', data: rows };
+    return rows.length === 0 ? { outcome: 'empty' as const, data: null } : { outcome: 'ok' as const, data: rows };
   }
 
   async function write(actor: PlatformActor, request: NoticeWriteRequest): Promise<Answer> {
