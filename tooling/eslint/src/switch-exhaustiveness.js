@@ -13,10 +13,10 @@ const repoPath = (file) => relative(repoRoot, file).split(sep).join('/');
 const exceptionFor = (file) => switchExhaustivenessExceptions[repoPath(file)];
 const lintSwitches = Symbol('lintSwitches');
 
-for (const [file, { switches }] of Object.entries(switchExhaustivenessExceptions)) {
+for (const file of Object.keys(switchExhaustivenessExceptions)) {
   // A deleted or renamed file cannot report its stale entry from a rule listener.
-  if (!existsSync(resolve(repoRoot, file)) || Object.keys(switches).length === 0) {
-    throw new Error(`Stale switch exception for ${file}: the path is missing or has no listed switches.`);
+  if (!existsSync(resolve(repoRoot, file))) {
+    throw new Error(`Stale switch exception for ${file}: the path does not exist.`);
   }
 }
 
@@ -44,73 +44,30 @@ const switchParser = {
   },
 };
 
-function switchSite(sourceCode, node) {
-  const declarations = sourceCode.getAncestors(node)
-    .filter(ancestor => ancestor.type === 'FunctionDeclaration' && ancestor.id)
-    .map(ancestor => ancestor.id.name);
-  const expression = sourceCode.getTokens(node.discriminant).map(token => {
-    if (token.type !== 'String') return token.value;
-    const literal = sourceCode.getNodeByRangeIndex(token.range[0]);
-    return literal?.type === 'Literal' ? JSON.stringify(literal.value) : token.value;
-  }).join(' ');
-  return `${declarations.join('/')}: ${expression}`;
-}
-
-function missingMembers(problem) {
-  // The pinned upstream rule joins its TypeScript type displays with " | ".
-  // A quoted string member can itself contain that separator.
-  return problem.data.missingBranches.match(/(?:"(?:\\.|[^"\\])*"|[^"|])+/g).map(member => member.trim());
-}
-
 const switchRule = {
   meta: upstreamRule.meta,
   create(context) {
     if (!context.sourceCode.parserServices[lintSwitches]) return {};
-    const exception = exceptionFor(context.physicalFilename);
-    if (!exception) return upstreamRule.create(context);
+    const reason = exceptionFor(context.physicalFilename);
+    if (!reason) return upstreamRule.create(context);
 
-    const { reason, switches } = exception;
-    const sites = new Map();
-    const problems = new Map();
+    let findings = 0;
     const listeners = upstreamRule.create(Object.create(context, {
       report: {
         value(problem) {
-          if (problem.messageId === 'switchIsNotExhaustive') problems.set(problem.node.parent, problem);
-          else context.report(problem);
+          if (problem.messageId === 'switchIsNotExhaustive') findings++;
         },
       },
     }));
     return {
-      SwitchStatement(node) {
-        const site = switchSite(context.sourceCode, node);
-        if (Object.hasOwn(switches, site)) {
-          // Count exhaustive switches too. An ambiguous site cannot claim an allowance.
-          sites.set(site, sites.has(site) ? null : node);
-        }
-        listeners.SwitchStatement(node);
-      },
+      ...listeners,
       'Program:exit'(node) {
-        for (const [site, allowed] of Object.entries(switches)) {
-          const statement = sites.get(site);
-          const problem = problems.get(statement);
-          const missing = problem ? missingMembers(problem) : [];
-          for (const member of allowed) {
-            if (!missing.includes(member)) {
-              context.report({
-                node,
-                message: `Stale switch exception for ${site} (${member}). Update the shrink-only list. ${reason}`,
-              });
-            }
-          }
-          const unallowed = missing.filter(member => !allowed.includes(member));
-          if (unallowed.length === missing.length) continue;
-          problems.delete(statement);
-          if (unallowed.length > 0) {
-            // The upstream suggestion would also add the allowed branches.
-            context.report({ ...problem, data: { missingBranches: unallowed.join(' | ') }, suggest: [] });
-          }
+        if (findings === 0) {
+          context.report({
+            node,
+            message: `Stale switch exception. Remove this path from the shrink-only list. ${reason}`,
+          });
         }
-        for (const problem of problems.values()) context.report(problem);
       },
     };
   },

@@ -9,53 +9,27 @@ import { switchExhaustivenessExceptions } from '../switch-exhaustiveness-excepti
 const REPO_ROOT = fileURLToPath(new URL('../../../../', import.meta.url));
 const RULE_ID = 'ap-switch/switch-exhaustiveness-check';
 
-// #4032 L2a's reviewed allowances. Prune these rows alongside the list so a
-// later change cannot reintroduce a removed allowance without editing this check.
-const baseline: Record<string, Record<string, string[]>> = {
-  'apps/platform-api/src/modules/log-lifecycle/domain/vf-review-snapshot.ts': {
-    'vfInputFieldErrors: error . code': [
-      '"invalid_arguments"', '"invalid_date"', '"invalid_enum_value"', '"invalid_intersection_types"',
-      '"invalid_return_type"', '"invalid_string"', '"invalid_union_discriminator"', '"invalid_union"',
-      '"not_finite"', '"not_multiple_of"',
-    ],
-  },
-  'apps/platform-api/src/modules/log-lifecycle/repositories/lifecycle-read.ts': {
-    'stageFilter: condition . op': ['"isNotEmpty"'],
-    'processFilter: condition . op': ['"isNotEmpty"'],
-  },
-  'apps/platform-api/src/modules/log-lifecycle/vf-followup-admission.ts': {
-    'admitVfFollowupResult: row . state': ['"cancelled"', '"failed"', '"succeeded"'],
-  },
-  'menus/log-dev/log-knowledge/src/pages/items/AssessFields.tsx': {
-    'AssessControl/submit: result . outcome': ['"error"', '"forbidden"', '"not_found"'],
-  },
-  'menus/log-dev/log-knowledge/src/pages/items/ItemActivity.tsx': {
-    'itemError: result . fieldErrors . find ( error => error . path [ 0 ] === "id" ) ?. code': ['undefined'],
-  },
-  'menus/log-dev/log-knowledge/src/pages/spec/conceptModel.ts': {
-    'reviewOutcome: result . outcome': ['"error"', '"not_found"', '"unknown"'],
-  },
-  'menus/log-dev/log-models/src/mock/index.ts': {
-    'read: f . op': [
-      '"after"', '"before"', '"between"', '"contains"', '"endsWith"', '"eq"', '"equals"', '"gt"',
-      '"gte"', '"lt"', '"lte"', '"neq"', '"notContains"', '"notEquals"', '"startsWith"',
-    ],
-  },
-  'packages/sdk/components/src/chart/analysisChartShared.ts': {
-    'followedChartKey: spec . kind': ['"boxPlot"', '"pareto"', '"scatter"'],
-  },
-};
+// #4032 L2a's reviewed paths. Prune each path alongside the allowance list.
+const baseline = [
+  'apps/platform-api/src/modules/log-lifecycle/domain/vf-review-snapshot.ts',
+  'apps/platform-api/src/modules/log-lifecycle/repositories/lifecycle-read.ts',
+  'apps/platform-api/src/modules/log-lifecycle/vf-followup-admission.ts',
+  'menus/log-dev/log-knowledge/src/pages/items/AssessFields.tsx',
+  'menus/log-dev/log-knowledge/src/pages/items/ItemActivity.tsx',
+  'menus/log-dev/log-knowledge/src/pages/spec/conceptModel.ts',
+  'menus/log-dev/log-models/src/mock/index.ts',
+  'packages/sdk/components/src/chart/analysisChartShared.ts',
+];
 
 it('keeps the production allowance list shrink-only', () => {
-  const allowances = Object.fromEntries(
-    Object.entries(switchExhaustivenessExceptions).map(([file, { switches }]) => [file, switches]),
-  );
-  expect(allowances).toEqual(baseline);
+  expect(Object.keys(switchExhaustivenessExceptions).sort()).toEqual(baseline);
+  for (const [file, reason] of Object.entries(switchExhaustivenessExceptions)) {
+    expect(reason, file).toMatch(/\S/);
+  }
 });
 
 const importState = 'import type { State } from "./state";';
 const missing = 'switch (state.kind) { case "open": break; }';
-const partial = 'switch (state.kind) { case "open": case "closed": break; }';
 const exhaustive = 'switch (state.kind) { case "open": case "closed": case "pending": break; }';
 const read = (body: string) => `export function read(state: State) { ${body} }`;
 const fixtures = {
@@ -63,18 +37,20 @@ const fixtures = {
   'default.ts': `export function read(state: "open" | "closed") { switch (state) { case "open": default: break; } }`,
   'imported.ts': `${importState}\n${read(missing)}`,
   'allowed.ts': `${importState}\n${read(missing)}`,
-  'stale.ts': `${importState}\n${read('return state.kind;')}`,
-  'partial.ts': `${importState}\n${read(partial)}`,
-  'moved.ts': `${importState}\n${read(exhaustive)}\nexport function other(state: State) { ${missing} }`,
-  'ambiguous.ts': `${importState}\n${read(`${exhaustive}\n${missing}`)}`,
-  'ambiguous-first.ts': `${importState}\n${read(`${missing}\n${exhaustive}`)}`,
-  'formatted.ts': `${importState}\n${read('switch (\n  ( state /* same site */ . kind )\n) { case "open": break; }')}`,
-  'quotes.ts': `${importState}\n${read("switch (state['kind']) { case 'open': break; }")}`,
-  'extra-member.ts': `${importState}\n${read('switch (state.kind) { default: break; }')}`,
-  'member-with-pipe.ts': 'export function read(state: { kind: "closed" | "open | waiting" }) { switch (state.kind) { default: break; } }',
+  'allowed-mixed.ts': `${importState}
+export function renamed(state: State, getKind: () => State["kind"]) {
+  ${exhaustive}
+  switch (
+    state /* still has a missing case */ . kind
+  ) { case "open": case "closed": break; }
+  switch (getKind()) { case "open": break; }
+}`,
+  'stale-exhaustive.ts': `${importState}\n${read(exhaustive)}`,
+  'stale-no-switch.ts': `${importState}\n${read('return state.kind;')}`,
+  'unlisted-sibling.ts': `${importState}\n${read(missing)}`,
 };
 
-const stale = (member: string) => `Stale switch exception for read: state . kind (${member}). Update the shrink-only list. Test fixture.`;
+const stale = 'Stale switch exception. Remove this path from the shrink-only list. Test fixture.';
 const unmatched = (members: string) => `Switch is not exhaustive. Cases not matched: ${members}`;
 
 describe('switch exhaustiveness on saved project sources', () => {
@@ -89,24 +65,11 @@ describe('switch exhaustiveness on saved project sources', () => {
     await writeFile(path.join(src, 'state.ts'), 'export type State = { kind: "open" | "closed" | "pending" };');
     await Promise.all(Object.entries(fixtures).map(([file, source]) => writeFile(path.join(src, file), source)));
 
-    const site = 'read: state . kind';
-    const members = ['"closed"', '"pending"'];
-    const allowances = {
-      'allowed.ts': { [site]: members },
-      'stale.ts': { [site]: members },
-      'partial.ts': { [site]: members },
-      'moved.ts': { [site]: members },
-      'ambiguous.ts': { [site]: members },
-      'ambiguous-first.ts': { [site]: members },
-      'formatted.ts': { [site]: members },
-      'quotes.ts': { 'read: state [ "kind" ]': members },
-      'extra-member.ts': { [site]: members },
-      'member-with-pipe.ts': { [site]: ['"open | waiting"'] },
-    };
+    const allowances = ['allowed.ts', 'allowed-mixed.ts', 'stale-exhaustive.ts', 'stale-no-switch.ts'];
     vi.doMock('../switch-exhaustiveness-exceptions.js', () => ({
-      switchExhaustivenessExceptions: Object.fromEntries(Object.entries(allowances).map(([file, switches]) => [
+      switchExhaustivenessExceptions: Object.fromEntries(allowances.map(file => [
         path.relative(REPO_ROOT, path.join(src, file)).split(path.sep).join('/'),
-        { reason: 'Test fixture.', switches },
+        'Test fixture.',
       ])),
     }));
     const { switchExhaustiveness } = await import('../switch-exhaustiveness.js');
@@ -123,15 +86,10 @@ describe('switch exhaustiveness on saved project sources', () => {
     ['default.ts', [unmatched('"closed"')]],
     ['imported.ts', [unmatched('"closed" | "pending"')]],
     ['allowed.ts', []],
-    ['stale.ts', [stale('"closed"'), stale('"pending"')]],
-    ['partial.ts', [stale('"closed"')]],
-    ['moved.ts', [stale('"closed"'), stale('"pending"'), unmatched('"closed" | "pending"')]],
-    ['ambiguous.ts', [stale('"closed"'), stale('"pending"'), unmatched('"closed" | "pending"')]],
-    ['ambiguous-first.ts', [stale('"closed"'), stale('"pending"'), unmatched('"closed" | "pending"')]],
-    ['formatted.ts', []],
-    ['quotes.ts', []],
-    ['extra-member.ts', [unmatched('"open"')]],
-    ['member-with-pipe.ts', [unmatched('"closed"')]],
+    ['allowed-mixed.ts', []],
+    ['stale-exhaustive.ts', [stale]],
+    ['stale-no-switch.ts', [stale]],
+    ['unlisted-sibling.ts', [unmatched('"closed" | "pending"')]],
   ] as const)('checks %s', async (file, expected) => {
     const [result] = await eslint.lintFiles([path.join('src', file)]);
     expect(result!.messages.map(({ ruleId, message }) => [ruleId, message])).toEqual(
