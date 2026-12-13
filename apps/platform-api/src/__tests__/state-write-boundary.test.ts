@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 
 const SRC = path.resolve(__dirname, '..');
 const SOURCE_SCAN_TIMEOUT_MS = 30_000;
+const SCALE_FIXTURES = 'seed/scale-fixtures.ts';
 
 interface StateWriteBoundary {
   schema: string;
@@ -153,6 +154,7 @@ const boundaries: readonly StateWriteBoundary[] = [
     includeInserts: true,
     writers: {
       insertVoc: ['modules/voc/commands/create.ts'],
+      insertVocScaleFixture: ['modules/voc/index.ts', SCALE_FIXTURES],
       updateVocDescriptionFields: ['modules/voc/commands/edit-description.ts'],
       updateVocReporterStatus: ['modules/voc/conversation-service.ts'],
       updateVocTriage: ['modules/voc/commands/update-triage.ts'],
@@ -291,12 +293,32 @@ function memberName(node: ts.Expression): string | undefined {
   return undefined;
 }
 
-function tableArgumentSymbol(checker: ts.TypeChecker, node: ts.Expression): ts.Symbol | undefined {
-  if (ts.isParenthesizedExpression(node)) return tableArgumentSymbol(checker, node.expression);
-  if (ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression)) {
-    return unalias(checker, checker.getSymbolAtLocation(node.argumentExpression));
+function tableArgumentSymbol(
+  checker: ts.TypeChecker,
+  node: ts.Expression,
+  seen?: Set<ts.Symbol>,
+): ts.Symbol | undefined {
+  let argument = node;
+  while (ts.isParenthesizedExpression(argument)) argument = argument.expression;
+  const location = ts.isElementAccessExpression(argument) && ts.isStringLiteralLike(argument.argumentExpression)
+    ? argument.argumentExpression
+    : argument;
+  const symbol = unalias(checker, checker.getSymbolAtLocation(location));
+  const declaration = symbol?.valueDeclaration;
+  if (!symbol || !declaration || !ts.isVariableDeclaration(declaration) ||
+    !ts.isVariableDeclarationList(declaration.parent) || !(declaration.parent.flags & ts.NodeFlags.Const)
+  ) {
+    return symbol;
   }
-  return unalias(checker, checker.getSymbolAtLocation(node));
+
+  let initializer = declaration.initializer;
+  while (initializer && ts.isParenthesizedExpression(initializer)) initializer = initializer.expression;
+  if (!initializer || !(ts.isIdentifier(initializer) || memberName(initializer) !== undefined)) return symbol;
+
+  const visited = seen ?? new Set<ts.Symbol>();
+  if (visited.has(symbol)) return undefined;
+  visited.add(symbol);
+  return tableArgumentSymbol(checker, initializer, visited);
 }
 
 function sqlStringArgument(checker: ts.TypeChecker, arg: ts.Expression): ts.Expression | undefined {
@@ -313,12 +335,23 @@ function sqlStringArgument(checker: ts.TypeChecker, arg: ts.Expression): ts.Expr
 
 type SqlText = string | {
   head: string;
-  spans: { symbol: ts.Symbol | undefined; text: string }[];
+  spans: { symbol: ts.Symbol | undefined; raw: string | undefined; text: string }[];
 };
 
 type WriteTarget =
   | { kind: 'table'; symbol: ts.Symbol; insert: boolean }
   | { kind: 'sql'; text: SqlText };
+
+function isSqlRaw(callee: ts.Expression): boolean {
+  return ts.isPropertyAccessExpression(callee) && callee.name.text === 'raw' &&
+    ts.isIdentifier(callee.expression) && callee.expression.text === 'sql';
+}
+
+function literalSqlRaw(node: ts.Expression): string | undefined {
+  if (!ts.isCallExpression(node) || !isSqlRaw(node.expression)) return undefined;
+  const arg = node.arguments[0];
+  return arg && ts.isStringLiteralLike(arg) ? arg.text : undefined;
+}
 
 function writeTarget(checker: ts.TypeChecker, node: ts.Node): WriteTarget | undefined {
   const taggedSql = ts.isTaggedTemplateExpression(node) && ts.isIdentifier(node.tag) && node.tag.text === 'sql';
@@ -334,9 +367,7 @@ function writeTarget(checker: ts.TypeChecker, node: ts.Node): WriteTarget | unde
       const symbol = tableArgumentSymbol(checker, arg);
       return symbol && { kind: 'table', symbol, insert: method === 'insert' };
     }
-    const rawSql = method === 'raw' && ts.isPropertyAccessExpression(callee) &&
-      ts.isIdentifier(callee.expression) && callee.expression.text === 'sql';
-    if (method === 'query' || method === 'execute' || rawSql) sql = sqlStringArgument(checker, arg);
+    if (method === 'query' || method === 'execute' || isSqlRaw(callee)) sql = sqlStringArgument(checker, arg);
   }
 
   if (!sql) return undefined;
@@ -348,6 +379,7 @@ function writeTarget(checker: ts.TypeChecker, node: ts.Node): WriteTarget | unde
       head: sql.head.text,
       spans: sql.templateSpans.map((span) => ({
         symbol: taggedSql ? tableArgumentSymbol(checker, span.expression) : undefined,
+        raw: taggedSql ? literalSqlRaw(span.expression) : undefined,
         text: span.literal.text,
       })),
     },
@@ -373,8 +405,9 @@ function writesTable(boundary: StateWriteBoundary, tableSymbol: ts.Symbol) {
     else {
       text = sql.head;
       for (const span of sql.spans) {
-        // Drizzle renders a schema table as a qualified identifier. Keep every other hole opaque.
-        text += (span.symbol === tableSymbol ? `"${schema}"."${table}"` : '\0') + span.text;
+        // Drizzle qualifies schema tables and inserts raw literals verbatim.
+        const value = span.symbol === tableSymbol ? `"${schema}"."${table}"` : span.raw;
+        text += (value ?? '\0') + span.text;
       }
     }
     // Ignore SQL and TypeScript line comments inside literal text.
@@ -526,12 +559,32 @@ function verifyBoundary(
   return problems.sort();
 }
 
+function genericFixtureTables(program: ts.Program): string[] {
+  const source = program.getSourceFile(path.join(SRC, SCALE_FIXTURES));
+  const alias = source?.statements.find(
+    (statement) => ts.isTypeAliasDeclaration(statement) && statement.name.text === 'GenericFixtureTable',
+  );
+  if (!alias || !ts.isTypeAliasDeclaration(alias)) {
+    throw new Error(`${SCALE_FIXTURES}: restore the GenericFixtureTable declaration or update its boundary check`);
+  }
+  const names = ts.isUnionTypeNode(alias.type) ? alias.type.types : [alias.type];
+  return names.map((name) => {
+    if (ts.isLiteralTypeNode(name) && ts.isStringLiteral(name.literal) &&
+      /^[a-z_][a-z0-9_]*\.[a-z_][a-z0-9_]*$/.test(name.literal.text)
+    ) {
+      return name.literal.text;
+    }
+    throw new Error(`${SCALE_FIXTURES}: GenericFixtureTable must list literal schema.table names`);
+  });
+}
+
 describe('state write boundary (#4031)', () => {
   let program: ts.Program | undefined;
   let sites: SourceSites[] | undefined;
+  let seedTables: string[] | undefined;
   it.each(boundaries.map((boundary) => [`${boundary.schema}.${boundary.table}`, boundary] as const))(
     'pins %s writes and writer imports',
-    (_table, boundary) => {
+    (table, boundary) => {
       // Use product and seed sources as roots so both scans skip test fixtures
       // while the checker can still follow local schema and writer re-exports.
       program ??= ts.createProgram(
@@ -540,6 +593,11 @@ describe('state write boundary (#4031)', () => {
       );
       sites ??= scanSources(program, SRC, boundaries);
       expect(verifyBoundary(program, SRC, boundary, sites)).toEqual([]);
+      seedTables ??= genericFixtureTables(program);
+      expect(
+        seedTables,
+        `${SCALE_FIXTURES}: remove ${table} from GenericFixtureTable and use a dedicated insert`,
+      ).not.toContain(table);
     },
     SOURCE_SCAN_TIMEOUT_MS,
   );
@@ -563,6 +621,10 @@ describe('state write boundary SQL scan', () => {
     ['UPDATE with a namespace table import', 'sql`UPDATE ${schema.findings} SET status = ${status}`', true],
     ['DELETE with a namespace element access', 'sql`DELETE FROM ${schema["findings"]}`', true],
     ['a table interpolation in a read', 'sql`SELECT * FROM ${findings} FOR UPDATE`', false],
+    ['a Drizzle read through a local const chain', 'const table = findings; const alias = table; db.select().from(alias)', false],
+    ['a Drizzle INSERT through a local const chain', 'const table = aliasedFindings; const alias = table; db.insert(alias)', true, boundaryWithInserts],
+    ['a Drizzle UPDATE through a local const', 'const table = schema.findings; db.update(table)', true],
+    ['a Drizzle DELETE through a local const', 'const table = findings; db.delete(table)', true],
     ['a different table symbol', 'sql`DELETE FROM ${schema.other}`', false],
     ['a diagnostic error', "throw new Error('Could not update finding.findings')", false],
     ['a diagnostic log', 'logger.error(`Could not update finding.findings: ${reason}`)', false],
@@ -574,6 +636,8 @@ describe('state write boundary SQL scan', () => {
     ['an execute const', 'const statement = `DELETE FROM finding.findings WHERE id = ${id}`; db.execute(statement)', true],
     ['a Drizzle raw string', "db.execute(sql.raw('DELETE FROM finding.findings'))", true],
     ['INSERT with a table import', 'sql`INSERT INTO ${findings} DEFAULT VALUES`', true, boundaryWithInserts],
+    ['INSERT with a literal sql.raw table hole', "sql`INSERT INTO ${sql.raw('\"finding\".\"findings\"')} DEFAULT VALUES`", true, boundaryWithInserts],
+    ['a read with a literal sql.raw table hole', "sql`SELECT * FROM ${sql.raw('finding.findings')}`", false, boundaryWithInserts],
     ['INSERT after a SQL line comment', 'sql`-- Seed a row\nINSERT INTO finding.findings DEFAULT VALUES`', true, boundaryWithInserts],
     ['an INSERT query const', `const statement = 'INSERT INTO "finding"."findings" DEFAULT VALUES'; pool.query(statement)`, true, boundaryWithInserts],
     ['an INSERT execute template', 'db.execute(`INSERT INTO finding.findings VALUES (${id})`)', true, boundaryWithInserts],
