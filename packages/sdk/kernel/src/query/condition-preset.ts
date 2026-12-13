@@ -3,6 +3,8 @@ import { useMemo } from 'react';
 import { useHostPlatform } from '../platform/platform';
 import type { MenuEntry } from '../registry/registry';
 
+export const TARGET_CONTEXT_KEYS = ['roomNames', 'line', 'prcGroup', 'condition', 'selection'] as const satisfies readonly ContextKey[];
+
 type PresetMenu = Pick<MenuEntry, 'conditionPresets' | 'conditionPreset'> | null | undefined;
 
 /**

@@ -100,6 +100,7 @@ export function DataTrustIndicatorContent({ trust: providedTrust, assessments: p
   if (confirmed.length) shortStatus = m('trustIssues', { count: confirmed.length });
   else if (unknownChecks) shortStatus = unknownChecks;
   else if (noEvidence) shortStatus = noTrustText;
+  const wrapShortStatus = summary && !confirmed.length && unknownChecks !== null;
   // Wrapping form: a line break may fall between the fragments, never inside one.
   const fragment = cn('tabular', wrap && 'whitespace-nowrap');
   // Wrapping form (not collapsed): the dot travels with the headline and the info icon with the last fragment, so a break falls only between fragments and neither sits alone on a line.
@@ -131,9 +132,11 @@ export function DataTrustIndicatorContent({ trust: providedTrust, assessments: p
   }
   return <Popover>
     <PopoverTrigger asChild>
-      <button type="button" className={cn('group/trust inline-flex min-h-8 items-center gap-2 rounded-sm px-2 text-xs text-text-secondary hover:bg-surface-sunken', wrap && 'min-w-0 max-w-full flex-wrap text-left', className)} aria-label={summary ? `${t('dataTrust')} · ${shortStatus} · ${detailsText}${mixed ? ` · ${mixedText}` : ''}` : compact && mixed ? summaryName : mixed ? `${t('dataTrust')} · ${mixedText}` : t('dataTrust')} title={summaryName}>
+      <button type="button" className={cn('group/trust inline-flex min-h-8 items-center gap-2 rounded-sm px-2 text-xs text-text-secondary hover:bg-surface-sunken', (wrap || wrapShortStatus) && 'min-w-0 max-w-full text-left', wrap && !wrapShortStatus && 'flex-wrap', className)} aria-label={summary ? `${t('dataTrust')} · ${shortStatus} · ${detailsText}${mixed ? ` · ${mixedText}` : ''}` : compact && mixed ? summaryName : mixed ? `${t('dataTrust')} · ${mixedText}` : t('dataTrust')} title={summaryName}>
         {!grouped && <Dot tone={tone} />}
-        {summary && <span data-trust-short className="inline-flex items-center gap-2 whitespace-nowrap"><span className="tabular">{shortStatus}</span><span className="text-text-disabled" aria-hidden>·</span><span className="text-accent-primary underline-offset-2 group-hover/trust:underline">{detailsText}</span></span>}
+        {summary && <span data-trust-short className={cn('inline-flex items-center gap-2 whitespace-nowrap', wrapShortStatus && 'min-w-0')}>
+          <span className={cn('tabular', wrapShortStatus && 'min-w-0 whitespace-normal [overflow-wrap:anywhere]')}>{shortStatus}</span><span className="text-text-disabled" aria-hidden>·</span><span className="text-accent-primary underline-offset-2 group-hover/trust:underline">{detailsText}</span>
+        </span>}
         {!retainedFooter && <span data-trust-summary-details className={cn('inline-flex items-center gap-2', wrap && 'min-w-0 flex-wrap justify-start gap-y-0 text-left', (compact || summary) && 'sr-only')}>
           {grouped ? <span className={unit}><Dot tone={tone} /><span className={fragment}>{headline}</span></span> : <span className={fragment}>{headline}</span>}
           <span className="text-text-disabled" aria-hidden>·</span>

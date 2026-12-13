@@ -1,4 +1,4 @@
-import { TargetPicker, TARGET_KEYS } from './TargetPicker';
+import { TargetPicker } from './TargetPicker';
 import { QueryHistoryControl } from './QueryHistoryControl';
 import { SavedViewControl } from '../saved-view/SavedViewControl';
 import { QueryBar } from './QueryBar';
@@ -6,7 +6,7 @@ import { CalendarDays, ChevronDown, Ellipsis, RotateCcw, SlidersHorizontal, X } 
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { ContextBarLayout, useContextEditorState, useContextEditorFocusRecovery } from './ContextBarLayout';
 import { CONTEXT_LABELS, labelledCondition, useEquipmentAxes, useI18n, useMessages, useConditionPreset } from '@ap/kernel';
-import { useHostPlatform } from '@ap/kernel/host';
+import { TARGET_CONTEXT_KEYS as TARGET_KEYS, useHostPlatform } from '@ap/kernel/host';
 import { CUSTOM_GROUP_AXIS, type Capability, type ContextKey, formatPeriod, periodDates, periodFromDates, type GlobalContext } from '@ap/contracts';
 import { Button, cn, Popover, PopoverContent, PopoverTrigger } from '@ap/ui';
 import { ShareControl, ShareControlSession, ShareFallback, ShareIssuingIcon, useShareIssuing } from './ShareControl';

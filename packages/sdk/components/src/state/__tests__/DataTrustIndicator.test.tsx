@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, expectTypeOf, it } from 'vitest';
 import type { Trust } from '@ap/contracts';
 import { I18nProvider, useI18n } from '@ap/kernel';
@@ -274,4 +274,25 @@ it.each([false, true])('names the unconfirmed collection check (summary %s)', su
   expect(button).toHaveAttribute('title', expect.stringContaining('데이터 수집 미확인'));
   expect(button).toHaveTextContent('데이터 수집 미확인');
   if (summary) expect(button).toHaveAccessibleName(/데이터 수집 미확인/);
+});
+
+it.each([
+  ['ko', '데이터 신뢰 · 데이터 수집, 처리 지연, 커버리지 미확인 · 자세히', '데이터 수집, 처리 지연, 커버리지 미확인'],
+  ['en', 'Data trust · Unconfirmed data checks · Collection, Processing delay, Coverage · Details', 'Unconfirmed data checks · Collection, Processing delay, Coverage'],
+] as const)('lets three unconfirmed checks wrap in the compact summary in %s', (lang, name, checks) => {
+  function Locale() {
+    const { setLang } = useI18n();
+    useEffect(() => setLang(lang), [setLang]);
+    return <DataTrustIndicator trust={trust} assessments={[
+      { kind: 'collection', state: 'unknown', reason: 'check_failed' },
+      { kind: 'processing_delay', state: 'unknown', reason: 'check_failed' },
+      { kind: 'coverage', state: 'unknown', reason: 'check_failed' },
+    ]} wrap summary />;
+  }
+  render(<I18nProvider><Locale /></I18nProvider>);
+  const button = screen.getByRole('button', { name });
+  const status = within(button).getByText(checks, { selector: '[data-trust-short] span' });
+  expect(button).toHaveClass('max-w-full');
+  expect(status.parentElement).toHaveClass('min-w-0');
+  expect(status).toHaveClass('min-w-0', 'whitespace-normal');
 });

@@ -10,7 +10,6 @@ import { classifyOutcome, outcomeDiagnostic, outcomeIsBlocked, outcomePresentati
 import { HelpCircle } from 'lucide-react';
 import { useContext, useId, useState, type ReactNode } from 'react';
 import { queryMissingSentence, type QueryState, useI18n, useMessages } from '@ap/kernel';
-import { useHostPlatformOptional } from '@ap/kernel/host';
 import { COMPONENTS_MESSAGES } from './messages';
 import type { ApiResponse } from '@ap/contracts';
 import { Button, cn, Skeleton } from '@ap/ui';
@@ -185,21 +184,25 @@ export function QueryView<T>({ query, children, skeletonRows, skeletonHeight, em
   const ownEmpty = !!emptyText && query.response?.outcome === 'empty';
   const { grouped, bannerId } = useSharedOutcomeNotice(panel || query.showingPrevious || ownEmpty ? null : query.response, query.refetch, widgetName, query.status);
   const barStatus = useQueryBarStatus();
-  const draft = useHostPlatformOptional()?.queryDraft;
   const m = useMessages(COMPONENTS_MESSAGES);
   const requestEditor = useRequestContextEditor();
-  const actionable = query.missing.some(item => barStatus?.conditionEditorKeys?.includes(item.key) || (item.key === 'time' && barStatus?.periodAwaitingApply));
+  const stagedGuidance = (key: string) => {
+    if (key === 'time' && barStatus?.periodAwaitingApply) return t('statePeriodAwaitingApply');
+    if (key === 'required.anyContext' && barStatus?.targetAwaitingApply) return m('targetAwaitingApply');
+  };
+  const applyStatus = barStatus?.applyStatus;
+  const hasStaged = query.missing.some(item => stagedGuidance(item.key) !== undefined);
+  const actionable = hasStaged || query.missing.some(item => barStatus?.conditionEditorKeys?.includes(item.key));
+  const blockerInList = applyStatus?.kind === 'blocked' && query.missing.some(item => item.key === applyStatus.reasonKey && stagedGuidance(item.key) === undefined);
   const idleReasons = (actionable || !barStatus || !query.missing.every(item => barStatus.reasonKeys.includes(item.key)))
     ? <ul>{query.missing.map(item => {
-      if (item.key === 'time' && barStatus?.periodAwaitingApply) return <li key={item.key}>{t('statePeriodAwaitingApply')}</li>;
+      const guidance = stagedGuidance(item.key);
+      if (guidance !== undefined) return applyStatus?.kind === 'available' ? <li key={item.key}>{guidance}</li> : null;
       const canOpenEditor = barStatus?.conditionEditorKeys?.includes(item.key);
-      if (item.key === 'required.anyContext' && canOpenEditor && draft?.mode === 'apply' && !draft.missing.some(reason => reason.key === item.key)) {
-        return <li key={item.key}>{m('targetAwaitingApply')}</li>;
-      }
       const text = queryMissingSentence(lang, item.label);
       if (canOpenEditor) return <li key={item.key}><Button type="button" variant="outline" size="toolbar" onClick={event => requestEditor({ key: item.key, opener: event.currentTarget })}>{text}</Button></li>;
       return <li key={item.key}>{text}</li>;
-    })}</ul> : t('stateIdleSeeQueryBar');
+    })}{hasStaged && !blockerInList && applyStatus?.kind !== 'available' && <li>{applyStatus?.reason ?? t('stateIdleSeeQueryBar')}</li>}</ul> : t('stateIdleSeeQueryBar');
   const idle = <StateMessage icon={<HelpCircle className="size-4" aria-hidden />} title={t('stateIdle')}
     body={query.missing.length ? idleReasons : undefined} compact={compact} />;
   if (panel) return <QueryPanel panel={panel} query={query} emptyAction={emptyAction} refreshNotice={refreshNotice} fallback={notice => {

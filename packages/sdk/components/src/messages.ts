@@ -82,7 +82,7 @@ export const COMPONENTS_MESSAGES = {
   },
   statusChangeError: { ko: '상태를 변경하지 못했습니다. 다시 시도하세요.', en: 'Could not change the status. Try again.' },
 
-  // The value leads: the line truncates at its end, and the comparison base must stay visible (#2743 ②).
+  // The previous value comes first (#2743 ②).
   statComparisonPrior: { ko: '이전 {value} · 전기 대비', en: 'Prior {value} · vs. prior period' },
   statComparisonNoChange: { ko: '변화 없음', en: 'No change' },
   statComparisonBand: { ko: '±{band} 이내', en: 'Within ±{band}' },

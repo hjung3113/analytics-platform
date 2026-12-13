@@ -94,7 +94,7 @@ it('shares the pane menu and its applied conditions with a browser that has no c
     mount(copied.pathname + copied.search);
     expect(await screen.findByText('page body')).toBeVisible();
     expect(help).toContain('선택한 칸의 화면과 적용된 조건');
-    expect(notice).toContain('선택한 칸의 화면 링크를 복사했습니다.');
+    expect(notice).toContain('선택한 칸의 화면과 적용된 조건을 담은 링크를 복사했습니다.');
   } finally {
     Reflect.deleteProperty(navigator, 'clipboard');
   }

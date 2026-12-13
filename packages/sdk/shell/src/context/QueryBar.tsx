@@ -1,12 +1,12 @@
 import { ConditionPresetSelector } from './ConditionPresetSelector';
-import { TargetPicker, TARGET_KEYS, type TargetPickerRequest } from './TargetPicker';
+import { TargetPicker, type TargetPickerRequest } from './TargetPicker';
 import { useCustomGroupOptions } from './customGroupOptions';
 import { createPortal } from 'react-dom';
 import { isValidElement, useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { ChevronDown, ChevronUp, MoreHorizontal, Pin, PinOff } from 'lucide-react';
 import { CUSTOM_GROUP_AXIS, formatPeriod, periodDates, periodFromDates, type GlobalContext, type IdSet } from '@ap/contracts';
 import { useConditionPreset, queryMissingSentence, useI18n, useMessages, useQueryDraft } from '@ap/kernel';
-import { useHostPlatform, useScreenIdentity } from '@ap/kernel/host';
+import { TARGET_CONTEXT_KEYS as TARGET_KEYS, useHostPlatform, useScreenIdentity } from '@ap/kernel/host';
 import { useRegisterContextEditorFocus, useCollapsePreference, AccessRequestEntry, WorkspaceQueryBarRow, formatQuerySummary, presetOutsideAxes, scopeRequestTarget, useScopeAccessRequest, querySummaryItems, summaryPreset, useCompactPageDensity, useQueryBarExtension, useReportQueryBarStatus } from '@ap/components';
 import { AnalysisSelectionChipZone } from '@ap/components';
 import { Alert, AlertDescription, Button, cn, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, FocusTooltip, Popover, PopoverContent, PopoverTrigger, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger, useMovableHost } from '@ap/ui';
@@ -252,6 +252,11 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
   for (const group of groups.blocked) reasons.push({ key: `customGroup:${group.id}`, reason: m('customGroupBlockedNote', { id: group.id, reason: group.reason }) });
   if (!canApply && !reasons.length && !applyingReason) reasons.push({ key: 'validation', reason: m('queryValidationError') });
   const hasIssues = Boolean(applyingReason) || reasons.length > 0;
+  const applyHint = extension?.applyHint;
+  const applyDisabled = pendingDefault || (applyHint === undefined && (!canApply || hasIssues));
+  const applyAvailable = !applyDisabled && applyHint === undefined;
+  const firstIssue = reasons[0];
+  const applyBlocker = applyHint ?? applyingReason ?? firstIssue?.reason ?? m('queryWaitingForDefault');
   const reasonId = `${id}-reasons`;
   const summaryOptions = { lang, axes: equipmentAxes, context: cap, pageSummary: extension?.pageSummary };
   // The seeded default period is not a change (#913) but is not applied either: until Apply the summary still reads as the draft.
@@ -268,7 +273,13 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
     ...(cap.time === 'apply' && (g.from === null || g.to === null) ? ['time'] : []),
   ];
   const periodAwaitingApply = (global.from === null || global.to === null) && g.from !== null && g.to !== null;
-  useReportQueryBarStatus({ folded: !expanded, editing, reasonKeys: workspace && !expanded ? [] : reasons.map(r => r.key), conditionEditorKeys, periodAwaitingApply });
+  const targetAwaitingApply = !!targetRequired && !missing.some(item => item.key === 'required.anyContext');
+  useReportQueryBarStatus({
+    folded: !expanded, editing, reasonKeys: workspace && !expanded ? [] : reasons.map(r => r.key), conditionEditorKeys, periodAwaitingApply, targetAwaitingApply,
+    applyStatus: applyAvailable ? { kind: 'available' } : {
+      kind: 'blocked', reason: applyBlocker, reasonKey: applyHint === undefined && !applyingReason ? firstIssue?.key : undefined,
+    },
+  });
   // The page-condition layer's «조회 조건에서 바꾸기»: open the editor when folded, else move focus into it.
   const requestEditor = (request?: TargetPickerRequest) => {
     if (!expanded) openedByRequest.current = true;
@@ -314,16 +325,16 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
     : notApplied && <span className="text-xs text-text-secondary">{m('queryNotApplied')}</span>;
   const applyAction = <>
     <TooltipProvider delayDuration={200}><Tooltip><TooltipTrigger asChild>
-      <span className={extension?.applyHint !== undefined ? 'inline-flex cursor-not-allowed opacity-50' : 'inline-flex'}>
-        <Button type="button" size="toolbar" disabled={pendingDefault || (extension?.applyHint === undefined && (!canApply || hasIssues))} aria-disabled={extension?.applyHint !== undefined ? true : undefined}
-          aria-describedby={extension?.applyHint === undefined ? reasonId : `${reasonId} ${reasonId}-apply-hint`} onClick={event => {
-            if (extension?.applyHint !== undefined) return;
+      <span className={applyHint !== undefined ? 'inline-flex cursor-not-allowed opacity-50' : 'inline-flex'}>
+        <Button type="button" size="toolbar" disabled={applyDisabled} aria-disabled={applyHint !== undefined ? true : undefined}
+          aria-describedby={applyHint === undefined ? reasonId : `${reasonId} ${reasonId}-apply-hint`} onClick={event => {
+            if (!applyAvailable) return;
             focusedApply.current = document.activeElement === event.currentTarget ? event.currentTarget : null;
             apply();
           }}>{t('apply')}</Button>
       </span>
-    </TooltipTrigger>{extension?.applyHint !== undefined && <TooltipContent>{extension.applyHint}</TooltipContent>}</Tooltip></TooltipProvider>
-    {extension?.applyHint !== undefined && <span id={`${reasonId}-apply-hint`} className="sr-only">{extension.applyHint}</span>}
+    </TooltipTrigger>{applyHint !== undefined && <TooltipContent>{applyHint}</TooltipContent>}</Tooltip></TooltipProvider>
+    {applyHint !== undefined && <span id={`${reasonId}-apply-hint`} className="sr-only">{applyHint}</span>}
   </>;
   const switcher = cap.condition === 'apply' ? conditionPreset : null;
   const hasTargets = TARGET_KEYS.some(key => cap[key] === 'apply');

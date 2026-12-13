@@ -1,7 +1,7 @@
 import { lazy, Suspense, useContext, useEffect, useId, useMemo, useRef, useState, type ComponentProps, type ReactNode } from 'react';
 import { CUSTOM_GROUP_AXIS, type Capability, type ContextKey, type CustomGroupTarget, type GlobalContext, type SavedViewEntry, type ViewGroupEntry } from '@ap/contracts';
 import { CONTEXT_LABELS, customGroupMembers, useEquipmentAxes, useEquipmentFacts, useI18n, useMessages } from '@ap/kernel';
-import { hasRequiredContextAlternative, useHostPlatform } from '@ap/kernel/host';
+import { hasRequiredContextAlternative, TARGET_CONTEXT_KEYS as TARGET_KEYS, useHostPlatform } from '@ap/kernel/host';
 import type { FacetedSetFacet, FacetedSetItem, FacetedSetValue } from '@ap/components';
 import { Button, Input, Label, cn } from '@ap/ui';
 import { VisibilityOptionsPicker } from '@ap/components';
@@ -15,7 +15,6 @@ import { useCustomGroupOptions, type CustomGroupOptions, type GroupOption } from
 
 const TargetPickerDialog = lazy(() => import('./TargetPickerDialog'));
 
-export const TARGET_KEYS = ['roomNames', 'line', 'prcGroup', 'condition', 'selection'] as const;
 const globalFacet = (id: string) => `global:${id}`;
 const axisFacet = (id: string) => `axis:${id}`;
 const ownPicks = (rule: FacetedSetValue['rule'], id: string) => Object.hasOwn(rule, id) ? rule[id] : undefined;

@@ -18,6 +18,10 @@ export type QueryBarStatus = {
   conditionEditorKeys?: readonly string[];
   /** The editor has a period and the applied address is still missing it. */
   periodAwaitingApply?: boolean;
+  /** The draft satisfies the equipment target requirement before it is applied. */
+  targetAwaitingApply?: boolean;
+  /** Whether the bar offers Apply, with the diagnostic to show when blocked. */
+  applyStatus?: { kind: 'available' } | { kind: 'blocked'; reason: string; reasonKey?: string };
 };
 
 export type ContextEditorRequest = { key: string; opener: HTMLButtonElement };
