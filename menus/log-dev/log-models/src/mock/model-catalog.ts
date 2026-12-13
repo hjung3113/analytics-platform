@@ -1,7 +1,6 @@
-import { isRecord } from '@ap/contracts';
 import type { RoleId } from '@ap/mock-server';
 import type { Model } from '../endpoints';
-import { events, findMaterialProject, mockRoundOwnerVisible, models, projects, requests, rounds, visibleMockLogRound, type CatalogModel } from './fixtures';
+import { events, findMaterialProject, isMockProjectEventVisible, mockRoundOwnerVisible, models, projects, requests, roundEvidenceRefs, rounds, type CatalogModel } from './fixtures';
 import { mockIssueActivityTimestamps } from './issues';
 import { mockProjectMaterialActivityTimestamps } from './project-materials';
 import { mockRoundState } from './round-workspace';
@@ -39,10 +38,14 @@ export function readModels(actor: RoleId, { includeClosedProjects = false } = {}
   });
 }
 
-const ROUND_SCOPED_EVENTS = new Set(['round_logs_opened', 'round_log_file_deleted', 'result_sent']);
-
 export function mockModelCodeKey(value: string): string {
   return value.normalize('NFKC').trim().replace(/\s+/gu, ' ').toUpperCase();
+}
+
+export function compareMockModelCode(left: string, right: string): number {
+  const a = mockModelCodeKey(left);
+  const b = mockModelCodeKey(right);
+  return a < b ? -1 : a > b ? 1 : 0;
 }
 
 /** Latest visible write timestamp (epoch ms) for one development project, matching the server's `projectActivity` sort. */
@@ -53,10 +56,7 @@ export function mockProjectActivityAt(projectId: string | undefined, actor: Role
 
   const times: string[] = [];
   for (const event of events) {
-    if (event.projectId !== project.id) continue;
-    if (ROUND_SCOPED_EVENTS.has(event.kind)) {
-      if (!isRecord(event.after) || visibleMockLogRound(event.after.roundId, actor)?.projectId !== project.id) continue;
-    }
+    if (!isMockProjectEventVisible(event, project.id, actor)) continue;
     times.push(event.at);
   }
   for (const timestamp of mockProjectMaterialActivityTimestamps(project.id)) times.push(timestamp);
@@ -67,6 +67,9 @@ export function mockProjectActivityAt(projectId: string | undefined, actor: Role
     times.push(round.createdAt);
     if (round.closedAt) times.push(round.closedAt);
     for (const decision of round.gateDecisions) times.push(decision.at);
+    for (const ref of roundEvidenceRefs) {
+      if (ref.roundId === round.id) times.push(ref.at);
+    }
   }
 
   const visibleRequestIds = new Set<string>();
@@ -82,7 +85,7 @@ export function mockProjectActivityAt(projectId: string | undefined, actor: Role
       if (attempt.endedAt) times.push(attempt.endedAt);
     }
   }
-  for (const timestamp of mockVfActivityTimestamps(visibleRequestIds)) times.push(timestamp);
+  for (const timestamp of mockVfActivityTimestamps(visibleRequestIds, project.id, visibleRoundIds)) times.push(timestamp);
   for (const timestamp of mockIssueActivityTimestamps(project.id, visibleRoundIds)) times.push(timestamp);
 
   let latest: number | null = null;

@@ -1042,3 +1042,77 @@ it('requests in-progress projects ordered by recent project activity without cha
   const pickerParams = pickerQuery.mock.calls.find(([request]) => request.endpoint === 'logLifecycle.models')?.[0].params;
   expect(pickerParams).toEqual({ q: null, page: 0, pageSize: 10 });
 });
+
+it('refreshes the in-progress projects preview when a VF decision succeeds in the start-board drawer and moves the fifth project into the displayed four', async () => {
+  const projects = [1, 2, 3, 4, 5].map(index => ({
+    ...model,
+    id: `aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa${index}`,
+    code: `ACT-${index}`,
+    name: `프로젝트 ${index}`,
+    project: {
+      projectId: `bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb${index}`,
+      stage: 'alpha',
+      latestRound: { id: `cccccccc-cccc-4ccc-8ccc-ccccccccccc${index}`, seq: index, status: 'open' },
+    },
+  }));
+  const fifth = projects[4]!;
+  const fifthQueueRow = {
+    ...queueRow,
+    itemId: 'VF-500',
+    projectId: fifth.project.projectId,
+    roundId: fifth.project.latestRound.id,
+    modelCode: fifth.code,
+  };
+  let saved = false;
+  const action = vi.fn(async (): Promise<ActionResponse<unknown>> => {
+    saved = true;
+    return {
+      ...writeEnvelope,
+      outcome: 'ok',
+      version: null,
+      fieldErrors: [],
+      data: {
+        decisionId: '11111111-1111-4111-8111-111111111111',
+        requestId: fifthQueueRow.requestId,
+        itemId: fifthQueueRow.itemId,
+        verdictRevision: 'rev-1',
+        decisionDigest: 'd'.repeat(64),
+        decisionVersion: 1,
+        recordedAt: '2026-12-14T00:00:00.000Z',
+      },
+    };
+  });
+  mount({
+    lang: 'en',
+    drawer: action,
+    respond: request => {
+      if (request.endpoint === 'logLifecycle.vfMyQueue') {
+        return saved ? answer({ rows: [], total: 0 }) : answer({ rows: [fifthQueueRow], total: 1 });
+      }
+      if (request.endpoint === 'logLifecycle.vfReviewItems') {
+        const item = boardItem(fifthQueueRow);
+        return answer(boardReview(saved
+          ? { ...item, pending: false, waitingReason: null, currentDecision: earlier, decisionVersion: 1, reason: DRAFT_REASON, decisions: [earlier] }
+          : item));
+      }
+      const ordered = saved ? [fifth, projects[0]!, projects[1]!, projects[2]!] : projects.slice(0, 4);
+      return answer({ rows: ordered, total: 5 });
+    },
+  });
+
+  const projectTable = () => within(screen.getByRole('table', { name: 'Development projects in progress' }));
+  await screen.findByText('프로젝트 1');
+  expect(projectTable().queryByText('프로젝트 5')).toBeNull();
+  expect(projectTable().getByText('프로젝트 4')).toBeVisible();
+
+  const dialog = await openItem(fifthQueueRow.itemId);
+  enterReason(dialog);
+  fireEvent.click(dialog.getByRole('button', { name: 'Record decision' }));
+  await waitFor(() => expect(action).toHaveBeenCalledOnce());
+
+  await waitFor(() => expect(projectTable().getByText('프로젝트 5')).toBeVisible());
+  const rows = projectTable().getAllByRole('row');
+  expect(rows).toHaveLength(5);
+  expect(rows[1]).toHaveTextContent('프로젝트 5');
+  expect(projectTable().queryByText('프로젝트 4')).toBeNull();
+});

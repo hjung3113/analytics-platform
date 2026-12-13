@@ -1,4 +1,4 @@
-import type { roundLogFiles } from '@ap/contracts';
+import { isRecord, type roundLogFiles } from '@ap/contracts';
 /** Synthetic fixture only. No Validator integration or real equipment data. */
 import { MOCK_PEOPLE, type RoleId } from '@ap/mock-server';
 import type { Model, Project, ProjectEvent, RoundDetail, RequestDetail, RuleResult } from '../endpoints';
@@ -67,9 +67,22 @@ for (const target of DEFECT_QUEUE_TARGETS) {
 }
 // Opt-in project ACL fixtures for materials. A restricted project grants only the listed actors, including for admins.
 const projectMaterialReaders = new Map<string, readonly RoleId[]>();
+// Opt-in software ACL fixtures: restricted software grants only the listed actors.
+const softwareReaders = new Map<string, readonly RoleId[]>();
+export function setMockSoftwareReaders(softwareId: string, readers: readonly RoleId[]) {
+  softwareReaders.set(softwareId.toLowerCase(), readers);
+}
+export function mockSoftwareVisible(softwareId: string | null | undefined, actor: RoleId): boolean {
+  if (!softwareId) return true;
+  const readers = softwareReaders.get(softwareId.toLowerCase());
+  return !readers || readers.includes(actor);
+}
 export function findMaterialProject(id: string, actor: RoleId) {
   const readers = projectMaterialReaders.get(id);
-  return readers && !readers.includes(actor) ? undefined : projects.find(project => project.id === id);
+  if (readers && !readers.includes(actor)) return undefined;
+  const project = projects.find(p => p.id === id);
+  if (!project || !mockSoftwareVisible(project.softwareId, actor)) return undefined;
+  return project;
 }
 
 // A Round keeps the Model and Software Version pinned at open, independent of the current project ACL.
@@ -77,7 +90,8 @@ const roundOwnerReaders = new Map<string, readonly RoleId[]>();
 const roundOwnerKey = ({ ownerModelId, ownerSoftwareId }: RoundOwner) => `${ownerModelId}/${ownerSoftwareId ?? ''}`;
 export function mockRoundOwnerVisible(round: StoredRound, actor: RoleId): boolean {
   const readers = roundOwnerReaders.get(roundOwnerKey(round));
-  return !readers || readers.includes(actor);
+  if (readers && !readers.includes(actor)) return false;
+  return mockSoftwareVisible(round.ownerSoftwareId, actor);
 }
 
 export function visibleMockLogRound(roundId: unknown, actor: RoleId) {
@@ -85,8 +99,58 @@ export function visibleMockLogRound(roundId: unknown, actor: RoleId) {
   return round && mockRoundOwnerVisible(round, actor) ? round : undefined;
 }
 
+/** Single mock discriminator for Round-scoped project events, reused by visibility, history and activity rank. */
+const ROUND_SCOPED_EVENT_KINDS = new Set(['round_logs_opened', 'round_log_file_deleted', 'result_sent']);
+export const isRoundScopedMockEvent = (kind: string): boolean => ROUND_SCOPED_EVENT_KINDS.has(kind);
+
+/** Shared visibility predicate for mock project history (`projectEvents`) and activity sorting (`projectActivity`). */
+export function isMockProjectEventVisible(event: (typeof events)[number], projectId: string, actor: RoleId): boolean {
+  if (event.projectId !== projectId) return false;
+  if (isRecord(event.before) && typeof event.before.softwareId === 'string' && !mockSoftwareVisible(event.before.softwareId, actor)) {
+    return false;
+  }
+  if (isRecord(event.after) && typeof event.after.softwareId === 'string' && !mockSoftwareVisible(event.after.softwareId, actor)) {
+    return false;
+  }
+  if (event.kind === 'gate_decided') {
+    const gateDecisionId = isRecord(event.after) && typeof event.after.gateDecisionId === 'string' ? event.after.gateDecisionId : null;
+    if (!gateDecisionId) return false;
+    const round = rounds.find(r => r.projectId === projectId && r.gateDecisions.some(g => g.id === gateDecisionId));
+    if (round) return mockRoundOwnerVisible(round, actor);
+    if (isRecord(event.after) && typeof event.after.roundId === 'string') {
+      return visibleMockLogRound(event.after.roundId, actor)?.projectId === projectId;
+    }
+    return true;
+  }
+  if (isRoundScopedMockEvent(event.kind)) {
+    return isRecord(event.after) && visibleMockLogRound(event.after.roundId, actor)?.projectId === projectId;
+  }
+  return true;
+}
+
+export type MockRoundEvidenceRef = { roundId: string; fileRef: string; line: number; fileSha256: string; actorId: string; at: string };
+export const roundEvidenceRefs: MockRoundEvidenceRef[] = [];
+export function recordMockRoundEvidenceRefs(
+  roundId: string,
+  refs: readonly { fileRef: string; line: number; fileSha256: string }[],
+  actor: RoleId,
+  at = new Date().toISOString(),
+): number {
+  const normalizedRoundId = roundId.toLowerCase();
+  let added = 0;
+  for (const ref of refs) {
+    const duplicate = roundEvidenceRefs.some(
+      entry => entry.roundId === normalizedRoundId && entry.fileRef === ref.fileRef && entry.line === ref.line && entry.fileSha256 === ref.fileSha256,
+    );
+    if (duplicate) continue;
+    roundEvidenceRefs.push({ roundId: normalizedRoundId, fileRef: ref.fileRef, line: ref.line, fileSha256: ref.fileSha256, actorId: actor, at });
+    added += 1;
+  }
+  return added;
+}
+
 const initial = structuredClone({ models, projects, rounds, requests, rules, events });
-export function resetLifecycle() { projectMaterialReaders.clear(); roundOwnerReaders.clear(); models.splice(0, models.length, ...structuredClone(initial.models)); projects.splice(0, projects.length, ...structuredClone(initial.projects)); rounds.splice(0, rounds.length, ...structuredClone(initial.rounds)); requests.splice(0, requests.length, ...structuredClone(initial.requests)); rules.splice(0, rules.length, ...structuredClone(initial.rules)); events.splice(0, events.length, ...structuredClone(initial.events)); }
+export function resetLifecycle() { projectMaterialReaders.clear(); softwareReaders.clear(); roundOwnerReaders.clear(); roundEvidenceRefs.splice(0, roundEvidenceRefs.length); models.splice(0, models.length, ...structuredClone(initial.models)); projects.splice(0, projects.length, ...structuredClone(initial.projects)); rounds.splice(0, rounds.length, ...structuredClone(initial.rounds)); requests.splice(0, requests.length, ...structuredClone(initial.requests)); rules.splice(0, rules.length, ...structuredClone(initial.rules)); events.splice(0, events.length, ...structuredClone(initial.events)); }
 
 /** Each conformance request gets independent targets; no successful write consumes another test's baseline row. */
 export function stageLifecycleFixture(options: { withoutProject?: boolean; noOpenRound?: boolean; cancelled?: boolean; cancelledRequest?: boolean; unclaimedProfile?: string; materialReaders?: readonly RoleId[]; roundOwnerReaders?: readonly RoleId[] } = {}) {

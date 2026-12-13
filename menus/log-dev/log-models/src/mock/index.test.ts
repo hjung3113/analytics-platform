@@ -1,7 +1,9 @@
-import { beforeEach, describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { emptyGlobal, type HierarchyNode, type HierarchyPage } from '@ap/contracts';
 import { logModelsActionsMock as logLifecycleActionsMock, logLifecycleMock, PROJECT_ID, ROUND_ID, REQUEST_ID, ATTEMPT_ID, resetLifecycle, fixtureId, setProjectMockSoftwareCatalog } from './index';
-import { models, OPINION_ATTEMPT_ID, OPINION_REQUEST_ID, requests, rounds, rules, stageLifecycleFixture } from './fixtures';
+import { models, OPINION_ATTEMPT_ID, OPINION_REQUEST_ID, recordMockRoundEvidenceRefs, requests, rounds, rules, setMockSoftwareReaders, stageLifecycleFixture } from './fixtures';
+import { stageValidationIssue } from './issues';
+import { stageVfSample } from './vf-review/model';
 import type { RequestDetail, RuleResult, RoundDetail } from '../endpoints';
 import type { PageSort } from '@ap/contracts';
 
@@ -396,5 +398,206 @@ describe('models projectActivity sorting (#4133)', () => {
     const ids = [hidden.modelId, visible.modelId];
     expect(listByActivity(ids, 'admin').rows.map(r => r.code)).toEqual(['VIS-A', 'VIS-B']);
     expect(listByActivity(ids, 'viewer').rows.map(r => r.code)).toEqual(['VIS-B', 'VIS-A']);
+  });
+
+  it('C2: excludes rejected Gate on a hidden Round from both mock history and projectActivity for restricted viewers', () => {
+    const hidden = stageLifecycleFixture({ roundOwnerReaders: ['admin'] });
+    const visible = stageLifecycleFixture();
+    models.find(m => m.id === hidden.modelId)!.code = 'GATE-HID';
+    models.find(m => m.id === visible.modelId)!.code = 'GATE-VIS';
+    // Put visible strictly ahead of hidden before the hidden-Round rejected Gate.
+    rounds.find(r => r.id === hidden.roundId)!.createdAt = '2026-12-01T00:00:00.000Z';
+    requests.find(q => q.id === hidden.requestId)!.createdAt = '2026-12-01T00:00:00.000Z';
+    rounds.find(r => r.id === visible.roundId)!.createdAt = '2026-12-02T00:00:00.000Z';
+    requests.find(q => q.id === visible.requestId)!.createdAt = '2026-12-02T00:00:00.000Z';
+
+    const ids = [hidden.modelId, visible.modelId];
+    expect(listByActivity(ids, 'admin').rows.map(r => r.code)).toEqual(['GATE-VIS', 'GATE-HID']);
+    expect(listByActivity(ids, 'viewer').rows.map(r => r.code)).toEqual(['GATE-VIS', 'GATE-HID']);
+
+    write('gateDecide', { roundId: hidden.roundId, targetStage: 'beta', decision: 'rejected', reason: '숨김 차수 거절' });
+
+    const adminEvents = readAs('admin', 'projectEvents', { projectId: hidden.projectId, page: 0, pageSize: 20 }) as { rows: { kind: string }[] };
+    const viewerEvents = readAs('viewer', 'projectEvents', { projectId: hidden.projectId, page: 0, pageSize: 20 }) as { rows: { kind: string }[] };
+    expect(adminEvents.rows.some(e => e.kind === 'gate_decided')).toBe(true);
+    expect(viewerEvents.rows.some(e => e.kind === 'gate_decided')).toBe(false);
+    expect(listByActivity(ids, 'admin').rows.map(r => r.code)).toEqual(['GATE-HID', 'GATE-VIS']);
+    expect(listByActivity(ids, 'viewer').rows.map(r => r.code)).toEqual(['GATE-VIS', 'GATE-HID']);
+  });
+
+  it('C2: treats unchanged projectUpdate as a no-op without promoting projectActivity', () => {
+    const target = stageLifecycleFixture();
+    const ahead = stageLifecycleFixture();
+    models.find(m => m.id === target.modelId)!.code = 'NOOP-A';
+    models.find(m => m.id === ahead.modelId)!.code = 'NOOP-B';
+    rounds.find(r => r.id === target.roundId)!.createdAt = '2026-12-01T00:00:00.000Z';
+    requests.find(q => q.id === target.requestId)!.createdAt = '2026-12-01T00:00:00.000Z';
+    rounds.find(r => r.id === ahead.roundId)!.createdAt = '2026-12-02T00:00:00.000Z';
+    requests.find(q => q.id === ahead.requestId)!.createdAt = '2026-12-02T00:00:00.000Z';
+
+    const beforeDetail = read('projectDetail', { projectId: target.projectId }) as { version: string; owner: { id: string }; targetDate: string | null; softwareId: string | null };
+    const beforeEvents = read('projectEvents', { projectId: target.projectId, page: 0, pageSize: 50 }) as { total: number };
+    const ids = [target.modelId, ahead.modelId];
+    expect(listByActivity(ids, 'admin').rows.map(r => r.code)).toEqual(['NOOP-B', 'NOOP-A']);
+
+    const res = write('projectUpdate', {
+      id: target.projectId,
+      ownerActorId: beforeDetail.owner.id,
+      targetDate: beforeDetail.targetDate,
+      softwareId: beforeDetail.softwareId,
+    });
+    expect(res?.version).toBe(beforeDetail.version);
+    expect((read('projectEvents', { projectId: target.projectId, page: 0, pageSize: 50 }) as { total: number }).total).toBe(beforeEvents.total);
+    expect(listByActivity(ids, 'admin').rows.map(r => r.code)).toEqual(['NOOP-B', 'NOOP-A']);
+  });
+
+  it('C2: records VF issue-link instants and promotes projectActivity only when the linked issue is visible', () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(new Date('2026-12-10T00:00:00.000Z'));
+      const sample = stageVfSample('itemDecide') as { requestId: string; itemId: string };
+      const req = requests.find(q => q.id === sample.requestId)!;
+      const ahead = stageLifecycleFixture();
+      models.find(m => m.id === req.modelId)!.code = 'VFLINK-A';
+      models.find(m => m.id === ahead.modelId)!.code = 'VFLINK-B';
+
+      const visibleIssue = stageValidationIssue({ projectId: req.projectId, roundId: req.roundId });
+      vi.advanceTimersByTime(5_000);
+      write('projectUpdate', { id: ahead.projectId, targetDate: '2026-12-31' });
+
+      const ids = [req.modelId, ahead.modelId];
+      expect(listByActivity(ids, 'admin').rows.map(r => r.code)).toEqual(['VFLINK-B', 'VFLINK-A']);
+
+      vi.advanceTimersByTime(5_000);
+      write('vfItemLinkIssue', { requestId: sample.requestId, itemId: sample.itemId, issueId: visibleIssue.issueId });
+      expect(listByActivity(ids, 'admin').rows.map(r => r.code)).toEqual(['VFLINK-A', 'VFLINK-B']);
+      expect(listByActivity(ids, 'viewer').rows.map(r => r.code)).toEqual(['VFLINK-A', 'VFLINK-B']);
+
+      // Now stage a hidden Round (via restricted software) on the same project and a hidden issue on that Round.
+      const secretSwId = fixtureId(413301);
+      setProjectMockSoftwareCatalog(modelId => modelId === req.modelId ? [{ id: secretSwId, versionLabel: 'secret-1.0' }] : []);
+      setMockSoftwareReaders(secretSwId, ['admin']);
+      const hiddenRoundId = crypto.randomUUID();
+      rounds.push({
+        ...structuredClone(rounds.find(r => r.id === req.roundId)!),
+        id: hiddenRoundId,
+        seq: 2,
+        ownerModelId: req.modelId,
+        ownerSoftwareId: secretSwId,
+        createdAt: '2026-12-01T00:00:00.000Z',
+        gateDecisions: [],
+      });
+      const hiddenIssue = stageValidationIssue({ projectId: req.projectId, roundId: hiddenRoundId });
+
+      // Put `ahead` back at #1 before linking VF-005 to the hidden issue.
+      vi.advanceTimersByTime(5_000);
+      write('projectUpdate', { id: ahead.projectId, targetDate: '2027-01-15' });
+      expect(listByActivity(ids, 'admin').rows.map(r => r.code)).toEqual(['VFLINK-B', 'VFLINK-A']);
+      expect(listByActivity(ids, 'viewer').rows.map(r => r.code)).toEqual(['VFLINK-B', 'VFLINK-A']);
+
+      vi.advanceTimersByTime(5_000);
+      write('vfItemLinkIssue', { requestId: sample.requestId, itemId: 'VF-005', issueId: hiddenIssue.issueId });
+
+      // Admin sees the hidden issue link and VFLINK-A promoted; viewer sees issueLink='hidden' and VFLINK-B still #1.
+      const adminReview = readAs('admin', 'vfReviewItems', { roundId: req.roundId, requestId: req.id, attemptId: req.attempts[0]!.id }) as { rows: { itemId: string; issueLink: string; validationIssueId: string | null }[] };
+      const viewerReview = readAs('viewer', 'vfReviewItems', { roundId: req.roundId, requestId: req.id, attemptId: req.attempts[0]!.id }) as { rows: { itemId: string; issueLink: string; validationIssueId: string | null }[] };
+      expect(adminReview.rows.find(r => r.itemId === 'VF-005')).toMatchObject({ issueLink: 'visible', validationIssueId: hiddenIssue.issueId });
+      expect(viewerReview.rows.find(r => r.itemId === 'VF-005')).toMatchObject({ issueLink: 'hidden', validationIssueId: null });
+      expect(listByActivity(ids, 'admin').rows.map(r => r.code)).toEqual(['VFLINK-A', 'VFLINK-B']);
+      expect(listByActivity(ids, 'viewer').rows.map(r => r.code)).toEqual(['VFLINK-B', 'VFLINK-A']);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('C2: preserves restricted software provenance on projectUpdate and records Round handoff instants', () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      vi.setSystemTime(new Date('2026-12-10T00:00:00.000Z'));
+      const target = stageLifecycleFixture({ noOpenRound: true });
+      const ahead = stageLifecycleFixture({ noOpenRound: true });
+      models.find(m => m.id === target.modelId)!.code = 'SWPROV-A';
+      models.find(m => m.id === ahead.modelId)!.code = 'SWPROV-B';
+      const restrictedSw = fixtureId(413302);
+      setProjectMockSoftwareCatalog(modelId => modelId === target.modelId ? [{ id: restrictedSw, versionLabel: 'sec-2.0' }] : []);
+      setMockSoftwareReaders(restrictedSw, ['admin']);
+
+      // Put `ahead` strictly above `target` for both actors.
+      vi.advanceTimersByTime(5_000);
+      write('projectUpdate', { id: ahead.projectId, targetDate: '2026-12-31' });
+      const ids = [target.modelId, ahead.modelId];
+      expect(listByActivity(ids, 'admin').rows.map(r => r.code)).toEqual(['SWPROV-B', 'SWPROV-A']);
+      expect(listByActivity(ids, 'viewer').rows.map(r => r.code)).toEqual(['SWPROV-B', 'SWPROV-A']);
+
+      // Attach restricted SW then detach it so `viewer` can see the project again, while both software events stay hidden.
+      vi.advanceTimersByTime(5_000);
+      write('projectUpdate', { id: target.projectId, softwareId: restrictedSw });
+      // While restricted SW is attached, viewer cannot see target's project at all.
+      expect(listByActivity(ids, 'viewer', { filters: [{ id: 'id', op: 'in', value: ids }, { id: 'stage', op: 'isNotEmpty' }] }).total).toBe(1);
+      vi.advanceTimersByTime(5_000);
+      write('projectUpdate', { id: target.projectId, softwareId: null });
+
+      const adminEvents = readAs('admin', 'projectEvents', { projectId: target.projectId, page: 0, pageSize: 20 }) as { rows: { kind: string }[] };
+      const viewerEvents = readAs('viewer', 'projectEvents', { projectId: target.projectId, page: 0, pageSize: 20 }) as { rows: { kind: string }[] };
+      expect(adminEvents.rows.filter(e => e.kind === 'target_changed')).toHaveLength(2);
+      expect(viewerEvents.rows.filter(e => e.kind === 'target_changed')).toHaveLength(0);
+      expect(listByActivity(ids, 'admin').rows.map(r => r.code)).toEqual(['SWPROV-A', 'SWPROV-B']);
+      expect(listByActivity(ids, 'viewer').rows.map(r => r.code)).toEqual(['SWPROV-B', 'SWPROV-A']);
+
+      // Open a visible Round on target, put ahead back on top, then record an Explorer Round handoff ref.
+      vi.advanceTimersByTime(5_000);
+      const opened = write('roundOpen', {
+        projectId: target.projectId,
+        sampleSet: { files: [{ fileRef: 'handoff.log', order: 1, sha256: 'a'.repeat(64) }], sourceOwner: 'fab' },
+      })?.data as { roundId: string };
+      vi.advanceTimersByTime(5_000);
+      write('projectUpdate', { id: ahead.projectId, targetDate: '2027-01-20' });
+      expect(listByActivity(ids, 'admin').rows.map(r => r.code)).toEqual(['SWPROV-B', 'SWPROV-A']);
+      expect(listByActivity(ids, 'viewer').rows.map(r => r.code)).toEqual(['SWPROV-B', 'SWPROV-A']);
+
+      vi.advanceTimersByTime(5_000);
+      const added = recordMockRoundEvidenceRefs(opened.roundId, [{ fileRef: 'handoff.log', line: 10, fileSha256: 'a'.repeat(64) }], 'admin');
+      expect(added).toBe(1);
+      expect(listByActivity(ids, 'admin').rows.map(r => r.code)).toEqual(['SWPROV-A', 'SWPROV-B']);
+      expect(listByActivity(ids, 'viewer').rows.map(r => r.code)).toEqual(['SWPROV-A', 'SWPROV-B']);
+
+      // Duplicate handoff ref records no new timestamp.
+      vi.advanceTimersByTime(5_000);
+      write('projectUpdate', { id: ahead.projectId, targetDate: '2027-02-01' });
+      vi.advanceTimersByTime(5_000);
+      expect(recordMockRoundEvidenceRefs(opened.roundId, [{ fileRef: 'handoff.log', line: 10, fileSha256: 'a'.repeat(64) }], 'admin')).toBe(0);
+      expect(listByActivity(ids, 'admin').rows.map(r => r.code)).toEqual(['SWPROV-B', 'SWPROV-A']);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('C5: compares normalized code keys identically to the server for explicit code and combined activity+code sorts', () => {
+    const first = stageLifecycleFixture({ withoutProject: true });
+    const second = stageLifecycleFixture({ withoutProject: true });
+    // Pick IDs so lowercase code has the smaller UUID and uppercase has the larger UUID (or vice versa):
+    // localeCompare('tie-abc', 'TIE-ABC') is non-zero, while normalized code keys are equal -> must settle by id asc.
+    const [smaller, larger] = first.modelId < second.modelId ? [first, second] : [second, first];
+    models.find(m => m.id === smaller.modelId)!.code = 'TIE-ABC';
+    models.find(m => m.id === larger.modelId)!.code = 'tie-abc';
+
+    const ids = [larger.modelId, smaller.modelId];
+    for (const sorting of [
+      [{ id: 'code', desc: false }],
+      [{ id: 'code', desc: true }],
+      [{ id: 'projectActivity', desc: true }, { id: 'code', desc: false }],
+      [{ id: 'projectActivity', desc: true }, { id: 'code', desc: true }],
+      [{ id: 'projectActivity', desc: false }, { id: 'code', desc: true }],
+      [{ id: 'projectActivity', desc: true }],
+      [{ id: 'projectActivity', desc: false }],
+    ]) {
+      const res = read('models', {
+        page: 0,
+        pageSize: 10,
+        filters: [{ id: 'id', op: 'in', value: ids }],
+        sorting,
+      }) as { rows: { id: string }[] };
+      expect(res.rows.map(r => r.id), JSON.stringify(sorting)).toEqual([smaller.modelId, larger.modelId]);
+    }
   });
 });

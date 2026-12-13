@@ -53,12 +53,17 @@ export interface ModelRow {
 const order = (expr: SQL | AnyPgColumn, descending: boolean): SQL => (descending ? desc(expr) : asc(expr));
 const orderNullsLast = (expr: SQL, descending: boolean): SQL => (descending ? sql`${expr} desc nulls last` : sql`${expr} asc nulls last`);
 
+/** Single server discriminator for Round-scoped project events, shared by visibility, redaction, history and activity rank. */
+const ROUND_SCOPED_PROJECT_EVENT_KINDS = ['round_logs_opened', 'round_log_file_deleted', 'result_sent'] as const;
+const isRoundScopedProjectEventSql = (kind: SQL | AnyPgColumn): SQL =>
+  sql`${kind} in (${sql.join(ROUND_SCOPED_PROJECT_EVENT_KINDS.map((k) => sql`${k}`), sql`, `)})`;
+
 /** Visibility predicate shared by `listProjectEvents` and `projectActivitySql` so hidden SW or Round events stay unobservable. */
 function visibleProjectEventSql(
   viewer: Viewer,
   cols: { workspaceId: SQL; projectId: SQL; kind: SQL; before: SQL; after: SQL },
 ): SQL {
-  const roundScoped = sql`${cols.kind} in ('round_logs_opened', 'round_log_file_deleted', 'result_sent')`;
+  const roundScoped = isRoundScopedProjectEventSql(cols.kind);
   return sql`(
     ((${cols.before}->>'softwareId') is null or ${visibleSoftwareSql(viewer, sql`(${cols.before}->>'softwareId')::uuid`)})
     and ((${cols.after}->>'softwareId') is null or ${visibleSoftwareSql(viewer, sql`(${cols.after}->>'softwareId')::uuid`)})
@@ -130,6 +135,7 @@ function projectActivitySql(viewer: Viewer): SQL<Date | null> {
           join log_lifecycle.validation_issue act_vli
             on act_vli.workspace_id = act_vl.workspace_id and act_vli.id = act_vl.issue_id
           where act_vl.workspace_id = act_q.workspace_id and act_vl.request_id = act_q.id
+            and act_vli.project_id = ${projectId}
             and ${roundVisibleSql(viewer, sql`act_vli.first_round_id`)})
       )) from log_lifecycle.execution_request act_q
         where act_q.workspace_id = act_r.workspace_id and act_q.round_id = act_r.id)
@@ -284,7 +290,7 @@ export async function listModels(tx: Tx, q: ListQuery & { includeClosedProjects?
       and(eq(p.workspaceId, m.workspaceId), eq(p.modelId, m.id), projectVisibleSql(viewer, ref(p.id)), projectChoice),
     )
     .where(where)
-    // `id` makes every order total, so a page never repeats a row.
+    // `id` makes every order total, so offset pages neither repeat nor skip rows while rows and grants stay unchanged.
     .orderBy(...orderByClauses)
     .limit(q.pageSize)
     .offset(q.page * q.pageSize);
@@ -421,7 +427,7 @@ export async function listProjectEvents(tx: Tx, workspaceId: string, q: EventQue
   const e = developmentEvents;
   const actorAlias = 'event_actor';
   const actor = alias(actors, actorAlias);
-  const roundScoped = sql`${e.kind} in ('round_logs_opened', 'round_log_file_deleted', 'result_sent')`;
+  const roundScoped = isRoundScopedProjectEventSql(e.kind);
   const where = and(
     eq(e.workspaceId, workspaceId),
     eq(e.projectId, q.projectId),

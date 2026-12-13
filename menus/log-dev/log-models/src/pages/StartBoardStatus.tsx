@@ -2,9 +2,9 @@ import { useCallback, useLayoutEffect, useMemo, useState, type ReactNode } from 
 import { OutcomeView, PlatformDataTable, useInPlaceDetail, type InPlaceDetail, type PlatformColumn } from '@ap/components';
 import { formatNumber, isUuid, shortId, type ApiResponse, type EndpointSpec } from '@ap/contracts';
 import { GATE_TEXT, isClosedProjectStage, MODEL_SEARCH_MAX_LENGTH, sharedText, STAGE_TEXT, STATE_TEXT, vfText, type Model, type VfBlock } from '@ap/feature-screens/operator-screens/log-lifecycle';
-import { PlatformLink, useI18n, useMenuQuery, usePlatform, useProtectedCursorList, useTimeNotation, type Text } from '@ap/kernel';
+import { PlatformLink, useEndpointRefreshEpoch, useI18n, useMenuFetch, usePlatform, usePlatformQuery, useProtectedCursorList, useTimeNotation, type Text } from '@ap/kernel';
 import { Button, Callout, EmptyState, Input, StatusBadge, useImeEnterGuard } from '@ap/ui';
-import { GATE_DECIDE, ITEM_DECIDE, ROUND_MANAGE, endpointNamed, isVfItemId } from '../endpoints';
+import { GATE_DECIDE, ITEM_DECIDE, PROJECT_ACTIVITY_INVALIDATED_BY, ROUND_MANAGE, endpointNamed, isVfItemId } from '../endpoints';
 import { startBoardText as text } from '../messages';
 import { startBoardReviewSource, type StartBoardReviewRow, type StartBoardReviewSource } from '../start-board-review-slot';
 import type { VfItemSelection, VfItemViewProps } from './vf-item/VfItemView';
@@ -301,7 +301,16 @@ export function BoardLists({ canRegister, canCatalog, canCreate }: { canRegister
   const canUpload = can(ROUND_MANAGE);
   const source = startBoardReviewSource();
   const projectColumns = useProjectColumns(canUpload);
-  const query = useMenuQuery(models, modelPickerParams({ q, index: 0 }, { projectsOnly: true, pageSize: PREVIEW_LIMIT }));
+  const projectParams = useMemo(
+    () => modelPickerParams({ q, index: 0 }, { projectsOnly: true, pageSize: PREVIEW_LIMIT }),
+    [q],
+  );
+  const modelsFetch = useMenuFetch(models);
+  const activityEpoch = useEndpointRefreshEpoch(PROJECT_ACTIVITY_INVALIDATED_BY);
+  const query = usePlatformQuery(
+    signal => modelsFetch.fetch(projectParams, signal),
+    { pageInputs: [models.id, projectParams], identity: 'session', enabled: modelsFetch.ready, refreshEpoch: activityEpoch },
+  );
   const moreProjects = resolveLink(MODEL_MENU, { page: q ? { q } : undefined, returnTo: true });
   const viewAll = (target: typeof moreProjects, read: BoardRead<unknown>) => target.allowed && <Button asChild size="toolbar" variant="link">
     <PlatformLink href={target.href}>{tx(read.status === 'answered' && read.total === undefined ? text.viewMore : text.viewAll)}</PlatformLink>

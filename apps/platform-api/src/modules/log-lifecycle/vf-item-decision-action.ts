@@ -6,12 +6,12 @@ import { viewerOf } from '../log-knowledge/index.js';
 import { MenuActionInvalidError, type MenuActionDeclaration } from '../menu-dispatch/types.js';
 import type { CheckService } from '../permissions/check-service.js';
 import {
-  judgeVfDecision, parseVfDecisionInput, vfDecisionDigest, vfDecisionReasonFor, VF_DECISION_INPUT_KEYS, type VfDecisionReceipt,
+  judgeVfDecision, parseVfDecisionInput, vfDecisionDigest, vfDecisionReasonFor, VF_DECISION_INPUT_KEYS,
 } from './domain/vf-item-decision.js';
 import { vfRequestVisible } from './repositories/access-visibility.js';
 import { lockRequest } from './repositories/queue-write.js';
 import {
-  insertVfDecision, lockVfDecisionId, lockVfDecisionPointer, vfDecisionById,
+  insertVfDecisionAtDbClock, lockVfDecisionId, lockVfDecisionPointer, vfDecisionById,
 } from './repositories/vf-item-decisions.js';
 import { currentVfReviewSnapshot, lockVfReviewRound, vfReviewItemsById } from './repositories/vf-review-snapshots.js';
 import { vfHumanAccess, vfRequestNotFound } from './vf-human-access.js';
@@ -106,11 +106,10 @@ export function vfItemDecisionAction({ checkService }: { checkService: CheckServ
       const previousDecisionId = pointer?.decisionId ?? null;
       const decisionDigest = vfDecisionDigest(decisionInput, { decisionId, actorId, previousDecisionId });
       const decisionVersion = expectedVersion + 1;
-      const recordedAt = new Date();
-      const receipt: VfDecisionReceipt = { decisionId, requestId, itemId, verdictRevision, decisionDigest, decisionVersion, recordedAt: recordedAt.toISOString() };
-      await insertVfDecision(tx, {
+      const receipt = await insertVfDecisionAtDbClock(tx, {
         ...content, reason, classification, workspaceId, requestId, itemId, verdictRevision, choice, decisionId, actorId, previousDecisionId,
-        decisionVersion, decisionDigest, recordedAt, receipt,
+        decisionVersion, decisionDigest,
+        receipt: { decisionId, requestId, itemId, verdictRevision, decisionDigest, decisionVersion },
       });
       await audit.record(tx, {
         workspace_id: workspaceId,
