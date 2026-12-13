@@ -93,8 +93,10 @@ export function normalizeWorkspace(state: WorkspaceState, ctx: Ctx, origin: RowH
     repaired = panels ? { ...base, panels } : base;
   }
   const staged = reconcileStage(repaired, ctx, known, origin);
-  // A primary the layout did not hold (new, returning or put away) arrives in front. One already there keeps the user's tab.
-  const next = locatePanel(layout, spec.primaryId) ? staged : { ...staged, layout: activate(staged.layout, spec.primaryId) };
+  // The primary comes to the front when the layout did not hold it (new, returning or put away) or when the front tab
+  // of its group left here. Otherwise the user's tab stays.
+  const front = locatePanel(layout, spec.primaryId)?.group.active;
+  const next = front && locatePanel(staged.layout, front) ? staged : { ...staged, layout: activate(staged.layout, spec.primaryId) };
   if (!next.maximized || next.layout === state.layout) return next;
   const { maximized: _snapshot, ...normal } = next;
   return normal;

@@ -175,3 +175,23 @@ it('keeps the tab the user was reading when a panel already on screen becomes pr
   await screen.findByRole('tab', { name: 'current' });
   expect(screen.getByRole('tab', { name: 'tree' }).getAttribute('aria-selected')).toBe('true');
 });
+
+it('shows the result when the tab the user was reading beside it leaves with its step', async () => {
+  const storage = memoryStorage();
+  const linkedLayout = group('tree', 'answer', 'current');
+  seedWorkspacePreference({ panelIds: ['tree', 'answer', 'current'], primaryId: 'answer', initialMode: 'fit', initialPreset: 'step',
+    presets: [{ id: 'step', layout: linkedLayout }] }, { commands: [{ type: 'activate', panelId: 'answer' }] }, { key, storage });
+  const workspace = (linked: boolean) => <I18nProvider>
+    <PanelWorkspace label={title('Workspace')} persistKey="primary-row" persistence={{ key, storage }}
+      panels={linked ? [panel('tree'), { ...panel('answer'), primary: true }, panel('current')]
+        : [panel('tree'), { ...panel('current'), primary: true }]}
+      initialPreset="step" initialMode="fit" compactBelow={0}
+      presets={[{ id: 'step', label: title('Step'), layout: linked ? linkedLayout : group('tree', 'current') }]} />
+  </I18nProvider>;
+  const { rerender } = render(workspace(true));
+  await screen.findByRole('tab', { name: 'answer' });
+  rerender(workspace(false));
+
+  await screen.findByRole('tab', { name: 'current' });
+  primaryIsInFront('current');
+});
