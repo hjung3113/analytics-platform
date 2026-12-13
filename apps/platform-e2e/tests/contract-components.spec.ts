@@ -51,7 +51,7 @@ test.describe('관리 레이아웃 필터 줄 — 레일 없음 (06 §12.6, ADR-
       await signInAs(page, 'admin');
       await page.addInitScript(language => localStorage.setItem('platform:lang', language), lang);
       await page.goto('/operations/admin-audit?v=1');
-      const table = page.getByRole('table');
+      const table = page.getByRole('grid', { name: /변경 감사 목록|Audit trail list/i });
       await expect(table).toBeVisible();
       await page.evaluate(async () => { await document.fonts.ready; });
       for (const [id, label] of headers) {
@@ -67,7 +67,7 @@ test.describe('관리 레이아웃 필터 줄 — 레일 없음 (06 §12.6, ADR-
     await signInAs(page, 'admin');
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto('/operations/admin-audit?v=1');
-    const times = page.getByRole('table').locator('[role="row"][data-row-id] time');
+    const times = page.getByRole('grid', { name: /변경 감사 목록|Audit trail list/i }).locator('[role="row"][data-row-id] time');
     await expect(times.first()).toBeVisible();
     await page.evaluate(async () => { await document.fonts.ready; });
     const overflow = await times.evaluateAll(nodes => nodes.map(node => {
@@ -91,7 +91,7 @@ test.describe('관리 레이아웃 필터 줄 — 레일 없음 (06 §12.6, ADR-
     await signInAs(page, 'admin');
     await page.addInitScript(() => localStorage.setItem('platform:lang', 'en'));
     await page.goto('/operations/admin-audit?v=1');
-    const table = page.getByRole('table');
+    const table = page.getByRole('grid', { name: /변경 감사 목록|Audit trail list/i });
     const source = table.getByRole('columnheader', { name: 'Source values', exact: true });
     const actions = table.getByRole('columnheader', { name: 'Actions', exact: true });
     await expect(source).toBeVisible();
@@ -153,7 +153,7 @@ test.describe('관리 레이아웃 필터 줄 — 레일 없음 (06 §12.6, ADR-
   test('감사 대상 유형 필터는 알 수 없는 형식 유효 값을 유지하고 잘못된 값은 전체 조회로 넓히지 않는다 (#1091)', async ({ page }) => {
     await signInAs(page, 'admin');
     await page.setViewportSize({ width: 1440, height: 900 });
-    const table = page.getByLabel('스크롤 가능한 행 영역', { exact: true }).getByRole('table');
+    const table = page.getByLabel('스크롤 가능한 행 영역', { exact: true }).getByRole('grid', { name: /변경 감사 목록|Audit trail list/i });
     const empty = page.getByText('조건에 맞는 결과가 없습니다');
     // Positive control: the unfiltered query has rows, so an empty result below is caused by the type filter.
     await page.goto('/operations/admin-audit');
@@ -780,7 +780,7 @@ test.describe('표 높이·고정 동작 열 (06 §15, ADR-0037)', () => {
     await signInAs(page, 'admin');
     await page.goto('/operations/admin-audit?v=1');
     const rows = page.getByLabel('스크롤 가능한 행 영역', { exact: true });
-    const table = rows.getByRole('table');
+    const table = rows.getByRole('grid', { name: /변경 감사 목록|Audit trail list/i });
     const detail = table.getByRole('row').filter({ has: page.getByRole('link', { name: /상세$/ }) }).first().getByRole('link', { name: /상세$/ });
     await expect(detail).toBeVisible();
     await expect(table.getByRole('checkbox')).toHaveCount(0);
