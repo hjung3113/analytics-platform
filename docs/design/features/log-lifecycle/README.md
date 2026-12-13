@@ -189,7 +189,7 @@ log-lifecycle/
 | `logLifecycle.projectSetStage` | `id`, `toStage`, `reason?` | version |
 | `logLifecycle.projectReopen` | `id`, `reason` | version |
 | `logLifecycle.projectUpdate` | `id`, `ownerActorId?`, `targetDate?`, `softwareId?` | version |
-| `logLifecycle.roundOpen` | `projectId`, `sampleSet` 또는 `logUploads`(`{ attachmentIds }`, 미연결 `log-archive` 업로드 ID 목록, #3933) 중 하나, `note?`, `expectedStage?` (`spec_pin`은 서버가 열 때 `log-knowledge` 읽기 포트로 고정, #1444) | none |
+| `logLifecycle.roundOpen` | `projectId`, `sampleSet` 또는 `logUploads`(`{ attachmentIds }`, 미연결 `log-archive` 업로드 ID 목록, #3933) 중 하나, `note?`, `expectedStage?`, `expectedRoundSeq?` (`spec_pin`은 서버가 열 때 `log-knowledge` 읽기 포트로 고정, #1444) | none |
 | `logLifecycle.roundClose` | `id` | version |
 | `logLifecycle.roundEvidenceAttach` | `roundId`, `attachmentIds` (수동 검증 첨부, #1451) | none (idempotencyKey) |
 | `logLifecycle.requestCreate` | `roundId`, `priority`, `immediate?`, `engineProfileRef?` (생략 시 기본값, null이면 프로파일 없음) | none (idempotencyKey) |
@@ -572,7 +572,7 @@ log-dev
 - 받은 로그를 저장한 사이 다른 요청이 차수를 열면 작업 공간을 다시 조회하고 저장된 묶음을 유지한다. 열린 차수를 별도로 종료한 뒤 업로드를 선택해 «계속»으로 이어 간다. 번호를 표시한 업로드에서는 파일을 선택할 때의 번호로 차수를 연다. 그 사이 번호가 바뀌면 저장된 묶음을 유지하고 새 차수를 직접 고른 뒤에 이어 간다. 차수 열기 응답이 불확실하면 최초 입력과 멱등 키로 재확인한다. 영수증 뒤에는 작업 공간을 다시 읽고 영수증의 차수가 보이면 선택한다.
 - 차수와 단계 바꾸기는 관련 주소 키를 같은 이동에서 정리한다. 기존 `stage=materials`는 자료를 펼친다. `stage=logs|validate|review|send`는 해당 단계를 열고, `view=gate`는 선택 차수의 Gate를 연다. 알 수 없는 단계는 기본 단계로 돌아간다. 차수별 보기·요청·시도·원본 위치 등은 같은 주소에서 복원한다. `round` 없이 차수별 키가 있으면 기본 차수를 주소에 넣는다. 보이지 않는 차수는 관련 키와 함께 지우고 차수를 찾을 수 없다고 알린다. 형식이 잘못된 값에는 주소 값 경고와 초기화 동작을 표시한다.
 - 로그 주소의 차수가 보이지 않거나 형식 경고를 초기화하면 볼 수 있는 차수의 파일을 연다. 볼 수 있는 차수가 없으면 조회 상태에서 경고를 표시하고, 업로드는 선택기에서 직접 고른다.
-- 같은 열린 차수에서 Gate와 근거·다른 단계 사이를 오가거나 작업 공간을 다시 읽어도 Gate 초안과 진행 중인 요청 및 같은 키 재확인을 유지한다. 차수가 바뀌거나 닫히거나 결정 권한을 잃으면 초안을 비운다. 차수 종료 응답이 재조회를 일으키면 확인 창에 충돌 안내나 같은 키 재확인을 유지한다. 다시 읽어 같은 차수가 열려 있고 종료할 권한이 확인되면 버튼을 사용할 수 있다.
+- 같은 차수의 단계와 근거 사이를 오가도 Gate·VF 결정과 Round 댓글 초안을 유지한다. 차수·개발 건·세션이 바뀌거나 해당 조회 또는 권한을 잃으면 초안을 비운다. 열린 차수의 작업 공간과 차수 상세를 다시 읽는 중이거나 조회에 실패하면 Gate와 차수 종료의 진행 상태와 같은 요청 재확인을 유지한다. 다시 읽어 권한과 열린 차수를 확인하면 새 Gate 결정과 차수 종료를 보낼 수 있다. 작업 공간에서 차수가 닫히면 Gate와 차수 종료 초안을 비운다. 차수 상세 화면에서는 닫힌 최신 차수에도 서버가 허용하는 Gate 결정을 기록할 수 있다.
 - 결과 정리의 «N차 보냄 기록»으로 받는 사람을 기록한다. 기록이 있으면 «보낸 기록»과 «N차 보냄 다시 기록»을 표시한다. 이 동작은 실제 메일을 발송하지 않는다.
 
 **개발 작업**은 표준 로그 개발 공간의 첫 화면이다. «기존 모델로 시작»은 모델 선택을, «새 모델 등록»은 카탈로그의 모델 등록을 연다. 빠진 권한은 파란 안내 상자 한 줄에 모아 표시한다. 개발 건 관리, 카탈로그 모델 추가, 차수 관리, 로그 검증 항목 결정 권한을 확인한다. 카탈로그 안내는 개발 건 관리 권한이 있을 때만 표시한다. 안내는 사용자가 가진 권한만으로 정한다. 카탈로그나 검수 대기 메뉴가 없는 조립에서는 해당 진입점만 빠지고 권한 안내는 그대로다. 개발 건 등록·로그 업로드·검수 권한이 모두 없고 모델 목록을 열 수 있을 때 모델 목록에서 조회할 수 있다고 안내한다.

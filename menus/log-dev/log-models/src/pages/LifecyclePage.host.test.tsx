@@ -6,13 +6,13 @@ import { fireEvent, waitFor as waitForDom, within } from '@testing-library/react
 import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Cpu } from 'lucide-react';
-import { createRegistry, I18nProvider, PlatformProvider, useI18n, usePlatform } from '@ap/kernel';
+import { createRegistry, I18nProvider, PlatformProvider, useI18n, useMenuAction, usePlatform } from '@ap/kernel';
 import { memoryStorage, settleQueries, testAdapter, testSession, ToastProbe } from '@ap/kernel/testing';
 import { stubCompactTableGeometry } from '@ap/components/testing';
 import { richContentPlainText, DetailPanelSlotProvider, useDetailPanelSlotHost } from '@ap/ui';
 import { groupId, roundLogBudgetCutoff, roundLogRefusal, roundLogUpload, spaceId, type ActionResponse, type ApiResponse, type MenuAction, type MenuQuery, type RoundWorkspace, type UploadFileInput, type UploadedFile } from '@ap/contracts';
 import type { Model, Project, RequestDetail, RoundDetail, RuleResult } from '../endpoints';
-import { GATE_DECIDE, ISSUE_CONTRIBUTE, ISSUE_LINK, PROJECT_MANAGE, ROUND_MANAGE } from '../endpoints';
+import { actionNamed, endpointNamed, GATE_DECIDE, ISSUE_CONTRIBUTE, ISSUE_LINK, PROJECT_MANAGE, ROUND_MANAGE } from '../endpoints';
 
 // The real Kernel host renders the whole Round workbench per test (3–5 s under CI load); the 5 s default would end a test while its first lazy read is still pending.
 vi.setConfig({ testTimeout: 30_000 });
@@ -54,7 +54,16 @@ let extraRead: ((q: MenuQuery<Record<string, unknown>>) => ApiResponse<never> | 
 /** The mounted screen's live language switch (the reader changing language on the open screen). */
 let switchLanguage: (lang: 'ko' | 'en') => void = () => { throw new Error('No screen mounted'); };
 function LanguageProbe() { switchLanguage = useI18n().setLang; return null; }
-function mount(search = '', count = 1, route = 'round', extra: (typeof ISSUE_CONTRIBUTE)[] | NonNullable<typeof extraRead> = [], options: { projectId?: string; uploadFile?: NonNullable<Parameters<typeof testAdapter>[0]>['uploadFile']; administerMaterials?: boolean; omitGatePermission?: boolean } = {}) {
+const lifetimeRefresh = (name: string) => ({
+  ...actionNamed('projectUpdate'), id: `syntheticLifetime.${name}`, invalidates: [endpointNamed(name)],
+});
+const lifetimeReads = {
+  roundDetail: lifetimeRefresh('roundDetail'),
+  projectDetail: lifetimeRefresh('projectDetail'),
+  roundDiscussion: lifetimeRefresh('roundDiscussion'),
+};
+type LifetimeRead = keyof typeof lifetimeReads;
+function mount(search = '', count = 1, route = 'round', extra: (typeof ISSUE_CONTRIBUTE)[] | NonNullable<typeof extraRead> = [], options: { projectId?: string; uploadFile?: NonNullable<Parameters<typeof testAdapter>[0]>['uploadFile']; administerMaterials?: boolean; omitGatePermission?: boolean; probes?: boolean; contribute?: boolean } = {}) {
   const projectId = options.projectId ?? ID;
   const extraPermissions = Array.isArray(extra) ? extra : [];
   const override = typeof extra === 'function' ? extra : undefined;
@@ -62,7 +71,7 @@ function mount(search = '', count = 1, route = 'round', extra: (typeof ISSUE_CON
   const sent: { request: MenuAction; resolve(value: ActionResponse<unknown>): void }[] = [];
   const listeners = new Set<() => void>();
   const materialPermissions = options.administerMaterials ? ['console:access' as const] : [];
-  const permissions = ['platform:view' as const, PROJECT_MANAGE, ROUND_MANAGE, ...(options.omitGatePermission ? [] : [GATE_DECIDE]), ...extraPermissions, ...materialPermissions];
+  const permissions = ['platform:view' as const, PROJECT_MANAGE, ROUND_MANAGE, ...(options.omitGatePermission ? [] : [GATE_DECIDE]), ...extraPermissions, ...(options.contribute ? [ISSUE_CONTRIBUTE] : []), ...materialPermissions];
   let session = testSession(permissions, { user: { id: ID } });
   const adapter = testAdapter({ ...(options.uploadFile ? { uploadFile: options.uploadFile } : {}), session: () => session, subscribe: l => { listeners.add(l); return () => listeners.delete(l); }, menuQuery: async q => {
     queries.push(q as MenuQuery<Record<string, unknown>>);
@@ -98,12 +107,36 @@ function mount(search = '', count = 1, route = 'round', extra: (typeof ISSUE_CON
       return ok(found ? { rows: found.evidence.map((e, evidenceIndex) => ({ ruleResultId: found.id, evidenceIndex, evidenceRef: { fileRef: e.fileRef, line: e.line, fileSha256: e.fileSha256 }, excerptState: e.hasExcerpt ? 'not_loaded' : 'not_submitted', sourceState: round.sampleSet.files.some(f => f.fileRef === e.fileRef && f.sha256 !== e.fileSha256) ? 'hash_mismatch' : 'not_checked' })) } : null);
     }
     return extraRead?.(q as MenuQuery<Record<string, unknown>>) ?? ok(null);
-  }, menuAction: req => new Promise(resolve => sent.push({ request: req, resolve })) });
+  }, menuAction: req => req.action.startsWith('syntheticLifetime.')
+    ? Promise.resolve({ outcome: 'ok', data: null, fieldErrors: [], version: '7', replayed: false, correlationId: 'synthetic-refresh' })
+    : new Promise(resolve => sent.push({ request: req, resolve })) });
+  let refreshRead: (name: LifetimeRead) => Promise<void> = async () => { throw new Error('Missing read probe'); };
+  let updateProject: () => void = () => { throw new Error('Missing action probe'); };
+  function LifetimeProbe() {
+    const action = useMenuAction(actionNamed('projectUpdate'));
+    const round = useMenuAction(lifetimeReads.roundDetail);
+    const projectDetail = useMenuAction(lifetimeReads.projectDetail);
+    const discussion = useMenuAction(lifetimeReads.roundDiscussion);
+    refreshRead = async name => {
+      const write = { roundDetail: round, projectDetail, roundDiscussion: discussion }[name];
+      await write.run({ id: ID }, { expectedVersion: '7' });
+    };
+    updateProject = () => { void action.run({ id: ID, ownerActorId: ID }, { expectedVersion: '7' }); };
+    return null;
+  }
   window.history.replaceState(null, '', route === 'models' ? `/logDev/log-models?v=1${search}` : route === 'requests' ? `/logDev/log-validation-requests?v=1${search}` : route === 'project' ? `/logDev/log-model-project/${projectId}?v=1${search}` : `/logDev/log-model-round/${ID}/${ID}?v=1${search}`);
   const history = vi.spyOn(window.history, 'pushState');
-  act(() => root.render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}><DetailPanelSlotProvider><LifecyclePage params={route === 'requests' || route === 'models' ? {} : { projectId, ...(route === 'round' ? { roundId: ID } : {}) }} /><DetailHost /><ToastProbe /><LanguageProbe /></DetailPanelSlotProvider></PlatformProvider></I18nProvider>));
+  const render = () => act(() => root.render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}><DetailPanelSlotProvider><LifecyclePage params={route === 'requests' || route === 'models' ? {} : { projectId, ...(route === 'round' ? { roundId: ID } : {}) }} /><DetailHost /><ToastProbe /><LanguageProbe />{options.probes && <LifetimeProbe />}</DetailPanelSlotProvider></PlatformProvider></I18nProvider>));
+  render();
   return {
     queries, sent, history,
+    setLivePermission: (grant: typeof GATE_DECIDE | typeof ISSUE_CONTRIBUTE, enabled: boolean) => {
+      // Change one grant within the generation. Adapter notifications also replace the Kernel session generation.
+      Object.assign(session, { user: { ...session.user, permissions: enabled ? permissions : permissions.filter(permission => permission !== grant) } });
+      render();
+    },
+    refresh: (name: LifetimeRead) => act(async () => refreshRead(name)),
+    updateProject: () => act(updateProject),
     switchSession: () => act(() => { session = testSession(permissions, { user: { id: B } }); listeners.forEach(l => l()); }),
     setGatePermission: ({ enabled }: { enabled: boolean }) => act(() => {
       session = testSession(enabled ? permissions : permissions.filter(permission => permission !== GATE_DECIDE), { user: { id: ID } });
@@ -3379,4 +3412,365 @@ it.each(['unknown', 'conflict'] as const)('suspends close during a reread and ke
     click(confirm());
     await waitFor(() => expect(t.sent[1]?.request).toMatchObject({ input: { id: ID }, expectedVersion: '2' }));
   }
+});
+
+describe('Round owner lifetime', () => {
+  const reason = workspaceGateReason;
+  const retryName = '같은 요청 다시 확인';
+  const readRetry = '다시 시도';
+  const gateRecorded = 'Gate 결정을 기록했습니다.';
+  const rejectedRead = (outcome: 'forbidden' | 'error' | 'timeout'): ApiResponse<never> => ({
+    ...ok(null), outcome, recovery: { retryable: true },
+  });
+  const reply = (outcome: 'ok' | 'unknown'): ActionResponse<unknown> => ({
+    outcome, data: null, fieldErrors: [], version: null, replayed: false, correlationId: 'synthetic-lifetime',
+  });
+  function host(route: 'project' | 'round', search: string, read: NonNullable<typeof extraRead> = () => undefined) {
+    return mount(search, 1, route, q => read(q) ?? twoRoundRead(q), { probes: true, contribute: true });
+  }
+  type Host = ReturnType<typeof host>;
+  const answer = (t: Host, index: number, outcome: 'ok' | 'unknown') => act(async () => t.sent[index]!.resolve(reply(outcome)));
+  const standaloneGate = async () => {
+    await waitFor(() => expect(button('Gate 결정')).toBeEnabled());
+    click(button('Gate 결정'));
+    await waitFor(() => expect(reason()).not.toBeNull());
+  };
+  async function sendGate(t: Host) {
+    click(element('[role="radio"][value="rejected"]'));
+    typeWorkspaceGateDraft();
+    click(button('Gate 결정 기록'));
+    click(button('기록', element('[role="alertdialog"]')));
+    await waitFor(() => expect(t.sent[0]?.request.action).toBe('logLifecycle.gateDecide'));
+  }
+  async function sendClose(t: Host) {
+    await waitFor(() => expect(button('차수 종료')).toBeEnabled());
+    click(button('차수 종료'));
+    await waitFor(() => expect(button('차수 종료', element('[role="dialog"]'))).toBeEnabled());
+    click(button('차수 종료', element('[role="dialog"]')));
+    await waitFor(() => expect(t.sent[0]?.request.action).toBe('logLifecycle.roundClose'));
+  }
+  async function retryWrite(t: Host) {
+    await waitFor(() => expect(button(retryName)).toBeEnabled());
+    click(button(retryName));
+    await waitFor(() => expect(t.sent).toHaveLength(2));
+    expect(t.sent[1]?.request).toBe(t.sent[0]?.request);
+  }
+  async function retryRead() {
+    await waitFor(() => expect(button(readRetry)).toBeEnabled());
+    click(button(readRetry));
+  }
+  const emptyGate = () => {
+    expect(reason()).toHaveValue('');
+    expect(text(retryName)).toBe(false);
+    expect(text(gateRecorded)).toBe(false);
+  };
+
+  it('S1 discards an unknown standalone Gate result on round denial', async () => {
+    let denied = false;
+    const t = host('round', '', q => q.endpoint === 'logLifecycle.roundDetail' && denied ? rejectedRead('forbidden') : undefined);
+    await standaloneGate();
+    await sendGate(t);
+    denied = true;
+    await answer(t, 0, 'unknown');
+    await waitFor(() => expect(document.body).toHaveTextContent('이 Scope에 접근 권한이 없습니다'));
+    denied = false;
+    await t.refresh('roundDetail');
+    await waitFor(emptyGate);
+    expect(t.sent).toHaveLength(1);
+  });
+
+  it.each(['denied', 'mismatched'] as const)('S2/S3 discards a standalone Gate draft on %s project read', async problem => {
+    let blocked = false;
+    const t = host('round', '', q => q.endpoint === 'logLifecycle.projectDetail' && blocked
+      ? problem === 'denied' ? rejectedRead('forbidden') : ok({ ...project, id: B })
+      : undefined);
+    await standaloneGate();
+    typeWorkspaceGateDraft();
+    blocked = true;
+    await t.refresh('projectDetail');
+    await waitFor(() => expect(reason()).toBeNull());
+    blocked = false;
+    await t.refresh('projectDetail');
+    await waitFor(emptyGate);
+  });
+
+  it.each(['permission_denied', 'session_required'])('S4 discards a standalone Gate draft after server reason %s', async permission => {
+    let blocked = false;
+    const t = host('round', '', q => q.endpoint === 'logLifecycle.roundDetail' && blocked
+      ? ok({ ...round, gateAvailability: { ...round.gateAvailability, reasons: [permission] } })
+      : undefined);
+    await standaloneGate();
+    typeWorkspaceGateDraft();
+    blocked = true;
+    await t.refresh('roundDetail');
+    await waitFor(() => expect(t.queries.filter(q => q.endpoint === 'logLifecycle.roundDetail')).toHaveLength(2));
+    blocked = false;
+    await t.refresh('roundDetail');
+    await waitFor(emptyGate);
+  });
+
+  it('S5 discards a standalone Gate draft across a client permission flip', async () => {
+    const t = host('round', '');
+    await standaloneGate();
+    typeWorkspaceGateDraft();
+    t.setLivePermission(GATE_DECIDE, false);
+    await waitFor(() => expect(reason()).toBeNull());
+    t.setLivePermission(GATE_DECIDE, true);
+    await standaloneGate();
+    await waitFor(emptyGate);
+  });
+
+  it.each(['error', 'timeout'] as const)('S6 keeps the standalone Gate retry after a read %s', async outcome => {
+    let failed = false;
+    const t = host('round', '', q => q.endpoint === 'logLifecycle.roundDetail' && failed ? rejectedRead(outcome) : undefined);
+    await standaloneGate();
+    await sendGate(t);
+    failed = true;
+    await answer(t, 0, 'unknown');
+    await waitFor(() => expect(reason()).toBeNull());
+    failed = false;
+    await retryRead();
+    await retryWrite(t);
+  });
+
+  it('S7 keeps a standalone Gate on the closed current round', async () => {
+    const t = host('round', '', q => q.endpoint === 'logLifecycle.roundDetail' ? ok({ ...round, status: 'closed' }) : undefined);
+    await standaloneGate();
+    await sendGate(t);
+    await answer(t, 0, 'unknown');
+    await waitFor(() => expect(reason()).toHaveValue(gateDraftReason));
+    await retryWrite(t);
+  });
+
+  it('S8 drops an in-flight Gate answer from a denied generation', async () => {
+    let denied = false;
+    const t = host('round', '', q => q.endpoint === 'logLifecycle.roundDetail' && denied ? rejectedRead('forbidden') : undefined);
+    await standaloneGate();
+    await sendGate(t);
+    denied = true;
+    await t.refresh('roundDetail');
+    await waitFor(() => expect(document.body).toHaveTextContent('이 Scope에 접근 권한이 없습니다'));
+    await answer(t, 0, 'ok');
+    denied = false;
+    await t.refresh('roundDetail');
+    await waitFor(emptyGate);
+    expect(t.sent).toHaveLength(1);
+  });
+
+  it('S9 keeps the standalone form visible and suspends new submits during unrelated invalidation', async () => {
+    let pending = false;
+    const t = host('round', '', q => q.endpoint === 'logLifecycle.roundDetail' && pending ? new Promise(() => {}) : undefined);
+    await standaloneGate();
+    click(element('[role="radio"][value="rejected"]'));
+    typeWorkspaceGateDraft();
+    t.updateProject();
+    await waitFor(() => expect(t.sent[0]?.request.action).toBe('logLifecycle.projectUpdate'));
+    pending = true;
+    await answer(t, 0, 'ok');
+    await waitFor(() => expect(t.queries.filter(q => q.endpoint === 'logLifecycle.roundDetail')).toHaveLength(2));
+    expect(reason()).toBeVisible();
+    expect(reason()).toHaveValue(gateDraftReason);
+    expect(button('Gate 결정 기록')).toBeDisabled();
+    expect(t.sent).toHaveLength(1);
+  });
+
+  it.each([['W1', 'roundWorkspace'], ['W2', 'roundDetail']] as const)('%s keeps the workspace Gate after %s fails', async (_, endpoint) => {
+    let failed = false;
+    const t = host('project', '&view=verify', q => q.endpoint === `logLifecycle.${endpoint}` && failed ? rejectedRead('error') : undefined);
+    await openWorkspaceGate();
+    await sendGate(t);
+    failed = true;
+    await answer(t, 0, 'unknown');
+    await waitFor(() => expect(button(readRetry)).toBeEnabled());
+    expect(reason()).toBeNull();
+    expect(t.sent).toHaveLength(1);
+    failed = false;
+    await retryRead();
+    await retryWrite(t);
+  });
+
+  it.each([['W3', 'roundWorkspace'], ['W4', 'roundDetail']] as const)('%s suspends and keeps close after %s fails', async (_, endpoint) => {
+    let failed = false;
+    const t = host('project', '&stage=send', q => q.endpoint === `logLifecycle.${endpoint}` && failed ? rejectedRead('error') : undefined);
+    await sendClose(t);
+    failed = true;
+    await answer(t, 0, 'unknown');
+    await waitFor(() => expect(button(readRetry)).toBeEnabled());
+    const drawer = element('[role="dialog"]');
+    expect(button('차수 종료', drawer)).toBeDisabled();
+    expect(button(retryName, drawer)).toBeDisabled();
+    failed = false;
+    await retryRead();
+    await retryWrite(t);
+  });
+
+  it.each(['forbidden', 'absent', 'closed'] as const)('W5 ends close when the round read is %s', async outcome => {
+    let blocked = false;
+    const t = host('project', '&stage=send', q => {
+      if (q.endpoint !== 'logLifecycle.roundDetail' || !blocked) return undefined;
+      if (outcome === 'forbidden') return rejectedRead('forbidden');
+      return ok(outcome === 'absent' ? null : { ...round, status: 'closed' });
+    });
+    await sendClose(t);
+    blocked = true;
+    await answer(t, 0, 'unknown');
+    await waitFor(() => {
+      expect(document.querySelector('[role="dialog"] form')).toBeNull();
+      expect(text(retryName)).toBe(false);
+    });
+    const close = document.querySelector<HTMLElement>('[role="dialog"] button[aria-label="상세 닫기"]');
+    if (close) click(close);
+    blocked = false;
+    await t.refresh('roundDetail');
+    click(button('차수 종료'));
+    await waitFor(() => expect(button('차수 종료', element('[role="dialog"]'))).toBeEnabled());
+    expect(text(retryName)).toBe(false);
+  });
+
+  it('W7 keeps the Gate retry across two step round trips', async () => {
+    const t = host('project', '&view=verify');
+    await openWorkspaceGate();
+    await sendGate(t);
+    await answer(t, 0, 'unknown');
+    for (const stage of ['검수', '자동 검증']) {
+      await waitFor(() => expect(button(stage)).toBeEnabled());
+      click(button(stage));
+      await waitFor(() => expect(reason()).toBeNull());
+      click(button('Gate'));
+      await waitFor(() => expect(button(retryName)).toBeEnabled());
+    }
+    await retryWrite(t);
+  });
+
+  it('W8 drops a workspace Gate when round detail proves closure ahead of the workspace summary', async () => {
+    let closed = false;
+    const t = host('project', '&view=verify', q => q.endpoint === 'logLifecycle.roundDetail' && closed
+      ? ok({ ...round, status: 'closed' })
+      : undefined);
+    await openWorkspaceGate();
+    typeWorkspaceGateDraft();
+    closed = true;
+    await t.refresh('roundDetail');
+    await waitFor(() => {
+      expect(button('Gate')).toHaveAttribute('aria-pressed', 'true');
+      expect(element('section[aria-label="Gate 결정"]')).toBeVisible();
+      expect(reason()).toBeNull();
+    });
+    closed = false;
+    await t.refresh('roundDetail');
+    await waitFor(emptyGate);
+  });
+
+  const vfReason = '합성 VF 결정 초안';
+  const discussionDraft = '합성 Round 댓글 초안';
+  const vfReasonField = () => within(element('[data-testid="vf-review-drawer"]')).getByLabelText(/사유 \(한 줄\)/);
+  const discussionField = () => within(container).getByRole('textbox', { name: /Round 전체 댓글/ });
+  function draftHost(read: NonNullable<typeof extraRead> = () => undefined) {
+    const item = {
+      itemId: 'VF-001', itemKind: 'single', reviewKind: 'defect_candidate', reviewState: 'decidable', pending: true,
+      decisionVersion: 0, binding: { verdictRevision: 'synthetic', snapshotDigest: 'a'.repeat(64), claimDigest: 'b'.repeat(64),
+        membershipDigest: 'c'.repeat(64), evidenceDigest: 'd'.repeat(64), ruleDigest: 'e'.repeat(64) },
+      evidenceRefs: [], ruleResultIds: [], checkIds: [], decisions: [],
+    };
+    return host('project', '&stage=review&view=vf-review', q => {
+      const overridden = read(q);
+      if (overridden) return overridden;
+      if (q.endpoint === 'logLifecycle.vfReviewItems') return ok({
+        verdictRevision: 'synthetic', counts: { all: 1, pending: 1, stale: 0, hold: 0, missing: 0 }, rows: [item],
+        selected: q.params.itemId ? item : null, nextCursor: null, canDecide: true, followups: { updateNeeded: false },
+      });
+      if (q.endpoint === 'logLifecycle.roundDiscussion') return ok({ rows: [] });
+      return undefined;
+    });
+  }
+  async function openVfDraft() {
+    await waitFor(() => expect(workspaceRoundTab('로그 검증 항목')).toBeEnabled());
+    activateRoundTab('로그 검증 항목');
+    await waitFor(() => expect(button('VF-001')).toBeEnabled());
+    if (!document.querySelector('[data-testid="vf-review-drawer"]')) click(button('VF-001'));
+    await waitFor(() => expect(vfReasonField()).toBeEnabled());
+  }
+  async function writeDiscussionDraft() {
+    await waitFor(() => expect(workspaceRoundTab('Round 토론')).toBeEnabled());
+    activateRoundTab('Round 토론');
+    await waitFor(() => expect(discussionField()).toBeEnabled());
+    fireEvent.change(discussionField(), { target: { value: discussionDraft } });
+  }
+  async function writeVfDraft() {
+    await openVfDraft();
+    fireEvent.change(vfReasonField(), { target: { value: vfReason } });
+  }
+  async function expectDrafts() {
+    await openVfDraft();
+    expect(vfReasonField()).toHaveValue(vfReason);
+    activateRoundTab('Round 토론');
+    await waitFor(() => expect(discussionField()).toHaveValue(discussionDraft));
+  }
+
+  it('W6 keeps VF and discussion drafts through a Gate permission flip', async () => {
+    const t = draftHost();
+    await writeDiscussionDraft();
+    await writeVfDraft();
+    t.setLivePermission(GATE_DECIDE, false);
+    t.setLivePermission(GATE_DECIDE, true);
+    await expectDrafts();
+  });
+
+  async function visitStage(stage: string) {
+    click(button(stage));
+    await waitFor(() => expect(button(stage)).toHaveAttribute('aria-pressed', 'true'));
+    click(button('검수'));
+  }
+
+  it.each(['Gate', '자동 검증'])('F2 preserves a VF draft through the %s step', async stage => {
+    draftHost();
+    await writeVfDraft();
+    await visitStage(stage);
+    await openVfDraft();
+    expect(vfReasonField()).toHaveValue(vfReason);
+  });
+
+  it.each(['Gate', '자동 검증'])('F2 preserves a discussion draft through the %s step', async stage => {
+    draftHost();
+    await writeDiscussionDraft();
+    await visitStage(stage);
+    activateRoundTab('Round 토론');
+    await waitFor(() => expect(discussionField()).toHaveValue(discussionDraft));
+  });
+
+  it('F2 ends the VF draft if its read is denied while Gate is open', async () => {
+    let denied = false;
+    const t = draftHost(q => q.endpoint === 'logLifecycle.vfReviewItems' && denied ? rejectedRead('forbidden') : undefined);
+    await writeVfDraft();
+    denied = true;
+    click(button('Gate'));
+    await waitFor(() => expect(t.queries.some(q => q.endpoint === 'logLifecycle.vfReviewItems'
+      && q.params.limit === 1 && !q.params.itemId)).toBe(true));
+    denied = false;
+    click(button('검수'));
+    await openVfDraft();
+    expect(vfReasonField()).toHaveValue('');
+  });
+
+  it.each(['forbidden', 'absent', 'permission'] as const)('F2 starts with an empty discussion draft after %s', async loss => {
+    let blocked = false;
+    const t = draftHost(q => q.endpoint === 'logLifecycle.roundDiscussion' && blocked
+      ? loss === 'forbidden' ? rejectedRead('forbidden') : ok(null)
+      : undefined);
+    await writeDiscussionDraft();
+    if (loss === 'permission') {
+      t.setLivePermission(ISSUE_CONTRIBUTE, false);
+      expect(within(container).queryByRole('textbox', { name: /Round 전체 댓글/ })).toBeNull();
+      t.setLivePermission(ISSUE_CONTRIBUTE, true);
+    } else {
+      blocked = true;
+      await t.refresh('roundDiscussion');
+      await waitFor(() => expect(document.body).toHaveTextContent(loss === 'forbidden'
+        ? '이 Scope에 접근 권한이 없습니다' : '찾을 수 없거나 읽을 수 없습니다'));
+      blocked = false;
+      await t.refresh('roundDiscussion');
+    }
+    await waitFor(() => expect(discussionField()).toHaveValue(''));
+  });
+
 });

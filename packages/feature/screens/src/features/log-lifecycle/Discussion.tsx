@@ -2,13 +2,15 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNo
 import { FeatureTimestamp } from '../../components/FeatureTimestamp';
 import { Button, Card, Checkbox, COMMENT_BODY_MAX, FormField, Input, Textarea, useImeEnterGuard, useValidatedSubmit, type ValidationErrors } from '@ap/ui';
 import { VALIDATION_ISSUE_LIMITS as ISSUE_LIMITS } from '@ap/feature-shared';
-import { type Action, type CursorPage, type DiscussionComment, type LifecycleApi, type Params, type RoundDetail, type RuleResult, type ScreenProps, type ValidationIssueRow, type WriteResult } from './contracts';
+import { type Action, type CursorPage, type DiscussionComment, type LifecycleApi, type Params, type ReadState, type RoundDetail, type RuleResult, type ScreenProps, type ValidationIssueRow, type WriteResult } from './contracts';
 import { ReadView, Section, writeFailure, WriteError } from './presentation';
 import { formText, sharedText } from './messages';
 import { discussionText } from './Discussion.messages';
 import { roundText } from './Round.messages';
 import { useHostIds } from '../../lib/host/host-seam';
 import { useHostText } from '../../lib/host/host-text';
+import type { Admission } from './readAdmission';
+import { WriteActionSlot } from './WriteActionSlot';
 
 /**
  * Human validation records (#1808 N3). Issues, their threads and the Round discussion are separate targets with
@@ -36,14 +38,31 @@ const EMPTY: Slot = { draft: {}, result: null };
  * in-flight answers keep them. Kernel joins a second call on one action hook to the request already in flight, so the
  * controller records which slot owns each action's request: another slot can neither submit nor retry into it (C3).
  */
-export function useDiscussionController(api: LifecycleApi) {
-  const actions: Record<string, Action> = {
-    validationIssueRegister: api.useAction('validationIssueRegister'), roundDiscussionComment: api.useAction('roundDiscussionComment'),
+export function useDiscussionController(api: LifecycleApi, roundId: string, commentAdmission: Admission = 'held') {
+  const lost = commentAdmission === 'lost';
+  const [comment, setComment] = useState({ lost, generation: 0 });
+  const generation = comment.generation + (lost && !comment.lost ? 1 : 0);
+  const commentKey = `round:${roundId}`;
+  const [slots, setSlots] = useState<Record<string, Slot>>({});
+  if (lost !== comment.lost) {
+    setComment({ lost, generation });
+    if (lost && slots[commentKey]) {
+      const next = { ...slots };
+      delete next[commentKey];
+      setSlots(next);
+    }
+  }
+  const [commentSlot, setCommentSlot] = useState<{ generation: number; action: Action } | null>(null);
+  const onCommentAction = useCallback((action: Action) => setCommentSlot({ generation, action }), [generation]);
+  const liveComment = useRef(generation);
+  useLayoutEffect(() => { liveComment.current = generation; }, [generation]);
+  const actions: Record<string, Action | undefined> = {
+    validationIssueRegister: api.useAction('validationIssueRegister'),
+    roundDiscussionComment: !lost && commentSlot?.generation === generation ? commentSlot.action : undefined,
     validationIssueLinkOccurrence: api.useAction('validationIssueLinkOccurrence'), validationIssueLinkEvidence: api.useAction('validationIssueLinkEvidence'),
   };
   const actionsRef = useRef(actions);
   useLayoutEffect(() => { actionsRef.current = actions; });
-  const [slots, setSlots] = useState<Record<string, Slot>>({});
   /** Action name → slot key whose request is in flight. */
   const owners = useRef<Record<string, string>>({});
   /** Slot key → what a saved answer continues with; a same-request retry reuses it (C4). */
@@ -63,7 +82,11 @@ export function useDiscussionController(api: LifecycleApi) {
     if (!action || !owned(name, key)) return Promise.resolve();
     owners.current[name] = key;
     const release = () => { if (owners.current[name] === key) delete owners.current[name]; };
-    return start(action).then(next => { release(); settle(key, next); }, (cause: unknown) => { release(); fail(key, cause); });
+    const current = () => name !== 'roundDiscussionComment' || liveComment.current === generation;
+    return start(action).then(
+      next => { if (current()) { release(); settle(key, next); } },
+      (cause: unknown) => { if (current()) { release(); fail(key, cause); } },
+    );
   }
   /** One fresh idempotency key per submit (Kernel); a second submit of the same slot while one is unsettled joins it, never a new write. */
   function submit(key: string, name: string, input: Params, onOk?: (result: WriteResult) => void): Promise<void> {
@@ -73,6 +96,7 @@ export function useDiscussionController(api: LifecycleApi) {
     return launch(key, name, action => action.run(input));
   }
   return {
+    actionSlot: !lost && <WriteActionSlot key={generation} api={api} name="roundDiscussionComment" onAction={onCommentAction} />,
     slot,
     edit: (key: string, field: string, value: string) => setSlots(all => { const current = all[key] ?? EMPTY; return { ...all, [key]: { ...current, draft: { ...current.draft, [field]: value }, result: current.result?.outcome === 'ok' ? null : current.result } }; }),
     pending: (name: string) => actions[name]?.pending === true,
@@ -178,18 +202,32 @@ function useRefreshed(completedAt: number | null | undefined, onRefresh: () => v
  * invalidated it) belongs to a new snapshot: the feed drops every later cursor and pages again from the fresh first page
  * (C2). A failed later page (expired or refused cursor) offers a restart from the first page instead of the same cursor.
  */
-function FeedPage<T extends { id: string }, D>({ api, name, params, cursor, last, select, render, empty, onMore, onRestart }: { api: LifecycleApi; name: string; params: Params; cursor: string | undefined; last: boolean; select(data: D): CursorPage<T>; render(row: T): ReactNode; empty: string; onMore(cursor: string): void; onRestart(): void }) {
-  const { tx } = useHostText();
+type FeedPageProps<T, D> = {
+  cursor: string | undefined; last: boolean; select(data: D): CursorPage<T>; render(row: T): ReactNode; empty: string;
+  onMore(cursor: string): void; onRestart(): void;
+};
+function FeedPage<T extends { id: string }, D>({ api, name, params, ...props }: FeedPageProps<T, D> & { api: LifecycleApi; name: string; params: Params }) {
+  const { cursor } = props;
   const query = api.useRead<D>(name, { ...params, ...(cursor ? { cursor } : {}), limit: ISSUE_LIMITS.pageDefault });
+  return <FeedPageView {...props} query={query} />;
+}
+function FeedPageView<T extends { id: string }, D>({ query, cursor, last, select, render, empty, onMore, onRestart }: FeedPageProps<T, D> & { query: ReadState<D> }) {
+  const { tx } = useHostText();
   useRefreshed(query.completedAt, onRestart);
   if (cursor && query.status === 'error') return <li className="grid gap-2"><p role="alert" className="text-xs text-text-danger-label">{tx(discussionText.nextPageError)}</p><Button variant="secondary" size="toolbar" className="justify-self-start" onClick={onRestart}>{tx(discussionText.restartFirstPage)}</Button></li>;
   return <ReadView query={query} empty={tx(sharedText.notFound)}>{data => { const page = select(data); return <>{page.rows.length === 0 && !cursor ? <li><p role="status" className="text-xs text-text-secondary">{empty}</p></li> : page.rows.map(row => <li key={row.id}>{render(row)}</li>)}{last && page.nextCursor ? <li><Button variant="secondary" size="toolbar" onClick={() => { if (page.nextCursor) onMore(page.nextCursor); }}>{tx(discussionText.loadMore)}</Button></li> : null}</>; }}</ReadView>;
 }
-export function CursorFeed<T extends { id: string }, D = CursorPage<T>>({ api, name, params, label, empty, render, select = data => data as unknown as CursorPage<T> }: { api: LifecycleApi; name: string; params: Params; label: string; empty: string; render(row: T): ReactNode; select?: (data: D) => CursorPage<T> }) {
+export function CursorFeed<T extends { id: string }, D = CursorPage<T>>({ api, name, params, label, empty, render, firstPage, select = data => data as unknown as CursorPage<T> }: { api: LifecycleApi; name: string; params: Params; label: string; empty: string; render(row: T): ReactNode; select?: (data: D) => CursorPage<T>; firstPage?: ReadState<D> | undefined }) {
   const [cursors, setCursors] = useState<string[]>([]);
   const restart = useCallback(() => setCursors(old => old.length ? [] : old), []);
   const pages: (string | undefined)[] = [undefined, ...cursors];
-  return <ol aria-label={label} className="grid gap-3">{pages.map((cursor, i) => <FeedPage<T, D> key={cursor ?? 'first'} api={api} name={name} params={params} cursor={cursor} last={i === pages.length - 1} select={select} render={render} empty={empty} onMore={next => setCursors(old => old.includes(next) ? old : [...old, next])} onRestart={restart} />)}</ol>;
+  const loadMore = (next: string) => setCursors(old => old.includes(next) ? old : [...old, next]);
+  return <ol aria-label={label} className="grid gap-3">{pages.map((cursor, i) => {
+    const parts = { cursor, last: i === pages.length - 1, select, render, empty, onMore: loadMore, onRestart: restart };
+    return !cursor && firstPage
+      ? <FeedPageView key="first" {...parts} query={firstPage} />
+      : <FeedPage<T, D> key={cursor ?? 'first'} api={api} name={name} params={params} {...parts} />;
+  })}</ol>;
 }
 /** One page of the Round's issue table; a page answered again is a new snapshot, so the table returns to its first page (C2). */
 export function IssueTablePage({ api, roundId, cursor, onRefresh, onRows, pageControls, description, children }: Pick<ScreenProps, 'api'> & { roundId: string; cursor: string | undefined; onRefresh(): void; /** The answered page's rows, for labels elsewhere on the Round (#3809). */ onRows?(rows: readonly ValidationIssueRow[]): void; pageControls: ReactNode; description: ReactNode; children(page: CursorPage<ValidationIssueRow>): ReactNode }) {
@@ -220,11 +258,18 @@ function CommentItem({ api, comment }: { api: LifecycleApi; comment: DiscussionC
 }
 
 /** Round-wide conversation: its own target and list, never issue comments and never their counts. */
-export function RoundDiscussion({ api, round, canContribute, controller }: { api: LifecycleApi; round: RoundDetail; canContribute: boolean; controller: DiscussionController }) {
+export function useRoundDiscussionRead(api: LifecycleApi, roundId: string, enabled: boolean) {
+  return api.useRead<CursorPage<DiscussionComment>>('roundDiscussion', { roundId, limit: ISSUE_LIMITS.pageDefault }, enabled);
+}
+
+export function RoundDiscussion({ api, round, canContribute, controller, firstPage, admission = 'held' }: {
+  api: LifecycleApi; round: RoundDetail; canContribute: boolean; controller: DiscussionController;
+  firstPage?: ReadState<CursorPage<DiscussionComment>> | undefined; admission?: Admission;
+}) {
   const { tx } = useHostText();
   return <Section title={tx(discussionText.roundDiscussionTitle)}><p className="text-xs text-text-secondary">{tx(discussionText.roundDiscussionDesc(round.seq))}</p>
-    <CursorFeed<DiscussionComment> api={api} name="roundDiscussion" params={{ roundId: round.id }} label={tx(discussionText.roundCommentsLabel)} empty={tx(discussionText.noRoundComments)} render={c => <CommentItem api={api} comment={c} />} />
-    {canContribute ? <CommentComposer controller={controller} slotKey={`round:${round.id}`} input={{ roundId: round.id }} label={tx(discussionText.roundCommentsLabel)} /> : null}
+    <CursorFeed<DiscussionComment> api={api} name="roundDiscussion" params={{ roundId: round.id }} label={tx(discussionText.roundCommentsLabel)} empty={tx(discussionText.noRoundComments)} render={c => <CommentItem api={api} comment={c} />} firstPage={firstPage} />
+    {canContribute && admission !== 'lost' ? <CommentComposer controller={controller} slotKey={`round:${round.id}`} input={{ roundId: round.id }} label={tx(discussionText.roundCommentsLabel)} disabled={admission === 'proving'} /> : null}
   </Section>;
 }
 
