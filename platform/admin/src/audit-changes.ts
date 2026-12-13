@@ -99,19 +99,29 @@ const SCOPE_LABELS: Readonly<Record<string, Text>> = {
 const COVERAGE_KEY = /^coverage_thresholds\.([^.]+)\.(good_min_percent|warn_min_percent)$/;
 const INTEGER_TEXT = /^\d+$/;
 
+function ownEntry<T>(table: Readonly<Record<string, T>>, key: string): T | undefined {
+  if (!Object.hasOwn(table, key)) return undefined;
+  const value = table[key];
+  if (value === undefined) throw new Error(`Missing audit change entry for ${key}`);
+  return value;
+}
+
 export function auditChangeFieldLabel(field: string, lang: Lang): string {
   const coverage = COVERAGE_KEY.exec(field);
   if (coverage) {
-    const metric = coverage[1];
-    const band = coverage[2];
-    if (metric && band && Object.hasOwn(COVERAGE_METRICS, metric) && Object.hasOwn(COVERAGE_BANDS, band)) {
-      return formatText(ADMIN_MESSAGES.auditTrailChangeCoverageLabel, lang, {
-        metric: COVERAGE_METRICS[metric]![lang],
-        band: COVERAGE_BANDS[band]![lang],
-      });
+    const [, metric, band] = coverage;
+    if (metric && band) {
+      const metricLabel = ownEntry(COVERAGE_METRICS, metric);
+      const bandLabel = ownEntry(COVERAGE_BANDS, band);
+      if (metricLabel && bandLabel) {
+        return formatText(ADMIN_MESSAGES.auditTrailChangeCoverageLabel, lang, {
+          metric: metricLabel[lang],
+          band: bandLabel[lang],
+        });
+      }
     }
   }
-  return Object.hasOwn(FIELD_LABELS, field) ? FIELD_LABELS[field]![lang] : field;
+  return ownEntry(FIELD_LABELS, field)?.[lang] ?? field;
 }
 
 function auditScopeTokens(raw: string): string[] {
@@ -121,7 +131,7 @@ function auditScopeTokens(raw: string): string[] {
 function formatScopes(raw: string, lang: Lang): string {
   const tokens = auditScopeTokens(raw);
   if (tokens.length === 0) return raw;
-  return tokens.map(token => (Object.hasOwn(SCOPE_LABELS, token) ? SCOPE_LABELS[token]![lang] : token)).join(' · ');
+  return tokens.map(token => ownEntry(SCOPE_LABELS, token)?.[lang] ?? token).join(' · ');
 }
 
 function formatValue(field: string, value: string | null, lang: Lang): { text: string; title?: string } {
@@ -132,9 +142,10 @@ function formatValue(field: string, value: string | null, lang: Lang): { text: s
       title: value,
     };
   }
-  if (Object.hasOwn(ENUM_LABELS, field)) {
-    const map = ENUM_LABELS[field]!;
-    if (Object.hasOwn(map, value)) return { text: map[value]![lang] };
+  const enumMap = ownEntry(ENUM_LABELS, field);
+  if (enumMap) {
+    const enumLabel = ownEntry(enumMap, value);
+    if (enumLabel) return { text: enumLabel[lang] };
   }
   if (field === 'survey_anonymity_threshold' && INTEGER_TEXT.test(value)) {
     return { text: formatText(ADMIN_MESSAGES.auditTrailChangeResponses, lang, { count: value }) };

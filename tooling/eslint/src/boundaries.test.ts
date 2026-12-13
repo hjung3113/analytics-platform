@@ -1,8 +1,9 @@
-// turbo-cross-reads: names-only — the repo paths here are ESLint `lintText` targets; the files this test does read
-// (package manifests, menu and platform `eslint.config.js`) and the files the design-system lint reads (`components.json`,
-// the stylesheets it imports, the UI components) are `test` inputs in tooling/eslint/turbo.json.
+// turbo-cross-reads: names-only — most repo paths here are ESLint `lintText` targets. Package manifests,
+// ESLint configs, held menu sources, and the design-system lint inputs (components.json, its stylesheets,
+// and UI components) are `test` inputs in tooling/eslint/turbo.json.
 import { ESLint } from 'eslint';
 import type { Linter, Rule } from 'eslint';
+import tsParser from '@typescript-eslint/parser';
 import { glob, readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -36,6 +37,7 @@ import {
 import { PACKAGE_PREFIX } from './prefix.js';
 import * as allPresets from './index.js';
 import { featureBridgeEntrySources, featureBridgeEntrySubpaths } from './feature-bridge-entries.js';
+import { menuNonNullExceptions } from './menu-non-null-exceptions.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(HERE, '..', '..', '..');
@@ -54,6 +56,7 @@ const PRESETS: Record<string, Linter.Config[]> = {
   'packages/host/server-conformance': serverConformance,
   'platform/home': menu,
   'menus/mars/analytics': menu,
+  'menus/mars/hw-time': menu,
   'menus/bravo/metrics': menu,
   'packages/feature/bridge': featureBridgePreset,
   'platform/my-activity': featureBridgeMenuPreset,
@@ -1065,15 +1068,61 @@ rows.push(
   { file: MENU_TEST, code: `vi.mock(path);`, rule: '' },
 );
 
+const NON_NULL_RULE = '@typescript-eslint/no-non-null-assertion';
+const NON_NULL_FIXTURE = `const value: string | undefined = 'ok'; value!;`;
+
 // #2180, #2181: production code of the packages whose preset has NON_NULL must narrow; tests may assert fixture invariants.
-for (const pkg of ['packages/sdk/kernel', 'packages/sdk/shell', 'packages/host/app-host', 'packages/host/http-adapter', 'apps/platform-web', 'packages/feature/bridge', 'packages/sdk/ui', 'platform/my-activity', 'platform/voc', 'menus/log-dev/log-models']) {
+for (const pkg of ['packages/sdk/kernel', 'packages/sdk/shell', 'packages/host/app-host', 'packages/host/http-adapter', 'apps/platform-web', 'packages/feature/bridge', 'packages/sdk/ui', 'platform/my-activity', 'platform/voc', 'menus/mars/analytics', 'menus/tools/topview']) {
   rows.push(
-    { file: `${pkg}/src/x.ts`, code: `const value: string | undefined = 'ok'; value!;`, rule: '@typescript-eslint/no-non-null-assertion' },
-    { file: `${pkg}/src/x.test.ts`, code: `const value: string | undefined = 'ok'; value!;`, rule: '' },
+    { file: `${pkg}/src/x.ts`, code: NON_NULL_FIXTURE, rule: NON_NULL_RULE },
+    { file: `${pkg}/src/x.test.ts`, code: NON_NULL_FIXTURE, rule: '' },
   );
 }
-// A menu's mock fixtures are test data (#2181).
-rows.push({ file: 'menus/log-dev/log-models/src/mock/x.ts', code: `const value: string | undefined = 'ok'; value!;`, rule: '' });
+// Held paths still run the rest of the preset. A menu's mock fixtures are test data (#2181).
+for (const pkg of ['menus/log-dev/log-models', 'menus/log-dev/log-analysis', 'menus/mars/hw-time']) {
+  rows.push(
+    { file: `${pkg}/src/x.ts`, code: NON_NULL_FIXTURE, rule: '' },
+    { file: `${pkg}/src/x.ts`, code: `import { x } from '@ap/shell';`, rule: 'no-restricted-imports' },
+  );
+}
+rows.push(
+  { file: 'menus/log-dev/log-models/src/x.test.ts', code: NON_NULL_FIXTURE, rule: '' },
+  { file: 'menus/log-dev/log-models/src/mock/x.ts', code: NON_NULL_FIXTURE, rule: '' },
+  { file: 'menus/mars/analytics/src/mock/x.ts', code: NON_NULL_FIXTURE, rule: '' },
+  { file: 'menus/bravo/metrics/src/x.ts', code: NON_NULL_FIXTURE, rule: NON_NULL_RULE },
+);
+
+describe('menu non-null assertion exceptions', () => {
+  it('works through defineConfig extends in the held package config', async () => {
+    const cwd = path.join(REPO_ROOT, 'menus/log-dev/log-analysis');
+    const eslint = new ESLint({ cwd });
+    const results = await eslint.lintText(NON_NULL_FIXTURE, { filePath: 'src/pages/MissingModelRegistration.tsx' });
+    expect(results.map(result => result.messages)).toEqual([[]]);
+  });
+
+  it.each(Object.keys(menuNonNullExceptions))('%s still has a production assertion', async directory => {
+    const rule = menu.find(config => config.rules?.[NON_NULL_RULE] === 'error');
+    if (!rule) throw new Error('The menu preset must enable the non-null assertion rule.');
+    const overrideConfig = [{
+      ...rule,
+      // Run the rule without the path callback. Keep the test, mock and build-output exemptions.
+      ignores: [...(rule.ignores ?? []).filter(matcher => typeof matcher === 'string'), 'dist/**'],
+      languageOptions: { parser: tsParser },
+    }];
+
+    const configs = [];
+    for await (const config of glob([`${directory}/eslint.config.js`, `${directory}/*/eslint.config.js`], { cwd: REPO_ROOT })) configs.push(config);
+    expect(configs.length, `Remove the missing exception for ${directory}`).toBeGreaterThan(0);
+    const reports = await Promise.all(configs.map(config => new ESLint({
+      cwd: path.join(REPO_ROOT, path.dirname(config)),
+      errorOnUnmatchedPattern: false,
+      overrideConfigFile: true,
+      overrideConfig,
+    }).lintFiles(['**/*.{ts,tsx}'])));
+    expect(reports.flat().some(result => result.messages.some(message => message.ruleId === NON_NULL_RULE)),
+      `Remove the resolved exception for ${directory}`).toBe(true);
+  });
+});
 
 // #2181: instants and numbers print through the Kernel notation or the contracts formatters; the formatter sources are a file allow-list.
 const LOCALE = 'ap/no-direct-locale-format';

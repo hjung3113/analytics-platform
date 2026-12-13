@@ -26,7 +26,9 @@ export function Outline({ layout, selectedId, select }: { layout: LayoutDocument
           if (!['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(event.key)) return;
           event.preventDefault();
           const next = event.key === 'Home' ? 0 : event.key === 'End' ? ordered.length - 1 : Math.max(0, Math.min(ordered.length - 1, index + (event.key === 'ArrowDown' ? 1 : -1)));
-          select(ordered[next]!.component.id);
+          const row = ordered[next];
+          if (row === undefined) return;
+          select(row.component.id);
           event.currentTarget.closest('[role=tree]')?.querySelectorAll<HTMLButtonElement>('[role=treeitem]')[next]?.focus();
         }}>
         <span className={cn('truncate font-mono text-xs', c.parentId && 'ml-4', selectedId === c.id && 'font-semibold')}>{c.id}</span>

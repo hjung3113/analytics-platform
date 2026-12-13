@@ -17,8 +17,14 @@ const SLOW_STEP_DELAY = 5.4;
 const SLOW_L1_DELAY = 18;
 const STEP_VARIATION = [-0.08, -0.055, -0.035, -0.015, 0.015, 0.035, 0.055, 0.075, 0.085];
 
-export const DAYS = Array.from({ length: DAY_COUNT }, (_, i) => `2026-09-${FIRST_DAY + i}`);
-const dayRanges = DAYS.map(day => ({ day, ...periodFromDates({ start: day, end: day })! }));
+const dayAt = (index: number) => `2026-09-${FIRST_DAY + index}`;
+export const DAYS = Array.from({ length: DAY_COUNT }, (_, i) => dayAt(i));
+export const DAY_COVERAGE = { start: dayAt(0), end: dayAt(DAY_COUNT - 1) };
+const dayRanges = DAYS.map(day => {
+  const range = periodFromDates({ start: day, end: day });
+  if (range === null) throw new Error(`Invalid RCC fixture day: ${day}`);
+  return { day, ...range };
+});
 
 export function daysInPeriod(from: string | null, to: string | null): string[] {
   if (!from || !to) return [];
@@ -53,7 +59,8 @@ export function equipmentForTarget(
 export const STRUCTURE_TYPES = ['A', 'B'] as const;
 
 type DailyValue = { value: number; count?: number };
-type Daily = { day: string; total: DailyValue; layer: DailyValue; steps: Record<string, DailyValue> };
+type SampledValue = { value: number; count: number };
+type Daily = { day: string; total: SampledValue; layer: SampledValue; steps: Record<string, SampledValue> };
 
 const round = (value: number) => Math.round(value * 100) / 100;
 const dailyForCohort = (cohortIndex: number) => new Map(EQUIPMENT.map((equipment, equipmentIndex) => {
@@ -64,7 +71,8 @@ const dailyForCohort = (cohortIndex: number) => new Map(EQUIPMENT.map((equipment
       const base = (4.2 + (step.seq % 5) * 0.66) * (1 + cohortIndex * 0.1);
       // Rotate the offsets by Step so the equipment order varies across rows after rollup.
       const variationIndex = (equipmentIndex * 4 + step.seq * 5 + cohortIndex * 2) % STEP_VARIATION.length;
-      const variation = STEP_VARIATION[variationIndex]!;
+      const variation = STEP_VARIATION[variationIndex];
+      if (variation === undefined) throw new Error(`Missing RCC fixture variation at index ${variationIndex}`);
       const shift = ((equipmentIndex + dayIndex * 2 + step.seq) % 9 - 4) * 0.06;
       const delay = isSlow && [3, 8, 13].includes(step.seq) ? SLOW_STEP_DELAY : 0;
       return [step.id, { value: round(base * (1 + variation) + shift + delay), count }] as const;
@@ -79,24 +87,35 @@ const dailyForCohort = (cohortIndex: number) => new Map(EQUIPMENT.map((equipment
 const daily = new Map<string, ReturnType<typeof dailyForCohort>>(COHORTS.map((cohort, index) => [cohort.id, dailyForCohort(index)]));
 
 export function periodValue(values: readonly DailyValue[]): number {
-  if (values.length === 1) return values[0]!.value;
-  const counts = values.map(row => row.count ?? 0);
-  if (counts.every(count => count > 0)) {
-    const count = counts.reduce((sum, value) => sum + value, 0);
-    return values.reduce((sum, row, i) => sum + row.value * counts[i]!, 0) / count;
+  const [first] = values;
+  if (values.length === 1 && first !== undefined) return first.value;
+  if (values.every((row): row is SampledValue => row.count !== undefined && row.count > 0)) {
+    const count = values.reduce((sum, row) => sum + row.count, 0);
+    return values.reduce((sum, row) => sum + row.value * row.count, 0) / count;
   }
   return values.reduce((sum, row) => sum + row.value, 0) / values.length;
 }
 
 function median(values: number[]): number {
   const sorted = values.sort((left, right) => left - right);
-  const low = sorted[Math.floor((sorted.length - 1) / 2)]!;
-  const high = sorted[Math.floor(sorted.length / 2)]!;
-  return (low + high) / 2;
+  const low = sorted[Math.floor((sorted.length - 1) / 2)];
+  const high = sorted[Math.floor(sorted.length / 2)];
+  // A selected Structure can have no eligible equipment. Its empty median was NaN.
+  return low === undefined || high === undefined ? NaN : (low + high) / 2;
 }
 
 const periodDays = (period: Period) => typeof period === 'number' ? DAYS.slice(-period) : period;
-const dailyRow = (cohort: Cohort, id: string, day: string) => daily.get(cohort.id)!.get(id)!.get(day)!;
+function dailyRow(cohort: Cohort, id: string, day: string): Daily {
+  const row = daily.get(cohort.id)?.get(id)?.get(day);
+  if (row === undefined) throw new Error(`Missing RCC fixture row for ${cohort.id}/${id}/${day}`);
+  return row;
+}
+
+export function stepValue<T>(steps: Readonly<Record<string, T>>, id: string): T {
+  const value = steps[id];
+  if (value === undefined) throw new Error(`Missing RCC fixture value for Step ${id}`);
+  return value;
+}
 
 export function comparisonFor(period: Period, structure: Structure, baselineId: string | null, cohort: Cohort = COHORTS[0], targets: readonly typeof EQUIPMENT[number][] = EQUIPMENT) {
   const days = periodDays(period);
@@ -104,14 +123,14 @@ export function comparisonFor(period: Period, structure: Structure, baselineId: 
     const rows = days.map(day => dailyRow(cohort, item.id, day));
     const held = item.structure !== structure;
     const steps = held ? [] : STRUCTURES[structure].map(step =>
-      [step.id, periodValue(rows.map(row => row.steps[step.id]!))] as const);
+      [step.id, periodValue(rows.map(row => stepValue(row.steps, step.id)))] as const);
     return { ...item, held, total: periodValue(rows.map(row => row.total)), steps: Object.fromEntries(steps) };
   });
   const eligible = equipment.filter(item => !item.held);
   const baseline = eligible.find(item => item.id === baselineId);
   const totalBaseline = baseline?.total ?? median(eligible.map(item => item.total));
   const stepBaseline = Object.fromEntries(STRUCTURES[structure].map(step =>
-    [step.id, baseline?.steps[step.id] ?? median(eligible.map(item => item.steps[step.id]!))]));
+    [step.id, baseline?.steps[step.id] ?? median(eligible.map(item => stepValue(item.steps, step.id)))]));
   return { equipment, totalBaseline, stepBaseline };
 }
 
@@ -144,8 +163,8 @@ export function evidenceFor(period: Period, structure: Structure, step: string, 
   const selectedById = eligible.find(item => item.id === baseline);
   const scatterRuns = eligible.flatMap(item => days.flatMap(day => {
     const row = dailyRow(cohort, item.id, day);
-    const entry = row.steps[step]!;
-    const count = entry.count!;
+    const entry = stepValue(row.steps, step);
+    const { count } = entry;
     return Array.from({ length: count }, (_, i): Run => {
       const lot = `LOT-${cohort.id}-${row.day.slice(-2)}-${item.id.slice(-3)}`;
       const wafer = `W-${String(i + 1).padStart(2, '0')}`;
@@ -161,8 +180,8 @@ export function evidenceFor(period: Period, structure: Structure, step: string, 
   if (selected) seriesIds.add(selected.id);
   const trends = [...seriesIds].map(id => {
     const values = days.map((day): [string, number] => {
-      if (id !== 'median') return [day, dailyRow(cohort, id, day).steps[step]!.value];
-      return [day, median(eligible.map(item => dailyRow(cohort, item.id, day).steps[step]!.value))];
+      if (id !== 'median') return [day, stepValue(dailyRow(cohort, id, day).steps, step).value];
+      return [day, median(eligible.map(item => stepValue(dailyRow(cohort, item.id, day).steps, step).value))];
     });
     return { id, values };
   });
