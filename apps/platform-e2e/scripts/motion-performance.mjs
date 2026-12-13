@@ -170,15 +170,22 @@ async function captureMotionMenu(page, { lang, row, follow }) {
   await expect(row).toHaveAttribute('aria-expanded', 'false');
   await expect(follow).toBeHidden();
   await expect.poll(() => row.evaluate(trigger => {
-    const label = trigger.querySelector('span');
+    const [label, value] = trigger.querySelectorAll(':scope > span');
     const [icon, chevron] = trigger.querySelectorAll(':scope > svg');
-    if (!label || !icon || !chevron) return false;
-    const range = document.createRange();
-    range.selectNodeContents(label);
-    const bounds = range.getBoundingClientRect();
-    return range.getClientRects().length === 1
-      && bounds.left >= icon.getBoundingClientRect().right
-      && bounds.right <= chevron.getBoundingClientRect().left;
+    if (!label || !value || !icon || !chevron) return false;
+    const oneLine = node => {
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      return range.getClientRects().length === 1 ? range.getBoundingClientRect() : null;
+    };
+    const labelBounds = oneLine(label);
+    const valueBounds = oneLine(value);
+    const chevronBounds = chevron.getBoundingClientRect();
+    return Boolean(labelBounds && valueBounds)
+      && labelBounds.left >= icon.getBoundingClientRect().right
+      && labelBounds.right < valueBounds.left
+      && valueBounds.right <= chevronBounds.left
+      && chevronBounds.left - valueBounds.right < valueBounds.left - labelBounds.right;
   })).toBe(true);
   await page.screenshot({ path: values.captures + '/' + lang + '-row.png', animations: 'disabled' });
   await page.keyboard.press('ArrowRight');
@@ -194,8 +201,8 @@ async function capture() {
     await gestures(page, () => page.screenshot({ path: values.captures + '/drawer.png' }));
     await profile(page).focus();
     await page.keyboard.press('Enter');
-    const koreanRow = await focusMotionRow(page, /^움직임 · /);
-    await expect(koreanRow).toHaveAccessibleName('움직임 · 켜기');
+    const koreanRow = await focusMotionRow(page, /^움직임 /);
+    await expect(koreanRow).toHaveAccessibleName('움직임 켜기');
     const follow = page.getByRole('menuitemradio', { name: '컴퓨터 설정 따르기' });
     const on = page.getByRole('menuitemradio', { name: '움직임 켜기' });
     await page.keyboard.press('ArrowRight');
@@ -203,26 +210,26 @@ async function capture() {
     await expect(on).toBeChecked();
     await page.keyboard.press('Space');
     await expect(follow).toBeChecked();
-    await expect(koreanRow).toHaveAccessibleName('움직임 · 컴퓨터 설정');
+    await expect(koreanRow).toHaveAccessibleName('움직임 컴퓨터 설정');
     await captureMotionMenu(page, { lang: 'ko', row: koreanRow, follow });
     await page.keyboard.press('ArrowDown');
     await expect(on).toBeFocused();
     await page.keyboard.press('Space');
     await expect(on).toBeChecked();
-    await expect(koreanRow).toHaveAccessibleName('움직임 · 켜기');
+    await expect(koreanRow).toHaveAccessibleName('움직임 켜기');
     await page.keyboard.press('Escape');
     await expect(page.getByRole('menu')).toHaveCount(0);
     await expect(profile(page)).toBeFocused();
     await page.keyboard.press('Enter');
     await page.getByRole('menuitem', { name: /English/ }).click();
-    const englishRow = await focusMotionRow(page, /^Motion · /);
-    await expect(englishRow).toHaveAccessibleName('Motion · On');
+    const englishRow = await focusMotionRow(page, /^Motion /);
+    await expect(englishRow).toHaveAccessibleName('Motion On');
     const englishFollow = page.getByRole('menuitemradio', { name: 'Follow computer setting' });
     await page.keyboard.press('ArrowRight');
     await expect(englishFollow).toBeFocused();
     await page.keyboard.press('Space');
     await expect(englishFollow).toBeChecked();
-    await expect(englishRow).toHaveAccessibleName('Motion · Computer setting');
+    await expect(englishRow).toHaveAccessibleName('Motion Computer setting');
     await captureMotionMenu(page, { lang: 'en', row: englishRow, follow: englishFollow });
     const reduce = page.getByRole('menuitemradio', { name: 'Reduce motion' });
     await page.keyboard.press('End');
@@ -232,7 +239,7 @@ async function capture() {
     await page.screenshot({ path: values.captures + '/reduced.png' });
     await page.reload();
     await profile(page).click();
-    await page.getByRole('menuitem', { name: 'Motion · Reduced', exact: true }).click();
+    await page.getByRole('menuitem', { name: 'Motion Reduced', exact: true }).click();
     await expect(reduce).toHaveAttribute('aria-checked', 'true');
   } finally {
     await context.close();

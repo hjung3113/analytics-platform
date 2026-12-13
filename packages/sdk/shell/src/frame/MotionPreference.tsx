@@ -32,7 +32,8 @@ export function MotionPreferenceMenu() {
   return <DropdownMenuSub>
     <DropdownMenuSubTrigger>
       <Waves className="mr-2 size-3.5" aria-hidden />
-      <span className="mr-2 whitespace-nowrap">{`${m('motionPreference')} · ${m(choices[choice].shortLabel)}`}</span>
+      <span className="mr-2 flex-1 whitespace-nowrap">{m('motionPreference')}</span>{' '}
+      <span className="ml-auto mr-1.5 whitespace-nowrap text-caption text-text-muted">{m(choices[choice].shortLabel)}</span>
     </DropdownMenuSubTrigger>
     <DropdownMenuPortal>
       <DropdownMenuSubContent>

@@ -307,23 +307,29 @@ describe('shell accessibility (#194 FIX2)', () => {
   });
 
   it.each([
-    ['follow', '움직임 · 컴퓨터 설정', 'Motion · Computer setting'],
-    ['on', '움직임 · 켜기', 'Motion · On'],
-    ['reduce', '움직임 · 줄이기', 'Motion · Reduced'],
-  ])('shows the short %s motion choice in the closed submenu row in both languages', async (choice, koreanName, englishName) => {
+    ['follow', '움직임 컴퓨터 설정', 'Motion Computer setting', '컴퓨터 설정', 'Computer setting'],
+    ['on', '움직임 켜기', 'Motion On', '켜기', 'On'],
+    ['reduce', '움직임 줄이기', 'Motion Reduced', '줄이기', 'Reduced'],
+  ])('shows the short %s motion choice muted at the right in both languages', async (choice, koreanName, englishName, koreanValue, englishValue) => {
     localStorage.setItem('platform:motion', choice);
     mount();
     const menu = await openUserMenu();
-    expect(within(menu).getByRole('menuitem', { name: koreanName })).toHaveAttribute('aria-expanded', 'false');
+    const koreanRow = within(menu).getByRole('menuitem', { name: koreanName });
+    expect(koreanRow).toHaveAttribute('aria-expanded', 'false');
+    expect(within(koreanRow).getByText('움직임')).toHaveClass('whitespace-nowrap');
+    expect(within(koreanRow).getByText(koreanValue)).toHaveClass('ml-auto', 'text-caption', 'text-text-muted', 'whitespace-nowrap');
     expect(within(menu).queryByRole('menuitemradio')).not.toBeInTheDocument();
     await userEvent.setup().click(within(menu).getByRole('menuitem', { name: /^언어/ }));
-    expect(within(menu).getByRole('menuitem', { name: englishName })).toHaveAttribute('aria-expanded', 'false');
+    const englishRow = within(menu).getByRole('menuitem', { name: englishName });
+    expect(englishRow).toHaveAttribute('aria-expanded', 'false');
+    expect(within(englishRow).getByText('Motion')).toHaveClass('whitespace-nowrap');
+    expect(within(englishRow).getByText(englishValue)).toHaveClass('ml-auto', 'text-caption', 'text-text-muted', 'whitespace-nowrap');
   });
 
   it('gives the motion row a hidden leading Waves icon sized and spaced like the language icon', async () => {
     mount();
     const menu = await openUserMenu();
-    const motionRow = within(menu).getByRole('menuitem', { name: /^움직임 · / });
+    const motionRow = within(menu).getByRole('menuitem', { name: /^움직임 / });
     expect(motionRow.firstElementChild).toHaveClass('lucide-waves', 'mr-2', 'size-3.5');
     expect(motionRow.firstElementChild).toHaveAttribute('aria-hidden', 'true');
   });
@@ -336,9 +342,9 @@ describe('shell accessibility (#194 FIX2)', () => {
       <AppShell><input aria-label="editor" /></AppShell>
     </PlatformProvider></I18nProvider>);
     const menu = await openUserMenu();
-    expect(within(menu).getByRole('menuitem', { name: '움직임 · 컴퓨터 설정' })).toBeInTheDocument();
+    expect(within(menu).getByRole('menuitem', { name: '움직임 컴퓨터 설정' })).toBeInTheDocument();
     resolveAccount({ outcome: 'ok', data: { values: { motion: 'reduce' }, importedAt: '2026-10-29T00:00:00Z' }, assessments: [], trust: null, correlationId: 'fixture' });
-    expect(await within(menu).findByRole('menuitem', { name: '움직임 · 줄이기' })).toHaveAttribute('aria-expanded', 'false');
+    expect(await within(menu).findByRole('menuitem', { name: '움직임 줄이기' })).toHaveAttribute('aria-expanded', 'false');
   });
 
   it('opens and closes the motion submenu with arrows and dismisses the user menu with Escape', async () => {
@@ -347,7 +353,7 @@ describe('shell accessibility (#194 FIX2)', () => {
     const profile = screen.getByRole('button', { name: '사용자 메뉴' });
     await act(() => profile.focus());
     await user.keyboard('{Enter}{Home}{ArrowDown}');
-    const row = screen.getByRole('menuitem', { name: '움직임 · 컴퓨터 설정' });
+    const row = screen.getByRole('menuitem', { name: '움직임 컴퓨터 설정' });
     expect(row).toHaveFocus();
     await user.keyboard('{ArrowRight}');
     expect(screen.getByRole('menuitemradio', { name: '컴퓨터 설정 따르기' })).toHaveFocus();
@@ -363,7 +369,7 @@ describe('shell accessibility (#194 FIX2)', () => {
     mount();
     const user = userEvent.setup();
     const menu = await openUserMenu();
-    const row = within(menu).getByRole('menuitem', { name: '움직임 · 컴퓨터 설정' });
+    const row = within(menu).getByRole('menuitem', { name: '움직임 컴퓨터 설정' });
     await act(() => row.focus());
     await user.keyboard('{ArrowRight}');
     const follow = screen.getByRole('menuitemradio', { name: '컴퓨터 설정 따르기' });
@@ -374,7 +380,7 @@ describe('shell accessibility (#194 FIX2)', () => {
     expect(reduce).toBeInTheDocument();
     expect(reduce).toBeChecked();
     expect(follow).not.toBeChecked();
-    expect(within(menu).getByRole('menuitem', { name: '움직임 · 줄이기' })).toHaveAttribute('aria-expanded', 'true');
+    expect(within(menu).getByRole('menuitem', { name: '움직임 줄이기' })).toHaveAttribute('aria-expanded', 'true');
     expect(localStorage.getItem('platform:motion')).toBe('reduce');
   });
 
