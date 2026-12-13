@@ -84,7 +84,7 @@ Route to `impl-complex` (full tier) for a Kernel contract plus consumers, 3+ pac
 6. Run `python3 $ENGINE/worker-hygiene.py <worktree>`.
 7. Public SDK API changes: build, inspect `pnpm sdk:api --report`, run `pnpm sdk:test` and validate the fragment with `pnpm sdk:changelog --check`. CSS removals require `css-removal-ok` and a rerun.
 8. Before push run `pnpm pr:check --body-file <path>` with the expected title and labels when different from local defaults. The [pre-push hook](../../.githooks/pre-push) guards committed diffs offline. Set `PR_BODY_FILE` to check the intended body during push. Push ready PRs one at a time, waiting for each PR's CI.
-9. Fix rounds repeat affected steps 1–3, screen gates, hygiene and step 7 if its inputs changed. Skip builds and probes with unchanged inputs. Push the whole round once without rebasing. Rebase only on merge-precheck exit 3 or conflict, then repeat fix checks. Final head needs hygiene.
+9. Fix rounds repeat affected steps 1–3, screen gates, hygiene and step 7 if its inputs changed. Skip builds and probes with unchanged inputs. Push the whole round once without rebasing. Rebase only when GitHub reports a conflict or ship exits 25, then repeat fix checks. Final head needs hygiene.
 
 ## Browser evidence
 
@@ -94,7 +94,7 @@ Route to `impl-complex` (full tier) for a Kernel contract plus consumers, 3+ pac
 
 - `review-plan.py` provides tier, permission flags and `ux=required` for the slice screen walk-through. Light skips code review and permission changes are full. The plan's `guides` list opens every reviewer task as **Read first**.
 - **Fix history.** Report counts and titles from [hotspots.json](hotspots.json). Hotspots raise the tier to at least small and override the small path conditions.
-- Full merges run `bash $LANES/ship-check.sh <issue> <worktree>`. Return a missing or malformed `Guides read:` line to the reviewer. Re-run review-final on the head when an older report predates the gate.
+- `ship-pr.sh` runs `ship-check.sh` on full merges and exits 28 without a complete review record. Return a missing or malformed `Guides read:` line to the reviewer. Re-run review-final on the head when an older report predates the gate.
 - **Keep-test.** Put a `Rule proposal:` in `## Invariants` only if breaking it leaves the changed package’s tests green (cross-package, cross-repo, main-only, real-server, visual or operation-order checks). Otherwise put the reason in the test title or a short comment. Use the [checker](../../.github/scripts/check-doc-code-paths.mjs)'s rule format and byte caps.
 - [Review rules](addenda/review-rules.md) govern guide citations, permission, data leaks and real-server evidence.
 - Screen PRs use review-final and [lead screen check](lead.md#screen-check). Apply [consistency rules](addenda/prototype-consistency.md) to every screen. A review-doc `conflict` blocks dependent implementation until the owner answers.
@@ -122,7 +122,7 @@ A PR's only extra paths are its changed consumer's menu or platform source and t
 
 ## Deferrals
 
-Finish reachable found work in the current release, with its own PR when it exceeds the task. An unreachable path is a note in the review report. This repo rule overrides the engine's cut line.
+Finish reachable found work in the current release, with its own PR when it exceeds the task. An unreachable path is a note in the review report. This repo rule overrides the engine's cut line. Record each item the owner or a release leaves out as one row in [backlog](../../.planning/backlog.md) with its reason and reopen condition, and link it from the PR body or release spec.
 
 ## Slice close
 

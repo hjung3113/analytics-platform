@@ -40,7 +40,7 @@ it('edits a page/global draft without URL writes, counts raw keys, applies once 
   fireEvent.click(room);
   await screen.findByRole('button', { name: '조건 적용 · 2대' });
   fireEvent.click(screen.getByRole('button', { name: /공정 2개/ }));
-  fireEvent.click(screen.getByRole('button', { name: 'PHOTO만 선택' }));
+  fireEvent.click(within(screen.getByRole('button', { name: 'PHOTO만 선택' })).getByText('PHOTO'));
   fireEvent.click(await screen.findByRole('button', { name: '조건 적용 · 1대' }));
   expect(draft.draft.global.roomNames).toEqual(['PHOTO']);
   expect(platform.global.roomNames).toBeNull();
@@ -694,7 +694,9 @@ it.each([['bar', barRegion], ['body', idleBody]] as const)('opens the process fa
   const opener = within(region()).getByRole('button', { name: '공정을 선택하세요' });
   fireEvent.click(opener);
   const dialog = await screen.findByRole('dialog', { name: '대상' });
-  expect(await within(dialog).findByRole('button', { name: 'PHOTO만 선택' })).toBeVisible();
+  const photo = await within(dialog).findByRole('button', { name: 'PHOTO만 선택' });
+  expect(photo).toBeVisible();
+  expect(photo).toHaveTextContent(/^PHOTO$/);
   expect(within(dialog).getByRole('button', { name: /공정 1개/ })).toHaveAttribute('aria-expanded', 'true');
   fireEvent.click(within(dialog).getByRole('button', { name: '취소' }));
   await waitFor(() => expect(within(region()).getByRole('button', { name: '공정을 선택하세요' })).toHaveFocus());

@@ -1261,6 +1261,13 @@
       "when": 1797063418466,
       "tag": "0179_project_open_round_stage_guard",
       "breakpoints": true
+    },
+    {
+      "idx": 180,
+      "version": "7",
+      "when": 1797158320467,
+      "tag": "0180_platform_audit_settings_changes",
+      "breakpoints": true
     }
   ]
 }

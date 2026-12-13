@@ -3,10 +3,10 @@ import { act, useLayoutEffect } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AlertTriangle, Cpu } from 'lucide-react';
-import { createRegistry, I18nProvider, PlatformProvider, type MenuEntry } from '@ap/kernel';
+import { createRegistry, I18nProvider, PlatformProvider, useMenuAction, type MenuEntry } from '@ap/kernel';
 import { memoryStorage, settleQueries, testAdapter, testSession } from '@ap/kernel/testing';
 import { stubCompactTableGeometry } from '@ap/components/testing';
-import { contextCapabilities, groupId, NO_FEATURES, spaceId, type ApiResponse, type MenuQuery, type Permission } from '@ap/contracts';
+import { contextCapabilities, defineAction, defineEndpoint, groupId, NO_FEATURES, spaceId, type ApiResponse, type MenuQuery, type Permission, type PlatformAdapter } from '@ap/contracts';
 import type { VfDefectRow, VfDefectsResponse, VfReconfirmRow } from '../../endpoints';
 import { manifests } from '../../index';
 import { setVfItemView, type VfItemSelection, type VfItemViewProps } from '../../vf-item-slot';
@@ -57,7 +57,7 @@ const roundMenu = (permission: Permission): MenuEntry => ({
 
 /** The injected view stand-in: counts its mounts and exposes the props it was last given. */
 const stub = { mounts: 0, props: null as VfItemViewProps | null };
-function StubView(props: VfItemViewProps) {
+function StubView(props: VfItemViewProps & { children?: React.ReactNode }) {
   useLayoutEffect(() => { stub.mounts++; }, []);
   useLayoutEffect(() => { stub.props = props; });
   if (!props.selection) return null;
@@ -65,9 +65,27 @@ function StubView(props: VfItemViewProps) {
     <div role="dialog" aria-label="stub drawer">
       <button type="button" onClick={props.onDecided}>stub decided</button>
       <button type="button" onClick={props.onClose}>stub close</button>
+      {props.children}
     </div>
   );
 }
+
+const reviewRead = defineEndpoint<Record<string, never>, unknown>({
+  id: 'logLifecycle.vfReviewItems', menuId: 'log-model-round', permission: 'platform:view',
+  paramKeys: {}, requiresScope: false, context: {}, kinds: [], mergeTimeDomain: false,
+});
+const decide = defineAction<Record<string, never>, unknown>({
+  id: 'fixture.decide', menuId: 'log-model-round', permission: 'platform:view',
+  inputKeys: {}, requiresScope: false, concurrency: 'none', invalidates: [reviewRead],
+  invalidatesOnRefusal: { outcomes: ['forbidden'] },
+});
+function FixtureWriter(props: VfItemViewProps) {
+  const action = useMenuAction(decide);
+  return <StubView {...props}><button type="button" onClick={() => { void action.run({}); }}>fixture decide</button></StubView>;
+}
+const refusal: PlatformAdapter['menuAction'] = async () => ({
+  outcome: 'forbidden', data: null, version: null, fieldErrors: [], replayed: false, correlationId: 'fixture',
+});
 
 let restoreGeometry: () => void;
 let root: Root;
@@ -96,7 +114,7 @@ afterEach(() => {
 
 function mount(
   handler: () => Promise<ApiResponse<never>> | ApiResponse<never>,
-  options: { includeRoundMenu?: boolean; roundPermission?: Permission } = {},
+  options: { includeRoundMenu?: boolean; menuAction?: PlatformAdapter['menuAction']; roundPermission?: Permission } = {},
 ) {
   const { includeRoundMenu = true, roundPermission = 'platform:view' } = options;
   const registry = createRegistry({
@@ -112,6 +130,7 @@ function mount(
   const session = testSession(['platform:view'], { user: { id: ACTOR_1 } });
   const adapter = testAdapter({
     session: () => session,
+    ...(options.menuAction ? { menuAction: options.menuAction } : {}),
     menuQuery: async q => {
       queries.push(q as MenuQuery<Record<string, unknown>>);
       return handler();
@@ -279,6 +298,25 @@ describe('DefectsPage with an injected VF item view (#3809)', () => {
     closeStub();
 
     expect(document.activeElement).toBe(itemLink('reconfirm', 'VF-006'));
+  });
+
+  it('re-reads the reconfirmation rows and total after a refused decision', async () => {
+    setVfItemView(FixtureWriter);
+    let refused = false;
+    mount(() => page([defect('VF-001')], refused
+      ? [reconfirm('VF-006')]
+      : [reconfirm('VF-004'), reconfirm('VF-006')]), { menuAction: refusal });
+    await waitFor(() => expect(itemLink('reconfirm', 'VF-004')).not.toBeNull());
+    expect(container.querySelector(AREA.reconfirm)?.textContent).toContain('2건 · 1페이지');
+    click(itemLink('reconfirm', 'VF-004')!);
+
+    refused = true;
+    click(stubButton('fixture decide'));
+    await waitFor(() => expect(container.querySelector(AREA.reconfirm)?.textContent).toContain('1건 · 1페이지'));
+    expect(itemLink('reconfirm', 'VF-004')).toBeNull();
+    expect(itemLink('reconfirm', 'VF-006')).not.toBeNull();
+    expect(itemLink('defects', 'VF-001')).not.toBeNull();
+    expect(stub.props?.selection?.itemId).toBe('VF-004');
   });
 
   it('clears the highlight when the open row leaves its table', async () => {

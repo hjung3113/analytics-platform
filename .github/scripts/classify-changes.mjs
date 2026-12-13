@@ -15,7 +15,7 @@
 //   node .github/scripts/classify-changes.mjs                 reads EVENT, BASE, HEAD (pull_request), BEFORE, SHA (push), FULL_INPUT (dispatch); writes $GITHUB_OUTPUT once
 //   node .github/scripts/classify-changes.mjs --self-test
 import { execFileSync } from 'node:child_process';
-import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, matchesGlob, posix, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -57,7 +57,77 @@ export function sdkChanged({ event, files }) {
 const SERVER_PACKAGES = ['apps/platform-api', 'ops/platform-api'];
 // A workspace manifest is judged by the dependency graph below (read from the checked-out PR merge ref), like any other file in its package; only the root one is setup.
 const SERVER_SETUP = /^(?:\.github\/|patches\/|tooling\/(?:sdk|tsconfig)\/|(?:\.nvmrc|\.npmrc|\.pnpmfile\.[cm]?js|package\.json|pnpm-(?:lock|workspace)\.yaml|turbo\.json|\.dockerignore)$)|(?:^|\/)migrations\//;
+// The snapshot's web producer and activation sit outside the relative import graph of its declaration roots.
+const SNAPSHOT_PRODUCER = /^apps\/platform-web\/(?:src\/menus|scripts\/(?:assembly-choice|menu-declaration-snapshot)|vite\.config)\.ts$/;
+const DECLARATION_ROOT = /^(?:menus\/[^/]+\/[^/]+|platform\/[^/]+)\/src\/(?:endpoints|index)\.ts$/;
 const REPO_PATH = /^[\w./@+-]+$/;
+
+// Read the static module clauses without installing a parser in the checkout-only job.
+// Keep quoted text intact and skip comments so neither can be mistaken for a declaration.
+function relativeValueImports(source) {
+  const tokens = source.match(/\/\*[\s\S]*?\*\/|\/\/[^\r\n]*|"(?:\\[\s\S]|[^"\\\r\n])*"|'(?:\\[\s\S]|[^'\\\r\n])*'|`(?:\\[\s\S]|[^`\\])*`|[\w$]+|[^\s]/g) ?? [];
+  const code = tokens.filter((token) => !token.startsWith('//') && !token.startsWith('/*'));
+  const imports = [];
+  for (let i = 0; i < code.length; i++) {
+    const keyword = code[i];
+    if ((keyword !== 'import' && keyword !== 'export') || code[i - 1] === '.') continue;
+    let next = i + 1;
+    // A side-effect import has no clause or `from`.
+    if (!(keyword === 'import' && /^["']/.test(code[next]))) {
+      if (code[next] === 'type' && !['from', ','].includes(code[next + 1])) continue;
+      const hasDefault = keyword === 'import' && /^[\w$]+$/.test(code[next] ?? '');
+      if (hasDefault) {
+        next += code[next + 1] === ',' ? 2 : 1; // Default binding, possibly followed by another clause.
+      }
+      if (code[next] === '*') next += code[next + 1] === 'as' ? 3 : 1;
+      else if (code[next] === '{') {
+        const end = code.indexOf('}', next + 1);
+        if (end === -1) continue;
+        const names = code.slice(next + 1, end).join(' ').split(',').map((name) => name.trim()).filter(Boolean);
+        // `type Foo` and `type Foo as Bar` are type-only. `type as Bar` imports the value named `type`.
+        if (!hasDefault && names.length && names.every((name) => /^type (?:\S+|\S+ as \S+)$/.test(name) && !/^type as \S+$/.test(name))) continue;
+        next = end + 1;
+      } else if (keyword === 'export') continue;
+      if (code[next++] !== 'from') continue;
+    }
+    const literal = code[next];
+    if (/^["']\.\.?(?:\/|["'])/.test(literal)) imports.push(literal.slice(1, -1));
+  }
+  return imports;
+}
+
+const SOURCE_EXTENSIONS = ['.mjs', '.js', '.mts', '.ts', '.jsx', '.tsx', '.json'];
+const TYPED_SOURCE = { '.js': ['.ts', '.tsx'], '.jsx': ['.tsx'], '.mjs': ['.mts'], '.cjs': ['.cts'] };
+
+function declarationChanged(files, cwd) {
+  const changed = new Set(files);
+  if (files.some((file) => DECLARATION_ROOT.test(file) || SNAPSHOT_PRODUCER.test(file))) return true;
+  const roots = git(['ls-files', '-z', 'menus/', 'platform/'], cwd).split('\0').filter((file) => DECLARATION_ROOT.test(file));
+  const pending = new Set(roots);
+  const isFile = (file) => statSync(join(cwd, file), { throwIfNoEntry: false })?.isFile();
+  for (const file of pending) {
+    if (changed.has(file)) return true;
+    if (!/\.[cm]?[jt]sx?$/.test(file)) continue;
+    const source = readFileSync(join(cwd, file), 'utf8');
+    for (const specifier of relativeValueImports(source)) {
+      const path = posix.join(posix.dirname(file), specifier);
+      if (path === '..' || path.startsWith('../')) return true;
+      const extension = posix.extname(path);
+      const typed = (TYPED_SOURCE[extension] ?? []).map((suffix) => path.slice(0, -extension.length) + suffix);
+      const candidates = [path, ...typed, ...SOURCE_EXTENSIONS.map((suffix) => path + suffix),
+        ...SOURCE_EXTENSIONS.map((suffix) => posix.join(path, 'index' + suffix))];
+      // Git reports both sides of a rename. A removed candidate can have supplied the import before a fallback took over.
+      if (candidates.some((candidate) => changed.has(candidate) && !isFile(candidate))) return true;
+      const target = candidates.find(isFile);
+      if (!target) {
+        process.stderr.write(`classify-changes: unresolved declaration import ${specifier} in ${file} → server=true\n`);
+        return true;
+      }
+      pending.add(target);
+    }
+  }
+  return false;
+}
 
 const DEPENDENCY_FIELDS = ['dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies'];
 const WORKSPACE_RANGE = /^(?:[*^~]|[\^~]?\d+\.\d+\.\d+(?:[-+][\w.+-]+)?)$/;
@@ -116,12 +186,22 @@ export function serverChanged({ event, files }, cwd) {
   const inputs = JSON.parse(read('apps/platform-api/turbo.json')).tasks.test.inputs
     .filter((input) => input !== '$TURBO_DEFAULT$')
     .map((input) => {
-      if (typeof input !== 'string' || !input.startsWith('$TURBO_ROOT$/')) throw new Error('unrecognized API test input');
-      return input.slice('$TURBO_ROOT$/'.length);
+      if (typeof input !== 'string') throw new Error('unrecognized API test input');
+      const negated = input.startsWith('!');
+      const raw = negated ? input.slice(1) : input;
+      if (!raw.startsWith('$TURBO_ROOT$/') || raw.length === '$TURBO_ROOT$/'.length) {
+        throw new Error(`unrecognized API test input: ${input}`);
+      }
+      return { negated, pattern: raw.slice('$TURBO_ROOT$/'.length) };
     });
+  const includedInputs = inputs.filter((entry) => !entry.negated).map((entry) => entry.pattern);
+  const excludedInputs = inputs.filter((entry) => entry.negated).map((entry) => entry.pattern);
+  const matchesInputs = (file) =>
+    includedInputs.some((pattern) => matchesGlob(file, pattern)) &&
+    !excludedInputs.some((pattern) => matchesGlob(file, pattern));
   const inDir = (file, dirs) => [...dirs].some((dir) => file.startsWith(`${dir}/`));
-  return String(files.some((file) => {
-    if (inputs.some((pattern) => matchesGlob(file, pattern))) return true;
+  const serverInputsChanged = files.some((file) => {
+    if (matchesInputs(file)) return true;
     if (docsOnly(file)) return false;
     // Markdown outside every workspace is read by API tests only through a declared input, so the CODE_READS_MD entries
     // that feed other packages' tests (Storybook quotes the contract) do not reach the API suite.
@@ -129,7 +209,8 @@ export function serverChanged({ event, files }, cwd) {
     if (inDir(file, serverDirs)) return true;
     // Only workspace files and the isolated intro site can be ruled out by the graph. Unknown trees run integration.
     return !inDir(file, byDir.keys()) && !file.startsWith('site/');
-  }));
+  });
+  return String(serverInputsChanged || declarationChanged(files, cwd));
 }
 
 const ALL = Object.freeze({ code: 'true', site: 'true', full: 'true' });
@@ -285,22 +366,87 @@ function selfTest() {
   check('sdk: pr tooling/tsconfig → true', sdk('pull_request', ['tooling/tsconfig/base.json']), T);
   check('sdk: pr diff unknown → true', sdk('pull_request', null), T);
   check('sdk: push → true', sdk('push', ['docs/a.md']), T);
-  const server = (event, files) => serverChanged({ event, files }, resolve(fileURLToPath(import.meta.url), '../../..'));
+  const repoRoot = resolve(fileURLToPath(import.meta.url), '../../..');
+  const server = (event, files) => serverChanged({ event, files }, repoRoot);
   for (const f of [
     'apps/platform-api/migrations/new.sql', 'ops/platform-api/scripts/ci/gate.sh',
     'packages/sdk/contracts/src/a.ts', 'packages/sdk/contract-schemas/src/a.ts',
+    'packages/sdk/contract-schemas/endpoints.json', 'packages/host/server-conformance/src/a.ts',
     'packages/host/http-adapter/src/a.ts', 'packages/feature/shared/src/a.ts',
     'packages/eqv/core/src/a.ts', 'tooling/eslint/src/a.js', 'tooling/tsconfig/base.json',
     'menus/log-dev/log-analysis/src/endpoints.ts', 'packages/feature/screens/src/a.ts',
+    'menus/tools/topview/src/limits.ts', 'menus/tools/topview/src/index.ts',
+    'packages/feature/screens/src/lib/api/tasks.ts', 'packages/feature/screens/src/components/FeatureTimestamp.tsx',
+    'apps/platform-web/src/menus.ts',
     'docs/architecture/platform-api/api/platform-port.md', 'pnpm-lock.yaml',
     '.github/workflows/ci.yml', 'unknown/a.ts',
-    // Manifests: the root, both server roots, a shared server dependency, and a deleted or moved package (unknown tree).
-    'package.json', 'apps/platform-api/package.json', 'ops/platform-api/package.json', 'packages/sdk/contracts/package.json',
+    // Manifests: the root, both server roots, shared server/contract dependencies, and a deleted or moved package (unknown tree).
+    'package.json', 'apps/platform-api/package.json', 'ops/platform-api/package.json',
+    'packages/sdk/contracts/package.json', 'packages/sdk/contract-schemas/package.json',
+    'packages/host/server-conformance/package.json', 'packages/host/http-adapter/package.json',
     'packages/removed-pkg/package.json',
   ]) check(`server: pr ${f} → true`, server('pull_request', [f]), T);
-  for (const f of ['packages/sdk/ui/src/a.tsx', 'menus/mars/hw-time/src/a.tsx', 'menus/mars/hw-time/package.json', 'menus/mars/hw-time/CHANGELOG.md', 'docs/INDEX.md']) {
+  for (const f of [
+    'packages/sdk/ui/src/a.tsx', 'packages/sdk/components/src/a.tsx',
+    'packages/sdk/kernel/src/a.ts', 'packages/sdk/shell/src/a.tsx',
+    'apps/platform-web/src/a.tsx', 'apps/platform-web/package.json', 'platform/home/src/a.tsx',
+    'menus/mars/hw-time/src/a.tsx', 'menus/mars/hw-time/package.json', 'menus/mars/hw-time/CHANGELOG.md',
+    'menus/log-dev/log-analysis/src/a.tsx', 'menus/log-dev/log-rules/src/pages/RulesScreen.tsx',
+    'menus/tools/topview/src/screens/TopViewScreen.tsx',
+    'platform/improvement-items/src/pages/ImprovementItems.tsx', 'docs/INDEX.md',
+    // Feature screens CSS, frontend tests and non-TS files are not read by fe-call-endpoints-exist.test.ts.
+    'packages/feature/screens/src/styles.css',
+    'packages/feature/screens/src/__tests__/ime-form-guard.test.ts',
+    'packages/feature/screens/src/ui/__tests__/pickers.test.tsx',
+    'packages/feature/screens/src/lib/api/api-unparsed-allowlist.txt',
+  ]) {
     check(`server: pr ${f} → false`, server('pull_request', [f]), F);
   }
+  for (const f of [
+    'apps/platform-web/scripts/menu-declaration-snapshot.ts',
+    'apps/platform-web/scripts/assembly-choice.ts',
+    'apps/platform-web/vite.config.ts',
+  ]) {
+    check(`repo file exists: ${f}`, existsSync(join(repoRoot, f)), true);
+    check(`server: snapshot source ${f} → true`, server('pull_request', [f]), T);
+  }
+  for (const f of [
+    'apps/platform-web/src/menus.ts',
+    'menus/log-dev/log-rules/src/pages/RulesScreen.tsx',
+    'menus/tools/topview/src/screens/TopViewScreen.tsx',
+    'menus/tools/topview/src/limits.ts',
+    'platform/improvement-items/src/pages/ImprovementItems.tsx',
+    'packages/feature/screens/src/styles.css',
+    'packages/feature/screens/src/__tests__/ime-form-guard.test.ts',
+    'packages/feature/screens/src/ui/__tests__/pickers.test.tsx',
+    'packages/feature/screens/src/lib/api/tasks.ts',
+  ]) check(`repo file exists: ${f}`, existsSync(join(repoRoot, f)), true);
+  // Walk the real repo with the same layout as declarationModules() in apps/platform-web/scripts/menu-declaration-snapshot.ts.
+  const subdirs = (dir) => (existsSync(dir)
+    ? readdirSync(dir, { withFileTypes: true }).filter((entry) => entry.isDirectory()).map((entry) => join(dir, entry.name))
+    : []);
+  const declarationDirs = [...subdirs(join(repoRoot, 'menus')).flatMap(subdirs), ...subdirs(join(repoRoot, 'platform'))];
+  const declarationEndpoints = declarationDirs
+    .map((dir) => join(dir, 'src', 'endpoints.ts'))
+    .filter((abs) => existsSync(abs))
+    .map((abs) => posix.normalize(abs.slice(repoRoot.length + 1).replaceAll('\\', '/')))
+    .sort();
+  check('declaration walk finds menu endpoints.ts', declarationEndpoints.some((f) => f.startsWith('menus/')), true);
+  check('declaration walk finds platform endpoints.ts', declarationEndpoints.some((f) => f.startsWith('platform/')), true);
+  for (const f of declarationEndpoints) {
+    check(`server: declaration ${f} → true`, server('pull_request', [f]), T);
+    const pkgDir = posix.dirname(posix.dirname(f));
+    const permission = `${pkgDir}/src/permission.ts`;
+    if (existsSync(join(repoRoot, permission))) {
+      check(`server: declaration permission ${permission} → true`, server('pull_request', [permission]), T);
+    }
+    check(`server: neighbouring screen ${pkgDir}/src/Screen.tsx → false`, server('pull_request', [`${pkgDir}/src/Screen.tsx`]), F);
+    check(`server: neighbouring package manifest ${pkgDir}/package.json → false`, server('pull_request', [`${pkgDir}/package.json`]), F);
+  }
+  const menuManifests = declarationDirs.map((dir) => `${dir.slice(repoRoot.length + 1)}/src/index.ts`)
+    .filter((file) => existsSync(join(repoRoot, file)));
+  for (const file of menuManifests) check(`server: menu manifest ${file} → true`, server('pull_request', [file]), T);
+  check('server: unreferenced platform permission path → false', server('pull_request', ['platform/improvement-items/src/permission.ts']), F);
   for (const f of ['docs/contract/kernel.md', 'docs/contract/components/13-10-05-component-notes.md']) {
     check(`contract-only pr ${f} → code=true server=false`, [pr([f]).code, server('pull_request', [f])], [T, F]);
   }
@@ -350,12 +496,13 @@ function selfTest() {
       'ops/platform-api': { name: '@ap/platform-api-ops' },
       'packages/alias': { name: '@ap/alias' },
       'packages/provider': { name: '@ap/provider' },
+      'menus/demo/fixture': { name: '@ap/menu-fixture' },
     };
     for (const [directory, manifest] of Object.entries(manifests)) {
       execFileSync('mkdir', ['-p', join(dir, directory)]);
       writeFileSync(join(dir, directory, 'package.json'), JSON.stringify(manifest));
     }
-    writeFileSync(join(dir, 'pnpm-workspace.yaml'), 'packages:\n  - apps/*\n  - ops/*\n  - packages/*\n');
+    writeFileSync(join(dir, 'pnpm-workspace.yaml'), 'packages:\n  - apps/*\n  - ops/*\n  - packages/*\n  - menus/*/*\n');
     writeFileSync(join(dir, 'apps/platform-api/turbo.json'), JSON.stringify({ tasks: { test: { inputs: ['$TURBO_DEFAULT$'] } } }));
     g('add', '-A');
     const impact = (file) => serverChanged({ event: 'pull_request', files: [file] }, dir);
@@ -365,8 +512,73 @@ function selfTest() {
     api.optionalDependencies['@ap/alias'] = 'workspace:../../packages/provider';
     writeFileSync(join(dir, 'apps/platform-api/package.json'), JSON.stringify(api));
     check('relative workspace specifier reaches provider', impact('packages/provider/src/a.ts'), T);
+    writeFileSync(join(dir, 'apps/platform-api/turbo.json'), JSON.stringify({
+      tasks: {
+        test: {
+          inputs: [
+            '$TURBO_DEFAULT$',
+            '$TURBO_ROOT$/packages/alias/src/**/*.ts',
+            '!$TURBO_ROOT$/packages/alias/src/**/__tests__/**',
+          ],
+        },
+      },
+    }));
+    check('negated turbo input excludes top-level __tests__', impact('packages/alias/src/__tests__/a.test.ts'), F);
+    check('negated turbo input excludes nested __tests__', impact('packages/alias/src/ui/__tests__/a.test.ts'), F);
+    check('narrowed turbo input excludes non-matching extension', impact('packages/alias/src/styles.css'), F);
+    check('narrowed turbo input keeps non-test source', impact('packages/alias/src/api.ts'), T);
+
+    const src = 'menus/demo/fixture/src';
+    const fixture = (file, source) => writeFileSync(join(dir, src, file), source);
+    execFileSync('mkdir', ['-p', join(dir, src, 'value')]);
+    fixture('endpoints.ts', [
+      "import type { Shape } from './types';",
+      "export type { Shape } from './types';",
+      "import { /* inline */ type Shape as Input } from './types';",
+      "export { type Shape as Output } from './types';",
+      "import {",
+      "  type Shape,",
+      "  endpoint,",
+      "} from /* comment */ './value';",
+      "import './side-effect';",
+      "// import './comment';",
+      "/* export * from './comment'; */",
+      "const text = `import './comment'`;",
+      "const Screen = () => import('./screen');",
+    ].join('\n'));
+    fixture('value/index.ts', "export { default as endpoint } from './leaf.js';");
+    fixture('value/leaf.ts', "import * as helpers from '../helpers';");
+    fixture('helpers.ts', "import value, { type Shape } from './default';");
+    fixture('default.ts', "export { type as value } from './named-type';");
+    for (const file of ['types', 'screen', 'comment', 'side-effect', 'named-type']) fixture(`${file}.ts`, '');
+    const declarationBase = commit('declarations', []);
+    for (const file of ['value/index.ts', 'value/leaf.ts', 'helpers.ts', 'default.ts', 'named-type.ts', 'side-effect.ts']) {
+      check(`declaration follows value import ${file}`, impact(`${src}/${file}`), T);
+    }
+    check('declaration excludes type-only imports and re-exports', impact(`${src}/types.ts`), F);
+    check('declaration excludes dynamic imports', impact(`${src}/screen.ts`), F);
+    check('declaration excludes comments and strings', impact(`${src}/comment.ts`), F);
+
+    g('mv', `${src}/value/leaf.ts`, `${src}/moved.ts`);
+    // The old .ts target disappeared even though the import can now resolve to .tsx.
+    fixture('value/leaf.tsx', '');
+    const declarationHead = commit('rename declaration input', []);
+    const renameFiles = changedFiles({ event: 'pull_request', base: declarationBase, head: declarationHead }, dir);
+    check('git pr: rename lists the removed declaration input', renameFiles.includes(`${src}/value/leaf.ts`), true);
+    check('server: removed declaration input with an existing fallback → true', impact(`${src}/value/leaf.ts`), T);
+    check('server: renamed declaration input → true', serverChanged({ event: 'pull_request', files: renameFiles }, dir), T);
+    fixture('value/index.ts', "export * from './missing';");
+    check('declaration fails safe on unresolved relative value import', impact(`${src}/screen.ts`), T);
+
+    for (const badInput of ['!packages/alias/src/**', 'packages/alias/src/**', '!$TURBO_ROOT$/', '$TURBO_ROOT$/', { globs: [] }]) {
+      writeFileSync(join(dir, 'apps/platform-api/turbo.json'), JSON.stringify({ tasks: { test: { inputs: ['$TURBO_DEFAULT$', badInput] } } }));
+      let threw = false;
+      try { impact('packages/alias/src/a.ts'); } catch (error) { threw = /unrecognized API test input/.test(error.message); }
+      check(`rejects unrecognized turbo input ${JSON.stringify(badInput)}`, threw, true);
+    }
 
     check('git dispatch: needs no git', run(env({ EVENT: 'workflow_dispatch', FULL_INPUT: 'true' }), join(dir, 'does-not-exist')).result, out(T, T, T));
+
     check('git pr: not a repository → everything cold', run(env({ EVENT: 'pull_request', BASE: base, HEAD: code }), tmpdir()).result, out(T, T, T));
   } finally {
     rmSync(dir, { recursive: true, force: true });

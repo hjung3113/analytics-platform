@@ -53,8 +53,9 @@ export type VfDecideSubmit = (choice: VfChoice, reason: string, options: { expec
  * decision beside the person's draft, and an answered failure. `unconfirmed` (the item's last write has no known result)
  * locks every new send from here; the status above the detail offers that write's same-request retry instead.
  */
-export function VfDecide({ item, canDecide, draft, pending, writeResult, unconfirmed, onChangeDraft, onDismissDraft, onSubmit, onRetryWrite }: {
+export function VfDecide({ item, canDecide, draft, pending, writeResult, submittedReason, unconfirmed, onChangeDraft, onDismissDraft, onSubmit, onRetryWrite }: {
   item: VfDetail; canDecide: boolean; draft: VfDraft | undefined; pending: boolean; writeResult: WriteResult | null; unconfirmed: boolean;
+  submittedReason?: string | undefined;
   onChangeDraft(draft: VfDraft): void; onDismissDraft(): void; onSubmit: VfDecideSubmit; onRetryWrite(): void;
 }) {
   const { lang, tx } = useI18n();
@@ -81,6 +82,9 @@ export function VfDecide({ item, canDecide, draft, pending, writeResult, unconfi
     {/* A re-read took the right away: say why the same-request recheck waits (recheck R3). */}
     {nonConflictError.retry && !canDecide ? <p className="text-xs text-text-secondary">{tx(vfText.recheckRefused)}</p> : null}
   </>;
+  if (submittedReason && (roundClosedError || nonConflictError?.outcome === 'forbidden')) {
+    failure = <>{failure}<p>{submittedReason}</p></>;
+  }
 
   const updateDraft = (patch: Partial<VfDraft>) => {
     onChangeDraft({

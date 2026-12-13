@@ -310,7 +310,7 @@ export default function LifecyclePage({ params = {} }: PageProps) {
         exportResults: exportWorkspaceResults,
       },
       previewEvidence: (id, file, line, opener, onClose) => workspaceEntryExcerpt({ ui, roundId: id, file, line, opener, onClose }),
-      logs: round => <WorkspaceLogTable key={round.id} ui={ui} round={round} />,
+      logs: (round, { suspended }) => <WorkspaceLogTable key={round.id} ui={ui} round={round} suspended={suspended} />,
     } })} /> : platform.route?.menu.id === 'log-validation-requests' ? <RequestsScreen {...props} emptyModelSearchAction={<MissingModelRegistration />} title={tx(lifecycleMessages.requests)} /> : register === 'new' ? <RegistrationEntry /> : register && isUuid(register) ? <RegistrationPage key={register.toLowerCase()} ui={ui} modelId={register.toLowerCase()} draftScope={platform.global.scopeId} projectOwner={searchPeople ? {
       Picker: PersonPicker,
       search: searchPeople,

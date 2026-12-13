@@ -15,10 +15,9 @@ describe('FieldRow', () => {
     expect(screen.getByText('높음')).toBeInTheDocument();
   });
 
-  it('value side has text-right class', () => {
+  it('left-aligns wrapped default values and keeps Korean word boundaries (#4085)', () => {
     const { container } = render(<FieldRow label="라벨">값</FieldRow>);
-    const value = container.querySelector('.text-right');
-    expect(value).not.toBeNull();
+    expect(container.firstElementChild?.lastElementChild).toHaveClass('text-left', 'break-keep', 'wrap-anywhere');
   });
 
   it('applies custom className to row', () => {
@@ -87,6 +86,47 @@ describe('FieldRow', () => {
     const { container } = render(<FieldList><FieldRow layout="detail" label={<span>소유 조직</span>}>MEM</FieldRow></FieldList>);
     expect(container.querySelector('dt')?.querySelector('wbr')).toBeNull();
     expect(container.querySelector('dt')).toHaveTextContent('소유 조직');
+  });
+});
+
+describe('FieldList columns (#4085)', () => {
+  it('keeps one dl with dt/dd groups and consumes the layout props', () => {
+    const { container } = render(
+      <FieldList columns className="field-list">
+        <FieldRow label="담당자">Alice</FieldRow>
+        <FieldRow label="설명" wide className="narrative">검토 내역</FieldRow>
+      </FieldList>,
+    );
+    const dl = container.querySelector('dl')!;
+    expect(container.querySelectorAll('dl')).toHaveLength(1);
+    expect(dl.parentElement).toHaveClass('field-list');
+    expect(dl).not.toHaveAttribute('columns');
+    expect(Array.from(dl.children, row => Array.from(row.children, field => field.tagName))).toEqual([
+      ['DT', 'DD'], ['DT', 'DD'],
+    ]);
+    expect(dl.children[0]).toHaveAttribute('data-field-column', 'pair');
+    expect(dl.children[1]).toHaveAttribute('data-field-column', 'wide');
+    expect(dl.children[1]).toHaveClass('narrative');
+    expect(dl.children[1]).not.toHaveAttribute('wide');
+  });
+
+  it.each(['default', 'property', 'detail', 'inline'] as const)('keeps an explicit %s row out of the column pairs', layout => {
+    const { container } = render(<FieldList columns><FieldRow label="이름" layout={layout}>값</FieldRow></FieldList>);
+    const row = container.querySelector('dl > div')!;
+    expect(row).not.toHaveAttribute('data-field-column');
+    expect(row.querySelector('dt')).toHaveTextContent('이름');
+    expect(row.querySelector('dd')).toHaveTextContent('값');
+  });
+
+  it('ignores columns and wide in an inline list', () => {
+    const { container } = render(
+      <FieldList columns layout="inline"><FieldRow label="이름" wide>값</FieldRow></FieldList>,
+    );
+    const list = container.firstElementChild!;
+    expect(list.tagName).toBe('DL');
+    expect(list).toHaveClass('flex', 'flex-wrap');
+    expect(list.firstElementChild).toHaveClass('inline-flex');
+    expect(list.firstElementChild).not.toHaveAttribute('data-field-column');
   });
 });
 

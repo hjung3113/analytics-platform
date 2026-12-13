@@ -10,11 +10,30 @@ export function actionReady(spec: Pick<AnyActionSpec, 'requiresScope'>, { global
   return !spec.requiresScope || (scope.status === 'valid' && scope.scopeId === global.scopeId && scope.validatedFor === session);
 }
 
+function shouldInvalidate(response: ActionResponse<unknown>, refusals: AnyActionSpec['invalidatesOnRefusal']): boolean {
+  switch (response.outcome) {
+    case 'ok':
+    case 'conflict':
+    case 'unknown':
+      return true;
+    case 'forbidden':
+    case 'not_found':
+      return refusals?.outcomes?.includes(response.outcome) ?? false;
+    case 'invalid': {
+      const codes = refusals?.codes;
+      return codes !== undefined && response.fieldErrors.some(({ code }) => codes.includes(code));
+    }
+    default:
+      return false;
+  }
+}
+
 /**
  * The write core shared by `useMenuAction` and the module host port (ADR-0054). Not a hook. `RangeError` before anything
  * is sent when the version rule is broken. The request (fresh key, deep-copied input) is built once and every `retry`
- * resends that same object; the adapter never gets an abort signal. `ok`, `conflict` and `unknown` answers bump the epochs
- * of `spec.invalidates`, whether or not anyone is still waiting. The caller wraps `retry` in its own flight control.
+ * resends that same object; the adapter never gets an abort signal. `ok`, `conflict`, `unknown` and refusals named in
+ * `spec.invalidatesOnRefusal` bump the epochs of `spec.invalidates` even after the caller stops waiting. The caller wraps
+ * `retry` in its own flight control.
  */
 export function actionRequest<I, T>(spec: ActionSpec<I, T>, input: I, expectedVersion: string | undefined, inputs: ActionRequestInputs) {
   if (spec.concurrency === 'version' && expectedVersion === undefined) throw new RangeError(`Action "${spec.id}" is versioned and needs expectedVersion`);
@@ -38,7 +57,7 @@ export function actionRequest<I, T>(spec: ActionSpec<I, T>, input: I, expectedVe
     } catch (error) {
       response = { outcome: 'unknown', data: null, version: null, fieldErrors: [], replayed: false, correlationId: clientCorrelationId(), message: String(error) };
     }
-    if (response.outcome === 'ok' || response.outcome === 'conflict' || response.outcome === 'unknown') inputs.refreshEpochs.bump(spec.invalidates.map(endpoint => endpoint.id));
+    if (shouldInvalidate(response, spec.invalidatesOnRefusal)) inputs.refreshEpochs.bump(spec.invalidates.map(endpoint => endpoint.id));
     const result = response as ActionResult<T>;
     return response.outcome === 'error' || response.outcome === 'unknown' ? { ...result, retry: resend } : result;
   };

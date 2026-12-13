@@ -59,7 +59,7 @@ useKeptAnswers | function | function useKeptAnswers(): @ap/kernel/host#KeptAnswe
 useLeaveRequest | function | function useLeaveRequest(): @ap/kernel/host#LeaveRequest | null
 useModuleHost | function | function useModuleHost(entry: @ap/kernel#ModuleMenuEntry, params: Readonly<Record<string, string>>, ports: @ap/kernel/host#ModuleShellPorts): @ap/contracts#ModuleHost
 useMyMenus | function | function useMyMenus(): { open?: OpenMyMenu; revision: number; selectionRequest?: Pick<MyMenuPick, 'focusOrigin' | 'focusOriginAfterDialog' | 'take'>; }
-useOptionalAnalysisSelectionOutput | function | function useOptionalAnalysisSelectionOutput(output: undefined | { key: string; panelId: string; }, options?: @ap/kernel#AnalysisSelectionOutputOptions): { availabilityCurrent: boolean; highlighted: boolean; select: (next: @ap/contracts#AnalysisSelection | null) => boolean; selection: @ap/contracts#AnalysisSelection | null; }
+useOptionalAnalysisSelectionOutput | function | function useOptionalAnalysisSelectionOutput(output: undefined | { key: string; panelId: string; }, options?: @ap/kernel#AnalysisSelectionOutputOptions): SelectionOutputState & { selectWithResult: (next: @ap/contracts#AnalysisSelection | null) => SelectionWriteResult; }
 useOverlayState | function | function useOverlayState(): @ap/kernel/host#OverlayState
 useQueryHistory | function | function useQueryHistory(): @ap/kernel/host#QueryHistory
 useReadOnlyPreviewDisclosureDismissal | function | function useReadOnlyPreviewDisclosureDismissal(dismiss: PreviewDisclosureDismissal | null): void
@@ -92,6 +92,8 @@ SAVE_BLOCKED | const | const SAVE_BLOCKED: { readonly code: "blocked"; readonly 
 SaveResult | type | type SaveResult = @ap/contracts#Result<@ap/contracts#SavedViewEntry> | typeof SAVE_BLOCKED
 SavedState | type | type SavedState = { context: @ap/contracts#SavedViewContext; page: @ap/contracts#Pair[]; }
 SavedViewPreviewProps | type | type SavedViewPreviewProps = { children: ReactNode; href: string; readOnly?: boolean; view: @ap/contracts#MenuView; }
+SelectionOutputState | type | type SelectionOutputState = { availabilityCurrent: boolean; highlighted: boolean; select: (next: @ap/contracts#AnalysisSelection | null) => boolean; selection: @ap/contracts#AnalysisSelection | null; }
+SelectionWriteResult | type | type SelectionWriteResult = 'accepted' | 'rejected' | 'written'
 Source~kernel | type | type Source~kernel = @ap/contracts#PanelBinding['source']
 SupportedKeys | type | type SupportedKeys = Pick<@ap/contracts#SavedViewSupport, 'contextKeys' | 'pageKeys'>
 WriteAttemptRun | type | type WriteAttemptRun<T> = { fingerprint: string; gen: string; isCurrent: () => boolean; onOk: (answer: @ap/contracts#ActionResponse<T>) => void; send: (key: string) => Promise<@ap/contracts#ActionResponse<T>>; }

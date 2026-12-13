@@ -3,12 +3,13 @@ import { onlineManager } from '@tanstack/react-query';
 import { Suspense, use, useLayoutEffect, useState, useTransition, type ContextType } from 'react';
 import { House } from 'lucide-react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { defineEndpoint, emptyGlobal, groupId, spaceId, type ApiResponse, type MenuQuery, type PlatformAdapter } from '@ap/contracts';
+import { defineAction, defineEndpoint, emptyGlobal, groupId, spaceId, type ActionResponse, type ApiResponse, type MenuQuery, type PlatformAdapter } from '@ap/contracts';
 import { I18nProvider } from '../../i18n';
 import { PlatformProvider, useHostPlatform, useQueryEngine, useScopeValidationId } from '../../platform/platform';
 import { createRegistry } from '../../registry/registry';
 import { memoryStorage, testAdapter, testSession, testSpace } from '../../testing';
 import { LentPanelQueryContext } from '../lent-panel-context';
+import { useMenuAction } from '../action';
 import { useProtectedCursorList, type ProtectedCursorList } from '../cursor-paging';
 
 type Page = { rows: string[]; nextCursor: string | null };
@@ -91,11 +92,14 @@ function lentPanel(instanceId: string): NonNullable<ProbeInputs['lent']> {
 
 function mount(answer: Answer, {
   spec = endpoint, roster = stacks, lent = null, selectedRegistry = registry, suspendPageOne,
+  writeProbe, menuAction,
   validateScope = async () => ({ status: 'valid', grantedRooms: [] }),
 }: Partial<Omit<ProbeInputs, 'watch'>> & {
   selectedRegistry?: typeof registry;
   suspendPageOne?: () => Promise<void> | undefined;
   validateScope?: PlatformAdapter['validateScope'];
+  writeProbe?: React.ReactNode;
+  menuAction?: PlatformAdapter['menuAction'];
 } = {}) {
   const requests: MenuQuery[] = [];
   const commits: List[] = [];
@@ -109,6 +113,7 @@ function mount(answer: Answer, {
     session: () => session,
     subscribe: listener => { subscribers.add(listener); return () => { subscribers.delete(listener); }; },
     validateScope,
+    ...(menuAction ? { menuAction } : {}),
   });
   let latest!: List;
   let transition!: ReturnType<typeof useTransition>[1];
@@ -149,6 +154,7 @@ function mount(answer: Answer, {
   const tree = (filter: string, two: boolean) => (
     <I18nProvider>
       <PlatformProvider adapter={adapter} registry={selectedRegistry}>
+        {writeProbe}
         <LentPanelQueryContext.Provider value={inputs.lent}>
           <Suspense><Probe name="one" filter={filter} {...inputs} /></Suspense>
           {two && <Probe name="two" filter={filter} {...inputs} />}
@@ -258,6 +264,29 @@ describe('protected cursor list requests', () => {
     await screen.findByText('second');
     expect(f.list().page).toEqual({ list: 2 });
     expect(f.sent()).toEqual([first, second]);
+  });
+
+  it('clears a protected page when the read after a declared write refusal is denied', async () => {
+    const change = defineAction<Record<string, never>, unknown>({
+      id: 'fixture.change', menuId: 'home', inputKeys: {}, permission: 'platform:view',
+      concurrency: 'none', requiresScope: false, invalidates: [endpoint], invalidatesOnRefusal: { outcomes: ['forbidden'] },
+    });
+    const refused: ActionResponse<unknown> = {
+      outcome: 'forbidden', data: null, version: null, fieldErrors: [], replayed: false, correlationId: 'write',
+    };
+    const menuAction = vi.fn(async () => refused);
+    let run!: () => Promise<unknown>;
+    function Writer() {
+      const { run: write } = useMenuAction(change);
+      useLayoutEffect(() => { run = () => write({}); }, [write]);
+      return null;
+    }
+    const f = mount((_request, call) => call === 1 ? ok('protected row') : forbidden, { writeProbe: <Writer />, menuAction });
+    expect(await screen.findByText('protected row')).toBeVisible();
+    await act(async () => { await run(); });
+    expect(await screen.findByText('denied')).toBeVisible();
+    expect(screen.queryByText('protected row')).toBeNull();
+    expect(f.list()).toMatchObject({ status: 'denied', response: forbidden });
   });
 
   it('D1/D2 retains the forbidden response and sends only the new first page on retry', async () => {
