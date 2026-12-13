@@ -70,7 +70,7 @@ _Avoid_: 과제 — «과제» 단독은 Quest 전용이다. 모델 카탈로그
 개발 건이 놓인 닫힌 단계 집합 `registered → kickoff → alpha → beta → completed`와 어느 단계에서든 `cancelled`. 화면 이름은 등록·착수·알파·베타·완료(취소는 별도 배지)이며, 등록 마법사의 «시작»이 개발 건을 생성하고 같은 트랜잭션에서 `registered → kickoff`(착수)로 옮긴다. 이유: 등록 시작과 착수가 두 번 밟는 수동 단계처럼 갈리지 않게 하고 첫 차수가 착수 단계로 기록되게 하기 위해서다. 따라서 «개발 건 관리» 서랍은 «착수로 이동»을 두지 않는다. 되돌림은 reopen 한 동작만, 이력에 남긴다.
 
 **Round** (검증 Round, 코드 `validation_round`):
-한 개발 건 안에서 샘플 목록과 명세 고정값(`spec_pin`)을 고정하고 검증 실행 요청을 거는 한 회차. 화면에서는 «N차»(«1차 로그»·«다음 차수»)로 쓴다. Round를 열 때 샘플 목록과 명세 고정값이 고정되고(삽입 뒤 불변), 바꾸려면 새 Round를 연다. Round는 만들 때 개발 건의 모델·SW(`owner_model_id`·`owner_software_id`)를 불변으로 기록하고, 읽기·쓰기·Gate 권한은 개발 건의 현재 SW가 아니라 이 기록으로 판정한다. 소유를 알 수 없는 옛 Round는 관리자만 본다([log-lifecycle API](docs/architecture/platform-api/api/log-lifecycle.md#immutable-round-ownership-2111)).
+한 개발 건 안에서 샘플 목록과 명세 고정값(`spec_pin`)을 고정하고 검증 실행 요청을 거는 한 회차. 화면에서는 번호가 있으면 «N차»(«1차 로그»), 번호 없이 부를 때는 «차수»(«다음 차수»)로 쓴다. Round를 열 때 샘플 목록과 명세 고정값이 고정되고(삽입 뒤 불변), 바꾸려면 새 Round를 연다. Round는 만들 때 개발 건의 모델·SW(`owner_model_id`·`owner_software_id`)를 불변으로 기록하고, 읽기·쓰기·Gate 권한은 개발 건의 현재 SW가 아니라 이 기록으로 판정한다. 소유를 알 수 없는 옛 Round는 관리자만 본다([log-lifecycle API](docs/architecture/platform-api/api/log-lifecycle.md#immutable-round-ownership-2111)).
 
 **샘플 목록** (코드 `sample_set`):
 순서 있는 파일 참조(`fileRef`)·순서·해시와 Source 소유자. 사용자가 확정한 순서를 시간순으로 다시 정렬하지 않는다. 모양 정의는 log-lifecycle 설계 §3 한 곳이고 다른 설계는 링크한다. Source에 있는 원본을 가리키는 참조와 **받은 로그**의 차수 로그 파일을 가리키는 참조가 같은 모양이다.
@@ -175,7 +175,7 @@ Round 전체를 대상으로 하는 대화와 사람 등록 항목 하나를 대
 **VF** (검증 프레임워크):
 사내 검증 엔진(Validator)의 한 구현으로, 검증 작업자로서 검증 실행 요청을 가져가 실행하고 병합한 결과를 VF 검토 스냅샷으로 제출한다. 사람의 항목 결정은 플랫폼이 보관한다(ADR-0181).
 _Avoid_: VF를 Validator 전체나 검증 실행 요청 큐와 같은 이름으로 부르는 것.
-VF는 내부 용어다. 대기열의 메뉴 이름은 «검수 대기»(Review queue)와 «결함 목록»(Defects)이다. 옛 이름 «내 로그 검증 대기»와 «로그 검증 결함 큐»로도 찾을 수 있다. 두 화면과 Round 상세에서 VF 검토 항목은 «로그 검증 항목»으로 쓰고, 나머지 화면 문구도 같은 말을 쓴다(#3722): VF 항목 상세·근거·후속 처리 요청·결과는 «로그 검증 항목 상세»·«로그 검증 근거»·«로그 검증 후속 처리 요청»·«로그 검증 결과»이고, 권한 `lifecycle.item.decide`·`lifecycle.followup.request`의 표시 이름은 «로그 검증 항목 결정»(Decide log validation items)·«로그 검증 후속 처리 요청»(Request log validation follow-up)이다. 권한 ID·API·DB·코드 이름은 VF를 그대로 쓴다.
+VF는 내부 용어다. 대기열의 메뉴 이름은 «검수 대기»(Review queue)와 «결함 목록»(Defects)이다. 옛 이름 «내 로그 검증 대기»와 «로그 검증 결함 큐»로도 찾을 수 있다. 두 화면과 차수 상세에서 VF 검토 항목은 «로그 검증 항목»으로 쓰고, 나머지 화면 문구도 같은 말을 쓴다(#3722): VF 항목 상세·근거·후속 처리 요청·결과는 «로그 검증 항목 상세»·«로그 검증 근거»·«로그 검증 후속 처리 요청»·«로그 검증 결과»이고, 권한 `lifecycle.item.decide`·`lifecycle.followup.request`의 표시 이름은 «로그 검증 항목 결정»(Decide log validation items)·«로그 검증 후속 처리 요청»(Request log validation follow-up)이다. 권한 ID·API·DB·코드 이름은 VF를 그대로 쓴다.
 
 **VF 검토 스냅샷**:
 원 검증 실행 요청에서 검증 작업자가 제출한 병합 결과의 한 판(`verdict_revision`)을 사람이 검토할 수 있게 고정한 기록. VF 입력 매니페스트는 실행 입력·도구·설정을 고정하는 별도 기록이다.

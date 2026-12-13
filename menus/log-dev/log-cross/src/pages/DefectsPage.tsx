@@ -178,7 +178,7 @@ export default function DefectsPage(_props: PageProps) {
       sortable: false,
       cell: row => (
         <span className="min-w-0">
-          {roundLink(row, <><span className="font-mono text-xs">{row.modelCode}</span> · Round {row.roundSeq}</>, 'round')}
+          {roundLink(row, <><span className="font-mono text-xs">{row.modelCode}</span> · {m('roundNumber', { seq: row.roundSeq })}</>, 'round')}
         </span>
       ),
     },
@@ -245,7 +245,7 @@ export default function DefectsPage(_props: PageProps) {
       sortable: false,
       cell: row => (
         <span className="min-w-0">
-          {roundLink(row, <><span className="font-mono text-xs">{row.modelCode}</span> · Round {row.roundSeq}</>, 'round')}
+          {roundLink(row, <><span className="font-mono text-xs">{row.modelCode}</span> · {m('roundNumber', { seq: row.roundSeq })}</>, 'round')}
         </span>
       ),
     },

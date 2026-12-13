@@ -347,7 +347,7 @@ describe('VF follow-up area (#3426 part c)', () => {
     });
     expect(followups().getByRole('button', { name: '검토 묶음 적용' })).toBeDisabled();
     expect(followups().getByRole('button', { name: '재병합 요청' })).toBeDisabled();
-    expect(followups().getByText('종료된 Round에서는 새 후속 처리 요청을 만들 수 없습니다.')).toBeVisible();
+    expect(followups().getByText('종료된 차수에서는 새 후속 처리 요청을 만들 수 없습니다.')).toBeVisible();
     expect(followups().getByRole('button', { name: '요청 취소' })).toBeEnabled();
   });
 
@@ -528,7 +528,7 @@ describe('VF follow-up area (#3426 part c)', () => {
   it.each([
     { code: 'followup_already_open', path: 'kind', expected: '열린 요청이 끝나거나 취소되면 새 요청을 만들 수 있습니다.' },
     { code: 'proposal_pending', path: 'verdictRevision', expected: '이 시도의 로그 검증 항목이 없습니다.' },
-    { code: 'round_closed', path: 'requestId', expected: '종료된 Round에서는 새 후속 처리 요청을 만들 수 없습니다.' },
+    { code: 'round_closed', path: 'requestId', expected: '종료된 차수에서는 새 후속 처리 요청을 만들 수 없습니다.' },
     { code: 'no_applicable_decisions', path: 'decisionSetDigest', expected: '적용할 유효한 결정이 없습니다.' },
     { code: 'idempotency_key_reuse', path: 'idempotencyKey', expected: '같은 요청 식별자가 다른 요청에 이미 사용되었습니다. 최신 상태를 확인한 뒤 다시 요청해 주세요.' },
   ])('maps follow-up create invalid code $code to its user message and re-reads', async ({ code, path, expected }) => {

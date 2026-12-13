@@ -135,14 +135,14 @@ export const formText = {
   openCalendar: { ko: '달력 열기', en: 'Open calendar' }, clearDate: { ko: '날짜 지우기', en: 'Clear date' },
   previousMonth: { ko: '이전 달', en: 'Previous month' }, nextMonth: { ko: '다음 달', en: 'Next month' },
   reason: { ko: '사유', en: 'Reason' }, close: { ko: '닫기', en: 'Close' }, saving: { ko: '저장 중…', en: 'Saving…' },
-  roundOpenNote: { ko: 'Round를 열면 샘플 순서·위치·해시와 서버가 고정한 명세를 바꿀 수 없습니다.', en: 'Once a Round is opened, sample order, locations, hashes, and the server-pinned specification cannot be changed.' },
+  roundOpenNote: { ko: '차수를 열면 샘플 순서·위치·해시와 서버가 고정한 명세를 바꿀 수 없습니다.', en: 'Once a Round is opened, sample order, locations, hashes, and the server-pinned specification cannot be changed.' },
   sourceOwner: { ko: '원본 소유자', en: 'Source owner' }, sampleOrder: { ko: '샘플 순서', en: 'Sample order' },
   sampleLocation: (n: number): HostText => ({ ko: `샘플 ${n} 위치`, en: `Sample ${n} location` }), sampleSha: (n: number): HostText => ({ ko: `샘플 ${n} SHA-256`, en: `Sample ${n} SHA-256` }),
   moveUp: { ko: '위로', en: 'Move up' }, removeSample: { ko: '샘플 제외', en: 'Remove sample' }, addSample: { ko: '샘플 추가', en: 'Add sample' }, note: { ko: '메모', en: 'Note' },
-  roundCloseNote: { ko: 'Round 종료는 되돌릴 수 없습니다. 샘플과 결과는 이력으로 보존됩니다.', en: 'Closing a Round cannot be undone. Samples and results are preserved in history.' },
+  roundCloseNote: { ko: '차수 종료는 되돌릴 수 없습니다. 샘플과 결과는 이력으로 보존됩니다.', en: 'Closing a Round cannot be undone. Samples and results are preserved in history.' },
 } as const;
 
-const closedRoundRequest = { ko: '종료된 Round에는 요청을 등록할 수 없습니다.', en: 'Cannot register requests on a closed Round.' };
+const closedRoundRequest = { ko: '종료된 차수에는 요청을 등록할 수 없습니다.', en: 'Cannot register requests on a closed Round.' };
 
 export const writeErrorText = {
   conflict: { ko: '다른 변경이 먼저 저장되었습니다. 최신 내용을 확인한 뒤 다시 기록해 주세요.', en: 'Another change was saved first. Review the latest data and try again.' },
@@ -156,18 +156,18 @@ export const writeErrorText = {
   fields: {
     engineProfileRef: engineProfile,
     modelId: { ko: '모델', en: 'Model' }, softwareId: { ko: 'SW', en: 'SW' }, ownerActorId: { ko: '담당', en: 'Owner' }, targetDate: { ko: '목표일', en: 'Target date' }, toStage: sharedText.stage,
-    reason: { ko: '사유', en: 'Reason' }, sourceOwner: { ko: '원본 소유자', en: 'Source owner' }, priority: { ko: '우선순위', en: 'Priority' }, roundId: { ko: 'Round', en: 'Round' },
+    reason: { ko: '사유', en: 'Reason' }, sourceOwner: { ko: '원본 소유자', en: 'Source owner' }, priority: { ko: '우선순위', en: 'Priority' }, roundId: { ko: '차수', en: 'Round' },
     sampleSet: { ko: '샘플 목록', en: 'Sample set' }, exception: { ko: '예외', en: 'Exception' }, decision: sharedText.decision, title: { ko: '제목', en: 'Title' },
     body: { ko: '내용', en: 'Body' }, expected: { ko: '기대', en: 'Expected' }, actual: { ko: '실제', en: 'Actual' }, repro: { ko: '재현 절차', en: 'Reproduction steps' },
     issueId: { ko: '사람 등록 항목', en: 'Human-reported item' }, occurrenceId: { ko: '연결', en: 'Link' }, refs: sharedText.evidenceLocation,
-    firstRoundId: { ko: 'Round', en: 'Round' }, attemptId: sharedText.attempt, ruleResultId: { ko: '규칙 결과', en: 'Rule result' },
+    firstRoundId: { ko: '차수', en: 'Round' }, attemptId: sharedText.attempt, ruleResultId: { ko: '규칙 결과', en: 'Rule result' },
   } as Record<string, HostText>,
   reasons: {
     unknown_engine_profile: unknownEngineProfile,
     required: { ko: '필수 항목입니다.', en: 'Required.' }, malformed: { ko: '형식을 확인해 주세요.', en: 'Check the format.' },
     not_found: { ko: '대상을 찾을 수 없습니다.', en: 'Target not found.' }, inactive: { ko: '비활성 대상입니다.', en: 'Target is inactive.' },
     too_long: { ko: '입력값이 너무 깁니다.', en: 'Input is too long.' }, illegal_transition: { ko: '현재 상태에서는 변경할 수 없습니다.', en: 'Cannot change in the current state.' },
-    open_project_exists: { ko: '이미 열린 개발 건이 있습니다.', en: 'An open development project already exists.' }, open_round_exists: { ko: '이미 열린 Round가 있습니다.', en: 'An open Round already exists.' },
+    open_project_exists: { ko: '이미 열린 개발 건이 있습니다.', en: 'An open development project already exists.' }, open_round_exists: { ko: '이미 열린 차수가 있습니다.', en: 'An open Round already exists.' },
     round_closed: closedRoundRequest,
     'queue.immediate_limit': { ko: '즉시 요청 한도에 도달했습니다.', en: 'Immediate request limit reached.' },
     secret_detected: { ko: '비밀 정보로 보이는 값은 저장할 수 없습니다.', en: 'Values that look like secrets cannot be saved.' },
@@ -264,15 +264,15 @@ export const projectText = {
   sentReceipt: { ko: '보낸 기록', en: 'Send record' },
   roundSeq: (seq: number): HostText => ({ ko: `${seq}차`, en: `Round ${seq}` }),
   project: { ko: '개발 건', en: 'Development project' }, unknownModel: { ko: '모델 확인 불가', en: 'Model unavailable' },
-  roundOpen: { ko: 'Round 열기', en: 'Open Round' }, projectUpdate: { ko: '개발 건 수정', en: 'Update project' }, cancel: { ko: '개발 건 취소', en: 'Cancel project' }, reopen: { ko: '개발 건 재개', en: 'Reopen project' }, profile: { ko: '모델·SW 프로파일', en: 'Model · SW profile' },
-  projectPermission: { ko: '개발 건 관리 권한이 없습니다.', en: 'You do not have permission to manage development projects.' }, roundPermission: { ko: '차수 관리 권한이 없습니다.', en: 'You do not have permission to manage Rounds.' }, openRound: { ko: '이미 열린 Round가 있습니다.', en: 'An open Round already exists.' },
+  roundOpen: { ko: '차수 열기', en: 'Open Round' }, projectUpdate: { ko: '개발 건 수정', en: 'Update project' }, cancel: { ko: '개발 건 취소', en: 'Cancel project' }, reopen: { ko: '개발 건 재개', en: 'Reopen project' }, profile: { ko: '모델·SW 프로파일', en: 'Model · SW profile' },
+  projectPermission: { ko: '개발 건 관리 권한이 없습니다.', en: 'You do not have permission to manage development projects.' }, roundPermission: { ko: '차수 관리 권한이 없습니다.', en: 'You do not have permission to manage Rounds.' }, openRound: { ko: '이미 열린 차수가 있습니다.', en: 'An open Round already exists.' },
   software: { ko: 'SW', en: 'SW' }, owner: { ko: '담당', en: 'Owner' }, target: { ko: '목표일', en: 'Target date' }, unknownVersion: { ko: '버전 이름 확인 불가', en: 'Version name unavailable' }, undecided: { ko: '미정', en: 'TBD' },
   softwareNotSet: { ko: 'SW 미지정', en: 'SW not set' },
   softwareVersion: (version: string): HostText => ({ ko: `SW ${version}`, en: `SW ${version}` }),
   move: (stage: string): HostText => ({ ko: `${stage}로 이동`, en: `Move to ${stage}` }), projectTitle: (model: string): HostText => ({ ko: `${model} · 개발 건`, en: `${model} · Development project` }),
   tabsLabel: { ko: '개발 건 상세', en: 'Development project detail' }, tabRounds: { ko: '차수 목록', en: 'Rounds' }, closeForLogs: { ko: '열린 차수의 이력에서 차수를 닫은 뒤 로그를 올리세요.', en: 'Close the open Round from its history, then upload the logs.' }, tabHistory: { ko: '이력', en: 'History' },
-  noOpenRounds: { ko: '열린 Round가 없습니다. 샘플을 확정하고 Round를 열어 주세요.', en: 'No open Rounds. Confirm samples and open a Round.' }, roundsTableTitle: { ko: 'Round 목록', en: 'Rounds' },
-  colRound: { ko: 'Round', en: 'Round' }, colExecution: sharedText.latestExecution, colVerdict: { ko: '완료 시도 판정', en: 'Attempt verdict' }, colCounts: { ko: '규칙 결과 · 사람 등록 항목', en: 'Results · Items' }, colGate: { ko: 'GATE', en: 'Gate' },
+  noOpenRounds: { ko: '열린 차수가 없습니다. 샘플을 확정하고 차수를 열어 주세요.', en: 'No open Rounds. Confirm samples and open a Round.' }, roundsTableTitle: { ko: '차수 목록', en: 'Rounds' },
+  colRound: { ko: '차수', en: 'Round' }, colExecution: sharedText.latestExecution, colVerdict: { ko: '완료 시도 판정', en: 'Attempt verdict' }, colCounts: { ko: '규칙 결과 · 사람 등록 항목', en: 'Results · Items' }, colGate: { ko: 'GATE', en: 'Gate' },
   historyTitle: { ko: '개발 건 이력', en: 'Development project history' },
 } as const;
 

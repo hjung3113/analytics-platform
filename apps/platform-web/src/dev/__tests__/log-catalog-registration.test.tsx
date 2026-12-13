@@ -198,7 +198,7 @@ it.each([false, true])('opens the Round view the viewer can use (can decide Gate
     expect(row.getByText(/Gate 결정 권한이 없습니다/)).toBeVisible();
   }
   fireEvent.click(row.getByRole('link', { name: canGate ? 'Gate 근거' : '차수 결과' }));
-  expect(await screen.findByRole('heading', { name: 'ETCH-300 · Round 3' })).toBeVisible();
+  expect(await screen.findByRole('heading', { name: 'ETCH-300 · 3차' })).toBeVisible();
   expect(location.pathname).toBe(`/log-dev/log-model-round/${PROJECT_ID}/${ROUND_ID}`);
   if (canGate) {
     expect(await screen.findByRole('dialog', { name: 'Gate 결정' })).toBeVisible();
