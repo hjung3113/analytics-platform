@@ -51,6 +51,7 @@ const observer = installResizeObserver();
 beforeAll(() => { observer.resize(1200, 600); });
 afterAll(() => { observer.restore(); });
 beforeEach(() => {
+  observer.resize(1200, 600);
   state.charts.length = 0;
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
 });
@@ -142,5 +143,31 @@ describe('C3: heatmap mounted in a hidden dock tab draws with real cell sizes in
     expect(svg).not.toBeNull();
     const outlinePaths = Array.from(svg!.querySelectorAll('path')).filter(path => path.getAttribute('stroke-width') === '2');
     expect(outlinePaths.length).toBeGreaterThan(0);
+  });
+});
+
+describe('a heatmap drawn on a grid without height', () => {
+  // The rings are the unfilled strokes; a status cell's label badge is a filled 2px box and is not one.
+  const rings = (chart: ECharts) => chart.getDom().querySelectorAll('svg path[fill="none"][stroke-width="2"]').length;
+  const cellHeight = (chart: ECharts) => (chart.getOption().series as { symbolSize?: number[] }[])[0]!.symbolSize![1]!;
+
+  it('draws rings once it has room, and no cells again when the room goes away', async () => {
+    observer.resize(1200, 30);
+    render(<I18nProvider><AnalysisChart chartId="low-heatmap" title="Result Matrix" unit="s" spec={heatmapSpec} /></I18nProvider>);
+    await act(() => vi.dynamicImportSettled());
+    await waitFor(() => expect(state.charts.length).toBe(1));
+    await flushFrames();
+    const chart = state.charts[0]!;
+    expect(chart.getHeight()).toBe(30);
+
+    observer.resize(1200, 240);
+    await flushFrames();
+    expect(cellHeight(chart)).toBeGreaterThan(0);
+    expect(rings(chart)).toBeGreaterThan(0);
+
+    observer.resize(1200, 30);
+    await flushFrames();
+    expect(cellHeight(chart)).toBe(0);
+    expect(rings(chart)).toBe(0);
   });
 });

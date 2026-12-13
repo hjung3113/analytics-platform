@@ -62,7 +62,8 @@ if ('registerVisual' in echarts && typeof echarts.registerVisual === 'function' 
       coordinateSystem?: { getRect: () => { width: number; height: number } };
     } | undefined;
     const rect = grid?.coordinateSystem?.getRect();
-    if (!rect || rect.width <= 0 || rect.height <= 0) return;
+    // A grid with no room still counts as sized here: `heatmapSymbolSize` gives 0, and the outlines keep reading the live cell.
+    if (!rect) return;
     const size = heatmapSymbolSize(rect.width, rect.height, heatmap.xCount, heatmap.yCount);
     const series = ecModel.getSeriesByIndex(0);
     if (!series || series.subType !== 'scatter') return;
