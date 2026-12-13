@@ -57,7 +57,7 @@ function isActiveProject(row: Model): row is ProjectModel {
   return !!row.project && !isClosedProjectStage(row.project.stage);
 }
 
-function PreviewTable<Row>({ id, title, read, columns, getRowId, controls, empty, activeRowId }: {
+function PreviewTable<Row>({ id, title, read, columns, getRowId, controls, empty, activeRowId, filterKey }: {
   id: string;
   title: string;
   read: BoardRead<Row>;
@@ -66,6 +66,7 @@ function PreviewTable<Row>({ id, title, read, columns, getRowId, controls, empty
   controls?: ReactNode;
   empty: ReactNode;
   activeRowId?: string | null | undefined;
+  filterKey?: string | undefined;
 }) {
   const { tx, lang } = useI18n();
   let count: Text | undefined;
@@ -86,7 +87,7 @@ function PreviewTable<Row>({ id, title, read, columns, getRowId, controls, empty
     {read.status === 'unavailable' ? read.notice : read.status === 'answered' && !read.rows.length ? empty
       : <PlatformDataTable title={title} ariaLabel={title} preferenceKey={id} compact hideTitle pageOwnedToolbar={PAGE_OWNED_TOOLBAR}
           rows={read.status === 'answered' ? read.rows : []} rowsLoading={read.status === 'loading' || !!read.refreshing}
-          filterKey={read.status === 'loading' ? 'loading' : undefined}
+          filterKey={filterKey}
           columns={columns} getRowId={getRowId} pageSize={PREVIEW_LIMIT} activeRowId={activeRowId ?? null} />}
   </section>;
 }
@@ -377,7 +378,8 @@ export function BoardLists({ canRegister, canCatalog, canCreate }: { canRegister
             : q ? <Empty title={text.noSearchMatch} body={canCreate ? text.noSearchNext : undefined} action={clearSearch} />
               : <Empty title={text.noProjects} body={registrationBody} />} />
         {reviews && <PreviewTable id="log-start-board:review" title={tx(text.reviews)} read={reviews} columns={reviewColumns}
-          getRowId={reviewRowId} activeRowId={activeRowId} controls={viewAll(review, reviews)} empty={<Empty title={text.noReviews} />} />}
+          getRowId={reviewRowId} activeRowId={activeRowId} filterKey={reviews.status === 'loading' ? 'loading' : undefined}
+          controls={viewAll(review, reviews)} empty={<Empty title={text.noReviews} />} />}
       </>}
     </div>;
   };

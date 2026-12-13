@@ -1394,3 +1394,35 @@ it('hides the old empty review preview and count badge while a re-read is held',
   expect(reviewRegion.getByRole('status')).toHaveTextContent('Total: 0');
   expect(reviewRegion.queryByRole('table')).toBeNull();
 });
+
+it('keeps previous project rows visible and marks the table busy while a new project search is held', async () => {
+  const searchedModel = { ...model, id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2', code: 'SYN-2', name: '합성 모델 B' };
+  const heldSearch = pendingRead();
+  let modelsReadCount = 0;
+  const query = mount({
+    lang: 'en',
+    review: false,
+    respond: request => {
+      modelsReadCount += 1;
+      return (request.params as { q?: string | null }).q ? heldSearch.promise : answer({ rows: [model], total: 1 });
+    },
+  });
+
+  const projectRegion = listRegion('Development projects in progress');
+  expect(await projectRegion.findByRole('link', { name: /합성 모델 A/ })).toBeVisible();
+  expect(projectRegion.getByRole('table')).toHaveAttribute('aria-busy', 'false');
+
+  const field = screen.getByRole('searchbox');
+  fireEvent.change(field, { target: { value: 'SYN-2' } });
+  fireEvent.submit(field.closest('form')!);
+  await waitFor(() => expect(modelsReadCount).toBe(2));
+  expect(query.mock.calls.some(([request]) => (request.params as { q?: string | null }).q === 'SYN-2')).toBe(true);
+
+  expect(projectRegion.getByRole('table')).toHaveAttribute('aria-busy', 'true');
+  expect(projectRegion.getByRole('link', { name: /합성 모델 A/ })).toBeVisible();
+
+  await act(async () => heldSearch.resolve(answer({ rows: [searchedModel], total: 1 })));
+  expect(await projectRegion.findByRole('link', { name: /합성 모델 B/ })).toBeVisible();
+  expect(projectRegion.queryByRole('link', { name: /합성 모델 A/ })).toBeNull();
+  expect(projectRegion.getByRole('table')).toHaveAttribute('aria-busy', 'false');
+});
