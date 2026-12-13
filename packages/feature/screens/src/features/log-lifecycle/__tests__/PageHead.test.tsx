@@ -23,7 +23,7 @@ describe('lifecycle page head', () => {
     expect(screen.getAllByRole('heading', { name: '다음 로그 올리기' })).toHaveLength(1);
     expect(screen.queryByText('차수 관리 권한이 없습니다.') !== null).toBe(!canRound);
   });
-  it('associates the localized permission reason with the disabled action', () => {
+  it('shows the round management permission reason in the Logs panel', () => {
     render(<MenuQueryHost navigate={vi.fn()}><ProjectScreen {...props()} projectId="project" canRound={false} /></MenuQueryHost>);
     expect(screen.getByRole('region', { name: '받은 로그' })).toHaveTextContent('차수 관리 권한이 없습니다.');
   });

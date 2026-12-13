@@ -285,7 +285,7 @@ documented deleted-path result. Reads with unknown parameter keys answer
 | `logLifecycle.projectSetStage` | `id`, `toStage`, `reason?` (required for `cancelled`) | `expectedVersion` |
 | `logLifecycle.projectReopen` | `id`, `reason` | `expectedVersion` |
 | `logLifecycle.projectUpdate` | `id`, `ownerActorId?`, `targetDate?` (null clears), `softwareId?` (null clears) | `expectedVersion` |
-| `logLifecycle.roundOpen` | `projectId`, `sampleSet` or `logUploads`, `note?`, `expectedStage?` ([#3933](#received-round-logs-3933)) | none (`idempotencyKey`) |
+| `logLifecycle.roundOpen` | `projectId`, `sampleSet` or `logUploads`, `note?`, `expectedStage?`, `expectedRoundSeq?` ([#3933](#received-round-logs-3933)) | none (`idempotencyKey`) |
 | `logLifecycle.roundClose` | `id` | `expectedVersion` |
 | `logLifecycle.roundResultSend` | `roundId` (UUID), `recipient` (1–200 characters after trimming) | none (`idempotencyKey`) |
 | `logLifecycle.roundEvidenceAttach` | `roundId`, `attachmentIds` (1–20, unique uuids) | none (`idempotencyKey`) |
@@ -674,10 +674,12 @@ Inspect and open judge the Round budget from the stored entry counts, compressed
 
 | Action | `input` | Concurrency |
 | --- | --- | --- |
-| `logLifecycle.roundOpen` (extended) | `projectId`, exactly one of `sampleSet` or `logUploads` (`{ attachmentIds: uuid[] }`, 1–1000), `note?`, `expectedStage?` | none (`idempotencyKey`) |
+| `logLifecycle.roundOpen` (extended) | `projectId`, exactly one of `sampleSet` or `logUploads` (`{ attachmentIds: uuid[] }`, 1–1000), `note?`, `expectedStage?`, `expectedRoundSeq?` | none (`idempotencyKey`) |
 | `logLifecycle.roundLogFileDelete` (session with `console:access`) | `attachmentId`, `reason` (1–500) | none |
 
-With `logUploads` the dispatcher checks replay under the idempotency lock before the handler reads project or attachment rows. The server locks the visible project and checks its stage, locks the caller’s Workspace attachments by ascending UUID, and checks staging eligibility and batch totals from the stored metadata. It builds `sample_set` server-side (`fileRef` = `attachmentId#entryName`, `sha256` = entry `contentSha256`, `sourceOwner` = `platform-attachment`, order = name order of all entries across the uploads), writes the `round_log_file` rows and links the attachments with parent kind `validation_round_log` in one transaction with the existing `lifecycle.round.opened` audit and a `round_logs_opened` development event. Staging expiry uses the database wall clock after the attachment lock wait. The replay receipt commits in the same transaction. The `round_logs_opened` event records `{ roundId, roundSeq, fileCount }` and the [rollback visibility field](#history-and-sequence-allocation). The project history applies immutable Round visibility before paging or counting these events. One refused upload refuses the whole call and opens nothing. Existing Round rules apply unchanged (`projectId: project_not_open | open_round_exists | not_found`, immutable `sample_set`). Sending both `sampleSet` and `logUploads`, or neither, is `malformed`.
+`roundOpen.expectedRoundSeq` is an optional positive safe integer. For a numbered destination, send the `project.nextRoundSeq` shown when the user chooses the batch. The server compares it with the next sequence under the project row lock, before reading or consuming staged attachments. A mismatch returns `invalid` with `expectedRoundSeq: round_seq_changed`, opens no Round, and leaves staged attachments available. When omitted, the server allocates the next sequence as usual. A same-key replay with the original input still returns the saved receipt when authorized, even after the allocated sequence advances.
+
+With `logUploads` the dispatcher checks replay under the idempotency lock before the handler reads project or attachment rows. The server locks the visible project and checks its stage and optional sequence, locks the caller’s Workspace attachments by ascending UUID, and checks staging eligibility and batch totals from the stored metadata. It builds `sample_set` server-side (`fileRef` = `attachmentId#entryName`, `sha256` = entry `contentSha256`, `sourceOwner` = `platform-attachment`, order = name order of all entries across the uploads), writes the `round_log_file` rows and links the attachments with parent kind `validation_round_log` in one transaction with the existing `lifecycle.round.opened` audit and a `round_logs_opened` development event. Staging expiry uses the database wall clock after the attachment lock wait. The replay receipt commits in the same transaction. The `round_logs_opened` event records `{ roundId, roundSeq, fileCount }` and the [rollback visibility field](#history-and-sequence-allocation). The project history applies immutable Round visibility before paging or counting these events. One refused upload refuses the whole call and opens nothing. Existing Round rules apply unchanged (`projectId: project_not_open | open_round_exists | not_found`, immutable `sample_set`). Sending both `sampleSet` and `logUploads`, or neither, is `malformed`.
 
 `requestCreate` accepts an open Round with received logs. The claim contains the pinned sample list and manifest digest, and the lease holder reads the entries through the worker file route.
 
@@ -687,6 +689,7 @@ Field errors (strict; an unknown key is `unexpected_field`):
 
 | Path | Codes |
 | --- | --- |
+| `expectedRoundSeq` | `malformed`, `round_seq_changed` |
 | `logUploads.attachmentIds` | `required`, `too_many` (above 1000), `duplicate` |
 | `logUploads.attachmentIds.<i>` | `not_found` (unknown, other Workspace, archived, expired or missing stored manifest), `forbidden` (uploaded by another actor), `not_unlinked` (already linked to a parent), `wrong_profile` (intake other than `log-archive`), `too_large` (stored archive size over 32 MiB) |
 | `projectId` | `log_total_too_large` (the call would push the Round over 1 GiB compressed, 2 GiB inflated or 1,000 files in all entries) |

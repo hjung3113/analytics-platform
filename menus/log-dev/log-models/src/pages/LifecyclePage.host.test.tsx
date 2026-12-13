@@ -2088,11 +2088,11 @@ describe('workspace project lifetime and evidence', () => {
       if (q.endpoint === 'logLifecycle.roundWorkspace' && unknown) return ok({
         ...data, project: { ...data.project, openRound: { id: laterId, seq: 4 } }, rounds: [laterRound, ...data.rounds],
       });
-      return projected(q);
+      if (q.endpoint === 'logLifecycle.roundWorkspace') return ok({ ...data, project: { ...data.project, nextRoundSeq: 3 } });
     }, { uploadFile: async file => reply(file) });
     await waitFor(() => expect(roundSelector()).toBeVisible());
     pickFile(logs, 'synthetic.zip');
-    await waitFor(() => expect(t.sent[0]?.request.action).toBe('logLifecycle.roundOpen'));
+    await waitFor(() => expect(t.sent[0]?.request).toMatchObject({ action: 'logLifecycle.roundOpen', input: { expectedRoundSeq: 3 } }));
     unknown = true;
     await act(async () => t.sent[0]!.resolve({ ...saved, outcome: 'unknown', data: null, fieldErrors: [] }));
     await waitFor(() => expect(roundSelector()).toHaveTextContent('다음 로그 올리기'));
@@ -2297,7 +2297,7 @@ describe('workspace project lifetime and evidence', () => {
     await waitFor(() => expect(t.sent[0]?.request.action).toBe('logLifecycle.roundOpen'));
     await act(async () => t.sent[0]!.resolve({ ...saved, outcome: 'conflict', data: null, fieldErrors: [{ path: ['projectId'], code: 'open_round_exists' }] }));
     await waitFor(() => expect(button('선택한 파일 모두 지우기')).toBeTruthy());
-    expect(document.body.textContent).toContain('열린 차수를 닫은 뒤');
+    expect(document.body.textContent).toContain('이미 열린 차수가 있어 새 차수를 열 수 없습니다.');
     expect(document.body.textContent).not.toContain('차수를 열었습니다.');
     click(button('계속'));
     await waitFor(() => expect(t.sent[1]?.request.input).toEqual(t.sent[0]?.request.input));
@@ -2401,6 +2401,86 @@ describe('workspace project lifetime and evidence', () => {
     await waitFor(() => expect(t.sent[2]?.request).toMatchObject({ action: 'logLifecycle.roundOpen', input: { logUploads: { attachmentIds: [B] } } }));
     expect(uploadFile.mock.calls.filter(([file]) => file.name === 'kept.zip')).toHaveLength(1);
     await act(async () => respondOk(t.sent[2]!));
+  });
+
+  it('holds numbered logs when another user opens and closes their destination during inspection', async () => {
+    const competingRoundId = 'dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+    let inspected: (() => void) | undefined;
+    let competitorClosed = false;
+    const uploadFile = vi.fn(async (file: UploadFileInput) => reply(file));
+    const t = mount('&stage=logs', 0, 'project', q => {
+      if (q.endpoint === 'logLifecycle.roundWorkspace') return ok({
+        ...data, project: { ...data.project, nextRoundSeq: competitorClosed ? 5 : 4 },
+        rounds: competitorClosed ? [{ ...projectedRound, id: competingRoundId, seq: 4,
+          roundLogFiles: { roundId: competingRoundId, seq: 4, rows: [] } }, ...data.rounds] : data.rounds,
+      });
+      if (q.endpoint === 'logLifecycle.roundLogInspect') {
+        const result = ok({ rows: [{ attachmentId: B, ok: true }] });
+        return inspected ? result : new Promise(resolve => { inspected = () => resolve(result); });
+      }
+    }, { uploadFile });
+    await waitFor(() => expect(roundSelector()).toHaveTextContent('4차 로그 올리기'));
+    pickFile(logs, 'kept.zip');
+    await waitFor(() => expect(inspected).toBeDefined());
+    competitorClosed = true;
+    await act(async () => inspected?.());
+    await waitFor(() => expect(t.sent[0]?.request).toMatchObject({ action: 'logLifecycle.roundOpen',
+      input: { projectId: ID, expectedRoundSeq: 4, logUploads: { attachmentIds: [B] } } }));
+    await act(async () => t.sent[0]!.resolve({ ...saved, outcome: 'invalid', data: null,
+      fieldErrors: [{ path: ['expectedRoundSeq'], code: 'round_seq_changed' }] }));
+
+    await waitFor(() => expect(roundSelector()).toHaveTextContent('5차 로그 올리기'));
+    expect(button('계속')).toBeDisabled();
+    expect(container).toHaveTextContent('그사이 차수가 바뀌었습니다.');
+    expect(container).toHaveTextContent('로그를 올릴 차수를 다시 선택하세요.');
+    act(() => switchLanguage('en'));
+    expect(container).toHaveTextContent('The Round changed in the meantime.');
+    expect(container).toHaveTextContent('Choose the destination Round again.');
+    act(() => switchLanguage('ko'));
+    expect(t.sent).toHaveLength(1);
+    click(button('5차 선택'));
+    expect(t.sent).toHaveLength(1);
+    click(button('계속'));
+    await waitFor(() => expect(t.sent[1]?.request).toMatchObject({ action: 'logLifecycle.roundOpen',
+      input: { projectId: ID, expectedRoundSeq: 5, logUploads: { attachmentIds: [B] } } }));
+    expect(t.sent[1]?.request.idempotencyKey).not.toBe(t.sent[0]?.request.idempotencyKey);
+    expect(uploadFile).toHaveBeenCalledOnce();
+  });
+
+  it('keeps the batch on its chosen number when a workspace reread finishes during upload', async () => {
+    let finishArchive: (() => void) | undefined;
+    let fresh = false;
+    const t = mount('&stage=logs', 0, 'project', q => {
+      if (q.endpoint === 'logLifecycle.roundWorkspace') return ok({ ...data, project: { ...data.project, nextRoundSeq: fresh ? 5 : 4 } });
+      if (q.endpoint === 'logLifecycle.roundLogInspect') return ok({ rows: [{ attachmentId: B, ok: true }] });
+    }, { uploadFile: file => file.name.endsWith('.zip')
+      ? new Promise(resolve => { finishArchive = () => resolve(reply(file)); })
+      : Promise.resolve(reply(file)) });
+    await waitFor(() => expect(roundSelector()).toHaveTextContent('4차 로그 올리기'));
+    pickFile(logs, 'kept.zip');
+    await waitFor(() => expect(finishArchive).toBeDefined());
+    pickFile(materials, 'refresh.pdf');
+    await waitFor(() => expect(t.sent[0]?.request.action).toBe('logLifecycle.projectMaterialAttach'));
+    fresh = true;
+    await act(async () => respondOk(t.sent[0]!));
+    await waitFor(() => expect(roundSelector()).toHaveTextContent('5차 로그 올리기'));
+    await act(async () => finishArchive?.());
+    await waitFor(() => expect(t.sent[1]?.request).toMatchObject({ action: 'logLifecycle.roundOpen', input: { expectedRoundSeq: 4 } }));
+  });
+
+  it('explains why a hidden open Round blocks upload without naming it', async () => {
+    const t = mount('&stage=logs', 0, 'project', q => {
+      if (q.endpoint === 'logLifecycle.roundLogInspect') return ok({ rows: [{ attachmentId: B, ok: true }] });
+      return projected(q);
+    }, { uploadFile: async file => reply(file) });
+    await waitFor(() => expect(roundSelector()).toBeVisible());
+    pickFile(logs, 'kept.zip');
+    await waitFor(() => expect(t.sent[0]?.request.action).toBe('logLifecycle.roundOpen'));
+    await act(async () => t.sent[0]!.resolve({ ...saved, outcome: 'invalid', data: null,
+      fieldErrors: [{ path: ['projectId'], code: 'open_round_exists' }] }));
+    await waitFor(() => expect(container).toHaveTextContent('이미 열린 차수가 있어 새 차수를 열 수 없습니다.'));
+    act(() => switchLanguage('en'));
+    expect(container).toHaveTextContent('A Round is already open, so a new Round cannot open.');
   });
 
   it.each(['Round details', 'inline history', 'kickoff shortcut'] as const)(
@@ -2741,10 +2821,11 @@ const historyRound: RoundWorkspace['rounds'][number] = {
   latestOpinions: [], vfSnapshot: null, failureCount: 0, ruleChanges: null,
 };
 const historicalRound = { ...historyRound, id: B, seq: 2, status: 'closed', roundLogFiles: { roundId: B, seq: 2, rows: [] } };
+const twoRoundWorkspace: RoundWorkspace = {
+  project: { ...project, softwareLabel: null }, materials: { rows: [] }, rounds: [historyRound, historicalRound],
+};
 const twoRoundRead = (q: MenuQuery<Record<string, unknown>>) => {
-  if (q.endpoint === 'logLifecycle.roundWorkspace') return ok({
-    project: { ...project, softwareLabel: null }, materials: { rows: [] }, rounds: [historyRound, historicalRound],
-  } satisfies RoundWorkspace);
+  if (q.endpoint === 'logLifecycle.roundWorkspace') return ok(twoRoundWorkspace);
   if (q.endpoint === 'logLifecycle.roundDetail' && q.params.roundId === B) return ok({ ...round, ...historicalRound });
   return undefined;
 };
@@ -2846,12 +2927,13 @@ async function openWorkspaceGate() {
 it('restores a Gate to its Round through Back and Forward and writes to that Round', async () => {
   const t = mount('&view=verify', 1, 'project', twoRoundRead);
   await openWorkspaceGate();
+  typeWorkspaceGateDraft();
   selectWorkspaceRound('2차 종료');
   await waitFor(() => expect(roundSelector()).toHaveTextContent('2차 종료'));
   expect(workspaceGateReason()).toBeNull();
   expect(query().has('view')).toBe(false);
   await traverse('back');
-  await waitFor(() => expect(workspaceGateReason()).not.toBeNull());
+  await waitFor(() => expect(workspaceGateReason()).toHaveValue(''));
   expect(roundSelector()).toHaveTextContent('3차 열림');
   expect(query().get('round')).toBe(ID);
   await traverse('forward');
@@ -2890,20 +2972,32 @@ it('closes a typed workspace Gate on permission loss and restores an empty Gate'
   expect(t.sent).toHaveLength(0);
 });
 
-async function refreshWithGateDraft(nextRounds: RoundWorkspace['rounds']) {
+async function attachGateRefreshMaterial(t: ReturnType<typeof mount>, fileName: string) {
+  const actionIndex = t.sent.length;
+  const picker = element('input[accept*=".pdf"]');
+  fireEvent.change(picker, { target: { files: [new File(['synthetic'], fileName, { type: 'application/pdf' })] } });
+  await waitFor(() => expect(t.sent[actionIndex]?.request.action).toBe('logLifecycle.projectMaterialAttach'));
+  await act(async () => t.sent[actionIndex]!.resolve({
+    outcome: 'ok', data: {}, fieldErrors: [], version: null, replayed: false, correlationId: 'synthetic-attach',
+  }));
+}
+
+async function refreshWithGateDraft(nextRounds: RoundWorkspace['rounds'], gateAvailability = () => round.gateAvailability) {
   let refreshed = false;
   const t = mount('&view=verify', 1, 'project', q => {
     if (refreshed && q.endpoint === 'logLifecycle.roundWorkspace') {
       const openRound = nextRounds.find(item => item.status === 'open') ?? null;
+      const { reasons, decisions } = gateAvailability();
+      const gateSummary = { reasons, allowed: Object.values(decisions).some(decision => decision.allowed) };
       return ok({
-        project: { ...project, softwareLabel: null, openRound },
+        project: { ...project, softwareLabel: null, openRound, gateAvailability: openRound ? gateSummary : null },
         materials: { rows: [] },
         rounds: nextRounds,
       } satisfies RoundWorkspace);
     }
     if (refreshed && q.endpoint === 'logLifecycle.roundDetail') {
       const updated = nextRounds.find(item => item.id === q.params.roundId);
-      if (updated) return ok({ ...round, ...updated });
+      if (updated) return ok({ ...round, ...updated, gateAvailability: gateAvailability() });
     }
     return twoRoundRead(q);
   }, {
@@ -2917,15 +3011,26 @@ async function refreshWithGateDraft(nextRounds: RoundWorkspace['rounds']) {
   expect(query().get('round')).toBe(ID);
 
   // A material attach invalidates the workspace read within the mounted session.
-  const picker = element('input[accept*=".pdf"]');
-  fireEvent.change(picker, { target: { files: [new File(['synthetic'], 'synthetic.pdf', { type: 'application/pdf' })] } });
-  await waitFor(() => expect(t.sent[0]?.request.action).toBe('logLifecycle.projectMaterialAttach'));
   refreshed = true;
-  await act(async () => t.sent[0]!.resolve({
-    outcome: 'ok', data: {}, fieldErrors: [], version: null, replayed: false, correlationId: 'synthetic-attach',
-  }));
+  await attachGateRefreshMaterial(t, 'synthetic.pdf');
   return t;
 }
+
+it('discards a Gate draft when a fresh server read withdraws write permission', async () => {
+  let denied = true;
+  const t = await refreshWithGateDraft([historyRound, historicalRound], () => denied ? {
+    ...round.gateAvailability, reasons: ['permission_denied'],
+    decisions: { approved: { allowed: false, reasons: ['permission_denied'] }, rejected: { allowed: false, reasons: ['permission_denied'] },
+      exception: { allowed: false, reasons: ['permission_denied'] } },
+  } : round.gateAvailability);
+  await waitFor(() => {
+    expect(within(container).getByRole('heading', { name: '3차 Gate' })).toBeVisible();
+    expect(workspaceGateReason()).toBeNull();
+  });
+  denied = false;
+  await attachGateRefreshMaterial(t, 'restore.pdf');
+  await waitFor(() => expect(workspaceGateReason()).toHaveValue(''));
+});
 
 it('closes a typed workspace Gate when its pinned Round closes', async () => {
   const t = await refreshWithGateDraft([{ ...historyRound, status: 'closed' }, historicalRound]);
@@ -2992,6 +3097,55 @@ it('warns for malformed Round syntax and clears dependent keys in the same recov
   expect(workspaceGateReason()).toBeNull();
 });
 
+function closedRoundsRead(...rounds: RoundWorkspace['rounds']) {
+  return (q: MenuQuery<Record<string, unknown>>) => q.endpoint === 'logLifecycle.roundWorkspace' ? ok({
+    project: { ...project, softwareLabel: null, openRound: null, nextRoundSeq: 7 },
+    materials: { rows: [] }, rounds,
+  } satisfies RoundWorkspace) : undefined;
+}
+
+it.each(['direct load', 'Back', 'malformed reset'])('recovers a concrete Logs address to readable files on %s', async arrival => {
+  let roundVisible = arrival === 'Back';
+  const address = arrival === 'malformed reset' ? 'malformed' : ID;
+  const t = mount(`&round=${address}&stage=logs`, 0, 'project', q => {
+    if (q.endpoint === 'logLifecycle.roundLogInspect') return ok({ rows: [{ attachmentId: ID, ok: true }] });
+    return closedRoundsRead(...(roundVisible ? [{ ...historyRound, status: 'closed' }] : []), historicalRound)(q);
+  }, { uploadFile: async file => ({
+    outcome: 'ok', data: { id: ID, name: file.name, size: file.file.size, mimeType: 'application/zip' },
+    fieldErrors: [], version: null, replayed: false, correlationId: 'log-upload',
+  }) });
+  if (arrival === 'Back') {
+    await waitFor(() => expect(roundSelector()).toHaveTextContent('3차 종료'));
+    selectWorkspaceRound('7차 로그 올리기');
+    const picker = element('input[accept=".gz,.zip"]');
+    fireEvent.change(picker, { target: { files: [new File(['synthetic'], 'held.zip', { type: 'application/zip' })] } });
+    await waitFor(() => expect(t.sent[0]?.request.action).toBe('logLifecycle.roundOpen'));
+    roundVisible = false;
+    await act(async () => t.sent[0]!.resolve({
+      outcome: 'unknown', data: null, fieldErrors: [], version: null, replayed: false, correlationId: 'held-upload',
+    }));
+    await waitFor(() => expect(button('계속')).toBeEnabled());
+    await traverse('back');
+  } else if (arrival === 'malformed reset') {
+    await waitFor(() => expect(button('초기화')).toBeEnabled());
+    click(button('초기화'));
+  }
+  await waitFor(() => expect(within(container).getByRole('heading', { name: '2차 로그' })).toBeVisible());
+  expect(button('로그')).toHaveAttribute('aria-pressed', 'true');
+  expect(roundSelector()).toHaveTextContent('2차 종료');
+  expect(query().get('round')).toBe(B);
+  expect(within(container).queryByRole('heading', { name: '7차 로그 올리기' })).toBeNull();
+  expect(within(container).queryByRole('button', { name: '계속' })).toBeNull();
+});
+
+it('keeps a missing round Logs address read-only until the user chooses upload', async () => {
+  mount(`&round=${ID}&stage=logs`, 0, 'project', closedRoundsRead());
+  await waitFor(() => expect(within(container).getByRole('alert')).toHaveTextContent('주소의 차수를 찾을 수 없습니다.'));
+  expect(within(container).queryByRole('heading', { name: '7차 로그 올리기' })).toBeNull();
+  selectWorkspaceRound('7차 로그 올리기');
+  expect(within(container).getByRole('heading', { name: '7차 로그 올리기' })).toBeVisible();
+});
+
 it.each(['rule', 'defect'])('replaces the workspace Gate with the selected %s and restores it on Back', async kind => {
   function expectDetail() {
     expect(workspaceGateReason()).toBeNull();
@@ -3015,6 +3169,7 @@ it.each(['rule', 'defect'])('replaces the workspace Gate with the selected %s an
       : q.endpoint.startsWith('logLifecycle.validationIssue') ? ok({ rows: [] }) : undefined;
     mount('&view=verify', 1, 'project', gateRead);
     await openWorkspaceGate();
+    typeWorkspaceGateDraft();
     if (kind === 'rule') {
       const ruleLink = () => button(/^R-002/, element('[aria-label="서버 결정 근거"]'));
       await waitFor(() => expect(ruleLink()).toBeTruthy());
@@ -3026,7 +3181,7 @@ it.each(['rule', 'defect'])('replaces the workspace Gate with the selected %s an
     await waitFor(expectDetail);
 
     await traverse('back');
-    await waitFor(() => expect(workspaceGateReason()).not.toBeNull());
+    await waitFor(() => expect(workspaceGateReason()).toHaveValue(gateDraftReason));
     expect(query().get('view')).toBe('gate');
     expect(query().has('rule')).toBe(false);
     expect(query().has('issue')).toBe(false);
@@ -3074,6 +3229,30 @@ it('keeps the results view when the workspace Gate closes', async () => {
   expect(workspaceRoundTab('결과·결함').getAttribute('aria-selected')).toBe('true');
   await traverse('back');
   await waitFor(() => expect(workspaceGateReason()).not.toBeNull());
+});
+
+it('keeps the pending Gate decision across results and retries the original request after a reread', async () => {
+  const t = mount('&view=verify', 1, 'project', twoRoundRead);
+  await openWorkspaceGate();
+  click(element('[role="radio"][value="rejected"]'));
+  typeWorkspaceGateDraft();
+  click(button('Gate 결정 기록'));
+  click(button('기록', element('[role="alertdialog"]')));
+  await waitFor(() => expect(t.sent[0]?.request).toMatchObject({
+    action: 'logLifecycle.gateDecide', input: { roundId: ID, decision: 'rejected', reason: gateDraftReason },
+  }));
+  click(button('결과·결함'));
+  await waitFor(() => expect(workspaceGateReason()).toBeNull());
+  await act(async () => t.sent[0]!.resolve({
+    outcome: 'unknown', data: null, fieldErrors: [], version: null, replayed: false, correlationId: 'gate-unknown',
+  }));
+  await traverse('back');
+  const retry = () => within(container).getByRole('button', { name: '같은 요청 다시 확인' });
+  await waitFor(() => expect(retry()).toBeEnabled());
+  expect(workspaceGateReason()).toHaveValue(gateDraftReason);
+  click(retry());
+  await waitFor(() => expect(t.sent).toHaveLength(2));
+  expect(t.sent[1]?.request).toMatchObject({ input: t.sent[0]!.request.input, idempotencyKey: t.sent[0]!.request.idempotencyKey });
 });
 
 it('shows the selected rule at a workspace Gate address without Gate permission', async () => {
@@ -3152,4 +3331,52 @@ it('confirms the open Round independently of selecting the next upload', async (
   expect(within(container).getByRole('heading', { name: '7차 로그 올리기' })).toBeVisible();
   expect(query().has('round')).toBe(false);
   expect(t.sent).toHaveLength(1);
+});
+
+it.each(['unknown', 'conflict'] as const)('suspends close during a reread and keeps the %s response', async outcome => {
+  let resolveWorkspace!: (response: ApiResponse<never>) => void;
+  let resolveDetail!: (response: ApiResponse<never>) => void;
+  const workspaceRead = new Promise<ApiResponse<never>>(resolve => { resolveWorkspace = resolve; });
+  const detailRead = new Promise<ApiResponse<never>>(resolve => { resolveDetail = resolve; });
+  let rereading = false;
+  const t = mount('&stage=send', 0, 'project', q => {
+    if (rereading && q.endpoint === 'logLifecycle.roundWorkspace') return workspaceRead;
+    if (rereading && q.endpoint === 'logLifecycle.roundDetail') return detailRead;
+    return twoRoundRead(q);
+  });
+  const dialog = () => within(document.body).getByRole('dialog');
+  const confirm = () => within(dialog()).getByRole('button', { name: '차수 종료' });
+  await waitFor(() => expect(button('차수 종료')).toBeEnabled());
+  click(button('차수 종료'));
+  await waitFor(() => expect(confirm()).toBeEnabled());
+  click(confirm());
+  await waitFor(() => expect(t.sent[0]?.request).toMatchObject({ action: 'logLifecycle.roundClose', input: { id: ID }, expectedVersion: '1' }));
+  rereading = true;
+  await act(async () => t.sent[0]!.resolve({
+    outcome, data: null, fieldErrors: [], version: null, replayed: false, correlationId: 'close-reread',
+  }));
+  const feedback = () => within(dialog()).getByRole('alert');
+  const retry = () => within(dialog()).getByRole('button', { name: '같은 요청 다시 확인' });
+  await waitFor(() => expect(feedback()).toBeVisible());
+  expect(confirm()).toBeDisabled();
+  expect(within(dialog()).getByRole('button', { name: '닫기' })).toBeDisabled();
+  if (outcome === 'unknown') expect(retry()).toBeDisabled();
+  expect(t.sent).toHaveLength(1);
+  await act(async () => resolveWorkspace(ok(twoRoundWorkspace)));
+  await waitFor(() => expect(roundSelector()).toHaveTextContent('3차 열림'));
+  expect(confirm()).toBeDisabled();
+  if (outcome === 'unknown') expect(retry()).toBeDisabled();
+  await act(async () => resolveDetail(ok({ ...round, version: outcome === 'conflict' ? '2' : '1' })));
+  if (outcome === 'unknown') {
+    await waitFor(() => expect(retry()).toBeEnabled());
+    click(retry());
+    await waitFor(() => expect(t.sent[1]?.request).toMatchObject({
+      input: t.sent[0]!.request.input, idempotencyKey: t.sent[0]!.request.idempotencyKey, expectedVersion: '1',
+    }));
+  } else {
+    await waitFor(() => expect(confirm()).toBeEnabled());
+    expect(feedback()).toHaveTextContent('다른 변경이 먼저 저장되었습니다.');
+    click(confirm());
+    await waitFor(() => expect(t.sent[1]?.request).toMatchObject({ input: { id: ID }, expectedVersion: '2' }));
+  }
 });

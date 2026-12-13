@@ -6,6 +6,7 @@ import { useLifecycleNavigate } from './host';
 import { pageMove, usePageValue } from './usePageValue';
 import { Pager, ReadView, Section, writeFailure } from './presentation';
 import { LifecycleForm } from './forms';
+import { gatePermissionWithdrawn } from './GatePanel';
 import { RoundFrame } from './RoundScreen';
 import { RequestRegister } from './RequestsScreen';
 import { projectText, sharedText, workspaceText } from './messages';
@@ -33,9 +34,10 @@ type WorkspaceSlots = {
   resultSend?: WorkspaceSendSlots;
 };
 type ProjectProps = ScreenProps & { projectId: string; canReview?: boolean };
+type WorkspaceProps = ProjectProps & { files?: WorkspaceSlots; recoverLogsAddress?: () => void };
 type Form = { name: 'projectSetStage' | 'projectUpdate' | 'projectReopen'; initial: Params; label: HostText };
 
-export function ProjectScreen(props: ProjectProps & { roundId?: string; files?: WorkspaceSlots }) {
+export function ProjectScreen(props: WorkspaceProps & { roundId?: string }) {
   if (props.roundId) return <ProjectRound key={props.roundId} {...props} roundId={props.roundId} />;
   return <ProjectWorkspace {...props} />;
 }
@@ -44,7 +46,7 @@ function ProjectRound(props: ProjectProps & { roundId: string }) {
   return <RoundFrame {...props} projectQuery={projectQuery} />;
 }
 
-function ProjectWorkspace(props: ProjectProps & { files?: WorkspaceSlots }) {
+function ProjectWorkspace(props: WorkspaceProps) {
   const { tx } = useHostText();
   const { api, ui, projectId, files } = props;
   const query = api.useRead<RoundWorkspace>('roundWorkspace', { projectId });
@@ -121,8 +123,8 @@ function ProjectWorkspace(props: ProjectProps & { files?: WorkspaceSlots }) {
   });
 }
 
-function WorkspaceBody({ data, visible, files, kickoffAction, onKickoffStart, onKickoffComplete, onRefresh, ...props }: ProjectProps & {
-  data: RoundWorkspace | null; visible: boolean; files?: WorkspaceSlots;
+function WorkspaceBody({ data, visible, files, recoverLogsAddress, kickoffAction, onKickoffStart, onKickoffComplete, onRefresh, ...props }: WorkspaceProps & {
+  data: RoundWorkspace | null; visible: boolean;
   kickoffAction: ReturnType<ProjectProps['api']['useAction']>;
   onKickoffStart(button: HTMLButtonElement): () => void;
   onKickoffComplete(fromVersion: string): void;
@@ -149,9 +151,10 @@ function WorkspaceBody({ data, visible, files, kickoffAction, onKickoffStart, on
   const { open, selected } = stages ?? {};
   const [stageValue, setStageValue] = usePageValue(props, 'stage', '', []);
   const [recoveringLogs, setRecoveringLogs] = useState(false);
-  const [roundAddressWarning, setRoundAddressWarning] = useState(false);
+  const [roundAddressWarning, setRoundAddressWarning] = useState<{ round: string | undefined; stage: string } | null>(null);
   const hasRoundAddress = Object.keys(workspaceRoundPanelAddress).some(key => props.state?.[key] !== undefined);
   const unavailableRound = addressRound !== undefined && (!selection || selected?.id !== selection);
+  const recoverLogs = !resolvingReceipt && (!!recoverLogsAddress || (unavailableRound && stageValue === 'logs'));
   const discardRoundAddress = resolvingReceipt || unavailableRound || !selected;
   // Ignore orphaned keys in the same render that resolves the fallback Round.
   const roundState = discardRoundAddress && props.state
@@ -166,11 +169,18 @@ function WorkspaceBody({ data, visible, files, kickoffAction, onKickoffStart, on
       setState?.({ ...workspaceRoundPanelAddress, round: selected?.id === receiptRoundId ? receiptRoundId : undefined, stage: undefined });
       return;
     }
-    if (unavailableRound) setRoundAddressWarning(true);
-    else if (addressRound) setRoundAddressWarning(false);
-    if (unavailableRound || (!selected && hasRoundAddress)) setState?.({ ...workspaceRoundPanelAddress, round: undefined }, { replace: true });
+    if (recoverLogs) {
+      const round = selected?.id;
+      const stage = round ? 'logs' : 'validate';
+      setRoundAddressWarning({ round, stage });
+      setState?.({ ...workspaceRoundPanelAddress, round, stage }, { replace: true });
+      recoverLogsAddress?.();
+    } else if (unavailableRound) {
+      setRoundAddressWarning({ round: undefined, stage: stageValue });
+      setState?.({ ...workspaceRoundPanelAddress, round: undefined }, { replace: true });
+    } else if (!selected && hasRoundAddress) setState?.({ ...workspaceRoundPanelAddress, round: undefined }, { replace: true });
     else if (addressRound === undefined && hasRoundAddress && selected) setState?.({ round: selected.id }, { replace: true });
-  }, [data, receiptRoundId, addressRound, unavailableRound, hasRoundAddress, selected, setStageValue, setState]);
+  }, [data, receiptRoundId, addressRound, unavailableRound, hasRoundAddress, selected, setStageValue, setState, stageValue, recoverLogs, recoverLogsAddress]);
   function selectOpenedRound(roundId: string | undefined) {
     if (roundId === undefined) {
       setLocalRound(undefined);
@@ -188,10 +198,10 @@ function WorkspaceBody({ data, visible, files, kickoffAction, onKickoffStart, on
     else if (isWorkspaceStage(stageValue)) selectedStage = stageValue;
     else if (view) selectedStage = view === 'vf-review' || view === 'verify' ? 'review' : 'validate';
   }
-  const roundMode = selectedStage === 'gate' || selectedStage === 'review' ? selectedStage : 'validate';
+  const roundMode = selectedStage === 'send' || selectedStage === 'logs' ? undefined : selectedStage;
   const setRoundState: ScreenProps['setState'] = props.setState && ((patch, options) => {
     // Navigation from an inferred step pins its owner in the same history entry.
-    const stage = roundMode === 'gate' ? 'review' : roundMode;
+    const stage = roundMode === 'gate' ? 'review' : roundMode ?? 'validate';
     props.setState?.({ ...patch, round: selected?.id, ...(Object.hasOwn(patch, 'view') ? { stage } : {}) }, options);
   });
   const formatCount = files?.formatCount ?? ((value: number) => new Intl.NumberFormat(lang).format(value));
@@ -204,13 +214,13 @@ function WorkspaceBody({ data, visible, files, kickoffAction, onKickoffStart, on
   const materialsOpen = materialsDisclosure.open;
   const panelProject = panelWorkspace?.project;
   const uploadTarget = !!panelProject && !panelProject.openRound && !isClosedProjectStage(panelProject.stage);
-  const showUpload = !addressRound && !resolvingReceipt && selectedStage === 'logs' && (uploadTarget || recoveringLogs);
+  const showUpload = !addressRound && !recoverLogs && !resolvingReceipt && selectedStage === 'logs' && (uploadTarget || recoveringLogs);
   const lastRound = panelWorkspace?.rounds[0];
   const nextSeq = props.canRound ? panelProject?.nextRoundSeq : undefined;
   const uploadLabel = tx(nextSeq != null && uploadTarget ? workspaceText.nextUpload(nextSeq) : workspaceText.unnumberedUpload);
 
   function move(stage: WorkspaceStage, target: string | undefined, apply: () => void = () => {}) {
-    setRoundAddressWarning(false);
+    setRoundAddressWarning(null);
     const view = stage === 'gate' && target ? 'gate' : undefined;
     pageMove(props, { ...workspaceRoundPanelAddress, stage: view ? undefined : stage, view, round: target }, apply, () => {
       setLocalRound(target);
@@ -264,9 +274,11 @@ function WorkspaceBody({ data, visible, files, kickoffAction, onKickoffStart, on
   const [closingRound, setClosingRound] = useState<string | null>(null);
   const closeOpener = useRef<HTMLButtonElement>(null);
   const requestAllowed = !!selected && selected.status === 'open' && props.canRound && (selectedStage === 'validate' || selectedStage === 'logs');
-  const closeAllowed = !!selected && selected.status === 'open' && props.canRound && showSend;
+  const closeAllowed = selected?.status === 'open' && props.canRound && selectedStage === 'send';
+  const canWriteGate = rights.canGate && selected?.status === 'open' &&
+    (open?.id !== selected.id || !gatePermissionWithdrawn(panelWorkspace?.project.gateAvailability?.reasons));
   if (requestRound && (!requestAllowed || selected?.id !== requestRound)) setRequestRound(null);
-  if (closingRound && (selectedStage !== 'send' || !props.canRound || selected?.id !== closingRound || selected.status !== 'open')) setClosingRound(null);
+  if (closingRound && (!closeAllowed || selected.id !== closingRound || !visible)) setClosingRound(null);
   const kickoff = workspace && project?.stage === 'registered' && (!project.openRound || open?.id === selected?.id && !!open)
     ? <WorkspaceKickoff workspace={workspace} allowed={props.canProject} canGate={rights.canGate} pending={kickoffAction.pending}
       error={kickoffError} onStart={startKickoff} onRetry={retryKickoff}
@@ -287,7 +299,8 @@ function WorkspaceBody({ data, visible, files, kickoffAction, onKickoffStart, on
   const filesLink = selected && <Button variant="link" size="toolbar" onClick={() => openRoundDetails(selected.id)}>{tx(projectText.roundResults)}</Button>;
   const filesTitle = selected ? roundLabel(workspaceText.logs) : tx(projectText.receivedLogs);
   return <div className="grid min-w-0 gap-3">
-    {workspace && roundAddressWarning && <p role="alert" className="text-xs text-text-secondary">{tx(workspaceText.roundAddressUnavailable)}</p>}
+    {workspace && roundAddressWarning?.round === addressRound && roundAddressWarning?.stage === stageValue &&
+      <p role="alert" className="text-xs text-text-secondary">{tx(workspaceText.roundAddressUnavailable)}</p>}
     <section hidden={!workspace} className={`sticky top-0 z-10 ${sectionClass}`}>
       <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
         {project && <div data-testid="workspace-summary" className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1 text-sm">
@@ -321,15 +334,17 @@ function WorkspaceBody({ data, visible, files, kickoffAction, onKickoffStart, on
       {tx(workspaceText.pastRound(selected.seq))}
       {open && <Button type="button" variant="link" size="toolbar" onClick={() => chooseRound(open.id)}>{tx(workspaceText.returnToRound(open.seq))}</Button>}
     </p>}
-    {panelWorkspace && (selectedStage === 'validate' || selectedStage === 'review' || selectedStage === 'gate') &&
-      <section hidden={!workspace} className={sectionClass}>
-        <h2 className="text-sm font-semibold">{roundLabel(workspaceText[selectedStage])}</h2>
-        {project?.openRound && kickoff}
-        {actionHere}
-        {!selected && <p className="text-sm text-text-secondary">{tx(workspaceText.noRoundOpenHint)}</p>}
-        {selected && <RoundFrame key={`${selected.id}:${selected.status}:${roundMode}:${roundMode === 'gate' && rights.canGate}`} {...props}
+    {panelWorkspace && (selected || roundMode) &&
+      <section hidden={!workspace || !roundMode} className={sectionClass}>
+        {roundMode && <>
+          <h2 className="text-sm font-semibold">{roundLabel(workspaceText[roundMode])}</h2>
+          {project?.openRound && kickoff}
+          {actionHere}
+          {!selected && <p className="text-sm text-text-secondary">{tx(workspaceText.noRoundOpenHint)}</p>}
+        </>}
+        {selected && <RoundFrame key={selected.id} {...props}
           {...(roundState ? { state: roundMode === 'review' && view === 'gate' ? { ...roundState, view: 'verify' } : roundState } : {})} {...(setRoundState ? { setState: setRoundState } : {})}
-          canRound={rights.canRound && selected.status === 'open'} canGate={rights.canGate && selected.status === 'open'} canContribute={props.canContribute === true && selected.status === 'open'}
+          canRound={rights.canRound && selected.status === 'open'} canGate={canWriteGate} canContribute={props.canContribute === true && selected.status === 'open'}
           canLink={props.canLink === true && selected.status === 'open'} roundId={selected.id}
           projectQuery={{ status: 'done', data: panelWorkspace.project, retry: () => undefined }}
           workspaceRound={{ mode: roundMode, round: selected, formatCount, suspended: !workspace, previewEvidence: files?.previewEvidence }}
@@ -344,9 +359,10 @@ function WorkspaceBody({ data, visible, files, kickoffAction, onKickoffStart, on
         {selected ? <WorkspaceSendPanel key={`${selected.id}:${props.canRound}`} api={props.api} round={selected} project={panelWorkspace.project} suspended={!showSend}
           canRound={props.canRound} slots={files?.resultSend} formatCount={formatCount} />
           : <p className="text-sm text-text-secondary">{tx(workspaceText.noRoundOpenHint)}</p>}
-        {closeAllowed && <Button type="button" ref={closeOpener} variant="outline" size="toolbar" className="justify-self-start"
+        {showSend && closeAllowed && <Button type="button" ref={closeOpener} variant="outline" size="toolbar" className="justify-self-start"
           onClick={() => move('send', selected.id, () => setClosingRound(selected.id))}>{tx(workspaceText.closeRound)}</Button>}
-        {workspace && closingRound && <WorkspaceRoundClose {...props} roundId={closingRound} returnFocus={closeOpener} onClose={() => setClosingRound(null)} />}
+        {closingRound && closeAllowed && selected.id === closingRound && visible &&
+          <WorkspaceRoundClose {...props} roundId={closingRound} suspended={!workspace} returnFocus={closeOpener} onClose={() => setClosingRound(null)} />}
       </section>}
     {panelWorkspace && <section hidden={!showLogs} aria-label={tx(projectText.receivedLogs)} className={sectionClass}>
       {showLogs && <div className="flex flex-wrap items-center justify-between gap-2">
@@ -365,8 +381,8 @@ function WorkspaceBody({ data, visible, files, kickoffAction, onKickoffStart, on
   </div>;
 }
 
-function WorkspaceRoundClose({ roundId, returnFocus, onClose, ...props }: ProjectProps & {
-  roundId: string; returnFocus: React.RefObject<HTMLButtonElement | null>; onClose(): void;
+function WorkspaceRoundClose({ roundId, suspended, returnFocus, onClose, ...props }: ProjectProps & {
+  roundId: string; suspended: boolean; returnFocus: React.RefObject<HTMLButtonElement | null>; onClose(): void;
 }) {
   const { tx } = useHostText();
   const query = props.api.useRead<RoundDetail>('roundDetail', { roundId });
@@ -374,7 +390,7 @@ function WorkspaceRoundClose({ roundId, returnFocus, onClose, ...props }: Projec
   const round = query.status === 'done' ? query.data : null;
   if (round?.id === roundId && round.projectId === props.projectId && round.status === 'open') {
     return <LifecycleForm {...props} name="roundClose" title={title} initial={{ id: round.id }} version={round.version}
-      returnFocusRef={returnFocus} onClose={onClose} />;
+      suspended={suspended || query.refreshing === true} returnFocusRef={returnFocus} onClose={onClose} />;
   }
   return props.ui.drawer({ title, returnFocusRef: returnFocus, requestClose: onClose,
     body: <ReadView query={query}>{() => <p role="status">{tx(workspaceText.noRound)}</p>}</ReadView> });

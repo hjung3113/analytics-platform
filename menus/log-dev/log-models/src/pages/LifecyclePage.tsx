@@ -174,7 +174,11 @@ export default function LifecyclePage({ params = {} }: PageProps) {
     RuleSetLink: ({ ruleSetKey, children }) => { let href: string | null = null; try { href = linkTo('log-rules', { page: { ruleSetKey } }); } catch { href = null; } return href ? <PlatformLink className="min-w-0 truncate text-accent-primary hover:underline" href={href}>{children}</PlatformLink> : children; } }), [page, user.id, sessionGeneration, can, pageParam, setPage, linkTo]);
   const projectId = params.projectId?.toLowerCase();
   const roundId = params.roundId;
+  const [resetLogsFor, setResetLogsFor] = useState<string>();
+  const clearLogsReset = useCallback(() => setResetLogsFor(undefined), []);
   const isWorkspace = !!projectId && !roundId;
+  const logsResetKey = `${sessionGeneration}:${projectId}`;
+  const recoveringLogsAddress = resetLogsFor === logsResetKey && pageParam('stage') === 'validate' && !pageParam('round');
   const selection = pageParam('request');
   const register = pageParam('register');
   const keys = usePageKeyRules([
@@ -205,13 +209,16 @@ export default function LifecyclePage({ params = {} }: PageProps) {
   ]);
   function recoverPageKeys() {
     if (!keys.badKeys.includes('round')) return keys.recover();
-    props.setState?.({ ...workspaceRoundPanelAddress, ...Object.fromEntries(keys.badKeys.map(key => [key, undefined])) });
+    const recoverLogs = isWorkspace && pageParam('stage') === 'logs';
+    if (recoverLogs) setResetLogsFor(logsResetKey);
+    props.setState?.({ ...workspaceRoundPanelAddress, ...Object.fromEntries(keys.badKeys.map(key => [key, undefined])),
+      ...(recoverLogs ? { stage: 'validate' } : {}) });
   }
   const searchPeople = platform.searchPeople;
   const ownerCandidates = user.name.trim() && user.name !== user.id ? [{ userId: user.id, displayName: user.name, affiliation: '' }] : [];
   const invalid = (projectId && !isUuid(projectId)) || (roundId && !isUuid(roundId)) || (selection && !isUuid(selection));
   return <MenuQueryHost navigate={navigateScreen} time={time} lang={lang} ids={lifecycleIds}><ReplacedScreen.Provider value={replaced}><div key={sessionGeneration} className="contents"><IssueCommentScope key={`${platform.global.scopeId}:${scopeValidation}`}><PeopleNamesScope>
-    {keys.invalid ? ui.page({ title: tx(platform.route?.menu.label ?? lifecycleMessages.pageFallback), children: <PageKeyWarning sentences={keys.sentences} onRecover={recoverPageKeys} /> }) : invalid ? ui.page({ title: tx(lifecycleMessages.pageFallback), children: <p role="alert" className="text-sm">{tx(lifecycleMessages.invalidId)}</p> }) : projectId ? <ProjectScreen key={projectId} {...props} projectId={projectId} canReview={can(ITEM_DECIDE)} {...(roundId ? { roundId } : { files: {
+    {keys.invalid ? ui.page({ title: tx(platform.route?.menu.label ?? lifecycleMessages.pageFallback), children: <PageKeyWarning sentences={keys.sentences} onRecover={recoverPageKeys} /> }) : invalid ? ui.page({ title: tx(lifecycleMessages.pageFallback), children: <p role="alert" className="text-sm">{tx(lifecycleMessages.invalidId)}</p> }) : projectId ? <ProjectScreen key={projectId} {...props} projectId={projectId} canReview={can(ITEM_DECIDE)} {...(recoveringLogsAddress ? { recoverLogsAddress: clearLogsReset } : {})} {...(roundId ? { roundId } : { files: {
       materials: (id, rows) => <WorkspaceMaterials projectId={id} rows={rows} />,
       materialUpload: id => <WorkspaceMaterialUpload key={String(props.canRound)} projectId={id} />,
       logUpload: (id, project, recovery) => <WorkspaceLogUpload key={String(props.canRound)} projectId={id} project={project} {...recovery} />,

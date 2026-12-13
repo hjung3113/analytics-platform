@@ -1193,6 +1193,14 @@ it('uses the English registration start reason when registering without logs in 
   expect(actions[0]?.input).toMatchObject({ kickoff: { reason: 'Registration start' } });
 });
 
+it('disables the Logs file picker and associates the upload permission reason', async () => {
+  mount({ round: false, workspace: true });
+  const logs = await screen.findByRole('region', { name: '받은 로그' });
+  const upload = within(logs).getByRole('button', { name: '파일 선택' });
+  expect(upload).toBeDisabled();
+  expect(upload).toHaveAccessibleDescription(/파일을 올릴 권한이 없습니다\./);
+});
+
 it('starts kickoff from an existing registered workspace with project management as the only write permission', async () => {
   const { actions } = mount({ round: false, workspace: true });
   const startKickoff = await screen.findByRole('button', { name: '착수 시작' });
@@ -1202,6 +1210,9 @@ it('starts kickoff from an existing registered workspace with project management
   const materialPanel = document.getElementById(materials.getAttribute('aria-controls') ?? '');
   expect(materialPanel).toBeVisible();
   expect(materialPanel).toHaveTextContent('파일을 올릴 권한이 없습니다.');
+  const upload = within(screen.getByRole('group', { name: '자료 파일 끌어 놓기' })).getByRole('button', { name: '파일 선택' });
+  expect(upload).toBeDisabled();
+  expect(upload).toHaveAccessibleDescription(/파일을 올릴 권한이 없습니다\./);
 
   fireEvent.click(startKickoff);
   await waitFor(() => expect(screen.queryByRole('button', { name: '착수 시작' })).toBeNull());

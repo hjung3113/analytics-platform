@@ -34,14 +34,17 @@ type GateProps = Pick<ScreenProps, 'api' | 'ui' | 'actorId'> & { round: RoundDet
   openIssue?(issueId: string): void;
   openResults?(): void;
 };
+export function gatePermissionWithdrawn(reasons: readonly string[] | undefined) {
+  return reasons?.some(reason => reason === 'permission_denied' || reason === 'session_required') === true;
+}
 /** Owned by the Round, so Kernel retries remain live when the detail slot is replaced. */
-export function useGateController({ api, round, actorId }: Pick<GateProps, 'api' | 'round' | 'actorId'>) {
+export function useGateController({ api, actorId }: Pick<GateProps, 'api' | 'actorId'>) {
   const action = api.useAction('gateDecide');
   const [draft, setDraft] = useState(() => emptyGateDraft(actorId));
   const update = (patch: Partial<GateDraft>) => setDraft(previous => ({ ...previous, ...patch }));
   const receive = (result: WriteResult) => update({ result, ...(result.outcome === 'ok' ? { reason: '' } : {}) });
   const fail = (cause: unknown) => { const failure = writeFailure(cause); if (failure) update({ result: failure }); };
-  async function submit() {
+  async function submit(round: RoundDetail) {
     const { decision, reason, riskActor, scope, until } = draft;
     const available = round.gateAvailability;
     if (action.pending || draft.result?.outcome === 'unknown' || draft.result?.outcome === 'error' || !decision || !available.decisions[decision].allowed) return;
@@ -52,7 +55,7 @@ export function useGateController({ api, round, actorId }: Pick<GateProps, 'api'
   async function retry() { try { const next = await draft.result?.retry?.(); if (next) receive(next); } catch (cause) { fail(cause); } }
   return { draft, update, pending: action.pending, submit, retry };
 }
-type GateController = ReturnType<typeof useGateController>;
+export type GateController = ReturnType<typeof useGateController>;
 const GATE_DIGEST_PREVIEW_LENGTH = 12;
 type GateBasisAttempt = { attemptId: string; requestId?: string | undefined; attemptNo?: number | undefined; verdict?: string | null | undefined; ruleSetRevision?: string | null | undefined; endedAt?: string | null | undefined };
 type GateBasisSummary = { attempts: GateBasisAttempt[]; decisiveAttemptId: string | null | undefined; decisiveAttempt: GateBasisAttempt | null; specPinRevision: string | null | undefined; sampleManifestDigest: string | undefined; evidenceLinkCount: number | undefined };
@@ -275,7 +278,7 @@ function GatePanelView({ api, ui, round, completedAt, selectedAttempt, vfSummary
       <span>{selectedDecisionText ? tx(selectedDecisionText) : ''}</span><span className="line-clamp-1 break-all" title={reason}>{reason}</span>
       {decision === 'exception' ? <span className="[overflow-wrap:anywhere]" title={riskActor}>{tx(gateText.exceptionConfirm(scope, actorNames.get(riskActor) || riskActor))}</span> : null}
       <span>{tx(gateText.immutableWarning)}</span>
-    </AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel disabled={locked}>{tx(gateText.cancel)}</AlertDialogCancel><Button disabled={locked || !selected?.allowed} onClick={() => { setConfirmOpen(false); void submit(); }}>{tx(gateText.record)}</Button></AlertDialogFooter></AlertDialogContent></AlertDialog></>}
+    </AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel disabled={locked}>{tx(gateText.cancel)}</AlertDialogCancel><Button disabled={locked || !selected?.allowed} onClick={() => { setConfirmOpen(false); void submit(round); }}>{tx(gateText.record)}</Button></AlertDialogFooter></AlertDialogContent></AlertDialog></>}
     <h3 className="text-sm font-semibold">{tx(gateText.historyTitle)}</h3>
     {orderedGateDecisions.length === 0 ? <p className="text-xs text-text-muted">{tx(gateText.noDecisions)}</p> : orderedGateDecisions.map(d => <div key={d.id} className="grid gap-2 border-t border-border-subtle pt-3 text-xs"><GateBadge decision={d.decision} /><p>{d.decidedBy.displayName || tx(sharedText.unknownName)} · <FeatureTimestamp at={d.at} notation="feed" />{d.selfApproved ? tx(gateText.selfApproved) : ''}</p><p>{d.reason}</p>{d.exception ? <p className="[overflow-wrap:anywhere]" title={d.exception.riskAcceptedBy}>{tx(gateText.exceptionHistory(d.exception.scope, actorNames.get(d.exception.riskAcceptedBy) || d.exception.riskAcceptedBy, d.exception.until))}</p> : null}<Disclosure label={tx(gateText.basisAtDecision)}><BasisJson basis={d.basis} /></Disclosure></div>)}
   </section>;

@@ -6,7 +6,7 @@ import { Badge, Button, Checkbox, FieldList, FieldRow, Select, SelectContent, Se
 import { ISSUE_STATE_TEXT, RESULT_ORDER, STATE_TEXT, type Attempt, type OpinionEvidence, type OpinionScale, type Page, type Project, type ReadState, type RequestRow, type RoundDetail, type RoundWorkspace, type RuleResult, type ScreenProps, type TableParts, type ValidationIssueRow } from './contracts';
 import { ActorName, IssueLink, IssueRegister, IssueTablePage, RoundDiscussion, useDiscussionController, type DiscussionController } from './Discussion';
 import { OpinionCell, OpinionHistory, UnlinkedOpinions } from './Opinions';
-import { useGateController, GatePanel } from './GatePanel';
+import { useGateController, GatePanel, gatePermissionWithdrawn, type GateController } from './GatePanel';
 import { LifecycleForm } from './forms';
 import { Attempts, QueueWindow, RequestRegister, engineProfileLabel } from './RequestsScreen';
 import { Choice, Disclosure, GateBadge, hasPageNavigation, LIFECYCLE_PAGE_SIZE, Pager, ReadView, Section, StateBadge } from './presentation';
@@ -27,7 +27,7 @@ import { WorkspaceValidation } from './WorkspaceValidation';
 import { useLifecycleNavigate } from './host';
 
 type WorkspaceRoundOptions = {
-  mode: 'validate' | 'review' | 'gate';
+  mode: 'validate' | 'review' | 'gate' | undefined;
   round: RoundWorkspace['rounds'][number];
   formatCount(value: number): string;
   suspended: boolean;
@@ -139,9 +139,25 @@ export function RoundScreen(props: ScreenProps & { roundId: string; project: Pro
   return <RoundFrame {...props} projectId={props.project.id} projectQuery={{ status: 'done', data: props.project, retry: () => undefined }} />;
 }
 /** One page owner for the whole project read, so arrival focus survives loading and error states. */
-export function RoundFrame(props: ScreenProps & { roundId: string; projectId: string; projectQuery: ReadState<RoundProject>; roundsNotice?: ReactNode; workspaceRound?: WorkspaceRoundOptions; onWorkspaceReview?(): void; onWorkspaceGateDetail?(patch: Record<string, string>): void }) {
+type RoundFrameProps = ScreenProps & { roundId: string; projectId: string; projectQuery: ReadState<RoundProject>; roundsNotice?: ReactNode; workspaceRound?: WorkspaceRoundOptions; onWorkspaceReview?(): void; onWorkspaceGateDetail?(patch: Record<string, string>): void };
+export function RoundFrame(props: RoundFrameProps) {
+  const workspaceMode = props.workspaceRound?.mode;
+  const [gateVisited, setGateVisited] = useState(false);
+  if (workspaceMode === 'gate' && props.canGate && !gateVisited) setGateVisited(true);
+  const readRound = !props.workspaceRound || !!workspaceMode || (gateVisited && props.canGate === true);
+  const round = props.api.useRead<RoundDetail>('roundDetail', { roundId: props.roundId }, readRound);
+  const canOwnGate = !props.workspaceRound || (props.canGate === true && (round.status === 'done'
+    ? round.data?.id === props.roundId && round.data.projectId === props.projectId && round.data.status === 'open' &&
+      !gatePermissionWithdrawn(round.data.gateAvailability?.reasons)
+    : !round.denied));
+  // The Gate action belongs to the admitted Round. Its step bodies can be replaced independently.
+  return <RoundGateOwner key={String(canOwnGate)} api={props.api} actorId={props.actorId}>{gateController =>
+    props.workspaceRound && !workspaceMode ? null :
+      <RoundFrameView key={workspaceMode} {...props} round={round} gateController={gateController} gateWritable={canOwnGate && !round.refreshing} />
+  }</RoundGateOwner>;
+}
+function RoundFrameView({ round, gateController, gateWritable, ...props }: RoundFrameProps & { round: ReadState<RoundDetail>; gateController: GateController; gateWritable: boolean }) {
   const { tx } = useHostText();
-  const round = props.api.useRead<RoundDetail>('roundDetail', { roundId: props.roundId });
   const project = props.projectQuery.data;
   const [localGateOpen, setLocalGateOpen] = useState(!props.workspaceRound && props.state?.view === 'gate');
   const gateInAddress = !!props.workspaceRound && !!props.setState;
@@ -161,11 +177,19 @@ export function RoundFrame(props: ScreenProps & { roundId: string; projectId: st
   // The Gate takes the detail place: an open issue closes in the same write as the results view, and the Gate opens once it lands.
   const openGate = () => pageMove(props, { view: undefined, vfItem: undefined, issue: undefined }, () => setLocalGateOpen(true), () => setPageView('verify'));
   const canDecide = props.canGate === true && props.projectQuery.status === 'done' && round.status === 'done' && !!project && round.data?.projectId === project.id;
-  const children = <ReadView query={props.projectQuery}>{p => <ReadView query={round}>{r => r.id !== props.roundId || r.projectId !== p.id ? <p role="alert">{tx(roundText.wrongProjectRound)}</p> : <RoundWorkbench {...props} view={view} setView={setView} vfItem={vfItem} setVfItem={setVfItem} gateOpen={gateOpen} setGateOpen={setLocalGateOpen} returnFocusRef={returnFocusRef} project={p} round={r} completedAt={round.completedAt ?? null} />}</ReadView>}</ReadView>;
+  const children = <ReadView query={props.projectQuery}>{p => <ReadView query={round}>{r => r.id !== props.roundId || r.projectId !== p.id
+    ? <p role="alert">{tx(roundText.wrongProjectRound)}</p>
+    : <RoundWorkbench {...props} gateController={gateController} gateWritable={gateWritable}
+      view={view} setView={setView} vfItem={vfItem} setVfItem={setVfItem} gateOpen={gateOpen} setGateOpen={setLocalGateOpen} returnFocusRef={returnFocusRef}
+      project={p} round={r} completedAt={round.completedAt ?? null} />
+  }</ReadView>}</ReadView>;
   if (props.workspaceRound) return children;
   return props.ui.page({ title: tx(roundText.roundTitle(project?.model?.code ?? tx(projectText.unknownModel), round.data?.seq)), description: view === 'source' && round.data ? tx(roundText.sourceInfo(round.data.sampleSet.files.length)) : undefined, crumbs: [{ projectId: props.projectId }], primaryAction: canDecide ? { label: tx(roundText.gateDecision), onSelect: openGate } : undefined, actionReturnFocusRef: returnFocusRef, layout: 'fill', trust: { reasons: [], completedAt: round.completedAt }, children });
 }
-function RoundWorkbench(props: ScreenProps & { round: RoundDetail; project: RoundProject; workspaceRound?: WorkspaceRoundOptions; onWorkspaceReview?(): void; onWorkspaceGateDetail?(patch: Record<string, string>): void; roundsNotice?: ReactNode; completedAt: number | null; view: string; setView(value: string): void; vfItem: string; setVfItem(value: string): void; gateOpen: boolean; setGateOpen(value: boolean): void; returnFocusRef: RefObject<HTMLElement | null> }) {
+function RoundGateOwner({ api, actorId, children }: Pick<ScreenProps, 'api' | 'actorId'> & { children(controller: GateController): ReactNode }) {
+  return children(useGateController({ api, actorId }));
+}
+function RoundWorkbench(props: ScreenProps & { round: RoundDetail; project: RoundProject; gateController: GateController; gateWritable: boolean; workspaceRound?: WorkspaceRoundOptions; onWorkspaceReview?(): void; onWorkspaceGateDetail?(patch: Record<string, string>): void; roundsNotice?: ReactNode; completedAt: number | null; view: string; setView(value: string): void; vfItem: string; setVfItem(value: string): void; gateOpen: boolean; setGateOpen(value: boolean): void; returnFocusRef: RefObject<HTMLElement | null> }) {
   const { shortId, shortUuidsIn } = useHostIds();
   const { lang, tx } = useHostText();
   const { api, ui, round: r, canRound, gateOpen, setGateOpen, returnFocusRef, project, view, setView } = props;
@@ -285,7 +309,6 @@ function RoundWorkbench(props: ScreenProps & { round: RoundDetail; project: Roun
   const issueRegister = canContribute ? <Button ref={bindIssueRegister} variant="secondary" size="toolbar" onClick={() => replaceDetail({ rule: undefined, issue: undefined }, () => setIssueComposing(true), () => setIssue(''))}>{tx(roundText.registerItem)}</Button> : null;
   const issueDescription = <p className="text-xs text-text-secondary">{tx(roundText.issuesDescription)}</p>;
   const [closing, setClosing] = useState(false);
-  const gateController = useGateController({ api, round: r, actorId: props.actorId });
   const defectsRef = useRef<HTMLDivElement | null>(null);
   const [defectJump, setDefectJump] = useState(0);
   const lastDefectJump = useRef(0);
@@ -356,8 +379,8 @@ function RoundWorkbench(props: ScreenProps & { round: RoundDetail; project: Roun
       onItem={openVfItem} onOpenRule={openVfRule} onOpenIssue={openVfIssue} onIssueChanged={onIssueChanged} onAnswer={reportVfTab} onWithdraw={vfAccess.withdraw} />;
   if (workspace?.suspended) return null;
   const gatePanel = () => <GatePanel key={`${issueRefresh}:${props.canGate}`} api={api} ui={ui} round={r} actorId={props.actorId} completedAt={props.completedAt}
-    {...(attempt ? { selectedAttempt: { id: attempt.id, attemptNo: attempt.attemptNo } } : {})} controller={gateController}
-    readOnly={workspace?.mode === 'gate' && (!props.canGate || r.status !== 'open')}
+    {...(attempt ? { selectedAttempt: { id: attempt.id, attemptNo: attempt.attemptNo } } : {})} controller={props.gateController}
+    readOnly={workspace?.mode === 'gate' && !props.gateWritable}
     {...(workspace?.mode === 'gate' && props.onWorkspaceGateDetail ? {
       openRule: (requestId, attemptId, rule) => props.onWorkspaceGateDetail?.({ request: requestId, attempt: attemptId, rule }),
       openIssue: issue => props.onWorkspaceGateDetail?.({ issue }),
