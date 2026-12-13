@@ -46,8 +46,8 @@ function dropRefusal(drop: PanelWorkspacePanel['analysisSelectionDrop'], chip: A
   return drop ? drop.reason?.(chip) : COMPONENTS_MESSAGES.workspaceSelectionNotAccepted;
 }
 
-export function WorkspaceSelectionDrag({ root, panels }: {
-  root: RefObject<HTMLDivElement | null>; panels: readonly PanelWorkspacePanel[];
+export function WorkspaceSelectionDrag({ root, panels, onPress }: {
+  root: RefObject<HTMLDivElement | null>; panels: readonly PanelWorkspacePanel[]; onPress?: (event: PointerEvent) => void;
 }) {
   const { tx } = useI18n();
   const gesture = usePointerDrag<Preview, Text>();
@@ -61,7 +61,7 @@ export function WorkspaceSelectionDrag({ root, panels }: {
     const dock = root.current?.querySelector<HTMLElement>(`:scope > ${DOCK}`);
     if (!dock || !trigger.isConnected) return;
     const restoreFocus = () => { if (trigger.isConnected) trigger.focus({ preventScroll: true }); };
-    startGesture(event, {
+    if (startGesture(event, {
       source: trigger,
       isSourceAvailable: () => trigger.isConnected && dock.isConnected,
       sourceAttributes: [],
@@ -84,8 +84,8 @@ export function WorkspaceSelectionDrag({ root, panels }: {
       },
       onCancel: restoreFocus,
       onRelease: applied => { if (!applied) restoreFocus(); },
-    });
-  }, [root, startGesture]);
+    })) onPress?.(event);
+  }, [root, startGesture, onPress]);
   usePublishSelectionDrag(panelIds, start, reset);
   const preview = gesture.preview;
   const notice = gesture.status;
