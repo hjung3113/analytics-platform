@@ -61,6 +61,14 @@ describe('Finding owner', () => {
   });
 
   it.each([
+    [{ owner_actor_id: null }, { actorId: null, teamId: 'team', changed: false }],
+    [{ owner_team_id: null }, { actorId: null, teamId: null, changed: true }],
+  ] as const)('resolves the owner edit %j with an existing team', (patch, expected) => {
+    const currentTeamOwner = { owner_actor_id: null, owner_team_id: 'team' };
+    expect(decideFindingOwnerPatch(currentTeamOwner, patch)).toEqual(expected);
+  });
+
+  it.each([
     [null, null, false],
     ['actor', null, false],
     [null, 'team', false],

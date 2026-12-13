@@ -14,13 +14,10 @@ import {
   hasFindingOwnerEdit,
   isFindingOwnerActorType,
   judgeFindingOwnerTeam,
+  type FindingOwnerInput,
 } from './domain/owner.js';
 
 type Category = ResponsibilityDefaultFailure['category'];
-type Input = {
-  owner_actor_id?: string | null | undefined;
-  owner_team_id?: string | null | undefined;
-};
 
 export async function validateOwner(
   tx: Tx,
@@ -63,7 +60,7 @@ export async function resolveOwner(
   workspaceId: string,
   ms: LockedManagedSystem,
   areaTeamId: string | null,
-  input: Input,
+  input: FindingOwnerInput,
 ) {
   if (hasFindingOwnerEdit(input)) {
     const actorId = input.owner_actor_id ?? null;

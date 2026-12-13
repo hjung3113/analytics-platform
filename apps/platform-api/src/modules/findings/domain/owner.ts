@@ -5,12 +5,12 @@ type FindingOwner = {
   owner_team_id: string | null;
 };
 
-type FindingOwnerPatch = {
+export type FindingOwnerInput = {
   owner_actor_id?: string | null | undefined;
   owner_team_id?: string | null | undefined;
 };
 
-export function decideFindingOwnerPatch(current: FindingOwner, patch: FindingOwnerPatch) {
+export function decideFindingOwnerPatch(current: FindingOwner, patch: FindingOwnerInput) {
   if (!hasFindingOwnerEdit(patch)) return null;
 
   const actorId = patch.owner_actor_id === undefined ? current.owner_actor_id : patch.owner_actor_id;
@@ -22,7 +22,7 @@ export function decideFindingOwnerPatch(current: FindingOwner, patch: FindingOwn
   };
 }
 
-export function hasFindingOwnerEdit(input: FindingOwnerPatch): boolean {
+export function hasFindingOwnerEdit(input: FindingOwnerInput): boolean {
   return input.owner_actor_id !== undefined || input.owner_team_id !== undefined;
 }
 
