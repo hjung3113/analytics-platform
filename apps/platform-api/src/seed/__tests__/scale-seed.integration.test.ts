@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { type DbHandle, createDb } from '../../db/client.js';
+import { checkValue } from '../../db/schema/check-values.js';
 import { toCodeKey } from '../../modules/log-knowledge/domain/code-key.js';
 import { runSeed } from '../index.js';
 
@@ -77,7 +78,7 @@ describe.skipIf(!enabled)('preview scale seed through runSeed', () => {
     await handle.pool.query(
       `insert into voc_cluster.voc_clusters
       (id,workspace_id,display_id,title,primary_managed_system_id,created_by)
-      values ($1,$2,core.next_display_id($2,'cluster'),'[preview] baseline preservation',$3,$4)`,
+      values ($1,$2,core.next_display_id($2,${checkValue('cluster' satisfies DisplayCounterEntityType)}),'[preview] baseline preservation',$3,$4)`,
       [cluster, workspace, existing.rows[0].ms, existing.rows[0].actor],
     );
     await handle.pool.query(

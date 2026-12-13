@@ -321,17 +321,61 @@ it('keeps the response and audit token kinds in SDK order', () => {
   expect(AUDIT_EVENT_DETAIL_SCHEMAS['api_token.revoke'].shape.kind.options).toEqual(sdkKinds);
 });
 
+function displayCounterCheck(migrationsSql: readonly string[]): string | undefined {
+  const table = String.raw`(?:"core"|core)\s*\.\s*(?:"display_counters"|display_counters)`;
+  const constraint = String.raw`(?:"display_counters_entity_type_chk"|display_counters_entity_type_chk)(?=\s|,|$)`;
+  const createTable = new RegExp(String.raw`^\s*CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?${table}\s*\(`, 'i');
+  const alterTable = new RegExp(String.raw`^\s*ALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(?:ONLY\s+)?${table}\s+`, 'i');
+  const inlineConstraint = new RegExp(String.raw`,\s*CONSTRAINT\s+${constraint}`, 'i');
+  const operation = new RegExp(String.raw`(?:^|,)\s*(ADD|DROP)\s+CONSTRAINT\s+(?:IF\s+EXISTS\s+)?${constraint}`, 'gi');
+  const definition = /^\s*CHECK\s*\(\s*(?:"entity_type"|entity_type)\s+IN\s*(\([^)]*\))\s*\)/i;
+  let predicate: string | undefined;
+
+  // The CHECK predates the Drizzle snapshots. Replay its DDL in journal and statement order.
+  for (const migration of migrationsSql) {
+    if (!/display_counters/i.test(migration)) continue;
+    for (const statement of migration.replace(/\/\*[\s\S]*?\*\/|--[^\n]*/g, ' ').split(';')) {
+      if (createTable.test(statement)) {
+        const match = inlineConstraint.exec(statement);
+        if (match) predicate = definition.exec(statement.slice(match.index + match[0].length))?.[1];
+      }
+      const alter = alterTable.exec(statement);
+      if (!alter) continue;
+      const actions = statement.slice(alter[0].length);
+      for (const match of actions.matchAll(operation)) {
+        predicate = match[1]?.toUpperCase() === 'ADD'
+          ? definition.exec(actions.slice(match.index + match[0].length))?.[1]
+          : undefined;
+      }
+    }
+  }
+  return predicate;
+}
+
 it('matches the display counter enum to the SQL-managed CHECK', () => {
   const migrations = new URL('../../migrations/', import.meta.url);
   const journal = JSON.parse(readFileSync(new URL('meta/_journal.json', migrations), 'utf8')) as {
     entries: { tag: string }[];
   };
-  // Read the last installed definition in journal order. The CHECK predates the Drizzle snapshots.
-  const definition = /(?:ADD )?CONSTRAINT "display_counters_entity_type_chk"\s+CHECK \("entity_type" IN (\([^)]*\))\)/i;
-  const latest = journal.entries.findLast(({ tag }) =>
-    definition.test(readFileSync(new URL(`${tag}.sql`, migrations), 'utf8')));
-  expect(latest).toBeDefined();
-  const predicate = latest && definition.exec(readFileSync(new URL(`${latest.tag}.sql`, migrations), 'utf8'))?.[1];
+  const predicate = displayCounterCheck(journal.entries.map(({ tag }) =>
+    readFileSync(new URL(`${tag}.sql`, migrations), 'utf8')));
+  expect(predicate, 'core.display_counters must have display_counters_entity_type_chk').toBeDefined();
   const list = new PgDialect().sqlToQuery(checkValues(schema.displayCounters.entityType.enumValues));
   expect(list).toEqual({ sql: predicate, params: [] });
+});
+
+const dropDisplayCounterCheck = 'ALTER TABLE core.display_counters DROP CONSTRAINT IF EXISTS display_counters_entity_type_chk;';
+const addDisplayCounterCheck = (values: string) =>
+  `ALTER TABLE "core"."display_counters" ADD CONSTRAINT "display_counters_entity_type_chk" CHECK ("entity_type" IN ${values});`;
+const replacementValues = "('task','milestone')";
+
+it.each([
+  ['a final DROP', dropDisplayCounterCheck, undefined],
+  [
+    'a drop followed by a replacement',
+    [addDisplayCounterCheck("('task','survey')"), dropDisplayCounterCheck, addDisplayCounterCheck(replacementValues)].join('\n'),
+    replacementValues,
+  ],
+])('reads %s in journal and statement order', (_scenario, laterSql, expected) => {
+  expect(displayCounterCheck([addDisplayCounterCheck("('task')"), laterSql])).toBe(expected);
 });

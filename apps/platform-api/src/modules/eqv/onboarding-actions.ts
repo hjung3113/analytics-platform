@@ -15,7 +15,7 @@ import { replayRevisionKey } from './replay-revision-key.js';
 import { replayField, replayTargetsOf } from '../menu-dispatch/replay-targets.js';
 import { type FieldError, type MenuActionDeclaration, markTypedHandler, MenuActionForbiddenError, MenuActionInvalidError } from '../menu-dispatch/types.js';
 import { type EqvDeps, eqvAuthorize } from './authorize.js';
-import { recordAliasRules, recordMappingPublished, recordTypeDictionary } from './audit.js';
+import { type MappingAudit, recordAliasRules, recordMappingPublished, recordTypeDictionary } from './audit.js';
 import { actionInput, type PublishMappingWire, type RawActionInput, type SaveAliasRulesWire, type SaveTypeDictionaryWire } from './domain/action-input.js';
 import { checkEquipmentLayout, isLayoutId, REVISION_PATTERN } from './domain/layout-checks.js';
 import {
@@ -66,6 +66,7 @@ export function onboardingActions(deps: EqvDeps & { knowledgeLookup: ModelLookup
     read: (tx: Tx, ws: string, scope: Scope) => Promise<{ id: string; version: number } | null>;
     insert: (tx: Tx, values: { workspaceId: string; scope: Scope; document: unknown; actorId: string }) => Promise<{ id: string; version: number }>;
     check: (scope: MappingScopeRef, document: unknown) => { ok: true; file: unknown } | { ok: false; errors: FieldError[] };
+    record: (entry: MappingAudit<Scope>) => Promise<void>;
   }) {
     return {
       receiptPaths: { targets: ['id'], fixed: ['version'] },
@@ -104,24 +105,17 @@ export function onboardingActions(deps: EqvDeps & { knowledgeLookup: ModelLookup
         if (!checked.ok) throw invalid(...checked.errors);
         // Only the validated file is stored.
         const document = checked.file;
-        const detailScope = {
-          level: scope.level,
-          ...('vendorId' in scope ? { vendorId: scope.vendorId } : {}),
-          ...('modelId' in scope ? { modelId: scope.modelId } : {}),
-          ...('equipmentId' in scope ? { equipmentId: scope.equipmentId } : {}),
-        };
         const existing = await cfg.read(tx, actor.workspace_id, scope);
-        const record = cfg.kind === 'alias_rules' ? recordAliasRules : recordTypeDictionary;
         const label = cfg.kind === 'alias_rules' ? 'Alias rules' : 'Type Dictionary';
         let row;
         if (!existing) {
           const values = { workspaceId: actor.workspace_id, scope, document, actorId: actor.actor_id };
           row = await cfg.insert(tx, values);
-          await record({ tx, actor, type: 'created', subjectId: row.id, scope: detailScope, version: row.version, summary: `${label} of ${scope.level} scope created` });
+          await cfg.record({ tx, actor, type: 'created', subjectId: row.id, scope, version: row.version, summary: `${label} of ${scope.level} scope created` });
         } else {
           const values = { id: existing.id, workspaceId: actor.workspace_id, document, actorId: actor.actor_id };
           row = cfg.kind === 'alias_rules' ? await write.updateAliasRules(tx, values) : await write.updateTypeDictionary(tx, values);
-          await record({ tx, actor, type: 'saved', subjectId: row.id, scope: detailScope, version: row.version, summary: `${label} of ${scope.level} scope saved` });
+          await cfg.record({ tx, actor, type: 'saved', subjectId: row.id, scope, version: row.version, summary: `${label} of ${scope.level} scope saved` });
         }
         return { data: { id: row.id, version: String(row.version) }, version: String(row.version) };
       },
@@ -141,6 +135,7 @@ export function onboardingActions(deps: EqvDeps & { knowledgeLookup: ModelLookup
       read: read.getAliasRulesRow,
       insert: write.insertAliasRules,
       check: checkAliasRules,
+      record: recordAliasRules,
     }),
   } satisfies MenuActionDeclaration);
   const saveTypeDictionary = markTypedHandler({
@@ -156,6 +151,7 @@ export function onboardingActions(deps: EqvDeps & { knowledgeLookup: ModelLookup
       read: read.getTypeDictionaryRow,
       insert: write.insertTypeDictionary,
       check: checkTypeDictionary,
+      record: recordTypeDictionary,
     }),
   } satisfies MenuActionDeclaration);
 

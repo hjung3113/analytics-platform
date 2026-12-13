@@ -544,8 +544,8 @@ describe.skipIf(!runIntegration)('catalog reads (#1492)', () => {
       const report = randomUUID();
       reportIds.push(report);
       const revision = randomUUID();
-      await sql(`insert into log_rules.catalog_report (id, workspace_id, source_system, reported_by_actor_id, validator_version, report_digest, outcome) values ($1,$2,$3,$4,'v',$5,'accepted')`, [report, ws.workspaceId, key('src-big'), ws.actorId, digest()]);
-      await sql(`insert into log_rules.rule_set_revision (id, workspace_id, report_id, rule_set_key, revision, result_ref, revision_digest, status) values ($1,$2,$3,'big','1','1',$4,'active')`, [revision, ws.workspaceId, report, digest()]);
+      await sql(`insert into log_rules.catalog_report (id, workspace_id, source_system, reported_by_actor_id, validator_version, report_digest, outcome) values ($1,$2,$3,$4,'v',$5,${checkValue('accepted' satisfies CatalogReportOutcome)})`, [report, ws.workspaceId, key('src-big'), ws.actorId, digest()]);
+      await sql(`insert into log_rules.rule_set_revision (id, workspace_id, report_id, rule_set_key, revision, result_ref, revision_digest, status) values ($1,$2,$3,'big','1','1',$4,${checkValue('active' satisfies RuleSetRevisionStatus)})`, [revision, ws.workspaceId, report, digest()]);
       await sql(
         `insert into log_rules.rule (workspace_id, rule_set_revision_id, rule_key, title, summary, support, rule_digest)
          select $1, $2, 'rule-' || lpad(i::text, 5, '0'), 'title ' || i, 'summary ' || i, (array[${RULE_SUPPORTS.map(checkValue).join(',')}])[1 + i % 4], $3 from generate_series(1, 5000) i`,

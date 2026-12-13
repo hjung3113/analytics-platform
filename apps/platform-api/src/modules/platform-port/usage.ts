@@ -3,7 +3,7 @@
 // (`packages/host/mock-server/src/server.ts` recordUsage) and the binding UsageEvent rule of
 // http-adapter-contract §1: identity fields only, the whole batch or nothing.
 
-import type { UsageEventName, UsageSource } from '@ap/feature-shared/enums';
+import { USAGE_EVENT_NAMES, USAGE_SOURCES, type UsageEventName, type UsageSource } from '@ap/feature-shared/enums';
 import { and, count, countDistinct, eq, gte, inArray, isNotNull, lt, max, or, sql } from 'drizzle-orm';
 import type { Db } from '../../db/client.js';
 import { stateLiteral } from '../../db/schema/check-values.js';
@@ -78,8 +78,9 @@ export interface ParsedUsageEvent {
 
 function parseUsageEvent(raw: unknown): ParsedUsageEvent | null {
   if (!isPlainObject(raw)) return null;
-  const { name } = raw;
-  if (name !== 'entry' && name !== 'dwell') return null;
+  const requestedName = raw.name;
+  const name = USAGE_EVENT_NAMES.find(value => value === requestedName);
+  if (name === undefined) return null;
   const required: readonly string[] =
     name === 'dwell' ? [...REQUIRED_KEYS, ...DWELL_KEYS] : REQUIRED_KEYS;
   const keys = Object.keys(raw);
@@ -98,8 +99,10 @@ function parseUsageEvent(raw: unknown): ParsedUsageEvent | null {
 
   let source: UsageSource = 'main';
   if ('source' in raw) {
-    if (raw.source !== 'main' && raw.source !== 'board') return null;
-    source = raw.source;
+    const requestedSource = raw.source;
+    const matchedSource = USAGE_SOURCES.find(value => value === requestedSource);
+    if (matchedSource === undefined) return null;
+    source = matchedSource;
   }
   let stayId: string | null = null;
   if ('stayId' in raw) {

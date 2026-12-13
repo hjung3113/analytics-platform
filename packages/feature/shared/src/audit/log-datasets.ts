@@ -3,7 +3,7 @@
 // content, or the text of a note, purpose or reason (only its length). Those live in `log_datasets.*` (read through their endpoints).
 // Registered into AUDIT_EVENT_DETAIL_SCHEMAS by audit-events.ts.
 
-import { BASELINE_STATUSES, CANDIDATE_ORIGINS, REVIEW_LABELS } from '../enums/log-datasets.js';
+import { BASELINE_STATUSES, CANDIDATE_ORIGINS, REVIEW_LABELS, SHARE_SCOPES } from '../enums/log-datasets.js';
 import { z } from 'zod';
 
 export const LOG_DATASETS_AUDIT_EVENT_TYPES = [
@@ -28,7 +28,7 @@ export const LOG_DATASETS_AUDIT_EVENT_TYPES = [
 export const LOG_DATASETS_SUBJECT_TYPES = ['dataset', 'dataset_revision', 'dataset_candidate', 'dataset_baseline', 'regression_suite', 'suite_run'] as const;
 
 const SCENARIO_TAG = z.enum(['normal', 'exception', 'boundary', 'regression', 'file_boundary', 'carryover', 'partial_support']);
-const SHARE_SCOPE = z.enum(['private', 'workspace']);
+const SHARE_SCOPE = z.enum(SHARE_SCOPES);
 const AVAILABILITY = z.enum(['available', 'unavailable', 'hash_mismatch', 'unverified']);
 const COUNT = z.number().int().min(0);
 const FILE_COUNT = z.number().int().min(1);

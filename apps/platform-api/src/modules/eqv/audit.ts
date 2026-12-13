@@ -6,6 +6,7 @@ import { createHash } from 'node:crypto';
 import type { Tx } from '../../db/tx.js';
 import { createAuditService } from '../core/audit/audit-service.js';
 import type { PlatformActor } from '../platform-port/permissions.js';
+import type { DictionaryScopeRef, MappingScopeRef } from './domain/mapping-checks.js';
 
 const audit = createAuditService();
 
@@ -45,7 +46,8 @@ export const recordTemplatePromoted = (b: Base & { templateId: string; layoutId:
   });
 
 // Onboarding (#1658, ADR-0139): scope ids, versions, hashes and the Binding's wall-clock only; never a rule, a dictionary or an Inventory.
-type ScopeDetail = { level: 'global' | 'maker' | 'model' | 'equipment'; vendorId?: string; modelId?: string; equipmentId?: string };
+type ScopeDetail = { level: MappingScopeRef['level']; vendorId?: string; modelId?: string; equipmentId?: string };
+export type MappingAudit<Scope extends MappingScopeRef> = Base & { type: 'created' | 'saved'; scope: Scope; version: number };
 
 const scopeDetail = (scope: ScopeDetail): ScopeDetail => ({
   level: scope.level,
@@ -54,7 +56,7 @@ const scopeDetail = (scope: ScopeDetail): ScopeDetail => ({
   ...(scope.equipmentId === undefined ? {} : { equipmentId: scope.equipmentId }),
 });
 
-export const recordAliasRules = (b: Base & { type: 'created' | 'saved'; scope: ScopeDetail; version: number }) =>
+export const recordAliasRules = (b: MappingAudit<MappingScopeRef>) =>
   audit.record(b.tx, {
     workspace_id: b.actor.workspace_id,
     actor_id: b.actor.actor_id,
@@ -65,7 +67,7 @@ export const recordAliasRules = (b: Base & { type: 'created' | 'saved'; scope: S
     detail: { ...scopeDetail(b.scope), version: b.version },
   });
 
-export const recordTypeDictionary = (b: Base & { type: 'created' | 'saved'; scope: ScopeDetail; version: number }) =>
+export const recordTypeDictionary = (b: MappingAudit<DictionaryScopeRef>) =>
   audit.record(b.tx, {
     workspace_id: b.actor.workspace_id,
     actor_id: b.actor.actor_id,

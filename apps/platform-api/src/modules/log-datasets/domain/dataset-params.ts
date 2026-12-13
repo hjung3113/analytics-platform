@@ -25,16 +25,24 @@ export const DATASET_SORT_IDS = ['updatedAt', 'name', 'status', 'createdAt', 're
 export const DATASETS_PARAM_KEYS = ['q', 'page', 'pageSize', 'sorting', 'filters'] as const;
 export const DATASET_DETAIL_PARAM_KEYS = ['datasetId'] as const;
 
-export interface DatasetQuery extends ListQuery {
-  conditions: ListQuery['conditions'] & { status?: Omit<FilterCondition, 'values'> & { values: DatasetStatus[] } };
+export interface DatasetQuery extends Omit<ListQuery, 'conditions'> {
+  conditions: {
+    status: (Omit<FilterCondition, 'values'> & { values: DatasetStatus[] }) | undefined;
+    tag?: FilterCondition;
+    model?: FilterCondition;
+  };
 }
 
 export type DatasetsParse = { ok: true; value: DatasetQuery } | Fail;
 export function parseDatasetsParams(params: Record<string, unknown>): DatasetsParse {
   const parsed = parseListParams(params, DATASET_SORT_IDS, DATASET_FILTER_SPECS, { id: 'updatedAt', desc: true });
   if (!parsed.ok) return parsed;
+  const { status, ...conditions } = parsed.value.conditions;
   // The status filter spec already validates each value against DATASET_STATUSES.
-  return { ok: true, value: { ...parsed.value, conditions: parsed.value.conditions as DatasetQuery['conditions'] } };
+  return {
+    ok: true,
+    value: { ...parsed.value, conditions: { ...conditions, status: status as DatasetQuery['conditions']['status'] } },
+  };
 }
 
 export function parseDatasetDetailParams(params: Record<string, unknown>): { ok: true; value: string } | Fail {

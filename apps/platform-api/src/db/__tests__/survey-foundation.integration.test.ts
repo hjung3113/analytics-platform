@@ -5,6 +5,7 @@ import { deleteRecoveryFixtureParents } from '../../test-support/recovery-fixtur
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { type DbHandle, createDb } from '../client.js';
+import { checkValue } from '../schema/check-values.js';
 
 const APP_URL = process.env.DATABASE_URL ?? '';
 const MIGRATE_URL = process.env.DATABASE_URL_MIGRATE ?? '';
@@ -214,7 +215,7 @@ describe.skipIf(!runIntegration)('Survey foundation migration 0036', () => {
       expect(rows[0]?.value).toBe(`${prefix}1000`);
     }
     const { rows } = await appHandle.pool.query<{ value: string }>(
-      `select core.next_display_id($1::uuid, 'survey') as value`,
+      `select core.next_display_id($1::uuid, ${checkValue('survey' satisfies DisplayCounterEntityType)}) as value`,
       [workspaceId],
     );
     expect(rows[0]?.value).toBe('SRV-1001');
