@@ -122,6 +122,37 @@ test('FieldList columns respond to the list width and preserve full-width rows (
   await evidence(page, testInfo, 'column-field-list');
 });
 
+test('a wide FieldRow shares the first column value edge (#4085)', async ({ page }, testInfo) => {
+  const list = page.getByRole('region', { name: '열 배치' }).locator('dl');
+  const { first, description, owner } = await list.evaluate(el => {
+    const values = el.querySelectorAll(':scope > div > dd');
+    return {
+      first: values[0]!.getBoundingClientRect().left,
+      description: values[6]!.getBoundingClientRect().left,
+      owner: values[8]!.getBoundingClientRect().left,
+    };
+  });
+  expect(Math.abs(description - first), 'description aligns with the first column value').toBeLessThanOrEqual(PX_TOLERANCE);
+  expect(Math.abs(description - owner), 'description aligns with the owner value').toBeLessThanOrEqual(PX_TOLERANCE);
+  await evidence(page, testInfo, 'wide-field-value');
+});
+
+test('FieldList separates columns with a larger gap than labels and values (#4085)', async ({ page }, testInfo) => {
+  const list = page.getByRole('region', { name: '열 배치' }).locator('dl');
+  const { labelGap, columnGap, rem } = await list.evaluate(el => {
+    const [longLabel, longValue] = el.children[1]!.children;
+    const nextLabel = el.children[2]!.firstElementChild!;
+    return {
+      labelGap: longValue!.getBoundingClientRect().left - longLabel!.getBoundingClientRect().right,
+      columnGap: nextLabel.getBoundingClientRect().left - longValue!.getBoundingClientRect().right,
+      rem: parseFloat(getComputedStyle(document.documentElement).fontSize),
+    };
+  });
+  expect(Math.abs(labelGap - 0.75 * rem), 'label to value gap stays at 0.75rem').toBeLessThanOrEqual(PX_TOLERANCE);
+  expect(columnGap, 'space between the long value and the next label').toBeGreaterThanOrEqual(1.5 * rem - PX_TOLERANCE);
+  await evidence(page, testInfo, 'field-list-column-gap');
+});
+
 test('a wide FieldList without the opt-in keeps one list of end-aligned rows (#4085)', async ({ page }) => {
   const list = page.getByRole('region', { name: '기본 배치' }).locator('dl');
   const gaps = await list.evaluate(el => Array.from(el.children).filter(row => row.querySelector('dd')).map(row => {

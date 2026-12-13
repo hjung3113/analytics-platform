@@ -20,9 +20,12 @@ export const FieldListContext = React.createContext<{
 const LAYOUT_CLASSES = {
   inline: 'm-0 flex flex-wrap items-baseline gap-x-4 gap-y-1',
   columns: [
-    '@min-[28rem]/fields:grid @min-[28rem]/fields:items-baseline @min-[28rem]/fields:gap-x-3',
-    '@min-[28rem]/fields:grid-cols-[repeat(2,fit-content(7rem)_minmax(0,1fr))]',
-    '@min-[52rem]/fields:grid-cols-[repeat(3,fit-content(7rem)_minmax(0,1fr))]',
+    // The list separates columns. Each row keeps its own gap between label and value.
+    '@min-[28rem]/fields:grid @min-[28rem]/fields:items-baseline @min-[28rem]/fields:gap-x-6',
+    // The smaller subgrid gap gives half the difference back to the label track. Budget for it inside the 7rem cap.
+    '@min-[28rem]/fields:[--field-column-tracks:fit-content(calc(7rem-var(--spacing)*1.5))_minmax(0,1fr)]',
+    '@min-[28rem]/fields:grid-cols-[repeat(2,var(--field-column-tracks))]',
+    '@min-[52rem]/fields:grid-cols-[repeat(3,var(--field-column-tracks))]',
     '@min-[28rem]/fields:[&>:not([data-field-column=pair])]:col-span-full',
     '@min-[28rem]/fields:[&>[data-field-column]]:grid',
     '@min-[28rem]/fields:[&>[data-field-column]]:px-0',
@@ -32,8 +35,9 @@ const LAYOUT_CLASSES = {
     '@min-[28rem]/fields:[&>[data-field-column]>dt]:break-keep',
     '@min-[28rem]/fields:[&>[data-field-column]>dt]:wrap-anywhere',
     '@min-[28rem]/fields:[&>[data-field-column=pair]]:col-span-2',
-    '@min-[28rem]/fields:[&>[data-field-column=pair]]:grid-cols-subgrid',
-    '@min-[28rem]/fields:[&>[data-field-column=wide]]:grid-cols-[fit-content(7rem)_minmax(0,1fr)]',
+    '@min-[28rem]/fields:[&>[data-field-column]]:grid-cols-subgrid',
+    '@min-[28rem]/fields:[&>[data-field-column=wide]>dd]:col-start-2',
+    '@min-[28rem]/fields:[&>[data-field-column=wide]>dd]:-col-end-1',
   ],
 };
 
