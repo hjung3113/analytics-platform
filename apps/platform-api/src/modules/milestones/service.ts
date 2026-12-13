@@ -22,7 +22,7 @@ import { checkFindingManage, findingRoleRequired, hasElevatedFindingRole } from 
 import { findSourceFindingForMilestone } from '../findings/index.js';
 import { lockManagedSystem } from '../managed-systems/index.js';
 import { type CheckService, memoizeCapabilityChecks } from '../permissions/check-service.js';
-import { type MilestoneTaskCounts, countTasksByMilestone } from '../tasks/index.js';
+import { type MilestoneTaskCounts, countTasksByMilestone, getMilestoneStatusChange } from '../tasks/index.js';
 import {
   type MilestoneRow,
   findMilestoneById,
@@ -437,8 +437,7 @@ export function createMilestonesService(deps: MilestonesServiceDeps) {
           });
 
           // FO ADR-0050: a status change records the pair. A title-only PATCH does not.
-          const statusChanged =
-            args.input.status !== undefined && args.input.status !== milestone.status;
+          const statusChange = getMilestoneStatusChange(milestone.status, args.input.status);
           await deps.auditService.record(tx, {
             workspace_id: args.actor.workspace_id,
             actor_id: args.actor.actor_id,
@@ -449,9 +448,7 @@ export function createMilestonesService(deps: MilestonesServiceDeps) {
             detail: {
               milestone_id: milestone.id,
               fields,
-              ...(statusChanged
-                ? { from_status: milestone.status, to_status: args.input.status }
-                : {}),
+              ...statusChange,
             },
           });
 

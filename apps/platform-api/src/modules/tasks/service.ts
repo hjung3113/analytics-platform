@@ -24,6 +24,18 @@ import { z } from 'zod';
 import { lockRecoveryCommand } from '../../db/recovery-command-lock.js';
 import { decodeListCursor, encodeListCursor } from '../../lib/list-cursor.js';
 import type { RecoveryRecorder } from '../dashboard/recorder.js';
+import {
+  canConvertTaskRequest,
+  findRequestSourceFindingLink,
+  isFindingTaskRequestSource,
+  isSameTaskManagedSystem,
+  shouldPreserveVocLink,
+} from './domain/conversion.js';
+import {
+  hasTaskResponsibilityChanged,
+  taskResponsibilityNotificationActor,
+} from './domain/responsibility.js';
+import { didTaskEnterReleased, didTaskStatusChange } from './domain/status.js';
 import { actorTaskListScope } from './list-scope.js';
 import { checkTaskConversionManage, resolveTaskResponsibility } from './responsibility.js';
 
@@ -199,7 +211,7 @@ function statusChangeBody(reason: string | undefined): unknown {
 }
 
 function assertApproved(taskRequest: TaskRequestRow): void {
-  if (taskRequest.status !== 'approved') {
+  if (!canConvertTaskRequest(taskRequest.status)) {
     throw new HttpError('validation.failed', 'task request must be approved before conversion', {
       fields: [{ path: ['status'], code: 'not_approved' }],
     });
@@ -265,15 +277,7 @@ async function preserveSourceLinks(args: {
     side: 'target',
   });
   // #768: propagate only the Finding link that matches the request's own source.
-  const findingLink =
-    args.taskRequest.source_type === 'finding'
-      ? sourceLinks.find(
-          (link) =>
-            link.source_type === 'finding' &&
-            link.source_id === args.taskRequest.source_id &&
-            link.relation_type === 'requested_task',
-        )
-      : undefined;
+  const findingLink = findRequestSourceFindingLink(args.taskRequest, sourceLinks);
   if (findingLink) {
     // #388: a legacy finding->task_request link created before cross-MS
     // enforcement can still carry a different Managed System than the task
@@ -309,7 +313,7 @@ async function preserveSourceLinks(args: {
       side: 'target',
     });
     for (const evidenceLink of evidenceLinks) {
-      if (evidenceLink.source_type !== 'voc' || evidenceLink.relation_type !== 'evidence_of') {
+      if (!shouldPreserveVocLink(evidenceLink, 'evidence_of')) {
         continue;
       }
       // #388: same rationale as the finding->task link above — a legacy
@@ -341,7 +345,7 @@ async function preserveSourceLinks(args: {
   }
 
   for (const sourceLink of sourceLinks) {
-    if (sourceLink.source_type !== 'voc' || sourceLink.relation_type !== 'requested_task') continue;
+    if (!shouldPreserveVocLink(sourceLink, 'requested_task')) continue;
     // #388 review follow-up: this direct voc->task_request link (no Finding
     // in between) can also predate cross-MS enforcement — same rationale as
     // the finding->task and voc->finding propagation checks above.
@@ -648,7 +652,10 @@ export function createTasksService(deps: TasksServiceDeps) {
             if (!milestone) {
               throw new HttpError('not_found.record', 'milestone not found');
             }
-            if (milestone.primary_managed_system_id !== taskRequest.primary_managed_system_id) {
+            if (!isSameTaskManagedSystem(
+              taskRequest.primary_managed_system_id,
+              milestone.primary_managed_system_id,
+            )) {
               throw new HttpError(
                 'validation.failed',
                 'milestone does not belong to the task request managed system',
@@ -693,7 +700,7 @@ export function createTasksService(deps: TasksServiceDeps) {
             task,
           });
 
-          if (taskRequest.source_type === 'finding') {
+          if (isFindingTaskRequestSource(taskRequest.source_type)) {
             await linkTaskToFinding(tx, {
               workspaceId: args.actor.workspace_id,
               findingId: taskRequest.source_id,
@@ -726,10 +733,11 @@ export function createTasksService(deps: TasksServiceDeps) {
             },
           });
 
-          if (task.assignee_actor_id) {
+          const recipient = taskResponsibilityNotificationActor(null, task.assignee_actor_id);
+          if (recipient) {
             await deps.notify(tx, 'task.assigned_to_me', {
               workspace_id: args.actor.workspace_id,
-              actor_ids: [task.assignee_actor_id],
+              actor_ids: [recipient],
               subject_id: task.id,
               correlation_id: randomUUID(),
               detail: {
@@ -814,7 +822,10 @@ export function createTasksService(deps: TasksServiceDeps) {
             taskId: args.input.task_id,
           });
           if (!task) throw new HttpError('not_found.record', 'task not found');
-          if (task.primary_managed_system_id !== taskRequest.primary_managed_system_id) {
+          if (!isSameTaskManagedSystem(
+            taskRequest.primary_managed_system_id,
+            task.primary_managed_system_id,
+          )) {
             throw new HttpError('permission.denied', 'task is outside task request scope');
           }
 
@@ -916,7 +927,7 @@ export function createTasksService(deps: TasksServiceDeps) {
             });
           }
 
-          if (task.status === args.input.status) {
+          if (!didTaskStatusChange(task.status, args.input.status)) {
             const resolved = task.source_task_request_id
               ? await resolveTaskSource(tx, {
                   workspaceId: args.actor.workspace_id,
@@ -948,7 +959,7 @@ export function createTasksService(deps: TasksServiceDeps) {
             toStatus: updatedTask.status,
             bodyRichContent: statusChangeBody(args.input.reason),
           });
-          if (task.status !== 'released' && updatedTask.status === 'released') {
+          if (didTaskEnterReleased(task.status, updatedTask.status)) {
             if (!deps.boss) {
               throw new Error('pg-boss is required to publish released Task review candidates');
             }
@@ -1074,7 +1085,10 @@ export function createTasksService(deps: TasksServiceDeps) {
             if (!milestone) {
               throw new HttpError('not_found.record', 'milestone not found');
             }
-            if (milestone.primary_managed_system_id !== task.primary_managed_system_id) {
+            if (!isSameTaskManagedSystem(
+              task.primary_managed_system_id,
+              milestone.primary_managed_system_id,
+            )) {
               throw new HttpError(
                 'validation.failed',
                 'milestone does not belong to the task managed system',
@@ -1239,10 +1253,10 @@ export function createTasksService(deps: TasksServiceDeps) {
             actorId: args.input.assignee_actor_id,
             teamId: args.input.assignee_team_id,
           });
-          if (
-            row.assignee_actor_id === responsibility.actorId &&
-            row.assignee_team_id === responsibility.teamId
-          ) {
+          if (!hasTaskResponsibilityChanged(
+            { actorId: row.assignee_actor_id, teamId: row.assignee_team_id },
+            responsibility,
+          )) {
             return { status: 200, body: taskToDto(row) };
           }
           const updated = await updateTaskResponsibility(tx, {
@@ -1265,10 +1279,14 @@ export function createTasksService(deps: TasksServiceDeps) {
               to_team_id: updated.assignee_team_id,
             },
           });
-          if (updated.assignee_actor_id && updated.assignee_actor_id !== row.assignee_actor_id) {
+          const recipient = taskResponsibilityNotificationActor(
+            row.assignee_actor_id,
+            updated.assignee_actor_id,
+          );
+          if (recipient) {
             await deps.notify(tx, 'task.assigned_to_me', {
               workspace_id: args.actor.workspace_id,
-              actor_ids: [updated.assignee_actor_id],
+              actor_ids: [recipient],
               subject_id: updated.id,
               correlation_id: randomUUID(),
               detail: {

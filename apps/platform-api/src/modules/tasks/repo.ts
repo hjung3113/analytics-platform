@@ -106,6 +106,11 @@ const TASK_SELECT = sql`
   source_task_request_id, created_by, created_at, updated_at
 `;
 
+/** Set-based insert for the throwaway preview scale seed. */
+export async function insertTaskScaleFixture(tx: Tx, insertBody: SQL): Promise<void> {
+  await tx.execute(sql`insert into task.tasks ${insertBody}`);
+}
+
 export async function insertTask(
   tx: Tx,
   input: {
