@@ -93,6 +93,27 @@ it('keeps the tab the user put in front across reload, drill and restore while t
   expect(locatePanel(restored.layout, 'c')).not.toBeNull();
 });
 
+// [x, old, result]: the user reads `old`, and `old` leaves with its step.
+it.each([
+  ['becomes primary', 'a', 'c'],
+  ['was primary already', 'c', 'c'],
+])('brings the result forward when the front tab of its group leaves and it %s', (_, before, after) => {
+  const tabs: FreeNode = { type: 'group', panels: ['b', 'a', 'c'], active: 'a' };
+  const full: Ctx = { viewport, spec: { ...context(branch('row', [1, 1], tabs, d), ['a', 'b', 'c', 'd']).spec, primaryId: before } };
+  const left: Ctx = { viewport, spec: { ...full.spec, panelIds: ['b', 'c', 'd'], primaryId: after } };
+  const reading = applyCommand(readWorkspace(null, full.spec, full), { type: 'engineEdit', edit: { kind: 'activate', panelId: 'a' } }, full);
+  expect(locatePanel(reading.layout, 'c')?.group.active).toBe('a');
+  expect(locatePanel(readWorkspace(reading, left.spec, left).layout, 'c')?.group.active).toBe('c');
+});
+
+it('shows the first tab, as before, when the front tab of a group without the primary leaves', () => {
+  const tabs: FreeNode = { type: 'group', panels: ['b', 'd', 'c'], active: 'd' };
+  const full = context(branch('row', [1, 1], a, tabs), ['a', 'b', 'c', 'd']);
+  const left = context(branch('row', [1, 1], a, tabs), ['a', 'b', 'c']);
+  const saved = readWorkspace(null, full.spec, full);
+  expect(locatePanel(readWorkspace(saved, left.spec, left).layout, 'c')?.group.active).toBe('b');
+});
+
 it('preserves the edge when renderer read-back docks a floating panel', () => {
   const ctx = context(branch('row', [1, 1], a, b), ['a', 'b']);
   const root = branch('row', [1, 1], a, b);

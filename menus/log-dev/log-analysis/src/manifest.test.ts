@@ -20,5 +20,6 @@ describe('confirmed log explorer registry (#1473)', () => {
     expect(explorerActions).toHaveLength(6);
     expect([...explorerEndpoints, ...explorerActions].every(e => e.menuId === 'log-explorer')).toBe(true);
     expect(explorerActions.map(a => a.id)).toContain('logExplorer.evidenceHandoff');
+    expect(explorerActions.find(a => a.id === 'logExplorer.evidenceHandoff')?.invalidates.map(e => e.id)).toContain('logExplorer.handoffCheck');
   });
 });

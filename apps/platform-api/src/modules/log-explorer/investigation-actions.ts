@@ -245,7 +245,7 @@ export function investigationActions(deps: InvestigationDeps): MenuActionDeclara
             permission,
             requiresScope: false,
             concurrency: 'version',
-            invalidates: INVALIDATES,
+            invalidates: [...INVALIDATES, 'logExplorer.handoffCheck'],
           }),
           currentVersion,
           open,

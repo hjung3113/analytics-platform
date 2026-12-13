@@ -1,4 +1,5 @@
 import { GENERIC_ERROR_MESSAGE } from '../../../../lib/api/errorMapper';
+import { fieldRows, pairRow, wideRow } from '../../../../test/field-rows';
 import { createMilestone, getMilestone, updateMilestone } from '../../../../lib/api/milestones';
 import { listTasks } from '../../../../lib/api/tasks';
 import { ApiError } from '../../../../lib/api/types';
@@ -152,7 +153,30 @@ describe('Milestone mutation error copy', () => {
   );
 });
 
+describe('Milestone detail field layout', () => {
+  it('pairs the properties like the other detail panels (#4085)', async () => {
+    renderDetailPanel();
+    await screen.findByRole('heading', { name: 'SSO Stabilization' });
+
+    expect(fieldRows(document.body)).toEqual(['상태', '담당자', '시작일', '목표일', '생성일'].map(pairRow));
+  });
+});
+
 describe('Milestone create field layout and server validation', () => {
+  it('gives the title and purpose a whole line and pairs the rest in reading order (#4085)', () => {
+    renderCreatePanel();
+
+    expect(fieldRows(document.body)).toEqual([
+      wideRow('제목· 필수'),
+      wideRow('이 마일스톤의 목적· 필수'),
+      pairRow('시스템· 필수'),
+      pairRow('분석 영역'),
+      pairRow('시작일· 필수'),
+      pairRow('목표일· 필수'),
+      pairRow('담당자'),
+    ]);
+  });
+
   it('gives every control the same bounded column', () => {
     renderCreatePanel();
 
@@ -253,6 +277,26 @@ describe('Milestone create field layout and server validation', () => {
     await waitFor(() => expect(title).toHaveFocus());
     expect(title).toHaveAccessibleDescription('제목을 입력해 주세요.');
     expect(screen.getByLabelText('목표일')).toHaveAccessibleDescription('올바른 날짜를 입력해 주세요.');
+  });
+
+  it('focuses a rejected date before the rejected owner that follows it (#4085)', async () => {
+    const user = userEvent.setup();
+    vi.mocked(createMilestone).mockRejectedValue(new ApiError(422, {
+      code: 'validation.failed',
+      message: 'invalid request body',
+      detail: {
+        fields: [
+          { path: ['owner_actor_id'], code: 'out_of_scope' },
+          { path: ['target_date'], code: 'custom' },
+        ],
+      },
+    }));
+    renderCreatePanel({ strictMode: true });
+    fillRequiredCreateFields();
+
+    await user.click(screen.getByRole('button', { name: '생성' }));
+
+    await waitFor(() => expect(screen.getByLabelText('목표일')).toHaveFocus());
   });
 
   it('keeps a fieldless 422 in the action row in Strict Mode', async () => {

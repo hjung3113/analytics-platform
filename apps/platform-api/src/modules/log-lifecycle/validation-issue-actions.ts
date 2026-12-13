@@ -21,7 +21,7 @@ export const VALIDATION_ISSUE_PERMISSIONS = [
   { permission: 'lifecycle:issue-link', capability: 'lifecycle.issue.link' },
   { permission: 'lifecycle:issue-triage', capability: 'lifecycle.issue.triage' },
 ] as const;
-const INVALIDATES = ['logLifecycle.validationIssues', 'logLifecycle.validationIssueDetail', 'logLifecycle.validationIssueActivity', 'logLifecycle.roundDiscussion'];
+const INVALIDATES = ['logLifecycle.validationIssues', 'logLifecycle.validationIssueDetail', 'logLifecycle.validationIssueActivity', 'logLifecycle.roundDiscussion', 'logLifecycle.models'];
 const operations = {
   validationIssueRegister: 'create', validationIssueComment: 'commentIssue', validationIssueCorrect: 'correctField',
   validationIssueLinkOccurrence: 'linkOccurrence', validationIssueLinkEvidence: 'linkEvidence', roundDiscussionComment: 'commentRound',

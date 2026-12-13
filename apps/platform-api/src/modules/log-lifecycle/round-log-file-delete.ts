@@ -40,7 +40,7 @@ export function roundLogFileDeleteAction(deps: LogLifecycleDeps): MenuActionDecl
     spec: {
       id: 'logLifecycle.roundLogFileDelete', menuId: LOG_MODELS_MENU_ID, permission: 'console:access',
       inputKeys: ['attachmentId', 'reason'], requiresScope: false, concurrency: 'none',
-      invalidates: ['logLifecycle.roundLogFiles', 'logLifecycle.projectEvents', 'logLifecycle.roundLogEntryPreview', 'logLifecycle.roundWorkspace'],
+      invalidates: ['logLifecycle.roundLogFiles', 'logLifecycle.projectEvents', 'logLifecycle.roundLogEntryPreview', 'logLifecycle.roundWorkspace', 'logLifecycle.models'],
     },
     receiptPaths: {
       targets: ['attachmentId'],

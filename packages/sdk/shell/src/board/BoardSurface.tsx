@@ -142,10 +142,13 @@ export function BoardSurface({ sheetId: requestedSheetId, onSheetChange, arrival
   const paneScreens = screens(sheet);
   const onLeave = (href: string) => { navigate(href, { focus: 'page', via: 'board' }); };
   const copySources = useRef(new Map<string, CopySource>());
+  // The menus read the sources while rendering, so a pane that becomes verified has to render them again.
+  const [, setSourcesVersion] = useState(0);
   const registerCopySource = useCallback((paneId: string, source: CopySource) => {
     const sources = copySources.current;
     sources.set(paneId, source);
-    return () => { if (sources.get(paneId) === source) sources.delete(paneId); };
+    setSourcesVersion(n => n + 1);
+    return () => { if (sources.get(paneId) === source) { sources.delete(paneId); setSourcesVersion(n => n + 1); } };
   }, []);
   const readPaneSource: ReadPaneCopySource = (sourceSheet, slot) => {
     if (!slot?.screen || !canMountPaneScreen(registry, canOpen, slot.screen)) return null;
@@ -346,10 +349,11 @@ export function BoardSurface({ sheetId: requestedSheetId, onSheetChange, arrival
 
   const unavailable = (index: number) => { const own = paneScreens[index]; return own !== null && !canMountPaneScreen(registry, canOpen, own); };
   const canGrow = dock && sheet.panes.length < MAX_TABS;
-  const duplicateOff = (index: number) => (unavailable(index) ? text.paneUnavailable : emptyIndex === -1 && !canGrow ? text.noEmptyPane : null);
+  const unverified = (index: number) => paneScreens[index] !== null && readPaneSource(sheet, sheet.panes[index]) === null;
+  const duplicateOff = (index: number) => (unavailable(index) ? text.paneUnavailable : emptyIndex === -1 && !canGrow ? text.noEmptyPane : unverified(index) ? text.paneNotReady : null);
   const axes = useEquipmentAxes();
   const signals = paneSignals(registry, canOpen, paneScreens, text.noneValue, axes, lang, t('membershipAsOf'));
-  const applyOff = (index: number) => (unavailable(index) ? text.paneUnavailable : signals[index]?.compared ? null : text.applyToAllNone);
+  const applyOff = (index: number) => (unavailable(index) ? text.paneUnavailable : !signals[index]?.compared ? text.applyToAllNone : unverified(index) ? text.paneNotReady : null);
   const emptyIndex = firstEmptyPane(sheet);
   const selectionHistory = useRef<{ session: typeof session; revision: number; slotsBySheet: Map<string, string[]> } | null>(null);
   const selectedSlot = sheet.panes[selectedIndex(sheet)];

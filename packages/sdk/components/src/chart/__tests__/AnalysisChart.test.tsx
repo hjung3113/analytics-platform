@@ -170,6 +170,8 @@ it('uses dashed unknown markers and outline selection without changing ramp colo
   expect(selection()).toHaveTextContent('2칸 선택');
   expect(itemAt(itemAt(option().series, 0)?.data, 0).itemStyle.color).toBe(color);
   expect(option().series.find(serie => serie.id === '__selectionOutline')).toMatchObject({ type: 'custom', silent: true });
+  expect(itemAt(itemAt(option().series, 0)?.data, 0).itemStyle).toMatchObject({ color, borderWidth: 0 });
+  expect(option().series.find(series => series.id === '__selectionOutline')?.data).toEqual([[0, 0, 0], [1, 0, 1]]);
   expect(option().series[0]?.emphasis.focus).toBe('none');
   expect(option().brush.inBrush).toEqual({}); expect(option().brush.outOfBrush).toEqual({});
 });

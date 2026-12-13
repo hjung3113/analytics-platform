@@ -1,6 +1,6 @@
 import { emptyGlobal } from '@ap/contracts';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { logAnalysisMock, logAnalysisActionsMock, resetExplorer } from './index';
+import { logAnalysisMock, logAnalysisActionsMock, resetExplorer, ROUND_ID, ROUND_INVESTIGATION, setExplorerMockRoundHandoff } from './index';
 import { recordsEndpoint, investigationDetailEndpoint, evidenceAdd, evidenceHandoff, periodsEndpoint, windowEndpoint } from '../endpoints';
 
 const endpoint = (id: string) => logAnalysisMock.find(e => e.spec.id === id)!;
@@ -102,5 +102,27 @@ describe('knowledge handoff mock (#1474c)', () => {
     const detail = call('investigationDetail', { investigationId: id });
     const target = { kind: 'knowledgeDraft', mode: 'create', owner: { modelId: '14740000-0000-4000-8000-000000000010' }, title: `검사 [${marker}] 재현`, observation: '관찰 사실' };
     expect(() => hand().handle({ actor: 'engineer', scopeId: null, input: { id, refs: [detail.evidence[0].ref], target } })).toThrow();
+  });
+  it('forwards fresh Round handoffs with a timestamp to the owning lifecycle mock store and skips duplicates (C2 / #4133)', () => {
+    const received: { roundId: string; count: number; actor: string; at: string }[] = [];
+    setExplorerMockRoundHandoff((roundId, refs, actor, at) => {
+      received.push({ roundId, count: refs.length, actor, at });
+    });
+    try {
+      const add = logAnalysisActionsMock.find(a => a.spec.id === evidenceAdd.id)!;
+      const ref = { fileRef: 'source-b', line: 42, fileSha256: 'b'.repeat(64) };
+      add.handle({ actor: 'engineer', scopeId: null, input: { id: ROUND_INVESTIGATION, ref } });
+      const first = hand().handle({ actor: 'engineer', scopeId: null, input: { id: ROUND_INVESTIGATION, refs: [ref], target: { kind: 'round', roundId: ROUND_ID } } });
+      expect(first.data).toMatchObject({ targetKind: 'round', handedOff: 1, alreadyAttached: 0 });
+      expect(received).toHaveLength(1);
+      expect(received[0]).toMatchObject({ roundId: ROUND_ID, count: 1, actor: 'engineer' });
+      expect(Number.isNaN(Date.parse(received[0]!.at))).toBe(false);
+
+      const second = hand().handle({ actor: 'engineer', scopeId: null, input: { id: ROUND_INVESTIGATION, refs: [ref], target: { kind: 'round', roundId: ROUND_ID } } });
+      expect(second.data).toMatchObject({ targetKind: 'round', handedOff: 0, alreadyAttached: 1 });
+      expect(received).toHaveLength(1);
+    } finally {
+      setExplorerMockRoundHandoff(null);
+    }
   });
 });

@@ -12,6 +12,7 @@ import type { Tx } from '../../../db/tx.js';
 import type { FilterCondition } from '../../../lib/list-params/catalog-filters.js';
 import type { ListQuery, Page } from '../../../lib/list-params/types.js';
 import { escapeLikePattern } from '../../../lib/sql-like.js';
+import { latestParentAttachmentActivitySql } from '../../attachments/index.js';
 import { type Viewer, ref, visibleModelSql, visibleSoftwareSql, toCodeKey } from '../../log-knowledge/index.js';
 import type { EventQuery } from '../domain/lifecycle-params.js';
 import { canSetStage, reopenTarget, STAGES } from '../domain/stage-transitions.js';
@@ -50,6 +51,119 @@ export interface ModelRow {
 }
 
 const order = (expr: SQL | AnyPgColumn, descending: boolean): SQL => (descending ? desc(expr) : asc(expr));
+const orderNullsLast = (expr: SQL, descending: boolean): SQL => (descending ? sql`${expr} desc nulls last` : sql`${expr} asc nulls last`);
+
+/** Single server discriminator for Round-scoped project events, shared by visibility, redaction, history and activity rank. */
+const ROUND_SCOPED_PROJECT_EVENT_KINDS = ['round_logs_opened', 'round_log_file_deleted', 'result_sent'] as const;
+const isRoundScopedProjectEventSql = (kind: SQL | AnyPgColumn): SQL =>
+  sql`${kind} in (${sql.join(ROUND_SCOPED_PROJECT_EVENT_KINDS.map((k) => sql`${k}`), sql`, `)})`;
+
+/** Visibility predicate shared by `listProjectEvents` and `projectActivitySql` so hidden SW or Round events stay unobservable. */
+function visibleProjectEventSql(
+  viewer: Viewer,
+  cols: { workspaceId: SQL; projectId: SQL; kind: SQL; before: SQL; after: SQL },
+): SQL {
+  const roundScoped = isRoundScopedProjectEventSql(cols.kind);
+  return sql`(
+    ((${cols.before}->>'softwareId') is null or ${visibleSoftwareSql(viewer, sql`(${cols.before}->>'softwareId')::uuid`)})
+    and ((${cols.after}->>'softwareId') is null or ${visibleSoftwareSql(viewer, sql`(${cols.after}->>'softwareId')::uuid`)})
+    and (${cols.kind} <> 'gate_decided' or exists (
+      select 1 from log_lifecycle.gate_decision event_gd
+      join log_lifecycle.validation_round event_r on event_r.workspace_id = event_gd.workspace_id and event_r.id = event_gd.round_id
+      where event_gd.workspace_id = ${cols.workspaceId} and event_r.project_id = ${cols.projectId}
+        and event_gd.id::text = ${cols.after}->>'gateDecisionId' and ${roundVisibleSql(viewer, sql`event_r.id`)}
+    ))
+    and (not (${roundScoped}) or exists (
+      select 1 from log_lifecycle.validation_round logs_round
+      where logs_round.workspace_id = ${cols.workspaceId} and logs_round.project_id = ${cols.projectId}
+        and logs_round.id::text = ${cols.after}->>'roundId' and ${roundVisibleSql(viewer, sql`logs_round.id`)}
+    ))
+  )`;
+}
+
+/**
+ * Latest write timestamp visible to `viewer` for the selected development project `p` (null when the model has no
+ * selected project). Every child branch applies the same Round/software/issue visibility predicates as the detail reads,
+ * so hidden activity cannot be observed through list order. Reading never touches these timestamps.
+ */
+function projectActivitySql(viewer: Viewer): SQL<Date | null> {
+  const projectWs = ref(p.workspaceId);
+  const projectId = ref(p.id);
+  const projectCreatedAt = ref(p.createdAt);
+  const visibleEvent = visibleProjectEventSql(viewer, {
+    workspaceId: sql`act_e.workspace_id`,
+    projectId: sql`act_e.project_id`,
+    kind: sql`act_e.kind`,
+    before: sql`act_e.before`,
+    after: sql`act_e.after`,
+  });
+  return sql<Date | null>`case when ${projectId} is null then null else greatest(
+    ${projectCreatedAt},
+    (select max(act_e.at) from log_lifecycle.development_event act_e
+      where act_e.workspace_id = ${projectWs} and act_e.project_id = ${projectId} and ${visibleEvent}),
+    ${latestParentAttachmentActivitySql(projectWs, 'development_project', projectId)},
+    (select max(greatest(
+      act_r.created_at,
+      act_r.updated_at,
+      ${latestParentAttachmentActivitySql(sql`act_r.workspace_id`, 'validation_round', sql`act_r.id`)},
+      (select max(act_gd.at) from log_lifecycle.gate_decision act_gd
+        where act_gd.workspace_id = act_r.workspace_id and act_gd.round_id = act_r.id),
+      (select max(act_er.at) from log_lifecycle.round_evidence_ref act_er
+        where act_er.workspace_id = act_r.workspace_id and act_er.round_id = act_r.id),
+      (select max(act_rc.created_at) from log_lifecycle.round_comment act_rc
+        where act_rc.workspace_id = act_r.workspace_id and act_rc.round_id = act_r.id),
+      (select max(greatest(
+        act_q.created_at,
+        act_q.updated_at,
+        act_q.ended_at,
+        (select max(greatest(
+          act_a.started_at,
+          act_a.ended_at,
+          (select max(act_op.created_at) from log_lifecycle.attempt_opinion act_op
+            where act_op.workspace_id = act_a.workspace_id and act_op.attempt_id = act_a.id),
+          (select max(act_dg.created_at) from log_lifecycle.attempt_diagnostic act_dg
+            where act_dg.workspace_id = act_a.workspace_id and act_dg.attempt_id = act_a.id)
+        )) from log_lifecycle.execution_attempt act_a
+          where act_a.workspace_id = act_q.workspace_id and act_a.request_id = act_q.id),
+        (select max(act_vs.recorded_at) from log_lifecycle.vf_review_snapshot act_vs
+          where act_vs.workspace_id = act_q.workspace_id and act_vs.request_id = act_q.id),
+        (select max(act_vd.recorded_at) from log_lifecycle.vf_item_decision act_vd
+          where act_vd.workspace_id = act_q.workspace_id and act_vd.request_id = act_q.id),
+        (select max(greatest(act_vf.created_at, act_vf.cancelled_at)) from log_lifecycle.vf_followup_request act_vf
+          where act_vf.workspace_id = act_q.workspace_id and act_vf.request_id = act_q.id),
+        (select max(act_vl.created_at) from log_lifecycle.vf_item_issue_link act_vl
+          join log_lifecycle.validation_issue act_vli
+            on act_vli.workspace_id = act_vl.workspace_id and act_vli.id = act_vl.issue_id
+          where act_vl.workspace_id = act_q.workspace_id and act_vl.request_id = act_q.id
+            and act_vli.project_id = ${projectId}
+            and ${roundVisibleSql(viewer, sql`act_vli.first_round_id`)})
+      )) from log_lifecycle.execution_request act_q
+        where act_q.workspace_id = act_r.workspace_id and act_q.round_id = act_r.id)
+    )) from log_lifecycle.validation_round act_r
+      where act_r.workspace_id = ${projectWs} and act_r.project_id = ${projectId}
+        and ${roundVisibleSql(viewer, sql`act_r.id`)}),
+    (select max(greatest(
+      act_i.created_at,
+      (select max(greatest(
+        act_o.created_at,
+        (select max(act_oe.created_at) from log_lifecycle.validation_issue_evidence_ref act_oe
+          where act_oe.workspace_id = act_o.workspace_id and act_oe.occurrence_id = act_o.id)
+      )) from log_lifecycle.validation_issue_occurrence act_o
+        where act_o.workspace_id = act_i.workspace_id and act_o.issue_id = act_i.id
+          and ${roundVisibleSql(viewer, sql`act_o.round_id`)}),
+      (select max(act_ic.created_at) from log_lifecycle.validation_issue_comment act_ic
+        where act_ic.workspace_id = act_i.workspace_id and act_ic.issue_id = act_i.id),
+      (select max(act_ie.created_at) from log_lifecycle.validation_issue_event act_ie
+        where act_ie.workspace_id = act_i.workspace_id and act_ie.issue_id = act_i.id),
+      (select max(act_it.created_at) from log_lifecycle.validation_issue_transition act_it
+        where act_it.workspace_id = act_i.workspace_id and act_it.issue_id = act_i.id),
+      (select max(act_ia.created_at) from log_lifecycle.validation_issue_attachment_event act_ia
+        where act_ia.workspace_id = act_i.workspace_id and act_ia.issue_id = act_i.id)
+    )) from log_lifecycle.validation_issue act_i
+      where act_i.workspace_id = ${projectWs} and act_i.project_id = ${projectId}
+        and ${roundVisibleSql(viewer, sql`act_i.first_round_id`)})
+  ) end`;
+}
 
 function columnFilter(column: AnyPgColumn, condition: FilterCondition | undefined, as: (v: string) => unknown = (v) => v): SQL | undefined {
   if (!condition) return undefined;
@@ -138,6 +252,8 @@ export async function listModels(tx: Tx, q: ListQuery & { includeClosedProjects?
   const round = (column: string) =>
     sql`(select lr.${sql.raw(column)} from ${r} lr where lr.workspace_id = ${m.workspaceId} and lr.project_id = ${p.id} and ${roundVisibleSql(viewer, sql`lr.id`)} order by lr.seq desc limit 1)`;
   const softwareCount = sql<number>`(select count(*)::int from ${softwareVersions} s where s.workspace_id = ${m.workspaceId} and s.model_id = ${m.id} and s.active and ${visibleSoftwareSql(viewer, sql`s.id`)})`;
+  const sortByActivity = q.sorting.some((s) => s.id === 'projectActivity');
+  const projectActivity = sortByActivity ? projectActivitySql(viewer) : undefined;
   const sortable: Record<string, SQL | AnyPgColumn> = {
     code: m.codeKey,
     name: m.name,
@@ -148,6 +264,15 @@ export async function listModels(tx: Tx, q: ListQuery & { includeClosedProjects?
     createdAt: m.createdAt,
     updatedAt: m.updatedAt,
   };
+  const orderByClauses = [
+    ...q.sorting.map((s) =>
+      s.id === 'projectActivity'
+        ? orderNullsLast(projectActivity as SQL, s.desc)
+        : order(sortable[s.id] as SQL | AnyPgColumn, s.desc),
+    ),
+    ...(sortByActivity && !q.sorting.some((s) => s.id === 'code') ? [asc(m.codeKey)] : []),
+    asc(m.id),
+  ];
   const rows = await tx
     .select({
       row: m,
@@ -165,8 +290,8 @@ export async function listModels(tx: Tx, q: ListQuery & { includeClosedProjects?
       and(eq(p.workspaceId, m.workspaceId), eq(p.modelId, m.id), projectVisibleSql(viewer, ref(p.id)), projectChoice),
     )
     .where(where)
-    // `id` makes every order total, so a page never repeats a row.
-    .orderBy(...q.sorting.map((s) => order(sortable[s.id] as SQL | AnyPgColumn, s.desc)), asc(m.id))
+    // `id` makes every order total, so offset pages neither repeat nor skip rows while rows and grants stay unchanged.
+    .orderBy(...orderByClauses)
     .limit(q.pageSize)
     .offset(q.page * q.pageSize);
   const [totalRow] = await tx
@@ -302,22 +427,19 @@ export async function listProjectEvents(tx: Tx, workspaceId: string, q: EventQue
   const e = developmentEvents;
   const actorAlias = 'event_actor';
   const actor = alias(actors, actorAlias);
-  const roundScoped = sql`${e.kind} in ('round_logs_opened', 'round_log_file_deleted', 'result_sent')`;
-  const where = and(eq(e.workspaceId, workspaceId), eq(e.projectId, q.projectId), projectVisibleSql(viewer, ref(e.projectId)),
-    sql`((${e.before}->>'softwareId') is null or ${visibleSoftwareSql(viewer, sql`(${ref(e.before)}->>'softwareId')::uuid`)})`,
-    sql`((${e.after}->>'softwareId') is null or ${visibleSoftwareSql(viewer, sql`(${ref(e.after)}->>'softwareId')::uuid`)})`,
-    // Gate events copy Round-owned prose. Missing or unrelated decisions fail closed for rows and totals alike.
-    sql`(${e.kind} <> 'gate_decided' or exists (
-      select 1 from log_lifecycle.gate_decision event_gd
-      join log_lifecycle.validation_round event_r on event_r.workspace_id = event_gd.workspace_id and event_r.id = event_gd.round_id
-      where event_gd.workspace_id = ${e.workspaceId} and event_r.project_id = ${e.projectId}
-        and event_gd.id::text = ${e.after}->>'gateDecisionId' and ${roundVisibleSql(viewer, sql`event_r.id`)}
-    ))`,
-    sql`(not (${roundScoped}) or exists (
-      select 1 from log_lifecycle.validation_round logs_round
-      where logs_round.workspace_id = ${ref(e.workspaceId)} and logs_round.project_id = ${ref(e.projectId)}
-        and logs_round.id::text = ${ref(e.after)}->>'roundId' and ${roundVisibleSql(viewer, sql`logs_round.id`)}
-    ))`);
+  const roundScoped = isRoundScopedProjectEventSql(e.kind);
+  const where = and(
+    eq(e.workspaceId, workspaceId),
+    eq(e.projectId, q.projectId),
+    projectVisibleSql(viewer, ref(e.projectId)),
+    visibleProjectEventSql(viewer, {
+      workspaceId: ref(e.workspaceId),
+      projectId: ref(e.projectId),
+      kind: ref(e.kind),
+      before: ref(e.before),
+      after: ref(e.after),
+    }),
+  );
   // The page and count share one visibility evaluation, including the statement-time grant deadline.
   const { rows } = await tx.execute<ProjectEventPageRow>(sql`
     with visible as materialized (

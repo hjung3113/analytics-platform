@@ -4,7 +4,7 @@ import { GLOSSARY } from '../../../../lib/copy/glossary';
 import type { VocListItem } from '@ap/feature-shared';
 import { ReporterStatusBadge, SEVERITY_LABELS } from '../../../../ui/index';
 import type { ReporterFacingStatusEnum } from '../../../../ui/index';
-import { FieldRow, cn } from '@ap/ui';
+import { FieldList, FieldRow, cn } from '@ap/ui';
 import type { AvatarUser, SeverityEnum } from '@ap/ui';
 import { ArrowRight } from 'lucide-react';
 import type * as React from 'react';
@@ -36,7 +36,7 @@ function ownerLabel(
 
 function DiffRow({ id, label, from, to }: { id: string; label: string; from: string; to: string }) {
   return (
-    <FieldRow label={label}>
+    <FieldRow label={label} inset="none">
       <span className="flex items-center gap-1.5 text-sm" data-testid={`summary-diff-row-${id}`}>
         <span className="text-text-muted line-through">{from}</span>
         <ArrowRight size={10} className="text-text-muted shrink-0" aria-hidden="true" />
@@ -71,7 +71,7 @@ export function TriageSummaryCard({
           {triageState === 'triaged' ? '변경 없음' : '변경 없음 — 현재 값 그대로 확정됩니다.'}
         </p>
       ) : (
-        <>
+        <FieldList columns>
           {severityChanged && (
             <DiffRow
               id="Severity"
@@ -117,7 +117,7 @@ export function TriageSummaryCard({
               }
             />
           )}
-        </>
+        </FieldList>
       )}
 
       {currentReporterStatus !== undefined && (

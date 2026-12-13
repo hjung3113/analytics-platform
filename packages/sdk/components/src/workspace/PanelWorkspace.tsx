@@ -431,7 +431,7 @@ function WorkspaceBody({ panels, awayPanels, panelSplits, presets: given, initia
       reconciled = { state, caps: null };
       setSession({ ...session, opened: { ...session.opened, state } });
     } else if (declarationChanged) {
-      reconciled = reconcileWorkspaceDeclaration(afterDeletes, ctx);
+      reconciled = reconcileWorkspaceDeclaration(afterDeletes, ctx, storedState.layout);
     }
     const deletedChange = afterDeletes.state !== storedState;
     const memoryDeleteWrite = deletedChange && (edit !== null || session.opened.hasStoredState);
@@ -449,7 +449,7 @@ function WorkspaceBody({ panels, awayPanels, panelSplits, presets: given, initia
       const compactDeleted = deleteCommand
         ? applyCommand(compactState, deleteCommand, compactCtx)
         : compactState;
-      const nextCompact = declarationChanged ? normalizeWorkspace(compactDeleted, compactCtx) : compactDeleted;
+      const nextCompact = declarationChanged ? normalizeWorkspace(compactDeleted, compactCtx, 'live', compactState.layout) : compactDeleted;
       if (nextCompact !== compactState) setCompactEdit({ key: compactKey, state: nextCompact });
     }
   } else if (!session.viewportSettled && storedState.layout.mode === 'stack' && !narrow && viewport !== null) {

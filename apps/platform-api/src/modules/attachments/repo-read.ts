@@ -13,6 +13,20 @@ import type { UploadIntakeProfile } from './upload-part.js';
 /** A linked file is deleted when its attachment row is archived. */
 export const attachmentArchivedSql = (row: SQL) => sql`${row}.archived_at is not null`;
 
+/** Latest link or archive instant of attachments owned by one non-VOC parent in the workspace. */
+export const latestParentAttachmentActivitySql = (
+  workspaceId: SQL,
+  parentKind: Exclude<AttachmentParentKind, 'voc'>,
+  parentId: SQL,
+): SQL<Date | null> =>
+  sql<Date | null>`(
+    select max(greatest(att.linked_at, att.archived_at))
+      from voc.voc_attachments att
+     where att.parent_kind = ${parentKind}
+       and att.parent_id = ${parentId}
+       and att.storage_key like (${workspaceId}::text || '/%')
+  )`;
+
 export interface ParentAttachmentRow {
   id: string;
   name: string;
