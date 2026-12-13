@@ -197,7 +197,7 @@ export function VocDrawer({ voc, lang, expandedStyle }: { voc: VocDrawerControll
     className={expanded ? expandedDetailClass : cn('flex h-full max-w-[520px] shrink-0 flex-col overflow-hidden border-border-subtle bg-surface-detail',
       voc.visible ? 'relative z-30 w-[clamp(360px,var(--detail-panel-width,440px),520px)] min-w-[360px] border-l shadow-xl' : 'w-0 min-w-0 border-l-0')}>
     <header className="flex h-[50px] shrink-0 items-center justify-between gap-2 border-b border-border-subtle px-4">
-      <h2 ref={voc.heading} tabIndex={-1} className="t-card-title outline-none focus-visible:ring-2 focus-visible:ring-focus-ring">{text.title}</h2>
+      <h2 ref={voc.heading} tabIndex={-1} className="t-card-title rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-focus-ring">{text.title}</h2>
       <div className="flex items-center gap-1">
         <DetailPanelFullscreenToggle expandLabel={t('detailExpand')} collapseLabel={t('detailCollapse')} />
         <Button type="button" variant="ghost" size="sm" onClick={voc.requestClose}>{text.close}</Button>

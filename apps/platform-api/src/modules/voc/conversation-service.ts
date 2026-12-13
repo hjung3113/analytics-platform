@@ -141,7 +141,7 @@ export function createConversationService(deps: {
       throw mapTriageDenyToHttpError(decision.reason, actor.role_level, row.primaryManagedSystemId);
     }
 
-    const currentStatus = row.reporterFacingStatus as ReporterFacingStatus;
+    const currentStatus = row.reporterFacingStatus;
     const nextStatus = input.next_reporter_facing_status;
 
     // 3. Skip-path guard: skip=true && next === current → 422 (codex cycle-1 fix).

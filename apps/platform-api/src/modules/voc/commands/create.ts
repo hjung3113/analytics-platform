@@ -20,7 +20,7 @@ import { insertVoc } from '../repo.js';
 import { operatorOnlyVocFields } from '../reporter-projection.js';
 import { resolveOwner } from '../responsibility.js';
 import type { CreateVocActor, VocEnvelope, VocServiceDeps } from '../service.js';
-import { type ReporterFacingStatus, nextReporterStates } from '../transitions.js';
+import { nextReporterStates } from '../transitions.js';
 
 import { actorEffectiveScope, inReporterArm } from '../authorization.js';
 
@@ -235,7 +235,7 @@ export function createVocCreateCommands(deps: VocServiceDeps) {
     // row renders "처리 대기" copy); next_reporter_states reads the
     // transition matrix from #12.
     const nextStates = await nextReporterStates(
-      row.reporterFacingStatus as ReporterFacingStatus,
+      row.reporterFacingStatus,
       tx,
     );
     await deps.recoveryRecorder?.discover(tx, actor.workspace_id, [{ type: 'voc', id: row.id }]);
@@ -260,7 +260,7 @@ export function createVocCreateCommands(deps: VocServiceDeps) {
       title: row.title,
       description_rich_content: row.descriptionRichContent,
       ...operatorOnlyVocFields({ ...row, severity: null }, isReporterArm),
-      reporter_facing_status: row.reporterFacingStatus as ReporterFacingStatus,
+      reporter_facing_status: row.reporterFacingStatus,
       triage_state: 'untriaged',
       ...routing,
       source_context: row.sourceContext,

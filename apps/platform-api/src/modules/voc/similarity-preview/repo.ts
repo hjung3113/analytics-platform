@@ -1,6 +1,8 @@
+import type { VocSimilarityPreviewOutcome, VocSimilarityPreviewPeriod } from '@ap/feature-shared/enums';
 import type { SimilarityPreviewResponse } from '@ap/feature-shared';
 import { sql } from 'drizzle-orm';
 import type { Db } from '../../../db/client.js';
+import { stateLiteral } from '../../../db/schema/check-values.js';
 import type { Tx } from '../../../db/tx.js';
 import { type Scope, similarVocVisibilityPredicate } from '../authorization.js';
 import { VOC_RECOMMENDATION_SIMILARITY_THRESHOLD } from '../recommendations/constants.js';
@@ -26,7 +28,7 @@ export interface PreviewKey {
 export interface PreviewRow extends PreviewIdentity {
   id: string;
   request_hash: string;
-  outcome: 'reserved' | 'succeeded' | 'failed' | 'timed_out' | 'outcome_unknown';
+  outcome: VocSimilarityPreviewOutcome;
   vector: string | null;
   vector_expires_at: Date | null;
 }
@@ -91,7 +93,7 @@ export async function candidates(
 export class BudgetDenied extends Error {
   constructor(
     readonly scope: 'workspace' | 'actor',
-    readonly period: 'minute' | 'day',
+    readonly period: VocSimilarityPreviewPeriod,
     readonly retryAfter: number,
   ) {
     super('preview budget denied');
@@ -174,7 +176,7 @@ export async function complete(
   await db.execute(sql`UPDATE voc.voc_similarity_preview_requests SET outcome=${args.outcome},
     completed_at=${args.now}, vector=${args.vector ?? null}::vector,
     vector_expires_at=${args.vectorExpiresAt ?? null}::timestamptz
-    WHERE id=${args.id} AND outcome='reserved'`);
+    WHERE id=${args.id} AND outcome=${stateLiteral<VocSimilarityPreviewOutcome>('reserved')}`);
 }
 export async function cleanupPreview(db: Db): Promise<void> {
   await db.transaction(async (tx) => {
@@ -184,6 +186,6 @@ export async function cleanupPreview(db: Db): Promise<void> {
       sql`DELETE FROM voc.voc_similarity_preview_requests WHERE expires_at <= statement_timestamp()`,
     );
     await tx.execute(sql`DELETE FROM voc.voc_similarity_preview_budgets WHERE window_start +
-      CASE period WHEN 'minute' THEN interval '1 minute' ELSE interval '1 day' END <= statement_timestamp()`);
+      CASE period WHEN ${stateLiteral<VocSimilarityPreviewPeriod>('minute')} THEN interval '1 minute' ELSE interval '1 day' END <= statement_timestamp()`);
   });
 }

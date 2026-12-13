@@ -76,6 +76,7 @@
 | 지표별 버전 키가 등록되면: 버전 확인은 지표별 버전 목록·정의를 표시. 변경을 채택할 경우 해당 키를 명시적으로 바꾸고 재조회; 전역 동일 metric 쌍과 충돌하면 오류 | Candidate UI / Decided 검증 — [06](../../../../docs/contract/kernel.md) §6.1 |
 | 사이클타임 상세는 Context Link helper로 이동. Scope/Time/Equipment 및 미적용 전역 Context 보존. cycleTimeVersion을 동일 metricId/version 쌍으로 전달하려면 명시적 목적지 계약 필요; 기존 다른 전역 쌍을 덮어쓰지 않음 | Decided 경계 / Candidate 목적지 매핑 — [06](../../../../docs/contract/platform-ui-contract.md) §6.1/§6.4/§22 |
 | room_name·PPID·Recipe·Equipment Group 두 층은 목적지 지원 여부와 무관하게 보존하고 지원하는 값만 적용. granularity/다른 지표 버전은 자동 복사하지 않음. 분석 복귀 시 진입 전 Context를 그대로 복원 | Decided — [06](../../../../docs/contract/platform-ui-contract.md) §6.4/§22 |
+| 확인할 항목의 설비 행에서 사이클타임 상세를 열면 해당 행의 공정과 설비를 적용하고 설비 기준으로 연다. 적용 기간은 이어받는다. 비Process 체류는 요약과 순위에서 소수 셋째 자리까지 표시한다. | #4036 |
 | Lot/다른 지표 쌍과 지표별 미지원 PPID/Recipe는 URL 보존+미적용 표시; 임의 제거 없음. back/forward는 등록된 URL 상태 재검증 후 복원 | Decided — [06](../../../../docs/contract/kernel.md) §6.1/§6.4 |
 | 표 보기/신뢰 근거 보기는 현재 영역을 펼치는 로컬 상태. KPI 카드 클릭은 page key `kpi`만 바꾸고(전역 Context 불변), 숫자 클릭/hover는 전역 필터를 바꾸지 않는다; 상세 진입 링크만 이동 | Candidate — [06](../../../../docs/contract/platform-ui-contract.md) §12.1/§16/§18/§24/§26 |
 | 오류 영역 재시도+Correlation ID. too_large/timeout은 취소·기간 축소·집계 단위 변경 경로. 0값/결측/권한 없음은 별도 표현 | Decided — [06](../../../../docs/contract/platform-ui-contract.md) §17/§19/§27 |

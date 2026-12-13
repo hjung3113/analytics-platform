@@ -78,6 +78,8 @@ export type SmallMultiplesGridProps = {
   analysisSelectionOutput?: { panelId: string; key: string; instanceId?: string } | null;
   /** Show previous data without publishing selections from it. */
   selectionDisabled?: boolean;
+  /** Menu panel actions before the grid's own toolbar controls. */
+  toolbarStart?: ReactNode;
   /** Menu panel actions at the end of the toolbar. The data table is `table`. */
   actions?: ReactNode;
   /**
@@ -138,7 +140,7 @@ function RangeTooltip({ range, gridScroll, children }: { range: string; gridScro
 
 export function SmallMultiplesGrid({ title, unit, series, columns = DEFAULT_COLUMNS, density, showDensityControl, onDensityChange, boundLabels,
   sortOptions, sortId, defaultSortId = ORIGINAL_ORDER, onSortChange, showAxisControl,
-  analysisSelectionOutput, selectionDisabled, actions, table }: SmallMultiplesGridProps) {
+  analysisSelectionOutput, selectionDisabled, toolbarStart, actions, table }: SmallMultiplesGridProps) {
   const { lang } = useI18n();
   const m = useMessages(COMPONENTS_MESSAGES);
   const [localSortId, setLocalSortId] = useState(defaultSortId);
@@ -299,7 +301,8 @@ export function SmallMultiplesGrid({ title, unit, series, columns = DEFAULT_COLU
       <h3 className="text-sm">{title}</h3>
       {tiles.length > 0 && <span className="text-caption tabular text-text-secondary">{m('smallMultiplesCount', { count: formatY(tiles.length) })}</span>}
       <ChartBoundsLegend bounds={legend} singleLine />
-      {(options.length > 0 || actions || (tableOptions && tiles.length > 0)) && <div className={cn('ml-auto flex items-center gap-2', options.length > 0 && 'flex-wrap')}>
+      {(toolbarStart || options.length > 0 || actions || (tableOptions && tiles.length > 0)) && <div className={cn('ml-auto flex items-center gap-2', options.length > 0 && 'flex-wrap')}>
+        {toolbarStart}
         {options.length > 0 && <LocalPanelOptions options={options} values={{ [SORT_ID]: sort?.id ?? ORIGINAL_ORDER,
           [AXIS_OPTION.id]: independent ? INDEPENDENT : AXIS_OPTION.default, [DENSITY_OPTION.id]: activeDensity }} onChange={changeOption} />}
         {tableOptions && tiles.length > 0 && <ChartTableToggle shown={tableShown} toggle={() => { setTableShown(shown => !shown); setTablePage(0); }} />}

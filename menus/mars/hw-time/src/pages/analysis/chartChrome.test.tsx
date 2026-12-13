@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { useI18n, type Lang } from '@ap/kernel';
 import { memoryStorage } from '@ap/kernel/testing';
 import { answer, renderOverview, requests, settle } from './test-support';
 
@@ -26,7 +27,7 @@ it('shows complete totals in the PHOTO overview when all equipment have PM, TR a
 it('opts all Bars into quiet summaries and moves scale captions into their descriptions', async () => {
   const components = await import('@ap/components');
   const frames = vi.spyOn(components, 'AnalysisChartFrame');
-  await renderOverview('&moduleType=PM&drillMotion=Pump&drillModule=PM2&pins=moduleMotions');
+  await renderOverview('&moduleType=PM&drillMotion=Pump&drillModule=PM2&pins=moduleMotions&trend=PM1/Pump');
   for (const [id, panelId] of [['hw-current', 'current'], ['hw-previous', 'previous'], ['hw-module-motions', 'moduleMotions']]) {
     const props = frames.mock.calls.filter(([p]) => p.chartId === id).at(-1)![0];
     expect(props).toMatchObject({ summary: 'quiet' });
@@ -81,7 +82,7 @@ it.each([
   const components = await import('@ap/components');
   const workspaces = vi.spyOn(components, 'PanelWorkspace');
   const frames = vi.spyOn(components, 'AnalysisChartFrame');
-  await renderOverview(search);
+  await renderOverview(search + (search.includes('drillModule') ? '&trend=PM1/Pump' : ''));
   const panels = workspaces.mock.calls.at(-1)![0].panels;
   expect(panels.find(panel => panel.id === 'current')?.title).toEqual(current);
   expect(panels.find(panel => panel.id === 'previous')?.title ?? null).toEqual(previous);
@@ -137,4 +138,34 @@ it('the workspace «보기» holds the options both bar panels read (#3999, owne
   fireEvent.keyDown(view(), { key: 'Enter' });
   expect((await screen.findByRole('menuitemradio', { name: '합 큰 순' })).getAttribute('aria-checked')).toBe('true');
   expect(screen.getByRole('menuitemcheckbox', { name: '시작 맞춤: 켬' }).getAttribute('aria-checked')).toBe('true');
+});
+
+function TestLanguage({ lang }: { lang: Lang }) {
+  const { setLang } = useI18n();
+  return <button onClick={() => setLang(lang)}>Set test language</button>;
+}
+
+it.each([
+  ['ko', ['현재 단계', '앞 단계'], 'PM1 · Pump · 설비별', 'PM · Pump · 설비–Module별 · 앞 단계', /합성 데이터/, /2개 설비/],
+  ['en', ['Current step', 'Previous step'], 'PM1 · Pump · By equipment', 'PM · Pump · Equipment–Module · Previous step', /synthetic data/i, /2 equipment/],
+] as const)('keeps quiet Bars captions and names in the A step tabs in %s', async (lang, tabs, current, previous, synthetic, scale) => {
+  const components = await import('@ap/components');
+  const workspaces = vi.spyOn(components, 'PanelWorkspace');
+  const frames = vi.spyOn(components, 'AnalysisChartFrame');
+  const { renderToStaticMarkup } = await import('react-dom/server');
+  await renderOverview('&moduleType=PM&drillMotion=Pump&drillModule=PM1', answer, { children: <TestLanguage lang={lang} /> });
+  fireEvent.click(screen.getByRole('button', { name: 'Set test language' }));
+  const panels = workspaces.mock.calls.at(-1)![0].panels;
+  expect(panels.map(panel => panel.id)).toContain('motion-breakdown');
+  for (const [id, title, tab] of [['previous', previous, tabs[1]], ['current', current, tabs[0]]] as const) {
+    fireEvent.click(within(screen.getByRole('tablist', { name: 'workspace test tabs' })).getByRole('tab', { name: id }));
+    expect(panels.find(panel => panel.id === id)?.title[lang]).toBe(tab);
+    const props = frames.mock.calls.filter(([p]) => p.chartId === `hw-${id}`).at(-1)![0];
+    expect(props).toMatchObject({ summary: 'quiet', title });
+    const description = renderToStaticMarkup(<>{props.description}</>);
+    expect(description).toMatch(synthetic);
+    expect(description).toMatch(scale);
+    const body = screen.getByRole('region', { name: `panel ${id}` });
+    expect(body.textContent).not.toMatch(synthetic);
+  }
 });

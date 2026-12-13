@@ -1,3 +1,4 @@
+import type { VocSourceContext } from '@ap/feature-shared/enums';
 import { operatorOnlyVocFields } from '../reporter-projection.js';
 import type { VocEnvelope } from '../service.js';
 // Shared VOC mutation envelope projection.
@@ -14,11 +15,11 @@ export function composeEnvelope(
     title: string;
     descriptionRichContent: unknown;
     severity: Exclude<VocEnvelope['severity'], undefined>;
-    reporterFacingStatus: string;
+    reporterFacingStatus: ReporterFacingStatus;
     triageState: VocEnvelope['triage_state'];
     ownerUserId: string | null;
     ownerTeamId: string | null;
-    sourceContext: string;
+    sourceContext: VocSourceContext;
     createdAt: Date;
     updatedAt: Date;
   },
@@ -37,7 +38,7 @@ export function composeEnvelope(
     title: row.title,
     description_rich_content: row.descriptionRichContent,
     ...operatorOnlyVocFields(row, isReporterArm),
-    reporter_facing_status: row.reporterFacingStatus as ReporterFacingStatus,
+    reporter_facing_status: row.reporterFacingStatus,
     triage_state: row.triageState,
     source_context: row.sourceContext,
     created_at: row.createdAt.toISOString(),

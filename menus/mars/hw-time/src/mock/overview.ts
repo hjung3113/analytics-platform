@@ -7,6 +7,7 @@ import {
   type HwTimeModuleType, type HwTimeDistribution, type HwTimeMatrix, type HwTimeMatrixParams, type HwTimeMotionParams, type HwTimeMotionStats, type HwTimeRunParams, type HwTimeRuns, type HwTimeRunObservation,
 } from '../endpoints';
 import { htmBounds, judge, rollUp } from './htm';
+import { aggregateMotionDays, countRunBin, distributionBins } from './motionDays';
 import { equipmentNumber as numberOfEquipment, OVERVIEW_EQUIPMENT_LIMIT, overviewEquipmentIds, syntheticUpperTail } from './syntheticEquipment';
 
 const RUNS_PER_EQUIPMENT = 24;
@@ -137,9 +138,7 @@ function dailyMeans(points: readonly HwTimeRunObservation[], params: HwTimeRunPa
   });
 }
 
-/** Server sample retains outliers of every aligned Motion, so Module roll-up outliers also survive local value changes. */
-export function overviewRuns(ids: readonly string[], params: HwTimeRunParams, context: GlobalContext, { sample }: { sample: boolean }): HwTimeRuns {
-  const bounds = htmBounds(params.moduleType, params.drillMotion);
+function runPopulation(ids: readonly string[], params: HwTimeRunParams, context: GlobalContext): HwTimeRunObservation[] {
   const type = MOCK_MODULE_TYPES.find(t => t.id === params.moduleType)!;
   const from = parseDateTime(context.from!, 'from').getTime();
   const span = parseDateTime(context.to!, 'to').getTime() - from;
@@ -157,7 +156,13 @@ export function overviewRuns(ids: readonly string[], params: HwTimeRunParams, co
       };
     });
   });
-  const points = source.filter(point => (!params.verdict || point.judgement.status === params.verdict) && (!params.date || point.at.slice(0, 10) === params.date));
+  return source.filter(point => (!params.verdict || point.judgement.status === params.verdict) && (!params.date || point.at.slice(0, 10) === params.date));
+}
+
+/** Server sample retains outliers of every aligned Motion, so Module roll-up outliers also survive local value changes. */
+export function overviewRuns(ids: readonly string[], params: HwTimeRunParams, context: GlobalContext, { sample }: { sample: boolean }): HwTimeRuns {
+  const bounds = htmBounds(params.moduleType, params.drillMotion);
+  const points = runPopulation(ids, params, context);
   const outside = (point: HwTimeRunObservation) => Object.values(point.motions).some(j => j.status === 'over' || j.status === 'under');
   const mandatory = points.filter(outside);
   // The bounded synthetic source guarantees <= 400 outliers; refuse rather than silently lose any if that invariant changes.
@@ -174,23 +179,18 @@ export function overviewRuns(ids: readonly string[], params: HwTimeRunParams, co
     bounds: ids.map(equipmentId => ({ equipmentId, moduleId: params.drillModule, motion: params.drillMotion, lower: bounds?.lower ?? null, upper: bounds?.upper ?? null })) };
 }
 
-function distribution(ids: readonly string[], params: HwTimeRunParams, context: GlobalContext): HwTimeDistribution {
-  const full = overviewRuns(ids, params, context, { sample: false });
-  // Same Motion criteria as motionStats/judge; synthetic bounds do not vary by equipment.
+function distributionBounds(params: HwTimeRunParams): HwTimeDistribution['bounds'] {
+  // Same server Motion criteria as motionStats/judge; synthetic bounds do not vary by equipment.
   const criteria = htmBounds(params.moduleType, params.drillMotion);
+  return { lower: criteria?.lower ?? null, upper: criteria?.upper ?? null };
+}
+
+function distribution(ids: readonly string[], params: HwTimeRunParams, context: GlobalContext): HwTimeDistribution {
+  const points = runPopulation(ids, params, context);
   const counts = new Map<number, number>();
-  for (const point of full.points) {
-    const index = Math.floor(point.seconds / DISTRIBUTION_BIN_WIDTH);
-    counts.set(index, (counts.get(index) ?? 0) + 1);
-  }
-  const indices = [...counts.keys()];
-  const bins: HwTimeDistribution['bins'] = [];
-  if (indices.length) {
-    for (let index = Math.min(...indices); index <= Math.max(...indices); index++) {
-      bins.push({ start: index * DISTRIBUTION_BIN_WIDTH, end: (index + 1) * DISTRIBUTION_BIN_WIDTH, count: counts.get(index) ?? 0 });
-    }
-  }
-  return { bins, total: full.total, equipment: ids.length, bounds: { lower: criteria?.lower ?? null, upper: criteria?.upper ?? null } };
+  for (const point of points) countRunBin(counts, point.seconds, DISTRIBUTION_BIN_WIDTH);
+  return { bins: distributionBins(counts, DISTRIBUTION_BIN_WIDTH), total: points.length, equipment: ids.length,
+    bounds: distributionBounds(params) };
 }
 
 export const hwTimeOverviewMock: readonly AnyMockEndpoint[] = [
@@ -251,5 +251,13 @@ export const hwTimeOverviewMock: readonly AnyMockEndpoint[] = [
     validate: ({ params, context }) => validate(params, 'motion', context),
     handle: ({ params, context, equipment }) => distribution(equipmentWithType(overviewEquipmentIds(equipment), params.moduleType), params, context),
     isEmpty: data => data.total === 0,
+  }),
+  defineMockEndpoint(hwTimeOverview.motionDays, {
+    validate: ({ params, context }) => validate(params, 'motion', context),
+    handle: ({ params, context, equipment }) => ({
+      ...aggregateMotionDays(runPopulation(equipmentWithType(overviewEquipmentIds(equipment), params.moduleType), params, context), DISTRIBUTION_BIN_WIDTH),
+      bounds: distributionBounds(params),
+    }),
+    isEmpty: data => data.days.length === 0,
   }),
 ];

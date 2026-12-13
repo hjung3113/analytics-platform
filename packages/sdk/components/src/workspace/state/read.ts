@@ -80,7 +80,8 @@ export function normalizeWorkspace(state: WorkspaceState, ctx: Ctx, origin: RowH
   if (!layout) return initializedWorkspace(ctx, { mode: state.layout.mode, presetId: preset });
   const known = new Set(spec.panelIds);
   const selected = state.panels && Object.entries(state.panels).filter(([id, intent]) =>
-    known.has(id) && id !== spec.primaryId && (intent.place.at !== 'free' || intent.edge || intent.slot || intent.home));
+    (known.has(id) || spec.awayIds?.has(id)) && id !== spec.primaryId
+      && (intent.place.at !== 'free' || intent.edge || intent.slot || intent.home));
   const panels = selected?.length === Object.keys(state.panels ?? {}).length ? state.panels
     : selected?.length ? Object.fromEntries(selected) : undefined;
 

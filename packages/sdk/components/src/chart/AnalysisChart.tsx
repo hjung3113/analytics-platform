@@ -12,7 +12,7 @@ import type { Assessment, Reaggregation, Text } from '@ap/contracts';
 import { COMPONENTS_MESSAGES } from '../messages';
 import { useThemeRevision, type ThemeColorToken } from '@ap/ui/theme';
 import type { ECharts, EChartsCoreOption } from 'echarts/core';
-import { chartTheme, EChart, token } from './EChart';
+import { chartTheme, EChart, EChartInternal, token } from './EChart';
 import { downloadChartCsv } from './analysisChartCsv';
 import { ChartImageCopyButton, ChartImagePrintButton, ImageActionStatus, useImageActionGate, type ChartExportActionsPolicy } from './ChartImageCopyButton';
 import { echartImageBlob } from './chartImageCopy';
@@ -163,6 +163,10 @@ export type TopNBarSpec = ChartReferenceOptions & {
 export type HistogramBin = { start: number; end: number; count: number };
 export type HistogramSpec = ChartReferenceOptions & {
   kind: 'histogram'; xUnit: string; xLabel: string;
+  /** Minimum count-axis ceiling. Useful when comparing subsets on a common count scale. */
+  yMax?: number;
+  /** Interpolate bin geometry when the bin edges stay the same. */
+  markContinuity?: boolean;
   selectedBin?: { start: number; end: number } | null;
   referenceLines?: { id: string; value: number; label: string; tone?: ChartStatus['tone'] }[];
   /** Consumer judgement only; never inferred from reference lines. */
@@ -687,6 +691,7 @@ export function AnalysisChart(p: AnalysisChartProps) {
       {showLegend && chrome === 'minimal' && kindLegend}
       <p className="border-t border-border-subtle pt-2 text-text-secondary">{summary}</p>
     </>} />;
+  const ChartPlot = spec.kind === 'histogram' && spec.markContinuity ? EChartInternal : EChart;
   return <section ref={chartRoot} role="region" aria-labelledby={titleId} aria-describedby={summaryId} data-analysis-chart={section ? '' : undefined} className={cn(compactChrome && 'group/chart', 'relative flex min-w-0 flex-col rounded-lg border border-border-subtle bg-surface-card elevation-panel', size === 'fill' && (chrome === 'standard' ? 'h-full min-h-0' : FILL_CARD_CLASS), fittedDonut && 'min-h-64 overflow-y-auto', embedded && 'rounded-none border-0 shadow-none')}>
     <AnalysisChartPart enabled={section !== null}>
       {topN ? <>{rankingToolbar}{showLegend && chrome === 'full' && kindLegend}
@@ -714,7 +719,7 @@ export function AnalysisChart(p: AnalysisChartProps) {
             lastSelected.drill();
           }
         } : undefined} className={cn('relative', size === 'fill' && (chrome === 'standard' ? 'min-h-0 grow basis-0 overflow-hidden' : FILL_PLOT_CLASS), rowFloor && 'overflow-y-auto', fittedDonut && 'min-h-28')}>
-        <EChart key={spec.kind} onReady={instance => { chart.current = instance; setInstanceReady(generation => generation + 1); }} onResize={() => measureGrid(chart.current)} option={option} height={canvasHeight} ariaLabel={typeof p.title === 'string' ? p.title : p.chartId}
+        <ChartPlot key={spec.kind} markContinuity={spec.kind === 'histogram' && spec.markContinuity} onReady={instance => { chart.current = instance; setInstanceReady(generation => generation + 1); }} onResize={() => measureGrid(chart.current)} option={option} height={canvasHeight} ariaLabel={typeof p.title === 'string' ? p.title : p.chartId}
           brushCursor={brushable ? { brushType, brushMode: 'single', silent: true } : undefined}
           onEvents={{
           mousedown: ctrlPress.down,

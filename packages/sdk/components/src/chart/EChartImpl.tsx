@@ -5,7 +5,7 @@ import { BrushComponent, DataZoomComponent, GraphicComponent, GridComponent, Mar
 import { LabelLayout } from 'echarts/features';
 import { CanvasRenderer } from 'echarts/renderers';
 import type { ECharts, EChartsCoreOption } from 'echarts/core';
-import { cn, prefersReducedMotion } from '@ap/ui';
+import { cn, prefersReducedMotion, readMotionTiming } from '@ap/ui';
 import { useThemeRevision } from '@ap/ui/theme';
 import { isOptionObject, sameDrawing } from './chartDrawing';
 import { baseTextStyle, type BrushCursor, type EChartInternalProps } from './EChart';
@@ -368,21 +368,38 @@ function readLiveZooms(instance: ECharts): ZoomState[] {
   });
 }
 
+function keepsSeries(previous: unknown, next: unknown) {
+  const old = componentEntries(previous);
+  const current = componentEntries(next);
+  return old.length === current.length && !mergeBlocked(current) && current.every((entry, index) => {
+    const before = old[index];
+    return isOptionObject(entry) && isOptionObject(before) && normalizeIdName(entry.id) !== null
+      && normalizeIdName(entry.id) === normalizeIdName(before.id) && entry.type === before.type;
+  }) && !needsFreshComponent(previous, next);
+}
+
 export function applyOption(
   instance: ECharts, previous: AppliedOption | null, next: EChartsCoreOption,
-  { zoomed, defaultHost }: { zoomed: { current: boolean }; defaultHost: () => HTMLElement | null },
+  { zoomed, defaultHost, markContinuity, retained }: {
+    zoomed: { current: boolean }; defaultHost: () => HTMLElement | null; markContinuity?: boolean;
+    retained?: { current: boolean };
+  },
 ): boolean {
   const wasZoomed = zoomed.current;
   const sameZoom = previous !== null && wasZoomed
     && sameDrawing(zoomDeclaration(previous.resolved), zoomDeclaration(next), { compareFunctions: true });
   const live = sameZoom ? readLiveZooms(instance) : [];
   const { fresh, ...mode } = setOptionMode(previous?.resolved ?? null, next, { wasZoomed });
+  const movedTooltip = previous && tooltipDestinationChanged(previous.resolved, next, defaultHost);
+  const keepMarks = !!(markContinuity && previous && 'replaceMerge' in mode && !fresh && !movedTooltip
+    && zoomShape(next.dataZoom) === EMPTY_ZOOM_SHAPE && keepsSeries(previous.resolved.series, next.series));
+  if (retained) retained.current = keepMarks;
   // Matching ids still merge under replaceMerge. Empty series and any components that need a fresh model first.
-  if ('replaceMerge' in mode) {
+  if ('replaceMerge' in mode && !keepMarks) {
     const empty: Record<string, []> = { series: [] };
     for (const key of fresh ?? []) empty[key] = [];
     // A matching id reuses the tooltip view under replaceMerge; the HTML tooltip selects its parent only on init.
-    if (previous && tooltipDestinationChanged(previous.resolved, next, defaultHost)) empty.tooltip = [];
+    if (movedTooltip) empty.tooltip = [];
     instance.setOption(empty, { replaceMerge: Object.keys(empty), silent: true, lazyUpdate: true });
   }
   // Consume the snapshot before setOption so a zoom from an updated listener is kept for the next apply.
@@ -392,7 +409,8 @@ export function applyOption(
     const pending = { zooms: live, restored: false };
     if (dom) pendingZoom.set(dom, pending);
     try {
-      instance.setOption(next, mode);
+      // Let the same zrender frame apply the option and paint the first animation step.
+      instance.setOption(next, keepMarks ? { ...mode, lazyUpdate: true } : mode);
     } finally {
       if (dom) pendingZoom.delete(dom);
     }
@@ -410,7 +428,7 @@ export function applyOption(
 }
 
 /** ECharts-dependent implementation, loaded lazily from EChart (#48) so charts stay out of the main bundle. */
-export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onEvents, onInit, onReady, onResize, brushCursor, ariaLabel, className }: EChartInternalProps) {
+export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onEvents, onInit, onReady, onResize, brushCursor, ariaLabel, className, markContinuity }: EChartInternalProps) {
   const el = useRef<HTMLDivElement>(null);
   const tooltipHost = useRef<HTMLDivElement>(null);
   const chart = useRef<ECharts | null>(null);
@@ -472,16 +490,22 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
     if (!instance || !el.current) return;
     const axisText = chartAxisTextStyle(el.current);
     const envKey = JSON.stringify([themeRevision, axisText]);
-    refreshThemeAxisText(instance, axisText);
-    const next = resolveOption(option, {
+    const previous = applied.current;
+    if (!markContinuity || previous?.envKey !== envKey) refreshThemeAxisText(instance, axisText);
+    const reducedMotion = prefersReducedMotion();
+    const timing = markContinuity ? readMotionTiming('fast', 'standard') : undefined;
+    const drawing: EChartsCoreOption = timing ? { ...option, animationDurationUpdate: timing.durationMs,
+      // zrender 6 accepts cubic-bezier strings alongside its typed easing names.
+      animationEasingUpdate: (timing.easing || option.animationEasingUpdate) as EChartsCoreOption['animationEasingUpdate'] } : option;
+    const next = resolveOption(drawing, {
       axisText,
       baseText: { ...baseTextStyle },
       markSize: chartMarkFontSize(el.current),
       tooltipHost: getTooltipHost,
-      reducedMotion: prefersReducedMotion(),
+      reducedMotion,
     });
-    const previous = applied.current;
-    if (!applyOption(instance, previous, next, { zoomed, defaultHost: getTooltipHost })) {
+    const retained = { current: false };
+    if (!applyOption(instance, previous, next, { zoomed, defaultHost: getTooltipHost, markContinuity, retained })) {
       // Release now: zrender stops its animation loop first, so the half-built layer is never painted on the next frame.
       chart.current = null;
       releaseFailed.current?.();
@@ -492,8 +516,8 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
     if (!previous) instance.on('datazoom', () => { zoomed.current = true; });
     applied.current = { resolved: next, envKey };
     // An option application can replace the Brush model.
-    appliedBrushCursor.current = undefined;
-  }, [option, themeRevision, getTooltipHost]);
+    if (!retained.current) appliedBrushCursor.current = undefined;
+  }, [option, themeRevision, getTooltipHost, markContinuity]);
 
   // Handlers are read through `events` at call time; only a changed set of event names rebinds.
   const eventNames = onEvents ? Object.keys(onEvents).join(',') : '';
@@ -533,9 +557,9 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
   // `static` overrides the outer `relative` and would otherwise let the host span a larger positioned ancestor.
   // eslint-disable-next-line shadcn/no-inline-styles -- chart height comes from the height prop at runtime
   return <div className={cn('relative', className, 'w-full')} style={{ height }}>
-    <div className="relative h-full w-full">
+    <div className="relative h-full w-full [&[data-direct-range-moving]>[data-chart-tooltip]]:invisible">
       <div ref={el} role="img" aria-label={ariaLabel} className="h-full w-full" />
-      <div ref={tooltipHost} className="pointer-events-none absolute inset-0" />
+      <div ref={tooltipHost} data-chart-tooltip="" className="pointer-events-none absolute inset-0" />
     </div>
   </div>;
 }

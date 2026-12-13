@@ -79,8 +79,8 @@ describe('admin compact row actions', () => {
     expect(link.getAttribute('href')).toContain('/operations/equipment-detail/EQ-a1');
     expect(link.querySelector('svg[aria-hidden="true"]')).not.toBeNull();
     expect(link.textContent).toBe('');
-    const none = (await screen.findByText('상세 화면 없음')).closest('span[title]')!;
-    expect(none.getAttribute('title')).toBe('이 대상의 상세 화면이 없습니다.');
+    const none = (await screen.findByText('상세 링크 없음')).closest('span[title]')!;
+    expect(none.getAttribute('title')).toBe('이 대상의 상세 링크가 없습니다.');
     expect(none.classList.contains('text-text-muted')).toBe(true);
     expect(none.querySelector('svg')).not.toBeNull();
     expect(none.closest('button, a')).toBeNull();

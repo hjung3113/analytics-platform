@@ -1,38 +1,22 @@
 import { z } from 'zod';
 
-// Severity and triage-state enums are defined here (not re-imported from
-// patch-request) because list-item is a READ schema; patch-request is a WRITE
-// schema. Both declare the same underlying enum values intentionally —
-// there is no shared enum file yet, and adding one is deferred per ADR.
-export const severityEnumSchema = z.enum(['low', 'medium', 'high', 'critical']);
+import {
+  REPORTER_FACING_STATUSES,
+  SOURCE_CONTEXTS,
+  VOC_SEVERITIES,
+  VOC_TRIAGE_STATES,
+} from '../enums/voc.js';
+
+export const severityEnumSchema = z.enum(VOC_SEVERITIES);
 export type SeverityEnum = z.infer<typeof severityEnumSchema>;
 
-export const triageStateEnumSchema = z.enum([
-  'untriaged',
-  'triaged',
-  'needs_more_information',
-  'dismissed_not_actionable',
-]);
+export const triageStateEnumSchema = z.enum(VOC_TRIAGE_STATES);
 export type TriageStateEnum = z.infer<typeof triageStateEnumSchema>;
 
-export const reporterFacingStatusEnumSchema = z.enum([
-  'received',
-  'reviewing',
-  'assigned',
-  'progress',
-  'prep',
-  'resolved',
-  'reopened',
-  'closed',
-]);
+export const reporterFacingStatusEnumSchema = z.enum(REPORTER_FACING_STATUSES);
 export type ReporterFacingStatusEnum = z.infer<typeof reporterFacingStatusEnumSchema>;
 
-export const sourceContextEnumSchema = z.enum([
-  'direct_use',
-  'proxy_report',
-  'operational_discovery',
-  'stakeholder_request',
-]);
+export const sourceContextEnumSchema = z.enum(SOURCE_CONTEXTS);
 export type SourceContextEnum = z.infer<typeof sourceContextEnumSchema>;
 
 export const vocListItemSchema = z.object({

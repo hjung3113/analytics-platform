@@ -62,6 +62,31 @@ test.describe('관리 레이아웃 필터 줄 — 레일 없음 (06 §12.6, ADR-
     });
   }
 
+  // #4037 10-03: the time cell carries `YYYY-MM-DD HH:mm`; its last digit was hidden by the next column.
+  test('1440 변경 감사의 시각 칸은 분 끝자리까지 보인다 (#4037)', async ({ page }) => {
+    await signInAs(page, 'admin');
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto('/operations/admin-audit?v=1');
+    const times = page.getByRole('table').locator('[role="row"][data-row-id] time');
+    await expect(times.first()).toBeVisible();
+    await page.evaluate(async () => { await document.fonts.ready; });
+    const overflow = await times.evaluateAll(nodes => nodes.map(node => {
+      const cell = node.closest<HTMLElement>('[role="cell"], [role="gridcell"], td')!;
+      const style = getComputedStyle(cell);
+      return node.getBoundingClientRect().right - (cell.getBoundingClientRect().right - parseFloat(style.paddingRight));
+    }));
+    expect(Math.max(...overflow)).toBeLessThanOrEqual(0.5);
+  });
+
+  // #4037 10-07
+  test('메뉴 검색 «이력»은 변경 감사를 찾는다 (#4037)', async ({ page }) => {
+    await signInAs(page, 'admin');
+    await page.goto('/home');
+    await page.keyboard.press('Control+K');
+    await page.getByRole('combobox', { name: '메뉴 검색' }).fill('이력');
+    await expect(page.getByRole('option', { name: /변경 감사/ })).toBeVisible();
+  });
+
   test('1440 English audit shows Source values beside pinned Actions at the initial scroll position', async ({ page }) => {
     await signInAs(page, 'admin');
     await page.addInitScript(() => localStorage.setItem('platform:lang', 'en'));

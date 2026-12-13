@@ -1,4 +1,5 @@
 // VOC triage update command and its idempotent entry point.
+import type { VocSeverity, VocTriageState } from '@ap/feature-shared/enums';
 import { randomUUID } from 'node:crypto';
 
 import { and, eq, sql } from 'drizzle-orm';
@@ -16,7 +17,7 @@ import { assertVocTriage } from '../authorization.js';
 import { selectVocForUpdate } from '../repo.js';
 import { validateOwner } from '../responsibility.js';
 import type { VocEnvelope, VocServiceDeps } from '../service.js';
-import { type ReporterFacingStatus, nextReporterStates } from '../transitions.js';
+import { nextReporterStates } from '../transitions.js';
 import { composeEnvelope } from './compose-envelope.js';
 
 export function createVocUpdateTriageCommands(deps: VocServiceDeps) {
@@ -153,11 +154,11 @@ export function createVocUpdateTriageCommands(deps: VocServiceDeps) {
 
     // 7. Compute one field diff for every request.
     type VocPatch = {
-      severity?: 'low' | 'medium' | 'high' | 'critical' | null;
+      severity?: VocSeverity | null;
       ownerUserId?: string | null;
       ownerTeamId?: string | null;
       analyticsAreaId?: string | null;
-      triageState?: 'untriaged' | 'triaged' | 'needs_more_information' | 'dismissed_not_actionable';
+      triageState?: VocTriageState;
       triageStateReviewPostponedAt?: ReturnType<typeof sql> | null;
     };
     const patch: VocPatch = {};
@@ -253,7 +254,7 @@ export function createVocUpdateTriageCommands(deps: VocServiceDeps) {
       postponeOutcome !== 'set'
     ) {
       const nextStates = await nextReporterStates(
-        row.reporterFacingStatus as ReporterFacingStatus,
+        row.reporterFacingStatus,
         tx,
       );
       return (await writeResponseSummary(tx, actor, vocId)) ?? composeEnvelope(row, nextStates);
@@ -268,7 +269,7 @@ export function createVocUpdateTriageCommands(deps: VocServiceDeps) {
     const updated = updatedRows[0];
     if (!updated) throw new HttpError('internal.unexpected', 'voc UPDATE returned no row');
 
-    const newSev = updated.severity as Exclude<VocEnvelope['severity'], undefined>;
+    const newSev = updated.severity;
     const newOwnerUser2 = updated.ownerUserId;
     const newOwnerTeam2 = updated.ownerTeamId;
     const newAa = updated.analyticsAreaId;
@@ -423,7 +424,7 @@ export function createVocUpdateTriageCommands(deps: VocServiceDeps) {
       updatedAt: updated.updatedAt,
     };
     const nextStates = await nextReporterStates(
-      updated.reporterFacingStatus as ReporterFacingStatus,
+      updated.reporterFacingStatus,
       tx,
     );
     if (recovery) await deps.recoveryRecorder?.finish(tx, recovery, actor.actor_id, 'updateVoc');

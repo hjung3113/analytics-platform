@@ -1,3 +1,4 @@
+import type { ATTACHMENT_PARENT_KINDS } from '@ap/feature-shared/enums';
 import type { ATTACHMENT_READ_VIAS, AttachmentReadWindow, RoleLevel } from '@ap/feature-shared';
 
 import type { RunTransaction } from '../../db/deadline-transaction.js';
@@ -21,7 +22,7 @@ import { appendAttachmentRead } from './read-audit.js';
 // `AttachmentsServiceDeps.parents`.
 
 /** The closed set of parent kinds (also the DB check `voc_attachments_parent_kind_check`). */
-export const ATTACHMENT_PARENT_KINDS = ['voc', 'validation_round', 'validation_round_log', 'validation_issue', 'knowledge_item', 'development_project'] as const;
+export { ATTACHMENT_PARENT_KINDS } from '@ap/feature-shared/enums';
 export type AttachmentParentKind = (typeof ATTACHMENT_PARENT_KINDS)[number];
 
 export interface AttachmentActor {

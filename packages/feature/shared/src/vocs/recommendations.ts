@@ -1,13 +1,13 @@
 import { z } from 'zod';
 
-import { reporterFacingStatusEnumSchema } from './list-item.js';
+import { reporterFacingStatusEnumSchema, severityEnumSchema } from './list-item.js';
 
 export const vocRecommendationItemSchema = z
   .object({
     voc_id: z.string().uuid(),
     display_id: z.string(),
     title: z.string(),
-    severity: z.enum(['low', 'medium', 'high', 'critical']).nullable().optional(),
+    severity: severityEnumSchema.nullable().optional(),
     reporter_facing_status: reporterFacingStatusEnumSchema,
     score: z.number().min(0).max(1),
   })

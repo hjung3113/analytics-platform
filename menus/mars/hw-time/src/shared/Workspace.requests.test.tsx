@@ -5,6 +5,7 @@ import { I18nProvider, PlatformProvider } from '@ap/kernel';
 import { memoryStorage, testAdapter } from '@ap/kernel/testing';
 import type { ApiResponse, MenuQuery } from '@ap/contracts';
 import { fixtureHierarchy } from '../pages/analysis/hierarchy.fixtures';
+import { emptyMotionDaysFixture } from '../pages/analysis/motionDays.fixture';
 import { registry, session, settle } from '../pages/analysis/test-support';
 
 const requests: MenuQuery[] = [];
@@ -27,7 +28,7 @@ const respond = (query: MenuQuery): ApiResponse<unknown> => {
     case 'hwTime.runs': data = { points: [], daily: [], bounds: [], shown: 0, total: 0 }; break;
     default: data = { rows: [{ ...row, ...values }], total: 1 };
   }
-  return { outcome: 'ok', data, assessments: [{ kind: 'collection', state: 'clear' }, { kind: 'processing_delay', state: 'clear' }, { kind: 'coverage', state: 'clear' }], trust: null, correlationId: 'view-regression' };
+  return { outcome: 'ok', data, ...(query.endpoint === 'hwTime.motionDays' && emptyMotionDaysFixture), assessments: [{ kind: 'collection', state: 'clear' }, { kind: 'processing_delay', state: 'clear' }, { kind: 'coverage', state: 'clear' }], trust: null, correlationId: 'view-regression' };
 };
 async function mount(_view: string, extra = '') {
   const { default: HwTimePage } = await import('../HwTimePage');

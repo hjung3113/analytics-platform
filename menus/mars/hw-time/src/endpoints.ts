@@ -199,6 +199,13 @@ export type HwTimeDistribution = {
   total: number; equipment: number;
   bounds: { lower: number | null; upper: number | null };
 };
+/** Complete Motion run population grouped by wall-clock day. Bin counts align with the full-period edges. */
+export type HwTimeMotionDays = {
+  bins: HwTimeDistribution['bins'];
+  bounds: HwTimeDistribution['bounds'];
+  days: { date: string; equipment: { equipmentId: string; count: number; sumSeconds: number }[]; binCounts: number[] }[];
+};
+const distributionParams = { moduleType: true, drillModule: true, drillMotion: true, verdict: true, date: true } as const;
 export type HwTimeBoundHistoryEvent = AuditEvent & { actorName?: Text };
 export const hwTimeOverview = {
   /**
@@ -233,6 +240,9 @@ export const hwTimeOverview = {
   }),
   /** Same run population as `runs`, including the verdict/date panel links, so the histogram counts what the scatter shows. */
   distribution: defineEndpoint<HwTimeRunParams, HwTimeDistribution>({
-    ...common, id: 'hwTime.distribution', paramKeys: { moduleType: true, drillModule: true, drillMotion: true, verdict: true, date: true },
+    ...common, id: 'hwTime.distribution', paramKeys: distributionParams,
+  }),
+  motionDays: defineEndpoint<HwTimeRunParams, HwTimeMotionDays>({
+    ...common, id: 'hwTime.motionDays', paramKeys: distributionParams,
   }),
 } as const;

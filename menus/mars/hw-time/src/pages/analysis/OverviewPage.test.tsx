@@ -28,6 +28,7 @@ describe('HW Time optional panels and projections', () => {
     expect(within(scatter).getByText('표본 2 / 전체 576 · 기준 밖 점 전부 포함')).toBeTruthy();
     const trend = within(await screen.findByTestId('hw-overview-trend'));
     expect(trend.queryByRole('combobox', { name: '가로축' })).toBeNull();
+    fireEvent.click(trend.getByRole('radio', { name: '나눠 보기' }));
     expect(trend.getByRole('grid')).toBeTruthy();
     fireEvent.click(trend.getByRole('radio', { name: '겹쳐 보기' }));
     expect(chart('hw-overview-runs-scatter').density).toBe('quiet');

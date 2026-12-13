@@ -150,3 +150,4 @@ export { OUTCOME_OPEN_CONDITIONS } from './messages';
 export { KernelFormSurfaceHost } from './forms/FormSurface';
 export { BatchActionBar, type BatchAction, type BatchActionBarProps, type BatchRowOutcome } from './table/BatchActionBar';
 export { useTableSelection } from './table/useTableSelection';
+export { useRowOrderMotion } from './table/useRowOrderMotion';

@@ -438,6 +438,17 @@ describe('action column pinned right (ADR-0037)', () => {
     expect(document.querySelector<HTMLElement>('[role="cell"][data-column="_action"]')!.style.position).toBe('relative');
   });
 
+  it('includes the sticky checkbox width when fitting the right action', async () => {
+    const columns: PlatformDataTableProps<Row>['columns'] = [{ id: 'status', header: 'Status', size: 150, initialPin: 'left' }];
+    // The 60px checkbox and 150px status leave 247px for Actions and the 120px scroll lane.
+    geo.viewportWidth = 457;
+    render(<Page height={200} columns={columns} bulkActions={() => null} rowAction={compactAction} />);
+    await screen.findByRole('button', { name: 'r1 열기' });
+    expect(actionCell()).toHaveStyle({ position: 'sticky', width: '72px' });
+    resize(401);
+    expect(actionCell()).toHaveStyle({ position: 'relative', width: '128px' });
+  });
+
   it('without rowAction there is no action column and nothing is right-pinned', async () => {
     render(<Page height={200} />);
     await screen.findByText('s0');

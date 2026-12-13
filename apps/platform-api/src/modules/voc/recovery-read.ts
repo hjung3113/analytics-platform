@@ -1,5 +1,7 @@
+import type { ReporterFacingStatus } from '@ap/feature-shared/enums';
 import { type SQL, sql } from 'drizzle-orm';
 import type { Db } from '../../db/client.js';
+import { stateLiteral } from '../../db/schema/check-values.js';
 import { vocs } from '../../db/schema/voc.js';
 import { sqlUuidArray } from '../../db/sql-arrays.js';
 import { managedSystemIsLiveSql } from '../managed-systems/read-projections.js';
@@ -70,7 +72,7 @@ export function releasedTaskUnresolvedVocPredicate(workspaceId: string, taskId: 
     WHERE link.workspace_id = ${workspaceId}::uuid AND link.source_type = 'voc'
     AND link.target_type = 'task' AND link.target_id = ${taskId}
     AND link.relation_type = 'evidence_of' AND link.status = 'active'
-    AND v.archived_at IS NULL AND v.reporter_facing_status NOT IN ('resolved', 'closed'))`;
+    AND v.archived_at IS NULL AND v.reporter_facing_status NOT IN (${stateLiteral<ReporterFacingStatus>('resolved')}, ${stateLiteral<ReporterFacingStatus>('closed')}))`;
 }
 
 /** Task-grain membership may use hidden VOCs; repair targets may only use visible VOCs. */
@@ -92,7 +94,7 @@ export function releasedTaskVocRecoverySql(args: {
     WHERE link.workspace_id = ${args.workspaceId}::uuid AND link.source_type = 'voc'
     AND link.target_type = 'task' AND link.target_id = ${args.taskId}
     AND link.relation_type = 'evidence_of' AND link.status = 'active'
-    AND v.archived_at IS NULL AND v.reporter_facing_status NOT IN ('resolved', 'closed')
+    AND v.archived_at IS NULL AND v.reporter_facing_status NOT IN (${stateLiteral<ReporterFacingStatus>('resolved')}, ${stateLiteral<ReporterFacingStatus>('closed')})
     AND ${visible} AND ${canRepair} AND ${managedSystemIsLiveSql(sql`v.primary_managed_system_id`)}
     ORDER BY v.id LIMIT 1`;
   return { membership, repairSubject };
@@ -125,7 +127,7 @@ export async function readTaskRecoveryVocs(
     WHERE link.workspace_id = ${args.workspaceId}::uuid AND link.source_type = 'voc'
       AND link.target_type = 'task' AND link.target_id = ANY(${sqlUuidArray(args.taskIds)})
       AND link.relation_type = 'evidence_of' AND link.status = 'active'
-      AND v.archived_at IS NULL AND v.reporter_facing_status NOT IN ('resolved', 'closed')
+      AND v.archived_at IS NULL AND v.reporter_facing_status NOT IN (${stateLiteral<ReporterFacingStatus>('resolved')}, ${stateLiteral<ReporterFacingStatus>('closed')})
       AND ${similarVocVisibilityPredicate(args.readScope, args.actorId, sql`v`)}
   ), owners AS (
     SELECT task_id, array_agg(DISTINCT COALESCE('a:' || actor_id::text, 't:' || team_id::text))

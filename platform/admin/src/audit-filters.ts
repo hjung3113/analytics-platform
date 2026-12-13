@@ -6,7 +6,7 @@ import { ADMIN_MESSAGES } from './messages';
  */
 import { type AuditSortField, type AuditTrailQuery, type ColumnFilter, type ColumnFilterSpec, type PageSort, type Text } from '@ap/contracts';
 import type { InstantEntry } from '@ap/components';
-import { ACTION_LABEL, AUDIT_ACTIONS, AUDIT_SOURCES, AUDIT_TYPE_TOKEN, SOURCE_LABEL } from './audit-query';
+import { ACTION_FILTER_LABEL, AUDIT_ACTIONS, AUDIT_SOURCES, AUDIT_TYPE_TOKEN, SOURCE_LABEL } from './audit-query';
 import { BAD_TOKEN, invalidText } from './token';
 
 type Lang = 'ko' | 'en';
@@ -21,7 +21,7 @@ export function auditFilterSpecs(lang: Lang): Record<(typeof AUDIT_FILTER_IDS)[n
   return {
     at: { kind: 'instant', ops: ['between'] },
     actor: { kind: 'text', ops: ['equals'], caseSensitive: true },
-    action: { kind: 'enum', options: wording(ACTION_LABEL, lang), ops: ['in'], multiple: false },
+    action: { kind: 'enum', options: wording(ACTION_FILTER_LABEL, lang), ops: ['in'], multiple: false },
     source: { kind: 'enum', options: wording(SOURCE_LABEL, lang), ops: ['in'], multiple: false },
     targetType: { kind: 'text', ops: ['equals'], caseSensitive: true },
     targetId: { kind: 'text', ops: ['equals'], caseSensitive: true, requires: ['targetType'] },
