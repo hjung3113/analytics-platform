@@ -178,7 +178,8 @@ export function reconcileStage(
   let layout = removal.layout ?? absentLayout(state.layout, spec.primaryId);
   const marked = state.memory?.marked;
   const oldRecords = state.memory?.departures;
-  let departures = removal.slots.length ? captureDepartures(removal, oldRecords ?? [], marked ?? [], state.layout) : oldRecords;
+  const captureMarks = spec.awayIds ? [...marked ?? [], ...spec.awayIds] : marked ?? [];
+  let departures = removal.slots.length ? captureDepartures(removal, oldRecords ?? [], captureMarks, state.layout) : oldRecords;
   const present = new Set(layout === state.layout ? removal.before : layoutPanelOrder(layout));
   const arrivals = spec.panelIds.filter((id) => !present.has(id) && (id === spec.primaryId || (intentOf(state, id)?.place.at ?? 'free') === 'free'));
   const restored = new Set<string>();
@@ -275,8 +276,14 @@ export function reconcileStage(
     layout = insert(layout, singleGroup(id), { panelId: split.before, position: 'left' }, { ofTarget: split.share }).layout;
   }
   if (departures?.length && (removal.layout !== state.layout || arrivals.length)) {
+    // A newly declared shared row can fill the step while a saved standalone row is away.
+    const withoutNewSharedRows = arrivedShared.size && layout.mode === 'stack' ? { ...layout,
+      rows: layout.rows.filter(({ node }) => !panelOrder(node).every(id => arrivedShared.has(id))),
+    } : layout;
     // A return in this transition frees a slot before the oldest still-away entry can be evicted.
-    const kept = departures.filter(record => !present.has(record.panelId) && !arrivals.includes(record.panelId) && matchesPlacement(layout, record));
+    const kept = departures.filter(record => !present.has(record.panelId) && !arrivals.includes(record.panelId)
+      && (matchesPlacement(layout, record) || (spec.awayIds?.has(record.panelId) && record.slot.rowsAfter && withoutNewSharedRows !== layout
+        && matchesPlacement(withoutNewSharedRows, record))));
     if (kept.length > departureLimit) {
       const historical = kept.filter(({ slot }) => !flattenOf(slot)).slice(-departureLimit);
       const remaining = departureLimit - historical.length;

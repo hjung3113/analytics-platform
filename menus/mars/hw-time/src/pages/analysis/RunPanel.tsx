@@ -13,6 +13,8 @@ import { runValue, shapeRunScatter, type RunScatterSettings } from './runScatter
 import { DEFAULT_RUN_TREND_SETTINGS, shapeRunTrend } from './runTrendData';
 import { ConditionsPanelNotice, EmptyPanelNotice, PanelNotice } from './PanelNotice';
 import { RunTrendChart } from './RunTrendChart';
+import { MotionRangeControl } from './MotionRangePanels';
+import type { MotionRangeLink } from './motionRangeSelection';
 
 // The scatter starts in one colour (24 equipment colours and a 24-entry legend were the noise); the trend keeps one line per equipment.
 const DEFAULT_SETTINGS = { scatter: { axis: 'equipment-module', color: 'single', value: 'motion' }, trend: DEFAULT_RUN_TREND_SETTINGS } satisfies Record<'scatter' | 'trend', RunScatterSettings>;
@@ -40,11 +42,12 @@ function Setting<T extends string>({ label, value, options, onChange }: { label:
 }
 
 /** Keyed by query generation at the caller so display settings and filters stay local to one authorised population. */
-export function RunPanel({ kind, data, moduleId, motionId, motions, judgement, date, analysisSelectionOutput, equipmentSelectionOutput, selectionDisabled, markSelection, trendAddress }: {
+export function RunPanel({ kind, data, moduleId, motionId, motions, judgement, date, analysisSelectionOutput, equipmentSelectionOutput, selectionDisabled, motionLink, markSelection, trendAddress }: {
   kind: 'scatter' | 'trend'; data: HwTimeRuns; moduleId: string; motionId: string; motions: readonly string[]; judgement?: HtmJudgement; date?: string | null;
   analysisSelectionOutput?: AnalysisChartFrameProps['analysisSelectionOutput'];
   equipmentSelectionOutput?: NonNullable<SmallMultiplesGridProps['analysisSelectionOutput']>;
   selectionDisabled?: boolean;
+  motionLink?: MotionRangeLink;
   markSelection?: AnalysisChartProps['markSelection'];
   trendAddress?: readonly [slot: string, target: string];
 }) {
@@ -58,7 +61,10 @@ export function RunPanel({ kind, data, moduleId, motionId, motions, judgement, d
     : moduleTrend ? n('dailyModuleRuns', { module: moduleId }) : n('dailyRuns', { module: moduleId, motion: motionId });
   const [filters, setFilters] = useState<ColumnFilter[]>([]);
   const [nextAnalysisTarget, setNextAnalysisTarget] = useState<HTMLDivElement | null>(null);
-  const [chosenView, setTrendView] = useState<TrendView>();
+  const defaultView: TrendView = motionLink ? 'overlay' : 'split';
+  const [view, setView] = useState<{ defaultView: TrendView; chosen?: TrendView }>({ defaultView });
+  if (view.defaultView !== defaultView) setView({ defaultView });
+  const chosenView = view.defaultView === defaultView ? view.chosen : undefined;
   const targets = trendAddress && trendFrameTargets(...trendAddress);
   const overlayMarks = useFrameMarks(targets?.overlay);
   const verdictMarks = useFrameMarks(targets?.verdicts);
@@ -90,6 +96,20 @@ export function RunPanel({ kind, data, moduleId, motionId, motions, judgement, d
       scatter: shapeRunScatter({ points: sampled.rows, bounds: data.bounds }, settings, motions, lang),
       trend: shapeRunTrend(daily.rows, settings, motions, lang) };
   }, [data, fields, filters, lang, motions, settings]);
+  const linkStore = motionLink?.store;
+  const trendUsesOwnConditions = moduleTrend || projected.daily.rows.length !== data.daily.length;
+  useLayoutEffect(() => {
+    linkStore?.setTrendUsesOwnConditions(!selectionDisabled && trendUsesOwnConditions);
+    return () => linkStore?.setTrendUsesOwnConditions(false);
+  }, [linkStore, selectionDisabled, trendUsesOwnConditions]);
+  useLayoutEffect(() => {
+    if (!linkStore || selectionDisabled) return;
+    const current = projected.trend;
+    const labels = new Map(current.categories.map((label, index) => [label, current.dates[index]!]));
+    linkStore.setProjectedDates({ kind: 'ready', source: data.daily, labels });
+    return () => linkStore.setProjectedDates(null);
+  }, [data.daily, linkStore, projected.trend, selectionDisabled]);
+  const rangeControl = motionLink && <MotionRangeControl link={motionLink} />;
   const observations = kind === 'scatter' ? projected.sampled.rows : projected.daily.rows;
   const partial = observations.some(point => point.value === null);
   const contextNote = [m('synthetic'), judgement && htmStatusText(judgement, lang), partial && m('partial')].filter(Boolean).join(' · ');
@@ -115,7 +135,7 @@ export function RunPanel({ kind, data, moduleId, motionId, motions, judgement, d
   const restoredOverlay = !selectionDisabled && (containsPoints(overlayMarks, projected.trend.series)
     || containsPoints(verdictMarks, projected.trend.verdictSeries) || containsRange(verdictMarks?.range)
     || (storedRange?.shape === 'range' && containsRange(storedRange)));
-  const trendView = chosenView ?? (restoredOverlay ? 'overlay' : 'split');
+  const trendView = chosenView ?? (restoredOverlay ? 'overlay' : defaultView);
   const serverRows = kind === 'trend' ? data.daily : data.points;
   const splitTrend = canSplit && trendView === 'split' && observations.length > 0;
   const resetFilters = { label: P.resetPanelFilter, focusFallback: true, run: () => setFilters([]) };
@@ -127,7 +147,7 @@ export function RunPanel({ kind, data, moduleId, motionId, motions, judgement, d
   const viewToggle = canSplit && <div ref={viewControl} className="shrink-0">
     <SegmentedRadio<TrendView> label={n('trendView')} value={trendView} options={[
       { value: 'overlay', label: n('trendOverlay') }, { value: 'split', label: n('trendSplit') },
-    ]} onChange={next => { restoreViewFocus.current = true; setTrendView(next); }} />
+    ]} onChange={next => { restoreViewFocus.current = true; setView({ defaultView, chosen: next }); }} />
   </div>;
   const settingsContent = <>
     {judgement && <StatusBadge tone={htmStatusView(judgement, lang)?.tone ?? 'success'}>{htmStatusText(judgement, lang)}</StatusBadge>}
@@ -159,13 +179,15 @@ export function RunPanel({ kind, data, moduleId, motionId, motions, judgement, d
     <PopoverTrigger asChild><Button variant="ghost" size="icon-sm" aria-label={m('panelSettings')} title={m('panelSettings')}>{settingsIcon}</Button></PopoverTrigger>
     <PopoverContent align="start" aria-label={m('panelSettings')}><div className="flex max-h-96 flex-col gap-2 overflow-auto break-keep">{settingsContent}</div></PopoverContent>
   </Popover>;
+  const splitActions = <>{viewToggle}{settingsPopover}{rangeControl}</>;
   const panelHeader = <div className={joinTrendHeader ? 'flex min-w-0 flex-1 items-center gap-2 break-keep' : 'relative flex shrink-0 items-center gap-2 px-2 py-0.5'}>
     <h3 className="t-caption min-w-0 flex-1 truncate" title={subtitle}>{subtitle}</h3>
     {viewToggle}
-    {joinTrendHeader ? settingsPopover : <details>
+    {joinTrendHeader || motionLink ? settingsPopover : <details>
       <summary aria-label={m('panelSettings')} title={m('panelSettings')} className="flex size-7 cursor-pointer list-none items-center justify-center rounded-md text-text-secondary hover:bg-surface-row-hover focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus-ring">{settingsIcon}</summary>
       <div className="absolute inset-x-0 top-full z-10 flex max-h-96 flex-col gap-2 overflow-auto rounded-md border border-border-subtle bg-surface-popover p-3 shadow-md">{settingsContent}</div>
     </details>}
+    {rangeControl}
   </div>;
   return <section aria-label={m('runs', { module: moduleId, motion: motionId })} data-testid={`hw-overview-${kind}`} className="flex h-full min-h-0 flex-col">
     <p className="sr-only">{contextNote}</p>
@@ -178,9 +200,11 @@ export function RunPanel({ kind, data, moduleId, motionId, motions, judgement, d
           {analysisSelectionOutput && !selectionDisabled && <TrendRangeCandidates output={analysisSelectionOutput} categories={projected.trend.categories} />}
           <SmallMultiplesGrid series={multiples.series} sortOptions={multiples.sortOptions} title={subtitle} unit={HW_TIME_UNIT[lang]}
           boundLabels={projected.trend.boundLabels} showAxisControl showDensityControl analysisSelectionOutput={equipmentSelectionOutput}
-          selectionDisabled={selectionDisabled} table={multiples.table} actions={<>{viewToggle}{settingsPopover}</>} /></div>}
+          selectionDisabled={selectionDisabled} table={multiples.table}
+          toolbarStart={motionLink ? splitActions : undefined} actions={motionLink ? undefined : splitActions} /></div>}
         {joinTrendHeader && <div className="flex min-h-min flex-1 flex-col"><RunTrendChart chartId="hw-overview-runs-trend" trend={projected.trend} description={contextNote} toolbarStart={panelHeader}
-          analysisSelectionOutput={analysisSelectionOutput} nextAnalysisTarget={nextAnalysisTarget} markSelection={overlayMarks} /></div>}
+          analysisSelectionOutput={analysisSelectionOutput} nextAnalysisTarget={nextAnalysisTarget}
+          motionLink={selectionDisabled ? undefined : motionLink} markSelection={overlayMarks} /></div>}
         {/* Prototype A (#2740): the split view is the grid alone; the daily verdict counts belong to the overlay. */}
         {joinTrendHeader && <div className="flex h-48 shrink-0 flex-col"><AnalysisChartFrame summary="quiet" chartId="hw-overview-runs-trend-verdicts" title={m('trendVerdicts')}
           series={projected.trend.verdictSeries} xType="category" stacked unit={m('equipmentCount')} size="fill" fillMin={VERDICT_HEIGHT}

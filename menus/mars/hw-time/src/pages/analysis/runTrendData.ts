@@ -9,18 +9,23 @@ import { runBound, runColor, runColorKey, runValue, type RunBound, type RunValue
 
 export const DEFAULT_RUN_TREND_SETTINGS = { axis: 'equipment-module', color: 'equipment', value: 'motion' } as const;
 
-/** Daily averages are already server-judged. No client aggregation or value/bound comparison; drawn through the Frame's `bounds` and `pointStatus` (#2333). */
-export function shapeRunTrend(daily: readonly HwTimeRunObservation[], settings: RunValueSettings, motions: readonly string[], lang: 'ko' | 'en', { sharedBounds = false, equipmentLabels, fullDates = false }: {
-  sharedBounds?: boolean; equipmentLabels?: ReadonlyMap<string, string>;
-  /** Always `YYYY-MM-DD` categories: a range another menu receives must name its year (#2763 R C8). */
-  fullDates?: boolean;
-} = {}) {
+export function trendDateKeys(daily: readonly HwTimeRunObservation[], { fullDates = false } = {}) {
   const dates = [...new Set(daily.map(point => point.at.slice(0, 10)))].sort();
   // Frame categories are also display labels. Keep the year only when MM-DD would merge distinct dates.
   const shortDates = dates.map(date => date.slice(5));
   const uniqueLabels = !fullDates && new Set(shortDates).size === dates.length;
   const dayKey = (at: string) => uniqueLabels ? at.slice(5, 10) : at.slice(0, 10);
   const categories = dates.map(dayKey);
+  return { dates, categories, dayKey };
+}
+
+/** Daily averages are already server-judged. No client aggregation or value/bound comparison; drawn through the Frame's `bounds` and `pointStatus` (#2333). */
+export function shapeRunTrend(daily: readonly HwTimeRunObservation[], settings: RunValueSettings, motions: readonly string[], lang: 'ko' | 'en', { sharedBounds = false, equipmentLabels, fullDates = false }: {
+  sharedBounds?: boolean; equipmentLabels?: ReadonlyMap<string, string>;
+  /** Always `YYYY-MM-DD` categories: a range another menu receives must name its year (#2763 R C8). */
+  fullDates?: boolean;
+} = {}) {
+  const { dates, dayKey, categories } = trendDateKeys(daily, { fullDates });
   const equipment = [...new Set(daily.map(point => point.equipmentId))];
   const rows = daily.map(point => ({ point, ...runValue(point, settings.value, motions) }));
   const colorKeys = [...new Set(rows.map(row => runColorKey(row.point, row.judgement, settings.color)))];
@@ -129,6 +134,6 @@ export function shapeRunTrend(daily: readonly HwTimeRunObservation[], settings: 
     return { series: tiles, sortOptions, table };
   }
 
-  return { series, categories, verdictSeries, pointStatus: pointStatusOf, pointStatusOf, pointColorKeyOf, bounds, boundLabels, smallMultiples,
+  return { series, categories, dates, verdictSeries, pointStatus: pointStatusOf, pointStatusOf, pointColorKeyOf, bounds, boundLabels, smallMultiples,
     bandPolicy: sharedBounds ? 'matching-equipment-bounds' as const : 'single-equipment-only' as const };
 }

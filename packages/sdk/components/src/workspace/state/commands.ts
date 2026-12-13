@@ -83,6 +83,7 @@ function pinLayout(state: WorkspaceState, id: string, ctx: Ctx): Layout {
 }
 
 function show(state: WorkspaceState, id: string, ctx: Ctx, { pin }: { pin: boolean }): WorkspaceState {
+  if (!ctx.spec.panelIds.includes(id)) return state;
   const intent = intentOf(state, id);
   if (!intent || locatePanel(state.layout, id)) return state;
   const edge = intent.edge;
@@ -325,12 +326,12 @@ export function applyCommand(state: WorkspaceState, command: Command, ctx: Ctx, 
     }
     case 'collapse': {
       const allowed = ctx.spec.features?.edges;
-      next = primary || (allowed && !allowed.includes(command.edge))
+      next = primary || !ctx.spec.panelIds.includes(command.panelId) || (allowed && !allowed.includes(command.edge))
         ? state : leave(state, command.panelId, edgeIntent(state, command.panelId, command.edge, 'closed'));
       break;
     }
     case 'float': case 'moveFloat':
-      next = primary || (command.type === 'moveFloat' && !ctx.spec.panelIds.includes(command.panelId))
+      next = primary || !ctx.spec.panelIds.includes(command.panelId)
         ? state : float(state, command.panelId, command.box);
       break;
     case 'show': next = show(state, command.panelId, ctx, { pin: false }); break;
@@ -366,7 +367,7 @@ export function applyCommand(state: WorkspaceState, command: Command, ctx: Ctx, 
         case 'drop': next = move(state, edit.panels, edit.target, ctx, edit.tabIndex, { whole: edit.whole, nativeDrop: true, onRowMove }); break;
         case 'float': {
           const { panelId, ...box } = edit.panel;
-          next = panelId === ctx.spec.primaryId ? state : float(state, panelId, box);
+          next = panelId === ctx.spec.primaryId || !ctx.spec.panelIds.includes(panelId) ? state : float(state, panelId, box);
           break;
         }
         case 'resizeRow': next = resizeRow(state, edit.index, edit.heights[edit.index]!, ctx); break;

@@ -66,6 +66,12 @@ async function openTableSettings({ tab, name = '원본 표' }: { tab?: HTMLEleme
   return screen.findByRole('dialog', { name });
 }
 
+async function activateCurrent() {
+  const tab = await screen.findByRole('tab', { name: '현재 단계' });
+  tab.focus();
+  fireEvent.keyDown(tab, { key: 'Enter' });
+}
+
 async function mountPanelView(instances: PanelInstance[], { savedPage = page, children, realChart, equipment }: { savedPage?: typeof page; children?: ReactNode; realChart?: string; equipment?: string } = {}) {
   const store = createFakeSavedViewStore([testSavedView({
     id: 'saved', kind: 'menu-view', menuId: 'hw-time', menuSchemaVersion: 1, savedScopeId: 'MEM',
@@ -152,6 +158,7 @@ it('keeps both table connections after following the second via «새 패널» (
   fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 
+  await activateCurrent();
   const actions = within(await screen.findByRole('group', { name: '다음 분석' }));
   fireEvent.click(actions.getByRole('button', { name: '새 패널' }));
   fireEvent.click(within(await screen.findByRole('dialog', { name: '새 패널' })).getByRole('button', { name: '원본 표' }));
@@ -470,7 +477,8 @@ it('keeps settings open when the pinned following table becomes an instance besi
     savedViews: store, children: <Controls />, realWorkspace: true, realChart: 'hw-current', showDetail: true,
   });
   await waitFor(() => expect(views.status).toBe('ready'));
-  fireEvent.click(screen.getByRole('button', { name: '새 패널' }));
+  await activateCurrent();
+  fireEvent.click(await screen.findByRole('button', { name: '새 패널' }));
   fireEvent.click(within(await screen.findByRole('dialog', { name: '새 패널' })).getByRole('button', { name: '원본 표 · 붙잡기' }));
   const held = await screen.findByRole('tab', { name: '원본 표 · 붙잡음' });
   fireEvent.click(held);
@@ -571,6 +579,7 @@ it('restores a saved raw table with empty inputs in Ignore mode after a chart se
   await waitFor(() => expect(views.status).toBe('ready'));
   await act(async () => { expect(await views.select('saved')).toMatchObject({ ok: true }); });
 
+  await activateCurrent();
   fireEvent.click(await screen.findByRole('button', { name: / 더보기$/ }));
   const pointTools = await screen.findByRole('dialog', { name: / 더보기 메뉴$/ });
   fireEvent.click(within(pointTools).getByRole('button', { name: '선택에 지점 추가' }));

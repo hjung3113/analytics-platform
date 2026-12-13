@@ -127,6 +127,7 @@ export type EChartProps = {
 };
 
 export type EChartInternalProps = EChartProps & {
+  markContinuity?: boolean;
   /** Installs engine listeners that must precede the first option application. */
   onInit?: (chart: ECharts) => void;
 };

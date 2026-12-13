@@ -283,3 +283,21 @@ export const HW_TIME_CHART_MESSAGES = {
   filtered: { ko: '현재 Module·Motion 선택으로는 이 차트를 조회할 수 없습니다.', en: 'This chart is unavailable for the current Module and Motion selection.' },
   cannotDraw: { ko: '받은 데이터로 이 차트를 그릴 수 없습니다: {field}', en: 'This chart cannot be drawn from the data received: {field}' },
 } as const;
+
+export const HW_TIME_RANGE_MESSAGES = {
+  breakdown: { ko: '설비별 평균', en: 'Mean by equipment' },
+  linkedDistribution: { ko: '구간 분포', en: 'Range distribution' },
+  equipmentList: { ko: '설비 목록', en: 'Equipment list' },
+  entirePeriod: { ko: '전체 기간', en: 'Full period' },
+  linkedRange: { ko: '선택 구간', en: 'Selected range' },
+  rangeClear: { ko: '구간 지우기', en: 'Clear range' },
+  population: { ko: '{module} · {motion} · 설비 {equipment}대 · {runs}건', en: '{module} · {motion} · {equipment} equipment · {runs} runs' },
+  queryBasis: { ko: '조회 조건 · 동작 시간', en: 'Query conditions · Motion time' },
+  previousStep: { ko: '앞 단계', en: 'Previous step' },
+  currentStep: { ko: '현재 단계', en: 'Current step' },
+  unrelated: { ko: '조회 기간 전체 · 선택 구간 미적용', en: 'Full query period · Selection not applied' },
+  drawerPopulation: { ko: '합성 데이터 · 조회 기간 전체', en: 'Synthetic data · full query period' },
+  runCount: { ko: '건수', en: 'Runs' },
+  fullPeriodDelta: { ko: '전체 대비 ({unit})', en: 'Δ from full ({unit})' },
+  equipmentDetails: { ko: '{equipment} 상세 열기', en: 'Open {equipment} details' },
+} satisfies Record<string, Text>;

@@ -19,7 +19,7 @@ const READY_TIMEOUT_MS = 2_000;
 const HOOK_ONLY = new Set([
   'analytics.cycle.export',
   'hwTime.levelRows', 'hwTime.trend', 'hwTime.tableRows', 'hwTime.exportRows', 'hwTime.matrix',
-  'hwTime.motionStats', 'hwTime.runs', 'hwTime.distribution', 'hwTime.equipmentDays', 'hwTime.boundHistory',
+  'hwTime.motionStats', 'hwTime.runs', 'hwTime.distribution', 'hwTime.motionDays', 'hwTime.equipmentDays', 'hwTime.boundHistory',
   'configuration.lending', 'configuration.history', 'configuration.pivot', 'configuration.tree-navigation',
   'configuration.detail', 'configuration.export',
 ]);

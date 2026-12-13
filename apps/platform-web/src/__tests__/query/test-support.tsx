@@ -133,7 +133,11 @@ export function addresses(menu: MenuEntry) {
     for (const panel of menu.panels ?? []) {
       // The Module step renders the automatic trend under its own dock ID.
       const drill = panel.id === 'trend' && motion ? motion : deepest;
-      if (panel.endpoints.length) searches.push(new URLSearchParams([...drill, ['pins', panel.id]]));
+      if (!panel.endpoints.length) continue;
+      const pinned = new URLSearchParams([...drill, ['pins', panel.id]]);
+      // The linked layout replaces the legacy histogram. An alternate trend keeps that read reachable.
+      if (menu.id === 'hw-time' && panel.id === 'distribution') pinned.set('trend', 'PM2/Pump');
+      searches.push(pinned);
     }
   }
   return searches.map(search => ({ params, search }));

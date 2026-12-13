@@ -48,11 +48,11 @@ export function WorkspaceToolbar({ commands, onShown, label, actions }: { label:
   const current = presets.find(command => command.checked)?.id ?? null;
   // Presets cannot be changed while the compact arrangement shows (it is the preset): they are off, with the reason on the control.
   const compactOff = presets.length > 0 && presets.every(command => command.disabled);
-  const reason = m('workspaceCompactPresetOff');
+  const reason = presets[0]?.description;
   const reasonId = useId();
   // The height mode follows the same rule: while the narrow display shows, it is off and says why.
   const modeOff = modes.length > 0 && modes.every(command => command.disabled);
-  const modeReason = m('workspaceModeOff');
+  const modeReason = modes[0]?.description;
   const modeReasonId = useId();
   // A hidden panel with a warning badge: the button shows the mark and says so in its description (its name stays `숨긴 패널 n`).
   const warned = hidden.filter(command => command.warning);

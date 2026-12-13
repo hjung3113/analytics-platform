@@ -31,12 +31,12 @@ describe('stepped workspace adapter request boundary', () => {
       fireEvent.click(within(tree()).getByText(name, { exact: true })); await settle();
     }
     await screen.findByTestId('hw-overview-trend');
-    expect(requests.map(request => request.endpoint)).toEqual(['hwTime.hierarchy', 'hwTime.matrix', 'hwTime.matrix', 'hwTime.matrix', 'hwTime.runs']);
+    expect(requests.map(request => request.endpoint)).toEqual(['hwTime.hierarchy', 'hwTime.matrix', 'hwTime.matrix', 'hwTime.matrix', 'hwTime.runs', 'hwTime.motionDays']);
   });
 
   it.each([
     ['&moduleType=PM&drillMotion=Pump', ['hwTime.matrix']],
-    ['&moduleType=PM&drillMotion=Pump&drillModule=PM1', ['hwTime.matrix', 'hwTime.runs']],
+    ['&moduleType=PM&drillMotion=Pump&drillModule=PM1', ['hwTime.matrix', 'hwTime.motionDays', 'hwTime.runs']],
     ['&moduleType=PM&drillMotion=Pump&trend=PM2/Pump', ['hwTime.matrix', 'hwTime.runs']],
   ])('deep link %s reads only displayed data', async (search, expected) => {
     await renderOverview(search); await settle();

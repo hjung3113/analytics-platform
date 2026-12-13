@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { contextCapabilities, groupId, menuPermission, type ApiResponse, type MenuMeta } from '@ap/contracts';
 import { EQUIPMENT, createMockAdapter, getRole, setRole } from '@ap/mock-server';
 import { HW_TIME_CONTEXT, HW_TIME_TARGET_KEYS, HW_TIME_UNIT, hwTime, hwTimeOverview } from '../endpoints';
-import type { HwTimeDistribution, HwTimeLevelData, HwTimeMatrix, HwTimeModuleType, HwTimeRuns, HwTimeTableData, HwTimeTrendData, HwTimeRow } from '../endpoints';
+import type { HwTimeDistribution, HwTimeLevelData, HwTimeMatrix, HwTimeModuleType, HwTimeMotionDays, HwTimeRuns, HwTimeTableData, HwTimeTrendData, HwTimeRow } from '../endpoints';
 import { hwTimeMock } from './index';
 
 const context = {
@@ -45,7 +45,7 @@ describe('HW Time mock endpoint registration', () => {
     expect(() => createMockAdapter({ endpoints: hwTimeMock, registry: { menus: [menu] } })).not.toThrow();
     expect(hwTimeMock.map(({ spec }) => spec.id)).toEqual([
       'hwTime.levelRows', 'hwTime.trend', 'hwTime.tableRows', 'hwTime.exportRows', 'hwTime.hierarchy', 'hwTime.matrix', 'hwTime.motionStats', 'hwTime.runs', 'hwTime.distribution',
-      'hwTime.equipmentDays', 'hwTime.boundHistory',
+      'hwTime.motionDays', 'hwTime.equipmentDays', 'hwTime.boundHistory',
     ]);
   });
 
@@ -85,6 +85,30 @@ describe('distribution Context filtering', () => {
     expect(result.data!.equipment).toBe(equipment);
     expect(result.data!.total).toBe(equipment * 24);
     expect(result.data!.bins.reduce((sum, bin) => sum + bin.count, 0)).toBe(result.data!.total);
+  });
+});
+
+describe('Motion range population', () => {
+  it.each([
+    {}, { verdict: 'over' }, { date: '2026-09-25' }, { verdict: 'over', date: '2026-09-25' },
+  ])('matches distribution bins and total under the active links %j', async links => {
+    const input = { moduleType: 'LK', drillModule: 'LK1', drillMotion: 'Pump', ...links };
+    const applied = { roomNames: ['PHOTO'] };
+    const expected = await data<HwTimeDistribution>('hwTime.distribution', input, applied);
+    const result = await data<HwTimeMotionDays>('hwTime.motionDays', input, applied);
+    expect(result.bins).toEqual(expected.bins);
+    expect(result.days.flatMap(day => day.equipment).reduce((sum, row) => sum + row.count, 0)).toBe(expected.total);
+    expect(result.days.flatMap(day => day.equipment).every(row => row.equipmentId.startsWith('PHOTO'))).toBe(true);
+    expect(result.days.every(day => day.equipment.length <= 10 && day.binCounts.length === expected.bins.length)).toBe(true);
+  });
+
+  it('returns the same coverage refusal as distribution and carries no aggregate', async () => {
+    const input = { moduleType: 'PM', drillModule: 'PM1', drillMotion: 'Pump' };
+    const applied = { roomNames: ['PHOTO'], from: '2026-09-19T09:00:00' };
+    const result = await query('hwTime.motionDays', input, applied);
+    const expected = await query('hwTime.distribution', input, applied);
+    expect(result).toMatchObject({ outcome: 'error', message: expected.message, data: null });
+    expect(result.message).toBe('time_domain_unverified');
   });
 });
 

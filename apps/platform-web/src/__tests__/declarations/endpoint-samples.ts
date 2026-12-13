@@ -35,6 +35,7 @@ export const ENDPOINT_PARAMS: Record<string, Record<string, unknown>> = {
   'hwTime.matrix': { moduleType: 'PM' },
   'hwTime.motionStats': { moduleType: 'PM', drillModule: 'PM1' },
   'hwTime.runs': { moduleType: 'LK', drillModule: 'LK1', drillMotion: 'Pump' },
+  'hwTime.motionDays': { moduleType: 'LK', drillModule: 'LK1', drillMotion: 'Pump' },
   'hwTime.distribution': { moduleType: 'LK', drillModule: 'LK1', drillMotion: 'Pump' },
   'hwTime.equipmentDays': { moduleType: 'LK', drillModule: 'LK1', drillMotion: 'Pump' },
   'hwTime.boundHistory': { moduleType: 'LK', drillModule: 'LK1', drillMotion: 'Pump' },

@@ -440,6 +440,18 @@ describe('range apply confirmation stays an inline named group (#297)', () => {
 });
 
 describe('toolbar speaks the UI language (#302, #297)', () => {
+  it.each([1, 2])('keeps Brush under More with %i direct-range categories', async count => {
+    mount(fixture().adapter, off, undefined, {
+      series: [{ ...itemAt(series, 0), kind: 'line', points: itemAt(series, 0).points.slice(0, count) }],
+      frame: { xType: 'category', directRange: { value: null, onChange: vi.fn() } },
+    });
+    const toolbar = await screen.findByRole('toolbar', { name: '차트 동작' });
+    expect(within(toolbar).queryByRole('button', { name: '구간 선택' })).toBeNull();
+    fireEvent.click(within(toolbar).getByRole('button', { name: 'Chart 더보기' }));
+    const more = await screen.findByRole('dialog', { name: 'Chart 더보기 메뉴' });
+    expect(within(more).getByRole('button', { name: '구간 선택' })).toBeTruthy();
+  });
+
   it('labels the chart actions and the popover terms in Korean in Korean mode', async () => {
     mount(fixture().adapter, on);
     const toolbar = await screen.findByRole('toolbar', { name: '차트 동작' });
