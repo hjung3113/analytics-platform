@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import type { VocSimilarityPreviewOutcome } from '@ap/feature-shared';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { type AppConfig, loadConfig } from '../../../../config.js';
@@ -423,7 +424,7 @@ describe.skipIf(!workspaceId || !appUrl || !migrateUrl)('paid draft preview rout
       if (kind === 'reserved' || kind === 'outcome_unknown')
         await ops.pool.query(
           'update voc.voc_similarity_preview_requests set outcome=$1 where idempotency_key=$2',
-          [kind, key],
+          [kind satisfies VocSimilarityPreviewOutcome, key],
         );
       if (kind === 'incompatible')
         await ops.pool.query(

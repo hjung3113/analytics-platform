@@ -204,7 +204,7 @@ function listPredicates(input: ListInput) {
     predicates.push(sql`tr.assigned_reviewer_actor_id = ${input.reviewerActorId}`);
   if (input.reviewerTeamId !== undefined)
     predicates.push(sql`tr.assigned_reviewer_team_id = ${input.reviewerTeamId}`);
-  if (input.status !== undefined) predicates.push(sql`tr.status = ${input.status}`);
+  if (input.status !== undefined) predicates.push(sql`tr.status = ${input.status satisfies TaskRequestStatus}`);
   if (input.managedSystemId !== undefined) {
     predicates.push(sql`tr.primary_managed_system_id = ${input.managedSystemId}`);
   }
@@ -310,7 +310,7 @@ export async function updateTaskRequestDecision(
 ): Promise<TaskRequestRow> {
   const result = await tx.execute<TaskRequestRowSql>(sql`
     UPDATE task_request.task_requests
-       SET status = ${input.status},
+       SET status = ${input.status satisfies TaskRequestStatus},
            reviewer_actor_id = ${input.reviewerActorId},
            decision_reason = ${input.decisionReason},
            decided_at = now(),

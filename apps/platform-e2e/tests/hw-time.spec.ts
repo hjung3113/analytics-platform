@@ -1,6 +1,6 @@
 import { type Locator, type Page } from '@playwright/test';
 import { expect, test } from './origin-guard';
-import { queryEditor, shareQueryConditions, evidence, expectScopeValid, expandQueryBar, forceEndpointOutcome, query, queryBar, signInAs } from './support';
+import { queryEditor, shareQueryConditions, evidence, expectScopeValid, expandQueryBar, forceEndpointOutcome, query, queryBar, signInAs, waitForFiniteAnimations } from './support';
 
 const SCREEN = '/mars/hw-time?v=1&scopeId=MEM';
 const TARGETED_SCREEN = `${SCREEN}&roomNames=PHOTO&roomNames=ETCH&roomNames=CVD`;
@@ -118,10 +118,12 @@ test.describe('HW Time narrow workspace query line', () => {
     await workspace(page).getByRole('tab', { name: '원본 표', exact: true }).click();
     await workspace(page).getByRole('button', { name: '원본 표 동작', exact: true }).click();
     await page.getByRole('menuitem', { name: '패널 설정', exact: true }).click();
-    await expect(page.getByRole('dialog', { name: '원본 표', exact: true })).toBeVisible();
+    const settings = page.getByRole('dialog', { name: '원본 표', exact: true });
+    await expect(settings).toBeVisible();
     await expect(row.getByRole('button', { name: /^\+\d+$/ })).toBeVisible();
     await expectPageActions();
 
+    await waitForFiniteAnimations(settings);
     await expect.poll(() => row.evaluate(line => {
       const bounds = line.getBoundingClientRect();
       const controls = Array.from(line.querySelectorAll<HTMLElement>('button, a[href]'))
