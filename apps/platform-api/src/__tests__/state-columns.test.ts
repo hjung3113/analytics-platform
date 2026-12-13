@@ -78,7 +78,6 @@ const existingViolations: Readonly<Record<string, string>> = {
   'rule.support': missingCheckEnum,
   'rule_result.result': missingCheckEnum,
   'rule_set_revision.status': missingCheckEnum,
-  'sample_window.state': missingCheckEnum,
   'search_backfill_progress.state': missingCheckEnum,
   'search_outbox.reason': missingCheckEnum,
   'search_outbox.state': missingCheckEnum,
