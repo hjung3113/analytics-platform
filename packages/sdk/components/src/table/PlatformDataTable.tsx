@@ -634,7 +634,7 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
   // Inside the count's live region: a status that appears already filled is often not read.
   // The gap is spaces so that it hangs at the line end, not indents the wrapped line.
   const refreshStatus = refreshing && <><span className="whitespace-pre-wrap">{'  '}</span><span className="inline-flex w-max items-center gap-1 align-bottom">
-    <Loader2 className="size-3 animate-spin motion-reduce:animate-none" aria-hidden />{t('refreshing')}
+    <Loader2 className="size-3 animate-spin" aria-hidden />{t('refreshing')}
   </span></>;
   const resultCount = hasResultSummaryText ? (
     <span className={cn('flex min-w-0 max-w-full flex-wrap items-baseline gap-y-1 tabular', !mergeToolbar && 'ml-auto')} aria-live={groupedOutcome ? 'off' : 'polite'}>

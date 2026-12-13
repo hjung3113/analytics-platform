@@ -9,7 +9,7 @@ import { installResizeObserver } from './harness';
 
 const observer = installResizeObserver();
 afterAll(() => { observer.restore(); });
-const theme = dockTheme(true);
+const theme = dockTheme;
 it('replays recorded Dockview API geometry through the adapter', () => {
   const errors: unknown[] = [];
   function replay(fixture: string, layout: Layout, boxes: typeof fixtures.board[number]['boxes'], minimum: { width: number; height: number }) {

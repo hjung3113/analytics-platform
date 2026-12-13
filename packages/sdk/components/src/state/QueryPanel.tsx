@@ -65,7 +65,7 @@ function panelTrustDetails(custom: ChartTrust | undefined, lang: 'ko' | 'en') {
 
 function PanelPlaceholder<T>({ panel, loading }: { panel: QueryPanelOptions<T>; loading: boolean }) {
   if (!loading && panel.kind !== 'kpi') return null;
-  return <div aria-hidden={loading || undefined} className={cn('flex min-h-0 flex-1 flex-col gap-3 py-2', loading && 'motion-safe:animate-panel-skeleton')}>
+  return <div aria-hidden={loading || undefined} className={cn('flex min-h-0 flex-1 flex-col gap-3 py-2', loading && 'animate-panel-skeleton')}>
     {panel.kind === 'kpi' && <div className={KPI_GRID}>{panel.columns.map(label => <div key={label} className="space-y-2 p-3">
       <div className="truncate text-sm font-medium text-text-secondary">{label}</div>
       {loading ? <SkeletonBlocks appearance="panel" blocks={[{ kind: 'title', size: 'large', width: 'half' }, { kind: 'line', width: 'two-thirds' }]} /> : <span className="t-stat">—</span>}

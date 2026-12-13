@@ -185,6 +185,13 @@ export const SHELL_MESSAGES = {
   shortcutMenuPalette: { ko: '메뉴 이동 팔레트', en: 'Menu palette' },
   shortcutToggleSidebar: { ko: '사이드바 접기/펼치기', en: 'Toggle sidebar' },
   shortcutCloseOverlay: { ko: '상세·팝오버 닫기', en: 'Close detail/popover' },
+  motionPreference: { ko: '움직임', en: 'Motion' },
+  motionFollow: { ko: '컴퓨터 설정 따르기', en: 'Follow computer setting' },
+  motionOn: { ko: '움직임 켜기', en: 'Turn on motion' },
+  motionReduce: { ko: '움직임 줄이기', en: 'Reduce motion' },
+  motionFollowShort: { ko: '컴퓨터 설정', en: 'Computer setting' },
+  motionOnShort: { ko: '켜기', en: 'On' },
+  motionReduceShort: { ko: '줄이기', en: 'Reduced' },
   languageSwitchLabel: { ko: '한국어 → English', en: 'English → 한국어' },
 
   // Routing

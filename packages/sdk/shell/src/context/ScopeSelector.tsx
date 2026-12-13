@@ -162,7 +162,7 @@ function SiteRows({ state, site, onRequest, onStatus }: { state: AccessRequestSt
   if (shown.read === 'checking') {
     // The row keeps its place and stays focusable; selecting it does nothing until the read answers.
     return <DropdownMenuItem data-access-request="checking" aria-disabled="true" aria-busy="true" onSelect={event => event.preventDefault()} className="focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring">
-      <Loader2 className="mr-2 size-3.5 animate-spin motion-reduce:animate-none" aria-hidden />{t('accessRequestSiteChecking', { site: site.label })}
+      <Loader2 className="mr-2 size-3.5 animate-spin" aria-hidden />{t('accessRequestSiteChecking', { site: site.label })}
     </DropdownMenuItem>;
   }
   return <>
@@ -173,7 +173,7 @@ function SiteRows({ state, site, onRequest, onStatus }: { state: AccessRequestSt
     {grantRow}
     {shown.read === 'error' && canRetry && <DropdownMenuItem aria-disabled={retrying || undefined} aria-busy={retrying || undefined}
       onSelect={event => { event.preventDefault(); if (retrying) return; retryFocus.current = true; run(); }} className="focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring">
-      {retrying ? <Loader2 className="mr-2 size-3.5 animate-spin motion-reduce:animate-none" aria-hidden /> : <RotateCw className="mr-2 size-3.5" aria-hidden />}{t('accessRequestRecheck')}
+      {retrying ? <Loader2 className="mr-2 size-3.5 animate-spin" aria-hidden /> : <RotateCw className="mr-2 size-3.5" aria-hidden />}{t('accessRequestRecheck')}
     </DropdownMenuItem>}
   </>;
 }
