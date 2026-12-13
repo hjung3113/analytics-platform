@@ -48,7 +48,7 @@ export function TriageBlock({
         )}
       </div>
 
-      <FieldList columns>
+      <FieldList>
         {/* 심각도 */}
         <FieldRow label="심각도" inset="none">
           {voc.severity != null ? (

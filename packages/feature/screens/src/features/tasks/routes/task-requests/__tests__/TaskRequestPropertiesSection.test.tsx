@@ -136,3 +136,10 @@ it('renders undecided body values as muted text without badges', () => {
   expect(undecided).not.toHaveClass('rounded', 'border');
   expect(notApproved).not.toHaveClass('rounded', 'border');
 });
+
+it('uses the primary field value colour for a recorded self-approval', () => {
+  renderProperties({ ...item, status: 'approved', reviewer_actor_id: item.requester_actor_id });
+  const value = screen.getByText('본인이 승인함');
+  expect(value).not.toHaveClass('text-text-muted');
+  expect(value.closest('dd')).toHaveClass('text-text-primary');
+});

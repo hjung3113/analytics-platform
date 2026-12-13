@@ -629,3 +629,28 @@ it.each([
   await waitFor(() => expect(run).toHaveBeenCalledTimes(2));
   expect(run).toHaveBeenLastCalledWith(expect.anything(), { expectedVersion: '2' });
 });
+
+it('puts the send actions in order in the result card title row', () => {
+  open(round, {
+    materials: () => null, materialUpload: () => null, logUpload: () => null, logs: () => null,
+    resultSend: { exportResults: vi.fn(), sendForm: (_id, _reason, _reasonId, labels) => <button type="button">{labels.submit}</button> },
+  });
+  fireEvent.click(stage('결과 정리'));
+  const header = screen.getByRole('heading', { name: '1차 결과 정리' }).closest('header');
+  expect(header).not.toBeNull();
+  if (!header) throw new Error('Expected the send card title in a header');
+  expect(within(header).getAllByRole('button').map(button => button.textContent))
+    .toEqual(['XLSX 내려받기', '메일 요약 복사', '1차 보냄 기록']);
+});
+
+it('keeps the copy permission explanation when the send slot is absent', () => {
+  const api: ScreenProps['api'] = {
+    useRead: <T,>() => ({ status: 'done', data: { ...detail, gateDecisions: [] } as T, retry: vi.fn() }),
+    useAction: () => ({ pending: false, run: vi.fn() }),
+  };
+  render(<WorkspaceSendPanel api={api} round={round} project={project} canRound={false} formatCount={String} suspended={false} />);
+  const copyButton = screen.getByRole('button', { name: '메일 요약 복사' });
+  expect(copyButton).toBeDisabled();
+  expect(screen.getByText('차수 관리 권한이 없습니다.')).toBeVisible();
+  expect(copyButton).toHaveAccessibleDescription('차수 관리 권한이 없습니다.');
+});

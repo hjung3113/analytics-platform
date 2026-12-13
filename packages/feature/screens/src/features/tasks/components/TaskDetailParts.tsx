@@ -362,7 +362,7 @@ export function useTaskDetailParts({
             <PanelSectionTitle inset="panel">요약</PanelSectionTitle>
             {titleInHeader ? (
               // The drawer header already shows `ID · title` (#1168 C-1); keep the status · priority badges.
-              <div className="flex flex-wrap gap-2">{overviewBadges}</div>
+              <div className="flex flex-wrap gap-2 px-4 pb-3">{overviewBadges}</div>
             ) : (
               <PanelTitleBlock title={task.title} badges={overviewBadges} />
             )}
@@ -370,7 +370,7 @@ export function useTaskDetailParts({
 
           <div data-anchor="properties" className="border-t border-border-subtle py-2">
             <PanelSectionTitle inset="panel">속성</PanelSectionTitle>
-            <FieldList columns>
+            <FieldList>
               <FieldRow label={TASK_STATUS_CONTROL_COPY.select}>
                 <div className="flex flex-col gap-1">
                   <Select

@@ -129,3 +129,9 @@ it('retains loading, failure and limited-permission components inside their decl
   expect(screen.getByText('Conversation permission limited').closest('[data-detail-region]')).toHaveAttribute('data-detail-region', 'activity');
   expect(document.querySelector('[data-detail-regions]')).toHaveClass('@[60rem]/detail-panel:grid-cols-[minmax(0,1fr)_18rem]');
 });
+
+it('lets a region drawer footer share the body width when expanded', () => {
+  render(<Fixture footer={<button>Continue</button>} tabs={[{ id: 'main', label: 'Main', regions: { body: 'Body' } }]} />);
+  fireEvent.click(screen.getByRole('button', { name: '크게 보기' }));
+  expect(screen.getByRole('button', { name: 'Continue' }).parentElement).toHaveClass('group-has-[[data-detail-main-scroll]]/detail-drawer:max-w-none');
+});

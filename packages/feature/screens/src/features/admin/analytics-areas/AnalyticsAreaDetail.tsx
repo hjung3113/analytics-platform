@@ -213,7 +213,7 @@ function AnalyticsAreaDetailContent({
 
         <div data-anchor="definition" className="px-4 py-3">
           <PanelSectionTitle>정의</PanelSectionTitle>
-          <FieldList columns>
+          <FieldList>
             <FieldRow label="시스템" inset="none">
               <span className="flex items-center gap-1.5">
                 {mark && <ManagedSystemMark label={mark.label} color={mark.color} size={18} />}

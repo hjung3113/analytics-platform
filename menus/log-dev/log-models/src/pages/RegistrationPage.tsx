@@ -194,14 +194,14 @@ function Wizard({ model, draftKey, projectOwner, refreshModel }: {
       </div></div>
       {stage === 'review' && <>
         <FieldList>
-          <FieldRow label={tx(projectText.model)}>{formatModelLabel(model.code, model.name)}</FieldRow>
+          <FieldRow inset="none" label={tx(projectText.model)}>{formatModelLabel(model.code, model.name)}</FieldRow>
 
-          <FieldRow label={tx(formText.projectKind)}>{tx(kind === 'new' ? formText.kindNew : formText.kindRedevelopment)}</FieldRow>
-          <FieldRow label={tx(projectText.owner)}>{owner?.displayName ?? tx(sharedText.unassigned)}</FieldRow>
-          <FieldRow label={tx(projectText.software)}>{software?.label ?? tx(sharedText.unassigned)}</FieldRow>
-          <FieldRow label={tx(formText.targetDate)}>{targetDate || tx(sharedText.unassigned)}</FieldRow>
-          <FieldRow label={tx(projectText.materials)}>{tx(text.count(formatNumber(draft.documents.length, lang)))}</FieldRow>
-          <FieldRow label={tx(projectText.receivedLogs)}>{tx(text.count(formatNumber(logs.count, lang)))}</FieldRow>
+          <FieldRow inset="none" label={tx(formText.projectKind)}>{tx(kind === 'new' ? formText.kindNew : formText.kindRedevelopment)}</FieldRow>
+          <FieldRow inset="none" label={tx(projectText.owner)}>{owner?.displayName ?? tx(sharedText.unassigned)}</FieldRow>
+          <FieldRow inset="none" label={tx(projectText.software)}>{software?.label ?? tx(sharedText.unassigned)}</FieldRow>
+          <FieldRow inset="none" label={tx(formText.targetDate)}>{targetDate || tx(sharedText.unassigned)}</FieldRow>
+          <FieldRow inset="none" label={tx(projectText.materials)}>{tx(text.count(formatNumber(draft.documents.length, lang)))}</FieldRow>
+          <FieldRow inset="none" label={tx(projectText.receivedLogs)}>{tx(text.count(formatNumber(logs.count, lang)))}</FieldRow>
         </FieldList>
         <section className="grid gap-1">
           <h3 className="t-card-title">{tx(text.startTasks)}</h3>

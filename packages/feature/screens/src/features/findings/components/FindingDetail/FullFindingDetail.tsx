@@ -140,7 +140,7 @@ export function FullFindingDetail({
 
           {/* Metadata grid — Source Type / Severity / Confidence / Status */}
           <div data-anchor="metadata" className="flex flex-col gap-2">
-            <FieldList columns>
+            <FieldList>
               <FieldRow label="소스 유형" inset="none">
                 <FitBadge>{FINDING_SOURCE_TYPE_LABELS[finding.source_type]}</FitBadge>
               </FieldRow>
@@ -167,7 +167,7 @@ export function FullFindingDetail({
               actorsError={actorsError}
               eligibleOwners={eligibleOwners}
             />
-            <FieldList columns>
+            <FieldList>
               <FieldRow label="생성자" inset="none">
                 <UserChip
                   user={{
@@ -184,7 +184,7 @@ export function FullFindingDetail({
           {/* Execution — keep the next step visible before Evidence. */}
           <div data-anchor="execution" className="flex flex-col gap-2">
             <PanelSectionTitle>실행</PanelSectionTitle>
-            <FieldList columns>
+            <FieldList>
               <FieldRow label={GLOSSARY.linkedTask} inset="none">
                 {finding.linked_task_id !== null ? (
                   canLink(linkedTaskTo) ? (
@@ -221,7 +221,7 @@ export function FullFindingDetail({
 
           {/* Primary Managed System */}
           <div data-anchor="managed-system" className="flex flex-col gap-2">
-            <FieldList columns>
+            <FieldList>
               <FieldRow label="시스템" inset="none">
                 <ManagedSystemPill
                   name={managedSystemsById.get(finding.primary_managed_system_id) ?? '시스템'}
@@ -232,7 +232,7 @@ export function FullFindingDetail({
 
           {/* Affected Analytics Area */}
           <div data-anchor="analytics-area" className="flex flex-col gap-2">
-            <FieldList columns>
+            <FieldList>
               <FieldRow label="분석 영역" inset="none">
                 {finding.analytics_area_id !== null ? (
                   <FitBadge>
@@ -250,7 +250,7 @@ export function FullFindingDetail({
           {/* Linked VOC — why this Finding exists */}
           <div data-anchor="links" className="flex flex-col gap-2">
             <PanelSectionTitle>연결된 VOC</PanelSectionTitle>
-            <FieldList columns>
+            <FieldList>
               <FieldRow
                 label={
                   finding.source_type === 'voc_cluster' ? GLOSSARY.linkedCluster : GLOSSARY.linkedVoc

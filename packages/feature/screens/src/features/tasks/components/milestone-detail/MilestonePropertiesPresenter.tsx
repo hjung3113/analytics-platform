@@ -26,7 +26,7 @@ export function MilestonePropertiesPresenter({
   return (
     <div className="mb-8">
       <MilestonePanelSectionTitle>속성</MilestonePanelSectionTitle>
-      <FieldList columns>
+      <FieldList>
         {/* The scroll container owns horizontal padding. */}
         <FieldRow label="상태" inset="none">
           {/* The accepted status set stays closed; the title-block badge above stays read-only. */}

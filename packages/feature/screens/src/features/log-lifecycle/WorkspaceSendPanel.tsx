@@ -15,12 +15,13 @@ export type WorkspaceSendSlots = {
   sendForm(roundId: string, disabledReason: string, reasonId: string, labels: { sent: string; submit: string }, suspended: boolean): ReactNode;
   exportResults(seq: number, headers: string[], rows: string[][], info: [string, string][], lang: 'ko' | 'en', signal: AbortSignal): Promise<void>;
 };
-export function WorkspaceSendPanel({ api, round, project, canRound, slots, formatCount, suspended }: Pick<ScreenProps, 'api' | 'canRound'> & {
+export function WorkspaceSendPanel({ api, round, project, canRound, slots, formatCount, suspended, intro, children }: Pick<ScreenProps, 'api' | 'canRound'> & {
   round: RoundWorkspace['rounds'][number]; project: RoundWorkspace['project']; slots?: WorkspaceSendSlots | undefined;
-  formatCount(value: number): string; suspended: boolean;
+  formatCount(value: number): string; suspended: boolean; intro?: ReactNode; children?: ReactNode;
 }) {
   const { lang, tx } = useHostText();
   const reasonId = useId();
+  const permissionId = useId();
   const exportRequest = useRef<AbortController | null>(null);
   useLayoutEffect(() => () => exportRequest.current?.abort(), []);
   const [exporting, setExporting] = useState(false);
@@ -35,6 +36,8 @@ export function WorkspaceSendPanel({ api, round, project, canRound, slots, forma
   const disabledReason = !canRound ? tx(projectText.roundPermission) : '';
   const sendBlock = roundSendBlock(project.stage, canRound);
   const sendReason = sendBlock ? tx(sendBlockedText[sendBlock]) : '';
+  const exportDescription = disabledReason ? permissionId : undefined;
+  const sendDescription = sendBlock === 'roundPermission' ? permissionId : reasonId;
   const reviewComplete = !hasPendingWorkspaceReview(round) && !!round.gateDecision;
   const state = round.latestCompletedVerdict ?? round.latestAttempt?.verdict;
   const verdict = (state && Object.hasOwn(STATE_TEXT, state) ? STATE_TEXT[state] : undefined) ?? sharedText.noVerdict;
@@ -54,6 +57,7 @@ export function WorkspaceSendPanel({ api, round, project, canRound, slots, forma
     ...snapshotRows,
     [tx(text.reviewOpinion), data.gateDecisions.at(-1)?.reason || tx(sharedText.none)],
   ] : [];
+  const opinionLabel = tx(text.reviewOpinion);
   const mail = [[tx(projectText.model), project.model?.code ?? tx(projectText.unknownModel)],
     [tx(projectText.colRound), tx(projectText.roundSeq(round.seq))], ...info].map(([label, value]) => `${label}: ${value}`).join('\n');
   async function download() {
@@ -74,21 +78,38 @@ export function WorkspaceSendPanel({ api, round, project, canRound, slots, forma
       if (!request.signal.aborted) setExporting(false);
     }
   }
-  return <div className="grid min-w-0 gap-3">
+  const actions = <>
+    {showSummary && <>
+      {slots && <Button type="button" variant="secondary" size="toolbar" disabled={!!disabledReason || exporting} aria-describedby={exportDescription}
+        onClick={() => void download()}>{tx(text.xlsx)}</Button>}
+      <CopyEvidenceButton text={mail} label={tx(text.copyMail)} disabled={!!disabledReason} {...(exportDescription ? { describedBy: exportDescription } : {})} />
+    </>}
+    {slots?.sendForm(round.id, sendReason, sendDescription,
+      { sent: tx(text.sent), submit: tx(projectText.roundAction(round.seq, resultSent ? text.recordSendAgain : text.recordSend)) }, !showSummary)}
+  </>;
+
+  return <>
+    <header className="flex flex-wrap items-start justify-between gap-2">
+      <h2 className="flex min-h-8 items-center text-sm font-semibold">{tx(projectText.roundAction(round.seq, text.send))}</h2>
+      <div className="ml-auto flex min-w-0 flex-wrap items-start justify-end gap-2">{actions}</div>
+    </header>
+    {intro}
     {!suspended && <ReadView query={detail}>{() => matchesRound
       ? <FieldList>
-        {info.map(([label, value]) => <FieldRow key={label} label={label}><span className="whitespace-pre-wrap [overflow-wrap:anywhere]">{value}</span></FieldRow>)}
-        {resultSent && <FieldRow label={tx(projectText.roundAction(round.seq, projectText.sentReceipt))}><span className="break-keep [overflow-wrap:anywhere]"><FeatureTimestamp at={resultSent.at} notation="summary" /> · {resultSent.recipient}</span></FieldRow>}
+        {info.map(([label, value]) => <FieldRow key={label} inset="none" wide={label === opinionLabel} label={label}>
+          <span className="whitespace-pre-wrap break-keep wrap-anywhere">{value}</span>
+        </FieldRow>)}
+        {resultSent && <FieldRow label={tx(projectText.roundAction(round.seq, projectText.sentReceipt))} inset="none" wide>
+          <span className="break-keep wrap-anywhere"><FeatureTimestamp at={resultSent.at} notation="summary" /> · {resultSent.recipient}</span>
+        </FieldRow>}
       </FieldList>
       : <p role="alert">{tx(text.noRound)}</p>}</ReadView>}
+    {showSummary && disabledReason &&
+      <p id={permissionId} className="break-keep text-xs text-text-secondary">{disabledReason}</p>}
+    {showSummary && sendBlock === 'projectClosed' && slots &&
+      <p id={reasonId} className="break-keep text-xs text-text-secondary">{sendReason}</p>}
     {showSummary && !reviewComplete && !resultSent && sendBlock === null && <p className="text-xs text-text-secondary">{tx(text.sendNeedsReview)}</p>}
-    {slots?.sendForm(round.id, sendReason, reasonId,
-      { sent: tx(text.sent), submit: tx(projectText.roundAction(round.seq, resultSent ? text.recordSendAgain : text.recordSend)) }, !showSummary)}
-    {showSummary && <div className="flex flex-wrap items-start gap-2">
-      {slots && <Button variant="secondary" size="toolbar" disabled={!!disabledReason || exporting} aria-describedby={disabledReason ? reasonId : undefined}
-        onClick={() => void download()}>{tx(text.xlsx)}</Button>}
-      <CopyEvidenceButton text={mail} label={tx(text.copyMail)} disabled={!!disabledReason} {...(disabledReason ? { describedBy: reasonId } : {})} />
-    </div>}
     {showSummary && exportFailed && <p role="alert" className="text-sm text-text-danger-label">{tx(text.exportFailed)}</p>}
-  </div>;
+    {children}
+  </>;
 }

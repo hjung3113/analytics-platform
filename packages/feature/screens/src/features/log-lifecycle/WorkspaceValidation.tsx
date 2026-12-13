@@ -39,22 +39,22 @@ export function WorkspaceValidation({ api, ui, round, summary, completed, format
 
   return <div className="grid min-w-0 gap-3">
     <FieldList>
-      <FieldRow label={tx(sharedText.latestExecution)}><StateBadge value={execution ?? 'none'} /></FieldRow>
-      <FieldRow label={tx(projectText.colVerdict)}><StateBadge value={completed?.verdict ?? 'none'} /></FieldRow>
-      <FieldRow label={tx(text.workerKind)}>{attempt?.workerKind?.trim() || unknown}</FieldRow>
-      <FieldRow label={tx(text.workerName)}>{attempt?.workerName?.trim() || unknown}</FieldRow>
-      <FieldRow label={tx(text.workerVersion)}>{attempt?.executorVersion?.trim() || unknown}</FieldRow>
-      <FieldRow label={tx(text.runWindow)}>{attempt && execution !== 'queued' ? <><FeatureTimestamp at={attempt.startedAt} notation="summary" />{attempt.endedAt && <> · <FeatureTimestamp at={attempt.endedAt} notation="summary" /></>}</> : <FeatureTimestamp at={summary.latestRequestCreatedAt} notation="summary" />}</FieldRow>
-      <FieldRow label={tx(text.latestOpinions)}>{attempt && latestOpinions.length ?
+      <FieldRow inset="none" label={tx(sharedText.latestExecution)}><StateBadge value={execution ?? 'none'} /></FieldRow>
+      <FieldRow inset="none" label={tx(projectText.colVerdict)}><StateBadge value={completed?.verdict ?? 'none'} /></FieldRow>
+      <FieldRow inset="none" label={tx(text.workerKind)}>{attempt?.workerKind?.trim() || unknown}</FieldRow>
+      <FieldRow inset="none" label={tx(text.workerName)}>{attempt?.workerName?.trim() || unknown}</FieldRow>
+      <FieldRow inset="none" label={tx(text.workerVersion)}>{attempt?.executorVersion?.trim() || unknown}</FieldRow>
+      <FieldRow inset="none" wide label={tx(text.runWindow)}>{attempt && execution !== 'queued' ? <><FeatureTimestamp at={attempt.startedAt} notation="summary" />{attempt.endedAt && <> · <FeatureTimestamp at={attempt.endedAt} notation="summary" /></>}</> : <FeatureTimestamp at={summary.latestRequestCreatedAt} notation="summary" />}</FieldRow>
+      <FieldRow inset="none" wide label={tx(text.latestOpinions)}>{attempt && latestOpinions.length ?
         <ul className="grid gap-1">{latestOpinions.map(opinion => <li key={opinion.itemKey} className="flex flex-wrap items-center gap-2">
           <span className="break-all font-mono text-xs">{shortUuidsIn(opinion.itemKey)}</span>
           <OpinionCell itemKey={opinion.itemKey} opinion={opinion} onOpen={() => setDetail({ kind: 'opinion', key: opinion.itemKey })} />
         </li>)}</ul> : tx(roundText.noOpinion)}</FieldRow>
       {snapshot ? <>
-        <FieldRow label={tx(text.items)}>{formatCount(snapshot.itemCount)}</FieldRow>
-        <FieldRow label={tx(text.pending)}>{formatCount(snapshot.pendingCount)}</FieldRow>
-        <FieldRow label={tx(text.snapshotAt)}><FeatureTimestamp at={snapshot.recordedAt} notation="summary" /></FieldRow>
-      </> : <FieldRow label={tx(text.snapshot)}>{tx(text.noSnapshot)}</FieldRow>}
+        <FieldRow inset="none" label={tx(text.items)}>{formatCount(snapshot.itemCount)}</FieldRow>
+        <FieldRow inset="none" label={tx(text.pending)}>{formatCount(snapshot.pendingCount)}</FieldRow>
+        <FieldRow inset="none" label={tx(text.snapshotAt)}><FeatureTimestamp at={snapshot.recordedAt} notation="summary" /></FieldRow>
+      </> : <FieldRow inset="none" label={tx(text.snapshot)}>{tx(text.noSnapshot)}</FieldRow>}
     </FieldList>
     {completed && <ReadView query={rules}>{data => {
       if (!data.rows.length) return <p className="text-sm text-text-secondary">{tx(text.clean)}</p>;

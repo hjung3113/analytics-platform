@@ -65,7 +65,7 @@ test('FieldRow keeps a one-line value and controls at the row end (#4085)', asyn
   }
 });
 
-test('FieldList columns respond to the list width and preserve full-width rows (#4085)', async ({ page }, testInfo) => {
+test('Default FieldList columns respond to the list width and preserve full-width rows (#4085)', async ({ page }, testInfo) => {
   const card = page.getByRole('region', { name: '열 배치' });
   // One pixel below each threshold as well as on it.
   for (const { width, columns } of [
@@ -172,7 +172,7 @@ test('FieldList separates columns with a larger gap than labels and values (#408
   await evidence(page, testInfo, 'field-list-column-gap');
 });
 
-test('a wide FieldList without the opt-in keeps one list of end-aligned rows (#4085)', async ({ page }) => {
+test('a narrow default FieldList keeps one list of end-aligned rows (#4085)', async ({ page }) => {
   const list = page.getByRole('region', { name: '기본 배치' }).locator('dl');
   const gaps = await list.evaluate(el => Array.from(el.children).filter(row => row.querySelector('dd')).map(row => {
     const box = row.getBoundingClientRect();
@@ -337,4 +337,48 @@ test('a badge that leads with an indicator sits on its label line (#4085)', asyn
     expect(Math.abs(offset), name).toBeLessThanOrEqual(PX_TOLERANCE);
   }
   await evidence(page, testInfo, 'severity-badge-line');
+});
+
+test('explicit row layouts keep their original geometry in a wide list (#4085)', async ({ page }) => {
+  const list = page.getByRole('region', { name: '행별 배치' }).locator('dl');
+  const layout = await list.evaluate(el => ({
+    display: getComputedStyle(el).display,
+    rows: Array.from(el.children, row => {
+      const style = getComputedStyle(row);
+      const box = row.getBoundingClientRect();
+      const label = row.querySelector('dt')!.getBoundingClientRect();
+      const value = row.querySelector('dd')!.getBoundingClientRect();
+      return {
+        display: style.display,
+        columns: style.gridTemplateColumns,
+        left: box.left,
+        top: box.top,
+        labelLeft: label.left,
+        valueRight: value.right,
+        width: box.width,
+      };
+    }),
+    left: el.getBoundingClientRect().left,
+    right: el.getBoundingClientRect().right,
+    width: el.getBoundingClientRect().width,
+    rem: parseFloat(getComputedStyle(document.documentElement).fontSize),
+  }));
+  expect(layout.display).toBe('block');
+  expect(layout.rows.map(row => row.display)).toEqual(['grid', 'grid', 'grid', 'flex', 'inline-flex']);
+  expect(layout.rows.slice(0, 4).map(row => row.width)).toEqual(Array(4).fill(layout.width));
+  expect(parseFloat(layout.rows[0]!.columns)).toBe(9 * layout.rem);
+  expect(parseFloat(layout.rows[2]!.columns)).toBe(120);
+  expect(layout.rows[3]!.labelLeft - layout.left).toBe(layout.rem);
+  expect(layout.right - layout.rows[3]!.valueRight).toBe(layout.rem);
+  expect(new Set(layout.rows.map(row => row.top)).size).toBe(layout.rows.length);
+});
+
+test('expanded region drawer footer aligns with the body column (#4085)', async ({ page }) => {
+  const drawer = page.getByRole('dialog', { name: '지역 상세' });
+  const heading = drawer.getByRole('heading', { name: '본문 정보' });
+  const action = drawer.getByRole('button', { name: '계속' });
+  await expect(heading).toBeVisible();
+  await expect(action).toBeVisible();
+  const [body, button] = await Promise.all([heading.boundingBox(), action.boundingBox()]);
+  expect(Math.abs(body!.x - button!.x)).toBeLessThanOrEqual(PX_TOLERANCE);
 });

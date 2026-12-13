@@ -113,7 +113,7 @@ export function FindingOwnerField({
   }
   return (
     <div data-testid="finding-owner-field">
-      <FieldList columns>
+      <FieldList>
         <FieldRow label={GLOSSARY.owner} inset="none">
           <span className="inline-flex items-center gap-2">
             <span>{label}</span>

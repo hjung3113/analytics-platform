@@ -298,7 +298,7 @@ export function useMilestoneCreateParts({
           </div>
           <div className="border-t border-border-subtle py-2">
             <MilestonePanelSectionTitle className="px-4">속성</MilestonePanelSectionTitle>
-            <FieldList columns>
+            <FieldList>
               <MilestoneCreateField label="제목" required wide error={errors.title}>
                 {(control) => (
                   <Input
