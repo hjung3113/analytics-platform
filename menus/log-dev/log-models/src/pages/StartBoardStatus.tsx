@@ -173,14 +173,14 @@ function useReviewColumns(
       accessible: first ? `${base} · ${tx(text.check(checkIds.join(', ')))}` : base,
     };
   }, [lang, source, tx]);
-  const repeated = useMemo(
-    () => shown && source.repeatedRows?.(shown, row => itemLabels(row).label),
-    [itemLabels, shown, source],
+  const suffixes = useMemo(
+    () => shown && source.itemSuffixes?.(shown, { itemText: row => itemLabels(row).label, waitingTime: time.list, lang }),
+    [itemLabels, lang, shown, source, time],
   );
   return useMemo(() => [
     { id: 'item', header: tx(text.reviewItem), size: 330, sortable: false, cell: row => {
       const labels = itemLabels(row);
-      const suffix = repeated?.has(row) ? ` · ${time.list(row.waitingSince)}` : '';
+      const suffix = suffixes?.get(row) ?? '';
       const label = labels.label + suffix;
       const accessible = labels.accessible + suffix;
       const { projectId, roundId, requestId, attemptId, itemId } = row;
@@ -205,7 +205,7 @@ function useReviewColumns(
     } },
     { id: 'since', header: tx(text.waitingSince), size: 145, sortable: false,
       cell: row => <time dateTime={row.waitingSince} className="whitespace-nowrap tabular-nums">{time.list(row.waitingSince)}</time> },
-  ], [control, itemLabels, lang, repeated, resolveLink, source, time, tx]);
+  ], [control, itemLabels, lang, resolveLink, source, suffixes, time, tx]);
 }
 
 function ReviewRead({ source, children }: {

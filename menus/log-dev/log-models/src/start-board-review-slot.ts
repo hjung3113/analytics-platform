@@ -1,5 +1,5 @@
 import type { EndpointSpec } from '@ap/contracts';
-import type { Text } from '@ap/kernel';
+import type { Lang, Text } from '@ap/kernel';
 import type { VfItemViewComponent } from './pages/vf-item/VfItemView';
 
 export type StartBoardReviewRow = {
@@ -22,7 +22,10 @@ type ReviewPage = { rows: StartBoardReviewRow[]; total?: number };
 export type StartBoardReviewSource = {
   endpoint: EndpointSpec<{ order?: string; limit?: number; cursor?: string }, ReviewPage>;
   alsoInvalidatedBy: readonly string[];
-  repeatedRows?: (rows: readonly StartBoardReviewRow[], itemText: (row: StartBoardReviewRow) => string) => ReadonlySet<StartBoardReviewRow>;
+  itemSuffixes?: (
+    rows: readonly StartBoardReviewRow[],
+    options: { itemText: (row: StartBoardReviewRow) => string; waitingTime: (at: string) => string; lang: Lang },
+  ) => ReadonlyMap<StartBoardReviewRow, string>;
   reviewKindText: (kind: string) => Text | undefined;
   waitingText: (reason: string) => Text | undefined;
   ItemView?: VfItemViewComponent;

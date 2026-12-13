@@ -31,6 +31,7 @@ export const messages = {
   waitingReasonUndecided: { ko: '결정 필요', en: 'Decision needed' },
   waitingReasonBindingChanged: { ko: '근거 변경 · 다시 결정', en: 'Evidence changed · Re-decide' },
   waitingSince: { ko: '대기 시작', en: 'Waiting since' },
+  requestDiscriminator: { ko: '요청 {prefix}', en: 'request {prefix}' },
   sort: { ko: '정렬', en: 'Sort' },
   orderOldest: { ko: '대기 시작 오래된 순', en: 'Waiting since (oldest)' },
   orderNewest: { ko: '대기 시작 최신순', en: 'Waiting since (newest)' },

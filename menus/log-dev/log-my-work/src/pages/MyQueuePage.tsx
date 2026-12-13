@@ -35,7 +35,7 @@ import {
   type VfWaitingReason,
 } from '../endpoints';
 import { useVfItemDrawer } from './useVfItemDrawer';
-import { repeatedReviewRows } from '../repeated-review-rows';
+import { reviewItemSuffixes } from '../repeated-review-rows';
 
 
 const ROUND_MENU = 'log-model-round';
@@ -114,7 +114,10 @@ export default function MyQueuePage(_props: PageProps) {
   });
   const cursor = list.cursor.queue;
   const answered = list.status === 'answered' ? list.data : null;
-  const repeated = useMemo(() => repeatedReviewRows(answered?.rows ?? [], itemText), [answered]);
+  const suffixes = useMemo(
+    () => reviewItemSuffixes(answered?.rows ?? [], { itemText, waitingTime: time.list, lang }),
+    [answered, lang, time],
+  );
   const listSettled = list.status !== 'loading' && list.status !== 'idle';
   const vfRows = useMemo<InPlaceDetailRows | null>(
     () => (listSettled ? { queue: answered?.rows.map(rowId) ?? [] } : null),
@@ -170,11 +173,10 @@ export default function MyQueuePage(_props: PageProps) {
       sortable: false,
       cell: row => {
         const item = itemText(row);
-        const wrap = repeated.has(row);
-        const suffix = wrap ? ` · ${time.list(row.waitingSince)}` : '';
+        const suffix = suffixes.get(row) ?? '';
         return <span className="min-w-0">
           {roundLink(row, <><span className="font-mono text-xs" title={row.itemId}>{item}</span>{suffix}</>, 'item', {
-            ariaLabel: m('openItem', { itemId: item + suffix }), wrap,
+            ariaLabel: m('openItem', { itemId: item + suffix }), wrap: Boolean(suffix),
           })}
         </span>;
       },
@@ -200,7 +202,7 @@ export default function MyQueuePage(_props: PageProps) {
       sortable: false,
       cell: row => <WaitingTime at={row.waitingSince} />,
     },
-  ], [roundLink, m, lang, repeated, time]);
+  ], [roundLink, m, lang, suffixes]);
 
   const orderOptions = useMemo(
     () => VF_MY_QUEUE_ORDERS.map((id): [VfMyQueueOrder, string] => [id, m(ORDER_OPTION_KEY[id])]),

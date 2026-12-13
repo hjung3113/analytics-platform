@@ -274,6 +274,41 @@ describe('MyQueuePage', () => {
     },
   );
 
+  const queueTimeTieCases = [
+    { scenario: 'same minute', secondId: '24470000-0000-4000-8000-000000000302',
+      secondTime: '2026-12-01T00:07:50Z', prefixes: ['14470000', '24470000'] },
+    { scenario: 'same instant and first eight characters', secondId: '14470000-1000-4000-8000-000000000302',
+      secondTime: '2026-12-01T00:07:10Z', prefixes: ['14470000-0', '14470000-1'] },
+    { scenario: 'only two of three rows tie', secondId: '24470000-0000-4000-8000-000000000302',
+      secondTime: '2026-12-01T00:07:50Z', prefixes: ['14470000', '24470000', null] },
+  ];
+
+  it.each(queueTimeTieCases.flatMap(test => (['ko', 'en'] as const).map(lang => ({ ...test, lang }))))(
+    'shows the queue request discriminator for a waiting time tie ($scenario, $lang)',
+    async ({ secondId, secondTime, prefixes, lang }) => {
+      const storage = memoryStorage();
+      storage.setItem('platform:lang', lang);
+      vi.stubGlobal('localStorage', storage);
+      const first = makeRow({ waitingSince: '2026-12-01T00:07:10Z' });
+      const second = makeRow({ requestId: secondId, waitingSince: secondTime });
+      const third = makeRow({ requestId: '14470000-2000-4000-8000-000000000303', waitingSince: '2026-12-01T00:08:10Z' });
+      const rows = prefixes.length === 3 ? [first, second, third] : [first, second];
+      createHarness(() => ok(makeResponse({ rows })));
+
+      const itemLinks = () => [...container.querySelectorAll<HTMLAnchorElement>('a[href*="vfItem="]')];
+      await waitFor(() => expect(itemLinks()).toHaveLength(rows.length));
+      for (const [index, link] of itemLinks().entries()) {
+        const time = link.closest('[role="row"]')!.querySelector('time')!.textContent;
+        const prefix = prefixes[index];
+        const request = lang === 'ko' ? '요청' : 'request';
+        const label = prefix ? `VF-002 · ${time} · ${request} ${prefix}` : `VF-002 · ${time}`;
+        expect(link.textContent).toBe(label);
+        expect(link.getAttribute('aria-label')).toBe(lang === 'ko' ? `로그 검증 항목 ${label} 열기` : `Open log validation item ${label}`);
+        expect(new URL(link.href).searchParams.get('request')).toBe(rows[index]!.requestId);
+      }
+    },
+  );
+
   it('names the screen after the menu label in the session language (#3690)', async () => {
     const storage = memoryStorage();
     storage.setItem('platform:lang', 'en');

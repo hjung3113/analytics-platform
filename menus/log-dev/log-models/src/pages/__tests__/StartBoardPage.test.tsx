@@ -9,7 +9,7 @@ import { memoryStorage, testAdapter, testSession } from '@ap/kernel/testing';
 import { DetailPanelSlotProvider, useDetailPanelSlotHost } from '@ap/ui';
 import { GATE_DECIDE, ITEM_DECIDE, PROJECT_MANAGE, ROUND_MANAGE, type Model, type VfDetail, type VfReview } from '../../endpoints';
 import { manifests } from '../../index';
-import { setStartBoardReviewSource, type StartBoardReviewSource } from '../../start-board-review-slot';
+import { setStartBoardReviewSource, type StartBoardReviewRow, type StartBoardReviewSource } from '../../start-board-review-slot';
 import StartBoardPage, { RegistrationEntry } from '../StartBoardPage';
 import { VfItemView } from '../vf-item/VfItemView';
 
@@ -85,7 +85,7 @@ function DetailHost() {
   return <aside ref={slot.ref} />;
 }
 
-function mount({ upload = true, review = true, register = false, manage = true, catalog = manage, lang = 'ko', gate = false, restrictRound = false, destinations, respond, drawer, onSessionSwitch, repeatedRows }: {
+function mount({ upload = true, review = true, register = false, manage = true, catalog = manage, lang = 'ko', gate = false, restrictRound = false, destinations, respond, drawer, onSessionSwitch, repeatedRows, itemSuffixes }: {
   upload?: boolean; review?: boolean; register?: boolean; manage?: boolean; catalog?: boolean;
   lang?: 'ko' | 'en';
   gate?: boolean; restrictRound?: boolean;
@@ -93,7 +93,8 @@ function mount({ upload = true, review = true, register = false, manage = true, 
   respond: (query: MenuQuery) => ApiResponse<never> | Promise<ApiResponse<never>>;
   drawer?: (action: MenuAction) => Promise<ActionResponse<unknown>>;
   onSessionSwitch?: (switchSession: () => void) => void;
-  repeatedRows?: StartBoardReviewSource['repeatedRows'];
+  repeatedRows?: (rows: readonly StartBoardReviewRow[], itemText: (row: StartBoardReviewRow) => string) => ReadonlySet<StartBoardReviewRow>;
+  itemSuffixes?: StartBoardReviewSource['itemSuffixes'];
 }) {
   if (drawer) vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
   const storage = memoryStorage();
@@ -106,7 +107,10 @@ function mount({ upload = true, review = true, register = false, manage = true, 
       context: {}, kinds: [], mergeTimeDomain: false, paramKeys: { order: true, limit: true, cursor: true },
     },
     alsoInvalidatedBy: [],
-    ...(repeatedRows ? { repeatedRows } : {}),
+    ...(repeatedRows ? { itemSuffixes: (rows, { itemText, waitingTime }) => new Map(
+      [...repeatedRows(rows, itemText)].map(row => [row, ` · ${waitingTime(row.waitingSince)}`]),
+    ) } : {}),
+    ...(itemSuffixes ? { itemSuffixes } : {}),
     ...(drawer ? { ItemView: VfItemView, alsoInvalidatedBy: ['logLifecycle.vfReviewItems'] } : {}),
     reviewKindText: () => ({ ko: '결함 후보', en: 'Defect candidate' }),
     waitingText: reason => reason === 'binding_changed'
@@ -210,6 +214,49 @@ it.each(reviewLabelCases.flatMap(test => (['ko', 'en'] as const).map(lang => ({ 
     if (repeated) {
       expect(links[0]!.textContent).not.toBe(links[1]!.textContent);
       expect(links[0]!.getAttribute('aria-label')).not.toBe(links[1]!.getAttribute('aria-label'));
+    }
+  },
+);
+
+const previewTimeTieCases = [
+  { scenario: 'same minute', secondId: attemptId, secondTime: '2026-12-01T00:07:50Z', prefixes: ['dddddddd', 'eeeeeeee'] },
+  { scenario: 'same instant and first eight characters', secondId: 'dddddddd-eddd-4ddd-8ddd-dddddddddddd',
+    secondTime: '2026-12-01T00:07:10Z', prefixes: ['dddddddd-d', 'dddddddd-e'] },
+  { scenario: 'only two of three rows tie', secondId: attemptId, secondTime: '2026-12-01T00:07:50Z',
+    prefixes: ['dddddddd', 'eeeeeeee', null] },
+];
+
+it.each(previewTimeTieCases.flatMap(test => (['ko', 'en'] as const).map(lang => ({ ...test, lang }))))(
+  'shows the preview request discriminator for a waiting time tie ($scenario, $lang)',
+  async ({ secondId, secondTime, prefixes, lang }) => {
+    const first = { ...queueRow, waitingSince: '2026-12-01T00:07:10Z', checkIds: ['check-a', 'check-b'] };
+    const second = { ...first, requestId: secondId, waitingSince: secondTime };
+    const third = { ...first, requestId: 'dddddddd-fddd-4ddd-8ddd-dddddddddddd', waitingSince: '2026-12-01T00:08:10Z' };
+    const rows = prefixes.length === 3 ? [first, second, third] : [first, second];
+    const base = lang === 'ko' ? 'VF-001 · 결함 후보 · 검사' : 'VF-001 · Defect candidate · Check';
+    const visibleLabel = `${base} check-a ${lang === 'ko' ? '외 1' : '+1 more'}`;
+    const request = lang === 'ko' ? '요청' : 'request';
+    mount({ lang, respond: query => query.endpoint === 'logLifecycle.vfMyQueue'
+      ? answer({ rows, total: rows.length }) : answer({ rows: [model], total: 1 }),
+    itemSuffixes: (shown, options) => {
+      expect(shown).toEqual(rows);
+      expect(shown.map(options.itemText)).toEqual(rows.map(() => visibleLabel));
+      expect(options.lang).toBe(lang);
+      return new Map(shown.map((row, index) => [row,
+        ` · ${options.waitingTime(row.waitingSince)}${prefixes[index] ? ` · ${request} ${prefixes[index]}` : ''}`]));
+    } });
+
+    const table = within(await screen.findByRole('table', { name: lang === 'ko' ? reviewTitle : 'Review queue' }));
+    const links = await table.findAllByRole('link', { name: /VF-001/ });
+    expect(links).toHaveLength(rows.length);
+    for (const [index, link] of links.entries()) {
+      const time = link.closest('[role="row"]')!.querySelector('time')!.textContent;
+      const prefix = prefixes[index];
+      const suffix = prefix ? ` · ${time} · ${request} ${prefix}` : ` · ${time}`;
+      expect(link).toBeVisible();
+      expect(link.textContent).toBe(visibleLabel + suffix);
+      expect(link).toHaveAccessibleName(`${base} check-a, check-b${suffix}`);
+      expect(link).toHaveAttribute('href', expect.stringContaining(`request=${rows[index]!.requestId}`));
     }
   },
 );
