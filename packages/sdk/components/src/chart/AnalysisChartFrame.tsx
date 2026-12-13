@@ -1312,7 +1312,7 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
     if (nextAnalysisTarget === undefined) return row;
     return nextAnalysisTarget ? createPortal(row, nextAnalysisTarget) : confirmPeriod;
   };
-  const rangeForm = draft && <div role="group" aria-label={m('chartRangeByStartEnd')} className="mb-2 flex flex-wrap items-center gap-2">
+  const rangeForm = rangeEditorOpen && draft && <div role="group" aria-label={m('chartRangeByStartEnd')} className="mb-2 flex flex-wrap items-center gap-2">
     <span className="text-text-secondary">{m('chartStart')}</span>
     <Select value={draft.from} onValueChange={chooseStart}>
       <SelectTrigger ref={rangeStart} aria-label={m('chartRangeStart')} className="h-8 w-44 border-border-control">

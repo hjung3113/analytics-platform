@@ -630,7 +630,7 @@ export default function DockEngine({
     applying.current = true;
     try {
       if (restore) target.exitMaximizedGroup();
-      target.layout(box.width, box.height);
+      if (restore || target.width !== box.width || target.height !== box.height) target.layout(box.width, box.height);
       const drawn = toEngineLayout(wanted, wantedPanels, minimum, box, currentFloating?.panels, THEME.gap);
       const { component } = target as unknown as LiveDock;
       // The hidden tracks keep their cached sizes while maximized. Correct the visible grid on restore.
@@ -652,10 +652,13 @@ export default function DockEngine({
     pending.current = null;
     const previous = applied.current;
     const geometryChanged = !previous || previous.meta !== meta || previous.width !== width || previous.height !== height;
-    if (!geometryChanged && answer?.kind === 'activate' && key !== previous.key && !api.hasMaximizedGroup()) {
+    const sizing = answer?.kind === 'resize' || answer?.kind === 'resizeBoundary';
+    if (!geometryChanged && (sizing || (answer?.kind === 'activate' && key !== previous.key)) && !api.hasMaximizedGroup()) {
       const measured = readEngineStructure((api.toJSON() as unknown as EngineLayout).grid, live.current.root);
       if (JSON.stringify(measured) === key) {
-        applied.current = { key, meta, width, height };
+        // A sash already changed the live tracks. Fit the stored shares in place, including any rounding or keyboard delta.
+        if (sizing) resizeLayout(api, { width, height });
+        else applied.current = { key, meta, width, height };
         return;
       }
     }
