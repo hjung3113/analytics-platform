@@ -11,6 +11,26 @@ import type { CheckService } from '../permissions/check-service.js';
 type Category = ResponsibilityDefaultFailure['category'];
 type Rule = ResponsibilityDefaultFailure['rule'];
 
+export function checkTaskConversionManage(
+  checkService: Parameters<typeof checkFindingManage>[0],
+  actor: Parameters<typeof checkFindingManage>[1],
+  managedSystemId: string,
+  options?: Parameters<typeof checkFindingManage>[4],
+) {
+  return checkFindingManage(checkService, actor, managedSystemId, { requireElevatedRole: true }, options);
+}
+
+export async function canHoldTaskResponsibility(
+  checkService: Parameters<typeof checkFindingManage>[0],
+  actor: Parameters<typeof checkFindingManage>[1] & { actor_type: string },
+  managedSystemId: string,
+  options?: Parameters<typeof checkFindingManage>[4],
+): Promise<boolean> {
+  // System actors can carry the admin role but cannot hold Task responsibility.
+  if (actor.actor_type !== 'internal_member') return false;
+  return (await checkTaskConversionManage(checkService, actor, managedSystemId, options)).allow;
+}
+
 /** Task owns both destinations, including current finding.manage eligibility. */
 type Workflow = 'task_request' | 'task';
 type Resolution<W extends Workflow> = {
@@ -50,23 +70,18 @@ export async function resolveTaskResponsibility<W extends Workflow>(args: {
     if (!actorId) return 'missing';
     const candidate = await lockWorkspaceActor(tx, { workspaceId, actorId });
     if (!candidate) return 'foreign_workspace';
-    // An Actor is an authenticated internal person (GLOSSARY.md); the seeded
-    // `system` identity carries role_level=admin but cannot hold Task
-    // responsibility, so reject it before the capability check that would
-    // accept any Admin (mirrors Core's responsibility-target rule).
-    if (candidate.actor_type !== 'internal_member') return 'ineligible_actor';
-    const allowed = await checkFindingManage(
+    const eligible = await canHoldTaskResponsibility(
       args.checkService,
       {
         actor_id: candidate.id,
         workspace_id: workspaceId,
         role_level: candidate.role_level,
+        actor_type: candidate.actor_type,
       },
       managedSystemId,
-      { requireElevatedRole: true },
       { tx },
     );
-    return allowed.allow ? null : 'ineligible_actor';
+    return eligible ? null : 'ineligible_actor';
   }
   function result(
     actorId: string | null,

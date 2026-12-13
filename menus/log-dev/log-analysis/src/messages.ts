@@ -89,7 +89,8 @@ export const EXPLORER_MESSAGES = {
   sequenceDescription: { ko: '파일 순서 → 줄 번호 · 시간순 재정렬 없음', en: 'File order → Line number · Not reordered by time' },
   sequenceAxisLabel: { ko: '파일 순서:줄', en: 'File order:Line' },
   sequencePeriodState: { ko: '기간 행', en: 'Period row' },
-  sequenceIncompleteState: { ko: 'incomplete · 불완전', en: 'Incomplete' },
+  sequenceIncompleteState: { ko: '불완전', en: 'Incomplete' },
+
   sequenceUnsupportedTitle: { ko: '시퀀스 미지원', en: 'Sequence unsupported' },
   sequenceUnsupportedBody: { ko: '기간 행 미지원', en: 'Period rows are not supported' },
   sequencePartialTitle: { ko: '일부 결과 · 현재 기간 범위만 표시', en: 'Partial results · Showing current period range only' },

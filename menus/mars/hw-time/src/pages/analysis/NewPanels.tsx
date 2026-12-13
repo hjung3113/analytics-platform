@@ -1,4 +1,4 @@
-import { AnalysisChart, AuditTimeline, focusPageFallback, QueryView } from '@ap/components';
+import { AnalysisChart, AuditTimeline, focusPageFallback, QueryView, type AnalysisChartProps } from '@ap/components';
 import { formatText, useI18n, useMenuQuery, useMessages, usePlatform, type Text } from '@ap/kernel';
 import { Button } from '@ap/ui';
 import { X } from 'lucide-react';
@@ -17,26 +17,32 @@ function ClearChip({ label, value, onClear }: { label: string; value: string; on
     onClick={event => { focusPageFallback(event.currentTarget); onClear(); }}>{label}: {value}<X className="size-3" aria-hidden /></Button>;
 }
 
-export function VerdictDonut({ matrices, filter, verdict }: { matrices: Readonly<Record<string, HwTimeMatrix>>; filter: HwTimeFilter; verdict: HtmStatus | null }) {
+export function VerdictDonut({ matrices, filter, verdict, markSelection, onVerdictChange }: {
+  matrices: Readonly<Record<string, HwTimeMatrix>>; filter: HwTimeFilter; verdict: HtmStatus | null;
+  markSelection?: AnalysisChartProps['markSelection']; onVerdictChange?: (next: HtmStatus | null) => void;
+}) {
   const m = useMessages(N);
   const { setPage } = usePlatform();
+  const changeVerdict = onVerdictChange ?? ((next: HtmStatus | null) => setPage({ verdict: next }));
   const counts = verdictCounts(matrices, filter.selectionFor);
   const exclusions = HTM_STATUSES.every(status => counts[status] === 0) ? hiddenMatrixPopulation(matrices, filter) : [];
   // The SDK fits the ring and owns its readable minimum; the panel scrolls only below that minimum.
   return <div className="flex h-full min-h-0 flex-col overflow-auto">
     {verdict && <div className="flex shrink-0 flex-wrap items-center gap-2 px-2 py-1">
-      <ClearChip label={m('verdict')} value={m(verdict)} onClear={() => setPage({ verdict: null })} />
+      <ClearChip label={m('verdict')} value={m(verdict)} onClear={() => changeVerdict(null)} />
     </div>}
     <div className="flex min-h-0 flex-1 flex-col">
       {exclusions.length > 0 ? <FilteredPanelNotice exclusions={exclusions} /> :
-        <AnalysisChart chartId="hw-verdict-donut" emptyContent={<EmptyPanelNotice />} title={m('donut')} unit={m('count')} size="fill" description={m('population')}
+        <AnalysisChart chartId="hw-verdict-donut" emptyContent={<EmptyPanelNotice />} title={m('donut')} unit={m('count')} size="fill" description={m('population')} markSelection={markSelection}
           spec={{ kind: 'donut', maxSlices: HTM_STATUSES.length, centerLabel: m('all'), selectedId: verdict,
             slices: HTM_STATUSES.map(id => ({ id, label: m(id), value: counts[id], color: runColor(id, 0, 'status') })),
-            onSliceClick: raw => { const next = verdictCodec.decode(raw); if (next) setPage({ verdict: next === verdict ? null : next }); } }} />}
+            onSliceClick: raw => { const next = verdictCodec.decode(raw); if (next) changeVerdict(next === verdict ? null : next); } }} />}
     </div>
   </div>;
 }
-export function ParetoPanel({ matrices, filter }: { matrices: Readonly<Record<string, HwTimeMatrix>>; filter: HwTimeFilter }) {
+export function ParetoPanel({ matrices, filter, markSelection }: {
+  matrices: Readonly<Record<string, HwTimeMatrix>>; filter: HwTimeFilter; markSelection?: AnalysisChartProps['markSelection'];
+}) {
   const m = useMessages(N);
   const { tx } = useI18n();
   const items = paretoItems(matrices, filter.selectionFor);
@@ -49,13 +55,13 @@ export function ParetoPanel({ matrices, filter }: { matrices: Readonly<Record<st
     emptyContent = hasJudgeable ? <PanelNotice neutral title={tx(P.noExceedance)} /> : <PanelNotice title={tx(P.noHtm)} />;
   }
   return <div className="flex h-full min-h-0 flex-col">
-    <AnalysisChart chartId="hw-pareto" emptyContent={emptyContent} title={m('pareto')} unit={m('count')} size="fill" description={m('paretoNote')}
+    <AnalysisChart chartId="hw-pareto" emptyContent={emptyContent} title={m('pareto')} unit={m('count')} size="fill" description={m('paretoNote')} markSelection={markSelection}
       spec={{ kind: 'pareto', items, maxItems: Math.max(1, items.length) }} />
   </div>;
 }
 /** `title` names the drilled Module type and Motion when this heatmap is the current slot of a «일별» drill (#3046); an added panel keeps the generic title. */
-export function EquipmentDaysPanel({ input, verdict, date, title, exclusions }: {
-  input: HwTimePanelParams; verdict: HtmStatus | null; date: string | null; title?: Text; exclusions?: readonly FilterExclusion[];
+export function EquipmentDaysPanel({ input, verdict, date, title, exclusions, markSelection }: {
+  input: HwTimePanelParams; verdict: HtmStatus | null; date: string | null; title?: Text; exclusions?: readonly FilterExclusion[]; markSelection?: AnalysisChartProps['markSelection'];
 }) {
   const m = useMessages(N);
   const { lang } = useI18n();
@@ -64,7 +70,7 @@ export function EquipmentDaysPanel({ input, verdict, date, title, exclusions }: 
   return <div className="flex h-full min-h-0 flex-col">
     {date && <div className="shrink-0 px-2 py-1"><ClearChip label={m('date')} value={date.slice(5)} onClear={() => setPage({ date: null })} /></div>}
     {exclusions ? <FilteredPanelNotice exclusions={exclusions} /> :
-      <QueryView fill query={query}>{data => <AnalysisChart chartId="hw-equipment-days" emptyContent={<EmptyPanelNotice />} title={title ? title[lang] : m('equipmentDays')} unit={HW_TIME_UNIT[lang]} size="fill"
+      <QueryView fill query={query}>{data => <AnalysisChart chartId="hw-equipment-days" emptyContent={<EmptyPanelNotice />} title={title ? title[lang] : m('equipmentDays')} unit={HW_TIME_UNIT[lang]} size="fill" markSelection={markSelection}
         spec={{ kind: 'heatmap', minRowHeight: 24, statusDisplay: 'border', categories: VERDICT_CATEGORIES, xLabels: [...new Set(data.rows.map(row => row.date))].sort(), yLabels: [...new Set(data.rows.map(row => row.equipmentId))],
           cells: data.rows.map(row => ({ x: row.date, y: row.equipmentId, value: row.judgement.value, category: row.judgement.status, status: verdictEmphasis(row.judgement, verdict, lang) })),
           valueFormat: value => formatSeconds(value, lang), cellActivation: { on: 'click', onActivate: next => setPage({ date: next === date ? null : next }) } }} />}</QueryView>}

@@ -82,7 +82,7 @@ function PageFilterFieldControl({ field, id }: { field: PageFilterField; id: str
   const labelId = `${id}-label`;
 
   if (field.kind === 'custom') {
-    return <div data-testid={field.testId} className="grid min-w-0 gap-1 text-xs text-text-secondary">
+    return <div data-testid={field.testId} className="grid min-w-0 content-start gap-1 text-xs text-text-secondary">
       <span id={labelId}>{field.label}</span>
       <div role="group" aria-labelledby={labelId}>{field.content}</div>
     </div>;
@@ -95,7 +95,7 @@ function PageFilterFieldControl({ field, id }: { field: PageFilterField; id: str
     const emptyValue = emptyOptionValue(options);
     const value = field.value === '' && field.emptyOptionLabel ? emptyValue : field.value;
 
-    return <div className={'grid min-w-36 gap-1 text-xs text-text-secondary'}>
+    return <div className={'grid min-w-36 content-start gap-1 text-xs text-text-secondary'}>
       <label htmlFor={id} id={labelId} onClick={event => { event.preventDefault(); event.currentTarget.control?.focus(); }}>{field.label}</label>
       <Select value={value} onValueChange={next => field.onValueChange(next === emptyValue ? '' : next)}>
         <SelectTrigger id={id} aria-labelledby={labelId} data-testid={field.testId} className={'min-w-36 border-border-control'}>
@@ -109,7 +109,7 @@ function PageFilterFieldControl({ field, id }: { field: PageFilterField; id: str
     </div>;
   }
 
-  return <div className="grid min-w-0 gap-1 text-xs text-text-secondary">
+  return <div className="grid min-w-0 content-start gap-1 text-xs text-text-secondary">
     <label htmlFor={id} id={labelId} onClick={event => { event.preventDefault(); event.currentTarget.control?.focus(); }}>{field.label}</label>
     <span className={'relative block w-56 max-w-full'}>
       {field.kind === 'search' && <Search aria-hidden data-page-filter-search-icon className="pointer-events-none absolute left-2 top-3 size-4 text-text-secondary" />}

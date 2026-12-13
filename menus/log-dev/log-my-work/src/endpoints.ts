@@ -33,6 +33,7 @@ export type VfMyQueueRow = {
   itemId: string;
   itemKind: string;
   reviewKind: VfReviewKind;
+  checkIds: string[];
   reviewState: VfReviewState;
   waitingSince: string;
   waitingReason: VfWaitingReason;
@@ -54,6 +55,8 @@ export type VfMyQueueResponse = {
   total: number;
   nextCursor: string | null;
 };
+
+export const VF_MY_QUEUE_INVALIDATED_BY = ['logLifecycle.vfReviewItems'] as const;
 
 export const vfMyQueue = defineEndpoint<VfMyQueueParams, VfMyQueueResponse>({
   id: 'logLifecycle.vfMyQueue',

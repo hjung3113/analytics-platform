@@ -1,13 +1,12 @@
 import { useEffect, useEffectEvent, useId, useState } from 'react';
 import { ChevronDown } from 'lucide-react';
 import { useMenuAction, usePlatform, useUnsavedGuard } from '@ap/kernel';
-import { Button, Callout, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, Textarea } from '@ap/ui';
+import { Button, Callout, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, FormField, Input, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, Textarea } from '@ap/ui';
 import { itemCreate, type Origin, type Target } from '../endpoints';
 import { createErrors, formatTarget } from '../model';
 import { originContextTooLarge, originSubjectKeys, suggestedTargets } from '../origin';
 import { OriginSummary } from './OriginSummary';
 import { useCopy } from '../messages';
-import { Field } from './parts';
 import { QuestPicker, type PickedQuest } from './QuestReference';
 export function CreateDrawer({ origin: initialOrigin, onClose }: { origin: Origin | null; onClose: () => void }) {
   const c = useCopy(), uid = useId();
@@ -69,16 +68,16 @@ export function CreateDrawer({ origin: initialOrigin, onClose }: { origin: Origi
         <section aria-label={c.inherited} className="space-y-2 rounded-md border border-border-subtle bg-surface-sunken p-3"><h3 className="text-sm font-semibold">{c.inherited}</h3>{origin ? <OriginSummary origin={origin} /> : <p className="text-sm text-text-secondary">{c.sourceMissing}</p>}</section>
         {originTooLarge && <Callout tone="red" title={c.origin}><p role="alert">{c.originTooLarge}</p><Button type="button" variant="secondary" disabled={create.pending} onClick={() => { setOrigin(null); setServerOriginTooLarge(false); setTargetOpen(true); setError(''); setRetry(null); }}>{c.excludeOrigin}</Button></Callout>}
         {error && <Callout tone="red" title={c.failed}><p role="alert">{error}</p>{retry && <Button type="button" variant="secondary" disabled={create.pending} onClick={retry}>{c.retry}</Button>}</Callout>}
-        <Field id={`${uid}-problem`} label={c.requiredProblem} error={fields.includes('problem') ? c.problemInvalid : undefined}><Textarea autoFocus rows={2} id={`${uid}-problem`} maxLength={500} placeholder={c.problemHint} value={problem} aria-invalid={fields.includes('problem') || undefined} aria-describedby={fields.includes('problem') ? `${uid}-problem-error` : undefined} onChange={e => setProblem(e.target.value)} /><p className="text-xs text-text-secondary">{[...problem].length}/500</p></Field>
-        <Field id={`${uid}-action`} label={c.action}><Textarea rows={2} id={`${uid}-action`} maxLength={2000} value={action} onChange={e => setAction(e.target.value)} /></Field>
+        <FormField id={`${uid}-problem`} label={c.requiredProblem} hint={`${[...problem].length}/500`} error={fields.includes('problem') ? c.problemInvalid : undefined} errorRole="alert">{control => <Textarea {...control} autoFocus rows={2} maxLength={500} placeholder={c.problemHint} value={problem} onChange={e => setProblem(e.target.value)} />}</FormField>
+        <FormField id={`${uid}-action`} label={c.action}>{control => <Textarea {...control} rows={2} maxLength={2000} value={action} onChange={e => setAction(e.target.value)} />}</FormField>
         <section aria-label={c.savedTargets} className="space-y-2"><h3 className="text-sm font-semibold">{c.savedTargets}</h3>
           {suggestions.length > 50 && <p className="text-xs text-text-secondary">{c.targetSuggestionLimit}</p>}
           <ul className="max-h-40 overflow-y-auto">{targets.map((t, i) => <li key={`${t.kind}:${t.externalKey}`} className="flex items-center justify-between gap-2 text-sm"><span className="min-w-0 flex-1 break-all">{formatTarget(t, c)}</span><Button type="button" variant="ghost" size="sm" className="shrink-0" aria-label={`${formatTarget(t, c)} ${c.remove}`} onClick={() => setTargets(ts => ts.filter((_, n) => n !== i))}>{c.remove}</Button></li>)}</ul>
           {targets.length === 0 && <p className="text-sm text-text-secondary">{c.noTarget}</p>}
           <Button type="button" variant="ghost" size="sm" aria-expanded={targetOpen} aria-controls={`${uid}-targets`} onClick={() => setTargetOpen(!targetOpen)}>{c.target} · {targets.length || c.noTarget}<ChevronDown className={targetOpen ? 'size-4 rotate-180' : 'size-4'} aria-hidden /></Button>
           <div id={`${uid}-targets`} hidden={!targetOpen} className="space-y-3">
-          <Field id={`${uid}-kind`} label={c.targetKind}><Select value={kind} onValueChange={v => setKind(v as Target['kind'])}><SelectTrigger id={`${uid}-kind`}><SelectValue /></SelectTrigger><SelectContent><SelectItem value="equipment">{c.equipment}</SelectItem><SelectItem value="process">{c.process}</SelectItem></SelectContent></Select></Field>
-          <div className="grid grid-cols-2 gap-3"><Field id={`${uid}-key`} label={c.targetKey} error={fields.includes('origin') ? c.targetRequired : undefined}><Input id={`${uid}-key`} maxLength={200} value={key} aria-invalid={fields.includes('origin') || undefined} aria-describedby={[`${uid}-key-help`, ...(fields.includes('origin') ? [`${uid}-key-error`] : [])].join(' ')} onChange={e => setKey(e.target.value)} /><p id={`${uid}-key-help`} className="text-xs text-text-secondary">{kind === 'equipment' ? c.equipmentKeyHelp : c.processKeyHelp}</p></Field><Field id={`${uid}-name`} label={c.targetName}><Input id={`${uid}-name`} maxLength={200} value={name} onChange={e => setName(e.target.value)} /></Field></div>
+          <FormField id={`${uid}-kind`} label={c.targetKind}>{control => <Select value={kind} onValueChange={v => setKind(v as Target['kind'])}><SelectTrigger {...control}><SelectValue /></SelectTrigger><SelectContent><SelectItem value="equipment">{c.equipment}</SelectItem><SelectItem value="process">{c.process}</SelectItem></SelectContent></Select>}</FormField>
+          <div className="grid grid-cols-2 gap-3"><FormField id={`${uid}-key`} label={c.targetKey} hint={kind === 'equipment' ? c.equipmentKeyHelp : c.processKeyHelp} error={fields.includes('origin') ? c.targetRequired : undefined} errorRole="alert">{control => <Input {...control} maxLength={200} value={key} onChange={e => setKey(e.target.value)} />}</FormField><FormField id={`${uid}-name`} label={c.targetName}>{control => <Input {...control} maxLength={200} value={name} onChange={e => setName(e.target.value)} />}</FormField></div>
           <Button type="button" variant="secondary" disabled={targets.length >= 50} onClick={() => { if (!key.trim() || !name.trim()) { setTargetError(true); return; } setTargets(ts => [...ts.filter(t => t.kind !== kind || t.externalKey !== key.trim()), { kind, externalKey: key.trim(), displayName: name.trim() }]); setKey(''); setName(''); setTargetError(false); }}>{c.addTarget}</Button>
           {targetError && <p role="alert">{c.invalidTarget}</p>}
           </div>

@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { LifecycleApi, Presentation, Project, ReadState, ScreenProps } from '../contracts';
 import { ProjectScreen } from '../ProjectScreen';
@@ -16,23 +16,50 @@ function props(p = project): ScreenProps {
 }
 afterEach(() => { cleanup(); page.mockClear(); });
 describe('lifecycle page head', () => {
-  it.each([true, false])('draws one workspace next action when Round manage is %s', canRound => {
+  it.each([true, false])('draws one workspace upload panel when Round manage is %s', canRound => {
     render(<MenuQueryHost navigate={vi.fn()}><ProjectScreen {...props()} projectId="project" canRound={canRound} /></MenuQueryHost>);
     expect(page.mock.calls.at(-1)?.[0].primaryAction).toBeUndefined();
     expect(screen.getAllByTestId('page')).toHaveLength(1);
-    const action = screen.getByRole('button', { name: '자료 올리기' });
-    if (canRound) expect(action).toBeEnabled();
-    else expect(action).toBeDisabled();
+    expect(screen.getAllByRole('heading', { name: '다음 로그 올리기' })).toHaveLength(1);
+    expect(screen.queryByText('차수 관리 권한이 없습니다.') !== null).toBe(!canRound);
   });
-  it('associates the localized permission reason with the disabled action', () => {
+  it('shows the round management permission reason in the Logs panel', () => {
     render(<MenuQueryHost navigate={vi.fn()}><ProjectScreen {...props()} projectId="project" canRound={false} /></MenuQueryHost>);
-    expect(screen.getByRole('button', { name: '자료 올리기' })).toHaveAccessibleDescription('차수 관리 권한이 없습니다.');
+    expect(screen.getByRole('region', { name: '받은 로그' })).toHaveTextContent('차수 관리 권한이 없습니다.');
   });
   it('places the workspace and history tabs above their panels', () => {
     render(<MenuQueryHost navigate={vi.fn()}><ProjectScreen {...props()} projectId="project" /></MenuQueryHost>);
     const panel = screen.getByRole('tabpanel', { name: '작업 공간' });
     expect(screen.getByRole('tablist').compareDocumentPosition(panel)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
-    expect(panel).toContainElement(screen.getByRole('button', { name: '자료 올리기' }));
+    expect(panel).toContainElement(screen.getByRole('button', { name: '설비 자료 0개' }));
+  });
+  it.each([
+    { lang: 'ko', softwareLabel: null, label: 'SW 미지정' },
+    { lang: 'ko', softwareLabel: '3.2.1', label: 'SW 3.2.1' },
+    { lang: 'en', softwareLabel: null, label: 'SW not set' },
+    { lang: 'en', softwareLabel: '3.2.1', label: 'SW 3.2.1' },
+  ] as const)('shows "$label" in the $lang workspace header', ({ lang, softwareLabel, label }) => {
+    render(<MenuQueryHost navigate={vi.fn()} lang={lang}><ProjectScreen {...props({ ...project, softwareLabel })} projectId="project" /></MenuQueryHost>);
+    expect(within(screen.getByTestId('workspace-summary')).getByText(label)).toBeVisible();
+  });
+  it.each([
+    { lang: 'ko', name: '설비 자료 0개' },
+    { lang: 'en', name: 'Equipment materials (0)' },
+  ] as const)('turns the $lang materials disclosure arrow only while expanded', ({ lang, name }) => {
+    render(<MenuQueryHost navigate={vi.fn()} lang={lang}><ProjectScreen {...props()} projectId="project" /></MenuQueryHost>);
+    const disclosure = screen.getByRole('button', { name });
+    const arrow = disclosure.querySelector('svg[aria-hidden="true"]');
+    expect(arrow).toBeInTheDocument();
+    expect(disclosure).toHaveAttribute('aria-expanded', 'false');
+    expect(arrow).not.toHaveClass('rotate-180');
+
+    fireEvent.click(disclosure);
+    expect(disclosure).toHaveAttribute('aria-expanded', 'true');
+    expect(arrow).toHaveClass('rotate-180');
+
+    fireEvent.click(disclosure);
+    expect(disclosure).toHaveAttribute('aria-expanded', 'false');
+    expect(arrow).not.toHaveClass('rotate-180');
   });
   it('keeps cancellation and reopening in the development project management drawer', () => {
     const view = render(<MenuQueryHost navigate={vi.fn()}><ProjectScreen {...props()} projectId="project" /></MenuQueryHost>);

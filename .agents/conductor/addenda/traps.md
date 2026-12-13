@@ -4,7 +4,7 @@ Append new traps at the end, one bullet each: the symptom, then what to do. No d
 
 - Worker setup pitfalls (new worktree install, pnpm 11, CSS selector CI, captures, mock registration): [`docs/agents/operations.md`](../../../docs/agents/operations.md).
 - ADR numbers follow the one procedure in [`docs/AGENTS.md`](../../../docs/AGENTS.md); recheck `origin/main`'s `docs/adr` before ship, because a reservation does not stop another session.
-- If `gh pr merge` rejects a merge by recommending `--auto`, check `gh pr view <n> --json state` before deleting the remote branch: deleting it closes the PR. Merge commands: `references/lane-merge.md`.
+- Merge through `ship-pr.sh --merge` (`references/lane-merge.md`). If a merge is unconfirmed, check `gh pr view <n> --json state` before deleting the remote branch: deleting it closes the PR.
 - Resolve `addenda/` paths from `$CONDUCTOR`, not the repository root.
 - A task with no issue number cannot use `launch-worker.py` (`--issue` needs digits). Create the worktree with `orca worktree create --setup skip`, install, write TASK, use the shared runner.
 - Do not edit source in a worktree while host root tests or E2E run there (Vite HMR causes spurious E2E failures), and never run a host check in a worktree a fix worker is editing.

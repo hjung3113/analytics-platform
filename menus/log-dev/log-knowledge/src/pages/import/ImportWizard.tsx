@@ -445,12 +445,12 @@ function ImportWizardFor({ owner, onExit }: { owner: ImportDraftOwner; onExit: (
 
   // The loop's own terminal status stands in when re-reading the job failed, so the retry button is never lost.
   const partial = finished && (result?.job.status ?? (end?.kind === 'done' ? end.status : job?.status)) === 'partial_failure';
-  const footer = <footer className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border-subtle bg-surface-card elevation-panel px-4 py-2.5">
+  const footer = <footer className="@container flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border-subtle bg-surface-card elevation-panel px-4 py-2.5">
     <div className="flex gap-2">
       {step === 2 && <Button type="button" variant="secondary" disabled={busy} onClick={() => { setStep(1); }}>{tx(importMessages.pasteAgain)}</Button>}
       {(step === 3 || (step === 4 && phase === 'ready')) && <Button type="button" variant="secondary" disabled={busy} onClick={() => setStep(previousStep(step, conflicts.length))}>{tx(importMessages.previous)}</Button>}
     </div>
-    <div className="flex items-center gap-2">
+    <div className="button-reason-end flex items-center gap-2">
       {working && <span role="status" className="t-caption text-text-muted">{tx(working)}</span>}
       {step === 1 && <Button type="button" disabled={busy || resume !== null} {...(resume !== null && !busy ? { disabledReason: tx(importMessages.resumeBeforeCheck) } : {})} onClick={() => { void submit(); }}>{tx(importMessages.check)}</Button>}
       {step === 2 && <><Button type="button" variant="secondary" disabled={busy} onClick={() => { void recheck(); }}>{tx(importMessages.recheck)}</Button>

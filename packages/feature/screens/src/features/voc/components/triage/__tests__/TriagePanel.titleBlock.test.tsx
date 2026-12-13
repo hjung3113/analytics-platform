@@ -188,4 +188,18 @@ describe('TriagePanel Overview and grouped navigation', () => {
     expect(screen.getByText('불러오는 중…')).toHaveClass('text-text-muted');
     expect(screen.getByTestId('triage-description-region')).not.toHaveTextContent(TRIAGE_VOC.title);
   });
+
+  it('resets scroll position to top when switching VOC while keeping staged draft across same-VOC updates', () => {
+    const Wrapper = makeWrapper();
+    const { rerender, container } = render(<Wrapper><TriagePanel voc={TRIAGE_VOC} /></Wrapper>);
+    const scrollContainer = container.querySelector('[data-anchor="overview"]')?.parentElement;
+    if (!scrollContainer) throw new Error('scroll container missing');
+    scrollContainer.scrollTop = 360;
+    fireEvent.click(screen.getByRole('button', { name: '낮음' }));
+    rerender(<Wrapper><TriagePanel voc={{ ...TRIAGE_VOC, updated_at: '2026-05-02T00:00:00.000Z' }} /></Wrapper>);
+    expect(scrollContainer.scrollTop).toBe(360);
+    expect(screen.getByTestId('summary-diff-row-Severity')).toHaveTextContent('낮음');
+    rerender(<Wrapper><TriagePanel voc={{ ...TRIAGE_VOC, id: 'voc-title-block-next', display_id: 'VOC-TB2' }} /></Wrapper>);
+    expect(scrollContainer.scrollTop).toBe(0);
+  });
 });

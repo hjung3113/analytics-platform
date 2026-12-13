@@ -124,7 +124,7 @@ export function ChangeDrawer({ modelId, software, row, mode, selectedSoftware, o
   const close = () => { if (dirty) setDiscard(true); else onClose(); };
   return <>
     <DetailDrawer title={mode === 'add' ? tx(specMessages.addChange) : mode === 'retire' ? tx(specMessages.retireOrReplaceChange) : tx(specMessages.confirmRevalidation)} copyPage={null} onClose={close}
-      footer={<div className="flex justify-end gap-2"><Button variant="secondary" disabled={pending} onClick={close}>{t('cancel')}</Button><Button type="submit" form={formId} aria-busy={pending || undefined} disabled={disabled || noSoftware} {...(noSoftware ? { disabledReason: tx(specMessages.noStartSoftware) } : {})}>{pending ? tx(specMessages.working) : mode === 'add' ? tx(commonMessages.add) : tx(specMessages.confirm)}</Button></div>}
+      footer={<div className="button-reason-end flex justify-end gap-2"><Button variant="secondary" disabled={pending} onClick={close}>{t('cancel')}</Button><Button type="submit" form={formId} aria-busy={pending || undefined} disabled={disabled || noSoftware} {...(noSoftware ? { disabledReason: tx(specMessages.noStartSoftware) } : {})}>{pending ? tx(specMessages.working) : mode === 'add' ? tx(commonMessages.add) : tx(specMessages.confirm)}</Button></div>}
       tabs={[{ id: 'change', label: tx(commonMessages.content), content: <form id={formId} noValidate onKeyDown={ime.onKeyDown} onCompositionStart={ime.onCompositionStart} onCompositionEnd={ime.onCompositionEnd} className="grid gap-4" aria-busy={pending || undefined} onSubmit={event => {
         if (disabled || noSoftware) { event.preventDefault(); return; }
         // The hook checks again; the problem line needs the same verdict before it runs.

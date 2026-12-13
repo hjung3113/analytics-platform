@@ -201,6 +201,18 @@ Side effects are atomic:
 - audit task_created_from_request
 ```
 
+The conversion form loads eligible assignees for the Task Request's Primary
+Managed System. Once shown, the assignee picker stays focusable during refreshes
+and after a refresh failure. While the lookup is pending or failed, the picker
+is unavailable and shows neither a previous choice nor candidate options.
+Choosing or submitting an explicit assignee requires a settled, successful lookup.
+If the lookup fails, the field shows an error and offers Retry. A first lookup
+that fails before the picker has appeared shows the error and Retry on their own.
+On success, focus moves from Retry to the picker if the user is still on Retry.
+Conversion checks any explicit assignee again when saving. An ineligible-assignee
+response clears that selection if it is still current and refreshes the
+candidates for the submitted Managed System.
+
 The conversion form inherits the source Finding's Analytics Area only when the
 Area is active and present in the form's options. If it is archived or
 unavailable, show an unresolved `Analytics Area 선택 필요` value and a Korean

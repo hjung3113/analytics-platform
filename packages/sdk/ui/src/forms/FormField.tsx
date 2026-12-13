@@ -61,7 +61,7 @@ export function FormField({ label, required, showRequiredMark = true, requiredMa
     ...(required === true ? { 'aria-required': true as const } : {}),
   };
   return (
-    <div className={cn('grid gap-1.5', className)}>
+    <div className={cn('grid content-start gap-1.5', className)}>
       <FieldLabel
         htmlFor={fieldId}
         {...(required === true && showRequiredMark ? { required: true } : {})}

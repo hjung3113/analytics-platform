@@ -18,11 +18,11 @@ import {
 import { dataOf, NO_REVISION, rowsOf, settled } from '../model/query';
 import { draftStatus, publishBaseline, shortHash, STATUS_TONES, type StatusLabel } from '../model/status';
 import { newComponentSize } from '../model/new-component-size';
-import { fieldErrorLine } from '../model/text';
+import { fieldErrorLine, layoutIssueText, type LayoutImportError } from '../model/text';
 import { Canvas } from '../parts/Canvas';
 import { Connections, type ConnectionActions } from '../parts/Connections';
 import { DeleteDialog, DiscardDialog, PromoteDialog, PublishDialog } from '../parts/Dialogs';
-import { FilesPane, type Mode } from '../parts/FilesPane';
+import { FilesPane, LayoutImportErrorCallout, type Mode } from '../parts/FilesPane';
 import { Outline } from '../parts/OutlinePane';
 import { Properties } from '../parts/Properties';
 import { ROTATE_STEP, Toolbar } from '../parts/Toolbar';
@@ -71,7 +71,7 @@ export interface StudioEditorProps {
   onImportGo(layout: LayoutDocument): void;
   /** This editor opened for `layoutId`: an import bound to another Layout is void. */
   onImportDrop(layoutId: string): void;
-  importError: string | null;
+  importError: LayoutImportError | null;
   /** The Layout list could not be refreshed while this editor stays open. */
   onRetryList: (() => void) | null;
 }
@@ -198,7 +198,7 @@ export default function StudioEditor({ layoutId, layouts, templatesQuery, import
   const revisionDoc = revisionParsed?.ok ? revisionParsed.layout : null;
   const promoteReason = mode === 'draft' ? 'EV Template 승격 대상: 게시된 Revision' : blockedReason
     ?? (revisionDoc === null ? 'Revision을 불러오는 중입니다.' : revisionDoc.kind !== 'equipment-layout' ? '승격 대상: 게시된 equipment-layout' : null);
-  const saveReason = draftReadReason ?? (edit === null ? '저장한 초안이 없습니다.' : !dirty ? '저장할 변경이 없습니다.' : invalidIssue ? `Layout 확인 필요 · ${invalidIssue.path.join('.') || '(root)'}: ${invalidIssue.message}` : null);
+  const saveReason = draftReadReason ?? (edit === null ? '저장한 초안이 없습니다.' : !dirty ? '저장할 변경이 없습니다.' : invalidIssue ? `Layout 확인 필요 · ${layoutIssueText(invalidIssue.code)}` : null);
   const undoReason = writable && edit && !canUndo(edit) ? '실행 취소할 변경이 없습니다.' : null;
   const redoReason = writable && edit && !canRedo(edit) ? '다시 실행할 변경이 없습니다.' : null;
   const selectionReason = writable && !selected ? '회전하려면 Component를 선택하세요.' : null;
@@ -379,7 +379,7 @@ export default function StudioEditor({ layoutId, layouts, templatesQuery, import
         <div className={`${PANEL} flex-1`}>
           {(notice || importError || conflict || reload !== null || onRetryList) && <div className="max-h-48 shrink-0 space-y-2 overflow-y-auto border-b border-border-subtle p-2">
             {notice && <Callout tone="red"><span role="alert">{notice.text}</span></Callout>}
-            {importError && <Callout tone="red" title="가져오기 실패"><span role="alert" className="whitespace-pre-line">{importError}</span></Callout>}
+            {importError && <LayoutImportErrorCallout error={importError} />}
             {onRetryList && <Callout tone="red" title="Layout 목록을 새로 읽지 못했습니다" action={<Button size="toolbar" variant="secondary" onClick={onRetryList}>다시 시도</Button>}>
               편집 중인 내용은 그대로 남아 있습니다.</Callout>}
             {reload !== null && (reloadFailed

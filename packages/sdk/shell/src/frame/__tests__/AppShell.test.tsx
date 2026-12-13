@@ -498,7 +498,7 @@ const feedbackSlot: FeatureSlot = {
   ] : spaceId === 'operations' ? [] : null,
 };
 
-function globalShellRegistry(equipmentPermission: Permission = 'platform:view') {
+function globalShellRegistry(equipmentPermission: Permission = 'platform:view', { withSidebarHidden = false } = {}) {
   return createRegistry({
     platformHomeMenuId: 'home',
     permissions: [menuPermission('equipment:view')],
@@ -513,6 +513,10 @@ function globalShellRegistry(equipmentPermission: Permission = 'platform:view') 
     ],
     menus: [
       { id: 'home', group: groupId('overview'), primary: true, label: { ko: '홈', en: 'Home' }, description: { ko: '', en: '' }, path: '/', icon: House, permission: 'platform:view', requiresScope: false, context: noContext, pageType: 'overview', features: { export: false, savedView: false, annotate: false, compare: false }, pageKeys: [] },
+      ...(withSidebarHidden ? [
+        { ...menu('hidden-global', groupId('overview'), '/hidden-global', 'platform:view'), primary: false, label: { ko: 'hidden-global', en: 'hidden-global' }, sidebarHidden: true },
+        { ...menu('hidden-space', groupId('equipment'), '/hidden-space', equipmentPermission), primary: false, label: { ko: 'hidden-space', en: 'hidden-space' }, sidebarHidden: true },
+      ] : []),
       menu('equipment', groupId('equipment'), '/equipment', equipmentPermission),
       menu('ops', groupId('admin'), '/ops', 'console:access'),
     ],
@@ -687,6 +691,20 @@ describe('workspace shell layout (15 §3.1)', () => {
     mount(['platform:view'], true, globalShellRegistry(menuPermission('equipment:view')));
     expect(screen.queryByRole('navigation', { name: '주 메뉴' })).toBeNull();
     expect(screen.getByRole('navigation', { name: '플랫폼 메뉴' })).toBeTruthy();
+  });
+
+  it('excludes sidebar-only hidden items from fallback and platform navigation', () => {
+    window.history.replaceState(null, '', '/unregistered?v=1');
+    const first = mount(['platform:view'], true, globalShellRegistry('platform:view', { withSidebarHidden: true }));
+    const fallback = within(screen.getByRole('navigation', { name: '주 메뉴' }));
+    expect(fallback.queryByRole('link', { name: 'hidden-space' })).toBeNull();
+    cleanup();
+
+    window.history.replaceState(null, '', '/?v=1');
+    mount(['platform:view'], true, globalShellRegistry(menuPermission('equipment:view'), { withSidebarHidden: true }));
+    const platform = within(screen.getByRole('navigation', { name: '플랫폼 메뉴' }));
+    expect(platform.getByRole('link', { name: '홈' })).toBeVisible();
+    expect(platform.queryByRole('link', { name: 'hidden-global' })).toBeNull();
   });
 
   it('keeps the fallback sidebar on an unmatched path and still withholds the rail sections, the current card and the feature block', () => {

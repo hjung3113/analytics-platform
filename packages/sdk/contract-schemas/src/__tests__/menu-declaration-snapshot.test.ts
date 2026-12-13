@@ -53,6 +53,13 @@ describe('menu declaration snapshot', () => {
     expect(snapshot.actions).toEqual([{ id: 'syn.save', menuId: 'syn', inputKeys: ['name'], permission: 'syn:edit', requiresScope: true, concurrency: 'none', invalidates: ['syn.rows'] }]);
   });
 
+  it('leaves the emitted declaration and digest identical with a client refusal policy', () => {
+    const configured = { ...save, invalidatesOnRefusal: { outcomes: ['not_found'] as const, codes: ['stale'] } };
+    const snapshot = menuDeclarationSnapshot({ ...input, actions: [configured] });
+    expect(snapshot).toEqual(menuDeclarationSnapshot(input));
+    expect(menuDeclarationSnapshotSchema.parse(snapshot)).toEqual(snapshot);
+  });
+
   it('orders rows by id and the vocabulary sorted and distinct, whatever the input order', () => {
     const snapshot = menuDeclarationSnapshot(input);
     expect(snapshot.menus.map((menu) => menu.id)).toEqual(['alpha', 'syn']);

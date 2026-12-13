@@ -4,7 +4,7 @@
 
 ## 화면과 주소
 
-- `log-knowledge-search`, `/log/knowledge/search`: `logKnowledge` 그룹 첫 메뉴이자 기본 진입점. 읽기 권한은 `platform:view`, 전역 Context를 검색 조건으로 사용하지 않는다.
+- `log-knowledge-search`, `/log/knowledge/search`: 지식 허브(`logKnowledge`)의 첫 메뉴. 읽기 권한은 `platform:view`, 전역 Context를 검색 조건으로 사용하지 않는다.
 - `q`: 검색 원문(200자 이하). 검색 버튼 또는 Enter로 적용한다. 입력에서 제안 버튼으로 포커스를 옮길 때는 적용하지 않는다.
 - `relation`: JSON 문자열 `{ "source": "CHAMBER/STEP_PROCESS", "predicate": "before", "target": "CHAMBER/PROCESS_START" }`. `after`도 허용하며 서버가 정방향으로 돌려준다. 종류는 `kind=all|observed|expected`, 반대 방향은 `opposite=true`일 때만 보인다(기본 꺼짐).
 - 해석 칩은 서버가 돌려준 방향을 항상 보인다. ×를 누르면 명시 관계를 지우고, 원문이 닫힌 순서 연산 질의이면 연산어를 빼 평문 검색으로 바꾼다. 그래야 같은 원문이 즉시 다시 방향으로 해석되지 않는다. 필터 초기화는 종류·반대 방향도 기본값으로 돌린다.

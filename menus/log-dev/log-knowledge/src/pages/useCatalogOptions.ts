@@ -123,8 +123,10 @@ export function useOptionPicker(endpoint: Endpoint, enabled = true, extraFilters
     void run(search, state.page + 1, next.signal);
   };
   const hasMore = state.search === search && (state.page + 1) * PICKER_PAGE < state.total;
+  const emptySearch = !state.loading && state.page >= 0 && state.search === search
+    && search.trim() !== '' && state.total === 0 && state.rows.length === 0;
   const options = useMemo(() => endpoint === softwareVersionsEndpoint ? state.rows.map(toSoftwareOption) : toOptions(state.rows, lang), [endpoint, state.rows, lang]);
-  return { options, rows: state.rows, search, setSearch, loading: state.loading, labelGeneration: state.labelGeneration, answer: state.answer, hasMore, loadMore, retry: () => setNonce(n => n + 1) };
+  return { options, rows: state.rows, search, setSearch, loading: state.loading, labelGeneration: state.labelGeneration, answer: state.answer, emptySearch, hasMore, loadMore, retry: () => setNonce(n => n + 1) };
 }
 
 /** Names copied out of a picker answer have the same lifetime as that answer's access generation. */

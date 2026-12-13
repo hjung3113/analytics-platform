@@ -14,6 +14,12 @@ export const COMPONENTS_MESSAGES = {
   fileAttachSelectionRefused: { ko: '파일 {count}개를 올리지 않았습니다.', en: 'Files not uploaded: {count}.' },
   fileAttachReplace: { ko: '다른 파일 선택', en: 'Choose a different file' },
   fileAttachResolveBatch: { ko: '올린 파일 {successful}개를 유지합니다. 계속하려면 거절 또는 실패한 파일 {rejected}개를 처리하세요.', en: 'Keeping {successful} uploaded files. Resolve the {rejected} rejected or failed files to continue.' },
+  fileAttachExcludedStored: { ko: '이미 저장된 파일 {count}개를 이 선택에서 제외했습니다.', en: 'Excluded {count} stored files from this selection.' },
+  fileAttachHandoffChecking: { ko: '올라간 파일을 확인하고 있습니다.', en: 'Checking uploaded files.' },
+  fileAttachHandoffFailed: { ko: '올라간 파일을 확인하지 못했습니다. 계속하여 다시 확인할 수 있습니다.', en: 'Could not check uploaded files. Continue to check them again.' },
+  fileAttachHandoffContinue: { ko: '계속', en: 'Continue' },
+  fileAttachHandoffDiscard: { ko: '선택한 파일 모두 지우기', en: 'Clear selected files' },
+  fileAttachDiscardedWithStored: { ko: '선택한 파일을 지웠습니다. 이 선택에는 이미 올라간 파일 {stored}개가 있었습니다.', en: 'Cleared the selection. It contained {stored} already uploaded files.' },
   fileAttachAbandonedUnconfirmed: {
     ko: '확인하지 못한 파일이 연결 없이 저장되었을 수 있습니다.',
     en: 'An unconfirmed file may have been stored without being attached.',
@@ -228,6 +234,7 @@ export const COMPONENTS_MESSAGES = {
   fsClear: { ko: '모두 지우기', en: 'Clear all' },
   fsSelectItem: { ko: '{id} 선택', en: 'Select {id}' },
   fsSelectAllResults: { ko: '조회된 {kind} {count} 전체 선택', en: 'Select all {count} found ({kind})' },
+  fsSelectAllResultsWithoutCount: { ko: '조회된 {kind} 전체 선택', en: 'Select all found ({kind})' },
   fsClearResults: { ko: '조회된 {kind} 선택 해제', en: 'Clear {kind} found' },
   fsSelectAllHint: { ko: '전체 선택은 지금 조회된 결과를 고정 선택으로 담습니다. 조건이 바뀌어도 따라가려면 체크하지 않고 조건으로 적용하세요.', en: 'Select all fixes the results found now. To keep following the rule, apply it without checking rows.' },
   fsName: { ko: '이름', en: 'Name' },
@@ -518,8 +525,11 @@ export const COMPONENTS_MESSAGES = {
   intervalUnreceived: { ko: '미수신', en: 'Unreceived' },
   intervalPointEvent: { ko: '점 이벤트', en: 'Point event' },
   intervalEndUnknownIncomplete: { ko: '종료 미확인 · 불완전', en: 'End unknown · Incomplete' },
+  intervalBoundaryCarryover: { ko: '파일 경계 이월', en: 'Boundary carryover' },
   intervalBoundaryCarryoverIncomplete: { ko: '파일 경계 이월 · 불완전', en: 'Boundary carryover · Incomplete' },
+  intervalIncomplete: { ko: '불완전', en: 'Incomplete' },
   intervalFileBoundary: { ko: '파일 경계', en: 'File boundary' },
+
   intervalTimeInversion: { ko: '시간 역전', en: 'Time inversion' },
   intervalPartialBoundary: { ko: '부분 결과 경계', en: 'Partial boundary' },
   intervalHelp: {

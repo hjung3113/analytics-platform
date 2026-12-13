@@ -140,7 +140,7 @@ export function DialogFooter({ className, spacing = 'default', ...props }: Dialo
   return (
     <div
       className={cn(
-        'flex flex-col-reverse sm:flex-row sm:justify-end sm:space-x-2',
+        'flex flex-col-reverse sm:flex-row sm:justify-end sm:space-x-2 sm:button-reason-end',
         spacing === 'compact' && 'gap-2 sm:gap-2',
         className,
       )}

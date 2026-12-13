@@ -25,7 +25,7 @@ import { categoryOtherBlocked, categoryOtherWarning, validCategoryTopN, type Cat
 import { AnalysisSectionContext, resolveAnalysisChartSize, analysisChartHeight, fillChartHeight, FILL_CARD_CLASS, FILL_PLOT_CLASS, type ChartSize } from '../archetypes/AnalysisSectionContext';
 import { useElementSize } from '../state/useElementSize';
 import { ChartStatusLegend } from './ChartStatusLegend';
-import { distinctStatuses, heatmapStatusOutlines, statusMarker, statusText, type ChartStatus } from './chartStatus';
+import { distinctStatuses, heatmapSelectionOutlines, heatmapStatusOutlines, statusMarker, statusText, type ChartStatus } from './chartStatus';
 import { AnalysisChartPart, ChartHeading, ChartTrustFooter, ChartLegendLabel, ChartLegendLayout } from './analysisChartFrameParts';
 import { DeclaredQueryPanelContext, useEmbeddedChrome, useInWorkspacePanel } from '../workspace/panelContext';
 import { useHeldDrawing } from './chartDrawing';
@@ -40,11 +40,14 @@ import { addsToSelection, useCtrlPrimaryPress, type PointerGesture } from '../se
 
 /** ECharts series mouse event; `event.event` is the native event. */
 type PlotEvent = { componentType?: string; seriesIndex: number; dataIndex: number; event?: { event?: PointerGesture & { preventDefault?: () => void } } };
+type PendingBrush = { kind: 'idle' | 'invalidated' } | { kind: 'pending'; keys: string[] };
 
 export type HeatmapCell = {
   x: string; y: string; value: number | null; status?: ChartStatus; category?: string;
   /** Set to false to disable Details and cell activation while keeping the cell selectable. */
   actionable?: boolean;
+  /** Set to false for a placeholder that has no mark to share through markSelection. */
+  markSelectable?: boolean;
 };
 export type HeatmapCategory = { id: string; label: Text; tone: Tone };
 export type HeatmapSpec = ChartReferenceOptions & {
@@ -179,6 +182,17 @@ export type AnalysisChartProps = ChartChromeOptions & {
   trust?: ChartTrust; height?: number; size?: ChartSize; emptyText?: string; spec: ChartSpec;
   /** Overrides the default empty text in the plot body and hides the legend while shown. */
   emptyContent?: ReactNode;
+  /**
+   * Controls the displayed selection. Keep the opaque keys from onChange and return them unchanged.
+   * Omit keys to follow the spec's initial selection, or pass [] to clear it. A set with a missing mark
+   * displays no selection. Restoration never invokes activation or Details.
+   */
+  markSelection?: {
+    keys?: readonly string[];
+    onChange: (keys: readonly string[]) => void;
+    /** Takes over a heatmap's configured canvas click activation so both changes can be committed together. */
+    onCellActivate?: (cell: Pick<HeatmapCell, 'x' | 'y'>, keys: readonly string[]) => void;
+  };
   /** Adds a `이미지 복사` button (PNG to the clipboard, or a download when the clipboard is unavailable), shown only when the current menu manifest enables `features.export`. */
   imageCopy?: boolean;
   /** Adds a `인쇄` button: the same image as `imageCopy`, printed under the chart's title. Shown only when the current menu manifest enables `features.export`. */
@@ -193,7 +207,7 @@ export type AnalysisChartProps = ChartChromeOptions & {
 
 const sequential = [colors.seq0, colors.seq1, colors.seq2, colors.seq3, colors.seq4];
 const diverging = [colors.div0, colors.div1, colors.div2, colors.div3, colors.div4];
-/** Kind-specific charts keep selection local; activation and Details are explicit consumer callbacks. */
+/** Kind-specific chart selection is local by default. Activation and Details are explicit consumer callbacks. */
 export function AnalysisChart(p: AnalysisChartProps) {
   const { t, lang } = useI18n();
   const m = useMessages(COMPONENTS_MESSAGES);
@@ -231,14 +245,14 @@ export function AnalysisChart(p: AnalysisChartProps) {
   const [selected, setSelected] = useState<string[] | null>(unfollowed);
   const [selectionFromTable, setSelectionFromTable] = useState(false);
   const [previousFollowed, setPreviousFollowed] = useState(followedKey);
-  const brushedKeys = useRef<string[]>([]);
+  const brush = useRef<PendingBrush>({ kind: 'idle' });
   const [brushMode, setBrushMode] = useState(false);
   const ctrlPress = useCtrlPrimaryPress();
   const [instanceReady, setInstanceReady] = useState(0);
   // Colours are resolved while building the option: a root `data-theme` change rebuilds it (#2723).
   const themeRevision = useThemeRevision();
   const [plotSize, setPlotSize] = useState({ width: 0, height: 0 });
-  const controlledCell = spec.kind === 'heatmap' ? spec.selectedCell : undefined;
+  const controlledCell = spec.kind === 'heatmap' && p.markSelection?.keys === undefined ? spec.selectedCell : undefined;
   const controlledCellSupplied = controlledCell !== undefined;
   const canPreferTableSelection = spec.kind === 'heatmap' && controlledCellSupplied && !!spec.cellActivation;
   const controlledKey = controlledCell ? keyOf(controlledCell.x, controlledCell.y) : null;
@@ -259,7 +273,9 @@ export function AnalysisChart(p: AnalysisChartProps) {
     warnedOther.current = blockedOther;
   }, [blockedOther]);
   const brushable = isBrushableKind(spec.kind);
-  const brushType = brushMode ? 'rect' : false;
+  const brushType: 'rect' | false = brushMode ? 'rect' : false;
+  const liveBrushType = useRef(brushType);
+  useLayoutEffect(() => { liveBrushType.current = brushType; }, [brushType]);
   const singleSelect = isSingleSelectKind(spec.kind);
   const { cells, rows, total, extended } = useMemo(() => chartData(spec, lang, p.unit), [spec, lang, p.unit]);
   const empty = extended ? extended.empty : spec.kind === 'heatmap' ? !cells.length : total === 0;
@@ -279,9 +295,19 @@ export function AnalysisChart(p: AnalysisChartProps) {
   const keys = useMemo(() => rows.flatMap(row => row.groupLabel === undefined ? [row.key] : []), [rows]);
   // Selection lookups by set: a point count times a selection count of `includes` compares otherwise (#2812).
   const keySet = useMemo(() => new Set(keys), [keys]);
-  const contextKey = JSON.stringify([platform?.user?.id, platform?.revision, global]);
+  const drillPath = p.markSelection && platform?.route?.menu.drill?.levels.map(({ key, basisKey }) => [
+    platform.pageParam(key), basisKey && platform.pageParam(basisKey),
+  ]);
+  const contextKey = JSON.stringify([platform?.user?.id, platform?.revision, global, drillPath]);
   const [previousContext, setPreviousContext] = useState(contextKey);
-  const following = selected === null;
+  const bound = p.markSelection !== undefined;
+  const boundKeys = p.markSelection?.keys;
+  const brushAddress = bound ? JSON.stringify([platform?.url, boundKeys]) : undefined;
+  const sharesDonutMarks = bound && spec.kind === 'donut';
+  const markKeys = useMemo(() => bound && (sharesDonutMarks || spec.kind === 'heatmap')
+    ? new Set(rows.filter(row => row.markSelectable !== false && (!sharesDonutMarks || row.value !== 0) && keySet.has(row.key)).map(row => row.key))
+    : keySet, [bound, sharesDonutMarks, spec.kind, rows, keySet]);
+  const following = bound ? boundKeys === undefined && followedKey !== undefined : selected === null;
   const followingEmptyChart = following && empty;
   // The selection summary unmounts when a followed chart empties; if it held focus, hand it to the table toggle (or the chart).
   const chartRoot = useRef<HTMLElement>(null);
@@ -298,11 +324,15 @@ export function AnalysisChart(p: AnalysisChartProps) {
   }, [followingEmptyChart]);
   const active = useMemo(() => {
     if (previousContext !== contextKey) return [];
-    if (selected !== null) return selected.filter(key => keySet.has(key));
+    if (boundKeys !== undefined) {
+      return !empty && (!singleSelect || boundKeys.length <= 1) && boundKeys.every(key => markKeys.has(key)) ? [...boundKeys] : [];
+    }
+    if (!bound && selected !== null) return selected.filter(key => keySet.has(key));
     if (followedKey == null || empty) return [];
     const drawn = extended ? extended.seriesKeys.some(keys => keys.includes(followedKey)) : keySet.has(followedKey);
+    if (bound && spec.kind === 'heatmap' && !markKeys.has(followedKey)) return [];
     return drawn ? [followedKey] : [];
-  }, [previousContext, contextKey, selected, followedKey, keySet, extended, empty]);
+  }, [previousContext, contextKey, bound, boundKeys, singleSelect, selected, followedKey, keySet, markKeys, extended, empty, spec.kind]);
   const activeSet = useMemo(() => new Set(active), [active]);
   if (previousContext !== contextKey) {
     setPreviousContext(contextKey);
@@ -310,29 +340,39 @@ export function AnalysisChart(p: AnalysisChartProps) {
     setSelectionFromTable(false);
   }
   else if (previousFollowed !== followedKey) setSelected(unfollowed);
-  else if (selected !== null && active.length !== selected.length) setSelected(active);
+  else if (!bound && selected !== null && active.length !== selected.length) setSelected(active);
   if (previousFollowed !== followedKey) setPreviousFollowed(followedKey);
-  useEffect(() => { brushedKeys.current = []; if (brushable) clearBrush(chart.current); }, [contextKey, brushable]);
-  useEffect(() => { brushedKeys.current = []; setBrushMode(false); }, [spec.kind]);
+  const invalidateBrush = useCallback(() => {
+    if (brush.current.kind !== 'pending') return;
+    brush.current = { kind: bound ? 'invalidated' : 'idle' };
+    if (bound) cancelBrushDrag(chart.current, liveBrushType.current);
+  }, [bound]);
+  useLayoutEffect(invalidateBrush, [invalidateBrush, brushAddress, contextKey, spec.kind]);
+  useEffect(() => { if (brushable) clearBrush(chart.current, { silent: bound }); }, [contextKey, brushable, bound]);
+  useEffect(() => { setBrushMode(false); }, [spec.kind]);
+  const changeSelection = (update: (previous: string[] | null) => string[], commit = p.markSelection?.onChange) => {
+    if (commit) commit(update(active));
+    else setSelected(update);
+  };
   const reset = () => {
-    brushedKeys.current = [];
-    setSelected([]);
+    invalidateBrush();
+    changeSelection(() => []);
     setSelectionFromTable(false);
-    if (brushable) clearBrush(chart.current);
+    if (brushable) clearBrush(chart.current, { silent: bound });
     if (spec.kind === 'donut') spec.onSelectedChange?.(null);
   };
-  const toggle = (key: string, source: 'plot' | 'table') => {
+  const toggle = (key: string, source: 'plot' | 'table', commit?: NonNullable<AnalysisChartProps['markSelection']>['onChange']) => {
     if (spec.kind === 'heatmap') setSelectionFromTable(source === 'table' && canPreferTableSelection);
     if (spec.kind === 'donut') {
       const next = activeSet.has(key) ? [] : [key];
-      setSelected(next);
+      changeSelection(() => next);
       spec.onSelectedChange?.(next.length ? spec.slices.find(slice => JSON.stringify(['slice', slice.id]) === key)?.id ?? null : null);
       return;
     }
-    setSelected(previous => {
+    changeSelection(previous => {
       const old = previous ?? active;
       return old.includes(key) ? old.filter(k => k !== key) : singleSelect ? [key] : [...old, key];
-    });
+    }, commit);
   };
   const format = useCallback((v: number) => ('valueFormat' in spec ? spec.valueFormat?.(v) : undefined) ?? String(v), [spec]);
   const unknown = (spec.kind === 'heatmap' ? spec.nullLabel : undefined) ?? unknownLabel(lang);
@@ -377,19 +417,15 @@ export function AnalysisChart(p: AnalysisChartProps) {
       if (!categories) return marker;
       return { ...marker, show: true, color: tone(categoryTokens(cell).text), formatter: `${valueText(cell.value)}${marker ? `\n${marker.formatter}` : ''}` };
     };
-    const cellStyle = (cell: HeatmapCell) => {
-      const key = keyOf(cell.x, cell.y);
-      const controlled = key === controlledKey;
-      const outlined = controlledCell === undefined ? activeSet.has(key) : controlled;
-      const hasInsetStatus = cell.status && !controlled;
-      return {
+    const cellStyle = (cell: HeatmapCell) => ({
         color: fillColor(cell), ...(categories ? { opacity: 1 } : {}),
-        borderColor: tone(outlined ? colors.selection : colors.pattern),
-        borderWidth: hasInsetStatus ? 0 : outlined ? selectionRing(true) : cell.value === null ? 1 : 0,
-        borderType: cell.value === null && !controlled ? 'dashed' : 'solid',
-        ...(hasInsetStatus && outlined ? { shadowBlur: 6, shadowColor: tone(colors.selection) } : {}),
-      };
-    };
+        borderColor: tone(colors.pattern),
+        borderWidth: !cell.status && cell.value === null ? 1 : 0,
+        borderType: 'dashed',
+    });
+    const cellValue = (c: HeatmapCell) => [xIndex.get(c.x) ?? -1, yIndex.get(c.y) ?? -1, c.value];
+    const symbolSize = spec.kind === 'heatmap' ? heatmapSymbolSize(plotSize.width, plotSize.height, spec.xLabels.length, spec.yLabels.length) : [0, 0];
+    const outlineIds = new Set<string>();
     const option: EChartsCoreOption = extended ? extended.option(active, topN ? topNSplit : undefined) : spec.kind === 'heatmap' ? {
       tooltip: kindItemTooltip<{ dataIndex: number }>(params => {
         const c = cells[params.dataIndex];
@@ -399,16 +435,21 @@ export function AnalysisChart(p: AnalysisChartProps) {
       xAxis: { type: 'category', data: spec.xLabels, axisLine: theme.axisLine, axisLabel: { ...theme.axisLabel, interval: 'auto', hideOverlap: true }, splitLine: theme.splitLine },
       yAxis: { type: 'category', data: spec.yLabels, axisLine: theme.axisLine, axisLabel: { ...theme.axisLabel, interval: rowFloor ? 0 : 'auto', hideOverlap: !rowFloor }, splitLine: theme.splitLine },
       ...brushOptions(),
-      series: [{ type: 'scatter', symbol: 'rect', symbolSize: heatmapSymbolSize(plotSize.width, plotSize.height, spec.xLabels.length, spec.yLabels.length), emphasis: { focus: 'none' }, ...referenceMarkOptions(theme, spec.referenceMarks), data: cells.map(c => ({
-        value: [xIndex.get(c.x) ?? -1, yIndex.get(c.y) ?? -1, c.value],
+      // Cells fill their slots. Selection uses the separate outline without scaling or recoloring the fill.
+      series: [{ type: 'scatter', symbol: 'rect', symbolSize, emphasis: { focus: 'none', disabled: true }, ...referenceMarkOptions(theme, spec.referenceMarks), data: cells.map(c => ({
+        value: cellValue(c),
         itemStyle: cellStyle(c),
         ...(categories || (c.status && !borderOnly) ? { label: { ...cellLabel(c), position: 'inside' } } : {}),
       })) }, ...heatmapStatusOutlines(cells.flatMap(c => {
         if (!c.status) return [];
         const fill = fillColor(c);
         if (fill === undefined) throw new TypeError('Heatmap status requires a fill color');
-        return [{ value: [xIndex.get(c.x) ?? -1, yIndex.get(c.y) ?? -1, c.value], status: c.status, fill, ...(categories ? { opacity: 1 } : {}) }];
-      }), heatmapSymbolSize(plotSize.width, plotSize.height, spec.xLabels.length, spec.yLabels.length), new Set())],
+        return [{ value: cellValue(c), status: c.status, fill, ...(categories ? { opacity: 1 } : {}) }];
+      }), symbolSize, outlineIds), ...heatmapSelectionOutlines(cells.flatMap(c => {
+        const key = keyOf(c.x, c.y);
+        const outlined = controlledCell === undefined ? activeSet.has(key) : key === controlledKey;
+        return outlined ? [cellValue(c)] : [];
+      }), symbolSize, outlineIds)],
     } : {
       tooltip: kindItemTooltip<{ dataIndex: number }>(params => {
         const row = rows[params.dataIndex];
@@ -494,10 +535,13 @@ export function AnalysisChart(p: AnalysisChartProps) {
   const selectedCell = spec.kind === 'heatmap' && actionRows.length === 1 ? cells.find(cell => keyOf(cell.x, cell.y) === itemAt(actionRows, 0).key) : undefined;
   const selectedActionRow = actionRows.length === 1 ? actionRows[0] : undefined;
   const showDisabledHeatmapDetails = controlledCellSupplied && spec.kind === 'heatmap' && !!spec.onCellClick;
-  const activateCell = (gesture: 'click' | 'dblclick', params: { componentType?: string; seriesIndex?: number; dataIndex: number }) => {
+  const activatingCell = (gesture: 'click' | 'dblclick', params: { componentType?: string; seriesIndex?: number; dataIndex: number }) => {
     if (brushMode || spec.kind !== 'heatmap' || spec.cellActivation?.on !== gesture || params.componentType !== 'series' || params.seriesIndex !== 0) return;
     const cell = cells[params.dataIndex];
-    if (cell && cell.actionable !== false) spec.cellActivation.onActivate(cell.x, cell.y);
+    if (cell?.actionable !== false) return cell;
+  };
+  const activateCell = (cell: HeatmapCell) => {
+    if (spec.kind === 'heatmap') spec.cellActivation?.onActivate(cell.x, cell.y);
   };
   const categorical = spec.kind === 'heatmap' && spec.categories !== undefined;
   const headers = extended?.headers ?? (spec.kind === 'heatmap' ? ['x', 'y', m('chartHeaderValue'), ...(categorical ? [m('chartHeaderCategory')] : []), ...(hasStatuses ? [m('chartHeaderStatus')] : [])] : [m('chartHeaderName'), m('chartHeaderValue'), '%']);
@@ -594,7 +638,10 @@ export function AnalysisChart(p: AnalysisChartProps) {
       {showLegend && chrome === 'minimal' && kindLegend}
       {rowDrill && <div className="flex flex-wrap items-center gap-1">
         <select aria-label={m('chartSelectPoint')} className="max-w-56 rounded-md border border-border-control bg-surface-card px-2 py-1 text-xs"
-          value={lastSelected?.key ?? ''} onChange={event => setSelected([event.target.value])}>
+          value={lastSelected?.key ?? ''} onChange={event => {
+            const key = event.target.value;
+            changeSelection(() => [key]);
+          }}>
           <option value="" disabled>{m('chartSelectPoint')}</option>
           {rows.filter(row => keySet.has(row.key)).map(row => <option key={row.key} value={row.key}>{row.label} · {valueText(row.value)}</option>)}
         </select>
@@ -608,16 +655,19 @@ export function AnalysisChart(p: AnalysisChartProps) {
   if (!rendered) return null;
   const plotClick = (params: PlotEvent) => {
     if (!selectionEnabled || params.componentType !== 'series' || (spec.kind === 'heatmap' && params.seriesIndex > 0)) return;
-    activateCell('click', params);
+    const cell = activatingCell('click', params);
+    const onCellActivate = p.markSelection?.onCellActivate;
+    const commit = cell && onCellActivate ? (keys: readonly string[]) => onCellActivate(cell, keys) : undefined;
+    if (cell && !commit) activateCell(cell);
     const key = plotKey(params.seriesIndex, params.dataIndex);
-    if (!key || !keySet.has(key)) return;
+    if (!key || !markKeys.has(key)) return;
     if (!topN) {
-      toggle(key, 'plot');
+      toggle(key, 'plot', commit);
       return;
     }
     if (brushMode) return;
     const add = !singleSelect && addsToSelection(params.event?.event);
-    setSelected(previous => add ? [...(previous ?? active).filter(item => item !== key), key] : [key]);
+    changeSelection(previous => add ? [...(previous ?? active).filter(item => item !== key), key] : [key]);
   };
   const toolbarButtonSize = compactChrome ? 'icon-xs' : 'toolbar';
   const categoryToolbar = !topN && <ChartInteractionToolbar chartTitleId={titleId} compact={compactChrome} reserveCorner={section !== null}
@@ -655,6 +705,9 @@ export function AnalysisChart(p: AnalysisChartProps) {
     <AnalysisChartPart enabled={section !== null} body bounded={chrome === 'standard' && size === 'fill'}>
       <ChartLegendLayout enabled={showLegend && chrome === 'standard'} fill={size === 'fill' && !fittedDonut} fitted={fittedDonut} placement={p.legendPlacement} legend={standardLegend} caption={p.legendCaption}>
       {!expanded ? null : empty ? emptyBody : <div ref={fill.ref} role={canDrill ? 'group' : rowFloor ? 'region' : undefined}
+        onPointerDownCapture={bound && brushMode ? event => {
+          if (event.button === 0) brush.current = { kind: 'pending', keys: [] };
+        } : undefined}
         aria-label={canDrill ? m('chartPointsGroup') : undefined} aria-labelledby={rowFloor && !canDrill ? titleId : undefined}
         tabIndex={rowFloor || canDrill ? 0 : undefined} onKeyDown={canDrill ? event => {
           if (event.key !== 'Enter' || brushMode) return;
@@ -677,18 +730,38 @@ export function AnalysisChart(p: AnalysisChartProps) {
           },
           ...(canDrill || cellDrill ? { dblclick: (params: { componentType?: string; seriesIndex: number; dataIndex: number }) => {
             if (brushMode || params.componentType !== 'series') return;
-            if (cellDrill) activateCell('dblclick', params);
+            if (cellDrill) {
+              const cell = activatingCell('dblclick', params);
+              if (cell) activateCell(cell);
+            }
             else rows.find(row => row.key === plotKey(params.seriesIndex, params.dataIndex))?.drill?.();
           } } : {}),
           finished: (_, instance) => measureGrid(instance),
           globalcursortaken: params => { if (brushable) setBrushMode(params.key === 'brush' && params.brushOption?.brushType === 'rect'); },
-          brushselected: params => { if (!brushable) return; const selections: { seriesIndex: number; dataIndex: number[] }[] = params.batch?.[0]?.selected ?? []; brushedKeys.current = [...new Set(selections.flatMap(s => s.dataIndex.flatMap(i => { const key = extended ? extended.seriesKeys[s.seriesIndex]?.[i] : s.seriesIndex === 0 ? rows[i]?.key : undefined; return key ? [key] : []; })))]; },
+          brushselected: params => {
+            if (!brushable || brush.current.kind === 'invalidated') return;
+            const selections: { seriesIndex: number; dataIndex: number[] }[] = params.batch?.[0]?.selected ?? [];
+            const keys = selections.flatMap(({ seriesIndex, dataIndex }) => {
+              if (!extended && seriesIndex !== 0) return [];
+              return dataIndex.flatMap(index => {
+                const key = plotKey(seriesIndex, index);
+                return key ? [key] : [];
+              });
+            });
+            brush.current = { kind: 'pending', keys: [...new Set(keys)] };
+          },
           brushEnd: () => {
             if (!brushable) return;
-            const next = brushedKeys.current.filter(key => keySet.has(key));
+            const pending = brush.current;
+            if (bound) {
+              brush.current = { kind: 'idle' };
+              if (pending.kind === 'invalidated') clearBrush(chart.current, { silent: true });
+              if (pending.kind !== 'pending') return;
+            }
+            const next = pending.kind === 'pending' ? pending.keys.filter(key => markKeys.has(key)) : [];
             const nextSet = new Set(next);
             if (spec.kind === 'heatmap') setSelectionFromTable(false);
-            setSelected(old => old !== null && old.length === next.length && old.every(key => nextSet.has(key)) ? old : next);
+            changeSelection(old => old !== null && old.length === next.length && old.every(key => nextSet.has(key)) ? old : next);
           },
         }} />
         {spec.kind === 'donut' && <div className="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 text-center text-xs text-text-secondary">
@@ -709,7 +782,8 @@ export function AnalysisChart(p: AnalysisChartProps) {
       {table && <div className="overflow-auto px-4 py-2"><table tabIndex={spec.kind === 'histogram' ? 0 : undefined} className="t-body w-full"><caption className="t-caption">{p.title} · {p.unit}</caption>
         <thead className="bg-surface-sunken"><tr>{(selectionEnabled ? [...headers, m('chartSelect')] : headers).map((h, i) => <th key={h} scope="col" className={cn('t-table-header', !wrapColumns.includes(i) && 'whitespace-nowrap', 'px-3', numericColumns.includes(i) && 'text-right')}>{h}</th>)}</tr></thead>
         <tbody>{rows.map((row, i) => <tr key={row.key}>{itemAt(tableValues, i).map((value, j) => <td key={j} className={cn(!wrapColumns.includes(j) && 'whitespace-nowrap', 'px-3', numericColumns.includes(j) && 'text-right tabular-nums')}>{value}</td>)}{selectionEnabled && <td className="whitespace-nowrap px-3"><div className="flex items-center gap-1">
-          {keySet.has(row.key) && <Checkbox aria-label={m('chartSelectItem', { label: row.label })} checked={activeSet.has(row.key)} onCheckedChange={() => toggle(row.key, 'table')} />}
+          {keySet.has(row.key) && <Checkbox aria-label={m('chartSelectItem', { label: row.label })} checked={activeSet.has(row.key)}
+            disabled={!markKeys.has(row.key)} onCheckedChange={() => toggle(row.key, 'table')} />}
           {row.drill && <Button size="toolbar" variant="ghost" onClick={row.drill}>{m('chartDetails')}</Button>}
         </div></td>}</tr>)}</tbody>
       </table></div>}
@@ -719,8 +793,20 @@ export function AnalysisChart(p: AnalysisChartProps) {
   </section>;
 }
 
-function clearBrush(chart: ECharts | null) {
-  if (chart && !chart.isDisposed?.()) chart.dispatchAction({ type: 'brush', areas: [] });
+function clearBrush(chart: ECharts | null, { silent }: { silent: boolean }) {
+  if (!chart || chart.isDisposed?.()) return;
+  const clear = { type: 'brush', areas: [] };
+  if (silent) chart.dispatchAction(clear, { silent });
+  else chart.dispatchAction(clear);
+}
+
+function cancelBrushDrag(chart: ECharts | null, brushType: 'rect' | false) {
+  if (!chart || chart.isDisposed?.()) return;
+  // Clearing areas or disabling the cursor leaves ECharts 6.1's old drag active.
+  // Replace just the anonymous Brush component so the next press starts on a fresh controller.
+  chart.setOption({ brush: brushOptions().brush }, { replaceMerge: ['brush'], silent: true });
+  chart.dispatchAction({ type: 'takeGlobalCursor', key: 'brush', brushOption: { brushType, brushMode: 'single' } }, { silent: true });
+  chart.getZr?.().flush();
 }
 
 function HeatmapRamp({ ramp, inline = false }: { ramp: ThemeColorToken[]; inline?: boolean }) {

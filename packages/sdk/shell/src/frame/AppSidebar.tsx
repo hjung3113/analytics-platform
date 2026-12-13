@@ -12,6 +12,7 @@ import { ShellBoundary } from './ShellBoundary';
 import { UndeclaredBoundary, withUndeclared } from './undeclared';
 import { SidebarHierarchy, SIDEBAR_GROUP_TITLE } from './SidebarHierarchy';
 import { useSystemSections } from './systemSections';
+import { isSidebarMenu } from './sidebarVisibility';
 
 /** The business-system sidebar (240px). Collapsing removes it and leaves the rail (#2727); `onToggle` collapses it. */
 export function AppSidebar({ onToggle }: { onToggle: () => void }) {
@@ -25,7 +26,7 @@ export function AppSidebar({ onToggle }: { onToggle: () => void }) {
   const grouped = systems !== null
     ? (currentSection === null ? [] : [currentSection])
     : (sidebarSpace === null ? [] : registry.groups.filter(g => g.space === sidebarSpace.id))
-      .map(group => ({ group, items: visibleMenus.filter(m => !m.navHidden && m.group === group.id) }));
+      .map(group => ({ group, items: visibleMenus.filter(m => isSidebarMenu(m) && m.group === group.id) }));
   // A group with no visible menu is drawn only when the operator's list holds one of its menus (#2201); `systems` drops such sections itself, so this is the fallback sidebar only.
   // Operator-only rows (#1846): a menu no server declaration grants to anyone is not in `visibleMenus`; the slot's list draws it greyed in its own
   // group at its Registry position. Sidebar only: the palette, favorites, recents, resume and every access check read `visibleMenus`, which never holds it.

@@ -2,6 +2,7 @@ import { RequestAccessButton } from '../../../admin/public';
 import { FindingRequestTaskDraftHost } from '../../../findings/components/FindingDetail/FindingRequestTaskDraftHost';
 import { useFindingDetail } from '../../../findings/hooks/useFindingDetail';
 import { RATING_BAND_LABELS, SURVEY_RESULT_KIND_LABELS } from '../../../../lib/copy/enum-labels';
+import { SURVEY_RESULTS_COPY } from '../../../../lib/copy/survey-results';
 import { HostLink, useHostHere, useHostNotice, useHostSeam } from '../../../../lib/host/host-seam';
 import type { OutcomeFollowUpReadDto, SurveyResultDto } from '@ap/feature-shared';
 import { Button, EmptyState } from '@ap/ui';
@@ -80,7 +81,11 @@ function QuestionResult({
       {result.kind === 'text' && (
         <div className="mt-4 space-y-2">
           {result.excerpts.length === 0 ? (
-            <p className="text-sm text-text-muted">승인된 발췌가 없습니다.</p>
+            <p className="text-sm text-text-muted">
+              {result.excerpts_suppressed
+                ? SURVEY_RESULTS_COPY.excerptsSuppressed
+                : '승인된 발췌가 없습니다.'}
+            </p>
           ) : (
             result.excerpts.map((excerpt) => (
               <blockquote
@@ -142,6 +147,9 @@ function NextActions({
   const [readyFindingId, setReadyFindingId] = useState<string | null>(null);
   const [loadErrorFindingId, setLoadErrorFindingId] = useState<string | null>(null);
   const groups = excerptsByResponse(results);
+  const excerptsSuppressed = results.questions.some(
+    (question) => 'excerpts_suppressed' in question && question.excerpts_suppressed,
+  );
 
   const handleReady = useCallback((findingId: string) => setReadyFindingId(findingId), []);
   const handleLoadError = useCallback((findingId: string) => {
@@ -213,7 +221,9 @@ function NextActions({
                 </Button>
                 {unavailable && (
                   <p className="text-sm text-text-muted">
-                    접근 가능한 응답에 승인된 발췌가 없습니다.
+                    {excerptsSuppressed
+                      ? SURVEY_RESULTS_COPY.findingExcerptsSuppressed
+                      : '접근 가능한 응답에 승인된 발췌가 없습니다.'}
                   </p>
                 )}
                 {draftOpen && (
@@ -304,6 +314,11 @@ export function SurveyResultsSummary({ survey, results, followUpRead }: SurveyRe
           {results.identity_protected && (
             <p className="mt-3 text-sm text-text-muted">신원 보호 응답</p>
           )}
+          {!results.identity_protected && results.response_count !== undefined && (
+            <p className="mt-3 text-sm text-text-muted">
+              {SURVEY_RESULTS_COPY.responseTotal(results.response_count)}
+            </p>
+          )}
           {hasOutcomeFollowUp &&
             (followUpRead === undefined ? (
               // Legacy direct-render branch keeps the develop-era Summary test green.
@@ -339,7 +354,11 @@ export function SurveyResultsSummary({ survey, results, followUpRead }: SurveyRe
           <div className="space-y-4">
             {results.response_state === 'none' ? (
               <EmptyState
-                body={`응답이 ${results.anonymity_threshold}건 이상 모이면 결과가 표시됩니다.`}
+                body={
+                  results.identity_protected
+                    ? `응답이 ${results.anonymity_threshold}건 이상 모이면 결과가 표시됩니다.`
+                    : SURVEY_RESULTS_COPY.unprotectedEmpty[results.status]
+                }
                 title="아직 응답이 없습니다"
               />
             ) : results.response_state === 'below_threshold' ? (

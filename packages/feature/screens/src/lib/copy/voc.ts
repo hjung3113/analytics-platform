@@ -79,6 +79,18 @@ export const VOC_FOLLOW_UP_COPY = {
   requestTask: 'Task 요청',
   relatedEntities: '관련 엔티티',
   linkedRequest: '연결된 Task 요청',
+  linkedTo: (targets: string) => `${targets}에 연결됨`,
+  trailBranchRegion: (chainIds: readonly string[], targetIds: readonly string[]) => {
+    const edges: string[] = [];
+    for (let i = 0; i < chainIds.length - 1; i += 1) {
+      edges.push(`${chainIds[i]}에서 ${chainIds[i + 1]}에 연결됨`);
+    }
+    const tail = chainIds[chainIds.length - 1];
+    if (tail && targetIds.length > 0) {
+      edges.push(`${tail}에서 ${targetIds.join(', ')}에 연결됨`);
+    }
+    return edges.length > 0 ? edges.join(', ') : (chainIds[0] ?? '');
+  },
 } as const;
 
 export const VOC_NO_FOLLOW_UP = {

@@ -3,7 +3,7 @@
  * field-error code, the impact sentence of a deactivation and the links between tabs. No React here, so the rules are
  * unit-tested without a DOM.
  */
-import { encodeFilterParams, type ColumnFilter, type FieldError, type Text } from '@ap/contracts';
+import { encodeFilterParams, type ApiResponse, type PageResult, type ColumnFilter, type FieldError, type Text } from '@ap/contracts';
 import type { Lang } from '@ap/kernel';
 import { catalogMessages } from '../messages';
 import type { ModelRow, ProcessRow, SoftwareRow, VendorRow } from '../endpoints';
@@ -18,8 +18,10 @@ export type CatalogRow = VendorRow | ProcessRow | ModelRow | SoftwareRow;
 export const isCatalogTab = (raw: string): raw is CatalogKind => (CATALOG_TABS as readonly string[]).includes(raw);
 export const tabOf = (raw: string | null): CatalogKind | 'invalid' => (raw === null ? DEFAULT_TAB : isCatalogTab(raw) ? raw : 'invalid');
 
-/** Page key `focus`: a row id or `new`. */
-export const isFocusValue = (raw: string): boolean => raw === 'new' || isUuid(raw);
+export const PROJECT_MODEL_CREATE = 'new-project-model';
+
+/** Page key `focus`: a row id or a create mode. */
+export const isFocusValue = (raw: string): boolean => raw === 'new' || raw === PROJECT_MODEL_CREATE || isUuid(raw);
 
 /** The pinned 상태 filter every tab opens with: active rows only. */
 export const ACTIVE_ONLY: ColumnFilter = { id: 'active', op: 'in', value: ['true'] };
@@ -90,4 +92,11 @@ export function failureText(outcome: string, lang: Lang = 'ko'): string {
   if (outcome === 'not_found') return catalogMessages.notFound[lang];
   if (outcome === 'invalid') return catalogMessages.invalid[lang];
   return catalogMessages.couldNotSaveRetry[lang];
+}
+
+/** Catalog reads preserve the page envelope on zero matches. Show that as an empty search in the table. */
+export function modelSearchResult<T extends PageResult<unknown>>(response: ApiResponse<T>, searching: boolean): ApiResponse<T> {
+  return searching && response.outcome === 'ok' && response.data?.total === 0 && response.data.rows.length === 0
+    ? { ...response, outcome: 'empty' }
+    : response;
 }

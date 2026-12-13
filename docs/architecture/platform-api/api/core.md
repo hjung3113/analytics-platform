@@ -19,7 +19,7 @@ GET /analytics-areas
 POST /analytics-areas
 PATCH /analytics-areas/:id
 POST /analytics-areas/:id/archive
-GET /actors?workspace=current
+GET /actors?workspace=current  (filters in the Workspace actors contract)
 GET /actors/resolve?actor_ids=<csv-uuid>&team_ids=<csv-uuid>
 GET /workspace/settings
 PATCH /workspace/settings
@@ -62,6 +62,9 @@ effective changes, and returns the complete resolved settings. An effective
 no-op returns `200` without a mutation or audit event. Effective changes append
 `workspace_settings_updated` for subject `workspace/<workspace_id>` with only
 the changed `{ from, to }` entries in `detail.changes`.
+
+See [Workspace actors](auth.md#workspace-actors) for the actor list and its
+optional filters.
 
 `GET /actors/resolve` (Slice 3 #87) — workspace-scoped bulk identity lookup for
 owner chips. Any session may read (low sensitivity, like `GET /actors`). Each id

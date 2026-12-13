@@ -6,7 +6,7 @@
 
 | Archetype | layout 부품 | 검증 소비자 (메뉴 경로 또는 화면) | 상태 |
 | --- | --- | --- | --- |
-| Overview (12.1) | 없음. 뼈대만 | 공통 layout 없이 화면을 직접 배치한다. 구성 화면: `/home`, `/analytics/productivity`, `/tools/eqv-topview`(`/log/my-queue`는 아직 화면이 없다) | Decided: 승격하지 않음, 이유는 아래 «Overview·Catalog» 문단 |
+| Overview (12.1) | 없음. 뼈대만 | 공통 layout 없이 화면을 직접 배치한다. 구성 화면: `/home`, `/analytics/productivity`, `/tools/eqv-topview`· `/log-dev/log-start-board` | Decided: 승격하지 않음, 이유는 아래 «Overview·Catalog» 문단 |
 | Analysis Workspace (12.2) | `AnalysisLayout` | `menus/clas/clas`의 `OperationTime`. 다른 analysis 메뉴는 `pageType`만 선언하고 자체 배치를 쓴다 | Decided |
 | Management (12.3) | `ManagementLayout` | `EquipmentMaster`, `AccessDirectory`, `AuditTrail`, `ImprovementItems`, `RulesScreen`, `CatalogManagement`, `ItemList`, `ModelExplore` | Decided |
 | Catalog (12.4) | 없음. 뼈대만 | 공통 layout 없이 화면을 직접 배치한다. 구성 화면: `/metrics`, `/metrics/:metricId`, `/admin/registry`, `/operations/systems`, `/tools/eqv-studio`, `/log/rules`·`/log/rules/:ruleSetKey/:ruleKey`(`ManagementLayout`을 쓴다. `/log/recent-models`는 아직 화면이 없다) | Decided: 승격하지 않음, 이유는 아래 «Overview·Catalog» 문단 |

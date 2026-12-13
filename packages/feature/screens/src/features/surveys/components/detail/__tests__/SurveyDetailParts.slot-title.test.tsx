@@ -8,7 +8,7 @@ import {
 } from '../../../__tests__/surveys-seam-fixtures';
 import { type HostSeam, HostSeamProvider } from '../../../../../lib/host/host-seam';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useSurveyDetailParts } from '../SurveyDetailParts';
 
@@ -55,5 +55,19 @@ describe('Survey slot title (#1168 C-1)', () => {
 
     expect(screen.getByTestId('title')).toHaveTextContent('SRV-1 · 온보딩 설문');
     expect(within(screen.getByTestId('body')).queryByText('온보딩 설문')).toBeNull();
+  });
+
+  it('requests a growing drawer header for the loaded title and badges (#4074)', async () => {
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const { result } = renderHook(() => useSurveyDetailParts({ surveyId: S1_ID, onClose: vi.fn() }), {
+      wrapper: ({ children }) => (
+        <QueryClientProvider client={queryClient}>
+          <HostSeamProvider value={seam}>{children}</HostSeamProvider>
+        </QueryClientProvider>
+      ),
+    });
+
+    await waitFor(() => expect(result.current.view.kind).toBe('full'));
+    expect(result.current.titleLines).toBe(2);
   });
 });

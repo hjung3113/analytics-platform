@@ -250,7 +250,9 @@ describe('log lifecycle screens', () => {
     const roundId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
     const registered: Project = { ...project, stage: 'registered', nextStages: ['kickoff', 'cancelled'], gateTarget: 'kickoff', openRound: { id: roundId, seq: 1 } };
     const navigate = vi.fn();
-    renderBase(<MenuQueryHost navigate={navigate}><ProjectScreen {...props({ projectDetail: registered, roundWorkspace: { project: registered, materials: { rows: [] }, rounds: [] } })} projectId={ID} canGate /></MenuQueryHost>);
+    renderBase(<MenuQueryHost navigate={navigate}><ProjectScreen {...props({ projectDetail: registered, roundWorkspace: { project: registered, materials: { rows: [] }, rounds: [{
+      ...gate(), id: roundId, status: 'open', seq: 1, roundLogFiles: { seq: 1, roundId, rows: [] },
+    }] } })} projectId={ID} canGate /></MenuQueryHost>);
     expect(screen.queryByRole('button', { name: '착수 시작' })).toBeNull();
     const gateButton = screen.getByRole('button', { name: '1차 Gate 열기' });
     expect(gateButton).toBeEnabled();
@@ -265,8 +267,10 @@ describe('log lifecycle screens', () => {
     const roundId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
     const registered: Project = { ...project, stage: 'registered', nextStages: ['kickoff', 'cancelled'], gateTarget: 'kickoff', openRound: { id: roundId, seq: 1 } };
     const navigate = vi.fn();
-    renderBase(<MenuQueryHost navigate={navigate} lang={lang}><ProjectScreen {...props({ projectDetail: registered, roundWorkspace: { project: registered, materials: { rows: [] }, rounds: [] } })} projectId={ID} {...(canGate !== undefined ? { canGate } : {})} /></MenuQueryHost>);
-    expect(screen.queryByRole('button', { name: canGate ? 'Open Round 1' : /Gate/ })).toBeNull();
+    renderBase(<MenuQueryHost navigate={navigate} lang={lang}><ProjectScreen {...props({ projectDetail: registered, roundWorkspace: { project: registered, materials: { rows: [] }, rounds: [{
+      ...gate(), id: roundId, status: 'open', seq: 1, roundLogFiles: { seq: 1, roundId, rows: [] },
+    }] } })} projectId={ID} {...(canGate !== undefined ? { canGate } : {})} /></MenuQueryHost>);
+    expect(screen.queryByRole('button', { name: canGate ? 'Open Round 1' : /^Open Round 1 Gate$|^1차 Gate 열기$/ })).toBeNull();
     expect(screen.getByText(new RegExp(note))).toBeVisible();
     fireEvent.click(screen.getByRole('button', { name: label }));
     expect(navigate).toHaveBeenCalledWith(`/log/models/${ID}/rounds/${roundId}${query}`);
@@ -456,7 +460,7 @@ describe('log lifecycle screens', () => {
     expect(screen.getByText('aaaaaaaa…')).toHaveAttribute('title', ID);
     const user = userEvent.setup();
     vi.stubGlobal('isSecureContext', true);
-    for (const [name, snapshot] of [['원시 근거 JSON', basis], ['결정 시점 근거', pastBasis]] as const) {
+    for (const [name, snapshot] of [['원시 근거 JSON', basis], [`${round.seq}차 결정 시점 근거`, pastBasis]] as const) {
       const raw = JSON.stringify(snapshot, null, 2);
       await user.click(screen.getByRole('button', { name }));
       const visible = [...document.querySelectorAll('pre')].filter(pre => !pre.closest('[hidden]'));

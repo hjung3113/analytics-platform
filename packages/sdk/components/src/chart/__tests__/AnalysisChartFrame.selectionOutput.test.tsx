@@ -237,6 +237,20 @@ const setChart = (series = A) => render(<I18nProvider><PlatformProvider adapter=
     analysisSelectionOutput={setOutput} nextAnalysis />
 </PlatformProvider></I18nProvider>);
 
+it.each([['set', setRegistry, setOutput], ['range', rangeRegistry, output]] as const)(
+  'clears an exact point without replacing history when the %s output is already empty', async (_shape, registry, output) => {
+    window.history.replaceState(null, '', '/?v=1&scopeId=MEM');
+    const onChange = vi.fn();
+    render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}>
+      <AnalysisChartFrame chartId="exact" title="Exact" series={[A]} unit="s" xType="category" nextAnalysis
+        analysisSelectionOutput={output} markSelection={{ pointKeys: [JSON.stringify(['a', 'b'])], onChange }} />
+    </PlatformProvider></I18nProvider>);
+    await screen.findByRole('img');
+    fireEvent.click(within(nextRow()).getByRole('button', { name: '지우기' }));
+    expect(onChange).toHaveBeenCalledWith({ pointKeys: [], range: null }, { replace: false });
+  },
+);
+
 it.each([false, true])('keeps legacy behavior unless nextAnalysis is enabled (%s)', async nextAnalysis => {
   const from = '2026-09-01T00:00:00';
   const mid = '2026-09-01T01:00:00';
@@ -1750,5 +1764,126 @@ describe('Next analysis source rows', () => {
     expect(drawer).not.toBeInTheDocument();
     const restored = within(await screen.findByRole('dialog', { name: '분석 선택' }));
     await waitFor(() => expect(restored.getByRole('button', origin)).toHaveFocus());
+  });
+});
+
+describe('directRange reconciles with shared markSelection ranges', () => {
+  const lineSeries: ChartSeries[] = [{ id: 'a', name: 'A', color: 'chart-blue', kind: 'line', points: [['a', 1], ['b', 2], ['c', 3]] }];
+
+  async function readyDirectChart() {
+    const img = await screen.findByRole('img');
+    const chart = {
+      getDom: () => img,
+      getWidth: () => 200,
+      isDisposed: () => false,
+      getModel: () => ({ getComponent: () => ({ coordinateSystem: { getRect: () => ({ x: 0, y: 24, width: 120, height: 60 }) } }) }),
+      convertToPixel: (_axis: unknown, index: number) => 20 + index * 40,
+      on: vi.fn(),
+      off: vi.fn(),
+    };
+    act(() => plot.onReady?.(chart as never));
+    return img.parentElement!;
+  }
+
+  it('hides directRange while a shared markSelection.range is drawn and clears valid or unrenderable markSelection.range on direct change', async () => {
+    window.history.replaceState(null, '', '/?v=1&scopeId=MEM');
+    const markChange = vi.fn();
+    const directChange = vi.fn();
+    const { rerender } = render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}>
+      <AnalysisChartFrame chartId="sel" title="Sel" series={lineSeries} unit="s" xType="category"
+        directRange={{ value: { from: 'a', to: 'b' }, onChange: directChange }}
+        markSelection={{ pointKeys: [JSON.stringify(['a', 'a'])], range: { from: 'b', to: 'c' }, onChange: markChange }} />
+    </PlatformProvider></I18nProvider>);
+    const host = await readyDirectChart();
+    const startSlider = await waitFor(() => {
+      const el = host.querySelector<HTMLButtonElement>('[data-range-grip="start"]');
+      expect(el).toBeTruthy();
+      return el!;
+    });
+    // One visible range: while markSelection.range is active, the direct range handle is hidden and Brush summary wins.
+    expect(within(summary()).getByText(/선택 구간: b – c/)).toBeTruthy();
+    expect(startSlider.hasAttribute('data-active')).toBe(false);
+
+    fireEvent.keyDown(startSlider, { key: 'ArrowRight' });
+    expect(markChange).toHaveBeenCalledWith({ range: null });
+    expect(directChange).toHaveBeenCalledWith({ from: 'b', to: 'c' });
+
+    markChange.mockClear();
+    directChange.mockClear();
+    // An unrenderable markSelection.range is also cleared when the user starts a direct range.
+    rerender(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}>
+      <AnalysisChartFrame chartId="sel" title="Sel" series={lineSeries} unit="s" xType="category"
+        directRange={{ value: null, onChange: directChange }}
+        markSelection={{ pointKeys: [JSON.stringify(['a', 'a'])], range: { from: 'missing-a', to: 'missing-b' }, onChange: markChange }} />
+    </PlatformProvider></I18nProvider>);
+    fireEvent.keyDown(startSlider, { key: 'ArrowRight' });
+    expect(markChange).toHaveBeenCalledWith({ range: null });
+    expect(directChange).toHaveBeenCalledWith({ from: 'b', to: 'c' });
+  });
+
+  it('clears URL range output and any stray markSelection.range together without touching point highlights', async () => {
+    window.history.replaceState(null, '', '/?v=1&scopeId=MEM&range=b/c');
+    const markChange = vi.fn();
+    const directChange = vi.fn();
+    const { rerender } = render(<I18nProvider><PlatformProvider adapter={adapter} registry={rangeRegistry}>
+      <AnalysisChartFrame chartId="sel" title="Sel" series={lineSeries} unit="s" xType="category"
+        analysisSelectionOutput={output}
+        directRange={{ value: null, onChange: directChange }}
+        markSelection={{ pointKeys: [JSON.stringify(['a', 'a'])], range: null, onChange: markChange }} />
+    </PlatformProvider></I18nProvider>);
+    const host = await readyDirectChart();
+    const startSlider = await waitFor(() => {
+      const el = host.querySelector<HTMLButtonElement>('[data-range-grip="start"]');
+      expect(el).toBeTruthy();
+      return el!;
+    });
+    // Normal published range + point highlight: direct change clears URL range only and leaves point highlight untouched.
+    fireEvent.keyDown(startSlider, { key: 'ArrowRight' });
+    expect(search().has('range')).toBe(false);
+    expect(markChange).not.toHaveBeenCalled();
+    expect(directChange).toHaveBeenCalledWith({ from: 'b', to: 'c' });
+
+    // Crafted URL with both URL range and stray markSelection.range: clears both in one history step (replace: true).
+    cleanup();
+    window.history.replaceState(null, '', '/?v=1&scopeId=MEM&range=b/c');
+    markChange.mockClear();
+    directChange.mockClear();
+    render(<I18nProvider><PlatformProvider adapter={adapter} registry={rangeRegistry}>
+      <AnalysisChartFrame chartId="sel" title="Sel" series={lineSeries} unit="s" xType="category"
+        analysisSelectionOutput={output}
+        directRange={{ value: null, onChange: directChange }}
+        markSelection={{ pointKeys: [JSON.stringify(['a', 'a'])], range: { from: 'a', to: 'b' }, onChange: markChange }} />
+    </PlatformProvider></I18nProvider>);
+    const host2 = await readyDirectChart();
+    const startSlider2 = await waitFor(() => {
+      const el = host2.querySelector<HTMLButtonElement>('[data-range-grip="start"]');
+      expect(el).toBeTruthy();
+      return el!;
+    });
+    fireEvent.keyDown(startSlider2, { key: 'ArrowRight' });
+    expect(search().has('range')).toBe(false);
+    expect(markChange).toHaveBeenCalledWith({ range: null }, { replace: true });
+    expect(directChange).toHaveBeenCalledWith({ from: 'b', to: 'c' });
+
+    // Crafted URL with empty URL range and stray markSelection.range: clears stray markSelection.range without replacing history.
+    cleanup();
+    window.history.replaceState(null, '', '/?v=1&scopeId=MEM');
+    markChange.mockClear();
+    directChange.mockClear();
+    render(<I18nProvider><PlatformProvider adapter={adapter} registry={rangeRegistry}>
+      <AnalysisChartFrame chartId="sel" title="Sel" series={lineSeries} unit="s" xType="category"
+        analysisSelectionOutput={output}
+        directRange={{ value: null, onChange: directChange }}
+        markSelection={{ pointKeys: [JSON.stringify(['a', 'a'])], range: { from: 'a', to: 'b' }, onChange: markChange }} />
+    </PlatformProvider></I18nProvider>);
+    const host3 = await readyDirectChart();
+    const startSlider3 = await waitFor(() => {
+      const el = host3.querySelector<HTMLButtonElement>('[data-range-grip="start"]');
+      expect(el).toBeTruthy();
+      return el!;
+    });
+    fireEvent.keyDown(startSlider3, { key: 'ArrowRight' });
+    expect(markChange).toHaveBeenCalledWith({ range: null }, { replace: false });
+    expect(directChange).toHaveBeenCalledWith({ from: 'b', to: 'c' });
   });
 });

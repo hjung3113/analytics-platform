@@ -87,7 +87,7 @@ SheetHeader.displayName = 'SheetHeader';
 export function SheetFooter({ className, ...props }: React.HTMLAttributes<HTMLDivElement>) {
   return (
     <div
-      className={cn('flex flex-col-reverse sm:flex-row sm:justify-end sm:space-x-2', className)}
+      className={cn('flex flex-col-reverse sm:flex-row sm:justify-end sm:space-x-2 sm:button-reason-end', className)}
       {...props}
     />
   );

@@ -28,3 +28,12 @@ The result page can distinguish no responses from a protected small cohort witho
 ## Relationship to ADR-0033
 
 This decision amends the survey-level result projection while preserving ADR-0033's anonymity threshold, suppression, and safe-summary rules.
+
+## Amendment — Unprotected Survey result availability (#4035)
+
+For a reader of an unprotected Survey, a nonzero cohort is `visible` even below
+the anonymity threshold. Zero responses still produce `none`. Approved
+excerpts retain their own disclosure gate. Survey detail reuses the per-actor
+result state for open and closed Surveys so the drawer can describe availability
+without reading personal result payloads or recording a personal read. See the
+[Survey API](../../../architecture/platform-api/api/surveys.md#get-surveysid--survey-detail).

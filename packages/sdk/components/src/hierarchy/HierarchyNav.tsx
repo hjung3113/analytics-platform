@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentType, type CSSProperties, type KeyboardEvent } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentType, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react';
 import { ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import type { HierarchyNode, HierarchySource } from '@ap/contracts';
@@ -23,6 +23,7 @@ export type HierarchyNavProps = {
   pageSize?: number;
   state?: HierarchyNavState;
   onNavigate?: () => void;
+  emptySearchAction?: ReactNode;
 };
 type NodeRow = { kind: 'node'; node: HierarchyNode; depth: number; index: number; total?: number };
 type StateRow = { kind: 'state'; key: string; parentId: string | null; depth: number };
@@ -56,7 +57,7 @@ function treeRows(snapshot: HierarchySnapshot): Row[] {
  * Sidebar data navigation. Menus own source/endpoints; Kernel owns destinations and permissions.
  * Rendering item labels outside a `TooltipProvider` throws.
  */
-export function HierarchyNav({ menuId, label, source, mode = 'drill', currentNodeId = null, levelIcon, pageSize = 50, state: shared, onNavigate }: HierarchyNavProps) {
+export function HierarchyNav({ menuId, label, source, mode = 'drill', currentNodeId = null, levelIcon, pageSize = 50, state: shared, onNavigate, emptySearchAction }: HierarchyNavProps) {
   const own = useHierarchyNavState(menuId);
   // Refuse even a mistakenly retained cache from a different user/revision in this very render.
   const state = shared?.identity === own.identity ? shared : own;
@@ -268,7 +269,10 @@ export function HierarchyNav({ menuId, label, source, mode = 'drill', currentNod
         </div>
       </div>
       {(mode !== 'tree' || searching) ? pageState(currentKey, parentId, searching ? snapshot.readyQuery : null) : rows.length === 0 && pageState(childrenKey(null), null, null)}
-      {rows.length === 0 && activePage?.status === 'ready' && <p className={MESSAGE}>{t('hierarchyEmpty')}</p>}
+      {rows.length === 0 && activePage?.status === 'ready' && <div className="grid justify-items-start gap-2">
+        <p className={MESSAGE}>{t('hierarchyEmpty')}</p>
+        {searching && !waitingSearch && !activePage.value?.nextCursor && emptySearchAction && <div className="px-3">{emptySearchAction}</div>}
+      </div>}
     </>}
     <p className={MESSAGE}>{t('hierarchyPermission')}</p>
   </div>;

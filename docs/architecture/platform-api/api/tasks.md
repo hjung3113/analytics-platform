@@ -143,6 +143,11 @@ and `POST /task-requests/:id/link-task` for those — both shipped in issue #134
 
 ## Task Conversion Contract
 
+The [scoped actor list](auth.md#workspace-actors) previews assignment eligibility.
+An explicit assignee must be an internal Actor who is an Admin or a Developer
+with effective `finding.manage` on the Task Request's Primary Managed System.
+Conversion evaluates that rule again at save time.
+
 `POST /task-requests/:id/convert`
 
 ```text

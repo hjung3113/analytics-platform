@@ -1,15 +1,16 @@
 {
   "name": "@ap/menu-log-my-work",
   "private": true,
-  "version": "0.3.0",
+  "version": "0.4.0",
   "ap": {
-    "sdk": ">=0.61.0 <0.62.0"
+    "sdk": ">=0.62.0 <0.63.0"
   },
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
     "./mock": "./src/mock/index.ts",
     "./vf-item-slot": "./src/vf-item-slot.ts",
+    "./start-board-review": "./src/start-board-review.ts",
     "./styles.css": "./src/styles.css"
   },
   "scripts": {

@@ -143,6 +143,24 @@ describe('confirmed list + right drawer (#1473, synthetic)', () => {
     expect(await screen.findByText('시퀀스 미지원')).toBeTruthy();
     expect(screen.queryByRole('img', { name: /시퀀스/ })).toBeNull();
   });
+  it('sequence table hides raw internal values and never repeats 불완전 or 파일 경계 (#4035 item 11)', async () => {
+    investigation = { ...investigation, sampleSet: { sourceOwner: 'synthetic-ok', files: [{ fileRef: 'source-a', order: 1, sha256: 'a'.repeat(64) }, { fileRef: 'source-b', order: 2, sha256: 'b'.repeat(64) }] } };
+    const normalRead = read.getMockImplementation()!;
+    read.mockImplementation(async (request, signal) => request.endpoint === 'logExplorer.periods'
+      ? ok({ state: 'ok', synthetic: true, label: '합성', reason: null, nextCursor: null, rows: [{ fileRef: 'source-a', startLine: 1, endLine: 150, state: 'period', incomplete: false, synthetic: true }, { fileRef: 'source-b', startLine: 1, endLine: null, state: 'incomplete', incomplete: true, synthetic: true }] })
+      : normalRead(request, signal));
+    mount();
+    fireEvent.keyDown(await screen.findByRole('tab', { name: '시퀀스' }), { key: 'Enter' });
+    const region = await screen.findByRole('region', { name: '시퀀스' });
+    expect(region.textContent).not.toMatch(/\b(incomplete|period)\b/);
+    fireEvent.click(within(region).getByRole('button', { name: '표로 보기' }));
+    const table = within(region).getByRole('table');
+    expect(table.textContent).not.toMatch(/\b(incomplete|period)\b/);
+    const cells = within(table).getAllByRole('row').slice(1).map(r => within(r).getAllByRole('cell').map(c => c.textContent));
+    expect(cells.map(c => [c[1], c[4]])).toEqual([['source-a:1', '기간 행'], ['source-b:1', '불완전 · 종료 미확인 · 파일 경계 이월']]);
+    expect(table.querySelector('caption')!.textContent).toBe('파일 경계 · 2:1');
+  });
+
   it('shows the Kernel loading word while a source read is pending (#3761)', async () => {
     pause = true; mount();
     expect(await screen.findByText('불러오는 중…')).toBeTruthy();

@@ -1,4 +1,6 @@
 export const registrationText = {
+  stagedBusy: { ko: '지금은 파일을 검사할 수 없습니다. 잠시 뒤 다시 시도하세요.', en: 'The files cannot be checked right now. Try again shortly.' },
+  stagedInvalid: { ko: '저장된 파일을 검사할 수 없습니다. 선택한 파일을 확인하세요.', en: 'Could not check the stored files. Review your selection.' },
   title: { ko: '개발 건 등록', en: 'New project' },
   modelStep: { ko: '모델 정보·자료', en: 'Model and materials' },
   logStep: { ko: '첫 차수 로그', en: 'First round logs' },
@@ -10,6 +12,11 @@ export const registrationText = {
   chooseLogs: {
     ko: '로그를 선택하세요. 건너뛰려면 «로그 없이 등록»을 누르세요.',
     en: 'Select logs, or choose Register without logs to skip this step.',
+  },
+  uploadingLogs: { ko: '받은 로그를 올리는 중입니다.', en: 'Uploading received logs.' },
+  confirmAfterLogs: {
+    ko: '파일 검사를 통과하면 다음 단계에서 등록을 확인할 수 있습니다.',
+    en: 'Once the files pass inspection, you can confirm registration in the next step.',
   },
   register: { ko: '등록', en: 'Register' },
   start: { ko: '등록하고 자동 검증 시작', en: 'Register and start automated validation' },
@@ -36,8 +43,4 @@ export const registrationText = {
   count: (n: string) => ({ ko: `${n}개`, en: `${n} files` }),
   selectedFiles: (n: string) => ({ ko: `선택한 파일 ${n}개`, en: `Selected files: ${n}` }),
   removeFile: (name: string) => ({ ko: `${name} 선택에서 제거`, en: `Remove ${name} from selection` }),
-  inspectionRefused: (n: string) => ({
-    ko: `묶음 전체(파일 ${n}개)를 등록에 포함하지 않았습니다. 거절된 파일을 빼고 다시 선택하세요.`,
-    en: `The entire batch (${n} files) was left out of registration. Remove the refused files and select the batch again.`,
-  }),
 } as const;
