@@ -72,3 +72,25 @@ test('development workspace records the recipient and refreshes the sent result'
   await expect(page.getByRole('heading', { name: '2차 결과 보내기' })).toBeVisible();
   await expect(receipt.getByText(/ · 합성 E2E 검증팀$/)).toBeVisible();
 });
+
+test('development work opens a review item from the old board address and returns to the lists', async ({ page }, testInfo) => {
+  await signInAs(page, 'admin');
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/log/start-board');
+  await expect(page.getByRole('heading', { name: '개발 작업', exact: true })).toBeVisible();
+  await expect(page.getByRole('link', { name: '기존 모델로 시작', exact: true })).toBeVisible();
+  await expect(page.getByRole('link', { name: '새 모델 등록', exact: true })).toBeVisible();
+
+  const projects = page.getByRole('table', { name: '진행 중인 개발 건' });
+  const review = page.getByRole('table', { name: '검수 대기', exact: true });
+  await expect(projects.getByRole('row').nth(1)).toBeVisible();
+  const item = review.getByRole('link', { name: /VF-002 · 결함 후보 · 검사/ });
+  await expect(item).toBeVisible();
+  await expect(item).toHaveAttribute('href', /[?&]request=[^&]+.*[?&]vfItem=VF-002/);
+  await evidence(page, testInfo, 'development-work-lists');
+
+  await item.click();
+  await expect(page).toHaveURL(/\/log-model-round\/.*[?&]vfItem=VF-002/);
+  await page.goBack();
+  await expect(item).toBeVisible();
+});

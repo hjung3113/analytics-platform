@@ -1,95 +1,296 @@
-import type { ReactNode } from 'react';
-import { formatNumber, isUuid, type EndpointSpec } from '@ap/contracts';
-import { isClosedProjectStage, STAGE_TEXT, STATE_TEXT, type Model } from '@ap/feature-screens/operator-screens/log-lifecycle';
-import { useI18n, useMenuQuery, useProtectedCursorList, type MenuQueryState } from '@ap/kernel';
-import { StatusBadge } from '@ap/ui';
-import { endpointNamed } from '../endpoints';
+import { useState, type ReactNode } from 'react';
+import { OutcomeView, PlatformDataTable, type PlatformColumn } from '@ap/components';
+import { formatNumber, isUuid, shortId, type ApiResponse, type EndpointSpec } from '@ap/contracts';
+import { GATE_TEXT, isClosedProjectStage, MODEL_SEARCH_MAX_LENGTH, projectText, STAGE_TEXT, STATE_TEXT, type Model } from '@ap/feature-screens/operator-screens/log-lifecycle';
+import { PlatformLink, useI18n, useMenuQuery, usePlatform, useProtectedCursorList, useTimeNotation, type Text } from '@ap/kernel';
+import { Button, Callout, EmptyState, Input, StatusBadge, useImeEnterGuard } from '@ap/ui';
+import { ITEM_DECIDE, ROUND_MANAGE, endpointNamed, isVfItemId } from '../endpoints';
 import { startBoardText as text } from '../messages';
-import { startBoardReviewSource, type StartBoardReviewSource } from '../start-board-review-slot';
+import { startBoardReviewSource, type StartBoardReviewRow, type StartBoardReviewSource } from '../start-board-review-slot';
 
 type ModelPage = { rows: Model[]; total: number };
 type ModelParams = Record<string, unknown>;
-export type ModelsQuery = MenuQueryState<ModelParams, ModelPage>;
+type ProjectModel = Model & { project: NonNullable<Model['project']> };
+type BoardRead<Row> =
+  | { status: 'loading' }
+  | { status: 'unavailable'; notice: ReactNode }
+  | { status: 'answered'; rows: readonly Row[]; total?: number; confirmedEmpty: boolean };
+
 export const models = endpointNamed('models') as EndpointSpec<ModelParams, ModelPage>;
 export const MODEL_PICKER_PAGE_SIZE = 10;
+const PREVIEW_LIMIT = 4;
+const MODEL_MENU = 'log-models';
+const PROJECT_MENU = 'log-model-project';
+const ROUND_MENU = 'log-model-round';
+const REVIEW_MENU = 'log-my-queue';
+const LINK_CLASS = 'text-accent-primary hover:underline';
+const DASH = '—';
+const PAGE_OWNED_TOOLBAR = {};
 
 export function visibleRoundValidation(model: Model) {
   return model.project?.latestRound && Object.hasOwn(STATE_TEXT, model.validation) ? STATE_TEXT[model.validation] : undefined;
 }
 
-export function modelPickerParams({ q, index }: { q: string; index: number }, { upload }: { upload: boolean }): ModelParams {
+export function modelPickerParams(
+  { q, index }: { q: string; index: number },
+  { projectsOnly, pageSize = MODEL_PICKER_PAGE_SIZE }: { projectsOnly: boolean; pageSize?: number },
+): ModelParams {
   return {
-    q: q || null, page: index, pageSize: MODEL_PICKER_PAGE_SIZE,
-    ...(upload ? { includeClosedProjects: false, filters: [{ id: 'stage', op: 'isNotEmpty' }] } : {}),
+    q: q || null, page: index, pageSize,
+    ...(projectsOnly ? { includeClosedProjects: false, filters: [{ id: 'stage', op: 'isNotEmpty' }] } : {}),
   };
 }
 
-function StatusArea({ children }: { children: ReactNode }) {
-  return <div role="status" className="border-t border-border-subtle pt-2 t-caption text-text-secondary">{children}</div>;
+function isActiveProject(row: Model): row is ProjectModel {
+  return !!row.project && !isClosedProjectStage(row.project.stage);
 }
 
-function SummaryRow({ name, roundSeq, badge, additional }: { name: string; roundSeq?: number; badge: string; additional: number }) {
+function PreviewTable<Row>({ id, title, read, columns, getRowId, controls, empty }: {
+  id: string;
+  title: string;
+  read: BoardRead<Row>;
+  columns: PlatformColumn<Row>[];
+  getRowId: (row: Row) => string;
+  controls?: ReactNode;
+  empty: ReactNode;
+}) {
   const { tx, lang } = useI18n();
-  return <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-    <strong className="min-w-0 break-words">{name}</strong>
-    {roundSeq !== undefined && <span>{tx(text.round(formatNumber(roundSeq, lang)))}</span>}
-    <StatusBadge tone="neutral">{badge}</StatusBadge>
-    {additional > 0 && <span>{tx(text.more(formatNumber(additional, lang)))}</span>}
-  </div>;
+  const total = read.status === 'answered' && typeof read.total === 'number' ? read.total : undefined;
+  return <section aria-label={title} className="min-w-0 overflow-hidden elevation-panel bg-surface-card">
+    <div className="flex min-h-12 flex-wrap items-center justify-between gap-2 px-4 py-2">
+      <div className="flex items-baseline gap-3">
+        <h2 className="t-body font-semibold">{title}</h2>
+        {total !== undefined && <span role="status" className="t-caption text-text-secondary">{tx(text.count(formatNumber(total, lang)))}</span>}
+      </div>
+      {controls}
+    </div>
+    {read.status === 'unavailable' ? read.notice : read.status === 'answered' && !read.rows.length ? empty
+      : <PlatformDataTable title={title} ariaLabel={title} preferenceKey={id} compact hideTitle pageOwnedToolbar={PAGE_OWNED_TOOLBAR}
+          rows={read.status === 'answered' ? read.rows : []} rowsLoading={read.status === 'loading'}
+          columns={columns} getRowId={getRowId} pageSize={PREVIEW_LIMIT} />}
+  </section>;
 }
 
-export function BoardProjectStatus({ query }: { query: ModelsQuery }) {
-  const { tx } = useI18n();
-  const response = query.response;
-  const data = response?.outcome === 'ok' ? response.data : null;
-  const model = data?.rows.find(row => row.project && !isClosedProjectStage(row.project.stage));
-  let content: ReactNode;
-  if (query.status !== 'done') {
-    content = tx(text.statusLoading);
-  } else if (response?.outcome === 'empty' || data?.total === 0) {
-    content = <><p>{tx(text.noProjects)}</p><p>{tx(text.noProjectsNext)}</p></>;
-  } else if (model?.project && data) {
-    const { stage, latestRound } = model.project;
-    const validation = visibleRoundValidation(model);
-    const badge = [Object.hasOwn(STAGE_TEXT, stage) && tx(STAGE_TEXT[stage]),
-      validation && tx(validation)].filter(Boolean).join(' · ');
-    content = <SummaryRow name={model.name} roundSeq={latestRound?.seq} badge={badge} additional={data.total - 1} />;
-  } else {
-    content = tx(text.statusError);
-  }
-  return <StatusArea>{content}</StatusArea>;
+function useProjectColumns(canUpload: boolean): PlatformColumn<ProjectModel>[] {
+  const { tx, lang } = useI18n();
+  const { resolveLink } = usePlatform();
+  const projectLink = ({ projectId }: ProjectModel['project'], stage?: 'logs') => isUuid(projectId)
+    ? resolveLink(PROJECT_MENU, { params: { projectId }, page: stage ? { stage } : undefined, returnTo: true }) : undefined;
+  const roundLink = ({ projectId, latestRound }: ProjectModel['project'], view?: 'gate') =>
+    latestRound && isUuid(projectId) && isUuid(latestRound.id)
+      ? resolveLink(ROUND_MENU, { params: { projectId, roundId: latestRound.id }, page: view ? { view } : undefined, returnTo: true })
+      : undefined;
+  const stageLabel = (stage: string) => Object.hasOwn(STAGE_TEXT, stage) ? tx(STAGE_TEXT[stage]) : DASH;
+  const labelForRound = (project: ProjectModel['project']) => {
+    const round = project.latestRound;
+    if (!round) return tx(text.noRound);
+    const label = tx(text.round(formatNumber(round.seq, lang)));
+    if (round.status === 'open') return tx(text.roundOpen(label));
+    if (round.status === 'closed') return tx(text.roundClosed(label));
+    return label;
+  };
+
+  return [
+    { id: 'model', header: tx(text.model), size: 195, sortable: false, cell: row => {
+      const target = projectLink(row.project);
+      const code = row.name.trim() === row.code.trim() ? null : row.code;
+      return <span className="flex flex-wrap items-baseline gap-x-2">
+        {target?.allowed ? <PlatformLink className={LINK_CLASS} href={target.href}>{row.name}</PlatformLink> : row.name}
+        {code && <span className="t-caption text-text-secondary">{code}</span>}
+      </span>;
+    } },
+    { id: 'vendor', header: tx(text.vendor), size: 120, sortable: false, cell: row => row.vendorName },
+    { id: 'stage', header: tx(text.stage), size: 105, sortable: false, cell: row => stageLabel(row.project.stage) },
+    { id: 'round', header: tx(text.latestRound), size: 110, sortable: false, cell: row => labelForRound(row.project) },
+    { id: 'validation', header: tx(text.validation), size: 112, sortable: false, cell: row => {
+      const verdict = visibleRoundValidation(row);
+      const tone = row.validation === 'fail' ? 'danger' : row.validation === 'pass' ? 'success' : 'neutral';
+      if (verdict && row.validation !== 'none') return <StatusBadge tone={tone}>{tx(verdict)}</StatusBadge>;
+      if (!row.project.latestRound || verdict) return <StatusBadge tone="neutral">{tx(text.notRequested)}</StatusBadge>;
+      return DASH;
+    } },
+    { id: 'gate', header: 'Gate', size: 150, sortable: false, cell: row => {
+      if (!row.project.latestRound) return DASH;
+      const decision = row.gateDecision;
+      if (decision && Object.hasOwn(GATE_TEXT, decision)) return tx(GATE_TEXT[decision]);
+      if (row.validation !== 'fail' && row.validation !== 'incomplete') return DASH;
+      const gate = roundLink(row.project, 'gate');
+      if (gate?.allowed) return <PlatformLink className={LINK_CLASS} href={gate.href}>{tx(text.gate)}</PlatformLink>;
+      const results = roundLink(row.project);
+      return <span>{tx(text.gateUnavailable)}{results?.allowed && <>
+        {' '}<PlatformLink className={LINK_CLASS} href={results.href}>{tx(text.roundResults)}</PlatformLink>
+      </>}</span>;
+    } },
+    { id: 'work', header: tx(text.work), size: 182, sortable: false, cell: ({ project }) => {
+      const round = project.latestRound;
+      if (!canUpload || (round && round.status !== 'open' && round.status !== 'closed')) {
+        const detail = projectLink(project);
+        return detail?.allowed ? <PlatformLink className={LINK_CLASS} href={detail.href}>{tx(text.viewProject)}</PlatformLink> : DASH;
+      }
+      if (round?.status === 'open') {
+        const target = roundLink(project);
+        return target?.allowed ? <PlatformLink className={LINK_CLASS} href={target.href}>
+          {tx(text.viewRound(tx(text.round(formatNumber(round.seq, lang)))))}
+        </PlatformLink> : DASH;
+      }
+      const target = projectLink(project, 'logs');
+      return target?.allowed ? <PlatformLink className={LINK_CLASS} href={target.href}>
+        {tx(round ? text.nextLogs : text.firstLogs)}
+      </PlatformLink> : DASH;
+    } },
+  ];
 }
 
-export function BoardReviewStatus() {
-  const { tx } = useI18n();
-  const source = startBoardReviewSource();
-  return <StatusArea>{source ? <ReviewSummary source={source} /> : tx(text.statusError)}</StatusArea>;
+function useReviewColumns(source: StartBoardReviewSource | null): PlatformColumn<StartBoardReviewRow>[] {
+  const { tx, lang } = useI18n();
+  const { linkTo, resolveLink } = usePlatform();
+  const time = useTimeNotation();
+  return [
+    { id: 'item', header: tx(text.reviewItem), size: 330, sortable: false, cell: row => {
+      const item = shortId(row.itemId);
+      const kind = source?.reviewKindText(row.reviewKind);
+      const base = [item, kind && tx(kind)].filter(Boolean).join(' · ');
+      const checkIds = row.checkIds ?? []; // Older cached answers can predate the additive field.
+      const first = checkIds[0];
+      const suffix = checkIds.length > 1 ? tx(text.moreChecks(formatNumber(checkIds.length - 1, lang))) : '';
+      const label = first ? `${base} · ${tx(text.check(first))}${suffix}` : base;
+      const accessible = first ? `${base} · ${tx(text.check(checkIds.join(', ')))}` : base;
+      const linkOptions = {
+        params: { projectId: row.projectId, roundId: row.roundId },
+        page: { request: row.requestId, attempt: row.attemptId, vfItem: row.itemId },
+        returnTo: true,
+      };
+      const validTarget = [row.projectId, row.roundId, row.requestId, row.attemptId].every(isUuid) && isVfItemId(row.itemId);
+      return validTarget && resolveLink(ROUND_MENU, linkOptions).allowed
+        ? <PlatformLink className={LINK_CLASS} href={linkTo(ROUND_MENU, linkOptions)} title={accessible} aria-label={accessible}>{label}</PlatformLink>
+        : <span title={accessible} aria-label={accessible}>{label}</span>;
+    } },
+    { id: 'model', header: tx(text.modelSoftware), size: 150, sortable: false,
+      cell: row => [row.modelCode, row.softwareLabel].filter(Boolean).join(' · ') },
+    { id: 'round', header: tx(text.roundColumn), size: 78, sortable: false,
+      cell: row => tx(text.round(formatNumber(row.roundSeq, lang))) },
+    { id: 'reason', header: tx(text.waitingReason), size: 172, sortable: false, cell: row => {
+      const reason = source?.waitingText(row.waitingReason);
+      return reason ? <StatusBadge tone={row.waitingReason === 'binding_changed' ? 'warning' : 'neutral'}>{tx(reason)}</StatusBadge> : DASH;
+    } },
+    { id: 'since', header: tx(text.waitingSince), size: 145, sortable: false,
+      cell: row => <time dateTime={row.waitingSince} className="whitespace-nowrap tabular-nums">{time.list(row.waitingSince)}</time> },
+  ];
 }
 
-function ReviewSummary({ source }: { source: StartBoardReviewSource }) {
-  const { tx } = useI18n();
+function ReviewRead({ source, children }: {
+  source: StartBoardReviewSource;
+  children: (read: BoardRead<StartBoardReviewRow>) => ReactNode;
+}) {
   const list = useProtectedCursorList(source.endpoint, {
     stacks: ['queue'],
-    empty: { rows: [], total: 0 },
+    empty: { rows: [] },
     alsoInvalidatedBy: source.alsoInvalidatedBy,
-    params: () => ({ order: 'oldest', limit: 1 }),
+    params: () => ({ order: 'oldest', limit: PREVIEW_LIMIT }),
   });
-  const row = list.status === 'answered' ? list.data.rows[0] : undefined;
-  // The queue supplies a model code. Look up its name with the exact catalog ID.
-  const modelId = row && isUuid(row.modelId) ? row.modelId : null;
-  const modelQuery = useMenuQuery(models, {
-    page: 0, pageSize: 1, filters: [{ id: 'id', op: 'in', value: [modelId] }],
-  }, { enabled: modelId !== null });
-  const model = modelQuery.response?.outcome === 'ok' ? modelQuery.response.data?.rows.find(model => model.id === modelId) : undefined;
-  const waiting = row && source.waitingText(row.waitingReason);
-  if (list.status === 'loading' || list.status === 'idle' || (modelId && modelQuery.status !== 'done')) {
-    return tx(text.statusLoading);
+  if (list.status === 'loading' || list.status === 'idle') return children({ status: 'loading' });
+  if (list.status === 'answered' && !hasReportedEmptyCause(list.response)) {
+    return children({ status: 'answered', rows: list.data.rows.slice(0, PREVIEW_LIMIT), total: list.data.total,
+      confirmedEmpty: confirmsEmpty(list.response, list.data.total) });
   }
-  if (list.status === 'answered' && list.data.total === 0) {
-    return <><p>{tx(text.noReviews)}</p><p>{tx(text.noReviewsNext)}</p></>;
+  return children({
+    status: 'unavailable',
+    notice: <ReadNotice response={list.response} retry={list.retry} />,
+  });
+}
+
+function Empty({ title, body, action }: { title: Text; body?: Text; action?: ReactNode }) {
+  const { tx } = useI18n();
+  return <EmptyState title={tx(title)} body={body && tx(body)} action={action} size="sm" density="compact" />;
+}
+
+function hasReportedEmptyCause(response: ApiResponse<unknown>) {
+  return response.outcome === 'empty' && response.assessments.some(assessment => assessment.state === 'confirmed' && assessment.explainsEmpty);
+}
+
+function confirmsEmpty(response: ApiResponse<unknown>, total?: number) {
+  return total === 0 || (total === undefined && response.outcome === 'empty');
+}
+
+function RetryRead({ retry }: { retry: () => void }) {
+  const { tx } = useI18n();
+  return <Button type="button" variant="secondary" onClick={retry}>{tx(text.retry)}</Button>;
+}
+
+function ReadNotice({ response, retry }: { response: ApiResponse<unknown>; retry: () => void }) {
+  if (response.outcome === 'ok') return <Empty title={text.statusError} action={<RetryRead retry={retry} />} />;
+  return <OutcomeView response={response} onRetry={retry} compact>{() => null}</OutcomeView>;
+}
+
+export function BoardLists({ canRegister, canCreate }: { canRegister: boolean; canCreate: boolean }) {
+  const { tx } = useI18n();
+  const { can, resolveLink } = usePlatform();
+  const [draft, setDraft] = useState('');
+  const [q, setQuery] = useState('');
+  const ime = useImeEnterGuard();
+  const review = resolveLink(REVIEW_MENU);
+  const canReview = can(ITEM_DECIDE) && review.allowed;
+  const canUpload = can(ROUND_MANAGE);
+  const source = startBoardReviewSource();
+  const projectColumns = useProjectColumns(canUpload);
+  const reviewColumns = useReviewColumns(source);
+  const query = useMenuQuery(models, modelPickerParams({ q, index: 0 }, { projectsOnly: true, pageSize: PREVIEW_LIMIT }));
+  const moreProjects = resolveLink(MODEL_MENU, { page: q ? { q } : undefined, returnTo: true });
+  const viewAll = (target: typeof moreProjects, read: BoardRead<unknown>) => target.allowed && <Button asChild size="toolbar" variant="link">
+    <PlatformLink href={target.href}>{tx(read.status === 'answered' && read.total === undefined ? text.viewMore : text.viewAll)}</PlatformLink>
+  </Button>;
+  const response = query.status === 'done' ? query.response : null;
+  let projects: BoardRead<ProjectModel> = { status: 'loading' };
+  if (response?.outcome === 'ok' && response.data) {
+    projects = { status: 'answered', rows: response.data.rows.filter(isActiveProject).slice(0, PREVIEW_LIMIT), total: response.data.total,
+      confirmedEmpty: confirmsEmpty(response, response.data.total) };
+  } else if (response?.outcome === 'empty' && !hasReportedEmptyCause(response)) {
+    projects = { status: 'answered', rows: [], total: response.data?.total, confirmedEmpty: confirmsEmpty(response, response.data?.total) };
+  } else if (response) {
+    projects = {
+      status: 'unavailable',
+      notice: <ReadNotice response={response} retry={query.refetch} />,
+    };
   }
-  if (list.status === 'answered' && row && model && waiting) {
-    return <SummaryRow name={model.name} roundSeq={row.roundSeq} badge={tx(waiting)} additional={list.data.total - 1} />;
-  }
-  return tx(text.statusError);
+
+  const registrationBody = canRegister ? text.noProjectsNext : undefined;
+  const search = <form role="search" className="flex items-center gap-2"
+    onKeyDown={ime.onKeyDown} onCompositionStart={ime.onCompositionStart} onCompositionEnd={ime.onCompositionEnd}
+    onSubmit={event => { event.preventDefault(); setQuery(draft.trim()); }}>
+    <Input type="search" inputSize="toolbar" value={draft} maxLength={MODEL_SEARCH_MAX_LENGTH}
+      aria-label={tx(text.boardSearch)} placeholder={tx(text.boardSearch)} onChange={event => setDraft(event.target.value)} />
+  </form>;
+  const clearSearch = <Button type="button" size="toolbar" variant="secondary" onClick={() => {
+    setDraft('');
+    setQuery('');
+  }}>{tx(text.clearSearch)}</Button>;
+  const allRestricted = !canRegister && !canUpload && !canReview;
+  const projectTitle = tx(allRestricted ? text.readableProjects : text.projects);
+  const renderLists = (reviews?: BoardRead<StartBoardReviewRow>) => {
+    const combined = !q && projects.status === 'answered' && projects.confirmedEmpty
+      && reviews?.status === 'answered' && reviews.confirmedEmpty;
+    return <div className="grid min-w-0 gap-3">
+      {allRestricted ? <Callout tone="blue" size="compact">{tx(text.readOnly)}</Callout>
+        : (!canRegister || !canCreate || !canUpload || !canReview) && <div className="grid text-text-secondary t-caption">
+          {!canRegister && <p>{tx(projectText.projectPermission)}</p>}
+          {canRegister && !canCreate && <p>{tx(text.catalogDenied)}</p>}
+          {!canUpload && <p>{tx(projectText.roundPermission)}</p>}
+          {!canReview && <p>{tx(text.reviewDenied)}</p>}
+        </div>}
+      {combined ? <div className="elevation-panel bg-surface-card"><Empty title={text.combinedEmpty} /></div> : <>
+        <PreviewTable id="log-start-board:projects" title={projectTitle} read={projects} columns={projectColumns} getRowId={row => row.id}
+          controls={<div className="flex flex-wrap items-center gap-2">{search}{!allRestricted && viewAll(moreProjects, projects)}</div>}
+          empty={projects.status === 'answered' && projects.total !== undefined && projects.total > 0
+            ? <Empty title={text.statusError} action={<RetryRead retry={query.refetch} />} />
+            : q ? <Empty title={text.noSearchMatch} body={canCreate ? text.noSearchNext : undefined} action={clearSearch} />
+              : <Empty title={text.noProjects} body={registrationBody} />} />
+        {reviews && <PreviewTable id="log-start-board:review" title={tx(text.reviews)} read={reviews} columns={reviewColumns}
+          getRowId={row => JSON.stringify([row.requestId, row.itemId])} controls={viewAll(review, reviews)} empty={<Empty title={text.noReviews} />} />}
+      </>}
+    </div>;
+  };
+
+  if (!canReview) return renderLists();
+  if (!source) return renderLists({ status: 'unavailable', notice: <Empty title={text.statusError} /> });
+  return <ReviewRead source={source}>{renderLists}</ReviewRead>;
 }

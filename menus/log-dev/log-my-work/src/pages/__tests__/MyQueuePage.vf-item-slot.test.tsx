@@ -29,7 +29,7 @@ function makeRow(itemId: string): VfMyQueueRow {
     requestId: REQUEST_1, projectId: PROJECT_1, roundId: ROUND_1, attemptId: ATTEMPT_1,
     modelId: '14470000-0000-4000-8000-000000000001', modelCode: 'ETCH-300',
     softwareId: '14470000-0000-4000-8000-000000000031', softwareLabel: '3.2.1', roundSeq: 3,
-    itemId, itemKind: 'single', reviewKind: 'defect_candidate', reviewState: 'decidable',
+    itemId, itemKind: 'single', checkIds: ['sample-check'], reviewKind: 'defect_candidate', reviewState: 'decidable',
     waitingSince: '2026-12-01T00:05:00Z', waitingReason: 'undecided', roundPendingCount: 3,
     validationIssueId: null, issueLink: 'none',
   };

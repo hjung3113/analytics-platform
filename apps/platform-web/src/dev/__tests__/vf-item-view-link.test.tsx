@@ -373,7 +373,7 @@ it('opens the linked human-reported item in the Round with the queue as its retu
   const params = new URLSearchParams(window.location.search);
   expect(Object.fromEntries(params)).toMatchObject({ request: REQUEST, attempt: ATTEMPT, issue: ISSUE });
   expect(params.has('vfItem')).toBe(false);
-  const back = screen.getByRole<HTMLAnchorElement>('link', { name: /Back to My log validation queue/i });
+  const back = screen.getByRole<HTMLAnchorElement>('link', { name: /Back to Review queue/i });
   expect(back.href).toBe(new URL(params.get('returnTo')!, window.location.origin).href);
   expect(registry.matchRoute(new URL(back.href).pathname)?.menu.id).toBe('log-my-queue');
 }, 30_000);

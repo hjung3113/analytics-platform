@@ -60,6 +60,7 @@ function makeRow(overrides: Partial<VfMyQueueRow> = {}): VfMyQueueRow {
     roundSeq: 3,
     itemId: 'VF-002',
     itemKind: 'single',
+    checkIds: ['sample-check'],
     reviewKind: 'defect_candidate',
     reviewState: 'decidable',
     waitingSince: '2026-12-01T00:05:00Z',
@@ -238,8 +239,8 @@ describe('MyQueuePage', () => {
     createHarness(() => ok(makeResponse({ rows: [makeRow({ itemId: 'VF-002' })], total: 1 })));
 
     await waitFor(() => expect(document.body.textContent).toContain('VF-002'));
-    expect(document.querySelector('h1')?.textContent).toBe('My log validation queue');
-    expect(document.querySelector('[role="group"][aria-label]')?.getAttribute('aria-label')).toBe('My log validation queue');
+    expect(document.querySelector('h1')?.textContent).toBe('Review queue');
+    expect(document.querySelector('[role="group"][aria-label]')?.getAttribute('aria-label')).toBe('Review queue');
   });
 
   it.each([
@@ -251,7 +252,7 @@ describe('MyQueuePage', () => {
         expect(document.querySelector('a[aria-label="Open log validation item VF-002"]')).not.toBeNull();
         expect(document.querySelector('a[aria-label="Open log validation item VF-004"]')).not.toBeNull();
         expect(document.querySelector('[role="combobox"][aria-label="Sort"]')).not.toBeNull();
-        expect(document.querySelector('[role="group"][aria-label="My log validation queue"]')).not.toBeNull();
+        expect(document.querySelector('[role="group"][aria-label="Review queue"]')).not.toBeNull();
       },
     ],
     [
@@ -259,7 +260,7 @@ describe('MyQueuePage', () => {
       ok(makeResponse({ rows: [], total: 0 })),
       'No log validation items to decide.',
       () => {
-        expect(document.querySelector('h1')?.textContent).toBe('My log validation queue');
+        expect(document.querySelector('h1')?.textContent).toBe('Review queue');
       },
     ],
     [
@@ -267,7 +268,7 @@ describe('MyQueuePage', () => {
       forbidden,
       'Decide log validation items',
       () => {
-        expect(document.querySelector('h1')?.textContent).toBe('My log validation queue');
+        expect(document.querySelector('h1')?.textContent).toBe('Review queue');
         expect(document.body.textContent).toContain('You do not have permission to decide log validation items.');
       },
     ],
@@ -313,7 +314,7 @@ describe('MyQueuePage', () => {
 
     await waitFor(() => expect(document.body.textContent).toContain('VF-002'));
     const text = document.body.textContent ?? '';
-    expect(text).toContain('내 로그 검증 대기');
+    expect(text).toContain('검수 대기');
     expect(text).toContain('ETCH-300');
     expect(text).toContain('Round 3');
     expect(text).toContain('3건');
