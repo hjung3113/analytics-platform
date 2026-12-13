@@ -855,3 +855,38 @@ describe('presentation Escape and portal ownership', () => {
     expect(document.activeElement?.closest('[inert], [hidden]')).toBeNull();
   });
 });
+
+// A pane's Context may be copied only after its Scope check answers; until then the menu must say so instead of taking the click.
+describe('actions before the source pane is verified', () => {
+  const held = () => {
+    const waiting: (() => void)[] = [];
+    const validateScope: PlatformAdapter['validateScope'] = scopeId => scopeId === 'HELD'
+      ? new Promise(resolve => { waiting.push(() => resolve({ status: 'valid', grantedRooms: [] })); })
+      : Promise.resolve({ status: 'valid', grantedRooms: [] });
+    return { validateScope, release: () => act(async () => { for (const answer of waiting.splice(0)) answer(); }) };
+  };
+  const source = pane(`?scopeId=HELD&${w1}`);
+  const reason = '이 칸의 조건이 확인되지 않았습니다';
+
+  it.each([
+    { name: /이 조건을 시트의 모든 칸에 적용/, second: pane(`?${w2}`), done: /적용했습니다/ },
+    { name: /복제/, second: null, done: /복제했습니다/ },
+  ])('keeps $name off with its reason, then runs it', async ({ name, second, done }) => {
+    const { validateScope, release } = held();
+    seed(boardOf([sheet('a', { layout: '1x2', panes: [source, second] })]));
+    mount(undefined, undefined, { validateScope });
+    await settle();
+    await openActions(1);
+    const blocked = await item(name);
+    expect(blocked).toHaveAttribute('data-disabled');
+    expect(blocked).toHaveAccessibleDescription(reason);
+    await release();
+    await settle();
+    const ready = await item(name);
+    expect(ready).not.toHaveAttribute('data-disabled');
+    fireEvent.click(ready);
+    await settle();
+    expect(ctx(stored().sheets[0].panes[1]!.query).global.scopeId).toBe('HELD');
+    expect(document.body.textContent).toMatch(done);
+  });
+});
