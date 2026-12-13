@@ -1,3 +1,5 @@
+import type { Text } from '@ap/contracts';
+
 /** Labels for menu-owned diagnostic URL state and the screens' names. */
 export const lifecycleMessages = {
   startBoard: { ko: '개발 작업', en: 'Development work' },
@@ -210,6 +212,8 @@ export const fileMessages = {
   listFailed: { ko: '첨부 목록을 불러오지 못했습니다.', en: 'Could not load attachments.' },
 } as const;
 
+const permissionListEn = new Intl.ListFormat('en', { type: 'disjunction' });
+
 export const startBoardText = {
   existingModel: { ko: '기존 모델로 시작', en: 'Start with an existing model' },
   newModel: { ko: '새 모델 등록', en: 'Register a new model' },
@@ -220,7 +224,14 @@ export const startBoardText = {
   projects: { ko: '진행 중인 개발 건', en: 'Development projects in progress' },
   readableProjects: { ko: '조회 가능한 개발 건', en: 'Development projects you can view' },
   reviews: { ko: '검수 대기', en: 'Review queue' },
-  reviewDenied: { ko: '로그 검증 항목 결정 권한이 없습니다.', en: 'You do not have permission to decide log validation items.' },
+  projectManagement: { ko: '개발 건 관리', en: 'manage development projects' },
+  catalogRegistration: { ko: '카탈로그 모델 추가', en: 'add models to the catalog' },
+  roundManagement: { ko: '차수 관리', en: 'manage Rounds' },
+  reviewDecision: { ko: '로그 검증 항목 결정', en: 'decide log validation items' },
+  missingPermissions: (permissions: readonly Text[]) => ({
+    ko: `${permissions.map(permission => permission.ko).join(', ')} 권한이 없습니다.`,
+    en: `You do not have permission to ${permissionListEn.format(permissions.map(permission => permission.en))}.`,
+  }),
   readOnly: { ko: '개발 건 등록·로그 업로드·검수 권한이 없습니다. 모델 목록에서 조회할 수 있습니다.', en: 'You do not have permission to start projects, upload logs, or review items. You can browse the model list.' },
   model: { ko: '모델', en: 'Model' },
   vendor: { ko: '설비사', en: 'Vendor' },
@@ -237,6 +248,7 @@ export const startBoardText = {
   check: (id: string) => ({ ko: `검사 ${id}`, en: `Check ${id}` }),
   moreChecks: (count: string) => ({ ko: ` 외 ${count}`, en: ` +${count} more` }),
   count: (count: string) => ({ ko: `${count}건`, en: `Total: ${count}` }),
+  previewCount: (shown: string, total: string) => ({ ko: `${total}건 중 ${shown}건`, en: `${shown} of ${total}` }),
   noRound: { ko: '차수 없음', en: 'No round' },
   roundOpen: (round: string) => ({ ko: `${round} 열림`, en: `${round} open` }),
   roundClosed: (round: string) => ({ ko: `${round} 종료`, en: `${round} closed` }),

@@ -53,8 +53,8 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); setStartBoardReviewSource(null); });
 
-function mount({ upload = true, review = true, register = false, manage = true, lang = 'ko', gate = false, restrictRound = false, respond }: {
-  upload?: boolean; review?: boolean; register?: boolean; manage?: boolean;
+function mount({ upload = true, review = true, register = false, manage = true, catalog = manage, lang = 'ko', gate = false, restrictRound = false, respond }: {
+  upload?: boolean; review?: boolean; register?: boolean; manage?: boolean; catalog?: boolean;
   lang?: 'ko' | 'en';
   gate?: boolean; restrictRound?: boolean;
   respond: (query: MenuQuery) => ApiResponse<never> | Promise<ApiResponse<never>>;
@@ -75,7 +75,7 @@ function mount({ upload = true, review = true, register = false, manage = true, 
       : { ko: '결정 필요', en: 'Decision needed' },
   });
   const menuQuery = vi.fn(async (query: MenuQuery) => respond(query));
-  const session = testSession(['platform:view', ...(manage ? [PROJECT_MANAGE, catalogManage] : []), ...(upload ? [ROUND_MANAGE] : []),
+  const session = testSession(['platform:view', ...(manage ? [PROJECT_MANAGE] : []), ...(catalog ? [catalogManage] : []), ...(upload ? [ROUND_MANAGE] : []),
     ...(review ? [ITEM_DECIDE] : []), ...(gate ? [GATE_DECIDE] : [])]);
   const adapter = testAdapter({
     session: () => session,
@@ -102,10 +102,11 @@ it('shows header starts, bounded lists, server totals, and review evidence witho
   expect(screen.getByRole('heading', { name: '개발 작업' })).toBeVisible();
   expect(screen.getByRole('link', { name: '기존 모델로 시작' })).toBeVisible();
   expect(screen.getByRole('link', { name: '새 모델 등록' })).toBeVisible();
-  await screen.findByText('16건');
+  await screen.findByText('16건 중 4건');
+  expect(screen.queryByText(/권한이 없습니다\./)).toBeNull();
   const projects = screen.getByRole('table', { name: projectTitle });
   expect(within(projects).getAllByRole('row')).toHaveLength(5);
-  expect(await screen.findByText('12건')).toBeVisible();
+  expect(await screen.findByText('12건 중 2건')).toBeVisible();
   expect(screen.getAllByRole('link', { name: '2차 보기' })[0]).toHaveAttribute('href', expect.stringContaining(roundId));
 
   const reviewLink = screen.getByRole('link', { name: /VF-001 · 결함 후보 · 검사 check-a, check-b, check-c/ });
@@ -164,12 +165,35 @@ function mountPendingLists() {
 const listRegion = (name: string) => within(screen.getByRole('heading', { name }).closest('section')!);
 const expectLoading = (region: ReturnType<typeof within>) => expect(region.getByRole('table')).toHaveAttribute('aria-busy', 'true');
 
+it('counts only rendered projects and keeps the English total when all review rows are shown', async () => {
+  mount({ lang: 'en', respond: request => request.endpoint === 'logLifecycle.vfMyQueue'
+    ? answer({ rows: [queueRow], total: 1 })
+    : answer({ rows: [model, { ...model, project: { ...model.project!, stage: 'completed' } }], total: 2 }) });
+  const projects = listRegion('Development projects in progress');
+  expect(await projects.findByText('1 of 2')).toBeVisible();
+  expect(projects.getAllByRole('row')).toHaveLength(2);
+  expect(await listRegion('Review queue').findByText('Total: 1')).toBeVisible();
+});
+
+it.each([
+  { lang: 'ko', manage: false, upload: false, review: true, notice: '개발 건 관리, 차수 관리 권한이 없습니다.' },
+  { lang: 'en', manage: true, upload: true, review: false, notice: 'You do not have permission to add models to the catalog or decide log validation items.' },
+] as const)('lists missing permissions in one blue callout in $lang', async ({ lang, manage, upload, review, notice }) => {
+  mount({ lang, manage, upload, review, catalog: false, respond: request => request.endpoint === 'logLifecycle.vfMyQueue'
+    ? answer({ rows: [queueRow], total: 1 }) : answer({ rows: [model], total: 1 }) });
+  const callout = (await screen.findByText(notice)).closest('[data-tone]');
+  expect(callout).toHaveAttribute('data-tone', 'blue');
+  expect(callout?.textContent).toBe(notice);
+});
+
 it('shows both lists loading and combines the empty state only after both reads confirm zero', async () => {
   const { projects, reviews } = mountPendingLists();
   const projectRegion = listRegion(projectTitle);
   const reviewRegion = listRegion(reviewTitle);
   expectLoading(projectRegion);
   expectLoading(reviewRegion);
+  expect(projectRegion.queryByRole('status')).toBeNull();
+  expect(reviewRegion.queryByRole('status')).toBeNull();
   expect(screen.queryByText(combinedEmpty)).toBeNull();
   await act(async () => projects.resolve(answer({ rows: [], total: 0 })));
   expect(await projectRegion.findByText('진행 중인 개발 건이 없습니다.')).toBeVisible();
@@ -245,6 +269,10 @@ it('keeps readable projects while withholding protected review and upload action
   expect(screen.getByRole('link', { name: '상세 보기' })).toBeVisible();
   expect(screen.getByRole('table', { name: '조회 가능한 개발 건' })).toBeVisible();
   expect(screen.getByRole('link', { name: '모델 목록 보기' })).toBeVisible();
+  expect(listRegion('조회 가능한 개발 건').getByRole('link', { name: '전체 보기' }))
+    .toHaveAttribute('href', expect.stringContaining('/log-models'));
+  expect(screen.getByText('개발 건 등록·로그 업로드·검수 권한이 없습니다. 모델 목록에서 조회할 수 있습니다.').closest('[data-tone]'))
+    .toHaveAttribute('data-tone', 'blue');
   expect(screen.queryByRole('link', { name: '새 모델 등록' })).toBeNull();
   expect(screen.queryByText(combinedEmpty)).toBeNull();
 });

@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from 'react';
 import { OutcomeView, PlatformDataTable, type PlatformColumn } from '@ap/components';
 import { formatNumber, isUuid, shortId, type ApiResponse, type EndpointSpec } from '@ap/contracts';
-import { GATE_TEXT, isClosedProjectStage, MODEL_SEARCH_MAX_LENGTH, projectText, STAGE_TEXT, STATE_TEXT, type Model } from '@ap/feature-screens/operator-screens/log-lifecycle';
+import { GATE_TEXT, isClosedProjectStage, MODEL_SEARCH_MAX_LENGTH, STAGE_TEXT, STATE_TEXT, type Model } from '@ap/feature-screens/operator-screens/log-lifecycle';
 import { PlatformLink, useI18n, useMenuQuery, usePlatform, useProtectedCursorList, useTimeNotation, type Text } from '@ap/kernel';
 import { Button, Callout, EmptyState, Input, StatusBadge, useImeEnterGuard } from '@ap/ui';
 import { GATE_DECIDE, ITEM_DECIDE, ROUND_MANAGE, endpointNamed, isVfItemId } from '../endpoints';
@@ -55,12 +55,18 @@ function PreviewTable<Row>({ id, title, read, columns, getRowId, controls, empty
   empty: ReactNode;
 }) {
   const { tx, lang } = useI18n();
-  const total = read.status === 'answered' && typeof read.total === 'number' ? read.total : undefined;
+  let count: Text | undefined;
+  if (read.status === 'answered' && typeof read.total === 'number') {
+    const total = formatNumber(read.total, lang);
+    count = read.total > read.rows.length
+      ? text.previewCount(formatNumber(read.rows.length, lang), total)
+      : text.count(total);
+  }
   return <section aria-label={title} className="min-w-0 overflow-hidden elevation-panel bg-surface-card">
     <div className="flex min-h-12 flex-wrap items-center justify-between gap-2 px-4 py-2">
       <div className="flex items-baseline gap-3">
         <h2 className="t-body font-semibold">{title}</h2>
-        {total !== undefined && <span role="status" className="t-caption text-text-secondary">{tx(text.count(formatNumber(total, lang)))}</span>}
+        {count && <span role="status" className="t-caption text-text-secondary">{tx(count)}</span>}
       </div>
       {controls}
     </div>
@@ -265,21 +271,21 @@ export function BoardLists({ canRegister, canCreate }: { canRegister: boolean; c
     setQuery('');
   }}>{tx(text.clearSearch)}</Button>;
   const allRestricted = !canRegister && !canUpload && !canReview;
+  const missing: Text[] = [];
+  if (!canRegister) missing.push(text.projectManagement);
+  if (canRegister && !canCreate) missing.push(text.catalogRegistration);
+  if (!canUpload) missing.push(text.roundManagement);
+  if (!canReview) missing.push(text.reviewDecision);
+  const permissionNotice = allRestricted ? text.readOnly : missing.length ? text.missingPermissions(missing) : undefined;
   const projectTitle = tx(allRestricted ? text.readableProjects : text.projects);
   const renderLists = (reviews?: BoardRead<StartBoardReviewRow>) => {
     const combined = !q && projects.status === 'answered' && projects.confirmedEmpty
       && reviews?.status === 'answered' && reviews.confirmedEmpty;
     return <div className="grid min-w-0 gap-3">
-      {allRestricted ? <Callout tone="blue" size="compact">{tx(text.readOnly)}</Callout>
-        : (!canRegister || !canCreate || !canUpload || !canReview) && <div className="grid text-text-secondary t-caption">
-          {!canRegister && <p>{tx(projectText.projectPermission)}</p>}
-          {canRegister && !canCreate && <p>{tx(text.catalogDenied)}</p>}
-          {!canUpload && <p>{tx(projectText.roundPermission)}</p>}
-          {!canReview && <p>{tx(text.reviewDenied)}</p>}
-        </div>}
+      {permissionNotice && <Callout tone="blue" size="compact">{tx(permissionNotice)}</Callout>}
       {combined ? <div className="elevation-panel bg-surface-card"><Empty title={text.combinedEmpty} /></div> : <>
         <PreviewTable id="log-start-board:projects" title={projectTitle} read={projects} columns={projectColumns} getRowId={row => row.id}
-          controls={<div className="flex flex-wrap items-center gap-2">{search}{!allRestricted && viewAll(moreProjects, projects)}</div>}
+          controls={<div className="flex flex-wrap items-center gap-2">{search}{viewAll(moreProjects, projects)}</div>}
           empty={projects.status === 'answered' && projects.total !== undefined && projects.total > 0
             ? <Empty title={text.statusError} action={<RetryRead retry={query.refetch} />} />
             : q ? <Empty title={text.noSearchMatch} body={canCreate ? text.noSearchNext : undefined} action={clearSearch} />

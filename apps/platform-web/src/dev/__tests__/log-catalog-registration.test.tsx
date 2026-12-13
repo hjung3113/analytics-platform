@@ -271,7 +271,8 @@ it.each([
   if (create) expect(screen.getByRole('link', { name: '새 모델 등록' })).toBeVisible();
   else {
     expect(screen.queryByRole('link', { name: '새 모델 등록' })).toBeNull();
-    expect(screen.getByText(existing ? /카탈로그에 모델을 추가할 권한이 없습니다/ : /개발 건 등록·로그 업로드·검수 권한이 없습니다/)).toBeVisible();
+    expect(screen.getByText(existing ? '카탈로그 모델 추가, 차수 관리, 로그 검증 항목 결정 권한이 없습니다.'
+      : /개발 건 등록·로그 업로드·검수 권한이 없습니다/)).toBeVisible();
   }
 });
 
