@@ -127,6 +127,20 @@ export const MOCK_WRITE_SAMPLES: readonly Readonly<Record<string, () => Record<s
  * so the console audit log and each destination's history tab read one store. The conformance test reads this list too.
  */
 export const MOCK_AUDIT_EVENTS: readonly AuditEvent[] = [
+  {
+    id: 'audit:managed-system:settings',
+    at: '2026-12-13T02:40:00.000Z',
+    actor: 'mock-audit-admin',
+    actorLabel: '김민서',
+    action: 'update',
+    source: 'user',
+    target: { type: 'managed_system', id: '11110000-0000-4000-8000-000000000011', scopeId: null, label: '생산성 관리 시스템' },
+    changes: {
+      default_owner_actor_id: ['김도윤 · doyun.kim', '김도윤 · dykim'],
+      default_reviewer_team_id: [null, '품질분석팀'],
+      voc_create_mode: ['open', 'restricted'],
+    },
+  },
   ...metricsAuditEvents,
   {
     id: 'access-review:request:1',
@@ -155,6 +169,17 @@ export const MOCK_AUDIT_EVENTS: readonly AuditEvent[] = [
  */
 export const MOCK_DIRECTORY: readonly DirectoryPerson[] = [...MOCK_PEOPLE, ...logModelsPeople, ...logKnowledgePeople];
 
+/** Match the console release policy while keeping the mock values for destination histories. */
+function consoleAuditEvent(event: AuditEvent): AuditEvent {
+  if (!event.changes) return event;
+  const { action, target: { type } } = event;
+  const releasesSettings = action === 'update' && (type === 'workspace' || type === 'managed_system' || type === 'analytics_area');
+  const releasesScopes = type === 'api_token' && (action === 'create' || action === 'retire');
+  if (releasesSettings || releasesScopes) return event;
+  const { changes: _changes, ...summary } = event;
+  return summary;
+}
+
 /**
  * Mock assembly (#153, ADR-0009): what `#platform-assembly` resolves to in `vite` dev and `--mode mock` builds.
  * Menu mocks are registered in MOCK_ENDPOINTS by `pnpm gen:menu`; a production build never reaches this file.
@@ -179,7 +204,11 @@ export const createAssembly: CreateAssembly = ({ registry }) => {
   // `via`/`fromMenuId` (#605). `NODE_ENV` is `development` only on the dev server (vitest and `--mode mock` builds differ), so never in a `--mode mock` build and never in a production graph.
   if (process.env.NODE_ENV === 'development') (window as unknown as { __apUsageEvents?: () => unknown }).__apUsageEvents = () => storedUsage().map(row => ({ ...row }));
   return {
-    adapter: { ...adapter, menuQuery(request, signal) {
+    adapter: { ...adapter, async auditTrail(query, signal) {
+      const response = await adapter.auditTrail(query, signal);
+      if (!response.data) return response;
+      return { ...response, data: { ...response.data, items: response.data.items.map(consoleAuditEvent) } };
+    }, menuQuery(request, signal) {
       // Mock analysis is in-process, so browser Network cannot count it. Endpoint-only marks give
       // the committed harness an observable request seam without copying any Context/filter values.
       performance.mark('platform:mock-menu-query', { detail: { endpoint: request.endpoint } });

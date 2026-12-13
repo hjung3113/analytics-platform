@@ -43,15 +43,15 @@ test.describe('Mono table typography (#2726)', () => {
 
 test.describe('관리 레이아웃 필터 줄 — 레일 없음 (06 §12.6, ADR-0105)', () => {
   for (const [lang, headers] of [
-    ['ko', [['targetType', '대상 유형']]],
+    ['ko', [['action', '작업'], ['targetType', '대상 유형'], ['changes', '변경 필드'], ['original', '원본']]],
     ['en', [['action', 'Action'], ['source', 'Source'], ['targetType', 'Target type'],
-      ['changes', 'Changed fields'], ['original', 'Source values']]],
+      ['changes', 'Changed fields'], ['original', 'Raw']]],
   ] as const) {
     test(`1440 audit filter headers show their full labels (${lang})`, async ({ page }) => {
       await signInAs(page, 'admin');
       await page.addInitScript(language => localStorage.setItem('platform:lang', language), lang);
       await page.goto('/operations/admin-audit?v=1');
-      const table = page.getByRole('table');
+      const table = page.getByRole('grid', { name: /변경 감사 목록|Audit trail list/i });
       await expect(table).toBeVisible();
       await page.evaluate(async () => { await document.fonts.ready; });
       for (const [id, label] of headers) {
@@ -67,7 +67,7 @@ test.describe('관리 레이아웃 필터 줄 — 레일 없음 (06 §12.6, ADR-
     await signInAs(page, 'admin');
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.goto('/operations/admin-audit?v=1');
-    const times = page.getByRole('table').locator('[role="row"][data-row-id] time');
+    const times = page.getByRole('grid', { name: /변경 감사 목록|Audit trail list/i }).locator('[role="row"][data-row-id] time');
     await expect(times.first()).toBeVisible();
     await page.evaluate(async () => { await document.fonts.ready; });
     const overflow = await times.evaluateAll(nodes => nodes.map(node => {
@@ -87,20 +87,33 @@ test.describe('관리 레이아웃 필터 줄 — 레일 없음 (06 §12.6, ADR-
     await expect(page.getByRole('option', { name: /변경 감사/ })).toBeVisible();
   });
 
-  test('1440 English audit shows Source values beside pinned Actions at the initial scroll position', async ({ page }) => {
-    await signInAs(page, 'admin');
-    await page.addInitScript(() => localStorage.setItem('platform:lang', 'en'));
-    await page.goto('/operations/admin-audit?v=1');
-    const table = page.getByRole('table');
-    const source = table.getByRole('columnheader', { name: 'Source values', exact: true });
-    const actions = table.getByRole('columnheader', { name: 'Actions', exact: true });
-    await expect(source).toBeVisible();
-    expect(await table.evaluate(node => node.parentElement?.scrollLeft)).toBe(0);
-    expect(await actions.evaluate(node => getComputedStyle(node).position)).toBe('sticky');
-    const sourceBox = (await source.boundingBox())!;
-    const actionBox = (await actions.boundingBox())!;
-    expect(sourceBox.x + sourceBox.width).toBeLessThanOrEqual(actionBox.x);
-  });
+  for (const [lang, originalName, viewName, actionsName] of [['ko', '원본', '원본', '동작'], ['en', 'Raw', 'View raw values', 'Actions']] as const) {
+    test(`1440 audit keeps its column order with every column before the reason beside pinned Actions (${lang})`, async ({ page }) => {
+      await signInAs(page, 'admin');
+      await page.addInitScript(language => localStorage.setItem('platform:lang', language), lang);
+      await page.goto('/operations/admin-audit?v=1');
+      const table = page.getByRole('grid', { name: /변경 감사 목록|Audit trail list/i });
+      const original = table.getByRole('columnheader', { name: originalName, exact: true });
+      const actions = table.getByRole('columnheader', { name: actionsName, exact: true });
+      await expect(original).toBeVisible();
+      // The vertical scrollbar of the loaded rows narrows the scrollport, so measure after they are there.
+      await expect(table.locator('[role="row"][data-row-id]').first()).toBeVisible();
+      expect(await table.getByRole('columnheader').evaluateAll(nodes => nodes.map(node => node.getAttribute('data-column'))))
+        .toEqual(['at', 'actor', 'action', 'source', 'targetType', 'targetId', 'changes', 'original', 'reason', '_action']);
+      expect(await table.evaluate(node => node.parentElement?.scrollLeft)).toBe(0);
+      expect(await actions.evaluate(node => getComputedStyle(node).position)).toBe('sticky');
+      await expect(table.getByRole('button', { name: viewName, exact: true }).first()).toBeVisible();
+      // 1425 is what is left of 1440 beside a classic vertical scrollbar.
+      for (const width of [1440, 1425]) {
+        await page.setViewportSize({ width, height: 900 });
+        await expect(async () => {
+          const originalBox = (await original.boundingBox())!;
+          const actionBox = (await actions.boundingBox())!;
+          expect(originalBox.x + originalBox.width, `원본 column at ${width}`).toBeLessThanOrEqual(actionBox.x);
+        }).toPass();
+      }
+    });
+  }
 
   // #1217 (node e2): 변경 감사 and 권한/역할 had the management filter rail; their conditions are the table's filter line now. This describe checks the
   // management layout without a rail: no rail or `필터` button, the filter line above the first row, pinned fields, the hidden `filter` key.
@@ -153,7 +166,7 @@ test.describe('관리 레이아웃 필터 줄 — 레일 없음 (06 §12.6, ADR-
   test('감사 대상 유형 필터는 알 수 없는 형식 유효 값을 유지하고 잘못된 값은 전체 조회로 넓히지 않는다 (#1091)', async ({ page }) => {
     await signInAs(page, 'admin');
     await page.setViewportSize({ width: 1440, height: 900 });
-    const table = page.getByLabel('스크롤 가능한 행 영역', { exact: true }).getByRole('table');
+    const table = page.getByLabel('스크롤 가능한 행 영역', { exact: true }).getByRole('grid', { name: /변경 감사 목록|Audit trail list/i });
     const empty = page.getByText('조건에 맞는 결과가 없습니다');
     // Positive control: the unfiltered query has rows, so an empty result below is caused by the type filter.
     await page.goto('/operations/admin-audit');
@@ -780,7 +793,7 @@ test.describe('표 높이·고정 동작 열 (06 §15, ADR-0037)', () => {
     await signInAs(page, 'admin');
     await page.goto('/operations/admin-audit?v=1');
     const rows = page.getByLabel('스크롤 가능한 행 영역', { exact: true });
-    const table = rows.getByRole('table');
+    const table = rows.getByRole('grid', { name: /변경 감사 목록|Audit trail list/i });
     const detail = table.getByRole('row').filter({ has: page.getByRole('link', { name: /상세$/ }) }).first().getByRole('link', { name: /상세$/ });
     await expect(detail).toBeVisible();
     await expect(table.getByRole('checkbox')).toHaveCount(0);

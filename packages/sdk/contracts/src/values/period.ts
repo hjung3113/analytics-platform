@@ -52,10 +52,26 @@ export function periodFromDates({ start, end }: { start: string; end: string }):
   return isWallClock(to) ? { from, to } : null;
 }
 
-/** Calendar ranges come from the server anchor's date and use half-open midnight boundaries. */
-export function calendarPeriod(anchor: string | null, preset: 'today' | 'yesterday' | 'last7Days'): { from: string; to: string } | null {
+export type CalendarPeriodPreset = 'today' | 'yesterday' | 'last7Days' | 'lastWeek' | 'lastMonth';
+
+const DAYS_PER_WEEK = 7;
+
+/** Calendar ranges come from the anchor's date and use half-open midnight boundaries (weeks run Monday–Sunday). */
+export function calendarPeriod(anchor: string | null, preset: CalendarPeriodPreset): { from: string; to: string } | null {
   if (anchor === null || !isWallClock(anchor)) return null;
   const midnight = anchor.slice(0, 10) + MIDNIGHT;
+  if (preset === 'lastWeek') {
+    const thisWeekMonday = bucketStart(midnight, 'week');
+    if (!isWallClock(thisWeekMonday)) return null;
+    const lastWeekMonday = shift(thisWeekMonday, -DAYS_PER_WEEK * HOURS_PER_DAY);
+    return isWallClock(lastWeekMonday) ? { from: lastWeekMonday, to: thisWeekMonday } : null;
+  }
+  if (preset === 'lastMonth') {
+    const monthStart = (wall: string) => `${wall.slice(0, 7)}-01${MIDNIGHT}`;
+    const to = monthStart(midnight);
+    const from = monthStart(shift(to, -HOURS_PER_DAY));
+    return isWallClock(from) ? { from, to } : null;
+  }
   const startOffset = { today: 0, yesterday: -1, last7Days: -6 }[preset];
   const start = shift(midnight, startOffset * HOURS_PER_DAY);
   const end = preset === 'yesterday' ? start : midnight;

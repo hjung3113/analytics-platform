@@ -458,7 +458,7 @@ describe('AuditTrail filter model (ADR-0105, #1217 e2)', () => {
     Object.defineProperty(HTMLElement.prototype, 'offsetWidth', { configurable: true, get() { return 800; } });
     try {
       const f = renderAudit('/admin/audit?filter=targetType:equals:equipment&filter=source:in:user', [EVENT]);
-      const table = await screen.findByRole('table', { name: '변경 감사 목록' });
+      const table = await screen.findByRole('grid', { name: '변경 감사 목록' });
       // Rows arrive after the table mounts (loading state); wait for them before reading cells synchronously.
       await within(table).findByText('ETCH0101');
       expect(within(table).getByText('ETCH0101')).toBeTruthy();
@@ -497,7 +497,7 @@ describe('AuditTrail filter model (ADR-0105, #1217 e2)', () => {
         target: { type: 'permission_request', id: 'request-a', scopeId: null, label: 'Finding 조회' },
         changes: { capability: [null, 'finding.read'] },
       }]);
-      const table = await screen.findByRole('table', { name: '변경 감사 목록' });
+      const table = await screen.findByRole('grid', { name: '변경 감사 목록' });
       expect(await within(table).findByText('김민서')).toBeTruthy();
       expect(within(table).getByText('Finding 조회')).toBeTruthy();
       expect(within(table).getByText('제출')).toBeTruthy();
@@ -517,14 +517,14 @@ describe('AuditTrail filter model (ADR-0105, #1217 e2)', () => {
     try {
       const reason = '삭제된 주석 문구가 아주 길어서 셀 폭을 넘는 경우에도 전문을 title로 읽을 수 있어야 한다';
       renderAudit('/admin/audit', [{ ...EVENT, reason }, { ...EVENT, id: 'a2', changes: undefined, target: { ...EVENT.target, id: 'ETCH0102', label: 'ETCH0102' } }]);
-      const table = await screen.findByRole('table', { name: '변경 감사 목록' });
+      const table = await screen.findByRole('grid', { name: '변경 감사 목록' });
       // Rows arrive after the table mounts (loading state); wait for them before reading cells synchronously.
       await within(table).findByText('ETCH0101');
       const headers = within(table).getAllByRole('columnheader');
       const index = headers.findIndex(h => h.textContent?.includes('사유'));
       expect(index).toBeGreaterThan(-1);
       expect(headers.at(-1)?.textContent).toContain('동작');
-      const cellOf = (id: string) => within(within(table).getByText(id).closest('[role="row"]') as HTMLElement).getAllByRole('cell')[index];
+      const cellOf = (id: string) => within(within(table).getByText(id).closest('[role="row"]') as HTMLElement).getAllByRole('gridcell')[index];
       const reasonText = within(cellOf('ETCH0101')).getByText(reason);
       expect(reasonText.classList.contains('truncate')).toBe(true);
       expect(reasonText.hasAttribute('title')).toBe(false);
@@ -538,7 +538,7 @@ describe('AuditTrail filter model (ADR-0105, #1217 e2)', () => {
   });
 
   // #1690: scopes remain available when the source values are opened.
-  it('folds token scopes and summarizes the number of changed fields', async () => {
+  it('names the first changed field and keeps token scopes in source values', async () => {
     const restore = withRowLayout();
     try {
       const token = (id: string, changes: AuditEvent['changes']): AuditEvent => ({ ...EVENT, id, target: { type: 'api_token', id: `tok-${id}`, scopeId: null, label: `Token ${id}` }, changes });
@@ -548,15 +548,15 @@ describe('AuditTrail filter model (ADR-0105, #1217 e2)', () => {
         token('t3', undefined),
         { ...EVENT, id: 'e1', target: { ...EVENT.target, id: 'ETCH0103', label: 'ETCH0103' }, changes: { scopes: [null, 'x'], status: ['a', 'b'] } },
       ]);
-      const table = await screen.findByRole('table', { name: '변경 감사 목록' });
+      const table = await screen.findByRole('grid', { name: '변경 감사 목록' });
       await within(table).findByText('Token t1');
       const index = within(table).getAllByRole('columnheader').findIndex(h => h.textContent?.includes('변경 필드'));
       expect(index).toBeGreaterThan(-1);
-      const cellOf = (id: string) => within(within(table).getByText(id).closest('[role="row"]') as HTMLElement).getAllByRole('cell')[index]!.textContent;
-      expect(cellOf('Token t1')).toBe('1개 필드');
-      expect(cellOf('Token t2')).toBe('1개 필드');
+      const cellOf = (id: string) => within(within(table).getByText(id).closest('[role="row"]') as HTMLElement).getAllByRole('gridcell')[index]!.textContent;
+      expect(cellOf('Token t1')).toBe('권한');
+      expect(cellOf('Token t2')).toBe('권한');
       expect(cellOf('Token t3')).toBe('—');
-      expect(cellOf('ETCH0103')).toBe('2개 필드');
+      expect(cellOf('ETCH0103')).toBe('권한 외 1');
       expect(screen.queryByText(/voc\.read/)).toBeNull();
       const row = within(table).getByText('Token t1').closest('[role="row"]') as HTMLElement;
       fireEvent.click(within(row).getByRole('button', { name: '원본' }));
@@ -573,7 +573,7 @@ describe('AuditTrail filter model (ADR-0105, #1217 e2)', () => {
         { ...EVENT, id: 'u2', target: { type: 'equipment', id: idB, scopeId: 'MEM' } },
         { ...EVENT, id: 'n1', target: { type: 'equipment', id: idNamed, scopeId: 'MEM', label: 'ETCH0101' } },
       ]);
-      const table = await screen.findByRole('table', { name: '변경 감사 목록' });
+      const table = await screen.findByRole('grid', { name: '변경 감사 목록' });
       expect((await within(table).findByText('14730000…')).getAttribute('title')).toBe(idA);
       expect(within(table).getByText('24730000…').getAttribute('title')).toBe(idB);
       expect(within(table).getAllByText('설비')).toHaveLength(3);
@@ -599,7 +599,7 @@ describe('AuditTrail filter model (ADR-0105, #1217 e2)', () => {
         { ...EVENT, id: 'c2', target: { type: 'equipment', id: idB, scopeId: 'MEM' } },
         { ...EVENT, id: 'c3', target: { type: 'equipment', id: idUnique, scopeId: 'MEM' } },
       ]);
-      const table = await screen.findByRole('table', { name: '변경 감사 목록' });
+      const table = await screen.findByRole('grid', { name: '변경 감사 목록' });
       expect((await within(table).findByText(idA)).getAttribute('title')).toBe(idA);
       expect(within(table).getByText(idB).getAttribute('title')).toBe(idB);
       expect(within(table).getByText('24730000…').getAttribute('title')).toBe(idUnique);
@@ -625,7 +625,7 @@ describe('AuditTrail filter model (ADR-0105, #1217 e2)', () => {
         { ...EVENT, id: 's1', target: { type: 'equipment', id: idSame, scopeId: 'MEM' } },
         { ...EVENT, id: 's2', target: { type: 'equipment', id: idSame, scopeId: 'MEM' } },
       ]);
-      const table = await screen.findByRole('table', { name: '변경 감사 목록' });
+      const table = await screen.findByRole('grid', { name: '변경 감사 목록' });
       expect((await within(table).findByText(idMidA)).getAttribute('title')).toBe(idMidA);
       expect(within(table).getByText(idMidB).getAttribute('title')).toBe(idMidB);
       expect(within(table).getAllByText('94730000…')).toHaveLength(2);
@@ -653,7 +653,7 @@ describe('AuditTrail filter model (ADR-0105, #1217 e2)', () => {
         { ...EVENT, id: 'x5', target: { type: 'equipment', id: opaquePrefix, scopeId: 'MEM' } },
         { ...EVENT, id: 'x6', target: { type: 'equipment', id: opaqueSingleSuffixed, scopeId: 'MEM' } },
       ]);
-      const table = await screen.findByRole('table', { name: '변경 감사 목록' });
+      const table = await screen.findByRole('grid', { name: '변경 감사 목록' });
       const expected: Array<[string, string]> = [
         [uuidA, uuidA],
         [uuidB, uuidB],
@@ -712,7 +712,7 @@ describe('AuditTrail filter model (ADR-0105, #1217 e2)', () => {
         { ...EVENT, id: 'p9', target: { type: 'equipment', id: uuidRepeated, scopeId: 'MEM' } },
         { ...EVENT, id: 'p10', target: { type: 'equipment', id: uuidRepeated, scopeId: 'MEM' } },
       ]);
-      const table = await screen.findByRole('table', { name: '변경 감사 목록' });
+      const table = await screen.findByRole('grid', { name: '변경 감사 목록' });
       const distinctExpected: Array<{ id: string; rawText: string; accessibleLabel: string }> = [
         { id: uuidSharedA, rawText: uuidSharedA, accessibleLabel: uuidSharedA },
         { id: uuidSharedB, rawText: uuidSharedB, accessibleLabel: uuidSharedB },
@@ -760,7 +760,7 @@ describe('AuditTrail filter model (ADR-0105, #1217 e2)', () => {
     Object.defineProperty(HTMLElement.prototype, 'offsetWidth', { configurable: true, get() { return 800; } });
     try {
       renderAudit('/admin/audit', [{ ...EVENT, id: 'a2', target: { type: 'constructor', id: 'X-1', scopeId: null } }]);
-      const table = await screen.findByRole('table', { name: '변경 감사 목록' });
+      const table = await screen.findByRole('grid', { name: '변경 감사 목록' });
       // Rows arrive after the table mounts (loading state); wait for them before reading cells synchronously.
       expect(await within(table).findAllByText('알 수 없는 유형')).toHaveLength(1);
       expect(within(table).getByText('X-1').getAttribute('title')).toBe('X-1');
@@ -780,7 +780,7 @@ describe('AuditTrail filter model (ADR-0105, #1217 e2)', () => {
     Object.defineProperty(HTMLElement.prototype, 'offsetWidth', { configurable: true, get() { return 800; } });
     try {
       renderAudit('/admin/audit', [{ ...EVENT, id: 'a2', target: { type: 'constructor', id: 'X-1', scopeId: null } }]);
-      const table = await screen.findByRole('table', { name: '변경 감사 목록' });
+      const table = await screen.findByRole('grid', { name: '변경 감사 목록' });
       // Rows arrive after the table mounts (loading state); wait for them before reading cells synchronously.
       expect(await within(table).findAllByText('알 수 없는 유형')).toHaveLength(1);
       expect(within(table).getByText('X-1').getAttribute('title')).toBe('X-1');

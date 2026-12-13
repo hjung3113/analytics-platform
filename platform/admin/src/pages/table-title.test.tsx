@@ -64,7 +64,7 @@ describe('table does not repeat the page title visibly (#1167 B-1)', () => {
   ];
   it.each(cases)('%s: the table heading is outline-only and the accessible name stays', async (path, name, title, page) => {
     mount(path, page);
-    const table = await screen.findByRole('table', { name });
+    const table = await screen.findByRole(path === '/admin/audit' ? 'grid' : 'table', { name });
     const section = table.closest('section');
     expect(section).not.toBeNull();
     const heading = within(section as HTMLElement).getByRole('heading', { level: 2 });
@@ -74,7 +74,7 @@ describe('table does not repeat the page title visibly (#1167 B-1)', () => {
   });
   it.each(cases)('%s: merges filters and results into the toolbar without a lone ⓘ (#1234)', async (path, name, _title, page) => {
     mount(path, page);
-    const table = await screen.findByRole('table', { name });
+    const table = await screen.findByRole(path === '/admin/audit' ? 'grid' : 'table', { name });
     const section = table.closest('section')!;
     const bar = section.querySelector('[data-table-toolbar]');
     const result = section.querySelector('[data-table-status-line]');
