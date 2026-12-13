@@ -255,9 +255,61 @@ export type ChartOptionInput = {
   totals?: ReadonlyMap<string, RowTotal>;
   /** Each total's text under the render's own formatter: the text and the grid room are built from it, not from the lazy `valueFormat`. */
   totalText?: ReadonlyMap<string, string>;
+  /** Precomputed stacked-bar sign and outer-segment metadata for selection-only redraws. */
+  barStackMeta?: BarStackMeta;
   /** Vertical, unstacked charts only (the Frame resolves that). Set = a second value axis on the right; a series with `axis: 'right'` is drawn on it with this unit and format in its tooltip. Absent = one axis and the option is unchanged. */
   rightAxis?: { unit: string; valueFormat: (v: number) => string };
 };
+
+export type BarStackMeta = {
+  barSeries: ChartSeries[];
+  signedBars: boolean;
+  posEnds: Map<string | number, ChartSeries>;
+  negEnds: Map<string | number, ChartSeries>;
+};
+
+export function resolveBarStackMeta(
+  input: Pick<ChartOptionInput, 'displayed' | 'horizontal' | 'xType' | 'stacked' | 'startAlign'>,
+): BarStackMeta {
+  const { displayed, horizontal, xType, stacked, startAlign } = input;
+  const barSeries: ChartSeries[] = [];
+  for (let s = 0; s < displayed.length; s++) {
+    const series = itemAt(displayed, s);
+    if (horizontal || series.kind === 'bar') barSeries.push(series);
+  }
+  let signedBars = false;
+  const posEnds = new Map<string | number, ChartSeries>();
+  const negEnds = new Map<string | number, ChartSeries>();
+  const tracksStackEnds = !!stacked && !(horizontal && startAlign);
+  const isTime = xType === 'time';
+  for (let s = 0; s < barSeries.length; s++) {
+    const series = itemAt(barSeries, s);
+    const pts = series.points;
+    if (tracksStackEnds) {
+      for (let idx = 0; idx < pts.length; idx++) {
+        const pt = itemAt(pts, idx);
+        const key = pt[0];
+        const value = pt[1];
+        if (value === null || isNotApplicable(series, key, value)) continue;
+        if (value < 0) signedBars = true;
+        if (!value || !Number.isFinite(value)) continue;
+        const k = isTime ? idx : key;
+        if (value < 0) negEnds.set(k, series);
+        else posEnds.set(k, series);
+      }
+    } else if (!signedBars) {
+      for (let idx = 0; idx < pts.length; idx++) {
+        const pt = itemAt(pts, idx);
+        const value = pt[1];
+        if (value !== null && value < 0 && !isNotApplicable(series, pt[0], value)) {
+          signedBars = true;
+          break;
+        }
+      }
+    }
+  }
+  return { barSeries, signedBars, posEnds, negEnds };
+}
 
 /** What a label that does not fit lays out as: ECharts has no hide switch for a layout callback, so the label collapses to nothing. */
 const YIELDED = { fontSize: 0, width: 0, height: 0 };
@@ -446,24 +498,13 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
     ...(active !== null ? { rich: { active: { ...measuredAxisFont, fontWeight: ACTIVE_ROW_FONT_WEIGHT, color: theme.axisLabel.color } } } : {}),
   } : {};
   const lanes = horizontal && i.startAlign && i.stacked ? laneLayout(i.displayed, categories) : null;
-  const barSeries = i.displayed.filter(series => horizontal || series.kind === 'bar');
-  const signedBars = barSeries.some(series => series.points.some(([key, value]) => value !== null && value < 0 && !isNotApplicable(series, key, value)));
+  const { barSeries, signedBars, posEnds, negEnds } = i.barStackMeta ?? resolveBarStackMeta(i);
   const categoryAxisLine = signedBars ? { ...theme.axisLine, onZero: false } : theme.axisLine;
-  // The last finite, applicable piece of each sign owns that stack end. ECharts stacks time points by aligned index.
-  const stackEnds = new Map<string | number, { positive?: ChartSeries; negative?: ChartSeries }>();
-  const stackKey = (key: string, index: number) => xType === 'time' ? index : key;
-  if (i.stacked && !lanes) for (const series of barSeries) {
-    series.points.forEach(([key, value], index) => {
-      if (!value || !Number.isFinite(value) || isNotApplicable(series, key, value)) return;
-      const point = stackKey(key, index);
-      const ends = stackEnds.get(point) ?? {};
-      ends[value < 0 ? 'negative' : 'positive'] = series;
-      stackEnds.set(point, ends);
-    });
-  }
+  const isTime = xType === 'time';
+  const tracksStackEnds = !!i.stacked && !lanes;
   const roundsEnd = (series: ChartSeries, key: string, value: number, index: number) => {
-    if (!i.stacked || lanes) return true;
-    return stackEnds.get(stackKey(key, index))?.[value < 0 ? 'negative' : 'positive'] === series;
+    if (!tracksStackEnds) return true;
+    return (value < 0 ? negEnds : posEnds).get(isTime ? index : key) === series;
   };
   const valueAxisDirection = horizontal ? 'x' : 'y';
   const marks = lanes || i.percent ? undefined : i.referenceMarks ?? frameReferenceLines(i.markLines ?? [], valueAxisDirection);
@@ -778,18 +819,23 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
         const itemLine = i.itemTooltipText && kind === 'line';
         const showSymbols = itemLine || i.selectedPointKeys !== undefined && (lineSymbolShown(s.points.length)
           || s.points.some(([x]) => selectedPoints.has(chartPointKey({ seriesId: s.id, x }))));
+        const hasStatus = statuses.size > 0;
+        const hasSelected = selectedPoints.size > 0;
+        const hasOther = other !== undefined;
+        const hasHighlight = highlightedValues.size > 0;
         const datum = (x: string, y: number | null, index: number) => {
           if (isNotApplicable(s, x, y)) return null;
-          if (x === other?.key) {
+          if (hasOther && x === other.key) {
             const itemStyle = { color: remainderFill };
             return { value: y, itemStyle, emphasis: { itemStyle }, ...(segments ? { label: insideLabelStyle({ color: palette.totalText, chip: true }, palette.labelSurface) } : {}) };
           }
           const isActive = active !== null && x === active;
-          const mark = extreme?.min.x === x ? 'min' : extreme?.max.x === x ? 'max' : null;
-          const key = chartPointKey({ seriesId: s.id, x });
-          const status = paintsStatusMarker(s, horizontal, statuses.get(key)) ? statuses.get(key) : undefined;
+          const mark = extreme ? (extreme.min.x === x ? 'min' : extreme.max.x === x ? 'max' : null) : null;
+          const key = (hasStatus || hasSelected || hasHighlight) ? chartPointKey({ seriesId: s.id, x }) : '';
+          const status = hasStatus && paintsStatusMarker(s, horizontal, statuses.get(key)) ? statuses.get(key) : undefined;
           const marker = status ? statusMarker(status) : undefined;
-          const label = y !== null && selectedPoints.has(key)
+          const isSelected = hasSelected && y !== null && selectedPoints.has(key);
+          const label = isSelected
             ? {
               show: true, position: horizontal ? 'insideRight' : 'top', ...(horizontal ? insideLabel(n) : {}),
               text: i.selectedPointText?.get(selectedPointLabelKey(s.id, index)) ?? `${axis.valueFormat(y)} ${s.unit?.trim() || axis.unit}`.trim(),
@@ -803,7 +849,7 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
           // colour, a little larger, so the ring shows around it (UX-2).
           const solidPoint = kind === 'line' ? { symbol: 'circle', symbolSize: CHART_MARKS.selectedPointSize } : {};
           const highlightBar = kind === 'bar' && y !== null && (highlightedValues.has(x)
-            || (i.exactPointOutline && selectedPoints.has(key) && (isActive || mark || status)));
+            || (i.exactPointOutline && isSelected && (isActive || mark || status)));
           if (!isActive && !mark && !status) {
             if (!label) return y;
             const borderWidth = selectionRing(true);
@@ -852,11 +898,11 @@ export function buildChartOption(i: ChartOptionInput): EChartsCoreOption {
           data: s.points.map(([x, y], index) => {
             const base = datum(x, y, index);
             const point = kind === 'bar' && base !== null && y && (!allBarEndsExposed || y < 0) && roundsEnd(s, x, y, index)
-              ? { ...(typeof base === 'number' ? {} : base), value: y, itemStyle: {
-                ...(typeof base === 'object' ? base.itemStyle : {}), borderRadius: barRadius(horizontal, y),
-              } }
+              ? typeof base === 'object'
+                ? { ...base, value: y, itemStyle: { ...base.itemStyle, borderRadius: barRadius(horizontal, y) } }
+                : { value: y, itemStyle: { borderRadius: barRadius(horizontal, y) } }
               : base;
-            if (xType === 'time') return typeof point === 'object' && point !== null ? { ...point, value: [toMs(x), y] } : [toMs(x), y];
+            if (isTime) return typeof point === 'object' && point !== null ? { ...point, value: [toMs(x), y] } : [toMs(x), y];
             if (i.markContinuity) return typeof point === 'object' && point !== null ? { ...point, id: x } : { id: x, value: point };
             return point;
           }),

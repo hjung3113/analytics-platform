@@ -93,13 +93,14 @@ export function drawOverlays(ctx: CanvasRenderingContext2D, resolved: ResolvedOv
     if (overlay.kind === 'segments') {
       ctx.save();
       ctx.strokeStyle = ctx.fillStyle = frame.resolve(overlay.colorToken ?? MARK_TOKEN);
-      if (overlay.style === 'fill') ctx.globalAlpha = 0.35; else ctx.lineWidth = 2;
+      const strokeWidth = 2;
+      if (overlay.style === 'fill') ctx.globalAlpha = 0.35; else ctx.lineWidth = strokeWidth;
       for (const flat of flats) {
         const rect = segmentRect(model, flat, view, width, height, scroll); if (!rect) continue;
         const corners = frame.lodLanes?.has(rect.laneIndex) || typeof ctx.roundRect !== 'function' ? undefined
           : laneMarkCorners(itemAt(model.cols, rect.laneIndex), rect.offset, view, rect.width, rect.height);
         if (overlay.style === 'fill') fillTimelineRect(ctx, rect.x, rect.y, rect.width, rect.height, corners);
-        else strokeTimelineRect(ctx, rect.x, rect.y, rect.width, rect.height, ctx.lineWidth / 2, corners);
+        else strokeTimelineRect(ctx, rect.x, rect.y, rect.width, rect.height, strokeWidth / 2, corners);
       }
       ctx.restore(); continue;
     }

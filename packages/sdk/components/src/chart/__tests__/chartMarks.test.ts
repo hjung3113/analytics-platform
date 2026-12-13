@@ -4,7 +4,7 @@ import { BarChart, CustomChart, LineChart, ScatterChart } from 'echarts/charts';
 import { GridComponent, MarkAreaComponent, MarkLineComponent } from 'echarts/components';
 import { SVGRenderer } from 'echarts/renderers';
 import { describe, expect, it } from 'vitest';
-import { buildChartOption } from '../buildChartOption';
+import { buildChartOption, resolveBarStackMeta } from '../buildChartOption';
 import { baselineInput } from '../__fixtures__/baselineInput';
 import { CHART_ECHARTS_THEME, CHART_HEIGHTS, chartGroupFont, lineSymbolShown, rowAxisFont } from '../chartMarks';
 import { analysisChartHeight } from '../../archetypes/AnalysisSectionContext';
@@ -116,4 +116,17 @@ it('reserves room for a vertical bar unit and leaves the legend outside the plot
   const option = frame([series('a', 'bar')]) as unknown as { grid: { top: number }; yAxis: { name: string } };
   expect(option.yAxis.name).toBe('s');
   expect(option.grid.top).toBeGreaterThanOrEqual(28);
+});
+
+it('reuses precomputed stack sign and outer-segment metadata on selection-only option builds', () => {
+  const a = series('a', 'bar', { points: [['R1', 5], ['R2', -7], ['R3', 3]] });
+  const b = series('b', 'bar', { points: [['R1', 3], ['R2', -2], ['R3', 0]] });
+  const meta = resolveBarStackMeta({ displayed: [a, b], horizontal: false, xType: 'category', stacked: true, startAlign: false });
+  expect(meta.signedBars).toBe(true);
+  expect(meta.posEnds.get('R1')?.id).toBe('b');
+  expect(meta.posEnds.get('R3')?.id).toBe('a');
+  expect(meta.negEnds.get('R2')?.id).toBe('b');
+  const direct = frame([a, b], { stacked: true, selectedPointKeys: [chartPointKey({ seriesId: 'a', x: 'R1' })] });
+  const reused = frame([a, b], { stacked: true, selectedPointKeys: [chartPointKey({ seriesId: 'a', x: 'R1' })], barStackMeta: meta });
+  expect(JSON.stringify(reused)).toBe(JSON.stringify(direct));
 });

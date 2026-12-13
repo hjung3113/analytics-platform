@@ -1,6 +1,6 @@
 import type { ThemeColorToken } from '@ap/ui/theme';
-import { fillVisibleRects, FLAG_NEUTRAL, FLAG_OPEN, FLAG_ORPHAN, GUTTER, laneGeometry, laneMarkCorners, laneRowInset, laneWindow, MIN_WIDTH, ROW_HEIGHT, visibleLanes, type LaneModel, type RectBuffer } from './laneTimelineModel';
-import { fillTimelineRect, strokeTimelineRect } from './chartMarks';
+import { cacheLaneWindowEdges, fillVisibleRects, FLAG_NEUTRAL, FLAG_OPEN, FLAG_ORPHAN, GUTTER, laneGeometry, laneMarkCorners, laneRowInset, laneWindow, MIN_WIDTH, ROW_HEIGHT, visibleLanes, type LaneModel, type RectBuffer } from './laneTimelineModel';
+import { CHART_MARKS, fillTimelineRect, strokeTimelineRect } from './chartMarks';
 import { outlineStyle } from './laneTimelineGeometry';
 import { itemAt } from '../itemAt';
 
@@ -62,11 +62,15 @@ function decorate(ctx: CanvasRenderingContext2D, style: LaneStyle, laneIndex: nu
     ctx.setLineDash([2, 2]); ctx.beginPath(); ctx.moveTo(x + w - 1, y); ctx.lineTo(x + w - 1, y + h); ctx.stroke(); ctx.setLineDash([]);
   }
 }
-function paintExact(ctx: CanvasRenderingContext2D, style: LaneStyle, buf: RectBuffer, i: number, view: [number, number]) {
+function paintExact(ctx: CanvasRenderingContext2D, style: LaneStyle, buf: RectBuffer, i: number, view: [number, number], canRound: boolean, edgesState: { cached: boolean }) {
   const lane = itemAt(buf.laneIndex, i); const o = itemAt(buf.offset, i);
   ctx.fillStyle = itemAt(style.fills, colorIdAt(style, lane, o));
   const x = itemAt(buf.x, i); const y = itemAt(buf.y, i); const w = itemAt(buf.width, i); const h = itemAt(buf.height, i);
-  const corners = typeof ctx.roundRect === 'function' ? laneMarkCorners(itemAt(style.model.cols, lane), o, view, w, h) : undefined;
+  let corners: number[] | undefined;
+  if (canRound && w >= CHART_MARKS.timelineRadius * 2 && h >= CHART_MARKS.timelineRadius * 2) {
+    if (!edgesState.cached) { cacheLaneWindowEdges(style.model, buf, view); edgesState.cached = true; }
+    corners = laneMarkCorners(itemAt(style.model.cols, lane), o, view, w, h);
+  }
   fillTimelineRect(ctx, x, y, w, h, corners);
   decorate(ctx, style, lane, o, x, y, w, h, undefined, corners);
 }
@@ -129,11 +133,13 @@ export function paintFrame(ctx: CanvasRenderingContext2D, style: LaneStyle, fram
       ctx.clip(); decorate(ctx, style, lane, o, g.x, g.y, g.width, g.height, SKIP_EMPTY_OUTLINE); ctx.restore();
     }
   };
+  const canRound = typeof ctx.roundRect === 'function';
+  const edgesState = { cached: false };
   for (let i = 0; i < count;) {
     const depth = depthAt(i); let j = i + 1;
     while (j < count && depthAt(j) === depth) j++;
     while (nextLod < lodDepths.length && itemAt(lodDepths, nextLod) < depth) flush(itemAt(lodDepths, nextLod++));
-    for (let k = i; k < j; k++) paintExact(ctx, style, buf, k, frame.view);
+    for (let k = i; k < j; k++) paintExact(ctx, style, buf, k, frame.view, canRound, edgesState);
     if (nextLod < lodDepths.length && itemAt(lodDepths, nextLod) === depth) flush(itemAt(lodDepths, nextLod++));
     i = j;
   }

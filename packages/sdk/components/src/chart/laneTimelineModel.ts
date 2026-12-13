@@ -22,11 +22,12 @@ export type IntColumn = Uint8Array | Uint16Array | Uint32Array | Float64Array;
  * One lane as column arrays. `color` is 0 (none) or a 1-based index into `LaneModel.tokens` (never a resolved colour: the
  * palette is a render prop); `rank` is 0 (none) or a 1-based index into `LaneModel.ranks`. `segments` are the caller's objects.
  */
+export type LaneEdges = { v0: number; v1: number; byDepth: Map<number, { starts: Set<number>; ends: Set<number> }> };
 export type LaneColumns = {
   count: number; segments: TimelineSegment[];
   start: Float64Array; end: Float64Array; depth: IntColumn; color: IntColumn; flags: Uint8Array; rank: IntColumn;
   index?: LaneIndex;
-  edges?: Map<number, { starts: Set<number>; ends: Set<number> }>;
+  edges?: LaneEdges;
 };
 export type LaneItem = { segment: TimelineSegment; laneIndex: number; index: number };
 export type LaneRect = LaneItem & { x: number; y: number; width: number; height: number; offset: number };
@@ -202,20 +203,40 @@ function geometry(model: LaneModel, o: number, laneIndexValue: number, view: [nu
 }
 /** `geometry` for callers outside this file; the returned object is shared scratch, valid until the next call. */
 export const laneGeometry = geometry;
-/** Round only visible free edges. Build the time-edge index lazily, after the first mark wide enough to round. */
-export function laneMarkCorners(cols: LaneColumns, offset: number, view: [number, number], width: number, height: number) {
-  if (Math.min(width, height) < CHART_MARKS.timelineRadius * 2) return undefined;
-  if (!cols.edges) {
-    cols.edges = new Map();
-    for (let i = 0; i < cols.count; i++) {
-      const start = itemAt(cols.start, i); const end = itemAt(cols.end, i);
-      if (start === end) continue;
-      const depth = itemAt(cols.depth, i);
-      const edges = cols.edges.get(depth) ?? { starts: new Set<number>(), ends: new Set<number>() };
-      edges.starts.add(start); edges.ends.add(end); cols.edges.set(depth, edges);
-    }
+function addLaneEdge(byDepth: Map<number, { starts: Set<number>; ends: Set<number> }>, cols: LaneColumns, offset: number) {
+  const start = itemAt(cols.start, offset); const end = itemAt(cols.end, offset);
+  if (start === end) return;
+  const depth = itemAt(cols.depth, offset);
+  let edges = byDepth.get(depth);
+  if (!edges) { edges = { starts: new Set<number>(), ends: new Set<number>() }; byDepth.set(depth, edges); }
+  edges.starts.add(start); edges.ends.add(end);
+}
+/** Caches per-depth endpoint sets for the visible window `[view[0], view[1]]` from `buf` so base paint, selection and overlays share them. */
+export function cacheLaneWindowEdges(model: LaneModel, buf: RectBuffer, view: [number, number]) {
+  const v0 = view[0]; const v1 = view[1];
+  const pending = new Map<number, Map<number, { starts: Set<number>; ends: Set<number> }>>();
+  for (let i = 0; i < buf.count; i++) {
+    const lane = itemAt(buf.laneIndex, i);
+    const cols = itemAt(model.cols, lane);
+    if (cols.edges && cols.edges.v0 === v0 && cols.edges.v1 === v1) continue;
+    let byDepth = pending.get(lane);
+    if (!byDepth) { byDepth = new Map(); pending.set(lane, byDepth); }
+    addLaneEdge(byDepth, cols, itemAt(buf.offset, i));
   }
-  const edges = cols.edges.get(itemAt(cols.depth, offset));
+  for (const [lane, byDepth] of pending) itemAt(model.cols, lane).edges = { v0, v1, byDepth };
+}
+/** Round only visible free edges. Build the time-edge index lazily from the visible window, after the first mark wide enough to round. */
+export function laneMarkCorners(cols: LaneColumns, offset: number, view: [number, number], width: number, height: number, stats?: { scanned: number }) {
+  if (Math.min(width, height) < CHART_MARKS.timelineRadius * 2) return undefined;
+  if (!cols.edges || cols.edges.v0 !== view[0] || cols.edges.v1 !== view[1]) {
+    const offsets: number[] = [];
+    laneWindow(cols, view[0], view[1], offsets, stats);
+    if (stats) stats.scanned += offsets.length;
+    const byDepth = new Map<number, { starts: Set<number>; ends: Set<number> }>();
+    for (let i = 0; i < offsets.length; i++) addLaneEdge(byDepth, cols, itemAt(offsets, i));
+    cols.edges = { v0: view[0], v1: view[1], byDepth };
+  }
+  const edges = cols.edges.byDepth.get(itemAt(cols.depth, offset));
   const start = itemAt(cols.start, offset); const end = itemAt(cols.end, offset);
   const flags = itemAt(cols.flags, offset);
   return timelineCorners(width, height, {

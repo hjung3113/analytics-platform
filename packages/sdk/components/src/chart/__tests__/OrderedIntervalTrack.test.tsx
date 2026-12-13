@@ -885,3 +885,90 @@ it('insets sequence marks vertically without changing touching order coordinates
   expect(context.fillRect).toHaveBeenCalledWith(112, expect.closeTo(1.2), 244, expect.closeTo(21.6));
   expect(context.fillRect).toHaveBeenCalledWith(356, expect.closeTo(1.2), 244, expect.closeTo(21.6));
 });
+
+it('ignores hover and clicks in both halves of the blank row gutter while keeping interior hits after scroll and point tolerance at DPR 2', () => {
+  vi.stubGlobal('devicePixelRatio', 2);
+  const onSelect = vi.fn();
+  const fourLanes = [
+    { laneKey: 'a', label: 'Lane A' },
+    { laneKey: 'b', label: 'Lane B' },
+    { laneKey: 'c', label: 'Lane C' },
+    { laneKey: 'd', label: 'Lane D' },
+  ];
+  const fourItems: OrderedTrackItem[] = [
+    { id: 'ia', laneKey: 'a', orderStart: 0, orderEnd: 100, state: 'ok', label: 'Row A' },
+    { id: 'pa', kind: 'point', laneKey: 'a', orderStart: 50, state: 'ok', label: 'Point A' },
+    { id: 'ib', laneKey: 'b', orderStart: 0, orderEnd: 100, state: 'ok', label: 'Row B' },
+    { id: 'ic', laneKey: 'c', orderStart: 0, orderEnd: 100, state: 'ok', label: 'Row C' },
+  ];
+  mount({ lanes: fourLanes, items: fourItems, height: 48, onSelect });
+  const canvas = screen.getByRole('img', { name: 'Track' }) as HTMLCanvasElement;
+  expect(canvas.height).toBe(96);
+  expect(context.setTransform).toHaveBeenCalledWith(2, 0, 0, 2, 0, 0);
+
+  // Gutter between row 0 (band 1.2..22.8) and row 1 (band 25.2..46.8), away from the point at order 50 (x=356).
+  for (const gutterY of [23.6, 24.4]) {
+    fireEvent.pointerMove(canvas, { clientX: 200, clientY: gutterY });
+    expect(screen.queryByRole('tooltip')).toBeNull();
+    fireEvent.pointerDown(canvas, { clientX: 200, clientY: gutterY, button: 0 });
+    fireEvent.pointerUp(canvas, { clientX: 200, clientY: gutterY });
+    expect(onSelect).not.toHaveBeenCalled();
+  }
+
+  // Point-marker horizontal tolerance stays independent of the vertical interval band.
+  fireEvent.pointerMove(canvas, { clientX: 356, clientY: 23.6 });
+  expect(screen.getByRole('tooltip')).toHaveTextContent('Point A');
+
+  // Scroll down one row (24px) so row 1 occupies band 1.2..22.8.
+  const scroller = document.querySelector('[data-ordered-scroll]') as HTMLDivElement;
+  scroller.scrollTop = 24;
+  fireEvent.scroll(scroller);
+
+  for (const gutterY of [23.6, 24.4]) {
+    fireEvent.pointerMove(canvas, { clientX: 200, clientY: gutterY });
+    expect(screen.queryByRole('tooltip')).toBeNull();
+    fireEvent.pointerDown(canvas, { clientX: 200, clientY: gutterY, button: 0 });
+    fireEvent.pointerUp(canvas, { clientX: 200, clientY: gutterY });
+    expect(onSelect).not.toHaveBeenCalled();
+  }
+
+  fireEvent.pointerMove(canvas, { clientX: 200, clientY: 12 });
+  expect(screen.getByRole('tooltip')).toHaveTextContent('Row B');
+  fireEvent.pointerDown(canvas, { clientX: 200, clientY: 12, button: 0 });
+  fireEvent.pointerUp(canvas, { clientX: 200, clientY: 12 });
+  expect(onSelect).toHaveBeenCalledTimes(1);
+  expect(onSelect).toHaveBeenLastCalledWith(fourItems[2]);
+
+  // Brush drag starting in the gutter still converts order coordinates.
+  fireEvent.click(screen.getByRole('button', { name: '구간 선택' }));
+  fireEvent.pointerDown(canvas, { clientX: 200, clientY: 23.6, button: 0 });
+  fireEvent.pointerUp(canvas, { clientX: 350, clientY: 23.6 });
+  expect(screen.getByRole('button', { name: '선택 구간 확대' })).toBeVisible();
+});
+
+it('reuses gap caption measurement and visible-window edge sets across selection-only redraws', () => {
+  const measureSpy = vi.fn((_text: string) => ({ width: 30 }));
+  const roundRectSpy = vi.fn();
+  const customCtx = { ...context, measureText: measureSpy, roundRect: roundRectSpy };
+  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(
+    customCtx as unknown as CanvasRenderingContext2D,
+  );
+  const partialGaps = [{ orderStart: 60, orderEnd: 90 }];
+  const gapItems: OrderedTrackItem[] = [
+    { id: 'g1', laneKey: 'a', orderStart: 0, orderEnd: 30, state: 'ok', label: 'G1' },
+    { id: 'g2', laneKey: 'a', orderStart: 30, orderEnd: 55, state: 'ok', label: 'G2' },
+  ];
+  const { rerender } = mount({ items: gapItems, partialGaps, selectedId: null });
+  const initialGapMeasureCalls = measureSpy.mock.calls.filter(([text]) => text === '미수신').length;
+  expect(initialGapMeasureCalls).toBeGreaterThan(0);
+  expect(roundRectSpy).toHaveBeenCalled();
+  measureSpy.mockClear();
+  roundRectSpy.mockClear();
+  rerender(
+    <I18nProvider>
+      <OrderedIntervalTrack {...base} items={gapItems} partialGaps={partialGaps} selectedId="g1" />
+    </I18nProvider>,
+  );
+  expect(measureSpy.mock.calls.filter(([text]) => text === '미수신')).toHaveLength(0);
+  expect(roundRectSpy).toHaveBeenCalledWith(112, expect.closeTo(1.2), expect.any(Number), expect.closeTo(21.6), [2, 0, 0, 2]);
+});
