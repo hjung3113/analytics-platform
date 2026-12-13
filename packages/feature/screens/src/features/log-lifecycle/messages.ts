@@ -266,6 +266,8 @@ export const projectText = {
   roundOpen: { ko: 'Round 열기', en: 'Open Round' }, projectUpdate: { ko: '개발 건 수정', en: 'Update project' }, cancel: { ko: '개발 건 취소', en: 'Cancel project' }, reopen: { ko: '개발 건 재개', en: 'Reopen project' }, profile: { ko: '모델·SW 프로파일', en: 'Model · SW profile' },
   projectPermission: { ko: '개발 건 관리 권한이 없습니다.', en: 'You do not have permission to manage development projects.' }, roundPermission: { ko: '차수 관리 권한이 없습니다.', en: 'You do not have permission to manage Rounds.' }, openRound: { ko: '이미 열린 Round가 있습니다.', en: 'An open Round already exists.' },
   software: { ko: 'SW', en: 'SW' }, owner: { ko: '담당', en: 'Owner' }, target: { ko: '목표일', en: 'Target date' }, unknownVersion: { ko: '버전 이름 확인 불가', en: 'Version name unavailable' }, undecided: { ko: '미정', en: 'TBD' },
+  softwareNotSet: { ko: 'SW 미지정', en: 'SW not set' },
+  softwareVersion: (version: string): HostText => ({ ko: `SW ${version}`, en: `SW ${version}` }),
   move: (stage: string): HostText => ({ ko: `${stage}로 이동`, en: `Move to ${stage}` }), projectTitle: (model: string): HostText => ({ ko: `${model} · 개발 건`, en: `${model} · Development project` }),
   tabsLabel: { ko: '개발 건 상세', en: 'Development project detail' }, tabRounds: { ko: '차수 목록', en: 'Rounds' }, closeForLogs: { ko: '열린 차수의 이력에서 차수를 닫은 뒤 로그를 올리세요.', en: 'Close the open Round from its history, then upload the logs.' }, tabHistory: { ko: '이력', en: 'History' },
   noOpenRounds: { ko: '열린 Round가 없습니다. 샘플을 확정하고 Round를 열어 주세요.', en: 'No open Rounds. Confirm samples and open a Round.' }, roundsTableTitle: { ko: 'Round 목록', en: 'Rounds' },

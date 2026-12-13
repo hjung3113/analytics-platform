@@ -1,5 +1,6 @@
 import { useId, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
 import { Button, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, StatusBadge, Tabs, TabsContent, TabsList, TabsTrigger } from '@ap/ui';
+import { ChevronDown } from 'lucide-react';
 import { useHostText, type HostText } from '../../lib/host/host-text';
 import { isClosedProjectStage, STAGE_TEXT, type Project, type Page, type ProjectEvent, type ReadState, type RoundDetail, type RoundWorkspace, type ScreenProps, type Params, type WriteResult } from './contracts';
 import { useLifecycleNavigate } from './host';
@@ -310,14 +311,19 @@ function WorkspaceBody({ data, projectQuery, visible, files, recoverLogsAddress,
     <section hidden={!workspace} className={`sticky top-0 z-10 ${sectionClass}`}>
       <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
         {project && <div data-testid="workspace-summary" className="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-1 text-sm">
-          <span className="font-semibold">{project.model ? <><span>{project.model.name}</span> · {project.model.code}</> : tx(projectText.unknownModel)} · <span>{project.softwareLabel ?? tx(sharedText.unassigned)}</span></span>
+          <span className="font-semibold">
+            {project.model ? <><span>{project.model.name}</span> · {project.model.code}</> : tx(projectText.unknownModel)} · <span>
+              {tx(project.softwareLabel == null ? projectText.softwareNotSet : projectText.softwareVersion(project.softwareLabel))}
+            </span>
+          </span>
           <StatusBadge tone="neutral">{stage ? tx(stage) : project.stage}</StatusBadge>
           <span className="text-xs text-text-secondary"><span>{project.model?.vendorName || tx(sharedText.unknownName)}</span> · <span>{project.owner.displayName || tx(sharedText.unknownName)}</span></span>
         </div>}
-        {workspace && <div className="flex items-center gap-2">
-          <Button type="button" variant="ghost" size="toolbar" aria-expanded={materialsOpen} aria-controls={materialsId}
+        {workspace && <div className="flex shrink-0 items-center gap-2">
+          <Button type="button" variant="outline" size="toolbar" aria-expanded={materialsOpen} aria-controls={materialsId}
             onClick={() => setMaterialsDisclosure({ fromAddress: fromMaterialsAddress, open: !materialsOpen })}>
             {tx(workspaceText.materialsCount(formatCount(workspace.materials.rows.length)))}
+            <ChevronDown aria-hidden className={`size-4 transition-transform${materialsOpen ? ' rotate-180' : ''}`} />
           </Button>
           {(selected || uploadTarget || recoveringLogs) && <Select value={showUpload ? 'upload' : selected?.id ?? ''} onValueChange={chooseRound}>
             <SelectTrigger aria-label={tx(projectText.tabRounds)} density="compact" className="w-fit"><SelectValue placeholder={tx(workspaceText.noRound)} /></SelectTrigger>
