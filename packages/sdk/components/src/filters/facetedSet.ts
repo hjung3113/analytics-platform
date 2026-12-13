@@ -50,11 +50,18 @@ export function facetUniverse(index: FacetedSetIndex, rule: FacetedSetValue['rul
   return [...new Set([...(index.facets.get(facet)?.keys() ?? []), ...requiredRulePicks(rule, facet)])];
 }
 
-/** All is an absent condition; empty picks remain draft-only none. */
-export function normalizeFacetedRule(index: FacetedSetIndex, rule: FacetedSetValue['rule']): FacetedSetValue['rule'] {
+/** All is an absent condition; explicit singletons can exclude items lacking the value. */
+export function normalizeFacetedRule(
+  index: FacetedSetIndex,
+  rule: FacetedSetValue['rule'],
+  allValuesFacets: ReadonlySet<string>,
+): FacetedSetValue['rule'] {
   return Object.fromEntries(Object.entries(rule).flatMap(([facet, values]) => {
     const picks = new Set(values);
     const preservesPicked = [...(index.preserved.get(facet) ?? [])].some(value => picks.has(value));
+    const singleton = picks.size === 1 ? picks.values().next().value : undefined;
+    if (singleton !== undefined && !allValuesFacets.has(facet)
+      && (index.facets.get(facet)?.get(singleton)?.size ?? 0) < index.items.length) return [[facet, [singleton]]];
     if (picks.size && !preservesPicked && facetUniverse(index, rule, facet).every(value => picks.has(value))) return [];
     return [[facet, [...picks]]];
   }));

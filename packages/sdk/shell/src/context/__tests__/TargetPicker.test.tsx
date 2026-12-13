@@ -410,10 +410,11 @@ it.each([
   { label: 'a Line gap', hasLine: [true, false], roomFallback: true, lineNames: null, roomNames: ['ETCH', 'PHOTO'] },
   { label: 'no Line values', hasLine: [false, false], roomFallback: true, lineNames: null, roomNames: ['ETCH', 'PHOTO'] },
   { label: 'no complete alternative', hasLine: [true, false], roomFallback: false, lineNames: null, roomNames: null },
-])('materializes a required All alternative with $label', async ({ hasLine, roomFallback, lineNames, roomNames }) => {
+  { label: 'a Line gap after choosing the L1 name', hasLine: [true, false], roomFallback: true, lineNames: ['L1'], roomNames: null, pickLine: true },
+])('applies the target rule with $label', async ({ hasLine, roomFallback, lineNames, roomNames, pickLine }) => {
   vi.stubGlobal('localStorage', memoryStorage());
   window.history.replaceState(null, '', '/?scopeId=MEM');
-  const apply = vi.fn();
+  const apply = vi.fn<(patch: Partial<GlobalContext>) => void>();
   const session = testSession(['platform:view']);
   const cap = { ...noContext, time: 'apply', roomNames: 'apply', line: 'apply', recipe: 'apply' } as const;
   const targetRegistry = createRegistry({
@@ -426,15 +427,34 @@ it.each([
   const items = facts.items.map((item, index) => ({
     ...item, axes: { ...item.axes, lineNames: hasLine[index] ? item.axes.lineNames : [] },
   }));
-  render(<I18nProvider><PlatformProvider registry={targetRegistry} adapter={testAdapter({ session: () => session, listEquipmentFacts: async () => ({ ...facts, items }) })}>
-    <TargetPicker global={baseGlobal} cap={cap} onChange={apply} />
-  </PlatformProvider></I18nProvider>);
+  const adapter = testAdapter({ session: () => session, listEquipmentFacts: async () => ({ ...facts, items }) });
+  const picker = (global: GlobalContext) => <I18nProvider><PlatformProvider registry={targetRegistry} adapter={adapter}>
+    <TargetPicker global={global} cap={cap} onChange={apply} />
+  </PlatformProvider></I18nProvider>;
+  const { rerender } = render(picker(baseGlobal));
   fireEvent.click(screen.getByRole('button', { name: '대상 전체' }));
   const dialog = await screen.findByRole('dialog', { name: '대상' });
-  const button = await within(dialog).findByRole('button', { name: '조건 적용 · 2대' });
+  const expectOnlyL1 = async (dialog: HTMLElement) => {
+    const table = within(await within(dialog).findByRole('table'));
+    await waitFor(() => {
+      expect(table.getByRole('row', { name: 'E1' })).toBeVisible();
+      expect(table.queryByRole('row', { name: 'E2' })).toBeNull();
+    });
+  };
+  if (pickLine) {
+    fireEvent.click(await within(dialog).findByRole('button', { name: /Line 1개/ }));
+    fireEvent.click(within(dialog).getByRole('button', { name: 'L1만 선택' }));
+    await expectOnlyL1(dialog);
+  }
+  const button = await within(dialog).findByRole('button', { name: pickLine ? '조건 적용 · 1대' : '조건 적용 · 2대' });
   await waitFor(() => expect(button).toBeEnabled());
   fireEvent.click(button);
   expect(apply).toHaveBeenCalledWith({ roomNames, lineNames });
+  if (pickLine) {
+    rerender(picker({ ...baseGlobal, ...apply.mock.calls[0]?.[0] }));
+    fireEvent.click(screen.getByRole('button', { name: /^대상 조건/ }));
+    await expectOnlyL1(await screen.findByRole('dialog', { name: '대상' }));
+  }
 });
 
 it('materializes All when the only carried Condition is outside the preset', async () => {
