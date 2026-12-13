@@ -121,7 +121,7 @@ function EngineProfileChoice({ control, profiles, value, onChange, disabled, err
 
 const DEFAULT_PRIORITY = '1';
 
-export function RequestRegister(props: ScreenProps & { fixedRound?: { id: string; seq: number }; emptyModelSearchAction?: ReactNode; onClose(): void }) {
+export function RequestRegister(props: ScreenProps & { fixedRound?: { id: string; seq: number }; emptyModelSearchAction?: ReactNode; suspended?: boolean; onClose(): void }) {
   const { tx } = useHostText();
   const ime = useImeEnterGuard();
   const navigate = useLifecycleNavigate();
@@ -193,6 +193,7 @@ export function RequestRegister(props: ScreenProps & { fixedRound?: { id: string
   const registration = !locked && modelQ.trim() ? props.emptyModelSearchAction : undefined;
   const errorText = (code: string | undefined) => (code === 'projectRequired' || code === 'roundRequired' ? tx(formText[code]) : code);
   const chooseProject = (id: string) => { setProjectId(id); setRoundId('none'); clearError('projectId'); clearError('roundId'); };
+  if (props.suspended) return null;
   return ui.drawer({ dirty, title: tx(requestsText.register), subtitle: tx(requestsText.registerSubtitle), requestClose: () => { if (!create.pending) onClose(); }, body: <form onKeyDown={ime.onKeyDown} onCompositionStart={ime.onCompositionStart} onCompositionEnd={ime.onCompositionEnd} className="grid gap-5 break-keep" onSubmit={handleSubmit({ projectId, roundId, engineProfileRef })}>
     {fixedRound ? <FormField id="fixed-round" label={tx(requestsText.roundLabel)} required requiredMark="text" requiredText={tx(sharedText.requiredMark)} hint={tx(requestsText.fixedRoundHint(fixedRound.seq))}>{control => <Input {...control} inputSize="toolbar" disabled title={fixedRound.id} value={tx(projectText.roundSeq(fixedRound.seq))} />}</FormField> : <>
       {/* The model search is live: Enter has nothing to apply, so it never submits the request (IME Enter included). */}

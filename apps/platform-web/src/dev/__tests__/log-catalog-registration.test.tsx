@@ -216,7 +216,7 @@ it('opens the exact development project at the Logs step from its list action', 
   open('/log-dev/log-start-board?v=1');
   const row = within(await screen.findByRole('row', { name: /ETCH-300/ }));
   fireEvent.click(row.getByRole('link', { name: '다음 로그 올리기' }));
-  expect(await screen.findByRole('button', { name: /차 로그/, pressed: true })).toBeVisible();
+  expect(await screen.findByRole('button', { name: '로그', pressed: true })).toBeVisible();
   expect(location.pathname).toBe(`/log-dev/log-model-project/${PROJECT_ID}`);
   expect(new URLSearchParams(location.search).get('stage')).toBe('logs');
 });

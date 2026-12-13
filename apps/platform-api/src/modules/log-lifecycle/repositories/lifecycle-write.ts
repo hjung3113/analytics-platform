@@ -165,9 +165,9 @@ export async function nextRoundSeq(tx: Tx, workspaceId: string, projectId: strin
   return Number(next?.n ?? 1);
 }
 
-/** Inserts the next round (seq = max + 1 under the project lock). */
-export async function insertRound(tx: Tx, v: NewRound): Promise<RoundRow> {
-  const seq = await nextRoundSeq(tx, v.workspaceId, v.projectId);
+/** Inserts the next round under the project lock. A caller may pass the sequence it checked under that lock. */
+export async function insertRound(tx: Tx, v: NewRound, checkedSeq?: number): Promise<RoundRow> {
+  const seq = checkedSeq ?? await nextRoundSeq(tx, v.workspaceId, v.projectId);
   const [row] = await tx
     .insert(r)
     .values({

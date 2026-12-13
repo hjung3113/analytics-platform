@@ -36,9 +36,11 @@ describe('development workspace progress', () => {
     expect(workspaceNext(data, { canRound: true, canGate: true, canReview: true }).kind).toBe(expected);
   });
 
-  it('uses the latest Round number and hides the Round list for a single Round', () => {
-    expect(workspaceStages(complete)).toMatchObject({ logSeq: 3, showRounds: false });
-    expect(workspaceStages({ ...complete, rounds: [...complete.rounds, { ...completeRound, seq: 2, id: 'older' }] }).showRounds).toBe(true);
+  it('uses the open Round unless a visible Round is explicitly selected', () => {
+    const older = { ...completeRound, seq: 2, id: 'older', status: 'closed' };
+    const workspace = { ...complete, rounds: [older, completeRound] };
+    expect(workspaceStages(workspace).selected?.seq).toBe(3);
+    expect(workspaceStages(workspace, older.id).selected?.seq).toBe(2);
   });
 
   it('explains why a next action is disabled for a viewer', () => {
@@ -86,6 +88,6 @@ it('completes send only when the open Round has a send record', () => {
   const other = { ...completeRound, id: 'older', resultSent: sent };
   expect(workspaceStages({ ...complete, rounds: [completeRound, other] }).completed).not.toContain('send');
   expect(workspaceStages({ ...complete, rounds: [{ ...completeRound, resultSent: sent }, other] })).toMatchObject({
-    completed: ['materials', 'logs', 'validate', 'review', 'send'], next: 'send',
+    completed: ['logs', 'validate', 'review', 'gate', 'send'], next: 'send',
   });
 });

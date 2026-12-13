@@ -33,7 +33,6 @@ export function WorkspaceMaterials({ projectId, rows }: { projectId: string; row
   const { can } = usePlatform();
   const [deleting, setDeleting] = useState<Material | null>(null);
   return <>
-    <h2 className="text-sm font-semibold">{tx(text.materials)}</h2>
     {rows.length ? <ul className="grid gap-1">{rows.map(file =>
       <WorkspaceFileRow key={file.id} id={file.id} name={file.name} size={file.sizeBytes}
         action={can(deleteAction.permission) && <Button variant="ghost" size="toolbar" onClick={() => setDeleting(file)}>{tx(text.deleteFile(file.name))}</Button>} />

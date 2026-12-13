@@ -6,7 +6,7 @@ import { Badge, Button, Checkbox, FieldList, FieldRow, Select, SelectContent, Se
 import { ISSUE_STATE_TEXT, RESULT_ORDER, STATE_TEXT, type Attempt, type OpinionEvidence, type OpinionScale, type Page, type Project, type ReadState, type RequestRow, type RoundDetail, type RoundWorkspace, type RuleResult, type ScreenProps, type TableParts, type ValidationIssueRow } from './contracts';
 import { ActorName, IssueLink, IssueRegister, IssueTablePage, RoundDiscussion, useDiscussionController, type DiscussionController } from './Discussion';
 import { OpinionCell, OpinionHistory, UnlinkedOpinions } from './Opinions';
-import { useGateController, GatePanel } from './GatePanel';
+import { gateAdmission, GatePanel, RoundGateOwner, type GateController } from './GatePanel';
 import { LifecycleForm } from './forms';
 import { Attempts, QueueWindow, RequestRegister, engineProfileLabel } from './RequestsScreen';
 import { Choice, Disclosure, GateBadge, hasPageNavigation, LIFECYCLE_PAGE_SIZE, Pager, ReadView, Section, StateBadge } from './presentation';
@@ -21,13 +21,14 @@ import { roundText } from './Round.messages';
 import { VfReviewPanel, VfWithdrawn, overviewOf, useVfAccess, withdrawal } from './VfReviewPanel';
 import { useVfWriteController } from './VfWriteController';
 import { vfText } from './VfReview.messages';
-import type { VfOverview, VfReview } from './VfReview.types';
+import type { VfOverview, VfReview, VfTarget } from './VfReview.types';
 import { useHostText } from '../../lib/host/host-text';
 import { WorkspaceValidation } from './WorkspaceValidation';
 import { useLifecycleNavigate } from './host';
+import { readAdmission } from './readAdmission';
 
 type WorkspaceRoundOptions = {
-  mode: 'validate' | 'review';
+  mode: 'validate' | 'review' | 'gate' | undefined;
   round: RoundWorkspace['rounds'][number];
   formatCount(value: number): string;
   suspended: boolean;
@@ -139,16 +140,32 @@ export function RoundScreen(props: ScreenProps & { roundId: string; project: Pro
   return <RoundFrame {...props} projectId={props.project.id} projectQuery={{ status: 'done', data: props.project, retry: () => undefined }} />;
 }
 /** One page owner for the whole project read, so arrival focus survives loading and error states. */
-export function RoundFrame(props: ScreenProps & { roundId: string; projectId: string; projectQuery: ReadState<RoundProject>; roundsNotice?: ReactNode; workspaceRound?: WorkspaceRoundOptions }) {
-  const { tx } = useHostText();
-  const round = props.api.useRead<RoundDetail>('roundDetail', { roundId: props.roundId });
-  const project = props.projectQuery.data;
+type RoundFrameProps = ScreenProps & { roundId: string; projectId: string; projectQuery: ReadState<RoundProject>; roundsNotice?: ReactNode; workspaceRound?: WorkspaceRoundOptions; onWorkspaceReview?(target: VfTarget): void; onWorkspaceGateDetail?(patch: Record<string, string>): void };
+export function RoundFrame(props: RoundFrameProps) {
+  const workspaceMode = props.workspaceRound?.mode;
+  const [roundVisited, setRoundVisited] = useState(false);
+  if (workspaceMode && !roundVisited) setRoundVisited(true);
+  const readRound = !props.workspaceRound || !!workspaceMode || roundVisited;
+  const round = props.api.useRead<RoundDetail>('roundDetail', { roundId: props.roundId }, readRound);
+  const { canGate, projectId, projectQuery, roundId, actorId, sessionGeneration } = props;
+  const admission = gateAdmission({ canGate, roundId, projectId, round, project: projectQuery, requireOpenRound: !!props.workspaceRound });
+  const identity = JSON.stringify([sessionGeneration ?? actorId, projectId, roundId]);
+  return <RoundGateOwner identity={identity} admission={admission} proof={round} api={props.api} actorId={actorId}>{gateController =>
+    <RoundFrameView key={identity} {...props} round={round} gateController={gateController} gateWritable={admission === 'held'} />
+  }</RoundGateOwner>;
+}
+
+type RoundFrameViewProps = RoundFrameProps & { round: ReadState<RoundDetail>; gateController: GateController; gateWritable: boolean };
+function RoundFrameView(props: RoundFrameViewProps) {
+  return props.workspaceRound ? <WorkspaceRoundFrame {...props} /> : <StandaloneRoundFrame {...props} />;
+}
+
+function useRoundView(props: ScreenProps & { workspaceRound?: WorkspaceRoundOptions }) {
   const [localGateOpen, setLocalGateOpen] = useState(!props.workspaceRound && props.state?.view === 'gate');
   const gateInAddress = !!props.workspaceRound && !!props.setState;
   const gateOpen = props.canGate === true && (gateInAddress ? props.state?.view === 'gate' : localGateOpen);
   const returnFocusRef = useRef<HTMLElement | null>(null);
-  const workspaceView = props.workspaceRound?.mode === 'validate' ? 'workspace-validation' : 'vf-review';
-  const defaultView = props.workspaceRound ? workspaceView : 'verify';
+  const defaultView = props.workspaceRound ? props.workspaceRound.mode === 'validate' ? 'workspace-validation' : 'vf-review' : 'verify';
   const [pageView, setPageView] = usePageValue(props, 'view', defaultView, []);
   const [vfItem, setVfItem] = usePageValue(props, 'vfItem', '', []);
   const pageTab = pageView === 'gate' || (props.workspaceRound && pageView === 'results') ? 'verify' : pageView;
@@ -158,56 +175,167 @@ export function RoundFrame(props: ScreenProps & { roundId: string; projectId: st
       props.setState({ view: next === defaultView ? undefined : next, vfItem: undefined });
     } else setPageView(next);
   };
-  // The Gate takes the detail place: an open issue closes in the same write as the results view, and the Gate opens once it lands.
-  const openGate = () => pageMove(props, { view: undefined, vfItem: undefined, issue: undefined }, () => setLocalGateOpen(true), () => setPageView('verify'));
+  return { view, setView, vfItem, setVfItem, gateOpen, setGateOpen: setLocalGateOpen, returnFocusRef, setPageView };
+}
+
+function WorkspaceRoundFrame({ round, gateController, gateWritable, ...props }: RoundFrameViewProps) {
+  const { tx } = useHostText();
+  const project = props.projectQuery.data;
+  const matches = (r: RoundDetail, p: RoundProject) => r.id === props.roundId && r.projectId === p.id && p.id === props.projectId;
+  const [heldSubject, setHeldSubject] = useState<{ project: RoundProject; round: RoundDetail } | null>(null);
+  const projectAdmission = readAdmission(props.projectQuery, p => p.id === props.projectId);
+  const roundAdmission = readAdmission(round, r => r.id === props.roundId && r.projectId === props.projectId);
+  const activeRound = props.projectQuery.status === 'done' && round.status === 'done' && project && round.data && matches(round.data, project)
+    ? round.data : null;
+  let subject = heldSubject;
+  if (projectAdmission === 'lost' || roundAdmission === 'lost') subject = null;
+  else if (activeRound && project && (heldSubject?.project !== project || heldSubject.round !== activeRound)) subject = { project, round: activeRound };
+  if (subject !== heldSubject) setHeldSubject(subject);
+  const visible = !!props.workspaceRound?.mode && !props.workspaceRound.suspended;
+  return <>
+    {visible && <ReadView query={round}>{r => project && !matches(r, project) ? <p role="alert">{tx(roundText.wrongProjectRound)}</p> : null}</ReadView>}
+    {subject && <RoundWorkbench {...props} gateController={gateController} gateWritable={gateWritable}
+      project={subject.project} round={subject.round} roundProof={round} show={visible && !!activeRound} />}
+  </>;
+}
+
+function StandaloneRoundFrame({ round, gateController, gateWritable, ...props }: RoundFrameViewProps) {
+  const { tx } = useHostText();
+  const project = props.projectQuery.data;
+  const navigation = useRoundView(props);
+  const { view, setGateOpen, setPageView, returnFocusRef } = navigation;
+  const openGate = () => pageMove(props, { view: undefined, vfItem: undefined, issue: undefined }, () => setGateOpen(true), () => setPageView('verify'));
   const canDecide = props.canGate === true && props.projectQuery.status === 'done' && round.status === 'done' && !!project && round.data?.projectId === project.id;
-  const children = <ReadView query={props.projectQuery}>{p => <ReadView query={round}>{r => r.id !== props.roundId || r.projectId !== p.id ? <p role="alert">{tx(roundText.wrongProjectRound)}</p> : <RoundWorkbench {...props} view={view} setView={setView} vfItem={vfItem} setVfItem={setVfItem} gateOpen={gateOpen} setGateOpen={setLocalGateOpen} returnFocusRef={returnFocusRef} project={p} round={r} completedAt={round.completedAt ?? null} />}</ReadView>}</ReadView>;
-  if (props.workspaceRound) return children;
+  const matches = (r: RoundDetail, p: RoundProject) => r.id === props.roundId && r.projectId === p.id && p.id === props.projectId;
+  const wrongRound = <p role="alert">{tx(roundText.wrongProjectRound)}</p>;
+  const workbench = (p: RoundProject, r: RoundDetail) => <RoundWorkbench {...props} gateController={gateController} gateWritable={gateWritable}
+    navigation={navigation} project={p} round={r} roundProof={round} show />;
+  const children = <ReadView query={props.projectQuery}>{p => <ReadView query={round}>{r =>
+    matches(r, p) ? workbench(p, r) : wrongRound
+  }</ReadView>}</ReadView>;
   return props.ui.page({ title: tx(roundText.roundTitle(project?.model?.code ?? tx(projectText.unknownModel), round.data?.seq)), description: view === 'source' && round.data ? tx(roundText.sourceInfo(round.data.sampleSet.files.length)) : undefined, crumbs: [{ projectId: props.projectId }], primaryAction: canDecide ? { label: tx(roundText.gateDecision), onSelect: openGate } : undefined, actionReturnFocusRef: returnFocusRef, layout: 'fill', trust: { reasons: [], completedAt: round.completedAt }, children });
 }
-function RoundWorkbench(props: ScreenProps & { round: RoundDetail; project: RoundProject; workspaceRound?: WorkspaceRoundOptions; roundsNotice?: ReactNode; completedAt: number | null; view: string; setView(value: string): void; vfItem: string; setVfItem(value: string): void; gateOpen: boolean; setGateOpen(value: boolean): void; returnFocusRef: RefObject<HTMLElement | null> }) {
+type RoundWorkbenchProps = ScreenProps & {
+  round: RoundDetail; project: RoundProject; roundProof: ReadState<RoundDetail>; gateController: GateController; gateWritable: boolean;
+  workspaceRound?: WorkspaceRoundOptions; onWorkspaceReview?(target: VfTarget): void; onWorkspaceGateDetail?(patch: Record<string, string>): void;
+  roundsNotice?: ReactNode; navigation?: ReturnType<typeof useRoundView>;
+};
+
+const sameVfTarget = (a: VfTarget, b: VfTarget) => a.roundId === b.roundId && a.requestId === b.requestId && a.attemptId === b.attemptId;
+const hasVfTarget = (target: VfTarget) => !!(target.requestId && target.attemptId);
+
+function RoundWorkbench(props: RoundWorkbenchProps & { show: boolean }) {
+  const { api, round: r, workspaceRound: workspace } = props;
+  const { tx } = useHostText();
+  const [review, setReview] = useState({ target: { roundId: r.id, requestId: '', attemptId: '' }, tabOpen: false });
+  const reportReview = useCallback((target: VfTarget, tabOpen: boolean) => {
+    setReview(previous => sameVfTarget(previous.target, target) && previous.tabOpen === tabOpen ? previous : { target, tabOpen });
+  }, []);
+  const vfTabOpen = props.show && (!workspace || workspace.mode === 'review') && review.tabOpen;
+  const vfScope = JSON.stringify(review.target);
+  const vfAccess = useVfAccess(vfScope, vfTabOpen);
+  const vfWrites = useVfWriteController({
+    api, target: review.target, sessionGeneration: props.sessionGeneration ?? props.actorId, workspaceId: props.workspaceId ?? 'default',
+    epoch: vfAccess.epoch, onWithdraw: vfAccess.withdraw,
+  });
+  // Review supplies the proof while its tab is open. Otherwise keep a protected read of the owner's subject.
+  const proofOn = props.show && hasVfTarget(review.target) && !vfTabOpen && !vfAccess.withdrawn;
+  const vfProof = api.useRead<VfReview>('vfReviewItems', { ...review.target, limit: 1 }, proofOn);
+  const vfBlock = proofOn ? withdrawal(vfProof) : null;
+  if (vfBlock) vfAccess.withdraw(vfBlock, vfProof.notice, vfProof.noticeLabel);
+  const proofPending = proofOn ? overviewOf(vfProof.status, vfProof.data)?.counts.pending : undefined;
+  const { observeRead } = vfWrites;
+  useLayoutEffect(() => {
+    if (proofPending !== undefined) observeRead(proofPending, false);
+  }, [proofPending, observeRead]);
+
+  const [discussionVisited, setDiscussionVisited] = useState(false);
+  const visitDiscussion = useCallback(() => setDiscussionVisited(true), []);
+  const identity = JSON.stringify([props.sessionGeneration ?? props.actorId, r.projectId, r.id]);
+  const discussion = useDiscussionController(api, r, identity, props.roundProof, props.canContribute, props.canLink, discussionVisited);
+  return <>{vfWrites.slot}{discussion.actionSlot}{props.show && <RoundWorkbenchView key={workspace?.mode} {...props}
+    vf={{ target: review.target, scope: vfScope, access: vfAccess, writes: vfWrites, proof: vfProof, proofOn,
+      summaryState: vfAccess.withdrawn ? vfAccess.withdrawnLabel ?? tx(vfText.withdrawnShort[vfAccess.withdrawn]) : vfProof.noticeLabel }}
+    reportReview={reportReview} visitDiscussion={visitDiscussion} discussion={discussion} />}</>;
+}
+
+function RoundWorkbenchView(props: RoundWorkbenchProps & {
+  vf: { target: VfTarget; scope: string; access: ReturnType<typeof useVfAccess>; writes: ReturnType<typeof useVfWriteController>;
+    proof: ReadState<VfReview>; proofOn: boolean; summaryState: ReactNode };
+  reportReview(target: VfTarget, tabOpen: boolean): void;
+  visitDiscussion(): void;
+  discussion: DiscussionController;
+}) {
   const { shortId, shortUuidsIn } = useHostIds();
   const { lang, tx } = useHostText();
-  const { api, ui, round: r, canRound, gateOpen, setGateOpen, returnFocusRef, project, view, setView } = props;
+  const { api, ui, round: r, canRound, project, discussion } = props;
+  const localNavigation = useRoundView(props);
+  const { gateOpen, setGateOpen, returnFocusRef, view, setView, vfItem, setVfItem } = props.navigation ?? localNavigation;
   const workspace = props.workspaceRound;
   const navigate = useLifecycleNavigate();
   const fill = !workspace && (view === 'diagnostics' || view === 'source' || view === 'vf-review');
   const [page, setPage] = usePageValue(props, 'requestsPage', 0);
-  const requests = api.useRead<Page<RequestRow>>('requests', { roundId: r.id, page, pageSize: 25 }, !workspace || (view === 'history' && !workspace.suspended));
+  const requests = api.useRead<Page<RequestRow>>('requests', { roundId: r.id, page, pageSize: 25 }, !workspace || view === 'history');
   const snapshot = workspace?.mode === 'review' ? workspace.round.vfSnapshot : null;
   const [selected, setSelected] = usePageValue(props, 'request', snapshot?.requestId ?? '');
   const [attemptId, setAttemptId] = usePageValue(props, 'attempt', snapshot?.attemptId ?? '');
-  const { latest, latestDetail, latestAttempt, request, requestId, attempt } = useRoundExecution(api, r, selected, attemptId, { showLatest: !workspace });
+  const { latest, latestDetail, latestAttempt, request, requestId, attempt } =
+    useRoundExecution(api, r, selected, attemptId, { showLatest: !workspace });
   const vfTarget = { roundId: r.id, requestId, attemptId: attemptId || attempt?.id || '' };
-  const canReadVf = !!(vfTarget.requestId && vfTarget.attemptId);
-  const vfScope = JSON.stringify(vfTarget);
-  const vfTabOpen = view === 'vf-review' && canReadVf;
-  const vfAccess = useVfAccess(vfScope, vfTabOpen);
-  // The VF draft and write owner lives in this Round workbench, like the Gate write owner. Its generation is the session,
-  // Workspace, Round, request, attempt and access epoch; a withdrawal ends the epoch, and leaving the Round unmounts it.
-  const vfWrites = useVfWriteController({
-    api, target: vfTarget, sessionGeneration: props.sessionGeneration ?? props.actorId, workspaceId: props.workspaceId ?? 'default',
-    epoch: vfAccess.epoch, onWithdraw: vfAccess.withdraw,
-  });
-  // Outside the VF tab one small protected read feeds the badge and summaries; inside it they show the tab's own answer, so
-  // they always match the table. Leaving the tab re-enables this read, which then starts with no prior answer.
-  const vfSummaryOn = view !== 'workspace-validation' && canReadVf && !vfTabOpen && !vfAccess.withdrawn;
-  const vfSummary = api.useRead<VfReview>('vfReviewItems', { ...vfTarget, limit: 1 }, vfSummaryOn);
-  const vfSummaryBlock = vfSummaryOn ? withdrawal(vfSummary) : null;
-  if (vfSummaryBlock) vfAccess.withdraw(vfSummaryBlock, vfSummary.notice, vfSummary.noticeLabel);
-  const vfSummaryState = vfTabOpen ? undefined : vfAccess.withdrawn ? vfAccess.withdrawnLabel ?? tx(vfText.withdrawnShort[vfAccess.withdrawn]) : vfSummaryOn ? vfSummary.noticeLabel : undefined;
-  const vfSummaryPending = vfSummaryOn && vfSummary.status === 'done' && vfSummary.data?.verdictRevision ? vfSummary.data.counts.pending : null;
-  const { observeRead } = vfWrites;
+  const { requestId: ownerRequest, attemptId: ownerAttempt } = vfTarget;
+  const { reportReview, visitDiscussion } = props;
+  const isReview = !workspace || workspace.mode === 'review';
+  const vfTabOpen = view === 'vf-review' && hasVfTarget(vfTarget);
   useLayoutEffect(() => {
-    if (vfSummaryPending !== null) observeRead(vfSummaryPending, false);
-  }, [vfSummaryPending, observeRead]);
+    // A new request without an attempt still ends the previous Review target.
+    if (isReview) reportReview({ roundId: r.id, requestId: ownerRequest, attemptId: ownerAttempt }, vfTabOpen);
+  }, [isReview, ownerRequest, ownerAttempt, r.id, reportReview, vfTabOpen]);
+  useLayoutEffect(() => {
+    if (view === 'discussion') visitDiscussion();
+  }, [view, visitDiscussion]);
+
+  const { scope: vfScope, access: vfAccess, writes: vfWrites, proof, proofOn, summaryState } = props.vf;
+  const canReadVf = hasVfTarget(vfTarget);
+  const ownerMatches = sameVfTarget(vfTarget, props.vf.target);
+  const shareProof = proofOn && ownerMatches;
+  const workspaceGate = workspace?.mode === 'gate';
+  const showSummary = !workspaceGate && view !== 'workspace-validation' && !vfTabOpen && canReadVf
+    && !(ownerMatches && vfAccess.withdrawn);
+  const separateSummary = api.useRead<VfReview>('vfReviewItems', { ...vfTarget, limit: 1 }, showSummary && !shareProof);
+  const summary = shareProof ? proof : separateSummary;
   const [vfTabAnswer, setVfTabAnswer] = useState<VfOverview | null>(null);
   const reportVfTab = useCallback((next: VfOverview | null) => setVfTabAnswer(old => JSON.stringify(old) === JSON.stringify(next) ? old : next), []);
-  // A withdrawn target draws no VF surface at all (`vfSummaryOn` is off too).
-  let vfSnapshot: VfOverview | null = null;
-  if (vfTabOpen && !vfAccess.withdrawn) vfSnapshot = vfTabAnswer;
-  else if (vfSummaryOn) vfSnapshot = overviewOf(vfSummary.status, vfSummary.data);
+  const vfSnapshot = vfTabOpen && ownerMatches && !vfAccess.withdrawn ? vfTabAnswer
+    : showSummary ? overviewOf(summary.status, summary.data) : null;
+  const vfSummaryState = vfTabOpen ? undefined : ownerMatches && vfAccess.withdrawn ? summaryState : summary.noticeLabel;
+
+  const decisive = decisiveReference(r);
+  const gateTarget = { roundId: r.id, requestId: decisive?.requestId ?? '', attemptId: decisive?.attemptId ?? '' };
+  const gateMatchesOwner = sameVfTarget(gateTarget, props.vf.target);
+  const showGateSummary = (workspaceGate || (!workspace && gateOpen && view === 'verify')) && hasVfTarget(gateTarget)
+    && !(gateMatchesOwner && vfAccess.withdrawn);
+  // A Gate-only read supplies counts without changing the retained Review owner's access or draft.
+  const gateOwnerProof = proofOn && gateMatchesOwner ? proof : null;
+  const sharedGateRead = showSummary && sameVfTarget(gateTarget, vfTarget) ? summary : gateOwnerProof;
+  const separateGateRead = api.useRead<VfReview>('vfReviewItems', { ...gateTarget, limit: 1 }, showGateSummary && !sharedGateRead);
+  const gateRead = sharedGateRead ?? separateGateRead;
+  const gateSnapshot = showGateSummary ? overviewOf(gateRead.status, gateRead.data) : null;
   const openVf = () => pageMove(props, { view: 'vf-review' }, () => setGateOpen(false), () => setView('vf-review'));
+  const openGateVf = () => {
+    if (props.onWorkspaceReview) {
+      props.onWorkspaceReview(gateTarget);
+      return;
+    }
+    const changedTarget = !sameVfTarget(gateTarget, vfTarget);
+    pageMove(props, {
+      request: gateTarget.requestId, attempt: gateTarget.attemptId, view: 'vf-review',
+      ...(changedTarget ? { rulesPage: undefined, rule: undefined, issue: undefined, diagnostic: undefined, diagnosticRule: undefined, vfItem: undefined } : {}),
+    }, () => setGateOpen(false), () => {
+      setSelected(gateTarget.requestId);
+      setAttemptId(gateTarget.attemptId);
+      setView('vf-review');
+    });
+  };
   // The refused-summary button leaves once the VF tab opens: a keyboard user who pressed it continues on the VF tab trigger.
   const vfTabTrigger = useRef<HTMLButtonElement>(null);
   const focusVfTab = useRef(false);
@@ -220,7 +348,7 @@ function RoundWorkbench(props: ScreenProps & { round: RoundDetail; project: Roun
   const openVfItem = (itemId: string) => {
     if (props.setState && itemId) props.setState({ request: requestId, attempt: vfTarget.attemptId, view: 'vf-review', vfItem: itemId, rule: undefined, issue: undefined });
     else if (props.setState) props.setState({ view: 'vf-review', vfItem: undefined });
-    else props.setVfItem(itemId);
+    else setVfItem(itemId);
   };
   const resultsAddress = workspace ? 'verify' : undefined;
   // Move off the Gate address with the new detail so Back restores the Gate and the edit guard can keep it open.
@@ -253,7 +381,6 @@ function RoundWorkbench(props: ScreenProps & { round: RoundDetail; project: Roun
   const [issue, setIssue] = usePageValue(props, 'issue', '', ['rule']);
   const [registering, setRegistering] = useState(false);
   const [issueComposing, setIssueComposing] = useState(false);
-  const discussion = useDiscussionController(api);
   const [issueCursors, setIssueCursors] = useState<string[]>([]);
   // Bumped when a VF item creates or links a 사람 등록 항목: the issue reads on this Round start a new read instance.
   const [issueRefresh, setIssueRefresh] = useState(0);
@@ -285,7 +412,6 @@ function RoundWorkbench(props: ScreenProps & { round: RoundDetail; project: Roun
   const issueRegister = canContribute ? <Button ref={bindIssueRegister} variant="secondary" size="toolbar" onClick={() => replaceDetail({ rule: undefined, issue: undefined }, () => setIssueComposing(true), () => setIssue(''))}>{tx(roundText.registerItem)}</Button> : null;
   const issueDescription = <p className="text-xs text-text-secondary">{tx(roundText.issuesDescription)}</p>;
   const [closing, setClosing] = useState(false);
-  const gateController = useGateController({ api, round: r, actorId: props.actorId });
   const defectsRef = useRef<HTMLDivElement | null>(null);
   const [defectJump, setDefectJump] = useState(0);
   const lastDefectJump = useRef(0);
@@ -346,19 +472,29 @@ function RoundWorkbench(props: ScreenProps & { round: RoundDetail; project: Roun
           { id: 'activity', header: roundText.colLastActivity[lang], size: 140, sortable: false, cell: d => <FeatureTimestamp at={d.lastActivityAt} notation="list" /> },
         ], [api, lang]);
   const resultsVisible = view === 'verify';
-  const canShowGate = props.canGate === true;
+
   const overlay = registering || closing || issueComposing;
   const vfReview = vfAccess.withdrawn ? vfAccess.withdrawnNotice ?? <VfWithdrawn reason={vfAccess.withdrawn} retry={vfAccess.retry} /> :
     <VfReviewPanel key={`${vfScope}:${vfAccess.epoch}`} api={api} ui={ui} writes={vfWrites}
-      target={vfTarget} itemId={props.vfItem} roundSeq={r.seq} attemptNo={attempt?.attemptNo} roundOpen={r.status === 'open'}
+      target={vfTarget} itemId={vfItem} roundSeq={r.seq} attemptNo={attempt?.attemptNo} roundOpen={r.status === 'open'}
       ruleLabels={vfRuleLabels} issueLabels={issueLabels} drawerAvailable={!overlay && (!workspace || !gateOpen)}
       resolveVfReport={props.resolveVfReport}
       onItem={openVfItem} onOpenRule={openVfRule} onOpenIssue={openVfIssue} onIssueChanged={onIssueChanged} onAnswer={reportVfTab} onWithdraw={vfAccess.withdraw} />;
-  if (workspace?.suspended) return null;
+  const gatePanel = () => <GatePanel key={`${issueRefresh}:${props.canGate}`} api={api} ui={ui} round={r} actorId={props.actorId} completedAt={props.roundProof.completedAt ?? null}
+    {...(attempt ? { selectedAttempt: { id: attempt.id, attemptNo: attempt.attemptNo } } : {})} controller={props.gateController}
+    readOnly={workspace?.mode === 'gate' && !props.gateWritable}
+    {...(workspace?.mode === 'gate' && props.onWorkspaceGateDetail ? {
+      openRule: (requestId, attemptId, rule) => props.onWorkspaceGateDetail?.({ request: requestId, attempt: attemptId, rule }),
+      openIssue: issue => props.onWorkspaceGateDetail?.({ issue }),
+      openResults: () => props.onWorkspaceGateDetail?.({}),
+    } : {})}
+    vfSummary={gateSnapshot ? <Button size="toolbar" variant="link" className="h-auto justify-start whitespace-normal text-left"
+      onClick={openGateVf}>{tx(vfText.gateSummary(gateSnapshot))}</Button> : null} />;
+  if (workspace?.mode === 'gate') return gatePanel();
   let vfBody: ReactNode;
   if (view === 'vf-review') {
-    if (canReadVf) vfBody = <>{workspace && <ReadView query={request} empty={tx(roundText.noRoundRequests)}>{() => null}</ReadView>}{vfReview}</>;
-    else if (requestId) vfBody = <ReadView query={request} empty={tx(vfText.notFound)}>{detail => <p role="status" className="text-sm text-text-secondary">{detail.roundId === r.id && !props.vfItem ? tx(vfText.noSnapshot) : tx(vfText.notFound)}</p>}</ReadView>;
+    if (canReadVf && ownerMatches) vfBody = <>{workspace && <ReadView query={request} empty={tx(roundText.noRoundRequests)}>{() => null}</ReadView>}{vfReview}</>;
+    else if (requestId) vfBody = <ReadView query={request} empty={tx(vfText.notFound)}>{detail => <p role="status" className="text-sm text-text-secondary">{detail.roundId === r.id && !vfItem ? tx(vfText.noSnapshot) : tx(vfText.notFound)}</p>}</ReadView>;
     else vfBody = <ReadView query={latest} empty={tx(vfText.noSnapshot)}>{() => <p role="status" className="text-sm text-text-secondary">{tx(vfText.noSnapshot)}</p>}</ReadView>;
   }
   const completed = workspace && view === 'workspace-validation' ? decisiveReference(r) : null;
@@ -368,7 +504,6 @@ function RoundWorkbench(props: ScreenProps & { round: RoundDetail; project: Roun
   ] as const;
   const defaultWorkspaceView = workspace?.mode === 'validate' ? 'workspace-validation' : 'vf-review';
   return <div className={view === 'source' ? 'flex min-h-0 min-w-0 flex-1 flex-col gap-2 break-keep' : fill ? 'flex min-w-0 flex-1 flex-col gap-2 break-keep' : 'grid min-w-0 gap-2 break-keep'} data-testid="result-first-workbench">
-    {vfWrites.slot}
     {props.roundsNotice}
     {!workspace && <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
       <FieldList layout="inline"><FieldRow label={tx(projectText.software)}>{project.softwareLabel ?? tx(sharedText.unassigned)}</FieldRow><FieldRow label={tx(roundText.attempt)}><span aria-label={tx(roundText.selectedVerdictLabel)} className="inline-flex flex-wrap items-center gap-1">{attempt ? <><span>{tx(roundText.attemptHash(attempt.attemptNo))}<span className="font-mono text-xs" title={requestId}>{tx(roundText.requestShort(shortId(requestId, { style: 'prefix' })))}</span></span><StateBadge value={attempt.verdict ?? 'none'} /></> : tx(sharedText.noCompletedAttempt)}</span></FieldRow><FieldRow label={tx(roundText.latestExecution)}><ReadView query={latest}>{() => latest.data?.rows.length ? <ReadView query={latestDetail}>{() => { const latestState = STATE_TEXT[latest.data?.rows[0]?.state ?? '']; return <span aria-label={tx(roundText.latestRunLabel)} className="text-xs text-text-secondary">{latestAttempt ? tx(roundText.attemptPrefix(latestAttempt.attemptNo)) : ''}{latestState ? tx(latestState) : tx(roundText.unknownState)} · <FeatureTimestamp at={latestAttempt?.endedAt ?? latest.data?.rows[0]?.createdAt} notation="summary" />{attempt?.outcome === 'succeeded' && latestAttempt?.id !== attempt.id ? ` · ${tx(roundText.completedResult(attempt.attemptNo))}` : ''}</span>; }}</ReadView> : tx(roundText.noRequests)}</ReadView></FieldRow></FieldList>
@@ -387,10 +522,6 @@ function RoundWorkbench(props: ScreenProps & { round: RoundDetail; project: Roun
           <TabsTrigger ref={vfTabTrigger} value={defaultWorkspaceView}>{tx(workspace.mode === 'validate' ? workspaceText.details : vfText.title)}</TabsTrigger>
           {navigation.map(([id, label]) => <TabsTrigger key={id} value={id}>{tx(label)}</TabsTrigger>)}
         </TabsList>
-        {workspace.mode === 'review' && canShowGate && <Button variant="secondary" size="toolbar" onClick={event => {
-          returnFocusRef.current = event.currentTarget;
-          pageMove(props, { view: 'gate', issue: undefined, vfItem: undefined }, () => {}, () => setGateOpen(true));
-        }}>{tx(roundText.gateDecision)}</Button>}
       </div>
       {view === 'workspace-validation' && <TabsContent value="workspace-validation"><WorkspaceValidation key={JSON.stringify([workspace.round.latestAttempt?.id, completed?.attemptId])} api={api} ui={ui} round={r} summary={workspace.round} completed={completed}
         formatCount={workspace.formatCount} onOpenSource={openSource} previewEvidence={workspace.previewEvidence}
@@ -436,7 +567,7 @@ function RoundWorkbench(props: ScreenProps & { round: RoundDetail; project: Roun
         <div className="flex flex-wrap items-center gap-3"><label htmlFor="rules-required" className="flex items-center gap-2 text-xs"><Checkbox id="rules-required" checked={required === 'true'} onCheckedChange={value => setRequired(String(value === true))} />{tx(roundText.requiredOnly)}</label><Choice label={tx(roundText.sortResults)} value={sort} onChange={setSort} options={[['ruleId', tx(roundText.sortRuleId)], ['result', tx(roundText.sortResult)], ['required', tx(roundText.sortRequired)]]} /></div>
       </div></View>
     </Tabs>
-    {(resultsVisible || (workspace && gateOpen)) && !overlay ? gateOpen ? ui.drawer({ title: tx(roundText.gateDecision), subtitle: tx(roundText.gateSubtitle(r.seq)), returnFocusRef, requestClose: () => { setGateOpen(false); if (props.state?.view === 'gate') props.setState?.({ view: resultsAddress }); }, body: <GatePanel key={issueRefresh} api={api} ui={ui} round={r} actorId={props.actorId} completedAt={props.completedAt} {...(attempt ? { selectedAttempt: { id: attempt.id, attemptNo: attempt.attemptNo } } : {})} controller={gateController} vfSummary={vfSnapshot ? <Button size="toolbar" variant="link" className="h-auto justify-start whitespace-normal text-left" onClick={openVf}>{tx(vfText.gateSummary(vfSnapshot))}</Button> : null} /> }) : issue ? ui.issueDetail?.({
+    {(resultsVisible || (workspace && gateOpen)) && !overlay ? gateOpen ? ui.drawer({ title: tx(roundText.gateDecision), subtitle: tx(roundText.gateSubtitle(r.seq)), returnFocusRef, requestClose: () => { setGateOpen(false); if (props.state?.view === 'gate') props.setState?.({ view: resultsAddress }); }, body: gatePanel() }) : issue ? ui.issueDetail?.({
       issueId: issue, expectedProjectId: r.projectId, hostRoundId: r.id, returnFocusRef: issueReturnFocusRef, onClose: () => setIssue(''),
       ...(ui.sourceView ? { source: { roundId: r.id, files: r.sampleSet.files, open: openSource } } : {}),
     }) : null : null}

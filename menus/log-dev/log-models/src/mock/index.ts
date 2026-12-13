@@ -270,7 +270,10 @@ export const logModelsActionsMock: readonly AnyMockAction[] = Object.entries(act
     if (name === 'roundOpen') {
       const errors = input.logUploads !== undefined || input.sampleSet === undefined ? roundLogOpenErrors(input) : [];
       if (input.expectedStage !== undefined && (typeof input.expectedStage !== 'string' || !projectStages.includes(input.expectedStage))) {
-        return [field('expectedStage', 'malformed'), ...errors];
+        errors.unshift(field('expectedStage', 'malformed'));
+      }
+      if (input.expectedRoundSeq !== undefined && (typeof input.expectedRoundSeq !== 'number' || !Number.isSafeInteger(input.expectedRoundSeq) || input.expectedRoundSeq < 1)) {
+        errors.push(field('expectedRoundSeq', 'malformed'));
       }
       return errors;
     }
@@ -319,11 +322,13 @@ export const logModelsActionsMock: readonly AnyMockAction[] = Object.entries(act
       if (!p) throw new MockActionInvalid([field('projectId', 'not_found')]);
       if (input.expectedStage !== undefined && p.stage !== input.expectedStage) throw new MockActionInvalid([field('expectedStage', 'project_stage_changed')]);
       if (!isOpenMockProject(p)) throw new MockActionInvalid([field('projectId', 'project_not_open')]);
+      const seq = nextMockRoundSeq(p.id);
+      if (input.expectedRoundSeq !== undefined && seq !== input.expectedRoundSeq) throw new MockActionInvalid([field('expectedRoundSeq', 'round_seq_changed')]);
       const attachmentIds = ((input.logUploads as { attachmentIds: string[] } | undefined)?.attachmentIds ?? []).map(id => id.toLowerCase());
       const received = attachmentIds.length ? mockRoundLogContents(actor, attachmentIds) : undefined;
       const sampleSet = received?.sampleSet ?? input.sampleSet as RoundDetail['sampleSet'];
       if (p.openRound) throw new MockActionInvalid([field('projectId', 'open_round_exists')]);
-      const r: StoredRound = { ...structuredClone(rounds[0]!), ...roundOwner(p), id: crypto.randomUUID(), projectId: p.id, seq: nextMockRoundSeq(p.id), stage: p.stage, status: 'open', gateDecisions: [], sampleSet, hasReceivedLogs: attachmentIds.length > 0, receivedEntries: received?.files ?? [], note: String(input.note ?? ''), createdAt: new Date().toISOString() };
+      const r: StoredRound = { ...structuredClone(rounds[0]!), ...roundOwner(p), id: crypto.randomUUID(), projectId: p.id, seq, stage: p.stage, status: 'open', gateDecisions: [], sampleSet, hasReceivedLogs: attachmentIds.length > 0, receivedEntries: received?.files ?? [], note: String(input.note ?? ''), createdAt: new Date().toISOString() };
       if (received) {
         uploads.claimUploads?.(attachmentIds);
         storeMockRoundLogs(r.id, received.names);

@@ -84,6 +84,10 @@ export function WorkspaceLogUpload({ projectId, project, refresh, onHandoffActiv
   const inspect = useMenuFetch(roundLogInspectEndpoint);
   const outcome = useActionOutcome();
   const [retry, setRetry] = useState<{ send: NonNullable<ActionResult<Record<string, unknown>>['retry']> } | null>(null);
+  const [destination, setDestination] = useState<{ seq: number | undefined } | null>(null);
+  const [chooseAgain, setChooseAgain] = useState(false);
+  const availableSeq = project?.nextRoundSeq ?? undefined;
+  const expectedRoundSeq = destination ? destination.seq : availableSeq;
   useLayoutEffect(() => () => onHandoffActiveChange(false), [onHandoffActiveChange]);
   let reason: Text | undefined;
   if (!can(ROUND_MANAGE)) reason = text.noPermission;
@@ -91,6 +95,7 @@ export function WorkspaceLogUpload({ projectId, project, refresh, onHandoffActiv
   // A same-key confirmation can recover the receipt of the write that opened the visible Round.
   else if (project?.openRound && !retry) reason = text.nextRound;
   else if (!project || !open.ready || (!retry && !inspect.ready)) reason = text.batchBusy;
+  else if (chooseAgain) reason = text.chooseRoundAgain;
   const readiness = useRef(reason);
   useLayoutEffect(() => { readiness.current = reason; }, [reason]);
 
@@ -106,10 +111,12 @@ export function WorkspaceLogUpload({ projectId, project, refresh, onHandoffActiv
       if (readiness.current) return { status: 'held', reason: readiness.current };
     }
     if (signal.aborted) return;
-    const result = await (retry ? retry.send() : open.run({ projectId, logUploads: { attachmentIds } }));
+    const result = await (retry ? retry.send() : open.run({ projectId, logUploads: { attachmentIds },
+      ...(expectedRoundSeq === undefined ? {} : { expectedRoundSeq }) }));
     if (signal.aborted) return;
     setRetry(result.retry ? { send: result.retry } : null);
     if (result.outcome === 'ok') {
+      setDestination(null);
       onHandoffActiveChange(false);
       const roundId = result.data?.roundId;
       onRoundOpened(typeof roundId === 'string' && isUuid(roundId) ? roundId.toLowerCase() : undefined);
@@ -119,14 +126,26 @@ export function WorkspaceLogUpload({ projectId, project, refresh, onHandoffActiv
     if (result.fieldErrors.some(field => field.code === 'open_round_exists')) {
       // A locked concurrent-open refusal is invalid and does not invalidate the Kernel reads.
       if (result.outcome === 'invalid') refresh();
-      return { status: 'held', reason: text.nextRound };
+      return { status: 'held', reason: text.openRoundBlocksUpload };
+    }
+    if (result.fieldErrors.some(field => field.code === 'round_seq_changed')) {
+      setChooseAgain(true);
+      if (result.outcome === 'invalid') refresh();
+      return { status: 'held', reason: text.roundChanged };
     }
     return { status: 'held', reason: text.openFailed };
   }
 
-  const pendingBatchHint = project?.nextRoundSeq != null
-    ? text.roundAfterUpload(formatNumber(project.nextRoundSeq, lang))
+  const pendingBatchHint = expectedRoundSeq !== undefined
+    ? text.roundAfterUpload(formatNumber(expectedRoundSeq, lang))
     : text.roundAfterUploadUnnumbered;
-  return <WorkspaceUpload waitStatus={{ pendingBatchHint }} profile="log-archive" accept={WORKSPACE_LOG_EXTENSIONS} limit={ROUND_LOG_MAX_FILES} label={text.logDrop}
-    reason={reason && tx(reason)} pending={false} onBatchHandoff={save} onReset={() => { setRetry(null); onHandoffActiveChange(false); }} />;
+  return <>
+    <WorkspaceUpload waitStatus={{ pendingBatchHint }} profile="log-archive" accept={WORKSPACE_LOG_EXTENSIONS} limit={ROUND_LOG_MAX_FILES} label={text.logDrop}
+      reason={reason && tx(reason)} pending={false} onSelection={() => setDestination({ seq: availableSeq })} onBatchHandoff={save}
+      onReset={() => { setRetry(null); setDestination(null); setChooseAgain(false); onHandoffActiveChange(false); }} />
+    {reason === text.chooseRoundAgain && <Button type="button" size="toolbar" variant="outline" className="justify-self-start"
+      onClick={() => { setDestination({ seq: availableSeq }); setChooseAgain(false); }}>
+      {tx(availableSeq === undefined ? text.chooseNextRound : text.chooseRound(formatNumber(availableSeq, lang)))}
+    </Button>}
+  </>;
 }
