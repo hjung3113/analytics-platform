@@ -73,7 +73,7 @@ describe.skipIf(!(APP_URL && MIGRATE_URL && WORKSPACE_ID))('usage summary diagno
     const dir = await mkdtemp(join(tmpdir(), 'synthetic-diag-'));
     const warnings: string[] = [];
     const logger = pino({ level: 'warn' }, { write(line) { warnings.push(JSON.parse(line).msg); } });
-    const builtin = vi.spyOn(eqv, 'eqvContribution').mockReturnValue({ permissions: [{ permission: 'synthetic:builtin', capability: 'workspace.read' }] });
+    const builtin = vi.spyOn(eqv, 'eqvContribution').mockReturnValue({ permissions: [{ permission: 'synthetic:builtin', capability: 'workspace.read' }] } as unknown as ReturnType<typeof eqv.eqvContribution>);
     try {
       const config = loadConfig();
       const snapshotMenus = [

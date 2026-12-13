@@ -12,6 +12,8 @@ Menu Dispatch declarations of the `eqv` module ([ADR-0135](../../../adr/0135-eqv
 
 Menu `eqv-studio` unless noted. Reads that find nothing by id answer `empty`; a bad id is `error`.
 
+Each typed `eqv` read declares its phantom wire input type, allowed param keys and existing hand parser together (`modules/eqv/domain/read-params.ts`). The API typecheck compares each typed read's inferred response and input contract against `menus/tools/topview-studio/src/endpoints.ts` and `menus/tools/topview/src/endpoints.ts` (`ClosedWire`), and `eqv-read-menu-drift.test.ts` checks the registered read inventory, allowed keys and input judgment without a DB. `eqv.template` stays on the legacy list in `menu-handler-results-ratchet.test.ts` because `repositories/eqv-read.ts:getTemplate` currently spreads the full table row (`workspaceId`, `createdBy`), disagreeing with `TemplateRead`.
+
 | Endpoint | Params | Data |
 | --- | --- | --- |
 | `eqv.layouts` | — | `{ rows: { id, layoutId, version, updatedAt }[] }` |

@@ -16,24 +16,8 @@ vi.mock(import('../modules/log-lifecycle/index.js'), async importOriginal => ({
 // Remove an ID when its handler is typed or retired.
 const legacy = {
   endpoint: [
-    'eqv.aliasRules',
-    'eqv.baselineInventory',
-    'eqv.bindings',
-    'eqv.bundledTemplates',
-    'eqv.equipment-options',
-    'eqv.equipmentScopes',
-    'eqv.fleet',
-    'eqv.layoutDraft',
-    'eqv.layoutRevision',
-    'eqv.layoutRevisions',
-    'eqv.layouts',
-    'eqv.mappingVersion',
-    'eqv.mappingVersions',
-    'eqv.observedInventory',
-    'eqv.sampleWindows',
+    // `getTemplate` spreads the full table row (`workspaceId`, `createdBy`), disagreeing with `TemplateRead`.
     'eqv.template',
-    'eqv.templates',
-    'eqv.typeDictionary',
     'home.notices',
     'logDataset.baselineDetail',
     'logDataset.baselines',

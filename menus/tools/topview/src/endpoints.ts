@@ -29,7 +29,7 @@ export type EquipmentOptions = {
 };
 
 /** Available equipment and its half-open data window, in naive seconds; `to` follows the last record's whole second. */
-export const equipmentOptions = defineEndpoint<Record<string, never>, EquipmentOptions>({
+export const equipmentOptions = defineEndpoint<Record<never, never>, EquipmentOptions>({
   id: 'eqv.equipment-options',
   menuId: 'eqv:focus',
   paramKeys: {},
