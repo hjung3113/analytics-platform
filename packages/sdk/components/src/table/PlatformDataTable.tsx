@@ -224,7 +224,7 @@ type TableBaseProps<T> = {
   isRowMuted?: (row: T) => boolean;
   preferenceKey: string;
   pageSize?: number;
-  /** Short, visible text beside the SDK-owned result count, shown while an answered offset result is displayed. */
+  /** Short, visible text after the SDK-owned result count that wraps as needed while an answered offset result is displayed. */
   resultSummaryText?: string;
   /** Optional keyset/externally paged surface: summary and previous/next controls are owned by the caller.
    * `loadPage` returns the current chunk; no result-wide total is claimed. Default keeps offset pagination. */
@@ -636,11 +636,19 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
       else resultSummary = m(data.total === 1 ? 'tableSummaryPageOne' : 'tableSummaryPage', { total, page: shownPage + 1, pages: pageCount });
     }
   }
-  const resultCount = <span ref={countSpan.ref} className={cn('tabular whitespace-nowrap', !mergeToolbar && 'ml-auto')}>{resultSummary}{resultSummaryText && <><span aria-hidden="true"> · </span><span>{resultSummaryText}</span></>}</span>;
+  const resultCount = <span ref={resultSummaryText ? undefined : countSpan.ref} className={cn('tabular whitespace-nowrap', !mergeToolbar && !resultSummaryText && 'ml-auto')}>{resultSummary}</span>;
+  const resultCountGroup = resultSummaryText ? (
+    <span ref={countSpan.ref} className={cn('flex min-w-0 max-w-full flex-wrap items-baseline gap-1 tabular', !mergeToolbar && 'ml-auto')}>
+      {resultCount}
+      <span className="min-w-0 whitespace-normal wrap-anywhere">
+        <span aria-hidden="true"> · </span><span>{resultSummaryText}</span>
+      </span>
+    </span>
+  ) : resultCount;
   const resultLine = (
     <div ref={statusLine.ref} data-table-status-line className={cn('relative flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-text-muted', p.fill && 'shrink-0', !mergeToolbar && 'min-h-9 border-t border-border-subtle px-3 py-1.5')} aria-live={groupedOutcome ? 'off' : 'polite'}>
       {!mergeToolbar && filterLine}
-      {descriptionByCount ? <span className="inline-flex items-center gap-2"><ToolbarDescription subtitle={p.subtitle} lang={lang} descriptionId={descriptionId} />{resultCount}</span> : resultCount}
+      {descriptionByCount ? <span className={cn('inline-flex items-center gap-2', resultSummaryText && 'min-w-0 max-w-full')}><ToolbarDescription subtitle={p.subtitle} lang={lang} descriptionId={descriptionId} />{resultCountGroup}</span> : resultCountGroup}
       <span className="relative flex min-w-0 flex-wrap items-center gap-2">
         {/* Keep the label measurable while idle without extending the page's scroll width. */}
         <span className={refreshing ? 'contents' : 'invisible pointer-events-none absolute w-0 overflow-hidden'}>

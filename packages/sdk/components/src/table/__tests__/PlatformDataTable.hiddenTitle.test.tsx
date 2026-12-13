@@ -135,6 +135,25 @@ describe('PlatformDataTable hidden page title (#1234)', () => {
     expect(text).toBeVisible();
   });
 
+  it.each([
+    { lang: 'ko', count: '2건 · 1/2 페이지', period: '조회 기간 2026-12-29~2027-01-03 집계' },
+    { lang: 'en', count: '2 results · page 1/2', period: 'Aggregated for 2026-12-29~2027-01-03' },
+  ])('can wrap the $lang cross-year period separately from the result count', async ({ lang, count, period }) => {
+    width = 200;
+    localStorage.setItem('platform:lang', lang);
+    render(<InWorkspacePanelProvider value><I18nProvider><PlatformProvider equipmentAxes={[]} adapter={adapter} registry={registry}>
+      <PlatformDataTable title="Audit" ariaLabel="Audit rows" columns={columns} getRowId={row => row.id}
+        rows={[{ id: 'a' }, { id: 'b' }]} pageSize={1} resultSummaryText={period} preferenceKey="result-text-wrap" height={300} />
+    </PlatformProvider></I18nProvider></InWorkspacePanelProvider>);
+    const countText = await screen.findByText(count);
+    const periodText = screen.getByText(period);
+    expect(countText).toHaveClass('whitespace-nowrap');
+    const periodItem = periodText.parentElement;
+    expect(periodItem).toHaveClass('min-w-0', 'whitespace-normal', 'wrap-anywhere');
+    expect(countText.parentElement).toContainElement(periodItem);
+    expect(countText.parentElement).toHaveClass('flex', 'flex-wrap', 'max-w-full');
+  });
+
   it('uses the merged toolbar width for overflow at 220px and keeps filters and count reachable', async () => {
     width = 220;
     const user = userEvent.setup();

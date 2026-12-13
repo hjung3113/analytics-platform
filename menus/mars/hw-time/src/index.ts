@@ -28,7 +28,6 @@ export const manifests: MenuEntry[] = [
     id: 'hw-time', primary: true, group: GROUP,
     keywords: { ko: ['가동', '동작시간'], en: ['operation time', 'runtime'] },
     label: { ko: 'HW Time', en: 'HW Time' },
-    searchAliases: ['동작시간', '동작 시간', 'operation time'],
     paletteDescription: { ko: '연결된 패널에서 Module과 Motion의 동작시간을 분석합니다.', en: 'Analyze Module and Motion operation time with linked panels.' },
     description: { ko: '연결된 패널에서 Module과 Motion의 동작시간을 분석합니다.', en: 'Analyze Module and Motion operation time with linked panels.' },
     path: '/hw-time', icon: LayoutDashboard, permission: PERMISSION,
