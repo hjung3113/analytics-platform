@@ -176,7 +176,9 @@ export function computeCoverage<
     return { key, state: stateOf(declaredBy.map((d) => d.support)), declaredBy };
   });
   const ruleSetRevisions = [...catalog.revisions].sort((a, b) => cmp(a.ruleSetKey, b.ruleSetKey) || cmp(a.revision, b.revision));
-  return {
+  // Infer this object before forming the return union so internal requirements
+  // do not become an optional key on the non-computable wire branches.
+  const computed = {
     computable: true as const,
     specPin: spec.specPin,
     requirements,
@@ -184,6 +186,7 @@ export function computeCoverage<
     ruleSetRevisions,
     coverageDigest: coverageDigest(spec.specPin, requirements, ruleSetRevisions),
   };
+  return computed;
 }
 
 export function countStates(requirements: readonly { state: CoverageState }[]) {

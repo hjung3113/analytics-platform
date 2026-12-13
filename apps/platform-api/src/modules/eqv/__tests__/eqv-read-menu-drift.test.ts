@@ -68,6 +68,11 @@ type EmptyParamId = { [Id in TypedReadId]: string extends keyof SpecById<Id>['pa
 
 it('the menu can consume the closed response shapes for every typed eqv read', () => {
   type ActualResponses = { [Id in TypedReadId]: Read<ReadById<Id>> };
+  type ReadsWithoutOkData = {
+    [Id in TypedReadId]: [ActualResponses[Id]] extends [never] ? Id : never;
+  }[TypedReadId];
+  expectTypeOf<ReadsWithoutOkData>().toBeNever();
+
   type ClosedResponses = { [Id in TypedReadId]: ClosedWire<Data<SpecById<Id>>, Read<ReadById<Id>>> };
   expectTypeOf<ActualResponses>().toExtend<ClosedResponses>();
 });
