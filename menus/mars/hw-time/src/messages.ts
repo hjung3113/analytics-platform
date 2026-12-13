@@ -13,7 +13,7 @@ export const HW_TIME_MESSAGES = {
   tablePageSubItemDailyTotalOverAllModules: { ko: "하위 항목 전체 일 합계 · Module·Motion과 무관", en: "Sub-item daily total over all Modules · independent of Module·Motion" },
   tablePageBreakdownLegend: { ko: "구성 범례", en: "Breakdown legend" },
   tablePageSubItem: { ko: "하위 항목", en: "Sub-item" },
-  tablePageQueryDates: { ko: "조회 날짜", en: "Query dates" },
+  tablePageQueryPeriod: { ko: "조회 기간 {period} 집계", en: "Aggregated for {period}" },
   tablePageTotal: { ko: "합계", en: "Total" },
   tablePageSubItemRowsMegRows: { ko: "설비 하위 항목 {length}행 · MEG {megRows}행", en: "{length} sub-item rows · MEG {megRows} rows" },
   tablePageRows: { ko: "{length}행", en: "{length} rows" },

@@ -120,6 +120,21 @@ describe('PlatformDataTable hidden page title (#1234)', () => {
     expect(within(toolbar()).getByRole('button', { name: '더보기' })).toBeTruthy();
   });
 
+  it('shows secondary result text beside the workspace count and keeps the offset pager', async () => {
+    const user = userEvent.setup();
+    render(<InWorkspacePanelProvider value><I18nProvider><PlatformProvider equipmentAxes={[]} adapter={adapter} registry={registry}>
+      <PlatformDataTable title="감사" ariaLabel="감사 목록" columns={columns} getRowId={row => row.id}
+        rows={[{ id: 'a' }, { id: 'b' }]} pageSize={1} resultSummaryText="조회 조건" preferenceKey="result-text" height={300} />
+    </PlatformProvider></I18nProvider></InWorkspacePanelProvider>);
+    const count = await screen.findByText('2건 · 1/2 페이지');
+    const text = screen.getByText('조회 조건');
+    expect(text).toBeVisible();
+    expect(text.closest('[data-table-status-line]')).toBe(count.closest('[data-table-status-line]'));
+    await user.click(screen.getByRole('button', { name: '다음' }));
+    expect(await screen.findByText('2건 · 2/2 페이지')).toBeVisible();
+    expect(text).toBeVisible();
+  });
+
   it('uses the merged toolbar width for overflow at 220px and keeps filters and count reachable', async () => {
     width = 220;
     const user = userEvent.setup();

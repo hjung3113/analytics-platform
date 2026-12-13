@@ -224,6 +224,8 @@ type TableBaseProps<T> = {
   isRowMuted?: (row: T) => boolean;
   preferenceKey: string;
   pageSize?: number;
+  /** Short, visible text beside the SDK-owned result count, shown while an answered offset result is displayed. */
+  resultSummaryText?: string;
   /** Optional keyset/externally paged surface: summary and previous/next controls are owned by the caller.
    * `loadPage` returns the current chunk; no result-wide total is claimed. Default keeps offset pagination. */
   externalPagination?: { summary: ReactNode; controls: ReactNode };
@@ -622,17 +624,19 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
   const filterLine = filterFields.length > 0 && <div className={cn('min-w-0 flex-1', mergeToolbar && hasLead ? 'basis-40' : (!mergeToolbar || hasLeftPageControls) && 'basis-80')}><FilterLine fields={filterFields} filters={columnFilters.filters} lang={lang} dropped={droppedNote.dropped} onChange={droppedNote.change} onClear={() => { columnFilters.clear(); droppedNote.reset(); }} limit={columnFilters.limit} check={p.urlState?.validate} /></div>;
   const pageControlsNode = p.pageControls && <div ref={pageControlsOnRight ? undefined : pageControls.ref} data-table-page-controls className="flex min-w-0 max-w-full flex-wrap items-center gap-2">{p.pageControls}</div>;
   let resultSummary: ReactNode = t('loading');
+  let resultSummaryText: string | undefined;
   if (shown && !(loading && outOfRange)) {
     if (!success) resultSummary = '—';
     else if (p.externalPagination) resultSummary = p.externalPagination.summary;
     else {
       const total = formatNumber(data.total, lang);
+      resultSummaryText = p.resultSummaryText;
       if (p.compact && pageCount === 1) resultSummary = m('tableSummaryCount', { total });
       else if (outOfRange) resultSummary = m('tableSummaryOutOfRange', { total, pages: pageCount });
       else resultSummary = m(data.total === 1 ? 'tableSummaryPageOne' : 'tableSummaryPage', { total, page: shownPage + 1, pages: pageCount });
     }
   }
-  const resultCount = <span ref={countSpan.ref} className={cn('tabular whitespace-nowrap', !mergeToolbar && 'ml-auto')}>{resultSummary}</span>;
+  const resultCount = <span ref={countSpan.ref} className={cn('tabular whitespace-nowrap', !mergeToolbar && 'ml-auto')}>{resultSummary}{resultSummaryText && <><span aria-hidden="true"> · </span><span>{resultSummaryText}</span></>}</span>;
   const resultLine = (
     <div ref={statusLine.ref} data-table-status-line className={cn('relative flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-text-muted', p.fill && 'shrink-0', !mergeToolbar && 'min-h-9 border-t border-border-subtle px-3 py-1.5')} aria-live={groupedOutcome ? 'off' : 'polite'}>
       {!mergeToolbar && filterLine}

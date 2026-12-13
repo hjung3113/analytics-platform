@@ -105,7 +105,9 @@ export default function RawTablePanel({ linked = false, equipment, highlightedRo
   const { lang } = useI18n();
   const { pageParam, setPage } = usePlatform();
   const { start, end } = periodDates(useQueryContext());
-  const dates = start === end ? start : `${start} ~ ${end}`;
+  const sameYear = start.slice(0, 4) === end.slice(0, 4);
+  const dayLabel = (date: string) => sameYear ? date.slice(5) : date;
+  const period = start === end ? dayLabel(start) : `${dayLabel(start)}~${dayLabel(end)}`;
   const filter = useHwTimeFilterContext();
   const module = linked ? null : pageParam('drillModule');
   const motion = linked ? null : pageParam('drillMotion');
@@ -175,13 +177,7 @@ export default function RawTablePanel({ linked = false, equipment, highlightedRo
     setPage({ moduleType: typeId, drillMotion: motion, drillModule: motion ? value : null, row: null, trend: null, focus: null,
       [MOTION_BASIS_KEY]: motion && typeId === pageParam('moduleType') ? pageParam(MOTION_BASIS_KEY) : null });
   }, [filter, pageParam, responseType, setPage]);
-  const rawColumns = useRawTableColumns(level, motion, activeSeries, { projected: checkedSeries !== undefined, enter: filter?.moduleType || responseType ? enter : undefined });
-  const columns = useMemo<PlatformColumn<HwTimeTableRow>[]>(() => [
-    ...rawColumns.slice(0, 1),
-    // Series column IDs are sortable keys. The hyphen keeps this display-only ID outside their namespace.
-    { id: 'query-dates', header: m('tablePageQueryDates'), size: 200, sortable: false, value: () => dates },
-    ...rawColumns.slice(1),
-  ], [rawColumns, m, dates]);
+  const columns = useRawTableColumns(level, motion, activeSeries, { projected: checkedSeries !== undefined, enter: filter?.moduleType || responseType ? enter : undefined });
 
   const megRows = listed.length - dataRows.length;
   const rowCount = megRows > 0 ? (m('tablePageSubItemRowsMegRows', { length: String(dataRows.length), megRows: String(megRows) }))
@@ -198,6 +194,7 @@ export default function RawTablePanel({ linked = false, equipment, highlightedRo
       : <PlatformDataTable<HwTimeTableRow> fill editableColumnGroups
         title={m('tablePageHwTimeTable')} ariaLabel={m('tablePageHwTimeOperationTimeTable')}
         subtitle={level === 2 ? undefined : (m('tablePageUseTheArrowBesideAValueTo'))}
+        resultSummaryText={start && end ? m('tablePageQueryPeriod', { period }) : undefined}
         columns={columns} getRowId={row => row.id} filterKey={JSON.stringify(queryDrill)} preferenceKey={`hw-time-table:columns:v1:L${level + 1}`}
         activeRowId={focus} highlightedRowIds={highlightedRowIds} pageSize={25} urlState={urlState}
         loadPage={(query, signal) => pages.fetch({ ...queryDrill, ...query, sorting: serverSorting(query.sorting) }, signal)}
