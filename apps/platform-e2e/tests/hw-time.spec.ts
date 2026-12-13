@@ -248,8 +248,28 @@ test.describe('HW Time analysis selection', () => {
     const table = panel(page, 'table').getByRole('table', { name: 'HW Time 동작시간 표' });
     const unselectedRow = table.getByRole('cell', { name: 'PHOTO0103', exact: true });
     const selectedRow = table.getByRole('cell', { name: 'PHOTO0105', exact: true });
+    // The rows are virtualized and a narrow panel keeps only a few of them: the total comes from the table's
+    // row count (24 rows and the header), and a row further down is scrolled to before it is read.
+    const expectAllRows = async () => {
+      await expect(table).toHaveAttribute('aria-rowcount', '25');
+      await expect.poll(async () => {
+        if (await unselectedRow.count() > 0) return true;
+        await table.evaluate(element => {
+          for (let box: Element | null = element; box; box = box.parentElement) {
+            if (box.scrollHeight > box.clientHeight && /auto|scroll/.test(getComputedStyle(box).overflowY)) return box.scrollBy(0, box.clientHeight / 2);
+          }
+        });
+        return false;
+      }).toBe(true);
+      await unselectedRow.scrollIntoViewIfNeeded();
+      await expect(unselectedRow).toBeVisible();
+    };
+    const expectOnlySelectedRow = async () => {
+      await expect(table).toHaveAttribute('aria-rowcount', '2');
+      await expect(unselectedRow).toHaveCount(0);
+    };
     await tableTab.click();
-    await expect(unselectedRow).toBeVisible();
+    await expectAllRows();
     await expect(tableTab).not.toHaveAttribute('aria-description', /필터됨/);
 
     const chartTab = workspace(page).getByRole('tab', { name: 'PM1 · Motion별', exact: true });
@@ -270,7 +290,7 @@ test.describe('HW Time analysis selection', () => {
     await expect.poll(() => query(page).getAll('motionEquipment')).toEqual(['PHOTO0105']);
     await tableTab.click();
     await expect(selectedRow).toBeVisible();
-    await expect(unselectedRow).toHaveCount(0);
+    await expectOnlySelectedRow();
     await expect(tableTab).toHaveAttribute('aria-description', '필터됨 · 1 · 선택 적용');
     await evidence(page, testInfo, 'analysis-selection-filtered');
 
@@ -283,14 +303,14 @@ test.describe('HW Time analysis selection', () => {
     await expect.poll(() => query(page).has('motionEquipment')).toBe(false);
     expect(query(page).get('row')).toBe('PHOTO0105');
     await tableTab.click();
-    await expect(unselectedRow).toBeVisible();
+    await expectAllRows();
     await expect(tableTab).not.toHaveAttribute('aria-description', /필터됨/);
 
     await page.goto(sharedUrl);
     await page.reload();
     await tableTab.click();
     await expect(selectedRow).toBeVisible();
-    await expect(unselectedRow).toHaveCount(0);
+    await expectOnlySelectedRow();
     await expect(tableTab).toHaveAttribute('aria-description', '필터됨 · 1 · 선택 적용');
     await chartTab.click();
     await more.press('Enter');
@@ -301,7 +321,7 @@ test.describe('HW Time analysis selection', () => {
     await expect.poll(() => query(page).has('motionEquipment')).toBe(false);
     expect(query(page).get('row')).toBe('PHOTO0105');
     await tableTab.click();
-    await expect(unselectedRow).toBeVisible();
+    await expectAllRows();
     await expect(tableTab).not.toHaveAttribute('aria-description', /필터됨/);
   });
 });

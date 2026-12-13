@@ -800,9 +800,9 @@ describe('HW Time saved view panels', () => {
     ['상한 초과 파레토', pareto, '파레토 차트', 'pareto'],
     ['현재 단계', { ...makeInstance('moduleMotions'), id: 'current' }, '가로 막대', 'current'],
   ] as const)('opens the declared recipe inside the %s slot', async (title, instance, shape, slotId) => {
-    const primary = slotId === 'current';
+    const stepSlot = slotId === 'current';
     const store = createFakeSavedViewStore([saved({
-      page: primary ? stepFourPage : [],
+      page: stepSlot ? stepFourPage : [],
       panels: { version: 1, instances: [instance] },
     })]);
     await renderOverview('', answer, { savedViews: store, children: <Probe />, realWorkspace: true });
@@ -812,17 +812,17 @@ describe('HW Time saved view panels', () => {
     expect(tab.dataset.tabPanelId).toBe(slotId);
     fireEvent.keyDown(tab, { key: 'F10', shiftKey: true });
     const recipe = await screen.findByRole('menuitem', { name: '이 패널 만든 방법' });
-    if (primary) expect(screen.queryByRole('menuitem', { name: '숨기기' })).toBeNull();
+    // Step four is linked, so the Motion answer is the primary panel and the step slot can be hidden.
+    if (stepSlot) expect(screen.getByRole('menuitem', { name: '숨기기' })).toBeTruthy();
     fireEvent.click(recipe);
     const slot = document.querySelector<HTMLElement>(`[data-dock-panel="${slotId}"]`);
     expect(slot).toBeTruthy();
     const body = await within(slot!).findByRole('region', { name: '패널 설명 본문' });
     expect(within(body).getByText(shape)).toBeTruthy();
-    if (primary) {
+    if (stepSlot) {
       expect(within(body).getByText('AnalysisChartFrame')).toBeTruthy();
-      for (const label of ['숨기기', '고정']) {
-        expect(within(body).getByText(label).closest('li')?.textContent).toContain('미사용');
-      }
+      expect(within(body).getByText('숨기기').closest('li')?.textContent).not.toContain('미사용');
+      expect(within(body).getByText('고정').closest('li')?.textContent).toContain('미사용');
     }
   });
 
@@ -1029,7 +1029,7 @@ describe('HW Time approved stepped workspace', () => {
   ] as const)('restores %s with only its defaults', async (search, step, ids, legend) => {
     await renderOverview(search);
     expect(config().ids).toEqual(ids); expect(config().persistKey).toBe('hw-time-v2');
-    expect(config().primary).toBe('current'); expect(chart().legend).toBe(legend);
+    expect(config().primary).toBe(step === 4 ? 'motion-breakdown' : 'current'); expect(chart().legend).toBe(legend);
     expect(addButton()).toBeTruthy();
     const current = within(screen.getByRole('region', { name: 'panel current' }));
     // #3999 (owner decision 2A): the options sit folded in the workspace actions row, never in a panel head.
