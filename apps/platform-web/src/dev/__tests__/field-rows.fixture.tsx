@@ -92,7 +92,8 @@ function ChipRows() {
         <UserChip user={{ display_name: '김지민' }} sub="jimin.kim@example.test" />
       </FieldRow>
       <FieldRow label="검토자">
-        <UserChip user={{ display_name: '이수현' }} sub={`${'reviewer.'.repeat(6)}@example.test`} />
+        {/* This address wraps in the narrow row and fits in one column after widening to 60rem. */}
+        <UserChip user={{ display_name: '이수현' }} sub="reviewer.access@example.test" />
       </FieldRow>
     </FieldList>
   );
@@ -183,7 +184,7 @@ createRoot(root).render(
     <section aria-label="열 값 묶음" className="w-[58rem]">
       <StackedRows />
     </section>
-    <section aria-label="기본 사용자" className="w-[19rem]">
+    <section aria-label="기본 사용자" className="w-[18rem]">
       <ChipRows />
     </section>
     <section aria-label="열 사용자" className="w-[58rem]">

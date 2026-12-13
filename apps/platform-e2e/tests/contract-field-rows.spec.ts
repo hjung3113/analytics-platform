@@ -240,7 +240,7 @@ test('FieldRow aligns stacked short lines at the row end or column start (#4085)
   expect(Math.max(...foldedLineOffsets), 'wrapped stack item starts at the left').toBeLessThanOrEqual(PX_TOLERANCE);
 });
 
-test('FieldRow aligns the decider name with a wrapped email and preserves short stacks (#4085)', async ({ page }) => {
+test('FieldRow aligns the decider name with a wrapped email and preserves short stacks (#4085)', async ({ page }, testInfo) => {
   const single = page.getByRole('region', { name: '기본 사용자' });
   const columns = page.getByRole('region', { name: '열 사용자' });
   const edges = (name: Locator) => name.evaluate(el => {
@@ -252,8 +252,11 @@ test('FieldRow aligns the decider name with a wrapped email and preserves short 
     const value = el.closest('dd')!;
     const row = value.parentElement!;
     const sub = el.nextElementSibling!;
+    const stack = el.closest('[data-field-stack]')!;
     return {
       rowEnd: row.getBoundingClientRect().right - parseFloat(getComputedStyle(row).paddingRight),
+      stackStart: stack.getBoundingClientRect().left,
+      subWraps: stack.hasAttribute('data-sub-wraps'),
       name: lines(el)[0]!,
       sub: lines(sub).map(line => ({ left: line.left, right: line.right })),
       subStart: sub.getBoundingClientRect().left,
@@ -271,6 +274,7 @@ test('FieldRow aligns the decider name with a wrapped email and preserves short 
 
   const long = await edges(single.getByText('이수현'));
   expect(long.sub.length).toBeGreaterThan(1);
+  expect(long.subWraps, 'wrapped email activates the stack wrap marker').toBe(true);
   expect(Math.abs(long.name.left - long.subStart), 'name shares the wrapped second line’s left edge').toBeLessThanOrEqual(PX_TOLERANCE);
   expect(Math.max(...long.sub.map(line => Math.abs(line.left - long.subStart))), 'wrapped second line starts at the left')
     .toBeLessThanOrEqual(PX_TOLERANCE);
@@ -284,8 +288,14 @@ test('FieldRow aligns the decider name with a wrapped email and preserves short 
   await single.evaluate(el => { el.style.width = '60rem'; });
   await expect.poll(async () => {
     const widened = await edges(single.getByText('이수현'));
-    return widened.sub.length === 1 && Math.abs(widened.name.right - widened.rowEnd) <= PX_TOLERANCE;
-  }, { message: 'name returns to the row end once the email fits' }).toBe(true);
+    return { emailLines: widened.sub.length, subWraps: widened.subWraps };
+  }, { message: 'the wrap marker clears once the email fits on one line' }).toEqual({ emailLines: 1, subWraps: false });
+  // At 60rem the column rule aligns both text lines at the start of the text stack beside the avatar.
+  const widened = await edges(single.getByText('이수현'));
+  expect(Math.abs(widened.name.left - widened.stackStart), 'name at the column start').toBeLessThanOrEqual(PX_TOLERANCE);
+  expect(Math.abs(widened.sub[0]!.left - widened.stackStart), 'email at the column start').toBeLessThanOrEqual(PX_TOLERANCE);
+  await single.scrollIntoViewIfNeeded();
+  await evidence(page, testInfo, 'field-row-user-stack-after-widen');
 });
 
 test('FieldList columns keep the row inset in line with the section heading (#4085)', async ({ page }, testInfo) => {

@@ -2778,6 +2778,27 @@ it.each([false, true])('preserves newer focus through a delayed hosted kickoff (
   expect(document.activeElement === (blurHistory ? document.body : history)).toBe(true);
 });
 
+const sendLabel = '3차 보냄 기록';
+const sendDialog = () => within(document.body).getByRole('dialog', { name: sendLabel });
+const sendSubmit = () => within(sendDialog()).getByRole('button', { name: sendLabel });
+const retrySend = () => within(sendDialog()).getByRole('button', { name: '같은 요청 다시 확인' });
+
+async function openWorkspaceSend() {
+  const trigger = () => within(container).getByRole('button', { name: sendLabel });
+  await waitFor(() => expect(trigger()).toBeEnabled());
+  click(trigger());
+  expect(sendDialog()).toBeVisible();
+}
+
+function expectWorkspaceSendReceipt() {
+  const workspace = within(container).getByRole('tabpanel', { name: '작업 공간' });
+  const receipt = within(workspace).getByText('3차 보낸 기록', { selector: 'dt' });
+  expect(receipt.nextElementSibling).toBeVisible();
+  expect(receipt.nextElementSibling).toHaveTextContent(/^.+ · 합성 검증팀$/);
+  expect(within(workspace).getByRole('button', { name: '3차 보냄 다시 기록' })).toBeEnabled();
+  expect(within(document.body).queryByRole('dialog', { name: /3차 보냄/ })).not.toBeInTheDocument();
+}
+
 async function workspaceSend() {
   let openRoundId = ID;
   let resultSent: NonNullable<RoundWorkspace['rounds'][number]['resultSent']> | null = null;
@@ -2789,9 +2810,9 @@ async function workspaceSend() {
   } satisfies RoundWorkspace) : q.endpoint === 'logLifecycle.roundDetail' && q.params.roundId === B ? ok({ ...round, id: B }) : undefined);
   await waitFor(() => expect(button('결과 정리')).toBeTruthy());
   click(button('결과 정리'));
-  await waitFor(() => expect(button('3차 보냄 기록').disabled).toBe(false));
-  change('form input', '합성 검증팀');
-  click(button('3차 보냄 기록'));
+  await openWorkspaceSend();
+  change('[role="dialog"] form input', '합성 검증팀');
+  click(sendSubmit());
   await waitFor(() => expect(t.sent[0]?.request).toMatchObject({
     action: 'logLifecycle.roundResultSend', input: { roundId: ID, recipient: '합성 검증팀' },
   }));
@@ -2800,31 +2821,29 @@ async function workspaceSend() {
 
 it('refreshes the stage Round receipt after sending from the workspace', async () => {
   const t = await workspaceSend();
+  activateRoundTab('이력');
+  expect(query().get('tab')).toBe('history');
   t.record();
   await act(async () => { t.sent[0]?.resolve({ outcome: 'ok', data: { roundId: ID }, fieldErrors: [], replayed: false, version: null, correlationId: 'sent' }); });
-  await waitFor(() => {
-    const receipt = [...document.querySelectorAll('dt')].find(node => node.textContent === '3차 보낸 기록');
-    expect(receipt?.nextElementSibling?.textContent).toMatch(/^.+ · 합성 검증팀$/);
-    expect(button('3차 보냄 다시 기록').disabled).toBe(false);
-  });
+  activateRoundTab('작업 공간');
+  await waitFor(expectWorkspaceSendReceipt);
   expect(t.queries.filter(q => q.endpoint === 'logLifecycle.roundWorkspace').length).toBeGreaterThan(1);
 });
 
 
 it('rechecks an uncertain send with the original action key after refresh', async () => {
   const t = await workspaceSend();
+  click(within(sendDialog()).getByRole('button', { name: '취소' }));
   await act(async () => { t.sent[0]?.resolve({ outcome: 'unknown', data: null, fieldErrors: [], replayed: false, version: null, correlationId: 'uncertain' }); });
-  await waitFor(() => expect(button('같은 요청 다시 확인').disabled).toBe(false));
-  expect(button('3차 보냄 기록').disabled).toBe(true);
-  click(button('같은 요청 다시 확인'));
+  await openWorkspaceSend();
+  expect(t.queries.filter(q => q.endpoint === 'logLifecycle.roundWorkspace').length).toBeGreaterThan(1);
+  expect(retrySend()).toBeEnabled();
+  expect(sendSubmit()).toBeDisabled();
+  click(retrySend());
   await waitFor(() => expect(t.sent[1]?.request).toEqual(t.sent[0]?.request));
   t.record();
   await act(async () => { t.sent[1]?.resolve({ outcome: 'ok', data: { roundId: ID }, fieldErrors: [], replayed: true, version: null, correlationId: 'sent' }); });
-  await waitFor(() => {
-    const receipt = [...document.querySelectorAll('dt')].find(node => node.textContent === '3차 보낸 기록');
-    expect(receipt?.nextElementSibling?.textContent).toMatch(/^.+ · 합성 검증팀$/);
-    expect(button('3차 보냄 다시 기록').disabled).toBe(false);
-  });
+  await waitFor(expectWorkspaceSendReceipt);
 });
 
 it('keeps a pending send and its same-key retry across stage and History switches', async () => {
@@ -2834,26 +2853,34 @@ it('keeps a pending send and its same-key retry across stage and History switche
   expect(query().get('tab')).toBe('history');
   activateRoundTab('작업 공간');
   click(button('결과 정리'));
-  await waitFor(() => {
-    expect(button('3차 보냄 기록').disabled).toBe(true);
-    expect(button('3차 보냄 기록').getAttribute('aria-busy')).toBe('true');
-  });
-  click(button('3차 보냄 기록'));
+  await openWorkspaceSend();
+  expect(sendSubmit()).toBeDisabled();
+  expect(sendSubmit()).toHaveAttribute('aria-busy', 'true');
+  expect(within(sendDialog()).getByRole('textbox')).toHaveValue('합성 검증팀');
+  click(sendSubmit());
   expect(t.sent).toHaveLength(1);
   await act(async () => { t.sent[0]?.resolve({ outcome: 'unknown', data: null, fieldErrors: [], replayed: false, version: null, correlationId: 'uncertain' }); });
-  await waitFor(() => expect(button('같은 요청 다시 확인').disabled).toBe(false));
+  await openWorkspaceSend();
+  expect(retrySend()).toBeEnabled();
   click(button('검수'));
+  activateRoundTab('이력');
+  expect(query().get('tab')).toBe('history');
+  activateRoundTab('작업 공간');
   click(button('결과 정리'));
-  await waitFor(() => expect(button('같은 요청 다시 확인').disabled).toBe(false));
-  click(button('같은 요청 다시 확인'));
+  await openWorkspaceSend();
+  expect(retrySend()).toBeEnabled();
+  expect(sendSubmit()).toBeDisabled();
+  click(retrySend());
   await waitFor(() => expect(t.sent[1]?.request).toEqual(t.sent[0]?.request));
   t.replaceRound();
   await act(async () => { t.sent[1]?.resolve({ outcome: 'unknown', data: null, fieldErrors: [], replayed: true, version: null, correlationId: 'uncertain' }); });
-  await waitFor(() => expect(button('3차 보냄 기록').disabled).toBe(false));
-  expect(text('같은 요청 다시 확인')).toBe(false);
-  change('form input', '새 차수 검증팀');
-  click(button('3차 보냄 기록'));
+  await openWorkspaceSend();
+  expect(within(sendDialog()).queryByRole('button', { name: '같은 요청 다시 확인' })).not.toBeInTheDocument();
+  expect(within(sendDialog()).getByRole('textbox')).toHaveValue('');
+  change('[role="dialog"] form input', '새 차수 검증팀');
+  click(sendSubmit());
   await waitFor(() => expect(t.sent[2]?.request.input).toEqual({ roundId: B, recipient: '새 차수 검증팀' }));
+  expect(t.sent[2]?.request.idempotencyKey).not.toBe(t.sent[0]?.request.idempotencyKey);
 });
 
 const historyRound: RoundWorkspace['rounds'][number] = {
