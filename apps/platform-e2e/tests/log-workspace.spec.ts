@@ -47,8 +47,8 @@ test('development workspace records the recipient and refreshes the sent result'
   await expect(page).toHaveURL(/[?&]stage=send(?:&|$)/);
   await page.getByRole('textbox', { name: '받는 사람' }).fill('합성 E2E 검증팀');
   await page.getByRole('button', { name: '2차 보냄 기록', exact: true }).click();
-  const receipt = page.locator('dl').filter({ has: page.getByText('보낸 기록', { exact: true }) });
-  await expect(receipt.getByText(/^.+ · 합성 E2E 검증팀$/)).toBeVisible();
+  const receipt = (seq: number) => page.locator('dl').filter({ has: page.getByText(`${seq}차 보낸 기록`, { exact: true }) });
+  await expect(receipt(2).getByText(/^.+ · 합성 E2E 검증팀$/)).toBeVisible();
   await expect(page.getByRole('button', { name: '2차 보냄 다시 기록', exact: true })).toBeVisible();
   await expect(stages.getByText('보냄', { exact: true })).toBeVisible();
   const rounds = page.getByRole('combobox', { name: '차수 목록' });
@@ -57,7 +57,7 @@ test('development workspace records the recipient and refreshes the sent result'
   await expect(page.getByRole('heading', { name: '1차 결과 정리' })).toBeVisible();
   await page.getByRole('textbox', { name: '받는 사람' }).fill('합성 이전 차수 검증팀');
   await page.getByRole('button', { name: '1차 보냄 기록', exact: true }).click();
-  await expect(receipt.getByText(/ · 합성 이전 차수 검증팀$/)).toBeVisible();
+  await expect(receipt(1).getByText(/ · 합성 이전 차수 검증팀$/)).toBeVisible();
   await evidence(page, testInfo, 'workspace-earlier-round-result-sent');
 
   await stages.getByRole('button', { name: '로그', exact: true }).click();
@@ -74,7 +74,7 @@ test('development workspace records the recipient and refreshes the sent result'
   await expect(rounds).toHaveText('2차 열림');
   await expect(sendStage).toHaveAttribute('aria-pressed', 'true');
   await expect(page.getByRole('heading', { name: '2차 결과 정리' })).toBeVisible();
-  await expect(receipt.getByText(/ · 합성 E2E 검증팀$/)).toBeVisible();
+  await expect(receipt(2).getByText(/ · 합성 E2E 검증팀$/)).toBeVisible();
 });
 
 test('development work opens a review item from the old board address and returns to the lists', async ({ page }, testInfo) => {

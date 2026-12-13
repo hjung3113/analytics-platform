@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { afterEach, expect, it, vi } from 'vitest';
 import { MenuQueryHost } from '../../../lib/host/MenuQueryHost';
 import { ProjectScreen } from '../ProjectScreen';
+import { WorkspaceSendPanel } from '../WorkspaceSendPanel';
 import type { GateDecision, Presentation, RoundWorkspace, RuleResult, ScreenProps } from '../contracts';
 
 const { copy } = vi.hoisted(() => ({ copy: vi.fn() }));
@@ -257,12 +258,22 @@ it.each([false, true])('shows the send receipt and matching action for recorded=
     resultSend: { exportResults: vi.fn(), sendForm: (_id, _reason, _reasonId, labels) => <button type="button">{labels.submit}</button> },
   });
   fireEvent.click(stage('결과 정리'));
-  const receipt = screen.queryByText('보낸 기록');
+  const receipt = screen.queryByText('1차 보낸 기록');
   if (recorded) {
     expect(receipt?.closest('dl')).not.toBeNull();
     expect(receipt?.nextElementSibling).toHaveTextContent(new RegExp(`^.+ · ${recipient}$`));
   } else expect(receipt).toBeNull();
   expect(screen.getByRole('button', { name: recorded ? '1차 보냄 다시 기록' : '1차 보냄 기록' })).toBeVisible();
+});
+
+it('omits early record-send guidance when Round management is unavailable', () => {
+  const api: ScreenProps['api'] = {
+    useRead: <T,>() => ({ status: 'done', data: { ...detail, gateDecisions: [] } as T, retry: vi.fn() }),
+    useAction: () => ({ pending: false, run: vi.fn() }),
+  };
+  render(<WorkspaceSendPanel api={api} round={round} project={project} canRound={false} formatCount={String} suspended={false} />);
+  expect(screen.getByText('완료 시도 판정')).toBeVisible();
+  expect(screen.queryByText(/검수까지 마치면/)).toBeNull();
 });
 
 it('applies the shared selected-stage surface separately from the current step', () => {

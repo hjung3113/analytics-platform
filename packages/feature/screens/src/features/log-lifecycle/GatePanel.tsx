@@ -6,7 +6,7 @@ import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescript
 import { GATE_TEXT, REASON_TEXT, STATE_TEXT, type Action, type Attempt, type CursorPage, type Page, type ValidationIssueRow, type ReadState, type RequestDetail, type RuleResult, type RoundDetail, type ScreenProps, type WriteResult } from './contracts';
 import { Disclosure, GateBadge, ReadView, writeFailure, WriteError } from './presentation';
 import { decisiveReference } from './RoundExecution';
-import { formText, sharedText } from './messages';
+import { formText, projectText, sharedText } from './messages';
 import { CopyEvidenceButton } from './CopyEvidenceButton';
 import { gateText } from './Gate.messages';
 import { roundText } from './Round.messages';
@@ -269,11 +269,12 @@ function GatePanelView({ api, ui, round, completedAt, selectedAttempt, vfSummary
   const unavailableReferenceMessage = basis?.decisiveAttemptId === null
     ? tx(gateText.noBasisAttempt)
     : tx(gateText.basisAttemptError);
+  const basisLabel = tx(projectText.roundAction(round.seq, gateText.serverBasis));
   return <section aria-label={tx(gateText.gateDecision)} className="grid min-w-0 grid-cols-1 gap-4 break-keep">
     <div className="flex items-center justify-between gap-2"><GateBadge decision={latestGateDecision?.decision} /><span className="text-xs text-text-muted">{tx(gateText.humanApproval)}</span></div>
     {reasons.length > 0 ? <div className="grid gap-2">{ui.trust(reasons, completedAt)}{reasons.map(r => <p key={r} className="text-xs text-text-secondary">{tx(REASON_TEXT[r] ?? gateText.availabilityUnknown)}</p>)}</div> : null}
-    <section aria-label={tx(gateText.serverBasis)} className="grid gap-2 text-xs">
-      <h3 className="font-semibold">{tx(gateText.serverBasis)}</h3>
+    <section aria-label={basisLabel} className="grid gap-2 text-xs">
+      <h3 className="font-semibold">{basisLabel}</h3>
       <div className="grid min-w-0 gap-1">
         <FieldList layout="inline" className="min-w-0"><FieldRow label={tx(gateText.basisAttempt)}>{basisAttemptSummary(tx, basis, format.summary, selectedAttempt)}</FieldRow></FieldList>
         <FieldList layout="inline" className="min-w-0"><FieldRow label={tx(gateText.validationResults)}>{resultSummary}</FieldRow><FieldRow label={tx(gateText.requiredVerdict)}>{requiredSummary}</FieldRow></FieldList>
@@ -323,6 +324,6 @@ function GatePanelView({ api, ui, round, completedAt, selectedAttempt, vfSummary
       <span>{tx(gateText.immutableWarning)}</span>
     </AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel disabled={locked}>{tx(gateText.cancel)}</AlertDialogCancel><Button disabled={!canSubmit || locked || !selected?.allowed} onClick={() => { setConfirmOpen(false); void submit(round); }}>{tx(gateText.record)}</Button></AlertDialogFooter></AlertDialogContent></AlertDialog></>}
     <h3 className="text-sm font-semibold">{tx(gateText.historyTitle)}</h3>
-    {orderedGateDecisions.length === 0 ? <p className="text-xs text-text-muted">{tx(gateText.noDecisions)}</p> : orderedGateDecisions.map(d => <div key={d.id} className="grid gap-2 border-t border-border-subtle pt-3 text-xs"><GateBadge decision={d.decision} /><p>{d.decidedBy.displayName || tx(sharedText.unknownName)} · <FeatureTimestamp at={d.at} notation="feed" />{d.selfApproved ? tx(gateText.selfApproved) : ''}</p><p>{d.reason}</p>{d.exception ? <p className="[overflow-wrap:anywhere]" title={d.exception.riskAcceptedBy}>{tx(gateText.exceptionHistory(d.exception.scope, actorNames.get(d.exception.riskAcceptedBy) || d.exception.riskAcceptedBy, d.exception.until))}</p> : null}<Disclosure label={tx(gateText.basisAtDecision)}><BasisJson basis={d.basis} /></Disclosure></div>)}
+    {orderedGateDecisions.length === 0 ? <p className="text-xs text-text-muted">{tx(gateText.noDecisions)}</p> : orderedGateDecisions.map(d => <div key={d.id} className="grid gap-2 border-t border-border-subtle pt-3 text-xs"><GateBadge decision={d.decision} /><p>{d.decidedBy.displayName || tx(sharedText.unknownName)} · <FeatureTimestamp at={d.at} notation="feed" />{d.selfApproved ? tx(gateText.selfApproved) : ''}</p><p>{d.reason}</p>{d.exception ? <p className="[overflow-wrap:anywhere]" title={d.exception.riskAcceptedBy}>{tx(gateText.exceptionHistory(d.exception.scope, actorNames.get(d.exception.riskAcceptedBy) || d.exception.riskAcceptedBy, d.exception.until))}</p> : null}<Disclosure label={tx(projectText.roundAction(round.seq, gateText.basisAtDecision))}><BasisJson basis={d.basis} /></Disclosure></div>)}
   </section>;
 }

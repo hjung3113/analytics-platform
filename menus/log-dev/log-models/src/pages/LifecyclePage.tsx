@@ -1,8 +1,8 @@
 import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, type SyntheticEvent } from 'react';
 import { EmbeddedPane, AuditTimeline, DataTrustIndicator, PageKeyWarning, PersonPicker, usePageKeyRules, DetailDrawer, PlatformDataTable, PlatformPage, HeaderOverflowItem } from '@ap/components';
 import { PeopleNamesScope, PlatformLink, formatText, useEndpointRefreshEpoch, useI18n, useMessages, usePlatform, useScopeValidationId, useTimeNotation, useUnsavedGuard, type PageProps } from '@ap/kernel';
-import { formatNumber, type AuditEvent, type Text } from '@ap/contracts';
-import { GATE_TEXT, STAGE_TEXT, isRequestPeriodValue, MenuQueryHost, MODEL_SEARCH_MAX_LENGTH, ModelsScreen, ProjectScreen, RequestsScreen, workspaceRoundPanelAddress, type Presentation, type ProjectEvent, type ScreenProps, type TableParts } from '@ap/feature-screens/operator-screens/log-lifecycle';
+import { formatNumber, isRecord, type AuditEvent, type Text } from '@ap/contracts';
+import { formText, GATE_TEXT, STAGE_TEXT, isRequestPeriodValue, MenuQueryHost, MODEL_SEARCH_MAX_LENGTH, ModelsScreen, projectText, ProjectScreen, RequestsScreen, workspaceRoundPanelAddress, type Presentation, type ProjectEvent, type ScreenProps, type TableParts } from '@ap/feature-screens/operator-screens/log-lifecycle';
 import { roundSourceView } from '../round-source-slot';
 import { isUuid, isVfItemId, isDiagnosticSelection, PROJECT_MANAGE, ROUND_MANAGE, GATE_DECIDE, ITEM_DECIDE, ISSUE_CONTRIBUTE, ISSUE_LINK, ISSUE_TRIAGE } from '../endpoints';
 import { isModelHierarchyNodeId } from '../hierarchy';
@@ -28,6 +28,7 @@ function MetadataTable<T extends { id: string }>({ rows, title, columns, rowActi
 }
 /** Own keys only: history snapshots are server JSON, so a key like `constructor` must not resolve to an inherited member. */
 const own = <T,>(table: Readonly<Record<string, T>>, key: string): T | undefined => (Object.hasOwn(table, key) ? table[key] : undefined);
+const projectKinds = { new: formText.kindNew, redevelopment: formText.kindRedevelopment };
 export function formatProjectEventSnapshot(value: unknown, lang: 'ko' | 'en'): string | null {
   if (value === null || value === undefined) return null;
   if (typeof value !== 'object') return String(value);
@@ -36,7 +37,7 @@ export function formatProjectEventSnapshot(value: unknown, lang: 'ko' | 'en'): s
     const label = field ? formatText(field, lang) : key;
     let text: Text | undefined;
     switch (key) {
-      case 'kind': text = own(lifecycleMessages.timelineKinds, String(entry)); break;
+      case 'kind': text = own(projectKinds, String(entry)); break;
       case 'stage':
       case 'targetStage': text = own(STAGE_TEXT, String(entry)); break;
       case 'decision': text = own(GATE_TEXT, String(entry)); break;
@@ -47,10 +48,16 @@ export function formatProjectEventSnapshot(value: unknown, lang: 'ko' | 'en'): s
     return `${label}: ${display}`;
   }).join(' · ');
 }
-function ProjectTimeline({ events, projectId }: { events: ProjectEvent[]; projectId: string }) {
+function ProjectTimeline({ events, projectId, rounds }: { events: ProjectEvent[]; projectId: string; rounds: Parameters<Presentation['timeline']>[2] }) {
   const { lang } = useI18n();
+  const roundSeq = new Map(rounds.map(round => [round.id, round.seq]));
   const mapped: AuditEvent[] = events.map(e => {
-    const event = own(lifecycleMessages.timelineEvents, e.kind);
+    let event = own(lifecycleMessages.timelineEvents, e.kind);
+    if (e.kind === 'result_sent') {
+      const roundId = isRecord(e.after) ? e.after.roundId : undefined;
+      const seq = typeof roundId === 'string' ? roundSeq.get(roundId) : undefined;
+      event = seq === undefined ? projectText.sentReceipt : projectText.roundAction(seq, projectText.sentReceipt);
+    }
     const label = event ? formatText(event, lang) : e.kind;
     return { id: e.id, at: e.at, actor: e.actor.displayName || formatText(lifecycleMessages.unknownName, lang), action: e.kind === 'created' ? 'create' : 'update', source: 'user', target: { type: 'log_project', id: projectId, scopeId: null }, reason: e.reason ?? undefined, changes: { [label]: [formatProjectEventSnapshot(e.before, lang), formatProjectEventSnapshot(e.after, lang)] } };
   });
@@ -140,7 +147,7 @@ const ui: Presentation = {
   },
   table: parts => <MetadataTable {...parts} />,
   drawer: parts => <LifecycleDrawer parts={parts} />,
-  timeline: (events, projectId) => <ProjectTimeline events={events} projectId={projectId} />,
+  timeline: (events, projectId, rounds) => <ProjectTimeline events={events} projectId={projectId} rounds={rounds} />,
   trust: (reasons, completedAt) => completedAt ? <DataTrustIndicator summary wrap showWithoutTrust trust={null} assessments={reasons.length ? [{ kind: 'coverage', state: 'unknown', reason: 'check_failed', detail: reasons.join(', ') }] : []} /> : null,
 };
 
