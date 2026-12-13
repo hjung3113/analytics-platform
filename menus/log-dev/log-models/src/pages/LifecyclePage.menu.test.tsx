@@ -301,6 +301,76 @@ describe('project history snapshot', () => {
       fixtureEvents.splice(fixtureEvents.indexOf(added), 1);
     }
   });
+
+  it('renders readable project history rows for result_sent, round_logs_opened, round_log_file_deleted, and gate_decided without raw keys or full UUIDs', async () => {
+    const attachmentId = 'aa110000-0000-4000-8000-000000000801';
+    const deletionEventId = 'bb220000-0000-4000-8000-000000000802';
+    const gateDecisionId = '98290d9c-1e02-4915-a2bf-02519f672d4f';
+    const added = [
+      {
+        ...fixtureEvents[0]!,
+        id: '14470000-0000-4000-8000-000000000695',
+        kind: 'result_sent' as const,
+        before: {},
+        after: {
+          roundId: ROUND,
+          recipient: '합성 수신처 B',
+          summaryRef: { attemptId: ATTEMPT, verdict: 'incomplete', gateDecisionId: null, verdictRevision: null },
+        },
+      },
+      {
+        ...fixtureEvents[0]!,
+        id: '14470000-0000-4000-8000-000000000696',
+        kind: 'round_logs_opened' as const,
+        before: {},
+        after: { roundId: ROUND, roundSeq: 3, fileCount: 3 },
+      },
+      {
+        ...fixtureEvents[0]!,
+        id: '14470000-0000-4000-8000-000000000697',
+        kind: 'round_log_file_deleted' as const,
+        before: {},
+        after: { roundId: ROUND, attachmentId, eventId: deletionEventId },
+      },
+      {
+        ...fixtureEvents[0]!,
+        id: '14470000-0000-4000-8000-000000000698',
+        kind: 'gate_decided' as const,
+        before: { stage: 'alpha' },
+        after: { stage: 'beta', decision: 'approved', targetStage: 'beta', gateDecisionId, selfApproved: true },
+      },
+    ];
+    fixtureEvents.push(...added);
+    try {
+      mount('project');
+      await waitFor(() => expect(button('로그')).toBeTruthy());
+      const historyTab = [...document.querySelectorAll<HTMLElement>('[role="tab"]')].find(t => t.textContent?.startsWith('이력'));
+      act(() => { historyTab!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 })); });
+      await waitFor(() => expect(document.body.textContent).toContain('합성 수신처 B'));
+      const historyPanel = document.querySelector('[role="tabpanel"]:not([hidden])')?.textContent ?? '';
+      expect(historyPanel).toContain('3차 보낸 기록');
+      expect(historyPanel).toContain('받는 사람: 합성 수신처 B · 보낸 요약: 판정: 불완전');
+      expect(historyPanel).toContain('받은 로그로 차수 열기');
+      expect(historyPanel).toContain('차수: 3 · 파일 수: 3');
+      expect(historyPanel).toContain('3차 받은 로그 삭제');
+      expect(historyPanel).toContain('첨부: aa110000…');
+      expect(historyPanel).toContain('결정 ID: 98290d9c… · 자기 승인: 예');
+      expect(historyPanel).not.toContain('[object Object]');
+      expect(historyPanel).not.toContain(ROUND);
+      expect(historyPanel).not.toContain(ATTEMPT);
+      expect(historyPanel).not.toContain(attachmentId);
+      expect(historyPanel).not.toContain(deletionEventId);
+      expect(historyPanel).not.toContain(gateDecisionId);
+      expect(historyPanel).not.toContain('roundId:');
+      expect(historyPanel).not.toContain('roundSeq:');
+      expect(historyPanel).not.toContain('fileCount:');
+      expect(historyPanel).not.toContain('recipient:');
+      expect(historyPanel).not.toContain('summaryRef:');
+      expect(historyPanel).not.toContain('차수 ID:');
+    } finally {
+      for (const item of added) fixtureEvents.splice(fixtureEvents.indexOf(item), 1);
+    }
+  });
 });
 
 it('validates exactly the project stage vocabulary used by the lifecycle screens', () => {

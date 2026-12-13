@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRe
 import { EmbeddedPane, AuditTimeline, DataTrustIndicator, PageKeyWarning, PersonPicker, usePageKeyRules, DetailDrawer, PlatformDataTable, PlatformPage, HeaderOverflowItem } from '@ap/components';
 import { PeopleNamesScope, PlatformLink, formatText, useEndpointRefreshEpoch, useI18n, useMessages, usePlatform, useScopeValidationId, useTimeNotation, useUnsavedGuard, type PageProps } from '@ap/kernel';
 import { formatNumber, isRecord, type AuditEvent, type Text } from '@ap/contracts';
-import { formText, GATE_TEXT, STAGE_TEXT, isRequestPeriodValue, MenuQueryHost, MODEL_SEARCH_MAX_LENGTH, ModelsScreen, projectText, ProjectScreen, RequestsScreen, workspaceRoundPanelAddress, type Presentation, type ProjectEvent, type ScreenProps, type TableParts } from '@ap/feature-screens/operator-screens/log-lifecycle';
+import { formText, GATE_TEXT, STAGE_TEXT, STATE_TEXT, isRequestPeriodValue, MenuQueryHost, MODEL_SEARCH_MAX_LENGTH, ModelsScreen, projectText, ProjectScreen, RequestsScreen, workspaceRoundPanelAddress, type Presentation, type ProjectEvent, type ScreenProps, type TableParts } from '@ap/feature-screens/operator-screens/log-lifecycle';
 import { roundSourceView } from '../round-source-slot';
 import { isUuid, isVfItemId, isDiagnosticSelection, PROJECT_MANAGE, ROUND_MANAGE, GATE_DECIDE, ITEM_DECIDE, ISSUE_CONTRIBUTE, ISSUE_LINK, ISSUE_TRIAGE } from '../endpoints';
 import { isModelHierarchyNodeId } from '../hierarchy';
@@ -29,37 +29,113 @@ function MetadataTable<T extends { id: string }>({ rows, title, columns, rowActi
 /** Own keys only: history snapshots are server JSON, so a key like `constructor` must not resolve to an inherited member. */
 const own = <T,>(table: Readonly<Record<string, T>>, key: string): T | undefined => (Object.hasOwn(table, key) ? table[key] : undefined);
 const projectKinds = { new: formText.kindNew, redevelopment: formText.kindRedevelopment };
-export function formatProjectEventSnapshot(value: unknown, lang: 'ko' | 'en'): string | null {
-  if (value === null || value === undefined) return null;
-  if (typeof value !== 'object') return String(value);
-  return Object.entries(value).map(([key, entry]) => {
-    const field = own(lifecycleMessages.timelineFields, key);
-    const label = field ? formatText(field, lang) : key;
-    let text: Text | undefined;
+const IDENTITY_FIELDS = new Set(['modelId', 'ownerActorId', 'softwareId', 'gateDecisionId', 'attachmentId', 'roundId']);
+/** Internal row references with nothing for a reader to act on. */
+const INTERNAL_FIELDS = new Set(['eventId']);
+/** Inside `summaryRef`, attempt/gate UUIDs are internal references; readable fields (`verdict`, `verdictRevision`) stay. */
+const SUMMARY_OMIT_FIELDS = new Set(['attemptId', 'gateDecisionId']);
+const OMIT_ROUND_ID = new Set(['roundId']);
+
+function formatSnapshotScalar(key: string | null, entry: unknown, lang: 'ko' | 'en'): string {
+  let text: Text | undefined;
+  if (typeof entry === 'boolean') text = entry ? lifecycleMessages.booleanYes : lifecycleMessages.booleanNo;
+  else if (entry === null) text = lifecycleMessages.unassigned;
+  else if (key !== null) {
     switch (key) {
       case 'kind': text = own(projectKinds, String(entry)); break;
       case 'stage':
       case 'targetStage': text = own(STAGE_TEXT, String(entry)); break;
       case 'decision': text = own(GATE_TEXT, String(entry)); break;
-      default: if (entry === null) text = lifecycleMessages.unassigned;
+      case 'verdict': text = own(STATE_TEXT, String(entry)); break;
     }
-    const identity = key === 'modelId' || key === 'ownerActorId' || key === 'softwareId';
-    const display = text ? formatText(text, lang) : identity ? lifecycleIds.shortUuidsIn(String(entry)) : String(entry);
-    return `${label}: ${display}`;
-  }).join(' · ');
+  }
+  if (text) return formatText(text, lang);
+  const raw = String(entry);
+  const isIdentity = key !== null && (IDENTITY_FIELDS.has(key) || key.endsWith('Id'));
+  if (isIdentity || (key !== null && lifecycleIds.isUuid(raw))) return lifecycleIds.shortUuidsIn(raw);
+  return raw;
 }
+
+function formatSnapshotArray(items: readonly unknown[], lang: 'ko' | 'en'): string {
+  if (items.length === 0) return formatText(lifecycleMessages.none, lang);
+  return items.map(item => {
+    if (item === null || item === undefined) return formatText(lifecycleMessages.unassigned, lang);
+    if (Array.isArray(item)) return formatSnapshotArray(item, lang);
+    if (isRecord(item)) return formatSnapshotRecord(item, lang, { separator: ', ', emptyAsNone: true }) ?? formatText(lifecycleMessages.none, lang);
+    return formatSnapshotScalar(null, item, lang);
+  }).join(', ');
+}
+
+type SnapshotRecordOptions = {
+  omit?: ReadonlySet<string>;
+  omitNulls?: boolean;
+  separator?: string;
+  emptyAsNone?: boolean;
+};
+
+function formatSnapshotRecord(record: Record<string, unknown>, lang: 'ko' | 'en', options: SnapshotRecordOptions = {}): string | null {
+  const { omit, omitNulls = false, separator = ' · ', emptyAsNone = false } = options;
+  const hasRoundSeq = Object.hasOwn(record, 'roundSeq');
+  const parts: string[] = [];
+  for (const [key, entry] of Object.entries(record)) {
+    if (entry === undefined) continue;
+    if (INTERNAL_FIELDS.has(key) || omit?.has(key)) continue;
+    if (key === 'roundId' && hasRoundSeq) continue;
+    if (omitNulls && entry === null) continue;
+    const field = own(lifecycleMessages.timelineFields, key);
+    const label = field ? formatText(field, lang) : key;
+    if (key === 'summaryRef' && isRecord(entry)) {
+      const summary = formatSnapshotRecord(entry, lang, { omit: SUMMARY_OMIT_FIELDS, omitNulls: true, separator: ', ' });
+      if (summary) parts.push(`${label}: ${summary}`);
+      continue;
+    }
+    let display: string;
+    if (Array.isArray(entry)) display = formatSnapshotArray(entry, lang);
+    else if (isRecord(entry)) display = formatSnapshotRecord(entry, lang, { separator: ', ', emptyAsNone: true }) ?? formatText(lifecycleMessages.none, lang);
+    else display = formatSnapshotScalar(key, entry, lang);
+    parts.push(`${label}: ${display}`);
+  }
+  if (parts.length === 0) return emptyAsNone ? formatText(lifecycleMessages.none, lang) : null;
+  return parts.join(separator);
+}
+
+export function formatProjectEventSnapshot(value: unknown, lang: 'ko' | 'en', options?: { omit?: ReadonlySet<string> }): string | null {
+  if (value === null || value === undefined) return null;
+  if (Array.isArray(value)) return formatSnapshotArray(value, lang);
+  if (!isRecord(value)) return formatSnapshotScalar(null, value, lang);
+  return formatSnapshotRecord(value, lang, options);
+}
+
 function ProjectTimeline({ events, projectId, rounds }: { events: ProjectEvent[]; projectId: string; rounds: Parameters<Presentation['timeline']>[2] }) {
   const { lang } = useI18n();
-  const roundSeq = new Map(rounds.map(round => [round.id, round.seq]));
+  const roundSeq = new Map(rounds.map(round => [round.id.toLowerCase(), round.seq]));
   const mapped: AuditEvent[] = events.map(e => {
     let event = own(lifecycleMessages.timelineEvents, e.kind);
-    if (e.kind === 'result_sent') {
+    let omitAfter: ReadonlySet<string> | undefined;
+    if (e.kind === 'result_sent' || e.kind === 'round_log_file_deleted' || e.kind === 'round_logs_opened') {
       const roundId = isRecord(e.after) ? e.after.roundId : undefined;
-      const seq = typeof roundId === 'string' ? roundSeq.get(roundId) : undefined;
-      event = seq === undefined ? projectText.sentReceipt : projectText.roundAction(seq, projectText.sentReceipt);
+      const seq = typeof roundId === 'string' ? roundSeq.get(roundId.toLowerCase()) : undefined;
+      if (seq !== undefined) {
+        omitAfter = OMIT_ROUND_ID;
+        if (e.kind !== 'round_logs_opened') {
+          const baseEvent = e.kind === 'result_sent' ? projectText.sentReceipt : event;
+          if (baseEvent) event = projectText.roundAction(seq, baseEvent);
+        }
+      } else if (e.kind === 'result_sent') {
+        event = projectText.sentReceipt;
+      }
     }
     const label = event ? formatText(event, lang) : e.kind;
-    return { id: e.id, at: e.at, actor: e.actor.displayName || formatText(lifecycleMessages.unknownName, lang), action: e.kind === 'created' ? 'create' : 'update', source: 'user', target: { type: 'log_project', id: projectId, scopeId: null }, reason: e.reason ?? undefined, changes: { [label]: [formatProjectEventSnapshot(e.before, lang), formatProjectEventSnapshot(e.after, lang)] } };
+    return {
+      id: e.id,
+      at: e.at,
+      actor: e.actor.displayName || formatText(lifecycleMessages.unknownName, lang),
+      action: e.kind === 'created' ? 'create' : 'update',
+      source: 'user',
+      target: { type: 'log_project', id: projectId, scopeId: null },
+      reason: e.reason ?? undefined,
+      changes: { [label]: [formatProjectEventSnapshot(e.before, lang), formatProjectEventSnapshot(e.after, lang, omitAfter ? { omit: omitAfter } : undefined)] },
+    };
   });
   return <div className="min-w-0 [overflow-wrap:anywhere]"><AuditTimeline events={mapped} /></div>;
 }

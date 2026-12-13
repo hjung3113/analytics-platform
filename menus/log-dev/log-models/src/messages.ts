@@ -18,6 +18,9 @@ export const lifecycleMessages = {
   detailTab: { ko: '상세', en: 'Detail' },
   ownerCandidates: { ko: '담당자 후보', en: 'Owner candidates' },
   unassigned: { ko: '미지정', en: 'Not set' },
+  none: { ko: '없음', en: 'None' },
+  booleanYes: { ko: '예', en: 'Yes' },
+  booleanNo: { ko: '아니오', en: 'No' },
   unknownName: { ko: '이름 확인 불가', en: 'Name unavailable' },
   roundSourceReadonly: { ko: '이 Round의 샘플 목록을 읽기 전용으로 보여 줍니다. 근거 위치 담기와 조사 저장은 로그 탐색에서 합니다.', en: 'Displays this Round’s sample set in read-only mode. Add evidence locations and save investigations in Log explorer.' },
   timelineEvents: {
@@ -30,6 +33,9 @@ export const lifecycleMessages = {
     kind: { ko: '유형', en: 'Type' }, modelId: { ko: '모델', en: 'Model' },
     stage: { ko: '단계', en: 'Stage' }, ownerActorId: { ko: '담당', en: 'Owner' }, targetDate: { ko: '목표일', en: 'Target date' }, softwareId: { ko: 'SW', en: 'SW' },
     decision: { ko: '결정', en: 'Decision' }, targetStage: { ko: '대상 단계', en: 'Target stage' }, gateDecisionId: { ko: '결정 ID', en: 'Decision ID' }, selfApproved: { ko: '자기 승인', en: 'Self-approved' },
+    roundId: { ko: '차수 ID', en: 'Round ID' }, roundSeq: { ko: '차수', en: 'Round' }, fileCount: { ko: '파일 수', en: 'File count' },
+    attachmentId: { ko: '첨부', en: 'Attachment' }, recipient: { ko: '받는 사람', en: 'Recipient' },
+    summaryRef: { ko: '보낸 요약', en: 'Summary' }, verdict: { ko: '판정', en: 'Verdict' }, verdictRevision: { ko: '판정 리비전', en: 'Verdict revision' },
   } as Record<string, { readonly ko: string; readonly en: string }>,
 
 } as const;
