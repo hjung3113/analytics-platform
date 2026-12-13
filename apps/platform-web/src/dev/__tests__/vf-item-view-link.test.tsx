@@ -436,6 +436,151 @@ it.each([
   }
 }, 30_000);
 
+it('sends the draft read version after a concurrent project update so the other manager’s owner survives', async () => {
+  const adapter = mockAdapter();
+  const read = adapter.menuQuery.bind(adapter);
+  const PROJECT_DETAIL = 'logLifecycle.projectDetail';
+  const initialOwner = { id: 'owner-1', displayName: 'Initial Owner' };
+  const otherOwner = { id: 'owner-2', displayName: 'Other Manager' };
+  const serverProject = {
+    stage: 'registered',
+    openRound: null,
+    nextStages: ['kickoff', 'cancelled'],
+    owner: { ...initialOwner },
+    targetDate: '2026-11-20',
+    version: '1',
+  };
+  let releaseKickoff!: () => void;
+  const kickoffReply = new Promise<void>(resolve => { releaseKickoff = resolve; });
+  let releaseWorkspace!: () => void;
+  const workspaceReply = new Promise<void>(resolve => { releaseWorkspace = resolve; });
+  let releaseDetail!: () => void;
+  const detailReply = new Promise<void>(resolve => { releaseDetail = resolve; });
+  let holdReads = false;
+  const workspaceRechecking = vi.fn();
+  const detailRechecking = vi.fn();
+
+  vi.spyOn(adapter, 'menuQuery').mockImplementation(async (request, signal) => {
+    if (holdReads && request.endpoint === WORKSPACE) {
+      workspaceRechecking();
+      await workspaceReply;
+    }
+    if (holdReads && request.endpoint === PROJECT_DETAIL) {
+      detailRechecking();
+      await detailReply;
+    }
+    const answer = await read(request, signal);
+    if (answer.outcome !== 'ok' || !answer.data) return answer;
+    if (request.endpoint === WORKSPACE) {
+      const workspace = answer.data as RoundWorkspace;
+      return {
+        ...answer,
+        data: {
+          ...workspace,
+          project: {
+            ...workspace.project,
+            stage: serverProject.stage,
+            openRound: serverProject.openRound,
+            owner: { ...serverProject.owner },
+            targetDate: serverProject.targetDate,
+            version: serverProject.version,
+          },
+          rounds: [],
+        },
+      };
+    }
+    if (request.endpoint === PROJECT_DETAIL) {
+      const detail = answer.data as Record<string, unknown>;
+      return {
+        ...answer,
+        data: {
+          ...detail,
+          stage: serverProject.stage,
+          openRound: serverProject.openRound,
+          nextStages: serverProject.nextStages,
+          owner: { ...serverProject.owner },
+          targetDate: serverProject.targetDate,
+          version: serverProject.version,
+        },
+      };
+    }
+    return answer;
+  });
+
+  const action = vi.spyOn(adapter, 'menuAction').mockImplementation(async request => {
+    if (request.action === 'logLifecycle.projectSetStage') {
+      await kickoffReply;
+      holdReads = true;
+      return { outcome: 'conflict', data: null, version: serverProject.version, fieldErrors: [], replayed: false, correlationId: 'kickoff-conflict' };
+    }
+    if (request.action === 'logLifecycle.projectUpdate') {
+      if (request.expectedVersion !== serverProject.version) {
+        return { outcome: 'conflict', data: null, version: serverProject.version, fieldErrors: [], replayed: false, correlationId: 'update-conflict' };
+      }
+      const input = request.input as { ownerActorId?: string; targetDate?: string | null };
+      if (input.ownerActorId) serverProject.owner = { id: input.ownerActorId, displayName: input.ownerActorId };
+      if ('targetDate' in input) serverProject.targetDate = input.targetDate ?? '';
+      serverProject.version = String(Number(serverProject.version) + 1);
+      return { outcome: 'ok', data: { projectId: PROJECT, version: serverProject.version }, version: serverProject.version, fieldErrors: [], replayed: false, correlationId: 'update-ok' };
+    }
+    throw new Error(`Unexpected action ${request.action}`);
+  });
+
+  mount(`/log/models/${PROJECT}?v=1`, adapter);
+  fireEvent.click(await screen.findByRole('button', { name: 'Start kickoff' }));
+  expect(action).toHaveBeenCalledWith(expect.objectContaining({ action: 'logLifecycle.projectSetStage', expectedVersion: '1' }));
+
+  fireEvent.click(screen.getByRole('button', { name: 'Manage project' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Update project' }));
+  const dialog = () => screen.getByRole('dialog', { name: 'Update project' });
+  const date = () => within(dialog()).getByLabelText<HTMLInputElement>('Target date');
+  const owner = () => within(dialog()).getByLabelText<HTMLInputElement>(/Owner Actor ID/);
+  const edited = '2027-03-20';
+  expect(owner()).toHaveValue(initialOwner.id);
+  fireEvent.change(date(), { target: { value: edited } });
+  expect(date()).toHaveValue(edited);
+
+  serverProject.owner = { ...otherOwner };
+  serverProject.version = '2';
+
+  await act(async () => { releaseKickoff(); });
+  await waitFor(() => {
+    expect(workspaceRechecking).toHaveBeenCalled();
+    expect(detailRechecking).toHaveBeenCalled();
+  });
+  expect(date()).toBeDisabled();
+  expect(date()).toHaveValue(edited);
+
+  holdReads = false;
+  await act(async () => {
+    releaseWorkspace();
+    releaseDetail();
+  });
+  await waitFor(() => expect(date()).toBeEnabled());
+  expect(date()).toHaveValue(edited);
+  expect(owner()).toHaveValue(initialOwner.id);
+
+  fireEvent.submit(date().form!);
+  await waitFor(() => expect(action).toHaveBeenCalledWith(expect.objectContaining({ action: 'logLifecycle.projectUpdate' })));
+  const updateCalls = () => action.mock.calls.filter(([request]) => request.action === 'logLifecycle.projectUpdate');
+  expect(updateCalls()[0]?.[0]).toMatchObject({ action: 'logLifecycle.projectUpdate', expectedVersion: '1' });
+  expect(await within(dialog()).findByText(/Another change was saved first/)).toBeVisible();
+  expect(date()).toHaveValue(edited);
+  expect(serverProject.owner.id).toBe(otherOwner.id);
+
+  await waitFor(() => expect(within(dialog()).getByRole('button', { name: 'Close' })).toBeEnabled());
+  fireEvent.click(within(dialog()).getByRole('button', { name: 'Close' }));
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Update project' })).toBeNull());
+  fireEvent.click(screen.getByRole('button', { name: 'Manage project' }));
+  fireEvent.click(await screen.findByRole('button', { name: 'Update project' }));
+  expect(owner()).toHaveValue(otherOwner.id);
+  fireEvent.change(date(), { target: { value: edited } });
+  fireEvent.submit(date().form!);
+  await waitFor(() => expect(updateCalls()).toHaveLength(2));
+  expect(updateCalls()[1]?.[0]).toMatchObject({ action: 'logLifecycle.projectUpdate', expectedVersion: '2' });
+  expect(serverProject.owner.id).toBe(otherOwner.id);
+}, 30_000);
+
 it('keeps the material deletion reason across an authorized project recheck', async () => {
   setRole('admin');
   const name = 'test-material.txt';

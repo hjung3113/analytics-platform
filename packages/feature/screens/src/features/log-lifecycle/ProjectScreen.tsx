@@ -37,7 +37,7 @@ type WorkspaceSlots = {
 };
 type ProjectProps = ScreenProps & { projectId: string; canReview?: boolean };
 type WorkspaceProps = ProjectProps & { files?: WorkspaceSlots; recoverLogsAddress?: () => void };
-type Form = { name: 'projectSetStage' | 'projectUpdate' | 'projectReopen'; initial: Params; label: HostText };
+type Form = { name: 'projectSetStage' | 'projectUpdate' | 'projectReopen'; initial: Params; version: string; label: HostText };
 
 export function ProjectScreen(props: WorkspaceProps & { roundId?: string }) {
   if (props.roundId) return <ProjectRound key={props.roundId} {...props} roundId={props.roundId} />;
@@ -437,7 +437,7 @@ function ProjectManagement({ onClose, returnFocus, query, detailAdmission, works
   const suspended = !workspace || !project;
   const readNotice = suspended ? <ReadView query={{ ...pendingRead, status: pendingRead.status === 'error' ? 'error' : 'loading', data: null }}>{() => null}</ReadView> : null;
   if (form && canProject) {
-    return <LifecycleForm {...props} {...form} title={tx(form.label)} {...(project ? { version: project.version } : {})} suspended={suspended}
+    return <LifecycleForm {...props} {...form} title={tx(form.label)} suspended={suspended}
       readNotice={readNotice} returnFocusRef={returnFocus} onClose={onClose} />;
   }
   const drawer = { title: tx(projectText.manage), requestClose: onClose, returnFocusRef: returnFocus };
@@ -446,11 +446,11 @@ function ProjectManagement({ onClose, returnFocus, query, detailAdmission, works
   const gateOwnsMove = openRound?.status === 'open' && openRound.id === project.openRound?.id && openRound.stage === project.stage;
   const controls: Form[] = project.nextStages.filter(stage => stage === 'cancelled' || (stage !== 'kickoff' && !gateOwnsMove)).map(stage => ({
     name: 'projectSetStage', label: stage === 'cancelled' ? projectText.cancel : projectText.move(STAGE_TEXT[stage] ? tx(STAGE_TEXT[stage]) : stage),
-    initial: { id: project.id, toStage: stage, reason: '' },
+    initial: { id: project.id, toStage: stage, reason: '' }, version: project.version,
   }));
   if (project.nextStages.length) controls.unshift({ name: 'projectUpdate', label: projectText.projectUpdate,
-    initial: { id: project.id, ownerActorId: project.owner.id, softwareId: project.softwareId ?? '', targetDate: project.targetDate ?? '' } });
-  if (project.reopenTo) controls.push({ name: 'projectReopen', label: projectText.reopen, initial: { id: project.id, reason: '' } });
+    initial: { id: project.id, ownerActorId: project.owner.id, softwareId: project.softwareId ?? '', targetDate: project.targetDate ?? '' }, version: project.version });
+  if (project.reopenTo) controls.push({ name: 'projectReopen', label: projectText.reopen, initial: { id: project.id, reason: '' }, version: project.version });
   return ui.drawer({ ...drawer, body: <div className="grid justify-items-start gap-2">
     {!canProject && <p className="text-sm">{tx(projectText.projectPermission)}</p>}
     {controls.map(control => <Button key={tx(control.label)} variant="outline" disabled={!canProject} onClick={() => setForm(control)}>{tx(control.label)}</Button>)}
