@@ -1,12 +1,6 @@
 import { z } from 'zod';
+import { TASK_STATUSES } from '../enums/tasks.js';
 
-export const taskStatusSchema = z.enum([
-  'backlog',
-  'todo',
-  'doing',
-  'review',
-  'done',
-  'released',
-  'reopened',
-]);
-export type TaskStatus = z.infer<typeof taskStatusSchema>;
+export type { TaskStatus } from '../enums/tasks.js';
+
+export const taskStatusSchema = z.enum(TASK_STATUSES);

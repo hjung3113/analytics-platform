@@ -12,7 +12,6 @@ import {
   type CreateTaskRequestFromFindingRequest,
   type CreateTaskRequestFromVocClusterRequest,
   type CreateTaskRequestFromVocRequest,
-  type EntityLinkEntityType,
   type RejectTaskRequestRequest,
   type RequestMoreEvidenceTaskRequestRequest,
   type TaskRequestDto,
@@ -323,7 +322,7 @@ export function createTaskRequestsService(deps: TaskRequestsServiceDeps) {
         summary: 'Entity link created',
         detail: {
           link_id: link.row.id,
-          source: { type: args.sourceType as EntityLinkEntityType, id: args.sourceId },
+          source: { type: args.sourceType, id: args.sourceId },
           target: { type: 'task_request', id: taskRequest.id },
           relation_type: 'requested_task',
           visibility: 'internal_only',

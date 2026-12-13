@@ -89,3 +89,15 @@ describe('auditValueCheck (the port rules, before any query)', () => {
     expect(auditValueCheck(filter)).toBeNull();
   });
 });
+
+describe('action filter wording (#4037 10-06)', () => {
+  it.each([
+    ['ko', '생성·등록·제출·발급·추가·연결'],
+    ['en', 'Created · Registered · Submitted · Issued · Added · Linked'],
+  ] as const)('the create option names exactly the words the table shows for a create (%s)', (lang, label) => {
+    const spec = auditFilterSpecs(lang).action;
+    if (spec.kind !== 'enum') throw new Error('action is an enum field');
+    const create = spec.options.find(option => option.value === 'create')!.label;
+    expect(create).toBe(label);
+  });
+});

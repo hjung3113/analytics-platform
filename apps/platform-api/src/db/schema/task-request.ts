@@ -1,6 +1,11 @@
+import {
+  TASK_REQUEST_SOURCE_TYPES,
+  TASK_REQUEST_STATUSES,
+} from '@ap/feature-shared/enums';
 import { sql } from 'drizzle-orm';
 import { check, index, pgSchema, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
 
+import { checkValues } from './check-values.js';
 import { actors, managedSystems, teams, workspaces } from './core.js';
 
 export const taskRequestSchema = pgSchema('task_request');
@@ -13,7 +18,7 @@ export const taskRequests = taskRequestSchema.table(
       .notNull()
       .references(() => workspaces.id),
     displayId: text('display_id').notNull(),
-    sourceType: text('source_type').notNull(),
+    sourceType: text('source_type', { enum: TASK_REQUEST_SOURCE_TYPES }).notNull(),
     sourceId: uuid('source_id').notNull(),
     primaryManagedSystemId: uuid('primary_managed_system_id')
       .notNull()
@@ -23,7 +28,7 @@ export const taskRequests = taskRequestSchema.table(
     requesterActorId: uuid('requester_actor_id')
       .notNull()
       .references(() => actors.id),
-    status: text('status').notNull().default('pending_review'),
+    status: text('status', { enum: TASK_REQUEST_STATUSES }).notNull().default('pending_review'),
     reviewerActorId: uuid('reviewer_actor_id').references(() => actors.id),
     assignedReviewerActorId: uuid('assigned_reviewer_actor_id').references(() => actors.id),
     assignedReviewerTeamId: uuid('assigned_reviewer_team_id').references(() => teams.id),
@@ -59,11 +64,11 @@ export const taskRequests = taskRequestSchema.table(
     ),
     statusCheck: check(
       'task_requests_status_check',
-      sql`${t.status} in ('pending_review','approved','rejected','needs_more_evidence','converted')`,
+      sql`${t.status} in ${checkValues(TASK_REQUEST_STATUSES)}`,
     ),
     sourceTypeCheck: check(
       'task_requests_source_type_check',
-      sql`${t.sourceType} in ('finding','voc','voc_cluster')`,
+      sql`${t.sourceType} in ${checkValues(TASK_REQUEST_SOURCE_TYPES)}`,
     ),
   }),
 );
