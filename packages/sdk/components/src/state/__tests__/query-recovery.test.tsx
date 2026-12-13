@@ -40,6 +40,33 @@ function Query() {
   return <QueryView query={query}>{() => null}</QueryView>;
 }
 
+it('puts the verified equipment count in the strip and the complete list and reason in Details', async () => {
+  const affectedEquipmentIds = Array.from({ length: 240 }, (_, index) => `TEST${String(index).padStart(6, '0')}`);
+  const authorizedEquipmentIds = [...affectedEquipmentIds, 'KEEP'];
+  const adapter = {
+    ...setup(async () => ({ ...failed, recovery: { affectedEquipmentIds, authorizedEquipmentIds } })),
+    listEquipmentFacts: async () => ({ version: '1', items: authorizedEquipmentIds.map(equipmentId => ({ equipmentId, room: 'R1', axes: {} })) }),
+  };
+  render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}>
+    <PlatformPage><Query /><Query /></PlatformPage>
+  </PlatformProvider></I18nProvider>);
+  const banner = within(await screen.findByRole('group', { name: '위젯 상태 요약' }));
+  expect(banner.getByText('영향 설비 240대')).toHaveAttribute('title', '영향 설비 240대');
+  fireEvent.click(banner.getByRole('button', { name: '자세히' }));
+  const details = within(screen.getByRole('dialog', { name: '데이터를 불러오지 못했습니다' }));
+  expect(details.getByText('시간 기준이 서로 달라 함께 집계할 수 없습니다. 같은 시간 기준의 설비를 고르거나 나눠 조회하세요.')).toBeVisible();
+  expect(details.getByText(`영향 설비 ${affectedEquipmentIds.join(', ')}`)).toBeVisible();
+});
+
+it('keeps period-limit evidence inline when recovery only shortens the period', async () => {
+  const adapter = setup(async () => ({ ...failed, recovery: { maxHours: 24 } }));
+  render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}>
+    <PlatformPage><Query /><Query /></PlatformPage>
+  </PlatformProvider></I18nProvider>);
+  const banner = within(await screen.findByRole('group', { name: '위젯 상태 요약' }));
+  expect(banner.getByText('조회 한도 24시간')).toBeVisible();
+});
+
 it('shows the fixed-equipment reason and both actions in a compact banner with a verified period cap', async () => {
   const adapter = setup(async () => ({
     ...failed, message: 'time_domain_unverified · fixed_equipment_limit: 36/24', recovery: { maxHours: 24 },

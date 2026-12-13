@@ -278,7 +278,10 @@ function FacetedSetBody({ index, title, facets, value, onApply, onOpenChange, al
     } : undefined}
     className="flex h-196 max-h-screen w-full max-w-6xl flex-col gap-3 overflow-hidden">
     <DialogTitle>{title}</DialogTitle>
-    <DialogDescription id={`${id}-description`}>{m('fsDescription')}</DialogDescription>
+    <DialogDescription id={`${id}-description`}>
+      {m('fsDescription')}
+      <span className="block">{m('fsFacetNameHint')}</span>
+    </DialogDescription>
     {note && <p className="shrink-0 text-sm text-text-secondary">{note}</p>}
     {invalidRule && <p id={`${id}-invalid`} className="shrink-0 text-sm text-text-danger-label">{m('fsPickRequired')}</p>}
     <fieldset disabled={!ready || pending} className="min-h-0 min-w-0 flex flex-1 flex-col gap-3">
@@ -306,12 +309,16 @@ function FacetedSetBody({ index, title, facets, value, onApply, onOpenChange, al
           </label>
           {(universes.get(facet.id) ?? []).map(pick => {
             const amount = evaluation.counts.get(facet.id)?.get(pick) ?? 0;
-            return <div key={pick} className={cn('group flex items-center gap-2 py-1 text-sm', amount === 0 && 'text-text-muted')}>
-              <label className="flex min-w-0 flex-1 items-center gap-2">
-                <Checkbox aria-label={valueLabel(facet.id, pick)} checked={picked.has(pick)} onCheckedChange={() => changePick(facet.id, pick)} />
-                <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">{valueLabel(facet.id, pick)}</span><span className="w-16 shrink-0 text-right tabular-nums">{formatCount(amount)}</span>
-              </label>
-              <span className="shrink-0 opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"><Button variant="ghost" size="sm" aria-label={m('fsOnlyValue', { value: valueLabel(facet.id, pick) })} onClick={() => onlyPick(facet.id, pick)}>{m('fsOnly')}</Button></span>
+            const label = valueLabel(facet.id, pick);
+            return <div key={pick} className={cn('flex items-center gap-2 py-1 text-sm', amount === 0 && 'text-text-muted')}>
+              <Checkbox aria-label={label} className="relative before:absolute before:-inset-1"
+                checked={picked.has(pick)} onCheckedChange={() => changePick(facet.id, pick)} />
+              <Button type="button" variant="link" size="sm" aria-label={m('fsOnlyValue', { value: label })}
+                className="h-auto min-h-8 min-w-0 flex-1 justify-start text-left whitespace-normal wrap-anywhere"
+                onClick={() => onlyPick(facet.id, pick)}>
+                <span className={amount === 0 ? 'text-text-muted' : undefined}>{label}</span>
+              </Button>
+              <span className="w-16 shrink-0 text-right tabular-nums">{formatCount(amount)}</span>
             </div>;
           })}
         </div>; })}

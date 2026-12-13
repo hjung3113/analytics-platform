@@ -38,14 +38,16 @@ it('opens absent facets with all values checked and applies universe minus the u
   fireEvent.click(screen.getByRole('button', { name: '조건 적용 · 1' }));
   expect(apply).toHaveBeenCalledExactlyOnceWith({ rule: { color: ['blue'] }, fixed: null });
 });
-it('keeps only one value through a keyboard-reachable action', async () => {
+it('keeps only one value when the separately focusable name is activated', async () => {
   const apply = vi.fn(); const user = userEvent.setup();
   render(<I18nProvider><FacetedSetDialog open onOpenChange={vi.fn()} title="Choose" facets={facets} items={items} value={{ rule: {}, fixed: null }} onApply={apply} /></I18nProvider>);
   await user.click(screen.getByRole('button', { name: 'Color 2개' }));
   const red = screen.getByRole('checkbox', { name: 'red' });
   red.focus();
   await user.tab();
-  expect(screen.getByRole('button', { name: 'red만 선택' })).toHaveFocus();
+  const name = screen.getByRole('button', { name: 'red만 선택' });
+  expect(name).toHaveTextContent(/^red$/);
+  expect(name).toHaveFocus();
   await user.keyboard('{Enter}');
   expect(red).toBeChecked();
   expect(screen.getByRole('checkbox', { name: 'blue' })).not.toBeChecked();
@@ -342,16 +344,43 @@ it('shows the caller note and the error reason only when given', () => {
   expect(screen.getByRole('alert')).toHaveTextContent('port missing');
 });
 
-it('keeps the count column in place and puts the select-only action to its right', async () => {
+it('keeps the right-aligned count column after the facet name', async () => {
   const user = userEvent.setup();
   render(<I18nProvider><FacetedSetDialog open onOpenChange={vi.fn()} title="Choose" facets={facets} items={items} value={{ rule: {}, fixed: null }} onApply={vi.fn()} /></I18nProvider>);
   await user.click(screen.getByRole('button', { name: 'Color 2개' }));
-  const row = screen.getByRole('checkbox', { name: 'red' }).closest('.group')!;
+  const row = screen.getByRole('checkbox', { name: 'red' }).parentElement!;
   const count = row.querySelector('.tabular-nums')!;
   const action = screen.getByRole('button', { name: 'red만 선택' });
-  expect(action).toHaveTextContent('단독 선택');
-  expect(count.compareDocumentPosition(action) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(action.compareDocumentPosition(count) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(count).toHaveClass('w-16', 'shrink-0', 'text-right');
+});
+
+it.each([
+  ['custom query group', { id: 'group', label: 'Group', defaultSelection: 'none', values: ['A', 'B'] }, { group: ['B'] }, { group: ['A'] }],
+  ['sole custom query group', { id: 'group', label: 'Group', defaultSelection: 'none', values: ['A'], preservePicks: ['A'] }, {}, { group: ['A'] }],
+  ['single value', { id: 'group', label: 'Group', values: ['A'] }, { group: [] }, {}],
+] as const)('selects the value by name for a %s facet', (_, facet, rule, expected) => {
+  const apply = vi.fn();
+  render(<I18nProvider><FacetedSetDialog open onOpenChange={vi.fn()} title="Choose" facets={[facet]}
+    initialFacet="group" items={[{ id: 'one', facets: { group: 'A' } }]}
+    value={{ rule, fixed: null }} onApply={apply} /></I18nProvider>);
+  const name = screen.getByRole('button', { name: 'A만 선택' });
+  fireEvent.click(within(name).getByText('A'));
+  expect(screen.getByRole('checkbox', { name: 'A' })).toBeChecked();
+  fireEvent.click(screen.getByRole('button', { name: '조건 적용 · 1' }));
+  expect(apply).toHaveBeenCalledExactlyOnceWith({ rule: expected, fixed: null });
+});
+
+it('keeps result rows as fixed selections when a facet is narrowed by name', async () => {
+  const apply = vi.fn();
+  render(<I18nProvider><FacetedSetDialog open onOpenChange={vi.fn()} title="Choose" facets={facets} items={items}
+    initialFacet="color" applyMode="direct" value={{ rule: {}, fixed: null }} onApply={apply} /></I18nProvider>);
+  const name = screen.getByRole('button', { name: 'red만 선택' });
+  fireEvent.click(within(name).getByText('red'));
+  await waitFor(() => expect(screen.getByRole('button', { name: '조건 적용 · 1' })).toBeEnabled());
+  fireEvent.click(within(screen.getByRole('table')).getByRole('checkbox', { name: 'one 선택' }));
+  fireEvent.click(screen.getByRole('button', { name: '고정 1 적용' }));
+  expect(apply).toHaveBeenCalledExactlyOnceWith({ rule: { color: ['red'] }, fixed: ['one'] });
 });
 
 it('saves the named draft without applying, shows pending/error, keeps input and retries', async () => {

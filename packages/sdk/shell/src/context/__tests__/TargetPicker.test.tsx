@@ -26,7 +26,7 @@ it('applies one process rule from authorized facts, with columns restricted to e
   const dialog = await screen.findByRole('dialog', { name: '대상' });
   await waitFor(() => expect(within(dialog).getByRole('button', { name: /조건 적용 · 2대/ })).toBeEnabled());
   fireEvent.click(within(dialog).getByRole('button', { name: /공정 2개/ }));
-  fireEvent.click(within(dialog).getByRole('button', { name: 'PHOTO만 선택' }));
+  fireEvent.click(within(within(dialog).getByRole('button', { name: 'PHOTO만 선택' })).getByText('PHOTO'));
   fireEvent.click(await within(dialog).findByRole('button', { name: '조건 적용 · 1대' }));
   expect(apply).toHaveBeenCalledWith({ roomNames: ['PHOTO'] });
 });
@@ -108,7 +108,7 @@ it('saves a rule group with public roomNames and shared-group visibility, then s
   await within(dialog).findByRole('table');
   await waitFor(() => expect(within(dialog).getByRole('button', { name: /공정 2개/ })).toBeVisible());
   fireEvent.click(within(dialog).getByRole('button', { name: /공정 2개/ }));
-  fireEvent.click(within(dialog).getByRole('button', { name: 'PHOTO만 선택' }));
+  fireEvent.click(within(within(dialog).getByRole('button', { name: 'PHOTO만 선택' })).getByText('PHOTO'));
   fireEvent.click(within(dialog).getByRole('button', { name: '그룹으로 저장' }));
   fireEvent.change(within(dialog).getByRole('textbox', { name: '이름' }), { target: { value: 'Photo only' } });
   await within(dialog).findByRole('radio', { name: '공유 그룹 · Ops' });
@@ -254,7 +254,7 @@ it('writes a required room as its authorized values when the dialog applies "all
   const dialog = await screen.findByRole('dialog', { name: '대상' });
   await waitFor(() => expect(within(dialog).getByRole('button', { name: /조건 적용 · 2대/ })).toBeEnabled());
   fireEvent.click(within(dialog).getByRole('button', { name: /공정 1개/ }));
-  fireEvent.click(within(dialog).getByRole('button', { name: 'PHOTO만 선택' }));
+  fireEvent.click(within(within(dialog).getByRole('button', { name: 'PHOTO만 선택' })).getByText('PHOTO'));
   fireEvent.click(within(dialog).getByRole('button', { name: '조건 적용 · 2대' }));
   expect(apply).toHaveBeenCalledWith({ roomNames: ['PHOTO'] });
 });
@@ -322,7 +322,7 @@ it.each(['revision notification', 'adapter replacement'] as const)('discards an 
   fireEvent.click(screen.getByRole('button', { name: '대상 전체' }));
   await screen.findByRole('button', { name: '조건 적용 · 2대' });
   fireEvent.click(screen.getByRole('button', { name: /공정 2개/ }));
-  fireEvent.click(screen.getByRole('button', { name: 'PHOTO만 선택' }));
+  fireEvent.click(within(screen.getByRole('button', { name: 'PHOTO만 선택' })).getByText('PHOTO'));
   expect(await screen.findByRole('button', { name: '조건 적용 · 1대' })).toBeEnabled();
   if (change === 'revision notification') await act(async () => { listeners.forEach(listener => listener()); });
   else rerender(tree(makeAdapter()));
