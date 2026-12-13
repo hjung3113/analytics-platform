@@ -251,6 +251,7 @@ label 행은 #210(공유 원본 값), 나머지 행은 #193/#194 UI/UX 리뷰의
 입력 폼 화면은 `@ap/ui`의 `FormLayout`을 쓴다. 기본은 가운데 한 열(최대 896px, 간격 단위 224)이다. 주 입력이 긴 선택 목록이면 본문 전체 폭에 목록과 요약을 나눈다. 열 비율·고정 위치·읽기 순서는 [입력 폼 배치](docs/contract/layout/12-09-form-placement.md#129-입력-폼-배치)를 따른다.
 
 - 카드 한 장에 `elevation-panel`·`surface-card`·`radius-card`. 간격 단위는 4px. 카드 안 여백·필드와 섹션 사이 4단위, 라벨과 입력 사이 2단위.
+- 도크 패널 영역(패널 작업 영역·보드의 묶음)은 `radius-xl`(12px) 모서리와 8px 간격을 쓴다. 다른 카드·입력의 반경은 그대로다(#4044, [도크 계약](docs/contract/layout/12-08-toolbar-and-panel-removal.md)).
 - 폼 안 선택 목록은 안 여백 4단위, `GroupedSelectionList`의 `comfortable` 밀도. 행 위아래 여백 각각 3단위, 행 사이 2단위.
 - 기본 폼은 마지막 동작 줄 위에 `border-subtle`. 선과 동작 사이 4단위, 동작은 오른쪽 정렬. 긴 목록 폼의 동작은 요약 열 끝에 배치.
 - 요약 열은 `surface-sunken`, 안 여백 4단위와 항목 간격 2단위. 권한 그룹처럼 한 줄짜리 내부 섹션도 `surface-sunken`, 안 여백 3단위와 항목 간격 2단위.
