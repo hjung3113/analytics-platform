@@ -218,6 +218,13 @@ describe('ProductivityOverview cycle-time delta label (#398)', () => {
   });
 
   // Variant A (#2743): which way is good is the menu's declaration; the card reads it out as improved / worsened / no change.
+  it('shows the menu’s ±2%p band for a small occupancy decrease', async () => {
+    const previous = kpiSet(40);
+    const current = { ...previous, occupancy: { num: 172, den: 200, pct: 86 } };
+    renderWithKpis({ ...kpis(40, 40), data: { current, previous: { ...previous, occupancy: { num: 173.4, den: 200, pct: 86.7 } } } });
+    expect(await screen.findByRole('button', { name: /물리 점유율.*변화 없음.*±2%p 이내/ })).toBeTruthy();
+  });
+
   it.each([
     { card: '물리 점유율', change: (s: KpiSet): KpiSet => ({ ...s, occupancy: { num: 103, den: 200, pct: 51.5 } }), tone: '변화 없음' },
     { card: '물리 점유율', change: (s: KpiSet): KpiSet => ({ ...s, occupancy: { num: 106, den: 200, pct: 53 } }), tone: '좋아짐' },

@@ -23,8 +23,8 @@ import type { Outcome } from './envelope.js';
 import { type PlatformActor, holdsPlatformPermission } from './permissions.js';
 
 /**
- * The contract's `AuditEvent` minus `reason`, which this port never releases. `changes` is released for one case only
- * (#1690): an API token issue or revoke carries `{ scopes: [before, after] }`, the raw capability names joined by ", ".
+ * The contract's `AuditEvent` minus `reason`. `changes` carries API token scopes on issue or revoke (#1690)
+ * and the allowlisted settings values from the global audit projection (#4039).
  */
 export interface PlatformAuditEvent {
   id: string;
@@ -59,7 +59,7 @@ function tokenScopeChanges(row: PlatformAuditRow): PlatformAuditEvent['changes']
 }
 
 export function toAuditEvent(row: PlatformAuditRow, targetLabel?: string): PlatformAuditEvent {
-  const changes = tokenScopeChanges(row);
+  const changes = { ...tokenScopeChanges(row), ...row.changes };
   return {
     id: row.id,
     at: row.at,
@@ -68,7 +68,7 @@ export function toAuditEvent(row: PlatformAuditRow, targetLabel?: string): Platf
     action: AUDIT_ACTION_BY_EVENT_TYPE[row.eventType as keyof typeof AUDIT_ACTION_BY_EVENT_TYPE],
     source: row.actorType === 'system' ? 'system' : 'user',
     target: { type: row.subjectType, id: row.subjectId, scopeId: null, ...(targetLabel && { label: targetLabel }) },
-    ...(changes ? { changes } : {}),
+    ...(Object.keys(changes).length > 0 ? { changes } : {}),
   };
 }
 

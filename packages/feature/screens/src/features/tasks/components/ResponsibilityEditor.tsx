@@ -3,6 +3,7 @@ import { mapUnknownError } from '../../../lib/api/errorMapper';
 import { ApiError } from '../../../lib/api/types';
 import { mintIdempotencyKey } from '../../../lib/api/idempotency';
 import { GLOSSARY } from '../../../lib/copy/glossary';
+import { TASK_REQUEST_COPY } from '../../../lib/copy/task-requests';
 import { RESPONSIBILITY_COPY } from '../../../lib/copy/tasks';
 import { filterEligibleResponsibilityActors } from '../../../lib/cross-system/eligibleResponsibilityActors';
 import { useWorkspaceActors } from '../../../lib/cross-system/useWorkspaceActors';
@@ -12,10 +13,20 @@ import { UnassignedBadge } from '../../../ui/index';
 import { Button, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@ap/ui';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef, useState } from 'react';
+import {
+  isIneligibleTaskResponsibilityActor,
+  type RefreshTaskAssigneeCandidates,
+  useTaskAssigneeCandidates,
+} from '../useTaskAssigneeCandidates';
 
 const NO_SELECTION = '__none__';
 
 type Mode = 'unassigned' | 'actor' | 'team';
+type Submission = {
+  actorId: string | null;
+  teamId: string | null;
+  refreshCandidates: RefreshTaskAssigneeCandidates | null;
+};
 
 /** Names for the ids the pickers can select, resolved through /actors/resolve. */
 export function useResponsibilityIdentityNames(actorId: string | null, teamIds: readonly string[]) {
@@ -32,12 +43,7 @@ export function useResponsibilityIdentityNames(actorId: string | null, teamIds: 
   };
 }
 
-/**
- * Eligible responsibility targets: authenticated internal people with an
- * elevated role. Scoped grant checks stay server-side (FO ADR-0067 56-F). One
- * source for the responsibility editor, the reviewer filter, and the Task
- * Request conversion form.
- */
+/** The reviewer list filter uses elevated internal people across the workspace. */
 export function useEligibleResponsibilityActors(enabled: boolean) {
   const actorOptions = useWorkspaceActors({ enabled });
   return filterEligibleResponsibilityActors(actorOptions.actors);
@@ -46,6 +52,8 @@ export function useEligibleResponsibilityActors(enabled: boolean) {
 export function ResponsibilityEditor({
   actorId,
   teamId,
+  workspaceId,
+  managedSystemId,
   canEdit,
   label,
   teamCandidates,
@@ -54,6 +62,8 @@ export function ResponsibilityEditor({
 }: {
   actorId: string | null;
   teamId: string | null;
+  workspaceId: string;
+  managedSystemId: string;
   canEdit: boolean;
   label: string;
   /** Team ids already known in context (current value, Managed System defaults). */
@@ -74,17 +84,32 @@ export function ResponsibilityEditor({
     ...new Set([...(teamCandidates ?? []), teamId].filter((id): id is string => id != null)),
   ];
   const identity = useResponsibilityIdentityNames(actorId, candidateTeamIds);
-  const eligibleActors = useEligibleResponsibilityActors(editing && canEdit);
+  const { candidates, captureRefresh } = useTaskAssigneeCandidates({
+    workspaceId,
+    managedSystemId,
+    enabled: editing && canEdit && mode === 'actor',
+  });
+  const actorUnavailable =
+    value !== '' &&
+    candidates.kind === 'ready' &&
+    !candidates.actors.some((actor) => actor.id === value);
+  const actorReady = candidates.kind === 'ready' && !actorUnavailable;
+  const canSubmit =
+    canEdit &&
+    (mode === 'unassigned' || (value.trim() !== '' && (mode === 'team' || actorReady)));
   const save = useMutation({
-    mutationFn: () => {
+    mutationFn: ({ actorId, teamId }: Submission) => {
       submissionKey.current ??= mintIdempotencyKey();
-      return onSave(
-        mode === 'actor' ? value.trim() : null,
-        mode === 'team' ? value.trim() : null,
-        submissionKey.current,
-      );
+      return onSave(actorId, teamId, submissionKey.current);
     },
-    onError: async (error) => {
+    onError: async (error, { refreshCandidates }) => {
+      if (refreshCandidates && isIneligibleTaskResponsibilityActor(error)) {
+        if (refreshCandidates()) {
+          submissionKey.current = null;
+          setValue('');
+        }
+        return;
+      }
       if (error instanceof ApiError && error.status === 409 && error.code === 'conflict.stale_write') {
         submissionKey.current = null;
         await onStaleWrite?.();
@@ -169,7 +194,13 @@ export function ResponsibilityEditor({
       }}
       onSubmit={(event) => {
         event.preventDefault();
-        if (!save.isPending && (mode === 'unassigned' || value.trim())) save.mutate();
+        if (!save.isPending && canSubmit) {
+          save.mutate({
+            actorId: mode === 'actor' ? value.trim() : null,
+            teamId: mode === 'team' ? value.trim() : null,
+            refreshCandidates: mode === 'actor' ? captureRefresh() : null,
+          });
+        }
       }}
     >
       <Select
@@ -191,28 +222,41 @@ export function ResponsibilityEditor({
           ))}
         </SelectContent>
       </Select>
-      {mode === 'actor' && (
+      {mode === 'actor' && candidates.kind === 'loading' && (
+        <output className="text-xs text-text-muted">{TASK_REQUEST_COPY.assigneesLoading}</output>
+      )}
+      {mode === 'actor' && candidates.kind === 'error' && (
+        <div className="flex items-center gap-2">
+          <p role="alert" className="text-xs text-accent-danger">
+            {TASK_REQUEST_COPY.assigneesLoadFailed}
+          </p>
+          <Button type="button" size="sm" onClick={candidates.retry}>
+            {TASK_REQUEST_COPY.retry}
+          </Button>
+        </div>
+      )}
+      {mode === 'actor' && candidates.kind === 'ready' && (
         <Select
-          value={value || NO_SELECTION}
+          value={actorUnavailable ? '' : value || NO_SELECTION}
           disabled={save.isPending}
           onValueChange={(next) => changeDraft(next === NO_SELECTION ? '' : next)}
         >
           <SelectTrigger aria-label={RESPONSIBILITY_COPY.actor}>
-            <SelectValue />
+            <SelectValue
+              placeholder={
+                <>
+                  {identity.actorName(value) ?? GLOSSARY.unknownUser} · {RESPONSIBILITY_COPY.ineligible}
+                </>
+              }
+            />
           </SelectTrigger>
           <SelectContent>
             <SelectItem value={NO_SELECTION}>{RESPONSIBILITY_COPY.selectActor}</SelectItem>
-            {eligibleActors.map((actor) => (
+            {candidates.actors.map((actor) => (
               <SelectItem key={actor.id} value={actor.id}>
                 {actor.display_name}
               </SelectItem>
             ))}
-            {actorId && !eligibleActors.some((actor) => actor.id === actorId) && (
-              <SelectItem value={actorId} disabled>
-                {identity.actorName(actorId) ?? GLOSSARY.unknownUser} ·{' '}
-                {RESPONSIBILITY_COPY.ineligible}
-              </SelectItem>
-            )}
           </SelectContent>
         </Select>
       )}
@@ -240,7 +284,9 @@ export function ResponsibilityEditor({
       )}
       {save.isError && (
         <span role="alert" className="text-xs text-accent-danger">
-          {mapUnknownError(save.error).message}
+          {isIneligibleTaskResponsibilityActor(save.error)
+            ? RESPONSIBILITY_COPY.ineligibleForSystem
+            : mapUnknownError(save.error).message}
         </span>
       )}
       <div className="flex gap-2">
@@ -248,7 +294,7 @@ export function ResponsibilityEditor({
           type="submit"
           size="sm"
           loading={save.isPending}
-          disabled={save.isPending || (mode !== 'unassigned' && !value.trim())}
+          disabled={save.isPending || !canSubmit}
         >
           {RESPONSIBILITY_COPY.save}
         </Button>

@@ -66,6 +66,7 @@ export const SHELL_MESSAGES = {
   customGroupCurrentOnly: { ko: '커스텀 조회 그룹은 지금 소속 기준에서만 조회할 수 있습니다.', en: 'Custom query groups can only be queried using current membership.' },
   queryScopeRequired: { ko: 'Scope를 선택하고 권한 확인을 완료하세요.', en: 'Select a Scope and finish authorization.' },
   queryApplying: { ko: '조건을 적용하고 있습니다.', en: 'Applying conditions.' },
+  queryWaitingForDefault: { ko: '기본 조회 조건을 불러오고 있습니다.', en: 'Loading default query conditions.' },
   queryInvalidPeriodInput: { ko: '유효한 시작일과 종료일을 입력하세요.', en: 'Enter valid start and end dates.' },
   queryValidationError: { ko: '기간·지표 쌍·소속 기준을 확인하세요.', en: 'Check the period, metric pair and membership basis.' },
   queryViewSelect: { ko: '뷰 선택', en: 'Choose view' },

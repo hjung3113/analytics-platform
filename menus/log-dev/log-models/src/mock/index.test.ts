@@ -14,6 +14,14 @@ beforeEach(() => {
   setProjectMockSoftwareCatalog(modelId => modelId === fixtureId(1) ? [{ id: fixtureId(31), versionLabel: '3.2.1' }] : []);
 });
 describe('synthetic lifecycle screen fixture', () => {
+  it('reports both the missing kickoff reason and an unexpected key', () => {
+    const create = logLifecycleActionsMock.find(action => action.spec.id === 'logLifecycle.projectCreate');
+    expect(create?.validate?.({ kickoff: { toStage: 'alpha' } })).toEqual([
+      { path: ['kickoff', 'reason'], code: 'required' },
+      { path: ['kickoff'], code: 'unexpected_field' },
+    ]);
+  });
+
   it('creates a project at kickoff and opens its first Round at kickoff', () => {
     const { modelId } = stageLifecycleFixture({ withoutProject: true });
     const created = write('projectCreate', { modelId, ownerActorId: 'admin', kind: 'new', kickoff: { reason: '등록 시작' } });

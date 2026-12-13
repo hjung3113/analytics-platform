@@ -1206,6 +1206,19 @@ describe('batch handoff decisions', () => {
     expect(onBatchHandoff).toHaveBeenCalledOnce();
   });
 
+  it('reports a staged request as unavailable once when the host has no upload port', async () => {
+    const onUnavailable = vi.fn();
+    const onBatchHandoff = vi.fn();
+    const stagedBatch = { requestId: {}, receipts: [{ id: 'stored', name: 'Stored.csv' }], onUnavailable };
+    const { rerender } = renderWithPorts(batchAttachment({ stagedBatch, onBatchHandoff }), undefined, { reactStrictMode: true });
+    await act(async () => {});
+    rerender(batchAttachment({ stagedBatch, onBatchHandoff }));
+    await act(async () => {});
+
+    expect(onUnavailable).toHaveBeenCalledExactlyOnceWith('busy');
+    expect(onBatchHandoff).not.toHaveBeenCalled();
+  });
+
   it('keeps a private copy of staged receipts through inspection and Continue', async () => {
     const receipt = { ...uploaded, archiveEntries: [{ name: 'log.txt', order: 1, sha256: 'hash', lineCount: 2, inflatedBytes: 3 }] };
     let hold!: () => void;

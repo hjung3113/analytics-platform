@@ -35,12 +35,13 @@ import {
   type VfWaitingReason,
 } from '../endpoints';
 import { useVfItemDrawer } from './useVfItemDrawer';
+import { reviewRowLabels } from '../review-row-labels';
 
 
 const ROUND_MENU = 'log-model-round';
 const PAGE_LIMIT = 50;
 const STACKS = ['queue'] as const;
-const linkClass = 'min-w-0 truncate text-accent-primary hover:underline';
+const linkClass = 'min-w-0 text-accent-primary hover:underline';
 
 const waitingReasonBadgeMeta: Record<VfWaitingReason, { tone: 'neutral' | 'warning'; Icon: typeof Clock3 }> = {
   undecided: { tone: 'neutral', Icon: Clock3 },
@@ -111,6 +112,10 @@ export default function MyQueuePage(_props: PageProps) {
   });
   const cursor = list.cursor.queue;
   const answered = list.status === 'answered' ? list.data : null;
+  const itemLabels = useMemo(
+    () => reviewRowLabels(answered?.rows ?? [], { lang }),
+    [answered, lang],
+  );
   const listSettled = list.status !== 'loading' && list.status !== 'idle';
   const vfRows = useMemo<InPlaceDetailRows | null>(
     () => (listSettled ? { queue: answered?.rows.map(rowId) ?? [] } : null),
@@ -128,7 +133,7 @@ export default function MyQueuePage(_props: PageProps) {
     row: VfMyQueueRow,
     label: ReactNode,
     target: 'round' | 'item',
-    ariaLabel?: string,
+    { ariaLabel, wrap = false }: { ariaLabel?: string; wrap?: boolean } = {},
   ) => {
     const link = resolveLink(ROUND_MENU, {
       params: { projectId: row.projectId, roundId: row.roundId },
@@ -143,7 +148,7 @@ export default function MyQueuePage(_props: PageProps) {
     const control = target === 'item'
       ? itemControl('queue', rowId(row), { projectId: row.projectId, roundId: row.roundId, requestId: row.requestId, attemptId: row.attemptId, itemId: row.itemId })
       : {};
-    return <PlatformLink className={linkClass} href={link.href} aria-label={ariaLabel} {...control}>{label}</PlatformLink>;
+    return <PlatformLink className={wrap ? linkClass : `${linkClass} truncate`} href={link.href} aria-label={ariaLabel} {...control}>{label}</PlatformLink>;
   }, [resolveLink, itemControl]);
 
   const columns = useMemo<PlatformColumn<VfMyQueueRow>[]>(() => [
@@ -164,11 +169,16 @@ export default function MyQueuePage(_props: PageProps) {
       header: m('item'),
       size: QUEUE_SIZE[lang].item,
       sortable: false,
-      cell: row => (
-        <span className="min-w-0">
-          {roundLink(row, <span className="font-mono text-xs" title={row.itemId}>{shortId(row.itemId)}</span>, 'item', m('openItem', { itemId: shortId(row.itemId) }))}
-        </span>
-      ),
+      cell: row => {
+        const plainItem = shortId(row.itemId);
+        const { itemText, requestSuffix } = itemLabels.get(row) ?? { itemText: plainItem, requestSuffix: '' };
+        const wrap = itemText !== plainItem || Boolean(requestSuffix);
+        return <span className={wrap ? 'min-w-0 whitespace-normal wrap-anywhere' : 'min-w-0'}>
+          {roundLink(row, <><span className="font-mono text-xs" title={row.itemId}>{itemText}</span>{requestSuffix}</>, 'item', {
+            ariaLabel: m('openItem', { itemId: itemText + requestSuffix }), wrap,
+          })}
+        </span>;
+      },
     },
     {
       id: 'kind',
@@ -191,7 +201,7 @@ export default function MyQueuePage(_props: PageProps) {
       sortable: false,
       cell: row => <WaitingTime at={row.waitingSince} />,
     },
-  ], [roundLink, m, lang]);
+  ], [roundLink, m, lang, itemLabels]);
 
   const orderOptions = useMemo(
     () => VF_MY_QUEUE_ORDERS.map((id): [VfMyQueueOrder, string] => [id, m(ORDER_OPTION_KEY[id])]),
@@ -286,7 +296,7 @@ export default function MyQueuePage(_props: PageProps) {
 function DeniedNotice() {
   const { lang, t } = useI18n();
   const m = useMessages(messages);
-  const { registry, resolveLink } = usePlatform();
+  const { registry, resolveLink, route } = usePlatform();
   const slot = useAccessRequestSlot();
   const home = registry.platformHome ? resolveLink(registry.platformHome.id) : null;
   const exit = home?.allowed
@@ -294,7 +304,9 @@ function DeniedNotice() {
     : null;
   const card = { layout: 'card', headingLevel: 2, announceBody: true, lang, category: m('deniedTitle'), exitAction: exit } as const;
   if (!slot) return <PermissionBlockedPanel {...card} state="blocked_not_requestable" description={m('deniedBody')} requestStatus="not-requestable" />;
-  return <AccessRequestEntry kind="link" slot={slot} emphasis="primary" target={{ kind: 'permission', permission: MY_QUEUE_PERMISSION }}
+  const menu = route?.menu;
+  const permission = menu && menu.module === undefined ? menu.permission : MY_QUEUE_PERMISSION;
+  return <AccessRequestEntry kind="link" slot={slot} emphasis="primary" target={{ kind: 'permission', permission }}
     renderPendingAction={href => href === null ? null : <Button asChild size="sm" variant="secondary"><PlatformLink href={href}>{t('accessRequestViewMine')}</PlatformLink></Button>}>
     {(state, action, request) => {
       const unavailable = state.requestHref === null && !state.pending;

@@ -99,7 +99,7 @@ test.describe('셸 sticky 계약 (06 §7)', () => {
     await expect(page.getByRole('button', { name: '사이드바 접기' })).toBeVisible();
     await expect(page.getByText('설비 요약', { exact: true }).first()).toBeVisible();
     const header = page.locator('#platform-main header').filter({ has: page.getByRole('heading', { level: 1 }) });
-    // The star's accessible name flips between 즐겨찾기에 추가/즐겨찾기에서 제거 with aria-pressed.
+    // The star's accessible name flips between 화면을 즐겨찾기에 추가/화면을 즐겨찾기에서 제거 with aria-pressed.
     const star = header.getByRole('button', { name: /즐겨찾기/ });
     const trust = header.getByRole('button', { name: '데이터 신뢰' });
     const description = header.getByRole('button', { name: /물리 점유율/ });

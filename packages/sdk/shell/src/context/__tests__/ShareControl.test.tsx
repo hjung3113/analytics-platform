@@ -6,7 +6,7 @@ import { addressStateId, groupId, SHARE_SNAPSHOT_TTL_MS, spaceId, type AddressSt
 import { PlatformPage } from '@ap/components';
 import { createBasePathLocation, createRegistry, I18nProvider, PlatformProvider, useSavedViewPanels, useSavedViewSupport } from '@ap/kernel';
 import * as kernelHost from '@ap/kernel/host';
-import { useHostPlatform } from '@ap/kernel/host';
+import { PaneQueryDraftProvider, PaneScreenProvider, useHostPlatform } from '@ap/kernel/host';
 import { memoryStorage, noContext, testAdapter, testSession, testSpace, useToastsForTest } from '@ap/kernel/testing';
 import { GlobalContextBar } from '../GlobalContextBar';
 
@@ -350,6 +350,39 @@ describe('short condition sharing (#1869)', () => {
     const promise = new Promise<T>((done, fail) => { resolve = done; reject = fail; });
     return { promise, resolve, reject };
   }
+
+  it.each([
+    ['ko', '조회 조건 펼치기', '현재 조건 공유', '선택한 칸의 화면과 적용된 조건을 담은 링크를 복사했습니다.', SUCCESS + ' 선택한 칸의 화면 링크입니다.'],
+    ['en', 'Expand query conditions', 'Share current conditions', 'Copied a link to the selected pane’s screen and applied conditions.', 'The conditions were long, so a short link was copied. It keeps the conditions as shared and expires in 1 day. This link opens the selected pane’s screen.'],
+  ] as const)('reports pane scope for full and short links from the expanded bar in %s', async (lang, expand, share, fullNotice, shortNotice) => {
+    localStorage.setItem('platform:lang', lang);
+    const writeText = clipboard(async () => {});
+    const issue = mockIssue();
+    const store: ShareSnapshotStore = { issue, open: vi.fn(), revoke: vi.fn() };
+    const mountPane = (href: string) => {
+      const pane = { menuId: 'query', params: {}, query: new URL(href, window.location.origin).search };
+      return render(<I18nProvider><PlatformProvider registry={registry} adapter={adapter} shareSnapshots={store}>
+        <Probe /><PaneQueryDraftProvider screens={{ p1: pane }}>
+          <PaneScreenProvider paneId="p1" screen={pane} onChange={() => {}} onLeave={() => {}}><GlobalContextBar /></PaneScreenProvider>
+        </PaneQueryDraftProvider>
+      </PlatformProvider></I18nProvider>);
+    };
+    const copy = () => {
+      fireEvent.click(screen.getByRole('button', { name: expand }));
+      fireEvent.click(screen.getByRole('button', { name: share }));
+    };
+    const full = mountPane(START);
+    copy();
+    await waitFor(() => expect(writeText).toHaveBeenCalledExactlyOnceWith(window.location.origin + START));
+    const fullText = toasts();
+    full.unmount();
+    mountPane(LONG);
+    copy();
+    await waitFor(() => expect(toasts()).toContain(shortNotice));
+    expect(issue).toHaveBeenCalledExactlyOnceWith({ menuId: 'query', href: LONG });
+    expect(writeText).toHaveBeenLastCalledWith(`${window.location.origin}/share/${SNAPSHOT_ID}`);
+    expect(fullText).toContain(fullNotice);
+  });
 
   it('keeps copying v1 links that fit, even with a store', async () => {
     const writeText = clipboard(async () => {});

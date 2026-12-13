@@ -563,6 +563,20 @@ describe('useModuleHost: write', () => {
     expect(onChange).toHaveBeenCalledTimes(1);
   });
 
+  it('publishes a declared refusal refresh from host.act after the session changes', async () => {
+    const specification = { ...save, invalidatesOnRefusal: { outcomes: ['forbidden'] as const } };
+    const h = harness();
+    let promise!: Promise<ActionResult<Saved>>;
+    act(() => { promise = h.seen.host.act!(specification, { text: 'a' }); });
+    const delivery = settle(promise);
+    await h.switchUser();
+    expect(isAbort(await delivery)).toBe(true);
+    const onChange = vi.fn();
+    h.seen.host.subscribe(onChange);
+    await act(async () => { at(h.sent, 0).resolve(answer('forbidden')); });
+    expect(onChange).toHaveBeenCalledOnce();
+  });
+
   it('rejects a retained retry of an expired generation at once while a newer generation\'s call is pending', async () => {
     const h = harness();
     let first!: Promise<ActionResult<Saved>>;

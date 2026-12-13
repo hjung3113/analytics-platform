@@ -11,7 +11,11 @@ shadcn/ui + Radix 조합은 [04 프론트엔드 기술 스택](../../architectur
 
 `ShortHash`(`@ap/ui`)는 `value` 앞 8자를 고정폭 글꼴로 한 줄에 표시한다. `prefixLength`는 양의 정수로 바꿀 수 있다. 버튼을 누르면 공유 `copyText`가 원본 전체를 복사하고 `role="status"`로 성공(「복사했습니다」) 또는 실패를 알린다. 줄인 값에는 포인터 hover와 키보드 포커스에서 전체 값이 담긴 공유 Tooltip이 열리고, 보조 기술에는 같은 값이 버튼의 설명으로 제공된다. 원래 길이가 표시 길이 이하면 Tooltip을 붙이지 않는다. 복사 문구는 `lang`(`ko` 기본, `en` 지원)을 따른다.
 
-`FieldList layout="inline"`(선택): 객체 메타를 한 줄로 둔다. `dl`이 `flex flex-wrap`이 되고 안의 `FieldRow`는 라벨(muted, `text-xs`)·값(`text-sm`) 가로 쌍이 되며 `dt`/`dd`는 그대로다. 넘치면 줄을 바꾸고 값을 자르지 않는다. 행의 `layout`이 목록 값보다 우선하고, `FieldRow layout="inline"`은 목록 밖에서도 `span` 쌍으로 쓴다. stepper·Gate·경고 같은 배지는 `dl` 밖 형제로 둔다. 값을 주지 않은 `FieldList`·`FieldRow`는 바뀌지 않는다.
+기본 `FieldRow`에서 한 줄 값은 행 오른쪽 끝에 붙인다. 이름과 ID처럼 짧은 값을 여러 줄로 쌓으면 각 줄을 행 오른쪽 끝에 붙인다. `UserChip`의 이름과 둘째 줄도 같다. 너비가 부족해 줄이 바뀌는 글은 값 영역의 왼쪽에 맞추고 라벨은 값 첫 줄의 기준선에 맞춘다. 한글은 단어 사이에서 줄을 바꾸며, 공백 없는 긴 식별자는 값 영역 안에서 줄을 바꾼다. 날짜, 상태 배지, 버튼, 입력처럼 한 줄인 값은 오른쪽에 둔다.
+
+`FieldList columns`를 주면 목록 자체의 너비가 28rem 이상일 때 두 열, 52rem 이상일 때 세 열로 표시한다. 28rem 미만에서는 기본 한 열로 표시한다. 열 배치를 켜면 `className`은 너비를 정하는 바깥 요소에 적용한다. 열 사이는 1.5rem, 열 안의 라벨과 값 사이는 0.75rem 띄운다. 열 안에서는 라벨 옆에 값을 왼쪽 정렬하고 두 첫 줄의 기준선을 맞춘다. 상태 배지와 단독 입력·버튼은 줄 가운데에 맞춘다. 같은 열의 라벨 너비는 내용에 맞추되 최대 7rem이며 긴 라벨은 줄을 바꾼다. `FieldRow wide`, `layout`을 명시한 행, 행 이외의 자식은 전체 너비를 차지한다. 행 이외의 자식도 `dl`의 내용이므로 `dt`·`dd`를 담은 `div` 묶음으로 쓰고, 안내 문구는 목록 밖 형제로 둔다. `FieldRow wide`의 값은 첫 번째 열의 값과 같은 위치에서 시작한다. `columns`의 기본값은 꺼짐이다. 카드의 입력과 동작은 [§12.9](../layout/12-09-form-placement.md#129-입력-폼-배치)를 따른다.
+
+`FieldList layout="inline"`(선택)은 객체 메타를 한 줄로 둔다. `dl`이 `flex flex-wrap`이 되고 안의 `FieldRow`는 라벨(muted, `text-xs`)·값(`text-sm`) 가로 쌍이 되며 `dt`/`dd`는 그대로다. 넘치면 줄을 바꾸고 값을 자르지 않는다. 행의 `layout`이 목록 값보다 우선하고, `FieldRow layout="inline"`은 목록 밖에서도 `span` 쌍으로 쓴다. 인라인 목록에는 `columns`를 적용하지 않는다. stepper·Gate·경고 같은 배지는 `dl` 밖 형제로 둔다.
 
 `Callout size="compact"`(선택, 기본 `default`): 주 내용 카드 안 얇은 알림 한 줄. 패딩(`px-2.5 py-1.5`)·줄 높이·제목 글자(12px)만 줄이고 tone·아이콘·제목·동작과 본문 글자(12px)는 그대로다. 글은 그대로 보인다(hover 전용 금지).
 
