@@ -191,7 +191,7 @@ it('#3541 does not report a clamped split after a press and release without move
     render(<I18nProvider><DockLayoutBase panels={panels} layout={stackFixture(layout)} onEdit={onLayoutChange}
       label="Workspace" separatorLabel={() => "Split"} rows={{ heights: [300, 500], minimums: [200, 200], maximum: 800 }} /></I18nProvider>);
     await ready();
-    await waitFor(() => { expect(groupWidths()).toContain(697); });
+    await waitFor(() => { expect(groupWidths()).toContain(696); });
     const sash = document.querySelector<HTMLElement>('.dv-horizontal > .dv-sash-container > .dv-sash')!;
     pointer('pointerdown', sash, 500);
     pointer('pointerup', document, 500);

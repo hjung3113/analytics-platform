@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { expect, it } from 'vitest';
+import { dockTheme } from '../dockPresentation';
 
 const source = (path: string) => readFileSync(new URL(path, import.meta.url), 'utf8');
 
@@ -10,6 +11,13 @@ it('removes gap borders while preserving pointer resize and keyboard focus affor
   const separators = source('../DockSeparators.tsx');
   expect(separators).toContain('focus-visible:ring-2 focus-visible:ring-focus-ring');
   expect(separators).toContain('role="separator"');
+});
+
+it('uses an 8px gap and the 12px radius step in the dock only (#4044)', () => {
+  expect(dockTheme.gap).toBe(8);
+  const css = source('../dock.css');
+  expect(css).toMatch(/\.ap-dock \.dv-groupview \{[^}]*border-radius: var\(--radius-xl\);/);
+  expect(css).not.toMatch(/--radius-card:/);
 });
 
 it('uses thin scrollbars on the rounded dock panel body', () => {

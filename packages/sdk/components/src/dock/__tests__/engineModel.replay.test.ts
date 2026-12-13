@@ -9,7 +9,8 @@ import { installResizeObserver } from './harness';
 
 const observer = installResizeObserver();
 afterAll(() => { observer.restore(); });
-const theme = dockTheme;
+// The fixtures were recorded with a 6px gap; the replay checks the adapter against them, not today's gap (8px, #4044).
+const theme = { ...dockTheme, gap: 6 };
 it('replays recorded Dockview API geometry through the adapter', () => {
   const errors: unknown[] = [];
   function replay(fixture: string, layout: Layout, boxes: typeof fixtures.board[number]['boxes'], minimum: { width: number; height: number }) {

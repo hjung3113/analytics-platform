@@ -293,7 +293,7 @@ describe('DockLayout rows (workspace stack mode)', () => {
     await ready();
     const wrapper = document.querySelector<HTMLElement>('[data-dock-rows]')!;
     expect(wrapper.style.getPropertyValue('--dock-rows-height')).toBe('700px');
-    expect(wrapper.style.getPropertyValue('--dock-rows-box')).toBe('706px');
+    expect(wrapper.style.getPropertyValue('--dock-rows-box')).toBe('708px');
   });
 
   it.each([{ px: [300] }, { px: [300, 500] }, { px: [1000, 200, 200] }])('draws the exact stored stack heights $px (#3531)', async ({ px }) => {
@@ -302,7 +302,12 @@ describe('DockLayout rows (workspace stack mode)', () => {
     const layout = groups.length === 1 ? groups[0]! : column(px.map((height) => height / total * 100), ...groups);
     mountRows(layout, { heights: px, minimums: px.map(() => 200) });
     await ready();
-    await waitFor(() => { expect(engineApi.current?.groups.map((group) => group.api.height)).toEqual(px); });
+    // Three rows cannot split two 8px gaps into whole tracks (#4044, gap 8): each row stays within 1px of its stored height.
+    await waitFor(() => {
+      const drawn = engineApi.current?.groups.map((group) => group.api.height) ?? [];
+      expect(drawn).toHaveLength(px.length);
+      drawn.forEach((height, index) => { expect(Math.abs(height - px[index]!)).toBeLessThan(1); });
+    });
   });
 
   it('switches off the sashes of its own grid only: a layout nested in a panel keeps its pointer sashes', async () => {
@@ -460,7 +465,7 @@ describe('DockLayout rows: maximize, tab drag and edge scroll (#701, ADR-0130)',
     const view = mountBase(rowsProps({ maximizedHeight: 520 }));
     await ready();
     const wrapper = () => document.querySelector<HTMLElement>('[data-dock-rows]')!;
-    expect(wrapper().style.getPropertyValue('--dock-rows-box')).toBe('706px');
+    expect(wrapper().style.getPropertyValue('--dock-rows-box')).toBe('708px');
     startTabDrag();
     expect(dropStrip()).toBeInTheDocument();
     view.rerender(<I18nProvider><DockLayoutBase panels={panels} layout={stackFixture(layout)} onEdit={vi.fn()} separatorLabel={label} label="행 배치" minPanelSize={{ width: 20, height: 20 }} rows={rowsProps({ maximizedHeight: 520 })} maximizedPanelId="a" /></I18nProvider>);
@@ -468,12 +473,12 @@ describe('DockLayout rows: maximize, tab drag and edge scroll (#701, ADR-0130)',
     expect(wrapper().style.getPropertyValue('--dock-rows-box')).toBe('520px');
     expect(wrapper().style.getPropertyValue('--dock-rows-height')).toBe('700px');
     view.rerender(<I18nProvider><DockLayoutBase panels={panels} layout={stackFixture(layout)} onEdit={vi.fn()} separatorLabel={label} label="행 배치" minPanelSize={{ width: 20, height: 20 }} rows={rowsProps({ maximizedHeight: 520 })} maximizedPanelId={null} /></I18nProvider>);
-    await waitFor(() => { expect(wrapper().style.getPropertyValue('--dock-rows-box')).toBe('706px'); });
+    await waitFor(() => { expect(wrapper().style.getPropertyValue('--dock-rows-box')).toBe('708px'); });
     fireEvent.dragEnd(window);
     expect(dropStrip()).toBeNull();
     startTabDrag();
     expect(dropStrip()).toBeInTheDocument();
-    expect(wrapper().style.getPropertyValue('--dock-rows-box')).toBe('706px');
+    expect(wrapper().style.getPropertyValue('--dock-rows-box')).toBe('708px');
   });
 
   describe('row separator drag near the edge of the visible area', () => {

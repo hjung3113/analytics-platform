@@ -2445,7 +2445,7 @@ describe('PanelWorkspace: edges, peek and float (#2435)', () => {
     await chooseFromMenu('상세 동작', '숨기기');
     expect(Array.from(document.querySelectorAll('[data-dock-row-separator]')).map(el => Number(el.getAttribute('aria-valuenow')))).toEqual(before.slice(0, 2));
     expect(document.querySelector('[data-workspace-edge]')).toBeNull();
-    expect(document.querySelector('[data-dock-rows]')).toHaveStyle({ '--dock-rows-box': `${before[0]! + before[1]! + 6}px` });
+    expect(document.querySelector('[data-dock-rows]')).toHaveStyle({ '--dock-rows-box': `${before[0]! + before[1]! + 8}px` });
   });
   it('puts the plain top chip row above a 36px left rail and the remaining dock track, outside a frame without card classes (#3999)', async () => {
     mountWorkspace();
