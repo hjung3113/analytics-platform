@@ -1,5 +1,4 @@
 import { useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from 'react';
-import { isUuid } from '@ap/contracts';
 import { Button, FieldList, FieldRow, Tabs, TabsContent, TabsList, TabsTrigger } from '@ap/ui';
 import { useHostText, type HostText } from '../../lib/host/host-text';
 import { STAGE_TEXT, type Project, type Page, type ProjectEvent, type RoundWorkspace, type ScreenProps, type Params, type WriteResult } from './contracts';
@@ -143,7 +142,7 @@ function WorkspaceBody({ data, visible, files, kickoffAction, onKickoffStart, on
   const addressRound = props.state?.round;
   const resolvingReceipt = data !== null && receiptRoundId !== null;
   const requestedRound = resolvingReceipt ? receiptRoundId : addressRound;
-  const selection = requestedRound && isUuid(requestedRound) ? requestedRound.toLowerCase() : undefined;
+  const selection = requestedRound?.toLowerCase();
   const rights = { canRound: props.canRound, canGate: props.canGate === true, canReview: props.canReview === true };
   const stages = panelWorkspace ? workspaceStages(panelWorkspace, selection, rights) : null;
   const { open, selected } = stages ?? {};
