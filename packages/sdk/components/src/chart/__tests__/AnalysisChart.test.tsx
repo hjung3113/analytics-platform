@@ -173,7 +173,7 @@ it('uses dashed unknown markers and outline selection without changing ramp colo
   expect(itemAt(itemAt(option().series, 0)?.data, 0).itemStyle).toMatchObject({ color, borderWidth: 0 });
   expect(option().series.find(series => series.id === '__selectionOutline')?.data).toEqual([[0, 0, 0], [1, 0, 1]]);
   expect(option().series[0]?.emphasis.focus).toBe('none');
-  expect(option().brush.inBrush).toEqual({}); expect(option().brush.outOfBrush).toEqual({});
+  expect(option().brush.inBrush).toEqual({ liftZ: 0 }); expect(option().brush.outOfBrush).toEqual({});
 });
 
 it('shares canvas/table selection, drills only via Details, resets, clears on Context and prunes removed keys', async () => {

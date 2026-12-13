@@ -1,6 +1,6 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
-exports[`default heatmap keeps numeric rendering, events, tooltip, table and CSV unchanged 1`] = `
+exports[`default heatmap preserves numeric values across rendering, events, tooltip, table and CSV 1`] = `
 {
   "csv": [
     [
@@ -22,6 +22,9 @@ exports[`default heatmap keeps numeric rendering, events, tooltip, table and CSV
     ],
   ],
   "events": [
+    "mouseover",
+    "mouseout",
+    "globalout",
     "mousedown",
     "click",
     "contextmenu",
@@ -35,11 +38,14 @@ exports[`default heatmap keeps numeric rendering, events, tooltip, table and CSV
     "brush": {
       "brushStyle": {
         "borderColor": "rgb(20,40,160)",
+        "borderType": "dashed",
         "borderWidth": 1,
-        "color": "rgba(20,40,160,0.1)",
+        "color": "transparent",
       },
       "brushType": "rect",
-      "inBrush": {},
+      "inBrush": {
+        "liftZ": 0,
+      },
       "outOfBrush": {},
       "toolbox": [],
       "xAxisIndex": 0,
@@ -62,6 +68,13 @@ exports[`default heatmap keeps numeric rendering, events, tooltip, table and CSV
               "borderWidth": 0,
               "color": "rgb(165,99,0)",
             },
+            "label": {
+              "color": "rgb(255,255,255)",
+              "fontSize": 12,
+              "position": "inside",
+              "show": true,
+              "textBorderWidth": 0,
+            },
             "value": [
               0,
               0,
@@ -74,6 +87,13 @@ exports[`default heatmap keeps numeric rendering, events, tooltip, table and CSV
               "borderType": "dashed",
               "borderWidth": 1,
               "color": "rgb(229,234,240)",
+            },
+            "label": {
+              "color": "rgb(16,24,40)",
+              "fontSize": 12,
+              "position": "inside",
+              "show": true,
+              "textBorderWidth": 0,
             },
             "value": [
               1,
@@ -94,7 +114,7 @@ exports[`default heatmap keeps numeric rendering, events, tooltip, table and CSV
         "itemStyle": {
           "opacity": 1,
         },
-        "symbol": "rect",
+        "symbol": "path://M2 0H6Q8 0 8 2V6Q8 8 6 8H2Q0 8 0 6V2Q0 0 2 0Z",
         "symbolSize": [
           0,
           0,

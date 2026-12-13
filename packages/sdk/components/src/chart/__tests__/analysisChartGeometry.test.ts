@@ -3,12 +3,12 @@ import { GRID_BOTTOM, GRID_TOP, clampRowPitch, heatmapSymbolSize, revealScrollTo
 
 describe('heatmap grid slot size', () => {
   it.each([
-    [600, 240, 24, 10, [23, 22]],
-    [300, 120, 24, 10, [10.5, 10]],
-    [100, 80, 1, 1, [98, 78]],
-    [1, 1, 24, 10, [0, 0]],
+    [600, 240, 24, 10, [17, 16]],
+    [300, 120, 24, 10, [6.25, 6]],
+    [100, 80, 1, 1, [92, 72]],
+    [1, 1, 24, 10, [1 / 48, 1 / 20]],
     [100, 80, 0, 0, [0, 0]],
-  ])('fills %s × %s plot slots for %s × %s labels with a 2px gap', (width, height, xCount, yCount, expected) => {
+  ])('fills %s × %s plot slots for %s × %s labels with a gap up to 8px', (width, height, xCount, yCount, expected) => {
     expect(heatmapSymbolSize(width, height, xCount, yCount)).toEqual(expected);
   });
 });

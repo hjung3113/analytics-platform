@@ -25,6 +25,16 @@ type SymbolPath = {
   scaleY?: number;
   currentStates?: string[];
   style?: { fill?: string; stroke?: string; lineWidth?: number; opacity?: number };
+  getTextContent?: () => {
+    style?: { text?: string };
+    ignore?: boolean;
+    childrenRef: () => {
+      type: string;
+      style: { text?: string; lineWidth: number; stroke?: string };
+      shape: { y: number };
+      getBoundingRect: () => { y: number; height: number };
+    }[];
+  } | undefined;
 };
 type SymbolGroup = SymbolPath & {
   childAt: (index: number) => SymbolPath | undefined;
@@ -32,6 +42,7 @@ type SymbolGroup = SymbolPath & {
 type ChartLike = {
   convertToPixel: (finder: string, value: number[]) => number[];
   dispatchAction: (action: object) => void;
+  resize: (size: { width: number; height: number }) => void;
   getModel: () => {
     getSeriesByIndex: (index: number) => {
       getData: () => {
@@ -43,6 +54,7 @@ type ChartLike = {
   getZr: () => {
     handler: { dispatch: (name: string, event: object) => void };
     flush: () => void;
+    storage: { getDisplayList: (update: boolean) => (SymbolPath & { silent?: boolean })[] };
     animation: { update: (force?: boolean) => void };
   };
 };
@@ -91,6 +103,57 @@ function readScatterCells(chart: ChartLike) {
 function pointerEvent(x: number, y: number) {
   return { zrX: x, zrY: y, offsetX: x, offsetY: y, button: 0, buttons: 1 };
 }
+
+it.each([{ rows: 1, showValue: true }, { rows: 6, showValue: false }])(
+  'leaves room for the status marker in a $rows-row heatmap',
+  async ({ rows, showValue }) => {
+    const spec: HeatmapSpec = {
+      kind: 'heatmap',
+      scale: { type: 'sequential', domain: [0, 100] },
+      xLabels: ['M1'],
+      yLabels: Array.from({ length: rows }, (_, i) => `SYN-${i}`),
+      cells: [{ x: 'M1', y: 'SYN-0', value: 84, status: { tone: 'danger', label: 'Alert' } }],
+    };
+    render(<I18nProvider><AnalysisChart chartId="heat-spacing" title="Heat" unit="s" spec={spec} /></I18nProvider>);
+    await screen.findByRole('img', { name: 'Heat' });
+    await waitFor(() => { expect(state.charts).toHaveLength(1); });
+    await waitFor(() => {
+      const chart = state.charts[0]!;
+      expect(readScatterCells(chart)).toHaveLength(1);
+      const path = chart.getModel().getSeriesByIndex(0)?.getData().getItemGraphicEl(0)?.childAt(0);
+      const children = path?.getTextContent?.()?.childrenRef() ?? [];
+      const badge = children.find(el => el.type === 'rect' && el.style.stroke === readColorToken('chart-status-critical'));
+      expect(badge).toBeDefined();
+      const value = children.find(el => el.style.text === '84 s');
+      if (showValue) {
+        const box = value!.getBoundingRect();
+        expect(badge!.shape.y - badge!.style.lineWidth / 2 - (box.y + box.height)).toBeGreaterThanOrEqual(1);
+      } else {
+        expect(value).toBeUndefined();
+      }
+    });
+  },
+);
+
+it('reuses dense scatter marks across a resize and skips their hidden text', async () => {
+  const spec: HeatmapSpec = {
+    kind: 'heatmap',
+    scale: { type: 'sequential', domain: [0, 100] },
+    xLabels: ['M1'],
+    yLabels: Array.from({ length: 64 }, (_, i) => `SYN-${i}`),
+    cells: [{ x: 'M1', y: 'SYN-0', value: 84 }],
+  };
+  render(<I18nProvider><AnalysisChart chartId="heat-dense" title="Heat" unit="s" spec={spec} /></I18nProvider>);
+  await screen.findByRole('img', { name: 'Heat' });
+  const chart = state.charts[0]!;
+  const mark = () => chart.getModel().getSeriesByIndex(0)?.getData().getItemGraphicEl(0)?.childAt(0);
+  await waitFor(() => { expect(mark()).toBeDefined(); });
+  const before = mark();
+  expect(before?.getTextContent?.()).toBeUndefined();
+  act(() => chart.resize({ width: CHART_WIDTH - 1, height: CHART_HEIGHT }));
+  expect(mark()).toBe(before);
+  expect(mark()?.getTextContent?.()).toBeUndefined();
+});
 
 describe('heatmap cells keep resting fill colour and size in hover, highlight and selected states (#4131)', () => {
   let prevNode = env.node;
@@ -199,6 +262,11 @@ describe('heatmap cells keep resting fill colour and size in hover, highlight an
     expect(hoveredFirst.map(c => c.fill)).toEqual(expectedFills);
     expect(hoveredFirst.map(c => ({ scaleX: c.scaleX, scaleY: c.scaleY, opacity: c.opacity }))).toEqual(restingSizes);
 
+    const hoverOutlines = () => chart.getZr().storage.getDisplayList(true).filter(mark =>
+      mark.silent && mark.style?.stroke === readColorToken('chart-selection-outline') && mark.style?.opacity === 0.35);
+    expect(hoverOutlines()).toHaveLength(1);
+    expect(hoverOutlines()[0]?.style).toMatchObject({ fill: 'none', lineWidth: 1 });
+
     // Hover second cell too
     act(() => { chart.getZr().handler.dispatch('mousemove', pointerEvent(x1!, y1!)); });
     const hoveredSecond = readScatterCells(chart);
@@ -212,6 +280,7 @@ describe('heatmap cells keep resting fill colour and size in hover, highlight an
       chart.dispatchAction({ type: 'highlight', seriesIndex: 0, dataIndex: 0 });
     });
     const highlighted = readScatterCells(chart);
+    expect(hoverOutlines()).toHaveLength(0);
     for (const c of highlighted) expect(c.states).not.toContain('emphasis');
     expect(highlighted.map(c => c.fill)).toEqual(expectedFills);
     expect(highlighted.map(c => ({ scaleX: c.scaleX, scaleY: c.scaleY, opacity: c.opacity }))).toEqual(restingSizes);
@@ -248,6 +317,31 @@ describe('heatmap cells keep resting fill colour and size in hover, highlight an
     const afterTableSelect = readScatterCells(chart);
     expect(afterTableSelect.map(c => c.fill)).toEqual(expectedFills);
     expect(afterTableSelect.map(c => ({ scaleX: c.scaleX, scaleY: c.scaleY, opacity: c.opacity }))).toEqual(restingSizes);
+
+    // Brush the selected cell and its neighbour while the real engine paints the cover.
+    const labels = () => {
+      const data = chart.getModel().getSeriesByIndex(0)?.getData();
+      return [0, 1].map(index => {
+        const text = data?.getItemGraphicEl(index)?.childAt(0)?.getTextContent?.();
+        return text?.ignore ? undefined : text?.style?.text;
+      });
+    };
+    const beforeBrush = labels();
+    expect(beforeBrush[0]).toMatch(/ s/);
+    expect(beforeBrush[1]).toMatch(/ s/);
+    fireEvent.click(screen.getByRole('button', { name: '구간 선택' }));
+    act(() => {
+      const zr = chart.getZr().handler;
+      zr.dispatch('mousedown', pointerEvent(x0! - 20, y0! - 20));
+      zr.dispatch('mousemove', pointerEvent(x1! + 20, y1! + 20));
+    });
+    expect(labels()).toEqual(beforeBrush);
+    expect(readScatterCells(chart).map(cell => cell.fill)).toEqual(expectedFills);
+    act(() => {
+      chart.getZr().handler.dispatch('mouseup', pointerEvent(x1! + 20, y1! + 20));
+      chart.dispatchAction({ type: 'takeGlobalCursor', key: 'brush', brushOption: { brushType: false } });
+    });
+
   });
 });
 

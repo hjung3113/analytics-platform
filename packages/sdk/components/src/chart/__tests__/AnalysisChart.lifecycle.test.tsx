@@ -54,7 +54,7 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.clearAllMocks(); vi.unstubAllGlobals(); armed = false; currentOption = undefined; rect = { width: 600, height: 240 }; });
 const cellSize = () => (currentOption as { series: { symbolSize: number[] }[] } | undefined)?.series[0]?.symbolSize;
-const fittedCellSize = [298, 118];
+const fittedCellSize = [292, 112];
 // Suspense can reveal the image before ECharts applies its first option and binds the Brush events.
 const waitForBrushReady = (expectedCellSize?: number[]) => waitFor(() => {
   expect(screen.getByRole('img')).toBeInTheDocument();
@@ -91,7 +91,7 @@ it('keeps rectangle mode across empty activation events, option replacement and 
 it('sizes cells from the laid-out grid and recomputes after resize', async () => {
   mount(); await waitForHeatmap();
   act(() => { rect = { width: 300, height: 120 }; resize(); });
-  expect(cellSize()).toEqual([148, 58]);
+  expect(cellSize()).toEqual([142, 52]);
 });
 
 it('keeps the option unchanged during a drag and commits only the final selection on brushEnd', async () => {

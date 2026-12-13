@@ -11,7 +11,7 @@ vi.mock('../EChartImpl', () => ({ default: (props: EChartProps) => { plot = prop
 vi.mock('../analysisChartCsv', () => ({ downloadChartCsv: vi.fn() }));
 const status = { tone: 'neutral' as const, label: '판정 불가', reason: 'Recipe 미구분' };
 const heat: HeatmapSpec = { kind: 'heatmap', xLabels: ['PM1', 'PM2'], yLabels: ['EQ1'], scale: { type: 'threshold', breaks: [10, 20], labels: ['양호', '주의', '위험'] }, cells: [{ x: 'PM1', y: 'EQ1', value: 15 }, { x: 'PM2', y: 'EQ1', value: null }] };
-type Datum = { value: unknown[]; itemStyle: { color: string; borderColor: string; shadowColor?: string }; label?: { show: boolean; formatter: string } };
+type Datum = { value: unknown[]; itemStyle: { color: string; borderColor: string; shadowColor?: string }; label?: { show: boolean; formatter: () => string } };
 const option = () => plot.option as { series: { data: Datum[] }[]; tooltip: { formatter: (params: { dataIndex: number }) => string } };
 function mount(spec: HeatmapSpec) {
   const wrap = (spec: HeatmapSpec) => <I18nProvider><AnalysisChart chartId="heat" title="Heat" unit="s" spec={spec} exportActions={{ exportAllowed: true }} /></I18nProvider>;
@@ -20,11 +20,30 @@ function mount(spec: HeatmapSpec) {
 }
 afterEach(() => { cleanup(); vi.clearAllMocks(); vi.restoreAllMocks(); });
 describe('heatmap cell statuses (#2326)', () => {
+  it('backs an unselected status ring on a mid-tone fill with the card surface', async () => {
+    mount({
+      ...heat,
+      scale: { type: 'sequential', domain: [0, 100] },
+      cells: [{ x: 'PM1', y: 'EQ1', value: 50, status: { tone: 'danger', label: 'Alert' } }],
+    });
+    await screen.findByRole('img');
+    const series = plot.option.series as {
+      id?: string;
+      data: number[][];
+      renderItem: (params: unknown, api: unknown) => { style: { stroke: string } };
+    }[];
+    const backing = series.find(s => s.id?.startsWith('__statusBacking'))!;
+    expect(backing).toBeDefined();
+    expect(backing.renderItem({}, { value: (d: number) => backing.data[0]?.[d], coord: () => [0, 0] }).style.stroke)
+      .toBe(readColorToken('surface-card'));
+    expect(series.some(s => s.id?.startsWith('__selection'))).toBe(false);
+  });
+
   it('keeps threshold value colours and marks known and null cells, with deduplicated legend and text everywhere', async () => {
     mount({ ...heat, cells: heat.cells.map(c => ({ ...c, status })) }); await screen.findByRole('img');
     const data = option().series[0]?.data;
     expect(data?.map(c => c.itemStyle.color)).toEqual(['chart-status-warn', 'chart-no-data'].map(name => readColorToken(name as 'chart-status-warn' | 'chart-no-data')));
-    expect(data?.every(c => c.label?.show && c.label.formatter.includes('○'))).toBe(true);
+    expect(data?.every(c => c.label?.show && c.label.formatter().includes('○'))).toBe(true);
     expect(data?.[1]?.itemStyle.borderColor).toBe(readColorToken('chart-no-data-pattern'));
     expect(screen.getAllByText('판정 불가')).toHaveLength(1);
     expect(option().tooltip.formatter({ dataIndex: 1 })).toContain('○ 판정 불가 · Recipe 미구분');

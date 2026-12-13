@@ -3,7 +3,10 @@ import type { ECharts } from 'echarts/core';
 
 export type HeatmapGridSpec = { xCount: number; yCount: number };
 
-export type HeatmapGridState = HeatmapGridSpec & { measured: boolean };
+export type HeatmapGridState = { spec: HeatmapGridSpec; measured: boolean };
+
+export const heatmapSizeByGrid = new WeakMap<HeatmapGridSpec, [number, number]>();
+export const heatmapHoverByDom = new WeakMap<HTMLElement, (point?: [string, string]) => void>();
 
 /** Internal context letting AnalysisChart heatmaps pass cell counts to EChartImpl without changing public EChartProps. */
 export const HeatmapGridContext = createContext<HeatmapGridSpec | null>(null);

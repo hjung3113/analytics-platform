@@ -1,6 +1,6 @@
 import type { ChartSeries } from './AnalysisChartFrame';
 import { measureChartText, type ChartTextFont } from './chartTextMeasure';
-import { ACTIVE_ROW_FONT_WEIGHT, rowAxisFont } from './chartMarks';
+import { ACTIVE_ROW_FONT_WEIGHT, CHART_MARKS, rowAxisFont } from './chartMarks';
 import { itemAt } from '../itemAt';
 
 /** ECharts stacks time marks by index, so each kind needs a common ordered timeline. */
@@ -54,12 +54,30 @@ export function projectStackShares(series: ChartSeries[]) {
   return { kind: 'shares', displayed } as const;
 }
 
-/** Each mark stays inside its category slot, including at very dense/empty grids. */
-export const HEATMAP_CELL_INSET = 1;
+/** Each axis gives its cell at least as much space as its gap. */
+export function heatmapCellGap(pitch: number): number {
+  return Math.min(CHART_MARKS.heatmapGap, Math.max(0, pitch / 2));
+}
 
 export function heatmapSymbolSize(plotWidth: number, plotHeight: number, xCount: number, yCount: number): [number, number] {
-  const gutter = 2 * HEATMAP_CELL_INSET;
-  return [xCount ? Math.max(0, plotWidth / xCount - gutter) : 0, yCount ? Math.max(0, plotHeight / yCount - gutter) : 0];
+  const pitchX = xCount ? Math.max(0, plotWidth / xCount) : 0;
+  const pitchY = yCount ? Math.max(0, plotHeight / yCount) : 0;
+  return [pitchX - heatmapCellGap(pitchX), pitchY - heatmapCellGap(pitchY)];
+}
+
+export function heatmapCellRadius(width: number, height: number): number {
+  return Math.min(CHART_MARKS.heatmapRadius, width / 2, height / 2);
+}
+
+export function roundedHeatmapPath({ x, y, width, height }: { x: number; y: number; width: number; height: number }, radius: number): string {
+  const right = x + width;
+  const bottom = y + height;
+  return `M${x + radius} ${y}H${right - radius}Q${right} ${y} ${right} ${y + radius}V${bottom - radius}Q${right} ${bottom} ${right - radius} ${bottom}H${x + radius}Q${x} ${bottom} ${x} ${bottom - radius}V${y + radius}Q${x} ${y} ${x + radius} ${y}Z`;
+}
+
+export function heatmapSymbol([width, height]: [number, number]) {
+  if (width <= 0 || height <= 0) return 'rect';
+  return `path://${roundedHeatmapPath({ x: 0, y: 0, width, height }, heatmapCellRadius(width, height))}`;
 }
 
 /** Plot grid margins (px) above and below the category rows; shared by the option and the row-pitch height/reveal maths. */

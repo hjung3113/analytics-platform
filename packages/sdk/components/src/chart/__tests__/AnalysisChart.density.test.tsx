@@ -20,9 +20,9 @@ it('keeps all 24 row labels readable in a scrolling heatmap with border-only sta
   const scroll = screen.getAllByRole('region', { name: 'Heat' }).find(region => region.tabIndex === 0);
   expect(scroll).toBe(img.parentElement);
   expect(scroll).toHaveClass('overflow-y-auto');
-  const option = plot.option as { yAxis: { axisLabel: { interval: number; hideOverlap: boolean } }; series: { data: { label?: unknown }[] }[] };
+  const option = plot.option as { yAxis: { axisLabel: { interval: number; hideOverlap: boolean } }; series: { data: { label?: { formatter: () => string } }[] }[] };
   expect(option.yAxis.axisLabel).toMatchObject({ interval: 0, hideOverlap: false });
-  expect(itemAt(itemAt(option.series, 0)?.data, 0).label).toBeUndefined();
+  expect(itemAt(itemAt(option.series, 0)?.data, 0).label?.formatter()).toBe('2 s');
   expect(option.series.length).toBeGreaterThan(1);
   expect(screen.getByText('Over')).toBeTruthy();
 });
