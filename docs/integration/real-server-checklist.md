@@ -61,8 +61,8 @@
 2. **params 값** → 엔드포인트의 값 검증(예: 계열에 없는 `metricVersion`)이 거부하면 `error`. 잘못된 요청이지 빈 결과가 아니다.
 3. **권한** → 엔드포인트 권한(데이터 접근 권한, 메뉴 권한과 다를 수 있음 — Q5)이 없으면 `forbidden`. 요청 시점의 세션 사용자로 판정하고, 비행 중 역할이 바뀌어도 보낸 사람 기준이다.
 4. **Scope** → `requiresScope`면 site 부여 → room 부여 → 조건 → Selection으로 설비 집합을 해석하고, 부여 밖이면 `forbidden`(Scope `null`도 `forbidden`). 판정기가 응답했고 요청한 site 하나가 부여 밖이거나, site 안에서 room 하나만 부여 밖일 때 코어는 그 대상을 `recovery.deniedScope`(`{kind: 'site', site}` 또는 `{kind: 'site_room', site, room}`)에 싣는다. 토큰의 `scope.read` 거부, 판정기 실패·없음·취소, 여러 room 거부, 계약 형식에 맞지 않는 ID에는 싣지 않는다. 메뉴 서버가 보낸 `deniedScope`는 이 요청의 site, 그리고 room이면 보낸 room 중 하나를 가리킬 때만 그대로 전달하고 아니면 뺀다. 대상을 추정하지 않기 위해서다([components §19](../contract/components/19-01-rules.md#19-loading--empty--error-taxonomy)).
-5. **한도** → `limits.maxHours`를 넘고 좁은 Selection이 없으면 `too_large`. 코어는 선언 한도 안에서 양의 정수 시간으로 표현할 수 있는 상한을 `recovery.maxHours`에 싣는다. `limits.maxEquipment`(#4057)는 **해석된 설비 수**가 기준이다: 같으면 통과, 하나 많으면 데이터 없이 `too_large`, `message`는 `fixed_equipment_limit: <수>/<한도>`.
-   - 코어는 조건을 해석하지 못하므로 요청이 직접 고른 `context.selection`의 수만 판정한다. **코어를 통과했다고 한도 안이라는 뜻은 아니다.** 조건·room과 겹치기 **전의** 고른 수를 세므로, 고른 수가 한도를 넘으면 해석 수가 한도 안이어도, 다른 적용 키가 `[]`여도 코어는 `too_large`다(해석하는 서버는 같은 요청에 `ok`·`empty`를 낼 수 있다).
+5. **한도** → `limits.maxHours`를 넘고 좁은 Selection이 없으면 `too_large`. 코어는 선언 한도 안에서 양의 정수 시간으로 표현할 수 있는 상한을 `recovery.maxHours`에 싣는다. `limits.maxEquipment`(#4057)는 **요청이 직접 고른 `selection` 수와 해석된 설비 수가 모두 한도 안**이어야 한다: 같으면 통과, 하나 많으면 데이터 없이 `too_large`, `message`는 `fixed_equipment_limit: <수>/<한도>`(고른 수를 먼저 보고, 그것이 넘으면 고른 수를 싣는다). 해석하는 서버도 고른 수를 조건·room과 겹치기 전에 판정한다.
+   - 코어는 조건을 해석하지 못하므로 요청이 직접 고른 `context.selection`의 수만 판정한다. **코어를 통과했다고 한도 안이라는 뜻은 아니다.** 조건·room과 겹치기 **전의** 고른 수를 세므로, 고른 수가 한도를 넘으면 해석 수가 한도 안이어도, 다른 적용 키가 `[]`여도 `too_large`다. mock과 적합성 묶음도 같다.
    - **상류의 의무:** 코어는 선언 한도를 envelope의 `limits.maxEquipment`로 함께 보낸다(한도가 있는 엔드포인트만; 문자열 행과 라우팅 envelope 모두). 상류는 자기가 해석한 설비 수를 이 값과 비교해 넘으면 위 형식으로 답한다. 상류가 빠뜨리면 §4 `equipmentLimit` 검사가 드러낸다.
    - **전달 본문과 올리는 순서:** 상류가 받는 본문은 `menuQuery`(공개 `schemas/menuQuery.json`, `endpoint`·`context`·`params`)에, 한도가 있는 엔드포인트만 선택 키 `limits.maxEquipment`가 더해진 것이다(브라우저가 보내는 요청에는 없다). 모르는 키를 거부하는 상류는 **코어를 올리기 전에** `limits.maxEquipment`를 받게 고친다.
    - 한도 값은 메뉴 선언(스냅샷)에서 채우고, 묶음 행이 `limits.maxEquipment`를 적으면 둘 중 작은 값이다 — 배포는 낮출 수만 있다.
@@ -209,7 +209,7 @@ platform-api의 `menuQuery`·`menuAction`은 `apps/platform-api/src/modules/menu
 - `asOtherAnnotator`: 부여 계정과 **다른 사용자**로, 주석 권한(`ports.annotation.permission`)과 `context.scopeId` 부여가 있는 계정(작성자 삭제 검사의 "다른 사용자"). 콘솔 전용 계정은 차트 권한 단계에서 거부되어 작성자 판정을 증명하지 못하므로, 묶음이 먼저 이 계정으로 자기 주석을 저장·삭제할 수 있는지 확인하고 못 하면 실패로 처리한다.
 - 시계: 수신 시각 검사는 **테스트 러너 시각**의 ±10분 창을 서버의 수신 스탬프와 비교한다 — 러너와 서버 시계를 몇 분 이내로 맞춘다(NTP). 1970-01-01 창도 읽는다 — 보존 기간이 제한된 서버도 그 창에는 `ok`(0건)로 답해야 한다.
 - `oversizeParams`(`maxRows`를 선언한 엔드포인트마다): 테스트 서버에서 선언 상한을 넘는 결과가 나오는 표본 요청. 앱 테스트의 `PARAMS` 표에는 없다(mock 데이터가 작다) — 테스트 환경에 상한보다 많은 행을 준비해야 한다. 표본이 없으면 그 검사는 건너뛰었다고 표시된다.
-- `equipmentLimit`(`maxEquipment`를 선언한 엔드포인트마다): `atLimit`는 해석 설비 수가 한도와 같은 적용 Context, `overLimit`는 하나 많은 Context다. 선택(`selection`)이 아니라 서버가 해석하는 키(room·Line·조건)로 좁힌다 — 고른 수는 코어가 먼저 판정해 상류의 판정을 확인하지 못한다. `atLimit`는 `ok`·`empty`, `overLimit`는 데이터 없는 `too_large`와 `fixed_equipment_limit: <한도+1>/<한도>`여야 한다. 표본이 없으면 그 검사는 건너뛰었다고 표시된다.
+- `equipmentLimit`(`maxEquipment`를 선언한 엔드포인트마다): `atLimit`는 해석 설비 수가 한도와 같은 적용 Context, `overLimit`는 하나 많은 Context다. 선택(`selection`)이 아니라 서버가 해석하는 키(room·Line·조건)로 좁힌다 — 고른 수는 코어가 먼저 판정해 상류의 판정을 확인하지 못한다. `atLimit`는 `ok`·`empty`, `overLimit`는 데이터 없는 `too_large`와 `fixed_equipment_limit: <한도+1>/<한도>`여야 한다. `overSelected`는 한도를 넘게 고른 `selection`을 다른 Context가 한도 안으로 좁히는 표본이고, 데이터 없는 `too_large`와 `fixed_equipment_limit: <고른 수>/<한도>`여야 한다(코어 뒤의 상류에는 닿지 않는다). 표본이 없으면(`overSelected`는 `selection`을 적용하는 엔드포인트만) 그 검사는 건너뛰었다고 표시된다.
 
 포트 메서드도 같은 묶음이 검사한다(#152):
 

@@ -109,6 +109,16 @@ it('judges a declared limits.maxEquipment on the equipment the server resolved, 
   expect(all.message).toMatch(/^fixed_equipment_limit: \d+\/2$/);
 });
 
+it('refuses a named Selection over limits.maxEquipment even when the condition narrows it within the limit (#4057)', async () => {
+  const context = { time: 'apply', selection: 'apply', line: 'apply' } as const;
+  const spec = makeSpec('analytics.detail', { context, limits: { maxEquipment: 2 } });
+  const endpoints = new Map([[spec.id, mockEndpoint(spec)]]);
+  // Three named units; no line selected resolves none of them, which the Platform core cannot know before refusing.
+  const selection = ['PHOTO0103', 'PHOTO0105', 'PHOTO0107'];
+  const read = (lineNames: string[]) => serveEndpoint(endpoints, request(spec.id, { scopeId: 'MEM', ...PERIOD, selection, lineNames }), undefined, { role: 'engineer', latency: 0 });
+  expect(await read([])).toMatchObject({ outcome: 'too_large', data: null, message: 'fixed_equipment_limit: 3/2' });
+});
+
 it.each(['empty', 'too_large', 'forbidden'] as const)('overrides only the named endpoint with %s until cleared', async outcome => {
   const target = makeSpec();
   const peer = makeSpec('analytics.peer');

@@ -103,7 +103,7 @@ export function declaredContribution({ bundle: input, snapshot, forwarder, check
           ...spec,
           ...(requiredContext === undefined ? {} : { requiredContext }),
           ...(requiredAnyContext === undefined ? {} : { requiredAnyContext }),
-          ...(limits === undefined ? {} : { limits: routed ? limits : legacyLimits(limits) }),
+          ...(limits === undefined ? {} : { limits: { ...legacyLimits(limits), ...(routed && limits.maxRows !== undefined ? { maxRows: limits.maxRows } : {}) } }),
         },
         ...(routed ? { upstreamTimeoutMs: timeoutMs } : {}),
         authorize: (actor, tx, reads) => holdsPlatformPermission(checkService, actor, spec.permission, { ...(tx ? { tx } : {}), ...(reads ? { reads } : {}), menuPermissions: permissions }),

@@ -32,7 +32,7 @@ const limitsSchema = z.strictObject({
 });
 
 /** The limits a string-owner row keeps: its upstream judges everything else. */
-export function legacyLimits({ maxHours, maxEquipment }: z.infer<typeof limitsSchema>): z.infer<typeof limitsSchema> {
+export function legacyLimits({ maxHours, maxEquipment }: z.infer<typeof limitsSchema>): { maxHours?: number; maxEquipment?: number } {
   return { ...(maxHours === undefined ? {} : { maxHours }), ...(maxEquipment === undefined ? {} : { maxEquipment }) };
 }
 

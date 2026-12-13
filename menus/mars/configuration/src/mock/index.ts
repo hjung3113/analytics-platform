@@ -413,7 +413,7 @@ const validHistoryParams = (params: HistoryParams) => typeof params?.itemId === 
 /**
  * Refusal order of every Configuration endpoint (comparison, detail, export, navigation, history and lending):
  * 0. Shape validation (`validate`): malformed `ref`, filters, levels, window, focus or history params fail before resolution.
- * 1. Population: more than the declared `limits.maxEquipment` resolved equipment is `too_large`
+ * 1. Population: more than the declared `limits.maxEquipment` equipment, named or resolved, is `too_large`
  *    (`fixed_equipment_limit: count/limit`), judged by the server before the handler.
  * 2. Resolved membership (`checkResolvedParams`): an out-of-set `ref` or value filter is an `error`, so the client reports the
  *    key through invalid-key recovery instead of silently comparing against another unit.

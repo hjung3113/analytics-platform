@@ -30,7 +30,10 @@ export type EndpointSpec<P, T> = {
   limits?: {
     maxHours?: number;
     maxRows?: number;
-    /** Most equipment one request may resolve to; one more answers `too_large` (`fixed_equipment_limit: n/limit`). */
+    /**
+     * Most equipment one request may name in `selection` and may resolve to: both counts must be within it, else
+     * `too_large` (`fixed_equipment_limit: n/limit`, `n` the named count when that one is over).
+     */
     maxEquipment?: number;
   };
   /** Whether to merge the time-domain assessment (§6.3). */

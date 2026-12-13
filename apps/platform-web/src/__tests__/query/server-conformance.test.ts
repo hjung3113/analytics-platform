@@ -220,6 +220,12 @@ it('returns one exact row per limited raw log window and advances past it', asyn
 const EQUIPMENT_LIMIT: ConformanceCase['equipmentLimit'] = {
   atLimit: { roomNames: null, lineNames: ['L2', 'L3'] },
   overLimit: { roomNames: null, prcGroups: ['PRC-CVD-0', 'PRC-CVD-1', 'PRC-ETCH-0', 'PRC-PHOTO-1', 'PRC-PHOTO-2'] },
+  // The same 21 units named, narrowed to one line: within the limit once resolved, still refused.
+  overSelected: {
+    roomNames: null,
+    lineNames: ['L2'],
+    selection: EQUIPMENT.filter(e => e.site === 'MEM' && ['PRC-CVD-0', 'PRC-CVD-1', 'PRC-ETCH-0', 'PRC-PHOTO-1', 'PRC-PHOTO-2'].includes(e.prcGroup)).map(e => e.equipmentId),
+  },
 };
 const cases: ConformanceCase[] = endpoints.filter(({ spec }) => !LEFT_OUT.has(spec.id)).map(({ spec }) => ({
   spec, params: PARAMS[spec.id] ?? {}, oversizeParams: OVERSIZE_PARAMS[spec.id], context: sampleContext(spec.id),

@@ -1786,16 +1786,20 @@ describe('limits.maxEquipment (#4057)', () => {
   const AT = `${spec.id} · equipment resolved to the declared maxEquipment → ok or empty`;
   const OVER = `${spec.id} · one equipment over the declared maxEquipment → too_large with no data`;
   const SKIPPED = `${spec.id} · declares maxEquipment but has no equipmentLimit sample — equipment limit checks not run`;
-  const sample = { atLimit: { roomNames: ['two'] }, overLimit: { roomNames: ['three'] } };
+  const NAMED = `${spec.id} · a named Selection over the declared maxEquipment → too_large even when narrowed within it`;
+  const UNNAMED = `${spec.id} · equipmentLimit has no overSelected sample — named Selection check not run`;
+  const sample = { atLimit: { roomNames: ['two'] }, overLimit: { roomNames: ['three'] }, overSelected: { roomNames: ['two'], selection: ['a', 'b', 'c'] } };
 
-  /** A server whose rooms `two` and `three` hold that many equipment; it judges the count against `cap`. */
-  function harness(cap: number, over: Partial<ApiResponse<unknown>> = {}): ServerConformanceHarness {
+  /** A server whose rooms `two` and `three` hold that many equipment; it judges the count against `cap`, the named one first unless told not to. */
+  function harness(cap: number, over: Partial<ApiResponse<unknown>> = {}, judgesSelection = true): ServerConformanceHarness {
     const state: RefState = { permissions: new Set<Permission>([menuPermission('analytics:view'), menuPermission('equipment:view')]), console: false };
     return {
       adapter: {
         ...referenceAdapter(state),
         menuQuery: async ({ context }) => {
-          const count = (context as { roomNames?: string[] | null }).roomNames?.[0] === 'three' ? 3 : 2;
+          const { roomNames, selection } = context as { roomNames?: string[] | null; selection?: string[] | null };
+          const named = judgesSelection ? selection?.length ?? 0 : 0;
+          const count = named > cap ? named : roomNames?.[0] === 'three' ? 3 : 2;
           const base = { data: null, assessments: [], trust: null, correlationId: 'ref' };
           return count > cap
             ? { ...base, outcome: 'too_large', message: `fixed_equipment_limit: ${count}/${cap}`, ...over }
@@ -1823,6 +1827,21 @@ describe('limits.maxEquipment (#4057)', () => {
     expect((await failures(harness(3)))[1]).toContain('fixed_equipment_limit: 3/2');
     expect((await failures(harness(2, { message: 'too many rows' })))[1]).toContain('fixed_equipment_limit: 3/2');
     expect((await failures(harness(2, { data: ['r'] })))[1]).toContain('no data');
+  });
+
+  it('fails a server that answers a named Selection over the limit because it narrows within it', async () => {
+    const run = async (h: ServerConformanceHarness) => h.asGranted(planServerConformance(h).find(c => c.id === NAMED)!.run);
+    expect(await run(harness(2))).toBeNull();
+    expect(await run(harness(2, {}, false))).toContain('fixed_equipment_limit: 3/2');
+    const short = { ...harness(2), cases: [{ spec, params: { tail: 'p95' }, equipmentLimit: { ...sample, overSelected: { selection: ['a', 'b'] } } }] };
+    expect(await run(short)).toContain('more than 2');
+  });
+
+  it('plans a visible not-covered check without an overSelected sample on an endpoint that applies selection', () => {
+    const { overSelected: _named, ...two } = sample;
+    const plan = planServerConformance({ ...harness(2), cases: [{ spec, params: { tail: 'p95' }, equipmentLimit: two }] });
+    expect(plan.find(c => c.id === UNNAMED)).toMatchObject({ mode: 'skipped', baseId: NAMED });
+    expect(plan.map(c => c.id)).not.toContain(NAMED);
   });
 
   it('plans a visible not-covered check without a sample, and no runnable one', () => {

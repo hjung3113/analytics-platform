@@ -208,7 +208,7 @@ describe('Context-driven Configuration mock handlers (#3485)', () => {
   it.each(keyed)('refuses the width before a wrong ref or filter and names the key after narrowing, on %s', async (_name, endpoint, extra) => {
     const adapter = createAdapter();
     const outside = sortedIds(row => row.site === 'MEM' && !['PHOTO', 'ETCH'].includes(row.room))[0];
-    const narrowed = { ...MANY_UNITS, selection: ['PHOTO0103', 'PHOTO0105'] };
+    const narrowed = { ...ONE_UNIT, selection: ['PHOTO0103', 'PHOTO0105'] };
     for (const [conditions, recovery] of [
       [{ mode: 'reference', ref: outside }, REF_OUTSIDE_CONTEXT],
       [{ filters: [{ id: `value.${outside}.number`, op: 'gt', value: 0 }] }, FILTER_OUTSIDE_CONTEXT],
