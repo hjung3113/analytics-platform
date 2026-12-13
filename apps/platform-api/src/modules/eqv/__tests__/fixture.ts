@@ -1,4 +1,5 @@
 // Synthetic Layout fixture of the eqv tests: the cluster-single fixture of `packages/eqv/fixtures` with its id replaced.
+import type { AliasRuleLevel } from '@ap/feature-shared/enums';
 import { readFileSync, readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
@@ -45,7 +46,7 @@ export async function reviewedMappingHash(sql: Query, workspaceId: string, equip
     const [row] = (
       await sql(
         'select document from eqv.alias_rules where workspace_id = $1 and level = $2 and vendor_id is not distinct from $3::uuid and model_id is not distinct from $4::uuid and equipment_id is not distinct from $5',
-        [workspaceId, level, v, m, e],
+        [workspaceId, level satisfies AliasRuleLevel, v, m, e],
       )
     ).rows;
     if (row) ruleFiles.push(row.document as AliasRulesFile);

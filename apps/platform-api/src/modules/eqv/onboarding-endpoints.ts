@@ -98,8 +98,8 @@ export function onboardingEndpoints(deps: OnboardingDeps) {
     };
   }
 
-  const readScoped = (get: (ws: string, scope: MappingScopeRef) => Promise<{ document: unknown; version: number } | null>) =>
-    async ({ workspaceId, actor, params }: { workspaceId: string; actor: PlatformActor; params: MappingScopeRef }) => {
+  const readScoped = <Scope extends MappingScopeRef>(get: (ws: string, scope: Scope) => Promise<{ document: unknown; version: number } | null>) =>
+    async ({ workspaceId, actor, params }: { workspaceId: string; actor: PlatformActor; params: Scope }) => {
       if (!(await scopeAddressable(deps.db, deps.knowledgeLookup, actor, params))) return empty();
       const row = await get(workspaceId, params);
       // The alias_rules and type_dictionary CHECKs require a JSON object.

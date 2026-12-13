@@ -1,4 +1,5 @@
 // Opt-in only: run on a disposable preview DB, separately from other seed suites.
+import type { DisplayCounterEntityType } from '@ap/feature-shared/enums';
 import { randomUUID } from 'node:crypto';
 import { sql } from 'drizzle-orm';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
@@ -301,7 +302,7 @@ describe.skipIf(!enabled)('preview scale seed through runSeed', () => {
             )
           : await handle.pool.query(
               'select next_value from core.display_counters where workspace_id=$1 and entity_type=$2',
-              [workspace, entity],
+              [workspace, entity satisfies DisplayCounterEntityType],
             );
       expect(Number(counter.rows[0].next_value)).toBeGreaterThan(rows.rows[0].maximum);
     }

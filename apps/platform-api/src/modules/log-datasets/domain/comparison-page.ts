@@ -1,6 +1,7 @@
 // Server paging of the comparison's rule list (design §6, ADR-0105 filter model): filter, search, sort and page, in memory over the rules of
 // the selected items (at most 20 items of at most a baseline's rules each). Pure. Severity order puts the rows that need a human first.
 
+import type { ReviewLabel } from '@ap/feature-shared/enums';
 import type { FilterConditions } from '../../../lib/list-params/catalog-filters.js';
 import type { PageSort } from '../../../lib/list-params/types.js';
 import type { Classification } from './comparison.js';
@@ -16,7 +17,7 @@ export interface RuleRow {
   observed: string | null;
   required: boolean | null;
   /** The latest review label name, or `null`. */
-  label: string | null;
+  label: ReviewLabel | null;
 }
 
 function matches(condition: { op: string; values: string[] } | undefined, value: string): boolean {

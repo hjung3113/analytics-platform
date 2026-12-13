@@ -4,6 +4,7 @@
 // serialises `seq` allocation and the approve/supersede pair of one dataset; the partial unique index `expected_baseline_one_approved_uq`
 // is the wall behind it. `platform_app` holds INSERT + a column-limited UPDATE; the guard trigger refuses every other change.
 
+import type { BaselineEventKind } from '@ap/feature-shared/enums';
 import { and, eq, sql } from 'drizzle-orm';
 
 import { baselineEvents, datasetRevisions, expectedBaselines } from '../../../db/schema/log-datasets.js';
@@ -118,7 +119,7 @@ export async function markApproved(tx: Tx, workspaceId: string, baselineId: stri
 export interface NewBaselineEvent {
   workspaceId: string;
   baselineId: string;
-  kind: 'created' | 'updated' | 'approved' | 'superseded';
+  kind: BaselineEventKind;
   before: BaselineSnapshot | null;
   /** The snapshot, plus a few named facts of the change (`changed`, `bySeq`, `supersededSeq`). */
   after: BaselineSnapshot | (BaselineSnapshot & { changed?: string[]; bySeq?: number; supersededSeq?: number | null });

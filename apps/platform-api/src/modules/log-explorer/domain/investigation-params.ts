@@ -1,6 +1,8 @@
 // Param judgments of the log explorer investigation reads (#1468 b). A refusal is a message for the engine's params
 // judgment (`error` outcome), never an empty page.
 
+import type { InvestigationStatus } from '@ap/feature-shared/enums';
+
 import { PAGE_SIZE_MAX } from '../../../lib/list-params/list-params.js';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -9,10 +11,9 @@ const fail = (message: string): Fail => ({ ok: false, message });
 
 export const LIST_PARAM_KEYS = ['status', 'page', 'pageSize'] as const;
 export const DETAIL_PARAM_KEYS = ['investigationId'] as const;
-export const INVESTIGATION_STATUSES = ['open', 'archived'] as const;
 
 export interface ListQuery {
-  status: (typeof INVESTIGATION_STATUSES)[number] | null;
+  status: InvestigationStatus | null;
   page: number;
   pageSize: number;
 }

@@ -1,5 +1,6 @@
 // The audit rows of the eqv writes (ids, versions and Revision hashes only: no document, no name). The caller owns the transaction, so
 // the row commits or rolls back with the write it describes (FO ADR-0008).
+import type { SampleWindowState } from '@ap/feature-shared/enums';
 import { createHash } from 'node:crypto';
 
 import type { Tx } from '../../db/tx.js';
@@ -88,7 +89,7 @@ export const recordMappingPublished = (b: Base & { equipmentId: string; mappingH
 
 // Sample Windows and equipment registration (#1658 Sample Window·Fleet PR): equipment id and window hashes (and the Hub ids of a registration)
 // only; never the uploaded file, the batch, an Inventory or the label.
-export const recordWindowImported = (b: Base & { equipmentId: string; windowHash: string; state: 'active' | 'staged'; counterpartHash: string | null }) =>
+export const recordWindowImported = (b: Base & { equipmentId: string; windowHash: string; state: Extract<SampleWindowState, 'active' | 'staged'>; counterpartHash: string | null }) =>
   audit.record(b.tx, {
     workspace_id: b.actor.workspace_id,
     actor_id: b.actor.actor_id,

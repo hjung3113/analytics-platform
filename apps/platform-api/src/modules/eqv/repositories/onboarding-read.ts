@@ -3,7 +3,7 @@ import { and, asc, desc, eq, isNull, sql } from 'drizzle-orm';
 
 import type { Tx } from '../../../db/tx.js';
 import { aliasRules, baselineInventories, bindings, equipment, mappingVersions, typeDictionaries } from '../../../db/schema/eqv.js';
-import type { MappingScopeRef } from '../domain/mapping-checks.js';
+import type { DictionaryScopeRef, MappingScopeRef } from '../domain/mapping-checks.js';
 
 const iso = (value: Date | string): string => (value instanceof Date ? value : new Date(value)).toISOString();
 
@@ -26,7 +26,7 @@ export async function getAliasRulesRow(db: Tx, workspaceId: string, scope: Mappi
   return r ?? null;
 }
 
-export async function getTypeDictionaryRow(db: Tx, workspaceId: string, scope: MappingScopeRef) {
+export async function getTypeDictionaryRow(db: Tx, workspaceId: string, scope: DictionaryScopeRef) {
   const t = typeDictionaries;
   const [r] = await db
     .select()

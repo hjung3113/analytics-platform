@@ -25,7 +25,7 @@ import type { PlatformActor } from '../platform-port/permissions.js';
 import { DATASET_MANAGE_MENU_PERMISSION, DATASET_MANAGE_PERMISSION } from './dataset-actions.js';
 import type { LogDatasetsDeps } from './deps.js';
 import { BASELINE_INPUT_KEYS, type BaselineInput, type BaselineOp, parseBaselineInput, validateBaselineInput } from './domain/baseline-input.js';
-import { type BaselineStatus, canTransition, isEditable, snapshotOf } from './domain/baseline-state.js';
+import { canTransition, isEditable, snapshotOf } from './domain/baseline-state.js';
 import { LOG_DATASETS_MENU_ID } from './menu.js';
 import {
   type BaselineRow,
@@ -158,7 +158,7 @@ export function baselineActions(deps: LogDatasetsDeps): MenuActionDeclaration[] 
       const found = await lockBaselineOf(tx, actor, value.id.toLowerCase());
       if (!found) throw new Error('action baselineUpdateDraft: currentVersion judged not_found first');
       const { dataset, baseline, revisionId } = found;
-      if (dataset.status === 'archived' || !isEditable(baseline.status as BaselineStatus)) throw invalid({ path: ['id'], code: 'illegal_transition' });
+      if (dataset.status === 'archived' || !isEditable(baseline.status)) throw invalid({ path: ['id'], code: 'illegal_transition' });
 
       const patch: DraftPatch = {};
       const changed: string[] = [];
@@ -238,7 +238,7 @@ export function baselineActions(deps: LogDatasetsDeps): MenuActionDeclaration[] 
       if (!found) throw new Error('action baselineApprove: currentVersion judged not_found first');
       const { dataset, baseline, revisionId } = found;
       // An archived dataset is frozen; only a draft can be approved (an approved one is already, a superseded one is final).
-      if (dataset.status === 'archived' || !canTransition(baseline.status as BaselineStatus, 'approved')) throw invalid({ path: ['id'], code: 'illegal_transition' });
+      if (dataset.status === 'archived' || !canTransition(baseline.status, 'approved')) throw invalid({ path: ['id'], code: 'illegal_transition' });
       // An empty baseline expects nothing: approving it would pass every run as unchanged.
       if (!Array.isArray(baseline.expectations) || baseline.expectations.length === 0) throw invalid({ path: ['id'], code: 'empty' });
 

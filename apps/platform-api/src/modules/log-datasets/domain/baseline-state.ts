@@ -2,10 +2,9 @@
 // an approved or superseded baseline never changes its content. Mirrors the database guard trigger (`expected_baseline_guard`), which
 // stays the wall; this is the judgment the actions take first so a refusal is a field error, not a constraint failure. Pure.
 
+import type { BaselineStatus } from '@ap/feature-shared/enums';
 import { createHash } from 'node:crypto';
 
-export const BASELINE_STATUSES = ['draft', 'approved', 'superseded'] as const;
-export type BaselineStatus = (typeof BASELINE_STATUSES)[number];
 
 const NEXT: Readonly<Record<BaselineStatus, readonly BaselineStatus[]>> = {
   draft: ['approved'],
@@ -60,9 +59,9 @@ export interface BaselineSnapshot {
   digest: string;
 }
 
-export function snapshotOf(row: BaselineContent & { status: string; seq: number }): BaselineSnapshot {
+export function snapshotOf(row: BaselineContent & { status: BaselineStatus; seq: number }): BaselineSnapshot {
   return {
-    status: row.status as BaselineStatus,
+    status: row.status,
     seq: row.seq,
     expectationCount: count(row.expectations),
     scopeCount: count(row.expectedScope),

@@ -3,6 +3,8 @@
 // The port cases run in a private workspace (the catalog is workspace-wide, so «no catalog» needs an empty one); the route
 // cases run in the shared workspace with TAG-prefixed requirement keys. Every label is a synthetic fixture.
 
+import type { CatalogReportOutcome } from '@ap/feature-shared/enums';
+import { RULE_SUPPORTS, type RuleSetRevisionStatus, type RuleSupport } from '../../../db/schema/log-rule-values.js';
 import { createHash, randomUUID } from 'node:crypto';
 
 import type { FastifyInstance } from 'fastify';
@@ -27,13 +29,13 @@ const DOC = JSON.stringify({ docLabel: 'Synthetic log spec', docVersion: 'v1' })
 
 interface SeedRule {
   ruleKey: string;
-  support?: string;
+  support?: RuleSupport;
   scope?: Record<string, unknown> | null;
   targets?: { requirementIds?: string[] }[];
 }
 interface SeedSet {
   ruleSetKey: string;
-  revisions: { revision: string; status?: 'active' | 'retired'; supersedes?: string | null; digest?: string; resultRef?: string; rules?: SeedRule[] }[];
+  revisions: { revision: string; status?: RuleSetRevisionStatus; supersedes?: string | null; digest?: string; resultRef?: string; rules?: SeedRule[] }[];
 }
 interface Answer {
   outcome: string;
@@ -95,7 +97,7 @@ describe.skipIf(!runIntegration)('spec coverage (#1494)', () => {
     return rev;
   };
 
-  async function seed(workspace: string, source: string, sets: SeedSet[], opts: { outcome?: 'accepted' | 'rejected'; replaces?: string } = {}): Promise<string> {
+  async function seed(workspace: string, source: string, sets: SeedSet[], opts: { outcome?: CatalogReportOutcome; replaces?: string } = {}): Promise<string> {
     const outcome = opts.outcome ?? 'accepted';
     const reportId = randomUUID();
     reportIds.push(reportId);
@@ -106,20 +108,20 @@ describe.skipIf(!runIntegration)('spec coverage (#1494)', () => {
       if (opts.replaces) await q('update log_rules.catalog_report set superseded_at = now(), superseded_by_report_id = $2 where id = $1', [opts.replaces, reportId]);
       await q(
         `insert into log_rules.catalog_report (id, workspace_id, source_system, reported_by_actor_id, validator_version, report_digest, outcome, reject_reason) values ($1,$2,$3,$4,$5,$6,$7,$8)`,
-        [reportId, workspace, source, actorId, outcome === 'accepted' ? '0.0-synthetic' : null, digest(), outcome, outcome === 'rejected' ? 'unknown_field' : null],
+        [reportId, workspace, source, actorId, outcome === 'accepted' ? '0.0-synthetic' : null, digest(), outcome satisfies CatalogReportOutcome, outcome === 'rejected' ? 'unknown_field' : null],
       );
       for (const set of sets) {
         for (const rev of set.revisions) {
           const revisionId = randomUUID();
           await q(
             `insert into log_rules.rule_set_revision (id, workspace_id, report_id, rule_set_key, revision, result_ref, revision_digest, status, supersedes) values ($1,$2,$3,$4,$5,$9,$6,$7,$8)`,
-            [revisionId, workspace, reportId, set.ruleSetKey, rev.revision, rev.digest ?? digest(), rev.status ?? 'active', rev.supersedes ?? null, rev.resultRef ?? rev.revision],
+            [revisionId, workspace, reportId, set.ruleSetKey, rev.revision, rev.digest ?? digest(), (rev.status ?? 'active') satisfies RuleSetRevisionStatus, rev.supersedes ?? null, rev.resultRef ?? rev.revision],
           );
           for (const rule of rev.rules ?? []) {
             const ruleId = randomUUID();
             await q(
               `insert into log_rules.rule (id, workspace_id, rule_set_revision_id, rule_key, title, summary, support, scope, rule_digest) values ($1,$2,$3,$4,'합성 fixture','합성 fixture summary',$5,$6::jsonb,$7)`,
-              [ruleId, workspace, revisionId, rule.ruleKey, rule.support ?? 'supported', rule.scope ? JSON.stringify(rule.scope) : null, digest()],
+              [ruleId, workspace, revisionId, rule.ruleKey, (rule.support ?? 'supported') satisfies RuleSupport, rule.scope ? JSON.stringify(rule.scope) : null, digest()],
             );
             for (const [position, t] of (rule.targets ?? []).entries()) {
               await q(`insert into log_rules.rule_target (workspace_id, rule_id, position, format, target, requirement_ids) values ($1,$2,$3,'synthetic','t',$4)`, [workspace, ruleId, position, t.requirementIds ?? []]);
@@ -137,7 +139,7 @@ describe.skipIf(!runIntegration)('spec coverage (#1494)', () => {
     return reportId;
   }
   const set = (key: string, rules: SeedRule[], revision = '1', extra: Partial<SeedSet['revisions'][number]> = {}): SeedSet => ({ ruleSetKey: `${TAG}-${key}`, revisions: [{ revision, rules, ...extra }] });
-  const rule = (ruleKey: string, support: string, ...ids: string[]): SeedRule => ({ ruleKey, support, targets: [{ requirementIds: ids }] });
+  const rule = (ruleKey: string, support: RuleSupport, ...ids: string[]): SeedRule => ({ ruleKey, support, targets: [{ requirementIds: ids }] });
 
   async function clearReports(ids: string[]) {
     if (ids.length === 0) return;
@@ -454,7 +456,7 @@ describe.skipIf(!runIntegration)('spec coverage (#1494)', () => {
       // 5,000 Rules in 10 RuleSets, each declaring two keys, spread over the 600 keys.
       const sets: SeedSet[] = Array.from({ length: 10 }, (_, s) => ({
         ruleSetKey: `${TAG}-big${s}`,
-        revisions: [{ revision: '1', rules: Array.from({ length: 500 }, (_, i) => rule(`r${i}`, ['supported', 'partial', 'unsupported', 'unknown'][i % 4] as string, keys[(s * 500 + i) % keys.length] as string, keys[(s * 500 + i * 7) % keys.length] as string)) }],
+        revisions: [{ revision: '1', rules: Array.from({ length: 500 }, (_, i) => rule(`r${i}`, RULE_SUPPORTS[i % RULE_SUPPORTS.length] ?? 'unknown', keys[(s * 500 + i) % keys.length] as string, keys[(s * 500 + i * 7) % keys.length] as string)) }],
       }));
       await seed(privateWs, 'src', sets);
       const started = performance.now();

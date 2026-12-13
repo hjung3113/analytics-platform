@@ -1,9 +1,12 @@
+import { readFileSync } from 'node:fs';
+
 import { AUDIT_EVENT_DETAIL_SCHEMAS, apiTokenItemSchema } from '@ap/feature-shared';
 import { apiTokenKindSchema } from '@ap/contract-schemas';
 import { is } from 'drizzle-orm';
 import { getTableConfig, PgDialect, PgTable } from 'drizzle-orm/pg-core';
 import { expect, it } from 'vitest';
 
+import { checkValues } from '../db/schema/check-values.js';
 import * as schema from '../db/schema/index.js';
 
 const missingCheckEnum = 'missing enumValues for a bounded CHECK domain';
@@ -11,21 +14,14 @@ const missingNamedEnum = 'missing enumValues for a state name';
 
 // Grandfathered at #4032 T0. Remove each entry when its column complies or is removed.
 const existingViolations: Readonly<Record<string, string>> = {
-  'alias_rules.level': missingCheckEnum,
   'attempt_diagnostic_item.origin': missingCheckEnum,
-  'baseline_event.kind': missingCheckEnum,
   'catalog_import_job.entity_type': missingCheckEnum,
   'catalog_import_job.file_type': missingCheckEnum,
   'catalog_import_job.status': missingCheckEnum,
   'catalog_import_resolution.resolution': missingCheckEnum,
   'catalog_import_row.apply_status': missingCheckEnum,
   'catalog_import_row.plan_state': missingCheckEnum,
-  'catalog_report.outcome': missingCheckEnum,
   'common_concept.kind': missingCheckEnum,
-  'dataset.share_scope': missingCheckEnum,
-  'dataset.status': missingCheckEnum,
-  'dataset_candidate.origin': missingCheckEnum,
-  'dataset_candidate.status': missingCheckEnum,
   'development_event.kind': missingCheckEnum,
   'development_project.kind': missingCheckEnum,
   'development_project.stage': missingCheckEnum,
@@ -39,15 +35,12 @@ const existingViolations: Readonly<Record<string, string>> = {
   'execution_attempt.verdict': missingCheckEnum,
   'execution_request.cancelled_from': missingCheckEnum,
   'execution_request.state': missingCheckEnum,
-  'expected_baseline.status': missingCheckEnum,
   'external_identity_map.mapping_state': missingCheckEnum,
   'external_identity_map.target_kind': missingCheckEnum,
   'gate_decision.decision': missingCheckEnum,
   'gate_decision.from_stage': missingCheckEnum,
   'gate_decision.target_stage': missingCheckEnum,
   'idempotency_keys.response_status': missingNamedEnum,
-  'investigation.origin': missingCheckEnum,
-  'investigation.status': missingCheckEnum,
   'item_assessment_event.new_state': missingCheckEnum,
   'item_assessment_event.prior_state': missingCheckEnum,
   'item_comment_reference.delimiter': missingCheckEnum,
@@ -69,9 +62,6 @@ const existingViolations: Readonly<Record<string, string>> = {
   'outcome_recovery_history.outcome': missingCheckEnum,
   'outcome_recovery_identities.state': missingCheckEnum,
   'outcome_recovery_presentations.state': missingCheckEnum,
-  'platform.saved_views.approval': missingCheckEnum,
-  'platform.saved_views.kind': missingCheckEnum,
-  'platform.saved_views.visibility_kind': missingCheckEnum,
   'public_update_review_candidates.status': missingCheckEnum,
   'round_evidence_ref.origin_kind': missingCheckEnum,
   'round_evidence_ref.status': missingCheckEnum,
@@ -86,15 +76,11 @@ const existingViolations: Readonly<Record<string, string>> = {
   'spec_concept_mapping.target_kind': missingCheckEnum,
   'spec_sw_change.change_kind': missingCheckEnum,
   'spec_sw_change.target_kind': missingCheckEnum,
-  'suite_review_label.label': missingCheckEnum,
   'survey_questions.branch_depth': missingCheckEnum,
   'survey_questions.kind': missingCheckEnum,
   'survey_response_answers.answer_kind': missingCheckEnum,
   'surveys.status': missingCheckEnum,
   'surveys.type': missingCheckEnum,
-  'type_dictionary.level': missingCheckEnum,
-  'usage_events.name': missingCheckEnum,
-  'usage_events.source': missingCheckEnum,
   'usage_events.via': missingCheckEnum,
   'validation_issue_attachment_event.action': missingCheckEnum,
   'validation_issue_comment_reference.delimiter': missingCheckEnum,
@@ -333,4 +319,19 @@ it('keeps the response and audit token kinds in SDK order', () => {
   expect(apiTokenItemSchema.shape.kind.options).toEqual(sdkKinds);
   expect(AUDIT_EVENT_DETAIL_SCHEMAS['api_token.issue'].shape.kind.options).toEqual(sdkKinds);
   expect(AUDIT_EVENT_DETAIL_SCHEMAS['api_token.revoke'].shape.kind.options).toEqual(sdkKinds);
+});
+
+it('matches the display counter enum to the SQL-managed CHECK', () => {
+  const migrations = new URL('../../migrations/', import.meta.url);
+  const journal = JSON.parse(readFileSync(new URL('meta/_journal.json', migrations), 'utf8')) as {
+    entries: { tag: string }[];
+  };
+  // Read the last installed definition in journal order. The CHECK predates the Drizzle snapshots.
+  const definition = /(?:ADD )?CONSTRAINT "display_counters_entity_type_chk"\s+CHECK \("entity_type" IN (\([^)]*\))\)/i;
+  const latest = journal.entries.findLast(({ tag }) =>
+    definition.test(readFileSync(new URL(`${tag}.sql`, migrations), 'utf8')));
+  expect(latest).toBeDefined();
+  const predicate = latest && definition.exec(readFileSync(new URL(`${latest.tag}.sql`, migrations), 'utf8'))?.[1];
+  const list = new PgDialect().sqlToQuery(checkValues(schema.displayCounters.entityType.enumValues));
+  expect(list).toEqual({ sql: predicate, params: [] });
 });

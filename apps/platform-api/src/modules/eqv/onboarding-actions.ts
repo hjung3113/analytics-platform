@@ -29,6 +29,7 @@ import {
   scopeKey,
   wallClockProblem,
   type MappingScopeRef,
+  type ParsedScope,
 } from './domain/mapping-checks.js';
 import {
   EQV_DICTIONARY_GLOBAL_EDIT_CAPABILITY,
@@ -59,13 +60,13 @@ export function onboardingActions(deps: EqvDeps & { knowledgeLookup: ModelLookup
     input.level === 'global' ? globalEdit(actor, tx) : rulesEdit(actor, tx);
 
   /** The two scoped saves differ only in their table, verdict, audit row and allowed levels. */
-  function scopedSave(cfg: {
+  function scopedSave<Scope extends MappingScopeRef>(cfg: {
     kind: 'alias_rules' | 'type_dictionary';
-    allowEquipment: boolean;
+    parse: (input: RawActionInput<SaveAliasRulesWire>) => ParsedScope<Scope>;
+    read: (tx: Tx, ws: string, scope: Scope) => Promise<{ id: string; version: number } | null>;
+    insert: (tx: Tx, values: { workspaceId: string; scope: Scope; document: unknown; actorId: string }) => Promise<{ id: string; version: number }>;
     check: (scope: MappingScopeRef, document: unknown) => { ok: true; file: unknown } | { ok: false; errors: FieldError[] };
   }) {
-    const rowOf = (tx: Tx, ws: string, scope: MappingScopeRef) =>
-      cfg.kind === 'alias_rules' ? read.getAliasRulesRow(tx, ws, scope) : read.getTypeDictionaryRow(tx, ws, scope);
     return {
       receiptPaths: { targets: ['id'], fixed: ['version'] },
       replayTargets: (input: RawActionInput<SaveAliasRulesWire>, receipt) => replayTargetsOf(
@@ -77,22 +78,22 @@ export function onboardingActions(deps: EqvDeps & { knowledgeLookup: ModelLookup
       authorize: (actor, tx, input?: RawActionInput<SaveAliasRulesWire>) => canWrite(actor, tx, input ?? {}),
       // A replay shows the stored answer only where a fresh call would still address the scope (a hidden Hub model or a missing equipment is "not there").
       validate(input: RawActionInput<SaveAliasRulesWire>) {
-        const parsed = parseScope(input, cfg.allowEquipment);
+        const parsed = cfg.parse(input);
         if (!parsed.ok) return parsed.errors;
         if (!isObject(input.document)) return [{ path: ['document'], code: 'invalid' }];
         const checked = cfg.check(parsed.scope, input.document);
         return checked.ok ? [] : checked.errors;
       },
       async currentVersion(tx, actor, input: RawActionInput<SaveAliasRulesWire>) {
-        const parsed = parseScope(input, cfg.allowEquipment);
+        const parsed = cfg.parse(input);
         if (!parsed.ok) return null;
         await write.lockOnboarding(tx, cfg.kind, actor.workspace_id, scopeKey(parsed.scope));
         if (!(await scopeAddressable(tx, deps.knowledgeLookup, actor, parsed.scope))) return null;
-        const row = await rowOf(tx, actor.workspace_id, parsed.scope);
+        const row = await cfg.read(tx, actor.workspace_id, parsed.scope);
         return row ? String(row.version) : '0';
       },
       async handle(tx, actor, input: RawActionInput<SaveAliasRulesWire>) {
-        const parsed = parseScope(input, cfg.allowEquipment);
+        const parsed = cfg.parse(input);
         if (!parsed.ok) throw invalid(...parsed.errors);
         const scope = parsed.scope;
         await write.lockOnboarding(tx, cfg.kind, actor.workspace_id, scopeKey(scope));
@@ -109,13 +110,13 @@ export function onboardingActions(deps: EqvDeps & { knowledgeLookup: ModelLookup
           ...('modelId' in scope ? { modelId: scope.modelId } : {}),
           ...('equipmentId' in scope ? { equipmentId: scope.equipmentId } : {}),
         };
-        const existing = await rowOf(tx, actor.workspace_id, scope);
+        const existing = await cfg.read(tx, actor.workspace_id, scope);
         const record = cfg.kind === 'alias_rules' ? recordAliasRules : recordTypeDictionary;
         const label = cfg.kind === 'alias_rules' ? 'Alias rules' : 'Type Dictionary';
         let row;
         if (!existing) {
           const values = { workspaceId: actor.workspace_id, scope, document, actorId: actor.actor_id };
-          row = cfg.kind === 'alias_rules' ? await write.insertAliasRules(tx, values) : await write.insertTypeDictionary(tx, values);
+          row = await cfg.insert(tx, values);
           await record({ tx, actor, type: 'created', subjectId: row.id, scope: detailScope, version: row.version, summary: `${label} of ${scope.level} scope created` });
         } else {
           const values = { id: existing.id, workspaceId: actor.workspace_id, document, actorId: actor.actor_id };
@@ -134,7 +135,13 @@ export function onboardingActions(deps: EqvDeps & { knowledgeLookup: ModelLookup
       ...actionInput<SaveAliasRulesWire>()(['level', 'vendorId', 'modelId', 'equipmentId', 'document']),
       invalidates: ['eqv.aliasRules', 'eqv.fleet'],
     },
-    ...scopedSave({ kind: 'alias_rules', allowEquipment: true, check: checkAliasRules }),
+    ...scopedSave({
+      kind: 'alias_rules',
+      parse: (input) => parseScope(input, true),
+      read: read.getAliasRulesRow,
+      insert: write.insertAliasRules,
+      check: checkAliasRules,
+    }),
   } satisfies MenuActionDeclaration);
   const saveTypeDictionary = markTypedHandler({
     spec: {
@@ -143,7 +150,13 @@ export function onboardingActions(deps: EqvDeps & { knowledgeLookup: ModelLookup
       ...actionInput<SaveTypeDictionaryWire>()(['level', 'vendorId', 'modelId', 'document']),
       invalidates: ['eqv.typeDictionary', 'eqv.fleet'],
     },
-    ...scopedSave({ kind: 'type_dictionary', allowEquipment: false, check: checkTypeDictionary }),
+    ...scopedSave({
+      kind: 'type_dictionary',
+      parse: (input) => parseScope(input, false),
+      read: read.getTypeDictionaryRow,
+      insert: write.insertTypeDictionary,
+      check: checkTypeDictionary,
+    }),
   } satisfies MenuActionDeclaration);
 
   const publish = markTypedHandler({

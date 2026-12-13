@@ -3,6 +3,7 @@
 // `too_many`, `duplicate`. Filter KEYS are restricted to identifier-like names because the audit row carries the keys
 // (never the values): a key can never hold a value or free text.
 
+import { INVESTIGATION_ORIGINS } from '@ap/feature-shared/enums';
 import { z } from 'zod';
 
 import { requiredText, uuid } from '../../../lib/input/fields.js';
@@ -17,7 +18,6 @@ export const FILTER_KEYS_MAX = 50;
 export const FILTER_KEY_PATTERN = /^[A-Za-z][A-Za-z0-9_.-]{0,63}$/;
 export const FILTER_TEXT_MAX = 500;
 export const FILTER_LIST_MAX = 50;
-export const ORIGINS = ['standalone', 'round'] as const;
 
 export type Filters = Record<string, string | number | boolean | null | (string | number | boolean | null)[]>;
 type Parse<T> = { ok: true; value: T } | { ok: false; errors: FieldError[] };
@@ -87,7 +87,7 @@ export type CreateInput =
 
 export function parseCreate(input: Record<string, unknown>): Parse<CreateInput> {
   const head = z
-    .object({ title: requiredText(TITLE_MAX), origin: z.enum(ORIGINS, NON_ENUM) })
+    .object({ title: requiredText(TITLE_MAX), origin: z.enum(INVESTIGATION_ORIGINS, NON_ENUM) })
     .safeParse({ title: input.title, origin: input.origin });
   if (!head.success) return { ok: false, errors: zodErrors(head.error) };
   const { title, origin } = head.data;

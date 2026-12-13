@@ -1,3 +1,4 @@
+import { savedViewSchema, viewVisibilitySchema } from '@ap/contract-schemas';
 import { sql } from 'drizzle-orm';
 import {
   bigint,
@@ -12,8 +13,19 @@ import {
   uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core';
+import { checkValues, stateLiteral } from './check-values.js';
 import { actors, workspaces } from './core.js';
 import { platformSchema } from './platform.js';
+
+const [customGroup, conditionSet, menuView] = savedViewSchema.options;
+const SAVED_VIEW_KINDS = [conditionSet.shape.kind.value, menuView.shape.kind.value, customGroup.shape.kind.value] as const;
+type SavedViewApproval = (typeof menuView.shape.approval.options)[number];
+// Zod 4 exposes the closed enum's options as an array. Drizzle needs a nonempty tuple.
+const SAVED_VIEW_APPROVALS = menuView.shape.approval.options as [SavedViewApproval, ...SavedViewApproval[]];
+const [privateView, peopleView, groupsView, officialView] = viewVisibilitySchema.options;
+const SAVED_VIEW_VISIBILITIES = [privateView.shape.kind.value, peopleView.shape.kind.value, groupsView.shape.kind.value, officialView.shape.kind.value] as const;
+
+type SavedViewKind = (typeof SAVED_VIEW_KINDS)[number];
 
 // Platform saved views (#1105, ADR-0099). Object ACL only: nothing here grants menu or Scope access. Every
 // row carries `workspace_id` and every query filters on it. The `content` column holds the approved/current
@@ -29,7 +41,7 @@ export const platformSavedViews = platformSchema.table(
     ownerId: uuid('owner_id')
       .notNull()
       .references(() => actors.id),
-    kind: text('kind').notNull(),
+    kind: text('kind', { enum: SAVED_VIEW_KINDS }).notNull(),
     // null for a condition set or custom group
     menuId: text('menu_id'),
     myMenu: boolean('my_menu').notNull().default(false),
@@ -38,8 +50,8 @@ export const platformSavedViews = platformSchema.table(
     version: integer('version').notNull().default(1),
     // epoch ms: the port's `updatedAt`
     updatedAtMs: bigint('updated_at_ms', { mode: 'number' }).notNull(),
-    visibilityKind: text('visibility_kind').notNull().default('private'),
-    approval: text('approval').notNull().default('none'),
+    visibilityKind: text('visibility_kind', { enum: SAVED_VIEW_VISIBILITIES }).notNull().default('private'),
+    approval: text('approval', { enum: SAVED_VIEW_APPROVALS }).notNull().default('none'),
     approvalNote: text('approval_note'),
     pending: jsonb('pending'),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
@@ -47,18 +59,18 @@ export const platformSavedViews = platformSchema.table(
   (t) => ({
     listIdx: index('saved_views_list_idx').on(t.workspaceId, t.menuId),
     ownerIdx: index('saved_views_owner_idx').on(t.workspaceId, t.ownerId),
-    kindCheck: check('saved_views_kind_check', sql`${t.kind} in ('condition-set', 'menu-view', 'custom-group')`),
+    kindCheck: check('saved_views_kind_check', sql`${t.kind} in ${checkValues(SAVED_VIEW_KINDS, ', ')}`),
     menuCheck: check(
       'saved_views_menu_check',
-      sql`(${t.kind} = 'menu-view') = (${t.menuId} is not null)`,
+      sql`(${t.kind} = ${stateLiteral<SavedViewKind>('menu-view')}) = (${t.menuId} is not null)`,
     ),
     visibilityCheck: check(
       'saved_views_visibility_check',
-      sql`${t.visibilityKind} in ('private', 'people', 'groups', 'official')`,
+      sql`${t.visibilityKind} in ${checkValues(SAVED_VIEW_VISIBILITIES, ', ')}`,
     ),
     approvalCheck: check(
       'saved_views_approval_check',
-      sql`${t.approval} in ('none', 'pending', 'approved', 'rejected')`,
+      sql`${t.approval} in ${checkValues(SAVED_VIEW_APPROVALS, ', ')}`,
     ),
   }),
 );
@@ -148,15 +160,15 @@ export const savedViewDeletions = platformSchema.table('saved_view_deletions', {
   id: uuid('id').primaryKey(),
   workspaceId: uuid('workspace_id').notNull(),
   ownerId: uuid('owner_id').notNull(),
-  kind: text('kind').notNull(),
+  kind: text('kind', { enum: SAVED_VIEW_KINDS }).notNull(),
   menuId: text('menu_id'),
   myMenu: boolean('my_menu').notNull().default(false),
   name: text('name').notNull(),
   content: jsonb('content').notNull(),
   version: integer('version').notNull().default(1),
   updatedAtMs: bigint('updated_at_ms', { mode: 'number' }).notNull(),
-  visibilityKind: text('visibility_kind').notNull().default('private'),
-  approval: text('approval').notNull().default('none'),
+  visibilityKind: text('visibility_kind', { enum: SAVED_VIEW_VISIBILITIES }).notNull().default('private'),
+  approval: text('approval', { enum: SAVED_VIEW_APPROVALS }).notNull().default('none'),
   approvalNote: text('approval_note'),
   pending: jsonb('pending'),
   createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),

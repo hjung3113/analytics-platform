@@ -2,14 +2,13 @@
 // database (the run, its item, the dataset's visibility, the rule's existence) is the handler's. A label is a human's note on a result: it
 // never changes a baseline, a result or a classification.
 
+import { REVIEW_LABELS } from '@ap/feature-shared/enums';
 import { z } from 'zod';
 
 import { requiredText, uuid } from '../../../lib/input/fields.js';
 import type { FieldError } from '../../menu-dispatch/types.js';
 import { RULE_ID_MAX } from './baseline-input.js';
 
-export const REVIEW_LABELS = ['false_positive', 'false_negative', 'accepted_change', 'needs_review'] as const;
-export type ReviewLabel = (typeof REVIEW_LABELS)[number];
 export const REVIEW_REASON_MAX = 2000;
 
 const label = z.enum(REVIEW_LABELS, { errorMap: (_i, ctx) => ({ message: ctx.data === undefined ? 'required' : 'malformed' }) });

@@ -5,6 +5,8 @@
 
 import { z } from 'zod';
 
+import { INVESTIGATION_ORIGINS } from '../enums/log-explorer.js';
+
 export const LOG_EXPLORER_INVESTIGATION_AUDIT_EVENT_TYPES = [
   'explorer.investigation.created',
   'explorer.investigation.updated',
@@ -17,7 +19,7 @@ export const LOG_EXPLORER_INVESTIGATION_AUDIT_EVENT_TYPES = [
 /** Subject id of the explorer events is the investigation id. */
 export const LOG_EXPLORER_INVESTIGATION_SUBJECT_TYPES = ['investigation'] as const;
 
-const ORIGIN = z.enum(['standalone', 'round']);
+const ORIGIN = z.enum(INVESTIGATION_ORIGINS);
 /** A filter key is a name, never a value: a short identifier-like string. */
 const FILTER_KEY = z.string().regex(/^[A-Za-z][A-Za-z0-9_.-]{0,63}$/);
 

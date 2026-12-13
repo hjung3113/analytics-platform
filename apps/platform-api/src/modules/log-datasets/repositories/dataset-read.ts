@@ -2,6 +2,7 @@
 // AND to what the actor may see (a `private` dataset is its owner's alone). Nothing here writes. The "기준 낡음 요약" column belongs to
 // node b: no stale field is returned yet.
 
+import type { DatasetStatus, ShareScope } from '@ap/feature-shared/enums';
 import { type SQL, and, asc, count, desc, eq, ilike, or, sql } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 
@@ -9,9 +10,10 @@ import { actors } from '../../../db/schema/core.js';
 import { datasetRevisions, datasets } from '../../../db/schema/log-datasets.js';
 import type { Tx } from '../../../db/tx.js';
 import type { FilterCondition } from '../../../lib/list-params/catalog-filters.js';
-import type { ListQuery, Page } from '../../../lib/list-params/types.js';
+import type { Page } from '../../../lib/list-params/types.js';
 import { escapeLikePattern } from '../../../lib/sql-like.js';
 import { type Availability, type FileCheckState, calculateAvailability } from '../domain/availability.js';
+import type { DatasetQuery } from '../domain/dataset-params.js';
 import type { SampleSet } from '../domain/sample-manifest.js';
 import { datasetVisibleTo } from './dataset-write.js';
 
@@ -24,10 +26,10 @@ export interface DatasetListRow {
   name: string;
   purpose: string;
   owner: { id: string; displayName: string };
-  shareScope: string;
+  shareScope: ShareScope;
   modelIds: string[];
   scenarioTags: string[];
-  status: string;
+  status: DatasetStatus;
   synthetic: boolean;
   revisionCount: number;
   latestRevisionSeq: number | null;
@@ -55,7 +57,7 @@ function setFilter(column: SQL | typeof d.scenarioTags | typeof d.modelIds, cast
 const revisionStat = (expr: string) =>
   sql<number | null>`(select ${sql.raw(expr)} from ${r} rv where rv.workspace_id = ${d.workspaceId} and rv.dataset_id = ${d.id})`;
 
-export async function listDatasets(tx: Tx, q: ListQuery, actorId: string): Promise<Page<DatasetListRow>> {
+export async function listDatasets(tx: Tx, q: DatasetQuery, actorId: string): Promise<Page<DatasetListRow>> {
   const statusCondition = q.conditions.status;
   const text = q.q === null || q.q.trim() === '' ? undefined : `%${escapeLikePattern(q.q.trim())}%`;
   const where = and(
@@ -63,8 +65,8 @@ export async function listDatasets(tx: Tx, q: ListQuery, actorId: string): Promi
     datasetVisibleTo(actorId),
     statusCondition
       ? statusCondition.op === 'notIn'
-        ? sql`${d.status} not in (${sql.join(statusCondition.values.map((v) => sql`${v}`), sql`, `)})`
-        : sql`${d.status} in (${sql.join(statusCondition.values.map((v) => sql`${v}`), sql`, `)})`
+        ? sql`${d.status} not in (${sql.join(statusCondition.values.map((v) => sql`${v satisfies DatasetStatus}`), sql`, `)})`
+        : sql`${d.status} in (${sql.join(statusCondition.values.map((v) => sql`${v satisfies DatasetStatus}`), sql`, `)})`
       : undefined,
     setFilter(d.scenarioTags, 'text', q.conditions.tag),
     setFilter(d.modelIds, 'uuid', q.conditions.model),

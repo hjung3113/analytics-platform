@@ -3,6 +3,7 @@
 // (title, filters, evidence, status, row_version, updated_at) and never DELETE; the guard trigger refuses a changed
 // identity/origin column, a missing `row_version` bump and any edit of an archived investigation.
 
+import type { InvestigationOrigin, InvestigationStatus } from '@ap/feature-shared/enums';
 import { and, eq, sql } from 'drizzle-orm';
 
 import { investigations } from '../../../db/schema/log-explorer.js';
@@ -27,7 +28,7 @@ export interface NewInvestigation {
   workspaceId: string;
   ownerActorId: string;
   title: string;
-  origin: 'standalone' | 'round';
+  origin: InvestigationOrigin;
   roundId: string | null;
   sampleSet: unknown;
 }
@@ -53,7 +54,7 @@ export interface InvestigationPatch {
   title?: string;
   filters?: Filters;
   evidence?: EvidenceRef[];
-  status?: 'archived';
+  status?: Extract<InvestigationStatus, 'archived'>;
 }
 
 /** One UPDATE: the patch plus the row_version bump. Returns the new row version. */

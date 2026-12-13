@@ -12,6 +12,7 @@ import {
 
 import type { CatalogRuleScope } from '../../../db/schema/log-rules.js';
 import { findSecretPattern } from '../../../lib/secret-text.js';
+import type { RuleSetRevisionStatus, RuleSupport } from '../../../db/schema/log-rule-values.js';
 import { hasControlCharacter } from './secret-patterns.js';
 
 export type FieldCode = (typeof VALIDATION_CATALOG_REPORT_FIELD_CODES)[number];
@@ -29,7 +30,7 @@ export interface ReportRule {
   ruleKey: string;
   title: string;
   summary: string;
-  support: 'supported' | 'partial' | 'unsupported' | 'unknown';
+  support: RuleSupport;
   scope?: CatalogRuleScope | undefined;
   requiredDefault?: boolean | undefined;
   targets?: ReportTarget[] | undefined;
@@ -38,7 +39,7 @@ export interface ReportRuleSet {
   ruleSetKey: string;
   revision: string;
   resultRef?: string | undefined;
-  status: 'active' | 'retired';
+  status: RuleSetRevisionStatus;
   supersedes?: string | undefined;
   rules: ReportRule[];
 }

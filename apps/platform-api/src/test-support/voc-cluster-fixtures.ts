@@ -1,3 +1,5 @@
+import type { DisplayCounterEntityType } from '@ap/feature-shared/enums';
+import { checkValue } from '../db/schema/check-values.js';
 import type { DbHandle } from '../db/client.js';
 import { deleteRecoveryFixtureParents } from './recovery-fixtures.js';
 
@@ -106,7 +108,7 @@ export async function insertVocClusterRow(
         workspace_id, display_id, title, summary, status, primary_managed_system_id, created_by
       )
      values (
-        $1, core.next_display_id($1::uuid, 'cluster'), $2, $3, $4, $5, $6
+        $1, core.next_display_id($1::uuid, ${checkValue('cluster' satisfies DisplayCounterEntityType)}), $2, $3, $4, $5, $6
       )
      returning id, display_id`,
     [

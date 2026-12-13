@@ -3,6 +3,7 @@
 // 0124 and 0125. Synthetic data only (`eq<EQ_TAG>…` equipment, synthetic vendor and model rows, generated batches). Uploads go through the real
 // `POST /api/v1/platform/files` into an in-memory object store. Actors differ in exactly the capability under test.
 
+import type { SampleWindowState } from '@ap/feature-shared/enums';
 import { randomUUID } from 'node:crypto';
 
 import { BUNDLED_TEMPLATE_IDS } from '@eqv/core';
@@ -42,7 +43,7 @@ interface Answer {
   version?: string | null;
   fieldErrors?: { path: string[]; code: string }[];
 }
-type WindowRow = { hash: string; from: string; to: string; dataGeneration: string; timeDomain: string; occurrences: number; state: string; counterpart: string | null; mappingCount: number };
+type WindowRow = { hash: string; from: string; to: string; dataGeneration: string; timeDomain: string; occurrences: number; state: SampleWindowState; counterpart: string | null; mappingCount: number };
 type FleetRow = { equipmentId: string; label: string; vendorId: string; vendorName: string; modelId: string; modelName: string; status: string; latestWindow: { hash: string; from: string; to: string } | null; coverage: unknown; unmappedReferences: number | null };
 
 const inventory = (equipmentId: string, aliases: string[], from: string, to: string) => ({
@@ -139,14 +140,14 @@ describe.skipIf(!runIntegration)('eqv Sample Window and Fleet (#1658 Sample Wind
     return equipmentId;
   }
   /** A stored window (a fixture row inserted as the migrate role) holding an Inventory of these aliases; returns the 64 hex digits of its hash. */
-  async function fixtureWindow(equipmentId: string, aliases: string[], opts: { state?: string; from?: string; to?: string } = {}): Promise<string> {
+  async function fixtureWindow(equipmentId: string, aliases: string[], opts: { state?: SampleWindowState; from?: string; to?: string } = {}): Promise<string> {
     const hex = randomUUID().replaceAll('-', '').repeat(2);
     const from = opts.from ?? '2026-01-01T00:00:00.000';
     const to = opts.to ?? '2026-01-02T00:00:00.000';
     await sql(
       `insert into eqv.sample_window (workspace_id, equipment_id, hash, from_at, to_at, data_generation, time_domain, occurrences, state, batch, inventory, imported_by, updated_by)
        values ($1,$2,$3,$4,$5,'g1','site-synth',1,$6,'{}'::jsonb,$7::jsonb,$8,$8)`,
-      [WORKSPACE_ID, equipmentId, `sha256:${hex}`, from, to, opts.state ?? 'active', JSON.stringify(inventory(equipmentId, aliases, from, to)), admin.id],
+      [WORKSPACE_ID, equipmentId, `sha256:${hex}`, from, to, (opts.state ?? 'active') satisfies SampleWindowState, JSON.stringify(inventory(equipmentId, aliases, from, to)), admin.id],
     );
     return hex;
   }
@@ -671,11 +672,13 @@ describe.skipIf(!runIntegration)('eqv Sample Window and Fleet (#1658 Sample Wind
 
     it('a window row refuses a truncated wall-clock, a reversed range, an unknown state and a duplicate content', async () => {
       const equipmentId = await newEquipment();
-      const insert = (hash: string, from: string, to: string, state: string) =>
+      // Exercise the database CHECK with one deliberately invalid value.
+      type StateUnderTest = SampleWindowState | 'gone';
+      const insert = (hash: string, from: string, to: string, state: StateUnderTest) =>
         sql(
           `insert into eqv.sample_window (workspace_id, equipment_id, hash, from_at, to_at, data_generation, time_domain, occurrences, state, batch, inventory, imported_by, updated_by)
            values ($1,$2,$3,$4,$5,'g1','site-synth',1,$6,'{}'::jsonb,'{}'::jsonb,$7,$7)`,
-          [WORKSPACE_ID, equipmentId, hash, from, to, state, admin.id],
+          [WORKSPACE_ID, equipmentId, hash, from, to, state satisfies StateUnderTest, admin.id],
         );
       const h = (c: string) => `sha256:${c.repeat(64)}`;
       await expect(insert(h('a'), '2026-01-01T00:00:00', '2026-01-02T00:00:00.000', 'active')).rejects.toThrow(/sample_window_from_check/);

@@ -15,6 +15,7 @@ import { apiTokenKindSchema } from '@ap/contract-schemas';
 import {
   ACTOR_TYPE_VALUES,
   CORE_SAVED_VIEW_SURFACES,
+  DISPLAY_COUNTER_ENTITY_TYPES,
   ENTITY_LINK_STATUSES,
   ENTITY_LINK_VISIBILITIES,
   PERMISSION_SELF_APPROVAL_VALUES,
@@ -56,7 +57,8 @@ export const displayCounters = coreSchema.table(
   'display_counters',
   {
     workspaceId: uuid('workspace_id').notNull(),
-    entityType: text('entity_type').notNull(),
+    // The CHECK is managed by SQL migrations, outside the Drizzle snapshots.
+    entityType: text('entity_type', { enum: DISPLAY_COUNTER_ENTITY_TYPES }).notNull(),
     nextValue: bigint('next_value', { mode: 'number' }).notNull().default(1000),
   },
   (t) => ({

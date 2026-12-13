@@ -2,6 +2,7 @@
 // Template document, a name or any text of it. The subject id is the row uuid (`core.audit_log.subject_id` is a uuid): the draft's uuid
 // never changes across saves. Registered into AUDIT_EVENT_DETAIL_SCHEMAS by audit-events.ts.
 
+import { ALIAS_RULE_LEVELS, SAMPLE_WINDOW_STATES, TYPE_DICTIONARY_LEVELS } from '../enums/eqv.js';
 import { z } from 'zod';
 
 export const EQV_AUDIT_EVENT_TYPES = [
@@ -51,7 +52,7 @@ export const EQV_AUDIT_EQUIPMENT_ID_PATTERN = /^[A-Za-z0-9]{1,10}$/;
 const EQUIPMENT_ID = z.string().min(1).max(EQV_AUDIT_EQUIPMENT_ID_MAX).regex(EQV_AUDIT_EQUIPMENT_ID_PATTERN);
 export const eqvAliasRulesDetailSchema = z
   .object({
-    level: z.enum(['global', 'maker', 'model', 'equipment']),
+    level: z.enum(ALIAS_RULE_LEVELS),
     vendorId: UUID.optional(),
     modelId: UUID.optional(),
     equipmentId: EQUIPMENT_ID.optional(),
@@ -59,7 +60,7 @@ export const eqvAliasRulesDetailSchema = z
   })
   .strict();
 export const eqvTypeDictionaryDetailSchema = z
-  .object({ level: z.enum(['global', 'maker', 'model']), vendorId: UUID.optional(), modelId: UUID.optional(), version: z.number().int().min(1) })
+  .object({ level: z.enum(TYPE_DICTIONARY_LEVELS), vendorId: UUID.optional(), modelId: UUID.optional(), version: z.number().int().min(1) })
   .strict();
 export const eqvMappingPublishedDetailSchema = z
   .object({ equipmentId: EQUIPMENT_ID, mappingHash: REVISION, layoutRevision: REVISION, effectiveFrom: WALL_CLOCK })
@@ -68,7 +69,7 @@ export const eqvMappingPublishedDetailSchema = z
 // Sample Windows and equipment registration (#1658, ADR-0139 amendment): ids and content hashes only. Never the file, the batch, the Inventory or a label.
 const WINDOW_HASH = REVISION;
 export const eqvSampleWindowImportedDetailSchema = z
-  .object({ equipmentId: EQUIPMENT_ID, windowHash: WINDOW_HASH, state: z.enum(['active', 'staged']), counterpartHash: WINDOW_HASH.optional() })
+  .object({ equipmentId: EQUIPMENT_ID, windowHash: WINDOW_HASH, state: z.enum(SAMPLE_WINDOW_STATES).extract(['active', 'staged']), counterpartHash: WINDOW_HASH.optional() })
   .strict();
 export const eqvSampleWindowReplacedDetailSchema = z.object({ equipmentId: EQUIPMENT_ID, activeHash: WINDOW_HASH, replacedHash: WINDOW_HASH.nullable() }).strict();
 export const eqvSampleWindowRetiredDetailSchema = z.object({ equipmentId: EQUIPMENT_ID, windowHash: WINDOW_HASH }).strict();

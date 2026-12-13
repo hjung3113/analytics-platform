@@ -1,9 +1,10 @@
+import type { RuleSetRevisionStatus, RuleSupport } from '../../../db/schema/log-rule-values.js';
 import { describe, expect, it } from 'vitest';
 
 import { CHANGE_LIST_MAX, currentRevision, diffRules, orderRevisions, predecessorOf } from '../domain/revision-order.js';
 
-const rev = (revision: string, supersedes: string | null = null, status: 'active' | 'retired' = 'active') => ({ revision, supersedes, status });
-const map = (o: Record<string, string>) => new Map(Object.entries(o));
+const rev = (revision: string, supersedes: string | null = null, status: RuleSetRevisionStatus = 'active') => ({ revision, supersedes, status });
+const map = (o: Record<string, RuleSupport>) => new Map(Object.entries(o));
 
 describe('orderRevisions', () => {
   it('puts a Revision after the one it supersedes, whatever the input order', () => {

@@ -1,6 +1,7 @@
 // Param judgments of the catalog reads (#1492 R-b). Every refusal is a message for the engine's params judgment
 // (`error` outcome), never an empty page. Filter and sort keys are allow-lists; nothing from a param reaches SQL as an identifier.
 
+import { RULE_SUPPORTS, type RuleSupport } from '../../../db/schema/log-rule-values.js';
 import type { CatalogFilterFieldSpec, CatalogFilterOp, FilterCondition } from '../../../lib/list-params/catalog-filters.js';
 import { Q_MAX, parseListParams } from '../../../lib/list-params/list-params.js';
 import type { ListQuery, PageSort } from '../../../lib/list-params/types.js';
@@ -21,8 +22,6 @@ export function readParams<Input>() {
     contract: ReadParams<Key, Value> & (Exclude<keyof Input, Key> extends never ? unknown : never),
   ): WithWireInput<ReadParams<Key, Value>, Input> => contract;
 }
-
-export const SUPPORTS = ['supported', 'partial', 'unsupported', 'unknown'] as const;
 const SCALAR_OPS = ['in', 'notIn'] as const;
 const PRESENCE_OPS = ['isEmpty', 'isNotEmpty'] as const;
 
@@ -39,7 +38,7 @@ export const RULE_SET_PARAM_KEYS = ['q', 'page', 'pageSize', 'sorting', 'filters
  * declares at least one requirement id on a target); `isNotEmpty` = yes, `isEmpty` = no.
  */
 export const RULE_FILTER_SPECS = {
-  support: { ops: SCALAR_OPS, multiple: true, cell: 'scalar', values: 'enum', allowed: SUPPORTS },
+  support: { ops: SCALAR_OPS, multiple: true, cell: 'scalar', values: 'enum', allowed: RULE_SUPPORTS },
   ruleSetKey: { ops: SCALAR_OPS, multiple: true, cell: 'scalar', values: 'text', maxLength: 200 },
   scope: { ops: PRESENCE_OPS, multiple: false, cell: 'scalar', values: 'text' },
   requirementIds: { ops: PRESENCE_OPS, multiple: false, cell: 'scalar', values: 'text' },
@@ -56,9 +55,7 @@ export const parseRuleSetParams = (params: Record<string, unknown>): RuleSetPars
   parseListParams(params, RULE_SET_SORT_IDS, RULE_SET_FILTER_SPECS);
 
 export interface RuleQuery extends ListQuery {
-  conditions: ListQuery['conditions'] & {
-    support?: Omit<FilterCondition, 'values'> & { values: (typeof RULE_FILTER_SPECS)['support']['allowed'][number][] };
-  };
+  conditions: ListQuery['conditions'] & { support?: Omit<FilterCondition, 'values'> & { values: RuleSupport[] } };
   /** Substring of any declared target text (case-insensitive, matched verbatim: the text is never parsed); null = no constraint. */
   targetQ: string | null;
 }
@@ -70,9 +67,8 @@ export function parseRuleParams(params: Record<string, unknown>): RuleParse {
   }
   const base = parseListParams(params, RULE_SORT_IDS, RULE_FILTER_SPECS);
   if (!base.ok) return base;
-  // RULE_FILTER_SPECS validates every support value against SUPPORTS.
-  const conditions = base.value.conditions as RuleQuery['conditions'];
-  return { ok: true, value: { ...base.value, conditions, targetQ: targetQ === null || targetQ.trim() === '' ? null : targetQ } };
+  // The support filter spec already validates each value against RULE_SUPPORTS.
+  return { ok: true, value: { ...base.value, conditions: base.value.conditions as RuleQuery['conditions'], targetQ: targetQ === null || targetQ.trim() === '' ? null : targetQ } };
 }
 
 const hasControl = (text: string): boolean => [...text].some((c) => {

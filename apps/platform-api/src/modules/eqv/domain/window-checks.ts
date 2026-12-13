@@ -1,6 +1,7 @@
 // Pure judgments of the Sample Window and equipment-registration actions (#1658 Sample Window·Fleet PR, ADR-0139 amendment). The verdict of a
 // window file is `@eqv/core`'s `checkSampleWindowImport`; its issue objects are mapped to `{ path, code }` here (core messages can quote the
 // uploaded text and never leave the module). A stored window is addressed by the 64 hex digits of its `sha256:` hash.
+import type { SampleWindowState } from '@ap/feature-shared/enums';
 import { checkSampleWindowImport, type SampleWindowImportCheck } from '@eqv/core';
 
 import type { FieldError } from '../../menu-dispatch/types.js';
@@ -16,7 +17,7 @@ const CONTROL = /[\u0000-\u001f\u007f]/;
 export const isWindowHex = (value: unknown): value is string => typeof value === 'string' && WINDOW_HEX_PATTERN.test(value);
 export const windowHashOf = (hex: string): string => `sha256:${hex}`;
 
-export type WindowState = 'active' | 'staged' | 'replaced' | 'retired';
+export type WindowState = SampleWindowState;
 export type WindowRef = { from: string; to: string; hash: string; timeDomain: string };
 
 /** The upload bytes as JSON; null for anything that is not strict UTF-8 JSON. */

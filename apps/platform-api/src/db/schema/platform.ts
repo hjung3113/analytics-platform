@@ -1,3 +1,4 @@
+import { USAGE_EVENT_NAMES, USAGE_SOURCES, type UsageEventName, type UsageSource } from '@ap/feature-shared/enums';
 import { sql } from 'drizzle-orm';
 import {
   bigint,
@@ -10,6 +11,7 @@ import {
   uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core';
+import { checkValues, stateLiteral } from './check-values.js';
 import { actors, workspaces } from './core.js';
 
 // Platform port's own tables (platform ADR-0069 decision 1). Identity fields only: no URL, query,
@@ -26,7 +28,7 @@ export const usageEvents = platformSchema.table(
     actorId: uuid('actor_id')
       .notNull()
       .references(() => actors.id),
-    name: text('name').notNull(),
+    name: text('name', { enum: USAGE_EVENT_NAMES }).notNull(),
     menuId: text('menu_id').notNull(),
     spaceId: text('space_id'),
     path: text('path').notNull(),
@@ -35,7 +37,7 @@ export const usageEvents = platformSchema.table(
     sessionId: text('session_id').notNull(),
     dwellMs: integer('dwell_ms'),
     enteredAt: bigint('entered_at', { mode: 'number' }),
-    source: text('source').notNull().default('main'),
+    source: text('source', { enum: USAGE_SOURCES }).notNull().default('main'),
     stayId: text('stay_id'),
     via: text('via'),
     fromMenuId: text('from_menu_id'),
@@ -50,12 +52,12 @@ export const usageEvents = platformSchema.table(
     // Dwell merge (real-server-checklist l.130): the last dwell for one stay wins.
     dwellEnteredUq: uniqueIndex('usage_events_dwell_entered_uq')
       .on(t.workspaceId, t.actorId, t.sessionId, t.menuId, t.enteredAt)
-      .where(sql`${t.name} = 'dwell' and ${t.stayId} is null`),
+      .where(sql`${t.name} = ${stateLiteral<UsageEventName>('dwell')} and ${t.stayId} is null`),
     dwellStayUq: uniqueIndex('usage_events_dwell_stay_uq')
       .on(t.workspaceId, t.actorId, t.sessionId, t.menuId, t.stayId)
-      .where(sql`${t.name} = 'dwell' and ${t.stayId} is not null`),
-    nameCheck: check('usage_events_name_check', sql`${t.name} in ('entry', 'dwell')`),
-    sourceCheck: check('usage_events_source_check', sql`${t.source} in ('main', 'board')`),
+      .where(sql`${t.name} = ${stateLiteral<UsageEventName>('dwell')} and ${t.stayId} is not null`),
+    nameCheck: check('usage_events_name_check', sql`${t.name} in ${checkValues(USAGE_EVENT_NAMES, ', ')}`),
+    sourceCheck: check('usage_events_source_check', sql`${t.source} in ${checkValues(USAGE_SOURCES, ', ')}`),
     viaCheck: check(
       'usage_events_via_check',
       sql`${t.via} is null or ${t.via} in ('sidebar', 'my-menus', 'switcher', 'palette', 'board', 'return', 'crossLink', 'drill', 'history', 'direct', 'link', 'paneOpen', 'paneReplace')`,
@@ -64,7 +66,7 @@ export const usageEvents = platformSchema.table(
       'usage_events_dwell_ms_check',
       sql`${t.dwellMs} is null or ${t.dwellMs} >= 0`,
     ),
-    stayCheck: check('usage_events_stay_check', sql`${t.stayId} is null or ${t.source} = 'board'`),
+    stayCheck: check('usage_events_stay_check', sql`${t.stayId} is null or ${t.source} = ${stateLiteral<UsageSource>('board')}`),
   }),
 );
 

@@ -3,6 +3,7 @@
 // its owner's alone (`datasetVisibleTo`), so an invisible id is the same absence as a missing one. Nothing here writes. The 기준 낡음 badge
 // is computed by the caller (it needs the Source and the knowledge catalog); a row here carries the pin and the revision it is judged on.
 
+import type { BaselineEventKind, BaselineStatus } from '@ap/feature-shared/enums';
 import { and, asc, desc, eq } from 'drizzle-orm';
 import { alias } from 'drizzle-orm/pg-core';
 
@@ -29,7 +30,7 @@ export interface BaselineListRow {
   id: string;
   datasetRevisionId: string;
   seq: number;
-  status: string;
+  status: BaselineStatus;
   profilePin: ProfilePin;
   expectationCount: number;
   scopeCount: number;
@@ -101,7 +102,7 @@ export async function listBaselinesOf(tx: Tx, workspaceId: string, revisionId: s
 
 export interface BaselineEventRow {
   id: string;
-  kind: string;
+  kind: BaselineEventKind;
   before: unknown;
   after: unknown;
   reason: string | null;

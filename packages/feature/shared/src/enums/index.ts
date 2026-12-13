@@ -29,3 +29,8 @@ export * from './findings.js';
 export * from './tasks.js';
 export * from './improvement-items.js';
 export * from './dashboard.js';
+export * from './platform.js';
+export * from './log-explorer.js';
+export * from './eqv.js';
+export * from './log-rules.js';
+export * from './log-datasets.js';

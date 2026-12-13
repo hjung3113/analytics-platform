@@ -1,6 +1,5 @@
-import type { EntityLinkStatus } from '@ap/feature-shared/enums';
+import type { DisplayCounterEntityType, EntityLinkStatus } from '@ap/feature-shared/enums';
 import { type SQL, sql } from 'drizzle-orm';
-import { stateLiteral } from '../../db/schema/check-values.js';
 import type { ListCursor } from '../../lib/list-cursor.js';
 import { escapeLikePattern } from '../../lib/sql-like.js';
 import type { Scope, ScopeActorContext } from '../permissions/scope-service.js';
@@ -17,6 +16,7 @@ import type {
 } from '@ap/feature-shared';
 
 import type { Db } from '../../db/client.js';
+import { stateLiteral } from '../../db/schema/check-values.js';
 import type { Tx } from '../../db/tx.js';
 import { releasedTaskUnresolvedVocPredicate } from '../voc/index.js';
 
@@ -128,7 +128,7 @@ export async function insertTask(
   },
 ): Promise<TaskRow> {
   const displayRows = await tx.execute<{ v: string }>(sql`
-    select core.next_display_id(${input.workspaceId}, 'task') as v
+    select core.next_display_id(${input.workspaceId}, ${stateLiteral<DisplayCounterEntityType>('task')}) as v
   `);
   const displayId = displayRows.rows[0]?.v;
   if (!displayId) {
