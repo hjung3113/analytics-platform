@@ -4,10 +4,10 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { Cpu } from 'lucide-react';
 import { groupId, menuPermission, spaceId, type ActionResponse, type ApiResponse, type MenuAction, type MenuQuery } from '@ap/contracts';
-import { createRegistry, I18nProvider, PlatformProvider } from '@ap/kernel';
+import { createRegistry, I18nProvider, PlatformProvider, useMenuAction } from '@ap/kernel';
 import { memoryStorage, testAdapter, testSession } from '@ap/kernel/testing';
 import { DetailPanelSlotProvider, useDetailPanelSlotHost } from '@ap/ui';
-import { GATE_DECIDE, ITEM_DECIDE, PROJECT_MANAGE, ROUND_MANAGE, type Model, type VfDetail, type VfReview } from '../../endpoints';
+import { actionNamed, GATE_DECIDE, ITEM_DECIDE, PROJECT_MANAGE, ROUND_MANAGE, type Model, type VfDetail, type VfReview } from '../../endpoints';
 import { manifests } from '../../index';
 import { setStartBoardReviewSource, type StartBoardReviewSource } from '../../start-board-review-slot';
 import StartBoardPage, { RegistrationEntry } from '../StartBoardPage';
@@ -85,7 +85,7 @@ function DetailHost() {
   return <aside ref={slot.ref} />;
 }
 
-function mount({ upload = true, review = true, register = false, manage = true, catalog = manage, lang = 'ko', gate = false, restrictRound = false, destinations, respond, drawer, onSessionSwitch, itemLabels }: {
+function mount({ upload = true, review = true, register = false, manage = true, catalog = manage, lang = 'ko', gate = false, restrictRound = false, destinations, respond, drawer, onSessionSwitch, itemLabels, extra }: {
   upload?: boolean; review?: boolean; register?: boolean; manage?: boolean; catalog?: boolean;
   lang?: 'ko' | 'en';
   gate?: boolean; restrictRound?: boolean;
@@ -94,6 +94,7 @@ function mount({ upload = true, review = true, register = false, manage = true, 
   drawer?: (action: MenuAction) => Promise<ActionResponse<unknown>>;
   onSessionSwitch?: (switchSession: () => void) => void;
   itemLabels?: StartBoardReviewSource['itemLabels'];
+  extra?: React.ReactNode;
 }) {
   if (drawer) vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
   const storage = memoryStorage();
@@ -135,6 +136,7 @@ function mount({ upload = true, review = true, register = false, manage = true, 
   const page = register ? <RegistrationEntry /> : <StartBoardPage />;
   render(<I18nProvider><PlatformProvider adapter={adapter} registry={mountedRegistry}>
     {drawer ? <DetailPanelSlotProvider>{page}<DetailHost /></DetailPanelSlotProvider> : page}
+    {extra}
   </PlatformProvider></I18nProvider>);
   return menuQuery;
 }
@@ -1258,4 +1260,121 @@ it('keeps the empty project preview and count badge without flashing a skeleton 
   await act(async () => heldRefetch.resolve(answer({ rows: [], total: 0 })));
   expect(projectRegion.getByText('There are no in-progress projects.')).toBeVisible();
   expect(projectRegion.getByRole('status')).toHaveTextContent('Total: 0');
+});
+
+it('keeps surviving review cell DOM nodes, formatted labels, and the review count badge steady across a decision refetch', async () => {
+  const firstRow = { ...queueRow, waitingReason: 'undecided' as const };
+  const surviving = { ...NEXT, waitingReason: 'binding_changed' as const };
+  let saved = false;
+  let queueReadCount = 0;
+  const heldQueueRefetch = pendingRead();
+  const action = vi.fn(async (): Promise<ActionResponse<unknown>> => {
+    saved = true;
+    return {
+      ...writeEnvelope,
+      outcome: 'ok',
+      version: null,
+      fieldErrors: [],
+      data: {
+        decisionId: '11111111-1111-4111-8111-111111111111',
+        requestId: firstRow.requestId,
+        itemId: firstRow.itemId,
+        verdictRevision: 'rev-1',
+        decisionDigest: 'd'.repeat(64),
+        decisionVersion: 1,
+        recordedAt: '2026-12-14T00:00:00.000Z',
+      },
+    };
+  });
+  mount({
+    lang: 'en',
+    drawer: action,
+    itemLabels: rows => new Map(rows.map(row => [row, { itemText: `label:${row.itemId}`, requestSuffix: '' }])),
+    respond: request => {
+      if (request.endpoint === 'logLifecycle.vfMyQueue') {
+        queueReadCount += 1;
+        return queueReadCount === 1
+          ? answer({ rows: [firstRow, surviving], total: 2 })
+          : heldQueueRefetch.promise;
+      }
+      if (request.endpoint === 'logLifecycle.vfReviewItems') {
+        const item = boardItem(firstRow);
+        return answer(boardReview(saved
+          ? { ...item, pending: false, waitingReason: null, currentDecision: earlier, decisionVersion: 1, reason: DRAFT_REASON, decisions: [earlier] }
+          : item));
+      }
+      return answer({ rows: [model], total: 1 });
+    },
+  });
+
+  const reviewRegion = listRegion('Review queue');
+  const badgeBefore = await reviewRegion.findByText('Evidence changed · Re-decide');
+  const linkBefore = reviewRegion.getByRole('link', { name: /label:VF-002/ });
+  expect(reviewRegion.getByRole('status')).toHaveTextContent('Total: 2');
+  expect(reviewRegion.getByRole('table')).toHaveAttribute('aria-busy', 'false');
+
+  const dialog = await openItem(queueRow.itemId);
+  enterReason(dialog);
+  fireEvent.click(dialog.getByRole('button', { name: 'Record decision' }));
+  await waitFor(() => expect(queueReadCount).toBe(2));
+
+  // During the held refetch, the review count badge, formatted item label, and surviving cell DOM nodes stay mounted and steady.
+  expect(reviewRegion.getByRole('status')).toHaveTextContent('Total: 2');
+  expect(reviewRegion.getByRole('table')).toHaveAttribute('aria-busy', 'true');
+  expect(reviewRegion.getByText('Evidence changed · Re-decide')).toBe(badgeBefore);
+  expect(badgeBefore.isConnected).toBe(true);
+  expect(reviewRegion.getByRole('link', { name: /label:VF-002/ })).toBe(linkBefore);
+  expect(linkBefore.isConnected).toBe(true);
+
+  await act(async () => heldQueueRefetch.resolve(answer({ rows: [surviving], total: 1 })));
+  await waitFor(() => expect(reviewRegion.getByRole('status')).toHaveTextContent('Total: 1'));
+  expect(reviewRegion.getByRole('table')).toHaveAttribute('aria-busy', 'false');
+  expect(reviewRegion.queryByRole('link', { name: /VF-001/ })).toBeNull();
+  expect(reviewRegion.getByText('Evidence changed · Re-decide')).toBe(badgeBefore);
+  expect(badgeBefore.isConnected).toBe(true);
+  expect(reviewRegion.getByRole('link', { name: /label:VF-002/ })).toBe(linkBefore);
+  expect(linkBefore.isConnected).toBe(true);
+});
+
+it('keeps the empty review preview and count badge without flashing a skeleton on a held refetch', async () => {
+  let queueReadCount = 0;
+  const heldQueueRefetch = pendingRead();
+  let invalidateReview!: () => Promise<unknown>;
+  function Trigger() {
+    const { run } = useMenuAction(actionNamed('itemDecide'));
+    invalidateReview = () => run({
+      requestId, itemId: queueRow.itemId, expectedVersion: 0, choice: 'confirm', reason: DRAFT_REASON,
+      verdictRevision: 'rev-1', snapshotDigest: 'a'.repeat(64), claimDigest: 'b'.repeat(64),
+      membershipDigest: 'c'.repeat(64), evidenceDigest: 'd'.repeat(64), ruleDigest: 'e'.repeat(64),
+    });
+    return null;
+  }
+  mount({
+    lang: 'en',
+    drawer: async () => ({ ...writeEnvelope, outcome: 'ok', version: null, fieldErrors: [], data: {} }),
+    extra: <Trigger />,
+    respond: request => {
+      if (request.endpoint === 'logLifecycle.vfMyQueue') {
+        queueReadCount += 1;
+        return queueReadCount === 1 ? answer({ rows: [], total: 0 }) : heldQueueRefetch.promise;
+      }
+      return answer({ rows: [model], total: 1 });
+    },
+  });
+
+  const reviewRegion = listRegion('Review queue');
+  await reviewRegion.findByText('No review items are ready for your decision.');
+  expect(reviewRegion.getByRole('status')).toHaveTextContent('Total: 0');
+  expect(reviewRegion.queryByRole('table')).toBeNull();
+
+  await act(async () => { await invalidateReview(); });
+  await waitFor(() => expect(queueReadCount).toBe(2));
+
+  expect(reviewRegion.getByText('No review items are ready for your decision.')).toBeVisible();
+  expect(reviewRegion.getByRole('status')).toHaveTextContent('Total: 0');
+  expect(reviewRegion.queryByRole('table')).toBeNull();
+
+  await act(async () => heldQueueRefetch.resolve(answer({ rows: [], total: 0 })));
+  expect(reviewRegion.getByText('No review items are ready for your decision.')).toBeVisible();
+  expect(reviewRegion.getByRole('status')).toHaveTextContent('Total: 0');
 });
