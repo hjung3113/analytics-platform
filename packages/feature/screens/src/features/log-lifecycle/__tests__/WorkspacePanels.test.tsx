@@ -45,7 +45,9 @@ function open(selected: typeof round, files?: NonNullable<Parameters<typeof Proj
   ];
   const values: Record<string, unknown> = {
     roundWorkspace: { project, rounds: [selected], materials: { rows: [material] } },
-    roundDetail: { ...detail, gateAvailability: { basis }, gateDecisions: selected.gateDecision ? [decision] : [] },
+    roundDetail: { ...detail, gateAvailability: { basis, reasons: [], decisions: {
+      approved: { allowed: false, reasons: [] }, rejected: { allowed: false, reasons: [] }, exception: { allowed: false, reasons: [] },
+    } }, gateDecisions: selected.gateDecision ? [decision] : [] },
     requests: { rows: [], total: 0 },
     vfReviewItems: { verdictRevision: null },
     evidenceStates: { rows: [{ evidenceIndex: 0, evidenceRef: failure.evidence[0], sourceState: 'not_checked', excerptState: 'not_submitted' }] },
@@ -57,7 +59,7 @@ function open(selected: typeof round, files?: NonNullable<Parameters<typeof Proj
     const data = name === 'ruleResults' ? { rows, total: rows.length } : values[name] ?? null;
     return { status: 'done', data: data as T | null, retry: vi.fn() };
   }, useAction: () => ({ pending: false, run: vi.fn() }) };
-  render(<MenuQueryHost navigate={navigate} lang={lang}><ProjectScreen projectId={id} api={api} ui={ui} actorId={id} {...(files ? { files } : {})} canRound canProject setSelection={vi.fn()} /></MenuQueryHost>);
+  render(<MenuQueryHost navigate={navigate} lang={lang}><ProjectScreen projectId={id} api={api} ui={ui} actorId={id} {...(files ? { files } : {})} canRound canProject canGate setSelection={vi.fn()} /></MenuQueryHost>);
   return navigate;
 }
 function stage(name: string) {
@@ -71,16 +73,16 @@ it('opens the next stage by default', () => {
   expect(screen.getByRole('heading', { name: '1차 자동 검증' })).toBeVisible();
 });
 it.each([
-  { lang: 'ko', validation: 'queued', next: '다음 할 일', latest: '최신 실행', label: '요청 대기', hint: '검증이 실행되면 결과가 여기 나옵니다.' },
-  { lang: 'ko', validation: 'claimed', next: '다음 할 일', latest: '최신 실행', label: '실행 중', hint: '검증이 끝나면 결과가 여기 나옵니다.' },
-  { lang: 'en', validation: 'queued', next: 'Next action', latest: 'Latest execution', label: 'Queued', hint: 'Results will appear here when validation runs.' },
-  { lang: 'en', validation: 'claimed', next: 'Next action', latest: 'Latest execution', label: 'Running', hint: 'Results will appear here when validation finishes.' },
-] as const)('shows $validation validation as a read-only next step in $lang', ({ lang, validation, next, latest, label, hint }) => {
+  { lang: 'ko', validation: 'queued', latest: '최신 실행', label: '요청 대기', hint: '검증이 실행되면 결과가 여기 나옵니다.' },
+  { lang: 'ko', validation: 'claimed', latest: '최신 실행', label: '실행 중', hint: '검증이 끝나면 결과가 여기 나옵니다.' },
+  { lang: 'en', validation: 'queued', latest: 'Latest execution', label: 'Queued', hint: 'Results will appear here when validation runs.' },
+  { lang: 'en', validation: 'claimed', latest: 'Latest execution', label: 'Running', hint: 'Results will appear here when validation finishes.' },
+] as const)('shows $validation validation as a read-only next step in $lang', ({ lang, validation, latest, label, hint }) => {
   const requestAt = '2026-11-02T00:00:00Z';
   open({ ...round, validation, latestRequestCreatedAt: requestAt,
     latestAttempt: validation === 'queued' ? latestAttempt : { ...latestAttempt, outcome: 'running', endedAt: null, verdict: null },
   }, undefined, rule, lang);
-  const nextBlock = screen.getByText(next).parentElement;
+  const nextBlock = screen.getByText(hint).closest<HTMLElement>('[role="status"]');
   const latestValue = screen.getByText(latest).nextElementSibling;
   if (!nextBlock || !(latestValue instanceof HTMLElement)) throw new Error('Expected next action and latest execution containers');
   const latestBadge = within(latestValue).getByText(label);
@@ -125,11 +127,11 @@ it('embeds the existing VF review panel in the workspace', () => {
 it('copies the results and review opinion as a plain-text email summary', async () => {
   copy.mockResolvedValue(true);
   open({ ...round, latestAttempt, failureCount: 1, gateDecision: decision.decision });
-  fireEvent.click(stage('결과 보내기'));
+  fireEvent.click(stage('결과 정리'));
   fireEvent.click(screen.getByRole('button', { name: '메일 요약 복사' }));
   await waitFor(() => expect(screen.getByText('복사했습니다.')).toBeVisible());
   expect(copy.mock.calls[0]?.[0]).toContain('완료 시도 판정: 실패\nGate: 승인\n실패 근거 수: 1');
-  expect(screen.getByText('Gate').nextElementSibling?.textContent).toBe('승인');
+  expect(screen.getByText('Gate', { selector: 'dt' }).nextElementSibling?.textContent).toBe('승인');
   expect(screen.getByText('VF 검토 스냅샷').nextElementSibling).toHaveTextContent('스냅샷 없음');
   expect(copy.mock.calls[0]?.[0]).toContain('VF 검토 스냅샷: 스냅샷 없음');
   expect(copy.mock.calls[0]?.[0]).toContain('검수 의견: 합성 검수 완료');
@@ -144,7 +146,7 @@ it('shows a recorded snapshot with zero counts as zeros on screen, in the mail a
     materials: () => null, materialUpload: () => null, logUpload: () => null, logs: () => null,
     resultSend: { exportResults, sendForm: () => null },
   });
-  fireEvent.click(stage('결과 보내기'));
+  fireEvent.click(stage('결과 정리'));
   expect.soft(screen.queryByText('검토 항목')?.nextElementSibling?.textContent).toBe('0');
   expect.soft(screen.queryByText('결정 필요')?.nextElementSibling?.textContent).toBe('0');
   expect.soft(screen.queryByText('스냅샷 없음')).toBeNull();
@@ -172,7 +174,7 @@ it('exports visible files, first failures and review summary from the stage Roun
     materials: () => null, materialUpload: () => null, logUpload: () => null, logs: () => null,
     resultSend: { exportResults, sendForm: () => null },
   });
-  fireEvent.click(stage('결과 보내기'));
+  fireEvent.click(stage('결과 정리'));
   const button = screen.getByRole('button', { name: 'XLSX 내려받기' });
   fireEvent.click(button);
   await waitFor(() => expect(button).toBeEnabled());
@@ -254,7 +256,7 @@ it.each([false, true])('shows the send receipt and matching action for recorded=
     materials: () => null, materialUpload: () => null, logUpload: () => null, logs: () => null,
     resultSend: { exportResults: vi.fn(), sendForm: (_id, _reason, _reasonId, labels) => <button type="button">{labels.submit}</button> },
   });
-  fireEvent.click(stage('결과 보내기'));
+  fireEvent.click(stage('결과 정리'));
   const receipt = screen.queryByText('보낸 기록');
   if (recorded) {
     expect(receipt?.closest('dl')).not.toBeNull();
@@ -265,13 +267,18 @@ it.each([false, true])('shows the send receipt and matching action for recorded=
 
 it('applies the shared selected-stage surface separately from the current step', () => {
   open(round);
-  fireEvent.click(stage('결과 보내기'));
-  expect(stage('결과 보내기')).toHaveAttribute('aria-pressed', 'true');
-  expect(stage('결과 보내기')).toHaveClass('aria-pressed:bg-surface-row-selected');
-  expect(stage('결과 보내기').closest('li')).not.toHaveAttribute('aria-current');
+  fireEvent.click(stage('결과 정리'));
+  expect(stage('결과 정리')).toHaveAttribute('aria-pressed', 'true');
+  expect(stage('결과 정리')).toHaveClass('aria-pressed:bg-surface-row-selected');
+  expect(stage('결과 정리').closest('li')).not.toHaveAttribute('aria-current');
   expect(stage('자동 검증').closest('li')).toHaveAttribute('aria-current', 'step');
   expect(stage('자동 검증')).toHaveAttribute('aria-pressed', 'false');
 });
+
+function selectRound(label: string) {
+  fireEvent.click(screen.getByRole('combobox', { name: '차수 목록' }));
+  fireEvent.click(screen.getByRole('option', { name: label }));
+}
 
 function roundSelection() {
   const current = { ...round, id: newerId, seq: 3 };
@@ -312,51 +319,53 @@ function roundSelection() {
 it('opens the visible open round from a legacy send URL and restores the selected round from round detail', () => {
   const { view, past, current, navigate } = roundSelection();
   const page = render(view());
-  expect(screen.getByRole('heading', { name: '3차 결과 보내기' })).toBeVisible();
-  const selector = screen.getByRole('list', { name: '차수 목록' });
-  expect(selector.compareDocumentPosition(stage('3차 로그')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-  fireEvent.click(screen.getByRole('button', { name: '2차' }));
+  expect(screen.getByRole('heading', { name: '3차 결과 정리' })).toBeVisible();
+  const selector = screen.getByRole('combobox', { name: '차수 목록' });
+  expect(selector.compareDocumentPosition(stage('로그')) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  selectRound('2차 종료');
+  fireEvent.click(stage('로그'));
   fireEvent.click(screen.getByRole('button', { name: '차수 상세' }));
+  fireEvent.click(stage('결과 정리'));
   expect(navigate).toHaveBeenCalledWith(`/log/models/${id}/rounds/${past.id}`);
   page.rerender(view([past, current], current, past.id));
   page.rerender(view());
-  expect(stage('결과 보내기')).toHaveAttribute('aria-pressed', 'true');
-  expect(stage('2차 로그')).toBeVisible();
-  expect(screen.getByRole('heading', { name: '2차 결과 보내기' })).toBeVisible();
+  expect(stage('결과 정리')).toHaveAttribute('aria-pressed', 'true');
+  expect(stage('로그')).toBeVisible();
+  expect(screen.getByRole('heading', { name: '2차 결과 정리' })).toBeVisible();
 });
 
 it('records a send for the selected historical round and returns to the open round without writing', () => {
   const { view, past, send } = roundSelection();
   render(view());
-  fireEvent.click(screen.getByRole('button', { name: '2차' }));
-  expect.soft(screen.getByRole('button', { name: '2차' })).toHaveClass('aria-pressed:bg-surface-row-selected');
+  selectRound('2차 종료');
+  expect.soft(screen.getByRole('combobox', { name: '차수 목록' })).toHaveTextContent('2차 종료');
   expect.soft(screen.getByRole('list', { name: '작업 진행' }).querySelector('[aria-current="step"]')).toBeNull();
-  expect(stage('2차 로그')).toBeVisible();
-  expect(screen.getByRole('heading', { name: '2차 결과 보내기' })).toBeVisible();
+  expect(stage('로그')).toBeVisible();
+  expect(screen.getByRole('heading', { name: '2차 결과 정리' })).toBeVisible();
   fireEvent.click(screen.getByRole('button', { name: '2차 보냄 다시 기록' }));
   expect(send).toHaveBeenCalledExactlyOnceWith(past.id);
-  fireEvent.click(screen.getByRole('button', { name: '3차로 돌아가기' }));
-  expect(screen.getByRole('heading', { name: '3차 결과 보내기' })).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: '3차 보기' }));
+  expect(screen.getByRole('heading', { name: '3차 결과 정리' })).toBeVisible();
   expect(send).toHaveBeenCalledTimes(1);
 });
 
 it('drops the draft and receipt when a selected round disappears and does not revive them on refresh', () => {
   const { view, current } = roundSelection();
   const page = render(view());
-  fireEvent.click(screen.getByRole('button', { name: '2차' }));
+  selectRound('2차 종료');
   fireEvent.change(screen.getByRole('textbox', { name: '받는 사람' }), { target: { value: '합성 초안' } });
   page.rerender(view([current]));
-  expect(screen.getByRole('heading', { name: '3차 결과 보내기' })).toBeVisible();
+  expect(screen.getByRole('heading', { name: '3차 결과 정리' })).toBeVisible();
   expect(screen.getByRole('textbox', { name: '받는 사람' })).toHaveValue('');
   expect(screen.queryByText(/합성 기록/)).toBeNull();
   page.rerender(view());
-  expect(stage('3차 로그')).toBeVisible();
+  expect(stage('로그')).toBeVisible();
 });
 
 it('clears the send recipient when the unpinned default moves to a new open Round', () => {
   const { view, current, send } = roundSelection();
   const page = render(view([current]));
-  expect(screen.getByRole('heading', { name: '3차 결과 보내기' })).toBeVisible();
+  expect(screen.getByRole('heading', { name: '3차 결과 정리' })).toBeVisible();
   const recipient = screen.getByRole('textbox', { name: '받는 사람' });
   fireEvent.change(recipient, { target: { value: '합성 검증팀' } });
   expect(recipient).toHaveValue('합성 검증팀');
@@ -364,7 +373,7 @@ it('clears the send recipient when the unpinned default moves to a new open Roun
   const opened = { ...round, seq: 4, roundLogFiles: { ...round.roundLogFiles, seq: 4 } };
   page.rerender(view([opened, { ...current, status: 'closed' }], opened));
 
-  expect(screen.getByRole('heading', { name: '4차 결과 보내기' })).toBeVisible();
+  expect(screen.getByRole('heading', { name: '4차 결과 정리' })).toBeVisible();
   expect(screen.getByRole('textbox', { name: '받는 사람' })).toHaveValue('');
   expect(send).not.toHaveBeenCalled();
 });
@@ -372,6 +381,7 @@ it('clears the send recipient when the unpinned default moves to a new open Roun
 it('discards the request draft when the unpinned default moves to a new open Round', () => {
   const { view, current, run } = roundSelection();
   const page = render(view([current]));
+  fireEvent.click(stage('자동 검증'));
   fireEvent.click(screen.getByRole('button', { name: '자동 검증 시작' }));
   const dialog = within(screen.getByRole('dialog'));
   expect(dialog.getByDisplayValue('3차')).toBeDisabled();
@@ -382,6 +392,7 @@ it('discards the request draft when the unpinned default moves to a new open Rou
   page.rerender(view([opened, { ...current, status: 'closed' }], opened));
 
   expect(screen.queryByRole('dialog')).toBeNull();
+  fireEvent.click(stage('자동 검증'));
   fireEvent.click(screen.getByRole('button', { name: '자동 검증 시작' }));
   const newDialog = within(screen.getByRole('dialog'));
   expect(newDialog.getByDisplayValue('4차')).toBeDisabled();
@@ -393,12 +404,13 @@ it('registers validation for round 2 when open and offers no request or Gate dec
   const { view, past, run } = roundSelection();
   const earlier = { ...past, status: 'open' };
   const page = render(view([earlier], earlier));
+  fireEvent.click(stage('자동 검증'));
   fireEvent.click(screen.getByRole('button', { name: '자동 검증 시작' }));
   expect(screen.getByDisplayValue('2차')).toBeDisabled();
   fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: '요청 등록' }));
   expect(run).toHaveBeenCalledWith(expect.objectContaining({ roundId: past.id }));
   page.rerender(view());
-  fireEvent.click(screen.getByRole('button', { name: '2차' }));
+  selectRound('2차 종료');
   expect(screen.queryByRole('dialog')).toBeNull();
   expect(screen.queryByRole('button', { name: '자동 검증 시작' })).toBeNull();
   fireEvent.click(stage('검수'));
@@ -415,7 +427,7 @@ it.each([
   const writeAddress = vi.fn();
   function Host({ refreshed }: { refreshed: boolean }) {
     const [refreshing, setRefreshing] = useState(false);
-    const [state, setState] = useState<Record<string, string | undefined>>({ round: previous.id, stage: 'logs' });
+    const [state, setState] = useState<Record<string, string | undefined>>({ stage: 'logs' });
     const rounds = refreshed && visibility === 'visible' ? [opened, previous] : [previous];
     const workspace = { project: { ...project, openRound: rounds.length === 2 ? opened : null }, rounds, materials: { rows: [] } };
     const api: ScreenProps['api'] = {
@@ -442,5 +454,50 @@ it.each([
   expect(writeAddress).not.toHaveBeenCalled();
   page.rerender(<Host refreshed />);
   expect(writeAddress).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ round: expectedAddress, stage: undefined, view: undefined }));
-  expect(stage(expectedRound)).toBeVisible();
+  expect(screen.getByRole('combobox', { name: '차수 목록' })).toHaveTextContent(
+    expectedRound === '2차 로그' ? '2차 열림' : '다음 로그 올리기',
+  );
+});
+
+it('shows five steps and only the selected round panel', () => {
+  open({ ...round, latestAttempt }, {
+    materials: () => <p>Material fixture</p>, materialUpload: () => null,
+    logs: () => <p>Received file fixture</p>, logUpload: () => <p>Upload fixture</p>,
+  });
+  const steps = within(screen.getByRole('list', { name: '작업 진행' }));
+  expect(steps.getAllByRole('button').map(button => button.textContent)).toEqual([
+    '로그', '자동 검증', '검수', 'Gate', '결과 정리',
+  ]);
+  expect(stage('Gate')).toHaveAttribute('aria-pressed', 'true');
+  expect(screen.getByRole('heading', { name: '1차 Gate' })).toBeVisible();
+  fireEvent.click(stage('로그'));
+  expect(screen.getByText('Received file fixture')).toBeVisible();
+  expect(screen.getByText('Upload fixture')).not.toBeVisible();
+  expect(screen.queryByRole('heading', { name: '1차 Gate' })).toBeNull();
+  expect(screen.queryByText('다음 할 일')).toBeNull();
+});
+
+it.each([undefined, 7])('uses only the server sequence for the next upload (%s)', nextRoundSeq => {
+  const past = { ...round, status: 'closed' };
+  const data = { project: { ...project, openRound: null, nextRoundSeq }, rounds: [past], materials: { rows: [] } };
+  const api: ScreenProps['api'] = {
+    useRead: <T,>(name: string) => ({ status: 'done', data: (name === 'roundWorkspace' ? data : null) as T | null, retry: vi.fn() }),
+    useAction: () => ({ pending: false, run: vi.fn() }),
+  };
+  const files = {
+    materials: () => null, materialUpload: () => null,
+    logs: () => <p>Past file fixture</p>, logUpload: () => <p>Next upload fixture</p>,
+  };
+  function Host({ address }: { address?: string }) {
+    return <MenuQueryHost navigate={vi.fn()}><ProjectScreen api={api} ui={ui} actorId={id} projectId={id}
+      canRound canProject state={{ stage: 'logs', ...(address ? { round: address } : {}) }} setSelection={vi.fn()} files={files} /></MenuQueryHost>;
+  }
+  const page = render(<Host />);
+  expect(screen.getByRole('combobox', { name: '차수 목록' })).toHaveTextContent(nextRoundSeq ? '7차 로그 올리기' : '다음 로그 올리기');
+  expect(screen.getByText('Next upload fixture')).toBeVisible();
+  expect(screen.queryByText('Past file fixture')).toBeNull();
+  expect(screen.getByRole('button', { name: '지난 1차 파일 보기' })).toBeVisible();
+  page.rerender(<Host address={id} />);
+  expect(screen.getByText('Past file fixture')).toBeVisible();
+  expect(screen.getByText('Next upload fixture')).not.toBeVisible();
 });

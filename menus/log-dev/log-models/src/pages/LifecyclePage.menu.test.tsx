@@ -111,7 +111,7 @@ describe('MEN-8 lifecycle menu assertions', () => {
 
 const HANGUL = /[\uAC00-\uD7A3\u3131-\u318E]/;
 const fixtureText = [
-  ['[role="cell"][data-column], [role="cell"][data-column] span, dd, dd span, .t-mono.text-text-secondary, [role="option"]', /^(한빛설비|다온장비|식각 모델|식각|박막|세정|김개발)$/],
+  ['[role="cell"][data-column], [role="cell"][data-column] span, dd, dd span, .t-mono.text-text-secondary, [role="option"], [data-testid="workspace-summary"] span', /^(한빛설비|다온장비|식각 모델|식각|박막|세정|김개발)$/],
   ['[role="cell"][data-column="processes"]', /^식각 · 박막$/],
   ['dd, p', /^합성 fixture$/],
   ['[data-column="rule"] button .line-clamp-2', /^(?:· )?이벤트 순서와 해석 형식 일치$/],
@@ -211,6 +211,8 @@ describe('F-1 list page ownership', () => {
       'project',
       'ETCH-300',
       async () => {
+        await waitFor(() => expect(button('Logs')).toBeTruthy());
+        click(button('Logs'));
         await waitFor(() => expect(button('Round details')).toBeTruthy());
         expect(document.querySelector('[aria-label="Workspace progress"]')?.querySelectorAll('li')).toHaveLength(5);
         click(button('Manage project'));
@@ -257,6 +259,8 @@ describe('project history snapshot', () => {
     fixtureEvents.push(added);
     try {
       mount('project');
+      await waitFor(() => expect(button('로그')).toBeTruthy());
+      click(button('로그'));
       await waitFor(() => expect(button('차수 상세')).toBeTruthy());
       const historyTab = [...document.querySelectorAll<HTMLElement>('[role="tab"]')].find(t => t.textContent?.startsWith('이력'));
       act(() => { historyTab!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 })); });

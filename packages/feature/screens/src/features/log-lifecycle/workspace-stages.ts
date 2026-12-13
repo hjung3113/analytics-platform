@@ -1,6 +1,6 @@
 import type { RoundWorkspace } from './contracts';
 
-export const WORKSPACE_STAGES = ['materials', 'logs', 'validate', 'review', 'send'] as const;
+export const WORKSPACE_STAGES = ['logs', 'validate', 'review', 'gate', 'send'] as const;
 export type WorkspaceStage = typeof WORKSPACE_STAGES[number];
 
 export function isWorkspaceStage(value: string): value is WorkspaceStage {
@@ -8,20 +8,20 @@ export function isWorkspaceStage(value: string): value is WorkspaceStage {
 }
 
 export function workspaceStages(workspace: RoundWorkspace, selection?: string, rights = { canRound: true, canGate: true, canReview: true }) {
-  const { project, rounds, materials } = workspace;
+  const { project, rounds } = workspace;
   const open = rounds.find(round => round.id === project.openRound?.id && round.status === 'open');
   const selected = rounds.find(round => round.id === selection) ?? open ?? rounds[0];
   const snapshot = selected?.vfSnapshot;
   const done: Record<WorkspaceStage, boolean> = {
-    materials: materials.rows.length > 0,
     logs: selected?.roundLogFiles.rows.some(row => !row.deleted) === true,
     validate: selected?.latestAttempt?.outcome === 'succeeded',
-    review: (!snapshot || snapshot.pendingCount === 0) && !!selected?.gateDecision,
+    review: snapshot?.pendingCount === 0,
+    gate: !!selected?.gateDecision,
     send: !!selected?.resultSent,
   };
   const action = nextAction(workspace, rights, { open, selected });
   return {
-    open, selected, showRounds: rounds.length > 1, logSeq: selected?.seq ?? project.nextRoundSeq ?? 1,
+    open, selected,
     completed: WORKSPACE_STAGES.filter(stage => done[stage]),
     action, next: actionStages[action.kind],
   };
@@ -29,7 +29,7 @@ export function workspaceStages(workspace: RoundWorkspace, selection?: string, r
 
 const actionStages = {
   logs: 'logs', returnToOpen: 'logs', validate: 'validate', queued: 'validate', running: 'validate',
-  restart: 'validate', review: 'review', gate: 'review', send: 'send',
+  restart: 'validate', review: 'review', gate: 'gate', send: 'send',
 } as const;
 
 export function roundSendBlock(stage: string, canRound: boolean) {

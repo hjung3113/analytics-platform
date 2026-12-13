@@ -46,7 +46,7 @@ function assertNoHangulUi() {
     for (const node of el.childNodes) {
       if (!(node instanceof Text)) continue;
       const value = node.data.trim();
-      const dataCell = el.closest('td, dd, [role="option"], [role="cell"]');
+      const dataCell = el.closest('td, dd, [role="option"], [role="cell"], [data-testid="workspace-summary"]');
       const opinionAuthor = el.matches('[role="dialog"] ol li .text-text-secondary > span') && value === '김개발';
       const gateAuthor = el.matches('section[aria-label="Gate decision"] > div > p') && el.querySelector('time') && value === '김개발';
       const mock = opinionAuthor || gateAuthor || (dataCell && MOCK_VALUES.some(mockValue => mockValue === value));
@@ -220,9 +220,9 @@ describe('Scope B screens in English mode (#3722)', () => {
       </MenuQueryHost>
     );
     const { rerender } = render(view('ko'));
-    expect(screen.getByRole('button', { name: '자료 올리기' })).toBeVisible();
+    expect(screen.getByRole('button', { name: '설비 자료 0개' })).toBeVisible();
     rerender(view('en'));
-    expect(screen.getByRole('button', { name: 'Upload materials' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Equipment materials (0)' })).toBeVisible();
     expect(screen.getByRole('list', { name: 'Workspace progress' })).toBeVisible();
     expect(screen.getByRole('tablist', { name: 'Development project detail' })).toBeVisible();
     assertNoHangulUi();

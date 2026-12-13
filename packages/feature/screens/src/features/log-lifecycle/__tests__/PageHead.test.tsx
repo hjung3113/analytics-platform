@@ -16,23 +16,22 @@ function props(p = project): ScreenProps {
 }
 afterEach(() => { cleanup(); page.mockClear(); });
 describe('lifecycle page head', () => {
-  it.each([true, false])('draws one workspace next action when Round manage is %s', canRound => {
+  it.each([true, false])('draws one workspace upload panel when Round manage is %s', canRound => {
     render(<MenuQueryHost navigate={vi.fn()}><ProjectScreen {...props()} projectId="project" canRound={canRound} /></MenuQueryHost>);
     expect(page.mock.calls.at(-1)?.[0].primaryAction).toBeUndefined();
     expect(screen.getAllByTestId('page')).toHaveLength(1);
-    const action = screen.getByRole('button', { name: '자료 올리기' });
-    if (canRound) expect(action).toBeEnabled();
-    else expect(action).toBeDisabled();
+    expect(screen.getAllByRole('heading', { name: '다음 로그 올리기' })).toHaveLength(1);
+    expect(screen.queryByText('차수 관리 권한이 없습니다.') !== null).toBe(!canRound);
   });
   it('associates the localized permission reason with the disabled action', () => {
     render(<MenuQueryHost navigate={vi.fn()}><ProjectScreen {...props()} projectId="project" canRound={false} /></MenuQueryHost>);
-    expect(screen.getByRole('button', { name: '자료 올리기' })).toHaveAccessibleDescription('차수 관리 권한이 없습니다.');
+    expect(screen.getByRole('region', { name: '받은 로그' })).toHaveTextContent('차수 관리 권한이 없습니다.');
   });
   it('places the workspace and history tabs above their panels', () => {
     render(<MenuQueryHost navigate={vi.fn()}><ProjectScreen {...props()} projectId="project" /></MenuQueryHost>);
     const panel = screen.getByRole('tabpanel', { name: '작업 공간' });
     expect(screen.getByRole('tablist').compareDocumentPosition(panel)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
-    expect(panel).toContainElement(screen.getByRole('button', { name: '자료 올리기' }));
+    expect(panel).toContainElement(screen.getByRole('button', { name: '설비 자료 0개' }));
   });
   it('keeps cancellation and reopening in the development project management drawer', () => {
     const view = render(<MenuQueryHost navigate={vi.fn()}><ProjectScreen {...props()} projectId="project" /></MenuQueryHost>);

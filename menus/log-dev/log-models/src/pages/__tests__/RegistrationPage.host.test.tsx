@@ -550,7 +550,7 @@ it.each([
   click(logs ? '등록하고 자동 검증 시작' : '등록');
   await waitFor(() => expect(location.pathname).toContain(projectId));
   expect(actions.map(action => action.action)).toEqual(expected);
-  if (!documents && !logs) expect(await screen.findByRole('button', { name: '자료 올리기' })).toBeVisible();
+  if (!documents && !logs) expect(await screen.findByRole('button', { name: '설비 자료 0개' })).toBeVisible();
 });
 
 it.each(steps.map((step, index) => [step, index] as const))('continues at %s after a definite failure', async (step, fail) => {
@@ -1197,7 +1197,11 @@ it('starts kickoff from an existing registered workspace with project management
   const { actions } = mount({ round: false, workspace: true });
   const startKickoff = await screen.findByRole('button', { name: '착수 시작' });
   expect(startKickoff).toBeEnabled();
-  expect(screen.getByRole('button', { name: '자료 올리기' })).toBeDisabled();
+  fireEvent.click(screen.getByRole('button', { name: '설비 자료 0개' }));
+  const materials = screen.getByRole('button', { name: '설비 자료 0개' });
+  const materialPanel = document.getElementById(materials.getAttribute('aria-controls') ?? '');
+  expect(materialPanel).toBeVisible();
+  expect(materialPanel).toHaveTextContent('파일을 올릴 권한이 없습니다.');
 
   fireEvent.click(startKickoff);
   await waitFor(() => expect(screen.queryByRole('button', { name: '착수 시작' })).toBeNull());

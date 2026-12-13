@@ -29,7 +29,11 @@ function validateGate(decision: GateDraft['decision'], values: GateFields): Vali
 
 export type GateDraft = { decision: 'approved' | 'rejected' | 'exception' | ''; reason: string; riskActor: string; scope: string; until: string; result: WriteResult | null };
 export function emptyGateDraft(actorId: string): GateDraft { return { decision: '', reason: '', riskActor: actorId, scope: '', until: '', result: null }; }
-type GateProps = Pick<ScreenProps, 'api' | 'ui' | 'actorId'> & { round: RoundDetail; completedAt?: number | null; selectedAttempt?: Pick<Attempt, 'id' | 'attemptNo'>; vfSummary?: ReactNode };
+type GateProps = Pick<ScreenProps, 'api' | 'ui' | 'actorId'> & { round: RoundDetail; completedAt?: number | null; selectedAttempt?: Pick<Attempt, 'id' | 'attemptNo'>; vfSummary?: ReactNode; readOnly?: boolean;
+  openRule?(requestId: string, attemptId: string, ruleId: string): void;
+  openIssue?(issueId: string): void;
+  openResults?(): void;
+};
 /** Owned by the Round, so Kernel retries remain live when the detail slot is replaced. */
 export function useGateController({ api, round, actorId }: Pick<GateProps, 'api' | 'round' | 'actorId'>) {
   const action = api.useAction('gateDecide');
@@ -168,7 +172,7 @@ function StandaloneGatePanel(props: GateProps) {
   const controller = useGateController(props);
   return <GatePanelView {...props} controller={controller} />;
 }
-function GatePanelView({ api, ui, round, completedAt, selectedAttempt, vfSummary, controller }: GateProps & { controller: GateController }) {
+function GatePanelView({ api, ui, round, completedAt, selectedAttempt, vfSummary, controller, readOnly, openRule, openIssue, openResults }: GateProps & { controller: GateController }) {
   const { shortUuidsIn } = useHostIds();
   const { tx } = useHostText();
   const ime = useImeEnterGuard();
@@ -205,7 +209,7 @@ function GatePanelView({ api, ui, round, completedAt, selectedAttempt, vfSummary
   });
   // Only the decision choice still disables the submit; it names why (a radio choice has no field error to focus).
   let submitBlockedReason: string | undefined;
-  if (!selected?.allowed) submitBlockedReason = GATE_DECISIONS.some(d => available.decisions[d].allowed) ? tx(formText.decisionRequired) : tx(formText.noDecisionAllowed);
+  if (!readOnly && !selected?.allowed) submitBlockedReason = GATE_DECISIONS.some(d => available.decisions[d].allowed) ? tx(formText.decisionRequired) : tx(formText.noDecisionAllowed);
   const errorText = (code: string | undefined) => (code === 'decisionReasonRequired' ? tx(gateText.decisionReasonRequired) : code === 'riskActorRequired' || code === 'scopeRequired' ? tx(formText[code]) : code);
   const selectedDecisionText = decision ? GATE_TEXT[decision] : undefined;
   const counts = recordOf(decisive?.counts);
@@ -235,16 +239,17 @@ function GatePanelView({ api, ui, round, completedAt, selectedAttempt, vfSummary
         if (detail.id === reference.requestId && detail.roundId === round.id && hasAttempt) return null;
         return <p>{tx(gateText.basisAttemptError)}</p>;
       }}</ReadView> : <p>{unavailableReferenceMessage}</p>}
-      {decisive ? <ReadView query={failing}>{data => <><p>{data.rows.length ? data.rows.map((rule, index) => <span key={rule.id}>{index > 0 ? ' · ' : ''}<span title={rule.ruleId}>{shortUuidsIn(rule.ruleId)}</span></span>) : failureCount === 0 ? tx(gateText.noFailingRules) : tx(gateText.unavailable)}</p>{data.total > data.rows.length ? <p>{tx(gateText.failingShown(data.total, data.rows.length))}</p> : null}</>}</ReadView> : null}
+      {decisive ? <ReadView query={failing}>{data => <><p>{data.rows.length ? data.rows.map((rule, index) => <span key={rule.id}>{index > 0 ? ' · ' : ''}<span title={rule.ruleId}>{openRule && reference ? <Button type="button" variant="link" size="toolbar" onClick={() => openRule(reference.requestId, reference.attemptId, rule.id)}>{shortUuidsIn(rule.ruleId)}</Button> : shortUuidsIn(rule.ruleId)}</span></span>) : failureCount === 0 ? tx(gateText.noFailingRules) : tx(gateText.unavailable)}</p>{data.total > data.rows.length ? <p>{tx(gateText.failingShown(data.total, data.rows.length))}</p> : null}</>}</ReadView> : null}
       <p>{tx(gateText.issuesNote)}</p>
       {vfSummary}
-      {issues.status === 'done' && issues.data?.rows.length ? <><p className="text-text-secondary">{tx(gateText.recentIssues(issues.data.nextCursor ? issues.data.rows.length : null))}</p>{issues.data.rows.map(row => <p key={row.id}>{row.title}</p>)}</> : null}
+      {issues.status === 'done' && issues.data?.rows.length ? <><p className="text-text-secondary">{tx(gateText.recentIssues(issues.data.nextCursor ? issues.data.rows.length : null))}</p>{issues.data.rows.map(row => <p key={row.id}>{openIssue ? <Button type="button" variant="link" size="toolbar" onClick={() => openIssue(row.id)}>{row.title}</Button> : row.title}</p>)}</> : null}
+      {openResults && <Button type="button" variant="link" size="toolbar" className="justify-self-start" onClick={openResults}>{tx(roundText.tabVerify)}</Button>}
       <Button type="button" variant="secondary" size="toolbar" className="min-w-0 max-w-full justify-between" aria-expanded={rawBasisOpen} aria-controls={rawBasisId} onClick={() => setRawBasisOpen(open => !open)}>
         <span>{tx(gateText.rawBasisJson)}</span><ChevronDown aria-hidden className={`size-4 transition-transform${rawBasisOpen ? ' rotate-180' : ''}`} />
       </Button>
       <div id={rawBasisId} hidden={!rawBasisOpen} className="min-w-0"><BasisJson basis={available.basis} /></div>
     </section>
-    <form onKeyDown={ime.onKeyDown} onCompositionStart={ime.onCompositionStart} onCompositionEnd={ime.onCompositionEnd} className="grid gap-3" onSubmit={handleSubmit({ reason, riskActor, scope })}>
+    {!readOnly && <><form onKeyDown={ime.onKeyDown} onCompositionStart={ime.onCompositionStart} onCompositionEnd={ime.onCompositionEnd} className="grid gap-3" onSubmit={handleSubmit({ reason, riskActor, scope })}>
       <fieldset disabled={locked}><legend className="mb-2 text-sm">{tx(gateText.decision)}</legend><RadioGroup aria-label={tx(gateText.decision)} value={selected?.allowed ? decision : ''} onValueChange={v => { update({ decision: v as typeof decision, result: null }); clearError('riskActor'); clearError('scope'); }} orientation="horizontal">
         {GATE_DECISIONS.map(d => { const label = GATE_TEXT[d]; return <label key={d} className="flex items-center gap-2 text-sm"><RadioGroupItem value={d} disabled={!available.decisions[d].allowed} />{label ? tx(label) : d}</label>; })}
       </RadioGroup></fieldset>
@@ -270,7 +275,7 @@ function GatePanelView({ api, ui, round, completedAt, selectedAttempt, vfSummary
       <span>{selectedDecisionText ? tx(selectedDecisionText) : ''}</span><span className="line-clamp-1 break-all" title={reason}>{reason}</span>
       {decision === 'exception' ? <span className="[overflow-wrap:anywhere]" title={riskActor}>{tx(gateText.exceptionConfirm(scope, actorNames.get(riskActor) || riskActor))}</span> : null}
       <span>{tx(gateText.immutableWarning)}</span>
-    </AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel disabled={locked}>{tx(gateText.cancel)}</AlertDialogCancel><Button disabled={locked || !selected?.allowed} onClick={() => { setConfirmOpen(false); void submit(); }}>{tx(gateText.record)}</Button></AlertDialogFooter></AlertDialogContent></AlertDialog>
+    </AlertDialogDescription></AlertDialogHeader><AlertDialogFooter><AlertDialogCancel disabled={locked}>{tx(gateText.cancel)}</AlertDialogCancel><Button disabled={locked || !selected?.allowed} onClick={() => { setConfirmOpen(false); void submit(); }}>{tx(gateText.record)}</Button></AlertDialogFooter></AlertDialogContent></AlertDialog></>}
     <h3 className="text-sm font-semibold">{tx(gateText.historyTitle)}</h3>
     {orderedGateDecisions.length === 0 ? <p className="text-xs text-text-muted">{tx(gateText.noDecisions)}</p> : orderedGateDecisions.map(d => <div key={d.id} className="grid gap-2 border-t border-border-subtle pt-3 text-xs"><GateBadge decision={d.decision} /><p>{d.decidedBy.displayName || tx(sharedText.unknownName)} · <FeatureTimestamp at={d.at} notation="feed" />{d.selfApproved ? tx(gateText.selfApproved) : ''}</p><p>{d.reason}</p>{d.exception ? <p className="[overflow-wrap:anywhere]" title={d.exception.riskAcceptedBy}>{tx(gateText.exceptionHistory(d.exception.scope, actorNames.get(d.exception.riskAcceptedBy) || d.exception.riskAcceptedBy, d.exception.until))}</p> : null}<Disclosure label={tx(gateText.basisAtDecision)}><BasisJson basis={d.basis} /></Disclosure></div>)}
   </section>;
