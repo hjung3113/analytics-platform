@@ -86,8 +86,10 @@ exports[`default heatmap keeps numeric rendering, events, tooltip, table and CSV
           "disabled": true,
           "focus": "none",
           "itemStyle": {
+            "color": "inherit",
             "opacity": 1,
           },
+          "scale": false,
         },
         "itemStyle": {
           "opacity": 1,

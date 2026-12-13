@@ -1,94 +1,333 @@
-import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
-import { I18nProvider } from '@ap/kernel';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import * as echarts from 'echarts/core';
+import { CustomChart, ScatterChart } from 'echarts/charts';
+import { BrushComponent, GridComponent, MarkAreaComponent, MarkLineComponent, TooltipComponent } from 'echarts/components';
+import { LegacyGridContainLabel } from 'echarts/features';
 import { SVGRenderer } from 'echarts/renderers';
+import { createRequire } from 'node:module';
+import { pathToFileURL } from 'node:url';
 import { useState } from 'react';
-import { afterEach, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { I18nProvider } from '@ap/kernel';
+import { readColorToken } from '@ap/ui/theme';
 import { AnalysisChart, type HeatmapSpec } from '../AnalysisChart';
+
+echarts.use([ScatterChart, CustomChart, GridComponent, TooltipComponent, BrushComponent, MarkAreaComponent, MarkLineComponent, LegacyGridContainLabel, SVGRenderer]);
+
+const require = createRequire(import.meta.url);
+const env = (await import(pathToFileURL(require.resolve('zrender/lib/core/env.js', { paths: [require.resolve('echarts')] })).href)).default as { node: boolean };
+
+const CHART_WIDTH = 480;
+const CHART_HEIGHT = 240;
+
+type SymbolPath = {
+  scaleX?: number;
+  scaleY?: number;
+  currentStates?: string[];
+  style?: { fill?: string; stroke?: string; lineWidth?: number; opacity?: number; shadowBlur?: number };
+};
+type SymbolGroup = {
+  childAt: (index: number) => SymbolPath | undefined;
+};
+type ChartLike = {
+  convertToPixel: (finder: string, value: number[]) => number[];
+  dispatchAction: (action: object) => void;
+  getModel: () => {
+    getSeriesByIndex: (index: number) => {
+      getData: () => {
+        count: () => number;
+        getItemGraphicEl: (index: number) => SymbolGroup | undefined;
+      };
+    } | undefined;
+  };
+  getZr: () => {
+    handler: { dispatch: (name: string, event: object) => void };
+    flush: () => void;
+    animation: { update: (force?: boolean) => void };
+  };
+};
+
+const state = vi.hoisted(() => ({ charts: [] as ChartLike[] }));
 
 vi.mock('echarts/core', async importOriginal => {
   const actual = await importOriginal<typeof import('echarts/core')>();
   return {
     ...actual,
-    init: (el: HTMLElement | null, theme?: string | object | null) =>
-      actual.init(el, theme, { renderer: 'svg', width: 640, height: 320 }),
+    init: vi.fn((el: HTMLElement | null, theme?: string | object | null) => {
+      const fromRestoreTest = el?.getAttribute('aria-label') === 'Heatmap';
+      const dimensions = fromRestoreTest ? { width: 640, height: 320 } : { width: CHART_WIDTH, height: CHART_HEIGHT };
+      const instance = actual.init(el, theme, { renderer: 'svg', ...dimensions });
+      state.charts.push(instance as unknown as ChartLike);
+      return instance;
+    }),
   };
 });
-echarts.use(SVGRenderer);
 
-afterEach(() => {
-  cleanup();
-  vi.restoreAllMocks();
-  vi.unstubAllGlobals();
-});
-
-type CellPath = { scaleX: number; scaleY: number; style: { fill: string; opacity: number } };
-type HeatmapRuntime = {
-  getModel: () => { getSeriesByIndex: (index: number) => {
-    getData: () => { getItemGraphicEl: (index: number) => { getSymbolPath: () => CellPath } };
-  } };
-};
-
-it.each(['numeric', 'categorical'] as const)('keeps %s heatmap fills and cell sizes identical after clicking and reopening', async mode => {
-  vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
-  vi.stubGlobal('matchMedia', (query: string) => ({ matches: query === '(prefers-reduced-motion: reduce)' }));
-  const xLabels = ['Left', 'Center', 'Right'];
-  const spec: HeatmapSpec = {
-    kind: 'heatmap', xLabels, yLabels: ['Row'], statusDisplay: 'border',
-    ...(mode === 'categorical' ? { categories: [{ id: 'over', label: { en: 'Over', ko: '초과' }, tone: 'danger' }] }
-      : { scale: { type: 'threshold', breaks: [1, 2], labels: ['Low', 'Mid', 'High'] } }),
-    cells: xLabels.map((x, index) => ({
-      x, y: 'Row', value: index + 1,
-      ...(x === 'Center' ? { category: 'over', status: { tone: 'danger', label: 'Over' } } : {}),
-    })),
-  };
-  const save = vi.fn<(keys: readonly string[]) => void>();
-  function Plot({ initialKeys }: { initialKeys: readonly string[] }) {
-    const [keys, setKeys] = useState(initialKeys);
-    return <I18nProvider><AnalysisChart chartId="heat" title="Heatmap" unit="s" spec={spec} markSelection={{
-      keys, onChange: next => { save(next); setKeys(next); },
-    }} /></I18nProvider>;
+function readScatterCells(chart: ChartLike) {
+  act(() => {
+    chart.getZr().animation.update(true);
+    chart.getZr().flush();
+  });
+  const data = chart.getModel().getSeriesByIndex(0)?.getData();
+  if (!data) return [];
+  const cells: { dataIndex: number; fill: string | undefined; opacity: number; scaleX: number; scaleY: number; stroke: string | undefined; lineWidth: number | undefined; shadowBlur: number | undefined; states: string[] }[] = [];
+  for (let i = 0; i < data.count(); i++) {
+    const path = data.getItemGraphicEl(i)?.childAt(0);
+    if (!path) continue;
+    cells.push({
+      dataIndex: i,
+      fill: path.style?.fill,
+      opacity: path.style?.opacity ?? 1,
+      scaleX: path.scaleX ?? 1,
+      scaleY: path.scaleY ?? 1,
+      stroke: path.style?.stroke,
+      lineWidth: path.style?.lineWidth,
+      shadowBlur: path.style?.shadowBlur,
+      states: path.currentStates ?? [],
+    });
   }
+  return cells;
+}
 
-  const mount = async (initialKeys: readonly string[]) => {
-    const view = render(<Plot initialKeys={initialKeys} />);
-    await act(() => vi.dynamicImportSettled());
-    const chart = echarts.getInstanceByDom(screen.getByRole('img', { name: 'Heatmap' }))!;
-    const runtime = chart as unknown as HeatmapRuntime;
-    const readCells = () => {
-      const data = runtime.getModel().getSeriesByIndex(0).getData();
-      return xLabels.map((_, index) => {
-        const { scaleX, scaleY, style } = data.getItemGraphicEl(index).getSymbolPath();
-        return { scaleX, scaleY, fill: style.fill, opacity: style.opacity };
-      });
-    };
-    await waitFor(() => expect(readCells()[1]?.scaleX).toBeGreaterThan(0));
-    return { chart, readCells, unmount: view.unmount };
+function pointerEvent(x: number, y: number) {
+  return { zrX: x, zrY: y, offsetX: x, offsetY: y, button: 0, buttons: 1 };
+}
+
+describe('heatmap cells keep resting fill colour and size in hover, highlight and selected states (#4131)', () => {
+  let prevNode = env.node;
+
+  beforeEach(() => {
+    prevNode = env.node;
+    env.node = false;
+    state.charts = [];
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
+      measureText: (text: string) => ({ width: text.length * 7 }),
+    } as never);
+  });
+
+  afterEach(() => {
+    cleanup();
+    env.node = prevNode;
+    vi.restoreAllMocks();
+  });
+
+  it.each<{
+    name: string;
+    spec: HeatmapSpec;
+    expectedFills: string[];
+    expectedTooltip: string;
+  }>([
+    {
+      name: 'value heatmap (pale and dark cells)',
+      spec: {
+        kind: 'heatmap',
+        scale: { type: 'sequential', domain: [0, 100] },
+        xLabels: ['A', 'B'],
+        yLabels: ['R1'],
+        cells: [{ x: 'A', y: 'R1', value: 0 }, { x: 'B', y: 'R1', value: 100 }],
+      },
+      expectedFills: [readColorToken('chart-heat-seq-0'), readColorToken('chart-heat-seq-4')],
+      expectedTooltip: 'A · R1: 0 s',
+    },
+    {
+      name: 'categorical heatmap',
+      spec: {
+        kind: 'heatmap',
+        categories: [
+          { id: 'ok', label: { ko: '정상', en: 'OK' }, tone: 'success' },
+          { id: 'bad', label: { ko: '초과', en: 'Over' }, tone: 'danger' },
+        ],
+        xLabels: ['A', 'B'],
+        yLabels: ['R1'],
+        cells: [{ x: 'A', y: 'R1', value: 10, category: 'ok' }, { x: 'B', y: 'R1', value: 90, category: 'bad' }],
+      },
+      expectedFills: [readColorToken('accent-success-soft'), readColorToken('accent-danger-soft')],
+      expectedTooltip: 'A · R1: 10 s',
+    },
+    {
+      name: 'status heatmap cell (marker)',
+      spec: {
+        kind: 'heatmap',
+        scale: { type: 'sequential', domain: [0, 100] },
+        xLabels: ['A', 'B'],
+        yLabels: ['R1'],
+        cells: [
+          { x: 'A', y: 'R1', value: 100, status: { tone: 'danger', label: 'Alert' } },
+          { x: 'B', y: 'R1', value: 0 },
+        ],
+      },
+      expectedFills: [readColorToken('chart-heat-seq-4'), readColorToken('chart-heat-seq-0')],
+      expectedTooltip: 'A · R1: 100 s',
+    },
+    {
+      name: 'status heatmap cell (border)',
+      spec: {
+        kind: 'heatmap',
+        statusDisplay: 'border',
+        scale: { type: 'sequential', domain: [0, 100] },
+        xLabels: ['A', 'B'],
+        yLabels: ['R1'],
+        cells: [
+          { x: 'A', y: 'R1', value: 100, status: { tone: 'warning', label: 'Warn' } },
+          { x: 'B', y: 'R1', value: 0 },
+        ],
+      },
+      expectedFills: [readColorToken('chart-heat-seq-4'), readColorToken('chart-heat-seq-0')],
+      expectedTooltip: 'A · R1: 100 s',
+    },
+  ])('$name keeps resting fill and geometry across hover, highlight, and hover-click-leave', async ({ spec, expectedFills, expectedTooltip }) => {
+    render(<I18nProvider><AnalysisChart chartId="heat-emph" title="Heat" unit="s" spec={spec} /></I18nProvider>);
+    await screen.findByRole('img', { name: 'Heat' });
+    await waitFor(() => { expect(state.charts).toHaveLength(1); });
+    const chart = state.charts[0]!;
+    await waitFor(() => { expect(readScatterCells(chart)).toHaveLength(2); });
+
+    const resting = readScatterCells(chart);
+    expect(resting.map(c => c.fill)).toEqual(expectedFills);
+    const restingSizes = resting.map(c => ({ scaleX: c.scaleX, scaleY: c.scaleY, opacity: c.opacity }));
+
+    const [x0, y0] = chart.convertToPixel('grid', [0, 0]);
+    const [x1, y1] = chart.convertToPixel('grid', [1, 0]);
+
+    // 1. Hover first cell: tooltip appears, fill & size stay identical to resting
+    act(() => { chart.getZr().handler.dispatch('mousemove', pointerEvent(x0!, y0!)); });
+    await waitFor(() => {
+      const tip = [...document.body.querySelectorAll<HTMLElement>('div')].find(node => node.textContent?.includes(expectedTooltip));
+      expect(tip).toBeDefined();
+    });
+    const hoveredFirst = readScatterCells(chart);
+    for (const c of hoveredFirst) expect(c.states).not.toContain('emphasis');
+    expect(hoveredFirst.map(c => c.fill)).toEqual(expectedFills);
+    expect(hoveredFirst.map(c => ({ scaleX: c.scaleX, scaleY: c.scaleY, opacity: c.opacity }))).toEqual(restingSizes);
+
+    // Hover second cell too
+    act(() => { chart.getZr().handler.dispatch('mousemove', pointerEvent(x1!, y1!)); });
+    const hoveredSecond = readScatterCells(chart);
+    for (const c of hoveredSecond) expect(c.states).not.toContain('emphasis');
+    expect(hoveredSecond.map(c => c.fill)).toEqual(expectedFills);
+    expect(hoveredSecond.map(c => ({ scaleX: c.scaleX, scaleY: c.scaleY, opacity: c.opacity }))).toEqual(restingSizes);
+
+    // 2. Highlight action: fill & size stay identical to resting
+    act(() => {
+      chart.getZr().handler.dispatch('mousemove', pointerEvent(1, 1));
+      chart.dispatchAction({ type: 'highlight', seriesIndex: 0, dataIndex: 0 });
+    });
+    const highlighted = readScatterCells(chart);
+    for (const c of highlighted) expect(c.states).not.toContain('emphasis');
+    expect(highlighted.map(c => c.fill)).toEqual(expectedFills);
+    expect(highlighted.map(c => ({ scaleX: c.scaleX, scaleY: c.scaleY, opacity: c.opacity }))).toEqual(restingSizes);
+    act(() => { chart.dispatchAction({ type: 'downplay', seriesIndex: 0, dataIndex: 0 }); });
+
+    // 3. Reproduce stuck hover-click-leave sequence: hover cell 0, click it, move pointer out of plot
+    act(() => {
+      const zr = chart.getZr().handler;
+      zr.dispatch('mousemove', pointerEvent(x0!, y0!));
+      zr.dispatch('mousedown', pointerEvent(x0!, y0!));
+      zr.dispatch('mouseup', pointerEvent(x0!, y0!));
+      zr.dispatch('click', pointerEvent(x0!, y0!));
+    });
+    await waitFor(() => { expect(screen.getByRole('region', { name: '선택 요약' })).toHaveTextContent('1칸 선택'); });
+    act(() => { chart.getZr().handler.dispatch('mousemove', pointerEvent(1, 1)); });
+    await act(() => new Promise(resolve => setTimeout(resolve, 60)));
+
+    const afterClickLeave = readScatterCells(chart);
+    for (const c of afterClickLeave) expect(c.states).not.toContain('emphasis');
+    expect(afterClickLeave.map(c => c.fill)).toEqual(expectedFills);
+    expect(afterClickLeave.map(c => ({ scaleX: c.scaleX, scaleY: c.scaleY, opacity: c.opacity }))).toEqual(restingSizes);
+    // Selection outline is still drawn on the selected cell
+    if (spec.cells[0]?.status) {
+      expect(afterClickLeave[0]?.shadowBlur).toBe(6);
+    } else {
+      expect(afterClickLeave[0]?.stroke).toBe(readColorToken('chart-selection-outline'));
+      expect(afterClickLeave[0]?.lineWidth).toBe(1.5);
+    }
+
+    // 4. Table selection on second cell also preserves fill and size
+    fireEvent.click(screen.getByRole('button', { name: '표로 보기' }));
+    const checkboxes = screen.getAllByRole('checkbox');
+    fireEvent.click(checkboxes[1]!);
+    await waitFor(() => { expect(screen.getByRole('region', { name: '선택 요약' })).toHaveTextContent('2칸 선택'); });
+    const afterTableSelect = readScatterCells(chart);
+    expect(afterTableSelect.map(c => c.fill)).toEqual(expectedFills);
+    expect(afterTableSelect.map(c => ({ scaleX: c.scaleX, scaleY: c.scaleY, opacity: c.opacity }))).toEqual(restingSizes);
+  });
+});
+
+describe('shared heatmap selection (#4091)', () => {
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  type CellPath = { scaleX: number; scaleY: number; style: { fill: string; opacity: number } };
+  type HeatmapRuntime = {
+    getModel: () => { getSeriesByIndex: (index: number) => {
+      getData: () => { getItemGraphicEl: (index: number) => { getSymbolPath: () => CellPath } };
+    } };
   };
 
-  const clicked = await mount([]);
-  const [zrX, zrY] = clicked.chart.convertToPixel('grid', [1, 0]) as number[];
-  const zr = clicked.chart.getZr();
-  act(() => {
-    for (const type of ['mousemove', 'mousedown', 'mouseup', 'click'] as const) {
-      zr.handler.dispatch(type, Object.assign(new MouseEvent(type), { zrX, zrY }));
+  it.each(['numeric', 'categorical'] as const)('keeps %s heatmap fills and cell sizes identical after clicking and reopening', async mode => {
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null);
+    vi.stubGlobal('matchMedia', (query: string) => ({ matches: query === '(prefers-reduced-motion: reduce)' }));
+    const xLabels = ['Left', 'Center', 'Right'];
+    const spec: HeatmapSpec = {
+      kind: 'heatmap', xLabels, yLabels: ['Row'], statusDisplay: 'border',
+      ...(mode === 'categorical' ? { categories: [{ id: 'over', label: { en: 'Over', ko: '초과' }, tone: 'danger' }] }
+        : { scale: { type: 'threshold', breaks: [1, 2], labels: ['Low', 'Mid', 'High'] } }),
+      cells: xLabels.map((x, index) => ({
+        x, y: 'Row', value: index + 1,
+        ...(x === 'Center' ? { category: 'over', status: { tone: 'danger', label: 'Over' } } : {}),
+      })),
+    };
+    const save = vi.fn<(keys: readonly string[]) => void>();
+    function Plot({ initialKeys }: { initialKeys: readonly string[] }) {
+      const [keys, setKeys] = useState(initialKeys);
+      return <I18nProvider><AnalysisChart chartId="heat" title="Heatmap" unit="s" spec={spec} markSelection={{
+        keys, onChange: next => { save(next); setKeys(next); },
+      }} /></I18nProvider>;
     }
-  });
-  expect(save).toHaveBeenCalledTimes(1);
-  const [savedKeys] = save.mock.calls[0]!;
-  expect(savedKeys).toHaveLength(1);
-  act(() => {
-    zr.handler.dispatch('mousemove', Object.assign(new MouseEvent('mousemove'), { zrX, zrY }));
-    zr.animation.update();
-  });
-  const selectedSeries = (chart: typeof clicked.chart) =>
-    (chart.getOption().series as { id?: string; data?: unknown[] }[]).find(series => series.id === '__selectionOutline')?.data;
-  const clickOutline = selectedSeries(clicked.chart);
-  expect(clickOutline).toEqual([[1, 0, 0]]);
-  const clickCells = clicked.readCells();
-  clicked.unmount();
 
-  const reopened = await mount(savedKeys);
-  expect(selectedSeries(reopened.chart)).toEqual(clickOutline);
-  expect(clickCells).toEqual(reopened.readCells());
+    const mount = async (initialKeys: readonly string[]) => {
+      const view = render(<Plot initialKeys={initialKeys} />);
+      await act(() => vi.dynamicImportSettled());
+      const chart = echarts.getInstanceByDom(screen.getByRole('img', { name: 'Heatmap' }))!;
+      const runtime = chart as unknown as HeatmapRuntime;
+      const readCells = () => {
+        const data = runtime.getModel().getSeriesByIndex(0).getData();
+        return xLabels.map((_, index) => {
+          const { scaleX, scaleY, style } = data.getItemGraphicEl(index).getSymbolPath();
+          return { scaleX, scaleY, fill: style.fill, opacity: style.opacity };
+        });
+      };
+      await waitFor(() => expect(readCells()[1]?.scaleX).toBeGreaterThan(0));
+      return { chart, readCells, unmount: view.unmount };
+    };
+
+    const clicked = await mount([]);
+    const [zrX, zrY] = clicked.chart.convertToPixel('grid', [1, 0]) as number[];
+    const zr = clicked.chart.getZr();
+    act(() => {
+      for (const type of ['mousemove', 'mousedown', 'mouseup', 'click'] as const) {
+        zr.handler.dispatch(type, Object.assign(new MouseEvent(type), { zrX, zrY }));
+      }
+    });
+    expect(save).toHaveBeenCalledTimes(1);
+    const [savedKeys] = save.mock.calls[0]!;
+    expect(savedKeys).toHaveLength(1);
+    act(() => {
+      zr.handler.dispatch('mousemove', Object.assign(new MouseEvent('mousemove'), { zrX, zrY }));
+      zr.animation.update();
+    });
+    const selectedSeries = (chart: typeof clicked.chart) =>
+      (chart.getOption().series as { id?: string; data?: unknown[] }[]).find(series => series.id === '__selectionOutline')?.data;
+    const clickOutline = selectedSeries(clicked.chart);
+    expect(clickOutline).toEqual([[1, 0, 0]]);
+    const clickCells = clicked.readCells();
+    clicked.unmount();
+
+    const reopened = await mount(savedKeys);
+    expect(selectedSeries(reopened.chart)).toEqual(clickOutline);
+    expect(clickCells).toEqual(reopened.readCells());
+  });
 });
