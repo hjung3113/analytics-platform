@@ -72,7 +72,7 @@ const mergeSpec: Partial<EndpointDeclarationSpec> = {
   requiresScope: true, mergeTimeDomain: true, context: { time: 'apply', selection: 'apply' }, limits: { maxHours: 24 * 31 },
 };
 const guarantees = [at('S1', 'D-ONE'), at('S2', 'D-TWO', FULL, MID), at('S2', 'D-THREE', MID, OPEN)];
-const actor = { actor_id: 'a', workspace_id: 'w', role_level: 'user' };
+const actor = { actor_id: 'a', workspace_id: 'w', role_level: 'user' as const };
 const body = (over: Record<string, unknown> = {}) => ({
   endpoint: 'test.rows',
   context: { scopeId: 'S1', from: WEEK_FROM, to: WEEK_TO, selection: null, ...over },

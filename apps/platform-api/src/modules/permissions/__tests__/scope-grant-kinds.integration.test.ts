@@ -80,7 +80,7 @@ describe.skipIf(!runIntegration)('scope grant kinds', () => {
   it.each(['site', 'site_room'])('%s never becomes a workspace capability through any judgment path', async kind => {
     await grant(kind, 'SITE-A', kind === 'site_room' ? 'RA1' : null);
     const check = createCheckService({ db: handle.db });
-    const admin = { actor_id: adminId, workspace_id: WORKSPACE, role_level: 'admin' };
+    const admin = { actor_id: adminId, workspace_id: WORKSPACE, role_level: 'admin' as const };
     expect(await resolve().resolve(admin)).toEqual([]);
     await insertScopePermissionRow(handle, { table: 'permission_grants', workspaceId: WORKSPACE, actorId: adminId, kind, site: 'SITE-A', room: kind === 'site' ? null : 'RA1' });
     expect((await check.checkCapability(admin, 'scope.read', { workspace_id: WORKSPACE })).allow).toBe(false);
@@ -154,7 +154,7 @@ describe.skipIf(!runIntegration)('scope grant kinds', () => {
   it('an Admin without a scope.read grant has no Scope role shortcut', async () => {
     await grant('site', 'SITE-A');
     const resolver = resolve();
-    const admin = { actor_id: adminId, workspace_id: WORKSPACE, role_level: 'admin' };
+    const admin = { actor_id: adminId, workspace_id: WORKSPACE, role_level: 'admin' as const };
     expect(await resolver.resolve(actor())).toEqual([{ site: 'SITE-A', rooms: ['RA2', 'RA1'] }]);
     expect(await resolver.resolve(admin)).toEqual([]);
   });
@@ -241,7 +241,7 @@ describe.skipIf(!runIntegration)('scope grant kinds', () => {
 
   it.each(['site', 'site_room'])('lists and reads %s requests kind-aware while isolating recovery and refusing unsupported decisions', async kind => {
     const checkService = createCheckService({ db: handle.db });
-    const admin = { actor_id: adminId, workspace_id: WORKSPACE, role_level: 'admin' };
+    const admin = { actor_id: adminId, workspace_id: WORKSPACE, role_level: 'admin' as const };
     const before = await countRecoveryPermissionRequests(handle.db, checkService, admin);
     const id = await insertScopePermissionRow(handle, { table: 'permission_requests', workspaceId: WORKSPACE, actorId, kind, site: 'SITE-A', room: kind === 'site' ? null : 'RA1' });
     expect(await countRecoveryPermissionRequests(handle.db, checkService, admin)).toBe(before);

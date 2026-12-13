@@ -11,6 +11,7 @@ import {
   transportApp,
 } from '../../../test-support/platform-route-stubs.js';
 import { runAsToken } from '../../../lib/auth-context.js';
+import type { PlatformActor } from '../../platform-port/permissions.js';
 import {
   MENU_ACTION_REPLAY_MAX_BYTES,
   createMenuActionEngine,
@@ -265,8 +266,8 @@ describe('authorize receives the raw request input (before replay and after the 
 
 // #3431: a declaration with `authorizeAtCommit` gets one judgment as the last statement of its write transaction.
 describe('authorizeAtCommit (the pre-commit judgment, #3431)', () => {
-  const requestActor = { actor_id: 'a', workspace_id: 'w', role_level: 'admin' };
-  const demoted = { ...requestActor, role_level: 'developer' };
+  const requestActor: PlatformActor = { actor_id: 'a', workspace_id: 'w', role_level: 'admin' };
+  const demoted: PlatformActor = { ...requestActor, role_level: 'developer' };
 
   function engineWith(
     hook: (actor: { role_level: string }) => Promise<boolean>,
@@ -402,7 +403,7 @@ describe('authorizeAtCommit (the pre-commit judgment, #3431)', () => {
 // #3431 review round 2 (F11): a hooked write runs inside a savepoint, so a database error that aborts the transaction (a unique
 // violation mapped to `invalid`) is rolled back to the savepoint and the pre-commit judgment still runs on a live transaction.
 describe('authorizeAtCommit after a database error (savepoint, #3431 F11)', () => {
-  const requestActor = { actor_id: 'a', workspace_id: 'w', role_level: 'admin' };
+  const requestActor: PlatformActor = { actor_id: 'a', workspace_id: 'w', role_level: 'admin' };
   const aborted = () => Object.assign(new Error('current transaction is aborted'), { code: '25P02' });
   const statementOf = (query: { queryChunks?: { value?: string[] }[] }) =>
     (query.queryChunks ?? []).map((chunk) => chunk.value?.join('') ?? '?').join('').trim();

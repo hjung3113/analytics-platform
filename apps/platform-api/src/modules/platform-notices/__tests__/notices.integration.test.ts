@@ -1602,7 +1602,7 @@ describe.skipIf(!runIntegration)('platform notices and home.notices (#1106)', ()
             },
           },
         });
-        const actor = { actor_id: admin.id, workspace_id: WORKSPACE_ID, role_level: 'admin' };
+        const actor = { actor_id: admin.id, workspace_id: WORKSPACE_ID, role_level: 'admin' as const };
         const key = randomUUID();
         const headers = { idempotencyKey: key, ifMatch: kind === 'create' ? undefined : 'v1' };
         const requests = {

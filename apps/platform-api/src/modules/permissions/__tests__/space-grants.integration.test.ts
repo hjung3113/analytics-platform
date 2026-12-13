@@ -240,7 +240,7 @@ describe.skipIf(!APP_URL || !MIGRATE_URL || !WORKSPACE)('Saved View approval Spa
     expect(result.rows).toEqual([]);
   });
 
-  const actor = () => ({ actor_id: recipient.id, workspace_id: WORKSPACE, role_level: 'user' });
+  const actor = () => ({ actor_id: recipient.id, workspace_id: WORKSPACE, role_level: 'user' as const });
   const resolve = () => db.db.transaction((tx) => createCheckService({ db: db.db }).savedViewApprovalSpaces(actor(), tx));
 
   it('accepts a session grant and ignores the same grant in token and generic permission checks', async () => {

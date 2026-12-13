@@ -1,3 +1,5 @@
+import { AUDIT_EVENT_DETAIL_SCHEMAS, apiTokenItemSchema } from '@ap/feature-shared';
+import { apiTokenKindSchema } from '@ap/contract-schemas';
 import { is } from 'drizzle-orm';
 import { getTableConfig, PgDialect, PgTable } from 'drizzle-orm/pg-core';
 import { expect, it } from 'vitest';
@@ -9,10 +11,7 @@ const missingNamedEnum = 'missing enumValues for a state name';
 
 // Grandfathered at #4032 T0. Remove each entry when its column complies or is removed.
 const existingViolations: Readonly<Record<string, string>> = {
-  'actors.actor_type': missingCheckEnum,
-  'actors.role_level': missingCheckEnum,
   'alias_rules.level': missingCheckEnum,
-  'api_tokens.kind': missingCheckEnum,
   'attempt_diagnostic_item.origin': missingCheckEnum,
   'baseline_event.kind': missingCheckEnum,
   'catalog_import_job.entity_type': missingCheckEnum,
@@ -23,7 +22,6 @@ const existingViolations: Readonly<Record<string, string>> = {
   'catalog_import_row.plan_state': missingCheckEnum,
   'catalog_report.outcome': missingCheckEnum,
   'common_concept.kind': missingCheckEnum,
-  'core.saved_views.surface': missingCheckEnum,
   'dataset.share_scope': missingCheckEnum,
   'dataset.status': missingCheckEnum,
   'dataset_candidate.origin': missingCheckEnum,
@@ -36,8 +34,6 @@ const existingViolations: Readonly<Record<string, string>> = {
   'draft.status': missingCheckEnum,
   'draft_review.decision': missingCheckEnum,
   'draft_revision.author_auth': missingCheckEnum,
-  'entity_links.status': missingCheckEnum,
-  'entity_links.visibility': missingCheckEnum,
   'equipment_model.access_mode': missingCheckEnum,
   'execution_attempt.outcome': missingCheckEnum,
   'execution_attempt.verdict': missingCheckEnum,
@@ -65,7 +61,6 @@ const existingViolations: Readonly<Record<string, string>> = {
   'knowledge_item.publication_state': missingCheckEnum,
   'knowledge_item.verification_state': missingCheckEnum,
   'knowledge_item_revision.type_code': missingCheckEnum,
-  'managed_systems.voc_create_mode': missingCheckEnum,
   'model_spec_revision.state': missingCheckEnum,
   'object_access_rule.effect': missingCheckEnum,
   'object_access_rule.target_kind': missingCheckEnum,
@@ -74,16 +69,10 @@ const existingViolations: Readonly<Record<string, string>> = {
   'outcome_recovery_history.outcome': missingCheckEnum,
   'outcome_recovery_identities.state': missingCheckEnum,
   'outcome_recovery_presentations.state': missingCheckEnum,
-  'permission_groups.kind': missingCheckEnum,
-  'permission_requests.status': missingNamedEnum,
   'platform.saved_views.approval': missingCheckEnum,
   'platform.saved_views.kind': missingCheckEnum,
   'platform.saved_views.visibility_kind': missingCheckEnum,
   'public_update_review_candidates.status': missingCheckEnum,
-  'responsibility_default_failures.category': missingCheckEnum,
-  'responsibility_default_failures.responsibility': missingCheckEnum,
-  'responsibility_default_failures.rule': missingCheckEnum,
-  'responsibility_default_failures.workflow': missingCheckEnum,
   'round_evidence_ref.origin_kind': missingCheckEnum,
   'round_evidence_ref.status': missingCheckEnum,
   'rule.support': missingCheckEnum,
@@ -121,7 +110,6 @@ const existingViolations: Readonly<Record<string, string>> = {
   'vf_item_decision.choice': missingCheckEnum,
   'vf_review_item.review_kind': missingCheckEnum,
   'vf_review_item.review_state': missingCheckEnum,
-  'workspace_settings.permission_self_approval': missingCheckEnum,
 };
 
 const guidance = 'Use text(..., { enum: STATES }) and build the CHECK from the same STATES array.';
@@ -340,4 +328,12 @@ it('requires state columns to expose enumValues matching their bounded CHECK dom
 
   expect(problems, `${guidance}\n${stateColumns} state columns, ${stateColumns - violations.size} compliant, ${listed.length} listed.\n${problems.join('\n')}`).toEqual([]);
   expect(listed).toEqual([...listed].sort());
+});
+
+it('keeps the response and audit token kinds in SDK order', () => {
+  const sdkKinds = apiTokenKindSchema.options;
+  expect(schema.apiTokens.kind.enumValues).toEqual(sdkKinds);
+  expect(apiTokenItemSchema.shape.kind.options).toEqual(sdkKinds);
+  expect(AUDIT_EVENT_DETAIL_SCHEMAS['api_token.issue'].shape.kind.options).toEqual(sdkKinds);
+  expect(AUDIT_EVENT_DETAIL_SCHEMAS['api_token.revoke'].shape.kind.options).toEqual(sdkKinds);
 });

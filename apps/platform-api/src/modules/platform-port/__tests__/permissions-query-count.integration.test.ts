@@ -20,7 +20,7 @@ import { createMenuDispatchRegistry } from '../../menu-dispatch/registry.js';
 import { recordStatements } from '../../../test-support/statement-recorder.js';
 import { createCheckService, memoizeCapabilityChecks } from '../../permissions/check-service.js';
 import { createAccessDirectoryService } from '../access-directory.js';
-import { createPlatformPermissionResolver } from '../permissions.js';
+import { type PlatformActor, createPlatformPermissionResolver } from '../permissions.js';
 
 const APP_URL = process.env.DATABASE_URL ?? '';
 const MIGRATE_URL = process.env.DATABASE_URL_MIGRATE ?? '';
@@ -44,8 +44,8 @@ describe.skipIf(!runIntegration)('permission resolution query counts (#1667)', (
   let migrateHandle: DbHandle;
   let db: Db;
   let statements: string[] = [];
-  let admin: { actor_id: string; workspace_id: string; role_level: string };
-  let plainUser: { actor_id: string; workspace_id: string; role_level: string };
+  let admin: PlatformActor;
+  let plainUser: PlatformActor;
   const createdIds: string[] = [];
   let n = 0;
 

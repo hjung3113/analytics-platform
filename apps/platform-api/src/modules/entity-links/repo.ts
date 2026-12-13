@@ -1,9 +1,12 @@
+import { stateLiteral } from '../../db/schema/check-values.js';
 import { sql, type SQL } from 'drizzle-orm';
 
 import type {
   EntityLinkEntityType,
   EntityLinkRelationType,
+  EntityLinkStatus,
   EntityLinkStatusCounts,
+  EntityLinkVisibility,
 } from '@ap/feature-shared';
 
 import type { Db } from '../../db/client.js';
@@ -29,8 +32,8 @@ export interface EntityLinkRow {
   target_type: EntityLinkEntityType;
   target_id: string;
   relation_type: EntityLinkRelationType;
-  visibility: 'internal_only' | 'summary_visible' | 'visible_to_reporter' | 'admin_only';
-  status: 'active' | 'stale' | 'detached' | 'revoked';
+  visibility: EntityLinkVisibility;
+  status: EntityLinkStatus;
   /** NULL only for the registered no-Managed-System tuples (ADR-0123). */
   managed_system_id: string | null;
   created_by: string;
@@ -67,7 +70,7 @@ export async function selectEligibleVocLinksForReleasedTask(
       AND link.target_type = 'task'
       AND link.target_id = ${input.taskId}
       AND link.relation_type = 'evidence_of'
-      AND link.status = 'active'
+      AND link.status = ${stateLiteral<EntityLinkStatus>('active')}
     ORDER BY link.created_at ASC, link.id ASC
   `);
   return result.rows.map((row) => ({
@@ -76,7 +79,9 @@ export async function selectEligibleVocLinksForReleasedTask(
   }));
 }
 
-function mapEntityLinkRow(row: Record<string, unknown>): EntityLinkRow {
+type StoredEntityLinkStates = Pick<EntityLinkRow, 'status' | 'visibility'> & Record<string, unknown>;
+
+function mapEntityLinkRow(row: StoredEntityLinkStates): EntityLinkRow {
   return {
     id: row.id as string,
     workspace_id: row.workspace_id as string,
@@ -85,8 +90,8 @@ function mapEntityLinkRow(row: Record<string, unknown>): EntityLinkRow {
     target_type: row.target_type as EntityLinkEntityType,
     target_id: row.target_id as string,
     relation_type: row.relation_type as EntityLinkRelationType,
-    visibility: row.visibility as EntityLinkRow['visibility'],
-    status: row.status as EntityLinkRow['status'],
+    visibility: row.visibility,
+    status: row.status,
     managed_system_id: (row.managed_system_id as string | null) ?? null,
     created_by: row.created_by as string,
     created_at:
@@ -141,7 +146,7 @@ export async function insertActiveEntityLink(
     /** NULL only for the registered no-Managed-System tuples (ADR-0123); the DB check refuses any other mix. */
     managedSystemId: string | null;
     createdBy: string;
-    visibility: 'internal_only' | 'summary_visible';
+    visibility: Extract<EntityLinkVisibility, 'internal_only' | 'summary_visible'>;
     /**
      * Capability for the sole non-public creation path allowed to persist a
      * reporter summary token. This is intentionally not inferred from tuple
@@ -176,14 +181,14 @@ export async function insertActiveEntityLink(
   const existing = await selectActiveEntityLink(tx, input);
   if (existing) return { row: existing, inserted: false };
 
-  const inserted = await (tx as Db).execute<Record<string, unknown>>(sql`
+  const inserted = await (tx as Db).execute<StoredEntityLinkStates>(sql`
     INSERT INTO core.entity_links_app (
       workspace_id, source_type, source_id, target_type, target_id,
       relation_type, visibility, status, managed_system_id, created_by
     )
     VALUES (
       ${input.workspaceId}, ${input.sourceType}, ${input.sourceId}, ${input.targetType}, ${input.targetId},
-      ${input.relationType}, ${input.visibility}, 'active', ${input.managedSystemId}, ${input.createdBy}
+      ${input.relationType}, ${input.visibility satisfies EntityLinkVisibility}, ${stateLiteral<EntityLinkStatus>('active')}, ${input.managedSystemId}, ${input.createdBy}
     )
     RETURNING
       id, workspace_id, source_type, source_id, target_type, target_id,
@@ -207,7 +212,7 @@ export async function selectActiveEntityLink(
     relationType: EntityLinkRelationType;
   },
 ): Promise<EntityLinkRow | null> {
-  const result = await (db as Db).execute<Record<string, unknown>>(sql`
+  const result = await (db as Db).execute<StoredEntityLinkStates>(sql`
     SELECT
       id, workspace_id, source_type, source_id, target_type, target_id,
       relation_type, visibility, status, managed_system_id, created_by,
@@ -219,7 +224,7 @@ export async function selectActiveEntityLink(
       AND target_type = ${input.targetType}
       AND target_id = ${input.targetId}
       AND relation_type = ${input.relationType}
-      AND status = 'active'
+      AND status = ${stateLiteral<EntityLinkStatus>('active')}
     LIMIT 1
   `);
   const row = result.rows[0];
@@ -252,14 +257,14 @@ export async function selectActiveLinksForEndpoint(
   },
 ): Promise<EntityLinkRow[]> {
   const sidePredicate = endpointSidePredicate(input);
-  const result = await (db as Db).execute<Record<string, unknown>>(sql`
+  const result = await (db as Db).execute<StoredEntityLinkStates>(sql`
     SELECT
       id, workspace_id, source_type, source_id, target_type, target_id,
       relation_type, visibility, status, managed_system_id, created_by,
       created_at, updated_at, detached_by, detach_reason, detached_at
     FROM core.entity_links_app
     WHERE workspace_id = ${input.workspaceId}
-      AND status = 'active'
+      AND status = ${stateLiteral<EntityLinkStatus>('active')}
       AND ${sidePredicate}
     ORDER BY created_at DESC, id DESC
   `);
@@ -284,7 +289,7 @@ export async function selectActiveLinksForEndpointPage(
 }> {
   const predicates = [
     sql`workspace_id = ${input.workspaceId}`,
-    sql`status = 'active'`,
+    sql`status = ${stateLiteral<EntityLinkStatus>('active')}`,
     endpointSidePredicate(input),
   ];
   if (input.cursor !== undefined) {
@@ -292,7 +297,7 @@ export async function selectActiveLinksForEndpointPage(
       ${input.cursor.createdAt}::timestamptz, ${input.cursor.id}::uuid
     )`);
   }
-  const result = await (db as Db).execute<Record<string, unknown>>(sql`
+  const result = await (db as Db).execute<StoredEntityLinkStates>(sql`
     SELECT
       id, workspace_id, source_type, source_id, target_type, target_id,
       relation_type, visibility, status, managed_system_id, created_by,
@@ -327,14 +332,14 @@ export async function selectActiveLinksForEndpoints(
   },
 ): Promise<EntityLinkRow[]> {
   if (input.endpointIds.length === 0) return [];
-  const result = await (db as Db).execute<Record<string, unknown>>(sql`
+  const result = await (db as Db).execute<StoredEntityLinkStates>(sql`
     SELECT
       id, workspace_id, source_type, source_id, target_type, target_id,
       relation_type, visibility, status, managed_system_id, created_by,
       created_at, updated_at, detached_by, detach_reason, detached_at
     FROM core.entity_links_app
     WHERE workspace_id = ${input.workspaceId}
-      AND status = 'active'
+      AND status = ${stateLiteral<EntityLinkStatus>('active')}
       AND target_type = ${input.endpointType}
       AND target_id = ANY(${sqlUuidArray(input.endpointIds)})
     ORDER BY created_at DESC, id DESC
@@ -360,7 +365,7 @@ export async function selectLinksByWorkspace(
 }> {
   const { summary: statusCountPredicates, page: predicates } = inventoryPredicates(input);
 
-  const pageQuery = (db as Db).execute<Record<string, unknown>>(sql`
+  const pageQuery = (db as Db).execute<StoredEntityLinkStates>(sql`
     SELECT
       id, workspace_id, source_type, source_id, target_type, target_id,
       relation_type, visibility, status, managed_system_id, created_by,
@@ -375,10 +380,10 @@ export async function selectLinksByWorkspace(
     input.cursor === undefined && input.statuses === undefined
       ? (db as Db).execute<Record<string, unknown>>(sql`
           SELECT
-            COUNT(*) FILTER (WHERE status = 'active') AS active,
-            COUNT(*) FILTER (WHERE status = 'stale') AS stale,
-            COUNT(*) FILTER (WHERE status = 'detached') AS detached,
-            COUNT(*) FILTER (WHERE status = 'revoked') AS revoked
+            COUNT(*) FILTER (WHERE status = ${stateLiteral<EntityLinkStatus>('active')}) AS active,
+            COUNT(*) FILTER (WHERE status = ${stateLiteral<EntityLinkStatus>('stale')}) AS stale,
+            COUNT(*) FILTER (WHERE status = ${stateLiteral<EntityLinkStatus>('detached')}) AS detached,
+            COUNT(*) FILTER (WHERE status = ${stateLiteral<EntityLinkStatus>('revoked')}) AS revoked
           FROM core.entity_links_app
           WHERE ${sql.join(statusCountPredicates, sql` AND `)}
         `)
@@ -445,7 +450,7 @@ function inventoryPredicates(input: InventoryPredicateInput): { summary: SQL[]; 
   );
   const page = [...summary];
   if (input.statuses !== undefined && input.statuses.length > 0) {
-    page.push(sql`status::text = ANY(${sqlTextArray(input.statuses)})`);
+    page.push(sql`status::text = ANY(${sqlTextArray(input.statuses satisfies EntityLinkStatus[])})`);
   }
   if (input.cursor !== undefined) {
     page.push(sql`(created_at, id) < (
@@ -475,7 +480,7 @@ export async function selectLinkScanBatch(
   exhausted: boolean;
 }> {
   const { page: predicates } = inventoryPredicates(input);
-  const result = await (db as Db).execute<Record<string, unknown>>(sql`
+  const result = await (db as Db).execute<StoredEntityLinkStates>(sql`
     SELECT
       id, workspace_id, source_type, source_id, target_type, target_id,
       relation_type, visibility, status, managed_system_id, created_by,
@@ -499,7 +504,7 @@ export async function selectEntityLinkById(
   db: Db | Tx,
   input: { workspaceId: string; linkId: string },
 ): Promise<EntityLinkRow | null> {
-  const result = await (db as Db).execute<Record<string, unknown>>(sql`
+  const result = await (db as Db).execute<StoredEntityLinkStates>(sql`
     SELECT
       id, workspace_id, source_type, source_id, target_type, target_id,
       relation_type, visibility, status, managed_system_id, created_by,
@@ -522,17 +527,17 @@ export async function detachEntityLink(
     reason: string;
   },
 ): Promise<EntityLinkRow | null> {
-  const updated = await (tx as Db).execute<Record<string, unknown>>(sql`
+  const updated = await (tx as Db).execute<StoredEntityLinkStates>(sql`
     UPDATE core.entity_links_app
     SET
-      status = 'detached',
+      status = ${stateLiteral<EntityLinkStatus>('detached')},
       detached_by = ${input.actorId},
       detach_reason = ${input.reason},
       detached_at = now(),
       updated_at = now()
     WHERE workspace_id = ${input.workspaceId}
       AND id = ${input.linkId}
-      AND status = 'active'
+      AND status = ${stateLiteral<EntityLinkStatus>('active')}
     RETURNING
       id, workspace_id, source_type, source_id, target_type, target_id,
       relation_type, visibility, status, managed_system_id, created_by,
@@ -548,7 +553,7 @@ export async function selectVocFollowUpRoots(
   workspaceId: string,
   vocId: string,
 ): Promise<EntityLinkRow[]> {
-  const result = await db.execute<Record<string, unknown>>(sql`
+  const result = await db.execute<StoredEntityLinkStates>(sql`
     ${vocFollowUpRootsSql(workspaceId, vocId)} ORDER BY el.created_at, el.id
   `);
   return result.rows.map(mapEntityLinkRow);

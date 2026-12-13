@@ -103,7 +103,7 @@ describe('applyAdminModuleBypass', () => {
     expect(applyAdminModuleBypass('admin', capability, explicitDeny)).toBe(explicitDeny);
   });
 
-  it.each(['developer', 'user'])('%s role is never bypassed', (roleLevel) => {
+  it.each(['developer', 'user'] as const)('%s role is never bypassed', (roleLevel) => {
     for (const capability of CAPABILITIES) {
       expect(applyAdminModuleBypass(roleLevel, capability, noGrant)).toBe(noGrant);
     }

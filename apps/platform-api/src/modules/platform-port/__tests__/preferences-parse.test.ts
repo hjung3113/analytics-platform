@@ -13,7 +13,7 @@ const untouched = new Proxy(
   },
 ) as Db;
 const service = createPlatformPreferencesService({ db: untouched });
-const actor = { actor_id: 'a', workspace_id: 'w', role_level: 'user' };
+const actor = { actor_id: 'a', workspace_id: 'w', role_level: 'user' as const };
 
 const deep = (levels: number) => {
   let value: unknown = 1;

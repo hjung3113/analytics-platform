@@ -1,6 +1,7 @@
 import {
   type ManagedSystemDefaultDiagnostics,
   type ResponsibilityDefaultFailure,
+  RESPONSIBILITY_DEFAULT_ROLES,
   managedSystemDefaultDiagnosticsSchema,
   responsibilityDefaultFailureSchema,
 } from '@ap/feature-shared';
@@ -56,7 +57,7 @@ export async function readDefaultDiagnostics(
     .orderBy(asc(managedSystems.slug));
   const items: ManagedSystemDefaultDiagnostics['items'] = [];
   for (const system of systems) {
-    for (const kind of ['owner', 'reviewer'] as const) {
+    for (const kind of RESPONSIBILITY_DEFAULT_ROLES) {
       const category = await responsibilityTargetFailure(
         tx,
         checkService,
@@ -92,7 +93,9 @@ export async function readDefaultDiagnostics(
         });
     }
   }
-  const failures = await tx.execute(sql`
+  const failures = await tx.execute<
+    Omit<ResponsibilityDefaultFailure, 'workspace_id'> & { count: number; last_failed_at: string }
+  >(sql`
     SELECT f.managed_system_id, f.workflow, f.responsibility, f.rule, f.category,
       count(*)::int AS count, max(f.created_at) AS last_failed_at
     FROM ${responsibilityDefaultFailures} f
@@ -110,7 +113,7 @@ export async function readDefaultDiagnostics(
       managedSystemDefaultDiagnosticsSchema.shape.items.element.parse({
         ...row,
         origin: 'creation_failure',
-        last_failed_at: new Date(row.last_failed_at as string).toISOString(),
+        last_failed_at: new Date(row.last_failed_at).toISOString(),
       }),
     );
   }

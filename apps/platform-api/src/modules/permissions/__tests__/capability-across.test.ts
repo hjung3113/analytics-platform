@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { CapabilityName } from '@ap/feature-shared';
+import type { CapabilityName, RoleLevel } from '@ap/feature-shared';
 import type { Db } from '../../../db/client.js';
 import { permissionDenies } from '../../../db/schema/permission.js';
 import { createCapabilityRegistry, createCheckService, checkCapabilityAcross, memoizeCapabilityChecks, type DenyAndGrantRows, type Decision } from '../check-service.js';
@@ -12,14 +12,14 @@ const capabilities = createCapabilityRegistry([{ id: 'ext.test.view', roleLevels
 
 type Case = Partial<DenyAndGrantRows> & {
   label: string;
-  role?: string;
+  role?: RoleLevel;
   capability?: CapabilityName;
   expected: string[];
 };
 
 describe('point decisions across Managed Systems', () => {
   it('shares first decisions and one permission pair between batches and points in both orders', async () => {
-    const actor = { actor_id: 'actor', workspace_id, role_level: 'developer' };
+    const actor = { actor_id: 'actor', workspace_id, role_level: 'developer' as const };
     const denyRows: DenyAndGrantRows['denyRows'] = [];
     const reads: unknown[] = [];
     const handle = (statements: unknown[]) => ({

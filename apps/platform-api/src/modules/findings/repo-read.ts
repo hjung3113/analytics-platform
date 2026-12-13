@@ -1,3 +1,4 @@
+import type { EntityLinkStatus } from '@ap/feature-shared/enums';
 import type {
   EvidenceHighlightImportance,
   EvidenceHighlightSentiment,
@@ -228,7 +229,7 @@ export async function findCreatedFindingSourceLink(
       AND target_type = 'finding'
       AND target_id = ${input.findingId}
       AND relation_type = 'created_finding'
-      AND status = 'active'
+      AND status = ${stateLiteral<EntityLinkStatus>('active')}
     ORDER BY created_at DESC, id DESC
     LIMIT 1
   `);

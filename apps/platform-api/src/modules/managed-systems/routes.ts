@@ -1,6 +1,7 @@
 // Managed Systems routes (Slice 2 #10). Thin controllers per AGENTS.md:65-66
 // — every domain transaction happens inside managed-system-service.
 
+import { VOC_CREATE_MODES } from '@ap/feature-shared/enums';
 import type { FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
 
@@ -34,7 +35,7 @@ const updateBodySchema = z.object({
   default_owner_team_id: z.string().uuid().nullable().optional(),
   default_reviewer_actor_id: z.string().uuid().nullable().optional(),
   default_reviewer_team_id: z.string().uuid().nullable().optional(),
-  voc_create_mode: z.enum(['open', 'restricted']).optional(),
+  voc_create_mode: z.enum(VOC_CREATE_MODES).optional(),
 });
 
 const listQuerySchema = z.object({

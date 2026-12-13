@@ -1,7 +1,7 @@
 import { managedScope, validateSiteScope, type GrantScope } from './site-scope-policy.js';
 import type { ScopeCatalog } from './scope-catalog.js';
 // Permission owns the write policy; source object fields are provenance only.
-import { type CapabilityName, type PermissionScopeCandidate, isCapability, isNotForUserRole, managedSystemScopeOf, roleLevelMayHold } from '@ap/feature-shared';
+import { type CapabilityName, type PermissionScopeCandidate, type RoleLevel, isCapability, isNotForUserRole, managedSystemScopeOf, roleLevelMayHold } from '@ap/feature-shared';
 import { type CapabilityRegistry, PLATFORM_CAPABILITY_REGISTRY, UnknownCapabilityError } from './capability-registry.js';
 import type { Tx } from '../../db/tx.js';
 import { HttpError } from '../../lib/errors.js';
@@ -55,7 +55,7 @@ export async function validateSupportedScope(
     approval?: boolean;
     field?: string;
     /** Role Level of the actor who would hold the capability. */
-    recipientRole?: string | undefined;
+    recipientRole?: RoleLevel | undefined;
     capabilityField?: string;
     /** This server's registry (ADR-0157); defaults to the platform capabilities. */
     capabilities?: CapabilityRegistry | undefined;

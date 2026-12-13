@@ -1,19 +1,19 @@
 import { z } from 'zod';
+import {
+  RESPONSIBILITY_DEFAULT_FAILURE_CATEGORIES,
+  RESPONSIBILITY_DEFAULT_ROLES,
+  RESPONSIBILITY_DEFAULT_RULES,
+  RESPONSIBILITY_DEFAULT_WORKFLOWS,
+} from './enums/core.js';
 
 export const responsibilityDefaultFailureSchema = z
   .object({
     workspace_id: z.string().uuid(),
     managed_system_id: z.string().uuid(),
-    workflow: z.enum(['voc', 'finding', 'task_request', 'task']),
-    responsibility: z.enum(['owner', 'reviewer']),
-    rule: z.enum(['managed_system_owner', 'managed_system_reviewer', 'analytics_area_owner']),
-    category: z.enum([
-      'missing',
-      'invalid_pair',
-      'foreign_workspace',
-      'archived_team',
-      'ineligible_actor',
-    ]),
+    workflow: z.enum(RESPONSIBILITY_DEFAULT_WORKFLOWS),
+    responsibility: z.enum(RESPONSIBILITY_DEFAULT_ROLES),
+    rule: z.enum(RESPONSIBILITY_DEFAULT_RULES),
+    category: z.enum(RESPONSIBILITY_DEFAULT_FAILURE_CATEGORIES),
   })
   .strict();
 export type ResponsibilityDefaultFailure = z.infer<typeof responsibilityDefaultFailureSchema>;

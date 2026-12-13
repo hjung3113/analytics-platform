@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { performance } from 'node:perf_hooks';
 import {
+  type PermissionRequestStatus,
+  type PermissionSelfApproval,
   permissionRequestAdminDetailSchema,
   permissionRequestOwnerDetailSchema,
 } from '@ap/feature-shared';
@@ -471,7 +473,7 @@ describe.skipIf(!runIntegration)('selected Permission request reads (FO ADR-0066
       const { id } = await request({ owner: owner.id });
       await migrate.pool.query(
         'update permission.permission_requests set status = $2 where id = $1',
-        [id, status],
+        [id, status satisfies PermissionRequestStatus],
       );
       const ownerResponse = await get(`/permission-requests/${id}`, owner);
       expect(ownerResponse.statusCode).toBe(200);
@@ -780,7 +782,7 @@ describe.skipIf(!runIntegration)('selected Permission request reads (FO ADR-0066
       self_approval_required: false,
     });
     const self = await request({ owner: admin.id, capability: 'survey.export', scope: null });
-    const policy = await migrate.pool.query(
+    const policy = await migrate.pool.query<{ permission_self_approval: PermissionSelfApproval }>(
       'select permission_self_approval from core.workspace_settings where workspace_id = $1',
       [WORKSPACE_ID],
     );
@@ -802,7 +804,7 @@ describe.skipIf(!runIntegration)('selected Permission request reads (FO ADR-0066
       if (policy.rows[0])
         await migrate.pool.query(
           'update core.workspace_settings set permission_self_approval = $2 where workspace_id = $1',
-          [WORKSPACE_ID, policy.rows[0].permission_self_approval],
+          [WORKSPACE_ID, policy.rows[0].permission_self_approval satisfies PermissionSelfApproval],
         );
       else
         await migrate.pool.query('delete from core.workspace_settings where workspace_id = $1', [

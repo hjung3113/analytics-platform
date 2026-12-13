@@ -14,8 +14,9 @@ import { and, eq } from 'drizzle-orm';
 import { actors } from '../../db/schema/core.js';
 import type { Tx } from '../../db/tx.js';
 import { currentAuthContext } from '../../lib/auth-context.js';
-import type { CapabilityName } from '@ap/feature-shared';
+import type { CapabilityName, RoleLevel } from '@ap/feature-shared';
 import {
+  type ActorContext,
   type CapabilityScope,
   type CapabilitySnapshot,
   type CheckService,
@@ -51,11 +52,7 @@ export const FEATURES_ACCESS_CAPABILITIES = [
   'survey.manage',
 ] as const;
 
-export interface PlatformActor {
-  actor_id: string;
-  workspace_id: string;
-  role_level: string;
-}
+export type PlatformActor = ActorContext;
 
 /**
  * The actor as the database holds it now, read on `tx` (#3431): the request copied `role_level` from the session at its start,
@@ -154,7 +151,7 @@ interface CapabilityReader {
   decision(capability: CapabilityName): Promise<Decision> | Decision;
   scope(capability: CapabilityName): Promise<CapabilityScope>;
   /** Bypass against the registry the decisions came from (ADR-0157: a declared capability's meta lives only there). */
-  bypass(roleLevel: string, capability: CapabilityName, decision: Decision): Decision;
+  bypass(roleLevel: RoleLevel, capability: CapabilityName, decision: Decision): Decision;
 }
 
 async function judgeKernelRule(
@@ -212,7 +209,7 @@ export async function holdsMenuPermission(
 
 const bypassOf = (checkService: CheckService) => {
   const capabilities = capabilitiesOf(checkService);
-  return (roleLevel: string, capability: CapabilityName, decision: Decision) =>
+  return (roleLevel: RoleLevel, capability: CapabilityName, decision: Decision) =>
     applyAdminModuleBypass(roleLevel, capability, decision, capabilities);
 };
 

@@ -14,6 +14,7 @@ import type {
   DecidePermissionRequestBatchResult,
   PermissionGrantAdminItem,
   PermissionGrantBatchResult,
+  RoleLevel,
 } from '@ap/feature-shared';
 import type { FastifyInstance } from 'fastify';
 import { pino } from 'pino';
@@ -103,7 +104,7 @@ describe.skipIf(!runIntegration)('declared capabilities (ADR-0157)', () => {
   let checkA: CheckService;
   const upstreamCalls: string[] = [];
   const actorIds: string[] = [];
-  const people: Record<string, { id: string; cookie: string; role: string }> = {};
+  const people: Record<string, { id: string; cookie: string; role: RoleLevel }> = {};
 
   async function person(key: string, roleLevel: 'admin' | 'developer' | 'user') {
     const externalId = `${PREFIX}-${key}`;

@@ -4,7 +4,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { createDb, type DbHandle } from '../../../db/client.js';
 import { insertActorRow } from '../../../test-support/actor-fixtures.js';
 import { uid } from '../../../test-support/ids.js';
-import { createCheckService } from '../../permissions/check-service.js';
+import { type ActorContext, createCheckService } from '../../permissions/check-service.js';
 import { createShareSnapshotService } from '../service.js';
 
 const appUrl = process.env.DATABASE_URL ?? '';
@@ -18,7 +18,7 @@ describe.skipIf(!appUrl || !migrateUrl || !workspaceId)('share snapshot persiste
   let appDb: DbHandle;
   let migrateDb: DbHandle;
   let service: ReturnType<typeof createShareSnapshotService>;
-  let issuer: { actor_id: string; workspace_id: string; role_level: string };
+  let issuer: ActorContext;
   let clock = initialTime;
 
   beforeAll(async () => {

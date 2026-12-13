@@ -3,6 +3,7 @@
 // (added centrally by the audit writer, not declared per event).
 
 import { z } from 'zod';
+import { API_TOKEN_KINDS } from '../enums/core.js';
 
 export const API_TOKEN_AUDIT_EVENT_TYPES = [
   'api_token.issue',
@@ -16,7 +17,7 @@ const uuid = z.string().uuid();
 export const apiTokenIssueDetailSchema = z
   .object({
     token_id: uuid,
-    kind: z.enum(['personal', 'service']),
+    kind: z.enum(API_TOKEN_KINDS),
     prefix: z.string().min(1),
     scopes: z.array(z.string().min(1)),
     expires_at: z.string().nullable(),
@@ -28,7 +29,7 @@ export const apiTokenIssueDetailSchema = z
 export const apiTokenRevokeDetailSchema = z
   .object({
     token_id: uuid,
-    kind: z.enum(['personal', 'service']),
+    kind: z.enum(API_TOKEN_KINDS),
     prefix: z.string().min(1),
     scopes: z.array(z.string().min(1)).optional(),
   })

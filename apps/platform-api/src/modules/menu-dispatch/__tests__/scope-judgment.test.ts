@@ -10,7 +10,7 @@ import type { ScopeResolver } from '../scope-resolver.js';
 import { testAction, testEndpoint } from './test-declarations.js';
 
 const grants = [{ site: 'MEM', rooms: ['R1', 'R2'] }];
-const actor = { actor_id: ACTOR, workspace_id: WORKSPACE, role_level: 'admin' };
+const actor = { actor_id: ACTOR, workspace_id: WORKSPACE, role_level: 'admin' as const };
 const body = (scopeId: string | null = 'MEM', roomNames: string[] | null = ['R1']) => ({
   endpoint: 'test.rows', context: { scopeId, roomNames }, params: {},
 });

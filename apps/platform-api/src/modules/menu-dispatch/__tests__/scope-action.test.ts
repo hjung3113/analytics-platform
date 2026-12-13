@@ -8,7 +8,7 @@ import { testAction } from './test-declarations.js';
 vi.mock('../../core/idempotency/idempotency-service.js', () => ({
   createIdempotencyService: () => ({ lookup: async () => ({ kind: 'miss' }), record: async () => undefined }),
 }));
-const actor = { actor_id: 'a', workspace_id: 'w', role_level: 'admin' };
+const actor = { actor_id: 'a', workspace_id: 'w', role_level: 'admin' as const };
 const grants = [{ site: 'MEM', rooms: ['R1'] }];
 const body = (scopeId: string | null) => ({
   action: 'test.save', context: { scopeId }, input: {}, idempotencyKey: randomUUID(),

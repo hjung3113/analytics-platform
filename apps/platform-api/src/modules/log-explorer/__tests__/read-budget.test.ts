@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 
 import { currentAuthContext, runAsToken } from '../../../lib/auth-context.js';
 import { createAuditService } from '../../core/audit/audit-service.js';
-import type { EndpointResult, MenuEndpointDeclaration } from '../../menu-dispatch/types.js';
+import type { EndpointHandlerArgs, EndpointResult, MenuEndpointDeclaration } from '../../menu-dispatch/types.js';
 import { createSyntheticScenario, createSyntheticSourceReadPort, sampleSetOf, syntheticFixture, type SyntheticLine } from '../adapters/synthetic/index.js';
 import type { LogExplorerReadDeps } from '../deps.js';
 import type { SourceReadPort } from '../ports/source-read.js';
@@ -13,8 +13,8 @@ import { logExplorerReadEndpoints } from '../read-endpoints.js';
 import { createMemoryUsageStore } from '../testing/memory-usage-store.js';
 
 const WS = '00000000-0000-4000-8000-000000000001';
-const ACTOR = { actor_id: '00000000-0000-4000-8000-0000000000a1', workspace_id: WS, role_level: 'user' };
-const ADMIN = { actor_id: '00000000-0000-4000-8000-0000000000ad', workspace_id: WS, role_level: 'admin' };
+const ACTOR = { actor_id: '00000000-0000-4000-8000-0000000000a1', workspace_id: WS, role_level: 'user' as const };
+const ADMIN = { actor_id: '00000000-0000-4000-8000-0000000000ad', workspace_id: WS, role_level: 'admin' as const };
 const TOKEN = '00000000-0000-4000-8000-0000000000b1';
 const TOKEN2 = '00000000-0000-4000-8000-0000000000b2';
 
@@ -56,7 +56,7 @@ function world(over: { lines?: SyntheticLine[] } = {}) {
     usage,
   };
   const endpoints = new Map<string, MenuEndpointDeclaration>(logExplorerReadEndpoints(deps).map((d) => [d.spec.id, d]));
-  const call = (endpoint: string, params: Record<string, unknown>, actor = ACTOR): Promise<EndpointResult> =>
+  const call = (endpoint: string, params: Record<string, unknown>, actor: EndpointHandlerArgs['actor'] = ACTOR): Promise<EndpointResult> =>
     must(endpoints.get(`logExplorer.${endpoint}`)).handle({ actor, context: {}, params, correlationId: 'cid', scopes: [], sessionVersion: async () => 'sv' });
   const records = (extra: Record<string, unknown> = {}) => call('records', { sampleSet: synthetic.sampleSet, query: {}, limit: 10, ...extra });
   return { state, audits, usage, endpoints, call, records, asked: () => asked, sampleSet: synthetic.sampleSet };

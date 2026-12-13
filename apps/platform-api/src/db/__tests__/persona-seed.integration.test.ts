@@ -6,6 +6,7 @@
 
 import { randomUUID } from 'node:crypto';
 
+import type { RoleLevel } from '@ap/feature-shared/enums';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 import { createCheckService } from '../../modules/permissions/check-service.js';
@@ -255,7 +256,7 @@ describe.skipIf(!runIntegration)('persona seed layer', () => {
       actor_id: string;
       external_id: string;
       workspace_id: string;
-      role_level: string;
+      role_level: RoleLevel;
     }>(
       `select id as actor_id, external_id, workspace_id, role_level
          from core.actors
@@ -298,7 +299,7 @@ describe.skipIf(!runIntegration)('persona seed layer', () => {
       actor_id: string;
       external_id: string;
       workspace_id: string;
-      role_level: string;
+      role_level: RoleLevel;
     }>(
       `select id as actor_id, external_id, workspace_id, role_level
          from core.actors

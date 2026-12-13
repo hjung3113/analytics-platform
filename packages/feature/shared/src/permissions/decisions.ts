@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { PERMISSION_DECISION_STATUSES } from '../enums/permissions.js';
 import { PERMISSION_BATCH_MAX_ITEMS } from './admin.js';
 import { requestedPermissionScopeFields, grantedPermissionScopeFields } from './scope-kinds.js';
 
@@ -37,7 +38,7 @@ export const permissionDecisionResultSchema = z
   .object({
     id: z.string().uuid(),
     revision: z.number().int().positive(),
-    status: z.enum(['approved', 'rejected', 'needs_more_info']),
+    status: z.enum(PERMISSION_DECISION_STATUSES),
     updated_at: z.string().datetime(),
     ...requestedPermissionScopeFields,
     requested_managed_system_id: z.string().uuid().nullable().optional(),

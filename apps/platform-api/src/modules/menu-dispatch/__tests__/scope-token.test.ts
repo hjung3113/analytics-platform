@@ -15,7 +15,7 @@ vi.mock('../../core/idempotency/idempotency-service.js', () => ({
   createIdempotencyService: () => ({ lookup: async () => ({ kind: 'miss' }), record: async () => undefined }),
 }));
 
-const actor = { actor_id: 'synthetic-actor', workspace_id: 'synthetic-ws', role_level: 'admin' };
+const actor = { actor_id: 'synthetic-actor', workspace_id: 'synthetic-ws', role_level: 'admin' as const };
 const grants = [{ site: 'SITE-X', rooms: ['ROOM-1'] }];
 
 type Caller = (fn: () => Promise<unknown>) => Promise<unknown>;

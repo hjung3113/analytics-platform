@@ -5,7 +5,7 @@ import { dbOnClient } from '../../../db/client.js';
 import { createCheckService } from '../../permissions/check-service.js';
 import { createShareSnapshotService, unavailable } from '../service.js';
 
-const actor = { actor_id: 'actor', workspace_id: 'workspace', role_level: 'user' };
+const actor = { actor_id: 'actor', workspace_id: 'workspace', role_level: 'user' as const };
 const id = '0123456789abcdef';
 const menuId = 'report';
 const href = '/report?v=1';
