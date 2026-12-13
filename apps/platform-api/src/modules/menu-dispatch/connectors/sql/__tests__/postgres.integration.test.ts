@@ -20,6 +20,10 @@ const APP_URL = process.env.DATABASE_URL ?? '';
 const MIGRATE_URL = process.env.DATABASE_URL_MIGRATE ?? '';
 const WORKSPACE_ID = process.env.WORKSPACE_ID ?? '';
 const runIntegration = Boolean(APP_URL && MIGRATE_URL && WORKSPACE_ID);
+const UPSTREAM_TIMEOUT_MS = 10_000;
+// The router reserves 2 s, leaving at most 8 s for the target. Allow time for cancellation too.
+const SLOW_STATEMENT_SECONDS = 15;
+const SLOW_TEST_TIMEOUT_MS = 12_000;
 const applicationName = `syn-sql-${process.pid}`;
 const externalId = uid('syn-sql');
 const endpoint = (id: string, maxRows = 20) => ({ id: `syn.${id}`, menuId: 'syn', paramKeys: [], permission: 'syn:view', requiresScope: true, context: { roomNames: 'apply' }, limits: { maxRows }, kinds: ['collection'], mergeTimeDomain: false });
@@ -61,11 +65,11 @@ describe.skipIf(!runIntegration)('postgres connector through production setup an
         'syn.verify': { routes: sharedRoute, call: call(unfiltered), scopeCheck: check() },
         'syn.drop': { routes: sharedRoute, call: call(unfiltered), scopeCheck: check('drop-rows') },
         'syn.overflow': { routes: sharedRoute, call: call(filtered), scopeCheck: check() },
-        'syn.slow': { routes: sharedRoute, call: call(`SELECT *, pg_sleep(5) FROM ${table} WHERE site = :site AND room = ANY(:rooms::text[])`), scopeCheck: check() },
+        'syn.slow': { routes: sharedRoute, call: call(`SELECT *, pg_sleep(${SLOW_STATEMENT_SECONDS}) FROM ${table} WHERE site = :site AND room = ANY(:rooms::text[])`), scopeCheck: check() },
         'syn.write': { routes: sharedRoute, call: call(`SELECT * FROM ${writer}(:site, :rooms::text[])`), scopeCheck: check() },
       },
     }));
-    const config = { ...loadConfig(), MENU_DECLARATIONS_FILE: file, MENU_SCOPE_GRANT_SERVICE_URL: 'https://grants.test', MENU_UPSTREAM_TIMEOUT_MS: 2400 };
+    const config = { ...loadConfig(), MENU_DECLARATIONS_FILE: file, MENU_SCOPE_GRANT_SERVICE_URL: 'https://grants.test', MENU_UPSTREAM_TIMEOUT_MS: UPSTREAM_TIMEOUT_MS };
     const setup = await loadMenuDeclarationSetup(withMenuSnapshotFile(config), { checkService: createCheckService({ db: db.db }), fetch: (async () => new Response(JSON.stringify(grants))) as typeof fetch, log: (entry) => logs.push(entry) });
     if (!setup) throw new Error('missing setup');
     app = await buildServer({ config, dbHandle: db, menuDispatch: setup.menuDispatch, ...(setup.scopeResolver ? { scopeResolver: setup.scopeResolver } : {}) }); await app.ready();
@@ -116,7 +120,7 @@ describe.skipIf(!runIntegration)('postgres connector through production setup an
   });
   it('statement judgment timeout is a 200 timeout envelope', async () => {
     const hit = await query('slow'); expect(hit.statusCode).toBe(200); expect(hit.json()).toMatchObject({ outcome: 'timeout', data: null });
-  });
+  }, SLOW_TEST_TIMEOUT_MS);
   it('SELECT-only table grant refuses the writing statement and rows remain', async () => {
     const table = sources[0]?.table;
     if (!table) throw new Error('missing synthetic table');
@@ -124,7 +128,10 @@ describe.skipIf(!runIntegration)('postgres connector through production setup an
     const before = await migrate.pool.query(`SELECT * FROM ${table} ORDER BY seq`);
     expect((await db.pool.query('SELECT has_table_privilege(current_user, $1, $2) AS allowed', [table, 'DELETE'])).rows).toEqual([{ allowed: false }]);
     await expect(db.pool.query(`SELECT * FROM ${writer}($1, $2)`, ['SITE-A', ['RA1']])).rejects.toMatchObject({ code: '42501' });
-    const hit = await query('write'); expect(hit.statusCode).toBe(502);
+    const hit = await query('write');
+    expect({ status: hit.statusCode, body: hit.json() }, `HTTP ${hit.statusCode} ${hit.body}`).toMatchObject({
+      status: 502, body: { code: 'upstream.unavailable' },
+    });
     expect((await migrate.pool.query(`SELECT * FROM ${table} ORDER BY seq`)).rows).toEqual(before.rows);
   });
   it('READ ONLY refuses the same writing statement even with DELETE granted and rows remain', async () => {
@@ -143,7 +150,10 @@ describe.skipIf(!runIntegration)('postgres connector through production setup an
         await client.query('BEGIN');
         expect((await client.query(`SELECT * FROM ${writer}($1, $2)`, ['SITE-A', ['RA1']])).rows).toHaveLength(3);
       } finally { await client.query('ROLLBACK'); client.release(); }
-      const hit = await query('write'); expect(hit.statusCode).toBe(502);
+      const hit = await query('write');
+      expect({ status: hit.statusCode, body: hit.json() }, `HTTP ${hit.statusCode} ${hit.body}`).toMatchObject({
+        status: 502, body: { code: 'upstream.unavailable' },
+      });
       expect((await migrate.pool.query(`SELECT * FROM ${table} ORDER BY seq`)).rows).toEqual(before.rows);
     } finally { await migrate.pool.query(`REVOKE DELETE ON ${table} FROM ${reader}`); }
   });

@@ -59,7 +59,7 @@ describe.skipIf(!APP_URL || !MIGRATE_URL || !WORKSPACE_ID)('HTTP mapped connecto
       targets: Object.fromEntries(['t1', 't2'].map((id) => [id, { kind: 'http', baseUrl, headers: { 'x-syn-secret': { file: secret } } }])),
       endpointOwners: { 'syn.shared': { routes: [{ sites: ['S1', 'S2'], targets: ['t1'] }], call, scopeCheck }, 'syn.split': { routes: [{ sites: ['S3'], rooms: ['R1'], targets: ['t1'] }, { sites: ['S3'], rooms: ['R2'], targets: ['t2'] }], call, scopeCheck } },
     }));
-    const config = { ...loadConfig(), MENU_DECLARATIONS_FILE: file, MENU_SCOPE_GRANT_SERVICE_URL: 'https://grants.test', MENU_UPSTREAM_TIMEOUT_MS: 3000 };
+    const config = { ...loadConfig(), MENU_DECLARATIONS_FILE: file, MENU_SCOPE_GRANT_SERVICE_URL: 'https://grants.test', MENU_UPSTREAM_TIMEOUT_MS: 5000 };
     const setup = await loadMenuDeclarationSetup(withMenuSnapshotFile(config), { checkService: createCheckService({ db: db.db }), fetch: (async () => new Response(JSON.stringify([{ site: 'S1', rooms: ['R1'] }, { site: 'S2', rooms: ['R2'] }, { site: 'S3', rooms: ['R1', 'R2'] } ]))) as typeof fetch, log: (entry) => logs.push(entry) });
     if (!setup) throw new Error('setup missing');
     app = await buildServer({ config, dbHandle: db, menuDispatch: setup.menuDispatch, ...(setup.scopeResolver ? { scopeResolver: setup.scopeResolver } : {}) }); await app.ready();
