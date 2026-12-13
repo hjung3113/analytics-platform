@@ -600,4 +600,33 @@ describe('models projectActivity sorting (#4133)', () => {
       expect(res.rows.map(r => r.id), JSON.stringify(sorting)).toEqual([smaller.modelId, larger.modelId]);
     }
   });
+
+  it('N2: validates softwareId before mutating owner or targetDate on projectUpdate', () => {
+    const target = stageLifecycleFixture();
+    const beforeDetail = read('projectDetail', { projectId: target.projectId }) as {
+      version: string;
+      owner: { id: string };
+      targetDate: string | null;
+      softwareId: string | null;
+    };
+    const beforeEvents = read('projectEvents', { projectId: target.projectId, page: 0, pageSize: 50 }) as { total: number };
+    const nextOwner = beforeDetail.owner.id === 'u-kangminseo' ? 'admin' : 'u-kangminseo';
+
+    expect(() => write('projectUpdate', {
+      id: target.projectId,
+      ownerActorId: nextOwner,
+      targetDate: '2099-01-01',
+      softwareId: fixtureId(999999),
+    })).toThrow(expect.objectContaining({
+      fieldErrors: [{ path: ['softwareId'], code: 'not_found' }],
+    }));
+
+    const afterDetail = read('projectDetail', { projectId: target.projectId }) as typeof beforeDetail;
+    const afterEvents = read('projectEvents', { projectId: target.projectId, page: 0, pageSize: 50 }) as { total: number };
+    expect(afterDetail.owner.id).toBe(beforeDetail.owner.id);
+    expect(afterDetail.targetDate).toBe(beforeDetail.targetDate);
+    expect(afterDetail.softwareId).toBe(beforeDetail.softwareId);
+    expect(afterDetail.version).toBe(beforeDetail.version);
+    expect(afterEvents.total).toBe(beforeEvents.total);
+  });
 });

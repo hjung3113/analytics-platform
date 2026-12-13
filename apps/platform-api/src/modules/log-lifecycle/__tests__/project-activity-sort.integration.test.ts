@@ -1259,7 +1259,7 @@ describe.skipIf(!runIntegration)('logLifecycle.models projectActivity sorting (#
         expect(mP1.rows.map((r) => r.code), `${label} mock page1`).toEqual(sP1.rows.map((r) => r.code));
       }
 
-      // Compare combined sort & explicit code sort parity across hosts (including equal normalized codes settled by id asc).
+      // Compare explicit code asc sort parity across hosts.
       const sCode = (await queryModels(queryFor(sIds, 0, 10, [{ id: 'code', desc: false }]), admin)).data;
       const mCode = mockRead(queryFor(mIds, 0, 10, [{ id: 'code', desc: false }]), 'admin');
       expect(mCode.total).toBe(sCode.total);

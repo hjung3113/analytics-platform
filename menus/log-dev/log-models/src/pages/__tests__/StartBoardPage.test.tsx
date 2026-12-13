@@ -1116,3 +1116,146 @@ it('refreshes the in-progress projects preview when a VF decision succeeds in th
   expect(rows[1]).toHaveTextContent('프로젝트 5');
   expect(projectTable().queryByText('프로젝트 4')).toBeNull();
 });
+
+it('keeps the project count badge and visible busy rows without flashing on a held refetch after a save', async () => {
+  const projects = [1, 2, 3, 4, 5].map(index => ({
+    ...model,
+    id: `aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa${index}`,
+    code: `ACT-${index}`,
+    name: `프로젝트 ${index}`,
+    project: {
+      projectId: `bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb${index}`,
+      stage: 'alpha',
+      latestRound: { id: `cccccccc-cccc-4ccc-8ccc-ccccccccccc${index}`, seq: index, status: 'open' },
+    },
+  }));
+  const fifth = projects[4]!;
+  const fifthQueueRow = {
+    ...queueRow,
+    itemId: 'VF-500',
+    projectId: fifth.project.projectId,
+    roundId: fifth.project.latestRound.id,
+    modelCode: fifth.code,
+  };
+  let saved = false;
+  let modelsReadCount = 0;
+  const firstRead = pendingRead();
+  const heldRefetch = pendingRead();
+  const action = vi.fn(async (): Promise<ActionResponse<unknown>> => {
+    saved = true;
+    return {
+      ...writeEnvelope,
+      outcome: 'ok',
+      version: null,
+      fieldErrors: [],
+      data: {
+        decisionId: '11111111-1111-4111-8111-111111111111',
+        requestId: fifthQueueRow.requestId,
+        itemId: fifthQueueRow.itemId,
+        verdictRevision: 'rev-1',
+        decisionDigest: 'd'.repeat(64),
+        decisionVersion: 1,
+        recordedAt: '2026-12-14T00:00:00.000Z',
+      },
+    };
+  });
+  mount({
+    lang: 'en',
+    drawer: action,
+    respond: request => {
+      if (request.endpoint === 'logLifecycle.vfMyQueue') {
+        return saved ? answer({ rows: [], total: 0 }) : answer({ rows: [fifthQueueRow], total: 1 });
+      }
+      if (request.endpoint === 'logLifecycle.vfReviewItems') {
+        const item = boardItem(fifthQueueRow);
+        return answer(boardReview(saved
+          ? { ...item, pending: false, waitingReason: null, currentDecision: earlier, decisionVersion: 1, reason: DRAFT_REASON, decisions: [earlier] }
+          : item));
+      }
+      modelsReadCount += 1;
+      return modelsReadCount === 1 ? firstRead.promise : heldRefetch.promise;
+    },
+  });
+
+  const projectRegion = listRegion('Development projects in progress');
+  expectLoading(projectRegion);
+  expect(projectRegion.queryByRole('status')).toBeNull();
+
+  await act(async () => firstRead.resolve(answer({ rows: projects.slice(0, 4), total: 5 })));
+  await projectRegion.findByText('프로젝트 1');
+  expect(projectRegion.getByRole('status')).toHaveTextContent('4 of 5');
+  expect(projectRegion.getByRole('table')).toHaveAttribute('aria-busy', 'false');
+
+  const dialog = await openItem(fifthQueueRow.itemId);
+  enterReason(dialog);
+  fireEvent.click(dialog.getByRole('button', { name: 'Record decision' }));
+  await waitFor(() => expect(modelsReadCount).toBe(2));
+
+  expect(projectRegion.getByRole('status')).toHaveTextContent('4 of 5');
+  expect(projectRegion.getByText('프로젝트 1')).toBeVisible();
+  expect(projectRegion.getByRole('table')).toHaveAttribute('aria-busy', 'true');
+
+  await act(async () => heldRefetch.resolve(answer({ rows: [fifth, projects[0]!, projects[1]!, projects[2]!], total: 5 })));
+  await waitFor(() => expect(projectRegion.getByText('프로젝트 5')).toBeVisible());
+  expect(projectRegion.getByRole('table')).toHaveAttribute('aria-busy', 'false');
+  expect(projectRegion.getByRole('status')).toHaveTextContent('4 of 5');
+});
+
+it('keeps the empty project preview and count badge without flashing a skeleton on a held refetch after a save', async () => {
+  let saved = false;
+  let modelsReadCount = 0;
+  const heldRefetch = pendingRead();
+  const action = vi.fn(async (): Promise<ActionResponse<unknown>> => {
+    saved = true;
+    return {
+      ...writeEnvelope,
+      outcome: 'ok',
+      version: null,
+      fieldErrors: [],
+      data: {
+        decisionId: '11111111-1111-4111-8111-111111111111',
+        requestId: queueRow.requestId,
+        itemId: queueRow.itemId,
+        verdictRevision: 'rev-1',
+        decisionDigest: 'd'.repeat(64),
+        decisionVersion: 1,
+        recordedAt: '2026-12-14T00:00:00.000Z',
+      },
+    };
+  });
+  mount({
+    lang: 'en',
+    drawer: action,
+    respond: request => {
+      if (request.endpoint === 'logLifecycle.vfMyQueue') {
+        return answer({ rows: [queueRow], total: 1 });
+      }
+      if (request.endpoint === 'logLifecycle.vfReviewItems') {
+        const item = boardItem(queueRow);
+        return answer(boardReview(saved
+          ? { ...item, pending: false, waitingReason: null, currentDecision: earlier, decisionVersion: 1, reason: DRAFT_REASON, decisions: [earlier] }
+          : item));
+      }
+      modelsReadCount += 1;
+      return modelsReadCount === 1 ? answer({ rows: [], total: 0 }) : heldRefetch.promise;
+    },
+  });
+
+  const projectRegion = listRegion('Development projects in progress');
+  await projectRegion.findByText('There are no in-progress projects.');
+  expect(projectRegion.getByRole('status')).toHaveTextContent('Total: 0');
+  expect(projectRegion.queryByRole('table')).toBeNull();
+
+  const dialog = await openItem(queueRow.itemId);
+  enterReason(dialog);
+  fireEvent.click(dialog.getByRole('button', { name: 'Record decision' }));
+  await waitFor(() => expect(modelsReadCount).toBe(2));
+
+  expect(projectRegion.getByText('There are no in-progress projects.')).toBeVisible();
+  expect(projectRegion.getByRole('status')).toHaveTextContent('Total: 0');
+  expect(projectRegion.queryByRole('table')).toBeNull();
+
+  await act(async () => heldRefetch.resolve(answer({ rows: [], total: 0 })));
+  expect(projectRegion.getByText('There are no in-progress projects.')).toBeVisible();
+  expect(projectRegion.getByRole('status')).toHaveTextContent('Total: 0');
+});

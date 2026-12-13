@@ -448,6 +448,10 @@ export const logModelsActionsMock: readonly AnyMockAction[] = Object.entries(act
     }
     const p = findProject(input.id); if (!p) throw new MockActionInvalid([field('id', 'not_found')]);
     if (name === 'projectUpdate') {
+      const inputSoftwareId = typeof input.softwareId === 'string' ? input.softwareId.toLowerCase() : (input.softwareId ?? null);
+      const currentSoftwareId = p.softwareId?.toLowerCase() ?? null;
+      const softwareChanging = 'softwareId' in input && inputSoftwareId !== currentSoftwareId;
+      const nextSoftwareId = softwareChanging ? validatedProjectSoftwareId(p.modelId, input.softwareId) : p.softwareId;
       const ownerBefore: Record<string, unknown> = {};
       const ownerAfter: Record<string, unknown> = {};
       const targetBefore: Record<string, unknown> = {};
@@ -466,10 +470,7 @@ export const logModelsActionsMock: readonly AnyMockAction[] = Object.entries(act
         targetAfter.targetDate = p.targetDate;
         targetChanged = true;
       }
-      const inputSoftwareId = typeof input.softwareId === 'string' ? input.softwareId.toLowerCase() : (input.softwareId ?? null);
-      const currentSoftwareId = p.softwareId?.toLowerCase() ?? null;
-      if ('softwareId' in input && inputSoftwareId !== currentSoftwareId) {
-        const nextSoftwareId = validatedProjectSoftwareId(p.modelId, input.softwareId);
+      if (softwareChanging) {
         targetBefore.softwareId = p.softwareId;
         p.softwareId = nextSoftwareId;
         targetAfter.softwareId = p.softwareId;

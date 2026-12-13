@@ -15,7 +15,7 @@ type ProjectModel = Model & { project: NonNullable<Model['project']> };
 type BoardRead<Row> =
   | { status: 'loading' }
   | { status: 'unavailable'; notice: ReactNode }
-  | { status: 'answered'; rows: readonly Row[]; total?: number; confirmedEmpty: boolean };
+  | { status: 'answered'; rows: readonly Row[]; total?: number; confirmedEmpty: boolean; refreshing?: boolean };
 
 export const models = endpointNamed('models') as EndpointSpec<ModelParams, ModelPage>;
 export const MODEL_PICKER_PAGE_SIZE = 10;
@@ -82,7 +82,7 @@ function PreviewTable<Row>({ id, title, read, columns, getRowId, controls, empty
     </div>
     {read.status === 'unavailable' ? read.notice : read.status === 'answered' && !read.rows.length ? empty
       : <PlatformDataTable title={title} ariaLabel={title} preferenceKey={id} compact hideTitle pageOwnedToolbar={PAGE_OWNED_TOOLBAR}
-          rows={read.status === 'answered' ? read.rows : []} rowsLoading={read.status === 'loading'}
+          rows={read.status === 'answered' ? read.rows : []} rowsLoading={read.status === 'loading' || !!read.refreshing}
           columns={columns} getRowId={getRowId} pageSize={PREVIEW_LIMIT} activeRowId={activeRowId ?? null} />}
   </section>;
 }
@@ -315,13 +315,14 @@ export function BoardLists({ canRegister, canCatalog, canCreate }: { canRegister
   const viewAll = (target: typeof moreProjects, read: BoardRead<unknown>) => target.allowed && <Button asChild size="toolbar" variant="link">
     <PlatformLink href={target.href}>{tx(read.status === 'answered' && read.total === undefined ? text.viewMore : text.viewAll)}</PlatformLink>
   </Button>;
-  const response = query.status === 'done' ? query.response : null;
+  const refreshing = query.status === 'refreshing';
+  const response = query.status === 'done' || refreshing ? query.response : null;
   let projects: BoardRead<ProjectModel> = { status: 'loading' };
   if (response?.outcome === 'ok' && response.data) {
     projects = { status: 'answered', rows: response.data.rows.filter(isActiveProject).slice(0, PREVIEW_LIMIT), total: response.data.total,
-      confirmedEmpty: confirmsEmpty(response, response.data.total) };
+      confirmedEmpty: confirmsEmpty(response, response.data.total), refreshing };
   } else if (response?.outcome === 'empty' && !hasReportedEmptyCause(response)) {
-    projects = { status: 'answered', rows: [], total: response.data?.total, confirmedEmpty: confirmsEmpty(response, response.data?.total) };
+    projects = { status: 'answered', rows: [], total: response.data?.total, confirmedEmpty: confirmsEmpty(response, response.data?.total), refreshing };
   } else if (response) {
     projects = {
       status: 'unavailable',
