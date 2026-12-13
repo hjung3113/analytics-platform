@@ -1,11 +1,14 @@
-import { lazy, Suspense, useState, type RefObject } from 'react';
+import { lazy, Suspense, useState, type ReactNode, type RefObject } from 'react';
+import type { VfBlock } from '@ap/feature-screens/operator-screens/log-lifecycle';
 
 export type VfItemSelection = { projectId: string; roundId: string; requestId: string; attemptId: string; itemId: string };
 export type VfItemViewProps = {
   selection: VfItemSelection | null;
   onClose: () => void;
   returnFocusRef: RefObject<HTMLElement | null>;
+  onPreviewWithdraw?: (target: VfItemSelection, reason: VfBlock) => void;
 };
+export type VfItemViewComponent = (props: VfItemViewProps) => ReactNode;
 
 const VfItemViewBody = lazy(() => import('./VfItemViewBody'));
 

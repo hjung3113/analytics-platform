@@ -54,11 +54,11 @@ export type FileAttachBatchDropZoneOptions = BatchOptions & {
   onBatchHandoff?: never;
 };
 export type FileAttachStagedBatch = {
-  /** Keep this ID across renders. Use a new object for each intentional inspection or retry. */
+  /** Keep this ID across renders for the same owner. Retire it on owner change and use a new object for a retry. */
   requestId: object;
   /** Unlinked receipts owned by the caller. The uploader snapshots them on admission. */
   receipts: readonly FileAttachBatchReceipt[];
-  /** The uploader has left the draft with the caller. A busy request can be tried again. */
+  /** The uploader has left the draft with the caller. Busy includes a host without an upload port. */
   onUnavailable?: (reason: 'busy' | 'invalid') => void;
 };
 
@@ -425,10 +425,10 @@ function FileUploadSession({
     if (claim.owner !== picker || claim.attempted) return;
     stagedClaims.set(requestId, claim);
 
-    // Start after effect setup and cleanup replay. Only the committed picker can admit work.
+    // Start after effect setup and cleanup replay. Only the current committed owner can admit work.
     let active = true;
     queueMicrotask(() => {
-      if (!active || !picker.current || !isCurrentGeneration()) return;
+      if (!active || !isCurrentGeneration()) return;
       claim.attempted = true;
       if (!canAccept() || scan.current) {
         onUnavailable?.('busy');
@@ -761,14 +761,6 @@ function FileUploadSession({
 
   const capacitySummary = [...new Set(retryable.map(row => row.reason))]
     .filter(reason => reason === 'busy' || reason === 'rate_limit').map(reason => m(FAILURE_MESSAGE[reason])).join(' ');
-  const waitSummary = waitStatus && <UploadBatchStatus successful={successful} waiting={pending} failed={failed}
-    archive={atomic && profile === 'log-archive'} reason={blocker} subscribe={waitStatus.onWaitingReasonChange}
-    hint={batchActive ? waitStatus.pendingBatchHint : undefined} pause={pause} capacitySummary={capacitySummary}
-    onCancel={batchActive && !handoffStatus ? cancelBatch : undefined} onRetryAll={canPick && retryable.length >= 2 ? () => {
-      (batchActive ? list.current : opener.current)?.focus();
-      submit(retryable);
-    } : undefined} />;
-
   if (handoffStatus) button = <>{button}<div ref={restorePanelFocus} tabIndex={-1} className="flex flex-wrap items-center gap-2">
     <p className="t-caption text-text-secondary">{held ? holdReason : m('fileAttachHandoffChecking')}</p>
     {held && <>
@@ -845,13 +837,23 @@ function FileUploadSession({
   const noticeAfterRows = atomic && dropZone?.noticePlacement === 'after-rows';
   const visibleNotice = notice && <p className="t-caption break-keep text-text-secondary">{notice}</p>;
   const warning = storageWarning && <p role={dropZone ? undefined : 'status'} className="t-caption break-keep text-text-secondary">{storageWarning}</p>;
-  return children({
-    button: waitSummary && !noticeAfterRows ? <>{button}{waitSummary}</> : button,
-    rows: (atomic && (visibleNotice || uploadRows || (noticeAfterRows && waitSummary))) || warning ? <div className="grid gap-1.5">
-      {!noticeAfterRows && visibleNotice}
-      {uploadRows}
-      {noticeAfterRows && <>{visibleNotice}{waitSummary}</>}
-      {warning}
-    </div> : uploadRows,
-  });
+  function renderSlots(announcement: ReactNode, waitSummary: ReactNode) {
+    return children({
+      button: announcement ? <>{button}{announcement}{!noticeAfterRows && waitSummary}</> : button,
+      rows: (atomic && (visibleNotice || uploadRows || (noticeAfterRows && waitSummary))) || warning ? <div className="grid gap-1.5">
+        {!noticeAfterRows && visibleNotice}
+        {uploadRows}
+        {noticeAfterRows && <>{visibleNotice}{waitSummary}</>}
+        {warning}
+      </div> : uploadRows,
+    });
+  }
+  if (!waitStatus) return renderSlots(null, null);
+  return <UploadBatchStatus successful={successful} waiting={pending} failed={failed}
+    archive={atomic && profile === 'log-archive'} reason={blocker} subscribe={waitStatus.onWaitingReasonChange}
+    hint={batchActive ? waitStatus.pendingBatchHint : undefined} pause={pause} capacitySummary={capacitySummary}
+    onCancel={batchActive && !handoffStatus ? cancelBatch : undefined} onRetryAll={canPick && retryable.length >= 2 ? () => {
+      (batchActive ? list.current : opener.current)?.focus();
+      submit(retryable);
+    } : undefined}>{renderSlots}</UploadBatchStatus>;
 }

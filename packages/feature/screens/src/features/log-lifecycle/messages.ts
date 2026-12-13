@@ -201,7 +201,6 @@ export const workspaceText = {
   noFiles: { ko: '올리기 전', en: 'Awaiting upload' },
   noReview: { ko: '검수 전', en: 'Awaiting review' },
   sent: { ko: '보냄', en: 'Sent' },
-  sentReceipt: { ko: '보낸 기록', en: 'Send record' },
   recordSendAgain: { ko: '보냄 다시 기록', en: 'Record resend' },
   recordSend: { ko: '보냄 기록', en: 'Record send' },
   noRound: { ko: '열린 차수가 없습니다.', en: 'No open round.' },
@@ -238,6 +237,7 @@ export const workspaceText = {
   start: { ko: '자동 검증 시작', en: 'Start automated validation' },
   restart: { ko: '다시 시작', en: 'Start again' },
   reviewPermission: { ko: '검수 항목을 결정할 권한이 없습니다.', en: 'You do not have permission to decide review items.' },
+  sendProjectCancelled: { ko: '취소된 개발 건은 보냄을 기록할 수 없습니다.', en: 'You cannot record a send for a cancelled project.' },
   projectClosed: { ko: '완료되거나 취소된 개발 건은 차수를 열 수 없습니다.', en: 'Completed or cancelled projects cannot open a Round.' },
   kickoff: { ko: '착수 시작', en: 'Start kickoff' },
   kickoffPending: { ko: '착수 중…', en: 'Starting kickoff…' },
@@ -257,10 +257,11 @@ export const workspaceText = {
 
 export const projectText = {
   manage: { ko: '개발 건 관리', en: 'Manage project' }, workspace: { ko: '작업 공간', en: 'Workspace' },
-  modelSummary: { ko: '모델 요약', en: 'Model summary' }, model: { ko: '모델', en: 'Model' },
+  model: { ko: '모델', en: 'Model' },
   materials: { ko: '자료', en: 'Materials' }, receivedLogs: { ko: '받은 로그', en: 'Received logs' },
   roundResults: { ko: '차수 상세', en: 'Round details' },
   roundAction: (seq: number, action: HostText): HostText => ({ ko: `${seq}차 ${action.ko}`, en: `Round ${seq} · ${action.en}` }),
+  sentReceipt: { ko: '보낸 기록', en: 'Send record' },
   roundSeq: (seq: number): HostText => ({ ko: `${seq}차`, en: `Round ${seq}` }),
   project: { ko: '개발 건', en: 'Development project' }, unknownModel: { ko: '모델 확인 불가', en: 'Model unavailable' },
   roundOpen: { ko: 'Round 열기', en: 'Open Round' }, projectUpdate: { ko: '개발 건 수정', en: 'Update project' }, cancel: { ko: '개발 건 취소', en: 'Cancel project' }, reopen: { ko: '개발 건 재개', en: 'Reopen project' }, profile: { ko: '모델·SW 프로파일', en: 'Model · SW profile' },

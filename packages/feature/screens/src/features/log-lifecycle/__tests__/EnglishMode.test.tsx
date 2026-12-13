@@ -312,7 +312,7 @@ describe('Scope B screens in English mode (#3722)', () => {
       </MenuQueryHost>,
     );
     expect(screen.getByRole('region', { name: 'Gate decision' })).toBeTruthy();
-    expect(screen.getByRole('region', { name: 'Server decision basis' })).toBeTruthy();
+    expect(screen.getByRole('region', { name: 'Round 3 · Server decision basis' })).toBeTruthy();
     expect(screen.getByRole('radio', { name: 'Exception' })).toBeTruthy();
     await user.click(screen.getByRole('radio', { name: 'Exception' }));
     await user.click(screen.getByRole('button', { name: 'Record Gate decision' }));

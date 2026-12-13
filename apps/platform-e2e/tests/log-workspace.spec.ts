@@ -47,8 +47,8 @@ test('development workspace records the recipient and refreshes the sent result'
   await expect(page).toHaveURL(/[?&]stage=send(?:&|$)/);
   await page.getByRole('textbox', { name: '받는 사람' }).fill('합성 E2E 검증팀');
   await page.getByRole('button', { name: '2차 보냄 기록', exact: true }).click();
-  const receipt = page.locator('dl').filter({ has: page.getByText('보낸 기록', { exact: true }) });
-  await expect(receipt.getByText(/^.+ · 합성 E2E 검증팀$/)).toBeVisible();
+  const receipt = (seq: number) => page.locator('dl').filter({ has: page.getByText(`${seq}차 보낸 기록`, { exact: true }) });
+  await expect(receipt(2).getByText(/^.+ · 합성 E2E 검증팀$/)).toBeVisible();
   await expect(page.getByRole('button', { name: '2차 보냄 다시 기록', exact: true })).toBeVisible();
   await expect(stages.getByText('보냄', { exact: true })).toBeVisible();
   const rounds = page.getByRole('combobox', { name: '차수 목록' });
@@ -57,7 +57,7 @@ test('development workspace records the recipient and refreshes the sent result'
   await expect(page.getByRole('heading', { name: '1차 결과 정리' })).toBeVisible();
   await page.getByRole('textbox', { name: '받는 사람' }).fill('합성 이전 차수 검증팀');
   await page.getByRole('button', { name: '1차 보냄 기록', exact: true }).click();
-  await expect(receipt.getByText(/ · 합성 이전 차수 검증팀$/)).toBeVisible();
+  await expect(receipt(1).getByText(/ · 합성 이전 차수 검증팀$/)).toBeVisible();
   await evidence(page, testInfo, 'workspace-earlier-round-result-sent');
 
   await stages.getByRole('button', { name: '로그', exact: true }).click();
@@ -74,7 +74,7 @@ test('development workspace records the recipient and refreshes the sent result'
   await expect(rounds).toHaveText('2차 열림');
   await expect(sendStage).toHaveAttribute('aria-pressed', 'true');
   await expect(page.getByRole('heading', { name: '2차 결과 정리' })).toBeVisible();
-  await expect(receipt.getByText(/ · 합성 E2E 검증팀$/)).toBeVisible();
+  await expect(receipt(2).getByText(/ · 합성 E2E 검증팀$/)).toBeVisible();
 });
 
 test('development work opens a review item from the old board address and returns to the lists', async ({ page }, testInfo) => {
@@ -92,19 +92,37 @@ test('development work opens a review item from the old board address and return
   await expect(item).toBeVisible();
   const requestId = '14470000-0000-4000-8000-000000000301';
   const attemptId = '14470000-0000-4000-8000-000000000401';
+  const roundPath = /\/log-model-round\/14470000-0000-4000-8000-000000000101\/14470000-0000-4000-8000-000000000201$/;
   const href = new URL((await item.getAttribute('href'))!, page.url());
+  expect(href.pathname).toMatch(roundPath);
   expect(Object.fromEntries(href.searchParams)).toMatchObject({ request: requestId, attempt: attemptId, vfItem: 'VF-002' });
+  const boardUrl = page.url();
   await evidence(page, testInfo, 'development-work-lists');
 
+  const selected = page.getByRole('dialog', { name: 'VF-002', exact: true });
   await item.click();
+  await expect(selected.getByRole('region', { name: '로그 검증 근거' }).getByText('artifact:vf-review.VF-002')).toBeVisible();
+  await expect(selected.getByRole('region', { name: '속성' }).getByText('Round 3', { exact: true })).toBeVisible();
+  await expect(page).toHaveURL(boardUrl);
+  await evidence(page, testInfo, 'development-work-review-drawer');
+
+  await selected.getByRole('link', { name: 'VF-002', exact: true }).click();
   await expect(page).toHaveURL(url =>
-    url.pathname.endsWith('/log-model-round/14470000-0000-4000-8000-000000000101/14470000-0000-4000-8000-000000000201')
+    roundPath.test(url.pathname)
     && url.searchParams.get('request') === requestId
     && url.searchParams.get('attempt') === attemptId
     && url.searchParams.get('vfItem') === 'VF-002');
-  const selected = page.getByRole('dialog', { name: 'VF-002', exact: true });
   await expect(selected.getByRole('region', { name: '로그 검증 근거' }).getByText('artifact:vf-review.VF-002')).toBeVisible();
   await expect(selected.getByRole('region', { name: '속성' }).getByText('Round 3 · 시도 #1', { exact: true })).toBeVisible();
+  await evidence(page, testInfo, 'development-work-round-review');
+
   await page.goBack();
+  await expect(page).toHaveURL(boardUrl);
+  await expect(item).toBeVisible();
+
+  await item.click();
+  await selected.getByRole('button', { name: '상세 닫기', exact: true }).click();
+  await expect(selected).toBeHidden();
+  await expect(page).toHaveURL(boardUrl);
   await expect(item).toBeVisible();
 });

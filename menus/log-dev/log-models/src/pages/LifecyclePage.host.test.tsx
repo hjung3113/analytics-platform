@@ -834,9 +834,9 @@ describe('review-final regressions (#1809)', () => {
     expect(element('section[aria-label="규칙 결과"] [data-table-status-line]').textContent).toContain('전체 규칙 26건');
     expect(text('R-002')).toBe(true);
     click(button('Gate 결정'));
-    await waitFor(() => expect(element('[aria-label="서버 결정 근거"]').textContent).toContain('R-002'));
-    expect(element('[aria-label="서버 결정 근거"]').textContent).toContain('실패 13');
-    expect(element('[aria-label="서버 결정 근거"]').textContent).not.toContain('Gate 기준 시도 없음');
+    await waitFor(() => expect(element('[aria-label="3차 서버 결정 근거"]').textContent).toContain('R-002'));
+    expect(element('[aria-label="3차 서버 결정 근거"]').textContent).toContain('실패 13');
+    expect(element('[aria-label="3차 서버 결정 근거"]').textContent).not.toContain('Gate 기준 시도 없음');
   });
 });
 
@@ -2746,7 +2746,10 @@ it.each([false, true])('preserves newer focus through a delayed hosted kickoff (
     .mockReturnValueOnce(ok(registered))
     .mockReturnValue(refreshed);
   const t = mount('', 0, 'project', q => q.endpoint === 'logLifecycle.roundWorkspace' ? workspaceReads()
-    : q.endpoint === 'logLifecycle.projectEvents' ? ok({ rows: [], total: 0 }) : undefined);
+    : q.endpoint === 'logLifecycle.projectEvents' ? ok({ rows: [{
+      id: B, kind: 'updated', at: AT, actor: { id: ID, displayName: '합성 담당자' },
+      before: null, after: { stage: 'registered' }, reason: '합성 이력 메모',
+    }], total: 1 }) : undefined);
   const user = userEvent.setup();
   await waitFor(() => expect(button('착수 시작')).toBeTruthy());
   act(() => button('착수 시작').focus());
@@ -2757,9 +2760,14 @@ it.each([false, true])('preserves newer focus through a delayed hosted kickoff (
   await user.keyboard('{Enter}');
   expect(query().get('tab')).toBe('history');
   expect(document.activeElement === history).toBe(true);
+  await waitFor(() => expect(within(container).queryByText('합성 이력 메모')).toBeVisible());
 
   await act(async () => t.sent[0]!.resolve({ outcome: 'ok', data: { projectId: ID }, version: '8', fieldErrors: [], replayed: false, correlationId: 'kickoff' }));
   await waitFor(() => expect(workspaceReads).toHaveBeenCalledTimes(2));
+  const panel = within(container).getByRole('tabpanel', { name: '이력' });
+  expect(panel.id).toBe(history.getAttribute('aria-controls'));
+  expect(within(panel).getByRole('status')).toHaveTextContent('불러오는 중');
+  expect(within(container).queryByText('합성 이력 메모')).toBeNull();
   expect(within(container).queryByRole('button', { name: '개발 건 관리' })).toBeNull();
   expect(document.activeElement === history).toBe(true);
   if (blurHistory) act(() => history.blur());
@@ -2795,7 +2803,7 @@ it('refreshes the stage Round receipt after sending from the workspace', async (
   t.record();
   await act(async () => { t.sent[0]?.resolve({ outcome: 'ok', data: { roundId: ID }, fieldErrors: [], replayed: false, version: null, correlationId: 'sent' }); });
   await waitFor(() => {
-    const receipt = [...document.querySelectorAll('dt')].find(node => node.textContent === '보낸 기록');
+    const receipt = [...document.querySelectorAll('dt')].find(node => node.textContent === '3차 보낸 기록');
     expect(receipt?.nextElementSibling?.textContent).toMatch(/^.+ · 합성 검증팀$/);
     expect(button('3차 보냄 다시 기록').disabled).toBe(false);
   });
@@ -2813,7 +2821,7 @@ it('rechecks an uncertain send with the original action key after refresh', asyn
   t.record();
   await act(async () => { t.sent[1]?.resolve({ outcome: 'ok', data: { roundId: ID }, fieldErrors: [], replayed: true, version: null, correlationId: 'sent' }); });
   await waitFor(() => {
-    const receipt = [...document.querySelectorAll('dt')].find(node => node.textContent === '보낸 기록');
+    const receipt = [...document.querySelectorAll('dt')].find(node => node.textContent === '3차 보낸 기록');
     expect(receipt?.nextElementSibling?.textContent).toMatch(/^.+ · 합성 검증팀$/);
     expect(button('3차 보냄 다시 기록').disabled).toBe(false);
   });
@@ -3204,12 +3212,12 @@ it.each(['rule', 'defect'])('replaces the workspace Gate with the selected %s an
     await openWorkspaceGate();
     typeWorkspaceGateDraft();
     if (kind === 'rule') {
-      const ruleLink = () => button(/^R-002/, element('[aria-label="서버 결정 근거"]'));
+      const ruleLink = () => button(/^R-002/, element('[aria-label="3차 서버 결정 근거"]'));
       await waitFor(() => expect(ruleLink()).toBeTruthy());
       click(ruleLink());
     } else {
-      await waitFor(() => expect(button('합성 결함', element('[aria-label="서버 결정 근거"]'))).toBeTruthy());
-      click(button('합성 결함', element('[aria-label="서버 결정 근거"]')));
+      await waitFor(() => expect(button('합성 결함', element('[aria-label="3차 서버 결정 근거"]'))).toBeTruthy());
+      click(button('합성 결함', element('[aria-label="3차 서버 결정 근거"]')));
     }
     await waitFor(expectDetail);
 

@@ -21,6 +21,11 @@ const action = (over: Partial<Parameters<typeof defineAction<Input, { id: string
   id: 'fx.save', menuId: 'home', inputKeys: { text: true, nested: true }, permission: 'platform:view', requiresScope: false, concurrency: 'none', invalidates: [listEndpoint], ...over,
 });
 const plain = action();
+const refusalPolicy = {
+  outcomes: ['forbidden', 'not_found'],
+  codes: ['stale'],
+} as const;
+const refreshOnRefusal = action({ invalidatesOnRefusal: refusalPolicy });
 const versioned = action({ id: 'fx.save-v', concurrency: 'version' });
 const scoped = action({ id: 'fx.save-s', requiresScope: true });
 
@@ -339,6 +344,41 @@ describe('refresh epochs', () => {
     await flush();
     expect(t.queries).toHaveLength(calls + 1);
     expect(t.probes.lists.get('fx.list')!.response).not.toBe(prior);
+  });
+
+  it.each([
+    { outcome: 'forbidden', codes: [], refetches: true },
+    { outcome: 'not_found', codes: [], refetches: true },
+    { outcome: 'invalid', codes: ['stale'], refetches: true },
+    { outcome: 'invalid', codes: ['required', 'stale'], refetches: true },
+    { outcome: 'invalid', codes: ['required'], refetches: false },
+    { outcome: 'error', codes: ['stale'], refetches: false },
+  ] as const)('with opt-in, $outcome ($codes) refetches only the invalidated query: $refetches', async ({ outcome, codes, refetches }) => {
+    const t = setup(both(refreshOnRefusal));
+    await flush();
+    const before = t.queries.length;
+    await act(async () => {
+      const result = t.probes.action.run(input());
+      at(t.sent, 0).resolve(response(outcome, { fieldErrors: codes.map(code => ({ path: ['text'], code })) }));
+      expect(await result).toMatchObject({ outcome });
+    });
+    await flush();
+    expect(t.queries.slice(before).map(query => query.endpoint)).toEqual(refetches ? [listEndpoint.id] : []);
+  });
+
+  it.each(['unmount', 'session change'] as const)('refetches after an opted-in refusal following %s', async boundary => {
+    const t = setup(both(refreshOnRefusal));
+    await flush();
+    let delivered!: ReturnType<typeof settle<ActionResult<{ id: string }>>>;
+    act(() => { delivered = settle(t.probes.action.run(input())); });
+    if (boundary === 'unmount') t.unmount();
+    else t.switchUser();
+    expect(isAbort(await delivered)).toBe(true);
+    await flush();
+    const before = t.queries.length;
+    await act(async () => { at(t.sent, 0).resolve(response('forbidden')); });
+    await flush();
+    expect(t.queries.slice(before).map(query => query.endpoint)).toEqual([listEndpoint.id]);
   });
 
   it('keeps the prior result while refreshing and leaves other endpoints alone', async () => {
