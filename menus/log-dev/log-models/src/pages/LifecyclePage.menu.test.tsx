@@ -118,6 +118,7 @@ const fixtureText = [
   ['[data-column="observed"] span.line-clamp-2', /^(순서 불일치|미검증|일치)$/],
   ['[data-column="opinion"] span, [role="option"]', /^(등급 [1-4]|표식 [12])$/],
   ['[data-column="title"] button', /^종료 이벤트 순서 확인 필요$/],
+  ['[role="cell"][data-column="actor"]', /^검토자 A$/],
 ] as const;
 
 function assertNoHangulUi() {

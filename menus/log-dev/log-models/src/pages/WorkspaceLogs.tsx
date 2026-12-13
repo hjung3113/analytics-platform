@@ -1,5 +1,5 @@
 import { useActionOutcome, type FileAttachBatchDecision, type FileAttachBatchReceipt } from '@ap/components';
-import { compareNaturalText, formatNumber, ROUND_LOG_MAX_FILES, validRoundLogPreviewParams, type ActionResult, type RoundLogEntryPreview, type RoundWorkspace, type Text } from '@ap/contracts';
+import { compareNaturalText, formatNumber, isUuid, ROUND_LOG_MAX_FILES, validRoundLogPreviewParams, type ActionResult, type RoundLogEntryPreview, type RoundWorkspace, type Text } from '@ap/contracts';
 import { EvidenceExcerptDrawer, EvidenceExcerptText, isClosedProjectStage, ReadView, STATE_TEXT, type Presentation } from '@ap/feature-screens/operator-screens/log-lifecycle';
 import { useI18n, useMenuAction, useMenuFetch, usePlatform } from '@ap/kernel';
 import { Button, ShortHash, StatusBadge } from '@ap/ui';
@@ -74,9 +74,9 @@ function EntryExcerpt({ ui, roundId, file, line, opener, onClose }: {
   </EvidenceExcerptDrawer>;
 }
 
-export function WorkspaceLogUpload({ projectId, project, refresh, onHandoffActiveChange }: {
+export function WorkspaceLogUpload({ projectId, project, refresh, onHandoffActiveChange, onRoundOpened }: {
   projectId: string; project: RoundWorkspace['project'] | null;
-  refresh(): void; onHandoffActiveChange(active: boolean): void;
+  refresh(): void; onHandoffActiveChange(active: boolean): void; onRoundOpened(roundId: string | undefined): void;
 }) {
   const { lang, tx } = useI18n();
   const { can } = usePlatform();
@@ -111,6 +111,8 @@ export function WorkspaceLogUpload({ projectId, project, refresh, onHandoffActiv
     setRetry(result.retry ? { send: result.retry } : null);
     if (result.outcome === 'ok') {
       onHandoffActiveChange(false);
+      const roundId = result.data?.roundId;
+      onRoundOpened(typeof roundId === 'string' && isUuid(roundId) ? roundId.toLowerCase() : undefined);
       outcome.report({ ok: true, value: result.data }, { success: tx(text.opened), onError: () => {} });
       return { status: 'accepted' };
     }

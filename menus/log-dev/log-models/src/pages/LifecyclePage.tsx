@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRe
 import { EmbeddedPane, AuditTimeline, DataTrustIndicator, PageKeyWarning, PersonPicker, usePageKeyRules, DetailDrawer, PlatformDataTable, PlatformPage, HeaderOverflowItem } from '@ap/components';
 import { PeopleNamesScope, PlatformLink, formatText, useEndpointRefreshEpoch, useI18n, useMessages, usePlatform, useScopeValidationId, useTimeNotation, useUnsavedGuard, type PageProps } from '@ap/kernel';
 import { formatNumber, type AuditEvent, type Text } from '@ap/contracts';
-import { GATE_TEXT, STAGE_TEXT, isRequestPeriodValue, MenuQueryHost, MODEL_SEARCH_MAX_LENGTH, ModelsScreen, isWorkspaceStage, ProjectScreen, RequestsScreen, type Presentation, type ProjectEvent, type ScreenProps, type TableParts } from '@ap/feature-screens/operator-screens/log-lifecycle';
+import { GATE_TEXT, STAGE_TEXT, isRequestPeriodValue, MenuQueryHost, MODEL_SEARCH_MAX_LENGTH, ModelsScreen, isWorkspaceStage, ProjectScreen, RequestsScreen, workspaceRoundPanelAddress, type Presentation, type ProjectEvent, type ScreenProps, type TableParts } from '@ap/feature-screens/operator-screens/log-lifecycle';
 import { roundSourceView } from '../round-source-slot';
 import { isUuid, isVfItemId, isDiagnosticSelection, PROJECT_MANAGE, ROUND_MANAGE, GATE_DECIDE, ITEM_DECIDE, ISSUE_CONTRIBUTE, ISSUE_LINK, ISSUE_TRIAGE } from '../endpoints';
 import { isModelHierarchyNodeId } from '../hierarchy';
@@ -180,6 +180,7 @@ export default function LifecyclePage({ params = {} }: PageProps) {
   const keys = usePageKeyRules([
     { key: 'register', label: registrationText.title, valid: value => value === 'new' || isUuid(value) },
     { key: 'node', label: { ko: '계층 노드', en: 'Hierarchy node' }, valid: isModelHierarchyNodeId },
+    ...(isWorkspace ? [{ key: 'round', label: { ko: '차수', en: 'Round' }, valid: isUuid }] : []),
     ...['request', 'attempt', 'rule', 'issue', 'vendorId', 'modelId'].map(key => ({ key, label: { ko: key, en: key }, valid: isUuid })),
     { key: 'processId', label: { ko: '공정', en: 'Process' }, valid: v => v === 'none' || isUuid(v) },
     ...['page', 'requestsPage', 'rulesPage'].map(key => ({ key, label: { ko: '페이지', en: 'Page' }, valid: (v: string) => /^[1-9]\d{0,6}$/.test(v) && Number(v) <= 1000001 })),
@@ -202,11 +203,15 @@ export default function LifecyclePage({ params = {} }: PageProps) {
     // Real instants with an offset; an old offset-less value is a KST wall clock and still accepted (#2587).
     ...['requestedFrom','requestedTo'].map(key => ({ key, label: { ko: key, en: key }, valid: isRequestPeriodValue })),
   ]);
+  function recoverPageKeys() {
+    if (!keys.badKeys.includes('round')) return keys.recover();
+    props.setState?.({ ...workspaceRoundPanelAddress, ...Object.fromEntries(keys.badKeys.map(key => [key, undefined])) });
+  }
   const searchPeople = platform.searchPeople;
   const ownerCandidates = user.name.trim() && user.name !== user.id ? [{ userId: user.id, displayName: user.name, affiliation: '' }] : [];
   const invalid = (projectId && !isUuid(projectId)) || (roundId && !isUuid(roundId)) || (selection && !isUuid(selection));
   return <MenuQueryHost navigate={navigateScreen} time={time} lang={lang} ids={lifecycleIds}><ReplacedScreen.Provider value={replaced}><div key={sessionGeneration} className="contents"><IssueCommentScope key={`${platform.global.scopeId}:${scopeValidation}`}><PeopleNamesScope>
-    {keys.invalid ? ui.page({ title: tx(platform.route?.menu.label ?? lifecycleMessages.pageFallback), children: <PageKeyWarning sentences={keys.sentences} onRecover={keys.recover} /> }) : invalid ? ui.page({ title: tx(lifecycleMessages.pageFallback), children: <p role="alert" className="text-sm">{tx(lifecycleMessages.invalidId)}</p> }) : projectId ? <ProjectScreen key={projectId} {...props} projectId={projectId} canReview={can(ITEM_DECIDE)} {...(roundId ? { roundId } : { files: {
+    {keys.invalid ? ui.page({ title: tx(platform.route?.menu.label ?? lifecycleMessages.pageFallback), children: <PageKeyWarning sentences={keys.sentences} onRecover={recoverPageKeys} /> }) : invalid ? ui.page({ title: tx(lifecycleMessages.pageFallback), children: <p role="alert" className="text-sm">{tx(lifecycleMessages.invalidId)}</p> }) : projectId ? <ProjectScreen key={projectId} {...props} projectId={projectId} canReview={can(ITEM_DECIDE)} {...(roundId ? { roundId } : { files: {
       materials: (id, rows) => <WorkspaceMaterials projectId={id} rows={rows} />,
       materialUpload: id => <WorkspaceMaterialUpload key={String(props.canRound)} projectId={id} />,
       logUpload: (id, project, recovery) => <WorkspaceLogUpload key={String(props.canRound)} projectId={id} project={project} {...recovery} />,

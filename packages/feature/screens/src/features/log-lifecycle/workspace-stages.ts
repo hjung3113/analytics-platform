@@ -7,43 +7,64 @@ export function isWorkspaceStage(value: string): value is WorkspaceStage {
   return WORKSPACE_STAGES.some(stage => stage === value);
 }
 
-export function workspaceStages(workspace: RoundWorkspace) {
+export function workspaceStages(workspace: RoundWorkspace, selection?: string, rights = { canRound: true, canGate: true, canReview: true }) {
   const { project, rounds, materials } = workspace;
-  const latest = rounds[0];
-  const open = rounds.find(round => round.id === project.openRound?.id);
-  const snapshot = open?.vfSnapshot;
+  const open = rounds.find(round => round.id === project.openRound?.id && round.status === 'open');
+  const selected = rounds.find(round => round.id === selection) ?? open ?? rounds[0];
+  const snapshot = selected?.vfSnapshot;
   const done: Record<WorkspaceStage, boolean> = {
     materials: materials.rows.length > 0,
-    logs: open?.roundLogFiles.rows.some(row => !row.deleted) === true,
-    validate: open?.latestAttempt?.outcome === 'succeeded',
-    review: (!snapshot || snapshot.pendingCount === 0) && !!open?.gateDecision,
-    send: !!open?.resultSent,
+    logs: selected?.roundLogFiles.rows.some(row => !row.deleted) === true,
+    validate: selected?.latestAttempt?.outcome === 'succeeded',
+    review: (!snapshot || snapshot.pendingCount === 0) && !!selected?.gateDecision,
+    send: !!selected?.resultSent,
   };
-  const bothEmpty = !done.materials && !project.openRound && rounds.length === 0;
+  const action = nextAction(workspace, rights, { open, selected });
   return {
-    open, latest, showRounds: rounds.length > 1, logSeq: latest?.seq ?? 1,
+    open, selected, showRounds: rounds.length > 1, logSeq: selected?.seq ?? project.nextRoundSeq ?? 1,
     completed: WORKSPACE_STAGES.filter(stage => done[stage]),
-    next: bothEmpty ? 'logs' : (WORKSPACE_STAGES.find(stage => !done[stage]) ?? 'send'),
+    action, next: actionStages[action.kind],
   };
 }
 
-export function workspaceNext(workspace: RoundWorkspace, rights: { canRound: boolean; canGate: boolean; canReview?: boolean }) {
-  const { next, open } = workspaceStages(workspace);
-  const state = open?.validation;
-  const finalized = ['completed', 'cancelled'].includes(workspace.project.stage);
-  const roundPermission = rights.canRound ? null : 'roundPermission' as const;
-  switch (next) {
-    case 'materials': return { kind: next, reason: roundPermission } as const;
-    case 'logs': return { kind: open ? 'closeRound' : next, reason: finalized ? 'projectClosed' : roundPermission } as const;
-    case 'validate':
-      if (state === 'queued') return { kind: 'queued', reason: 'queued' } as const;
-      if (state === 'claimed') return { kind: 'running', reason: 'running' } as const;
-      return { kind: open?.latestRequestCreatedAt ? 'restart' : next, reason: roundPermission } as const;
-    case 'review':
-      if (open?.vfSnapshot?.pendingCount) return { kind: next, reason: rights.canReview ? null : 'reviewPermission' } as const;
-      if (!rights.canGate) return { kind: 'gate', reason: 'gatePermission' } as const;
-      if (workspace.project.gateAvailability?.allowed === false) return { kind: 'gate', reason: 'gateUnavailable' } as const;
-      return { kind: 'gate', reason: null } as const;
-    case 'send': return { kind: next, reason: open?.resultSent ? null : roundPermission } as const;
+const actionStages = {
+  logs: 'logs', returnToOpen: 'logs', validate: 'validate', queued: 'validate', running: 'validate',
+  restart: 'validate', review: 'review', gate: 'review', send: 'send',
+} as const;
+
+export function roundSendBlock(stage: string, canRound: boolean) {
+  if (stage === 'cancelled') return 'projectClosed';
+  return canRound ? null : 'roundPermission';
+}
+
+function nextAction(workspace: RoundWorkspace, rights: { canRound: boolean; canGate: boolean; canReview?: boolean }, {
+  open, selected,
+}: { open: RoundWorkspace['rounds'][number] | undefined; selected: RoundWorkspace['rounds'][number] | undefined }) {
+  const roundPermission = rights.canRound ? null : 'roundPermission';
+  if (!open) {
+    const finalized = ['completed', 'cancelled'].includes(workspace.project.stage);
+    return { kind: 'logs', reason: finalized ? 'projectClosed' : roundPermission } as const;
   }
+  if (selected?.id !== open.id) return { kind: 'returnToOpen', reason: null, seq: open.seq } as const;
+  if (open.validation === 'queued') return { kind: 'queued', reason: 'queued' } as const;
+  if (open.validation === 'claimed') return { kind: 'running', reason: 'running' } as const;
+  if (open.gateDecision) {
+    const blocked = roundSendBlock(workspace.project.stage, rights.canRound);
+    if (blocked === 'projectClosed') return { kind: 'logs', reason: blocked } as const;
+    return { kind: 'send', reason: open.resultSent ? null : blocked } as const;
+  }
+  if (open.latestAttempt?.outcome !== 'succeeded') {
+    return { kind: open.latestRequestCreatedAt ? 'restart' : 'validate', reason: roundPermission } as const;
+  }
+  const pending = !!open.vfSnapshot?.pendingCount;
+  const gateBlocked = workspace.project.gateAvailability?.allowed === false;
+  if (pending && (rights.canReview || !rights.canGate || gateBlocked)) {
+    return { kind: 'review', reason: rights.canReview ? null : 'reviewPermission' } as const;
+  }
+  if (!rights.canGate) return { kind: 'gate', reason: 'gatePermission' } as const;
+  return { kind: 'gate', reason: gateBlocked ? 'gateUnavailable' : null } as const;
+}
+
+export function workspaceNext(workspace: RoundWorkspace, rights: { canRound: boolean; canGate: boolean; canReview?: boolean }) {
+  return workspaceStages(workspace, undefined, { ...rights, canReview: rights.canReview === true }).action;
 }
