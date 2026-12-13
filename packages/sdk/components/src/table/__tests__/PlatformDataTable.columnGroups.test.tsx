@@ -93,6 +93,48 @@ describe('column groups (#2418)', () => {
     expect(within(headerRows()?.[1] as HTMLElement).getByRole('checkbox')).toBeTruthy();
     expect(headerIds()).toEqual(['_select', 'line', 'score', 'qty', '_action']);
   });
+  it.each(['flat', 'grouped'] as const)('lays out an initial left pin after the checkbox in a %s table', async layout => {
+    const pinnedColumns = columns.map((column): PlatformColumn<Row> => ({
+      ...column,
+      columnGroup: layout === 'grouped' ? column.columnGroup : undefined,
+      initialPin: column.id === 'score' ? 'left' : undefined,
+    }));
+    render(<Harness columns={pinnedColumns} bulkActions={() => null} />);
+    const row = (await screen.findByRole('button', { name: 'r1' })).closest('[role=row]')!;
+    const expected = layout === 'flat' ? ['_select', 'score', 'line', 'qty', '_action'] : ['_select', 'score', 'qty', 'line', '_action'];
+    expect(headerIds()).toEqual(expected);
+    expect([...row.querySelectorAll('[data-column]')].map(cell => cell.getAttribute('data-column'))).toEqual(expected);
+    for (const band of [row, ...(headerRows() ?? [])]) {
+      expect(band.querySelector('[data-column="_select"]')).toHaveStyle({ position: 'sticky', left: '0px', width: '60px' });
+    }
+    expect(row.querySelector('[data-column="score"]')).toHaveStyle({ position: 'sticky', left: '60px' });
+    if (layout === 'grouped') {
+      expect(screen.getByRole('columnheader', { name: 'Equipment A' })).toHaveStyle({ position: 'sticky', left: '60px' });
+    }
+  });
+  it('keeps user pin settings data-only and releases the checkbox when the last pin is removed', async () => {
+    render(<Harness bulkActions={() => null} />);
+    const row = (await screen.findByRole('button', { name: 'r1' })).closest('[role=row]')!;
+    const selectionCell = () => row.querySelector('[data-column="_select"]');
+    const savedPins = () => JSON.parse(localStorage.getItem('platform:columns:v1:user-a:column-groups')!).pinning;
+    expect(selectionCell()).toHaveStyle({ position: 'relative' });
+
+    await userEvent.click(screen.getByRole('button', { name: '컬럼' }));
+    const togglePin = (name: string) => userEvent.click(screen.getByRole('button', { name: `${name} 왼쪽 고정` }));
+    await togglePin('Equipment A');
+    expect(headerIds()).toEqual(['_select', 'score', 'qty', 'line', '_action']);
+    expect(selectionCell()).toHaveStyle({ position: 'sticky', left: '0px' });
+    expect(savedPins()).toEqual({ left: ['score', 'qty'], right: [] });
+    expect(screen.getAllByRole('button', { name: /왼쪽 고정$/ })).toHaveLength(2);
+
+    await togglePin('Line');
+    expect(savedPins()).toEqual({ left: ['line', 'score', 'qty'], right: [] });
+    await togglePin('Equipment A');
+    await togglePin('Line');
+    expect(savedPins()).toEqual({ left: [], right: [] });
+    expect(selectionCell()).toHaveStyle({ position: 'relative' });
+    expect(headerIds()).toEqual(['_select', 'line', 'score', 'qty', '_action']);
+  });
   it('sums each rendered leaf once across unequal nesting depths', async () => {
     localStorage.setItem('platform:columns:v1:user-a:column-groups', JSON.stringify({ sizing: { line: 100, score: 100, qty: 100, id: 100 }, visibility: {}, pinning: { left: [], right: [] }, order: [] }));
     render(<Harness columnGroups={{ A: 'Equipment A', inner: 'Inner' }} columns={[

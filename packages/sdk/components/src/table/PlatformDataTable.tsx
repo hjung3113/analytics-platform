@@ -481,10 +481,11 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
   });
   const pinnedColumns = pinnedIds.flatMap(id => visibleDataColumns.filter(c => c.id === id));
   const selectionWidth = selectable ? renderedWidth(SELECT_COLUMN_SIZE) : 0;
+  const selectionPinned = selectable && pinnedColumns.length > 0;
   const actionMode = p.rowAction ? actionColumnMode({
     viewport: fit.width,
-    selection: selectionWidth,
-    leftPinned: displayedWidth(pinnedColumns, c => c.columnGroup, columnWidth, groupWidth),
+    selection: selectionPinned ? 0 : selectionWidth,
+    leftPinned: (selectionPinned ? selectionWidth : 0) + displayedWidth(pinnedColumns, c => c.columnGroup, columnWidth, groupWidth),
     data: selectionWidth + displayedWidth(visibleDataColumns, c => c.columnGroup, columnWidth, groupWidth),
     center: () => displayedUnits(visibleDataColumns.filter(c => !pinnedIds.includes(c.id)), c => inWidthGroup(c.id) ? c.columnGroup : undefined)
       .map(unit => ({ clipWidth: unit.kind === 'group' ? groupWidth(unit.id) : undefined, leafWidths: unit.leaves.map(columnWidth) })),
@@ -492,8 +493,8 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
   const actionCompact = actionMode?.compact ?? false;
   const actionPinned = actionMode?.pinned ?? false;
   const actionWidth = actionMode?.width ?? ACTION_COLUMN_WIDTH;
-  // #556a: `order` is the single order source; the pins only say which columns are pinned and are laid out by it.
-  const pinningState: ColumnPinningState = { left: pinnedIds, right: actionPinned ? ['_action'] : [] };
+  // Data pins follow the configured order. The checkbox leads only in the engine's rendered pin list.
+  const pinningState: ColumnPinningState = { left: selectionPinned ? ['_select', ...pinnedIds] : pinnedIds, right: actionPinned ? ['_action'] : [] };
   // The data and selection definitions do not depend on the action width: a band crossing must keep their cell functions (and the DOM they render).
   // Converted leaves depend on the declaration and the size scale only, never on the order (a reorder must not remount cells).
   // Group edits change paths/labels only; leaf renderers continue to depend on the source declaration, preserving cell state.
@@ -504,7 +505,7 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
   const treeOrder = p.columns.some(c => (c.columnGroup?.length ?? 0) > 0) ? orderedIds : null;
   const baseColumns = useMemo<ColumnDef<T>[]>(() => [
     ...(selectable ? [{
-      id: '_select', size: SELECT_COLUMN_SIZE, enableSorting: false, enableHiding: false, enableResizing: false,
+      id: '_select', size: SELECT_COLUMN_SIZE, enableSorting: false, enableHiding: false, enableResizing: false, enablePinning: false,
       // #556c: while a select-all-results selection is active the header speaks for the whole result; clicking it clears the selection.
       // The changing state arrives through `table.options.meta` so this renderer keeps its identity (a new component type would remount the focused checkbox).
       header: ({ table }) => {
@@ -541,6 +542,7 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
     onRowSelectionChange: selectionState.onRowSelectionChange,
     onColumnSizingChange, onColumnVisibilityChange, onColumnPinningChange: update => {
       const next = typeof update === 'function' ? update(pinningState) : update;
+      // Grouping resolves pins against the data declarations, excluding the synthetic checkbox.
       onColumnPinningChange(actionPinned)({ ...next, left: groupedPins(p.columns, next.left ?? [], orderedIds, visibility, preferences.order.length > 0) });
     },
   });
