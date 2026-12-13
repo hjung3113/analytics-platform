@@ -26,7 +26,7 @@ export type SnapshotEndpoint = {
   requiredContext?: ContextKey[];
   requiredAnyContext?: ContextKey[];
   kinds: AssessmentKind[];
-  limits?: { maxHours?: number; maxRows?: number };
+  limits?: { maxHours?: number; maxRows?: number; maxEquipment?: number };
   mergeTimeDomain: boolean;
 };
 export type SnapshotAction = {

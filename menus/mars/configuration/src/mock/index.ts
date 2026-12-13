@@ -50,19 +50,16 @@ export function resolvedEquipmentIds(equipment: readonly Equipment[]): string[] 
 }
 
 /**
- * The one population cap of every Configuration endpoint (comparison, detail, export, navigation, history and lending).
- * Refusal order on comparison endpoints:
+ * Refusal order of every Configuration endpoint (comparison, detail, export, navigation, history and lending):
  * 0. Shape validation (`validate`): malformed `ref`, filters, levels, window, focus or history params fail before resolution.
- * 1. Resolved membership (`checkResolvedParams`): an out-of-set `ref` or value filter is an `error` whatever the population,
- *    so the client reports the key through invalid-key recovery instead of silently comparing against another unit.
- * 2. Population: more than `MAX_EQUIPMENT` is `too_large` (`fixed_equipment_limit: count/limit`); fewer than `MIN_EQUIPMENT`
- *    gets each comparison/lending endpoint's `empty` reply (on `history`, a valid 2–20 ID request cannot be a subset of <2 units,
- *    so the membership check returns `error`).
- * 3. Only then is a comparison computed: no endpoint answers a population outside 2–20 with value data.
+ * 1. Population: more than the declared `limits.maxEquipment` resolved equipment is `too_large`
+ *    (`fixed_equipment_limit: count/limit`), judged by the server before the handler.
+ * 2. Resolved membership (`checkResolvedParams`): an out-of-set `ref` or value filter is an `error`, so the client reports the
+ *    key through invalid-key recovery instead of silently comparing against another unit.
+ * 3. Fewer than `MIN_EQUIPMENT` gets each comparison/lending endpoint's `empty` reply (on `history`, a valid 2–20 ID request
+ *    cannot be a subset of <2 units, so the membership check returns `error`): no endpoint answers a population outside 2–20
+ *    with value data.
  */
-function populationGate(ids: readonly string[]): void {
-  if (ids.length > MAX_EQUIPMENT) throw new MockRequestError(`fixed_equipment_limit: ${ids.length}/${MAX_EQUIPMENT}`, 'too_large');
-}
 
 const ANOMALY_WINDOW = 32;
 const EQUAL_SLOTS = new Set([1, 4]);
@@ -323,11 +320,10 @@ function checkResolvedParams(params: PivotParams, equipment: readonly string[]) 
   }
 
 }
-/** Entry of every comparison read: keys first, then the population; the caller keeps its own fewer-than-two reply. */
+/** Entry of every comparison read: keys first; the caller keeps its own fewer-than-two reply. */
 function comparisonIds(params: PivotParams, equipment: readonly Equipment[]): string[] {
   const ids = resolvedEquipmentIds(equipment);
   checkResolvedParams(params, ids);
-  populationGate(ids);
   return ids;
 }
 
@@ -431,7 +427,6 @@ export const configurationMock: readonly AnyMockEndpoint[] = [
     validate: ({ params }) => typeof params?.itemId === 'string' && isRowId(params.itemId) ? null : 'Invalid lending request',
     handle: ({ params, equipment }) => {
       const ids = resolvedEquipmentIds(equipment);
-      populationGate(ids);
       if (ids.length < MIN_EQUIPMENT) return null as unknown as ConfigurationLending;
       return configurationLending(params);
     },
@@ -443,7 +438,6 @@ export const configurationMock: readonly AnyMockEndpoint[] = [
       const period = historyPeriod(context);
       if (!period) throw new MockRequestError('Invalid history period');
       const resolved = resolvedEquipmentIds(equipment);
-      populationGate(resolved);
       if (resolved.length === 0 && getScenario() === 'empty') {
         const index = Number(params.itemId.slice('cfg-'.length));
         return { item: identity(index).item, valueType: numericSetup(index) ? 'number' : 'string', series: [] };

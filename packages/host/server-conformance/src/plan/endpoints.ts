@@ -222,6 +222,50 @@ export function planServerConformance(harness: ServerConformanceHarness): Confor
         });
       }
     }
+    const { maxEquipment } = spec.limits ?? {};
+    const overId = name('one equipment over the declared maxEquipment → too_large with no data');
+    if (maxEquipment === undefined && c.equipmentLimit) {
+      checks.push({
+        id: name('equipmentLimit given but the endpoint declares no maxEquipment'),
+        mode: 'granted',
+        uses: ['menuQuery'],
+        run: async () => 'the case carries equipment limit samples, but the declaration has no limits.maxEquipment to judge them against',
+      });
+    }
+    if (maxEquipment !== undefined && !c.equipmentLimit) {
+      checks.push({
+        id: name('declares maxEquipment but has no equipmentLimit sample — equipment limit checks not run'),
+        baseId: overId,
+        mode: 'skipped',
+        uses: ['menuQuery'],
+        run: async () => null,
+      });
+    }
+    if (maxEquipment !== undefined && c.equipmentLimit) {
+      const { atLimit, overLimit } = c.equipmentLimit;
+      const resolved = (sample: Partial<GlobalContext>) => harness.adapter.menuQuery(baseRequest(harness, { ...c, context: { ...c.context, ...sample } }));
+      checks.push({
+        id: name('equipment resolved to the declared maxEquipment → ok or empty'),
+        mode: 'granted',
+        uses: ['menuQuery'],
+        run: async () => {
+          const r = await resolved(atLimit);
+          return isAnswered(r.outcome) ? null : `expected ok or empty for ${maxEquipment} equipment, got ${describeResponse(r)}`;
+        },
+      });
+      checks.push({
+        id: overId,
+        mode: 'granted',
+        uses: ['menuQuery'],
+        run: async () => {
+          const r = await resolved(overLimit);
+          const expected = `fixed_equipment_limit: ${maxEquipment + 1}/${maxEquipment}`;
+          if (r.outcome !== 'too_large' || r.message !== expected) return `expected too_large (${expected}), got ${describeResponse(r)}`;
+          if (r.data !== null) return 'a too_large answer carries no data';
+          return null;
+        },
+      });
+    }
     checks.push({
       id: name(`without ${spec.permission} → forbidden`),
       mode: 'permission',

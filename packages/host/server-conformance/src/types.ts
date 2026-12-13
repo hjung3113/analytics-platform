@@ -29,6 +29,13 @@ export type ConformanceCase = {
    * skipped check instead of silently dropping the rule.
    */
   oversizeParams?: Record<string, unknown>;
+  /**
+   * Two applied Context samples for a spec with `limits.maxEquipment` (#4057): `atLimit` resolves to exactly that many
+   * equipment, `overLimit` to one more. Narrow by something the server resolves (room, line, condition) where the endpoint
+   * applies one: the Platform core judges a named Selection itself, so a Selection sample never reaches an upstream's own
+   * count. A declaration without this sample plans a skipped check.
+   */
+  equipmentLimit?: { atLimit: Partial<GlobalContext>; overLimit: Partial<GlobalContext> };
 };
 
 /**

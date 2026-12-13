@@ -95,6 +95,20 @@ it('applies an endpoint fixed-equipment cap after checking access and leaves an 
   expect(unrestricted).toMatchObject({ outcome: 'ok', data: { ids: selection } });
 });
 
+it('judges a declared limits.maxEquipment on the equipment the server resolved, not on the submitted selection (#4057)', async () => {
+  const context = { time: 'apply', selection: 'apply' } as const;
+  const spec = makeSpec('analytics.detail', { context, limits: { maxEquipment: 2 } });
+  const endpoints = new Map([[spec.id, mockEndpoint(spec)]]);
+  const read = (selection: string[] | null) => serveEndpoint(endpoints, request(spec.id, { scopeId: 'MEM', ...PERIOD, selection }), undefined, { role: 'engineer', latency: 0 });
+  const two = ['PHOTO0103', 'PHOTO0105'];
+  expect(await read(two)).toMatchObject({ outcome: 'ok', data: { ids: two } });
+  expect(await read([...two, 'PHOTO0107'])).toMatchObject({ outcome: 'too_large', data: null, message: 'fixed_equipment_limit: 3/2' });
+  // No selection: every granted equipment is resolved, far over the limit.
+  const all = await read(null);
+  expect(all).toMatchObject({ outcome: 'too_large', data: null });
+  expect(all.message).toMatch(/^fixed_equipment_limit: \d+\/2$/);
+});
+
 it.each(['empty', 'too_large', 'forbidden'] as const)('overrides only the named endpoint with %s until cleared', async outcome => {
   const target = makeSpec();
   const peer = makeSpec('analytics.peer');
@@ -853,6 +867,16 @@ describe('createMockAdapter registration', () => {
       limits: { maxRows: 50_000 },
     });
     expect(() => createMockAdapter({ endpoints: [mockEndpoint(spec)], registry })).not.toThrow();
+  });
+
+  it.each([
+    [{ limits: { maxEquipment: 0 } }, 'positive integer'],
+    [{ limits: { maxEquipment: 1.5 } }, 'positive integer'],
+    [{ limits: { maxEquipment: 5 }, requiresScope: false, context: {} }, 'needs requiresScope'],
+  ] as const)('rejects maxEquipment declared as %o (#4057)', (over, message) => {
+    const spec = makeSpec('analytics.bad-maxequipment', over);
+    const owner = menuMeta({ requiresScope: false });
+    expect(() => createMockAdapter({ endpoints: [mockEndpoint(spec)], registry: { menus: [owner, ...registry.menus.slice(1)] } })).toThrow(message);
   });
 
   it('accepts a scope-free endpoint that applies only time', () => {

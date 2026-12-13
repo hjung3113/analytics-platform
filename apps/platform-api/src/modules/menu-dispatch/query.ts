@@ -169,6 +169,16 @@ const answer = (
 
 const WALL_CLOCK_HOUR_MS = 3_600_000;
 
+/**
+ * Step 5 (equipment): only the equipment the request names. What a condition or an absent Selection resolves to is
+ * judged by the upstream, so passing here does not mean the request is within the limit.
+ */
+function exceededEquipmentLimit(declaration: MenuEndpointDeclaration, context: Record<string, unknown>): string | undefined {
+  const limit = declaration.spec.limits?.maxEquipment;
+  const selected = Array.isArray(context.selection) ? context.selection.length : 0;
+  return limit !== undefined && selected > limit ? `fixed_equipment_limit: ${selected}/${limit}` : undefined;
+}
+
 /** Step 5 (hours): return the exceeded wall-clock cap when there is no narrowing Selection. */
 function exceededHourLimit(declaration: MenuEndpointDeclaration, context: Record<string, unknown>) {
   const maxHours = declaration.spec.limits?.maxHours;
@@ -328,6 +338,8 @@ async function runQuerySteps(
   checkActive();
   const { scopes } = judgment;
   if (scopes === null) return answer('forbidden', judgment.deniedScope ? { recovery: { deniedScope: judgment.deniedScope } } : {});
+  const equipmentRefusal = exceededEquipmentLimit(declaration, context);
+  if (equipmentRefusal !== undefined) return answer('too_large', { message: equipmentRefusal });
   const hourLimit = exceededHourLimit(declaration, context);
   if (hourLimit !== undefined) {
     // The wire field expresses a whole-hour window. Round down to keep it within the declared limit.

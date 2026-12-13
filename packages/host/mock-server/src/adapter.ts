@@ -188,6 +188,14 @@ export function createMockAdapter(o: {
       }
     }
 
+    if (spec.limits?.maxEquipment !== undefined) {
+      const { maxEquipment } = spec.limits;
+      if (!Number.isInteger(maxEquipment) || maxEquipment <= 0) {
+        throw new MockRegistrationError(`endpoint ${spec.id}: limits.maxEquipment must be a positive integer`);
+      }
+      if (!spec.requiresScope) throw new MockRegistrationError(`endpoint ${spec.id}: limits.maxEquipment needs requiresScope`);
+    }
+
     endpoints.set(spec.id, endpoint);
   }
 

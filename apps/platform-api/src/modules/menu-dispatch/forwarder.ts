@@ -100,7 +100,8 @@ export interface RoutedEnvelopeDestination {
   rooms: readonly string[];
 }
 export interface MenuForwarder {
-  forward(input: { endpointId: string; path: string; args: EndpointHandlerArgs; routed?: RoutedEnvelopeDestination }): Promise<UntypedEndpointResult>;
+  /** `limits` is sent to the upstream, which judges it on the equipment it resolves (real-server-checklist §3). */
+  forward(input: { endpointId: string; path: string; args: EndpointHandlerArgs; routed?: RoutedEnvelopeDestination; limits?: { maxEquipment: number } }): Promise<UntypedEndpointResult>;
 }
 
 /** Server-owned evidence for equipment matching this query, independent of the envelope provider's reply. */
@@ -185,7 +186,7 @@ export function createMenuForwarder({
 }): MenuForwarder {
   const normalizedBaseUrl = normalizeMenuUpstreamBaseUrl(baseUrl);
   return {
-    async forward({ endpointId, path, args, routed }) {
+    async forward({ endpointId, path, args, routed, limits }) {
       const destination = routed ? new URL(normalizeMenuUpstreamBaseUrl(routed.baseUrl)) : destinationOf(normalizedBaseUrl, path);
       const token = signer.sign({
         sub: args.actor.actor_id,
@@ -210,7 +211,7 @@ export function createMenuForwarder({
             'x-correlation-id': args.correlationId,
             'x-internal-identity': token,
           },
-          body: JSON.stringify({ endpoint: endpointId, context: args.context, params: args.params }),
+          body: JSON.stringify({ endpoint: endpointId, context: args.context, params: args.params, ...(limits ? { limits } : {}) }),
           signal,
         });
         if (!response.ok) throw new MenuUpstreamError('unavailable');

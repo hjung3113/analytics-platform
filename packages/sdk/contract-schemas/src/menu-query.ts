@@ -82,6 +82,6 @@ export const endpointDeclarationSchema = z.object({
   requiredContext: z.array(z.enum(CONTEXT_KEYS)).optional(),
   requiredAnyContext: z.array(z.enum(CONTEXT_KEYS)).optional(),
   kinds: z.array(z.enum(ASSESSMENT_KINDS)),
-  limits: z.object({ maxHours: z.number().optional(), maxRows: z.number().int().positive().optional() }).optional(),
+  limits: z.object({ maxHours: z.number().optional(), maxRows: z.number().int().positive().optional(), maxEquipment: z.number().int().positive().optional() }).optional(),
   mergeTimeDomain: z.boolean(),
 });

@@ -215,8 +215,15 @@ it('returns one exact row per limited raw log window and advances past it', asyn
   });
 });
 
+// #4057: 20 and 21 of the MEM equipment the granted engineer holds, narrowed by keys the server resolves (not a Selection).
+// The lines of the at-limit sample hold the two units `configuration.history` asks for.
+const EQUIPMENT_LIMIT: ConformanceCase['equipmentLimit'] = {
+  atLimit: { roomNames: null, lineNames: ['L2', 'L3'] },
+  overLimit: { roomNames: null, prcGroups: ['PRC-CVD-0', 'PRC-CVD-1', 'PRC-ETCH-0', 'PRC-PHOTO-1', 'PRC-PHOTO-2'] },
+};
 const cases: ConformanceCase[] = endpoints.filter(({ spec }) => !LEFT_OUT.has(spec.id)).map(({ spec }) => ({
   spec, params: PARAMS[spec.id] ?? {}, oversizeParams: OVERSIZE_PARAMS[spec.id], context: sampleContext(spec.id),
+  ...(spec.limits?.maxEquipment === undefined ? {} : { equipmentLimit: EQUIPMENT_LIMIT }),
 }));
 
 // The SavedViewStore conformance sample (#1131): the browser-local store judged by the same checks as the real

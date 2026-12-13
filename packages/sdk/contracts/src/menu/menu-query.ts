@@ -27,7 +27,12 @@ export type EndpointSpec<P, T> = {
    * and is declared only on non-paged row-array endpoints (export, exploration); a selection export (ids in
    * params) is judged after the ids filter — i.e. against what the handler returns.
    */
-  limits?: { maxHours?: number; maxRows?: number };
+  limits?: {
+    maxHours?: number;
+    maxRows?: number;
+    /** Most equipment one request may resolve to; one more answers `too_large` (`fixed_equipment_limit: n/limit`). */
+    maxEquipment?: number;
+  };
   /** Whether to merge the time-domain assessment (§6.3). */
   mergeTimeDomain: boolean;
   /** Phantom types only; no runtime value. */

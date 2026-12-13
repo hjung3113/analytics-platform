@@ -44,7 +44,7 @@ const endpointSchema = z.strictObject({
   requiredContext: z.array(z.enum(CONTEXT_KEYS)).optional(),
   requiredAnyContext: z.array(z.enum(CONTEXT_KEYS)).optional(),
   kinds: z.array(z.enum(ASSESSMENT_KINDS)),
-  limits: z.strictObject({ maxHours: z.number().optional(), maxRows: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional() }).optional(),
+  limits: z.strictObject({ maxHours: z.number().optional(), maxRows: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional(), maxEquipment: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).optional() }).optional(),
   mergeTimeDomain: z.boolean(),
 });
 
@@ -135,7 +135,7 @@ export function menuOwnedEndpoint(snapshot: MenuDeclarationSnapshot, id: string)
 /**
  * Completes bundle endpoint rows from the snapshot (#1900 node 1900b) — the one fill both assembly paths use. A row
  * keeps every field it carries (the comparison then requires it to equal the snapshot); each menu-owned field it leaves
- * out comes from `menuOwnedEndpoint`. Deployment-owned `limits` are never filled. A row the snapshot lacks stays as it
+ * out comes from `menuOwnedEndpoint`. Of `limits` only `maxEquipment` is filled, as the smaller of menu and row. A row the snapshot lacks stays as it
  * is when it is complete (the comparison names it) and is a problem when it is partial (it cannot be completed).
  */
 export function fillEndpointsFromSnapshot<Row extends DeclaredEndpointRow>(
@@ -153,7 +153,7 @@ export function fillEndpointsFromSnapshot<Row extends DeclaredEndpointRow>(
       else problems.push(`endpoint ${row.id}: not in the menu declarations`);
       continue;
     }
-    const { id: _id, limits: _limits, ...owned } = declared;
+    const { id: _id, limits: menuLimits, ...owned } = declared;
     // A field the row carries is compared, never filled — an explicit `undefined` (possible on the programmatic path)
     // is a carried value that differs, not an omission, so it refuses with the 1900a line.
     for (const [name, value] of Object.entries(row)) {
@@ -161,7 +161,10 @@ export function fillEndpointsFromSnapshot<Row extends DeclaredEndpointRow>(
       if (value === undefined && declaredValue !== undefined) problems.push(`endpoint ${row.id}: ${name} is undefined in the bundle, ${show(declaredValue)} in the menu declarations`);
     }
     const carried = Object.fromEntries(Object.entries(row).filter(([, value]) => value !== undefined));
-    endpoints.push({ ...owned, ...carried } as Row & DeclaredEndpoint);
+    const filled = { ...owned, ...carried } as Row & DeclaredEndpoint;
+    // The one menu-owned limit: the deployment may lower the menu's equipment cap, never raise or drop it (#4057).
+    const caps = [menuLimits?.maxEquipment, row.limits?.maxEquipment].filter((cap) => cap !== undefined);
+    endpoints.push(caps.length === 0 ? filled : { ...filled, limits: { ...filled.limits, maxEquipment: Math.min(...caps) } });
   }
   return { endpoints, problems };
 }

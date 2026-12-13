@@ -1771,6 +1771,75 @@ describe('declared maxRows oversize check (#175)', () => {
   });
 });
 
+describe('limits.maxEquipment (#4057)', () => {
+  const spec = defineEndpoint<{ tail: string }, string[]>({
+    id: 'fixture.equipment',
+    menuId: 'fixture',
+    paramKeys: { tail: true },
+    permission: menuPermission('analytics:view'),
+    requiresScope: true,
+    context: { time: 'apply', roomNames: 'apply', selection: 'apply' },
+    kinds: ['coverage'],
+    mergeTimeDomain: false,
+    limits: { maxEquipment: 2 },
+  });
+  const AT = `${spec.id} · equipment resolved to the declared maxEquipment → ok or empty`;
+  const OVER = `${spec.id} · one equipment over the declared maxEquipment → too_large with no data`;
+  const SKIPPED = `${spec.id} · declares maxEquipment but has no equipmentLimit sample — equipment limit checks not run`;
+  const sample = { atLimit: { roomNames: ['two'] }, overLimit: { roomNames: ['three'] } };
+
+  /** A server whose rooms `two` and `three` hold that many equipment; it judges the count against `cap`. */
+  function harness(cap: number, over: Partial<ApiResponse<unknown>> = {}): ServerConformanceHarness {
+    const state: RefState = { permissions: new Set<Permission>([menuPermission('analytics:view'), menuPermission('equipment:view')]), console: false };
+    return {
+      adapter: {
+        ...referenceAdapter(state),
+        menuQuery: async ({ context }) => {
+          const count = (context as { roomNames?: string[] | null }).roomNames?.[0] === 'three' ? 3 : 2;
+          const base = { data: null, assessments: [], trust: null, correlationId: 'ref' };
+          return count > cap
+            ? { ...base, outcome: 'too_large', message: `fixed_equipment_limit: ${count}/${cap}`, ...over }
+            : { ...base, outcome: 'ok', data: ['r'] };
+        },
+      },
+      cases: [{ spec, params: { tail: 'p95' }, equipmentLimit: sample }],
+      context: CONTEXT,
+      foreignScopeId: 'XIA',
+      ports: PORTS,
+      ...actors(state),
+    };
+  }
+  const failures = async (h: ServerConformanceHarness) => {
+    const plan = planServerConformance(h);
+    return Promise.all([AT, OVER].map(async id => h.asGranted(plan.find(c => c.id === id)!.run)));
+  };
+
+  it('passes a server that answers at the limit and refuses one more', async () => {
+    expect(await failures(harness(2))).toEqual([null, null]);
+  });
+
+  it('fails a server that refuses at the limit, ignores it, or answers another refusal', async () => {
+    expect((await failures(harness(1)))[0]).toContain('expected ok or empty');
+    expect((await failures(harness(3)))[1]).toContain('fixed_equipment_limit: 3/2');
+    expect((await failures(harness(2, { message: 'too many rows' })))[1]).toContain('fixed_equipment_limit: 3/2');
+    expect((await failures(harness(2, { data: ['r'] })))[1]).toContain('no data');
+  });
+
+  it('plans a visible not-covered check without a sample, and no runnable one', () => {
+    const plan = planServerConformance({ ...harness(2), cases: [{ spec, params: { tail: 'p95' } }] });
+    expect(plan.find(c => c.id === SKIPPED)).toMatchObject({ mode: 'skipped', baseId: OVER });
+    expect(plan.map(c => c.id)).not.toContain(AT);
+    expect(plan.map(c => c.id)).not.toContain(OVER);
+  });
+
+  it('flags a sample on an endpoint that declares no maxEquipment', async () => {
+    const { limits: _limits, ...uncapped } = spec;
+    const h = { ...harness(2), cases: [{ spec: uncapped as typeof spec, params: { tail: 'p95' }, equipmentLimit: sample }] };
+    const result = (await runServerConformance(h)).find(r => r.id.endsWith('equipmentLimit given but the endpoint declares no maxEquipment'));
+    expect(result?.status).toBe('failed');
+  });
+});
+
 describe('global utility spaceId (06 §9.1)', () => {
   const entry = { name: 'entry' as const, menuId: 'notices', path: '/notices', at: 1, sessionId: 'tab' };
   const report = { correlationId: 'client-1', menuId: 'notices', path: '/notices', name: 'Error' };
