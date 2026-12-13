@@ -47,7 +47,7 @@ test.describe('log-lifecycle screens (06 §6·§12·§17·§22)', () => {
     const hierarchy = page.getByRole('group', { name: '모델 계층' });
     await expect(hierarchy.getByRole('treeitem', { name: '3.2.1', exact: true })).toHaveAttribute('aria-current', 'location');
     await expect(hierarchy.getByRole('treeitem', { name: '식각 모델', exact: true })).toHaveAttribute('aria-expanded', 'true');
-    await expect(page.getByTestId('log-model-project').getByText('3.2.1', { exact: true })).toBeVisible();
+    await expect(page.getByTestId('log-model-project').getByText('SW 3.2.1', { exact: true })).toBeVisible();
     await evidence(page, testInfo, 'model-hierarchy-sw-restored');
   });
 
