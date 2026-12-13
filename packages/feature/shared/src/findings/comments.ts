@@ -1,11 +1,13 @@
 import { z } from 'zod';
+import { FINDING_COMMENT_KINDS } from '../enums/findings.js';
 
 import { tipTapDocSchema } from '../vocs/create-request.js';
 import { isTipTapDocBlank } from '../vocs/rich-content.js';
 import { findingStatusSchema } from './status.js';
 
-export const findingCommentKindSchema = z.enum(['note', 'status_change']);
-export type FindingCommentKind = z.infer<typeof findingCommentKindSchema>;
+export type { FindingCommentKind } from '../enums/findings.js';
+
+export const findingCommentKindSchema = z.enum(FINDING_COMMENT_KINDS);
 
 export const findingCommentDtoSchema = z
   .object({
