@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useId, useLayoutEffect, useRef, useState } from 'react';
 import { toXlsx, useActionOutcome } from '@ap/components';
 import { useI18n, useMenuAction } from '@ap/kernel';
 import type { ActionResult } from '@ap/contracts';
@@ -8,6 +8,7 @@ import { actionNamed, parseResultRecipient } from '../endpoints';
 import { workspaceSendText as text } from './workspace-files.messages';
 
 const DOWNLOAD_RELEASE_MS = 1000;
+type SendFocusClaim = { phase: 'sending' | 'restore'; listener: AbortController };
 
 export async function exportWorkspaceResults(seq: number, headers: string[], rows: string[][], info: [string, string][], lang: 'ko' | 'en', signal: AbortSignal) {
   const blob = await toXlsx(headers, rows, info, lang);
@@ -20,7 +21,7 @@ export async function exportWorkspaceResults(seq: number, headers: string[], row
   finally { setTimeout(() => URL.revokeObjectURL(url), DOWNLOAD_RELEASE_MS); }
 }
 
-export function WorkspaceSendForm({ roundId, sentLabel, submitLabel, disabledReason, reasonId, suspended }: { roundId: string; sentLabel: string; submitLabel: string; suspended?: boolean; disabledReason?: string; reasonId?: string }) {
+export function WorkspaceSendForm({ roundId, sentLabel, submitLabel, disabledReason, reasonId, active = true, suspended }: { roundId: string; sentLabel: string; submitLabel: string; active?: boolean; suspended?: boolean; disabledReason?: string; reasonId?: string }) {
   const { t, tx } = useI18n();
   const action = useMenuAction(actionNamed('roundResultSend'));
   const outcome = useActionOutcome();
@@ -29,8 +30,9 @@ export function WorkspaceSendForm({ roundId, sentLabel, submitLabel, disabledRea
   const disabledId = reasonIsExternal ? reasonId : ownReasonId;
   const [open, setOpen] = useState(false);
   const input = useRef<HTMLInputElement>(null);
+  const dialog = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
-  const sendFocus = useRef<'sending' | 'restore' | null>(null);
+  const sendFocus = useRef<SendFocusClaim | null>(null);
   const [recipient, setRecipient] = useState('');
   const [serverFieldError, setServerFieldError] = useState(false);
   const [failure, setFailure] = useState<ActionResult<Record<string, unknown>> | null>(null);
@@ -39,19 +41,39 @@ export function WorkspaceSendForm({ roundId, sentLabel, submitLabel, disabledRea
   const disabled = !!reason || action.pending || suspended === true;
   if (open && (suspended || reason)) setOpen(false);
 
+  const releaseFocusClaim = useCallback(() => {
+    sendFocus.current?.listener.abort();
+    sendFocus.current = null;
+  }, []);
+  useLayoutEffect(() => releaseFocusClaim, [releaseFocusClaim, roundId]);
+
+  function claimFocus() {
+    const doc = trigger.current?.ownerDocument;
+    const ownsFocus = (target: EventTarget | null) =>
+      target instanceof Node && (trigger.current?.contains(target) || dialog.current?.contains(target));
+    releaseFocusClaim();
+    if (!doc || !ownsFocus(doc.activeElement)) return;
+    const listener = new AbortController();
+    sendFocus.current = { phase: 'sending', listener };
+    const releaseOnOutsideInteraction = (event: Event) => {
+      if (!ownsFocus(event.target)) releaseFocusClaim();
+    };
+    doc.addEventListener('focusin', releaseOnOutsideInteraction, { capture: true, signal: listener.signal });
+    doc.addEventListener('pointerdown', releaseOnOutsideInteraction, { capture: true, signal: listener.signal });
+  }
+
   // The write refreshes the workspace admission read. The opener may be absent until the receipt can be shown.
   useLayoutEffect(() => {
-    if (sendFocus.current !== 'restore' || suspended) return;
-    sendFocus.current = null;
+    if (!active || reason) {
+      releaseFocusClaim();
+      return;
+    }
+    if (sendFocus.current?.phase !== 'restore' || suspended) return;
+    releaseFocusClaim();
     const button = trigger.current;
-    if (!button || reason || button.ownerDocument.activeElement !== button.ownerDocument.body) return;
+    if (!button || button.ownerDocument.activeElement !== button.ownerDocument.body) return;
     button.focus({ preventScroll: true });
-  }, [open, reason, suspended]);
-
-  function changeOpen(next: boolean) {
-    if (!next) sendFocus.current = null;
-    setOpen(next);
-  }
+  }, [active, open, reason, releaseFocusClaim, suspended]);
 
   const validation = useValidatedSubmit<{ recipient: ReturnType<typeof parseResultRecipient> }>({
     validate: ({ recipient: parsed }) => 'code' in parsed ? { recipient: tx(text.recipientError[parsed.code]) } : {},
@@ -63,7 +85,7 @@ export function WorkspaceSendForm({ roundId, sentLabel, submitLabel, disabledRea
   const blocked = disabled || !!failure?.retry;
 
   async function receive(run: () => Promise<ActionResult<Record<string, unknown>>>) {
-    sendFocus.current = 'sending';
+    claimFocus();
     try {
       const result = await run();
       outcome.report(result.outcome === 'ok' ? { ok: true, value: result.data } : { ok: false, reason: 'unavailable' }, {
@@ -78,16 +100,16 @@ export function WorkspaceSendForm({ roundId, sentLabel, submitLabel, disabledRea
         },
       });
       if (result.outcome === 'ok') {
-        if (sendFocus.current === 'sending') sendFocus.current = 'restore';
+        if (sendFocus.current) sendFocus.current.phase = 'restore';
         setOpen(false);
         setRecipient('');
         setFailure(null);
         setTransportError(false);
         setServerFieldError(false);
         validation.clearErrors();
-      } else sendFocus.current = null;
+      } else releaseFocusClaim();
     } catch (cause) {
-      sendFocus.current = null;
+      releaseFocusClaim();
       if (!(cause instanceof Error && cause.name === 'AbortError')) setTransportError(true);
     }
   }
@@ -96,12 +118,16 @@ export function WorkspaceSendForm({ roundId, sentLabel, submitLabel, disabledRea
 
   const error = transportError && <p role="alert" className="text-sm text-text-danger-label">{tx(text.unavailable)}</p>;
   return <>
-    <Popover open={open} onOpenChange={changeOpen}>
+    <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
         <Button ref={trigger} type="button" variant="primary" size="toolbar" disabled={!!reason} aria-describedby={reason ? disabledId : undefined}>{submitLabel}</Button>
       </PopoverTrigger>
-      <PopoverContent align="end" className="w-80" aria-label={submitLabel}
-        onOpenAutoFocus={event => { event.preventDefault(); input.current?.focus(); }}>
+      <PopoverContent ref={dialog} align="end" className="w-80" aria-label={submitLabel}
+        onOpenAutoFocus={event => {
+          event.preventDefault();
+          input.current?.focus();
+          if (action.pending) claimFocus();
+        }}>
         <form className="grid gap-2 break-keep" onSubmit={event => {
           if (blocked) { event.preventDefault(); return; }
           setServerFieldError(false);
@@ -119,7 +145,7 @@ export function WorkspaceSendForm({ roundId, sentLabel, submitLabel, disabledRea
           <WriteError result={failure} retryDisabled={disabled} onRetry={() => {
             if (failure?.retry && !disabled) void receive(failure.retry);
           }} />
-          <Button type="button" variant="ghost" size="toolbar" className="justify-self-end" onClick={() => changeOpen(false)}>{t('cancel')}</Button>
+          <Button type="button" variant="ghost" size="toolbar" className="justify-self-end" onClick={() => setOpen(false)}>{t('cancel')}</Button>
         </form>
       </PopoverContent>
     </Popover>

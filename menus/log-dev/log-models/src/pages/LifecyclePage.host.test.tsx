@@ -2799,15 +2799,21 @@ function expectWorkspaceSendReceipt() {
   expect(within(document.body).queryByRole('dialog', { name: /3차 보냄/ })).not.toBeInTheDocument();
 }
 
-async function workspaceSend() {
+async function workspaceSend({ delayRefresh = false }: { delayRefresh?: boolean } = {}) {
   let openRoundId = ID;
   let resultSent: NonNullable<RoundWorkspace['rounds'][number]['resultSent']> | null = null;
-  const t = mount('', 0, 'project', q => q.endpoint === 'logLifecycle.roundWorkspace' ? ok({
+  let admitReceipt!: () => void;
+  const refresh = new Promise<void>(resolve => { admitReceipt = resolve; });
+  const answer = () => ok({
     project: { ...project, openRound: { id: openRoundId, seq: 3 }, softwareLabel: null }, materials: { rows: [] },
     rounds: [{ id: openRoundId, seq: 3, stage: 'alpha', status: 'open', sampleCount: 0, validation: null, gateDecision: null,
       latestRequestCreatedAt: null, latestAttempt: null, roundLogFiles: { roundId: openRoundId, seq: 3, rows: [] },
-      latestOpinions: [], vfSnapshot: null, failureCount: 0, ruleChanges: null, resultSent }],
-  } satisfies RoundWorkspace) : q.endpoint === 'logLifecycle.roundDetail' && q.params.roundId === B ? ok({ ...round, id: B }) : undefined);
+      latestOpinions: [], vfSnapshot: null, failureCount: 0, ruleChanges: null, resultSent: openRoundId === ID ? resultSent : null }],
+  } satisfies RoundWorkspace);
+  const t = mount('', 0, 'project', q => {
+    if (q.endpoint === 'logLifecycle.roundWorkspace') return delayRefresh && resultSent ? refresh.then(answer) : answer();
+    if (q.endpoint === 'logLifecycle.roundDetail' && q.params.roundId === B) return ok({ ...round, id: B });
+  });
   await waitFor(() => expect(button('결과 정리')).toBeTruthy());
   click(button('결과 정리'));
   await openWorkspaceSend();
@@ -2816,8 +2822,55 @@ async function workspaceSend() {
   await waitFor(() => expect(t.sent[0]?.request).toMatchObject({
     action: 'logLifecycle.roundResultSend', input: { roundId: ID, recipient: '합성 검증팀' },
   }));
-  return { ...t, replaceRound: () => { openRoundId = B; }, record: () => { resultSent = { at: AT, recipient: '합성 검증팀', actorId: ID }; } };
+  return { ...t, admitReceipt, replaceRound: () => { openRoundId = B; }, record: () => { resultSent = { at: AT, recipient: '합성 검증팀', actorId: ID }; } };
 }
+
+it.each(['recipient', 'reopened from outside', 'outside', 'outside then blur', 'stage', 'owner'] as const)(
+  'settles a reopened pending send after a deferred receipt with focus on %s',
+  async destination => {
+    const t = await workspaceSend({ delayRefresh: true });
+    const user = userEvent.setup();
+    await user.keyboard('{Escape}');
+    expect(within(document.body).queryByRole('dialog', { name: sendLabel })).not.toBeInTheDocument();
+    const outside = within(container).getByRole('tab', { name: '작업 공간' });
+    if (destination === 'reopened from outside') act(() => outside.focus());
+    await openWorkspaceSend();
+    const recipient = within(sendDialog()).getByRole('textbox');
+    expect(recipient).toHaveFocus();
+    expect(recipient).toHaveAttribute('readonly');
+    if (destination === 'outside' || destination === 'outside then blur') {
+      act(() => outside.focus());
+      expect(outside).toHaveFocus();
+      if (destination === 'outside then blur') act(() => outside.blur());
+    }
+    if (destination === 'stage') click(button('자동 검증'));
+    if (destination === 'owner') t.replaceRound();
+    t.record();
+    await act(async () => { t.sent[0]?.resolve({ outcome: 'ok', data: { roundId: ID }, fieldErrors: [], replayed: false, version: null, correlationId: 'sent' }); });
+    await waitFor(() => expect(t.queries.filter(q => q.endpoint === 'logLifecycle.roundWorkspace')).toHaveLength(2));
+    expect(within(container).queryByRole('heading', { name: '3차 결과 정리' })).not.toBeInTheDocument();
+    expect(within(container).queryByRole('button', { name: /3차 보냄/ })).not.toBeInTheDocument();
+    expect(within(document.body).queryByRole('dialog', { name: sendLabel })).not.toBeInTheDocument();
+    if (destination === 'stage') expect(document.body).toHaveFocus();
+    await act(async () => t.admitReceipt());
+    if (destination === 'stage') {
+      await waitFor(() => expect(button('결과 정리')).toBeVisible());
+      click(button('결과 정리'));
+    }
+    if (destination === 'owner') {
+      await waitFor(() => expect(within(container).getByRole('button', { name: sendLabel })).toBeEnabled());
+      expect(within(container).queryByText('3차 보낸 기록')).not.toBeInTheDocument();
+      expect(document.body).toHaveFocus();
+      return;
+    }
+    await waitFor(expectWorkspaceSendReceipt);
+    const again = within(container).getByRole('button', { name: '3차 보냄 다시 기록' });
+    const restoreToTrigger = destination === 'recipient' || destination === 'reopened from outside';
+    const outsideOrBody = destination === 'outside' ? outside : document.body;
+    const restored = restoreToTrigger ? again : outsideOrBody;
+    expect(restored).toHaveFocus();
+  },
+);
 
 it('refreshes the stage Round receipt after sending from the workspace', async () => {
   const t = await workspaceSend();

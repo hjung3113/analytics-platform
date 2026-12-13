@@ -12,12 +12,14 @@ import { hasPendingWorkspaceReview, roundSendBlock } from './workspace-stages';
 const sendBlockedText = { projectClosed: text.sendProjectCancelled, roundPermission: projectText.roundPermission };
 
 export type WorkspaceSendSlots = {
-  sendForm(roundId: string, disabledReason: string, reasonId: string, labels: { sent: string; submit: string }, suspended: boolean): ReactNode;
+  sendForm(roundId: string, disabledReason: string, reasonId: string, labels: { sent: string; submit: string }, visibility: { active: boolean; suspended: boolean }): ReactNode;
   exportResults(seq: number, headers: string[], rows: string[][], info: [string, string][], lang: 'ko' | 'en', signal: AbortSignal): Promise<void>;
 };
-export function WorkspaceSendPanel({ api, round, project, canRound, slots, formatCount, suspended, intro, children }: Pick<ScreenProps, 'api' | 'canRound'> & {
+export function WorkspaceSendPanel({ api, round, project, canRound, slots, formatCount, suspended, active = !suspended, intro, children }: Pick<ScreenProps, 'api' | 'canRound'> & {
   round: RoundWorkspace['rounds'][number]; project: RoundWorkspace['project']; slots?: WorkspaceSendSlots | undefined;
-  formatCount(value: number): string; suspended: boolean; intro?: ReactNode; children?: ReactNode;
+  formatCount(value: number): string; suspended: boolean; active?: boolean;
+  intro?(options: { roundPermissionDescribed: boolean }): ReactNode;
+  children?: ReactNode;
 }) {
   const { lang, tx } = useHostText();
   const reasonId = useId();
@@ -46,6 +48,7 @@ export function WorkspaceSendPanel({ api, round, project, canRound, slots, forma
   const data = detail.status === 'done' && !detail.notice ? detail.data : null;
   const matchesRound = data?.id === round.id && data.projectId === project.id;
   const showSummary = !suspended && matchesRound;
+  const roundPermissionDescribed = showSummary && !!disabledReason;
   const snapshotRows: [string, string][] = snapshot ? [
     [tx(text.items), formatCount(snapshot.itemCount)],
     [tx(text.pending), formatCount(snapshot.pendingCount)],
@@ -85,7 +88,8 @@ export function WorkspaceSendPanel({ api, round, project, canRound, slots, forma
       <CopyEvidenceButton text={mail} label={tx(text.copyMail)} disabled={!!disabledReason} {...(exportDescription ? { describedBy: exportDescription } : {})} />
     </>}
     {slots?.sendForm(round.id, sendReason, sendDescription,
-      { sent: tx(text.sent), submit: tx(projectText.roundAction(round.seq, resultSent ? text.recordSendAgain : text.recordSend)) }, !showSummary)}
+      { sent: tx(text.sent), submit: tx(projectText.roundAction(round.seq, resultSent ? text.recordSendAgain : text.recordSend)) },
+      { active, suspended: !showSummary })}
   </>;
 
   return <>
@@ -93,7 +97,7 @@ export function WorkspaceSendPanel({ api, round, project, canRound, slots, forma
       <h2 className="flex min-h-8 items-center text-sm font-semibold">{tx(projectText.roundAction(round.seq, text.send))}</h2>
       <div className="ml-auto flex min-w-0 flex-wrap items-start justify-end gap-2">{actions}</div>
     </header>
-    {intro}
+    {intro?.({ roundPermissionDescribed })}
     {!suspended && <ReadView query={detail}>{() => matchesRound
       ? <FieldList>
         {info.map(([label, value]) => <FieldRow key={label} inset="none" wide={label === opinionLabel} label={label}>
@@ -104,7 +108,7 @@ export function WorkspaceSendPanel({ api, round, project, canRound, slots, forma
         </FieldRow>}
       </FieldList>
       : <p role="alert">{tx(text.noRound)}</p>}</ReadView>}
-    {showSummary && disabledReason &&
+    {roundPermissionDescribed &&
       <p id={permissionId} className="break-keep text-xs text-text-secondary">{disabledReason}</p>}
     {showSummary && sendBlock === 'projectClosed' && slots &&
       <p id={reasonId} className="break-keep text-xs text-text-secondary">{sendReason}</p>}

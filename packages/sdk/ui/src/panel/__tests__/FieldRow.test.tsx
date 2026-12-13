@@ -99,7 +99,8 @@ describe('FieldList columns (#4085)', () => {
     );
     const dl = container.querySelector('dl')!;
     expect(container.querySelectorAll('dl')).toHaveLength(1);
-    expect(dl.parentElement).toHaveClass('field-list');
+    expect(dl).toHaveClass('field-list');
+    expect(dl.parentElement).not.toHaveClass('field-list');
     expect(dl).not.toHaveAttribute('columns');
     expect(Array.from(dl.children, row => Array.from(row.children, field => field.tagName))).toEqual([
       ['DT', 'DD'], ['DT', 'DD'],
@@ -178,9 +179,9 @@ describe('FieldRow inline layout (#2300)', () => {
     expect(row.children[1]).toHaveClass('t-mono');
   });
 
-  it('a default FieldList puts className on its sizing container', () => {
-    const { container } = render(<FieldList className="space-y-1"><FieldRow label="a">b</FieldRow></FieldList>);
-    expect(container.querySelector('dl')!.parentElement).toHaveClass('space-y-1');
+  it('puts className on the dl of an explicit-only FieldList', () => {
+    const { container } = render(<FieldList className="space-y-1"><FieldRow layout="detail" label="a">b</FieldRow></FieldList>);
+    expect(container.querySelector('dl')).toHaveClass('space-y-1');
   });
 });
 

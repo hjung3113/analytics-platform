@@ -134,6 +134,9 @@ it('reports a failure that arrives after close and preserves its retry', async (
   settle({ outcome: 'unknown', fieldErrors: [], retry });
   await waitFor(() => expect(report).toHaveBeenCalledWith({ ok: false, reason: 'unavailable' }, expect.any(Object)));
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  const alert = await screen.findByRole('alert');
+  expect(alert).toBeVisible();
+  expect(alert).toHaveTextContent('처리 결과를 확인하지 못했습니다.');
   const reopened = openSend();
   expect(reopened.recipient).toHaveValue('합성 검증팀');
   fireEvent.click(within(reopened.dialog).getByRole('button', { name: '같은 요청 다시 확인' }));

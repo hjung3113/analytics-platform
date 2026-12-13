@@ -132,6 +132,7 @@ function DateRows() {
       <FieldRow label="이 마일스톤의 목적" wide>분석 대상 확대</FieldRow>
       <FieldRow label="시작일"><DatePicker aria-label="시작일" appearance="detail" value="2026-12-30" onChange={() => {}} /></FieldRow>
       <FieldRow label="목표일"><DatePicker aria-label="목표일" appearance="detail" value="2026-12-30" onChange={() => {}} /></FieldRow>
+      <FieldRow label="완료일"><DatePicker aria-label="완료일" appearance="detail" value="2026-12-30" onChange={() => {}} /></FieldRow>
     </FieldList>
   );
 }
@@ -169,7 +170,7 @@ createRoot(root).render(
       <ColumnRows />
     </section>
     <section aria-label="행별 배치" className="w-[58rem]">
-      <FieldList>
+      <FieldList className="space-y-1">
         <FieldRow layout="detail" label="설비">EQ0207</FieldRow>
         <FieldRow layout="detail" label="공정">증착</FieldRow>
         <FieldRow layout="property" label="공유 범위">작업 공간</FieldRow>
@@ -202,7 +203,7 @@ createRoot(root).render(
     <section aria-label="열 심각도" className="w-[48rem]">
       <SeverityRows />
     </section>
-    {([[28, 'w-[28rem]'], [31, 'w-[31rem]'], [35, 'w-[35rem]'], [48, 'w-[48rem]']] as const).map(([rem, width]) => (
+    {([[28, 'w-[28rem]'], [31, 'w-[31rem]'], [34, 'w-[34rem]'], [35, 'w-[35rem]'], [48, 'w-[48rem]'], [58, 'w-[58rem]'], [59, 'w-[59rem]']] as const).map(([rem, width]) => (
       <section key={rem} aria-label={`날짜 ${rem}rem`} className={width}>
         <DateRows />
       </section>

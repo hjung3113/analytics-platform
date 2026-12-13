@@ -3,7 +3,7 @@ import { cn } from '../utils/cn.js';
 
 export interface FieldListProps {
   children: React.ReactNode;
-  /** Applied to the sizing container for the default layout. */
+  /** Applied to the description list. */
   className?: string;
   /** `inline`: one wrapping line of label–value pairs (object meta under a title); the rows inside take the inline layout. Default: responsive columns for rows without an explicit layout. */
   layout?: 'inline';
@@ -56,8 +56,8 @@ export function FieldList({ children, className, layout }: FieldListProps) {
   return (
     <FieldListContext.Provider value={value}>
       {useColumns ? (
-        <div className={cn('has-[>dl>[data-field-column]]:@container/fields has-[>dl>[data-field-column]]:min-w-0', DATE_COLUMNS.container, className)}>
-          <dl className={cn(LAYOUT_CLASSES.columns, DATE_COLUMNS.list)}>{children}</dl>
+        <div className={cn('has-[>dl>[data-field-column]]:@container/fields has-[>dl>[data-field-column]]:min-w-0', DATE_COLUMNS.container)}>
+          <dl className={cn(LAYOUT_CLASSES.columns, DATE_COLUMNS.list, className)}>{children}</dl>
         </div>
       ) : (
         <dl className={layout === 'inline' ? cn(LAYOUT_CLASSES.inline, className) : className}>{children}</dl>

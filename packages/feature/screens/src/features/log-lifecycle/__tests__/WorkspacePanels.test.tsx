@@ -34,7 +34,8 @@ const rule: RuleResult = { id, ruleId: 'SYN-01', expected: '합성 규칙', obse
 const decision: GateDecision = { id, decision: 'approved', targetStage: 'beta', reason: '합성 검수 완료', decidedBy: project.owner, at,
   selfApproved: false, exception: null, basis: null, basisSummary: { attemptCount: 1, decisiveVerdict: 'fail', evidenceLinkCount: 1 } };
 const detail = { ...round, projectId: id, sampleSet: { files: [{ fileRef: 'file', order: 1, sha256: 'a'.repeat(64) }] } };
-function open(selected: typeof round, files?: NonNullable<Parameters<typeof ProjectScreen>[0]['files']>, failure = rule, lang?: 'ko' | 'en') {
+function open(selected: typeof round, files?: NonNullable<Parameters<typeof ProjectScreen>[0]['files']>, failure = rule, lang?: 'ko' | 'en',
+  { canRound = true, detailLoading = false }: { canRound?: boolean; detailLoading?: boolean } = {}) {
   const navigate = vi.fn();
   const completed = selected.latestCompletedVerdict ?? (selected.latestAttempt?.outcome === 'succeeded' ? selected.latestAttempt.verdict : null);
   const basis = completed !== null ? { decisiveAttemptId: id, decisiveVerdict: completed,
@@ -54,13 +55,14 @@ function open(selected: typeof round, files?: NonNullable<Parameters<typeof Proj
     evidenceStates: { rows: [{ evidenceIndex: 0, evidenceRef: failure.evidence[0], sourceState: 'not_checked', excerptState: 'not_submitted' }] },
   };
   const api: ScreenProps['api'] = { useRead: <T,>(name: string, params: Record<string, unknown>) => {
+    if (name === 'roundDetail' && detailLoading) return { status: 'loading', data: null, retry: vi.fn() };
     const results = Array.isArray(params.results) ? params.results : null;
     const rows = candidates.filter(row => (!params.attemptId || row.attemptId === params.attemptId) &&
       (!results || results.includes(row.rule.result))).map(row => row.rule);
     const data = name === 'ruleResults' ? { rows, total: rows.length } : values[name] ?? null;
     return { status: 'done', data: data as T | null, retry: vi.fn() };
   }, useAction: () => ({ pending: false, run: vi.fn() }) };
-  render(<MenuQueryHost navigate={navigate} lang={lang}><ProjectScreen projectId={id} api={api} ui={ui} actorId={id} {...(files ? { files } : {})} canRound canProject canGate setSelection={vi.fn()} /></MenuQueryHost>);
+  render(<MenuQueryHost navigate={navigate} lang={lang}><ProjectScreen projectId={id} api={api} ui={ui} actorId={id} {...(files ? { files } : {})} canRound={canRound} canProject canGate setSelection={vi.fn()} /></MenuQueryHost>);
   return navigate;
 }
 function stage(name: string) {
@@ -276,6 +278,29 @@ it('omits early record-send guidance when Round management is unavailable', () =
   expect(screen.queryByText(/검수까지 마치면/)).toBeNull();
 });
 
+it.each(['admitted', 'loading'] as const)('shows one Round permission paragraph in the unsent workspace (%s)', detailState => {
+  const reason = '차수 관리 권한이 없습니다.';
+  open({ ...round, latestAttempt, gateDecision: 'approved', resultSent: null }, {
+    materials: () => null, materialUpload: () => null, logUpload: () => null, logs: () => null,
+    resultSend: { exportResults: vi.fn(), sendForm: (_id, disabledReason, reasonId, labels, { suspended }) => suspended ? null
+      : <button type="button" disabled={!!disabledReason} aria-describedby={reasonId}>{labels.submit}</button> },
+  }, rule, 'ko', { canRound: false, detailLoading: detailState === 'loading' });
+  const card = screen.getByRole('heading', { name: '1차 결과 정리' }).closest('section');
+  if (!card) throw new Error('Expected the send card in a section');
+  const permission = within(card).getByText(reason, { selector: 'p' });
+  expect(permission).toBeVisible();
+  expect(screen.queryByText('1차 보낸 기록')).not.toBeInTheDocument();
+  for (const name of ['XLSX 내려받기', '메일 요약 복사', '1차 보냄 기록']) {
+    if (detailState === 'loading') expect(within(card).queryByRole('button', { name })).not.toBeInTheDocument();
+    else {
+      const button = within(card).getByRole('button', { name });
+      expect(button).toBeDisabled();
+      expect(button).toHaveAttribute('aria-describedby', permission.id);
+      expect(button).toHaveAccessibleDescription(reason);
+    }
+  }
+});
+
 it('explains why a send cannot be recorded for a cancelled project', () => {
   const api: ScreenProps['api'] = {
     useRead: <T,>() => ({ status: 'done', data: { ...detail, gateDecisions: [] } as T, retry: vi.fn() }),
@@ -285,8 +310,11 @@ it('explains why a send cannot be recorded for a cancelled project', () => {
   render(<WorkspaceSendPanel api={api} round={round} project={{ ...project, stage: 'cancelled' }}
     canRound formatCount={String} suspended={false} slots={{ sendForm, exportResults: vi.fn() }} />);
 
+  const reason = screen.getByText('취소된 개발 건은 보냄을 기록할 수 없습니다.', { selector: 'p' });
+  expect(reason).toBeVisible();
+  expect(reason.id).not.toBe('');
   expect(sendForm).toHaveBeenLastCalledWith(round.id, '취소된 개발 건은 보냄을 기록할 수 없습니다.',
-    expect.any(String), expect.objectContaining({ submit: '1차 보냄 기록' }), false);
+    reason.id, expect.objectContaining({ submit: '1차 보냄 기록' }), { active: true, suspended: false });
 });
 
 it('applies the shared selected-stage surface separately from the current step', () => {
@@ -332,7 +360,7 @@ function roundSelection() {
         options?.onWritten?.();
       }} setSelection={vi.fn()} files={{
         materials: () => null, materialUpload: () => null, logUpload: () => null, logs: () => null,
-        resultSend: { exportResults: vi.fn(), sendForm: (target, _reason, _reasonId, labels, suspended) => suspended ? null
+        resultSend: { exportResults: vi.fn(), sendForm: (target, _reason, _reasonId, labels, { suspended }) => suspended ? null
           : <><input aria-label="받는 사람" /><button type="button" onClick={() => send(target)}>{labels.submit}</button></> },
       }} /></MenuQueryHost>;
   }

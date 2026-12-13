@@ -74,7 +74,7 @@ test('Default FieldList columns respond to the list width and preserve full-widt
   ]) {
     const geometry = await card.evaluate((section, width) => {
       const list = section.querySelector('dl')!;
-      list.closest<HTMLElement>('.w-full')!.style.width = `${width}rem`;
+      list.parentElement!.style.width = `${width}rem`;
       const listBox = list.getBoundingClientRect();
       const [entry, long, , status] = Array.from(list.children);
       const entryBox = entry!.getBoundingClientRect();
@@ -317,15 +317,19 @@ test('FieldList columns keep the row inset in line with the section heading (#40
 });
 
 test('FieldList columns with date fields never cut a date (#4085)', async ({ page }, testInfo) => {
-  for (const [rem, columns] of [[28, 1], [31, 1], [35, 2], [48, 2]] as const) {
+  for (const [rem, columns] of [[28, 1], [31, 1], [34, 1], [35, 2], [48, 2], [58, 2], [59, 3]] as const) {
     const list = page.getByRole('region', { name: `날짜 ${rem}rem` });
     const starts = await list.getByRole('textbox').evaluateAll(inputs => inputs.map(input => Math.round(input.getBoundingClientRect().left)));
     expect(new Set(starts).size, `${rem}rem columns`).toBe(columns);
     const cut = await list.getByRole('textbox').evaluateAll(inputs => inputs.map(input => input.scrollWidth - input.clientWidth));
     expect(Math.max(...cut), `${rem}rem clipped pixels`).toBeLessThanOrEqual(0);
     // The list still spans the section it sits in.
-    const width = await list.locator('dl').evaluate(el => el.getBoundingClientRect().width);
+    const { width, reserve } = await list.locator('dl').evaluate(el => ({
+      width: el.getBoundingClientRect().width,
+      reserve: parseFloat(getComputedStyle(el.parentElement!).paddingRight),
+    }));
     expect(Math.abs(width - rem * 16), `${rem}rem list width`).toBeLessThanOrEqual(PX_TOLERANCE);
+    expect(reserve, `${rem}rem date reserve`).toBe(7 * 16);
   }
   await evidence(page, testInfo, 'field-list-date-columns');
 });
@@ -381,6 +385,18 @@ test('explicit row layouts keep their original geometry in a wide list (#4085)',
   expect(layout.rows[3]!.labelLeft - layout.left).toBe(layout.rem);
   expect(layout.right - layout.rows[3]!.valueRight).toBe(layout.rem);
   expect(new Set(layout.rows.map(row => row.top)).size).toBe(layout.rows.length);
+});
+
+test('explicit rows use the FieldList spacing class (#4085)', async ({ page }, testInfo) => {
+  const list = page.getByRole('region', { name: '행별 배치' }).locator('dl');
+  const { spacing, rem } = await list.evaluate(el => ({
+    spacing: parseFloat(getComputedStyle(el.children[0]!).marginBlockEnd) +
+      parseFloat(getComputedStyle(el.children[1]!).marginBlockStart),
+    rem: parseFloat(getComputedStyle(document.documentElement).fontSize),
+  }));
+  expect(spacing).toBe(rem / 4);
+  await list.scrollIntoViewIfNeeded();
+  await evidence(page, testInfo, 'explicit-field-list-spacing');
 });
 
 test('expanded region drawer footer aligns with the body column (#4085)', async ({ page }) => {

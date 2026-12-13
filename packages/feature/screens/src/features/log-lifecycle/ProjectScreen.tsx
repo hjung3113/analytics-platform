@@ -381,8 +381,12 @@ function WorkspaceBody({ data, workspaceAdmission, projectQuery, visible, files,
     {panelWorkspace && (selected || showSend) &&
       <section hidden={!showSend} className={sectionClass}>
         {selected ? <WorkspaceSendPanel key={`${selected.id}:${props.canRound}`} api={props.api} round={selected} project={panelWorkspace.project} suspended={!showSend}
-          canRound={props.canRound} slots={files?.resultSend} formatCount={formatCount}
-          intro={showSend && <>{project?.openRound && kickoff}{actionHere}</>}>
+          active={visible && selectedStage === 'send'} canRound={props.canRound} slots={files?.resultSend} formatCount={formatCount}
+          intro={({ roundPermissionDescribed }) => {
+            if (!showSend) return null;
+            const duplicate = roundPermissionDescribed && stages?.action.kind === 'send' && stages.action.reason === 'roundPermission';
+            return <>{project?.openRound && kickoff}{!duplicate && actionHere}</>;
+          }}>
           {showSend && closeAllowed && <Button type="button" ref={closeOpener} variant="outline" size="toolbar" className="justify-self-start"
             onClick={() => move('send', selected.id, () => setClosingRound(selected.id))}>{tx(workspaceText.closeRound)}</Button>}
         </WorkspaceSendPanel> : <>
