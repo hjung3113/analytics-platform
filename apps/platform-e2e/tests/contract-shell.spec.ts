@@ -223,6 +223,7 @@ test.describe('페이지 머리 신뢰 표시 양보 (#4036)', () => {
       const words = labels[lang];
       const panel = page.locator('aside[data-open="true"]').filter({ hasText: words.summary });
       await expect(panel).toBeVisible();
+      await settledBox(panel);
       const header = page.locator('#platform-main header').filter({ has: page.getByRole('heading', { level: 1 }) });
       const primary = header.getByRole('link', { name: words.action, exact: true });
       await expect(primary).toHaveAttribute('href', /\/cycle-time\?/);
