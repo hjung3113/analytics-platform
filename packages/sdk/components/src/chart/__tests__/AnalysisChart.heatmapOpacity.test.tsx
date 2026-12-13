@@ -762,7 +762,6 @@ it.each([
   const xLabels = ['Below', 'At', 'Above'];
   const spec: HeatmapSpec = {
     kind: 'heatmap', xLabels, yLabels: ['SYN'], scale: { ...scale, domain: [...scale.domain] },
-    valueFormat: () => 'rounded',
     cells: xLabels.map((x, index) => ({ x, y: 'SYN', value: [cut - epsilon, cut, cut + epsilon][index]! })),
   };
   mount(spec);
@@ -798,4 +797,41 @@ it('does not format an unused heatmap boundary when rendering a donut', async ()
   await screen.findByRole('img');
   expect(valueFormat).toHaveBeenCalledWith(7);
   expect(valueFormat).not.toHaveBeenCalledWith(0);
+});
+
+it('formats all diverging legend endpoints and cuts with a signed valueFormat', async () => {
+  mount({
+    kind: 'heatmap', xLabels: ['A', 'B'], yLabels: ['SYN'],
+    scale: { type: 'diverging', domain: [-1.6, 1.6], pivot: 0 },
+    valueFormat: value => `${value > 0 ? '+' : ''}${value}`,
+    cells: [{ x: 'A', y: 'SYN', value: -1.6 }, { x: 'B', y: 'SYN', value: 1.6 }],
+  });
+  await screen.findByRole('img');
+  const legend = screen.getByRole('group', { name: /-1\.6 s · -1\.2 s · -0\.4 s · \+0\.4 s · \+1\.2 s · \+1\.6 s/ });
+  for (const label of ['-1.6 s', '-1.2 s', '-0.4 s', '+0.4 s', '+1.2 s', '+1.6 s']) {
+    expect(within(legend).getByText(label)).toBeInTheDocument();
+  }
+});
+
+it.each([
+  { domain: [0, 1] as [number, number], expectedTicks: ['0 s', '1 s'], cells: [0.1, 0.3, 0.7, 0.9], colors: ['chart-heat-seq-0', 'chart-heat-seq-1', 'chart-heat-seq-3', 'chart-heat-seq-4'] as const },
+  { domain: [0, 2] as [number, number], expectedTicks: ['0 s', '1 s', '2 s'], cells: [0.2, 0.7, 1.3, 1.8], colors: ['chart-heat-seq-0', 'chart-heat-seq-1', 'chart-heat-seq-3', 'chart-heat-seq-4'] as const },
+])('hides repeated legend ticks from an integer formatter on $domain without moving cuts or cell colours', async ({ domain, expectedTicks, cells, colors }) => {
+  const xLabels = ['A', 'B', 'C', 'D'];
+  mount({
+    kind: 'heatmap', xLabels, yLabels: ['SYN'],
+    scale: { type: 'sequential', domain },
+    valueFormat: value => String(Math.round(value)),
+    cells: xLabels.map((x, index) => ({ x, y: 'SYN', value: cells[index]! })),
+  });
+  await screen.findByRole('img');
+  const expectedName = expectedTicks.join(' · ');
+  const legend = screen.getByRole('group', { name: expectedName });
+  expect(legend).toHaveAttribute('title', expectedName);
+  expect([...legend.querySelectorAll('[data-heatmap-tick]')].map(node => node.textContent)).toEqual(expectedTicks);
+  const steps = [...legend.querySelectorAll<HTMLElement>('[data-heatmap-step]')];
+  expect(steps.map(step => step.style.width)).toEqual(['12.5%', '25%', '25%', '25%', '12.5%']);
+  expect((plot.option.series as HeatmapScatter[])[0]?.data.map(item => item.itemStyle.color)).toEqual(
+    colors.map(token => readColorToken(token)),
+  );
 });

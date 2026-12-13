@@ -54,7 +54,7 @@ export function projectStackShares(series: ChartSeries[]) {
   return { kind: 'shares', displayed } as const;
 }
 
-/** Each axis gives its cell at least as much space as its gap. */
+/** Each axis caps the gap at a quarter of its pitch (`heatmapGapPitchShare`), leaving at least three-quarters to the cell. */
 export function heatmapCellGap(pitch: number): number {
   return Math.min(CHART_MARKS.heatmapGap, Math.max(0, pitch * CHART_MARKS.heatmapGapPitchShare));
 }

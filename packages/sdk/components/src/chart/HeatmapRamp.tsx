@@ -1,12 +1,31 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { cn } from '@ap/ui';
 import { token } from './EChart';
 import { useChartFontGeneration } from './chartTextMeasure';
 import type { HeatmapRampScale } from './heatmapScale';
 
-export function HeatmapRamp({ scale, unit, pivot, inline }: {
+type RampTick = { text: string; fraction: number };
+
+function deduplicateCutTicks(ticks: readonly RampTick[]): RampTick[] {
+  if (ticks.length <= 2) return [...ticks];
+  const first = ticks[0]!;
+  const last = ticks[ticks.length - 1]!;
+  const seen = new Set([first.text, last.text]);
+  const kept: RampTick[] = [first];
+  for (let index = 1; index < ticks.length - 1; index++) {
+    const tick = ticks[index]!;
+    if (seen.has(tick.text)) continue;
+    seen.add(tick.text);
+    kept.push(tick);
+  }
+  kept.push(last);
+  return kept;
+}
+
+export function HeatmapRamp({ scale, unit, format = String, pivot, inline }: {
   scale: HeatmapRampScale;
   unit: string;
+  format?: (value: number) => string;
   pivot?: string;
   inline?: boolean;
 }) {
@@ -14,9 +33,13 @@ export function HeatmapRamp({ scale, unit, pivot, inline }: {
   const [hidden, setHidden] = useState<ReadonlySet<number>>(() => new Set());
   const fontGeneration = useChartFontGeneration({ enabled: true });
   const { steps, ticks: cuts } = scale;
-  const ticks = cuts.map(({ value, fraction }) => ({ text: `${value} ${unit}`, fraction }));
+  const displayedCuts = useMemo(
+    () => deduplicateCutTicks(cuts.map(({ value, fraction }) => ({ text: `${format(value)} ${unit}`, fraction }))),
+    [cuts, format, unit],
+  );
+  const ticks = [...displayedCuts];
   if (pivot !== undefined) ticks.push({ text: pivot, fraction: 0.5 });
-  const accessibleName = ticks.map(tick => tick.text).filter(Boolean).join(' · ');
+  const accessibleName = [...new Set(ticks.map(tick => tick.text).filter(Boolean))].join(' · ');
 
   useLayoutEffect(() => {
     const element = band.current;
@@ -28,10 +51,11 @@ export function HeatmapRamp({ scale, unit, pivot, inline }: {
       const invisible = new Set<number>();
       // Endpoints and the named target take priority over intermediate boundaries when space runs out.
       const nodes = [...element.querySelectorAll<HTMLElement>('[data-heatmap-tick]')];
-      const order = [0, cuts.length - 1, ...(pivot === undefined ? [] : [cuts.length]), ...cuts.slice(1, -1).map((_, index) => index + 1)];
+      const cutCount = displayedCuts.length;
+      const order = [0, cutCount - 1, ...(pivot === undefined ? [] : [cutCount]), ...displayedCuts.slice(1, -1).map((_, index) => index + 1)];
       for (const index of new Set(order)) {
         const node = nodes[index];
-        const fraction = index === cuts.length ? 0.5 : cuts[index]?.fraction;
+        const fraction = index === cutCount ? 0.5 : displayedCuts[index]?.fraction;
         if (!node || fraction === undefined) continue;
         const textWidth = node.offsetWidth;
         let left = fraction * width - textWidth / 2;
@@ -50,7 +74,7 @@ export function HeatmapRamp({ scale, unit, pivot, inline }: {
     const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(fit);
     observer?.observe(element);
     return () => observer?.disconnect();
-  }, [cuts, unit, pivot, fontGeneration]);
+  }, [displayedCuts, pivot, fontGeneration]);
 
   return <div ref={band} role="group" aria-label={accessibleName} title={accessibleName}
     className={cn('relative min-w-0 pb-4', inline ? 'w-96 max-w-full' : 'w-full')}>

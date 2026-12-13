@@ -362,11 +362,12 @@ export function AnalysisChart(p: AnalysisChartProps) {
   else if (previousFollowed !== followedKey) setSelected(unfollowed);
   else if (!bound && selected !== null && active.length !== selected.length) setSelected(active);
   if (previousFollowed !== followedKey) setPreviousFollowed(followedKey);
+  const heatmap = spec.kind === 'heatmap';
   const invalidateBrush = useCallback(() => {
     if (brush.current.kind !== 'pending') return;
     brush.current = { kind: bound ? 'invalidated' : 'idle' };
-    if (bound) cancelBrushDrag(chart.current, liveBrushType.current);
-  }, [bound]);
+    if (bound) cancelBrushDrag(chart.current, liveBrushType.current, { heatmap });
+  }, [bound, heatmap]);
   useLayoutEffect(invalidateBrush, [invalidateBrush, brushAddress, contextKey, spec.kind]);
   useEffect(() => { if (brushable) clearBrush(chart.current, { silent: bound }); }, [contextKey, brushable, bound]);
   useEffect(() => { setBrushMode(false); }, [spec.kind]);
@@ -655,7 +656,7 @@ export function AnalysisChart(p: AnalysisChartProps) {
         {!categorical && (scale?.type === 'threshold' && validThreshold ? <div className="flex gap-3">{scale.labels.map((label, i) => {
           const shade = thresholdColors[i];
           return <span key={i} className="flex items-center gap-1"><Swatch color={shade === undefined ? undefined : token(shade)} />{label}</span>;
-        })}</div> : <HeatmapRamp scale={ramp!} unit={p.unit} pivot={pivotLabel} />)}
+        })}</div> : <HeatmapRamp scale={ramp!} unit={p.unit} format={format} pivot={pivotLabel} />)}
         <span className="flex items-center gap-1"><Swatch color={token(colors.unknown)} unknown />{unknown}</span>
         {hasStatuses && <div className="flex flex-wrap gap-3" role="group" aria-label={m('chartLegend')}><ChartStatusLegend statuses={statusLegend} /></div>}
       </div>}
@@ -669,7 +670,7 @@ export function AnalysisChart(p: AnalysisChartProps) {
         return <span key={i} className="inline-flex min-w-0 max-w-full items-center gap-1">
           <Swatch color={shade === undefined ? undefined : token(shade)} fixed /><ChartLegendLabel name={label} />
         </span>;
-      }) : <HeatmapRamp scale={ramp!} unit={p.unit} pivot={pivotLabel} inline />)}
+      }) : <HeatmapRamp scale={ramp!} unit={p.unit} format={format} pivot={pivotLabel} inline />)}
       <span className="inline-flex min-w-0 max-w-full items-center gap-1"><Swatch color={token(colors.unknown)} unknown fixed /><ChartLegendLabel name={unknown} /></span>
       <ChartStatusLegend statuses={statusLegend} singleLine />
     </>}
@@ -883,11 +884,11 @@ function clearBrush(chart: ECharts | null, { silent }: { silent: boolean }) {
   else chart.dispatchAction(clear);
 }
 
-function cancelBrushDrag(chart: ECharts | null, brushType: 'rect' | false) {
+function cancelBrushDrag(chart: ECharts | null, brushType: 'rect' | false, { heatmap = false } = {}) {
   if (!chart || chart.isDisposed?.()) return;
   // Clearing areas or disabling the cursor leaves ECharts 6.1's old drag active.
   // Replace just the anonymous Brush component so the next press starts on a fresh controller.
-  chart.setOption({ brush: brushOptions().brush }, { replaceMerge: ['brush'], silent: true });
+  chart.setOption({ brush: brushOptions({ heatmap }).brush }, { replaceMerge: ['brush'], silent: true });
   chart.dispatchAction({ type: 'takeGlobalCursor', key: 'brush', brushOption: { brushType, brushMode: 'single' } }, { silent: true });
   chart.getZr?.().flush();
 }
