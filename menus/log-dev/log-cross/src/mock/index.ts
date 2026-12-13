@@ -158,7 +158,7 @@ const RECONFIRM_ROWS: readonly Omit<VfReconfirmRow, 'softwareLabel'>[] = [
     itemKind: 'single',
     reviewKind: 'defect_candidate',
     reviewState: 'decidable',
-    reason: '닫힌 Round에서 재병합 뒤 이전 확인 근거가 변경되었습니다.',
+    reason: '종료된 차수에서 재병합한 뒤 이전 확인 근거가 바뀌었습니다.',
     applyState: 'unapplied',
     issueLink: 'none',
     validationIssueId: null,

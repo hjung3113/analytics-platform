@@ -1,5 +1,12 @@
 import { z } from 'zod';
 
+import {
+  RECOVERY_EVIDENCE_TYPES,
+  RECOVERY_IDENTITY_STATES,
+  RECOVERY_OUTCOMES,
+  RECOVERY_PRESENTATION_STATES,
+} from './enums/dashboard.js';
+
 export const DASHBOARD_UNASSIGNED_VOC_ROUTE = '/vocs?view=inbox&tab=unassigned';
 export const DASHBOARD_HIGH_SEVERITY_UNLINKED_ROUTE = '/vocs?view=inbox&tab=high-no-link';
 // #1179: each queue's count must land on the filtered list the count promised
@@ -207,7 +214,7 @@ export const recoveryPresentationPatchSchema = z.discriminatedUnion('action', [
 export type RecoveryPresentationPatch = z.infer<typeof recoveryPresentationPatchSchema>;
 export const recoveryPresentationSchema = z
   .object({
-    state: z.enum(['visible', 'snoozed', 'muted']),
+    state: z.enum(RECOVERY_PRESENTATION_STATES),
     snoozed_until: z.string().datetime().nullable(),
   })
   .strict()
@@ -218,8 +225,8 @@ export const recoveryPresentationSchema = z
 export const recoveryResolutionSchema = z
   .object({
     resolved_at: z.string().datetime(),
-    outcome: z.enum(['resolved', 'withdrawn']),
-    evidence: z.enum(['command', 'observation']),
+    outcome: z.enum(RECOVERY_OUTCOMES),
+    evidence: z.enum(RECOVERY_EVIDENCE_TYPES),
     action: z.string().nullable(),
   })
   .strict();
@@ -324,7 +331,7 @@ export const recoveryItemSchema = z
   .object({
     recovery_item_id: z.string().regex(/^r1_[A-Za-z0-9_-]{23}$/),
     category: recoveryCategorySchema,
-    state: z.enum(['active', 'resolved', 'withdrawn']),
+    state: z.enum(RECOVERY_IDENTITY_STATES),
     occurrence: z.number().int().positive().nullable(),
     presentation: recoveryPresentationSchema,
     resolution: recoveryResolutionSchema.nullable(),

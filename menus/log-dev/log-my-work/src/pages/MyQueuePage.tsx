@@ -159,7 +159,7 @@ export default function MyQueuePage(_props: PageProps) {
       sortable: false,
       cell: row => (
         <span className="min-w-0">
-          {roundLink(row, <><span className="font-mono text-xs">{row.modelCode}</span> · Round {row.roundSeq}</>, 'round')}
+          {roundLink(row, <><span className="font-mono text-xs">{row.modelCode}</span> · {m('roundNumber', { seq: row.roundSeq })}</>, 'round')}
           {` · ${m('roundCount', { count: row.roundPendingCount })}`}
         </span>
       ),

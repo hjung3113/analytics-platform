@@ -1,7 +1,7 @@
 import { type Locator, type Page } from '@playwright/test';
 import { expect, test } from './origin-guard';
 import { liveContextActions, PERIOD } from './contract-helpers';
-import { browserPreferenceKey, expectAppliedChip, pageConditions, queryEditor, workspaceLayout, contextBar, evidence, expandPageHead, expandQueryBar, fitWorkspace, pickTargetRoom, query, queryBar, setScenario, signInAs, tableStatusLine } from './support';
+import { browserPreferenceKey, expectAppliedChip, pageConditions, queryEditor, workspaceLayout, contextBar, evidence, expandPageHead, expandQueryBar, fitWorkspace, pickTargetRoom, query, queryBar, settledBox, setScenario, signInAs, tableStatusLine, waitForFiniteAnimations } from './support';
 
 /**
  * Platform contract checks (#44). Each `describe` is one contract area of docs/06; each test is one reported check.
@@ -821,6 +821,7 @@ test.describe('표 높이·고정 동작 열 (06 §15, ADR-0037)', () => {
     await expect(open).toBeVisible();
     const cell = open.locator('xpath=ancestor::*[@role="cell"][1]');
     await expect.poll(() => cell.evaluate(el => getComputedStyle(el).position)).toBe('sticky');
+    await waitForFiniteAnimations(page.getByRole('complementary', { name: '상세 패널' }).getByRole('dialog'));
     await expect.poll(() => cell.evaluate(el => Math.round(el.getBoundingClientRect().width))).toBeGreaterThanOrEqual(71);
     await expect.poll(() => cell.evaluate(el => Math.round(el.getBoundingClientRect().width))).toBeLessThanOrEqual(73);
     await evidence(page, testInfo, 'roles-compact-action-1024');
@@ -1191,7 +1192,7 @@ test.describe('로그 지식 허브 카탈로그 관리 (#1194)', () => {
     const code = page.getByRole('textbox', { name: /^코드/ });
     const name = page.getByRole('textbox', { name: /^이름/ });
     await expect(page.getByText('비우면 이름으로 정해집니다')).toBeVisible();
-    const hintCodeBox = await code.boundingBox();
+    const hintCodeBox = await settledBox(code);
     const hintNameBox = await name.boundingBox();
     expect(hintCodeBox).not.toBeNull();
     expect(hintNameBox).not.toBeNull();
@@ -1508,6 +1509,7 @@ test.describe('비활성·저장 사유가 버튼의 가로 위치를 바꾸지 
     await expect(reason).toHaveText(wideReason);
     await expectReasonUnclipped(reason);
 
+    await waitForFiniteAnimations(drawer);
     const submitWith = await submitBtn.boundingBox();
     const cancelWith = await cancelBtn.boundingBox();
     expect(submitWith).not.toBeNull();
@@ -1554,7 +1556,7 @@ test.describe('비활성·저장 사유가 버튼의 가로 위치를 바꾸지 
     const submitBtn = dialog.getByRole('button', { name: '저장', exact: true });
     const cancelBtn = dialog.getByRole('button', { name: '취소', exact: true });
     await expect(submitBtn).toHaveAttribute('aria-disabled', 'true');
-    await dialog.evaluate(el => Promise.all(el.getAnimations().map(a => a.finished)));
+    await waitForFiniteAnimations(dialog);
     const blockedReasonId = await submitBtn.getAttribute('aria-describedby');
     expect(blockedReasonId).toBeTruthy();
     const blockedReason = dialog.locator(`[id="${blockedReasonId}"]`);
@@ -1579,8 +1581,6 @@ test.describe('비활성·저장 사유가 버튼의 가로 위치를 바꾸지 
 
     await dialog.getByLabel('뷰 이름').fill('저장 중 위치 확인');
     await expect(submitBtn).not.toHaveAttribute('aria-disabled', 'true');
-    // Wait for the dialog's zoom-in open animation to settle before recording idle coordinates.
-    await dialog.evaluate(el => Promise.all(el.getAnimations().map(a => a.finished)));
 
     const readLabelAndChip = () => submitBtn.evaluate(btn => {
       const textNode = [...btn.childNodes].find(node => node.nodeType === Node.TEXT_NODE && (node.textContent ?? '').trim().length > 0);

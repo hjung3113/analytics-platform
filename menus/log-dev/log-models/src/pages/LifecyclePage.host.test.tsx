@@ -180,14 +180,14 @@ async function waitFor(assertion: () => void) {
   }
 }
 function activateRoundTab(name: string) { const node = [...document.querySelectorAll<HTMLElement>('[role="tab"]')].find(n => n.textContent?.startsWith(name)); if (!node) throw new Error('Missing tab ' + name); act(() => { node.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 })); }); }
-const workspaceRoundTab = (name: string) => within(element('[role="tablist"][aria-label="Round 상세 보기"]')).getByRole('tab', { name });
+const workspaceRoundTab = (name: string) => within(element('[role="tablist"][aria-label="차수 상세 보기"]')).getByRole('tab', { name });
 const roundSelector = () => within(container).getByRole('combobox', { name: '차수 목록' });
 function selectWorkspaceRound(label: string) {
   fireEvent.click(roundSelector());
   fireEvent.click(within(document.body).getByRole('option', { name: label }));
 }
 const rulesRegion = () => element('section[aria-label="규칙 결과"]');
-const requestsRegion = () => element('section[aria-label="Round 검증 실행 요청"]');
+const requestsRegion = () => element('section[aria-label="차수 검증 실행 요청"]');
 const query = () => new URLSearchParams(window.location.search);
 async function traverse(direction: 'back' | 'forward') {
   await act(async () => {
@@ -497,7 +497,7 @@ describe('lifecycle interactions with the real Kernel host', () => {
     activateRoundTab('설정·이력');
     // Page 1 holds the decisive request: it is shown in 결과·결함 but not chosen, so no row reads as active.
     await waitFor(() => expect(text(ID.slice(0, 8), requestsRegion())).toBe(true));
-    expect(document.querySelector('section[aria-label="Round 검증 실행 요청"] [aria-current="true"]')).toBeNull();
+    expect(document.querySelector('section[aria-label="차수 검증 실행 요청"] [aria-current="true"]')).toBeNull();
     click(button('다음', requestsRegion()));
     await waitFor(() => expect(query().get('requestsPage')).toBe('2'));
     await waitFor(() => expect(text('cccccccc', requestsRegion())).toBe(true));
@@ -505,7 +505,7 @@ describe('lifecycle interactions with the real Kernel host', () => {
     expect(head()).toContain('시도 #7');
     expect(head()).toContain(`요청 ${ID.slice(0, 8)}`);
     expect(queries.filter(q => q.endpoint === 'logLifecycle.ruleResults').every(q => q.params.attemptId === ID)).toBe(true);
-    expect(document.querySelector('section[aria-label="Round 검증 실행 요청"] [aria-current="true"]')).toBeNull();
+    expect(document.querySelector('section[aria-label="차수 검증 실행 요청"] [aria-current="true"]')).toBeNull();
     click(button('cccccccc', requestsRegion()));
     await waitFor(() => expect(query().get('request')).toBe(OTHER));
     await waitFor(() => expect(head()).toContain('시도 #2'));
@@ -567,7 +567,7 @@ describe('lifecycle interactions with the real Kernel host', () => {
       click(button('기록', element('[role="alertdialog"]')));
     } else {
       activateRoundTab('설정·이력');
-      const title = kind === 'close' ? 'Round 종료' : '요청 등록';
+      const title = kind === 'close' ? '차수 종료' : '요청 등록';
       click(button(title));
       await waitFor(() => expect(document.querySelector('[role="dialog"]')).not.toBeNull());
       click(button(title, element('[role="dialog"]')));
@@ -587,7 +587,7 @@ describe('lifecycle interactions with the real Kernel host', () => {
 describe('Round «원본/시퀀스» tab (#1475)', () => {
   const FILE = { fileRef: 's3://synthetic/a.log', order: 2, sha256: 'a'.repeat(64) };
   const original = { sampleSet: round.sampleSet, first: rules[0]! };
-  const tabs = () => document.querySelector('[role="tablist"][aria-label="Round 상세 보기"]');
+  const tabs = () => document.querySelector('[role="tablist"][aria-label="차수 상세 보기"]');
   const tab = (name: string) => { const found = [...document.querySelectorAll<HTMLElement>('[role="tab"]')].find(n => n.textContent?.startsWith(name)); if (!found) throw new Error('Missing tab ' + name + ' among ' + [...document.querySelectorAll('[role="tab"]')].map(n => JSON.stringify(n.textContent)).join()); return found; };
   // Radix Tabs activates on mouse down, not on click.
   const activate = (node: HTMLElement) => act(() => { node.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 })); });
@@ -972,7 +972,7 @@ describe('human validation records with the real Kernel host (#1808 N3)', () => 
     await waitForDom(() => expect(activityHas('다른 사람 첫 댓글')).toBe(true));
     await waitForEditableComment('');
     pasteComment('탭 전환 초안');
-    activateRoundTab('Round 토론');
+    activateRoundTab('차수 토론');
     await waitFor(() => expect(document.querySelector(editorSelector)).toBeNull());
     activateRoundTab('결과·결함');
     await waitForEditableComment('탭 전환 초안');
@@ -1098,16 +1098,16 @@ describe('human validation records with the real Kernel host (#1808 N3)', () => 
       await ready();
       await waitFor(() => expect(text('R-3 · 최초 관찰', dialog())).toBe(true));
       expect(dialog().textContent).toContain('해시 불일치');
-      expect(dialog().textContent).toContain('다른 Round 근거');
-      expect(dialog().textContent).not.toContain('Round 재발');
+      expect(dialog().textContent).toContain('다른 차수의 근거');
+      expect(dialog().textContent).not.toContain('차수에서 재발');
       expect([...dialog().querySelectorAll('button')].filter(node => node.textContent === '원본에서 보기')).toHaveLength(1);
       // An action is a one-line bordered button, never a bare text link (lead.md §Screen check 6).
       const openSource = button('원본에서 보기', dialog());
       expect(openSource.classList.contains('border')).toBe(true);
       expect(openSource.classList.contains('underline-offset-4')).toBe(false);
       click(button('발생 더 보기', dialog()));
-      await waitFor(() => expect(dialog().textContent).toContain('2개 Round 재발'));
-      expect(dialog().textContent).toContain('Round 확인 불가');
+      await waitFor(() => expect(dialog().textContent).toContain('2개 차수에서 재발'));
+      expect(dialog().textContent).toContain('차수 확인 불가');
       click(button('원본에서 보기', dialog()));
       await waitFor(() => expect(text('합성 원본 화면')).toBe(true));
       expect(t.queries.some(q => q.endpoint === 'logLifecycle.validationIssueDetail' && q.params.cursor === 'next')).toBe(true);
@@ -1591,7 +1591,7 @@ describe('attempt diagnostics with the real Kernel host (#1815 B2)', () => {
     mount(`&request=${ID}&attempt=${ID}&diagnostic=synthetic-validator:timing:segment:1&diagnosticRule=${rules[1]!.id}`, 26, 'round', diagnosticRead);
     await ready();
     activateRoundTab('설정·이력');
-    await waitFor(() => expect(document.querySelector('section[aria-label="Round 검증 실행 요청"]')).not.toBeNull());
+    await waitFor(() => expect(document.querySelector('section[aria-label="차수 검증 실행 요청"]')).not.toBeNull());
     if (key === 'request') click(button(B.slice(0, 8), requestsRegion()));
     else if (key === 'requestsPage') click(button('다음', requestsRegion()));
     else {
@@ -1693,7 +1693,7 @@ describe('F-1 lifecycle page head', () => {
   it.each(['project', 'round', 'requests'])('renders one native page for %s', async route => {
     mount('', 1, route);
     await waitFor(() => expect(document.querySelectorAll('[data-platform-page]')).toHaveLength(1));
-    const detailTitle = route === 'round' ? 'ETCH-300 · Round 3' : 'ETCH-300 · 개발 건';
+    const detailTitle = route === 'round' ? 'ETCH-300 · 3차' : 'ETCH-300 · 개발 건';
     await waitFor(() => expect(document.querySelector('h1')?.textContent).toContain(route === 'requests' ? '검증 요청' : detailTitle));
   });
   it('moves project editing into the management drawer and returns focus to its visible opener', async () => {
@@ -1750,7 +1750,7 @@ describe('Round compact table toolbar (#2308)', () => {
     const scope = element('[role="radiogroup"][aria-label="결과 범위"]');
     expect(scope.closest('[data-table-page-controls]')).toBeTruthy();
     expect(button('Gate 결정').closest('header')).toBeTruthy();
-    expect(document.querySelector('h1')?.textContent).toBe('ETCH-300 · Round 3');
+    expect(document.querySelector('h1')?.textContent).toBe('ETCH-300 · 3차');
     expect([...document.querySelectorAll('h2')].some(h => h.textContent === '규칙 결과' && !h.classList.contains('sr-only'))).toBe(false);
     expect(element('[data-testid="result-first-workbench"]').querySelectorAll('[aria-live="polite"]')).toHaveLength(1);
     expect([...document.querySelectorAll('[aria-live="polite"]')].filter(node => node.textContent?.trim())).toHaveLength(1);
@@ -2556,9 +2556,9 @@ describe('workspace project lifetime and evidence', () => {
       expect(location.pathname).toBe(`/logDev/log-model-project/${ID}`);
       await waitFor(() => expect(workspaceRoundTab('설정·이력').closest('[hidden]')).toBeNull());
       fireEvent.mouseDown(workspaceRoundTab('설정·이력'), { button: 0 });
-      await waitFor(() => expect(button('Round 종료').closest('[hidden]')).toBeNull());
-      click(button('Round 종료'));
-      click(button('Round 종료', element('[role="dialog"]')));
+      await waitFor(() => expect(button('차수 종료').closest('[hidden]')).toBeNull());
+      click(button('차수 종료'));
+      click(button('차수 종료', element('[role="dialog"]')));
       await waitFor(() => expect(t.sent[1]?.request).toMatchObject({ action: 'logLifecycle.roundClose', input: { id: ID } }));
       roundState = 'closed';
       await act(async () => respondOk(t.sent[1]!));
@@ -3797,7 +3797,7 @@ describe('Round owner lifetime', () => {
   const vfReason = '합성 VF 결정 초안';
   const discussionDraft = '합성 Round 댓글 초안';
   const vfReasonField = () => within(element('[data-testid="vf-review-drawer"]')).getByLabelText(/사유 \(한 줄\)/);
-  const discussionField = () => within(container).getByRole('textbox', { name: /Round 전체 댓글/ });
+  const discussionField = () => within(container).getByRole('textbox', { name: /차수 전체 댓글/ });
   function draftHost(read: NonNullable<typeof extraRead> = () => undefined) {
     const item = {
       itemId: 'VF-001', itemKind: 'single', reviewKind: 'defect_candidate', reviewState: 'decidable', pending: true,
@@ -3824,8 +3824,8 @@ describe('Round owner lifetime', () => {
     await waitFor(() => expect(vfReasonField()).toBeEnabled());
   }
   async function writeDiscussionDraft() {
-    await waitFor(() => expect(workspaceRoundTab('Round 토론')).toBeEnabled());
-    activateRoundTab('Round 토론');
+    await waitFor(() => expect(workspaceRoundTab('차수 토론')).toBeEnabled());
+    activateRoundTab('차수 토론');
     await waitFor(() => expect(discussionField()).toBeEnabled());
     fireEvent.change(discussionField(), { target: { value: discussionDraft } });
   }
@@ -3836,7 +3836,7 @@ describe('Round owner lifetime', () => {
   async function expectDrafts() {
     await openVfDraft();
     expect(vfReasonField()).toHaveValue(vfReason);
-    activateRoundTab('Round 토론');
+    activateRoundTab('차수 토론');
     await waitFor(() => expect(discussionField()).toHaveValue(discussionDraft));
   }
 
@@ -3867,7 +3867,7 @@ describe('Round owner lifetime', () => {
     draftHost();
     await writeDiscussionDraft();
     await visitStage(stage);
-    activateRoundTab('Round 토론');
+    activateRoundTab('차수 토론');
     await waitFor(() => expect(discussionField()).toHaveValue(discussionDraft));
   });
 
@@ -3893,7 +3893,7 @@ describe('Round owner lifetime', () => {
     await writeDiscussionDraft();
     if (loss === 'permission') {
       t.setLivePermission(ISSUE_CONTRIBUTE, false);
-      expect(within(container).queryByRole('textbox', { name: /Round 전체 댓글/ })).toBeNull();
+      expect(within(container).queryByRole('textbox', { name: /차수 전체 댓글/ })).toBeNull();
       t.setLivePermission(ISSUE_CONTRIBUTE, true);
     } else {
       blocked = true;
@@ -4095,7 +4095,7 @@ describe('Round owner lifetime', () => {
     await waitFor(() => expect(dialog()).toHaveTextContent('규칙 결과를 연결했습니다. 근거 위치 1개 추가.'));
   });
 
-  const commentField = () => within(container).queryByRole('textbox', { name: /Round 전체 댓글/ });
+  const commentField = () => within(container).queryByRole('textbox', { name: /차수 전체 댓글/ });
   function discussionHost() {
     let hold = false;
     let finish: ((data: ApiResponse<never>) => void) | undefined;
@@ -4124,7 +4124,7 @@ describe('Round owner lifetime', () => {
     await answer(t, 0, 'forbidden');
     if (leave) {
       await stage('검수');
-      activateRoundTab('Round 토론');
+      activateRoundTab('차수 토론');
     }
     await waitFor(() => expect(document.body).toHaveTextContent(refusal));
     const field = commentField();

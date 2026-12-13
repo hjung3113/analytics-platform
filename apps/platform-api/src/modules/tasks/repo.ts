@@ -6,6 +6,7 @@ import type { Scope, ScopeActorContext } from '../permissions/scope-service.js';
 
 import type {
   FindingSourceType,
+  ReporterFacingStatus,
   TaskCommentKind,
   TaskDetailSource,
   TaskPriority,
@@ -136,7 +137,7 @@ export async function insertTask(
     )
     VALUES (
       ${input.workspaceId}, ${displayId}, ${input.primaryManagedSystemId}, ${input.title},
-      ${stateLiteral<TaskStatus>('backlog')}, ${input.priority}, ${input.assigneeActorId}, ${input.assigneeTeamId ?? null}, ${input.dueDate},
+      ${stateLiteral<TaskStatus>('backlog')}, ${input.priority satisfies TaskPriority}, ${input.assigneeActorId}, ${input.assigneeTeamId ?? null}, ${input.dueDate},
       ${input.milestoneId}, ${input.analyticsAreaId}, ${input.sourceTaskRequestId},
       ${input.createdBy}
     )
@@ -169,7 +170,7 @@ export async function updateTaskStatus(
 ): Promise<TaskRow> {
   const result = await tx.execute<TaskRowSql>(sql`
     UPDATE task.tasks
-       SET status = ${input.status},
+       SET status = ${input.status satisfies TaskStatus},
            updated_at = now()
      WHERE id = ${input.taskId}
        AND workspace_id = ${input.workspaceId}
@@ -216,7 +217,7 @@ export async function insertTaskComment(
     )
     VALUES (
       ${input.workspaceId}, ${input.taskId}, ${input.actorId}, ${input.kind},
-      ${input.fromStatus}, ${input.toStatus},
+      ${input.fromStatus satisfies TaskStatus | null}, ${input.toStatus satisfies TaskStatus | null},
       ${JSON.stringify(input.bodyRichContent)}::jsonb
     )
     RETURNING id, task_id, actor_id, kind, from_status, to_status, body_rich_content,
@@ -370,7 +371,7 @@ export function taskReleasedWithPublicUpdatePredicate(taskTable: SQL): SQL {
 
 function listPredicates(input: ListInput) {
   const predicates = [sql`workspace_id = ${input.workspaceId}`];
-  if (input.status !== undefined) predicates.push(sql`status = ${input.status}`);
+  if (input.status !== undefined) predicates.push(sql`status = ${input.status satisfies TaskStatus}`);
   if (input.assigneeTeamId !== undefined)
     predicates.push(sql`assignee_team_id = ${input.assigneeTeamId}`);
   const assigneeAlternatives = [];
@@ -385,7 +386,7 @@ function listPredicates(input: ListInput) {
   if (input.priorities !== undefined && input.priorities.length > 0)
     predicates.push(
       sql`priority IN (${sql.join(
-        input.priorities.map((priority) => sql`${priority}`),
+        input.priorities.map((priority) => sql`${priority satisfies TaskPriority}`),
         sql`, `,
       )})`,
     );
@@ -667,7 +668,7 @@ export async function countGroupedTasksForReport(
       WHERE report_tasks.status = ${stateLiteral<TaskStatus>('released')}
     ), released_vocs AS (
       SELECT task_id,
-        bool_or(reporter_facing_status NOT IN ('resolved', 'closed')) AS unresolved
+        bool_or(reporter_facing_status NOT IN (${stateLiteral<ReporterFacingStatus>('resolved')}, ${stateLiteral<ReporterFacingStatus>('closed')})) AS unresolved
       FROM released_voc_links GROUP BY task_id
     ), released_updates AS (
       SELECT DISTINCT link.task_id

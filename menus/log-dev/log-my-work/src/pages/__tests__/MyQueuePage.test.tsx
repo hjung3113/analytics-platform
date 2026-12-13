@@ -396,10 +396,10 @@ describe('MyQueuePage', () => {
     const text = document.body.textContent ?? '';
     expect(text).toContain('검수 대기');
     expect(text).toContain('ETCH-300');
-    expect(text).toContain('Round 3');
+    expect(text).toContain('3차');
     expect(text).toContain('3건');
     expect(text).toContain('MODEL-B');
-    expect(text).toContain('Round 1');
+    expect(text).toContain('1차');
     expect(text).toContain('1건');
     expect(text).toContain('결함 후보');
     expect(text).toContain('검토 후보');

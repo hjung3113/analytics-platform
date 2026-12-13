@@ -4,6 +4,7 @@
 // the high-priority triage queue. Fixtures use direct SQL so mutation rate
 // limits do not affect this read-path coverage.
 
+import type { EntityLinkStatus } from '@ap/feature-shared';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
@@ -406,7 +407,7 @@ describe.skipIf(!runIntegration)('GET triage high tab (#411)', () => {
           targetType,
           targetId,
           relationType,
-          status,
+          status satisfies EntityLinkStatus,
           msId,
           adminActorId,
           status === 'detached' ? adminActorId : null,

@@ -1,5 +1,5 @@
 import { renderHook } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { useFeatureTime } from '../../../components/FeatureTimestamp';
 import { formatDateOnly } from '../datetime';
 
@@ -23,10 +23,25 @@ describe('formatDateOnly', () => {
     // Date-only values represent their calendar day at midnight UTC; they must not shift a day.
     { input: '2026-10-01', expected: '2026. 10. 1.' },
     { input: '2024-02-29', expected: '2024. 2. 29.' },
+    { input: '0999-12-31', expected: '999. 12. 31.' },
     { input: '2026-02-29', expected: '—' },
     { input: '2026-02-30', expected: '—' },
     { input: 'invalid', expected: '—' },
   ])('formats $input as $expected', ({ input, expected }) => {
     expect(formatDateOnly(input)).toBe(expected);
+  });
+
+  it('keeps the dotted date shape when the locale formatter uses slashes', () => {
+    const formatter = new Intl.DateTimeFormat('ko-KR');
+    Object.defineProperty(formatter, 'format', { value: () => '2026/10/1' });
+    const dateTimeFormat = vi.spyOn(Intl, 'DateTimeFormat').mockImplementation(function () {
+      return formatter;
+    });
+
+    try {
+      expect(formatDateOnly('2026-10-01')).toBe('2026. 10. 1.');
+    } finally {
+      dateTimeFormat.mockRestore();
+    }
   });
 });
