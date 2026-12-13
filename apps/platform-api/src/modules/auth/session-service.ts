@@ -11,10 +11,11 @@ import { createHash, randomBytes } from 'node:crypto';
 import { and, eq, gt, isNull, sql } from 'drizzle-orm';
 
 import type { Db } from '../../db/client.js';
+import { stateLiteral } from '../../db/schema/check-values.js';
 import { actors, sessions } from '../../db/schema/core.js';
 import { HttpError } from '../../lib/errors.js';
 import { isDeadlock, isUniqueViolation } from '../../lib/pg-unique-violation.js';
-import type { RoleLevel } from '@ap/feature-shared';
+import type { ActorType, RoleLevel } from '@ap/feature-shared';
 import { hashToken } from '../../lib/token-hash.js';
 import type { DrizzleTx } from '../../db/tx.js';
 import type { AuthClaims } from './auth-provider.js';
@@ -28,8 +29,8 @@ export interface ActorRecord {
   externalId: string;
   email: string;
   displayName: string;
-  roleLevel: string;
-  actorType: string;
+  roleLevel: RoleLevel;
+  actorType: ActorType;
 }
 
 export interface SessionRecord {
@@ -284,7 +285,7 @@ export function createSessionService(deps: SessionServiceDeps) {
             id: hashToken(sessionId),
             actorId: actor.id,
             workspaceId: deps.workspaceId,
-            roleLevel: actor.roleLevel as RoleLevel,
+            roleLevel: actor.roleLevel,
           },
           actor,
           expiresAt,
@@ -331,7 +332,7 @@ export function createSessionService(deps: SessionServiceDeps) {
         email: string;
         display_name: string;
         role_level: RoleLevel;
-        actor_type: string;
+        actor_type: ActorType;
       }>(sql`
         WITH touched AS (
           UPDATE core.sessions
@@ -341,7 +342,7 @@ export function createSessionService(deps: SessionServiceDeps) {
              AND expires_at > ${rightNow}
              AND NOT EXISTS (
                SELECT 1 FROM core.actors sa
-                WHERE sa.id = core.sessions.actor_id AND sa.actor_type = 'system'
+                WHERE sa.id = core.sessions.actor_id AND sa.actor_type = ${stateLiteral<ActorType>('system')}
              )
         RETURNING id, actor_id, workspace_id
         )
@@ -400,7 +401,7 @@ export function createSessionService(deps: SessionServiceDeps) {
         email: string;
         display_name: string;
         role_level: RoleLevel;
-        actor_type: string;
+        actor_type: ActorType;
       }>(sql`
         SELECT s.id AS session_id,
                s.actor_id,

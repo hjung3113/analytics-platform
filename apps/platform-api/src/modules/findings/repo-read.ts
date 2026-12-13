@@ -1,3 +1,4 @@
+import type { EntityLinkStatus } from '@ap/feature-shared/enums';
 import type {
   EvidenceHighlightImportance,
   EvidenceHighlightSentiment,
@@ -147,7 +148,7 @@ function listPredicates(input: ListInput) {
   if (input.analyticsAreaId === 'unset') predicates.push(sql`f.analytics_area_id IS NULL`);
   else if (input.analyticsAreaId !== undefined)
     predicates.push(sql`f.analytics_area_id = ${input.analyticsAreaId}::uuid`);
-  if (input.status !== undefined) predicates.push(sql`f.status = ${input.status}`);
+  if (input.status !== undefined) predicates.push(sql`f.status = ${input.status satisfies Extract<FindingStatus, 'active'>}`);
   if (input.ownerActorId !== undefined)
     predicates.push(sql`f.owner_actor_id = ${input.ownerActorId}`);
   if (input.ownerTeamId !== undefined) predicates.push(sql`f.owner_team_id = ${input.ownerTeamId}`);
@@ -228,7 +229,7 @@ export async function findCreatedFindingSourceLink(
       AND target_type = 'finding'
       AND target_id = ${input.findingId}
       AND relation_type = 'created_finding'
-      AND status = 'active'
+      AND status = ${stateLiteral<EntityLinkStatus>('active')}
     ORDER BY created_at DESC, id DESC
     LIMIT 1
   `);

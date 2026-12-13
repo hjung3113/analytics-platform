@@ -45,7 +45,7 @@ it('places scope and visibly labelled opinion grade in the table controls withou
   expect(controls.getByRole('combobox', { name: '의견 등급' })).toBeVisible();
   expect(controls.getByText('의견 등급:')).toBeVisible();
   expect(screen.queryByRole('heading', { name: '규칙 결과' })).toBeNull();
-  expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('SYN-300 · Round 3');
+  expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('SYN-300 · 3차');
 });
 it('keeps the same table and controls through loading and error', () => {
   const mounted = setup();

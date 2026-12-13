@@ -30,11 +30,14 @@ import {
   PermissionBlockedPanel,
   SearchInput,
   WorkbenchShell,
+  prefersReducedMotion,
   readMotionTiming,
+  subscribeMotion,
 } from '@ap/ui';
 import {
   type Announcements,
   DndContext,
+  defaultDropAnimation,
   type DragEndEvent,
   DragOverlay,
   type DragStartEvent,
@@ -75,6 +78,25 @@ import { useTaskStatusTransition } from '../hooks/useTaskStatusTransition';
 import { validateTasksSearch } from './task-search';
 
 // Never auto-select: the board opens a card only from the URL or a click.
+function taskDropAnimation(): DropAnimation | null {
+  const timing = readMotionTiming('slow', 'enter');
+  if (timing.durationMs === 0) return null;
+  return {
+    duration: timing.durationMs,
+    easing: timing.easing,
+    sideEffects: args => {
+      const restore = defaultDropAnimation.sideEffects?.(args);
+      const unsubscribe = subscribeMotion(() => {
+        if (prefersReducedMotion()) {
+          // The overlay waits for animation.onfinish before it releases the overlay and restores the original node.
+          for (const animation of args.dragOverlay.node.getAnimations?.() ?? []) animation.finish();
+        }
+      });
+      return () => { unsubscribe(); restore?.(); };
+    },
+  };
+}
+
 const NO_AUTO_SELECT: readonly { id: string }[] = [];
 const SELECTION_LIMIT = 20;
 function preventKeyboardArrowDefault(event: KeyboardEvent) {
@@ -217,13 +239,8 @@ export function TaskBoardScreen({ capability = 'finding.manage', renderDetail }:
   const [dropAnimation, setDropAnimation] = React.useState<DropAnimation | null>(null);
   const geometry = useTaskBoardDragGeometry();
   const { boardScroller } = geometry;
-  const keyboardTiming = readMotionTiming('fast', 'standard');
-  // dnd-kit supports null at runtime, but its transition type omits it.
-  const overlayTransition = (
-    keyboardTiming.durationMs === 0
-      ? null
-      : `transform ${keyboardTiming.durationMs}ms ${keyboardTiming.easing}`
-  ) as string;
+  // The global CSS stops the overlay's keyboard transition when the preference changes.
+  const overlayTransition = 'transform var(--motion-duration-fast) var(--motion-ease-standard)';
   const [groupBy, setGroupBy] = React.useState<TaskBoardGroupBy>('status');
   const [filters, setFilters] = React.useState<Filters>({});
   const [milestoneScope, setMilestoneScope] = React.useState(managedSystem);
@@ -438,10 +455,7 @@ export function TaskBoardScreen({ capability = 'finding.manage', renderDetail }:
   function onDragStart(event: DragStartEvent) {
     keyboardFocus.startDrag();
     geometry.onDragStart(event);
-    const timing = readMotionTiming('slow', 'enter');
-    setDropAnimation(
-      timing.durationMs === 0 ? null : { duration: timing.durationMs, easing: timing.easing },
-    );
+    setDropAnimation(taskDropAnimation());
     setActiveTask((event.active.data.current?.task as TaskDto | undefined) ?? null);
   }
   function onDragEnd(event: DragEndEvent) {
@@ -450,13 +464,8 @@ export function TaskBoardScreen({ capability = 'finding.manage', renderDetail }:
     const target = event.over?.id;
     const willMove =
       groupBy === 'status' && task && typeof target === 'string' && task.status !== target;
-    const timing = readMotionTiming('slow', 'enter');
-    // dnd-kit reads this state in its layout effect after the end-event commit.
-    setDropAnimation(
-      willMove || timing.durationMs === 0
-        ? null
-        : { duration: timing.durationMs, easing: timing.easing },
-    );
+    // dnd-kit reads this state after the end-event commit.
+    setDropAnimation(willMove ? null : taskDropAnimation());
     setActiveTask(null);
     if (willMove) {
       const recoverRejection =

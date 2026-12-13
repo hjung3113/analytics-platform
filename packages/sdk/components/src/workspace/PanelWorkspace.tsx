@@ -322,7 +322,7 @@ function WorkspaceBody({ panels, awayPanels, panelSplits, presets: given, initia
   const panelMinimums = new Map(panels.map(panel => [panel.id, { minWidth: panel.minWidth, minHeight: panel.minHeight }]));
   const rowMinimum = rowMinimumOf(panelMinimums);
   const declaredHeights = new Map(panels.flatMap(panel => (validPreferred(panel.preferredHeight) ? [[panel.id, panel.preferredHeight] as const] : [])));
-  const rowPreferred = declaredHeights.size > 0 ? rowPreferredOf(declaredHeights, panelMinimums, dockTheme(true).gap) : undefined;
+  const rowPreferred = declaredHeights.size > 0 ? rowPreferredOf(declaredHeights, panelMinimums, dockTheme.gap) : undefined;
   const below = panels.filter(panel => panel.placement === 'below' && panel.id !== primaryId).map(panel => panel.id);
   const declaredRows = new Map<string, string[]>();
   for (const panel of panels) {
@@ -720,7 +720,8 @@ function WorkspaceBody({ panels, awayPanels, panelSplits, presets: given, initia
   const floatingPanels = edgesNarrow ? [] : [...Object.entries(state.panels ?? {}).flatMap(([panelId, { place }]) => place.at === 'float' && isFloating(panelId) ? [{ panelId, ...place.box }] : []), ...(activePeek ? [activePeek] : [])];
   const peekPanel = panels.find(panel => panel.id === activePeek?.panelId);
   const peekHeightFloor = Math.max(PEEK_BODY_FLOOR, peekPanel?.preferredHeight ?? 0, peekPanel?.minHeight ?? 0) + PEEK_HEADER_HEIGHT;
-  const dockPanels: DockPanel[] = panels.filter(panel => shown.includes(panel.id) || floatingPanels.some(item => item.panelId === panel.id)).map(panel => ({
+  const dockIds = JSON.stringify(panels.filter(panel => shown.includes(panel.id) || floatingPanels.some(item => item.panelId === panel.id)).map(panel => panel.id));
+  const dockDeclarations = useMemo<DockPanel[]>(() => panels.map(panel => ({
     id: panel.id, title: tx(panel.title), minWidth: panel.minWidth, minHeight: panel.minHeight, primary: panel.id === primaryId,
     analysisSelectionSourceId: panel.analysisSelectionSourceId,
     render: () => <InWorkspacePanelProvider value>
@@ -728,7 +729,11 @@ function WorkspaceBody({ panels, awayPanels, panelSplits, presets: given, initia
         {panel.render()}
       </WorkspacePanelRemoveProvider>
     </InWorkspacePanelProvider>,
-  }));
+  })), [panels, primaryId, removePanel, tx]);
+  const dockPanels = useMemo(() => {
+    const ids = new Set<string>(JSON.parse(dockIds));
+    return dockDeclarations.filter(panel => ids.has(panel.id));
+  }, [dockDeclarations, dockIds]);
   // Badges reach the tab through these two callbacks; their identity follows the badges alone, so other changes do not rebuild the tabs.
   const badgeSignature = JSON.stringify(panels.map(panel => [panel.id, panel.badge ? [panel.badge.count ?? null, panel.badge.tone ?? 'neutral', tx(panel.badge.description), tx(panel.title)] : null]));
   const badges = useMemo(() => new Map((JSON.parse(badgeSignature) as [string, [number | null, 'neutral' | 'warning', string, string] | null][]).flatMap(([id, badge]) => (badge ? [[id, badge] as const] : []))), [badgeSignature]);

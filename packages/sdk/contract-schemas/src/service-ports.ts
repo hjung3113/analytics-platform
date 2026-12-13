@@ -20,7 +20,7 @@ export const PEOPLE_LOOKUP_MAX = 200;
 /** Same per-profile limits as @ap/contracts. This package has no runtime dependency on it. */
 export const UPLOAD_FILE_MAX_BYTES_BY_PROFILE = { default: 33_554_432, 'data-file': 67_108_864, 'log-archive': LOG_ARCHIVE_MAX_BYTES } as const;
 export const UPLOAD_FILE_MAX_BYTES = UPLOAD_FILE_MAX_BYTES_BY_PROFILE.default;
-export const PREFERENCE_KEY_SOURCE = '^(?:favorites|recents|lastScope|lang|columns:[A-Za-z0-9_.-]{1,100})$';
+export const PREFERENCE_KEY_SOURCE = '^(?:favorites|recents|lastScope|lang|motion|columns:[A-Za-z0-9_.-]{1,100})$';
 
 /** UTF-8 byte length of the JSON text of a value (a lone surrogate counts as its 3-byte replacement). */
 export function jsonBytes(value: unknown): number {

@@ -6,6 +6,7 @@
 //   platform    -> the registry-owned 「플랫폼」 system is always open, whatever its stored mode.
 // An explicit deny wins over everyone including Admin, like every other capability (05-permission-policy §Check Order).
 
+import type { VocCreateMode } from '@ap/feature-shared/enums';
 import type { Tx } from '../../db/tx.js';
 import { listLiveManagedSystemsForVocCreate } from '../managed-systems/read-projections.js';
 import { PLATFORM_MANAGED_SYSTEM_EXTERNAL_KEY } from '../managed-systems/registry-keys.js';
@@ -15,12 +16,12 @@ import {
   loadDenyAndGrantRows,
 } from './check-service.js';
 
-export type VocCreateMode = 'open' | 'restricted';
+export type { VocCreateMode };
 
 export interface VocCreateSystem {
   id: string;
   external_key: string | null;
-  voc_create_mode: string;
+  voc_create_mode: VocCreateMode;
 }
 
 /** Why a target is closed. `restricted` also covers an explicit deny, so the wire never says which row applied. */
@@ -39,7 +40,7 @@ function isAlwaysOpen(system: VocCreateSystem): boolean {
 /** The one rule both entry points share; `denied`/`granted` come from the same deny and grant rows `checkCapability` reads. */
 function vocCreateAllowed(
   system: VocCreateSystem,
-  actor: { role_level: string },
+  actor: Pick<ActorContext, 'role_level'>,
   facts: { denied: boolean; granted: boolean },
 ): boolean {
   if (facts.denied) return false;

@@ -1,3 +1,4 @@
+import type { PermissionRequestStatus } from '@ap/feature-shared/enums';
 import type { DbHandle } from '../db/client.js';
 
 export async function grantCapability(
@@ -85,7 +86,7 @@ export async function insertPermissionRequestRow(
     requestedCapability: string;
     requestedManagedSystemId?: string | null;
     reason: string;
-    status?: 'pending' | 'needs_more_info' | 'approved' | 'rejected' | 'expired' | 'revoked';
+    status?: Exclude<PermissionRequestStatus, 'cancelled'>;
   },
 ): Promise<{ id: string }> {
   const result = await dbHandle.pool.query<{ id: string }>(
@@ -101,7 +102,7 @@ export async function insertPermissionRequestRow(
       input.requestedCapability,
       input.requestedManagedSystemId ?? null,
       input.reason,
-      input.status ?? 'pending',
+      (input.status ?? 'pending') satisfies PermissionRequestStatus,
     ],
   );
   const id = result.rows[0]?.id;

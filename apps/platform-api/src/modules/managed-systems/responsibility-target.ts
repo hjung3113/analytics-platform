@@ -1,11 +1,9 @@
-import type { ResponsibilityDefaultFailure } from '@ap/feature-shared';
+import type { ResponsibilityDefaultFailureCategory, ResponsibilityDefaultRole } from '@ap/feature-shared/enums';
 import { and, eq } from 'drizzle-orm';
 import { actors, teams } from '../../db/schema/core.js';
 import type { Tx } from '../../db/tx.js';
 import { HttpError } from '../../lib/errors.js';
 import { type CheckService, applyAdminModuleBypass } from '../permissions/check-service.js';
-
-type Category = ResponsibilityDefaultFailure['category'];
 
 /** Registry eligibility is a routing hint; destination commands recheck their own capability. */
 export async function responsibilityTargetFailure(
@@ -13,10 +11,10 @@ export async function responsibilityTargetFailure(
   checkService: CheckService,
   workspaceId: string,
   managedSystemId: string | undefined,
-  kind: 'owner' | 'reviewer',
+  kind: ResponsibilityDefaultRole,
   actorId: string | null | undefined,
   teamId: string | null | undefined,
-): Promise<Category | null> {
+): Promise<ResponsibilityDefaultFailureCategory | null> {
   if (actorId && teamId) return 'invalid_pair';
   if (!actorId && !teamId) return 'missing';
   if (teamId) {
@@ -62,7 +60,7 @@ export async function validateResponsibilityDefault(
   checkService: CheckService,
   workspaceId: string,
   managedSystemId: string | undefined,
-  kind: 'owner' | 'reviewer',
+  kind: ResponsibilityDefaultRole,
   actorId: string | null | undefined,
   teamId: string | null | undefined,
 ): Promise<void> {

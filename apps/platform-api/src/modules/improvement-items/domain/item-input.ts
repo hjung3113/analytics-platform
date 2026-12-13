@@ -12,14 +12,17 @@ import { z } from 'zod';
 import { bounded, clearableText, requiredText, uuid } from '../../../lib/input/fields.js';
 import type { FieldError } from '../../menu-dispatch/types.js';
 import { unsafeText } from '../../../lib/text-safety.js';
-import { TARGET_KINDS } from './item-filters.js';
+import {
+  IMPROVEMENT_EFFECT_RESULTS,
+  IMPROVEMENT_ITEM_STATUSES,
+  IMPROVEMENT_TARGET_KINDS,
+} from '@ap/feature-shared/enums';
 
 export const PROBLEM_MAX = 500;
 export const LONG_TEXT_MAX = 2000;
 export const SHORT_TEXT_MAX = 200;
 export const TARGETS_MAX = 50;
 export const ORIGIN_CONTEXT_MAX_BYTES = 8 * 1024;
-export const EFFECT_RESULTS = ['effective', 'ineffective', 'inconclusive'] as const;
 
 const DAY = /^(\d{4})-(\d{2})-(\d{2})$/;
 function isCalendarDay(value: string): boolean {
@@ -67,7 +70,7 @@ export type OriginInput = z.infer<typeof originSchema>;
 
 const targetSchema = z
   .object({
-    kind: z.enum(TARGET_KINDS, { errorMap: (_i, ctx) => ({ message: ctx.data === undefined ? 'required' : 'malformed' }) }),
+    kind: z.enum(IMPROVEMENT_TARGET_KINDS, { errorMap: (_i, ctx) => ({ message: ctx.data === undefined ? 'required' : 'malformed' }) }),
     externalKey: requiredText(SHORT_TEXT_MAX),
     displayName: bounded(SHORT_TEXT_MAX).transform((v) => v.trim()),
   })
@@ -78,7 +81,7 @@ const targetsSchema = z.array(targetSchema, NON_TEXT).max(TARGETS_MAX, { message
 
 const effectSchema = z
   .object({
-    result: z.enum(EFFECT_RESULTS, { errorMap: (_i, ctx) => ({ message: ctx.data === undefined ? 'required' : 'malformed' }) }),
+    result: z.enum(IMPROVEMENT_EFFECT_RESULTS, { errorMap: (_i, ctx) => ({ message: ctx.data === undefined ? 'required' : 'malformed' }) }),
     note: clearableText(LONG_TEXT_MAX),
     compareLink: bounded(LONG_TEXT_MAX)
       .nullable()
@@ -138,7 +141,7 @@ export const ITEM_INPUT_SCHEMAS = {
   itemSetStatus: z
     .object({
       itemId: uuid,
-      status: z.enum(['in_progress', 'done', 'verified', 'dropped', 'open'], {
+      status: z.enum(IMPROVEMENT_ITEM_STATUSES, {
         errorMap: (_i, ctx) => ({ message: ctx.data === undefined ? 'required' : 'malformed' }),
       }),
       action: clearableText(LONG_TEXT_MAX),

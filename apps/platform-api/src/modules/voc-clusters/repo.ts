@@ -1,3 +1,5 @@
+import type { ActorType } from '@ap/feature-shared/enums';
+import type { EntityLinkStatus } from '@ap/feature-shared/enums';
 import type { VocClusterStatus } from '@ap/feature-shared';
 import type { ReporterFacingStatus, VOC_CLUSTER_CONFIDENCES, VocSeverity } from '@ap/feature-shared/enums';
 import { sql } from 'drizzle-orm';
@@ -145,7 +147,7 @@ export async function insertVocCluster(
       status, primary_managed_system_id, created_by
     )
     VALUES (
-      ${input.workspaceId}, ${displayId}, ${input.title}, ${input.summary}, ${input.severity},
+      ${input.workspaceId}, ${displayId}, ${input.title}, ${input.summary}, ${input.severity satisfies VocSeverity | null},
       ${input.confidence}, ${input.rationale}, ${input.ownerUserId}, ${stateLiteral<VocClusterStatus>('draft')},
       ${input.primaryManagedSystemId}, ${input.createdBy}
     )
@@ -269,7 +271,7 @@ export async function listCreatedFindingsForClusters(
       AND l.source_id = ANY(${sqlUuidArray(input.clusterIds)})
       AND l.target_type = 'finding'
       AND l.relation_type IN ('created_finding', 'evidence_of')
-      AND l.status = 'active'
+      AND l.status = ${stateLiteral<EntityLinkStatus>('active')}
       AND ${findingScopePredicate}
     ORDER BY l.created_at DESC, l.id DESC
   `);
@@ -300,11 +302,11 @@ export async function updateVocCluster(
   const setClauses: ReturnType<typeof sql>[] = [sql`updated_at = now()`];
   if (input.title !== undefined) setClauses.push(sql`title = ${input.title}`);
   if (input.summary !== undefined) setClauses.push(sql`summary = ${input.summary}`);
-  if (input.severity !== undefined) setClauses.push(sql`severity = ${input.severity}`);
+  if (input.severity !== undefined) setClauses.push(sql`severity = ${input.severity satisfies VocSeverity | null}`);
   if (input.confidence !== undefined) setClauses.push(sql`confidence = ${input.confidence}`);
   if (input.rationale !== undefined) setClauses.push(sql`rationale = ${input.rationale}`);
   if (input.ownerUserId !== undefined) setClauses.push(sql`owner_user_id = ${input.ownerUserId}`);
-  if (input.status !== undefined) setClauses.push(sql`status = ${input.status}`);
+  if (input.status !== undefined) setClauses.push(sql`status = ${input.status satisfies Extract<VocClusterStatus, 'confirmed'>}`);
   if (input.confirmedBy !== undefined) {
     setClauses.push(sql`confirmed_by = ${input.confirmedBy}`);
     setClauses.push(sql`confirmed_at = now()`);
@@ -339,7 +341,7 @@ export async function isAssignableClusterOwner(
       FROM core.actors
       WHERE id = ${input.actorId}
         AND workspace_id = ${input.workspaceId}
-        AND actor_type = 'internal_member'
+        AND actor_type = ${stateLiteral<ActorType>('internal_member')}
     ) AS exists
   `);
   return result.rows[0]?.exists === true;

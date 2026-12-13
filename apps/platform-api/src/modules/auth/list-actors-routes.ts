@@ -19,6 +19,8 @@
 //   - Response: { actors: Array<{ id, display_name, email, role_level, actor_type }> }
 //     ordered by display_name ASC, id ASC for stable iteration.
 
+import type { ActorListItem, RoleLevel } from '@ap/feature-shared';
+import { ACTOR_TYPE_VALUES } from '@ap/feature-shared/enums';
 import { and, eq, inArray } from 'drizzle-orm';
 import type { FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
@@ -29,13 +31,12 @@ import { HttpError } from '../../lib/errors.js';
 import { requireSession } from '../../middleware/require-session.js';
 import { requireWorkspace } from '../../middleware/require-workspace.js';
 import type { SessionService } from './session-service.js';
-import type { ActorListItem, RoleLevel } from '@ap/feature-shared';
 
 // Pinned sentinel. Future iterations may resolve other workspace tokens, but
 // today the only legal value is `current` (== caller's session workspace).
 const listActorsQuerySchema = z.object({
   workspace: z.literal('current'),
-  actorType: z.enum(['internal_member', 'system']).optional(),
+  actorType: z.enum(ACTOR_TYPE_VALUES).optional(),
   taskAssigneeManagedSystemId: z.string().uuid().optional(),
 });
 
@@ -97,8 +98,8 @@ export const listActorsRoutes: FastifyPluginAsync<ListActorsRoutesOptions> = asy
           id: row.id,
           display_name: row.displayName,
           email: row.email,
-          role_level: row.roleLevel as RoleLevel,
-          actor_type: row.actorType as ActorListItem['actor_type'],
+          role_level: row.roleLevel,
+          actor_type: row.actorType,
         }));
       }
 

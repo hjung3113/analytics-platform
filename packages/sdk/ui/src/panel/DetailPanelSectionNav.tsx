@@ -40,7 +40,7 @@ import {
 } from '../components/shadcn/tooltip.js';
 import { useHorizontalOverflow } from '../internal/useHorizontalOverflow.js';
 import { cn } from '../utils/cn.js';
-import { prefersReducedMotion } from '../utils/motion.js';
+import { motionScroll } from '../utils/motionScroll.js';
 import { useJumpGuard } from './useJumpGuard.js';
 
 export interface PanelSection {
@@ -140,7 +140,7 @@ export function DetailPanelSectionNav({
         : tabRect.right > navRect.right
           ? tabRect.right - navRect.right
           : 0;
-    if (left !== 0) nav.scrollBy({ left, behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
+    if (left !== 0) motionScroll(nav, 'scrollBy', { left });
   }, []);
 
   // Reset active section when sections list changes
@@ -275,12 +275,11 @@ export function DetailPanelSectionNav({
   const scrollTabs = (direction: 'left' | 'right') => {
     const nav = navRef.current;
     if (!nav) return;
-    nav.scrollBy({
+    motionScroll(nav, 'scrollBy', {
       left:
         direction === 'right'
           ? Math.max(nav.clientWidth * 0.75, 120)
           : -Math.max(nav.clientWidth * 0.75, 120),
-      behavior: prefersReducedMotion() ? 'auto' : 'smooth',
     });
   };
 

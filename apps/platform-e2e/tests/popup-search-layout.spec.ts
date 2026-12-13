@@ -1,6 +1,6 @@
 import { type Locator, type Page } from '@playwright/test';
 import { expect, test } from './origin-guard';
-import { evidence, signInAs } from './support';
+import { evidence, signInAs, waitForFiniteAnimations } from './support';
 
 const POPUP_GAP_PX = 16;
 const INSET_RING_SHADOW = '0px 0px 0px 2px inset';
@@ -16,8 +16,8 @@ interface GapMeasurement {
 }
 
 async function measureGaps(popup: Locator, search: Locator, listbox: Locator, row: Locator): Promise<GapMeasurement> {
-  return popup.evaluate(async (popupEl, { searchEl, listboxEl, rowEl }) => {
-    await Promise.allSettled(popupEl.getAnimations().map(animation => animation.finished));
+  await waitForFiniteAnimations(popup);
+  return popup.evaluate((popupEl, { searchEl, listboxEl, rowEl }) => {
     const p = popupEl.getBoundingClientRect();
     const s = searchEl.getBoundingClientRect();
     const r = rowEl.getBoundingClientRect();

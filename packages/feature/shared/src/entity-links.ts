@@ -1,6 +1,9 @@
 import { z } from 'zod';
 
+import { ENTITY_LINK_STATUSES, ENTITY_LINK_VISIBILITIES } from './enums/core.js';
 import { listLimitSchema } from './list-page.js';
+
+export type { EntityLinkStatus, EntityLinkVisibility } from './enums/core.js';
 
 export const entityLinkEntityTypeSchema = z.enum([
   'voc',
@@ -32,18 +35,11 @@ export type EntityLinkPair = {
   relation_type: EntityLinkRelationType;
 };
 
-export const entityLinkVisibilitySchema = z.enum([
-  'internal_only',
-  'summary_visible',
-  'visible_to_reporter',
-  'admin_only',
-]);
-export type EntityLinkVisibility = z.infer<typeof entityLinkVisibilitySchema>;
+export const entityLinkVisibilitySchema = z.enum(ENTITY_LINK_VISIBILITIES);
 
 export const creatableEntityLinkVisibilitySchema = z.literal('internal_only');
 
-export const entityLinkStatusSchema = z.enum(['active', 'stale', 'detached', 'revoked']);
-export type EntityLinkStatus = z.infer<typeof entityLinkStatusSchema>;
+export const entityLinkStatusSchema = z.enum(ENTITY_LINK_STATUSES);
 
 export const entityLinkStatusCountsSchema = z
   .object({

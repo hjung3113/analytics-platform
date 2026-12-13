@@ -1,3 +1,4 @@
+import type { VocCreateMode } from '@ap/feature-shared/enums';
 import { sql } from 'drizzle-orm';
 
 import { managedSystems } from '../../db/schema/core.js';
@@ -13,7 +14,7 @@ export interface LockedManagedSystem {
   default_reviewer_actor_id: string | null;
   default_reviewer_team_id: string | null;
   external_key: string | null;
-  voc_create_mode: string;
+  voc_create_mode: VocCreateMode;
 }
 
 export async function lockManagedSystem(
@@ -31,7 +32,7 @@ export async function lockManagedSystem(
     default_reviewer_actor_id: string | null;
     default_reviewer_team_id: string | null;
     external_key: string | null;
-    voc_create_mode: string;
+    voc_create_mode: VocCreateMode;
   }>(sql`
     select id, workspace_id, archived_at, default_survey_operator_actor_id,
       default_owner_actor_id, default_owner_team_id, default_reviewer_actor_id, default_reviewer_team_id,

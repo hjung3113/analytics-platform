@@ -9,7 +9,7 @@ import {
 import {
   DockviewReact, getPanelData, type DockviewApi, type DockviewReadyEvent, type DockviewWillDropEvent, type DockviewWillShowOverlayLocationEvent, type IDockviewHeaderActionsProps, type IDockviewPanelHeaderProps, type IDockviewPanelProps,
 } from 'dockview-react';
-import { TransientOverlayScope, prefersReducedMotion } from '@ap/ui';
+import { TransientOverlayScope } from '@ap/ui';
 import { useAnalysisSelectionSourceHighlighted } from '@ap/kernel/host';
 import { groupOf } from './percent';
 import { topLevelRows } from './displayModel';
@@ -240,7 +240,7 @@ function GroupTabsEnd({ activePanel, panels }: IDockviewHeaderActionsProps) {
 const COMPONENTS = { panel: PanelHost };
 const TAB_COMPONENTS = { tab: DockTab };
 /** Module-level so the option object keeps its identity across renders (a new one re-applies the theme). */
-const THEME = dockTheme(true);
+const THEME = dockTheme;
 type SerializedLayout = Parameters<DockviewApi['fromJSON']>[0];
 
 // Dockview 8.10's group API sets a leaf size. A split can contain whole branches, so reach its
@@ -630,7 +630,7 @@ export default function DockEngine({
     applying.current = true;
     try {
       if (restore) target.exitMaximizedGroup();
-      target.layout(box.width, box.height);
+      if (restore || target.width !== box.width || target.height !== box.height) target.layout(box.width, box.height);
       const drawn = toEngineLayout(wanted, wantedPanels, minimum, box, currentFloating?.panels, THEME.gap);
       const { component } = target as unknown as LiveDock;
       // The hidden tracks keep their cached sizes while maximized. Correct the visible grid on restore.
@@ -652,10 +652,13 @@ export default function DockEngine({
     pending.current = null;
     const previous = applied.current;
     const geometryChanged = !previous || previous.meta !== meta || previous.width !== width || previous.height !== height;
-    if (!geometryChanged && answer?.kind === 'activate' && key !== previous.key && !api.hasMaximizedGroup()) {
+    const sizing = answer?.kind === 'resize' || answer?.kind === 'resizeBoundary';
+    if (!geometryChanged && (sizing || (answer?.kind === 'activate' && key !== previous.key)) && !api.hasMaximizedGroup()) {
       const measured = readEngineStructure((api.toJSON() as unknown as EngineLayout).grid, live.current.root);
       if (JSON.stringify(measured) === key) {
-        applied.current = { key, meta, width, height };
+        // A sash already changed the live tracks. Fit the stored shares in place, including any rounding or keyboard delta.
+        if (sizing) resizeLayout(api, { width, height });
+        else applied.current = { key, meta, width, height };
         return;
       }
     }
@@ -909,7 +912,7 @@ export default function DockEngine({
   return <EngineContext.Provider value={context}><DockChartHeadProvider>
     <div ref={rowsWrapper} data-dock-rows={rows ? '' : undefined} className={rows ? 'h-(--dock-rows-box) w-full' : 'h-full w-full'} style={rowsTotal === undefined ? undefined : { '--dock-rows-height': `${rowsTotal}px`, '--dock-rows-box': `${rowsBox}px` } as CSSProperties}>
       <DockviewReact components={COMPONENTS} tabComponents={TAB_COMPONENTS} defaultTabComponent={DockTab} rightHeaderActionsComponent={GroupActions} leftHeaderActionsComponent={GroupTabsEnd}
-        onReady={onReady} onWillDrop={onWillDrop} theme={dockTheme(prefersReducedMotion())} dndEdges={dockDndEdges} dropOverlayModel={dockDropOverlayModel} defaultRenderer="always" singleTabMode="fullwidth"
+        onReady={onReady} onWillDrop={onWillDrop} theme={THEME} dndEdges={dockDndEdges} dropOverlayModel={dockDropOverlayModel} defaultRenderer="always" singleTabMode="fullwidth"
         disableAutoResizing disableFloatingGroups floatingGroupBounds="boundedWithinViewport" floatingGroupDragHandle={floating ? 'tabbar' : undefined} disableDnd={!interactive} announcements={false} />
     </div>
     {stripShown && <div ref={strip} data-dock-drop-below

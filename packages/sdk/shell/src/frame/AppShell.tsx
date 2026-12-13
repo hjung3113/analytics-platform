@@ -10,6 +10,7 @@ import { AppSidebar, PageScopeChip, SIDEBAR_ID } from './AppSidebar';
 import { PlatformSidebar } from './PlatformSidebar';
 import { ScreenLoading } from './ScreenLoading';
 import { AppRail } from './AppRail';
+import { MotionPreferenceHost } from './MotionPreference';
 import { UndeclaredProvider } from './undeclared';
 import { useVocDrawer, VocDrawer, VocDrawerContext } from '../voc/VocDrawer';
 import { BoardRestoreChip } from '../board/BoardRestoreChip';
@@ -41,7 +42,7 @@ const SCOPE_CHIP = <PageScopeChip />;
 export function AppShell({ children, productName }: { children: ReactNode; /** Product name the host appends to the tab title (`<menu> — <system> · <product>`); none by default. */ productName?: string }) {
   const { detailExpanded, setDetailExpanded, platformScreen } = useHostPlatform();
   const inBoard = platformScreen === 'board';
-  return <DetailPanelSlotProvider expanded={inBoard ? undefined : detailExpanded} onExpandedChange={inBoard ? undefined : setDetailExpanded}><KernelFormSurfaceHost><ShellLayout productName={productName}>{children}</ShellLayout></KernelFormSurfaceHost></DetailPanelSlotProvider>;
+  return <DetailPanelSlotProvider expanded={inBoard ? undefined : detailExpanded} onExpandedChange={inBoard ? undefined : setDetailExpanded}><KernelFormSurfaceHost><MotionPreferenceHost /><ShellLayout productName={productName}>{children}</ShellLayout></KernelFormSurfaceHost></DetailPanelSlotProvider>;
 }
 
 function ShellLayout({ children, productName }: { children: ReactNode; productName: string | undefined }) {

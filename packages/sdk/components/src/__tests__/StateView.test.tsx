@@ -369,7 +369,7 @@ describe('previous-selection refresh presentation (#1365 FIXV)', () => {
 
   it.each([true, false])('disables spinner motion for reduced motion (previous=%s)', showingPrevious => {
     render(view(showingPrevious));
-    expect(screen.getByRole('status').querySelector('svg')).toHaveClass('animate-spin', 'motion-reduce:animate-none');
+    expect(screen.getByRole('status').querySelector('svg')).toHaveClass('animate-spin');
   });
 });
 

@@ -285,11 +285,11 @@ describe('TaskBoardRoute', () => {
       expect(overlay).toHaveTextContent(task.title);
       expect(overlay.firstElementChild).toHaveAttribute('aria-hidden', 'true');
       expect(overlay.querySelector('button, [tabindex]')).toBeNull();
-      expect(overlayProps.transition).toBe(reduced ? null : 'transform 123ms ease-out');
+      expect(overlayProps.transition).toBe('transform var(--motion-duration-fast) var(--motion-ease-standard)');
       fireEvent.click(screen.getByRole('button', { name: `simulate drag to ${target}` }));
       const moves = target === 'doing' && !nonStatus;
       expect(overlayProps.dropAnimation).toEqual(
-        moves || reduced ? null : { duration: 321, easing: 'ease-in' },
+        moves || reduced ? null : { duration: 321, easing: 'ease-in', sideEffects: expect.any(Function) },
       );
       expect(overlay).toBeEmptyDOMElement();
       await act(async () => {
@@ -355,7 +355,7 @@ describe('TaskBoardRoute', () => {
       fireEvent.click(screen.getByRole('button', { name: 'simulate drag start' }));
       fireEvent.click(screen.getByRole('button', { name: 'simulate drag cancel' }));
       expect(overlayProps.dropAnimation).toEqual(
-        reduced ? null : { duration: 321, easing: 'ease-in' },
+        reduced ? null : { duration: 321, easing: 'ease-in', sideEffects: expect.any(Function) },
       );
       expect(screen.getByTestId('drag-overlay')).toBeEmptyDOMElement();
       await act(async () => {

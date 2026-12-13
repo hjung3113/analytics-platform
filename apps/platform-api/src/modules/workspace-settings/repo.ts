@@ -1,11 +1,11 @@
-import type { CoverageThresholds } from '@ap/feature-shared';
+import type { CoverageThresholds, PermissionSelfApproval } from '@ap/feature-shared';
 import { sql } from 'drizzle-orm';
 
 import type { Db } from '../../db/client.js';
 import { workspaceSettings } from '../../db/schema/core.js';
 import type { Tx } from '../../db/tx.js';
 
-export type PermissionSelfApproval = 'allowed' | 'forbidden';
+export type { PermissionSelfApproval };
 
 export interface WorkspaceSettingsRow extends Record<string, unknown> {
   workspace_id: string;
@@ -79,7 +79,7 @@ export async function updateWorkspaceSettings(
 ): Promise<WorkspaceSettingsRow> {
   const result = await tx.execute<WorkspaceSettingsRow>(sql`
     UPDATE ${workspaceSettings}
-       SET permission_self_approval = COALESCE(${fields.permission_self_approval ?? null}, permission_self_approval),
+       SET permission_self_approval = COALESCE(${(fields.permission_self_approval ?? null) satisfies PermissionSelfApproval | null}, permission_self_approval),
            survey_anonymity_threshold = COALESCE(${fields.survey_anonymity_threshold ?? null}, survey_anonymity_threshold),
            coverage_thresholds = COALESCE(${fields.coverage_thresholds ? JSON.stringify(fields.coverage_thresholds) : null}::jsonb, coverage_thresholds),
            voc_cluster_suggestions_enabled = COALESCE(${fields.voc_cluster_suggestions_enabled ?? null}::boolean, voc_cluster_suggestions_enabled),

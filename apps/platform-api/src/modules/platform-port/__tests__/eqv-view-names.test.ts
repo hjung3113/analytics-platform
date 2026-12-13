@@ -8,7 +8,7 @@ import { createPlatformPermissionResolver } from '../permissions.js';
 // share the capability `eqv.view` in the eqv module's declarations (#1667), so they stand and fall together with the capability `eqv.view`. The DB-backed bootstrap test is
 // `platform-port.integration.test.ts` (host-only).
 const resolver = createPlatformPermissionResolver(EQV_MENU_PERMISSIONS);
-const actor = { actor_id: 'a', workspace_id: 'w', role_level: 'developer' };
+const actor = { actor_id: 'a', workspace_id: 'w', role_level: 'developer' as const };
 const checkServiceHolding = (capabilities: readonly string[]): CheckService => ({
   checkCapability: async (_actor: unknown, capability: string) => ({ allow: capabilities.includes(capability), reason: 'test' }),
   capabilityScope: async () => ({ kind: 'none', managed_system_ids: [] }),

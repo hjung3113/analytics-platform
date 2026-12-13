@@ -5,6 +5,7 @@ import { GridComponent, MarkLineComponent, TooltipComponent } from 'echarts/comp
 import { SVGRenderer } from 'echarts/renderers';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { I18nProvider } from '@ap/kernel';
+import { WorkspacePanelVisibleContext } from '../../workspace/panelContext';
 import { AnalysisChart, type TopNBarSpec } from '../AnalysisChart';
 import { topNData } from '../topNBar';
 import { fittedSplit, MIN_TICK_PITCH } from '../valueAxisTicks';
@@ -191,4 +192,35 @@ it('measures again for new rows at the same width (#3467)', async () => {
   view.rerender(<I18nProvider><AnalysisChart chartId="topn-ticks-engine" title="Ranking" unit="s" spec={ranked(TRUNCATED_NAMES)} /></I18nProvider>);
   await waitFor(() => { expect(splitOf()).toBe(4); });
   expect(fittedSplit(plotWidthOf(state.charts.at(-1)!))).toBe(4);
+});
+
+it('fits ticks to rows changed while a dock panel is hidden', async () => {
+  state.width = 490;
+  const shortRows = ranked(SHORT_NAMES);
+  const longRows = ranked(TRUNCATED_NAMES);
+  const panel = (visible: boolean, rows: TopNBarSpec) => (
+    <I18nProvider>
+      <WorkspacePanelVisibleContext.Provider value={visible}>
+        <AnalysisChart chartId="dock-topn-ticks" title="Ranking" unit="s" spec={rows} />
+      </WorkspacePanelVisibleContext.Provider>
+    </I18nProvider>
+  );
+  const view = render(panel(true, shortRows));
+  await act(() => vi.dynamicImportSettled());
+  await waitFor(() => expect(state.options).toHaveLength(1));
+  await settle();
+  const chart = state.charts.at(-1)!;
+  expect(splitOf()).toBeNull();
+  expect(fittedSplit(plotWidthOf(chart))).toBeNull();
+  const draws = state.options.length;
+
+  view.rerender(panel(false, shortRows));
+  view.rerender(panel(false, longRows));
+  await settle();
+  expect(state.options).toHaveLength(draws);
+
+  view.rerender(panel(true, longRows));
+  await waitFor(() => expect(fittedSplit(plotWidthOf(chart))).toBe(4));
+  expect(chart.getWidth()).toBe(490);
+  await waitFor(() => expect(splitOf()).toBe(4));
 });

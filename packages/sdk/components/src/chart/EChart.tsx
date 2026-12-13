@@ -130,6 +130,8 @@ export type EChartInternalProps = EChartProps & {
   markContinuity?: boolean;
   /** Installs engine listeners that must precede the first option application. */
   onInit?: (chart: ECharts) => void;
+  /** Pre-draw container width notification so internal width-driven options join the same engine resize. */
+  onMeasureWidth?: (width: number) => void;
 };
 
 // One chunk component for every chart (#915): once the chunk has loaded, a newly mounted chart (a drill step that swaps the panel, a new

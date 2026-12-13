@@ -20,6 +20,7 @@ import { safeFileName } from '../table/download';
 import { chartData, chartColors as colors, cellKey as keyOf, chartDiagnostic as diagnostic } from './analysisChartData';
 import { KindLegend } from './analysisChartKinds';
 import { heatmapMinCanvasHeight, heatmapSymbolSize } from './analysisChartGeometry';
+import { HeatmapGridContext, isHeatmapSizedByEngine } from './heatmapGridContext';
 import { CHART_HEIGHTS, selectionRing } from './chartMarks';
 import { categoryOtherBlocked, categoryOtherWarning, validCategoryTopN, type CategoryTopN } from './categoryTopN';
 import { AnalysisSectionContext, resolveAnalysisChartSize, analysisChartHeight, fillChartHeight, FILL_CARD_CLASS, FILL_PLOT_CLASS, type ChartSize } from '../archetypes/AnalysisSectionContext';
@@ -27,7 +28,7 @@ import { useElementSize } from '../state/useElementSize';
 import { ChartStatusLegend } from './ChartStatusLegend';
 import { distinctStatuses, heatmapSelectionOutlines, heatmapStatusOutlines, statusMarker, statusText, type ChartStatus } from './chartStatus';
 import { AnalysisChartPart, ChartHeading, ChartTrustFooter, ChartLegendLabel, ChartLegendLayout } from './analysisChartFrameParts';
-import { DeclaredQueryPanelContext, useEmbeddedChrome, useInWorkspacePanel } from '../workspace/panelContext';
+import { DeclaredQueryPanelContext, useEmbeddedChrome, useInWorkspacePanel, WorkspacePanelVisibleContext } from '../workspace/panelContext';
 import { useHeldDrawing } from './chartDrawing';
 import type { ChartRowGroups } from './chartRowGroups';
 import { kindItemTooltip } from './kindItemTooltip';
@@ -165,7 +166,7 @@ export type HistogramSpec = ChartReferenceOptions & {
   kind: 'histogram'; xUnit: string; xLabel: string;
   /** Minimum count-axis ceiling. Useful when comparing subsets on a common count scale. */
   yMax?: number;
-  /** Interpolate bin geometry when the bin edges stay the same. */
+  /** Retain marks with stable identities across compatible updates. Geometry draws at its final value. */
   markContinuity?: boolean;
   selectedBin?: { start: number; end: number } | null;
   referenceLines?: { id: string; value: number; label: string; tone?: ChartStatus['tone'] }[];
@@ -219,6 +220,7 @@ export function AnalysisChart(p: AnalysisChartProps) {
   const embedded = useEmbeddedChrome();
   const panel = useInWorkspacePanel();
   const declaredPanel = useContext(DeclaredQueryPanelContext);
+  const panelVisible = useContext(WorkspacePanelVisibleContext);
   const chrome = p.chrome ?? (panel ? 'standard' : 'full');
   const compactChrome = chrome !== 'full';
   const size = resolveAnalysisChartSize(p.size, section);
@@ -252,6 +254,12 @@ export function AnalysisChart(p: AnalysisChartProps) {
   // Colours are resolved while building the option: a root `data-theme` change rebuilds it (#2723).
   const themeRevision = useThemeRevision();
   const [plotSize, setPlotSize] = useState({ width: 0, height: 0 });
+  const heatmapXCount = spec.kind === 'heatmap' ? spec.xLabels.length : 0;
+  const heatmapYCount = spec.kind === 'heatmap' ? spec.yLabels.length : 0;
+  const heatmapGrid = useMemo(
+    () => spec.kind === 'heatmap' ? { xCount: heatmapXCount, yCount: heatmapYCount } : null,
+    [spec.kind, heatmapXCount, heatmapYCount],
+  );
   const controlledCell = spec.kind === 'heatmap' && p.markSelection?.keys === undefined ? spec.selectedCell : undefined;
   const controlledCellSupplied = controlledCell !== undefined;
   const canPreferTableSelection = spec.kind === 'heatmap' && controlledCellSupplied && !!spec.cellActivation;
@@ -473,7 +481,8 @@ export function AnalysisChart(p: AnalysisChartProps) {
   }, []);
   /** Reads the layout Top N and the heatmap fit to: the drawn grid rect. A Top N measurement taken at the width already stored is skipped. */
   const measureGrid = useCallback((instance: ECharts | null) => {
-    if (!instance || instance.isDisposed?.()) return;
+    // A hidden panel still has the grid from its last draw. Measure after the held option is drawn on reveal.
+    if (!panelVisible || !instance || instance.isDisposed?.()) return;
     if (topN) {
       const width = instance.getWidth();
       if (width <= 0 || width === topNTicks.width) return;
@@ -481,10 +490,11 @@ export function AnalysisChart(p: AnalysisChartProps) {
       setTopNTicks({ width, split: rect ? fittedSplit(rect.width) : null });
       return;
     }
+    if (spec.kind === 'heatmap' && isHeatmapSizedByEngine(instance)) return;
     const rect = spec.kind === 'heatmap' ? gridRect(instance) : undefined;
     if (!rect) return;
     setPlotSize(old => old.width === rect.width && old.height === rect.height ? old : { width: rect.width, height: rect.height });
-  }, [spec.kind, topN, topNTicks.width, gridRect]);
+  }, [panelVisible, spec.kind, topN, topNTicks.width, gridRect]);
   // New rows can change the drawn plot at the same width: the next `finished` must be allowed to measure again (the tick setting stays until it does).
   useEffect(() => {
     if (topN) setTopNTicks(old => old.width === 0 ? old : { width: 0, split: old.split });
@@ -716,7 +726,7 @@ export function AnalysisChart(p: AnalysisChartProps) {
             lastSelected.drill();
           }
         } : undefined} className={cn('relative', size === 'fill' && (chrome === 'standard' ? 'min-h-0 grow basis-0 overflow-hidden' : FILL_PLOT_CLASS), rowFloor && 'overflow-y-auto', fittedDonut && 'min-h-28')}>
-        <ChartPlot key={spec.kind} markContinuity={spec.kind === 'histogram' && spec.markContinuity} onReady={instance => { chart.current = instance; setInstanceReady(generation => generation + 1); }} onResize={() => measureGrid(chart.current)} option={option} height={canvasHeight} ariaLabel={typeof p.title === 'string' ? p.title : p.chartId}
+        <HeatmapGridContext.Provider value={heatmapGrid}><ChartPlot key={spec.kind} markContinuity={spec.kind === 'histogram' && spec.markContinuity} onReady={instance => { chart.current = instance; setInstanceReady(generation => generation + 1); }} onResize={() => measureGrid(chart.current)} option={option} height={canvasHeight} ariaLabel={typeof p.title === 'string' ? p.title : p.chartId}
           brushCursor={brushable ? { brushType, brushMode: 'single', silent: true } : undefined}
           onEvents={{
           mousedown: ctrlPress.down,
@@ -763,7 +773,7 @@ export function AnalysisChart(p: AnalysisChartProps) {
             if (spec.kind === 'heatmap') setSelectionFromTable(false);
             changeSelection(old => old !== null && old.length === next.length && old.every(key => nextSet.has(key)) ? old : next);
           },
-        }} />
+        }} /></HeatmapGridContext.Provider>
         {spec.kind === 'donut' && <div className="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 text-center text-xs text-text-secondary">
           <p>{selectedRows[0]?.label ?? spec.centerLabel ?? m('chartTotal')}</p>
           <p className="t-card-title">{valueText(selectedRows[0]?.value ?? total)}</p>

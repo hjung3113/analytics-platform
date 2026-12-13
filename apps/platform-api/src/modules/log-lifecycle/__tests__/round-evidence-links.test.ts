@@ -20,7 +20,7 @@ const { readRoundEvidenceLinks } = await import('../round-evidence-links.js');
 
 const WS = '11111111-1111-4111-8111-111111111111';
 const ROUND = '33333333-3333-4333-8333-333333333333';
-const actor = { actor_id: '44444444-4444-4444-8444-444444444444', workspace_id: WS, role_level: 'user' };
+const actor = { actor_id: '44444444-4444-4444-8444-444444444444', workspace_id: WS, role_level: 'user' as const };
 const deps = { db: {} as Db, checkService: {} as never };
 const link = (id: string, sourceId: string, over: Record<string, unknown> = {}) => ({
   id,

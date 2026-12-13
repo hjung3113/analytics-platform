@@ -7,6 +7,8 @@
 // - `countUndeclaredPermissionRows` counts the active grants, active denies and open requests of declared-prefix names the
 //   registry does not hold (deployment-wide count only, never names or recipients). Not a boot failure.
 
+import { OPEN_PERMISSION_REQUEST_STATUS_VALUES } from '@ap/feature-shared/enums';
+import { checkValues } from '../../db/schema/check-values.js';
 import { DECLARED_CAPABILITY_PREFIX } from '@ap/feature-shared';
 import { sql } from 'drizzle-orm';
 
@@ -39,7 +41,7 @@ export async function countUndeclaredPermissionRows(db: Db, capabilities: Capabi
       WHERE d.capability LIKE ${prefix} AND d.capability <> ALL(${declared}) AND d.revoked_at IS NULL) AS denies,
     (SELECT count(*)::int FROM permission.permission_requests r
       WHERE r.requested_capability LIKE ${prefix} AND r.requested_capability <> ALL(${declared})
-        AND r.status IN ('pending', 'needs_more_info')) AS requests`);
+        AND r.status IN ${checkValues(OPEN_PERMISSION_REQUEST_STATUS_VALUES, ', ')}) AS requests`);
   const row = result.rows[0];
   return { grants: Number(row?.grants ?? 0), denies: Number(row?.denies ?? 0), requests: Number(row?.requests ?? 0) };
 }

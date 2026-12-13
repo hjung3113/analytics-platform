@@ -303,7 +303,7 @@ export function createPreferenceController({ adapter, userId, sha256 = webCrypto
       for (const [key, value] of Object.entries(legacy.values)) if (!(key in server)) missing[key] = value;
       const reduced = !importFits(Object.keys(server), missing);
       if (reduced) {
-        missing = Object.fromEntries(Object.entries(missing).filter(([key]) => ['favorites', 'recents', 'lastScope', 'lang'].includes(key)));
+        missing = Object.fromEntries(Object.entries(missing).filter(([key]) => ['favorites', 'recents', 'lastScope', 'lang', 'motion'].includes(key)));
         if (!importFits(Object.keys(server), missing)) missing = {};
       }
       let snapshot: PreferencesSnapshot | null = null;

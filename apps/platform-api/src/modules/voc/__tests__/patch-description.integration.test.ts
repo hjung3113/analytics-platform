@@ -6,6 +6,7 @@ import { cleanupResponsibilityFailures } from '../../../test-support/responsibil
 // Gate: DATABASE_URL + WORKSPACE_ID. Skips if not configured.
 
 import { randomUUID } from 'node:crypto';
+import type { VocTriageState } from '@ap/feature-shared';
 
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -180,10 +181,14 @@ async function archiveMs(dbHandle: DbHandle, msId: string): Promise<void> {
 }
 
 // Forces triage_state to a non-untriaged value directly.
-async function forceTriageState(dbHandle: DbHandle, vocId: string, state: string): Promise<void> {
+async function forceTriageState(
+  dbHandle: DbHandle,
+  vocId: string,
+  state: VocTriageState,
+): Promise<void> {
   await dbHandle.pool.query(
     'update voc.vocs set triage_state = $2, updated_at = now() where id = $1',
-    [vocId, state],
+    [vocId, state satisfies VocTriageState],
   );
 }
 

@@ -1,3 +1,4 @@
+import type { VocCreateMode } from '@ap/feature-shared/enums';
 import { type SQL, type SQLWrapper, and, eq, isNull, sql } from 'drizzle-orm';
 
 import type { Db } from '../../db/client.js';
@@ -20,7 +21,7 @@ export async function allManagedSystemIds(db: Db | Tx, workspaceId: string): Pro
 export async function listLiveManagedSystemsForVocCreate(
   db: Db | Tx,
   workspaceId: string,
-): Promise<Array<{ id: string; external_key: string | null; voc_create_mode: string }>> {
+): Promise<Array<{ id: string; external_key: string | null; voc_create_mode: VocCreateMode }>> {
   return (db as Db)
     .select({
       id: managedSystems.id,
