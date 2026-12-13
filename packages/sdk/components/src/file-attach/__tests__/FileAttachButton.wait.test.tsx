@@ -163,6 +163,19 @@ it('replays the live reason to a replacement subscriber and resets when the opti
 });
 
 
+it('keeps the after-rows slot null when the wait summary is idle', () => {
+  const adapter = testAdapter({ uploadFile: vi.fn() });
+  const slots = vi.fn(({ button, rows }) => <section>{button}{rows}</section>);
+  render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}>
+    <FileAttachButton profile="log-archive" accept={['.zip']}
+      dropZone={{ onBatchUploaded: vi.fn(), waitStatus: {}, noticePlacement: 'after-rows' }}>
+      {slots}
+    </FileAttachButton>
+  </PlatformProvider></I18nProvider>);
+
+  expect(slots.mock.lastCall?.[0].rows).toBeNull();
+});
+
 it.each(['before-rows', 'after-rows'] as const)('places the wait summary %s and allows early refusal removal', async placement => {
   const { finish, pick, onBatchUploaded } = setup(true, undefined, 'batch', placement);
   pick('bad', 'held');

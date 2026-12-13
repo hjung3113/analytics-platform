@@ -207,6 +207,18 @@ describe('W-4030 first-use fixes in log-lifecycle', () => {
     await waitFor(() => expect(setState).toHaveBeenCalledWith(expect.objectContaining({ q: 'MX-100' }), { replace: true }));
   });
 
+  it('describes an overlength model query on the searchbox and clears the error after editing', () => {
+    render(<MenuQueryHost navigate={vi.fn()}><ModelsScreen api={makeApi({ models: { rows: [], total: 0 } })}
+      ui={ui} actorId={id} canRound canProject setSelection={vi.fn()} /></MenuQueryHost>);
+    const search = screen.getByRole('searchbox', { name: '모델 코드·이름 검색' });
+    fireEvent.change(search, { target: { value: '가'.repeat(201) } });
+    expect(search).toHaveAttribute('aria-invalid', 'true');
+    expect(search).toHaveAccessibleDescription('검색어를 200자 이내로 입력해 주세요.');
+    fireEvent.change(search, { target: { value: 'MX-100' } });
+    expect(search).not.toHaveAttribute('aria-invalid');
+    expect(search).not.toHaveAccessibleDescription();
+  });
+
   it('07: opens logs when both logs and materials are empty and keeps materials available', () => {
     const emptyWorkspace: RoundWorkspace = { project: baseProject, rounds: [], materials: { rows: [] } };
     expect(workspaceStages(emptyWorkspace).next).toBe('logs');

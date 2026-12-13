@@ -86,14 +86,24 @@ export function useDiscussionController(api: LifecycleApi, round: RoundDetail, i
   const slot = (key: string): Slot => storeFor(key).slots[key] ?? EMPTY;
   type Binding = (typeof actions)[DiscussionAction];
   const inFlight = useRef(new Map<DiscussionAction, { operation: symbol; generation: number }>());
+  const [linkGeneration, setLinkGeneration] = useState<number | null>(null);
+  const linkPending = linkGeneration === linking.generation || occurrenceAction.action?.pending === true || evidenceAction.action?.pending === true;
 
   function launch(key: string, name: DiscussionAction, binding: Binding, start: () => Promise<WriteResult>, chain?: LinkChain, occurrence?: LinkDone): symbol | undefined {
     const { owner, store } = binding;
-    if (!binding.action || !owner.isCurrent() || binding.action.pending || inFlight.current.get(name)?.generation === owner.generation) return;
+    // Both link steps share one slot. The continuation takes it synchronously when the occurrence resolves.
+    const isLink = name === 'validationIssueLinkEvidence' || name === 'validationIssueLinkOccurrence';
+    const actionKey = isLink ? 'validationIssueLinkOccurrence' : name;
+    if (!binding.action || !owner.isCurrent() || binding.action.pending || inFlight.current.get(actionKey)?.generation === owner.generation) return;
     const operation = Symbol(name);
-    inFlight.current.set(name, { operation, generation: owner.generation });
+    inFlight.current.set(actionKey, { operation, generation: owner.generation });
+    if (isLink) setLinkGeneration(owner.generation);
     store.patch(key, { action: name, operation, ...(chain ? { chain } : {}), ...(occurrence ? { occurrence } : {}) });
-    const release = () => { if (inFlight.current.get(name)?.operation === operation) inFlight.current.delete(name); };
+    const release = () => {
+      if (inFlight.current.get(actionKey)?.operation !== operation) return;
+      inFlight.current.delete(actionKey);
+      if (isLink) setLinkGeneration(null);
+    };
     void start().then(next => {
       release();
       if (!owner.isCurrent()) return;
@@ -142,7 +152,8 @@ export function useDiscussionController(api: LifecycleApi, round: RoundDetail, i
       storeFor(key).edit(key, field, value);
     },
     pending: (name: DiscussionAction) => actions[name].action?.pending === true,
-    busy(key: string) { const name = slot(key).action; return !!name && actions[name].action?.pending === true; },
+    linkPending,
+    busy(key: string) { const name = slot(key).action; return key.startsWith('link:') ? linkPending : !!name && actions[name].action?.pending === true; },
     submit,
     retry(key: string) {
       const { action, result, chain, occurrence } = slot(key);
@@ -150,9 +161,10 @@ export function useDiscussionController(api: LifecycleApi, round: RoundDetail, i
     },
     unlock: (key: string) => storeFor(key).patch(key, { result: null }),
     link(key: string, input: { issueId: string; roundId: string; attemptId: string; ruleResultId: string }, refs: EvidencePointer[] | null) {
-      linkSlots.patch(key, { linked: null });
-      linkSlots.patch(`${key}:evidence`, { result: null });
-      submit(key, 'validationIssueLinkOccurrence', input, { issueId: input.issueId, refs });
+      if (submit(key, 'validationIssueLinkOccurrence', input, { issueId: input.issueId, refs })) {
+        linkSlots.patch(key, { linked: null });
+        linkSlots.patch(`${key}:evidence`, { result: null });
+      }
     },
   };
 }
@@ -356,7 +368,7 @@ export function IssueLink({ api, round, attemptId, rule, controller, onOpenIssue
   const key = `link:${rule.id}`;
   const evidenceKey = `${key}:evidence`;
   const { draft, result, linked } = controller.slot(key);
-  const pending = controller.pending('validationIssueLinkOccurrence') || controller.pending('validationIssueLinkEvidence');
+  const pending = controller.linkPending;
   const locked = lockedBy(result, pending) || lockedBy(controller.slot(evidenceKey).result, false);
   const refs = rule.evidence.slice(0, ISSUE_LIMITS.evidencePerOccurrence).map(({ fileRef, line, fileSha256 }) => ({ fileRef, line, fileSha256 }));
   const withEvidence = draft.evidence !== 'false' && refs.length > 0;

@@ -109,7 +109,7 @@ function ProjectWorkspace(props: WorkspaceProps) {
     ] : [],
     children: <div ref={workspaceRoot} tabIndex={-1} className="grid min-w-0 gap-3 break-keep" data-testid="log-model-project">
       <p role="status" className="text-sm text-text-secondary empty:absolute">{kickoffStatus}</p>
-      {!data && <ReadView query={{ ...query, data }}>{() => null}</ReadView>}
+      {!data && (!keepWorkspace || !history) && <ReadView query={{ ...query, data }}>{() => null}</ReadView>}
       {keepWorkspace && <Tabs value={history ? 'history' : 'rounds'} onValueChange={setTab}>
         <div className="flex items-center gap-2">
           <TabsList className="min-w-0 flex-1" aria-label={tx(projectText.tabsLabel)}><TabsTrigger value="rounds">{tx(projectText.workspace)}</TabsTrigger><TabsTrigger value="history">{tx(projectText.tabHistory)}</TabsTrigger></TabsList>
@@ -119,7 +119,12 @@ function ProjectWorkspace(props: WorkspaceProps) {
           <WorkspaceBody {...props} data={data} projectQuery={{ ...query, data: query.data?.project ?? null }} visible={!history} kickoffAction={kickoffAction} onKickoffStart={trackKickoffFocus}
             onKickoffComplete={fromVersion => setCompletedKickoff({ fromVersion, expired: false })} onRefresh={query.retry} {...(files ? { files } : {})} />
         </TabsContent>
-        {data && <TabsContent value="history"><Section title={tx(projectText.historyTitle)}><ReadView query={events}>{result => <>{ui.timeline(result.rows, projectId)}<Pager page={page} total={result.total} onChange={setPage} /></>}</ReadView></Section></TabsContent>}
+        <TabsContent value="history" forceMount hidden={!history}>
+          {history && <Section title={tx(projectText.historyTitle)}>
+            {data ? <ReadView query={events}>{result => <>{ui.timeline(result.rows, projectId, data.rounds)}<Pager page={page} total={result.total} onChange={setPage} /></>}</ReadView>
+              : <ReadView query={{ ...query, data }}>{() => null}</ReadView>}
+          </Section>}
+        </TabsContent>
       </Tabs>}
       {data && manage && <ProjectManagement {...props} openRound={workspaceStages(data).open} returnFocus={returnFocus} onClose={() => setManage(false)} />}
     </div>,

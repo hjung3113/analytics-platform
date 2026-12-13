@@ -460,7 +460,7 @@ describe('log lifecycle screens', () => {
     expect(screen.getByText('aaaaaaaa…')).toHaveAttribute('title', ID);
     const user = userEvent.setup();
     vi.stubGlobal('isSecureContext', true);
-    for (const [name, snapshot] of [['원시 근거 JSON', basis], ['결정 시점 근거', pastBasis]] as const) {
+    for (const [name, snapshot] of [['원시 근거 JSON', basis], [`${round.seq}차 결정 시점 근거`, pastBasis]] as const) {
       const raw = JSON.stringify(snapshot, null, 2);
       await user.click(screen.getByRole('button', { name }));
       const visible = [...document.querySelectorAll('pre')].filter(pre => !pre.closest('[hidden]'));

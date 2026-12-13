@@ -160,6 +160,21 @@ function RoundFrameView(props: RoundFrameViewProps) {
   return props.workspaceRound ? <WorkspaceRoundFrame {...props} /> : <StandaloneRoundFrame {...props} />;
 }
 
+function useRoundSubject({ round, projectQuery, projectId, roundId }: RoundFrameViewProps) {
+  const matchesProject = (p: RoundProject) => p.id === projectId;
+  const matchesRound = (r: RoundDetail) => r.id === roundId && r.projectId === projectId;
+  const projectAdmission = readAdmission(projectQuery, matchesProject);
+  const roundAdmission = readAdmission(round, matchesRound);
+  const [heldSubject, setHeldSubject] = useState<{ project: RoundProject; round: RoundDetail } | null>(null);
+  const project = projectQuery.status === 'done' && projectAdmission !== 'lost' && !projectQuery.notice ? projectQuery.data : null;
+  const activeRound = project && round.status === 'done' && roundAdmission !== 'lost' && !round.notice ? round.data : null;
+  let subject = heldSubject;
+  if (projectAdmission === 'lost' || roundAdmission === 'lost') subject = null;
+  else if (activeRound && project && (heldSubject?.project !== project || heldSubject.round !== activeRound)) subject = { project, round: activeRound };
+  if (subject !== heldSubject) setHeldSubject(subject);
+  return { subject, project, activeRound, matchesRound };
+}
+
 function useRoundView(props: ScreenProps & { workspaceRound?: WorkspaceRoundOptions }) {
   const [localGateOpen, setLocalGateOpen] = useState(!props.workspaceRound && props.state?.view === 'gate');
   const gateInAddress = !!props.workspaceRound && !!props.setState;
@@ -178,42 +193,35 @@ function useRoundView(props: ScreenProps & { workspaceRound?: WorkspaceRoundOpti
   return { view, setView, vfItem, setVfItem, gateOpen, setGateOpen: setLocalGateOpen, returnFocusRef, setPageView };
 }
 
-function WorkspaceRoundFrame({ round, gateController, gateWritable, ...props }: RoundFrameViewProps) {
+function WorkspaceRoundFrame(frame: RoundFrameViewProps) {
+  const { subject, activeRound, matchesRound } = useRoundSubject(frame);
+  const { round, gateController, gateWritable, ...props } = frame;
   const { tx } = useHostText();
-  const project = props.projectQuery.data;
-  const matches = (r: RoundDetail, p: RoundProject) => r.id === props.roundId && r.projectId === p.id && p.id === props.projectId;
-  const [heldSubject, setHeldSubject] = useState<{ project: RoundProject; round: RoundDetail } | null>(null);
-  const projectAdmission = readAdmission(props.projectQuery, p => p.id === props.projectId);
-  const roundAdmission = readAdmission(round, r => r.id === props.roundId && r.projectId === props.projectId);
-  const activeRound = props.projectQuery.status === 'done' && round.status === 'done' && project && round.data && matches(round.data, project)
-    ? round.data : null;
-  let subject = heldSubject;
-  if (projectAdmission === 'lost' || roundAdmission === 'lost') subject = null;
-  else if (activeRound && project && (heldSubject?.project !== project || heldSubject.round !== activeRound)) subject = { project, round: activeRound };
-  if (subject !== heldSubject) setHeldSubject(subject);
   const visible = !!props.workspaceRound?.mode && !props.workspaceRound.suspended;
   return <>
-    {visible && <ReadView query={round}>{r => project && !matches(r, project) ? <p role="alert">{tx(roundText.wrongProjectRound)}</p> : null}</ReadView>}
+    {visible && <ReadView query={round}>{r => !matchesRound(r) ? <p role="alert">{tx(roundText.wrongProjectRound)}</p> : null}</ReadView>}
     {subject && <RoundWorkbench {...props} gateController={gateController} gateWritable={gateWritable}
       project={subject.project} round={subject.round} roundProof={round} show={visible && !!activeRound} />}
   </>;
 }
 
-function StandaloneRoundFrame({ round, gateController, gateWritable, ...props }: RoundFrameViewProps) {
+function StandaloneRoundFrame(frame: RoundFrameViewProps) {
+  const { subject, project, activeRound, matchesRound } = useRoundSubject(frame);
+  const { round, gateController, gateWritable, ...props } = frame;
   const { tx } = useHostText();
-  const project = props.projectQuery.data;
   const navigation = useRoundView(props);
   const { view, setGateOpen, setPageView, returnFocusRef } = navigation;
   const openGate = () => pageMove(props, { view: undefined, vfItem: undefined, issue: undefined }, () => setGateOpen(true), () => setPageView('verify'));
-  const canDecide = props.canGate === true && props.projectQuery.status === 'done' && round.status === 'done' && !!project && round.data?.projectId === project.id;
-  const matches = (r: RoundDetail, p: RoundProject) => r.id === props.roundId && r.projectId === p.id && p.id === props.projectId;
+  const canDecide = props.canGate === true && !!activeRound;
   const wrongRound = <p role="alert">{tx(roundText.wrongProjectRound)}</p>;
-  const workbench = (p: RoundProject, r: RoundDetail) => <RoundWorkbench {...props} gateController={gateController} gateWritable={gateWritable}
-    navigation={navigation} project={p} round={r} roundProof={round} show />;
-  const children = <ReadView query={props.projectQuery}>{p => <ReadView query={round}>{r =>
-    matches(r, p) ? workbench(p, r) : wrongRound
-  }</ReadView>}</ReadView>;
-  return props.ui.page({ title: tx(roundText.roundTitle(project?.model?.code ?? tx(projectText.unknownModel), round.data?.seq)), description: view === 'source' && round.data ? tx(roundText.sourceInfo(round.data.sampleSet.files.length)) : undefined, crumbs: [{ projectId: props.projectId }], primaryAction: canDecide ? { label: tx(roundText.gateDecision), onSelect: openGate } : undefined, actionReturnFocusRef: returnFocusRef, layout: 'fill', trust: { reasons: [], completedAt: round.completedAt }, children });
+  const children = <>
+    <ReadView query={props.projectQuery}>{p => <ReadView query={round}>{r =>
+      matchesRound(r) && p.id === props.projectId ? null : wrongRound
+    }</ReadView>}</ReadView>
+    {subject && <RoundWorkbench {...props} gateController={gateController} gateWritable={gateWritable}
+      navigation={navigation} project={subject.project} round={subject.round} roundProof={round} show={!!activeRound} />}
+  </>;
+  return props.ui.page({ title: tx(roundText.roundTitle(project?.model?.code ?? tx(projectText.unknownModel), activeRound?.seq)), description: view === 'source' && activeRound ? tx(roundText.sourceInfo(activeRound.sampleSet.files.length)) : undefined, crumbs: [{ projectId: props.projectId }], primaryAction: canDecide ? { label: tx(roundText.gateDecision), onSelect: openGate } : undefined, actionReturnFocusRef: returnFocusRef, layout: 'fill', trust: { reasons: [], completedAt: round.completedAt }, children });
 }
 type RoundWorkbenchProps = ScreenProps & {
   round: RoundDetail; project: RoundProject; roundProof: ReadState<RoundDetail>; gateController: GateController; gateWritable: boolean;
