@@ -4,7 +4,7 @@ import { expect, expectTypeOf, it } from 'vitest';
 import * as studio from '../../../../../../menus/tools/topview-studio/src/endpoints.js';
 import { defined } from '../../../test-support/defined.js';
 import { createMenuDispatchRegistry } from '../../menu-dispatch/registry.js';
-import { type ClosedWire, type MenuActionDeclaration, MenuActionInvalidError } from '../../menu-dispatch/types.js';
+import { type MenuActionDeclaration, MenuActionInvalidError, type WireDrift } from '../../menu-dispatch/types.js';
 import { eqvContribution } from '../index.js';
 import { layoutFixture } from './fixture.js';
 
@@ -55,8 +55,8 @@ type Wire<Id extends ActionId> = NonNullable<ActionById<Id>['spec']['_wireInput'
 type Receipt<Id extends ActionId> = Awaited<ReturnType<ActionById<Id>['handle']>>['data'];
 
 it('the menu can consume the inferred closed receipt for every eqv action', () => {
-  type Checks = { [Id in ActionId]: Receipt<Id> extends ClosedWire<MenuData<Id>, Receipt<Id>> ? true : Id };
-  expectTypeOf<Checks>().toExtend<Record<ActionId, true>>();
+  type Checks = { [Id in ActionId]: WireDrift<MenuData<Id>, Receipt<Id>> };
+  expectTypeOf<Checks>().toEqualTypeOf<Record<ActionId, never>>();
 });
 
 it('every eqv action accepts the menu input types and has the same required and allowed keys', () => {
