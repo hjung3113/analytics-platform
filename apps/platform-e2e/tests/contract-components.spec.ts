@@ -860,7 +860,7 @@ test.describe('표 고급 기능 (#556)', () => {
     await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toContain(ids[1]!);
     const lines = (await page.evaluate(() => navigator.clipboard.readText())).trimEnd().split(/\r?\n/).map(line => line.split('\t'));
     expect(lines).toHaveLength(3);
-    expect(lines[0]).toEqual(['설비 ID', '공정', '라인', 'StGroup', '분임조', '설비사', 'Model', '챔버 유형', '상태', '유효 시작', '유효 종료일', '변경 시각', '변경자']);
+    expect(lines[0]).toEqual(['설비 ID', '상태', '공정', '라인', 'StGroup', '분임조', '설비사', 'Model', '챔버 유형', '유효 시작', '유효 종료일', '변경 시각', '변경자']);
     expect(lines.slice(1).map(cells => cells[0])).toEqual(ids);
     for (const cells of lines.slice(1)) expect(cells).toHaveLength(lines[0]!.length);
     await evidence(page, testInfo, 'table-selected-clipboard');
@@ -890,13 +890,14 @@ test.describe('표 고급 기능 (#556)', () => {
     await expect(headers.first()).toBeVisible();
     const declared = await headers.evaluateAll(els => els.map(el => el.getAttribute('data-column')));
     expect(declared.length).toBeGreaterThan(2);
-    const moved = [declared[1], declared[0], ...declared.slice(2)];
+    // Equipment ID is pinned by default and cannot cross the pin boundary, so move the first unpinned column.
+    const moved = [declared[0], declared[2], declared[1], ...declared.slice(3)];
     const open = async () => {
       await page.getByRole('button', { name: '컬럼', exact: true }).click();
       return page.getByRole('dialog');
     };
     let popover = await open();
-    await popover.locator('[data-column-pref-row]').first().getByRole('button', { name: /아래로$/ }).click();
+    await popover.locator('[data-column-pref-row]').nth(1).getByRole('button', { name: /아래로$/ }).click();
     await expect.poll(() => headers.evaluateAll(els => els.map(el => el.getAttribute('data-column')))).toEqual(moved);
     await evidence(page, testInfo, 'column-order-moved');
     await page.keyboard.press('Escape');
