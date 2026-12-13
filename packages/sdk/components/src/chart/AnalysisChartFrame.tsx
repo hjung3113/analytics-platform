@@ -17,7 +17,7 @@ import type { ECharts, EChartsCoreOption } from 'echarts/core';
 import { ANALYSIS_SELECTION_MAX_VALUES, useDrill, useI18n, useMessages, usePlatformOptional, type MenuPlatform } from '@ap/kernel';
 import { useChartInstanceSelectionOutput } from '@ap/kernel/host';
 import { EQUIPMENT_SELECTION_DIMENSION, overlapsHalfOpen, wallClockEpochMs, canClientSum, formatDateTime, parseDateTime, formatNumber, formatWallClock, isAnswered, normalizeSet, ContractError, type AnalysisSelectionShape, type Reaggregation } from '@ap/contracts';
-import { Button, cn, InfoTip, Popover, PopoverContent, PopoverTrigger, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, prefersReducedMotion } from '@ap/ui';
+import { Button, cn, InfoTip, Popover, PopoverContent, PopoverTrigger, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@ap/ui';
 import { useThemeRevision, type ThemeColorToken } from '@ap/ui/theme';
 import { COMPONENTS_MESSAGES } from '../messages';
 import { StateMessage } from '../StateView';
@@ -235,7 +235,7 @@ export type AnalysisChartFrameProps<P = never, T = never> = ChartChromeOptions &
   highlightedValues?: readonly string[];
   /** Category line plots only. Adds a local range gesture alongside the existing Brush output. */
   directRange?: ChartDirectRangeOptions;
-  /** Interpolate retained marks across compatible option updates. */
+  /** Retain marks with stable identities across compatible updates. Geometry draws at its final value. */
   markContinuity?: boolean;
   chartId: string;
   title: ReactNode;

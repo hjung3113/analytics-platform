@@ -267,7 +267,7 @@ export function useShareIssuing() {
 /** Swaps a share trigger's icon for a spinner of the same size while a short link is issued. */
 export function ShareIssuingIcon({ className = 'size-4', children }: { className?: string; children: ReactElement }) {
   return useShareIssuing()
-    ? <Loader2 className={`${className} animate-spin motion-reduce:animate-none`} aria-hidden />
+    ? <Loader2 className={`${className} animate-spin`} aria-hidden />
     : children;
 }
 
@@ -308,7 +308,7 @@ export function ShareControl({ compact = false, align = 'end', overflowRef, rend
             {!compact && <ShareIssuingIcon className="size-3.5"><Link2 className="size-3.5" aria-hidden /></ShareIssuingIcon>}
             <span className={compact && issuing ? 'opacity-0' : undefined}>{text.conditions}</span>
             {compact && issuing && <span aria-hidden className="absolute inset-0 grid place-items-center">
-              <Loader2 className="size-3.5 animate-spin motion-reduce:animate-none" />
+              <Loader2 className="size-3.5 animate-spin" />
             </span>}
           </Button>
         </TooltipTrigger>

@@ -1,0 +1,287 @@
+import { act, cleanup, render } from '@testing-library/react';
+import * as echarts from 'echarts/core';
+import { SVGRenderer } from 'echarts/renderers';
+import type { ECharts } from 'echarts/core';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { applyMotionPreference } from '@ap/ui';
+import EChartImpl from '../EChartImpl';
+
+echarts.use([SVGRenderer]);
+
+const WIDTH = 640;
+const NARROW = 480;
+const HEIGHT = 360;
+
+// The real engine draws with SVG at a fixed size (jsdom has no canvas 2d context).
+vi.mock('echarts/core', async importOriginal => {
+  const actual = await importOriginal<typeof import('echarts/core')>();
+  return {
+    ...actual,
+    init: vi.fn((el: HTMLElement | null, theme?: string | object | null) => actual.init(el, theme, { renderer: 'svg', width: WIDTH, height: HEIGHT })),
+  };
+});
+
+/**
+ * The effects ECharts 6.1 fixes in code, with no option that removes them and keeps hover state transitions (Chart §16 «그리기 모션»).
+ * They are the only motion a drawing without a declared duration may show under motion On. A name is `<scope> <ms>`.
+ */
+const SYMBOL_ENTRY = 'unscoped 200'; // LineView: a shown line symbol scales in whenever its line is built
+const SYMBOL_LABEL = 'unscoped 300'; // LineView: that symbol's value label fades in with it
+const MARK_EXIT = 'leave 200'; // removeElement: a mark dropped from a series view the engine reuses fades out
+const SELECT_STATE = 'state:select 300'; // a mark the option declares selected takes its select style through the state transition
+
+/** Registered component models that draw nothing of their own, so no shape can show them. */
+const UNDRAWN_COMPONENTS: string[] = [];
+
+type SceneElement = ReturnType<ReturnType<ECharts['getZr']>['storage']['getRoots']>[number];
+type SceneNode = SceneElement & { childrenRef?(): SceneElement[] };
+type StateAnimator = SceneElement['animators'][number] & { __fromStateTransition?: string };
+
+/** Every animation still running on the drawn scene, as sorted `<scope> <ms>` names. */
+function motion(chart: ECharts): string[] {
+  const zr = chart.getZr();
+  const seen = new Set<SceneElement>();
+  const names = new Set<string>();
+  function visit(element: SceneNode | null | undefined) {
+    if (!element || seen.has(element)) return;
+    seen.add(element);
+    for (const animator of element.animators as StateAnimator[]) {
+      const scope = animator.__fromStateTransition ? `state:${animator.__fromStateTransition}` : animator.scope || 'unscoped';
+      names.add(`${scope} ${animator.getLoop() ? 'loop' : animator.getMaxTime()}`);
+    }
+    for (const child of element.childrenRef?.() ?? []) visit(child);
+    visit(element.getTextContent());
+    visit(element.getTextGuideLine());
+    visit(element.getClipPath());
+  }
+  for (const root of zr.storage.getRoots()) visit(root);
+  // A clip outside the walked scene would leave the engine's queue running with nothing named.
+  expect(zr.animation.isFinished()).toBe(names.size === 0);
+  return [...names].sort();
+}
+
+const frame = () => act(async () => { await new Promise(requestAnimationFrame); });
+/** Reduce finishes whatever still runs, so the next step starts from a settled chart. */
+function settle(chart: ECharts) {
+  act(() => applyMotionPreference('reduce'));
+  chart.getZr().flush();
+  act(() => applyMotionPreference('on'));
+}
+
+type Data = { names: string[]; values: number[]; more?: boolean };
+const FIRST: Data = { names: ['a', 'b', 'c', 'd', 'e', 'f'], values: [5, 9, 4, 12, 7, 10] };
+/** One step per kind of change a query or a page condition makes to a drawn chart. */
+const CHANGES: [step: string, data: Data][] = [
+  ['the same data again', FIRST],
+  ['new values', { names: FIRST.names, values: [8, 3, 11, 6, 13, 2] }],
+  ['a dropped mark', { names: FIRST.names.slice(0, 5), values: [8, 3, 11, 6, 13] }],
+  ['another condition', { names: ['g', 'h', 'i', 'j', 'k', 'l'], values: [2, 6, 9, 3, 5, 14] }],
+  ['an added series', { names: ['g', 'h', 'i', 'j', 'k', 'l'], values: [2, 6, 9, 3, 5, 14], more: true }],
+  ['a removed series', { names: ['g', 'h', 'i', 'j', 'k', 'l'], values: [2, 6, 9, 3, 5, 14] }],
+];
+
+type Series = Record<string, unknown>;
+type Option = Record<string, unknown>;
+const items = (d: Data) => d.names.map((name, index) => ({ name, value: d.values[index] }));
+const points = (d: Data) => d.names.map((name, index) => ({ name, value: [index * 3 + 1, d.values[index]] }));
+const boxes = (d: Data) => d.values.map(value => [value, value + 2, value + 4, value + 6, value + 9]);
+const flipped = (d: Data): Data => ({ ...d, values: [...d.values].reverse() });
+const line = (d: Data, extra: Series = {}, id = 's'): Series => ({ id, name: id, type: 'line', data: items(d), ...extra });
+const bar = (d: Data, extra: Series = {}, id = 's'): Series => ({ id, name: id, type: 'bar', data: items(d), ...extra });
+/** A second series appears with `more`, so a step can add and remove one. */
+const withMore = (d: Data, first: Series, second: Series): Series[] => (d.more ? [first, second] : [first]);
+/** `dataZoom: []` is the mergeable shape the SDK builders declare; without the key every draw is a full rebuild. */
+const category = (d: Data, series: Series[], more: Option = {}): Option => ({
+  xAxis: { id: 'x', type: 'category', data: d.names }, yAxis: { id: 'y', type: 'value' }, dataZoom: [], ...more, series,
+});
+const numeric = (series: Series[], more: Option = {}): Option => ({
+  xAxis: { id: 'x', type: 'value' }, yAxis: { id: 'y', type: 'value' }, dataZoom: [], ...more, series,
+});
+const marks = (d: Data) => ({
+  markLine: { data: [{ yAxis: d.values[0], name: 'reference' }, { type: 'average', name: 'average' }], label: { show: true } },
+  markArea: { silent: true, data: [[{ yAxis: 1 }, { yAxis: d.values[1] }]] },
+});
+function rectangle(_params: unknown, api: { value(dimension: number): number; coord(point: number[]): number[] }) {
+  const [x = 0, y = 0] = api.coord([api.value(0), api.value(1)]);
+  const [, base = 0] = api.coord([api.value(0), 0]);
+  return { type: 'rect', shape: { x: x - 8, y, width: 16, height: base - y }, style: { fill: 'gray' } };
+}
+
+/** `leftovers` lists the engine-fixed effects this shape may show on any draw; an empty list means the scene never moves. */
+type Shape = { name: string; option: (d: Data) => Option; leftovers: string[] };
+const lineLeftovers = [SYMBOL_ENTRY, MARK_EXIT];
+const SHAPES: Shape[] = [
+  { name: 'line', leftovers: lineLeftovers, option: d => category(d, withMore(d, line(d), line(flipped(d), {}, 't'))) },
+  { name: 'line with value labels', leftovers: [...lineLeftovers, SYMBOL_LABEL], option: d => category(d, withMore(d, line(d, { label: { show: true } }), line(flipped(d), { label: { show: true } }, 't'))) },
+  { name: 'line without symbols', leftovers: [], option: d => category(d, withMore(d, line(d, { showSymbol: false }), line(flipped(d), { showSymbol: false }, 't'))) },
+  { name: 'stacked step area lines', leftovers: lineLeftovers, option: d => category(d, [line(d, { stack: 'k', step: 'end', areaStyle: {} }), line(flipped(d), { stack: 'k', smooth: true, areaStyle: {} }, 't'), ...(d.more ? [line(d, { stack: 'k' }, 'u')] : [])]) },
+  { name: 'line with an end label and marks', leftovers: lineLeftovers, option: d => category(d, withMore(d, line(d, { endLabel: { show: true }, ...marks(d) }), line(flipped(d), {}, 't'))) },
+  { name: 'line on a time axis', leftovers: lineLeftovers, option: d => ({ xAxis: { id: 'x', type: 'time' }, yAxis: { id: 'y' }, dataZoom: [], series: withMore(d, { id: 's', type: 'line', data: d.values.map((value, day) => [Date.UTC(2026, 0, 1 + day), value]) }, { id: 't', type: 'line', data: d.values.map((value, day) => [Date.UTC(2026, 0, 1 + day), value + 2]) }) }) },
+  { name: 'bar', leftovers: [MARK_EXIT], option: d => category(d, withMore(d, bar(d), bar(flipped(d), {}, 't'))) },
+  { name: 'stacked horizontal bars with labels', leftovers: [MARK_EXIT], option: d => ({
+    yAxis: { id: 'x', type: 'category', data: d.names }, xAxis: { id: 'y', type: 'value' }, dataZoom: [],
+    series: [bar(d, { stack: 'k', showBackground: true, label: { show: true } }), bar(flipped(d), { stack: 'k', label: { show: true }, labelLayout: { hideOverlap: true } }, 't'), ...(d.more ? [bar(d, { stack: 'k' }, 'u')] : [])],
+  }) },
+  { name: 'bar with marks', leftovers: [MARK_EXIT], option: d => category(d, withMore(d, bar(d, marks(d)), line(flipped(d), { showSymbol: false }, 't'))) },
+  { name: 'bar with a declared selection', leftovers: [MARK_EXIT, SELECT_STATE], option: d => category(d, [bar(d, { selectedMode: 'multiple', data: items(d).map((entry, index) => ({ ...entry, selected: index % 2 === 0 })) })]) },
+  { name: 'bar and line on two value axes', leftovers: lineLeftovers, option: d => ({ xAxis: { id: 'x', type: 'category', data: d.names }, yAxis: [{ id: 'y' }, { id: 'y2' }], dataZoom: [], series: [bar(d), line(flipped(d), { yAxisIndex: 1 }, 't'), ...(d.more ? [bar(d, {}, 'u')] : [])] }) },
+  { name: 'scatter with labels and marks', leftovers: [MARK_EXIT], option: d => numeric(withMore(d, { id: 's', type: 'scatter', label: { show: true, formatter: '{b}' }, data: points(d), ...marks(d) }, { id: 't', type: 'scatter', data: points(flipped(d)) })) },
+  { name: 'pie with labels', leftovers: [MARK_EXIT], option: d => ({ series: withMore(d, { id: 's', type: 'pie', radius: '60%', center: ['30%', '50%'], data: items(d) }, { id: 't', type: 'pie', radius: '40%', center: ['75%', '50%'], data: items(flipped(d)) }) }) },
+  { name: 'donut without labels', leftovers: [MARK_EXIT], option: d => ({ series: [{ id: 's', type: 'pie', radius: ['55%', '80%'], selectedMode: false, emphasis: { focus: 'none', scale: false }, label: { show: false }, data: items(d) }] }) },
+  { name: 'boxplot with outliers', leftovers: [MARK_EXIT], option: d => category(d, [{ id: 's', type: 'boxplot', data: boxes(d) }, { id: 't', type: 'scatter', data: d.values.map((value, index) => [index, value + 12]) }, ...(d.more ? [{ id: 'u', type: 'boxplot', data: boxes(flipped(d)) }] : [])]) },
+  { name: 'custom', leftovers: [], option: d => numeric(withMore(d, { id: 's', type: 'custom', renderItem: rectangle, data: d.values.map((value, index) => [index, value]) }, { id: 't', type: 'custom', renderItem: rectangle, data: d.values.map((value, index) => [index + 0.4, value]) })) },
+  { name: 'bar with graphic elements', leftovers: [MARK_EXIT], option: d => category(d, [bar(d)], { graphic: [
+    { id: 'box', type: 'rect', x: d.values[0]! * 10, y: 10, shape: { width: 20, height: 6 } },
+    { id: 'note', type: 'text', x: 20, y: d.values[1]! * 5, style: { text: `n=${d.values[0]}` } },
+  ] }) },
+  // A chart with zoom components is never reused (`applyOption`), so no mark is left to exit.
+  { name: 'bar with zoom, Brush, toolbox and an axis tooltip', leftovers: [SYMBOL_ENTRY], option: d => ({
+    ...category(d, withMore(d, bar(d), line(flipped(d), {}, 't'))),
+    dataZoom: [{ id: 'inside', type: 'inside', start: 0, end: 100 }, { id: 'slider', type: 'slider', start: 0, end: 100 }],
+    brush: { xAxisIndex: 0 }, toolbox: { feature: { brush: { type: ['lineX', 'clear'] } } }, tooltip: { trigger: 'axis', axisPointer: { type: 'cross' } },
+  }) },
+  { name: 'bar, line, pie and boxplot inside baseOption', leftovers: [MARK_EXIT, SYMBOL_ENTRY], option: d => ({ baseOption: category(d, [
+    bar(d), line(flipped(d), marks(d), 't'), { id: 'p', type: 'pie', radius: '20%', center: ['85%', '20%'], data: items(d) }, { id: 'b', type: 'boxplot', data: boxes(d) },
+  ]) }) },
+  { name: 'bar and line with a media branch', leftovers: [MARK_EXIT, SYMBOL_ENTRY], option: d => ({
+    ...category(d, [bar(d), line(flipped(d), {}, 't')]),
+    media: [{ query: { maxWidth: WIDTH }, option: { grid: { left: 60 }, series: [{ id: 's', barWidth: 8 }] } }],
+  }) },
+  { name: 'bar and line without a zoom declaration', leftovers: [MARK_EXIT, SYMBOL_ENTRY], option: d => ({ xAxis: { type: 'category', data: d.names }, yAxis: {}, series: withMore(d, { type: 'bar', data: d.values }, { type: 'line', data: [...d.values].reverse() }) }) },
+];
+
+describe('chart draw motion under motion On (#4044)', () => {
+  beforeEach(() => {
+    // Let real animation frames apply lazy options without letting the engine age clips on a busy host.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
+      measureText: (value: string) => ({ width: String(value).length * 7 }),
+    } as CanvasRenderingContext2D);
+    act(() => applyMotionPreference('on'));
+  });
+  afterEach(() => {
+    cleanup();
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+    document.documentElement.removeAttribute('data-motion');
+    document.documentElement.removeAttribute('data-theme');
+  });
+
+  let drawn = 0;
+  function draw(option: Option, { markContinuity = false } = {}) {
+    const label = `draw motion ${++drawn}`;
+    const tree = (next: Option) => <EChartImpl option={next} ariaLabel={label} markContinuity={markContinuity} />;
+    const view = render(tree(option));
+    const chart = echarts.getInstanceByDom(view.getByRole('img', { name: label }))!;
+    chart.getZr().flush();
+    return { chart, redraw: (next: Option) => view.rerender(tree(next)), unmount: view.unmount };
+  }
+  /** The motion one draw leaves running. A reused chart applies its option on the next frame. */
+  async function after(chart: ECharts, step: () => void) {
+    settle(chart);
+    step();
+    chart.getZr().flush();
+    await frame();
+    return motion(chart);
+  }
+
+  it.each(SHAPES)('animates nothing but the engine-fixed effects: $name', async shape => {
+    const seen: Record<string, string[]> = {};
+    for (const [mode, markContinuity] of [['redrawn', false], ['reused', true]] as const) {
+      const { chart, redraw, unmount } = draw(shape.option(FIRST), { markContinuity });
+      seen[`${mode}: the first draw`] = motion(chart);
+      for (const [step, data] of CHANGES) seen[`${mode}: ${step}`] = await after(chart, () => redraw(shape.option(data)));
+      seen[`${mode}: a resize`] = await after(chart, () => chart.resize({ width: NARROW, height: HEIGHT }));
+      seen[`${mode}: a theme change`] = await after(chart, () => act(() => document.documentElement.setAttribute('data-theme', 'draw-motion-test')));
+      unmount();
+      document.documentElement.removeAttribute('data-theme');
+    }
+    const unexpected = Object.fromEntries(Object.entries(seen)
+      .map(([step, names]) => [step, names.filter(name => !shape.leftovers.includes(name))] as const)
+      .filter(([, names]) => names.length > 0));
+    expect(unexpected).toEqual({});
+    // Every listed effect is real: a leftover the engine no longer shows must leave this list and Chart §16.
+    expect([...new Set(Object.values(seen).flat())].sort()).toEqual([...shape.leftovers].sort());
+  });
+
+  it('has a shape for every series and component the SDK registers', () => {
+    const drawnSeries = new Set<string>();
+    const drawnComponents = new Set<string>();
+    for (const shape of SHAPES) {
+      const { chart, unmount } = draw({ ...shape.option({ ...FIRST, more: true }) });
+      const live = chart.getOption() as Record<string, unknown[] | undefined>;
+      for (const series of live.series as { type: string }[]) drawnSeries.add(series.type);
+      for (const key of Object.keys(live)) if (Array.isArray(live[key]) && live[key].length > 0 && typeof live[key][0] === 'object') drawnComponents.add(key);
+      for (const series of live.series as Series[]) for (const key of ['markLine', 'markArea']) if (series[key]) drawnComponents.add(key);
+      unmount();
+    }
+    // ECharts installs these class registry methods at runtime without exposing them on ComponentModel's type.
+    const registry = echarts.ComponentModel as unknown as {
+      getClassesByMainType(mainType: string): { type: string }[];
+      getAllClassMainTypes(): string[];
+    };
+    const registeredSeries = registry.getClassesByMainType('series')
+      .map(model => model.type.split('.')[1]!).filter(type => !type.startsWith('__')).sort();
+    // A series or component type added to `echarts.use` (EChartImpl) needs a shape above before it ships.
+    expect([...drawnSeries].sort()).toEqual(registeredSeries);
+    expect(registry.getAllClassMainTypes().filter(type => type !== 'series' && !drawnComponents.has(type)).sort()).toEqual(UNDRAWN_COMPONENTS);
+  });
+
+  it('shows each engine-fixed effect at the draw that owns it', async () => {
+    const labelled = (d: Data) => category(d, [line(d, { label: { show: true } })]);
+    expect(motion(draw(labelled(FIRST)).chart)).toEqual([SYMBOL_ENTRY, SYMBOL_LABEL]);
+
+    const dropped = CHANGES[2]![1];
+    const reused = draw(category(FIRST, [bar(FIRST)]), { markContinuity: true });
+    expect(await after(reused.chart, () => reused.redraw(category(dropped, [bar(dropped)])))).toEqual([MARK_EXIT]);
+    // A full rebuild reuses the series view too, so the dropped bar leaves the same way.
+    const bare = (d: Data) => ({ xAxis: { type: 'category', data: d.names }, yAxis: {}, series: [{ type: 'bar', data: items(d) }] });
+    const rebuilt = draw(bare(FIRST));
+    expect(await after(rebuilt.chart, () => rebuilt.redraw(bare(dropped)))).toEqual([MARK_EXIT]);
+    // The SDK's replace-merge redraw builds the series again: nothing leaves, and a line shows its symbols again.
+    const redrawn = draw(category(FIRST, [bar(FIRST), line(FIRST, {}, 't')]));
+    expect(await after(redrawn.chart, () => redrawn.redraw(category(dropped, [bar(dropped), line(dropped, {}, 't')])))).toEqual([SYMBOL_ENTRY]);
+
+    const selected = (d: Data) => category(d, [bar(d, { selectedMode: 'single', data: items(d).map((entry, index) => ({ ...entry, selected: index === 1 })) })]);
+    expect(motion(draw(selected(FIRST)).chart)).toEqual([SELECT_STATE]);
+  });
+
+  const DURATION = 400;
+  const declared = { animationDuration: DURATION };
+  const OTHER = CHANGES[3]![1];
+  const flat = (d: Data, series: Series) => category(d, [series]);
+  const pie = (d: Data): Series => ({ id: 's', type: 'pie', data: items(d) });
+  const boxplot = (d: Data): Series => ({ id: 's', type: 'boxplot', data: boxes(d) });
+  const inMedia = (option: Option, branch: Option) => ({ ...option, media: [{ query: { minWidth: 1 }, option: branch }] });
+  it.each([
+    ['the root', d => ({ ...flat(d, bar(d)), ...declared })],
+    ['the series', d => flat(d, bar(d, declared))],
+    ['a media branch', d => inMedia(flat(d, bar(d)), declared)],
+    ['a media branch series', d => inMedia(flat(d, bar(d)), { series: [{ id: 's', ...declared }] })],
+    ['baseOption', d => ({ baseOption: { ...flat(d, bar(d)), ...declared } })],
+    ['a baseOption series', d => ({ baseOption: flat(d, bar(d, declared)) })],
+    ['a media branch over baseOption', d => ({ baseOption: flat(d, bar(d)), media: [{ query: { minWidth: 1 }, option: declared }] })],
+    ['a pie series', d => ({ series: [{ ...pie(d), ...declared }] })],
+    ['a pie series in a media branch', d => inMedia({ series: [pie(d)] }, { series: [{ id: 's', ...declared }] })],
+    ['a pie series in baseOption', d => ({ baseOption: { series: [{ ...pie(d), ...declared }] } })],
+    ['a boxplot series', d => flat(d, { ...boxplot(d), ...declared })],
+    ['a boxplot series in a media branch', d => inMedia(flat(d, boxplot(d)), { series: [{ id: 's', ...declared }] })],
+  ] as [string, (d: Data) => Option][])('draws over the duration declared on %s', async (_place, option) => {
+    const { chart, redraw } = draw(option(FIRST));
+    expect(motion(chart)).toContain(`enter ${DURATION}`);
+    // The declaration outlives a theme change: the marks of another condition enter over it too.
+    await after(chart, () => act(() => document.documentElement.setAttribute('data-theme', 'draw-motion-test')));
+    expect(await after(chart, () => redraw(option(OTHER)))).toContain(`enter ${DURATION}`);
+  });
+
+  it.each([['pie', { series: [pie(FIRST)], ...declared }], ['boxplot', { ...flat(FIRST, boxplot(FIRST)), ...declared }]] as [string, Option][])(
+    'reads a %s duration from its series only, as the engine does', (_kind, option) => {
+      expect(motion(draw(option).chart)).toEqual([]);
+    });
+
+  it('draws a reused chart over a declared update duration', async () => {
+    const option = (d: Data) => ({ ...category(d, [bar(d)]), animationDurationUpdate: DURATION });
+    const { chart, redraw } = draw(option(FIRST), { markContinuity: true });
+    expect(await after(chart, () => redraw(option(CHANGES[1]![1])))).toEqual([`update ${DURATION}`]);
+  });
+});

@@ -22,6 +22,7 @@ export function useTrendRangeDates(query: TrendQuery): TrendDates {
 
 type RangeSnapshot = {
   local: MotionDateRange | null;
+  dragUpdate?: MotionDateRange;
   projected: Extract<TrendDates, { kind: 'ready' }> | null;
   trendUsesOwnConditions: boolean;
 };
@@ -40,9 +41,9 @@ export function createMotionRangeSelection() {
       return () => { listeners.delete(listener); };
     },
     read: () => snapshot,
-    setLocal(local: MotionDateRange | null) {
+    setLocal(local: MotionDateRange | null, source?: 'drag') {
       if (local?.from === snapshot.local?.from && local?.to === snapshot.local?.to) return;
-      update({ ...snapshot, local });
+      update({ ...snapshot, local, dragUpdate: source === 'drag' ? local ?? undefined : undefined });
     },
     setProjectedDates(projected: RangeSnapshot['projected']) {
       if (snapshot.projected !== projected) update({ ...snapshot, projected });
@@ -63,14 +64,14 @@ export type MotionRangeLink = {
 };
 
 export function useMotionRangeSelection(link?: MotionRangeLink) {
-  const { local, projected, trendUsesOwnConditions } = useSyncExternalStore(link?.store.subscribe ?? fallbackSubscribe, link?.store.read ?? fallbackRead, fallbackRead);
-  if (!link?.brush) return { range: local, waiting: false, trendUsesOwnConditions };
+  const { local, dragUpdate, projected, trendUsesOwnConditions } = useSyncExternalStore(link?.store.subscribe ?? fallbackSubscribe, link?.store.read ?? fallbackRead, fallbackRead);
+  if (!link?.brush) return { range: local, dragUpdate, waiting: false, trendUsesOwnConditions };
   const { brush, trendDates: dates } = link;
-  if (dates.kind !== 'ready') return { range: null, waiting: dates.kind === 'pending', trendUsesOwnConditions };
+  if (dates.kind !== 'ready') return { range: null, dragUpdate: undefined, waiting: dates.kind === 'pending', trendUsesOwnConditions };
   const projectedLabels = projected?.source === dates.source ? projected.labels : undefined;
   const from = projectedLabels?.get(brush.from) ?? dates.labels.get(brush.from);
   const to = projectedLabels?.get(brush.to) ?? dates.labels.get(brush.to);
-  return { range: from && to && from <= to ? { from, to } : null, waiting: false, trendUsesOwnConditions };
+  return { range: from && to && from <= to ? { from, to } : null, dragUpdate: undefined, waiting: false, trendUsesOwnConditions };
 }
 
 const fallbackSubscribe = () => () => {};

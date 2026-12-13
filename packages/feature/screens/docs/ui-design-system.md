@@ -911,12 +911,12 @@ Values live in `@ap/ui/styles/tokens.css`; `@ap/ui/styles/theme.css` exposes the
 
 | Token | Value |
 | --- | --- |
-| `--motion-duration-fast` | `150ms` |
-| `--motion-duration-base` | `200ms` |
-| `--motion-duration-slow` | `300ms` |
-| `--motion-ease-standard` | `cubic-bezier(0.4, 0, 0.2, 1)` |
-| `--motion-ease-enter` | `cubic-bezier(0, 0, 0.2, 1)` |
-| `--motion-ease-exit` | `cubic-bezier(0.4, 0, 1, 1)` |
+| `--motion-duration-fast` | `110ms` |
+| `--motion-duration-base` | `150ms` |
+| `--motion-duration-slow` | `200ms` |
+| `--motion-ease-standard` | `cubic-bezier(0.2, 0.7, 0.25, 1)` |
+| `--motion-ease-enter` | `cubic-bezier(0.15, 0.65, 0.25, 1)` |
+| `--motion-ease-exit` | `cubic-bezier(0.35, 0, 0.65, 1)` |
 
 `readMotionTiming(duration, easing)` exported from `@ap/ui` is the one JS entry to these
 CSS tokens for Web Animations, auto-animate, and dnd-kit. It reads the root computed style
@@ -927,7 +927,8 @@ Task Board keeps a dimmed source card and an `aria-hidden`, non-interactive `Dra
 copy that follows the pointer or keyboard drag. A drop requesting a different status skips
 return motion; same-column, no-target, and non-status-group drops return to the source using
 slow/enter timing. Escape cancellation uses return timing freshly read at drag start, including
-the current reduced-motion preference. Zero-duration timing disables that animation. Source
+the current reduced-motion preference. Zero-duration timing disables that animation, and
+switching to reduced motion completes a running return immediately. Source
 opacity restores immediately at return completion; colour and shadow transitions remain.
 Horizontal auto-scroll is gated by the board scroller's live edges, while column vertical
 auto-scroll remains eligible. Keyboard Left/Right moves exactly one column per press: the board tracks a column index
@@ -989,7 +990,7 @@ the #994 decision; never attach it to infinite or auto-loading lists.
 
 `useListMotion()` returns a ref callback for user-paged or naturally small lists,
 using auto-animate with base/standard timing. Missing tokens or reduced motion skip
-initialisation entirely; detach/unmount destroys the controller. Screens import only
+initialisation entirely. Switching to reduced motion or detaching destroys the controller. Screens import only
 this hook. Only in-place insertion, removal, and reorder within the same context animate.
 Key only the animated DOM boundary on tab/filter/scope/resource changes, including
 pending/error/empty/rows phase changes where that boundary renders those states. Keep
@@ -1016,25 +1017,25 @@ The overlay motion constants exported by `@ap/ui` are the only overlay motion se
 wrappers and the command palette compose them without inline motion classes:
 
 - `POPPER_CONTENT_MOTION`: popover, dropdown (including sub-content), hover card, and tooltip;
-  fade, zoom 95, and a 2-unit slide from the trigger side. Enter is base/enter.
+  fade in place at base/enter.
   Enter covers `open`, `delayed-open`, and `instant-open` states.
 - `SELECT_CONTENT_MOTION`: the same enter-only popper motion;
   closing retains its existing lifecycle.
-- `DIALOG_CONTENT_MOTION`: dialog, alert dialog, and command palette content; fade and zoom 95
-  without slide, entering at base/enter.
+- `DIALOG_CONTENT_MOTION`: dialog, alert dialog, and command palette content fade in place at
+  base/enter.
 - `SCRIM_MOTION`: fade only, entering at base/enter.
 - `SHEET_CONTENT_MOTION`: slide from each sheet side, entering at slow/enter.
 
-The global `prefers-reduced-motion: reduce` rule in `compat.css` applies to `*, ::before,
+The global rule in `compat.css` follows the OS before JavaScript runs. The profile menu can
+explicitly enable or reduce motion for the account. The reduced-motion rule applies to `*, ::before,
 ::after`: animation and transition duration become `0.01ms !important`, animation iteration
 count becomes `1 !important`, and scroll behavior becomes `auto !important`. The nonzero
 animation duration preserves animation completion events; overlays unmount immediately on close.
-This also stops spinner and skeleton motion. JS-driven scrolling reads `prefersReducedMotion()` at
-use time and selects `auto` rather than `smooth`, since explicit JS smooth scrolling is not
-controlled by the CSS rule. The helper returns false when `window` or `matchMedia` is absent.
+This also stops spinner and skeleton motion. JS-driven scrolling reads `prefersReducedMotion()`
+to choose instant or smooth scrolling and completes an active scroll if reduced motion takes effect.
 
 List motion (#994, `@formkit/auto-animate` behind `useListMotion`) consumes the same tokens
-and reduced-motion policy. Board drag motion (#995) remains a separate implementation.
+and reduced-motion policy as board drag motion (#995).
 
 ## Accessibility Rules
 

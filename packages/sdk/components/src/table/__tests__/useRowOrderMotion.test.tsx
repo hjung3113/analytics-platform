@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { useRowOrderMotion } from '../useRowOrderMotion';
 
 const timing = vi.hoisted(() => vi.fn(() => ({ durationMs: 180, easing: 'linear' })));
-vi.mock('@ap/ui', () => ({ readMotionTiming: timing }));
+vi.mock('@ap/ui', async importOriginal => ({ ...await importOriginal<typeof import('@ap/ui')>(), readMotionTiming: timing }));
 
 const animate = vi.fn(() => ({ cancel: vi.fn() }));
 let originalAnimate: PropertyDescriptor | undefined;
@@ -55,5 +55,21 @@ describe('row order motion', () => {
     expect(screen.getAllByRole('row').map(row => row.textContent)).toEqual(['Beta4', 'Alpha1']);
     expect(animate).not.toHaveBeenCalled();
     timing.mockReturnValue({ durationMs: 180, easing: 'linear' });
+  });
+
+  it('settles a direct drag reorder when an unrelated update retains the same row order', () => {
+    const cancel = vi.fn();
+    animate.mockReturnValue({ cancel });
+    function DragRows({ keys, dragUpdate }: { keys: string[]; dragUpdate?: object }) {
+      const ref = useRowOrderMotion(keys, { dragUpdate });
+      return <table><tbody ref={ref}>{keys.map(key => <tr key={key}><td>{key}</td></tr>)}</tbody></table>;
+    }
+    const { rerender } = render(<DragRows keys={['Alpha', 'Beta']} />);
+    rerender(<DragRows keys={['Beta', 'Alpha']} />);
+    expect(animate).not.toHaveBeenCalled();
+    rerender(<DragRows keys={['Alpha', 'Beta']} dragUpdate={{}} />);
+    expect(animate).toHaveBeenCalledTimes(2);
+    rerender(<DragRows keys={['Alpha', 'Beta']} />);
+    expect(cancel).toHaveBeenCalledTimes(2);
   });
 });

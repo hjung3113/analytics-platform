@@ -31,7 +31,7 @@ describe('validationIssueChangeState answers (3763f)', () => {
     ['occurrenceId', 'required', '수정을 확인한 발생을 골라 주세요.'],
     ['occurrenceId', 'not_allowed', '이 변경에는 발생을 넣을 수 없습니다.'],
     ['occurrenceId', 'not_found', '이 항목의 발생에서 찾을 수 없거나 볼 수 없습니다.'],
-    ['occurrenceId', 'round_too_early', '수정 요청 뒤에 만든 Round의 발생만 고를 수 있습니다.'],
+    ['occurrenceId', 'round_too_early', '수정 요청 뒤에 연 차수에서 발생한 경우만 선택할 수 있습니다.'],
     ['occurrenceId', 'malformed', '발생 값이 올바르지 않습니다.'],
     ['duplicateOfIssueId', 'not_allowed', '이 변경에는 중복 항목을 넣을 수 없습니다.'],
     ['duplicateOfIssueId', 'not_found', '찾을 수 없거나 볼 수 없는 항목입니다.'],

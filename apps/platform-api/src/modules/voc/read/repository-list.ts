@@ -137,9 +137,9 @@ export function buildVocListPredicate(args: VocListPredicateArgs): ReturnType<ty
       AND NOT (${vocHasCurrentNoFollowUpDecision(workspaceId)})`);
   }
   if (filterSeverity && filterSeverity.length > 0)
-    wheres.push(sql`severity = ANY(${sqlTextArray(filterSeverity)})`);
+    wheres.push(sql`severity = ANY(${sqlTextArray(filterSeverity satisfies readonly VocSeverity[])})`);
   if (filterReporterFacingStatus && filterReporterFacingStatus.length > 0) {
-    wheres.push(sql`reporter_facing_status = ANY(${sqlTextArray(filterReporterFacingStatus)})`);
+    wheres.push(sql`reporter_facing_status = ANY(${sqlTextArray(filterReporterFacingStatus satisfies readonly ReporterFacingStatus[])})`);
   }
   if (filterOwner === 'assigned')
     wheres.push(sql`(owner_user_id IS NOT NULL OR owner_team_id IS NOT NULL)`);

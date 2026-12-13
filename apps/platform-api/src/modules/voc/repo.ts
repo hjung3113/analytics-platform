@@ -232,7 +232,7 @@ export async function updateVocReporterStatus(
 ): Promise<void> {
   await tx.execute(sql`
     UPDATE ${vocs}
-    SET reporter_facing_status = ${args.nextStatus},
+    SET reporter_facing_status = ${args.nextStatus satisfies ReporterFacingStatus},
         updated_at = now()
     WHERE id = ${args.vocId}
       AND workspace_id = ${args.workspaceId}

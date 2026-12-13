@@ -146,7 +146,7 @@ function IssueDetailBody({ api, issueId, expectedProjectId, actorId, canContribu
           <FieldRow layout="property" label={tx(issueText.assignee)}>
             <StatusBadge tone="neutral">{readable.assigneeActorId ? label(readable.assigneeActorId) : tx(issueText.unassigned)}</StatusBadge>
           </FieldRow>
-          <FieldRow layout="property" label="Round">{checkedRound ? <PlatformLink className="text-accent-primary hover:underline" href={linkTo('log-model-round', { params: { projectId: readable.projectId, roundId: checkedRound.id }, returnTo: true })}>{roundLabel(checkedRound.seq)}</PlatformLink>
+          <FieldRow layout="property" label={tx(issueText.round)}>{checkedRound ? <PlatformLink className="text-accent-primary hover:underline" href={linkTo('log-model-round', { params: { projectId: readable.projectId, roundId: checkedRound.id }, returnTo: true })}>{roundLabel(checkedRound.seq)}</PlatformLink>
             : <span className="t-caption">{tx(issueText.roundUnavailable)}</span>}</FieldRow>
           <FieldRow layout="property" label={tx(issueText.reporter)}>{label(readable.reporterActorId)}</FieldRow>
           {!pages.cursor && count > 0 ? <FieldRow layout="property" label={tx(issueText.recurrence)}>{tx(issueText.recurrenceCount(count))}</FieldRow> : null}

@@ -5,6 +5,7 @@ import { deleteRecoveryFixtureParents } from '../../../test-support/recovery-fix
 // required for cleanup of append-only core.entity_links and core.audit_log rows.
 
 import { randomUUID } from 'node:crypto';
+import type { FindingStatus } from '@ap/feature-shared';
 
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -967,9 +968,9 @@ describe.skipIf(!runIntegration)('POST /vocs/:id/create-finding (#122)', () => {
       [WORKSPACE_ID, inactive, randomUUID(), msId, adminActorId],
     );
     const excluded: string[] = [draft];
-    for (const status of ['not_actionable', 'converted', 'archived']) {
+    for (const status of ['not_actionable', 'converted', 'archived'] as const) {
       const id = await createFindingOn(msId, `Excluded ${status}`);
-      await dbHandle.pool.query('update finding.findings set status=$1 where id=$2', [status, id]);
+      await dbHandle.pool.query('update finding.findings set status=$1 where id=$2', [status satisfies FindingStatus, id]);
       excluded.push(id);
     }
 

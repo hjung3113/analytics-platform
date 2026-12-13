@@ -1,20 +1,21 @@
 import { act, cleanup, render, waitFor } from '@testing-library/react';
 import * as echarts from 'echarts/core';
 import { BarChart } from 'echarts/charts';
-import { DataZoomComponent, GridComponent } from 'echarts/components';
+import { DataZoomComponent, GridComponent, LegendComponent } from 'echarts/components';
 import { SVGRenderer } from 'echarts/renderers';
 import type { ECharts } from 'echarts/core';
-import { afterEach, assert, describe, expect, it, vi } from 'vitest';
+import type { CustomSeriesOption } from 'echarts/charts';
+import { afterEach, assert, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ComponentProps } from 'react';
 import { I18nProvider } from '@ap/kernel';
-import { prefersReducedMotion } from '@ap/ui';
+import { applyMotionPreference } from '@ap/ui';
 import EChartImpl, { resolveOption } from '../EChartImpl';
 import { baseTextStyle, EChart } from '../EChart';
 import { chartAxisTextStyle, chartMarkFontSize } from '../chartMarks';
 import { DeclaredQueryPanelContext } from '../../workspace/panelContext';
 import { itemAt } from '../../itemAt';
 
-echarts.use([BarChart, DataZoomComponent, GridComponent, SVGRenderer]);
+echarts.use([BarChart, DataZoomComponent, GridComponent, LegendComponent, SVGRenderer]);
 
 const CHART_WIDTH = 320;
 const CHART_HEIGHT = 240;
@@ -948,7 +949,6 @@ describe('EChartImpl applies whole options and keeps live zoom (#3607)', () => {
       baseText: { ...baseTextStyle },
       markSize: chartMarkFontSize(chart.getDom()),
       tooltipHost: () => null,
-      reducedMotion: prefersReducedMotion(),
     }));
   });
 
@@ -1012,5 +1012,480 @@ describe('EChartImpl applies whole options and keeps live zoom (#3607)', () => {
     rerender(draw(makeOption(0), label));
     rerender(draw(makeOption(-100), label));
     expect(liveZoom(chart)).toMatchObject({ rangeMode: ['value', 'percent'], startValue: -100, end: 70 });
+  });
+});
+
+it.each(['flat', 'media'] as const)('changes live pointer and highlight motion without resetting the open chart (%s)', async (shape) => {
+  const previous = document.documentElement.getAttribute('data-motion');
+  applyMotionPreference('on');
+  const drawing = {
+    animationDurationUpdate: 300,
+    stateAnimation: { duration: 300 },
+    xAxis: { type: 'category', data: CATEGORIES },
+    yAxis: {},
+    tooltip: { trigger: 'axis', axisPointer: { type: 'line' } },
+    brush: { xAxisIndex: 0 },
+    dataZoom: { type: 'inside', start: 0, end: 100 },
+    series: [{ type: 'bar', data: [1, 2, 3, 4], emphasis: { itemStyle: { color: 'red' } } }],
+  };
+  const option = shape === 'flat' ? drawing : {
+    baseOption: drawing,
+    media: [{ query: { minWidth: 1 }, option: { tooltip: { axisPointer: { animation: 'auto' } }, series: { animation: true } } }],
+  };
+  const { chart, getByRole, unmount } = mount(option, 'live motion');
+  const pointer = (category: string) => {
+    chart.dispatchAction({ type: 'updateAxisPointer', x: chart.convertToPixel({ xAxisIndex: 0 }, category), y: 100 });
+    chart.getZr().flush();
+  };
+  const highlight = () => {
+    chart.dispatchAction({ type: 'highlight', seriesIndex: 0, dataIndex: 2 });
+    chart.getZr().flush();
+  };
+  const elements = () => chart.getZr().storage.getDisplayList();
+  const pointerAnimating = () => elements().some(el => el.type === 'Line' && el.animators.length > 0);
+  const highlightAnimating = () => elements().some(el => el.animators.some(animator => (
+    '__fromStateTransition' in animator && animator.__fromStateTransition === 'emphasis'
+  )));
+  const brushModel = () => (chart as unknown as {
+    getModel(): { getComponent(type: 'brush'): { areas: unknown[] } };
+  }).getModel().getComponent('brush');
+  try {
+    chart.dispatchAction({ type: 'dataZoom', start: 25, end: 100 });
+    chart.dispatchAction({ type: 'brush', areas: [{ brushType: 'lineX', xAxisIndex: 0, coordRange: [1, 2] }] });
+    chart.getZr().flush();
+    const zoom = liveZoom(chart);
+    const brush = brushModel();
+    const areas = structuredClone(brush.areas);
+    expect(areas).toHaveLength(1);
+    pointer('b');
+    pointer('c');
+    expect(pointerAnimating()).toBe(true);
+    await frame();
+    expect(pointerAnimating()).toBe(true);
+
+    act(() => applyMotionPreference('reduce'));
+    pointer('d');
+    expect(pointerAnimating()).toBe(false);
+    highlight();
+    await frame();
+    expect(highlightAnimating()).toBe(false);
+
+    act(() => applyMotionPreference('on'));
+    pointer('b');
+    expect(pointerAnimating()).toBe(true);
+    chart.dispatchAction({ type: 'downplay', seriesIndex: 0, dataIndex: 2 });
+    chart.getZr().flush();
+    highlight();
+    await frame();
+    expect(highlightAnimating()).toBe(true);
+    expect(echarts.getInstanceByDom(getByRole('img'))).toBe(chart);
+    expect(liveZoom(chart)).toEqual(zoom);
+    expect(brushModel()).toBe(brush);
+    expect(brushModel().areas).toEqual(areas);
+  } finally {
+    unmount();
+    if (previous === null) document.documentElement.removeAttribute('data-motion');
+    else document.documentElement.setAttribute('data-motion', previous);
+  }
+});
+
+const motionDrawing = {
+  xAxis: { type: 'category', data: CATEGORIES }, yAxis: {},
+  tooltip: { trigger: 'axis', axisPointer: { type: 'line' } },
+};
+const frame = () => act(async () => { await new Promise(requestAnimationFrame); });
+function movePointer(chart: ECharts, category: string, action = 'updateAxisPointer') {
+  chart.dispatchAction({ type: action, x: chart.convertToPixel({ xAxisIndex: 0 }, category), y: 90 });
+  chart.getZr().flush();
+}
+function pointAnimation(chart: ECharts) {
+  return chart.getZr().storage.getDisplayList().some(el => el.type.toLowerCase() === 'line' && el.animators.length > 0);
+}
+function setMotion(choice: 'on' | 'reduce' | 'follow') {
+  act(() => applyMotionPreference(choice));
+}
+function marks(values: number[]) {
+  return values.map((value, index) => ({ name: itemAt(CATEGORIES, index), value }));
+}
+function bars(data = marks([1, 2, 3, 4])) {
+  return { id: 's', type: 'bar', data, selectedMode: 'multiple', emphasis: { itemStyle: { color: 'red' } } };
+}
+function draw(option: Record<string, unknown>, label: string) {
+  const view = render(<EChartImpl option={option} ariaLabel={label} markContinuity />);
+  return { ...view, chart: echarts.getInstanceByDom(view.getByRole('img', { name: label }))! };
+}
+
+type MotionPointer = { animation?: boolean; value?: number; status?: string };
+function motionOption(chart: ECharts) {
+  return chart.getOption() as {
+    animation?: boolean;
+    series: { animation?: boolean; selectedMap?: Record<string, boolean> }[];
+    tooltip: { axisPointer: MotionPointer }[];
+    xAxis: { axisPointer: MotionPointer }[];
+    grid: { left: number }[];
+  };
+}
+
+describe('real-engine chart motion', () => {
+  beforeEach(() => {
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({
+      measureText: (value: string) => ({ width: String(value).length * 7 }),
+    } as CanvasRenderingContext2D);
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+    document.documentElement.removeAttribute('data-motion');
+  });
+
+  const declared = { animationDuration: 400 };
+  it.each([
+    ['global', { ...motionDrawing, ...declared, series: [bars()] }],
+    ['series', { ...motionDrawing, series: [{ ...bars(), ...declared }] }],
+    ['media', { ...motionDrawing, series: [bars()], media: [{ query: { minWidth: 1 }, option: declared }] }],
+    ['baseOption', { baseOption: { ...motionDrawing, ...declared, series: [bars()] } }],
+  ] as const)('plays declared %s drawing animation in On and finishes it in Reduce', (_scope, option) => {
+    setMotion('on');
+    const { chart } = mount(option, 'declared animation');
+    const zr = chart.getZr();
+    zr.flush();
+    expect(zr.animation.isFinished()).toBe(false);
+    const declaration = motionOption(chart);
+    const calls = [vi.spyOn(chart, 'setOption'), vi.spyOn(chart, 'dispatchAction'), vi.spyOn(chart, 'resize')];
+    setMotion('reduce');
+    zr.flush();
+    expect(zr.animation.isFinished()).toBe(true);
+    expect(motionOption(chart)).toEqual(declaration);
+    setMotion('on');
+    for (const call of calls) expect(call).not.toHaveBeenCalled();
+  });
+
+  it('preserves a declared update duration when the SDK reuses bars', async () => {
+    setMotion('on');
+    const duration = 400;
+    const option = { ...motionDrawing, dataZoom: [], animationDurationUpdate: duration, series: [bars()] };
+    const label = 'retained update duration';
+    const { chart, rerender } = draw(option, label);
+    rerender(<EChartImpl option={{ ...option, series: [bars(marks([3, 4, 1, 2]))] }} ariaLabel={label} markContinuity />);
+    await frame();
+    expect(chart.getZr().animation.isFinished()).toBe(false);
+    expect(chart.getOption().animationDurationUpdate).toBe(duration);
+  });
+
+  it('preserves pointer, tooltip and deferred emphasis motion around a lazy Calm drawing', async () => {
+    setMotion('on');
+    const transitionDuration = 0.4;
+    const series = (data?: ReturnType<typeof marks>) => ({ ...bars(data), stateAnimation: { duration: 400 } });
+    const option = {
+      ...motionDrawing, dataZoom: [], series: [series()],
+      xAxis: { ...motionDrawing.xAxis, id: 'pointer-axis' },
+      tooltip: { ...motionDrawing.tooltip, id: 'pointer-tip', transitionDuration, axisPointer: { type: 'line', animation: true } },
+    };
+    const label = 'interaction around drawing';
+    const { chart, rerender, getByRole } = draw(option, label);
+    movePointer(chart, 'b');
+    movePointer(chart, 'c');
+    const zr = chart.getZr();
+    const pointerClips = zr.storage.getDisplayList().filter(el => el.type.toLowerCase() === 'line')
+      .flatMap(el => el.animators.map(animator => animator.getClip())).filter(clip => clip !== null);
+    expect(pointerClips.length).toBeGreaterThan(0);
+    rerender(<EChartImpl option={{ ...option, series: [series(marks([1, 2, 3]))] }} ariaLabel={label} markContinuity />);
+    zr.flush();
+    expect(pointerClips.some(clip => clip.animation === zr.animation)).toBe(true);
+    await frame();
+    expect(pointerClips.some(clip => clip.animation === zr.animation)).toBe(true);
+    chart.dispatchAction({ type: 'highlight', seriesIndex: 0, dataIndex: 1 });
+    movePointer(chart, 'a');
+    movePointer(chart, 'b');
+    const tooltip = getByRole('img').nextElementSibling?.firstElementChild as HTMLElement | null;
+    expect(tooltip?.textContent).toContain('b');
+    expect(tooltip?.style.transition).toContain(`${transitionDuration}s`);
+    expect(pointAnimation(chart)).toBe(true);
+    await frame();
+    expect(pointAnimation(chart)).toBe(true);
+    expect(zr.storage.getDisplayList().some(el => el.animators.some(animator =>
+      '__fromStateTransition' in animator && animator.__fromStateTransition === 'emphasis'))).toBe(true);
+  });
+
+  it('leaves zoom, legend and Brush actions on the engine motion path', async () => {
+    setMotion('on');
+    const { chart } = mount({
+      ...motionDrawing, series: [{ ...bars(), name: 'values' }],
+      dataZoom: { type: 'inside', start: 0, end: 100 }, legend: { data: ['values'] }, brush: { xAxisIndex: 0 },
+    }, 'action motion');
+    const zr = chart.getZr();
+    const zoomDuration = 400;
+    chart.dispatchAction({ type: 'dataZoom', start: 0, end: 75, animation: { duration: zoomDuration } });
+    zr.flush();
+    expect(liveZoom(chart)).toMatchObject({ start: 0, end: 75 });
+    expect(zr.animation.isFinished()).toBe(false);
+    chart.dispatchAction({ type: 'brush', areas: [{ brushType: 'lineX', xAxisIndex: 0, coordRange: [0, 1] }] });
+    zr.flush();
+    const brush = (chart as unknown as { getModel(): { getComponent(type: 'brush'): { areas: unknown[] } } })
+      .getModel().getComponent('brush');
+    expect(brush.areas).toMatchObject([{ coordRange: [0, 1] }]);
+    expect(zr.animation.isFinished()).toBe(false);
+    chart.dispatchAction({ type: 'legendToggleSelect', name: 'values' });
+    zr.flush();
+    expect(zr.storage.getDisplayList().some(el => el.animators.some(animator => animator.scope === 'leave'))).toBe(true);
+  });
+
+  it('keeps overlapping media animation declarations on both switches', () => {
+    setMotion('on');
+    const { chart } = mount({
+      ...motionDrawing, series: [bars()],
+      media: [
+        { query: { minWidth: 1 }, option: {
+          animation: false, series: [{ id: 's', animation: false }], tooltip: { axisPointer: { animation: false } },
+        } },
+        { query: { minWidth: 1 }, option: { series: [{ id: 's', barWidth: 20 }], tooltip: { confine: true } } },
+        { query: { minWidth: CHART_WIDTH + 1 }, option: { tooltip: { axisPointer: { animation: true } } } },
+      ],
+    }, 'overlapping media');
+    for (const choice of ['on', 'reduce', 'on'] as const) {
+      setMotion(choice);
+      const { animation, series, tooltip } = motionOption(chart);
+      expect([animation, itemAt(series, 0).animation, itemAt(tooltip, 0).axisPointer.animation]).toEqual([false, false, false]);
+      movePointer(chart, 'b');
+      movePointer(chart, 'c');
+      expect(pointAnimation(chart)).toBe(false);
+    }
+    // Crossing the boundary opts back into pointer animation. The declaration must survive while Reduce suppresses its paint.
+    chart.resize({ width: CHART_WIDTH + 80 });
+    expect(itemAt(motionOption(chart).tooltip, 0).axisPointer.animation).toBe(true);
+    movePointer(chart, 'b');
+    expect(pointAnimation(chart)).toBe(true);
+    setMotion('reduce');
+    movePointer(chart, 'd');
+    expect(itemAt(motionOption(chart).tooltip, 0).axisPointer.animation).toBe(true);
+    expect(pointAnimation(chart)).toBe(false);
+  });
+
+  it('keeps a click-pinned tooltip and its axis pointer together across both switches', async () => {
+    setMotion('on');
+    const { chart, getByRole } = mount({
+      ...motionDrawing,
+      xAxis: { ...motionDrawing.xAxis, axisPointer: { value: 'a' } },
+      tooltip: { ...motionDrawing.tooltip, triggerOn: 'click' },
+      series: [bars()],
+    }, 'click tooltip');
+    movePointer(chart, 'c', 'showTip');
+    await frame();
+    const read = () => ({
+      pointer: itemAt(motionOption(chart).xAxis, 0).axisPointer,
+      tooltip: getByRole('img').nextElementSibling?.firstElementChild as HTMLElement | null,
+    });
+    const { pointer, tooltip } = read();
+    expect(pointer).toMatchObject({ value: 2, status: 'show' });
+    expect(tooltip?.textContent).toContain('c');
+    const content = tooltip?.textContent;
+    const visibility = tooltip && getComputedStyle(tooltip).visibility;
+    expect(visibility).toBe('visible');
+    for (const choice of ['reduce', 'on'] as const) {
+      setMotion(choice);
+      const check = () => {
+        const current = read();
+        expect(current.pointer).toMatchObject({ value: pointer.value, status: pointer.status });
+        expect(current.tooltip?.textContent).toBe(content);
+        expect(current.tooltip && getComputedStyle(current.tooltip).visibility).toBe(visibility);
+      };
+      check();
+      await frame();
+      check();
+    }
+  });
+
+  it('switches without engine actions and keeps selection and emphasis', async () => {
+    setMotion('on');
+    const { chart, getByRole } = mount({
+      ...motionDrawing, series: [bars()],
+      dataZoom: { type: 'inside', start: 0, end: 100 }, brush: { xAxisIndex: 0 },
+    }, 'engine actions');
+    chart.dispatchAction({ type: 'dataZoom', start: 10, end: 90 });
+    chart.dispatchAction({ type: 'brush', areas: [{ brushType: 'lineX', xAxisIndex: 0, coordRange: [1, 2] }] });
+    chart.dispatchAction({ type: 'select', seriesIndex: 0, dataIndex: 1 });
+    chart.dispatchAction({ type: 'highlight', seriesIndex: 0, dataIndex: 2 });
+    await frame();
+    const emphasized = () => chart.getZr().storage.getDisplayList().filter(el => el.currentStates?.includes('emphasis'));
+    const brush = (chart as unknown as { getModel(): { getComponent(type: 'brush'): { areas: unknown[] } } })
+      .getModel().getComponent('brush');
+    const areas = structuredClone(brush.areas);
+    const zoom = liveZoom(chart);
+    const selected = structuredClone(itemAt(motionOption(chart).series, 0).selectedMap);
+    const elements = emphasized();
+    expect(areas).toHaveLength(1);
+    expect(selected).toEqual({ b: true });
+    expect(elements.length).toBeGreaterThan(0);
+    const calls = [vi.spyOn(chart, 'setOption'), vi.spyOn(chart, 'dispatchAction'), vi.spyOn(chart, 'resize')];
+    for (const choice of ['reduce', 'on'] as const) {
+      setMotion(choice);
+      await frame();
+      for (const call of calls) expect(call).not.toHaveBeenCalled();
+      expect(echarts.getInstanceByDom(getByRole('img'))).toBe(chart);
+      expect(liveZoom(chart)).toEqual(zoom);
+      expect(brush.areas).toEqual(areas);
+      expect(itemAt(motionOption(chart).series, 0).selectedMap).toEqual(selected);
+      expect(emphasized()).toEqual(elements);
+    }
+  });
+
+  const renderCustom: CustomSeriesOption['renderItem'] = (_params, api) => {
+    const [x, y] = api.coord([api.value(0), api.value(1)]);
+    return {
+      type: 'rect', shape: { x: x ?? 0, y: y ?? 0, width: 10, height: 10 },
+      style: { fill: 'blue' }, transition: ['shape'],
+      enterFrom: { shape: { x: 0 } }, emphasis: { style: { fill: 'red' } },
+    };
+  };
+
+  const seriesCases = [
+    { type: 'line', data: [1, 2, 3, 4], update: [3, 4, 1, 2] },
+    { type: 'bar', data: [1, 2, 3, 4], update: [3, 4, 1, 2] },
+    { type: 'scatter', data: [1, 2, 3, 4], update: [3, 4, 1, 2] },
+    { type: 'pie', data: marks([1, 2, 3, 4]), update: marks([3, 4, 1, 2]) },
+    { type: 'boxplot', data: [[1, 2, 3, 4, 5], [2, 3, 4, 5, 6], [1, 2, 3, 4, 5], [2, 3, 4, 5, 6]],
+      update: [[2, 3, 4, 5, 6], [1, 2, 3, 4, 5], [2, 3, 4, 5, 6], [1, 2, 3, 4, 5]] },
+    { type: 'custom', renderItem: renderCustom, data: [[0, 1], [1, 2], [2, 3], [3, 4]],
+      update: [[0, 3], [1, 4], [2, 1], [3, 2]] },
+  ];
+
+  function stagedDrawing(series: Record<string, unknown>, animation: boolean) {
+    return {
+      ...motionDrawing,
+      animation, animationDuration: 400, animationDurationUpdate: 400,
+      stateAnimation: { duration: animation ? 300 : 0 },
+      tooltip: { ...motionDrawing.tooltip, axisPointer: { type: 'line', animation } },
+      xAxis: { ...motionDrawing.xAxis, axisPointer: { animation } },
+      dataZoom: { type: 'inside', start: 0, end: 100 },
+      series: [{ id: 's', ...series, animation, emphasis: { itemStyle: { color: 'red' } } }],
+      media: [
+        { query: { minWidth: CHART_WIDTH + 1 }, option: { grid: { left: 54 }, animation, series: [{ id: 's', animation }] } },
+        { option: { grid: { left: 40 }, animation } },
+      ],
+    };
+  }
+
+  async function runStages(chart: ECharts, update: () => void, inspect: (stage: string) => void) {
+    const check = (stage: string) => {
+      chart.getZr().flush();
+      inspect(stage);
+    };
+    check('first draw');
+    update();
+    check('data update');
+    chart.dispatchAction({ type: 'dataZoom', start: 20, end: 90, animation: { duration: 400 } });
+    check('zoom payload');
+    const original = itemAt(motionOption(chart).grid, 0).left;
+    chart.resize({ width: CHART_WIDTH + 80 });
+    expect(itemAt(motionOption(chart).grid, 0).left).toBe(54);
+    expect(original).toBe(40);
+    check('media resize');
+    movePointer(chart, 'b');
+    movePointer(chart, 'c');
+    check('pointer movement');
+    chart.dispatchAction({ type: 'highlight', seriesIndex: 0, dataIndex: 2 });
+    await frame();
+    check('emphasis');
+  }
+
+  it.each(seriesCases)('paints every $type stage with no active animators in Reduce', async ({ update, ...series }) => {
+    setMotion('reduce');
+    const option = stagedDrawing(series, true);
+    const label = 'reduced animation stages';
+    const { chart, rerender } = mount(option, label);
+    expect(motionOption(chart).animation).toBe(true);
+    expect(itemAt(motionOption(chart).series, 0).animation).toBe(true);
+    await runStages(chart, () => {
+      rerender(<><style>{THEME_STYLE}</style><EChartImpl option={stagedDrawing({ ...series, data: update }, true)} ariaLabel={label} /></>);
+    }, stage => {
+      expect(chart.getZr().animation.isFinished(), stage).toBe(true);
+      expect(chart.getZr().storage.getDisplayList().every(el => el.animators.length === 0), stage).toBe(true);
+    });
+  });
+
+  it('paints the same staged SVG as a declaration with animation disabled at every layer', async () => {
+    const { update, ...series } = itemAt(seriesCases, 1);
+    const collect = async (animation: boolean) => {
+      setMotion(animation ? 'reduce' : 'on');
+      const label = 'SVG motion oracle';
+      const { chart, rerender, unmount } = mount(stagedDrawing(series, animation), label);
+      const snapshots = new Map<string, string>();
+      await runStages(chart, () => {
+        rerender(<><style>{THEME_STYLE}</style><EChartImpl option={stagedDrawing({ ...series, data: update }, animation)} ariaLabel={label} /></>);
+      }, stage => {
+        const svg = chart.getDom().querySelector('svg')!;
+        snapshots.set(stage, svg.outerHTML.replace(/rgb\(255,\s*0,\s*0\)/g, 'red').replace(/zr\d+-/g, 'zr-'));
+      });
+      unmount();
+      return snapshots;
+    };
+    const instant = await collect(false);
+    const reduced = await collect(true);
+    for (const [stage, expected] of instant) expect(reduced.get(stage), stage).toBe(expected);
+  });
+
+  it('completes the leave callback for a dropped bar on the first reduced paint', async () => {
+    setMotion('on');
+    const option = { ...motionDrawing, dataZoom: [], series: [bars()] };
+    const { chart, rerender } = draw(option, 'bar leave');
+    const dropped = chart.getZr().storage.getDisplayList().filter(el => el.type === 'rect').at(-1)!;
+    rerender(<EChartImpl option={{ ...option, series: [bars(marks([1, 2, 3]))] }} ariaLabel="bar leave" markContinuity />);
+    await frame();
+    expect(dropped.animators.some(animator => animator.scope === 'leave')).toBe(true);
+    expect(chart.getZr().storage.getDisplayList().includes(dropped)).toBe(true);
+    setMotion('reduce');
+    chart.getZr().flush();
+    expect(chart.getZr().storage.getDisplayList().includes(dropped)).toBe(false);
+    expect(dropped.parent).toBeNull();
+  });
+
+  it('completes scatter group animation on the first reduced paint', () => {
+    setMotion('on');
+    const option = { ...motionDrawing, animationDurationUpdate: 400,
+      series: [{ id: 's', type: 'scatter', data: marks([1, 2, 3, 4]) }] };
+    const { chart } = mount(option, 'scatter groups');
+    chart.setOption({ series: [{ id: 's', data: marks([3, 4, 1, 2]) }] });
+    const groups = chart.getZr().storage.getDisplayList().flatMap(el => el.parent?.isGroup ? [el.parent] : []);
+    const active = groups.filter(el => el.animators.length > 0);
+    expect(active.length).toBeGreaterThan(0);
+    setMotion('reduce');
+    chart.getZr().flush();
+    expect(active.every(el => el.animators.length === 0)).toBe(true);
+    expect(chart.getZr().animation.isFinished()).toBe(true);
+  });
+
+  it.each([
+    ['follow', false, true], ['follow', true, false], ['on', false, true],
+    ['on', true, true], ['reduce', false, false], ['reduce', true, false],
+  ] as const)('paints with choice %s and OS reduce %s', (choice, os, animates) => {
+    vi.stubGlobal('matchMedia', vi.fn(() => ({ matches: os })));
+    setMotion(choice);
+    const { chart } = mount({
+      ...motionDrawing, animation: true, animationDuration: 400,
+      series: [bars()],
+    }, 'chart motion choice');
+    chart.getZr().flush();
+    expect(chart.getZr().animation.isFinished()).toBe(!animates);
+  });
+
+  it('continues to paint when an incompatible engine omits scene-root access', () => {
+    setMotion('on');
+    const { chart } = mount({
+      ...motionDrawing, animation: true, animationDuration: 400, series: [bars()],
+    }, 'incompatible engine');
+    const zr = chart.getZr();
+    const rendered = vi.fn();
+    zr.on('rendered', rendered);
+    const roots = vi.spyOn(zr.storage, 'getRoots').mockImplementation(() => {
+      throw new Error('Changed zrender scene-root API');
+    });
+    try {
+      setMotion('reduce');
+      expect(() => zr.flush()).not.toThrow();
+      expect(rendered).toHaveBeenCalledOnce();
+      expect(chart.getDom().querySelector('svg path')).toBeInTheDocument();
+    } finally {
+      roots.mockRestore();
+    }
   });
 });

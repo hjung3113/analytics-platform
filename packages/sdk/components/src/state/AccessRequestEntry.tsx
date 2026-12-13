@@ -146,7 +146,7 @@ function EntryView({ state, kind, size, label, emphasis, holder, anchor, onReque
     ? <Button asChild size={buttonSize} variant={variant}><PlatformLink href={requestHref} aria-label={label}>{request.label}</PlatformLink></Button>
     : <Button type="button" size={buttonSize} variant={variant} aria-label={label} {...request.busyProps}
       onClick={checking ? request.busyProps.onClick : onRequest}>
-      {checking && <Loader2 className="mr-1.5 size-3.5 animate-spin motion-reduce:animate-none" aria-hidden />}
+      {checking && <Loader2 className="mr-1.5 size-3.5 animate-spin" aria-hidden />}
       {request.label}
     </Button>;
   const pendingAction = phase === 'pending' && (renderPendingAction !== undefined
@@ -164,7 +164,7 @@ function EntryView({ state, kind, size, label, emphasis, holder, anchor, onReque
     : <span className={phase === 'error' ? 'inline-flex flex-wrap items-center gap-2' : 'contents'}>
       {phase === 'error' && size === 'field' && <span className="text-xs text-text-muted">{t('accessRequestReadErrorShort')}</span>}
       {request.showRetry && <Button type="button" size={buttonSize} variant="ghost" {...request.retryProps}>
-        {request.retrying && <Loader2 className="mr-1.5 size-3.5 animate-spin motion-reduce:animate-none" aria-hidden />}{request.retryLabel}
+        {request.retrying && <Loader2 className="mr-1.5 size-3.5 animate-spin" aria-hidden />}{request.retryLabel}
       </Button>}
       {!request.unavailable && button}
     </span>}{grantLink}</span>;

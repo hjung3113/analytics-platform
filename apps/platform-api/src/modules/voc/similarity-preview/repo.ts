@@ -173,7 +173,7 @@ export async function complete(
     vectorExpiresAt?: Date;
   },
 ): Promise<void> {
-  await db.execute(sql`UPDATE voc.voc_similarity_preview_requests SET outcome=${args.outcome},
+  await db.execute(sql`UPDATE voc.voc_similarity_preview_requests SET outcome=${args.outcome satisfies VocSimilarityPreviewOutcome},
     completed_at=${args.now}, vector=${args.vector ?? null}::vector,
     vector_expires_at=${args.vectorExpiresAt ?? null}::timestamptz
     WHERE id=${args.id} AND outcome=${stateLiteral<VocSimilarityPreviewOutcome>('reserved')}`);

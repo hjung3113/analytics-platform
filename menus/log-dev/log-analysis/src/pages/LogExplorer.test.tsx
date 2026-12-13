@@ -64,7 +64,7 @@ function ScopeSwitch() {
   const { setGlobal } = usePlatform();
   return <button onClick={() => setGlobal({ scopeId: 'SITE-B' })}>다른 Scope</button>;
 }
-async function openHistoryHandoff(target: 'Round' | '지식 초안') {
+async function openHistoryHandoff(target: '차수' | '지식 초안') {
   mount(<><LogExplorer params={{}} /><HistoryLeaveProbe /></>);
   fireEvent.click(await screen.findByRole('button', { name: /근거 위치 바구니 · / }));
   expect(new URLSearchParams(window.location.search).get('drawer')).toBe('basket');
@@ -263,9 +263,10 @@ describe('confirmed list + right drawer (#1473, synthetic)', () => {
     expect(JSON.stringify(write.mock.calls[0][0])).not.toContain('private-source');
     fireEvent.click(await screen.findByRole('button', { name: '근거 위치 바구니 · 1' }));
     fireEvent.keyDown(await screen.findByRole('button', { name: '넘기기' }), { key: 'Enter' });
-    expect((await screen.findByRole('menuitem', { name: 'Round · Round에서 시작한 조사만' })).getAttribute('aria-disabled')).toBe('true');
+    expect((await screen.findByRole('menuitem', { name: '차수 · 차수에서 시작한 조사만' })).getAttribute('aria-disabled')).toBe('true');
     expect(screen.getByText(/공식 FAIL·지식 발행은 별도 확정/)).toBeTruthy();
-  });  // A fresh key on an unknown outcome can create a second investigation.
+  });
+  // A fresh key on an unknown outcome can create a second investigation.
   it('resends the same create request after an unknown answer instead of creating again', async () => {
     write.mockResolvedValueOnce({ outcome: 'unknown', data: null, version: null, fieldErrors: [], replayed: false, correlationId: 'lost', message: 'timeout' });
     write.mockResolvedValueOnce({ outcome: 'ok', data: { id: '14730000-0000-4000-8000-000000000009', version: '1' }, version: '1', fieldErrors: [], replayed: false, correlationId: 'again' });
@@ -347,11 +348,11 @@ describe('start a Round investigation from its Source (#2543b)', () => {
     let resolveWrite: (value: ActionEnvelope) => void = () => undefined;
     write.mockImplementationOnce(() => new Promise<ActionEnvelope>(resolve => { resolveWrite = resolve; }));
     view();
-    const start = await screen.findByRole('button', { name: '이 Round로 조사 시작' });
+    const start = await screen.findByRole('button', { name: '이 차수에서 조사 시작' });
     fireEvent.click(start);
     await waitFor(() => expect(start.hasAttribute('disabled')).toBe(true));
     expect(write).toHaveBeenCalledTimes(1);
-    expect(write.mock.calls[0]![0].input).toEqual({ title: 'Round 조사 · source-b', origin: 'round', roundId });
+    expect(write.mock.calls[0]![0].input).toEqual({ title: '차수 조사 · source-b', origin: 'round', roundId });
     resolveWrite({ outcome: 'ok', data: { id: createdId, version: '1' }, version: '1', fieldErrors: [], replayed: false, correlationId: 'round-created' });
     await waitFor(() => expect(window.location.pathname).toBe(`/log-dev/log-explorer-view/${createdId}`));
   });
@@ -359,10 +360,10 @@ describe('start a Round investigation from its Source (#2543b)', () => {
   it('keeps the default title within the create contract when the first fileRef is long', async () => {
     const sampleSet = { sourceOwner: 'synthetic-ok', files: [{ fileRef: 'source-'.repeat(40), order: 1, sha256: 'b'.repeat(64) }] };
     view(sampleSet);
-    fireEvent.click(await screen.findByRole('button', { name: '이 Round로 조사 시작' }));
+    fireEvent.click(await screen.findByRole('button', { name: '이 차수에서 조사 시작' }));
     await waitFor(() => expect(write).toHaveBeenCalledTimes(1));
     const title = (write.mock.calls[0]![0].input as { title: string }).title;
-    expect(title.startsWith('Round 조사 · source-')).toBe(true);
+    expect(title.startsWith('차수 조사 · source-')).toBe(true);
     expect(title.endsWith('…')).toBe(true);
     expect([...title].length).toBeLessThanOrEqual(200);
   });
@@ -372,10 +373,10 @@ describe('start a Round investigation from its Source (#2543b)', () => {
     write.mockResolvedValueOnce({ outcome: 'ok', data: { id: createdId, version: '1' }, version: '1', fieldErrors: [], replayed: false, correlationId: 'record-created' });
     view();
     expect(await screen.findByRole('heading', { name: '원문 줄' })).toBeTruthy();
-    const startButtons = await screen.findAllByRole('button', { name: '이 Round로 조사 시작' });
+    const startButtons = await screen.findAllByRole('button', { name: '이 차수에서 조사 시작' });
     fireEvent.click(startButtons.at(-1)!);
     await waitFor(() => expect(write).toHaveBeenCalledTimes(1));
-    expect(write.mock.calls[0]![0].input).toEqual({ title: 'Round 조사 · source-b', origin: 'round', roundId });
+    expect(write.mock.calls[0]![0].input).toEqual({ title: '차수 조사 · source-b', origin: 'round', roundId });
     await waitFor(() => {
       expect(window.location.pathname).toBe(`/log-dev/log-explorer-view/${createdId}`);
       expect(screen.getByTestId('host-focus').textContent).toBe('1:1');
@@ -384,12 +385,12 @@ describe('start a Round investigation from its Source (#2543b)', () => {
 
   it('keeps the start action visible but disabled with its permission reason', async () => {
     mountWithoutInvestigationPermission(<RoundSourceView roundId={roundId} sampleSet={set} />, ['sourceTab', 'sourceFocus', 'sourceDrawer']);
-    const starts = await screen.findAllByRole('button', { name: '이 Round로 조사 시작' });
+    const starts = await screen.findAllByRole('button', { name: '이 차수에서 조사 시작' });
     expect(starts).toHaveLength(1);
     expect(starts[0]!.hasAttribute('disabled')).toBe(true);
     expect(screen.getByText('조사 쓰기 권한이 없습니다.')).toBeTruthy();
     fireEvent.click(await screen.findByRole('button', { name: 'source-b:1 상세' }));
-    const drawerStarts = await screen.findAllByRole('button', { name: '이 Round로 조사 시작' });
+    const drawerStarts = await screen.findAllByRole('button', { name: '이 차수에서 조사 시작' });
     expect(drawerStarts).toHaveLength(2);
     expect(drawerStarts.at(-1)!.hasAttribute('disabled')).toBe(true);
     expect(screen.getAllByText('조사 쓰기 권한이 없습니다.').length).toBeGreaterThan(0);
@@ -400,7 +401,7 @@ describe('start a Round investigation from its Source (#2543b)', () => {
     write.mockResolvedValueOnce({ outcome: 'unknown', data: null, version: null, fieldErrors: [], replayed: false, correlationId: 'round-timeout', message: 'timeout' });
     write.mockResolvedValueOnce({ outcome: 'ok', data: { id: createdId, version: '1' }, version: '1', fieldErrors: [], replayed: false, correlationId: 'round-retry' });
     view();
-    fireEvent.click(await screen.findByRole('button', { name: '이 Round로 조사 시작' }));
+    fireEvent.click(await screen.findByRole('button', { name: '이 차수에서 조사 시작' }));
     fireEvent.click(await screen.findByRole('button', { name: '같은 요청 다시 시도' }));
     await waitFor(() => expect(write).toHaveBeenCalledTimes(2));
     expect(write.mock.calls[1]![0].idempotencyKey).toBe(write.mock.calls[0]![0].idempotencyKey);
@@ -411,24 +412,24 @@ describe('start a Round investigation from its Source (#2543b)', () => {
   it('reports a create permission refusal as a permission error', async () => {
     write.mockResolvedValueOnce({ outcome: 'forbidden', data: null, version: null, fieldErrors: [], replayed: false, correlationId: 'round-forbidden' });
     view();
-    fireEvent.click(await screen.findByRole('button', { name: '이 Round로 조사 시작' }));
+    fireEvent.click(await screen.findByRole('button', { name: '이 차수에서 조사 시작' }));
     expect(await screen.findByText('조사 쓰기 권한이 없습니다.')).toBeTruthy();
-    expect(screen.queryByText('Round를 찾을 수 없거나 열 수 없습니다.')).toBeNull();
+    expect(screen.queryByText('차수를 찾을 수 없거나 열 수 없습니다.')).toBeNull();
   });
 
   it('drops an unknown retry and its notice when the session generation changes', async () => {
     write.mockResolvedValueOnce({ outcome: 'unknown', data: null, version: null, fieldErrors: [], replayed: false, correlationId: 'round-timeout', message: 'timeout' });
     write.mockResolvedValueOnce({ outcome: 'ok', data: { id: createdId, version: '1' }, version: '1', fieldErrors: [], replayed: false, correlationId: 'new-round' });
     const mounted = mountWithSession(<RoundSourceView roundId={roundId} sampleSet={set} />, ['sourceTab', 'sourceFocus', 'sourceDrawer']);
-    fireEvent.click(await screen.findByRole('button', { name: '이 Round로 조사 시작' }));
+    fireEvent.click(await screen.findByRole('button', { name: '이 차수에서 조사 시작' }));
     expect(await screen.findByRole('button', { name: '같은 요청 다시 시도' })).toBeTruthy();
     expect(screen.getByText('응답을 받지 못했습니다. 생성 여부를 확인할 수 없어 같은 요청으로 다시 시도합니다.')).toBeTruthy();
     // A user change advances the adapter's session generation while preserving this mounted view.
     const session = testSession(['platform:view', menuPermission('explorer:investigate'), menuPermission('explorer:handoff')], { user: { id: 'u2' } });
     mounted.changeSession(session);
-    expect(await screen.findByRole('button', { name: '이 Round로 조사 시작' })).toBeTruthy();
+    expect(await screen.findByRole('button', { name: '이 차수에서 조사 시작' })).toBeTruthy();
     expect(screen.queryByText('응답을 받지 못했습니다. 생성 여부를 확인할 수 없어 같은 요청으로 다시 시도합니다.')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: '이 Round로 조사 시작' }));
+    fireEvent.click(screen.getByRole('button', { name: '이 차수에서 조사 시작' }));
     await waitFor(() => expect(write).toHaveBeenCalledTimes(2));
     expect(write.mock.calls[1]![0].idempotencyKey).not.toBe(write.mock.calls[0]![0].idempotencyKey);
     await waitFor(() => expect(window.location.pathname).toBe(`/log-dev/log-explorer-view/${createdId}`));
@@ -867,10 +868,10 @@ describe('Round evidence handoff dialog (#1474, confirmed prototype A)', () => {
   const roundOf = (over: Partial<Investigation> = {}): Investigation => ({ ...investigation, origin: 'round', roundId: '14740000-0000-4000-8000-000000000001', sampleSetState: 'round', evidence: [{ ref, state: { code: 'available' }, sourceAccess: 'unchecked' }], ...over });
   const openMenu = async () => { fireEvent.click(await screen.findByRole('button', { name: /근거 위치 바구니 · / })); fireEvent.keyDown(await screen.findByRole('button', { name: '넘기기' }), { key: 'Enter' }); };
   it.each([
-    ['standalone investigation', { origin: 'standalone' as const, roundId: null }, 'Round · Round에서 시작한 조사만'],
-    ['no handoff right', { handoff: { round: false, knowledgeDraft: false } }, 'Round · 넘기기 권한 없음'],
-    ['empty basket', { evidence: [] }, 'Round · 담은 근거 위치 없음'],
-    ['archived investigation', { status: 'archived' as const }, 'Round · 열린 조사만'],
+    ['standalone investigation', { origin: 'standalone' as const, roundId: null }, '차수 · 차수에서 시작한 조사만'],
+    ['no handoff right', { handoff: { round: false, knowledgeDraft: false } }, '차수 · 넘기기 권한 없음'],
+    ['empty basket', { evidence: [] }, '차수 · 담은 근거 위치 없음'],
+    ['archived investigation', { status: 'archived' as const }, '차수 · 열린 조사만'],
   ])('keeps Round disabled with its reason: %s', async (_name, over, label) => {
     investigation = roundOf(over); mount(); await openMenu();
     expect((await screen.findByRole('menuitem', { name: label })).getAttribute('aria-disabled')).toBe('true');
@@ -880,52 +881,52 @@ describe('Round evidence handoff dialog (#1474, confirmed prototype A)', () => {
     investigation = roundOf();
     write.mockResolvedValueOnce({ outcome: 'ok', data: { targetKind: 'round', targetId: investigation.roundId, handedOff: 2, alreadyAttached: 1, byStatus: { match: 2, hash_mismatch: 0, unresolved: 3 } }, version: '1', fieldErrors: [], replayed: false, correlationId: 'h' });
     mount(); await openMenu();
-    fireEvent.keyDown(await screen.findByRole('menuitem', { name: 'Round' }), { key: 'Enter' });
-    const dialog = await screen.findByRole('alertdialog', { name: /Round에 근거 위치/ });
-    expect(within(dialog).getByText('Round에 근거 위치 1개 넘기기')).toBeTruthy();
+    fireEvent.keyDown(await screen.findByRole('menuitem', { name: '차수' }), { key: 'Enter' });
+    const dialog = await screen.findByRole('alertdialog', { name: /차수에 근거 위치/ });
+    expect(within(dialog).getByText('차수에 근거 위치 1개 넘기기')).toBeTruthy();
     expect(within(dialog).getByText('근거 위치 참조만 전달 · 공식 FAIL·기술 지식은 별도 확정')).toBeTruthy();
     expect(within(dialog).getByText('fileRef · line · fileSha256만 전달 · 본문 없음')).toBeTruthy();
     fireEvent.click(within(dialog).getByRole('button', { name: '참조 전달' }));
     await waitFor(() => expect(write).toHaveBeenCalledTimes(1));
     expect(write.mock.calls[0]![0]).toMatchObject({ action: 'logExplorer.evidenceHandoff', expectedVersion: '1', input: { id, refs: [ref], target: { kind: 'round', roundId: '14740000-0000-4000-8000-000000000001' } } });
-    expect(await screen.findByText('Round에 2개 넘김 · 이미 있던 위치 1개 · 원본 없음 3개')).toBeTruthy();
-    await waitFor(() => expect(screen.queryByRole('alertdialog', { name: /Round에 근거 위치/ })).toBeNull());
+    expect(await screen.findByText('차수에 2개 넘김 · 이미 있던 위치 1개 · 원본 없음 3개')).toBeTruthy();
+    await waitFor(() => expect(screen.queryByRole('alertdialog', { name: /차수에 근거 위치/ })).toBeNull());
     await waitFor(() => expect(document.activeElement).toBe(screen.getByRole('button', { name: '넘기기' })));
   });
   it.each([
     ['source_unavailable', '원본 연결을 확인할 수 없어 넘기지 못했습니다'],
     ['source_forbidden', '원본 접근 권한이 없습니다'],
-    ['round_closed', '닫힌 Round입니다'],
-    ['not_in_sample_set', 'Round 샘플 목록에 없는 파일이 있습니다'],
+    ['round_closed', '종료된 차수입니다'],
+    ['not_in_sample_set', '차수의 샘플 목록에 없는 파일이 있습니다'],
     ['forbidden', '넘기기 권한이 없습니다'],
   ])('keeps the dialog open with the reason for %s', async (code, text) => {
     investigation = roundOf();
     write.mockResolvedValueOnce({ outcome: 'invalid', data: null, version: null, fieldErrors: [{ path: ['refs'], code }], replayed: false, correlationId: 'h' });
     mount(); await openMenu();
-    fireEvent.keyDown(await screen.findByRole('menuitem', { name: 'Round' }), { key: 'Enter' });
-    fireEvent.click(within(await screen.findByRole('alertdialog', { name: /Round에 근거 위치/ })).getByRole('button', { name: '참조 전달' }));
+    fireEvent.keyDown(await screen.findByRole('menuitem', { name: '차수' }), { key: 'Enter' });
+    fireEvent.click(within(await screen.findByRole('alertdialog', { name: /차수에 근거 위치/ })).getByRole('button', { name: '참조 전달' }));
     expect((await screen.findByRole('alert')).textContent).toBe(text);
-    expect(screen.getByRole('alertdialog', { name: /Round에 근거 위치/ })).toBeTruthy();
+    expect(screen.getByRole('alertdialog', { name: /차수에 근거 위치/ })).toBeTruthy();
   });
   it('explains a conflict and lets the person cancel', async () => {
     investigation = roundOf();
     write.mockResolvedValueOnce({ outcome: 'conflict', data: null, version: '3', fieldErrors: [], replayed: false, correlationId: 'h' });
     mount(); await openMenu();
-    fireEvent.keyDown(await screen.findByRole('menuitem', { name: 'Round' }), { key: 'Enter' });
-    const dialog = await screen.findByRole('alertdialog', { name: /Round에 근거 위치/ });
+    fireEvent.keyDown(await screen.findByRole('menuitem', { name: '차수' }), { key: 'Enter' });
+    const dialog = await screen.findByRole('alertdialog', { name: /차수에 근거 위치/ });
     fireEvent.click(within(dialog).getByRole('button', { name: '참조 전달' }));
     expect((await within(dialog).findByRole('alert')).textContent).toBe('조사가 바뀌었습니다. 다시 열어 주세요');
     fireEvent.click(within(dialog).getByRole('button', { name: '취소' }));
-    await waitFor(() => expect(screen.queryByRole('alertdialog', { name: /Round에 근거 위치/ })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole('alertdialog', { name: /차수에 근거 위치/ })).toBeNull());
   });
   const okCounts = { outcome: 'ok' as const, data: { targetKind: 'round' as const, targetId: 'r', handedOff: 2, alreadyAttached: 1, byStatus: { match: 2, hash_mismatch: 0, unresolved: 3 } }, version: '1', fieldErrors: [], replayed: false, correlationId: 'h' };
-  const openDialog = async () => { mount(); await openMenu(); fireEvent.keyDown(await screen.findByRole('menuitem', { name: 'Round' }), { key: 'Enter' }); return screen.findByRole('alertdialog', { name: /Round에 근거 위치/ }); };
-  it.each(['pending result', 'held retry'] as const)('keeps the Round %s when staying after browser Back (#4038)', async stage => {
+  const openDialog = async () => { mount(); await openMenu(); fireEvent.keyDown(await screen.findByRole('menuitem', { name: '차수' }), { key: 'Enter' }); return screen.findByRole('alertdialog', { name: /차수에 근거 위치/ }); };
+  it.each(['pending result', 'held retry'] as const)('keeps the 차수 %s when staying after browser Back (#4038)', async stage => {
     investigation = roundOf();
     let release: (value: Awaited<ReturnType<PlatformAdapter['menuAction']>>) => void = () => undefined;
     write.mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
-    await openHistoryHandoff('Round');
-    const dialog = await screen.findByRole('alertdialog', { name: /Round에 근거 위치/ });
+    await openHistoryHandoff('차수');
+    const dialog = await screen.findByRole('alertdialog', { name: /차수에 근거 위치/ });
     fireEvent.click(within(dialog).getByRole('button', { name: '참조 전달' }));
     await within(dialog).findByRole('button', { name: '전달 중…' });
     if (stage === 'held retry') {
@@ -941,7 +942,7 @@ describe('Round evidence handoff dialog (#1474, confirmed prototype A)', () => {
       await waitFor(() => expect(write).toHaveBeenCalledTimes(2));
       expect(write.mock.calls[1]![0]).toEqual(write.mock.calls[0]![0]);
     }
-    expect(await screen.findByText('Round에 2개 넘김 · 이미 있던 위치 1개 · 원본 없음 3개')).toBeTruthy();
+    expect(await screen.findByText('차수에 2개 넘김 · 이미 있던 위치 1개 · 원본 없음 3개')).toBeTruthy();
   });
   it('cannot be dismissed while the request is pending', async () => {
     investigation = roundOf();
@@ -953,9 +954,9 @@ describe('Round evidence handoff dialog (#1474, confirmed prototype A)', () => {
     await waitFor(() => expect((cancel as HTMLButtonElement).disabled).toBe(true));
     expect(within(dialog).getByRole('button', { name: '전달 중…' })).toBeTruthy();
     fireEvent.keyDown(dialog, { key: 'Escape' });
-    expect(screen.getByRole('alertdialog', { name: /Round에 근거 위치/ })).toBeTruthy();
+    expect(screen.getByRole('alertdialog', { name: /차수에 근거 위치/ })).toBeTruthy();
     await act(async () => { release(okCounts); });
-    await waitFor(() => expect(screen.queryByRole('alertdialog', { name: /Round에 근거 위치/ })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole('alertdialog', { name: /차수에 근거 위치/ })).toBeNull());
   });
   it.each([
     ['unknown', '응답을 받지 못했습니다. 넘겨졌는지 확인할 수 없어 같은 요청으로 다시 시도합니다.'],
@@ -971,8 +972,8 @@ describe('Round evidence handoff dialog (#1474, confirmed prototype A)', () => {
     await waitFor(() => expect(write).toHaveBeenCalledTimes(2));
     expect(write.mock.calls[1]![0].idempotencyKey).toBe(write.mock.calls[0]![0].idempotencyKey);
     expect(within(dialog).queryByRole('button', { name: '참조 전달' })).toBeNull();
-    expect(await screen.findByText('Round에 2개 넘김 · 이미 있던 위치 1개 · 원본 없음 3개')).toBeTruthy();
-    await waitFor(() => expect(screen.queryByRole('alertdialog', { name: /Round에 근거 위치/ })).toBeNull());
+    expect(await screen.findByText('차수에 2개 넘김 · 이미 있던 위치 1개 · 원본 없음 3개')).toBeTruthy();
+    await waitFor(() => expect(screen.queryByRole('alertdialog', { name: /차수에 근거 위치/ })).toBeNull());
   });
 });
 

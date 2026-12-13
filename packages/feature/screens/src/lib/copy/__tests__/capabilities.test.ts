@@ -24,7 +24,7 @@ const EXPECTED_LABELS: Record<Capability, string> = {
   'knowledge.spec.publish': '모델 명세 발행',
   'improvement.manage': '개선 아이템 관리',
   'lifecycle.project.manage': '로그 개발 건 관리',
-  'lifecycle.round.manage': '로그 검증 Round 관리',
+  'lifecycle.round.manage': '로그 검증 차수 관리',
   'lifecycle.issue.contribute': '사람 등록 항목 작성·댓글',
   'lifecycle.issue.link': '사람 등록 항목 근거 연결',
   'lifecycle.issue.triage': '사람 등록 항목 처리',

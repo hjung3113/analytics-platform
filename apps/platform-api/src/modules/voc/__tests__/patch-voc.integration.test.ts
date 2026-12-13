@@ -11,7 +11,7 @@ import { cleanupResponsibilityFailures } from '../../../test-support/responsibil
 // runs but skips audit-log assertions gracefully (matches POST suite).
 
 import { randomUUID } from 'node:crypto';
-import { vocOwnerCandidatesSchema } from '@ap/feature-shared';
+import { type VocTriageState, vocOwnerCandidatesSchema } from '@ap/feature-shared';
 
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -1244,7 +1244,7 @@ describe.skipIf(!runIntegration)('PATCH /vocs/:id (#14)', () => {
       );
       await dbHandle.pool.query('update voc.vocs set triage_state = $2 where id = $1', [
         voc.id,
-        state,
+        state satisfies VocTriageState,
       ]);
       const before = await dbHandle.pool.query(
         'select to_jsonb(v) as row, v.updated_at from voc.vocs v where id = $1',
@@ -1276,7 +1276,7 @@ describe.skipIf(!runIntegration)('PATCH /vocs/:id (#14)', () => {
     ['untriaged', '2999-01-01T00:00:00.000Z'],
     ['triaged', '2026-01-01T00:00:00.000Z'],
     ['triaged', '2999-01-01T00:00:00.000Z'],
-  ])(
+  ] as const)(
     '955: permission denial precedes state=%s and timestamp=%s checks',
     async (state, timestamp) => {
       const admin = await loginAs(app, 'mock-admin-1');
@@ -1293,7 +1293,7 @@ describe.skipIf(!runIntegration)('PATCH /vocs/:id (#14)', () => {
       );
       await dbHandle.pool.query('update voc.vocs set triage_state = $2 where id = $1', [
         voc.id,
-        state,
+        state satisfies VocTriageState,
       ]);
       const { externalId } = await insertDevActor(dbHandle, WORKSPACE_ID, `955-${randomUUID()}`);
       const developer = await loginAs(app, externalId);

@@ -63,7 +63,7 @@ function defectQueueItems(): Item[][] {
   return [
     [{ id: 'VF-007', reviewKind: 'defect_candidate', state: 'decidable', reasonCode: 'duplicate_event', decisions: [seededDecision(342707, 'confirm', '동일한 이벤트가 두 번 기록됐습니다.', { ...reviewerB, at: '2026-11-21T09:32:00Z' })] }],
     [{ id: 'VF-012', reviewKind: 'defect_candidate', state: 'decidable', reasonCode: 'end_event_late', decisions: [seededDecision(342712, 'confirm', '센서 종료 이벤트가 기준 시각을 초과했습니다.', { actor: 342641, name: '검토자 A', version: 2, at: '2026-10-15T04:10:00Z' })] }],
-    [{ id: 'VF-009', reviewKind: 'defect_candidate', state: 'decidable', reasonCode: 'evidence_changed', seedStale: true, decisions: [seededDecision(342709, 'confirm', '닫힌 Round에서 재병합 뒤 이전 확인 근거가 변경되었습니다.', { ...reviewerB, at: '2026-11-28T06:00:00Z' })] }],
+    [{ id: 'VF-009', reviewKind: 'defect_candidate', state: 'decidable', reasonCode: 'evidence_changed', seedStale: true, decisions: [seededDecision(342709, 'confirm', '종료된 차수에서 재병합한 뒤 이전 확인 근거가 바뀌었습니다.', { ...reviewerB, at: '2026-11-28T06:00:00Z' })] }],
   ];
 }
 function seedItems(): Item[] {

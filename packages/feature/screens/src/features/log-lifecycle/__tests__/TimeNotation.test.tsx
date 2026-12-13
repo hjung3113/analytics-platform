@@ -71,7 +71,7 @@ describe('lifecycle feeds and Round cells (#2587)', () => {
     ['no heartbeat yet', null, '없음'],
   ] as const)('renders the Round request table lease and %s in the list notation', (_, lastHeartbeatAt, heartbeat) => {
     wrap(<RoundScreen {...props({ roundDetail: round, requests: { rows: [{ ...row, lastHeartbeatAt }], total: 1 }, queueStatus: queue('Asia/Seoul') }, { view: 'history' })} project={project} roundId={ID} />);
-    const table = screen.getByRole('table', { name: 'Round 검증 실행 요청' });
+    const table = screen.getByRole('table', { name: '차수 검증 실행 요청' });
     const cells = within(table).getAllByRole('cell').map(cell => cell.textContent);
     expect(cells.slice(-2)).toEqual([`list:${AT}`, heartbeat]);
     expect(within(table).getByRole('columnheader', { name: 'lease 만료' })).toBeVisible();

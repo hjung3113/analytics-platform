@@ -62,27 +62,18 @@ it.each([
     expect(classes).toContain(`data-[state=open]:slide-in-from-${name}`);
   } else {
     expect(classes).toContain('data-[state=open]:fade-in-0');
-    if (name !== 'scrim') expect(classes).toContain('data-[state=open]:zoom-in-95');
+    expect(classes).not.toMatch(/zoom-in-|slide-in-/);
   }
   if (name === 'popper' || name === 'select') {
     for (const state of ['delayed-open', 'instant-open']) {
       for (const motion of [
         'animate-in',
         'fade-in-0',
-        'zoom-in-95',
         'animation-duration-base',
         'ease-enter',
       ]) {
         expect(classes).toContain(`data-[state=${state}]:${motion}`);
       }
-    }
-    for (const slide of [
-      'data-[side=bottom]:slide-in-from-top-2',
-      'data-[side=left]:slide-in-from-right-2',
-      'data-[side=right]:slide-in-from-left-2',
-      'data-[side=top]:slide-in-from-bottom-2',
-    ]) {
-      expect(classes).toContain(slide);
     }
   }
 });

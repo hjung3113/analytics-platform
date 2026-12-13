@@ -1,3 +1,5 @@
+import type { VocSeverity } from '@ap/feature-shared/enums';
+
 import type { DbHandle } from '../../../db/client.js';
 
 export async function grantCapability(
@@ -43,7 +45,7 @@ export async function insertVocRow(
     primaryManagedSystemId: string;
     reporterId: string;
     title?: string;
-    severity?: 'low' | 'medium' | 'high' | 'critical';
+    severity?: VocSeverity;
   },
 ): Promise<{ id: string }> {
   const res = await dbHandle.pool.query<{ id: string }>(
@@ -62,7 +64,7 @@ export async function insertVocRow(
       input.primaryManagedSystemId,
       input.reporterId,
       input.title ?? 'Seed VOC',
-      input.severity ?? null,
+      (input.severity satisfies VocSeverity | undefined) ?? (null satisfies VocSeverity | null),
     ],
   );
   const id = res.rows[0]?.id;
