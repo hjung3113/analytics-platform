@@ -5,5 +5,5 @@ export function formatDateOnly(dateOnly: string): string {
   if (Number.isNaN(date.getTime()) || !date.toISOString().startsWith(`${dateOnly}T`)) return '—';
 
   const [year, month, day] = dateOnly.split('-');
-  return `${year}. ${Number(month)}. ${Number(day)}.`;
+  return `${Number(year)}. ${Number(month)}. ${Number(day)}.`;
 }

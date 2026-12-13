@@ -23,6 +23,7 @@ describe('formatDateOnly', () => {
     // Date-only values represent their calendar day at midnight UTC; they must not shift a day.
     { input: '2026-10-01', expected: '2026. 10. 1.' },
     { input: '2024-02-29', expected: '2024. 2. 29.' },
+    { input: '0999-12-31', expected: '999. 12. 31.' },
     { input: '2026-02-29', expected: '—' },
     { input: '2026-02-30', expected: '—' },
     { input: 'invalid', expected: '—' },
