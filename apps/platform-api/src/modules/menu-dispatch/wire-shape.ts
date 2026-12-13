@@ -1,3 +1,5 @@
+// WireDrift reads the inferred Actual type and assumes the value is a member of it;
+// recorded limits (L1-L5) and the reopen stop rule live in docs/architecture/platform-api/api/eqv.md.
 // The phantom input follows the registered spec through inference and is absent at runtime.
 export type WithWireInput<Spec, Input> = Spec & { readonly _wireInput?: Input };
 
@@ -16,7 +18,9 @@ type Element<T> = T extends readonly (infer E)[] ? E : never;
 type ObjectMember<T> = T extends readonly unknown[] ? never : T extends object ? T : never;
 
 type KeyDrift<T, A, Path extends string> = {
-  [K in WireKeys<A>]: K extends keyof T ? Drift<T[K], A[K], `${Path}.${K & (string | number)}`> : `${Path}.${K & (string | number)}`;
+  [K in WireKeys<A>]: K extends keyof T
+    ? [A[K]] extends [never] ? `${Path}.${K & (string | number)}: never` : Drift<T[K], A[K], `${Path}.${K & (string | number)}`>
+    : `${Path}.${K & (string | number)}`;
 }[WireKeys<A>];
 
 // One verdict per declared member A is assignable to: `true` when that member declares every wire key of A.
@@ -31,8 +35,8 @@ type ObjectDrift<T, A, Path extends string> =
 type Drift<E, A, Path extends string> =
   unknown extends E ? never // declared open: `unknown` or `any`
     : IsAny<A> extends true ? `${Path}: any`
-        : A extends readonly (infer AE)[] ? [Element<E>] extends [never] ? never : Drift<Element<E>, AE, `${Path}[]`>
-          : A extends object ? ObjectDrift<ObjectMember<E>, A, Path>
+        : A extends readonly (infer AE)[] ? [Element<E>] extends [never] ? `${Path}: array` : Drift<Element<E>, AE, `${Path}[]`>
+          : A extends object ? [ObjectMember<E>] extends [never] ? `${Path}: object` : ObjectDrift<ObjectMember<E>, A, Path>
             : never;
 
 /** `never` when every value of Actual serializes to a value of Expected with no undeclared key; otherwise the offending paths. */

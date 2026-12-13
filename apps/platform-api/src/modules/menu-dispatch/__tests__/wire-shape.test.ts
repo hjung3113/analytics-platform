@@ -130,11 +130,31 @@ it('reports an undeclared key overwritten by Object.assign', () => {
   expectTypeOf<WireDrift<Id, typeof _receipt>>().toEqualTypeOf<'.extra'>();
 });
 
-it('accepts a declared key overwritten by Object.assign', () => {
+it('reports a declared key overwritten to never by Object.assign', () => {
   const _receipt = Object.assign({ id: 'id' }, { id: 1 });
 
   expectTypeOf<typeof _receipt.id>().toBeNever();
-  expectTypeOf<WireDrift<Id, typeof _receipt>>().toBeNever();
+  expectTypeOf<WireDrift<Id, typeof _receipt>>().toEqualTypeOf<'.id: never'>();
+});
+
+it('reports a declared key whose nested value has a key overwritten to never', () => {
+  type WithMeta = { id: string; meta: { tag: string } };
+  const _receipt = { id: 'id', meta: Object.assign({ tag: 'ok', extra: null }, { extra: 1 }) };
+
+  expectTypeOf<WireDrift<WithMeta, typeof _receipt>>().toEqualTypeOf<'.meta: never'>();
+});
+
+it('reports an object or array intersection on a declared primitive or object key', () => {
+  type Receipt = { id: string; templateId: string };
+  type WithMeta = { id: string; meta: { tag: string } };
+
+  expectTypeOf<WireDrift<Receipt, { id: string; templateId: string & { secret: number } }>>().toEqualTypeOf<'.templateId: object'>();
+  expectTypeOf<WireDrift<Receipt, { id: string; templateId: string & { secret: number }[] }>>().toEqualTypeOf<'.templateId: array'>();
+  expectTypeOf<WireDrift<WithMeta, { id: string; meta: { tag: string } & { secret: number }[] }>>().toEqualTypeOf<'.meta: array'>();
+});
+
+it('accepts an empty array literal inferred as never[]', () => {
+  expectTypeOf<WireDrift<{ rows: Id[] }, { rows: never[] }>>().toBeNever();
 });
 
 it('accepts an optional never key because its indexed value is undefined', () => {
