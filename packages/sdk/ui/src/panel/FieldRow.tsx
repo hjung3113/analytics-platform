@@ -69,6 +69,7 @@ export function FieldRow({
   return (
     <div
       data-field-column={column}
+      data-field-inset={column !== undefined && inset === 'default' ? 'default' : undefined}
       className={cn(
         'flex justify-between gap-3 px-4 py-2 text-sm',
         layout === 'default' ? [

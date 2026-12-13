@@ -1,5 +1,5 @@
 import { createRoot } from 'react-dom/client';
-import { Button, FieldList, FieldRow, Input, StatusBadge, UserChip } from '@ap/ui';
+import { Button, DatePicker, FieldList, FieldRow, Input, PanelSectionTitle, StatusBadge, UserChip } from '@ap/ui';
 import '../../style.css';
 
 // An empty inline box exposes the actual first baseline without affecting text wrapping.
@@ -96,6 +96,31 @@ function ChipRows({ columns }: { columns?: boolean }) {
   );
 }
 
+// A list that sits directly in a panel: the rows' own inset has to line up with the section heading.
+function PanelRows() {
+  return (
+    <>
+      <PanelSectionTitle inset="panel">속성</PanelSectionTitle>
+      <FieldList columns>
+        <FieldRow label="시스템">설비 분석</FieldRow>
+        <FieldRow label="분석 영역">품질</FieldRow>
+        <FieldRow label="설명" wide>승인 이력과 권한 범위를 확인할 수 있습니다.</FieldRow>
+      </FieldList>
+    </>
+  );
+}
+
+// Date fields keep their whole value: these lists start columns later than text lists.
+function DateRows() {
+  return (
+    <FieldList columns>
+      <FieldRow label="이 마일스톤의 목적" wide>분석 대상 확대</FieldRow>
+      <FieldRow label="시작일"><DatePicker aria-label="시작일" appearance="detail" value="2026-12-30" onChange={() => {}} /></FieldRow>
+      <FieldRow label="목표일"><DatePicker aria-label="목표일" appearance="detail" value="2026-12-30" onChange={() => {}} /></FieldRow>
+    </FieldList>
+  );
+}
+
 const root = document.getElementById('fixture');
 if (!root) throw new Error('Field rows fixture requires a mount point.');
 
@@ -124,5 +149,16 @@ createRoot(root).render(
     <section aria-label="열 사용자" className="w-[58rem]">
       <ChipRows columns />
     </section>
+    <section aria-label="좁은 패널" className="w-[24rem]">
+      <PanelRows />
+    </section>
+    <section aria-label="넓은 패널" className="w-[48rem]">
+      <PanelRows />
+    </section>
+    {[28, 31, 35, 48].map((rem) => (
+      <section key={rem} aria-label={`날짜 ${rem}rem`} style={{ width: `${rem}rem` }}>
+        <DateRows />
+      </section>
+    ))}
   </main>,
 );

@@ -27,10 +27,10 @@ export function MilestonePropertiesPresenter({
     <div className="mb-8">
       <MilestonePanelSectionTitle>속성</MilestonePanelSectionTitle>
       <FieldList columns>
-        {/* The scroll container owns horizontal padding. These local rows use the prototype's 120px value column and left alignment. */}
-        <FieldRow label="상태" layout="property">
+        {/* The scroll container owns horizontal padding. */}
+        <FieldRow label="상태" inset="none">
           {/* The accepted status set stays closed; the title-block badge above stays read-only. */}
-          <span className="flex items-center justify-end gap-2">
+          <span className="flex flex-wrap items-center gap-2">
             <Select
               value={milestone.status}
               disabled={statusMutation.isPending || titleMutation.isPending}
@@ -41,7 +41,7 @@ export function MilestonePropertiesPresenter({
                 value={milestone.status}
                 density="compact"
                 className={
-                  // eslint-disable-next-line shadcn/no-restyle -- the milestone status picker uses the detail surface and a 4px radius in the property column
+                  // eslint-disable-next-line shadcn/no-restyle -- the milestone status picker uses the detail surface and a 4px radius among the properties
                   'w-48 rounded bg-surface-detail'
                 }
               >
@@ -61,24 +61,24 @@ export function MilestonePropertiesPresenter({
           </span>
         </FieldRow>
         {/* Missing owner lookup keeps the explicit em dash fallback. */}
-        <FieldRow label={GLOSSARY.owner} layout="property">
+        <FieldRow label={GLOSSARY.owner} inset="none">
           {ownerName !== undefined ? (
             <MilestoneOwnerChip name={ownerName} />
           ) : (
             <span className="text-text-muted">—</span>
           )}
         </FieldRow>
-        <FieldRow label={GLOSSARY.start} layout="property">
+        <FieldRow label={GLOSSARY.start} inset="none">
           <span className="font-mono text-xs text-text-secondary">
             {formatDateOnly(milestone.start_date)}
           </span>
         </FieldRow>
-        <FieldRow label={GLOSSARY.target} layout="property">
+        <FieldRow label={GLOSSARY.target} inset="none">
           <span className="font-mono text-xs text-text-secondary">
             {formatDateOnly(milestone.target_date)}
           </span>
         </FieldRow>
-        <FieldRow label="생성일" layout="property">
+        <FieldRow label="생성일" inset="none">
           <FeatureTimestamp at={milestone.created_at} notation="summary" />
         </FieldRow>
       </FieldList>

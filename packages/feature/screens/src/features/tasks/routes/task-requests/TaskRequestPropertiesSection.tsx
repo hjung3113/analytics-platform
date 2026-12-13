@@ -25,7 +25,7 @@ export function TaskRequestPropertiesSection({
     <section data-anchor="properties" className="border-t border-border-subtle px-4 py-4">
       <PanelSectionTitle>속성</PanelSectionTitle>
       <FieldList columns>
-        <FieldRow label="시스템">
+        <FieldRow label="시스템" inset="none">
           <span className="flex flex-col gap-1">
             <ManagedSystemPill
               name={
@@ -39,7 +39,7 @@ export function TaskRequestPropertiesSection({
             )}
           </span>
         </FieldRow>
-        <FieldRow label={RESPONSIBILITY_COPY.reviewer}>
+        <FieldRow label={RESPONSIBILITY_COPY.reviewer} inset="none">
           {canAssign !== undefined ? (
             <ResponsibilityEditor
               key={`${item.workspace_id}:${item.primary_managed_system_id}:${item.id}`}
@@ -79,7 +79,7 @@ export function TaskRequestPropertiesSection({
             </span>
           )}
         </FieldRow>
-        <FieldRow label={RESPONSIBILITY_COPY.decider}>
+        <FieldRow label={RESPONSIBILITY_COPY.decider} inset="none">
           {reviewer ? (
             <UserChip
               user={{ display_name: reviewer.display_name }}
@@ -91,7 +91,7 @@ export function TaskRequestPropertiesSection({
             <UnassignedBadge label="검토자 없음" />
           )}
         </FieldRow>
-        <FieldRow label="본인 승인">
+        <FieldRow label="본인 승인" inset="none">
           <span className="text-text-muted">
             {item.status === 'approved' || item.status === 'converted'
               ? item.reviewer_actor_id === item.requester_actor_id

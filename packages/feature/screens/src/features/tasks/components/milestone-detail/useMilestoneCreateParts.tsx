@@ -299,7 +299,7 @@ export function useMilestoneCreateParts({
           <div className="border-t border-border-subtle py-2">
             <MilestonePanelSectionTitle className="px-4">속성</MilestonePanelSectionTitle>
             <FieldList columns>
-              <MilestoneCreateField label="제목" required error={errors.title}>
+              <MilestoneCreateField label="제목" required wide error={errors.title}>
                 {(control) => (
                   <Input
                     {...control}
@@ -376,30 +376,6 @@ export function useMilestoneCreateParts({
                   </Select>
                 )}
               </MilestoneCreateField>
-              <MilestoneCreateField label={GLOSSARY.owner} error={errors.ownerActorId}>
-                {(control) => (
-                  <Select
-                    value={ownerActorId || NO_SELECTION}
-                    disabled={createMutation.isPending}
-                    onValueChange={(value) => {
-                      setOwnerActorId(value === NO_SELECTION ? '' : value);
-                      clearError('ownerActorId');
-                    }}
-                  >
-                    <SelectTrigger {...control} value={ownerActorId}>
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value={NO_SELECTION}>—</SelectItem>
-                      {actors.map((actor) => (
-                        <SelectItem key={actor.id} value={actor.id}>
-                          {actor.display_name}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                )}
-              </MilestoneCreateField>
               <MilestoneCreateField label={GLOSSARY.start} required error={errors.startDate}>
                 {(control) => (
                   <DatePicker
@@ -430,6 +406,30 @@ export function useMilestoneCreateParts({
                       clearError('targetDate');
                     }}
                   />
+                )}
+              </MilestoneCreateField>
+              <MilestoneCreateField label={GLOSSARY.owner} error={errors.ownerActorId}>
+                {(control) => (
+                  <Select
+                    value={ownerActorId || NO_SELECTION}
+                    disabled={createMutation.isPending}
+                    onValueChange={(value) => {
+                      setOwnerActorId(value === NO_SELECTION ? '' : value);
+                      clearError('ownerActorId');
+                    }}
+                  >
+                    <SelectTrigger {...control} value={ownerActorId}>
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value={NO_SELECTION}>—</SelectItem>
+                      {actors.map((actor) => (
+                        <SelectItem key={actor.id} value={actor.id}>
+                          {actor.display_name}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
                 )}
               </MilestoneCreateField>
             </FieldList>

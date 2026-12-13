@@ -85,8 +85,11 @@ test('FieldList columns respond to the list width and preserve full-width rows (
         range.selectNodeContents(el);
         return range.getClientRects()[0]!.top;
       };
+      const listStyle = getComputedStyle(list);
       return {
         width: listBox.width,
+        // The list takes the rows' inset between columns, so column rows span its content box.
+        contentWidth: listBox.width - parseFloat(listStyle.paddingLeft) - parseFloat(listStyle.paddingRight),
         rem: parseFloat(getComputedStyle(document.documentElement).fontSize),
         rows: Array.from(list.children).map(row => {
           const box = row.getBoundingClientRect();
@@ -113,8 +116,10 @@ test('FieldList columns respond to the list width and preserve full-width rows (
 
     const firstColumn = geometry.rows[0]!.left;
     expect(geometry.rows.slice(1).findIndex(row => row.left === firstColumn) + 1, `${width}rem first row`).toBe(columns);
-    for (const row of geometry.rows.slice(6, 9)) {
-      expect(Math.abs(row.width - geometry.width), 'narrative, explicit layout and non-row child span the list').toBeLessThanOrEqual(PX_TOLERANCE);
+    const [narrative, ...outsideColumns] = geometry.rows.slice(6, 9);
+    expect(Math.abs(narrative!.width - geometry.contentWidth), 'the narrative row spans every column').toBeLessThanOrEqual(PX_TOLERANCE);
+    for (const row of outsideColumns) {
+      expect(Math.abs(row.width - geometry.width), 'explicit layout and non-row child span the list').toBeLessThanOrEqual(PX_TOLERANCE);
     }
     if (columns === 1) {
       expect(geometry.entryRightOffset, 'narrow row value stays at the end').toBeLessThanOrEqual(PX_TOLERANCE);
@@ -281,4 +286,36 @@ test('FieldRow aligns the decider name with a wrapped email and preserves short 
     const widened = await edges(single.getByText('이수현'));
     return widened.sub.length === 1 && Math.abs(widened.name.right - widened.rowEnd) <= PX_TOLERANCE;
   }, { message: 'name returns to the row end once the email fits' }).toBe(true);
+});
+
+test('FieldList columns keep the row inset in line with the section heading (#4085)', async ({ page }, testInfo) => {
+  for (const name of ['좁은 패널', '넓은 패널']) {
+    const offsets = await page.getByRole('region', { name }).evaluate(el => {
+      const textLeft = (node: Element) => node.getBoundingClientRect().left + parseFloat(getComputedStyle(node).paddingLeft);
+      const heading = textLeft(el.querySelector('h3')!);
+      const rows = Array.from(el.querySelectorAll('dl > div'));
+      return {
+        // The first row and the wide row both start a line, so both labels share the heading's left edge.
+        first: rows[0]!.querySelector('dt')!.getBoundingClientRect().left - heading,
+        wide: rows[2]!.querySelector('dt')!.getBoundingClientRect().left - heading,
+      };
+    });
+    expect(Math.abs(offsets.first), `${name}: first label`).toBeLessThanOrEqual(PX_TOLERANCE);
+    expect(Math.abs(offsets.wide), `${name}: wide label`).toBeLessThanOrEqual(PX_TOLERANCE);
+  }
+  await evidence(page, testInfo, 'field-list-panel-inset');
+});
+
+test('FieldList columns with date fields never cut a date (#4085)', async ({ page }, testInfo) => {
+  for (const [rem, columns] of [[28, 1], [31, 1], [35, 2], [48, 2]] as const) {
+    const list = page.getByRole('region', { name: `날짜 ${rem}rem` });
+    const starts = await list.getByRole('textbox').evaluateAll(inputs => inputs.map(input => Math.round(input.getBoundingClientRect().left)));
+    expect(new Set(starts).size, `${rem}rem columns`).toBe(columns);
+    const cut = await list.getByRole('textbox').evaluateAll(inputs => inputs.map(input => input.scrollWidth - input.clientWidth));
+    expect(Math.max(...cut), `${rem}rem clipped pixels`).toBeLessThanOrEqual(0);
+    // The list still spans the section it sits in.
+    const width = await list.locator('dl').evaluate(el => el.getBoundingClientRect().width);
+    expect(Math.abs(width - rem * 16), `${rem}rem list width`).toBeLessThanOrEqual(PX_TOLERANCE);
+  }
+  await evidence(page, testInfo, 'field-list-date-columns');
 });
