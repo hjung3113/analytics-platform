@@ -121,7 +121,7 @@ function EngineProfileChoice({ control, profiles, value, onChange, disabled, err
 
 const DEFAULT_PRIORITY = '1';
 
-export function RequestRegister(props: ScreenProps & { fixedRound?: { id: string; seq: number }; emptyModelSearchAction?: ReactNode; suspended?: boolean; onClose(): void }) {
+export function RequestRegister(props: ScreenProps & { fixedRound?: { id: string; seq: number }; emptyModelSearchAction?: ReactNode; suspended?: boolean; hidden?: boolean; onClose(): void }) {
   const { tx } = useHostText();
   const ime = useImeEnterGuard();
   const navigate = useLifecycleNavigate();
@@ -154,7 +154,8 @@ export function RequestRegister(props: ScreenProps & { fixedRound?: { id: string
     ? tx(requestsText.unavailableEngineProfile(engineProfileLabel(engineProfileRef, tx(requestsText.noEngineProfile))))
     : undefined;
   const queueReason = queue.status !== 'done' ? tx(queue.status === 'loading' ? requestsText.profilesLoading : requestsText.profilesUnavailable) : undefined;
-  const locked = create.pending || result?.outcome === 'unknown' || result?.outcome === 'error';
+  const inactive = props.suspended === true || create.pending;
+  const locked = inactive || result?.outcome === 'unknown' || result?.outcome === 'error';
 
   function chooseProfile(ref: string | null) {
     setProfile({ kind: 'selected', ref });
@@ -193,8 +194,9 @@ export function RequestRegister(props: ScreenProps & { fixedRound?: { id: string
   const registration = !locked && modelQ.trim() ? props.emptyModelSearchAction : undefined;
   const errorText = (code: string | undefined) => (code === 'projectRequired' || code === 'roundRequired' ? tx(formText[code]) : code);
   const chooseProject = (id: string) => { setProjectId(id); setRoundId('none'); clearError('projectId'); clearError('roundId'); };
-  if (props.suspended) return null;
-  return ui.drawer({ dirty, title: tx(requestsText.register), subtitle: tx(requestsText.registerSubtitle), requestClose: () => { if (!create.pending) onClose(); }, body: <form onKeyDown={ime.onKeyDown} onCompositionStart={ime.onCompositionStart} onCompositionEnd={ime.onCompositionEnd} className="grid gap-5 break-keep" onSubmit={handleSubmit({ projectId, roundId, engineProfileRef })}>
+  if (props.hidden) return null;
+  const submitRegister = handleSubmit({ projectId, roundId, engineProfileRef });
+  return ui.drawer({ dirty, title: tx(requestsText.register), subtitle: tx(requestsText.registerSubtitle), requestClose: () => { if (!create.pending) onClose(); }, body: <form onKeyDown={ime.onKeyDown} onCompositionStart={ime.onCompositionStart} onCompositionEnd={ime.onCompositionEnd} className="grid gap-5 break-keep" onSubmit={e => { if (locked) e.preventDefault(); else submitRegister(e); }}>
     {fixedRound ? <FormField id="fixed-round" label={tx(requestsText.roundLabel)} required requiredMark="text" requiredText={tx(sharedText.requiredMark)} hint={tx(requestsText.fixedRoundHint(fixedRound.seq))}>{control => <Input {...control} inputSize="toolbar" disabled title={fixedRound.id} value={tx(projectText.roundSeq(fixedRound.seq))} />}</FormField> : <>
       {/* The model search is live: Enter has nothing to apply, so it never submits the request (IME Enter included). */}
       <div className="grid content-start gap-2"><Label htmlFor="request-model">{tx(requestsText.modelSearch)}</Label><Input id="request-model" inputSize="toolbar" value={modelQ} disabled={locked} onKeyDown={e => { if (ime.isComposingEnter(e) || e.key === 'Enter') e.preventDefault(); }} onChange={e => { setModelQ(e.target.value); setModelPage(0); chooseProject(''); }} /></div>
@@ -216,7 +218,7 @@ export function RequestRegister(props: ScreenProps & { fixedRound?: { id: string
     {profilePicker && (profilePicker.shown || profileBlocked) ? <EngineProfileChoice control={profilePicker.control} profiles={profiles ?? []} value={profileBlocked ? '' : profileOption(engineProfileRef)} onChange={chooseProfile} disabled={locked} error={profileError} /> : null}
     <label htmlFor="request-immediate" className="flex items-center gap-2 text-sm"><Checkbox id="request-immediate" checked={immediate} disabled={locked} onCheckedChange={v => setImmediate(v === true)} />{tx(requestsText.immediate)}</label><p className="text-xs text-text-secondary">{tx(requestsText.immediateHelp)}</p>
     <Section title={tx(requestsText.currentWindow)}><QueueWindowView query={queue} /></Section>
-    <WriteError result={result} labels={fixedRound ? undefined : requestsWriteErrorText} onRetry={() => { if (result?.retry) void deliver(result.retry, engineProfileRef); }} />
+    <WriteError result={result} labels={fixedRound ? undefined : requestsWriteErrorText} retryDisabled={inactive} onRetry={() => { if (!inactive && result?.retry) void deliver(result.retry, engineProfileRef); }} />
     <Button type="submit" variant="primary" size="toolbar" disabled={locked || (!!queueReason && !profileBlocked)} disabledReason={queueReason} aria-disabled={profileBlocked || undefined} aria-describedby={profileError ? PROFILE_ERROR_ID : undefined}>{create.pending ? tx(requestsText.registering) : tx(requestsText.register)}</Button>
   </form> });
 }

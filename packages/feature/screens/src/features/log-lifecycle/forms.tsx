@@ -82,7 +82,7 @@ export function LifecycleForm({ api, ui, name, title, initial, version, model, r
     {name === 'roundClose' ? <p className="text-sm">{tx(formText.roundCloseNote)}</p> : null}
     {readNotice}
     <WriteError result={result} retryDisabled={inactive} onRetry={() => { if (!inactive) void result?.retry?.().then(applyResult).catch(cause => { const failure = writeFailure(cause); if (failure) setResult(failure); }); }} />
-    <div className="flex justify-end gap-2"><Button type="button" variant="secondary" size="toolbar" disabled={inactive} onClick={onClose}>{tx(formText.close)}</Button><Button type="submit" variant="primary" size="toolbar" disabled={locked}>{action.pending ? tx(formText.saving) : title}</Button></div>
+    <div className="flex justify-end gap-2"><Button type="button" variant="secondary" size="toolbar" disabled={action.pending} onClick={onClose}>{tx(formText.close)}</Button><Button type="submit" variant="primary" size="toolbar" disabled={locked}>{action.pending ? tx(formText.saving) : title}</Button></div>
   </form>;
-  return ui.drawer({ title, body, ...(returnFocusRef ? { returnFocusRef } : {}), requestClose: () => { if (!inactive) onClose(); } });
+  return ui.drawer({ title, body, ...(returnFocusRef ? { returnFocusRef } : {}), requestClose: () => { if (!action.pending) onClose(); } });
 }
