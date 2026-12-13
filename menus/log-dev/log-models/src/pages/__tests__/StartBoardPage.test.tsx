@@ -6,7 +6,7 @@ import { Cpu } from 'lucide-react';
 import { groupId, menuPermission, spaceId, type ApiResponse, type MenuQuery } from '@ap/contracts';
 import { createRegistry, I18nProvider, PlatformProvider } from '@ap/kernel';
 import { memoryStorage, testAdapter, testSession } from '@ap/kernel/testing';
-import { ITEM_DECIDE, PROJECT_MANAGE, ROUND_MANAGE, type Model } from '../../endpoints';
+import { GATE_DECIDE, ITEM_DECIDE, PROJECT_MANAGE, ROUND_MANAGE, type Model } from '../../endpoints';
 import { manifests } from '../../index';
 import { setStartBoardReviewSource } from '../../start-board-review-slot';
 import StartBoardPage, { RegistrationEntry } from '../StartBoardPage';
@@ -27,8 +27,8 @@ const queueRow = {
   waitingSince: '2026-12-01T00:00:00Z', checkIds: ['check-a', 'check-b', 'check-c'],
 };
 const catalogManage = menuPermission('knowledge:catalog-manage');
-const registry = createRegistry({
-  permissions: [PROJECT_MANAGE, ROUND_MANAGE, ITEM_DECIDE, catalogManage],
+const registryConfig = {
+  permissions: [PROJECT_MANAGE, ROUND_MANAGE, ITEM_DECIDE, GATE_DECIDE, catalogManage],
   spaces: [{ id: spaceId('logDev'), label: { ko: '로그', en: 'Log' }, description: { ko: '로그 개발', en: 'Log development' }, homeMenuId: 'log-start-board' }],
   groups: [{ id: groupId('logModels'), label: { ko: '모델', en: 'Models' }, icon: Cpu, space: spaceId('logDev') }],
   menus: [
@@ -36,6 +36,13 @@ const registry = createRegistry({
     { ...manifests[0]!, id: 'log-my-queue', primary: false, path: '/log/my-queue' },
     { ...manifests[0]!, id: 'log-knowledge-catalog', primary: false, path: '/log/catalog', pageKeys: ['tab', 'focus'] },
   ],
+};
+const registry = createRegistry(registryConfig);
+const restrictedRound = menuPermission('fixture:round-view');
+const restrictedRegistry = createRegistry({
+  ...registryConfig,
+  permissions: [...registryConfig.permissions, restrictedRound],
+  menus: registryConfig.menus.map(menu => menu.id === 'log-model-round' ? { ...menu, permission: restrictedRound } : menu),
 });
 const answer = (data: unknown): ApiResponse<never> =>
   ({ outcome: 'ok', data, assessments: [], trust: null, correlationId: 'fixture' }) as ApiResponse<never>;
@@ -46,11 +53,15 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); setStartBoardReviewSource(null); });
 
-function mount({ upload = true, review = true, register = false, manage = true, respond }: {
+function mount({ upload = true, review = true, register = false, manage = true, lang = 'ko', gate = false, restrictRound = false, respond }: {
   upload?: boolean; review?: boolean; register?: boolean; manage?: boolean;
+  lang?: 'ko' | 'en';
+  gate?: boolean; restrictRound?: boolean;
   respond: (query: MenuQuery) => ApiResponse<never> | Promise<ApiResponse<never>>;
 }) {
-  vi.stubGlobal('localStorage', memoryStorage());
+  const storage = memoryStorage();
+  storage.setItem('platform:lang', lang);
+  vi.stubGlobal('localStorage', storage);
   vi.stubGlobal('sessionStorage', memoryStorage());
   setStartBoardReviewSource({
     endpoint: {
@@ -64,13 +75,14 @@ function mount({ upload = true, review = true, register = false, manage = true, 
       : { ko: '결정 필요', en: 'Decision needed' },
   });
   const menuQuery = vi.fn(async (query: MenuQuery) => respond(query));
-  const session = testSession(['platform:view', ...(manage ? [PROJECT_MANAGE, catalogManage] : []), ...(upload ? [ROUND_MANAGE] : []), ...(review ? [ITEM_DECIDE] : [])]);
+  const session = testSession(['platform:view', ...(manage ? [PROJECT_MANAGE, catalogManage] : []), ...(upload ? [ROUND_MANAGE] : []),
+    ...(review ? [ITEM_DECIDE] : []), ...(gate ? [GATE_DECIDE] : [])]);
   const adapter = testAdapter({
     session: () => session,
     menuQuery,
   });
   window.history.replaceState(null, '', register ? '/logDev/log-models?v=1' : '/logDev/log-start-board?v=1');
-  render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry}>
+  render(<I18nProvider><PlatformProvider adapter={adapter} registry={restrictRound ? restrictedRegistry : registry}>
     {register ? <RegistrationEntry /> : <StartBoardPage />}
   </PlatformProvider></I18nProvider>);
   return menuQuery;
@@ -120,18 +132,78 @@ it('queries open projects before paging and routes a closed round to logs withou
     } }] : [closed], total: 1 });
   } });
   expect(await screen.findByRole('link', { name: '다음 로그 올리기' })).toHaveAttribute('href', expect.stringContaining('stage=logs'));
-  expect(screen.getByRole('link', { name: 'Gate 근거' })).toHaveAttribute('href', expect.stringContaining('view=gate'));
+  expect(screen.queryByRole('link', { name: 'Gate 근거' })).toBeNull();
+  expect(screen.getByText(/Gate 결정 권한이 없습니다/)).toBeVisible();
+  expect(screen.getByRole('link', { name: '차수 결과' })).toHaveAttribute('href', expect.not.stringContaining('view=gate'));
   expect(screen.queryByText('종료 모델')).toBeNull();
   expect(query).toHaveBeenCalledTimes(1);
 });
 
-it('combines the empty state only once both reads confirm zero', async () => {
-  let finish!: (response: ApiResponse<never>) => void;
-  const pending = new Promise<ApiResponse<never>>(resolve => { finish = resolve; });
-  mount({ respond: () => pending });
+it('withholds both Gate and results links when the Round route is denied even to a Gate decider', async () => {
+  mount({ gate: true, restrictRound: true, review: false, respond: () => answer({
+    rows: [{ ...model, validation: 'incomplete' }], total: 1,
+  }) });
+  expect(await screen.findByText('Gate 근거를 확인할 수 없습니다.')).toBeVisible();
+  expect(screen.queryByRole('link', { name: 'Gate 근거' })).toBeNull();
+  expect(screen.queryByRole('link', { name: '차수 결과' })).toBeNull();
+});
+
+function pendingRead() {
+  let resolve!: (response: ApiResponse<never>) => void;
+  const promise = new Promise<ApiResponse<never>>(done => { resolve = done; });
+  return { promise, resolve };
+}
+
+function mountPendingLists() {
+  const projects = pendingRead();
+  const reviews = pendingRead();
+  mount({ respond: request => request.endpoint === 'logLifecycle.vfMyQueue' ? reviews.promise : projects.promise });
+  return { projects, reviews };
+}
+
+const listRegion = (name: string) => within(screen.getByRole('heading', { name }).closest('section')!);
+const expectLoading = (region: ReturnType<typeof within>) => expect(region.getByRole('table')).toHaveAttribute('aria-busy', 'true');
+
+it('shows both lists loading and combines the empty state only after both reads confirm zero', async () => {
+  const { projects, reviews } = mountPendingLists();
+  const projectRegion = listRegion(projectTitle);
+  const reviewRegion = listRegion(reviewTitle);
+  expectLoading(projectRegion);
+  expectLoading(reviewRegion);
   expect(screen.queryByText(combinedEmpty)).toBeNull();
-  await act(async () => finish(answer({ rows: [], total: 0 })));
+  await act(async () => projects.resolve(answer({ rows: [], total: 0 })));
+  expect(await projectRegion.findByText('진행 중인 개발 건이 없습니다.')).toBeVisible();
+  expect(projectRegion.queryByRole('table')).toBeNull();
+  expectLoading(reviewRegion);
+  expect(screen.queryByText(combinedEmpty)).toBeNull();
+  await act(async () => reviews.resolve(answer({ rows: [], total: 0 })));
   expect(await screen.findByText(combinedEmpty)).toBeVisible();
+});
+
+it('keeps separate failure notices and never reports a failed read as empty or zero', async () => {
+  const { projects, reviews } = mountPendingLists();
+  const projectRegion = listRegion(projectTitle);
+  const reviewRegion = listRegion(reviewTitle);
+  const failure = { ...answer(null), outcome: 'error', recovery: { retryable: true } } as const;
+  await act(async () => reviews.resolve(failure));
+  expectLoading(projectRegion);
+  expect(await reviewRegion.findByRole('button', { name: '다시 시도' })).toBeVisible();
+  expect(projectRegion.queryByRole('button', { name: '다시 시도' })).toBeNull();
+  await act(async () => projects.resolve(failure));
+  expect(await projectRegion.findByRole('button', { name: '다시 시도' })).toBeVisible();
+  expect(reviewRegion.getByRole('button', { name: '다시 시도' })).toBeVisible();
+  for (const copy of [combinedEmpty, '진행 중인 개발 건이 없습니다.', '지금 결정할 검수 항목이 없습니다.', '0건']) {
+    expect(screen.queryByText(copy)).toBeNull();
+  }
+});
+
+it.each([
+  ['ko', '검증 결과 없음', '미요청'],
+  ['en', 'No validation results', 'Not requested'],
+] as const)('describes a visible round without a validation result in %s', async (lang, label, notRequested) => {
+  mount({ lang, review: false, respond: () => answer({ rows: [{ ...model, validation: 'none' }], total: 1 }) });
+  expect(await screen.findByText(label)).toBeVisible();
+  expect(screen.queryByText(notRequested)).toBeNull();
 });
 
 it('keeps the review table when the development read fails', async () => {
@@ -200,6 +272,7 @@ it('offers first logs without a round number when the list has no visible round'
   expect(link).not.toHaveAttribute('href', expect.stringContaining('round='));
   expect(link.closest('[role="row"]')).toHaveTextContent('알파');
   expect(link.closest('[role="row"]')).not.toHaveTextContent('검증 전');
+  expect(link.closest('[role="row"]')).not.toHaveTextContent('미요청');
 });
 
 it('the registration picker keeps the stage without a visible round', async () => {

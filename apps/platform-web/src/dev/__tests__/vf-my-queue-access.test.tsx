@@ -1,15 +1,16 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen, within } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import type { StartAppHostOptions } from '@ap/app-host';
 import { menuPermission, type Permission } from '@ap/contracts';
-import { I18nProvider, PlatformProvider } from '@ap/kernel';
+import { createRegistry, I18nProvider, PlatformProvider } from '@ap/kernel';
+import { manifests as standaloneMenus } from '@ap/menu-log-my-work';
 import { createMockAdapter, getRole, setRole } from '@ap/mock-server';
-import { RouteOutlet } from '@ap/shell';
+import { AppShell, RouteOutlet } from '@ap/shell';
 import { afterEach, beforeAll, beforeEach, expect, it, vi } from 'vitest';
 import type { Assembly } from '#platform-assembly';
 import { stubCompactTableGeometry } from '../../__tests__/dev/test-support';
 import { EQUIPMENT_AXES } from '../../equipmentAxes';
-import { registry } from '../../menus';
+import { GROUPS, registry } from '../../menus';
 import { MOCK_ENDPOINTS } from '../mock-assembly';
 
 const CANONICAL = '/log-dev/log-my-queue';
@@ -40,6 +41,8 @@ beforeAll(async () => {
 beforeEach(() => {
   localStorage.clear();
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+  vi.stubGlobal('innerWidth', 1440);
+  vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
   restoreGeometry = stubCompactTableGeometry(1200);
 });
 
@@ -49,6 +52,7 @@ afterEach(() => {
   setRole(originalRole);
   restoreGeometry();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
   history.replaceState(null, '', '/');
 });
 
@@ -151,4 +155,44 @@ it('blocks direct entry when the reviewer lacks platform view access', async () 
   const { menuQuery } = open(CANONICAL, { permissions: [DECIDE] });
   expect(await screen.findByRole('heading', { level: 2, name: BLOCKED })).toBeVisible();
   expect(menuQuery.mock.calls.map(([query]) => query.endpoint)).not.toContain('logLifecycle.vfMyQueue');
+});
+
+it.each([
+  ['standalone viewer', false, false],
+  ['assembled viewer', true, false],
+  ['assembled reviewer', true, true],
+] as const)('shows the expected queue navigation for the %s', (_, assembled, canReview) => {
+  const board = registry.menuById('log-start-board');
+  const navigation = assembled ? registry : createRegistry({
+    spaces: registry.spaces.filter(space => space.id === 'log-dev'),
+    groups: GROUPS.filter(group => group.id === board.group || group.id === standaloneMenus[0]!.group),
+    menus: [board, ...standaloneMenus],
+  });
+  const data = createMockAdapter({
+    equipmentAxes: EQUIPMENT_AXES, endpoints: [], registry: navigation, permissions: navigation.permissions, latency: 0,
+  });
+  const mockSession = data.session();
+  const permissions: Permission[] = canReview ? ['platform:view', DECIDE] : ['platform:view'];
+  const session = { ...mockSession, user: { ...mockSession.user, permissions } };
+  const adapter = { ...data, session: () => session };
+  history.replaceState(null, '', assembled ? '/log-dev/log-start-board?v=1' : '/log/my-queue?v=1');
+  render(<I18nProvider><PlatformProvider registry={navigation} adapter={adapter} equipmentAxes={EQUIPMENT_AXES}>
+    <AppShell>{null}</AppShell>
+  </PlatformProvider></I18nProvider>);
+  Object.assign(screen.getByRole('main'), { scrollTo: vi.fn() });
+
+  const rail = within(screen.getByRole('navigation', { name: '시스템 레일' }));
+  if (!assembled) {
+    expect(rail.queryByRole('button', { name: '내 작업' })).toBeNull();
+    const sidebar = within(screen.getByRole('navigation', { name: '주 메뉴' }));
+    expect(sidebar.queryByRole('link', { name: '검수 대기' })).toBeNull();
+    return;
+  }
+  const queues = rail.getByRole('button', { name: '대기열' });
+  fireEvent.click(queues);
+  if (queues.getAttribute('aria-expanded') === 'false') fireEvent.click(queues);
+  const sidebar = within(screen.getByRole('navigation', { name: '주 메뉴' }));
+  expect(location.pathname).toBe(canReview ? CANONICAL : '/log-dev/log-validation-requests');
+  if (canReview) expect(sidebar.getByRole('link', { name: '검수 대기' })).toBeVisible();
+  else expect(sidebar.queryByRole('link', { name: '검수 대기' })).toBeNull();
 });

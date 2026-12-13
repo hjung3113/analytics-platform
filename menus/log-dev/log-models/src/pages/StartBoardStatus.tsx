@@ -4,7 +4,7 @@ import { formatNumber, isUuid, shortId, type ApiResponse, type EndpointSpec } fr
 import { GATE_TEXT, isClosedProjectStage, MODEL_SEARCH_MAX_LENGTH, projectText, STAGE_TEXT, STATE_TEXT, type Model } from '@ap/feature-screens/operator-screens/log-lifecycle';
 import { PlatformLink, useI18n, useMenuQuery, usePlatform, useProtectedCursorList, useTimeNotation, type Text } from '@ap/kernel';
 import { Button, Callout, EmptyState, Input, StatusBadge, useImeEnterGuard } from '@ap/ui';
-import { ITEM_DECIDE, ROUND_MANAGE, endpointNamed, isVfItemId } from '../endpoints';
+import { GATE_DECIDE, ITEM_DECIDE, ROUND_MANAGE, endpointNamed, isVfItemId } from '../endpoints';
 import { startBoardText as text } from '../messages';
 import { startBoardReviewSource, type StartBoardReviewRow, type StartBoardReviewSource } from '../start-board-review-slot';
 
@@ -73,7 +73,8 @@ function PreviewTable<Row>({ id, title, read, columns, getRowId, controls, empty
 
 function useProjectColumns(canUpload: boolean): PlatformColumn<ProjectModel>[] {
   const { tx, lang } = useI18n();
-  const { resolveLink } = usePlatform();
+  const { can, resolveLink } = usePlatform();
+  const canGate = can(GATE_DECIDE);
   const projectLink = ({ projectId }: ProjectModel['project'], stage?: 'logs') => isUuid(projectId)
     ? resolveLink(PROJECT_MENU, { params: { projectId }, page: stage ? { stage } : undefined, returnTo: true }) : undefined;
   const roundLink = ({ projectId, latestRound }: ProjectModel['project'], view?: 'gate') =>
@@ -104,20 +105,19 @@ function useProjectColumns(canUpload: boolean): PlatformColumn<ProjectModel>[] {
     { id: 'round', header: tx(text.latestRound), size: 110, sortable: false, cell: row => labelForRound(row.project) },
     { id: 'validation', header: tx(text.validation), size: 112, sortable: false, cell: row => {
       const verdict = visibleRoundValidation(row);
+      if (!verdict) return DASH;
       const tone = row.validation === 'fail' ? 'danger' : row.validation === 'pass' ? 'success' : 'neutral';
-      if (verdict && row.validation !== 'none') return <StatusBadge tone={tone}>{tx(verdict)}</StatusBadge>;
-      if (!row.project.latestRound || verdict) return <StatusBadge tone="neutral">{tx(text.notRequested)}</StatusBadge>;
-      return DASH;
+      return <StatusBadge tone={tone}>{tx(row.validation === 'none' ? text.noValidationResults : verdict)}</StatusBadge>;
     } },
     { id: 'gate', header: 'Gate', size: 150, sortable: false, cell: row => {
       if (!row.project.latestRound) return DASH;
       const decision = row.gateDecision;
       if (decision && Object.hasOwn(GATE_TEXT, decision)) return tx(GATE_TEXT[decision]);
       if (row.validation !== 'fail' && row.validation !== 'incomplete') return DASH;
-      const gate = roundLink(row.project, 'gate');
+      const gate = canGate ? roundLink(row.project, 'gate') : undefined;
       if (gate?.allowed) return <PlatformLink className={LINK_CLASS} href={gate.href}>{tx(text.gate)}</PlatformLink>;
       const results = roundLink(row.project);
-      return <span>{tx(text.gateUnavailable)}{results?.allowed && <>
+      return <span>{tx(canGate ? text.gateUnavailable : text.gatePermission)}{results?.allowed && <>
         {' '}<PlatformLink className={LINK_CLASS} href={results.href}>{tx(text.roundResults)}</PlatformLink>
       </>}</span>;
     } },

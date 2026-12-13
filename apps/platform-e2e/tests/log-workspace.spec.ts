@@ -86,11 +86,21 @@ test('development work opens a review item from the old board address and return
   await expect(projects.getByRole('row').nth(1)).toBeVisible();
   const item = review.getByRole('link', { name: /VF-002 · 결함 후보 · 검사/ });
   await expect(item).toBeVisible();
-  await expect(item).toHaveAttribute('href', /[?&]request=[^&]+.*[?&]vfItem=VF-002/);
+  const requestId = '14470000-0000-4000-8000-000000000301';
+  const attemptId = '14470000-0000-4000-8000-000000000401';
+  const href = new URL((await item.getAttribute('href'))!, page.url());
+  expect(Object.fromEntries(href.searchParams)).toMatchObject({ request: requestId, attempt: attemptId, vfItem: 'VF-002' });
   await evidence(page, testInfo, 'development-work-lists');
 
   await item.click();
-  await expect(page).toHaveURL(/\/log-model-round\/.*[?&]vfItem=VF-002/);
+  await expect(page).toHaveURL(url =>
+    url.pathname.endsWith('/log-model-round/14470000-0000-4000-8000-000000000101/14470000-0000-4000-8000-000000000201')
+    && url.searchParams.get('request') === requestId
+    && url.searchParams.get('attempt') === attemptId
+    && url.searchParams.get('vfItem') === 'VF-002');
+  const selected = page.getByRole('dialog', { name: 'VF-002', exact: true });
+  await expect(selected.getByRole('region', { name: '로그 검증 근거' }).getByText('artifact:vf-review.VF-002')).toBeVisible();
+  await expect(selected.getByRole('region', { name: '속성' }).getByText('Round 3 · 시도 #1', { exact: true })).toBeVisible();
   await page.goBack();
   await expect(item).toBeVisible();
 });

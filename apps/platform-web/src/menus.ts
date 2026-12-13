@@ -201,7 +201,7 @@ function placeLogDevelopmentMenus(menus: readonly MenuEntry[]): MenuEntry[] {
     if (menu.module !== undefined) return menu;
     switch (menu.id) {
       case 'log-my-queue':
-        return { ...menu, group: groupId('logCross'), primary: false, permission: menuPermission('lifecycle:item-decide'), additionalPermissions: [menu.permission] };
+        return { ...menu, group: groupId('logCross'), primary: false, sidebarHidden: false, permission: menuPermission('lifecycle:item-decide'), additionalPermissions: [menu.permission] };
       case 'log-recent-models':
         return { ...menu, group: groupId('logModels'), primary: false };
       case 'log-validation-requests':

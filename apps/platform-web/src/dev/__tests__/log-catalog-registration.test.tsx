@@ -8,11 +8,12 @@ import { I18nProvider, PlatformProvider, usePlatform } from '@ap/kernel';
 import { AppShell } from '@ap/shell';
 import { DetailPanelSlotProvider, useDetailPanelSlotHost } from '@ap/ui';
 import { resetCatalog } from '@ap/menu-log-knowledge/mock';
-import { PROJECT_ID, resetLifecycle } from '@ap/menu-log-models/mock';
+import { PROJECT_ID, ROUND_ID, resetLifecycle } from '@ap/menu-log-models/mock';
 import { createMockAdapter, getRole, setRole } from '@ap/mock-server';
 import { createAssembly, MOCK_ACTIONS, MOCK_ENDPOINTS } from '../mock-assembly';
 import { EQUIPMENT_AXES } from '../../equipmentAxes';
 import { registry } from '../../menus';
+import { stubCompactTableGeometry } from '../../__tests__/dev/test-support';
 
 function Route({ shell = false }: { shell?: boolean }) {
   const { route } = usePlatform();
@@ -31,6 +32,7 @@ const modelName = 'Synthetic continuation model';
 const query = (endpoint: string, params: Record<string, unknown>) => adapter.menuQuery({ endpoint, params, context: {} });
 let previousRole: ReturnType<typeof getRole>;
 let savedViews: SavedViewStore;
+let restoreGeometry: () => void;
 
 beforeAll(async () => {
   Object.defineProperty(HTMLElement.prototype, 'scrollTo', { configurable: true, value: vi.fn() });
@@ -42,11 +44,13 @@ beforeAll(async () => {
 beforeEach(() => {
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+  restoreGeometry = stubCompactTableGeometry(1200);
   previousRole = getRole();
   setRole('admin');
 });
 afterEach(() => {
   cleanup();
+  restoreGeometry();
   vi.unstubAllGlobals();
   localStorage.clear();
   resetLifecycle();
@@ -184,6 +188,38 @@ it('announces a denied continuation, reloads the saved model and returns Back to
 });
 
 const searchLabel = '모델 코드 또는 이름';
+
+it.each([false, true])('opens the Round view the viewer can use (can decide Gate: %s)', async canGate => {
+  const gateRight = menuPermission('lifecycle:gate-decide');
+  open('/log-dev/log-start-board?v=1', canGate ? [gateRight] : []);
+  const row = within(await screen.findByRole('row', { name: /ETCH-300/ }));
+  if (!canGate) {
+    expect(row.queryByRole('link', { name: 'Gate 근거' })).toBeNull();
+    expect(row.getByText(/Gate 결정 권한이 없습니다/)).toBeVisible();
+  }
+  fireEvent.click(row.getByRole('link', { name: canGate ? 'Gate 근거' : '차수 결과' }));
+  expect(await screen.findByRole('heading', { name: 'ETCH-300 · Round 3' })).toBeVisible();
+  expect(location.pathname).toBe(`/log-dev/log-model-round/${PROJECT_ID}/${ROUND_ID}`);
+  if (canGate) {
+    expect(await screen.findByRole('dialog', { name: 'Gate 결정' })).toBeVisible();
+  } else {
+    expect(await screen.findByRole('table', { name: /^규칙 결과$/ })).toBeVisible();
+    expect(screen.queryByRole('dialog', { name: 'Gate 결정' })).toBeNull();
+  }
+});
+
+it('opens the exact development project at the Logs step from its list action', async () => {
+  const closed = await adapter.menuAction({
+    action: 'logLifecycle.roundClose', input: { id: ROUND_ID }, context: {}, expectedVersion: '1', idempotencyKey: crypto.randomUUID(),
+  });
+  expect(closed.outcome).toBe('ok');
+  open('/log-dev/log-start-board?v=1');
+  const row = within(await screen.findByRole('row', { name: /ETCH-300/ }));
+  fireEvent.click(row.getByRole('link', { name: '다음 로그 올리기' }));
+  expect(await screen.findByRole('button', { name: /차 로그/, pressed: true })).toBeVisible();
+  expect(location.pathname).toBe(`/log-dev/log-model-project/${PROJECT_ID}`);
+  expect(new URLSearchParams(location.search).get('stage')).toBe('logs');
+});
 
 it('opens the existing-model picker and the new-model drawer from the two header actions', async () => {
   open('/log-dev/log-start-board?v=1');
