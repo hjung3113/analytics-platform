@@ -58,7 +58,7 @@ it('the menu can consume the closed response shapes for every typed eqv read', (
 
 it('every typed eqv read sends no data with an empty or error outcome', () => {
   type TypedRead = ReadById<Exclude<Contribution['endpoints'][number]['spec']['id'], 'eqv.template'>>;
-  type NotOk = Extract<Awaited<ReturnType<TypedRead['handle']>>, { outcome: 'empty' | 'error' }>;
+  type NotOk = Exclude<Awaited<ReturnType<TypedRead['handle']>>, { outcome: 'ok' }>;
   expectTypeOf<NotOk['data']>().toEqualTypeOf<null>();
 });
 
@@ -118,6 +118,7 @@ const registry = createMenuDispatchRegistry([
 const SHA256 = `sha256:${'a'.repeat(64)}`;
 const HEX64 = 'b'.repeat(64);
 const EQ_ID = 'EQ01';
+const HUB_ID = '00000000-0000-4000-8000-000000000001';
 const LAYOUT_ID = 'my-layout';
 
 const requiredEmptyInput = {};
@@ -203,6 +204,8 @@ it.each([
   { id: studio.aliasRulesEndpoint.id, input: { level: 'maker' }, message: 'vendorId is not a valid scope field' },
   { id: studio.aliasRulesEndpoint.id, input: { level: 'model' }, message: 'vendorId is not a valid scope field' },
   { id: studio.aliasRulesEndpoint.id, input: { level: 'equipment' }, message: 'equipmentId is not a valid scope field' },
+  { id: studio.aliasRulesEndpoint.id, input: { level: 'model', vendorId: HUB_ID }, message: 'modelId is not a valid scope field' },
+  { id: studio.typeDictionaryEndpoint.id, input: { level: 'model', vendorId: HUB_ID }, message: 'modelId is not a valid scope field' },
   { id: studio.typeDictionaryEndpoint.id, input: {}, message: 'level is not a valid scope field' },
   { id: studio.typeDictionaryEndpoint.id, input: { level: 'model' }, message: 'vendorId is not a valid scope field' },
   { id: studio.mappingVersionEndpoint.id, input: { hash: SHA256 }, message: 'equipmentId must be an equipment id' },
