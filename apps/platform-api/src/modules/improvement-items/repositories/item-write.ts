@@ -74,7 +74,7 @@ export interface NewItem {
 
 export async function insertItem(tx: Tx, v: NewItem): Promise<ItemWriteRow> {
   const [row] = await tx
-    .insert(i)
+    .insert(improvementItems)
     .values({
       workspaceId: v.workspaceId,
       itemNo: v.itemNo,
@@ -102,7 +102,7 @@ export async function insertTargets(
   targets: readonly TargetSnapshot[],
 ): Promise<void> {
   if (targets.length === 0) return;
-  await tx.insert(t).values(
+  await tx.insert(improvementItemTargets).values(
     targets.map((x) => ({
       workspaceId,
       itemId,
@@ -119,7 +119,7 @@ export async function replaceTargets(
   itemId: string,
   targets: readonly TargetSnapshot[],
 ): Promise<void> {
-  await tx.delete(t).where(and(eq(t.workspaceId, workspaceId), eq(t.itemId, itemId)));
+  await tx.delete(improvementItemTargets).where(and(eq(t.workspaceId, workspaceId), eq(t.itemId, itemId)));
   await insertTargets(tx, workspaceId, itemId, targets);
 }
 
@@ -143,7 +143,7 @@ export interface ItemPatch {
 /** One UPDATE: the patch plus the row_version bump and the audit columns. Returns the new row version. */
 export async function patchItem(tx: Tx, workspaceId: string, itemId: string, actorId: string, patch: ItemPatch): Promise<number> {
   const [row] = await tx
-    .update(i)
+    .update(improvementItems)
     .set({
       ...patch,
       rowVersion: sql`${i.rowVersion} + 1`,
