@@ -1,0 +1,188 @@
+import type { Page } from '@playwright/test';
+import { expect, test } from './origin-guard';
+import { evidence } from './support';
+
+const screen = '/mars/hw-time?v=1&scopeId=MEM&roomNames=PHOTO';
+const workspace = (page: Page) => page.locator('[data-panel-workspace][data-workspace-mode="fit"]');
+const dock = (page: Page) => workspace(page).locator('[data-dock-layout]');
+const tab = (page: Page, id: string) => dock(page).locator(`[role="tab"][data-tab-panel-id="${id}"]`);
+const group = (page: Page, id: string) => dock(page).locator('.dv-groupview', {
+  has: page.locator(`[role="tab"][data-tab-panel-id="${id}"]`),
+});
+const landing = (page: Page) => dock(page).locator('[data-dock-landing]');
+
+async function pickUp(page: Page) {
+  await page.goto(screen);
+  await expect(dock(page).locator('[data-dock-visible="true"] canvas').first()).toBeVisible();
+  const title = tab(page, 'current').locator('[data-dock-title]');
+  await expect(title).toBeVisible();
+  const source = (await title.boundingBox())!;
+  await page.mouse.move(source.x + source.width / 2, source.y + source.height / 2);
+  await page.mouse.down();
+}
+
+type Bounds = { x: number; y: number; width: number; height: number };
+function expectSameBox(actual: Bounds, expected: Bounds) {
+  for (const axis of ['x', 'y', 'width', 'height'] as const) expect(Math.abs(actual[axis] - expected[axis])).toBeLessThanOrEqual(1);
+}
+
+test.describe('fit workspace dock move', () => {
+  test.use({ viewport: { width: 1440, height: 900 } });
+
+  for (const position of ['center', 'left', 'right', 'top', 'bottom', 'outer left', 'outer right', 'outer top', 'outer bottom'] as const) {
+    test(`T2 previews the committed bounds for ${position}`, async ({ page }, testInfo) => {
+      await pickUp(page);
+      const outer = position.startsWith('outer ');
+      const target = (await (outer ? dock(page).locator('.dv-grid-view').first() : group(page, 'tree')).boundingBox())!;
+      const [x, y] = {
+        center: [0.5, 0.6],
+        left: [0.14, 0.6],
+        right: [0.86, 0.6],
+        top: [0.5, 0.22],
+        bottom: [0.5, 0.86],
+        'outer left': [0.006, 0.5],
+        'outer right': [0.994, 0.5],
+        'outer top': [0.5, 0.006],
+        'outer bottom': [0.5, 0.994],
+      }[position];
+      await page.mouse.move(target.x + target.width * x, target.y + target.height * y, { steps: 10 });
+      await expect(landing(page)).toBeVisible();
+      await expect(landing(page)).toHaveText(/.+ · .+/);
+      const preview = (await landing(page).boundingBox())!;
+      await evidence(page, testInfo, 'named-landing');
+      await page.mouse.up();
+      await expect(landing(page)).toHaveCount(0);
+      await expect(dock(page)).not.toHaveAttribute('data-dock-gesturing', /.+/);
+      expectSameBox((await group(page, 'current').boundingBox())!, preview);
+    });
+  }
+
+  test('T2 preserves the group bounds and commits the previewed tab order', async ({ page }) => {
+    await pickUp(page);
+    const tree = (await group(page, 'tree').boundingBox())!;
+    await page.mouse.move(tree.x + tree.width / 2, tree.y + tree.height * 0.6, { steps: 10 });
+    await expect(landing(page)).toBeVisible();
+    await page.mouse.up();
+    await expect(dock(page)).not.toHaveAttribute('data-dock-gesturing', /.+/);
+
+    const tabs = group(page, 'tree').locator('[role="tab"][data-tab-panel-id]');
+    const order = () => tabs.evaluateAll(items => items.map(item => item.getAttribute('data-tab-panel-id')));
+    await expect(tabs).toHaveCount(2);
+    const before = await order();
+    const from = (await tabs.first().boundingBox())!;
+    const to = (await tabs.last().boundingBox())!;
+    const existing = (await group(page, 'tree').boundingBox())!;
+    await page.mouse.move(from.x + from.width * 0.35, from.y + from.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(to.x + to.width * 0.8, to.y + to.height / 2, { steps: 10 });
+    await expect(landing(page)).toBeVisible();
+    expectSameBox((await landing(page).boundingBox())!, existing);
+    await page.mouse.up();
+    await expect(dock(page)).not.toHaveAttribute('data-dock-gesturing', /.+/);
+    await expect.poll(order).toEqual([...before].reverse());
+    expectSameBox((await group(page, 'tree').boundingBox())!, existing);
+  });
+
+  test('T2 keeps the group with its remaining tabs when its active tab is picked up', async ({ page }) => {
+    await pickUp(page);
+    const tree = (await group(page, 'tree').boundingBox())!;
+    await page.mouse.move(tree.x + tree.width / 2, tree.y + tree.height * 0.6, { steps: 10 });
+    await expect(landing(page)).toBeVisible();
+    await page.mouse.up();
+    await expect(dock(page)).not.toHaveAttribute('data-dock-gesturing', /.+/);
+    await tab(page, 'current').click();
+
+    const from = (await tab(page, 'current').boundingBox())!;
+    const grid = (await dock(page).locator('.dv-grid-view').first().boundingBox())!;
+    await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(grid.x + grid.width / 2, grid.y + 4, { steps: 10 });
+    await expect(landing(page)).toBeVisible();
+    const slot = (await landing(page).boundingBox())!;
+    await expect.poll(async () => (await group(page, 'tree').boundingBox())!.y).toBeGreaterThan(slot.y + slot.height - 1);
+    await page.mouse.up();
+    await expect(dock(page)).not.toHaveAttribute('data-dock-gesturing', /.+/);
+    expectSameBox((await group(page, 'current').boundingBox())!, slot);
+  });
+
+  test('T6 renders a live, unscaled chart through the settle', async ({ page }) => {
+    await pickUp(page);
+    const target = (await dock(page).locator('.dv-grid-view').first().boundingBox())!;
+    await page.mouse.move(target.x + target.width * 0.5, target.y + 4, { steps: 10 });
+    await expect(landing(page)).toBeVisible();
+
+    type Frame = { x: number; y: number; width: number; backing: number; scaled: boolean; painted: boolean; retained: boolean; bar: number; phase: string | undefined };
+    await page.evaluate(() => {
+      const root = document.querySelector<HTMLElement>('[data-panel-workspace] [data-dock-layout]')!;
+      const panelSelector = '[data-dock-panel="current"]';
+      const original = root.querySelector(`${panelSelector} canvas`);
+      const frames: Frame[] = [];
+      const evidenceWindow = window as Window & { dockMoveFrames?: Frame[] };
+      let release = 0;
+      const timeout = performance.now() + 3000;
+      window.addEventListener('pointerup', () => { release = performance.now(); }, { capture: true, once: true });
+      function sample() {
+        const panel = root.querySelector<HTMLElement>(panelSelector);
+        const canvas = panel?.querySelector('canvas');
+        const phase = root.dataset.dockGesturing;
+        if (panel && canvas?.width && canvas.height) {
+          const { width } = canvas.getBoundingClientRect();
+          const { x, y } = panel.getBoundingClientRect();
+          let scaled = false;
+          for (let element: HTMLElement | null = canvas; element && element !== root; element = element.parentElement) {
+            const transform = getComputedStyle(element).transform;
+            if (transform === 'none') continue;
+            const matrix = new DOMMatrixReadOnly(transform);
+            scaled ||= Math.abs(matrix.a - 1) > 0.001 || Math.abs(matrix.d - 1) > 0.001;
+          }
+          // Measure the colored bar pixels near the top of this HW Time plot.
+          const sampleHeight = Math.min(canvas.height, Math.round(120 * devicePixelRatio));
+          const pixels = canvas.getContext('2d')?.getImageData(0, 0, canvas.width, sampleHeight).data;
+          let painted = false;
+          let bar = 0;
+          if (pixels) {
+            for (let row = 0; row < sampleHeight; row += 3) {
+              let run = 0;
+              for (let column = 0; column < canvas.width; column += 2) {
+                const index = (row * canvas.width + column) * 4;
+                painted ||= pixels[index + 3]! > 0;
+                const channels = [pixels[index]!, pixels[index + 1]!, pixels[index + 2]!];
+                run = Math.max(...channels) - Math.min(...channels) > 45 ? run + 2 : 0;
+                bar = Math.max(bar, run);
+              }
+            }
+          }
+          frames.push({ x, y, width, backing: canvas.width / devicePixelRatio, scaled, painted,
+            retained: canvas === original, bar: bar / devicePixelRatio, phase });
+        } else {
+          frames.push({ x: 0, y: 0, width: 0, backing: 0, scaled: false, painted: false, retained: false, bar: 0, phase });
+        }
+        const now = performance.now();
+        if ((release && now - release > 650) || now > timeout) evidenceWindow.dockMoveFrames = frames;
+        else requestAnimationFrame(sample);
+      }
+      sample();
+    });
+    await page.mouse.up();
+    const frames = await page.waitForFunction(() => (window as Window & { dockMoveFrames?: Frame[] }).dockMoveFrames)
+      .then(handle => handle.jsonValue());
+    if (!frames) throw new Error('The frame sampler stopped without publishing its evidence');
+    const lastHeld = frames.filter(sample => sample.phase === 'held').at(-1)!;
+    const settling = frames.filter(sample => sample.phase === 'settling');
+    console.log(JSON.stringify({ lastHeld, first: settling.slice(0, 4), end: frames.at(-1) }));
+    expect(settling.length).toBeGreaterThan(1);
+    expect(Math.abs(settling[0]!.x - lastHeld.x)).toBeLessThanOrEqual(1);
+    expect(Math.abs(settling[0]!.y - lastHeld.y)).toBeLessThanOrEqual(1);
+    for (const frame of frames) {
+      expect(frame.width).toBeGreaterThan(0);
+      expect(frame.scaled).toBe(false);
+      expect(frame.painted).toBe(true);
+      expect(frame.retained).toBe(true);
+    }
+    const end = frames.at(-1)!;
+    expect(Math.abs(end.width - end.backing)).toBeLessThanOrEqual(1);
+    expect(Math.abs(settling.at(-1)!.width - end.width)).toBeLessThanOrEqual(1);
+    expect(end.bar).toBeGreaterThan(0);
+    expect(Math.abs(settling.at(-1)!.bar - end.bar)).toBeLessThanOrEqual(2);
+  });
+});
