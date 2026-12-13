@@ -67,4 +67,12 @@ export function auditTypeLabel(type: string): Text {
 export { AUDIT_TYPE_TOKEN } from '@ap/contracts';
 
 export const AUDIT_ACTIONS: readonly string[] = Object.keys(ACTION_LABEL);
+
+/** The action filter's words. `create` rows read «등록»·«연결» and so on by target type (`auditActionLabel`), so its
+ *  option names each of them: the filter offers one `create` value and the port cannot ask for one of those words. */
+export const ACTION_FILTER_LABEL: Record<string, Text> = {
+  ...ACTION_LABEL,
+  create: Object.values(CREATE_LABEL).reduce<Text>((all, word) =>
+    all.ko.split('·').includes(word.ko) ? all : { ko: `${all.ko}·${word.ko}`, en: `${all.en} · ${word.en}` }, ACTION_LABEL.create),
+};
 export const AUDIT_SOURCES: readonly string[] = Object.keys(SOURCE_LABEL);
