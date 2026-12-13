@@ -95,7 +95,7 @@ it('applies an endpoint fixed-equipment cap after checking access and leaves an 
   expect(unrestricted).toMatchObject({ outcome: 'ok', data: { ids: selection } });
 });
 
-it('judges a declared limits.maxEquipment on the equipment the server resolved, not on the submitted selection (#4057)', async () => {
+it('judges a declared limits.maxEquipment on the equipment the server resolved when the named Selection is within it (#4057)', async () => {
   const context = { time: 'apply', selection: 'apply' } as const;
   const spec = makeSpec('analytics.detail', { context, limits: { maxEquipment: 2 } });
   const endpoints = new Map([[spec.id, mockEndpoint(spec)]]);
