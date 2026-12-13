@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from 'react';
+import { fieldRows, pairRow } from '../../../../test/field-rows';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createDepartmentRuleSchema, type DepartmentRuleItem } from '@ap/feature-shared';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
@@ -269,6 +270,13 @@ it('deletes from the selected drawer, refreshes the list and closes', async () =
   fireEvent.click(row);
   expect(row).toHaveAttribute('data-selected');
   expect(screen.getByRole('complementary', { name: '설비기술팀' })).toBeVisible();
+  expect(fieldRows(screen.getByRole('complementary', { name: '설비기술팀' }))).toEqual([
+    pairRow('부서 이름'),
+    pairRow('권한 그룹'),
+    pairRow('범위'),
+    pairRow('만든 사람'),
+    pairRow('만든 날'),
+  ]);
   fireEvent.click(screen.getByRole('button', { name: '규칙 삭제' }));
   await waitFor(() => expect(request).toHaveBeenCalledWith(expect.stringMatching(new RegExp(`${PATH}/${RULE}$`)), expect.objectContaining({ method: 'DELETE' })));
   expect(await screen.findByText('표시할 부서 규칙이 없습니다.')).toBeVisible();

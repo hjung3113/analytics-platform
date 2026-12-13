@@ -32,6 +32,7 @@ import {
   DetailPanelHeaderActions,
   EmptyState,
   DetailPanelSectionNav,
+  FieldList,
   FieldRow,
   type PanelSection,
   PanelSectionTitle,
@@ -369,128 +370,131 @@ export function useTaskDetailParts({
 
           <div data-anchor="properties" className="border-t border-border-subtle py-2">
             <PanelSectionTitle inset="panel">속성</PanelSectionTitle>
-            <FieldRow label={TASK_STATUS_CONTROL_COPY.select}>
-              <div className="flex flex-col gap-1">
-                <Select
-                  value={task.status}
-                  disabled={!canManageAssignment || statusTransition.isPending}
-                  onValueChange={(status) =>
-                    statusTransition.mutate({ task, status: status as TaskStatus })
-                  }
-                >
-                  <SelectTrigger
-                    aria-label={TASK_STATUS_CONTROL_COPY.select}
-                    data-testid="task-status-select"
-                    {...(showStatusPermissionReason
-                      ? { 'aria-describedby': statusPermissionReasonId }
-                      : {})}
+            <FieldList columns>
+              <FieldRow label={TASK_STATUS_CONTROL_COPY.select}>
+                <div className="flex flex-col gap-1">
+                  <Select
+                    value={task.status}
+                    disabled={!canManageAssignment || statusTransition.isPending}
+                    onValueChange={(status) =>
+                      statusTransition.mutate({ task, status: status as TaskStatus })
+                    }
                   >
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {TASK_BOARD_STATUS_COLUMNS.map((status) => (
-                      <SelectItem key={status} value={status}>
-                        {TASK_STATUS_LABELS[status]}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-                {showStatusPermissionReason && (
-                  <span id={statusPermissionReasonId} className="text-xs text-text-muted">
-                    {TASK_STATUS_CONTROL_COPY.permissionRequired}
-                  </span>
-                )}
-                {statusTransition.isPending && (
-                  <span role="status" className="text-xs text-text-muted">
-                    {TASK_STATUS_CONTROL_COPY.updating}
-                  </span>
-                )}
-                {statusTransition.isError && (
-                  <span role="alert" className="text-xs text-accent-danger">
-                    {mapUnknownError(statusTransition.error).message}
-                  </span>
-                )}
-              </div>
-            </FieldRow>
-            <FieldRow label="우선순위">{TASK_PRIORITY_LABELS[task.priority]}</FieldRow>
-            <FieldRow label="담당자">
-              <ResponsibilityEditor
-                key={`${task.workspace_id}:${task.primary_managed_system_id}:${task.id}`}
-                label="담당자"
-                actorId={task.assignee_actor_id}
-                teamId={task.assignee_team_id}
-                workspaceId={task.workspace_id}
-                managedSystemId={task.primary_managed_system_id}
-                canEdit={canManageAssignment}
-                teamCandidates={[
-                  ...new Set(
-                    [
-                      managedSystem?.default_owner_team_id,
-                      managedSystem?.default_reviewer_team_id,
-                    ].filter((id): id is string => id != null),
-                  ),
-                ]}
-                onStaleWrite={() => queryClient.refetchQueries({ queryKey: ['task', task.id], exact: true })}
-                onSave={(actorId, teamId, key) =>
-                  assignTaskResponsibility(
-                    task.id,
-                    {
-                      assignee_actor_id: actorId,
-                      assignee_team_id: teamId,
-                    },
-                    key,
-                    task.updated_at,
-                  )
-                }
-              />
-            </FieldRow>
-            <FieldRow label="마감일">
-              {task.due_date ?? <span className="text-text-muted">-</span>}
-            </FieldRow>
-            <FieldRow label="시스템">
-              <ManagedSystemPill
-                name={
-                  managedSystemNamesById.get(task.primary_managed_system_id) ?? '시스템'
-                }
-              />
-            </FieldRow>
-            <FieldRow label={MILESTONE_LABEL}>
-              <TaskMilestoneEditor
-                key={task.id}
-                taskId={task.id}
-                managedSystemId={task.primary_managed_system_id}
-                ifMatch={task.updated_at}
-                milestoneId={milestoneId}
-                valueLabel={milestoneLabel}
-                canEdit={canManageAssignment}
-                onSave={(nextMilestoneId, key, ifMatch) => {
-                  const options = queryClient.getQueryData<{
-                    items: Array<{ id: string; display_id: string; title: string }>;
-                  }>(['milestones', 'task-options', task.primary_managed_system_id]);
-                  const chosen =
-                    nextMilestoneId === null
-                      ? null
-                      : (options?.items.find((milestone) => milestone.id === nextMilestoneId) ??
-                        null);
-                  const chosenLabel =
-                    chosen === null ? null : `${chosen.display_id} ${chosen.title}`;
-                  return assignTaskMilestone(
-                    task.id,
-                    { milestone_id: nextMilestoneId },
-                    key,
-                    ifMatch,
-                  ).then((saved) => {
-                    setSavedLabel({
-                      taskId: task.id,
-                      id: nextMilestoneId,
-                      label: chosenLabel,
-                      at: Date.now(),
+                    <SelectTrigger
+                      className="w-fit"
+                      aria-label={TASK_STATUS_CONTROL_COPY.select}
+                      data-testid="task-status-select"
+                      {...(showStatusPermissionReason
+                        ? { 'aria-describedby': statusPermissionReasonId }
+                        : {})}
+                    >
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {TASK_BOARD_STATUS_COLUMNS.map((status) => (
+                        <SelectItem key={status} value={status}>
+                          {TASK_STATUS_LABELS[status]}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  {showStatusPermissionReason && (
+                    <span id={statusPermissionReasonId} className="text-xs text-text-muted">
+                      {TASK_STATUS_CONTROL_COPY.permissionRequired}
+                    </span>
+                  )}
+                  {statusTransition.isPending && (
+                    <span role="status" className="text-xs text-text-muted">
+                      {TASK_STATUS_CONTROL_COPY.updating}
+                    </span>
+                  )}
+                  {statusTransition.isError && (
+                    <span role="alert" className="text-xs text-accent-danger">
+                      {mapUnknownError(statusTransition.error).message}
+                    </span>
+                  )}
+                </div>
+              </FieldRow>
+              <FieldRow label="우선순위">{TASK_PRIORITY_LABELS[task.priority]}</FieldRow>
+              <FieldRow label="담당자">
+                <ResponsibilityEditor
+                  key={`${task.workspace_id}:${task.primary_managed_system_id}:${task.id}`}
+                  label="담당자"
+                  actorId={task.assignee_actor_id}
+                  teamId={task.assignee_team_id}
+                  workspaceId={task.workspace_id}
+                  managedSystemId={task.primary_managed_system_id}
+                  canEdit={canManageAssignment}
+                  teamCandidates={[
+                    ...new Set(
+                      [
+                        managedSystem?.default_owner_team_id,
+                        managedSystem?.default_reviewer_team_id,
+                      ].filter((id): id is string => id != null),
+                    ),
+                  ]}
+                  onStaleWrite={() => queryClient.refetchQueries({ queryKey: ['task', task.id], exact: true })}
+                  onSave={(actorId, teamId, key) =>
+                    assignTaskResponsibility(
+                      task.id,
+                      {
+                        assignee_actor_id: actorId,
+                        assignee_team_id: teamId,
+                      },
+                      key,
+                      task.updated_at,
+                    )
+                  }
+                />
+              </FieldRow>
+              <FieldRow label="마감일">
+                {task.due_date ?? <span className="text-text-muted">-</span>}
+              </FieldRow>
+              <FieldRow label="시스템">
+                <ManagedSystemPill
+                  name={
+                    managedSystemNamesById.get(task.primary_managed_system_id) ?? '시스템'
+                  }
+                />
+              </FieldRow>
+              <FieldRow label={MILESTONE_LABEL}>
+                <TaskMilestoneEditor
+                  key={task.id}
+                  taskId={task.id}
+                  managedSystemId={task.primary_managed_system_id}
+                  ifMatch={task.updated_at}
+                  milestoneId={milestoneId}
+                  valueLabel={milestoneLabel}
+                  canEdit={canManageAssignment}
+                  onSave={(nextMilestoneId, key, ifMatch) => {
+                    const options = queryClient.getQueryData<{
+                      items: Array<{ id: string; display_id: string; title: string }>;
+                    }>(['milestones', 'task-options', task.primary_managed_system_id]);
+                    const chosen =
+                      nextMilestoneId === null
+                        ? null
+                        : (options?.items.find((milestone) => milestone.id === nextMilestoneId) ??
+                          null);
+                    const chosenLabel =
+                      chosen === null ? null : `${chosen.display_id} ${chosen.title}`;
+                    return assignTaskMilestone(
+                      task.id,
+                      { milestone_id: nextMilestoneId },
+                      key,
+                      ifMatch,
+                    ).then((saved) => {
+                      setSavedLabel({
+                        taskId: task.id,
+                        id: nextMilestoneId,
+                        label: chosenLabel,
+                        at: Date.now(),
+                      });
+                      return saved;
                     });
-                    return saved;
-                  });
-                }}
-              />
-            </FieldRow>
+                  }}
+                />
+              </FieldRow>
+            </FieldList>
           </div>
 
           <div data-anchor="source" className="border-t border-border-subtle px-4 py-4">

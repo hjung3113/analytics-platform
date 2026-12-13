@@ -8,7 +8,8 @@ import type { AnalysisChartFrameProps, ChartPoint, ChartSeries } from './Analysi
 import { boundText, type BoundProjection } from './chartBounds';
 import type { SeriesExtremes } from './chartLanes';
 import type { ChartRowGroups } from './chartRowGroups';
-import { statusText, type ChartStatus } from './chartStatus';
+import type { ChartStatus } from './chartStatus';
+import { ChartStatusText } from './ChartStatusText';
 import type { AnnotationEditor } from './useAnnotationEditor';
 import type { Selection, useChartRange } from './useChartRange';
 
@@ -62,6 +63,7 @@ export function FrameSummary({
   m: ReturnType<typeof useMessages<keyof typeof COMPONENTS_MESSAGES>>;
 }) {
   const { note, closeEditor, annotations } = editor;
+  const pointStatus = selectedPoint && resolvedStatus(selectedPoint);
   return <section tabIndex={summaryFocusable ? 0 : undefined} aria-label={m('chartSelectionSummaryRegion')} aria-live="polite" className={cn(
     !quietSummary && (compactChrome ? 'shrink-0 overflow-y-auto px-2 text-xs' : 'mx-4 mb-3 shrink-0 rounded-md bg-surface-sunken px-3 text-xs'),
     quietSummary && (quietRest ? 'sr-only' : 'mx-2 mb-1 shrink-0 overflow-y-auto px-2 text-xs'),
@@ -69,7 +71,7 @@ export function FrameSummary({
     'break-keep',
   )}>
     {drawnActive !== null && <p className={quietSummary ? 'sr-only' : 'mb-1 font-semibold'}>{m('chartActiveRow')}: {labelOf(drawnActive)}</p>}
-    {(rowGroups || statusEnabled) && selectedPoint && <p className={quietSummary ? 'sr-only' : 'mb-1'}>{labelOf(selectedPoint.x)} · {allSeries.find(s => s.id === selectedPoint.seriesId)?.name}{resolvedStatus(selectedPoint) ? `: ${statusText(resolvedStatus(selectedPoint))}` : ''}</p>}
+    {(rowGroups || statusEnabled) && selectedPoint && <p className={quietSummary ? 'sr-only' : 'mb-1'}>{labelOf(selectedPoint.x)} · {allSeries.find(s => s.id === selectedPoint.seriesId)?.name}{pointStatus && <>: <ChartStatusText status={pointStatus} /></>}</p>}
     {bounds && selectedPoint && !previousIds.has(selectedPoint.seriesId) && boundText(bounds, selectedPoint.x, format) && <p className={quietSummary ? 'sr-only' : 'mb-1'}>{m('chartCurrentBounds', { bounds: boundText(bounds, selectedPoint.x, format) })}</p>}
     {selectedSeries && equalIds?.has(selectedSeries.id) && <p className="mb-1 tabular">{selectedSeries.name}: {allEqualText}</p>}
     {selectedSeries && selectedExtremes && <p className="mb-1 tabular">

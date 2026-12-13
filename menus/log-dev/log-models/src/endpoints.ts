@@ -101,14 +101,14 @@ export function actionNamed(name: string): ActionSpec<Params, Record<string, unk
 actions.roundResultSend = defineAction<Params, Record<string, unknown>>({
   id: ROUND_RESULT_SEND_ID, menuId: 'log-models', permission: ROUND_MANAGE,
   requiresScope: false, concurrency: 'none', inputKeys: ROUND_RESULT_SEND_KEYS,
-  invalidates: [roundWorkspaceEndpoint, endpointNamed('projectEvents')],
+  invalidates: [roundWorkspaceEndpoint, endpointNamed('projectEvents'), endpointNamed('models')],
 });
 actions.roundLogFileDelete = defineAction<Params, Record<string, unknown>>({
   id: 'logLifecycle.roundLogFileDelete', menuId: 'log-models', permission: 'console:access',
   requiresScope: false, concurrency: 'none', inputKeys: keys(['attachmentId', 'reason']),
-  invalidates: [roundLogFiles, endpointNamed('projectEvents'), roundLogEntryPreviewEndpoint, roundWorkspaceEndpoint],
+  invalidates: [roundLogFiles, endpointNamed('projectEvents'), roundLogEntryPreviewEndpoint, roundWorkspaceEndpoint, endpointNamed('models')],
 });
-const issueReads = ['validationIssues', 'validationIssueDetail', 'validationIssueActivity', 'roundDiscussion'].map(endpointNamed);
+const issueReads = ['validationIssues', 'validationIssueDetail', 'validationIssueActivity', 'roundDiscussion', 'models'].map(endpointNamed);
 for (const [name, input] of Object.entries(issueInputs)) actions[name] = defineAction<Params, Record<string, unknown>>({ id: `logLifecycle.${name}`, menuId: 'log-models', permission: name.startsWith('validationIssueLink') ? ISSUE_LINK : ISSUE_CONTRIBUTE, requiresScope: false, inputKeys: keys(input), concurrency: 'none', invalidates: issueReads });
 export const validationIssueAttachFiles = defineAction<Params, Record<string, unknown>>({
   id: 'logLifecycle.validationIssueAttachFiles', menuId: 'log-models', permission: ISSUE_CONTRIBUTE, requiresScope: false,
@@ -128,11 +128,11 @@ endpoints.projectMaterials = projectMaterials;
 export { PROJECT_MATERIALS_PER_ATTACH, PROJECT_MATERIAL_UPLOAD_PROFILE, parseResultRecipient, projectMaterialDeleteReason, reasonNamesFile, type ProjectMaterial, type ProjectMaterials } from '@ap/feature-screens/operator-screens/log-lifecycle';
 actions.projectMaterialAttach = defineAction<Params, Record<string, unknown>>({
   id: 'logLifecycle.projectMaterialAttach', menuId: 'log-models', permission: ROUND_MANAGE,
-  requiresScope: false, concurrency: 'none', inputKeys: keys(['projectId', 'attachmentIds']), invalidates: [projectMaterials, roundWorkspaceEndpoint],
+  requiresScope: false, concurrency: 'none', inputKeys: keys(['projectId', 'attachmentIds']), invalidates: [projectMaterials, roundWorkspaceEndpoint, endpointNamed('models')],
 });
 actions.projectMaterialDelete = defineAction<Params, Record<string, unknown>>({
   id: 'logLifecycle.projectMaterialDelete', menuId: 'log-models', permission: 'console:access',
-  requiresScope: false, concurrency: 'none', inputKeys: keys(['projectId', 'attachmentId', 'reason']), invalidates: [projectMaterials, roundWorkspaceEndpoint],
+  requiresScope: false, concurrency: 'none', inputKeys: keys(['projectId', 'attachmentId', 'reason']), invalidates: [projectMaterials, roundWorkspaceEndpoint, endpointNamed('models')],
 });
 /** The state change: `version` concurrency on the issue's `stateVersion` (last transition seq, "0" before the first). */
 actions.validationIssueChangeState = defineAction<Params, Record<string, unknown>>({
@@ -170,6 +170,16 @@ for (const [name, { input, permission }] of Object.entries(vfIssueInputs)) actio
   id: `logLifecycle.${name}`, menuId: 'log-model-round', permission, requiresScope: false, inputKeys: keys(input),
   concurrency: 'version', invalidates: [vfReviewItems],
 });
+/**
+ * Endpoints whose invalidation signals a write that can move `logLifecycle.models` `projectActivity` order (#4133):
+ * `log-models` writes invalidate `logLifecycle.models` directly, while cross-menu writes bump their own menu's read.
+ */
+export const PROJECT_ACTIVITY_INVALIDATED_BY = [
+  'logLifecycle.models',
+  'logLifecycle.requests',
+  'logLifecycle.vfReviewItems',
+  'logExplorer.handoffCheck',
+] as const;
 export const endpointSpecs = [...Object.values(endpoints), issueAttachmentPreviewEndpoint, roundLogEntryPreviewEndpoint, roundLogInspectEndpoint, roundWorkspaceEndpoint];
 
 export type { Model, Project, ProjectEvent, Round, RoundDetail, RequestRow, RequestDetail, RuleResult, Opinion, OpinionListRow, QueueStatus, GateDecision, CursorPage, ValidationIssueRow, IssueOccurrence, DiscussionComment, IssueHistoryEvent } from '@ap/feature-screens/operator-screens/log-lifecycle';

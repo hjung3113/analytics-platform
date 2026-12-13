@@ -49,6 +49,14 @@ export type HandoffTarget = { kind: 'round'; roundId: string }
 export type HandoffInput = { id: string; refs: HandoffRef[]; target: HandoffTarget };
 export type HandoffResult = { targetKind: 'round'; targetId: string; handedOff: number; alreadyAttached: number; byStatus: { match: number; hash_mismatch: number; unresolved: number } }
   | { targetKind: 'knowledgeDraft'; targetId: string; handedOff: number; draftVersion: string };
-export const evidenceHandoff = write<HandoffInput, HandoffResult>('evidenceHandoff', { id: true, refs: true, target: true }, 'version', HANDOFF_PERMISSION);
+export const evidenceHandoff = defineAction<HandoffInput, HandoffResult>({
+  id: 'logExplorer.evidenceHandoff',
+  menuId: 'log-explorer',
+  inputKeys: { id: true, refs: true, target: true },
+  permission: HANDOFF_PERMISSION,
+  requiresScope: false,
+  concurrency: 'version',
+  invalidates: [investigationsEndpoint, investigationDetailEndpoint, handoffCheckEndpoint],
+});
 export const explorerActions = [investigationCreate, investigationUpdate, evidenceAdd, evidenceRemove, investigationArchive, evidenceHandoff] as const;
 export { isUuid } from '@ap/contracts';

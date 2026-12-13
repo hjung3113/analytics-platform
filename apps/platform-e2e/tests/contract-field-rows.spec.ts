@@ -85,8 +85,11 @@ test('FieldList columns respond to the list width and preserve full-width rows (
         range.selectNodeContents(el);
         return range.getClientRects()[0]!.top;
       };
+      const listStyle = getComputedStyle(list);
       return {
         width: listBox.width,
+        // The list takes the rows' inset between columns, so column rows span its content box.
+        contentWidth: listBox.width - parseFloat(listStyle.paddingLeft) - parseFloat(listStyle.paddingRight),
         rem: parseFloat(getComputedStyle(document.documentElement).fontSize),
         rows: Array.from(list.children).map(row => {
           const box = row.getBoundingClientRect();
@@ -113,8 +116,10 @@ test('FieldList columns respond to the list width and preserve full-width rows (
 
     const firstColumn = geometry.rows[0]!.left;
     expect(geometry.rows.slice(1).findIndex(row => row.left === firstColumn) + 1, `${width}rem first row`).toBe(columns);
-    for (const row of geometry.rows.slice(6, 9)) {
-      expect(Math.abs(row.width - geometry.width), 'narrative, explicit layout and non-row child span the list').toBeLessThanOrEqual(PX_TOLERANCE);
+    const [narrative, ...outsideColumns] = geometry.rows.slice(6, 9);
+    expect(Math.abs(narrative!.width - geometry.contentWidth), 'the narrative row spans every column').toBeLessThanOrEqual(PX_TOLERANCE);
+    for (const row of outsideColumns) {
+      expect(Math.abs(row.width - geometry.width), 'explicit layout and non-row child span the list').toBeLessThanOrEqual(PX_TOLERANCE);
     }
     if (columns === 1) {
       expect(geometry.entryRightOffset, 'narrow row value stays at the end').toBeLessThanOrEqual(PX_TOLERANCE);
@@ -213,6 +218,18 @@ test('FieldRow aligns stacked short lines at the row end or column start (#4085)
     }
   }
 
+  // A stacked item takes its content width in both layouts, so a pill or control is not drawn across the column.
+  for (const region of [single, columns]) {
+    for (const testId of ['stack-name', 'stack-id']) {
+      const slack = await region.getByTestId(testId).evaluate(el => {
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        return el.getBoundingClientRect().width - range.getBoundingClientRect().width;
+      });
+      expect(slack, `${testId} hugs its content`).toBeLessThanOrEqual(PX_TOLERANCE);
+    }
+  }
+
   const foldedLineOffsets = await single.getByTestId('stack-capability').evaluate(el => {
     const range = document.createRange();
     range.selectNodeContents(el);
@@ -223,7 +240,7 @@ test('FieldRow aligns stacked short lines at the row end or column start (#4085)
   expect(Math.max(...foldedLineOffsets), 'wrapped stack item starts at the left').toBeLessThanOrEqual(PX_TOLERANCE);
 });
 
-test('FieldRow keeps both lines of a UserChip on one edge (#4085)', async ({ page }) => {
+test('FieldRow aligns the decider name with a wrapped email and preserves short stacks (#4085)', async ({ page }) => {
   const single = page.getByRole('region', { name: '기본 사용자' });
   const columns = page.getByRole('region', { name: '열 사용자' });
   const edges = (name: Locator) => name.evaluate(el => {
@@ -240,6 +257,10 @@ test('FieldRow keeps both lines of a UserChip on one edge (#4085)', async ({ pag
       name: lines(el)[0]!,
       sub: lines(sub).map(line => ({ left: line.left, right: line.right })),
       subStart: sub.getBoundingClientRect().left,
+      nameLineHeight: parseFloat(getComputedStyle(el).lineHeight),
+      nameFontSize: parseFloat(getComputedStyle(el).fontSize),
+      subLineHeight: parseFloat(getComputedStyle(sub).lineHeight),
+      subFontSize: parseFloat(getComputedStyle(sub).fontSize),
     };
   });
 
@@ -250,10 +271,70 @@ test('FieldRow keeps both lines of a UserChip on one edge (#4085)', async ({ pag
 
   const long = await edges(single.getByText('이수현'));
   expect(long.sub.length).toBeGreaterThan(1);
-  expect(Math.abs(long.name.right - long.rowEnd), 'name stays at the row end over a wrapped line').toBeLessThanOrEqual(PX_TOLERANCE);
+  expect(Math.abs(long.name.left - long.subStart), 'name shares the wrapped second line’s left edge').toBeLessThanOrEqual(PX_TOLERANCE);
   expect(Math.max(...long.sub.map(line => Math.abs(line.left - long.subStart))), 'wrapped second line starts at the left')
     .toBeLessThanOrEqual(PX_TOLERANCE);
 
+  expect(long.nameLineHeight, 'name has normal line spacing').toBeGreaterThan(long.nameFontSize);
+  expect(long.subLineHeight, 'wrapped second line has normal line spacing').toBeGreaterThan(long.subFontSize);
+
   const inColumn = await edges(columns.getByText('김지민'));
   expect(Math.abs(inColumn.name.left - inColumn.sub[0]!.left), 'both lines share the column start').toBeLessThanOrEqual(PX_TOLERANCE);
+
+  await single.evaluate(el => { el.style.width = '60rem'; });
+  await expect.poll(async () => {
+    const widened = await edges(single.getByText('이수현'));
+    return widened.sub.length === 1 && Math.abs(widened.name.right - widened.rowEnd) <= PX_TOLERANCE;
+  }, { message: 'name returns to the row end once the email fits' }).toBe(true);
+});
+
+test('FieldList columns keep the row inset in line with the section heading (#4085)', async ({ page }, testInfo) => {
+  for (const name of ['좁은 패널', '넓은 패널']) {
+    const offsets = await page.getByRole('region', { name }).evaluate(el => {
+      const textLeft = (node: Element) => node.getBoundingClientRect().left + parseFloat(getComputedStyle(node).paddingLeft);
+      const heading = textLeft(el.querySelector('h3')!);
+      const rows = Array.from(el.querySelectorAll('dl > div'));
+      return {
+        // The first row and the wide row both start a line, so both labels share the heading's left edge.
+        first: rows[0]!.querySelector('dt')!.getBoundingClientRect().left - heading,
+        wide: rows[2]!.querySelector('dt')!.getBoundingClientRect().left - heading,
+      };
+    });
+    expect(Math.abs(offsets.first), `${name}: first label`).toBeLessThanOrEqual(PX_TOLERANCE);
+    expect(Math.abs(offsets.wide), `${name}: wide label`).toBeLessThanOrEqual(PX_TOLERANCE);
+  }
+  await evidence(page, testInfo, 'field-list-panel-inset');
+});
+
+test('FieldList columns with date fields never cut a date (#4085)', async ({ page }, testInfo) => {
+  for (const [rem, columns] of [[28, 1], [31, 1], [35, 2], [48, 2]] as const) {
+    const list = page.getByRole('region', { name: `날짜 ${rem}rem` });
+    const starts = await list.getByRole('textbox').evaluateAll(inputs => inputs.map(input => Math.round(input.getBoundingClientRect().left)));
+    expect(new Set(starts).size, `${rem}rem columns`).toBe(columns);
+    const cut = await list.getByRole('textbox').evaluateAll(inputs => inputs.map(input => input.scrollWidth - input.clientWidth));
+    expect(Math.max(...cut), `${rem}rem clipped pixels`).toBeLessThanOrEqual(0);
+    // The list still spans the section it sits in.
+    const width = await list.locator('dl').evaluate(el => el.getBoundingClientRect().width);
+    expect(Math.abs(width - rem * 16), `${rem}rem list width`).toBeLessThanOrEqual(PX_TOLERANCE);
+  }
+  await evidence(page, testInfo, 'field-list-date-columns');
+});
+
+test('a badge that leads with an indicator sits on its label line (#4085)', async ({ page }, testInfo) => {
+  for (const name of ['좁은 심각도', '열 심각도']) {
+    const offset = await page.getByRole('region', { name }).evaluate(el => {
+      // Line centres, because the badge text is one step smaller than the label.
+      const textCentre = (node: Node) => {
+        const range = document.createRange();
+        range.selectNodeContents(node);
+        const box = range.getClientRects()[0]!;
+        return box.top + box.height / 2;
+      };
+      const [label, value] = el.querySelector('dl > div')!.children;
+      const text = Array.from(value!.firstElementChild!.childNodes).find(node => node.textContent === '높음')!;
+      return textCentre(text) - textCentre(label!);
+    });
+    expect(Math.abs(offset), name).toBeLessThanOrEqual(PX_TOLERANCE);
+  }
+  await evidence(page, testInfo, 'severity-badge-line');
 });

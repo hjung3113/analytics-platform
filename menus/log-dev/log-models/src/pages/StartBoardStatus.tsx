@@ -1,10 +1,10 @@
-import { useCallback, useLayoutEffect, useMemo, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useState, type ReactNode } from 'react';
 import { OutcomeView, PlatformDataTable, useInPlaceDetail, type InPlaceDetail, type PlatformColumn } from '@ap/components';
 import { formatNumber, isUuid, shortId, type ApiResponse, type EndpointSpec } from '@ap/contracts';
 import { GATE_TEXT, isClosedProjectStage, MODEL_SEARCH_MAX_LENGTH, sharedText, STAGE_TEXT, STATE_TEXT, vfText, type Model, type VfBlock } from '@ap/feature-screens/operator-screens/log-lifecycle';
-import { PlatformLink, useI18n, useMenuQuery, usePlatform, useProtectedCursorList, useTimeNotation, type Text } from '@ap/kernel';
+import { PlatformLink, useEndpointRefreshEpoch, useI18n, useMenuFetch, usePlatform, usePlatformQuery, useProtectedCursorList, useTimeNotation, type Text } from '@ap/kernel';
 import { Button, Callout, EmptyState, Input, StatusBadge, useImeEnterGuard } from '@ap/ui';
-import { GATE_DECIDE, ITEM_DECIDE, ROUND_MANAGE, endpointNamed, isVfItemId } from '../endpoints';
+import { GATE_DECIDE, ITEM_DECIDE, PROJECT_ACTIVITY_INVALIDATED_BY, ROUND_MANAGE, endpointNamed, isVfItemId } from '../endpoints';
 import { startBoardText as text } from '../messages';
 import { startBoardReviewSource, type StartBoardReviewRow, type StartBoardReviewSource } from '../start-board-review-slot';
 import type { VfItemSelection, VfItemViewProps } from './vf-item/VfItemView';
@@ -15,7 +15,7 @@ type ProjectModel = Model & { project: NonNullable<Model['project']> };
 type BoardRead<Row> =
   | { status: 'loading' }
   | { status: 'unavailable'; notice: ReactNode }
-  | { status: 'answered'; rows: readonly Row[]; total?: number; confirmedEmpty: boolean };
+  | { status: 'answered'; rows: readonly Row[]; total?: number; confirmedEmpty: boolean; refreshing?: boolean };
 
 export const models = endpointNamed('models') as EndpointSpec<ModelParams, ModelPage>;
 export const MODEL_PICKER_PAGE_SIZE = 10;
@@ -28,9 +28,12 @@ const LINK_CLASS = 'text-accent-primary hover:underline';
 const DASH = '—';
 const PAGE_OWNED_TOOLBAR = {};
 const REVIEW_STACK = 'queue';
+const projectRowId = (row: ProjectModel) => row.id;
 const reviewRowId = ({ requestId, itemId }: VfItemSelection) => JSON.stringify([requestId, itemId]);
 const reviewTargetId = ({ projectId, roundId, requestId, attemptId, itemId }: VfItemSelection) =>
   JSON.stringify([projectId, roundId, requestId, attemptId, itemId]);
+type ReviewItemLabelMap = ReadonlyMap<StartBoardReviewRow, { itemText: string; requestSuffix: string }>;
+const ReviewItemLabelsContext = createContext<ReviewItemLabelMap | undefined>(undefined);
 
 export function visibleRoundValidation(model: Model) {
   return model.project?.latestRound && Object.hasOwn(STATE_TEXT, model.validation) ? STATE_TEXT[model.validation] : undefined;
@@ -42,7 +45,11 @@ export function modelPickerParams(
 ): ModelParams {
   return {
     q: q || null, page: index, pageSize,
-    ...(projectsOnly ? { includeClosedProjects: false, filters: [{ id: 'stage', op: 'isNotEmpty' }] } : {}),
+    ...(projectsOnly ? {
+      includeClosedProjects: false,
+      filters: [{ id: 'stage', op: 'isNotEmpty' }],
+      sorting: [{ id: 'projectActivity', desc: true }],
+    } : {}),
   };
 }
 
@@ -50,7 +57,7 @@ function isActiveProject(row: Model): row is ProjectModel {
   return !!row.project && !isClosedProjectStage(row.project.stage);
 }
 
-function PreviewTable<Row>({ id, title, read, columns, getRowId, controls, empty, activeRowId }: {
+function PreviewTable<Row>({ id, title, read, columns, getRowId, controls, empty, activeRowId, filterKey }: {
   id: string;
   title: string;
   read: BoardRead<Row>;
@@ -59,6 +66,7 @@ function PreviewTable<Row>({ id, title, read, columns, getRowId, controls, empty
   controls?: ReactNode;
   empty: ReactNode;
   activeRowId?: string | null | undefined;
+  filterKey?: string | undefined;
 }) {
   const { tx, lang } = useI18n();
   let count: Text | undefined;
@@ -78,7 +86,8 @@ function PreviewTable<Row>({ id, title, read, columns, getRowId, controls, empty
     </div>
     {read.status === 'unavailable' ? read.notice : read.status === 'answered' && !read.rows.length ? empty
       : <PlatformDataTable title={title} ariaLabel={title} preferenceKey={id} compact hideTitle pageOwnedToolbar={PAGE_OWNED_TOOLBAR}
-          rows={read.status === 'answered' ? read.rows : []} rowsLoading={read.status === 'loading'}
+          rows={read.status === 'answered' ? read.rows : []} rowsLoading={read.status === 'loading' || !!read.refreshing}
+          filterKey={filterKey}
           columns={columns} getRowId={getRowId} pageSize={PREVIEW_LIMIT} activeRowId={activeRowId ?? null} />}
   </section>;
 }
@@ -87,79 +96,107 @@ function useProjectColumns(canUpload: boolean): PlatformColumn<ProjectModel>[] {
   const { tx, lang } = useI18n();
   const { can, resolveLink } = usePlatform();
   const canGate = can(GATE_DECIDE);
-  const projectLink = ({ projectId }: ProjectModel['project'], stage?: 'logs') => isUuid(projectId)
-    ? resolveLink(PROJECT_MENU, { params: { projectId }, page: stage ? { stage } : undefined, returnTo: true }) : undefined;
-  const roundLink = ({ projectId, latestRound }: ProjectModel['project'], view?: 'gate') =>
-    latestRound && isUuid(projectId) && isUuid(latestRound.id)
-      ? resolveLink(ROUND_MENU, { params: { projectId, roundId: latestRound.id }, page: view ? { view } : undefined, returnTo: true })
-      : undefined;
-  const stageLabel = (stage: string) => Object.hasOwn(STAGE_TEXT, stage) ? tx(STAGE_TEXT[stage]) : DASH;
-  const labelForRound = (project: ProjectModel['project']) => {
-    const round = project.latestRound;
-    if (!round) return tx(text.noRound);
-    const label = tx(text.round(formatNumber(round.seq, lang)));
-    if (round.status === 'open') return tx(text.roundOpen(label));
-    if (round.status === 'closed') return tx(text.roundClosed(label));
-    return label;
-  };
 
-  return [
-    { id: 'model', header: tx(text.model), size: 195, sortable: false, cell: row => {
-      const target = projectLink(row.project);
-      const code = row.name.trim() === row.code.trim() ? null : row.code;
-      return <span className="flex flex-wrap items-baseline gap-x-2">
-        {target?.allowed ? <PlatformLink className={LINK_CLASS} href={target.href}>{row.name}</PlatformLink> : row.name}
-        {code && <span className="t-caption text-text-secondary">{code}</span>}
-      </span>;
-    } },
-    { id: 'vendor', header: tx(text.vendor), size: 120, sortable: false, cell: row => row.vendorName },
-    { id: 'stage', header: tx(text.stage), size: 105, sortable: false, cell: row => stageLabel(row.project.stage) },
-    { id: 'round', header: tx(text.latestRound), size: 110, sortable: false, cell: row => labelForRound(row.project) },
-    { id: 'validation', header: tx(text.validation), size: 112, sortable: false, cell: row => {
-      const verdict = visibleRoundValidation(row);
-      if (!verdict) return DASH;
-      const tone = row.validation === 'fail' ? 'danger' : row.validation === 'pass' ? 'success' : 'neutral';
-      return <StatusBadge tone={tone}>{tx(row.validation === 'none' ? text.noValidationResults : verdict)}</StatusBadge>;
-    } },
-    { id: 'gate', header: 'Gate', size: 150, sortable: false, cell: row => {
-      if (!row.project.latestRound) return DASH;
-      const decision = row.gateDecision;
-      if (decision && Object.hasOwn(GATE_TEXT, decision)) return tx(GATE_TEXT[decision]);
-      if (row.validation !== 'fail' && row.validation !== 'incomplete') return DASH;
-      const gate = canGate ? roundLink(row.project, 'gate') : undefined;
-      if (gate?.allowed) return <PlatformLink className={LINK_CLASS} href={gate.href}>{tx(text.gate)}</PlatformLink>;
-      const results = roundLink(row.project);
-      return <span>{tx(canGate ? text.gateUnavailable : text.gatePermission)}{results?.allowed && <>
-        {' '}<PlatformLink className={LINK_CLASS} href={results.href}>{tx(text.roundResults)}</PlatformLink>
-      </>}</span>;
-    } },
-    { id: 'work', header: tx(text.work), size: 182, sortable: false, cell: ({ project }) => {
+  return useMemo(() => {
+    const projectLink = ({ projectId }: ProjectModel['project'], stage?: 'logs') => isUuid(projectId)
+      ? resolveLink(PROJECT_MENU, { params: { projectId }, page: stage ? { stage } : undefined, returnTo: true }) : undefined;
+    const roundLink = ({ projectId, latestRound }: ProjectModel['project'], view?: 'gate') =>
+      latestRound && isUuid(projectId) && isUuid(latestRound.id)
+        ? resolveLink(ROUND_MENU, { params: { projectId, roundId: latestRound.id }, page: view ? { view } : undefined, returnTo: true })
+        : undefined;
+    const stageLabel = (stage: string) => Object.hasOwn(STAGE_TEXT, stage) ? tx(STAGE_TEXT[stage]) : DASH;
+    const labelForRound = (project: ProjectModel['project']) => {
       const round = project.latestRound;
-      if (!canUpload || (round && round.status !== 'open' && round.status !== 'closed')) {
-        const detail = projectLink(project);
-        return detail?.allowed ? <PlatformLink className={LINK_CLASS} href={detail.href}>{tx(text.viewProject)}</PlatformLink> : DASH;
-      }
-      if (round?.status === 'open') {
-        const target = roundLink(project);
+      if (!round) return tx(text.noRound);
+      const label = tx(text.round(formatNumber(round.seq, lang)));
+      if (round.status === 'open') return tx(text.roundOpen(label));
+      if (round.status === 'closed') return tx(text.roundClosed(label));
+      return label;
+    };
+
+    return [
+      { id: 'model', header: tx(text.model), size: 195, sortable: false, cell: row => {
+        const target = projectLink(row.project);
+        const code = row.name.trim() === row.code.trim() ? null : row.code;
+        return <span className="flex flex-wrap items-baseline gap-x-2">
+          {target?.allowed ? <PlatformLink className={LINK_CLASS} href={target.href}>{row.name}</PlatformLink> : row.name}
+          {code && <span className="t-caption text-text-secondary">{code}</span>}
+        </span>;
+      } },
+      { id: 'vendor', header: tx(text.vendor), size: 120, sortable: false, cell: row => row.vendorName },
+      { id: 'stage', header: tx(text.stage), size: 105, sortable: false, cell: row => stageLabel(row.project.stage) },
+      { id: 'round', header: tx(text.latestRound), size: 110, sortable: false, cell: row => labelForRound(row.project) },
+      { id: 'validation', header: tx(text.validation), size: 112, sortable: false, cell: row => {
+        const verdict = visibleRoundValidation(row);
+        if (!verdict) return DASH;
+        const tone = row.validation === 'fail' ? 'danger' : row.validation === 'pass' ? 'success' : 'neutral';
+        return <StatusBadge tone={tone}>{tx(row.validation === 'none' ? text.noValidationResults : verdict)}</StatusBadge>;
+      } },
+      { id: 'gate', header: 'Gate', size: 150, sortable: false, cell: row => {
+        if (!row.project.latestRound) return DASH;
+        const decision = row.gateDecision;
+        if (decision && Object.hasOwn(GATE_TEXT, decision)) return tx(GATE_TEXT[decision]);
+        if (row.validation !== 'fail' && row.validation !== 'incomplete') return DASH;
+        const gate = canGate ? roundLink(row.project, 'gate') : undefined;
+        if (gate?.allowed) return <PlatformLink className={LINK_CLASS} href={gate.href}>{tx(text.gate)}</PlatformLink>;
+        const results = roundLink(row.project);
+        return <span>{tx(canGate ? text.gateUnavailable : text.gatePermission)}{results?.allowed && <>
+          {' '}<PlatformLink className={LINK_CLASS} href={results.href}>{tx(text.roundResults)}</PlatformLink>
+        </>}</span>;
+      } },
+      { id: 'work', header: tx(text.work), size: 182, sortable: false, cell: ({ project }) => {
+        const round = project.latestRound;
+        if (!canUpload || (round && round.status !== 'open' && round.status !== 'closed')) {
+          const detail = projectLink(project);
+          return detail?.allowed ? <PlatformLink className={LINK_CLASS} href={detail.href}>{tx(text.viewProject)}</PlatformLink> : DASH;
+        }
+        if (round?.status === 'open') {
+          const target = roundLink(project);
+          return target?.allowed ? <PlatformLink className={LINK_CLASS} href={target.href}>
+            {tx(text.viewRound(tx(text.round(formatNumber(round.seq, lang)))))}
+          </PlatformLink> : DASH;
+        }
+        const target = projectLink(project, 'logs');
         return target?.allowed ? <PlatformLink className={LINK_CLASS} href={target.href}>
-          {tx(text.viewRound(tx(text.round(formatNumber(round.seq, lang)))))}
+          {tx(round ? text.nextLogs : text.firstLogs)}
         </PlatformLink> : DASH;
-      }
-      const target = projectLink(project, 'logs');
-      return target?.allowed ? <PlatformLink className={LINK_CLASS} href={target.href}>
-        {tx(round ? text.nextLogs : text.firstLogs)}
-      </PlatformLink> : DASH;
-    } },
-  ];
+      } },
+    ];
+  }, [canGate, canUpload, lang, resolveLink, tx]);
+}
+
+function ReviewItemCell({ row, control, itemContext }: {
+  row: StartBoardReviewRow;
+  control: InPlaceDetail<VfItemSelection>['control'];
+  itemContext: (row: StartBoardReviewRow) => { label: string; accessible: string };
+}) {
+  const { resolveLink } = usePlatform();
+  const itemLabels = useContext(ReviewItemLabelsContext);
+  const plainItem = shortId(row.itemId);
+  const { itemText, requestSuffix } = itemLabels?.get(row) ?? { itemText: plainItem, requestSuffix: '' };
+  const context = itemContext(row);
+  const label = itemText + context.label + requestSuffix;
+  const accessible = itemText + context.accessible + requestSuffix;
+  const title = row.itemId + context.accessible + requestSuffix;
+  const wrapClass = itemText !== plainItem || requestSuffix ? 'whitespace-normal wrap-anywhere' : undefined;
+  const { projectId, roundId, requestId, attemptId, itemId } = row;
+  const validTarget = [projectId, roundId, requestId, attemptId].every(isUuid) && isVfItemId(itemId);
+  const link = validTarget && resolveLink(ROUND_MENU, {
+    params: { projectId, roundId },
+    page: { request: requestId, attempt: attemptId, vfItem: itemId },
+    returnTo: true,
+  });
+  return link && link.allowed
+    ? <PlatformLink className={wrapClass ? `${LINK_CLASS} ${wrapClass}` : LINK_CLASS} href={link.href} title={title} aria-label={accessible}
+        {...control(REVIEW_STACK, reviewRowId(row), { projectId, roundId, requestId, attemptId, itemId })}>{label}</PlatformLink>
+    : <span className={wrapClass} title={title} aria-label={accessible}>{label}</span>;
 }
 
 function useReviewColumns(
   source: StartBoardReviewSource,
   control: InPlaceDetail<VfItemSelection>['control'],
-  shown: readonly StartBoardReviewRow[] | undefined,
 ): PlatformColumn<StartBoardReviewRow>[] {
   const { tx, lang } = useI18n();
-  const { resolveLink } = usePlatform();
   const time = useTimeNotation();
   const itemContext = useCallback((row: StartBoardReviewRow) => {
     const kind = source.reviewKindText(row.reviewKind);
@@ -172,31 +209,9 @@ function useReviewColumns(
       accessible: first ? `${base} · ${tx(text.check(checkIds.join(', ')))}` : base,
     };
   }, [lang, source, tx]);
-  const itemLabels = useMemo(
-    () => shown && source.itemLabels?.(shown, { lang }),
-    [lang, shown, source],
-  );
   return useMemo(() => [
-    { id: 'item', header: tx(text.reviewItem), size: 330, sortable: false, cell: row => {
-      const plainItem = shortId(row.itemId);
-      const { itemText, requestSuffix } = itemLabels?.get(row) ?? { itemText: plainItem, requestSuffix: '' };
-      const context = itemContext(row);
-      const label = itemText + context.label + requestSuffix;
-      const accessible = itemText + context.accessible + requestSuffix;
-      const title = row.itemId + context.accessible + requestSuffix;
-      const wrapClass = itemText !== plainItem || requestSuffix ? 'whitespace-normal wrap-anywhere' : undefined;
-      const { projectId, roundId, requestId, attemptId, itemId } = row;
-      const validTarget = [projectId, roundId, requestId, attemptId].every(isUuid) && isVfItemId(itemId);
-      const link = validTarget && resolveLink(ROUND_MENU, {
-        params: { projectId, roundId },
-        page: { request: requestId, attempt: attemptId, vfItem: itemId },
-        returnTo: true,
-      });
-      return link && link.allowed
-        ? <PlatformLink className={wrapClass ? `${LINK_CLASS} ${wrapClass}` : LINK_CLASS} href={link.href} title={title} aria-label={accessible}
-            {...control(REVIEW_STACK, reviewRowId(row), { projectId, roundId, requestId, attemptId, itemId })}>{label}</PlatformLink>
-        : <span className={wrapClass} title={title} aria-label={accessible}>{label}</span>;
-    } },
+    { id: 'item', header: tx(text.reviewItem), size: 330, sortable: false,
+      cell: row => <ReviewItemCell row={row} control={control} itemContext={itemContext} /> },
     { id: 'model', header: tx(text.modelSoftware), size: 150, sortable: false,
       cell: row => [row.modelCode, row.softwareLabel].filter(Boolean).join(' · ') },
     { id: 'round', header: tx(text.roundColumn), size: 78, sortable: false,
@@ -207,13 +222,14 @@ function useReviewColumns(
     } },
     { id: 'since', header: tx(text.waitingSince), size: 145, sortable: false,
       cell: row => <time dateTime={row.waitingSince} className="whitespace-nowrap tabular-nums">{time.list(row.waitingSince)}</time> },
-  ], [control, itemContext, itemLabels, lang, resolveLink, source, time, tx]);
+  ], [control, itemContext, lang, source, time, tx]);
 }
 
 function ReviewRead({ source, children }: {
   source: StartBoardReviewSource;
   children: (read: BoardRead<StartBoardReviewRow>, columns: PlatformColumn<StartBoardReviewRow>[], activeRowId: string | null) => ReactNode;
 }) {
+  const { lang } = useI18n();
   const list = useProtectedCursorList(source.endpoint, {
     stacks: [REVIEW_STACK],
     empty: { rows: [] },
@@ -228,6 +244,10 @@ function ReviewRead({ source, children }: {
   const data = staleSubject ? null : answer?.data;
   const shown = useMemo(() => data?.rows.slice(0, PREVIEW_LIMIT), [data]);
   const loading = list.status === 'loading' || list.status === 'idle';
+  const itemLabels = useMemo(
+    () => shown && source.itemLabels?.(shown, { lang }),
+    [lang, source, shown],
+  );
   const rows = useMemo(() => loading ? null : { [REVIEW_STACK]: shown?.map(reviewRowId) ?? [] }, [loading, shown]);
   let read: BoardRead<StartBoardReviewRow>;
   if (loading) {
@@ -254,12 +274,12 @@ function ReviewRead({ source, children }: {
   useLayoutEffect(() => {
     if (replaced) close();
   }, [replaced, close]);
-  const columns = useReviewColumns(source, detail.control, shown);
-  return <>
+  const columns = useReviewColumns(source, detail.control);
+  return <ReviewItemLabelsContext.Provider value={itemLabels}>
     {children(read, columns, detail.activeRowId(REVIEW_STACK))}
     {ItemView && !replaced && <ItemView selection={selected} onClose={close}
       returnFocusRef={detail.returnFocusRef} onPreviewWithdraw={onPreviewWithdraw} />}
-  </>;
+  </ReviewItemLabelsContext.Provider>;
 }
 
 function Empty({ title, body, action }: { title: Text; body?: Text; action?: ReactNode }) {
@@ -297,18 +317,28 @@ export function BoardLists({ canRegister, canCatalog, canCreate }: { canRegister
   const canUpload = can(ROUND_MANAGE);
   const source = startBoardReviewSource();
   const projectColumns = useProjectColumns(canUpload);
-  const query = useMenuQuery(models, modelPickerParams({ q, index: 0 }, { projectsOnly: true, pageSize: PREVIEW_LIMIT }));
+  const projectParams = useMemo(
+    () => modelPickerParams({ q, index: 0 }, { projectsOnly: true, pageSize: PREVIEW_LIMIT }),
+    [q],
+  );
+  const modelsFetch = useMenuFetch(models);
+  const activityEpoch = useEndpointRefreshEpoch(PROJECT_ACTIVITY_INVALIDATED_BY);
+  const query = usePlatformQuery(
+    signal => modelsFetch.fetch(projectParams, signal),
+    { pageInputs: [models.id, projectParams], identity: 'session', enabled: modelsFetch.ready, refreshEpoch: activityEpoch },
+  );
   const moreProjects = resolveLink(MODEL_MENU, { page: q ? { q } : undefined, returnTo: true });
   const viewAll = (target: typeof moreProjects, read: BoardRead<unknown>) => target.allowed && <Button asChild size="toolbar" variant="link">
     <PlatformLink href={target.href}>{tx(read.status === 'answered' && read.total === undefined ? text.viewMore : text.viewAll)}</PlatformLink>
   </Button>;
-  const response = query.status === 'done' ? query.response : null;
+  const refreshing = query.status === 'refreshing';
+  const response = query.status === 'done' || refreshing ? query.response : null;
   let projects: BoardRead<ProjectModel> = { status: 'loading' };
   if (response?.outcome === 'ok' && response.data) {
     projects = { status: 'answered', rows: response.data.rows.filter(isActiveProject).slice(0, PREVIEW_LIMIT), total: response.data.total,
-      confirmedEmpty: confirmsEmpty(response, response.data.total) };
+      confirmedEmpty: confirmsEmpty(response, response.data.total), refreshing };
   } else if (response?.outcome === 'empty' && !hasReportedEmptyCause(response)) {
-    projects = { status: 'answered', rows: [], total: response.data?.total, confirmedEmpty: confirmsEmpty(response, response.data?.total) };
+    projects = { status: 'answered', rows: [], total: response.data?.total, confirmedEmpty: confirmsEmpty(response, response.data?.total), refreshing };
   } else if (response) {
     projects = {
       status: 'unavailable',
@@ -341,14 +371,15 @@ export function BoardLists({ canRegister, canCatalog, canCreate }: { canRegister
     return <div className="grid min-w-0 gap-3">
       {permissionNotice && <Callout tone="blue" size="compact">{tx(permissionNotice)}</Callout>}
       {combined ? <div className="elevation-panel bg-surface-card"><Empty title={text.combinedEmpty} /></div> : <>
-        <PreviewTable id="log-start-board:projects" title={projectTitle} read={projects} columns={projectColumns} getRowId={row => row.id}
+        <PreviewTable id="log-start-board:projects" title={projectTitle} read={projects} columns={projectColumns} getRowId={projectRowId}
           controls={<div className="flex flex-wrap items-center gap-2">{search}{viewAll(moreProjects, projects)}</div>}
           empty={projects.status === 'answered' && projects.total !== undefined && projects.total > 0
             ? <Empty title={text.statusError} action={<RetryRead retry={query.refetch} />} />
             : q ? <Empty title={text.noSearchMatch} body={canCreate ? text.noSearchNext : undefined} action={clearSearch} />
               : <Empty title={text.noProjects} body={registrationBody} />} />
         {reviews && <PreviewTable id="log-start-board:review" title={tx(text.reviews)} read={reviews} columns={reviewColumns}
-          getRowId={reviewRowId} activeRowId={activeRowId} controls={viewAll(review, reviews)} empty={<Empty title={text.noReviews} />} />}
+          getRowId={reviewRowId} activeRowId={activeRowId} filterKey={reviews.status === 'loading' ? 'loading' : undefined}
+          controls={viewAll(review, reviews)} empty={<Empty title={text.noReviews} />} />}
       </>}
     </div>;
   };

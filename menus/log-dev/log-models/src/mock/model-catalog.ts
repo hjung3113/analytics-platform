@@ -1,7 +1,10 @@
 import type { RoleId } from '@ap/mock-server';
 import type { Model } from '../endpoints';
-import { findMaterialProject, mockRoundOwnerVisible, models, projects, requests, rounds, type CatalogModel } from './fixtures';
+import { events, findMaterialProject, isMockProjectEventVisible, mockRoundOwnerVisible, models, projects, requests, roundEvidenceRefs, rounds, type CatalogModel } from './fixtures';
+import { mockIssueActivityTimestamps } from './issues';
+import { mockProjectMaterialActivityTimestamps } from './project-materials';
 import { mockRoundState } from './round-workspace';
+import { mockVfActivityTimestamps } from './vf-review/model';
 
 let readCatalog: () => readonly CatalogModel[] = () => [];
 
@@ -33,4 +36,62 @@ export function readModels(actor: RoleId, { includeClosedProjects = false } = {}
       projectId: project.id, stage: project.stage, latestRound: round ? { id: round.id, seq: round.seq, status: round.status } : null,
     } };
   });
+}
+
+export function mockModelCodeKey(value: string): string {
+  return value.normalize('NFKC').trim().replace(/\s+/gu, ' ').toUpperCase();
+}
+
+export function compareMockModelCode(left: string, right: string): number {
+  const a = mockModelCodeKey(left);
+  const b = mockModelCodeKey(right);
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+/** Latest visible write timestamp (epoch ms) for one development project, matching the server's `projectActivity` sort. */
+export function mockProjectActivityAt(projectId: string | undefined, actor: RoleId): number | null {
+  if (!projectId) return null;
+  const project = findMaterialProject(projectId, actor);
+  if (!project) return null;
+
+  const times: string[] = [];
+  for (const event of events) {
+    if (!isMockProjectEventVisible(event, project.id, actor)) continue;
+    times.push(event.at);
+  }
+  for (const timestamp of mockProjectMaterialActivityTimestamps(project.id)) times.push(timestamp);
+
+  const visibleRounds = rounds.filter(round => round.projectId === project.id && mockRoundOwnerVisible(round, actor));
+  const visibleRoundIds = new Set(visibleRounds.map(round => round.id));
+  for (const round of visibleRounds) {
+    times.push(round.createdAt);
+    if (round.closedAt) times.push(round.closedAt);
+    for (const decision of round.gateDecisions) times.push(decision.at);
+    for (const ref of roundEvidenceRefs) {
+      if (ref.roundId === round.id) times.push(ref.at);
+    }
+  }
+
+  const visibleRequestIds = new Set<string>();
+  for (const request of requests) {
+    if (!visibleRoundIds.has(request.roundId)) continue;
+    visibleRequestIds.add(request.id);
+    times.push(request.createdAt);
+    if (request.updatedAt) times.push(request.updatedAt);
+    if (request.endedAt) times.push(request.endedAt);
+    if (request.lastHeartbeatAt) times.push(request.lastHeartbeatAt);
+    for (const attempt of request.attempts) {
+      times.push(attempt.startedAt);
+      if (attempt.endedAt) times.push(attempt.endedAt);
+    }
+  }
+  for (const timestamp of mockVfActivityTimestamps(visibleRequestIds, project.id, visibleRoundIds)) times.push(timestamp);
+  for (const timestamp of mockIssueActivityTimestamps(project.id, visibleRoundIds)) times.push(timestamp);
+
+  let latest: number | null = null;
+  for (const iso of times) {
+    const parsed = Date.parse(iso);
+    if (!Number.isNaN(parsed) && (latest === null || parsed > latest)) latest = parsed;
+  }
+  return latest;
 }

@@ -227,6 +227,16 @@ describe('opt-in Frame reading aids (#2326)', () => {
     act(() => plot.onEvents?.click?.({ seriesId: 'a', dataIndex: 2 }, {} as never));
     expect(screen.getByRole('region', { name: '선택 요약' })).not.toHaveTextContent('상한 초과');
   });
+  it('colors the selected point’s status glyph like the legend while retaining its text', async () => {
+    mount({ pointStatus: () => status });
+    await screen.findByRole('img');
+    const legend = screen.getByRole('group', { name: '범례' });
+    const summary = screen.getByRole('region', { name: '선택 요약' });
+    const glyph = within(summary).getByText('◆');
+    expect(glyph.style.getPropertyValue('--chart-status-text-color')).toBe(legend.querySelector('[data-chart-status-legend] text')?.getAttribute('fill'));
+    expect(summary).toHaveTextContent('◆ 상한 초과 · Recipe 미구분');
+    expect(glyph).not.toHaveAttribute('aria-hidden');
+  });
   it('keeps the default table and CSV unchanged', async () => {
     mount(); await screen.findByRole('img');
     const table = await showTable();

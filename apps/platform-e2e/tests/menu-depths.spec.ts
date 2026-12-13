@@ -45,8 +45,13 @@ const RESULT_SURFACE = [
   '[role="img"]:has(canvas, svg)', 'canvas[role="img"]', '[role="treeitem"]',
   '[role="row"]:has([role="cell"], [role="gridcell"])', 'tr:has(td)',
 ].join(', ');
-/** Loading signals: the platform's `aria-busy`, and a chart host that has not drawn its canvas yet. */
-const LOADING = '[aria-busy="true"], div[role="img"]:not(:has(canvas, svg))';
+/** The platform's own loading signal. It counts wherever it is in main, shown or not. */
+const BUSY = '[aria-busy="true"]';
+/**
+ * A chart host that has not drawn its canvas yet. It counts only while shown: a chart behind an unopened tab draws when that tab
+ * opens (#4124), and hw-time.spec.ts checks that opening it draws it.
+ */
+const UNDRAWN_CHART = 'div[role="img"]:not(:has(canvas, svg))';
 /** StateView's message for a query that has not run (kernel `stateIdle`): a result still waiting for an input. */
 const QUERY_NOT_RUN = '아직 조회하지 않았습니다';
 /** ChartUnavailable's message (kernel `chartUnavailable`): the engine could not draw that chart, so the depth's result failed. */
@@ -65,19 +70,19 @@ const PRIMARY_PANEL = '[data-workspace-primary]';
  * the depth has one (a tree or parent panel outside it never counts), anywhere in main otherwise.
  */
 function depthState(page: Page): Promise<DepthState> {
-  return page.evaluate(({ surface, loading, notRun, unavailable, primary }) => {
+  return page.evaluate(({ surface, busy, undrawn, notRun, unavailable, primary }) => {
     const main = document.querySelector('main');
     if (!main) return 'no result';
     const shown = (element: Element) => element.checkVisibility({ visibilityProperty: true });
     const says = (text: string) => Array.from(main.querySelectorAll('[role="status"]')).some(status => shown(status) && status.textContent?.includes(text));
     if (says(unavailable)) return 'chart unavailable';
-    if (main.matches('[aria-busy="true"]') || main.querySelector(loading)) return 'loading';
+    if (main.matches(busy) || main.querySelector(busy) || Array.from(main.querySelectorAll(undrawn)).some(shown)) return 'loading';
     if (says(notRun)) return 'query not run';
     const drawn = (region: Element) => Array.from(region.querySelectorAll(surface)).some(shown);
     const primaries = Array.from(main.querySelectorAll(primary));
     if (primaries.length) return primaries.every(drawn) ? 'settled' : 'no current result';
     return drawn(main) ? 'settled' : 'no result';
-  }, { surface: RESULT_SURFACE, loading: LOADING, notRun: QUERY_NOT_RUN, unavailable: CHART_UNAVAILABLE, primary: PRIMARY_PANEL });
+  }, { surface: RESULT_SURFACE, busy: BUSY, undrawn: UNDRAWN_CHART, notRun: QUERY_NOT_RUN, unavailable: CHART_UNAVAILABLE, primary: PRIMARY_PANEL });
 }
 
 /** Waits until every result region of the depth settled; a chart that cannot draw fails at once. */

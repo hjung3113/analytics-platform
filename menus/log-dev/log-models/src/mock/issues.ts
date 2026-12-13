@@ -25,7 +25,9 @@ const at = new Date('2026-11-07T00:40:00Z').toISOString();
 const ISSUE_ID = fixtureId(1808501);
 const store = { issues: [] as Issue[], occurrences: [] as StoredOccurrence[], comments: [] as Comment[], events: [] as (IssueHistoryEvent & { issueId: string })[], transitions: [] as Transition[], attachments: [] as AttachmentEvent[] };
 const issueFiles = new Map<string, IssueFile>();
+let clock = 0;
 function seed() {
+  clock = 0;
   store.issues = [{ displayNo: 1, id: ISSUE_ID, projectId: PROJECT_ID, firstRoundId: ROUND_ID, title: '종료 이벤트 순서 확인 필요', body: '합성 설명: 샘플 1의 종료 이벤트가 시작보다 먼저 보입니다.', expected: null, actual: null, repro: null, reporterActorId: DEVELOPER.id, createdAt: at }];
   store.occurrences = [{ id: fixtureId(1808601), issueId: ISSUE_ID, roundId: ROUND_ID, attemptId: ATTEMPT_ID, ruleResultId: fixtureId(501), linkerActorId: DEVELOPER.id, createdAt: at, evidence: [{ fileRef: 's3://synthetic/sample-01.log', line: 184, fileSha256: 'a'.repeat(64), createdAt: at }] }, { id: fixtureId(1808602), issueId: ISSUE_ID, roundId: RECURRING_ROUND_ID, attemptId: null, ruleResultId: null, linkerActorId: DEVELOPER.id, createdAt: '2026-11-07T00:45:00.000Z', evidence: [] }];
   store.comments = [{ id: fixtureId(1808701), target: `issue:${ISSUE_ID}`, authorActorId: DEVELOPER.id, body: '합성 댓글: 다음 차수에서 다시 확인합니다.', correctsCommentId: null, createdAt: at }, { id: fixtureId(1808702), target: `round:${ROUND_ID}`, authorActorId: DEVELOPER.id, body: '합성 차수 의견: 샘플 구성은 확인했습니다.', correctsCommentId: null, createdAt: at }];
@@ -46,6 +48,49 @@ function seed() {
 seed();
 export const resetIssues = seed;
 
+/** Whether `issueId` belongs to `projectId` and its first Round is in `visibleRoundIds`. */
+export function isMockIssueVisible(issueId: string, projectId: string, visibleRoundIds: ReadonlySet<string>): boolean {
+  const issue = store.issues.find(candidate => candidate.id === issueId);
+  return !!issue && issue.projectId === projectId && visibleRoundIds.has(issue.firstRoundId);
+}
+
+/** First Round id of a stored mock issue, or `null` when unknown. */
+export const mockIssueFirstRoundId = (issueId: string): string | null =>
+  store.issues.find(candidate => candidate.id === issueId)?.firstRoundId ?? null;
+
+/** Activity timestamps for visible issues of one project and comments on its visible rounds. */
+export function mockIssueActivityTimestamps(projectId: string, visibleRoundIds: ReadonlySet<string>): string[] {
+  const times: string[] = [];
+  const visibleIssueIds = new Set<string>();
+  for (const issue of store.issues) {
+    if (issue.projectId !== projectId || !visibleRoundIds.has(issue.firstRoundId)) continue;
+    visibleIssueIds.add(issue.id);
+    times.push(issue.createdAt);
+  }
+  for (const occ of store.occurrences) {
+    if (!visibleIssueIds.has(occ.issueId) || !visibleRoundIds.has(occ.roundId)) continue;
+    times.push(occ.createdAt);
+    for (const ref of occ.evidence) times.push(ref.createdAt);
+  }
+  for (const comment of store.comments) {
+    if (comment.target.startsWith('issue:') && visibleIssueIds.has(comment.target.slice(6))) {
+      times.push(comment.createdAt);
+    } else if (comment.target.startsWith('round:') && visibleRoundIds.has(comment.target.slice(6))) {
+      times.push(comment.createdAt);
+    }
+  }
+  for (const event of store.events) {
+    if (visibleIssueIds.has(event.issueId)) times.push(event.createdAt);
+  }
+  for (const transition of store.transitions) {
+    if (visibleIssueIds.has(transition.issueId)) times.push(transition.createdAt);
+  }
+  for (const att of store.attachments) {
+    if (visibleIssueIds.has(att.issueId)) times.push(att.createdAt);
+  }
+  return times;
+}
+
 /** Stages the attachment row's archived state independently of its activity history. */
 export function archiveIssueFile(attachmentId: string) {
   const file = issueFiles.get(attachmentId);
@@ -63,7 +108,6 @@ function prose(input: Params, key: string, max: number, required: boolean): Fiel
   return length(value) > max ? [field(key, 'too_long')] : [];
 }
 /** Strictly increasing write and snapshot times, so a write after a first page is always past that page's cutoff. */
-let clock = 0;
 const now = () => { clock = Math.max(Date.now(), clock + 1); return new Date(clock).toISOString(); };
 const ms = (value: string) => Date.parse(value);
 const CURSOR_TTL_MS = 30 * 60 * 1000;

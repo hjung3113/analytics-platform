@@ -55,8 +55,11 @@ export function projectStackShares(series: ChartSeries[]) {
 }
 
 /** Each mark stays inside its category slot, including at very dense/empty grids. */
+export const HEATMAP_CELL_INSET = 1;
+
 export function heatmapSymbolSize(plotWidth: number, plotHeight: number, xCount: number, yCount: number): [number, number] {
-  return [xCount ? Math.max(0, plotWidth / xCount - 2) : 0, yCount ? Math.max(0, plotHeight / yCount - 2) : 0];
+  const gutter = 2 * HEATMAP_CELL_INSET;
+  return [xCount ? Math.max(0, plotWidth / xCount - gutter) : 0, yCount ? Math.max(0, plotHeight / yCount - gutter) : 0];
 }
 
 /** Plot grid margins (px) above and below the category rows; shared by the option and the row-pitch height/reveal maths. */
