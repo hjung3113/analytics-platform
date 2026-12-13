@@ -225,3 +225,63 @@ export async function writeCounter(tx: Tx, ws: string, count: number) {
     SET eligible_pending_count = EXCLUDED.eligible_pending_count, updated_at = now()`);
 }
 export { sqlUuidArray };
+
+export async function discardSuggestion(tx: Tx, id: string, actorId: string) {
+  return tx.execute<SuggestionRow>(sql`UPDATE voc.voc_cluster_suggestions
+              SET state = ${stateLiteral<VocClusterSuggestionState>('discarded')}, discarded_by_actor_id = ${actorId}, discarded_at = clock_timestamp(),
+                revision = revision + 1 WHERE id = ${id} RETURNING *`);
+}
+
+export async function confirmSuggestion(tx: Tx, id: string, actorId: string, clusterId: string) {
+  return tx.execute<SuggestionRow>(sql`UPDATE voc.voc_cluster_suggestions SET state = ${stateLiteral<VocClusterSuggestionState>('confirmed')},
+              voc_cluster_id = ${clusterId}, confirmed_by_actor_id = ${actorId}, confirmed_at = now(),
+              revision = revision + 1 WHERE id = ${id} RETURNING *`);
+}
+
+export async function restoreSuggestion(tx: Tx, id: string) {
+  return tx.execute<SuggestionRow>(sql`UPDATE voc.voc_cluster_suggestions SET state = ${stateLiteral<VocClusterSuggestionState>('pending')},
+                discarded_by_actor_id = NULL, discarded_at = NULL, revision = revision + 1 WHERE id = ${id} RETURNING *`);
+}
+
+export async function upsertPendingSuggestion(
+  tx: Tx,
+  args: {
+    ws: string;
+    ms: string;
+    p: {
+      a: string;
+      b: string;
+      provider: string;
+      model: string;
+      dimensions: number;
+      hash_a: string;
+      hash_b: string;
+      watermark_a: string;
+      watermark_b: string;
+      score: number;
+    };
+    embeddingVersion: number;
+    correlationId: string;
+  },
+) {
+  const { ws, ms, p, embeddingVersion, correlationId } = args;
+  return tx.execute(sql`INSERT INTO voc.voc_cluster_suggestions(workspace_id,primary_managed_system_id,
+        voc_a_id,voc_b_id,provider,model,dimensions,embedding_version,source_hash_a,source_hash_b,
+        embedding_watermark_a,embedding_watermark_b,score,cut,run_correlation_id)
+        VALUES(${ws},${ms},${p.a},${p.b},${p.provider},${p.model},${p.dimensions},${embeddingVersion},
+          ${p.hash_a},${p.hash_b},${p.watermark_a}::timestamptz,${p.watermark_b}::timestamptz,${p.score},${VOC_CLUSTER_SUGGESTION_CUT},${correlationId})
+        ON CONFLICT(workspace_id,primary_managed_system_id,voc_a_id,voc_b_id) DO UPDATE SET
+          provider=EXCLUDED.provider,model=EXCLUDED.model,dimensions=EXCLUDED.dimensions,embedding_version=EXCLUDED.embedding_version,
+          source_hash_a=EXCLUDED.source_hash_a,source_hash_b=EXCLUDED.source_hash_b,
+          embedding_watermark_a=EXCLUDED.embedding_watermark_a,embedding_watermark_b=EXCLUDED.embedding_watermark_b,
+          score=EXCLUDED.score,cut=EXCLUDED.cut,run_correlation_id=EXCLUDED.run_correlation_id,refreshed_at=now(),
+          revision=voc.voc_cluster_suggestions.revision+1
+        WHERE voc.voc_cluster_suggestions.state=${stateLiteral<VocClusterSuggestionState>('pending')} AND
+          (voc.voc_cluster_suggestions.provider,voc.voc_cluster_suggestions.model,voc.voc_cluster_suggestions.dimensions,
+           voc.voc_cluster_suggestions.embedding_version,voc.voc_cluster_suggestions.source_hash_a,voc.voc_cluster_suggestions.source_hash_b,
+           voc.voc_cluster_suggestions.embedding_watermark_a,voc.voc_cluster_suggestions.embedding_watermark_b,
+           voc.voc_cluster_suggestions.score,voc.voc_cluster_suggestions.cut)
+          IS DISTINCT FROM (EXCLUDED.provider,EXCLUDED.model,EXCLUDED.dimensions,EXCLUDED.embedding_version,
+            EXCLUDED.source_hash_a,EXCLUDED.source_hash_b,EXCLUDED.embedding_watermark_a,EXCLUDED.embedding_watermark_b,EXCLUDED.score,EXCLUDED.cut)
+        RETURNING id`);
+}
