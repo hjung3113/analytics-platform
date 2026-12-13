@@ -9,7 +9,7 @@ afterEach(cleanup);
 it.each([
   ['time', { ko: '기간', en: 'Period' }, { periodAwaitingApply: true }, '선택한 기간이 아직 적용되지 않았습니다.'],
   ['required.anyContext', { ko: '대상', en: 'Target' }, { targetAwaitingApply: true }, '선택한 대상이 아직 적용되지 않았습니다.'],
-] as const)('states that %s is staged when the reporter omits Apply status', (key, label, staged, message) => {
+] as const)('states that %s is staged when the bar reports no reasons', (key, label, staged, message) => {
   const status: QueryBarStatus = { folded: true, editing: true, reasonKeys: [], ...staged };
   const query: QueryState<unknown> = { status: 'idle', response: null, refetch: vi.fn(), missing: [{ key, label }], completedAt: null };
   render(<I18nProvider><QueryBarStatusContext.Provider value={{ status, report: () => {} }}>

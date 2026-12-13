@@ -712,8 +712,8 @@ it.each([['bar', barRegion], ['body', idleBody]] as const)('opens the target pic
 });
 it.each([
   ['missing', '조회할 설비나 그룹을 선택하세요'],
-  ['draft only', '고른 대상을 조회에 사용하려면 적용을 누르세요.'],
-] as const)('gives the next step when the target is %s', async (state, guidance) => {
+  ['draft only', '선택한 대상이 아직 적용되지 않았습니다.'],
+] as const)('describes when the target is %s', async (state, guidance) => {
   const targetRegistry = createRegistry({
     groups: registry.groups, spaces: registry.spaces,
     menus: registry.menus.map(menu => ({ ...menu, query: { mode: 'apply' as const, required: { anyContext: ['roomNames', 'prcGroup', 'selection'] } } })),
@@ -734,9 +734,9 @@ it.each([
 
 function barRegion() { return screen.getByRole('region', { name: '조회 조건' }); }
 it.each([
-  ['target', '&from=2026-01-01T01:00:00&to=2026-01-02T01:00:00', '고른 대상을 조회에 사용하려면 적용을 누르세요.'],
-  ['period', '&prcGroups=P1', '기간을 조회에 사용하려면 적용을 누르세요.'],
-] as const)('guides the staged %s through a blocked date and starts the query only after Apply', async (staged, applied, guidance) => {
+  ['target', '&from=2026-01-01T01:00:00&to=2026-01-02T01:00:00', '선택한 대상이 아직 적용되지 않았습니다.'],
+  ['period', '&prcGroups=P1', '선택한 기간이 아직 적용되지 않았습니다.'],
+] as const)('describes the staged %s through a blocked date and starts the query only after Apply', async (staged, applied, guidance) => {
   const targetRegistry = createRegistry({
     groups: registry.groups, spaces: registry.spaces,
     menus: registry.menus.map(menu => ({ ...menu, query: { mode: 'apply' as const, required: { context: ['time'], anyContext: ['prcGroup', 'selection'] } } })),
@@ -751,8 +751,8 @@ it.each([
   fireEvent.change(start, { target: { value: '' } });
   expect(screen.getByRole('button', { name: '적용' })).toBeDisabled();
   fireEvent.click(screen.getByRole('button', { name: '조회 조건 접기' }));
-  expect(idleBody()).not.toHaveTextContent(guidance);
-  expect(idleBody()).toHaveTextContent('유효한 시작일과 종료일을 입력하세요.');
+  expect(within(idleBody()).getByText(guidance)).toBeVisible();
+  expect(idleBody()).not.toHaveTextContent('유효한 시작일과 종료일을 입력하세요.');
   expect(send).not.toHaveBeenCalled();
   fireEvent.click(screen.getByRole('button', { name: '조회 조건 펼치기' }));
   fireEvent.change(screen.getByLabelText('시작일'), { target: { value: validDate } });
@@ -770,11 +770,11 @@ it('moves focus to a genuinely missing period from the idle body', async () => {
   fireEvent.click(within(idleBody()).getByRole('button', { name: '기간을 선택하세요' }));
   expect(screen.getByLabelText('시작일')).toHaveFocus();
 });
-it('idle: a seeded period still waits for a required process before Apply is available (#1170)', async () => {
+it('idle: describes the seeded period as staged alongside a missing process (#1170)', async () => {
   mountPage('', false);
   await waitFor(() => expect(platform.scope.status).toBe('valid'));
   const idle = screen.getAllByRole('status').find(node => node.textContent?.includes('아직 조회하지 않았습니다'))!;
-  expect(idle).not.toHaveTextContent('기간을 조회에 사용하려면 적용을 누르세요.');
+  expect(idle).toHaveTextContent('선택한 기간이 아직 적용되지 않았습니다.');
   expect(within(idle).getByRole('button', { name: '공정을 선택하세요' })).toBeVisible();
   expect(idle).not.toHaveTextContent('기간을 선택하세요');
   expect(idle).not.toHaveTextContent('위 조회 조건의 안내를 확인하세요.');

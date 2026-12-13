@@ -20,12 +20,6 @@ export type QueryBarStatus = {
   periodAwaitingApply?: boolean;
   /** The draft satisfies the required target alternative. Readers use this only when the applied query still lists it as missing. */
   targetAwaitingApply?: boolean;
-  /**
-   * Available means an Apply for this draft is enabled on screen. A blocked reason explains why Apply cannot run.
-   * Use `reasonKey` for the equivalent missing condition so the body can show it once.
-   * When omitted, the reporter leaves readiness unspecified and the body only describes staged values.
-   */
-  applyStatus?: { kind: 'available' } | { kind: 'blocked'; reason: string; reasonKey?: string };
 };
 
 export type ContextEditorRequest = { key: string; opener: HTMLButtonElement };

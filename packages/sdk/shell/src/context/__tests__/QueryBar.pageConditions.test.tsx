@@ -1,13 +1,12 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { contextCapabilities, defineEndpoint, groupId, spaceId } from '@ap/contracts';
-import * as components from '@ap/components';
+import { PlatformPage, QueryView } from '@ap/components';
 import { createRegistry, I18nProvider, PlatformProvider, useMenuQuery } from '@ap/kernel';
 import { memoryStorage, testAdapter, testSession, testSpace } from '@ap/kernel/testing';
 import { House } from 'lucide-react';
 import { GlobalContextBar } from '../GlobalContextBar';
 
-const { PlatformPage, QueryView } = components;
 const context = { time: 'apply', roomNames: 'apply' } as const;
 const registry = createRegistry({
   spaces: [testSpace()], groups: [{ id: groupId('overview'), label: { ko: '개요', en: 'Overview' }, icon: House, space: spaceId('mars') }],
@@ -52,9 +51,9 @@ afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 const apply = { name: '적용', exact: true };
 const hint = '페이지 조건 층의 «적용»으로 함께 적용합니다.';
 const missingProcess = '공정을 선택하세요';
-const periodGuidance = '기간을 조회에 사용하려면 적용을 누르세요.';
+const periodStaged = '선택한 기간이 아직 적용되지 않았습니다.';
 
-it('shows the missing process until the page-condition footer can apply the seeded period', async () => {
+it('shows the seeded period as staged before and after the page-condition footer becomes enabled', async () => {
   const menuQuery = await mount();
   const layer = screen.getByRole('dialog', { name: '페이지 조건' });
   const footerApply = within(layer).getByRole('button', apply);
@@ -62,34 +61,39 @@ it('shows the missing process until the page-condition footer can apply the seed
   const idle = screen.getByText('아직 조회하지 않았습니다').closest('[role="status"]') as HTMLElement;
 
   expect(footerApply).toBeDisabled();
+  expect(menuQuery).not.toHaveBeenCalled();
   expect(barApply).toHaveAttribute('aria-disabled', 'true');
   expect(barApply).not.toBeDisabled();
   barApply.focus();
   expect(barApply).toHaveFocus();
   expect(barApply).toHaveAccessibleDescription(expect.stringContaining(hint));
-  expect(idle).not.toHaveTextContent(periodGuidance);
+  expect(idle).not.toHaveTextContent('적용을 누르세요.');
   expect(idle).not.toHaveTextContent(hint);
-  expect(within(idle).getAllByRole('listitem')).toHaveLength(1);
+  expect(within(idle).getByText(periodStaged)).toBeVisible();
+  expect(within(idle).getAllByRole('listitem')).toHaveLength(2);
   fireEvent.click(within(idle).getByRole('button', { name: missingProcess }));
 
   const target = await screen.findByRole('dialog', { name: '대상' });
   fireEvent.click(await within(target).findByRole('button', { name: 'PHOTO만 선택' }));
   fireEvent.click(await within(target).findByRole('button', { name: '조건 적용 · 1대' }));
-  expect(within(idle).getByText(periodGuidance)).toBeVisible();
+  expect(within(idle).getByText(periodStaged)).toBeVisible();
+  expect(idle).not.toHaveTextContent('적용을 누르세요.');
+  expect(idle).not.toHaveTextContent(hint);
   expect(footerApply).toBeEnabled();
   expect(menuQuery).not.toHaveBeenCalled();
   fireEvent.click(footerApply);
   await waitFor(() => expect(menuQuery).toHaveBeenCalledTimes(1));
 });
 
-it.each([
-  ['', { kind: 'blocked', reason: missingProcess, reasonKey: 'roomNames' }],
-  ['&roomNames=PHOTO', { kind: 'available' }],
-] as const)('reports draft readiness with the layer open (search=%s)', async (search, expected) => {
-  const report = vi.spyOn(components, 'useReportQueryBarStatus');
+it.each(['', '&roomNames=PHOTO'])('describes the staged period with the layer open (search=%s)', async search => {
   await mount(search);
   expect(screen.getByRole('dialog', { name: '페이지 조건' })).toBeVisible();
   const barApply = within(screen.getByRole('region', { name: '조회 조건' })).getByRole('button', apply);
   expect(barApply).toHaveAccessibleDescription(expect.stringContaining(hint));
-  await waitFor(() => expect(report).toHaveBeenLastCalledWith(expect.objectContaining({ applyStatus: expected })));
+  await waitFor(() => {
+    const idle = screen.getByText('아직 조회하지 않았습니다').closest('[role="status"]') as HTMLElement;
+    expect(within(idle).getByText(periodStaged)).toBeVisible();
+    expect(idle).not.toHaveTextContent('적용을 누르세요.');
+    expect(idle).not.toHaveTextContent(hint);
+  });
 });

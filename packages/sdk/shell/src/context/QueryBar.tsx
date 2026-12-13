@@ -252,10 +252,6 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
   for (const group of groups.blocked) reasons.push({ key: `customGroup:${group.id}`, reason: m('customGroupBlockedNote', { id: group.id, reason: group.reason }) });
   if (!canApply && !reasons.length && !applyingReason) reasons.push({ key: 'validation', reason: m('queryValidationError') });
   const hasIssues = Boolean(applyingReason) || reasons.length > 0;
-  const applyReady = !pendingDefault && canApply && !hasIssues;
-  const applyHint = extension?.applyHint;
-  const applyDisabled = pendingDefault || (applyHint === undefined && !applyReady);
-  const transientBlocker = pendingDefault ? m('queryWaitingForDefault') : applyingReason;
   const reasonId = `${id}-reasons`;
   const summaryOptions = { lang, axes: equipmentAxes, context: cap, pageSummary: extension?.pageSummary };
   // The seeded default period is not a change (#913) but is not applied either: until Apply the summary still reads as the draft.
@@ -275,9 +271,6 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
   const targetAwaitingApply = !!targetRequired && !missing.some(item => item.key === 'required.anyContext');
   useReportQueryBarStatus({
     folded: !expanded, editing, reasonKeys: workspace && !expanded ? [] : reasons.map(r => r.key), conditionEditorKeys, periodAwaitingApply, targetAwaitingApply,
-    applyStatus: applyReady ? { kind: 'available' } : {
-      kind: 'blocked', reason: transientBlocker ?? reasons[0].reason, reasonKey: transientBlocker === null ? reasons[0].key : undefined,
-    },
   });
   // The page-condition layer's «조회 조건에서 바꾸기»: open the editor when folded, else move focus into it.
   const requestEditor = (request?: TargetPickerRequest) => {
@@ -324,16 +317,16 @@ function QueryBarSession({ label, historySlot, viewSlot, workspace, pinText }: Q
     : notApplied && <span className="text-xs text-text-secondary">{m('queryNotApplied')}</span>;
   const applyAction = <>
     <TooltipProvider delayDuration={200}><Tooltip><TooltipTrigger asChild>
-      <span className={applyHint !== undefined ? 'inline-flex cursor-not-allowed opacity-50' : 'inline-flex'}>
-        <Button type="button" size="toolbar" disabled={applyDisabled} aria-disabled={applyHint !== undefined ? true : undefined}
-          aria-describedby={applyHint === undefined ? reasonId : `${reasonId} ${reasonId}-apply-hint`} onClick={event => {
-            if (!applyReady || applyHint !== undefined) return;
+      <span className={extension?.applyHint !== undefined ? 'inline-flex cursor-not-allowed opacity-50' : 'inline-flex'}>
+        <Button type="button" size="toolbar" disabled={pendingDefault || (extension?.applyHint === undefined && (!canApply || hasIssues))} aria-disabled={extension?.applyHint !== undefined ? true : undefined}
+          aria-describedby={extension?.applyHint === undefined ? reasonId : `${reasonId} ${reasonId}-apply-hint`} onClick={event => {
+            if (extension?.applyHint !== undefined) return;
             focusedApply.current = document.activeElement === event.currentTarget ? event.currentTarget : null;
             apply();
           }}>{t('apply')}</Button>
       </span>
-    </TooltipTrigger>{applyHint !== undefined && <TooltipContent>{applyHint}</TooltipContent>}</Tooltip></TooltipProvider>
-    {applyHint !== undefined && <span id={`${reasonId}-apply-hint`} className="sr-only">{applyHint}</span>}
+    </TooltipTrigger>{extension?.applyHint !== undefined && <TooltipContent>{extension.applyHint}</TooltipContent>}</Tooltip></TooltipProvider>
+    {extension?.applyHint !== undefined && <span id={`${reasonId}-apply-hint`} className="sr-only">{extension.applyHint}</span>}
   </>;
   const switcher = cap.condition === 'apply' ? conditionPreset : null;
   const hasTargets = TARGET_KEYS.some(key => cap[key] === 'apply');

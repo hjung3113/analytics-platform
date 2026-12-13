@@ -89,8 +89,6 @@ export const COMPONENTS_MESSAGES = {
   screenFavoriteAdd: { ko: '화면을 즐겨찾기에 추가', en: 'Add screen to favorites' },
   screenFavoriteRemove: { ko: '화면을 즐겨찾기에서 제거', en: 'Remove screen from favorites' },
   screenFavoriteScope: { ko: '조회 조건은 저장하지 않습니다.', en: 'Query conditions are not saved.' },
-  targetAwaitingApply: { ko: '고른 대상을 조회에 사용하려면 적용을 누르세요.', en: 'Select Apply to use the selected target for this query.' },
-  periodStaged: { ko: '선택한 기간이 아직 적용되지 않았습니다.', en: 'The selected period has not been applied yet.' },
   targetStaged: { ko: '선택한 대상이 아직 적용되지 않았습니다.', en: 'The selected target has not been applied yet.' },
   statComparisonPriorLabel: { ko: '이전', en: 'Prior' },
   statComparisonUp: { ko: '증가', en: 'up' },
