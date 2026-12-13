@@ -1,0 +1,137 @@
+import { expect, test } from './origin-guard';
+import { evidence } from './support';
+
+const PX_TOLERANCE = 1;
+
+test.beforeEach(async ({ page }) => {
+  await page.route('**/field-rows-fixture', route => route.fulfill({
+    contentType: 'text/html',
+    body: '<!doctype html><html lang="ko"><meta charset="utf-8"><title>권한 정보</title><div id="fixture"></div><script type="module" src="/src/dev/__tests__/field-rows.fixture.tsx"></script></html>',
+  }));
+  await page.goto('/field-rows-fixture');
+  await expect(page.getByRole('heading', { name: '권한 상세' })).toBeVisible();
+  await page.evaluate(async () => { await document.fonts.ready; });
+});
+
+test('FieldRow aligns wrapped text to the left on the label baseline (#4085)', async ({ page }, testInfo) => {
+  const list = page.getByRole('region', { name: '좁은 상세' });
+  const value = list.getByRole('definition').first();
+  const geometry = await value.evaluate(el => {
+    const range = document.createRange();
+    range.selectNodeContents(el.querySelector('span:last-child')!);
+    const lines = Array.from(range.getClientRects());
+    return {
+      lines: lines.length,
+      leftOffsets: lines.map(line => Math.abs(line.left - el.getBoundingClientRect().left)),
+      baselineOffset: Math.abs(el.firstElementChild!.getBoundingClientRect().top - el.previousElementSibling!.firstElementChild!.getBoundingClientRect().top),
+    };
+  });
+  expect(geometry.lines).toBeGreaterThan(1);
+  expect(Math.max(...geometry.leftOffsets), 'wrapped line starts').toBeLessThanOrEqual(PX_TOLERANCE);
+  expect(geometry.baselineOffset, 'first baseline').toBeLessThanOrEqual(PX_TOLERANCE);
+
+  const identifier = list.getByText(/^identifier/);
+  const identifierGeometry = await identifier.evaluate(el => {
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    const valueRight = el.parentElement!.getBoundingClientRect().right;
+    return Array.from(range.getClientRects()).map(line => line.right - valueRight);
+  });
+  expect(identifierGeometry.length).toBeGreaterThan(1);
+  expect(Math.max(...identifierGeometry), 'unbroken identifier stays inside its value box').toBeLessThanOrEqual(PX_TOLERANCE);
+  await evidence(page, testInfo, 'wrapped-field-row');
+});
+
+test('FieldRow keeps a one-line value and controls at the row end (#4085)', async ({ page }) => {
+  const list = page.getByRole('region', { name: '좁은 상세' });
+  for (const value of [
+    list.getByText('2026-12-13'),
+    list.getByText('사용 중'),
+    list.getByRole('button', { name: '열기' }),
+    list.getByRole('button', { name: '새로고침' }),
+    list.getByRole('textbox', { name: '입력' }),
+  ]) {
+    const offset = await value.evaluate(el => {
+      const row = el.closest('dd')!.parentElement!;
+      const right = row.getBoundingClientRect().right - parseFloat(getComputedStyle(row).paddingRight);
+      const label = row.firstElementChild!.getBoundingClientRect();
+      const content = el.getBoundingClientRect();
+      return { right: Math.abs(right - content.right), center: Math.abs((label.top + label.bottom - content.top - content.bottom) / 2) };
+    });
+    await expect(value).toBeVisible();
+    expect(offset.right, 'row content edge').toBeLessThanOrEqual(PX_TOLERANCE);
+    expect(offset.center, 'vertical center').toBeLessThanOrEqual(PX_TOLERANCE);
+  }
+});
+
+test('FieldList columns respond to the list width and preserve full-width rows (#4085)', async ({ page }, testInfo) => {
+  const card = page.getByRole('region', { name: '열 배치' });
+  for (const { width, columns } of [{ width: 27, columns: 1 }, { width: 28, columns: 2 }, { width: 52, columns: 3 }]) {
+    const geometry = await card.evaluate((section, width) => {
+      const list = section.querySelector('dl')!;
+      list.closest<HTMLElement>('.w-full')!.style.width = `${width}rem`;
+      const listBox = list.getBoundingClientRect();
+      const [entry, long, , status] = Array.from(list.children);
+      const entryBox = entry!.getBoundingClientRect();
+      const longLabel = long!.firstElementChild!;
+      const longValue = long!.lastElementChild!;
+      const firstLineTop = (el: Element) => {
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        return range.getClientRects()[0]!.top;
+      };
+      return {
+        width: listBox.width,
+        rem: parseFloat(getComputedStyle(document.documentElement).fontSize),
+        rows: Array.from(list.children).map(row => {
+          const box = row.getBoundingClientRect();
+          return { left: box.left, width: box.width, labelTop: row.querySelector('dt')?.getBoundingClientRect().top };
+        }),
+        entryGap: entry!.lastElementChild!.getBoundingClientRect().left - entry!.firstElementChild!.getBoundingClientRect().right,
+        entryRightOffset: entryBox.right - parseFloat(getComputedStyle(entry!).paddingRight) - entry!.lastElementChild!.getBoundingClientRect().right,
+        statusValueLeft: status!.lastElementChild!.getBoundingClientRect().left,
+        entryValueLeft: entry!.lastElementChild!.getBoundingClientRect().left,
+        longLabelWidth: longLabel.getBoundingClientRect().width,
+        longLabelHeight: longLabel.getBoundingClientRect().height,
+        longLabelLineHeight: parseFloat(getComputedStyle(longLabel).lineHeight),
+        firstLineOffset: Math.abs(firstLineTop(longLabel) - firstLineTop(longValue)),
+      };
+    }, width);
+
+    const firstColumn = geometry.rows[0]!.left;
+    expect(geometry.rows.slice(1).findIndex(row => row.left === firstColumn) + 1, `${width}rem first row`).toBe(columns);
+    for (const row of geometry.rows.slice(6, 9)) {
+      expect(Math.abs(row.width - geometry.width), 'narrative, explicit layout and non-row child span the list').toBeLessThanOrEqual(PX_TOLERANCE);
+    }
+    if (columns === 1) {
+      expect(geometry.entryRightOffset, 'narrow row value stays at the end').toBeLessThanOrEqual(PX_TOLERANCE);
+    } else {
+      for (let start = 0; start < 6; start += columns) {
+        const labelTops = geometry.rows.slice(start, start + columns).map(row => row.labelTop!);
+        expect(Math.max(...labelTops) - Math.min(...labelTops), 'labels align across columns').toBeLessThanOrEqual(PX_TOLERANCE);
+      }
+      expect(geometry.entryGap, 'label and value sit together').toBeLessThanOrEqual(geometry.rem);
+      expect(geometry.longLabelWidth, 'label track cap').toBeLessThanOrEqual(7 * geometry.rem + PX_TOLERANCE);
+      expect(geometry.longLabelHeight, 'long label wraps').toBeGreaterThan(geometry.longLabelLineHeight);
+      expect(geometry.firstLineOffset, 'long label and value share a first line').toBeLessThanOrEqual(PX_TOLERANCE);
+    }
+    if (columns === 3) {
+      expect(Math.abs(geometry.entryValueLeft - geometry.statusValueLeft), 'values share a track across rows').toBeLessThanOrEqual(PX_TOLERANCE);
+    }
+  }
+  await evidence(page, testInfo, 'column-field-list');
+});
+
+test('a wide FieldList without the opt-in keeps one list of end-aligned rows (#4085)', async ({ page }) => {
+  const list = page.getByRole('region', { name: '기본 배치' }).locator('dl');
+  const gaps = await list.evaluate(el => Array.from(el.children).filter(row => row.querySelector('dd')).map(row => {
+    const box = row.getBoundingClientRect();
+    const value = row.querySelector('dd')!.getBoundingClientRect();
+    return {
+      width: Math.abs(box.width - el.getBoundingClientRect().width),
+      right: Math.abs(box.right - parseFloat(getComputedStyle(row).paddingRight) - value.right),
+    };
+  }));
+  expect(Math.max(...gaps.map(gap => gap.width)), 'full-width rows').toBeLessThanOrEqual(PX_TOLERANCE);
+  expect(Math.max(...gaps.map(gap => gap.right)), 'end-aligned values').toBeLessThanOrEqual(PX_TOLERANCE);
+});

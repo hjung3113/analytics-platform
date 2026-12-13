@@ -11,6 +11,8 @@ export interface FieldRowProps {
   layout?: 'default' | 'property' | 'detail' | 'inline';
   /** The value is an identifier or code: monospace instead of tabular figures. */
   mono?: boolean;
+  /** Span the whole list in column layouts, for a narrative value. */
+  wide?: boolean;
   className?: string;
 }
 
@@ -38,10 +40,13 @@ export function FieldRow({
   inset = 'default',
   layout: layoutProp,
   mono = false,
+  wide = false,
   className,
 }: FieldRowProps) {
-  const { inList, layout: listLayout } = React.useContext(FieldListContext);
+  const { inList, layout: listLayout, columns } = React.useContext(FieldListContext);
   const layout = layoutProp ?? listLayout ?? 'default';
+  const columnKind = wide ? 'wide' : 'pair';
+  const column = columns && layoutProp === undefined ? columnKind : undefined;
   const Label = inList ? 'dt' : 'span';
   const Value = inList ? 'dd' : layout === 'inline' ? 'span' : 'div';
   if (layout === 'inline') {
@@ -63,8 +68,14 @@ export function FieldRow({
   }
   return (
     <div
+      data-field-column={column}
       className={cn(
-        'flex items-center justify-between gap-3 px-4 py-2 text-sm',
+        'flex justify-between gap-3 px-4 py-2 text-sm',
+        layout === 'default' ? [
+          'items-baseline',
+          // Standalone controls keep the centered alignment of the single-column row.
+          'has-[>:last-child>:is(button,input,select,textarea,[role=button],[role=combobox],.t-badge):only-child]:items-center',
+        ] : 'items-center',
         INSET_CLASSES[inset],
         LAYOUT_CLASSES[layout],
         // The property layout left-aligns a div value; inside a FieldList the value is a dd.
@@ -73,7 +84,12 @@ export function FieldRow({
       )}
     >
       <Label className="text-text-muted shrink-0">{label}</Label>
-      <Value className={cn('text-text-primary text-right', mono && 't-mono', inList && 'm-0')}>{children}</Value>
+      <Value className={cn(
+        'text-text-primary',
+        layout === 'default' ? 'min-w-0 break-keep wrap-anywhere text-left' : 'text-right',
+        mono && 't-mono',
+        inList && 'm-0',
+      )}>{children}</Value>
     </div>
   );
 }
