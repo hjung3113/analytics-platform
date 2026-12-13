@@ -11,7 +11,7 @@ import { z } from 'zod/v4';
 
 import type { IdentityTokenSigner } from './identity-token.js';
 import { hasRequestScope, type ScopeGrant } from './scope-resolver.js';
-import type { EndpointHandlerArgs, EndpointResult } from './types.js';
+import type { EndpointHandlerArgs, UntypedEndpointResult } from './types.js';
 
 /** Structural minimum of an upstream `fetch` response. */
 export interface MenuUpstreamResponse {
@@ -100,7 +100,7 @@ export interface RoutedEnvelopeDestination {
   rooms: readonly string[];
 }
 export interface MenuForwarder {
-  forward(input: { endpointId: string; path: string; args: EndpointHandlerArgs; routed?: RoutedEnvelopeDestination }): Promise<EndpointResult>;
+  forward(input: { endpointId: string; path: string; args: EndpointHandlerArgs; routed?: RoutedEnvelopeDestination }): Promise<UntypedEndpointResult>;
 }
 
 /** Server-owned evidence for equipment matching this query, independent of the envelope provider's reply. */
@@ -150,7 +150,7 @@ async function proveEquipmentRecovery(
   return { affectedEquipmentIds, authorizedEquipmentIds };
 }
 
-type UpstreamDeniedScope = NonNullable<NonNullable<EndpointResult['recovery']>['deniedScope']>;
+type UpstreamDeniedScope = NonNullable<NonNullable<UntypedEndpointResult['recovery']>['deniedScope']>;
 
 function deniedScopeOfRequest(target: UpstreamDeniedScope | undefined, context: Record<string, unknown>): target is UpstreamDeniedScope {
   if (!target || target.site !== context.scopeId) return false;

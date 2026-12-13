@@ -34,7 +34,7 @@ export interface ItemRow {
   status: ImprovementItemStatus;
   assignee: { id: string; displayName: string } | null;
   quest: { id: string; titleSnapshot: string } | null;
-  origin: { menuId: string; context: unknown } | null;
+  origin: { menuId: string; context: Record<string, unknown> } | null;
   effectResult: ImprovementEffectResult | null;
   effectNote: string | null;
   effectCompareLink: string | null;
@@ -52,7 +52,7 @@ export interface ItemEventRow {
   eventType: ImprovementItemEventType;
   actor: { id: string; displayName: string };
   occurredAt: string;
-  changes: unknown;
+  changes: Record<string, unknown>;
   reason: string | null;
 }
 
@@ -71,6 +71,7 @@ function itemSelect(tx: Tx) {
 }
 type Joined = Awaited<ReturnType<typeof itemSelect>>[number];
 
+// The origin CHECKs pair the menu ID with a non-null JSON object.
 function toRow(row: Joined, targets: ItemTargetRow[]): ItemRow {
   const x = row.item;
   return {
@@ -82,7 +83,7 @@ function toRow(row: Joined, targets: ItemTargetRow[]): ItemRow {
     status: x.status,
     assignee: x.assigneeId === null ? null : { id: x.assigneeId, displayName: row.assigneeName ?? '' },
     quest: x.questId === null ? null : { id: x.questId, titleSnapshot: x.questTitleSnapshot ?? '' },
-    origin: x.originMenuId === null ? null : { menuId: x.originMenuId, context: x.originContext },
+    origin: x.originMenuId === null ? null : { menuId: x.originMenuId, context: x.originContext as Record<string, unknown> },
     effectResult: x.effectResult,
     effectNote: x.effectNote,
     effectCompareLink: x.effectCompareLink,
@@ -228,7 +229,8 @@ export async function listItemEvents(tx: Tx, workspaceId: string, q: EventQuery)
       eventType: event.eventType,
       actor: { id: event.actorId, displayName: actorName ?? '' },
       occurredAt: iso(event.occurredAt),
-      changes: event.changes,
+      // The item_event CHECK requires a JSON object.
+      changes: event.changes as Record<string, unknown>,
       reason: event.reason,
     })),
   };

@@ -4,7 +4,7 @@ import { viewerOf } from '../log-knowledge/index.js';
 // the read (read-service.ts), because it depends on the Source owner named in the params and must answer as a state, not a refusal.
 
 import type { LifecycleEvidenceRead } from '../log-lifecycle/index.js';
-import type { EndpointResult, MenuDispatchContribution, MenuEndpointDeclaration, EndpointHandlerArgs, ParamsJudgment } from '../menu-dispatch/types.js';
+import type { UntypedEndpointResult, MenuDispatchContribution, MenuEndpointDeclaration, EndpointHandlerArgs, ParamsJudgment } from '../menu-dispatch/types.js';
 import { currentAuthContext } from '../../lib/auth-context.js';
 import { holdsPlatformPermission } from '../platform-port/permissions.js';
 import type { LogExplorerReadDeps } from './deps.js';
@@ -33,7 +33,7 @@ function declare<T>(
   name: string,
   paramKeys: readonly string[],
   parse: (params: Record<string, unknown>) => Parsed<T>,
-  run: (args: EndpointHandlerArgs, value: T) => Promise<EndpointResult>,
+  run: (args: EndpointHandlerArgs, value: T) => Promise<UntypedEndpointResult>,
 ): MenuEndpointDeclaration {
   return {
     spec: {

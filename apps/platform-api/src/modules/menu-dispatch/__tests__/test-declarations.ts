@@ -4,9 +4,9 @@
 import { noReplayTargets } from '../replay-targets.js';
 import { createMenuDispatchRegistry } from '../registry.js';
 import type {
-  ActionHandlerResult,
+  UntypedActionHandlerResult,
   EndpointDeclarationSpec,
-  EndpointResult,
+  UntypedEndpointResult,
   FieldError,
   MenuActionDeclaration,
   MenuEndpointDeclaration,
@@ -28,7 +28,7 @@ export function testEndpoint(
   over: Partial<EndpointDeclarationSpec> = {},
   hooks: {
     allow?: boolean;
-    result?: EndpointResult;
+    result?: UntypedEndpointResult;
     validate?: MenuEndpointDeclaration['validate'];
   } = {},
 ) {
@@ -54,7 +54,7 @@ export function testAction(
     allow?: boolean;
     validate?: (input: Record<string, unknown>) => readonly FieldError[];
     version?: string | null;
-    write?: ActionHandlerResult;
+    write?: UntypedActionHandlerResult;
   } = {},
 ) {
   const calls = { handled: 0 };

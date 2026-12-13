@@ -28,11 +28,14 @@ function visibleLink(link: string | null, grants: readonly ScopeGrant[]): boolea
 }
 
 /** Historical snapshots must prove their own Site, rather than inherit an item's possibly changed origin. */
-export function maskChanges(changes: unknown, grants: readonly ScopeGrant[]): unknown {
+export function maskChanges(changes: Record<string, unknown>, grants: readonly ScopeGrant[]): Record<string, unknown> {
   const project = (value: unknown, inheritedVisible = false, snapshot = false): unknown => {
     if (Array.isArray(value)) return value.map(entry => project(entry, inheritedVisible));
     if (value === null || typeof value !== 'object') return value;
-    const source = object(value);
+    return projectObject(object(value), inheritedVisible, snapshot);
+  };
+
+  function projectObject(source: Record<string, unknown>, inheritedVisible: boolean, snapshot: boolean): Record<string, unknown> {
     const origin = object(source.origin);
     const visible = 'origin' in source ? hasRequestScope(object(origin.context), grants) : inheritedVisible;
     const result: Record<string, unknown> = {};
@@ -51,6 +54,6 @@ export function maskChanges(changes: unknown, grants: readonly ScopeGrant[]): un
     }
     if (!visible && (snapshot || 'origin' in source || 'targets' in source)) result.restricted = true;
     return result;
-  };
-  return project(changes);
+  }
+  return projectObject(changes, false, false);
 }
