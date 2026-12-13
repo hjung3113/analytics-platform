@@ -1,6 +1,6 @@
 import type { Locator, Page } from '@playwright/test';
 import { expect, test } from './origin-guard';
-import { contextBar, evidence, expandQueryBar, signInAs } from './support';
+import { contextBar, evidence, expandQueryBar, signInAs, waitForFiniteAnimations } from './support';
 
 type Box = { x: number; y: number; width: number; height: number };
 
@@ -54,13 +54,6 @@ async function expectCenteredSpinner(button: Locator, buttonBox: Box, label: str
   expect(Math.abs(cssSize.height - SPINNER_SIZE_PX), `${label} spinner css height`).toBeLessThanOrEqual(BOX_TOLERANCE_PX);
 }
 
-async function waitForDialogAnimations(dialog: Locator): Promise<void> {
-  // Wait for the dialog's own opening animations (e.g. zoom-in-95), not descendant infinite animations.
-  await dialog.evaluate(async el => {
-    await Promise.allSettled(el.getAnimations().map(a => a.finished));
-  });
-}
-
 async function openButtonLoadingFixture(page: Page) {
   await signInAs(page, 'engineer');
   await page.goto('/bravo/metric-catalog?v=1&scopeId=MEM');
@@ -70,7 +63,7 @@ async function openButtonLoadingFixture(page: Page) {
   await expect(dialog.getByTestId('label-button')).toBeVisible();
   // Wait after fixture text mounts so subset webfonts finish loading before measuring boxes.
   await page.evaluate(async () => { await document.fonts.ready; });
-  await waitForDialogAnimations(dialog);
+  await waitForFiniteAnimations(dialog);
   return dialog;
 }
 
@@ -358,7 +351,7 @@ test.describe('Button loading layout stability (#4065)', () => {
     const cancelBtn = dialog.getByRole('button', { name: '취소', exact: true }).last();
     await expect(applyBtn).toBeEnabled();
     await page.evaluate(async () => { await document.fonts.ready; });
-    await waitForDialogAnimations(dialog);
+    await waitForFiniteAnimations(dialog);
 
     const process = dialog.getByRole('button', { name: /^공정 / });
     if (await process.getAttribute('aria-expanded') !== 'true') await process.click();

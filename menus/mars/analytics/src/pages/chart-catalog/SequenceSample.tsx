@@ -104,6 +104,7 @@ export function SequenceSample({
               }
             : undefined
         }
+        assessments={failed ? [{ kind: 'collection', state: 'confirmed', reason: 'check_failed', detail: m('chartCatalogSyntheticRangeRequestFailed') }] : undefined}
         trust={{
           source: m('sequenceSampleSyntheticDataFixtureV1'),
           updated: '2026-11-08 09:00:00',

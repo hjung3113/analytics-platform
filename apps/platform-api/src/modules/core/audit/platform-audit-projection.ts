@@ -1,4 +1,5 @@
-import { and, eq, inArray, sql } from 'drizzle-orm';
+import { and, eq, inArray, ne, sql } from 'drizzle-orm';
+import { alias } from 'drizzle-orm/pg-core';
 import { z } from 'zod';
 import { actors, teams } from '../../../db/schema/core.js';
 import type { Tx } from '../../../db/tx.js';
@@ -74,6 +75,42 @@ const nameKindByField = new Map<string, NameKind>([
   ['owner_team_id', 'team'],
 ]);
 
+function loginId(email: string): string {
+  return email.split('@', 1)[0] ?? email;
+}
+
+async function settingsActorLabels(tx: Tx, workspaceId: string, ids: Set<string>) {
+  const labels = new Map<string, string>();
+  if (ids.size === 0) return labels;
+  // One statement, so a name and both addresses come from one snapshot: two reads could pair an old
+  // address with a namesake's new one and release a full address that no one needs.
+  const peer = alias(actors, 'peer');
+  const found = await tx
+    .select({ id: actors.id, name: actors.displayName, email: actors.email, peerEmail: peer.email })
+    .from(actors)
+    .leftJoin(peer, and(
+      eq(actors.actorType, 'internal_member'),
+      eq(peer.workspaceId, actors.workspaceId),
+      eq(peer.actorType, 'internal_member'),
+      eq(peer.displayName, actors.displayName),
+      ne(peer.id, actors.id),
+    ))
+    .where(and(eq(actors.workspaceId, workspaceId), inArray(actors.id, [...ids])));
+  for (const { id, name, email, peerEmail } of found) {
+    if (peerEmail === null) {
+      labels.set(id, name);
+      continue;
+    }
+    // One row per namesake: a matching login on any of them keeps the full address.
+    const full = `${name} · ${email}`;
+    if (labels.get(id) === full) continue;
+    const login = loginId(email);
+    const same = loginId(peerEmail).toLowerCase() === login.toLowerCase();
+    labels.set(id, same ? full : `${name} · ${login}`);
+  }
+  return labels;
+}
+
 async function labelSettingsChanges(tx: Tx, workspaceId: string, rows: PlatformAuditRow[]) {
   const ids = { actor: new Set<string>(), team: new Set<string>() };
   for (const row of rows) {
@@ -89,17 +126,12 @@ async function labelSettingsChanges(tx: Tx, workspaceId: string, rows: PlatformA
   }
   if (ids.actor.size === 0 && ids.team.size === 0) return;
 
-  const found = await tx
-    .select({ id: actors.id, name: actors.displayName, kind: sql<NameKind>`'actor'` })
-    .from(actors)
-    .where(and(eq(actors.workspaceId, workspaceId), inArray(actors.id, [...ids.actor])))
-    .unionAll(
-      tx.select({ id: teams.id, name: teams.name, kind: sql<NameKind>`'team'` })
-        .from(teams)
-        .where(and(eq(teams.workspaceId, workspaceId), inArray(teams.id, [...ids.team]))),
-    );
-  const names = { actor: new Map<string, string>(), team: new Map<string, string>() };
-  for (const { id, name, kind } of found) names[kind].set(id, name);
+  const actorLabels = await settingsActorLabels(tx, workspaceId, ids.actor);
+  const foundTeams = ids.team.size === 0 ? [] : await tx
+    .select({ id: teams.id, name: teams.name })
+    .from(teams)
+    .where(and(eq(teams.workspaceId, workspaceId), inArray(teams.id, [...ids.team])));
+  const names = { actor: actorLabels, team: new Map(foundTeams.map(({ id, name }) => [id, name])) };
 
   for (const row of rows) {
     const changes = row.changes;
@@ -109,7 +141,7 @@ async function labelSettingsChanges(tx: Tx, workspaceId: string, rows: PlatformA
       if (!kind) continue;
       const beforeName = before === null ? undefined : names[kind].get(before.toLowerCase());
       const afterName = after === null ? undefined : names[kind].get(after.toLowerCase());
-      if (before !== null && after !== null && beforeName !== undefined && beforeName === afterName) {
+      if (kind === 'team' && before !== null && after !== null && beforeName !== undefined && beforeName === afterName) {
         const idPrefixLength = 8;
         changes[field] = [
           `${beforeName} · ${before.slice(0, idPrefixLength)}`,

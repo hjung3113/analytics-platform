@@ -14,6 +14,7 @@ import { insertActorRow } from '../../../test-support/actor-fixtures.js';
 import { loginAs } from '../../../test-support/auth.js';
 import { insertTeamDirectly } from '../../../test-support/core-fixtures.js';
 import { uid } from '../../../test-support/ids.js';
+import { platformAuditEvents } from '../../core/audit/platform-audit-projection.js';
 import type { UpdateAnalyticsAreaBody } from '../../analytics-areas/analytics-area-service.js';
 import type { UpdateManagedSystemBody } from '../../managed-systems/managed-system-service.js';
 import type { UpdateWorkspaceSettingsBody } from '../../workspace-settings/service.js';
@@ -63,11 +64,12 @@ describe.skipIf(!runIntegration)('platform audit settings changes (#4039)', () =
   const teamIds: string[] = [];
   let n = 0;
 
-  async function newActor(displayName?: string) {
+  async function newActor(displayName?: string, login?: string) {
     const externalId = `${PREFIX}-${n++}`;
     const { id } = await insertActorRow(dbHandle, {
       workspaceId: WORKSPACE_ID,
       externalId,
+      email: `${login ?? externalId}@example.com`,
       displayName: displayName ?? externalId,
       roleLevel: 'user',
     });
@@ -125,6 +127,7 @@ describe.skipIf(!runIntegration)('platform audit settings changes (#4039)', () =
     const { id } = await insertActorRow(dbHandle, {
       workspaceId: WORKSPACE_ID,
       externalId,
+      email: `${externalId}@example.com`,
       displayName: 'Audit settings admin',
       roleLevel: 'admin',
     });
@@ -237,8 +240,8 @@ describe.skipIf(!runIntegration)('platform audit settings changes (#4039)', () =
   it('names actors and teams of this workspace when labels are asked for', async () => {
     const writer = await newActor();
     const ann = await newActor(`${PREFIX} Ann`);
-    const twinA = await newActor(`${PREFIX} Twin`);
-    const twinB = await newActor(`${PREFIX} Twin`);
+    const twinA = await newActor(`${PREFIX} Twin`, `${PREFIX}.first`);
+    const twinB = await newActor(`${PREFIX} Twin`, `${PREFIX}.second`);
     const teamA = await newTeam(`${PREFIX} Ops`);
     const unknown = randomUUID();
     const foreignWorkspace = randomUUID();
@@ -267,8 +270,8 @@ describe.skipIf(!runIntegration)('platform audit settings changes (#4039)', () =
       expect(labelled.byId.get(id)?.changes).toEqual({
         default_owner_actor_id: [null, `${PREFIX} Ann`],
         default_reviewer_actor_id: [
-          `${PREFIX} Twin · ${twinA.id.slice(0, 8)}`,
-          `${PREFIX} Twin · ${twinB.id.slice(0, 8)}`,
+          `${PREFIX} Twin · ${PREFIX}.first`,
+          `${PREFIX} Twin · ${PREFIX}.second`,
         ],
         default_owner_team_id: [`${PREFIX} Ops`, unknown],
         default_reviewer_team_id: [foreignTeam, null],
@@ -282,6 +285,116 @@ describe.skipIf(!runIntegration)('platform audit settings changes (#4039)', () =
       await migrateHandle.pool.query('delete from core.workspaces where id = $1', [
         foreignWorkspace,
       ]);
+    }
+  });
+  it('uses full email for case-insensitively colliding login IDs even when only one twin is in the change', async () => {
+    const writer = await newActor();
+    const twin = await newActor(`${PREFIX} Robin`, `${PREFIX}.Robin`);
+    await newActor(`${PREFIX} Robin`, `${PREFIX}.robin`);
+    const unique = await newActor(`${PREFIX} Alex`);
+    const id = await seed(writer.id, 'managed_system_updated', 'managed_system', {
+      changes: { default_owner_actor_id: { from: twin.id, to: unique.id } },
+    });
+    const labelled = await search(writer.externalId, { includeLabels: true });
+    expect(labelled.byId.get(id)?.changes?.default_owner_actor_id).toEqual([
+      `${PREFIX} Robin · ${PREFIX}.Robin@example.com`,
+      `${PREFIX} Alex`,
+    ]);
+    expect(labelled.body).not.toContain(`${PREFIX}.robin@example.com`);
+    expect(labelled.body).not.toContain(`${unique.externalId}@example.com`);
+  });
+
+  it('judges a shared name and its addresses from one read while addresses change', async () => {
+    const writer = await newActor();
+    const first = await newActor(`${PREFIX} Sam`, `${PREFIX}.sam-a`);
+    const second = await newActor(`${PREFIX} Sam`, `${PREFIX}.sam-b`);
+    await seed(writer.id, 'managed_system_updated', 'managed_system', {
+      changes: { default_owner_actor_id: { from: first.id, to: second.id } },
+    });
+    // Both addresses change right after the first actor read returns. The old pair of one and the
+    // new login of the other would match, although the two never shared a login at any moment.
+    let changed = false;
+    const change = async () => {
+      if (changed) return;
+      changed = true;
+      for (const [id, email] of [
+        [first.id, `${PREFIX}.sam-new@example.com`],
+        [second.id, `${PREFIX}.sam-a@example.net`],
+      ]) {
+        await migrateHandle.pool.query('update core.actors set email = $2 where id = $1', [
+          id,
+          email,
+        ]);
+      }
+    };
+    const changingAfterRead = <T extends object>(target: T): T =>
+      new Proxy(target, {
+        get(object, key) {
+          const value = Reflect.get(object, key, object);
+          if (typeof value !== 'function') return value;
+          if (key === 'then') {
+            return (resolve: (rows: unknown) => unknown, reject: (error: unknown) => unknown) =>
+              value
+                .call(object, async (rows: unknown) => {
+                  await change();
+                  return rows;
+                })
+                .then(resolve, reject);
+          }
+          return (...args: unknown[]) => changingAfterRead(value.apply(object, args) as object);
+        },
+      });
+    const tx = new Proxy(dbHandle.db, {
+      get(db, key) {
+        const value = Reflect.get(db, key, db);
+        if (key === 'select') {
+          return (...args: unknown[]) => changingAfterRead(value.apply(db, args) as object);
+        }
+        return typeof value === 'function' ? value.bind(db) : value;
+      },
+    });
+
+    const { rows } = await platformAuditEvents(tx, {
+      workspaceId: WORKSPACE_ID,
+      includeLabels: true,
+      actor: writer.externalId,
+      actionByEventType: { managed_system_updated: 'update' },
+      sort: { field: 'at', desc: true },
+      limit: 25,
+      offset: 0n,
+    });
+
+    expect(changed).toBe(true);
+    expect(rows[0]?.changes?.default_owner_actor_id).toEqual([
+      `${PREFIX} Sam · ${PREFIX}.sam-a`,
+      `${PREFIX} Sam · ${PREFIX}.sam-b`,
+    ]);
+  });
+
+  it('ignores a same-named actor in another workspace', async () => {
+    const writer = await newActor();
+    const local = await newActor(`${PREFIX} Jules`);
+    const workspaceId = randomUUID();
+    await migrateHandle.pool.query('insert into core.workspaces (id, name) values ($1, $2)', [
+      workspaceId,
+      `${PREFIX} Jules workspace`,
+    ]);
+    try {
+      await insertActorRow(migrateHandle, {
+        workspaceId,
+        externalId: `${PREFIX}-jules-elsewhere`,
+        email: `${PREFIX}.jules.elsewhere@example.com`,
+        displayName: `${PREFIX} Jules`,
+        roleLevel: 'user',
+      });
+      const id = await seed(writer.id, 'managed_system_updated', 'managed_system', {
+        changes: { default_owner_actor_id: { from: null, to: local.id } },
+      });
+      const labelled = await search(writer.externalId, { includeLabels: true });
+      expect(labelled.byId.get(id)?.changes?.default_owner_actor_id).toEqual([null, `${PREFIX} Jules`]);
+    } finally {
+      await migrateHandle.pool.query('delete from core.actors where workspace_id = $1', [workspaceId]);
+      await migrateHandle.pool.query('delete from core.workspaces where id = $1', [workspaceId]);
     }
   });
 });

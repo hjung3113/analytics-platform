@@ -10,7 +10,7 @@ import { validationIssueActions } from '../validation-issue-actions.js';
 import { validationIssueEndpoints } from '../validation-issue-endpoints.js';
 
 const ID = '00000000-0000-4000-8000-000000000001';
-const actor = { actor_id: '00000000-0000-4000-8000-000000000002', workspace_id: '00000000-0000-4000-8000-000000000003', role_level: 'admin' };
+const actor = { actor_id: '00000000-0000-4000-8000-000000000002', workspace_id: '00000000-0000-4000-8000-000000000003', role_level: 'admin' as const };
 const trap = (what: string) => new Proxy({}, { get(_t, key) { throw new Error(`${what}.${String(key)} touched before the token refusal`); } }) as never;
 const deps: LogLifecycleDeps = { db: trap('db'), checkService: trap('checkService'), knowledgeLookup: trap('knowledgeLookup'), entityLinks: trap('entityLinks'), ruleCoverage: trap('ruleCoverage') };
 const tx = trap('tx');

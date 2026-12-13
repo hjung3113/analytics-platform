@@ -8,7 +8,7 @@ import { pageMove, usePageValue } from './usePageValue';
 import { Pager, ReadView, Section, writeFailure } from './presentation';
 import { LifecycleForm } from './forms';
 import { gatePermissionWithdrawn } from './GatePanel';
-import { readAdmission, type Admission } from './readAdmission';
+import { nextStepDecision, readAdmission, type Admission } from './readAdmission';
 import { RoundFrame } from './RoundScreen';
 import { RequestRegister } from './RequestsScreen';
 import { projectText, sharedText, workspaceText } from './messages';
@@ -26,7 +26,7 @@ export const workspaceRoundPanelAddress = {
 
 type WorkspaceSlots = {
   materials(projectId: string, rows: RoundWorkspace['materials']['rows'] | null): ReactNode;
-  materialUpload(projectId: string): ReactNode;
+  materialUpload(projectId: string, admission?: Admission): ReactNode;
   logUpload(projectId: string, project: RoundWorkspace['project'] | null, recovery: {
     refresh(): void; onHandoffActiveChange(active: boolean): void; onRoundOpened(roundId: string | undefined): void;
   }): ReactNode;
@@ -120,7 +120,7 @@ function ProjectWorkspace(props: WorkspaceProps) {
           {data && <Button ref={returnFocus} variant="outline" size="toolbar" onClick={() => setManage(true)}>{tx(projectText.manage)}</Button>}
         </div>
         <TabsContent value="rounds" forceMount hidden={history || !data}>
-          <WorkspaceBody {...props} data={data} projectQuery={{ ...query, data: query.data?.project ?? null }} visible={!history} kickoffAction={kickoffAction} onKickoffStart={trackKickoffFocus}
+          <WorkspaceBody {...props} data={data} workspaceAdmission={admission} projectQuery={{ ...query, data: query.data?.project ?? null }} visible={!history} kickoffAction={kickoffAction} onKickoffStart={trackKickoffFocus}
             onKickoffComplete={fromVersion => setCompletedKickoff({ fromVersion, expired: false })} onRefresh={query.retry} {...(files ? { files } : {})} />
         </TabsContent>
         <TabsContent value="history" forceMount hidden={!history}>
@@ -136,8 +136,8 @@ function ProjectWorkspace(props: WorkspaceProps) {
   });
 }
 
-function WorkspaceBody({ data, projectQuery, visible, files, recoverLogsAddress, kickoffAction, onKickoffStart, onKickoffComplete, onRefresh, ...props }: WorkspaceProps & {
-  data: RoundWorkspace | null; projectQuery: ReadState<RoundWorkspace['project']>; visible: boolean;
+function WorkspaceBody({ data, workspaceAdmission, projectQuery, visible, files, recoverLogsAddress, kickoffAction, onKickoffStart, onKickoffComplete, onRefresh, ...props }: WorkspaceProps & {
+  data: RoundWorkspace | null; workspaceAdmission: Admission; projectQuery: ReadState<RoundWorkspace['project']>; visible: boolean;
   kickoffAction: ReturnType<ProjectProps['api']['useAction']>;
   onKickoffStart(button: HTMLButtonElement): () => void;
   onKickoffComplete(fromVersion: string): void;
@@ -349,7 +349,7 @@ function WorkspaceBody({ data, projectQuery, visible, files, recoverLogsAddress,
       </div>
       <div id={materialsId} hidden={!materialsOpen} className="grid min-w-0 gap-2">
         {visible && panelWorkspace && files?.materials(props.projectId, workspace?.materials.rows ?? null)}
-        {files?.materialUpload(props.projectId)}
+        {files?.materialUpload(props.projectId, workspaceAdmission)}
       </div>
       {workspace && stages && <WorkspaceStages workspace={workspace} progress={stages} selected={selectedStage} upload={showUpload} onStage={selectStage} />}
     </section>
@@ -370,7 +370,7 @@ function WorkspaceBody({ data, projectQuery, visible, files, recoverLogsAddress,
           canRound={rights.canRound && selected.status === 'open'} canGate={canWriteGate} canContribute={props.canContribute === true && selected.status === 'open'}
           canLink={props.canLink === true && selected.status === 'open'} roundId={selected.id}
           projectQuery={projectQuery}
-          workspaceRound={{ mode: roundMode, round: selected, formatCount, suspended: !workspace, previewEvidence: files?.previewEvidence }}
+          workspaceRound={{ mode: roundMode, round: selected, formatCount, suspended: !workspace, hidden: !visible, previewEvidence: files?.previewEvidence }}
           {...(roundMode === 'gate' ? { onWorkspaceReview: ({ requestId, attemptId }: { requestId: string; attemptId: string }) =>
             pageMove(props, { ...workspaceRoundPanelAddress, round: selected.id, stage: 'review', view: 'vf-review', request: requestId, attempt: attemptId }, () => setRoundAddressWarning(null), () => setStageValue('review')), onWorkspaceGateDetail: (patch: Record<string, string>) =>
             props.setState?.({ ...workspaceRoundPanelAddress, ...patch, round: selected.id, stage: 'review', view: 'verify' }) } : {})} />}
@@ -402,7 +402,7 @@ function WorkspaceBody({ data, projectQuery, visible, files, recoverLogsAddress,
       {keepLogTable && selected && files?.logs(selected, { suspended: !workspace })}
       {showLogs && !showUpload && !selected && <p className="text-sm text-text-secondary">{tx(workspaceText.noRound)}</p>}
     </section>}
-    {requestAllowed && requestRound === selected.id && <RequestRegister {...props} fixedRound={selected} suspended={!workspace} onClose={() => setRequestRound(null)} />}
+    {requestAllowed && requestRound === selected.id && <RequestRegister {...props} fixedRound={selected} hidden={!visible} suspended={nextStepDecision(workspaceAdmission) !== 'send'} onClose={() => setRequestRound(null)} />}
   </div>;
 }
 
@@ -416,7 +416,7 @@ function WorkspaceRoundClose({ query, admission, suspended, returnFocus, onClose
   if (round !== heldRound) setHeldRound(round);
   if (round) {
     return <LifecycleForm {...props} name="roundClose" title={title} initial={{ id: round.id }} version={round.version}
-      suspended={suspended || admission !== 'held'} returnFocusRef={returnFocus} onClose={onClose}
+      suspended={suspended || nextStepDecision(admission) !== 'send'} returnFocusRef={returnFocus} onClose={onClose}
       readNotice={query.status === 'error' ? <ReadView query={query}>{() => null}</ReadView> : null} />;
   }
   return props.ui.drawer({ title, returnFocusRef: returnFocus, requestClose: onClose,

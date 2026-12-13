@@ -22,6 +22,8 @@ export const ROLE_LEVEL_LABELS: Readonly<Record<RoleLevel, string>> = {
   user: 'User',
 };
 
+export * from './core.js';
+export * from './permissions.js';
 export * from './voc.js';
 export * from './findings.js';
 export * from './tasks.js';

@@ -87,7 +87,7 @@ Which of the 32 `PlatformAdapter` methods this server answers. `implemented`: se
 - `managed_system_updated`(주체 `managed_system`)는 `name`, `default_owner_actor_id`, `default_owner_team_id`, `default_reviewer_actor_id`, `default_reviewer_team_id`, `voc_create_mode`를 공개한다.
 - `analytics_area_updated`(주체 `analytics_area`)는 `name`, `owner_team_id`를 공개한다.
 
-전후 값이 모두 있고 서로 다른 스칼라 값만 `[string | null, string | null]` 쌍으로 반환한다. 불리언과 숫자는 문자열로 바꾼다. `includeLabels: true`이면 Actor·팀 ID를 같은 작업 공간의 현재 이름으로 바꾼다. 전후 이름이 같으면 양쪽 이름에 ` · `와 각 ID의 처음 8자를 붙인다. 이름을 찾을 수 없는 ID와 `name` 필드의 값은 원문 그대로 반환한다. 이름은 행위자 열·접근 디렉터리와 같은 표시 이름이며, 표시 이름이 전자우편 주소 모양이어도 그대로 낸다(같은 `console:access`가 이미 보는 값이다). 등록·보관·`queue_settings`·권한·업무 기록과 `entityAudit`에는 설정 변경 전후 값을 싣지 않는다. 연결 문자열을 담을 수 있는 `external_key`는 공개 대상에서 제외한다. 공개할 값이 없으면 `changes`를 생략한다.
+전후 값이 모두 있고 서로 다른 스칼라 값만 `[string | null, string | null]` 쌍으로 반환한다. 불리언과 숫자는 문자열로 바꾼다. `includeLabels: true`이면 Actor·팀 ID를 같은 작업 공간의 현재 이름으로 바꾼다. Actor의 표시 이름이 같은 작업 공간의 다른 내부 구성원과 같으면 이름에 ` · `와 전자우편 주소의 `@` 앞부분을 붙인다. 같은 이름을 가진 구성원 사이에서 그 앞부분도 대소문자 구분 없이 같으면 해당 Actor의 전자우편 주소 전체를 붙인다. 작업 공간 안에서 이름이 고유하면 이름만 돌려준다. 팀은 활성 팀 이름이 고유하며, 전후 팀 이름이 같을 때는 기존대로 각 팀 ID의 처음 8자를 붙인다. 이름을 찾을 수 없는 ID와 `name` 필드의 값은 원문 그대로 반환한다. 이름은 행위자 열·접근 디렉터리와 같은 표시 이름이며, 표시 이름이 전자우편 주소 모양이어도 그대로 낸다(같은 `console:access`가 이미 보는 값이다). 등록·보관·`queue_settings`·권한·업무 기록과 `entityAudit`에는 설정 변경 전후 값을 싣지 않는다. 연결 문자열을 담을 수 있는 `external_key`는 공개 대상에서 제외한다. 공개할 값이 없으면 `changes`를 생략한다.
 
 ## Platform saved-view delete and restore
 

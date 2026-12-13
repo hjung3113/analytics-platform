@@ -2,14 +2,14 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNo
 import { FeatureTimestamp } from '../../components/FeatureTimestamp';
 import { Button, Card, Checkbox, COMMENT_BODY_MAX, FormField, Input, Textarea, useImeEnterGuard, useValidatedSubmit, type ValidationErrors } from '@ap/ui';
 import { VALIDATION_ISSUE_LIMITS as ISSUE_LIMITS } from '@ap/feature-shared';
-import { type CursorPage, type DiscussionComment, type LifecycleApi, type Params, type ReadState, type RoundDetail, type RuleResult, type ScreenProps, type ValidationIssueRow, type WriteResult } from './contracts';
+import { type CursorPage, type DiscussionComment, type LifecycleApi, type Params, type Project, type ReadState, type RoundDetail, type RuleResult, type ScreenProps, type ValidationIssueRow, type WriteResult } from './contracts';
 import { ReadView, Section, writeFailure, WriteError } from './presentation';
 import { formText, projectText, sharedText } from './messages';
 import { discussionText } from './Discussion.messages';
 import { roundText } from './Round.messages';
 import { useHostIds } from '../../lib/host/host-seam';
 import { useHostText } from '../../lib/host/host-text';
-import { readAdmission } from './readAdmission';
+import { combineAdmissions, readAdmission } from './readAdmission';
 import { useWriteAdmission } from './useWriteAdmission';
 import { useWriteAction, WriteActionSlot } from './WriteActionSlot';
 
@@ -33,9 +33,18 @@ type EvidencePointer = { fileRef: string; line: number; fileSha256: string };
 /** The finished rule-result link, kept with the Round so a retry or a drawer swap still reports it. */
 export type LinkDone = { issueId: string; added: boolean; count: number | null };
 type LinkChain = { issueId: string; refs: EvidencePointer[] | null };
+type PendingEvidence = { token: symbol; identity: string; generation: number; key: string; occurrenceId: string; refs: EvidencePointer[]; occurrence: LinkDone };
+type EvidenceDiscardReason = 'round-closed' | 'permission';
+type DiscardedLink = { linked: LinkDone; reason: EvidenceDiscardReason | null };
+type OccurrenceDelivery = { identity: string; generation: number; operation: symbol };
 type DiscussionAction = 'roundDiscussionComment' | 'validationIssueRegister' | 'validationIssueLinkOccurrence' | 'validationIssueLinkEvidence';
 type Slot = { draft: Draft; result: WriteResult | null; action?: DiscussionAction; operation?: symbol; linked?: LinkDone | null; chain?: LinkChain; occurrence?: LinkDone };
 const EMPTY: Slot = { draft: {}, result: null };
+const noopAction = () => {};
+
+function discardReasonText(reason: EvidenceDiscardReason) {
+  return reason === 'round-closed' ? discussionText.evidenceSkippedRoundClosed : discussionText.evidenceSkippedPermission;
+}
 
 function useDiscussionSlots(owner: ReturnType<typeof useWriteAdmission>) {
   const { generation } = owner;
@@ -59,13 +68,22 @@ function useDiscussionSlots(owner: ReturnType<typeof useWriteAdmission>) {
 
 /** A Round keeps write state and the reference data needed to finish linking evidence. */
 export function useDiscussionController(api: LifecycleApi, round: RoundDetail, identity: string, roundProof: ReadState<RoundDetail>,
-  canContribute: boolean | undefined, canLink: boolean | undefined, discussionVisited: boolean) {
+  projectProof: ReadState<Pick<Project, 'id'>>, canContribute: boolean | undefined, canLink: boolean | undefined, discussionVisited: boolean,
+  roundClosed = round.status === 'closed' || roundProof.data?.status === 'closed') {
   const firstPage = useRoundDiscussionRead(api, round.id, discussionVisited);
-  const commentAdmission = canContribute === true ? readAdmission(firstPage, () => true) : 'lost';
-  const issueAdmission = readAdmission(roundProof, data => data.id === round.id && data.projectId === round.projectId);
+  const projectAdmission = readAdmission(projectProof, data => data.id === round.projectId);
+  const roundAdmission = readAdmission(roundProof, data => data.id === round.id && data.projectId === round.projectId);
+  const issueAdmission = combineAdmissions(projectAdmission, roundAdmission);
+  const commentAdmission = combineAdmissions(
+    canContribute === true ? 'held' : 'lost',
+    issueAdmission,
+    readAdmission(firstPage, () => true),
+  );
+  const registerAdmission = combineAdmissions(canContribute === true ? 'held' : 'lost', issueAdmission);
+  const linkAdmission = combineAdmissions(canLink === true ? 'held' : 'lost', issueAdmission);
   const comment = useWriteAdmission(identity, commentAdmission, firstPage);
-  const register = useWriteAdmission(identity, canContribute === true ? issueAdmission : 'lost', roundProof);
-  const linking = useWriteAdmission(identity, canLink === true ? issueAdmission : 'lost', roundProof);
+  const register = useWriteAdmission(identity, registerAdmission, roundProof);
+  const linking = useWriteAdmission(identity, linkAdmission, roundProof);
   const commentSlots = useDiscussionSlots(comment);
   const registerSlots = useDiscussionSlots(register);
   const linkSlots = useDiscussionSlots(linking);
@@ -83,31 +101,99 @@ export function useDiscussionController(api: LifecycleApi, round: RoundDetail, i
   const evidence = useRef(actions.validationIssueLinkEvidence);
   useLayoutEffect(() => { evidence.current = actions.validationIssueLinkEvidence; });
   const storeFor = (key: string) => key.startsWith('round:') ? commentSlots : key.startsWith('register:') ? registerSlots : linkSlots;
+  const ownerFor = (key: string) => key.startsWith('round:') ? comment : key.startsWith('register:') ? register : linking;
   const slot = (key: string): Slot => storeFor(key).slots[key] ?? EMPTY;
   type Binding = (typeof actions)[DiscussionAction];
   const inFlight = useRef(new Map<DiscussionAction, { operation: symbol; generation: number }>());
   const [linkGeneration, setLinkGeneration] = useState<number | null>(null);
-  const linkPending = linkGeneration === linking.generation || occurrenceAction.action?.pending === true || evidenceAction.action?.pending === true;
+  const [pendingEvidence, setPendingEvidence] = useState<PendingEvidence | null>(null);
+  const [occurrenceDeliveries, setOccurrenceDeliveries] = useState<readonly OccurrenceDelivery[]>([]);
+  const resetDeliveries = occurrenceDeliveries.some(entry => entry.identity !== identity)
+    || (issueAdmission === 'lost' && occurrenceDeliveries.length > 0);
+  const currentDeliveries = resetDeliveries
+    ? (issueAdmission === 'lost' ? [] : occurrenceDeliveries.filter(entry => entry.identity === identity))
+    : occurrenceDeliveries;
+  if (currentDeliveries !== occurrenceDeliveries) setOccurrenceDeliveries(currentDeliveries);
+  const [discarded, setDiscarded] = useState<{ identity: string; byKey: Record<string, DiscardedLink> }>({ identity, byKey: {} });
+  const resetDiscarded = discarded.identity !== identity
+    || (issueAdmission === 'lost' && Object.keys(discarded.byKey).length > 0);
+  const currentDiscarded = resetDiscarded ? { identity, byKey: {} } : discarded;
+  if (currentDiscarded !== discarded) setDiscarded(currentDiscarded);
+  const readableRef = useRef({ mounted: true, identity, issueAdmission, roundClosed });
+  useLayoutEffect(() => {
+    readableRef.current = { mounted: true, identity, issueAdmission, roundClosed };
+    return () => { readableRef.current.mounted = false; };
+  });
+  const recordDiscarded = (key: string, linked: LinkDone, reason: EvidenceDiscardReason | null) => {
+    setDiscarded(previous => {
+      if (!readableRef.current.mounted || readableRef.current.identity !== identity || readableRef.current.issueAdmission === 'lost') {
+        return previous;
+      }
+      const base = previous.identity === identity ? previous.byKey : {};
+      return { identity, byKey: { ...base, [key]: { linked, reason } } };
+    });
+  };
+  const clearDiscarded = (key: string) => {
+    setDiscarded(previous => {
+      if (previous.identity !== identity || !Object.hasOwn(previous.byKey, key)) return previous;
+      const next = { ...previous.byKey };
+      delete next[key];
+      return { identity, byKey: next };
+    });
+  };
+  const hasPendingEvidence = pendingEvidence !== null && pendingEvidence.identity === identity && pendingEvidence.generation === linking.generation;
+  const linkPending = linkGeneration === linking.generation || hasPendingEvidence || occurrenceAction.action?.pending === true || evidenceAction.action?.pending === true;
 
   function launch(key: string, name: DiscussionAction, binding: Binding, start: () => Promise<WriteResult>, chain?: LinkChain, occurrence?: LinkDone): symbol | undefined {
     const { owner, store } = binding;
     // Both link steps share one slot. The continuation takes it synchronously when the occurrence resolves.
     const isLink = name === 'validationIssueLinkEvidence' || name === 'validationIssueLinkOccurrence';
     const actionKey = isLink ? 'validationIssueLinkOccurrence' : name;
-    if (!binding.action || !owner.isCurrent() || binding.action.pending || inFlight.current.get(actionKey)?.generation === owner.generation) return;
+    if (!binding.action || owner.nextStep() !== 'send' || binding.action.pending || inFlight.current.get(actionKey)?.generation === owner.generation) return;
     const operation = Symbol(name);
-    inFlight.current.set(actionKey, { operation, generation: owner.generation });
-    if (isLink) setLinkGeneration(owner.generation);
+    const startedIdentity = identity;
+    const startedGeneration = owner.generation;
+    inFlight.current.set(actionKey, { operation, generation: startedGeneration });
+    if (isLink) setLinkGeneration(startedGeneration);
+    if (name === 'validationIssueLinkOccurrence') {
+      setOccurrenceDeliveries(previous => [...previous, { identity: startedIdentity, generation: startedGeneration, operation }]);
+    }
     store.patch(key, { action: name, operation, ...(chain ? { chain } : {}), ...(occurrence ? { occurrence } : {}) });
     const release = () => {
+      if (name === 'validationIssueLinkOccurrence') {
+        setOccurrenceDeliveries(previous => previous.filter(entry => entry.operation !== operation));
+      }
       if (inFlight.current.get(actionKey)?.operation !== operation) return;
       inFlight.current.delete(actionKey);
       if (isLink) setLinkGeneration(null);
     };
     void start().then(next => {
       release();
-      if (!owner.isCurrent()) return;
-      if (next.outcome === 'forbidden') { owner.refuse(next); return; }
+      if (!owner.isCurrent()) {
+        // Keep delivery of an already-sent occurrence separate from permission to dispatch the evidence step.
+        if (
+          name === 'validationIssueLinkOccurrence'
+          && next.outcome === 'ok'
+          && chain
+          && readableRef.current.mounted
+          && readableRef.current.identity === startedIdentity
+          && readableRef.current.issueAdmission !== 'lost'
+        ) {
+          const linked: LinkDone = { issueId: chain.issueId, added: next.data?.added !== false, count: null };
+          const reason: EvidenceDiscardReason | null = chain.refs
+            ? (readableRef.current.roundClosed ? 'round-closed' : 'permission')
+            : null;
+          recordDiscarded(key, linked, reason);
+        }
+        return;
+      }
+      if (next.outcome === 'forbidden') {
+        if (name === 'validationIssueLinkEvidence' && occurrence) {
+          recordDiscarded(key.slice(0, -':evidence'.length), occurrence, 'permission');
+        }
+        owner.refuse(next);
+        return;
+      }
       store.patch(key, next.outcome === 'ok' ? { draft: {}, result: next } : { result: next });
       if (next.outcome !== 'ok') return;
       if (name === 'validationIssueLinkEvidence') {
@@ -115,11 +201,20 @@ export function useDiscussionController(api: LifecycleApi, round: RoundDetail, i
         if (occurrence) store.patch(parentKey, { linked: { ...occurrence, count: Number(next.data?.count ?? 0) } });
       }
       if (name !== 'validationIssueLinkOccurrence' || !chain) return;
-      const linked = { issueId: chain.issueId, added: next.data?.added !== false, count: null };
+      const linked: LinkDone = { issueId: chain.issueId, added: next.data?.added !== false, count: null };
       const occurrenceId = next.data?.id;
       if (!chain.refs || typeof occurrenceId !== 'string') { store.patch(key, { linked }); return; }
       const nextAction = evidence.current;
-      if (nextAction.owner.generation !== owner.generation || !nextAction.action) return;
+      const step = nextAction.owner.nextStep();
+      if (step === 'discard' || nextAction.owner.generation !== startedGeneration) {
+        recordDiscarded(key, linked, readableRef.current.roundClosed ? 'round-closed' : 'permission');
+        return;
+      }
+      if (step === 'wait' || !nextAction.action) {
+        store.patch(key, { linked });
+        setPendingEvidence({ token: Symbol('linkEvidence'), identity: startedIdentity, generation: startedGeneration, key, occurrenceId, refs: chain.refs, occurrence: linked });
+        return;
+      }
       const send = nextAction.action.run;
       launch(`${key}:evidence`, 'validationIssueLinkEvidence', nextAction, () => send({ occurrenceId, refs: chain.refs }), undefined, linked);
     }, (cause: unknown) => {
@@ -131,6 +226,53 @@ export function useDiscussionController(api: LifecycleApi, round: RoundDetail, i
     return operation;
   }
 
+  const pendingHandlers = useRef({ launch, recordDiscarded });
+  useLayoutEffect(() => { pendingHandlers.current = { launch, recordDiscarded }; });
+  const dispatchedEvidence = useRef<symbol | null>(null);
+  useEffect(() => {
+    if (!pendingEvidence) return;
+    if (issueAdmission === 'lost' || pendingEvidence.identity !== identity) {
+      setPendingEvidence(null);
+      return;
+    }
+    if (linking.decision === 'discard' || pendingEvidence.generation !== linking.generation) {
+      if (dispatchedEvidence.current === pendingEvidence.token) return;
+      dispatchedEvidence.current = pendingEvidence.token;
+      setPendingEvidence(null);
+      pendingHandlers.current.recordDiscarded(
+        pendingEvidence.key,
+        pendingEvidence.occurrence,
+        readableRef.current.roundClosed ? 'round-closed' : 'permission',
+      );
+      return;
+    }
+    if (linking.decision === 'send' && evidenceAction.action) {
+      if (dispatchedEvidence.current === pendingEvidence.token) return;
+      dispatchedEvidence.current = pendingEvidence.token;
+      setPendingEvidence(null);
+      const nextAction = evidence.current;
+      const send = nextAction.action?.run;
+      if (!send) return;
+      pendingHandlers.current.launch(
+        `${pendingEvidence.key}:evidence`,
+        'validationIssueLinkEvidence',
+        nextAction,
+        () => send({ occurrenceId: pendingEvidence.occurrenceId, refs: pendingEvidence.refs }),
+        undefined,
+        pendingEvidence.occurrence,
+      );
+    }
+  }, [pendingEvidence, issueAdmission, identity, linking.decision, linking.generation, evidenceAction.action]);
+
+  const occurrenceGens = new Set<number>();
+  if (linking.active) occurrenceGens.add(linking.generation);
+  if (issueAdmission !== 'lost') {
+    for (const delivery of currentDeliveries) {
+      if (delivery.identity === identity) occurrenceGens.add(delivery.generation);
+    }
+  }
+  const mountedOccurrenceGens = [...occurrenceGens].sort((a, b) => a - b);
+
   function submit(key: string, name: DiscussionAction, input: Params, chain?: LinkChain) {
     const binding = actions[name];
     if (!binding.action || !binding.owner.canSubmit) return;
@@ -141,12 +283,21 @@ export function useDiscussionController(api: LifecycleApi, round: RoundDetail, i
     actionSlot: <>
       {comment.active && <WriteActionSlot key={`comment:${comment.generation}`} api={api} name="roundDiscussionComment" onAction={commentAction.onAction} />}
       {register.active && <WriteActionSlot key={`register:${register.generation}`} api={api} name="validationIssueRegister" onAction={registerAction.onAction} />}
-      {linking.active && <WriteActionSlot key={`occurrence:${linking.generation}`} api={api} name="validationIssueLinkOccurrence" onAction={occurrenceAction.onAction} />}
+      {mountedOccurrenceGens.map(gen => (
+        <WriteActionSlot
+          key={`occurrence:${gen}`}
+          api={api}
+          name="validationIssueLinkOccurrence"
+          onAction={linking.active && gen === linking.generation ? occurrenceAction.onAction : noopAction}
+        />
+      ))}
       {linking.active && <WriteActionSlot key={`evidence:${linking.generation}`} api={api} name="validationIssueLinkEvidence" onAction={evidenceAction.onAction} />}
     </>,
     firstPage, commentAdmission, commentRefusal: comment.refusal, registerRefusal: register.refusal, linkRefusal: linking.refusal,
     awaitingCommentProof: comment.awaitingProof, awaitingRegisterProof: register.awaitingProof, awaitingLinkProof: linking.awaitingProof,
     canRegister: register.canSubmit, canLink: linking.canSubmit,
+    canRetry: (key: string) => ownerFor(key).canSubmit,
+    discardedLink: (key: string): DiscardedLink | null => (Object.hasOwn(currentDiscarded.byKey, key) ? currentDiscarded.byKey[key] ?? null : null),
     slot,
     edit(key: string, field: string, value: string) {
       storeFor(key).edit(key, field, value);
@@ -162,6 +313,7 @@ export function useDiscussionController(api: LifecycleApi, round: RoundDetail, i
     unlock: (key: string) => storeFor(key).patch(key, { result: null }),
     link(key: string, input: { issueId: string; roundId: string; attemptId: string; ruleResultId: string }, refs: EvidencePointer[] | null) {
       if (submit(key, 'validationIssueLinkOccurrence', input, { issueId: input.issueId, refs })) {
+        clearDiscarded(key);
         linkSlots.patch(key, { linked: null });
         linkSlots.patch(`${key}:evidence`, { result: null });
       }
@@ -206,7 +358,8 @@ function WriteFeedback({ controller, slotKey, onRetry }: { controller: Discussio
   const { result } = controller.slot(slotKey);
   if (!result || result.outcome === 'ok') return null;
   const busy = controller.busy(slotKey);
-  return <div className="grid gap-2"><WriteError result={result} retryDisabled={busy} onRetry={onRetry ?? (() => controller.retry(slotKey))} />{result.outcome === 'error' && result.retry ? <Button type="button" variant="ghost" size="toolbar" className="justify-self-start" disabled={busy} onClick={() => controller.unlock(slotKey)}>{tx(discussionText.editAndResend)}</Button> : null}</div>;
+  const retryDisabled = busy || !controller.canRetry(slotKey);
+  return <div className="grid gap-2"><WriteError result={result} retryDisabled={retryDisabled} onRetry={onRetry ?? (() => controller.retry(slotKey))} />{result.outcome === 'error' && result.retry ? <Button type="button" variant="ghost" size="toolbar" className="justify-self-start" disabled={busy} onClick={() => controller.unlock(slotKey)}>{tx(discussionText.editAndResend)}</Button> : null}</div>;
 }
 
 export function CommentComposer({ controller, slotKey, input, label, disabled = false }: { controller: DiscussionController; slotKey: string; input: Params; label: string; disabled?: boolean }) {
@@ -357,6 +510,24 @@ export function IssueRegister({ ui, round, controller, returnFocusRef, onClose, 
   return ui.drawer({ title: tx(roundText.registerItem), subtitle: tx(projectText.roundSeq(round.seq)), body, requestClose: onClose, returnFocusRef });
 }
 
+/** Read-only status shown when a saved occurrence's pending evidence step was discarded after link access ended. */
+export function DiscardedIssueLink({ ruleId, controller, onOpenIssue }: { ruleId: string; controller: DiscussionController; onOpenIssue(issueId: string): void }) {
+  const { tx } = useHostText();
+  const discarded = controller.discardedLink(`link:${ruleId}`);
+  if (!discarded) return null;
+  const { linked, reason } = discarded;
+  return <Section title={tx(discussionText.linkSectionTitle)}>
+    {reason && <p role="alert" className="text-sm text-text-danger-label">{tx(discardReasonText(reason))}</p>}
+    <div role="status" className="flex flex-wrap items-center gap-2 text-xs">
+      <span>
+        {tx(linked.added ? discussionText.linkedAdded : discussionText.linkedExisting)}
+        {reason ? tx(discussionText.linkedEvidenceSkipped) : ''}
+      </span>
+      <Button type="button" variant="link" size="toolbar" onClick={() => onOpenIssue(linked.issueId)}>{tx(discussionText.openItem)}</Button>
+    </div>
+  </Section>;
+}
+
 /**
  * Links the selected rule result (and, by choice, its evidence locations) to an existing issue: references only, no text
  * copy. Candidates are every readable issue of the development project, paged by cursor, so an issue first registered in
@@ -367,16 +538,21 @@ export function IssueLink({ api, round, attemptId, rule, controller, onOpenIssue
   const ime = useImeEnterGuard();
   const key = `link:${rule.id}`;
   const evidenceKey = `${key}:evidence`;
-  const { draft, result, linked } = controller.slot(key);
+  const { draft, result, linked: slotLinked } = controller.slot(key);
+  const evidenceResult = controller.slot(evidenceKey).result;
+  const discarded = !slotLinked && !result && !evidenceResult ? controller.discardedLink(key) : null;
+  const linked = slotLinked ?? discarded?.linked ?? null;
   const pending = controller.linkPending;
-  const locked = lockedBy(result, pending) || lockedBy(controller.slot(evidenceKey).result, false);
+  const locked = lockedBy(result, pending) || lockedBy(evidenceResult, false);
   const refs = rule.evidence.slice(0, ISSUE_LIMITS.evidencePerOccurrence).map(({ fileRef, line, fileSha256 }) => ({ fileRef, line, fileSha256 }));
   const withEvidence = draft.evidence !== 'false' && refs.length > 0;
   const issueId = draft.issueId ?? '';
   const link = () => { if (!locked && controller.canLink && issueId) void controller.link(key, { issueId, roundId: round.id, attemptId, ruleResultId: rule.id }, withEvidence ? refs : null); };
   // The candidate list stays outside the form: its «더 보기» and retry buttons must never submit a link.
   if (controller.awaitingLinkProof) return <WriteError result={controller.linkRefusal} />;
-  return <Section title={tx(discussionText.linkSectionTitle)}><WriteError result={controller.linkRefusal} /><CursorFeed<ValidationIssueRow> api={api} name="validationIssues" params={{ projectId: round.projectId }} label={tx(discussionText.linkListLabel)} empty={tx(discussionText.noLinkCandidates)} render={row => <Button type="button" variant={row.id === issueId ? 'secondary' : 'ghost'} size="toolbar" className="h-auto max-w-full justify-start whitespace-normal text-left" aria-pressed={row.id === issueId} disabled={locked} onClick={() => controller.edit(key, 'issueId', row.id)}><span className="grid gap-0.5"><span className="text-sm">{row.title}</span><span className="text-xs text-text-secondary">{tx(discussionText.candidateMeta(row.firstRoundId === round.id, row.occurrenceCount, row.roundCount))}</span></span></Button>} />
+  return <Section title={tx(discussionText.linkSectionTitle)}>
+    {controller.linkRefusal ? <WriteError result={controller.linkRefusal} /> : discarded?.reason ? <p role="alert" className="text-sm text-text-danger-label">{tx(discardReasonText(discarded.reason))}</p> : null}
+    <CursorFeed<ValidationIssueRow> api={api} name="validationIssues" params={{ projectId: round.projectId }} label={tx(discussionText.linkListLabel)} empty={tx(discussionText.noLinkCandidates)} render={row => <Button type="button" variant={row.id === issueId ? 'secondary' : 'ghost'} size="toolbar" className="h-auto max-w-full justify-start whitespace-normal text-left" aria-pressed={row.id === issueId} disabled={locked} onClick={() => controller.edit(key, 'issueId', row.id)}><span className="grid gap-0.5"><span className="text-sm">{row.title}</span><span className="text-xs text-text-secondary">{tx(discussionText.candidateMeta(row.firstRoundId === round.id, row.occurrenceCount, row.roundCount))}</span></span></Button>} />
     <form onKeyDown={ime.onKeyDown} onCompositionStart={ime.onCompositionStart} onCompositionEnd={ime.onCompositionEnd} className="grid gap-3" onSubmit={e => { e.preventDefault(); link(); }}>
     <div className="flex flex-wrap items-center gap-2">
       {refs.length ? <label htmlFor={`link-evidence-${rule.id}`} className="flex items-center gap-2 text-xs"><Checkbox id={`link-evidence-${rule.id}`} checked={withEvidence} disabled={locked} onCheckedChange={value => controller.edit(key, 'evidence', String(value === true))} />{tx(discussionText.linkWithEvidence(refs.length))}</label> : <p className="text-xs text-text-secondary">{tx(discussionText.linkWithoutEvidence)}</p>}
@@ -384,6 +560,6 @@ export function IssueLink({ api, round, attemptId, rule, controller, onOpenIssue
     </div>
     <WriteFeedback controller={controller} slotKey={key} />
     <WriteFeedback controller={controller} slotKey={evidenceKey} />
-    {linked ? <div role="status" className="flex flex-wrap items-center gap-2 text-xs"><span>{tx(linked.added ? discussionText.linkedAdded : discussionText.linkedExisting)}{linked.count !== null ? tx(discussionText.linkedEvidenceCount(linked.count)) : ''}</span><Button type="button" variant="link" size="toolbar" onClick={() => onOpenIssue(linked.issueId)}>{tx(discussionText.openItem)}</Button></div> : null}
+    {linked ? <div role="status" className="flex flex-wrap items-center gap-2 text-xs"><span>{tx(linked.added ? discussionText.linkedAdded : discussionText.linkedExisting)}{linked.count !== null ? tx(discussionText.linkedEvidenceCount(linked.count)) : discarded?.reason ? tx(discussionText.linkedEvidenceSkipped) : ''}</span><Button type="button" variant="link" size="toolbar" onClick={() => onOpenIssue(linked.issueId)}>{tx(discussionText.openItem)}</Button></div> : null}
   </form></Section>;
 }

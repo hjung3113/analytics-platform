@@ -10,7 +10,7 @@ import { formText, projectText, sharedText } from './messages';
 import { CopyEvidenceButton } from './CopyEvidenceButton';
 import { gateText } from './Gate.messages';
 import { roundText } from './Round.messages';
-import { readAdmission, type Admission } from './readAdmission';
+import { combineAdmissions, readAdmission, type Admission } from './readAdmission';
 import { useWriteAction, WriteActionSlot } from './WriteActionSlot';
 import { useWriteAdmission } from './useWriteAdmission';
 import { useHostText, type HostText } from '../../lib/host/host-text';
@@ -54,8 +54,7 @@ export function gateAdmission({ canGate, roundId, projectId, round, project, req
   const projectAdmission = readAdmission(project, data => data.id === projectId);
   const roundAdmission = readAdmission(round, data => data.id === roundId && data.projectId === projectId &&
     !gatePermissionWithdrawn(data.gateAvailability?.reasons) && (!requireOpenRound || data.status === 'open'));
-  if (projectAdmission === 'lost' || roundAdmission === 'lost') return 'lost';
-  return projectAdmission === 'held' && roundAdmission === 'held' ? 'held' : 'proving';
+  return combineAdmissions(projectAdmission, roundAdmission);
 }
 
 function useGateController(action: Action | null, actorId: string, generation: number, canSubmit: boolean, owner?: ReturnType<typeof useWriteAdmission>) {

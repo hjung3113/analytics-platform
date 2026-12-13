@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { runAsToken } from '../../../lib/auth-context.js';
 import { applyAdminModuleBypass, createCheckService, resolveCapabilityScope, tokenDenial } from '../check-service.js';
 
-const actor = { actor_id: '00000000-0000-4000-8000-000000000001', workspace_id: '00000000-0000-4000-8000-000000000002', role_level: 'admin' };
+const actor = { actor_id: '00000000-0000-4000-8000-000000000001', workspace_id: '00000000-0000-4000-8000-000000000002', role_level: 'admin' as const };
 const scope = { workspace_id: actor.workspace_id };
 const noDb = new Proxy({}, { get() { throw new Error('DB must not be read before a token denial'); } }) as never;
 

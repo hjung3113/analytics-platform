@@ -1,3 +1,5 @@
+import type { ActorType } from '@ap/feature-shared/enums';
+import type { EntityLinkStatus } from '@ap/feature-shared/enums';
 import type { VocClusterStatus } from '@ap/feature-shared';
 import type { ReporterFacingStatus, VOC_CLUSTER_CONFIDENCES, VocSeverity } from '@ap/feature-shared/enums';
 import { sql } from 'drizzle-orm';
@@ -269,7 +271,7 @@ export async function listCreatedFindingsForClusters(
       AND l.source_id = ANY(${sqlUuidArray(input.clusterIds)})
       AND l.target_type = 'finding'
       AND l.relation_type IN ('created_finding', 'evidence_of')
-      AND l.status = 'active'
+      AND l.status = ${stateLiteral<EntityLinkStatus>('active')}
       AND ${findingScopePredicate}
     ORDER BY l.created_at DESC, l.id DESC
   `);
@@ -339,7 +341,7 @@ export async function isAssignableClusterOwner(
       FROM core.actors
       WHERE id = ${input.actorId}
         AND workspace_id = ${input.workspaceId}
-        AND actor_type = 'internal_member'
+        AND actor_type = ${stateLiteral<ActorType>('internal_member')}
     ) AS exists
   `);
   return result.rows[0]?.exists === true;

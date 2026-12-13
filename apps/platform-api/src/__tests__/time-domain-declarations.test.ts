@@ -70,7 +70,7 @@ async function boot(over: Record<string, unknown>) {
   return { setup, registry, handled };
 }
 
-const actor = { actor_id: 'syn-actor', workspace_id: 'syn-ws', role_level: 'admin' };
+const actor = { actor_id: 'syn-actor', workspace_id: 'syn-ws', role_level: 'admin' as const };
 async function query(registry: Awaited<ReturnType<typeof boot>>['registry'], scopeId: string, from: string, to: string) {
   const shape = judgeQueryShape({ endpoint: 'syn.rows', context: { scopeId, from, to }, params: { q: 'x' } }, registry);
   if (!shape.ok) throw new Error(shape.message);

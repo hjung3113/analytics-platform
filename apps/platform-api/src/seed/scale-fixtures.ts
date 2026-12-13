@@ -3,6 +3,7 @@
 // partial cohort when its marker is absent. No audit, Survey or test-support writes.
 // Set-based inserts allocate display IDs in SQL only for missing rows; ~10k domain
 // rows plus links should fit the 90s target (timing requires the conductor's DB run).
+import type { ActorType, EntityLinkVisibility, RoleLevel } from '@ap/feature-shared/enums';
 import { createHash } from 'node:crypto';
 import { sql } from 'drizzle-orm';
 import type { DbHandle } from '../db/client.js';
@@ -142,8 +143,8 @@ export async function seedPreviewScale(handle: DbHandle, workspaceId: string): P
       external_id: `fops-preview-scale-reporter-${i}`,
       email: `preview-${i}@platform.local`,
       display_name: `미리보기 제보자 ${i + 1}`,
-      role_level: 'user',
-      actor_type: 'internal_member',
+      role_level: 'user' satisfies RoleLevel,
+      actor_type: 'internal_member' satisfies ActorType,
       created_at: new Date(now - (i + 1) * 30 * 86400_000).toISOString(),
       updated_at: new Date(now - (i + 1) * 30 * 86400_000).toISOString(),
     }));
@@ -386,7 +387,7 @@ export async function seedPreviewScale(handle: DbHandle, workspaceId: string): P
         managed_system_id: target.primary_managed_system_id,
         created_by: admin,
         visibility:
-          targetType === 'task' && sourceType === 'voc' ? 'summary_visible' : 'internal_only',
+          (targetType === 'task' && sourceType === 'voc' ? 'summary_visible' : 'internal_only') satisfies EntityLinkVisibility,
         created_at: created,
         updated_at: created,
       });
@@ -437,8 +438,8 @@ export async function seedPreviewScale(handle: DbHandle, workspaceId: string): P
         external_id: 'fops-preview-scale-complete',
         email: 'preview-scale-complete@platform.local',
         display_name: 'Preview scale completion marker',
-        role_level: 'user',
-        actor_type: 'system',
+        role_level: 'user' satisfies RoleLevel,
+        actor_type: 'system' satisfies ActorType,
         created_at: new Date(now).toISOString(),
         updated_at: new Date(now).toISOString(),
       },

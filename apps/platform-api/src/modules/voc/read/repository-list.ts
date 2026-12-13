@@ -1,5 +1,5 @@
 // VOC list predicate, list/count queries, and out-of-scope summary.
-import { type ReporterFacingStatus, VOC_SEVERITIES, type VocSeverity, type VocTriageState } from '@ap/feature-shared/enums';
+import { type EntityLinkStatus, type ReporterFacingStatus, VOC_SEVERITIES, type VocSeverity, type VocTriageState } from '@ap/feature-shared/enums';
 import { sql } from 'drizzle-orm';
 import { escapeLikePattern } from '../../../lib/sql-like.js';
 
@@ -125,7 +125,7 @@ export function buildVocListPredicate(args: VocListPredicateArgs): ReturnType<ty
   else if (tab === 'no-task') {
     wheres.push(sql`NOT EXISTS (
       SELECT 1 FROM ${entityLinksApp} el
-      WHERE el.workspace_id = ${workspaceId} AND el.status = 'active'
+      WHERE el.workspace_id = ${workspaceId} AND el.status = ${stateLiteral<EntityLinkStatus>('active')}
         AND el.source_type = 'voc' AND el.source_id = ${vocs.id}
         AND el.target_type = 'task'
     )`);
@@ -192,7 +192,7 @@ export async function countGroupedVocsForRead(
   const hasTaskLink = sql`EXISTS (
     SELECT 1 FROM ${entityLinksApp}
     WHERE ${entityLinksApp.workspaceId} = ${vocs.workspaceId}
-      AND ${entityLinksApp.status} = 'active'
+      AND ${entityLinksApp.status} = ${stateLiteral<EntityLinkStatus>('active')}
       AND ${entityLinksApp.sourceType} = 'voc'
       AND ${entityLinksApp.sourceId} = ${vocs.id}
       AND ${entityLinksApp.targetType} = 'task'

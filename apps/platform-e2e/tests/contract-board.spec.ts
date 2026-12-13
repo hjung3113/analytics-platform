@@ -3,7 +3,7 @@ import { browserPreferenceKey } from './support';
 import { type Locator, type Page } from '@playwright/test';
 import { expect, test } from './origin-guard';
 import { PERIOD, PRODUCTIVITY, openSwitcher, chooseSystem, headerMore, periodPreset, startWithQueryBarOpen } from './contract-helpers';
-import { chooseWorkspacePreset, evidence, expandPageHead, expectWorkspacePreset, pageConditions, pinQueryEditor, resetWorkspaceLayout, workspaceHeight, workspaceLayout, mainHeading, nextFrames, query, settleOn, setScenario, signInAs } from './support';
+import { chooseWorkspacePreset, evidence, expandPageHead, expectWorkspacePreset, pageConditions, pinQueryEditor, resetWorkspaceLayout, workspaceHeight, workspaceLayout, mainHeading, nextFrames, query, settleOn, settledBox, setScenario, signInAs } from './support';
 
 /**
  * Platform contract checks (#44). Each `describe` is one contract area of docs/06; each test is one reported check.
@@ -125,7 +125,7 @@ test.describe('분석 보드 계약 (16 §4–§7, ADR-0049·0051)', () => {
         await page.setViewportSize({ width, height: 900 });
         const grid = page.locator('[data-board-grid]');
         await expect(grid).toHaveAttribute('data-columns', populated && width === 1120 ? '1' : '2');
-        if (populated) expect((await page.getByRole('complementary', { name: '상세 패널' }).boundingBox())!.width).toBe(440);
+        if (populated) expect((await settledBox(page.getByRole('complementary', { name: '상세 패널' })))!.width).toBe(440);
         const geometry = await boardGeometry(page); coordinates.push({ width, geometry });
         for (const pane of geometry.panes) { expect(pane.body.height).toBeGreaterThanOrEqual(120); expect(pane.head.height).toBe(40); }
         if (!populated || width !== 1120) for (const pane of geometry.panes) {

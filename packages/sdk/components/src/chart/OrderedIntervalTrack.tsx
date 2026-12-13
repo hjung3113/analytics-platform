@@ -618,7 +618,7 @@ function OrderedIntervalTrackSource(props: OrderedIntervalTrackProps) {
           </>
         )}
       </output>
-      {kind !== 'forbidden' && <ChartTrustFooter trust={props.trust} />}
+      {kind !== 'forbidden' && <ChartTrustFooter trust={props.trust} assessments={props.assessments} />}
       {!restricted && hover && (
         <BodyTooltipPortal
           domRef={tooltip}

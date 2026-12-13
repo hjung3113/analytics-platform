@@ -224,7 +224,7 @@ export async function rowMapsByColumn(page: Page): Promise<Record<string, string
 
 /** Status line of the platform table ("N건 · p/P 페이지"), after the query settled. */
 export const tableStatusLine = (page: Page) =>
-  page.locator('[aria-live="polite"]').filter({ hasText: '페이지' });
+  page.locator('[data-table-status-line]').filter({ hasText: '페이지' });
 
 /** 방문(visit) count of one row in the 메뉴 활용률 table, read by row id after the summary settled. */
 export async function usageVisits(page: Page, rowId: string): Promise<number> {
@@ -260,6 +260,33 @@ export async function fitWorkspace(page: Page) {
 /** Waits for two animation frames, so a layout or a React commit that the last input caused has been drawn. A frame wait is not a sleep: it ends when the browser has painted. */
 export async function nextFrames(page: Page) {
   await page.evaluate(() => new Promise(done => { requestAnimationFrame(() => { requestAnimationFrame(done); }); }));
+}
+
+/** Waits for finite motion affecting this element or its subtree before a geometry read. */
+export async function waitForFiniteAnimations(locator: Locator): Promise<void> {
+  await locator.evaluate(async element => {
+    const isRunning = (animation: Animation) =>
+      animation.playState === 'running' && animation.playbackRate !== 0
+      && Number.isFinite(animation.effect?.getComputedTiming().endTime);
+
+    const hasRunningAnimation = () => {
+      if (element.getAnimations({ subtree: true }).some(isRunning)) return true;
+      for (let ancestor = element.parentElement; ancestor; ancestor = ancestor.parentElement) {
+        if (ancestor.getAnimations().some(isRunning)) return true;
+      }
+      return false;
+    };
+
+    // Recheck on each frame so a canceled or paused animation can stop blocking the read.
+    while (element.isConnected && hasRunningAnimation()) {
+      await new Promise<void>(resolve => { requestAnimationFrame(() => resolve()); });
+    }
+  });
+}
+
+export async function settledBox(locator: Locator) {
+  await waitForFiniteAnimations(locator);
+  return locator.boundingBox();
 }
 
 /** Waits until `read()` returns the same value on two consecutive polls (a layout, a count or a stored value that has stopped moving). */

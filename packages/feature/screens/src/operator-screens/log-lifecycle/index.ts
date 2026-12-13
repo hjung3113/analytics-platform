@@ -22,4 +22,5 @@ export { sameVfBinding, vfConflictCode, vfReasonTooLong, vfReasonValidationError
 export { PROJECT_MATERIALS_PER_ATTACH, PROJECT_MATERIAL_UPLOAD_PROFILE, parseResultRecipient, projectMaterialDeleteReason, reasonNamesFile, type ProjectMaterial, type ProjectMaterials } from '@ap/feature-shared';
 export { EvidenceExcerptDrawer, EvidenceExcerptText } from '../../features/log-lifecycle/EvidenceExcerptDrawer';
 export { ProjectRegistrationFields } from '../../features/log-lifecycle/ProjectRegistrationFields';
+export { combineAdmissions, nextStepDecision, readAdmission, type Admission, type NextStepDecision } from '../../features/log-lifecycle/readAdmission';
 export type { ProjectOwnerInput, ProjectRegistrationInput } from '../../features/log-lifecycle/contracts';

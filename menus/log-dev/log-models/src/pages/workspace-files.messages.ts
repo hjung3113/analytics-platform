@@ -38,6 +38,9 @@ export const workspaceFilesText = {
   reason: { ko: '사유', en: 'Reason' },
   remove: { ko: '삭제', en: 'Delete' },
   materialDelete: { ko: '삭제 사유를 입력하세요.', en: 'Enter the reason for deleting the file.' },
+  materialStored: { ko: '파일은 저장되었습니다.', en: 'Uploaded files were stored.' },
+  materialAttachSkippedPermission: { ko: '권한이 없어 개발 건 자료 연결을 건너뛰었습니다.', en: 'Skipped attaching files to the project because you do not have permission.' },
+  materialAttachSkippedAccess: { ko: '개발 건에 접근할 수 없어 자료 연결을 건너뛰었습니다.', en: 'Skipped attaching files to the project because the project is no longer accessible.' },
 } as const;
 
 export type AttachmentKind = 'documents' | 'logs';

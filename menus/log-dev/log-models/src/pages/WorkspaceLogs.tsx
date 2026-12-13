@@ -3,7 +3,7 @@ import { compareNaturalText, formatNumber, isUuid, ROUND_LOG_MAX_FILES, validRou
 import { EvidenceExcerptDrawer, EvidenceExcerptText, isClosedProjectStage, ReadView, STATE_TEXT, type Presentation } from '@ap/feature-screens/operator-screens/log-lifecycle';
 import { useI18n, useMenuAction, useMenuFetch, usePlatform } from '@ap/kernel';
 import { Button, ShortHash, StatusBadge } from '@ap/ui';
-import { Fragment, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { Fragment, useCallback, useLayoutEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { actionNamed, roundLogInspectEndpoint, ROUND_MANAGE } from '../endpoints';
 import { lifecycleApi } from './lifecycleApi';
 import { WorkspaceUpload } from './WorkspaceUpload';
@@ -19,7 +19,28 @@ const fileTone = { pending: 'neutral', pass: 'success', fail: 'danger', unconfir
 export function WorkspaceLogTable({ ui, round, suspended = false }: { ui: Presentation; round: Round; suspended?: boolean }) {
   const { lang, tx } = useI18n();
   const [reference, setReference] = useState<string | null>(null);
+  const referenceRef = useRef<string | null>(null);
   const opener = useRef<HTMLElement>(null);
+  useLayoutEffect(() => { referenceRef.current = reference; }, [reference]);
+  const openRow = useCallback((fileRef: string, button: HTMLElement) => {
+    opener.current = button;
+    referenceRef.current = fileRef;
+    setReference(fileRef);
+  }, []);
+  // Keep column cell identity stable across drawer open/close so PlatformDataTable does not detach the opener button.
+  const columns = useMemo(() => [
+    { id: 'file', header: text.file[lang], sortable: false as const, cell: (row: FileRow & { id: string }) => {
+      const line = row.firstFailure?.line;
+      return line && validRoundLogPreviewParams({ roundId: round.id, fileRef: row.fileRef, line, limit: EVIDENCE_LINES })
+        ? <Button variant="link" size="toolbar" className="h-auto whitespace-normal text-left"
+            ref={node => { if (node && referenceRef.current === row.fileRef) opener.current = node; }}
+            onClick={event => openRow(row.fileRef, event.currentTarget)}>{row.entryName}</Button>
+        : row.entryName;
+    } },
+    { id: 'hash', header: text.hash[lang], sortable: false as const, cell: (row: FileRow & { id: string }) => <ShortHash value={row.contentSha256} lang={lang} /> },
+    { id: 'lines', header: text.lines[lang], sortable: false as const, align: 'right' as const, cell: (row: FileRow & { id: string }) => formatNumber(row.lineCount, lang) },
+    { id: 'result', header: text.result[lang], sortable: false as const, cell: (row: FileRow & { id: string }) => <StatusBadge tone={fileTone[row.result]}>{STATE_TEXT[row.result][lang]}</StatusBadge> },
+  ], [lang, round.id, openRow]);
   if (suspended) return null;
   const rows = round.roundLogFiles.rows.filter(row => !row.deleted)
     .sort((left, right) => compareNaturalText(left.entryName, right.entryName))
@@ -29,17 +50,7 @@ export function WorkspaceLogTable({ ui, round, suspended = false }: { ui: Presen
   return <>
     {ui.table({
       title: tx(text.logs), preferenceKey: 'log-workspace-files', filterKey: round.id, rows,
-      columns: [
-        { id: 'file', header: tx(text.file), sortable: false, cell: row => {
-          const line = row.firstFailure?.line;
-          return line && validRoundLogPreviewParams({ roundId: round.id, fileRef: row.fileRef, line, limit: EVIDENCE_LINES })
-            ? <Button variant="link" size="toolbar" className="h-auto whitespace-normal text-left" onClick={event => { opener.current = event.currentTarget; setReference(row.fileRef); }}>{row.entryName}</Button>
-            : row.entryName;
-        } },
-        { id: 'hash', header: tx(text.hash), sortable: false, cell: row => <ShortHash value={row.contentSha256} lang={lang} /> },
-        { id: 'lines', header: tx(text.lines), sortable: false, align: 'right', cell: row => formatNumber(row.lineCount, lang) },
-        { id: 'result', header: tx(text.result), sortable: false, cell: row => <StatusBadge tone={fileTone[row.result]}>{tx(STATE_TEXT[row.result])}</StatusBadge> },
-      ],
+      columns,
     })}
     {selected?.firstFailure && <EntryExcerpt key={selected.fileRef} ui={ui} roundId={round.id} file={selected}
       line={selected.firstFailure.line} opener={opener} onClose={() => setReference(null)} />}

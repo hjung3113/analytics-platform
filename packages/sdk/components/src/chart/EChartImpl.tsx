@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import * as echarts from 'echarts/core';
 import { BarChart, BoxplotChart, CustomChart, LineChart, PieChart, ScatterChart } from 'echarts/charts';
 import { BrushComponent, DataZoomComponent, GraphicComponent, GridComponent, MarkAreaComponent, MarkLineComponent, ToolboxComponent, TooltipComponent } from 'echarts/components';
@@ -7,10 +7,13 @@ import { CanvasRenderer } from 'echarts/renderers';
 import type { ECharts, EChartsCoreOption } from 'echarts/core';
 import { cn, subscribeMotion } from '@ap/ui';
 import { useThemeRevision } from '@ap/ui/theme';
+import { WorkspacePanelVisibleContext } from '../workspace/panelContext';
 import { isOptionObject, sameDrawing } from './chartDrawing';
 import { baseTextStyle, type BrushCursor, type EChartInternalProps } from './EChart';
 import { ChartUnavailable, reportChartUnavailable } from './ChartUnavailable';
 import { CHART_HEIGHTS, CHART_THEME_AXIS_KEYS, chartAxisTextStyle, chartEChartsTheme, chartMarkFontSize } from './chartMarks';
+import { heatmapSymbolSize } from './analysisChartGeometry';
+import { HeatmapGridContext, heatmapGridByDom } from './heatmapGridContext';
 import { useChartFontGeneration } from './chartTextMeasure';
 import { gatePaint, refreshReducedPaint } from './chartMotion';
 
@@ -47,6 +50,30 @@ echarts.registerProcessor(echarts.PRIORITY.PROCESSOR.FILTER - 1, {
     pending.restored = true;
   },
 });
+
+// Size AnalysisChart heatmap cells from the laid-out grid inside the same setOption/resize pass.
+// Guarded with `in` so Vitest partial module mocks without `registerVisual` do not throw on property access.
+if ('registerVisual' in echarts && typeof echarts.registerVisual === 'function' && echarts.PRIORITY?.VISUAL?.CHART_ITEM !== undefined) {
+  echarts.registerVisual(echarts.PRIORITY.VISUAL.CHART_ITEM + 1, (ecModel, api) => {
+    const dom = api.getDom();
+    const heatmap = dom ? heatmapGridByDom.get(dom) : undefined;
+    if (!heatmap) return;
+    const grid = ecModel.getComponent('grid') as {
+      coordinateSystem?: { getRect: () => { width: number; height: number } };
+    } | undefined;
+    const rect = grid?.coordinateSystem?.getRect();
+    // A grid with no room still counts as sized here: `heatmapSymbolSize` gives 0, and the outlines keep reading the live cell.
+    if (!rect) return;
+    const size = heatmapSymbolSize(rect.width, rect.height, heatmap.xCount, heatmap.yCount);
+    const series = ecModel.getSeriesByIndex(0);
+    if (!series || series.subType !== 'scatter') return;
+    const data = series.getData();
+    data.setVisual('symbolSize', size);
+    data.each(index => data.setItemVisual(index, 'symbolSize', size));
+    (series.option as { symbolSize?: [number, number] }).symbolSize = size;
+    heatmap.measured = true;
+  });
+}
 
 type AxisKey = 'xAxis' | 'yAxis';
 const AXIS_KEYS: readonly AxisKey[] = ['xAxis', 'yAxis'];
@@ -112,13 +139,22 @@ type ChartModel = {
   eachComponent?: (key: 'dataZoom', visit: (model: LiveDataZoom) => void) => void;
   getTheme?: () => { option: Record<string, unknown> };
 };
-type ModelAccess = { getModel?: () => ChartModel | null };
+type ModelAccess = {
+  getModel?: () => ChartModel | null;
+  _theme?: Record<string, unknown>;
+  __pendingUpdate?: object | null;
+};
 
-/** Writes the current axis text into the live instance theme (`init` keeps a copy, shared by every model the engine builds later),
- * so an axis a later resize or notMerge draw creates takes the current tokens. An engine without a model (before its first draw) or
- * a test double whose model has no theme has nothing to refresh. */
+function hasPendingOption(instance: ECharts): boolean {
+  // In ECharts 6.1, zrender.flush() alone paints the current scene and leaves a lazy option for the next animation frame.
+  return !!(instance as unknown as ModelAccess).__pendingUpdate;
+}
+
+/** ECharts 6.1 keeps the initial theme on the instance, then shares it with the model. Update that theme so even axes
+ * created by a responsive branch on the first draw use current tokens. */
 function refreshThemeAxisText(instance: ECharts, axisText: AxisText): void {
-  const theme = (instance as unknown as ModelAccess).getModel?.()?.getTheme?.().option;
+  const access = instance as unknown as ModelAccess;
+  const theme = access.getModel?.()?.getTheme?.().option ?? access._theme;
   if (!theme) return;
   for (const key of CHART_THEME_AXIS_KEYS) {
     const axis = theme[key];
@@ -353,21 +389,34 @@ function keepsSeries(previous: unknown, next: unknown) {
   }) && !needsFreshComponent(previous, next);
 }
 
+function planOptionApplication(
+  previous: AppliedOption | null,
+  next: EChartsCoreOption,
+  { wasZoomed, defaultHost, markContinuity }: {
+    wasZoomed: boolean;
+    defaultHost: () => HTMLElement | null;
+    markContinuity?: boolean;
+  },
+) {
+  const { fresh, ...mode } = setOptionMode(previous?.resolved ?? null, next, { wasZoomed });
+  const movedTooltip = previous && tooltipDestinationChanged(previous.resolved, next, defaultHost);
+  const keepMarks = !!(markContinuity && previous && 'replaceMerge' in mode && !fresh && !movedTooltip
+    && zoomShape(next.dataZoom) === EMPTY_ZOOM_SHAPE && keepsSeries(previous.resolved.series, next.series));
+  return { fresh, mode, movedTooltip, keepMarks };
+}
+
 export function applyOption(
   instance: ECharts, previous: AppliedOption | null, next: EChartsCoreOption,
-  { zoomed, defaultHost, markContinuity, retained }: {
+  { zoomed, defaultHost, markContinuity, retained, resize, capture, eager }: {
     zoomed: { current: boolean }; defaultHost: () => HTMLElement | null; markContinuity?: boolean;
-    retained?: { current: boolean };
+    retained?: { current: boolean }; resize?: () => void; capture?: boolean; eager?: boolean;
   },
 ): boolean {
   const wasZoomed = zoomed.current;
   const sameZoom = previous !== null && wasZoomed
     && sameDrawing(zoomDeclaration(previous.resolved), zoomDeclaration(next), { compareFunctions: true });
   const live = sameZoom ? readLiveZooms(instance) : [];
-  const { fresh, ...mode } = setOptionMode(previous?.resolved ?? null, next, { wasZoomed });
-  const movedTooltip = previous && tooltipDestinationChanged(previous.resolved, next, defaultHost);
-  const keepMarks = !!(markContinuity && previous && 'replaceMerge' in mode && !fresh && !movedTooltip
-    && zoomShape(next.dataZoom) === EMPTY_ZOOM_SHAPE && keepsSeries(previous.resolved.series, next.series));
+  const { fresh, mode, movedTooltip, keepMarks } = planOptionApplication(previous, next, { wasZoomed, defaultHost, markContinuity });
   if (retained) retained.current = keepMarks;
   // Matching ids still merge under replaceMerge. Empty series and any components that need a fresh model first.
   if ('replaceMerge' in mode && !keepMarks) {
@@ -385,7 +434,10 @@ export function applyOption(
     if (dom) pendingZoom.set(dom, pending);
     try {
       // Let the same zrender frame apply the option and paint the reused marks.
-      instance.setOption(next, keepMarks ? { ...mode, lazyUpdate: true } : mode);
+      const lazyUpdate = !!resize || (keepMarks && !capture && !eager);
+      instance.setOption(next, lazyUpdate ? { ...mode, lazyUpdate } : mode);
+      // ECharts consumes its pending option in resize. Keep the zoom handoff registered until that update runs.
+      resize?.();
     } finally {
       if (dom) pendingZoom.delete(dom);
     }
@@ -403,16 +455,29 @@ export function applyOption(
 }
 
 /** ECharts-dependent implementation, loaded lazily from EChart (#48) so charts stay out of the main bundle. */
-export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onEvents, onInit, onReady, onResize, brushCursor, ariaLabel, className, markContinuity }: EChartInternalProps) {
+export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onEvents, onInit, onReady, onResize, onMeasureWidth, brushCursor, ariaLabel, className, markContinuity }: EChartInternalProps) {
   const el = useRef<HTMLDivElement>(null);
   const tooltipHost = useRef<HTMLDivElement>(null);
-  const chart = useRef<ECharts | null>(null);
+  const chart = useRef<{ instance: ECharts; paint: ReturnType<typeof gatePaint> } | null>(null);
   const ready = useRef(false);
-  const applied = useRef<AppliedOption | null>(null);
+  const applied = useRef<(AppliedOption & { input: EChartsCoreOption; themeRevision: ReturnType<typeof useThemeRevision> }) | null>(null);
   const zoomed = useRef(false);
   const getTooltipHost = useCallback(() => tooltipHost.current, []);
   const appliedBrushCursor = useRef<BrushCursor>(undefined);
   const themeRevision = useThemeRevision();
+  const visible = useContext(WorkspacePanelVisibleContext);
+  const heatmapGrid = useContext(HeatmapGridContext);
+  const pendingSize = useRef<{ width: number; height: number } | null>(null);
+  const pendingResizeNotify = useRef(false);
+  const pendingOption = useRef(false);
+  const optionFrameRef = useRef<number | null>(null);
+  const cancelOptionFrame = useCallback(() => {
+    if (optionFrameRef.current !== null) {
+      cancelAnimationFrame(optionFrameRef.current);
+      optionFrameRef.current = null;
+    }
+  }, []);
+  const motionRefresh = useRef(false);
   // The root text family names the font generation (`chartFontFamily`, read at each option application). Subscribing counts a web
   // font that arrived before this chart's first draw, so that draw measures text in the arrived font (#3658). A drawn chart takes
   // a later arrival at its next option application: redrawing it on the arrival alone moved a running Brush (#3672).
@@ -420,31 +485,189 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
   /** Set by the mount effect: releases everything a chart that failed its first draw still holds (observer, engine, zrender handler). */
   const releaseFailed = useRef<(() => void) | null>(null);
   const events = useRef(onEvents);
-  useEffect(() => { events.current = onEvents; }, [onEvents]);
-  const callbacks = useRef({ onInit, onResize });
-  // Layout effect: an attached ResizeObserver can fire before this commit's passive effects run.
-  useLayoutEffect(() => { callbacks.current = { onInit, onResize }; }, [onInit, onResize]);
+  useLayoutEffect(() => { events.current = onEvents; }, [onEvents]);
+  const installedEvents = useRef<{ names: string; release: () => void } | null>(null);
+  const syncEvents = useCallback((instance: ECharts) => {
+    const names = Object.keys(events.current ?? {}).join(',');
+    if (installedEvents.current?.names === names) return;
+    installedEvents.current?.release();
+    // Read handlers at dispatch time. Only a change in event names needs to rebind.
+    const handlers = names ? names.split(',').map(name => ({
+      name, handle: (params: unknown) => events.current?.[name]?.(params, instance),
+    })) : [];
+    for (const { name, handle } of handlers) instance.on(name, handle);
+    installedEvents.current = {
+      names, release: () => { for (const { name, handle } of handlers) instance.off(name, handle); },
+    };
+  }, []);
   // The engine cannot start where there is no canvas 2d context (jsdom): detected by the attempt, not by sniffing the environment (#1862).
   const [unavailable, setUnavailable] = useState(false);
 
+  const draw = useCallback(({ capture = false, flush = false } = {}) => {
+    const backend = chart.current;
+    const element = el.current;
+    if (!backend || !element || (!visible && !capture)) return;
+    const { instance, paint } = backend;
+
+    if (heatmapGrid) {
+      const current = heatmapGridByDom.get(element);
+      if (!current || current.xCount !== heatmapGrid.xCount || current.yCount !== heatmapGrid.yCount) {
+        heatmapGridByDom.set(element, { ...heatmapGrid, measured: false });
+      }
+    } else {
+      heatmapGridByDom.delete(element);
+    }
+
+    const size = pendingSize.current;
+    pendingSize.current = null;
+    const resizing = size !== null && (size.width !== instance.getWidth() || size.height !== instance.getHeight());
+    // Media queries read the renderer dimensions during setOption. Size its surface without painting the old scene.
+    if (resizing) paint.size(size);
+    const resize = resizing ? () => instance.resize(size) : undefined;
+    const previous = applied.current;
+    let changed = false;
+    const retained = { current: false };
+    if (previous?.input !== option || previous.themeRevision !== themeRevision) {
+      const axisText = chartAxisTextStyle(element);
+      const markSize = chartMarkFontSize(element);
+      const envKey = JSON.stringify([themeRevision, axisText, markSize]);
+      const next = resolveOption(option, {
+        axisText,
+        baseText: { ...baseTextStyle },
+        markSize,
+        tooltipHost: getTooltipHost,
+      });
+      changed = previous?.envKey !== envKey || !sameDrawing(previous.resolved, next, { compareFunctions: true });
+      if (changed) {
+        const plan = planOptionApplication(previous, next, {
+          wasZoomed: zoomed.current,
+          defaultHost: getTooltipHost,
+          markContinuity,
+        });
+        if (plan.keepMarks && !resize && !capture && !flush) {
+          // Hold compatible continuity updates until a visible animation frame so hiding the tab skips engine work entirely.
+          pendingOption.current = true;
+          if (optionFrameRef.current === null) {
+            optionFrameRef.current = requestAnimationFrame(() => {
+              optionFrameRef.current = null;
+              if (latest.current.visible && pendingOption.current) {
+                latest.current.draw({ flush: true });
+              }
+            });
+          }
+          changed = false;
+        } else {
+          cancelOptionFrame();
+          pendingOption.current = false;
+          if (!markContinuity || previous?.envKey !== envKey) refreshThemeAxisText(instance, axisText);
+          if (!applyOption(instance, previous, next, { zoomed, defaultHost: getTooltipHost, markContinuity, retained, resize, capture, eager: flush })) {
+            chart.current = null;
+            releaseFailed.current?.();
+            setUnavailable(true);
+            return;
+          }
+          if (!previous) instance.on('datazoom', () => { zoomed.current = true; });
+          applied.current = { resolved: next, envKey, input: option, themeRevision };
+        }
+      } else {
+        cancelOptionFrame();
+        pendingOption.current = false;
+        applied.current = { resolved: previous ? previous.resolved : next, envKey, input: option, themeRevision };
+      }
+    } else {
+      cancelOptionFrame();
+      pendingOption.current = false;
+    }
+    if (!changed) {
+      if (resize) resize();
+      else if (capture && hasPendingOption(instance)) instance.resize({ width: instance.getWidth(), height: instance.getHeight() });
+    }
+
+    // Bind events after the first draw succeeds and before the initial Brush cursor so synchronous cursor events are delivered (#3798).
+    if (!ready.current) syncEvents(instance);
+
+    const armed = appliedBrushCursor.current;
+    const rearm = changed && !retained.current && brushCursor?.brushType !== false;
+    if (brushCursor && (!sameDrawing(armed, brushCursor) || rearm) && (armed?.brushType || brushCursor.brushType)) {
+      const { silent, ...brushOption } = brushCursor;
+      const action = { type: 'takeGlobalCursor', key: 'brush', brushOption };
+      if (silent) instance.dispatchAction(action, { silent: true });
+      else instance.dispatchAction(action);
+      // Update the display list before the next pointer hit test.
+      instance.getZr?.().flush();
+      appliedBrushCursor.current = brushCursor;
+    }
+    if (motionRefresh.current) {
+      motionRefresh.current = false;
+      if (!changed && !resize) refreshReducedPaint(instance);
+    }
+    paint.resume();
+    if (capture || resizing) instance.getZr?.().flush();
+    const wasReady = ready.current;
+    if (!wasReady) {
+      ready.current = true;
+      // Initial mount reports its size through onReady, not onResize.
+      pendingResizeNotify.current = false;
+      onReady?.(instance);
+    } else if (!capture && pendingResizeNotify.current && !pendingSize.current) {
+      pendingResizeNotify.current = false;
+      latest.current.onResize?.(instance.getWidth());
+    }
+  }, [option, themeRevision, getTooltipHost, markContinuity, brushCursor, visible, heatmapGrid, onReady, syncEvents, cancelOptionFrame]);
+
+  const latest = useRef({ onInit, onResize, onMeasureWidth, visible, draw });
+  // ResizeObserver and image capture can run before this commit's passive effects.
+  useLayoutEffect(() => {
+    latest.current = { onInit, onResize, onMeasureWidth, visible, draw };
+    if (!visible) cancelOptionFrame();
+  }, [onInit, onResize, onMeasureWidth, visible, draw, cancelOptionFrame]);
+
   useEffect(() => {
-    if (!el.current) return;
+    const node = el.current;
+    if (!node) return;
     let instance: ECharts;
     try {
-      instance = echarts.init(el.current, chartEChartsTheme(el.current), { renderer: 'canvas' });
+      instance = echarts.init(node, chartEChartsTheme(node), { renderer: 'canvas' });
     } catch (cause) {
       reportChartUnavailable(cause);
       setUnavailable(true);
       return;
     }
-    gatePaint(instance);
-    chart.current = instance;
+    let catchingUp = false;
+    const paint = gatePaint(instance, () => latest.current.visible || catchingUp);
+    chart.current = { instance, paint };
+    let resizeFrame: number | null = null;
     const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(entries => {
-      const size = entries?.[0]?.contentRect;
-      if (!size || size.width !== instance.getWidth() || size.height !== instance.getHeight()) instance.resize();
-      callbacks.current.onResize?.(instance.getWidth());
+      const rect = entries?.[0]?.contentRect;
+      const current = latest.current;
+      if (!rect) {
+        if (current.visible) {
+          instance.resize();
+          current.onResize?.(instance.getWidth());
+        }
+        return;
+      }
+      // A detached overlay can report zero. Keep the last useful box for image capture and remeasure on attachment.
+      if (rect.width <= 0 || rect.height <= 0) return;
+      const size = { width: Math.round(rect.width), height: Math.round(rect.height) };
+      const resized = size.width !== instance.getWidth() || size.height !== instance.getHeight();
+      pendingSize.current = resized ? size : null;
+      current.onMeasureWidth?.(size.width);
+      if (!resized) {
+        pendingResizeNotify.current = false;
+        if (current.visible) current.onResize?.(instance.getWidth());
+        return;
+      }
+      pendingResizeNotify.current = true;
+      if (current.visible && resizeFrame === null) {
+        // Give internal consumers a commit to produce the option for this width. With a stable option, the frame applies size alone.
+        resizeFrame = requestAnimationFrame(() => {
+          resizeFrame = null;
+          if (pendingSize.current) latest.current.draw();
+        });
+      }
     }) : null;
-    observer?.observe(el.current);
+    observer?.observe(node);
     let failed = false;
     releaseFailed.current = () => {
       failed = true;
@@ -454,78 +677,54 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
       // it removes the DOM listeners of its handler: remove those here so nothing stays registered on the detached node.
       try { instance.dispose(); } catch { try { zr?.handler?.dispose(); } catch { /* the engine is already unusable */ } }
     };
-    const unsubscribe = subscribeMotion(() => refreshReducedPaint(instance));
-    callbacks.current.onInit?.(instance);
+    const unsubscribe = subscribeMotion(() => {
+      if (latest.current.visible) refreshReducedPaint(instance);
+      else motionRefresh.current = true;
+    });
+    const getDataURL = instance.getDataURL;
+    if (getDataURL) instance.getDataURL = function (opts) {
+      if (catchingUp || (latest.current.visible && !pendingSize.current && !pendingOption.current && !hasPendingOption(instance))) {
+        return getDataURL.call(this, opts);
+      }
+      catchingUp = true;
+      try {
+        latest.current.draw({ capture: true });
+        return getDataURL.call(this, opts);
+      } finally {
+        catchingUp = false;
+      }
+    };
+    latest.current.onInit?.(instance);
     return () => {
       unsubscribe();
+      installedEvents.current?.release();
+      installedEvents.current = null;
+      if (resizeFrame !== null) cancelAnimationFrame(resizeFrame);
+      cancelOptionFrame();
+      heatmapGridByDom.delete(node);
       releaseFailed.current = null;
       if (!failed) {
         observer?.disconnect();
         if (!instance.isDisposed?.()) instance.dispose();
       }
       chart.current = null; applied.current = null; zoomed.current = false; ready.current = false;
+      pendingSize.current = null; pendingResizeNotify.current = false; pendingOption.current = false;
+      appliedBrushCursor.current = undefined; motionRefresh.current = false;
     };
-  }, []);
+  }, [cancelOptionFrame]);
 
-  useEffect(() => {
-    const instance = chart.current;
-    const element = el.current;
-    if (!instance || !element) return;
-    const axisText = chartAxisTextStyle(element);
-    const envKey = JSON.stringify([themeRevision, axisText]);
-    const previous = applied.current;
-    if (!markContinuity || previous?.envKey !== envKey) refreshThemeAxisText(instance, axisText);
-    const next = resolveOption(option, {
-      axisText,
-      baseText: { ...baseTextStyle },
-      markSize: chartMarkFontSize(element),
-      tooltipHost: getTooltipHost,
-    });
-    const retained = { current: false };
-    if (!applyOption(instance, previous, next, { zoomed, defaultHost: getTooltipHost, markContinuity, retained })) {
-      // Release now: zrender stops its animation loop first, so the half-built layer is never painted on the next frame.
-      chart.current = null;
-      releaseFailed.current?.();
-      setUnavailable(true);
-      return;
-    }
-    // Listen only once the first draw succeeded: a chart that failed it keeps nothing registered (#1862).
-    if (!previous) instance.on('datazoom', () => { zoomed.current = true; });
-    applied.current = { resolved: next, envKey };
-    if (!retained.current) appliedBrushCursor.current = undefined;
-  }, [option, themeRevision, getTooltipHost, markContinuity]);
-
-  // Handlers are read through `events` at call time; only a changed set of event names rebinds.
   const eventNames = onEvents ? Object.keys(onEvents).join(',') : '';
   useEffect(() => {
-    const instance = chart.current;
-    if (!instance || !eventNames) return;
-    const handlers = eventNames.split(',').map(name => ({
-      name, handle: (params: unknown) => events.current?.[name]?.(params, instance),
-    }));
-    for (const { name, handle } of handlers) instance.on(name, handle);
-    return () => { for (const { name, handle } of handlers) instance.off(name, handle); };
-  }, [eventNames]);
+    const instance = chart.current?.instance;
+    if (instance && ready.current) syncEvents(instance);
+  }, [eventNames, syncEvents]);
 
+  const wasVisible = useRef(visible);
   useEffect(() => {
-    const instance = chart.current;
-    if (!instance || sameDrawing(appliedBrushCursor.current, brushCursor)) return;
-    appliedBrushCursor.current = brushCursor;
-    if (!brushCursor) return;
-    const { silent, ...brushOption } = brushCursor;
-    const action = { type: 'takeGlobalCursor', key: 'brush', brushOption };
-    if (silent) instance.dispatchAction(action, { silent: true });
-    else instance.dispatchAction(action);
-    // The cursor action redraws the chart. Update the display list before the next pointer hit test.
-    instance.getZr?.().flush();
-  });
-
-  useEffect(() => {
-    const instance = chart.current;
-    if (!instance || !applied.current || ready.current) return;
-    ready.current = true;
-    onReady?.(instance);
-  }, [onReady]);
+    const shown = visible && !wasVisible.current;
+    wasVisible.current = visible;
+    draw({ flush: shown });
+  }, [draw, visible]);
 
   if (unavailable) return <ChartUnavailable height={height} className={className} />;
   // The stage keeps the sibling host outside the named image and the size of the plot, so ECharts' confined coordinates and

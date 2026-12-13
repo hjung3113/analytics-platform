@@ -1,8 +1,7 @@
 /**
  * Strict zoned time fields for the table's `instant` filter editor (06 §15, §6.3). The URL and the port keep a zoned instant; the
  * field is `YYYY-MM-DD HH:mm:ss` in an explicit IANA time zone. A spring gap and an autumn fold are rejected — the field has no way
- * to say which instant a repeated hour was, and a nonexistent one is never moved. Callers pass `timeZone`; nothing here reads the
- * machine zone. Moved from the audit screen (#305) so every menu can reuse it.
+ * to say which instant a repeated hour was, and a nonexistent one is never moved. An omitted display zone uses the viewer’s zone. Moved from the audit screen (#305) so every menu can reuse it.
  */
 import { instantEpochMs } from '@ap/contracts';
 
@@ -29,7 +28,7 @@ function epochMs(y: number, mo: number, d: number, h: number, mi: number, s: num
 }
 
 /** Wall clock of an epoch instant in `timeZone`. Fractional seconds are read and then dropped, not rounded. */
-function wallOf(utcMs: number, timeZone: string): Wall | null {
+function wallOf(utcMs: number, timeZone: string | undefined): Wall | null {
   let parts: Intl.DateTimeFormatPart[];
   try {
     parts = new Intl.DateTimeFormat('en-US', {
@@ -74,7 +73,7 @@ function sameWall(wall: Wall, y: number, mo: number, d: number, h: number, mi: n
 }
 
 /** `YYYY-MM-DD HH:mm:ss` in `timeZone`, or null when `instant` is not a zoned instant. */
-export function instantToLocalField(instant: string, timeZone: string): string | null {
+export function instantToLocalField(instant: string, timeZone?: string): string | null {
   let utcMs: number;
   try {
     utcMs = instantEpochMs(instant);

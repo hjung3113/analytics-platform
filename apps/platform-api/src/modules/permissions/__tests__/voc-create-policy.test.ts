@@ -8,7 +8,7 @@ import type { ActorContext, CheckService, Decision } from '../check-service.js';
 import { type VocCreateSystem, canCreateVoc } from '../voc-create-policy.js';
 
 const tx = {} as Tx;
-const actorOf = (role_level: string): ActorContext => ({
+const actorOf = (role_level: ActorContext['role_level']): ActorContext => ({
   actor_id: 'a-1',
   workspace_id: 'ws-1',
   role_level,
@@ -35,7 +35,7 @@ function stub(decision: Decision) {
   return { checkService, calls };
 }
 
-async function run(actorRole: string, sys: VocCreateSystem, decision: Decision) {
+async function run(actorRole: ActorContext['role_level'], sys: VocCreateSystem, decision: Decision) {
   return canCreateVoc(stub(decision).checkService, actorOf(actorRole), sys, { tx });
 }
 

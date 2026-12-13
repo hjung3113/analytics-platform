@@ -12,7 +12,7 @@ import { COMPONENTS_MESSAGES } from '../messages';
 import { outcomePresentation } from '../state/outcomePresentation';
 import { describeFilter } from './columnFilters';
 import type { FilterLimit } from './columnFilters';
-import { FilterEditorContent, FilterEditorForm } from './filterEditor';
+import { FilterEditorContent, FilterEditorForm, hasInstantPresets } from './filterEditor';
 import { pinnedInRank, pruneUnmet, requiresIssue, unavailableOptions, unmetRequirement, type ResolvedFilterField } from './filterFields';
 import { itemAt } from '../itemAt';
 
@@ -40,9 +40,10 @@ function filterValue(filter: ColumnFilter, field: ResolvedFilterField, lang: Lan
 
 function ChipText({ field, filter, lang }: { field: ResolvedFilterField; filter: ColumnFilter; lang: Lang }) {
   const value = filterValue(filter, field, lang);
+  const period = hasInstantPresets(field);
   return <>
-    <span className="text-text-secondary">{field.label}{filter.op === 'in' ? ':' : ''}</span>{' '}
-    <span className="font-medium text-text-primary">{value}</span>
+    <span className={cn('text-text-secondary', period && 'shrink-0 whitespace-nowrap')}>{field.label}{filter.op === 'in' ? ':' : ''}</span>{' '}
+    <span className={cn('font-medium text-text-primary', period && 'min-w-0 truncate')} title={period ? value : undefined}>{value}</span>
   </>;
 }
 
@@ -105,7 +106,7 @@ function AddFilter({ fields, filters, lang, onApply, limit, check }: { fields: r
         <Plus className="size-3" aria-hidden />{m('tableFilterGenericLabel')}
       </button>
     </PopoverTrigger>
-    {open && <PopoverContent align="start" className={field ? 'w-80' : 'w-72'} aria-labelledby={field ? editTitle : pickTitle}>
+    {open && <PopoverContent align="start" className={cn(field ? 'w-80' : 'w-72', field && hasInstantPresets(field) && 'w-96 max-w-(--radix-popover-content-available-width)')} aria-labelledby={field ? editTitle : pickTitle}>
       {field
         ? <FilterEditorForm field={field} active={filters.find(f => f.id === field.id)} lang={lang} titleId={editTitle} limit={next => limit(field.id, next)} check={fieldCheck(field, filters, fields, check)} onApply={next => { setOpen(false); setChosen(null); onApply(field.id, next); }} />
         : <div ref={list} className="space-y-2" onKeyDown={move}>

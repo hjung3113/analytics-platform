@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { PERMISSION_SELF_APPROVAL_VALUES } from '../enums/core.js';
 import { permissionGrantScopeFields } from './scope-kinds.js';
 
 import {
@@ -154,7 +155,7 @@ export const permissionGrantOptionsSchema = z
         role_level: z.enum(ROLE_LEVEL_VALUES),
       })
       .strict(),
-    self_policy: z.enum(['allowed', 'forbidden']),
+    self_policy: z.enum(PERMISSION_SELF_APPROVAL_VALUES),
     self_approval_required: z.boolean(),
     candidates: z.array(
       z

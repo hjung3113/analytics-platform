@@ -28,8 +28,8 @@ function TrendLegend({ entries, m }: { entries: LegendEntry[]; m: Message }) {
 
 type HwDays = { from: string; to: string } | null;
 
-function NumericTrend({ history, itemId, period, reference, trust, m, hwDays }: {
-  history: ConfigHistory; itemId: string; period: Period; reference?: string; trust: Parameters<typeof AnalysisChartFrame>[0]['trust']; m: Message; hwDays: HwDays;
+function NumericTrend({ history, itemId, period, reference, trust, assessments, m, hwDays }: {
+  history: ConfigHistory; itemId: string; period: Period; reference?: string; trust: Parameters<typeof AnalysisChartFrame>[0]['trust']; assessments: Parameters<typeof AnalysisChartFrame>[0]['assessments']; m: Message; hwDays: HwDays;
 }) {
   const colors = historyColors(history, reference);
   const order = { [NEUTRAL]: 0, [REFERENCE]: 2 };
@@ -46,22 +46,22 @@ function NumericTrend({ history, itemId, period, reference, trust, m, hwDays }: 
   return <div className="flex min-h-0 flex-1 flex-col" data-configuration-numeric>
     <AnalysisChartFrame chartId={`configuration-trend-${itemId}`} title={m('values')} unit="" series={lines}
       vertical={{ yFit: true }} xType="time" period={period} size="fill" fillMin={TREND_CHART_MIN} summary="quiet" zoomOnly
-      legend={false} legendCaption={<TrendLegend entries={legend} m={m} />} visibleSeriesIds={lines.map(line => line.id)} trust={trust}
+      legend={false} legendCaption={<TrendLegend entries={legend} m={m} />} visibleSeriesIds={lines.map(line => line.id)} trust={trust} assessments={assessments}
       highlightedValues={highlighted} />
   </div>;
 }
 
-function HistoryChart({ history, itemId, period, reference, trust, m, hwDays }: Parameters<typeof NumericTrend>[0]) {
+function HistoryChart({ history, itemId, period, reference, trust, assessments, m, hwDays }: Parameters<typeof NumericTrend>[0]) {
   const referenceLabel = m('reference');
   const { to } = period;
   const timeline = useMemo(() => history.valueType === 'string' ? timelineModel(history, to, reference, referenceLabel) : null,
     [history, to, reference, referenceLabel]);
-  if (!timeline) return <NumericTrend {...{ history, itemId, period, reference, trust, m, hwDays }} />;
+  if (!timeline) return <NumericTrend {...{ history, itemId, period, reference, trust, assessments, m, hwDays }} />;
   const { lanes, values, labels, hasMissing } = timeline;
   const legend: LegendEntry[] = hasMissing ? [...values, { value: m('missing'), color: MISSING }] : values;
   const valueOf = (segment: { id: string }) => labels.get(segment.id) ?? m('missing');
   return <LaneTimeline quiet separateRows tickSpacing={TREND_TICK_SPACING} description={<TrendLegend entries={legend} m={m} />}
-    ariaLabel={m('values')} lanes={lanes} neutralColorToken={MISSING} trust={trust}
+    ariaLabel={m('values')} lanes={lanes} neutralColorToken={MISSING} trust={trust} assessments={assessments}
     formatTooltip={valueOf} formatState={valueOf} />;
 }
 
@@ -95,14 +95,13 @@ export function TrendPanel({ itemId, params, state, retryTarget, close }: {
   const period = historyPeriod(useQueryContext());
   const equipment = targetEquipment(state);
   const query = useMenuQuery(configurationHistoryEndpoint, { itemId, equipment: [...equipment] }, { enabled: period !== null && state.kind === 'ok' });
-  const trust = query.response?.trust;
   const reference = params.mode === 'reference' ? (params.ref ?? equipment[0]) : undefined;
   // Days picked in the lent HW Time trend (#2763) outline the changes made on those days; the query is unchanged.
   const received = useAnalysisSelectionInputs(configurationPanels.trend.id).applied.find(input => input.key === HW_DAYS_KEY)?.selection;
   const hwDays = received?.shape === 'range' ? { from: received.from, to: received.to } : null;
   const body = state.kind === 'pending' ? <LoadingBlock />
-    : state.kind === 'ok' ? <QueryView query={query} fill>{history => period && validHistory(history, equipment, period)
-      ? <HistoryChart {...{ history, itemId, period, reference, trust, m, hwDays }} />
+    : state.kind === 'ok' ? <QueryView query={query} fill>{(history, response) => period && validHistory(history, equipment, period)
+      ? <HistoryChart {...{ history, itemId, period, reference, m, hwDays }} trust={response.trust} assessments={response.assessments} />
       : <EmptyState title={m('invalidHistory')} />}</QueryView>
     : <div className="p-3"><TargetStateView state={state} m={m} retry={retryTarget} /></div>;
   return <div className="flex h-full min-h-0 min-w-0 flex-col overflow-auto break-keep" data-configuration-trend>

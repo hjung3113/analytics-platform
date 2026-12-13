@@ -48,28 +48,48 @@ function completeAnimations({ storage, animation }: ZRender) {
   }
 }
 
-export function gatePaint(instance: ECharts) {
+export function gatePaint(instance: ECharts, canPaint: () => boolean) {
   const zr = instance.getZr?.();
   const painter = zr?.painter;
   const refresh = painter?.refresh;
-  if (typeof refresh !== 'function') return;
-
+  let sizing = false;
+  let deferred = false;
   let supported = true;
-  try {
-    painter.refresh = function (...args) {
-      if (supported && prefersReducedMotion()) {
-        try {
-          completeAnimations(zr);
-        } catch {
-          // If a zrender release changes this private path, fall back to its ordinary paint.
-          supported = false;
+  if (typeof refresh === 'function') {
+    try {
+      painter.refresh = function (...args) {
+        // CanvasPainter.resize refreshes the old scene unconditionally after a size change.
+        // ECharts will paint the current scene after it lays out the new model and size.
+        if (sizing) return;
+        if (!canPaint()) { deferred = true; return; }
+        deferred = false;
+        if (supported && prefersReducedMotion()) {
+          try {
+            completeAnimations(zr);
+          } catch {
+            // If a zrender release changes this private path, fall back to its ordinary paint.
+            supported = false;
+          }
         }
-      }
-      return refresh.apply(this, args);
-    };
-  } catch {
-    // A painter that cannot be wrapped still draws with the engine's own animation policy.
+        return refresh.apply(this, args);
+      };
+    } catch {
+      // A painter that cannot be wrapped still draws with the engine's own animation policy.
+    }
   }
+  return {
+    size(box: { width: number; height: number }) {
+      sizing = true;
+      try {
+        zr?.resize?.(box);
+      } finally {
+        sizing = false;
+      }
+    },
+    resume() {
+      if (deferred) zr?.refresh?.();
+    },
+  };
 }
 
 export function refreshReducedPaint(instance: ECharts) {

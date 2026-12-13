@@ -1,3 +1,4 @@
+import { PERMISSION_SELF_APPROVAL_VALUES } from '@ap/feature-shared/enums';
 import { coverageThresholdsPatchSchema, coverageThresholdsSchema } from '@ap/feature-shared';
 import type { FastifyPluginAsync } from 'fastify';
 import { z } from 'zod';
@@ -13,7 +14,7 @@ export const workspaceSettingsSchema = z
   .object({
     coverage_thresholds: coverageThresholdsSchema,
     voc_cluster_suggestions_enabled: z.boolean(),
-    permission_self_approval: z.enum(['allowed', 'forbidden']),
+    permission_self_approval: z.enum(PERMISSION_SELF_APPROVAL_VALUES),
     survey_anonymity_threshold: z.number().int().min(5).max(50),
   })
   .strict();

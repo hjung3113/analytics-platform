@@ -63,6 +63,129 @@ function page(onSecondary: () => void, pageTrust: Trust = trust) {
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 describe('page header yield order (#303)', () => {
+  it('reopens a Trust badge only when a shorter primary action frees enough space at the same header width (#4036)', async () => {
+    const width = 650;
+    const widths = headerWidths();
+    widths.set(width);
+    window.history.replaceState(null, '', '/?v=1&scopeId=MEM');
+    const pageAdapter = adapter();
+    const summary = <DataTrustIndicator trust={{ ...trust, sourceLogicVersions: ['v1', 'v2'] }}
+      assessments={[{ kind: 'coverage', state: 'confirmed', statusSource: 'svc', observedAt: '2026-10-02T09:00:00+09:00' }]} />;
+    const actions = { '긴 주 동작': 300, '주 동작': 200, '동작': 150 };
+    function viewWith(action: keyof typeof actions) {
+      return <I18nProvider><PlatformProvider adapter={pageAdapter} registry={registry}>
+        <PlatformPage title="아주 긴 생산성 개요 제목" description="폭을 먼저 양보하는 설명"
+          dataTrustSummary={summary} primaryAction={<button type="button">{action}</button>}><p>page body</p></PlatformPage>
+      </PlatformProvider></I18nProvider>;
+    }
+    const view = render(viewWith('긴 주 동작'));
+    await screen.findByText('page body');
+    const header = view.container.querySelector('header')!;
+    const rightGroup = header.lastElementChild!;
+    const button = screen.getByRole('button', { name: '데이터 신뢰 · 일부 데이터 빠짐 · 잠정 · 로직 버전 혼재' });
+    const mixedLabel = () => within(button).queryByText('로직 버전 혼재');
+    const trustWidth = () => 50 + (within(button).queryByText('일부 데이터 빠짐') ? 80 : 0) + (mixedLabel() ? 120 : 0);
+    const actionWidth = () => actions[rightGroup.lastElementChild!.textContent as keyof typeof actions];
+    button.getBoundingClientRect = () => new DOMRect(0, 0, trustWidth(), 32);
+    rightGroup.getBoundingClientRect = () => new DOMRect(0, 0, trustWidth() + actionWidth() + 8, 32);
+    const requiredWidths: number[] = [];
+    Object.defineProperties(header, {
+      clientWidth: { get: () => header.getBoundingClientRect().width },
+      scrollWidth: { get: () => {
+        const required = 262 + rightGroup.getBoundingClientRect().width;
+        requiredWidths.push(required);
+        return Math.max(required, header.clientWidth);
+      } },
+    });
+
+    widths.set(width);
+    expect(mixedLabel()).toBeNull();
+
+    requiredWidths.length = 0;
+    view.rerender(viewWith('주 동작'));
+    for (const next of [width, width + 1, width - 1, width]) widths.set(next);
+    // An open badge would need 640px. It never opens while there is less than 32px of slack.
+    expect(mixedLabel()).toBeNull();
+    expect(new Set(requiredWidths)).toEqual(new Set([520]));
+
+    view.rerender(viewWith('동작'));
+    widths.set(width);
+    expect(mixedLabel()).toBeVisible();
+    expect(within(button).queryByText('일부 데이터 빠짐')).toBeNull();
+    expect(within(button).getByText('잠정')).toBeVisible();
+  });
+
+  it.each(['grid', 'grid inside display: contents'] as const)('keeps a folded Trust label settled at a fixed header width with %s (#4036)', async layout => {
+    const width = 650;
+    const widths = headerWidths();
+    widths.set(width);
+    window.history.replaceState(null, '', '/?v=1&scopeId=MEM');
+    const grid = <div style={{ display: 'grid', width: 'max-content', gridTemplateColumns: '1fr 1fr', justifyItems: 'start' }}>
+      <DataTrustIndicator trust={{ ...trust, provisional: false }}
+        assessments={[{ kind: 'coverage', state: 'confirmed', statusSource: 'svc', observedAt: '2026-10-02T09:00:00+09:00' }]} />
+      <span>mart</span>
+    </div>;
+    const summary = layout === 'grid' ? grid : <div style={{ display: 'contents' }}>{grid}</div>;
+    const view = render(<I18nProvider><PlatformProvider adapter={adapter()} registry={registry}>
+      <PlatformPage title="아주 긴 생산성 개요 제목" description="폭을 먼저 양보하는 설명"
+        dataTrustSummary={summary} primaryAction={<button type="button">주 동작</button>}><p>page body</p></PlatformPage>
+    </PlatformProvider></I18nProvider>);
+    await screen.findByText('page body');
+    const header = view.container.querySelector('header')!;
+    const rightGroup = header.lastElementChild!;
+    const gridElement = screen.getByText('mart').parentElement!;
+    const button = screen.getByRole('button', { name: '데이터 신뢰 · 일부 데이터 빠짐' });
+    const warningLabel = () => within(button).queryByText('일부 데이터 빠짐');
+    const buttonWidth = () => warningLabel() ? 110 : 28;
+    const sourceWidth = 36;
+    const otherRightWidth = 223;
+    const leftAndBandWidth = 228;
+    button.getBoundingClientRect = () => new DOMRect(0, 0, buttonWidth(), 32);
+    gridElement.getBoundingClientRect = () => new DOMRect(0, 0, 2 * Math.max(buttonWidth(), sourceWidth), 32);
+    if (layout !== 'grid') gridElement.parentElement!.getBoundingClientRect = () => new DOMRect();
+    rightGroup.getBoundingClientRect = () => new DOMRect(0, 0, gridElement.getBoundingClientRect().width + otherRightWidth, 32);
+    Object.defineProperties(header, {
+      clientWidth: { value: width },
+      scrollWidth: { get: () => Math.max(width, leftAndBandWidth + rightGroup.getBoundingClientRect().width) },
+    });
+
+    expect(warningLabel()).toBeVisible();
+    widths.set(width);
+    expect(warningLabel()).toBeNull();
+    widths.set(width);
+    expect(warningLabel()).toBeNull();
+    expect(button).toBeVisible();
+  });
+
+  it('hides the breadcrumb when only its separators fit (#4036)', async () => {
+    const widths = headerWidths();
+    window.history.replaceState(null, '', '/?v=1&scopeId=MEM');
+    const view = render(page(vi.fn()));
+    await screen.findByText('page body');
+    const breadcrumb = view.container.querySelector('header nav')!;
+    breadcrumb.getClientRects = () => [new DOMRect(0, 0, 18, 12)] as unknown as DOMRectList;
+    Object.defineProperties(breadcrumb, { clientWidth: { value: 18 }, scrollWidth: { value: 18 } });
+    const labels = breadcrumb.querySelectorAll<HTMLElement>('.truncate');
+    let labelWidth = 30;
+    for (const label of labels) {
+      label.style.fontSize = '12px';
+      Object.defineProperties(label, { clientWidth: { get: () => labelWidth }, scrollWidth: { value: 48 } });
+    }
+    widths.set(1200);
+    expect(breadcrumb).toBeVisible();
+    labelWidth = 2;
+    widths.set(1200);
+    expect(breadcrumb).not.toBeVisible();
+
+    labelWidth = 48;
+    widths.set(1280);
+    expect(breadcrumb).toBeVisible();
+    const chevrons = breadcrumb.querySelectorAll('svg');
+    expect(chevrons.length).toBeGreaterThan(0);
+    for (const label of labels) expect(label).toBeVisible();
+    for (const chevron of chevrons) expect(chevron).toBeVisible();
+  });
+
   it.each([false, true])('keeps description focus when collapsed changes from %s without opening its tooltip', async collapsed => {
     const user = userEvent.setup();
     const widths = headerWidths();
@@ -153,15 +276,14 @@ describe('page header yield order (#303)', () => {
     expect(header.scrollLeft).toBe(expectedScrollLeft);
   });
 
-  it('drops description, then the trust summary, then the provisional badge, and brings them back with slack', async () => {
+  it('folds description with slack while keeping the provisional badge visible when it fits (#303, #4036)', async () => {
     window.history.replaceState(null, '', '/?v=1&scopeId=MEM');
     const widths = headerWidths();
     const onSecondary = vi.fn();
     const view = render(page(onSecondary));
     await screen.findByText('page body');
     const header = view.container.querySelector('header')!;
-    const trustButton = () => screen.getByRole('button', { name: '데이터 신뢰' });
-    const details = () => trustButton().querySelector('[data-trust-summary-details]')!;
+    const trustButton = () => screen.getByRole('button', { name: '데이터 신뢰 · 문제 없음 · 잠정' });
     const title = screen.getByRole('heading', { name: '아주 긴 생산성 개요 제목' });
 
     expect(header.className).toContain('h-[50px]');
@@ -171,45 +293,25 @@ describe('page header yield order (#303)', () => {
     expect(title).toHaveClass('min-w-28', 'truncate');
     expect(title).toHaveAttribute('title', '아주 긴 생산성 개요 제목');
     expect(screen.getByText('폭을 먼저 양보하는 설명')).toBeTruthy();
-    expect(details().className).not.toContain('sr-only');
     expect(within(trustButton()).getByText('잠정')).toBeTruthy();
-    expect(trustButton()).toHaveAttribute('aria-label', '데이터 신뢰');
-    expect(trustButton().getAttribute('title')).toContain('확인된 이슈 없음');
+    expect(trustButton()).toHaveAttribute('aria-label', '데이터 신뢰 · 문제 없음 · 잠정');
     expect(header.contains(screen.getByRole('button', { name: '주 동작' }))).toBe(true);
     expect(screen.queryByRole('button', { name: '보조 동작' })).toBeNull();
 
     widths.set(960);
     expect(screen.queryByText('폭을 먼저 양보하는 설명')).toBeNull();
     expect(screen.getByRole('button', { name: '폭을 먼저 양보하는 설명' })).toBeTruthy();
-    expect(details().className).not.toContain('sr-only');
     expect(within(trustButton()).getByText('잠정')).toBeTruthy();
     expect(header.contains(title)).toBe(true);
     expect(header.contains(screen.getByRole('button', { name: '주 동작' }))).toBe(true);
-
-    widths.set(800);
-    expect(details()).toHaveClass('sr-only');
-    expect(within(trustButton()).getByText('잠정')).toBeTruthy();
-    expect(trustButton()).toHaveAttribute('aria-label', '데이터 신뢰');
-    expect(trustButton().getAttribute('title')).toContain('98.7%');
 
     widths.set(700);
-    expect(within(trustButton()).queryByText('잠정')).toBeNull();
-    expect(details()).toHaveClass('sr-only');
+    expect(within(trustButton()).getByText('잠정')).toBeTruthy();
     expect(screen.queryByText('폭을 먼저 양보하는 설명')).toBeNull();
     expect(header.contains(title)).toBe(true);
     expect(header.contains(screen.getByRole('button', { name: '주 동작' }))).toBe(true);
 
-    // Still inside the restore slack: the badge stays hidden.
-    widths.set(780);
-    expect(within(trustButton()).queryByText('잠정')).toBeNull();
-    widths.set(800);
-    expect(within(trustButton()).getByText('잠정')).toBeTruthy();
-    expect(details()).toHaveClass('sr-only');
-    widths.set(860);
-    expect(details()).toHaveClass('sr-only');
-    widths.set(880);
-    expect(details().className).not.toContain('sr-only');
-    expect(screen.queryByText('폭을 먼저 양보하는 설명')).toBeNull();
+    // Still inside the restore slack: description stays folded.
     widths.set(1020);
     expect(screen.queryByText('폭을 먼저 양보하는 설명')).toBeNull();
     widths.set(1040);
@@ -219,49 +321,40 @@ describe('page header yield order (#303)', () => {
     const more = screen.getByRole('button', { name: '더보기' });
     expect(header.contains(more)).toBe(true);
   });
-  it.each([
-    { description: true, trust: false, badge: false },
-    { description: true, trust: true, badge: false },
-    { description: true, trust: true, badge: true },
-  ])('yields description=$description, trust=$trust, badge=$badge to fit the title lead (#3764)', async expected => {
+
+  it('yields description to fit the title lead without hiding trust badges (#3764, #4036)', async () => {
     const widths = headerWidths();
     const constrainedWidth = 1150; // Above every fixed threshold.
     window.history.replaceState(null, '', '/?v=1&scopeId=MEM');
     const description = '폭을 먼저 양보하는 설명';
     const scopeName = 'MEM · 메모리';
-    const trustButton = () => screen.getByRole('button', { name: '데이터 신뢰' });
-    const visibleStages = () => ({
-      description: screen.queryByRole('button', { name: description }) !== null,
-      trust: trustButton().querySelector('[data-trust-summary-details]')!.classList.contains('sr-only'),
-      badge: within(trustButton()).queryByText('잠정') === null,
-    });
+    const trustButton = () => screen.getByRole('button', { name: '데이터 신뢰 · 문제 없음 · 잠정' });
+    const descriptionFolded = () => screen.queryByRole('button', { name: description }) !== null;
     const chipWidth = 64;
     vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(chipWidth);
     vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockImplementation(function (this: HTMLElement) {
       if (!this.matches('[data-title-lead] .truncate') || this.getBoundingClientRect().width > constrainedWidth) return chipWidth;
-      const stages = visibleStages();
-      const fits = (!expected.description || stages.description) && (!expected.trust || stages.trust) && (!expected.badge || stages.badge);
-      return fits ? chipWidth : chipWidth + 24;
+      return descriptionFolded() ? chipWidth : chipWidth + 24;
     });
     render(<PlatformPageTitleLead.Provider value={<button type="button"><span className="truncate">{scopeName}</span></button>}>
       {page(vi.fn())}
     </PlatformPageTitleLead.Provider>);
     await screen.findByText('page body');
 
-    const open = { description: false, trust: false, badge: false };
-    expect(visibleStages()).toEqual(open);
+    expect(descriptionFolded()).toBe(false);
     widths.set(constrainedWidth);
-    expect(visibleStages()).toEqual(expected);
+    expect(descriptionFolded()).toBe(true);
+    expect(within(trustButton()).getByText('잠정')).toBeTruthy();
     const label = screen.getByText(scopeName);
     expect(label.scrollWidth).toBe(label.clientWidth);
 
     widths.set(constrainedWidth + 32);
-    expect(visibleStages()).toEqual(expected);
+    expect(descriptionFolded()).toBe(true);
     widths.set(constrainedWidth + 33);
-    expect(visibleStages()).toEqual(open);
+    expect(descriptionFolded()).toBe(false);
   });
 
-  it('reopens all stages when the mounted page switches to a Scope that fits at the same width (#3764)', async () => {
+  it('reopens description when the mounted page switches to a Scope that fits at the same width (#3764, #4036)', async () => {
     const constrainedWidth = 1150;
     const longName = 'MEM · 메모리 생산 설비';
     const shortName = 'XIA';
@@ -288,10 +381,9 @@ describe('page header yield order (#303)', () => {
     await screen.findByText('page body');
     const header = view.container.querySelector('header')!;
     const description = '폭을 먼저 양보하는 설명';
-    const trustButton = () => screen.getByRole('button', { name: '데이터 신뢰' });
+    const trustButton = () => screen.getByRole('button', { name: '데이터 신뢰 · 문제 없음 · 잠정' });
     expect(screen.getByRole('button', { name: description })).toBeInTheDocument();
-    expect(trustButton().querySelector('[data-trust-summary-details]')).toHaveClass('sr-only');
-    expect(within(trustButton()).queryByText('잠정')).toBeNull();
+    expect(within(trustButton()).getByText('잠정')).toBeInTheDocument();
 
     act(() => screen.getByRole('button', { name: longName }).click());
 
@@ -300,11 +392,10 @@ describe('page header yield order (#303)', () => {
     expect(view.container.querySelector('header')).toBe(header);
     expect(header.getBoundingClientRect().width).toBe(constrainedWidth);
     expect(screen.getByText(description)).toBeInTheDocument();
-    expect(trustButton().querySelector('[data-trust-summary-details]')).not.toHaveClass('sr-only');
     expect(within(trustButton()).getByText('잠정')).toBeInTheDocument();
   });
 
-  it('yields mixed and provisional badges together after description and summary', async () => {
+  it('keeps mixed and provisional badges visible after description folds (#4036)', async () => {
     const widths = headerWidths();
     window.history.replaceState(null, '', '/?v=1&scopeId=MEM');
     render(page(vi.fn(), { ...trust, sourceLogicVersions: ['v1', 'v2'] }));
@@ -313,25 +404,17 @@ describe('page header yield order (#303)', () => {
     widths.set(960);
     expect(screen.getByRole('button', { name: '폭을 먼저 양보하는 설명' })).toBeTruthy();
     expect(screen.getByText('로직 버전 혼재')).toBeTruthy();
-    widths.set(800);
-    let button = screen.getByRole('button', { name: /로직 버전 혼재/ });
-    expect(button.querySelector('[data-trust-summary-details]')).toHaveClass('sr-only');
+    widths.set(700);
+    const button = screen.getByRole('button', { name: '데이터 신뢰 · 문제 없음 · 잠정 · 로직 버전 혼재' });
     expect(within(button).getByText('잠정')).toBeTruthy();
     expect(within(button).getByText('로직 버전 혼재')).toBeTruthy();
-    widths.set(700);
-    button = screen.getByRole('button', { name: /로직 버전 혼재/ });
-    expect(within(button).queryByText('잠정')).toBeNull();
-    expect(within(button).queryByText('로직 버전 혼재')).toBeNull();
-    expect(button.firstElementChild).toHaveClass('bg-accent-warn');
     expect(button).toHaveAttribute('title', expect.stringContaining(' · 로직 버전 혼재'));
   });
 
-  // #398 UX-1/FIX4: mount measures once. A second read in the same commit still sees the pre-yield overflow
-  // and would close the provisional badge too.
+  // #398 UX-1/FIX4: mount measures once and keeps provisional visible on overflow near 900px.
   it('keeps the provisional badge when the mount measure sees overflow near 900px', async () => {
     const widths = headerWidths();
     widths.set(900);
-    // The header overflows exactly until the description has yielded, so only a read of the pre-yield DOM sees it.
     vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockImplementation(function (this: HTMLElement) {
       const open = this.tagName === 'HEADER' && !!this.textContent?.includes('폭을 먼저 양보하는 설명');
       return open ? 1100 : 900;
@@ -340,8 +423,7 @@ describe('page header yield order (#303)', () => {
     window.history.replaceState(null, '', '/?v=1&scopeId=MEM');
     render(page(vi.fn()));
     await screen.findByText('page body');
-    const trustButton = await screen.findByRole('button', { name: '데이터 신뢰' });
-    expect(trustButton.querySelector('[data-trust-summary-details]')).toHaveClass('sr-only');
+    const trustButton = await screen.findByRole('button', { name: '데이터 신뢰 · 문제 없음 · 잠정' });
     expect(within(trustButton).getByText('잠정')).toBeTruthy();
   });
 
@@ -368,6 +450,42 @@ describe('page header yield order (#303)', () => {
     expect(!!screen.queryByRole('button', { name: '폭을 먼저 양보하는 설명' })).toBe(icon);
     expect(screen.getByRole('heading', { name: '아주 긴 생산성 개요 제목' })).toHaveClass('min-w-28', 'shrink', 'truncate');
     expect(screen.getByRole('button', { name: '화면을 즐겨찾기에 추가' })).toHaveClass('shrink-0');
+  });
+
+  // #4036: the 7rem title floor held unused width for a short title and pushed the header into a horizontal scroll.
+  it.each([
+    { textWidth: 81.3, floor: '82px', leftMin: 'calc(var(--header-left-min) - 30px)' },
+    { textWidth: 200, floor: '', leftMin: '' },
+    { textWidth: 0, floor: '', leftMin: '' },
+  ])('floors the title at 7rem or its own $textWidth px of text, whichever is less', async ({ textWidth, floor, leftMin }) => {
+    headerWidths();
+    const createRange = document.createRange.bind(document);
+    vi.spyOn(document, 'createRange').mockImplementation(() => Object.assign(createRange(), {
+      getBoundingClientRect: () => ({ width: textWidth }) as DOMRect,
+    }));
+    window.history.replaceState(null, '', '/?v=1&scopeId=MEM');
+    const view = render(page(vi.fn()));
+    await screen.findByText('page body');
+    expect(screen.getByRole('heading', { level: 1 }).style.minWidth).toBe(floor);
+    expect((view.container.querySelector('header')!.firstElementChild as HTMLElement).style.minWidth).toBe(leftMin);
+  });
+
+  it('remeasures the title floor when a web font finishes loading (#4036)', async () => {
+    headerWidths();
+    let textWidth = 81;
+    const createRange = document.createRange.bind(document);
+    vi.spyOn(document, 'createRange').mockImplementation(() => Object.assign(createRange(), {
+      getBoundingClientRect: () => ({ width: textWidth }) as DOMRect,
+    }));
+    const fonts = new EventTarget();
+    Object.defineProperty(document, 'fonts', { configurable: true, value: fonts });
+    window.history.replaceState(null, '', '/?v=1&scopeId=MEM');
+    render(page(vi.fn()));
+    await screen.findByText('page body');
+    textWidth = 95;
+    act(() => { fonts.dispatchEvent(new Event('loadingdone')); });
+    expect(screen.getByRole('heading', { level: 1 }).style.minWidth).toBe('95px');
+    Reflect.deleteProperty(document, 'fonts');
   });
 
   it.each(['{Enter}', ' '])('selects a secondary action with %s and returns focus; Escape also returns focus', async key => {
@@ -452,5 +570,30 @@ describe('page header yield order (#303)', () => {
     await screen.findByText('page body');
     expect(screen.queryByRole('button', { name: '더보기' })).toBeNull();
     expect(screen.getByRole('button', { name: '주 동작' })).toBeTruthy();
+  });
+
+  it('keeps confirmed problem text and provisional/mixed badges visible when they fit in a squeezed header (#4036)', async () => {
+    const widths = headerWidths();
+    window.history.replaceState(null, '', '/?v=1&scopeId=MEM');
+    render(<I18nProvider><PlatformProvider adapter={adapter()} registry={registry}>
+      <PlatformPage
+        title="아주 긴 생산성 개요 제목"
+        description="폭을 먼저 양보하는 설명"
+        dataTrustSummary={<DataTrustIndicator
+          trust={{ ...trust, provisional: true, sourceLogicVersions: ['v1', 'v2'] }}
+          assessments={[{ kind: 'coverage', state: 'confirmed', statusSource: 'svc', observedAt: '2026-10-02T09:00:00+09:00' }]}
+        />}
+        primaryAction={<button type="button">주 동작</button>}
+      ><p>page body</p></PlatformPage>
+    </PlatformProvider></I18nProvider>);
+    await screen.findByText('page body');
+    widths.set(600);
+    // Description folds first to the info icon button.
+    expect(screen.getByRole('button', { name: '폭을 먼저 양보하는 설명' })).toBeTruthy();
+    // The band fits after the description folds, so the Trust text stays visible.
+    const button = screen.getByRole('button', { name: '데이터 신뢰 · 일부 데이터 빠짐 · 잠정 · 로직 버전 혼재' });
+    expect(within(button).getByText('일부 데이터 빠짐')).toBeTruthy();
+    expect(within(button).getByText('잠정')).toBeTruthy();
+    expect(within(button).getByText('로직 버전 혼재')).toBeTruthy();
   });
 });

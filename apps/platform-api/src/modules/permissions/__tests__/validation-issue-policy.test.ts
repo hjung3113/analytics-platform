@@ -10,7 +10,7 @@ describe('human validation contribution/link rights', () => {
     expect(TOKEN_SCOPE_CAPABILITIES).not.toContain(capability);
     expect(isNotForUserRole(capability)).toBe(false);
     expect(await supportedScopeCandidates({} as Tx, 'workspace', capability)).toEqual([{ managed_system_id: null }]);
-    for (const role_level of ['user', 'developer', 'admin']) {
+    for (const role_level of ['user', 'developer', 'admin'] as const) {
       expect(decideFromRows({ actor_id: 'actor', workspace_id: 'workspace', role_level }, capability, { workspace_id: 'workspace' }, { denyRows: [], grantRows: [] }, new Date()).allow).toBe(false);
       expect(applyAdminModuleBypass(role_level, capability, { allow: false, reason: 'no_grant', requestable: null }).allow).toBe(false);
     }
@@ -24,7 +24,7 @@ describe('human validation contribution/link rights', () => {
     expect(await supportedScopeCandidates({} as Tx, 'workspace', capability)).toEqual([{ managed_system_id: null }]);
     await expect(validateSupportedScope({} as Tx, 'workspace', capability, null, null, null, { recipientRole: 'user' })).rejects.toMatchObject({ code: 'validation.failed' });
     await expect(validateSupportedScope({} as Tx, 'workspace', capability, null, null, null, { recipientRole: 'developer' })).resolves.toBeUndefined();
-    for (const role_level of ['user', 'developer', 'admin']) {
+    for (const role_level of ['user', 'developer', 'admin'] as const) {
       expect(decideFromRows({ actor_id: 'actor', workspace_id: 'workspace', role_level }, capability, { workspace_id: 'workspace' }, { denyRows: [], grantRows: [] }, new Date()).allow).toBe(false);
       expect(applyAdminModuleBypass(role_level, capability, { allow: false, reason: 'no_grant', requestable: null }).allow).toBe(false);
     }

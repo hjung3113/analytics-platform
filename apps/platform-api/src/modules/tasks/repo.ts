@@ -1,3 +1,4 @@
+import type { EntityLinkStatus } from '@ap/feature-shared/enums';
 import { type SQL, sql } from 'drizzle-orm';
 import { stateLiteral } from '../../db/schema/check-values.js';
 import type { ListCursor } from '../../lib/list-cursor.js';
@@ -338,7 +339,7 @@ function releasedWithVocPredicate() {
           AND link.target_type = 'task'
           AND link.target_id = task.tasks.id
           AND link.relation_type = 'evidence_of'
-          AND link.status = 'active'
+          AND link.status = ${stateLiteral<EntityLinkStatus>('active')}
       )`;
 }
 /** Status set of the `in-flight` group; `statusColumn` is the status column reference. */
@@ -365,7 +366,7 @@ export function taskReleasedWithPublicUpdatePredicate(taskTable: SQL): SQL {
           AND link.target_type = 'task'
           AND link.target_id = ${taskTable}.id
           AND link.relation_type = 'evidence_of'
-          AND link.status = 'active'
+          AND link.status = ${stateLiteral<EntityLinkStatus>('active')}
       )`;
 }
 
@@ -559,7 +560,7 @@ export async function resolveTaskSource(
      AND el.target_type = 'task_request'
      AND el.target_id = tr.id
      AND el.relation_type = 'requested_task'
-     AND el.status = 'active'
+     AND el.status = ${stateLiteral<EntityLinkStatus>('active')}
     LEFT JOIN finding.findings f
       ON f.workspace_id = tr.workspace_id
      AND f.id = el.source_id
@@ -660,7 +661,7 @@ export async function countGroupedTasksForReport(
        AND link.source_type = 'voc'
        AND link.target_type = 'task'
        AND link.relation_type = 'evidence_of'
-       AND link.status = 'active'
+       AND link.status = ${stateLiteral<EntityLinkStatus>('active')}
       JOIN voc.vocs voc
         ON voc.id = link.source_id
        AND voc.workspace_id = link.workspace_id

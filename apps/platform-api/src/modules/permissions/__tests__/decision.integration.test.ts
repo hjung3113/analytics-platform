@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { deleteRecoveryFixtureParents } from '../../../test-support/recovery-fixtures.js';
 
+import type { PermissionRequestStatus, PermissionSelfApproval } from '@ap/feature-shared/enums';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -199,7 +200,7 @@ describe.skipIf(!runIntegration)('permission request decisions', () => {
     input: {
       capability?: string;
       managedSystemId?: string | null;
-      status?: string;
+      status?: PermissionRequestStatus;
       requesterActorId?: string;
     } = {},
   ): Promise<string> {
@@ -219,7 +220,7 @@ describe.skipIf(!runIntegration)('permission request decisions', () => {
             ? null
             : defaultSystemId,
         `${TEST_REASON}${randomUUID()}`,
-        input.status ?? 'pending',
+        (input.status ?? 'pending') satisfies PermissionRequestStatus,
       ],
     );
     return inserted.rows[0]?.id ?? '';
@@ -698,7 +699,7 @@ describe.skipIf(!runIntegration)('permission request decisions', () => {
     const actor = {
       actor_id: requesterId,
       workspace_id: WORKSPACE_ID,
-      role_level: 'developer',
+      role_level: 'developer' as const,
     };
     await expect(
       check.checkCapability(actor, 'finding.read', {
@@ -863,7 +864,7 @@ describe.skipIf(!runIntegration)('permission request decisions', () => {
 
   it('forbids self-approval by policy but lets a separate admin approve without an envelope', async ({ onTestFinished }) => {
     const { rows: [previous] } = await migrateDb.pool.query<{
-      permission_self_approval: string;
+      permission_self_approval: PermissionSelfApproval;
       updated_at: Date;
     }>('select permission_self_approval, updated_at from core.workspace_settings where workspace_id = $1', [WORKSPACE_ID]);
     onTestFinished(async () => {
@@ -871,7 +872,7 @@ describe.skipIf(!runIntegration)('permission request decisions', () => {
       if (previous) {
         await migrateDb.pool.query(
           'update core.workspace_settings set permission_self_approval = $2, updated_at = $3 where workspace_id = $1',
-          [WORKSPACE_ID, previous.permission_self_approval, previous.updated_at],
+          [WORKSPACE_ID, previous.permission_self_approval satisfies PermissionSelfApproval, previous.updated_at],
         );
       } else {
         await migrateDb.pool.query('delete from core.workspace_settings where workspace_id = $1', [WORKSPACE_ID]);
@@ -1525,7 +1526,7 @@ describe.skipIf(!runIntegration)('permission request decisions', () => {
   });
 
   it('self grants obey policy and require paired strict audit metadata', async () => {
-    const saved = await db.pool.query(
+    const saved = await db.pool.query<{ permission_self_approval: PermissionSelfApproval }>(
       'select * from core.workspace_settings where workspace_id = $1',
       [WORKSPACE_ID],
     );
@@ -1560,7 +1561,7 @@ describe.skipIf(!runIntegration)('permission request decisions', () => {
     } finally {
       await migrateDb.pool.query(
         'update core.workspace_settings set permission_self_approval = $2 where workspace_id = $1',
-        [WORKSPACE_ID, saved.rows[0]?.permission_self_approval ?? 'allowed'],
+        [WORKSPACE_ID, (saved.rows[0]?.permission_self_approval ?? 'allowed') satisfies PermissionSelfApproval],
       );
     }
   });

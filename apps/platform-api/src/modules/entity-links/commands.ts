@@ -1,3 +1,5 @@
+import type { EntityLinkStatus, EntityLinkVisibility } from '@ap/feature-shared/enums';
+import { stateLiteral } from '../../db/schema/check-values.js';
 import type { EntityLinkEntityType, EntityLinkRelationType } from '@ap/feature-shared';
 import { sql } from 'drizzle-orm';
 import type { Db } from '../../db/client.js';
@@ -33,7 +35,7 @@ export async function createEntityLink(
     relationType: EntityLinkRelationType;
     managedSystemId: string;
     createdBy: string;
-    visibility: 'internal_only' | 'summary_visible';
+    visibility: Extract<EntityLinkVisibility, 'internal_only' | 'summary_visible'>;
     internalWritePath?: 'task_request_conversion';
   },
 ): Promise<{ row: EntityLinkRow; inserted: boolean }> {
@@ -139,7 +141,7 @@ export async function readRecoveryDependencies(
       SELECT CASE WHEN link.source_type=a.type AND link.source_id=a.id THEN link.target_type ELSE link.source_type END,
         CASE WHEN link.source_type=a.type AND link.source_id=a.id THEN link.target_id ELSE link.source_id END,a.depth+1
       FROM affected a JOIN core.entity_links_app link ON link.workspace_id=${workspaceId}::uuid
-        AND link.status='active' AND link.relation_type IN ('evidence_of','created_finding','requested_task','converted_to')
+        AND link.status=${stateLiteral<EntityLinkStatus>('active')} AND link.relation_type IN ('evidence_of','created_finding','requested_task','converted_to')
         AND ((link.source_type=a.type AND link.source_id=a.id) OR (link.target_type=a.type AND link.target_id=a.id))
       WHERE a.depth < 3
     ) SELECT DISTINCT type,id FROM affected WHERE type IN ('voc','finding','task') ORDER BY type,id`);

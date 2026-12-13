@@ -8,14 +8,15 @@
 import { type SQL, and, eq, inArray, sql } from 'drizzle-orm';
 
 import type { Db } from '../../db/client.js';
+import { stateLiteral } from '../../db/schema/check-values.js';
 import { actors } from '../../db/schema/core.js';
 import type { Tx } from '../../db/tx.js';
-import type { RoleLevel } from '@ap/feature-shared';
+import type { ActorType, RoleLevel } from '@ap/feature-shared/enums';
 
 export interface WorkspaceActor {
   id: string;
   role_level: RoleLevel;
-  actor_type: 'internal_member' | 'system';
+  actor_type: ActorType;
 }
 
 export async function findWorkspaceActor(
@@ -64,7 +65,7 @@ export async function findWorkspaceActorIds(
 export async function lockWorkspaceActor(
   tx: Tx,
   input: { workspaceId: string; actorId: string },
-): Promise<(WorkspaceActor & { actor_type: string }) | null> {
+): Promise<WorkspaceActor | null> {
   const rows = await tx
     .select({ id: actors.id, role_level: actors.roleLevel, actor_type: actors.actorType })
     .from(actors)
@@ -127,7 +128,7 @@ export async function listWorkspaceResponsibilityActors(
       and(
         eq(actors.workspaceId, workspaceId),
         currentActorId
-          ? sql`(${actors.actorType} = 'internal_member' OR ${actors.id} = ${currentActorId})`
+          ? sql`(${actors.actorType} = ${stateLiteral<ActorType>('internal_member')} OR ${actors.id} = ${currentActorId})`
           : eq(actors.actorType, 'internal_member'),
       ),
     )
@@ -137,7 +138,7 @@ export async function listWorkspaceResponsibilityActors(
 export interface WorkspaceMember {
   id: string;
   display_name: string;
-  role_level: string;
+  role_level: RoleLevel;
 }
 
 /** Internal members of a workspace (system actors are not people), for directory-style reads. */
