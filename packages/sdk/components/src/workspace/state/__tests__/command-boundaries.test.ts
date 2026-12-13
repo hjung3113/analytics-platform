@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import type { FreeNode } from '../../../dock/engine/tree';
+import { locatePanel, type FreeNode } from '../../../dock/engine/tree';
 import { applyCommand } from '../commands';
 import { layoutWithRowPx } from '../rows';
 import { readWorkspace } from '../read';
@@ -51,13 +51,27 @@ it('uses the next available group when a hidden preset tab has no surviving peer
   expect(result.panels).toEqual({ c: { place: { at: 'hidden' } } });
 });
 
-it('uses the live specification to reinstate a missing primary at the first tab', () => {
+it('uses the live specification to reinstate a missing primary at the first tab, in front', () => {
   const ctx = context(a, ['a', 'b']);
-  expect(readWorkspace(fit(b), ctx.spec, ctx)).toEqual(fit({ ...b, panels: ['a', 'b'] }));
+  expect(readWorkspace(fit(b), ctx.spec, ctx)).toEqual(fit({ ...b, panels: ['a', 'b'], active: 'a' }));
   expect(readWorkspace(fit(c), ctx.spec, ctx)).toEqual(fit({ ...a, panels: ['a', 'b'] }));
   const stack = { ...fit(a), layout: { mode: 'stack', rows: [{ node: c, px: 450 }] } };
   expect(readWorkspace(stack, ctx.spec, ctx).layout).toEqual({ mode: 'stack', rows: [{ node: { ...a, panels: ['a', 'b'] } }] });
 });
+
+it.each(['its saved tab slot', 'a slot that no longer matches'])(
+  'opens a returning primary in front of the tab the user left in %s', (slot) => {
+    const linked = context(branch('row', [1, 1, 1], a, b, c), ['a', 'b', 'c']);
+    const away: Ctx = { viewport, spec: { ...linked.spec, panelIds: ['b', 'c'], primaryId: 'c',
+      presets: [{ id: 'base', layout: branch('row', [1, 1], b, c) }] } };
+    const moved = applyCommand(readWorkspace(null, linked.spec, linked), { type: 'move', panelId: 'a', target: { panelId: 'b', position: 'center' } }, linked);
+    const reading = applyCommand(moved, { type: 'engineEdit', edit: { kind: 'activate', panelId: 'b' } }, linked);
+    const departed = readWorkspace(reading, away.spec, away);
+    const saved = slot === 'its saved tab slot' ? departed
+      : applyCommand(departed, { type: 'move', panelId: 'c', target: { panelId: 'b', position: 'center' } }, away);
+    const reopened = readWorkspace(saved, linked.spec, linked);
+    expect(locatePanel(reopened.layout, 'a')?.group.active).toBe('a');
+  });
 
 it('preserves the edge when renderer read-back docks a floating panel', () => {
   const ctx = context(branch('row', [1, 1], a, b), ['a', 'b']);
