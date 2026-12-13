@@ -35,9 +35,10 @@ export function useRowOrderMotion(keys: readonly string[], options?: { dragUpdat
     if (rows.length !== keys.length) return;
     const timing = animate ? readMotionTiming('fast', 'standard') : null;
     // Read all current positions before creating animations, to avoid forcing a layout for each row.
-    const next = rows.map((row, index) => ({ row, key: keys[index]!, top: row.offsetTop }));
+    const next = rows.map((row, index) => ({ row, key: keys[index], top: row.offsetTop }));
     const positions = new Map<string, RowPosition>();
     for (const { row, key, top } of next) {
+      if (key === undefined) continue;
       const prior = old.get(key);
       let motion = prior?.motion;
       if (!timing?.durationMs || prior?.top !== top) {

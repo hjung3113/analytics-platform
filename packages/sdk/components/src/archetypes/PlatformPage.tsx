@@ -545,8 +545,9 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
 const TITLE_FLOOR_REM = 7;
 
 function measureStageChrome(band: HTMLElement, trust: HTMLElement | null) {
-  const left = band.firstElementChild!;
-  const right = band.lastElementChild!;
+  const left = band.firstElementChild;
+  const right = band.lastElementChild;
+  if (!left || !right) throw new TypeError('PlatformPage header band requires left and right groups');
   // The left minimum includes the resolved title floor, lead reserve and breadcrumb gap.
   const leftMinimum = parseFloat(getComputedStyle(left).minWidth) || 0;
   // The Trust slot can shrink around the button. Include each box up to the right group,
