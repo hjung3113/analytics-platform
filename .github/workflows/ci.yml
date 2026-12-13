@@ -90,7 +90,7 @@ jobs:
           RUN_ID: ${{ github.run_id }}
           SHA: ${{ github.sha }}
         run: node .github/scripts/last-green-main-sha.mjs
-      # E2E selection (rules and --self-test in the script): a PR runs only the specs it changes; an uncomputable diff runs all.
+      # E2E selection (which specs a PR runs: rules and --self-test in the script); an uncomputable diff runs all.
       - id: e2e
         env:
           EVENT: ${{ github.event_name }}
@@ -735,7 +735,7 @@ jobs:
         run: node .github/scripts/ci-run-metrics.mjs
 
   # #666: each Playwright shard starts a dev server and runs with one worker. The full suite uses eight shards.
-  # A PR runs only the specs it changed, split by their estimated test time (#3355, #3471). #2182 balances full runs by test time.
+  # A PR runs the specs `select-e2e.mjs` picked, split by their estimated test time (#3355, #3471). #2182 balances full runs by test time.
   # Empty outputs (`changes` failed) fall back to the whole run: 8 shards, no spec list, base-path run; kit runs only outside PRs (#1931).
   platform-contracts-e2e-shard:
     name: Platform contracts (E2E shard ${{ matrix.shard }}/${{ needs.changes.result == 'success' && needs.changes.outputs.e2e_total || '8' }})

@@ -15,7 +15,7 @@
 //   a deleted or renamed spec                            → needs nothing
 //   a test file the main config collects but cannot be named (nested, `.test.*`), or a spec file name outside [A-Za-z0-9_.-]
 //     (it would become a regex filter)                    → all
-//   packages/sdk/components/src/{chart,dock,drawer}/ source → also the four WATCHED_SPECS (#4044); not __tests__/, *.test.* or *.md
+//   packages/sdk/components/src/{chart,dock,drawer}/ source → also the four WATCHED_SPECS (#4044); not __tests__/, __fixtures__/, *.test.* or *.md
 //   every other path (product code, helpers, config, docs) → needs nothing; main push runs every spec after the merge
 // A PR selection's shard count comes from its estimated test time (#3471): test calls counted statically in each spec × that file's seconds a test
 // (apps/platform-e2e/shard-weights.json). The count is an estimate calibrated on the observed suite (see TEST_CALL below); the budget's margin
@@ -45,7 +45,7 @@ const E2E_TEST_FILE = /^apps\/platform-e2e\/tests\/.*\.(?:spec|test)\.[cm]?[jt]s
 const SAFE_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]*\.spec\.ts$/;
 // #4044: main went red three times after chart, dock or drawer merges, because a PR that changes only product code ran no spec.
 // A PR that changes this SDK code also runs these specs. Tests and documents beside the code cannot change what a browser shows.
-const WATCHED_SOURCE = /^packages\/sdk\/components\/src\/(?:chart|dock|drawer)\/(?!(?:.*\/)?__tests__\/)(?!.*(?:\.test\.[cm]?[jt]sx?|\.md)$)/;
+const WATCHED_SOURCE = /^packages\/sdk\/components\/src\/(?:chart|dock|drawer)\/(?!(?:.*\/)?__(?:tests|fixtures)__\/)(?!.*(?:\.test\.[cm]?[jt]sx?|\.md)$)/;
 const WATCHED_SPECS = ['contract-board.spec.ts', 'contract-chart.spec.ts', 'log-lifecycle.spec.ts', 'menu-depths.spec.ts'];
 // A static count of matching call sites in a spec's source: `test(` and its modifiers, never `test.describe(` or `test.step(`; two on one line
 // count two, and a literal `test.each(...)` counts none. Calibrated on the observed suite, not exact: a loop that registers many tests at one
@@ -217,7 +217,7 @@ function selfTest() {
   for (const f of [`${C}chart/EChartImpl.tsx`, `${C}dock/DockEngine.tsx`, `${C}drawer/DetailDrawer.tsx`, `${C}chart/nested/a.ts`, `${C}dock/dock.css`]) {
     check(`watch: PR ${f}`, pr([f], all), sub(WATCH_SPECS));
   }
-  for (const f of [`${C}chart/__tests__/EChartImpl.redraw.test.tsx`, `${C}chart/__tests__/helpers.ts`, `${C}dock/a.test.tsx`, `${C}chart/AGENTS.md`,
+  for (const f of [`${C}chart/__tests__/EChartImpl.redraw.test.tsx`, `${C}chart/__tests__/helpers.ts`, `${C}chart/__fixtures__/baselineInput.ts`, `${C}chart/__fixtures__/valueAxisTall.json`, `${C}dock/a.test.tsx`, `${C}chart/AGENTS.md`,
     `${C}table/Table.tsx`, `${C}chartless/a.ts`, 'packages/sdk/ui/src/chart/a.ts']) {
     check(`watch: none for PR ${f}`, pr([f], all), NONEV);
   }
