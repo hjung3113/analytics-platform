@@ -4,6 +4,7 @@ import type { Lang } from '@ap/kernel';
 const numberRange = (from: number, to: number) => (from === to ? `${from}` : `${from}–${to}`);
 /** Whether the Korean reading of a pane number ends in a consonant, for the particle after it: 영 일 삼 육 칠 팔 (last digit 0 1 3 6 7 8) yes, 이 사 오 구 no. */
 export const hasFinalConsonant = (n: number) => [0, 1, 3, 6, 7, 8].includes(n % 10);
+const topic = (numbers: string) => (hasFinalConsonant(Number(numbers.at(-1))) ? '은' : '는');
 /** `와`/`과` after the Korean reading of a pane number. */
 const withParticle = (n: number) => (hasFinalConsonant(n) ? '과' : '와');
 
@@ -105,10 +106,10 @@ const KO = {
   copyContext: '이 시트 조건을 다른 시트에 복사',
   copyContextNone: '복사할 다른 시트가 없습니다',
   copied: (numbers: string, target: string) => `칸 ${numbers}의 조건을 '${target}'의 같은 칸에 복사했습니다`,
-  copySkipped: (numbers: string) => `칸 ${numbers}의 조건은 확인되지 않아 뺐습니다`,
-  copyUnavailable: (numbers: string) => `칸 ${numbers}의 화면을 열 수 없어 그 조건을 뺐습니다`,
-  copyUnreadable: (numbers: string) => `칸 ${numbers}의 주소를 읽을 수 없어 그 조건을 뺐습니다`,
-  copyRecipientsSkipped: (numbers: string) => `대상 시트의 칸 ${numbers}에 조건을 복사하지 못했습니다`,
+  copySkipped: (numbers: string) => `칸 ${numbers}${topic(numbers)} 조건이 확인되지 않아 제외했습니다`,
+  copyUnavailable: (numbers: string) => `칸 ${numbers}${topic(numbers)} 화면을 열 수 없어 제외했습니다`,
+  copyUnreadable: (numbers: string) => `칸 ${numbers}${topic(numbers)} 주소를 읽을 수 없어 제외했습니다`,
+  copyRecipientsSkipped: (numbers: string) => `대상 시트의 칸 ${numbers}${topic(numbers)} 조건을 받을 수 없어 제외했습니다`,
   copyNoEdits: (target: string) => `'${target}'에 복사하지 않았습니다`,
   copiedNone: (target: string, numbers: string) => `'${target}'에 복사하지 않았습니다. 칸 ${numbers}의 조건이 확인되지 않았습니다`,
   copiedNothing: (target: string) => `'${target}'에 복사할 칸이 없습니다. 같은 번호의 두 칸에 모두 화면이 있고 조건이 달라야 합니다`,

@@ -912,7 +912,7 @@ describe('actions before the source pane is verified', () => {
     fireEvent.click(await item('B'));
     expect(stored().sheets.map(sheet => sheet.panes)).toEqual([[unreadable], [target]]);
     expect(screen.queryByRole('button', { name: '실행 취소' })).toBeNull();
-    expect(screen.getByText("'B'에 복사하지 않았습니다. 칸 1의 주소를 읽을 수 없어 그 조건을 뺐습니다")).toBeVisible();
+    expect(screen.getByText("'B'에 복사하지 않았습니다. 칸 1은 주소를 읽을 수 없어 제외했습니다")).toBeVisible();
   });
 
   it.each([
@@ -973,7 +973,7 @@ describe('actions before the source pane is verified', () => {
     fireEvent.click(await screen.findByRole('menuitem', { name: 'B' }));
     await settle();
     expect(stored().sheets[1].panes[1]).toEqual(pane(`?${w2}`));
-    expect(document.body.textContent).toContain('칸 2의 조건은 확인되지 않아 뺐습니다');
+    expect(document.body.textContent).toContain('칸 2는 조건이 확인되지 않아 제외했습니다');
   });
 
   it('names an unavailable source in a partial sheet copy and leaves its target intact', async () => {
@@ -987,7 +987,7 @@ describe('actions before the source pane is verified', () => {
     openMenu(screen.getByRole('button', { name: '시트 동작: a' }));
     fireEvent.keyDown(await item(/이 시트 조건을 다른 시트에 복사/), { key: 'ArrowRight' });
     fireEvent.click(await item('B'));
-    const message = "칸 1의 조건을 'B'의 같은 칸에 복사했습니다. 칸 2의 화면을 열 수 없어 그 조건을 뺐습니다";
+    const message = "칸 1의 조건을 'B'의 같은 칸에 복사했습니다. 칸 2는 화면을 열 수 없어 제외했습니다";
     expect(await screen.findByText(message)).toBeVisible();
     expect(stored().sheets[1].panes[1]).toEqual(target);
     expect(ctx(stored().sheets[1].panes[0]!.query).global).toEqual(ctx(`?${w1}`).global);
@@ -1015,7 +1015,7 @@ describe('actions before the source pane is verified', () => {
     expect(target.panes[1]).toEqual(locked);
     expect(ctx(target.panes[0]!.query).global).toEqual(ctx(`?${w1}`).global);
     expect(screen.queryAllByRole('button', { name: '실행 취소' })).toHaveLength(undo ? 1 : 0);
-    expect(screen.getByText(`${notice}. 대상 시트의 칸 2에 조건을 복사하지 못했습니다`)).toBeVisible();
+    expect(screen.getByText(`${notice}. 대상 시트의 칸 2는 조건을 받을 수 없어 제외했습니다`)).toBeVisible();
   });
 
   it('names the skipped pane when applying conditions makes no edits', async () => {
