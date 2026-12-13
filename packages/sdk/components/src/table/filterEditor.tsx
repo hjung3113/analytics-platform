@@ -4,7 +4,7 @@
  * unmounts the editor). `+ 필터`, a chip body, a pinned button and a header funnel all open this same component.
  */
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
-import { betweenOrdered, calendarPeriod, FILTER_OPS_BY_KIND, type CalendarPeriodPreset, type ColumnFilter, type ColumnFilterOp, type ColumnFilterSpec, type Text } from '@ap/contracts';
+import { betweenOrdered, calendarPeriod, FILTER_OPS_BY_KIND, instantEpochMs, type CalendarPeriodPreset, type ColumnFilter, type ColumnFilterOp, type ColumnFilterSpec, type Text } from '@ap/contracts';
 import { useI18n, useMessages, type Lang } from '@ap/kernel';
 import { Button, Checkbox, cn, Input, Label, PopoverContent, Select, SelectContent, SelectItem, SelectTrigger, SelectValue, useImeEnterGuard } from '@ap/ui';
 import { COMPONENTS_MESSAGES } from '../messages';
@@ -49,6 +49,8 @@ function toLocalInput(iso: string | undefined, entry: InstantEntry | undefined):
 /** A browser drops `:00` seconds from a `datetime-local` value, so compare without it. */
 const trimSeconds = (text: string): string => text.replace(/\.000$/, '').replace(/(T\d{2}:\d{2}):00$/, '$1');
 const sameLocal = (a: string, b: string): boolean => trimSeconds(a) === trimSeconds(b);
+
+const sameInstant = (a: string | undefined, b: string | undefined): boolean => a !== undefined && b !== undefined && instantEpochMs(a) === instantEpochMs(b);
 
 const ZONE_ISSUES: Record<LocalFieldFailure, Text> = {
   format: COMPONENTS_MESSAGES.tableFilterZoneFormat,
@@ -171,10 +173,10 @@ export function FilterEditorForm({ field, active, lang, onApply, titleId, limit,
   const [draft, setDraft] = useState<Draft>(() => initialDraft(spec, active, field.entry));
   const [openedAt] = useState(() => Date.now());
   const presets = field.entry?.presets;
-  const presetRanges = useMemo(() => presets?.map(preset => ({
-    preset,
-    range: instantPresetRange(preset, openedAt, field.entry),
-  })), [presets, openedAt, field.entry]);
+  const presetRanges = useMemo(() => presets?.map(preset => {
+    const range = instantPresetRange(preset, openedAt, field.entry);
+    return { preset, range, instants: range && { from: fromLocalInput(range.from, undefined, field.entry).value, to: fromLocalInput(range.to, undefined, field.entry).value } };
+  }), [presets, openedAt, field.entry]);
   const [query, setQuery] = useState('');
   const [refused, setRefused] = useState<FilterLimit | null>(null);
   const ime = useImeEnterGuard();
@@ -223,8 +225,11 @@ export function FilterEditorForm({ field, active, lang, onApply, titleId, limit,
     } else if (spec.kind === 'instant') {
       value = <div className="space-y-1">
         {presetRanges && presetRanges.length > 0 && <div role="group" aria-label={m('tableFilterInstantPresets')} className="flex flex-wrap gap-1 break-keep">
-          {presetRanges.map(({ preset, range }) => {
-            const pressed = range !== null && sameLocal(draft.a, range.from) && sameLocal(draft.b, range.to);
+          {presetRanges.map(({ preset, range, instants }) => {
+            // Compare what 적용 would send: an untouched bound keeps milliseconds the field does not show.
+            const pressed = filter?.op === 'between' && instants !== null
+              && sameInstant((filter.value as { from?: string }).from, instants.from)
+              && sameInstant((filter.value as { to?: string }).to, instants.to);
             return <Button
               key={preset}
               type="button"

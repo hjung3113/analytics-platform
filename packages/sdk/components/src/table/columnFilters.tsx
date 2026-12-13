@@ -34,9 +34,14 @@ function instantText(value: string, lang: Lang, entry?: InstantEntry): string {
 /** The calendar day of a bound that is exactly midnight in the field's zone, else `null`. */
 function midnightDay(value: string, entry?: InstantEntry): string | null {
   try {
-    if (instantEpochMs(value) % 1000 !== 0) return null;
+    const epoch = instantEpochMs(value);
+    if (epoch % 1000 !== 0) return null;
     const wall = instantToLocalField(value, entry?.timeZone);
-    return wall?.endsWith(' 00:00:00') ? wall.slice(0, 10) : null;
+    if (!wall?.endsWith(' 00:00:00')) return null;
+    // A repeated midnight reads 00:00 twice; only the first one starts the day, so the second is not a day boundary.
+    const before = instantToLocalField(new Date(epoch - 1000).toISOString(), entry?.timeZone);
+    const day = wall.slice(0, 10);
+    return before && before.slice(0, 10) < day ? day : null;
   } catch { return null; }
 }
 

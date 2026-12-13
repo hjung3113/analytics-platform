@@ -189,6 +189,27 @@ describe('instant filter editor period presets', () => {
     expect(lastWeekBtn.getAttribute('aria-pressed')).toBe('true');
   });
 
+  it('does not show a preset as pressed when the applied bound differs below what the field shows', async () => {
+    const cols: PlatformColumn<Row>[] = [{
+      id: 'at',
+      header: '시각',
+      filter: { kind: 'instant', ops: ['between'] },
+      filterEntry: { timeZone: 'Asia/Seoul', precision: 'second', presets: ['lastWeek'] },
+      value: () => '-',
+    }];
+    // The field reads 2026-12-07 00:00:00, but applying it keeps the half second.
+    const initial: ColumnFilter[] = [
+      { id: 'at', op: 'between', value: { from: '2026-12-06T15:00:00.500Z', to: '2026-12-13T15:00:00.000Z' } },
+    ];
+    render(<Owner cols={cols} initial={initial} onChange={vi.fn()} />);
+    await waitFor(() => expect(screen.getByRole('button', { name: '시각 필터' })).toBeTruthy());
+    fireEvent.click(screen.getByRole('button', { name: '시각 필터' }));
+    const lastWeek = await screen.findByRole('button', { name: '지난주' });
+    expect(lastWeek.getAttribute('aria-pressed')).toBe('false');
+    fireEvent.click(lastWeek);
+    expect(lastWeek.getAttribute('aria-pressed')).toBe('true');
+  });
+
   it('omits preset shortcuts when filterEntry.presets is not configured', async () => {
     const cols: PlatformColumn<Row>[] = [{
       id: 'at',
@@ -219,5 +240,13 @@ describe('whole-day instant range wording', () => {
   it('keeps the times when either end is not midnight', () => {
     expect(text('2026-12-13T00:00:00+09:00', '2026-12-13T16:00:00+09:00')).toContain('4:00');
     expect(text('2026-12-13T00:00:30+09:00', '2026-12-14T00:00:00+09:00')).toContain('12:00');
+  });
+
+  it('keeps the times when an end is the second midnight of a repeated hour', () => {
+    // Havana repeats 00:00–01:00 on 2026-11-01: the range ending at the second midnight still includes that day.
+    const havana = (from: string, to: string) => describeFilter({ id: 'at', op: 'between', value: { from, to } }, spec, 'ko', { timeZone: 'America/Havana' });
+    expect(havana('2026-10-31T04:00:00.000Z', '2026-11-01T05:00:00.000Z')).not.toBe('2026-10-31 ~ 2026-10-31');
+    expect(havana('2026-10-31T04:00:00.000Z', '2026-11-01T05:00:00.000Z')).toContain('12:00');
+    expect(havana('2026-10-31T04:00:00.000Z', '2026-11-01T04:00:00.000Z')).toBe('2026-10-31 ~ 2026-10-31');
   });
 });
