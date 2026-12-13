@@ -82,9 +82,14 @@ export const COMPONENTS_MESSAGES = {
   },
   statusChangeError: { ko: '상태를 변경하지 못했습니다. 다시 시도하세요.', en: 'Could not change the status. Try again.' },
 
-  // The value leads: the line truncates at its end, and the comparison base must stay visible (#2743 ②).
+  // The previous value comes first (#2743 ②).
   statComparisonPrior: { ko: '이전 {value} · 전기 대비', en: 'Prior {value} · vs. prior period' },
   statComparisonNoChange: { ko: '변화 없음', en: 'No change' },
+  statComparisonBand: { ko: '±{band} 이내', en: 'Within ±{band}' },
+  screenFavoriteAdd: { ko: '화면을 즐겨찾기에 추가', en: 'Add screen to favorites' },
+  screenFavoriteRemove: { ko: '화면을 즐겨찾기에서 제거', en: 'Remove screen from favorites' },
+  screenFavoriteScope: { ko: '조회 조건은 저장하지 않습니다.', en: 'Query conditions are not saved.' },
+  targetStaged: { ko: '선택한 대상이 아직 적용되지 않았습니다.', en: 'The selected target has not been applied yet.' },
   statComparisonPriorLabel: { ko: '이전', en: 'Prior' },
   statComparisonUp: { ko: '증가', en: 'up' },
   statComparisonDown: { ko: '감소', en: 'down' },

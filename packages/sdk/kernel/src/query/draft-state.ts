@@ -1,7 +1,7 @@
 import { decodePageConditions, PageConditionError } from './page-conditions';
-import { hasRequiredContextAlternative } from './condition-preset';
+import { hasRequiredContextAlternative, TARGET_CONTEXT_KEYS } from './condition-preset';
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { buildQuery, calendarPeriod, CUSTOM_GROUP_AXIS, emptyGlobal, incompleteMetricPair, missingRequiredContext, pageConditionKeys, parseQuery, sameGlobal, shift, type EquipmentAxisDescriptor, type GlobalContext, type Pair, type PlatformAdapter, type Session } from '@ap/contracts';
+import { buildQuery, calendarPeriod, CUSTOM_GROUP_AXIS, emptyGlobal, incompleteMetricPair, missingRequiredContext, pageConditionKeys, parseQuery, sameGlobal, shift, type ContextKey, type EquipmentAxisDescriptor, type GlobalContext, type Pair, type PlatformAdapter, type Session } from '@ap/contracts';
 import { createHistoryState, useScreenHistory, canonicalHistoryQuery, historyChanged } from './query-history';
 import { queryHistoryId, type QueryHistoryStore, type QueryHistoryKey, type QueryHistoryEntry } from '@ap/contracts';
 import { classifyMetricInit } from '../registry/metric-init';
@@ -64,6 +64,19 @@ function reconcile(state: Snapshot | null, input: DraftInputs): Snapshot {
   if (state.address === input.url) return state;
   return { ...state, address: input.url, addressGeneration: state.addressGeneration + 1, draft: initial(input), editRevision: 0, historyInitialized: false, pageBasis: undefined, lastRestoreRevision: undefined, pending: null };
 }
+const alternativeLabels = {
+  ko: new Intl.ListFormat('ko', { type: 'disjunction' }),
+  en: new Intl.ListFormat('en', { type: 'disjunction' }),
+};
+
+function requiredAlternativeLabel(keys: readonly ContextKey[]) {
+  if (keys.every(key => TARGET_CONTEXT_KEYS.some(target => target === key))) return QUERY_TARGET_LABEL;
+  return {
+    ko: alternativeLabels.ko.format(keys.map(key => CONTEXT_LABELS[key].ko)),
+    en: alternativeLabels.en.format(keys.map(key => CONTEXT_LABELS[key].en)),
+  };
+}
+
 export function queryMissingRequired(menu: MenuEntry | null, global: GlobalContext, page: Pair[]): QueryMissing[] {
   const required = menu?.query?.mode === 'apply' ? menu.query.required : undefined;
   const anyContext = required?.anyContext;
@@ -71,7 +84,7 @@ export function queryMissingRequired(menu: MenuEntry | null, global: GlobalConte
   return [
     ...missingRequiredContext(required?.context ?? [], global).map(key => ({ key, label: CONTEXT_LABELS[key] })),
     ...(anyContext && !hasRequiredContextAlternative(anyContext, menu, page, global)
-      ? [{ key: 'required.anyContext', label: QUERY_TARGET_LABEL }]
+      ? [{ key: 'required.anyContext', label: requiredAlternativeLabel(anyContext) }]
       : []),
     ...(required?.page ?? []).filter(({ key }) => {
       const channel = channels?.get(key);

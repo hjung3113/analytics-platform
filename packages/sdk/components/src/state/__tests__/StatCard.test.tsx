@@ -266,10 +266,19 @@ it('leaves a trend-only footnote to auto placement (no empty comparison row abov
   expect(screen.getByText('각주')).not.toHaveClass('row-start-5');
 });
 
-it('leads the prior line with the value and keeps the full line as its tooltip, so a truncated line still shows the base (#2743 ②)', () => {
-  render(<I18nProvider><StatCard label="체류" value="0.084" unit="시간/Job"
+it('wraps the full comparison basis beside the trend, keeping its value and tooltip (#4036)', () => {
+  render(<I18nProvider><StatCard label="체류" value="0.084" unit="시간/Job" trend={[0.085, 0.084]}
     comparison={{ kind: 'absolute', current: 0.084, previous: 0.085, good: 'down', formatValue: v => `${v} 시간/Job`, formatChange: v => `${v}h` }} /></I18nProvider>);
   const line = screen.getByText('이전 0.085 시간/Job · 전기 대비');
   expect(line).toHaveAttribute('title', '이전 0.085 시간/Job · 전기 대비');
-  expect(line.className).toContain('truncate');
+  expect(line).toHaveClass('whitespace-normal', 'wrap-anywhere');
+  expect(line).not.toHaveClass('truncate');
+});
+
+it('shows the declared positive no-change band alongside the judgment', () => {
+  const bandFormat = { formatNoChangeBand: (value: number) => `${value}%p` };
+  render(<I18nProvider><StatCard label="물리 점유율" value="86.0" unit="%"
+    comparison={{ ...comparison, ...bandFormat, current: 86, previous: 86.7, noChangeBand: 2 }} /></I18nProvider>);
+  expect(screen.getByText(/±2%p 이내/)).toBeVisible();
+  expect(screen.getByText('변화 없음').parentElement).toHaveTextContent('±2%p 이내');
 });

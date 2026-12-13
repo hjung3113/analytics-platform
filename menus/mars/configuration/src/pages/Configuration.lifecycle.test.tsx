@@ -457,7 +457,7 @@ describe('Configuration lifecycle regressions', () => {
     expect(params.get('to')).toBe('2026-11-18T00:00:00');
     expect(params.get('status')).toBe('all');
     expect(requests).not.toHaveBeenCalled();
-    expect(host.textContent).toContain('대상을 선택하세요');
+    expect(host.textContent).toContain('조회할 설비나 그룹을 선택하세요');
     expect(host.textContent!.split(LEGACY_NOTE).length - 1).toBe(1);
     expect(host.textContent).not.toContain('필터 값이 올바르지 않습니다');
     expect(hasResetButton()).toBe(false);

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { House } from 'lucide-react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { I18nProvider, PlatformProvider, createRegistry } from '@ap/kernel';
@@ -16,6 +16,7 @@ import { BOARD_LAYOUT_ENGINE_KEY } from '../layoutEngine';
 import { legacyBoard as boardOf, legacySheet as sheet, seedLegacy as seed, V1_KEY } from '../__fixtures__/legacyBoard';
 import { resetBoardPresentationForTests } from '../boardPresentation';
 import { OpenInBoardAction } from '../OpenInBoardAction';
+import { dropIdleBoardSessionsForTests } from '../boardSession';
 
 const features = { export: false, savedView: false, annotate: false, compare: false, board: true };
 const apply = { ...noContext, time: 'apply' as const };
@@ -62,6 +63,42 @@ beforeEach(() => {
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); vi.restoreAllMocks(); window.history.replaceState(null, '', '/'); });
+
+it('shares the pane menu and its applied conditions with a browser that has no copy of the sheet', async () => {
+  const query = '?v=1&from=2026-01-01T00:00:00&to=2026-01-02T00:00:00';
+  seed(boardOf([sheet('sender-sheet', { panes: [{ menuId: 'alpha', params: {}, query }] })]));
+  const writeText = vi.fn(async (_text: string) => {});
+  vi.stubGlobal('isSecureContext', true);
+  Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+  try {
+    const sender = mount('/board?sheet=sender-sheet');
+    const actions = await screen.findByRole('button', { name: '조회 조건 동작' });
+    fireEvent.keyDown(actions, { key: 'Enter' });
+    const share = await screen.findByRole('menuitem', { name: '현재 조건 공유' });
+    const help = share.getAttribute('aria-description');
+    fireEvent.click(share);
+    await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
+    const copied = new URL(writeText.mock.calls[0]![0]);
+    expect(copied.pathname).toBe('/mars/alpha');
+    expect(copied.searchParams.get('from')).toBe('2026-01-01T00:00:00');
+    expect(window.location.search).toBe('?sheet=sender-sheet');
+    const notice = document.querySelector('[data-toast-stack]')?.textContent;
+    sender.unmount();
+    dropIdleBoardSessionsForTests();
+    localStorage.clear();
+    const local = mount('/board?sheet=sender-sheet');
+    await screen.findByRole('tab', { name: '시트 1' });
+    expect(window.location.search).not.toBe('?sheet=sender-sheet');
+    expect(screen.queryByText('page body')).toBeNull();
+    local.unmount();
+    mount(copied.pathname + copied.search);
+    expect(await screen.findByText('page body')).toBeVisible();
+    expect(help).toContain('선택한 칸의 화면과 적용된 조건');
+    expect(notice).toContain('선택한 칸의 화면과 적용된 조건을 담은 링크를 복사했습니다.');
+  } finally {
+    Reflect.deleteProperty(navigator, 'clipboard');
+  }
+});
 
 describe('board host: minimize, restore, close (893c)', () => {
   it('C1/C2: a menu move minimizes with no extra step; the chip restores the same instance; the rail open and every restore are replaces', async () => {

@@ -106,7 +106,7 @@
 - **P1** 체크(Module·Motion 거르기)와 판정·날짜 강조는 표시 입력이라 다시 조회하지 않는다. 조회 입력이 같은 패널은 같은 응답을 나눈다.
   - 이유: 거르기와 강조마다 다시 조회하면 같은 응답을 여러 번 읽는다.
   - 제안: 역채움, `menus/mars/hw-time/src/panels.ts` `queryInputs`·`displayInputs`; SDK 동작은 [Kernel §5 패널 선언](../../../../docs/contract/kernel/05-00-menu-extension-contract.md#5-menu-extension-contract)(Candidate, #2433)
-- **P4** 원본 표는 표·CSV 내보내기를 켜고 내보내기 엔드포인트(행 120)를 쓴다. Motion 판정 표는 CSV를 끈다.
+- **P4** 원본 표는 표·CSV 내보내기를 켜고 내보내기 엔드포인트(행 120)를 쓴다. Motion 판정 표는 CSV를 끈다. 원본 표의 긴 판정 문구는 열 안에서 줄바꿈한다.
   - 이유: 원본 표만 밖에서 다시 볼 행이다.
 - **P5** 가로 막대는 행이 많으면 높이를 고정하고 안에서 스크롤한다(`rowPitch`). 범주 확대 대신 Brush를 둔다.
   - 이유: 설비 × Module 행이 수십 개라 막대가 얇아지면 못 읽는다([ADR-0079](../../../../docs/adr/0079-chart-row-focus-row-pitch.md)).
