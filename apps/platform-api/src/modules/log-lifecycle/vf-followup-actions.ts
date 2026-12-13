@@ -54,7 +54,7 @@ export function vfFollowupActions({ checkService }: { checkService: CheckService
   const cancelAccess = vfHumanAccess(checkService, permission.capability, { idKey: 'followupId', visible: vfFollowupVisible });
   const commonSpec = {
     menuId: 'log-model-round', permission: permission.permission, requiresScope: false, concurrency: 'none',
-    idempotencyKeyFormat: 'uuid-v4', invalidates: [],
+    idempotencyKeyFormat: 'uuid-v4', invalidates: ['logLifecycle.vfReviewItems'],
   } as const;
 
   return [{

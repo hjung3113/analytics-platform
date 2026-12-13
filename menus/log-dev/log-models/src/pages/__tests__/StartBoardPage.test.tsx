@@ -4,10 +4,10 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { Cpu } from 'lucide-react';
 import { groupId, menuPermission, spaceId, type ActionResponse, type ApiResponse, type MenuAction, type MenuQuery } from '@ap/contracts';
-import { createRegistry, I18nProvider, PlatformProvider } from '@ap/kernel';
+import { createRegistry, I18nProvider, PlatformProvider, useMenuAction } from '@ap/kernel';
 import { memoryStorage, testAdapter, testSession } from '@ap/kernel/testing';
 import { DetailPanelSlotProvider, useDetailPanelSlotHost } from '@ap/ui';
-import { GATE_DECIDE, ITEM_DECIDE, PROJECT_MANAGE, ROUND_MANAGE, type Model, type VfDetail, type VfReview } from '../../endpoints';
+import { actionNamed, GATE_DECIDE, ITEM_DECIDE, PROJECT_MANAGE, ROUND_MANAGE, type Model, type VfDetail, type VfReview } from '../../endpoints';
 import { manifests } from '../../index';
 import { setStartBoardReviewSource, type StartBoardReviewSource } from '../../start-board-review-slot';
 import StartBoardPage, { RegistrationEntry } from '../StartBoardPage';
@@ -85,7 +85,7 @@ function DetailHost() {
   return <aside ref={slot.ref} />;
 }
 
-function mount({ upload = true, review = true, register = false, manage = true, catalog = manage, lang = 'ko', gate = false, restrictRound = false, destinations, respond, drawer, onSessionSwitch, itemLabels }: {
+function mount({ upload = true, review = true, register = false, manage = true, catalog = manage, lang = 'ko', gate = false, restrictRound = false, destinations, respond, drawer, onSessionSwitch, itemLabels, extra }: {
   upload?: boolean; review?: boolean; register?: boolean; manage?: boolean; catalog?: boolean;
   lang?: 'ko' | 'en';
   gate?: boolean; restrictRound?: boolean;
@@ -94,6 +94,7 @@ function mount({ upload = true, review = true, register = false, manage = true, 
   drawer?: (action: MenuAction) => Promise<ActionResponse<unknown>>;
   onSessionSwitch?: (switchSession: () => void) => void;
   itemLabels?: StartBoardReviewSource['itemLabels'];
+  extra?: React.ReactNode;
 }) {
   if (drawer) vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
   const storage = memoryStorage();
@@ -135,6 +136,7 @@ function mount({ upload = true, review = true, register = false, manage = true, 
   const page = register ? <RegistrationEntry /> : <StartBoardPage />;
   render(<I18nProvider><PlatformProvider adapter={adapter} registry={mountedRegistry}>
     {drawer ? <DetailPanelSlotProvider>{page}<DetailHost /></DetailPanelSlotProvider> : page}
+    {extra}
   </PlatformProvider></I18nProvider>);
   return menuQuery;
 }
@@ -1004,4 +1006,423 @@ it.each(['queue access denied', 'a new attempt for the same item'])('keeps the d
     expect(await queueLink(queueRow.itemId)).toHaveAttribute('href', expect.stringContaining(`attempt=${replacement.attemptId}`));
     expect((await openItem(queueRow.itemId)).getByLabelText(reasonLabel)).toHaveValue('');
   }
+});
+
+it('requests in-progress projects ordered by recent project activity without changing columns or the registration picker', async () => {
+  const first = { ...model, id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1', code: 'Z-900', name: '최근 작업 모델' };
+  const second = { ...model, id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2', code: 'A-100', name: '이전 작업 모델' };
+  const boardQuery = mount({
+    review: false,
+    respond: () => answer({ rows: [first, second], total: 6 }),
+  });
+
+  await screen.findByText('최근 작업 모델');
+  const table = screen.getByRole('table', { name: projectTitle });
+  const rows = within(table).getAllByRole('row');
+  expect(rows).toHaveLength(3);
+  expect(rows[1]).toHaveTextContent('최근 작업 모델');
+  expect(rows[2]).toHaveTextContent('이전 작업 모델');
+  expect(within(rows[0]!).getAllByRole('columnheader').map(h => h.textContent)).toEqual([
+    '모델', '설비사', '개발 단계', '최근 차수', '자동 검증', 'Gate', '작업',
+  ]);
+  expect(boardQuery.mock.calls.find(([request]) => request.endpoint === 'logLifecycle.models')?.[0].params).toEqual({
+    q: null,
+    page: 0,
+    pageSize: 4,
+    includeClosedProjects: false,
+    filters: [{ id: 'stage', op: 'isNotEmpty' }],
+    sorting: [{ id: 'projectActivity', desc: true }],
+  });
+
+  cleanup();
+  const pickerQuery = mount({
+    register: true,
+    review: false,
+    respond: () => answer({ rows: [second, first], total: 2 }),
+  });
+  await screen.findByText(/A-100/);
+  const pickerParams = pickerQuery.mock.calls.find(([request]) => request.endpoint === 'logLifecycle.models')?.[0].params;
+  expect(pickerParams).toEqual({ q: null, page: 0, pageSize: 10 });
+});
+
+it('refreshes the in-progress projects preview when a VF decision succeeds in the start-board drawer and moves the fifth project into the displayed four', async () => {
+  const projects = [1, 2, 3, 4, 5].map(index => ({
+    ...model,
+    id: `aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa${index}`,
+    code: `ACT-${index}`,
+    name: `프로젝트 ${index}`,
+    project: {
+      projectId: `bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb${index}`,
+      stage: 'alpha',
+      latestRound: { id: `cccccccc-cccc-4ccc-8ccc-ccccccccccc${index}`, seq: index, status: 'open' },
+    },
+  }));
+  const fifth = projects[4]!;
+  const fifthQueueRow = {
+    ...queueRow,
+    itemId: 'VF-500',
+    projectId: fifth.project.projectId,
+    roundId: fifth.project.latestRound.id,
+    modelCode: fifth.code,
+  };
+  let saved = false;
+  const action = vi.fn(async (): Promise<ActionResponse<unknown>> => {
+    saved = true;
+    return {
+      ...writeEnvelope,
+      outcome: 'ok',
+      version: null,
+      fieldErrors: [],
+      data: {
+        decisionId: '11111111-1111-4111-8111-111111111111',
+        requestId: fifthQueueRow.requestId,
+        itemId: fifthQueueRow.itemId,
+        verdictRevision: 'rev-1',
+        decisionDigest: 'd'.repeat(64),
+        decisionVersion: 1,
+        recordedAt: '2026-12-14T00:00:00.000Z',
+      },
+    };
+  });
+  mount({
+    lang: 'en',
+    drawer: action,
+    respond: request => {
+      if (request.endpoint === 'logLifecycle.vfMyQueue') {
+        return saved ? answer({ rows: [], total: 0 }) : answer({ rows: [fifthQueueRow], total: 1 });
+      }
+      if (request.endpoint === 'logLifecycle.vfReviewItems') {
+        const item = boardItem(fifthQueueRow);
+        return answer(boardReview(saved
+          ? { ...item, pending: false, waitingReason: null, currentDecision: earlier, decisionVersion: 1, reason: DRAFT_REASON, decisions: [earlier] }
+          : item));
+      }
+      const ordered = saved ? [fifth, projects[0]!, projects[1]!, projects[2]!] : projects.slice(0, 4);
+      return answer({ rows: ordered, total: 5 });
+    },
+  });
+
+  const projectTable = () => within(screen.getByRole('table', { name: 'Development projects in progress' }));
+  await screen.findByText('프로젝트 1');
+  expect(projectTable().queryByText('프로젝트 5')).toBeNull();
+  expect(projectTable().getByText('프로젝트 4')).toBeVisible();
+
+  const dialog = await openItem(fifthQueueRow.itemId);
+  enterReason(dialog);
+  fireEvent.click(dialog.getByRole('button', { name: 'Record decision' }));
+  await waitFor(() => expect(action).toHaveBeenCalledOnce());
+
+  await waitFor(() => expect(projectTable().getByText('프로젝트 5')).toBeVisible());
+  const rows = projectTable().getAllByRole('row');
+  expect(rows).toHaveLength(5);
+  expect(rows[1]).toHaveTextContent('프로젝트 5');
+  expect(projectTable().queryByText('프로젝트 4')).toBeNull();
+});
+
+it('keeps the project count badge and visible busy rows without flashing on a held refetch after a save', async () => {
+  const projects = [1, 2, 3, 4, 5].map(index => ({
+    ...model,
+    id: `aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa${index}`,
+    code: `ACT-${index}`,
+    name: `프로젝트 ${index}`,
+    project: {
+      projectId: `bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbb${index}`,
+      stage: 'alpha',
+      latestRound: { id: `cccccccc-cccc-4ccc-8ccc-ccccccccccc${index}`, seq: index, status: 'open' },
+    },
+  }));
+  const fifth = projects[4]!;
+  const fifthQueueRow = {
+    ...queueRow,
+    itemId: 'VF-500',
+    projectId: fifth.project.projectId,
+    roundId: fifth.project.latestRound.id,
+    modelCode: fifth.code,
+  };
+  let saved = false;
+  let modelsReadCount = 0;
+  const firstRead = pendingRead();
+  const heldRefetch = pendingRead();
+  const action = vi.fn(async (): Promise<ActionResponse<unknown>> => {
+    saved = true;
+    return {
+      ...writeEnvelope,
+      outcome: 'ok',
+      version: null,
+      fieldErrors: [],
+      data: {
+        decisionId: '11111111-1111-4111-8111-111111111111',
+        requestId: fifthQueueRow.requestId,
+        itemId: fifthQueueRow.itemId,
+        verdictRevision: 'rev-1',
+        decisionDigest: 'd'.repeat(64),
+        decisionVersion: 1,
+        recordedAt: '2026-12-14T00:00:00.000Z',
+      },
+    };
+  });
+  mount({
+    lang: 'en',
+    drawer: action,
+    respond: request => {
+      if (request.endpoint === 'logLifecycle.vfMyQueue') {
+        return saved ? answer({ rows: [], total: 0 }) : answer({ rows: [fifthQueueRow], total: 1 });
+      }
+      if (request.endpoint === 'logLifecycle.vfReviewItems') {
+        const item = boardItem(fifthQueueRow);
+        return answer(boardReview(saved
+          ? { ...item, pending: false, waitingReason: null, currentDecision: earlier, decisionVersion: 1, reason: DRAFT_REASON, decisions: [earlier] }
+          : item));
+      }
+      modelsReadCount += 1;
+      return modelsReadCount === 1 ? firstRead.promise : heldRefetch.promise;
+    },
+  });
+
+  const projectRegion = listRegion('Development projects in progress');
+  expectLoading(projectRegion);
+  expect(projectRegion.queryByRole('status')).toBeNull();
+
+  await act(async () => firstRead.resolve(answer({ rows: projects.slice(0, 4), total: 5 })));
+  await projectRegion.findByText('프로젝트 1');
+  expect(projectRegion.getByRole('status')).toHaveTextContent('4 of 5');
+  expect(projectRegion.getByRole('table')).toHaveAttribute('aria-busy', 'false');
+
+  const dialog = await openItem(fifthQueueRow.itemId);
+  enterReason(dialog);
+  fireEvent.click(dialog.getByRole('button', { name: 'Record decision' }));
+  await waitFor(() => expect(modelsReadCount).toBe(2));
+
+  expect(projectRegion.getByRole('status')).toHaveTextContent('4 of 5');
+  expect(projectRegion.getByText('프로젝트 1')).toBeVisible();
+  expect(projectRegion.getByRole('table')).toHaveAttribute('aria-busy', 'true');
+
+  await act(async () => heldRefetch.resolve(answer({ rows: [fifth, projects[0]!, projects[1]!, projects[2]!], total: 5 })));
+  await waitFor(() => expect(projectRegion.getByText('프로젝트 5')).toBeVisible());
+  expect(projectRegion.getByRole('table')).toHaveAttribute('aria-busy', 'false');
+  expect(projectRegion.getByRole('status')).toHaveTextContent('4 of 5');
+});
+
+it('keeps the empty project preview and count badge without flashing a skeleton on a held refetch after a save', async () => {
+  let saved = false;
+  let modelsReadCount = 0;
+  const heldRefetch = pendingRead();
+  const action = vi.fn(async (): Promise<ActionResponse<unknown>> => {
+    saved = true;
+    return {
+      ...writeEnvelope,
+      outcome: 'ok',
+      version: null,
+      fieldErrors: [],
+      data: {
+        decisionId: '11111111-1111-4111-8111-111111111111',
+        requestId: queueRow.requestId,
+        itemId: queueRow.itemId,
+        verdictRevision: 'rev-1',
+        decisionDigest: 'd'.repeat(64),
+        decisionVersion: 1,
+        recordedAt: '2026-12-14T00:00:00.000Z',
+      },
+    };
+  });
+  mount({
+    lang: 'en',
+    drawer: action,
+    respond: request => {
+      if (request.endpoint === 'logLifecycle.vfMyQueue') {
+        return answer({ rows: [queueRow], total: 1 });
+      }
+      if (request.endpoint === 'logLifecycle.vfReviewItems') {
+        const item = boardItem(queueRow);
+        return answer(boardReview(saved
+          ? { ...item, pending: false, waitingReason: null, currentDecision: earlier, decisionVersion: 1, reason: DRAFT_REASON, decisions: [earlier] }
+          : item));
+      }
+      modelsReadCount += 1;
+      return modelsReadCount === 1 ? answer({ rows: [], total: 0 }) : heldRefetch.promise;
+    },
+  });
+
+  const projectRegion = listRegion('Development projects in progress');
+  await projectRegion.findByText('There are no in-progress projects.');
+  expect(projectRegion.getByRole('status')).toHaveTextContent('Total: 0');
+  expect(projectRegion.queryByRole('table')).toBeNull();
+
+  const dialog = await openItem(queueRow.itemId);
+  enterReason(dialog);
+  fireEvent.click(dialog.getByRole('button', { name: 'Record decision' }));
+  await waitFor(() => expect(modelsReadCount).toBe(2));
+
+  expect(projectRegion.getByText('There are no in-progress projects.')).toBeVisible();
+  expect(projectRegion.getByRole('status')).toHaveTextContent('Total: 0');
+  expect(projectRegion.queryByRole('table')).toBeNull();
+
+  await act(async () => heldRefetch.resolve(answer({ rows: [], total: 0 })));
+  expect(projectRegion.getByText('There are no in-progress projects.')).toBeVisible();
+  expect(projectRegion.getByRole('status')).toHaveTextContent('Total: 0');
+});
+
+it('keeps answered review cell DOM nodes across later renders and hides old rows, total, and labels during a held re-read', async () => {
+  const firstRow = { ...queueRow, waitingReason: 'undecided' as const };
+  const surviving = { ...NEXT, waitingReason: 'binding_changed' as const };
+  let saved = false;
+  let queueReadCount = 0;
+  const heldQueueRefetch = pendingRead();
+  const action = vi.fn(async (): Promise<ActionResponse<unknown>> => {
+    saved = true;
+    return {
+      ...writeEnvelope,
+      outcome: 'ok',
+      version: null,
+      fieldErrors: [],
+      data: {
+        decisionId: '11111111-1111-4111-8111-111111111111',
+        requestId: firstRow.requestId,
+        itemId: firstRow.itemId,
+        verdictRevision: 'rev-1',
+        decisionDigest: 'd'.repeat(64),
+        decisionVersion: 1,
+        recordedAt: '2026-12-14T00:00:00.000Z',
+      },
+    };
+  });
+  mount({
+    lang: 'en',
+    drawer: action,
+    itemLabels: rows => new Map(rows.map(row => [row, { itemText: `label:${row.itemId}`, requestSuffix: '' }])),
+    respond: request => {
+      if (request.endpoint === 'logLifecycle.vfMyQueue') {
+        queueReadCount += 1;
+        return queueReadCount === 1
+          ? answer({ rows: [firstRow, surviving], total: 2 })
+          : heldQueueRefetch.promise;
+      }
+      if (request.endpoint === 'logLifecycle.vfReviewItems') {
+        const item = boardItem(firstRow);
+        return answer(boardReview(saved
+          ? { ...item, pending: false, waitingReason: null, currentDecision: earlier, decisionVersion: 1, reason: DRAFT_REASON, decisions: [earlier] }
+          : item));
+      }
+      return answer({ rows: [model], total: 1 });
+    },
+  });
+
+  const reviewRegion = listRegion('Review queue');
+  const badgeBefore = await reviewRegion.findByText('Evidence changed · Re-decide');
+  const linkBefore = reviewRegion.getByRole('link', { name: /label:VF-002/ });
+  expect(reviewRegion.getByRole('status')).toHaveTextContent('Total: 2');
+  expect(reviewRegion.getByRole('table')).toHaveAttribute('aria-busy', 'false');
+
+  // Later renders of BoardLists and ReviewRead do not remount answered review cells.
+  const searchbox = screen.getByRole('searchbox');
+  fireEvent.change(searchbox, { target: { value: 'M' } });
+  const dialog = await openItem(queueRow.itemId);
+  expect(reviewRegion.getByText('Evidence changed · Re-decide')).toBe(badgeBefore);
+  expect(badgeBefore.isConnected).toBe(true);
+  expect(reviewRegion.getByRole('link', { name: /label:VF-002/ })).toBe(linkBefore);
+  expect(linkBefore.isConnected).toBe(true);
+
+  enterReason(dialog);
+  fireEvent.click(dialog.getByRole('button', { name: 'Record decision' }));
+  await waitFor(() => expect(queueReadCount).toBe(2));
+
+  // While the protected cursor list is re-reading, hide the previous rows, total, and formatted labels.
+  expect(reviewRegion.getByRole('table')).toHaveAttribute('aria-busy', 'true');
+  expect(reviewRegion.queryByRole('status')).toBeNull();
+  expect(reviewRegion.queryByText('Evidence changed · Re-decide')).toBeNull();
+  expect(reviewRegion.queryByRole('link', { name: /VF-001/ })).toBeNull();
+  expect(reviewRegion.queryByRole('link', { name: /VF-002/ })).toBeNull();
+  expect(reviewRegion.queryByText(/label:VF-001/)).toBeNull();
+  expect(reviewRegion.queryByText(/label:VF-002/)).toBeNull();
+
+  await act(async () => heldQueueRefetch.resolve(answer({ rows: [surviving], total: 1 })));
+  await waitFor(() => expect(reviewRegion.getByRole('status')).toHaveTextContent('Total: 1'));
+  expect(reviewRegion.getByRole('table')).toHaveAttribute('aria-busy', 'false');
+  expect(reviewRegion.queryByRole('link', { name: /VF-001/ })).toBeNull();
+  const badgeAfter = reviewRegion.getByText('Evidence changed · Re-decide');
+  const linkAfter = reviewRegion.getByRole('link', { name: /label:VF-002/ });
+  expect(badgeAfter).toBeVisible();
+  expect(linkAfter).toBeVisible();
+
+  fireEvent.change(searchbox, { target: { value: '' } });
+  expect(reviewRegion.getByText('Evidence changed · Re-decide')).toBe(badgeAfter);
+  expect(badgeAfter.isConnected).toBe(true);
+  expect(reviewRegion.getByRole('link', { name: /label:VF-002/ })).toBe(linkAfter);
+  expect(linkAfter.isConnected).toBe(true);
+});
+
+it('hides the old empty review preview and count badge while a re-read is held', async () => {
+  let queueReadCount = 0;
+  const heldQueueRefetch = pendingRead();
+  let invalidateReview!: () => Promise<unknown>;
+  function Trigger() {
+    const { run } = useMenuAction(actionNamed('itemDecide'));
+    invalidateReview = () => run({
+      requestId, itemId: queueRow.itemId, expectedVersion: 0, choice: 'confirm', reason: DRAFT_REASON,
+      verdictRevision: 'rev-1', snapshotDigest: 'a'.repeat(64), claimDigest: 'b'.repeat(64),
+      membershipDigest: 'c'.repeat(64), evidenceDigest: 'd'.repeat(64), ruleDigest: 'e'.repeat(64),
+    });
+    return null;
+  }
+  mount({
+    lang: 'en',
+    drawer: async () => ({ ...writeEnvelope, outcome: 'ok', version: null, fieldErrors: [], data: {} }),
+    extra: <Trigger />,
+    respond: request => {
+      if (request.endpoint === 'logLifecycle.vfMyQueue') {
+        queueReadCount += 1;
+        return queueReadCount === 1 ? answer({ rows: [], total: 0 }) : heldQueueRefetch.promise;
+      }
+      return answer({ rows: [model], total: 1 });
+    },
+  });
+
+  const reviewRegion = listRegion('Review queue');
+  await reviewRegion.findByText('No review items are ready for your decision.');
+  expect(reviewRegion.getByRole('status')).toHaveTextContent('Total: 0');
+  expect(reviewRegion.queryByRole('table')).toBeNull();
+
+  await act(async () => { await invalidateReview(); });
+  await waitFor(() => expect(queueReadCount).toBe(2));
+
+  expect(reviewRegion.queryByText('No review items are ready for your decision.')).toBeNull();
+  expect(reviewRegion.queryByRole('status')).toBeNull();
+  expect(reviewRegion.getByRole('table')).toHaveAttribute('aria-busy', 'true');
+
+  await act(async () => heldQueueRefetch.resolve(answer({ rows: [], total: 0 })));
+  expect(await reviewRegion.findByText('No review items are ready for your decision.')).toBeVisible();
+  expect(reviewRegion.getByRole('status')).toHaveTextContent('Total: 0');
+  expect(reviewRegion.queryByRole('table')).toBeNull();
+});
+
+it('keeps previous project rows visible and marks the table busy while a new project search is held', async () => {
+  const searchedModel = { ...model, id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2', code: 'SYN-2', name: '합성 모델 B' };
+  const heldSearch = pendingRead();
+  let modelsReadCount = 0;
+  const query = mount({
+    lang: 'en',
+    review: false,
+    respond: request => {
+      modelsReadCount += 1;
+      return (request.params as { q?: string | null }).q ? heldSearch.promise : answer({ rows: [model], total: 1 });
+    },
+  });
+
+  const projectRegion = listRegion('Development projects in progress');
+  expect(await projectRegion.findByRole('link', { name: /합성 모델 A/ })).toBeVisible();
+  expect(projectRegion.getByRole('table')).toHaveAttribute('aria-busy', 'false');
+
+  const field = screen.getByRole('searchbox');
+  fireEvent.change(field, { target: { value: 'SYN-2' } });
+  fireEvent.submit(field.closest('form')!);
+  await waitFor(() => expect(modelsReadCount).toBe(2));
+  expect(query.mock.calls.some(([request]) => (request.params as { q?: string | null }).q === 'SYN-2')).toBe(true);
+
+  expect(projectRegion.getByRole('table')).toHaveAttribute('aria-busy', 'true');
+  expect(projectRegion.getByRole('link', { name: /합성 모델 A/ })).toBeVisible();
+
+  await act(async () => heldSearch.resolve(answer({ rows: [searchedModel], total: 1 })));
+  expect(await projectRegion.findByRole('link', { name: /합성 모델 B/ })).toBeVisible();
+  expect(projectRegion.queryByRole('link', { name: /합성 모델 A/ })).toBeNull();
+  expect(projectRegion.getByRole('table')).toHaveAttribute('aria-busy', 'false');
 });
