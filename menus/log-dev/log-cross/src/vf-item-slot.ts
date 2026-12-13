@@ -15,8 +15,6 @@ export type VfItemViewProps = {
   onClose: () => void;
   /** A decision was saved; the queue re-reads its list. */
   onDecided: () => void;
-  /** A refused decision requires a fresh queue read. */
-  onDecisionRefused?: () => void;
   returnFocusRef: RefObject<HTMLElement | null>;
 };
 export type VfItemViewComponent = (props: VfItemViewProps) => ReactNode;

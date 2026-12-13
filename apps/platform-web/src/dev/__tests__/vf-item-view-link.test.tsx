@@ -322,6 +322,69 @@ it.each([
   }, 30_000,
 );
 
+it.each([
+  { url: QUEUE_URL, list: QUEUE, first: 'VF-002', originTable: 'vf-my-queue', second: 'VF-005', table: 'vf-my-queue', denial: /You do not have permission to decide log validation items/ },
+  { url: '/log/defects?v=1', list: DEFECTS, first: 'VF-004', originTable: 'vf-defects-reconfirm', second: 'VF-007', table: 'vf-defects-table', denial: /You do not have access to this scope/ },
+])('withdraws $list after an older drawer’s decision is refused', async ({ url, list, first, originTable, second, table, denial }) => {
+  const adapter = mockAdapter();
+  const read = adapter.menuQuery.bind(adapter);
+  let refused = false;
+  vi.spyOn(adapter, 'menuQuery').mockImplementation(async (request, signal) => {
+    if (refused && request.endpoint === list) {
+      return { outcome: 'forbidden', data: null, assessments: [], trust: null, correlationId: 'denied' };
+    }
+    return read(request, signal);
+  });
+  let release!: () => void;
+  const pending = new Promise<void>(resolve => { release = resolve; });
+  const action = vi.spyOn(adapter, 'menuAction').mockImplementation(async () => {
+    await pending;
+    return { outcome: 'forbidden', data: null, version: null, fieldErrors: [], replayed: false, correlationId: 'test' };
+  });
+  mount(url, adapter);
+  const origin = within(await screen.findByTestId(originTable));
+  fireEvent.click(await origin.findByRole('link', { name: `Open log validation item ${first}` }));
+  const drawer = await screen.findByRole('dialog', { name: first });
+  const change = within(drawer).queryByRole('button', { name: 'Change decision' });
+  if (change) fireEvent.click(change);
+  writeDraft(drawer);
+  save(drawer);
+  expect(action).toHaveBeenCalledWith(expect.objectContaining({ action: 'logLifecycle.itemDecide' }));
+  await open(second);
+  expect(screen.getByTestId(table)).toBeVisible();
+
+  await act(async () => { refused = true; release(); });
+  expect((await screen.findAllByText(denial))[0]).toBeVisible();
+  expect(screen.queryByTestId(table)).toBeNull();
+  expect(screen.queryByTestId('vf-defects-reconfirm')).toBeNull();
+  expect(screen.queryByRole('link', { name: new RegExp(`Open log validation item (${first}|${second})`) })).toBeNull();
+  expect(await screen.findByRole('dialog', { name: second })).toBeVisible();
+}, 30_000);
+
+it('keeps the conflict draft when the refreshed queue detail no longer contains the item', async () => {
+  const adapter = mockAdapter();
+  const read = adapter.menuQuery.bind(adapter);
+  let refused = false;
+  vi.spyOn(adapter, 'menuQuery').mockImplementation(async (request, signal) => {
+    const answer = await read(request, signal);
+    if (!refused || request.endpoint !== REVIEW) return answer;
+    return { ...answer, data: { ...(answer.data as Record<string, unknown>), rows: [], selected: null } };
+  });
+  vi.spyOn(adapter, 'menuAction').mockImplementation(async () => {
+    refused = true;
+    return { outcome: 'invalid', data: null, version: null, fieldErrors: [{ path: ['verdictRevision'], code: 'binding_stale' }], replayed: false, correlationId: 'test' };
+  });
+  mount(QUEUE_URL, adapter);
+  const { drawer } = await open();
+  writeDraft(drawer);
+  save(drawer);
+
+  const detail = within(drawer);
+  expect(await detail.findByText(/Item evidence changed/)).toBeVisible();
+  expect(detail.getByText(new RegExp(reason))).toBeVisible();
+  expect(detail.queryByRole('region', { name: 'Log validation evidence' })).toBeNull();
+}, 30_000);
+
 it('copies the Round item link with the deployment base path', async () => {
   const clipboard = vi.fn(async (_text: string) => undefined);
   vi.stubGlobal('isSecureContext', true);

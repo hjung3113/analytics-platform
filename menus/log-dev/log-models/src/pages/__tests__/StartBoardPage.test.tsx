@@ -725,6 +725,47 @@ it('keeps the first read failure and its retry inside the selected item drawer',
   await waitFor(() => expect(link).toHaveFocus());
 });
 
+it.each(['forbidden', 'round_closed', 'binding_stale'] as const)('refreshes the board after a late %s decision refusal in another drawer', async refusal => {
+  let reply!: (response: ActionResponse<unknown>) => void;
+  let refused = false;
+  const action = vi.fn(() => new Promise<ActionResponse<unknown>>(resolve => { reply = resolve; }));
+  mount({ lang: 'en', drawer: action, respond: request => {
+    if (request.endpoint === 'logLifecycle.vfMyQueue') {
+      if (!refused) return answer({ rows: [queueRow, NEXT], total: 2 });
+      if (refusal === 'forbidden') return { ...answer(null), outcome: 'forbidden' };
+      return answer({ rows: [NEXT], total: 1 });
+    }
+    if (request.endpoint === 'logLifecycle.vfReviewItems') {
+      const { itemId } = request.params as { itemId: string };
+      return answer(boardReview(boardItem(itemId === NEXT.itemId ? NEXT : queueRow)));
+    }
+    return answer({ rows: [model], total: 1 });
+  } });
+  const first = await openItem(queueRow.itemId);
+  enterReason(first);
+  fireEvent.click(first.getByRole('button', { name: 'Record decision' }));
+  expect(action).toHaveBeenCalledOnce();
+  await openItem(NEXT.itemId);
+  const review = listRegion('Review queue');
+  expect(review.getByText('Total: 2')).toBeVisible();
+  await act(async () => {
+    refused = true;
+    reply(refusal === 'forbidden'
+      ? { ...writeEnvelope, outcome: 'forbidden', data: null, version: null, fieldErrors: [] }
+      : invalidDecision(refusal));
+  });
+  if (refusal === 'forbidden') {
+    expect(await review.findByText('You do not have access to this scope')).toBeVisible();
+    expect(review.queryByText(/Total:/)).toBeNull();
+    expect(review.queryByRole('link', { name: /VF-002/ })).toBeNull();
+  } else {
+    expect(await review.findByText('Total: 1')).toBeVisible();
+    expect(await queueLink(NEXT.itemId)).toBeVisible();
+  }
+  expect(review.queryByRole('link', { name: /VF-001/ })).toBeNull();
+  expect(await screen.findByRole('dialog', { name: NEXT.itemId })).toBeVisible();
+});
+
 it.each([
   { name: 'another reviewer saved first', code: 'supersedes_mismatch', notice: /Latest decision:.*Earlier reviewer/ },
   { name: 'write permission was revoked', code: 'forbidden', notice: /do not have permission/i },
@@ -800,8 +841,9 @@ it.each([
     refreshed: () => ({ ...boardItem(), currentDecision: earlier, decisionVersion: 1, pending: false, reason: SAVED_REASON, decisions: [earlier] }),
     notice: /This request identifier was already used for another decision\./,
     canReRecord: true,
+    keepsPreview: true,
   },
-])('refreshes the board preview and retains the draft when $name', async ({ reply, refreshed, notice, canReRecord }) => {
+])('retains the draft and updates the preview according to the refusal when $name', async ({ reply, refreshed, notice, canReRecord, keepsPreview }) => {
   let refused = false;
   const action = vi.fn(async (): Promise<ActionResponse<unknown>> => {
     refused = true;
@@ -825,9 +867,14 @@ it.each([
   else expect(dialog.queryByRole('button', { name: 'Re-record my decision' })).toBeNull();
   expect(action).toHaveBeenCalledOnce();
   const review = listRegion('Review queue');
-  expect(await review.findByText('Total: 1')).toBeVisible();
-  expect(await queueLink(NEXT.itemId)).toBeVisible();
-  expect(review.queryByRole('link', { name: /VF-001/ })).toBeNull();
+  if (keepsPreview) {
+    expect(review.getByText('Total: 2')).toBeVisible();
+    expect(await queueLink(queueRow.itemId)).toBeVisible();
+  } else {
+    expect(await review.findByText('Total: 1')).toBeVisible();
+    expect(await queueLink(NEXT.itemId)).toBeVisible();
+    expect(review.queryByRole('link', { name: /VF-001/ })).toBeNull();
+  }
 });
 
 it.each([
@@ -927,7 +974,7 @@ it('refreshes the queue after a refused same-request recheck while keeping the a
   expect(action.mock.calls[1]![0]).toEqual(action.mock.calls[0]![0]);
 });
 
-it.each(['queue access denied', 'a new attempt for the same item'])('retires the open drawer when the queue re-read finds %s', async change => {
+it.each(['queue access denied', 'a new attempt for the same item'])('keeps the drawer on queue denial and retires it on replacement ($change)', async change => {
   const replacement = { ...queueRow, attemptId: modelId };
   let changed = false;
   mount({ lang: 'en', drawer: async () => { changed = true; return unconfirmedDecision; }, respond: request => {
@@ -945,13 +992,15 @@ it.each(['queue access denied', 'a new attempt for the same item'])('retires the
   const dialog = await openItem(queueRow.itemId);
   enterReason(dialog);
   fireEvent.click(dialog.getByRole('button', { name: 'Record decision' }));
-  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   if (change === 'queue access denied') {
     const review = listRegion('Review queue');
-    expect(review.getByRole('status')).toHaveTextContent('You do not have access to this scope');
+    expect(await review.findByText('You do not have access to this scope')).toBeVisible();
+    const recheck = within(await screen.findByRole('dialog', { name: queueRow.itemId })).getByRole('button', { name: 'Re-check same request' });
+    expect(recheck).toBeEnabled();
     expect(review.queryByText(/Total:/)).toBeNull();
     expect(review.queryByRole('link', { name: /VF-001/ })).toBeNull();
   } else {
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(await queueLink(queueRow.itemId)).toHaveAttribute('href', expect.stringContaining(`attempt=${replacement.attemptId}`));
     expect((await openItem(queueRow.itemId)).getByLabelText(reasonLabel)).toHaveValue('');
   }

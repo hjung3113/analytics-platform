@@ -3,10 +3,10 @@ import { act, useLayoutEffect } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Cpu, Inbox } from 'lucide-react';
-import { createRegistry, I18nProvider, PlatformProvider, type MenuEntry } from '@ap/kernel';
+import { createRegistry, I18nProvider, PlatformProvider, useMenuAction, type MenuEntry } from '@ap/kernel';
 import { memoryStorage, settleQueries, testAdapter, testSession } from '@ap/kernel/testing';
 import { stubCompactTableGeometry } from '@ap/components/testing';
-import { contextCapabilities, groupId, NO_FEATURES, spaceId, type ApiResponse, type MenuQuery, type Permission } from '@ap/contracts';
+import { contextCapabilities, defineAction, defineEndpoint, groupId, NO_FEATURES, spaceId, type ApiResponse, type MenuQuery, type Permission, type PlatformAdapter } from '@ap/contracts';
 import type { VfMyQueueResponse, VfMyQueueRow } from '../../endpoints';
 import { manifests } from '../../index';
 import { setVfItemView, type VfItemSelection, type VfItemViewProps } from '../../vf-item-slot';
@@ -51,7 +51,7 @@ const roundMenu = (permission: Permission): MenuEntry => ({
 
 /** The injected view stand-in: counts its mounts and exposes the props it was last given. */
 const stub = { mounts: 0, props: null as VfItemViewProps | null };
-function StubView(props: VfItemViewProps) {
+function StubView(props: VfItemViewProps & { children?: React.ReactNode }) {
   useLayoutEffect(() => { stub.mounts++; }, []);
   useLayoutEffect(() => { stub.props = props; });
   if (!props.selection) return null;
@@ -60,9 +60,27 @@ function StubView(props: VfItemViewProps) {
       <span data-testid="stub-selection">{props.selection.itemId}</span>
       <button type="button" onClick={props.onDecided}>stub decided</button>
       <button type="button" onClick={props.onClose}>stub close</button>
+      {props.children}
     </div>
   );
 }
+
+const reviewRead = defineEndpoint<Record<string, never>, unknown>({
+  id: 'logLifecycle.vfReviewItems', menuId: 'log-model-round', permission: 'platform:view',
+  paramKeys: {}, requiresScope: false, context: {}, kinds: [], mergeTimeDomain: false,
+});
+const decide = defineAction<Record<string, never>, unknown>({
+  id: 'fixture.decide', menuId: 'log-model-round', permission: 'platform:view',
+  inputKeys: {}, requiresScope: false, concurrency: 'none', invalidates: [reviewRead],
+  invalidatesOnRefusal: { outcomes: ['forbidden'] },
+});
+function FixtureWriter(props: VfItemViewProps) {
+  const action = useMenuAction(decide);
+  return <StubView {...props}><button type="button" onClick={() => { void action.run({}); }}>fixture decide</button></StubView>;
+}
+const refusal: PlatformAdapter['menuAction'] = async () => ({
+  outcome: 'forbidden', data: null, version: null, fieldErrors: [], replayed: false, correlationId: 'fixture',
+});
 
 let restoreGeometry: () => void;
 let root: Root;
@@ -91,7 +109,7 @@ afterEach(() => {
 
 function mount(
   handler: (q: MenuQuery<Record<string, unknown>>) => Promise<ApiResponse<never>> | ApiResponse<never>,
-  options: { includeRoundMenu?: boolean; roundPermission?: Permission; url?: string } = {},
+  options: { includeRoundMenu?: boolean; menuAction?: PlatformAdapter['menuAction']; roundPermission?: Permission; url?: string } = {},
 ) {
   const { includeRoundMenu = true, roundPermission = 'platform:view', url = '/log/my-queue?v=1' } = options;
   const registry = createRegistry({
@@ -107,6 +125,7 @@ function mount(
   const session = testSession(['platform:view'], { user: { id: ACTOR_1 } });
   const adapter = testAdapter({
     session: () => session,
+    ...(options.menuAction ? { menuAction: options.menuAction } : {}),
     menuQuery: async q => {
       const typed = q as MenuQuery<Record<string, unknown>>;
       queries.push(typed);
@@ -256,15 +275,15 @@ describe('MyQueuePage with an injected VF item view (#3809)', () => {
   });
 
   it('withdraws the queue rows and total when a refused decision triggers a denied read', async () => {
-    setVfItemView(StubView);
+    setVfItemView(FixtureWriter);
     let refused = false;
-    mount(() => refused ? forbidden : page(['VF-002', 'VF-004']));
+    mount(() => refused ? forbidden : page(['VF-002', 'VF-004']), { menuAction: refusal });
     await waitFor(() => expect(itemLink('VF-002')).not.toBeNull());
     expect(container.textContent).toContain('2건 · 1페이지');
     click(itemLink('VF-002')!);
 
     refused = true;
-    act(() => stub.props?.onDecisionRefused?.());
+    click(stubButton('fixture decide'));
     await waitFor(() => expect(container.textContent).toContain('로그 검증 항목 결정 권한이 없습니다.'));
     expect(itemLink('VF-002')).toBeNull();
     expect(itemLink('VF-004')).toBeNull();
