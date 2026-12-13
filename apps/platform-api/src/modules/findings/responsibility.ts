@@ -9,12 +9,15 @@ import {
 } from '../managed-systems/index.js';
 import type { CheckService } from '../permissions/check-service.js';
 import { checkFindingManage } from './authorization.js';
+import {
+  hasConflictingFindingOwners,
+  hasFindingOwnerEdit,
+  isFindingOwnerActorType,
+  judgeFindingOwnerTeam,
+  type FindingOwnerInput,
+} from './domain/owner.js';
 
 type Category = ResponsibilityDefaultFailure['category'];
-type Input = {
-  owner_actor_id?: string | null | undefined;
-  owner_team_id?: string | null | undefined;
-};
 
 export async function validateOwner(
   tx: Tx,
@@ -24,15 +27,15 @@ export async function validateOwner(
   actorId: string | null,
   teamId: string | null,
 ): Promise<Category | null> {
-  if (actorId && teamId) return 'invalid_pair';
+  if (hasConflictingFindingOwners(actorId, teamId)) return 'invalid_pair';
   if (teamId) {
     const team = await findResponsibilityTeam(tx, workspaceId, teamId);
-    return !team ? 'foreign_workspace' : team.archived_at ? 'archived_team' : null;
+    return judgeFindingOwnerTeam(team);
   }
   if (!actorId) return null;
   const candidate = await lockWorkspaceActor(tx, { workspaceId, actorId });
   if (!candidate) return 'foreign_workspace';
-  if (candidate.actor_type !== 'internal_member') return 'ineligible_actor';
+  if (!isFindingOwnerActorType(candidate.actor_type)) return 'ineligible_actor';
   const candidateActor = {
     actor_id: candidate.id,
     workspace_id: workspaceId,
@@ -57,10 +60,9 @@ export async function resolveOwner(
   workspaceId: string,
   ms: LockedManagedSystem,
   areaTeamId: string | null,
-  input: Input,
+  input: FindingOwnerInput,
 ) {
-  const explicit = input.owner_actor_id !== undefined || input.owner_team_id !== undefined;
-  if (explicit) {
+  if (hasFindingOwnerEdit(input)) {
     const actorId = input.owner_actor_id ?? null;
     const teamId = input.owner_team_id ?? null;
     const failure = await validateOwner(tx, deps, workspaceId, ms, actorId, teamId);

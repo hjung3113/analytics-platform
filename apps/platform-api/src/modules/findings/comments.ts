@@ -10,11 +10,11 @@ import { HttpError } from '../../lib/errors.js';
 import { encodeCommentCursor } from '../../lib/pg-timestamp.js';
 import {
   commentMentionErrors,
-  findRichContentNodes,
   validateRichContentMentions,
 } from '../../lib/rich-content/mentions.js';
 import { findWorkspaceActorIds } from '../auth/index.js';
 import { lockManagedSystem } from '../managed-systems/index.js';
+import { canAddFindingNote, findingNoteAllowsBody } from './domain/transitions.js';
 import { findFindingById } from './repo-read.js';
 import {
   type FindingCommentRow,
@@ -143,7 +143,7 @@ export function createFindingComments(deps: FindingsServiceDeps) {
             finding.primary_managed_system_id,
           );
           if (!managedSystem) throw new HttpError('not_found.record', 'managed system not found');
-          if (managedSystem.archived_at !== null) {
+          if (!canAddFindingNote(managedSystem.archived_at)) {
             throw new HttpError('conflict.parent_archived', 'parent managed system is archived', {
               fields: [{ path: ['primary_managed_system_id'], code: 'parent_archived' }],
             });
@@ -166,7 +166,7 @@ export function createFindingComments(deps: FindingsServiceDeps) {
             sanitizedBody,
             args.input.mentions,
           );
-          if (findRichContentNodes(sanitizedBody, 'attachmentRef').length > 0) {
+          if (!findingNoteAllowsBody(sanitizedBody)) {
             throw new HttpError('validation.failed', 'attachments are not supported for comments', {
               fields: [{ path: ['body_rich_content'], code: 'attachment_not_supported' }],
             });
