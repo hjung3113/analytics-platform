@@ -360,17 +360,6 @@
 
 @scope ([data-dock-pointer-move]) to ([data-dock-layout]) {
   .ap-dock .dv-tab:has([data-dock-title]) { touch-action: none; }
-
-  /* Fit mode moves one tab at a time. The row-mode group handle still moves its whole group. */
-  :scope[data-dock-pointer-move] .ap-dock .dv-tabs-and-actions-container:not(.dv-single-tab):has([data-dock-title]) > .dv-void-container {
-    min-inline-size: 0;
-    border-inline-start: 0;
-    cursor: auto;
-  }
-  :scope[data-dock-pointer-move] .ap-dock .dv-tabs-and-actions-container:not(.dv-single-tab):has([data-dock-title]) > .dv-void-container::before,
-  :scope[data-dock-pointer-move] .ap-dock .dv-tabs-and-actions-container:not(.dv-single-tab):has([data-dock-title]) > .dv-void-container::after {
-    content: none;
-  }
 }
 
 [data-dock-pointer-move] {

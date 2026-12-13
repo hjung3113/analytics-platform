@@ -860,8 +860,8 @@ export default function DockEngine({
     }
   }, [refused, report, reportChangedFloats]);
 
-  // A cancelled native drag (Escape) ends with `dragend` on the dragged tab, which is not inside the group showing the preview, so the engine's own
-  // `dragend` listeners never hear it and its in-place overlay stays visible. The tab's `dragend` reaches this container (and the window), so every
+  // A cancelled engine drag (Escape) ends with `dragend` on its source tab or group strip. The group showing the preview can miss this event
+  // and leave its in-place overlay visible. The source's `dragend` reaches the window, so every
   // overlay still shown is told the drag ended the way the engine does it for its own target (dockview-core main.esm.mjs `onDragEnd` -> `removeDropTarget`).
   // Where the overlay lives differs by Droptarget: a tab or header target draws its dropzone inside its own element, so a bubbling `dragend` from the
   // dropzone reaches it; the content target is built on `.dv-content-container` but, with `dndPanelOverlay: 'group'`, draws the dropzone in that
@@ -877,7 +877,7 @@ export default function DockEngine({
   // Dockview has populated its transfer by the time dragstart bubbles here. Only this dock's tab opens the strip.
   useEffect(() => {
     const container = containerRef.current;
-    if (!container || !api || moveEnabled) return;
+    if (!container || !api) return;
     const start = (event: DragEvent) => {
       const data = getPanelData();
       if (!event.defaultPrevented && data?.panelId && data.viewId === api.id) setTabDrag(true);
@@ -895,10 +895,10 @@ export default function DockEngine({
       window.removeEventListener('dragend', endTabDrag, true);
       window.removeEventListener('drop', dropOutside, true);
     };
-  }, [api, containerRef, endTabDrag, moveEnabled]);
+  }, [api, containerRef, endTabDrag]);
   useEffect(() => {
     const container = containerRef.current;
-    if (!container || moveEnabled) return;
+    if (!container) return;
     let relaying = false;
     const ended = () => {
       if (relaying) return;
@@ -916,7 +916,7 @@ export default function DockEngine({
     };
     window.addEventListener('dragend', ended, true);
     return () => { window.removeEventListener('dragend', ended, true); };
-  }, [containerRef, moveEnabled]);
+  }, [containerRef]);
 
   // The strip under the last row accepts one tab of this layout: not a whole group, not another layout's tab, not outside data. Every drag over the strip
   // ends here, taken or refused: an ancestor dock (the board around a pane) must never act on a drop released over it. These are native listeners on the
@@ -965,7 +965,7 @@ export default function DockEngine({
     <div ref={rowsWrapper} data-dock-rows={rows ? '' : undefined} className={rows ? 'h-(--dock-rows-box) w-full' : 'h-full w-full'} style={rowsTotal === undefined ? undefined : { '--dock-rows-height': `${rowsTotal}px`, '--dock-rows-box': `${rowsBox}px` } as CSSProperties}>
       <DockviewReact components={COMPONENTS} tabComponents={TAB_COMPONENTS} defaultTabComponent={DockTab} rightHeaderActionsComponent={GroupActions} leftHeaderActionsComponent={GroupTabsEnd}
         onReady={onReady} onWillDrop={onWillDrop} theme={THEME} dndEdges={dockDndEdges} dropOverlayModel={dockDropOverlayModel} defaultRenderer="always" singleTabMode="fullwidth"
-        disableAutoResizing disableFloatingGroups floatingGroupBounds="boundedWithinViewport" floatingGroupDragHandle={floating ? 'tabbar' : undefined} disableDnd={!interactive || moveEnabled} announcements={false} />
+        disableAutoResizing disableFloatingGroups floatingGroupBounds="boundedWithinViewport" floatingGroupDragHandle={floating ? 'tabbar' : undefined} disableDnd={!interactive} announcements={false} />
     </div>
     {moveEnabled && <p role="status" className="sr-only">{dockMove.status?.kind === 'retry' ? m('workspaceDropTargetChanged') : ''}</p>}
     {stripShown && <div ref={strip} data-dock-drop-below

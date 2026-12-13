@@ -128,6 +128,52 @@ it('reports a workspace keyboard resize in integer units at the layout address',
   }));
 });
 
+it('keeps engine drag enabled in fit mode and stops both engine backends on an owned docked tab', async () => {
+  render(<I18nProvider><DockLayoutBase
+    layout={fitFixture(row([50, 50], group(['a', 'b']), group(['c'])))}
+    panels={[...panels, { id: 'd', title: 'd', render: () => <p>d</p> }]}
+    floating={{ panels: [{ panelId: 'd', x: 20, y: 40, width: 300, height: 220 }], onDismissPeek: vi.fn() }}
+    pointerMove={{ project: () => null, scope: {} }}
+    onEdit={vi.fn()} separatorLabel={label} label="Fit" />
+  </I18nProvider>);
+  await ready();
+  const dockedTab = screen.getByRole('tab', { name: '패널 a' });
+  const floatingTab = screen.getByRole('tab', { name: 'd' });
+  const strip = dockedTab.closest('.dv-tabs-and-actions-container')!.querySelector('.dv-void-container')!;
+  const cancelled = (source: Element) => {
+    const event = new Event('dragstart', { bubbles: true, cancelable: true });
+    // Observe the capture guard before Dockview reads the browser's DataTransfer.
+    source.addEventListener('dragstart', native => native.stopImmediatePropagation(), { capture: true, once: true });
+    fireEvent(source, event);
+    return event.defaultPrevented;
+  };
+  expect(dragDisabled.current).toBe(false);
+  expect(cancelled(dockedTab)).toBe(true);
+  expect(cancelled(strip)).toBe(false);
+  expect(cancelled(floatingTab)).toBe(false);
+  const enginePress = vi.fn();
+  dockedTab.addEventListener('pointerdown', enginePress, { once: true });
+  fireEvent.pointerDown(dockedTab, { button: 0 });
+  expect(enginePress).not.toHaveBeenCalled();
+});
+
+it('relays a fit group dragend to the target content when the dropzone is its sibling', async () => {
+  render(<I18nProvider><DockLayoutBase layout={fitFixture(row([50, 50], group(['a', 'b']), group(['c'])))}
+    panels={panels} pointerMove={{ project: () => null, scope: {} }}
+    onEdit={vi.fn()} separatorLabel={label} label="Fit" /></I18nProvider>);
+  await ready();
+  const source = screen.getByRole('tab', { name: '패널 a' }).closest('.dv-tabs-and-actions-container')!.querySelector('.dv-void-container')!;
+  const target = screen.getByRole('tab', { name: '패널 c' }).closest('.dv-groupview')!;
+  const content = target.querySelector('.dv-content-container')!;
+  // In jsdom, supply the overlay that Dockview would draw after measuring its drop target.
+  const overlay = document.createElement('div');
+  overlay.className = 'dv-drop-target-dropzone';
+  target.append(overlay);
+  content.addEventListener('dragend', () => overlay.remove(), { once: true });
+  fireEvent.dragEnd(source);
+  expect(overlay).not.toBeInTheDocument();
+});
+
 it.each([
   { shape: 'single-row', rowIndex: 0, leading: [], screenPath: [0], drawingPath: [0, 0] },
   { shape: 'multi-row', rowIndex: 1, leading: [{ node: group(['d']) as StackRow['node'], px: 240 }], screenPath: [1, 0], drawingPath: [1, 0] },
