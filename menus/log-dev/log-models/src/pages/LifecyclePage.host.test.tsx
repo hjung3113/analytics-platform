@@ -4220,3 +4220,139 @@ describe('Round owner lifetime', () => {
     await waitFor(() => expect(t.sent[1]?.request).toBe(t.sent[0]?.request));
   });
 });
+
+describe('Page title across independent reads, retries and cached-negative refreshes (#4133)', () => {
+  const heading = () => element('h1').textContent?.trim();
+  const failedRead = (outcome: 'forbidden' | 'error'): ApiResponse<never> => ({
+    ...ok(null), outcome, recovery: { retryable: true },
+  });
+  function deferred<T>() {
+    let resolve!: (value: T) => void;
+    const promise = new Promise<T>(done => { resolve = done; });
+    return { promise, resolve };
+  }
+
+  it.each(['project-first', 'round-first'] as const)('keeps standalone Round title neutral until both reads settle (%s)', async order => {
+    const projectGate = deferred<ApiResponse<never>>();
+    const roundGate = deferred<ApiResponse<never>>();
+    mount('', 1, 'round', q => {
+      if (q.endpoint === 'logLifecycle.projectDetail') return projectGate.promise;
+      if (q.endpoint === 'logLifecycle.roundDetail') return roundGate.promise;
+      return undefined;
+    }, { probes: true });
+
+    await waitFor(() => expect(heading()).toBe('차수'));
+    if (order === 'project-first') {
+      await act(async () => { projectGate.resolve(ok(project)); await settleQueries(); });
+      expect(heading()).toBe('차수');
+      await act(async () => { roundGate.resolve(ok(round)); await settleQueries(); });
+    } else {
+      await act(async () => { roundGate.resolve(ok(round)); await settleQueries(); });
+      expect(heading()).toBe('차수');
+      await act(async () => { projectGate.resolve(ok(project)); await settleQueries(); });
+    }
+    await waitFor(() => expect(heading()).toBe('ETCH-300 · 3차'));
+  });
+
+  it('keeps standalone Round title neutral during a round-only retry and restores on settlement', async () => {
+    let holdRound: ReturnType<typeof deferred<ApiResponse<never>>> | null = null;
+    const t = mount('', 1, 'round', q => (
+      q.endpoint === 'logLifecycle.roundDetail' && holdRound ? holdRound.promise : undefined
+    ), { probes: true });
+
+    await waitFor(() => expect(heading()).toBe('ETCH-300 · 3차'));
+    holdRound = deferred<ApiResponse<never>>();
+    await t.refresh('roundDetail');
+    await waitFor(() => expect(t.queries.filter(q => q.endpoint === 'logLifecycle.roundDetail')).toHaveLength(2));
+    expect(heading()).toBe('차수');
+
+    const release = holdRound;
+    holdRound = null;
+    await act(async () => { release.resolve(ok(round)); await settleQueries(); });
+    await waitFor(() => expect(heading()).toBe('ETCH-300 · 3차'));
+  });
+
+  it.each([
+    { kind: 'empty', answer: () => ok(null) },
+    { kind: 'mismatched', answer: () => ok({ ...project, id: B }) },
+    { kind: 'forbidden', answer: () => failedRead('forbidden') },
+    { kind: 'error', answer: () => failedRead('error') },
+  ] as const)('stays neutral while rechecking a cached $kind projectDetail answer, then settles', async ({ answer }) => {
+    let mode: 'initial' | 'hold' = 'initial';
+    let hold: ReturnType<typeof deferred<ApiResponse<never>>> | null = null;
+    const t = mount('', 1, 'round', q => {
+      if (q.endpoint !== 'logLifecycle.projectDetail') return undefined;
+      return mode === 'initial' ? answer() : hold?.promise;
+    }, { probes: true });
+
+    await waitFor(() => expect(heading()).toBe('모델 확인 불가 · 차수'));
+    mode = 'hold';
+    hold = deferred<ApiResponse<never>>();
+    await t.refresh('projectDetail');
+    await waitFor(() => expect(t.queries.filter(q => q.endpoint === 'logLifecycle.projectDetail')).toHaveLength(2));
+    expect(heading()).toBe('차수');
+
+    await act(async () => { hold!.resolve(ok(project)); await settleQueries(); });
+    await waitFor(() => expect(heading()).toBe('ETCH-300 · 3차'));
+  });
+
+  it.each([
+    { kind: 'empty', answer: () => ok(null) },
+    { kind: 'mismatched', answer: () => ok({ ...round, id: B }) },
+    { kind: 'forbidden', answer: () => failedRead('forbidden') },
+    { kind: 'error', answer: () => failedRead('error') },
+  ] as const)('stays neutral while rechecking a cached $kind roundDetail answer, then settles', async ({ answer }) => {
+    let mode: 'initial' | 'hold' = 'initial';
+    let hold: ReturnType<typeof deferred<ApiResponse<never>>> | null = null;
+    const t = mount('', 1, 'round', q => {
+      if (q.endpoint !== 'logLifecycle.roundDetail') return undefined;
+      return mode === 'initial' ? answer() : hold?.promise;
+    }, { probes: true });
+
+    await waitFor(() => expect(heading()).toBe('ETCH-300 · 차수'));
+    mode = 'hold';
+    hold = deferred<ApiResponse<never>>();
+    await t.refresh('roundDetail');
+    await waitFor(() => expect(t.queries.filter(q => q.endpoint === 'logLifecycle.roundDetail')).toHaveLength(2));
+    expect(heading()).toBe('차수');
+
+    await act(async () => { hold!.resolve(ok(round)); await settleQueries(); });
+    await waitFor(() => expect(heading()).toBe('ETCH-300 · 3차'));
+  });
+
+  it.each([
+    { kind: 'forbidden', answer: () => failedRead('forbidden') },
+    { kind: 'error', answer: () => failedRead('error') },
+    { kind: 'empty', answer: () => ok(null) },
+    { kind: 'model-null', answer: () => ok({ project: { ...project, model: null, softwareLabel: null }, materials: { rows: [] }, rounds: [] }) },
+  ] as const)('keeps Project workspace title neutral while loading/rechecking and settles for $kind', async ({ kind, answer }) => {
+    let hold: ReturnType<typeof deferred<ApiResponse<never>>> | null = deferred<ApiResponse<never>>();
+    const t = mount('', 1, 'project', q => (
+      q.endpoint === 'logLifecycle.roundWorkspace' && hold ? hold.promise : undefined
+    ), { probes: true });
+
+    await waitFor(() => expect(heading()).toBe('개발 건'));
+    const first = hold;
+    hold = null;
+    await act(async () => { first.resolve(answer()); await settleQueries(); });
+    await waitFor(() => expect(heading()).toBe('모델 확인 불가 · 개발 건'));
+
+    // Recheck after settled negative answer: stays neutral until the fresh read settles.
+    hold = deferred<ApiResponse<never>>();
+    if (kind === 'error') {
+      click(button('다시 시도'));
+    } else {
+      await t.refresh('projectDetail');
+    }
+    await waitFor(() => expect(t.queries.filter(q => q.endpoint === 'logLifecycle.roundWorkspace')).toHaveLength(2));
+    expect(heading()).toBe('개발 건');
+
+    const second = hold;
+    hold = null;
+    await act(async () => {
+      second.resolve(ok({ project: { ...project, softwareLabel: null }, materials: { rows: [] }, rounds: [] }));
+      await settleQueries();
+    });
+    await waitFor(() => expect(heading()).toBe('ETCH-300 · 개발 건'));
+  });
+});

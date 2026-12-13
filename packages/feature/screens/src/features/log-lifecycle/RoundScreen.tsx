@@ -25,7 +25,7 @@ import type { VfOverview, VfReview, VfTarget } from './VfReview.types';
 import { useHostText } from '../../lib/host/host-text';
 import { WorkspaceValidation } from './WorkspaceValidation';
 import { useLifecycleNavigate } from './host';
-import { combineAdmissions, nextStepDecision, readAdmission } from './readAdmission';
+import { combineAdmissions, isReadPending, nextStepDecision, readAdmission } from './readAdmission';
 
 type WorkspaceRoundOptions = {
   mode: 'validate' | 'review' | 'gate' | undefined;
@@ -173,7 +173,7 @@ function useRoundSubject({ round, projectQuery, projectId, roundId }: RoundFrame
   if (projectAdmission === 'lost' || roundAdmission === 'lost') subject = null;
   else if (activeRound && project && (heldSubject?.project !== project || heldSubject.round !== activeRound)) subject = { project, round: activeRound };
   if (subject !== heldSubject) setHeldSubject(subject);
-  return { subject, project, activeRound, matchesRound };
+  return { subject, project, activeRound, matchesRound, projectAdmission, roundAdmission };
 }
 
 function useRoundView(props: ScreenProps & { workspaceRound?: WorkspaceRoundOptions }) {
@@ -207,7 +207,7 @@ function WorkspaceRoundFrame(frame: RoundFrameViewProps) {
 }
 
 function StandaloneRoundFrame(frame: RoundFrameViewProps) {
-  const { subject, project, activeRound, matchesRound } = useRoundSubject(frame);
+  const { subject, project, activeRound, matchesRound, projectAdmission, roundAdmission } = useRoundSubject(frame);
   const { round, gateController, gateWritable, ...props } = frame;
   const { tx } = useHostText();
   const navigation = useRoundView(props);
@@ -222,7 +222,12 @@ function StandaloneRoundFrame(frame: RoundFrameViewProps) {
     {subject && <RoundWorkbench {...props} gateController={gateController} gateWritable={gateWritable}
       navigation={navigation} project={subject.project} round={subject.round} roundProof={round} show={!!activeRound} />}
   </>;
-  return props.ui.page({ title: tx(roundText.roundTitle(project?.model?.code ?? tx(projectText.unknownModel), activeRound?.seq)), description: view === 'source' && activeRound ? tx(roundText.sourceInfo(activeRound.sampleSet.files.length)) : undefined, crumbs: [{ projectId: props.projectId }], primaryAction: canDecide ? { label: tx(roundText.gateDecision), onSelect: openGate } : undefined, actionReturnFocusRef: returnFocusRef, layout: 'fill', trust: { reasons: [], completedAt: round.completedAt }, children });
+  const confirmedProject = projectAdmission === 'held' ? project : null;
+  const confirmedRound = roundAdmission === 'held' ? activeRound : null;
+  const title = isReadPending(props.projectQuery) || isReadPending(round)
+    ? tx(requestsText.roundLabel)
+    : tx(roundText.roundTitle(confirmedProject?.model?.code ?? tx(projectText.unknownModel), confirmedRound?.seq));
+  return props.ui.page({ title, description: view === 'source' && activeRound ? tx(roundText.sourceInfo(activeRound.sampleSet.files.length)) : undefined, crumbs: [{ projectId: props.projectId }], primaryAction: canDecide ? { label: tx(roundText.gateDecision), onSelect: openGate } : undefined, actionReturnFocusRef: returnFocusRef, layout: 'fill', trust: { reasons: [], completedAt: round.completedAt }, children });
 }
 type HistoryForm = 'register' | 'close';
 type RoundWorkbenchProps = ScreenProps & {
