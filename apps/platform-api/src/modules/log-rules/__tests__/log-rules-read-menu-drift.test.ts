@@ -20,81 +20,8 @@ type ReadById<Id extends Contribution['endpoints'][number]['spec']['id']> =
 // `logRules.ruleSetDetail` stays on the ratchet legacy list: server returns `currentRevision: string | null`
 // (catalog-read.ts:294), while the read-only menu type declares `CurrentRevision | null` (endpoints.ts:48).
 type TypedReadId = Exclude<Contribution['endpoints'][number]['spec']['id'], 'logRules.ruleSetDetail'>;
-
-it('the menu can consume the closed response shapes for every typed log-rules read', () => {
-  type RuleSets = Read<ReadById<'logRules.ruleSets'>>;
-  type Rules = Read<ReadById<'logRules.rules'>>;
-  type RuleDetail = Read<ReadById<'logRules.ruleDetail'>>;
-  type CatalogStatus = Read<ReadById<'logRules.catalogStatus'>>;
-  type Coverage = Read<ReadById<'logRules.coverage'>>;
-  type CoverageSummary = Read<ReadById<'logRules.coverageSummary'>>;
-  type ModelOptions = Read<ReadById<'logRules.modelOptions'>>;
-  type SoftwareOptions = Read<ReadById<'logRules.softwareOptions'>>;
-
-  expectTypeOf<RuleSets>().toExtend<ClosedWire<Data<typeof menu.ruleSetsEndpoint>, RuleSets>>();
-  expectTypeOf<Rules>().toExtend<ClosedWire<Data<typeof menu.rulesEndpoint>, Rules>>();
-  expectTypeOf<RuleDetail>().toExtend<ClosedWire<Data<typeof menu.ruleDetailEndpoint>, RuleDetail>>();
-  expectTypeOf<CatalogStatus>().toExtend<ClosedWire<Data<typeof menu.catalogStatusEndpoint>, CatalogStatus>>();
-  expectTypeOf<Coverage>().toExtend<ClosedWire<Data<typeof menu.coverageEndpoint>, Coverage>>();
-  expectTypeOf<CoverageSummary>().toExtend<ClosedWire<Data<typeof menu.coverageSummaryEndpoint>, CoverageSummary>>();
-  expectTypeOf<ModelOptions>().toExtend<ClosedWire<Data<typeof menu.modelOptionsEndpoint>, ModelOptions>>();
-  expectTypeOf<SoftwareOptions>().toExtend<ClosedWire<Data<typeof menu.softwareOptionsEndpoint>, SoftwareOptions>>();
-});
-
-it('every typed log-rules read sends no data with an empty or error outcome', () => {
-  type TypedRead = ReadById<TypedReadId>;
-  type NotOk = Exclude<Awaited<ReturnType<TypedRead['handle']>>, { outcome: 'ok' }>;
-  expectTypeOf<NotOk['data']>().toEqualTypeOf<null>();
-});
-
-it('the registered input contracts admit the menu wire value types', () => {
-  type RuleSetsParams = Params<typeof menu.ruleSetsEndpoint>;
-  type RuleSetsWire = Wire<ReadById<'logRules.ruleSets'>>;
-  type RuleSetsFilter = NonNullable<RuleSetsWire['filters']>[number];
-  // The SDK table type also represents operators for column kinds this menu does not use.
-  type MenuRuleSetsFilter = Extract<NonNullable<RuleSetsParams['filters']>[number], { op: EnumOp }>;
-  expectTypeOf<MenuRuleSetsFilter>().toEqualTypeOf<RuleSetsFilter>();
-  expectTypeOf<Exclude<RuleSetsParams['filters'], readonly unknown[]>>().toExtend<Exclude<RuleSetsWire['filters'], readonly unknown[]>>();
-  expectTypeOf<Omit<RuleSetsParams, 'filters'>>().toExtend<Omit<RuleSetsWire, 'filters'>>();
-
-  type RulesParams = Params<typeof menu.rulesEndpoint>;
-  type RulesWire = Wire<ReadById<'logRules.rules'>>;
-  type RulesFilter = NonNullable<RulesWire['filters']>[number];
-  type MenuRulesFilter = Extract<NonNullable<RulesParams['filters']>[number], { op: EnumOp }>;
-  expectTypeOf<MenuRulesFilter>().toEqualTypeOf<RulesFilter>();
-  expectTypeOf<Exclude<RulesParams['filters'], readonly unknown[]>>().toExtend<Exclude<RulesWire['filters'], readonly unknown[]>>();
-  expectTypeOf<Omit<RulesParams, 'filters'>>().toExtend<Omit<RulesWire, 'filters'>>();
-
-  expectTypeOf<Params<typeof menu.ruleDetailEndpoint>>().toExtend<Wire<ReadById<'logRules.ruleDetail'>>>();
-  expectTypeOf<Params<typeof menu.catalogStatusEndpoint>>().toExtend<Wire<ReadById<'logRules.catalogStatus'>>>();
-  expectTypeOf<Params<typeof menu.coverageEndpoint>>().toExtend<Wire<ReadById<'logRules.coverage'>>>();
-  expectTypeOf<Params<typeof menu.coverageSummaryEndpoint>>().toExtend<Wire<ReadById<'logRules.coverageSummary'>>>();
-  expectTypeOf<Params<typeof menu.modelOptionsEndpoint>>().toExtend<Wire<ReadById<'logRules.modelOptions'>>>();
-  expectTypeOf<Params<typeof menu.softwareOptionsEndpoint>>().toExtend<Wire<ReadById<'logRules.softwareOptions'>>>();
-});
-
-it('the registered allow-lists have exactly the declared menu keys', () => {
-  type ParamsById<Id extends Contribution['endpoints'][number]['spec']['id']> = ReadById<Id>['spec']['paramKeys'][number];
-
-  expectTypeOf<ParamsById<'logRules.ruleSets'>>().toEqualTypeOf<keyof typeof menu.ruleSetsEndpoint.paramKeys>();
-  expectTypeOf<ParamsById<'logRules.rules'>>().toEqualTypeOf<keyof typeof menu.rulesEndpoint.paramKeys>();
-  expectTypeOf<ParamsById<'logRules.ruleDetail'>>().toEqualTypeOf<keyof typeof menu.ruleDetailEndpoint.paramKeys>();
-  // A `Record<string, never>` spec widens its `paramKeys` type, so the menu's empty list is compared at runtime below.
-  expectTypeOf<ParamsById<'logRules.catalogStatus'>>().toEqualTypeOf<never>();
-  expectTypeOf<{ other: string }>().not.toExtend<Params<typeof menu.catalogStatusEndpoint>>();
-  expectTypeOf<ParamsById<'logRules.coverage'>>().toEqualTypeOf<keyof typeof menu.coverageEndpoint.paramKeys>();
-  expectTypeOf<ParamsById<'logRules.coverageSummary'>>().toEqualTypeOf<keyof typeof menu.coverageSummaryEndpoint.paramKeys>();
-  expectTypeOf<ParamsById<'logRules.modelOptions'>>().toEqualTypeOf<keyof typeof menu.modelOptionsEndpoint.paramKeys>();
-  expectTypeOf<ParamsById<'logRules.softwareOptions'>>().toEqualTypeOf<keyof typeof menu.softwareOptionsEndpoint.paramKeys>();
-});
-
-const registry = createMenuDispatchRegistry([
-  logRulesContribution({
-    db: {} as never,
-    checkService: {} as never,
-    knowledgeLookup: {} as never,
-  }),
-]);
+type MenuFilterReadId = 'logRules.ruleSets' | 'logRules.rules';
+type DirectInputReadId = Exclude<TypedReadId, MenuFilterReadId>;
 
 const MODEL_ID = '00000000-0000-4000-8000-000000000001';
 const SOFTWARE_ID = '00000000-0000-4000-8000-000000000002';
@@ -105,19 +32,91 @@ const requiredRuleDetailInput = { ruleSetKey: 'core', ruleKey: 'R-001' };
 const requiredModelInput = { modelId: MODEL_ID };
 const requiredCoverageSummaryInput = { modelIds: [MODEL_ID] };
 
-const logRulesReads = [
-  [menu.ruleSetsEndpoint, requiredEmptyInput],
+// Exhaustive per-ID table: every registered typed read must appear here so its response, input and keys are checked.
+const typedReads = {
+  'logRules.ruleSets': { spec: menu.ruleSetsEndpoint, input: requiredEmptyInput },
+  'logRules.rules': { spec: menu.rulesEndpoint, input: requiredEmptyInput },
+  'logRules.ruleDetail': { spec: menu.ruleDetailEndpoint, input: requiredRuleDetailInput },
+  'logRules.catalogStatus': { spec: menu.catalogStatusEndpoint, input: requiredEmptyInput },
+  'logRules.coverage': { spec: menu.coverageEndpoint, input: requiredModelInput },
+  'logRules.coverageSummary': { spec: menu.coverageSummaryEndpoint, input: requiredCoverageSummaryInput },
+  'logRules.modelOptions': { spec: menu.modelOptionsEndpoint, input: requiredEmptyInput },
+  'logRules.softwareOptions': { spec: menu.softwareOptionsEndpoint, input: requiredModelInput },
+} as const satisfies Record<TypedReadId, {
+  readonly spec: { readonly id: string; readonly paramKeys: Record<string, true>; readonly _types?: { params: unknown; data: unknown } };
+  readonly input: Record<string, unknown>;
+}>;
+
+type SpecById<Id extends TypedReadId> = (typeof typedReads)[Id]['spec'];
+type InputById<Id extends TypedReadId> = (typeof typedReads)[Id]['input'];
+type MenuParamKey<Spec extends { readonly paramKeys: Record<string, true> }> =
+  string extends keyof Spec['paramKeys'] ? never : keyof Spec['paramKeys'];
+type EmptyParamId = { [Id in TypedReadId]: string extends keyof SpecById<Id>['paramKeys'] ? Id : never }[TypedReadId];
+
+it('the menu can consume the closed response shapes for every typed log-rules read', () => {
+  type ActualResponses = { [Id in TypedReadId]: Read<ReadById<Id>> };
+  type ClosedResponses = { [Id in TypedReadId]: ClosedWire<Data<SpecById<Id>>, Read<ReadById<Id>>> };
+  expectTypeOf<ActualResponses>().toExtend<ClosedResponses>();
+});
+
+it('every typed log-rules read sends no data with an empty or error outcome', () => {
+  type TypedRead = ReadById<TypedReadId>;
+  type NotOk = Exclude<Awaited<ReturnType<TypedRead['handle']>>, { outcome: 'ok' }>;
+  expectTypeOf<NotOk['data']>().toEqualTypeOf<null>();
+});
+
+it('the registered input contracts admit the menu wire value types', () => {
+  // The SDK table type also represents operators for column kinds this menu does not use.
+  type MenuFilterItems = { [Id in MenuFilterReadId]: Extract<NonNullable<Params<SpecById<Id>>['filters']>[number], { op: EnumOp }> };
+  type ServerFilterItems = { [Id in MenuFilterReadId]: NonNullable<Wire<ReadById<Id>>['filters']>[number] };
+  expectTypeOf<MenuFilterItems>().toEqualTypeOf<ServerFilterItems>();
+
+  type MenuFilterNonArray = { [Id in MenuFilterReadId]: Exclude<Params<SpecById<Id>>['filters'], readonly unknown[]> };
+  type ServerFilterNonArray = { [Id in MenuFilterReadId]: Exclude<Wire<ReadById<Id>>['filters'], readonly unknown[]> };
+  expectTypeOf<MenuFilterNonArray>().toExtend<ServerFilterNonArray>();
+
+  type MenuWithoutFilters = { [Id in MenuFilterReadId]: Omit<Params<SpecById<Id>>, 'filters'> };
+  type ServerWithoutFilters = { [Id in MenuFilterReadId]: Omit<Wire<ReadById<Id>>, 'filters'> };
+  expectTypeOf<MenuWithoutFilters>().toExtend<ServerWithoutFilters>();
+
+  type DirectMenuInputs = { [Id in DirectInputReadId]: Params<SpecById<Id>> };
+  type DirectServerInputs = { [Id in DirectInputReadId]: Wire<ReadById<Id>> };
+  expectTypeOf<DirectMenuInputs>().toExtend<DirectServerInputs>();
+});
+
+it('the registered allow-lists have exactly the declared menu keys', () => {
+  type ServerParamKeys = { [Id in TypedReadId]: ReadById<Id>['spec']['paramKeys'][number] };
+  type MenuParamKeys = { [Id in TypedReadId]: MenuParamKey<SpecById<Id>> };
+  expectTypeOf<ServerParamKeys>().toEqualTypeOf<MenuParamKeys>();
+
+  // A `Record<string, never>` spec widens its `paramKeys` type, so confirm no extra keys are admitted and check its empty list at runtime below.
+  type EmptyParamValues = { [Id in EmptyParamId]: Params<SpecById<Id>>[string] };
+  expectTypeOf<EmptyParamValues>().toEqualTypeOf<{ [Id in EmptyParamId]: never }>();
+});
+
+const registry = createMenuDispatchRegistry([
+  logRulesContribution({
+    db: {} as never,
+    checkService: {} as never,
+    knowledgeLookup: {} as never,
+  }),
+]);
+
+const heldReads = [
   [menu.ruleSetDetailEndpoint, requiredRuleSetDetailInput],
-  [menu.rulesEndpoint, requiredEmptyInput],
-  [menu.ruleDetailEndpoint, requiredRuleDetailInput],
-  [menu.catalogStatusEndpoint, requiredEmptyInput],
-  [menu.coverageEndpoint, requiredModelInput],
-  [menu.coverageSummaryEndpoint, requiredCoverageSummaryInput],
-  [menu.modelOptionsEndpoint, requiredEmptyInput],
-  [menu.softwareOptionsEndpoint, requiredModelInput],
+] as const;
+
+const logRulesReads = [
+  ...Object.values(typedReads).map(({ spec, input }) => [spec, input] as const),
+  ...heldReads,
 ] as const;
 
 it('the registry has every log-rules read represented in the menu drift check', () => {
+  for (const [id, { spec }] of Object.entries(typedReads)) {
+    expect(spec.id).toBe(id);
+  }
+  const typedRegisteredIds = [...registry.endpointIds].filter((id) => id !== menu.ruleSetDetailEndpoint.id);
+  expect(typedRegisteredIds.sort()).toEqual(Object.keys(typedReads).sort());
   expect([...registry.endpointIds].sort()).toEqual(logRulesReads.map(([spec]) => spec.id).sort());
   expect([...registry.endpointIds].sort()).toEqual(menu.endpointSpecs.map(spec => spec.id).sort());
 });
@@ -134,14 +133,9 @@ type RequiredKeys<Input> = {
   [Key in keyof Input]-?: Record<never, never> extends Pick<Input, Key> ? never : Key;
 }[keyof Input];
 
-expectTypeOf<keyof typeof requiredEmptyInput>().toEqualTypeOf<RequiredKeys<Wire<ReadById<'logRules.ruleSets'>>>>();
-expectTypeOf<keyof typeof requiredEmptyInput>().toEqualTypeOf<RequiredKeys<Wire<ReadById<'logRules.rules'>>>>();
-expectTypeOf<keyof typeof requiredRuleDetailInput>().toEqualTypeOf<RequiredKeys<Wire<ReadById<'logRules.ruleDetail'>>>>();
-expectTypeOf<keyof typeof requiredEmptyInput>().toEqualTypeOf<RequiredKeys<Wire<ReadById<'logRules.catalogStatus'>>>>();
-expectTypeOf<keyof typeof requiredModelInput>().toEqualTypeOf<RequiredKeys<Wire<ReadById<'logRules.coverage'>>>>();
-expectTypeOf<keyof typeof requiredCoverageSummaryInput>().toEqualTypeOf<RequiredKeys<Wire<ReadById<'logRules.coverageSummary'>>>>();
-expectTypeOf<keyof typeof requiredEmptyInput>().toEqualTypeOf<RequiredKeys<Wire<ReadById<'logRules.modelOptions'>>>>();
-expectTypeOf<keyof typeof requiredModelInput>().toEqualTypeOf<RequiredKeys<Wire<ReadById<'logRules.softwareOptions'>>>>();
+type SampleRequiredKeys = { [Id in TypedReadId]: keyof InputById<Id> };
+type WireRequiredKeys = { [Id in TypedReadId]: RequiredKeys<Wire<ReadById<Id>>> };
+expectTypeOf<SampleRequiredKeys>().toEqualTypeOf<WireRequiredKeys>();
 
 it('accepts every menu sort id and declared wire filter operator on list reads', () => {
   const ruleSets = defined(registry.endpoint(menu.ruleSetsEndpoint.id), menu.ruleSetsEndpoint.id);
@@ -150,9 +144,16 @@ it('accepts every menu sort id and declared wire filter operator on list reads',
   }
   for (const [id, spec] of Object.entries(menu.ruleSetFilterSpecs)) {
     const ops = spec.kind === 'enum' ? (spec.ops ?? []) : [];
+    const options = spec.kind === 'enum' ? (spec.options ?? []) : [];
+    const values = options.length > 0 ? options.map((option) => option.value) : ['core'];
     for (const op of ops) {
-      const filter = op === 'isEmpty' || op === 'isNotEmpty' ? { id, op } : { id, op, value: ['core'] };
-      expect(ruleSets.validate({ filters: [filter] }), `${id}:${op}`).toEqual({ ok: true });
+      if (op === 'isEmpty' || op === 'isNotEmpty') {
+        expect(ruleSets.validate({ filters: [{ id, op }] }), `${id}:${op}`).toEqual({ ok: true });
+        continue;
+      }
+      for (const value of values) {
+        expect(ruleSets.validate({ filters: [{ id, op, value: [value] }] }), `${id}:${op}:${value}`).toEqual({ ok: true });
+      }
     }
   }
 
@@ -162,10 +163,16 @@ it('accepts every menu sort id and declared wire filter operator on list reads',
   }
   for (const [id, spec] of Object.entries(menu.ruleWireFilterSpecs)) {
     const ops = spec.kind === 'enum' ? (spec.ops ?? []) : [];
+    const options = spec.kind === 'enum' ? (spec.options ?? []) : [];
+    const values = options.length > 0 ? options.map((option) => option.value) : ['core'];
     for (const op of ops) {
-      const sample = id === 'support' ? menu.SUPPORTS[0] : 'core';
-      const filter = op === 'isEmpty' || op === 'isNotEmpty' ? { id, op } : { id, op, value: [sample] };
-      expect(rules.validate({ filters: [filter] }), `${id}:${op}`).toEqual({ ok: true });
+      if (op === 'isEmpty' || op === 'isNotEmpty') {
+        expect(rules.validate({ filters: [{ id, op }] }), `${id}:${op}`).toEqual({ ok: true });
+        continue;
+      }
+      for (const value of values) {
+        expect(rules.validate({ filters: [{ id, op, value: [value] }] }), `${id}:${op}:${value}`).toEqual({ ok: true });
+      }
     }
   }
 

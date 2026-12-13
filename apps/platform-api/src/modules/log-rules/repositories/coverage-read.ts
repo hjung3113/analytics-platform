@@ -9,17 +9,7 @@ import { and, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { catalogReports, ruleSetRevisions, ruleTargets, rules } from '../../../db/schema/log-rules.js';
 import type { Tx } from '../../../db/tx.js';
 import { loadGroups } from './catalog-read.js';
-
-function groupBy<T, K>(items: readonly T[], keyOf: (item: T) => K) {
-  const out = new Map<K, [T, ...T[]]>();
-  for (const item of items) {
-    const key = keyOf(item);
-    const bucket = out.get(key);
-    if (bucket) bucket.push(item);
-    else out.set(key, [item]);
-  }
-  return out;
-}
+import { groupBy } from './group-by.js';
 
 export async function loadCoverageCatalog(tx: Tx, workspaceId: string) {
   const [report] = await tx

@@ -101,12 +101,36 @@ export function coverageEndpoints(deps: LogRulesContributionDeps) {
     // like every log-knowledge read with object visibility applied; an unknown or hidden model answers an empty list.
     markTypedHandler(declareRead(deps, 'logRules.modelOptions', modelOptionParams, async (actor, q) => {
       const { rows, total } = await deps.knowledgeLookup.listModels(deps.db, actor.workspace_id, q, actor.actor_id);
-      return { outcome: 'ok' as const, data: { rows, total, page: q.page, pageSize: q.pageSize } };
+      return {
+        outcome: 'ok' as const,
+        data: {
+          rows: rows.map((row) => ({
+            id: row.id,
+            code: row.code,
+            name: row.name,
+            active: row.active,
+            vendorName: row.vendorName,
+          })),
+          total,
+          page: q.page,
+          pageSize: q.pageSize,
+        },
+      };
     })),
-    markTypedHandler(declareRead(deps, 'logRules.softwareOptions', softwareOptionParams, async (actor, modelId) => ({
-      outcome: 'ok' as const,
-      data: { rows: await deps.knowledgeLookup.listSoftware(deps.db, actor.workspace_id, modelId, actor.actor_id) },
-    }))),
+    markTypedHandler(declareRead(deps, 'logRules.softwareOptions', softwareOptionParams, async (actor, modelId) => {
+      const rows = await deps.knowledgeLookup.listSoftware(deps.db, actor.workspace_id, modelId, actor.actor_id);
+      return {
+        outcome: 'ok' as const,
+        data: {
+          rows: rows.map((row) => ({
+            id: row.id,
+            versionLabel: row.versionLabel,
+            name: row.name,
+            active: row.active,
+          })),
+        },
+      };
+    })),
     markTypedHandler(declareRead(deps, 'logRules.coverageSummary', coverageSummaryParams, async (actor, modelIds) => {
       // The catalog is read once; each model is then read on the pool handle so its model lock lives only for that
       // model's own transaction (no lock held while waiting for the next: two summaries cannot deadlock).

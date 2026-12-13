@@ -10,6 +10,11 @@ import { type CoverageCatalogInput, computeCoverage } from './domain/coverage.js
 import type { CoverageKnowledge } from './deps.js';
 import { loadCoverageCatalog } from './repositories/coverage-read.js';
 
+const copySpecPin = (pin: { revisionId: string; changeSetDigest: string }) => ({
+  revisionId: pin.revisionId,
+  changeSetDigest: pin.changeSetDigest,
+});
+
 export async function readSpecInput(
   knowledge: CoverageKnowledge,
   tx: Tx,
@@ -19,8 +24,8 @@ export async function readSpecInput(
   viewerActorId: string,
 ) {
   const r = await knowledge.listEffectiveRequirements(tx, workspaceId, modelId, softwareId, viewerActorId);
-  if (r.state === 'ok') return { state: 'ok' as const, specPin: r.specPin, keys: r.requirements.map((x) => x.key) };
-  if (r.state === 'ambiguous_key') return { state: 'ambiguous_key' as const, specPin: r.specPin, ambiguousKeys: r.ambiguousKeys };
+  if (r.state === 'ok') return { state: 'ok' as const, specPin: copySpecPin(r.specPin), keys: r.requirements.map((x) => x.key) };
+  if (r.state === 'ambiguous_key') return { state: 'ambiguous_key' as const, specPin: copySpecPin(r.specPin), ambiguousKeys: r.ambiguousKeys };
   return { state: r.state, specPin: null };
 }
 

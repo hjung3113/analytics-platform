@@ -16,24 +16,49 @@ type Contribution = ReturnType<typeof homeNoticesContribution>;
 type ReadById<Id extends Contribution['endpoints'][number]['spec']['id']> =
   Extract<Contribution['endpoints'][number], { spec: { id: Id } }>;
 
+type TypedReadId = Contribution['endpoints'][number]['spec']['id'];
+
+const requiredNoticesInput = { targetScopeId: null };
+
+// Exhaustive per-ID table: every registered read must appear here so its response, input and keys are checked.
+const typedReads = {
+  'home.notices': { spec: home.noticesEndpoint, input: requiredNoticesInput },
+} as const satisfies Record<TypedReadId, {
+  readonly spec: { readonly id: string; readonly paramKeys: Record<string, true>; readonly _types?: { params: unknown; data: unknown } };
+  readonly input: Record<string, unknown>;
+}>;
+
+type SpecById<Id extends TypedReadId> = (typeof typedReads)[Id]['spec'];
+type InputById<Id extends TypedReadId> = (typeof typedReads)[Id]['input'];
+type MenuParamKey<Spec extends { readonly paramKeys: Record<string, true> }> =
+  string extends keyof Spec['paramKeys'] ? never : keyof Spec['paramKeys'];
+type EmptyParamId = { [Id in TypedReadId]: string extends keyof SpecById<Id>['paramKeys'] ? Id : never }[TypedReadId];
+
 it('the menu can consume the closed response shapes for every typed menu-query read', () => {
-  type Notices = Read<ReadById<'home.notices'>>;
-  expectTypeOf<Notices>().toExtend<ClosedWire<Data<typeof home.noticesEndpoint>, Notices>>();
+  type ActualResponses = { [Id in TypedReadId]: Read<ReadById<Id>> };
+  type ClosedResponses = { [Id in TypedReadId]: ClosedWire<Data<SpecById<Id>>, Read<ReadById<Id>>> };
+  expectTypeOf<ActualResponses>().toExtend<ClosedResponses>();
 });
 
 it('every typed menu-query read sends no data with an empty or error outcome', () => {
-  type TypedRead = ReadById<Contribution['endpoints'][number]['spec']['id']>;
+  type TypedRead = ReadById<TypedReadId>;
   type NotOk = Exclude<Awaited<ReturnType<TypedRead['handle']>>, { outcome: 'ok' }>;
   expectTypeOf<NotOk['data']>().toEqualTypeOf<null>();
 });
 
 it('the registered input contracts admit the menu wire value types', () => {
-  expectTypeOf<Params<typeof home.noticesEndpoint>>().toExtend<Wire<ReadById<'home.notices'>>>();
+  type MenuInputs = { [Id in TypedReadId]: Params<SpecById<Id>> };
+  type ServerInputs = { [Id in TypedReadId]: Wire<ReadById<Id>> };
+  expectTypeOf<MenuInputs>().toExtend<ServerInputs>();
 });
 
 it('the registered allow-lists have exactly the declared menu keys', () => {
-  type ParamsById<Id extends Contribution['endpoints'][number]['spec']['id']> = ReadById<Id>['spec']['paramKeys'][number];
-  expectTypeOf<ParamsById<'home.notices'>>().toEqualTypeOf<keyof typeof home.noticesEndpoint.paramKeys>();
+  type ServerParamKeys = { [Id in TypedReadId]: ReadById<Id>['spec']['paramKeys'][number] };
+  type MenuParamKeys = { [Id in TypedReadId]: MenuParamKey<SpecById<Id>> };
+  expectTypeOf<ServerParamKeys>().toEqualTypeOf<MenuParamKeys>();
+
+  type EmptyParamValues = { [Id in EmptyParamId]: Params<SpecById<Id>>[string] };
+  expectTypeOf<EmptyParamValues>().toEqualTypeOf<{ [Id in EmptyParamId]: never }>();
 });
 
 const registry = createMenuDispatchRegistry([
@@ -43,13 +68,13 @@ const registry = createMenuDispatchRegistry([
   }),
 ]);
 
-const requiredNoticesInput = { targetScopeId: null };
-
-const menuQueryReads = [
-  [home.noticesEndpoint, requiredNoticesInput],
-] as const;
+const menuQueryReads = Object.values(typedReads).map(({ spec, input }) => [spec, input] as const);
 
 it('the registry has every menu-query read represented in the menu drift check', () => {
+  for (const [id, { spec }] of Object.entries(typedReads)) {
+    expect(spec.id).toBe(id);
+  }
+  expect([...registry.endpointIds].sort()).toEqual(Object.keys(typedReads).sort());
   expect([...registry.endpointIds].sort()).toEqual(menuQueryReads.map(([spec]) => spec.id).sort());
 });
 
@@ -65,7 +90,9 @@ type RequiredKeys<Input> = {
   [Key in keyof Input]-?: Record<never, never> extends Pick<Input, Key> ? never : Key;
 }[keyof Input];
 
-expectTypeOf<keyof typeof requiredNoticesInput>().toEqualTypeOf<RequiredKeys<Wire<ReadById<'home.notices'>>>>();
+type SampleRequiredKeys = { [Id in TypedReadId]: keyof InputById<Id> };
+type WireRequiredKeys = { [Id in TypedReadId]: RequiredKeys<Wire<ReadById<Id>>> };
+expectTypeOf<SampleRequiredKeys>().toEqualTypeOf<WireRequiredKeys>();
 
 it.each([
   { input: { targetScopeId: 'MEM' } },

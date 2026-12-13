@@ -118,15 +118,25 @@ export function coverageDigest(
   return sha256(COVERAGE_DIGEST_DOMAIN + canonicalJson(body));
 }
 
-function groupBy<T, K>(items: readonly T[], keyOf: (item: T) => K) {
-  const out = new Map<K, [T, ...T[]]>();
-  for (const item of items) {
-    const key = keyOf(item);
-    const bucket = out.get(key);
-    if (bucket) bucket.push(item);
-    else out.set(key, [item]);
+function collectMatches<Rule extends { readonly requirementIds: readonly string[] }, Entry>(
+  rules: readonly Rule[],
+  known: ReadonlySet<string>,
+  dedupKeyOf: (rule: Rule) => string,
+  project: (rule: Rule) => Entry,
+) {
+  const byKey = new Map<string, Map<string, Entry>>();
+  for (const rule of rules) {
+    let dedupKey: string | undefined;
+    for (const id of rule.requirementIds) {
+      if (!known.has(id)) continue; // not in the effective spec: not counted
+      let bucket = byKey.get(id);
+      if (!bucket) byKey.set(id, (bucket = new Map()));
+      // A Rule naming the same id on two targets counts once.
+      if (dedupKey === undefined) dedupKey = dedupKeyOf(rule);
+      bucket.set(dedupKey, project(rule));
+    }
   }
-  return out;
+  return byKey;
 }
 
 export function computeCoverage<
@@ -150,27 +160,19 @@ export function computeCoverage<
 
   const keys = [...new Set(spec.keys)];
   const known = new Set(keys);
-  const declared = [];
-  for (const rule of declaring) {
-    for (const id of rule.requirementIds) {
-      if (!known.has(id)) continue; // not in the effective spec: not counted
-      // A Rule naming the same id on two targets counts once.
-      declared.push({
-        requirementKey: id,
-        dedupKey: JSON.stringify([rule.ruleSetKey, rule.revision, rule.ruleKey]),
-        rule: {
-          ruleSetKey: rule.ruleSetKey,
-          revision: rule.revision,
-          ruleKey: rule.ruleKey,
-          support: rule.support,
-        },
-      });
-    }
-  }
-  const byKey = groupBy(declared, (entry) => entry.requirementKey);
+  const byKey = collectMatches(
+    declaring,
+    known,
+    (rule) => JSON.stringify([rule.ruleSetKey, rule.revision, rule.ruleKey]),
+    (rule) => ({
+      ruleSetKey: rule.ruleSetKey,
+      revision: rule.revision,
+      ruleKey: rule.ruleKey,
+      support: rule.support,
+    }),
+  );
   const requirements = keys.map((key) => {
-    const unique = new Map((byKey.get(key) ?? []).map((entry) => [entry.dedupKey, entry.rule]));
-    const declaredBy = [...unique.values()].sort(cmpRule);
+    const declaredBy = [...(byKey.get(key)?.values() ?? [])].sort(cmpRule);
     return { key, state: stateOf(declaredBy.map((d) => d.support)), declaredBy };
   });
   const ruleSetRevisions = [...catalog.revisions].sort((a, b) => cmp(a.ruleSetKey, b.ruleSetKey) || cmp(a.revision, b.revision));

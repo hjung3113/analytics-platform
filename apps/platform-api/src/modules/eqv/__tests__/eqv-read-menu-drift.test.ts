@@ -17,106 +17,7 @@ type Contribution = ReturnType<typeof eqvContribution>;
 type ReadById<Id extends Contribution['endpoints'][number]['spec']['id']> =
   Extract<Contribution['endpoints'][number], { spec: { id: Id } }>;
 
-it('the menu can consume the closed response shapes for every typed eqv read', () => {
-  type Layouts = Read<ReadById<'eqv.layouts'>>;
-  type LayoutDraft = Read<ReadById<'eqv.layoutDraft'>>;
-  type LayoutRevisions = Read<ReadById<'eqv.layoutRevisions'>>;
-  type LayoutRevision = Read<ReadById<'eqv.layoutRevision'>>;
-  type Templates = Read<ReadById<'eqv.templates'>>;
-  type Template = Read<ReadById<'eqv.template'>>;
-  type EquipmentOptions = Read<ReadById<'eqv.equipment-options'>>;
-  type AliasRules = Read<ReadById<'eqv.aliasRules'>>;
-  type TypeDictionary = Read<ReadById<'eqv.typeDictionary'>>;
-  type EquipmentScopes = Read<ReadById<'eqv.equipmentScopes'>>;
-  type MappingVersions = Read<ReadById<'eqv.mappingVersions'>>;
-  type MappingVersion = Read<ReadById<'eqv.mappingVersion'>>;
-  type Bindings = Read<ReadById<'eqv.bindings'>>;
-  type BaselineInventory = Read<ReadById<'eqv.baselineInventory'>>;
-  type Fleet = Read<ReadById<'eqv.fleet'>>;
-  type SampleWindows = Read<ReadById<'eqv.sampleWindows'>>;
-  type ObservedInventory = Read<ReadById<'eqv.observedInventory'>>;
-  type BundledTemplates = Read<ReadById<'eqv.bundledTemplates'>>;
-
-  expectTypeOf<Layouts>().toExtend<ClosedWire<Data<typeof studio.layoutsEndpoint>, Layouts>>();
-  expectTypeOf<LayoutDraft>().toExtend<ClosedWire<Data<typeof studio.layoutDraftEndpoint>, LayoutDraft>>();
-  expectTypeOf<LayoutRevisions>().toExtend<ClosedWire<Data<typeof studio.layoutRevisionsEndpoint>, LayoutRevisions>>();
-  expectTypeOf<LayoutRevision>().toExtend<ClosedWire<Data<typeof studio.layoutRevisionEndpoint>, LayoutRevision>>();
-  expectTypeOf<Templates>().toExtend<ClosedWire<Data<typeof studio.templatesEndpoint>, Templates>>();
-  expectTypeOf<Template>().toExtend<ClosedWire<Data<typeof studio.templateEndpoint>, Template>>();
-  expectTypeOf<EquipmentOptions>().toExtend<ClosedWire<Data<typeof topview.equipmentOptions>, EquipmentOptions>>();
-  expectTypeOf<AliasRules>().toExtend<ClosedWire<Data<typeof studio.aliasRulesEndpoint>, AliasRules>>();
-  expectTypeOf<TypeDictionary>().toExtend<ClosedWire<Data<typeof studio.typeDictionaryEndpoint>, TypeDictionary>>();
-  expectTypeOf<EquipmentScopes>().toExtend<ClosedWire<Data<typeof studio.equipmentScopesEndpoint>, EquipmentScopes>>();
-  expectTypeOf<MappingVersions>().toExtend<ClosedWire<Data<typeof studio.mappingVersionsEndpoint>, MappingVersions>>();
-  expectTypeOf<MappingVersion>().toExtend<ClosedWire<Data<typeof studio.mappingVersionEndpoint>, MappingVersion>>();
-  expectTypeOf<Bindings>().toExtend<ClosedWire<Data<typeof studio.bindingsEndpoint>, Bindings>>();
-  expectTypeOf<BaselineInventory>().toExtend<ClosedWire<Data<typeof studio.baselineInventoryEndpoint>, BaselineInventory>>();
-  expectTypeOf<Fleet>().toExtend<ClosedWire<Data<typeof studio.fleetEndpoint>, Fleet>>();
-  expectTypeOf<SampleWindows>().toExtend<ClosedWire<Data<typeof studio.sampleWindowsEndpoint>, SampleWindows>>();
-  expectTypeOf<ObservedInventory>().toExtend<ClosedWire<Data<typeof studio.observedInventoryEndpoint>, ObservedInventory>>();
-  expectTypeOf<BundledTemplates>().toExtend<ClosedWire<Data<typeof studio.bundledTemplatesEndpoint>, BundledTemplates>>();
-});
-
-it('every typed eqv read sends no data with an empty or error outcome', () => {
-  type TypedRead = ReadById<Contribution['endpoints'][number]['spec']['id']>;
-  type NotOk = Exclude<Awaited<ReturnType<TypedRead['handle']>>, { outcome: 'ok' }>;
-  expectTypeOf<NotOk['data']>().toEqualTypeOf<null>();
-});
-
-it('the registered input contracts admit the menu wire value types', () => {
-  expectTypeOf<Params<typeof studio.layoutsEndpoint>>().toExtend<Wire<ReadById<'eqv.layouts'>>>();
-  expectTypeOf<Params<typeof studio.layoutDraftEndpoint>>().toExtend<Wire<ReadById<'eqv.layoutDraft'>>>();
-  expectTypeOf<Params<typeof studio.layoutRevisionsEndpoint>>().toExtend<Wire<ReadById<'eqv.layoutRevisions'>>>();
-  expectTypeOf<Params<typeof studio.layoutRevisionEndpoint>>().toExtend<Wire<ReadById<'eqv.layoutRevision'>>>();
-  expectTypeOf<Params<typeof studio.templatesEndpoint>>().toExtend<Wire<ReadById<'eqv.templates'>>>();
-  expectTypeOf<Params<typeof studio.templateEndpoint>>().toExtend<Wire<ReadById<'eqv.template'>>>();
-  expectTypeOf<Params<typeof topview.equipmentOptions>>().toExtend<Wire<ReadById<'eqv.equipment-options'>>>();
-  expectTypeOf<Params<typeof studio.aliasRulesEndpoint>>().toExtend<Wire<ReadById<'eqv.aliasRules'>>>();
-  expectTypeOf<Params<typeof studio.typeDictionaryEndpoint>>().toExtend<Wire<ReadById<'eqv.typeDictionary'>>>();
-  expectTypeOf<Params<typeof studio.equipmentScopesEndpoint>>().toExtend<Wire<ReadById<'eqv.equipmentScopes'>>>();
-  expectTypeOf<Params<typeof studio.mappingVersionsEndpoint>>().toExtend<Wire<ReadById<'eqv.mappingVersions'>>>();
-  expectTypeOf<Params<typeof studio.mappingVersionEndpoint>>().toExtend<Wire<ReadById<'eqv.mappingVersion'>>>();
-  expectTypeOf<Params<typeof studio.bindingsEndpoint>>().toExtend<Wire<ReadById<'eqv.bindings'>>>();
-  expectTypeOf<Params<typeof studio.baselineInventoryEndpoint>>().toExtend<Wire<ReadById<'eqv.baselineInventory'>>>();
-  expectTypeOf<Params<typeof studio.fleetEndpoint>>().toExtend<Wire<ReadById<'eqv.fleet'>>>();
-  expectTypeOf<Params<typeof studio.sampleWindowsEndpoint>>().toExtend<Wire<ReadById<'eqv.sampleWindows'>>>();
-  expectTypeOf<Params<typeof studio.observedInventoryEndpoint>>().toExtend<Wire<ReadById<'eqv.observedInventory'>>>();
-  expectTypeOf<Params<typeof studio.bundledTemplatesEndpoint>>().toExtend<Wire<ReadById<'eqv.bundledTemplates'>>>();
-});
-
-it('the registered allow-lists have exactly the declared menu keys', () => {
-  type ParamsById<Id extends Contribution['endpoints'][number]['spec']['id']> = ReadById<Id>['spec']['paramKeys'][number];
-
-  expectTypeOf<ParamsById<'eqv.layouts'>>().toEqualTypeOf<keyof typeof studio.layoutsEndpoint.paramKeys>();
-  expectTypeOf<ParamsById<'eqv.layoutDraft'>>().toEqualTypeOf<keyof typeof studio.layoutDraftEndpoint.paramKeys>();
-  expectTypeOf<ParamsById<'eqv.layoutRevisions'>>().toEqualTypeOf<keyof typeof studio.layoutRevisionsEndpoint.paramKeys>();
-  expectTypeOf<ParamsById<'eqv.layoutRevision'>>().toEqualTypeOf<keyof typeof studio.layoutRevisionEndpoint.paramKeys>();
-  expectTypeOf<ParamsById<'eqv.templates'>>().toEqualTypeOf<keyof typeof studio.templatesEndpoint.paramKeys>();
-  expectTypeOf<ParamsById<'eqv.template'>>().toEqualTypeOf<keyof typeof studio.templateEndpoint.paramKeys>();
-  // A `Record<string, never>` spec widens its `paramKeys` type, so the menu's empty list is compared at runtime below.
-  expectTypeOf<ParamsById<'eqv.equipment-options'>>().toEqualTypeOf<never>();
-  expectTypeOf<{ other: string }>().not.toExtend<Params<typeof topview.equipmentOptions>>();
-  expectTypeOf<ParamsById<'eqv.aliasRules'>>().toEqualTypeOf<keyof typeof studio.aliasRulesEndpoint.paramKeys>();
-  expectTypeOf<ParamsById<'eqv.typeDictionary'>>().toEqualTypeOf<keyof typeof studio.typeDictionaryEndpoint.paramKeys>();
-  expectTypeOf<ParamsById<'eqv.equipmentScopes'>>().toEqualTypeOf<keyof typeof studio.equipmentScopesEndpoint.paramKeys>();
-  expectTypeOf<ParamsById<'eqv.mappingVersions'>>().toEqualTypeOf<keyof typeof studio.mappingVersionsEndpoint.paramKeys>();
-  expectTypeOf<ParamsById<'eqv.mappingVersion'>>().toEqualTypeOf<keyof typeof studio.mappingVersionEndpoint.paramKeys>();
-  expectTypeOf<ParamsById<'eqv.bindings'>>().toEqualTypeOf<keyof typeof studio.bindingsEndpoint.paramKeys>();
-  expectTypeOf<ParamsById<'eqv.baselineInventory'>>().toEqualTypeOf<keyof typeof studio.baselineInventoryEndpoint.paramKeys>();
-  expectTypeOf<ParamsById<'eqv.fleet'>>().toEqualTypeOf<keyof typeof studio.fleetEndpoint.paramKeys>();
-  expectTypeOf<ParamsById<'eqv.sampleWindows'>>().toEqualTypeOf<keyof typeof studio.sampleWindowsEndpoint.paramKeys>();
-  expectTypeOf<ParamsById<'eqv.observedInventory'>>().toEqualTypeOf<keyof typeof studio.observedInventoryEndpoint.paramKeys>();
-  expectTypeOf<ParamsById<'eqv.bundledTemplates'>>().toEqualTypeOf<keyof typeof studio.bundledTemplatesEndpoint.paramKeys>();
-});
-
-const registry = createMenuDispatchRegistry([
-  eqvContribution({
-    db: {} as never,
-    checkService: {} as never,
-    knowledgeLookup: { getModel: async () => null, getVendor: async () => null },
-    uploads: { readUnlinkedUpload: async () => null },
-  }),
-]);
+type TypedReadId = Contribution['endpoints'][number]['spec']['id'];
 
 const SHA256 = `sha256:${'a'.repeat(64)}`;
 const HEX64 = 'b'.repeat(64);
@@ -134,28 +35,81 @@ const requiredMappingVersionInput = { equipmentId: EQ_ID, hash: SHA256 };
 const requiredBaselineInput = { equipmentId: EQ_ID, mappingHash: SHA256 };
 const requiredObservedInput = { equipmentId: EQ_ID, windowHash: HEX64 };
 
-const eqvReads = [
-  [studio.layoutsEndpoint, requiredEmptyInput],
-  [studio.layoutDraftEndpoint, requiredLayoutInput],
-  [studio.layoutRevisionsEndpoint, requiredLayoutInput],
-  [studio.layoutRevisionEndpoint, requiredRevisionInput],
-  [studio.templatesEndpoint, requiredEmptyInput],
-  [studio.templateEndpoint, requiredTemplateInput],
-  [topview.equipmentOptions, requiredEmptyInput],
-  [studio.aliasRulesEndpoint, requiredScopeInput],
-  [studio.typeDictionaryEndpoint, requiredScopeInput],
-  [studio.equipmentScopesEndpoint, requiredEquipmentInput],
-  [studio.mappingVersionsEndpoint, requiredEquipmentInput],
-  [studio.mappingVersionEndpoint, requiredMappingVersionInput],
-  [studio.bindingsEndpoint, requiredEquipmentInput],
-  [studio.baselineInventoryEndpoint, requiredBaselineInput],
-  [studio.fleetEndpoint, requiredEmptyInput],
-  [studio.sampleWindowsEndpoint, requiredEquipmentInput],
-  [studio.observedInventoryEndpoint, requiredObservedInput],
-  [studio.bundledTemplatesEndpoint, requiredEmptyInput],
-] as const;
+// Exhaustive per-ID table: every registered read must appear here so its response, input and keys are checked.
+const typedReads = {
+  'eqv.layouts': { spec: studio.layoutsEndpoint, input: requiredEmptyInput },
+  'eqv.layoutDraft': { spec: studio.layoutDraftEndpoint, input: requiredLayoutInput },
+  'eqv.layoutRevisions': { spec: studio.layoutRevisionsEndpoint, input: requiredLayoutInput },
+  'eqv.layoutRevision': { spec: studio.layoutRevisionEndpoint, input: requiredRevisionInput },
+  'eqv.templates': { spec: studio.templatesEndpoint, input: requiredEmptyInput },
+  'eqv.template': { spec: studio.templateEndpoint, input: requiredTemplateInput },
+  'eqv.equipment-options': { spec: topview.equipmentOptions, input: requiredEmptyInput },
+  'eqv.aliasRules': { spec: studio.aliasRulesEndpoint, input: requiredScopeInput },
+  'eqv.typeDictionary': { spec: studio.typeDictionaryEndpoint, input: requiredScopeInput },
+  'eqv.equipmentScopes': { spec: studio.equipmentScopesEndpoint, input: requiredEquipmentInput },
+  'eqv.mappingVersions': { spec: studio.mappingVersionsEndpoint, input: requiredEquipmentInput },
+  'eqv.mappingVersion': { spec: studio.mappingVersionEndpoint, input: requiredMappingVersionInput },
+  'eqv.bindings': { spec: studio.bindingsEndpoint, input: requiredEquipmentInput },
+  'eqv.baselineInventory': { spec: studio.baselineInventoryEndpoint, input: requiredBaselineInput },
+  'eqv.fleet': { spec: studio.fleetEndpoint, input: requiredEmptyInput },
+  'eqv.sampleWindows': { spec: studio.sampleWindowsEndpoint, input: requiredEquipmentInput },
+  'eqv.observedInventory': { spec: studio.observedInventoryEndpoint, input: requiredObservedInput },
+  'eqv.bundledTemplates': { spec: studio.bundledTemplatesEndpoint, input: requiredEmptyInput },
+} as const satisfies Record<TypedReadId, {
+  readonly spec: { readonly id: string; readonly paramKeys: Record<string, true>; readonly _types?: { params: unknown; data: unknown } };
+  readonly input: Record<string, unknown>;
+}>;
+
+type SpecById<Id extends TypedReadId> = (typeof typedReads)[Id]['spec'];
+type InputById<Id extends TypedReadId> = (typeof typedReads)[Id]['input'];
+type MenuParamKey<Spec extends { readonly paramKeys: Record<string, true> }> =
+  string extends keyof Spec['paramKeys'] ? never : keyof Spec['paramKeys'];
+type EmptyParamId = { [Id in TypedReadId]: string extends keyof SpecById<Id>['paramKeys'] ? Id : never }[TypedReadId];
+
+it('the menu can consume the closed response shapes for every typed eqv read', () => {
+  type ActualResponses = { [Id in TypedReadId]: Read<ReadById<Id>> };
+  type ClosedResponses = { [Id in TypedReadId]: ClosedWire<Data<SpecById<Id>>, Read<ReadById<Id>>> };
+  expectTypeOf<ActualResponses>().toExtend<ClosedResponses>();
+});
+
+it('every typed eqv read sends no data with an empty or error outcome', () => {
+  type TypedRead = ReadById<TypedReadId>;
+  type NotOk = Exclude<Awaited<ReturnType<TypedRead['handle']>>, { outcome: 'ok' }>;
+  expectTypeOf<NotOk['data']>().toEqualTypeOf<null>();
+});
+
+it('the registered input contracts admit the menu wire value types', () => {
+  type MenuInputs = { [Id in TypedReadId]: Params<SpecById<Id>> };
+  type ServerInputs = { [Id in TypedReadId]: Wire<ReadById<Id>> };
+  expectTypeOf<MenuInputs>().toExtend<ServerInputs>();
+});
+
+it('the registered allow-lists have exactly the declared menu keys', () => {
+  type ServerParamKeys = { [Id in TypedReadId]: ReadById<Id>['spec']['paramKeys'][number] };
+  type MenuParamKeys = { [Id in TypedReadId]: MenuParamKey<SpecById<Id>> };
+  expectTypeOf<ServerParamKeys>().toEqualTypeOf<MenuParamKeys>();
+
+  // A `Record<string, never>` spec widens its `paramKeys` type, so confirm no extra keys are admitted and check its empty list at runtime below.
+  type EmptyParamValues = { [Id in EmptyParamId]: Params<SpecById<Id>>[string] };
+  expectTypeOf<EmptyParamValues>().toEqualTypeOf<{ [Id in EmptyParamId]: never }>();
+});
+
+const registry = createMenuDispatchRegistry([
+  eqvContribution({
+    db: {} as never,
+    checkService: {} as never,
+    knowledgeLookup: { getModel: async () => null, getVendor: async () => null },
+    uploads: { readUnlinkedUpload: async () => null },
+  }),
+]);
+
+const eqvReads = Object.values(typedReads).map(({ spec, input }) => [spec, input] as const);
 
 it('the registry has every eqv read represented in the menu drift check', () => {
+  for (const [id, { spec }] of Object.entries(typedReads)) {
+    expect(spec.id).toBe(id);
+  }
+  expect([...registry.endpointIds].sort()).toEqual(Object.keys(typedReads).sort());
   expect([...registry.endpointIds].sort()).toEqual(eqvReads.map(([spec]) => spec.id).sort());
 });
 
@@ -171,24 +125,9 @@ type RequiredKeys<Input> = {
   [Key in keyof Input]-?: Record<never, never> extends Pick<Input, Key> ? never : Key;
 }[keyof Input];
 
-expectTypeOf<keyof typeof requiredEmptyInput>().toEqualTypeOf<RequiredKeys<Wire<ReadById<'eqv.layouts'>>>>();
-expectTypeOf<keyof typeof requiredLayoutInput>().toEqualTypeOf<RequiredKeys<Wire<ReadById<'eqv.layoutDraft'>>>>();
-expectTypeOf<keyof typeof requiredLayoutInput>().toEqualTypeOf<RequiredKeys<Wire<ReadById<'eqv.layoutRevisions'>>>>();
-expectTypeOf<keyof typeof requiredRevisionInput>().toEqualTypeOf<RequiredKeys<Wire<ReadById<'eqv.layoutRevision'>>>>();
-expectTypeOf<keyof typeof requiredEmptyInput>().toEqualTypeOf<RequiredKeys<Wire<ReadById<'eqv.templates'>>>>();
-expectTypeOf<keyof typeof requiredTemplateInput>().toEqualTypeOf<RequiredKeys<Wire<ReadById<'eqv.template'>>>>();
-expectTypeOf<keyof typeof requiredEmptyInput>().toEqualTypeOf<RequiredKeys<Wire<ReadById<'eqv.equipment-options'>>>>();
-expectTypeOf<keyof typeof requiredScopeInput>().toEqualTypeOf<RequiredKeys<Wire<ReadById<'eqv.aliasRules'>>>>();
-expectTypeOf<keyof typeof requiredScopeInput>().toEqualTypeOf<RequiredKeys<Wire<ReadById<'eqv.typeDictionary'>>>>();
-expectTypeOf<keyof typeof requiredEquipmentInput>().toEqualTypeOf<RequiredKeys<Wire<ReadById<'eqv.equipmentScopes'>>>>();
-expectTypeOf<keyof typeof requiredEquipmentInput>().toEqualTypeOf<RequiredKeys<Wire<ReadById<'eqv.mappingVersions'>>>>();
-expectTypeOf<keyof typeof requiredMappingVersionInput>().toEqualTypeOf<RequiredKeys<Wire<ReadById<'eqv.mappingVersion'>>>>();
-expectTypeOf<keyof typeof requiredEquipmentInput>().toEqualTypeOf<RequiredKeys<Wire<ReadById<'eqv.bindings'>>>>();
-expectTypeOf<keyof typeof requiredBaselineInput>().toEqualTypeOf<RequiredKeys<Wire<ReadById<'eqv.baselineInventory'>>>>();
-expectTypeOf<keyof typeof requiredEmptyInput>().toEqualTypeOf<RequiredKeys<Wire<ReadById<'eqv.fleet'>>>>();
-expectTypeOf<keyof typeof requiredEquipmentInput>().toEqualTypeOf<RequiredKeys<Wire<ReadById<'eqv.sampleWindows'>>>>();
-expectTypeOf<keyof typeof requiredObservedInput>().toEqualTypeOf<RequiredKeys<Wire<ReadById<'eqv.observedInventory'>>>>();
-expectTypeOf<keyof typeof requiredEmptyInput>().toEqualTypeOf<RequiredKeys<Wire<ReadById<'eqv.bundledTemplates'>>>>();
+type SampleRequiredKeys = { [Id in TypedReadId]: keyof InputById<Id> };
+type WireRequiredKeys = { [Id in TypedReadId]: RequiredKeys<Wire<ReadById<Id>>> };
+expectTypeOf<SampleRequiredKeys>().toEqualTypeOf<WireRequiredKeys>();
 
 it.each([
   { id: studio.layoutDraftEndpoint.id, input: {}, message: 'layoutId must be a layout id' },
