@@ -473,6 +473,35 @@ describe.skipIf(!runIntegration)('eqv module (#1645)', () => {
       expect((await read('eqv.layoutDraft', { layoutId: 'Bad Id' })).outcome).toBe('error');
     });
 
+    it('eqv.template answers only the declared TemplateRead keys, without workspaceId or createdBy', async () => {
+      const [layoutId, revision] = await publishOne();
+      const templateId = `${TAG}-t-keys`;
+      const promoted = await act('eqv.promoteTemplate', { layoutId, revision, templateId, name: 'Exact keys' });
+      expect(promoted.outcome).toBe('ok');
+      const answer = await read('eqv.template', { templateId }, viewer);
+      expect(answer.outcome).toBe('ok');
+      expect(Object.keys(answer.data).sort()).toEqual([
+        'createdAt',
+        'document',
+        'id',
+        'name',
+        'promotedFromLayoutId',
+        'promotedFromRevision',
+        'templateId',
+      ]);
+      expect(answer.data).toMatchObject({
+        id: promoted.data.id,
+        templateId,
+        name: 'Exact keys',
+        promotedFromLayoutId: layoutId,
+        promotedFromRevision: revision,
+      });
+      expect(answer.data.document).toMatchObject({ kind: 'template', id: templateId, promotedFrom: { layoutId, layoutRevision: revision } });
+      expect(typeof answer.data.createdAt).toBe('string');
+      expect((await read('eqv.template', { templateId: `${TAG}-t-missing` }, viewer)).outcome).toBe('empty');
+      expect((await read('eqv.template', { templateId: 'Bad Id' }, viewer)).outcome).toBe('error');
+    });
+
     it('equipment options answer exactly { options: [{ id, label, dataRange: null }] }', async () => {
       const eq1 = `${EQ_PREFIX}1`;
       await sql('insert into eqv.equipment (workspace_id, equipment_id, label, model_id) values ($1, $2, $3, $4)', [WORKSPACE_ID, eq1, 'Synthetic one', publicModelId]);

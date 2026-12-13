@@ -8,18 +8,14 @@ import {
   markTypedHandler,
   type EndpointHandlerArgs,
   type MenuEndpointDeclaration,
-  type ParamsJudgment,
-  type UntypedEndpointResult,
   type WithWireInput,
 } from '../menu-dispatch/types.js';
 import { type EqvDeps, eqvAuthorize } from './authorize.js';
-import { isLayoutId } from './domain/layout-checks.js';
-import { layoutIdParams, layoutRevisionParams, noParams } from './domain/read-params.js';
+import { layoutIdParams, layoutRevisionParams, noParams, templateIdParams } from './domain/read-params.js';
 import { EQV_FOCUS_MENU_ID, EQV_STUDIO_MENU_ID, EQV_VIEW_CAPABILITY, EQV_VIEW_PERMISSION } from './menu.js';
 import * as read from './repositories/eqv-read.js';
 
 type Params = Record<string, unknown>;
-const bad = (message: string): ParamsJudgment => ({ ok: false, message });
 
 function found<T>(data: T | null) {
   return data === null
@@ -68,22 +64,6 @@ function declareRead<
   } satisfies MenuEndpointDeclaration<Result['data'] | null>;
 }
 
-function declareLegacy<const Id extends string, const MenuId extends string, const Key extends string>(
-  deps: EqvDeps & { db: Db },
-  id: Id,
-  menuId: MenuId,
-  paramKeys: readonly Key[],
-  validate: (params: Params) => ParamsJudgment,
-  run: (workspaceId: string, params: Params, viewer: Viewer) => Promise<UntypedEndpointResult>,
-) {
-  return {
-    spec: { id, menuId, paramKeys, permission: EQV_VIEW_PERMISSION, requiresScope: false, context: {}, mergeTimeDomain: false } as const,
-    authorize: eqvAuthorize(deps, EQV_VIEW_CAPABILITY),
-    validate,
-    handle: async (args: EndpointHandlerArgs): Promise<UntypedEndpointResult> => run(args.actor.workspace_id, args.params, viewerOf(args.actor)),
-  } satisfies MenuEndpointDeclaration;
-}
-
 export function eqvEndpoints(deps: EqvDeps & { db: Db }) {
   const S = EQV_STUDIO_MENU_ID;
   return [
@@ -95,15 +75,7 @@ export function eqvEndpoints(deps: EqvDeps & { db: Db }) {
     }))),
     markTypedHandler(declareRead(deps, 'eqv.layoutRevision', S, layoutRevisionParams, async (ws, p) => found(await read.getRevision(deps.db, ws, p.layoutId, p.revision)))),
     markTypedHandler(declareRead(deps, 'eqv.templates', S, noParams, async (ws) => ({ outcome: 'ok' as const, data: { rows: await read.listTemplates(deps.db, ws) } }))),
-    // Left untyped on the legacy list: `getTemplate` spreads the full table row (`workspaceId`, `createdBy`), disagreeing with `TemplateRead`.
-    declareLegacy(
-      deps,
-      'eqv.template',
-      S,
-      ['templateId'] as const,
-      (p) => (isLayoutId(p.templateId) ? { ok: true } : bad('templateId must be a template id')),
-      async (ws, p) => found(await read.getTemplate(deps.db, ws, String(p.templateId))),
-    ),
+    markTypedHandler(declareRead(deps, 'eqv.template', S, templateIdParams, async (ws, p) => found(await read.getTemplate(deps.db, ws, p.templateId)))),
     markTypedHandler(declareRead(deps, 'eqv.equipment-options', EQV_FOCUS_MENU_ID, noParams, async (_ws, _p, viewer) => ({
       outcome: 'ok' as const,
       data: { options: await read.equipmentOptions(deps.db, viewer) },

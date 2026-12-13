@@ -1,5 +1,5 @@
 // Reads of the eqv schema. Every statement is scoped to the workspace of the actor.
-import type { EquipmentLayoutDocument } from '@eqv/core';
+import type { EquipmentLayoutDocument, TemplateDocument } from '@eqv/core';
 import { and, asc, desc, eq } from 'drizzle-orm';
 
 import type { Tx } from '../../../db/tx.js';
@@ -77,10 +77,19 @@ export async function listTemplates(db: Tx, workspaceId: string) {
 
 export async function getTemplate(db: Tx, workspaceId: string, templateId: string) {
   const [r] = await db
-    .select()
+    .select({
+      id: templates.id,
+      templateId: templates.templateId,
+      name: templates.name,
+      document: templates.document,
+      promotedFromLayoutId: templates.promotedFromLayoutId,
+      promotedFromRevision: templates.promotedFromRevision,
+      createdAt: templates.createdAt,
+    })
     .from(templates)
     .where(and(eq(templates.workspaceId, workspaceId), eq(templates.templateId, templateId)));
-  return r ? { ...r, createdAt: iso(r.createdAt) } : null;
+  // Only promoteTemplate writes this table, with a validateLayout-checked Template document (actions.ts).
+  return r ? { ...r, document: r.document as TemplateDocument, createdAt: iso(r.createdAt) } : null;
 }
 
 /**
