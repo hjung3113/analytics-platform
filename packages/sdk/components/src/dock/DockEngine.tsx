@@ -1,4 +1,6 @@
+import { GripVertical } from 'lucide-react';
 import { dockTheme, dockDndEdges, dockDropOverlayModel } from './dockPresentation';
+import { watchGripFit } from './gripFit';
 /**
  * The only module that imports the layout engine (`dockview-react`, ADR-0067 decision 2). Loaded lazily by `DockLayout`; nothing in
  * its signature or output exposes an engine type or the engine's JSON.
@@ -53,6 +55,8 @@ export type DockEngineProps = Pick<DockLayoutProps, 'panels' | 'layout' | 'rende
 
 type Context = {
   instanceId: string;
+  /** A tab drag can move a panel of this dock now. */
+  movable: boolean;
   panels: ReadonlyMap<string, DockPanel>;
   visible: ReadonlySet<string>;
   active: ReadonlySet<string>;
@@ -158,7 +162,10 @@ function DockTab({ api }: IDockviewPanelHeaderProps) {
     set('aria-description', description);
     set('aria-keyshortcuts', keyShortcuts);
   }, [description, keyShortcuts, engine.reconciles, engine.moves]);
-  return <span ref={mark} data-dock-tab={id} data-analysis-source-highlighted={sourceHighlighted && !engine.visible.has(id) ? '' : undefined} className="t-card-title flex min-w-0 items-center truncate">
+  // The title is the handle wherever this panel's tab can move it: not maximised, not the narrow or read-only display, not a floating window.
+  const movable = engine.movable && !engine.floating?.panels.some(panel => panel.panelId === id);
+  return <span ref={mark} data-dock-tab={id} data-dock-title={movable ? '' : undefined} data-analysis-source-highlighted={sourceHighlighted && !engine.visible.has(id) ? '' : undefined} className="t-card-title flex min-w-0 items-center truncate">
+    {movable && <GripVertical aria-hidden="true" data-dock-grip-icon />}
     {engine.renderTab?.(id, { active: engine.active.has(id), groupFocused: engine.focused.has(id) }) ?? <span className="min-w-0 truncate">{engine.panels.get(id)?.title ?? id}</span>}
   </span>;
 }
@@ -169,7 +176,7 @@ const PEEK_TOP = 48;
 const PEEK_HEIGHT = 440;
 const HEADER_HEIGHT = 42;
 
-function GroupActions({ activePanel, panels }: IDockviewHeaderActionsProps) {
+function GroupActions({ activePanel, panels, group: engineGroup }: IDockviewHeaderActionsProps) {
   const engine = useEngine();
   const slot = useRef<HTMLDivElement>(null);
   const [stripWidth, setStripWidth] = useState<number>();
@@ -188,6 +195,7 @@ function GroupActions({ activePanel, panels }: IDockviewHeaderActionsProps) {
     publishStripWidth(chartStripWidth);
     return () => { publishStripWidth(undefined); };
   }, [publishStripWidth, chartStripWidth]);
+  useLayoutEffect(() => (engine.movable ? watchGripFit(engineGroup.element, RESIZE_END) : undefined), [engine.movable, engineGroup]);
   // Registering the workspace actions changes the chart context; keep the host's action props stable across that update.
   const actions = useMemo(() => group && renderGroupActions?.(group, { stripWidth: stripWidth ?? 0 }), [group, renderGroupActions, stripWidth]);
   // The header strip is the slot's container; its width is what the host fits the tabs and its own content into.
@@ -900,14 +908,15 @@ export default function DockEngine({
     return () => { element.removeEventListener('dragenter', enter); element.removeEventListener('dragover', over); element.removeEventListener('dragleave', leave); element.removeEventListener('drop', drop); };
   }, [stripShown, api, endTabDrag, report, layout]);
 
+  const movable = interactive && !maximizedPanelId;
   const context = useMemo<Context>(() => {
     const focusGroup = focusedPanel ? groupOf(display, focusedPanel)?.panels ?? [] : [];
     const active = new Set<string>();
     const collect = (node: DockNode) => { if (node.type === 'group') active.add(node.active); else node.children.forEach(collect); };
     collect(display);
     floating?.panels.forEach(panel => { active.add(panel.panelId); });
-    return { instanceId, panels: panelMap, visible, active, focused: new Set(focusGroup), display: display, renderTab, renderGroupActions, renderGroupTabsEnd, mergeChartHead, tabA11y, reconciles, moves, onEdit, floating };
-  }, [instanceId, panelMap, visible, focusedPanel, display, renderTab, renderGroupActions, renderGroupTabsEnd, mergeChartHead, tabA11y, reconciles, moves, onEdit, floating]);
+    return { instanceId, panels: panelMap, visible, active, focused: new Set(focusGroup), display: display, renderTab, renderGroupActions, renderGroupTabsEnd, mergeChartHead, tabA11y, reconciles, moves, onEdit, floating, movable };
+  }, [instanceId, panelMap, visible, focusedPanel, display, renderTab, renderGroupActions, renderGroupTabsEnd, mergeChartHead, tabA11y, reconciles, moves, onEdit, floating, movable]);
 
   return <EngineContext.Provider value={context}><DockChartHeadProvider>
     <div ref={rowsWrapper} data-dock-rows={rows ? '' : undefined} className={rows ? 'h-(--dock-rows-box) w-full' : 'h-full w-full'} style={rowsTotal === undefined ? undefined : { '--dock-rows-height': `${rowsTotal}px`, '--dock-rows-box': `${rowsBox}px` } as CSSProperties}>

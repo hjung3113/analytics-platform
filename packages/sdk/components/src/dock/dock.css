@@ -252,3 +252,84 @@
   border-end-start-radius: var(--radius-xl);
   border-end-end-radius: var(--radius-xl);
 }
+
+/* The title of a panel that can move is its handle (#4044, owner: six dots). The faint background is not the active-tab underline. */
+.ap-dock .dv-tab:has([data-dock-title]) {
+  cursor: grab;
+}
+.ap-dock [data-dock-title] {
+  column-gap: var(--spacing);
+  padding: calc(var(--spacing) / 2);
+  border-radius: var(--radius-sm);
+  background-color: color-mix(in srgb, var(--color-text-muted) 7%, transparent);
+}
+.ap-dock .dv-tab:hover [data-dock-title] {
+  background-color: color-mix(in srgb, var(--color-text-muted) 12%, transparent);
+}
+.ap-dock [data-dock-grip-icon] {
+  flex: none;
+  width: calc(var(--spacing) * 3.5);
+  height: calc(var(--spacing) * 3.5);
+  color: var(--color-text-muted);
+  opacity: 0.6;
+  pointer-events: none;
+}
+.ap-dock .dv-tab:hover [data-dock-grip-icon] {
+  opacity: 1;
+}
+
+/* A strip too narrow for every handle keeps the selected tab's (gripFit.ts). While it measures, every handle and the group mark are drawn. */
+.ap-dock [data-dock-grips-measuring] > .dv-scrollable > .dv-tabs-container > .dv-tab {
+  flex-shrink: 0;
+}
+.ap-dock [data-dock-grips-compact]:not([data-dock-grips-measuring]) > .dv-scrollable > .dv-tabs-container > .dv-tab:not(.dv-active-tab) [data-dock-grip-icon] {
+  display: none;
+}
+
+/* The empty strip after several tabs moves them all: two stacked panes mark it apart from each title's handle. */
+.ap-dock .dv-tabs-and-actions-container:not(.dv-single-tab):has([data-dock-title]):is(:not([data-dock-grips-compact]), [data-dock-grips-measuring]) > .dv-void-container {
+  position: relative;
+  min-inline-size: calc(var(--spacing) * 7);
+  border-inline-start: 1px solid var(--color-border-subtle);
+  color: var(--color-text-muted);
+  cursor: grab;
+}
+.ap-dock .dv-tabs-and-actions-container:not(.dv-single-tab):has([data-dock-title]):is(:not([data-dock-grips-compact]), [data-dock-grips-measuring]) > .dv-void-container::before,
+.ap-dock .dv-tabs-and-actions-container:not(.dv-single-tab):has([data-dock-title]):is(:not([data-dock-grips-compact]), [data-dock-grips-measuring]) > .dv-void-container::after {
+  content: '';
+  position: absolute;
+  inset: 50% auto auto calc(var(--spacing) * 2);
+  width: calc(var(--spacing) * 2.5);
+  height: calc(var(--spacing) * 1.75);
+  border: 1px solid currentColor;
+  border-radius: calc(var(--radius-sm) / 2);
+  translate: 0 -70%;
+  pointer-events: none;
+}
+.ap-dock .dv-tabs-and-actions-container:not(.dv-single-tab):has([data-dock-title]):is(:not([data-dock-grips-compact]), [data-dock-grips-measuring]) > .dv-void-container::after {
+  translate: 3px -30%;
+  background: var(--dv-tabs-and-actions-container-background-color);
+}
+
+/* A boundary that can be dragged shows a short bar at rest, accent under the pointer and the focus colour while held. */
+.ap-dock .dv-sash:not(.dv-disabled)::after {
+  content: '';
+  position: absolute;
+  inset: 50% auto auto 50%;
+  width: 4px;
+  height: 28px;
+  border-radius: 999px;
+  background: var(--color-border-strong);
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+.ap-dock .dv-vertical > .dv-sash-container > .dv-sash:not(.dv-disabled)::after {
+  width: 28px;
+  height: 4px;
+}
+.ap-dock .dv-sash:not(.dv-disabled):hover::after {
+  background: var(--color-accent-primary);
+}
+.ap-dock .dv-sash:not(.dv-disabled):active::after {
+  background: var(--color-focus-ring);
+}
