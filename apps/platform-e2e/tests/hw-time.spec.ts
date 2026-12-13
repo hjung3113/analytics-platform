@@ -795,8 +795,14 @@ test.describe('HW Time workspace layout — stack track gaps (#3531)', () => {
 
       const drawn = () => Promise.all(rows.map(([id]) => workspace(page).locator(`[data-tab-panel-id="${id}"]`)
         .evaluate((tab) => tab.closest('.dv-groupview')!.getBoundingClientRect().height)));
-      if (count <= 3) {
+      if (count < 3) {
         await expect.poll(drawn).toEqual(px);
+      } else if (count === 3) {
+        // Two 8px gaps span three tracks. The first track gets the remainder pixel before
+        // Dockview subtracts the equally divided gaps. Allow for browser subpixel rounding.
+        const tenths = (height: number) => Math.round(height * 10) / 10;
+        await expect.poll(async () => (await drawn()).map(tenths))
+          .toEqual(px.map((height, index) => tenths(height + Number(index === 0) - 1 / count)));
       } else {
         // Dockview rounds fractional tracks at these row counts. Record the gaps for the issue.
         const height = await drawn();

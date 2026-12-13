@@ -15,6 +15,7 @@ import { dockGroups } from './schema';
 import { activate as activateGroup } from './engine/edit';
 import { panelOrder, readingOrder, type Layout } from './engine/tree';
 import { dockRoot } from './workspaceGeometry';
+import { movableDockTab, type MoveEdit } from './dockMoveGeometry';
 
 /** The tab the event is on, if it belongs to the layout rooted at `root` (a nested layout's tabs belong to that layout). */
 const tabOf = (target: EventTarget | null, root: Element | null) => {
@@ -189,9 +190,16 @@ type DockContentProps = Omit<DockLayoutProps, 'layout' | 'onLayoutChange' | 'onA
   reveal?: { panelId: string; seq: number } | null;
   floating?: DockFloating;
   narrow?: boolean;
+  pointerMove?: { project: (edit: MoveEdit) => Layout | null; scope: object };
 };
 
 type WorkspaceDockProps = DockContentProps & { layout: Layout };
+
+function drawingFor(layout: Layout, rows?: DockRows): Layout {
+  if (layout.mode === 'fit') return layout;
+  if (!rows) return { mode: 'fit', root: dockRoot(layout) };
+  return { mode: 'stack', rows: layout.rows.map(({ node }, index) => ({ node, px: rows.heights[index]! })) };
+}
 
 /** Internal workspace capabilities: rows, reveal, floating and a narrow projection measured once outside the edge strips. */
 export function DockLayoutBase(props: WorkspaceDockProps) {
@@ -200,6 +208,7 @@ export function DockLayoutBase(props: WorkspaceDockProps) {
   const { t } = useI18n();
   const instanceId = useId();
   const container = useRef<HTMLDivElement>(null);
+  const pressMove = useRef<((event: PointerEvent) => boolean) | null>(null);
   const { Component: DockEngine, failed, attempt, onError, retry } = useLazyChunk(engineChunk);
   const previewTabs = useReadOnlyPreviewTabs();
   const [previewSelection, setPreviewSelection] = useState<ReadonlyMap<string, string>>(() => new Map());
@@ -252,11 +261,16 @@ export function DockLayoutBase(props: WorkspaceDockProps) {
   const floating = props.floating;
   const visible = useMemo(() => new Set([...visiblePanelIds(display, maximized), ...(floating?.panels.map(panel => panel.panelId) ?? [])]), [display, maximized, floating]);
 
-  const drawing = useMemo<Layout>(() => {
-    if (displayedLayout.mode === 'fit') return displayedLayout;
-    if (!rowMode || (maximized && rows.maximizedHeight !== undefined)) return { mode: 'fit', root: display };
-    return { mode: 'stack', rows: displayedLayout.rows.map(({ node }, index) => ({ node, px: rows.heights[index]! })) };
-  }, [displayedLayout, rowMode, maximized, rows, display]);
+  const drawingRows = rowMode && !(maximized && rows.maximizedHeight !== undefined) ? rows : undefined;
+  const drawing = useMemo(() => drawingFor(displayedLayout, drawingRows), [displayedLayout, drawingRows]);
+  const pointerMove = !narrow && !previewTabs && !maximized && !rows && props.pointerMove ? {
+    scope: props.pointerMove.scope,
+    project(edit: MoveEdit) {
+      const next = props.pointerMove?.project(edit);
+      return next ? drawingFor(next, drawingRows) : null;
+    },
+    press: pressMove,
+  } : undefined;
 
   const editDock = useCallback((edit: DockEdit) => {
     if (edit.kind === 'activate' && edit.user) {
@@ -442,13 +456,25 @@ export function DockLayoutBase(props: WorkspaceDockProps) {
         action={<Button size="sm" variant="secondary" onClick={retry}><RotateCw className="size-3.5" aria-hidden />{t('retry')}</Button>} />
     </div>;
   }
-  return <div ref={container} role="region" aria-label={label} data-dock-layout data-dock-narrow={narrow} className={rows && !narrow ? 'relative min-h-0 w-full min-w-0 overflow-clip' : 'relative h-full min-h-0 w-full min-w-0 overflow-hidden'}
+  return <div ref={container} role="region" aria-label={label} data-dock-layout data-dock-pointer-move={pointerMove ? '' : undefined} data-dock-narrow={narrow} className={rows && !narrow ? 'relative min-h-0 w-full min-w-0 overflow-clip' : 'relative h-full min-h-0 w-full min-w-0 overflow-hidden'}
     onKeyDownCapture={onKeyDownCapture} onKeyDown={onKeyDown}
     onContextMenu={event => {
       const tab = tabOf(event.target, container.current);
       if (tab && openTabMenu(tab)) event.preventDefault();
     }}
+    onClickCapture={event => {
+      if (!pointerMove || event.detail === 0) return;
+      const tab = movableDockTab(event.target, container.current);
+      if (tab?.dataset.tabPanelId) {
+        tab.focus({ preventScroll: true });
+        activate(tab.dataset.tabPanelId);
+      }
+    }}
     onPointerDownCapture={event => {
+      if (pressMove.current?.(event.nativeEvent)) {
+        event.preventDefault();
+        return;
+      }
       const tab = event.button === 0 ? tabOf(event.target, container.current) : null;
       if (tab?.dataset.tabPanelId) activate(tab.dataset.tabPanelId);
     }}>
@@ -456,7 +482,7 @@ export function DockLayoutBase(props: WorkspaceDockProps) {
       <Suspense fallback={<Panel><LoadingBlock rows={6} height={240} /></Panel>}>
         <DockEngine panels={panels} layout={layout} display={display} drawing={drawing} addressLayout={addressLayout} interactive={!narrow && !previewTabs} readOnly={previewTabs !== null} maximizedPanelId={maximized} visible={visible} minPanelSize={minPanelSize}
           onEdit={editDock} renderTab={renderTab} renderGroupActions={renderGroupActions} renderGroupTabsEnd={renderGroupTabsEnd} tabA11y={tabA11y} separatorLabel={separatorLabel} canDropAt={canDropAt}
-          containerRef={container} instanceId={instanceId} mergeChartHead={props.mergeChartHead ?? false} rows={narrow ? undefined : rows} floating={floating} />
+          containerRef={container} pointerMove={pointerMove} instanceId={instanceId} mergeChartHead={props.mergeChartHead ?? false} rows={narrow ? undefined : rows} floating={floating} />
       </Suspense>
     </ChunkLoadBoundary>
   </div>;

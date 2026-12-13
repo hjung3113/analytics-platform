@@ -11,6 +11,7 @@ import {
 import {
   DockviewReact, getPanelData, type DockviewApi, type DockviewReadyEvent, type DockviewWillDropEvent, type DockviewWillShowOverlayLocationEvent, type IDockviewHeaderActionsProps, type IDockviewPanelHeaderProps, type IDockviewPanelProps,
 } from 'dockview-react';
+import { useMessages } from '@ap/kernel';
 import { TransientOverlayScope } from '@ap/ui';
 import { useAnalysisSelectionSourceHighlighted } from '@ap/kernel/host';
 import { groupOf } from './percent';
@@ -19,8 +20,8 @@ import { activate } from './engine/edit';
 import { splitLimits } from './engine/draw';
 import { nodeAt, type FreeNode, type Layout } from './engine/tree';
 import { DockSeparators, type DockRect } from './DockSeparators';
-import type { DockEdit, DockLayoutProps, DockPanel, DockRows, DockFloating } from './dockTypes';
-import { engineGroupLimits, layoutAddress, readEngineStructure, toEngineLayout, type EngineBranch, type EngineLayout } from './engineModel';
+import type { DockDrop, DockEdit, DockLayoutProps, DockPanel, DockRows, DockFloating } from './dockTypes';
+import { drawEngineLayout, engineGroupLimits, layoutAddress, readEngineStructure, toEngineLayout, type EngineBranch, type EngineLayout } from './engineModel';
 import { DockChartHeadProvider, DockChartLayoutActionsSlot, DockChartMaximizeTarget, DockChartPaneEngaged, DockChartPaneId, useDockChartSlot } from './DockChartHead';
 import { PanelBoundary } from './PanelBoundary';
 import { WorkspacePanelVisibleContext } from '../workspace/panelContext';
@@ -28,6 +29,9 @@ import { PageBoundContext, PageFlowContext } from '../pageFlow';
 import { menuAfterRebuild } from './focusTab';
 import { isProgrammaticFocus, programmaticFocus } from './programmaticFocus';
 import { clampFloatingPanel, type DockNode } from './schema';
+import { COMPONENTS_MESSAGES } from '../messages';
+import { DOCK_MOVE_POSITIONS, type MoveEdit } from './dockMoveGeometry';
+import { useDockMove } from './useDockMove';
 import './dock.css';
 
 export type DockEngineProps = Pick<DockLayoutProps, 'panels' | 'layout' | 'renderTab' | 'renderGroupActions' | 'renderGroupTabsEnd' | 'tabA11y' | 'separatorLabel' | 'canDropAt'> & {
@@ -50,6 +54,7 @@ export type DockEngineProps = Pick<DockLayoutProps, 'panels' | 'layout' | 'rende
   mergeChartHead: boolean;
   /** Row mode (see `DockRows`); absent = the layout fills its container. */
   rows?: DockRows;
+  pointerMove?: { project: (edit: MoveEdit) => Layout | null; scope: object; press: RefObject<((event: PointerEvent) => boolean) | null> };
   floating?: DockFloating;
 };
 
@@ -321,9 +326,11 @@ type SashGesture = {
 
 export default function DockEngine({
   panels, layout, display: root, drawing, addressLayout, interactive, readOnly, maximizedPanelId, visible, minPanelSize, onEdit, renderTab, renderGroupActions, renderGroupTabsEnd, mergeChartHead, tabA11y, separatorLabel, canDropAt,
-  containerRef, instanceId, rows, floating,
+  containerRef, instanceId, rows, floating, pointerMove,
 }: DockEngineProps) {
   const display = root;
+  const m = useMessages(COMPONENTS_MESSAGES);
+  const moveEnabled = pointerMove !== undefined;
   const [api, setApi] = useState<DockviewApi | null>(null);
   const apiRef = useRef(api);
   useLayoutEffect(() => { apiRef.current = api; }, [api]);
@@ -336,6 +343,7 @@ export default function DockEngine({
   const applying = useRef(false);
   const applied = useRef<{ key: string; meta: string; width: number; height: number } | null>(null);
   const pending = useRef<DockEdit | null>(null);
+  const pendingPointerDrop = useRef(false);
   const dragging = useRef<SashGesture | null>(null);
   const released = useRef(false);
   const dragTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -362,7 +370,7 @@ export default function DockEngine({
 
   const measure = useCallback(() => {
     const container = containerRef.current;
-    if (!api || !container) return;
+    if (!api || !container || container.hasAttribute('data-dock-gesturing')) return;
     const base = container.getBoundingClientRect();
     const next: Record<string, DockRect> = {};
     for (const panel of api.panels) {
@@ -454,6 +462,40 @@ export default function DockEngine({
     live.current.onEdit(edit);
     setEpoch(value => value + 1);
   }, []);
+  const moveGeneration = useMemo(() => ({ scope: pointerMove?.scope, key, meta, width, height, moveEnabled }),
+    [pointerMove?.scope, key, meta, width, height, moveEnabled]);
+  const landingDirections = {
+    left: 'dockMoveLeft', right: 'dockMoveRight', top: 'dockMoveTop', bottom: 'dockMoveBottom', center: 'dockMoveCenter',
+  } as const;
+  const titleForMove = (id: string) => panelMap.get(id)?.title ?? id;
+  const labelForMove = (position: DockDrop['position'], id: string) => m('dockMoveLanding', {
+    title: titleForMove(id),
+    direction: m(landingDirections[position]),
+  });
+  const dockMove = useDockMove({
+    root: containerRef,
+    generation: moveGeneration,
+    project: pointerMove && (edit => {
+      const next = pointerMove.project(edit);
+      return next ? drawEngineLayout(next, panels, minPanelSize, { width, height }, THEME.gap).groups : null;
+    }),
+    title: titleForMove,
+    label: labelForMove,
+    captionText: moveEnabled ? DOCK_MOVE_POSITIONS.map(side => labelForMove(side, '')).join(' ') : undefined,
+    judge: canDropAt,
+    onSettled: scheduleMeasure,
+    onDrop(edit) {
+      pendingPointerDrop.current = true;
+      report(edit);
+    },
+  });
+  const pressPointerMove = pointerMove?.press;
+  useLayoutEffect(() => {
+    if (!pressPointerMove) return;
+    pressPointerMove.current = dockMove.press;
+    return () => { pressPointerMove.current = null; };
+  }, [pressPointerMove, dockMove.press]);
+
   const commitResize = useCallback((target: DockviewApi) => {
     const gesture = dragging.current;
     endDrag();
@@ -599,10 +641,10 @@ export default function DockEngine({
     try {
       if (target.width !== box.width || target.height !== box.height) target.layout(box.width, box.height);
       target.fromJSON(toEngineLayout(wanted, wantedPanels, minimum, box, live.current.floating?.panels, THEME.gap) as unknown as SerializedLayout, { reuseExistingPanels: true });
-      if (!applied.current) {
+      if (!applied.current || pendingPointerDrop.current) {
         const { component } = target as unknown as LiveDock;
-        // The first load already queued a position read for each attached overlay.
-        // Fold the final invalidation into those reads instead of doing it a frame later.
+        // The first load and a pointer drop need the retained overlays at their committed boxes
+        // before the next paint. A drop starts its translate animation from those boxes.
         if (component._updatePositionsFrameId !== undefined) {
           cancelAnimationFrame(component._updatePositionsFrameId);
           component._updatePositionsFrameId = undefined;
@@ -626,6 +668,7 @@ export default function DockEngine({
       if (tab && layout && focusedMenuPanel !== undefined && tab.dataset.tabPanelId === focusedMenuPanel) menuAfterRebuild(layout, focusedMenuPanel, tab);
     }
     setReconciles(value => value + 1);
+    pendingPointerDrop.current = false;
     scheduleMeasure();
   }, [containerRef, scheduleMeasure, cancelNativeSash, endDrag]);
 
@@ -834,7 +877,7 @@ export default function DockEngine({
   // Dockview has populated its transfer by the time dragstart bubbles here. Only this dock's tab opens the strip.
   useEffect(() => {
     const container = containerRef.current;
-    if (!container || !api) return;
+    if (!container || !api || moveEnabled) return;
     const start = (event: DragEvent) => {
       const data = getPanelData();
       if (!event.defaultPrevented && data?.panelId && data.viewId === api.id) setTabDrag(true);
@@ -852,10 +895,10 @@ export default function DockEngine({
       window.removeEventListener('dragend', endTabDrag, true);
       window.removeEventListener('drop', dropOutside, true);
     };
-  }, [api, containerRef, endTabDrag]);
+  }, [api, containerRef, endTabDrag, moveEnabled]);
   useEffect(() => {
     const container = containerRef.current;
-    if (!container) return;
+    if (!container || moveEnabled) return;
     let relaying = false;
     const ended = () => {
       if (relaying) return;
@@ -873,7 +916,7 @@ export default function DockEngine({
     };
     window.addEventListener('dragend', ended, true);
     return () => { window.removeEventListener('dragend', ended, true); };
-  }, [containerRef]);
+  }, [containerRef, moveEnabled]);
 
   // The strip under the last row accepts one tab of this layout: not a whole group, not another layout's tab, not outside data. Every drag over the strip
   // ends here, taken or refused: an ancestor dock (the board around a pane) must never act on a drop released over it. These are native listeners on the
@@ -922,8 +965,9 @@ export default function DockEngine({
     <div ref={rowsWrapper} data-dock-rows={rows ? '' : undefined} className={rows ? 'h-(--dock-rows-box) w-full' : 'h-full w-full'} style={rowsTotal === undefined ? undefined : { '--dock-rows-height': `${rowsTotal}px`, '--dock-rows-box': `${rowsBox}px` } as CSSProperties}>
       <DockviewReact components={COMPONENTS} tabComponents={TAB_COMPONENTS} defaultTabComponent={DockTab} rightHeaderActionsComponent={GroupActions} leftHeaderActionsComponent={GroupTabsEnd}
         onReady={onReady} onWillDrop={onWillDrop} theme={THEME} dndEdges={dockDndEdges} dropOverlayModel={dockDropOverlayModel} defaultRenderer="always" singleTabMode="fullwidth"
-        disableAutoResizing disableFloatingGroups floatingGroupBounds="boundedWithinViewport" floatingGroupDragHandle={floating ? 'tabbar' : undefined} disableDnd={!interactive} announcements={false} />
+        disableAutoResizing disableFloatingGroups floatingGroupBounds="boundedWithinViewport" floatingGroupDragHandle={floating ? 'tabbar' : undefined} disableDnd={!interactive || moveEnabled} announcements={false} />
     </div>
+    {moveEnabled && <p role="status" className="sr-only">{dockMove.status?.kind === 'retry' ? m('workspaceDropTargetChanged') : ''}</p>}
     {stripShown && <div ref={strip} data-dock-drop-below
       className={`sticky bottom-0 z-20 -mt-[72px] flex h-[72px] items-center justify-center rounded-lg border-2 border-dashed text-sm ${dropOver ? 'border-accent-primary bg-surface-row-hover text-text-primary' : 'border-border-strong bg-surface-card text-text-muted'}`}>{rows?.dropBelowLabel}</div>}
     {interactive && !maximizedPanelId && <DockSeparators layout={layout} addressLayout={addressLayout} rects={rects} minPanelSize={minPanelSize} panelMinimums={panelMinimums} instanceId={instanceId} label={separatorLabel} onEdit={report} readPx={readEnginePx} rows={rows} containerRef={containerRef} />}

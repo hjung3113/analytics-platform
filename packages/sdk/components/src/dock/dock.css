@@ -344,3 +344,78 @@
 .ap-dock .dv-sash:not(.dv-disabled):active::after {
   background: var(--color-focus-ring);
 }
+
+/* The slot under the retained overlay stays at its committed geometry while its frame moves. */
+@scope ([data-dock-gesturing]) to ([data-dock-layout]) {
+  :scope[data-dock-gesturing] .ap-dock .dv-view { overflow: visible; }
+  .ap-dock .dv-groupview { will-change: transform; }
+  [data-dock-separator], .ap-dock .dv-sash { visibility: hidden; }
+  .ap-dock [data-dock-neighbor] {
+    position: absolute;
+    pointer-events: none;
+    background: var(--color-surface-card);
+    border-radius: var(--radius-xl);
+  }
+}
+
+@scope ([data-dock-pointer-move]) to ([data-dock-layout]) {
+  .ap-dock .dv-tab:has([data-dock-title]) { touch-action: none; }
+
+  /* Fit mode moves one tab at a time. The row-mode group handle still moves its whole group. */
+  :scope[data-dock-pointer-move] .ap-dock .dv-tabs-and-actions-container:not(.dv-single-tab):has([data-dock-title]) > .dv-void-container {
+    min-inline-size: 0;
+    border-inline-start: 0;
+    cursor: auto;
+  }
+  :scope[data-dock-pointer-move] .ap-dock .dv-tabs-and-actions-container:not(.dv-single-tab):has([data-dock-title]) > .dv-void-container::before,
+  :scope[data-dock-pointer-move] .ap-dock .dv-tabs-and-actions-container:not(.dv-single-tab):has([data-dock-title]) > .dv-void-container::after {
+    content: none;
+  }
+}
+
+[data-dock-pointer-move] {
+  isolation: isolate;
+}
+
+[data-dock-pointer-move] > :is([data-dock-landing], [data-dock-lifted-tab]) {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  box-sizing: border-box;
+  pointer-events: none;
+  color: var(--color-text-primary);
+  border-radius: var(--radius-xl);
+}
+
+[data-dock-pointer-move] > [data-dock-landing] {
+  z-index: 23;
+  border: 2px solid var(--color-accent-primary);
+  background: color-mix(in srgb, var(--color-accent-primary-soft) 55%, transparent);
+}
+
+[data-dock-pointer-move] > [data-dock-caption-ruler] {
+  visibility: hidden;
+  inline-size: max-content;
+}
+
+[data-dock-landing] > span {
+  max-inline-size: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 0.25rem 0.5rem;
+  font-weight: 600;
+  background: var(--color-surface-card);
+  border: 1px solid var(--color-accent-primary);
+  border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-sm);
+}
+
+[data-dock-pointer-move] > [data-dock-lifted-tab] {
+  z-index: 22;
+  overflow: hidden;
+  padding-inline: 0.5rem;
+  border: 1px solid var(--color-border-card);
+  background: var(--color-surface-card);
+  box-shadow: var(--shadow-md);
+}
