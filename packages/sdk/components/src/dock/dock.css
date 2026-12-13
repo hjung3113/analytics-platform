@@ -285,6 +285,17 @@
 .ap-dock [data-dock-grips-compact]:not([data-dock-grips-measuring]) > .dv-scrollable > .dv-tabs-container > .dv-tab:not(.dv-active-tab) [data-dock-grip-icon] {
   display: none;
 }
+/* The kept handle sits in the tab's own side inset and the title backgrounds add no width, so a title keeps about the room it has without them. */
+.ap-dock [data-dock-grips-compact]:not([data-dock-grips-measuring]) [data-dock-title] {
+  column-gap: 0;
+  margin-inline: calc(var(--spacing) / -2);
+}
+.ap-dock [data-dock-grips-compact]:not([data-dock-grips-measuring]) .dv-active-tab [data-dock-title] {
+  margin-inline-start: calc(var(--spacing) * -1.5);
+}
+.ap-dock [data-dock-grips-compact]:not([data-dock-grips-measuring]) .dv-active-tab [data-dock-grip-icon] {
+  margin-inline: calc(var(--spacing) * -1) calc(var(--spacing) * -0.75);
+}
 
 /* The empty strip after several tabs moves them all: two stacked panes mark it apart from each title's handle. */
 .ap-dock .dv-tabs-and-actions-container:not(.dv-single-tab):has([data-dock-title]):is(:not([data-dock-grips-compact]), [data-dock-grips-measuring]) > .dv-void-container {

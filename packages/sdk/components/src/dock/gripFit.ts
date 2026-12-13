@@ -11,7 +11,7 @@ export function watchGripFit(group: HTMLElement, resizeEnd: string): () => void 
   const measure = () => {
     // A sash drag answers once, when it ends.
     if (root?.hasAttribute('data-dock-resizing')) return;
-    if (tabs.querySelectorAll('[data-dock-grip-icon]').length < 2) { strip.removeAttribute('data-dock-grips-compact'); return; }
+    if (!tabs.querySelector('[data-dock-grip-icon]')) { strip.removeAttribute('data-dock-grips-compact'); return; }
     strip.setAttribute('data-dock-grips-measuring', '');
     const compact = tabs.scrollWidth > tabs.clientWidth;
     strip.removeAttribute('data-dock-grips-measuring');
