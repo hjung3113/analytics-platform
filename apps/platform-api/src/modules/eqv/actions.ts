@@ -169,6 +169,8 @@ export function eqvActions(deps: EqvDeps): MenuActionDeclaration[] {
       if (!result.ok) {
         throw invalid(...result.issues.slice(0, 20).map((i) => ({ path: ['template', ...i.path.map(String)], code: i.code })));
       }
+      // `validateLayout` answers either kind of Layout document; the column holds only Templates.
+      if (result.layout.kind !== 'template') throw new Error('eqv promotion produced a non-template document');
       // Store the validated result, like a Layout.
       const row = await write.insertTemplate(tx, { workspaceId: actor.workspace_id, templateId, name, document: result.layout, layoutId, revision, actorId: actor.actor_id });
       await recordTemplatePromoted({ tx, actor, subjectId: row.id, templateId, layoutId, revision, summary: `Template ${templateId} promoted` });

@@ -4,6 +4,7 @@
 
 import { randomUUID } from 'node:crypto';
 
+import type { EquipmentLayoutDocument } from '@eqv/core';
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 
@@ -381,7 +382,7 @@ describe.skipIf(!runIntegration)('eqv module (#1645)', () => {
       const layoutId = newLayoutId();
       await expect(
         dbHandle.db.transaction(async (tx) => {
-          const row = await insertDraft(tx, { workspaceId: WORKSPACE_ID, layoutId, document: layoutFixture(layoutId), actorId: admin.id });
+          const row = await insertDraft(tx, { workspaceId: WORKSPACE_ID, layoutId, document: layoutFixture(layoutId) as EquipmentLayoutDocument, actorId: admin.id });
           await recordDraft({ tx, actor: { actor_id: admin.id, workspace_id: WORKSPACE_ID, role_level: 'admin' }, type: 'created', subjectId: row.id, layoutId, version: 1, summary: 'rollback probe' });
           throw new Error('boom');
         }),
