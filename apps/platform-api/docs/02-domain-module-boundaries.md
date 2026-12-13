@@ -187,6 +187,27 @@ Rule 12 (#1642, tightened in #4031) enforces these surfaces: a non-test import f
 
 When adding or changing a checker rule, add a focused fixture case in `scripts/check-boundaries.test.mjs` for that rule; run it with `node scripts/check-boundaries.test.mjs` because `pnpm check:boundaries` runs only the checker. Rule 10 rejects raw SQL references to `core.managed_systems` and `core.analytics_areas`, and imports of the owner tables' Drizzle symbols (`managedSystems`, `analyticsAreas` from `db/schema/core`), outside their owner modules; tests and migrations are excluded, and `src/test-support` is also barred from importing those symbols.
 
+### Table ownership
+
+Rule 13 (#4031) checks non-test files under `apps/platform-api/src/modules/`. It uses the pinned TypeScript and Drizzle declarations to identify relations and builder methods. Setup fails if the required Drizzle declarations or typed database members cannot be resolved.
+
+- **Inventory.** Every relation exported by `db/schema/*.ts` must have exactly one entry in `ops/platform-api/scripts/check-boundaries.schema-owners.json`. The checker rejects stale entries and unknown owning modules. It keys tables by the qualified name in their Drizzle type, including tables made with custom factories. Drizzle's view type omits the schema, so the checker matches views by relation name and rejects duplicate view names. Entity Links owns the updatable view `core.entity_links_app`.
+- **Imports.** A module may bind a relation it owns, a relation in `sharedReads`, or a relation with a frozen import pair. Each shared read needs a one-line reason. The checker covers named, namespace and type-only imports and re-exports, including the schema index. On a Drizzle handle, `db.query.<key>` and `db?.query.<key>` count as imports of the relation behind that key in the handle's full schema. Literal bracket access follows the same rule.
+- **Builder writes.** A Drizzle `insert`, `update`, or `delete` with a typed table argument requires ownership, a frozen write pair, or a permanent write exception.
+- **Raw writes.** The same write policy applies to any string or template literal spelling `INSERT INTO`, `UPDATE`, `DELETE FROM`, `MERGE INTO`, or `TRUNCATE [TABLE]` followed by a qualified relation name or a template interpolation with a Drizzle relation type. This scan runs regardless of where the literal appears.
+- **Lists.** `ops/platform-api/scripts/check-boundaries.schema-baseline.json` freezes existing off-owner access by repository-relative source file, access kind and qualified SQL name. Remove the pair and update `total` when the last matching access in that file goes away. PR CI rejects new and stale pairs. The Rule 12 commit trailer does not authorize growth. Permanent exceptions live in `writeExceptions` with a module-relative file, qualified write target, and one-line reason. Core owns `core.actors`, and `auth/session-service.ts` has a write exception for first-login provisioning and login-claim refresh (FO ADR-0006).
+
+The checker has these limits.
+
+- A write inside a helper with a generic `PgTable` parameter has no table identity at the write site. All current callers of `lib/tombstone/row-move.ts` pass owned tables.
+- The checker misses writes through Drizzle's `alias()` because the alias type carries the alias name.
+- A name-transforming `pgTableCreator` is keyed by the typed table name. The checker cannot match a qualified raw SQL write to the renamed table. Current schemas use no such factory transforms.
+- The literal scan skips unqualified targets, names built at runtime or through `sql.identifier` or `sql.raw`, a target separated from its verb by a SQL comment, and the second and later targets of `TRUNCATE`. These raw write forms are absent from current modules.
+- Raw SQL reads and the shape of reads using shared or frozen relations are outside Rule 13. Rule 10 continues to protect the two Core owner tables.
+- The import check charges a flat re-export of a table under another name. An object wrapping the table is outside the import check. Passing a value with that table's type to a Drizzle builder still triggers the write check.
+- Actor row and column policy is outside the boundary rule. `auth/__tests__/oidc-flow.integration.test.ts` pins the Role Level for first-login provisioning.
+- A non-SQL string spelling a foreign write also fails. Reword the string or use a reasoned exception. Current modules contain no such string.
+
 ### VOC detail follow-up read (#1225)
 
 VOC owns `read-projections.ts:vocFollowUpRootsSql`, the canonical presence-root

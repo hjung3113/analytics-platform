@@ -11,6 +11,7 @@ import {
   mkdirSync,
   mkdtempSync,
   readFileSync,
+  readdirSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -65,10 +66,11 @@ function fixtureArgs(root, ...flags) {
   ];
 }
 
-function copyProductionEntry(tmp) {
+function copyProductionEntry(tmp, withoutDrizzleDriver) {
   const root = resolve(dirname(SCRIPT), '../../..');
   for (const rel of [
     join(FEATURE_OPS, 'scripts', 'check-boundaries.mjs'),
+    join(FEATURE_OPS, 'scripts', 'check-schema-ownership.mjs'),
     join(FEATURE_OPS, 'paths.mjs'),
     'tooling/eslint/src/feature-packages.js',
     'tooling/eslint/src/prefix.js',
@@ -78,10 +80,36 @@ function copyProductionEntry(tmp) {
     copyFileSync(join(root, rel), dest);
   }
   symlinkSync(join(root, FEATURE_OPS, 'node_modules'), join(tmp, FEATURE_OPS, 'node_modules'));
+  const dependencies = join(root, FEATURE_BACKEND, 'node_modules');
+  const fixtureDependencies = join(tmp, FEATURE_BACKEND, 'node_modules');
+  mkdirSync(dirname(fixtureDependencies), { recursive: true });
+  if (withoutDrizzleDriver) {
+    // Keep the real package exports and pg-core declarations, masking only the driver.
+    mkdirSync(join(fixtureDependencies, 'drizzle-orm'), { recursive: true });
+    for (const entry of readdirSync(dependencies)) {
+      if (entry !== 'drizzle-orm')
+        symlinkSync(join(dependencies, entry), join(fixtureDependencies, entry));
+    }
+    for (const entry of readdirSync(join(dependencies, 'drizzle-orm'))) {
+      if (entry !== 'node-postgres')
+        symlinkSync(
+          join(dependencies, 'drizzle-orm', entry),
+          join(fixtureDependencies, 'drizzle-orm', entry),
+        );
+    }
+  } else {
+    symlinkSync(dependencies, fixtureDependencies);
+  }
   return join(tmp, FEATURE_OPS, 'scripts', 'check-boundaries.mjs');
 }
 
-function runCase(name, files, expectExit0, expectOutput, { flag, production } = {}) {
+function runCase(
+  name,
+  files,
+  expectExit0,
+  expectOutput,
+  { flag, production, withoutDrizzleDriver } = {},
+) {
   const tmp = mkdtempSync(join(tmpdir(), 'boundary-test-'));
   try {
     for (const [rel, content] of Object.entries(files)) {
@@ -93,7 +121,9 @@ function runCase(name, files, expectExit0, expectOutput, { flag, production } = 
     let exit = 0;
     const flags = flag ? [flag] : [];
     const redirect = join(tmp, 'redirect');
-    const args = production ? [copyProductionEntry(tmp), ...flags] : fixtureArgs(tmp, ...flags);
+    const args = production
+      ? [copyProductionEntry(tmp, withoutDrizzleDriver), ...flags]
+      : fixtureArgs(tmp, ...flags);
     if (production) mkdirSync(dirname(join(redirect, BASELINE)), { recursive: true });
     try {
       stdout = execFileSync('node', args, {
@@ -126,9 +156,8 @@ function runCase(name, files, expectExit0, expectOutput, { flag, production } = 
     }
     if (expectOutput) {
       const expected = Array.isArray(expectOutput) ? expectOutput : [expectOutput];
-      for (const fragment of expected) {
-        assert.ok(stdout.includes(fragment), `${name}: output missing "${fragment}"\n${stdout}`);
-      }
+      const missing = expected.filter((fragment) => !stdout.includes(fragment));
+      assert.deepEqual(missing, [], `${name}: output missing ${missing.join(', ')}\n${stdout}`);
     }
     process.stdout.write(`ok - ${name}\n`);
   } catch (err) {
@@ -1274,6 +1303,331 @@ for (const flag of ['--init-baseline', '--shrink-baseline']) {
     );
   }
 }
+
+// Rule 13: table ownership, shared reads, and exact frozen exceptions.
+const SCHEMA_DIR = join(FEATURE_BACKEND, 'src/db/schema');
+const SCHEMA_OWNERS = join(FEATURE_OPS, 'scripts/check-boundaries.schema-owners.json');
+const SCHEMA_BASELINE = join(FEATURE_OPS, 'scripts/check-boundaries.schema-baseline.json');
+const SCHEMA_USER = join(MODULES, 'tasks', 'schema-fixture.ts');
+const schemaOwnersOf = (owners, sharedReads = {}, writeExceptions = {}) =>
+  JSON.stringify({ owners: Object.entries(owners), sharedReads, writeExceptions });
+const owners = {
+  'finding.findings': 'findings',
+  'finding.shared': 'findings',
+  'finding.projection': 'findings',
+};
+const sharedReads = { 'finding.shared': 'Fixture read projection' };
+const DB_CLIENT = join(FEATURE_BACKEND, 'src/db/client.ts');
+const schemaTree = {
+  [join(FEATURE_BACKEND, 'package.json')]: '{"type":"module"}',
+  [join(MODULES, 'findings/index.ts')]: 'export {};',
+  [join(SCHEMA_DIR, 'finding.ts')]: [
+    "import { integer, pgSchema } from 'drizzle-orm/pg-core';",
+    "const schema = pgSchema('finding');",
+    "export const findings = schema.table('findings', { id: integer('id') });",
+    "export const shared = schema.table('shared', { id: integer('id') });",
+  ].join('\n'),
+  [join(SCHEMA_DIR, 'index.ts')]: "export { findings as records } from './finding.js';\n",
+  [join(SCHEMA_DIR, 'view.ts')]:
+    "import { integer, pgSchema } from 'drizzle-orm/pg-core'; export const projection = pgSchema('finding').view('projection', { id: integer('id') }).existing();",
+  [join(SCHEMA_DIR, 'shared.ts')]: "export { shared } from './finding.js';",
+  [DB_CLIENT]: [
+    "import { drizzle } from 'drizzle-orm/node-postgres';",
+    "import { findings, shared } from './schema/finding.js';",
+    'export const db = drizzle.mock({ schema: { permissionGrants: findings, shared } });',
+    'export type Db = typeof db;',
+  ].join('\n'),
+  [SCHEMA_OWNERS]: schemaOwnersOf(owners, sharedReads),
+  [SCHEMA_BASELINE]: baselineOf(),
+};
+const findingImport = "import { records } from '../../db/schema/index.js';\n";
+const sharedImport = "import { shared as sharedTable } from '../../db/schema/finding.js';\n";
+const dbImport = "import { db, type Db } from '../../db/client.js';\n";
+const sqlImport = "import { sql } from 'drizzle-orm';\n";
+const taskFile = (name) => join(MODULES, 'tasks', `${name}.ts`);
+const fixtureFiles = (cases) =>
+  Object.fromEntries(cases.map(([name, source]) => [taskFile(name), source]));
+
+const importCases = [
+  ['named-import', "import { findings as rows } from '../../db/schema/finding.js';"],
+  ['namespace-import', "import * as schema from '../../db/schema/finding.js';"],
+  ['index-import', findingImport],
+  ['named-reexport', "export { records as rows } from '../../db/schema/index.js';"],
+  ['star-reexport', "export * from '../../db/schema/index.js';"],
+  ['namespace-reexport', "export * as schema from '../../db/schema/index.js';"],
+  ['dynamic-import', "const schema = await import('../../db/schema/index.js');"],
+  [
+    'type-only-import',
+    "import type { records } from '../../db/schema/index.js'; type Row = typeof records.$inferSelect;",
+  ],
+  [
+    'relational-query',
+    `${dbImport}const pinned: Db = db; pinned.query.permissionGrants.findFirst();`,
+  ],
+  ['relational-query-bracket', `${dbImport}db.query['permissionGrants'].findMany();`],
+  [
+    'relational-query-optional',
+    `${dbImport}declare const pinned: Db | undefined; pinned?.query.permissionGrants.findFirst();`,
+  ],
+  [
+    'relational-query-optional-bracket',
+    `${dbImport}declare const pinned: Db | null; pinned?.query['permissionGrants'].findFirst();`,
+  ],
+  [
+    'relational-query-optional-query-bracket',
+    `${dbImport}declare const pinned: Db | undefined; pinned?.['query']['permissionGrants'].findFirst();`,
+  ],
+];
+
+const builderCases = [
+  ['pinned', 'const pinned: Db = db; pinned.insert(sharedTable);'],
+  [
+    'coalesced',
+    'declare const tx: Db | undefined; const deps = { db }; (tx ?? deps.db).update(sharedTable);',
+  ],
+  [
+    'split-builder',
+    'const prepared = db.with(); const write = prepared.delete(sharedTable); write.where(sql`true`);',
+  ],
+  ['helper-return', 'function table() { return sharedTable; } db.update(table());'],
+  [
+    'destructured',
+    "import * as schema from '../../db/schema/shared.js';\n" +
+      'const { shared: table } = schema; db.delete(table);',
+  ],
+].map(([name, source]) => [name, dbImport + sqlImport + sharedImport + source]);
+
+const rawCases = [
+  ['sql-template', 'db.execute(sql`UPDATE finding.findings SET id = 1`);'],
+  ['execute-string', 'db.execute(\'insert into "finding" . "findings" (id) values (1)\');'],
+  [
+    'pool-query',
+    "import { Pool } from 'pg'; const pool = new Pool(); pool.query('DELETE FROM finding.findings WHERE id = $1', [1]);",
+  ],
+  [
+    'query-config',
+    "import { Client } from 'pg'; const pgClient = new Client(); const text = 'MERGE INTO finding.findings'; pgClient.query({ text });",
+  ],
+  [
+    'interpolated',
+    `${sharedImport}db.execute(sql\`WITH input AS (SELECT 1) UPDATE \${sharedTable} SET id = 1\`);`,
+  ],
+  [
+    'upsert',
+    'db.execute(sql`INSERT INTO finding.findings VALUES (1) ON CONFLICT (id) DO UPDATE SET id = 1`);',
+  ],
+  [
+    'cte',
+    'db.execute(sql`WITH gone AS (DELETE FROM finding.findings RETURNING id) SELECT * FROM gone`);',
+  ],
+  ['truncate', "db.execute('TRUNCATE TABLE ONLY finding.findings');"],
+  ['plain-text-write', "const message = 'delete from finding.findings';"],
+].map(([name, source]) => [name, dbImport + sqlImport + source]);
+
+const accessCases = [
+  ...importCases.map(([name, source]) => ({
+    name,
+    source,
+    kind: 'import',
+    table: 'finding.findings',
+  })),
+  ...builderCases.map(([name, source]) => ({
+    name,
+    source,
+    kind: 'write',
+    table: 'finding.shared',
+  })),
+  ...rawCases.map(([name, source]) => ({
+    name,
+    source,
+    kind: 'write',
+    table: name === 'interpolated' ? 'finding.shared' : 'finding.findings',
+  })),
+];
+runCase(
+  'rule 13 rejects planted imports, writes, ownerless tables and stale entries',
+  {
+    ...schemaTree,
+    ...fixtureFiles(accessCases.map(({ name, source }) => [name, source])),
+    [join(MODULES, 'tasks/raw.js')]: "export const statement = 'delete from finding.findings';",
+    [join(SCHEMA_DIR, 'ownerless.ts')]:
+      "import { pgSchema } from 'drizzle-orm/pg-core'; export const orphan = pgSchema('finding').table('orphan', {});",
+    [join(SCHEMA_DIR, 'ownerless-custom.ts')]: [
+      "import { pgTableCreator } from 'drizzle-orm/pg-core';",
+      'const make = pgTableCreator(name => name);',
+      "export const custom = make('custom_orphan', {});",
+    ].join('\n'),
+    [join(SCHEMA_DIR, 'duplicate-view.ts')]:
+      "import { integer, pgSchema } from 'drizzle-orm/pg-core'; export const projection = pgSchema('task').view('projection', { id: integer('id') }).existing();",
+    [SCHEMA_OWNERS]: schemaOwnersOf({ ...owners, 'finding.removed': 'findings' }, sharedReads),
+  },
+  false,
+  [
+    ...accessCases.map(({ name, kind, table, source }) => {
+      const line = source.trimEnd().split('\n').length;
+      return `${taskFile(name)}:${line}: off-owner table ${kind} for ${table}`;
+    }),
+    `${join(MODULES, 'tasks/raw.js')}:1: off-owner table write for finding.findings`,
+    'table has no owner (finding.orphan)',
+    'table has no owner (public.custom_orphan)',
+    'duplicate view name (projection)',
+    'owner entry no longer names a table (finding.removed)',
+  ],
+);
+
+const schemaImportPair = `${SCHEMA_USER} -> import finding.findings`;
+const schemaWritePair = `${SCHEMA_USER} -> write finding.findings`;
+const actorOwner = join(MODULES, 'core/index.ts');
+const authSession = join(MODULES, 'auth/session-service.ts');
+const actorImport = "import { actors } from '../../db/schema/core.js';\n";
+const actorTree = {
+  ...schemaTree,
+  [actorOwner]: 'export {};',
+  [join(SCHEMA_DIR, 'core.ts')]:
+    "import { integer, pgSchema } from 'drizzle-orm/pg-core'; export const actors = pgSchema('core').table('actors', { id: integer('id') });",
+};
+const actorOwners = { ...owners, 'core.actors': 'core' };
+const actorReads = { ...sharedReads, 'core.actors': 'Fixture Actor reads' };
+const authPair = `${authSession.slice(MODULES.length + 1)} -> write core.actors`;
+const authReason = 'Fixture first-login provisioning and claim refresh';
+
+runCase(
+  'rule 13 permits typed reads, owned writes, and exact listed pairs',
+  {
+    ...actorTree,
+    [SCHEMA_OWNERS]: schemaOwnersOf(actorOwners, actorReads, { [authPair]: authReason }),
+    [SCHEMA_BASELINE]: baselineOf(
+      schemaImportPair,
+      schemaWritePair,
+      `${taskFile('frozen-relational')} -> import finding.findings`,
+    ),
+    [taskFile('frozen-relational')]: `${dbImport}db.query.permissionGrants.findMany();`,
+    [SCHEMA_USER]: `${dbImport}${findingImport}db.with().delete(records);`,
+    [authSession]: `${
+      dbImport + actorImport
+    }db.insert(actors).values({ id: 1 }); db.update(actors).set({ id: 2 });`,
+    [taskFile('reads')]: [
+      dbImport,
+      sqlImport,
+      sharedImport,
+      actorImport,
+      "import { alias } from 'drizzle-orm/pg-core';",
+      'db.select({ actors }).from(actors);',
+      'db.selectDistinctOn([actors.id], { actor: actors }).from(actors);',
+      'const equipmentModels = sharedTable; const m = equipmentModels;',
+      'const other = alias(m, "other");',
+      'type Row = typeof sharedTable.$inferSelect;',
+      'db.select({ record: sharedTable }).from(sharedTable).leftJoin(other, sql`true`);',
+      'db.query.shared.findMany();',
+      'declare const req: { query: { permissionGrants: string } }; req.query.permissionGrants;',
+      'declare const optionalReq: typeof req | undefined; optionalReq?.query.permissionGrants;',
+      'const cache = new Map(); cache.delete(sharedTable);',
+      'db.execute(sql`select * from finding.findings, ${sharedTable} for update`);',
+      '// db.execute(sql`DELETE FROM finding.findings`);',
+      'console.info("Reading finding.findings");',
+      "import { Client } from 'pg'; const client = new Client();",
+      'const text = "select * from finding.findings"; client.query({ name: "menu-dispatch", text });',
+    ].join('\n'),
+    [join(MODULES, 'findings/write.ts')]: [
+      dbImport,
+      sqlImport,
+      findingImport,
+      "import type { PgTable } from 'drizzle-orm/pg-core';",
+      'function moveRows(tx: Db, table: PgTable) { tx.delete(table); }',
+      'moveRows(db, records); db.update(records);',
+      'db.execute(sql`truncate table finding.findings`);',
+      'db.execute(sql`insert into finding.findings values (1) on conflict (id) do update set id = 1`);',
+    ].join('\n'),
+  },
+  true,
+  'boundaries: OK',
+);
+
+runCase(
+  'rule 13 rejects imports and writes outside their exact list entries',
+  {
+    ...actorTree,
+    [SCHEMA_OWNERS]: schemaOwnersOf(actorOwners, actorReads, { [authPair]: authReason }),
+    [SCHEMA_BASELINE]: baselineOf(schemaImportPair),
+    [SCHEMA_USER]: `${dbImport}db.query.permissionGrants.findMany();\n${findingImport}db.update(records);`,
+    [join(MODULES, 'auth/another.ts')]: `${dbImport}${actorImport}db.update(actors);`,
+    [authSession]: `${dbImport}${actorImport}db.insert(actors);`,
+  },
+  false,
+  [
+    `${SCHEMA_USER}:4: off-owner table write for finding.findings`,
+    `${join(MODULES, 'auth/another.ts')}:3: off-owner table write for core.actors`,
+  ],
+);
+
+runCase(
+  'rule 13 rejects stale frozen pairs and invalid owner and exception lists',
+  {
+    ...schemaTree,
+    [SCHEMA_USER]: `${dbImport}${findingImport}const cache = new Map(); cache.delete(records);`,
+    [SCHEMA_BASELINE]: baselineOf(schemaImportPair, schemaWritePair),
+    [SCHEMA_OWNERS]: JSON.stringify({
+      owners: [...Object.entries(owners), ['finding.findings', 'absent']],
+      sharedReads: { 'finding.shared': ' ', 'finding.removed': 'Fixture stale read' },
+      writeExceptions: { [authPair]: ' ' },
+    }),
+  },
+  false,
+  [
+    'schema baseline pair no longer exists',
+    schemaWritePair,
+    'duplicate table owner entry',
+    'unknown module owner (finding.findings -> absent)',
+    'shared-read entry no longer names a table',
+    'shared-read entry requires a non-empty one-line reason',
+    'write exception requires a non-empty one-line reason',
+  ],
+);
+
+const schemaWithImport = {
+  ...schemaTree,
+  [SCHEMA_USER]: "import { records } from '../../db/schema/index.js';",
+  [SCHEMA_BASELINE]: baselineOf(schemaImportPair),
+};
+
+gitCase('rule 13 prevents growth even with the rule 12 trailer', {
+  base: { ...schemaTree, [SCHEMA_USER]: 'export {};' },
+  head: schemaWithImport,
+  trailer: 'Boundary-Baseline-Growth: #4031 fixture reason',
+  expectExit0: false,
+  expectOutput: ['schema baseline pair added since the merge-base', schemaImportPair],
+});
+
+gitCase('rule 13 permits removing a frozen import and its baseline pair', {
+  base: schemaWithImport,
+  head: { ...schemaTree, [SCHEMA_USER]: 'export {};' },
+  expectExit0: true,
+  expectOutput: ['boundaries: OK'],
+});
+
+runCase(
+  'production checks schema ownership in its own checkout',
+  {
+    ...schemaTree,
+    [SURFACES]: surfacesOf(),
+    [SCHEMA_USER]: "import { records } from '../../db/schema/index.js';",
+  },
+  false,
+  ['off-owner table import', 'finding.findings'],
+  { production: true },
+);
+
+runCase(
+  'production requires the Drizzle driver declarations even with pg-core intact',
+  {
+    ...schemaTree,
+    [SURFACES]: surfacesOf(),
+    [SCHEMA_USER]: `${dbImport}db.query.shared.findMany();`,
+  },
+  false,
+  ['cannot resolve drizzle-orm/node-postgres declarations', '\n1 boundary violation(s)'],
+  { production: true, withoutDrizzleDriver: true },
+);
 
 if (failures > 0) {
   console.error(`\n${failures} test case(s) failed`);
