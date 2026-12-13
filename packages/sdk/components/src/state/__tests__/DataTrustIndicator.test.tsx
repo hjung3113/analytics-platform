@@ -291,7 +291,8 @@ it.each([
   }
   render(<I18nProvider><Locale /></I18nProvider>);
   const button = screen.getByRole('button', { name });
-  const status = within(button).getByText(checks, { selector: '[data-trust-short] span' });
+  const status = button.querySelector('[data-trust-short] .tabular')!;
+  expect(status.textContent).toBe(`${checks}·`);
   expect(button).toHaveClass('max-w-full');
   expect(status.parentElement).toHaveClass('min-w-0');
   expect(status).toHaveClass('min-w-0', 'whitespace-normal');
@@ -314,7 +315,7 @@ describe('unconfirmed collection in the narrow summary', () => {
     render(<I18nProvider><Locale /></I18nProvider>);
     const button = screen.getByRole('button', { name: new RegExp(`${status} · ${detailsLabel}`) });
     const summary = button.querySelector<HTMLElement>('[data-trust-short]')!;
-    return { button, summary, statusText: within(summary).getByText(status) };
+    return { button, summary, statusText: summary.querySelector('.tabular')! };
   }
 
   it.each(cases)('%s: wraps at word boundaries with a fallback for overlong words', (lang, status, detailsLabel) => {
@@ -331,13 +332,19 @@ describe('unconfirmed collection in the narrow summary', () => {
     expect(dot?.parentElement).toHaveClass('h-lh', 'items-center');
   });
 
-  it.each(cases)('%s: lets the separator, Details and info icon move together', (lang, status, detailsLabel) => {
+  it.each(cases)('%s: keeps the separator with the last status word and lets Details and its icon wrap together', (lang, status, detailsLabel) => {
     const { summary, statusText } = renderSummary(lang, status, detailsLabel);
     const detailsGroup = within(summary).getByText(detailsLabel).parentElement!;
+    const separator = within(summary).getByText('·');
     expect(summary).toHaveClass('flex-wrap');
+    expect(statusText).toContainElement(separator);
+    expect(separator).toHaveAttribute('aria-hidden', 'true');
+    expect(separator.parentElement).toHaveClass('inline-flex', 'gap-2');
+    expect(separator.parentElement?.textContent).toBe(`${status.split(' ').at(-1)}·`);
+    expect(statusText.textContent).toBe(`${status}·`);
     expect(detailsGroup).toHaveClass('whitespace-nowrap');
     expect(detailsGroup.previousElementSibling).toBe(statusText.parentElement);
-    expect(detailsGroup).toHaveTextContent(`·${detailsLabel}`);
+    expect(detailsGroup.textContent).toBe(detailsLabel);
     expect(detailsGroup.querySelector('svg')).not.toBeNull();
   });
 });
