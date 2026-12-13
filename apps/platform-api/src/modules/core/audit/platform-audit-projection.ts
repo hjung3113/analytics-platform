@@ -1,4 +1,5 @@
-import { and, eq, inArray, sql } from 'drizzle-orm';
+import { and, eq, inArray, ne, sql } from 'drizzle-orm';
+import { alias } from 'drizzle-orm/pg-core';
 import { z } from 'zod';
 import { actors, teams } from '../../../db/schema/core.js';
 import type { Tx } from '../../../db/tx.js';
@@ -81,36 +82,31 @@ function loginId(email: string): string {
 async function settingsActorLabels(tx: Tx, workspaceId: string, ids: Set<string>) {
   const labels = new Map<string, string>();
   if (ids.size === 0) return labels;
-  const referenced = await tx
-    .select({ id: actors.id, name: actors.displayName, email: actors.email })
+  // One statement, so a name and both addresses come from one snapshot: two reads could pair an old
+  // address with a namesake's new one and release a full address that no one needs.
+  const peer = alias(actors, 'peer');
+  const found = await tx
+    .select({ id: actors.id, name: actors.displayName, email: actors.email, peerEmail: peer.email })
     .from(actors)
-    .where(and(eq(actors.workspaceId, workspaceId), inArray(actors.id, [...ids])));
-  if (referenced.length === 0) return labels;
-  const names = [...new Set(referenced.map((actor) => actor.name))];
-  const peers = await tx
-    .select({ id: actors.id, name: actors.displayName, email: actors.email })
-    .from(actors)
-    .where(and(
-      eq(actors.workspaceId, workspaceId),
+    .leftJoin(peer, and(
       eq(actors.actorType, 'internal_member'),
-      inArray(actors.displayName, names),
-    ));
-  const peersByName = new Map<string, typeof peers>();
-  for (const peer of peers) {
-    const group = peersByName.get(peer.name);
-    if (group) group.push(peer);
-    else peersByName.set(peer.name, [peer]);
-  }
-  for (const actor of referenced) {
-    const others = peersByName.get(actor.name)?.filter((peer) => peer.id !== actor.id) ?? [];
-    if (others.length === 0) {
-      labels.set(actor.id, actor.name);
+      eq(peer.workspaceId, actors.workspaceId),
+      eq(peer.actorType, 'internal_member'),
+      eq(peer.displayName, actors.displayName),
+      ne(peer.id, actors.id),
+    ))
+    .where(and(eq(actors.workspaceId, workspaceId), inArray(actors.id, [...ids])));
+  for (const { id, name, email, peerEmail } of found) {
+    if (peerEmail === null) {
+      labels.set(id, name);
       continue;
     }
-    const login = loginId(actor.email);
-    const foldedLogin = login.toLowerCase();
-    const needsFullEmail = others.some((peer) => loginId(peer.email).toLowerCase() === foldedLogin);
-    labels.set(actor.id, `${actor.name} · ${needsFullEmail ? actor.email : login}`);
+    // One row per namesake: a matching login on any of them keeps the full address.
+    const full = `${name} · ${email}`;
+    if (labels.get(id) === full) continue;
+    const login = loginId(email);
+    const same = loginId(peerEmail).toLowerCase() === login.toLowerCase();
+    labels.set(id, same ? full : `${name} · ${login}`);
   }
   return labels;
 }

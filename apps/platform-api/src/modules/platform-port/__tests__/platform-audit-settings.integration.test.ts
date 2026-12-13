@@ -14,6 +14,7 @@ import { insertActorRow } from '../../../test-support/actor-fixtures.js';
 import { loginAs } from '../../../test-support/auth.js';
 import { insertTeamDirectly } from '../../../test-support/core-fixtures.js';
 import { uid } from '../../../test-support/ids.js';
+import { platformAuditEvents } from '../../core/audit/platform-audit-projection.js';
 import type { UpdateAnalyticsAreaBody } from '../../analytics-areas/analytics-area-service.js';
 import type { UpdateManagedSystemBody } from '../../managed-systems/managed-system-service.js';
 import type { UpdateWorkspaceSettingsBody } from '../../workspace-settings/service.js';
@@ -301,6 +302,73 @@ describe.skipIf(!runIntegration)('platform audit settings changes (#4039)', () =
     ]);
     expect(labelled.body).not.toContain(`${PREFIX}.robin@example.com`);
     expect(labelled.body).not.toContain(`${unique.externalId}@example.com`);
+  });
+
+  it('judges a shared name and its addresses from one read while addresses change', async () => {
+    const writer = await newActor();
+    const first = await newActor(`${PREFIX} Sam`, `${PREFIX}.sam-a`);
+    const second = await newActor(`${PREFIX} Sam`, `${PREFIX}.sam-b`);
+    await seed(writer.id, 'managed_system_updated', 'managed_system', {
+      changes: { default_owner_actor_id: { from: first.id, to: second.id } },
+    });
+    // Both addresses change right after the first actor read returns. The old pair of one and the
+    // new login of the other would match, although the two never shared a login at any moment.
+    let changed = false;
+    const change = async () => {
+      if (changed) return;
+      changed = true;
+      for (const [id, email] of [
+        [first.id, `${PREFIX}.sam-new@example.com`],
+        [second.id, `${PREFIX}.sam-a@example.net`],
+      ]) {
+        await migrateHandle.pool.query('update core.actors set email = $2 where id = $1', [
+          id,
+          email,
+        ]);
+      }
+    };
+    const changingAfterRead = <T extends object>(target: T): T =>
+      new Proxy(target, {
+        get(object, key) {
+          const value = Reflect.get(object, key, object);
+          if (typeof value !== 'function') return value;
+          if (key === 'then') {
+            return (resolve: (rows: unknown) => unknown, reject: (error: unknown) => unknown) =>
+              value
+                .call(object, async (rows: unknown) => {
+                  await change();
+                  return rows;
+                })
+                .then(resolve, reject);
+          }
+          return (...args: unknown[]) => changingAfterRead(value.apply(object, args) as object);
+        },
+      });
+    const tx = new Proxy(dbHandle.db, {
+      get(db, key) {
+        const value = Reflect.get(db, key, db);
+        if (key === 'select') {
+          return (...args: unknown[]) => changingAfterRead(value.apply(db, args) as object);
+        }
+        return typeof value === 'function' ? value.bind(db) : value;
+      },
+    });
+
+    const { rows } = await platformAuditEvents(tx, {
+      workspaceId: WORKSPACE_ID,
+      includeLabels: true,
+      actor: writer.externalId,
+      actionByEventType: { managed_system_updated: 'update' },
+      sort: { field: 'at', desc: true },
+      limit: 25,
+      offset: 0n,
+    });
+
+    expect(changed).toBe(true);
+    expect(rows[0]?.changes?.default_owner_actor_id).toEqual([
+      `${PREFIX} Sam · ${PREFIX}.sam-a`,
+      `${PREFIX} Sam · ${PREFIX}.sam-b`,
+    ]);
   });
 
   it('ignores a same-named actor in another workspace', async () => {
