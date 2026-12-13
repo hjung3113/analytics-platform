@@ -8,7 +8,7 @@ import { pageMove, usePageValue } from './usePageValue';
 import { Pager, ReadView, Section, writeFailure } from './presentation';
 import { LifecycleForm } from './forms';
 import { gatePermissionWithdrawn } from './GatePanel';
-import { nextStepDecision, readAdmission, type Admission } from './readAdmission';
+import { isReadPending, nextStepDecision, readAdmission, type Admission } from './readAdmission';
 import { RoundFrame } from './RoundScreen';
 import { RequestRegister } from './RequestsScreen';
 import { projectText, sharedText, workspaceText } from './messages';
@@ -105,8 +105,11 @@ function ProjectWorkspace(props: WorkspaceProps) {
 
   const kickoffStatus = kickoffAction.pending ? tx(workspaceText.kickoffPending)
     : keepWorkspace && completedKickoff && !completedKickoff.expired ? tx(workspaceText.kickoffSuccess) : '';
+  const title = isReadPending(query, admission)
+    ? tx(projectText.project)
+    : tx(projectText.projectTitle(data?.project.model?.code ?? tx(projectText.unknownModel)));
   return ui.page({
-    title: tx(projectText.projectTitle(data?.project.model?.code ?? tx(projectText.unknownModel))),
+    title,
     trust: { reasons: [], completedAt: query.completedAt },
     secondaryActions: data ? [
       { label: tx(projectText.profile), onSelect: () => navigate('model-profile', data.project.modelId, data.project.softwareId ?? undefined) },
