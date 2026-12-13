@@ -242,7 +242,7 @@ function AuditTrailView() {
     { ...filterColumnProps('targetType'), value: row => row.target.type, size: 148,
       filterChoices: () => ({ options: Object.entries(TYPE_LABEL).map(([value, label]) => ({ value, label: label[lang] })), fallbackLabel: m('auditTrailUnknownType') }),
       cell: row => auditTypeLabel(row.target.type)[lang] },
-    { ...filterColumnProps('targetId'), sortable: false, value: row => row.target.id, size: 116,
+    { ...filterColumnProps('targetId'), sortable: false, value: row => row.target.id, size: 120,
       filterChoices: rows => displayChoices(rows.filter(row => row.target.type === targetType), row => ({
         value: row.target.id, label: row.target.label, context: row.target.scopeId,
       })),
