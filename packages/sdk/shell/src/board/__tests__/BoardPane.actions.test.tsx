@@ -419,7 +419,7 @@ describe('⋯ pane menu (docs/16 §4)', () => {
     localStorage.setItem(V2_KEY, JSON.stringify(original));
     fireEvent.click(await item('복제'));
     expect(stored().sheets[0].panes).toEqual([deniedPane, null]);
-    expect(document.body.textContent).toContain('이 칸의 조건이 확인되지 않았습니다');
+    expect(document.body.textContent).toContain('그 사이에 보드가 바뀌어 실행하지 않았습니다');
   });
 
   it('lists the actions in order under the name 칸 N 동작, and 비우기 is gone from the head', async () => {
@@ -881,6 +881,41 @@ describe('actions before the source pane is verified', () => {
   const reason = '이 칸의 조건이 확인되지 않았습니다';
 
   it.each([
+    { lang: 'ko', trigger: '칸 1 동작', apply: /이 조건을 시트의 모든 칸에 적용/, duplicate: /복제/, description: '이 칸의 주소를 읽을 수 없어 조건을 쓸 수 없습니다' },
+    { lang: 'en', trigger: 'Pane 1 actions', apply: /Apply these conditions to every pane/, duplicate: /Duplicate/, description: 'This pane’s address could not be read, so its conditions cannot be used' },
+  ])('explains why Apply and Duplicate cannot use an unreadable address in $lang', async ({ lang, trigger, apply, duplicate, description }) => {
+    const panes = [pane('?from=nope&to=nope'), pane(`?${w2}`), null, null];
+    seed(boardOf([sheet('a', { layout: '2x2', panes })]));
+    localStorage.setItem('platform:lang', lang);
+    mount();
+    await settle();
+    openMenu(screen.getByRole('button', { name: trigger }));
+    for (const action of [apply, duplicate]) {
+      const blocked = await item(action);
+      expect(blocked).toHaveAttribute('data-disabled');
+      expect(blocked).toHaveAccessibleDescription(description);
+    }
+    expect(stored().sheets[0].panes).toEqual(panes);
+  });
+
+  it('names an unreadable source address in the no-op sheet copy notice', async () => {
+    const unreadable = pane('?from=nope&to=nope');
+    const target = pane(`?${w2}`);
+    seed(boardOf([
+      sheet('a', { panes: [unreadable] }),
+      sheet('b', { name: 'B', panes: [target] }),
+    ]));
+    mount();
+    await settle();
+    openMenu(screen.getByRole('button', { name: '시트 동작: a' }));
+    fireEvent.keyDown(await item(/이 시트 조건을 다른 시트에 복사/), { key: 'ArrowRight' });
+    fireEvent.click(await item('B'));
+    expect(stored().sheets.map(sheet => sheet.panes)).toEqual([[unreadable], [target]]);
+    expect(screen.queryByRole('button', { name: '실행 취소' })).toBeNull();
+    expect(screen.getByText("'B'에 복사하지 않았습니다. 칸 1의 주소를 읽을 수 없어 그 조건을 뺐습니다")).toBeVisible();
+  });
+
+  it.each([
     { name: /이 조건을 시트의 모든 칸에 적용/, second: pane(`?${w2}`), done: /적용했습니다/ },
     { name: /복제/, second: null, done: /복제했습니다/ },
   ])('keeps $name off with its reason, then runs it', async ({ name, second, done }) => {
@@ -957,6 +992,43 @@ describe('actions before the source pane is verified', () => {
     expect(stored().sheets[1].panes[1]).toEqual(target);
     expect(ctx(stored().sheets[1].panes[0]!.query).global).toEqual(ctx(`?${w1}`).global);
     expect(screen.getByRole('button', { name: '실행 취소' })).toBeVisible();
+  });
+
+  it.each([
+    { scenario: 'updates pane 1', first: w2, notice: "칸 1의 조건을 'B'의 같은 칸에 복사했습니다", undo: true },
+    { scenario: 'makes no edits', first: w1, notice: "'B'에 복사하지 않았습니다", undo: false },
+  ])('names the unavailable destination when sheet copy $scenario', async ({ first, notice, undo }) => {
+    const from = [pane(`?${w1}`), pane(`?${w1}`)];
+    const locked = pane(`?${w2}`, 'locked');
+    seed(boardOf([
+      sheet('a', { layout: '1x2', panes: from }),
+      sheet('b', { name: 'B', layout: '1x2', panes: [pane(`?${first}`), locked] }),
+    ]));
+    mount();
+    await settle();
+    openMenu(screen.getByRole('button', { name: '시트 동작: a' }));
+    fireEvent.keyDown(await item(/이 시트 조건을 다른 시트에 복사/), { key: 'ArrowRight' });
+    fireEvent.click(await item('B'));
+    await settle();
+    const [source, target] = stored().sheets;
+    expect(source.panes).toEqual(from);
+    expect(target.panes[1]).toEqual(locked);
+    expect(ctx(target.panes[0]!.query).global).toEqual(ctx(`?${w1}`).global);
+    expect(screen.queryAllByRole('button', { name: '실행 취소' })).toHaveLength(undo ? 1 : 0);
+    expect(screen.getByText(`${notice}. 대상 시트의 칸 2에 조건을 복사하지 못했습니다`)).toBeVisible();
+  });
+
+  it('names the skipped pane when applying conditions makes no edits', async () => {
+    const same = pane(`?${w1}`);
+    const panes = [same, same, pane(`?${w2}`, 'locked'), null];
+    seed(boardOf([sheet('a', { layout: '2x2', panes })]));
+    mount();
+    await settle();
+    await openActions(1);
+    fireEvent.click(await item(/이 조건을 시트의 모든 칸에 적용/));
+    expect(stored().sheets[0].panes).toEqual(panes);
+    expect(screen.queryByRole('button', { name: '실행 취소' })).toBeNull();
+    expect(screen.getByText('다른 칸이 이미 같은 조건입니다. 칸 3에는 조건을 적용하지 못했습니다')).toBeVisible();
   });
 
   it('reports identical conditions without writing or offering Undo', async () => {
@@ -1049,6 +1121,32 @@ describe('actions before the source pane is verified', () => {
     return saved;
   };
 
+  it('reports the recent default once when the only current source is cleared during insertion', async () => {
+    const saved = seedV2([source, null]);
+    const sourceCheck = held();
+    const recentCheck = held();
+    localStorage.setItem('platform:recent:u1', JSON.stringify([{ menuId: 'alpha', url: '/mars/alpha?scopeId=DEFAULT', at: 1 }]));
+    const validateScope = vi.fn<PlatformAdapter['validateScope']>((scopeId, options) => scopeId === 'DEFAULT'
+      ? recentCheck.validateScope('HELD', options) : sourceCheck.validateScope(scopeId, options));
+    mount(undefined, undefined, { validateScope });
+    await settle();
+    expect(validateScope.mock.calls.map(([id]) => id)).toContain('HELD');
+    fireEvent.click(within(paneGroup(2)).getByRole('button', { name: '현재 화면 조건으로' }));
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: '베타' }));
+    expect(validateScope.mock.calls.filter(([id]) => id === 'DEFAULT')).toHaveLength(1);
+    expect(stored().sheets[0].panes).toEqual([source, null]);
+    saved.sheets[0].panes[0].screen = null;
+    localStorage.setItem(V2_KEY, JSON.stringify(saved));
+    await recentCheck.release();
+    const [cleared, inserted] = stored().sheets[0].panes;
+    expect(cleared).toBeNull();
+    expect(inserted?.menuId).toBe('beta');
+    expect(ctx(inserted!.query).global.scopeId).toBe('DEFAULT');
+    expect(screen.queryByRole('button', { name: '실행 취소' })).toBeNull();
+    expect(document.querySelectorAll('[data-toast-item]')).toHaveLength(1);
+    expect(screen.getByText('칸 2에 화면을 넣었습니다. 조건이 확인되지 않아 넘기지 않았습니다')).toBeVisible();
+  });
+
   it.each([
     { scenario: 'the source was cleared', index: 0 },
     { scenario: 'the only recipient was cleared', index: 1 },
@@ -1067,6 +1165,25 @@ describe('actions before the source pane is verified', () => {
     expect(screen.getByText(changed)).toBeVisible();
     expect(screen.queryByRole('button', { name: '실행 취소' })).toBeNull();
     expect(stored().sheets[0].panes).toEqual(before.map((screen, at) => at === index ? null : screen));
+  });
+
+  it.each([
+    { scenario: 'unavailable', replacement: pane(`?${w1}`, 'locked') },
+    { scenario: 'unverified', replacement: deniedPane },
+  ])('reports a changed Apply source even when its replacement is $scenario', async ({ replacement }) => {
+    const target = pane(`?${w2}`);
+    const saved = seedV2([pane(`?${w1}`), target]);
+    mount(undefined, undefined, { validateScope: deniedScope });
+    await settle();
+    await openActions(1);
+    const apply = await item(/이 조건을 시트의 모든 칸에 적용/);
+    expect(apply).not.toHaveAttribute('data-disabled');
+    saved.sheets[0].panes[0].screen = replacement;
+    localStorage.setItem(V2_KEY, JSON.stringify(saved));
+    fireEvent.click(apply);
+    expect(stored().sheets[0].panes).toEqual([replacement, target]);
+    expect(screen.queryByRole('button', { name: '실행 취소' })).toBeNull();
+    expect(screen.getByText(changed)).toBeVisible();
   });
 
   it('says the board changed when the slot changed during a replace default lookup', async () => {

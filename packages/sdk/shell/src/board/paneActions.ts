@@ -8,20 +8,21 @@ import { MAX_TABS } from './boardTypes';
 import type { BoardText } from './text';
 
 type CanOpen = (menuId: string) => boolean;
-export type PaneSource = { ok: true; global: GlobalContext } | { ok: false; why: 'empty' | 'unavailable' | 'unverified' };
+type SourceFailure = 'unavailable' | 'unreadable' | 'unverified';
+export type PaneSource = { ok: true; global: GlobalContext } | { ok: false; why: 'empty' | SourceFailure };
 export type ReadPaneCopySource = (sheet: Sheet, slot: Sheet['panes'][number]) => PaneSource;
 
 type SlotAction = { sheetId: string; slotId: string; number: number };
 export type PaneAction =
-  | (SlotAction & { kind: 'apply' })
+  | (SlotAction & { kind: 'apply'; before: PaneScreen | null })
   | { kind: 'copy'; sheetId: string; targetId: string; targetName: string }
-  | (SlotAction & { kind: 'duplicate'; canGrow: boolean; hadEmptySlot?: boolean })
+  | (SlotAction & { kind: 'duplicate'; before: PaneScreen | null; canGrow: boolean; hadEmptySlot?: boolean })
   | (SlotAction & { kind: 'replace'; menu: MenuEntry; before: PaneScreen })
   | (SlotAction & { kind: 'insert'; menu: MenuEntry; source: 'default' | 'current'; remembered: readonly string[] });
 type ActionOf<K extends PaneAction['kind']> = Extract<PaneAction, { kind: K }>;
 type Access = { registry: Registry; canOpen: CanOpen };
-type Refusal = 'changed' | 'unavailable' | 'unverified' | 'full' | 'denied';
-type Omissions = { skipped: number[]; unavailableSources?: number[] };
+type Refusal = 'changed' | SourceFailure | 'full' | 'denied';
+type Omissions = { skipped: number[]; unavailableSources?: number[]; unreadableSources?: number[]; skippedRecipients?: number[] };
 type Applied = { kind: 'done'; edits: PaneEdit[]; grown?: true; carried: boolean } & Omissions;
 type Unchanged = { kind: 'nothing'; why: 'same' | 'noPair' } & Omissions;
 export type PaneActionOutcome =
@@ -186,7 +187,7 @@ function contextEdits(pairs: { index: number; paneId: string; pane: PaneScreen; 
 
 function planApply(sheet: Sheet, action: ActionOf<'apply'>, access: Access, readSource: ReadPaneCopySource): PaneActionOutcome {
   const slot = sheet.panes[indexOfPane(sheet, action.slotId)];
-  if (!slot?.screen) return refused('changed');
+  if (!slot?.screen || !samePane(slot.screen, action.before)) return refused('changed');
   const source = readSource(sheet, slot);
   if (!source.ok) return sourceRefusal(source.why);
 
@@ -206,28 +207,40 @@ function planCopy(board: Board, from: Sheet, action: ActionOf<'copy'>, access: A
 
   const skipped: number[] = [];
   const unavailableSources: number[] = [];
+  const unreadableSources: number[] = [];
+  const skippedRecipients: number[] = [];
   const pairs = target.panes.flatMap(({ id, screen }, index) => {
     const slot = from.panes[index];
     if (!slot?.screen || screen === null) return [];
     const to = recipient(access, screen);
-    if (!to) return [];
+    if (!to) {
+      skipped.push(index);
+      skippedRecipients.push(index);
+      return [];
+    }
     const source = readSource(from, slot);
     if (!source.ok) {
       skipped.push(index);
       if (source.why === 'unavailable') unavailableSources.push(index);
+      if (source.why === 'unreadable') unreadableSources.push(index);
       return [];
     }
     return [{ index, paneId: id, pane: screen, to, global: source.global }];
   });
   const outcome = contextEdits(pairs, skipped);
-  return unavailableSources.length ? { ...outcome, unavailableSources } : outcome;
+  return {
+    ...outcome,
+    ...(unavailableSources.length ? { unavailableSources } : {}),
+    ...(unreadableSources.length ? { unreadableSources } : {}),
+    ...(skippedRecipients.length ? { skippedRecipients } : {}),
+  };
 }
 
 export const firstEmptyPane = (sheet: Sheet): number => sheet.panes.findIndex(p => p.screen === null);
 
 function planDuplicate(sheet: Sheet, action: ActionOf<'duplicate'>, readSource: ReadPaneCopySource): PaneActionOutcome {
   const slot = sheet.panes[indexOfPane(sheet, action.slotId)];
-  if (!slot?.screen) return refused('changed');
+  if (!slot?.screen || !samePane(slot.screen, action.before)) return refused('changed');
   const to = firstEmptyPane(sheet);
   const canGrow = action.canGrow && sheet.panes.length < MAX_TABS;
   if (action.hadEmptySlot && to < 0 && !canGrow) return refused('changed');
@@ -303,6 +316,7 @@ function refusalNotice(action: PaneAction, why: Refusal, text: BoardText): strin
   switch (why) {
     case 'changed': return text.boardChanged;
     case 'unavailable': return action.kind === 'insert' || action.kind === 'replace' ? text.groupAddUnavailable : text.paneUnavailable;
+    case 'unreadable': return text.paneAddressUnreadable;
     case 'unverified': return text.paneNotReady;
     case 'full': return text.noEmptyPane;
     case 'denied': return text.groupAddUnavailable;
@@ -312,20 +326,29 @@ function refusalNotice(action: PaneAction, why: Refusal, text: BoardText): strin
 
 function copyNotice(action: ActionOf<'copy'>, outcome: Applied | Unchanged, text: BoardText): string {
   const unavailable = outcome.unavailableSources ?? [];
-  const unverified = outcome.skipped.filter(index => !unavailable.includes(index));
+  const unreadable = outcome.unreadableSources ?? [];
+  const recipients = outcome.skippedRecipients ?? [];
+  const otherSkips = new Set([...unavailable, ...unreadable, ...recipients]);
+  const unverified = outcome.skipped.filter(index => !otherSkips.has(index));
   const messages: string[] = [];
   if (outcome.kind === 'done') {
     messages.push(text.copied(paneNumbers(outcome.edits.map(edit => edit.index)), action.targetName));
     if (unverified.length) messages.push(text.copySkipped(paneNumbers(unverified)));
   } else if (unverified.length) {
     messages.push(text.copiedNone(action.targetName, paneNumbers(unverified)));
-  } else if (unavailable.length) {
+  } else if (otherSkips.size) {
     messages.push(text.copyNoEdits(action.targetName));
   } else {
     messages.push(text.copiedNothing(action.targetName));
   }
   if (unavailable.length) messages.push(text.copyUnavailable(paneNumbers(unavailable)));
+  if (unreadable.length) messages.push(text.copyUnreadable(paneNumbers(unreadable)));
+  if (recipients.length) messages.push(text.copyRecipientsSkipped(paneNumbers(recipients)));
   return messages.join('. ');
+}
+
+function applyNotice(message: string, skipped: number[], text: BoardText): string {
+  return skipped.length ? `${message}. ${text.applySkipped(paneNumbers(skipped))}` : message;
 }
 
 function nothingNotice(action: PaneAction, outcome: Unchanged, text: BoardText): string {
@@ -334,8 +357,8 @@ function nothingNotice(action: PaneAction, outcome: Unchanged, text: BoardText):
   }
   const why = outcome.why;
   switch (why) {
-    case 'same': return text.appliedNothing;
-    case 'noPair': return text.boardChanged;
+    case 'same': return applyNotice(text.appliedNothing, outcome.skipped, text);
+    case 'noPair': return applyNotice(text.boardChanged, outcome.skipped, text);
     default: return unreachable(why);
   }
 }
@@ -344,7 +367,7 @@ function doneNotice(action: PaneAction, outcome: Applied, text: BoardText): stri
   switch (action.kind) {
     case 'apply': {
       const applied = text.applied(action.number, paneNumbers(outcome.edits.map(edit => edit.index)));
-      return outcome.skipped.length ? `${applied}. ${text.applySkipped(paneNumbers(outcome.skipped))}` : applied;
+      return applyNotice(applied, outcome.skipped, text);
     }
     case 'copy': return copyNotice(action, outcome, text);
     case 'duplicate': return text.duplicated(action.number, outcome.edits[0].index + 1);
@@ -352,7 +375,7 @@ function doneNotice(action: PaneAction, outcome: Applied, text: BoardText): stri
       const replaced = text.replaced(action.number);
       return outcome.carried ? replaced : `${replaced}. ${text.conditionsNotCarried}`;
     }
-    case 'insert': return outcome.skipped.length ? `${text.inserted(action.number)}. ${text.conditionsNotCarried}` : null;
+    case 'insert': return action.source === 'current' && !outcome.carried ? `${text.inserted(action.number)}. ${text.conditionsNotCarried}` : null;
     default: return unreachable(action);
   }
 }

@@ -153,11 +153,12 @@ export function BoardSurface({ sheetId: requestedSheetId, onSheetChange, arrival
   const readPaneSource: ReadPaneCopySource = (sourceSheet, slot) => {
     if (!slot.screen) return { ok: false, why: 'empty' };
     if (!canMountPaneScreen(registry, canOpen, slot.screen)) return { ok: false, why: 'unavailable' };
+    const global = paneGlobal(registry, slot.screen);
+    if (global === null) return { ok: false, why: 'unreadable' };
     const decision = copySources.current.get(paneIdOf(sourceSheet.id, slot.id));
     // The store may have reloaded a newer address since the pane registered its decision.
     if (!matchesCopySource(decision, { url: paneHref(registry, slot.screen), isCurrentGeneration })) return { ok: false, why: 'unverified' };
-    const global = paneGlobal(registry, slot.screen);
-    return global === null ? { ok: false, why: 'unavailable' } : { ok: true, global };
+    return { ok: true, global };
   };
   const recentValidation = useRef<{ controller: AbortController; session: typeof session; visible: boolean } | null>(null);
   const pendingSlots = useRef(new Map<string, AbortController>());
@@ -306,10 +307,6 @@ export function BoardSurface({ sheetId: requestedSheetId, onSheetChange, arrival
     if (result === 'canceled' && current?.session === session && current.visible) notifyRef.current(currentText.current.choiceCanceled);
   };
   const slotAction = (index: number) => ({ sheetId, slotId: sheet.panes[index].id, number: index + 1 });
-  const applyAction = (index: number): PaneAction => ({ ...slotAction(index), kind: 'apply' });
-  const duplicateAction = (index: number): PaneAction => ({
-    ...slotAction(index), kind: 'duplicate', canGrow: dock, hadEmptySlot: firstEmptyPane(sheet) >= 0,
-  });
   const replaceAction = (index: number, menu: MenuEntry) => {
     const before = paneScreens[index];
     return before && { ...slotAction(index), kind: 'replace' as const, menu, before };
@@ -533,9 +530,14 @@ export function BoardSurface({ sheetId: requestedSheetId, onSheetChange, arrival
   /** What both renderers wire for a pane; each adds its own frame and sizing. */
   const paneProps = (index: number): DockPaneProps => {
     const slotId = sheet.panes[index].id;
+    const before = paneScreens[index];
+    const apply: PaneAction = { ...slotAction(index), kind: 'apply', before };
+    const duplicate: PaneAction = {
+      ...slotAction(index), kind: 'duplicate', before, canGrow: dock, hadEmptySlot: firstEmptyPane(sheet) >= 0,
+    };
     return ({
     paneId: paneKey(index), number: index + 1, screen: paneScreens[index], selected: index === selected, Outlet,
-    signal: signals[index], hasPrevious: previousAt(sheet, index) !== null, applyAllOff: actionOff(applyAction(index)), duplicateOff: actionOff(duplicateAction(index)),
+    signal: signals[index], hasPrevious: previousAt(sheet, index) !== null, applyAllOff: actionOff(apply), duplicateOff: actionOff(duplicate),
     replaceCarries: menu => {
       const action = replaceAction(index, menu);
       const outcome = action && planAction(board, action);
@@ -543,9 +545,9 @@ export function BoardSurface({ sheetId: requestedSheetId, onSheetChange, arrival
     },
     onSelect: () => select(index), onChange: (next, how) => update(b => editPane(b, sheetId, slotId, next, how)), onLeave, registerCopySource,
     onInsert: (menu, source) => insert(index, menu, source), onClear: () => clearPane(index), onBack: () => update(b => goBackPane(b, sheetId, index)),
-    onApplyAll: () => { runPaneAction(applyAction(index)); }, onOpenFull: () => openFull(index),
+    onApplyAll: () => { runPaneAction(apply); }, onOpenFull: () => openFull(index),
     onReplace: menu => { const action = replaceAction(index, menu); if (action) void chooseScreen(action); },
-    onDuplicate: () => { runPaneAction(duplicateAction(index)); }, onEditContext: () => editContext(index),
+    onDuplicate: () => { runPaneAction(duplicate); }, onEditContext: () => editContext(index),
     });
   };
 

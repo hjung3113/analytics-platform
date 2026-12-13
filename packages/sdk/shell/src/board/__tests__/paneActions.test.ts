@@ -37,7 +37,7 @@ const readSource = sourceFor(registry);
 const pane = (query: string, menuId = 'alpha') => ({ menuId, params: {}, query });
 const sheet = (panes: (PaneScreen | null)[]) => v2Sheet('s', { layout: '1x2', panes });
 const boardOf = (from: Sheet, ...others: Sheet[]): Board => ({ v: 2, activeSheetId: from.id, sheets: [from, ...others] });
-const slotAt = (from: Sheet, index: number) => ({ sheetId: from.id, slotId: from.panes[index].id, number: index + 1 });
+const slotAt = (from: Sheet, index: number) => ({ sheetId: from.id, slotId: from.panes[index].id, number: index + 1, before: from.panes[index].screen });
 const copyTo = (from: Sheet, to: Sheet) => ({ kind: 'copy' as const, sheetId: from.id, targetId: to.id, targetName: to.name });
 const condition = (axis: string) => `?equipmentGroup=${encodeURIComponent(JSON.stringify({ axis, id: 'X' }))}`;
 const differing = (panes: (PaneScreen | null)[]) => paneSignals(registry, canOpen, panes, '없음').map(signal => signal?.differing.map(row => row.key) ?? null);
@@ -220,7 +220,7 @@ describe('pane action plans', () => {
   } satisfies Record<string, PaneSource>;
   const actionFor = (kind: PaneAction['kind'], board = fixture()): PaneAction => {
     const [from, to] = board.sheets;
-    const slot = { sheetId: from.id, slotId: from.panes[0].id, number: 1 };
+    const slot = slotAt(from, 0);
     switch (kind) {
       case 'apply': return { ...slot, kind };
       case 'copy': return { kind, sheetId: from.id, targetId: to.id, targetName: 'B' };
