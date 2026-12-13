@@ -11,6 +11,7 @@ interface StateWriteBoundary {
   tableSource: string;
   tableExport: string;
   writerFile: string;
+  includeInserts?: boolean;
   writers: Record<string, readonly string[]>;
   writeExceptions: readonly string[];
 }
@@ -34,6 +35,126 @@ const boundaries: readonly StateWriteBoundary[] = [
     },
     // The throwaway preview scale seed builds historical Finding-to-Task conversions.
     writeExceptions: ['seed/scale-fixtures.ts'],
+  },
+  {
+    schema: 'voc',
+    table: 'vocs',
+    tableSource: 'db/schema/voc.ts',
+    tableExport: 'vocs',
+    writerFile: 'modules/voc/repo.ts',
+    includeInserts: true,
+    writers: {
+      insertVoc: ['modules/voc/commands/create.ts'],
+      updateVocDescriptionFields: ['modules/voc/commands/edit-description.ts'],
+      updateVocReporterStatus: ['modules/voc/conversation-service.ts'],
+      updateVocTriage: ['modules/voc/commands/update-triage.ts'],
+    },
+    // The dev seed inserts and refreshes fixture VOCs outside product commands.
+    writeExceptions: ['seed/voc-fixtures.ts'],
+  },
+  {
+    schema: 'voc',
+    table: 'voc_recommendation_decisions',
+    tableSource: 'db/schema/voc.ts',
+    tableExport: 'vocRecommendationDecisions',
+    writerFile: 'modules/voc/recommendations/repo.ts',
+    includeInserts: true,
+    writers: {
+      insertRecommendationDismissal: ['modules/voc/recommendations/service.ts'],
+      upsertRecommendationConfirmation: ['modules/voc/recommendations/service.ts'],
+    },
+    writeExceptions: [],
+  },
+  {
+    schema: 'voc',
+    table: 'public_update_review_candidates',
+    tableSource: 'db/schema/voc.ts',
+    tableExport: 'publicUpdateReviewCandidates',
+    writerFile: 'modules/voc/public-update-review-candidates/repo.ts',
+    includeInserts: true,
+    writers: {
+      insertPublicUpdateReviewCandidate: ['modules/voc/public-update-review-candidates/service.ts'],
+      actionPublicUpdateReviewCandidate: ['modules/voc/public-update-review-candidates/review-service.ts'],
+      dismissPublicUpdateReviewCandidate: ['modules/voc/public-update-review-candidates/review-service.ts'],
+    },
+    writeExceptions: [],
+  },
+  {
+    schema: 'voc',
+    table: 'voc_attachments',
+    tableSource: 'db/schema/voc.ts',
+    tableExport: 'vocAttachments',
+    writerFile: 'modules/attachments/repo.ts',
+    includeInserts: true,
+    writers: {
+      insertAttachment: ['modules/attachments/service.ts'],
+      linkAttachments: [
+        'modules/attachments/index.ts',
+        'modules/log-knowledge/repositories/item-attachments.ts',
+        'modules/log-lifecycle/project-material-actions.ts',
+        'modules/log-lifecycle/repositories/validation-issue-attachments.ts',
+        'modules/log-lifecycle/round-actions.ts',
+        'modules/voc/commands/create.ts',
+        'modules/voc/commands/edit-description.ts',
+        'modules/voc/conversation-service.ts',
+      ],
+      eraseLinkedAttachment: ['modules/attachments/delete-parent-file.ts'],
+      claimUnlinkedAttachment: [
+        'modules/attachments/index.ts',
+        'modules/core/jobs/purge-unlinked-attachments.ts',
+      ],
+      deleteClaimedUnlinkedAttachment: [
+        'modules/attachments/index.ts',
+        'modules/core/jobs/purge-unlinked-attachments.ts',
+      ],
+      markAttachmentBytesErased: [
+        'modules/attachments/index.ts',
+        'modules/core/jobs/purge-unlinked-attachments.ts',
+      ],
+    },
+    writeExceptions: [],
+  },
+  {
+    schema: 'voc',
+    table: 'voc_cluster_suggestions',
+    tableSource: 'db/schema/voc.ts',
+    tableExport: 'vocClusterSuggestions',
+    writerFile: 'modules/voc/cluster-suggestions/repo.ts',
+    includeInserts: true,
+    writers: {
+      discardSuggestion: ['modules/voc/cluster-suggestions/service.ts'],
+      confirmSuggestion: ['modules/voc/cluster-suggestions/service.ts'],
+      restoreSuggestion: ['modules/voc/cluster-suggestions/service.ts'],
+      upsertPendingSuggestion: ['modules/voc/jobs/cluster-suggestions.ts'],
+    },
+    writeExceptions: [],
+  },
+  {
+    schema: 'voc',
+    table: 'voc_similarity_preview_requests',
+    tableSource: 'db/schema/voc.ts',
+    tableExport: 'vocSimilarityPreviewRequests',
+    writerFile: 'modules/voc/similarity-preview/repo.ts',
+    includeInserts: true,
+    writers: {
+      reserve: ['modules/voc/similarity-preview/service.ts'],
+      complete: ['modules/voc/similarity-preview/service.ts'],
+      cleanupPreview: ['modules/voc/similarity-preview/cleanup.ts'],
+    },
+    writeExceptions: [],
+  },
+  {
+    schema: 'voc',
+    table: 'no_follow_up_decisions',
+    tableSource: 'db/schema/voc.ts',
+    tableExport: 'vocNoFollowUpDecisions',
+    writerFile: 'modules/voc/no-follow-up-repository.ts',
+    includeInserts: true,
+    writers: {
+      recordVocNoFollowUp: ['modules/voc/commands/no-follow-up.ts'],
+      withdrawVocNoFollowUp: ['modules/voc/commands/no-follow-up.ts'],
+    },
+    writeExceptions: [],
   },
 ];
 
@@ -82,10 +203,12 @@ function sqlStringArgument(checker: ts.TypeChecker, arg: ts.Expression): ts.Expr
   return undefined;
 }
 
-function sqlWrites(checker: ts.TypeChecker, schema: string, table: string, tableSymbol: ts.Symbol) {
+function sqlWrites(checker: ts.TypeChecker, boundary: StateWriteBoundary, tableSymbol: ts.Symbol) {
+  const { schema, table, includeInserts } = boundary;
   const qualifiedName = `(?:"${schema}"|${schema})\\s*\\.\\s*(?:"${table}"|${table})`;
+  const writeVerbs = includeInserts ? 'UPDATE|DELETE\\s+FROM|INSERT\\s+INTO' : 'UPDATE|DELETE\\s+FROM';
   const write = new RegExp(
-    `\\b(?:UPDATE|DELETE\\s+FROM)\\s+${qualifiedName}(?![\\w$"])`,
+    `\\b(?:${writeVerbs})\\s+${qualifiedName}(?![\\w$"])`,
     'i',
   );
 
@@ -186,14 +309,15 @@ function verifyBoundary(program: ts.Program, root: string, boundary: StateWriteB
     importers.set(name, new Set());
   }
 
-  const rawWrites = sqlWrites(checker, boundary.schema, boundary.table, tableSymbol);
+  const rawWrites = sqlWrites(checker, boundary, tableSymbol);
   const imports = importedWriters(checker, writers);
   for (const source of program.getSourceFiles()) {
     const file = path.relative(root, source.fileName).split(path.sep).join('/');
     function visit(node: ts.Node, owner?: string): void {
       const method = ts.isCallExpression(node) ? memberName(node.expression) : undefined;
       const arg = ts.isCallExpression(node) ? node.arguments[0] : undefined;
-      const drizzleWrite = (method === 'update' || method === 'delete') && arg &&
+      const drizzleWrite = (method === 'update' || method === 'delete' ||
+        (boundary.includeInserts && method === 'insert')) && arg &&
         tableArgumentSymbol(checker, arg) === tableSymbol;
       if (drizzleWrite || rawWrites(node, method, arg)) {
         if (file === boundary.writerFile && owner) writtenBy.add(owner);
@@ -263,6 +387,7 @@ describe('state write boundary SQL scan', () => {
     writers: {},
     writeExceptions: [],
   };
+  const boundaryWithInserts = { ...boundary, includeInserts: true };
 
   it.each([
     ['UPDATE with a direct table import', 'sql`UPDATE ${findings} SET status = ${status}`', true],
@@ -280,7 +405,15 @@ describe('state write boundary SQL scan', () => {
     ['a query const', "const statement = 'DELETE FROM finding.findings'; pool.query(statement)", true],
     ['an execute const', 'const statement = `DELETE FROM finding.findings WHERE id = ${id}`; db.execute(statement)', true],
     ['a Drizzle raw string', "db.execute(sql.raw('DELETE FROM finding.findings'))", true],
-  ] as const)('scans %s', (_label, code, writes) => {
+    ['INSERT with a table import', 'sql`INSERT INTO ${findings} DEFAULT VALUES`', true, boundaryWithInserts],
+    ['INSERT after a SQL line comment', 'sql`-- Seed a row\nINSERT INTO finding.findings DEFAULT VALUES`', true, boundaryWithInserts],
+    ['an INSERT query const', `const statement = 'INSERT INTO "finding"."findings" DEFAULT VALUES'; pool.query(statement)`, true, boundaryWithInserts],
+    ['an INSERT execute template', 'db.execute(`INSERT INTO finding.findings VALUES (${id})`)', true, boundaryWithInserts],
+    ['an INSERT raw string', "db.execute(sql.raw('INSERT INTO finding.findings DEFAULT VALUES'))", true, boundaryWithInserts],
+    ['a diagnostic INSERT string', "logger.error('INSERT INTO finding.findings failed')", false, boundaryWithInserts],
+    ['an INSERT in a SQL line comment', 'sql`-- INSERT INTO finding.findings DEFAULT VALUES\nSELECT 1`', false, boundaryWithInserts],
+    ['an INSERT for a boundary that only pins updates and deletes', 'sql`INSERT INTO finding.findings DEFAULT VALUES`', false],
+  ] as const)('scans %s', (_label, code, writes, scanBoundary: StateWriteBoundary = boundary) => {
     const sources = new Map([
       [path.join(SRC, boundary.tableSource), 'export const findings = {}; export const other = {};'],
       [path.join(SRC, 'consumer.ts'), `
@@ -299,7 +432,7 @@ describe('state write boundary SQL scan', () => {
     };
     const program = ts.createProgram([...sources.keys()], compilerOptions, host);
 
-    expect(verifyBoundary(program, SRC, boundary)).toEqual(
+    expect(verifyBoundary(program, SRC, scanBoundary)).toEqual(
       writes ? [expect.stringContaining('route the finding.findings write')] : [],
     );
   });

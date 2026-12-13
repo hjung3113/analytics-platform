@@ -8,6 +8,7 @@ import {
   recordResponsibilityDefaultFailure,
 } from '../managed-systems/index.js';
 import type { CheckService } from '../permissions/check-service.js';
+import { hasConflictingOwners, isEligibleOwnerActorType, judgeOwnerTeam } from './domain/owner.js';
 
 type Category = ResponsibilityDefaultFailure['category'];
 type Input = {
@@ -24,10 +25,10 @@ export async function validateOwner(
   teamId: string | null,
   { lock = true }: { lock?: boolean } = {},
 ): Promise<Category | null> {
-  if (actorId && teamId) return 'invalid_pair';
+  if (hasConflictingOwners(actorId || null, teamId || null)) return 'invalid_pair';
   if (teamId) {
     const team = await findResponsibilityTeam(tx, workspaceId, teamId);
-    return !team ? 'foreign_workspace' : team.archived_at ? 'archived_team' : null;
+    return judgeOwnerTeam(team);
   }
   if (!actorId) return null;
   // Commands lock the Actor row to serialise owner assignment against concurrent Actor
@@ -36,7 +37,7 @@ export async function validateOwner(
     ? await lockWorkspaceActor(tx, { workspaceId, actorId })
     : await findWorkspaceActor(tx, { workspaceId, actorId });
   if (!candidate) return 'foreign_workspace';
-  if (candidate.actor_type !== 'internal_member') return 'ineligible_actor';
+  if (!isEligibleOwnerActorType(candidate.actor_type)) return 'ineligible_actor';
   const candidateActor = {
     actor_id: candidate.id,
     workspace_id: workspaceId,
