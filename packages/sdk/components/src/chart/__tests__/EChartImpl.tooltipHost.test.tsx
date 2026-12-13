@@ -123,6 +123,33 @@ it('arms a rectangle from onReady after the initial cursor and event setup', asy
   }), chart);
 });
 
+it('delivers the initial declared brushCursor globalcursortaken event once before onReady (C4)', async () => {
+  const option = {
+    ...barOption({}),
+    brush: { xAxisIndex: 0 },
+  };
+  const order: string[] = [];
+  const taken = vi.fn(() => { order.push('globalcursortaken'); });
+  const onReady = vi.fn((_chart: ECharts) => { order.push('onReady'); });
+  render(
+    <I18nProvider>
+      <EChart
+        ariaLabel="Initial Brush Event"
+        option={option}
+        onReady={onReady}
+        onEvents={{ globalcursortaken: taken }}
+        brushCursor={{ brushType: 'rect' }}
+      />
+    </I18nProvider>,
+  );
+  await waitFor(() => expect(onReady).toHaveBeenCalledOnce());
+  const chart = onReady.mock.calls[0]![0];
+  expect(taken).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+    type: 'globalcursortaken', key: 'brush', brushOption: { brushType: 'rect' },
+  }), chart);
+  expect(order).toEqual(['globalcursortaken', 'onReady']);
+});
+
 /** Mounts the chart, hovers its bar and returns the shown tooltip once its text is drawn somewhere in the document. */
 const mountAndHover = async (tooltip: TooltipOption) => {
   render(<EChartImpl ariaLabel="Chart" option={barOption(tooltip)} />);

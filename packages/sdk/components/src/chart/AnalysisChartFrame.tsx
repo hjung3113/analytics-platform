@@ -955,14 +955,15 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
   }, [plotEmpty, measuresRowLabels, instanceReady, themeRevision, chartWidth, builtOption, live]);
   const option = useHeldDrawing(builtOption, declaredPanel !== null, `${lang}:${fontGeneration}`);
   const brushAxis = horizontal ? 'lineY' : 'lineX';
-  useEffect(() => {
-    const instance = chart.current;
-    if (!yFit || !instance || instance.isDisposed?.()) { setAxisBreak(undefined); return; }
+  const syncAxisBreak = useCallback((instance: ECharts) => {
+    if (!yFit) return;
     // ECharts exposes the laid-out axis scale through its runtime model (not in its public TS surface).
-    const model = (instance as unknown as { getModel?: () => { getComponent: (name: string, index?: number) => { axis?: { scale?: { getExtent: () => number[] } } } | undefined } }).getModel?.();
-    const [min = 0, max = 0] = model?.getComponent('yAxis', 0)?.axis?.scale?.getExtent() ?? [];
+    const model = (instance as unknown as { getModel?: () => { getComponent: (name: string, index: number) => { get: (key: string) => unknown; axis?: { scale?: { getExtent: () => number[] } } } | undefined } }).getModel?.();
+    const axis = model?.getComponent('yAxis', 0);
+    const [min = 0, max = 0] = axis?.get('scale') ? axis.axis?.scale?.getExtent() ?? [] : [];
     setAxisBreak(min > 0 ? 'bottom' : max < 0 ? 'top' : undefined);
-  }, [option, yFit]);
+  }, [yFit]);
+  useEffect(() => { if (!yFit || plotEmpty) setAxisBreak(undefined); }, [yFit, plotEmpty]);
 
   const eventPoint = useCallback((params: PointEvent): ChartPoint | null => {
     if (!params.seriesId) return null;
@@ -996,6 +997,8 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
   }, [brushMode, priorResult, eventPoint, zoomOnly, setOutput, choosePoint, horizontal, onActiveCategoryChange]);
 
   const onEvents = useMemo(() => ({
+    // A hidden panel's option can change before ECharts draws it. Read the axis after the engine update.
+    ...(yFit ? { updated: (_: unknown, instance: ECharts) => syncAxisBreak(instance) } : {}),
     brushEnd: (params: { areas?: { coordRange?: [number, number] }[] }, instance: ECharts) => {
       const brushed = params.areas?.[0]?.coordRange;
       instance.dispatchAction({ type: 'brush', areas: [] });
@@ -1051,7 +1054,7 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
         }
       }
     },
-  }), [xType, realCategories, brushMode, zoomOnly, canDrill, activatePoint, hasPointActions, actionsFor, eventPoint, openPointMenu, measureMenuPlot, pointChart, timeBounds, global.from, global.to, compare, canCompare, closeEditor, rangeActions, writeRange, setSelectedPointKey, pointClick, ctrlPress, outputSuspended, priorResult]);
+  }), [yFit, syncAxisBreak, xType, realCategories, brushMode, zoomOnly, canDrill, activatePoint, hasPointActions, actionsFor, eventPoint, openPointMenu, measureMenuPlot, pointChart, timeBounds, global.from, global.to, compare, canCompare, closeEditor, rangeActions, writeRange, setSelectedPointKey, pointClick, ctrlPress, outputSuspended, priorResult]);
 
   const selectionCounts = selection ? displayed.map(s => {
     const inRange = s.points.filter(([x, y]) => y !== null && (xType === 'time' ? x >= selection.from && x < selection.to : categories.indexOf(x) >= categories.indexOf(selection.from) && categories.indexOf(x) <= categories.indexOf(selection.to)));
@@ -1329,7 +1332,7 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
     if (nextAnalysisTarget === undefined) return row;
     return nextAnalysisTarget ? createPortal(row, nextAnalysisTarget) : confirmPeriod;
   };
-  const rangeForm = draft && <div role="group" aria-label={m('chartRangeByStartEnd')} className="mb-2 flex flex-wrap items-center gap-2">
+  const rangeForm = rangeEditorOpen && draft && <div role="group" aria-label={m('chartRangeByStartEnd')} className="mb-2 flex flex-wrap items-center gap-2">
     <span className="text-text-secondary">{m('chartStart')}</span>
     <Select value={draft.from} onValueChange={chooseStart}>
       <SelectTrigger ref={rangeStart} aria-label={m('chartRangeStart')} className="h-8 w-44 border-border-control">
@@ -1490,7 +1493,7 @@ function FrameBody<P, T>({ host, editor, ...p }: AnalysisChartFrameProps<P, T> &
         }
       }}><EChartInternal option={option} height={height} onEvents={onEvents}
         onInit={c => { live.current.axisTooltip = trackAxisTooltip(c); }}
-        onReady={c => { chart.current = c; setDirectChart(c); setChartWidth(c.getWidth()); setInstanceReady(v => v + 1); }} onResize={setChartWidth}
+        onReady={c => { chart.current = c; setDirectChart(c); setChartWidth(c.getWidth()); setInstanceReady(v => v + 1); syncAxisBreak(c); }} onMeasureWidth={setChartWidth} onResize={setChartWidth}
       markContinuity={p.markContinuity}
       brushCursor={zoomOnly && p.markContinuity ? undefined : brushMode ? { brushType: brushAxis, brushMode: 'single' } : { brushType: false }}
       ariaLabel={`${typeof p.title === 'string' ? p.title : p.chartId}: ${visible.map(s => s.name).join(', ')}`} />
