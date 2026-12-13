@@ -115,6 +115,48 @@ describe('page header yield order (#303)', () => {
     expect(within(button).getByText('잠정')).toBeVisible();
   });
 
+  it.each(['grid', 'grid inside display: contents'] as const)('keeps a folded Trust label settled at a fixed header width with %s (#4036)', async layout => {
+    const width = 650;
+    const widths = headerWidths();
+    widths.set(width);
+    window.history.replaceState(null, '', '/?v=1&scopeId=MEM');
+    const grid = <div style={{ display: 'grid', width: 'max-content', gridTemplateColumns: '1fr 1fr', justifyItems: 'start' }}>
+      <DataTrustIndicator trust={{ ...trust, provisional: false }}
+        assessments={[{ kind: 'coverage', state: 'confirmed', statusSource: 'svc', observedAt: '2026-10-02T09:00:00+09:00' }]} />
+      <span>mart</span>
+    </div>;
+    const summary = layout === 'grid' ? grid : <div style={{ display: 'contents' }}>{grid}</div>;
+    const view = render(<I18nProvider><PlatformProvider adapter={adapter()} registry={registry}>
+      <PlatformPage title="아주 긴 생산성 개요 제목" description="폭을 먼저 양보하는 설명"
+        dataTrustSummary={summary} primaryAction={<button type="button">주 동작</button>}><p>page body</p></PlatformPage>
+    </PlatformProvider></I18nProvider>);
+    await screen.findByText('page body');
+    const header = view.container.querySelector('header')!;
+    const rightGroup = header.lastElementChild!;
+    const gridElement = screen.getByText('mart').parentElement!;
+    const button = screen.getByRole('button', { name: '데이터 신뢰 · 일부 데이터 빠짐' });
+    const warningLabel = () => within(button).queryByText('일부 데이터 빠짐');
+    const buttonWidth = () => warningLabel() ? 110 : 28;
+    const sourceWidth = 36;
+    const otherRightWidth = 223;
+    const leftAndBandWidth = 228;
+    button.getBoundingClientRect = () => new DOMRect(0, 0, buttonWidth(), 32);
+    gridElement.getBoundingClientRect = () => new DOMRect(0, 0, 2 * Math.max(buttonWidth(), sourceWidth), 32);
+    if (layout !== 'grid') gridElement.parentElement!.getBoundingClientRect = () => new DOMRect();
+    rightGroup.getBoundingClientRect = () => new DOMRect(0, 0, gridElement.getBoundingClientRect().width + otherRightWidth, 32);
+    Object.defineProperties(header, {
+      clientWidth: { value: width },
+      scrollWidth: { get: () => Math.max(width, leftAndBandWidth + rightGroup.getBoundingClientRect().width) },
+    });
+
+    expect(warningLabel()).toBeVisible();
+    widths.set(width);
+    expect(warningLabel()).toBeNull();
+    widths.set(width);
+    expect(warningLabel()).toBeNull();
+    expect(button).toBeVisible();
+  });
+
   it('hides the breadcrumb when only its separators fit (#4036)', async () => {
     const widths = headerWidths();
     window.history.replaceState(null, '', '/?v=1&scopeId=MEM');
@@ -134,6 +176,14 @@ describe('page header yield order (#303)', () => {
     labelWidth = 2;
     widths.set(1200);
     expect(breadcrumb).not.toBeVisible();
+
+    labelWidth = 48;
+    widths.set(1280);
+    expect(breadcrumb).toBeVisible();
+    const chevrons = breadcrumb.querySelectorAll('svg');
+    expect(chevrons.length).toBeGreaterThan(0);
+    for (const label of labels) expect(label).toBeVisible();
+    for (const chevron of chevrons) expect(chevron).toBeVisible();
   });
 
   it.each([false, true])('keeps description focus when collapsed changes from %s without opening its tooltip', async collapsed => {

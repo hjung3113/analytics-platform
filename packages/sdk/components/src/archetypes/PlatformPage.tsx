@@ -543,9 +543,14 @@ function measureStageChrome(band: HTMLElement, trust: HTMLElement | null) {
   const left = band.firstElementChild!;
   const right = band.lastElementChild!;
   // The left minimum includes the resolved title floor, lead reserve and breadcrumb gap.
-  // Subtract Trust from the right group's intrinsic width so its folds cannot move their own thresholds.
   const leftMinimum = parseFloat(getComputedStyle(left).minWidth) || 0;
-  return leftMinimum + right.getBoundingClientRect().width - (trust?.getBoundingClientRect().width ?? 0);
+  // The Trust slot can shrink around the button. Include each box up to the right group,
+  // since display: contents ancestors have no width of their own.
+  let trustSlotWidth = 0;
+  for (let box = right.contains(trust) ? trust : null; box && box !== right; box = box.parentElement) {
+    trustSlotWidth = Math.max(trustSlotWidth, box.getBoundingClientRect().width);
+  }
+  return leftMinimum + right.getBoundingClientRect().width - trustSlotWidth;
 }
 
 function fitBreadcrumb(crumbs: HTMLElement) {
