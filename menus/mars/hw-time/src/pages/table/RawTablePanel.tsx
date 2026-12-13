@@ -194,6 +194,7 @@ export default function RawTablePanel({ linked = false, equipment, highlightedRo
         title={m('tablePageHwTimeTable')} ariaLabel={m('tablePageHwTimeOperationTimeTable')}
         subtitle={level === 2 ? undefined : (m('tablePageUseTheArrowBesideAValueTo'))}
         resultSummaryText={period === undefined ? undefined : <>{beforePeriod}<span className="whitespace-nowrap">{period}</span>{afterPeriod}</>}
+        resultSummaryTextRepeatsPageContext
         columns={columns} getRowId={row => row.id} filterKey={JSON.stringify(queryDrill)} preferenceKey={`hw-time-table:columns:v1:L${level + 1}`}
         activeRowId={focus} highlightedRowIds={highlightedRowIds} pageSize={25} urlState={urlState}
         loadPage={(query, signal) => pages.fetch({ ...queryDrill, ...query, sorting: serverSorting(query.sorting) }, signal)}

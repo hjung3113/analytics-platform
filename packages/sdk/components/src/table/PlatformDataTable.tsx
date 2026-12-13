@@ -4,6 +4,7 @@ import { getCoreRowModel, useReactTable, type ColumnDef, type ColumnPinningState
 import type { VirtualRowsHandle } from './VirtualRows';
 import { CellSelection, TableBody, type CellTabStops } from './TableBody';
 import { TablePager, useTablePager } from './TablePager';
+import { TableResultSummary } from './TableResultSummary';
 import { Loader2 } from 'lucide-react';
 import { useI18n, useMessages, usePlatform } from '@ap/kernel';
 import { COMPONENTS_MESSAGES } from '../messages';
@@ -226,6 +227,8 @@ type TableBaseProps<T> = {
   pageSize?: number;
   /** Short, localized inline content after the SDK-owned count for the displayed offset result. */
   resultSummaryText?: ReactNode;
+  /** Hide wrapping result text when it repeats the same value already shown in the applied page Context. */
+  resultSummaryTextRepeatsPageContext?: boolean;
   /** Optional keyset/externally paged surface: summary and previous/next controls are owned by the caller.
    * `loadPage` returns the current chunk; no result-wide total is claimed. Default keeps offset pagination. */
   externalPagination?: { summary: ReactNode; controls: ReactNode };
@@ -637,11 +640,8 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
     <Loader2 className="size-3 animate-spin" aria-hidden />{t('refreshing')}
   </span></>;
   const resultCount = hasResultSummaryText ? (
-    <span className={cn('flex min-w-0 max-w-full flex-wrap items-baseline gap-y-1 tabular', !mergeToolbar && 'ml-auto')} aria-live={groupedOutcome ? 'off' : 'polite'}>
-      <span className="inline-flex items-baseline gap-1 whitespace-nowrap">{resultSummary}{' '}<span aria-hidden="true" className="whitespace-pre">{'· '}</span></span>
-      <span className="min-w-0 whitespace-normal wrap-anywhere break-keep">{resultSummaryText}</span>
-      {refreshStatus}
-    </span>
+    <TableResultSummary count={resultSummary} caption={resultSummaryText} refresh={refreshStatus}
+      live={groupedOutcome ? 'off' : 'polite'} separate={!mergeToolbar} repeatsPageContext={p.resultSummaryTextRepeatsPageContext === true} />
   ) : (
     <span className={cn('min-w-0 tabular wrap-anywhere', !mergeToolbar && 'ml-auto')} aria-live={groupedOutcome ? 'off' : 'polite'}>{resultSummary}{refreshStatus}</span>
   );

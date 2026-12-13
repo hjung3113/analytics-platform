@@ -223,6 +223,7 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
   const [descriptionTooltipOpen, setDescriptionTooltipOpen] = useState(false);
   const yieldRef = useRef(openHeaderYield);
   const measureRef = useRef<() => void>(() => {});
+  const restoreBreadcrumbFit = useRef<() => void>(() => {});
   const measuredYield = useRef(openHeaderYield.yielded);
   const [headerYield, setHeaderYield] = useState<HeaderYield>(openHeaderYield.yielded);
   const shareArrival = arrivalNotice?.kind === 'share';
@@ -241,10 +242,11 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
       if (!band || width <= 0) return;
       // Resize/font events may arrive before React commits the previous measurement.
       if (measuredYield.current !== yieldRef.current.yielded) return;
-      // Before reading overflow: a short title must not hold the unused part of its floor.
-      if (heading.current) fitTitleFloor(heading.current);
+      restoreBreadcrumbFit.current();
+      // Use the original allocation for stage thresholds and breadcrumb visibility.
+      const title = heading.current;
+      const titleTextWidth = title ? fitTitleFloor(title) : 0;
       const crumbs = breadcrumb.current;
-      if (crumbs?.getClientRects().length) fitBreadcrumb(crumbs);
       const prev = yieldRef.current;
       // A truncated title lead can fit its wrapper and the band because `truncate` clips the label inside it.
       const lead = titleLeadElement.current;
@@ -261,6 +263,9 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
       const stageWidth = prev.yielded.stages || (prev.yielded.description && overflow > 0)
         ? width - measureStageChrome(band, trust)
         : width;
+      if (title && crumbs?.getClientRects().length) {
+        restoreBreadcrumbFit.current = fitBreadcrumb(crumbs, title, titleTextWidth);
+      }
       const next = nextHeaderYield(width, prev, overflow, leadKey && { key: leadKey, overflows: leadOverflows }, trustMeasurement, stageWidth);
       const descriptionChanged = next.yielded.description !== prev.yielded.description;
       if (!descriptionChanged && next.yielded.stages === prev.yielded.stages) {
@@ -460,7 +465,7 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
             icon 1.5rem + gaps 0.5rem). The automatic minimum would be the nowrap text's min-content (min-w-0 does not lower
             that contribution), so an un-yielded header overflowed; a fixed 7rem let the shrink-0 controls spill
             into the right group (#398 AA2-1). */}
-        <div style={{ '--header-left-min': leftGroupMinWidth } as CSSProperties} className="flex min-w-[var(--header-left-min)] flex-1 items-center gap-2">
+        <div style={{ '--header-left-min': leftGroupMinWidth } as CSSProperties} className="relative flex min-w-[var(--header-left-min)] flex-1 items-center gap-2">
           {titleLead !== null && <div ref={titleLeadElement} data-title-lead className="flex min-w-15.5 shrink items-center empty:hidden">{titleLead}</div>}
           {(currentSpace || parent || crumbs.length > 0) && <nav ref={breadcrumb} aria-label={t('breadcrumb')} className="flex min-w-0 items-center gap-1 overflow-hidden text-xs text-text-muted">
             {currentSpace && <><span data-breadcrumb-label data-breadcrumb-system className="min-w-0 truncate" title={tx(currentSpace.label)}>{tx(currentSpace.label)}</span><ChevronRight className="size-3 shrink-0" aria-hidden /></>}
@@ -553,19 +558,58 @@ function measureStageChrome(band: HTMLElement, trust: HTMLElement | null) {
   return leftMinimum + right.getBoundingClientRect().width - trustSlotWidth;
 }
 
-function fitBreadcrumb(crumbs: HTMLElement) {
-  let readable = false;
-  for (const label of crumbs.querySelectorAll<HTMLElement>('[data-breadcrumb-label]')) {
+function fitBreadcrumb(crumbs: HTMLElement, title: HTMLHeadingElement, titleTextWidth: number) {
+  const labels = Array.from(crumbs.querySelectorAll<HTMLElement>('[data-breadcrumb-label]'), label => {
     // A clipped label needs room for a glyph and its ellipsis, including full-width glyphs.
-    const width = label.clientWidth;
-    const fits = width > 0 && (width >= label.scrollWidth || width >= 2 * parseFloat(getComputedStyle(label).fontSize));
-    const visibility = fits ? '' : 'hidden';
-    label.style.visibility = visibility;
+    const client = label.clientWidth;
+    const fits = client > 0 && (client >= label.scrollWidth || client >= 2 * parseFloat(getComputedStyle(label).fontSize));
     const separator = label.nextElementSibling;
-    if (separator instanceof SVGElement) separator.style.visibility = visibility;
-    readable ||= fits;
+    // A custom crumb owns a wrapper containing its label and chevron.
+    const boxes = label.parentElement !== crumbs ? [label.parentElement!] :
+      [label, ...(separator instanceof SVGElement ? [separator] : [])];
+    return { label, boxes, fits, width: label.getBoundingClientRect().width };
+  });
+  const readable = labels.some(({ fits }) => fits) && crumbs.scrollWidth <= crumbs.clientWidth;
+  if (readable && labels.every(({ fits }) => fits)) return () => {};
+
+  const originalWidth = crumbs.getBoundingClientRect().width;
+  const originalTitleWidth = title.getBoundingClientRect().width;
+  let releasedWidth: number;
+  if (readable) {
+    // Keep the visible crumbs at their original widths, including any ellipsis.
+    for (const { label, boxes, fits, width } of labels) {
+      if (fits) label.style.inlineSize = `${width}px`;
+      else for (const box of boxes) box.style.display = 'none';
+    }
+    crumbs.style.flex = 'none';
+    releasedWidth = originalWidth - crumbs.getBoundingClientRect().width;
+  } else {
+    // Keep the hidden navigation measurable while taking it and its flex gap out of the row.
+    const gap = parseFloat(getComputedStyle(title.parentElement!).columnGap) || 0;
+    crumbs.style.visibility = 'hidden';
+    crumbs.style.position = 'absolute';
+    crumbs.style.insetInlineStart = '0';
+    crumbs.style.inlineSize = `${originalWidth}px`;
+    releasedWidth = originalWidth + gap;
   }
-  crumbs.style.visibility = readable && crumbs.scrollWidth <= crumbs.clientWidth ? '' : 'hidden';
+  if (releasedWidth > 0 && titleTextWidth > originalTitleWidth) {
+    const width = Math.min(titleTextWidth, originalTitleWidth + releasedWidth);
+    title.style.flex = `0 0 ${width}px`;
+    title.style.maxWidth = `${width}px`;
+  }
+  return () => {
+    title.style.flex = '';
+    title.style.maxWidth = '';
+    crumbs.style.flex = '';
+    crumbs.style.visibility = '';
+    crumbs.style.position = '';
+    crumbs.style.insetInlineStart = '';
+    crumbs.style.inlineSize = '';
+    for (const { label, boxes } of labels) {
+      label.style.inlineSize = '';
+      for (const box of boxes) box.style.display = '';
+    }
+  };
 }
 
 /** Lowers the title floor to the title's own text width when that is shorter (#4036), for the h1 and the group holding it. */
@@ -579,6 +623,7 @@ function fitTitleFloor(heading: HTMLHeadingElement) {
   heading.style.minWidth = unused ? `${floor - unused}px` : '';
   const group = heading.parentElement;
   if (group) group.style.minWidth = unused ? `calc(var(--header-left-min) - ${unused}px)` : '';
+  return text;
 }
 
 /** The screen standing in for a page whose Scope is not usable: one branch per `scope.status` (everything but `valid`; `forbidden` is the default branch and carries the request entry, place (c)). */

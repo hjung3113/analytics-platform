@@ -186,6 +186,51 @@ describe('page header yield order (#303)', () => {
     for (const chevron of chevrons) expect(chevron).toBeVisible();
   });
 
+  it.each([
+    { readable: false, pathWidth: 25, titleWidth: 145 },
+    { readable: true, pathWidth: 77, titleWidth: 153 },
+  ])('returns unused breadcrumb width to the title with a readable crumb = $readable (#4036)', async ({ readable, pathWidth, titleWidth }) => {
+    const widths = headerWidths();
+    const createRange = document.createRange.bind(document);
+    vi.spyOn(document, 'createRange').mockImplementation(() => Object.assign(createRange(), {
+      getBoundingClientRect: () => new DOMRect(0, 0, 170, 24),
+    }));
+    window.history.replaceState(null, '', '/?v=1&scopeId=MEM');
+    const view = render(page(vi.fn()));
+    await screen.findByText('page body');
+    const breadcrumb = view.container.querySelector<HTMLElement>('header nav')!;
+    const title = screen.getByRole('heading', { level: 1 });
+    const titleFloor = 112;
+    title.parentElement!.style.columnGap = '8px';
+    title.getBoundingClientRect = () => new DOMRect(0, 0, titleFloor, 24);
+    const labels = [...breadcrumb.querySelectorAll<HTMLElement>('[data-breadcrumb-label]')];
+    const retained = readable ? labels.at(-1) : undefined;
+    const compactPathWidth = 36;
+    const pathRect = () => new DOMRect(0, 0, labels.some(label => label.style.display === 'none') ? compactPathWidth : pathWidth, 12);
+    breadcrumb.getClientRects = () => [pathRect()] as unknown as DOMRectList;
+    breadcrumb.getBoundingClientRect = pathRect;
+    Object.defineProperties(breadcrumb, { clientWidth: { value: pathWidth }, scrollWidth: { value: pathWidth } });
+    for (const label of labels) {
+      const width = label === retained ? 24 : 2;
+      label.style.fontSize = '12px';
+      label.getBoundingClientRect = () => new DOMRect(0, 0, width, 12);
+      Object.defineProperties(label, { clientWidth: { value: width }, scrollWidth: { value: 48 } });
+    }
+
+    widths.set(900);
+    if (retained) {
+      expect(retained).toBeVisible();
+      expect(retained).toHaveStyle({ inlineSize: '24px' });
+      expect(labels[0]).not.toBeVisible();
+    } else {
+      expect(breadcrumb).not.toBeVisible();
+      expect(breadcrumb).toHaveStyle({ position: 'absolute' });
+    }
+    expect(title).toHaveStyle({ maxWidth: `${titleWidth}px` });
+    widths.set(900);
+    expect(title).toHaveStyle({ maxWidth: `${titleWidth}px` });
+  });
+
   it.each([false, true])('keeps description focus when collapsed changes from %s without opening its tooltip', async collapsed => {
     const user = userEvent.setup();
     const widths = headerWidths();
