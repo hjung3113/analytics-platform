@@ -84,7 +84,12 @@ export function heatmapValues(data: HwTimeMatrix, checks: Checks, motion: string
     const value = motion ? picked?.value ?? null : checkedSum(cell, checked);
     const statuses = checked.map(id => cell.motions[id]).filter((item): item is HtmJudgement => !!item);
     const worst = statuses.find(item => item.status === 'over') ?? statuses.find(item => item.status === 'under') ?? cell.module;
-    const judgement = motion ? picked : worst;
+    // The Module judgement also covers unchecked Motions. Only use it when at least one checked
+    // Motion was measured; a partial selection still uses the existing Module judgement.
+    let judgement = picked && (picked.status === 'unjudgeable' || picked.value !== null) ? picked : undefined;
+    if (!motion) {
+      judgement = statuses.some(item => item.value !== null) ? worst : statuses.find(item => item.status === 'unjudgeable');
+    }
     return { x: moduleId, y: equipmentId, value, category: judgement?.status ?? 'unjudgeable', status: verdictEmphasis(judgement, verdict, lang) };
   });
 }

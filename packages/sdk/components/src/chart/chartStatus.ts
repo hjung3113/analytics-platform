@@ -6,7 +6,7 @@ import { CHART_MARKS, chartMarkFontSize } from './chartMarks';
 import { measureChartText, type ChartTextFont } from './chartTextMeasure';
 import { helperSeriesId } from './helperSeriesId';
 import { itemAt } from '../itemAt';
-import { HEATMAP_CELL_INSET, heatmapSymbolSize } from './analysisChartGeometry';
+import { heatmapCellGap, heatmapCellRadius, heatmapSymbolSize, roundedHeatmapPath } from './analysisChartGeometry';
 
 /** Consumer-given judgement. The chart never derives a status from a value or a scale. */
 export type ChartStatus = {
@@ -31,7 +31,7 @@ export const statusGlyph = (status: ChartStatus) => usableMarker(status.marker) 
 const STATUS_TOKENS = { danger: 'chart-status-critical', warning: 'chart-status-warn', neutral: 'chart-no-data-pattern' } as const satisfies Record<ChartStatus['tone'], ThemeColorToken>;
 export const statusColorToken = (status: ChartStatus) => STATUS_TOKENS[status.tone];
 export const statusColor = (status: ChartStatus) => token(statusColorToken(status));
-const contrast = (a: string, b: string) => {
+export const chartColorContrast = (a: string, b: string) => {
   const luminance = (rgb: string) => {
     const channels = rgb.match(/[\d.]+/g)?.slice(0, 3).map(Number);
     if (!channels || channels.length !== 3) return null;
@@ -48,12 +48,12 @@ function statusNeutrals(): NeutralColors {
 }
 
 function mostContrastingNeutral({ surface, foreground }: NeutralColors, fill: string) {
-  return contrast(foreground, fill) >= contrast(surface, fill) ? foreground : surface;
+  return chartColorContrast(foreground, fill) >= chartColorContrast(surface, fill) ? foreground : surface;
 }
 
 /** Neutral has no severity hue: use the pattern token when it meets 3:1, otherwise an existing neutral foreground that does. */
 export function statusBorderColor(status: ChartStatus, fill: string, color = statusColor(status), neutrals = statusNeutrals) {
-  if (status.tone !== 'neutral' || contrast(color, fill) >= 3) return color;
+  if (status.tone !== 'neutral' || chartColorContrast(color, fill) >= 3) return color;
   return mostContrastingNeutral(neutrals(), fill);
 }
 /** Match scatter's effective fill without changing the value series or its default opacity. */
@@ -65,9 +65,9 @@ export function statusFill(fill: string, opacity: number) {
 }
 /** Neutral stroke that separates a low-contrast `stroke` from `fill` (>= 3:1 on both sides when possible). */
 function contrastingBacking(stroke: string, fill: string, neutrals = statusNeutrals): string | undefined {
-  if (contrast(stroke, fill) >= 3) return undefined;
+  if (chartColorContrast(stroke, fill) >= 3) return undefined;
   const { surface, foreground } = neutrals();
-  const score = (color: string) => Math.min(contrast(stroke, color), contrast(fill, color));
+  const score = (color: string) => Math.min(chartColorContrast(stroke, color), chartColorContrast(fill, color));
   return score(surface) >= score(foreground) ? surface : foreground;
 }
 /** Keep severity hue; a second, neutral stroke separates a low-contrast outline from its fill. */
@@ -114,26 +114,37 @@ function heatmapRectRing<T extends HeatmapRingItem>(
         y: cy - cellHeight / 2 + inset,
         width: Math.max(0, cellWidth - 2 * inset),
         height: Math.max(0, cellHeight - 2 * inset),
+        r: Math.max(0, heatmapCellRadius(cellWidth, cellHeight) - inset),
       };
-      return { type: 'rect', ignore: !cellDrawn || lineWidth <= 0, shape, style: { fill: 'none', stroke, lineWidth }, blur: { style: { opacity: 1 } } };
+      return { type: 'rect', ignore: !cellDrawn || lineWidth <= 0, shape, style: { fill: 'none', stroke, lineWidth, lineDash: item.value[2] === null ? 'dashed' : undefined }, blur: { style: { opacity: 1 } } };
     },
   };
+}
+
+// Pixel borders share the same inset geometry and paint before the selection series.
+export function heatmapMissingOutlines(values: readonly (number | null)[][], symbolSize: number[], takenSeriesIds: Set<string>, stroke: string) {
+  if (!values.length) return [];
+  return [heatmapRectRing(helperSeriesId('__missingOutline', takenSeriesIds), 3, values.map(value => ({ value, stroke })), symbolSize, shortSide => {
+    const lineWidth = Math.min(CHART_MARKS.heatmapUnknownWidth, shortSide / 2);
+    return { lineWidth, inset: lineWidth / 2 };
+  })];
 }
 
 type HeatmapStatusCell = { value: (number | null)[]; status: ChartStatus; fill: string; opacity?: number };
 type HeatmapStatusPaint = { stroke: string; backing: string | undefined };
 
-function defaultHeatmapStatusPaint(status: ChartStatus, fill: string): HeatmapStatusPaint {
-  const stroke = statusBorderColor(status, fill);
-  return { stroke, backing: contrastingBacking(stroke, fill) };
+function heatmapStatusPaint(status: ChartStatus, fill: string, color = statusColor(status), neutrals = statusNeutrals): HeatmapStatusPaint {
+  const stroke = statusBorderColor(status, fill, color, neutrals);
+  if (chartColorContrast(stroke, fill) >= 3) return { stroke, backing: undefined };
+  const { surface, foreground } = neutrals();
+  const backing = chartColorContrast(stroke, surface) >= 3 ? surface : mostContrastingNeutral({ surface, foreground }, stroke);
+  return { stroke, backing };
 }
 
-export function heatmapOutlineColors(selection: string, read: (token: ThemeColorToken) => string, foreground: string) {
+export function heatmapOutlineColors(read: (token: ThemeColorToken) => string, foreground: string) {
   const neutrals = () => ({ surface: read('surface-card'), foreground });
   const statusByTone = new Map<ChartStatus['tone'], Map<string, HeatmapStatusPaint>>();
-  const selectionByFill = new Map<string, { backing: string | undefined }>();
   return {
-    gutter: () => mostContrastingNeutral(neutrals(), selection),
     status(status: ChartStatus, fill: string) {
       let byFill = statusByTone.get(status.tone);
       if (!byFill) {
@@ -142,17 +153,8 @@ export function heatmapOutlineColors(selection: string, read: (token: ThemeColor
       }
       let paint = byFill.get(fill);
       if (!paint) {
-        const stroke = statusBorderColor(status, fill, read(statusColorToken(status)), neutrals);
-        paint = { stroke, backing: contrastingBacking(stroke, fill, neutrals) };
+        paint = heatmapStatusPaint(status, fill, read(statusColorToken(status)), neutrals);
         byFill.set(fill, paint);
-      }
-      return paint;
-    },
-    selection(fill: string) {
-      let paint = selectionByFill.get(fill);
-      if (!paint) {
-        paint = { backing: contrastingBacking(selection, fill, neutrals) };
-        selectionByFill.set(fill, paint);
       }
       return paint;
     },
@@ -167,7 +169,7 @@ export function heatmapStatusOutlines(
   cells: readonly HeatmapStatusCell[],
   symbolSize: number[],
   takenSeriesIds: Set<string>,
-  getPaint = defaultHeatmapStatusPaint,
+  getPaint = heatmapStatusPaint,
 ) {
   if (!cells.length) return [];
   const [width = 0, height = 0] = symbolSize;
@@ -194,61 +196,19 @@ export function heatmapStatusOutlines(
   ];
 }
 
-type HeatmapStatusSelection = {
-  hasBacking: boolean;
-  measureLabel: () => { width: number; height: number };
-};
-type HeatmapSelectionItem = { x: number; y: number; backing: string | undefined; status?: HeatmapStatusSelection; dashed: boolean };
+type HeatmapSelectionItem = { x: number; y: number; dashed: boolean };
 type HeatmapRect = { x: number; y: number; width: number; height: number };
 type RenderSelection = Exclude<CustomSeriesOption['renderItem'], string | undefined>;
-type SelectionRingPaint = { fill: 'none'; stroke: string; lineWidth: number; lineDash?: 'dashed' };
-const MIN_SELECTION_BACKING = 0.5;
-const MAX_SELECTION_BACKING = 2;
-const SELECTION_RING_WIDTH = CHART_MARKS.selectionRingWidth;
-const STATUS_SELECTION_WIDTH = 2;
-const STATUS_SELECTION_HALO = 1;
-const STATUS_SELECTION_LABEL_GAP = 1;
-// Two sides may together cover at most half of the short side.
-const MIN_SELECTION_RING_SIDE = 4 * (SELECTION_RING_WIDTH / 2 + MIN_SELECTION_BACKING);
-const COMPACT_SELECTION_WIDTH = 2;
-const COMPACT_SELECTION_HALO = 1;
+const COMPACT_SELECTION_WIDTH = CHART_MARKS.heatmapCompactSelectionWidth;
+const COMPACT_SELECTION_HALO = CHART_MARKS.heatmapCompactSelectionHalo;
 const COMPACT_SELECTION_DEPTH = COMPACT_SELECTION_WIDTH / 2 + COMPACT_SELECTION_HALO;
-const MIN_COMPACT_SELECTION_SIDE = 8;
+const MIN_COMPACT_SELECTION_SIDE = CHART_MARKS.heatmapCompactSelectionMinSide;
 const SELECTION_SIDES = [
   { dx: -1, dy: 0, axis: 'x', sign: -1 },
   { dx: 1, dy: 0, axis: 'x', sign: 1 },
   { dx: 0, dy: 1, axis: 'y', sign: -1 },
   { dx: 0, dy: -1, axis: 'y', sign: 1 },
 ] as const;
-
-function selectionRings(rects: HeatmapRect[], style: SelectionRingPaint) {
-  if (rects.length === 1) return { type: 'rect' as const, shape: itemAt(rects, 0), style };
-  // Marks in the same row with the same paint share one path and one canvas draw.
-  const pathData = rects.map(({ x, y, width, height }) => `M${x} ${y}h${width}v${height}h${-width}Z`).join('');
-  return { type: 'path' as const, shape: { pathData }, style };
-}
-
-function statusSelectionRing(cell: HeatmapRect, status: HeatmapStatusSelection, stroke: string, backing: string) {
-  const shortSide = Math.min(cell.width, cell.height);
-  const severity = statusRing(shortSide);
-  const statusDepth = severity.border + (status.hasBacking ? severity.backing : 0);
-  const backingWidth = STATUS_SELECTION_WIDTH + 2 * STATUS_SELECTION_HALO;
-  const depth = statusDepth + backingWidth;
-  if (depth > shortSide / 4) return;
-  const { width, height } = status.measureLabel();
-  const clearance = 2 * (depth + STATUS_SELECTION_LABEL_GAP);
-  if (cell.width < width + clearance || cell.height < height + clearance) return;
-
-  const inset = statusDepth + backingWidth / 2;
-  const shape = { x: cell.x + inset, y: cell.y + inset, width: cell.width - 2 * inset, height: cell.height - 2 * inset };
-  return {
-    type: 'group' as const,
-    children: [
-      { type: 'rect' as const, shape, style: { fill: 'none', stroke: backing, lineWidth: backingWidth } },
-      { type: 'rect' as const, shape, style: { fill: 'none', stroke, lineWidth: STATUS_SELECTION_WIDTH } },
-    ],
-  };
-}
 
 type HeatmapCoordinate = Pick<HeatmapSelectionItem, 'x' | 'y'>;
 type CellAt = (coordinate: HeatmapCoordinate) => HeatmapRect;
@@ -260,6 +220,7 @@ function compactSelectionOutline(
   isSelected: IsSelected,
   protectedCells: readonly HeatmapCoordinate[],
   plot: HeatmapRect,
+  gap: readonly [number, number],
   stroke: string,
   surface: string,
 ): ReturnType<RenderSelection> {
@@ -268,7 +229,10 @@ function compactSelectionOutline(
   const offset = (side: number) => Math.max(COMPACT_SELECTION_DEPTH, (MIN_COMPACT_SELECTION_SIDE - side) / 2);
   for (const item of items) {
     const cell = cellAt(item);
-    const paths = item.dashed ? dashed : solid;
+    // An isolated missing selection can use a dash. A shared perimeter stays continuous
+    // across missing cells; the inset dash on the cell still identifies the missing reading.
+    const isolated = item.dashed && SELECTION_SIDES.every(({ dx, dy }) => !isSelected(item.x + dx, item.y + dy));
+    const paths = isolated ? dashed : solid;
     for (const { dx, dy, axis, sign } of SELECTION_SIDES) {
       if (isSelected(item.x + dx, item.y + dy)) continue;
       const vertical = axis === 'x';
@@ -282,10 +246,11 @@ function compactSelectionOutline(
         const tangentY = item.y - (vertical ? direction : 0);
         let reach = acrossHalf + offset(acrossHalf * 2);
         if (isSelected(tangentX, tangentY)) {
-          reach = acrossHalf + HEATMAP_CELL_INSET;
+          const halfGap = itemAt(gap, vertical ? 1 : 0) / 2;
+          reach = acrossHalf + halfGap;
           if (isSelected(tangentX + dx, tangentY + dy)) {
             // Meet the perpendicular edge at an inside corner.
-            reach += HEATMAP_CELL_INSET - offset(acrossHalf * 2);
+            reach += halfGap - offset(acrossHalf * 2);
           }
         }
         return center + direction * reach;
@@ -336,22 +301,20 @@ export function heatmapSelectionOutlines(
   symbolSize: number[],
   takenSeriesIds: Set<string>,
   stroke: string,
-  getGutterBacking: () => string,
   getSurface: () => string,
 ): CustomSeriesOption[] {
   if (!items.length) return [];
   const [width = 0, height = 0] = symbolSize;
-  const unmeasured = width === 0 && height === 0;
-  const gutterBacking = getGutterBacking();
   const surface = getSurface();
-  const rows = new Map<number, { selected: Set<number>; ordinary: HeatmapSelectionItem[] }>();
+  const rows = new Map<number, Map<number, HeatmapSelectionItem>>();
   for (const item of items) {
     let row = rows.get(item.y);
-    if (!row) rows.set(item.y, row = { selected: new Set(), ordinary: [] });
-    row.selected.add(item.x);
-    if (!item.status) row.ordinary.push(item);
+    if (!row) rows.set(item.y, row = new Map());
+    row.set(item.x, item);
   }
-  const isSelected: IsSelected = (x, y) => rows.get(y)?.selected.has(x) ?? false;
+  const isSelected: IsSelected = (x, y) => rows.get(y)?.has(x) ?? false;
+  const lineWidth = CHART_MARKS.selectionRingWidth;
+  const offset = CHART_MARKS.heatmapSelectionOffset + lineWidth / 2;
   const renderItem: RenderSelection = (params, api) => {
     if (params.coordSys.type !== 'cartesian2d') return;
     // ECharts supplies the laid-out Cartesian rectangle, though its declared type only includes `type`.
@@ -359,53 +322,32 @@ export function heatmapSelectionOutlines(
     if (plot.width <= 0 || plot.height <= 0) return;
     const index = Number(api.value(2));
     const item = itemAt(items, index);
-    const live = unmeasured ? api.size?.([1, 1]) : undefined;
-    const [w, h] = Array.isArray(live) ? heatmapSymbolSize(live[0] ?? 0, live[1] ?? 0, 1, 1) : [width, height];
-    const shortSide = Math.min(w, h);
-    if (shortSide <= 0) return;
-    const compact = shortSide < MIN_SELECTION_RING_SIDE;
-    const ordinary = rows.get(item.y)!.ordinary;
-    // The first ordinary cell in the row draws its siblings. Status and compact edges use their own geometry.
-    if (!compact && !item.status && ordinary[0] !== item) return;
+    const pitch = api.size?.([1, 1]);
+    const live = Array.isArray(pitch) ? pitch : undefined;
+    const [w, h] = live ? heatmapSymbolSize(live[0] ?? 0, live[1] ?? 0, 1, 1) : [width, height];
+    if (w <= 0 || h <= 0) return;
+    const gap: [number, number] = [heatmapCellGap(live?.[0] ?? w + CHART_MARKS.heatmapGap), heatmapCellGap(live?.[1] ?? h + CHART_MARKS.heatmapGap)];
     const cellAt: CellAt = ({ x, y }) => {
       const [cx = 0, cy = 0] = api.coord([x, y]);
       return { x: cx - w / 2, y: cy - h / 2, width: w, height: h };
     };
-    if (compact || item.status) {
-      if (compact && index !== 0) return;
-      if (!compact && item.status) {
-        const inner = statusSelectionRing(cellAt(item), item.status, stroke, gutterBacking);
-        if (inner) return inner;
-      }
-      if (compact) return compactSelectionOutline(items, cellAt, isSelected, items, plot, stroke, surface);
-      // A status fallback has its own box. Protect any other selected fills within reach of its halo.
-      const neighbours: HeatmapCoordinate[] = [];
-      for (let dy = -1; dy <= 1; dy++) {
-        for (let dx = -1; dx <= 1; dx++) {
-          const x = item.x + dx;
-          const y = item.y + dy;
-          if (isSelected(x, y)) neighbours.push({ x, y });
-        }
-      }
-      return compactSelectionOutline([item], cellAt, () => false, neighbours, plot, stroke, surface);
+    const compact = Math.min(w, h) < MIN_COMPACT_SELECTION_SIDE || Math.min(...gap) <= 2 * (CHART_MARKS.heatmapSelectionOffset + lineWidth);
+    if (compact) {
+      if (index !== 0) return;
+      return compactSelectionOutline(items, cellAt, isSelected, items, plot, gap, stroke, surface);
     }
-    const backingWidth = Math.min(MAX_SELECTION_BACKING, shortSide / 4 - SELECTION_RING_WIDTH / 2);
-    const inset = (SELECTION_RING_WIDTH + backingWidth) / 2;
-    const solid: HeatmapRect[] = [];
-    const dashed: HeatmapRect[] = [];
-    const backings = new Map<string, HeatmapRect[]>();
-    for (const entry of ordinary) {
-      const cell = cellAt(entry);
-      (entry.dashed ? dashed : solid).push(cell);
-      if (!entry.backing) continue;
-      let group = backings.get(entry.backing);
-      if (!group) backings.set(entry.backing, group = []);
-      group.push({ x: cell.x + inset, y: cell.y + inset, width: w - 2 * inset, height: h - 2 * inset });
-    }
-    const children = Array.from(backings, ([color, rects]) => selectionRings(rects, { fill: 'none', stroke: color, lineWidth: backingWidth }));
-    if (solid.length) children.push(selectionRings(solid, { fill: 'none', stroke, lineWidth: SELECTION_RING_WIDTH }));
-    if (dashed.length) children.push(selectionRings(dashed, { fill: 'none', stroke, lineWidth: SELECTION_RING_WIDTH, lineDash: 'dashed' }));
-    return children.length === 1 ? children[0] : { type: 'group', children };
+    const row = rows.get(item.y)!;
+    if (row.values().next().value !== item) return;
+    const radius = heatmapCellRadius(w, h) + offset;
+    const rectFor = (entry: HeatmapSelectionItem) => {
+      const rect = cellAt(entry);
+      return { x: rect.x - offset, y: rect.y - offset, width: w + 2 * offset, height: h + 2 * offset };
+    };
+    const style = { fill: 'none', stroke, lineWidth };
+    // Batch disjoint outlines by row. Each subpath is a rounded ring around one cell.
+    if (row.size === 1) return { type: 'rect', shape: { ...rectFor(item), r: radius }, style };
+    const pathData = Array.from(row.values(), entry => roundedHeatmapPath(rectFor(entry), radius)).join('');
+    return { type: 'path', shape: { pathData }, style };
   };
   return [{
     id: helperSeriesId('__selectionOutline', takenSeriesIds), type: 'custom', z: 5, silent: true, animation: false, clip: false,
@@ -464,6 +406,7 @@ export function heatmapStatusLabelSize(
   if (status) {
     width = Math.max(width, measureChartText(statusGlyph(status), font) + 2 * (STATUS_MARKER_PADDING_X + STATUS_MARKER_BORDER));
     height += lineHeight + 2 * STATUS_MARKER_BORDER;
+    if (lines.length) height += CHART_MARKS.heatmapStatusLabelGap;
   }
   return { width, height };
 }
