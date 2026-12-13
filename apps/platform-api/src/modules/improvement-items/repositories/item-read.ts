@@ -18,6 +18,7 @@ import type { FilterCondition } from '../../../lib/list-params/catalog-filters.j
 import type { Page } from '../../../lib/list-params/types.js';
 import { escapeLikePattern } from '../../../lib/sql-like.js';
 import type { DetailKey, EventQuery, ItemListQuery } from '../domain/item-params.js';
+import type { ClosedWire } from '../wire-shape.js';
 
 export interface ItemTargetRow {
   kind: ImprovementTargetKind;
@@ -74,7 +75,7 @@ type Joined = Awaited<ReturnType<typeof itemSelect>>[number];
 // The origin CHECKs pair the menu ID with a non-null JSON object.
 function toRow(row: Joined, targets: ItemTargetRow[]): ItemRow {
   const x = row.item;
-  return {
+  const data = {
     id: x.id,
     itemNo: x.itemNo,
     problem: x.problem,
@@ -95,6 +96,7 @@ function toRow(row: Joined, targets: ItemTargetRow[]): ItemRow {
     updatedBy: x.updatedBy,
     updatedAt: iso(x.updatedAt),
   };
+  return data satisfies ClosedWire<ItemRow, typeof data>;
 }
 
 async function targetsOf(tx: Tx, workspaceId: string, itemIds: string[]): Promise<Map<string, ItemTargetRow[]>> {
@@ -107,7 +109,8 @@ async function targetsOf(tx: Tx, workspaceId: string, itemIds: string[]): Promis
     .orderBy(asc(t.kind), asc(t.externalKey));
   for (const r of rows) {
     const list = byItem.get(r.itemId) ?? [];
-    list.push({ kind: r.kind, externalKey: r.externalKey, displayName: r.displayNameSnapshot });
+    const target = { kind: r.kind, externalKey: r.externalKey, displayName: r.displayNameSnapshot };
+    list.push(target satisfies ClosedWire<ItemTargetRow, typeof target>);
     byItem.set(r.itemId, list);
   }
   return byItem;
@@ -223,15 +226,18 @@ export async function listItemEvents(tx: Tx, workspaceId: string, q: EventQuery)
   const [totalRow] = await tx.select({ n: count() }).from(e).where(where);
   return {
     total: Number(totalRow?.n ?? 0),
-    rows: rows.map(({ event, actorName }) => ({
-      id: event.id,
-      seq: Number(event.seq),
-      eventType: event.eventType,
-      actor: { id: event.actorId, displayName: actorName ?? '' },
-      occurredAt: iso(event.occurredAt),
-      // The item_event CHECK requires a JSON object.
-      changes: event.changes as Record<string, unknown>,
-      reason: event.reason,
-    })),
+    rows: rows.map(({ event, actorName }) => {
+      const data = {
+        id: event.id,
+        seq: Number(event.seq),
+        eventType: event.eventType,
+        actor: { id: event.actorId, displayName: actorName ?? '' },
+        occurredAt: iso(event.occurredAt),
+        // The item_event CHECK requires a JSON object.
+        changes: event.changes as Record<string, unknown>,
+        reason: event.reason,
+      };
+      return data satisfies ClosedWire<ItemEventRow, typeof data>;
+    }),
   };
 }

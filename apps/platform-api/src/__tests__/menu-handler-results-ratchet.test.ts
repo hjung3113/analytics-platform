@@ -1,119 +1,119 @@
-import { globSync, readFileSync } from 'node:fs';
-import path from 'node:path';
-import ts from 'typescript';
-import { expect, it } from 'vitest';
+import { expect, it, vi } from 'vitest';
 
-const src = path.resolve(__dirname, '..');
-const held = {
-  'modules/log-knowledge/': 'Its owning lane is editing log knowledge.',
-  'modules/log-lifecycle/': 'Its owning lane is editing log lifecycle.',
-  'modules/surveys/': 'Its owning lane is editing surveys.',
-};
+import { builtInMenuContributions } from '../menu-contributions.js';
+import { logKnowledgeContribution } from '../modules/log-knowledge/index.js';
+import { logLifecycleContribution } from '../modules/log-lifecycle/index.js';
+import { createMenuDispatchRegistry } from '../modules/menu-dispatch/registry.js';
+import { hasTypedHandler } from '../modules/menu-dispatch/types.js';
+import { defined } from '../test-support/defined.js';
 
-// Remove the corresponding count when a legacy handler is typed or removed.
-const legacyCounts: Record<string, number> = {
-  'modules/eqv/actions.ts': 3,
-  'modules/eqv/endpoints.ts': 8,
-  'modules/eqv/onboarding-actions.ts': 4,
-  'modules/eqv/onboarding-endpoints.ts': 12,
-  'modules/eqv/window-actions.ts': 4,
-  'modules/log-datasets/baseline-actions.ts': 3,
-  'modules/log-datasets/baseline-endpoints.ts': 2,
-  'modules/log-datasets/comparison-endpoints.ts': 2,
-  'modules/log-datasets/dataset-actions.ts': 6,
-  'modules/log-datasets/dataset-endpoints.ts': 3,
-  'modules/log-datasets/review-label-actions.ts': 1,
-  'modules/log-datasets/suite-actions.ts': 3,
-  'modules/log-datasets/suite-endpoints.ts': 3,
-  'modules/log-explorer/handoff-endpoints.ts': 5,
-  'modules/log-explorer/investigation-actions.ts': 5,
-  'modules/log-explorer/investigation-endpoints.ts': 3,
-  'modules/log-explorer/investigation-handoff.ts': 1,
-  'modules/log-explorer/read-endpoints.ts': 6,
-  'modules/log-explorer/usage-endpoint.ts': 1,
-  'modules/log-rules/catalog-endpoints.ts': 6,
-  'modules/log-rules/coverage-endpoints.ts': 5,
-  'modules/menu-dispatch/declared-endpoints.ts': 1,
-  'modules/menu-query/home-notices.ts': 1,
-};
+vi.mock('../modules/log-knowledge/index.js', { spy: true });
+vi.mock('../modules/log-lifecycle/index.js', { spy: true });
 
-function isTypedResult(type: ts.TypeNode): boolean {
-  if (ts.isUnionTypeNode(type)) return type.types.every(isTypedResult);
-  if (!ts.isTypeReferenceNode(type) || !ts.isIdentifier(type.typeName)) return false;
-  if (type.typeName.text !== 'EndpointResult' && type.typeName.text !== 'ActionHandlerResult') return false;
-  const data = type.typeArguments?.[0];
-  return data !== undefined && data.kind !== ts.SyntaxKind.UnknownKeyword && data.kind !== ts.SyntaxKind.AnyKeyword;
-}
+// Remove an ID when its handler is typed or retired.
+const legacy = {
+  endpoint: [
+    'eqv.aliasRules',
+    'eqv.baselineInventory',
+    'eqv.bindings',
+    'eqv.bundledTemplates',
+    'eqv.equipment-options',
+    'eqv.equipmentScopes',
+    'eqv.fleet',
+    'eqv.layoutDraft',
+    'eqv.layoutRevision',
+    'eqv.layoutRevisions',
+    'eqv.layouts',
+    'eqv.mappingVersion',
+    'eqv.mappingVersions',
+    'eqv.observedInventory',
+    'eqv.sampleWindows',
+    'eqv.template',
+    'eqv.templates',
+    'eqv.typeDictionary',
+    'home.notices',
+    'logDataset.baselineDetail',
+    'logDataset.baselines',
+    'logDataset.comparison',
+    'logDataset.datasetDetail',
+    'logDataset.datasets',
+    'logDataset.rerunDiff',
+    'logDataset.suiteDetail',
+    'logDataset.suiteRuns',
+    'logDataset.suites',
+    'logExplorer.evidenceLinks',
+    'logExplorer.handoffCheck',
+    'logExplorer.handoffDrafts',
+    'logExplorer.handoffModels',
+    'logExplorer.handoffSoftware',
+    'logExplorer.investigationDetail',
+    'logExplorer.investigations',
+    'logExplorer.parsed',
+    'logExplorer.periods',
+    'logExplorer.records',
+    'logExplorer.usage',
+    'logExplorer.window',
+    'logRules.catalogStatus',
+    'logRules.coverage',
+    'logRules.coverageSummary',
+    'logRules.modelOptions',
+    'logRules.ruleDetail',
+    'logRules.ruleSetDetail',
+    'logRules.ruleSets',
+    'logRules.rules',
+    'logRules.softwareOptions',
+  ],
+  action: [
+    'eqv.importSampleWindow',
+    'eqv.promoteTemplate',
+    'eqv.publishMapping',
+    'eqv.publishRevision',
+    'eqv.registerEquipment',
+    'eqv.replaceSampleWindow',
+    'eqv.retireSampleWindow',
+    'eqv.saveAliasRules',
+    'eqv.saveDraft',
+    'eqv.saveTypeDictionary',
+    'logDataset.baselineApprove',
+    'logDataset.baselineDraftCreate',
+    'logDataset.baselineUpdateDraft',
+    'logDataset.candidateCreate',
+    'logDataset.candidateDecide',
+    'logDataset.datasetArchive',
+    'logDataset.datasetCreate',
+    'logDataset.datasetUpdate',
+    'logDataset.reviewLabelAdd',
+    'logDataset.revisionCreate',
+    'logDataset.suiteCreate',
+    'logDataset.suiteRun',
+    'logDataset.suiteUpdate',
+    'logExplorer.evidenceAdd',
+    'logExplorer.evidenceHandoff',
+    'logExplorer.evidenceRemove',
+    'logExplorer.investigationArchive',
+    'logExplorer.investigationCreate',
+    'logExplorer.investigationUpdate',
+  ],
+} satisfies Record<'endpoint' | 'action', readonly string[]>;
 
-function hasTypedResult(type: ts.TypeNode | undefined): boolean {
-  if (!type || !ts.isTypeReferenceNode(type) || !ts.isIdentifier(type.typeName) || type.typeName.text !== 'Promise') return false;
-  const result = type.typeArguments?.[0];
-  return result !== undefined && isTypedResult(result);
-}
-
-// These factories publish a distinct endpoint/action per call even though the handle is written once.
-const legacyFactories: Readonly<Record<string, string>> = {
-  'modules/eqv/endpoints.ts': 'declare',
-  'modules/eqv/onboarding-actions.ts': 'scopedSave',
-  'modules/eqv/onboarding-endpoints.ts': 'declare',
-  'modules/log-datasets/dataset-endpoints.ts': 'declareRead',
-  'modules/log-explorer/handoff-endpoints.ts': 'declare',
-  'modules/log-explorer/investigation-endpoints.ts': 'declareRead',
-  'modules/log-explorer/read-endpoints.ts': 'declare',
-  'modules/log-rules/catalog-endpoints.ts': 'declareRead',
-  'modules/log-rules/coverage-endpoints.ts': 'declareRead',
-};
-
-function propertyName(name: ts.PropertyName | undefined): string | undefined {
-  if (name && (ts.isIdentifier(name) || ts.isStringLiteral(name))) return name.text;
-  if (name && ts.isComputedPropertyName(name) && ts.isStringLiteral(name.expression)) return name.expression.text;
-  return undefined;
-}
-
-function untypedHandlers(source: ts.SourceFile, relative: string): number {
-  const localFactory = legacyFactories[relative];
-  const factories = new Set<string>(localFactory ? [localFactory] : []);
-  for (const statement of source.statements) {
-    if (!ts.isImportDeclaration(statement) || !ts.isStringLiteral(statement.moduleSpecifier)) continue;
-    const specifier = statement.moduleSpecifier.text;
-    if (!specifier.startsWith('.')) continue;
-    const target = path.posix.join(path.posix.dirname(relative), specifier.replace(/\.js$/, '.ts'));
-    const imports = statement.importClause?.namedBindings;
-    if (!legacyFactories[target] || !imports || !ts.isNamedImports(imports)) continue;
-    for (const imported of imports.elements) {
-      if ((imported.propertyName ?? imported.name).text === legacyFactories[target]) factories.add(imported.name.text);
-    }
-  }
-  let count = 0;
-  function visit(node: ts.Node) {
-    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && factories.has(node.expression.text)) count++;
-    if (ts.isObjectLiteralExpression(node) && node.properties.some((property) => propertyName(property.name) === 'spec')) {
-      for (const property of node.properties) {
-        if (propertyName(property.name) !== 'handle') continue;
-        if (ts.isMethodDeclaration(property) && hasTypedResult(property.type)) continue;
-        if (ts.isPropertyAssignment(property)) {
-          const handler = property.initializer;
-          if ((ts.isArrowFunction(handler) || ts.isFunctionExpression(handler)) && hasTypedResult(handler.type)) continue;
-        }
-        count++;
-      }
-    }
-    ts.forEachChild(node, visit);
-  }
-  visit(source);
-  return count;
-}
-
-it('new menu handlers declare a result data type and the untyped baseline shrinks with migrations', () => {
-  const observed: Record<string, number> = {};
-  const factoryNames = Object.values(legacyFactories);
-  for (const file of globSync('**/*.ts', { cwd: src, exclude: ['**/__tests__/**', '**/*.test.ts'] })) {
-    const relative = file.split(path.sep).join('/');
-    if (Object.keys(held).some((prefix) => relative.startsWith(prefix))) continue;
-    const code = readFileSync(path.join(src, file), 'utf8');
-    if (!code.includes('handle') && !factoryNames.some((name) => code.includes(name))) continue;
-    const count = untypedHandlers(ts.createSourceFile(file, code, ts.ScriptTarget.Latest), relative);
-    if (count > 0) observed[relative] = count;
-  }
-  expect(observed, 'Type new handlers with EndpointResult<T> or ActionHandlerResult<T>; remove only retired counts.').toEqual(legacyCounts);
+it('every built-in endpoint and action has a typed handler or a current exception by ID', () => {
+  const contributions = builtInMenuContributions({
+    logExplorer: { db: {}, checkService: {}, lifecycleEvidence: {} },
+  } as never);
+  const registry = createMenuDispatchRegistry(contributions);
+  // These modules are held by their owning lanes. Surveys currently has no built-in contribution.
+  const held = new Set([
+    ...vi.mocked(logKnowledgeContribution).mock.results.map(result => result.value),
+    ...vi.mocked(logLifecycleContribution).mock.results.map(result => result.value),
+  ]);
+  const heldEndpoints = new Set(contributions.filter(c => held.has(c)).flatMap(c => c.endpoints ?? []));
+  const heldActions = new Set(contributions.filter(c => held.has(c)).flatMap(c => c.actions ?? []));
+  const untypedEndpoints = registry.endpointIds.map(id => defined(registry.endpoint(id), id))
+    .filter(declaration => !heldEndpoints.has(declaration) && !hasTypedHandler(declaration));
+  const untypedActions = registry.actionIds.map(id => defined(registry.action(id), id))
+    .filter(declaration => !heldActions.has(declaration) && !hasTypedHandler(declaration));
+  expect({
+    endpoint: untypedEndpoints.map(declaration => declaration.spec.id).sort(),
+    action: untypedActions.map(declaration => declaration.spec.id).sort(),
+  }, 'Mark new handlers and remove obsolete legacy IDs.').toEqual(legacy);
 });

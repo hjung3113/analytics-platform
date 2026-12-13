@@ -4,7 +4,7 @@ Index and global rules: [03-api-contracts.md](../03-api-contracts.md). This file
 
 **Quest reads (menu queries, node c) — platform-api serves none:** a platform-api read cannot reach BRAVO, so it declares neither `improvement.quest` nor `improvement.questSearch` and answers them as HTTP 200 with outcome `error` (`Unknown endpoint`); the menu shows "unavailable". The in-house server implements both (response shapes: `docs/integration/real-server-checklist.md`; ADR-0134). **Consumer mirror (node d):** `platform/improvement-items/src/endpoints.ts` declares the five reads and six actions, registered by `apps/platform-web`; the owning direct list and hidden detail use menu-query/menu-action. Regenerate `endpoints.json` from declarations after the host build (never hand-merge). **Not implemented here (later nodes):** editable table (f, pending #540). Node f effect confirmation composes the SDK period piece in the consumer.
 
-The three item reads and six writes derive their accepted input keys and parsed values from server-side Zod schemas. The API typecheck checks the successful data from their typed handlers against the corresponding menu declarations by type-only import.
+Each of the three item reads and six writes uses one server-side input contract for its registered keys and parser. The API typecheck checks the closed reply projections and compares the server and menu wire types. The DB-free drift test finds each declaration by ID in the built-in registry and checks its allowed keys and input judgment against the menu contract. The origin context and event changes remain open JSON objects.
 
 ## Transport and permission
 

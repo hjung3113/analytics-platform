@@ -1,12 +1,19 @@
 import { hasRequestScope, type ScopeGrant } from '../menu-dispatch/index.js';
 import type { ItemRow } from './repositories/item-read.js';
+import type { ClosedWire } from './wire-shape.js';
+
+type VisibleItem = Omit<ItemRow, 'origin'> & {
+  origin: (NonNullable<ItemRow['origin']> & { restricted?: true }) | null;
+  restricted?: true;
+  effectCompareRestricted?: true;
+};
 
 const object = (value: unknown): Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
 
 /** Response-only projection. Unknown Site fails closed; arbitrary saved page keys may also contain equipment IDs. */
-export function maskItem(row: ItemRow, grants: readonly ScopeGrant[]): Omit<ItemRow, 'origin'> & { origin: (NonNullable<ItemRow['origin']> & { restricted?: true }) | null; restricted?: true; effectCompareRestricted?: true } {
+export function maskItem(row: ItemRow, grants: readonly ScopeGrant[]): VisibleItem {
   const visible = hasRequestScope(object(row.origin?.context), grants);
-  return {
+  const data = {
     ...row,
     ...(!visible ? {
       restricted: true as const,
@@ -16,6 +23,7 @@ export function maskItem(row: ItemRow, grants: readonly ScopeGrant[]): Omit<Item
     ...(row.effectCompareLink && (!visible || !visibleLink(row.effectCompareLink, grants)) ? { effectCompareRestricted: true as const } : {}),
     effectCompareLink: visible && visibleLink(row.effectCompareLink, grants) ? row.effectCompareLink : null,
   };
+  return data satisfies ClosedWire<VisibleItem, typeof data>;
 }
 
 function visibleLink(link: string | null, grants: readonly ScopeGrant[]): boolean {
