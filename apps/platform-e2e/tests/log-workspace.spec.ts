@@ -92,7 +92,9 @@ test('development work opens a review item from the old board address and return
   await expect(item).toBeVisible();
   const requestId = '14470000-0000-4000-8000-000000000301';
   const attemptId = '14470000-0000-4000-8000-000000000401';
+  const roundPath = /\/log-model-round\/14470000-0000-4000-8000-000000000101\/14470000-0000-4000-8000-000000000201$/;
   const href = new URL((await item.getAttribute('href'))!, page.url());
+  expect(href.pathname).toMatch(roundPath);
   expect(Object.fromEntries(href.searchParams)).toMatchObject({ request: requestId, attempt: attemptId, vfItem: 'VF-002' });
   const boardUrl = page.url();
   await evidence(page, testInfo, 'development-work-lists');
@@ -106,7 +108,7 @@ test('development work opens a review item from the old board address and return
 
   await selected.getByRole('link', { name: 'VF-002', exact: true }).click();
   await expect(page).toHaveURL(url =>
-    url.pathname.endsWith('/log-model-round/14470000-0000-4000-8000-000000000101/14470000-0000-4000-8000-000000000201')
+    roundPath.test(url.pathname)
     && url.searchParams.get('request') === requestId
     && url.searchParams.get('attempt') === attemptId
     && url.searchParams.get('vfItem') === 'VF-002');

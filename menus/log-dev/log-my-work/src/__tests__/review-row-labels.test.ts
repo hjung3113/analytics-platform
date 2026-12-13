@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { reviewRowLabels } from './review-row-labels';
+import { reviewRowLabels } from '../review-row-labels';
 
 const languages = ['ko', 'en'] as const;
 const waitingSince = '2026-12-01T00:07:10Z';
