@@ -300,6 +300,53 @@ describe('Item 1: one redraw per resize and no-op brush cursor skip', () => {
 });
 
 describe('Item 3: hidden tab deferral, catch-up, image export, first-mount hidden, and sameDrawing', () => {
+  it.each([
+    { before: [0, 4, 8, 12], after: [110, 112, 114, 116], hadBreak: false, hasBreak: true },
+    { before: [110, 112, 114, 116], after: [0, 4, 8, 12], hadBreak: true, hasBreak: false },
+  ])('updates the fitted Y-axis break on reveal (visible mark $hadBreak → $hasBreak)', async ({ before, after, hadBreak, hasBreak }) => {
+    const series = (values: number[]) => [{ id: 'trend', name: 'Trend', color: 'chart-blue' as const,
+      points: CATEGORIES.map((category, index): [string, number] => [category, values[index]!]) }];
+    const previousSeries = series(before);
+    const nextSeries = series(after);
+    const vertical = { yFit: true };
+    const tree = (visible: boolean, data: typeof previousSeries) => (
+      <I18nProvider>
+        <WorkspacePanelVisibleContext.Provider value={visible}>
+          <AnalysisChartFrame chartId="dock-trend" title="Trend" unit="s" xType="category" vertical={vertical} series={data} />
+        </WorkspacePanelVisibleContext.Provider>
+      </I18nProvider>
+    );
+
+    const { rerender } = render(tree(true, previousSeries));
+    await act(() => vi.dynamicImportSettled());
+    await waitFor(() => expect(state.charts).toHaveLength(1));
+    await flushFrames();
+    const chart = state.charts[0]!;
+    const breakMark = () => chart.getDom().querySelector('svg path[d="M1 8L5 0"]') !== null;
+    expect(breakMark()).toBe(hadBreak);
+    resetCounts(chart);
+
+    rerender(tree(false, previousSeries));
+    rerender(tree(false, nextSeries));
+    await flushFrames();
+    expect(redrawCount(chart)).toBe(0);
+    expect(state.counts.get(chart)?.lazySetOption).toBe(0);
+    expect(breakMark()).toBe(hadBreak);
+
+    rerender(tree(true, nextSeries));
+    await flushFrames();
+    expect(svgText(chart)).toContain(String(after[0]));
+    expect(breakMark()).toBe(hasBreak);
+
+    resetCounts(chart);
+    rerender(tree(false, nextSeries));
+    rerender(tree(true, nextSeries));
+    await flushFrames();
+    expect(redrawCount(chart)).toBe(0);
+    expect(state.counts.get(chart)?.lazySetOption).toBe(0);
+    expect(breakMark()).toBe(hasBreak);
+  });
+
   it('draws 0 times in a hidden tab across option, resize, theme and motion changes, then draws latest once on show', async () => {
     applyMotionPreference('on');
     const makeOpt = (values: number[], duration = 400) => barOption(values, {
