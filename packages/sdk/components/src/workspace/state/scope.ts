@@ -1,3 +1,4 @@
+import type { Layout } from '../../dock/engine/tree';
 import { applyCommand } from './commands';
 import { initializedWorkspace, normalizeWorkspace, restoreWorkspace } from './read';
 import { carryRowCaps, openingRowCaps, type RowCaps, type RowMove } from './rows';
@@ -30,8 +31,8 @@ export function settleOpeningRows(
   };
 }
 
-export function reconcileWorkspaceDeclaration(previous: RowProjection, ctx: Ctx): RowProjection {
-  const state = normalizeWorkspace(previous.state, ctx);
+export function reconcileWorkspaceDeclaration(previous: RowProjection, ctx: Ctx, seen?: Layout): RowProjection {
+  const state = normalizeWorkspace(previous.state, ctx, 'live', seen);
   const caps = carryRowCaps(previous.caps, previous.state.layout, state.layout, ctx.spec);
   return { state, caps };
 }
