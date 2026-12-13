@@ -65,7 +65,7 @@ void startAppHost({
     setRoundSourceView(RoundSourceView);
     setDefectsVfItemView(VfItemView);
     setMyQueueVfItemView(VfItemView);
-    setStartBoardReviewSource(startBoardReviewSource);
+    setStartBoardReviewSource({ ...startBoardReviewSource, ItemView: VfItemView });
     // The model profile's Top View: EV's read-only body joins the Hub's slot here, the menu never imports the viewer (#1656).
     setModelTopView(ModelTopView);
   },

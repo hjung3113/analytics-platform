@@ -203,6 +203,8 @@ export type VfItemDetailParts = {
   postSave?: ((detail: ReadState<VfReview>) => ReactNode) | undefined;
   /** `notice` is the host's SDK notice of the refused read, shown where the withdrawn target was. */
   onWithdraw(reason: VfBlock, notice?: ReactNode, label?: ReactNode): void;
+  /** Closes an absent item while keeping the authorized Round list available. */
+  onMissing(): void;
   /** Localized VF link text by rule result id, from the Round's loaded rule results. */
   ruleLabels: Record<string, string>;
   onOpenRule(ruleResultId: string): void;

@@ -132,6 +132,7 @@ export function VfReviewPanel({ api, ui, writes, target, itemId, roundSeq, attem
   const filtered = filter !== 'all' || exceptions.length > 0 || cursor !== undefined;
 
   const [listPending, setListPending] = useState<number | null>(null);
+  const [itemMissing, setItemMissing] = useState(false);
   const [applyShortcut, setApplyShortcut] = useState<{ trigger: HTMLElement | null; seq: number } | null>(null);
   const { observeRead, clearFollowup } = writes;
   const handleListAnswer = useCallback((overview: VfOverview | null) => {
@@ -148,8 +149,21 @@ export function VfReviewPanel({ api, ui, writes, target, itemId, roundSeq, attem
 
   const opener = useRef<HTMLElement | null>(null);
   const updateItem = useCallback((id: string) => { setBrowse(old => ({ ...old, itemId: id })); onItem(id); }, [onItem]);
+  const closeItem = useCallback(() => {
+    setItemMissing(false);
+    updateItem('');
+  }, [updateItem]);
+  const closeMissingItem = useCallback(() => {
+    setItemMissing(true);
+    updateItem('');
+  }, [updateItem]);
+  const withdrawItem = useCallback((reason: VfBlock, notice?: ReactNode, label?: ReactNode) => {
+    onWithdraw(reason, notice, label);
+    closeItem();
+  }, [onWithdraw, closeItem]);
   const openItem = (id: string, trigger: HTMLElement) => {
     opener.current = trigger;
+    setItemMissing(false);
     writes.dismiss(id);
     updateItem(id);
   };
@@ -213,10 +227,11 @@ export function VfReviewPanel({ api, ui, writes, target, itemId, roundSeq, attem
           resolveVfReport={resolveVfReport} applyShortcut={applyShortcut} onWithdraw={onWithdraw} />
       </>;
     }}</VfListRead>
+    {!linked && itemMissing ? <p role="status" className="text-sm text-text-secondary">{tx(vfText.notFound)}</p> : null}
     {/* The menu draws the item and owns its protected detail read; the Round lends its write owner and after-save receipt. */}
     {linked ? ui.vfItemDetail?.({
-      target, itemId, roundSeq, attemptNo, writes, ruleLabels, issueLabels, onOpenRule, onOpenIssue, onIssueChanged, onWithdraw,
-      returnFocusRef: opener, onClose: () => updateItem(''),
+      target, itemId, roundSeq, attemptNo, writes, ruleLabels, issueLabels, onOpenRule, onOpenIssue, onIssueChanged,
+      onWithdraw: withdrawItem, onMissing: closeMissingItem, returnFocusRef: opener, onClose: closeItem,
       postSave: detail => <VfPostSaveBanner postSave={writes.postSave} itemId={itemId} listPending={listPending}
         detailQuery={detail} roundOpen={roundOpen} followupLocked={writes.followupLocked}
         onRetryScan={writes.retryScan} onRequestApply={requestApplyFromDrawer} />,

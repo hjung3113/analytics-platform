@@ -1,3 +1,4 @@
+import { VF_DECISION_CONFLICT_CODES } from '@ap/feature-screens/operator-screens/log-lifecycle/decision-codes';
 import type { ProjectMaterials } from '@ap/feature-screens/operator-screens/log-lifecycle';
 import type { TipTapDoc } from '@ap/ui';
 import type { FilePreviewRequest, FilePreviewWindow, RoundLogFileList, RoundLogInspectRow, RowReferenceRead } from '@ap/contracts';
@@ -147,6 +148,12 @@ const vfInputs = {
 for (const [name, input] of Object.entries(vfInputs)) actions[name] = defineAction<Params, Record<string, unknown>>({
   id: `logLifecycle.${name}`, menuId: 'log-model-round', permission: name === 'itemDecide' ? ITEM_DECIDE : FOLLOWUP_REQUEST,
   requiresScope: false, inputKeys: keys(input), concurrency: 'none', invalidates: [vfReviewItems],
+  ...(name === 'itemDecide' ? {
+    invalidatesOnRefusal: {
+      outcomes: ['forbidden', 'not_found'],
+      codes: [...VF_DECISION_CONFLICT_CODES, 'round_closed'],
+    },
+  } : {}),
 });
 /**
  * #3809 d: open a 사람 등록 항목 as the discussion of one VF item, by creating one in the request's Round or linking a

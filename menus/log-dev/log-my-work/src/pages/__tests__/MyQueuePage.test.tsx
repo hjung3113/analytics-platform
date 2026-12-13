@@ -236,6 +236,82 @@ async function selectOption(ariaLabel: string, optionText: string) {
 
 describe('MyQueuePage', () => {
 
+  const itemLabelCases = [
+    { scenario: 'same item at different minutes', changes: {}, tagged: true },
+    { scenario: 'different item IDs', changes: { itemId: 'VF-004' }, tagged: false },
+    { scenario: 'different models', changes: { modelId: MODEL_2, modelCode: 'MODEL-B' }, tagged: false },
+    { scenario: 'different SW', changes: { softwareLabel: '3.2.2' }, tagged: true },
+    { scenario: 'different Round IDs', changes: { roundId: MODEL_2 }, tagged: true },
+    { scenario: 'different Round numbers', changes: { roundId: MODEL_2, roundSeq: 4 }, tagged: false },
+  ] as const;
+
+  const itemLinks = () => [...container.querySelectorAll<HTMLAnchorElement>('a[href*="vfItem="]')];
+
+  it.each(itemLabelCases.flatMap(test => (['ko', 'en'] as const).map(lang => ({ ...test, lang }))))(
+    'names queue requests for the same full item ID, model code, and Round number ($scenario, $lang)',
+    async ({ changes, tagged, lang }) => {
+      const storage = memoryStorage();
+      storage.setItem('platform:lang', lang);
+      vi.stubGlobal('localStorage', storage);
+      const first = makeRow();
+      const second = makeRow({
+        requestId: '24470000-0000-4000-8000-000000000302', waitingSince: '2026-12-01T00:17:00Z', ...changes,
+      });
+      const rows = [first, second];
+      createHarness(() => ok(makeResponse({ rows })));
+
+      await waitFor(() => expect(itemLinks()).toHaveLength(rows.length));
+      const links = itemLinks();
+      for (const [index, row] of rows.entries()) {
+        const link = links[index]!;
+        const request = lang === 'ko' ? '요청' : 'request';
+        const suffix = tagged ? ` · ${request} ${index === 0 ? '14470000' : '24470000'}` : '';
+        const label = row.itemId + suffix;
+        expect(link.textContent).toBe(label);
+        expect(link.getAttribute('aria-label')).toBe(lang === 'ko' ? `로그 검증 항목 ${label} 열기` : `Open log validation item ${label}`);
+        expect(new URL(link.href).searchParams.get('request')).toBe(row.requestId);
+        if (tagged) expect(link.classList.contains('truncate')).toBe(false);
+      }
+    },
+  );
+
+  const queueIdentityCases = [
+    { scenario: 'one request', crossRequest: false },
+    { scenario: 'RECHECK19 with two items in one request', crossRequest: true },
+  ];
+
+  it.each(queueIdentityCases.flatMap(test => (['ko', 'en'] as const).map(lang => ({ ...test, lang }))))(
+    'renders queue item identity ($scenario, $lang)',
+    async ({ crossRequest, lang }) => {
+      const storage = memoryStorage();
+      storage.setItem('platform:lang', lang);
+      vi.stubGlobal('localStorage', storage);
+      const first = makeRow({ itemId: '12345678-0000-4000-8000-000000000001' });
+      const second = { ...first, itemId: '12345678-0000-4000-8000-000000000002' };
+      const third = { ...first, requestId: '14470000-1000-4000-8000-000000000302' };
+      const rows = crossRequest ? [first, second, third] : [first, second];
+      createHarness(() => ok(makeResponse({ rows })));
+
+      await waitFor(() => expect(itemLinks()).toHaveLength(rows.length));
+      const links = itemLinks();
+      for (const [index, row] of rows.entries()) {
+        const link = links[index]!;
+        const request = lang === 'ko' ? '요청' : 'request';
+        const prefix = index === 0 ? '14470000-0' : '14470000-1';
+        const suffix = crossRequest && index !== 1 ? ` · ${request} ${prefix}` : '';
+        const label = row.itemId + suffix;
+        expect(link.textContent).toBe(label);
+        expect(link.getAttribute('aria-label')).toBe(lang === 'ko' ? `로그 검증 항목 ${label} 열기` : `Open log validation item ${label}`);
+        expect(link.querySelector('[title]')?.getAttribute('title')).toBe(row.itemId);
+        expect(link.classList.contains('truncate')).toBe(false);
+        expect(new URL(link.href).searchParams.get('request')).toBe(row.requestId);
+        expect(new URL(link.href).searchParams.get('vfItem')).toBe(row.itemId);
+      }
+      expect(new Set(links.map(link => link.textContent)).size).toBe(rows.length);
+      expect(new Set(links.map(link => link.getAttribute('aria-label'))).size).toBe(rows.length);
+    },
+  );
+
   it('names the screen after the menu label in the session language (#3690)', async () => {
     const storage = memoryStorage();
     storage.setItem('platform:lang', 'en');
