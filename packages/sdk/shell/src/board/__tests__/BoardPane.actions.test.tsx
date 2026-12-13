@@ -381,6 +381,7 @@ describe('⋯ pane menu (docs/16 §4)', () => {
     act(() => { for (const listener of listeners) listener(); });
     fireEvent.click(await item(apply));
     expect(stored().sheets[0].panes).toEqual([source, target]);
+    expect(document.body.textContent).toContain('이 칸의 조건이 확인되지 않았습니다');
     expect(initialChecks).toBeGreaterThan(0);
     expect(validateScope).toHaveBeenCalledTimes(initialChecks);
   });
@@ -412,6 +413,7 @@ describe('⋯ pane menu (docs/16 §4)', () => {
     localStorage.setItem(V2_KEY, JSON.stringify(original));
     fireEvent.click(await item('복제'));
     expect(stored().sheets[0].panes).toEqual([deniedPane, null]);
+    expect(document.body.textContent).toContain('이 칸의 조건이 확인되지 않았습니다');
   });
 
   it('lists the actions in order under the name 칸 N 동작, and 비우기 is gone from the head', async () => {
@@ -866,7 +868,7 @@ describe('actions before the source pane is verified', () => {
     return { validateScope, release: () => act(async () => { for (const answer of waiting.splice(0)) answer(); }) };
   };
   const source = pane(`?scopeId=HELD&${w1}`);
-  const reason = '이 칸의 조건이 아직 확인되지 않았습니다';
+  const reason = '이 칸의 조건이 확인되지 않았습니다';
 
   it.each([
     { name: /이 조건을 시트의 모든 칸에 적용/, second: pane(`?${w2}`), done: /적용했습니다/ },
@@ -903,7 +905,7 @@ describe('actions before the source pane is verified', () => {
     fireEvent.click(await screen.findByRole('menuitem', { name: 'B' }));
     await settle();
     expect(stored().sheets[1].panes[1]).toEqual(pane(`?${w2}`));
-    expect(document.body.textContent).toContain('조건이 확인되지 않은 칸 2은 뺐습니다');
+    expect(document.body.textContent).toContain('칸 2의 조건은 확인되지 않아 뺐습니다');
   });
 
   it('says so when a replaced screen cannot take over the conditions', async () => {
@@ -913,8 +915,11 @@ describe('actions before the source pane is verified', () => {
     await openActions(1);
     fireEvent.click(await item('바꾸기'));
     fireEvent.click(within(await screen.findByRole('dialog', { name: '칸 1에 넣을 분석 화면' })).getByRole('button', { name: '베타' }));
-    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '바꾸기' }));
+    const confirm = await screen.findByRole('alertdialog');
+    expect(confirm).toHaveAccessibleDescription(/지금 조건은 확인되지 않아 새 화면에 넘기지 않으며/);
+    fireEvent.click(within(confirm).getByRole('button', { name: '바꾸기' }));
     await settle();
+    expect(stored().sheets[0].panes[0]?.menuId).toBe('beta');
     expect(document.body.textContent).toContain('조건이 확인되지 않아 넘기지 않았습니다');
   });
 
@@ -928,5 +933,55 @@ describe('actions before the source pane is verified', () => {
     await settle();
     expect(stored().sheets[0].panes[1]?.menuId).toBeDefined();
     expect(document.body.textContent).toContain('칸 2에 화면을 넣었습니다. 조건이 확인되지 않아 넘기지 않았습니다');
+  });
+
+  it('says nothing was copied when the only copyable pane is unverified', async () => {
+    const { validateScope } = held();
+    seed(boardOf([
+      sheet('a', { layout: '1x2', panes: [source, null] }),
+      sheet('b', { name: 'B', layout: '1x2', panes: [pane(`?${w2}`), null] }),
+    ]));
+    mount(undefined, undefined, { validateScope });
+    await settle();
+    openMenu(screen.getByRole('button', { name: '시트 동작: a' }));
+    fireEvent.keyDown(await screen.findByRole('menuitem', { name: /이 시트 조건을 다른 시트에 복사/ }), { key: 'ArrowRight' });
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'B' }));
+    await settle();
+    expect(document.body.textContent).toContain("'B'에 복사하지 않았습니다. 칸 1의 조건이 확인되지 않았습니다");
+    expect(screen.queryByRole('button', { name: '실행 취소' })).toBeNull();
+  });
+
+  const changed = '그 사이에 보드가 바뀌어 실행하지 않았습니다';
+  const storeElsewhere = (edit: (board: ReturnType<typeof v2Board>) => void) => {
+    const next = v2Board(stored());
+    edit(next);
+    localStorage.setItem(V2_KEY, JSON.stringify(next));
+  };
+
+  it('says so when the target sheet of a copy was removed in the meantime', async () => {
+    localStorage.setItem(V2_KEY, JSON.stringify(v2Board(boardOf([
+      sheet('a', { panes: [pane(`?${w1}`)] }), sheet('b', { name: 'B', panes: [pane(`?${w2}`)] }),
+    ]))));
+    mount();
+    await settle();
+    openMenu(screen.getByRole('button', { name: '시트 동작: a' }));
+    fireEvent.keyDown(await screen.findByRole('menuitem', { name: /이 시트 조건을 다른 시트에 복사/ }), { key: 'ArrowRight' });
+    const targetItem = await screen.findByRole('menuitem', { name: 'B' });
+    storeElsewhere(board => { board.sheets.splice(1); });
+    fireEvent.click(targetItem);
+    await settle();
+    expect(document.body.textContent).toContain(changed);
+  });
+
+  it('says so when the empty pane for a duplicate was filled in the meantime', async () => {
+    localStorage.setItem(V2_KEY, JSON.stringify(v2Board(boardOf([sheet('a', { layout: '1x2', panes: [pane(`?${w1}`), null] })]))));
+    mount();
+    await settle();
+    await openActions(1);
+    const duplicateItem = await item('복제');
+    storeElsewhere(board => { board.sheets[0].panes[1].screen = pane(`?${w2}`); });
+    fireEvent.click(duplicateItem);
+    await settle();
+    expect(document.body.textContent).toContain(changed);
   });
 });

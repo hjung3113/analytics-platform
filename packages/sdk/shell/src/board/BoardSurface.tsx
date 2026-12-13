@@ -238,7 +238,7 @@ export function BoardSurface({ sheetId: requestedSheetId, onSheetChange, arrival
     if (made.activeId !== null) onSheetChange(made.activeId);
   };
   /** Compute edits after the store reloads, and undo only what this action wrote. */
-  const editPanes = (plan: (b: Board) => PaneEdit[] | null, message: (edits: PaneEdit[]) => string, onSheet = sheetId, refused?: string) => {
+  const editPanes = (plan: (b: Board) => PaneEdit[] | null, message: (edits: PaneEdit[]) => string, onSheet = sheetId, refused: () => string | null = () => text.boardChanged) => {
     const made: { edits: PaneEdit[] | null } = { edits: null };
     update(b => {
       const edits = plan(b);
@@ -246,18 +246,21 @@ export function BoardSurface({ sheetId: requestedSheetId, onSheetChange, arrival
       return edits?.length ? applyPaneEdits(b, onSheet, edits) : b;
     });
     const applied = made.edits;
-    if (applied === null) { if (refused !== undefined) notify(refused); return; }
+    if (applied === null) { const why = refused(); if (why !== null) notify(why); return; }
     const notice = message(applied);
     if (!applied.length) { notify(notice); return; }
     raiseUndo(notice, () => { undo(b => revertPaneEdits(b, onSheet, applied)); });
   };
   const applyToAll = (index: number) => {
     const slotId = sheet.panes[index].id;
+    let sourceUnverified = false;
     editPanes(b => {
       const live = b.sheets.find(s => s.id === sheetId);
       const at = live ? indexOfPane(live, slotId) : -1;
+      sourceUnverified = !!live && at >= 0 && readPaneSource(live, live.panes[at]) === null;
       return live && at >= 0 ? applyContextToSheet(registry, canOpen, live, at, readPaneSource) : null;
-    }, edits => edits.length ? text.applied(index + 1, paneNumbers(edits.map(e => e.index))) : text.appliedNothing, sheetId, text.paneNotReady);
+    }, edits => edits.length ? text.applied(index + 1, paneNumbers(edits.map(e => e.index))) : text.appliedNothing, sheetId,
+    () => sourceUnverified ? text.paneNotReady : text.boardChanged);
   };
   const copyContext = (targetId: string) => {
     const target = board.sheets.find(s => s.id === targetId);
@@ -286,18 +289,22 @@ export function BoardSurface({ sheetId: requestedSheetId, onSheetChange, arrival
     void changeSlot(slotId, (freshQuery, canWrite) => {
       let needsDefault = false;
       let dropped = false;
+      let superseded = false;
       editPanes(b => {
-        if (!canWrite()) return null;
+        superseded = !canWrite();
+        if (superseded) return null;
         const live = b.sheets.find(s => s.id === sheetId);
         const at = live ? indexOfPane(live, slotId) : -1;
         const slot = live?.panes[at];
         if (!live || !slot || !samePane(slot.screen, old) || !canOpen(menu.id)) return null;
         const global = readPaneSource(live, slot);
         if (global === null && freshQuery === null) { needsDefault = true; return null; }
-        dropped = global === null && canMountPaneScreen(registry, canOpen, old);
+        dropped = global === null;
         const after = replacementScreen(menu, global, freshQuery ?? '');
         return [{ index: at, paneId: slotId, before: old, after, fresh: true }];
-      }, () => dropped ? `${text.replaced(index + 1)}. ${text.conditionsNotCarried}` : text.replaced(index + 1));
+      }, () => dropped ? `${text.replaced(index + 1)}. ${text.conditionsNotCarried}` : text.replaced(index + 1), sheetId,
+      // A newer choice for the same pane takes over quietly, and the default-conditions retry has not finished yet.
+      () => needsDefault || superseded ? null : text.boardChanged);
       return needsDefault;
     });
   };
@@ -326,7 +333,7 @@ export function BoardSurface({ sheetId: requestedSheetId, onSheetChange, arrival
       return applyPaneEdits(next, sheetId, [made.edit]);
     });
     const edit = made.edit;
-    if (!edit) { if (made.refused) notify(text.paneNotReady); return; }
+    if (!edit) { notify(made.refused ? text.paneNotReady : text.boardChanged); return; }
     const slotId = edit.paneId;
     raiseUndo(text.duplicated(index + 1, edit.index + 1), () => {
       undo(b => {
@@ -388,12 +395,14 @@ export function BoardSurface({ sheetId: requestedSheetId, onSheetChange, arrival
     void changeSlot(slotId, (freshQuery, canWrite) => {
       let needsDefault = false;
       let dropped = false;
+      let moved = false;
       update(b => {
         dropped = false;
+        moved = false;
         if (!canWrite()) return b;
         const destination = { menuId: menu.id, params: {}, query: '' };
         const currentSheet = b.sheets.find(candidate => candidate.id === sheetId);
-        if (!currentSheet?.panes.some(slot => slot.id === slotId && slot.screen === null) || !canMountPaneScreen(registry, canOpen, destination)) return b;
+        if (!currentSheet?.panes.some(slot => slot.id === slotId && slot.screen === null) || !canMountPaneScreen(registry, canOpen, destination)) { moved = true; return b; }
         let context: GlobalContext | null = null;
         if (source === 'current') {
           const remembered = latestSelection?.slotsBySheet.get(sheetId) ?? [];
@@ -410,6 +419,7 @@ export function BoardSurface({ sheetId: requestedSheetId, onSheetChange, arrival
         dropped = source === 'current' && context === null && currentSheet.panes.some(pane => pane.screen !== null);
         return setPane(b, sheetId, slotId, { ...destination, query });
       });
+      if (moved) notify(text.boardChanged);
       if (dropped) notify(`${text.inserted(index + 1)}. ${text.conditionsNotCarried}`);
       return needsDefault;
     });
@@ -585,7 +595,7 @@ export function BoardSurface({ sheetId: requestedSheetId, onSheetChange, arrival
     const slotId = sheet.panes[index].id;
     return ({
     paneId: paneKey(index), number: index + 1, screen: paneScreens[index], selected: index === selected, Outlet,
-    signal: signals[index], hasPrevious: previousAt(sheet, index) !== null, applyAllOff: applyOff(index), duplicateOff: duplicateOff(index),
+    signal: signals[index], hasPrevious: previousAt(sheet, index) !== null, applyAllOff: applyOff(index), duplicateOff: duplicateOff(index), replaceCarries: !unverified(index),
     onSelect: () => select(index), onChange: (next, how) => update(b => editPane(b, sheetId, slotId, next, how)), onLeave, registerCopySource,
     onInsert: (menu, source) => insert(index, menu, source), onClear: () => clearPane(index), onBack: () => update(b => goBackPane(b, sheetId, index)),
     onApplyAll: () => applyToAll(index), onOpenFull: () => openFull(index), onReplace: menu => replaceScreen(index, menu),

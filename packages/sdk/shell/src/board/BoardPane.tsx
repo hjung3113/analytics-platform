@@ -54,6 +54,8 @@ export type BoardPaneProps = {
   /** Why `이 조건을 시트의 모든 칸에 적용` is unavailable, or null. */
   applyAllOff: string | null;
   duplicateOff: string | null;
+  /** False while the pane's conditions cannot be read: the new screen then starts from the default ones. */
+  replaceCarries: boolean;
   onSelect: () => void;
   onChange: (next: PaneScreen, how: 'push' | 'replace') => void;
   onLeave: (href: string) => void;
@@ -73,7 +75,7 @@ export type BoardPaneProps = {
  * `tabIndex=-1`). Focus inside the pane, a press on it and any header control select it first. `바꾸기` chains the picker and a confirm
  * dialog off the `⋯` menu; focus ends on the `⋯` trigger (or the pane root when the trigger is gone).
  */
-export function BoardPane({ dock = false, dockHead, onClosePane, placement, hidden = false, collapsed = false, maximized = false, sizing = false, canMaximize = false, collapseOff = null, onCollapse, onMaximize, paneId, number, screen, selected, Outlet, signal, hasPrevious, applyAllOff, duplicateOff, onSelect, onChange, onLeave, registerCopySource, onInsert, onClear, onBack, onApplyAll, onOpenFull, onReplace, onDuplicate, onEditContext }: BoardPaneProps) {
+export function BoardPane({ dock = false, dockHead, onClosePane, placement, hidden = false, collapsed = false, maximized = false, sizing = false, canMaximize = false, collapseOff = null, onCollapse, onMaximize, paneId, number, screen, selected, Outlet, signal, hasPrevious, applyAllOff, duplicateOff, replaceCarries, onSelect, onChange, onLeave, registerCopySource, onInsert, onClear, onBack, onApplyAll, onOpenFull, onReplace, onDuplicate, onEditContext }: BoardPaneProps) {
   const { registry } = useHostPlatform();
   const { tx, lang } = useI18n();
   const text = boardText(lang);
@@ -161,7 +163,7 @@ export function BoardPane({ dock = false, dockHead, onClosePane, placement, hidd
         onCloseAutoFocus={event => { event.preventDefault(); focusHead(); }}>
         <AlertDialogHeader>
           <AlertDialogTitle>{text.replaceTitle(number)}</AlertDialogTitle>
-          <AlertDialogDescription>{replaceWith ? text.replaceBody(menuName, tx(replaceWith.label)) : ''}</AlertDialogDescription>
+          <AlertDialogDescription>{replaceWith ? (replaceCarries ? text.replaceBody : text.replaceBodyUnverified)(menuName, tx(replaceWith.label)) : ''}</AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
           <AlertDialogCancel ref={cancelReplace} onClick={() => setReplaceWith(null)}>{text.cancel}</AlertDialogCancel>
