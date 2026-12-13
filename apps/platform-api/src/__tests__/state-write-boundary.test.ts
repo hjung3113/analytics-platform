@@ -18,6 +18,57 @@ interface StateWriteBoundary {
 
 const boundaries: readonly StateWriteBoundary[] = [
   {
+    schema: 'improvement',
+    table: 'item',
+    tableSource: 'db/schema/improvement.ts',
+    tableExport: 'improvementItems',
+    writerFile: 'modules/improvement-items/repositories/item-write.ts',
+    includeInserts: true,
+    writers: {
+      insertItem: ['modules/improvement-items/item-actions.ts'],
+      patchItem: ['modules/improvement-items/item-actions.ts'],
+    },
+    writeExceptions: [],
+  },
+  {
+    schema: 'improvement',
+    table: 'item_target',
+    tableSource: 'db/schema/improvement.ts',
+    tableExport: 'improvementItemTargets',
+    writerFile: 'modules/improvement-items/repositories/item-write.ts',
+    includeInserts: true,
+    writers: {
+      insertTargets: ['modules/improvement-items/item-actions.ts'],
+      replaceTargets: ['modules/improvement-items/item-actions.ts'],
+    },
+    writeExceptions: [],
+  },
+  {
+    schema: 'improvement',
+    table: 'item_event',
+    tableSource: 'db/schema/improvement.ts',
+    tableExport: 'improvementItemEvents',
+    writerFile: 'modules/improvement-items/repositories/item-write.ts',
+    includeInserts: true,
+    writers: { insertEvent: ['modules/improvement-items/item-actions.ts'] },
+    writeExceptions: [],
+  },
+  {
+    schema: 'improvement',
+    table: 'item_counter',
+    tableSource: 'db/schema/improvement.ts',
+    tableExport: 'improvementItemCounters',
+    writerFile: 'modules/improvement-items/repositories/item-number.ts',
+    includeInserts: true,
+    writers: {
+      allocateImprovementItemNo: [
+        'modules/improvement-items/index.ts',
+        'modules/improvement-items/item-actions.ts',
+      ],
+    },
+    writeExceptions: [],
+  },
+  {
     schema: 'task',
     table: 'tasks',
     tableSource: 'db/schema/task.ts',

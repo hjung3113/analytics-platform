@@ -11,7 +11,6 @@
 import { randomUUID } from 'node:crypto';
 
 import type {
-  ImprovementEffectResult,
   ImprovementItemEventType,
   ImprovementItemStatus,
 } from '@ap/feature-shared/enums';
@@ -37,6 +36,16 @@ import {
   parseItemInput,
   validateItemInput,
 } from './domain/item-input.js';
+import {
+  assigneeNotificationRecipient,
+  hasQuestLinkChanged,
+  judgeAssigneeChange,
+  originOrTargetErrors,
+  reopenStatus,
+  statusRequirementsErrors,
+  statusTransitionErrors,
+  updatedItemErrors,
+} from './domain/item-state.js';
 import { IMPROVEMENT_ITEMS_MENU_ID } from './menu.js';
 import { allocateImprovementItemNo } from './repositories/item-number.js';
 import {
@@ -67,32 +76,7 @@ export interface ItemActionDeps {
   notify: NotificationNotifier;
 }
 
-/** The forward moves of `itemSetStatus`; `* → dropped` is added from every status but `dropped`. */
-const FORWARD: Readonly<Record<ImprovementItemStatus, readonly ImprovementItemStatus[]>> = {
-  open: ['in_progress', 'dropped'],
-  in_progress: ['done', 'dropped'],
-  done: ['verified', 'dropped'],
-  verified: ['dropped'],
-  dropped: [],
-};
-/** The pairs only `itemReopen` takes: `done → in_progress`, `verified → done`, `dropped → open`. */
-const REOPEN: Readonly<Partial<Record<ImprovementItemStatus, ImprovementItemStatus>>> = { done: 'in_progress', verified: 'done', dropped: 'open' };
-
 const invalid = (...errors: FieldError[]) => new MenuActionInvalidError(errors);
-const blank = (v: string | null | undefined): boolean => v === null || v === undefined || v.trim() === '';
-
-/** The cumulative rules of the 0093 CHECKs, reported as field errors before a CHECK can fire. */
-function cumulativeErrors(
-  status: ImprovementItemStatus,
-  v: { action: string | null; actionDate: string | null; effectResult: ImprovementEffectResult | null; dropReason: string | null },
-): FieldError[] {
-  const errors: FieldError[] = [];
-  if ((status === 'in_progress' || status === 'done' || status === 'verified') && blank(v.action)) errors.push({ path: ['action'], code: 'required' });
-  if ((status === 'done' || status === 'verified') && v.actionDate === null) errors.push({ path: ['actionDate'], code: 'required' });
-  if (status === 'verified' && v.effectResult === null) errors.push({ path: ['effect'], code: 'required' });
-  if (status === 'dropped' && blank(v.dropReason)) errors.push({ path: ['reason'], code: 'required' });
-  return errors;
-}
 
 const sameTargets = (a: readonly TargetSnapshot[], b: readonly TargetSnapshot[]): boolean => {
   const key = (x: TargetSnapshot) => JSON.stringify([x.kind, x.externalKey, x.displayName]);
@@ -158,10 +142,11 @@ export function itemActions(deps: ItemActionDeps): MenuActionDeclaration[] {
   /** `improvement.assigned_to_me` to the new assignee, in the write transaction. None for self-assignment; the
    * dispatcher drops a recipient outside the workspace. Ids and the item number only: no problem/action text. */
   const notifyAssigned = async (tx: Tx, actor: PlatformActor, item: { id: string; itemNo: number; status: ImprovementItemStatus }, assigneeId: string | null) => {
-    if (assigneeId === null || assigneeId === actor.actor_id) return;
+    const recipient = assigneeNotificationRecipient(actor.actor_id, assigneeId);
+    if (recipient === null) return;
     await deps.notify(tx, 'improvement.assigned_to_me', {
       workspace_id: actor.workspace_id,
-      actor_ids: [assigneeId],
+      actor_ids: [recipient],
       subject_id: item.id,
       correlation_id: randomUUID(),
       detail: { item_id: item.id, item_no: item.itemNo, actor_id: actor.actor_id, status: item.status },
@@ -210,17 +195,17 @@ export function itemActions(deps: ItemActionDeps): MenuActionDeclaration[] {
       const errors = validateItemInput('itemCreate', input);
       if (errors.length > 0) return errors;
       // Q2 (design §1): an item names where it came from or what it concerns. DB-free, so judged before the lock.
-      const value = parsed('itemCreate', input);
-      return value.origin || (value.targets?.length ?? 0) > 0 ? [] : [{ path: ['origin'], code: 'required_or_target' }];
+      return originOrTargetErrors(parsed('itemCreate', input));
     },
     async handle(tx, actor, input): Promise<ActionHandlerResult> {
       const ws = actor.workspace_id;
       const value = parsed('itemCreate', input);
       // The number is allocated first; a refusal below rolls the whole transaction (counter included) back.
       const itemNo = await allocateImprovementItemNo(tx, ws);
-      if (value.assigneeId && !(await actorInWorkspace(tx, ws, value.assigneeId))) {
-        throw invalid({ path: ['assigneeId'], code: 'not_found' });
-      }
+      const assigneeId = value.assigneeId ?? null;
+      const inWorkspace = assigneeId !== null && await actorInWorkspace(tx, ws, assigneeId);
+      const assignment = judgeAssigneeChange(null, assigneeId, { inWorkspace });
+      if (assignment.kind === 'invalid') throw invalid(assignment.error);
       const targets = sortedTargets(value.targets ?? []);
       const item = await mapViolations(
         async () => {
@@ -231,7 +216,7 @@ export function itemActions(deps: ItemActionDeps): MenuActionDeclaration[] {
             problem: value.problem,
             action: value.action ?? null,
             actionDate: value.actionDate ?? null,
-            assigneeId: value.assigneeId ?? null,
+            assigneeId,
             questId: value.questId ?? null,
             questTitle: value.questTitle ?? null,
             origin: value.origin ?? null,
@@ -296,13 +281,7 @@ export function itemActions(deps: ItemActionDeps): MenuActionDeclaration[] {
         targets: value.targets === undefined ? currentTargets : sortedTargets(value.targets).sort((a, b) => (a.kind + a.externalKey < b.kind + b.externalKey ? -1 : 1)),
       };
       // Cumulative rules and Q2, reported as field errors before any SQL CHECK can fire.
-      const errors = cumulativeErrors(row.status, {
-        action: next.action,
-        actionDate: next.actionDate,
-        effectResult: row.effectResult,
-        dropReason: row.dropReason,
-      }).filter((e) => e.path[0] === 'action' || e.path[0] === 'actionDate');
-      if (next.origin === null && next.targets.length === 0) errors.push({ path: ['origin'], code: 'required_or_target' });
+      const errors = updatedItemErrors(row.status, next);
       if (errors.length > 0) throw new MenuActionInvalidError(errors);
 
       const before: Record<string, unknown> = {};
@@ -369,33 +348,14 @@ export function itemActions(deps: ItemActionDeps): MenuActionDeclaration[] {
       const to = value.status;
       // The reopen pairs (`done → in_progress` …) and a repeat of the current status are illegal here, the same
       // answer whatever version the caller holds: a conflict replay lands on `invalid`, never on `conflict` again.
-      if (!(FORWARD[from] ?? []).includes(to)) throw invalid({ path: ['status'], code: 'illegal_transition' });
-
-      const applicable = {
-        action: to === 'in_progress' || to === 'done',
-        actionDate: to === 'done',
-        effect: to === 'verified',
-        reason: to === 'dropped',
-      };
-      const stray: FieldError[] = (['action', 'actionDate', 'effect', 'reason'] as const)
-        .filter((k) => value[k] !== undefined && !applicable[k])
-        .map((k) => ({ path: [k], code: 'not_applicable' }));
-      if (stray.length > 0) throw new MenuActionInvalidError(stray);
+      const transitionErrors = statusTransitionErrors(from, value);
+      if (transitionErrors.length > 0) throw new MenuActionInvalidError(transitionErrors);
 
       const action = value.action === undefined ? row.action : value.action;
       const actionDate = value.actionDate === undefined ? row.actionDate : value.actionDate;
       const effect = to === 'verified' ? (value.effect ?? null) : null;
       const dropReason = to === 'dropped' ? (value.reason ?? null) : row.dropReason;
-      const errors = cumulativeErrors(to, {
-        action,
-        actionDate,
-        effectResult: effect?.result ?? row.effectResult,
-        dropReason,
-      }).filter((e) => (to === 'verified' ? true : e.path[0] !== 'effect'));
-      // `verified` always carries a fresh effect: a stale one from before a reopen does not count.
-      if (to === 'verified' && effect === null && !errors.some((e) => e.path[0] === 'effect')) {
-        errors.push({ path: ['effect'], code: 'required' });
-      }
+      const errors = statusRequirementsErrors(to, { action, actionDate, freshEffect: effect, dropReason });
       if (errors.length > 0) throw new MenuActionInvalidError(errors);
 
       const patch: ItemPatch = { status: to };
@@ -450,7 +410,7 @@ export function itemActions(deps: ItemActionDeps): MenuActionDeclaration[] {
       const value = parsed('itemReopen', input);
       const row = await lockExisting(tx, actor, value.itemId, 'itemReopen');
       const from = row.status;
-      const to = REOPEN[from];
+      const to = reopenStatus(from);
       if (to === undefined) throw invalid({ path: ['status'], code: 'illegal_transition' });
       // `effect_*` and `drop_reason` stay as they are: the history lives in `item_event`.
       const version = await mapViolations(
@@ -482,10 +442,10 @@ export function itemActions(deps: ItemActionDeps): MenuActionDeclaration[] {
       const ws = actor.workspace_id;
       const value = parsed('itemAssign', input);
       const row = await lockExisting(tx, actor, value.itemId, 'itemAssign');
-      if (value.assigneeId !== null && !(await actorInWorkspace(tx, ws, value.assigneeId))) {
-        throw invalid({ path: ['assigneeId'], code: 'not_found' });
-      }
-      if (value.assigneeId === row.assigneeId) return done(row.rowVersion);
+      const inWorkspace = value.assigneeId !== null && await actorInWorkspace(tx, ws, value.assigneeId);
+      const assignment = judgeAssigneeChange(row.assigneeId, value.assigneeId, { inWorkspace });
+      if (assignment.kind === 'invalid') throw invalid(assignment.error);
+      if (assignment.kind === 'unchanged') return done(row.rowVersion);
       const version = await patchItem(tx, ws, row.id, actor.actor_id, { assigneeId: value.assigneeId });
       await insertEvent(tx, {
         workspaceId: ws,
@@ -512,7 +472,7 @@ export function itemActions(deps: ItemActionDeps): MenuActionDeclaration[] {
       const ws = actor.workspace_id;
       const value = parsed('itemLinkQuest', input);
       const row = await lockExisting(tx, actor, value.itemId, 'itemLinkQuest');
-      if (value.questId === row.questId && value.questTitle === row.questTitleSnapshot) return done(row.rowVersion);
+      if (!hasQuestLinkChanged(row, value)) return done(row.rowVersion);
       const version = await mapViolations(
         () => patchItem(tx, ws, row.id, actor.actor_id, { questId: value.questId, questTitleSnapshot: value.questTitle }),
         (error) => invalid(error),
