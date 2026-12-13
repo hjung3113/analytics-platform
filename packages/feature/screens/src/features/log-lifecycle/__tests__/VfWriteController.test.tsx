@@ -13,8 +13,14 @@ const binding: VfBinding = {
 const saved: WriteResult = { outcome: 'ok', data: {}, version: '1', fieldErrors: [] };
 
 /** The controller in a bare host: only the action slot is rendered, so no panel, scanner or list read exists. */
-function mountController(afterSave?: VfWriteControllerOptions['afterSave']) {
-  const decide = vi.fn(async () => saved);
+function mountController(options?: VfWriteControllerOptions['afterSave'] | {
+  afterSave?: VfWriteControllerOptions['afterSave'];
+  reply?: WriteResult;
+  onWithdraw?: VfWriteControllerOptions['onWithdraw'];
+  onDecisionRefused?: VfWriteControllerOptions['onDecisionRefused'];
+}) {
+  const config = typeof options === 'string' || options === undefined ? { afterSave: options } : options;
+  const decide = vi.fn(async () => config.reply ?? saved);
   const api: LifecycleApi = {
     // The controller reads nothing itself; the list read a scan starts lives in the Round panel's scanner.
     useRead: vi.fn() as unknown as LifecycleApi['useRead'],
@@ -24,8 +30,9 @@ function mountController(afterSave?: VfWriteControllerOptions['afterSave']) {
   function Host() {
     const writes = useVfWriteController({
       api, target: { roundId: 'round', requestId: 'request', attemptId: 'attempt' },
-      sessionGeneration: 'gen', workspaceId: 'ws', epoch: 0, onWithdraw: vi.fn(),
-      ...(afterSave ? { afterSave } : {}),
+      sessionGeneration: 'gen', workspaceId: 'ws', epoch: 0, onWithdraw: config.onWithdraw ?? vi.fn(),
+      ...(config.onDecisionRefused ? { onDecisionRefused: config.onDecisionRefused } : {}),
+      ...(config.afterSave ? { afterSave: config.afterSave } : {}),
     });
     current.value = writes;
     return writes.slot;
@@ -73,5 +80,38 @@ describe('useVfWriteController afterSave (#3809 P4)', () => {
     await save(writes);
 
     expect(writes().postSave).toMatchObject({ kind: 'scanning', fromItemId: 'VF-002', rescanTried: false });
+  });
+});
+
+describe('useVfWriteController onDecisionRefused (#3933 C4)', () => {
+  it.each([
+    ['forbidden', { outcome: 'forbidden', data: null, version: null, fieldErrors: [] }],
+    ['invalid/round_closed', { outcome: 'invalid', data: null, version: null, fieldErrors: [{ path: ['roundId'], code: 'round_closed' }] }],
+    ['invalid/supersedes_mismatch', { outcome: 'invalid', data: null, version: null, fieldErrors: [{ path: ['expectedVersion'], code: 'supersedes_mismatch' }] }],
+    ['invalid/item_not_decidable', { outcome: 'invalid', data: null, version: null, fieldErrors: [{ path: ['itemId'], code: 'item_not_decidable' }] }],
+    ['invalid/binding_stale', { outcome: 'invalid', data: null, version: null, fieldErrors: [{ path: ['verdictRevision'], code: 'binding_stale' }] }],
+    ['invalid/decision_id_reused', { outcome: 'invalid', data: null, version: null, fieldErrors: [{ path: ['idempotencyKey'], code: 'decision_id_reused' }] }],
+    ['error/idempotency_key_reuse', { outcome: 'error', data: null, version: null, message: 'idempotency_key_reuse', fieldErrors: [{ path: ['idempotencyKey'], code: 'idempotency_key_reuse' }] }],
+  ] as const)('notifies onDecisionRefused on %s', async (_label, reply) => {
+    const onDecisionRefused = vi.fn();
+    const { writes } = mountController({ reply: reply as WriteResult, onDecisionRefused });
+
+    await save(writes);
+
+    expect(onDecisionRefused).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['ok', saved],
+    ['unknown', { outcome: 'unknown', data: null, version: null, message: 'timeout', fieldErrors: [] }],
+    ['not_found', { outcome: 'not_found', data: null, version: null, fieldErrors: [] }],
+    ['error/generic', { outcome: 'error', data: null, version: null, message: 'server_error', fieldErrors: [] }],
+  ] as const)('does not notify onDecisionRefused on %s', async (_label, reply) => {
+    const onDecisionRefused = vi.fn();
+    const { writes } = mountController({ reply: reply as WriteResult, onDecisionRefused });
+
+    await save(writes);
+
+    expect(onDecisionRefused).not.toHaveBeenCalled();
   });
 });

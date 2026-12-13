@@ -716,6 +716,67 @@ it.each([
 });
 
 it.each([
+  {
+    name: 'the item became undecidable after remerge',
+    reply: (): ActionResponse<unknown> => ({ ...writeEnvelope, outcome: 'invalid', data: null, version: null, fieldErrors: [{ path: ['itemId'], code: 'item_not_decidable' }] }),
+    refreshed: () => ({ ...boardItem(), reviewState: 'hold' as const, pending: false, waitingReason: null, holdReasonCode: 'hold_after_remerge' }),
+    notice: /This item cannot be decided in its current state\./,
+    canReRecord: false,
+  },
+  {
+    name: 'the item binding changed after remerge',
+    reply: (): ActionResponse<unknown> => ({ ...writeEnvelope, outcome: 'invalid', data: null, version: null, fieldErrors: [{ path: ['verdictRevision'], code: 'binding_stale' }] }),
+    refreshed: () => ({ ...boardItem(), decisionVersion: 1, binding: { ...boardItem().binding, verdictRevision: 'rev-2' } }),
+    notice: /Item evidence changed, so the previous baseline cannot be recorded\./,
+    canReRecord: true,
+  },
+  {
+    name: 'the request identifier was already used',
+    reply: (): ActionResponse<unknown> => ({ ...writeEnvelope, outcome: 'invalid', data: null, version: null, fieldErrors: [{ path: ['idempotencyKey'], code: 'decision_id_reused' }] }),
+    refreshed: () => ({ ...boardItem(), currentDecision: earlier, decisionVersion: 1, pending: false, reason: SAVED_REASON, decisions: [earlier] }),
+    notice: /This request identifier was already used for another decision\./,
+    canReRecord: true,
+  },
+  {
+    name: 'the write port reports idempotency_key_reuse',
+    reply: (): ActionResponse<unknown> => ({
+      ...writeEnvelope, outcome: 'error', data: null, version: null, message: 'idempotency_key_reuse',
+      fieldErrors: [{ path: ['idempotencyKey'], code: 'idempotency_key_reuse' }],
+    }),
+    refreshed: () => ({ ...boardItem(), currentDecision: earlier, decisionVersion: 1, pending: false, reason: SAVED_REASON, decisions: [earlier] }),
+    notice: /This request identifier was already used for another decision\./,
+    canReRecord: true,
+  },
+])('refreshes the board preview and retains the draft when $name', async ({ reply, refreshed, notice, canReRecord }) => {
+  let refused = false;
+  const action = vi.fn(async (): Promise<ActionResponse<unknown>> => {
+    refused = true;
+    return reply();
+  });
+  mount({ lang: 'en', drawer: action, respond: request => {
+    if (request.endpoint === 'logLifecycle.vfMyQueue') {
+      return refused ? answer({ rows: [NEXT], total: 1 }) : answer({ rows: [queueRow, NEXT], total: 2 });
+    }
+    if (request.endpoint === 'logLifecycle.vfReviewItems') {
+      return answer(boardReview(refused ? refreshed() : boardItem()));
+    }
+    return answer({ rows: [model], total: 1 });
+  } });
+  const dialog = await openItem(queueRow.itemId);
+  enterReason(dialog);
+  fireEvent.click(dialog.getByRole('button', { name: 'Record decision' }));
+  expect((await dialog.findAllByText(notice)).length).toBeGreaterThan(0);
+  expect(dialog.getByText(new RegExp(DRAFT_REASON))).toBeVisible();
+  if (canReRecord) expect(dialog.getByRole('button', { name: 'Re-record my decision' })).toBeVisible();
+  else expect(dialog.queryByRole('button', { name: 'Re-record my decision' })).toBeNull();
+  expect(action).toHaveBeenCalledOnce();
+  const review = listRegion('Review queue');
+  expect(await review.findByText('Total: 1')).toBeVisible();
+  expect(await queueLink(NEXT.itemId)).toBeVisible();
+  expect(review.queryByRole('link', { name: /VF-001/ })).toBeNull();
+});
+
+it.each([
   { name: 'detail read denied', detail: { ...answer(null), outcome: 'forbidden' } as const },
   { name: 'hidden target', detail: answer(null) },
   { name: 'baseline attempt replaced', detail: answer(boardReview(null)) },

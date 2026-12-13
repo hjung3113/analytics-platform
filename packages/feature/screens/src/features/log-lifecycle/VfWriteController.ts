@@ -152,7 +152,8 @@ export function useVfWriteController({ api, target, sessionGeneration, workspace
     const forbidden = result.outcome === 'forbidden';
     const invalidCode = result.outcome === 'invalid' ? result.fieldErrors[0]?.code : undefined;
     const roundClosed = invalidCode === 'round_closed';
-    if (forbidden || roundClosed || invalidCode === 'supersedes_mismatch') owner.onDecisionRefused?.();
+    const conflict = vfConflictCode(result);
+    if (forbidden || roundClosed || conflict) owner.onDecisionRefused?.();
     if (recheckOf && forbidden) {
       // The recheck itself was refused; whether the original write landed is still unknown. Keep it and its same-key recheck
       // (no new key may be sent), drop the draft as for any refusal (F1) and re-read the right.
@@ -169,7 +170,6 @@ export function useVfWriteController({ api, target, sessionGeneration, workspace
       });
       return;
     }
-    const conflict = vfConflictCode(result);
     if (conflict) {
       update(forKey, old => {
         const existing = old.drafts.get(itemId);
