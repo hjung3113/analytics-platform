@@ -87,7 +87,7 @@ Which of the 32 `PlatformAdapter` methods this server answers. `implemented`: se
 - `managed_system_updated`(주체 `managed_system`)는 `name`, `default_owner_actor_id`, `default_owner_team_id`, `default_reviewer_actor_id`, `default_reviewer_team_id`, `voc_create_mode`를 공개한다.
 - `analytics_area_updated`(주체 `analytics_area`)는 `name`, `owner_team_id`를 공개한다.
 
-전후 값이 모두 있고 서로 다른 스칼라 값만 `[string | null, string | null]` 쌍으로 반환한다. 불리언과 숫자는 문자열로 바꾼다. `includeLabels: true`이면 Actor·팀 ID를 같은 작업 공간의 현재 이름으로 바꾼다. 전후 이름이 같으면 양쪽 이름에 ` · `와 각 ID의 처음 8자를 붙인다. 이름을 찾을 수 없는 ID와 `name` 필드의 값은 원문 그대로 반환한다. 등록·보관·`queue_settings`·권한·업무 기록과 `entityAudit`에는 설정 변경 전후 값을 싣지 않는다. 연결 문자열을 담을 수 있는 `external_key`는 공개 대상에서 제외한다. 공개할 값이 없으면 `changes`를 생략한다.
+전후 값이 모두 있고 서로 다른 스칼라 값만 `[string | null, string | null]` 쌍으로 반환한다. 불리언과 숫자는 문자열로 바꾼다. `includeLabels: true`이면 Actor·팀 ID를 같은 작업 공간의 현재 이름으로 바꾼다. 전후 이름이 같으면 양쪽 이름에 ` · `와 각 ID의 처음 8자를 붙인다. 이름을 찾을 수 없는 ID와 `name` 필드의 값은 원문 그대로 반환한다. 이름은 행위자 열·접근 디렉터리와 같은 표시 이름이며, 표시 이름이 전자우편 주소 모양이어도 그대로 낸다(같은 `console:access`가 이미 보는 값이다). 등록·보관·`queue_settings`·권한·업무 기록과 `entityAudit`에는 설정 변경 전후 값을 싣지 않는다. 연결 문자열을 담을 수 있는 `external_key`는 공개 대상에서 제외한다. 공개할 값이 없으면 `changes`를 생략한다.
 
 ## Platform saved-view delete and restore
 

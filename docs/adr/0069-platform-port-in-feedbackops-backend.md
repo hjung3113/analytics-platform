@@ -48,8 +48,8 @@
    - 로그 필드 `request_id`(FO ADR-0013)도 같은 값이다. 이 규칙은 서버 전체에 적용한다. 로그와 화면을 한 id로 잇기 위해서다.
 6. **감사 노출 범위(O16).**
    - 감사 읽기는 SECURITY DEFINER 투영 함수로만 한다. 앱 DB role에 `core.audit_log` SELECT를 주지 않는다(FO migration 0064 경계를 유지).
-   - 투영은 `AuditEvent` 필드(시각, 행위자 표시, `AuditAction`, 대상 ref, 요약)만 낸다. 사유 원문, 개인 설문 응답, sensitive 상세는 내지 않는다.
-   - 설정 변경 전후 값의 허용 목록은 SQL에 둔다. 전역 `auditTrail`에서만 세 설정 변경 이벤트의 허용된 값을 공개한다. `includeLabels: true` 요청에서는 같은 작업 공간의 Actor·팀 ID를 현재 이름으로 바꾼다. `entityAudit`이 설정 유형을 지원하게 되면 공개 범위를 다시 판단한다. `queue_settings`는 전후 값 공개에서 제외한다. `external_key`는 연결 문자열을 담을 수 있는 최대 200자의 자유 입력이므로 제외한다. `external_key`만 바뀐 이벤트에는 `changes`가 없다. 항목별 규칙은 [코어 서버 포트](../architecture/platform-api/api/platform-port.md#감사-응답)를 따른다.
+   - 투영은 `AuditEvent` 필드(시각, 행위자 표시, `AuditAction`, 대상 ref)만 낸다. 사유 원문, 요약, 개인 설문 응답, sensitive 상세는 내지 않는다.
+   - 설정 변경 전후 값의 허용 목록은 SQL에 둔다. 전역 `auditTrail`에서만 세 설정 변경 이벤트의 허용된 값을 공개한다. `includeLabels: true` 요청에서는 같은 작업 공간의 Actor·팀 ID를 현재 이름으로 바꾼다. `entityAudit`이 설정 유형을 지원하게 되거나 `console:access`를 `workspace.admin`과 따로 부여하게 되면 공개 범위를 다시 판단한다. `queue_settings`는 전후 값 공개에서 제외한다. `external_key`는 연결 문자열을 담을 수 있는 최대 200자의 자유 입력이므로 제외한다. `external_key`만 바뀐 이벤트에는 `changes`가 없다. 항목별 규칙은 [코어 서버 포트](../architecture/platform-api/api/platform-port.md#감사-응답)를 따른다.
    - 전역 `auditTrail`은 `console:access`가 있어야 하고, 단건 `entityAudit`은 `getEntity`와 같은 게이트(결정 9: 소유 모듈의 상세 읽기 판정)를 통과해야 한다. provider `canRead`는 FeedbackOps 상세 엔드포인트보다 느슨해서(Finding·Task가 상위 역할을 요구하지 않고 Task는 `finding.read`만 본다) 포트가 상세 엔드포인트가 거절하는 것을 내주게 되기 때문이다.
    - `console:access`로 FeedbackOps 감사 상세가 열리지 않는다(ADR-0068 결정 3).
 7. **권한 이름 대응(O9).** FeedbackOps 판정 결과에서 플랫폼 `PERMISSIONS`를 계산한다. 표 하나로 두고, 계약 테스트로 `PERMISSIONS` 전체가 표에 있는지 확인한다(ADR-0068 결정 2의 "어휘 원천 하나"). (ADR-0072 이후: 표와 묶는 대상은 `KERNEL_PERMISSIONS`이고 앱이 선언한 메뉴 권한 네 개는 표에서 뺀다.)
