@@ -1,5 +1,5 @@
 import { useHostIds } from '../../lib/host/host-seam';
-import { useCallback, useId, useState, type ReactNode } from 'react';
+import { useId, useState, type ReactNode } from 'react';
 import { FeatureTimestamp, useFeatureTime } from '../../components/FeatureTimestamp';
 import { ChevronDown } from 'lucide-react';
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, Button, DecisionReasonField, FieldList, FieldRow, FormField, Input, Label, RadioGroup, RadioGroupItem, Textarea, requiredDecisionReasonError, useImeEnterGuard, useValidatedSubmit, type ValidationErrors } from '@ap/ui';
@@ -11,7 +11,8 @@ import { CopyEvidenceButton } from './CopyEvidenceButton';
 import { gateText } from './Gate.messages';
 import { roundText } from './Round.messages';
 import { readAdmission, type Admission } from './readAdmission';
-import { WriteActionSlot } from './WriteActionSlot';
+import { useWriteAction, WriteActionSlot } from './WriteActionSlot';
+import { useWriteAdmission } from './useWriteAdmission';
 import { useHostText, type HostText } from '../../lib/host/host-text';
 
 const NO_ACTOR_NAMES: ReadonlyMap<string, string> = new Map();
@@ -57,48 +58,44 @@ export function gateAdmission({ canGate, roundId, projectId, round, project, req
   return projectAdmission === 'held' && roundAdmission === 'held' ? 'held' : 'proving';
 }
 
-function useGateController(action: Action | null, actorId: string, generation: number, admission: Admission) {
+function useGateController(action: Action | null, actorId: string, generation: number, canSubmit: boolean, owner?: ReturnType<typeof useWriteAdmission>) {
   const [stored, setStored] = useState(() => ({ generation, draft: emptyGateDraft(actorId) }));
   const current = stored.generation === generation ? stored : { generation, draft: emptyGateDraft(actorId) };
   if (current !== stored) setStored(current);
   const { draft } = current;
-  const canSubmit = admission === 'held';
   const update = (patch: Partial<GateDraft>) => {
-    if (admission === 'lost') return;
+    if (owner && !owner.isCurrent()) return;
+    owner?.acknowledge();
     setStored(previous => previous.generation === generation
       ? { generation, draft: { ...previous.draft, ...patch } }
       : previous);
   };
-  const receive = (result: WriteResult) => update({ result, ...(result.outcome === 'ok' ? { reason: '' } : {}) });
+  const receive = (result: WriteResult) => {
+    if (owner && result.outcome === 'forbidden') owner.refuse(result);
+    else update({ result, ...(result.outcome === 'ok' ? { reason: '' } : {}) });
+  };
   const fail = (cause: unknown) => { const failure = writeFailure(cause); if (failure) update({ result: failure }); };
   async function submit(round: RoundDetail) {
     const { decision, reason, riskActor, scope, until } = draft;
     const available = round.gateAvailability;
-    if (!canSubmit || !action || action.pending || draft.result?.outcome === 'unknown' || draft.result?.outcome === 'error' || !decision || !available.decisions[decision].allowed) return;
+    if (!canSubmit || (owner && !owner.isCurrent()) || !action || action.pending || draft.result?.outcome === 'unknown' || draft.result?.outcome === 'error' || !decision || !available.decisions[decision].allowed) return;
     try {
       receive(await action.run({ roundId: round.id, targetStage: available.targetStage, decision, reason: reason.trim(), ...(decision === 'exception' ? { exception: { riskAcceptedBy: riskActor, scope: scope.trim(), ...(until ? { until } : {}) } } : {}) }, { expectedVersion: available.projectVersion }));
     } catch (cause) { fail(cause); }
   }
-  async function retry() { try { const next = await draft.result?.retry?.(); if (next) receive(next); } catch (cause) { fail(cause); } }
-  return { draft, update, pending: action?.pending ?? false, canSubmit, submit, retry };
+  async function retry() { if (owner && !owner.isCurrent()) return; try { const next = await draft.result?.retry?.(); if (next) receive(next); } catch (cause) { fail(cause); } }
+  return { draft, update, pending: action?.pending ?? false, canSubmit, submit, retry, refusal: owner?.refusal ?? null, awaitingProof: owner?.awaitingProof ?? false };
 }
 export type GateController = ReturnType<typeof useGateController>;
 
 /** Only the action leaf is keyed. A lost generation clears the draft and ends its Kernel delivery. */
-export function RoundGateOwner({ api, actorId, identity, admission, children }: Pick<GateProps, 'api' | 'actorId'> & {
-  identity: string; admission: Admission; children(controller: GateController): ReactNode;
+export function RoundGateOwner({ api, actorId, identity, admission, proof, children }: Pick<GateProps, 'api' | 'actorId'> & {
+  identity: string; admission: Admission; proof: ReadState<RoundDetail>; children(controller: GateController): ReactNode;
 }) {
-  const lost = admission === 'lost';
-  const [owner, setOwner] = useState({ identity, lost, generation: 0 });
-  const changed = owner.identity !== identity || owner.lost !== lost;
-  const generation = owner.generation + (owner.identity !== identity || (lost && !owner.lost) ? 1 : 0);
-  if (changed) setOwner({ identity, lost, generation });
-
-  const [slot, setSlot] = useState<{ generation: number; action: Action } | null>(null);
-  const onAction = useCallback((action: Action) => setSlot({ generation, action }), [generation]);
-  const action = !lost && slot?.generation === generation ? slot.action : null;
-  const controller = useGateController(action, actorId, generation, admission);
-  return <>{!lost && <WriteActionSlot key={generation} api={api} name="gateDecide" onAction={onAction} />}{children(controller)}</>;
+  const owner = useWriteAdmission(identity, admission, proof);
+  const { action, onAction } = useWriteAction(owner.generation, owner.active);
+  const controller = useGateController(action, actorId, owner.generation, owner.canSubmit, owner);
+  return <>{owner.active && <WriteActionSlot key={owner.generation} api={api} name="gateDecide" onAction={onAction} />}{children(controller)}</>;
 }
 
 const GATE_DIGEST_PREVIEW_LENGTH = 12;
@@ -217,7 +214,7 @@ export function GatePanel(props: GateProps & { controller?: GateController }) {
   return props.controller ? <GatePanelView {...props} controller={props.controller} /> : <StandaloneGatePanel {...props} />;
 }
 function StandaloneGatePanel(props: GateProps) {
-  const controller = useGateController(props.api.useAction('gateDecide'), props.actorId, 0, 'held');
+  const controller = useGateController(props.api.useAction('gateDecide'), props.actorId, 0, true);
   return <GatePanelView {...props} controller={controller} />;
 }
 function GatePanelView({ api, ui, round, completedAt, selectedAttempt, vfSummary, controller, readOnly, openRule, openIssue, openResults }: GateProps & { controller: GateController }) {
@@ -231,7 +228,7 @@ function GatePanelView({ api, ui, round, completedAt, selectedAttempt, vfSummary
   const available = round.gateAvailability;
   const orderedGateDecisions = [...round.gateDecisions].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
   const latestGateDecision = orderedGateDecisions.at(-1);
-  const { draft: { decision, reason, riskActor, scope, until, result }, update, pending, canSubmit, submit, retry } = controller;
+  const { draft: { decision, reason, riskActor, scope, until, result }, update, pending, canSubmit, submit, retry, refusal, awaitingProof } = controller;
   const useActorNames = api.useActorNames ?? noActorNames;
   const actorNames = useActorNames([
     ...round.gateDecisions.flatMap(({ exception }) => exception ? [exception.riskAcceptedBy] : []),
@@ -297,7 +294,8 @@ function GatePanelView({ api, ui, round, completedAt, selectedAttempt, vfSummary
       </Button>
       <div id={rawBasisId} hidden={!rawBasisOpen} className="min-w-0"><BasisJson basis={available.basis} /></div>
     </section>
-    {!readOnly && <><form onKeyDown={ime.onKeyDown} onCompositionStart={ime.onCompositionStart} onCompositionEnd={ime.onCompositionEnd} className="grid gap-3" onSubmit={handleSubmit({ reason, riskActor, scope })}>
+    {refusal && <WriteError result={refusal} />}
+    {!readOnly && !awaitingProof && <><form onKeyDown={ime.onKeyDown} onCompositionStart={ime.onCompositionStart} onCompositionEnd={ime.onCompositionEnd} className="grid gap-3" onSubmit={handleSubmit({ reason, riskActor, scope })}>
       <fieldset disabled={locked}><legend className="mb-2 text-sm">{tx(gateText.decision)}</legend><RadioGroup aria-label={tx(gateText.decision)} value={selected?.allowed ? decision : ''} onValueChange={v => { update({ decision: v as typeof decision, result: null }); clearError('riskActor'); clearError('scope'); }} orientation="horizontal">
         {GATE_DECISIONS.map(d => { const label = GATE_TEXT[d]; return <label key={d} className="flex items-center gap-2 text-sm"><RadioGroupItem value={d} disabled={!available.decisions[d].allowed} />{label ? tx(label) : d}</label>; })}
       </RadioGroup></fieldset>

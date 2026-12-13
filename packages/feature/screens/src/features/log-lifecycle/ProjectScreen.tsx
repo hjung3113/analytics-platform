@@ -7,7 +7,7 @@ import { pageMove, usePageValue } from './usePageValue';
 import { Pager, ReadView, Section, writeFailure } from './presentation';
 import { LifecycleForm } from './forms';
 import { gatePermissionWithdrawn } from './GatePanel';
-import { readAdmission } from './readAdmission';
+import { readAdmission, type Admission } from './readAdmission';
 import { RoundFrame } from './RoundScreen';
 import { RequestRegister } from './RequestsScreen';
 import { projectText, sharedText, workspaceText } from './messages';
@@ -280,7 +280,11 @@ function WorkspaceBody({ data, projectQuery, visible, files, recoverLogsAddress,
   const canWriteGate = rights.canGate && selected?.status === 'open' &&
     (open?.id !== selected.id || !gatePermissionWithdrawn(panelWorkspace?.project.gateAvailability?.reasons));
   if (requestRound && (!requestAllowed || selected?.id !== requestRound)) setRequestRound(null);
-  if (closingRound && (!closeAllowed || selected.id !== closingRound || !visible)) setClosingRound(null);
+  const closeSubject = closingRound && closeAllowed && selected.id === closingRound && visible ? closingRound : null;
+  const closeRead = props.api.useRead<RoundDetail>('roundDetail', { roundId: closeSubject ?? '' }, !!closeSubject);
+  const closeAdmission = readAdmission(closeRead, round => round.id === closeSubject && round.projectId === props.projectId && round.status === 'open');
+  const closeIntentActive = !!closeSubject && closeAdmission !== 'lost';
+  if (closingRound && !closeIntentActive) setClosingRound(null);
   const kickoff = workspace && project?.stage === 'registered' && (!project.openRound || open?.id === selected?.id && !!open)
     ? <WorkspaceKickoff workspace={workspace} allowed={props.canProject} canGate={rights.canGate} pending={kickoffAction.pending}
       error={kickoffError} onStart={startKickoff} onRetry={retryKickoff}
@@ -350,7 +354,8 @@ function WorkspaceBody({ data, projectQuery, visible, files, recoverLogsAddress,
           canLink={props.canLink === true && selected.status === 'open'} roundId={selected.id}
           projectQuery={projectQuery}
           workspaceRound={{ mode: roundMode, round: selected, formatCount, suspended: !workspace, previewEvidence: files?.previewEvidence }}
-          {...(roundMode === 'gate' ? { onWorkspaceReview: () => move('review', selected.id), onWorkspaceGateDetail: (patch: Record<string, string>) =>
+          {...(roundMode === 'gate' ? { onWorkspaceReview: ({ requestId, attemptId }: { requestId: string; attemptId: string }) =>
+            pageMove(props, { ...workspaceRoundPanelAddress, round: selected.id, stage: 'review', view: 'vf-review', request: requestId, attempt: attemptId }, () => setRoundAddressWarning(null), () => setStageValue('review')), onWorkspaceGateDetail: (patch: Record<string, string>) =>
             props.setState?.({ ...workspaceRoundPanelAddress, ...patch, round: selected.id, stage: 'review', view: 'verify' }) } : {})} />}
       </section>}
     {panelWorkspace && (selected || showSend) &&
@@ -363,8 +368,8 @@ function WorkspaceBody({ data, projectQuery, visible, files, recoverLogsAddress,
           : <p className="text-sm text-text-secondary">{tx(workspaceText.noRoundOpenHint)}</p>}
         {showSend && closeAllowed && <Button type="button" ref={closeOpener} variant="outline" size="toolbar" className="justify-self-start"
           onClick={() => move('send', selected.id, () => setClosingRound(selected.id))}>{tx(workspaceText.closeRound)}</Button>}
-        {closingRound && closeAllowed && selected.id === closingRound && visible &&
-          <WorkspaceRoundClose {...props} roundId={closingRound} suspended={!workspace} returnFocus={closeOpener} onClose={() => setClosingRound(null)} />}
+        {closeIntentActive && <WorkspaceRoundClose {...props} query={closeRead} admission={closeAdmission}
+          suspended={!workspace} returnFocus={closeOpener} onClose={() => setClosingRound(null)} />}
       </section>}
     {panelWorkspace && <section hidden={!showLogs} aria-label={tx(projectText.receivedLogs)} className={sectionClass}>
       {showLogs && <div className="flex flex-wrap items-center justify-between gap-2">
@@ -383,13 +388,11 @@ function WorkspaceBody({ data, projectQuery, visible, files, recoverLogsAddress,
   </div>;
 }
 
-function WorkspaceRoundClose({ roundId, suspended, returnFocus, onClose, ...props }: ProjectProps & {
-  roundId: string; suspended: boolean; returnFocus: React.RefObject<HTMLButtonElement | null>; onClose(): void;
+function WorkspaceRoundClose({ query, admission, suspended, returnFocus, onClose, ...props }: ProjectProps & {
+  query: ReadState<RoundDetail>; admission: Admission; suspended: boolean; returnFocus: React.RefObject<HTMLButtonElement | null>; onClose(): void;
 }) {
   const { tx } = useHostText();
-  const query = props.api.useRead<RoundDetail>('roundDetail', { roundId });
   const title = tx(workspaceText.closeRound);
-  const admission = readAdmission(query, round => round.id === roundId && round.projectId === props.projectId && round.status === 'open');
   const [heldRound, setHeldRound] = useState<RoundDetail | null>(null);
   const round = admission === 'held' ? query.data : admission === 'proving' ? heldRound : null;
   if (round !== heldRound) setHeldRound(round);

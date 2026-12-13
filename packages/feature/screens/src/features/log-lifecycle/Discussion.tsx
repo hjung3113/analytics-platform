@@ -2,15 +2,16 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNo
 import { FeatureTimestamp } from '../../components/FeatureTimestamp';
 import { Button, Card, Checkbox, COMMENT_BODY_MAX, FormField, Input, Textarea, useImeEnterGuard, useValidatedSubmit, type ValidationErrors } from '@ap/ui';
 import { VALIDATION_ISSUE_LIMITS as ISSUE_LIMITS } from '@ap/feature-shared';
-import { type Action, type CursorPage, type DiscussionComment, type LifecycleApi, type Params, type ReadState, type RoundDetail, type RuleResult, type ScreenProps, type ValidationIssueRow, type WriteResult } from './contracts';
+import { type CursorPage, type DiscussionComment, type LifecycleApi, type Params, type ReadState, type RoundDetail, type RuleResult, type ScreenProps, type ValidationIssueRow, type WriteResult } from './contracts';
 import { ReadView, Section, writeFailure, WriteError } from './presentation';
 import { formText, sharedText } from './messages';
 import { discussionText } from './Discussion.messages';
 import { roundText } from './Round.messages';
 import { useHostIds } from '../../lib/host/host-seam';
 import { useHostText } from '../../lib/host/host-text';
-import type { Admission } from './readAdmission';
-import { WriteActionSlot } from './WriteActionSlot';
+import { readAdmission } from './readAdmission';
+import { useWriteAdmission } from './useWriteAdmission';
+import { useWriteAction, WriteActionSlot } from './WriteActionSlot';
 
 /**
  * Human validation records (#1808 N3). Issues, their threads and the Round discussion are separate targets with
@@ -31,97 +32,127 @@ type Draft = Record<string, string>;
 type EvidencePointer = { fileRef: string; line: number; fileSha256: string };
 /** The finished rule-result link, kept with the Round so a retry or a drawer swap still reports it. */
 export type LinkDone = { issueId: string; added: boolean; count: number | null };
-type Slot = { draft: Draft; result: WriteResult | null; action?: string; linked?: LinkDone | null };
+type LinkChain = { issueId: string; refs: EvidencePointer[] | null };
+type DiscussionAction = 'roundDiscussionComment' | 'validationIssueRegister' | 'validationIssueLinkOccurrence' | 'validationIssueLinkEvidence';
+type Slot = { draft: Draft; result: WriteResult | null; action?: DiscussionAction; operation?: symbol; linked?: LinkDone | null; chain?: LinkChain; occurrence?: LinkDone };
 const EMPTY: Slot = { draft: {}, result: null };
-/**
- * Drafts, results, write ownership and multi-step continuations live with the Round, so tab visits, drawer swaps and
- * in-flight answers keep them. Kernel joins a second call on one action hook to the request already in flight, so the
- * controller records which slot owns each action's request: another slot can neither submit nor retry into it (C3).
- */
-export function useDiscussionController(api: LifecycleApi, roundId: string, commentAdmission: Admission = 'held') {
-  const lost = commentAdmission === 'lost';
-  const [comment, setComment] = useState({ lost, generation: 0 });
-  const generation = comment.generation + (lost && !comment.lost ? 1 : 0);
-  const commentKey = `round:${roundId}`;
-  const [slots, setSlots] = useState<Record<string, Slot>>({});
-  if (lost !== comment.lost) {
-    setComment({ lost, generation });
-    if (lost && slots[commentKey]) {
-      const next = { ...slots };
-      delete next[commentKey];
-      setSlots(next);
-    }
+
+function useDiscussionSlots(owner: ReturnType<typeof useWriteAdmission>) {
+  const { generation } = owner;
+  const [stored, setStored] = useState({ generation, slots: {} as Record<string, Slot> });
+  const current = stored.generation === generation ? stored : { generation, slots: {} };
+  if (current !== stored) setStored(current);
+  const patch = (key: string, next: Partial<Slot>) => setStored(old => old.generation === generation
+    ? { generation, slots: { ...old.slots, [key]: { ...(old.slots[key] ?? EMPTY), ...next } } } : old);
+  function edit(key: string, field: string, value: string) {
+    if (!owner.isCurrent()) return;
+    owner.acknowledge();
+    setStored(old => {
+      if (old.generation !== generation) return old;
+      const entry = old.slots[key] ?? EMPTY;
+      return { generation, slots: { ...old.slots, [key]: { ...entry, draft: { ...entry.draft, [field]: value },
+        result: entry.result?.outcome === 'ok' ? null : entry.result } } };
+    });
   }
-  const [commentSlot, setCommentSlot] = useState<{ generation: number; action: Action } | null>(null);
-  const onCommentAction = useCallback((action: Action) => setCommentSlot({ generation, action }), [generation]);
-  const liveComment = useRef(generation);
-  useLayoutEffect(() => { liveComment.current = generation; }, [generation]);
-  const actions: Record<string, Action | undefined> = {
-    validationIssueRegister: api.useAction('validationIssueRegister'),
-    roundDiscussionComment: !lost && commentSlot?.generation === generation ? commentSlot.action : undefined,
-    validationIssueLinkOccurrence: api.useAction('validationIssueLinkOccurrence'), validationIssueLinkEvidence: api.useAction('validationIssueLinkEvidence'),
+  return { slots: current.slots, patch, edit };
+}
+
+/** A Round keeps write state and the reference data needed to finish linking evidence. */
+export function useDiscussionController(api: LifecycleApi, round: RoundDetail, identity: string, roundProof: ReadState<RoundDetail>,
+  canContribute: boolean | undefined, canLink: boolean | undefined, discussionVisited: boolean) {
+  const firstPage = useRoundDiscussionRead(api, round.id, discussionVisited);
+  const commentAdmission = canContribute === true ? readAdmission(firstPage, () => true) : 'lost';
+  const issueAdmission = readAdmission(roundProof, data => data.id === round.id && data.projectId === round.projectId);
+  const comment = useWriteAdmission(identity, commentAdmission, firstPage);
+  const register = useWriteAdmission(identity, canContribute === true ? issueAdmission : 'lost', roundProof);
+  const linking = useWriteAdmission(identity, canLink === true ? issueAdmission : 'lost', roundProof);
+  const commentSlots = useDiscussionSlots(comment);
+  const registerSlots = useDiscussionSlots(register);
+  const linkSlots = useDiscussionSlots(linking);
+  const commentAction = useWriteAction(comment.generation, comment.active);
+  const registerAction = useWriteAction(register.generation, register.active);
+  const occurrenceAction = useWriteAction(linking.generation, linking.active);
+  const evidenceAction = useWriteAction(linking.generation, linking.active);
+  const actions = {
+    roundDiscussionComment: { ...commentAction, owner: comment, store: commentSlots },
+    validationIssueRegister: { ...registerAction, owner: register, store: registerSlots },
+    validationIssueLinkOccurrence: { ...occurrenceAction, owner: linking, store: linkSlots },
+    validationIssueLinkEvidence: { ...evidenceAction, owner: linking, store: linkSlots },
   };
-  const actionsRef = useRef(actions);
-  useLayoutEffect(() => { actionsRef.current = actions; });
-  /** Action name → slot key whose request is in flight. */
-  const owners = useRef<Record<string, string>>({});
-  /** Slot key → what a saved answer continues with; a same-request retry reuses it (C4). */
-  const continuations = useRef<Record<string, ((result: WriteResult) => void) | undefined>>({});
-  const slot = (key: string): Slot => slots[key] ?? EMPTY;
-  const patch = (key: string, next: Partial<Slot>) => setSlots(all => ({ ...all, [key]: { ...(all[key] ?? EMPTY), ...next } }));
-  const settle = (key: string, next: WriteResult) => {
-    // A saved write clears its draft; any other answer keeps it for correction or the same-request retry.
-    patch(key, next.outcome === 'ok' ? { draft: {}, result: next } : { result: next });
-    if (next.outcome === 'ok') continuations.current[key]?.(next);
-  };
-  const fail = (key: string, cause: unknown) => { const failure = writeFailure(cause); if (failure) patch(key, { result: failure }); };
-  const owned = (name: string, key: string) => { const owner = owners.current[name]; return owner === undefined || owner === key; };
-  function launch(key: string, name: string, start: (action: Action) => Promise<WriteResult>): Promise<void> {
-    const action = actionsRef.current[name];
-    // Another slot's request of this action is in flight: joining it would hand this slot that request's answer.
-    if (!action || !owned(name, key)) return Promise.resolve();
-    owners.current[name] = key;
-    const release = () => { if (owners.current[name] === key) delete owners.current[name]; };
-    const current = () => name !== 'roundDiscussionComment' || liveComment.current === generation;
-    return start(action).then(
-      next => { if (current()) { release(); settle(key, next); } },
-      (cause: unknown) => { if (current()) { release(); fail(key, cause); } },
-    );
+  // A saved occurrence may start its evidence write after a rerender. Use the committed action for that generation.
+  const evidence = useRef(actions.validationIssueLinkEvidence);
+  useLayoutEffect(() => { evidence.current = actions.validationIssueLinkEvidence; });
+  const storeFor = (key: string) => key.startsWith('round:') ? commentSlots : key.startsWith('register:') ? registerSlots : linkSlots;
+  const slot = (key: string): Slot => storeFor(key).slots[key] ?? EMPTY;
+  type Binding = (typeof actions)[DiscussionAction];
+  const inFlight = useRef(new Map<DiscussionAction, { operation: symbol; generation: number }>());
+
+  function launch(key: string, name: DiscussionAction, binding: Binding, start: () => Promise<WriteResult>, chain?: LinkChain, occurrence?: LinkDone): symbol | undefined {
+    const { owner, store } = binding;
+    if (!binding.action || !owner.isCurrent() || binding.action.pending || inFlight.current.get(name)?.generation === owner.generation) return;
+    const operation = Symbol(name);
+    inFlight.current.set(name, { operation, generation: owner.generation });
+    store.patch(key, { action: name, operation, ...(chain ? { chain } : {}), ...(occurrence ? { occurrence } : {}) });
+    const release = () => { if (inFlight.current.get(name)?.operation === operation) inFlight.current.delete(name); };
+    void start().then(next => {
+      release();
+      if (!owner.isCurrent()) return;
+      if (next.outcome === 'forbidden') { owner.refuse(next); return; }
+      store.patch(key, next.outcome === 'ok' ? { draft: {}, result: next } : { result: next });
+      if (next.outcome !== 'ok') return;
+      if (name === 'validationIssueLinkEvidence') {
+        const parentKey = key.slice(0, -':evidence'.length);
+        if (occurrence) store.patch(parentKey, { linked: { ...occurrence, count: Number(next.data?.count ?? 0) } });
+      }
+      if (name !== 'validationIssueLinkOccurrence' || !chain) return;
+      const linked = { issueId: chain.issueId, added: next.data?.added !== false, count: null };
+      const occurrenceId = next.data?.id;
+      if (!chain.refs || typeof occurrenceId !== 'string') { store.patch(key, { linked }); return; }
+      const nextAction = evidence.current;
+      if (nextAction.owner.generation !== owner.generation || !nextAction.action) return;
+      const send = nextAction.action.run;
+      launch(`${key}:evidence`, 'validationIssueLinkEvidence', nextAction, () => send({ occurrenceId, refs: chain.refs }), undefined, linked);
+    }, (cause: unknown) => {
+      release();
+      if (!owner.isCurrent()) return;
+      const failure = writeFailure(cause);
+      if (failure) store.patch(key, { result: failure });
+    });
+    return operation;
   }
-  /** One fresh idempotency key per submit (Kernel); a second submit of the same slot while one is unsettled joins it, never a new write. */
-  function submit(key: string, name: string, input: Params, onOk?: (result: WriteResult) => void): Promise<void> {
-    if (!owned(name, key)) return Promise.resolve();
-    continuations.current[key] = onOk;
-    patch(key, { action: name });
-    return launch(key, name, action => action.run(input));
+
+  function submit(key: string, name: DiscussionAction, input: Params, chain?: LinkChain) {
+    const binding = actions[name];
+    if (!binding.action || !binding.owner.canSubmit) return;
+    const send = binding.action.run;
+    return launch(key, name, binding, () => send(input), chain);
   }
   return {
-    actionSlot: !lost && <WriteActionSlot key={generation} api={api} name="roundDiscussionComment" onAction={onCommentAction} />,
+    actionSlot: <>
+      {comment.active && <WriteActionSlot key={`comment:${comment.generation}`} api={api} name="roundDiscussionComment" onAction={commentAction.onAction} />}
+      {register.active && <WriteActionSlot key={`register:${register.generation}`} api={api} name="validationIssueRegister" onAction={registerAction.onAction} />}
+      {linking.active && <WriteActionSlot key={`occurrence:${linking.generation}`} api={api} name="validationIssueLinkOccurrence" onAction={occurrenceAction.onAction} />}
+      {linking.active && <WriteActionSlot key={`evidence:${linking.generation}`} api={api} name="validationIssueLinkEvidence" onAction={evidenceAction.onAction} />}
+    </>,
+    firstPage, commentAdmission, commentRefusal: comment.refusal, registerRefusal: register.refusal, linkRefusal: linking.refusal,
+    awaitingCommentProof: comment.awaitingProof, awaitingRegisterProof: register.awaitingProof, awaitingLinkProof: linking.awaitingProof,
+    canRegister: register.canSubmit, canLink: linking.canSubmit,
     slot,
-    edit: (key: string, field: string, value: string) => setSlots(all => { const current = all[key] ?? EMPTY; return { ...all, [key]: { ...current, draft: { ...current.draft, [field]: value }, result: current.result?.outcome === 'ok' ? null : current.result } }; }),
-    pending: (name: string) => actions[name]?.pending === true,
-    /** True while a request of the slot's action is in flight (this slot's or another's); its retry waits. */
-    busy: (key: string) => { const name = slots[key]?.action; return !!name && actions[name]?.pending === true; },
-    submit,
-    /** Resends the same request (same key) after an unknown or failed answer, then continues as the first submit would have. */
-    retry(key: string) {
-      const current = slots[key];
-      const retry = current?.result?.retry;
-      if (retry && current.action) void launch(key, current.action, () => retry());
+    edit(key: string, field: string, value: string) {
+      storeFor(key).edit(key, field, value);
     },
-    /** After a definite server error nothing was saved: the person may edit and send a new request. */
-    unlock: (key: string) => patch(key, { result: null }),
-    /** Links a rule result, then (by choice) its evidence locations to the saved occurrence; each step keeps its own retry. */
-    link(key: string, input: { issueId: string; roundId: string; attemptId: string; ruleResultId: string }, refs: EvidencePointer[] | null): Promise<void> {
-      const evidenceKey = `${key}:evidence`;
-      patch(key, { linked: null });
-      patch(evidenceKey, { result: null });
-      return submit(key, 'validationIssueLinkOccurrence', input, next => {
-        const occurrenceId = next.data?.id;
-        const added = next.data?.added !== false;
-        if (!refs || typeof occurrenceId !== 'string') { patch(key, { linked: { issueId: input.issueId, added, count: null } }); return; }
-        void submit(evidenceKey, 'validationIssueLinkEvidence', { occurrenceId, refs }, evidence => patch(key, { linked: { issueId: input.issueId, added, count: Number(evidence.data?.count ?? 0) } }));
-      });
+    pending: (name: DiscussionAction) => actions[name].action?.pending === true,
+    busy(key: string) { const name = slot(key).action; return !!name && actions[name].action?.pending === true; },
+    submit,
+    retry(key: string) {
+      const { action, result, chain, occurrence } = slot(key);
+      if (action && result?.retry) return launch(key, action, actions[action], result.retry, chain, occurrence);
+    },
+    unlock: (key: string) => storeFor(key).patch(key, { result: null }),
+    link(key: string, input: { issueId: string; roundId: string; attemptId: string; ruleResultId: string }, refs: EvidencePointer[] | null) {
+      linkSlots.patch(key, { linked: null });
+      linkSlots.patch(`${key}:evidence`, { result: null });
+      submit(key, 'validationIssueLinkOccurrence', input, { issueId: input.issueId, refs });
     },
   };
 }
@@ -158,12 +189,12 @@ function TextField({ id, label, value, limit, multiline = true, required = false
 const textError = (value: string | undefined, limit: number, required: string | null) => required !== null && !(value ?? '').trim() ? required : length(value ?? '') > limit ? 'tooLong' : undefined;
 /** A pending send or an answer awaiting the same-request retry locks the draft so a new key cannot duplicate it. */
 const lockedBy = (result: WriteResult | null, pending: boolean) => pending || !!result?.retry;
-function WriteFeedback({ controller, slotKey }: { controller: DiscussionController; slotKey: string }) {
+function WriteFeedback({ controller, slotKey, onRetry }: { controller: DiscussionController; slotKey: string; onRetry?(): void }) {
   const { tx } = useHostText();
   const { result } = controller.slot(slotKey);
   if (!result || result.outcome === 'ok') return null;
   const busy = controller.busy(slotKey);
-  return <div className="grid gap-2"><WriteError result={result} retryDisabled={busy} onRetry={() => controller.retry(slotKey)} />{result.outcome === 'error' && result.retry ? <Button type="button" variant="ghost" size="toolbar" className="justify-self-start" disabled={busy} onClick={() => controller.unlock(slotKey)}>{tx(discussionText.editAndResend)}</Button> : null}</div>;
+  return <div className="grid gap-2"><WriteError result={result} retryDisabled={busy} onRetry={onRetry ?? (() => controller.retry(slotKey))} />{result.outcome === 'error' && result.retry ? <Button type="button" variant="ghost" size="toolbar" className="justify-self-start" disabled={busy} onClick={() => controller.unlock(slotKey)}>{tx(discussionText.editAndResend)}</Button> : null}</div>;
 }
 
 export function CommentComposer({ controller, slotKey, input, label, disabled = false }: { controller: DiscussionController; slotKey: string; input: Params; label: string; disabled?: boolean }) {
@@ -258,18 +289,18 @@ function CommentItem({ api, comment }: { api: LifecycleApi; comment: DiscussionC
 }
 
 /** Round-wide conversation: its own target and list, never issue comments and never their counts. */
-export function useRoundDiscussionRead(api: LifecycleApi, roundId: string, enabled: boolean) {
+function useRoundDiscussionRead(api: LifecycleApi, roundId: string, enabled: boolean) {
   return api.useRead<CursorPage<DiscussionComment>>('roundDiscussion', { roundId, limit: ISSUE_LIMITS.pageDefault }, enabled);
 }
 
-export function RoundDiscussion({ api, round, canContribute, controller, firstPage, admission = 'held' }: {
+export function RoundDiscussion({ api, round, canContribute, controller }: {
   api: LifecycleApi; round: RoundDetail; canContribute: boolean; controller: DiscussionController;
-  firstPage?: ReadState<CursorPage<DiscussionComment>> | undefined; admission?: Admission;
 }) {
   const { tx } = useHostText();
   return <Section title={tx(discussionText.roundDiscussionTitle)}><p className="text-xs text-text-secondary">{tx(discussionText.roundDiscussionDesc(round.seq))}</p>
-    <CursorFeed<DiscussionComment> api={api} name="roundDiscussion" params={{ roundId: round.id }} label={tx(discussionText.roundCommentsLabel)} empty={tx(discussionText.noRoundComments)} render={c => <CommentItem api={api} comment={c} />} firstPage={firstPage} />
-    {canContribute && admission !== 'lost' ? <CommentComposer controller={controller} slotKey={`round:${round.id}`} input={{ roundId: round.id }} label={tx(discussionText.roundCommentsLabel)} disabled={admission === 'proving'} /> : null}
+    <CursorFeed<DiscussionComment> api={api} name="roundDiscussion" params={{ roundId: round.id }} label={tx(discussionText.roundCommentsLabel)} empty={tx(discussionText.noRoundComments)} render={c => <CommentItem api={api} comment={c} />} firstPage={controller.firstPage} />
+    {controller.commentRefusal && <WriteError result={controller.commentRefusal} />}
+    {canContribute && !controller.awaitingCommentProof && controller.commentAdmission !== 'lost' ? <CommentComposer controller={controller} slotKey={`round:${round.id}`} input={{ roundId: round.id }} label={tx(discussionText.roundCommentsLabel)} disabled={controller.commentAdmission === 'proving'} /> : null}
   </Section>;
 }
 
@@ -278,10 +309,17 @@ export function IssueRegister({ ui, round, controller, returnFocusRef, onClose, 
   const { tx } = useHostText();
   const ime = useImeEnterGuard();
   const key = `register:${round.id}`;
-  const { draft, result } = controller.slot(key);
+  const { draft, result, operation } = controller.slot(key);
+  const requested = useRef<symbol>(undefined);
   const pending = controller.pending('validationIssueRegister');
   const locked = lockedBy(result, pending);
-  const saved = (next: WriteResult) => { const id = next.data?.id; if (typeof id === 'string') onSaved(id); };
+  // This composer observes only the send or retry it started. Closing it drops that subscription.
+  useLayoutEffect(() => {
+    if (!operation || operation !== requested.current || result?.outcome !== 'ok') return;
+    requested.current = undefined;
+    const id = result.data?.id;
+    if (typeof id === 'string') onSaved(id);
+  });
   const { errors, handleSubmit, clearError } = useValidatedSubmit<Draft>({
     validate: values => {
       const errors: ValidationErrors<Draft> = {};
@@ -293,17 +331,17 @@ export function IssueRegister({ ui, round, controller, returnFocusRef, onClose, 
     },
     onValid: values => {
       const optional = Object.fromEntries((['expected', 'actual', 'repro'] as const).flatMap(f => values[f]?.trim() ? [[f, values[f]]] : []));
-      void controller.submit(key, 'validationIssueRegister', { projectId: round.projectId, firstRoundId: round.id, title: values.title ?? '', body: values.body ?? '', ...optional }, saved);
+      requested.current = controller.submit(key, 'validationIssueRegister', { projectId: round.projectId, firstRoundId: round.id, title: values.title ?? '', body: values.body ?? '', ...optional });
     },
   });
   const submit = handleSubmit(draft);
   const field = (name: string, label: string, limit: number, required = false, multiline = true) => <TextField key={name} id={`issue-${name}`} label={label} value={draft[name] ?? ''} limit={limit} required={required} multiline={multiline} disabled={locked} error={errors[name]} onChange={value => { controller.edit(key, name, value); clearError(name); }} />;
-  const body = <form onKeyDown={ime.onKeyDown} onCompositionStart={ime.onCompositionStart} onCompositionEnd={ime.onCompositionEnd} className="grid gap-4 break-keep" onSubmit={e => { if (locked) e.preventDefault(); else submit(e); }}>
+  const body = <><WriteError result={controller.registerRefusal} />{!controller.awaitingRegisterProof && <form onKeyDown={ime.onKeyDown} onCompositionStart={ime.onCompositionStart} onCompositionEnd={ime.onCompositionEnd} className="grid gap-4 break-keep" onSubmit={e => { if (locked) e.preventDefault(); else submit(e); }}>
     <p className="text-xs text-text-secondary">{tx(discussionText.issueRegisterNote)}</p>
     {field('title', tx(sharedText.title), ISSUE_LIMITS.title, true, false)}{field('body', tx(sharedText.description), ISSUE_LIMITS.body, true)}{field('expected', tx(sharedText.expected), ISSUE_LIMITS.body)}{field('actual', tx(sharedText.actual), ISSUE_LIMITS.body)}{field('repro', tx(sharedText.repro), ISSUE_LIMITS.body)}
-    <WriteFeedback controller={controller} slotKey={key} />
-    <div className="flex justify-end gap-2"><Button type="button" variant="secondary" size="toolbar" onClick={onClose}>{tx(formText.close)}</Button><Button type="submit" variant="primary" size="toolbar" disabled={locked}>{pending ? tx(formText.saving) : tx(roundText.registerItem)}</Button></div>
-  </form>;
+    <WriteFeedback controller={controller} slotKey={key} onRetry={() => { requested.current = controller.retry(key); }} />
+    <div className="flex justify-end gap-2"><Button type="button" variant="secondary" size="toolbar" onClick={onClose}>{tx(formText.close)}</Button><Button type="submit" variant="primary" size="toolbar" disabled={locked || !controller.canRegister}>{pending ? tx(formText.saving) : tx(roundText.registerItem)}</Button></div>
+  </form>}</>;
   return ui.drawer({ title: tx(roundText.registerItem), subtitle: `Round ${round.seq}`, body, requestClose: onClose, returnFocusRef });
 }
 
@@ -323,13 +361,14 @@ export function IssueLink({ api, round, attemptId, rule, controller, onOpenIssue
   const refs = rule.evidence.slice(0, ISSUE_LIMITS.evidencePerOccurrence).map(({ fileRef, line, fileSha256 }) => ({ fileRef, line, fileSha256 }));
   const withEvidence = draft.evidence !== 'false' && refs.length > 0;
   const issueId = draft.issueId ?? '';
-  const link = () => { if (!locked && issueId) void controller.link(key, { issueId, roundId: round.id, attemptId, ruleResultId: rule.id }, withEvidence ? refs : null); };
+  const link = () => { if (!locked && controller.canLink && issueId) void controller.link(key, { issueId, roundId: round.id, attemptId, ruleResultId: rule.id }, withEvidence ? refs : null); };
   // The candidate list stays outside the form: its «더 보기» and retry buttons must never submit a link.
-  return <Section title={tx(discussionText.linkSectionTitle)}><CursorFeed<ValidationIssueRow> api={api} name="validationIssues" params={{ projectId: round.projectId }} label={tx(discussionText.linkListLabel)} empty={tx(discussionText.noLinkCandidates)} render={row => <Button type="button" variant={row.id === issueId ? 'secondary' : 'ghost'} size="toolbar" className="h-auto max-w-full justify-start whitespace-normal text-left" aria-pressed={row.id === issueId} disabled={locked} onClick={() => controller.edit(key, 'issueId', row.id)}><span className="grid gap-0.5"><span className="text-sm">{row.title}</span><span className="text-xs text-text-secondary">{tx(discussionText.candidateMeta(row.firstRoundId === round.id, row.occurrenceCount, row.roundCount))}</span></span></Button>} />
+  if (controller.awaitingLinkProof) return <WriteError result={controller.linkRefusal} />;
+  return <Section title={tx(discussionText.linkSectionTitle)}><WriteError result={controller.linkRefusal} /><CursorFeed<ValidationIssueRow> api={api} name="validationIssues" params={{ projectId: round.projectId }} label={tx(discussionText.linkListLabel)} empty={tx(discussionText.noLinkCandidates)} render={row => <Button type="button" variant={row.id === issueId ? 'secondary' : 'ghost'} size="toolbar" className="h-auto max-w-full justify-start whitespace-normal text-left" aria-pressed={row.id === issueId} disabled={locked} onClick={() => controller.edit(key, 'issueId', row.id)}><span className="grid gap-0.5"><span className="text-sm">{row.title}</span><span className="text-xs text-text-secondary">{tx(discussionText.candidateMeta(row.firstRoundId === round.id, row.occurrenceCount, row.roundCount))}</span></span></Button>} />
     <form onKeyDown={ime.onKeyDown} onCompositionStart={ime.onCompositionStart} onCompositionEnd={ime.onCompositionEnd} className="grid gap-3" onSubmit={e => { e.preventDefault(); link(); }}>
     <div className="flex flex-wrap items-center gap-2">
       {refs.length ? <label htmlFor={`link-evidence-${rule.id}`} className="flex items-center gap-2 text-xs"><Checkbox id={`link-evidence-${rule.id}`} checked={withEvidence} disabled={locked} onCheckedChange={value => controller.edit(key, 'evidence', String(value === true))} />{tx(discussionText.linkWithEvidence(refs.length))}</label> : <p className="text-xs text-text-secondary">{tx(discussionText.linkWithoutEvidence)}</p>}
-      <Button type="submit" variant="secondary" size="toolbar" className="ml-auto" disabled={locked || !issueId}>{pending ? tx(discussionText.linking) : tx(discussionText.linkRuleResult)}</Button>
+      <Button type="submit" variant="secondary" size="toolbar" className="ml-auto" disabled={locked || !controller.canLink || !issueId}>{pending ? tx(discussionText.linking) : tx(discussionText.linkRuleResult)}</Button>
     </div>
     <WriteFeedback controller={controller} slotKey={key} />
     <WriteFeedback controller={controller} slotKey={evidenceKey} />

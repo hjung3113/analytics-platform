@@ -63,7 +63,7 @@ const lifetimeReads = {
   roundDiscussion: lifetimeRefresh('roundDiscussion'),
 };
 type LifetimeRead = keyof typeof lifetimeReads;
-function mount(search = '', count = 1, route = 'round', extra: (typeof ISSUE_CONTRIBUTE)[] | NonNullable<typeof extraRead> = [], options: { projectId?: string; uploadFile?: NonNullable<Parameters<typeof testAdapter>[0]>['uploadFile']; administerMaterials?: boolean; omitGatePermission?: boolean; probes?: boolean; contribute?: boolean } = {}) {
+function mount(search = '', count = 1, route = 'round', extra: (typeof ISSUE_CONTRIBUTE)[] | NonNullable<typeof extraRead> = [], options: { projectId?: string; uploadFile?: NonNullable<Parameters<typeof testAdapter>[0]>['uploadFile']; administerMaterials?: boolean; omitGatePermission?: boolean; probes?: boolean; contribute?: boolean; link?: boolean } = {}) {
   const projectId = options.projectId ?? ID;
   const extraPermissions = Array.isArray(extra) ? extra : [];
   const override = typeof extra === 'function' ? extra : undefined;
@@ -71,7 +71,7 @@ function mount(search = '', count = 1, route = 'round', extra: (typeof ISSUE_CON
   const sent: { request: MenuAction; resolve(value: ActionResponse<unknown>): void }[] = [];
   const listeners = new Set<() => void>();
   const materialPermissions = options.administerMaterials ? ['console:access' as const] : [];
-  const permissions = ['platform:view' as const, PROJECT_MANAGE, ROUND_MANAGE, ...(options.omitGatePermission ? [] : [GATE_DECIDE]), ...extraPermissions, ...(options.contribute ? [ISSUE_CONTRIBUTE] : []), ...materialPermissions];
+  const permissions = ['platform:view' as const, PROJECT_MANAGE, ROUND_MANAGE, ...(options.omitGatePermission ? [] : [GATE_DECIDE]), ...extraPermissions, ...(options.contribute ? [ISSUE_CONTRIBUTE] : []), ...(options.link ? [ISSUE_LINK] : []), ...materialPermissions];
   let session = testSession(permissions, { user: { id: ID } });
   const adapter = testAdapter({ ...(options.uploadFile ? { uploadFile: options.uploadFile } : {}), session: () => session, subscribe: l => { listeners.add(l); return () => listeners.delete(l); }, menuQuery: async q => {
     queries.push(q as MenuQuery<Record<string, unknown>>);
@@ -3773,4 +3773,317 @@ describe('Round owner lifetime', () => {
     await waitFor(() => expect(discussionField()).toHaveValue(''));
   });
 
+});
+
+describe('Round owner lifetime', () => {
+  const dialog = () => element('[role="dialog"]');
+  const title = '합성 관찰';
+  const draft = '합성 초안';
+  const refusal = '이 동작의 권한이 없습니다. 관리자에게 요청해 주세요.';
+  const sameRequest = '같은 요청 다시 확인';
+  const decisive = { requestId: B, attemptId: B };
+  const earlier = { requestId: ID, attemptId: ID };
+  const gateRound = { ...round, gateAvailability: { ...round.gateAvailability, basis: {
+    decisiveAttemptId: B, attempts: [{ ...decisive, verdict: 'fail' }, { ...earlier, verdict: 'fail' }],
+  } } };
+  const readFailure = (outcome: 'forbidden' | 'error'): ApiResponse<never> => ({
+    ...ok(null), outcome, recovery: { retryable: true },
+  });
+  const host = (search: string, read: NonNullable<typeof extraRead> = () => undefined, link = false) =>
+    mount(search, 2, 'project', q => read(q) ?? twoRoundRead(q), { probes: true, contribute: true, link });
+  type Host = ReturnType<typeof host>;
+  const answer = (t: Host, index: number, outcome: 'ok' | 'unknown' | 'forbidden', data: unknown = null) =>
+    act(async () => t.sent[index]!.resolve({ outcome, data, fieldErrors: [], version: null, replayed: false, correlationId: 'synthetic-owner' }));
+  const stage = async (name: string) => {
+    click(button(name));
+    await waitFor(() => expect(button(name)).toHaveAttribute('aria-pressed', 'true'));
+  };
+
+  function vfHost() {
+    const item = {
+      itemId: 'VF-001', itemKind: 'single', reviewKind: 'defect_candidate', reviewState: 'decidable', pending: true,
+      decisionVersion: 0, binding: { verdictRevision: 'synthetic', snapshotDigest: 'a'.repeat(64), claimDigest: 'b'.repeat(64),
+        membershipDigest: 'c'.repeat(64), evidenceDigest: 'd'.repeat(64), ruleDigest: 'e'.repeat(64) },
+      evidenceRefs: [], ruleResultIds: [], checkIds: [], decisions: [],
+    };
+    return host(`&stage=review&view=vf-review&request=${ID}&attempt=${ID}`, q => {
+      if (q.endpoint === 'logLifecycle.roundDetail') return ok(gateRound);
+      if (q.endpoint !== 'logLifecycle.vfReviewItems') return undefined;
+      const pending = q.params.attemptId === B ? 1 : 9;
+      return ok({ verdictRevision: 'synthetic', counts: { all: pending, pending, stale: 0, hold: 0, missing: 0 },
+        rows: [item], selected: q.params.itemId ? item : null, nextCursor: null, canDecide: true, followups: { updateNeeded: false } });
+    });
+  }
+
+  async function openVfItem() {
+    await waitFor(() => expect(button('VF-001')).toBeEnabled());
+    if (!document.querySelector('[data-testid="vf-review-drawer"]')) click(button('VF-001'));
+    const field = () => within(element('[data-testid="vf-review-drawer"]')).getByLabelText(/사유 \(한 줄\)/);
+    await waitFor(() => expect(field()).toBeEnabled());
+    return field();
+  }
+
+  it('T1 shows and links the decisive attempt on Gate after reviewing the earlier attempt', async () => {
+    const t = vfHost();
+    await openVfItem();
+    await stage('Gate');
+    const summary = () => button(/Gate 결정과 별개/);
+    await waitFor(() => expect(summary()).toHaveTextContent('결정 필요 1'));
+    expect(t.queries.some(q => q.endpoint === 'logLifecycle.vfReviewItems' && q.params.limit === 1
+      && q.params.requestId === B && q.params.attemptId === B)).toBe(true);
+    click(summary());
+    expect(button('검수')).toHaveAttribute('aria-pressed', 'true');
+    expect(query().get('request')).toBe(B);
+    expect(query().get('attempt')).toBe(B);
+  });
+
+  it('T2 preserves the earlier attempt draft through Gate and browser Back', async () => {
+    vfHost();
+    fireEvent.change(await openVfItem(), { target: { value: draft } });
+    await stage('Gate');
+    await traverse('back');
+    expect(query().get('attempt')).toBe(ID);
+    expect(await openVfItem()).toHaveValue(draft);
+  });
+
+  it('T3 a Review step click selects the default attempt and retires the earlier draft', async () => {
+    const t = vfHost();
+    fireEvent.change(await openVfItem(), { target: { value: draft } });
+    await stage('Gate');
+    await stage('검수');
+    activateRoundTab('로그 검증 항목');
+    expect(await openVfItem()).toHaveValue('');
+    expect(t.queries.some(q => q.endpoint === 'logLifecycle.vfReviewItems' && q.params.itemId === 'VF-001'
+      && q.params.attemptId === B)).toBe(true);
+    act(() => {
+      window.history.replaceState(null, '', `?v=1&stage=review&view=vf-review&request=${ID}&attempt=${ID}`);
+      window.dispatchEvent(new PopStateEvent('popstate'));
+    });
+    expect(await openVfItem()).toHaveValue('');
+  });
+
+  function registrationHost() {
+    let saved = false;
+    const t = host('&stage=review&view=verify', q => {
+      if (q.endpoint === 'logLifecycle.validationIssues') return ok({ rows: saved ? [issueRow(B, title)] : [] });
+      if (q.endpoint === 'logLifecycle.validationIssueDetail') return ok(issueDetail(B, title, draft));
+      if (q.endpoint.startsWith('logLifecycle.validationIssue')) return ok({ rows: [] });
+      return undefined;
+    });
+    return { ...t, save: (index: number) => { saved = true; return answer(t, index, 'ok', { id: B }); } };
+  }
+
+  async function openComposer() {
+    await waitFor(() => expect(button('항목 등록', workspaceIssues())).toBeEnabled());
+    click(button('항목 등록', workspaceIssues()));
+    await waitFor(() => expect(document.querySelector('#issue-title')).not.toBeNull());
+  }
+  async function sendRegistration(t: Host) {
+    await openComposer();
+    change('#issue-title', title);
+    change('#issue-body', draft);
+    click(button('항목 등록', dialog()));
+    await waitFor(() => expect(t.sent[0]?.request.action).toBe('logLifecycle.validationIssueRegister'));
+  }
+  const closeComposer = () => click(element('[role="dialog"] button[aria-label="상세 닫기"]'));
+  const expectThread = () => waitFor(() => {
+    expect(query().get('issue')).toBe(B);
+    expect(dialog()).toHaveTextContent(draft);
+  });
+
+  it.each([['T4', true], ['T5', false]] as const)('%s drops registration navigation when its composer has closed (leave step: %s)', async (_, leave) => {
+    const t = registrationHost();
+    await sendRegistration(t);
+    closeComposer();
+    if (leave) await stage('Gate');
+    const focus = button(leave ? 'Gate' : '검수');
+    act(() => focus.focus());
+    const address = window.location.href;
+    const pushes = t.history.mock.calls.length;
+    await t.save(0);
+    await waitFor(() => expect(t.queries.filter(q => q.endpoint === 'logLifecycle.validationIssues').length).toBeGreaterThan(1));
+    expect(window.location.href).toBe(address);
+    expect(t.history).toHaveBeenCalledTimes(pushes);
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    expect(focus).toHaveFocus();
+    if (leave) {
+      await stage('검수');
+      activateRoundTab('결과·결함');
+    }
+    await waitFor(() => expect(button(title, workspaceIssues())).toBeEnabled());
+    await openComposer();
+    expect(element('#issue-title')).toHaveValue('');
+    expect(element('#issue-body')).toHaveValue('');
+  });
+
+  it('T6 opens the saved issue while the sending composer is open', async () => {
+    const t = registrationHost();
+    await sendRegistration(t);
+    await t.save(0);
+    await expectThread();
+  });
+
+  it('T7 opens the saved issue when a reopened composer sends the same-request retry', async () => {
+    const t = registrationHost();
+    await sendRegistration(t);
+    await answer(t, 0, 'unknown');
+    closeComposer();
+    await openComposer();
+    await waitFor(() => expect(button(sameRequest, dialog())).toBeEnabled());
+    click(button(sameRequest, dialog()));
+    await waitFor(() => expect(t.sent[1]?.request).toBe(t.sent[0]?.request));
+    await t.save(1);
+    await expectThread();
+  });
+
+  it('T8 finishes the evidence link off-step and reports it on return without moving the address', async () => {
+    const rule = { ...rules[1]!, evidence: [{ fileRef: 'synthetic-equipment/sample.log', fileSha256: 'a'.repeat(64), line: 7 }] };
+    const t = host(`&stage=review&view=verify&request=${ID}&attempt=${ID}&rule=${rule.id}`, q => {
+      if (q.endpoint === 'logLifecycle.ruleResults') return ok({ rows: [rule], total: 1 });
+      if (q.endpoint === 'logLifecycle.validationIssues') return ok({ rows: [issueRow(B, title)] });
+      return undefined;
+    }, true);
+    await waitFor(() => expect(button(new RegExp(title), dialog())).toBeEnabled());
+    click(button(new RegExp(title), dialog()));
+    click(button('규칙 결과 연결', dialog()));
+    await waitFor(() => expect(t.sent[0]?.request.action).toBe('logLifecycle.validationIssueLinkOccurrence'));
+    await stage('Gate');
+    const address = window.location.href;
+    const pushes = t.history.mock.calls.length;
+    await answer(t, 0, 'ok', { id: B, added: true });
+    await waitFor(() => expect(t.sent[1]?.request).toMatchObject({
+      action: 'logLifecycle.validationIssueLinkEvidence', input: { occurrenceId: B, refs: rule.evidence },
+    }));
+    await answer(t, 1, 'ok', { count: 1 });
+    expect(t.sent).toHaveLength(2);
+    expect(window.location.href).toBe(address);
+    expect(t.history).toHaveBeenCalledTimes(pushes);
+    await traverse('back');
+    await waitFor(() => expect(dialog()).toHaveTextContent('규칙 결과를 연결했습니다. 근거 위치 1개 추가.'));
+  });
+
+  const commentField = () => within(container).queryByRole('textbox', { name: /Round 전체 댓글/ });
+  function discussionHost() {
+    let hold = false;
+    let finish: ((data: ApiResponse<never>) => void) | undefined;
+    const t = host('&stage=review&view=discussion', q => q.endpoint === 'logLifecycle.roundDiscussion'
+      ? hold ? new Promise(resolve => { finish = resolve; }) : ok({ rows: [] }) : undefined);
+    const reads = () => t.queries.filter(q => q.endpoint === 'logLifecycle.roundDiscussion').length;
+    return { ...t, reads, hold: () => { hold = true; }, prove: () => act(async () => {
+      expect(finish).toBeDefined();
+      hold = false;
+      finish!(ok({ rows: [] }));
+    }) };
+  }
+  async function sendComment(t: Host) {
+    await waitFor(() => expect(commentField()).toBeEnabled());
+    fireEvent.change(commentField()!, { target: { value: draft } });
+    click(button('댓글 남기기'));
+    await waitFor(() => expect(t.sent[0]?.request.action).toBe('logLifecycle.roundDiscussionComment'));
+  }
+
+  it.each([['T9', false], ['T10', true]] as const)('%s retires a refused comment (leave step: %s)', async (_, leave) => {
+    const t = discussionHost();
+    await sendComment(t);
+    if (leave) await stage('Gate');
+    const reads = t.reads();
+    t.hold();
+    await answer(t, 0, 'forbidden');
+    if (leave) {
+      await stage('검수');
+      activateRoundTab('Round 토론');
+    }
+    await waitFor(() => expect(document.body).toHaveTextContent(refusal));
+    const field = commentField();
+    if (field && !field.hasAttribute('disabled')) {
+      fireEvent.change(field, { target: { value: '거부 뒤 댓글' } });
+      click(button('댓글 남기기'));
+    }
+    expect(t.sent).toHaveLength(1);
+    expect(commentField()).toBeNull();
+    await waitFor(() => expect(t.reads()).toBeGreaterThan(reads));
+  });
+
+  it('T11 admits a fresh empty comment after the post-refusal read answers', async () => {
+    const t = discussionHost();
+    await sendComment(t);
+    t.hold();
+    const reads = t.reads();
+    await answer(t, 0, 'forbidden');
+    await waitFor(() => expect(t.reads()).toBeGreaterThan(reads));
+    await t.prove();
+    await waitFor(() => expect(commentField()).toBeEnabled());
+    expect(commentField()).toHaveValue('');
+    fireEvent.change(commentField()!, { target: { value: '새 댓글' } });
+    click(button('댓글 남기기'));
+    await waitFor(() => expect(t.sent[1]?.request.input).toEqual({ roundId: ID, body: '새 댓글' }));
+    expect(t.sent[1]?.request.idempotencyKey).not.toBe(t.sent[0]?.request.idempotencyKey);
+  });
+
+  it('T12 retires a refused Gate decision and re-reads before another decision', async () => {
+    let hold = false;
+    let finish: ((data: ApiResponse<never>) => void) | undefined;
+    const t = host('&view=gate', q => q.endpoint === 'logLifecycle.roundDetail' && hold
+      ? new Promise(resolve => { finish = resolve; }) : undefined);
+    await waitFor(() => expect(workspaceGateReason()).toBeEnabled());
+    click(element('[role="radio"][value="rejected"]'));
+    typeWorkspaceGateDraft();
+    click(button('Gate 결정 기록'));
+    click(button('기록', element('[role="alertdialog"]')));
+    await waitFor(() => expect(t.sent[0]?.request.action).toBe('logLifecycle.gateDecide'));
+    hold = true;
+    await answer(t, 0, 'forbidden');
+    await waitFor(() => expect(document.body).toHaveTextContent(refusal));
+    if (workspaceGateReason()) {
+      click(element('[role="radio"][value="rejected"]'));
+      typeWorkspaceGateDraft();
+      click(button('Gate 결정 기록'));
+      const confirm = document.querySelector('[role="alertdialog"]');
+      if (confirm) click(button('기록', confirm));
+    }
+    expect(t.sent).toHaveLength(1);
+    expect(workspaceGateReason()).toBeNull();
+    await waitFor(() => expect(finish).toBeDefined());
+    await act(async () => { hold = false; finish!(ok(round)); });
+    await waitFor(() => expect(workspaceGateReason()).toHaveValue(''));
+  });
+
+  async function sendClose(t: Host) {
+    await waitFor(() => expect(button('차수 종료')).toBeEnabled());
+    click(button('차수 종료'));
+    await waitFor(() => expect(button('차수 종료', dialog())).toBeEnabled());
+    click(button('차수 종료', dialog()));
+    await waitFor(() => expect(t.sent[0]?.request.action).toBe('logLifecycle.roundClose'));
+  }
+
+  it.each(['absent', 'forbidden', 'closed'] as const)('T13 a %s detail ends the close intent even when detail recovers', async loss => {
+    let blocked = false;
+    const t = host('&stage=send', q => q.endpoint === 'logLifecycle.roundDetail' && blocked
+      ? loss === 'forbidden' ? readFailure('forbidden') : ok(loss === 'absent' ? null : { ...round, status: 'closed' })
+      : undefined);
+    await sendClose(t);
+    blocked = true;
+    await answer(t, 0, 'unknown');
+    await waitFor(() => expect(document.querySelector('[role="dialog"] form')).toBeNull());
+    blocked = false;
+    await t.refresh('roundDetail');
+    await waitFor(() => expect(document.querySelector('[role="dialog"]')).toBeNull());
+    click(button('차수 종료'));
+    await waitFor(() => expect(button('차수 종료', dialog())).toBeEnabled());
+    expect(text(sameRequest)).toBe(false);
+  });
+
+  it('T14 a non-denial detail failure preserves the close form and same-key retry', async () => {
+    let failed = false;
+    const t = host('&stage=send', q => q.endpoint === 'logLifecycle.roundDetail' && failed ? readFailure('error') : undefined);
+    await sendClose(t);
+    failed = true;
+    await answer(t, 0, 'unknown');
+    await waitFor(() => expect(button(sameRequest, dialog())).toBeDisabled());
+    failed = false;
+    click(button('다시 시도', dialog()));
+    await waitFor(() => expect(button(sameRequest, dialog())).toBeEnabled());
+    click(button(sameRequest, dialog()));
+    await waitFor(() => expect(t.sent[1]?.request).toBe(t.sent[0]?.request));
+  });
 });
