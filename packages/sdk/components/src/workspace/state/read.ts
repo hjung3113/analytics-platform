@@ -1,6 +1,7 @@
 import { CAP, sumWeights } from '../../dock/engine/shares';
+import { activate } from '../../dock/engine/edit';
 import { normalizeTree } from '../../dock/engine/normalize';
-import { isStackRowNode, panelOrder, type FreeNode, type Layout } from '../../dock/engine/tree';
+import { isStackRowNode, locatePanel, panelOrder, type FreeNode, type Layout } from '../../dock/engine/tree';
 import { weightFromPercent } from '../../dock/schema';
 import { validPreferred } from '../../dock/workspaceGeometry';
 import { migrate } from './migrate';
@@ -91,7 +92,9 @@ export function normalizeWorkspace(state: WorkspaceState, ctx: Ctx, origin: RowH
     const { panels: _old, ...base } = repaired;
     repaired = panels ? { ...base, panels } : base;
   }
-  const next = reconcileStage(repaired, ctx, known, origin);
+  const staged = reconcileStage(repaired, ctx, known, origin);
+  // A primary the layout did not hold (new, returning or put away) arrives in front. One already there keeps the user's tab.
+  const next = locatePanel(layout, spec.primaryId) ? staged : { ...staged, layout: activate(staged.layout, spec.primaryId) };
   if (!next.maximized || next.layout === state.layout) return next;
   const { maximized: _snapshot, ...normal } = next;
   return normal;
