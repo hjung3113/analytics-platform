@@ -52,8 +52,8 @@ function mount(spec: HeatmapSpec) {
   return { ...view, update: (next: HeatmapSpec) => view.rerender(wrap(next)) };
 }
 
-function renderSvg(option: Record<string, unknown>, extraSeries?: Record<string, unknown>) {
-  const chart = echarts.init(null, null, { renderer: 'svg', ssr: true, width: 600, height: 300 });
+function renderSvg(option: Record<string, unknown>, extraSeries?: Record<string, unknown>, width = 600) {
+  const chart = echarts.init(null, null, { renderer: 'svg', ssr: true, width, height: 300 });
   try {
     const series = option.series as Record<string, unknown>[];
     const nextSeries = extraSeries ? [{ ...series[0], ...extraSeries }, ...series.slice(1)] : series;
@@ -78,7 +78,7 @@ type HeatmapRing = {
   };
 };
 
-const pitchFor = (side: number) => side + Math.min(8, side);
+const pitchFor = (side: number) => side + Math.min(8, side / 3);
 
 function drawRings(helpers: HeatmapRing[], width: number, height: number) {
   return helpers.flatMap(({ id, z, data, renderItem }) => data.flatMap(row => {
@@ -120,6 +120,10 @@ function selectionGeometry(columns: number, rows: number, width: number, height:
   return { center, plotRect, scatter, selection, shapes };
 }
 
+const segmentsOf = (shape: SelectionShape | undefined) =>
+  [...(shape?.shape?.pathData ?? '').matchAll(/M([^ ]+) ([^L]+)L([^ ]+) ([^M]+)/g)]
+    .map(([, x1, y1, x2, y2]) => [Number(x1), Number(y1), Number(x2), Number(y2)] as const);
+
 describe('heatmap selection on live cell geometry', () => {
   const selectionColor = () => readColorToken('chart-selection-outline');
   const darkColor = () => readColorToken('chart-heat-seq-4');
@@ -138,10 +142,6 @@ describe('heatmap selection on live cell geometry', () => {
       }))),
     });
   };
-
-  const segmentsOf = (shape: SelectionShape | undefined) =>
-    [...(shape?.shape?.pathData ?? '').matchAll(/M([^ ]+) ([^L]+)L([^ ]+) ([^M]+)/g)]
-      .map(([, x1, y1, x2, y2]) => [Number(x1), Number(y1), Number(x2), Number(y2)] as const);
 
   it.each([0.25, 1, 2.76, 4.99, 5, 20])('keeps at least half of a dark cell’s short side visible at %spx', async width => {
     grid();
@@ -555,7 +555,12 @@ describe('value heatmap cells draw opaque matching the legend (#4131)', () => {
       plot.onEvents?.brushEnd?.({}, {} as never);
     });
     const outline = selectionGeometry(4, 1, 20, 20).shapes.find(shape => shape.style?.stroke === readColorToken('chart-selection-outline'));
-    expect(outline?.shape?.pathData?.match(/M[^H]+/g)).toEqual(['M6 2.25', 'M34 2.25', 'M90 2.25']);
+    const starts = [...(outline?.shape?.pathData ?? '').matchAll(/M([^ ]+) ([^H]+)/g)];
+    expect(starts).toHaveLength(3);
+    for (const [i, column] of [0, 1, 3].entries()) {
+      expect(Number(starts[i]?.[1])).toBeCloseTo((column + 0.5) * pitchFor(20) - 8);
+      expect(Number(starts[i]?.[2])).toBeCloseTo(pitchFor(20) / 2 - 11.75);
+    }
   });
 
   it('resolves status contrast once per tone and fill for the option', () => {
@@ -592,7 +597,7 @@ describe('owner-picked heatmap marks (#4131)', () => {
     if ('reason' in design) continue;
     it(state, async () => {
       if (design.check === 'density') {
-        expect(heatmapSymbolSize(10, 4, 1, 1)).toEqual([5, 2]);
+        expect(heatmapSymbolSize(10, 4, 1, 1)).toEqual([7.5, 3]);
         return;
       }
       const value = 'value' in design ? design.value : design.check === 'fit' ? null : 100;
@@ -613,7 +618,7 @@ describe('owner-picked heatmap marks (#4131)', () => {
       const [scatter, ...helpers] = plot.option.series as [HeatmapScatter & { symbol: string }, ...HeatmapRing[]];
       switch (design.check) {
         case 'shape':
-          expect(heatmapSymbolSize(20, 20, 1, 1)).toEqual([12, 12]);
+          expect(heatmapSymbolSize(20, 20, 1, 1)).toEqual([15, 15]);
           expect(scatter.symbol).toContain('path://M2');
           expect(heatmapCellRadius(2, 20)).toBe(1);
           break;
@@ -622,11 +627,11 @@ describe('owner-picked heatmap marks (#4131)', () => {
           expect(plot.onEvents?.globalout).toBeTypeOf('function');
           break;
         case 'fit': {
-          const item = (scatter.data[0] as unknown as { label: { formatter: () => string }; itemStyle: { borderType: string } });
+          const item = (scatter.data[0] as unknown as { label: { formatter: () => string } });
           expect(item.label.formatter()).toBe('미확인');
           heatmapSizeByGrid.set(gridSpec!, [18, 40]);
           expect(item.label.formatter()).toBe('');
-          expect(item.itemStyle.borderType).toBe('dashed');
+          expect(helpers.find(helper => helper.id === '__missingOutline')?.data).toEqual([[0, 0, 0]]);
           const tooltip = plot.option.tooltip as { formatter: (params: { dataIndex: number }) => string };
           expect(tooltip.formatter({ dataIndex: 0 })).toContain('미확인');
           heatmapSizeByGrid.set(gridSpec!, [42, 40]);
@@ -653,7 +658,7 @@ describe('owner-picked heatmap marks (#4131)', () => {
           const mark = itemAt(marks, 0);
           expect(mark.shape!.x + mark.style!.lineWidth! / 2).toBeCloseTo(cx - 21);
           if (design.check === 'darkest') expect(selected.data[0]?.itemStyle.color).toBe(readColorToken('chart-heat-seq-4'));
-          if (design.check === 'unknown') expect(selected.data[0]?.itemStyle.borderWidth).toBeGreaterThan(0);
+          if (design.check === 'unknown') expect(drawRings(helpers.filter(helper => helper.id === '__missingOutline'), 40, 40)[0]?.style).toMatchObject({ lineWidth: 1, lineDash: 'dashed' });
           if (design.check === 'verdict') {
             const severity = helpers.filter(helper => helper.id.startsWith('__statusOutline'));
             expect(severity.flatMap(helper => helper.data)).toHaveLength(2);
@@ -690,4 +695,107 @@ it('keeps the legend accessible while hiding labels that would overlap at a narr
   expect(within(legend).getByText('100 s')).toBeVisible();
   expect(within(legend).getByText('12.5 s').parentElement).toHaveClass('invisible');
   expect(legend.querySelectorAll('[data-heatmap-step]')).toHaveLength(5);
+});
+
+it.each([100, 600])('draws selection last over all cell borders in a %spx-wide plot', async width => {
+  mount({
+    kind: 'heatmap', xLabels: ['A', 'B', 'C', ...Array.from({ length: 17 }, (_, i) => `M${i}`)], yLabels: ['SYN'],
+    selectedCell: { x: 'A', y: 'SYN' },
+    scale: { type: 'sequential', domain: [0, 100] },
+    cells: [
+      { x: 'A', y: 'SYN', value: 50, status: { tone: 'danger', label: 'Alert' } },
+      { x: 'B', y: 'SYN', value: null },
+      { x: 'C', y: 'SYN', value: 0 },
+    ],
+  });
+  await screen.findByRole('img');
+  const { chart } = renderSvg(plot.option as Record<string, unknown>, undefined, width);
+  try {
+    const display = chart.getZr().storage.getDisplayList(true) as unknown as { style?: { stroke?: string; lineWidth?: number; lineDash?: unknown } }[];
+    const strokes = display.filter(item => (item.style?.lineWidth ?? 0) > 0);
+    const selection = strokes.findIndex(item => item.style?.stroke === readColorToken('chart-selection-outline'));
+    expect(selection).toBeGreaterThan(-1);
+    for (const color of ['chart-status-critical', 'chart-no-data-pattern'] as const) {
+      const layers = strokes.flatMap((item, index) => item.style?.stroke === readColorToken(color) ? [index] : []);
+      expect(layers.length).toBeGreaterThan(0);
+      expect(Math.max(...layers)).toBeLessThan(selection);
+    }
+    if (width === 600) {
+      const backing = strokes.findIndex(item => item.style?.stroke === readColorToken('surface-card') && item.style.lineWidth === 2);
+      expect(backing).toBeGreaterThan(-1);
+      expect(backing).toBeLessThan(selection);
+    }
+  } finally { chart.dispose(); }
+});
+
+it('keeps the missing dash inside the same bounds as the cell fill', async () => {
+  mount({
+    kind: 'heatmap', xLabels: ['A'], yLabels: ['SYN'],
+    cells: [{ x: 'A', y: 'SYN', value: null }],
+  });
+  await screen.findByRole('img');
+  const [scatter, ...helpers] = plot.option.series as [HeatmapScatter, ...HeatmapRing[]];
+  expect(scatter.data[0]?.itemStyle.borderWidth).toBe(0);
+  const [border] = drawRings(helpers, 40, 40);
+  expect(border).toMatchObject({ outerInset: 0, style: { stroke: readColorToken('chart-no-data-pattern'), lineDash: 'dashed' } });
+  expect(border!.shape.width + border!.style.lineWidth).toBe(40);
+  expect(border!.shape.height + border!.style.lineWidth).toBe(40);
+});
+
+it.each(['full', 'standard'] as const)('shows one middle swatch and the sole value in a flat %s legend', async chrome => {
+  const spec: HeatmapSpec = { kind: 'heatmap', xLabels: ['A'], yLabels: ['SYN'], cells: [{ x: 'A', y: 'SYN', value: 7 }] };
+  render(<I18nProvider><AnalysisChart chartId="flat" title="Flat" unit="s" spec={spec} chrome={chrome} /></I18nProvider>);
+  await screen.findByRole('img');
+  const steps = screen.getByRole('group', { name: '7 s' }).querySelectorAll('[data-heatmap-step]');
+  expect(steps).toHaveLength(1);
+  const color = (plot.option.series as HeatmapScatter[])[0]?.data[0]?.itemStyle.color;
+  expect(color).toBe(readColorToken('chart-heat-seq-2'));
+  expect(steps[0]).toHaveStyle({ backgroundColor: color });
+});
+
+it.each([
+  { scale: { type: 'sequential', domain: [0.1, 0.9] }, cut: 0.2, colors: ['chart-heat-seq-0', 'chart-heat-seq-1'] },
+  { scale: { type: 'diverging', domain: [-1.6, 1.6], pivot: 0 }, cut: -1.2, colors: ['chart-heat-div-0', 'chart-heat-div-1'] },
+  { scale: { type: 'sequential', domain: [1, 1.000000000000008] }, cut: 1.000000000000001, colors: ['chart-heat-seq-0', 'chart-heat-seq-1'] },
+] as const)('owns the displayed $cut s cut in the upper step of $scale.type', async ({ scale, cut, colors }) => {
+  const epsilon = Number.EPSILON;
+  const xLabels = ['Below', 'At', 'Above'];
+  const spec: HeatmapSpec = {
+    kind: 'heatmap', xLabels, yLabels: ['SYN'], scale: { ...scale, domain: [...scale.domain] },
+    valueFormat: () => 'rounded',
+    cells: xLabels.map((x, index) => ({ x, y: 'SYN', value: [cut - epsilon, cut, cut + epsilon][index]! })),
+  };
+  mount(spec);
+  await screen.findByRole('img');
+  expect(screen.getByText(`${cut} s`)).toBeInTheDocument();
+  expect((plot.option.series as HeatmapScatter[])[0]?.data.map(item => item.itemStyle.color)).toEqual([
+    readColorToken(colors[0]), readColorToken(colors[1]), readColorToken(colors[1]),
+  ]);
+});
+
+it('paints an uninterrupted compact perimeter across a missing cell in the selected region', async () => {
+  mount({
+    kind: 'heatmap', xLabels: ['A', 'B', 'C'], yLabels: ['SYN'],
+    cells: [{ x: 'A', y: 'SYN', value: 0 }, { x: 'B', y: 'SYN', value: null }, { x: 'C', y: 'SYN', value: 100 }],
+  });
+  await screen.findByRole('img');
+  act(() => {
+    plot.onEvents?.brushselected?.({ batch: [{ selected: [{ seriesIndex: 0, dataIndex: [0, 1, 2] }] }] }, {} as never);
+    plot.onEvents?.brushEnd?.({}, {} as never);
+  });
+  const { shapes } = selectionGeometry(3, 1, 2.76, 18);
+  const stroke = readColorToken('chart-selection-outline');
+  const outlines = shapes.filter(shape => shape.style?.stroke === stroke);
+  expect(outlines).toHaveLength(1);
+  expect(outlines[0]?.style?.lineDash).toBeUndefined();
+  expect(segmentsOf(outlines[0])).toHaveLength(8);
+});
+
+it('does not format an unused heatmap boundary when rendering a donut', async () => {
+  const valueFormat = vi.fn(String);
+  render(<I18nProvider><AnalysisChart chartId="donut" title="Donut" unit="s"
+    spec={{ kind: 'donut', slices: [{ id: 'a', label: 'A', value: 7 }], valueFormat }} /></I18nProvider>);
+  await screen.findByRole('img');
+  expect(valueFormat).toHaveBeenCalledWith(7);
+  expect(valueFormat).not.toHaveBeenCalledWith(0);
 });

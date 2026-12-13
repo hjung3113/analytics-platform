@@ -121,6 +121,15 @@ function heatmapRectRing<T extends HeatmapRingItem>(
   };
 }
 
+// Pixel borders share the same inset geometry and paint before the selection series.
+export function heatmapMissingOutlines(values: readonly (number | null)[][], symbolSize: number[], takenSeriesIds: Set<string>, stroke: string) {
+  if (!values.length) return [];
+  return [heatmapRectRing(helperSeriesId('__missingOutline', takenSeriesIds), 3, values.map(value => ({ value, stroke })), symbolSize, shortSide => {
+    const lineWidth = Math.min(CHART_MARKS.heatmapUnknownWidth, shortSide / 2);
+    return { lineWidth, inset: lineWidth / 2 };
+  })];
+}
+
 type HeatmapStatusCell = { value: (number | null)[]; status: ChartStatus; fill: string; opacity?: number };
 type HeatmapStatusPaint = { stroke: string; backing: string | undefined };
 
@@ -220,7 +229,10 @@ function compactSelectionOutline(
   const offset = (side: number) => Math.max(COMPACT_SELECTION_DEPTH, (MIN_COMPACT_SELECTION_SIDE - side) / 2);
   for (const item of items) {
     const cell = cellAt(item);
-    const paths = item.dashed ? dashed : solid;
+    // An isolated missing selection can use a dash. A shared perimeter stays continuous
+    // across missing cells; the inset dash on the cell still identifies the missing reading.
+    const isolated = item.dashed && SELECTION_SIDES.every(({ dx, dy }) => !isSelected(item.x + dx, item.y + dy));
+    const paths = isolated ? dashed : solid;
     for (const { dx, dy, axis, sign } of SELECTION_SIDES) {
       if (isSelected(item.x + dx, item.y + dy)) continue;
       const vertical = axis === 'x';

@@ -44,7 +44,14 @@ describe('heatmap cell statuses (#2326)', () => {
     const data = option().series[0]?.data;
     expect(data?.map(c => c.itemStyle.color)).toEqual(['chart-status-warn', 'chart-no-data'].map(name => readColorToken(name as 'chart-status-warn' | 'chart-no-data')));
     expect(data?.every(c => c.label?.show && c.label.formatter().includes('○'))).toBe(true);
-    expect(data?.[1]?.itemStyle.borderColor).toBe(readColorToken('chart-no-data-pattern'));
+    const series = plot.option.series as {
+      id?: string;
+      renderItem: (params: unknown, api: unknown) => { style: { lineDash?: string } };
+    }[];
+    const outline = series.find(s => s.id === '__statusOutline')!;
+    const renderOutline = (index: number) => outline.renderItem({}, { value: () => index, coord: () => [0, 0] });
+    expect(renderOutline(0).style.lineDash).toBeUndefined();
+    expect(renderOutline(1).style.lineDash).toBe('dashed');
     expect(screen.getAllByText('판정 불가')).toHaveLength(1);
     expect(option().tooltip.formatter({ dataIndex: 1 })).toContain('○ 판정 불가 · Recipe 미구분');
     act(() => plot.onEvents?.click?.({ componentType: 'series', seriesIndex: 0, dataIndex: 1 }, {} as never));

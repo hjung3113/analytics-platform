@@ -56,6 +56,7 @@ export function chartMarkFontSize(element?: Element) {
  */
 export const CHART_MARKS = {
   heatmapGap: 8,
+  heatmapGapPitchShare: 0.25,
   heatmapRadius: 2,
   heatmapSelectionOffset: 1,
   heatmapCompactSelectionWidth: 2,

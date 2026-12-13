@@ -1,27 +1,20 @@
 import { useLayoutEffect, useRef, useState } from 'react';
 import { cn } from '@ap/ui';
-import type { ThemeColorToken } from '@ap/ui/theme';
 import { token } from './EChart';
 import { useChartFontGeneration } from './chartTextMeasure';
+import type { HeatmapRampScale } from './heatmapScale';
 
-type RampTick = { fraction: number; text: string };
-
-/** Nearest ramp stop owns the interval between its two midpoints. */
-export function heatmapRampBoundaries(count: number) {
-  return [0, ...Array.from({ length: count - 1 }, (_, i) => (i + 0.5) / (count - 1)), 1];
-}
-
-export function HeatmapRamp({ ramp, boundaries, labels, pivot, inline }: {
-  ramp: readonly ThemeColorToken[];
-  boundaries: readonly number[];
-  labels: readonly string[];
+export function HeatmapRamp({ scale, unit, pivot, inline }: {
+  scale: HeatmapRampScale;
+  unit: string;
   pivot?: string;
   inline?: boolean;
 }) {
   const band = useRef<HTMLDivElement>(null);
   const [hidden, setHidden] = useState<ReadonlySet<number>>(() => new Set());
   const fontGeneration = useChartFontGeneration({ enabled: true });
-  const ticks: RampTick[] = labels.map((text, index) => ({ text, fraction: boundaries[index]! }));
+  const { steps, ticks: cuts } = scale;
+  const ticks = cuts.map(({ value, fraction }) => ({ text: `${value} ${unit}`, fraction }));
   if (pivot !== undefined) ticks.push({ text: pivot, fraction: 0.5 });
   const accessibleName = ticks.map(tick => tick.text).filter(Boolean).join(' · ');
 
@@ -35,10 +28,10 @@ export function HeatmapRamp({ ramp, boundaries, labels, pivot, inline }: {
       const invisible = new Set<number>();
       // Endpoints and the named target take priority over intermediate boundaries when space runs out.
       const nodes = [...element.querySelectorAll<HTMLElement>('[data-heatmap-tick]')];
-      const order = [0, labels.length - 1, ...(pivot === undefined ? [] : [labels.length]), ...labels.slice(1, -1).map((_, index) => index + 1)];
+      const order = [0, cuts.length - 1, ...(pivot === undefined ? [] : [cuts.length]), ...cuts.slice(1, -1).map((_, index) => index + 1)];
       for (const index of new Set(order)) {
         const node = nodes[index];
-        const fraction = index === labels.length ? 0.5 : boundaries[index];
+        const fraction = index === cuts.length ? 0.5 : cuts[index]?.fraction;
         if (!node || fraction === undefined) continue;
         const textWidth = node.offsetWidth;
         let left = fraction * width - textWidth / 2;
@@ -57,14 +50,14 @@ export function HeatmapRamp({ ramp, boundaries, labels, pivot, inline }: {
     const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(fit);
     observer?.observe(element);
     return () => observer?.disconnect();
-  }, [boundaries, labels, pivot, fontGeneration]);
+  }, [cuts, unit, pivot, fontGeneration]);
 
   return <div ref={band} role="group" aria-label={accessibleName} title={accessibleName}
     className={cn('relative min-w-0 pb-4', inline ? 'w-96 max-w-full' : 'w-full')}>
     <div aria-hidden className="flex h-2 overflow-hidden rounded">
-      {ramp.map((color, index) =>
+      {steps.map(({ color, from, to }) =>
         // eslint-disable-next-line shadcn/no-inline-styles -- the ramp uses the exact resolved fill and numeric interval of each step
-        <span key={color} data-heatmap-step style={{ backgroundColor: token(color), width: `${100 * (boundaries[index + 1]! - boundaries[index]!)}%` }} />)}
+        <span key={color} data-heatmap-step style={{ backgroundColor: token(color), width: `${100 * (to - from)}%` }} />)}
     </div>
     {ticks.map(({ text, fraction }, index) => {
       const target = pivot !== undefined && index === ticks.length - 1;

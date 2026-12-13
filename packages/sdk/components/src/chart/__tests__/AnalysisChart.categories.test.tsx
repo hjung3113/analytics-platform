@@ -36,16 +36,16 @@ it('names held values in the legend, tooltip, accessible description and table',
 it('follows the controlled cell coordinates across updates and clears the border on null', async () => {
   const view = mount({ ...heat, selectedCell: { x: 'A', y: 'Row' } });
   await screen.findByRole('img');
-  const borders = () => option().series[0]?.data.map(d => d.itemStyle);
+  const missing = () => option().series.find(series => series.id === '__missingOutline')?.data;
   const selection = () => option().series.find(series => series.id === '__selectionOutline')?.data;
   expect(selection()).toEqual([[0, 0, 0]]);
-  expect(borders()).toMatchObject([{ borderWidth: 0 }, { borderWidth: 1, borderType: 'dashed' }]);
+  expect(missing()).toEqual([[1, 0, 0]]);
   view.update({ ...heat, selectedCell: { x: 'B', y: 'Row' } });
   expect(selection()).toEqual([[1, 0, 0]]);
-  expect(borders()).toMatchObject([{ borderWidth: 0 }, { borderWidth: 1, borderType: 'dashed' }]);
+  expect(missing()).toEqual([[1, 0, 0]]);
   view.update({ ...heat, selectedCell: null });
   expect(selection()).toBeUndefined();
-  expect(borders()).toMatchObject([{ borderWidth: 0 }, { borderWidth: 1, borderType: 'dashed' }]);
+  expect(missing()).toEqual([[1, 0, 0]]);
 });
 
 it('uses the highlighted cell in the selection summary on initial render, update and clear', async () => {

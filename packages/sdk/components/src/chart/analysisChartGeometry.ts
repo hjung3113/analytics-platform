@@ -56,7 +56,7 @@ export function projectStackShares(series: ChartSeries[]) {
 
 /** Each axis gives its cell at least as much space as its gap. */
 export function heatmapCellGap(pitch: number): number {
-  return Math.min(CHART_MARKS.heatmapGap, Math.max(0, pitch / 2));
+  return Math.min(CHART_MARKS.heatmapGap, Math.max(0, pitch * CHART_MARKS.heatmapGapPitchShare));
 }
 
 export function heatmapSymbolSize(plotWidth: number, plotHeight: number, xCount: number, yCount: number): [number, number] {
