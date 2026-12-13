@@ -207,8 +207,7 @@ describe('HW Time table page', () => {
     afterEach(() => vi.unstubAllGlobals());
 
     it('uses the query chip format and updates on Apply', async () => {
-      const status = renderPeriod();
-      const caption = () => status()?.replaceAll('\u2060', '').replaceAll('\u00a0', ' ');
+      const caption = renderPeriod();
       const initial = `${before}12-31 → 01-01 (${days})${after}`;
       await waitFor(() => expect(caption()).toContain(initial));
       fireEvent.click(screen.getByRole('button', { name: 'Edit period' }));
@@ -219,8 +218,14 @@ describe('HW Time table page', () => {
 
     it('keeps both dates and the day count together while the caption words can wrap', async () => {
       const status = renderPeriod();
-      const period = `12-\u206031\u00a0→\u00a001-\u206001\u00a0(2\u2060${days.slice(1)})`;
+      const period = `12-31 → 01-01 (${days})`;
       await waitFor(() => expect(status()).toContain(`${before}${period}${after}`));
+      const periodText = screen.getByText(period);
+      expect(periodText.textContent).toBe(period);
+      expect(periodText.parentElement?.textContent).toBe(`${before}${period}${after}`);
+      expect(periodText.classList.contains('whitespace-nowrap')).toBe(true);
+      expect(periodText.closest('.break-keep')).not.toBeNull();
+      expect(periodText.closest('[data-table-status-line]')?.getAttribute('aria-live')).toBe('polite');
     });
   });
 

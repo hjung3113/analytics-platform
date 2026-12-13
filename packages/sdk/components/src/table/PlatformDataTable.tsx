@@ -224,8 +224,8 @@ type TableBaseProps<T> = {
   isRowMuted?: (row: T) => boolean;
   preferenceKey: string;
   pageSize?: number;
-  /** Short, visible text after the SDK-owned result count that wraps as needed while an answered offset result is displayed. */
-  resultSummaryText?: string;
+  /** Short, localized inline content after the SDK-owned count for the displayed offset result. */
+  resultSummaryText?: ReactNode;
   /** Optional keyset/externally paged surface: summary and previous/next controls are owned by the caller.
    * `loadPage` returns the current chunk; no result-wide total is claimed. Default keeps offset pagination. */
   externalPagination?: { summary: ReactNode; controls: ReactNode };
@@ -626,7 +626,7 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
   const filterLine = filterFields.length > 0 && <div className={cn('min-w-0 flex-1', mergeToolbar && hasLead ? 'basis-40' : (!mergeToolbar || hasLeftPageControls) && 'basis-80')}><FilterLine fields={filterFields} filters={columnFilters.filters} lang={lang} dropped={droppedNote.dropped} onChange={droppedNote.change} onClear={() => { columnFilters.clear(); droppedNote.reset(); }} limit={columnFilters.limit} check={p.urlState?.validate} /></div>;
   const pageControlsNode = p.pageControls && <div ref={pageControlsOnRight ? undefined : pageControls.ref} data-table-page-controls className="flex min-w-0 max-w-full flex-wrap items-center gap-2">{p.pageControls}</div>;
   let resultSummary: ReactNode = t('loading');
-  let resultSummaryText: string | undefined;
+  let resultSummaryText: ReactNode;
   if (shown && !(loading && outOfRange)) {
     if (!success) resultSummary = '—';
     else if (p.externalPagination) resultSummary = p.externalPagination.summary;
@@ -638,8 +638,9 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
       else resultSummary = m(data.total === 1 ? 'tableSummaryPageOne' : 'tableSummaryPage', { total, page: shownPage + 1, pages: pageCount });
     }
   }
-  const resultCount = <span ref={resultSummaryText ? undefined : countSpan.ref} className={cn('tabular whitespace-nowrap', !mergeToolbar && !resultSummaryText && 'ml-auto')}>{resultSummary}</span>;
-  const resultCountGroup = resultSummaryText ? (
+  const hasResultSummaryText = resultSummaryText != null && resultSummaryText !== '' && typeof resultSummaryText !== 'boolean';
+  const resultCount = <span ref={hasResultSummaryText ? undefined : countSpan.ref} className={cn('tabular whitespace-nowrap', !mergeToolbar && !hasResultSummaryText && 'ml-auto')}>{resultSummary}</span>;
+  const resultCountGroup = hasResultSummaryText ? (
     <span ref={countSpan.ref} className={cn('flex min-w-0 max-w-full flex-wrap items-baseline gap-1 tabular', !mergeToolbar && 'ml-auto')}>
       {resultCount}
       <span className="min-w-0 whitespace-normal wrap-anywhere break-keep">
@@ -650,7 +651,7 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
   const resultLine = (
     <div ref={statusLine.ref} data-table-status-line className={cn('relative flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-text-muted', p.fill && 'shrink-0', !mergeToolbar && 'min-h-9 border-t border-border-subtle px-3 py-1.5')} aria-live={groupedOutcome ? 'off' : 'polite'}>
       {!mergeToolbar && filterLine}
-      {descriptionByCount ? <span className={cn('inline-flex items-center gap-2', resultSummaryText && 'min-w-0 max-w-full')}><ToolbarDescription subtitle={p.subtitle} lang={lang} descriptionId={descriptionId} />{resultCountGroup}</span> : resultCountGroup}
+      {descriptionByCount ? <span className={cn('inline-flex items-center gap-2', hasResultSummaryText && 'min-w-0 max-w-full')}><ToolbarDescription subtitle={p.subtitle} lang={lang} descriptionId={descriptionId} />{resultCountGroup}</span> : resultCountGroup}
       <span className="relative flex min-w-0 flex-wrap items-center gap-2">
         {/* Keep the label measurable while idle without extending the page's scroll width. */}
         <span className={refreshing ? 'contents' : 'invisible pointer-events-none absolute w-0 overflow-hidden'}>

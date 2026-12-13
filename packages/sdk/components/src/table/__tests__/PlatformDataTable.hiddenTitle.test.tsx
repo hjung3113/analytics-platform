@@ -135,6 +135,18 @@ describe('PlatformDataTable hidden page title (#1234)', () => {
     expect(text).toBeVisible();
   });
 
+  it('renders inline result summary content in the polite result line', async () => {
+    render(<I18nProvider><PlatformProvider equipmentAxes={[]} adapter={adapter} registry={registry}>
+      <PlatformDataTable title="Audit" ariaLabel="Audit rows" columns={columns} getRowId={row => row.id}
+        rows={[{ id: 'a' }]} resultSummaryText={<>Aggregated for <span className="whitespace-nowrap">12-31 → 01-01 (2d)</span></>}
+        preferenceKey="result-content" height={300} />
+    </PlatformProvider></I18nProvider>);
+    const period = await screen.findByText('12-31 → 01-01 (2d)');
+    expect(period).toHaveClass('whitespace-nowrap');
+    expect(period.parentElement?.textContent).toBe('Aggregated for 12-31 → 01-01 (2d)');
+    expect(period.closest('[data-table-status-line]')).toHaveAttribute('aria-live', 'polite');
+  });
+
   it.each([
     { lang: 'ko', count: '2건 · 1/2 페이지', period: '조회 기간 2026-12-29~2027-01-03 집계' },
     { lang: 'en', count: '2 results · page 1/2', period: 'Aggregated for 2026-12-29~2027-01-03' },

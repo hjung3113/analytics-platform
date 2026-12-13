@@ -105,11 +105,8 @@ export default function RawTablePanel({ linked = false, equipment, highlightedRo
   const { lang } = useI18n();
   const { pageParam, setPage } = usePlatform();
   const { from, to } = useQueryContext();
-  // Keep the chip's visible punctuation. Prevent breaks at hyphens, spaces and the localized day suffix.
-  const period = from && to ? formatPeriod(from, to, lang)
-    .replaceAll('-', '-\u2060')
-    .replaceAll(' ', '\u00a0')
-    .replaceAll(/(?<=\d)\p{L}/gu, '\u2060$&') : undefined;
+  const period = from && to ? formatPeriod(from, to, lang) : undefined;
+  const [beforePeriod, afterPeriod] = HW_TIME_MESSAGES.tablePageQueryPeriod[lang].split('{period}');
   const filter = useHwTimeFilterContext();
   const module = linked ? null : pageParam('drillModule');
   const motion = linked ? null : pageParam('drillMotion');
@@ -196,7 +193,7 @@ export default function RawTablePanel({ linked = false, equipment, highlightedRo
       : <PlatformDataTable<HwTimeTableRow> fill editableColumnGroups
         title={m('tablePageHwTimeTable')} ariaLabel={m('tablePageHwTimeOperationTimeTable')}
         subtitle={level === 2 ? undefined : (m('tablePageUseTheArrowBesideAValueTo'))}
-        resultSummaryText={period === undefined ? undefined : m('tablePageQueryPeriod', { period })}
+        resultSummaryText={period === undefined ? undefined : <>{beforePeriod}<span className="whitespace-nowrap">{period}</span>{afterPeriod}</>}
         columns={columns} getRowId={row => row.id} filterKey={JSON.stringify(queryDrill)} preferenceKey={`hw-time-table:columns:v1:L${level + 1}`}
         activeRowId={focus} highlightedRowIds={highlightedRowIds} pageSize={25} urlState={urlState}
         loadPage={(query, signal) => pages.fetch({ ...queryDrill, ...query, sorting: serverSorting(query.sorting) }, signal)}
