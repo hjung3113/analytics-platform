@@ -5,6 +5,7 @@ import { deleteRecoveryFixtureParents } from '../../../test-support/recovery-fix
 // runs this suite against live Postgres outside the sandbox.
 
 import { randomUUID } from 'node:crypto';
+import type { MilestoneStatusFilter } from '@ap/feature-shared';
 
 import type { FastifyInstance } from 'fastify';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -184,7 +185,7 @@ describe.skipIf(!runIntegration)('POST /tasks/:id/milestone (#514 B1b)', () => {
     if (status !== 'planning') {
       await migrateHandle.pool.query('update task.milestones set status = $2 where id = $1', [
         id,
-        status,
+        status satisfies MilestoneStatusFilter,
       ]);
     }
     return id;

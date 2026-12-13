@@ -1,3 +1,4 @@
+import type { MilestoneStatusFilter } from '@ap/feature-shared';
 import { sql } from 'drizzle-orm';
 
 import type { Db } from '../../db/client.js';
@@ -60,7 +61,7 @@ export async function insertMilestone(
     startDate: string;
     targetDate: string;
     createdBy: string;
-    status?: string;
+    status?: MilestoneStatusFilter;
   },
 ): Promise<MilestoneRow> {
   const displayRows = await tx.execute<{ v: string }>(sql`
@@ -97,7 +98,7 @@ export async function insertMilestone(
   ];
   if (input.status !== undefined) {
     columns.push(sql`status`);
-    values.push(sql`${input.status}`);
+    values.push(sql`${input.status satisfies MilestoneStatusFilter}`);
   }
   const result = await tx.execute<Record<string, unknown>>(sql`
     INSERT INTO task.milestones (${sql.join(columns, sql`, `)})
@@ -114,11 +115,11 @@ export async function listMilestonesByWorkspace(
   input: {
     workspaceId: string;
     managedSystemId?: string;
-    status?: string;
+    status?: MilestoneStatusFilter;
   },
 ): Promise<MilestoneRow[]> {
   const predicates = [sql`workspace_id = ${input.workspaceId}`];
-  if (input.status !== undefined) predicates.push(sql`status = ${input.status}`);
+  if (input.status !== undefined) predicates.push(sql`status = ${input.status satisfies MilestoneStatusFilter}`);
   if (input.managedSystemId !== undefined) {
     predicates.push(sql`primary_managed_system_id = ${input.managedSystemId}`);
   }
@@ -176,7 +177,7 @@ export async function updateMilestone(
       analyticsAreaId?: string | null;
       startDate?: string;
       targetDate?: string;
-      status?: string;
+      status?: MilestoneStatusFilter;
     };
   },
 ): Promise<MilestoneRow> {
@@ -191,7 +192,7 @@ export async function updateMilestone(
   }
   if (input.patch.startDate !== undefined) sets.push(sql`start_date = ${input.patch.startDate}`);
   if (input.patch.targetDate !== undefined) sets.push(sql`target_date = ${input.patch.targetDate}`);
-  if (input.patch.status !== undefined) sets.push(sql`status = ${input.patch.status}`);
+  if (input.patch.status !== undefined) sets.push(sql`status = ${input.patch.status satisfies MilestoneStatusFilter}`);
   const result = await tx.execute<Record<string, unknown>>(sql`
     UPDATE task.milestones
        SET ${sql.join(sets, sql`, `)}
