@@ -1,3 +1,4 @@
+import type { EquipmentLayoutDocument, TemplateDocument } from '@eqv/core';
 import { sql } from 'drizzle-orm';
 import {
   check,
@@ -32,7 +33,7 @@ export const layoutDrafts = eqvSchema.table(
     id: uuid('id').primaryKey().default(sql`gen_random_uuid()`),
     workspaceId: uuid('workspace_id').notNull().references(() => workspaces.id),
     layoutId: text('layout_id').notNull(),
-    document: jsonb('document').notNull(),
+    document: jsonb('document').$type<EquipmentLayoutDocument>().notNull(),
     version: integer('version').notNull().default(1),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().default(sql`now()`),
     createdBy: uuid('created_by').notNull().references(() => actors.id),
@@ -55,7 +56,7 @@ export const layoutRevisions = eqvSchema.table(
     workspaceId: uuid('workspace_id').notNull().references(() => workspaces.id),
     layoutId: text('layout_id').notNull(),
     revision: text('revision').notNull(),
-    document: jsonb('document').notNull(),
+    document: jsonb('document').$type<EquipmentLayoutDocument>().notNull(),
     publishedAt: timestamp('published_at', { withTimezone: true }).notNull().default(sql`now()`),
     publishedBy: uuid('published_by').notNull().references(() => actors.id),
   },
@@ -76,7 +77,7 @@ export const templates = eqvSchema.table(
     workspaceId: uuid('workspace_id').notNull().references(() => workspaces.id),
     templateId: text('template_id').notNull(),
     name: text('name').notNull(),
-    document: jsonb('document').notNull(),
+    document: jsonb('document').$type<TemplateDocument>().notNull(),
     promotedFromLayoutId: text('promoted_from_layout_id').notNull(),
     promotedFromRevision: text('promoted_from_revision').notNull(),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().default(sql`now()`),
