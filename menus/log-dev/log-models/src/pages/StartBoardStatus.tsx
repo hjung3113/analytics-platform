@@ -228,14 +228,15 @@ function ReadNotice({ response, retry }: { response: ApiResponse<unknown>; retry
   return <OutcomeView response={response} onRetry={retry} compact>{() => null}</OutcomeView>;
 }
 
-export function BoardLists({ canRegister, canCreate }: { canRegister: boolean; canCreate: boolean }) {
+export function BoardLists({ canRegister, canCatalog, canCreate }: { canRegister: boolean; canCatalog: boolean; canCreate: boolean }) {
   const { tx } = useI18n();
   const { can, resolveLink } = usePlatform();
   const [draft, setDraft] = useState('');
   const [q, setQuery] = useState('');
   const ime = useImeEnterGuard();
   const review = resolveLink(REVIEW_MENU);
-  const canReview = can(ITEM_DECIDE) && review.allowed;
+  const canDecide = can(ITEM_DECIDE);
+  const canReview = canDecide && review.allowed;
   const canUpload = can(ROUND_MANAGE);
   const source = startBoardReviewSource();
   const projectColumns = useProjectColumns(canUpload);
@@ -270,13 +271,13 @@ export function BoardLists({ canRegister, canCreate }: { canRegister: boolean; c
     setDraft('');
     setQuery('');
   }}>{tx(text.clearSearch)}</Button>;
-  const allRestricted = !canRegister && !canUpload && !canReview;
+  const allRestricted = !canRegister && !canUpload && !canDecide;
   const missing: Text[] = [];
   if (!canRegister) missing.push(text.projectManagement);
-  if (canRegister && !canCreate) missing.push(text.catalogRegistration);
+  if (canRegister && !canCatalog) missing.push(text.catalogRegistration);
   if (!canUpload) missing.push(text.roundManagement);
-  if (!canReview) missing.push(text.reviewDecision);
-  const permissionNotice = allRestricted ? text.readOnly : missing.length ? text.missingPermissions(missing) : undefined;
+  if (!canDecide) missing.push(text.reviewDecision);
+  const permissionNotice = allRestricted && moreProjects.allowed ? text.readOnly : missing.length ? text.missingPermissions(missing) : undefined;
   const projectTitle = tx(allRestricted ? text.readableProjects : text.projects);
   const renderLists = (reviews?: BoardRead<StartBoardReviewRow>) => {
     const combined = !q && projects.status === 'answered' && projects.confirmedEmpty

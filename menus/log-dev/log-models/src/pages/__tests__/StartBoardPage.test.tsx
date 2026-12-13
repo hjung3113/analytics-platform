@@ -44,6 +44,31 @@ const restrictedRegistry = createRegistry({
   permissions: [...registryConfig.permissions, restrictedRound],
   menus: registryConfig.menus.map(menu => menu.id === 'log-model-round' ? { ...menu, permission: restrictedRound } : menu),
 });
+type DestinationState = 'registered' | 'absent' | 'denied';
+type Destinations = {
+  queue?: DestinationState;
+  catalog?: DestinationState;
+  models?: 'registered' | 'denied';
+};
+const restrictedDestination = menuPermission('fixture:destination-view');
+
+function registryForDestinations({ queue = 'registered', catalog = 'registered', models = 'registered' }: Destinations) {
+  const states: Partial<Record<string, DestinationState>> = {
+    'log-my-queue': queue,
+    'log-knowledge-catalog': catalog,
+    'log-models': models,
+  };
+  return createRegistry({
+    ...registryConfig,
+    permissions: [...registryConfig.permissions, restrictedDestination],
+    menus: registryConfig.menus.filter(menu => states[menu.id] !== 'absent')
+      .map(menu => {
+        if (states[menu.id] === 'denied') return { ...menu, permission: restrictedDestination };
+        if (menu.id === 'log-knowledge-catalog') return { ...menu, permission: catalogManage };
+        return menu;
+      }),
+  });
+}
 const answer = (data: unknown): ApiResponse<never> =>
   ({ outcome: 'ok', data, assessments: [], trust: null, correlationId: 'fixture' }) as ApiResponse<never>;
 
@@ -53,10 +78,11 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); setStartBoardReviewSource(null); });
 
-function mount({ upload = true, review = true, register = false, manage = true, catalog = manage, lang = 'ko', gate = false, restrictRound = false, respond }: {
+function mount({ upload = true, review = true, register = false, manage = true, catalog = manage, lang = 'ko', gate = false, restrictRound = false, destinations, respond }: {
   upload?: boolean; review?: boolean; register?: boolean; manage?: boolean; catalog?: boolean;
   lang?: 'ko' | 'en';
   gate?: boolean; restrictRound?: boolean;
+  destinations?: Destinations;
   respond: (query: MenuQuery) => ApiResponse<never> | Promise<ApiResponse<never>>;
 }) {
   const storage = memoryStorage();
@@ -82,7 +108,8 @@ function mount({ upload = true, review = true, register = false, manage = true, 
     menuQuery,
   });
   window.history.replaceState(null, '', register ? '/logDev/log-models?v=1' : '/logDev/log-start-board?v=1');
-  render(<I18nProvider><PlatformProvider adapter={adapter} registry={restrictRound ? restrictedRegistry : registry}>
+  const mountedRegistry = destinations ? registryForDestinations(destinations) : restrictRound ? restrictedRegistry : registry;
+  render(<I18nProvider><PlatformProvider adapter={adapter} registry={mountedRegistry}>
     {register ? <RegistrationEntry /> : <StartBoardPage />}
   </PlatformProvider></I18nProvider>);
   return menuQuery;
@@ -323,4 +350,130 @@ it.each([
   const row = link.closest('li')!;
   expect(row).not.toHaveTextContent('닫은 뒤 올리기');
   expect(query).toHaveBeenCalledTimes(1);
+});
+
+const allGrants = { manage: true, catalog: true, upload: true, review: true };
+const noGrants = { manage: false, catalog: false, upload: false, review: false };
+const bothAbsent = { queue: 'absent', catalog: 'absent' } as const;
+const permissionNoticeKo = /권한이 없습니다\./;
+const readOnlyNotice = '개발 건 등록·로그 업로드·검수 권한이 없습니다. 모델 목록에서 조회할 수 있습니다.';
+const permissionCases = [false, true].flatMap(manage => [false, true].flatMap(catalog =>
+  [false, true].flatMap(upload => [false, true].map(review => ({ manage, catalog, upload, review })))));
+const destinationCases: { assembly: string; destinations: Destinations }[] = [
+  { assembly: 'both registered', destinations: {} },
+  { assembly: 'queue absent', destinations: { queue: 'absent' } },
+  { assembly: 'catalog absent', destinations: { catalog: 'absent' } },
+  { assembly: 'both absent', destinations: bothAbsent },
+  { assembly: 'queue denied', destinations: { queue: 'denied' } },
+  { assembly: 'catalog denied', destinations: { catalog: 'denied' } },
+];
+const answerBoard = (request: MenuQuery) => request.endpoint === 'logLifecycle.vfMyQueue'
+  ? answer({ rows: [], total: 0 }) : answer({ rows: [model], total: 1 });
+
+it.each(permissionCases.flatMap(grants => destinationCases.map(assembly => ({ ...grants, ...assembly }))))(
+  'T1 notice with $assembly (project=$manage, catalog=$catalog, round=$upload, decide=$review)',
+  async ({ destinations, manage, catalog, upload, review }) => {
+    mount({ manage, catalog, upload, review, destinations, respond: answerBoard });
+    await screen.findByRole('link', { name: /합성 모델 A/ });
+    const labels = [
+      !manage && '개발 건 관리',
+      manage && !catalog && '카탈로그 모델 추가',
+      !upload && '차수 관리',
+      !review && '로그 검증 항목 결정',
+    ].filter(Boolean);
+    const expected = !manage && !upload && !review ? [readOnlyNotice]
+      : labels.length ? [`${labels.join(', ')} 권한이 없습니다.`] : [];
+    expect(screen.queryAllByText(permissionNoticeKo).map(notice => notice.textContent)).toEqual(expected);
+  },
+);
+
+it.each([
+  { lang: 'ko', test: 'T2a', existing: '기존 모델로 시작', create: '새 모델 등록', review: '검수 대기', notice: permissionNoticeKo },
+  { lang: 'en', test: 'T2g (a)', existing: 'Start with an existing model', create: 'Register a new model', review: 'Review queue', notice: /You do not have permission/ },
+] as const)('$test keeps the existing-model start when both optional destinations are absent', async ({ lang, existing, create, review, notice }) => {
+  const query = mount({ ...allGrants, lang, destinations: bothAbsent, respond: answerBoard });
+  await screen.findByRole('link', { name: /합성 모델 A/ });
+  expect(screen.queryByText(notice)).toBeNull();
+  expect(screen.queryByText(create)).toBeNull();
+  expect(screen.queryByRole('region', { name: review })).toBeNull();
+  expect(query.mock.calls.map(([request]) => request.endpoint)).toEqual(['logLifecycle.models']);
+  expect(screen.getByRole('link', { name: existing })).toBeVisible();
+});
+
+it.each([
+  { lang: 'ko', test: 'T2b', title: projectTitle, review: reviewTitle, notice: '개발 건 관리, 차수 관리 권한이 없습니다.' },
+  { lang: 'en', test: 'T2g (b)', title: 'Development projects in progress', review: 'Review queue', notice: 'You do not have permission to manage development projects or manage Rounds.' },
+] as const)('$test describes the held decision grant when the queue is absent', async ({ lang, title, review, notice }) => {
+  const query = mount({ ...noGrants, review: true, lang, destinations: { queue: 'absent' }, respond: answerBoard });
+  await screen.findByRole('link', { name: /합성 모델 A/ });
+  expect(screen.getByRole('table', { name: title })).toBeVisible();
+  expect(screen.getByText(notice)).toBeVisible();
+  expect(screen.queryByRole('region', { name: review })).toBeNull();
+  expect(query.mock.calls.map(([request]) => request.endpoint)).toEqual(['logLifecycle.models']);
+});
+
+it('T2c reports the missing catalog grant to a project manager when the catalog is absent', async () => {
+  mount({ ...noGrants, manage: true, destinations: { catalog: 'absent' }, respond: answerBoard });
+  await screen.findByRole('link', { name: /합성 모델 A/ });
+  expect(screen.getByText('카탈로그 모델 추가, 차수 관리, 로그 검증 항목 결정 권한이 없습니다.')).toBeVisible();
+});
+
+it('T2d offers the model list to read-only users with both optional destinations absent', async () => {
+  mount({ ...noGrants, destinations: bothAbsent, respond: answerBoard });
+  await screen.findByRole('link', { name: /합성 모델 A/ });
+  expect(screen.getByText(readOnlyNotice)).toBeVisible();
+  expect(screen.getByRole('link', { name: '전체 보기' })).toBeVisible();
+});
+
+it('T2e names the missing grants when the model list is denied', async () => {
+  mount({ ...noGrants, destinations: { models: 'denied' }, respond: answerBoard });
+  await screen.findByRole('link', { name: /합성 모델 A/ });
+  expect(screen.queryAllByText(permissionNoticeKo).map(notice => notice.textContent))
+    .toEqual(['개발 건 관리, 차수 관리, 로그 검증 항목 결정 권한이 없습니다.']);
+  expect(screen.queryByText(/모델 목록에서 조회할 수 있습니다/)).toBeNull();
+  expect(screen.queryByRole('link', { name: '전체 보기' })).toBeNull();
+  expect(screen.queryByRole('link', { name: '모델 목록 보기' })).toBeNull();
+});
+
+it('T2f withholds the denied queue and its read when all grants are held', async () => {
+  const query = mount({ ...allGrants, destinations: { queue: 'denied' }, respond: answerBoard });
+  await screen.findByRole('link', { name: /합성 모델 A/ });
+  expect(screen.queryByText(permissionNoticeKo)).toBeNull();
+  expect(query.mock.calls.map(([request]) => request.endpoint)).toEqual(['logLifecycle.models']);
+  expect(screen.queryByRole('region', { name: reviewTitle })).toBeNull();
+});
+
+it('T2f withholds the denied catalog entry when all grants are held', async () => {
+  mount({ ...allGrants, destinations: { catalog: 'denied' }, respond: answerBoard });
+  await screen.findByRole('link', { name: /합성 모델 A/ });
+  expect(screen.queryByText(permissionNoticeKo)).toBeNull();
+  expect(screen.queryByRole('link', { name: '새 모델 등록' })).toBeNull();
+});
+
+const catalogDenied = '카탈로그에 모델을 추가할 권한이 없습니다.';
+
+it.each([
+  { test: 'T3a', catalog: true, state: 'absent' },
+  { test: 'T3b', catalog: false, state: 'absent' },
+  { test: 'T3e', catalog: true, state: 'denied' },
+] as const)('$test keeps the picker when the catalog is $state and the grant is $catalog', async ({ catalog, state }) => {
+  mount({ register: true, catalog, destinations: { catalog: state }, respond: answerBoard });
+  expect(await screen.findByRole('link', { name: /합성 모델 A/ })).toBeVisible();
+  expect(screen.queryByRole('link', { name: '새 모델 추가' })).toBeNull();
+  expect(screen.queryByRole('button', { name: '새 모델 추가' })).toBeNull();
+  expect(screen.queryByText(catalogDenied)).toBeNull();
+});
+
+it('T3c explains the disabled catalog button when the menu is registered and the grant is missing', async () => {
+  mount({ register: true, catalog: false, destinations: { catalog: 'registered' }, respond: answerBoard });
+  await screen.findByRole('link', { name: /합성 모델 A/ });
+  const button = screen.getByRole('button', { name: '새 모델 추가' });
+  expect(button).toBeDisabled();
+  expect(button).toHaveAccessibleDescription(catalogDenied);
+});
+
+it('T3d links to the registered catalog when the grant is held', async () => {
+  mount({ register: true, catalog: true, destinations: { catalog: 'registered' }, respond: answerBoard });
+  await screen.findByRole('link', { name: /합성 모델 A/ });
+  expect(screen.getByRole('link', { name: '새 모델 추가' })).toBeVisible();
 });

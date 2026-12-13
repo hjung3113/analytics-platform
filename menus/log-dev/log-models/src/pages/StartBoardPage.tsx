@@ -67,16 +67,17 @@ export function RegistrationEntry() {
   const { can, resolveLink, setPage } = usePlatform();
   const destination = resolveLink('log-knowledge-catalog', catalogTarget);
   const pickerKey = usePickerKey();
-  const canCreate = can(CATALOG_MANAGE) && destination.allowed;
+  const canCatalog = can(CATALOG_MANAGE);
+  const canCreate = canCatalog && destination.allowed;
   const reasonId = useId();
   return <PlatformPage title={tx(registrationText.title)}
     secondaryActions={<Button type="button" variant="secondary" onClick={() => setPage({ register: null }, { focus: 'page' })}>{tx(registrationText.cancel)}</Button>}>
     {can(PROJECT_MANAGE) ? <div className="grid gap-4">
       <ModelPicker key={pickerKey} />
-      <Panel>{canCreate
+      {destination.kind !== 'none' && (!canCatalog || destination.allowed) && <Panel>{canCreate
         ? <Button asChild><PlatformLink href={destination.href}>{tx(text.createCatalogModel)}</PlatformLink></Button>
         : <><Button type="button" disabled aria-describedby={reasonId}>{tx(text.createCatalogModel)}</Button>
-          <p id={reasonId} className="mt-1 t-caption text-text-secondary">{tx(text.catalogDenied)}</p></>}</Panel>
+          <p id={reasonId} className="mt-1 t-caption text-text-secondary">{tx(text.catalogDenied)}</p></>}</Panel>}
     </div> : <p role="status">{tx(projectText.projectPermission)}</p>}
   </PlatformPage>;
 }
@@ -95,7 +96,8 @@ export default function StartBoardPage() {
   const existing = resolveLink('log-models', { page: { register: 'new' }, returnTo: true });
   const catalog = resolveLink('log-knowledge-catalog', catalogTarget);
   const canRegister = can(PROJECT_MANAGE);
-  const canCreate = canRegister && can(CATALOG_MANAGE) && catalog.allowed;
+  const canCatalog = can(CATALOG_MANAGE);
+  const canCreate = canRegister && canCatalog && catalog.allowed;
   const canStart = canRegister && existing.allowed;
   const startAction = canStart
     ? <Button asChild variant="secondary" size="sm"><PlatformLink href={existing.href}>{tx(text.existingModel)}</PlatformLink></Button>
@@ -108,6 +110,6 @@ export default function StartBoardPage() {
         <Plus className="size-4" aria-hidden />{tx(text.newModel)}
       </PlatformLink></Button>}
     </>}>
-    <BoardLists key={pickerKey} canRegister={canRegister} canCreate={canCreate} />
+    <BoardLists key={pickerKey} canRegister={canRegister} canCatalog={canCatalog} canCreate={canCreate} />
   </PlatformPage>;
 }
