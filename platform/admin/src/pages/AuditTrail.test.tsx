@@ -73,7 +73,7 @@ const EVENT: AuditEvent = {
   target: { type: 'equipment', id: 'ETCH0101', scopeId: 'MEM', label: 'ETCH0101' }, changes: { status: ['idle', 'maintenance'] },
 };
 
-const ACTION_KO = { create: '생성', update: '변경', retire: '사용중지', sync: '동기화', delete: '삭제' } as const;
+const ACTION_KO = { create: '생성·등록·제출·발급·추가·연결', update: '변경', retire: '사용중지', sync: '동기화', delete: '삭제' } as const;
 
 const line = () => document.querySelector<HTMLElement>('[data-filter-line]')!;
 const body = (id: string) => line().querySelector<HTMLElement>(`[data-filter-body="${id}"]`)!;

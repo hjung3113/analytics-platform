@@ -20,6 +20,7 @@ export const manifests: MenuEntry[] = [
   {
     id: 'admin-audit', group: GROUP, label: { ko: '변경 감사', en: 'Audit trail' },
     description: { ko: '전역 Audit Trail (각 상세에도 탭으로 노출)', en: 'Global audit trail (also a tab on each detail)' },
+    keywords: { ko: ['이력', '변경 이력', '감사 로그'], en: ['history', 'change log'] },
     path: '/admin/audit', icon: FileClock, permission: 'console:access', requiresScope: false, pageType: 'management', context: contextCapabilities(), features: NO_FEATURES,
     pageKeys: ['filter', 'sort', 'page'], repeatedPageKeys: ['filter'], hiddenPageKeys: ['filter'],
     // Row destinations are sample menus an in-house assembly lacks; a row without one shows no link (06 §22).
