@@ -526,6 +526,21 @@ it('requires an alternative that survives a Condition preset switch', async () =
   expect(urlCondition()).toEqual(condition);
 });
 
+it('names the declared Context alternatives when neither Lot nor Recipe is applied', () => {
+  const alternativeRegistry = createRegistry({
+    groups: registry.groups, spaces: registry.spaces,
+    menus: [{
+      ...menu, context: { ...menu.context, lot: 'apply', recipe: 'apply' },
+      query: { mode: 'apply', required: { anyContext: ['lot', 'recipe'] } },
+    }],
+  });
+  const { send } = mount('/' + period, alternativeRegistry);
+  const missing = [{ key: 'required.anyContext', label: { ko: 'Lot 또는 Recipe', en: 'Lot or Recipe' } }];
+  expect(platform.queryPolicy).toMatchObject({ idle: true, missing });
+  expect(draft.missing).toEqual(missing);
+  expect(send).not.toHaveBeenCalled();
+});
+
 it('keeps an applied link idle when its preset excludes the only target', () => {
   const presetMenu = {
     ...menu, ...presetFields, pageKeys: [...menu.pageKeys, ...presetFields.pageKeys],

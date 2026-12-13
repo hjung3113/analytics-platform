@@ -7,15 +7,18 @@ export function isWorkspaceStage(value: string): value is WorkspaceStage {
   return WORKSPACE_STAGES.some(stage => stage === value);
 }
 
+export function hasPendingWorkspaceReview(round: RoundWorkspace['rounds'][number]) {
+  return (round.vfSnapshot?.pendingCount ?? 0) !== 0;
+}
+
 export function workspaceStages(workspace: RoundWorkspace, selection?: string, rights = { canRound: true, canGate: true, canReview: true }) {
   const { project, rounds } = workspace;
   const open = rounds.find(round => round.id === project.openRound?.id && round.status === 'open');
   const selected = rounds.find(round => round.id === selection) ?? open ?? rounds[0];
-  const snapshot = selected?.vfSnapshot;
   const done: Record<WorkspaceStage, boolean> = {
     logs: selected?.roundLogFiles.rows.some(row => !row.deleted) === true,
     validate: selected?.latestAttempt?.outcome === 'succeeded',
-    review: snapshot?.pendingCount === 0,
+    review: !!selected?.vfSnapshot && !hasPendingWorkspaceReview(selected),
     gate: !!selected?.gateDecision,
     send: !!selected?.resultSent,
   };
@@ -56,9 +59,8 @@ function nextAction(workspace: RoundWorkspace, rights: { canRound: boolean; canG
   if (open.latestAttempt?.outcome !== 'succeeded') {
     return { kind: open.latestRequestCreatedAt ? 'restart' : 'validate', reason: roundPermission } as const;
   }
-  const pending = !!open.vfSnapshot?.pendingCount;
   const gateBlocked = workspace.project.gateAvailability?.allowed === false;
-  if (pending && (rights.canReview || !rights.canGate || gateBlocked)) {
+  if (hasPendingWorkspaceReview(open) && (rights.canReview || !rights.canGate || gateBlocked)) {
     return { kind: 'review', reason: rights.canReview ? null : 'reviewPermission' } as const;
   }
   if (!rights.canGate) return { kind: 'gate', reason: 'gatePermission' } as const;

@@ -77,6 +77,7 @@
 `@ap/contracts`의 `PORT_INPUT_PATTERNS`는 기존 감사 type·메뉴 ID·필터 텍스트 문법의 원본이다. 콘솔과 mock은 같은 정규식·검증 함수를 사용한다. 다른 언어의 서버는 `vocab.json.portInputPatterns`의 `source`·`flags`를 기준으로 사본의 drift를 검사한다.
 
 코어 서버의 `auditTrail`·`entityAudit` 응답 필드, 필터, 공개 범위, 지원 type은 [코어 서버 포트](../architecture/platform-api/api/platform-port.md)가 소유한다.
+전역 `auditTrail`의 `AuditEvent.changes`에는 허용된 설정 변경의 전후 값이 `[string | null, string | null]` 쌍으로 들어간다(#4039). `includeLabels: true`를 보내면 같은 작업 공간의 Actor·팀 ID는 현재 이름으로 바뀐다. `entityAudit` 응답의 공개 범위에는 설정 변경 전후 값이 포함되지 않는다.
 
 새 세 조회 경로도 다른 플랫폼 포트와 같은 `/api/v1/platform/...` 접두사 아래의 Candidate 매핑이다(#660, 플랫폼 API에 아직 구현 없음). 최종 경로는 백엔드 구현 때 확정한다. 성공은 HTTP 200 + 자기 JSON 타입(빈 페이지도 성공), 판정 실패는 4xx + `{code,message,field?}`다. invalid_input·invalid_cursor·invalid_period·unknown_axis·membership_basis_unsupported는 400, scope_forbidden·room_forbidden은 403, unknown_scope는 404다. 어댑터는 이를 PortError로 reject한다(HTTP 200 envelope 정책의 예외). 의미 원본은 [06 §6.4](../contract/kernel/06-05-url-contract.md#64-url-계약-decided-필드명enum-문자열은-candidate)다.
 

@@ -326,7 +326,7 @@ describe('page header yield order (#303)', () => {
     expect(left.style.getPropertyValue('--header-left-min')).toMatch(/^calc\((\d+(\.\d+)?rem)( \+ \d+(\.\d+)?rem)+\)$/);
     expect(!!screen.queryByRole('button', { name: '폭을 먼저 양보하는 설명' })).toBe(icon);
     expect(screen.getByRole('heading', { name: '아주 긴 생산성 개요 제목' })).toHaveClass('min-w-28', 'shrink', 'truncate');
-    expect(screen.getByRole('button', { name: '즐겨찾기에 추가' })).toHaveClass('shrink-0');
+    expect(screen.getByRole('button', { name: '화면을 즐겨찾기에 추가' })).toHaveClass('shrink-0');
   });
 
   // #4036: the 7rem title floor held unused width for a short title and pushed the header into a horizontal scroll.

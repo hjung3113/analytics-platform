@@ -5,7 +5,7 @@ export { clearAddressStateCache, retireAddressStateSession } from './context/add
  */
 export { PaneScreenProvider, PaneQueryDraftProvider, useHostPlatform, useHostPlatformOptional, useOverlayState, useToastList, useLeaveRequest, type HostPlatform, type OverlayState, type PaneScreen } from './platform/platform';
 export { queryRecoveryEvidence } from './query/recovery-evidence';
-export { hasRequiredContextAlternative } from './query/condition-preset';
+export { hasRequiredContextAlternative, TARGET_CONTEXT_KEYS } from './query/condition-preset';
 export { textFor } from './i18n';
 export { isChunkLoadFailure } from './error/chunkFailure';
 export { isTransientReadError, useAdapterRequest, useEndpointWatchSnapshot, useKeptAnswers, type KeptAnswers } from './query/query';

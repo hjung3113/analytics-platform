@@ -31,11 +31,19 @@ const roundOf = (id: unknown) => rounds.find(r => r.id === id);
 const requestOf = (id: unknown) => requests.find(r => r.id === id);
 const engineProfiles = ['VF (synthetic)', 'Validator (synthetic)'];
 const defaultEngineProfile = 'VF (synthetic)';
-const projectStages = ['registered', 'kickoff', 'alpha', 'beta', 'completed', 'cancelled'];
+export const mockProjectTransitions: Readonly<Record<string, { next: readonly string[]; gate: string | null }>> = {
+  registered: { next: ['kickoff', 'cancelled'], gate: 'kickoff' },
+  kickoff: { next: ['alpha', 'cancelled'], gate: 'alpha' },
+  alpha: { next: ['beta', 'cancelled'], gate: 'beta' },
+  beta: { next: ['cancelled'], gate: 'completed' },
+  completed: { next: [], gate: null },
+  cancelled: { next: [], gate: null },
+};
 function refreshProject(p: Project, actor = 'synthetic', event?: Pick<typeof events[number], 'kind' | 'before' | 'reason'>) {
   p.version = String(Number(p.version) + 1);
-  p.nextStages = p.stage === 'registered' ? ['kickoff', 'cancelled'] : p.stage === 'kickoff' ? ['alpha', 'cancelled'] : p.stage === 'alpha' ? ['beta', 'cancelled'] : p.stage === 'beta' ? ['cancelled'] : [];
-  p.gateTarget = p.stage === 'registered' ? 'kickoff' : p.stage === 'kickoff' ? 'alpha' : p.stage === 'alpha' ? 'beta' : p.stage === 'beta' ? 'completed' : null;
+  const transition = Object.hasOwn(mockProjectTransitions, p.stage) ? mockProjectTransitions[p.stage] : undefined;
+  p.nextStages = [...(transition?.next ?? [])];
+  p.gateTarget = transition?.gate ?? null;
   p.reopenTo = p.stage === 'cancelled' ? p.reopenTo : p.stage === 'completed' ? 'beta' : null;
   events.push({ id: crypto.randomUUID(), projectId: p.id, kind: 'stage_changed', actor: personRef(LIFECYCLE_PEOPLE, actor), at: new Date().toISOString(), before: null, after: { stage: p.stage }, reason: null, ...event });
 }
@@ -260,16 +268,18 @@ export const logModelsActionsMock: readonly AnyMockAction[] = Object.entries(act
   validate: input => {
     if (name === 'projectCreate' && input.kickoff !== undefined) {
       if (!isRecord(input.kickoff)) return [field('kickoff', 'malformed')];
-      if (Object.keys(input.kickoff).some(key => key !== 'reason')) return [field('kickoff', 'unexpected_field')];
+      const errors: FieldError[] = [];
       const { reason } = input.kickoff;
-      if (typeof reason !== 'string') return [field('kickoff.reason', 'required')];
-      if (!isWellFormedText(reason)) return [field('kickoff.reason', 'malformed')];
-      if ([...reason].length > 2000) return [field('kickoff.reason', 'too_long')];
-      if (!reason.trim()) return [field('kickoff.reason', 'required')];
+      if (typeof reason !== 'string') errors.push(field('kickoff.reason', 'required'));
+      else if (!isWellFormedText(reason)) errors.push(field('kickoff.reason', 'malformed'));
+      else if ([...reason].length > 2000) errors.push(field('kickoff.reason', 'too_long'));
+      else if (!reason.trim()) errors.push(field('kickoff.reason', 'required'));
+      if (Object.keys(input.kickoff).some(key => key !== 'reason')) errors.push(field('kickoff', 'unexpected_field'));
+      if (errors.length) return errors;
     }
     if (name === 'roundOpen') {
       const errors = input.logUploads !== undefined || input.sampleSet === undefined ? roundLogOpenErrors(input) : [];
-      if (input.expectedStage !== undefined && (typeof input.expectedStage !== 'string' || !projectStages.includes(input.expectedStage))) {
+      if (input.expectedStage !== undefined && (typeof input.expectedStage !== 'string' || !Object.hasOwn(mockProjectTransitions, input.expectedStage))) {
         errors.unshift(field('expectedStage', 'malformed'));
       }
       if (input.expectedRoundSeq !== undefined && (typeof input.expectedRoundSeq !== 'number' || !Number.isSafeInteger(input.expectedRoundSeq) || input.expectedRoundSeq < 1)) {

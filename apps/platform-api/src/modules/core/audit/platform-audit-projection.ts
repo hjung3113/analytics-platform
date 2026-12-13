@@ -1,10 +1,11 @@
-import { sql } from 'drizzle-orm';
+import { and, eq, inArray, sql } from 'drizzle-orm';
 import { z } from 'zod';
+import { actors, teams } from '../../../db/schema/core.js';
 import type { Tx } from '../../../db/tx.js';
 
 // platform ADR-0069 decision 6: the allowlisted audit projection for the platform audit screen.
-// The allowlist (subject types, survey_response subjects/links, sensitive capabilities and rows, columns) lives in
-// `core.platform_audit_events` (migrations 0074 and 0122); this wrapper only passes filters and parses.
+// `core.platform_audit_events` owns the row and field allowlists, including settings changes (migration 0180).
+// The global read parses settings changes and can resolve current names within the caller's workspace.
 // Caller owns request authorization.
 
 export interface PlatformAuditFilter {
@@ -39,7 +40,12 @@ export interface PlatformAuditRow {
   subjectId: string;
   /** Capability names of an issued or revoked API token (migration 0122); undefined for every other row. */
   scopes?: string[];
+  changes?: SettingsChanges;
 }
+
+type SettingValue = string | null;
+type SettingsChanges = Record<string, [SettingValue, SettingValue]>;
+const settingValueSchema = z.string().nullable();
 
 const rowSchema = z.object({
   total: z.coerce.number().int().nonnegative(),
@@ -53,6 +59,68 @@ const rowSchema = z.object({
   subject_id: z.string().uuid().nullable(),
   scopes: z.array(z.string()).nullable().optional(),
 });
+
+const globalRowSchema = rowSchema.extend({
+  changes: z.record(z.string(), z.tuple([settingValueSchema, settingValueSchema])).nullable(),
+});
+
+type NameKind = 'actor' | 'team';
+const uuidSchema = z.string().uuid();
+const nameKindByField = new Map<string, NameKind>([
+  ['default_owner_actor_id', 'actor'],
+  ['default_reviewer_actor_id', 'actor'],
+  ['default_owner_team_id', 'team'],
+  ['default_reviewer_team_id', 'team'],
+  ['owner_team_id', 'team'],
+]);
+
+async function labelSettingsChanges(tx: Tx, workspaceId: string, rows: PlatformAuditRow[]) {
+  const ids = { actor: new Set<string>(), team: new Set<string>() };
+  for (const row of rows) {
+    for (const [field, pair] of Object.entries(row.changes ?? {})) {
+      const kind = nameKindByField.get(field);
+      if (!kind) continue;
+      for (const value of pair) {
+        if (value !== null && uuidSchema.safeParse(value).success) {
+          ids[kind].add(value.toLowerCase());
+        }
+      }
+    }
+  }
+  if (ids.actor.size === 0 && ids.team.size === 0) return;
+
+  const found = await tx
+    .select({ id: actors.id, name: actors.displayName, kind: sql<NameKind>`'actor'` })
+    .from(actors)
+    .where(and(eq(actors.workspaceId, workspaceId), inArray(actors.id, [...ids.actor])))
+    .unionAll(
+      tx.select({ id: teams.id, name: teams.name, kind: sql<NameKind>`'team'` })
+        .from(teams)
+        .where(and(eq(teams.workspaceId, workspaceId), inArray(teams.id, [...ids.team]))),
+    );
+  const names = { actor: new Map<string, string>(), team: new Map<string, string>() };
+  for (const { id, name, kind } of found) names[kind].set(id, name);
+
+  for (const row of rows) {
+    const changes = row.changes;
+    if (!changes) continue;
+    for (const [field, [before, after]] of Object.entries(changes)) {
+      const kind = nameKindByField.get(field);
+      if (!kind) continue;
+      const beforeName = before === null ? undefined : names[kind].get(before.toLowerCase());
+      const afterName = after === null ? undefined : names[kind].get(after.toLowerCase());
+      if (before !== null && after !== null && beforeName !== undefined && beforeName === afterName) {
+        const idPrefixLength = 8;
+        changes[field] = [
+          `${beforeName} · ${before.slice(0, idPrefixLength)}`,
+          `${afterName} · ${after.slice(0, idPrefixLength)}`,
+        ];
+      } else {
+        changes[field] = [beforeName ?? before, afterName ?? after];
+      }
+    }
+  }
+}
 
 export async function platformAuditEvents(
   tx: Tx,
@@ -70,7 +138,7 @@ export async function platformAuditEvents(
       AND a.workspace_id = ${f.workspaceId}::uuid AND a.external_id = p.actor_external_id
     ORDER BY p.ordinality
   `);
-  const parsed = result.rows.map((row) => rowSchema.parse(row));
+  const parsed = result.rows.map((row) => globalRowSchema.parse(row));
   const rows: PlatformAuditRow[] = [];
   for (const r of parsed) {
     if (r.audit_id === null) continue; // the total-only row of a page past the end
@@ -84,8 +152,10 @@ export async function platformAuditEvents(
       subjectType: r.subject_type as string,
       subjectId: r.subject_id as string,
       ...(r.scopes ? { scopes: r.scopes } : {}),
+      ...(r.changes ? { changes: r.changes } : {}),
     });
   }
+  if (f.includeLabels) await labelSettingsChanges(tx, f.workspaceId, rows);
   return { rows, total: parsed[0]?.total ?? 0 };
 }
 
@@ -112,7 +182,8 @@ export async function platformEntityAuditPage(
     SELECT p.total, p.audit_id, p.at_ms AS occurred_at, p.actor_external_id, p.actor_kind,
            p.event_type, p.subject_type, p.subject_id, p.scopes
     FROM (
-      SELECT e.*, date_trunc('milliseconds', e.occurred_at) AS at_ms
+      SELECT e.total, e.audit_id, e.actor_external_id, e.actor_kind, e.event_type,
+             e.subject_type, e.subject_id, e.scopes, date_trunc('milliseconds', e.occurred_at) AS at_ms
       FROM core.platform_audit_events(
         ${f.workspaceId}::uuid, ${f.subjectType}::text, ${f.subjectId}::uuid,
         NULL::text, NULL::text, NULL::text, NULL::timestamptz, NULL::timestamptz,

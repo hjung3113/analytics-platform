@@ -3,6 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { afterEach, expect, it, vi } from 'vitest';
 import { MenuQueryHost } from '../../../lib/host/MenuQueryHost';
 import { ProjectScreen } from '../ProjectScreen';
+import { WorkspaceSendPanel } from '../WorkspaceSendPanel';
 import type { GateDecision, Presentation, RoundWorkspace, RuleResult, ScreenProps } from '../contracts';
 
 const { copy } = vi.hoisted(() => ({ copy: vi.fn() }));
@@ -257,12 +258,35 @@ it.each([false, true])('shows the send receipt and matching action for recorded=
     resultSend: { exportResults: vi.fn(), sendForm: (_id, _reason, _reasonId, labels) => <button type="button">{labels.submit}</button> },
   });
   fireEvent.click(stage('결과 정리'));
-  const receipt = screen.queryByText('보낸 기록');
+  const receipt = screen.queryByText('1차 보낸 기록');
   if (recorded) {
     expect(receipt?.closest('dl')).not.toBeNull();
     expect(receipt?.nextElementSibling).toHaveTextContent(new RegExp(`^.+ · ${recipient}$`));
   } else expect(receipt).toBeNull();
   expect(screen.getByRole('button', { name: recorded ? '1차 보냄 다시 기록' : '1차 보냄 기록' })).toBeVisible();
+});
+
+it('omits early record-send guidance when Round management is unavailable', () => {
+  const api: ScreenProps['api'] = {
+    useRead: <T,>() => ({ status: 'done', data: { ...detail, gateDecisions: [] } as T, retry: vi.fn() }),
+    useAction: () => ({ pending: false, run: vi.fn() }),
+  };
+  render(<WorkspaceSendPanel api={api} round={round} project={project} canRound={false} formatCount={String} suspended={false} />);
+  expect(screen.getByText('완료 시도 판정')).toBeVisible();
+  expect(screen.queryByText(/검수까지 마치면/)).toBeNull();
+});
+
+it('explains why a send cannot be recorded for a cancelled project', () => {
+  const api: ScreenProps['api'] = {
+    useRead: <T,>() => ({ status: 'done', data: { ...detail, gateDecisions: [] } as T, retry: vi.fn() }),
+    useAction: () => ({ pending: false, run: vi.fn() }),
+  };
+  const sendForm = vi.fn(() => null);
+  render(<WorkspaceSendPanel api={api} round={round} project={{ ...project, stage: 'cancelled' }}
+    canRound formatCount={String} suspended={false} slots={{ sendForm, exportResults: vi.fn() }} />);
+
+  expect(sendForm).toHaveBeenLastCalledWith(round.id, '취소된 개발 건은 보냄을 기록할 수 없습니다.',
+    expect.any(String), expect.objectContaining({ submit: '1차 보냄 기록' }), false);
 });
 
 it('applies the shared selected-stage surface separately from the current step', () => {
@@ -500,4 +524,108 @@ it.each([undefined, 7])('uses only the server sequence for the next upload (%s)'
   page.rerender(<Host address={id} />);
   expect(screen.getByText('Past file fixture')).toBeVisible();
   expect(screen.getByText('Next upload fixture')).not.toBeVisible();
+});
+
+it.each([
+  {
+    control: '개발 건 수정',
+    action: 'projectUpdate',
+    projectStage: 'alpha',
+    nextStages: ['beta', 'cancelled'],
+    reopenTo: null as string | null,
+    fill: (dialog: HTMLElement) => fireEvent.change(within(dialog).getByLabelText('목표일'), { target: { value: '2027-03-20' } }),
+    draftValue: (dialog: HTMLElement) => within(dialog).getByLabelText<HTMLInputElement>('목표일').value,
+    expectedDraft: '2027-03-20',
+  },
+  {
+    control: '베타로 이동',
+    action: 'projectSetStage',
+    projectStage: 'alpha',
+    nextStages: ['beta', 'cancelled'],
+    reopenTo: null as string | null,
+    fill: (dialog: HTMLElement) => fireEvent.change(within(dialog).getByLabelText(/사유/), { target: { value: '단계 이동 사유' } }),
+    draftValue: (dialog: HTMLElement) => within(dialog).getByLabelText<HTMLTextAreaElement>(/사유/).value,
+    expectedDraft: '단계 이동 사유',
+  },
+  {
+    control: '개발 건 취소',
+    action: 'projectSetStage',
+    projectStage: 'alpha',
+    nextStages: ['beta', 'cancelled'],
+    reopenTo: null as string | null,
+    fill: (dialog: HTMLElement) => fireEvent.change(within(dialog).getByLabelText(/사유/), { target: { value: '취소 사유' } }),
+    draftValue: (dialog: HTMLElement) => within(dialog).getByLabelText<HTMLTextAreaElement>(/사유/).value,
+    expectedDraft: '취소 사유',
+  },
+  {
+    control: '개발 건 재개',
+    action: 'projectReopen',
+    projectStage: 'cancelled',
+    nextStages: [] as string[],
+    reopenTo: 'alpha' as string | null,
+    fill: (dialog: HTMLElement) => fireEvent.change(within(dialog).getByLabelText(/사유/), { target: { value: '재개 사유' } }),
+    draftValue: (dialog: HTMLElement) => within(dialog).getByLabelText<HTMLTextAreaElement>(/사유/).value,
+    expectedDraft: '재개 사유',
+  },
+])('keeps the opened version for $control across a project recheck until reopened', async ({ control, action, projectStage, nextStages, reopenTo, fill, draftValue, expectedDraft }) => {
+  const otherOwner = { id: newerId, displayName: '다른 담당자' };
+  let currentVersion = '1';
+  const run = vi.fn(async (_payload: Record<string, unknown>, options?: { expectedVersion?: string }) => (
+    options?.expectedVersion === currentVersion
+      ? { outcome: 'ok' as const, data: { projectId: id }, version: String(Number(currentVersion) + 1), fieldErrors: [] }
+      : { outcome: 'conflict' as const, data: null, version: currentVersion, fieldErrors: [] }
+  ));
+
+  function Host({ version, owner, refreshing }: { version: string; owner: typeof project.owner; refreshing: boolean }) {
+    const projectSnapshot = { ...project, stage: projectStage, openRound: null, nextStages, reopenTo, owner, version, gateTarget: null, gate: { latest: null } };
+    const workspaceData = { project: projectSnapshot, rounds: [], materials: { rows: [] } };
+    const api: ScreenProps['api'] = {
+      useRead: <T,>(name: string) => {
+        if (name === 'roundWorkspace') {
+          return { status: refreshing ? 'loading' : 'done', refreshing, data: (refreshing ? null : workspaceData) as T | null, retry: vi.fn() };
+        }
+        if (name === 'projectDetail') {
+          return { status: 'done', refreshing, data: projectSnapshot as T | null, retry: vi.fn() };
+        }
+        return { status: 'done', data: null, retry: vi.fn() };
+      },
+      useAction: name => ({ pending: false, run: name === action ? run : vi.fn() }),
+    };
+    return <MenuQueryHost navigate={vi.fn()}><ProjectScreen api={api} ui={ui} actorId={id} projectId={id}
+      canRound canProject setSelection={vi.fn()} /></MenuQueryHost>;
+  }
+
+  const page = render(<Host version="1" owner={project.owner} refreshing={false} />);
+  fireEvent.click(screen.getByRole('button', { name: '개발 건 관리' }));
+  fireEvent.click(screen.getByRole('button', { name: control }));
+  const dialog = () => screen.getByRole('dialog', { name: control });
+  fill(dialog());
+  expect(draftValue(dialog())).toBe(expectedDraft);
+
+  // Recheck holds both workspace and project detail reads, then answers with version 2 and another manager's owner.
+  currentVersion = '2';
+  page.rerender(<Host version="1" owner={project.owner} refreshing />);
+  expect(within(dialog()).getByRole('button', { name: control })).toBeDisabled();
+  page.rerender(<Host version="2" owner={otherOwner} refreshing={false} />);
+  expect(within(dialog()).getByRole('button', { name: control })).toBeEnabled();
+  expect(draftValue(dialog())).toBe(expectedDraft);
+
+  fireEvent.click(within(dialog()).getByRole('button', { name: control }));
+  await waitFor(() => expect(run).toHaveBeenCalledTimes(1));
+  expect(run).toHaveBeenLastCalledWith(expect.anything(), { expectedVersion: '1' });
+  expect(await within(dialog()).findByText(/다른 변경이 먼저 저장되었습니다/)).toBeVisible();
+  expect(draftValue(dialog())).toBe(expectedDraft);
+
+  // Closing and opening again picks up the newer values and version 2.
+  fireEvent.click(within(dialog()).getByRole('button', { name: '닫기' }));
+  expect(screen.queryByRole('dialog', { name: control })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: '개발 건 관리' }));
+  fireEvent.click(screen.getByRole('button', { name: control }));
+  if (action === 'projectUpdate') {
+    expect(within(dialog()).getByLabelText(/담당 Actor ID/)).toHaveValue(otherOwner.id);
+  }
+  fill(dialog());
+  fireEvent.click(within(dialog()).getByRole('button', { name: control }));
+  await waitFor(() => expect(run).toHaveBeenCalledTimes(2));
+  expect(run).toHaveBeenLastCalledWith(expect.anything(), { expectedVersion: '2' });
 });

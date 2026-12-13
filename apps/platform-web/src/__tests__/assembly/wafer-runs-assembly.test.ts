@@ -30,15 +30,25 @@ describe('Wafer run count assembly', () => {
 });
 
 // The real snapshot loads the Registry and all declaration modules through Vite.
-it('omits the sample and its endpoints from the real server declaration snapshot', { timeout: 60_000 }, async () => {
+it('emits real endpoints and actions and omits the mock-only sample', { timeout: 60_000 }, async () => {
   const { menuDeclarationSnapshot } = await import('../../../scripts/menu-declaration-snapshot');
   const emitted: string[] = [];
   await menuDeclarationSnapshot().generateBundle.call({
     emitFile: asset => String(emitted.push(asset.source)),
   });
-  const snapshot = JSON.parse(emitted[0]!) as { menus: { id: string }[]; endpoints: { id: string; menuId: string }[] };
+  const snapshot = JSON.parse(emitted[0]!) as {
+    menus: { id: string }[];
+    endpoints: { id: string; menuId: string }[];
+    actions: { id: string; menuId: string; permission: string }[];
+  };
   expect(snapshot.menus.some(menu => menu.id === 'hw-time')).toBe(true);
   expect(snapshot.menus.some(menu => menu.id === 'wafer-run-count')).toBe(false);
   expect(snapshot.endpoints.some(endpoint => endpoint.menuId === 'wafer-run-count')).toBe(false);
   expect(snapshot.endpoints).toContainEqual(expect.objectContaining({ id: 'hwTime.levelRows', menuId: 'hw-time' }));
+  expect(snapshot.actions).toContainEqual(expect.objectContaining({
+    id: 'improvement.itemCreate',
+    menuId: 'improvement-items',
+    permission: 'improvement:manage',
+  }));
+  expect(snapshot.endpoints.some(endpoint => endpoint.id === 'improvement.itemCreate')).toBe(false);
 });

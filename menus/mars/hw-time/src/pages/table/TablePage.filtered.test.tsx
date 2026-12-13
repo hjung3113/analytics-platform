@@ -10,7 +10,7 @@ import { manifests } from '../../index';
 import { fixtureHierarchy } from '../analysis/hierarchy.fixtures';
 import { useHwTimeFilter } from '../../shared/useHwTimeFilter';
 import { HwTimeFilterContext } from '../../shared/HwTimeFilterContext';
-import TablePage from './RawTablePanel';
+import TablePage, { useRawTableColumns } from './RawTablePanel';
 const registry = createRegistry({  permissions: [menuPermission('analytics:view')],
   spaces: [{ id: spaceId('mars'), label: { ko: 'MARS', en: 'MARS' }, description: { ko: '분석', en: 'Analysis' }, homeMenuId: 'hw-time' }],
   groups: [{ id: groupId('hwTime'), label: { ko: 'HW Time', en: 'HW Time' }, icon: manifests[0].icon, space: spaceId('mars') }], menus: manifests });
@@ -44,4 +44,16 @@ it('uses the checked type columns, recomputes the total, and displays the worst 
   expect(within(table).getAllByText('99.00')).toHaveLength(2);
   expect(within(within(table).getByRole('columnheader', { name: /판정/ })).queryByRole('button')).toBeNull();
   expect(request.mock.calls.filter(([query]) => query.endpoint === 'hwTime.tableRows')[0]?.[0].params).toMatchObject({ moduleType: 'LK' });
+});
+
+it('allows the full verdict to wrap inside its column before the pinned action', () => {
+  function Verdict() {
+    const column = useRawTableColumns(0, null, ['LK1']).find(item => item.id === 'judgement');
+    const fixture = { ...row, id: 'SYNTH0001', equipmentId: 'SYNTH0001', judgements: { LK1: { value: null, lower: null, upper: null, status: 'unjudgeable' as const, reason: 'recipe-unsplit' as const } } };
+    return <>{column?.cell?.(fixture)}</>;
+  }
+  render(<I18nProvider><Verdict /></I18nProvider>);
+  const badge = screen.getByText('Recipe 미구분 — 판정 불가');
+  expect([...badge.classList]).toEqual(expect.arrayContaining(['min-w-0', 'whitespace-normal']));
+  expect(badge.classList.contains('whitespace-nowrap')).toBe(false);
 });

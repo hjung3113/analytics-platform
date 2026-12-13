@@ -350,6 +350,7 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
     : m('pageDescription');
 
   // rem like the classes it mirrors: 7rem = h1 min-w-28, 1.5rem = size-6 controls, 0.5rem = gap-2; the breadcrumb and an un-yielded description shrink to 0.
+  const favoriteName = m(isFavorite ? 'screenFavoriteRemove' : 'screenFavoriteAdd');
   const leftGroupItems = 1 + (favoriteTarget ? 1 : 0) + (hasDescription ? 1 : 0) + (currentSpace || parent || crumbs.length > 0 ? 1 : 0);
   const leftGroupControls = (favoriteTarget ? 1 : 0) + (hasDescription && headerYield.description ? 1 : 0);
   // A title lead (the shell Scope chip, #2727) shrinks to its 3.875rem badge-and-chevron minimum, plus its gap.
@@ -449,7 +450,7 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
             <h1 ref={heading} tabIndex={0} title={typeof titleResolved === 'string' ? titleResolved : undefined} className="min-w-28 shrink truncate t-section-title text-text-primary">{titleResolved}</h1>
           </TooltipTrigger><TooltipContent portal>{titleResolved}</TooltipContent></Tooltip></TooltipProvider>
           {favoriteTarget && <button ref={watchFavoriteButton} type="button" onClick={() => toggleFavorite(favoriteTarget.id)} aria-pressed={isFavorite}
-            aria-label={isFavorite ? t('removeFavorite') : t('addFavorite')} title={isFavorite ? t('removeFavorite') : t('addFavorite')}
+            aria-label={favoriteName} title={`${favoriteName}. ${m('screenFavoriteScope')}`}
             className="grid size-6 shrink-0 place-items-center rounded-md text-text-muted hover:bg-surface-row-hover hover:text-accent-warn">
             <Star className={cn('size-3.5', isFavorite && 'fill-accent-warn text-accent-warn')} aria-hidden />
           </button>}

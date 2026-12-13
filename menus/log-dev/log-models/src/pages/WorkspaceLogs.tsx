@@ -16,14 +16,16 @@ export const WORKSPACE_LOG_EXTENSIONS = ['.gz', '.zip'] as const;
 const EVIDENCE_LINES = 5;
 const fileTone = { pending: 'neutral', pass: 'success', fail: 'danger', unconfirmed: 'warning' } as const;
 
-export function WorkspaceLogTable({ ui, round }: { ui: Presentation; round: Round }) {
+export function WorkspaceLogTable({ ui, round, suspended = false }: { ui: Presentation; round: Round; suspended?: boolean }) {
   const { lang, tx } = useI18n();
   const [reference, setReference] = useState<string | null>(null);
   const opener = useRef<HTMLElement>(null);
+  if (suspended) return null;
   const rows = round.roundLogFiles.rows.filter(row => !row.deleted)
     .sort((left, right) => compareNaturalText(left.entryName, right.entryName))
     .map(row => ({ ...row, id: row.fileRef }));
   const selected = rows.find(row => row.fileRef === reference);
+  if (reference && !selected?.firstFailure) setReference(null);
   return <>
     {ui.table({
       title: tx(text.logs), preferenceKey: 'log-workspace-files', filterKey: round.id, rows,

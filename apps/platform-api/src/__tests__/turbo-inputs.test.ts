@@ -156,21 +156,65 @@ function globToRegExp(glob: string): RegExp {
   return new RegExp(glob.endsWith('/**') ? `^${body}(?:/.*)?$` : `^${body}$`);
 }
 
-function inputGlobs(task: 'test' | 'typecheck'): string[] {
+interface ParsedInputs {
+  includes: RegExp[];
+  excludes: RegExp[];
+}
+
+function inputGlobs(task: 'test' | 'typecheck'): ParsedInputs {
   const config = JSON.parse(readFileSync(path.join(PKG, 'turbo.json'), 'utf8')) as {
     tasks: Record<string, { inputs?: string[] }>;
   };
   const prefix = '$TURBO_ROOT$/';
-  return (config.tasks[task]?.inputs ?? []).filter((i) => i.startsWith(prefix)).map((i) => i.slice(prefix.length));
+  const includes: RegExp[] = [];
+  const excludes: RegExp[] = [];
+  for (const input of config.tasks[task]?.inputs ?? []) {
+    if (input.startsWith(`!${prefix}`)) excludes.push(globToRegExp(input.slice(prefix.length + 1)));
+    else if (input.startsWith(prefix)) includes.push(globToRegExp(input.slice(prefix.length)));
+  }
+  return { includes, excludes };
 }
 
-function uncovered(paths: string[], globs: string[]): string[] {
-  const res = globs.map(globToRegExp);
-  return paths.filter((abs) => {
+function isCovered(rel: string, { includes, excludes }: ParsedInputs): boolean {
+  const candidates = [rel, rel.replace(/\.js$/, '.ts')];
+  return candidates.some((c) => includes.some((re) => re.test(c)) && !excludes.some((re) => re.test(c)));
+}
+
+function listFilteredFiles(dir: string, exts: readonly string[], skipDirs: readonly string[], out: string[] = []): string[] {
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    if (skipDirs.includes(entry.name)) continue;
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) listFilteredFiles(full, exts, skipDirs, out);
+    else if (exts.some((ext) => entry.name.endsWith(ext))) out.push(full);
+  }
+  return out;
+}
+
+// Directories whose sole reader filters by extension/subdirectory instead of reading every file in the tree.
+const NARROWED_DIRS: Record<string, { reader: string; files: (dir: string) => string[] }> = {
+  'packages/feature/screens/src': {
+    reader: 'src/__tests__/fe-call-endpoints-exist.test.ts',
+    files: (dir) => listFilteredFiles(dir, ['.ts', '.tsx'], ['node_modules', '__tests__']),
+  },
+};
+
+function uncovered(paths: string[], inputs: ParsedInputs): string[] {
+  const missing: string[] = [];
+  for (const abs of paths) {
     const rel = path.relative(REPO, abs).split(path.sep).join('/');
-    const candidates = [rel, rel.replace(/\.js$/, '.ts')];
-    return !res.some((re) => candidates.some((c) => re.test(c)));
-  });
+    const narrowed = Object.hasOwn(NARROWED_DIRS, rel) ? NARROWED_DIRS[rel] : undefined;
+    if (narrowed) {
+      const files = narrowed.files(abs);
+      if (files.length === 0) missing.push(abs);
+      for (const file of files) {
+        const fileRel = path.relative(REPO, file).split(path.sep).join('/');
+        if (!isCovered(fileRel, inputs)) missing.push(file);
+      }
+      continue;
+    }
+    if (!isCovered(rel, inputs)) missing.push(abs);
+  }
+  return missing;
 }
 
 /** The `.ts` source an import specifier names (`./x`, `./x.js` or `./x.ts`), or null when there is none. */
@@ -203,8 +247,16 @@ export function importedSiblings(entries: Iterable<string>): string[] {
 
 describe('turbo inputs cover every file the package reads from outside itself', () => {
   const outside = new Set<string>();
+  const readersByRel = new Map<string, Set<string>>();
   for (const file of listSources(path.join(PKG, 'src'))) {
-    for (const abs of outsidePaths(file, readFileSync(file, 'utf8'))) outside.add(abs);
+    const readerRel = path.relative(PKG, file).split(path.sep).join('/');
+    for (const abs of outsidePaths(file, readFileSync(file, 'utf8'))) {
+      outside.add(abs);
+      const rel = path.relative(REPO, abs).split(path.sep).join('/');
+      const readers = readersByRel.get(rel) ?? new Set<string>();
+      readers.add(readerRel);
+      readersByRel.set(rel, readers);
+    }
   }
   for (const abs of importedSiblings(outside)) outside.add(abs);
 
@@ -232,5 +284,18 @@ describe('turbo inputs cover every file the package reads from outside itself', 
     const tsconfig = JSON.parse(readFileSync(path.join(PKG, 'tsconfig.json'), 'utf8')) as { extends: string };
     const base = path.resolve(PKG, tsconfig.extends);
     expect(uncovered([base], inputGlobs(task)).map((p) => path.relative(REPO, p))).toEqual([]);
+  });
+
+  it('narrowed directories only have their declared reader and exclude screen CSS and __tests__', () => {
+    for (const [rel, { reader }] of Object.entries(NARROWED_DIRS)) {
+      expect([...(readersByRel.get(rel) ?? [])]).toEqual([reader]);
+    }
+    for (const task of ['test', 'typecheck'] as const) {
+      const inputs = inputGlobs(task);
+      expect(isCovered('packages/feature/screens/src/lib/api/tasks.ts', inputs)).toBe(true);
+      expect(isCovered('packages/feature/screens/src/styles.css', inputs)).toBe(false);
+      expect(isCovered('packages/feature/screens/src/__tests__/ime-form-guard.test.ts', inputs)).toBe(false);
+      expect(isCovered('packages/feature/screens/src/ui/__tests__/pickers.test.tsx', inputs)).toBe(false);
+    }
   });
 });

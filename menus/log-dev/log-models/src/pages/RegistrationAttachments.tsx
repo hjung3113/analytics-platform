@@ -16,7 +16,7 @@ type Refusal = { index: number; code: string };
 type EditableBatch = ({ status: 'ready'; count: number } | { status: 'unchecked' }) & { stagedNotice?: Text };
 type BatchState = EditableBatch
   | { status: 'staged'; request: FileAttachStagedBatch; onAccepted: (() => void) | undefined }
-  | { status: 'handoff'; showStaged: boolean }
+  | { status: 'handoff'; stagedRows: FileAttachBatchReceipt[] | undefined }
   | { status: 'failed' | 'uploading' | 'repairing' | 'held' };
 
 export function useRegistrationBatch(ids: string[], setIds: (ids: string[]) => void, kind: AttachmentKind) {
@@ -74,7 +74,7 @@ export function useRegistrationBatch(ids: string[], setIds: (ids: string[]) => v
     const staged = state.status === 'staged' && state.request.requestId === requestId ? state : undefined;
     const attachmentIds = uploaded.map(file => file.id);
     if (staged) setIds(attachmentIds);
-    setState({ status: 'handoff', showStaged: !!staged });
+    setState({ status: 'handoff', stagedRows: staged ? uploaded : undefined });
     const rows = await inspectRoundUploads(inspect.fetch, attachmentIds, signal);
     if (signal.aborted) return;
     if (!rows) {
@@ -104,8 +104,9 @@ export function useRegistrationBatch(ids: string[], setIds: (ids: string[]) => v
     uploading: status === 'uploading' || status === 'repairing',
     count: state.status === 'ready' ? state.count : 0, checking,
     stagedBatch: state.status === 'staged' ? state.request : undefined,
+    checkingRows: state.status === 'handoff' ? state.stagedRows : undefined,
     stagedNotice: (state.status === 'ready' || state.status === 'unchecked') && state.stagedNotice,
-    ownsStagedRows: status === 'repairing' || status === 'held' || (state.status === 'handoff' && !state.showStaged),
+    ownsStagedRows: status === 'repairing' || status === 'held' || (state.status === 'handoff' && !state.stagedRows),
     blocked: status !== 'unchecked' && status !== 'ready',
     validate(onAccepted: () => void) {
       if (ids.length && status === 'unchecked' && kind === 'logs') inspectStaged(ids, onAccepted);
@@ -134,7 +135,7 @@ export function RegistrationAttachments({ kind, ids, batch, locked, reason, step
   const logs = kind === 'logs';
   const upload = useRef<HTMLDivElement>(null);
   const restoreFocus = useRef(false);
-  const displayedRows = batch.stagedBatch?.receipts ?? ids.map((id, index) => ({
+  const displayedRows = batch.stagedBatch?.receipts ?? batch.checkingRows ?? ids.map((id, index) => ({
     id, name: batch.label(index), size: batch.size(index),
   }));
   const stagedCount = batch.notice || batch.ownsStagedRows ? 0 : displayedRows.length;

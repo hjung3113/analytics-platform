@@ -56,8 +56,9 @@ it('shows no synthetic issue table or count when the server returns no issue lis
 it('fills the read-only server Gate basis and preserves the reason through rule replacement and tab visits', async () => {
   setup(); const user = userEvent.setup();
   await user.click(screen.getByRole('button', { name: 'Gate 결정' }));
-  expect(screen.getByLabelText('서버 결정 근거')).toHaveTextContent('실패 4');
-  expect(screen.getByLabelText('서버 결정 근거')).toHaveTextContent('SYN-R001');
+  expect(screen.getByRole('heading', { name: '3차 서버 결정 근거' })).toBeVisible();
+  expect(screen.getByLabelText('3차 서버 결정 근거')).toHaveTextContent('실패 4');
+  expect(screen.getByLabelText('3차 서버 결정 근거')).toHaveTextContent('SYN-R001');
   expect(within(screen.getByRole('radiogroup', { name: '결정' })).getAllByRole('radio').every(r => r.getAttribute('aria-checked') === 'false')).toBe(true);
   await user.type(screen.getByRole('textbox', { name: '결정 사유 (한 줄)' }), '근거 검토 중');
   await user.click(screen.getByRole('button', { name: 'SYN-R001 · 종료 이벤트 상세 열기' }));

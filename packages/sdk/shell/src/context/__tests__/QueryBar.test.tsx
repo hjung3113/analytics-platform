@@ -40,7 +40,7 @@ it('edits a page/global draft without URL writes, counts raw keys, applies once 
   fireEvent.click(room);
   await screen.findByRole('button', { name: '조건 적용 · 2대' });
   fireEvent.click(screen.getByRole('button', { name: /공정 2개/ }));
-  fireEvent.click(screen.getByRole('button', { name: 'PHOTO만 선택' }));
+  fireEvent.click(within(screen.getByRole('button', { name: 'PHOTO만 선택' })).getByText('PHOTO'));
   fireEvent.click(await screen.findByRole('button', { name: '조건 적용 · 1대' }));
   expect(draft.draft.global.roomNames).toEqual(['PHOTO']);
   expect(platform.global.roomNames).toBeNull();
@@ -694,7 +694,9 @@ it.each([['bar', barRegion], ['body', idleBody]] as const)('opens the process fa
   const opener = within(region()).getByRole('button', { name: '공정을 선택하세요' });
   fireEvent.click(opener);
   const dialog = await screen.findByRole('dialog', { name: '대상' });
-  expect(await within(dialog).findByRole('button', { name: 'PHOTO만 선택' })).toBeVisible();
+  const photo = await within(dialog).findByRole('button', { name: 'PHOTO만 선택' });
+  expect(photo).toBeVisible();
+  expect(photo).toHaveTextContent(/^PHOTO$/);
   expect(within(dialog).getByRole('button', { name: /공정 1개/ })).toHaveAttribute('aria-expanded', 'true');
   fireEvent.click(within(dialog).getByRole('button', { name: '취소' }));
   await waitFor(() => expect(within(region()).getByRole('button', { name: '공정을 선택하세요' })).toHaveFocus());
@@ -707,21 +709,75 @@ it.each([['bar', barRegion], ['body', idleBody]] as const)('opens the target pic
   mountPage('&from=2026-01-01T01:00:00&to=2026-01-02T01:00:00', false, false, undefined, targetRegistry);
   await waitFor(() => expect(platform.scope.status).toBe('valid'));
   expect(send).not.toHaveBeenCalled();
-  fireEvent.click(within(region()).getByRole('button', { name: '대상을 선택하세요' }));
+  fireEvent.click(within(region()).getByRole('button', { name: '조회할 설비나 그룹을 선택하세요' }));
   expect(await screen.findByRole('dialog', { name: '대상' })).toBeVisible();
 });
+it.each([
+  ['missing', '조회할 설비나 그룹을 선택하세요'],
+  ['draft only', '선택한 대상이 아직 적용되지 않았습니다.'],
+] as const)('describes when the target is %s', async (state, guidance) => {
+  const targetRegistry = createRegistry({
+    groups: registry.groups, spaces: registry.spaces,
+    menus: registry.menus.map(menu => ({ ...menu, query: { mode: 'apply' as const, required: { anyContext: ['roomNames', 'prcGroup', 'selection'] } } })),
+  });
+  mountPage('&from=2026-01-01T01:00:00&to=2026-01-02T01:00:00', false, false, undefined, targetRegistry);
+  await waitFor(() => expect(platform.scope.status).toBe('valid'));
+  expect(await screen.findByRole('button', { name: /설비 선택 · 전체 1대/ })).toBeVisible();
+  if (state === 'draft only') {
+    act(() => { draft.setDraftGlobal({ prcGroups: ['P1'] }); });
+    expect(screen.getByRole('button', { name: /PRC 그룹 1개/ })).toBeVisible();
+    expect(within(idleBody()).getByText(guidance)).toBeVisible();
+    expect(within(idleBody()).queryByRole('button', { name: /선택하세요/ })).toBeNull();
+  } else {
+    expect(within(idleBody()).getByRole('button', { name: guidance })).toBeVisible();
+  }
+  expect(send).not.toHaveBeenCalled();
+});
+
 function barRegion() { return screen.getByRole('region', { name: '조회 조건' }); }
+it.each([
+  ['target', '&from=2026-01-01T01:00:00&to=2026-01-02T01:00:00', '선택한 대상이 아직 적용되지 않았습니다.'],
+  ['period', '&prcGroups=P1', '선택한 기간이 아직 적용되지 않았습니다.'],
+] as const)('describes the staged %s through a blocked date and starts the query only after Apply', async (staged, applied, guidance) => {
+  const targetRegistry = createRegistry({
+    groups: registry.groups, spaces: registry.spaces,
+    menus: registry.menus.map(menu => ({ ...menu, query: { mode: 'apply' as const, required: { context: ['time'], anyContext: ['prcGroup', 'selection'] } } })),
+  });
+  mountPage('&roomNames=PHOTO' + applied, false, false, undefined, targetRegistry);
+  await waitFor(() => expect(platform.scope.status).toBe('valid'));
+  if (staged === 'target') act(() => draft.setDraftGlobal({ prcGroups: ['P1'] }));
+  expect(within(idleBody()).getByText(guidance)).toBeVisible();
+  fireEvent.click(screen.getByRole('button', { name: '기준일' }));
+  const start = screen.getByLabelText('시작일');
+  const validDate = (start as HTMLInputElement).value;
+  fireEvent.change(start, { target: { value: '' } });
+  expect(screen.getByRole('button', { name: '적용' })).toBeDisabled();
+  fireEvent.click(screen.getByRole('button', { name: '조회 조건 접기' }));
+  expect(within(idleBody()).getByText(guidance)).toBeVisible();
+  expect(idleBody()).not.toHaveTextContent('유효한 시작일과 종료일을 입력하세요.');
+  expect(send).not.toHaveBeenCalled();
+  fireEvent.click(screen.getByRole('button', { name: '조회 조건 펼치기' }));
+  fireEvent.change(screen.getByLabelText('시작일'), { target: { value: validDate } });
+  expect(within(idleBody()).getByText(guidance)).toBeVisible();
+  const apply = screen.getByRole('button', { name: '적용' });
+  expect(apply).toBeEnabled();
+  expect(send).not.toHaveBeenCalled();
+  fireEvent.click(apply);
+  await waitFor(() => expect(send).toHaveBeenCalledTimes(1));
+});
+
 it('moves focus to a genuinely missing period from the idle body', async () => {
   mountPage('', true, false, { defaultRangeTo: () => null });
   await waitFor(() => expect(platform.scope.status).toBe('valid'));
   fireEvent.click(within(idleBody()).getByRole('button', { name: '기간을 선택하세요' }));
   expect(screen.getByLabelText('시작일')).toHaveFocus();
 });
-it('idle: the seeded default period is missing from the applied values but not from the bar, so the list stays (#1170)', async () => {
+it('idle: describes the seeded period as staged alongside a missing process (#1170)', async () => {
   mountPage('', false);
   await waitFor(() => expect(platform.scope.status).toBe('valid'));
   const idle = screen.getAllByRole('status').find(node => node.textContent?.includes('아직 조회하지 않았습니다'))!;
-  expect(idle).toHaveTextContent('기간을 조회에 사용하려면 적용을 누르세요.');
+  expect(idle).toHaveTextContent('선택한 기간이 아직 적용되지 않았습니다.');
+  expect(within(idle).getByRole('button', { name: '공정을 선택하세요' })).toBeVisible();
   expect(idle).not.toHaveTextContent('기간을 선택하세요');
   expect(idle).not.toHaveTextContent('위 조회 조건의 안내를 확인하세요.');
 });

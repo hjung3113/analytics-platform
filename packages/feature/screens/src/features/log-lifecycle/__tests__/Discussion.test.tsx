@@ -259,6 +259,34 @@ it('registers an issue without a rule and opens its thread', async () => {
   expect(await screen.findByRole('dialog', { name: '합성 관찰 항목' })).toBeVisible();
   expect(within(screen.getByRole('dialog')).getByText(ISSUE)).toBeVisible();
 });
+it('keeps a standalone Round comment draft through a retryable Round read error', async () => {
+  let answer: Read = round;
+  const t = setup({ canContribute: true, reads: { roundDetail: () => answer } });
+  tab('Round 토론');
+  fireEvent.change(screen.getByRole('textbox', { name: 'Round 전체 댓글' }), { target: { value: '합성 초안' } });
+  answer = state({ status: 'error', data: null, retry: () => { answer = round; t.refresh(); } });
+  t.refresh();
+  expect(screen.queryByRole('textbox', { name: 'Round 전체 댓글' })).toBeNull();
+  await userEvent.setup().click(screen.getByRole('button', { name: '다시 시도' }));
+  expect(screen.getByRole('textbox', { name: 'Round 전체 댓글' })).toHaveValue('합성 초안');
+});
+
+it.each([
+  ['denial', state({ status: 'error', denied: true, data: null })],
+  ['missing Round', null],
+  ['different Round', { ...round, id: 'different-round' }],
+])('drops the standalone workbench after %s', (_, lost) => {
+  let answer: Read = round;
+  const t = setup({ canContribute: true, reads: { roundDetail: () => answer } });
+  tab('Round 토론');
+  fireEvent.change(screen.getByRole('textbox', { name: 'Round 전체 댓글' }), { target: { value: '합성 초안' } });
+  answer = lost;
+  t.refresh();
+  expect(screen.queryByRole('textbox', { name: 'Round 전체 댓글' })).toBeNull();
+  answer = round;
+  t.refresh();
+  expect(screen.getByRole('textbox', { name: 'Round 전체 댓글' })).toHaveValue('');
+});
 const occurrenceOk = () => Promise.resolve(ok({ id: 'occ-new', issueId: ISSUE, added: true }));
 const evidenceOk = () => Promise.resolve(ok({ id: 'occ-new', issueId: ISSUE, count: 1 }));
 const occurrenceInput = { issueId: ISSUE, roundId: ROUND, attemptId: 'attempt', ruleResultId: 'rule-result' };
@@ -333,6 +361,46 @@ it('omits the link section without the link capability', async () => {
   setup({ canContribute: true });
   await userEvent.setup().click(screen.getByRole('button', { name: 'SYN-R001 · 종료 이벤트 상세 열기' }));
   expect(within(screen.getByRole('dialog')).queryByText('사람 등록 항목 연결')).toBeNull();
+});
+
+it('waits for both steps of another rule link before allowing an evidence retry', async () => {
+  const second = { ...rule, id: 'rule-result-b', ruleId: 'SYN-R002' };
+  let finishOccurrenceB!: (result: WriteResult) => void;
+  let finishEvidenceB!: (result: WriteResult) => void;
+  const occurrenceB = new Promise<WriteResult>(resolve => { finishOccurrenceB = resolve; });
+  const evidenceB = new Promise<WriteResult>(resolve => { finishEvidenceB = resolve; });
+  const evidenceRetry = vi.fn(evidenceOk);
+  const t = setup({
+    canLink: true,
+    reads: { ruleResults: () => ({ rows: [rule, second], total: 2 }) },
+    answers: {
+      validationIssueLinkOccurrence: input => input.ruleResultId === second.id ? occurrenceB : occurrenceOk(),
+      validationIssueLinkEvidence: input => input.occurrenceId === 'occ-b' ? evidenceB
+        : Promise.resolve({ outcome: 'unknown', data: null, version: null, fieldErrors: [], retry: evidenceRetry }),
+    },
+  });
+  const user = userEvent.setup();
+  const first = await openRuleAndPick(user);
+  await user.click(first.getByRole('button', { name: '규칙 결과 연결' }));
+  await first.findByRole('button', { name: '같은 요청 다시 확인' });
+  await user.click(first.getByRole('button', { name: '상세 닫기' }));
+  await user.click(screen.getByRole('button', { name: 'SYN-R002 · 종료 이벤트 상세 열기' }));
+  const next = within(screen.getByRole('dialog'));
+  await user.click(next.getByRole('button', { name: /합성 관찰 항목/ }));
+  await user.click(next.getByRole('button', { name: '규칙 결과 연결' }));
+  await user.click(next.getByRole('button', { name: '상세 닫기' }));
+  await user.click(screen.getByRole('button', { name: 'SYN-R001 · 종료 이벤트 상세 열기' }));
+  const retry = screen.getByRole('button', { name: '같은 요청 다시 확인' });
+  expect(retry).toBeDisabled();
+  await user.click(retry);
+  expect(evidenceRetry).not.toHaveBeenCalled();
+  finishOccurrenceB(ok({ id: 'occ-b', added: true }));
+  await waitFor(() => expect(t.runs.filter(run => run.name === 'validationIssueLinkEvidence' && run.input.occurrenceId === 'occ-b')).toHaveLength(1));
+  expect(retry).toBeDisabled();
+  finishEvidenceB(ok({ id: 'occ-b', count: 1 }));
+  await waitFor(() => expect(retry).toBeEnabled());
+  await user.click(retry);
+  expect(evidenceRetry).toHaveBeenCalledTimes(1);
 });
 
 it('labels the Round discussion author and the issue table assignee through the host rule, asking with each person\'s id (3763i)', () => {

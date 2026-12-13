@@ -743,6 +743,28 @@ it.each(['remove', 'replace'] as const)('repairs a mixed restored log draft by %
   await waitFor(() => expect(actions.find(action => action.action === steps[2])?.input).toMatchObject({ logUploads: { attachmentIds: clean } }));
 });
 
+it('keeps the original positional labels while inspecting a reduced restored draft', async () => {
+  const { refresh } = mount();
+  await ready();
+  click('다음');
+  pick('.gz,.zip', logNames.slice(0, 3));
+  await screen.findByRole('list', { name: '선택한 파일 3개' });
+
+  let finishInspection!: () => void;
+  const logInspection = new Promise<void>(resolve => { finishInspection = resolve; });
+  refresh({ logInspection });
+  await ready();
+  click('다음');
+  const original = screen.getByRole('list', { name: '선택한 파일 3개' });
+  await act(async () => fireEvent.click(within(original).getByRole('button', { name: '파일 1 선택에서 제거' })));
+
+  const remaining = screen.getByRole('list', { name: '선택한 파일 2개' });
+  const labels = () => within(remaining).getAllByRole('listitem').map(row => within(row).getByText(/^파일 [0-9]+$/).textContent);
+  expect(labels()).toEqual(['파일 2', '파일 3']);
+  await act(async () => finishInspection());
+  expect(labels()).toEqual(['파일 2', '파일 3']);
+});
+
 it('keeps focus outside the form when restored log inspection advances the step', async () => {
   const { refresh } = mount({ scoped: true });
   await screen.findByText('MEM valid');
