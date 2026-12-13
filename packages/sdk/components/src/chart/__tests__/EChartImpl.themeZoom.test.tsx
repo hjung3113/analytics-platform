@@ -1133,14 +1133,12 @@ describe('real-engine chart motion', () => {
     document.documentElement.removeAttribute('data-motion');
   });
 
-  const animatedLine = { type: 'line', showSymbol: true, data: [1, 2, 3, 4] };
+  const declared = { animationDuration: 400 };
   it.each([
-    ['global', { ...motionDrawing, animation: true, series: [animatedLine] }],
-    ['series', { ...motionDrawing, series: [{ ...animatedLine, animation: true }] }],
-    ['media', { ...motionDrawing, series: [animatedLine], media: [
-      { query: { minWidth: 1 }, option: { animation: true } },
-    ] }],
-    ['baseOption', { baseOption: { ...motionDrawing, animation: true, series: [animatedLine] } }],
+    ['global', { ...motionDrawing, ...declared, series: [bars()] }],
+    ['series', { ...motionDrawing, series: [{ ...bars(), ...declared }] }],
+    ['media', { ...motionDrawing, series: [bars()], media: [{ query: { minWidth: 1 }, option: declared }] }],
+    ['baseOption', { baseOption: { ...motionDrawing, ...declared, series: [bars()] } }],
   ] as const)('plays declared %s drawing animation in On and finishes it in Reduce', (_scope, option) => {
     setMotion('on');
     const { chart } = mount(option, 'declared animation');

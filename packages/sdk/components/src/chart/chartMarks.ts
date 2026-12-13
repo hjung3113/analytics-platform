@@ -148,6 +148,12 @@ const valueAxis = { axisTick: { show: false }, axisLine: { show: false }, splitL
 /** Dimmed look of the series a hover does not target; drawn only when a chart opts into `focus: 'series'`. */
 const blur = { itemStyle: { opacity: CHART_MARKS.blurOpacity }, lineStyle: { opacity: CHART_MARKS.blurOpacity }, areaStyle: { opacity: CHART_MARKS.blurOpacity * CHART_MARKS.singleLineAreaOpacity }, label: { opacity: CHART_MARKS.blurOpacity } };
 
+/**
+ * Draw motion (#4044) defaults to zero duration. ECharts merges the theme below declared values in flat, baseOption and media
+ * options. Pie and boxplot need series theme values because ECharts reads their series defaults (1000/500ms and 800ms) first.
+ */
+const drawMotion = { animationDuration: 0, animationDurationUpdate: 0 };
+
 const seriesTheme = {
   bar: {
     barMaxWidth: CHART_MARKS.barMaxWidth, barCategoryGap: CHART_MARKS.barCategoryGap, barGap: CHART_MARKS.barGap,
@@ -155,8 +161,8 @@ const seriesTheme = {
   },
   line: { lineStyle: { width: CHART_MARKS.lineWidth }, emphasis: { scale: true }, blur },
   scatter: { blur },
-  pie: { blur },
-  boxplot: { blur },
+  pie: { blur, ...drawMotion },
+  boxplot: { blur, animationDuration: drawMotion.animationDuration },
 };
 
 /** One theme entry per axis type; ECharts picks the entry by the type of the axis model it builds. */
@@ -164,7 +170,7 @@ const axisThemes = { categoryAxis: baseAxis, timeAxis: baseAxis, valueAxis, logA
 export type ChartThemeAxisKey = keyof typeof axisThemes;
 export const CHART_THEME_AXIS_KEYS = Object.keys(axisThemes) as ChartThemeAxisKey[];
 
-export const CHART_ECHARTS_GEOMETRY = { ...seriesTheme, ...axisThemes };
+export const CHART_ECHARTS_GEOMETRY = { ...drawMotion, ...seriesTheme, ...axisThemes };
 
 /** The ECharts theme of a chart drawn on `element`: the geometry plus the axis text its CSS tokens give. ECharts merges a theme axis
  * entry under every axis model it builds (a base axis, one a media branch adds or rebuilds by changing its type), so the consumer's

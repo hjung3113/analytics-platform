@@ -14,6 +14,7 @@ import { CHART_HEIGHTS, CHART_THEME_AXIS_KEYS, chartAxisTextStyle, chartEChartsT
 import { useChartFontGeneration } from './chartTextMeasure';
 import { gatePaint, refreshReducedPaint } from './chartMotion';
 
+// Add a shape to chartDrawMotion.test.tsx when registering a new series or component.
 echarts.use([LineChart, BarChart, BoxplotChart, CustomChart, PieChart, ScatterChart, GraphicComponent, GridComponent, TooltipComponent, DataZoomComponent, BrushComponent, ToolboxComponent, MarkAreaComponent, MarkLineComponent, LabelLayout, CanvasRenderer]);
 
 // The handoff is scoped to one setOption. Run after the model merge and before dataZoom calculates its windows.
@@ -300,7 +301,7 @@ type OptionEnvironment = {
 };
 
 export function resolveOption(option: EChartsCoreOption, env: OptionEnvironment): EChartsCoreOption {
-  const merged = applyChartTypography({ textStyle: env.baseText, animationDuration: 0, animationDurationUpdate: 0, useUTC: true, ...option }, env);
+  const merged = applyChartTypography({ textStyle: env.baseText, useUTC: true, ...option }, env);
   // The sibling host keeps an HTML tooltip outside the named image. A destination the caller declared (a selector, an element or a
   // callback) stands, in the one tooltip object or in each entry of a tooltip array; only an entry without one moves to the host.
   if (merged.tooltip !== undefined) {
