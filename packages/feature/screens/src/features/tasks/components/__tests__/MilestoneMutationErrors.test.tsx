@@ -1,4 +1,5 @@
 import { GENERIC_ERROR_MESSAGE } from '../../../../lib/api/errorMapper';
+import { fieldRows, pairRow, wideRow } from '../../../../test/field-rows';
 import { createMilestone, getMilestone, updateMilestone } from '../../../../lib/api/milestones';
 import { listTasks } from '../../../../lib/api/tasks';
 import { ApiError } from '../../../../lib/api/types';
@@ -153,6 +154,20 @@ describe('Milestone mutation error copy', () => {
 });
 
 describe('Milestone create field layout and server validation', () => {
+  it('keeps the purpose across both columns and the other controls in pairs (#4085)', () => {
+    renderCreatePanel();
+
+    expect(fieldRows(document.body)).toEqual([
+      pairRow('제목· 필수'),
+      wideRow('이 마일스톤의 목적· 필수'),
+      pairRow('시스템· 필수'),
+      pairRow('분석 영역'),
+      pairRow('담당자'),
+      pairRow('시작일· 필수'),
+      pairRow('목표일· 필수'),
+    ]);
+  });
+
   it('gives every control the same bounded column', () => {
     renderCreatePanel();
 

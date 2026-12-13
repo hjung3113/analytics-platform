@@ -372,7 +372,7 @@ export function useTaskDetailParts({
             <PanelSectionTitle inset="panel">속성</PanelSectionTitle>
             <FieldList columns>
               <FieldRow label={TASK_STATUS_CONTROL_COPY.select}>
-                <div className="flex w-fit flex-col gap-1">
+                <div className="flex flex-col gap-1">
                   <Select
                     value={task.status}
                     disabled={!canManageAssignment || statusTransition.isPending}
@@ -381,6 +381,7 @@ export function useTaskDetailParts({
                     }
                   >
                     <SelectTrigger
+                      className="w-fit"
                       aria-label={TASK_STATUS_CONTROL_COPY.select}
                       data-testid="task-status-select"
                       {...(showStatusPermissionReason

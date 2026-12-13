@@ -38,9 +38,11 @@ describe('feature detail field lists (#4085)', () => {
         const opening = ts.isJsxElement(node) ? node.openingElement : node;
         const tag = opening.tagName.getText(source);
         if (tag === 'FieldList') {
-          inColumns = opening.attributes.properties.some(
-            attr => ts.isJsxAttribute(attr) && attr.name.getText(source) === 'columns' && !attr.initializer,
-          );
+          inColumns = opening.attributes.properties.some(attr => {
+            if (!ts.isJsxAttribute(attr) || attr.name.getText(source) !== 'columns') return false;
+            const value = attr.initializer;
+            return !value || (ts.isJsxExpression(value) && value.expression?.kind === ts.SyntaxKind.TrueKeyword);
+          });
         }
         if ((tag === 'FieldRow' && !inRowComponent) || delegated.has(tag)) {
           rows += 1;
