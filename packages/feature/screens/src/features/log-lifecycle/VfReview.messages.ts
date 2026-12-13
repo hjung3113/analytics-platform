@@ -76,7 +76,7 @@ export const vfText = {
     en: `${actor} already recorded ‘${choice}’.`,
   }),
   conflictAlreadyRecorded: (choice: string): HostText => ({
-    ko: `‘${choice}’ 결정이 이미 기록되었습니다.`,
+    ko: `내 ‘${choice}’ 결정이 이미 기록되어 있습니다.`,
     en: `Your decision ‘${choice}’ is already recorded.`,
   }),
   conflictSupersededGeneric: {
