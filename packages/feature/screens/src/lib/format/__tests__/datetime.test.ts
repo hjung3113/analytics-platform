@@ -1,5 +1,5 @@
 import { renderHook } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { useFeatureTime } from '../../../components/FeatureTimestamp';
 import { formatDateOnly } from '../datetime';
 
@@ -28,5 +28,19 @@ describe('formatDateOnly', () => {
     { input: 'invalid', expected: '—' },
   ])('formats $input as $expected', ({ input, expected }) => {
     expect(formatDateOnly(input)).toBe(expected);
+  });
+
+  it('keeps the dotted date shape when the locale formatter uses slashes', () => {
+    const formatter = new Intl.DateTimeFormat('ko-KR');
+    Object.defineProperty(formatter, 'format', { value: () => '2026/10/1' });
+    const dateTimeFormat = vi.spyOn(Intl, 'DateTimeFormat').mockImplementation(function () {
+      return formatter;
+    });
+
+    try {
+      expect(formatDateOnly('2026-10-01')).toBe('2026. 10. 1.');
+    } finally {
+      dateTimeFormat.mockRestore();
+    }
   });
 });
