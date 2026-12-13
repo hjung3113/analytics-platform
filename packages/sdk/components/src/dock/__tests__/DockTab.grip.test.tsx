@@ -76,7 +76,8 @@ describe('a strip too narrow for every handle', () => {
       observer.resize(next, 600);
       await waitFor(() => { expect(several).toHaveAttribute('data-dock-grips-compact'); });
     }
-    expect(single).not.toHaveAttribute('data-dock-grips-compact');
+    // A lone title is as short of room as several: its handle moves into the tab's inset too.
+    expect(single).toHaveAttribute('data-dock-grips-compact');
     width.client = 300;
     observer.resize(900, 600);
     await waitFor(() => { expect(several).not.toHaveAttribute('data-dock-grips-compact'); });
