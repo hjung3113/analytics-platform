@@ -9,7 +9,7 @@ import { ancestorKey, childrenKey, searchKey, type HierarchyNavState, type Hiera
 import { ClippedLabel, useSidebarListSpace } from './hierarchyLayout';
 import { hierarchyTreeKey } from './treeKeyboard';
 import { useHierarchyNavState } from './useHierarchyNavState';
-import { itemAt } from '../itemAt';
+import { itemAt, lastAt } from '../itemAt';
 import { OutcomeView } from '../StateView';
 import { resolveOutcomeRecovery } from '../state/outcomeRecovery';
 
@@ -36,8 +36,7 @@ function treeRows(snapshot: HierarchySnapshot): Row[] {
   const result: Row[] = [];
   const visited = new Set<string>();
   const stack: (Row | { kind: 'page'; parentId: string | null; depth: number })[] = [{ kind: 'page', parentId: null, depth: 0 }];
-  while (stack.length) {
-    const task = stack.pop()!;
+  for (let task = stack.pop(); task !== undefined; task = stack.pop()) {
     if (task.kind === 'page') {
       const key = childrenKey(task.parentId);
       const page = snapshot.pages[key];
@@ -237,7 +236,7 @@ export function HierarchyNav({ menuId, label, source, mode = 'drill', currentNod
   return <div data-hierarchy-nav className="min-h-0 break-keep">
     {source.searchNodes && <SearchInput size="toolbar" className="mx-1 mb-1 flex" placeholder={t('hierarchySearch')} aria-label={t('hierarchySearch')} clearLabel={t('clear')} value={snapshot.query} onValueChange={query => state.update({ query, ...(query.trim() === '' ? { readyQuery: '' } : {}) })} />}
     {!searching && mode === 'drill' && snapshot.path.length > 0 && !restoreBlocksBrowsing && <button type="button" className={cn(navRowVariants(), 'w-full text-left break-keep')} aria-label={t('hierarchyBack')} onClick={event => { if (event.detail === 0) pendingFocus.current = 'first'; state.update({ path: snapshot.path.slice(0, -1) }); }}>
-      <ChevronLeft className="size-4 shrink-0" aria-hidden /><ClippedLabel label={snapshot.path.at(-1)!.label} className="font-semibold text-text-primary" />
+      <ChevronLeft className="size-4 shrink-0" aria-hidden /><ClippedLabel label={lastAt(snapshot.path).label} className="font-semibold text-text-primary" />
     </button>}
     {missingRoute && !browsingLocalBranch ? failure({ status: 'deleted' }, () => { if (currentNodeId) { state.retryPages(routeSteps.map(step => childrenKey(step.parent))); state.retryAncestors(currentNodeId); state.update({ routeId: undefined }); } }) : restoreBlocksBrowsing ? failure(pathLoad, () => { if (currentNodeId) state.retryAncestors(currentNodeId); }) : waitingSearch ? failure(undefined, () => {}) : <>
       <div ref={scrollRef} data-hierarchy-scroll className="shell-scroll h-(--hierarchy-height) overflow-y-auto" role={mode === 'tree' && !searching ? 'tree' : 'list'} aria-label={label} style={{ '--hierarchy-height': `${Math.min(virtual.getTotalSize(), maxHeight)}px` } as CSSProperties}>

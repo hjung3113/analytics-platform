@@ -8,7 +8,8 @@ import { COMPONENTS_MESSAGES } from '../messages';
 import { itemAt } from '../itemAt';
 
 type Widget = { id: string; response: ApiResponse<unknown> | null; retry: () => void; name?: string; status: QueryState<unknown>['status']; focus?: () => void };
-type Group = { key: string; bannerId: string; widgets: Widget[]; busy: boolean };
+type GroupMember = Widget & { response: ApiResponse<unknown> };
+type Group = { key: string; bannerId: string; widgets: GroupMember[]; busy: boolean };
 type PendingMember = { response: Widget['response']; refreshing: boolean; done: boolean };
 const EMPTY: Group[] = [];
 
@@ -16,6 +17,10 @@ function memberNames(widgets: readonly Widget[]): string[] {
   return [...new Set(widgets.map(widget => widget.name?.trim()).filter((name): name is string => Boolean(name)))];
 }
 const includesPanels = (group: Group) => group.widgets.some(widget => widget.focus);
+
+function hasResponse(widget: Widget): widget is GroupMember {
+  return widget.response !== null;
+}
 
 function groupingKey(response: ApiResponse<unknown> | null): string | null {
   if (!response || !['error', 'timeout', 'empty', 'forbidden', 'too_large'].includes(response.outcome)) return null;
@@ -41,20 +46,24 @@ function createStore(scopeId: string) {
       }
       if ([...members.values()].every(member => member.done)) pending.delete(key);
     }
-    const groups = new Map<string, Widget[]>();
+    const groups = new Map<string, GroupMember[]>();
     for (const widget of widgets.values()) {
+      if (!hasResponse(widget)) continue;
       const key = groupingKey(widget.response);
       if (key !== null) groups.set(key, [...(groups.get(key) ?? []), widget]);
     }
-    for (const key of groups.keys()) {
-      if (!keyIds.has(key)) keyIds.set(key, `outcome-${prefix}-g${++nextKeyId}`);
-    }
+    const next = [...groups].flatMap(([key, members]) => {
+      let bannerId = keyIds.get(key);
+      if (bannerId === undefined) {
+        bannerId = `outcome-${prefix}-g${++nextKeyId}`;
+        keyIds.set(key, bannerId);
+      }
+      if (members.length < 2) return [];
+      return [{ key, bannerId, widgets: members, busy: pending.has(key) || members.some(widget => widget.status === 'refreshing') }];
+    }).sort((a, b) => b.widgets.length - a.widgets.length);
     for (const key of keyIds.keys()) {
       if (!groups.has(key)) keyIds.delete(key);
     }
-    const next = [...groups].filter(([, members]) => members.length >= 2)
-      .map(([key, members]) => ({ key, bannerId: keyIds.get(key)!, widgets: members, busy: pending.has(key) || members.some(widget => widget.status === 'refreshing') }))
-      .sort((a, b) => b.widgets.length - a.widgets.length);
     if (next.length !== snapshot.length || next.some((group, i) => { const previous = snapshot[i]; return previous !== undefined && (group.key !== previous.key || group.bannerId !== previous.bannerId || group.busy !== previous.busy ||
       group.widgets.some((widget, j) => widget !== previous.widgets[j]) || group.widgets.length !== previous.widgets.length); })) snapshot = next;
     listeners.forEach(listener => listener());
@@ -156,7 +165,7 @@ function OutcomeBanner({ group, onRetry, compact = false }: { group: Group; onRe
       }
     };
   }, [detailsId]);
-  const response = itemAt(group.widgets, 0).response!;
+  const response = itemAt(group.widgets, 0).response;
   const { outcome } = response;
   const notice = outcomePresentation(response, i18n);
   const tone = outcomeTone(response);
@@ -166,7 +175,7 @@ function OutcomeBanner({ group, onRetry, compact = false }: { group: Group; onRe
   const count = group.widgets.length;
   const region = panels ? m('outcomePanelRegion') : t('sharedOutcomeRegion');
   const summary = panels ? m('outcomePanelSummary', { count }) : t('sharedOutcomeSummary', { count });
-  const recovery = useOutcomeRecovery(response, onRetry, { busy: group.busy, current: !outcomeIsBlocked(response), groupReplies: group.widgets.map(widget => widget.response!), retryLabel: panels ? m('outcomeRetryAll') : undefined });
+  const recovery = useOutcomeRecovery(response, onRetry, { busy: group.busy, current: !outcomeIsBlocked(response), groupReplies: group.widgets.map(widget => widget.response), retryLabel: panels ? m('outcomeRetryAll') : undefined });
   // A registered group always has a known failure or empty presentation.
   if (!notice) return null;
   const { title, body, label, Icon } = notice;
@@ -229,7 +238,7 @@ export function OutcomeBanners({ compact = false }: { compact?: boolean } = {}) 
   const groups = useSyncExternalStore(store?.subscribe ?? subscribeNone, store?.getSnapshot ?? emptySnapshot, emptySnapshot);
   const { t } = useI18n();
   const m = useMessages(COMPONENTS_MESSAGES);
-  const announcement = (danger: boolean) => groups.filter(group => outcomeIsDanger(itemAt(group.widgets, 0).response!) === danger).map(group => {
+  const announcement = (danger: boolean) => groups.filter(group => outcomeIsDanger(itemAt(group.widgets, 0).response) === danger).map(group => {
     const count = group.widgets.length;
     return <span key={group.key} className="block">{includesPanels(group) ? m('outcomePanelSummary', { count }) : t('sharedOutcomeSummary', { count })}{group.busy ? ` ${t('refreshing')}` : ''}</span>;
   });

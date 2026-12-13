@@ -1,4 +1,5 @@
 import { createContext } from 'react';
+import { lastAt } from '../itemAt';
 
 // Measure the header's own width (#303, ADR-0035). Leave slack before reopening a stage
 // so a width sitting on the boundary cannot open and close the same stage on every measurement.
@@ -62,7 +63,7 @@ export function nextHeaderYield(
     // The earlier stages stay in place until the last stage has reopened. A new Trust
     // summary changes the widths, so measure the reopened group before using old thresholds.
     description = true;
-    const last = stages.at(-1)!;
+    const last = lastAt(stages);
     if (trustChanged) nextStages = undefined;
     else if (bandOverflow === 0 && stageWidth >= last.releaseAt) {
       nextStages = stages.length > 1 ? stages.slice(0, -1) : undefined;

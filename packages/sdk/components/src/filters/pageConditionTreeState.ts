@@ -33,9 +33,14 @@ export class PageConditionTreeState {
   async fetchPage(args: { parentId: string | null; cursor?: string; query?: string; signal: AbortSignal }): Promise<HierarchyPage> {
     checkSignal(args.signal);
     if (!this.source) throw new HierarchyFailure('error');
-    const result = args.query === undefined
-      ? await this.source.listChildren({ parentId: args.parentId, cursor: args.cursor, limit: this.limit, signal: args.signal })
-      : await this.source.searchNodes!({ query: args.query, cursor: args.cursor, limit: this.limit, signal: args.signal });
+    const query = args.query;
+    let result: HierarchyPage;
+    if (query === undefined) {
+      result = await this.source.listChildren({ parentId: args.parentId, cursor: args.cursor, limit: this.limit, signal: args.signal });
+    } else {
+      if (!this.source.searchNodes) throw new TypeError('Page condition tree search requires a search source');
+      result = await this.source.searchNodes({ query, cursor: args.cursor, limit: this.limit, signal: args.signal });
+    }
     checkSignal(args.signal);
     checkNodes(result.nodes);
     checkHierarchyPageShape(result, { limit: this.limit, cursor: args.cursor });
@@ -68,7 +73,9 @@ export class PageConditionTreeState {
     if (!options.more) this.cursors.set(key, new Set());
     void this.request(key, async signal => {
       const result = await this.fetchPage({ parentId, cursor, signal });
-      const page = mergeHierarchyChain({ previous: options.more ? old : undefined, result, cursor, seen: this.cursors.get(key)! });
+      const seen = this.cursors.get(key);
+      if (!seen) throw new TypeError(`Missing cursor chain for page condition tree children ${key}`);
+      const page = mergeHierarchyChain({ previous: options.more ? old : undefined, result, cursor, seen });
       this.pages.set(parentId, page);
       return page;
     }, load => this.setPage(parentId, load.status === 'ready' ? load : { ...load, value: old }));
@@ -80,7 +87,9 @@ export class PageConditionTreeState {
     if (!options.more) this.cursors.set('search', new Set());
     void this.request('search', async signal => {
       const result = await this.fetchPage({ parentId: null, query, cursor, signal });
-      return mergeHierarchyChain({ previous: options.more && old.status === 'ready' ? old.value : undefined, result, cursor, seen: this.cursors.get('search')! });
+      const seen = this.cursors.get('search');
+      if (!seen) throw new TypeError('Missing cursor chain for page condition tree search');
+      return mergeHierarchyChain({ previous: options.more && old.status === 'ready' ? old.value : undefined, result, cursor, seen });
     }, search => this.update({ search: search.status === 'ready' || !options.more ? search : { ...search, value: old.value } }));
   }
   /** resolveAncestors excludes the target: look up its parent page to label even an unloaded deep value. */
@@ -120,9 +129,8 @@ export class PageConditionTreeState {
     const stack: Task[] = [{ type: 'node', node: root }];
     const visited = new Set<string>();
     const leaves: string[] = [];
-    while (stack.length) {
+    for (let task = stack.pop(); task !== undefined; task = stack.pop()) {
       checkSignal(signal);
-      const task = stack.pop()!;
       if (task.type === 'node') {
         const { node } = task;
         if (visited.has(node.id)) throw new HierarchyFailure('error');

@@ -20,10 +20,14 @@ export type MatrixLevelOrderProps = {
 export function MatrixLevelOrder({ levels, value, defaultValue, onChange, label, open, defaultOpen, onOpenChange }: MatrixLevelOrderProps) {
   const m = useMessages(MATRIX_MESSAGES);
   const prefix = useId();
-  const ids = new Set(levels.map(level => level.id));
-  const valid = (order: string[]) => order.length > 0 && new Set(order).size === order.length && order.every(id => ids.has(id));
-  if (ids.size !== levels.length || !valid(value) || !valid(defaultValue)) throw new Error('MatrixLevelOrder: declare unique levels and a nonempty valid order and default');
-  const ordered = [...value.map(id => levels.find(level => level.id === id)!), ...levels.filter(level => !value.includes(level.id))];
+  const byId = new Map(levels.map(level => [level.id, level]));
+  const valid = (order: string[]) => order.length > 0 && new Set(order).size === order.length && order.every(id => byId.has(id));
+  if (byId.size !== levels.length || !valid(value) || !valid(defaultValue)) throw new Error('MatrixLevelOrder: declare unique levels and a nonempty valid order and default');
+  const ordered = value.map(id => {
+    const level = byId.get(id);
+    if (!level) throw new TypeError(`Missing matrix level ${id}`);
+    return level;
+  }).concat(levels.filter(level => !value.includes(level.id)));
   const move = (index: number, next: number) => {
     const order = value.slice();
     [order[index], order[next]] = [itemAt(order, next), itemAt(order, index)];

@@ -28,8 +28,9 @@ export function useMatrixMatches<N extends MatrixNode>(nodes: readonly N[], colu
       const matchedRules = new Map<string, Set<string>>();
       for (const match of matches) {
         const ruleKey = JSON.stringify(match);
+        const previousMatch = previous?.rules.get(ruleKey);
         if (node && valueOf) matchedRules.set(ruleKey, new Set(columns.filter(column => matchesEmphasis(valueOf(node, column), match)).map(column => column.id)));
-        else if (valueOf && previous?.rules.has(ruleKey)) matchedRules.set(ruleKey, new Set([...previous.rules.get(ruleKey)!].filter(id => validColumns.has(id))));
+        else if (valueOf && previousMatch) matchedRules.set(ruleKey, new Set([...previousMatch].filter(id => validColumns.has(id))));
       }
       if (matchedRules.size > 0) entries.set(row, { rules: matchedRules, columns: new Set([...matchedRules.values()].flatMap(ids => [...ids])) });
     }

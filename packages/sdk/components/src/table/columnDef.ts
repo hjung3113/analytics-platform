@@ -6,6 +6,7 @@ import { columnGroupErrors, columnGroupLabel, columnGroupWidth, type ColumnGroup
 
 /** PlatformColumn → TanStack ColumnDef (#160). Internal module: index.ts does not export it, so the engine type never reaches menus. */
 export function toColumnDef<T>(c: PlatformColumn<T>): ColumnDef<T> {
+  const { cell } = c;
   return {
     id: c.id,
     header: c.header,
@@ -14,8 +15,8 @@ export function toColumnDef<T>(c: PlatformColumn<T>): ColumnDef<T> {
     enableHiding: c.hideable !== false,
     meta: { align: c.align ?? (columnKind(c) === 'number' ? 'right' : undefined) },
     accessorFn: row => columnValue(c, row),
-    cell: c.cell
-      ? ({ row }) => c.cell!(row.original)
+    cell: cell
+      ? ({ row }) => cell.call(c, row.original)
       : ({ getValue }) => { const v = getValue(); return v == null ? '' : String(v); },
   };
 }
