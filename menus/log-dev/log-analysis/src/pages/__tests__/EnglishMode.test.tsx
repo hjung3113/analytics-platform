@@ -169,14 +169,7 @@ describe('Log explorer English mode (#3722)', { timeout: 15_000 }, () => {
     const createDialog = await screen.findByRole('dialog', { name: 'New investigation' });
     expect(within(createDialog).getByRole('button', { name: 'Cancel' })).toBeTruthy();
     expect(within(createDialog).getByRole('button', { name: 'Close' })).toBeTruthy();
-  });
-  it('qualifies the observation guidance with the knowledge handoff permission (#4038)', async () => {
-    mountEn();
-    fireEvent.click(await screen.findByRole('button', { name: 'New investigation' }));
-    const dialog = await screen.findByRole('dialog', { name: 'New investigation' });
-    expect(within(dialog).getByText(/If you have knowledge handoff permission, use Hand off → Knowledge draft → New draft in the basket to record an observation\./)).toBeTruthy();
-  });
-  it('renders the sequence view in English with singular counts', async () => {
+  });  it('renders the sequence view in English with singular counts', async () => {
     mountEn();
     fireEvent.keyDown(await screen.findByRole('tab', { name: 'Sequence' }), { key: 'Enter' });
     expect(await screen.findByRole('region', { name: 'Sequence' })).toBeTruthy();

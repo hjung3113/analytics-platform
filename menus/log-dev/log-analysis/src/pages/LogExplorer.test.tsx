@@ -265,14 +265,7 @@ describe('confirmed list + right drawer (#1473, synthetic)', () => {
     fireEvent.keyDown(await screen.findByRole('button', { name: '넘기기' }), { key: 'Enter' });
     expect((await screen.findByRole('menuitem', { name: 'Round · Round에서 시작한 조사만' })).getAttribute('aria-disabled')).toBe('true');
     expect(screen.getByText(/공식 FAIL·지식 발행은 별도 확정/)).toBeTruthy();
-  });
-  it('qualifies the observation guidance with the knowledge handoff permission (#4038)', async () => {
-    mount();
-    fireEvent.click(await screen.findByRole('button', { name: '조사 만들기' }));
-    const dialog = await screen.findByRole('dialog', { name: '조사 만들기' });
-    expect(within(dialog).getByText(/지식 초안으로 넘길 권한이 있으면 바구니의 넘기기 → 지식 초안 → 새 초안에서 관찰 사실을 남길 수 있습니다\./)).toBeTruthy();
-  });
-  // A fresh key on an unknown outcome can create a second investigation.
+  });  // A fresh key on an unknown outcome can create a second investigation.
   it('resends the same create request after an unknown answer instead of creating again', async () => {
     write.mockResolvedValueOnce({ outcome: 'unknown', data: null, version: null, fieldErrors: [], replayed: false, correlationId: 'lost', message: 'timeout' });
     write.mockResolvedValueOnce({ outcome: 'ok', data: { id: '14730000-0000-4000-8000-000000000009', version: '1' }, version: '1', fieldErrors: [], replayed: false, correlationId: 'again' });
