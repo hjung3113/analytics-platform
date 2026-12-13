@@ -237,75 +237,78 @@ async function selectOption(ariaLabel: string, optionText: string) {
 describe('MyQueuePage', () => {
 
   const itemLabelCases = [
-    { scenario: 'matching rows', changes: {}, repeated: true },
-    { scenario: 'different items', changes: { itemId: 'VF-004' }, repeated: false },
-    { scenario: 'different models', changes: { modelId: MODEL_2, modelCode: 'MODEL-B' }, repeated: false },
-    { scenario: 'different SW', changes: { softwareLabel: '3.2.2' }, repeated: false },
-    { scenario: 'different rounds', changes: { roundId: MODEL_2, roundSeq: 4 }, repeated: false },
+    { scenario: 'same item at different minutes', changes: {}, tagged: true },
+    { scenario: 'different item IDs', changes: { itemId: 'VF-004' }, tagged: false },
+    { scenario: 'different models', changes: { modelId: MODEL_2, modelCode: 'MODEL-B' }, tagged: false },
+    { scenario: 'different SW', changes: { softwareLabel: '3.2.2' }, tagged: true },
+    { scenario: 'different Round IDs', changes: { roundId: MODEL_2 }, tagged: true },
+    { scenario: 'different Round numbers', changes: { roundId: MODEL_2, roundSeq: 4 }, tagged: false },
   ] as const;
 
+  const itemLinks = () => [...container.querySelectorAll<HTMLAnchorElement>('a[href*="vfItem="]')];
+
   it.each(itemLabelCases.flatMap(test => (['ko', 'en'] as const).map(lang => ({ ...test, lang }))))(
-    'uses the queue waiting time beside the item only for matching rows ($scenario, $lang)',
-    async ({ changes, repeated, lang }) => {
+    'names queue requests for the same full item ID, model code, and Round number ($scenario, $lang)',
+    async ({ changes, tagged, lang }) => {
       const storage = memoryStorage();
       storage.setItem('platform:lang', lang);
       vi.stubGlobal('localStorage', storage);
       const first = makeRow();
       const second = makeRow({
-        requestId: '14470000-0000-4000-8000-000000000302', waitingSince: '2026-12-01T00:17:00Z', ...changes,
+        requestId: '24470000-0000-4000-8000-000000000302', waitingSince: '2026-12-01T00:17:00Z', ...changes,
       });
-      createHarness(() => ok(makeResponse({ rows: [first, second] })));
+      const rows = [first, second];
+      createHarness(() => ok(makeResponse({ rows })));
 
-      const itemLinks = () => [...container.querySelectorAll<HTMLAnchorElement>('a[href*="vfItem="]')];
-      await waitFor(() => expect(itemLinks()).toHaveLength(2));
+      await waitFor(() => expect(itemLinks()).toHaveLength(rows.length));
       const links = itemLinks();
-      for (const [index, row] of [first, second].entries()) {
+      for (const [index, row] of rows.entries()) {
         const link = links[index]!;
-        const time = link.closest('[role="row"]')!.querySelector('time')!.textContent;
-        const label = `${row.itemId}${repeated ? ` · ${time}` : ''}`;
+        const request = lang === 'ko' ? '요청' : 'request';
+        const suffix = tagged ? ` · ${request} ${index === 0 ? '14470000' : '24470000'}` : '';
+        const label = row.itemId + suffix;
         expect(link.textContent).toBe(label);
         expect(link.getAttribute('aria-label')).toBe(lang === 'ko' ? `로그 검증 항목 ${label} 열기` : `Open log validation item ${label}`);
         expect(new URL(link.href).searchParams.get('request')).toBe(row.requestId);
-      }
-      if (repeated) {
-        expect(links[0]!.textContent).not.toBe(links[1]!.textContent);
-        expect(links[0]!.getAttribute('aria-label')).not.toBe(links[1]!.getAttribute('aria-label'));
+        if (tagged) expect(link.classList.contains('truncate')).toBe(false);
       }
     },
   );
 
-  const queueTimeTieCases = [
-    { scenario: 'same minute', secondId: '24470000-0000-4000-8000-000000000302',
-      secondTime: '2026-12-01T00:07:50Z', prefixes: ['14470000', '24470000'] },
-    { scenario: 'same instant and first eight characters', secondId: '14470000-1000-4000-8000-000000000302',
-      secondTime: '2026-12-01T00:07:10Z', prefixes: ['14470000-0', '14470000-1'] },
-    { scenario: 'only two of three rows tie', secondId: '24470000-0000-4000-8000-000000000302',
-      secondTime: '2026-12-01T00:07:50Z', prefixes: ['14470000', '24470000', null] },
+  const queueIdentityCases = [
+    { scenario: 'one request', crossRequest: false },
+    { scenario: 'RECHECK19 with two items in one request', crossRequest: true },
   ];
 
-  it.each(queueTimeTieCases.flatMap(test => (['ko', 'en'] as const).map(lang => ({ ...test, lang }))))(
-    'shows the queue request discriminator for a waiting time tie ($scenario, $lang)',
-    async ({ secondId, secondTime, prefixes, lang }) => {
+  it.each(queueIdentityCases.flatMap(test => (['ko', 'en'] as const).map(lang => ({ ...test, lang }))))(
+    'renders queue item identity ($scenario, $lang)',
+    async ({ crossRequest, lang }) => {
       const storage = memoryStorage();
       storage.setItem('platform:lang', lang);
       vi.stubGlobal('localStorage', storage);
-      const first = makeRow({ waitingSince: '2026-12-01T00:07:10Z' });
-      const second = makeRow({ requestId: secondId, waitingSince: secondTime });
-      const third = makeRow({ requestId: '14470000-2000-4000-8000-000000000303', waitingSince: '2026-12-01T00:08:10Z' });
-      const rows = prefixes.length === 3 ? [first, second, third] : [first, second];
+      const first = makeRow({ itemId: '12345678-0000-4000-8000-000000000001' });
+      const second = { ...first, itemId: '12345678-0000-4000-8000-000000000002' };
+      const third = { ...first, requestId: '14470000-1000-4000-8000-000000000302' };
+      const rows = crossRequest ? [first, second, third] : [first, second];
       createHarness(() => ok(makeResponse({ rows })));
 
-      const itemLinks = () => [...container.querySelectorAll<HTMLAnchorElement>('a[href*="vfItem="]')];
       await waitFor(() => expect(itemLinks()).toHaveLength(rows.length));
-      for (const [index, link] of itemLinks().entries()) {
-        const time = link.closest('[role="row"]')!.querySelector('time')!.textContent;
-        const prefix = prefixes[index];
+      const links = itemLinks();
+      for (const [index, row] of rows.entries()) {
+        const link = links[index]!;
         const request = lang === 'ko' ? '요청' : 'request';
-        const label = prefix ? `VF-002 · ${time} · ${request} ${prefix}` : `VF-002 · ${time}`;
+        const prefix = index === 0 ? '14470000-0' : '14470000-1';
+        const suffix = crossRequest && index !== 1 ? ` · ${request} ${prefix}` : '';
+        const label = row.itemId + suffix;
         expect(link.textContent).toBe(label);
         expect(link.getAttribute('aria-label')).toBe(lang === 'ko' ? `로그 검증 항목 ${label} 열기` : `Open log validation item ${label}`);
-        expect(new URL(link.href).searchParams.get('request')).toBe(rows[index]!.requestId);
+        expect(link.querySelector('[title]')?.getAttribute('title')).toBe(row.itemId);
+        expect(link.classList.contains('truncate')).toBe(false);
+        expect(new URL(link.href).searchParams.get('request')).toBe(row.requestId);
+        expect(new URL(link.href).searchParams.get('vfItem')).toBe(row.itemId);
       }
+      expect(new Set(links.map(link => link.textContent)).size).toBe(rows.length);
+      expect(new Set(links.map(link => link.getAttribute('aria-label'))).size).toBe(rows.length);
     },
   );
 

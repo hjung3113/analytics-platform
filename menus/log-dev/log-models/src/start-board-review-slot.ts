@@ -22,10 +22,10 @@ type ReviewPage = { rows: StartBoardReviewRow[]; total?: number };
 export type StartBoardReviewSource = {
   endpoint: EndpointSpec<{ order?: string; limit?: number; cursor?: string }, ReviewPage>;
   alsoInvalidatedBy: readonly string[];
-  itemSuffixes?: (
+  itemLabels?: (
     rows: readonly StartBoardReviewRow[],
-    options: { itemText: (row: StartBoardReviewRow) => string; waitingTime: (at: string) => string; lang: Lang },
-  ) => ReadonlyMap<StartBoardReviewRow, string>;
+    options: { lang: Lang },
+  ) => ReadonlyMap<StartBoardReviewRow, { itemText: string; requestSuffix: string }>;
   reviewKindText: (kind: string) => Text | undefined;
   waitingText: (reason: string) => Text | undefined;
   ItemView?: VfItemViewComponent;

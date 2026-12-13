@@ -9,7 +9,7 @@ import { memoryStorage, testAdapter, testSession } from '@ap/kernel/testing';
 import { DetailPanelSlotProvider, useDetailPanelSlotHost } from '@ap/ui';
 import { GATE_DECIDE, ITEM_DECIDE, PROJECT_MANAGE, ROUND_MANAGE, type Model, type VfDetail, type VfReview } from '../../endpoints';
 import { manifests } from '../../index';
-import { setStartBoardReviewSource, type StartBoardReviewRow, type StartBoardReviewSource } from '../../start-board-review-slot';
+import { setStartBoardReviewSource, type StartBoardReviewSource } from '../../start-board-review-slot';
 import StartBoardPage, { RegistrationEntry } from '../StartBoardPage';
 import { VfItemView } from '../vf-item/VfItemView';
 
@@ -85,7 +85,7 @@ function DetailHost() {
   return <aside ref={slot.ref} />;
 }
 
-function mount({ upload = true, review = true, register = false, manage = true, catalog = manage, lang = 'ko', gate = false, restrictRound = false, destinations, respond, drawer, onSessionSwitch, repeatedRows, itemSuffixes }: {
+function mount({ upload = true, review = true, register = false, manage = true, catalog = manage, lang = 'ko', gate = false, restrictRound = false, destinations, respond, drawer, onSessionSwitch, itemLabels }: {
   upload?: boolean; review?: boolean; register?: boolean; manage?: boolean; catalog?: boolean;
   lang?: 'ko' | 'en';
   gate?: boolean; restrictRound?: boolean;
@@ -93,8 +93,7 @@ function mount({ upload = true, review = true, register = false, manage = true, 
   respond: (query: MenuQuery) => ApiResponse<never> | Promise<ApiResponse<never>>;
   drawer?: (action: MenuAction) => Promise<ActionResponse<unknown>>;
   onSessionSwitch?: (switchSession: () => void) => void;
-  repeatedRows?: (rows: readonly StartBoardReviewRow[], itemText: (row: StartBoardReviewRow) => string) => ReadonlySet<StartBoardReviewRow>;
-  itemSuffixes?: StartBoardReviewSource['itemSuffixes'];
+  itemLabels?: StartBoardReviewSource['itemLabels'];
 }) {
   if (drawer) vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
   const storage = memoryStorage();
@@ -107,10 +106,7 @@ function mount({ upload = true, review = true, register = false, manage = true, 
       context: {}, kinds: [], mergeTimeDomain: false, paramKeys: { order: true, limit: true, cursor: true },
     },
     alsoInvalidatedBy: [],
-    ...(repeatedRows ? { itemSuffixes: (rows, { itemText, waitingTime }) => new Map(
-      [...repeatedRows(rows, itemText)].map(row => [row, ` · ${waitingTime(row.waitingSince)}`]),
-    ) } : {}),
-    ...(itemSuffixes ? { itemSuffixes } : {}),
+    ...(itemLabels ? { itemLabels } : {}),
     ...(drawer ? { ItemView: VfItemView, alsoInvalidatedBy: ['logLifecycle.vfReviewItems'] } : {}),
     reviewKindText: () => ({ ko: '결함 후보', en: 'Defect candidate' }),
     waitingText: reason => reason === 'binding_changed'
@@ -177,89 +173,57 @@ it('shows header starts, bounded lists, server totals, and review evidence witho
     .toMatchObject({ order: 'oldest', limit: 4 });
 });
 
-const reviewLabelCases = [
-  { scenario: 'matching rows', changes: {}, repeated: true },
-  { scenario: 'different item text', changes: { checkIds: ['check-d'] }, repeated: false },
-  { scenario: 'different models', changes: { modelCode: 'SYN-2' }, repeated: false },
-  { scenario: 'different SW', changes: { softwareLabel: '2.2' }, repeated: false },
-  { scenario: 'different rounds', changes: { roundId: modelId, roundSeq: 2 }, repeated: false },
-] as const;
+const firstReviewItemId = '12345678-0000-4000-8000-000000000001';
+const secondReviewItemId = '12345678-0000-4000-8000-000000000002';
 
-it.each(reviewLabelCases.flatMap(test => (['ko', 'en'] as const).map(lang => ({ ...test, lang }))))(
-  'uses the preview waiting time beside the item only for matching rows ($scenario, $lang)',
-  async ({ changes, repeated, lang }) => {
-    const first = { ...queueRow, checkIds: ['check-a'] };
-    const second = { ...first, requestId: attemptId, waitingSince: '2026-12-01T00:07:00Z', ...changes };
-    const base = lang === 'ko' ? 'VF-001 · 결함 후보 · 검사' : 'VF-001 · Defect candidate · Check';
-    mount({ lang, respond: request => request.endpoint === 'logLifecycle.vfMyQueue'
-      ? answer({ rows: [first, second], total: 2 }) : answer({ rows: [model], total: 1 }),
-    repeatedRows: (rows, itemText) => {
-      expect(rows).toEqual([first, second]);
-      expect(rows.map(itemText)).toEqual([`${base} ${first.checkIds[0]}`, `${base} ${second.checkIds[0]}`]);
-      return new Set(repeated ? rows : []);
-    } });
+it.each(['ko', 'en'] as const)('uses both slot label parts for the displayed preview rows (%s)', async lang => {
+  const first = { ...queueRow, itemId: firstReviewItemId, checkIds: ['check-a', 'check-b'] };
+  const second = { ...first, requestId: attemptId };
+  const rows = [first, second, ...['VF-002', 'VF-003', 'VF-004'].map(itemId => ({ ...queueRow, itemId }))];
+  const request = lang === 'ko' ? '요청' : 'request';
+  const itemLabels = vi.fn<NonNullable<StartBoardReviewSource['itemLabels']>>(
+    shown => new Map(shown.slice(0, 2).map(row => [
+      row, { itemText: '12345678-0…', requestSuffix: ` · ${request} ${row.requestId.slice(0, 8)}` },
+    ])),
+  );
+  mount({ lang, itemLabels, respond: query => query.endpoint === 'logLifecycle.vfMyQueue'
+    ? answer({ rows, total: rows.length }) : answer({ rows: [model], total: 1 }) });
 
-    const table = within(await screen.findByRole('table', { name: lang === 'ko' ? reviewTitle : 'Review queue' }));
-    const links = await table.findAllByRole('link', { name: /VF-001/ });
-    expect(links).toHaveLength(2);
-    for (const [index, row] of [first, second].entries()) {
-      const link = links[index]!;
-      const time = link.closest('[role="row"]')!.querySelector('time')!.textContent;
-      const label = `${base} ${row.checkIds[0]}${repeated ? ` · ${time}` : ''}`;
-      expect(link).toBeVisible();
-      expect(link.textContent).toBe(label);
-      expect(link).toHaveAccessibleName(label);
-      expect(link).toHaveAttribute('href', expect.stringContaining(`request=${row.requestId}`));
-    }
-    if (repeated) {
-      expect(links[0]!.textContent).not.toBe(links[1]!.textContent);
-      expect(links[0]!.getAttribute('aria-label')).not.toBe(links[1]!.getAttribute('aria-label'));
-    }
-  },
-);
+  const table = within(await screen.findByRole('table', { name: lang === 'ko' ? reviewTitle : 'Review queue' }));
+  const links = await table.findAllByRole('link', { name: /12345678/ });
+  expect(links).toHaveLength(2);
+  expect(itemLabels).toHaveBeenCalledWith(rows.slice(0, 4), { lang });
+  const evidence = lang === 'ko' ? '결함 후보 · 검사' : 'Defect candidate · Check';
+  const more = lang === 'ko' ? '외 1' : '+1 more';
+  for (const [index, row] of [first, second].entries()) {
+    const link = links[index]!;
+    const suffix = ` · ${request} ${row.requestId.slice(0, 8)}`;
+    expect(link.textContent).toBe(`12345678-0… · ${evidence} check-a ${more}${suffix}`);
+    expect(link).toHaveAccessibleName(`12345678-0… · ${evidence} check-a, check-b${suffix}`);
+    expect(link).toHaveAttribute('title', expect.stringContaining(row.itemId));
+    expect(link).toHaveClass('whitespace-normal', 'wrap-anywhere');
+    expect(link).toHaveAttribute('href', expect.stringContaining(`request=${row.requestId}`));
+  }
+});
 
-const previewTimeTieCases = [
-  { scenario: 'same minute', secondId: attemptId, secondTime: '2026-12-01T00:07:50Z', prefixes: ['dddddddd', 'eeeeeeee'] },
-  { scenario: 'same instant and first eight characters', secondId: 'dddddddd-eddd-4ddd-8ddd-dddddddddddd',
-    secondTime: '2026-12-01T00:07:10Z', prefixes: ['dddddddd-d', 'dddddddd-e'] },
-  { scenario: 'only two of three rows tie', secondId: attemptId, secondTime: '2026-12-01T00:07:50Z',
-    prefixes: ['dddddddd', 'eeeeeeee', null] },
-];
+it.each(['ko', 'en'] as const)('keeps the plain preview when the host omits label formatting (%s)', async lang => {
+  const first = { ...queueRow, itemId: firstReviewItemId, checkIds: ['check-a', 'check-b'] };
+  const rows = [first, { ...first, itemId: secondReviewItemId }, { ...first, requestId: attemptId }];
+  mount({ lang, respond: query => query.endpoint === 'logLifecycle.vfMyQueue'
+    ? answer({ rows, total: rows.length }) : answer({ rows: [model], total: 1 }) });
 
-it.each(previewTimeTieCases.flatMap(test => (['ko', 'en'] as const).map(lang => ({ ...test, lang }))))(
-  'shows the preview request discriminator for a waiting time tie ($scenario, $lang)',
-  async ({ secondId, secondTime, prefixes, lang }) => {
-    const first = { ...queueRow, waitingSince: '2026-12-01T00:07:10Z', checkIds: ['check-a', 'check-b'] };
-    const second = { ...first, requestId: secondId, waitingSince: secondTime };
-    const third = { ...first, requestId: 'dddddddd-fddd-4ddd-8ddd-dddddddddddd', waitingSince: '2026-12-01T00:08:10Z' };
-    const rows = prefixes.length === 3 ? [first, second, third] : [first, second];
-    const base = lang === 'ko' ? 'VF-001 · 결함 후보 · 검사' : 'VF-001 · Defect candidate · Check';
-    const visibleLabel = `${base} check-a ${lang === 'ko' ? '외 1' : '+1 more'}`;
-    const request = lang === 'ko' ? '요청' : 'request';
-    mount({ lang, respond: query => query.endpoint === 'logLifecycle.vfMyQueue'
-      ? answer({ rows, total: rows.length }) : answer({ rows: [model], total: 1 }),
-    itemSuffixes: (shown, options) => {
-      expect(shown).toEqual(rows);
-      expect(shown.map(options.itemText)).toEqual(rows.map(() => visibleLabel));
-      expect(options.lang).toBe(lang);
-      return new Map(shown.map((row, index) => [row,
-        ` · ${options.waitingTime(row.waitingSince)}${prefixes[index] ? ` · ${request} ${prefixes[index]}` : ''}`]));
-    } });
-
-    const table = within(await screen.findByRole('table', { name: lang === 'ko' ? reviewTitle : 'Review queue' }));
-    const links = await table.findAllByRole('link', { name: /VF-001/ });
-    expect(links).toHaveLength(rows.length);
-    for (const [index, link] of links.entries()) {
-      const time = link.closest('[role="row"]')!.querySelector('time')!.textContent;
-      const prefix = prefixes[index];
-      const suffix = prefix ? ` · ${time} · ${request} ${prefix}` : ` · ${time}`;
-      expect(link).toBeVisible();
-      expect(link.textContent).toBe(visibleLabel + suffix);
-      expect(link).toHaveAccessibleName(`${base} check-a, check-b${suffix}`);
-      expect(link).toHaveAttribute('href', expect.stringContaining(`request=${rows[index]!.requestId}`));
-    }
-  },
-);
+  const table = within(await screen.findByRole('table', { name: lang === 'ko' ? reviewTitle : 'Review queue' }));
+  const links = await table.findAllByRole('link', { name: /12345678/ });
+  expect(links).toHaveLength(rows.length);
+  const evidence = lang === 'ko' ? '결함 후보 · 검사' : 'Defect candidate · Check';
+  const more = lang === 'ko' ? '외 1' : '+1 more';
+  for (const [index, row] of rows.entries()) {
+    const link = links[index]!;
+    expect(link.textContent).toBe(`12345678… · ${evidence} check-a ${more}`);
+    expect(link).toHaveAccessibleName(`12345678… · ${evidence} check-a, check-b`);
+    expect(link).toHaveAttribute('title', expect.stringContaining(row.itemId));
+  }
+});
 
 it('queries open projects before paging and routes a closed round to logs without inventing a number', async () => {
   const query = mount({ review: false, respond: request => {

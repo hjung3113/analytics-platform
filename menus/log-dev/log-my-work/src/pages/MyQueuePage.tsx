@@ -35,7 +35,7 @@ import {
   type VfWaitingReason,
 } from '../endpoints';
 import { useVfItemDrawer } from './useVfItemDrawer';
-import { reviewItemSuffixes } from '../repeated-review-rows';
+import { reviewRowLabels } from '../review-row-labels';
 
 
 const ROUND_MENU = 'log-model-round';
@@ -96,13 +96,11 @@ const QUEUE_SIZE: Record<Lang, { item: number; waitingReason: number }> = {
 };
 
 const rowId = (row: Pick<VfMyQueueRow, 'requestId' | 'itemId'>) => `${row.requestId}:${row.itemId}`;
-const itemText = (row: VfMyQueueRow) => shortId(row.itemId);
 
 export default function MyQueuePage(_props: PageProps) {
   const { resolveLink } = usePlatform();
   const { lang, t } = useI18n();
   const m = useMessages(messages);
-  const time = useTimeNotation();
   const title = m('title');
   const [order, setOrder] = useState<VfMyQueueOrder>('oldest');
   const list = useProtectedCursorList(vfMyQueue, {
@@ -114,9 +112,9 @@ export default function MyQueuePage(_props: PageProps) {
   });
   const cursor = list.cursor.queue;
   const answered = list.status === 'answered' ? list.data : null;
-  const suffixes = useMemo(
-    () => reviewItemSuffixes(answered?.rows ?? [], { itemText, waitingTime: time.list, lang }),
-    [answered, lang, time],
+  const itemLabels = useMemo(
+    () => reviewRowLabels(answered?.rows ?? [], { lang }),
+    [answered, lang],
   );
   const listSettled = list.status !== 'loading' && list.status !== 'idle';
   const vfRows = useMemo<InPlaceDetailRows | null>(
@@ -172,11 +170,12 @@ export default function MyQueuePage(_props: PageProps) {
       size: QUEUE_SIZE[lang].item,
       sortable: false,
       cell: row => {
-        const item = itemText(row);
-        const suffix = suffixes.get(row) ?? '';
-        return <span className="min-w-0">
-          {roundLink(row, <><span className="font-mono text-xs" title={row.itemId}>{item}</span>{suffix}</>, 'item', {
-            ariaLabel: m('openItem', { itemId: item + suffix }), wrap: Boolean(suffix),
+        const plainItem = shortId(row.itemId);
+        const { itemText, requestSuffix } = itemLabels.get(row) ?? { itemText: plainItem, requestSuffix: '' };
+        const wrap = itemText !== plainItem || Boolean(requestSuffix);
+        return <span className={wrap ? 'min-w-0 whitespace-normal wrap-anywhere' : 'min-w-0'}>
+          {roundLink(row, <><span className="font-mono text-xs" title={row.itemId}>{itemText}</span>{requestSuffix}</>, 'item', {
+            ariaLabel: m('openItem', { itemId: itemText + requestSuffix }), wrap,
           })}
         </span>;
       },
@@ -202,7 +201,7 @@ export default function MyQueuePage(_props: PageProps) {
       sortable: false,
       cell: row => <WaitingTime at={row.waitingSince} />,
     },
-  ], [roundLink, m, lang, suffixes]);
+  ], [roundLink, m, lang, itemLabels]);
 
   const orderOptions = useMemo(
     () => VF_MY_QUEUE_ORDERS.map((id): [VfMyQueueOrder, string] => [id, m(ORDER_OPTION_KEY[id])]),

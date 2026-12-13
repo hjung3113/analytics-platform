@@ -161,10 +161,9 @@ function useReviewColumns(
   const { tx, lang } = useI18n();
   const { resolveLink } = usePlatform();
   const time = useTimeNotation();
-  const itemLabels = useCallback((row: StartBoardReviewRow) => {
-    const item = shortId(row.itemId);
+  const itemContext = useCallback((row: StartBoardReviewRow) => {
     const kind = source.reviewKindText(row.reviewKind);
-    const base = [item, kind && tx(kind)].filter(Boolean).join(' · ');
+    const base = kind ? ` · ${tx(kind)}` : '';
     const checkIds = row.checkIds ?? []; // Older cached answers can predate the additive field.
     const first = checkIds[0];
     const suffix = checkIds.length > 1 ? tx(text.moreChecks(formatNumber(checkIds.length - 1, lang))) : '';
@@ -173,16 +172,19 @@ function useReviewColumns(
       accessible: first ? `${base} · ${tx(text.check(checkIds.join(', ')))}` : base,
     };
   }, [lang, source, tx]);
-  const suffixes = useMemo(
-    () => shown && source.itemSuffixes?.(shown, { itemText: row => itemLabels(row).label, waitingTime: time.list, lang }),
-    [itemLabels, lang, shown, source, time],
+  const itemLabels = useMemo(
+    () => shown && source.itemLabels?.(shown, { lang }),
+    [lang, shown, source],
   );
   return useMemo(() => [
     { id: 'item', header: tx(text.reviewItem), size: 330, sortable: false, cell: row => {
-      const labels = itemLabels(row);
-      const suffix = suffixes?.get(row) ?? '';
-      const label = labels.label + suffix;
-      const accessible = labels.accessible + suffix;
+      const plainItem = shortId(row.itemId);
+      const { itemText, requestSuffix } = itemLabels?.get(row) ?? { itemText: plainItem, requestSuffix: '' };
+      const context = itemContext(row);
+      const label = itemText + context.label + requestSuffix;
+      const accessible = itemText + context.accessible + requestSuffix;
+      const title = row.itemId + context.accessible + requestSuffix;
+      const wrapClass = itemText !== plainItem || requestSuffix ? 'whitespace-normal wrap-anywhere' : undefined;
       const { projectId, roundId, requestId, attemptId, itemId } = row;
       const validTarget = [projectId, roundId, requestId, attemptId].every(isUuid) && isVfItemId(itemId);
       const link = validTarget && resolveLink(ROUND_MENU, {
@@ -191,9 +193,9 @@ function useReviewColumns(
         returnTo: true,
       });
       return link && link.allowed
-        ? <PlatformLink className={LINK_CLASS} href={link.href} title={accessible} aria-label={accessible}
+        ? <PlatformLink className={wrapClass ? `${LINK_CLASS} ${wrapClass}` : LINK_CLASS} href={link.href} title={title} aria-label={accessible}
             {...control(REVIEW_STACK, reviewRowId(row), { projectId, roundId, requestId, attemptId, itemId })}>{label}</PlatformLink>
-        : <span title={accessible} aria-label={accessible}>{label}</span>;
+        : <span className={wrapClass} title={title} aria-label={accessible}>{label}</span>;
     } },
     { id: 'model', header: tx(text.modelSoftware), size: 150, sortable: false,
       cell: row => [row.modelCode, row.softwareLabel].filter(Boolean).join(' · ') },
@@ -205,7 +207,7 @@ function useReviewColumns(
     } },
     { id: 'since', header: tx(text.waitingSince), size: 145, sortable: false,
       cell: row => <time dateTime={row.waitingSince} className="whitespace-nowrap tabular-nums">{time.list(row.waitingSince)}</time> },
-  ], [control, itemLabels, lang, resolveLink, source, suffixes, time, tx]);
+  ], [control, itemContext, itemLabels, lang, resolveLink, source, time, tx]);
 }
 
 function ReviewRead({ source, children }: {
