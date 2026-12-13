@@ -10,7 +10,7 @@ import { AppShell } from '../AppShell';
 import { AppRail } from '../AppRail';
 import { AppSidebar } from '../AppSidebar';
 import { memoryStorage, noContext, testAdapter, testSession, testSpace, testScreen } from '@ap/kernel/testing';
-import { carrySetId, groupId, menuPermission, spaceId, type GroupId, type Permission, type PlatformAdapter, type Session } from '@ap/contracts';
+import { carrySetId, groupId, menuPermission, spaceId, type ApiResponse, type GroupId, type Permission, type PlatformAdapter, type PreferencesSnapshot, type Session } from '@ap/contracts';
 import { startTransition, Suspense, use, useEffect, useLayoutEffect, useState, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 
@@ -304,6 +304,78 @@ describe('shell accessibility (#194 FIX2)', () => {
     await user.click(within(menu).getByRole('menuitem', { name: /^언어/ }));
     expect(within(screen.getByRole('menu')).getByRole('menuitem', { name: /^Language/ })).toBeTruthy();
     expect(document.documentElement.lang).toBe('en');
+  });
+
+  it.each([
+    ['follow', '움직임 · 컴퓨터 설정', 'Motion · Computer setting'],
+    ['on', '움직임 · 켜기', 'Motion · On'],
+    ['reduce', '움직임 · 줄이기', 'Motion · Reduced'],
+  ])('shows the short %s motion choice in the closed submenu row in both languages', async (choice, koreanName, englishName) => {
+    localStorage.setItem('platform:motion', choice);
+    mount();
+    const menu = await openUserMenu();
+    expect(within(menu).getByRole('menuitem', { name: koreanName })).toHaveAttribute('aria-expanded', 'false');
+    expect(within(menu).queryByRole('menuitemradio')).not.toBeInTheDocument();
+    await userEvent.setup().click(within(menu).getByRole('menuitem', { name: /^언어/ }));
+    expect(within(menu).getByRole('menuitem', { name: englishName })).toHaveAttribute('aria-expanded', 'false');
+  });
+
+  it('gives the motion row a hidden leading Waves icon sized and spaced like the language icon', async () => {
+    mount();
+    const menu = await openUserMenu();
+    const motionRow = within(menu).getByRole('menuitem', { name: /^움직임 · / });
+    expect(motionRow.firstElementChild).toHaveClass('lucide-waves', 'mr-2', 'size-3.5');
+    expect(motionRow.firstElementChild).toHaveAttribute('aria-hidden', 'true');
+  });
+
+  it('updates the motion row when the account preference arrives', async () => {
+    let resolveAccount!: (response: ApiResponse<PreferencesSnapshot>) => void;
+    const read = new Promise<ApiResponse<PreferencesSnapshot>>(resolve => { resolveAccount = resolve; });
+    const adapter = testAdapter({ readPreferences: () => read });
+    render(<I18nProvider><PlatformProvider adapter={adapter} registry={registry} serverPreferences>
+      <AppShell><input aria-label="editor" /></AppShell>
+    </PlatformProvider></I18nProvider>);
+    const menu = await openUserMenu();
+    expect(within(menu).getByRole('menuitem', { name: '움직임 · 컴퓨터 설정' })).toBeInTheDocument();
+    resolveAccount({ outcome: 'ok', data: { values: { motion: 'reduce' }, importedAt: '2026-10-29T00:00:00Z' }, assessments: [], trust: null, correlationId: 'fixture' });
+    expect(await within(menu).findByRole('menuitem', { name: '움직임 · 줄이기' })).toHaveAttribute('aria-expanded', 'false');
+  });
+
+  it('opens and closes the motion submenu with arrows and dismisses the user menu with Escape', async () => {
+    mount();
+    const user = userEvent.setup();
+    const profile = screen.getByRole('button', { name: '사용자 메뉴' });
+    await act(() => profile.focus());
+    await user.keyboard('{Enter}{Home}{ArrowDown}');
+    const row = screen.getByRole('menuitem', { name: '움직임 · 컴퓨터 설정' });
+    expect(row).toHaveFocus();
+    await user.keyboard('{ArrowRight}');
+    expect(screen.getByRole('menuitemradio', { name: '컴퓨터 설정 따르기' })).toHaveFocus();
+    await user.keyboard('{ArrowLeft}');
+    expect(row).toHaveFocus();
+    expect(row).toHaveAttribute('aria-expanded', 'false');
+    await user.keyboard('{ArrowRight}{Escape}');
+    expect(screen.queryByRole('menu')).not.toBeInTheDocument();
+    expect(profile).toHaveFocus();
+  });
+
+  it('keeps the motion submenu open and exposes the new choice as checked after selection', async () => {
+    mount();
+    const user = userEvent.setup();
+    const menu = await openUserMenu();
+    const row = within(menu).getByRole('menuitem', { name: '움직임 · 컴퓨터 설정' });
+    await act(() => row.focus());
+    await user.keyboard('{ArrowRight}');
+    const follow = screen.getByRole('menuitemradio', { name: '컴퓨터 설정 따르기' });
+    const reduce = screen.getByRole('menuitemradio', { name: '움직임 줄이기' });
+    expect(follow).toBeChecked();
+    await user.keyboard('{End}[Space]');
+    expect(menu).toBeInTheDocument();
+    expect(reduce).toBeInTheDocument();
+    expect(reduce).toBeChecked();
+    expect(follow).not.toBeChecked();
+    expect(within(menu).getByRole('menuitem', { name: '움직임 · 줄이기' })).toHaveAttribute('aria-expanded', 'true');
+    expect(localStorage.getItem('platform:motion')).toBe('reduce');
   });
 
   it('marks only the current menu and section with a persistent shape, and keeps groups out of region/headings', async () => {

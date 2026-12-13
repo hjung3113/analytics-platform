@@ -1,16 +1,18 @@
-import { useId, useLayoutEffect } from 'react';
+import { useLayoutEffect } from 'react';
+import { Waves } from 'lucide-react';
 import { useMessages, usePreferenceController, usePreferenceState } from '@ap/kernel';
 import {
-  applyMotionPreference, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, parseMotionPreference,
+  applyMotionPreference, DropdownMenuPortal, DropdownMenuRadioGroup, DropdownMenuRadioItem,
+  DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, parseMotionPreference,
   readBrowserMotionPreference, setBrowserMotionPreference, useMotionPreference, type MotionPreference,
 } from '@ap/ui';
 import { SHELL_MESSAGES } from '../messages';
 
 const choices = {
-  follow: 'motionFollow',
-  on: 'motionOn',
-  reduce: 'motionReduce',
-} as const satisfies Record<MotionPreference, keyof typeof SHELL_MESSAGES>;
+  follow: { label: 'motionFollow', shortLabel: 'motionFollowShort' },
+  on: { label: 'motionOn', shortLabel: 'motionOnShort' },
+  reduce: { label: 'motionReduce', shortLabel: 'motionReduceShort' },
+} as const satisfies Record<MotionPreference, { label: keyof typeof SHELL_MESSAGES; shortLabel: keyof typeof SHELL_MESSAGES }>;
 
 export function MotionPreferenceHost() {
   const account = usePreferenceController();
@@ -25,20 +27,26 @@ export function MotionPreferenceHost() {
 
 export function MotionPreferenceMenu() {
   const m = useMessages(SHELL_MESSAGES);
-  const id = useId();
   const account = usePreferenceController();
   const choice = useMotionPreference();
-  return <>
-    <DropdownMenuLabel id={id}>{m('motionPreference')}</DropdownMenuLabel>
-    <DropdownMenuRadioGroup aria-labelledby={id} value={choice} onValueChange={value => {
-      const next = parseMotionPreference(value);
-      if (!next) return;
-      if (account) account.set('motion', next);
-      else setBrowserMotionPreference(next);
-    }}>
-      {Object.entries(choices).map(([value, label]) => <DropdownMenuRadioItem key={value} value={value} className="break-keep" onSelect={event => event.preventDefault()}>
-        {m(label)}
-      </DropdownMenuRadioItem>)}
-    </DropdownMenuRadioGroup>
-  </>;
+  return <DropdownMenuSub>
+    <DropdownMenuSubTrigger>
+      <Waves className="mr-2 size-3.5" aria-hidden />
+      <span className="mr-2 whitespace-nowrap">{`${m('motionPreference')} · ${m(choices[choice].shortLabel)}`}</span>
+    </DropdownMenuSubTrigger>
+    <DropdownMenuPortal>
+      <DropdownMenuSubContent>
+        <DropdownMenuRadioGroup aria-label={m('motionPreference')} value={choice} onValueChange={value => {
+          const next = parseMotionPreference(value);
+          if (!next) return;
+          if (account) account.set('motion', next);
+          else setBrowserMotionPreference(next);
+        }}>
+          {Object.entries(choices).map(([value, { label }]) => <DropdownMenuRadioItem key={value} value={value} className="break-keep" onSelect={event => event.preventDefault()}>
+            {m(label)}
+          </DropdownMenuRadioItem>)}
+        </DropdownMenuRadioGroup>
+      </DropdownMenuSubContent>
+    </DropdownMenuPortal>
+  </DropdownMenuSub>;
 }
