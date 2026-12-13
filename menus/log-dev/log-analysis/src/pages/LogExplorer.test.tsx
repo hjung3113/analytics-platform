@@ -161,6 +161,14 @@ describe('confirmed list + right drawer (#1473, synthetic)', () => {
     expect(table.querySelector('caption')!.textContent).toBe('파일 경계 · 2:1');
   });
 
+  it('explains an unconfirmed end in sequence table view (#4038)', async () => {
+    mount();
+    fireEvent.keyDown(await screen.findByRole('tab', { name: '시퀀스' }), { key: 'Enter' });
+    const region = await screen.findByRole('region', { name: '시퀀스' });
+    fireEvent.click(within(region).getByRole('button', { name: '표로 보기' }));
+    expect(within(region).getByText(/Source가 종료 줄을 제공하지 않은 기간은 «종료 미확인»으로 표시합니다/)).toBeTruthy();
+  });
+
   it('shows the Kernel loading word while a source read is pending (#3761)', async () => {
     pause = true; mount();
     expect(await screen.findByText('불러오는 중…')).toBeTruthy();
@@ -239,6 +247,12 @@ describe('confirmed list + right drawer (#1473, synthetic)', () => {
     fireEvent.keyDown(await screen.findByRole('button', { name: '넘기기' }), { key: 'Enter' });
     expect((await screen.findByRole('menuitem', { name: 'Round · Round에서 시작한 조사만' })).getAttribute('aria-disabled')).toBe('true');
     expect(screen.getByText(/공식 FAIL·지식 발행은 별도 확정/)).toBeTruthy();
+  });
+  it('directs users to the knowledge draft to record observations (#4038)', async () => {
+    mount();
+    fireEvent.click(await screen.findByRole('button', { name: '조사 만들기' }));
+    const dialog = await screen.findByRole('dialog', { name: '조사 만들기' });
+    expect(within(dialog).getByText(/관찰 사실을 남기려면 근거 위치 바구니에서 새 지식 초안으로 넘기세요/)).toBeTruthy();
   });
   // A fresh key on an unknown outcome can create a second investigation.
   it('resends the same create request after an unknown answer instead of creating again', async () => {
@@ -1240,6 +1254,38 @@ describe('knowledge draft handoff (#1474c, confirmed A)', () => {
     const alert = await within(dialog).findByRole('alert');
     expect(alert.textContent).toContain('초안 버전 충돌');
     await waitFor(() => expect(document.activeElement).toBe(alert));
+  });
+  it.each(['browse targets', 'clear the title'])('closes without warning after users %s and keeps the basket (#4038)', async scenario => {
+    const dialog = await open();
+    const panel = within(dialog);
+    if (scenario === 'browse targets') {
+      fireEvent.click(panel.getByRole('radio', { name: 'SW 버전' }));
+      fireEvent.keyDown(panel.getByRole('tab', { name: '내 초안에 덧붙이기' }), { key: 'Enter' });
+      await panel.findByRole('radio', { name: /내 초안/ });
+    } else {
+      const title = panel.getByLabelText(/제목/);
+      fireEvent.change(title, { target: { value: '작성 중' } });
+      fireEvent.change(title, { target: { value: '' } });
+    }
+    fireEvent.click(panel.getByRole('button', { name: '취소' }));
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(screen.queryByRole('dialog', { name: '지식 초안으로 넘기기' })).toBeNull();
+    for (const { fileRef, line } of refs) expect(screen.getByRole('button', { name: `${fileRef}:${line}` })).toBeTruthy();
+    expect(write).not.toHaveBeenCalled();
+  });
+  it.each(['model', 'existing draft'])('warns when closing would lose the selected %s (#4038)', async target => {
+    const dialog = await open();
+    const panel = within(dialog);
+    if (target === 'model') {
+      fireEvent.click(panel.getByRole('combobox', { name: /소유 대상/ }));
+      fireEvent.click(await screen.findByRole('option', { name: /MX-100/ }));
+    } else {
+      fireEvent.keyDown(panel.getByRole('tab', { name: '내 초안에 덧붙이기' }), { key: 'Enter' });
+      fireEvent.click(await panel.findByRole('radio', { name: /내 초안/ }));
+    }
+    fireEvent.click(panel.getByRole('button', { name: '취소' }));
+    const confirmation = await screen.findByRole('alertdialog');
+    expect(within(confirmation).getByText(/바구니에 담은 근거 위치는 그대로 남습니다/)).toBeTruthy();
   });
   it.each(['cancel', 'escape', 'x'])('asks before dirty close via %s', async how => {
     const dialog = await open(); fireEvent.change(within(dialog).getByLabelText(/제목/), { target: { value: '작성 중' } });

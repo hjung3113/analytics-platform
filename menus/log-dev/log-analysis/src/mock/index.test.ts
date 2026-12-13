@@ -71,6 +71,11 @@ describe('knowledge handoff mock (#1474c)', () => {
   const id = '14730000-0000-4000-8000-000000000008';
   const call = (endpointId: string, params: unknown = {}) => endpoint(`logExplorer.${endpointId}`).handle(input(params));
   const hand = () => logAnalysisActionsMock.find(a => a.spec.id === evidenceHandoff.id)!;
+  it('identifies the selectable model alongside the synthetic equipment ID (#4038)', () => {
+    const parsed = call('parsed', { sourceOwner: 'synthetic-ok', fileRef: 'source-b', line: 1051 });
+    const model = call('handoffModels', { q: 'MX-100', page: 0, pageSize: 20 }).rows[0];
+    expect(parsed.extractedFields.EquipmentId).toBe(`EQSYNTH (${model.code})`);
+  });
   it('checks a seeded mismatch and unresolved ref without source bodies', () => {
     const check = call('handoffCheck', { investigationId: id });
     expect(check).toMatchObject({ state: 'ok', refs: expect.arrayContaining([expect.objectContaining({ status: 'hash_mismatch' }), expect.objectContaining({ status: 'unresolved' })]) });

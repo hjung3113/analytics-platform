@@ -86,7 +86,7 @@ export const EXPLORER_MESSAGES = {
   periodRangeSummary: { ko: '현재 읽은 기간 범위 · {count}개', en: 'Loaded period range · {count} periods' },
   previousPeriodRange: { ko: '이전 기간 범위', en: 'Previous period range' },
   nextPeriodRange: { ko: '다음 기간 범위', en: 'Next period range' },
-  sequenceDescription: { ko: '파일 순서 → 줄 번호 · 시간순 재정렬 없음', en: 'File order → Line number · Not reordered by time' },
+  sequenceDescription: { ko: '파일 순서 → 줄 번호 · 시간순 재정렬 없음. Source가 종료 줄을 제공하지 않은 기간은 «종료 미확인»으로 표시합니다.', en: 'File order → Line number. A period shows “End unknown” when the Source supplies no end line.' },
   sequenceAxisLabel: { ko: '파일 순서:줄', en: 'File order:Line' },
   sequencePeriodState: { ko: '기간 행', en: 'Period row' },
   sequenceIncompleteState: { ko: '불완전', en: 'Incomplete' },
@@ -193,7 +193,7 @@ export const EXPLORER_MESSAGES = {
   createUnknown: { ko: '응답을 받지 못했습니다. 만들어졌는지 확인할 수 없어 같은 요청으로 다시 시도합니다.', en: 'No response was received. The same request can be retried because its creation is unknown.' },
   createRetryError: { ko: '조사를 만들지 못했습니다. 같은 요청으로 다시 시도하세요.', en: 'Could not create investigation. Retry the same request.' },
   createFailed: { ko: '조사를 만들지 못했습니다. 입력과 권한을 확인하세요.', en: 'Could not create investigation. Check your input and permissions.' },
-  createInvestigationDescription: { ko: 'Source 소유자가 제공한 파일 참조와 SHA-256을 읽을 순서대로 입력하세요. 참조만 저장합니다.', en: 'Enter the file references and SHA-256 hashes from the Source owner in read order. Only references are saved.' },
+  createInvestigationDescription: { ko: '최근 Source를 고르거나 파일 참조와 SHA-256을 읽을 순서대로 입력하세요. 관찰 사실을 남기려면 근거 위치 바구니에서 새 지식 초안으로 넘기세요.', en: 'Choose a recent Source or enter file references and SHA-256 hashes in read order. To record an observation, send evidence locations from the basket to a new knowledge draft.' },
   investigationTitleLabel: { ko: '조사 이름', en: 'Investigation title' },
   sourceOwnerLabel: { ko: 'Source 소유자', en: 'Source owner' },
   fileListLabel: { ko: '파일 참조 · 탭 · SHA-256 · 한 줄에 한 파일', en: 'File reference · Tab · SHA-256 · One file per line' },
@@ -291,7 +291,7 @@ export const EXPLORER_MESSAGES = {
   knowledgeConflictBody: { ko: '다른 변경으로 초안 버전이 달라졌습니다. 아무 위치도 추가하지 않았습니다. 목록을 다시 확인하고 대상을 고르세요.', en: 'The draft version changed due to another update. No locations were added. Reload the list and select a target.' },
   knowledgeSubmitCreate: { ko: '새 초안으로 넘기기', en: 'Hand off to new draft' },
   dirtyCloseTitle: { ko: '작성 중인 내용이 사라집니다. 닫을까요?', en: 'Unsaved changes will be lost. Close anyway?' },
-  dirtyCloseMessage: { ko: '닫으면 입력한 내용을 되찾을 수 없습니다.', en: 'If you close, your entered content cannot be recovered.' },
+  dirtyCloseMessage: { ko: '닫으면 이 창에서 입력하거나 고른 내용이 사라집니다. 바구니에 담은 근거 위치는 그대로 남습니다.', en: 'Closing discards what you entered or selected here. Evidence locations stay in the basket.' },
   dirtyKeepEditing: { ko: '계속 작성', en: 'Keep editing' },
 } as const satisfies Record<string, Text>;
 
