@@ -29,7 +29,7 @@ export function eqvActions(deps: EqvDeps) {
 
   const saveDraft = markTypedHandler({
     receiptPaths: { targets: ['id', 'layoutId'], fixed: ['version'] },
-    replayTargets: (input, receipt) => replayTargetsOf(
+    replayTargets: (input: RawActionInput<SaveDraftWire>, receipt) => replayTargetsOf(
       ['eqv.draft', input.layoutId],
       ['eqv.draftRow', replayField(receipt, 'id')],
       ['eqv.draft', replayField(receipt, 'layoutId')],
@@ -50,11 +50,11 @@ export function eqvActions(deps: EqvDeps) {
       const checked = checkEquipmentLayout(input.layoutId, input.document);
       return checked.ok ? [] : checked.errors;
     },
-    async currentVersion(tx, actor, input) {
+    async currentVersion(tx, actor, input: RawActionInput<SaveDraftWire>) {
       const row = await write.lockedDraft(tx, actor.workspace_id, String(input.layoutId));
       return row ? String(row.version) : '0';
     },
-    async handle(tx, actor, input) {
+    async handle(tx, actor, input: RawActionInput<SaveDraftWire>) {
       const layoutId = String(input.layoutId);
       const checked = checkEquipmentLayout(layoutId, input.document);
       if (!checked.ok) throw invalid(...checked.errors);
@@ -74,7 +74,7 @@ export function eqvActions(deps: EqvDeps) {
 
   const publishRevision = markTypedHandler({
     receiptPaths: { targets: ['id', 'layoutId'], fixed: ['revision'] },
-    replayTargets: (input, receipt) => replayTargetsOf(
+    replayTargets: (input: RawActionInput<PublishRevisionWire>, receipt) => replayTargetsOf(
       ['eqv.draft', input.layoutId],
       ['eqv.draft', replayField(receipt, 'layoutId')],
       ['eqv.revisionRow', replayField(receipt, 'id')],
@@ -91,11 +91,11 @@ export function eqvActions(deps: EqvDeps) {
     authorize: (actor, tx) => publish(actor, tx),
     validate: (input: RawActionInput<PublishRevisionWire>) => (isLayoutId(input.layoutId) ? [] : [{ path: ['layoutId'], code: 'invalid' }]),
     // The version the author saw is the draft's: only that draft is published. No draft → null → not_found.
-    async currentVersion(tx, actor, input) {
+    async currentVersion(tx, actor, input: RawActionInput<PublishRevisionWire>) {
       const row = await write.lockedDraft(tx, actor.workspace_id, String(input.layoutId));
       return row ? String(row.version) : null;
     },
-    async handle(tx, actor, input) {
+    async handle(tx, actor, input: RawActionInput<PublishRevisionWire>) {
       const layoutId = String(input.layoutId);
       const draft = await write.lockedDraft(tx, actor.workspace_id, layoutId);
       if (!draft) throw invalid({ path: ['layoutId'], code: 'not_found' });
@@ -117,7 +117,7 @@ export function eqvActions(deps: EqvDeps) {
 
   const promoteTemplate = markTypedHandler({
     receiptPaths: { targets: ['id', 'templateId'] },
-    replayTargets: (input, receipt) => replayTargetsOf(
+    replayTargets: (input: RawActionInput<PromoteTemplateWire>, receipt) => replayTargetsOf(
       ['eqv.revision', replayRevisionKey(input.layoutId, input.revision)],
       ['eqv.template', input.templateId],
       ['eqv.templateRow', replayField(receipt, 'id')],
@@ -143,7 +143,7 @@ export function eqvActions(deps: EqvDeps) {
       if (name) errors.push(name);
       return errors;
     },
-    async handle(tx, actor, input) {
+    async handle(tx, actor, input: RawActionInput<PromoteTemplateWire>) {
       const layoutId = String(input.layoutId);
       const revision = String(input.revision);
       const templateId = String(input.templateId);

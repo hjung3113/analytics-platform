@@ -54,14 +54,14 @@ export function windowActions(deps: EqvDeps & { knowledgeLookup: ModelLookup; up
         timeDomain: 'Opaque source time domain of the uploaded window.',
       },
     },
-    replayTargets: (input) => replayTargetsOf(['eqv.equipment', input.equipmentId]),
+    replayTargets: (input: RawActionInput<ImportWindowWire>) => replayTargetsOf(['eqv.equipment', input.equipmentId]),
     spec: spec('eqv.importSampleWindow', actionInput<ImportWindowWire>()(['equipmentId', 'uploadId']), WINDOW_INVALIDATES),
     authorize: (actor, tx) => canImport(actor, tx),
     validate: (input: RawActionInput<ImportWindowWire>) => [
       ...(isEquipmentId(input.equipmentId) ? [] : [{ path: ['equipmentId'], code: 'invalid' }]),
       ...(isUuid(input.uploadId) ? [] : [{ path: ['uploadId'], code: 'invalid' }]),
     ],
-    async handle(tx, actor, input) {
+    async handle(tx, actor, input: RawActionInput<ImportWindowWire>) {
       const ws = actor.workspace_id;
       const equipmentId = String(input.equipmentId);
       await enter(tx, actor, equipmentId);
@@ -115,14 +115,14 @@ export function windowActions(deps: EqvDeps & { knowledgeLookup: ModelLookup; up
 
   const replaceWindow = markTypedHandler({
     receiptPaths: { fixed: ['activeHash', 'equipmentId', 'replacedHash'] },
-    replayTargets: (input, receipt) => replayTargetsOf(
+    replayTargets: (input: RawActionInput<WindowActionWire>, receipt) => replayTargetsOf(
       ['eqv.equipment', input.equipmentId],
       ['eqv.equipment', replayField(receipt, 'equipmentId')],
     ),
     spec: spec('eqv.replaceSampleWindow', windowInput, WINDOW_INVALIDATES),
     authorize: (actor, tx) => canImport(actor, tx),
     validate: windowInputErrors,
-    async handle(tx, actor, input) {
+    async handle(tx, actor, input: RawActionInput<WindowActionWire>) {
       const ws = actor.workspace_id;
       const equipmentId = String(input.equipmentId);
       await enter(tx, actor, equipmentId);
@@ -142,14 +142,14 @@ export function windowActions(deps: EqvDeps & { knowledgeLookup: ModelLookup; up
 
   const retireWindow = markTypedHandler({
     receiptPaths: { fixed: ['equipmentId', 'retiredHash'] },
-    replayTargets: (input, receipt) => replayTargetsOf(
+    replayTargets: (input: RawActionInput<WindowActionWire>, receipt) => replayTargetsOf(
       ['eqv.equipment', input.equipmentId],
       ['eqv.equipment', replayField(receipt, 'equipmentId')],
     ),
     spec: spec('eqv.retireSampleWindow', windowInput, WINDOW_INVALIDATES),
     authorize: (actor, tx) => canImport(actor, tx),
     validate: windowInputErrors,
-    async handle(tx, actor, input) {
+    async handle(tx, actor, input: RawActionInput<WindowActionWire>) {
       const ws = actor.workspace_id;
       const equipmentId = String(input.equipmentId);
       await enter(tx, actor, equipmentId);
@@ -163,7 +163,7 @@ export function windowActions(deps: EqvDeps & { knowledgeLookup: ModelLookup; up
 
   const register = markTypedHandler({
     receiptPaths: { fixed: ['equipmentId'] },
-    replayTargets: (input, receipt) => replayTargetsOf(
+    replayTargets: (input: RawActionInput<RegisterInput>, receipt) => replayTargetsOf(
       ['knowledge.vendor', input.vendorId],
       ['knowledge.model', input.modelId],
       ['eqv.equipment', input.equipmentId],
@@ -172,7 +172,7 @@ export function windowActions(deps: EqvDeps & { knowledgeLookup: ModelLookup; up
     spec: spec('eqv.registerEquipment', actionInput<RegisterInput>()(['equipmentId', 'label', 'vendorId', 'modelId']), ['eqv.fleet', 'eqv.equipmentScopes']),
     authorize: (actor, tx) => canImport(actor, tx),
     validate: registerErrors,
-    async handle(tx, actor, input) {
+    async handle(tx, actor, input: RawActionInput<RegisterInput>) {
       const ws = actor.workspace_id;
       const equipmentId = String(input.equipmentId);
       const vendorId = String(input.vendorId).toLowerCase();

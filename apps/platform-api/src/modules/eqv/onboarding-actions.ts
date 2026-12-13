@@ -55,7 +55,7 @@ export function onboardingActions(deps: EqvDeps & { knowledgeLookup: ModelLookup
   const scopedSpec = { menuId: O, permission: EQV_RULES_EDIT_PERMISSION, requiresScope: false, concurrency: 'version' } as const;
 
   /** The capability a request needs by its level; an unreadable level needs `eqv.rules.edit` (validate refuses it right after). */
-  const canWrite = (actor: Parameters<typeof rulesEdit>[0], tx: Tx | undefined, input: Record<string, unknown>) =>
+  const canWrite = (actor: Parameters<typeof rulesEdit>[0], tx: Tx | undefined, input: RawActionInput<SaveAliasRulesWire>) =>
     input.level === 'global' ? globalEdit(actor, tx) : rulesEdit(actor, tx);
 
   /** The two scoped saves differ only in their table, verdict, audit row and allowed levels. */
@@ -68,13 +68,13 @@ export function onboardingActions(deps: EqvDeps & { knowledgeLookup: ModelLookup
       cfg.kind === 'alias_rules' ? read.getAliasRulesRow(tx, ws, scope) : read.getTypeDictionaryRow(tx, ws, scope);
     return {
       receiptPaths: { targets: ['id'], fixed: ['version'] },
-      replayTargets: (input, receipt) => replayTargetsOf(
+      replayTargets: (input: RawActionInput<SaveAliasRulesWire>, receipt) => replayTargetsOf(
         ['knowledge.vendor', input.vendorId],
         ['knowledge.model', input.modelId],
         ['eqv.equipment', input.equipmentId],
         [`eqv.${cfg.kind}`, replayField(receipt, 'id')],
       ),
-      authorize: (actor, tx, input) => canWrite(actor, tx, input ?? {}),
+      authorize: (actor, tx, input?: RawActionInput<SaveAliasRulesWire>) => canWrite(actor, tx, input ?? {}),
       // A replay shows the stored answer only where a fresh call would still address the scope (a hidden Hub model or a missing equipment is "not there").
       validate(input: RawActionInput<SaveAliasRulesWire>) {
         const parsed = parseScope(input, cfg.allowEquipment);
@@ -83,7 +83,7 @@ export function onboardingActions(deps: EqvDeps & { knowledgeLookup: ModelLookup
         const checked = cfg.check(parsed.scope, input.document);
         return checked.ok ? [] : checked.errors;
       },
-      async currentVersion(tx, actor, input) {
+      async currentVersion(tx, actor, input: RawActionInput<SaveAliasRulesWire>) {
         const parsed = parseScope(input, cfg.allowEquipment);
         if (!parsed.ok) return null;
         await write.lockOnboarding(tx, cfg.kind, actor.workspace_id, scopeKey(parsed.scope));
@@ -91,7 +91,7 @@ export function onboardingActions(deps: EqvDeps & { knowledgeLookup: ModelLookup
         const row = await rowOf(tx, actor.workspace_id, parsed.scope);
         return row ? String(row.version) : '0';
       },
-      async handle(tx, actor, input) {
+      async handle(tx, actor, input: RawActionInput<SaveAliasRulesWire>) {
         const parsed = parseScope(input, cfg.allowEquipment);
         if (!parsed.ok) throw invalid(...parsed.errors);
         const scope = parsed.scope;
@@ -148,7 +148,7 @@ export function onboardingActions(deps: EqvDeps & { knowledgeLookup: ModelLookup
 
   const publish = markTypedHandler({
     receiptPaths: { targets: ['bindingId'], fixed: ['mappingHash', 'version'] },
-    replayTargets: (input, receipt) => replayTargetsOf(
+    replayTargets: (input: RawActionInput<PublishMappingWire>, receipt) => replayTargetsOf(
       ['eqv.equipment', input.equipmentId],
       ['eqv.revision', replayRevisionKey(input.layoutId, input.layoutRevision)],
       ['eqv.binding', replayField(receipt, 'bindingId')],
@@ -177,13 +177,13 @@ export function onboardingActions(deps: EqvDeps & { knowledgeLookup: ModelLookup
       return errors;
     },
     // The version the author saw is the number of Bindings of the equipment; the equipment lock is taken here and held to the end.
-    async currentVersion(tx, actor, input) {
+    async currentVersion(tx, actor, input: RawActionInput<PublishMappingWire>) {
       const equipmentId = String(input.equipmentId);
       await write.lockOnboarding(tx, 'equipment', actor.workspace_id, equipmentId);
       if (!(await equipmentScope(tx, deps.knowledgeLookup, actor, equipmentId))) return null;
       return String((await read.listBindingRows(tx, actor.workspace_id, equipmentId)).length);
     },
-    async handle(tx, actor, input) {
+    async handle(tx, actor, input: RawActionInput<PublishMappingWire>) {
       const ws = actor.workspace_id;
       const equipmentId = String(input.equipmentId);
       const layoutId = String(input.layoutId);
