@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ScrollText } from 'lucide-react';
 import { groupId, menuPermission, spaceId, type ApiResponse, type PlatformAdapter, type Session } from '@ap/contracts';
 import { createRegistry, I18nProvider, PlatformProvider, useMenuQuery, usePlatform } from '@ap/kernel';
-import { memoryStorage, testAdapter, testSession } from '@ap/kernel/testing';
+import { memoryStorage, testAdapter, testSession, useLeaveRequest } from '@ap/kernel/testing';
 import { stubCompactTableGeometry } from '@ap/components/testing';
 import { DetailPanelSlotProvider, useDetailPanelSlotHost } from '@ap/ui';
 import { manifests } from '../index';
@@ -42,6 +42,10 @@ const write = vi.fn<PlatformAdapter['menuAction']>(async req => {
 });
 function Slot() { const slot = useDetailPanelSlotHost(); return <aside aria-label="상세" ref={slot.ref} />; }
 function HostFocusProbe() { const { pageParam } = usePlatform(); return <output data-testid="host-focus">{pageParam('focus') ?? ''}</output>; }
+function HistoryLeaveProbe() {
+  const request = useLeaveRequest();
+  return request?.via === 'history' ? <button type="button" data-testid="stay-on-basket" onClick={request.cancel}>머무르기</button> : null;
+}
 function mount(body?: React.ReactNode, hostKeys: string[] = []) {
   const registry = createRegistry({ permissions: [menuPermission('explorer:investigate'), menuPermission('explorer:handoff')], spaces: [{ id: spaceId('log-dev'), label: { ko: '로그', en: 'Logs' }, description: { ko: '조사', en: 'Investigations' }, homeMenuId: 'log-explorer' }], groups: [{ id: groupId('logAnalysis'), label: { ko: '로그 분석', en: 'Log analysis' }, icon: ScrollText, space: spaceId('log-dev') }], menus: hostKeys.length ? manifests.map(m => ({ ...m, pageKeys: [...(m.pageKeys ?? []), ...hostKeys] })) : manifests });
   const session = testSession(['platform:view', menuPermission('explorer:investigate'), menuPermission('explorer:handoff')]);
@@ -59,6 +63,20 @@ function mountWithSession(body: React.ReactNode, hostKeys: string[] = []) {
 function ScopeSwitch() {
   const { setGlobal } = usePlatform();
   return <button onClick={() => setGlobal({ scopeId: 'SITE-B' })}>다른 Scope</button>;
+}
+async function openHistoryHandoff(target: 'Round' | '지식 초안') {
+  mount(<><LogExplorer params={{}} /><HistoryLeaveProbe /></>);
+  fireEvent.click(await screen.findByRole('button', { name: /근거 위치 바구니 · / }));
+  expect(new URLSearchParams(window.location.search).get('drawer')).toBe('basket');
+  fireEvent.keyDown(await screen.findByRole('button', { name: '넘기기' }), { key: 'Enter' });
+  fireEvent.keyDown(await screen.findByRole('menuitem', { name: target }), { key: 'Enter' });
+}
+async function stayAfterBasketBack() {
+  window.history.back();
+  const stay = await screen.findByTestId('stay-on-basket');
+  await waitFor(() => expect(new URLSearchParams(window.location.search).get('drawer')).toBe('basket'));
+  fireEvent.click(stay);
+  expect(screen.queryByTestId('stay-on-basket')).toBeNull();
 }
 function mountWithoutInvestigationPermission(body: React.ReactNode, hostKeys: string[] = []) {
   const menus = hostKeys.length ? manifests.map(manifest => ({ ...manifest, pageKeys: [...(manifest.pageKeys ?? []), ...hostKeys] })) : manifests;
@@ -248,11 +266,11 @@ describe('confirmed list + right drawer (#1473, synthetic)', () => {
     expect((await screen.findByRole('menuitem', { name: 'Round · Round에서 시작한 조사만' })).getAttribute('aria-disabled')).toBe('true');
     expect(screen.getByText(/공식 FAIL·지식 발행은 별도 확정/)).toBeTruthy();
   });
-  it('directs users to the knowledge draft to record observations (#4038)', async () => {
+  it('qualifies the observation guidance with the knowledge handoff permission (#4038)', async () => {
     mount();
     fireEvent.click(await screen.findByRole('button', { name: '조사 만들기' }));
     const dialog = await screen.findByRole('dialog', { name: '조사 만들기' });
-    expect(within(dialog).getByText(/관찰 사실을 남기려면 근거 위치 바구니에서 새 지식 초안으로 넘기세요/)).toBeTruthy();
+    expect(within(dialog).getByText(/지식 초안으로 넘길 권한이 있으면 바구니의 넘기기 → 지식 초안 → 새 초안에서 관찰 사실을 남길 수 있습니다\./)).toBeTruthy();
   });
   // A fresh key on an unknown outcome can create a second investigation.
   it('resends the same create request after an unknown answer instead of creating again', async () => {
@@ -909,6 +927,29 @@ describe('Round evidence handoff dialog (#1474, confirmed prototype A)', () => {
   });
   const okCounts = { outcome: 'ok' as const, data: { targetKind: 'round' as const, targetId: 'r', handedOff: 2, alreadyAttached: 1, byStatus: { match: 2, hash_mismatch: 0, unresolved: 3 } }, version: '1', fieldErrors: [], replayed: false, correlationId: 'h' };
   const openDialog = async () => { mount(); await openMenu(); fireEvent.keyDown(await screen.findByRole('menuitem', { name: 'Round' }), { key: 'Enter' }); return screen.findByRole('alertdialog', { name: /Round에 근거 위치/ }); };
+  it.each(['pending result', 'held retry'] as const)('keeps the Round %s when staying after browser Back (#4038)', async stage => {
+    investigation = roundOf();
+    let release: (value: Awaited<ReturnType<PlatformAdapter['menuAction']>>) => void = () => undefined;
+    write.mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
+    await openHistoryHandoff('Round');
+    const dialog = await screen.findByRole('alertdialog', { name: /Round에 근거 위치/ });
+    fireEvent.click(within(dialog).getByRole('button', { name: '참조 전달' }));
+    await within(dialog).findByRole('button', { name: '전달 중…' });
+    if (stage === 'held retry') {
+      await act(async () => release({ ...okCounts, outcome: 'unknown', data: null }));
+      await within(dialog).findByRole('button', { name: '같은 요청 다시 시도' });
+    }
+    await stayAfterBasketBack();
+    if (stage === 'pending result') {
+      await act(async () => release(okCounts));
+    } else {
+      write.mockResolvedValueOnce(okCounts);
+      fireEvent.click(within(dialog).getByRole('button', { name: '같은 요청 다시 시도' }));
+      await waitFor(() => expect(write).toHaveBeenCalledTimes(2));
+      expect(write.mock.calls[1]![0]).toEqual(write.mock.calls[0]![0]);
+    }
+    expect(await screen.findByText('Round에 2개 넘김 · 이미 있던 위치 1개 · 원본 없음 3개')).toBeTruthy();
+  });
   it('cannot be dismissed while the request is pending', async () => {
     investigation = roundOf();
     let release: (value: Awaited<ReturnType<PlatformAdapter['menuAction']>>) => void = () => undefined;
@@ -1047,6 +1088,47 @@ describe('knowledge draft handoff (#1474c, confirmed A)', () => {
     await within(dialog).findByText('넘길 2 · 제외 1 · 해시 불일치 1');
   }
   const primary = (d: HTMLElement, append = false) => within(d).getByRole('button', { name: append ? '내 초안에 덧붙이기' : '새 초안으로 넘기기' }) as HTMLButtonElement;
+  it('closes the basket and clean knowledge dialog on browser Back without asking (#4038)', async () => {
+    await openHistoryHandoff('지식 초안');
+    await screen.findByRole('dialog', { name: '지식 초안으로 넘기기' });
+    window.history.back();
+    await waitFor(() => expect(new URLSearchParams(window.location.search).has('drawer')).toBe(false));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: '지식 초안으로 넘기기' })).toBeNull());
+    expect(screen.queryByTestId('stay-on-basket')).toBeNull();
+    expect(screen.queryByRole('button', { name: '넘기기' })).toBeNull();
+  });
+  it('keeps an unsent knowledge draft when staying after browser Back (#4038)', async () => {
+    await openHistoryHandoff('지식 초안');
+    const dialog = await screen.findByRole('dialog', { name: '지식 초안으로 넘기기' });
+    fireEvent.change(within(dialog).getByLabelText(/제목/), { target: { value: '작성 중' } });
+    await stayAfterBasketBack();
+    expect((within(dialog).getByLabelText(/제목/) as HTMLInputElement).value).toBe('작성 중');
+  });
+  it.each(['pending result', 'held retry'] as const)('keeps the knowledge %s when staying after browser Back (#4038)', async stage => {
+    let release: (value: Awaited<ReturnType<PlatformAdapter['menuAction']>>) => void = () => undefined;
+    write.mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
+    await openHistoryHandoff('지식 초안');
+    const dialog = await screen.findByRole('dialog', { name: '지식 초안으로 넘기기' });
+    await fill(dialog);
+    fireEvent.click(primary(dialog));
+    await within(dialog).findByRole('button', { name: '전달 중…' });
+    if (stage === 'held retry') {
+      await act(async () => release({ ...sent, outcome: 'unknown', data: null }));
+      await within(dialog).findByRole('button', { name: '같은 요청 다시 시도' });
+    }
+    await stayAfterBasketBack();
+    expect((within(dialog).getByLabelText(/제목/) as HTMLInputElement).value).toBe('응답 지연');
+    expect((within(dialog).getByLabelText(/관찰 사실/) as HTMLTextAreaElement).value).toBe('시작 이후 지연을 관찰했습니다.');
+    if (stage === 'pending result') {
+      await act(async () => release(sent));
+    } else {
+      write.mockResolvedValueOnce(sent);
+      fireEvent.click(within(dialog).getByRole('button', { name: '같은 요청 다시 시도' }));
+      await waitFor(() => expect(write).toHaveBeenCalledTimes(2));
+      expect(write.mock.calls[1]![0]).toEqual(write.mock.calls[0]![0]);
+    }
+    expect(await screen.findByText('새 초안에 2개 넘김')).toBeTruthy();
+  });
   it.each([
     [{ handoff: { round: true, knowledgeDraft: false } }, '넘기기 권한 없음'],
     [{ status: 'archived' as const }, '열린 조사만'],

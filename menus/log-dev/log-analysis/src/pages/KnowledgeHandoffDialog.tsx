@@ -6,6 +6,7 @@ import { Button, Callout, Dialog, DialogContent, DialogDescription, DialogFooter
 import { evidenceHandoff, handoffCheckEndpoint, handoffDraftsEndpoint, type HandoffResult, type Investigation } from '../endpoints';
 import { EXPLORER_MESSAGES, msg, type ExplorerMessageKey, type MessageRef } from '../messages';
 import { HandoffOwnerFields, type HandoffOwner } from './HandoffOwnerFields';
+import { usePageKeys } from './pageKeys';
 import { useSourceRead } from './useSourceRead';
 
 export function knowledgeHandoffBlock(investigation: Investigation): ExplorerMessageKey | null {
@@ -49,6 +50,7 @@ export function KnowledgeHandoffDialog({ investigation, onClose, onDone, onClose
   const uid = useId();
   const t = useMessages(EXPLORER_MESSAGES);
   const { t: kt } = useI18n();
+  const { drawer } = usePageKeys();
   const send = useMenuAction(evidenceHandoff);
   const check = useSourceRead(handoffCheckEndpoint, { investigationId: investigation.id });
   const drafts = useSourceRead(handoffDraftsEndpoint, {});
@@ -69,7 +71,7 @@ export function KnowledgeHandoffDialog({ investigation, onClose, onDone, onClose
   const pending = busy || send.pending;
   const locked = pending || again !== null;
   const dirty = Boolean(form.title || form.observation || form.modelId || form.softwareId || draftId);
-  useUnsavedGuard(dirty, { message: t('dirtyCloseMessage') });
+  useUnsavedGuard(dirty || locked, { leaves: { pageKeys: [drawer] }, message: t('dirtyCloseMessage') });
   const error = errorRefs.length ? [...new Set(errorRefs.map(ref => t(ref.key, ref.params)))].join(' · ') : '';
   useEffect(() => {
     if (pending || (errorRefs.length === 0 && !conflict)) return;

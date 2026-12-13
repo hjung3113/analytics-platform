@@ -193,7 +193,7 @@ export const EXPLORER_MESSAGES = {
   createUnknown: { ko: '응답을 받지 못했습니다. 만들어졌는지 확인할 수 없어 같은 요청으로 다시 시도합니다.', en: 'No response was received. The same request can be retried because its creation is unknown.' },
   createRetryError: { ko: '조사를 만들지 못했습니다. 같은 요청으로 다시 시도하세요.', en: 'Could not create investigation. Retry the same request.' },
   createFailed: { ko: '조사를 만들지 못했습니다. 입력과 권한을 확인하세요.', en: 'Could not create investigation. Check your input and permissions.' },
-  createInvestigationDescription: { ko: '최근 Source를 고르거나 파일 참조와 SHA-256을 읽을 순서대로 입력하세요. 관찰 사실을 남기려면 근거 위치 바구니에서 새 지식 초안으로 넘기세요.', en: 'Choose a recent Source or enter file references and SHA-256 hashes in read order. To record an observation, send evidence locations from the basket to a new knowledge draft.' },
+  createInvestigationDescription: { ko: '최근 Source를 고르거나 파일 참조와 SHA-256을 읽을 순서대로 입력하세요. 지식 초안으로 넘길 권한이 있으면 바구니의 넘기기 → 지식 초안 → 새 초안에서 관찰 사실을 남길 수 있습니다.', en: 'Choose a recent Source or enter file references and SHA-256 hashes in read order. If you have knowledge handoff permission, use Hand off → Knowledge draft → New draft in the basket to record an observation.' },
   investigationTitleLabel: { ko: '조사 이름', en: 'Investigation title' },
   sourceOwnerLabel: { ko: 'Source 소유자', en: 'Source owner' },
   fileListLabel: { ko: '파일 참조 · 탭 · SHA-256 · 한 줄에 한 파일', en: 'File reference · Tab · SHA-256 · One file per line' },

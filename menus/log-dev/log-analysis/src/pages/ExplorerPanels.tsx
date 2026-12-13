@@ -1,7 +1,7 @@
 import { useEffect, useId, useReducer, useRef, useState } from 'react';
 import { Info } from 'lucide-react';
 import { formatNumber, type ActionResult } from '@ap/contracts';
-import { useI18n, useMenuAction, useMenuQuery, useMessages, usePlatform, type Lang } from '@ap/kernel';
+import { useI18n, useMenuAction, useMenuQuery, useMessages, usePlatform, useUnsavedGuard, type Lang } from '@ap/kernel';
 import { DetailDrawer, OutcomeView, StateMessage } from '@ap/components';
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuTrigger, Input, Label, Select, SelectContent, SelectGroup, SelectItem, SelectTrigger, SelectValue, Skeleton, Textarea } from '@ap/ui';
 import { usePageKeys } from './pageKeys';
@@ -60,12 +60,14 @@ type HandoffAnswer = ActionResult<HandoffResult>;
 function RoundHandoffDialog({ investigation, onOpenChange, onDone, onCloseAutoFocus }: { investigation: Investigation; onOpenChange: (open: boolean) => void; onDone: (message: MessageRef) => void; onCloseAutoFocus: (event: Event) => void }) {
   const t = useMessages(EXPLORER_MESSAGES);
   const { t: kt } = useI18n();
+  const { drawer } = usePageKeys();
   const send = useMenuAction(evidenceHandoff);
   const [error, setError] = useState<MessageRef | null>(null);
   const [busy, setBusy] = useState(false);
   // An unknown answer is uncertain: the next click resends the same request (same idempotency key), never a new handoff.
   const [again, setAgain] = useState<null | (() => Promise<HandoffAnswer>)>(null);
   const pending = busy || send.pending;
+  useUnsavedGuard(pending || again !== null, { leaves: { pageKeys: [drawer] } });
   const refs = investigation.evidence.map(({ ref }) => ({ fileRef: ref.fileRef, line: ref.line, fileSha256: ref.fileSha256 }));
   function settle(r: HandoffAnswer) {
     setBusy(false);
