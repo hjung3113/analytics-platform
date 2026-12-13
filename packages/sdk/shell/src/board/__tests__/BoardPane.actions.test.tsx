@@ -855,3 +855,78 @@ describe('presentation Escape and portal ownership', () => {
     expect(document.activeElement?.closest('[inert], [hidden]')).toBeNull();
   });
 });
+
+// A pane's Context may be copied only after its Scope check answers; until then an action must wait or say what it left out.
+describe('actions before the source pane is verified', () => {
+  const held = () => {
+    const waiting: (() => void)[] = [];
+    const validateScope: PlatformAdapter['validateScope'] = scopeId => scopeId === 'HELD'
+      ? new Promise(resolve => { waiting.push(() => resolve({ status: 'valid', grantedRooms: [] })); })
+      : Promise.resolve({ status: 'valid', grantedRooms: [] });
+    return { validateScope, release: () => act(async () => { for (const answer of waiting.splice(0)) answer(); }) };
+  };
+  const source = pane(`?scopeId=HELD&${w1}`);
+  const reason = '이 칸의 조건이 아직 확인되지 않았습니다';
+
+  it.each([
+    { name: /이 조건을 시트의 모든 칸에 적용/, second: pane(`?${w2}`), done: /적용했습니다/ },
+    { name: /복제/, second: null, done: /복제했습니다/ },
+  ])('keeps $name off with its reason, then runs it', async ({ name, second, done }) => {
+    const { validateScope, release } = held();
+    seed(boardOf([sheet('a', { layout: '1x2', panes: [source, second] })]));
+    mount(undefined, undefined, { validateScope });
+    await settle();
+    await openActions(1);
+    const blocked = await item(name);
+    expect(blocked).toHaveAttribute('data-disabled');
+    expect(blocked).toHaveAccessibleDescription(reason);
+    await release();
+    await settle();
+    const ready = await item(name);
+    expect(ready).not.toHaveAttribute('data-disabled');
+    fireEvent.click(ready);
+    await settle();
+    expect(ctx(stored().sheets[0].panes[1]!.query).global.scopeId).toBe('HELD');
+    expect(document.body.textContent).toMatch(done);
+  });
+
+  it('names the panes a sheet copy left out instead of reporting a complete copy', async () => {
+    const { validateScope } = held();
+    seed(boardOf([
+      sheet('a', { layout: '1x2', panes: [pane(`?${w1}`), source] }),
+      sheet('b', { name: 'B', layout: '1x2', panes: [pane(`?${w2}`), pane(`?${w2}`)] }),
+    ]));
+    mount(undefined, undefined, { validateScope });
+    await settle();
+    openMenu(screen.getByRole('button', { name: '시트 동작: a' }));
+    fireEvent.keyDown(await screen.findByRole('menuitem', { name: /이 시트 조건을 다른 시트에 복사/ }), { key: 'ArrowRight' });
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'B' }));
+    await settle();
+    expect(stored().sheets[1].panes[1]).toEqual(pane(`?${w2}`));
+    expect(document.body.textContent).toContain('조건이 확인되지 않은 칸 2은 뺐습니다');
+  });
+
+  it('says so when a replaced screen cannot take over the conditions', async () => {
+    seed(boardOf([sheet('a', { panes: [deniedPane] })]));
+    mount(undefined, undefined, { validateScope: deniedScope });
+    await settle();
+    await openActions(1);
+    fireEvent.click(await item('바꾸기'));
+    fireEvent.click(within(await screen.findByRole('dialog', { name: '칸 1에 넣을 분석 화면' })).getByRole('button', { name: '베타' }));
+    fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: '바꾸기' }));
+    await settle();
+    expect(document.body.textContent).toContain('조건이 확인되지 않아 넘기지 않았습니다');
+  });
+
+  it('says so when a screen added with the current conditions starts without them', async () => {
+    const { validateScope } = held();
+    seed(boardOf([sheet('a', { layout: '1x2', panes: [source, null] })]));
+    mount(undefined, undefined, { validateScope });
+    await settle();
+    fireEvent.click(screen.getByRole('button', { name: '현재 화면 조건으로' }));
+    fireEvent.click(within(await screen.findByRole('dialog', { name: '칸 2에 넣을 분석 화면' })).getByRole('button', { name: '베타' }));
+    await settle();
+    expect(stored().sheets[0].panes[1]?.menuId).toBeDefined();
+    expect(document.body.textContent).toContain('칸 2에 화면을 넣었습니다. 조건이 확인되지 않아 넘기지 않았습니다');
+  });
+});
