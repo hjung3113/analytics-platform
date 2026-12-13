@@ -4,7 +4,7 @@
 // shape so callers can be reviewed against the same template.
 
 import type { VocSeverity, VocSourceContext, VocTriageState } from '@ap/feature-shared/enums';
-import { and, count, eq, sql } from 'drizzle-orm';
+import { type SQL, and, count, eq, sql } from 'drizzle-orm';
 
 import {
   vocInternalComments,
@@ -123,6 +123,11 @@ export interface InsertVocInput {
   descriptionRichContent: unknown;
   sourceContext: VocSourceContext;
   traceId?: string | null;
+}
+
+/** Set-based insert for the throwaway preview scale seed. */
+export async function insertVocScaleFixture(tx: Tx, insertBody: SQL): Promise<void> {
+  await tx.execute(sql`insert into voc.vocs ${insertBody}`);
 }
 
 // ── insertPublicUpdate ─────────────────────────────────────────────────────

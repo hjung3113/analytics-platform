@@ -13,11 +13,10 @@ import {
   insertTaskRequestScaleFixture,
 } from '../modules/task-requests/index.js';
 import { insertTaskScaleFixture } from '../modules/tasks/index.js';
+import { insertVocScaleFixture } from '../modules/voc/index.js';
 
 type GenericFixtureTable =
   | 'core.actors'
-  | 'voc.vocs'
-  | 'finding.findings'
   | 'finding.evidence_highlights'
   | 'voc_cluster.voc_clusters';
 
@@ -216,7 +215,7 @@ export async function seedPreviewScale(handle: DbHandle, workspaceId: string): P
         ][n % 4],
       };
     });
-    await insert('voc.vocs', vocs, 'voc');
+    if (vocs.length) await insertVocScaleFixture(tx, buildInsertBody('voc.vocs', vocs, 'voc'));
     const sameSystem = <T extends Row>(rows: T[], ms: string, index: number): T => {
       const candidates = rows.filter((r) => r.primary_managed_system_id === ms);
       const row = candidates[index % candidates.length];
@@ -262,7 +261,9 @@ export async function seedPreviewScale(handle: DbHandle, workspaceId: string): P
         created_by: admin,
       };
     });
-    await insert('finding.findings', findings, 'finding');
+    if (findings.length) {
+      await tx.execute(sql`insert into finding.findings ${buildInsertBody('finding.findings', findings, 'finding')}`);
+    }
     const highlights = findings.flatMap((finding) => {
       const evidence = findingEvidence.get(finding.id);
       if (!evidence) throw new Error('Missing scale Finding evidence');
