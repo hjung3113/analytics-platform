@@ -1,7 +1,7 @@
 import type { ThemeColorToken } from '@ap/ui/theme';
 import type { ChartPoint, ChartSeries } from './AnalysisChartFrame';
 import { chartTheme, token } from './EChart';
-import { chartMarkFontSize, CHART_MARKS } from './chartMarks';
+import { CHART_MARKS, chartMarkFontSize } from './chartMarks';
 import { helperSeriesId } from './helperSeriesId';
 import { itemAt } from '../itemAt';
 
@@ -54,12 +54,15 @@ export function statusFill(fill: string, opacity: number) {
   if (!foreground || !surface) return fill;
   return `rgb(${foreground.map((v, n) => v * opacity + (surface[n] ?? NaN) * (1 - opacity)).join(',')})`;
 }
-/** Keep severity hue; a second, neutral stroke separates a low-contrast outline from its fill. */
-export function statusBacking(status: ChartStatus, fill: string) {
-  const stroke = statusBorderColor(status, fill);
+/** Neutral stroke that separates a low-contrast `stroke` from `fill` (>= 3:1 on both sides when possible). */
+export function contrastingBacking(stroke: string, fill: string): string | undefined {
   if (contrast(stroke, fill) >= 3) return undefined;
   const candidates = [token('surface-card'), chartTheme().tooltip.textStyle.color];
   return candidates.sort((a, b) => Math.min(contrast(stroke, b), contrast(fill, b)) - Math.min(contrast(stroke, a), contrast(fill, a)))[0];
+}
+/** Keep severity hue; a second, neutral stroke separates a low-contrast outline from its fill. */
+export function statusBacking(status: ChartStatus, fill: string) {
+  return contrastingBacking(statusBorderColor(status, fill), fill);
 }
 /**
  * Status ring widths for a cell or bar piece whose shorter side is `size` px (#2351): a 2px border and a 2px backing
@@ -72,16 +75,21 @@ export function statusRing(size: number) {
   const backing = Math.min(2, budget - border);
   return { border, backing: backing >= 0.5 ? backing : 0 };
 }
-/** Pixel rectangles keep a uniform stroke on non-square cells. */
-function heatmapRing(baseId: string, z: number, items: readonly { value: (number | null)[]; stroke: string }[],
-  [width = 0, height = 0]: readonly number[], role: 'selection' | 'backing' | 'outline', takenSeriesIds: Set<string>) {
-  // An engine-fitted heatmap keeps [0, 0] in the input option and measures its cells on every layout pass.
+const SELECTION_BORDER_INNER = CHART_MARKS.selectionRingWidth / 2;
+
+function heatmapRectRing(
+  id: string,
+  z: number,
+  items: readonly { value: (number | null)[]; stroke: string }[],
+  symbolSize: number[],
+  measureRing: (shortSide: number) => { lineWidth: number; inset: number },
+) {
+  const [width = 0, height = 0] = symbolSize;
   const unmeasured = width === 0 && height === 0;
   return {
-    id: helperSeriesId(baseId, takenSeriesIds), type: 'custom', z, silent: true, animation: false, clip: true, tooltip: { show: false }, emphasis: { disabled: true },
+    id, type: 'custom', z, silent: true, animation: false, clip: true, tooltip: { show: false }, emphasis: { disabled: true },
     data: items.map((c, index) => [c.value[0], c.value[1], index]),
-    renderItem: (params: { coordSys?: { width: number; height: number } } | null,
-      api: { value: (dimension: number) => unknown; coord: (point: unknown[]) => number[]; size?: (size: number[]) => number[] }) => {
+    renderItem: (params: { coordSys?: { width: number; height: number } } | null, api: { value: (dimension: number) => unknown; coord: (point: unknown[]) => number[]; size?: (size: number[]) => number[] }) => {
       // The band size uses the absolute axis span even when margins leave a negative grid dimension.
       const grid = params?.coordSys;
       if (grid && (grid.width <= 0 || grid.height <= 0)) return;
@@ -89,33 +97,24 @@ function heatmapRing(baseId: string, z: number, items: readonly { value: (number
       const live = unmeasured ? api.size?.([1, 1]) : undefined;
       const cellWidth = live ? Math.max(0, (live[0] ?? 0) - 2) : width;
       const cellHeight = live ? Math.max(0, (live[1] ?? 0) - 2) : height;
-      const drawn = cellWidth > 0 && cellHeight > 0;
-      let lineWidth: number = CHART_MARKS.selectionRingWidth;
-      let inset = 0;
-      if (role !== 'selection') {
-        // Keep both status strokes inside the cell (#2351).
-        const { border, backing } = statusRing(drawn ? Math.min(cellWidth, cellHeight) : Infinity);
-        lineWidth = role === 'backing' ? backing : border;
-        inset = (role === 'backing' ? border : 0) + lineWidth / 2;
-      }
+      const cellDrawn = cellWidth > 0 && cellHeight > 0;
+      const { lineWidth, inset } = measureRing(cellDrawn ? Math.min(cellWidth, cellHeight) : Infinity);
       const shape = {
         x: cx - cellWidth / 2 + inset,
         y: cy - cellHeight / 2 + inset,
         width: Math.max(0, cellWidth - 2 * inset),
         height: Math.max(0, cellHeight - 2 * inset),
       };
-      return { type: 'rect', ignore: !drawn || lineWidth <= 0, shape, style: { fill: 'none', stroke: items[Number(api.value(2))]!.stroke, lineWidth }, blur: { style: { opacity: 1 } } };
+      return { type: 'rect', ignore: !cellDrawn || lineWidth <= 0, shape, style: { fill: 'none', stroke: items[Number(api.value(2))]!.stroke, lineWidth }, blur: { style: { opacity: 1 } } };
     },
   };
 }
 
-export function heatmapSelectionOutlines(values: readonly (number | null)[][], symbolSize: readonly number[], takenSeriesIds: Set<string>) {
-  if (!values.length) return [];
-  const stroke = token('chart-selection-outline');
-  // Center the stroke on the cell perimeter, leaving its inset status rings readable.
-  return [heatmapRing('__selectionOutline', 5, values.map(value => ({ value, stroke })), symbolSize, 'selection', takenSeriesIds)];
-}
-
+/**
+ * Opaque, silent borders above the scatter fill; only status cells participate. Both rings are drawn inside the cell (#2351)
+ * as pixel rectangles of a custom series: a scatter symbol is a unit path scaled to its size, which stretches its stroke
+ * unevenly on a non-square cell (thick sides, thin top and bottom) and lets it spill past the cell.
+ */
 export function heatmapStatusOutlines(cells: readonly { value: (number | null)[]; status: ChartStatus; fill: string; opacity?: number }[], symbolSize: number[], takenSeriesIds: Set<string>) {
   if (!cells.length) return [];
   const [width = 0, height = 0] = symbolSize;
@@ -123,12 +122,54 @@ export function heatmapStatusOutlines(cells: readonly { value: (number | null)[]
   const drawn = width > 0 && height > 0;
   const { backing: backingWidth } = statusRing(drawn ? Math.min(width, height) : Infinity);
   const data = cells.map(c => ({ ...c, effective: statusFill(c.fill, c.opacity ?? 0.8) }));
+  const backingRing = (shortSide: number) => {
+    const rings = statusRing(shortSide);
+    return { lineWidth: rings.backing, inset: rings.border + rings.backing / 2 };
+  };
+  const outlineRing = (shortSide: number) => {
+    const rings = statusRing(shortSide);
+    return { lineWidth: rings.border, inset: rings.border / 2 };
+  };
   const backings = backingWidth ? data.flatMap(c => { const stroke = statusBacking(c.status, c.effective); return stroke ? [{ value: c.value, stroke }] : []; }) : [];
   return [
-    ...(backings.length ? [heatmapRing('__statusBacking', 3, backings, symbolSize, 'backing', takenSeriesIds)] : []),
-    heatmapRing('__statusOutline', 4, data.map(c => ({ value: c.value, stroke: statusBorderColor(c.status, c.effective) })), symbolSize, 'outline', takenSeriesIds),
+    ...(backings.length ? [heatmapRectRing(helperSeriesId('__statusBacking', takenSeriesIds), 3, backings, symbolSize, backingRing)] : []),
+    heatmapRectRing(helperSeriesId('__statusOutline', takenSeriesIds), 4, data.map(c => ({ value: c.value, stroke: statusBorderColor(c.status, c.effective) })), symbolSize, outlineRing),
   ];
 }
+
+/**
+ * Neutral inset backing just inside the 1.5px selection ring when selection outline vs cell fill has < 3:1 contrast
+ * (e.g. opaque dark ramp or warning/critical fills in default or violet theme), keeping the ring visibly separated.
+ */
+export function heatmapSelectionBackings(
+  cells: readonly { value: (number | null)[]; fill: string }[],
+  selectionStroke: string,
+  symbolSize: number[],
+  takenSeriesIds: Set<string>,
+) {
+  if (!cells.length) return [];
+  const [width = 0, height = 0] = symbolSize;
+  const drawn = width > 0 && height > 0;
+  const measureRing = (shortSide: number) => {
+    const budget = Math.max(0, shortSide / 4);
+    const backing = Math.min(2, budget - SELECTION_BORDER_INNER);
+    const lineWidth = backing >= 0.5 ? backing : 0;
+    return { lineWidth, inset: SELECTION_BORDER_INNER + lineWidth / 2 };
+  };
+  if (!measureRing(drawn ? Math.min(width, height) : Infinity).lineWidth) return [];
+  const items = cells.flatMap(c => {
+    const stroke = contrastingBacking(selectionStroke, c.fill);
+    return stroke ? [{ value: c.value, stroke }] : [];
+  });
+  return items.length ? [heatmapRectRing(helperSeriesId('__selectionBacking', takenSeriesIds), 3, items, symbolSize, measureRing)] : [];
+}
+export function heatmapSelectionOutlines(values: readonly (number | null)[][], symbolSize: number[], takenSeriesIds: Set<string>) {
+  if (!values.length) return [];
+  const stroke = token('chart-selection-outline');
+  // Center the stroke on the cell perimeter, leaving its inset status rings readable.
+  return [heatmapRectRing(helperSeriesId('__selectionOutline', takenSeriesIds), 5, values.map(value => ({ value, stroke })), symbolSize, () => ({ lineWidth: CHART_MARKS.selectionRingWidth, inset: 0 }))];
+}
+
 export const statusKey = (status: ChartStatus) => JSON.stringify([status.tone, status.label]);
 export const statusText = (status: ChartStatus | undefined) => status ? `${statusGlyph(status)} ${status.label}${status.reason ? ` · ${status.reason}` : ''}` : '';
 export function distinctStatuses(statuses: readonly (ChartStatus | undefined)[]): ChartStatus[] {

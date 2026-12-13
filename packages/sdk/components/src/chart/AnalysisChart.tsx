@@ -26,7 +26,7 @@ import { categoryOtherBlocked, categoryOtherWarning, validCategoryTopN, type Cat
 import { AnalysisSectionContext, resolveAnalysisChartSize, analysisChartHeight, fillChartHeight, FILL_CARD_CLASS, FILL_PLOT_CLASS, type ChartSize } from '../archetypes/AnalysisSectionContext';
 import { useElementSize } from '../state/useElementSize';
 import { ChartStatusLegend } from './ChartStatusLegend';
-import { distinctStatuses, heatmapSelectionOutlines, heatmapStatusOutlines, statusMarker, statusText, type ChartStatus } from './chartStatus';
+import { distinctStatuses, heatmapSelectionBackings, heatmapSelectionOutlines, heatmapStatusOutlines, statusMarker, statusText, type ChartStatus } from './chartStatus';
 import { AnalysisChartPart, ChartHeading, ChartTrustFooter, ChartLegendLabel, ChartLegendLayout } from './analysisChartFrameParts';
 import { DeclaredQueryPanelContext, useEmbeddedChrome, useInWorkspacePanel, WorkspacePanelVisibleContext } from '../workspace/panelContext';
 import { useHeldDrawing } from './chartDrawing';
@@ -444,7 +444,7 @@ export function AnalysisChart(p: AnalysisChartProps) {
       yAxis: { type: 'category', data: spec.yLabels, axisLine: theme.axisLine, axisLabel: { ...theme.axisLabel, interval: rowFloor ? 0 : 'auto', hideOverlap: !rowFloor }, splitLine: theme.splitLine },
       ...brushOptions(),
       // Cells fill their slots. Selection uses the separate outline without scaling or recoloring the fill.
-      series: [{ type: 'scatter', symbol: 'rect', symbolSize, emphasis: { focus: 'none', disabled: true }, ...referenceMarkOptions(theme, spec.referenceMarks), data: cells.map(c => ({
+      series: [{ type: 'scatter', symbol: 'rect', symbolSize, itemStyle: { opacity: 1 }, emphasis: { disabled: true, focus: 'none', itemStyle: { opacity: 1 } }, ...referenceMarkOptions(theme, spec.referenceMarks), data: cells.map(c => ({
         value: cellValue(c),
         itemStyle: cellStyle(c),
         ...(categories || (c.status && !borderOnly) ? { label: { ...cellLabel(c), position: 'inside' } } : {}),
@@ -452,8 +452,13 @@ export function AnalysisChart(p: AnalysisChartProps) {
         if (!c.status) return [];
         const fill = fillColor(c);
         if (fill === undefined) throw new TypeError('Heatmap status requires a fill color');
-        return [{ value: cellValue(c), status: c.status, fill, ...(categories ? { opacity: 1 } : {}) }];
-      }), symbolSize, outlineIds), ...heatmapSelectionOutlines(cells.flatMap(c => {
+        return [{ value: cellValue(c), status: c.status, fill, opacity: 1 }];
+      }), symbolSize, outlineIds), ...heatmapSelectionBackings(cells.flatMap(c => {
+        const key = keyOf(c.x, c.y);
+        const outlined = controlledCell === undefined ? activeSet.has(key) : key === controlledKey;
+        const fill = fillColor(c);
+        return outlined && !c.status && fill !== undefined ? [{ value: cellValue(c), fill }] : [];
+      }), tone(colors.selection), symbolSize, outlineIds), ...heatmapSelectionOutlines(cells.flatMap(c => {
         const key = keyOf(c.x, c.y);
         const outlined = controlledCell === undefined ? activeSet.has(key) : key === controlledKey;
         return outlined ? [cellValue(c)] : [];

@@ -85,6 +85,12 @@ exports[`default heatmap keeps numeric rendering, events, tooltip, table and CSV
         "emphasis": {
           "disabled": true,
           "focus": "none",
+          "itemStyle": {
+            "opacity": 1,
+          },
+        },
+        "itemStyle": {
+          "opacity": 1,
         },
         "symbol": "rect",
         "symbolSize": [
@@ -92,6 +98,27 @@ exports[`default heatmap keeps numeric rendering, events, tooltip, table and CSV
           0,
         ],
         "type": "scatter",
+      },
+      {
+        "animation": false,
+        "clip": true,
+        "data": [
+          [
+            0,
+            0,
+            0,
+          ],
+        ],
+        "emphasis": {
+          "disabled": true,
+        },
+        "id": "__selectionBacking",
+        "silent": true,
+        "tooltip": {
+          "show": false,
+        },
+        "type": "custom",
+        "z": 3,
       },
       {
         "animation": false,
