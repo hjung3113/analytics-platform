@@ -3,6 +3,7 @@ import { usePublishAnalysisWorkspace } from '../chart/NextAnalysisBridge';
 import { ToolbarAnalysisPanelAdd } from '../chart/NextAnalysisItems';
 import { useCompactPageDensity } from '../pageDensity';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { flushSync } from 'react-dom';
 import { useI18n, useMessages, usePlatformOptional, type AnalysisSelectionChip, type Text } from '@ap/kernel';
 import { useReadOnlyPreviewTabs } from '@ap/kernel/host';
 import { cn } from '@ap/ui';
@@ -705,21 +706,24 @@ function WorkspaceBody({ panels, awayPanels, panelSplits, presets: given, initia
     dismissPeek();
     return true;
   }, [dismissPeek, edgeTooltipEscapes]);
+  const isOutsidePeek = useCallback((event: PointerEvent) => {
+    if (!activePeek || !(event.target instanceof Element) || selectionDragPresses.has(event)) return false;
+    if (event.target.closest('[data-workspace-edge-panel], [role="menu"], [data-radix-popper-content-wrapper]')) return false;
+    const group = event.target.closest<HTMLElement>('[data-dock-floating]');
+    if (group?.dataset.dockFloating === activePeek.panelId && root.current?.contains(group)) return false;
+    // The engine renders the floating body beside the group. Nested workspaces can reuse its panel id.
+    const host = event.target.closest(`[data-dock-panel="${activePeek.panelId}"]`);
+    return !host || host.closest('[data-panel-workspace]') !== root.current;
+  }, [activePeek, selectionDragPresses]);
+  const dismissPeekBeforeGridPress = (event: PointerEvent) => {
+    if (!isOutsidePeek(event)) return;
+    // Reconcile the grid before measuring the press. The grid gesture owns focus for this press.
+    flushSync(() => setPeek(null));
+  };
   useEffect(() => { if (edgesNarrow) setPeek(null); }, [edgesNarrow]);
   useEffect(() => {
     if (!activePeek) return;
-    const outside = (event: PointerEvent) => {
-      if (!(event.target instanceof Element)) return;
-      if (selectionDragPresses.has(event)) return;
-      if (event.target.closest('[data-workspace-edge-panel], [role="menu"], [data-radix-popper-content-wrapper]')) return;
-      // The engine draws a floating group's content in an overlay under its `[data-dock-panel]` host, beside the group element, not inside it.
-      const group = event.target.closest<HTMLElement>('[data-dock-floating]');
-      if (group?.dataset.dockFloating === activePeek.panelId && root.current?.contains(group)) return;
-      // Nested workspaces may reuse a panel id: the host must belong to this workspace.
-      const host = event.target.closest(`[data-dock-panel="${activePeek.panelId}"]`);
-      if (host && host.closest('[data-panel-workspace]') === root.current) return;
-      dismissPeek();
-    };
+    const outside = (event: PointerEvent) => { if (isOutsidePeek(event)) dismissPeek(); };
     const escape = (event: globalThis.KeyboardEvent) => {
       if (!dismissPeekOnEscape(event)) return;
       event.preventDefault();
@@ -728,7 +732,7 @@ function WorkspaceBody({ panels, awayPanels, panelSplits, presets: given, initia
     document.addEventListener('pointerdown', outside);
     document.addEventListener('keydown', escape);
     return () => { document.removeEventListener('pointerdown', outside); document.removeEventListener('keydown', escape); };
-  }, [activePeek, dismissPeek, dismissPeekOnEscape, selectionDragPresses]);
+  }, [activePeek, dismissPeek, dismissPeekOnEscape, isOutsidePeek]);
   const floatingPanels = edgesNarrow ? [] : [...Object.entries(state.panels ?? {}).flatMap(([panelId, { place }]) => place.at === 'float' && isFloating(panelId) ? [{ panelId, ...place.box }] : []), ...(activePeek ? [activePeek] : [])];
   const peekPanel = panels.find(panel => panel.id === activePeek?.panelId);
   const peekHeightFloor = Math.max(PEEK_BODY_FLOOR, peekPanel?.preferredHeight ?? 0, peekPanel?.minHeight ?? 0) + PEEK_HEADER_HEIGHT;
@@ -990,7 +994,8 @@ function WorkspaceBody({ panels, awayPanels, panelSplits, presets: given, initia
           <WorkspaceEdges edge="left" items={leftItems} style={{ '--workspace-rail-width': `${railPx}px` } as CSSProperties} label={m('workspaceLeftEdge')} peekId={activePeek?.panelId ?? null} onPeek={openPeek} onTooltipEscape={rememberEdgeTooltipEscape} setButton={setEdgeButton} />
           <div ref={fitSlot} data-workspace-dock className={cn('col-start-2 min-h-0 min-w-0', canHoldSelection && 'relative [&>[data-dock-layout]]:isolate', addDrag.overlays && 'isolate')}>
             <WorkspaceQueryHeads><DockLayoutBase panels={dockPanels} layout={state.layout} label={tx(label)} rows={rows} reveal={dockReveal} renderTab={renderTab} tabA11y={tabA11y}
-              floating={edgesNarrow ? undefined : { panels: floatingPanels, peekId: activePeek?.panelId, peekHeightFloor, onDismissPeek: dismissPeek }}
+              floating={edgesNarrow ? undefined : { panels: floatingPanels, peekId: activePeek?.panelId, peekHeightFloor, onDismissPeek: dismissPeek,
+                onBeforeGridPress: activePeek ? dismissPeekBeforeGridPress : undefined }}
               pointerMove={!narrow && state.layout.mode === 'fit' ? { project: projectMove, scope: moveScope } : undefined}
               onEdit={edit => {
                 if (edit.kind === 'drop' && 'below' in edit.target) {

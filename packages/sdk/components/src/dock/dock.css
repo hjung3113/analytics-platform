@@ -297,13 +297,17 @@
   margin-inline: calc(var(--spacing) * -1) calc(var(--spacing) * -0.75);
 }
 
-/* The empty strip after several tabs moves them all: two stacked panes mark it apart from each title's handle. */
+/* The empty strip moves all tabs. Keep an 8px grab area when the strip has no room for the group mark. */
+.ap-dock .dv-tabs-and-actions-container:not(.dv-single-tab):has([data-dock-title]) > .dv-void-container {
+  min-inline-size: calc(var(--spacing) * 2);
+  cursor: grab;
+}
+/* Two stacked panes distinguish the full-width mark from each title's handle. */
 .ap-dock .dv-tabs-and-actions-container:not(.dv-single-tab):has([data-dock-title]):is(:not([data-dock-grips-compact]), [data-dock-grips-measuring]) > .dv-void-container {
   position: relative;
   min-inline-size: calc(var(--spacing) * 7);
   border-inline-start: 1px solid var(--color-border-subtle);
   color: var(--color-text-muted);
-  cursor: grab;
 }
 .ap-dock .dv-tabs-and-actions-container:not(.dv-single-tab):has([data-dock-title]):is(:not([data-dock-grips-compact]), [data-dock-grips-measuring]) > .dv-void-container::before,
 .ap-dock .dv-tabs-and-actions-container:not(.dv-single-tab):has([data-dock-title]):is(:not([data-dock-grips-compact]), [data-dock-grips-measuring]) > .dv-void-container::after {

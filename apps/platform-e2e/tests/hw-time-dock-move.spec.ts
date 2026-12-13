@@ -1,8 +1,9 @@
 import type { Page } from '@playwright/test';
 import { expect, test } from './origin-guard';
-import { evidence } from './support';
+import { evidence, signInAs } from './support';
 
 const screen = '/mars/hw-time?v=1&scopeId=MEM&roomNames=PHOTO';
+const drillScreen = '/mars/hw-time?v=1&scopeId=MEM&roomNames=PHOTO&roomNames=ETCH&roomNames=CVD&roomNames=DIFF&moduleType=PM&drillMotion=Pump&drillModule=PM1&pins=distribution&pins=table&from=2026-09-25T09:00:00&to=2026-10-03T09:00:00';
 const workspace = (page: Page) => page.locator('[data-panel-workspace][data-workspace-mode="fit"]');
 const dock = (page: Page) => workspace(page).locator('[data-dock-layout]');
 const tab = (page: Page, id: string) => dock(page).locator(`[role="tab"][data-tab-panel-id="${id}"]`);
@@ -28,6 +29,29 @@ function expectSameBox(actual: Bounds, expected: Bounds) {
 
 test.describe('fit workspace dock move', () => {
   test.use({ viewport: { width: 1440, height: 900 } });
+
+  for (const action of ['click', 'drop', 'Escape'] as const) {
+    test(`T5 leaves the expected focus after a mouse ${action}`, async ({ page }) => {
+      await signInAs(page, 'admin');
+      await page.goto(drillScreen);
+      await expect(dock(page).locator('[data-dock-visible="true"] canvas').first()).toBeVisible();
+      const source = tab(page, 'previous');
+      const title = source.locator('[data-dock-title]');
+      await title.hover({ timeout: 5000 });
+      await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+      await page.mouse.down();
+      if (action !== 'click') {
+        const target = (await group(page, 'current').boundingBox())!;
+        await page.mouse.move(target.x + target.width / 2, target.y + 30, { steps: 10 });
+        await expect(landing(page)).toBeVisible();
+        if (action === 'Escape') await page.keyboard.press('Escape');
+      }
+      await page.mouse.up();
+      const focused = action === 'Escape' ? source : page.locator('[data-platform-page-content]');
+      await expect(focused).toBeFocused({ timeout: 5000 });
+      await expect.poll(() => focused.evaluate(element => element.matches(':focus-visible'))).toBe(action === 'Escape');
+    });
+  }
 
   for (const position of ['center', 'left', 'right', 'top', 'bottom', 'outer left', 'outer right', 'outer top', 'outer bottom'] as const) {
     test(`T2 previews the committed bounds for ${position}`, async ({ page }, testInfo) => {

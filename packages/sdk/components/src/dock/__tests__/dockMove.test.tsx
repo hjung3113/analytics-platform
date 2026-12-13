@@ -61,7 +61,7 @@ function setup({ allowed = true } = {}) {
   const project = vi.fn(() => placement);
   const common = { root: { current: root }, project, onDrop, judge: () => allowed, title: (id: string) => id,
     label: (_side: string, id: string) => `${id} · Right` };
-  const { result, rerender, unmount } = renderHook(({ generation }) => useDockMove({ ...common, generation }),
+  const { result, rerender, unmount } = renderHook(({ generation }) => useDockMove({ ...common, generation, gridGeneration: generation }),
     { initialProps: { generation: 0 } });
   const source = root.querySelector<HTMLElement>('[role=tab]')!;
   function move() {
@@ -75,10 +75,79 @@ function setup({ allowed = true } = {}) {
       pending.forEach(callback => callback(0));
     });
   }
-  return { onDrop, project, source, move, rerender, unmount };
+  return { onDrop, project, source, move, rerender, unmount, result };
 }
 
 describe('fit workspace pointer move', () => {
+  it('refuses the original press if the grid generation changes during peek dismissal', () => {
+    const { result, source, rerender } = setup();
+    const down = pointer('pointerdown', 60, 18);
+    const began = vi.fn();
+    source.addEventListener('pointerdown', () => {
+      began(result.current.press(down, () => rerender({ generation: 1 })));
+    }, { once: true });
+    source.dispatchEvent(down);
+    expect(began).toHaveBeenCalledWith(false);
+  });
+
+  it('retries when the target tab midpoint moves under the held pointer', () => {
+    const { result, source, onDrop, project } = setup();
+    const target = root.querySelector<HTMLElement>('[data-tab-panel-id="b"]')!;
+    const down = pointer('pointerdown', 60, 18);
+    act(() => {
+      source.addEventListener('pointerdown', () => result.current.press(down), { once: true });
+      source.dispatchEvent(down);
+      window.dispatchEvent(pointer('pointermove', 370, 18));
+      const pending = [...frames.values()];
+      frames.clear();
+      pending.forEach(callback => callback(0));
+    });
+    expect(root.querySelector(selector)).not.toBeNull();
+    expect(project).toHaveBeenCalledWith(expect.objectContaining({ tabIndex: 1 }));
+    target.getBoundingClientRect = () => DOMRect.fromRect({ x: 304, y: 0, width: 142, height: 36 });
+    act(() => window.dispatchEvent(pointer('pointerup', 370, 18)));
+    expect(onDrop).not.toHaveBeenCalled();
+    expect(result.current.status).toEqual({ kind: 'retry' });
+  });
+
+  it('clears the retry status when the move generation changes', () => {
+    const { move, project, result, rerender } = setup();
+    move();
+    project.mockReturnValue([]);
+    act(() => window.dispatchEvent(pointer('pointerup', 590, 210)));
+    expect(result.current.status).toEqual({ kind: 'retry' });
+    rerender({ generation: 1 });
+    expect(result.current.status).toBeNull();
+  });
+
+  it.each(['blur', 'Escape'])('disposes the cancelled capture after %s once the button is up', cancellation => {
+    const { move, source } = setup();
+    const add = vi.spyOn(window, 'addEventListener');
+    try {
+      move();
+      const options = add.mock.calls.find(([name]) => name === 'pointermove')?.[2] as AddEventListenerOptions;
+      const signal = options.signal!;
+      act(() => window.dispatchEvent(cancellation === 'blur'
+        ? new Event('blur') : new KeyboardEvent('keydown', { key: 'Escape', cancelable: true })));
+      const heldMove = pointer('pointermove', 590, 210);
+      Object.defineProperty(heldMove, 'buttons', { value: 1 });
+      act(() => window.dispatchEvent(heldMove));
+      expect(signal.aborted).toBe(false);
+
+      if (cancellation === 'blur') {
+        act(() => window.dispatchEvent(pointer('pointermove', 590, 210)));
+        expect(signal.aborted).toBe(true);
+      } else {
+        act(() => window.dispatchEvent(pointer('pointerup', 590, 210)));
+        const click = new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 });
+        source.dispatchEvent(click);
+        expect(click.defaultPrevented).toBe(true);
+      }
+    } finally {
+      add.mockRestore();
+    }
+  });
+
   it('T4 previews without sending edits or persisting, then commits the displayed edit once', () => {
     const write = vi.spyOn(Storage.prototype, 'setItem');
     const { move, onDrop, project } = setup();

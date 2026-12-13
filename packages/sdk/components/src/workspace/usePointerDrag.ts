@@ -211,7 +211,11 @@ export function usePointerDrag<Preview, Reason>() {
       if ((phase === 'cancelled' || phase === 'released') && retiredBy(down)) dispose();
     }, capture);
     win.addEventListener('pointermove', move => {
-      if (move.pointerId !== pointerId || phase === 'cancelled' || phase === 'released') return;
+      if (move.pointerId !== pointerId || phase === 'released') return;
+      if (phase === 'cancelled') {
+        if (move.buttons === 0) dispose();
+        return;
+      }
       last = move;
       if (!drag.isSourceAvailable()) { holdCancel(); return; }
       if (phase === 'pending') {

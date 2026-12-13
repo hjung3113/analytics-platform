@@ -16,6 +16,7 @@ import { activate as activateGroup } from './engine/edit';
 import { panelOrder, readingOrder, type Layout } from './engine/tree';
 import { dockRoot } from './workspaceGeometry';
 import { movableDockTab, type MoveEdit } from './dockMoveGeometry';
+import type { DockMovePress } from './useDockMove';
 
 /** The tab the event is on, if it belongs to the layout rooted at `root` (a nested layout's tabs belong to that layout). */
 const tabOf = (target: EventTarget | null, root: Element | null) => {
@@ -208,7 +209,7 @@ export function DockLayoutBase(props: WorkspaceDockProps) {
   const { t } = useI18n();
   const instanceId = useId();
   const container = useRef<HTMLDivElement>(null);
-  const pressMove = useRef<((event: PointerEvent) => boolean) | null>(null);
+  const pressMove = useRef<DockMovePress | null>(null);
   const { Component: DockEngine, failed, attempt, onError, retry } = useLazyChunk(engineChunk);
   const previewTabs = useReadOnlyPreviewTabs();
   const [previewSelection, setPreviewSelection] = useState<ReadonlyMap<string, string>>(() => new Map());
@@ -466,7 +467,7 @@ export function DockLayoutBase(props: WorkspaceDockProps) {
       if (!pointerMove || event.detail === 0) return;
       const tab = movableDockTab(event.target, container.current);
       if (tab?.dataset.tabPanelId) {
-        tab.focus({ preventScroll: true });
+        if ((event.nativeEvent as PointerEvent).pointerType !== 'mouse') tab.focus({ preventScroll: true });
         activate(tab.dataset.tabPanelId);
       }
     }}
@@ -474,7 +475,14 @@ export function DockLayoutBase(props: WorkspaceDockProps) {
       if (pointerMove && movableDockTab(event.target, container.current)) event.preventDefault();
     }}
     onPointerDownCapture={event => {
-      if (pressMove.current?.(event.nativeEvent)) {
+      const mouse = event.pointerType === 'mouse';
+      if (pressMove.current?.(event.nativeEvent, mouse ? floating?.onBeforeGridPress : undefined)) {
+        if (mouse) {
+          const content = event.currentTarget.parentElement?.closest<HTMLElement>('[tabindex]');
+          // The claimed press suppresses native mouse focus. Carry its modality to the content.
+          const mouseFocus = { preventScroll: true, focusVisible: false };
+          programmaticFocus(() => content?.focus(mouseFocus));
+        }
         event.preventDefault();
         // On desktop, Dockview's pointer backend arms on touch and pen even on a prevented press.
         // Stopping those presses here also keeps them from reaching document listeners.

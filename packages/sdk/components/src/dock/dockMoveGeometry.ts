@@ -57,6 +57,9 @@ export function landingCaption(landing: MoveBox, pickup: MoveBox, viewport: Move
 const contains = (box: MoveBox, point: Point) => point.x >= box.x && point.x < box.x + box.width
   && point.y >= box.y && point.y < box.y + box.height;
 
+export const groupAt = <Group extends GroupBox>(point: Point, groups: readonly Group[]) =>
+  groups.find(group => contains(group.box, point));
+
 function sideAt(point: Point, box: MoveBox, band: { width: number; height: number }): Exclude<DockDrop['position'], 'center'> | undefined {
   const { x, y } = offsetFrom(point, box);
   if (x < band.width) return 'left';
@@ -70,7 +73,7 @@ const CONTENT_HIT_FRACTION = 0.2;
 
 export function moveTarget(point: Point, geometry: MoveGeometry, id: string, judge?: (drop: DockDrop) => boolean) {
   if (!contains(geometry.bounds, point) || geometry.floating.some(box => contains(box, point))) return null;
-  const recipient = geometry.groups.find(group => contains(group.box, point));
+  const recipient = groupAt(point, geometry.groups);
   const header = recipient && contains(recipient.header, point);
   const overTab = header && recipient.tabs.some(tab => contains(tab.box, point));
   const edge = dockDndEdges.activationSize.value;

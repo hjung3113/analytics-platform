@@ -1118,6 +1118,74 @@ test.describe('메뉴 작업 영역 (ADR-0067 3b)', () => {
     }
   });
 
+  test('화면 맞춤에서 펼쳐 보기를 닫은 누름으로 격자 탭을 옮긴다', async ({ page }, testInfo) => {
+    await page.goto(CYCLE);
+    await workspaceReady(page);
+    await groupOf(page, TITLES.summary).getByRole('button', { name: `${TITLES.summary} 동작`, exact: true }).click();
+    await page.getByRole('menuitem', { name: '왼쪽으로 접기', exact: true }).click();
+    const rail = page.locator('[data-workspace-edge="left"]').getByRole('button', { name: new RegExp(`^${TITLES.summary}( ·|$)`) });
+    await rail.click();
+    const peek = workspace(page).locator('[data-dock-floating="summary"]');
+    await expect(peek).toBeVisible();
+
+    const target = groupOf(page, TITLES.distribution);
+    const box = (await target.boundingBox())!;
+    const writes = await page.evaluateHandle(() => {
+      const writes: string[] = [];
+      const original = Storage.prototype.setItem;
+      Storage.prototype.setItem = function (key, value) {
+        original.call(this, key, value);
+        if (this === localStorage && /^platform:workspace:v2:.+:cycle-time:drilldown$/.test(key)) writes.push(value);
+      };
+      return writes;
+    });
+    await groupOf(page, TITLES.trend).getByRole('tab', { name: TITLES.trend, exact: true }).hover();
+    await page.mouse.down();
+    try {
+      await expect(peek).toHaveCount(0);
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 15 });
+      await expect(workspace(page).locator('[data-dock-landing]')).toBeVisible({ timeout: 5000 });
+      await evidence(page, testInfo, 'workspace-fit-grid-tab-moves-after-dismissing-peek');
+    } finally {
+      await page.mouse.up();
+    }
+    await expect(target.getByRole('tab', { name: TITLES.trend, exact: true })).toHaveCount(1);
+    await expect.poll(() => writes.evaluate(record => record.length)).toBe(1);
+  });
+
+  test('좁은 탭 줄의 빈 곳을 끌면 묶음 전체가 이동한다', async ({ page }, testInfo) => {
+    await page.goto(CYCLE);
+    await workspaceReady(page);
+    const source = groupOf(page, TITLES.distribution);
+    const header = source.locator('.dv-tabs-and-actions-container');
+    await expect(source.getByRole('tab')).toHaveCount(2);
+    await header.evaluate(element => { element.style.width = '200px'; });
+    await expect(header).toHaveAttribute('data-dock-grips-compact', '', { timeout: 5000 });
+    const strip = header.locator('.dv-void-container');
+    const hit = await strip.evaluate(element => {
+      const { x, y, width, height } = element.getBoundingClientRect();
+      return {
+        width,
+        mark: getComputedStyle(element, '::before').content,
+        hittable: document.elementFromPoint(x + width / 2, y + height / 2) === element,
+      };
+    });
+    expect(hit.width).toBeGreaterThan(0);
+    expect(hit.mark).toBe('none');
+    expect(hit.hittable).toBe(true);
+    await evidence(page, testInfo, 'compact-group-move-hit-area');
+    const from = (await strip.boundingBox())!;
+    const target = groupOf(page, TITLES.trend);
+    const to = (await target.boundingBox())!;
+    await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 15 });
+    await page.mouse.up();
+    await expect(target.getByRole('tab')).toHaveCount(3);
+    await expect(target.getByRole('tab', { name: TITLES.distribution })).toHaveCount(1);
+    await expect(target.getByRole('tab', { name: TITLES.slow })).toHaveCount(1);
+  });
+
   /** The plot the user sees: the canvas box clipped by every scrolling or clipping ancestor (a canvas can be taller than the window it sits in). */
   const visiblePlotBox = (page: Page) => workspace(page).getByRole('region', { name: TITLES.trend, exact: true }).locator('canvas').first().evaluate(canvas => {
     const box = canvas.getBoundingClientRect();

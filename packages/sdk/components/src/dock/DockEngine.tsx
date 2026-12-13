@@ -31,7 +31,7 @@ import { isProgrammaticFocus, programmaticFocus } from './programmaticFocus';
 import { clampFloatingPanel, type DockNode } from './schema';
 import { COMPONENTS_MESSAGES } from '../messages';
 import { DOCK_MOVE_POSITIONS, type MoveEdit } from './dockMoveGeometry';
-import { useDockMove } from './useDockMove';
+import { useDockMove, type DockMovePress } from './useDockMove';
 import './dock.css';
 
 export type DockEngineProps = Pick<DockLayoutProps, 'panels' | 'layout' | 'renderTab' | 'renderGroupActions' | 'renderGroupTabsEnd' | 'tabA11y' | 'separatorLabel' | 'canDropAt'> & {
@@ -54,7 +54,7 @@ export type DockEngineProps = Pick<DockLayoutProps, 'panels' | 'layout' | 'rende
   mergeChartHead: boolean;
   /** Row mode (see `DockRows`); absent = the layout fills its container. */
   rows?: DockRows;
-  pointerMove?: { project: (edit: MoveEdit) => Layout | null; scope: object; press: RefObject<((event: PointerEvent) => boolean) | null> };
+  pointerMove?: { project: (edit: MoveEdit) => Layout | null; scope: object; press: RefObject<DockMovePress | null> };
   floating?: DockFloating;
 };
 
@@ -462,8 +462,9 @@ export default function DockEngine({
     live.current.onEdit(edit);
     setEpoch(value => value + 1);
   }, []);
-  const moveGeneration = useMemo(() => ({ scope: pointerMove?.scope, key, meta, width, height, moveEnabled }),
-    [pointerMove?.scope, key, meta, width, height, moveEnabled]);
+  const gridGeneration = useMemo(() => ({ scope: pointerMove?.scope, key, width, height, moveEnabled }),
+    [pointerMove?.scope, key, width, height, moveEnabled]);
+  const moveGeneration = useMemo(() => ({ gridGeneration, meta }), [gridGeneration, meta]);
   const landingDirections = {
     left: 'dockMoveLeft', right: 'dockMoveRight', top: 'dockMoveTop', bottom: 'dockMoveBottom', center: 'dockMoveCenter',
   } as const;
@@ -475,6 +476,7 @@ export default function DockEngine({
   const dockMove = useDockMove({
     root: containerRef,
     generation: moveGeneration,
+    gridGeneration,
     project: pointerMove && (edit => {
       const next = pointerMove.project(edit);
       return next ? drawEngineLayout(next, panels, minPanelSize, { width, height }, THEME.gap).groups : null;

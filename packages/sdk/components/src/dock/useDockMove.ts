@@ -4,7 +4,7 @@ import { prefersReducedMotion, subscribeMotion } from '@ap/ui';
 import { usePointerDrag, type DragPoint } from '../workspace/usePointerDrag';
 import type { DockDrop } from './dockTypes';
 import type { FreeGroup } from './engine/tree';
-import { boxOf, DOCK_MOVE_POSITIONS, DOCK_MOVE_TAB as TAB, landingCaption, movableDockTab, moveTarget, offsetFrom, pointerPoint, type GroupBox, type MoveBox, type MoveEdit, type Point } from './dockMoveGeometry';
+import { boxOf, DOCK_MOVE_POSITIONS, DOCK_MOVE_TAB as TAB, groupAt, landingCaption, movableDockTab, moveTarget, offsetFrom, pointerPoint, type GroupBox, type MoveBox, type MoveEdit, type Point } from './dockMoveGeometry';
 
 const LIFT_OPACITY = 0.8;
 const LIFT_LAYER = 22;
@@ -20,12 +20,14 @@ type Pose = { offset: Point; crop: Crop };
 type NeighborPose = Pose & { box: MoveBox };
 type Effect = { animations: Animation[]; from: NeighborPose; to: NeighborPose; backing?: HTMLElement };
 type Surface = GroupBox & { frame: HTMLElement; body: HTMLElement | null; slot: HTMLElement | null; active: string };
+export type DockMovePress = (event: PointerEvent, beforeMeasure?: (event: PointerEvent) => void) => boolean;
 type Placement = { group: FreeGroup; box: MoveBox };
 type Preview = { key: string; edit: MoveEdit; position: DockDrop['position']; places: readonly Placement[]; landing: MoveBox };
 type Visual = { frame: MoveBox; body?: MoveBox };
 type Options = {
   root: RefObject<HTMLElement | null>;
   generation: unknown;
+  gridGeneration: unknown;
   project?: (edit: MoveEdit) => readonly Placement[] | null;
   judge?: (drop: DockDrop) => boolean;
   label: (position: DockDrop['position'], id: string) => string;
@@ -151,16 +153,36 @@ function samePreview(a: Preview | null, b: Preview | null) {
   return a.key === b.key && JSON.stringify(a.places) === JSON.stringify(b.places);
 }
 
+function sameTabGeometry(surface: Surface) {
+  const header = surface.frame.querySelector<HTMLElement>(':scope > .dv-tabs-and-actions-container');
+  if (!header) return false;
+  const frame = boxOf(surface.frame);
+  // The held animation translates the whole frame. Compare header and tab boxes relative to it.
+  const sameBox = (element: HTMLElement, initial: MoveBox) => {
+    const current = boxOf(element);
+    const before = offsetFrom(initial, surface.box);
+    const after = offsetFrom(current, frame);
+    const layoutPrecision = 1 / 64;
+    return Math.abs(current.width - initial.width) <= layoutPrecision
+      && Math.abs(current.height - initial.height) <= layoutPrecision
+      && Math.abs(after.x - before.x) <= layoutPrecision && Math.abs(after.y - before.y) <= layoutPrecision;
+  };
+  const tabs = [...header.querySelectorAll<HTMLElement>(TAB)];
+  return sameBox(header, surface.header) && tabs.length === surface.tabs.length
+    && surface.tabs.every(({ id, box }, index) => tabs[index]?.dataset.tabPanelId === id && sameBox(tabs[index], box));
+}
+
 export function useDockMove(options: Options) {
   const live = useRef(options);
   const clearHeld = useRef<(() => void) | null>(null);
   const clearSettle = useRef<(() => void) | null>(null);
-  const { start, cancel, status } = usePointerDrag<Preview, never>();
+  const { start, cancel, clearStatus, status } = usePointerDrag<Preview, never>();
   useLayoutEffect(() => { live.current = options; });
   useLayoutEffect(() => {
     cancel();
+    clearStatus();
     clearSettle.current?.();
-  }, [options.generation, cancel]);
+  }, [options.generation, cancel, clearStatus]);
   useLayoutEffect(() => {
     const root = options.root.current;
     const fonts = root?.ownerDocument.fonts;
@@ -182,11 +204,19 @@ export function useDockMove(options: Options) {
     return () => { unsubscribe(); end(); };
   }, [cancel]);
 
-  function press(event: PointerEvent) {
+  const press: DockMovePress = (event, beforeMeasure) => {
+    const initial = live.current;
+    const root = initial.root.current;
+    if (!initial.project || !root || event.button !== 0 || event.isPrimary === false) return false;
+    const pressed = movableDockTab(event.target, root);
+    if (!pressed) return false;
+    beforeMeasure?.(event);
     const setup = live.current;
-    const root = setup.root.current;
-    if (!setup.project || !root || event.button !== 0 || event.isPrimary === false) return false;
-    const tab = movableDockTab(event.target, root);
+    if (!setup.project || setup.root.current !== root) return false;
+    if (setup.gridGeneration !== initial.gridGeneration) return false;
+    // Closing a peek replaces the tab nodes. This press starts in the reconciled generation.
+    const tab = pressed.isConnected ? pressed : owned(root, TAB).find(candidate =>
+      candidate.dataset.tabPanelId === pressed.dataset.tabPanelId && movableDockTab(candidate, root));
     const id = tab?.dataset.tabPanelId;
     const grid = owned(root, '.dv-grid-view')[0];
     if (!tab || !id || !grid) return false;
@@ -466,7 +496,9 @@ export function useDockMove(options: Options) {
       sameDrop(rendered) {
         const bounds = boxOf(grid);
         const initial = geometry.bounds;
+        const recipient = groupAt(cursor, groups);
         return bounds.x === initial.x && bounds.y === initial.y && bounds.width === initial.width && bounds.height === initial.height
+          && (!recipient || sameTabGeometry(recipient))
           && samePreview(displayed, rendered) && samePreview(displayed, resolve(cursor, true));
       },
       onDrop(preview) {
