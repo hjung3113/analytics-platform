@@ -4,8 +4,12 @@ export type WithWireInput<Spec, Input> = Spec & { readonly _wireInput?: Input };
 type IsAny<T> = 0 extends 1 & T ? true : false;
 
 // JSON drops symbol keys and keys whose value is only ever undefined; every other key can reach the wire.
+// A required never can come from an intersection of conflicting overwrite types.
 type WireKeys<A> = {
-  [K in keyof A]-?: K extends symbol ? never : IsAny<A[K]> extends true ? K : [A[K]] extends [undefined] ? never : K;
+  [K in keyof A]-?: K extends symbol ? never
+    : IsAny<A[K]> extends true ? K
+      : [A[K]] extends [never] ? K
+        : [A[K]] extends [undefined] ? never : K;
 }[keyof A];
 
 type Element<T> = T extends readonly (infer E)[] ? E : never;

@@ -123,6 +123,27 @@ it('reports extra keys at their actual depth', () => {
   expectTypeOf<WireDrift<{ m: { t: string } }, { m: { t: string; x: 1 } }>>().toEqualTypeOf<'.m.x'>(); // 5
 });
 
+it('reports an undeclared key overwritten by Object.assign', () => {
+  const _receipt = Object.assign({ id: 'id', extra: 'old' }, { extra: 1 });
+
+  expectTypeOf<typeof _receipt.extra>().toBeNever();
+  expectTypeOf<WireDrift<Id, typeof _receipt>>().toEqualTypeOf<'.extra'>();
+});
+
+it('accepts a declared key overwritten by Object.assign', () => {
+  const _receipt = Object.assign({ id: 'id' }, { id: 1 });
+
+  expectTypeOf<typeof _receipt.id>().toBeNever();
+  expectTypeOf<WireDrift<Id, typeof _receipt>>().toBeNever();
+});
+
+it('accepts an optional never key because its indexed value is undefined', () => {
+  type Receipt = Id & { extra?: never };
+
+  expectTypeOf<Receipt['extra']>().toEqualTypeOf<undefined>();
+  expectTypeOf<WireDrift<Id, Receipt>>().toBeNever();
+});
+
 it('checks keys against compatible union members', () => {
   type SameShapeBranches = { ok: true; v: string } | { ok: false; v: string };
   type Overlap = { a: number; b: number };
