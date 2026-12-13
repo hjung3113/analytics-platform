@@ -7,6 +7,18 @@ import type { ActorType, EntityLinkVisibility, RoleLevel } from '@ap/feature-sha
 import { createHash } from 'node:crypto';
 import { sql } from 'drizzle-orm';
 import type { DbHandle } from '../db/client.js';
+import { insertMilestoneScaleFixture } from '../modules/milestones/index.js';
+import {
+  alignConvertedTaskRequestScaleFixtureTimestamp,
+  insertTaskRequestScaleFixture,
+} from '../modules/task-requests/index.js';
+import { insertTaskScaleFixture } from '../modules/tasks/index.js';
+
+const taskScaleFixtureWriters = new Map<string, typeof insertTaskScaleFixture>([
+  ['task.milestones', insertMilestoneScaleFixture],
+  ['task_request.task_requests', insertTaskRequestScaleFixture],
+  ['task.tasks', insertTaskScaleFixture],
+]);
 
 function stableUuid(workspace: string, label: string): string {
   const chars = createHash('sha1')
@@ -131,11 +143,17 @@ export async function seedPreviewScale(handle: DbHandle, workspaceId: string): P
         entity === 'voc'
           ? sql`voc.next_voc_display_id(${workspaceId}::uuid)`
           : sql`core.next_display_id(${workspaceId}::uuid, ${entity ?? ''})`;
-      await tx.execute(sql`insert into ${sql.raw(table)} (${sql.raw(columns.join(','))}${sql.raw(display)})
+      const insertBody = sql`(${sql.raw(columns.join(','))}${sql.raw(display)})
         select ${sql.raw(columns.map((c) => `r.${c}`).join(','))}${entity ? sql`, ${allocate}` : sql``}
         from jsonb_populate_recordset(null::${sql.raw(table)}, ${JSON.stringify(rows)}::jsonb) r
         where not exists (select 1 from ${sql.raw(table)} old where old.id=r.id)
-        on conflict (id) do nothing`);
+        on conflict (id) do nothing`;
+      const taskWriter = taskScaleFixtureWriters.get(table);
+      if (taskWriter) {
+        await taskWriter(tx, insertBody);
+      } else {
+        await tx.execute(sql`insert into ${sql.raw(table)} ${insertBody}`);
+      }
     };
     const reporters = Array.from({ length: 40 }, (_, i) => ({
       id: stableUuid(workspaceId, `reporter-${i}`),
@@ -407,9 +425,11 @@ export async function seedPreviewScale(handle: DbHandle, workspaceId: string): P
     for (const t of tasks.filter((t) => t.source_task_request_id)) {
       const r = converted.find((r) => r.id === t.source_task_request_id);
       if (!r) throw new Error('Missing converted request');
-      await tx.execute(sql`update task_request.task_requests
-        set updated_at=greatest(updated_at, ${t.created_at}::timestamptz)
-        where id=${r.id} and workspace_id=${workspaceId}`);
+      await alignConvertedTaskRequestScaleFixtureTimestamp(tx, {
+        taskRequestId: r.id,
+        workspaceId,
+        taskCreatedAt: t.created_at,
+      });
       link('task_request', r.id, 'task', t, 'converted_to');
       if (r.source_type === 'voc') link('voc', r.source_id, 'task', t, 'evidence_of');
       if (r.source_type === 'finding') {

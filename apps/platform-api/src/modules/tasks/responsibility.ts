@@ -7,6 +7,12 @@ import { findResponsibilityTeam } from '../core/responsibility-read-projections.
 import { checkFindingManage } from '../findings/authorization.js';
 import { lockManagedSystem, recordResponsibilityDefaultFailure } from '../managed-systems/index.js';
 import type { CheckService } from '../permissions/check-service.js';
+import {
+  eligibleTaskAnalyticsAreaOwnerTeam,
+  isTaskResponsibilityActor,
+  judgeTaskResponsibilityTeam,
+  selectTaskResponsibilityTarget,
+} from './domain/responsibility.js';
 
 type Category = ResponsibilityDefaultFailure['category'];
 type Rule = ResponsibilityDefaultFailure['rule'];
@@ -26,8 +32,7 @@ export async function canHoldTaskResponsibility(
   managedSystemId: string,
   options?: Parameters<typeof checkFindingManage>[4],
 ): Promise<boolean> {
-  // System actors can carry the admin role but cannot hold Task responsibility.
-  if (actor.actor_type !== 'internal_member') return false;
+  if (!isTaskResponsibilityActor(actor.actor_type)) return false;
   return (await checkTaskConversionManage(checkService, actor, managedSystemId, options)).allow;
 }
 
@@ -62,13 +67,13 @@ export async function resolveTaskResponsibility<W extends Workflow>(args: {
   const teamKey =
     args.workflow === 'task_request' ? 'assigned_reviewer_team_id' : 'assignee_team_id';
   async function failure(actorId: string | null, teamId: string | null): Promise<Category | null> {
-    if (actorId && teamId) return 'invalid_pair';
-    if (teamId) {
-      const team = await findResponsibilityTeam(tx, workspaceId, teamId);
-      return !team ? 'foreign_workspace' : team.archived_at ? 'archived_team' : null;
+    const target = selectTaskResponsibilityTarget(actorId, teamId);
+    if (target.kind === 'invalid_pair' || target.kind === 'missing') return target.kind;
+    if (target.kind === 'team') {
+      const team = await findResponsibilityTeam(tx, workspaceId, target.teamId);
+      return judgeTaskResponsibilityTeam(team);
     }
-    if (!actorId) return 'missing';
-    const candidate = await lockWorkspaceActor(tx, { workspaceId, actorId });
+    const candidate = await lockWorkspaceActor(tx, { workspaceId, actorId: target.actorId });
     if (!candidate) return 'foreign_workspace';
     const eligible = await canHoldTaskResponsibility(
       args.checkService,
@@ -145,10 +150,7 @@ export async function resolveTaskResponsibility<W extends Workflow>(args: {
   const area = args.analyticsAreaId
     ? await lockAnalyticsArea(tx, workspaceId, args.analyticsAreaId)
     : null;
-  const teamId =
-    area?.managed_system_id === managedSystemId && area.archived_at === null
-      ? area.owner_team_id
-      : null;
+  const teamId = eligibleTaskAnalyticsAreaOwnerTeam(area, managedSystemId);
   const category = await failure(null, teamId);
   if (!category) return result(null, teamId, 'analytics_area_owner', true);
   const diagnostic: ResponsibilityDefaultFailure = {
