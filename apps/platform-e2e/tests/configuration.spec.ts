@@ -34,7 +34,9 @@ test.describe('Configuration', () => {
     const dialog = page.getByRole('dialog', { name: '대상', exact: true });
     const process = dialog.getByRole('button', { name: /^공정 / });
     if (await process.getAttribute('aria-expanded') !== 'true') await process.click();
-    await dialog.getByRole('button', { name: 'PHOTO만 선택', exact: true }).click();
+    const photo = dialog.getByRole('button', { name: 'PHOTO만 선택', exact: true });
+    await expect(photo).toHaveText('PHOTO');
+    await photo.click();
     await dialog.getByRole('button', { name: /^조건 적용 ·/ }).click();
     expect(query(page).get('roomNames')).toBeNull();
     await queryEditor(page, bar).getByRole('button', { name: '적용', exact: true }).click();
@@ -294,7 +296,9 @@ test.describe('Configuration Context round trip with HW Time (#3485)', () => {
     await expandQueryBar(page, bar);
     await target.click();
     await dialog.getByRole('button', { name: /^Line / }).click();
-    await dialog.getByRole('button', { name: `${line}만 선택`, exact: true }).click();
+    const lineName = dialog.getByRole('button', { name: `${line}만 선택`, exact: true });
+    await expect(lineName).toHaveText(line);
+    await lineName.click();
     for (const id of units) await dialog.getByRole('checkbox', { name: `${id} 선택`, exact: true }).click();
     await dialog.getByRole('button', { name: '고정 2대 적용', exact: true }).click();
     await apply.click();
