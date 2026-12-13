@@ -79,8 +79,24 @@ function position(element: HTMLElement, box: MoveBox, origin: Point) {
   Object.assign(element.style, { left: `${x}px`, top: `${y}px`, width: `${box.width}px`, height: `${box.height}px` });
 }
 
-const clipPath = (crop: Crop) => `inset(0 ${crop.right}px ${crop.bottom}px 0 round var(--radius-xl))`;
-const keyframe = ({ offset, crop }: Pose): Keyframe => ({ transform: translate(offset), clipPath: clipPath(crop) });
+const hasCrop = ({ right, bottom }: Crop) => right !== 0 || bottom !== 0;
+
+function cropStyle(element: HTMLElement, crop: Crop, { interpolate = false } = {}): Keyframe {
+  // A size animation needs an inset at both ends to interpolate through the full-size pose.
+  if (interpolate || hasCrop(crop)) {
+    return { clipPath: `inset(0 ${crop.right}px ${crop.bottom}px 0 round var(--radius-xl))` };
+  }
+  // The retained body normally rounds only its lower corners. The old full inset rounded all four.
+  if (element.matches('.dv-render-overlay')) {
+    return { borderStartStartRadius: 'var(--radius-xl)', borderStartEndRadius: 'var(--radius-xl)' };
+  }
+  // The full inset also trimmed the frame's and ghost's external shadows.
+  if (element.matches('.dv-groupview, [data-dock-lifted-tab]')) return { boxShadow: 'none' };
+  return {};
+}
+
+const liftStyle = { opacity: LIFT_OPACITY, zIndex: LIFT_LAYER };
+const movementStyle = (offset: Point): Keyframe => ({ transform: translate(offset) });
 
 function holdStyle(element: HTMLElement, key: Keyframe) {
   const animation = element.animate([key, key], { duration: 1, fill: 'both' });
@@ -90,12 +106,13 @@ function holdStyle(element: HTMLElement, key: Keyframe) {
 }
 
 function poseFrames(surface: Surface, poses: Pose[], lifted: boolean) {
+  const interpolate = poses.some(pose => hasCrop(pose.crop));
   return [surface.frame, surface.body, surface.slot].flatMap((element) => {
     if (!element) return [];
     const frames = poses.map(pose => {
       // Dockview reads this empty slot to position its independently retained body.
-      if (element === surface.slot) return { transform: translate(offsetFrom(STILL, pose.offset)) };
-      return { ...keyframe(pose), ...(lifted && { opacity: LIFT_OPACITY, zIndex: LIFT_LAYER }) };
+      if (element === surface.slot) return movementStyle(offsetFrom(STILL, pose.offset));
+      return { ...movementStyle(pose.offset), ...cropStyle(element, pose.crop, { interpolate }), ...(lifted && liftStyle) };
     });
     return [{ element, frames }];
   });
@@ -124,11 +141,12 @@ function settle(element: HTMLElement, from: MoveBox, to: MoveBox, velocity: Poin
   const delta = offsetFrom(from, to);
   const crop = cropTo(to, from);
   if (Math.hypot(delta.x, delta.y, crop.right, crop.bottom) < 0.5 && !opacity) return [];
+  const interpolate = hasCrop(crop);
   const frames = Array.from({ length: SETTLE_SAMPLES }, (_, index) => {
     const t = index / (SETTLE_SAMPLES - 1);
     return {
-      ...keyframe({ offset: { x: spring(t, delta.x, velocity.x), y: spring(t, delta.y, velocity.y) },
-        crop: { right: crop.right * (1 - t), bottom: crop.bottom * (1 - t) } }),
+      ...movementStyle({ x: spring(t, delta.x, velocity.x), y: spring(t, delta.y, velocity.y) }),
+      ...cropStyle(element, { right: crop.right * (1 - t), bottom: crop.bottom * (1 - t) }, { interpolate }),
       ...(opacity && { opacity: opacity[0] + (opacity[1] - opacity[0]) * t, zIndex: LIFT_LAYER }),
     };
   });
@@ -227,6 +245,7 @@ export function useDockMove(options: Options) {
     let raised = false;
     const neighbors = new Map<Surface, Effect>();
     let cursor = down;
+    let paintedAt: Point | undefined;
     let speed = STILL;
     let sampledAt = performance.now();
     let frame: number | undefined;
@@ -234,6 +253,7 @@ export function useDockMove(options: Options) {
     const available = () => tab.isConnected && root.isConnected && !tab.closest('.dv-locked-groupview')
       && live.current.generation === setup.generation;
     const absolute = (box: MoveBox): MoveBox => ({ ...box, ...add(box, geometry.bounds) });
+    const movedSincePaint = () => paintedAt?.x !== cursor.x || paintedAt.y !== cursor.y;
     // Taking an active tab out of a group moves the tab. The surviving group follows the tabs that stay in it.
     const groupAnchor = (group: Surface) => group === source && !liftedPanel && group.active === id
       ? group.tabs.find(tab => tab.id !== id)!.id : group.active;
@@ -290,8 +310,12 @@ export function useDockMove(options: Options) {
             dockview.prepend(backing);
           }
           position(backing, extent, dockviewBox);
-          animations.push(backing.animate([from, pose].map(item =>
-            keyframe({ offset: item.offset, crop: cropTo(extent, item.box) })), timing));
+          const crops = [cropTo(extent, from.box), cropTo(extent, pose.box)];
+          const interpolate = crops.some(hasCrop);
+          animations.push(backing.animate([
+            { ...movementStyle(from.offset), ...cropStyle(backing, crops[0]!, { interpolate }) },
+            { ...movementStyle(pose.offset), ...cropStyle(backing, crops[1]!, { interpolate }) },
+          ], timing));
         } else {
           backing?.remove();
           backing = undefined;
@@ -341,9 +365,11 @@ export function useDockMove(options: Options) {
       if (!pickupStyle.length || pickupClip.right !== crop.right || pickupClip.bottom !== crop.bottom) {
         pickupStyle.forEach(animation => animation.cancel());
         pickupStyle = surfaces.flatMap(element => element
-          ? [holdStyle(element, { opacity: LIFT_OPACITY, zIndex: LIFT_LAYER, clipPath: clipPath(crop) })] : []);
+          ? [holdStyle(element, { ...liftStyle, ...cropStyle(element, crop) })] : []);
         pickupClip = crop;
       }
+      if (!movedSincePaint()) return;
+      paintedAt = cursor;
       for (const [index, element] of [...surfaces, source!.slot].entries()) {
         if (!element || (ghost && element === source!.slot)) continue;
         const movement = element === source!.slot ? offsetFrom(STILL, offset) : offset;
@@ -421,7 +447,8 @@ export function useDockMove(options: Options) {
           let held = frames[0]!;
           if (element === group.body && before.body) {
             const box = boxOf(element);
-            held = { ...held, ...keyframe({ offset: offsetFrom(before.body, box), crop: cropTo(box, before.body) }) };
+            held = { ...movementStyle(offsetFrom(before.body, box)), ...cropStyle(element, cropTo(box, before.body)),
+              ...(lifted && liftStyle) };
           }
           return holdStyle(element, held);
         });
@@ -459,7 +486,7 @@ export function useDockMove(options: Options) {
           sampledAt = now;
         }
         over = resolve(cursor, false);
-        frame ??= requestAnimationFrame(paint);
+        if (displayed !== over || (animated && movedSincePaint())) frame ??= requestAnimationFrame(paint);
         return over;
       },
       samePreview,
