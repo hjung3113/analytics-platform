@@ -70,18 +70,49 @@ function tableArgumentSymbol(checker: ts.TypeChecker, node: ts.Expression): ts.S
   return unalias(checker, checker.getSymbolAtLocation(node));
 }
 
-function sqlWrites(schema: string, table: string) {
+function sqlStringArgument(checker: ts.TypeChecker, arg: ts.Expression): ts.Expression | undefined {
+  if (!ts.isIdentifier(arg)) return arg;
+
+  const declaration = checker.getSymbolAtLocation(arg)?.valueDeclaration;
+  if (declaration && ts.isVariableDeclaration(declaration) &&
+    ts.isVariableDeclarationList(declaration.parent) && declaration.parent.flags & ts.NodeFlags.Const
+  ) {
+    return declaration.initializer;
+  }
+  return undefined;
+}
+
+function sqlWrites(checker: ts.TypeChecker, schema: string, table: string, tableSymbol: ts.Symbol) {
   const qualifiedName = `(?:"${schema}"|${schema})\\s*\\.\\s*(?:"${table}"|${table})`;
   const write = new RegExp(
     `\\b(?:UPDATE|DELETE\\s+FROM)\\s+${qualifiedName}(?![\\w$"])`,
     'i',
   );
-  return (node: ts.Node): boolean => {
+
+  return (node: ts.Node, method: string | undefined, arg: ts.Expression | undefined): boolean => {
+    const taggedSql = ts.isTaggedTemplateExpression(node) && ts.isIdentifier(node.tag) && node.tag.text === 'sql';
+    let sql: ts.Expression | undefined;
+    if (taggedSql) {
+      sql = node.template;
+    } else if (arg && ts.isCallExpression(node)) {
+      const callee = node.expression;
+      const rawSql = method === 'raw' && ts.isPropertyAccessExpression(callee) &&
+        ts.isIdentifier(callee.expression) && callee.expression.text === 'sql';
+      if (method === 'query' || method === 'execute' || rawSql) {
+        sql = sqlStringArgument(checker, arg);
+      }
+    }
+    if (!sql) return false;
+
     let text: string;
-    if (ts.isStringLiteralLike(node)) text = node.text;
-    else if (ts.isTemplateExpression(node)) {
-      // A hole can be a bound value, but cannot supply a SQL keyword or identifier.
-      text = [node.head.text, ...node.templateSpans.map((span) => span.literal.text)].join('\0');
+    if (ts.isStringLiteralLike(sql)) text = sql.text;
+    else if (ts.isTemplateExpression(sql)) {
+      text = sql.head.text;
+      for (const span of sql.templateSpans) {
+        // Drizzle renders a schema table as a qualified identifier. Keep every other hole opaque.
+        const tableHole = taggedSql && tableArgumentSymbol(checker, span.expression) === tableSymbol;
+        text += (tableHole ? `"${schema}"."${table}"` : '\0') + span.literal.text;
+      }
     } else return false;
 
     // Ignore SQL and TypeScript line comments inside literal text.
@@ -155,7 +186,7 @@ function verifyBoundary(program: ts.Program, root: string, boundary: StateWriteB
     importers.set(name, new Set());
   }
 
-  const rawWrites = sqlWrites(boundary.schema, boundary.table);
+  const rawWrites = sqlWrites(checker, boundary.schema, boundary.table, tableSymbol);
   const imports = importedWriters(checker, writers);
   for (const source of program.getSourceFiles()) {
     const file = path.relative(root, source.fileName).split(path.sep).join('/');
@@ -164,7 +195,7 @@ function verifyBoundary(program: ts.Program, root: string, boundary: StateWriteB
       const arg = ts.isCallExpression(node) ? node.arguments[0] : undefined;
       const drizzleWrite = (method === 'update' || method === 'delete') && arg &&
         tableArgumentSymbol(checker, arg) === tableSymbol;
-      if (drizzleWrite || rawWrites(node)) {
+      if (drizzleWrite || rawWrites(node, method, arg)) {
         if (file === boundary.writerFile && owner) writtenBy.add(owner);
         else if (!boundary.writeExceptions.includes(file)) {
           const { line } = source.getLineAndCharacterOfPosition(node.getStart(source));
@@ -220,4 +251,56 @@ describe('state write boundary (#4031)', () => {
     },
     SOURCE_SCAN_TIMEOUT_MS,
   );
+});
+
+describe('state write boundary SQL scan', () => {
+  const boundary: StateWriteBoundary = {
+    schema: 'finding',
+    table: 'findings',
+    tableSource: 'schema.ts',
+    tableExport: 'findings',
+    writerFile: 'schema.ts',
+    writers: {},
+    writeExceptions: [],
+  };
+
+  it.each([
+    ['UPDATE with a direct table import', 'sql`UPDATE ${findings} SET status = ${status}`', true],
+    ['DELETE with an aliased table import', 'sql`DELETE FROM ${aliasedFindings}`', true],
+    ['UPDATE with a namespace table import', 'sql`UPDATE ${schema.findings} SET status = ${status}`', true],
+    ['DELETE with a namespace element access', 'sql`DELETE FROM ${schema["findings"]}`', true],
+    ['a table interpolation in a read', 'sql`SELECT * FROM ${findings} FOR UPDATE`', false],
+    ['a different table symbol', 'sql`DELETE FROM ${schema.other}`', false],
+    ['a diagnostic error', "throw new Error('Could not update finding.findings')", false],
+    ['a diagnostic log', 'logger.error(`Could not update finding.findings: ${reason}`)', false],
+    ['an unused SQL string', "const statement = 'DELETE FROM finding.findings'", false],
+    ['a Drizzle tag with literal SQL', 'sql`UPDATE finding.findings SET status = ${status}`', true],
+    ['a query string', 'pool.query(\'DELETE FROM "finding"."findings"\')', true],
+    ['an execute template', 'db.execute(`UPDATE finding.findings SET status = ${status}`)', true],
+    ['a query const', "const statement = 'DELETE FROM finding.findings'; pool.query(statement)", true],
+    ['an execute const', 'const statement = `DELETE FROM finding.findings WHERE id = ${id}`; db.execute(statement)', true],
+    ['a Drizzle raw string', "db.execute(sql.raw('DELETE FROM finding.findings'))", true],
+  ] as const)('scans %s', (_label, code, writes) => {
+    const sources = new Map([
+      [path.join(SRC, boundary.tableSource), 'export const findings = {}; export const other = {};'],
+      [path.join(SRC, 'consumer.ts'), `
+        import { sql } from 'drizzle-orm';
+        import { findings, findings as aliasedFindings } from './schema.js';
+        import * as schema from './schema.js';
+        ${code}
+      `],
+    ]);
+    const host = ts.createCompilerHost(compilerOptions);
+    const fileExists = host.fileExists;
+    host.fileExists = (file) => sources.has(file) || fileExists(file);
+    host.getSourceFile = (file, languageVersion) => {
+      const source = sources.get(file);
+      return source === undefined ? undefined : ts.createSourceFile(file, source, languageVersion);
+    };
+    const program = ts.createProgram([...sources.keys()], compilerOptions, host);
+
+    expect(verifyBoundary(program, SRC, boundary)).toEqual(
+      writes ? [expect.stringContaining('route the finding.findings write')] : [],
+    );
+  });
 });
