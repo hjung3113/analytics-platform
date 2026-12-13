@@ -1,0 +1,76 @@
+import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterAll, afterEach, beforeAll, expect, it } from 'vitest';
+import { I18nProvider } from '@ap/kernel';
+import { memoryStorage } from '@ap/kernel/testing';
+import { installResizeObserver } from '../../dock/__tests__/harness';
+import { PanelWorkspace } from '../PanelWorkspace';
+import type { WorkspaceState } from '../state/types';
+import { seedWorkspacePreference } from './workspacePreferenceSeed';
+
+const observer = installResizeObserver();
+beforeAll(() => { observer.resize(1200, 600); });
+afterAll(() => { observer.restore(); });
+afterEach(cleanup);
+
+const key = 'test:primary-row';
+const title = (value: string) => ({ ko: value, en: value });
+const group = (...panels: string[]) => ({ type: 'group' as const, panels });
+const panel = (id: string) => ({ id, title: title(id), render: () => <div>{id} body</div> });
+const inRow = (id: string) => ({ ...panel(id), placement: { row: 'answers' } });
+const beside = (...children: ReturnType<typeof group>[]) => ({ type: 'branch' as const, dir: 'row' as const, sizes: children.map(() => 1), children });
+
+/** Nothing is written until the user edits: hide the former primary, then read what was saved. */
+async function savedAfterHidingCurrent(storage: ReturnType<typeof memoryStorage>) {
+  fireEvent.keyDown(screen.getByRole('tab', { name: 'current' }), { key: 'F10', shiftKey: true });
+  await userEvent.click(await screen.findByRole('menuitem', { name: '숨기기' }));
+  fireEvent(window, new Event('pagehide'));
+  return (JSON.parse(storage.getItem(`${key}:v2`)!) as WorkspaceState).layout;
+}
+const answersBelowTree = { mode: 'fit', root: { dir: 'column', children: [
+  { panels: ['tree'] },
+  { dir: 'row', children: [{ panels: ['answer'] }, { panels: ['spread'] }] },
+] } };
+
+it('brings a new primary panel into a saved layout with its shared row, in front', async () => {
+  const storage = memoryStorage();
+  seedWorkspacePreference({ panelIds: ['tree', 'current'], primaryId: 'current', initialMode: 'fit', initialPreset: 'step',
+    presets: [{ id: 'step', layout: beside(group('tree'), group('current')) }] }, {}, { key, storage });
+  render(<I18nProvider>
+    <PanelWorkspace label={title('Workspace')} persistKey="primary-row" persistence={{ key, storage }}
+      panels={[panel('tree'), panel('current'), { ...inRow('answer'), primary: true }, inRow('spread')]}
+      initialPreset="step" initialMode="fit" compactBelow={0}
+      presets={[{ id: 'step', label: title('Step'), layout: beside(group('tree'), group('answer', 'current'), group('spread')) }]} />
+  </I18nProvider>);
+
+  await screen.findByRole('tab', { name: 'spread' });
+  const primary = document.querySelector('[data-workspace-primary]');
+  expect(primary?.getAttribute('data-dock-panel')).toBe('answer');
+  expect(primary?.getAttribute('data-dock-visible')).toBe('true');
+  expect(await savedAfterHidingCurrent(storage)).toMatchObject(answersBelowTree);
+});
+
+it('keeps a row primary in front when the row leaves and returns', async () => {
+  const storage = memoryStorage();
+  seedWorkspacePreference({ panelIds: ['tree', 'current'], primaryId: 'current', initialMode: 'fit', initialPreset: 'step',
+    presets: [{ id: 'step', layout: beside(group('tree'), group('current')) }] }, {}, { key, storage });
+  const workspace = (linked: boolean) => <I18nProvider>
+    <PanelWorkspace label={title('Workspace')} persistKey="primary-row" persistence={{ key, storage }}
+      panels={linked ? [panel('tree'), panel('current'), { ...inRow('answer'), primary: true }, inRow('spread')]
+        : [panel('tree'), { ...panel('current'), primary: true }]}
+      initialPreset="step" initialMode="fit" compactBelow={0}
+      presets={[{ id: 'step', label: title('Step'),
+        layout: linked ? beside(group('tree'), group('answer', 'current'), group('spread')) : beside(group('tree'), group('current')) }]} />
+  </I18nProvider>;
+  const { rerender } = render(workspace(true));
+  for (const linked of [false, true]) {
+    await screen.findByRole('tab', { name: linked ? 'current' : 'spread' });
+    rerender(workspace(linked));
+  }
+  await screen.findByRole('tab', { name: 'spread' });
+
+  const primary = document.querySelector('[data-workspace-primary]');
+  expect(primary?.getAttribute('data-dock-panel')).toBe('answer');
+  expect(primary?.getAttribute('data-dock-visible')).toBe('true');
+  expect(await savedAfterHidingCurrent(storage)).toMatchObject(answersBelowTree);
+});

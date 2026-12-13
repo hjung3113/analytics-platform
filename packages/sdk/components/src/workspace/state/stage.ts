@@ -213,7 +213,10 @@ export function reconcileStage(
     if (marked.includes(id) && !restored.has(id)) fallback.add(id);
   }
   const awaiting = new Set(arrivals.filter((id) => !restored.has(id)));
-  if (!locatePanel(layout, spec.primaryId)) {
+  // A primary that declares a shared row arrives with that row, in front, not as a tab of the first group.
+  const primaryJoinsRow = awaiting.has(spec.primaryId) && !fallback.has(spec.primaryId)
+    && !!spec.sharedRows?.some(row => row.panels.includes(spec.primaryId));
+  if (!primaryJoinsRow && !locatePanel(layout, spec.primaryId)) {
     const first = layoutPanelOrder(layout)[0]!;
     layout = insert(layout, singleGroup(spec.primaryId), { panelId: first, position: 'center' }, half, { tabIndex: 0 }).layout;
     awaiting.delete(spec.primaryId);

@@ -43,6 +43,9 @@ it('emphasizes the selected equipment only while pointing to the selection chip'
 it.each(['pointer', 'keyboard'])('marks the default HW Time source panel and bars on %s interaction', async gesture => {
   const picked = ['PHOTO0105', 'PHOTO0103'];
   await renderOverview(`&moduleType=PM&drillMotion=Pump&drillModule=PM1${selection(picked)}`, answer, { showSelectionChips: true, realWorkspace: true });
+  // The Motion answer in front is where checks find the current result; the step bars sit behind it.
+  expect(document.querySelector('[data-workspace-primary]')?.getAttribute('data-dock-panel')).toBe('motion-breakdown');
+  expect(document.querySelector('[data-workspace-primary]')?.getAttribute('data-dock-visible')).toBe('true');
   await showCurrentStep();
   const current = screen.getByTestId('hw-current');
   expect(current.closest('[data-dock-panel="current"]')).not.toBeNull();
