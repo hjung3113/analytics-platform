@@ -1,11 +1,10 @@
 import { expect, expectTypeOf, it } from 'vitest';
 
 import * as menu from '../../../../../../platform/improvement-items/src/endpoints.js';
-import { builtInMenuContributions } from '../../../menu-contributions.js';
 import { defined } from '../../../test-support/defined.js';
 import { createMenuDispatchRegistry } from '../../menu-dispatch/registry.js';
-import type { improvementItemsContribution } from '../item-endpoints.js';
-import type { ClosedWire } from '../wire-shape.js';
+import type { ClosedWire } from '../../menu-dispatch/types.js';
+import { improvementItemsContribution } from '../item-endpoints.js';
 
 type Data<Spec extends { readonly _types?: { data: unknown } }> = NonNullable<Spec['_types']>['data'];
 type Params<Spec extends { readonly _types?: { params: unknown } }> = NonNullable<Spec['_types']>['params'];
@@ -87,9 +86,9 @@ it('the registered allow-lists have exactly the declared menu keys', () => {
   expectTypeOf<InputById<'improvement.itemLinkQuest'>>().toEqualTypeOf<keyof typeof menu.itemLinkQuest.inputKeys>();
 });
 
-const registry = createMenuDispatchRegistry(builtInMenuContributions({
-  logExplorer: { db: {}, checkService: {}, lifecycleEvidence: {} },
-} as never));
+const registry = createMenuDispatchRegistry([
+  improvementItemsContribution({ db: {} as never, checkService: {} as never, notify: {} as never }),
+]);
 
 const ITEM_ID = '33333333-3333-4333-8333-333333333333';
 const ORIGIN = { menuId: 'analysis', context: {} };
@@ -100,10 +99,8 @@ const itemReads = [
 ] as const;
 
 it('the registry has every item read and write represented in the menu drift check', () => {
-  const ids = (kind: 'endpoint' | 'action', all: readonly string[]) =>
-    all.filter(id => registry[kind](id)?.spec.menuId === menu.IMPROVEMENT_ITEMS_MENU_ID).sort();
-  expect(ids('endpoint', registry.endpointIds)).toEqual(itemReads.map(([spec]) => spec.id).sort());
-  expect(ids('action', registry.actionIds)).toEqual(menu.actionSpecs.map(spec => spec.id).sort());
+  expect([...registry.endpointIds].sort()).toEqual(itemReads.map(([spec]) => spec.id).sort());
+  expect([...registry.actionIds].sort()).toEqual(menu.actionSpecs.map(spec => spec.id).sort());
 });
 
 it.each(itemReads.map(([spec, input]) => ({ id: spec.id, spec, input })))(
@@ -113,6 +110,32 @@ it.each(itemReads.map(([spec, input]) => ({ id: spec.id, spec, input })))(
     expect(declaration.validate(input)).toEqual({ ok: true });
   },
 );
+
+type RequiredKeys<Input> = {
+  [Key in keyof Input]-?: Record<never, never> extends Pick<Input, Key> ? never : Key;
+}[keyof Input];
+
+const requiredListInput = {};
+const requiredHistoryInput = { itemId: ITEM_ID };
+expectTypeOf<keyof typeof requiredListInput>().toEqualTypeOf<RequiredKeys<Wire<ReadById<'improvement.items'>>>>();
+expectTypeOf<RequiredKeys<Wire<ReadById<'improvement.itemDetail'>>>>().toBeNever();
+expectTypeOf<keyof typeof requiredHistoryInput>().toEqualTypeOf<RequiredKeys<Wire<ReadById<'improvement.itemEvents'>>>>();
+
+it.each([
+  { id: menu.itemsEndpoint.id, input: requiredListInput },
+  { id: menu.detailEndpoint.id, input: { itemId: ITEM_ID } },
+  { id: menu.detailEndpoint.id, input: { itemNo: 'IM-12' } },
+  { id: menu.eventsEndpoint.id, input: requiredHistoryInput },
+])('the registered read $id accepts $input with defaults', ({ id, input }) => {
+  expect(defined(registry.endpoint(id), id).validate(input)).toEqual({ ok: true });
+});
+
+it.each([
+  { id: menu.detailEndpoint.id, message: 'give exactly one of itemId or itemNo' },
+  { id: menu.eventsEndpoint.id, message: 'itemId must be a uuid string' },
+])('the registered read $id refuses missing selectors', ({ id, message }) => {
+  expect(defined(registry.endpoint(id), id).validate({})).toEqual({ ok: false, message });
+});
 
 const itemWrites = [
   [menu.itemCreate, { problem: 'p', origin: ORIGIN }, { problem: 42, origin: ORIGIN }, 'problem'],

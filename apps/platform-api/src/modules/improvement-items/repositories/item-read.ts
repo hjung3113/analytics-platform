@@ -1,12 +1,7 @@
 // Read side of the improvement items (#1328 a): `improvement.*` tables only (plus the actor display name), every
 // statement scoped to the session's workspace. Nothing here writes.
 
-import type {
-  ImprovementEffectResult,
-  ImprovementItemEventType,
-  ImprovementItemStatus,
-  ImprovementTargetKind,
-} from '@ap/feature-shared/enums';
+import type { ImprovementItemStatus } from '@ap/feature-shared/enums';
 import { type GetColumnData, type SQL, and, asc, count, desc, eq, exists, ilike, inArray, isNotNull, isNull, notInArray, or } from 'drizzle-orm';
 import { type AnyPgColumn, alias } from 'drizzle-orm/pg-core';
 
@@ -15,47 +10,8 @@ import { improvementItemEvents, improvementItemTargets, improvementItems } from 
 import type { Tx } from '../../../db/tx.js';
 import { UUID_REGEX } from '../../../lib/http-headers.js';
 import type { FilterCondition } from '../../../lib/list-params/catalog-filters.js';
-import type { Page } from '../../../lib/list-params/types.js';
 import { escapeLikePattern } from '../../../lib/sql-like.js';
 import type { DetailKey, EventQuery, ItemListQuery } from '../domain/item-params.js';
-import type { ClosedWire } from '../wire-shape.js';
-
-export interface ItemTargetRow {
-  kind: ImprovementTargetKind;
-  externalKey: string;
-  displayName: string;
-}
-export interface ItemRow {
-  id: string;
-  itemNo: number;
-  problem: string;
-  action: string | null;
-  /** `YYYY-MM-DD`, a calendar day without a time zone. */
-  actionDate: string | null;
-  status: ImprovementItemStatus;
-  assignee: { id: string; displayName: string } | null;
-  quest: { id: string; titleSnapshot: string } | null;
-  origin: { menuId: string; context: Record<string, unknown> } | null;
-  effectResult: ImprovementEffectResult | null;
-  effectNote: string | null;
-  effectCompareLink: string | null;
-  dropReason: string | null;
-  targets: ItemTargetRow[];
-  version: string;
-  createdBy: string;
-  createdAt: string;
-  updatedBy: string;
-  updatedAt: string;
-}
-export interface ItemEventRow {
-  id: string;
-  seq: number;
-  eventType: ImprovementItemEventType;
-  actor: { id: string; displayName: string };
-  occurredAt: string;
-  changes: Record<string, unknown>;
-  reason: string | null;
-}
 
 const iso = (value: Date | string): string => (value instanceof Date ? value : new Date(value)).toISOString();
 
@@ -72,10 +28,14 @@ function itemSelect(tx: Tx) {
 }
 type Joined = Awaited<ReturnType<typeof itemSelect>>[number];
 
+function toTarget(row: typeof t.$inferSelect) {
+  return { kind: row.kind, externalKey: row.externalKey, displayName: row.displayNameSnapshot };
+}
+
 // The origin CHECKs pair the menu ID with a non-null JSON object.
-function toRow(row: Joined, targets: ItemTargetRow[]): ItemRow {
+function toRow(row: Joined, targets: ReturnType<typeof toTarget>[]) {
   const x = row.item;
-  const data = {
+  return {
     id: x.id,
     itemNo: x.itemNo,
     problem: x.problem,
@@ -96,11 +56,12 @@ function toRow(row: Joined, targets: ItemTargetRow[]): ItemRow {
     updatedBy: x.updatedBy,
     updatedAt: iso(x.updatedAt),
   };
-  return data satisfies ClosedWire<ItemRow, typeof data>;
 }
 
-async function targetsOf(tx: Tx, workspaceId: string, itemIds: string[]): Promise<Map<string, ItemTargetRow[]>> {
-  const byItem = new Map<string, ItemTargetRow[]>();
+export type ItemRow = ReturnType<typeof toRow>;
+
+async function targetsOf(tx: Tx, workspaceId: string, itemIds: string[]) {
+  const byItem = new Map<string, ReturnType<typeof toTarget>[]>();
   if (itemIds.length === 0) return byItem;
   const rows = await tx
     .select()
@@ -109,8 +70,7 @@ async function targetsOf(tx: Tx, workspaceId: string, itemIds: string[]): Promis
     .orderBy(asc(t.kind), asc(t.externalKey));
   for (const r of rows) {
     const list = byItem.get(r.itemId) ?? [];
-    const target = { kind: r.kind, externalKey: r.externalKey, displayName: r.displayNameSnapshot };
-    list.push(target satisfies ClosedWire<ItemTargetRow, typeof target>);
+    list.push(toTarget(r));
     byItem.set(r.itemId, list);
   }
   return byItem;
@@ -140,7 +100,7 @@ function textFilter(q: string | null): SQL | undefined {
   return or(ilike(i.problem, pattern), ilike(i.action, pattern));
 }
 
-export async function listItems(tx: Tx, q: ItemListQuery): Promise<Page<ItemRow>> {
+export async function listItems(tx: Tx, q: ItemListQuery) {
   const c = q.conditions;
   const where = and(
     eq(i.workspaceId, q.workspaceId),
@@ -184,7 +144,7 @@ export async function listItems(tx: Tx, q: ItemListQuery): Promise<Page<ItemRow>
 }
 
 /** One item with its targets; null when it does not exist in the workspace. */
-export async function getItemDetail(tx: Tx, workspaceId: string, key: DetailKey): Promise<ItemRow | null> {
+export async function getItemDetail(tx: Tx, workspaceId: string, key: DetailKey) {
   const [found] = await itemSelect(tx)
     .where(and(eq(i.workspaceId, workspaceId), 'itemId' in key ? eq(i.id, key.itemId) : eq(i.itemNo, key.itemNo)))
     .limit(1);
@@ -210,7 +170,7 @@ export async function getItemReference(
 }
 
 /** The history of one item, `occurred_at` then `seq` in the asked direction. */
-export async function listItemEvents(tx: Tx, workspaceId: string, q: EventQuery): Promise<Page<ItemEventRow>> {
+export async function listItemEvents(tx: Tx, workspaceId: string, q: EventQuery) {
   const e = improvementItemEvents;
   const actor = alias(actors, 'event_actor');
   const where = and(eq(e.workspaceId, workspaceId), eq(e.itemId, q.itemId));
@@ -227,7 +187,7 @@ export async function listItemEvents(tx: Tx, workspaceId: string, q: EventQuery)
   return {
     total: Number(totalRow?.n ?? 0),
     rows: rows.map(({ event, actorName }) => {
-      const data = {
+      return {
         id: event.id,
         seq: Number(event.seq),
         eventType: event.eventType,
@@ -237,7 +197,6 @@ export async function listItemEvents(tx: Tx, workspaceId: string, q: EventQuery)
         changes: event.changes as Record<string, unknown>,
         reason: event.reason,
       };
-      return data satisfies ClosedWire<ItemEventRow, typeof data>;
     }),
   };
 }

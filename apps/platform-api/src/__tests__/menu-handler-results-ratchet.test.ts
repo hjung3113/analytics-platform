@@ -1,14 +1,17 @@
 import { expect, it, vi } from 'vitest';
 
 import { builtInMenuContributions } from '../menu-contributions.js';
-import { logKnowledgeContribution } from '../modules/log-knowledge/index.js';
-import { logLifecycleContribution } from '../modules/log-lifecycle/index.js';
-import { createMenuDispatchRegistry } from '../modules/menu-dispatch/registry.js';
 import { hasTypedHandler } from '../modules/menu-dispatch/types.js';
-import { defined } from '../test-support/defined.js';
 
-vi.mock('../modules/log-knowledge/index.js', { spy: true });
-vi.mock('../modules/log-lifecycle/index.js', { spy: true });
+// These modules are held by their owning lanes. Surveys currently has no built-in contribution.
+vi.mock(import('../modules/log-knowledge/index.js'), async importOriginal => ({
+  ...await importOriginal(),
+  logKnowledgeContribution: () => ({}),
+}));
+vi.mock(import('../modules/log-lifecycle/index.js'), async importOriginal => ({
+  ...await importOriginal(),
+  logLifecycleContribution: () => ({}),
+}));
 
 // Remove an ID when its handler is typed or retired.
 const legacy = {
@@ -100,18 +103,8 @@ it('every built-in endpoint and action has a typed handler or a current exceptio
   const contributions = builtInMenuContributions({
     logExplorer: { db: {}, checkService: {}, lifecycleEvidence: {} },
   } as never);
-  const registry = createMenuDispatchRegistry(contributions);
-  // These modules are held by their owning lanes. Surveys currently has no built-in contribution.
-  const held = new Set([
-    ...vi.mocked(logKnowledgeContribution).mock.results.map(result => result.value),
-    ...vi.mocked(logLifecycleContribution).mock.results.map(result => result.value),
-  ]);
-  const heldEndpoints = new Set(contributions.filter(c => held.has(c)).flatMap(c => c.endpoints ?? []));
-  const heldActions = new Set(contributions.filter(c => held.has(c)).flatMap(c => c.actions ?? []));
-  const untypedEndpoints = registry.endpointIds.map(id => defined(registry.endpoint(id), id))
-    .filter(declaration => !heldEndpoints.has(declaration) && !hasTypedHandler(declaration));
-  const untypedActions = registry.actionIds.map(id => defined(registry.action(id), id))
-    .filter(declaration => !heldActions.has(declaration) && !hasTypedHandler(declaration));
+  const untypedEndpoints = contributions.flatMap(c => c.endpoints ?? []).filter(d => !hasTypedHandler(d));
+  const untypedActions = contributions.flatMap(c => c.actions ?? []).filter(d => !hasTypedHandler(d));
   expect({
     endpoint: untypedEndpoints.map(declaration => declaration.spec.id).sort(),
     action: untypedActions.map(declaration => declaration.spec.id).sort(),

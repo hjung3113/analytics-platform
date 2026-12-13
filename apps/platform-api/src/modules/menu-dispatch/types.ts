@@ -19,6 +19,7 @@ export type {
   UntypedEndpointResult as EndpointResult,
 } from './handler-results.js';
 export type { EndpointOutcome, UntypedActionHandlerResult, UntypedEndpointResult } from './handler-results.js';
+export type { ClosedWire, WithWireInput } from './wire-shape.js';
 
 /** `ContextKey` of the contract: the capability names a manifest/endpoint declares. */
 export const CONTEXT_KEYS = [
