@@ -108,7 +108,7 @@ it('places the single close button inside the search field after the input witho
   expect(closeButton.parentElement).toBe(search.parentElement);
   expect(search.compareDocumentPosition(closeButton) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(search).toHaveClass('pr-10');
-  expect(closeButton).toHaveClass('right-2.5', 'top-1/2', '-translate-y-1/2', 'size-7', 'rounded-inset-md', 'focus-visible:ring-2', 'focus-visible:ring-inset', 'focus-visible:ring-focus-ring');
+  expect(closeButton).toHaveClass('right-2', 'top-1/2', '-translate-y-1/2', 'size-7', 'rounded-inset-md', 'focus-visible:ring-2', 'focus-visible:ring-inset', 'focus-visible:ring-focus-ring');
   expect(closeButton).not.toHaveClass('focus:ring-offset-2');
 });
 

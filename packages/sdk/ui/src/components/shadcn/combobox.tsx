@@ -300,9 +300,8 @@ export function Combobox({
             tabIndex={-1}
             className={cn(
               'relative flex cursor-pointer select-none items-center rounded-md px-2 py-1.5 text-sm text-text-primary outline-hidden',
-              'hover:bg-surface-row-hover focus:bg-surface-row-hover',
               option.value === value && 'font-medium',
-              activeIndex === idx && 'bg-surface-row-hover ring-2 ring-inset ring-focus-ring',
+              activeIndex === idx && 'popup-search-option-active forced-active-outline',
               option.disabled && 'cursor-not-allowed opacity-50',
             )}
             onMouseEnter={() => {

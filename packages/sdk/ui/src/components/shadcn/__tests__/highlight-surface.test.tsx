@@ -44,7 +44,10 @@ describe('highlighted rows are visible on the popover surface (#3142)', () => {
     for (const option of within(listbox).getAllByRole('option')) {
       expect(highlightClasses(option).filter(name => SAME_AS_POPOVER.test(name))).toEqual([]);
     }
-    const active = within(listbox).getAllByRole('option').find(option => option.className.includes('ring-2'));
-    expect(active?.className).toContain('bg-surface-row-hover');
+    const active = within(listbox).getAllByRole('option').find(option => option.className.includes('popup-search-option-active'));
+    expect(active).toBeDefined();
+    expect(active?.className).toContain('forced-active-outline');
+    expect(active?.className).not.toContain('ring-2');
+    expect(active?.className).not.toContain('ring-focus-ring');
   });
 });

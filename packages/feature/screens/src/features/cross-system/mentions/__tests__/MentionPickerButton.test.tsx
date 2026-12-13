@@ -89,6 +89,7 @@ describe('<MentionPickerButton>', () => {
     expect(search).toHaveClass('popup-search-field', 'rounded-md');
     expect(search.parentElement).toHaveClass('popup-search-inset', 'overflow-hidden');
     expect(screen.getByRole('listbox', { name: '멤버' })).toHaveClass('popup-search-inset', 'overflow-y-auto');
-    expect(screen.getAllByRole('option')[0]).toHaveClass('rounded-md', 'px-2', 'py-1.5', 'hover:bg-surface-row-hover', 'focus:bg-surface-row-hover');
+    expect(screen.getAllByRole('option')[0]).toHaveClass('rounded-md', 'px-2', 'py-1.5', 'popup-search-option');
+    expect(screen.getAllByRole('option')[0]).not.toHaveClass('ring-2', 'ring-focus-ring');
   });
 });

@@ -131,10 +131,10 @@
   border-radius: calc(var(--radius-md) - 2px);
 }
 
-/* Reserve equal space for a classic scrollbar in the header and results. */
+/* Reserve equal thin scrollbar gutters on both edges so search and rows stay aligned with or without a scrollbar. */
 @utility popup-search-inset {
-  @apply scrollbar-panel px-1.5;
-  scrollbar-gutter: stable;
+  @apply scrollbar-panel px-1;
+  scrollbar-gutter: stable both-edges;
 }
 
 /* Keep both focus indicators inside the field so the popup cannot clip them. */
@@ -148,6 +148,18 @@
       outline: 2px solid Highlight;
       outline-offset: -2px;
     }
+  }
+}
+
+/* Highlight a moved-over popup option with the same soft primary accent across both style entries. */
+@utility popup-search-option-active {
+  background-color: rgb(var(--accent-primary-soft));
+}
+
+@utility popup-search-option {
+  &:hover,
+  &:focus {
+    background-color: rgb(var(--accent-primary-soft));
   }
 }
 

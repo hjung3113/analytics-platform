@@ -38,6 +38,20 @@ describe('MultiCombobox', () => {
     expect(screen.getAllByRole('option')[0]).toHaveClass('rounded-md');
   });
 
+  it('highlights the active option by background and forced-colors outline only while keeping the selected check', () => {
+    render(<Harness values={['c']} onValuesChange={vi.fn()} />);
+    const search = open();
+
+    fireEvent.keyDown(search, { key: 'ArrowDown' });
+
+    const options = screen.getAllByRole('option');
+    expect(search).toHaveFocus();
+    expect(options[0]).toHaveClass('popup-search-option-active', 'forced-active-outline');
+    expect(options[0]).not.toHaveClass('ring-2', 'ring-focus-ring');
+    expect(options[2]).toHaveAttribute('aria-selected', 'true');
+    expect(options[2]!.querySelector('svg')).toHaveClass('opacity-100');
+  });
+
   it('keeps in-field clearing opt-in and returns focus to the trigger (#1995)', () => {
     const onClear = vi.fn();
     const props = { ...text, options, values: ['a'], onValuesChange: vi.fn() };
