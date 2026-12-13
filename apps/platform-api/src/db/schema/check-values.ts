@@ -5,8 +5,8 @@ export function checkValue(value: string): string {
   return `'${value.replaceAll("'", "''")}'`;
 }
 
-export function checkValues(values: readonly string[]) {
-  return sql.raw(`(${values.map(checkValue).join(',')})`);
+export function checkValues(values: readonly string[], separator: ',' | ', ' = ',') {
+  return sql.raw(`(${values.map(checkValue).join(separator)})`);
 }
 
 /** Inline a literal checked against the column's state union, preserving SQL predicates. */

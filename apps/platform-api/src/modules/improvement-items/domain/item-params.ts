@@ -1,10 +1,12 @@
 // Param judgments of the improvement item reads. Every refusal is a message for the engine's params judgment
 // (`error` outcome), never an empty page.
 
+import { IMPROVEMENT_TARGET_KINDS, type ImprovementTargetKind } from '@ap/feature-shared/enums';
 import { unsafeText } from '../../../lib/text-safety.js';
+import type { FilterCondition } from '../../../lib/list-params/catalog-filters.js';
 import { PAGE_SIZE_MAX, parseListParams } from '../../../lib/list-params/list-params.js';
 import type { ListQuery } from '../../../lib/list-params/types.js';
-import { ITEM_FILTER_SPECS, TARGET_KINDS, TEXT_FIELD_MAX } from './item-filters.js';
+import { ITEM_FILTER_SPECS, TEXT_FIELD_MAX } from './item-filters.js';
 
 export const ITEM_SORT_IDS = ['itemNo', 'createdAt', 'updatedAt', 'status'] as const;
 export const ITEM_DEFAULT_SORT = { id: 'createdAt', desc: true } as const;
@@ -19,7 +21,10 @@ type Fail = { ok: false; message: string };
 const fail = (message: string): Fail => ({ ok: false, message });
 
 export interface ItemListQuery extends ListQuery {
-  target: { kind: string; externalKey: string } | null;
+  conditions: ListQuery['conditions'] & {
+    status?: Omit<FilterCondition, 'values'> & { values: (typeof ITEM_FILTER_SPECS)['status']['allowed'][number][] };
+  };
+  target: { kind: ImprovementTargetKind; externalKey: string } | null;
 }
 export type ItemListParse = { ok: true; value: ItemListQuery } | Fail;
 
@@ -27,11 +32,14 @@ export type ItemListParse = { ok: true; value: ItemListQuery } | Fail;
 export function parseItemListParams(params: Record<string, unknown>): ItemListParse {
   const parsed = parseListParams(params, ITEM_SORT_IDS, ITEM_FILTER_SPECS, ITEM_DEFAULT_SORT);
   if (!parsed.ok) return parsed;
+  // ITEM_FILTER_SPECS validates every status value against IMPROVEMENT_ITEM_STATUSES.
+  const conditions = parsed.value.conditions as ItemListQuery['conditions'];
   const { targetKind, targetKey } = params;
-  if (targetKind === undefined && targetKey === undefined) return { ok: true, value: { ...parsed.value, target: null } };
+  if (targetKind === undefined && targetKey === undefined) return { ok: true, value: { ...parsed.value, conditions, target: null } };
   if (targetKind === undefined || targetKey === undefined) return fail('targetKind and targetKey come together');
-  if (typeof targetKind !== 'string' || !(TARGET_KINDS as readonly string[]).includes(targetKind)) {
-    return fail(`targetKind must be one of ${TARGET_KINDS.join(', ')}`);
+  const kind = IMPROVEMENT_TARGET_KINDS.find((value) => value === targetKind);
+  if (kind === undefined) {
+    return fail(`targetKind must be one of ${IMPROVEMENT_TARGET_KINDS.join(', ')}`);
   }
   if (
     typeof targetKey !== 'string' ||
@@ -41,7 +49,7 @@ export function parseItemListParams(params: Record<string, unknown>): ItemListPa
   ) {
     return fail(`targetKey must be non-blank text of at most ${TEXT_FIELD_MAX} characters`);
   }
-  return { ok: true, value: { ...parsed.value, target: { kind: targetKind, externalKey: targetKey } } };
+  return { ok: true, value: { ...parsed.value, conditions, target: { kind, externalKey: targetKey } } };
 }
 
 export type DetailKey = { itemId: string } | { itemNo: number };

@@ -4,6 +4,7 @@
 // Registered into AUDIT_EVENT_DETAIL_SCHEMAS by audit-events.ts.
 
 import { z } from 'zod';
+import { IMPROVEMENT_ITEM_STATUSES } from '../enums/improvement-items.js';
 
 export const IMPROVEMENT_AUDIT_EVENT_TYPES = [
   'improvement.item.created',
@@ -17,7 +18,7 @@ export const IMPROVEMENT_AUDIT_EVENT_TYPES = [
 /** Subject id of these events is the item id. */
 export const IMPROVEMENT_SUBJECT_TYPES = ['improvement_item'] as const;
 
-const STATUS = z.enum(['open', 'in_progress', 'done', 'verified', 'dropped']);
+const STATUS = z.enum(IMPROVEMENT_ITEM_STATUSES);
 const base = { itemNo: z.number().int().min(1) };
 
 export const improvementItemCreatedDetailSchema = z

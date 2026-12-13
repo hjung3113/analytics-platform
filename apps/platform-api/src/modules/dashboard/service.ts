@@ -35,7 +35,9 @@ import {
   type DashboardSummary,
   RECOVERY_CATEGORIES,
   type RecoveryCategory,
+  type RecoveryIdentityState,
   type RecoveryItem,
+  type RecoveryPresentationState,
   type RecoveryListQuery,
   recoveryDetailSchema,
   recoveryListSchema,
@@ -47,6 +49,7 @@ import {
   type RecoveryPresentationPatch,
   recoveryHistorySchema,
 } from '@ap/feature-shared';
+import { stateLiteral } from '../../db/schema/check-values.js';
 import type { Db } from '../../db/client.js';
 import { actorFindingReadScope } from '../findings/authorization.js';
 import { allManagedSystemIds } from '../managed-systems/read-projections.js';
@@ -728,7 +731,7 @@ type SourceRow = {
   repair_id: string | null;
   repair_system_id: string | null;
   occurrence?: number | null;
-  presentation_state?: 'visible' | 'snoozed' | 'muted';
+  presentation_state?: RecoveryPresentationState;
   snoozed_until?: string | null;
   resolution?: RecoveryItem['resolution'];
 };
@@ -1007,19 +1010,19 @@ function createRecoveryReader(deps: {
       : sql`true`;
     const result = await deps.db.execute<{ total: number; visible_total: number; hidden_total: number; items: SourceRow[] }>(sql`
       WITH sources AS (${projection.query}), matched AS MATERIALIZED (
-        SELECT source.*, CASE WHEN i.state='active' THEN i.occurrence END AS occurrence, ${presentationColumns()} FROM sources source
+        SELECT source.*, CASE WHEN i.state=${stateLiteral<RecoveryIdentityState>('active')} THEN i.occurrence END AS occurrence, ${presentationColumns()} FROM sources source
         LEFT JOIN dashboard.recovery_identities i ON i.workspace_id=${actor.workspace_id}::uuid
           AND i.category=source.category AND i.source_id=source.source_id
         LEFT JOIN dashboard.recovery_presentations p ON p.workspace_id=i.workspace_id
-          AND p.recovery_item_id=i.recovery_item_id AND p.occurrence=i.occurrence AND i.state='active' AND p.actor_id=${actor.actor_id}::uuid
+          AND p.recovery_item_id=i.recovery_item_id AND p.occurrence=i.occurrence AND i.state=${stateLiteral<RecoveryIdentityState>('active')} AND p.actor_id=${actor.actor_id}::uuid
         WHERE active AND NOT withdrawn
           AND ${query.view === 'actionable' ? sql`repair_id IS NOT NULL` : sql`true`}
       ), selected AS MATERIALIZED (SELECT * FROM matched WHERE
-          ${query.presentation === 'hidden' ? sql`presentation_state <> 'visible'` : sql`presentation_state = 'visible'`}),
+          ${query.presentation === 'hidden' ? sql`presentation_state <> ${stateLiteral<RecoveryPresentationState>('visible')}` : sql`presentation_state = ${stateLiteral<RecoveryPresentationState>('visible')}`}),
         page AS (SELECT * FROM selected WHERE ${after} ORDER BY priority, category, source_id LIMIT ${query.limit + 1})
       SELECT (SELECT count(*)::int FROM selected) AS total,
-        (SELECT count(*)::int FROM matched WHERE presentation_state='visible') AS visible_total,
-        (SELECT count(*)::int FROM matched WHERE presentation_state<>'visible') AS hidden_total,
+        (SELECT count(*)::int FROM matched WHERE presentation_state=${stateLiteral<RecoveryPresentationState>('visible')}) AS visible_total,
+        (SELECT count(*)::int FROM matched WHERE presentation_state<>${stateLiteral<RecoveryPresentationState>('visible')}) AS hidden_total,
         COALESCE((SELECT jsonb_agg(page ORDER BY priority, category, source_id) FROM page), '[]'::jsonb) AS items`);
     const data = result.rows[0];
     const rows = (data?.items ?? []).slice(0, query.limit);
@@ -1061,16 +1064,16 @@ function createRecoveryReader(deps: {
     return recoveryDetailSchema.parse({ ...item, computed_at: new Date().toISOString() });
   }
   function presentationColumns() {
-    return sql`CASE WHEN p.state='muted' THEN 'muted'
-          WHEN p.state='snoozed' AND p.snoozed_until > now() THEN 'snoozed' ELSE 'visible' END AS presentation_state,
-          CASE WHEN p.state='snoozed' AND p.snoozed_until > now() THEN to_char(p.snoozed_until AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') END AS snoozed_until`;
+    return sql`CASE WHEN p.state=${stateLiteral<RecoveryPresentationState>('muted')} THEN ${stateLiteral<RecoveryPresentationState>('muted')}
+          WHEN p.state=${stateLiteral<RecoveryPresentationState>('snoozed')} AND p.snoozed_until > now() THEN ${stateLiteral<RecoveryPresentationState>('snoozed')} ELSE ${stateLiteral<RecoveryPresentationState>('visible')} END AS presentation_state,
+          CASE WHEN p.state=${stateLiteral<RecoveryPresentationState>('snoozed')} AND p.snoozed_until > now() THEN to_char(p.snoozed_until AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') END AS snoozed_until`;
   }
   async function enrich(actor: DashboardActor, row: SourceRow, db = deps.db): Promise<SourceRow> {
     const token = identity(row.category, row.source_id);
     const stored = (
       await db.execute<
         Pick<SourceRow, 'occurrence' | 'presentation_state' | 'snoozed_until' | 'resolution'> & {
-          state: string;
+          state: RecoveryIdentityState;
         }
       >(sql`
           SELECT i.occurrence, i.state, ${presentationColumns()},
@@ -1084,11 +1087,11 @@ function createRecoveryReader(deps: {
             AND h.occurrence=i.occurrence
           WHERE i.workspace_id=${actor.workspace_id}::uuid AND i.recovery_item_id=${token}`)
     ).rows[0];
-    const current = row.withdrawn ? 'withdrawn' : row.active ? 'active' : 'resolved';
+    const current: RecoveryIdentityState = row.withdrawn ? 'withdrawn' : row.active ? 'active' : 'resolved';
     return {
       ...row,
       ...stored,
-      ...(stored && (stored as { state?: string }).state !== current
+      ...(stored && stored.state !== current
         ? {
             occurrence: null,
             presentation_state: 'visible' as const,
@@ -1119,19 +1122,19 @@ function createRecoveryReader(deps: {
       if (input.action !== 'restore')
         await tx.execute(sql`INSERT INTO dashboard.recovery_identities
           (workspace_id,recovery_item_id,category,source_id,managed_system_id,occurrence,state)
-          VALUES (${actor.workspace_id}::uuid,${token},${category},${sourceId}::uuid,${row.system_id}::uuid,1,'active')
+          VALUES (${actor.workspace_id}::uuid,${token},${category},${sourceId}::uuid,${row.system_id}::uuid,1,${stateLiteral<RecoveryIdentityState>('active')})
           ON CONFLICT (workspace_id,recovery_item_id) DO NOTHING`);
       const stored = (
-        await tx.execute<{ occurrence: number; state: string }>(sql`SELECT occurrence,state
+        await tx.execute<{ occurrence: number; state: RecoveryIdentityState }>(sql`SELECT occurrence,state
           FROM dashboard.recovery_identities WHERE workspace_id=${actor.workspace_id}::uuid AND recovery_item_id=${token} FOR UPDATE`)
       ).rows[0];
       if (!stored) return; // Absent-row restore is an authorized no-op.
       if (input.action !== 'restore' && stored.state !== 'active') {
-        await tx.execute(sql`UPDATE dashboard.recovery_identities SET state='active',occurrence=occurrence+1,observed_at=clock_timestamp()
+        await tx.execute(sql`UPDATE dashboard.recovery_identities SET state=${stateLiteral<RecoveryIdentityState>('active')},occurrence=occurrence+1,observed_at=clock_timestamp()
             WHERE workspace_id=${actor.workspace_id}::uuid AND recovery_item_id=${token}`);
         stored.occurrence++;
       }
-      const state =
+      const state: RecoveryPresentationState =
         input.action === 'mute' ? 'muted' : input.action === 'snooze' ? 'snoozed' : 'visible';
       const until =
         input.action === 'snooze'
@@ -1139,7 +1142,7 @@ function createRecoveryReader(deps: {
           : sql`NULL::timestamptz`;
       await tx.execute(sql`INSERT INTO dashboard.recovery_presentations
           (workspace_id,recovery_item_id,actor_id,occurrence,state,snoozed_until)
-          VALUES (${actor.workspace_id}::uuid,${token},${actor.actor_id}::uuid,${stored.occurrence},${state},${until})
+          VALUES (${actor.workspace_id}::uuid,${token},${actor.actor_id}::uuid,${stored.occurrence},${state satisfies RecoveryPresentationState},${until})
           ON CONFLICT (workspace_id,recovery_item_id,actor_id,occurrence)
           DO UPDATE SET state=EXCLUDED.state,snoozed_until=EXCLUDED.snoozed_until`);
     });
@@ -1198,7 +1201,7 @@ function createRecoveryReader(deps: {
           ON i.workspace_id=h.workspace_id AND i.recovery_item_id=h.recovery_item_id
         JOIN sources source ON source.category=i.category AND source.source_id=i.source_id
         LEFT JOIN dashboard.recovery_presentations p ON p.workspace_id=i.workspace_id AND p.recovery_item_id=i.recovery_item_id
-          AND p.occurrence=i.occurrence AND i.state='active' AND p.actor_id=${actor.actor_id}::uuid
+          AND p.occurrence=i.occurrence AND i.state=${stateLiteral<RecoveryIdentityState>('active')} AND p.actor_id=${actor.actor_id}::uuid
         WHERE h.workspace_id=${actor.workspace_id}::uuid AND h.resolved_at >= ${cutoff} AND source.title IS NOT NULL
       ), page AS (SELECT * FROM matched WHERE ${cursor ? sql`(resolved_at,id)<(${cursor.at}::timestamptz,${cursor.id}::uuid)` : sql`true`}
         ORDER BY resolved_at DESC,id DESC LIMIT ${query.limit + 1})

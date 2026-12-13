@@ -1,4 +1,5 @@
-import { sql } from 'drizzle-orm';
+import type { RecoveryCategory } from '@ap/feature-shared';
+import { type SQL, sql } from 'drizzle-orm';
 import { readRecoveryDependencies } from '../entity-links/commands.js';
 import { findingRecoveryProjection } from '../findings/recovery-read.js';
 import { permissionRecoveryTruth } from '../permissions/recovery-read.js';
@@ -40,7 +41,7 @@ export const ownerRecoveryTruthReaders: RecoveryTruthReaders = {
             (category) =>
               sql`SELECT ${category}::text AS category,source_id,system_id,active,withdrawn FROM (${vocRecoveryProjection(workspaceId, all, category, all, s.id)}) source`,
           );
-        const category =
+        const category: RecoveryCategory =
           s.type === 'finding'
             ? 'actionable-finding-no-execution'
             : s.type === 'task'
@@ -80,7 +81,7 @@ export async function readRecoveryDiscoveryPage(
   after?: { category: string; sourceId: string },
   limit = 100,
 ) {
-  const projections = [
+  const projections: ReadonlyArray<readonly [RecoveryCategory, SQL]> = [
     ['unassigned-voc', vocRecoveryProjection(workspaceId, all, 'unassigned-voc', all)],
     [
       'high-severity-unlinked',
@@ -100,7 +101,7 @@ export async function readRecoveryDiscoveryPage(
     ],
     ['bad-outcome-no-followup', surveyRecoveryTruth(workspaceId)],
     ['permission-requests-pending', permissionRecoveryTruth(workspaceId)],
-  ] as const;
+  ];
   const union = sql.join(
     projections.map(
       ([category, query]) =>
@@ -110,7 +111,7 @@ export async function readRecoveryDiscoveryPage(
   );
   const rows = (
     await tx.execute<{
-      category: import('@ap/feature-shared').RecoveryCategory;
+      category: RecoveryCategory;
       source_id: string;
     }>(sql`
     SELECT * FROM (${union}) sources WHERE ${after ? sql`(category,source_id)>(${after.category}::text,${after.sourceId}::uuid)` : sql`true`}

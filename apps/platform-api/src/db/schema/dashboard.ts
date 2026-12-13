@@ -1,3 +1,11 @@
+import {
+  RECOVERY_EVIDENCE_TYPES,
+  RECOVERY_IDENTITY_STATES,
+  RECOVERY_OUTCOMES,
+  RECOVERY_PRESENTATION_STATES,
+  type RecoveryEvidence,
+  type RecoveryPresentationState,
+} from '@ap/feature-shared/enums';
 import { sql } from 'drizzle-orm';
 import {
   check,
@@ -10,6 +18,7 @@ import {
   uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core';
+import { checkValues, stateLiteral } from './check-values.js';
 import { workspaces } from './core.js';
 
 export const dashboardSchema = pgSchema('dashboard');
@@ -25,7 +34,7 @@ export const recoveryIdentities = dashboardSchema.table(
     sourceId: uuid('source_id').notNull(),
     managedSystemId: uuid('managed_system_id'),
     occurrence: integer('occurrence').notNull(),
-    state: text('state').notNull(),
+    state: text('state', { enum: RECOVERY_IDENTITY_STATES }).notNull(),
     observedAt: timestamp('observed_at', { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => ({
@@ -40,7 +49,7 @@ export const recoveryIdentities = dashboardSchema.table(
     occurrenceCheck: check('recovery_identity_occurrence_check', sql`${t.occurrence} > 0`),
     stateCheck: check(
       'recovery_identity_state_check',
-      sql`${t.state} IN ('active', 'resolved', 'withdrawn')`,
+      sql`${t.state} IN ${checkValues(RECOVERY_IDENTITY_STATES, ', ')}`,
     ),
   }),
 );
@@ -54,8 +63,8 @@ export const recoveryHistory = dashboardSchema.table(
     recoveryItemId: text('recovery_item_id').notNull(),
     occurrence: integer('occurrence').notNull(),
     resolvedAt: timestamp('resolved_at', { withTimezone: true }).notNull(),
-    outcome: text('outcome').notNull(),
-    evidence: text('evidence').notNull(),
+    outcome: text('outcome', { enum: RECOVERY_OUTCOMES }).notNull(),
+    evidence: text('evidence', { enum: RECOVERY_EVIDENCE_TYPES }).notNull(),
     action: text('action'),
     actorId: uuid('actor_id'),
   },
@@ -68,11 +77,11 @@ export const recoveryHistory = dashboardSchema.table(
     windowIdx: index('recovery_history_window_idx').on(t.workspaceId, t.resolvedAt, t.id),
     outcomeCheck: check(
       'recovery_history_outcome_check',
-      sql`${t.outcome} IN ('resolved', 'withdrawn')`,
+      sql`${t.outcome} IN ${checkValues(RECOVERY_OUTCOMES, ', ')}`,
     ),
     evidenceCheck: check(
       'recovery_history_evidence_check',
-      sql`${t.evidence} IN ('command', 'observation') AND (${t.evidence} = 'command' OR (${t.actorId} IS NULL AND ${t.action} IS NULL))`,
+      sql`${t.evidence} IN ${checkValues(RECOVERY_EVIDENCE_TYPES, ', ')} AND (${t.evidence} = ${stateLiteral<RecoveryEvidence>('command')} OR (${t.actorId} IS NULL AND ${t.action} IS NULL))`,
     ),
   }),
 );
@@ -85,7 +94,7 @@ export const recoveryPresentations = dashboardSchema.table(
     recoveryItemId: text('recovery_item_id').notNull(),
     actorId: uuid('actor_id').notNull(),
     occurrence: integer('occurrence').notNull(),
-    state: text('state').notNull(),
+    state: text('state', { enum: RECOVERY_PRESENTATION_STATES }).notNull(),
     snoozedUntil: timestamp('snoozed_until', { withTimezone: true }),
   },
   (t) => ({
@@ -97,7 +106,7 @@ export const recoveryPresentations = dashboardSchema.table(
     ),
     stateCheck: check(
       'recovery_presentation_state_check',
-      sql`(${t.state} IN ('visible', 'muted') AND ${t.snoozedUntil} IS NULL) OR (${t.state} = 'snoozed' AND ${t.snoozedUntil} IS NOT NULL)`,
+      sql`(${t.state} IN ${checkValues(RECOVERY_PRESENTATION_STATES.filter((state) => state !== 'snoozed'), ', ')} AND ${t.snoozedUntil} IS NULL) OR (${t.state} = ${stateLiteral<RecoveryPresentationState>('snoozed')} AND ${t.snoozedUntil} IS NOT NULL)`,
     ),
   }),
 );
