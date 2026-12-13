@@ -314,13 +314,13 @@ function WorkspaceBody({ data, projectQuery, visible, files, recoverLogsAddress,
           <StatusBadge tone="neutral">{stage ? tx(stage) : project.stage}</StatusBadge>
           <span className="text-xs text-text-secondary"><span>{project.model?.vendorName || tx(sharedText.unknownName)}</span> · <span>{project.owner.displayName || tx(sharedText.unknownName)}</span></span>
         </div>}
-        {workspace && <div className="flex flex-wrap items-center gap-2">
+        {workspace && <div className="flex items-center gap-2">
           <Button type="button" variant="ghost" size="toolbar" aria-expanded={materialsOpen} aria-controls={materialsId}
             onClick={() => setMaterialsDisclosure({ fromAddress: fromMaterialsAddress, open: !materialsOpen })}>
             {tx(workspaceText.materialsCount(formatCount(workspace.materials.rows.length)))}
           </Button>
           {(selected || uploadTarget || recoveringLogs) && <Select value={showUpload ? 'upload' : selected?.id ?? ''} onValueChange={chooseRound}>
-            <SelectTrigger aria-label={tx(projectText.tabRounds)} density="compact"><SelectValue placeholder={tx(workspaceText.noRound)} /></SelectTrigger>
+            <SelectTrigger aria-label={tx(projectText.tabRounds)} density="compact" className="w-fit"><SelectValue placeholder={tx(workspaceText.noRound)} /></SelectTrigger>
             <SelectContent>
               {workspace.rounds.map(item => <SelectItem key={item.id} value={item.id}>
                 {tx(item.status === 'open' ? workspaceText.roundOpen(item.seq) : workspaceText.roundClosed(item.seq))}
