@@ -1,3 +1,4 @@
+import type { EnumOp } from '@ap/contracts';
 import { expect, expectTypeOf, it } from 'vitest';
 
 import * as menu from '../../../../../../platform/improvement-items/src/endpoints.js';
@@ -55,7 +56,7 @@ it('the registered input contracts admit the menu wire value types', () => {
   type ListWire = Wire<ReadById<'improvement.items'>>;
   type CatalogFilter = NonNullable<ListWire['filters']>[number];
   // The SDK table type also represents operators for column kinds this menu does not use.
-  type MenuCatalogFilter = Extract<NonNullable<List['filters']>[number], { op: CatalogFilter['op'] }>;
+  type MenuCatalogFilter = Extract<NonNullable<List['filters']>[number], { op: EnumOp }>;
   type Create = Input<typeof menu.itemCreate>;
   type Update = Input<typeof menu.itemUpdate>;
   type Status = Input<typeof menu.itemSetStatus>;

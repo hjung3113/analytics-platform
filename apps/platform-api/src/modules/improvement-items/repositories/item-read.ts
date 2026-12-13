@@ -32,8 +32,24 @@ function toTarget(row: typeof t.$inferSelect) {
   return { kind: row.kind, externalKey: row.externalKey, displayName: row.displayNameSnapshot };
 }
 
+/** Group rows while inferring the target element type from the projection itself. */
+function groupBy<Row, Key, Value>(
+  rows: readonly Row[],
+  keyOf: (row: Row) => Key,
+  valueOf: (row: Row) => Value,
+) {
+  const byKey = new Map<Key, Value[]>();
+  for (const row of rows) {
+    const key = keyOf(row);
+    const list = byKey.get(key) ?? [];
+    list.push(valueOf(row));
+    byKey.set(key, list);
+  }
+  return byKey;
+}
+
 // The origin CHECKs pair the menu ID with a non-null JSON object.
-function toRow(row: Joined, targets: ReturnType<typeof toTarget>[]) {
+function toRow<Target>(row: Joined, targets: Target[]) {
   const x = row.item;
   return {
     id: x.id,
@@ -58,22 +74,17 @@ function toRow(row: Joined, targets: ReturnType<typeof toTarget>[]) {
   };
 }
 
-export type ItemRow = ReturnType<typeof toRow>;
+export type ItemRow = NonNullable<Awaited<ReturnType<typeof getItemDetail>>>;
 
 async function targetsOf(tx: Tx, workspaceId: string, itemIds: string[]) {
-  const byItem = new Map<string, ReturnType<typeof toTarget>[]>();
-  if (itemIds.length === 0) return byItem;
-  const rows = await tx
-    .select()
-    .from(t)
-    .where(and(eq(t.workspaceId, workspaceId), inArray(t.itemId, itemIds)))
-    .orderBy(asc(t.kind), asc(t.externalKey));
-  for (const r of rows) {
-    const list = byItem.get(r.itemId) ?? [];
-    list.push(toTarget(r));
-    byItem.set(r.itemId, list);
-  }
-  return byItem;
+  const rows = itemIds.length === 0
+    ? []
+    : await tx
+        .select()
+        .from(t)
+        .where(and(eq(t.workspaceId, workspaceId), inArray(t.itemId, itemIds)))
+        .orderBy(asc(t.kind), asc(t.externalKey));
+  return groupBy(rows, (r) => r.itemId, toTarget);
 }
 
 /** `in` / `notIn` over a nullable column: `notIn` drops rows without a value too. `isEmpty` / `isNotEmpty` test the null. */
