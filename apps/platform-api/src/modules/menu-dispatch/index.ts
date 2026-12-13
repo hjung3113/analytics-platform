@@ -6,6 +6,7 @@ export {
   type MenuDispatchRegistry,
 } from './registry.js';
 export type * from './types.js';
+export type { ActionHandlerResult, EndpointResult } from './handler-results.js';
 export type { ScopeGrant, ScopeResolver } from './scope-resolver.js';
 export { hasRequestScope } from './scope-resolver.js';
 export type { SiteTimeDomainAssertion, TimeDomainWindow } from './time-domain.js';

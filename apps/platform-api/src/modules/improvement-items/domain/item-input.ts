@@ -158,15 +158,16 @@ export const ITEM_INPUT_SCHEMAS = {
 } as const;
 
 export type ItemOp = keyof typeof ITEM_INPUT_SCHEMAS;
+export type ItemWireInput<Op extends ItemOp> = z.input<(typeof ITEM_INPUT_SCHEMAS)[Op]>;
 export type ItemInput<Op extends ItemOp> = z.infer<(typeof ITEM_INPUT_SCHEMAS)[Op]>;
 
 export const ITEM_INPUT_KEYS = {
-  itemCreate: ['problem', 'action', 'actionDate', 'assigneeId', 'questId', 'questTitle', 'origin', 'targets'],
-  itemUpdate: ['itemId', 'problem', 'action', 'actionDate', 'origin', 'targets'],
-  itemSetStatus: ['itemId', 'status', 'action', 'actionDate', 'effect', 'reason'],
-  itemReopen: ['itemId', 'reason'],
-  itemAssign: ['itemId', 'assigneeId'],
-  itemLinkQuest: ['itemId', 'questId', 'questTitle'],
+  itemCreate: ITEM_INPUT_SCHEMAS.itemCreate.innerType().keyof().options,
+  itemUpdate: ITEM_INPUT_SCHEMAS.itemUpdate.innerType().keyof().options,
+  itemSetStatus: ITEM_INPUT_SCHEMAS.itemSetStatus.keyof().options,
+  itemReopen: ITEM_INPUT_SCHEMAS.itemReopen.keyof().options,
+  itemAssign: ITEM_INPUT_SCHEMAS.itemAssign.keyof().options,
+  itemLinkQuest: ITEM_INPUT_SCHEMAS.itemLinkQuest.innerType().keyof().options,
 } as const satisfies Record<ItemOp, readonly string[]>;
 
 const KNOWN = ['required', 'too_long', 'malformed', 'too_many', 'duplicate'];

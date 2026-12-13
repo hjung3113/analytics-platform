@@ -18,7 +18,7 @@ import type { LOG_EXPLORER_READ_ENDPOINTS, LOG_EXPLORER_READ_RESULTS } from '@ap
 
 import { viewerOf } from '../log-knowledge/index.js';
 import { currentAuthContext } from '../../lib/auth-context.js';
-import type { EndpointHandlerArgs, EndpointResult } from '../menu-dispatch/types.js';
+import type { EndpointHandlerArgs, UntypedEndpointResult } from '../menu-dispatch/types.js';
 import { budgetSpent, reserveBody, subjectsOf } from './domain/budget.js';
 import { type CursorBinding, newCursorKey, signCursor, verifyCursor } from './domain/cursor.js';
 import { sampleSetDigest } from './domain/sample-digest.js';
@@ -47,7 +47,7 @@ interface Subject {
 }
 
 interface Settled {
-  response: EndpointResult;
+  response: UntypedEndpointResult;
   result: AuditResult;
   rowCount: number;
   bytes: number;
@@ -57,7 +57,7 @@ interface Settled {
  * The byte length of the body the menu-query route sends for this answer, JSON as sent (escaping, row metadata, cursor, envelope, correlation id):
  * the daily budget charges what goes on the wire, the same measure as an export file. Mirrors `answerOf` in `menu-dispatch/routes.ts`.
  */
-const wireBytes = (args: EndpointHandlerArgs, response: EndpointResult): number =>
+const wireBytes = (args: EndpointHandlerArgs, response: UntypedEndpointResult): number =>
   Buffer.byteLength(
     JSON.stringify({
       outcome: response.outcome,
@@ -165,8 +165,8 @@ export function createReadService(deps: LogExplorerReadDeps, port: SourceReadPor
     pre: () => Settled | null,
     ask: (guarded: SourceReadPort, ctx: SourceReadContext) => Promise<R>,
     settle: (answer: Extract<R, { status: 'ok' }>) => Settled,
-  ): Promise<EndpointResult> {
-    const finish = async (settled: Settled): Promise<EndpointResult> => {
+  ): Promise<UntypedEndpointResult> {
+    const finish = async (settled: Settled): Promise<UntypedEndpointResult> => {
       await record(args, subject, settled);
       if (settled.rowCount > 0 && port !== null) {
         const still = await judge(args, subject.sourceOwner);
@@ -235,7 +235,7 @@ export function createReadService(deps: LogExplorerReadDeps, port: SourceReadPor
     kind: K,
     args: EndpointHandlerArgs,
     input: { sampleSet: SourceSampleSet; query: SourceRecordQuery; cursor: string | null; limit: number },
-  ): Promise<EndpointResult> {
+  ): Promise<UntypedEndpointResult> {
     const subject: Subject = { kind, sourceOwner: input.sampleSet.sourceOwner, sampleSet: input.sampleSet, query: input.query };
     const binding = pagedBinding(kind, args, input.sampleSet, input.query, input.limit);
     let adapterCursor: string | null = null;
@@ -300,7 +300,7 @@ export function createReadService(deps: LogExplorerReadDeps, port: SourceReadPor
     records: (args: EndpointHandlerArgs, input: { sampleSet: SourceSampleSet; query: SourceRecordQuery; cursor: string | null; limit: number }) => paged('records', args, input),
     periods: (args: EndpointHandlerArgs, input: { sampleSet: SourceSampleSet; query: SourceRecordQuery; cursor: string | null; limit: number }) => paged('periods', args, input),
 
-    window(args: EndpointHandlerArgs, input: { sourceOwner: string; fileRef: string; line: number; before: number; after: number; roundId?: string }): Promise<EndpointResult> {
+    window(args: EndpointHandlerArgs, input: { sourceOwner: string; fileRef: string; line: number; before: number; after: number; roundId?: string }): Promise<UntypedEndpointResult> {
       const subject: Subject = { kind: 'window', sourceOwner: input.sourceOwner, sampleSet: null, query: null };
       return perform<SourceWindowResponse>(
         args,
@@ -328,7 +328,7 @@ export function createReadService(deps: LogExplorerReadDeps, port: SourceReadPor
       );
     },
 
-    parsed(args: EndpointHandlerArgs, input: { sourceOwner: string; fileRef: string; line: number }): Promise<EndpointResult> {
+    parsed(args: EndpointHandlerArgs, input: { sourceOwner: string; fileRef: string; line: number }): Promise<UntypedEndpointResult> {
       const subject: Subject = { kind: 'parsed', sourceOwner: input.sourceOwner, sampleSet: null, query: null };
       return perform<SourceParsedResponse>(
         args,

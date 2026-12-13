@@ -4,7 +4,7 @@
 
 import { EXPORT_DAILY_MAX, TOKEN_DAILY_BODY_BUDGET_BYTES, usageResponseSchema } from '@ap/contract-schemas';
 
-import type { EndpointResult, MenuEndpointDeclaration } from '../menu-dispatch/types.js';
+import type { UntypedEndpointResult, MenuEndpointDeclaration } from '../menu-dispatch/types.js';
 import { holdsPlatformPermission } from '../platform-port/permissions.js';
 import type { LogExplorerReadDeps } from './deps.js';
 import { createUsageStore, dayOf, type UsageEntry, USAGE_RETENTION_DAYS } from './usage-store.js';
@@ -40,7 +40,7 @@ export function logExplorerUsageEndpoint(deps: LogExplorerReadDeps, menuId: stri
       const day = dayOfParams(params);
       return day.ok ? { ok: true } : day;
     },
-    async handle(args): Promise<EndpointResult> {
+    async handle(args): Promise<UntypedEndpointResult> {
       const day = dayOfParams(args.params);
       if (!day.ok) return { outcome: 'error', data: null, message: day.message };
       const byKey = new Map<string, { kind: UsageEntry['kind']; id: string; counters: Partial<Record<UsageEntry['metric'], number>> }>();

@@ -4,17 +4,24 @@ import type { ItemRow } from './repositories/item-read.js';
 const object = (value: unknown): Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
 
 /** Response-only projection. Unknown Site fails closed; arbitrary saved page keys may also contain equipment IDs. */
-export function maskItem(row: ItemRow, grants: readonly ScopeGrant[]): Omit<ItemRow, 'origin'> & { origin: (NonNullable<ItemRow['origin']> & { restricted?: true }) | null; restricted?: true; effectCompareRestricted?: true } {
+export function maskItem(row: ItemRow, grants: readonly ScopeGrant[]) {
   const visible = hasRequestScope(object(row.origin?.context), grants);
-  return {
-    ...row,
-    ...(!visible ? {
+  // Infer each whole row separately so masking does not hide keys of the visible targets.
+  if (!visible) {
+    return {
+      ...row,
       restricted: true as const,
       targets: row.targets.map(target => ({ kind: target.kind, externalKey: '', displayName: '' })),
       origin: row.origin ? { menuId: row.origin.menuId, context: {}, restricted: true as const } : null,
-    } : {}),
-    ...(row.effectCompareLink && (!visible || !visibleLink(row.effectCompareLink, grants)) ? { effectCompareRestricted: true as const } : {}),
-    effectCompareLink: visible && visibleLink(row.effectCompareLink, grants) ? row.effectCompareLink : null,
+      ...(row.effectCompareLink ? { effectCompareRestricted: true as const } : {}),
+      effectCompareLink: null,
+    };
+  }
+  const compareVisible = visibleLink(row.effectCompareLink, grants);
+  return {
+    ...row,
+    ...(row.effectCompareLink && !compareVisible ? { effectCompareRestricted: true as const } : {}),
+    effectCompareLink: compareVisible ? row.effectCompareLink : null,
   };
 }
 
@@ -28,11 +35,14 @@ function visibleLink(link: string | null, grants: readonly ScopeGrant[]): boolea
 }
 
 /** Historical snapshots must prove their own Site, rather than inherit an item's possibly changed origin. */
-export function maskChanges(changes: unknown, grants: readonly ScopeGrant[]): unknown {
+export function maskChanges(changes: Record<string, unknown>, grants: readonly ScopeGrant[]): Record<string, unknown> {
   const project = (value: unknown, inheritedVisible = false, snapshot = false): unknown => {
     if (Array.isArray(value)) return value.map(entry => project(entry, inheritedVisible));
     if (value === null || typeof value !== 'object') return value;
-    const source = object(value);
+    return projectObject(object(value), inheritedVisible, snapshot);
+  };
+
+  function projectObject(source: Record<string, unknown>, inheritedVisible: boolean, snapshot: boolean): Record<string, unknown> {
     const origin = object(source.origin);
     const visible = 'origin' in source ? hasRequestScope(object(origin.context), grants) : inheritedVisible;
     const result: Record<string, unknown> = {};
@@ -51,6 +61,6 @@ export function maskChanges(changes: unknown, grants: readonly ScopeGrant[]): un
     }
     if (!visible && (snapshot || 'origin' in source || 'targets' in source)) result.restricted = true;
     return result;
-  };
-  return project(changes);
+  }
+  return projectObject(changes, false, false);
 }

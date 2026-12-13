@@ -15,7 +15,7 @@ import type { PlatformActor } from '../platform-port/permissions.js';
 import { hasRequestScope, type ScopeGrant, type ScopeResolver } from './scope-resolver.js';
 import type { MenuDispatchRegistry } from './registry.js';
 import { judgeTimeDomain, wallClockMs, type SiteTimeDomains, type TimeDomainVerdict } from './time-domain.js';
-import type { ContextKey, EndpointOutcome, EndpointResult, MenuEndpointDeclaration } from './types.js';
+import type { ContextKey, EndpointOutcome, UntypedEndpointResult, MenuEndpointDeclaration } from './types.js';
 
 export interface QueryAnswer {
   outcome: EndpointOutcome;
@@ -23,7 +23,7 @@ export interface QueryAnswer {
   assessments: readonly unknown[];
   trust: unknown;
   message?: string;
-  recovery?: EndpointResult['recovery'];
+  recovery?: UntypedEndpointResult['recovery'];
 }
 
 const isPlain = (value: unknown): value is Record<string, unknown> =>
@@ -198,7 +198,7 @@ export async function resolveRequestScopes(
   return (await judgeRequestScopes(resolver, actor, context, signal)).scopes;
 }
 
-type DeniedScope = NonNullable<NonNullable<EndpointResult['recovery']>['deniedScope']>;
+type DeniedScope = NonNullable<NonNullable<UntypedEndpointResult['recovery']>['deniedScope']>;
 type ScopeJudgment = { scopes: readonly ScopeGrant[]; deniedScope?: never } | { scopes: null; deniedScope?: DeniedScope };
 
 /**

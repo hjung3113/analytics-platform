@@ -15,7 +15,7 @@ import { replayField, replayTargetsOf } from '../menu-dispatch/replay-targets.js
 import { createAuditService } from '../core/audit/audit-service.js';
 import type { Tx } from '../../db/tx.js';
 import {
-  type ActionHandlerResult,
+  type UntypedActionHandlerResult,
   type FieldError,
   type MenuActionDeclaration,
   MenuActionInvalidError,
@@ -108,7 +108,7 @@ export function baselineActions(deps: LogDatasetsDeps): MenuActionDeclaration[] 
     return found ? String(found.baseline.rowVersion) : null;
   };
 
-  const done = (version: number, extra: Record<string, unknown> = {}): ActionHandlerResult => ({
+  const done = (version: number, extra: Record<string, unknown> = {}): UntypedActionHandlerResult => ({
     data: { version: String(version), ...extra },
     version: String(version),
   });
@@ -123,7 +123,7 @@ export function baselineActions(deps: LogDatasetsDeps): MenuActionDeclaration[] 
     spec: base('baselineDraftCreate', 'none'),
     authorize: (actor, tx) => allowed(actor, tx, DATASET_MANAGE_PERMISSION),
     validate: (input) => validateBaselineInput('baselineDraftCreate', input),
-    async handle(tx, actor, input): Promise<ActionHandlerResult> {
+    async handle(tx, actor, input): Promise<UntypedActionHandlerResult> {
       const ws = actor.workspace_id;
       const value = parsed('baselineDraftCreate', input);
       // Lock order: the revision is a plain read (it is immutable), then the dataset row under which `seq` is allocated.
@@ -152,7 +152,7 @@ export function baselineActions(deps: LogDatasetsDeps): MenuActionDeclaration[] 
     authorize: (actor, tx) => allowed(actor, tx, DATASET_MANAGE_PERMISSION),
     validate: (input) => validateBaselineInput('baselineUpdateDraft', input),
     currentVersion,
-    async handle(tx, actor, input): Promise<ActionHandlerResult> {
+    async handle(tx, actor, input): Promise<UntypedActionHandlerResult> {
       const ws = actor.workspace_id;
       const value = parsed('baselineUpdateDraft', input);
       const found = await lockBaselineOf(tx, actor, value.id.toLowerCase());
@@ -231,7 +231,7 @@ export function baselineActions(deps: LogDatasetsDeps): MenuActionDeclaration[] 
     authorize: (actor, tx) => allowed(actor, tx, BASELINE_APPROVE_PERMISSION),
     validate: (input) => validateBaselineInput('baselineApprove', input),
     currentVersion,
-    async handle(tx, actor, input): Promise<ActionHandlerResult> {
+    async handle(tx, actor, input): Promise<UntypedActionHandlerResult> {
       const ws = actor.workspace_id;
       const value = parsed('baselineApprove', input);
       const found = await lockBaselineOf(tx, actor, value.id.toLowerCase());

@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 
 import { currentAuthContext, runAsToken } from '../../../lib/auth-context.js';
 import { createAuditService } from '../../core/audit/audit-service.js';
-import type { EndpointHandlerArgs, EndpointResult, MenuEndpointDeclaration } from '../../menu-dispatch/types.js';
+import type { EndpointHandlerArgs, UntypedEndpointResult, MenuEndpointDeclaration } from '../../menu-dispatch/types.js';
 import { createSyntheticScenario, createSyntheticSourceReadPort, sampleSetOf, syntheticFixture, type SyntheticLine } from '../adapters/synthetic/index.js';
 import type { LogExplorerReadDeps } from '../deps.js';
 import type { SourceReadPort } from '../ports/source-read.js';
@@ -56,7 +56,7 @@ function world(over: { lines?: SyntheticLine[] } = {}) {
     usage,
   };
   const endpoints = new Map<string, MenuEndpointDeclaration>(logExplorerReadEndpoints(deps).map((d) => [d.spec.id, d]));
-  const call = (endpoint: string, params: Record<string, unknown>, actor: EndpointHandlerArgs['actor'] = ACTOR): Promise<EndpointResult> =>
+  const call = (endpoint: string, params: Record<string, unknown>, actor: EndpointHandlerArgs['actor'] = ACTOR): Promise<UntypedEndpointResult> =>
     must(endpoints.get(`logExplorer.${endpoint}`)).handle({ actor, context: {}, params, correlationId: 'cid', scopes: [], sessionVersion: async () => 'sv' });
   const records = (extra: Record<string, unknown> = {}) => call('records', { sampleSet: synthetic.sampleSet, query: {}, limit: 10, ...extra });
   return { state, audits, usage, endpoints, call, records, asked: () => asked, sampleSet: synthetic.sampleSet };
@@ -67,7 +67,7 @@ function must<T>(value: T | undefined): T {
   return value;
 }
 const asToken = <T>(id: string, scopes: string[], fn: () => Promise<T>) => runAsToken(id, scopes, fn);
-const data = (r: EndpointResult) => r.data as Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any -- wire data of a test assertion
+const data = (r: UntypedEndpointResult) => r.data as Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any -- wire data of a test assertion
 
 describe('token reads and the daily body budget', () => {
   it('a token read is counted under its token and Actor, audited viaToken with the token id, and the page is returned whole', async () => {

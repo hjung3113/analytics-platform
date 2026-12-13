@@ -10,7 +10,7 @@
 import { createAuditService } from '../core/audit/audit-service.js';
 import type { Tx } from '../../db/tx.js';
 import { replayField, replayTargetsOf } from '../menu-dispatch/replay-targets.js';
-import { type ActionHandlerResult, type FieldError, type MenuActionDeclaration, MenuActionInvalidError } from '../menu-dispatch/types.js';
+import { type UntypedActionHandlerResult, type FieldError, type MenuActionDeclaration, MenuActionInvalidError } from '../menu-dispatch/types.js';
 import { applyAdminModuleBypass } from '../permissions/check-service.js';
 import { DATASET_MANAGE_MENU_PERMISSION, DATASET_MANAGE_PERMISSION } from './dataset-actions.js';
 import type { LogDatasetsDeps } from './deps.js';
@@ -46,7 +46,7 @@ export function reviewLabelActions(deps: LogDatasetsDeps): MenuActionDeclaration
         await deps.checkService.checkCapability(actor, DATASET_MANAGE_PERMISSION, { workspace_id: actor.workspace_id }, { tx }),
       ).allow,
     validate: (input) => validateReviewLabelInput(input),
-    async handle(tx: Tx, actor, input): Promise<ActionHandlerResult> {
+    async handle(tx: Tx, actor, input): Promise<UntypedActionHandlerResult> {
       const parsed = parseReviewLabelInput(input);
       if (!parsed.ok) throw new Error('action reviewLabelAdd: validate passed but parse failed');
       const v = parsed.value;

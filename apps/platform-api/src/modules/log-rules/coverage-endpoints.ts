@@ -3,7 +3,7 @@
 // list of models). Read right `platform:view`; the current actor also passes the knowledge object visibility rule. Unknown model / software, or one of another workspace, answers `ok`
 // with `data: null` (the dispatch has no not_found). Nothing is written and no rule body exists to return.
 
-import type { EndpointResult, MenuEndpointDeclaration, ParamsJudgment } from '../menu-dispatch/types.js';
+import type { UntypedEndpointResult, MenuEndpointDeclaration, ParamsJudgment } from '../menu-dispatch/types.js';
 import { holdsPlatformPermission } from '../platform-port/permissions.js';
 import {
   COVERAGE_PARAM_KEYS,
@@ -29,7 +29,7 @@ function declareRead(
   name: string,
   paramKeys: readonly string[],
   judge: (params: Record<string, unknown>) => ParamsJudgment,
-  run: (actor: Actor, params: Record<string, unknown>) => Promise<EndpointResult>,
+  run: (actor: Actor, params: Record<string, unknown>) => Promise<UntypedEndpointResult>,
 ): MenuEndpointDeclaration {
   return {
     spec: { id: `logRules.${name}`, menuId: LOG_RULES_MENU_ID, paramKeys, permission: 'platform:view', requiresScope: false, context: {}, mergeTimeDomain: false },

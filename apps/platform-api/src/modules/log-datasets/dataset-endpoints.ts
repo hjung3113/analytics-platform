@@ -4,7 +4,7 @@
 // other-workspace or invisible id answers `ok` with `data: null`. The reads write nothing.
 
 import { currentAuthContext, noteSessionOnlyDenial } from '../../lib/auth-context.js';
-import type { EndpointResult, MenuEndpointDeclaration, ParamsJudgment } from '../menu-dispatch/types.js';
+import type { UntypedEndpointResult, MenuEndpointDeclaration, ParamsJudgment } from '../menu-dispatch/types.js';
 import { holdsPlatformPermission } from '../platform-port/permissions.js';
 import type { LogDatasetsDeps } from './deps.js';
 import {
@@ -29,7 +29,7 @@ export function declareRead(
   name: string,
   paramKeys: readonly string[],
   judge: Judge,
-  run: (actor: Actor, params: Record<string, unknown>) => Promise<EndpointResult>,
+  run: (actor: Actor, params: Record<string, unknown>) => Promise<UntypedEndpointResult>,
 ): MenuEndpointDeclaration {
   return {
     spec: {
