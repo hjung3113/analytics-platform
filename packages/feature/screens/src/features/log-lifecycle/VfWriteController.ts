@@ -109,6 +109,8 @@ function withEntry<T>(map: ReadonlyMap<string, T>, itemId: string, value: T | nu
 
 export type VfWriteControllerOptions = {
   api: LifecycleApi; target: VfTarget; sessionGeneration: string; workspaceId: string; epoch: number; onWithdraw(reason: 'hidden'): void;
+  /** Re-read the host's protected list when a refusal leaves the Kernel query epoch unchanged. */
+  onDecisionRefused?: (() => void) | undefined;
   /**
    * What a saved decision leads to. `scan` (default): the Round panel's next-item scan. `settle`: the receipt only, for a host
    * without the scanner (a queue drawer, #3809), so the state never waits for a scan that nothing runs.
@@ -125,7 +127,7 @@ export type VfWriteControllerOptions = {
  * close/reopen keep the generation. A queue host (#3809) mounts it with `afterSave: 'settle'` for the queue page's lifetime
  * instead: leaving the queue page ends it, and a saved decision shows its receipt without the next-item scan.
  */
-export function useVfWriteController({ api, target, sessionGeneration, workspaceId, epoch, onWithdraw, afterSave = 'scan' }: VfWriteControllerOptions) {
+export function useVfWriteController({ api, target, sessionGeneration, workspaceId, epoch, onWithdraw, onDecisionRefused, afterSave = 'scan' }: VfWriteControllerOptions) {
   const key = JSON.stringify([sessionGeneration, workspaceId, target.roundId, target.requestId, target.attemptId, epoch]);
   const [slot, setSlot] = useState<{ key: string; actions: VfActions } | null>(null);
   const reportActions = useCallback((reported: VfActions) => setSlot({ key, actions: reported }), [key]);
@@ -135,15 +137,23 @@ export function useVfWriteController({ api, target, sessionGeneration, workspace
   const [stored, setState] = useState<State>(() => fresh(key));
   if (stored.key !== key) setState(fresh(key));
   const state = stored.key === key ? stored : fresh(key);
-  const live = useRef({ key, onWithdraw });
-  useLayoutEffect(() => { live.current = { key, onWithdraw }; });
+  const live = useRef<{ key: string; onWithdraw: typeof onWithdraw; onDecisionRefused: typeof onDecisionRefused } | null>(null);
+  useLayoutEffect(() => {
+    live.current = { key, onWithdraw, onDecisionRefused };
+    return () => { live.current = null; };
+  }, [key, onWithdraw, onDecisionRefused]);
   /** Applies a change only while `forKey` is still the live generation. */
   const update = useCallback((forKey: string, change: (old: State) => State) => setState(old => old.key === forKey ? change(old) : old), []);
 
   function settle(forKey: string, itemId: string, submitted: VfSubmitted, result: WriteResult, recheckOf?: VfItemWrite) {
-    if (live.current.key !== forKey) return;
-    if (targetGone(result)) { live.current.onWithdraw('hidden'); return; }
-    if (recheckOf && result.outcome === 'forbidden') {
+    const owner = live.current;
+    if (owner?.key !== forKey) return;
+    if (targetGone(result)) { owner.onWithdraw('hidden'); return; }
+    const forbidden = result.outcome === 'forbidden';
+    const invalidCode = result.outcome === 'invalid' ? result.fieldErrors[0]?.code : undefined;
+    const roundClosed = invalidCode === 'round_closed';
+    if (forbidden || roundClosed || invalidCode === 'supersedes_mismatch') owner.onDecisionRefused?.();
+    if (recheckOf && forbidden) {
       // The recheck itself was refused; whether the original write landed is still unknown. Keep it and its same-key recheck
       // (no new key may be sent), drop the draft as for any refusal (F1) and re-read the right.
       update(forKey, old => ({ ...old, drafts: withEntry(old.drafts, itemId, null), writes: withEntry(old.writes, itemId, { ...recheckOf, refused: result }), reads: old.reads + 1 }));
@@ -174,13 +184,11 @@ export function useVfWriteController({ api, target, sessionGeneration, workspace
       });
       return;
     }
-    const forbidden = result.outcome === 'forbidden';
-    const reread = forbidden || (result.outcome === 'invalid' && result.fieldErrors[0]?.code === 'round_closed');
     update(forKey, old => ({
       ...old,
       drafts: forbidden ? withEntry(old.drafts, itemId, null) : old.drafts,
       writes: withEntry(old.writes, itemId, { result, submitted }),
-      reads: reread ? old.reads + 1 : old.reads,
+      reads: forbidden || roundClosed ? old.reads + 1 : old.reads,
     }));
   }
 
@@ -194,8 +202,9 @@ export function useVfWriteController({ api, target, sessionGeneration, workspace
   }
 
   function settleFollowup(forKey: string, operation: VfFollowupOperation, result: WriteResult, recheckOf?: VfFollowupWrite) {
-    if (live.current.key !== forKey) return;
-    if (targetGone(result)) { live.current.onWithdraw('hidden'); return; }
+    const owner = live.current;
+    if (owner?.key !== forKey) return;
+    if (targetGone(result)) { owner.onWithdraw('hidden'); return; }
     if (recheckOf && result.outcome === 'forbidden') {
       update(forKey, old => ({ ...old, followup: { ...recheckOf, refused: result }, reads: old.reads + 1 }));
       return;

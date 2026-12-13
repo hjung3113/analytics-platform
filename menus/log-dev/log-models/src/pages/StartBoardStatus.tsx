@@ -204,6 +204,8 @@ function ReviewRead({ source, children }: {
   });
   const { ItemView } = source;
   const [withdrawn, setWithdrawn] = useState<{ key: string; reason: VfBlock } | null>(null);
+  const [refusedSelection, setRefusedSelection] = useState<VfItemSelection | null>(null);
+  if (refusedSelection && list.status === 'answered') setRefusedSelection(null);
   const answer = list.status === 'answered' && !hasReportedEmptyCause(list.response) ? list : null;
   const staleSubject = withdrawn && answer?.data.rows.some(row => reviewTargetId(row) === withdrawn.key);
   if (withdrawn && answer && !staleSubject) setWithdrawn(null);
@@ -226,21 +228,30 @@ function ReviewRead({ source, children }: {
   }
   const detail = useInPlaceDetail<VfItemSelection>({ rows, enabled: !!ItemView, refresh: list.retry });
   const { selected, close, refresh } = detail;
+  const closeSelection = useCallback(() => {
+    setRefusedSelection(null);
+    close();
+  }, [close]);
   const onPreviewWithdraw = useCallback<NonNullable<VfItemViewProps['onPreviewWithdraw']>>((target, reason) => {
     setWithdrawn({ key: reviewTargetId(target), reason });
     refresh();
   }, [refresh]);
+  const onDecisionRefused = useCallback(() => {
+    setRefusedSelection(selected);
+    refresh();
+  }, [selected, refresh]);
   const replaced = selected && shown?.some(row =>
     reviewRowId(row) === reviewRowId(selected) && reviewTargetId(row) !== reviewTargetId(selected));
-  const retire = list.status === 'denied' || !!replaced;
+  // The queue requires the decision grant. After a refused write, the detail read decides whether its drawer can stay.
+  const retire = (list.status === 'denied' && (!selected || selected !== refusedSelection)) || !!replaced;
   useLayoutEffect(() => {
-    if (retire && selected) close();
-  }, [retire, selected, close]);
+    if (retire && selected) closeSelection();
+  }, [retire, selected, closeSelection]);
   const columns = useReviewColumns(source, detail.control);
   return <>
     {children(read, columns, detail.activeRowId(REVIEW_STACK))}
-    {ItemView && !retire && <ItemView selection={selected} onClose={close}
-      returnFocusRef={detail.returnFocusRef} onPreviewWithdraw={onPreviewWithdraw} />}
+    {ItemView && !retire && <ItemView selection={selected} onClose={closeSelection}
+      returnFocusRef={detail.returnFocusRef} onPreviewWithdraw={onPreviewWithdraw} onDecisionRefused={onDecisionRefused} />}
   </>;
 }
 

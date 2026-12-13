@@ -255,6 +255,23 @@ describe('MyQueuePage with an injected VF item view (#3809)', () => {
     expect(document.activeElement).toBe(itemLink(focused));
   });
 
+  it('withdraws the queue rows and total when a refused decision triggers a denied read', async () => {
+    setVfItemView(StubView);
+    let refused = false;
+    mount(() => refused ? forbidden : page(['VF-002', 'VF-004']));
+    await waitFor(() => expect(itemLink('VF-002')).not.toBeNull());
+    expect(container.textContent).toContain('2건 · 1페이지');
+    click(itemLink('VF-002')!);
+
+    refused = true;
+    act(() => stub.props?.onDecisionRefused?.());
+    await waitFor(() => expect(container.textContent).toContain('로그 검증 항목 결정 권한이 없습니다.'));
+    expect(itemLink('VF-002')).toBeNull();
+    expect(itemLink('VF-004')).toBeNull();
+    expect(container.textContent).not.toContain('2건 · 1페이지');
+    expect(stub.props?.selection?.itemId).toBe('VF-002');
+  });
+
   it('focuses the page heading on close when the re-read after a decision is denied (C3)', async () => {
     setVfItemView(StubView);
     let reread = false;

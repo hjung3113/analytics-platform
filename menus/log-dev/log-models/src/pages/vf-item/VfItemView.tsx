@@ -6,6 +6,7 @@ export type VfItemViewProps = {
   selection: VfItemSelection | null;
   onClose: () => void;
   returnFocusRef: RefObject<HTMLElement | null>;
+  onDecisionRefused?: () => void;
   onPreviewWithdraw?: (target: VfItemSelection, reason: VfBlock) => void;
 };
 export type VfItemViewComponent = (props: VfItemViewProps) => ReactNode;

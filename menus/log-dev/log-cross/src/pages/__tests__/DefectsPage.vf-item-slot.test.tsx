@@ -281,6 +281,25 @@ describe('DefectsPage with an injected VF item view (#3809)', () => {
     expect(document.activeElement).toBe(itemLink('reconfirm', 'VF-006'));
   });
 
+  it('re-reads the reconfirmation rows and total after a refused decision', async () => {
+    setVfItemView(StubView);
+    let refused = false;
+    mount(() => page([defect('VF-001')], refused
+      ? [reconfirm('VF-006')]
+      : [reconfirm('VF-004'), reconfirm('VF-006')]));
+    await waitFor(() => expect(itemLink('reconfirm', 'VF-004')).not.toBeNull());
+    expect(container.querySelector(AREA.reconfirm)?.textContent).toContain('2건 · 1페이지');
+    click(itemLink('reconfirm', 'VF-004')!);
+
+    refused = true;
+    act(() => stub.props?.onDecisionRefused?.());
+    await waitFor(() => expect(container.querySelector(AREA.reconfirm)?.textContent).toContain('1건 · 1페이지'));
+    expect(itemLink('reconfirm', 'VF-004')).toBeNull();
+    expect(itemLink('reconfirm', 'VF-006')).not.toBeNull();
+    expect(itemLink('defects', 'VF-001')).not.toBeNull();
+    expect(stub.props?.selection?.itemId).toBe('VF-004');
+  });
+
   it('clears the highlight when the open row leaves its table', async () => {
     setVfItemView(StubView);
     let decided = false;

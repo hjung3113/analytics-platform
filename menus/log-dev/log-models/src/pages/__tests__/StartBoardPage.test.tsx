@@ -546,7 +546,7 @@ async function openItem(id: string) {
   const link = await queueLink(id);
   link.focus();
   fireEvent.click(link);
-  return within(await screen.findByRole('dialog'));
+  return within(await screen.findByRole('dialog', { name: id }));
 }
 
 function enterReason(dialog: ReturnType<typeof within>) {
@@ -619,6 +619,58 @@ it('re-reads the queue on a confirmed decision and returns focus to the next row
   await waitFor(async () => expect(await queueLink(NEXT.itemId)).toHaveFocus());
 });
 
+it.each(['Escape', 'Close'])('closes a pending first detail read with %s and ignores its late answer', async dismissal => {
+  const pending = pendingRead();
+  const query = mount({ lang: 'en', drawer: unexpectedWrite, respond: request => {
+    if (request.endpoint === 'logLifecycle.vfMyQueue') return answer({ rows: [queueRow], total: 1 });
+    if (request.endpoint === 'logLifecycle.vfReviewItems') return pending.promise;
+    return answer({ rows: [model], total: 1 });
+  } });
+  const link = await queueLink(queueRow.itemId);
+  link.focus();
+  fireEvent.click(link);
+  const panel = await screen.findByRole('dialog', { name: 'Item detail' });
+  const dialog = within(panel);
+  expect(dialog.getByRole('status', { busy: true })).toBeVisible();
+  expect(dialog.queryByText(queueRow.itemId)).toBeNull();
+  expect(dialog.queryByRole('button', { name: 'Copy link' })).toBeNull();
+  expect(dialog.queryByRole('link')).toBeNull();
+  await waitFor(() => expect(panel).toContainElement(document.activeElement as HTMLElement));
+  await waitFor(() => expect(query.mock.calls.some(([request]) => request.endpoint === 'logLifecycle.vfReviewItems')).toBe(true));
+
+  if (dismissal === 'Escape') fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
+  else closeItem(dialog);
+  await waitFor(() => expect(link).toHaveFocus());
+  await act(async () => { pending.resolve(answer(boardReview(boardItem()))); });
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(screen.queryByText('end_event_missing')).toBeNull();
+});
+
+it('keeps the first read failure and its retry inside the selected item drawer', async () => {
+  let failed = false;
+  mount({ lang: 'en', drawer: unexpectedWrite, respond: request => {
+    if (request.endpoint === 'logLifecycle.vfMyQueue') return answer({ rows: [queueRow], total: 1 });
+    if (request.endpoint === 'logLifecycle.vfReviewItems') {
+      if (failed) return answer(boardReview(boardItem()));
+      failed = true;
+      return { ...answer(null), outcome: 'error', recovery: { retryable: true } };
+    }
+    return answer({ rows: [model], total: 1 });
+  } });
+  const link = await queueLink(queueRow.itemId);
+  fireEvent.click(link);
+  const panel = await screen.findByRole('dialog', { name: 'Item detail' });
+  const dialog = within(panel);
+  const retry = await dialog.findByRole('button', { name: 'Retry' });
+  expect(dialog.getByRole('button', { name: 'Close details' })).toBeVisible();
+  expect(dialog.queryByRole('link')).toBeNull();
+  fireEvent.click(retry);
+  expect(await dialog.findByText('end_event_missing')).toBeVisible();
+  expect(await dialog.findByRole('link', { name: queueRow.itemId })).toBeVisible();
+  closeItem(dialog);
+  await waitFor(() => expect(link).toHaveFocus());
+});
+
 it.each([
   { name: 'another reviewer saved first', code: 'supersedes_mismatch', notice: /Latest decision:.*Earlier reviewer/ },
   { name: 'write permission was revoked', code: 'forbidden', notice: /do not have permission/i },
@@ -630,7 +682,11 @@ it.each([
     return code === 'forbidden' ? { ...writeEnvelope, outcome: 'forbidden', data: null, version: null, fieldErrors: [] } : invalidDecision(code);
   });
   mount({ lang: 'en', drawer: action, respond: request => {
-    if (request.endpoint === 'logLifecycle.vfMyQueue') return answer({ rows: [queueRow] });
+    if (request.endpoint === 'logLifecycle.vfMyQueue') {
+      if (!refused) return answer({ rows: [queueRow, NEXT], total: 2 });
+      if (code === 'forbidden') return { ...answer(null), outcome: 'forbidden' };
+      return answer({ rows: [NEXT], total: 1 });
+    }
     if (request.endpoint === 'logLifecycle.vfReviewItems') {
       if (refused && code === 'supersedes_mismatch') return answer(boardReview({
         ...boardItem(), currentDecision: earlier, decisionVersion: 1, pending: false, reason: SAVED_REASON, decisions: [earlier],
@@ -646,6 +702,17 @@ it.each([
   expect(dialog.getByText(new RegExp(DRAFT_REASON))).toBeVisible();
   expect(dialog.queryByRole('button', { name: 'Record decision' })).toBeNull();
   expect(action).toHaveBeenCalledOnce();
+  const review = listRegion('Review queue');
+  if (code === 'forbidden') {
+    expect(await review.findByText('You do not have access to this scope')).toBeVisible();
+    expect(review.queryByText(/Total:/)).toBeNull();
+    expect(review.queryByRole('link', { name: /VF-002/ })).toBeNull();
+  } else {
+    expect(await review.findByText('Total: 1')).toBeVisible();
+    expect(await queueLink(NEXT.itemId)).toBeVisible();
+  }
+  expect(review.queryByRole('link', { name: /VF-001/ })).toBeNull();
+  expect(dialog.getByText(new RegExp(DRAFT_REASON))).toBeVisible();
 });
 
 it.each([
@@ -712,6 +779,36 @@ it('keeps an unconfirmed write pending confirmation and rechecks the same reques
   expect(await queueLink(queueRow.itemId)).toBeVisible();
   fireEvent.click(recheck);
   await waitFor(() => expect(action).toHaveBeenCalledTimes(2));
+  expect(action.mock.calls[1]![0]).toEqual(action.mock.calls[0]![0]);
+});
+
+it('refreshes the queue after a refused same-request recheck while keeping the attempt unconfirmed', async () => {
+  let refused = false;
+  const action = vi.fn(async (_request: MenuAction): Promise<ActionResponse<unknown>> => {
+    if (action.mock.calls.length === 1) return unconfirmedDecision;
+    refused = true;
+    return { ...writeEnvelope, outcome: 'forbidden', data: null, version: null, fieldErrors: [] };
+  });
+  mount({ lang: 'en', drawer: action, respond: request => {
+    if (request.endpoint === 'logLifecycle.vfMyQueue') return refused
+      ? { ...answer(null), outcome: 'forbidden' }
+      : answer({ rows: [queueRow], total: 1 });
+    if (request.endpoint === 'logLifecycle.vfReviewItems') return answer(boardReview(boardItem(), !refused));
+    return answer({ rows: [model], total: 1 });
+  } });
+  const dialog = await openItem(queueRow.itemId);
+  enterReason(dialog);
+  fireEvent.click(dialog.getByRole('button', { name: 'Record decision' }));
+  const recheck = await dialog.findByRole('button', { name: 'Re-check same request' });
+  expect(await queueLink(queueRow.itemId)).toBeVisible();
+  fireEvent.click(recheck);
+  const review = listRegion('Review queue');
+  expect(await review.findByText('You do not have access to this scope')).toBeVisible();
+  expect(review.queryByText(/Total:/)).toBeNull();
+  expect(review.queryByRole('link', { name: /VF-001/ })).toBeNull();
+  expect(await dialog.findByText(new RegExp(DRAFT_REASON))).toBeVisible();
+  expect(dialog.getByRole('button', { name: 'Re-check same request' })).toBeDisabled();
+  expect(action.mock.calls).toHaveLength(2);
   expect(action.mock.calls[1]![0]).toEqual(action.mock.calls[0]![0]);
 });
 

@@ -142,16 +142,16 @@ function VfItemProperties({ item, roundSeq, attemptNo, issueLink }: { item: VfDe
 /**
  * A VF 검토 항목 in the item detail frame (#3809): body, properties and decision activity, the same frame as the 사람 등록
  * 항목 detail. A fresh protected read on every open and after every answer; a refusal or a hidden target withdraws the whole
- * target, drawer included. Once the drawer has opened it stays open through later re-reads, with their loading, failure and
- * read retry inside it. An unconfirmed write or after-save receipt keeps it open above the detail, also while the detail
+ * target, drawer included. The selected drawer opens while the first read is pending and keeps read loading, failure and
+ * retry inside it. An unconfirmed write or after-save receipt keeps it open above the detail, also while the detail
  * loads, fails or lost its item. Decide, conflict, unconfirmed retry, hold and missing keep README §14 behaviour.
  */
-export function VfItemDetail({ api, issueRights, target, itemId, roundSeq, attemptNo, writes, postSave, onWithdraw, ruleLabels, issueLabels, onOpenRule, onOpenIssue, onIssueChanged, returnFocusRef, onClose, fullPageHref, copyHref = fullPageHref, fromReviewPreview = false }: Props) {
+export function VfItemDetail({ api, issueRights, target, itemId, roundSeq, attemptNo, writes, postSave, onWithdraw, onMissing, ruleLabels, issueLabels, onOpenRule, onOpenIssue, onIssueChanged, returnFocusRef, onClose, fullPageHref, copyHref = fullPageHref, fromReviewPreview = false }: Props) {
   const { tx } = useI18n();
   const { absoluteUrl, route, toast } = usePlatform();
   const { reads, deleteDraft, observeRead } = writes;
   const [read, setRead] = useState<DetailRead | null>(null);
-  const [kept, setKept] = useState(false);
+  const [authorized, setAuthorized] = useState(false);
   // The 사람 등록 항목 writes and their offer live here, above the protected regions, which a re-read that ends without the item replaces.
   const issueOffer = useVfIssueOffer(api, onIssueChanged);
   // An equal answer (same state, structurally equal body) keeps the stored read, so a reader whose body is rebuilt per render settles.
@@ -169,23 +169,23 @@ export function VfItemDetail({ api, issueRights, target, itemId, roundSeq, attem
   const unconfirmed = writes.unconfirmed(itemId);
   const hasPostSave = postSaveItemId(writes.postSave) === itemId;
   const missingWithoutConflict = !blocked && query.status === 'done' && query.data !== null && query.data.selected?.itemId !== itemId && !draft?.conflict;
+  const closeMissing = missingWithoutConflict && !unconfirmed && !hasPostSave;
   useLayoutEffect(() => {
     if (missingWithoutConflict) deleteDraft(itemId);
-  }, [missingWithoutConflict, deleteDraft, itemId]);
+    if (closeMissing) onMissing();
+  }, [missingWithoutConflict, closeMissing, deleteDraft, itemId, onMissing]);
   const reader = <VfDetailRead key={reads} api={api} params={{ ...target, itemId, limit: 1 }} withdrawMissingItem={fromReviewPreview}
     onWithdraw={onWithdraw} onRead={onRead} />;
   const selected = !blocked && query.status === 'done' && query.data?.selected?.itemId === itemId ? query.data.selected : null;
-  const opened = !blocked && (kept || unconfirmed || hasPostSave || !!selected || (query.status === 'done' && !!query.data && !!draft?.conflict));
-  if (opened && !kept) setKept(true);
-  if (blocked) return reader;
-  if (!opened) return <>{reader}<VfDetailState query={query} /></>;
+  if (selected && !authorized) setAuthorized(true);
+  if (blocked || closeMissing) return reader;
 
   // A refused recheck shows until a re-read answers with the write right again; only then may the same request be rechecked.
   // A latest answer without the write right blocks the recheck too, refused before or not (F4).
   const decidable = query.status === 'done' && query.data?.canDecide === true;
   const rightDenied = query.status === 'done' && !!query.data && query.data.canDecide !== true;
   const refused = write?.refused && !decidable ? write.refused : null;
-  const submitted = fromReviewPreview ? write?.submitted : undefined;
+  const submitted = write?.submitted;
   const submittedReason = submitted && tx(vfText.conflictDraft(tx(vfText.choice[submitted.choice]), submitted.reason));
   const recheckBlocked = (!!write?.refused && !decidable) || rightDenied;
   const unconfirmedStatus = unconfirmed && write
@@ -230,11 +230,13 @@ export function VfItemDetail({ api, issueRights, target, itemId, roundSeq, attem
     };
   }
 
-  return <>{reader}<DetailDrawer identity={itemId} title={<span className="break-all font-mono" title={itemId}>{shortId(itemId)}</span>} titleLines={2}
-    subtitle={tx(vfText.item)} onClose={onClose} returnFocusRef={returnFocusRef}
-    copyPage={route?.menu.id === 'log-model-round' ? {} : null}
-    {...(fullPageHref ? { fullPageHref } : {})}
-    headerActions={copyHref ? <DetailPanelHeaderActions copyUrl={absoluteUrl(copyHref)}
+  return <>{reader}<DetailDrawer identity={itemId} title={authorized
+    ? <span className="break-all font-mono" title={itemId}>{shortId(itemId)}</span>
+    : tx(vfText.drawerTitle)} titleLines={2}
+    subtitle={authorized ? tx(vfText.item) : undefined} onClose={onClose} returnFocusRef={returnFocusRef}
+    copyPage={authorized && route?.menu.id === 'log-model-round' ? {} : null}
+    {...(authorized && fullPageHref ? { fullPageHref } : {})}
+    headerActions={authorized && copyHref ? <DetailPanelHeaderActions copyUrl={absoluteUrl(copyHref)}
       messages={{ copy: tx(vfItemText.copyLink), success: tx(vfItemText.linkCopied), error: tx(vfItemText.copyFailed) }}
       notify={{ success: message => toast(message), error: message => toast(message, { tone: 'warning' }) }} /> : null}
     tabs={[{ id: 'detail', label: tx(vfText.drawerTitle), regions }]} /></>;

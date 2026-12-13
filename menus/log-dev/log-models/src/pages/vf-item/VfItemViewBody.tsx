@@ -48,7 +48,7 @@ export default function VfItemViewBody(props: VfItemViewProps) {
   </PeopleNamesScope></MenuQueryHost>;
 }
 
-function VfItemGeneration({ target, selection, sessionGeneration, onClose, returnFocusRef, onPreviewWithdraw }:
+function VfItemGeneration({ target, selection, sessionGeneration, onClose, returnFocusRef, onDecisionRefused, onPreviewWithdraw }:
   VfItemViewProps & { target: VfItemSelection; sessionGeneration: string }) {
   const { projectId, roundId, requestId, attemptId, itemId } = target;
   const { can, navigate, resolveLink, toast } = usePlatform();
@@ -65,7 +65,7 @@ function VfItemGeneration({ target, selection, sessionGeneration, onClose, retur
     }
   }, [withdraw, open, onPreviewWithdraw, target, toast, tx, onClose]);
   const writes = useVfWriteController({
-    api: lifecycleApi, target, sessionGeneration, workspaceId: WORKSPACE, epoch: access.epoch, onWithdraw, afterSave: 'settle',
+    api: lifecycleApi, target, sessionGeneration, workspaceId: WORKSPACE, epoch: access.epoch, onWithdraw, onDecisionRefused, afterSave: 'settle',
   });
   function roundLink(page: Record<string, string>, options?: { returnTo: true }) {
     const link = resolveLink('log-model-round', {
@@ -85,7 +85,7 @@ function VfItemGeneration({ target, selection, sessionGeneration, onClose, retur
 
   return <>{writes.slot}{open && !access.withdrawn ? <VfItemDetail
     api={lifecycleApi} issueRights={{ create: can(ISSUE_CONTRIBUTE), link: can(ISSUE_LINK) }}
-    target={{ roundId, requestId, attemptId }} itemId={itemId} writes={writes} onWithdraw={onWithdraw}
+    target={{ roundId, requestId, attemptId }} itemId={itemId} writes={writes} onWithdraw={onWithdraw} onMissing={() => onWithdraw('hidden')}
     fromReviewPreview={fromReviewPreview}
     fullPageHref={fromReviewPreview ? roundLink(itemPage, { returnTo: true }) : itemAddress}
     copyHref={itemAddress} ruleLabels={NO_LABELS} issueLabels={NO_LABELS}
