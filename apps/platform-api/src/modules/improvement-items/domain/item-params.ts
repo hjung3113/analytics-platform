@@ -1,13 +1,12 @@
 // Param judgments of the improvement item reads. Every refusal is a message for the engine's params judgment
 // (`error` outcome), never an empty page.
 
-import { z } from 'zod';
-
 import { IMPROVEMENT_TARGET_KINDS, type ImprovementTargetKind } from '@ap/feature-shared/enums';
 import { unsafeText } from '../../../lib/text-safety.js';
 import type { CatalogFilterOp, FilterCondition } from '../../../lib/list-params/catalog-filters.js';
 import { PAGE_SIZE_MAX, parseListParams } from '../../../lib/list-params/list-params.js';
 import type { ListQuery, PageSort } from '../../../lib/list-params/types.js';
+import type { WithWireInput } from '../../menu-dispatch/types.js';
 import { ITEM_FILTER_SPECS, TEXT_FIELD_MAX } from './item-filters.js';
 
 export const ITEM_SORT_IDS = ['itemNo', 'createdAt', 'updatedAt', 'status'] as const;
@@ -30,16 +29,18 @@ type CatalogFilter =
   | { id: string; op: Extract<CatalogFilterOp, 'in' | 'notIn'>; value: string[] }
   | { id: string; op: Extract<CatalogFilterOp, 'isEmpty' | 'isNotEmpty'> };
 
+type ListWire = {
+  q?: string | null;
+  page?: number;
+  pageSize?: number;
+  sorting?: PageSort[];
+  filters?: CatalogFilter[];
+  targetKind?: ImprovementTargetKind;
+  targetKey?: string;
+};
+
 /** `targetKind` + `targetKey` are the per-equipment history filter: both or neither. */
-export const listParams = readParams(z.object({
-  q: wireField<string | null>(),
-  page: wireField<number>(),
-  pageSize: wireField<number>(),
-  sorting: wireField<PageSort[]>(),
-  filters: wireField<CatalogFilter[]>(),
-  targetKind: wireField<ImprovementTargetKind>(),
-  targetKey: wireField<string>(),
-}), (params): ItemListParse => {
+export function parseItemListParams(params: Record<string, unknown>): ItemListParse {
   const parsed = parseListParams(params, ITEM_SORT_IDS, ITEM_FILTER_SPECS, ITEM_DEFAULT_SORT);
   if (!parsed.ok) return parsed;
   // ITEM_FILTER_SPECS validates every status value against IMPROVEMENT_ITEM_STATUSES.
@@ -60,16 +61,20 @@ export const listParams = readParams(z.object({
     return fail(`targetKey must be non-blank text of at most ${TEXT_FIELD_MAX} characters`);
   }
   return { ok: true, value: { ...parsed.value, conditions, target: { kind, externalKey: targetKey } } };
+}
+
+export const listParams = readParams<ListWire>()({
+  keys: ['q', 'page', 'pageSize', 'sorting', 'filters', 'targetKind', 'targetKey'],
+  parse: parseItemListParams,
 });
 
 export type DetailKey = { itemId: string } | { itemNo: number };
 export type DetailParse = { ok: true; value: DetailKey } | Fail;
 
+type DetailWire = { itemId?: string; itemNo?: number | string };
+
 /** Exactly one of `itemId` (uuid) or `itemNo` (positive integer, or `IM-12` / `12` text). */
-export const detailParams = readParams(z.object({
-  itemId: wireField<string>(),
-  itemNo: wireField<number | string>(),
-}), (params): DetailParse => {
+export function parseDetailParams(params: Record<string, unknown>): DetailParse {
   const { itemId, itemNo } = params;
   if ((itemId === undefined) === (itemNo === undefined)) return fail('give exactly one of itemId or itemNo');
   if (itemId !== undefined) {
@@ -83,6 +88,11 @@ export const detailParams = readParams(z.object({
   }
   if (no === null || no < 1 || no > ITEM_NO_MAX) return fail('itemNo must be a positive integer or IM-<n>');
   return { ok: true, value: { itemNo: no } };
+}
+
+export const detailParams = readParams<DetailWire>()({
+  keys: ['itemId', 'itemNo'],
+  parse: parseDetailParams,
 });
 
 export interface EventQuery {
@@ -93,12 +103,9 @@ export interface EventQuery {
 }
 export type EventParse = { ok: true; value: EventQuery } | Fail;
 
-export const eventParams = readParams(z.object({
-  itemId: wireField<string>(),
-  page: wireField<number>(),
-  pageSize: wireField<number>(),
-  order: wireField<'asc' | 'desc'>(),
-}), (params): EventParse => {
+type EventWire = { itemId: string; page?: number; pageSize?: number; order?: 'asc' | 'desc' };
+
+export function parseEventParams(params: Record<string, unknown>): EventParse {
   const { itemId } = params;
   if (typeof itemId !== 'string' || !UUID.test(itemId)) return fail('itemId must be a uuid string');
   const page = params.page === undefined ? 0 : params.page;
@@ -112,35 +119,21 @@ export const eventParams = readParams(z.object({
   const order = params.order === undefined ? 'desc' : params.order;
   if (order !== 'asc' && order !== 'desc') return fail("order must be 'asc' or 'desc'");
   return { ok: true, value: { itemId, page, pageSize, order } };
-});
-
-export const { parse: parseItemListParams } = listParams;
-export const { parse: parseDetailParams } = detailParams;
-export const { parse: parseEventParams } = eventParams;
-
-// The transform judges unknown values in the existing refusal order. This describes the accepted
-// wire types without adding an earlier Zod field judgment.
-function wireField<Input>() {
-  return z.unknown() as z.ZodType<unknown, z.ZodTypeDef, Input | undefined>;
 }
 
-/** Keep the dispatch messages and first-failure order while deriving keys and parsed values from one schema. */
-function readParams<Shape extends z.ZodRawShape, Value>(
-  shape: z.ZodObject<Shape>,
-  judge: (parsed: Partial<Record<keyof Shape, unknown>>) => { ok: true; value: Value } | Fail,
-) {
-  const schema = shape.transform((input, ctx) => {
-    const result = judge(input);
-    if (result.ok) return result.value;
-    ctx.addIssue({ code: 'custom', message: result.message });
-    return z.NEVER;
-  });
-  return {
-    schema,
-    keys: shape.keyof().options,
-    parse(input: Record<string, unknown>): { ok: true; value: z.output<typeof schema> } | Fail {
-      const parsed = schema.safeParse(input);
-      return parsed.success ? { ok: true, value: parsed.data } : fail(parsed.error.issues[0]?.message ?? parsed.error.message);
-    },
-  };
+export const eventParams = readParams<EventWire>()({
+  keys: ['itemId', 'page', 'pageSize', 'order'],
+  parse: parseEventParams,
+});
+
+type ReadParams<Key extends string, Value> = {
+  keys: readonly Key[];
+  parse: (params: Record<string, unknown>) => { ok: true; value: Value } | Fail;
+};
+
+/** Check the key list against the phantom wire type and return the original parser unchanged. */
+function readParams<Input>() {
+  return <Key extends keyof Input & string, Value>(
+    contract: ReadParams<Key, Value> & (Exclude<keyof Input, Key> extends never ? unknown : never),
+  ): WithWireInput<ReadParams<Key, Value>, Input> => contract;
 }

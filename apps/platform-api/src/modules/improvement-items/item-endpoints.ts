@@ -6,20 +6,22 @@ import { getItemReference } from './repositories/item-read.js';
 // The dispatch outcome set has no `not_found`, so an unknown or other-workspace id answers `ok` with `data: null`.
 // The reads write nothing; the item writes are item-actions.ts (#1328 b). The Quest port is a later node.
 
-import type { z } from 'zod';
 import type { EndpointResult } from '../menu-dispatch/index.js';
-import { markTypedHandler, type MenuDispatchContribution, type MenuEndpointDeclaration } from '../menu-dispatch/types.js';
+import {
+  markTypedHandler,
+  type MenuDispatchContribution,
+  type MenuEndpointDeclaration,
+  type WithWireInput,
+} from '../menu-dispatch/types.js';
 import { tokenDenial } from '../permissions/check-service.js';
 import { maskItem, maskChanges } from './scope-mask.js';
 import { holdsPlatformPermission } from '../platform-port/permissions.js';
 import type { ImprovementItemsDeps } from './deps.js';
 import { IMPROVEMENT_MENU_PERMISSION, IMPROVEMENT_PERMISSION, itemActions } from './item-actions.js';
-import type { Page } from '../../lib/list-params/types.js';
 import { ASSIGNEE_ME } from './domain/item-filters.js';
 import { detailParams, eventParams, listParams } from './domain/item-params.js';
 import { IMPROVEMENT_ITEMS_MENU_ID } from './menu.js';
-import { getItemDetail, listItemEvents, listItems, type ItemEventRow } from './repositories/item-read.js';
-import type { ClosedWire, WithWireInput } from './wire-shape.js';
+import { getItemDetail, listItemEvents, listItems } from './repositories/item-read.js';
 
 function spec<const Id extends string, Key extends string>(id: Id, paramKeys: readonly Key[]) {
   return {
@@ -34,16 +36,14 @@ function spec<const Id extends string, Key extends string>(id: Id, paramKeys: re
 }
 
 type Actor = { actor_id: string; workspace_id: string };
-type VisibleItem = ReturnType<typeof maskItem>;
 
 function declareRead<const Id extends string, Key extends string, Input, Params, Data>(
   deps: ImprovementItemsDeps,
   id: Id,
-  contract: {
+  contract: WithWireInput<{
     keys: readonly Key[];
-    schema: z.ZodType<Params, z.ZodTypeDef, Input>;
     parse: (params: Record<string, unknown>) => { ok: true; value: Params } | { ok: false; message: string };
-  },
+  }, Input>,
   run: (actor: Actor, params: Params) => Promise<EndpointResult<Data, 'ok'>>,
 ) {
   const declarationSpec = spec(id, contract.keys);
@@ -54,7 +54,7 @@ function declareRead<const Id extends string, Key extends string, Input, Params,
       const parsed = contract.parse(params);
       return parsed.ok ? { ok: true } : parsed;
     },
-    async handle({ actor, params }): Promise<EndpointResult<Data, 'ok'> | EndpointResult<null, 'error'>> {
+    async handle({ actor, params }) {
       const parsed = contract.parse(params);
       if (!parsed.ok) return { outcome: 'error', data: null, message: parsed.message };
       return run(actor, parsed.value);
@@ -82,19 +82,19 @@ export function itemEndpoints(deps: ImprovementItemsDeps) {
       const page = await listItems(deps.db, { ...query, conditions, workspaceId: actor.workspace_id });
       const grants = await grantsFor(actor);
       const data = { ...page, rows: page.rows.map(row => maskItem(row, grants)) };
-      return { outcome: 'ok', data: data satisfies ClosedWire<Page<VisibleItem>, typeof data> };
+      return { outcome: 'ok', data };
     })),
     markTypedHandler(declareRead(deps, 'improvement.itemDetail', detailParams, async (actor, key) => {
       const row = await getItemDetail(deps.db, actor.workspace_id, key);
       const grants = await grantsFor(actor);
       const data = row ? maskItem(row, grants) : null;
-      return { outcome: 'ok', data: data satisfies ClosedWire<VisibleItem | null, typeof data> };
+      return { outcome: 'ok', data };
     })),
     markTypedHandler(declareRead(deps, 'improvement.itemEvents', eventParams, async (actor, query) => {
       const page = await listItemEvents(deps.db, actor.workspace_id, query);
       const grants = await grantsFor(actor);
       const data = { ...page, rows: page.rows.map(row => ({ ...row, changes: maskChanges(row.changes, grants) })) };
-      return { outcome: 'ok', data: data satisfies ClosedWire<Page<ItemEventRow>, typeof data> };
+      return { outcome: 'ok', data };
     })),
   ] as const;
 }
