@@ -1,5 +1,5 @@
 // #4039: `auditTrail` releases before/after values of judged settings fields, and nothing else
-// (ADR-0069 decision 6). Needs migration 0180. Each test reads by its own actor's external_id.
+// (platform ADR-0069 decision 6). Needs migration 0180. Each test reads by its own actor's external_id.
 
 import { randomUUID } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
