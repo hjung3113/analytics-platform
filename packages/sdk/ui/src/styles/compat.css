@@ -131,6 +131,44 @@
   border-radius: calc(var(--radius-md) - 2px);
 }
 
+/* Reserve equal space for a classic scrollbar in the header and results. */
+@utility popup-search-inset {
+  @apply scrollbar-panel px-1.5;
+  scrollbar-gutter: stable;
+}
+
+/* Keep both focus indicators inside the field so the popup cannot clip them. */
+@utility popup-search-field {
+  @apply block h-9 w-full min-w-0 border border-border-control bg-surface-field-filled px-2 text-sm text-text-primary outline-none placeholder:text-text-muted;
+
+  &:focus {
+    @apply ring-2 ring-inset ring-focus-ring;
+
+    @media (forced-colors: active) {
+      outline: 2px solid Highlight;
+      outline-offset: -2px;
+    }
+  }
+}
+
+/* Keep an active-row boundary visible when forced colors remove background fills. */
+@utility forced-active-outline {
+  @media (forced-colors: active) {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+}
+
+/* Keep focus indicators visible in forced colors without changing normal-mode rings. */
+@utility forced-focus-outline {
+  &:focus-visible {
+    @media (forced-colors: active) {
+      outline: 2px solid Highlight;
+      outline-offset: -2px;
+    }
+  }
+}
+
 /* Plain text a person wrote (a comment, a description, a reason): keeps its line breaks, breaks Korean between words
  * (DESIGN.md, #1167) and wraps a long unbroken token (a path, URL or hash) inside the box (UI-01). Rich content gets the
  * same word breaking on the renderer root. */

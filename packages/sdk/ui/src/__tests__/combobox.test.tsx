@@ -13,6 +13,18 @@ const OPTIONS = [
 ];
 
 describe('Combobox', () => {
+  it('focuses the inset search field whose corners match the results', () => {
+    render(<Combobox options={OPTIONS} value={null} onChange={() => {}} />);
+    fireEvent.click(screen.getByRole('combobox'));
+
+    const search = screen.getByRole('textbox');
+    expect(search).toHaveFocus();
+    expect(search).toHaveClass('popup-search-field', 'rounded-md');
+    expect(search.parentElement).toHaveClass('popup-search-inset', 'overflow-hidden');
+    expect(screen.getByRole('listbox')).toHaveClass('popup-search-inset', 'overflow-y-auto');
+    expect(screen.getAllByRole('option')[0]).toHaveClass('rounded-md');
+  });
+
   it('renders trigger with placeholder', () => {
     render(
       <Combobox options={OPTIONS} value={null} onChange={() => {}} placeholder="Pick one" />,

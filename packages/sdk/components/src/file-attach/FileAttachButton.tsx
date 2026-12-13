@@ -781,7 +781,7 @@ function FileUploadSession({
   }) : rows;
   const uploadRows = rows.length === 0 ? null : <ul ref={restoreListFocus}
     aria-label={waitStatus ? m('fileAttachRows') : undefined} tabIndex={atomic || waitStatus ? 0 : undefined}
-    className={cn('grid w-full gap-1.5', waitStatus && 'max-h-40 overflow-y-auto focus-visible:outline focus-visible:outline-accent-primary')}>
+    className={cn('grid w-full gap-1.5', waitStatus && 'max-h-40 overflow-y-auto focus-visible:rounded-md focus-visible:outline focus-visible:outline-accent-primary')}>
     {orderedRows.map(row => {
       const { id, state } = row;
       const named = state === 'declined' ? row.receipt : row;

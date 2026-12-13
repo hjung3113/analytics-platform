@@ -27,6 +27,17 @@ function open() {
 }
 
 describe('MultiCombobox', () => {
+  it('focuses the inset search field whose corners match the results', () => {
+    render(<Harness />);
+    const search = open();
+
+    expect(search).toHaveFocus();
+    expect(search).toHaveClass('popup-search-field', 'rounded-md');
+    expect(search.parentElement).toHaveClass('popup-search-inset', 'overflow-hidden');
+    expect(screen.getByRole('listbox')).toHaveClass('popup-search-inset', 'overflow-y-auto');
+    expect(screen.getAllByRole('option')[0]).toHaveClass('rounded-md');
+  });
+
   it('keeps in-field clearing opt-in and returns focus to the trigger (#1995)', () => {
     const onClear = vi.fn();
     const props = { ...text, options, values: ['a'], onValuesChange: vi.fn() };

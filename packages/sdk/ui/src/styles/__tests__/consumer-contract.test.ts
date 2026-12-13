@@ -36,6 +36,23 @@ async function compileConsumerCss(candidates: string[]): Promise<string> {
 const COMPILE_TIMEOUT = 30_000;
 
 it(
+  'documented imports align popup search with results and show focus in both color modes',
+  async () => {
+    const css = await compileConsumerCss(['popup-search-field', 'popup-search-inset', 'forced-active-outline', 'forced-focus-outline']);
+
+    const insetRule = css.match(/\.popup-search-inset \{([^}]+)/)?.[1];
+    expect(insetRule).toContain('padding-inline: calc(var(--spacing) * 1.5);');
+    expect(insetRule).toContain('scrollbar-gutter: stable;');
+    const focusRule = css.match(/\.popup-search-field \{.*?&:focus \{([^}]+)/)?.[1];
+    expect(focusRule).toContain('--tw-ring-inset: inset;');
+    expect(focusRule).toContain('--tw-ring-color: rgb(var(--focus-ring));');
+    expect(focusRule).toContain('@media (forced-colors: active) { outline: 2px solid Highlight; outline-offset: -2px;');
+    expect(css).toContain('@media (forced-colors: active) { .forced-active-outline { outline: 2px solid Highlight; outline-offset: -2px; } .forced-focus-outline:focus-visible { outline: 2px solid Highlight; outline-offset: -2px; } }');
+  },
+  COMPILE_TIMEOUT,
+);
+
+it(
   'documented imports emit the rich-content descendant link color',
   async () => {
     const css = await compileConsumerCss(['[&_a]:text-text-link']);

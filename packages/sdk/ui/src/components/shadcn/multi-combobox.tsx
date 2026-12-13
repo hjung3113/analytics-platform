@@ -185,21 +185,21 @@ export function MultiCombobox({
             <Button type="button" variant="ghost" size="sm" onClick={() => { onValuesChange([]); summaryRef.current?.focus(); }}>{clearAllLabel}</Button>
           </div>
         ) : <>
-        <div className="border-b border-border-subtle px-3 py-2">
+        <div className="popup-search-inset overflow-hidden border-b border-border-subtle py-1.5">
           <input ref={inputRef} role="combobox" value={search} aria-label={label} aria-labelledby={labelledBy}
             aria-expanded={open} aria-controls={listId} aria-activedescendant={activeId} onKeyDown={handleKeyDown} onCompositionStart={ime.onCompositionStart} onCompositionEnd={ime.onCompositionEnd} aria-autocomplete="list" placeholder={searchPlaceholder}
             onChange={event => { setActiveValue(null); setLocalSearch(event.target.value); onSearchChange?.(event.target.value); }}
-            className="w-full bg-transparent text-sm text-text-primary placeholder:text-text-secondary outline-hidden focus-visible:ring-2 focus-visible:ring-focus-ring" />
+            className="popup-search-field rounded-md" />
         </div>
         <div id={listId} role="listbox" aria-label={listboxLabel} aria-multiselectable="true" aria-busy={loading}
-          className="max-h-60 scrollbar-panel overflow-y-auto py-1">
+          className="popup-search-inset max-h-60 overflow-y-auto py-1">
           {filtered.map((option, index) => {
             const selected = selectedValues.has(option.value);
             return (
             <button key={option.value} ref={node => { if (activeIndex === index) node?.scrollIntoView?.({ block: 'nearest' }); }} id={`${listId}-option-${index}`} type="button" role="option" aria-selected={selected}
               aria-disabled={option.disabled} tabIndex={-1} onMouseDown={event => event.preventDefault()}
               onClick={() => toggle(option)} onMouseEnter={() => { if (!option.disabled) setActiveValue(option.value); }}
-              className={cn('flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm text-text-primary outline-hidden hover:bg-surface-row-hover',
+              className={cn('flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm text-text-primary outline-hidden hover:bg-surface-row-hover',
                 activeIndex === index && 'bg-surface-row-hover ring-2 ring-inset ring-focus-ring',
                 selected && 'font-medium',
                 option.disabled && 'cursor-not-allowed opacity-50')}>

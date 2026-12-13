@@ -79,4 +79,16 @@ describe('<MentionPickerButton>', () => {
 
     expect(onSelect).toHaveBeenCalledWith({ id: 'actor-uuid-1', display_name: '홍길동' });
   });
+
+  it('uses the Combobox inset search field and rounded option row styling', async () => {
+    render(<MentionPickerButton onSelect={vi.fn()} />, { wrapper: makeWrapper() });
+
+    fireEvent.click(screen.getByRole('button', { name: '@멘션' }));
+
+    const search = await screen.findByRole('textbox', { name: '멤버 검색' });
+    expect(search).toHaveClass('popup-search-field', 'rounded-md');
+    expect(search.parentElement).toHaveClass('popup-search-inset', 'overflow-hidden');
+    expect(screen.getByRole('listbox', { name: '멤버' })).toHaveClass('popup-search-inset', 'overflow-y-auto');
+    expect(screen.getAllByRole('option')[0]).toHaveClass('rounded-md', 'px-2', 'py-1.5', 'hover:bg-surface-row-hover', 'focus:bg-surface-row-hover');
+  });
 });

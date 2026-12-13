@@ -89,6 +89,38 @@ function nearestRole(el: Element): { el: Element; role: string } | null {
   return null;
 }
 
+it('focuses the inset search field whose corners match the results', () => {
+  mount();
+  const search = screen.getByRole('combobox', { name: '메뉴 검색' });
+  expect(search).toHaveFocus();
+  expect(search).toHaveClass('popup-search-field', 'rounded-md');
+  expect(search.parentElement).toHaveClass('popup-search-inset', 'overflow-hidden');
+  expect(screen.getByRole('listbox')).toHaveClass('popup-search-inset', 'overflow-auto');
+  expect(screen.getAllByRole('option')[0]).toHaveClass('rounded-md');
+});
+
+it('places the single close button inside the search field after the input without ring collision', () => {
+  mount();
+  const search = screen.getByRole('combobox', { name: '메뉴 검색' });
+  const closeButtons = screen.getAllByRole('button', { name: '닫기' });
+  expect(closeButtons).toHaveLength(1);
+  const closeButton = closeButtons[0]!;
+  expect(closeButton.parentElement).toBe(search.parentElement);
+  expect(search.compareDocumentPosition(closeButton) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(search).toHaveClass('pr-10');
+  expect(closeButton).toHaveClass('right-2.5', 'top-1/2', '-translate-y-1/2', 'size-7', 'rounded-inset-md', 'focus-visible:ring-2', 'focus-visible:ring-inset', 'focus-visible:ring-focus-ring');
+  expect(closeButton).not.toHaveClass('focus:ring-offset-2');
+});
+
+it('gives only the active option a forced-colors system outline following its rounded corners', () => {
+  mount();
+  const options = screen.getAllByRole('option');
+  expect(options[0]).toHaveAttribute('aria-selected', 'true');
+  expect(options[0]).toHaveClass('rounded-md', 'bg-accent-primary-soft', 'forced-active-outline');
+  expect(options[1]).toHaveAttribute('aria-selected', 'false');
+  expect(options[1]).not.toHaveClass('bg-accent-primary-soft', 'forced-active-outline');
+});
+
 describe('CommandPalette space bundles (06 §9.1)', () => {
   it('uses navigation group typography for section labels', () => {
     mount();

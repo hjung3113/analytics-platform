@@ -7,7 +7,7 @@ type Row = DashboardAreaReport['items'][number];
 type Count = NonNullable<Row['voc']>['total'];
 type Ratio = NonNullable<Row['voc']>['task_link'];
 const focus =
-  'hover:underline focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus-ring';
+  'rounded-sm hover:underline focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus-ring';
 function href(link: AreaReportLink) {
   return `${link.pathname}?${new URLSearchParams(link.search).toString()}`;
 }

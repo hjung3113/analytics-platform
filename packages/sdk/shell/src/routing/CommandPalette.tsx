@@ -1,4 +1,4 @@
-import { CornerDownLeft, Search } from 'lucide-react';
+import { CornerDownLeft, Search, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { type MenuEntry, useI18n, useMessages, useRecentVisits } from '@ap/kernel';
 import { isImplementedMenu, useHostPlatform, useLeaveRequest, useOverlayState } from '@ap/kernel/host';
@@ -6,7 +6,7 @@ import type { Text } from '@ap/contracts';
 import { usePlatformMenu } from '../frame/platformMenu';
 import { SHELL_MESSAGES } from '../messages';
 import { isNearMiss, MATCH_NAME, matchRank, queryWords, type PaletteTarget } from './paletteMatch';
-import { cn, Dialog, DialogContent, DialogTitle, useImeEnterGuard } from '@ap/ui';
+import { cn, Dialog, DialogClose, DialogContent, DialogTitle, useImeEnterGuard } from '@ap/ui';
 
 /** §10: menu navigation is the palette's base responsibility; entity search/action commands are Deferred. */
 export function CommandPalette() {
@@ -111,7 +111,7 @@ export function CommandPalette() {
 
   let index = 0;
   return <Dialog open={paletteOpen} onOpenChange={setPaletteOpen}>
-      <DialogContent closeLabel={t('close')} scrim="palette" aria-describedby={undefined}
+      <DialogContent scrim="palette" aria-describedby={undefined}
         className="top-[12vh] w-[min(640px,92vw)] max-w-none translate-y-0 gap-0 overflow-hidden p-0"
         onOpenAutoFocus={() => {
           paletteSession?.claim(paletteOwner.current);
@@ -128,11 +128,11 @@ export function CommandPalette() {
           target?.focus({ preventScroll: true });
         }}>
         <DialogTitle className="sr-only">{t('goTo')}</DialogTitle>
-        <div className="flex items-center gap-2 border-b border-border-subtle px-4 pr-12 focus-within:ring-2 focus-within:ring-inset focus-within:ring-focus-ring">
-          <Search className="size-4 text-text-muted" aria-hidden />
+        <div className="popup-search-inset relative overflow-hidden border-b border-border-subtle py-1.5">
+          <Search className="pointer-events-none absolute left-4 top-1/2 size-4 -translate-y-1/2 text-text-muted" aria-hidden />
           <input value={q} onChange={e => { setQ(e.target.value); setActive(0); }} placeholder={t('palettePlaceholder')} aria-label={t('paletteName')}
             role="combobox" aria-expanded aria-controls="palette-list" aria-activedescendant={items[active] ? `palette-${items[active].id}` : undefined}
-            className="h-12 flex-1 bg-transparent text-base outline-none"
+            className="popup-search-field rounded-md pl-8 pr-10"
             onCompositionStart={ime.onCompositionStart} onCompositionEnd={ime.onCompositionEnd}
             onKeyDown={e => {
               if (ime.isComposingEnter(e)) return;
@@ -140,8 +140,14 @@ export function CommandPalette() {
               if (e.key === 'ArrowUp') { e.preventDefault(); setActive(a => Math.max(0, a - 1)); }
               if (e.key === 'Enter') { e.preventDefault(); go(active); }
             }} />
+          <DialogClose asChild>
+            <button type="button" className="forced-focus-outline absolute right-2.5 top-1/2 flex size-7 -translate-y-1/2 items-center justify-center rounded-inset-md text-text-muted transition-colors hover:bg-surface-row-hover hover:text-text-primary focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring disabled:pointer-events-none">
+              <X className="size-4" aria-hidden="true" />
+              <span className="sr-only">{t('close')}</span>
+            </button>
+          </DialogClose>
         </div>
-        <ul id="palette-list" role="listbox" className="max-h-[50vh] overflow-auto p-1.5">
+        <ul id="palette-list" role="listbox" className="popup-search-inset max-h-[50vh] overflow-auto py-1.5">
           {items.length === 0 && <li className="px-3 py-6 text-center text-sm text-text-muted">{t('paletteEmpty')}</li>}
           {suggested && <li role="presentation" className="px-3 pb-1 pt-2 text-sm text-text-muted">{t('paletteDidYouMean')}</li>}
           {sections.map(section => {
@@ -155,7 +161,7 @@ export function CommandPalette() {
                   // <system> › <section> › <menu> (15 §3.2); a name repeated right after itself is written once.
                   const base = [tx(registry.spaceOf(m)?.label ?? platformLabel), tx(registry.groupById(m.group).label), tx(m.label)].filter((name, at, names) => at === 0 || name !== names[at - 1]).join(' › ');
                   return <li key={m.id} id={`palette-${m.id}`} role="option" aria-selected={i === active} data-list-row data-selected={i === active ? '' : undefined} onMouseEnter={() => setActive(i)} onClick={() => go(i)}
-                    className={cn('flex cursor-pointer items-center gap-3 rounded-md px-3 py-2', i === active && 'bg-accent-primary-soft')}>
+                    className={cn('flex cursor-pointer items-center gap-3 rounded-md px-3 py-2', i === active && 'bg-accent-primary-soft forced-active-outline')}>
                     <Icon className="size-4 text-text-muted" aria-hidden />
                     <span className="min-w-0 flex-1 break-keep">
                       <span className="block text-sm font-medium">{tx(m.label)}</span>

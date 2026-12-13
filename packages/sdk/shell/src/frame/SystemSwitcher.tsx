@@ -155,7 +155,7 @@ export function SystemSwitcher() {
           const entries = [...cards.map(card => ({ space: card.space, entry: card.entry as typeof card.entry | null, permissions: null as string | null })), ...dimmed.map(({ space, permissions }) => ({ space, entry: null, permissions }))]
             .sort((x, y) => (order.get(x.space.id) ?? 0) - (order.get(y.space.id) ?? 0));
           return <><KeepFocusInside root={contentRef.current} token={entries.length} />{entries.length === 0
-          ? <p data-switcher-empty tabIndex={-1} className="px-4 py-6 text-center text-sm text-text-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring">{t('switcherEmpty')}</p>
+          ? <p data-switcher-empty tabIndex={-1} className="rounded-md px-4 py-6 text-center text-sm text-text-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-focus-ring">{t('switcherEmpty')}</p>
           : <ul className="grid grid-cols-2 gap-2 p-3">{entries.map(({ space, entry, permissions }) => {
             const Icon = spaceIcon(space.homeMenuId);
             if (entry === null) {
