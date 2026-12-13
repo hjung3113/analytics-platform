@@ -42,7 +42,7 @@ describe('dock title handle', () => {
   it('has no handle on a floating panel, whose window moves by its strip', async () => {
     const panels = ['a', 'b'].map(id => ({ id, title: `패널 ${id}`, render: () => <div>{id}</div> }));
     render(<I18nProvider><DockLayoutBase label="배치" panels={panels} layout={fitFixture(group(['a']))} onEdit={vi.fn()} separatorLabel={() => '경계'}
-      floating={{ panels: [{ panelId: 'b', x: 0, y: 48, width: 500, height: 440 }], peekId: null, peekHeightFloor: 360, onDismissPeek: vi.fn() }} /></I18nProvider>);
+      floating={{ panels: [{ panelId: 'b', x: 0, y: 48, width: 500, height: 440 }], peekHeightFloor: 360, onDismissPeek: vi.fn() }} /></I18nProvider>);
     await screen.findByRole('tab', { name: '패널 b' });
     await waitFor(() => { expect(screen.getByRole('tab', { name: '패널 a' }).querySelector('[data-dock-grip-icon]')).not.toBeNull(); });
     expect(screen.getByRole('tab', { name: '패널 b' }).querySelector('[data-dock-grip-icon]')).toBeNull();
