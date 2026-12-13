@@ -296,3 +296,48 @@ it.each([
   expect(status.parentElement).toHaveClass('min-w-0');
   expect(status).toHaveClass('min-w-0', 'whitespace-normal');
 });
+
+describe('unconfirmed collection in the narrow summary', () => {
+  const cases = [
+    ['ko', '데이터 수집 미확인', '자세히'],
+    ['en', 'Unconfirmed data checks · Collection', 'Details'],
+  ] as const;
+
+  function renderSummary(lang: 'ko' | 'en', status: string, detailsLabel: string) {
+    function Locale() {
+      const { setLang } = useI18n();
+      useEffect(() => setLang(lang), [setLang]);
+      return <DataTrustIndicator trust={trust} assessments={[
+        { kind: 'collection', state: 'unknown', reason: 'check_failed' },
+      ]} wrap summary />;
+    }
+    render(<I18nProvider><Locale /></I18nProvider>);
+    const button = screen.getByRole('button', { name: new RegExp(`${status} · ${detailsLabel}`) });
+    const summary = button.querySelector<HTMLElement>('[data-trust-short]')!;
+    return { button, summary, statusText: within(summary).getByText(status) };
+  }
+
+  it.each(cases)('%s: wraps at word boundaries with a fallback for overlong words', (lang, status, detailsLabel) => {
+    const { button, statusText } = renderSummary(lang, status, detailsLabel);
+    expect(button).toHaveClass('max-w-full');
+    expect(statusText).toHaveClass('min-w-0', 'whitespace-normal', 'break-keep', 'wrap-break-word');
+  });
+
+  it.each(cases)('%s: aligns the dot with the first status line', (lang, status, detailsLabel) => {
+    const { statusText } = renderSummary(lang, status, detailsLabel);
+    const statusGroup = statusText.parentElement!;
+    expect(statusGroup).toHaveClass('items-start', 'min-w-0', 'max-w-full');
+    const dot = statusGroup.querySelector('.rounded-pill');
+    expect(dot?.parentElement).toHaveClass('h-lh', 'items-center');
+  });
+
+  it.each(cases)('%s: lets the separator, Details and info icon move together', (lang, status, detailsLabel) => {
+    const { summary, statusText } = renderSummary(lang, status, detailsLabel);
+    const detailsGroup = within(summary).getByText(detailsLabel).parentElement!;
+    expect(summary).toHaveClass('flex-wrap');
+    expect(detailsGroup).toHaveClass('whitespace-nowrap');
+    expect(detailsGroup.previousElementSibling).toBe(statusText.parentElement);
+    expect(detailsGroup).toHaveTextContent(`·${detailsLabel}`);
+    expect(detailsGroup.querySelector('svg')).not.toBeNull();
+  });
+});
