@@ -18,6 +18,63 @@ interface StateWriteBoundary {
 
 const boundaries: readonly StateWriteBoundary[] = [
   {
+    schema: 'task',
+    table: 'tasks',
+    tableSource: 'db/schema/task.ts',
+    tableExport: 'tasks',
+    writerFile: 'modules/tasks/repo.ts',
+    includeInserts: true,
+    writers: {
+      insertTask: ['modules/tasks/service.ts'],
+      insertTaskScaleFixture: ['modules/tasks/index.ts', 'seed/scale-fixtures.ts'],
+      updateTaskMilestone: ['modules/tasks/service.ts'],
+      updateTaskResponsibility: ['modules/tasks/service.ts'],
+      updateTaskStatus: ['modules/tasks/service.ts'],
+    },
+    writeExceptions: [],
+  },
+  {
+    schema: 'task',
+    table: 'task_comments',
+    tableSource: 'db/schema/task.ts',
+    tableExport: 'taskComments',
+    writerFile: 'modules/tasks/repo.ts',
+    includeInserts: true,
+    writers: { insertTaskComment: ['modules/tasks/service.ts'] },
+    writeExceptions: [],
+  },
+  {
+    schema: 'task',
+    table: 'milestones',
+    tableSource: 'db/schema/task.ts',
+    tableExport: 'milestones',
+    writerFile: 'modules/milestones/repo.ts',
+    includeInserts: true,
+    writers: {
+      insertMilestone: ['modules/milestones/service.ts'],
+      insertMilestoneScaleFixture: ['modules/milestones/index.ts', 'seed/scale-fixtures.ts'],
+      updateMilestone: ['modules/milestones/service.ts'],
+    },
+    writeExceptions: [],
+  },
+  {
+    schema: 'task_request',
+    table: 'task_requests',
+    tableSource: 'db/schema/task-request.ts',
+    tableExport: 'taskRequests',
+    writerFile: 'modules/task-requests/repo.ts',
+    includeInserts: true,
+    writers: {
+      alignConvertedTaskRequestScaleFixtureTimestamp: ['modules/task-requests/index.ts', 'seed/scale-fixtures.ts'],
+      insertTaskRequest: ['modules/task-requests/service.ts'],
+      insertTaskRequestScaleFixture: ['modules/task-requests/index.ts', 'seed/scale-fixtures.ts'],
+      markTaskRequestConverted: ['modules/task-requests/commands.ts'],
+      updateAssignedReviewer: ['modules/task-requests/service.ts'],
+      updateTaskRequestDecision: ['modules/task-requests/service.ts'],
+    },
+    writeExceptions: [],
+  },
+  {
     schema: 'finding',
     table: 'findings',
     tableSource: 'db/schema/finding.ts',
@@ -203,7 +260,50 @@ function sqlStringArgument(checker: ts.TypeChecker, arg: ts.Expression): ts.Expr
   return undefined;
 }
 
-function sqlWrites(checker: ts.TypeChecker, boundary: StateWriteBoundary, tableSymbol: ts.Symbol) {
+type SqlText = string | {
+  head: string;
+  spans: { symbol: ts.Symbol | undefined; text: string }[];
+};
+
+type WriteTarget =
+  | { kind: 'table'; symbol: ts.Symbol; insert: boolean }
+  | { kind: 'sql'; text: SqlText };
+
+function writeTarget(checker: ts.TypeChecker, node: ts.Node): WriteTarget | undefined {
+  const taggedSql = ts.isTaggedTemplateExpression(node) && ts.isIdentifier(node.tag) && node.tag.text === 'sql';
+  let sql: ts.Expression | undefined;
+  if (taggedSql) {
+    sql = node.template;
+  } else if (ts.isCallExpression(node)) {
+    const callee = node.expression;
+    const method = memberName(callee);
+    const arg = node.arguments[0];
+    if (!arg) return undefined;
+    if (method === 'update' || method === 'delete' || method === 'insert') {
+      const symbol = tableArgumentSymbol(checker, arg);
+      return symbol && { kind: 'table', symbol, insert: method === 'insert' };
+    }
+    const rawSql = method === 'raw' && ts.isPropertyAccessExpression(callee) &&
+      ts.isIdentifier(callee.expression) && callee.expression.text === 'sql';
+    if (method === 'query' || method === 'execute' || rawSql) sql = sqlStringArgument(checker, arg);
+  }
+
+  if (!sql) return undefined;
+  if (ts.isStringLiteralLike(sql)) return { kind: 'sql', text: sql.text };
+  if (!ts.isTemplateExpression(sql)) return undefined;
+  return {
+    kind: 'sql',
+    text: {
+      head: sql.head.text,
+      spans: sql.templateSpans.map((span) => ({
+        symbol: taggedSql ? tableArgumentSymbol(checker, span.expression) : undefined,
+        text: span.literal.text,
+      })),
+    },
+  };
+}
+
+function writesTable(boundary: StateWriteBoundary, tableSymbol: ts.Symbol) {
   const { schema, table, includeInserts } = boundary;
   const qualifiedName = `(?:"${schema}"|${schema})\\s*\\.\\s*(?:"${table}"|${table})`;
   const writeVerbs = includeInserts ? 'UPDATE|DELETE\\s+FROM|INSERT\\s+INTO' : 'UPDATE|DELETE\\s+FROM';
@@ -212,44 +312,54 @@ function sqlWrites(checker: ts.TypeChecker, boundary: StateWriteBoundary, tableS
     'i',
   );
 
-  return (node: ts.Node, method: string | undefined, arg: ts.Expression | undefined): boolean => {
-    const taggedSql = ts.isTaggedTemplateExpression(node) && ts.isIdentifier(node.tag) && node.tag.text === 'sql';
-    let sql: ts.Expression | undefined;
-    if (taggedSql) {
-      sql = node.template;
-    } else if (arg && ts.isCallExpression(node)) {
-      const callee = node.expression;
-      const rawSql = method === 'raw' && ts.isPropertyAccessExpression(callee) &&
-        ts.isIdentifier(callee.expression) && callee.expression.text === 'sql';
-      if (method === 'query' || method === 'execute' || rawSql) {
-        sql = sqlStringArgument(checker, arg);
+  return (target: WriteTarget): boolean => {
+    if (target.kind === 'table') {
+      return target.symbol === tableSymbol && (!target.insert || boundary.includeInserts === true);
+    }
+    const sql = target.text;
+    let text: string;
+    if (typeof sql === 'string') text = sql;
+    else {
+      text = sql.head;
+      for (const span of sql.spans) {
+        // Drizzle renders a schema table as a qualified identifier. Keep every other hole opaque.
+        text += (span.symbol === tableSymbol ? `"${schema}"."${table}"` : '\0') + span.text;
       }
     }
-    if (!sql) return false;
-
-    let text: string;
-    if (ts.isStringLiteralLike(sql)) text = sql.text;
-    else if (ts.isTemplateExpression(sql)) {
-      text = sql.head.text;
-      for (const span of sql.templateSpans) {
-        // Drizzle renders a schema table as a qualified identifier. Keep every other hole opaque.
-        const tableHole = taggedSql && tableArgumentSymbol(checker, span.expression) === tableSymbol;
-        text += (tableHole ? `"${schema}"."${table}"` : '\0') + span.literal.text;
-      }
-    } else return false;
-
     // Ignore SQL and TypeScript line comments inside literal text.
     return write.test(text.replace(/^[ \t]*(?:--|\/\/).*$/gm, ''));
   };
+}
+
+function importedSymbol(checker: ts.TypeChecker, node: ts.Node): ts.Symbol | undefined {
+  if (ts.isImportSpecifier(node) || ts.isExportSpecifier(node)) {
+    return checker.getSymbolAtLocation(node.name);
+  }
+  if (ts.isImportClause(node) && node.name) {
+    return checker.getSymbolAtLocation(node.name);
+  }
+
+  let moduleSpecifier: ts.Expression | undefined;
+  if (ts.isImportDeclaration(node) && node.importClause?.namedBindings &&
+    ts.isNamespaceImport(node.importClause.namedBindings)
+  ) {
+    moduleSpecifier = node.moduleSpecifier;
+  } else if (ts.isExportDeclaration(node) && (!node.exportClause || ts.isNamespaceExport(node.exportClause))) {
+    moduleSpecifier = node.moduleSpecifier;
+  } else if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
+    moduleSpecifier = node.arguments[0];
+  }
+
+  if (!moduleSpecifier || !ts.isStringLiteralLike(moduleSpecifier)) return undefined;
+  return checker.getSymbolAtLocation(moduleSpecifier);
 }
 
 // Resolve exports by symbol, so a barrel can rename a writer without concealing it.
 // A namespace import or literal import() receives every writer exported by the
 // namespace, even when the caller never selects a particular member.
 function importedWriters(checker: ts.TypeChecker, writers: ReadonlyMap<ts.Symbol, string>) {
-  const namespaceCache = new Map<ts.Symbol, readonly string[]>();
-  const noWriters: readonly string[] = [];
-  function referencedWriters(symbol: ts.Symbol | undefined, seen = new Set<ts.Symbol>()): string[] {
+  const cache = new Map<ts.Symbol, readonly string[]>();
+  function referencedWriters(symbol: ts.Symbol, seen: Set<ts.Symbol>): string[] {
     const target = unalias(checker, symbol);
     if (!target) return [];
     const writer = writers.get(target);
@@ -259,37 +369,62 @@ function importedWriters(checker: ts.TypeChecker, writers: ReadonlyMap<ts.Symbol
     return checker.getExportsOfModule(target).flatMap((item) => referencedWriters(item, seen));
   }
 
-  return (node: ts.Node): readonly string[] => {
-    if (ts.isImportSpecifier(node) || ts.isExportSpecifier(node)) {
-      return referencedWriters(checker.getSymbolAtLocation(node.name));
-    }
-    if (ts.isImportClause(node) && node.name) {
-      return referencedWriters(checker.getSymbolAtLocation(node.name));
-    }
-
-    let moduleSpecifier: ts.Expression | undefined;
-    if (ts.isImportDeclaration(node) && node.importClause?.namedBindings &&
-      ts.isNamespaceImport(node.importClause.namedBindings)
-    ) {
-      moduleSpecifier = node.moduleSpecifier;
-    } else if (ts.isExportDeclaration(node) && (!node.exportClause || ts.isNamespaceExport(node.exportClause))) {
-      moduleSpecifier = node.moduleSpecifier;
-    } else if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
-      moduleSpecifier = node.arguments[0];
-    }
-
-    if (!moduleSpecifier || !ts.isStringLiteralLike(moduleSpecifier)) return noWriters;
-    const module = checker.getSymbolAtLocation(moduleSpecifier);
-    if (!module) return noWriters;
-    const cached = namespaceCache.get(module);
+  return (symbol: ts.Symbol): readonly string[] => {
+    const cached = cache.get(symbol);
     if (cached) return cached;
-    const found = referencedWriters(module);
-    namespaceCache.set(module, found);
+    const found = referencedWriters(symbol, new Set());
+    cache.set(symbol, found);
     return found;
   };
 }
 
-function verifyBoundary(program: ts.Program, root: string, boundary: StateWriteBoundary): string[] {
+interface SourceSites {
+  source: ts.SourceFile;
+  file: string;
+  writes: { node: ts.Node; target: WriteTarget; owner: ts.Symbol | undefined }[];
+  imports: Set<ts.Symbol>;
+}
+
+function scanSources(program: ts.Program, root: string, rows: readonly StateWriteBoundary[]): SourceSites[] {
+  const checker = program.getTypeChecker();
+  const writerSources = new Set(rows.map((row) => program.getSourceFile(path.join(root, row.writerFile))));
+  const sites: SourceSites[] = [];
+  for (const source of program.getSourceFiles()) {
+    const file = path.relative(root, source.fileName).split(path.sep).join('/');
+    const writes: SourceSites['writes'] = [];
+    const imports: SourceSites['imports'] = new Set();
+    function visit(node: ts.Node, owner?: ts.Symbol): void {
+      const target = writeTarget(checker, node);
+      if (target) writes.push({ node, target, owner });
+      const imported = importedSymbol(checker, node);
+      if (imported) imports.add(imported);
+      ts.forEachChild(node, (child) => visit(child, owner));
+    }
+
+    for (const statement of source.statements) {
+      // A repo writer is declared as a top-level function or exported variable.
+      if (writerSources.has(source) && ts.isVariableStatement(statement)) {
+        for (const declaration of statement.declarationList.declarations) {
+          visit(declaration, checker.getSymbolAtLocation(declaration.name));
+        }
+      } else {
+        const owner = writerSources.has(source) && ts.isFunctionDeclaration(statement) && statement.name
+          ? checker.getSymbolAtLocation(statement.name)
+          : undefined;
+        visit(statement, owner);
+      }
+    }
+    if (writes.length || imports.size) sites.push({ source, file, writes, imports });
+  }
+  return sites;
+}
+
+function verifyBoundary(
+  program: ts.Program,
+  root: string,
+  boundary: StateWriteBoundary,
+  sites = scanSources(program, root, [boundary]),
+): string[] {
   const checker = program.getTypeChecker();
   const table = `${boundary.schema}.${boundary.table}`;
   const tableSource = program.getSourceFile(path.join(root, boundary.tableSource));
@@ -309,41 +444,21 @@ function verifyBoundary(program: ts.Program, root: string, boundary: StateWriteB
     importers.set(name, new Set());
   }
 
-  const rawWrites = sqlWrites(checker, boundary, tableSymbol);
-  const imports = importedWriters(checker, writers);
-  for (const source of program.getSourceFiles()) {
-    const file = path.relative(root, source.fileName).split(path.sep).join('/');
-    function visit(node: ts.Node, owner?: string): void {
-      const method = ts.isCallExpression(node) ? memberName(node.expression) : undefined;
-      const arg = ts.isCallExpression(node) ? node.arguments[0] : undefined;
-      const drizzleWrite = (method === 'update' || method === 'delete' ||
-        (boundary.includeInserts && method === 'insert')) && arg &&
-        tableArgumentSymbol(checker, arg) === tableSymbol;
-      if (drizzleWrite || rawWrites(node, method, arg)) {
-        if (file === boundary.writerFile && owner) writtenBy.add(owner);
-        else if (!boundary.writeExceptions.includes(file)) {
-          const { line } = source.getLineAndCharacterOfPosition(node.getStart(source));
-          problems.push(`${file}:${line + 1}: route the ${table} write through a listed writer in ${boundary.writerFile}`);
-        }
+  const matchesTable = writesTable(boundary, tableSymbol);
+  const matchesWriters = importedWriters(checker, writers);
+  for (const { source, file, writes, imports } of sites) {
+    for (const { node, target, owner } of writes) {
+      if (!matchesTable(target)) continue;
+      const writer = source === writerSource && owner && writers.get(owner);
+      if (file === boundary.writerFile && writer) writtenBy.add(writer);
+      else if (!boundary.writeExceptions.includes(file)) {
+        const { line } = source.getLineAndCharacterOfPosition(node.getStart(source));
+        problems.push(`${file}:${line + 1}: route the ${table} write through a listed writer in ${boundary.writerFile}`);
       }
-
-      for (const writer of imports(node)) importers.get(writer)?.add(file);
-      ts.forEachChild(node, (child) => visit(child, owner));
     }
 
-    for (const statement of source.statements) {
-      // A repo writer is declared as a top-level function or exported variable.
-      let owner: string | undefined;
-      if (source === writerSource && ts.isFunctionDeclaration(statement) && statement.name) {
-        const symbol = checker.getSymbolAtLocation(statement.name);
-        if (symbol) owner = writers.get(symbol);
-      }
-      if (source === writerSource && ts.isVariableStatement(statement)) {
-        for (const declaration of statement.declarationList.declarations) {
-          const symbol = checker.getSymbolAtLocation(declaration.name);
-          visit(declaration, symbol && writers.get(symbol));
-        }
-      } else visit(statement, owner);
+    for (const symbol of imports) {
+      for (const writer of matchesWriters(symbol)) importers.get(writer)?.add(file);
     }
   }
 
@@ -362,6 +477,7 @@ function verifyBoundary(program: ts.Program, root: string, boundary: StateWriteB
 
 describe('state write boundary (#4031)', () => {
   let program: ts.Program | undefined;
+  let sites: SourceSites[] | undefined;
   it.each(boundaries.map((boundary) => [`${boundary.schema}.${boundary.table}`, boundary] as const))(
     'pins %s writes and writer imports',
     (_table, boundary) => {
@@ -371,7 +487,8 @@ describe('state write boundary (#4031)', () => {
         ts.sys.readDirectory(SRC, ['.ts', '.tsx', '.mts', '.cts'], ['**/__tests__/**', '**/test-support/**']),
         compilerOptions,
       );
-      expect(verifyBoundary(program, SRC, boundary)).toEqual([]);
+      sites ??= scanSources(program, SRC, boundaries);
+      expect(verifyBoundary(program, SRC, boundary, sites)).toEqual([]);
     },
     SOURCE_SCAN_TIMEOUT_MS,
   );

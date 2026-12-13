@@ -9,8 +9,6 @@ import {
   listTaskCommentsQuerySchema,
   listTasksQuerySchema,
   patchTaskStatusRequestSchema,
-  splitTaskListTokens,
-  taskPrioritySchema,
 } from '@ap/feature-shared';
 
 import { fieldsFromZodIssues, sendError } from '../../lib/errors.js';
@@ -23,6 +21,7 @@ import { requireSession } from '../../middleware/require-session.js';
 import { requireWorkspace } from '../../middleware/require-workspace.js';
 import type { SessionService } from '../auth/session-service.js';
 import { hashRequestBody } from '../core/idempotency/canonicalize.js';
+import { parseTaskPriorityFilter } from './domain/priority.js';
 import type { TasksService } from './service.js';
 
 export interface TasksRoutesOptions {
@@ -32,12 +31,10 @@ export interface TasksRoutesOptions {
   rateLimitConfig?: { mutation?: Record<string, unknown>; read?: Record<string, unknown> };
 }
 
-const taskListRouteQuerySchema = listTasksQuerySchema.transform(({ priority, ...query }) => ({
-  ...query,
-  ...(priority === undefined
-    ? {}
-    : { priorities: splitTaskListTokens(priority).map((token) => taskPrioritySchema.parse(token)) }),
-}));
+const taskListRouteQuerySchema = listTasksQuerySchema.transform(({ priority, ...query }) => {
+  const priorities = parseTaskPriorityFilter(priority);
+  return { ...query, ...(priorities === undefined ? {} : { priorities }) };
+});
 
 export const tasksRoutes: FastifyPluginAsync<TasksRoutesOptions> = async (app, opts) => {
   const { sessionService, tasksService, workspaceId, rateLimitConfig } = opts;
