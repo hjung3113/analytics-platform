@@ -113,6 +113,52 @@ export function classifyTriageMutationError(err: unknown): TriageMutationDecisio
           lockPanel: true,
           toast: { level: 'error', message: '이미 처리된 요청입니다.' },
         };
+      case 'attachment.too_large':
+      case 'attachment.unsupported_type':
+      case 'auth.email_conflict':
+      case 'auth.session_expired':
+      case 'auth.session_invalid':
+      case 'auth.session_required':
+      case 'auth.token_invalid':
+      case 'auth.workspace_mismatch':
+      case 'conflict.capability_already_denied':
+      case 'conflict.capability_already_granted':
+      case 'conflict.duplicate_slug':
+      case 'conflict.permission_group_name_taken':
+      case 'conflict.permission_not_active':
+      case 'conflict.permission_request_duplicate':
+      case 'conflict.saved_view_name_taken':
+      case 'conflict.space_grants_disabled':
+      case 'conflict.survey_not_open':
+      case 'conflict.survey_response_already_submitted':
+      case 'conflict.survey_results_unavailable':
+      case 'conflict.system_managed':
+      case 'conflict.triage_already_committed':
+      case 'internal.unexpected':
+      case 'not_found.record':
+      case 'not_implemented.todo':
+      case 'permission.cross_site_request':
+      case 'permission.session_required':
+      case 'rate_limited.ip':
+      case 'rate_limited.workspace':
+      case 'reporter_facing_status.gate_blocked':
+      case 'reporter_facing_status.invalid_transition':
+      case 'rich_content.disallowed_attr':
+      case 'rich_content.disallowed_node':
+      case 'rich_content.external_image_forbidden':
+      case 'rich_content.invalid_attr_value':
+      case 'rich_content.missing_required_attr':
+      case 'service.unavailable':
+      case 'storage.unavailable':
+      case 'validation.failed':
+      case 'validation.immutable_field':
+      case 'validation.malformed_idempotency_key':
+      case 'validation.malformed_request':
+      case 'validation.sensitive_reason_required':
+      case 'validation.unexpected_field':
+      case 'validation.unknown_capability':
+      case 'voc.reporter_status_via_public_update_only':
+      case 'voc.severity_not_user_settable':
       default:
         return {
           restore: true,

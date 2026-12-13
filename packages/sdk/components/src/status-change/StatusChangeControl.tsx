@@ -150,6 +150,12 @@ function reduceStatusChange(state: State, action: Action): State {
     case 'unlinked':
       if (panel?.feedback !== action.feedback) return state;
       return { ...state, panel: { ...panel, feedback: { ...panel.feedback, notice: 'error' } } };
+    case 'attempt':
+    case 'cancel':
+    case 'choose':
+    case 'edit':
+    case 'open':
+    case 'submit':
     default:
   }
   // User actions wait for the request to settle.
@@ -162,6 +168,9 @@ function reduceStatusChange(state: State, action: Action): State {
       return { panel: null, locked: false, focus: { kind: 'discarded' } };
     case 'choose':
       return panel ? { ...state, panel: { ...CHOOSING, selection: { targetId: action.targetId } } } : state;
+    case 'attempt':
+    case 'edit':
+    case 'submit':
     default:
   }
   if (!panel || panel.selection !== action.selection) return state;

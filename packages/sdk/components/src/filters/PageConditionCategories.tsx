@@ -343,6 +343,7 @@ function OptionConditionCategory(props: CategoryProps) {
           {kind.lists.map(list => <div key={list.id}>{unknown(list.key, groups.flatMap(group => group.lists[list.id] ?? []))}</div>)}
         </div>;
       }
+      case 'tree': break;
     }
   }
   let selectionSummary: string | null = null;

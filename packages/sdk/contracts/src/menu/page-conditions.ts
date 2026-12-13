@@ -35,6 +35,11 @@ export function pageConditionKeys(category: PageConditionCategory): string[] {
   switch (kind.type) {
     case 'date': return [kind.from, kind.to];
     case 'groupedChecks': return kind.lists.map(list => list.key);
+    case 'multi':
+    case 'range':
+    case 'search':
+    case 'select':
+    case 'tree':
     default: return [kind.key];
   }
 }

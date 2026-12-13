@@ -259,6 +259,7 @@ function FollowupFeedback({ write, projectionNotice, canRequestFollowup, pending
       return <p role="alert" className="text-xs text-text-danger-label">{tx(vfText.blockedClosed)}</p>;
     case 'idempotency_key_reuse':
       return <p role="alert" className="text-xs text-text-danger-label">{tx(vfText.followupIdReused)}</p>;
+    case undefined:
     default:
       return <div className="grid gap-2">
         <WriteError result={result} onRetry={onRetry} retryDisabled={pending || !canRequestFollowup} />

@@ -100,6 +100,7 @@ function columnFilter<Column extends AnyPgColumn>(
       return and(isNotNull(column), notInArray<Column>(column, condition.values));
     case 'isEmpty':
       return isNull(column);
+    case 'isNotEmpty':
     default:
       return isNotNull(column);
   }

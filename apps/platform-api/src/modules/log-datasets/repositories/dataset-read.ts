@@ -49,6 +49,7 @@ function setFilter(column: SQL | typeof d.scenarioTags | typeof d.modelIds, cast
       return sql`(cardinality(${column}) > 0 and not (${column} && ${values}))`;
     case 'isEmpty':
       return sql`cardinality(${column}) = 0`;
+    case 'isNotEmpty':
     default:
       return sql`cardinality(${column}) > 0`;
   }

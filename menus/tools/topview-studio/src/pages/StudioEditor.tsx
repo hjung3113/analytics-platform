@@ -49,6 +49,10 @@ const failureText = (result: ActionResult<unknown>, subject: string): string => 
     case 'forbidden': return `권한이 없어 ${subject}하지 못했습니다.`;
     case 'invalid': return result.fieldErrors[0] ? fieldErrorLine(result.fieldErrors[0]) : `${subject}하지 못했습니다.`;
     case 'not_found': return `대상을 찾을 수 없어 ${subject}하지 못했습니다.`;
+    case 'conflict':
+    case 'error':
+    case 'ok':
+    case 'unknown':
     default: return result.message ?? `${subject}하지 못했습니다.`;
   }
 };

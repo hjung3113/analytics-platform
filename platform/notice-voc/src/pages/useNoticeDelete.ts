@@ -17,6 +17,7 @@ async function undoDelete(restore: NonNullable<PlatformAdapter['restoreNotice']>
     case 'conflict': return { ok: false, reason: 'conflict', detail: formatText(NOTICE_VOC_MESSAGES.noticeDialogsRestoreChangedElsewhere, lang) };
     case 'forbidden': return { ok: false, reason: 'forbidden', detail: formatText(NOTICE_VOC_MESSAGES.noticeDialogsRestoreForbidden, lang) };
     case 'not_found': return { ok: false, reason: 'unavailable', detail: formatText(NOTICE_VOC_MESSAGES.noticeDialogsRestoreRecordGone, lang) };
+    case 'invalid':
     default: return { ok: false, reason: 'invalid' };
   }
 }

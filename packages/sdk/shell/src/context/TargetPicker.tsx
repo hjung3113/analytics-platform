@@ -248,6 +248,11 @@ function TargetPickerSession({ global: g, cap, onChange, presetAxes, invalid, co
           }
           break;
         }
+        case 'lot':
+        case 'metric':
+        case 'ppid':
+        case 'recipe':
+        case 'time': break;
       }
     }
     return patch;

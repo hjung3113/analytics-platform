@@ -20,6 +20,8 @@ function failureOf<T>(res: ActionResponse<T>): Failure | null {
     case 'forbidden': return { kind: 'forbidden' };
     case 'not_found': return { kind: 'not_found' };
     case 'invalid': return { kind: 'invalid' };
+    case 'error':
+    case 'unknown':
     default: return { kind: 'retry' };
   }
 }

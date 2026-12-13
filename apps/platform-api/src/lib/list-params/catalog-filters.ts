@@ -53,6 +53,7 @@ function validValue(spec: CatalogFilterFieldSpec, v: string): boolean {
       return (spec.allowed ?? []).includes(v);
     case 'text':
       return v.trim() !== '' && v.length <= (spec.maxLength ?? FILTER_TEXT_MAX) && !unsafeText(v);
+    case 'uuid':
     default:
       return UUID.test(v) || (spec.literals ?? []).includes(v);
   }
@@ -66,6 +67,7 @@ function valueMessage(id: string, spec: CatalogFilterFieldSpec): string {
       return `filter ${id} values are one of ${(spec.allowed ?? []).join(', ')}`;
     case 'text':
       return `filter ${id} values are non-blank text of at most ${spec.maxLength ?? FILTER_TEXT_MAX} characters`;
+    case 'uuid':
     default:
       return `filter ${id} values are uuid strings${spec.literals?.length ? ` or ${spec.literals.join(', ')}` : ''}`;
   }
