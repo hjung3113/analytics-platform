@@ -42,7 +42,11 @@ export function modelPickerParams(
 ): ModelParams {
   return {
     q: q || null, page: index, pageSize,
-    ...(projectsOnly ? { includeClosedProjects: false, filters: [{ id: 'stage', op: 'isNotEmpty' }] } : {}),
+    ...(projectsOnly ? {
+      includeClosedProjects: false,
+      filters: [{ id: 'stage', op: 'isNotEmpty' }],
+      sorting: [{ id: 'projectActivity', desc: true }],
+    } : {}),
   };
 }
 

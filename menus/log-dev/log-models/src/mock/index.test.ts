@@ -334,3 +334,67 @@ describe('actor names from the one mock people list (3763i Q38)', () => {
     expect(read('projectDetail', { projectId: PROJECT_ID })).toMatchObject({ owner: { id: 'u-kangminseo', displayName: '강민서' } });
   });
 });
+
+describe('models projectActivity sorting (#4133)', () => {
+  const listByActivity = (ids: string[], actor = 'admin', extra: Params = {}) =>
+    readAs(actor, 'models', {
+      page: 0, pageSize: 10, includeClosedProjects: false,
+      filters: [{ id: 'id', op: 'in', value: ids }],
+      sorting: [{ id: 'projectActivity', desc: true }],
+      ...extra,
+    }) as { rows: { id: string; code: string }[]; total: number };
+
+  it('orders open projects by recent write activity, ignoring model updatedAt, and breaks ties by code then id', () => {
+    const mA = stageLifecycleFixture({ withoutProject: true });
+    const mB = stageLifecycleFixture({ withoutProject: true });
+    const mC = stageLifecycleFixture({ withoutProject: true });
+    const mNone = stageLifecycleFixture({ withoutProject: true });
+    models.find(m => m.id === mA.modelId)!.code = 'ACT-A';
+    models.find(m => m.id === mB.modelId)!.code = 'ACT-B';
+    models.find(m => m.id === mC.modelId)!.code = 'ACT-C';
+    models.find(m => m.id === mNone.modelId)!.code = 'ACT-0';
+
+    const pA = (write('projectCreate', { modelId: mA.modelId, ownerActorId: 'admin', kind: 'new' })?.data as { projectId: string }).projectId;
+    const pB = (write('projectCreate', { modelId: mB.modelId, ownerActorId: 'admin', kind: 'new' })?.data as { projectId: string }).projectId;
+    const pC = (write('projectCreate', { modelId: mC.modelId, ownerActorId: 'admin', kind: 'new' })?.data as { projectId: string }).projectId;
+
+    // Make A's model.updatedAt far in the future; projectActivity must not use it.
+    models.find(m => m.id === mA.modelId)!.updatedAt = '2099-01-01T00:00:00.000Z';
+
+    // Open a round on A with a future timestamp, and set a later request on C.
+    const rA = (write('roundOpen', { projectId: pA, sampleSet: { files: [{ fileRef: 'a.log', order: 1, sha256: 'a'.repeat(64) }], sourceOwner: 'fab' } })?.data as { roundId: string }).roundId;
+    const rC = (write('roundOpen', { projectId: pC, sampleSet: { files: [{ fileRef: 'c.log', order: 1, sha256: 'a'.repeat(64) }], sourceOwner: 'fab' } })?.data as { roundId: string }).roundId;
+    rounds.find(r => r.id === rA)!.createdAt = '2027-01-02T00:00:00.000Z';
+    rounds.find(r => r.id === rC)!.createdAt = '2027-01-01T00:00:00.000Z';
+    const qC = (write('requestCreate', { roundId: rC, priority: 1, immediate: false })?.data as { requestId: string }).requestId;
+    requests.find(q => q.id === qC)!.createdAt = '2027-01-03T00:00:00.000Z';
+
+    // Order before paging: C (Jan 3), A (Jan 2), B (creation time), None (no project -> last).
+    const ids = [mA.modelId, mB.modelId, mC.modelId, mNone.modelId];
+    const page0 = listByActivity(ids, 'admin', { page: 0, pageSize: 2 });
+    const page1 = listByActivity(ids, 'admin', { page: 1, pageSize: 2 });
+    expect(page0.total).toBe(4);
+    expect(page0.rows.map(r => r.code)).toEqual(['ACT-C', 'ACT-A']);
+    expect(page1.rows.map(r => r.code)).toEqual(['ACT-B', 'ACT-0']);
+
+    // Force an exact tie between A and C -> tie-breaker orders by model code (ACT-A before ACT-C).
+    requests.find(q => q.id === qC)!.createdAt = '2027-01-02T00:00:00.000Z';
+    expect(listByActivity([mA.modelId, mC.modelId]).rows.map(r => r.code)).toEqual(['ACT-A', 'ACT-C']);
+    expect(pB).toBeTruthy();
+  });
+
+  it('excludes activity on rounds hidden from the viewer when sorting by projectActivity', () => {
+    const hidden = stageLifecycleFixture({ roundOwnerReaders: ['admin'] });
+    const visible = stageLifecycleFixture();
+    models.find(m => m.id === hidden.modelId)!.code = 'VIS-A';
+    models.find(m => m.id === visible.modelId)!.code = 'VIS-B';
+    rounds.find(r => r.id === hidden.roundId)!.createdAt = '2027-02-02T00:00:00.000Z';
+    requests.find(q => q.id === hidden.requestId)!.createdAt = '2027-02-02T00:00:00.000Z';
+    rounds.find(r => r.id === visible.roundId)!.createdAt = '2027-02-01T00:00:00.000Z';
+    requests.find(q => q.id === visible.requestId)!.createdAt = '2027-02-01T00:00:00.000Z';
+
+    const ids = [hidden.modelId, visible.modelId];
+    expect(listByActivity(ids, 'admin').rows.map(r => r.code)).toEqual(['VIS-A', 'VIS-B']);
+    expect(listByActivity(ids, 'viewer').rows.map(r => r.code)).toEqual(['VIS-B', 'VIS-A']);
+  });
+});

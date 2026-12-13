@@ -303,6 +303,24 @@ export function mockRoundVfSnapshot(roundId: string) {
   };
 }
 
+/** VF decision and follow-up timestamps for requests on rounds visible to the caller. */
+export function mockVfActivityTimestamps(visibleRequestIds: ReadonlySet<string>): string[] {
+  const times: string[] = [];
+  for (const requestId of visibleRequestIds) {
+    const snapshot = snapshots.get(requestId);
+    if (!snapshot) continue;
+    times.push(AT);
+    for (const item of snapshot.items) {
+      for (const decision of item.decisions) times.push(decision.recordedAt);
+    }
+    for (const entry of snapshot.followups) {
+      times.push(entry.createdAt);
+      if (entry.cancelledAt) times.push(entry.cancelledAt);
+    }
+  }
+  return times;
+}
+
 export function readVfReview(params: Params, actor: RoleId): VfReview | null {
   const request = requestOf(String(params.requestId).toLowerCase());
   const attemptId = String(params.attemptId).toLowerCase();

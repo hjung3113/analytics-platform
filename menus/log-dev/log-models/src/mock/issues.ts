@@ -46,6 +46,39 @@ function seed() {
 seed();
 export const resetIssues = seed;
 
+/** Activity timestamps for visible issues of one project and comments on its visible rounds. */
+export function mockIssueActivityTimestamps(projectId: string, visibleRoundIds: ReadonlySet<string>): string[] {
+  const times: string[] = [];
+  const visibleIssueIds = new Set<string>();
+  for (const issue of store.issues) {
+    if (issue.projectId !== projectId || !visibleRoundIds.has(issue.firstRoundId)) continue;
+    visibleIssueIds.add(issue.id);
+    times.push(issue.createdAt);
+  }
+  for (const occ of store.occurrences) {
+    if (!visibleIssueIds.has(occ.issueId) || !visibleRoundIds.has(occ.roundId)) continue;
+    times.push(occ.createdAt);
+    for (const ref of occ.evidence) times.push(ref.createdAt);
+  }
+  for (const comment of store.comments) {
+    if (comment.target.startsWith('issue:') && visibleIssueIds.has(comment.target.slice(6))) {
+      times.push(comment.createdAt);
+    } else if (comment.target.startsWith('round:') && visibleRoundIds.has(comment.target.slice(6))) {
+      times.push(comment.createdAt);
+    }
+  }
+  for (const event of store.events) {
+    if (visibleIssueIds.has(event.issueId)) times.push(event.createdAt);
+  }
+  for (const transition of store.transitions) {
+    if (visibleIssueIds.has(transition.issueId)) times.push(transition.createdAt);
+  }
+  for (const att of store.attachments) {
+    if (visibleIssueIds.has(att.issueId)) times.push(att.createdAt);
+  }
+  return times;
+}
+
 /** Stages the attachment row's archived state independently of its activity history. */
 export function archiveIssueFile(attachmentId: string) {
   const file = issueFiles.get(attachmentId);

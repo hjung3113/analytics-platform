@@ -4,7 +4,7 @@ import { isUuid, PROJECT_MATERIALS_PER_ATTACH, PROJECT_MATERIAL_UPLOAD_PROFILE, 
 
 type Params = Record<string, unknown>;
 type Operation = 'projectMaterialAttach' | 'projectMaterialDelete';
-type Material = { row: ProjectMaterial; projectId: string; deletion?: { eventId: string; reason: string; actorId: string } };
+type Material = { row: ProjectMaterial; projectId: string; deletion?: { eventId: string; reason: string; actorId: string; deletedAt: string } };
 type Uploads = {
   readUpload?(id: string, profile?: UploadFileProfile): UploadContent | null;
   claimUploads?(ids: readonly string[]): void;
@@ -14,6 +14,16 @@ const materials = new Map<string, Material>();
 export const seedProjectMaterial = (projectId: string, row: ProjectMaterial) => materials.set(row.id, { projectId, row });
 export const resetProjectMaterials = () => materials.clear();
 export const isProjectMaterialAction = (name: string): name is Operation => name === 'projectMaterialAttach' || name === 'projectMaterialDelete';
+
+export function mockProjectMaterialActivityTimestamps(projectId: string): string[] {
+  const times: string[] = [];
+  for (const file of materials.values()) {
+    if (file.projectId !== projectId) continue;
+    times.push(file.row.linkedAt);
+    if (file.deletion) times.push(file.deletion.deletedAt);
+  }
+  return times;
+}
 
 export function readProjectMaterials(projectId: string): ProjectMaterials {
   return { rows: [...materials.values()]
@@ -54,7 +64,7 @@ export function writeProjectMaterials(name: Operation, input: Params, actorId: s
     const reason = projectMaterialDeleteReason.parse(input.reason);
     if (reasonNamesFile(reason, file.row.name)) throw new MockActionInvalid([field(['reason'], 'contains_file_name')]);
     const eventId = randomUuidV4();
-    file.deletion = { eventId, reason, actorId };
+    file.deletion = { eventId, reason, actorId, deletedAt: new Date().toISOString() };
     return { data: { eventId, attachmentId }, version: null };
   }
 

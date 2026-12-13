@@ -7,7 +7,7 @@ import { ISSUE_ACTIONS, ISSUE_READS, findIssuePreviewFile, handleIssueAction, is
 import { opinionScale, opinionRules, unlinkedOpinions, opinionHistory } from './opinions';
 import { readDiagnostics } from './diagnostics';
 import { catalogSoftwareLabel, findCatalogSoftware, roundSoftwareLabel } from './software';
-import { isOpenMockProject, readCatalogModels, readModels } from './model-catalog';
+import { isOpenMockProject, mockModelCodeKey, mockProjectActivityAt, readCatalogModels, readModels } from './model-catalog';
 import { readHierarchy, validateHierarchy } from './hierarchy';
 import { handleVfCommand, handleVfIssueCommand, isVfCommand, isVfIssueCommand, readVfReview, resetVfReview, validateVfIssueCommand, validateVfRead, vfIssueVersion } from './vf-review/model';
 import {
@@ -114,14 +114,33 @@ function read(name: string, p: Params, actor: RoleId): unknown {
       if (f.id === 'processes' && f.op === 'in') rows = rows.filter(m => m.processes.some(x => f.value.includes(x.id)));
     }
     const sorting = (p.sorting ?? []) as PageSort[];
+    const sortByActivity = sorting.some(sort => sort.id === 'projectActivity');
+    const activityByModel = sortByActivity
+      ? new Map(rows.map(row => [row.id, mockProjectActivityAt(row.project?.projectId, actor)]))
+      : null;
     rows.sort((a, b) => {
       for (const sort of sorting) {
+        if (sort.id === 'projectActivity') {
+          const left = activityByModel?.get(a.id) ?? null;
+          const right = activityByModel?.get(b.id) ?? null;
+          if (left === null && right === null) continue;
+          if (left === null) return 1;
+          if (right === null) return -1;
+          const diff = left - right;
+          if (diff) return diff * (sort.desc ? -1 : 1);
+          continue;
+        }
         const left = sort.id === 'stage' ? a.project?.stage ?? '' : a[sort.id as keyof typeof a];
         const right = sort.id === 'stage' ? b.project?.stage ?? '' : b[sort.id as keyof typeof b];
         const order = typeof left === 'number' && typeof right === 'number' ? left - right : String(left ?? '').localeCompare(String(right ?? ''));
         if (order) return order * (sort.desc ? -1 : 1);
       }
-      return a.id.localeCompare(b.id);
+      if (sortByActivity && !sorting.some(sort => sort.id === 'code')) {
+        const leftCode = mockModelCodeKey(a.code);
+        const rightCode = mockModelCodeKey(b.code);
+        if (leftCode !== rightCode) return leftCode < rightCode ? -1 : 1;
+      }
+      return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
     });
     return page(rows, p);
   }
@@ -358,7 +377,8 @@ export const logModelsActionsMock: readonly AnyMockAction[] = Object.entries(act
       if (engineProfileRef !== null && (typeof engineProfileRef !== 'string' || !engineProfiles.includes(engineProfileRef))) {
         throw new MockActionInvalid([field('engineProfileRef', 'unknown_engine_profile')]);
       }
-      const q = { ...structuredClone(requests[0]!), id: crypto.randomUUID(), engineProfileRef, roundId: r.id, roundSeq: r.seq, projectId: p.id, modelId: r.ownerModelId, modelCode: p.model?.code ?? '', priority: Number(input.priority), immediate: input.immediate === true, state: 'queued', cancelledFrom: undefined, cancelReason: null, leaseExpiresAt: null, attempts: [], attemptCount: 0, latestVerdict: null, lastHeartbeatAt: null, requestedBy: personRef(LIFECYCLE_PEOPLE, actor), version: '1', createdAt: new Date().toISOString(), endedAt: null };
+      const nowIso = new Date().toISOString();
+      const q = { ...structuredClone(requests[0]!), id: crypto.randomUUID(), engineProfileRef, roundId: r.id, roundSeq: r.seq, projectId: p.id, modelId: r.ownerModelId, modelCode: p.model?.code ?? '', priority: Number(input.priority), immediate: input.immediate === true, state: 'queued', cancelledFrom: undefined, cancelReason: null, leaseExpiresAt: null, attempts: [], attemptCount: 0, latestVerdict: null, lastHeartbeatAt: null, requestedBy: personRef(LIFECYCLE_PEOPLE, actor), version: '1', createdAt: nowIso, updatedAt: nowIso, endedAt: null };
       requests.unshift(q);
       return { data: { requestId: q.id, version: q.version }, version: q.version };
     }
@@ -370,7 +390,9 @@ export const logModelsActionsMock: readonly AnyMockAction[] = Object.entries(act
       q.cancelledFrom = q.state;
       q.state = 'cancelled';
       q.cancelReason = reason;
-      q.endedAt = new Date().toISOString();
+      const nowIso = new Date().toISOString();
+      q.endedAt = nowIso;
+      q.updatedAt = nowIso;
       q.leaseExpiresAt = null;
       q.version = String(Number(q.version) + 1);
       return { data: { requestId: q.id, version: q.version }, version: q.version };
@@ -383,10 +405,11 @@ export const logModelsActionsMock: readonly AnyMockAction[] = Object.entries(act
       q.cancelledFrom = undefined;
       q.cancelReason = null;
       q.endedAt = null;
+      q.updatedAt = new Date().toISOString();
       q.version = String(Number(q.version) + 1);
       return { data: { requestId: q.id, version: q.version }, version: q.version };
     }
-    if (name === 'roundClose') { const r = roundOf(input.id); if (!r) throw new MockActionInvalid([field('id', 'not_found')]); r.status = 'closed'; r.version = String(Number(r.version) + 1); const p = findProject(r.projectId); if (p) p.openRound = null; return { data: { roundId: r.id }, version: r.version }; }
+    if (name === 'roundClose') { const r = roundOf(input.id); if (!r) throw new MockActionInvalid([field('id', 'not_found')]); r.status = 'closed'; r.closedAt = new Date().toISOString(); r.version = String(Number(r.version) + 1); const p = findProject(r.projectId); if (p) p.openRound = null; return { data: { roundId: r.id }, version: r.version }; }
     if (name === 'gateDecide') {
       const r = roundOf(input.roundId), p = findProject(r?.projectId); if (!r || !p) throw new MockActionInvalid([field('roundId', 'not_found')]);
       const d = String(input.decision) as 'approved' | 'rejected' | 'exception'; const available = availability(r, actor); if (!available.decisions[d]?.allowed) throw new MockActionInvalid([field('decision', available.decisions[d]?.reasons[0] ?? 'malformed')]);

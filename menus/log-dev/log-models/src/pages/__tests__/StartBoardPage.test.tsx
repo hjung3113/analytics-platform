@@ -1005,3 +1005,40 @@ it.each(['queue access denied', 'a new attempt for the same item'])('keeps the d
     expect((await openItem(queueRow.itemId)).getByLabelText(reasonLabel)).toHaveValue('');
   }
 });
+
+it('requests in-progress projects ordered by recent project activity without changing columns or the registration picker', async () => {
+  const first = { ...model, id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1', code: 'Z-900', name: '최근 작업 모델' };
+  const second = { ...model, id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa2', code: 'A-100', name: '이전 작업 모델' };
+  const boardQuery = mount({
+    review: false,
+    respond: () => answer({ rows: [first, second], total: 6 }),
+  });
+
+  await screen.findByText('최근 작업 모델');
+  const table = screen.getByRole('table', { name: projectTitle });
+  const rows = within(table).getAllByRole('row');
+  expect(rows).toHaveLength(3);
+  expect(rows[1]).toHaveTextContent('최근 작업 모델');
+  expect(rows[2]).toHaveTextContent('이전 작업 모델');
+  expect(within(rows[0]!).getAllByRole('columnheader').map(h => h.textContent)).toEqual([
+    '모델', '설비사', '개발 단계', '최근 차수', '자동 검증', 'Gate', '작업',
+  ]);
+  expect(boardQuery.mock.calls.find(([request]) => request.endpoint === 'logLifecycle.models')?.[0].params).toEqual({
+    q: null,
+    page: 0,
+    pageSize: 4,
+    includeClosedProjects: false,
+    filters: [{ id: 'stage', op: 'isNotEmpty' }],
+    sorting: [{ id: 'projectActivity', desc: true }],
+  });
+
+  cleanup();
+  const pickerQuery = mount({
+    register: true,
+    review: false,
+    respond: () => answer({ rows: [second, first], total: 2 }),
+  });
+  await screen.findByText(/A-100/);
+  const pickerParams = pickerQuery.mock.calls.find(([request]) => request.endpoint === 'logLifecycle.models')?.[0].params;
+  expect(pickerParams).toEqual({ q: null, page: 0, pageSize: 10 });
+});
