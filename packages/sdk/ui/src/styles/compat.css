@@ -83,6 +83,35 @@
   }
 }
 
+/* Keep the description in flow without contributing to the button wrapper's intrinsic width. */
+@layer components {
+  .ap-button-reason {
+    display: flex;
+    inline-size: 0;
+    min-inline-size: 100%;
+  }
+
+  .ap-button-reason > span {
+    flex: none;
+    inline-size: max-content;
+    min-inline-size: 100%;
+    max-inline-size: max(100%, min(15rem, 100cqi));
+  }
+
+  /* Keep an empty live region mounted without reserving a flex gap. */
+  .ap-button-reason:has(> [role="status"]:empty) {
+    position: absolute;
+    min-inline-size: 0;
+  }
+}
+
+@utility button-reason-end {
+  & > .ap-button-with-reason > .ap-button-reason {
+    justify-content: end;
+    text-align: end;
+  }
+}
+
 /* Shared by bordered scroll areas; shell-scroll remains a platform-entry alias. */
 @utility scrollbar-panel {
   scrollbar-width: thin;
@@ -100,6 +129,77 @@
 /* A 6px track with 2px padding needs a 4px inner corner. Keep the token as the source. */
 @utility rounded-inset-md {
   border-radius: calc(var(--radius-md) - 2px);
+}
+
+/* The popup border contributes 1px to the 16px inset. Measure rows against the
+ * popup's content width so a classic scrollbar uses part of the end gap. */
+@layer utilities {
+  :where(:has(> .popup-search-inset[role="listbox"])) {
+    container-type: inline-size;
+  }
+}
+
+@utility popup-search-inset {
+  --popup-search-padding: 15px;
+  @apply scrollbar-panel;
+  padding-inline: var(--popup-search-padding);
+
+  &[role="listbox"] {
+    padding-inline-end: 0;
+
+    & > * {
+      max-inline-size: calc(100cqi - 2 * var(--popup-search-padding));
+    }
+  }
+}
+
+/* Keep both focus indicators inside the field so the popup cannot clip them. */
+@utility popup-search-field {
+  @apply block h-9 w-full min-w-0 border border-border-control bg-surface-field-filled px-2 text-sm text-text-primary outline-none placeholder:text-text-muted;
+
+  &:focus {
+    @apply ring-2 ring-inset ring-focus-ring;
+
+    @media (forced-colors: active) {
+      outline: 2px solid Highlight;
+      outline-offset: -2px;
+    }
+  }
+}
+
+/* Highlight a moved-over popup option with the same soft primary accent across both style entries. */
+@utility popup-search-option-active {
+  background-color: rgb(var(--accent-primary-soft));
+}
+
+@utility popup-search-option {
+  outline: none;
+
+  &:hover,
+  &:focus {
+    background-color: rgb(var(--accent-primary-soft));
+    @apply forced-active-outline;
+  }
+}
+
+/* Keep an active-row boundary visible when forced colors remove background fills. */
+@utility forced-active-outline {
+  @media (forced-colors: active) {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+}
+
+/* Keep focus indicators visible in forced colors without changing normal-mode rings. */
+@utility forced-focus-outline {
+  &:focus-visible {
+    outline: none;
+
+    @media (forced-colors: active) {
+      outline: 2px solid Highlight;
+      outline-offset: -2px;
+    }
+  }
 }
 
 /* Plain text a person wrote (a comment, a description, a reason): keeps its line breaks, breaks Korean between words

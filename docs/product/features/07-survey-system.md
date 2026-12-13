@@ -259,14 +259,12 @@ when policy allows, but anonymous or identity-protected responses must pass
 redaction and explicit approval before the excerpt is attached to another
 object.
 
-Survey result filters must preserve anonymity. When a Managed System, segment,
-or Analytics Area filter would reduce visible aggregate counts below the
-configured anonymity threshold, the UI must hide the aggregate or merge buckets
-for actors without personal response viewing permission. MVP default threshold
-is 5 responses.
-
-A zero-response result may disclose a survey-level `none` state because no individual response can
-be inferred, while one through the configured threshold minus one remains suppressed.
+For identity-protected Surveys, aggregate results for non-holders follow the
+workspace anonymity threshold. An unprotected Survey shows its aggregates even
+for a small cohort. Approved excerpts in either Survey still follow the
+cohort and text-question visibility gates. See the
+[Survey Results API](../../architecture/platform-api/api/surveys.md#get-surveysidresults--aggregate-only-safe-result-summary)
+for the exact states and question rules.
 
 Workspace Admin does not bypass Survey anonymity thresholds by role alone.
 Viewing below-threshold personal response detail requires explicit personal

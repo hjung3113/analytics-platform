@@ -280,7 +280,7 @@ export const logKnowledgeActionsMock: readonly AnyMockAction[] = [
   ...topViewActionsMock,
 ];
 
-export { mockSoftwareLabel, mockSoftwareVersions, registerLifecycleMockCatalog, resetCatalog } from './store';
+export { mockCatalogModels, mockSoftwareLabel, mockSoftwareVersions, registerLifecycleMockCatalog, resetCatalog } from './store';
 export { logKnowledgePeople, resetItems } from './items';
 export { resetImports } from './imports';
 export { resetTopView } from './topview';

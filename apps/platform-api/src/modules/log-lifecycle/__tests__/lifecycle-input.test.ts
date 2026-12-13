@@ -10,3 +10,9 @@ it.each([
   const id = '0f52faa9-0a48-4841-bd69-9ac276f7dd72';
   expect(validateLifecycleInput('projectCreate', { modelId: id, ownerActorId: id, kind: 'new', kickoff })).toEqual([{ path, code }]);
 });
+
+it.each([0, -1, 1.5, '1', null])('refuses malformed expectedRoundSeq %j', (expectedRoundSeq) => {
+  const id = '0f52faa9-0a48-4841-bd69-9ac276f7dd72';
+  expect(validateLifecycleInput('roundOpen', { projectId: id, logUploads: { attachmentIds: [id] }, expectedRoundSeq }))
+    .toEqual([{ path: ['expectedRoundSeq'], code: 'malformed' }]);
+});

@@ -1,8 +1,10 @@
 // VOC list predicate, list/count queries, and out-of-scope summary.
+import { type ReporterFacingStatus, VOC_SEVERITIES, type VocSeverity, type VocTriageState } from '@ap/feature-shared/enums';
 import { sql } from 'drizzle-orm';
 import { escapeLikePattern } from '../../../lib/sql-like.js';
 
 import type { Db } from '../../../db/client.js';
+import { checkValue, stateLiteral } from '../../../db/schema/check-values.js';
 import { entityLinksApp } from '../../../db/schema/core.js';
 import { vocs } from '../../../db/schema/voc.js';
 import { sqlTextArray, sqlUuidArray } from '../../../db/sql-arrays.js';
@@ -15,7 +17,7 @@ import type { Scope } from '../authorization.js';
 import { SEVERITY_ORDINAL, SORT_CONFIG } from '../cursor.js';
 import type { VocGroupedCountRow } from '../read-contract.js';
 import { vocFollowUpRootsSql } from '../read-projections.js';
-import { type VocReadRow, mapVocRow } from './repository-shared.js';
+import { type RawVocReadRow, type VocReadRow, mapVocRow } from './repository-shared.js';
 
 export function vocHasCurrentNoFollowUpDecision(workspaceId: string) {
   return sql`EXISTS (SELECT 1 FROM voc.no_follow_up_decisions nfd
@@ -40,8 +42,8 @@ export interface ListVocsRepoArgs {
     | 'no-task'
     | 'high-no-link'
     | 'waiting';
-  filterSeverity?: ('low' | 'medium' | 'high' | 'critical')[];
-  filterReporterFacingStatus?: string[];
+  filterSeverity?: (VocSeverity)[];
+  filterReporterFacingStatus?: ReporterFacingStatus[];
   filterOwner?: 'assigned' | 'unassigned';
   filterAnalyticsAreaUnset?: boolean;
   /** #606 exact match on the client error id. */
@@ -100,7 +102,7 @@ export function buildVocListPredicate(args: VocListPredicateArgs): ReturnType<ty
     if (!actorIdForMyFilter) throw new Error('actorIdForMyFilter required for view=my');
     wheres.push(sql`reporter_id = ${actorIdForMyFilter}`);
   } else if (view === 'triage') {
-    wheres.push(sql`triage_state IN ('untriaged','needs_more_information')`);
+    wheres.push(sql`triage_state IN (${stateLiteral<VocTriageState>('untriaged')},${stateLiteral<VocTriageState>('needs_more_information')})`);
     // #951: Triage is the actionable-only queue. Every triage command on a VOC
     // whose primary Managed System is archived fails with
     // conflict.parent_archived, so exclude it from the queue. Navigation
@@ -113,13 +115,13 @@ export function buildVocListPredicate(args: VocListPredicateArgs): ReturnType<ty
     // have no waiting tab, so they still include every triage_state='untriaged' row.
     wheres.push(
       view === 'triage'
-        ? sql`triage_state = 'untriaged' AND triage_state_review_postponed_at IS NULL`
-        : sql`triage_state = 'untriaged'`,
+        ? sql`triage_state = ${stateLiteral<VocTriageState>('untriaged')} AND triage_state_review_postponed_at IS NULL`
+        : sql`triage_state = ${stateLiteral<VocTriageState>('untriaged')}`,
     );
-  } else if (tab === 'high') wheres.push(sql`severity IN ('high', 'critical')`);
+  } else if (tab === 'high') wheres.push(sql`severity IN (${stateLiteral<VocSeverity>('high')}, ${stateLiteral<VocSeverity>('critical')})`);
   else if (tab === 'unassigned') wheres.push(sql`owner_user_id IS NULL AND owner_team_id IS NULL`);
   else if (tab === 'waiting')
-    wheres.push(sql`triage_state = 'untriaged' AND triage_state_review_postponed_at IS NOT NULL`);
+    wheres.push(sql`triage_state = ${stateLiteral<VocTriageState>('untriaged')} AND triage_state_review_postponed_at IS NOT NULL`);
   else if (tab === 'no-task') {
     wheres.push(sql`NOT EXISTS (
       SELECT 1 FROM ${entityLinksApp} el
@@ -128,7 +130,7 @@ export function buildVocListPredicate(args: VocListPredicateArgs): ReturnType<ty
         AND el.target_type = 'task'
     )`);
   } else if (tab === 'no-link' || tab === 'high-no-link') {
-    if (tab === 'high-no-link') wheres.push(sql`severity IN ('high', 'critical')`);
+    if (tab === 'high-no-link') wheres.push(sql`severity IN (${stateLiteral<VocSeverity>('high')}, ${stateLiteral<VocSeverity>('critical')})`);
     // Preserve one clause here: grouped counts append clauses by base-array length.
     // #1226: a current (not withdrawn) no-follow-up decision also takes the VOC out.
     wheres.push(sql`NOT EXISTS (${vocFollowUpRootsSql(workspaceId, sql`${vocs.id}`)})
@@ -239,10 +241,9 @@ export async function countGroupedVocsForRead(
 // The IS NULL flag (false=0, true=1) sorts NULLs to the end of any direction.
 const SEVERITY_ORDINAL_CASE = sql<number>`
   CASE severity
-    WHEN 'low'      THEN 1
-    WHEN 'medium'   THEN 2
-    WHEN 'high'     THEN 3
-    WHEN 'critical' THEN 4
+${sql.raw(VOC_SEVERITIES.map(
+    severity => `    WHEN ${checkValue(severity).padEnd(10)} THEN ${SEVERITY_ORDINAL[severity]}`,
+  ).join('\n'))}
     ELSE NULL
   END`;
 
@@ -442,7 +443,7 @@ export async function listVocsForRead(
     `;
   }
 
-  const result = await (db as Db).execute<Record<string, unknown>>(querySql);
+  const result = await (db as Db).execute<RawVocReadRow>(querySql);
   const raw = result.rows;
 
   const hasMore = raw.length > limit;
@@ -499,7 +500,7 @@ export async function outOfScopeSummary(
   },
 ): Promise<{
   count: number;
-  severity_distribution: Record<'low' | 'medium' | 'high' | 'critical', number>;
+  severity_distribution: Record<VocSeverity, number>;
 } | null> {
   const { workspaceId, effectiveScope, readScope } = args;
 
@@ -525,7 +526,7 @@ export async function outOfScopeSummary(
   if (diffMsIds.length === 0) return null;
 
   // Count and histogram over VOCs in the diff MSs.
-  const result = await (db as Db).execute<{ severity: string | null; cnt: string }>(sql`
+  const result = await (db as Db).execute<{ severity: VocSeverity | null; cnt: string }>(sql`
     SELECT severity, COUNT(*)::text AS cnt
     FROM ${vocs}
     WHERE workspace_id = ${workspaceId}
@@ -540,7 +541,7 @@ export async function outOfScopeSummary(
   // Zero VOCs in diff → null.
   if (total === 0) return null;
 
-  const dist: Record<'low' | 'medium' | 'high' | 'critical', number> = {
+  const dist: Record<VocSeverity, number> = {
     low: 0,
     medium: 0,
     high: 0,
@@ -550,7 +551,7 @@ export async function outOfScopeSummary(
   for (const row of rows) {
     const sev = row.severity;
     if (sev && sev in dist) {
-      dist[sev as 'low' | 'medium' | 'high' | 'critical'] += Number.parseInt(row.cnt, 10);
+      dist[sev] += Number.parseInt(row.cnt, 10);
     }
     // null severity rows are excluded from histogram per spec.
   }

@@ -1,3 +1,5 @@
+import type { ReporterFacingStatus, VocSeverity, VocSourceContext, VocTriageState } from '@ap/feature-shared/enums';
+
 // Shared VOC repository row shape and row/date mapping.
 
 // ── VocReadRow ────────────────────────────────────────────────────────────────
@@ -12,11 +14,11 @@ export interface VocReadRow {
   reporterId: string;
   ownerUserId: string | null;
   ownerTeamId: string | null;
-  severity: 'low' | 'medium' | 'high' | 'critical' | null;
-  reporterFacingStatus: string;
-  triageState: string;
+  severity: VocSeverity | null;
+  reporterFacingStatus: ReporterFacingStatus;
+  triageState: VocTriageState;
   triageStateReviewPostponedAt: Date | null;
-  sourceContext: string;
+  sourceContext: VocSourceContext;
   traceId: string | null;
   descriptionRichContent: unknown;
   createdAt: Date;
@@ -31,7 +33,14 @@ function toDateOrNull(v: Date | string | null | undefined): Date | null {
   return v instanceof Date ? v : new Date(v);
 }
 
-export function mapVocRow(row: Record<string, unknown>): VocReadRow {
+export interface RawVocReadRow extends Record<string, unknown> {
+  severity: VocSeverity | null;
+  reporter_facing_status: ReporterFacingStatus;
+  triage_state: VocTriageState;
+  source_context: VocSourceContext;
+}
+
+export function mapVocRow(row: RawVocReadRow): VocReadRow {
   return {
     id: row.id as string,
     displayId: row.display_id as string,
@@ -42,13 +51,13 @@ export function mapVocRow(row: Record<string, unknown>): VocReadRow {
     reporterId: row.reporter_id as string,
     ownerUserId: (row.owner_user_id as string | null) ?? null,
     ownerTeamId: (row.owner_team_id as string | null) ?? null,
-    severity: (row.severity as 'low' | 'medium' | 'high' | 'critical' | null) ?? null,
-    reporterFacingStatus: row.reporter_facing_status as string,
-    triageState: row.triage_state as string,
+    severity: row.severity ?? null,
+    reporterFacingStatus: row.reporter_facing_status,
+    triageState: row.triage_state,
     triageStateReviewPostponedAt: toDateOrNull(
       row.triage_state_review_postponed_at as Date | string | null | undefined,
     ),
-    sourceContext: row.source_context as string,
+    sourceContext: row.source_context,
     traceId: (row.trace_id as string | null | undefined) ?? null,
     // For list rows, descriptionRichContent is null (heavy column not fetched).
     descriptionRichContent: row.description_rich_content ?? null,

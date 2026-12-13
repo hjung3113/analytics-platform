@@ -238,7 +238,7 @@ function vfMyQueueEndpoint(deps: LogLifecycleDeps) {
     // #3809 d/e: each row's link state and visible issue; one statement for the page, none (all `none`) without links.
     const linkOf = await vfItemIssueLinkStates(tx, viewer, pageEntries.flatMap(row => row.hasIssueLink ? [row.item] : []));
     const rows = [];
-    for (const { item, waitingSince, decision } of pageEntries) {
+    for (const { item, checkIds, waitingSince, decision } of pageEntries) {
       const tip = tips.get(item.requestId);
       if (!tip) throw new VfQueueInvariantError('pending', item.requestId, item.itemId, 'missing visible tip');
       const { waitingReason } = deriveVfReviewItem(item, decision, tip.roundStatus);
@@ -249,6 +249,7 @@ function vfMyQueueEndpoint(deps: LogLifecycleDeps) {
         time: waitingSince.getTime(),
         row: {
           ...rowFields(tip, item),
+          checkIds,
           waitingSince: waitingSince.toISOString(),
           waitingReason,
           roundPendingCount: roundCounts.get(tip.roundId),

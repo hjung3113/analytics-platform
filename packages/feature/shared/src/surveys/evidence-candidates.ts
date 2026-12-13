@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { surveyTypeSchema } from './dto.js';
+import { surveyResponseStateSchema } from './results.js';
 
 export const surveyEvidenceCandidatesQuerySchema = z
   .object({
@@ -23,7 +24,7 @@ export type SurveyEvidenceCandidate = z.infer<typeof surveyEvidenceCandidateSche
 
 export const surveyEvidenceCandidatesResponseSchema = z
   .object({
-    response_state: z.enum(['none', 'below_threshold', 'visible']),
+    response_state: surveyResponseStateSchema,
     items: z.array(surveyEvidenceCandidateSchema),
     page: z.object({ has_more: z.boolean(), cursor: z.string().min(1).optional() }).strict(),
   })

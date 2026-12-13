@@ -210,6 +210,25 @@ describe('outcomes', () => {
     screen.getByText(/corr-1/);
   });
 
+  it.each(SCREENS)('%s: shows Korean unimplemented notice on structured endpoint_not_implemented, never for Unknown endpoint (#4035 item 10)', async (name, Screen) => {
+    const unimplemented = fakeFor(name, {
+      query: async (call) => call.id === OPTIONS_ID ? knownList() : server({ context: response('error', null, { message: 'endpoint_not_implemented' }) })(call),
+    });
+    unimplemented.render(Screen);
+    await screen.findByText(/corr-1/);
+    expect(screen.getByText('이 서버에서는 설비 재생을 지원하지 않습니다')).toBeTruthy();
+    expect(screen.getByText(/이 서버에 설비 재생 조회 기능이 구현되어 있지 않습니다/)).toBeTruthy();
+    expect(screen.queryByText(/Unknown endpoint|불러오지 못했습니다/)).toBeNull();
+    cleanup();
+
+    const typo = fakeFor(name, {
+      query: async (call) => call.id === OPTIONS_ID ? knownList() : server({ context: response('error', null, { message: 'Unknown endpoint' }) })(call),
+    });
+    typo.render(Screen);
+    expect(await screen.findByText('불러오지 못했습니다')).toBeTruthy();
+    expect(screen.queryByText(/구현되어 있지 않습니다|지원하지 않습니다/)).toBeNull();
+  });
+
   it('empty shows the empty state', async () => {
     const fake = fakeFor('topview', { query: async (call) => call.id === OPTIONS_ID ? knownList() : server({ context: response('empty', null) })(call) });
     fake.render(TopViewScreen);

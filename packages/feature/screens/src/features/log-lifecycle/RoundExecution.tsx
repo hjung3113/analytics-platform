@@ -12,12 +12,13 @@ export function decisiveReference(round: RoundDetail): { requestId: string; atte
   const attempt = basis.attempts.find((a: unknown) => a && typeof a === 'object' && 'attemptId' in a && a.attemptId === basis.decisiveAttemptId);
   return attempt && typeof attempt.requestId === 'string' && typeof attempt.attemptId === 'string' ? { requestId: attempt.requestId, attemptId: attempt.attemptId, verdict: typeof attempt.verdict === 'string' ? attempt.verdict : null } : null;
 }
-export function useRoundExecution(api: LifecycleApi, round: RoundDetail, selectedRequest = '', selectedAttempt = '') {
-  const latest = api.useRead<Page<RequestRow>>('requests', { roundId: round.id, page: 0, pageSize: 1 });
-  const latestId = latest.data?.rows[0]?.id ?? '';
-  const latestDetail = api.useRead<RequestDetail>('requestDetail', { requestId: latestId }, !!latestId);
+export function useRoundExecution(api: LifecycleApi, round: RoundDetail, selectedRequest = '', selectedAttempt = '', { showLatest = true } = {}) {
   const reference = decisiveReference(round);
-  const requestId = selectedRequest || reference?.requestId || latestId;
+  const knownRequest = selectedRequest || reference?.requestId;
+  const latest = api.useRead<Page<RequestRow>>('requests', { roundId: round.id, page: 0, pageSize: 1 }, showLatest || !knownRequest);
+  const latestId = latest.data?.rows[0]?.id ?? '';
+  const latestDetail = api.useRead<RequestDetail>('requestDetail', { requestId: latestId }, showLatest && !!latestId);
+  const requestId = knownRequest || latestId;
   const request = api.useRead<RequestDetail>('requestDetail', { requestId }, !!requestId);
   const attempts = request.data?.roundId === round.id ? request.data.attempts : [];
   const attempt = selectedAttempt ? attempts.find(a => a.id === selectedAttempt) : attempts.find(a => a.id === reference?.attemptId) ?? [...attempts].reverse().find(a => a.outcome === 'succeeded');

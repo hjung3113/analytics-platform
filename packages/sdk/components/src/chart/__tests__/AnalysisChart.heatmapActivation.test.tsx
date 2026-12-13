@@ -11,6 +11,21 @@ afterEach(cleanup);
 const heat: HeatmapSpec = { kind: 'heatmap', xLabels: ['X', 'empty'], yLabels: ['Y'], cells: [{ x: 'X', y: 'Y', value: 0, status: { tone: 'danger', label: 'High' } }] };
 const gesture = (name: 'click' | 'dblclick', params = { componentType: 'series', seriesIndex: 0, dataIndex: 0 }) => act(() => plot.onEvents?.[name]?.(params, {} as never));
 
+it('draws the selected heatmap outline as a pixel rectangle above the status rings', async () => {
+  mount(heat);
+  await screen.findByRole('img');
+  gesture('click');
+  type Ring = { id: string; type: string; z: number; silent: boolean; renderItem: (params: unknown, api: {
+    value: (dimension: number) => number; coord: () => number[];
+  }) => unknown };
+  const series = (plot.option as { series: Ring[] }).series;
+  const ring = series.find(item => item.id === '__selectionOutline');
+  expect(ring).toMatchObject({ type: 'custom', silent: true });
+  expect(ring!.z).toBeGreaterThan(series.find(item => item.id === '__statusOutline')!.z);
+  expect(ring!.renderItem(null, { value: () => 0, coord: () => [100, 50] }))
+    .toMatchObject({ type: 'rect', style: { fill: 'none', lineWidth: 1.5 } });
+});
+
 it('activates on click while keeping selection and Details separate', async () => {
   const onActivate = vi.fn(); const onCellClick = vi.fn();
   mount({ ...heat, cellActivation: { on: 'click', onActivate }, onCellClick });
@@ -66,6 +81,15 @@ const heatWithInactiveCell: HeatmapSpec = {
   ...heat,
   cells: [{ x: 'empty', y: 'Y', value: null, actionable: false }, { ...heat.cells[0]!, actionable: true }],
 };
+
+it('keeps an unshareable heatmap cell selectable by a local chart', async () => {
+  mount({ ...heatWithInactiveCell, cells: heatWithInactiveCell.cells.map(cell => ({ ...cell, markSelectable: false })) });
+  await screen.findByRole('img');
+  fireEvent.click(screen.getByRole('button', { name: '표로 보기' }));
+  const checkbox = within(screen.getByRole('row', { name: /empty/ })).getByRole('checkbox');
+  fireEvent.click(checkbox);
+  expect(checkbox).toBeChecked();
+});
 
 it.each(['click', 'dblclick'] as const)('skips a non-actionable cell and activates its sibling on canvas %s', async on => {
   const onActivate = vi.fn();

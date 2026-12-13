@@ -99,7 +99,7 @@ test.describe('셸 sticky 계약 (06 §7)', () => {
     await expect(page.getByRole('button', { name: '사이드바 접기' })).toBeVisible();
     await expect(page.getByText('설비 요약', { exact: true }).first()).toBeVisible();
     const header = page.locator('#platform-main header').filter({ has: page.getByRole('heading', { level: 1 }) });
-    // The star's accessible name flips between 즐겨찾기에 추가/즐겨찾기에서 제거 with aria-pressed.
+    // The star's accessible name flips between 화면을 즐겨찾기에 추가/화면을 즐겨찾기에서 제거 with aria-pressed.
     const star = header.getByRole('button', { name: /즐겨찾기/ });
     const trust = header.getByRole('button', { name: '데이터 신뢰' });
     const description = header.getByRole('button', { name: /물리 점유율/ });
@@ -914,6 +914,18 @@ test.describe('전역 기능 자리 (ADR-0070, 06 §9.1·§10)', () => {
     await expect(page.locator('html')).toHaveAttribute('lang', 'en');
     await page.getByRole('menuitem', { name: /^Language/ }).click();
     await expect(page.locator('html')).toHaveAttribute('lang', 'ko');
+  });
+
+  test('움직임 하위 메뉴는 화면 아래 가장자리에서 12px 띄워 연다', async ({ page }, testInfo) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await signInAs(page, 'viewer');
+    await page.goto('/home');
+    await page.getByRole('navigation', { name: '시스템 레일' }).getByRole('button', { name: '사용자 메뉴' }).click();
+    await page.getByRole('menuitem', { name: /^움직임/ }).click();
+    const submenu = page.getByRole('menu').filter({ has: page.getByRole('menuitemradio') });
+    await expect(submenu).toBeVisible();
+    await expect.poll(async () => { const box = await submenu.boundingBox(); return box && Math.round(box.y + box.height); }).toBeLessThanOrEqual(888);
+    await evidence(page, testInfo, 'motion-submenu-1440');
   });
 
   for (const width of [1440, 1024]) {

@@ -9,8 +9,11 @@ import { I18nProvider } from '@ap/kernel';
 import { memoryStorage } from '@ap/kernel/testing';
 import { installResizeObserver } from '../../dock/__tests__/harness';
 import { PanelWorkspace, type PanelWorkspaceLayout, type PanelWorkspacePanel } from '../../workspace/PanelWorkspace';
+import { WorkspacePanelVisibleContext } from '../../workspace/panelContext';
 import { AnalysisChart, type HeatmapSpec } from '../AnalysisChart';
 import { heatmapSymbolSize } from '../analysisChartGeometry';
+import { cellKey } from '../analysisChartData';
+import { CHART_MARKS } from '../chartMarks';
 
 echarts.use([ScatterChart, CustomChart, BrushComponent, GridComponent, ToolboxComponent, TooltipComponent, SVGRenderer]);
 
@@ -170,4 +173,48 @@ describe('a heatmap drawn on a grid without height', () => {
     expect(cellHeight(chart)).toBe(0);
     expect(rings(chart)).toBe(0);
   });
+});
+
+it('draws the latest shared mark when a hidden heatmap is revealed and gains room', async () => {
+  const onChange = vi.fn();
+  const plot = (visible: boolean, key: string) => (
+    <I18nProvider>
+      <WorkspacePanelVisibleContext.Provider value={visible}>
+        <AnalysisChart chartId="shared-heatmap" title="Result Matrix" unit="s" spec={heatmapSpec}
+          markSelection={{ keys: [key], onChange }} />
+      </WorkspacePanelVisibleContext.Provider>
+    </I18nProvider>
+  );
+  observer.resize(1200, 30);
+  const view = render(plot(false, cellKey('PM1', 'EQ1')));
+  await act(() => vi.dynamicImportSettled());
+  await waitFor(() => expect(state.charts).toHaveLength(1));
+  const chart = state.charts[0]!;
+  const counts = state.counts.get(chart)!;
+  const restoredKey = cellKey('PM2', 'EQ2');
+  view.rerender(plot(false, restoredKey));
+  await flushFrames();
+  expect(counts.eagerSetOption + counts.lazySetOption).toBe(0);
+
+  const outlines = () => chart.getDom().querySelectorAll(`svg path[fill="none"][stroke-width="${CHART_MARKS.selectionRingWidth}"]`);
+  view.rerender(plot(true, restoredKey));
+  await flushFrames();
+  expect(chart.getHeight()).toBe(30);
+  expect(outlines()).toHaveLength(0);
+  expect(counts.eagerSetOption).toBe(1);
+
+  observer.resize(1200, 240);
+  await flushFrames();
+  const series = chart.getOption().series as { id?: string; data?: number[][] }[];
+  expect(series.find(s => s.id === '__selectionOutline')?.data).toEqual([[1, 1, 0]]);
+  expect(outlines()).toHaveLength(1);
+  const path = outlines()[0]?.getAttribute('d');
+
+  observer.resize(1000, 180);
+  await flushFrames();
+  expect(outlines()).toHaveLength(1);
+  expect(outlines()[0]?.getAttribute('d')).not.toBe(path);
+  expect(counts.eagerSetOption).toBe(1);
+  expect(counts.lazySetOption).toBe(0);
+  expect(onChange).not.toHaveBeenCalled();
 });

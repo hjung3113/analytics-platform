@@ -19,6 +19,9 @@ export const TASK_REQUEST_COPY = {
   decisionComplete: '결정 처리가 완료되었습니다.',
   unassigned: '담당자 없음',
   unknownTeam: '이름 확인 불가',
+  assigneesLoading: '담당자 후보를 불러오는 중…',
+  assigneesLoadFailed: '담당자 후보를 불러오지 못했습니다.',
+  retry: '다시 시도',
   automaticNote: '자동 배정은 설정된 기본값을 사용합니다.',
   converted: (displayId: string, assignee: string) =>
     `Task ${displayId}${/[036]$/.test(displayId) ? '으로' : '로'} 전환했습니다. 담당자: ${assignee}`,

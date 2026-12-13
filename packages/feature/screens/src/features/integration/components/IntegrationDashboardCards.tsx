@@ -188,7 +188,7 @@ export function IntegrationJumpCard({
       {primary}
       <HostLink
         to={secondaryLink.href}
-        className="inline-flex items-center gap-1 text-xs text-accent-primary hover:underline focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus-ring"
+        className="inline-flex items-center gap-1 rounded-sm text-xs text-accent-primary hover:underline focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus-ring"
       >
         {secondaryLink.label}
         <ArrowRight className="h-3 w-3" aria-hidden="true" />

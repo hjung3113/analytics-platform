@@ -3,8 +3,14 @@ import { EQUIPMENT_SELECTION_DIMENSION, buildQuery, contextCapabilities, groupId
 import { createRegistry, type GroupDef } from '@ap/kernel';
 import { manifests } from './index';
 import { HW_TIME_CONTEXT, hwTime, hwTimeOverview } from './endpoints';
+import { CHART_MARK_PAGE_KEYS } from './shared/chartMarkKeys';
 
 describe('manifest', () => {
+  it('makes HW Time discoverable by 가동 and runtime', () => {
+    expect(manifests.find(menu => menu.id === 'hw-time')?.keywords)
+      .toMatchObject({ ko: expect.arrayContaining(['가동']), en: expect.arrayContaining(['runtime']) });
+  });
+
   it('declares moduleMotions as the writer of the repeated equipment selection consumed by the raw table, and trend as the date range output', () => {
     const menu = manifests[0]!;
     expect(menu.pageKeys).toContain('motionEquipment');
@@ -51,9 +57,9 @@ describe('manifest', () => {
       expect(entry.pageKeys).toEqual(expect.arrayContaining(['trend', 'pins', 'barsSort', 'barsGroup', 'barsMinMax']));
       expect(entry.pageKeys).not.toEqual(expect.arrayContaining(['minmax']));
     }
-    expect(menu.contextResetKeys).toEqual(['date', 'moduleType', 'drillMotion', 'motionBasis', 'drillModule', 'row', 'sort', 'page', 'focus', 'trend', 'motionEquipment', 'trendRange']);
+    expect(menu.contextResetKeys).toEqual(['date', 'moduleType', 'drillMotion', 'motionBasis', 'drillModule', 'row', 'sort', 'page', 'focus', 'trend', 'motionEquipment', 'trendRange', ...CHART_MARK_PAGE_KEYS]);
     expect(menu.drill?.levels.map(level => level.key)).toEqual(['moduleType', 'drillMotion', 'drillModule']);
-    expect(menu.drill?.resetKeys).toEqual(['row', 'focus', 'sort', 'page', 'trend', 'trendRange']);
+    expect(menu.drill?.resetKeys).toEqual(['row', 'focus', 'sort', 'page', 'trend', 'trendRange', ...CHART_MARK_PAGE_KEYS]);
     expect(menu.repeatedPageKeys).toContain('pins');
     expect(menu.hiddenPageKeys).toEqual(expect.arrayContaining(['pins', 'trend', 'barsSort', 'barsGroup', 'barsMinMax']));
     const spaces: SpaceDef[] = [{ id: spaceId('mars'), label: { ko: '공간', en: 'Space' }, description: { ko: '목적', en: 'Purpose' }, homeMenuId: menu.id }];

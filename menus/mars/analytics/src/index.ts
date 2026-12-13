@@ -6,7 +6,7 @@ import { lazy } from 'react';
 import { Activity, Route, Timer } from 'lucide-react';
 import { NO_FEATURES, contextCapabilities, groupId } from '@ap/contracts';
 import type { MenuEntry } from '@ap/kernel';
-import { CYCLE_EQUIPMENT_OUTPUT, cycleTimePanels } from './panels';
+import { CYCLE_CONDITION_PRESET, CYCLE_EQUIPMENT_OUTPUT, cycleTimePanels } from './panels';
 import { PERMISSION } from './permission';
 
 const GROUP = groupId('analytics');
@@ -21,6 +21,7 @@ export const manifests: MenuEntry[] = [
   },
   {
     id: 'productivity-overview', primary: true, group: GROUP, label: { ko: '생산성 개요', en: 'Productivity overview' },
+    keywords: { ko: ['가동', '가동률'], en: ['utilization'] },
     searchAliases: ['P95', 'P50', '처리량', 'throughput'],
     paletteDescription: { ko: '점유율·체류·사이클타임·처리량을 요약합니다.', en: 'Summarize occupancy, dwell, cycle time, and throughput.' },
     description: { ko: '물리 점유율, 비Process 체류, 사이클타임 P50·P95, Job 처리량을 요약합니다.', en: 'Occupancy, non-process dwell, cycle time P50/P95 and job throughput.' },
@@ -45,13 +46,13 @@ export const manifests: MenuEntry[] = [
     description: { ko: '사이클타임 분포에서 느린 실행을 찾아 실행 상세로 드릴다운합니다.', en: 'Find slow executions in the cycle-time distribution and drill into them.' },
     path: '/analytics/cycle-time', icon: Timer, permission: PERMISSION, requiresScope: true, pageType: 'analysis',
     context: contextCapabilities({ time: 'apply', roomNames: 'apply', line: 'apply', prcGroup: 'apply', condition: 'apply', selection: 'apply', lot: 'apply', ppid: 'apply', recipe: 'apply', metric: 'apply' }),
-    features: { export: true, savedView: true, annotate: true, compare: true, board: true }, pageKeys: ['granularity', 'percentile', 'sort', 'page', 'bucket', 'bin', 'conditionSet', CYCLE_EQUIPMENT_OUTPUT.key],
+    features: { export: true, savedView: true, annotate: true, compare: true, board: true }, pageKeys: ['granularity', 'percentile', 'sort', 'page', 'bucket', 'bin', CYCLE_CONDITION_PRESET.key, CYCLE_EQUIPMENT_OUTPUT.key],
     contextResetKeys: ['page', 'bucket', 'bin', CYCLE_EQUIPMENT_OUTPUT.key], repeatedPageKeys: [CYCLE_EQUIPMENT_OUTPUT.key], initializesMetric: true,
     conditionPresets: [
-      { id: 'equipment', label: { ko: '설비 기준', en: 'By equipment' }, axes: ['maker', 'model'] },
+      { id: CYCLE_CONDITION_PRESET.default, label: { ko: '설비 기준', en: 'By equipment' }, axes: ['maker', 'model'] },
       { id: 'organization', label: { ko: '조직 기준', en: 'By organization' }, axes: ['stgroup', 'team'] },
     ],
-    conditionPreset: { key: 'conditionSet', default: 'equipment' },
+    conditionPreset: CYCLE_CONDITION_PRESET,
     query: { mode: 'apply', required: { context: ['time', 'roomNames'] } },
     savedViews: 'screen',
     component: lazy(() => import('./pages/CycleTimeDrilldown')),

@@ -11,7 +11,7 @@ import type { shapeRunTrend } from './runTrendData';
 /** Lowest plot height before the panel body scrolls (px). */
 const RUN_FILL_MIN = 200;
 
-export function RunTrendChart({ chartId, trend, description, toolbarStart, analysisSelectionOutput, nextAnalysis = analysisSelectionOutput !== undefined, nextAnalysisTarget, motionLink }: {
+export function RunTrendChart({ chartId, trend, description, toolbarStart, analysisSelectionOutput, nextAnalysis = analysisSelectionOutput !== undefined, nextAnalysisTarget, motionLink, markSelection }: {
   chartId: string;
   trend: ReturnType<typeof shapeRunTrend>;
   description: string;
@@ -21,6 +21,7 @@ export function RunTrendChart({ chartId, trend, description, toolbarStart, analy
   nextAnalysis?: boolean;
   motionLink?: MotionRangeLink;
   nextAnalysisTarget?: AnalysisChartFrameProps['nextAnalysisTarget'];
+  markSelection?: AnalysisChartFrameProps['markSelection'];
 }) {
   const m = useMessages(HW_TIME_OVERVIEW_MESSAGES);
   const { lang } = useI18n();
@@ -43,5 +44,5 @@ export function RunTrendChart({ chartId, trend, description, toolbarStart, analy
     valueFormat={valueFormat} directRange={directRange} size="fill" fillMin={RUN_FILL_MIN}
     emphasisFocus="none" canApplyRange={false} pointStatus={pointStatus}
     vertical={{ bounds: trend.bounds.size ? trend.bounds : undefined, boundLabels: trend.boundLabels }} analysisSelectionOutput={analysisSelectionOutput}
-    nextAnalysis={nextAnalysis} nextAnalysisTarget={nextAnalysisTarget} />;
+    nextAnalysis={nextAnalysis} nextAnalysisTarget={nextAnalysisTarget} markSelection={markSelection} />;
 }

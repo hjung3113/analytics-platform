@@ -1,5 +1,5 @@
-import { expect, it } from 'vitest';
-import { createUploadState, step, type UploadSettled } from '../uploadQueue';
+import { afterEach, expect, it, vi } from 'vitest';
+import { createUploadQueue, createUploadState, step, type UploadSettled } from '../uploadQueue';
 
 const entry = (id: string) => ({ id, send: async () => undefined, fail: () => {} });
 const [a, b, c] = [entry('a'), entry('b'), entry('c')] as const;
@@ -97,4 +97,62 @@ it.each([
     } else break;
   }
   expect([now, uploaded, failures.size, state.waiting.length]).toEqual([end, stored, files - stored, 0]);
+});
+
+afterEach(() => vi.useRealTimers());
+
+it.each(['unpause', 'first send'] as const)('defers reserved sends when %s disables the driver', async trigger => {
+  vi.useFakeTimers();
+  const calls: string[] = [];
+  const queue = createUploadQueue({ onPause: status => {
+    if (status === null && trigger === 'unpause') queue.setEnabled(false);
+  } });
+  const first = vi.fn(async () => {
+    calls.push('first');
+    if (trigger === 'first send') queue.setEnabled(false);
+    return 'uploaded' as const;
+  });
+  const second = vi.fn(async () => { calls.push('second'); return 'uploaded' as const; });
+  const third = vi.fn(async () => { calls.push('third'); return 'uploaded' as const; });
+  queue.setEnabled(true);
+  queue.add('refused', async () => limit, vi.fn());
+  await vi.advanceTimersByTimeAsync(0);
+  queue.remove(['refused']);
+  queue.addBatch([
+    { id: 'first', send: first, fail: vi.fn() },
+    { id: 'second', send: second, fail: vi.fn() },
+    { id: 'third', send: third, fail: vi.fn() },
+  ]);
+
+  await vi.advanceTimersByTimeAsync(60_000);
+  expect(calls).toEqual(trigger === 'unpause' ? [] : ['first']);
+
+  queue.setEnabled(true);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(calls).toEqual(['first', 'second', 'third']);
+});
+
+it.each(['reset', 'disable', 'remove'] as const)('clears an armed driver wake on %s', async action => {
+  vi.useFakeTimers();
+  const queue = createUploadQueue();
+  let settleOld!: (result: UploadSettled) => void;
+  const old = new Promise<UploadSettled>(resolve => { settleOld = resolve; });
+  queue.setEnabled(true);
+  queue.addBatch([
+    { id: 'refused', send: async () => limit, fail: vi.fn() },
+    { id: 'in-flight', send: () => old, fail: vi.fn() },
+  ]);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(vi.getTimerCount()).toBe(1);
+
+  if (action === 'reset') queue.reset();
+  if (action === 'disable') queue.setEnabled(false);
+  if (action === 'remove') queue.remove(['refused']);
+  expect(vi.getTimerCount()).toBe(0);
+
+  if (action === 'reset') {
+    settleOld(limit);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(vi.getTimerCount()).toBe(0);
+  }
 });

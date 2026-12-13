@@ -1,7 +1,7 @@
 import type { ThemeColorToken } from '@ap/ui/theme';
 import type { ChartPoint, ChartSeries } from './AnalysisChartFrame';
 import { chartTheme, token } from './EChart';
-import { chartMarkFontSize } from './chartMarks';
+import { chartMarkFontSize, CHART_MARKS } from './chartMarks';
 import { helperSeriesId } from './helperSeriesId';
 import { itemAt } from '../itemAt';
 
@@ -72,20 +72,12 @@ export function statusRing(size: number) {
   const backing = Math.min(2, budget - border);
   return { border, backing: backing >= 0.5 ? backing : 0 };
 }
-/**
- * Opaque, silent borders above the scatter fill; only status cells participate. Both rings are drawn inside the cell (#2351)
- * as pixel rectangles of a custom series: a scatter symbol is a unit path scaled to its size, which stretches its stroke
- * unevenly on a non-square cell (thick sides, thin top and bottom) and lets it spill past the cell.
- */
-export function heatmapStatusOutlines(cells: readonly { value: (number | null)[]; status: ChartStatus; fill: string; opacity?: number }[], symbolSize: number[], takenSeriesIds: Set<string>) {
-  if (!cells.length) return [];
-  const [width = 0, height = 0] = symbolSize;
-  // A 0px side (unmeasured plot or a very dense grid) draws no cell, so its ring is kept in the option but not drawn.
-  const drawn = width > 0 && height > 0;
+/** Pixel rectangles keep a uniform stroke on non-square cells. */
+function heatmapRing(baseId: string, z: number, items: readonly { value: (number | null)[]; stroke: string }[],
+  [width = 0, height = 0]: readonly number[], role: 'selection' | 'backing' | 'outline', takenSeriesIds: Set<string>) {
+  // An engine-fitted heatmap keeps [0, 0] in the input option and measures its cells on every layout pass.
   const unmeasured = width === 0 && height === 0;
-  const { backing: backingWidth } = statusRing(drawn ? Math.min(width, height) : Infinity);
-  const data = cells.map(c => ({ ...c, effective: statusFill(c.fill, c.opacity ?? 0.8) }));
-  const ring = (baseId: string, z: number, items: readonly { value: (number | null)[]; stroke: string }[], role: 'backing' | 'outline') => ({
+  return {
     id: helperSeriesId(baseId, takenSeriesIds), type: 'custom', z, silent: true, animation: false, clip: true, tooltip: { show: false }, emphasis: { disabled: true },
     data: items.map((c, index) => [c.value[0], c.value[1], index]),
     renderItem: (_params: unknown, api: { value: (dimension: number) => unknown; coord: (point: unknown[]) => number[]; size?: (size: number[]) => number[] }) => {
@@ -93,23 +85,44 @@ export function heatmapStatusOutlines(cells: readonly { value: (number | null)[]
       const live = unmeasured ? api.size?.([1, 1]) : undefined;
       const cellWidth = live ? Math.max(0, (live[0] ?? 0) - 2) : width;
       const cellHeight = live ? Math.max(0, (live[1] ?? 0) - 2) : height;
-      const cellDrawn = cellWidth > 0 && cellHeight > 0;
-      const rings = statusRing(cellDrawn ? Math.min(cellWidth, cellHeight) : Infinity);
-      const lineWidth = role === 'backing' ? rings.backing : rings.border;
-      const inset = role === 'backing' ? rings.border + lineWidth / 2 : lineWidth / 2;
+      const drawn = cellWidth > 0 && cellHeight > 0;
+      let lineWidth: number = CHART_MARKS.selectionRingWidth;
+      let inset = 0;
+      if (role !== 'selection') {
+        // Keep both status strokes inside the cell (#2351).
+        const { border, backing } = statusRing(drawn ? Math.min(cellWidth, cellHeight) : Infinity);
+        lineWidth = role === 'backing' ? backing : border;
+        inset = (role === 'backing' ? border : 0) + lineWidth / 2;
+      }
       const shape = {
         x: cx - cellWidth / 2 + inset,
         y: cy - cellHeight / 2 + inset,
         width: Math.max(0, cellWidth - 2 * inset),
         height: Math.max(0, cellHeight - 2 * inset),
       };
-      return { type: 'rect', ignore: !cellDrawn || lineWidth <= 0, shape, style: { fill: 'none', stroke: items[Number(api.value(2))]!.stroke, lineWidth }, blur: { style: { opacity: 1 } } };
+      return { type: 'rect', ignore: !drawn || lineWidth <= 0, shape, style: { fill: 'none', stroke: items[Number(api.value(2))]!.stroke, lineWidth }, blur: { style: { opacity: 1 } } };
     },
-  });
+  };
+}
+
+export function heatmapSelectionOutlines(values: readonly (number | null)[][], symbolSize: readonly number[], takenSeriesIds: Set<string>) {
+  if (!values.length) return [];
+  const stroke = token('chart-selection-outline');
+  // Center the stroke on the cell perimeter, leaving its inset status rings readable.
+  return [heatmapRing('__selectionOutline', 5, values.map(value => ({ value, stroke })), symbolSize, 'selection', takenSeriesIds)];
+}
+
+export function heatmapStatusOutlines(cells: readonly { value: (number | null)[]; status: ChartStatus; fill: string; opacity?: number }[], symbolSize: number[], takenSeriesIds: Set<string>) {
+  if (!cells.length) return [];
+  const [width = 0, height = 0] = symbolSize;
+  // A 0px side (unmeasured plot or a very dense grid) draws no cell, so its ring is kept in the option but not drawn.
+  const drawn = width > 0 && height > 0;
+  const { backing: backingWidth } = statusRing(drawn ? Math.min(width, height) : Infinity);
+  const data = cells.map(c => ({ ...c, effective: statusFill(c.fill, c.opacity ?? 0.8) }));
   const backings = backingWidth ? data.flatMap(c => { const stroke = statusBacking(c.status, c.effective); return stroke ? [{ value: c.value, stroke }] : []; }) : [];
   return [
-    ...(backings.length ? [ring('__statusBacking', 3, backings, 'backing')] : []),
-    ring('__statusOutline', 4, data.map(c => ({ value: c.value, stroke: statusBorderColor(c.status, c.effective) })), 'outline'),
+    ...(backings.length ? [heatmapRing('__statusBacking', 3, backings, symbolSize, 'backing', takenSeriesIds)] : []),
+    heatmapRing('__statusOutline', 4, data.map(c => ({ value: c.value, stroke: statusBorderColor(c.status, c.effective) })), symbolSize, 'outline', takenSeriesIds),
   ];
 }
 export const statusKey = (status: ChartStatus) => JSON.stringify([status.tone, status.label]);

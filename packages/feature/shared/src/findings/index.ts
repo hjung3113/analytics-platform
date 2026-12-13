@@ -1,26 +1,38 @@
 import { z } from 'zod';
+import {
+  FINDING_SEVERITIES,
+  FINDING_CONFIDENCES,
+  EVIDENCE_HIGHLIGHT_SOURCE_TYPES,
+  EVIDENCE_HIGHLIGHT_SENTIMENTS,
+  EVIDENCE_HIGHLIGHT_IMPORTANCES,
+} from '../enums/findings.js';
+
 import { listLimitSchema, listPageSchema } from '../list-page.js';
 import { surveyTypeSchema } from '../surveys/dto.js';
 
 import { findingStatusSchema } from './status.js';
 
+export type {
+  FindingSourceType,
+  FindingSeverity,
+  FindingConfidence,
+  EvidenceHighlightSourceType,
+  EvidenceHighlightSentiment,
+  EvidenceHighlightImportance,
+} from '../enums/findings.js';
+
 export { findingStatusSchema } from './status.js';
 export type { FindingStatus } from './status.js';
 
-export const findingSeveritySchema = z.enum(['low', 'medium', 'high', 'critical']);
-export type FindingSeverity = z.infer<typeof findingSeveritySchema>;
+export const findingSeveritySchema = z.enum(FINDING_SEVERITIES);
 
-export const findingConfidenceSchema = z.enum(['low', 'medium', 'high']);
-export type FindingConfidence = z.infer<typeof findingConfidenceSchema>;
+export const findingConfidenceSchema = z.enum(FINDING_CONFIDENCES);
 
-export const evidenceHighlightSourceTypeSchema = z.enum(['voc', 'survey_response', 'note']);
-export type EvidenceHighlightSourceType = z.infer<typeof evidenceHighlightSourceTypeSchema>;
+export const evidenceHighlightSourceTypeSchema = z.enum(EVIDENCE_HIGHLIGHT_SOURCE_TYPES);
 
-export const evidenceHighlightSentimentSchema = z.enum(['negative', 'neutral', 'positive']);
-export type EvidenceHighlightSentiment = z.infer<typeof evidenceHighlightSentimentSchema>;
+export const evidenceHighlightSentimentSchema = z.enum(EVIDENCE_HIGHLIGHT_SENTIMENTS);
 
-export const evidenceHighlightImportanceSchema = z.enum(['low', 'medium', 'high']);
-export type EvidenceHighlightImportance = z.infer<typeof evidenceHighlightImportanceSchema>;
+export const evidenceHighlightImportanceSchema = z.enum(EVIDENCE_HIGHLIGHT_IMPORTANCES);
 
 export const createFindingRequestSchema = z
   .object({

@@ -60,6 +60,7 @@ export const LIFECYCLE_INPUT_SCHEMAS = {
   }),
   roundOpen: z.object({
     projectId: uuid, sampleSet: z.unknown(), note: clearableText(NOTE_MAX), expectedStage: enumOf(STAGES).optional(),
+    expectedRoundSeq: z.number({ invalid_type_error: 'malformed' }).int('malformed').positive('malformed').safe('malformed').optional(),
     logUploads: z.object({ attachmentIds: roundLogAttachmentIds }, { invalid_type_error: 'malformed' }).strict('unexpected_field').optional(),
   }),
   roundClose: z.object({ id: uuid }),
@@ -86,7 +87,7 @@ export const LIFECYCLE_INPUT_KEYS = {
   projectSetStage: ['id', 'toStage', 'reason'],
   projectReopen: ['id', 'reason'],
   projectUpdate: ['id', 'ownerActorId', 'targetDate', 'softwareId'],
-  roundOpen: ['projectId', 'sampleSet', 'logUploads', 'note', 'expectedStage'],
+  roundOpen: ['projectId', 'sampleSet', 'logUploads', 'note', 'expectedStage', 'expectedRoundSeq'],
   roundClose: ['id'],
   roundResultSend: Object.keys(ROUND_RESULT_SEND_KEYS),
   roundEvidenceAttach: ['roundId', 'attachmentIds'],
@@ -116,7 +117,7 @@ export function parseLifecycleInput<Op extends Exclude<LifecycleOp, 'roundOpen'>
   return parsed.success ? { ok: true, value: parsed.data as LifecycleInput<Op> } : { ok: false, errors: fieldErrors(parsed.error) };
 }
 
-export type RoundOpenInput = Pick<LifecycleInput<'roundOpen'>, 'projectId' | 'note' | 'expectedStage'> &
+export type RoundOpenInput = Pick<LifecycleInput<'roundOpen'>, 'projectId' | 'note' | 'expectedStage' | 'expectedRoundSeq'> &
   ({ sampleSet: SampleSet } | { logUploads: { attachmentIds: string[] } });
 
 /** `roundOpen`: the zod fields plus the sample set parser (its own paths and codes). */
@@ -126,13 +127,15 @@ export function parseRoundOpen(input: Record<string, unknown>): ParseResult<Roun
   if (input.logUploads !== undefined) {
     if (input.sampleSet !== undefined) errors.push({ path: ['logUploads'], code: 'malformed' });
     if (!parsed.success || !parsed.data.logUploads || errors.length) return { ok: false, errors };
-    return { ok: true, value: { projectId: parsed.data.projectId, note: parsed.data.note, expectedStage: parsed.data.expectedStage, logUploads: parsed.data.logUploads } };
+    const { projectId, note, expectedStage, expectedRoundSeq, logUploads } = parsed.data;
+    return { ok: true, value: { projectId, note, expectedStage, expectedRoundSeq, logUploads } };
   }
   if (input.sampleSet === undefined) return { ok: false, errors: [...errors, { path: ['logUploads'], code: 'malformed' }] };
   const set = parseSampleSet(input.sampleSet);
   if (!set.ok) errors.push(...set.errors);
   if (errors.length > 0 || !parsed.success || !set.ok) return { ok: false, errors };
-  return { ok: true, value: { projectId: parsed.data.projectId, note: parsed.data.note, expectedStage: parsed.data.expectedStage, sampleSet: set.value } };
+  const { projectId, note, expectedStage, expectedRoundSeq } = parsed.data;
+  return { ok: true, value: { projectId, note, expectedStage, expectedRoundSeq, sampleSet: set.value } };
 }
 
 export function validateLifecycleInput(op: LifecycleOp, input: Record<string, unknown>): FieldError[] {

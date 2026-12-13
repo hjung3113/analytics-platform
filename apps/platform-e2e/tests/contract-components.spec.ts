@@ -1,4 +1,4 @@
-import { type Page } from '@playwright/test';
+import { type Locator, type Page } from '@playwright/test';
 import { expect, test } from './origin-guard';
 import { liveContextActions, PERIOD } from './contract-helpers';
 import { browserPreferenceKey, expectAppliedChip, pageConditions, queryEditor, workspaceLayout, contextBar, evidence, expandPageHead, expandQueryBar, fitWorkspace, pickTargetRoom, query, queryBar, setScenario, signInAs, tableStatusLine } from './support';
@@ -61,6 +61,31 @@ test.describe('관리 레이아웃 필터 줄 — 레일 없음 (06 §12.6, ADR-
       }
     });
   }
+
+  // #4037 10-03: the time cell carries `YYYY-MM-DD HH:mm`; its last digit was hidden by the next column.
+  test('1440 변경 감사의 시각 칸은 분 끝자리까지 보인다 (#4037)', async ({ page }) => {
+    await signInAs(page, 'admin');
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto('/operations/admin-audit?v=1');
+    const times = page.getByRole('table').locator('[role="row"][data-row-id] time');
+    await expect(times.first()).toBeVisible();
+    await page.evaluate(async () => { await document.fonts.ready; });
+    const overflow = await times.evaluateAll(nodes => nodes.map(node => {
+      const cell = node.closest<HTMLElement>('[role="cell"], [role="gridcell"], td')!;
+      const style = getComputedStyle(cell);
+      return node.getBoundingClientRect().right - (cell.getBoundingClientRect().right - parseFloat(style.paddingRight));
+    }));
+    expect(Math.max(...overflow)).toBeLessThanOrEqual(0.5);
+  });
+
+  // #4037 10-07
+  test('메뉴 검색 «이력»은 변경 감사를 찾는다 (#4037)', async ({ page }) => {
+    await signInAs(page, 'admin');
+    await page.goto('/home');
+    await page.keyboard.press('Control+K');
+    await page.getByRole('combobox', { name: '메뉴 검색' }).fill('이력');
+    await expect(page.getByRole('option', { name: /변경 감사/ })).toBeVisible();
+  });
 
   test('1440 English audit shows Source values beside pinned Actions at the initial scroll position', async ({ page }) => {
     await signInAs(page, 'admin');
@@ -1157,5 +1182,480 @@ test.describe('로그 지식 허브 카탈로그 관리 (#1194)', () => {
     await expect(page.getByText('같은 코드가 이미 있습니다')).toBeVisible();
     await expect(code).toHaveValue('a-100');
     await expect(code).toHaveAttribute('aria-invalid', 'true');
+  });
+
+  test('나란히 놓인 두 필드 중 한쪽에만 도움말이나 오류가 있어도 입력 칸의 윗선이 같다', async ({ page }, testInfo) => {
+    // Hint on one side: 모델 등록 drawer has a hint under 코드 (선택) and none under 이름.
+    await page.getByRole('button', { name: '모델 등록', exact: true }).click();
+    const code = page.getByRole('textbox', { name: /^코드/ });
+    const name = page.getByRole('textbox', { name: /^이름/ });
+    await expect(page.getByText('비우면 이름으로 정해집니다')).toBeVisible();
+    const hintCodeBox = await code.boundingBox();
+    const hintNameBox = await name.boundingBox();
+    expect(hintCodeBox).not.toBeNull();
+    expect(hintNameBox).not.toBeNull();
+    expect(Math.abs(hintCodeBox!.y - hintNameBox!.y)).toBeLessThanOrEqual(1);
+    await evidence(page, testInfo, 'formfield-align-hint-one-side');
+
+    // Error on one side: A-200 수정 has no hints on either side; clearing 코드 shows an error only on 코드.
+    await page.getByRole('button', { name: '취소', exact: true }).click();
+    await page.getByRole('button', { name: 'A-200 수정' }).click();
+    await code.fill('');
+    await page.getByRole('button', { name: '저장', exact: true }).click();
+    await expect(code).toHaveAttribute('aria-invalid', 'true');
+    await expect(page.getByText('필수 항목입니다')).toBeVisible();
+    const errorCodeBox = await code.boundingBox();
+    const errorNameBox = await name.boundingBox();
+    expect(errorCodeBox).not.toBeNull();
+    expect(errorNameBox).not.toBeNull();
+    expect(Math.abs(errorCodeBox!.y - errorNameBox!.y)).toBeLessThanOrEqual(1);
+    await evidence(page, testInfo, 'formfield-align-error-one-side');
+  });
+});
+
+const INTERSECTION_TOLERANCE_PX = 1;
+const SELF_OVERFLOW_TOLERANCE_PX = 1;
+const REASON_MIN_READABLE_REM = 15;
+const WIDE_BUTTON_REM = 16;
+const REASON_MAX_LINES = 2;
+const LAYOUT_TOLERANCE_PX = 1;
+const LONG_IMPORT_REASON = '이전 작업을 이어서 하거나 새로 시작하면 검사할 수 있습니다.';
+
+async function measureReasonLayout(reason: Locator, scope: Locator) {
+  const scopeHandle = await scope.elementHandle();
+  try {
+    return await reason.evaluate(async (el, { container, tolerance }) => {
+      await document.fonts.ready;
+      const rect = el.getBoundingClientRect();
+      const intersects = (box: DOMRect) =>
+        box.left < rect.right - tolerance && box.right > rect.left + tolerance
+        && box.top < rect.bottom - tolerance && box.bottom > rect.top + tolerance;
+      const visible = (element: Element) =>
+        element.checkVisibility({ opacityProperty: true, visibilityProperty: true });
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      const renderedLineRects = Array.from(range.getClientRects()).filter(box => box.width > 0);
+      const lineTops = new Set(renderedLineRects.map(box => Math.round(box.top)));
+      const textLinesByTop = new Map<number, { top: number; bottom: number; left: number; right: number }>();
+      for (const box of renderedLineRects) {
+        const top = Math.round(box.top);
+        const line = textLinesByTop.get(top);
+        if (line) {
+          line.top = Math.min(line.top, box.top);
+          line.bottom = Math.max(line.bottom, box.bottom);
+          line.left = Math.min(line.left, box.left);
+          line.right = Math.max(line.right, box.right);
+        } else {
+          textLinesByTop.set(top, { top: box.top, bottom: box.bottom, left: box.left, right: box.right });
+        }
+      }
+
+      const overlaps: string[] = [];
+      for (const control of container.querySelectorAll('button, a, input, select, textarea, [role="button"]')) {
+        if (!el.contains(control) && visible(control) && intersects(control.getBoundingClientRect())) {
+          overlaps.push(control.getAttribute('aria-label') || control.textContent?.trim() || control.tagName);
+        }
+      }
+      const walker = document.createTreeWalker(container, NodeFilter.SHOW_TEXT);
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        if (!node.textContent?.trim() || el.contains(node) || !node.parentElement || !visible(node.parentElement)) continue;
+        range.selectNodeContents(node);
+        if (Array.from(range.getClientRects()).some(intersects)) overlaps.push(node.textContent.trim());
+      }
+
+      return {
+        rect: rect.toJSON() as Pick<DOMRect, 'x' | 'y' | 'right' | 'bottom' | 'width' | 'height'>,
+        remPx: parseFloat(getComputedStyle(document.documentElement).fontSize),
+        lineCount: lineTops.size,
+        textLines: [...textLinesByTop.entries()]
+          .sort(([topA], [topB]) => topA - topB)
+          .map(([, line]) => line),
+        overlaps,
+      };
+    }, { container: scopeHandle, tolerance: LAYOUT_TOLERANCE_PX });
+  } finally {
+    await scopeHandle.dispose();
+  }
+}
+
+async function expectReadableReason(reason: Locator, scope: Locator) {
+  const layout = await measureReasonLayout(reason, scope);
+  expect(layout.rect.width, 'reason should have about 15rem of readable width')
+    .toBeGreaterThanOrEqual(layout.remPx * REASON_MIN_READABLE_REM - LAYOUT_TOLERANCE_PX);
+  expect(layout.lineCount, 'reason should fit in at most two lines').toBeLessThanOrEqual(REASON_MAX_LINES);
+  expect(layout.overlaps, 'reason should clear other controls and text').toEqual([]);
+  return layout;
+}
+
+function expectReasonTextAligned(layout: Awaited<ReturnType<typeof measureReasonLayout>>, alignment: 'start' | 'end') {
+  expect(layout.textLines.length, 'reason text should wrap across multiple rendered lines').toBeGreaterThan(1);
+  const expectedEdge = alignment === 'end' ? layout.rect.right : layout.rect.x;
+  expectReasonLinesAligned(layout.textLines, alignment, expectedEdge);
+}
+
+function expectReasonLinesAligned(textLines: Awaited<ReturnType<typeof measureReasonLayout>>['textLines'], alignment: 'start' | 'end', expectedEdge: number) {
+  for (const [index, line] of textLines.entries()) {
+    const textEdge = alignment === 'end' ? line.right : line.left;
+    expect(
+      Math.abs(textEdge - expectedEdge),
+      `reason line ${index + 1} should align to its ${alignment} edge within ${LAYOUT_TOLERANCE_PX}px`,
+    ).toBeLessThanOrEqual(LAYOUT_TOLERANCE_PX);
+  }
+}
+
+/** Asserts that a rendered reason element is unclipped by itself, the viewport, and every clipping ancestor. */
+async function expectReasonUnclipped(reason: Locator) {
+  await expect(reason).toBeVisible();
+  const metrics = await reason.evaluate(async el => {
+    const html = document.documentElement;
+    const body = document.body;
+    const scrollingEl = document.scrollingElement ?? html;
+    const htmlStyle = getComputedStyle(html);
+    const bodyStyle = body ? getComputedStyle(body) : null;
+    const bodyPropagates = htmlStyle.overflowX === 'visible' && htmlStyle.overflowY === 'visible';
+    const userScrollable: Record<string, true> = { auto: true, scroll: true };
+    const viewportScrollable: Record<string, true> = { visible: true, auto: true, scroll: true };
+
+    // Record scroll offsets of ancestors a user cannot scroll so scrollIntoView cannot reveal clipped content.
+    const locked: Array<{ node: Element; lockX: boolean; lockY: boolean; left: number; top: number }> = [];
+    for (let ancestor = el.parentElement; ancestor; ancestor = ancestor.parentElement) {
+      if (ancestor === scrollingEl) {
+        const vpStyle = bodyPropagates && bodyStyle ? bodyStyle : htmlStyle;
+        const lockX = viewportScrollable[vpStyle.overflowX] !== true;
+        const lockY = viewportScrollable[vpStyle.overflowY] !== true;
+        if (lockX || lockY) locked.push({ node: ancestor, lockX, lockY, left: ancestor.scrollLeft, top: ancestor.scrollTop });
+      } else if (!(ancestor === body && bodyPropagates)) {
+        const aStyle = getComputedStyle(ancestor);
+        const lockX = userScrollable[aStyle.overflowX] !== true;
+        const lockY = userScrollable[aStyle.overflowY] !== true;
+        if (lockX || lockY) locked.push({ node: ancestor, lockX, lockY, left: ancestor.scrollLeft, top: ancestor.scrollTop });
+      }
+    }
+
+    el.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
+    for (const saved of locked) {
+      const nextLeft = saved.lockX ? saved.left : saved.node.scrollLeft;
+      const nextTop = saved.lockY ? saved.top : saved.node.scrollTop;
+      if (nextLeft !== saved.node.scrollLeft || nextTop !== saved.node.scrollTop) {
+        saved.node.scrollTo({ left: nextLeft, top: nextTop, behavior: 'instant' });
+      }
+    }
+
+    const entry = await new Promise<IntersectionObserverEntry>(resolve => {
+      const observer = new IntersectionObserver(entries => {
+        const latest = entries[entries.length - 1];
+        if (!latest) return;
+        observer.disconnect();
+        resolve(latest);
+      });
+      observer.observe(el);
+    });
+
+    const { boundingClientRect: b, intersectionRect: i } = entry;
+    const style = getComputedStyle(el);
+    return {
+      bounding: { left: b.left, top: b.top, right: b.right, bottom: b.bottom, width: b.width, height: b.height },
+      intersection: { left: i.left, top: i.top, right: i.right, bottom: i.bottom, width: i.width, height: i.height },
+      scrollWidth: el.scrollWidth,
+      clientWidth: el.clientWidth,
+      scrollHeight: el.scrollHeight,
+      clientHeight: el.clientHeight,
+      textOverflow: style.textOverflow,
+    };
+  });
+
+  const fmtRect = (r: { left: number; top: number; right: number; bottom: number; width: number; height: number }) =>
+    `[${r.left.toFixed(1)}, ${r.top.toFixed(1)}, ${r.right.toFixed(1)}, ${r.bottom.toFixed(1)}] (${r.width.toFixed(1)}×${r.height.toFixed(1)})`;
+
+  expect(metrics.bounding.width, `reason has zero width: bounding=${fmtRect(metrics.bounding)}`).toBeGreaterThan(0);
+  expect(metrics.bounding.height, `reason has zero height: bounding=${fmtRect(metrics.bounding)}`).toBeGreaterThan(0);
+  expect(
+    metrics.scrollWidth,
+    `reason text overflows horizontally: scrollWidth=${metrics.scrollWidth}, clientWidth=${metrics.clientWidth}`,
+  ).toBeLessThanOrEqual(metrics.clientWidth + SELF_OVERFLOW_TOLERANCE_PX);
+  expect(
+    metrics.scrollHeight,
+    `reason text overflows vertically: scrollHeight=${metrics.scrollHeight}, clientHeight=${metrics.clientHeight}`,
+  ).toBeLessThanOrEqual(metrics.clientHeight + SELF_OVERFLOW_TOLERANCE_PX);
+  expect(metrics.textOverflow, `reason text truncated with text-overflow=${metrics.textOverflow}`).not.toBe('ellipsis');
+  expect(
+    metrics.intersection.width > 0 && metrics.intersection.height > 0,
+    `reason does not intersect the viewport or clipping ancestors: bounding=${fmtRect(metrics.bounding)}, intersection=${fmtRect(metrics.intersection)}`,
+  ).toBe(true);
+  expect(
+    metrics.intersection.width,
+    `reason clipped horizontally: visible width=${metrics.intersection.width.toFixed(1)}px, bounding width=${metrics.bounding.width.toFixed(1)}px (more than ${INTERSECTION_TOLERANCE_PX}px missing); bounding=${fmtRect(metrics.bounding)}, intersection=${fmtRect(metrics.intersection)}`,
+  ).toBeGreaterThanOrEqual(metrics.bounding.width - INTERSECTION_TOLERANCE_PX);
+  expect(
+    metrics.intersection.height,
+    `reason clipped vertically: visible height=${metrics.intersection.height.toFixed(1)}px, bounding height=${metrics.bounding.height.toFixed(1)}px (more than ${INTERSECTION_TOLERANCE_PX}px missing); bounding=${fmtRect(metrics.bounding)}, intersection=${fmtRect(metrics.intersection)}`,
+  ).toBeGreaterThanOrEqual(metrics.bounding.height - INTERSECTION_TOLERANCE_PX);
+}
+
+test.describe('비활성·저장 사유가 버튼의 가로 위치를 바꾸지 않는다', () => {
+  test('오른쪽 정렬 줄의 Button disabledReason이 생기고 사라져도 버튼 위치가 같고 사유가 잘리지 않는다', async ({ page }, testInfo) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await signInAs(page, 'admin');
+    await page.goto('/log/knowledge/catalog?tab=model');
+    await page.getByRole('button', { name: '가져오기' }).click();
+    const maker = page.getByRole('table', { name: '붙여넣을 목록' }).getByRole('textbox', { name: '1 · 설비사명' });
+    await maker.focus();
+    await maker.evaluate((input, text) => {
+      const clipboardData = new DataTransfer();
+      clipboardData.setData('text/plain', text);
+      input.dispatchEvent(new ClipboardEvent('paste', { clipboardData, bubbles: true, cancelable: true }));
+    }, '설비사명\t공정명\t모델명\nAlpha Semicap\tEtch\tAlignProbe 1');
+    await page.getByRole('button', { name: '검사', exact: true }).click();
+    await expect(page.getByRole('heading', { name: '4. 적용 결과' })).toBeVisible();
+    const nav = page.getByRole('navigation', { name: '주 메뉴' });
+    await nav.getByRole('link', { name: '모델 탐색', exact: true }).click();
+    await expect(page.getByRole('heading', { name: '모델 탐색', level: 1 })).toBeVisible();
+    await nav.getByRole('link', { name: '카탈로그 관리', exact: true }).click();
+    await expect(page.getByRole('heading', { name: '카탈로그 관리', level: 1 })).toBeVisible();
+    await page.getByRole('button', { name: '가져오기' }).click();
+
+    const checkBtn = page.getByRole('button', { name: '검사', exact: true });
+    await expect(checkBtn).toBeDisabled();
+    const reasonId = await checkBtn.getAttribute('aria-describedby');
+    expect(reasonId).toBeTruthy();
+    const reason = page.locator(`[id="${reasonId}"]`);
+    await expect(reason).toContainText(LONG_IMPORT_REASON);
+    await expectReasonUnclipped(reason);
+
+    const withReasonBox = await checkBtn.boundingBox();
+    expect(withReasonBox).not.toBeNull();
+    const footer = page.locator('footer').filter({ has: checkBtn });
+    const footerWithReason = (await footer.boundingBox())!;
+    const layout = await expectReadableReason(reason, footer);
+    const { rect } = layout;
+    expectReasonTextAligned(layout, 'end');
+    expect(Math.abs(rect.right - (withReasonBox!.x + withReasonBox!.width))).toBeLessThanOrEqual(LAYOUT_TOLERANCE_PX);
+    expect(rect.x).toBeLessThan(withReasonBox!.x - LAYOUT_TOLERANCE_PX);
+    expect(rect.bottom).toBeLessThanOrEqual(footerWithReason.y + footerWithReason.height + LAYOUT_TOLERANCE_PX);
+    await evidence(page, testInfo, 'button-reason-right-aligned-with-reason');
+
+    await test.step('920px에서 사이드바와 VOC 등록 드로어를 열어도 검사 사유가 잘리지 않는다', async () => {
+      await page.setViewportSize({ width: 920, height: 900 });
+      const rail = page.getByRole('navigation', { name: '시스템 레일' });
+      const section = rail.locator('button[aria-current="true"][aria-expanded]');
+      if (await section.getAttribute('aria-expanded') === 'false') await section.click();
+      await expect(page.getByRole('button', { name: '사이드바 접기' })).toBeVisible();
+      await rail.getByRole('button', { name: 'VOC 등록', exact: true }).click();
+      const drawer = page.getByRole('complementary', { name: 'VOC 등록' });
+      await expect(drawer).toBeVisible();
+
+      await reason.scrollIntoViewIfNeeded();
+      const { textLines } = await measureReasonLayout(reason, footer);
+      const button = (await checkBtn.boundingBox())!;
+      const visibleMain = await page.getByRole('main').evaluate(el => {
+        const box = el.getBoundingClientRect();
+        const left = box.left + el.clientLeft;
+        const top = box.top + el.clientTop;
+        return { left, top, right: left + el.clientWidth, bottom: top + el.clientHeight };
+      });
+      expect(textLines.length).toBeGreaterThan(0);
+      for (const [index, line] of textLines.entries()) {
+        expect(line.left, `reason line ${index + 1} starts inside main`).toBeGreaterThanOrEqual(visibleMain.left - LAYOUT_TOLERANCE_PX);
+        expect(line.right, `reason line ${index + 1} ends inside main`).toBeLessThanOrEqual(visibleMain.right + LAYOUT_TOLERANCE_PX);
+        expect(line.top, `reason line ${index + 1} starts below the top of main`).toBeGreaterThanOrEqual(visibleMain.top - LAYOUT_TOLERANCE_PX);
+        expect(line.bottom, `reason line ${index + 1} ends above the bottom of main`).toBeLessThanOrEqual(visibleMain.bottom + LAYOUT_TOLERANCE_PX);
+      }
+      expectReasonLinesAligned(textLines, 'end', button.x + button.width);
+
+      await drawer.getByRole('button', { name: '닫기', exact: true }).click();
+      await expect(drawer).toBeHidden();
+      await page.setViewportSize({ width: 1440, height: 900 });
+    });
+
+    await page.getByRole('button', { name: '새로 시작', exact: true }).click();
+    await expect(checkBtn).toBeEnabled();
+    await expect(reason).toHaveCount(0);
+    const withoutReasonBox = await checkBtn.boundingBox();
+    expect(withoutReasonBox).not.toBeNull();
+
+    expect(Math.abs(withReasonBox!.x - withoutReasonBox!.x)).toBeLessThanOrEqual(1);
+    expect(Math.abs(withReasonBox!.width - withoutReasonBox!.width)).toBeLessThanOrEqual(1);
+    const footerWithoutReason = (await footer.boundingBox())!;
+    expect(footerWithReason.height).toBeGreaterThan(footerWithoutReason.height + LAYOUT_TOLERANCE_PX);
+    await evidence(page, testInfo, 'button-reason-right-aligned-without-reason');
+  });
+
+  test('왼쪽 정렬 줄의 FormSurfaceSubmit disabledReason이 생기고 사라져도 버튼과 옆 버튼 위치가 같다', async ({ page }, testInfo) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await signInAs(page, 'admin');
+    await page.goto('/log-dev/log-model-round/14470000-0000-4000-8000-000000000101/14470000-0000-4000-8000-000000000201?issue=14470000-0000-4000-8000-000001808501');
+    const drawer = page.getByRole('dialog', { name: /VI-1/ });
+    const properties = drawer.getByRole('region', { name: '속성' });
+    await properties.getByRole('button', { name: '상태 변경' }).click();
+    await properties.getByRole('radio', { name: '기각' }).click();
+
+    const form = properties.locator('form');
+    // The basis comments load after the form opens and are taller than their loading line, so they move the submit row.
+    await expect(form.getByRole('radio', { name: /합성 댓글/ })).toBeVisible();
+    const submitBtn = form.getByRole('button', { name: '기각' });
+    const cancelBtn = form.getByRole('button', { name: '취소', exact: true });
+    await expect(submitBtn).toHaveAttribute('aria-disabled', 'true');
+    const reasonId = await submitBtn.getAttribute('aria-describedby');
+    expect(reasonId).toBeTruthy();
+    const reason = page.locator(`[id="${reasonId}"]`);
+    await expect(reason).toContainText('결정 사유를 입력해 주세요.');
+
+    // Every mock FormSurfaceSubmit string is narrower than the button with its shortcut chip; expand the rendered
+    // reason text wider than the button so reverting the width rule measurably pushes the sibling button right.
+    const wideReason = '이전 승인 검토와 상태 변경 기록을 모두 확인한 뒤 결정 사유를 입력해 주세요.';
+    await reason.evaluate((el, text) => { el.textContent = text; }, wideReason);
+    await expect(reason).toHaveText(wideReason);
+    await expectReasonUnclipped(reason);
+
+    const submitWith = await submitBtn.boundingBox();
+    const cancelWith = await cancelBtn.boundingBox();
+    expect(submitWith).not.toBeNull();
+    expect(cancelWith).not.toBeNull();
+    await evidence(page, testInfo, 'form-surface-submit-left-aligned-with-reason');
+
+    const assignee = properties.getByRole('term').filter({ hasText: /^담당$/ });
+    const assigneeWithReason = (await assignee.boundingBox())!;
+    const layout = await expectReadableReason(reason, properties);
+    const { rect } = layout;
+    expectReasonTextAligned(layout, 'start');
+    expect(Math.abs(rect.x - submitWith!.x)).toBeLessThanOrEqual(LAYOUT_TOLERANCE_PX);
+    expect(rect.right).toBeGreaterThan(submitWith!.x + submitWith!.width + LAYOUT_TOLERANCE_PX);
+    expect(rect.y).toBeGreaterThanOrEqual(cancelWith!.y + cancelWith!.height - LAYOUT_TOLERANCE_PX);
+    expect(assigneeWithReason.y).toBeGreaterThanOrEqual(rect.bottom - LAYOUT_TOLERANCE_PX);
+
+    await properties.getByRole('textbox', { name: '결정 사유 (한 줄)' }).fill('위치 확인 사유');
+    await expect(submitBtn).not.toHaveAttribute('aria-disabled', 'true');
+    await expect(reason).toHaveCount(0);
+
+    const submitWithout = await submitBtn.boundingBox();
+    const cancelWithout = await cancelBtn.boundingBox();
+    expect(submitWithout).not.toBeNull();
+    expect(cancelWithout).not.toBeNull();
+
+    expect(Math.abs(submitWith!.x - submitWithout!.x)).toBeLessThanOrEqual(1);
+    expect(Math.abs(submitWith!.width - submitWithout!.width)).toBeLessThanOrEqual(1);
+    expect(Math.abs(cancelWith!.x - cancelWithout!.x)).toBeLessThanOrEqual(1);
+    expect(Math.abs(cancelWith!.width - cancelWithout!.width)).toBeLessThanOrEqual(1);
+    const assigneeWithoutReason = (await assignee.boundingBox())!;
+    expect(assigneeWithReason.y).toBeGreaterThan(assigneeWithoutReason.y + LAYOUT_TOLERANCE_PX);
+  });
+
+  test('오른쪽 정렬 줄의 FormSurfaceSubmit 저장 중 스피너가 단축키 칸을 대신해 버튼과 옆 버튼이 움직이지 않는다', async ({ page }, testInfo) => {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await signInAs(page, 'admin');
+    await page.goto(`/analytics/cycle-time?v=1&scopeId=MEM&roomNames=PHOTO&${PERIOD}`);
+    await expandQueryBar(page);
+    await queryEditor(page).getByRole('button', { name: '저장', exact: true }).click();
+    await page.getByRole('menuitem', { name: /새 뷰로 저장|내 복사본으로 저장/ }).click();
+
+    const dialog = page.getByRole('dialog', { name: '뷰 저장' });
+    await expect(dialog).toBeVisible();
+    const submitBtn = dialog.getByRole('button', { name: '저장', exact: true });
+    const cancelBtn = dialog.getByRole('button', { name: '취소', exact: true });
+    await expect(submitBtn).toHaveAttribute('aria-disabled', 'true');
+    await dialog.evaluate(el => Promise.all(el.getAnimations().map(a => a.finished)));
+    const blockedReasonId = await submitBtn.getAttribute('aria-describedby');
+    expect(blockedReasonId).toBeTruthy();
+    const blockedReason = dialog.locator(`[id="${blockedReasonId}"]`);
+    await expect(blockedReason).toHaveText('이름을 입력하세요.');
+    // This screen's own disabled reason fits the button. Use the import sentence to exercise the shared layout.
+    await blockedReason.evaluate((el, text) => { el.textContent = text; }, LONG_IMPORT_REASON);
+    await expectReasonUnclipped(blockedReason);
+    const submitBlocked = (await submitBtn.boundingBox())!;
+    const cancelBlocked = (await cancelBtn.boundingBox())!;
+    const { rect, textLines } = await expectReadableReason(blockedReason, dialog);
+    expectReasonLinesAligned(textLines, 'end', submitBlocked.x + submitBlocked.width);
+    expect(Math.abs(rect.right - (submitBlocked.x + submitBlocked.width))).toBeLessThanOrEqual(LAYOUT_TOLERANCE_PX);
+    expect(rect.x).toBeLessThan(submitBlocked.x - LAYOUT_TOLERANCE_PX);
+    await evidence(page, testInfo, 'form-surface-submit-readable-end-aligned');
+
+    await submitBtn.evaluate((el, rem) => { el.style.minWidth = `${rem}rem`; }, WIDE_BUTTON_REM);
+    const wideButton = (await submitBtn.boundingBox())!;
+    const wideReason = (await blockedReason.boundingBox())!;
+    expect(Math.abs(wideReason.width - wideButton.width)).toBeLessThanOrEqual(LAYOUT_TOLERANCE_PX);
+    expect(Math.abs(wideReason.x - wideButton.x)).toBeLessThanOrEqual(LAYOUT_TOLERANCE_PX);
+    await submitBtn.evaluate(el => { el.style.removeProperty('min-width'); });
+
+    await dialog.getByLabel('뷰 이름').fill('저장 중 위치 확인');
+    await expect(submitBtn).not.toHaveAttribute('aria-disabled', 'true');
+    // Wait for the dialog's zoom-in open animation to settle before recording idle coordinates.
+    await dialog.evaluate(el => Promise.all(el.getAnimations().map(a => a.finished)));
+
+    const readLabelAndChip = () => submitBtn.evaluate(btn => {
+      const textNode = [...btn.childNodes].find(node => node.nodeType === Node.TEXT_NODE && (node.textContent ?? '').trim().length > 0);
+      const range = document.createRange();
+      if (textNode) range.selectNodeContents(textNode);
+      const labelRect = textNode ? range.getBoundingClientRect() : null;
+      const chip = btn.querySelector('span[aria-hidden] > span');
+      const chipRect = chip?.getBoundingClientRect() ?? null;
+      const spinner = btn.querySelector('svg.animate-spin');
+      const spinnerRect = spinner?.getBoundingClientRect() ?? null;
+      return {
+        labelX: labelRect?.x ?? null,
+        chipVisibility: chip ? getComputedStyle(chip).visibility : null,
+        chipCenterX: chipRect ? chipRect.x + chipRect.width / 2 : null,
+        chipCenterY: chipRect ? chipRect.y + chipRect.height / 2 : null,
+        spinnerVisibility: spinner ? getComputedStyle(spinner).visibility : null,
+        spinnerCenterX: spinnerRect ? spinnerRect.x + spinnerRect.width / 2 : null,
+        spinnerCenterY: spinnerRect ? spinnerRect.y + spinnerRect.height / 2 : null,
+      };
+    });
+
+    const submitIdle = await submitBtn.boundingBox();
+    const cancelIdle = await cancelBtn.boundingBox();
+    const idleInner = await readLabelAndChip();
+    expect(submitIdle).not.toBeNull();
+    expect(cancelIdle).not.toBeNull();
+    expect(Math.abs(submitBlocked.x - submitIdle!.x)).toBeLessThanOrEqual(LAYOUT_TOLERANCE_PX);
+    expect(Math.abs(cancelBlocked.x - cancelIdle!.x)).toBeLessThanOrEqual(LAYOUT_TOLERANCE_PX);
+    expect(idleInner.labelX).not.toBeNull();
+    expect(idleInner.chipVisibility).toBe('visible');
+    expect(idleInner.spinnerVisibility).toBeNull();
+
+    // Hold the mock saved-view store transaction lock so the write stays genuinely pending.
+    const lockHandle = await page.evaluateHandle(() => new Promise<{ release: () => void }>(resolve => {
+      void navigator.locks.request('platform:saved-views:v1', () => new Promise<void>(release => {
+        resolve({ release });
+      }));
+    }));
+
+    try {
+      await submitBtn.click();
+      await expect(submitBtn).toHaveAttribute('aria-busy', 'true');
+      await expect(submitBtn).toHaveAttribute('aria-disabled', 'true');
+      const reasonId = await submitBtn.getAttribute('aria-describedby');
+      expect(reasonId).toBeTruthy();
+      const statusReason = dialog.locator(`[id="${reasonId}"]`);
+      await expect(statusReason).toHaveText('저장 중');
+      await expectReasonUnclipped(statusReason);
+
+      const submitPending = await submitBtn.boundingBox();
+      const cancelPending = await cancelBtn.boundingBox();
+      const pendingInner = await readLabelAndChip();
+      expect(submitPending).not.toBeNull();
+      expect(cancelPending).not.toBeNull();
+      const shortReason = await measureReasonLayout(statusReason, dialog);
+      expect(shortReason.lineCount).toBe(1);
+      expectReasonLinesAligned(shortReason.textLines, 'end', submitPending!.x + submitPending!.width);
+      expect(Math.abs(shortReason.rect.width - submitPending!.width)).toBeLessThanOrEqual(LAYOUT_TOLERANCE_PX);
+      expect(Math.abs(shortReason.rect.x - submitPending!.x)).toBeLessThanOrEqual(LAYOUT_TOLERANCE_PX);
+      expect(shortReason.overlaps).toEqual([]);
+
+      expect(Math.abs(submitPending!.x - submitIdle!.x)).toBeLessThanOrEqual(1);
+      expect(Math.abs(submitPending!.width - submitIdle!.width)).toBeLessThanOrEqual(1);
+      expect(Math.abs(cancelPending!.x - cancelIdle!.x)).toBeLessThanOrEqual(1);
+      expect(Math.abs(cancelPending!.width - cancelIdle!.width)).toBeLessThanOrEqual(1);
+      expect(Math.abs(pendingInner.labelX! - idleInner.labelX!)).toBeLessThanOrEqual(1);
+      expect(pendingInner.chipVisibility).toBe('hidden');
+      expect(pendingInner.spinnerVisibility).toBe('visible');
+      expect(Math.abs(pendingInner.spinnerCenterX! - pendingInner.chipCenterX!)).toBeLessThanOrEqual(1);
+      expect(Math.abs(pendingInner.spinnerCenterY! - pendingInner.chipCenterY!)).toBeLessThanOrEqual(1);
+      await evidence(page, testInfo, 'form-surface-submit-pending-right-aligned');
+    } finally {
+      await lockHandle.evaluate(lock => lock.release());
+      await lockHandle.dispose();
+    }
+
+    await expect(dialog).toHaveCount(0);
   });
 });

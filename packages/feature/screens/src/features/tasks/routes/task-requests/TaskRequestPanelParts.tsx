@@ -48,6 +48,7 @@ export function buildTaskRequestSections(showDecisionSummary: boolean): PanelSec
 export interface TaskRequestPanelProps extends DetailPartsOptions {
   item: TaskRequestDto;
   names: NameMaps;
+  /** @deprecated Conversion loads candidates for the request’s Managed System. */
   eligibleActors?: readonly WorkspaceActor[];
   currentActorId: string | null;
   currentRole: string | null;
@@ -91,7 +92,6 @@ function TaskRequestHeaderActions({ requestId }: { requestId: string }): React.R
 export function TaskRequestPanelBody({
   item,
   names,
-  eligibleActors = [],
   currentActorId,
   currentRole,
   onDecisionComplete,
@@ -198,7 +198,6 @@ export function TaskRequestPanelBody({
             conversion={conversion}
             link={link}
             teamCandidates={conversionTeamCandidates}
-            eligibleActors={eligibleActors}
             recentlyApproved={recentlyApproved}
             hasNextRequest={hasNextRequest}
             {...(onNextRequest === undefined ? {} : { onNextRequest })}

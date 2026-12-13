@@ -3,6 +3,7 @@ import { Slot } from '@radix-ui/react-slot';
 import { cva, type VariantProps } from 'class-variance-authority';
 import { Loader2 } from 'lucide-react';
 import { cn } from '../utils/cn.js';
+import { ButtonReason } from './ButtonReason.js';
 
 /**
  * Pack 17 shadcn-CVA Button. Per ADR-0021.
@@ -104,13 +105,9 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
       .join(' ');
     const withReason = (button: React.ReactElement) =>
       hasDisabledReasonProp ? (
-        <span className="inline-flex min-w-0 flex-col items-start gap-1">
+        <span className="ap-button-with-reason inline-flex min-w-0 flex-col items-start gap-1">
           {button}
-          {showDisabledReason && (
-            <span id={reasonId} className="max-w-full break-words text-xs text-text-muted">
-              {disabledReason}
-            </span>
-          )}
+          {showDisabledReason && <ButtonReason id={reasonId}>{disabledReason}</ButtonReason>}
         </span>
       ) : (
         button
@@ -153,20 +150,31 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
           spacing === 'compact' && 'gap-1.5',
           padding === 'compact' && 'px-2',
           wrapText && 'h-auto min-h-8 py-1 whitespace-normal',
+          !asChild && loading && 'relative',
           className,
+          !asChild &&
+            loading &&
+            // eslint-disable-next-line shadcn/no-arbitrary-values -- transparent text-fill hides bare text nodes while keeping color intact for the currentColor spinner SVG (#4065)
+            '[-webkit-text-fill-color:transparent] decoration-transparent [&>*:not([data-button-spinner])]:opacity-0',
         )}
         aria-busy={loading ? 'true' : undefined}
         disabled={disabled || loading}
         aria-describedby={buttonDescribedBy || undefined}
         {...props}
       >
-        {loading ? (
-          <>
-            <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
-            {children}
-          </>
-        ) : (
+        {asChild ? (
           children
+        ) : (
+          <>
+            {children}
+            {loading && (
+              <Loader2
+                data-button-spinner=""
+                aria-hidden="true"
+                className="pointer-events-none animate-spin data-[button-spinner]:absolute data-[button-spinner]:inset-0 data-[button-spinner]:m-auto data-[button-spinner]:h-4 data-[button-spinner]:w-4"
+              />
+            )}
+          </>
         )}
       </Comp>,
     );

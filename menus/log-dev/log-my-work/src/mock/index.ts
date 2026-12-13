@@ -32,10 +32,14 @@ const LINKED_ATTEMPT_ID = '14470000-0000-4000-8000-000000000401';
 
 
 type SeedWaitingRow = Omit<VfMyQueueRow, 'roundPendingCount' | 'softwareLabel'>;
+let readWaitingRows: (actor: RoleId) => readonly SeedWaitingRow[] = () => WAITING_ROWS;
+
+export function setVfMyQueueMockWaitingRows(read: typeof readWaitingRows) {
+  readWaitingRows = read;
+}
 
 /**
- * No seeded row carries a discussion issue (`issueLink: 'none'`, `validationIssueId: null`): a link created in the log-models
- * mock is not shared here.
+ * Standalone fixture for the pagination and permission checks. The app injects the live lifecycle projection.
  * Decidable waiting items only: VF-002 and VF-005 are undecided, VF-004 is binding_changed on the linked mock Round
  * (`roundPendingCount` = 3); VF-003 (hold) and VF-006 (missing) never appear. Every row targets the seeded
  * `log-models` mock Round so its item and Round links open real mock targets (app test `vf-my-queue-link`).
@@ -51,6 +55,7 @@ const WAITING_ROWS: readonly SeedWaitingRow[] = [
     softwareId: LINKED_SOFTWARE_ID,
     roundSeq: 3,
     itemId: 'VF-002',
+    checkIds: ['VF-002'],
     itemKind: 'single',
     reviewKind: 'defect_candidate',
     reviewState: 'decidable',
@@ -69,6 +74,7 @@ const WAITING_ROWS: readonly SeedWaitingRow[] = [
     softwareId: LINKED_SOFTWARE_ID,
     roundSeq: 3,
     itemId: 'VF-005',
+    checkIds: ['VF-005'],
     itemKind: 'single',
     reviewKind: 'defect_candidate',
     reviewState: 'decidable',
@@ -87,6 +93,7 @@ const WAITING_ROWS: readonly SeedWaitingRow[] = [
     softwareId: LINKED_SOFTWARE_ID,
     roundSeq: 3,
     itemId: 'VF-004',
+    checkIds: ['VF-004'],
     itemKind: 'single',
     reviewKind: 'defect_candidate',
     reviewState: 'decidable',
@@ -177,6 +184,6 @@ export const logMyWorkMock: readonly AnyMockEndpoint[] = [
     // The real server checks platform:view and then requires a human session holding lifecycle.item.decide (ADR-0181 decision 7).
     requires: VF_ITEM_DECIDE_PERMISSION,
     validate: ({ params }) => validateVfMyQueue(params as Record<string, unknown>),
-    handle: ({ params, actor }) => readVfMyQueue(params as VfMyQueueParams, actor),
+    handle: ({ params, actor }) => readVfMyQueue(params as VfMyQueueParams, actor, readWaitingRows(actor)),
   }),
 ];

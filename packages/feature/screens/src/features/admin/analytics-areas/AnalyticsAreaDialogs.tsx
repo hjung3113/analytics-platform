@@ -112,7 +112,7 @@ function RegisterForm({
         {/* A fieldset (biome's useSemanticElements rejects a div with role="group"). The first-invalid focus lands on it (tabIndex
             -1) and it hands focus to the chosen system option (else the first), so the user can choose at once; the options stay the tab stops. */}
         <fieldset
-          className="grid gap-1.5"
+          className="grid content-start gap-1.5"
           tabIndex={-1}
           onFocus={(event) => {
             if (event.target !== event.currentTarget) return;

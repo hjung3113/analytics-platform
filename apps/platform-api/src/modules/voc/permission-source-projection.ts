@@ -1,3 +1,4 @@
+import type { ReporterFacingStatus } from '@ap/feature-shared/enums';
 import type { PermissionSourceSummary } from '@ap/feature-shared';
 import { sql } from 'drizzle-orm';
 import type { Tx } from '../../db/tx.js';
@@ -20,7 +21,7 @@ export async function permissionVocSourceSummary(
   const result = await db.execute<{
     id: string;
     display_id: string;
-    reporter_facing_status: string;
+    reporter_facing_status: ReporterFacingStatus;
     primary_managed_system_id: string;
     reporter_id: string;
   }>(sql`select id, display_id, reporter_facing_status, primary_managed_system_id, reporter_id

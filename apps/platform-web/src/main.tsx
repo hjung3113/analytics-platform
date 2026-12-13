@@ -21,6 +21,8 @@ import { setVfItemView as setMyQueueVfItemView } from '@ap/menu-log-my-work/vf-i
 import { VfItemView } from '@ap/menu-log-models/vf-item-view';
 import { setModelTopView } from '@ap/menu-log-knowledge/model-topview-slot';
 import { setRoundSourceView } from '@ap/menu-log-models/round-source-slot';
+import { setStartBoardReviewSource } from '@ap/menu-log-models/start-board-review-slot';
+import { startBoardReviewSource } from '@ap/menu-log-my-work/start-board-review';
 import { ModelTopView } from '@ap/menu-topview/model-topview';
 import { createAssembly } from '#platform-assembly';
 import { EQUIPMENT_AXES } from './equipmentAxes';
@@ -63,6 +65,7 @@ void startAppHost({
     setRoundSourceView(RoundSourceView);
     setDefectsVfItemView(VfItemView);
     setMyQueueVfItemView(VfItemView);
+    setStartBoardReviewSource({ ...startBoardReviewSource, ItemView: VfItemView });
     // The model profile's Top View: EV's read-only body joins the Hub's slot here, the menu never imports the viewer (#1656).
     setModelTopView(ModelTopView);
   },

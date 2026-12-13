@@ -3,9 +3,9 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-libra
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { EQUIPMENT_SELECTION_DIMENSION, PANEL_INSTANCES_MAX, type MenuQuery, type PanelInstance } from '@ap/contracts';
-import { usePlatform } from '@ap/kernel';
+import { usePlatform, useQueryDraft } from '@ap/kernel';
 import { createFakeSavedViewStore, memoryStorage, testSavedView, useSavedViews, type SavedViews } from '@ap/kernel/testing';
-import { MOTION_EQUIPMENT_KEY, hwTime, type HwTimeTableData } from '../../endpoints';
+import { MOTION_EQUIPMENT_KEY, hwTime, type HwTimeTableData, type HwTimeTableParams } from '../../endpoints';
 import { answer, openPanelPicker, renderOverview } from './test-support';
 
 await vi.hoisted(async () => { (await import('@ap/components/testing/engines')).mockEchartsCanvas(); });
@@ -93,6 +93,60 @@ function fillPanelView(instances: PanelInstance[]): PanelInstance[] {
 }
 
 const emptyTrend: PanelInstance = { id: 'trend', source: { kind: 'declared', panel: 'trend' }, inputs: [], outputs: [] };
+
+it('shows the applied aggregation period beside the raw table count despite a heatmap day or query draft', async () => {
+  const tableRow = { id: 'SYNTH1', equipmentId: 'SYNTH1', values: {}, total: 12 };
+  let releaseNextPage!: () => void;
+  let releaseNextPeriod!: () => void;
+  const nextPage = new Promise<void>(resolve => { releaseNextPage = resolve; });
+  const nextPeriod = new Promise<void>(resolve => { releaseNextPeriod = resolve; });
+  function DraftControls() {
+    const { setDraftGlobal, apply, canApply } = useQueryDraft();
+    return <>
+      <button onClick={() => setDraftGlobal({ from: '2025-12-31T00:00:00', to: '2026-01-02T00:00:00' })}>Draft cross-year period</button>
+      <button onClick={() => setDraftGlobal({ from: '2026-01-01T00:00:00', to: '2026-01-02T00:00:00' })}>Draft one day</button>
+      <button onClick={() => apply()} disabled={!canApply}>Apply period</button>
+    </>;
+  }
+  await renderOverview('&date=2026-09-22', async request => {
+    if (request.endpoint !== hwTime.tableRows.id) return answer(request);
+    if (request.context.from === '2025-12-31T00:00:00') await nextPeriod;
+    if ((request.params as HwTimeTableParams).page === 1) await nextPage;
+    return { ...answer(request), data: { rows: [tableRow], total: 26 } };
+  }, { realWorkspace: true, children: <DraftControls /> });
+  const picker = within(await openPanelPicker());
+  fireEvent.click(picker.getByRole('button', { name: '원본 표' }));
+  const table = within(await screen.findByRole('table', { name: 'HW Time 동작시간 표' }));
+  const region = within(screen.getByRole('region', { name: 'HW Time 동작시간 표' }));
+  const caption = (expected: string) => (_text: string, element: Element | null) => element?.textContent === expected;
+  const currentPeriod = caption('조회 기간 09-19 → 09-27 (8일) 집계');
+  const crossYearPeriod = caption('조회 기간 12-31 → 01-01 (2일) 집계');
+  expect((await region.findByText(currentPeriod)).closest('[data-table-status-line]'))
+    .toBe(region.getByText('26건 · 1/2 페이지').closest('[data-table-status-line]'));
+  expect(table.queryByRole('columnheader', { name: '조회 날짜' })).toBeNull();
+
+  fireEvent.click(region.getByRole('button', { name: '다음' }));
+  expect(region.getByRole('button', { name: '다음' }).getAttribute('aria-disabled')).toBe('true');
+  expect(table.getByRole('row', { name: /SYNTH1/ })).toBeTruthy();
+  expect(region.getByText(currentPeriod)).toBeTruthy();
+  await act(async () => releaseNextPage());
+  await region.findByText('26건 · 2/2 페이지');
+
+  fireEvent.click(screen.getByRole('button', { name: 'Draft cross-year period' }));
+  expect(region.getByText(currentPeriod)).toBeTruthy();
+  expect(region.queryByText(crossYearPeriod)).toBeNull();
+  await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Apply period' })); });
+  expect(new URLSearchParams(window.location.search).get('from')).toBe('2025-12-31T00:00:00');
+  expect(screen.queryByRole('row', { name: /SYNTH1/ })).toBeNull();
+  expect(screen.queryByText(currentPeriod)).toBeNull();
+  expect(screen.queryByText(crossYearPeriod)).toBeNull();
+  await act(async () => releaseNextPeriod());
+  await screen.findByText(crossYearPeriod);
+
+  fireEvent.click(screen.getByRole('button', { name: 'Draft one day' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Apply period' }));
+  await screen.findByText(caption('조회 기간 01-01 → 01-01 (1일) 집계'));
+});
 
 it('reserves room for a carried trend when adding a panel after drilling down (#2999 C1)', async () => {
   const publisher: PanelInstance = { id: 'held-source', source: { kind: 'declared', panel: 'moduleMotions' }, inputs: [],

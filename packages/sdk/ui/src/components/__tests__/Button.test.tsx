@@ -1,9 +1,10 @@
 import { readFileSync } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import * as React from 'react';
 import { cleanup, render } from '@testing-library/react';
 import { afterEach, expect, it } from 'vitest';
-import { Button } from '../Button';
+import { Button, buttonVariants } from '../Button';
 
 afterEach(cleanup);
 
@@ -55,4 +56,87 @@ it('treats only marked bands as canvas bands', () => {
 it('does not add the canvas-band override to primary buttons', () => {
   const { getByRole } = render(<Button>Save</Button>);
   expect(getByRole('button')).not.toHaveClass('on-canvas-band:bg-transparent');
+});
+
+it('keeps the accessible name, aria-busy, and unwrapped label in the DOM while overlaying the spinner when loading', () => {
+  const { getByRole, getByText } = render(<Button loading>Save</Button>);
+  const button = getByRole('button', { name: 'Save' });
+  expect(button).toHaveAttribute('aria-busy', 'true');
+  expect(button).toBeDisabled();
+
+  const labelHost = getByText('Save');
+  expect(labelHost).toBe(button);
+  expect(button).toHaveClass('relative', '[-webkit-text-fill-color:transparent]');
+  expect(button).not.toHaveClass('invisible');
+  expect(button).not.toHaveClass('hidden');
+
+  const spinner = button.querySelector('svg.animate-spin');
+  expect(spinner).not.toBeNull();
+  expect(spinner?.parentElement).toBe(button);
+  expect(spinner).toHaveAttribute('aria-hidden', 'true');
+  expect(spinner).toHaveAttribute('data-button-spinner');
+});
+
+it('preserves child element identity and direct parent across idle and loading transitions', () => {
+  const childRef = React.createRef<HTMLSpanElement>();
+  const { getByRole, rerender } = render(
+    <Button loading={false}>
+      <span ref={childRef}>Save</span>
+    </Button>,
+  );
+  const button = getByRole('button', { name: 'Save' });
+  const idleChild = childRef.current;
+  expect(idleChild).not.toBeNull();
+  expect(idleChild?.parentElement).toBe(button);
+
+  rerender(
+    <Button loading>
+      <span ref={childRef}>Save</span>
+    </Button>,
+  );
+  expect(childRef.current).toBe(idleChild);
+  expect(childRef.current?.parentElement).toBe(button);
+  expect(childRef.current).not.toHaveClass('invisible');
+  expect(childRef.current).not.toHaveClass('hidden');
+
+  rerender(
+    <Button loading={false}>
+      <span ref={childRef}>Save</span>
+    </Button>,
+  );
+  expect(childRef.current).toBe(idleChild);
+  expect(childRef.current?.parentElement).toBe(button);
+});
+
+it('adds relative only while loading and lets consumer position utilities win', () => {
+  expect(buttonVariants().split(/\s+/)).not.toContain('relative');
+
+  const { getByRole, rerender } = render(<Button>Save</Button>);
+  expect(getByRole('button')).not.toHaveClass('relative');
+
+  rerender(<Button loading>Save</Button>);
+  expect(getByRole('button')).toHaveClass('relative');
+});
+
+it.each(['absolute', 'fixed', 'sticky'] as const)(
+  'lets consumer %s win over the loading relative class',
+  positionClass => {
+    const { getByRole } = render(
+      <Button loading className={positionClass}>Save</Button>,
+    );
+    const button = getByRole('button');
+    expect(button).toHaveClass(positionClass);
+    expect(button).not.toHaveClass('relative');
+  },
+);
+
+it('keeps disabledReason visible and outside the loading button', () => {
+  const { getByRole, getByText } = render(
+    <Button loading disabledReason="Saving in progress">Save</Button>,
+  );
+  const button = getByRole('button', { name: 'Save' });
+  const reason = getByText('Saving in progress');
+  expect(reason).toBeVisible();
+  expect(button.contains(reason)).toBe(false);
+  expect(button.getAttribute('aria-describedby')).toBe(reason.id);
 });

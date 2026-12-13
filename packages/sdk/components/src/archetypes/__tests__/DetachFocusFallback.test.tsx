@@ -295,27 +295,27 @@ describe('PlatformPage favorite button detach focus fallback (#3684 site 3)', ()
 
   it('moves focus to the page heading without opening its tooltip when the focused favorite button disappears', async () => {
     const { setHidden } = mountFavorite();
-    const favorite = screen.getByRole('button', { name: '즐겨찾기에 추가' });
+    const favorite = screen.getByRole('button', { name: '화면을 즐겨찾기에 추가' });
     favorite.focus();
     expect(document.activeElement).toBe(favorite);
 
     setHidden(true);
 
-    await waitFor(() => expect(screen.queryByRole('button', { name: '즐겨찾기에 추가' })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole('button', { name: '화면을 즐겨찾기에 추가' })).toBeNull());
     expect(document.activeElement).toBe(screen.getByRole('heading', { name: '홈' }));
     expect(screen.queryByRole('tooltip')).toBeNull();
   });
 
   it('leaves focus on body in StrictMode when the favorite button was blurred before disappearing', () => {
     const { setHidden } = mountFavorite({ strict: true });
-    const favorite = screen.getByRole('button', { name: '즐겨찾기에 추가' });
+    const favorite = screen.getByRole('button', { name: '화면을 즐겨찾기에 추가' });
     favorite.focus();
     favorite.blur();
     expect(document.activeElement).toBe(document.body);
 
     setHidden(true);
 
-    expect(screen.queryByRole('button', { name: '즐겨찾기에 추가' })).toBeNull();
+    expect(screen.queryByRole('button', { name: '화면을 즐겨찾기에 추가' })).toBeNull();
     expect(document.activeElement).toBe(document.body);
   });
 });

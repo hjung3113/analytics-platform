@@ -38,7 +38,8 @@ export function UserChip({ user, size = 'md', sub, className }: UserChipProps): 
   return (
     <span className={cn('inline-flex items-center gap-1.5', className)}>
       <UserAvatar user={user} size={avatarSize} />
-      <span className={cn('flex flex-col')}>
+      {/* The default FieldRow value aligns the lines of a marked stack. */}
+      <span data-field-stack="" className={cn('flex flex-col')}>
         <span className={cn(nameClass, 'text-text-primary leading-none')}>{user.display_name}</span>
         {sub !== undefined && (
           <span className="text-xs text-text-muted leading-none mt-0.5">{sub}</span>

@@ -43,6 +43,7 @@ export function useOutcomeRecovery(response: ApiResponse<unknown>, onRetry: () =
   let primary: ReactNode = null;
   let secondary: ReactNode = null;
   let evidence: string | undefined;
+  let equipmentSummary: string | undefined;
   const periodLabel = (hours: number) => m(hours === 24 ? 'outcomeShortenDay' : 'outcomeShortenHours', { hours });
   switch (recovery.kind) {
     case 'exclude': {
@@ -50,6 +51,7 @@ export function useOutcomeRecovery(response: ApiResponse<unknown>, onRetry: () =
       const exclude = () => host?.setGlobal({ selection: recovery.selection });
       primary = render?.(label, exclude) ?? <RecoverButton primary label={label} onRecover={exclude} />;
       evidence = m('outcomeAffectedEquipment', { ids: recovery.affected.join(', ') });
+      equipmentSummary = m('outcomeAffectedEquipmentCount', { count: recovery.affected.length });
       const shorter = recovery.shorter;
       if (shorter) {
         secondary = <RecoverButton label={periodLabel(shorter.hours)} onRecover={() => host?.setGlobal({ from: shorter.from, to: shorter.to })} />;
@@ -85,5 +87,5 @@ export function useOutcomeRecovery(response: ApiResponse<unknown>, onRetry: () =
       break;
   }
   const action = primary || secondary || conditions ? <>{primary}{secondary}{conditions}</> : null;
-  return { action: options.singleAction ? primary ?? secondary ?? conditions : action, evidence };
+  return { action: options.singleAction ? primary ?? secondary ?? conditions : action, evidence, equipmentSummary };
 }

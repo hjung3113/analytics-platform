@@ -87,14 +87,14 @@ export function MentionPickerButton({
       </PopoverTrigger>
       <PopoverContent padding="none" className="w-56" onOpenAutoFocus={(e) => e.preventDefault()}>
         {/* Search input */}
-        <div className="border-b border-border-subtle px-3 py-2">
+        <div className="popup-search-inset overflow-hidden border-b border-border-subtle py-1.5">
           <input
             // eslint-disable-next-line jsx-a11y/no-autofocus -- WAI-ARIA APG §combobox — search input auto-focuses when popup opens so keyboard users can immediately filter
             autoFocus
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="멤버 검색…"
-            className="w-full bg-transparent text-sm text-text-primary placeholder:text-text-muted outline-hidden"
+            className="popup-search-field rounded-md"
             aria-label="멤버 검색"
           />
         </div>
@@ -102,7 +102,7 @@ export function MentionPickerButton({
         {/* a11y note (no ESLint counterpart; kept from the former Biome exception): WAI-ARIA APG §combobox — listbox focus managed via aria-activedescendant on the search input */}
         {/* a11y note (no ESLint counterpart; kept from the former Biome exception): <ul role="listbox"> is canonical ARIA listbox per APG §combobox */}
         {/* a11y note (no ESLint counterpart; kept from the former Biome exception): WAI-ARIA APG §combobox requires <ul role="listbox"> as scrollable container */}
-        <ul role="listbox" aria-label="멤버" className="max-h-48 overflow-y-auto py-1">
+        <ul role="listbox" aria-label="멤버" className="popup-search-inset max-h-48 overflow-y-auto py-1">
           {filtered.length === 0 ? (
             <li className="px-3 py-2 text-sm text-text-muted" role="presentation">
               결과 없음
@@ -118,8 +118,8 @@ export function MentionPickerButton({
                 aria-selected={false}
                 tabIndex={-1}
                 className={cn(
-                  'flex cursor-pointer select-none items-center gap-2 px-3 py-1.5 text-sm text-text-primary',
-                  'hover:bg-surface-row-hover',
+                  'relative flex cursor-pointer select-none items-center gap-2 rounded-md px-2 py-1.5 text-sm text-text-primary',
+                  'popup-search-option',
                 )}
                 onClick={() => handleSelect(actor)}
               >

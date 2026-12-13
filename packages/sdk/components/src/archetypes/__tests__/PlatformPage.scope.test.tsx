@@ -121,8 +121,20 @@ describe('PlatformPage 50px header (#194)', () => {
     expect(content?.className).toContain('px-4');
     expect(content?.contains(header)).toBe(false);
     expect(content?.contains(screen.getByText('global context'))).toBe(false);
-    fireEvent.click(screen.getByRole('button', { name: '즐겨찾기에 추가' }));
-    expect(screen.getByRole('button', { name: '즐겨찾기에서 제거' }).getAttribute('aria-pressed')).toBe('true');
+    fireEvent.click(screen.getByRole('button', { name: '화면을 즐겨찾기에 추가' }));
+    expect(screen.getByRole('button', { name: '화면을 즐겨찾기에서 제거' }).getAttribute('aria-pressed')).toBe('true');
+  });
+
+  it('describes what the title star saves in both favorite states', () => {
+    window.history.replaceState(null, '', '/?v=1&scopeId=MEM');
+    render(<I18nProvider><PlatformProvider registry={registry} adapter={adapterWith(async () => ({ status: 'valid', scopeId: 'MEM', grantedRooms: [] }))}>
+      <PlatformPage>page body</PlatformPage>
+    </PlatformProvider></I18nProvider>);
+    const star = screen.getByRole('button', { name: '화면을 즐겨찾기에 추가' });
+    expect(star).toHaveAttribute('title', expect.stringContaining('조회 조건은 저장하지 않습니다.'));
+    fireEvent.click(star);
+    expect(star).toHaveAccessibleName('화면을 즐겨찾기에서 제거');
+    expect(star).toHaveAttribute('title', expect.stringContaining('조회 조건은 저장하지 않습니다.'));
   });
 
   it.each([
@@ -219,7 +231,7 @@ describe('page header width (#194 FIX2)', () => {
     expect(screen.getByRole('navigation', { name: '이동 경로' })).toHaveClass('min-w-0');
     expect(screen.getByRole('link', { name: 'Long parent' })).toHaveClass('truncate');
     expect(screen.getByText('Description')).toHaveClass('min-w-0', 'basis-0');
-    expect(screen.getByRole('button', { name: '즐겨찾기에 추가' })).toHaveClass('shrink-0');
+    expect(screen.getByRole('button', { name: '화면을 즐겨찾기에 추가' })).toHaveClass('shrink-0');
     expect(screen.getByRole('button', { name: 'Save' }).parentElement).toHaveClass('shrink-0', 'flex-nowrap');
     fireEvent.focus(title);
     expect(await screen.findByRole('tooltip')).toHaveTextContent('Long object ID');

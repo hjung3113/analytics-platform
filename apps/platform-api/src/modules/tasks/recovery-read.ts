@@ -1,4 +1,6 @@
+import type { TaskStatus } from '@ap/feature-shared';
 import { type SQL, sql } from 'drizzle-orm';
+import { stateLiteral } from '../../db/schema/check-values.js';
 import { sqlUuidArray } from '../../db/sql-arrays.js';
 import { hasElevatedFindingRole } from '../findings/authorization.js';
 import type { Scope } from '../permissions/scope-service.js';
@@ -6,7 +8,7 @@ import { releasedTaskUnresolvedVocPredicate, releasedTaskVocRecoverySql } from '
 import type { RoleLevel } from '@ap/feature-shared';
 
 export function taskRecoveryPredicate(workspaceId: string): SQL {
-  return sql`t.status = 'released' AND ${releasedTaskUnresolvedVocPredicate(workspaceId, sql`t.id`)}`;
+  return sql`t.status = ${stateLiteral<TaskStatus>('released')} AND ${releasedTaskUnresolvedVocPredicate(workspaceId, sql`t.id`)}`;
 }
 export function taskRecoveryProjection(args: {
   workspaceId: string;

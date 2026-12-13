@@ -12,7 +12,12 @@ import type { Tx } from '../../db/tx.js';
 import { HttpError } from '../../lib/errors.js';
 import { assertActiveAnalyticsAreaForManagedSystem } from '../analytics-areas/index.js';
 import { lockManagedSystem } from '../managed-systems/index.js';
-import { actorSurveyReadScope, checkSurveyManage, checkSurveyRead } from './authorization.js';
+import {
+  actorSurveyReadScope,
+  checkSurveyManage,
+  checkSurveyPersonalResponseRead,
+  checkSurveyRead,
+} from './authorization.js';
 import {
   type CopySourcesQuery,
   decodeCopySourceCursor,
@@ -28,6 +33,7 @@ import {
   countSurveys,
   listSurveys,
 } from './repo-read.js';
+import { readSurveyResultResponseCount } from './repo-results.js';
 import {
   deleteQuestion,
   insertQuestion,
@@ -41,6 +47,7 @@ import {
   updateQuestionSortOrders,
   updateSurvey,
 } from './repo.js';
+import { resolveSurveyResultVisibility } from './result-visibility.js';
 import type { SurveysActor, SurveysServiceDeps } from './service.js';
 import { builtinSurveyTemplates, findBuiltinSurveyTemplate } from './templates.js';
 
@@ -1069,7 +1076,22 @@ export function createSurveyAuthoring(deps: SurveysServiceDeps) {
     if (!s) throw new HttpError('not_found.record', 'survey not found');
     const r = await checkSurveyRead(deps.checkService, actor, s.primary_managed_system_id);
     if (!r.allow) throw new HttpError('not_found.record', 'survey not found');
-    return dto(s, await listQuestions(deps.db, actor.workspace_id, id));
+    const questions = listQuestions(deps.db, actor.workspace_id, id);
+    if (s.status === 'draft') return dto(s, await questions);
+
+    const [rows, settings, count, personal] = await Promise.all([
+      questions,
+      deps.resolveWorkspaceSettings(deps.db, actor.workspace_id),
+      readSurveyResultResponseCount(deps.db, actor.workspace_id, id),
+      checkSurveyPersonalResponseRead(deps.checkService, actor, s.primary_managed_system_id),
+    ]);
+    const { responseState } = resolveSurveyResultVisibility({
+      responseCount: count,
+      anonymityThreshold: settings.survey_anonymity_threshold,
+      identityProtected: s.responses_identity_protected,
+      holder: personal.allow,
+    });
+    return { ...dto(s, rows), result_availability: responseState };
   }
   async function getRespondentForm(actor: SurveysActor, id: string) {
     const survey = await findSurvey(deps.db, actor.workspace_id, id);

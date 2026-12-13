@@ -69,10 +69,12 @@ export const DialogContent = React.forwardRef<
       }}
     >
       {children}
-      <DialogClose className="absolute right-4 top-4 rounded-sm opacity-70 ring-offset-surface-canvas transition-opacity hover:opacity-100 focus:outline-hidden focus:ring-2 focus:ring-focus-ring focus:ring-offset-2 disabled:pointer-events-none data-[state=open]:bg-surface-card data-[state=open]:text-text-muted">
-        <X className="h-4 w-4" />
-        <span className="sr-only">{closeLabel}</span>
-      </DialogClose>
+      {scrim !== 'palette' && (
+        <DialogClose className="absolute right-4 top-4 rounded-sm opacity-70 ring-offset-surface-canvas transition-opacity hover:opacity-100 focus:outline-hidden focus:ring-2 focus:ring-focus-ring focus:ring-offset-2 disabled:pointer-events-none data-[state=open]:bg-surface-card data-[state=open]:text-text-muted">
+          <X className="h-4 w-4" />
+          <span className="sr-only">{closeLabel}</span>
+        </DialogClose>
+      )}
     </DialogPrimitive.Content>
   </DialogPortal>
 ) : null;
@@ -140,7 +142,7 @@ export function DialogFooter({ className, spacing = 'default', ...props }: Dialo
   return (
     <div
       className={cn(
-        'flex flex-col-reverse sm:flex-row sm:justify-end sm:space-x-2',
+        'flex flex-col-reverse sm:flex-row sm:justify-end sm:space-x-2 sm:button-reason-end',
         spacing === 'compact' && 'gap-2 sm:gap-2',
         className,
       )}

@@ -34,9 +34,9 @@ import { waferRunsActionsMock, waferRunsWriteSamples } from '@ap/menu-wafer-runs
 import { metricsAuditEvents } from '@ap/menu-metrics/mock';
 // Fixture people of menu mocks for the one mock people list (MNU-01) — hand-wired, outside the generator's import regions.
 import { setVfDefectsMockSoftwareLookup } from '@ap/menu-log-cross/mock';
-import { setVfMyQueueMockSoftwareLookup } from '@ap/menu-log-my-work/mock';
-import { logKnowledgePeople, mockSoftwareLabel, mockSoftwareVersions, registerLifecycleMockCatalog } from '@ap/menu-log-knowledge/mock';
-import { logModelsPeople, setProjectMockSoftwareCatalog } from '@ap/menu-log-models/mock';
+import { setVfMyQueueMockSoftwareLookup, setVfMyQueueMockWaitingRows } from '@ap/menu-log-my-work/mock';
+import { logKnowledgePeople, mockCatalogModels, mockSoftwareLabel, mockSoftwareVersions, registerLifecycleMockCatalog } from '@ap/menu-log-knowledge/mock';
+import { logModelsPeople, mockVfWaitingRows, setLifecycleMockModelCatalog, setProjectMockSoftwareCatalog } from '@ap/menu-log-models/mock';
 export { setConformanceDataFiles, setConformanceItemFilesToDelete, stagedImport, specFixture } from '@ap/menu-log-knowledge/mock';
 export { setConformanceIssueFilesToDelete, setConformanceIssueUploads, setConformanceProjectFilesToDelete, setConformanceProjectUploads, setConformanceRoundArchives } from '@ap/menu-log-models/mock';
 export { setConformanceUpload } from '@ap/menu-topview-studio/mock';
@@ -83,11 +83,13 @@ export const MOCK_ENDPOINTS: readonly AnyMockEndpoint[] = [
 setSampleWindowImport({ check: checkSampleWindowImport, inventory: buildInventory });
 // Top View viewer (#801, #1659): the mock answers its three reads from the synthetic fixture.
 setTopviewMockSource({ equipmentOptions: eqvMockEquipmentOptions, context: eqvMockContext, events: eqvMockEvents });
-// Project writes resolve the chosen version from the same catalog that serves the picker.
+// Lifecycle model identity and software come from the catalog that serves the pickers.
 registerLifecycleMockCatalog();
+setLifecycleMockModelCatalog(mockCatalogModels);
 setProjectMockSoftwareCatalog(mockSoftwareVersions);
 setVfDefectsMockSoftwareLookup(mockSoftwareLabel);
 setVfMyQueueMockSoftwareLookup(mockSoftwareLabel);
+setVfMyQueueMockWaitingRows(mockVfWaitingRows);
 
 /**
  * Every menu mock action the app registers (ADR-0054); `pnpm gen:menu` writes the marker region. The mock adapter below and the conformance test read it.

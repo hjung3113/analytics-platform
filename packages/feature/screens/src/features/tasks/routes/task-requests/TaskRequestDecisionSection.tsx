@@ -3,7 +3,6 @@ import {
   TASK_REQUEST_NEXT_COPY,
   TASK_REQUEST_REVIEW_DECISION_LABEL,
 } from '../../../../lib/copy/task-requests';
-import type { WorkspaceActor } from '../../../../lib/cross-system/useWorkspaceActors';
 import type { TaskDto } from '@ap/feature-shared';
 import { InternalTaskBadge, UnassignedBadge } from '../../../../ui/index';
 import { Button, ObjectRow, PanelSectionTitle } from '@ap/ui';
@@ -25,7 +24,6 @@ export function TaskRequestDecisionSection({
   conversion,
   link,
   teamCandidates,
-  eligibleActors,
   recentlyApproved,
   hasNextRequest,
   onNextRequest,
@@ -38,7 +36,6 @@ export function TaskRequestDecisionSection({
   link: UseTaskRequestLinkResult;
   /** Team ids already known in context, for the conversion form's team picker. */
   teamCandidates: readonly string[];
-  eligibleActors: readonly WorkspaceActor[];
   recentlyApproved?: boolean;
   hasNextRequest?: boolean;
   onNextRequest?: () => void;
@@ -208,7 +205,6 @@ export function TaskRequestDecisionSection({
             conversion={conversion}
             names={names}
             teamCandidates={teamCandidates}
-            eligibleActors={eligibleActors}
           />
         )}
       </div>

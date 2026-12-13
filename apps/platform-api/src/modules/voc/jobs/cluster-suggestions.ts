@@ -1,6 +1,8 @@
+import type { VocClusterSuggestionState, VocRecommendationState } from '@ap/feature-shared/enums';
 import { sql } from 'drizzle-orm';
 import type { PgBoss } from 'pg-boss';
 import type { Db } from '../../../db/client.js';
+import { stateLiteral } from '../../../db/schema/check-values.js';
 import { lockRecoveryCommand } from '../../../db/recovery-command-lock.js';
 import type { Tx } from '../../../db/tx.js';
 import { JOB_WORK_OPTIONS, type JobLog, withJobLogging } from '../../../lib/job-log.js';
@@ -157,10 +159,10 @@ async function generate(deps: Deps, payload: Payload, ws: string, ms: string) {
             AND NOT EXISTS (SELECT 1 FROM voc_cluster.voc_cluster_members m JOIN voc_cluster.voc_clusters c ON c.id=m.cluster_id
               WHERE c.workspace_id=${ws} AND c.primary_managed_system_id=${ms} AND m.voc_id IN (e.voc_id,${source}))
             AND NOT EXISTS (SELECT 1 FROM voc.voc_recommendation_decisions d WHERE d.workspace_id=${ws}
-              AND d.embedding_version=${deps.embeddingVersion} AND d.state='dismissed'
+              AND d.embedding_version=${deps.embeddingVersion} AND d.state=${stateLiteral<VocRecommendationState>('dismissed')}
               AND ((d.source_voc_id=${source} AND d.candidate_voc_id=e.voc_id) OR (d.source_voc_id=e.voc_id AND d.candidate_voc_id=${source})))
             AND NOT EXISTS (SELECT 1 FROM voc.voc_cluster_suggestions p WHERE p.workspace_id=${ws}
-              AND p.voc_a_id=least(e.voc_id,${source}::uuid) AND p.voc_b_id=greatest(e.voc_id,${source}::uuid) AND p.state<>'pending')
+              AND p.voc_a_id=least(e.voc_id,${source}::uuid) AND p.voc_b_id=greatest(e.voc_id,${source}::uuid) AND p.state<>${stateLiteral<VocClusterSuggestionState>('pending')})
         ) SELECT least(s.voc_id,e.voc_id) AS a,greatest(s.voc_id,e.voc_id) AS b,e.voc_id AS other,
           (s.embedding <=> e.embedding)::float8 AS distance, (1-(s.embedding <=> e.embedding))::float8 AS score,
           s.provider,s.model,s.dimensions,
@@ -240,7 +242,7 @@ async function generate(deps: Deps, payload: Payload, ws: string, ms: string) {
           embedding_watermark_a=EXCLUDED.embedding_watermark_a,embedding_watermark_b=EXCLUDED.embedding_watermark_b,
           score=EXCLUDED.score,cut=EXCLUDED.cut,run_correlation_id=EXCLUDED.run_correlation_id,refreshed_at=now(),
           revision=voc.voc_cluster_suggestions.revision+1
-        WHERE voc.voc_cluster_suggestions.state='pending' AND
+        WHERE voc.voc_cluster_suggestions.state=${stateLiteral<VocClusterSuggestionState>('pending')} AND
           (voc.voc_cluster_suggestions.provider,voc.voc_cluster_suggestions.model,voc.voc_cluster_suggestions.dimensions,
            voc.voc_cluster_suggestions.embedding_version,voc.voc_cluster_suggestions.source_hash_a,voc.voc_cluster_suggestions.source_hash_b,
            voc.voc_cluster_suggestions.embedding_watermark_a,voc.voc_cluster_suggestions.embedding_watermark_b,

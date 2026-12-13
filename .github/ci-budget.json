@@ -1,5 +1,5 @@
 {
   "maxParallelPrJobs": 10,
   "maxJobMinutes": 10,
-  "reason": "Keep PR feedback within ten minutes inside the account limit of 20 concurrent jobs: six workspace jobs plus at most three E2E shards at a time for the specs a PR changes (#3355, #3471), the same three for a fail-safe full run, so two PRs fit at once; integration and the full E2E run on main push."
+  "reason": "Keep PR feedback within ten minutes inside the account limit of 20 concurrent jobs: six workspace jobs plus up to three integration or E2E shards when one suite runs (two each, or three integration with one E2E shard, when both run; #3100, #3471, #4032), so two PRs fit at once; full E2E runs on main push."
 }

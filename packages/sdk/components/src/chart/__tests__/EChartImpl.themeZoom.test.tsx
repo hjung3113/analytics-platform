@@ -1,11 +1,11 @@
-import { act, cleanup, render } from '@testing-library/react';
+import { act, cleanup, render, waitFor } from '@testing-library/react';
 import * as echarts from 'echarts/core';
 import { BarChart } from 'echarts/charts';
 import { DataZoomComponent, GridComponent, LegendComponent } from 'echarts/components';
 import { SVGRenderer } from 'echarts/renderers';
 import type { ECharts } from 'echarts/core';
 import type { CustomSeriesOption } from 'echarts/charts';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, assert, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ComponentProps } from 'react';
 import { I18nProvider } from '@ap/kernel';
 import { applyMotionPreference } from '@ap/ui';
@@ -494,7 +494,12 @@ describe('EChartImpl applies whole options and keeps live zoom (#3607)', () => {
     const draw = (option: ReturnType<typeof makeOption>) => <I18nProvider><EChart option={option} ariaLabel={label} /></I18nProvider>;
     const mountChart = async (option: ReturnType<typeof makeOption>) => {
       const { findByRole, rerender } = render(draw(option));
-      const chart = echarts.getInstanceByDom(await findByRole('img', { name: label }))!;
+      const plot = await findByRole('img', { name: label });
+      const chart = await waitFor(() => {
+        const instance = echarts.getInstanceByDom(plot);
+        assert.isDefined(instance, 'Zoom chart instance is ready');
+        return instance;
+      });
       return { chart, apply: (next: ReturnType<typeof makeOption>) => rerender(draw(next)) };
     };
     const pointer = (chart: ECharts, type: 'mousedown' | 'mousemove' | 'mouseup', x: number, y: number) => {

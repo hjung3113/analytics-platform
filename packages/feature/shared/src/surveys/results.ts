@@ -13,6 +13,9 @@ const approvedExcerptItemSchema = z
 export const surveyResultVisibilitySchema = z.enum(['suppressed', 'visible']);
 export type SurveyResultVisibility = z.infer<typeof surveyResultVisibilitySchema>;
 
+export const surveyResponseStateSchema = z.enum(['none', 'below_threshold', 'visible']);
+export type SurveyResponseState = z.infer<typeof surveyResponseStateSchema>;
+
 export const surveyResultSuppressionSchema = z
   .object({
     code: z.literal('anonymity_threshold'),
@@ -78,8 +81,9 @@ const textSurveyQuestionResultSchema = z
     kind: z.literal('text'),
     answer_count: nonnegativeCountSchema,
     distribution: z.null(),
-    // The service keeps returning [] until approved-excerpt storage lands.
     excerpts: z.array(approvedExcerptItemSchema),
+    // Based on the visibility rule alone, independent of any approval's existence.
+    excerpts_suppressed: z.literal(true).optional(),
   })
   .strict();
 
@@ -138,7 +142,8 @@ export const surveyResultDtoSchema = z
     survey_id: z.string().uuid(),
     status: z.enum(['open', 'closed']),
     identity_protected: z.boolean(),
-    response_state: z.enum(['none', 'below_threshold', 'visible']),
+    response_count: z.number().int().nonnegative().optional(),
+    response_state: surveyResponseStateSchema,
     anonymity_threshold: z.number().int().positive(),
     questions: z.array(surveyQuestionResultSchema),
     next_actions: z.array(surveyResultNextActionSchema),

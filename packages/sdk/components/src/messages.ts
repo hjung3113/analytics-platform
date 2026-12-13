@@ -14,6 +14,12 @@ export const COMPONENTS_MESSAGES = {
   fileAttachSelectionRefused: { ko: '파일 {count}개를 올리지 않았습니다.', en: 'Files not uploaded: {count}.' },
   fileAttachReplace: { ko: '다른 파일 선택', en: 'Choose a different file' },
   fileAttachResolveBatch: { ko: '올린 파일 {successful}개를 유지합니다. 계속하려면 거절 또는 실패한 파일 {rejected}개를 처리하세요.', en: 'Keeping {successful} uploaded files. Resolve the {rejected} rejected or failed files to continue.' },
+  fileAttachExcludedStored: { ko: '이미 저장된 파일 {count}개를 이 선택에서 제외했습니다.', en: 'Excluded {count} stored files from this selection.' },
+  fileAttachHandoffChecking: { ko: '올라간 파일을 확인하고 있습니다.', en: 'Checking uploaded files.' },
+  fileAttachHandoffFailed: { ko: '올라간 파일을 확인하지 못했습니다. 계속하여 다시 확인할 수 있습니다.', en: 'Could not check uploaded files. Continue to check them again.' },
+  fileAttachHandoffContinue: { ko: '계속', en: 'Continue' },
+  fileAttachHandoffDiscard: { ko: '선택한 파일 모두 지우기', en: 'Clear selected files' },
+  fileAttachDiscardedWithStored: { ko: '선택한 파일을 지웠습니다. 이 선택에는 이미 올라간 파일 {stored}개가 있었습니다.', en: 'Cleared the selection. It contained {stored} already uploaded files.' },
   fileAttachAbandonedUnconfirmed: {
     ko: '확인하지 못한 파일이 연결 없이 저장되었을 수 있습니다.',
     en: 'An unconfirmed file may have been stored without being attached.',
@@ -76,9 +82,14 @@ export const COMPONENTS_MESSAGES = {
   },
   statusChangeError: { ko: '상태를 변경하지 못했습니다. 다시 시도하세요.', en: 'Could not change the status. Try again.' },
 
-  // The value leads: the line truncates at its end, and the comparison base must stay visible (#2743 ②).
+  // The previous value comes first (#2743 ②).
   statComparisonPrior: { ko: '이전 {value} · 전기 대비', en: 'Prior {value} · vs. prior period' },
   statComparisonNoChange: { ko: '변화 없음', en: 'No change' },
+  statComparisonBand: { ko: '±{band} 이내', en: 'Within ±{band}' },
+  screenFavoriteAdd: { ko: '화면을 즐겨찾기에 추가', en: 'Add screen to favorites' },
+  screenFavoriteRemove: { ko: '화면을 즐겨찾기에서 제거', en: 'Remove screen from favorites' },
+  screenFavoriteScope: { ko: '조회 조건은 저장하지 않습니다.', en: 'Query conditions are not saved.' },
+  targetStaged: { ko: '선택한 대상이 아직 적용되지 않았습니다.', en: 'The selected target has not been applied yet.' },
   statComparisonPriorLabel: { ko: '이전', en: 'Prior' },
   statComparisonUp: { ko: '증가', en: 'up' },
   statComparisonDown: { ko: '감소', en: 'down' },
@@ -117,6 +128,7 @@ export const COMPONENTS_MESSAGES = {
   outcomeExcludeFixedEquipmentLimit: { ko: '영향 설비를 빼면 {count}대가 남아 고정 한도 {limit}대를 넘습니다. 조건에서 설비를 줄이세요.', en: 'Excluding the affected equipment would leave {count}, above the fixed selection limit of {limit}. Narrow the equipment in the conditions.' },
   outcomeExcludeEquipment: { ko: '이 {count}대 빼고 다시 조회', en: 'Exclude {count} from query' },
   outcomeAffectedEquipment: { ko: '영향 설비 {ids}', en: 'Affected equipment {ids}' },
+  outcomeAffectedEquipmentCount: { ko: '영향 설비 {count}대', en: 'Affected equipment: {count}' },
   outcomeShortenDay: { ko: '기간 1일로 줄이기', en: 'Shorten to 1 day' },
   outcomeShortenHours: { ko: '기간 {hours}시간으로 줄이기', en: 'Shorten to {hours} hours' },
   outcomePeriodLimit: { ko: '조회 한도 {hours}시간', en: 'Query limit {hours} hours' },
@@ -195,6 +207,7 @@ export const COMPONENTS_MESSAGES = {
   // FacetedSetDialog
   fsCancel: { ko: '취소', en: 'Cancel' },
   fsDescription: { ko: '분류의 값을 조합하거나 결과에서 항목을 골라 적용합니다.', en: 'Combine facet values or select result items, then apply.' },
+  fsFacetNameHint: { ko: '이름을 누르면 그 값만 남습니다. 체크로 값을 더하거나 뺄 수 있습니다.', en: 'Select a name to keep only that value. Use the checkbox to add or remove it.' },
   fsSearch: { ko: '값 또는 항목 ID 검색', en: 'Search values or item IDs' },
   fsSuggestions: { ko: '검색 제안', en: 'Search suggestions' },
   fsSuggestionCount: { ko: '제안 {count} · 항목 ID는 현재 결과에서 검색', en: '{count} suggestions · item IDs searched in current results' },
@@ -206,7 +219,6 @@ export const COMPONENTS_MESSAGES = {
   fsFacetMore: { ko: '{first} 외 {count}', en: '{first} + {count}' },
   fsFacets: { ko: '분류', en: 'Facets' },
   fsAll: { ko: '전체', en: 'All' },
-  fsOnly: { ko: '단독 선택', en: 'Select only' },
   fsOnlyValue: { ko: '{value}만 선택', en: 'Select only {value}' },
   fsPickRequired: { ko: '축마다 값을 하나 이상 고르세요', en: 'Pick at least one value in each facet' },
   fsQuery: { ko: '조회', en: 'Search' },
@@ -228,6 +240,7 @@ export const COMPONENTS_MESSAGES = {
   fsClear: { ko: '모두 지우기', en: 'Clear all' },
   fsSelectItem: { ko: '{id} 선택', en: 'Select {id}' },
   fsSelectAllResults: { ko: '조회된 {kind} {count} 전체 선택', en: 'Select all {count} found ({kind})' },
+  fsSelectAllResultsWithoutCount: { ko: '조회된 {kind} 전체 선택', en: 'Select all found ({kind})' },
   fsClearResults: { ko: '조회된 {kind} 선택 해제', en: 'Clear {kind} found' },
   fsSelectAllHint: { ko: '전체 선택은 지금 조회된 결과를 고정 선택으로 담습니다. 조건이 바뀌어도 따라가려면 체크하지 않고 조건으로 적용하세요.', en: 'Select all fixes the results found now. To keep following the rule, apply it without checking rows.' },
   fsName: { ko: '이름', en: 'Name' },
@@ -518,8 +531,11 @@ export const COMPONENTS_MESSAGES = {
   intervalUnreceived: { ko: '미수신', en: 'Unreceived' },
   intervalPointEvent: { ko: '점 이벤트', en: 'Point event' },
   intervalEndUnknownIncomplete: { ko: '종료 미확인 · 불완전', en: 'End unknown · Incomplete' },
+  intervalBoundaryCarryover: { ko: '파일 경계 이월', en: 'Boundary carryover' },
   intervalBoundaryCarryoverIncomplete: { ko: '파일 경계 이월 · 불완전', en: 'Boundary carryover · Incomplete' },
+  intervalIncomplete: { ko: '불완전', en: 'Incomplete' },
   intervalFileBoundary: { ko: '파일 경계', en: 'File boundary' },
+
   intervalTimeInversion: { ko: '시간 역전', en: 'Time inversion' },
   intervalPartialBoundary: { ko: '부분 결과 경계', en: 'Partial boundary' },
   intervalHelp: {

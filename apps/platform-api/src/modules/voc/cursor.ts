@@ -16,6 +16,7 @@
 // Mismatches are rejected as invalid_cursor to prevent stale cursors from
 // silently paginating in the wrong order after a sort change.
 
+import type { VocSeverity } from '@ap/feature-shared/enums';
 import { z } from 'zod';
 
 import { HttpError } from '../../lib/errors.js';
@@ -56,7 +57,7 @@ export const SORT_CONFIG: Record<SortKey, SortConfig> = {
 // ── Severity ordinal mapping ─────────────────────────────────────────────────
 // Maps natural ranking: low < medium < high < critical.
 // Used both for cursor encoding and SQL CASE expressions.
-export const SEVERITY_ORDINAL: Record<string, number> = {
+export const SEVERITY_ORDINAL: Record<VocSeverity, number> = {
   low: 1,
   medium: 2,
   high: 3,
@@ -64,7 +65,8 @@ export const SEVERITY_ORDINAL: Record<string, number> = {
 };
 
 export function severityToOrdinal(severity: string): number {
-  const ord = SEVERITY_ORDINAL[severity];
+  const ordinals: Readonly<Partial<Record<string, number>>> = SEVERITY_ORDINAL;
+  const ord = ordinals[severity];
   if (ord === undefined) throw new Error(`Unknown severity: ${severity}`);
   return ord;
 }

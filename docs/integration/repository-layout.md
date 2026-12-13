@@ -45,7 +45,7 @@
 
 운영 도구의 집계는 `pnpm --filter @ap/platform-api-ops feature:build|feature:dev|feature:test|feature:typecheck`다. 정확한 네 패키지 필터를 사용하고 ops 자체는 집계 대상에서 제외하므로 루트 작업이 중첩 turbo를 실행하지 않는다. 기능 패키지의 `turbo.json`은 `^build` 의존을 유지한다. 루트 backend `test`는 `DATABASE_URL`, `DATABASE_URL_MIGRATE`, `WORKSPACE_ID`를 제거하고 `ALLOW_SKIPPED_INTEGRATION=1`로 비DB suite를 돌린다. 실제 통합은 opt-out 없는 별도 `test:integration`과 폐기 가능한 DB가 필요하다.
 
-`ci.yml`이 정적·단위·통합 게이트를 함께 소유한다. 정적 Job은 루트 lint/typecheck/build와 추가 경계 fixture·통합 실행기 guard·migration drift·FE typecheck를, test Job은 루트 단위 suite를, 통합 Job은 Postgres16+pgvector의 격리 DB에서 backend 적합성까지 검사한다. 필수 `Platform workspace (pnpm monorepo)`는 세 결과가 성공해야 통과한다(의도한 docs-only 통합 생략 제외). classifier 오류는 전체 검사로 간다. E2E 선택·필수 상태명·main push만 cache 저장하는 정책은 유지한다.
+`ci.yml`이 정적·단위·통합 게이트를 함께 소유한다. 정적 Job은 루트 lint/typecheck/build와 추가 경계 fixture·통합 실행기 guard·migration drift·FE typecheck를, test Job은 루트 단위 suite를, 통합 Job은 Postgres16+pgvector의 격리 DB에서 backend 적합성까지 검사한다. 필수 `Platform workspace (pnpm monorepo)`는 세 결과가 성공해야 통과한다(의도한 docs-only 또는 비서버 PR 통합 생략 제외). classifier 오류는 전체 검사로 간다. E2E 선택·필수 상태명·main push만 cache 저장하는 정책은 유지한다.
 
 `platform-api`·`feature-shared`·`feature-screens`는 패키지 `lint`(ESLint 전체 소스, #1102 a·b)를 루트 lint가 turbo로 돌린다. 루트 lint의 ops leaf는 경계 검사와 변경 파일 Biome allowlist(docs·ops 범위만)를 사용한다. `FEATURE_LINT_BASE`(기본 `origin/main`)와 전체 이력이 필요하며 기준 계산 실패는 실패로 끝난다. PR은 base SHA, push는 before SHA, 수동 실행은 `HEAD^`를 기준으로 제공한다. 비교 기준이 turbo 입력 해시에 없으므로 ops lint는 캐시하지 않는다. 전체 Biome `lint:all`·`format`도 같은 잔여 범위(docs·ops)만 본다. Oxlint 디자인 패스는 없다. 대응 규칙표: [platform-packages §6](platform-packages.md#6-경계-강제와-도구). `gate.sh static --base <ref>`, `unit`, `integration`은 명시적 운영 진입점이며 CI는 루트가 이미 증명하는 suite를 중복 실행하지 않고 `static-extra`만 추가한다.
 

@@ -713,6 +713,40 @@ describe.skipIf(!runIntegration)('task conversion and link-existing (#134)', () 
     expect(notifications.jobs).toHaveLength(0);
   });
 
+  it('lists a Developer only on the system where they can save an explicit Task assignment', async () => {
+    const request = await seedApprovedTaskRequest();
+    const other = await seedApprovedTaskRequest();
+    const dev = await insertDevActor(dbHandle, WORKSPACE_ID, uid(SLUG_PREFIX));
+    const grant = await grantCapability(
+      dbHandle, WORKSPACE_ID, dev.id, 'finding.manage', request.msId, adminActorId,
+    );
+    try {
+      const candidates = (msId: string) => app.inject({
+        method: 'GET',
+        url: `/actors?workspace=current&taskAssigneeManagedSystemId=${msId}`,
+        headers: { cookie: `${SESSION_COOKIE_NAME}=${adminCookie}` },
+      });
+      const allowed = await candidates(request.msId);
+      const otherScope = await candidates(other.msId);
+      expect(allowed.statusCode, allowed.body).toBe(200);
+      expect(otherScope.statusCode, otherScope.body).toBe(200);
+      expect(allowed.json().actors).toEqual(expect.arrayContaining([expect.objectContaining({ id: dev.id })]));
+      expect(otherScope.json().actors).not.toEqual(expect.arrayContaining([expect.objectContaining({ id: dev.id })]));
+
+      await revokeCapabilityGrant(dbHandle, grant, adminActorId);
+      const invalid = await convert(adminCookie, request.id, { title: 'Revoked after lookup', assignee_actor_id: dev.id });
+      expect(invalid.statusCode, invalid.body).toBe(422);
+      expect(invalid.json()).toMatchObject({
+        code: 'validation.failed',
+        detail: { fields: [{ path: ['assignee_actor_id'], code: 'ineligible_actor' }] },
+      });
+      await expectNoConversionSideEffects(request.id);
+    } finally {
+      await migrateHandle.pool.query('delete from permission.permission_grants where id = $1', [grant]);
+      await migrateHandle.pool.query('delete from core.actors where id = $1', [dev.id]);
+    }
+  });
+
   it.each(['revoked', 'expired', 'denied'] as const)(
     'rejects %s explicit Actor but automatically falls back without replay duplication',
     async (mode) => {

@@ -16,6 +16,8 @@ type Axis = NonNullable<AnalysisChartFrameProps['xType']>;
 type MeasureBasis = (seriesId: string, index: number, options?: { reveal?: boolean; viewport?: boolean }) => ReturnType<typeof chartBasisAnchor>;
 
 const NO_POINT_KEYS: readonly string[] = [];
+const EMPTY_MARK_IDENTITY = '[]';
+const markIdentity = (keys: readonly string[]) => keys.length ? JSON.stringify([...keys].sort()) : EMPTY_MARK_IDENTITY;
 
 export type ChartBasisDrill = {
   choices: (value: string) => NonNullable<ReturnType<typeof drillBasisChoices>>;
@@ -119,7 +121,7 @@ export function useFramePointActivation(
 
 export function useFramePointSelection(
   { pointEntries, priorResult, plotPointControls, compactChrome, pointOwner, chartId, xType,
-    activeCategory, setOutput, urlSet, selectSet, pointActions, hasPointActions }: {
+    activeCategory, setOutput, urlSet, selectSet, pointActions, hasPointActions, markSelection }: {
     pointEntries: FramePointEntry[];
     priorResult: boolean;
     plotPointControls: boolean;
@@ -133,6 +135,7 @@ export function useFramePointSelection(
     selectSet: ReturnType<typeof useFrameSelectionOutput>['selectSet'];
     pointActions: AnalysisChartFrameProps['pointActions'];
     hasPointActions: boolean;
+    markSelection: AnalysisChartFrameProps['markSelection'];
   },
 ) {
   const pointIdentity = JSON.stringify([chartId, xType]);
@@ -144,19 +147,43 @@ export function useFramePointSelection(
   const pointToolsInMore = compactChrome || !plotPointControls;
   const retained = localPointKeys.filter(key => pointKeys.has(key));
   if (retained.length !== localPointKeys.length) setSelectedPointKeys(retained);
-  const [picker, setPicker] = useState<{ owner: string; identity: string; key: string | null; appliedRow: string | null }>({
-    owner: pointOwner, identity: pointIdentity, key: null, appliedRow: null,
+  const selectedPointKeys = useMemo(() => {
+    if (markSelection?.pointKeys !== undefined) {
+      return !priorResult && markSelection.pointKeys.every(key => pointKeys.has(key)) ? markSelection.pointKeys : NO_POINT_KEYS;
+    }
+    if (!setOutput) return localPointKeys;
+    const values = new Set(urlSet?.values);
+    return pointEntries.filter(({ point }) => values.has(point.x)).map(({ key }) => key);
+  }, [setOutput, urlSet, pointEntries, localPointKeys, markSelection?.pointKeys, pointKeys, priorResult]);
+  const chosenPoints = useMemo(() => {
+    if ((setOutput && markSelection?.pointKeys === undefined) || !selectedPointKeys.length) return [];
+    const chosen = new Set(selectedPointKeys);
+    return pointEntries.filter(entry => chosen.has(entry.key));
+  }, [pointEntries, selectedPointKeys, setOutput, markSelection?.pointKeys]);
+  const restored = markSelection?.pointKeys === undefined ? undefined : chosenPoints[0];
+  const restoredMarks = useMemo(() => restored ? markIdentity(selectedPointKeys) : EMPTY_MARK_IDENTITY, [restored, selectedPointKeys]);
+  const [picker, setPicker] = useState<{
+    owner: string; identity: string; key: string | null; appliedRow: string | null; appliedMarks: string;
+    proposedMarks?: string;
+  }>({
+    owner: pointOwner, identity: pointIdentity, key: null, appliedRow: null, appliedMarks: EMPTY_MARK_IDENTITY,
   });
   const samePickerOwner = picker.owner === pointOwner;
   const previousPoint = picker.key !== null && picker.identity === pointIdentity
     ? pointEntries.find(entry => entry.key === picker.key)
     : undefined;
-  const appliedRow = samePickerOwner ? picker.appliedRow : null;
+  const marksChanged = picker.appliedMarks !== restoredMarks;
+  // The initiating gesture already moved the picker. Only an outside binding change needs a new seed.
+  const externalMarks = marksChanged && (!samePickerOwner || picker.proposedMarks !== restoredMarks);
+  const appliedRow = samePickerOwner && !externalMarks ? picker.appliedRow : null;
   const activeRow = activeCategory ?? null;
   let pickedPoint = samePickerOwner ? previousPoint : undefined;
   let pickedRow = activeRow === null ? null : appliedRow;
-  // Reapplying a controlled row can reuse the previous point's series if the point is still selectable.
-  if (activeRow !== null && activeRow !== appliedRow) {
+  if (restored && (externalMarks || !samePickerOwner)) {
+    pickedPoint = restored;
+    pickedRow = activeRow;
+  } else if (activeRow !== null && activeRow !== appliedRow) {
+    // Reapplying a controlled row can reuse the previous point's series if the point is still selectable.
     const inRow = pointEntries.filter(({ point }) => point.x === activeRow);
     const seriesId = previousPoint?.point.seriesId ?? points[0]?.seriesId;
     const target = inRow.find(({ point }) => point.seriesId === seriesId) ?? inRow[0];
@@ -166,26 +193,17 @@ export function useFramePointSelection(
     }
   }
   const pickedKey = pickedPoint?.key ?? null;
-  if (!samePickerOwner || pickedKey !== picker.key || pickedRow !== picker.appliedRow) {
-    setPicker({ owner: pointOwner, identity: pointIdentity, key: pickedKey, appliedRow: pickedRow });
+  if (!samePickerOwner || marksChanged || pickedKey !== picker.key || pickedRow !== picker.appliedRow || picker.proposedMarks !== undefined) {
+    setPicker({ owner: pointOwner, identity: pointIdentity, key: pickedKey, appliedRow: pickedRow, appliedMarks: restoredMarks });
   }
   const setSelectedPointKey = useCallback((key: string | null) => {
     setPicker(previous => key === previous.key ? previous : { ...previous, key });
   }, []);
-  const selectedPointKeys = useMemo(() => {
-    if (!setOutput) return localPointKeys;
-    const values = new Set(urlSet?.values);
-    return pointEntries.filter(({ point }) => values.has(point.x)).map(({ key }) => key);
-  }, [setOutput, urlSet, pointEntries, localPointKeys]);
-  const chosenPoints = useMemo(() => {
-    if (setOutput || !selectedPointKeys.length) return [];
-    const chosen = new Set(selectedPointKeys);
-    return pointEntries.filter(entry => chosen.has(entry.key));
-  }, [pointEntries, selectedPointKeys, setOutput]);
-  const selectedPoint = pickedPoint?.point ?? points[0];
+  const selectedPoint = (pickedPoint ?? restored)?.point ?? points[0];
   const choosePoint = useCallback((point: ChartPoint, { add }: { add: boolean }) => {
     const key = chartPointKey(point);
     setSelectedPointKey(key);
+    let outputWritten = false;
     if (selectSet) {
       const previous = urlSet?.values ?? [];
       let values = [point.x];
@@ -194,14 +212,26 @@ export function useFramePointSelection(
         else if (previous.length >= ANALYSIS_SELECTION_MAX_VALUES) return;
         else values = [...previous, point.x];
       }
-      selectSet(values.length ? { shape: 'set', values } : null);
+      outputWritten = selectSet(values.length ? { shape: 'set', values } : null) === 'written';
+    }
+    if (markSelection) {
+      let next = [key];
+      if (add) next = selectedPointKeys.includes(key) ? selectedPointKeys.filter(value => value !== key) : [...selectedPointKeys, key];
+      if (selectSet && add && urlSet?.values.includes(point.x)) {
+        const removed = new Set(pointEntries.filter(entry => entry.point.x === point.x).map(entry => entry.key));
+        next = selectedPointKeys.filter(value => !removed.has(value));
+      }
+      const proposedMarks = markIdentity(next);
+      setPicker(previous => proposedMarks === previous.appliedMarks ? previous : { ...previous, proposedMarks });
+      markSelection.onChange({ pointKeys: next }, { replace: outputWritten });
       return;
     }
+    if (selectSet) return;
     setSelectedPointKeys(previous => {
       if (add) return previous.includes(key) ? previous : [...previous, key];
       return previous.length === 1 && previous[0] === key ? previous : [key];
     });
-  }, [setSelectedPointKey, setSelectedPointKeys, selectSet, urlSet]);
+  }, [setSelectedPointKey, setSelectedPointKeys, selectSet, urlSet, markSelection, selectedPointKeys, pointEntries]);
   const actionsFor = useCallback((point: ChartPoint): readonly ChartPointAction[] => (typeof pointActions === 'function' ? pointActions(point) : pointActions ?? []), [pointActions]);
   const selectedActions = useMemo(() => (selectedPoint ? actionsFor(selectedPoint) : []), [selectedPoint, actionsFor]);
   const noActions = hasPointActions && selectedActions.length === 0;

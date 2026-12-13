@@ -17,6 +17,8 @@ import {
   surveyTypeSchema,
 } from '@ap/feature-shared';
 import {
+  Alert,
+  AlertDescription,
   Button,
   Combobox,
   Dialog,
@@ -32,6 +34,7 @@ import {
   SelectItem,
   SelectTrigger,
   SelectValue,
+  Skeleton,
   Textarea,
   ToggleGroup,
   ToggleGroupItem,
@@ -159,6 +162,9 @@ export function CreateSurveyDialog({
     enabled: open && type === 'outcome' && Boolean(system),
     retry: false,
   });
+  const systemsLoading = Boolean(systems.isLoading || systems.isPending || scope.isLoading || scope.isPending);
+  const systemsError = Boolean(systems.isError || scope.isError);
+  const retrySystems = () => { if (systems.isError) void systems.refetch?.(); if (scope.isError) void scope.refetch?.(); };
   const allowedSystems = (systems.data?.items ?? []).filter(
     (candidate) =>
       candidate.archived_at === null &&
@@ -226,6 +232,10 @@ export function CreateSurveyDialog({
     submitDisabledReason = COPY.permissionUnavailable;
   } else if (create.isPending || submitting.current) {
     submitDisabledReason = COPY.creating;
+  } else if (systemsLoading) {
+    submitDisabledReason = COPY.systemsLoading;
+  } else if (systemsError) {
+    submitDisabledReason = COPY.systemsLoadFailed;
   } else if (startingPointLoading || startingPointListLoading) {
     submitDisabledReason = COPY.loading;
   } else if (!blocked && startingPointListUnavailable) {
@@ -497,7 +507,17 @@ export function CreateSurveyDialog({
                 ) : null}
               </div>
               <FormField label="시스템" required requiredMark="text" error={errors.system}>
-                {(control) => (
+                {(control) => {
+                  if (systemsLoading) return <output aria-label={COPY.systemsLoading}><Skeleton className="h-9 w-full" /></output>;
+                  if (systemsError) return (
+                    <Alert variant="destructive"><AlertDescription>
+                      <div className="flex items-center justify-between gap-2">
+                        <span>{COPY.systemsLoadFailed}</span>
+                        <Button type="button" variant="secondary" size="sm" onClick={retrySystems}>{COPY.systemsRetry}</Button>
+                      </div>
+                    </AlertDescription></Alert>
+                  );
+                  return (
                   <Select
                     value={system}
                     onValueChange={(value) => {
@@ -524,7 +544,8 @@ export function CreateSurveyDialog({
                       ))}
                     </SelectContent>
                   </Select>
-                )}
+                  );
+                }}
               </FormField>
               {type === 'outcome' ? (
                 <div className="flex flex-col gap-1.5">

@@ -30,6 +30,8 @@ export interface MenuDispatchRegistry {
   /** Validated Site-wide time-domain guarantees (ADR-0172); absent = `mergeTimeDomain` endpoints are refused at startup. */
   readonly timeDomains?: SiteTimeDomains;
   endpoint(id: string): MenuEndpointDeclaration | undefined;
+  /** True when `id` is declared as intentionally unimplemented on this server (distinct from an unknown endpoint id). */
+  isUnimplementedEndpoint?(id: string): boolean;
   action(id: string): MenuActionDeclaration | undefined;
   replayJudge(kind: string): ReplayJudge | undefined;
   readonly endpointIds: readonly string[];
@@ -161,15 +163,23 @@ export function createMenuDispatchRegistry(
   options: { scopeResolver?: ScopeResolver; timeDomainAssertions?: readonly SiteTimeDomainAssertion[] } = {},
 ): MenuDispatchRegistry {
   const endpoints = new Map<string, MenuEndpointDeclaration>();
+  const unimplementedEndpoints = new Set<string>();
   const actions = new Map<string, MenuActionDeclaration>();
   const replayJudges = new Map<string, ReplayJudge>();
   const permissions = new Map<string, MenuPermissionDeclaration>();
   const problems: string[] = [];
   for (const contribution of contributions) {
+    const ownEndpoints = new Set<string>();
     for (const declaration of contribution.endpoints ?? []) {
       const { id } = declaration.spec;
+      ownEndpoints.add(id);
       if (endpoints.has(id)) problems.push(`endpoint ${id}: registered twice`);
       else endpoints.set(id, declaration);
+    }
+    for (const id of contribution.unimplementedEndpoints ?? []) {
+      if (ownEndpoints.has(id)) problems.push(`endpoint ${id}: listed as both implemented and unimplemented`);
+      else if (unimplementedEndpoints.has(id)) problems.push(`unimplemented endpoint ${id}: listed twice`);
+      else unimplementedEndpoints.add(id);
     }
     for (const declaration of contribution.actions ?? []) {
       const { id } = declaration.spec;
@@ -195,6 +205,7 @@ export function createMenuDispatchRegistry(
   problems.push(...assertionProblems);
   const timeDomains = assertions.length > 0 && assertionProblems.length === 0 ? siteTimeDomainsOf(assertions) : undefined;
   const endpointMenus = new Map([...endpoints].map(([id, d]) => [id, d.spec.menuId]));
+  for (const id of endpoints.keys()) unimplementedEndpoints.delete(id);
   for (const declaration of endpoints.values()) problems.push(...endpointProblems(declaration.spec, options.scopeResolver, timeDomains));
   for (const declaration of actions.values()) {
     problems.push(...actionProblems(declaration.spec, declaration, endpointMenus, options.scopeResolver));
@@ -204,7 +215,9 @@ export function createMenuDispatchRegistry(
     ...(options.scopeResolver ? { scopeResolver: options.scopeResolver } : {}),
     ...(timeDomains ? { timeDomains } : {}),
     endpoint: (id) => endpoints.get(id),
+    isUnimplementedEndpoint: (id) => unimplementedEndpoints.has(id),
     action: (id) => actions.get(id),
+
     replayJudge: (kind) => replayJudges.get(kind),
     endpointIds: [...endpoints.keys()],
     actionIds: [...actions.keys()],

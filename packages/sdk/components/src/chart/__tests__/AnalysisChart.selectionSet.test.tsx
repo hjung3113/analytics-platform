@@ -65,12 +65,14 @@ it.each([
   expect(new Set(run.marks.map(m => m.itemStyle.color))).toEqual(new Set([readColorToken('chart-series-1')]));
 });
 
-it('heatmap: chosen cells get the selection ring, the others a neutral edge of 0; cells keep their scale colour', async () => {
+it('heatmap: only chosen cells get the selection rectangle; cells keep their scale colour', async () => {
   const run = await selectFixed('heatmap');
   expect(run.checked).toBe('xx.xx.');
   expect(run.summary).toBe('4칸 선택 · R1–R2 · A–C');
-  expect(ring(run.marks)).toEqual([RING, RING, 0, RING, RING, 0]);
-  expect(run.marks.map(m => m.itemStyle.borderColor)).toEqual([outline, outline, readColorToken('border-control'), outline, outline, readColorToken('border-control')]);
+  expect(ring(run.marks)).toEqual([0, 0, 0, 0, 0, 0]);
+  expect(run.option.series.find(series => series.id === '__selectionOutline')).toMatchObject({
+    type: 'custom', data: [[0, 0, 0], [0, 1, 1], [1, 1, 2], [2, 0, 3]],
+  });
   expect(run.marks[2]!.itemStyle.color).toBe(run.marks[3]!.itemStyle.color);
 });
 

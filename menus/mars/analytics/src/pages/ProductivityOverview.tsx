@@ -22,6 +22,7 @@ import {
   type AttentionRow, type Granularity, type KpiKey, type KpiSet, type TrendBucket, type TrendData,
 } from '../endpoints';
 import { pctHint, ProductivityDrillBody } from './productivity-drill';
+import { CYCLE_CONDITION_PRESET } from '../panels';
 
 const GRANS: readonly Granularity[] = ['hour', 'day', 'week'];
 const KPI_KEYS = ['occupancy', 'dwell', 'cycleTime', 'throughput'] as const;
@@ -102,7 +103,7 @@ export default function ProductivityOverview(_: PageProps) {
   const shownAxis = breakdownQ.previousResult?.params?.axis ?? breakdownQ.resultParams?.axis ?? axis;
 
   const n1 = (v: number) => formatNumber(v, lang, { decimals: 1 });
-  const n2 = (v: number) => formatNumber(v, lang, { decimals: 2 });
+  const formatDwell = (v: number) => formatNumber(v, lang, { decimals: 3 });
   const ni = (v: number) => formatNumber(Math.round(v), lang);
 
   /** Explicit-empty-selection escape hatch: outcome `empty` is valid, but the user can restore the unconstrained query in one action. */
@@ -122,16 +123,15 @@ export default function ProductivityOverview(_: PageProps) {
       const o = c.occupancy; const po = p?.occupancy ?? null;
       return <StatCard key={kpi} {...shared} label={m('productivityOverviewPhysicalOccupancy')} value={o ? n1(o.pct) : '—'} unit="%"
         comparison={{ kind: 'absolute', current: o?.pct ?? null, previous: po?.pct ?? null, good: 'up', noChangeBand: OCCUPANCY_NO_CHANGE_PP,
-          formatValue: v => `${n1(v)}%`, formatChange: v => `${n1(v)}pp` }}
+          formatValue: v => `${n1(v)}%`, formatChange: v => `${n1(v)}pp`, formatNoChangeBand: v => m('productivityOverviewBandUnit', { value: formatNumber(v, lang) }) }}
         caption={o ? `${n1(o.num)}h / ${n1(o.den)}h · ${formatMetricVersion(METRIC_VERSIONS.occupancy)}` : m('productivityOverviewDenominator0NotConfirmedNot0')} />;
     }
     if (kpi === 'dwell') {
       const d = c.dwell; const pd = p?.dwell ?? null;
-      const n3 = (v: number) => formatNumber(v, lang, { decimals: 3 });
       const unit = m('productivityOverviewHJob2');
-      return <StatCard key={kpi} {...shared} label={m('productivityOverviewNonProcessDwell')} value={d ? n3(d.perJobH) : '—'} unit={unit}
+      return <StatCard key={kpi} {...shared} label={m('productivityOverviewNonProcessDwell')} value={d ? formatDwell(d.perJobH) : '—'} unit={unit}
         comparison={{ kind: 'absolute', current: d?.perJobH ?? null, previous: pd?.perJobH ?? null, good: 'down',
-          formatValue: v => `${n3(v)} ${unit}`, formatChange: v => `${n3(v)}h` }}
+          formatValue: v => `${formatDwell(v)} ${unit}`, formatChange: v => `${formatDwell(v)}h` }}
         caption={d ? `${n1(d.hours)}h ÷ ${ni(d.jobs)} Job · ${formatMetricVersion(METRIC_VERSIONS.dwell)}` : m('productivityOverviewNoCompletedJobNotConfirmed')} />;
     }
     if (kpi === 'cycleTime') {
@@ -410,7 +410,7 @@ export default function ProductivityOverview(_: PageProps) {
                     </div>
                     <div className="mt-1 flex items-baseline gap-x-2">
                       <span className="tabular shrink-0 whitespace-nowrap text-sm font-medium">
-                        {kind === 'dwell' ? `${n2(r.dwellPerJobH ?? 0)} ${m('productivityOverviewHJob3')}` : `P95 ${n1(r.p95Min ?? 0)} ${m('productivityOverviewMin3')}`}
+                        {kind === 'dwell' ? `${formatDwell(r.dwellPerJobH ?? 0)} ${m('productivityOverviewHJob3')}` : `P95 ${n1(r.p95Min ?? 0)} ${m('productivityOverviewMin3')}`}
                         <span className="ml-1 text-tiny font-normal text-text-muted">n={ni(r.jobs)}</span>
                       </span>
                       <span className="min-w-0 truncate text-xs text-text-secondary" title={`${r.room} · ${r.stgroup}`}>{r.room} · {r.stgroup}</span>
@@ -419,7 +419,10 @@ export default function ProductivityOverview(_: PageProps) {
                   {/* Row actions stay on the equipment's line as one-line buttons (#2651). */}
                   {!stale && <span className="flex shrink-0 items-center gap-1">
                     <RowAction compact={false} icon={ArrowUpRight} label={m('productivityOverviewCycleTimeName')} text={m('productivityOverviewCycleTime')}
-                      link={<PlatformLink href={linkTo('cycle-time', { global: { selection: [r.equipmentId] } })}
+                      link={<PlatformLink href={linkTo('cycle-time', {
+                        global: { selection: [r.equipmentId], roomNames: [r.room] },
+                        page: { [CYCLE_CONDITION_PRESET.key]: CYCLE_CONDITION_PRESET.default },
+                      })}
                         title={m('productivityOverviewChangesTheEquipmentSelectionToThisEquipment')} />} />
                     <ObjectLinks kind="equipment" id={r.equipmentId} returnTo />
                   </span>}

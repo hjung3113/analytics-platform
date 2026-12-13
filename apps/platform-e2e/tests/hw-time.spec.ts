@@ -377,16 +377,42 @@ test.describe('분석 선택 메뉴 간 링크 (#2735)', () => {
 test.describe('HW Time stepped workspace — drill, options, add and pin', () => {
   test.beforeEach(async ({ page }) => { await signInAs(page, 'engineer'); });
 
-  test('explains the aggregation refusal for a seven-day PHOTO query', async ({ page }) => {
+  test('explains the aggregation refusal for a seven-day PHOTO query', async ({ page, context }, testInfo) => {
     await page.goto(`${SCREEN}&roomNames=PHOTO&pins=table&from=2026-09-19T09:00:00&to=2026-09-26T09:00:00`);
     const banners = page.locator('[data-outcome-banner][data-outcome-compact]');
     const refusal = banners.filter({ hasText: '집계 불가' });
     await expect(refusal.getByText('집계 불가 ·', { exact: true })).toBeVisible();
-    // #2535: the strip names the cause and affected equipment; the full sentence sits under «자세히».
-    await expect(refusal).toContainText('영향 설비');
+    await expect(refusal.getByText('영향 설비 2대', { exact: true })).toBeVisible();
+    await expect(refusal).not.toContainText('PHOTO0103');
+    await evidence(page, testInfo, 'hw-time-outcome-equipment-count');
     await refusal.getByRole('button', { name: '자세히', exact: true }).click();
-    await expect(page.getByText('시간 기준이 확인되지 않아 함께 집계할 수 없습니다.').first()).toBeVisible();
+    const details = page.getByRole('dialog', { name: '데이터를 불러오지 못했습니다', exact: true });
+    await expect(details).toContainText('시간 기준이 확인되지 않아 함께 집계할 수 없습니다.');
+    const equipment = details.getByText('영향 설비 PHOTO0103, PHOTO0105', { exact: true });
+    await expect(equipment).toBeVisible();
     await expect(banners.filter({ hasText: '서버 오류' })).toHaveCount(0);
+
+    // Extend the rendered list for the browser overflow check. The mock query has two affected IDs.
+    const longEvidence = '영향 설비 ' + Array.from({ length: 400 }, (_, index) => `TEST${String(index).padStart(6, '0')}`).join(', ');
+    await equipment.evaluate((element, value) => { element.textContent = value; }, longEvidence);
+    await expect(details).toBeInViewport({ ratio: 1 });
+    await expect.poll(() => details.evaluate(element => element.scrollHeight - element.clientHeight)).toBeGreaterThan(0);
+    await details.hover();
+    await page.mouse.wheel(0, 600);
+    await expect.poll(() => details.evaluate(element => element.scrollTop)).toBeGreaterThan(0);
+    const longList = details.getByText(longEvidence, { exact: true });
+    await expect(longList).toHaveCSS('user-select', 'text');
+    await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+    await longList.evaluate(element => {
+      const range = document.createRange();
+      range.selectNodeContents(element);
+      const selection = window.getSelection();
+      selection?.removeAllRanges();
+      selection?.addRange(range);
+    });
+    await page.keyboard.press('ControlOrMeta+c');
+    await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(longEvidence);
+    await evidence(page, testInfo, 'hw-time-outcome-equipment-details');
   });
 
   test('first entry stays idle until a target is applied', async ({ page }, testInfo) => {
@@ -405,11 +431,14 @@ test.describe('HW Time stepped workspace — drill, options, add and pin', () =>
     await evidence(page, testInfo, 'hw-time-waiting-for-target');
     const bar = queryBar(page);
     // An idle screen opens the query bar, whose editor covers the body; its missing-target button opens the same picker.
-    await queryEditor(page, bar).getByRole('button', { name: '대상을 선택하세요', exact: true }).click();
+    await queryEditor(page, bar).getByRole('button', { name: '조회할 설비나 그룹을 선택하세요', exact: true }).click();
     const dialog = page.getByRole('dialog', { name: '대상', exact: true });
     const process = dialog.getByRole('button', { name: /^공정 / });
     if (await process.getAttribute('aria-expanded') !== 'true') await process.click();
-    await dialog.getByRole('button', { name: 'PHOTO만 선택', exact: true }).click();
+    const photo = dialog.getByRole('button', { name: 'PHOTO만 선택', exact: true });
+    await expect(photo).toHaveText('PHOTO');
+    await photo.click();
+    await evidence(page, testInfo, 'hw-time-target-name-selected');
     await dialog.getByRole('button', { name: /^조건 적용 ·/ }).click();
     expect(query(page).get('roomNames')).toBeNull();
     await expect(treeItems).toHaveCount(0);
@@ -430,7 +459,9 @@ test.describe('HW Time stepped workspace — drill, options, add and pin', () =>
     await queryEditor(page, bar).getByRole('button', { name: /^대상 (설비|확인 중)/ }).click();
     const dialog = page.getByRole('dialog', { name: '대상', exact: true });
     await dialog.getByRole('button', { name: /^PRC 그룹 / }).click();
-    await dialog.getByRole('button', { name: 'PRC-PHOTO-0만 선택', exact: true }).click();
+    const groupName = dialog.getByRole('button', { name: 'PRC-PHOTO-0만 선택', exact: true });
+    await expect(groupName).toHaveText('PRC-PHOTO-0');
+    await groupName.click();
     await dialog.getByRole('button', { name: /^조건 적용 ·/ }).click();
     expect(query(page).get('prcGroups')).toBeNull();
     await queryEditor(page, bar).getByRole('button', { name: '적용', exact: true }).click();

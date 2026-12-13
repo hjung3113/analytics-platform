@@ -10,7 +10,7 @@ import { panelDeclarations } from '../analysis/panelDeclaration';
  */
 import { ChevronRight, Inbox, PanelRight } from 'lucide-react';
 import { useCallback, useMemo, useState } from 'react';
-import { useI18n, useMenuFetch, usePlatform, type PageProps } from '@ap/kernel';
+import { useI18n, useMenuFetch, usePlatform, useQueryContext, type PageProps } from '@ap/kernel';
 import {
   LoadingBlock, encodeTableSort, PageKeyWarning, PlatformDataTable, QueryView, RowAction, StateMessage, TableUrlWarning, useTableUrlState, type PlatformColumn, type TableUrlState,
 } from '@ap/components';
@@ -30,7 +30,7 @@ import { TableRowDetailDrawer, TableRowMissing } from './TableRowDetailDrawer';
 import {
   auxiliaryText, columnSizeOf, drillParams, exportFilterSummary, exportNumber, exportParams, levelOf, levelRowsOf, seriesColumnId, sortFields, unitOf, valueText, type TableLevel,
 } from './tableData';
-import { isAnswered } from '@ap/contracts';
+import { formatPeriod, isAnswered } from '@ap/contracts';
 
 const NO_ROWS: HwTimeRow[] = [];
 
@@ -73,7 +73,7 @@ export function useRawTableColumns(level: TableLevel, motion: string | null, act
           const judgement = worstJudgement(project(row).judgements);
           if (!judgement || row.auxiliary) return null;
           const status = htmStatusView(judgement, lang);
-          return <StatusBadge tone={status?.tone ?? 'neutral'}>{htmStatusText(judgement, lang)}</StatusBadge>;
+          return <StatusBadge tone={status?.tone ?? 'neutral'} className="min-w-0 whitespace-normal">{htmStatusText(judgement, lang)}</StatusBadge>;
         },
       },
       {
@@ -104,6 +104,9 @@ export default function RawTablePanel({ linked = false, equipment, highlightedRo
   const m = useMessages(HW_TIME_MESSAGES);
   const { lang } = useI18n();
   const { pageParam, setPage } = usePlatform();
+  const { from, to } = useQueryContext();
+  const period = from && to ? formatPeriod(from, to, lang) : undefined;
+  const [beforePeriod, afterPeriod] = HW_TIME_MESSAGES.tablePageQueryPeriod[lang].split('{period}');
   const filter = useHwTimeFilterContext();
   const module = linked ? null : pageParam('drillModule');
   const motion = linked ? null : pageParam('drillMotion');
@@ -190,6 +193,7 @@ export default function RawTablePanel({ linked = false, equipment, highlightedRo
       : <PlatformDataTable<HwTimeTableRow> fill editableColumnGroups
         title={m('tablePageHwTimeTable')} ariaLabel={m('tablePageHwTimeOperationTimeTable')}
         subtitle={level === 2 ? undefined : (m('tablePageUseTheArrowBesideAValueTo'))}
+        resultSummaryText={period === undefined ? undefined : <>{beforePeriod}<span className="whitespace-nowrap">{period}</span>{afterPeriod}</>}
         columns={columns} getRowId={row => row.id} filterKey={JSON.stringify(queryDrill)} preferenceKey={`hw-time-table:columns:v1:L${level + 1}`}
         activeRowId={focus} highlightedRowIds={highlightedRowIds} pageSize={25} urlState={urlState}
         loadPage={(query, signal) => pages.fetch({ ...queryDrill, ...query, sorting: serverSorting(query.sorting) }, signal)}

@@ -1,7 +1,7 @@
 import { formatListTime, useMessages, PlatformLink, useI18n, usePlatform } from '@ap/kernel';
 import { ADMIN_MESSAGES } from '../messages';
 import { useMemo } from 'react';
-import { type AuditEvent, type ColumnFilter } from '@ap/contracts';
+import { shortId, type AuditEvent, type ColumnFilter } from '@ap/contracts';
 import { Minus, ArrowRight } from 'lucide-react';
 import { useClearFiltersAction, useTableFilterDeclaration, type TableFilterDeclaration, ManagementLayout, RowAction, type PlatformColumn, PlatformDataTable, PlatformPage, TableUrlWarning, useTableUrlState } from '@ap/components';
 import { Button, Popover, PopoverContent, PopoverTrigger, StatusBadge } from '@ap/ui';
@@ -11,6 +11,29 @@ import { AUDIT_PINNED, auditFilterSpecs, auditTimeEntry, auditValueCheck, toAudi
 import { viewerTimeZone } from '../audit-window';
 
 const NO_FILTERS: ColumnFilter[] = [];
+
+type AuditRow = AuditEvent & { targetDisplayId: string };
+
+/** Computes display labels for unnamed targets on one page: `shortId(id)`, or the full ID when its normalized label collides with another unnamed ID. */
+function unnamedTargetLabels(rows: readonly AuditEvent[]): Map<string, string> {
+  const labels = new Map<string, string>();
+  const idsByNormalizedLabel = new Map<string, string[]>();
+  for (const row of rows) {
+    const { id, label } = row.target;
+    if (label?.trim() || labels.has(id)) continue;
+    const short = shortId(id);
+    labels.set(id, short);
+    const normalized = short.trim().replace(/\s+/g, ' ');
+    const group = idsByNormalizedLabel.get(normalized);
+    if (group) group.push(id);
+    else idsByNormalizedLabel.set(normalized, [id]);
+  }
+  for (const ids of idsByNormalizedLabel.values()) {
+    if (ids.length <= 1) continue;
+    for (const id of ids) labels.set(id, id);
+  }
+  return labels;
+}
 
 function displayChoices(rows: readonly AuditEvent[], read: (row: AuditEvent) => { value: string; label?: string; context?: string | null }) {
   const names = new Map<string, { label: string; context?: string | null }>();
@@ -68,31 +91,31 @@ export default function AuditTrail() {
   const clearButton = useClearFiltersAction({ filterKey: urlFilters.key, hasFilters: conditions.length > 0 });
   const selectedType = conditions.find(condition => condition.id === 'targetType' && condition.op === 'equals');
   const targetType = selectedType?.op === 'equals' ? selectedType.value : undefined;
-  const columns = useMemo<PlatformColumn<AuditEvent>[]>(() => [
-    { ...filterColumnProps('at'), size: 125, cell: row => <time dateTime={row.at} className="tabular">{formatListTime(row.at, { timeZone })}</time> },
+  const columns = useMemo<PlatformColumn<AuditRow>[]>(() => [
+    { ...filterColumnProps('at'), size: 150, cell: row => <time dateTime={row.at} className="tabular">{formatListTime(row.at, { timeZone })}</time> },
     { ...filterColumnProps('actor'), size: 112, isCellEmpty: row => !row.actorLabel?.trim(),
       filterChoices: rows => displayChoices(rows, row => ({ value: row.actor, label: row.actorLabel, context: SOURCE_LABEL[row.source][lang] })),
       cell: row => row.actorLabel?.trim() || m('auditTrailUnknownActor') },
     { ...filterColumnProps('action'), size: 120, cell: row => auditActionLabel(row)[lang] },
     { ...filterColumnProps('source'), size: 120, cellKind: 'badge', cell: row => <StatusBadge tone={row.source === 'system' ? 'neutral' : 'info'}>{SOURCE_LABEL[row.source][lang]}</StatusBadge> },
-    { ...filterColumnProps('targetType'), value: row => row.target.type, size: 148,
+    { ...filterColumnProps('targetType'), value: row => row.target.type, size: 145,
       filterChoices: () => ({ options: Object.entries(TYPE_LABEL).map(([value, label]) => ({ value, label: label[lang] })), fallbackLabel: m('auditTrailUnknownType') }),
       cell: row => auditTypeLabel(row.target.type)[lang] },
-    { ...filterColumnProps('targetId'), sortable: false, value: row => row.target.id, size: 124,
+    { ...filterColumnProps('targetId'), sortable: false, value: row => row.target.id, size: 120,
       filterChoices: rows => displayChoices(rows.filter(row => row.target.type === targetType), row => ({
         value: row.target.id, label: row.target.label, context: row.target.scopeId,
       })),
-      cell: row => row.target.label?.trim() || <span className="text-text-muted">{auditTypeLabel(row.target.type)[lang]}</span> },
+      cell: row => row.target.label?.trim() || <span className="t-mono text-text-muted" title={row.target.id}>{row.targetDisplayId}</span> },
     { id: 'changes', header: m('auditTrailChangedFields'), sortable: false, size: 126,
       cell: row => row.changes ? m('auditTrailChangeCount', { count: String(Object.keys(row.changes).length) }) : '—' },
-    { id: 'original', header: m('auditTrailOriginal'), sortable: false, size: 125, cell: row => <AuditOriginal event={row} /> },
+    { id: 'original', header: m('auditTrailOriginal'), sortable: false, size: 120, cell: row => <AuditOriginal event={row} /> },
     { id: 'reason', header: m('auditTrailReason'), sortable: false, size: 200, cellKind: 'longText',
       isCellEmpty: row => !row.reason, cell: () => '—' },
   ], [m, lang, timeZone, filterColumnProps, targetType]);
   return <PlatformPage description={m('auditTrailMasterChangeLogAcrossAllSitesRow')}>
     <ManagementLayout
       table={invalid ? <TableUrlWarning sentences={sentences} recoverKeys={recoverKeys} cause={cause} /> :
-    <PlatformDataTable<AuditEvent>
+    <PlatformDataTable<AuditRow>
         // #1167 B-1: the page head already shows this title; keep it for the outline only, the table's name is ariaLabel.
         title={m('auditTrailAuditTrail')}
         hideTitle
@@ -104,9 +127,13 @@ export default function AuditTrail() {
         loadPage={async (pageQuery, signal) => {
           // The port answers AuditTrailPage { items, total }; the table wants PageResult { rows, total }.
           const response = await adapter.auditTrail({ ...toAuditQuery(pageQuery.filters ?? NO_FILTERS, { page: pageQuery.page + 1, pageSize: 25, sorting: pageQuery.sorting }), includeLabels: true }, signal);
+          const displayIds = response.data === null ? null : unnamedTargetLabels(response.data.items);
           return {
             outcome: response.outcome,
-            data: response.data === null ? null : { rows: [...response.data.items], total: response.data.total },
+            data: response.data === null ? null : {
+              rows: response.data.items.map(item => ({ ...item, targetDisplayId: displayIds!.get(item.target.id) ?? shortId(item.target.id) })),
+              total: response.data.total,
+            },
             assessments: response.assessments,
             trust: response.trust,
             correlationId: response.correlationId,
@@ -116,7 +143,7 @@ export default function AuditTrail() {
         emptyAction={clearButton}
         rowAction={(row, { compact }) => {
           const link = auditDestination(resolveLink, row.target);
-          const name = m('auditTrailDetail', { id: row.target.label?.trim() || auditTypeLabel(row.target.type)[lang] });
+          const name = m('auditTrailDetail', { id: row.target.label?.trim() || row.targetDisplayId });
           if (link.ok) return <RowAction compact={compact} icon={ArrowRight} label={name} text={m('auditTrailDetail2')} link={<PlatformLink href={link.href} />} />;
           const none = m('auditTrailNoDetailPage');
           return <span className={compact ? 'flex size-8 items-center justify-center text-text-muted' : 'text-xs text-text-muted'} title={m('auditTrailNoDetailScreenForThisTarget')}>

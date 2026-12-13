@@ -13,6 +13,7 @@ import {
   type TaskCommentDto,
   type TaskDetailDto,
   type TaskDto,
+  type TaskPriority,
   LIST_DEFAULT_LIMIT,
   registeredEntityLinkPairSchema,
   splitTaskListTokens,
@@ -24,7 +25,7 @@ import { lockRecoveryCommand } from '../../db/recovery-command-lock.js';
 import { decodeListCursor, encodeListCursor } from '../../lib/list-cursor.js';
 import type { RecoveryRecorder } from '../dashboard/recorder.js';
 import { actorTaskListScope } from './list-scope.js';
-import { resolveTaskResponsibility } from './responsibility.js';
+import { checkTaskConversionManage, resolveTaskResponsibility } from './responsibility.js';
 
 import type { Db } from '../../db/client.js';
 import type { Tx } from '../../db/tx.js';
@@ -616,11 +617,10 @@ export function createTasksService(deps: TasksServiceDeps) {
           if (!taskRequest) throw new HttpError('not_found.record', 'task request not found');
 
           const canManage = (
-            await checkFindingManage(
+            await checkTaskConversionManage(
               deps.checkService,
               args.actor,
               taskRequest.primary_managed_system_id,
-              { requireElevatedRole: true },
               { tx },
             )
           ).allow;
@@ -1116,7 +1116,7 @@ export function createTasksService(deps: TasksServiceDeps) {
 
   async function listTasks(args: {
     actor: TasksActor;
-    query: ListTasksQuery;
+    query: Omit<ListTasksQuery, 'priority'> & { priorities?: TaskPriority[] };
   }): Promise<ListTasksResponse> {
     if (!hasElevatedFindingRole(args.actor)) {
       throw findingRoleRequired('open the Task list');
@@ -1147,9 +1147,7 @@ export function createTasksService(deps: TasksServiceDeps) {
       ...(args.query.status !== undefined ? { status: args.query.status } : {}),
       ...(assigneeActorIds.length > 0 ? { assigneeActorIds } : {}),
       ...(assigneeTokens.includes('unassigned') ? { assigneeUnassigned: true } : {}),
-      ...(args.query.priority === undefined
-        ? {}
-        : { priorities: splitTaskListTokens(args.query.priority) }),
+      ...(args.query.priorities === undefined ? {} : { priorities: args.query.priorities }),
       ...(args.query.assignee_team_id === undefined
         ? {}
         : { assigneeTeamId: args.query.assignee_team_id }),

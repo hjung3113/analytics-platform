@@ -51,7 +51,7 @@ vi.mock('@ap/components', async importOriginal => {
       const real = useContext(RealChart) === p.chartId;
       chartRenders(p.chartId);
       return <section aria-label={p.chartId}>
-      {p.title}{p.toolbarStart != null && <div data-chart-toolbar-start>{p.toolbarStart}</div>}{p.extraActions}
+      {p.title}{!real && p.toolbarStart != null && <div data-chart-toolbar-start>{p.toolbarStart}</div>}{!real && p.extraActions}
       <pre data-testid={p.chartId}>{JSON.stringify({ series: p.series, activeCategory: p.horizontal?.activeCategory, revealActive: p.horizontal?.revealActive, rowPitch: p.horizontal?.rowPitch, totalUnit: p.horizontal?.totalUnit, startAlign: p.horizontal?.startAlign, minMax: p.horizontal?.minMax, legend: p.legend, activation: p.pointActivation?.on, tooltipMode: p.tooltipMode, hideEmptyCategories: p.horizontal?.hideEmptyCategories,
         highlightedValues: p.highlightedValues,
         actions: (typeof p.pointActions === 'function' && p.series[0]?.points[0] ? p.pointActions({ x: p.series[0].points[0][0], value: p.series[0].points[0][1], seriesId: p.series[0].id }) : []).map(action => action.label), emphasisFocus: p.emphasisFocus,
@@ -99,13 +99,14 @@ const runFixture: HwTimeRuns = {
 };
 runFixture.daily = runFixture.points.map(point => ({ ...point, at: '2026-09-19T00:00:00' }));
 export const answer = (request: MenuQuery): ApiResponse<unknown> => {
-  if (request.endpoint === 'hwTime.motionDays') return { ...emptyMotionDaysFixture, assessments: [], trust: null, correlationId: 'overview-fixture' };
+  const assessments = [{ kind: 'collection', state: 'clear' }, { kind: 'processing_delay', state: 'clear' }, { kind: 'coverage', state: 'clear' }] as const;
+  if (request.endpoint === 'hwTime.motionDays') return { ...emptyMotionDaysFixture, assessments: [...assessments], trust: null, correlationId: 'overview-fixture' };
   const params = request.params as { moduleType: string };
   const data = request.endpoint === 'hwTime.hierarchy' ? fixtureHierarchy
     : request.endpoint === 'hwTime.matrix' ? fixtureMatrix(params.moduleType)
     : request.endpoint === 'hwTime.motionStats' ? stats : request.endpoint === 'hwTime.runs' ? runFixture
     : request.endpoint === 'hwTime.levelRows' ? { level: 0, series: [], rows: [], totals: { values: {}, total: null }, limits: { maxRows: 120 } } : { rows: [], total: 0 };
-  return { outcome: 'ok', data, assessments: [{ kind: 'collection', state: 'clear' }, { kind: 'processing_delay', state: 'clear' }, { kind: 'coverage', state: 'clear' }], trust: null, correlationId: 'overview-fixture' };
+  return { outcome: 'ok', data, assessments: [...assessments], trust: null, correlationId: 'overview-fixture' };
 };
 
 const overviewRegistry = (menus: typeof manifests) => createRegistry({

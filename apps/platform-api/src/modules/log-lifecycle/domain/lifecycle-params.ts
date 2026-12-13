@@ -13,9 +13,8 @@ const fail = (message: string): Fail => ({ ok: false, message });
 const SCALAR_OPS = ['in', 'notIn'] as const;
 /**
  * Filter fields of `logLifecycle.models` (ADR-0105): the model fields of `logKnowledge.models` (`active`, `id`,
- * `vendorId`, `processes`) plus `stage` of the model's OPEN project. `isEmpty` = the model has no open project
- * (`isNotEmpty` = it has one); `in` / `notIn` take the open stages (a completed or cancelled project is not the
- * model's current project, so those stages are not filter values).
+ * `vendorId`, `processes`) plus the stage of the selected project. The default selects only the open project.
+ * With `includeClosedProjects`, selection falls back to the newest closed project. All stage filters use that selection.
  */
 export const MODEL_FILTER_SPECS = {
   active: { ops: SCALAR_OPS, multiple: false, cell: 'scalar', values: 'boolean' },

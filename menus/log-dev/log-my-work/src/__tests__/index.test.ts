@@ -6,7 +6,7 @@ import { manifests } from '../index';
 
 it('names the personal queue apart from the validation request queue in English (#3553)', () => {
   const queue = manifests.find(menu => menu.id === 'log-my-queue');
-  expect(queue?.label).toEqual({ ko: '내 로그 검증 대기', en: 'My log validation queue' });
+  expect(queue?.label).toEqual({ ko: '검수 대기', en: 'Review queue' });
 });
 
 const GROUP: GroupDef = { id: groupId('logMyWork'), label: { ko: '내 작업', en: 'My work' }, icon: manifests[0]!.icon, space: spaceId('log-dev') };
@@ -23,7 +23,7 @@ it('keeps the planned recent-models menu out of the navigation but routable by d
 });
 
 it('keeps the former queue names searchable (UX3-1)', () => {
-  expect(manifests.find(menu => menu.id === 'log-my-queue')?.keywords).toEqual({ ko: ['내 검증 대기'], en: ['My VF review queue'] });
+  expect(manifests.find(menu => menu.id === 'log-my-queue')?.keywords).toEqual({ ko: ['내 검증 대기', '내 로그 검증 대기', '내가 검수할 것'], en: ['My VF review queue', 'My log validation queue', 'My review work'] });
 });
 
 // #3722: the denied notice names the permission as the permission screen shows it, so the two cannot drift.

@@ -1,12 +1,13 @@
 import { isRecord, isWellFormedText, ROUND_LOG_ENTRY_PREVIEW_INVALID, ROUND_LOG_PREVIEW_REFUSALS, parseRoundLogFileRef, validRoundLogPreviewParams, type ColumnFilter, type FieldError, type PageSort } from '@ap/contracts';
 import { inspectStagedRoundLogs, defineMockAction, defineMockAsyncEndpoint, defineMockEndpoint, mockFilePreview, mockPreviewParamsError, previewClaimedLogEntry, MockRequestError, MockActionInvalid, personRef, type AnyMockAction, type AnyMockEndpoint, type RoleId } from '@ap/mock-server';
 import { actions, endpoints, issueAttachmentPreviewEndpoint, roundLogEntryPreviewEndpoint, roundLogInspectEndpoint, roundWorkspaceEndpoint, ROUND_MANAGE, isUuid, isDiagnosticProducer, isDiagnosticItemKey, type Project, type RoundDetail } from '../endpoints';
-import { ATTEMPT_ID, LIFECYCLE_PEOPLE, OPINION_ATTEMPT_ID, events, excerptReaders, excerpts, findMaterialProject, models, projects, requests, roundOwner, rounds, rules, visibleMockLogRound, type StoredRound, resetLifecycle as resetFixtures } from './fixtures';
+import { ATTEMPT_ID, LIFECYCLE_PEOPLE, OPINION_ATTEMPT_ID, events, excerptReaders, excerpts, findMaterialProject, projects, requests, roundOwner, rounds, rules, visibleMockLogRound, type StoredRound, resetLifecycle as resetFixtures } from './fixtures';
 import { isProjectMaterialAction, readProjectMaterials, resetProjectMaterials, validateProjectMaterialAction, writeProjectMaterials } from './project-materials';
 import { ISSUE_ACTIONS, ISSUE_READS, findIssuePreviewFile, handleIssueAction, issueStateVersion, mayChangeState, readIssues, resetIssues, validateIssueAction, validateIssueRead } from './issues';
 import { opinionScale, opinionRules, unlinkedOpinions, opinionHistory } from './opinions';
 import { readDiagnostics } from './diagnostics';
 import { catalogSoftwareLabel, findCatalogSoftware, roundSoftwareLabel } from './software';
+import { isOpenMockProject, readCatalogModels, readModels } from './model-catalog';
 import { readHierarchy, validateHierarchy } from './hierarchy';
 import { handleVfCommand, handleVfIssueCommand, isVfCommand, isVfIssueCommand, readVfReview, resetVfReview, validateVfIssueCommand, validateVfRead, vfIssueVersion } from './vf-review/model';
 import {
@@ -18,6 +19,8 @@ import { mockRoundState, nextMockRoundSeq, readMockRoundWorkspace } from './roun
 import { previewWorkspaceFixture, seedWorkspaceFixtures, workspaceFixtureRules } from './workspace-fixtures';
 export { PROJECT_ID, ROUND_ID, REQUEST_ID, ATTEMPT_ID, fixtureId, logModelsPeople, stageLifecycleFixture } from './fixtures';
 export { stageValidationIssue } from './issues';
+export { setLifecycleMockModelCatalog } from './model-catalog';
+export { mockVfWaitingRows } from './vf-review/model';
 export function resetLifecycle() { resetFixtures(); resetIssues(); resetVfReview(); resetProjectMaterials(); resetReceivedLogs(); seedWorkspaceFixtures(); }
 seedWorkspaceFixtures();
 
@@ -28,13 +31,20 @@ const roundOf = (id: unknown) => rounds.find(r => r.id === id);
 const requestOf = (id: unknown) => requests.find(r => r.id === id);
 const engineProfiles = ['VF (synthetic)', 'Validator (synthetic)'];
 const defaultEngineProfile = 'VF (synthetic)';
-const projectStages = ['registered', 'kickoff', 'alpha', 'beta', 'completed', 'cancelled'];
+export const mockProjectTransitions: Readonly<Record<string, { next: readonly string[]; gate: string | null }>> = {
+  registered: { next: ['kickoff', 'cancelled'], gate: 'kickoff' },
+  kickoff: { next: ['alpha', 'cancelled'], gate: 'alpha' },
+  alpha: { next: ['beta', 'cancelled'], gate: 'beta' },
+  beta: { next: ['cancelled'], gate: 'completed' },
+  completed: { next: [], gate: null },
+  cancelled: { next: [], gate: null },
+};
 function refreshProject(p: Project, actor = 'synthetic', event?: Pick<typeof events[number], 'kind' | 'before' | 'reason'>) {
   p.version = String(Number(p.version) + 1);
-  p.nextStages = p.stage === 'registered' ? ['kickoff', 'cancelled'] : p.stage === 'kickoff' ? ['alpha', 'cancelled'] : p.stage === 'alpha' ? ['beta', 'cancelled'] : p.stage === 'beta' ? ['cancelled'] : [];
-  p.gateTarget = p.stage === 'registered' ? 'kickoff' : p.stage === 'kickoff' ? 'alpha' : p.stage === 'alpha' ? 'beta' : p.stage === 'beta' ? 'completed' : null;
+  const transition = Object.hasOwn(mockProjectTransitions, p.stage) ? mockProjectTransitions[p.stage] : undefined;
+  p.nextStages = [...(transition?.next ?? [])];
+  p.gateTarget = transition?.gate ?? null;
   p.reopenTo = p.stage === 'cancelled' ? p.reopenTo : p.stage === 'completed' ? 'beta' : null;
-  const m = models.find(m => m.id === p.modelId); if (m) { m.project = p.nextStages.length ? { projectId: p.id, stage: p.stage, latestRound: p.openRound ? { ...p.openRound, status: 'open' } : null } : null; m.updatedAt = new Date().toISOString(); }
   events.push({ id: crypto.randomUUID(), projectId: p.id, kind: 'stage_changed', actor: personRef(LIFECYCLE_PEOPLE, actor), at: new Date().toISOString(), before: null, after: { stage: p.stage }, reason: null, ...event });
 }
 const publicRound = ({ ownerModelId: _modelId, ownerSoftwareId: _softwareId, hasReceivedLogs: _hasReceivedLogs, receivedEntries: _receivedEntries, ...round }: StoredRound): RoundDetail => round;
@@ -84,10 +94,19 @@ function read(name: string, p: Params, actor: RoleId): unknown {
     return { engineProfiles, defaultEngineProfile, runWindow: { timezone: 'Asia/Seoul', weekday: { fromHour: 22, toHour: 6 }, weekendAllDay: true }, immediateLimit: 5, serverAt: '2026-11-07T00:30:00Z', withinWindow: true, unclaimedProfiles };
   }
   if (name === 'models') {
-    let rows = models.map(m => p.includeClosedProjects || !m.project || !['completed','cancelled'].includes(m.project.stage) ? m : { ...m, project: null }).filter(m => !p.q || `${m.code} ${m.name}`.toLowerCase().includes(String(p.q).toLowerCase()));
+    let rows = readModels(actor, { includeClosedProjects: p.includeClosedProjects === true }).filter(m => !p.q || `${m.code} ${m.name}`.toLowerCase().includes(String(p.q).toLowerCase()));
     for (const f of (p.filters ?? []) as ColumnFilter[]) {
       if (f.id === 'active' && (f.op === 'in' || f.op === 'notIn')) rows = rows.filter(m => f.op === 'in' ? f.value.includes(String(m.active !== false)) : !f.value.includes(String(m.active !== false)));
-      if (f.id === 'stage') rows = rows.filter(m => f.op === 'isEmpty' ? m.project === null : f.op === 'in' && f.value.includes(m.project?.stage ?? ''));
+      if (f.id === 'stage') rows = rows.filter(({ project }) => {
+        const stage = project?.stage ?? null;
+        switch (f.op) {
+          case 'isEmpty': return stage === null;
+          case 'isNotEmpty': return stage !== null;
+          case 'in': return stage !== null && f.value.includes(stage);
+          case 'notIn': return stage !== null && !f.value.includes(stage);
+          default: return false;
+        }
+      });
       if (f.id === 'validation' && f.op === 'in') rows = rows.filter(m => f.value.includes(m.validation));
       if (f.id === 'vendorId' && f.op === 'in') rows = rows.filter(m => f.value.includes(m.vendorId));
       if (f.id === 'id' && f.op === 'in') rows = rows.filter(m => f.value.includes(m.id));
@@ -249,17 +268,22 @@ export const logModelsActionsMock: readonly AnyMockAction[] = Object.entries(act
   validate: input => {
     if (name === 'projectCreate' && input.kickoff !== undefined) {
       if (!isRecord(input.kickoff)) return [field('kickoff', 'malformed')];
-      if (Object.keys(input.kickoff).some(key => key !== 'reason')) return [field('kickoff', 'unexpected_field')];
+      const errors: FieldError[] = [];
       const { reason } = input.kickoff;
-      if (typeof reason !== 'string') return [field('kickoff.reason', 'required')];
-      if (!isWellFormedText(reason)) return [field('kickoff.reason', 'malformed')];
-      if ([...reason].length > 2000) return [field('kickoff.reason', 'too_long')];
-      if (!reason.trim()) return [field('kickoff.reason', 'required')];
+      if (typeof reason !== 'string') errors.push(field('kickoff.reason', 'required'));
+      else if (!isWellFormedText(reason)) errors.push(field('kickoff.reason', 'malformed'));
+      else if ([...reason].length > 2000) errors.push(field('kickoff.reason', 'too_long'));
+      else if (!reason.trim()) errors.push(field('kickoff.reason', 'required'));
+      if (Object.keys(input.kickoff).some(key => key !== 'reason')) errors.push(field('kickoff', 'unexpected_field'));
+      if (errors.length) return errors;
     }
     if (name === 'roundOpen') {
       const errors = input.logUploads !== undefined || input.sampleSet === undefined ? roundLogOpenErrors(input) : [];
-      if (input.expectedStage !== undefined && (typeof input.expectedStage !== 'string' || !projectStages.includes(input.expectedStage))) {
-        return [field('expectedStage', 'malformed'), ...errors];
+      if (input.expectedStage !== undefined && (typeof input.expectedStage !== 'string' || !Object.hasOwn(mockProjectTransitions, input.expectedStage))) {
+        errors.unshift(field('expectedStage', 'malformed'));
+      }
+      if (input.expectedRoundSeq !== undefined && (typeof input.expectedRoundSeq !== 'number' || !Number.isSafeInteger(input.expectedRoundSeq) || input.expectedRoundSeq < 1)) {
+        errors.push(field('expectedRoundSeq', 'malformed'));
       }
       return errors;
     }
@@ -284,7 +308,10 @@ export const logModelsActionsMock: readonly AnyMockAction[] = Object.entries(act
     if (isVfIssueCommand(name)) return handleVfIssueCommand(name, input, actor);
     if (ISSUE_ACTIONS.has(name)) return handleIssueAction(name, input, actor, rounds, [...rules, ...opinionRules], uploads);
     if (name === 'projectCreate') {
-      const model = models.find(m => m.id === input.modelId); if (!model || (model.project && !['completed','cancelled'].includes(model.project.stage))) throw new MockActionInvalid([field('modelId', model ? 'open_project_exists' : 'not_found')]);
+      const model = readCatalogModels().find(m => m.id === input.modelId);
+      if (!model) throw new MockActionInvalid([field('modelId', 'not_found')]);
+      if (model.active === false) throw new MockActionInvalid([field('modelId', 'inactive')]);
+      if (projects.some(project => project.modelId === model.id && isOpenMockProject(project))) throw new MockActionInvalid([field('modelId', 'open_project_exists')]);
       const p: Project = {
         id: crypto.randomUUID(), modelId: model.id, model: { code: model.code, name: model.name, vendorName: model.vendorName },
         softwareId: validatedProjectSoftwareId(model.id, input.softwareId), kind: 'new', stage: 'registered',
@@ -304,12 +331,14 @@ export const logModelsActionsMock: readonly AnyMockAction[] = Object.entries(act
       const p = findMaterialProject(String(input.projectId).toLowerCase(), actor);
       if (!p) throw new MockActionInvalid([field('projectId', 'not_found')]);
       if (input.expectedStage !== undefined && p.stage !== input.expectedStage) throw new MockActionInvalid([field('expectedStage', 'project_stage_changed')]);
-      if (p.stage === 'cancelled' || p.stage === 'completed') throw new MockActionInvalid([field('projectId', 'project_not_open')]);
+      if (!isOpenMockProject(p)) throw new MockActionInvalid([field('projectId', 'project_not_open')]);
+      const seq = nextMockRoundSeq(p.id);
+      if (input.expectedRoundSeq !== undefined && seq !== input.expectedRoundSeq) throw new MockActionInvalid([field('expectedRoundSeq', 'round_seq_changed')]);
       const attachmentIds = ((input.logUploads as { attachmentIds: string[] } | undefined)?.attachmentIds ?? []).map(id => id.toLowerCase());
       const received = attachmentIds.length ? mockRoundLogContents(actor, attachmentIds) : undefined;
       const sampleSet = received?.sampleSet ?? input.sampleSet as RoundDetail['sampleSet'];
       if (p.openRound) throw new MockActionInvalid([field('projectId', 'open_round_exists')]);
-      const r: StoredRound = { ...structuredClone(rounds[0]!), ...roundOwner(p), id: crypto.randomUUID(), projectId: p.id, seq: nextMockRoundSeq(p.id), stage: p.stage, status: 'open', gateDecisions: [], sampleSet, hasReceivedLogs: attachmentIds.length > 0, receivedEntries: received?.files ?? [], note: String(input.note ?? ''), createdAt: new Date().toISOString() };
+      const r: StoredRound = { ...structuredClone(rounds[0]!), ...roundOwner(p), id: crypto.randomUUID(), projectId: p.id, seq, stage: p.stage, status: 'open', gateDecisions: [], sampleSet, hasReceivedLogs: attachmentIds.length > 0, receivedEntries: received?.files ?? [], note: String(input.note ?? ''), createdAt: new Date().toISOString() };
       if (received) {
         uploads.claimUploads?.(attachmentIds);
         storeMockRoundLogs(r.id, received.names);
@@ -330,7 +359,8 @@ export const logModelsActionsMock: readonly AnyMockAction[] = Object.entries(act
         throw new MockActionInvalid([field('engineProfileRef', 'unknown_engine_profile')]);
       }
       const q = { ...structuredClone(requests[0]!), id: crypto.randomUUID(), engineProfileRef, roundId: r.id, roundSeq: r.seq, projectId: p.id, modelId: r.ownerModelId, modelCode: p.model?.code ?? '', priority: Number(input.priority), immediate: input.immediate === true, state: 'queued', cancelledFrom: undefined, cancelReason: null, leaseExpiresAt: null, attempts: [], attemptCount: 0, latestVerdict: null, lastHeartbeatAt: null, requestedBy: personRef(LIFECYCLE_PEOPLE, actor), version: '1', createdAt: new Date().toISOString(), endedAt: null };
-      requests.unshift(q); const model = models.find(m => m.id === p.modelId); if (model) { model.pendingRequests++; model.validation = 'queued'; } return { data: { requestId: q.id, version: q.version }, version: q.version };
+      requests.unshift(q);
+      return { data: { requestId: q.id, version: q.version }, version: q.version };
     }
     if (name === 'requestCancel') {
       const q = requestOf(input.id);
@@ -343,8 +373,6 @@ export const logModelsActionsMock: readonly AnyMockAction[] = Object.entries(act
       q.endedAt = new Date().toISOString();
       q.leaseExpiresAt = null;
       q.version = String(Number(q.version) + 1);
-      const model = models.find(m => m.id === q.modelId);
-      if (model) model.pendingRequests = Math.max(0, model.pendingRequests - 1);
       return { data: { requestId: q.id, version: q.version }, version: q.version };
     }
     if (name === 'requestRestore') {
@@ -356,8 +384,6 @@ export const logModelsActionsMock: readonly AnyMockAction[] = Object.entries(act
       q.cancelReason = null;
       q.endedAt = null;
       q.version = String(Number(q.version) + 1);
-      const model = models.find(m => m.id === q.modelId);
-      if (model) { model.pendingRequests++; model.validation = 'queued'; }
       return { data: { requestId: q.id, version: q.version }, version: q.version };
     }
     if (name === 'roundClose') { const r = roundOf(input.id); if (!r) throw new MockActionInvalid([field('id', 'not_found')]); r.status = 'closed'; r.version = String(Number(r.version) + 1); const p = findProject(r.projectId); if (p) p.openRound = null; return { data: { roundId: r.id }, version: r.version }; }
@@ -366,7 +392,7 @@ export const logModelsActionsMock: readonly AnyMockAction[] = Object.entries(act
       const d = String(input.decision) as 'approved' | 'rejected' | 'exception'; const available = availability(r, actor); if (!available.decisions[d]?.allowed) throw new MockActionInvalid([field('decision', available.decisions[d]?.reasons[0] ?? 'malformed')]);
       if (d === 'exception' && (!input.exception || !String((input.exception as { scope?: string }).scope ?? '').trim())) throw new MockActionInvalid([field('exception.scope', 'required')]);
       const entry = { id: crypto.randomUUID(), decision: d, targetStage: String(input.targetStage), reason: String(input.reason), selfApproved: true, decidedBy: personRef(LIFECYCLE_PEOPLE, actor), at: new Date().toISOString(), exception: (input.exception ?? null) as RoundDetail['gateDecisions'][number]['exception'], basis: available.basis, basisSummary: { attemptCount: 1, decisiveVerdict: 'incomplete', evidenceLinkCount: 0 } };
-      r.gateDecisions.push(entry); p.gate.latest = entry; if (d !== 'rejected') p.stage = String(input.targetStage); refreshProject(p, actor); const model = models.find(m => m.id === p.modelId); if (model) model.gateDecision = d; return { data: { gateDecisionId: entry.id, stage: p.stage }, version: p.version };
+      r.gateDecisions.push(entry); p.gate.latest = entry; if (d !== 'rejected') p.stage = String(input.targetStage); refreshProject(p, actor); return { data: { gateDecisionId: entry.id, stage: p.stage }, version: p.version };
     }
     const p = findProject(input.id); if (!p) throw new MockActionInvalid([field('id', 'not_found')]);
     if (name === 'projectUpdate') {

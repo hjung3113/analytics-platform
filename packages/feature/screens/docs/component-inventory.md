@@ -284,6 +284,16 @@ only in the permission-blocked states that already offered the detour.
 The host retains PageShell ownership. Inbox unregisters Home's slot, resolved selections
 stay readable, and late personal PATCH completion cannot close a newer selection.
 
+### ResponsibilityEditor Actor candidates
+
+The Task assignee and Task Request reviewer editors read Actor candidates for
+the record's Primary Managed System through the same lookup as Task conversion.
+An explicit Actor assignment requires a successful lookup. An ineligible saved
+Actor remains visible as the current value and is excluded from the options.
+A failed lookup offers retry. If a save rejects an Actor as ineligible, the
+editor clears the selection, explains the required permission, and refreshes
+the candidate list.
+
 ### ResponsibilityEditor stale-write recovery
 
 Task detail supplies `onStaleWrite` to refetch its exact Task query. A rejected

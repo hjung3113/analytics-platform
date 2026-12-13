@@ -5,8 +5,9 @@ import { PlatformLink, useI18n, useMenuFetch, usePlatform } from '@ap/kernel';
 import { ManagementLayout, PlatformDataTable, PlatformPage, RowAction, TableUrlWarning, encodeTableSort, useTableUrlState, type PlatformColumn } from '@ap/components';
 import { Button, SearchInput, StatusBadge } from '@ap/ui';
 import { CATALOG_MANAGE_PERMISSION, MODEL_SORT_IDS, exploreModelsEndpoint, type CatalogPageParams, type ExploreModelRow } from '../../endpoints';
-import { chosenIds, defaultFilterParams, isRowMuted } from '../catalogModel';
+import { modelSearchResult, chosenIds, defaultFilterParams, isRowMuted } from '../catalogModel';
 import { catalogOptionFields, filterSpecsFor } from '../CatalogTable';
+import { MissingModelRegistration } from '../MissingModelRegistration';
 import { useCatalogOptions } from '../useCatalogOptions';
 import { DEFAULT_SORT, instantText, splitProcesses, statusText } from './modelPresentation';
 import { commonMessages, commonMessages as k, modelsMessages as m } from '../../messages';
@@ -78,11 +79,12 @@ export default function ModelExplore() {
 
   if (invalid) return <PlatformPage description={tx(m.browserDescription)}><TableUrlWarning search={search} sentences={sentences} recoverKeys={recoverKeys} cause={cause} /></PlatformPage>;
   const loadPage = async (query: TableQuery, signal: AbortSignal): Promise<ApiResponse<GroupedPageResult<ExploreModelRow>>> =>
-    pages.fetch({ q: q === '' ? null : q, ...query, sorting: query.sorting.length > 0 ? query.sorting : [DEFAULT_SORT] }, signal);
+    modelSearchResult(await pages.fetch({ q: q === '' ? null : q, ...query, sorting: query.sorting.length > 0 ? query.sorting : [DEFAULT_SORT] }, signal), q.trim() !== '');
   return <PlatformPage description={tx(m.browserDescription)}
     primaryAction={can(CATALOG_MANAGE_PERMISSION) && <Button asChild size="sm"><PlatformLink href={linkTo('log-knowledge-catalog', { page: { tab: 'model', filter: defaultFilterParams() } })}><Plus className="size-3.5" aria-hidden />{tx(m.registerModel)}</PlatformLink></Button>}>
     <ManagementLayout table={<PlatformDataTable<ExploreModelRow>
       title={tx(m.list)} ariaLabel={tx(m.list)} columns={columns} getRowId={r => r.id} filterKey={q} preferenceKey="log-knowledge-models:v1" pageSize={25}
+      additionalEmptyAction={q.trim() ? <MissingModelRegistration /> : undefined}
       urlState={urlState} loadPage={loadPage} search={search} filterFields={fields} isRowMuted={isRowMuted}
       rowAction={(r, { compact }) => <RowAction compact={compact} icon={ExternalLink} label={tx(m.openProfile(r.code))} text={tx(m.open)} onClick={() => navigate(linkTo('log-knowledge-model', { params: { modelId: r.id }, returnTo: true }))} />}
     />} />

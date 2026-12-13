@@ -1,5 +1,5 @@
-import { incompleteMetricPair, isAppRelativePath, isWellFormedText, parseQuery, RETURN_TO_KEY, type ParsedQuery, type SpaceId } from '@ap/contracts';
-import { hasDotSegment } from '../context/location';
+import { incompleteMetricPair, parseQuery, RETURN_TO_KEY, type ParsedQuery, type SpaceId } from '@ap/contracts';
+import { storedAppAddress } from '../context/location';
 import { stripDetailExpansion } from '../links/detail-expansion';
 import { isImplementedMenu, withPagePreset, type Registry } from '../registry/registry';
 import { sameParams } from './preferences';
@@ -23,20 +23,12 @@ export function resolveStoredResume(
   { registry, canOpen, resolveEntryLink }: StoredResumeDeps,
   target: StoredResumeTarget,
 ): { menuId: string; href: string } | null {
-  // Raw-character checks cover the whole href; the path rules cover the path only, so an encoded `#`, `//` or `\` in a query value still resumes (#3286).
-  if (typeof stored !== 'string' || /[#\\\u0000-\u001F\u007F]/.test(stored)) return null;
-  // A lone surrogate, literal or percent-encoded, anywhere in the href: the query parser would turn a page value into U+FFFD and the path encoder would throw.
-  if (!isWellFormedText(stored)) return null;
-  try { decodeURIComponent(stored); } catch { return null; }
+  if (typeof stored !== 'string') return null;
   const isRecent = 'menuId' in target;
-  const clean = isRecent ? stripDetailExpansion(stored) : stored;
-  const q = clean.indexOf('?');
-  const path = q === -1 ? clean : clean.slice(0, q);
-  if (!isAppRelativePath(path)) return null;
-  const search = q === -1 ? '' : clean.slice(q);
-  // A stored `..` (including `%2e%2e`) matches a param route, then the browser normalizes it to a different path.
-  if (hasDotSegment(path)) return null;
-  const matched = registry.matchRoute(path);
+  const address = storedAppAddress(stored);
+  if (!address) return null;
+  const search = isRecent ? stripDetailExpansion(address.search) : address.search;
+  const matched = registry.matchRoute(address.pathname);
   if (!matched) return null;
   if (isRecent ? matched.menu.id !== target.menuId : registry.spaceOf(matched.menu)?.id !== target.spaceId) return null;
   if (!canOpen(matched.menu.id)) return null;

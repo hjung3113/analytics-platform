@@ -5,7 +5,7 @@ import { ModelsScreen } from '../ModelsScreen';
 import { ProjectScreen } from '../ProjectScreen';
 import { RequestRegister } from '../RequestsScreen';
 import { RoundFrame } from '../RoundScreen';
-import { WorkspaceStages } from '../WorkspaceStages';
+import { WorkspaceAction } from '../WorkspaceStages';
 import { workspaceNext, workspaceStages } from '../workspace-stages';
 import type { Model, Presentation, RoundDetail, RoundWorkspace, ScreenProps } from '../contracts';
 
@@ -50,7 +50,7 @@ describe('W-4030 first-use fixes in log-lifecycle', () => {
     const list = screen.getByRole('list', { name: '작업 진행' });
     fireEvent.click(within(list).getByRole('button', { name: '자동 검증' }));
     expect(screen.getByText('받은 로그를 올리면 차수가 열립니다.')).toBeVisible();
-    fireEvent.click(within(list).getByRole('button', { name: '결과 보내기' }));
+    fireEvent.click(within(list).getByRole('button', { name: '결과 정리' }));
     expect(screen.getByText('받은 로그를 올리면 차수가 열립니다.')).toBeVisible();
 
     cleanup();
@@ -71,7 +71,7 @@ describe('W-4030 first-use fixes in log-lifecycle', () => {
         projectId={id}
         api={makeApi({
           roundWorkspace: workspaceWithRound,
-          roundDetail: { ...openRound, projectId: id, sampleSet: { files: [] }, gateDecisions: [] },
+          roundDetail: { ...openRound, projectId: id, sampleSet: { files: [] }, gateDecisions: [], gateAvailability: { basis: null } },
         })}
         ui={ui}
         actorId={id}
@@ -87,10 +87,10 @@ describe('W-4030 first-use fixes in log-lifecycle', () => {
         }}
       />
     </MenuQueryHost>);
-    fireEvent.click(within(screen.getByRole('list', { name: '작업 진행' })).getByRole('button', { name: '결과 보내기' }));
+    fireEvent.click(within(screen.getByRole('list', { name: '작업 진행' })).getByRole('button', { name: '결과 정리' }));
     expect(screen.getByText(/검수까지 마치면/)).toBeVisible();
     expect(screen.getByTestId('send-reason').textContent).toBe('');
-    const submit = screen.getByRole('button', { name: '보냄 기록' });
+    const submit = screen.getByRole('button', { name: '1차 보냄 기록' });
     expect(submit).toBeEnabled();
     fireEvent.click(submit);
     expect(onSend).toHaveBeenCalledTimes(1);
@@ -184,7 +184,7 @@ describe('W-4030 first-use fixes in log-lifecycle', () => {
     expect(screen.getByRole('combobox', { name: '차수' })).toHaveTextContent('열린 차수 선택');
     const link = screen.getByRole('button', { name: '개발 건 작업 공간으로 이동' });
     fireEvent.click(link);
-    expect(onClose).toHaveBeenCalled();
+    expect(onClose).not.toHaveBeenCalled();
     expect(navigate).toHaveBeenCalledWith(`/log/models/${encodeURIComponent(id)}`);
   });
 
@@ -207,29 +207,32 @@ describe('W-4030 first-use fixes in log-lifecycle', () => {
     await waitFor(() => expect(setState).toHaveBeenCalledWith(expect.objectContaining({ q: 'MX-100' }), { replace: true }));
   });
 
-  it('07: prioritizes received logs upload over materials when both are empty, with materials as secondary', () => {
-    const emptyWorkspace: RoundWorkspace = { project: baseProject, rounds: [], materials: { rows: [] } };
-    expect(workspaceStages(emptyWorkspace).next).toBe('logs');
-
-    const onSelect = vi.fn();
-    render(<MenuQueryHost navigate={vi.fn()}>
-      <WorkspaceStages
-        workspace={emptyWorkspace}
-        rights={{ canRound: true, canGate: false, canReview: false }}
-        selected="logs"
-        onStage={vi.fn()}
-        onSelect={onSelect}
-      />
-    </MenuQueryHost>);
-    const primary = screen.getByRole('button', { name: '받은 로그 올리기' });
-    const secondary = screen.getByRole('button', { name: '자료 올리기' });
-    expect(primary).toBeVisible();
-    expect(secondary).toBeVisible();
-    fireEvent.click(secondary);
-    expect(onSelect).toHaveBeenCalledWith('materials');
+  it('describes an overlength model query on the searchbox and clears the error after editing', () => {
+    render(<MenuQueryHost navigate={vi.fn()}><ModelsScreen api={makeApi({ models: { rows: [], total: 0 } })}
+      ui={ui} actorId={id} canRound canProject setSelection={vi.fn()} /></MenuQueryHost>);
+    const search = screen.getByRole('searchbox', { name: '모델 코드·이름 검색' });
+    fireEvent.change(search, { target: { value: '가'.repeat(201) } });
+    expect(search).toHaveAttribute('aria-invalid', 'true');
+    expect(search).toHaveAccessibleDescription('검색어를 200자 이내로 입력해 주세요.');
+    fireEvent.change(search, { target: { value: 'MX-100' } });
+    expect(search).not.toHaveAttribute('aria-invalid');
+    expect(search).not.toHaveAccessibleDescription();
   });
 
-  it('07: keeps original materials-first order when materials are empty but an open or prior Round exists', () => {
+  it('07: opens logs when both logs and materials are empty and keeps materials available', () => {
+    const emptyWorkspace: RoundWorkspace = { project: baseProject, rounds: [], materials: { rows: [] } };
+    expect(workspaceStages(emptyWorkspace).next).toBe('logs');
+    render(<MenuQueryHost navigate={vi.fn()}><ProjectScreen projectId={id} api={makeApi({ roundWorkspace: emptyWorkspace })}
+      ui={ui} actorId={id} canRound canProject setSelection={vi.fn()}
+      files={{ materials: () => <p>Empty materials</p>, materialUpload: () => null, logs: () => null,
+        logUpload: () => <button type="button">받은 로그 올리기</button> }} /></MenuQueryHost>);
+    expect(screen.getByRole('button', { name: '받은 로그 올리기' })).toBeVisible();
+    expect(screen.getByText('Empty materials')).not.toBeVisible();
+    fireEvent.click(screen.getByRole('button', { name: '설비 자료 0개' }));
+    expect(screen.getByText('Empty materials')).toBeVisible();
+  });
+
+  it('07: offers validation for an open Round and upload after closure without materials', () => {
     const openEmptyLogsRound: RoundWorkspace['rounds'][number] = {
       ...openRound,
       seq: 3,
@@ -242,31 +245,25 @@ describe('W-4030 first-use fixes in log-lifecycle', () => {
       rounds: [openEmptyLogsRound],
       materials: { rows: [] },
     };
-    expect(workspaceStages(openRoundWorkspace).next).toBe('materials');
-    expect(workspaceNext(openRoundWorkspace, { canRound: true, canGate: false })).toEqual({ kind: 'materials', reason: null });
+    expect(workspaceStages(openRoundWorkspace).next).toBe('validate');
+    expect(workspaceNext(openRoundWorkspace, { canRound: true, canGate: false })).toEqual({ kind: 'validate', reason: null });
 
     const onSelect = vi.fn();
     render(<MenuQueryHost navigate={vi.fn()}>
-      <WorkspaceStages
-        workspace={openRoundWorkspace}
-        rights={{ canRound: true, canGate: false, canReview: false }}
-        selected="materials"
-        onStage={vi.fn()}
-        onSelect={onSelect}
-      />
+      <WorkspaceAction workspace={openRoundWorkspace} progress={workspaceStages(openRoundWorkspace)} onRequest={onSelect} />
     </MenuQueryHost>);
-    const primary = screen.getByRole('button', { name: '자료 올리기' });
+    const primary = screen.getByRole('button', { name: '자동 검증 시작' });
     expect(primary).toBeVisible();
     expect(screen.queryByRole('button', { name: '받은 로그 올리기' })).toBeNull();
     fireEvent.click(primary);
-    expect(onSelect).toHaveBeenCalledWith('materials');
+    expect(onSelect).toHaveBeenCalledOnce();
 
     const closedRoundWorkspace: RoundWorkspace = {
       project: { ...baseProject, openRound: null },
       rounds: [{ ...openRound, status: 'closed' }],
       materials: { rows: [] },
     };
-    expect(workspaceStages(closedRoundWorkspace).next).toBe('materials');
-    expect(workspaceNext(closedRoundWorkspace, { canRound: true, canGate: false })).toEqual({ kind: 'materials', reason: null });
+    expect(workspaceStages(closedRoundWorkspace).next).toBe('logs');
+    expect(workspaceNext(closedRoundWorkspace, { canRound: true, canGate: false })).toEqual({ kind: 'logs', reason: null });
   });
 });

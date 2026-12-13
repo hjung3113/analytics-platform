@@ -36,7 +36,7 @@ export function MotionPreferenceMenu() {
       <span className="ml-auto mr-1.5 whitespace-nowrap text-caption text-text-muted">{m(choices[choice].shortLabel)}</span>
     </DropdownMenuSubTrigger>
     <DropdownMenuPortal>
-      <DropdownMenuSubContent>
+      <DropdownMenuSubContent collisionPadding={12}>
         <DropdownMenuRadioGroup aria-label={m('motionPreference')} value={choice} onValueChange={value => {
           const next = parseMotionPreference(value);
           if (!next) return;

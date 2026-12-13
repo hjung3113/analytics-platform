@@ -1,4 +1,4 @@
-import { apiPath, segment } from '../../../lib/api/path';
+import { apiPath, segment, withRequestedId } from '../../../lib/api/path';
 import { apiClient, apiRequest } from '../../../lib/api/client';
 import { mintIdempotencyKey } from '../../../lib/api/idempotency';
 import { type ApiError, ApiParseError } from '../../../lib/api/types';
@@ -7,6 +7,7 @@ import type { ListSurveysQuery } from '@ap/feature-shared';
 import {
   type AnswerableSurveysResponse,
   type MySurveyResponsesResponse,
+  type SurveyDetailDto,
   type SurveyResponseSubmission,
   type SurveyResultDto,
   answerableSurveysResponseSchema,
@@ -21,9 +22,21 @@ import {
   surveyResultDtoSchema,
   surveyTemplatesResponseSchema,
 } from '@ap/feature-shared';
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import {
+  useInfiniteQuery,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from '@tanstack/react-query';
 import { useCallback, useRef } from 'react';
-import { surveyResultsReadDenialKeys } from '../policy/resultsReadDenial';
+import {
+  type SurveyRead,
+  hasCurrentSurveyReadDenial,
+  surveyResultsReadDenialKeys,
+  unwrapSurveyRead,
+  useSurveyReadDenial,
+  useTrackedSurveyRead,
+} from '../policy/resultsReadDenial';
 import type { CreateSurveyInput, QuestionInput, Survey, SurveyPatchInput } from '../types';
 
 export const surveyKeys = {
@@ -169,7 +182,7 @@ export function useSurveys(
 }
 
 export function useSurveyResults(id: string, enabled = true) {
-  return useQuery({
+  return unwrapSurveyRead(useTrackedSurveyRead(id, {
     queryKey: surveyKeys.results(id),
     queryFn: async ({ signal }): Promise<SurveyResultDto> =>
       surveyResultDtoSchema.parse(
@@ -177,16 +190,32 @@ export function useSurveyResults(id: string, enabled = true) {
       ),
     enabled: Boolean(id) && enabled,
     retry: false,
-  });
+  }));
 }
 
 export function useSurvey(id: string) {
-  return useQuery({
+  const denial = useSurveyReadDenial(id);
+  const select = useCallback(({ data, readStartedAt }: SurveyRead<SurveyDetailDto>) => {
+    if (
+      data.result_availability !== undefined &&
+      hasCurrentSurveyReadDenial(denial, readStartedAt)
+    ) {
+      return { ...data, result_availability: undefined };
+    }
+    return data;
+  }, [denial]);
+  return useTrackedSurveyRead(id, {
     queryKey: surveyKeys.detail(id),
     queryFn: async ({ signal }) =>
-      (await apiRequest<Survey>('GET', apiPath`/surveys/${id}`, surveyDetailDtoSchema, { signal })).data,
+      (await apiRequest<SurveyDetailDto>(
+        'GET',
+        apiPath`/surveys/${id}`,
+        withRequestedId(surveyDetailDtoSchema, id),
+        { signal },
+      )).data,
     enabled: Boolean(id),
     retry: false,
+    select,
   });
 }
 

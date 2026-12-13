@@ -1,10 +1,11 @@
 import { useRef } from 'react';
 import { formatListTime, type QueryState } from '@ap/kernel';
 import { QueryView } from '@ap/components';
-import { Button, EmptyState, PanelSectionTitle, StatusBadge, cn } from '@ap/ui';
+import { Button, Callout, EmptyState, PanelSectionTitle, StatusBadge, cn } from '@ap/ui';
 import type { LayoutRow, RevisionRow, TemplateRow } from '../endpoints';
 import { shortHash } from '../model/status';
 import { dataOf } from '../model/query';
+import type { LayoutImportError } from '../model/text';
 
 export type Mode = 'draft' | 'revision' | 'template';
 
@@ -25,7 +26,16 @@ export function NoLayouts({ canEdit, onFile }: { canEdit: boolean; onFile(file: 
     action={canEdit ? <ImportExport onFile={onFile} onExport={() => undefined} canExport={false} /> : undefined} />;
 }
 
+/** Shared Layout import refusal: Korean summary and file hint in the alert, raw validation detail folded under «자세히». */
+export function LayoutImportErrorCallout({ error }: { error: LayoutImportError }) {
+  return <Callout tone="red" title="가져오기 실패">
+    <div role="alert" className="space-y-1"><ul className="space-y-0.5 text-xs">{error.lines.map((line) => <li key={line.code}>{line.text}</li>)}</ul><p className="text-xs">{error.hint}</p></div>
+    {error.details.length > 0 && <details className="mt-1 text-xs"><summary className="cursor-pointer">자세히</summary><ul className="mt-1 max-h-40 space-y-0.5 overflow-y-auto font-mono">{error.details.map((detail, index) => <li key={index} className="break-all">{detail}</li>)}</ul></details>}
+  </Callout>;
+}
+
 const rowButton = (selected: boolean) => cn('rounded-md', selected && 'bg-surface-row-selected');
+
 
 export function FilesPane({ layouts, layoutId, mode, revisionKey, templateKey, revisionsQuery, templatesQuery, canEdit, canExport, onLayout, onDraft, onRevision, onTemplate, onFile, onExport }: {
   layouts: readonly LayoutRow[]; layoutId: string; mode: Mode; revisionKey: string | null; templateKey: string | null;

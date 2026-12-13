@@ -15,6 +15,7 @@ import { analyticsAreasCatalogQuery } from '../../../../lib/cross-system/analyti
 import { managedSystemsCatalogQuery } from '../../../../lib/cross-system/useManagedSystemNames';
 import { usePermissionCheckBridge } from '../../../../lib/cross-system/usePermissionCheckBridge';
 import { useVocDetail } from '../../../../lib/cross-system/useVocDetail';
+import { filterEligibleResponsibilityActors } from '../../../../lib/cross-system/eligibleResponsibilityActors';
 import { useWorkspaceActors } from '../../../../lib/cross-system/useWorkspaceActors';
 import { useHostSeam } from '../../../../lib/host/host-seam';
 import type { FindingDto, TaskDetailDto } from '@ap/feature-shared';
@@ -62,14 +63,6 @@ export const DETAIL_SECTIONS = [
   { id: 'notes', label: '진행 메모' },
 ];
 
-// The workspace audit identity (backend seed: actor_type 'system', audit
-// authorship only, never an interactive login) must never be offered as an
-// owner. GET /actors already carries actor_type end to end, but the FE keeps
-// excluding it by its reserved provisioning email (a naming-only change must
-// not alter candidate eligibility; see the backlog row); the PATCH 422
-// (ineligible_actor) stays authoritative if one slips through.
-const SYSTEM_ACTOR_EMAIL = 'system@platform.local';
-
 export function useFindingDetailController(finding: FindingDto): FindingDetailController {
   const [notActionableHistory, setNotActionableHistory] = React.useState<string | null>(null);
   const [addEvidenceOpen, setAddEvidenceOpen] = React.useState(false);
@@ -83,9 +76,10 @@ export function useFindingDetailController(finding: FindingDto): FindingDetailCo
   );
   const eligibleOwners = React.useMemo(
     () =>
-      (actors ?? [])
-        .filter((actor) => actor.role_level !== 'user' && actor.email !== SYSTEM_ACTOR_EMAIL)
-        .map((actor) => ({ id: actor.id, name: actor.display_name })),
+      filterEligibleResponsibilityActors(actors).map((actor) => ({
+        id: actor.id,
+        name: actor.display_name,
+      })),
     [actors],
   );
   const managedSystemsQuery = useQuery(managedSystemsCatalogQuery());

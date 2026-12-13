@@ -1,11 +1,7 @@
 import { z } from 'zod';
 
-import {
-  createFindingRequestSchema,
-  findingConfidenceSchema,
-  findingSeveritySchema,
-  findingStatusSchema,
-} from '../findings/index.js';
+import { VOC_CLUSTER_CONFIDENCES, VOC_SEVERITIES } from '../enums/voc.js';
+import { createFindingRequestSchema, findingStatusSchema } from '../findings/index.js';
 import { listVocsQuerySchema } from '../vocs/list-query.js';
 import { publicUpdateRequestSchema } from '../vocs/public-update-request.js';
 
@@ -13,12 +9,15 @@ import { vocClusterStatusSchema } from './status.js';
 
 export { vocClusterStatusSchema, type VocClusterStatus } from './status.js';
 
+const vocClusterSeveritySchema = z.enum(VOC_SEVERITIES);
+const vocClusterConfidenceSchema = z.enum(VOC_CLUSTER_CONFIDENCES);
+
 export const createVocClusterRequestSchema = z
   .object({
     title: z.string().min(1).max(200),
     summary: z.string().min(1).nullable().optional(),
-    severity: findingSeveritySchema.nullable().optional(),
-    confidence: findingConfidenceSchema.nullable().optional(),
+    severity: vocClusterSeveritySchema.nullable().optional(),
+    confidence: vocClusterConfidenceSchema.nullable().optional(),
     rationale: z.string().nullable().optional(),
     owner_user_id: z.string().uuid().nullable().optional(),
     primary_managed_system_id: z.string().uuid(),
@@ -30,8 +29,8 @@ export const updateVocClusterRequestSchema = z
   .object({
     title: z.string().min(1).max(200).optional(),
     summary: z.string().min(1).nullable().optional(),
-    severity: findingSeveritySchema.nullable().optional(),
-    confidence: findingConfidenceSchema.nullable().optional(),
+    severity: vocClusterSeveritySchema.nullable().optional(),
+    confidence: vocClusterConfidenceSchema.nullable().optional(),
     rationale: z.string().nullable().optional(),
     owner_user_id: z.string().uuid().nullable().optional(),
     status: z.literal('confirmed').optional(),
@@ -56,7 +55,7 @@ export const vocClusterMemberDtoSchema = z
     added_at: z.string().datetime(),
     display_id: z.string().optional(),
     title: z.string().optional(),
-    severity: findingSeveritySchema.nullable().optional(),
+    severity: vocClusterSeveritySchema.nullable().optional(),
     reporter_facing_status: z.string().optional(),
   })
   .strict();
@@ -67,7 +66,7 @@ export const sameManagedSystemCandidatePeerDtoSchema = z
     voc_id: z.string().uuid(),
     display_id: z.string(),
     title: z.string(),
-    severity: findingSeveritySchema.nullable().optional(),
+    severity: vocClusterSeveritySchema.nullable().optional(),
     reporter_facing_status: z.string(),
   })
   .strict();
@@ -136,8 +135,8 @@ export const vocClusterDtoSchema = z
     display_id: z.string(),
     title: z.string(),
     summary: z.string().nullable(),
-    severity: findingSeveritySchema.nullable().optional(),
-    confidence: findingConfidenceSchema.nullable().optional(),
+    severity: vocClusterSeveritySchema.nullable().optional(),
+    confidence: vocClusterConfidenceSchema.nullable().optional(),
     rationale: z.string().nullable().optional(),
     owner_user_id: z.string().uuid().nullable().optional(),
     status: vocClusterStatusSchema,

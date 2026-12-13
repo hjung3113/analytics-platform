@@ -128,7 +128,7 @@ export default function OperationsHome({ launcherGroups = NO_LAUNCHER_GROUPS, sp
 
       <Panel title={<span className="inline-flex items-center gap-2"><Star className="size-4 text-accent-warn" aria-hidden />{t('favorites')}</span>} subtitle={m('operationsHomeOpensTheScreenSDefaultViewWithYour')}>
         {favoriteMenus.length === 0 ? <p ref={noFavoritesRef} tabIndex={-1}
-          className="text-xs text-text-secondary outline-none focus-visible:ring-2 focus-visible:ring-focus-ring">{t('noFavorites')}</p> :
+          className="rounded-sm text-xs text-text-secondary outline-none focus-visible:ring-2 focus-visible:ring-focus-ring">{t('noFavorites')}</p> :
           <ul className="divide-y divide-border-subtle">{favoriteMenus.map(menu => <li key={menu.id} className="flex items-center gap-3 py-2">
             <menu.icon className="size-4 text-text-muted" aria-hidden />
             <PlatformLink href={linkTo(menu.id, { page: Object.fromEntries((registry.carrySetOf(menu)?.pageKeys ?? []).map(key => [key, null])) })} className="min-w-0 flex-1 text-sm font-medium hover:text-accent-primary hover:underline">{tx(menu.label)}</PlatformLink>

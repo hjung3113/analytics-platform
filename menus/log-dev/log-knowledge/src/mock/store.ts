@@ -51,10 +51,16 @@ export function resetCatalog(): void {
 
 let lifecycleCatalogRegistered = false;
 function seedLifecycleCatalog(): void {
+  // The hosted lifecycle fixtures have an existing unclassified placement for A-100.
+  const unclassified = recs.find(row => row.kind === 'model' && row.code === 'A-100')!;
+  mappings = mappings.filter(mapping => mapping.modelId !== unclassified.id);
   // Stable IDs let linked Rounds and queues resolve the same catalog rows.
-  const alpha = recs.find(row => row.kind === 'vendor' && row.code === 'ALPHA')!;
+  const vendor = seed('vendor', 'HANBIT', '한빛설비', true, null, '14470000-0000-4000-8000-000000000011');
+  const etch = seed('process', 'HANBIT-ETCH', '식각', true, null, '14470000-0000-4000-8000-000000000021');
+  const film = seed('process', 'HANBIT-FILM', '박막', true, null, '14470000-0000-4000-8000-000000000023');
   const beta = recs.find(row => row.kind === 'vendor' && row.code === 'BETA')!;
-  const etch300 = seed('model', 'ETCH-300', '식각 모델', true, alpha.id, '14470000-0000-4000-8000-000000000001');
+  const etch300 = seed('model', 'ETCH-300', '식각 모델', true, vendor.id, '14470000-0000-4000-8000-000000000001');
+  for (const process of [etch, film]) mappings.push({ modelId: etch300.id, processId: process.id });
   const modelB = seed('model', 'MODEL-B', '모델 B', true, beta.id, '14470000-0000-4000-8000-000000003427');
   seed('software', '3.2.1', '', true, etch300.id, '14470000-0000-4000-8000-000000000031');
   seed('software', '3.1.0', '', true, modelB.id, '14470000-0000-4000-8000-000000003401');
@@ -69,6 +75,14 @@ resetCatalog();
 
 export const all = (kind: Kind): Rec[] => recs.filter(r => r.kind === kind);
 export const byId = (id: unknown): Rec | undefined => (typeof id === 'string' ? recs.find(r => r.id === id.toLowerCase()) : undefined);
+
+export function mockCatalogModels() {
+  return all('model').map(model => {
+    const vendor = byId(model.parentId)!;
+    return { id: model.id, code: model.code, name: model.name, active: model.active, vendorId: vendor.id,
+      vendorName: vendor.name, processes: processesOf(model.id), updatedAt: model.updatedAt };
+  });
+}
 
 export function mockSoftwareVersions(modelId: string) {
   return all('software').filter(row => row.parentId === modelId).map(row => ({ id: row.id, versionLabel: row.code }));

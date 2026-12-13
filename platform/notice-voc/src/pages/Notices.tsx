@@ -165,7 +165,7 @@ export function NoticesScreen({ clock }: { clock: () => string }) {
     description={m('noticesActiveNoticesEndedNotices')}
     primaryAction={canWrite ? <Button size="sm" onClick={() => openWith({ kind: 'form', notice: null })}><Plus className="size-3.5" aria-hidden />{m('noticesWriteNotice')}</Button> : undefined}>
     {focus !== null && query.response?.outcome === 'empty' && rejected(focus)}
-    <div ref={regionRef} role="region" aria-label={m('noticesNoticeListArea')} tabIndex={-1} className="focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus-ring">
+    <div ref={regionRef} role="region" aria-label={m('noticesNoticeListArea')} tabIndex={-1} className="focus-visible:rounded-md focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-focus-ring">
       {query.response?.outcome === 'empty'
         // The Kernel's empty body tells the user to change query conditions this screen does not have: say plainly there are no notices.
         ? <StateMessage icon={<Inbox className="size-4" aria-hidden />} title={m('noticesNoNotices')}

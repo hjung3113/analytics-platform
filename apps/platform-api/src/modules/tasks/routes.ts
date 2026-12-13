@@ -9,6 +9,8 @@ import {
   listTaskCommentsQuerySchema,
   listTasksQuerySchema,
   patchTaskStatusRequestSchema,
+  splitTaskListTokens,
+  taskPrioritySchema,
 } from '@ap/feature-shared';
 
 import { fieldsFromZodIssues, sendError } from '../../lib/errors.js';
@@ -29,6 +31,13 @@ export interface TasksRoutesOptions {
   workspaceId: string;
   rateLimitConfig?: { mutation?: Record<string, unknown>; read?: Record<string, unknown> };
 }
+
+const taskListRouteQuerySchema = listTasksQuerySchema.transform(({ priority, ...query }) => ({
+  ...query,
+  ...(priority === undefined
+    ? {}
+    : { priorities: splitTaskListTokens(priority).map((token) => taskPrioritySchema.parse(token)) }),
+}));
 
 export const tasksRoutes: FastifyPluginAsync<TasksRoutesOptions> = async (app, opts) => {
   const { sessionService, tasksService, workspaceId, rateLimitConfig } = opts;
@@ -85,7 +94,7 @@ export const tasksRoutes: FastifyPluginAsync<TasksRoutesOptions> = async (app, o
     handler: async (req, reply) => {
       const sess = req.session;
       if (!sess) throw new Error('session missing after middleware');
-      const parsed = listTasksQuerySchema.safeParse(req.query);
+      const parsed = taskListRouteQuerySchema.safeParse(req.query);
       if (!parsed.success) {
         return sendError(reply, 'validation.failed', 'invalid query parameters', {
           fields: fieldsFromZodIssues(parsed.error.issues),

@@ -1,14 +1,17 @@
 import { z } from 'zod';
+import { TASK_PRIORITIES } from '../enums/tasks.js';
 import { listLimitSchema, listPageSchema } from '../list-page.js';
+import { taskRequestStatusSchema } from '../task-requests/index.js';
 import { reporterFacingStatusEnumSchema } from '../vocs/list-item.js';
 
 import { taskStatusSchema } from './status.js';
 
+export type { TaskPriority } from '../enums/tasks.js';
+
 export { taskStatusSchema } from './status.js';
 export type { TaskStatus } from './status.js';
 
-export const taskPrioritySchema = z.enum(['low', 'medium', 'high', 'urgent']);
-export type TaskPriority = z.infer<typeof taskPrioritySchema>;
+export const taskPrioritySchema = z.enum(TASK_PRIORITIES);
 
 export const isoDateSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 
@@ -51,13 +54,7 @@ export const taskDetailSourceSchema = z
       .object({
         id: z.string().uuid(),
         display_id: z.string(),
-        status: z.enum([
-          'pending_review',
-          'approved',
-          'rejected',
-          'needs_more_evidence',
-          'converted',
-        ]),
+        status: taskRequestStatusSchema,
       })
       .strict()
       .optional(),

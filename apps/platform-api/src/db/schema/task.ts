@@ -1,3 +1,11 @@
+import {
+  MILESTONE_STATUSES,
+  TASK_COMMENT_KINDS,
+  TASK_PRIORITIES,
+  TASK_STATUSES,
+  type TaskCommentKind,
+  type TaskStatus,
+} from '@ap/feature-shared/enums';
 import { sql } from 'drizzle-orm';
 import {
   check,
@@ -11,6 +19,7 @@ import {
   uuid,
 } from 'drizzle-orm/pg-core';
 
+import { checkValues, stateLiteral } from './check-values.js';
 import { actors, analyticsAreas, managedSystems, teams, workspaces } from './core.js';
 import { taskRequests } from './task-request.js';
 
@@ -30,7 +39,7 @@ export const milestones = taskSchema.table(
     title: text('title').notNull(),
     why: text('why').notNull(),
     // FO ADR-0050: closed set planning | in_progress | blocked | released.
-    status: text('status').notNull().default('planning'),
+    status: text('status', { enum: MILESTONE_STATUSES }).notNull().default('planning'),
     ownerActorId: uuid('owner_actor_id')
       .notNull()
       .references(() => actors.id),
@@ -55,7 +64,7 @@ export const milestones = taskSchema.table(
     ),
     statusCheck: check(
       'milestones_status_check',
-      sql`${t.status} in ('planning','in_progress','blocked','released')`,
+      sql`${t.status} in ${checkValues(MILESTONE_STATUSES)}`,
     ),
   }),
 );
@@ -72,8 +81,8 @@ export const tasks = taskSchema.table(
       .notNull()
       .references(() => managedSystems.id),
     title: text('title').notNull(),
-    status: text('status').notNull().default('backlog'),
-    priority: text('priority').notNull().default('medium'),
+    status: text('status', { enum: TASK_STATUSES }).notNull().default('backlog'),
+    priority: text('priority', { enum: TASK_PRIORITIES }).notNull().default('medium'),
     assigneeActorId: uuid('assignee_actor_id').references(() => actors.id),
     assigneeTeamId: uuid('assignee_team_id').references(() => teams.id),
     dueDate: date('due_date'),
@@ -95,7 +104,7 @@ export const tasks = taskSchema.table(
     ),
     recoveryReleasedIdx: index('tasks_recovery_released_idx')
       .on(t.workspaceId, t.primaryManagedSystemId, t.id)
-      .where(sql`${t.status} = 'released'`),
+      .where(sql`${t.status} = ${stateLiteral<TaskStatus>('released')}`),
     workspaceDisplayUq: uniqueIndex('tasks_workspace_display_id_uq').on(t.workspaceId, t.displayId),
     workspaceStatusIdx: index('tasks_workspace_status_idx').on(t.workspaceId, t.status),
     workspaceManagedSystemIdx: index('tasks_workspace_managed_system_idx').on(
@@ -118,11 +127,11 @@ export const tasks = taskSchema.table(
       .where(sql`${t.milestoneId} is not null`),
     statusCheck: check(
       'tasks_status_check',
-      sql`${t.status} in ('backlog','todo','doing','review','done','released','reopened')`,
+      sql`${t.status} in ${checkValues(TASK_STATUSES)}`,
     ),
     priorityCheck: check(
       'tasks_priority_check',
-      sql`${t.priority} in ('low','medium','high','urgent')`,
+      sql`${t.priority} in ${checkValues(TASK_PRIORITIES)}`,
     ),
   }),
 );
@@ -140,9 +149,9 @@ export const taskComments = taskSchema.table(
     actorId: uuid('actor_id')
       .notNull()
       .references(() => actors.id),
-    kind: text('kind').notNull().default('note'),
-    fromStatus: text('from_status'),
-    toStatus: text('to_status'),
+    kind: text('kind', { enum: TASK_COMMENT_KINDS }).notNull().default('note'),
+    fromStatus: text('from_status', { enum: TASK_STATUSES }),
+    toStatus: text('to_status', { enum: TASK_STATUSES }),
     bodyRichContent: jsonb('body_rich_content').notNull(),
     createdAt: timestamp('created_at', { withTimezone: true }).notNull().defaultNow(),
   },
@@ -152,15 +161,15 @@ export const taskComments = taskSchema.table(
       t.createdAt.desc(),
       t.id.desc(),
     ),
-    kindCheck: check('task_comments_kind_check', sql`${t.kind} in ('note','status_change')`),
+    kindCheck: check('task_comments_kind_check', sql`${t.kind} in ${checkValues(TASK_COMMENT_KINDS)}`),
     statusPairCheck: check(
       'task_comments_status_pair_check',
       sql`(
-        (${t.kind} = 'note' and ${t.fromStatus} is null and ${t.toStatus} is null)
+        (${t.kind} = ${stateLiteral<TaskCommentKind>('note')} and ${t.fromStatus} is null and ${t.toStatus} is null)
         or (
-          ${t.kind} = 'status_change'
-          and ${t.fromStatus} in ('backlog','todo','doing','review','done','released','reopened')
-          and ${t.toStatus} in ('backlog','todo','doing','review','done','released','reopened')
+          ${t.kind} = ${stateLiteral<TaskCommentKind>('status_change')}
+          and ${t.fromStatus} in ${checkValues(TASK_STATUSES)}
+          and ${t.toStatus} in ${checkValues(TASK_STATUSES)}
         )
       )`,
     ),

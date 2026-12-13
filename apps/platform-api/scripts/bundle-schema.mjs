@@ -34,6 +34,9 @@ try {
     // loader, and bare imports resolve from the bundle's location through
     // apps/platform-api/node_modules — the same copy the runtime uses.
     packages: 'external',
+    // This workspace export points at TypeScript, which needs the same .js
+    // specifier resolution as the schema files.
+    alias: { '@ap/feature-shared/enums': require.resolve('@ap/feature-shared/enums') },
     outExtension: { '.js': '.cjs' },
     logLevel: 'silent',
   });

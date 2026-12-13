@@ -3,6 +3,7 @@
 // Service + storage. The HTTP surface is `routes.ts` in this directory
 // (GET /vocs/:id/recommendations, confirm, dismiss).
 
+import type { ReporterFacingStatus, VocSeverity } from '@ap/feature-shared/enums';
 import type { Db } from '../../../db/client.js';
 import { lockRecoveryCommand } from '../../../db/recovery-command-lock.js';
 import type { Tx } from '../../../db/tx.js';
@@ -35,8 +36,8 @@ export interface VocRecommendationItem {
   voc_id: string;
   display_id: string;
   title: string;
-  severity?: 'low' | 'medium' | 'high' | 'critical' | null;
-  reporter_facing_status: string;
+  severity?: VocSeverity | null;
+  reporter_facing_status: ReporterFacingStatus;
   score: number;
 }
 
