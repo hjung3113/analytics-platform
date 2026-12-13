@@ -1,6 +1,6 @@
 # Log Explorer — 범용 로그 탐색 워크벤치 설계 (v0.31.0, As-built; 결함 수신 j와 지식 초안 넘기기 대화상자만 미완)
 
-> **Status: As-built (v0.31.0 슬라이스 노드 a–i·k), 소유자 답 7개 반영, ADR 0119·0121·0128 Decided.** 구현된 것: 읽기 포트·합성 어댑터 a(#1467), 조사 상태 b(#1468), 읽기 엔드포인트 c(#1469), `rule_result_evidence` d(#1470), 시퀀스 SDK 조각 e(#1471), 토큰·예산·내보내기 REST f(#1472), 「로그 분석」 그룹과 조사 화면 g(#1473), 근거 위치 넘기기 h(#1474: Round·지식 초안 수신과 `logExplorer.evidenceHandoff`, Round·지식 초안 확인 대화상자), Round 상세 «원본/시퀀스» 탭 i(#1475), 통합 계약 테스트 k(#1476, 아래 §11). 노드 j(결함 수신)는 수신 객체가 없어 구현 전이다. 운영 조립은 기본 «미연결»이며, #1817의 명시적 directory provider 설정으로 Round 원문 창을 읽을 수 있다. 합성 Source 위의 검사는 사내 Source 연동의 증거가 아니다. 근거는 [#1344](https://github.com/hjung3113/analytics-platform/issues/1344)이고, [#1330](https://github.com/hjung3113/analytics-platform/issues/1330) Epic과 v0.30.0 설계 [`log-lifecycle`](../log-lifecycle/README.md)을 **재사용**한다(중복 설계 금지). 릴리스는 v0.31.0(= #1198 + #1344, 소유자 2026-11-07). 결정은 [ADR-0119](../../../adr/0119-log-explorer-source-read-port-and-evidence-refs.md)(읽기 포트·토큰·내보내기), [ADR-0121](../../../adr/0121-ordered-interval-track-sdk-piece.md)(시퀀스 SDK 조각), [ADR-0128](../../../adr/0128-app-joins-menus-for-embedded-bodies.md)(Round 탭 연결)가 소유하고, 실제 코드와 Decided ADR이 이 문서보다 우선한다. 정확한 계약은 [api/log-explorer.md](../../../architecture/platform-api/api/log-explorer.md)가 갖는다. 결정마다 «소유자 2026-11-07»로 표시한다.
+> **Status: As-built (v0.31.0 슬라이스 노드 a–i·k), 소유자 답 7개 반영, ADR 0119·0121·0128 Decided.** 구현된 것: 읽기 포트·합성 어댑터 a(#1467), 조사 상태 b(#1468), 읽기 엔드포인트 c(#1469), `rule_result_evidence` d(#1470), 시퀀스 SDK 조각 e(#1471), 토큰·예산·내보내기 REST f(#1472), 「로그 분석」 그룹과 조사 화면 g(#1473), 근거 위치 넘기기 h(#1474: Round·지식 초안 수신과 `logExplorer.evidenceHandoff`, Round·지식 초안 확인 대화상자), 차수 상세 «원본/시퀀스» 탭 i(#1475), 통합 계약 테스트 k(#1476, 아래 §11). 노드 j(결함 수신)는 수신 객체가 없어 구현 전이다. 운영 조립은 기본 «미연결»이며, #1817의 명시적 directory provider 설정으로 Round 원문 창을 읽을 수 있다. 합성 Source 위의 검사는 사내 Source 연동의 증거가 아니다. 근거는 [#1344](https://github.com/hjung3113/analytics-platform/issues/1344)이고, [#1330](https://github.com/hjung3113/analytics-platform/issues/1330) Epic과 v0.30.0 설계 [`log-lifecycle`](../log-lifecycle/README.md)을 **재사용**한다(중복 설계 금지). 릴리스는 v0.31.0(= #1198 + #1344, 소유자 2026-11-07). 결정은 [ADR-0119](../../../adr/0119-log-explorer-source-read-port-and-evidence-refs.md)(읽기 포트·토큰·내보내기), [ADR-0121](../../../adr/0121-ordered-interval-track-sdk-piece.md)(시퀀스 SDK 조각), [ADR-0128](../../../adr/0128-app-joins-menus-for-embedded-bodies.md)(Round 탭 연결)가 소유하고, 실제 코드와 Decided ADR이 이 문서보다 우선한다. 정확한 계약은 [api/log-explorer.md](../../../architecture/platform-api/api/log-explorer.md)가 갖는다. 결정마다 «소유자 2026-11-07»로 표시한다.
 >
 > **구현이 이 문서와 다른 곳.** (1) 근거 위치의 권한 철회 상태는 읽는 사람 기준 두 가지 사유(`capability_lost`, `round_not_visible`)이고 Source ACL 판정은 읽기·내보내기·넘기기 호출 시점에 한다(§3.2). (2) Round 탭은 읽기 전용이다: 조사 행을 만들지 않고 Round의 샘플 목록으로 읽으며 바구니·저장이 없고, 앱 `main.tsx`가 두 메뉴를 이어 «탭 슬롯에 꽂는다»(§6.2)를 구현한다. (3) 화면의 내보내기 버튼은 REST 어댑터가 없어 이유와 함께 비활성이다([backlog](../../../../.planning/backlog.md)).
 >
@@ -17,7 +17,7 @@
 5. 고른 근거 위치를 새·기존 Round, 결함, 지식 초안에 **참조**로 넘긴다(소유자 2026-11-07: 이번 릴리스에 포함, §5.2). 넘기는 것이 공식 FAIL이나 기술 지식 확정이 되지 않는다.
 6. 토큰(자동화)으로도 같은 읽기를 하고, 범위를 좁힌 **내보내기**를 한다(소유자 2026-11-07, §4.1).
 
-같은 `LogInvestigationView`를 **독립 메뉴**와 **#1330 Round 상세의 «원본/시퀀스» 탭**이 쓴다. 두 곳은 같은 Source 계약과 같은 컴포넌트를 쓰고 데이터 경로를 따로 만들지 않는다.
+같은 `LogInvestigationView`를 **독립 메뉴**와 **#1330 차수 상세의 «원본/시퀀스» 탭**이 쓴다. 두 곳은 같은 Source 계약과 같은 컴포넌트를 쓰고 데이터 경로를 따로 만들지 않는다.
 
 하지 않는 것(§9에 다시 여는 조건): Parser·Validator·LLM 로직의 프런트 구현, 원본 로그의 플랫폼 DB 복제, 실시간 수집, Top View 자체, LLM 해석 저장, 결함 수신 쪽 구현(수신 객체가 아직 없음, §5.2).
 
@@ -195,7 +195,7 @@ log-dev
 - 로그 탐색은 `menus/log-dev/log-analysis`(`@ap/menu-log-analysis`)가 소유한다. 로그 분석은 지식 허브 아래에 둔다([ADR-0065](../../../adr/0065-log-dev-and-improvement-spaces-work-queue-first.md)).
 - 소유자가 신규 3화면(탐색 1 + 데이터셋 2, [log-test-datasets](https://github.com/hjung3113/analytics-platform/pull/1458))을 승인했다(2026-11-07).
 - 시각이 바뀌므로 구현 전 `?variant=` 2–3안을 아티팩트로 컨펌받는다(시퀀스 SDK 조각 시안은 §6.6).
-- Round 상세의 «원본/시퀀스» 탭은 `log-lifecycle` 화면(노드 f)의 탭 슬롯에 `LogInvestigationView`를 꽂는다. Sequence를 별도 메뉴로 분리하는 재검토 조건은 §9.
+- 차수 상세의 «원본/시퀀스» 탭은 `log-lifecycle` 화면(노드 f)의 탭 슬롯에 `LogInvestigationView`를 꽂는다. Sequence를 별도 메뉴로 분리하는 재검토 조건은 §9.
 
 ### 6.3 Conceptual Contract
 
@@ -205,7 +205,7 @@ log-dev
 - 본문 우: 선택 레코드 **상세/근거 위치 서랍**(`DetailDrawer`): 원문 줄(텍스트로만 렌더, HTML 해석 금지), 추출 필드, Parser 입·출력, 연결된 규칙 결과·Round(링크), `fileSha256`·`fileRef:line`.
 - 보기 전환: `원본` ↔ `시퀀스`(같은 조건·같은 선택 유지). 시퀀스는 SDK 범용 조각(§6.6)에 Source가 돌려준 **기간 행**(시작/끝 쌍, 상태 전이)을 넘겨 로그 순서로 그린다. 짝 맞추기·전이 판정은 프런트가 하지 않는다. 미지원이면 «기간 행 미지원» 안내.
 - Top View: 확인된 연결(#1200)이 있을 때만 링크, 아니면 «미연결» 표시.
-- 근거 위치 바구니: 서랍/패널에서 줄을 담고 빼며, 담긴 참조는 조사 상태로 저장된다. 「넘기기」 메뉴는 Round·지식 초안·결함 대상을 보이고, 받는 쪽이 아직 없거나 권한이 없으면 비활성 + 이유를 보인다(§5.2). 확인 문구: «참조만 전달됩니다. 공식 FAIL·기술 지식 확정이 아닙니다».
+- 근거 위치 바구니: 서랍/패널에서 줄을 담고 빼며, 담긴 참조는 조사 상태로 저장된다. 「넘기기」 메뉴는 차수·지식 초안·결함 대상을 보이고, 받는 쪽이 아직 없거나 권한이 없으면 비활성 + 이유를 보인다(§5.2). 확인 문구: «참조만 전달됩니다. 공식 FAIL·기술 지식 확정이 아닙니다».
 - 내보내기: 현재 조건·줄 범위를 보여 주고 한도(행·바이트·일일 예산 잔량)를 안내한 뒤 내려받는다. 권한이 없으면 숨기지 않고 이유를 보인다.
 - 상태: 로딩·취소, 대용량 부분 결과(`partial`), 원본 부재, 권한 철회(«권한 없음» 사유), 상한 초과(`truncated`), 합성 데이터 배지. 모든 빈 상태는 이유를 말한다.
 
@@ -248,7 +248,7 @@ log-dev
 | f | 토큰 scope 등록·읽기 예산·내보내기 REST·감사·집계 (**As-built** #1472(PR #1516): [`api/log-explorer.md`](../../../architecture/platform-api/api/log-explorer.md) 「Tokens…」·「Export REST」; 마이그레이션 없음 — 카운터는 기존 `core.rate_limits`) | full, `impl-complex`(권한·유출 경계), `flags.permission` | a, c, [ADR-0116](../../../adr/0116-platform-api-tokens-personal-and-service.md) 노드 a(v0.30.0) |
 | g | 「로그 분석」 그룹·`menus/log-dev/log-analysis` + 조사 화면 + navHidden `log-explorer-view` (**As-built** #1473(PR #1532): A 목록+오른쪽 서랍; REST 내보내기 어댑터는 미구현) | full, `ux=required`, 시각 부분 `impl-complex-sol` high | b, c, e, 시안 컨펌 |
 | h | **As-built** #1474(PR #1534 수신, #1547 `evidenceHandoff`·Round 대화상자, #1564 지식 초안 대화상자): 근거 위치 넘기기: 수신 인터페이스(Round·지식 초안), 확인 문구, 감사 | full, `impl-complex`(교차 모듈 쓰기) | b, **#1198 초안 제출 서비스**, v0.30.0 c |
-| i | **As-built** #1475(PR #1553, ADR-0128): Round 상세 «원본/시퀀스» 탭 연결 | full, `ux=required` | g, v0.30.0 f |
+| i | **As-built** #1475(PR #1553, ADR-0128): 차수 상세 «원본/시퀀스» 탭 연결 | full, `ux=required` | g, v0.30.0 f |
 | j | **미구현**(수신 객체 없음, §9): 결함 수신 연결 | full | **결함 수신 객체가 생긴 뒤**(§9) |
 | k | **As-built** #1476(아래 §11): 통합: 계약 E2E(합성 Source → 탐색 → 근거 위치 담기 → 넘기기 → 권한 철회, 토큰 읽기·내보내기 한도), 문서 소유 갱신, `.planning` 줄 | full | a–i |
 

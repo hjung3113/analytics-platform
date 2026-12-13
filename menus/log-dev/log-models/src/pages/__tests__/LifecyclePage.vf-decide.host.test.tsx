@@ -380,6 +380,46 @@ describe('VF item decisions on the real Kernel host (#3426 part b)', () => {
     await waitFor(() => expect(reasonInput().value).toBe(''));
   });
 
+  it.each([
+    { lang: 'ko', actor: 'the signed-in reader', actorId: ID, notice: '‘확인’ 결정이 이미 기록되었습니다.' },
+    { lang: 'ko', actor: 'another reader with the same name', actorId: OTHER_USER, notice: 'u1가 먼저 ‘확인’로 결정했습니다.' },
+    { lang: 'en', actor: 'the signed-in reader', actorId: ID, notice: 'Your decision ‘Confirm’ is already recorded.' },
+  ])('attributes a newer decision after a lost reply to $actor ($lang)', async ({ lang, actorId, notice }) => {
+    const storage = memoryStorage();
+    storage.setItem('platform:lang', lang);
+    vi.stubGlobal('localStorage', storage);
+    const controls = lang === 'ko'
+      ? { confirm: '확인', record: '결정 기록', recheck: '같은 요청 다시 확인', reRecord: '내 결정으로 다시 기록' }
+      : { confirm: 'Confirm', record: 'Record decision', recheck: 'Re-check same request', reRecord: 'Re-record my decision' };
+    let newer = false;
+    const host = mountRound(
+      `&request=${ID}&attempt=${ID}&vfItem=VF-002`,
+      q => {
+        const current = detail('VF-002', newer ? {
+          pending: false, waitingReason: null, decisionVersion: 1,
+          currentDecision: { decisionId: ID, choice: 'confirm', actor: { id: actorId, displayName: 'u1' }, recordedAt: AT, version: 1 },
+          reason: '확인 사유',
+        } : {});
+        return ok(review({ rows: [current], selected: q.params.itemId ? current : null }));
+      },
+      () => {
+        newer = true;
+        return { outcome: 'unknown', data: null, version: null, fieldErrors: [], replayed: false, correlationId: 'lost', message: 'timeout' };
+      },
+    );
+
+    await waitFor(() => expect(button(controls.record)).toBeTruthy());
+    act(() => radio(controls.confirm).click());
+    setInput(reasonInput(), '확인 사유');
+    act(() => button(controls.record).click());
+
+    await waitFor(() => expect(document.body.textContent).toContain(notice));
+    expect(button(controls.recheck)).toBeTruthy();
+    expect(() => button(controls.reRecord)).toThrow();
+    expect(() => button(controls.record)).toThrow();
+    expect(host.actions).toHaveLength(1);
+  });
+
   it('F2: a re-record whose reply is lost offers only the same-request retry once the detail version rises', async () => {
     let phase: 'initial' | 'conflict' | 'landed' = 'initial';
     let sends = 0;

@@ -271,7 +271,7 @@ describe('Scope B screens in English mode (#3722)', () => {
 
   it.each<{ lang: 'ko' | 'en'; name: string; wrap: boolean }>([
     { lang: 'en', name: 'Round detail views', wrap: true },
-    { lang: 'ko', name: 'Round 상세 보기', wrap: false },
+    { lang: 'ko', name: '차수 상세 보기', wrap: false },
   ])('wraps the Round tab list only in English ($lang)', ({ lang, name, wrap }) => {
     render(
       <MenuQueryHost navigate={vi.fn()} time={time} lang={lang}>

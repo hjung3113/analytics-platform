@@ -1,4 +1,4 @@
-import { useI18n } from '@ap/kernel';
+import { useI18n, usePlatform } from '@ap/kernel';
 import { Button, Callout, DecisionReasonField, RadioGroup, RadioGroupItem, useImeEnterGuard } from '@ap/ui';
 import { useId, useState, type FormEvent, type ReactNode } from 'react';
 import {
@@ -17,12 +17,13 @@ function activeConflict(item: VfDetail, draft: VfDraft | undefined): VfConflictC
   return null;
 }
 
-function conflictTitle(code: VfConflictCode, latest: VfDecision | null, lang: Lang): string {
+function conflictTitle(code: VfConflictCode, latest: VfDecision | null, lang: Lang, actorId?: string): string {
   switch (code) {
     case 'supersedes_mismatch':
-      return latest
-        ? vfText.conflictSuperseded(latest.actor.displayName || vfText.otherUser[lang], vfText.choice[latest.choice][lang])[lang]
-        : vfText.conflictSupersededGeneric[lang];
+      if (!latest) return vfText.conflictSupersededGeneric[lang];
+      const choice = vfText.choice[latest.choice][lang];
+      if (latest.actor.id === actorId) return vfText.conflictAlreadyRecorded(choice)[lang];
+      return vfText.conflictSuperseded(latest.actor.displayName || vfText.otherUser[lang], choice)[lang];
     case 'binding_stale':
       return vfText.conflictBindingStale[lang];
     case 'item_not_decidable':
@@ -59,6 +60,7 @@ export function VfDecide({ item, canDecide, draft, pending, writeResult, submitt
   onChangeDraft(draft: VfDraft): void; onDismissDraft(): void; onSubmit: VfDecideSubmit; onRetryWrite(): void;
 }) {
   const { lang, tx } = useI18n();
+  const { user } = usePlatform();
   const [checked, setChecked] = useState(false);
   const formId = useId();
   const ime = useImeEnterGuard();
@@ -112,7 +114,7 @@ export function VfDecide({ item, canDecide, draft, pending, writeResult, submitt
   if (!showForm && !failure && !conflict && !editable) return null;
   return <section className="grid min-w-0 gap-3" aria-label={tx(vfText.decisionLegend)}>
     {showForm ? null : failure}
-    {conflict ? <Callout tone="amber" size="compact" title={conflictTitle(conflict, decision, lang)}>
+    {conflict ? <Callout tone="amber" size="compact" title={conflictTitle(conflict, decision, lang, user.id)}>
       <div className="grid gap-2">
         {decision ? <p>{tx(vfText.conflictLatest(tx(vfText.choice[decision.choice]), decision.actor.displayName || '—', item.reason))}</p> : null}
         <p>{tx(vfText.conflictDraft(choiceLabel, input.reason))}</p>

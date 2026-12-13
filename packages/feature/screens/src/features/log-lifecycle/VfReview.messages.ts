@@ -75,6 +75,10 @@ export const vfText = {
     ko: `${actor}가 먼저 ‘${choice}’로 결정했습니다.`,
     en: `${actor} already recorded ‘${choice}’.`,
   }),
+  conflictAlreadyRecorded: (choice: string): HostText => ({
+    ko: `‘${choice}’ 결정이 이미 기록되었습니다.`,
+    en: `Your decision ‘${choice}’ is already recorded.`,
+  }),
   conflictSupersededGeneric: {
     ko: '다른 결정이 먼저 기록되어 버전이 바뀌었습니다. 최신 결정을 확인한 뒤 다시 기록해 주세요.',
     en: 'Another decision was recorded first and the version changed. Review the latest decision and try again.',
@@ -102,14 +106,14 @@ export const vfText = {
   reRecord: { ko: '내 결정으로 다시 기록', en: 'Re-record my decision' },
   dismiss: { ko: '취소', en: 'Cancel' },
   otherUser: { ko: '다른 사용자', en: 'Another user' },
-  roundClosed: { ko: '종료된 Round의 항목은 결정할 수 없습니다.', en: 'Items in a closed Round cannot be decided.' },
+  roundClosed: { ko: '종료된 차수의 항목은 결정할 수 없습니다.', en: 'Items in a closed Round cannot be decided.' },
   recheckRefused: {
     ko: '기록 권한이 다시 확인되면 같은 요청으로 결과를 확인할 수 있습니다.',
     en: 'Once recording permission is restored, you can re-check the result with the same request.',
   },
   drawerTitle: { ko: '로그 검증 항목 상세', en: 'Item detail' },
   drawerSubtitle: (round: number, attempt?: number): HostText => ({
-    ko: attempt === undefined ? `Round ${round}` : `Round ${round} · 시도 #${attempt}`,
+    ko: attempt === undefined ? `${round}차` : `${round}차 · 시도 #${attempt}`,
     en: attempt === undefined ? `Round ${round}` : `Round ${round} · attempt #${attempt}`,
   }),
   evidence: { ko: '로그 검증 근거', en: 'Log validation evidence' },
@@ -182,7 +186,7 @@ export const vfText = {
   },
   blockedNoDecisions: { ko: '적용할 유효한 결정이 없습니다.', en: 'No valid decisions to apply.' },
   blockedClosed: {
-    ko: '종료된 Round에서는 새 후속 처리 요청을 만들 수 없습니다.',
+    ko: '종료된 차수에서는 새 후속 처리 요청을 만들 수 없습니다.',
     en: 'Cannot create a follow-up request on a closed Round.',
   },
   appliedStale: { ko: '적용 뒤 결정 변경 · 다시 적용 필요', en: 'Decisions changed after apply · Re-apply needed' },

@@ -79,7 +79,7 @@ describe('VF 검토 항목 detail in the item detail frame (#3809)', () => {
     expect(property('결정 가능 여부')).toHaveTextContent('결정 가능');
     expect(visibleText(property('현재 결정'))).toBe('확인검토자 A');
     expect(property('적용 상태')).toHaveTextContent('적용됨');
-    expect(property('Round · 시도')).toHaveTextContent('Round 3 · 시도 #1');
+    expect(property('차수 · 시도')).toHaveTextContent('3차 · 시도 #1');
     expect(property('사람 등록 항목')).toHaveTextContent('없음');
 
     expect(region('activity').getByRole('heading', { name: '활동' })).toBeVisible();

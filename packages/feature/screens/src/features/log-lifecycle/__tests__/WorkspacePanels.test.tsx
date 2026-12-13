@@ -211,7 +211,7 @@ it('shortens opinion and failed-rule UUID labels while keeping the source locati
 it('marks the selected workspace Round view with the shared active tab style', () => {
   open({ ...round, latestAttempt });
   fireEvent.click(stage('자동 검증'));
-  const views = within(screen.getByRole('tablist', { name: 'Round 상세 보기' }));
+  const views = within(screen.getByRole('tablist', { name: '차수 상세 보기' }));
   const execution = views.getByRole('tab', { name: '실행 정보' });
   const results = views.getByRole('tab', { name: '결과·결함' });
   expect(execution).toHaveAttribute('aria-selected', 'true');

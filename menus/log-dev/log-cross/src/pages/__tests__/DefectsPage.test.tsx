@@ -365,7 +365,7 @@ describe('DefectsPage', () => {
     await waitFor(() => expect(document.body.textContent).toContain('VF-001'));
     expect(document.body.textContent).toContain('결함 목록');
     expect(document.body.textContent).toContain('ETCH-300');
-    expect(document.body.textContent).toContain('Round 3');
+    expect(document.body.textContent).toContain('3차');
     expect(document.body.textContent).toContain('3.2.1');
     expect(document.body.textContent).toContain('적용됨');
     expect(document.body.textContent).toContain('적용 뒤 변경');
@@ -505,7 +505,7 @@ describe('DefectsPage', () => {
 
     await waitFor(() => expect(document.body.textContent).toContain('근거 변경으로 재확인 대기 2건'));
     const reconfirmSection = () => element('[data-testid="vf-defects-reconfirm"]');
-    expect(reconfirmSection().textContent).toContain('닫힌 Round 1건');
+    expect(reconfirmSection().textContent).toContain('종료된 차수 1건');
     expect(reconfirmSection().textContent).toContain('VF-004');
 
     click(button('다음', reconfirmSection()));
@@ -778,7 +778,7 @@ describe('DefectsPage', () => {
       expect(text).not.toContain('ETCH-300');
       expect(text).not.toContain('7건');
       expect(text).not.toContain('근거 변경으로 재확인 대기');
-      expect(text).not.toContain('닫힌 Round');
+      expect(text).not.toContain('종료된 차수');
       expect(text).not.toContain('VF-004');
       expect(document.querySelector('[role="combobox"][aria-label="모델"]')).toBeNull();
 
