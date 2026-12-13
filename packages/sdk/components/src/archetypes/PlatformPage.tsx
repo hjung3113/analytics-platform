@@ -235,6 +235,8 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
       const band = pageHeader.current;
       const width = band?.getBoundingClientRect().width ?? 0;
       if (!band || width <= 0) return;
+      // Before reading overflow: a short title must not hold the unused part of its floor.
+      if (heading.current) fitTitleFloor(heading.current);
       const prev = yieldRef.current;
       // A truncated title lead can fit its wrapper and the band because `truncate` clips the label inside it.
       const lead = titleLeadElement.current;
@@ -271,7 +273,7 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
     finally { programmaticDescriptionFocus.current = false; }
   }, [headerYield.description]);
   // Remeasure after stages change so overflow can close the next stage before paint.
-  useLayoutEffect(() => { measureRef.current(); }, [headerYield, shareArrival, leadKey, global.scopeId, lang]);
+  useLayoutEffect(() => { measureRef.current(); }, [headerYield, shareArrival, leadKey, global.scopeId, lang, title]);
   const arrivalTargetRef = useRef(arrivalTarget);
   useLayoutEffect(() => { arrivalTargetRef.current = arrivalTarget; });
   function focusPageDestination(target: HTMLElement) {
@@ -423,7 +425,7 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
         if (targetRect.left < left) header.scrollLeft += Math.floor(targetRect.left - left);
         else if (targetRect.right > right) header.scrollLeft += Math.ceil(targetRect.right - right);
       }} className="flex h-[50px] shrink-0 overflow-x-auto items-center justify-between gap-3 border-b border-border-subtle bg-surface-canvas px-4">
-        {/* Explicit min-width = only the parts that cannot shrink (title minimum 7rem + star 1.5rem + yielded description
+        {/* Explicit min-width = only the parts that cannot shrink (title minimum 7rem, less for a shorter title (`fitTitleFloor`), + star 1.5rem + yielded description
             icon 1.5rem + gaps 0.5rem). The automatic minimum would be the nowrap text's min-content (min-w-0 does not lower
             that contribution), so an un-yielded header overflowed; a fixed 7rem let the shrink-0 controls spill
             into the right group (#398 AA2-1). */}
@@ -501,6 +503,22 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
       : wrapBody ? wrapBody(content) : content}</div>
     </div>
   </div></ReturnRowShown.Provider></PageBoundContext.Provider></PageFlowContext.Provider></QueryBarStatusContext.Provider></QueryBarExtensionContext.Provider></PageDensityProvider></WorkspaceQueryBarContext.Provider>;
+}
+
+/** h1 `min-w-28`, the same 7rem the left group's minimum counts. */
+const TITLE_FLOOR_REM = 7;
+
+/** Lowers the title floor to the title's own text width when that is shorter (#4036), for the h1 and the group holding it. */
+function fitTitleFloor(heading: HTMLHeadingElement) {
+  const range = document.createRange();
+  range.selectNodeContents(heading);
+  // A range reports the full text even while `truncate` clips it; 0 = no layout to measure (jsdom).
+  const text = Math.ceil(range.getBoundingClientRect?.().width ?? 0);
+  const floor = TITLE_FLOOR_REM * (parseFloat(getComputedStyle(document.documentElement).fontSize) || 16);
+  const unused = text > 0 ? Math.max(0, floor - text) : 0;
+  heading.style.minWidth = unused ? `${floor - unused}px` : '';
+  const group = heading.parentElement;
+  if (group) group.style.minWidth = unused ? `calc(var(--header-left-min) - ${unused}px)` : '';
 }
 
 /** The screen standing in for a page whose Scope is not usable: one branch per `scope.status` (everything but `valid`; `forbidden` is the default branch and carries the request entry, place (c)). */

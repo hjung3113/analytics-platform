@@ -329,6 +329,24 @@ describe('page header yield order (#303)', () => {
     expect(screen.getByRole('button', { name: '즐겨찾기에 추가' })).toHaveClass('shrink-0');
   });
 
+  // #4036: the 7rem title floor held unused width for a short title and pushed the header into a horizontal scroll.
+  it.each([
+    { textWidth: 81.3, floor: '82px', leftMin: 'calc(var(--header-left-min) - 30px)' },
+    { textWidth: 200, floor: '', leftMin: '' },
+    { textWidth: 0, floor: '', leftMin: '' },
+  ])('floors the title at 7rem or its own $textWidth px of text, whichever is less', async ({ textWidth, floor, leftMin }) => {
+    headerWidths();
+    const createRange = document.createRange.bind(document);
+    vi.spyOn(document, 'createRange').mockImplementation(() => Object.assign(createRange(), {
+      getBoundingClientRect: () => ({ width: textWidth }) as DOMRect,
+    }));
+    window.history.replaceState(null, '', '/?v=1&scopeId=MEM');
+    const view = render(page(vi.fn()));
+    await screen.findByText('page body');
+    expect(screen.getByRole('heading', { level: 1 }).style.minWidth).toBe(floor);
+    expect((view.container.querySelector('header')!.firstElementChild as HTMLElement).style.minWidth).toBe(leftMin);
+  });
+
   it.each(['{Enter}', ' '])('selects a secondary action with %s and returns focus; Escape also returns focus', async key => {
     const user = userEvent.setup();
     headerWidths();
