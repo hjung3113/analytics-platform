@@ -43,7 +43,7 @@ test.describe('Mono table typography (#2726)', () => {
 
 test.describe('관리 레이아웃 필터 줄 — 레일 없음 (06 §12.6, ADR-0105)', () => {
   for (const [lang, headers] of [
-    ['ko', [['targetType', '대상 유형']]],
+    ['ko', [['action', '작업'], ['targetType', '대상 유형'], ['changes', '변경 필드'], ['original', '원본']]],
     ['en', [['action', 'Action'], ['source', 'Source'], ['targetType', 'Target type'],
       ['changes', 'Changed fields'], ['original', 'Source values']]],
   ] as const) {
@@ -96,6 +96,8 @@ test.describe('관리 레이아웃 필터 줄 — 레일 없음 (06 §12.6, ADR-
       const original = table.getByRole('columnheader', { name: originalName, exact: true });
       const actions = table.getByRole('columnheader', { name: actionsName, exact: true });
       await expect(original).toBeVisible();
+      // The vertical scrollbar of the loaded rows narrows the scrollport, so measure after they are there.
+      await expect(table.locator('[role="row"][data-row-id]').first()).toBeVisible();
       expect(await table.getByRole('columnheader').evaluateAll(nodes => nodes.map(node => node.getAttribute('data-column'))))
         .toEqual(['at', 'actor', 'action', 'source', 'targetType', 'targetId', 'changes', 'original', 'reason', '_action']);
       expect(await table.evaluate(node => node.parentElement?.scrollLeft)).toBe(0);
