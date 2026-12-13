@@ -29,7 +29,8 @@ function MetadataTable<T extends { id: string }>({ rows, title, columns, rowActi
 /** Own keys only: history snapshots are server JSON, so a key like `constructor` must not resolve to an inherited member. */
 const own = <T,>(table: Readonly<Record<string, T>>, key: string): T | undefined => (Object.hasOwn(table, key) ? table[key] : undefined);
 const projectKinds = { new: formText.kindNew, redevelopment: formText.kindRedevelopment };
-const IDENTITY_FIELDS = new Set(['modelId', 'ownerActorId', 'softwareId', 'gateDecisionId', 'attachmentId', 'roundId']);
+/** Text a person typed is shown as typed (LOG-12). UUIDs in system text are shortened. */
+const TYPED_TEXT_FIELDS = new Set(['recipient']);
 /** Internal row references with nothing for a reader to act on. */
 const INTERNAL_FIELDS = new Set(['eventId']);
 /** Inside `summaryRef`, attempt/gate UUIDs are internal references; readable fields (`verdict`, `verdictRevision`) stay. */
@@ -51,18 +52,16 @@ function formatSnapshotScalar(key: string | null, entry: unknown, lang: 'ko' | '
   }
   if (text) return formatText(text, lang);
   const raw = String(entry);
-  const isIdentity = key !== null && (IDENTITY_FIELDS.has(key) || key.endsWith('Id'));
-  if (isIdentity || (key !== null && lifecycleIds.isUuid(raw))) return lifecycleIds.shortUuidsIn(raw);
-  return raw;
+  return key === null || TYPED_TEXT_FIELDS.has(key) ? raw : lifecycleIds.shortUuidsIn(raw);
 }
 
-function formatSnapshotArray(items: readonly unknown[], lang: 'ko' | 'en'): string {
+function formatSnapshotArray(key: string | null, items: readonly unknown[], lang: 'ko' | 'en'): string {
   if (items.length === 0) return formatText(lifecycleMessages.none, lang);
   return items.map(item => {
     if (item === null || item === undefined) return formatText(lifecycleMessages.unassigned, lang);
-    if (Array.isArray(item)) return formatSnapshotArray(item, lang);
+    if (Array.isArray(item)) return formatSnapshotArray(key, item, lang);
     if (isRecord(item)) return formatSnapshotRecord(item, lang, { separator: ', ', emptyAsNone: true }) ?? formatText(lifecycleMessages.none, lang);
-    return formatSnapshotScalar(null, item, lang);
+    return formatSnapshotScalar(key, item, lang);
   }).join(', ');
 }
 
@@ -90,7 +89,7 @@ function formatSnapshotRecord(record: Record<string, unknown>, lang: 'ko' | 'en'
       continue;
     }
     let display: string;
-    if (Array.isArray(entry)) display = formatSnapshotArray(entry, lang);
+    if (Array.isArray(entry)) display = formatSnapshotArray(key, entry, lang);
     else if (isRecord(entry)) display = formatSnapshotRecord(entry, lang, { separator: ', ', emptyAsNone: true }) ?? formatText(lifecycleMessages.none, lang);
     else display = formatSnapshotScalar(key, entry, lang);
     parts.push(`${label}: ${display}`);
@@ -101,7 +100,7 @@ function formatSnapshotRecord(record: Record<string, unknown>, lang: 'ko' | 'en'
 
 export function formatProjectEventSnapshot(value: unknown, lang: 'ko' | 'en', options?: { omit?: ReadonlySet<string> }): string | null {
   if (value === null || value === undefined) return null;
-  if (Array.isArray(value)) return formatSnapshotArray(value, lang);
+  if (Array.isArray(value)) return formatSnapshotArray(null, value, lang);
   if (!isRecord(value)) return formatSnapshotScalar(null, value, lang);
   return formatSnapshotRecord(value, lang, options);
 }

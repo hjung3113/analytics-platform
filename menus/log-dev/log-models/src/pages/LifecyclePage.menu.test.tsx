@@ -255,6 +255,36 @@ describe('F-1 list page ownership', () => {
 });
 
 describe('project history snapshot', () => {
+  it('shortens a sent verdict revision and preserves the UUID-shaped recipient in History', async () => {
+    const revisionId = '14470000-0000-4000-8000-000000000901';
+    const recipient = '25580000-0000-4000-8000-000000000902';
+    const added = {
+      ...fixtureEvents[0]!,
+      id: '477a0000-0000-4000-8000-000000000905',
+      kind: 'result_sent' as const,
+      before: {},
+      after: {
+        roundId: ROUND,
+        recipient,
+        summaryRef: { verdict: 'incomplete', verdictRevision: `rev:${revisionId}` },
+      },
+    };
+    fixtureEvents.push(added);
+    try {
+      mount('project');
+      await waitFor(() => expect(button('로그')).toBeTruthy());
+      const historyTab = [...document.querySelectorAll<HTMLElement>('[role="tab"]')].find(t => t.textContent?.startsWith('이력'));
+      act(() => { historyTab!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 })); });
+      await waitFor(() => expect(document.body.textContent).toContain('3차 보낸 기록'));
+      const historyPanel = document.querySelector('[role="tabpanel"]:not([hidden])')?.textContent ?? '';
+      expect.soft(historyPanel).toContain('판정 리비전: rev:14470000…');
+      expect.soft(historyPanel).toContain(`받는 사람: ${recipient}`);
+      expect(historyPanel).not.toContain(revisionId);
+    } finally {
+      fixtureEvents.splice(fixtureEvents.indexOf(added), 1);
+    }
+  });
+
   it('names the event Round on a send record in project history', async () => {
     const added = { ...fixtureEvents[0]!, id: '14470000-0000-4000-8000-000000000699', kind: 'result_sent' as const,
       before: null, after: { roundId: ROUND, recipient: '합성 검증팀' } };

@@ -28,6 +28,13 @@ describe('W-4030 first-use fixes in log-models', () => {
     const recipient = `${softwareId}@example.invalid`;
     const text = formatProjectEventSnapshot({ softwareId, recipient }, 'ko');
 
+    const firstRecipient = '25580000-0000-4000-8000-000000000902';
+    const secondRecipient = '25580000-0000-4000-8000-000000000903';
+    const first = formatProjectEventSnapshot({ recipient: firstRecipient }, 'ko');
+    const second = formatProjectEventSnapshot({ recipient: secondRecipient }, 'ko');
+    expect.soft(first).toBe(`받는 사람: ${firstRecipient}`);
+    expect.soft(second).not.toBe(first);
+
     expect(text).toBe(`SW: 14470000… · 받는 사람: ${recipient}`);
     expect(formatProjectEventSnapshot(recipient, 'ko')).toBe(recipient);
   });
@@ -80,6 +87,37 @@ describe('W-4030 first-use fixes in log-models', () => {
     expect(formatProjectEventSnapshot({ roundId, recipient: '합성 수신처 C' }, 'en')).toBe(
       'Round ID: cc6838a2… · Recipient: 합성 수신처 C',
     );
+  });
+
+  it('shortens a prefixed verdict revision in both languages', () => {
+    const revisionId = '14470000-0000-4000-8000-000000000901';
+    const snapshot = {
+      recipient: '합성 수신처',
+      summaryRef: { verdict: 'incomplete', verdictRevision: `rev:${revisionId}` },
+    };
+    const ko = formatProjectEventSnapshot(snapshot, 'ko');
+    const en = formatProjectEventSnapshot(snapshot, 'en');
+
+    expect.soft(ko).toBe('받는 사람: 합성 수신처 · 보낸 요약: 판정: 불완전, 판정 리비전: rev:14470000…');
+    expect.soft(en).toBe('Recipient: 합성 수신처 · Summary: Verdict: Incomplete, Verdict revision: rev:14470000…');
+    expect(ko).not.toContain(revisionId);
+    expect(en).not.toContain(revisionId);
+  });
+
+  it('shortens a prefixed UUID under an unknown key', () => {
+    const revisionId = '14470000-0000-4000-8000-000000000901';
+    expect(formatProjectEventSnapshot({ futureRevision: `rev:${revisionId}` }, 'ko'))
+      .toBe('futureRevision: rev:14470000…');
+  });
+
+  it('shortens UUIDs in an array under an unknown key', () => {
+    const firstId = '14470000-0000-4000-8000-000000000901';
+    const secondId = '36690000-0000-4000-8000-000000000904';
+    const text = formatProjectEventSnapshot({ futureIds: [firstId, secondId] }, 'ko');
+
+    expect(text).toBe('futureIds: 14470000…, 36690000…');
+    expect(text).not.toContain(firstId);
+    expect(text).not.toContain(secondId);
   });
 
   it('omits internal eventId on round_log_file_deleted and returns null for empty before snapshots', () => {
