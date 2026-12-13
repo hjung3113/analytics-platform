@@ -4,7 +4,7 @@ import type { ItemRow } from './repositories/item-read.js';
 const object = (value: unknown): Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
 
 /** Response-only projection. Unknown Site fails closed; arbitrary saved page keys may also contain equipment IDs. */
-export function maskItem(row: ItemRow, grants: readonly ScopeGrant[]) {
+export function maskItem<Row extends ItemRow>(row: Row, grants: readonly ScopeGrant[]) {
   const visible = hasRequestScope(object(row.origin?.context), grants);
   // Infer each whole row separately so masking does not hide keys of the visible targets.
   if (!visible) {

@@ -21,6 +21,7 @@ export async function getDraft(db: Tx, workspaceId: string, layoutId: string) {
     .select()
     .from(layoutDrafts)
     .where(and(eq(layoutDrafts.workspaceId, workspaceId), eq(layoutDrafts.layoutId, layoutId)));
+  // Only validateLayout-checked equipment-layout documents are stored (actions.ts), and the DB CHECK requires a JSON object.
   return r
     ? { id: r.id, layoutId: r.layoutId, version: String(r.version), document: r.document, updatedAt: iso(r.updatedAt) }
     : null;
@@ -40,6 +41,7 @@ export async function getRevision(db: Tx, workspaceId: string, layoutId: string,
     .select()
     .from(layoutRevisions)
     .where(and(eq(layoutRevisions.workspaceId, workspaceId), eq(layoutRevisions.layoutId, layoutId), eq(layoutRevisions.revision, revision)));
+  // Only validateLayout-checked equipment-layout documents are stored (actions.ts), and the DB CHECK requires a JSON object.
   return r
     ? { id: r.id, layoutId: r.layoutId, revision: r.revision, document: r.document, publishedAt: iso(r.publishedAt) }
     : null;

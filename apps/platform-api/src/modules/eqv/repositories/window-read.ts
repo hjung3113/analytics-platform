@@ -28,7 +28,7 @@ export async function listWindowRows(db: Tx, workspaceId: string, equipmentId: s
     .orderBy(asc(t.fromAt), asc(t.importedAt), asc(t.hash));
 }
 
-export async function getWindowRow(db: Tx, workspaceId: string, equipmentId: string, hash: string): Promise<WindowRow | null> {
+export async function getWindowRow(db: Tx, workspaceId: string, equipmentId: string, hash: string) {
   const t = sampleWindows;
   const [r] = await db.select().from(t).where(and(eq(t.workspaceId, workspaceId), eq(t.equipmentId, equipmentId), eq(t.hash, hash)));
   return r ?? null;
@@ -53,14 +53,8 @@ export async function findStagedFor(db: Tx, workspaceId: string, equipmentId: st
   return r ?? null;
 }
 
-export interface FleetEquipmentRow {
-  equipmentId: string;
-  label: string;
-  modelId: string;
-}
-
 /** The first `limit` equipment by id whose Hub model the viewer may see; the filter is in the statement, before the limit, so hidden equipment never takes a slot or changes a count (#1878). */
-export async function listEquipmentRows(db: Tx, viewer: Viewer, limit: number): Promise<FleetEquipmentRow[]> {
+export async function listEquipmentRows(db: Tx, viewer: Viewer, limit: number) {
   return db
     .select({ equipmentId: equipment.equipmentId, label: equipment.label, modelId: equipment.modelId })
     .from(equipment)
@@ -79,18 +73,10 @@ export async function equipmentIdExists(db: Tx, workspaceId: string, equipmentId
   return r !== undefined;
 }
 
-export interface LatestWindow {
-  equipmentId: string;
-  hash: string;
-  from: string;
-  to: string;
-  inventory: unknown;
-}
-
 const idList = (ids: readonly string[]) => sql.join(ids.map((id) => sql`${id}`), sql`, `);
 
 /** The latest active window (greatest `from`) of each given equipment, with its Inventory. */
-export async function latestActiveWindows(db: Tx, workspaceId: string, ids: readonly string[]): Promise<LatestWindow[]> {
+export async function latestActiveWindows(db: Tx, workspaceId: string, ids: readonly string[]) {
   if (ids.length === 0) return [];
   const rows = await db.execute<{ equipment_id: string; hash: string; from_at: string; to_at: string; inventory: unknown }>(sql`
     select distinct on (equipment_id) equipment_id, hash, from_at, to_at, inventory
@@ -108,15 +94,8 @@ export async function equipmentWithWindows(db: Tx, workspaceId: string, ids: rea
   return new Set(rows.rows.map((r) => r.equipment_id));
 }
 
-export interface LatestBindingRow {
-  equipmentId: string;
-  layoutId: string;
-  layoutRevision: string;
-  mappingHash: string;
-}
-
 /** The Binding with the greatest `effective_from` of each given equipment. */
-export async function latestBindings(db: Tx, workspaceId: string, ids: readonly string[]): Promise<LatestBindingRow[]> {
+export async function latestBindings(db: Tx, workspaceId: string, ids: readonly string[]) {
   if (ids.length === 0) return [];
   const rows = await db.execute<{ equipment_id: string; layout_id: string; layout_revision: string; mapping_hash: string }>(sql`
     select distinct on (equipment_id) equipment_id, layout_id, layout_revision, mapping_hash

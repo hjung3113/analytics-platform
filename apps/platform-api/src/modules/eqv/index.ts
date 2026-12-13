@@ -21,6 +21,12 @@ export interface EqvContributionDeps extends EqvDeps {
 }
 
 /** Layout, Template, equipment-option (#1645), Onboarding (#1658) and Sample Window·Fleet declarations for the menu-dispatch registry. */
-export function eqvContribution(deps: EqvContributionDeps): MenuDispatchContribution {
-  return { replayJudges: eqvReplayJudges(deps.knowledgeLookup), endpoints: [...eqvEndpoints(deps), ...onboardingEndpoints(deps)], unimplementedEndpoints: ['eqv.topview-context', 'eqv.topview-events'], actions: [...eqvActions(deps), ...onboardingActions(deps), ...windowActions(deps)], permissions: EQV_MENU_PERMISSIONS };
+export function eqvContribution(deps: EqvContributionDeps) {
+  return {
+    replayJudges: eqvReplayJudges(deps.knowledgeLookup),
+    endpoints: [...eqvEndpoints(deps), ...onboardingEndpoints(deps)] as const,
+    unimplementedEndpoints: ['eqv.topview-context', 'eqv.topview-events'],
+    actions: [...eqvActions(deps), ...onboardingActions(deps), ...windowActions(deps)],
+    permissions: EQV_MENU_PERMISSIONS,
+  } satisfies MenuDispatchContribution;
 }
