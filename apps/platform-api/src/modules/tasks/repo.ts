@@ -6,6 +6,7 @@ import type { Scope, ScopeActorContext } from '../permissions/scope-service.js';
 
 import type {
   FindingSourceType,
+  ReporterFacingStatus,
   TaskCommentKind,
   TaskDetailSource,
   TaskPriority,
@@ -667,7 +668,7 @@ export async function countGroupedTasksForReport(
       WHERE report_tasks.status = ${stateLiteral<TaskStatus>('released')}
     ), released_vocs AS (
       SELECT task_id,
-        bool_or(reporter_facing_status NOT IN ('resolved', 'closed')) AS unresolved
+        bool_or(reporter_facing_status NOT IN (${stateLiteral<ReporterFacingStatus>('resolved')}, ${stateLiteral<ReporterFacingStatus>('closed')})) AS unresolved
       FROM released_voc_links GROUP BY task_id
     ), released_updates AS (
       SELECT DISTINCT link.task_id

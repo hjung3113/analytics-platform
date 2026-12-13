@@ -1,7 +1,13 @@
 // Read side of the improvement items (#1328 a): `improvement.*` tables only (plus the actor display name), every
 // statement scoped to the session's workspace. Nothing here writes.
 
-import { type SQL, and, asc, count, desc, eq, exists, ilike, inArray, isNotNull, isNull, notInArray, or } from 'drizzle-orm';
+import type {
+  ImprovementEffectResult,
+  ImprovementItemEventType,
+  ImprovementItemStatus,
+  ImprovementTargetKind,
+} from '@ap/feature-shared/enums';
+import { type GetColumnData, type SQL, and, asc, count, desc, eq, exists, ilike, inArray, isNotNull, isNull, notInArray, or } from 'drizzle-orm';
 import { type AnyPgColumn, alias } from 'drizzle-orm/pg-core';
 
 import { actors } from '../../../db/schema/core.js';
@@ -14,7 +20,7 @@ import { escapeLikePattern } from '../../../lib/sql-like.js';
 import type { DetailKey, EventQuery, ItemListQuery } from '../domain/item-params.js';
 
 export interface ItemTargetRow {
-  kind: string;
+  kind: ImprovementTargetKind;
   externalKey: string;
   displayName: string;
 }
@@ -25,11 +31,11 @@ export interface ItemRow {
   action: string | null;
   /** `YYYY-MM-DD`, a calendar day without a time zone. */
   actionDate: string | null;
-  status: string;
+  status: ImprovementItemStatus;
   assignee: { id: string; displayName: string } | null;
   quest: { id: string; titleSnapshot: string } | null;
   origin: { menuId: string; context: unknown } | null;
-  effectResult: string | null;
+  effectResult: ImprovementEffectResult | null;
   effectNote: string | null;
   effectCompareLink: string | null;
   dropReason: string | null;
@@ -43,7 +49,7 @@ export interface ItemRow {
 export interface ItemEventRow {
   id: string;
   seq: number;
-  eventType: string;
+  eventType: ImprovementItemEventType;
   actor: { id: string; displayName: string };
   occurredAt: string;
   changes: unknown;
@@ -107,13 +113,16 @@ async function targetsOf(tx: Tx, workspaceId: string, itemIds: string[]): Promis
 }
 
 /** `in` / `notIn` over a nullable column: `notIn` drops rows without a value too. `isEmpty` / `isNotEmpty` test the null. */
-function columnFilter(column: AnyPgColumn, condition: FilterCondition | undefined): SQL | undefined {
+function columnFilter<Column extends AnyPgColumn>(
+  column: Column,
+  condition: (Omit<FilterCondition, 'values'> & { values: NoInfer<GetColumnData<Column, 'raw'>>[] }) | undefined,
+): SQL | undefined {
   if (!condition) return undefined;
   switch (condition.op) {
     case 'in':
-      return inArray(column, condition.values);
+      return inArray<Column>(column, condition.values);
     case 'notIn':
-      return and(isNotNull(column), notInArray(column, condition.values));
+      return and(isNotNull(column), notInArray<Column>(column, condition.values));
     case 'isEmpty':
       return isNull(column);
     default:
@@ -186,7 +195,7 @@ export async function getItemReference(
   tx: Tx,
   workspaceId: string,
   itemId: string,
-): Promise<{ itemNo: number; status: string } | null> {
+): Promise<{ itemNo: number; status: ImprovementItemStatus } | null> {
   if (!UUID_REGEX.test(itemId)) return null;
   const [row] = await tx
     .select({ itemNo: i.itemNo, status: i.status })

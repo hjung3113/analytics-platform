@@ -4,7 +4,7 @@ import { Button, Card, Checkbox, COMMENT_BODY_MAX, FormField, Input, Textarea, u
 import { VALIDATION_ISSUE_LIMITS as ISSUE_LIMITS } from '@ap/feature-shared';
 import { type CursorPage, type DiscussionComment, type LifecycleApi, type Params, type ReadState, type RoundDetail, type RuleResult, type ScreenProps, type ValidationIssueRow, type WriteResult } from './contracts';
 import { ReadView, Section, writeFailure, WriteError } from './presentation';
-import { formText, sharedText } from './messages';
+import { formText, projectText, sharedText } from './messages';
 import { discussionText } from './Discussion.messages';
 import { roundText } from './Round.messages';
 import { useHostIds } from '../../lib/host/host-seam';
@@ -354,7 +354,7 @@ export function IssueRegister({ ui, round, controller, returnFocusRef, onClose, 
     <WriteFeedback controller={controller} slotKey={key} onRetry={() => { requested.current = controller.retry(key); }} />
     <div className="flex justify-end gap-2"><Button type="button" variant="secondary" size="toolbar" onClick={onClose}>{tx(formText.close)}</Button><Button type="submit" variant="primary" size="toolbar" disabled={locked || !controller.canRegister}>{pending ? tx(formText.saving) : tx(roundText.registerItem)}</Button></div>
   </form>}</>;
-  return ui.drawer({ title: tx(roundText.registerItem), subtitle: `Round ${round.seq}`, body, requestClose: onClose, returnFocusRef });
+  return ui.drawer({ title: tx(roundText.registerItem), subtitle: tx(projectText.roundSeq(round.seq)), body, requestClose: onClose, returnFocusRef });
 }
 
 /**

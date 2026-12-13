@@ -1,3 +1,10 @@
+import {
+  IMPROVEMENT_EFFECT_RESULTS,
+  IMPROVEMENT_ITEM_EVENT_TYPES,
+  IMPROVEMENT_ITEM_STATUSES,
+  IMPROVEMENT_TARGET_KINDS,
+  type ImprovementItemStatus,
+} from '@ap/feature-shared/enums';
 import { sql } from 'drizzle-orm';
 import {
   bigint,
@@ -14,6 +21,7 @@ import {
   uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core';
+import { checkValues, stateLiteral } from './check-values.js';
 import { actors, workspaces } from './core.js';
 
 // Improvement items (#1328 node a, design docs/design/features/improvement-items.md, ADR-0106 amendment 2): one
@@ -30,10 +38,6 @@ export const improvementSchema = pgSchema('improvement');
 const PROBLEM_MAX = 500;
 const LONG_TEXT_MAX = 2000;
 const SHORT_TEXT_MAX = 200;
-const STATUSES = "('open','in_progress','done','verified','dropped')";
-const EFFECT_RESULTS = "('effective','ineffective','inconclusive')";
-const TARGET_KINDS = "('equipment','process')";
-const EVENT_TYPES = "('created','updated','status_changed','assigned','quest_linked','reopened')";
 
 /** Per-workspace allocator of `item.item_no` (`IM-<n>`): one atomic `INSERT … ON CONFLICT DO UPDATE … RETURNING`. */
 export const improvementItemCounters = improvementSchema.table('item_counter', {
@@ -55,13 +59,13 @@ export const improvementItems = improvementSchema.table(
     action: text('action'),
     /** Date only (wall-clock, no time zone): the base day of the effect check. */
     actionDate: date('action_date', { mode: 'string' }),
-    status: text('status').notNull().default('open'),
+    status: text('status', { enum: IMPROVEMENT_ITEM_STATUSES }).notNull().default('open'),
     assigneeId: uuid('assignee_id').references(() => actors.id),
     questId: text('quest_id'),
     questTitleSnapshot: text('quest_title_snapshot'),
     originMenuId: text('origin_menu_id'),
     originContext: jsonb('origin_context'),
-    effectResult: text('effect_result'),
+    effectResult: text('effect_result', { enum: IMPROVEMENT_EFFECT_RESULTS }),
     effectNote: text('effect_note'),
     effectCompareLink: text('effect_compare_link'),
     dropReason: text('drop_reason'),
@@ -91,7 +95,7 @@ export const improvementItems = improvementSchema.table(
       'improvement_item_action_check',
       sql`coalesce(char_length(${t.action}), 0) <= ${sql.raw(String(LONG_TEXT_MAX))}`,
     ),
-    statusCheck: check('improvement_item_status_check', sql`${t.status} in ${sql.raw(STATUSES)}`),
+    statusCheck: check('improvement_item_status_check', sql`${t.status} in ${checkValues(IMPROVEMENT_ITEM_STATUSES)}`),
     questPairCheck: check(
       'improvement_item_quest_pair_check',
       sql`(${t.questId} is null) = (${t.questTitleSnapshot} is null)`,
@@ -114,7 +118,7 @@ export const improvementItems = improvementSchema.table(
     ),
     effectResultCheck: check(
       'improvement_item_effect_result_check',
-      sql`${t.effectResult} is null or ${t.effectResult} in ${sql.raw(EFFECT_RESULTS)}`,
+      sql`${t.effectResult} is null or ${t.effectResult} in ${checkValues(IMPROVEMENT_EFFECT_RESULTS)}`,
     ),
     effectNoteCheck: check(
       'improvement_item_effect_note_check',
@@ -134,19 +138,19 @@ export const improvementItems = improvementSchema.table(
     // Cumulative status rules. effect_* and drop_reason may stay after a reopen (history lives in item_event).
     actionRequiredCheck: check(
       'improvement_item_action_required_check',
-      sql`${t.status} not in ('in_progress','done','verified') or btrim(coalesce(${t.action}, '')) <> ''`,
+      sql`${t.status} not in ${checkValues(['in_progress', 'done', 'verified'] satisfies ImprovementItemStatus[])} or btrim(coalesce(${t.action}, '')) <> ''`,
     ),
     actionDateRequiredCheck: check(
       'improvement_item_action_date_required_check',
-      sql`${t.status} not in ('done','verified') or ${t.actionDate} is not null`,
+      sql`${t.status} not in ${checkValues(['done', 'verified'] satisfies ImprovementItemStatus[])} or ${t.actionDate} is not null`,
     ),
     verifiedEffectCheck: check(
       'improvement_item_verified_effect_check',
-      sql`${t.status} <> 'verified' or ${t.effectResult} is not null`,
+      sql`${t.status} <> ${stateLiteral<ImprovementItemStatus>('verified')} or ${t.effectResult} is not null`,
     ),
     droppedReasonCheck: check(
       'improvement_item_dropped_reason_check',
-      sql`${t.status} <> 'dropped' or btrim(coalesce(${t.dropReason}, '')) <> ''`,
+      sql`${t.status} <> ${stateLiteral<ImprovementItemStatus>('dropped')} or btrim(coalesce(${t.dropReason}, '')) <> ''`,
     ),
     effectDetailCheck: check(
       'improvement_item_effect_detail_check',
@@ -163,7 +167,7 @@ export const improvementItemTargets = improvementSchema.table(
       .notNull()
       .references(() => workspaces.id),
     itemId: uuid('item_id').notNull(),
-    kind: text('kind').notNull(),
+    kind: text('kind', { enum: IMPROVEMENT_TARGET_KINDS }).notNull(),
     /** The key in the source system; the platform has no equipment master. */
     externalKey: text('external_key').notNull(),
     displayNameSnapshot: text('display_name_snapshot').notNull(),
@@ -183,7 +187,7 @@ export const improvementItemTargets = improvementSchema.table(
     ),
     // Per-equipment history: every item that touches one target.
     targetKeyIdx: index('improvement_item_target_key_idx').on(t.workspaceId, t.kind, t.externalKey),
-    kindCheck: check('improvement_item_target_kind_check', sql`${t.kind} in ${sql.raw(TARGET_KINDS)}`),
+    kindCheck: check('improvement_item_target_kind_check', sql`${t.kind} in ${checkValues(IMPROVEMENT_TARGET_KINDS)}`),
     keyCheck: check(
       'improvement_item_target_key_check',
       sql`char_length(${t.externalKey}) between 1 and ${sql.raw(String(SHORT_TEXT_MAX))} and btrim(${t.externalKey}) <> ''`,
@@ -209,7 +213,7 @@ export const improvementItemEvents = improvementSchema.table(
       .notNull()
       .references(() => actors.id),
     occurredAt: timestamp('occurred_at', { withTimezone: true }).notNull().defaultNow(),
-    eventType: text('event_type').notNull(),
+    eventType: text('event_type', { enum: IMPROVEMENT_ITEM_EVENT_TYPES }).notNull(),
     /** `{ before, after }` of the changed fields. */
     changes: jsonb('changes').notNull().default(sql`'{}'::jsonb`),
     reason: text('reason'),
@@ -222,7 +226,7 @@ export const improvementItemEvents = improvementSchema.table(
     }).onDelete('restrict'),
     seqUq: unique('improvement_item_event_seq_uq').on(t.seq),
     itemIdx: index('improvement_item_event_item_idx').on(t.workspaceId, t.itemId, t.seq),
-    typeCheck: check('improvement_item_event_type_check', sql`${t.eventType} in ${sql.raw(EVENT_TYPES)}`),
+    typeCheck: check('improvement_item_event_type_check', sql`${t.eventType} in ${checkValues(IMPROVEMENT_ITEM_EVENT_TYPES)}`),
     changesCheck: check('improvement_item_event_changes_check', sql`jsonb_typeof(${t.changes}) = 'object'`),
     reasonCheck: check(
       'improvement_item_event_reason_check',

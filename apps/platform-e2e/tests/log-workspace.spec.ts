@@ -102,7 +102,7 @@ test('development work opens a review item from the old board address and return
   const selected = page.getByRole('dialog', { name: 'VF-002', exact: true });
   await item.click();
   await expect(selected.getByRole('region', { name: '로그 검증 근거' }).getByText('artifact:vf-review.VF-002')).toBeVisible();
-  await expect(selected.getByRole('region', { name: '속성' }).getByText('Round 3', { exact: true })).toBeVisible();
+  await expect(selected.getByRole('region', { name: '속성' }).getByText('3차', { exact: true })).toBeVisible();
   await expect(page).toHaveURL(boardUrl);
   await evidence(page, testInfo, 'development-work-review-drawer');
 
@@ -113,7 +113,7 @@ test('development work opens a review item from the old board address and return
     && url.searchParams.get('attempt') === attemptId
     && url.searchParams.get('vfItem') === 'VF-002');
   await expect(selected.getByRole('region', { name: '로그 검증 근거' }).getByText('artifact:vf-review.VF-002')).toBeVisible();
-  await expect(selected.getByRole('region', { name: '속성' }).getByText('Round 3 · 시도 #1', { exact: true })).toBeVisible();
+  await expect(selected.getByRole('region', { name: '속성' }).getByText('3차 · 시도 #1', { exact: true })).toBeVisible();
   await evidence(page, testInfo, 'development-work-round-review');
 
   await page.goBack();

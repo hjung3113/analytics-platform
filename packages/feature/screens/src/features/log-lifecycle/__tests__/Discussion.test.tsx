@@ -201,18 +201,18 @@ it('does not open an item drawer when a host omits the seam', () => {
 
 it('keeps Round discussion separate from issue threads and offers no compose action without the capability', () => {
   const t = setup();
-  tab('Round 토론');
-  const list = within(screen.getByRole('list', { name: 'Round 전체 댓글' }));
+  tab('차수 토론');
+  const list = within(screen.getByRole('list', { name: '차수 전체 댓글' }));
   expect(list.getByText('Round 전체 의견')).toBeVisible();
   expect(screen.queryByText('항목 댓글 하나')).toBeNull();
-  expect(screen.queryByRole('form', { name: 'Round 전체 댓글' })).toBeNull();
+  expect(screen.queryByRole('form', { name: '차수 전체 댓글' })).toBeNull();
   expect(screen.queryByRole('button', { name: '항목 등록' })).toBeNull();
   expect(t.calls.find(c => c.name === 'roundDiscussion')?.params).toMatchObject({ roundId: ROUND });
 });
 it('puts the comment submit at the end of the character-count row in the Round discussion composer', () => {
   setup({ canContribute: true });
-  tab('Round 토론');
-  const roundForm = within(screen.getByRole('form', { name: 'Round 전체 댓글' }));
+  tab('차수 토론');
+  const roundForm = within(screen.getByRole('form', { name: '차수 전체 댓글' }));
   const roundCount = roundForm.getByText('0 / 4000자');
   expect(roundCount.parentElement?.lastElementChild).toBe(roundForm.getByRole('button', { name: '댓글 남기기' }));
   expect(roundForm.getByRole('textbox')).toHaveAccessibleDescription('0 / 4000자');
@@ -220,8 +220,8 @@ it('puts the comment submit at the end of the character-count row in the Round d
 
 it('enforces the comment limit before submit and keeps the draft across tab visits', async () => {
   const t = setup({ canContribute: true });
-  tab('Round 토론');
-  const box = screen.getByRole('textbox', { name: 'Round 전체 댓글' });
+  tab('차수 토론');
+  const box = screen.getByRole('textbox', { name: '차수 전체 댓글' });
   fireEvent.change(box, { target: { value: '가'.repeat(4001) } });
   expect(screen.getByText(/4001 \/ 4000자 · 상한을 넘어/)).toBeVisible();
   // #2574 follow-up C1: an over-limit submit shows the field error and focuses the box instead of a disabled button.
@@ -231,12 +231,12 @@ it('enforces the comment limit before submit and keeps the draft across tab visi
   expect(t.runs).toEqual([]);
   fireEvent.change(box, { target: { value: '합성 초안' } });
   expect(screen.queryByText('4000자 이하로 줄여 주세요.')).toBeNull();
-  tab('원본'); tab('Round 토론');
-  expect(screen.getByRole('textbox', { name: 'Round 전체 댓글' })).toHaveValue('합성 초안');
+  tab('원본'); tab('차수 토론');
+  expect(screen.getByRole('textbox', { name: '차수 전체 댓글' })).toHaveValue('합성 초안');
   await userEvent.setup().click(screen.getByRole('button', { name: '댓글 남기기' }));
   expect(t.runs).toEqual([{ name: 'roundDiscussionComment', input: { roundId: ROUND, body: '합성 초안' } }]);
   expect(await screen.findByText('댓글을 남겼습니다.')).toBeVisible();
-  expect(screen.getByRole('textbox', { name: 'Round 전체 댓글' })).toHaveValue('');
+  expect(screen.getByRole('textbox', { name: '차수 전체 댓글' })).toHaveValue('');
 });
 it('registers an issue without a rule and opens its thread', async () => {
   const t = setup({ canContribute: true, answers: { validationIssueRegister: () => Promise.resolve(ok({ id: ISSUE })) } });
@@ -262,13 +262,13 @@ it('registers an issue without a rule and opens its thread', async () => {
 it('keeps a standalone Round comment draft through a retryable Round read error', async () => {
   let answer: Read = round;
   const t = setup({ canContribute: true, reads: { roundDetail: () => answer } });
-  tab('Round 토론');
-  fireEvent.change(screen.getByRole('textbox', { name: 'Round 전체 댓글' }), { target: { value: '합성 초안' } });
+  tab('차수 토론');
+  fireEvent.change(screen.getByRole('textbox', { name: '차수 전체 댓글' }), { target: { value: '합성 초안' } });
   answer = state({ status: 'error', data: null, retry: () => { answer = round; t.refresh(); } });
   t.refresh();
-  expect(screen.queryByRole('textbox', { name: 'Round 전체 댓글' })).toBeNull();
+  expect(screen.queryByRole('textbox', { name: '차수 전체 댓글' })).toBeNull();
   await userEvent.setup().click(screen.getByRole('button', { name: '다시 시도' }));
-  expect(screen.getByRole('textbox', { name: 'Round 전체 댓글' })).toHaveValue('합성 초안');
+  expect(screen.getByRole('textbox', { name: '차수 전체 댓글' })).toHaveValue('합성 초안');
 });
 
 it.each([
@@ -278,14 +278,14 @@ it.each([
 ])('drops the standalone workbench after %s', (_, lost) => {
   let answer: Read = round;
   const t = setup({ canContribute: true, reads: { roundDetail: () => answer } });
-  tab('Round 토론');
-  fireEvent.change(screen.getByRole('textbox', { name: 'Round 전체 댓글' }), { target: { value: '합성 초안' } });
+  tab('차수 토론');
+  fireEvent.change(screen.getByRole('textbox', { name: '차수 전체 댓글' }), { target: { value: '합성 초안' } });
   answer = lost;
   t.refresh();
-  expect(screen.queryByRole('textbox', { name: 'Round 전체 댓글' })).toBeNull();
+  expect(screen.queryByRole('textbox', { name: '차수 전체 댓글' })).toBeNull();
   answer = round;
   t.refresh();
-  expect(screen.getByRole('textbox', { name: 'Round 전체 댓글' })).toHaveValue('');
+  expect(screen.getByRole('textbox', { name: '차수 전체 댓글' })).toHaveValue('');
 });
 const occurrenceOk = () => Promise.resolve(ok({ id: 'occ-new', issueId: ISSUE, added: true }));
 const evidenceOk = () => Promise.resolve(ok({ id: 'occ-new', issueId: ISSUE, count: 1 }));
@@ -323,7 +323,7 @@ it('offers link candidates from the whole development project with «더 보기�
   await user.click(list.getByRole('button', { name: '더 보기' }));
   await user.click(list.getByRole('button', { name: /이전 Round 항목/ }));
   expect(list.getByRole('button', { name: /이전 Round 항목/ })).toHaveAttribute('aria-pressed', 'true');
-  expect(list.getByText(/다른 Round에서 등록/)).toBeVisible();
+  expect(list.getByText(/다른 차수에서 등록/)).toBeVisible();
   await user.click(drawer.getByRole('button', { name: '규칙 결과 연결' }));
   expect(t.runs[0]).toEqual({ name: 'validationIssueLinkOccurrence', input: { ...occurrenceInput, issueId: 'earlier-issue' } });
   const reads = t.calls.filter(c => c.name === 'validationIssues' && c.params.projectId);
@@ -411,8 +411,8 @@ it('labels the Round discussion author and the issue table assignee through the 
   const table = within(screen.getByRole('region', { name: '사람 등록 항목' }));
   expect(table.getByText('이담당')).toBeVisible();
   expect(table.getByText('fallback unnamed-actor')).toBeVisible();
-  tab('Round 토론');
-  const list = within(screen.getByRole('list', { name: 'Round 전체 댓글' }));
+  tab('차수 토론');
+  const list = within(screen.getByRole('list', { name: '차수 전체 댓글' }));
   expect(list.getByText('Round 전체 의견').closest('article')).toHaveTextContent(/^김개발 · /);
   expect(list.getByText('이름 없는 의견').closest('article')).toHaveTextContent(/^fallback unnamed-actor · /);
   expect(t.asked.flat()).toEqual(expect.arrayContaining(['assignee-actor', 'other-actor-id', 'unnamed-actor']));
@@ -421,6 +421,6 @@ it('labels the Round discussion author and the issue table assignee through the 
 it('shows the id when the host gives no label rule (the screens keep no fallback text of their own)', () => {
   setup({ reads: { validationIssues: () => page([{ ...issueRow, assigneeActorId: 'actor' }]) } });
   expect(within(screen.getByRole('region', { name: '사람 등록 항목' })).getByText('actor')).toBeVisible();
-  tab('Round 토론');
-  expect(within(screen.getByRole('list', { name: 'Round 전체 댓글' })).getByText('Round 전체 의견').closest('article')).toHaveTextContent(/^other-actor-id · /);
+  tab('차수 토론');
+  expect(within(screen.getByRole('list', { name: '차수 전체 댓글' })).getByText('Round 전체 의견').closest('article')).toHaveTextContent(/^other-actor-id · /);
 });
