@@ -153,20 +153,36 @@ function useProjectColumns(canUpload: boolean): PlatformColumn<ProjectModel>[] {
   ];
 }
 
-function useReviewColumns(source: StartBoardReviewSource, control: InPlaceDetail<VfItemSelection>['control']): PlatformColumn<StartBoardReviewRow>[] {
+function useReviewColumns(
+  source: StartBoardReviewSource,
+  control: InPlaceDetail<VfItemSelection>['control'],
+  shown: readonly StartBoardReviewRow[] | undefined,
+): PlatformColumn<StartBoardReviewRow>[] {
   const { tx, lang } = useI18n();
   const { resolveLink } = usePlatform();
   const time = useTimeNotation();
+  const itemLabels = useCallback((row: StartBoardReviewRow) => {
+    const item = shortId(row.itemId);
+    const kind = source.reviewKindText(row.reviewKind);
+    const base = [item, kind && tx(kind)].filter(Boolean).join(' · ');
+    const checkIds = row.checkIds ?? []; // Older cached answers can predate the additive field.
+    const first = checkIds[0];
+    const suffix = checkIds.length > 1 ? tx(text.moreChecks(formatNumber(checkIds.length - 1, lang))) : '';
+    return {
+      label: first ? `${base} · ${tx(text.check(first))}${suffix}` : base,
+      accessible: first ? `${base} · ${tx(text.check(checkIds.join(', ')))}` : base,
+    };
+  }, [lang, source, tx]);
+  const repeated = useMemo(
+    () => shown && source.repeatedRows?.(shown, row => itemLabels(row).label),
+    [itemLabels, shown, source],
+  );
   return useMemo(() => [
     { id: 'item', header: tx(text.reviewItem), size: 330, sortable: false, cell: row => {
-      const item = shortId(row.itemId);
-      const kind = source.reviewKindText(row.reviewKind);
-      const base = [item, kind && tx(kind)].filter(Boolean).join(' · ');
-      const checkIds = row.checkIds ?? []; // Older cached answers can predate the additive field.
-      const first = checkIds[0];
-      const suffix = checkIds.length > 1 ? tx(text.moreChecks(formatNumber(checkIds.length - 1, lang))) : '';
-      const label = first ? `${base} · ${tx(text.check(first))}${suffix}` : base;
-      const accessible = first ? `${base} · ${tx(text.check(checkIds.join(', ')))}` : base;
+      const labels = itemLabels(row);
+      const suffix = repeated?.has(row) ? ` · ${time.list(row.waitingSince)}` : '';
+      const label = labels.label + suffix;
+      const accessible = labels.accessible + suffix;
       const { projectId, roundId, requestId, attemptId, itemId } = row;
       const validTarget = [projectId, roundId, requestId, attemptId].every(isUuid) && isVfItemId(itemId);
       const link = validTarget && resolveLink(ROUND_MENU, {
@@ -189,7 +205,7 @@ function useReviewColumns(source: StartBoardReviewSource, control: InPlaceDetail
     } },
     { id: 'since', header: tx(text.waitingSince), size: 145, sortable: false,
       cell: row => <time dateTime={row.waitingSince} className="whitespace-nowrap tabular-nums">{time.list(row.waitingSince)}</time> },
-  ], [control, lang, resolveLink, source, time, tx]);
+  ], [control, itemLabels, lang, repeated, resolveLink, source, time, tx]);
 }
 
 function ReviewRead({ source, children }: {
@@ -247,7 +263,7 @@ function ReviewRead({ source, children }: {
   useLayoutEffect(() => {
     if (retire && selected) closeSelection();
   }, [retire, selected, closeSelection]);
-  const columns = useReviewColumns(source, detail.control);
+  const columns = useReviewColumns(source, detail.control, shown);
   return <>
     {children(read, columns, detail.activeRowId(REVIEW_STACK))}
     {ItemView && !retire && <ItemView selection={selected} onClose={closeSelection}

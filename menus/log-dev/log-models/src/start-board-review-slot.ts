@@ -22,6 +22,7 @@ type ReviewPage = { rows: StartBoardReviewRow[]; total?: number };
 export type StartBoardReviewSource = {
   endpoint: EndpointSpec<{ order?: string; limit?: number; cursor?: string }, ReviewPage>;
   alsoInvalidatedBy: readonly string[];
+  repeatedRows?: (rows: readonly StartBoardReviewRow[], itemText: (row: StartBoardReviewRow) => string) => ReadonlySet<StartBoardReviewRow>;
   reviewKindText: (kind: string) => Text | undefined;
   waitingText: (reason: string) => Text | undefined;
   ItemView?: VfItemViewComponent;

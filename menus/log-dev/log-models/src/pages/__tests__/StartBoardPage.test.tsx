@@ -9,7 +9,7 @@ import { memoryStorage, testAdapter, testSession } from '@ap/kernel/testing';
 import { DetailPanelSlotProvider, useDetailPanelSlotHost } from '@ap/ui';
 import { GATE_DECIDE, ITEM_DECIDE, PROJECT_MANAGE, ROUND_MANAGE, type Model, type VfDetail, type VfReview } from '../../endpoints';
 import { manifests } from '../../index';
-import { setStartBoardReviewSource } from '../../start-board-review-slot';
+import { setStartBoardReviewSource, type StartBoardReviewSource } from '../../start-board-review-slot';
 import StartBoardPage, { RegistrationEntry } from '../StartBoardPage';
 import { VfItemView } from '../vf-item/VfItemView';
 
@@ -85,7 +85,7 @@ function DetailHost() {
   return <aside ref={slot.ref} />;
 }
 
-function mount({ upload = true, review = true, register = false, manage = true, catalog = manage, lang = 'ko', gate = false, restrictRound = false, destinations, respond, drawer, onSessionSwitch }: {
+function mount({ upload = true, review = true, register = false, manage = true, catalog = manage, lang = 'ko', gate = false, restrictRound = false, destinations, respond, drawer, onSessionSwitch, repeatedRows }: {
   upload?: boolean; review?: boolean; register?: boolean; manage?: boolean; catalog?: boolean;
   lang?: 'ko' | 'en';
   gate?: boolean; restrictRound?: boolean;
@@ -93,6 +93,7 @@ function mount({ upload = true, review = true, register = false, manage = true, 
   respond: (query: MenuQuery) => ApiResponse<never> | Promise<ApiResponse<never>>;
   drawer?: (action: MenuAction) => Promise<ActionResponse<unknown>>;
   onSessionSwitch?: (switchSession: () => void) => void;
+  repeatedRows?: StartBoardReviewSource['repeatedRows'];
 }) {
   if (drawer) vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
   const storage = memoryStorage();
@@ -105,6 +106,7 @@ function mount({ upload = true, review = true, register = false, manage = true, 
       context: {}, kinds: [], mergeTimeDomain: false, paramKeys: { order: true, limit: true, cursor: true },
     },
     alsoInvalidatedBy: [],
+    ...(repeatedRows ? { repeatedRows } : {}),
     ...(drawer ? { ItemView: VfItemView, alsoInvalidatedBy: ['logLifecycle.vfReviewItems'] } : {}),
     reviewKindText: () => ({ ko: '결함 후보', en: 'Defect candidate' }),
     waitingText: reason => reason === 'binding_changed'
@@ -170,6 +172,47 @@ it('shows header starts, bounded lists, server totals, and review evidence witho
   expect(query.mock.calls.find(([request]) => request.endpoint === 'logLifecycle.vfMyQueue')?.[0].params)
     .toMatchObject({ order: 'oldest', limit: 4 });
 });
+
+const reviewLabelCases = [
+  { scenario: 'matching rows', changes: {}, repeated: true },
+  { scenario: 'different item text', changes: { checkIds: ['check-d'] }, repeated: false },
+  { scenario: 'different models', changes: { modelCode: 'SYN-2' }, repeated: false },
+  { scenario: 'different SW', changes: { softwareLabel: '2.2' }, repeated: false },
+  { scenario: 'different rounds', changes: { roundId: modelId, roundSeq: 2 }, repeated: false },
+] as const;
+
+it.each(reviewLabelCases.flatMap(test => (['ko', 'en'] as const).map(lang => ({ ...test, lang }))))(
+  'uses the preview waiting time beside the item only for matching rows ($scenario, $lang)',
+  async ({ changes, repeated, lang }) => {
+    const first = { ...queueRow, checkIds: ['check-a'] };
+    const second = { ...first, requestId: attemptId, waitingSince: '2026-12-01T00:07:00Z', ...changes };
+    const base = lang === 'ko' ? 'VF-001 · 결함 후보 · 검사' : 'VF-001 · Defect candidate · Check';
+    mount({ lang, respond: request => request.endpoint === 'logLifecycle.vfMyQueue'
+      ? answer({ rows: [first, second], total: 2 }) : answer({ rows: [model], total: 1 }),
+    repeatedRows: (rows, itemText) => {
+      expect(rows).toEqual([first, second]);
+      expect(rows.map(itemText)).toEqual([`${base} ${first.checkIds[0]}`, `${base} ${second.checkIds[0]}`]);
+      return new Set(repeated ? rows : []);
+    } });
+
+    const table = within(await screen.findByRole('table', { name: lang === 'ko' ? reviewTitle : 'Review queue' }));
+    const links = await table.findAllByRole('link', { name: /VF-001/ });
+    expect(links).toHaveLength(2);
+    for (const [index, row] of [first, second].entries()) {
+      const link = links[index]!;
+      const time = link.closest('[role="row"]')!.querySelector('time')!.textContent;
+      const label = `${base} ${row.checkIds[0]}${repeated ? ` · ${time}` : ''}`;
+      expect(link).toBeVisible();
+      expect(link.textContent).toBe(label);
+      expect(link).toHaveAccessibleName(label);
+      expect(link).toHaveAttribute('href', expect.stringContaining(`request=${row.requestId}`));
+    }
+    if (repeated) {
+      expect(links[0]!.textContent).not.toBe(links[1]!.textContent);
+      expect(links[0]!.getAttribute('aria-label')).not.toBe(links[1]!.getAttribute('aria-label'));
+    }
+  },
+);
 
 it('queries open projects before paging and routes a closed round to logs without inventing a number', async () => {
   const query = mount({ review: false, respond: request => {

@@ -35,12 +35,13 @@ import {
   type VfWaitingReason,
 } from '../endpoints';
 import { useVfItemDrawer } from './useVfItemDrawer';
+import { repeatedReviewRows } from '../repeated-review-rows';
 
 
 const ROUND_MENU = 'log-model-round';
 const PAGE_LIMIT = 50;
 const STACKS = ['queue'] as const;
-const linkClass = 'min-w-0 truncate text-accent-primary hover:underline';
+const linkClass = 'min-w-0 text-accent-primary hover:underline';
 
 const waitingReasonBadgeMeta: Record<VfWaitingReason, { tone: 'neutral' | 'warning'; Icon: typeof Clock3 }> = {
   undecided: { tone: 'neutral', Icon: Clock3 },
@@ -95,11 +96,13 @@ const QUEUE_SIZE: Record<Lang, { item: number; waitingReason: number }> = {
 };
 
 const rowId = (row: Pick<VfMyQueueRow, 'requestId' | 'itemId'>) => `${row.requestId}:${row.itemId}`;
+const itemText = (row: VfMyQueueRow) => shortId(row.itemId);
 
 export default function MyQueuePage(_props: PageProps) {
   const { resolveLink } = usePlatform();
   const { lang, t } = useI18n();
   const m = useMessages(messages);
+  const time = useTimeNotation();
   const title = m('title');
   const [order, setOrder] = useState<VfMyQueueOrder>('oldest');
   const list = useProtectedCursorList(vfMyQueue, {
@@ -111,6 +114,7 @@ export default function MyQueuePage(_props: PageProps) {
   });
   const cursor = list.cursor.queue;
   const answered = list.status === 'answered' ? list.data : null;
+  const repeated = useMemo(() => repeatedReviewRows(answered?.rows ?? [], itemText), [answered]);
   const listSettled = list.status !== 'loading' && list.status !== 'idle';
   const vfRows = useMemo<InPlaceDetailRows | null>(
     () => (listSettled ? { queue: answered?.rows.map(rowId) ?? [] } : null),
@@ -128,7 +132,7 @@ export default function MyQueuePage(_props: PageProps) {
     row: VfMyQueueRow,
     label: ReactNode,
     target: 'round' | 'item',
-    ariaLabel?: string,
+    { ariaLabel, wrap = false }: { ariaLabel?: string; wrap?: boolean } = {},
   ) => {
     const link = resolveLink(ROUND_MENU, {
       params: { projectId: row.projectId, roundId: row.roundId },
@@ -143,7 +147,7 @@ export default function MyQueuePage(_props: PageProps) {
     const control = target === 'item'
       ? itemControl('queue', rowId(row), { projectId: row.projectId, roundId: row.roundId, requestId: row.requestId, attemptId: row.attemptId, itemId: row.itemId })
       : {};
-    return <PlatformLink className={linkClass} href={link.href} aria-label={ariaLabel} {...control}>{label}</PlatformLink>;
+    return <PlatformLink className={wrap ? linkClass : `${linkClass} truncate`} href={link.href} aria-label={ariaLabel} {...control}>{label}</PlatformLink>;
   }, [resolveLink, itemControl]);
 
   const columns = useMemo<PlatformColumn<VfMyQueueRow>[]>(() => [
@@ -164,11 +168,16 @@ export default function MyQueuePage(_props: PageProps) {
       header: m('item'),
       size: QUEUE_SIZE[lang].item,
       sortable: false,
-      cell: row => (
-        <span className="min-w-0">
-          {roundLink(row, <span className="font-mono text-xs" title={row.itemId}>{shortId(row.itemId)}</span>, 'item', m('openItem', { itemId: shortId(row.itemId) }))}
-        </span>
-      ),
+      cell: row => {
+        const item = itemText(row);
+        const wrap = repeated.has(row);
+        const suffix = wrap ? ` · ${time.list(row.waitingSince)}` : '';
+        return <span className="min-w-0">
+          {roundLink(row, <><span className="font-mono text-xs" title={row.itemId}>{item}</span>{suffix}</>, 'item', {
+            ariaLabel: m('openItem', { itemId: item + suffix }), wrap,
+          })}
+        </span>;
+      },
     },
     {
       id: 'kind',
@@ -191,7 +200,7 @@ export default function MyQueuePage(_props: PageProps) {
       sortable: false,
       cell: row => <WaitingTime at={row.waitingSince} />,
     },
-  ], [roundLink, m, lang]);
+  ], [roundLink, m, lang, repeated, time]);
 
   const orderOptions = useMemo(
     () => VF_MY_QUEUE_ORDERS.map((id): [VfMyQueueOrder, string] => [id, m(ORDER_OPTION_KEY[id])]),

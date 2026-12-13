@@ -236,6 +236,44 @@ async function selectOption(ariaLabel: string, optionText: string) {
 
 describe('MyQueuePage', () => {
 
+  const itemLabelCases = [
+    { scenario: 'matching rows', changes: {}, repeated: true },
+    { scenario: 'different items', changes: { itemId: 'VF-004' }, repeated: false },
+    { scenario: 'different models', changes: { modelId: MODEL_2, modelCode: 'MODEL-B' }, repeated: false },
+    { scenario: 'different SW', changes: { softwareLabel: '3.2.2' }, repeated: false },
+    { scenario: 'different rounds', changes: { roundId: MODEL_2, roundSeq: 4 }, repeated: false },
+  ] as const;
+
+  it.each(itemLabelCases.flatMap(test => (['ko', 'en'] as const).map(lang => ({ ...test, lang }))))(
+    'uses the queue waiting time beside the item only for matching rows ($scenario, $lang)',
+    async ({ changes, repeated, lang }) => {
+      const storage = memoryStorage();
+      storage.setItem('platform:lang', lang);
+      vi.stubGlobal('localStorage', storage);
+      const first = makeRow();
+      const second = makeRow({
+        requestId: '14470000-0000-4000-8000-000000000302', waitingSince: '2026-12-01T00:17:00Z', ...changes,
+      });
+      createHarness(() => ok(makeResponse({ rows: [first, second] })));
+
+      const itemLinks = () => [...container.querySelectorAll<HTMLAnchorElement>('a[href*="vfItem="]')];
+      await waitFor(() => expect(itemLinks()).toHaveLength(2));
+      const links = itemLinks();
+      for (const [index, row] of [first, second].entries()) {
+        const link = links[index]!;
+        const time = link.closest('[role="row"]')!.querySelector('time')!.textContent;
+        const label = `${row.itemId}${repeated ? ` · ${time}` : ''}`;
+        expect(link.textContent).toBe(label);
+        expect(link.getAttribute('aria-label')).toBe(lang === 'ko' ? `로그 검증 항목 ${label} 열기` : `Open log validation item ${label}`);
+        expect(new URL(link.href).searchParams.get('request')).toBe(row.requestId);
+      }
+      if (repeated) {
+        expect(links[0]!.textContent).not.toBe(links[1]!.textContent);
+        expect(links[0]!.getAttribute('aria-label')).not.toBe(links[1]!.getAttribute('aria-label'));
+      }
+    },
+  );
+
   it('names the screen after the menu label in the session language (#3690)', async () => {
     const storage = memoryStorage();
     storage.setItem('platform:lang', 'en');
