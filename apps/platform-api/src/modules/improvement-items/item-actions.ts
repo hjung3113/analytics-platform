@@ -15,11 +15,11 @@ import type {
   ImprovementItemStatus,
 } from '@ap/feature-shared/enums';
 
+import type { ActionHandlerResult } from '../menu-dispatch/index.js';
 import { replayField, replayTargetsOf } from '../menu-dispatch/replay-targets.js';
 import { createAuditService } from '../core/audit/audit-service.js';
 import type { Tx } from '../../db/tx.js';
 import {
-  type ActionHandlerResult,
   type FieldError,
   type MenuActionDeclaration,
   MenuActionInvalidError,
@@ -112,7 +112,11 @@ const jsonEqual = (a: unknown, b: unknown): boolean => {
   );
 };
 
-export function itemActions(deps: ItemActionDeps): MenuActionDeclaration[] {
+type ItemVersionData = { version: string };
+type ItemCreatedData = ItemVersionData & { itemId: string; itemNo: number };
+const VERSIONED_ITEM_KEY = 'itemId' satisfies keyof ItemInput<Exclude<ItemOp, 'itemCreate'>>;
+
+export function itemActions(deps: ItemActionDeps) {
   const audit = createAuditService();
 
   const authorize = async (actor: PlatformActor, tx: Tx) =>
@@ -163,7 +167,7 @@ export function itemActions(deps: ItemActionDeps): MenuActionDeclaration[] {
 
   /** Locks the item row; its row version is the concurrency token. `null` = missing or another workspace's. */
   const currentVersion = async (tx: Tx, actor: PlatformActor, input: Record<string, unknown>) => {
-    const row = await lockItem(tx, actor.workspace_id, input.itemId as string);
+    const row = await lockItem(tx, actor.workspace_id, input[VERSIONED_ITEM_KEY] as ItemInput<'itemUpdate'>[typeof VERSIONED_ITEM_KEY]);
     return row ? String(row.rowVersion) : null;
   };
 
@@ -183,10 +187,10 @@ export function itemActions(deps: ItemActionDeps): MenuActionDeclaration[] {
     invalidates: INVALIDATES,
   });
 
-  const done = (version: number): ActionHandlerResult => ({ data: { version: String(version) }, version: String(version) });
+  const done = (version: number): ActionHandlerResult<ItemVersionData> => ({ data: { version: String(version) }, version: String(version) });
 
   // ---- create -------------------------------------------------------------------------------------------------
-  const itemCreate: MenuActionDeclaration = {
+  const itemCreate: MenuActionDeclaration<ItemCreatedData> = {
     receiptPaths: { targets: ['itemId'], fixed: ['version'] },
     replayTargets: (_input, receipt) => replayTargetsOf(['improvement.item', replayField(receipt, 'itemId')]),
     spec: base('itemCreate', 'none'),
@@ -197,7 +201,7 @@ export function itemActions(deps: ItemActionDeps): MenuActionDeclaration[] {
       // Q2 (design §1): an item names where it came from or what it concerns. DB-free, so judged before the lock.
       return originOrTargetErrors(parsed('itemCreate', input));
     },
-    async handle(tx, actor, input): Promise<ActionHandlerResult> {
+    async handle(tx, actor, input): Promise<ActionHandlerResult<ItemCreatedData>> {
       const ws = actor.workspace_id;
       const value = parsed('itemCreate', input);
       // The number is allocated first; a refusal below rolls the whole transaction (counter included) back.
@@ -260,14 +264,14 @@ export function itemActions(deps: ItemActionDeps): MenuActionDeclaration[] {
   };
 
   // ---- update -------------------------------------------------------------------------------------------------
-  const itemUpdate: MenuActionDeclaration = {
+  const itemUpdate: MenuActionDeclaration<ItemVersionData> = {
     receiptPaths: { fixed: ['version'] },
-    replayTargets: (input) => replayTargetsOf(['improvement.item', input.itemId]),
+    replayTargets: (input) => replayTargetsOf(['improvement.item', input[VERSIONED_ITEM_KEY]]),
     spec: base('itemUpdate', 'version'),
     authorize,
     validate: (input) => validateItemInput('itemUpdate', input),
     currentVersion,
-    async handle(tx, actor, input): Promise<ActionHandlerResult> {
+    async handle(tx, actor, input): Promise<ActionHandlerResult<ItemVersionData>> {
       const ws = actor.workspace_id;
       const value = parsed('itemUpdate', input);
       const row = await lockExisting(tx, actor, value.itemId, 'itemUpdate');
@@ -333,14 +337,14 @@ export function itemActions(deps: ItemActionDeps): MenuActionDeclaration[] {
   };
 
   // ---- set status ---------------------------------------------------------------------------------------------
-  const itemSetStatus: MenuActionDeclaration = {
+  const itemSetStatus: MenuActionDeclaration<ItemVersionData> = {
     receiptPaths: { fixed: ['version'] },
-    replayTargets: (input) => replayTargetsOf(['improvement.item', input.itemId]),
+    replayTargets: (input) => replayTargetsOf(['improvement.item', input[VERSIONED_ITEM_KEY]]),
     spec: base('itemSetStatus', 'version'),
     authorize,
     validate: (input) => validateItemInput('itemSetStatus', input),
     currentVersion,
-    async handle(tx, actor, input): Promise<ActionHandlerResult> {
+    async handle(tx, actor, input): Promise<ActionHandlerResult<ItemVersionData>> {
       const ws = actor.workspace_id;
       const value = parsed('itemSetStatus', input);
       const row = await lockExisting(tx, actor, value.itemId, 'itemSetStatus');
@@ -398,14 +402,14 @@ export function itemActions(deps: ItemActionDeps): MenuActionDeclaration[] {
   };
 
   // ---- reopen -------------------------------------------------------------------------------------------------
-  const itemReopen: MenuActionDeclaration = {
+  const itemReopen: MenuActionDeclaration<ItemVersionData> = {
     receiptPaths: { fixed: ['version'] },
-    replayTargets: (input) => replayTargetsOf(['improvement.item', input.itemId]),
+    replayTargets: (input) => replayTargetsOf(['improvement.item', input[VERSIONED_ITEM_KEY]]),
     spec: base('itemReopen', 'version'),
     authorize,
     validate: (input) => validateItemInput('itemReopen', input),
     currentVersion,
-    async handle(tx, actor, input): Promise<ActionHandlerResult> {
+    async handle(tx, actor, input): Promise<ActionHandlerResult<ItemVersionData>> {
       const ws = actor.workspace_id;
       const value = parsed('itemReopen', input);
       const row = await lockExisting(tx, actor, value.itemId, 'itemReopen');
@@ -431,14 +435,14 @@ export function itemActions(deps: ItemActionDeps): MenuActionDeclaration[] {
   };
 
   // ---- assign -------------------------------------------------------------------------------------------------
-  const itemAssign: MenuActionDeclaration = {
+  const itemAssign: MenuActionDeclaration<ItemVersionData> = {
     receiptPaths: { fixed: ['version'] },
-    replayTargets: (input) => replayTargetsOf(['improvement.item', input.itemId]),
+    replayTargets: (input) => replayTargetsOf(['improvement.item', input[VERSIONED_ITEM_KEY]]),
     spec: base('itemAssign', 'version'),
     authorize,
     validate: (input) => validateItemInput('itemAssign', input),
     currentVersion,
-    async handle(tx, actor, input): Promise<ActionHandlerResult> {
+    async handle(tx, actor, input): Promise<ActionHandlerResult<ItemVersionData>> {
       const ws = actor.workspace_id;
       const value = parsed('itemAssign', input);
       const row = await lockExisting(tx, actor, value.itemId, 'itemAssign');
@@ -461,14 +465,14 @@ export function itemActions(deps: ItemActionDeps): MenuActionDeclaration[] {
   };
 
   // ---- link Quest ---------------------------------------------------------------------------------------------
-  const itemLinkQuest: MenuActionDeclaration = {
+  const itemLinkQuest: MenuActionDeclaration<ItemVersionData> = {
     receiptPaths: { fixed: ['version'] },
-    replayTargets: (input) => replayTargetsOf(['improvement.item', input.itemId]),
+    replayTargets: (input) => replayTargetsOf(['improvement.item', input[VERSIONED_ITEM_KEY]]),
     spec: base('itemLinkQuest', 'version'),
     authorize,
     validate: (input) => validateItemInput('itemLinkQuest', input),
     currentVersion,
-    async handle(tx, actor, input): Promise<ActionHandlerResult> {
+    async handle(tx, actor, input): Promise<ActionHandlerResult<ItemVersionData>> {
       const ws = actor.workspace_id;
       const value = parsed('itemLinkQuest', input);
       const row = await lockExisting(tx, actor, value.itemId, 'itemLinkQuest');
@@ -492,5 +496,5 @@ export function itemActions(deps: ItemActionDeps): MenuActionDeclaration[] {
     },
   };
 
-  return [itemCreate, itemUpdate, itemSetStatus, itemReopen, itemAssign, itemLinkQuest];
+  return [itemCreate, itemUpdate, itemSetStatus, itemReopen, itemAssign, itemLinkQuest] as const;
 }

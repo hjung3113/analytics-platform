@@ -4,6 +4,8 @@ Index and global rules: [03-api-contracts.md](../03-api-contracts.md). This file
 
 **Quest reads (menu queries, node c) — platform-api serves none:** a platform-api read cannot reach BRAVO, so it declares neither `improvement.quest` nor `improvement.questSearch` and answers them as HTTP 200 with outcome `error` (`Unknown endpoint`); the menu shows "unavailable". The in-house server implements both (response shapes: `docs/integration/real-server-checklist.md`; ADR-0134). **Consumer mirror (node d):** `platform/improvement-items/src/endpoints.ts` declares the five reads and six actions, registered by `apps/platform-web`; the owning direct list and hidden detail use menu-query/menu-action. Regenerate `endpoints.json` from declarations after the host build (never hand-merge). **Not implemented here (later nodes):** editable table (f, pending #540). Node f effect confirmation composes the SDK period piece in the consumer.
 
+The three item reads and six writes derive their accepted input keys and parsed values from server-side Zod schemas. The API typecheck checks the successful data from their typed handlers against the corresponding menu declarations by type-only import.
+
 ## Transport and permission
 
 Menu-query endpoints: `POST /api/v1/menu-query` with `{ endpoint, context: {}, params }`. Judgment order and envelope are the Menu Dispatch engine's ([real-server-checklist §3](../../../integration/real-server-checklist.md)). The module only contributes declarations (`modules/improvement-items/item-endpoints.ts`).

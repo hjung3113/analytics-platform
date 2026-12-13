@@ -4,7 +4,7 @@
 // has no `not_found`, so an unknown or other-workspace id answers `ok` with `data: null`. The reads write nothing and
 // hold no rule body: only identifiers, short display text, support levels and declared targets (verbatim).
 
-import type { EndpointResult, MenuEndpointDeclaration, ParamsJudgment } from '../menu-dispatch/types.js';
+import type { UntypedEndpointResult, MenuEndpointDeclaration, ParamsJudgment } from '../menu-dispatch/types.js';
 import { holdsPlatformPermission } from '../platform-port/permissions.js';
 import {
   CATALOG_STATUS_PARAM_KEYS,
@@ -30,7 +30,7 @@ function declareRead(
   name: string,
   paramKeys: readonly string[],
   judge: Judge,
-  run: (actor: Actor, params: Record<string, unknown>) => Promise<EndpointResult>,
+  run: (actor: Actor, params: Record<string, unknown>) => Promise<UntypedEndpointResult>,
 ): MenuEndpointDeclaration {
   return {
     spec: {

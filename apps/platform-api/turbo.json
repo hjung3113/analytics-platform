@@ -51,6 +51,7 @@
       ],
       "inputs": [
         "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/platform/improvement-items/src/endpoints.ts",
         "$TURBO_ROOT$/ops/platform-api/**",
         "$TURBO_ROOT$/docs/integration/examples/routed-declarations.example.json",
         "$TURBO_ROOT$/docs/integration/examples/routed-declarations.example.snapshot.json",

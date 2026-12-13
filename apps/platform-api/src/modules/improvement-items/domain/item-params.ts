@@ -1,6 +1,8 @@
 // Param judgments of the improvement item reads. Every refusal is a message for the engine's params judgment
 // (`error` outcome), never an empty page.
 
+import { z } from 'zod';
+
 import { IMPROVEMENT_TARGET_KINDS, type ImprovementTargetKind } from '@ap/feature-shared/enums';
 import { unsafeText } from '../../../lib/text-safety.js';
 import type { FilterCondition } from '../../../lib/list-params/catalog-filters.js';
@@ -10,10 +12,6 @@ import { ITEM_FILTER_SPECS, TEXT_FIELD_MAX } from './item-filters.js';
 
 export const ITEM_SORT_IDS = ['itemNo', 'createdAt', 'updatedAt', 'status'] as const;
 export const ITEM_DEFAULT_SORT = { id: 'createdAt', desc: true } as const;
-export const LIST_PARAM_KEYS = ['q', 'page', 'pageSize', 'sorting', 'filters', 'targetKind', 'targetKey'] as const;
-export const DETAIL_PARAM_KEYS = ['itemId', 'itemNo'] as const;
-export const EVENT_PARAM_KEYS = ['itemId', 'page', 'pageSize', 'order'] as const;
-
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ITEM_NO_MAX = 2_147_483_647;
 
@@ -29,7 +27,15 @@ export interface ItemListQuery extends ListQuery {
 export type ItemListParse = { ok: true; value: ItemListQuery } | Fail;
 
 /** `targetKind` + `targetKey` are the per-equipment history filter: both or neither. */
-export function parseItemListParams(params: Record<string, unknown>): ItemListParse {
+const listParams = readParams(z.object({
+  q: z.unknown(),
+  page: z.unknown(),
+  pageSize: z.unknown(),
+  sorting: z.unknown(),
+  filters: z.unknown(),
+  targetKind: z.unknown(),
+  targetKey: z.unknown(),
+}), (params): ItemListParse => {
   const parsed = parseListParams(params, ITEM_SORT_IDS, ITEM_FILTER_SPECS, ITEM_DEFAULT_SORT);
   if (!parsed.ok) return parsed;
   // ITEM_FILTER_SPECS validates every status value against IMPROVEMENT_ITEM_STATUSES.
@@ -50,13 +56,16 @@ export function parseItemListParams(params: Record<string, unknown>): ItemListPa
     return fail(`targetKey must be non-blank text of at most ${TEXT_FIELD_MAX} characters`);
   }
   return { ok: true, value: { ...parsed.value, conditions, target: { kind, externalKey: targetKey } } };
-}
+});
 
 export type DetailKey = { itemId: string } | { itemNo: number };
 export type DetailParse = { ok: true; value: DetailKey } | Fail;
 
 /** Exactly one of `itemId` (uuid) or `itemNo` (positive integer, or `IM-12` / `12` text). */
-export function parseDetailParams(params: Record<string, unknown>): DetailParse {
+const detailParams = readParams(z.object({
+  itemId: z.unknown(),
+  itemNo: z.unknown(),
+}), (params): DetailParse => {
   const { itemId, itemNo } = params;
   if ((itemId === undefined) === (itemNo === undefined)) return fail('give exactly one of itemId or itemNo');
   if (itemId !== undefined) {
@@ -70,7 +79,7 @@ export function parseDetailParams(params: Record<string, unknown>): DetailParse 
   }
   if (no === null || no < 1 || no > ITEM_NO_MAX) return fail('itemNo must be a positive integer or IM-<n>');
   return { ok: true, value: { itemNo: no } };
-}
+});
 
 export interface EventQuery {
   itemId: string;
@@ -80,7 +89,12 @@ export interface EventQuery {
 }
 export type EventParse = { ok: true; value: EventQuery } | Fail;
 
-export function parseEventParams(params: Record<string, unknown>): EventParse {
+const eventParams = readParams(z.object({
+  itemId: z.unknown(),
+  page: z.unknown(),
+  pageSize: z.unknown(),
+  order: z.unknown(),
+}), (params): EventParse => {
   const { itemId } = params;
   if (typeof itemId !== 'string' || !UUID.test(itemId)) return fail('itemId must be a uuid string');
   const page = params.page === undefined ? 0 : params.page;
@@ -94,4 +108,28 @@ export function parseEventParams(params: Record<string, unknown>): EventParse {
   const order = params.order === undefined ? 'desc' : params.order;
   if (order !== 'asc' && order !== 'desc') return fail("order must be 'asc' or 'desc'");
   return { ok: true, value: { itemId, page, pageSize, order } };
+});
+
+export const { keys: LIST_PARAM_KEYS, parse: parseItemListParams } = listParams;
+export const { keys: DETAIL_PARAM_KEYS, parse: parseDetailParams } = detailParams;
+export const { keys: EVENT_PARAM_KEYS, parse: parseEventParams } = eventParams;
+
+/** Keep the dispatch messages and first-failure order while deriving keys and parsed values from one schema. */
+function readParams<Shape extends z.ZodRawShape, Value>(
+  shape: z.ZodObject<Shape>,
+  judge: (parsed: z.output<z.ZodObject<Shape>>) => { ok: true; value: Value } | Fail,
+) {
+  const schema = shape.transform((input, ctx) => {
+    const result = judge(input);
+    if (result.ok) return result.value;
+    ctx.addIssue({ code: 'custom', message: result.message });
+    return z.NEVER;
+  });
+  return {
+    keys: shape.keyof().options,
+    parse(input: Record<string, unknown>): { ok: true; value: z.output<typeof schema> } | Fail {
+      const parsed = schema.safeParse(input);
+      return parsed.success ? { ok: true, value: parsed.data } : fail(parsed.error.issues[0]?.message ?? parsed.error.message);
+    },
+  };
 }

@@ -21,7 +21,7 @@ import type { AuditEventType } from '@ap/feature-shared';
 import { createAuditService } from '../core/audit/audit-service.js';
 import type { Tx } from '../../db/tx.js';
 import {
-  type ActionHandlerResult,
+  type UntypedActionHandlerResult,
   type FieldError,
   type MenuActionDeclaration,
   MenuActionInvalidError,
@@ -123,7 +123,7 @@ export function suiteActions(deps: LogDatasetsDeps): MenuActionDeclaration[] {
     spec: base('suiteCreate', 'none'),
     authorize: (actor, tx) => allowed(actor, tx, DATASET_MANAGE_PERMISSION),
     validate: (input) => validateSuiteInput('suiteCreate', input),
-    async handle(tx, actor, input): Promise<ActionHandlerResult> {
+    async handle(tx, actor, input): Promise<UntypedActionHandlerResult> {
       const value = parsed('suiteCreate', input);
       const errors = await itemErrors(tx, actor, value.items);
       if (errors.length > 0) throw invalid(...errors);
@@ -155,7 +155,7 @@ export function suiteActions(deps: LogDatasetsDeps): MenuActionDeclaration[] {
       const row = await lockSuite(tx, actor.workspace_id, input.id as string);
       return row ? String(row.rowVersion) : null;
     },
-    async handle(tx, actor, input): Promise<ActionHandlerResult> {
+    async handle(tx, actor, input): Promise<UntypedActionHandlerResult> {
       const value = parsed('suiteUpdate', input);
       const row = await lockSuite(tx, actor.workspace_id, value.id.toLowerCase());
       if (!row) throw new Error('action suiteUpdate: currentVersion judged not_found first');
@@ -211,7 +211,7 @@ export function suiteActions(deps: LogDatasetsDeps): MenuActionDeclaration[] {
     authorize: (actor, tx) => allowed(actor, tx, SUITE_RUN_PERMISSION),
     authorizeAtCommit: (actor, tx) => allowed(actor, tx, SUITE_RUN_PERMISSION),
     validate: (input) => validateSuiteInput('suiteRun', input),
-    async handle(tx, actor, input): Promise<ActionHandlerResult> {
+    async handle(tx, actor, input): Promise<UntypedActionHandlerResult> {
       const ws = actor.workspace_id;
       const value = parsed('suiteRun', input);
       const suite = await lockSuite(tx, ws, value.suiteId.toLowerCase());
