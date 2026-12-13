@@ -1,5 +1,16 @@
 import { describe, expect, it } from 'vitest';
-import { buildFacetedSetIndex, evaluateFacetedSet, outsideFixedIds } from '../facetedSet';
+import {
+  applyFacetedRuleGesture,
+  buildFacetedSetIndex,
+  canonicalizeFacetedRule,
+  collapseCompleteFacet,
+  evaluateFacetedSet,
+  outsideFixedIds,
+  type FacetedRuleGesture,
+  type FacetedSetFacet,
+  type FacetedSetItem,
+  type FacetedSetValue,
+} from '../facetedSet';
 
 const items = [
   { id: 'one', facets: { color: ['red', 'red'], size: 'S' } },
@@ -54,4 +65,239 @@ it('counts 30,000 items with an indexed cross-facet rule', () => {
   expect(result.counts.get('b')?.get('2')).toBe(2000);
   expect(result.counts.get('tags')?.get('all')).toBe(2000);
   console.info(`30k index=${(indexed - start).toFixed(2)}ms evaluate=${(end - indexed).toFixed(2)}ms`);
+});
+
+describe('canonicalizeFacetedRule, collapseCompleteFacet and applyFacetedRuleGesture', () => {
+  const i1Cases: readonly {
+    label: string;
+    items: readonly FacetedSetItem[];
+    facets: readonly FacetedSetFacet[];
+    rule: FacetedSetValue['rule'];
+    expectedRule: FacetedSetValue['rule'];
+    expectedMatches: readonly number[];
+  }[] = [
+    {
+      label: 'full coverage',
+      items: [{ id: 'E1', facets: { line: 'L1' } }, { id: 'E2', facets: { line: 'L2' } }],
+      facets: [{ id: 'line', label: 'Line' }],
+      rule: { line: ['L1', 'L2'] },
+      expectedRule: {},
+      expectedMatches: [0, 1],
+    },
+    {
+      label: 'unclassified item with single value',
+      items: [{ id: 'E1', facets: { line: 'L1' } }, { id: 'E2', facets: {} }],
+      facets: [{ id: 'line', label: 'Line' }],
+      rule: { line: ['L1'] },
+      expectedRule: { line: ['L1'] },
+      expectedMatches: [0],
+    },
+    {
+      label: 'unclassified item with multi-value rule exhausting known values',
+      items: [{ id: 'E1', facets: { line: 'L1' } }, { id: 'E2', facets: { line: 'L2' } }, { id: 'E3', facets: {} }],
+      facets: [{ id: 'line', label: 'Line' }],
+      rule: { line: ['L1', 'L2'] },
+      expectedRule: { line: ['L1', 'L2'] },
+      expectedMatches: [0, 1],
+    },
+    {
+      label: 'multi-valued membership covering all items',
+      items: [{ id: 'E1', facets: { tag: ['x', 'y'] } }, { id: 'E2', facets: { tag: ['y'] } }],
+      facets: [{ id: 'tag', label: 'Tag' }],
+      rule: { tag: ['x', 'y'] },
+      expectedRule: {},
+      expectedMatches: [0, 1],
+    },
+    {
+      label: 'multi-valued membership with unclassified item',
+      items: [{ id: 'E1', facets: { tag: ['x', 'y'] } }, { id: 'E2', facets: { tag: ['y'] } }, { id: 'E3', facets: {} }],
+      facets: [{ id: 'tag', label: 'Tag' }],
+      rule: { tag: ['x', 'y'] },
+      expectedRule: { tag: ['x', 'y'] },
+      expectedMatches: [0, 1],
+    },
+    {
+      label: 'preserved pick stays explicit even with full coverage',
+      items: [{ id: 'E1', facets: { group: ['g1'] } }],
+      facets: [{ id: 'group', label: 'Group', values: ['g1'], preservePicks: ['g1'], defaultSelection: 'none' }],
+      rule: { group: ['g1'] },
+      expectedRule: { group: ['g1'] },
+      expectedMatches: [0],
+    },
+    {
+      label: 'declared value with zero members keeps subset explicit',
+      items: [{ id: 'E1', facets: { group: ['g1'] } }],
+      facets: [{ id: 'group', label: 'Group', values: ['g1', 'empty'] }],
+      rule: { group: ['g1'] },
+      expectedRule: { group: ['g1'] },
+      expectedMatches: [0],
+    },
+    {
+      label: 'declared value with zero members drops when all declared values cover every item',
+      items: [{ id: 'E1', facets: { group: ['g1'] } }],
+      facets: [{ id: 'group', label: 'Group', values: ['g1', 'empty'] }],
+      rule: { group: ['g1', 'empty'] },
+      expectedRule: {},
+      expectedMatches: [0],
+    },
+    {
+      label: 'empty dataset preserves explicit picks',
+      items: [],
+      facets: [{ id: 'line', label: 'Line', values: ['L1'] }],
+      rule: { line: ['L1'] },
+      expectedRule: { line: ['L1'] },
+      expectedMatches: [],
+    },
+  ];
+
+  it.each(i1Cases)('I1 canonical form matches identical rows ($label)', ({ items: fixture, facets, rule, expectedRule, expectedMatches }) => {
+    const index = buildFacetedSetIndex(fixture, facets);
+    const canonical = canonicalizeFacetedRule(index, rule);
+    expect(canonical).toEqual(expectedRule);
+    expect(evaluateFacetedSet(index, canonical).matches).toEqual(evaluateFacetedSet(index, rule).matches);
+    expect(evaluateFacetedSet(index, canonical).matches).toEqual(expectedMatches);
+  });
+
+  it('I5 duplicate search add and unchanged collapseCompleteFacet return the exact same rule object', () => {
+    const facets: readonly FacetedSetFacet[] = [{ id: 'line', label: 'Line' }];
+    const index = buildFacetedSetIndex(
+      [{ id: 'E1', facets: { line: 'L1' } }, { id: 'E2', facets: {} }],
+      facets,
+    );
+    const explicit: FacetedSetValue['rule'] = { line: ['L1'] };
+    const afterAdd = applyFacetedRuleGesture(index, facets, explicit, { type: 'add', facet: 'line', value: 'L1' });
+    expect(afterAdd).toBe(explicit);
+    const afterCollapse = collapseCompleteFacet(index, explicit, 'line', ['L1'], ['L1']);
+    expect(afterCollapse).toBe(explicit);
+    const afterOnly = applyFacetedRuleGesture(index, facets, explicit, { type: 'only', facet: 'line', value: 'L1' });
+    expect(afterOnly).toBe(explicit);
+    const afterSaved = applyFacetedRuleGesture(index, facets, explicit, { type: 'appendSaved', facet: 'line', value: 'L1' });
+    expect(afterSaved).toBe(explicit);
+  });
+
+  it('I4 produces the same canonical rule and matches for «header twice, then name L1» and «name L1»', () => {
+    const facets: readonly FacetedSetFacet[] = [{ id: 'line', label: 'Line' }];
+    const index = buildFacetedSetIndex(
+      [{ id: 'E1', facets: { line: 'L1' } }, { id: 'E2', facets: {} }],
+      facets,
+    );
+    const run = (gestures: readonly FacetedRuleGesture[]) =>
+      gestures.reduce<FacetedSetValue['rule']>((rule, gesture) => applyFacetedRuleGesture(index, facets, rule, gesture), {});
+    const afterHeaderThenName = run([
+      { type: 'header', facet: 'line' },
+      { type: 'header', facet: 'line' },
+      { type: 'only', facet: 'line', value: 'L1' },
+    ]);
+    const afterNameOnly = run([{ type: 'only', facet: 'line', value: 'L1' }]);
+    expect(canonicalizeFacetedRule(index, afterHeaderThenName)).toEqual({ line: ['L1'] });
+    expect(canonicalizeFacetedRule(index, afterHeaderThenName)).toEqual(canonicalizeFacetedRule(index, afterNameOnly));
+    expect(evaluateFacetedSet(index, canonicalizeFacetedRule(index, afterHeaderThenName)).matches).toEqual([0]);
+  });
+
+  const i6Cases: readonly {
+    label: string;
+    items: readonly FacetedSetItem[];
+    facets: readonly FacetedSetFacet[];
+    initial: FacetedSetValue['rule'];
+    gestures: readonly FacetedRuleGesture[];
+    expectedRule: FacetedSetValue['rule'];
+    expectedMatches: readonly number[];
+  }[] = [
+    {
+      label: 'uncheck and recheck sole value with unclassified item returns All',
+      items: [{ id: 'E1', facets: { line: 'L1' } }, { id: 'E2', facets: {} }],
+      facets: [{ id: 'line', label: 'Line' }],
+      initial: { line: ['L1'] },
+      gestures: [
+        { type: 'toggle', facet: 'line', value: 'L1' },
+        { type: 'toggle', facet: 'line', value: 'L1' },
+      ],
+      expectedRule: {},
+      expectedMatches: [0, 1],
+    },
+    {
+      label: 'header twice on sole-value explicit rule with unclassified item returns All',
+      items: [{ id: 'E1', facets: { line: 'L1' } }, { id: 'E2', facets: {} }],
+      facets: [{ id: 'line', label: 'Line' }],
+      initial: { line: ['L1'] },
+      gestures: [
+        { type: 'header', facet: 'line' },
+        { type: 'header', facet: 'line' },
+      ],
+      expectedRule: {},
+      expectedMatches: [0, 1],
+    },
+    {
+      label: 'check last missing value with unclassified item returns All',
+      items: [{ id: 'E1', facets: { line: 'L1' } }, { id: 'E2', facets: { line: 'L2' } }, { id: 'E3', facets: {} }],
+      facets: [{ id: 'line', label: 'Line' }],
+      initial: { line: ['L1'] },
+      gestures: [{ type: 'toggle', facet: 'line', value: 'L2' }],
+      expectedRule: {},
+      expectedMatches: [0, 1, 2],
+    },
+    {
+      label: 'default-none preserved facet header selects all then clears back to absent',
+      items: [{ id: 'E1', facets: { group: ['g1'] } }, { id: 'E2', facets: { group: ['g2'] } }],
+      facets: [{ id: 'group', label: 'Group', values: ['g1', 'g2'], preservePicks: ['g1', 'g2'], defaultSelection: 'none' }],
+      initial: {},
+      gestures: [{ type: 'header', facet: 'group' }],
+      expectedRule: { group: ['g1', 'g2'] },
+      expectedMatches: [0, 1],
+    },
+    {
+      label: 'default-none preserved facet header twice returns absent',
+      items: [{ id: 'E1', facets: { group: ['g1'] } }, { id: 'E2', facets: { group: ['g2'] } }],
+      facets: [{ id: 'group', label: 'Group', values: ['g1', 'g2'], preservePicks: ['g1', 'g2'], defaultSelection: 'none' }],
+      initial: {},
+      gestures: [
+        { type: 'header', facet: 'group' },
+        { type: 'header', facet: 'group' },
+      ],
+      expectedRule: {},
+      expectedMatches: [0, 1],
+    },
+    {
+      label: 'default-none unpreserved facet header collapses to absent',
+      items: [{ id: 'E1', facets: { group: ['g1'] } }, { id: 'E2', facets: {} }],
+      facets: [{ id: 'group', label: 'Group', values: ['g1', 'g2'], defaultSelection: 'none' }],
+      initial: { group: ['g1'] },
+      gestures: [{ type: 'header', facet: 'group' }],
+      expectedRule: {},
+      expectedMatches: [0, 1],
+    },
+    {
+      label: '__proto__ facet id clears to none on first header click',
+      items: [{ id: 'E1', facets: { ['__proto__']: 'x' } }, { id: 'E2', facets: {} }],
+      facets: [{ id: '__proto__', label: 'Prototype' }],
+      initial: {},
+      gestures: [{ type: 'header', facet: '__proto__' }],
+      expectedRule: Object.fromEntries([['__proto__', []]]),
+      expectedMatches: [],
+    },
+    {
+      label: '__proto__ facet id clears to none on first header click and restores All on second',
+      items: [{ id: 'E1', facets: { ['__proto__']: 'x' } }, { id: 'E2', facets: {} }],
+      facets: [{ id: '__proto__', label: 'Prototype' }],
+      initial: {},
+      gestures: [
+        { type: 'header', facet: '__proto__' },
+        { type: 'header', facet: '__proto__' },
+      ],
+      expectedRule: {},
+      expectedMatches: [0, 1],
+    },
+  ];
+
+  it.each(i6Cases)('I6 matches origin/main outcome ($label)', ({ items: fixture, facets, initial, gestures, expectedRule, expectedMatches }) => {
+    const index = buildFacetedSetIndex(fixture, facets);
+    const finalDraft = gestures.reduce<FacetedSetValue['rule']>(
+      (rule, gesture) => applyFacetedRuleGesture(index, facets, rule, gesture),
+      initial,
+    );
+    const canonical = canonicalizeFacetedRule(index, finalDraft);
+    expect(canonical).toEqual(expectedRule);
+    expect(Object.getPrototypeOf(canonical)).toBe(Object.prototype);
+    expect(evaluateFacetedSet(index, canonical).matches).toEqual(expectedMatches);
+  });
 });

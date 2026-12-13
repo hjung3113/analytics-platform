@@ -5,7 +5,7 @@ import { useI18n, useMessages } from '@ap/kernel';
 import { Button, Checkbox, Dialog, DialogContent, DialogDescription, DialogTitle, Input, Label, SkeletonRows, StatusBadge, cn } from '@ap/ui';
 import { SegmentedRadio } from '../RadioGroup';
 import { COMPONENTS_MESSAGES } from '../messages';
-import { buildFacetedSetIndex, evaluateFacetedSet, facetUniverse, facetValues, normalizeFacetedRule, outsideFixedIds, requiredRulePicks, rulePicks, sameFacetedRule, type FacetedSetFacet, type FacetedSetItem, type FacetedSetValue } from './facetedSet';
+import { applyFacetedRuleGesture, buildFacetedSetIndex, canonicalizeFacetedRule, evaluateFacetedSet, facetCheckedState, facetUniverse, facetValues, outsideFixedIds, requiredRulePicks, rulePicks, sameFacetedRule, type FacetedRuleGesture, type FacetedSetFacet, type FacetedSetIndex, type FacetedSetItem, type FacetedSetValue } from './facetedSet';
 import { itemAt } from '../itemAt';
 
 export interface FacetedSetDialogProps {
@@ -62,23 +62,6 @@ const identityLabel = (_facet: string, value: string) => value;
 const plainCount = (count: number) => String(count);
 const EMPTY_PICKS: ReadonlySet<string> = new Set();
 type SaveState = 'closed' | 'editing' | 'pending' | 'error' | 'saved';
-type Index = ReturnType<typeof buildFacetedSetIndex>;
-type RuleDraft = {
-  rule: FacetedSetValue['rule'];
-  /** Facets edited as a set can still treat the complete value list as All. */
-  allValuesFacets: ReadonlySet<string>;
-};
-
-function normalizeDraft(index: Index, draft: RuleDraft) {
-  return normalizeFacetedRule(index, draft.rule, draft.allValuesFacets);
-}
-
-function facetCheckedState(rule: FacetedSetValue['rule'], facet: string, defaultSelection: 'all' | 'none', universeSize: number): boolean | 'indeterminate' {
-  if (!Object.hasOwn(rule, facet)) return defaultSelection === 'all';
-  const picks = requiredRulePicks(rule, facet);
-  if (!picks.length) return false;
-  return picks.length === universeSize ? true : 'indeterminate';
-}
 
 export function FacetedSetDialog(props: FacetedSetDialogProps) {
   const index = useMemo(() => buildFacetedSetIndex(props.items, props.facets), [props.items, props.facets]);
@@ -88,22 +71,19 @@ export function FacetedSetDialog(props: FacetedSetDialogProps) {
 }
 
 function FacetedSetBody({ index, title, facets, value, onApply, onOpenChange, allowFixed = true, selectAllResults = false, applyMode = 'manual', initialFacet, resultColumns, valueLabel = identityLabel,
-  itemKindLabel, formatCount = plainCount, status = 'ready', onRetry, note, errorDetail, save, saveSlot, settingsSlot }: FacetedSetDialogProps & { index: Index }) {
+  itemKindLabel, formatCount = plainCount, status = 'ready', onRetry, note, errorDetail, save, saveSlot, settingsSlot }: FacetedSetDialogProps & { index: FacetedSetIndex }) {
   const m = useMessages(COMPONENTS_MESSAGES);
   const { t, lang } = useI18n();
   const direct = applyMode === 'direct';
   const id = useId();
-  const [draft, setDraft] = useState<{ selection: RuleDraft; fixed: FacetedSetValue['fixed'] }>(() => ({
-    selection: {
-      rule: Object.fromEntries(Object.entries(value.rule).map(([facet, picks]) => [facet, [...new Set(picks)]])),
-      allValuesFacets: new Set(),
-    },
+  const [draft, setDraft] = useState<FacetedSetValue>(() => ({
+    rule: Object.fromEntries(Object.entries(value.rule).map(([facet, picks]) => [facet, [...new Set(picks)]])),
     fixed: allowFixed && value.fixed?.length ? [...new Set(value.fixed)] : null,
   }));
-  const rule = useMemo(() => normalizeDraft(index, draft.selection), [index, draft.selection]);
+  const rule = useMemo(() => canonicalizeFacetedRule(index, draft.rule), [index, draft.rule]);
   const current = useMemo(() => ({ rule, fixed: allowFixed ? draft.fixed : null }), [rule, allowFixed, draft.fixed]);
-  const [queriedDraft, setQueriedDraft] = useState(draft.selection);
-  const queriedRule = useMemo(() => normalizeDraft(index, queriedDraft), [index, queriedDraft]);
+  const [queriedDraft, setQueriedDraft] = useState(draft.rule);
+  const queriedRule = useMemo(() => canonicalizeFacetedRule(index, queriedDraft), [index, queriedDraft]);
   const stale = !sameFacetedRule(rule, queriedRule);
   const ready = status === 'ready';
   const awaitingCount = direct && (!ready || stale);
@@ -116,12 +96,12 @@ function FacetedSetBody({ index, title, facets, value, onApply, onOpenChange, al
   useEffect(() => {
     if (!direct || !stale || status !== 'ready') return;
     const timer = setTimeout(() => {
-      setQueriedDraft({ rule, allValuesFacets: draft.selection.allValuesFacets });
+      setQueriedDraft(rule);
       setTargetId(null);
       if (scroll.current) scroll.current.scrollTop = 0;
     }, SETTLE_RESULTS_MS);
     return () => clearTimeout(timer);
-  }, [direct, stale, status, rule, draft.selection.allValuesFacets]);
+  }, [direct, stale, status, rule]);
   const [search, setSearch] = useState('');
   const [searchLimit, setSearchLimit] = useState(SEARCH_PAGE_SIZE);
   const [targetId, setTargetId] = useState<string | null>(null);
@@ -150,55 +130,35 @@ function FacetedSetBody({ index, title, facets, value, onApply, onOpenChange, al
   }, [targetId, visibleRows]);
   const count = current.fixed ? current.fixed.length : evaluation.matches.length;
   // One Set per facet so each option's checked state is O(1), even with thousands of picks (review C1).
-  const draftRule = draft.selection.rule;
-  const universes = useMemo(() => new Map(facets.map(facet => [facet.id, facetUniverse(index, draftRule, facet.id)])), [index, facets, draftRule]);
-  const pickedSets = useMemo(() => new Map(facets.map(facet => [facet.id, new Set(Object.hasOwn(rule, facet.id) ? rulePicks(rule, facet.id) : facet.defaultSelection === 'none' ? [] : universes.get(facet.id))])), [facets, rule, universes]);
+  const universes = useMemo(() => new Map(facets.map(facet => [facet.id, facetUniverse(index, draft.rule, facet.id)])), [index, facets, draft.rule]);
+  const pickedSets = useMemo(() => new Map(facets.map(facet => {
+    if (Object.hasOwn(rule, facet.id)) return [facet.id, new Set(rulePicks(rule, facet.id))];
+    const defaultPicks = facet.defaultSelection === 'none' ? [] : universes.get(facet.id);
+    return [facet.id, new Set(defaultPicks)];
+  })), [facets, rule, universes]);
   const invalidRule = Object.values(rule).some(picks => !picks.length);
   const mode = current.fixed ? m('fsFixed', { count: formatCount(count) }) : m('fsRule', { count: formatCount(count) });
   const applyLabel = current.fixed ? m('fsApplyFixed', { count: formatCount(count) }) : m('fsApplyRule', { count: formatCount(count) });
   const pending = saveState === 'pending';
-  const setPicks = (previous: RuleDraft, facet: string, picks: readonly string[]): RuleDraft => {
-    const next = { rule: { ...previous.rule, [facet]: picks }, allValuesFacets: new Set([...previous.allValuesFacets, facet]) };
-    return { ...next, rule: normalizeDraft(index, next) };
-  };
-  const changePick = (facet: string, pick: string) => {
+  const dispatchRule = (gesture: FacetedRuleGesture) => {
     setDraft(previous => {
-      const { rule } = previous.selection;
-      const facetDefinition = facets.find(item => item.id === facet);
-      const picks = Object.hasOwn(rule, facet) ? requiredRulePicks(rule, facet) : facetDefinition?.defaultSelection === 'none' ? [] : facetUniverse(index, rule, facet);
-      const next = picks.includes(pick) ? picks.filter(value => value !== pick) : [...picks, pick];
-      return { ...previous, selection: setPicks(previous.selection, facet, next) };
+      const nextRule = applyFacetedRuleGesture(index, facets, previous.rule, gesture);
+      return nextRule === previous.rule ? previous : { ...previous, rule: nextRule };
     });
   };
+  const changePick = (facet: string, pick: string) => dispatchRule({ type: 'toggle', facet, value: pick });
   const addPick = (facet: string, pick: string) => {
-    setDraft(previous => ({ ...previous, selection: setPicks(previous.selection, facet, [...requiredRulePicks(previous.selection.rule, facet), pick]) }));
+    dispatchRule({ type: 'add', facet, value: pick });
     setExpanded(previous => new Set([...previous, facet])); setSearch('');
   };
-  const onlyPick = (facet: string, pick: string) => setDraft(previous => {
-    const allValuesFacets = new Set(previous.selection.allValuesFacets);
-    allValuesFacets.delete(facet);
-    return { ...previous, selection: { rule: { ...previous.selection.rule, [facet]: [pick] }, allValuesFacets } };
-  });
-  const toggleAll = (facet: string) => setDraft(previous => {
-    const allValuesFacets = new Set([...previous.selection.allValuesFacets, facet]);
-    const rule = { ...normalizeFacetedRule(index, previous.selection.rule, allValuesFacets) };
-    const facetDefinition = facets.find(item => item.id === facet);
-    if (facetDefinition?.defaultSelection === 'none') {
-      const universe = facetUniverse(index, previous.selection.rule, facet);
-      const current = Object.hasOwn(rule, facet) ? requiredRulePicks(rule, facet) : [];
-      if (current.length !== universe.length) return { ...previous, selection: { rule: { ...rule, [facet]: universe }, allValuesFacets } };
-    } else if (!Object.hasOwn(rule, facet)) {
-      return { ...previous, selection: { rule: { ...rule, [facet]: [] }, allValuesFacets } };
-    }
-    delete rule[facet];
-    return { ...previous, selection: { rule, allValuesFacets } };
-  });
+  const onlyPick = (facet: string, pick: string) => dispatchRule({ type: 'only', facet, value: pick });
+  const toggleAll = (facet: string) => dispatchRule({ type: 'header', facet });
   const toggleItem = (item: string) => setDraft(previous => {
     const next = new Set(previous.fixed ?? []);
     if (next.has(item)) next.delete(item); else next.add(item);
     return { ...previous, fixed: next.size ? [...next] : null };
   });
-  const clear = () => { setDraft({ selection: { rule: {}, allValuesFacets: new Set() }, fixed: null }); setSearch(''); };
+  const clear = () => { setDraft({ rule: {}, fixed: null }); setSearch(''); };
   // «Select all found» works on the whole queried result, never on the rows the virtualizer happens to render.
   const resultIds = useMemo(() => queried.matches.map(position => itemAt(index.items, position).id), [index, queried.matches]);
   const selectedInResults = useMemo(() => resultIds.reduce((total, item) => total + (fixed.has(item) ? 1 : 0), 0), [resultIds, fixed]);
@@ -236,14 +196,10 @@ function FacetedSetBody({ index, title, facets, value, onApply, onOpenChange, al
     return values;
   }, [query, ready, facets, evaluation.counts, awaitingCount, queried.matches, index, valueLabel, formatCount, itemKindLabel, m]);
   const onSaved = (selection: { facetId: string; value: string }) => {
-    const { facetId, value } = selection;
-    const appendSaved = (previous: RuleDraft) => ({
-      rule: { ...previous.rule, [facetId]: [...new Set([...requiredRulePicks(previous.rule, facetId), value])] },
-      allValuesFacets: new Set([...previous.allValuesFacets, facetId]),
-    });
-    setDraft(previous => ({ ...previous, selection: appendSaved(previous.selection) }));
-    setQueriedDraft(appendSaved);
-    setExpanded(previous => new Set([...previous, facetId]));
+    const gesture: FacetedRuleGesture = { type: 'appendSaved', facet: selection.facetId, value: selection.value };
+    dispatchRule(gesture);
+    setQueriedDraft(previous => applyFacetedRuleGesture(index, facets, previous, gesture));
+    setExpanded(previous => new Set([...previous, selection.facetId]));
   };
   const submitSave = async () => {
     if (!save || !name.trim() || !save.shareOptions.some(option => option.value === share) || saveStarted.current || status !== 'ready' || invalidRule) return;
@@ -354,7 +310,7 @@ function FacetedSetBody({ index, title, facets, value, onApply, onOpenChange, al
           <StatusBadge tone="neutral">{awaitingCount ? m('fsUpdating') : mode}</StatusBadge>
           <span aria-hidden={awaitingCount || undefined} className={awaitingCount ? 'invisible' : undefined}>{m('fsResults', { count: formatCount(queried.matches.length) })}</span>
           {bulk && <Button variant="ghost" size="sm" disabled={bulkBlocked || selectedInResults === 0} onClick={() => setResults('clear')}>{m('fsClearResults', { kind: itemKindLabel ?? m('fsItem') })}</Button>}
-          {!direct && <Button variant="secondary" disabled={!stale} onClick={() => { setQueriedDraft({ rule, allValuesFacets: draft.selection.allValuesFacets }); setTargetId(null); virtual.scrollToOffset(0); }}>{m('fsQuery')}</Button>}
+          {!direct && <Button variant="secondary" disabled={!stale} onClick={() => { setQueriedDraft(rule); setTargetId(null); virtual.scrollToOffset(0); }}>{m('fsQuery')}</Button>}
         </div>
         {bulk && <p className="shrink-0 text-sm text-text-secondary">{m('fsSelectAllHint')}</p>}
         {stale && <p id={`${id}-stale`} aria-live="polite" className="shrink-0 text-sm text-text-secondary">{m(direct ? 'fsUpdating' : 'fsStale')}</p>}

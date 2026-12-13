@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { beforeEach, afterEach, expect, it, vi } from 'vitest';
 import { I18nProvider } from '@ap/kernel';
 import { FacetedSetDialog } from '../FacetedSetDialog';
+import type { FacetedSetItem, FacetedSetValue } from '../facetedSet';
 import { itemAt } from '../../itemAt';
 
 const facets = [{ id: 'color', label: 'Color' }, { id: 'size', label: 'Size' }];
@@ -580,4 +581,47 @@ it('prints the suggestion counts in the screen language, not the browser locale'
   } finally {
     Object.defineProperty(Intl.NumberFormat.prototype, 'format', descriptor);
   }
+});
+
+const reopenCases: readonly {
+  label: string;
+  fixture: readonly FacetedSetItem[];
+  expectedRule: FacetedSetValue['rule'];
+  expectedCount: number;
+  expectedHiddenRow: string | null;
+}[] = [
+  {
+    label: 'unclassified items exist',
+    fixture: [
+      { id: 'E1', facets: { line: 'L1' } },
+      { id: 'E2', facets: { line: 'L2' } },
+      { id: 'E3', facets: {} },
+    ],
+    expectedRule: { line: ['L1', 'L2'] },
+    expectedCount: 2,
+    expectedHiddenRow: 'E3',
+  },
+  {
+    label: 'all items are covered',
+    fixture: [
+      { id: 'E1', facets: { line: 'L1' } },
+      { id: 'E2', facets: { line: 'L2' } },
+    ],
+    expectedRule: {},
+    expectedCount: 2,
+    expectedHiddenRow: null,
+  },
+];
+
+it.each(reopenCases)('applies a reopened multi-value rule exhausting known values without edits when $label', ({ fixture, expectedRule, expectedCount, expectedHiddenRow }) => {
+  const apply = vi.fn();
+  render(<I18nProvider><FacetedSetDialog open onOpenChange={vi.fn()} title="Choose"
+    facets={[{ id: 'line', label: 'Line' }]} items={fixture}
+    value={{ rule: { line: ['L1', 'L2'] }, fixed: null }} onApply={apply} /></I18nProvider>);
+  const table = within(screen.getByRole('table'));
+  expect(table.getByRole('row', { name: 'E1' })).toBeVisible();
+  expect(table.getByRole('row', { name: 'E2' })).toBeVisible();
+  if (expectedHiddenRow) expect(table.queryByRole('row', { name: expectedHiddenRow })).toBeNull();
+  fireEvent.click(screen.getByRole('button', { name: `조건 적용 · ${expectedCount}` }));
+  expect(apply).toHaveBeenCalledExactlyOnceWith({ rule: expectedRule, fixed: null });
 });
