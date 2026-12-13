@@ -1,44 +1,133 @@
-import { expectTypeOf, it } from 'vitest';
+import { expect, expectTypeOf, it } from 'vitest';
 
-import type * as menu from '../../../../../../platform/improvement-items/src/endpoints.js';
-import type { z } from 'zod';
-import type { ITEM_INPUT_SCHEMAS } from '../domain/item-input.js';
-import type { DETAIL_PARAM_KEYS, EVENT_PARAM_KEYS, LIST_PARAM_KEYS } from '../domain/item-params.js';
-import type { itemActions } from '../item-actions.js';
-import type { itemEndpoints } from '../item-endpoints.js';
+import * as menu from '../../../../../../platform/improvement-items/src/endpoints.js';
+import { builtInMenuContributions } from '../../../menu-contributions.js';
+import { defined } from '../../../test-support/defined.js';
+import { createMenuDispatchRegistry } from '../../menu-dispatch/registry.js';
+import type { improvementItemsContribution } from '../item-endpoints.js';
+import type { ClosedWire } from '../wire-shape.js';
 
 type Data<Spec extends { readonly _types?: { data: unknown } }> = NonNullable<Spec['_types']>['data'];
-type Read<Declaration extends { handle: (...args: never[]) => Promise<{ data: unknown }> }> =
-  Extract<Awaited<ReturnType<Declaration['handle']>>, { outcome: 'ok' }>['data'];
-type Write<Declaration extends { handle: (...args: never[]) => Promise<{ data: unknown }> }> =
-  Awaited<ReturnType<Declaration['handle']>>['data'];
+type Params<Spec extends { readonly _types?: { params: unknown } }> = NonNullable<Spec['_types']>['params'];
+type Input<Spec extends { readonly _types?: { input: unknown } }> = NonNullable<Spec['_types']>['input'];
+type Wire<D extends { spec: { readonly _wireInput?: unknown } }> = NonNullable<D['spec']['_wireInput']>;
+type Read<D extends { handle: (...args: never[]) => Promise<{ data: unknown }> }> =
+  Extract<Awaited<ReturnType<D['handle']>>, { outcome: 'ok' }>['data'];
+type Write<D extends { handle: (...args: never[]) => Promise<{ data: unknown }> }> =
+  Awaited<ReturnType<D['handle']>>['data'];
 
-it('the menu can consume every item read response', () => {
-  type Reads = ReturnType<typeof itemEndpoints>;
-  expectTypeOf<Read<Reads[0]>>().toExtend<Data<typeof menu.itemsEndpoint>>();
-  expectTypeOf<Read<Reads[1]>>().toExtend<Data<typeof menu.detailEndpoint>>();
-  expectTypeOf<Read<Reads[2]>>().toExtend<Data<typeof menu.eventsEndpoint>>();
+type Contribution = ReturnType<typeof improvementItemsContribution>;
+type ReadById<Id extends Contribution['endpoints'][number]['spec']['id']> =
+  Extract<Contribution['endpoints'][number], { spec: { id: Id } }>;
+type WriteById<Id extends Contribution['actions'][number]['spec']['id']> =
+  Extract<Contribution['actions'][number], { spec: { id: Id } }>;
+// The menu reuses its read Origin type in writes. Keep checking the value type of its optional
+// mask flag while the write parser continues to reject that flag when sent.
+type WithMenuOrigin<Input extends { origin?: unknown }> = Input & {
+  origin?: (NonNullable<Input['origin']> & { restricted?: true }) | null | undefined;
+};
+
+it('the menu can consume the closed response shapes for every item read', () => {
+  type Items = Read<ReadById<'improvement.items'>>;
+  type Detail = Read<ReadById<'improvement.itemDetail'>>;
+  type Events = Read<ReadById<'improvement.itemEvents'>>;
+  expectTypeOf<Items>().toExtend<ClosedWire<Data<typeof menu.itemsEndpoint>, Items>>();
+  expectTypeOf<Detail>().toExtend<ClosedWire<Data<typeof menu.detailEndpoint>, Detail>>();
+  expectTypeOf<Events>().toExtend<ClosedWire<Data<typeof menu.eventsEndpoint>, Events>>();
 });
 
-it('the menu can consume every item action receipt', () => {
-  type Writes = ReturnType<typeof itemActions>;
-  expectTypeOf<Write<Writes[0]>>().toExtend<Data<typeof menu.itemCreate>>();
-  expectTypeOf<Write<Writes[1]>>().toExtend<Data<typeof menu.itemUpdate>>();
-  expectTypeOf<Write<Writes[2]>>().toExtend<Data<typeof menu.itemSetStatus>>();
-  expectTypeOf<Write<Writes[3]>>().toExtend<Data<typeof menu.itemReopen>>();
-  expectTypeOf<Write<Writes[4]>>().toExtend<Data<typeof menu.itemAssign>>();
-  expectTypeOf<Write<Writes[5]>>().toExtend<Data<typeof menu.itemLinkQuest>>();
+it('the menu can consume the closed receipt shapes for every item action', () => {
+  type Create = Write<WriteById<'improvement.itemCreate'>>;
+  type Update = Write<WriteById<'improvement.itemUpdate'>>;
+  type Status = Write<WriteById<'improvement.itemSetStatus'>>;
+  type Reopen = Write<WriteById<'improvement.itemReopen'>>;
+  type Assign = Write<WriteById<'improvement.itemAssign'>>;
+  type Link = Write<WriteById<'improvement.itemLinkQuest'>>;
+  expectTypeOf<Create>().toExtend<ClosedWire<Data<typeof menu.itemCreate>, Create>>();
+  expectTypeOf<Update>().toExtend<ClosedWire<Data<typeof menu.itemUpdate>, Update>>();
+  expectTypeOf<Status>().toExtend<ClosedWire<Data<typeof menu.itemSetStatus>, Status>>();
+  expectTypeOf<Reopen>().toExtend<ClosedWire<Data<typeof menu.itemReopen>, Reopen>>();
+  expectTypeOf<Assign>().toExtend<ClosedWire<Data<typeof menu.itemAssign>, Assign>>();
+  expectTypeOf<Link>().toExtend<ClosedWire<Data<typeof menu.itemLinkQuest>, Link>>();
 });
 
-it('the server and menu admit the same input keys', () => {
-  type ActionInputs = typeof ITEM_INPUT_SCHEMAS;
-  expectTypeOf<(typeof LIST_PARAM_KEYS)[number]>().toEqualTypeOf<keyof typeof menu.itemsEndpoint.paramKeys>();
-  expectTypeOf<(typeof DETAIL_PARAM_KEYS)[number]>().toEqualTypeOf<keyof typeof menu.detailEndpoint.paramKeys>();
-  expectTypeOf<(typeof EVENT_PARAM_KEYS)[number]>().toEqualTypeOf<keyof typeof menu.eventsEndpoint.paramKeys>();
-  expectTypeOf<keyof z.input<ActionInputs['itemCreate']>>().toEqualTypeOf<keyof typeof menu.itemCreate.inputKeys>();
-  expectTypeOf<keyof z.input<ActionInputs['itemUpdate']>>().toEqualTypeOf<keyof typeof menu.itemUpdate.inputKeys>();
-  expectTypeOf<keyof z.input<ActionInputs['itemSetStatus']>>().toEqualTypeOf<keyof typeof menu.itemSetStatus.inputKeys>();
-  expectTypeOf<keyof z.input<ActionInputs['itemReopen']>>().toEqualTypeOf<keyof typeof menu.itemReopen.inputKeys>();
-  expectTypeOf<keyof z.input<ActionInputs['itemAssign']>>().toEqualTypeOf<keyof typeof menu.itemAssign.inputKeys>();
-  expectTypeOf<keyof z.input<ActionInputs['itemLinkQuest']>>().toEqualTypeOf<keyof typeof menu.itemLinkQuest.inputKeys>();
+it('the registered input contracts admit the menu wire value types', () => {
+  type List = Params<typeof menu.itemsEndpoint>;
+  type ListWire = Wire<ReadById<'improvement.items'>>;
+  type CatalogFilter = NonNullable<ListWire['filters']>[number];
+  // The SDK table type also represents operators for column kinds this menu does not use.
+  type MenuCatalogFilter = Extract<NonNullable<List['filters']>[number], { op: CatalogFilter['op'] }>;
+  type Create = Input<typeof menu.itemCreate>;
+  type Update = Input<typeof menu.itemUpdate>;
+  type Status = Input<typeof menu.itemSetStatus>;
+  expectTypeOf<MenuCatalogFilter>().toEqualTypeOf<CatalogFilter>();
+  expectTypeOf<Omit<List, 'filters'>>().toExtend<Omit<ListWire, 'filters'>>();
+  expectTypeOf<Params<typeof menu.detailEndpoint>>().toExtend<Wire<ReadById<'improvement.itemDetail'>>>();
+  expectTypeOf<Params<typeof menu.eventsEndpoint>>().toExtend<Wire<ReadById<'improvement.itemEvents'>>>();
+  expectTypeOf<Create>().toExtend<ClosedWire<WithMenuOrigin<Wire<WriteById<'improvement.itemCreate'>>>, Create>>();
+  expectTypeOf<Update>().toExtend<ClosedWire<WithMenuOrigin<Wire<WriteById<'improvement.itemUpdate'>>>, Update>>();
+  expectTypeOf<Status>().toExtend<ClosedWire<Wire<WriteById<'improvement.itemSetStatus'>>, Status>>();
+  expectTypeOf<Input<typeof menu.itemReopen>>().toExtend<Wire<WriteById<'improvement.itemReopen'>>>();
+  expectTypeOf<Input<typeof menu.itemAssign>>().toExtend<Wire<WriteById<'improvement.itemAssign'>>>();
+  expectTypeOf<Input<typeof menu.itemLinkQuest>>().toExtend<Wire<WriteById<'improvement.itemLinkQuest'>>>();
 });
+
+it('the registered allow-lists have exactly the declared menu keys', () => {
+  type ParamsById<Id extends Contribution['endpoints'][number]['spec']['id']> = ReadById<Id>['spec']['paramKeys'][number];
+  type InputById<Id extends Contribution['actions'][number]['spec']['id']> = WriteById<Id>['spec']['inputKeys'][number];
+
+  expectTypeOf<ParamsById<'improvement.items'>>().toEqualTypeOf<keyof typeof menu.itemsEndpoint.paramKeys>();
+  expectTypeOf<ParamsById<'improvement.itemDetail'>>().toEqualTypeOf<keyof typeof menu.detailEndpoint.paramKeys>();
+  expectTypeOf<ParamsById<'improvement.itemEvents'>>().toEqualTypeOf<keyof typeof menu.eventsEndpoint.paramKeys>();
+  expectTypeOf<InputById<'improvement.itemCreate'>>().toEqualTypeOf<keyof typeof menu.itemCreate.inputKeys>();
+  expectTypeOf<InputById<'improvement.itemUpdate'>>().toEqualTypeOf<keyof typeof menu.itemUpdate.inputKeys>();
+  expectTypeOf<InputById<'improvement.itemSetStatus'>>().toEqualTypeOf<keyof typeof menu.itemSetStatus.inputKeys>();
+  expectTypeOf<InputById<'improvement.itemReopen'>>().toEqualTypeOf<keyof typeof menu.itemReopen.inputKeys>();
+  expectTypeOf<InputById<'improvement.itemAssign'>>().toEqualTypeOf<keyof typeof menu.itemAssign.inputKeys>();
+  expectTypeOf<InputById<'improvement.itemLinkQuest'>>().toEqualTypeOf<keyof typeof menu.itemLinkQuest.inputKeys>();
+});
+
+const registry = createMenuDispatchRegistry(builtInMenuContributions({
+  logExplorer: { db: {}, checkService: {}, lifecycleEvidence: {} },
+} as never));
+
+const ITEM_ID = '33333333-3333-4333-8333-333333333333';
+const ORIGIN = { menuId: 'analysis', context: {} };
+const itemReads = [
+  [menu.itemsEndpoint, { page: 1, pageSize: 5, sorting: [] }],
+  [menu.detailEndpoint, { itemNo: 'IM-12' }],
+  [menu.eventsEndpoint, { itemId: ITEM_ID, page: 1, pageSize: 5, order: 'asc' }],
+] as const;
+
+it('the registry has every item read and write represented in the menu drift check', () => {
+  const ids = (kind: 'endpoint' | 'action', all: readonly string[]) =>
+    all.filter(id => registry[kind](id)?.spec.menuId === menu.IMPROVEMENT_ITEMS_MENU_ID).sort();
+  expect(ids('endpoint', registry.endpointIds)).toEqual(itemReads.map(([spec]) => spec.id).sort());
+  expect(ids('action', registry.actionIds)).toEqual(menu.actionSpecs.map(spec => spec.id).sort());
+});
+
+it.each(itemReads.map(([spec, input]) => ({ id: spec.id, spec, input })))(
+  'the registered read $id uses the menu keys and accepts its input', ({ spec, input }) => {
+    const declaration = defined(registry.endpoint(spec.id), spec.id);
+    expect([...declaration.spec.paramKeys].sort()).toEqual(Object.keys(spec.paramKeys).sort());
+    expect(declaration.validate(input)).toEqual({ ok: true });
+  },
+);
+
+const itemWrites = [
+  [menu.itemCreate, { problem: 'p', origin: ORIGIN }, { problem: 42, origin: ORIGIN }, 'problem'],
+  [menu.itemUpdate, { itemId: ITEM_ID, action: 'a' }, { itemId: ITEM_ID, action: 42 }, 'action'],
+  [menu.itemSetStatus, { itemId: ITEM_ID, status: 'done' }, { itemId: ITEM_ID, status: 'bad' }, 'status'],
+  [menu.itemReopen, { itemId: ITEM_ID, reason: 'r' }, { itemId: ITEM_ID, reason: 42 }, 'reason'],
+  [menu.itemAssign, { itemId: ITEM_ID, assigneeId: null }, { itemId: ITEM_ID, assigneeId: 42 }, 'assigneeId'],
+  [menu.itemLinkQuest, { itemId: ITEM_ID, questId: 'Q', questTitle: 'Quest' }, { itemId: ITEM_ID, questId: 42, questTitle: 'Quest' }, 'questId'],
+] as const;
+
+it.each(itemWrites.map(([spec, input, invalid, field]) => ({ id: spec.id, spec, input, invalid, field })))(
+  'the registered action $id uses the menu keys and validates its own fields', ({ spec, input, invalid, field }) => {
+    const declaration = defined(registry.action(spec.id), spec.id);
+    expect([...declaration.spec.inputKeys].sort()).toEqual(Object.keys(spec.inputKeys).sort());
+    expect(declaration.validate(input)).toEqual([]);
+    expect(declaration.validate(invalid).map(error => error.path)).toContainEqual([field]);
+  },
+);

@@ -5,9 +5,9 @@ import { z } from 'zod';
 
 import { IMPROVEMENT_TARGET_KINDS, type ImprovementTargetKind } from '@ap/feature-shared/enums';
 import { unsafeText } from '../../../lib/text-safety.js';
-import type { FilterCondition } from '../../../lib/list-params/catalog-filters.js';
+import type { CatalogFilterOp, FilterCondition } from '../../../lib/list-params/catalog-filters.js';
 import { PAGE_SIZE_MAX, parseListParams } from '../../../lib/list-params/list-params.js';
-import type { ListQuery } from '../../../lib/list-params/types.js';
+import type { ListQuery, PageSort } from '../../../lib/list-params/types.js';
 import { ITEM_FILTER_SPECS, TEXT_FIELD_MAX } from './item-filters.js';
 
 export const ITEM_SORT_IDS = ['itemNo', 'createdAt', 'updatedAt', 'status'] as const;
@@ -26,15 +26,19 @@ export interface ItemListQuery extends ListQuery {
 }
 export type ItemListParse = { ok: true; value: ItemListQuery } | Fail;
 
+type CatalogFilter =
+  | { id: string; op: Extract<CatalogFilterOp, 'in' | 'notIn'>; value: string[] }
+  | { id: string; op: Extract<CatalogFilterOp, 'isEmpty' | 'isNotEmpty'> };
+
 /** `targetKind` + `targetKey` are the per-equipment history filter: both or neither. */
-const listParams = readParams(z.object({
-  q: z.unknown(),
-  page: z.unknown(),
-  pageSize: z.unknown(),
-  sorting: z.unknown(),
-  filters: z.unknown(),
-  targetKind: z.unknown(),
-  targetKey: z.unknown(),
+export const listParams = readParams(z.object({
+  q: wireField<string | null>(),
+  page: wireField<number>(),
+  pageSize: wireField<number>(),
+  sorting: wireField<PageSort[]>(),
+  filters: wireField<CatalogFilter[]>(),
+  targetKind: wireField<ImprovementTargetKind>(),
+  targetKey: wireField<string>(),
 }), (params): ItemListParse => {
   const parsed = parseListParams(params, ITEM_SORT_IDS, ITEM_FILTER_SPECS, ITEM_DEFAULT_SORT);
   if (!parsed.ok) return parsed;
@@ -62,9 +66,9 @@ export type DetailKey = { itemId: string } | { itemNo: number };
 export type DetailParse = { ok: true; value: DetailKey } | Fail;
 
 /** Exactly one of `itemId` (uuid) or `itemNo` (positive integer, or `IM-12` / `12` text). */
-const detailParams = readParams(z.object({
-  itemId: z.unknown(),
-  itemNo: z.unknown(),
+export const detailParams = readParams(z.object({
+  itemId: wireField<string>(),
+  itemNo: wireField<number | string>(),
 }), (params): DetailParse => {
   const { itemId, itemNo } = params;
   if ((itemId === undefined) === (itemNo === undefined)) return fail('give exactly one of itemId or itemNo');
@@ -89,11 +93,11 @@ export interface EventQuery {
 }
 export type EventParse = { ok: true; value: EventQuery } | Fail;
 
-const eventParams = readParams(z.object({
-  itemId: z.unknown(),
-  page: z.unknown(),
-  pageSize: z.unknown(),
-  order: z.unknown(),
+export const eventParams = readParams(z.object({
+  itemId: wireField<string>(),
+  page: wireField<number>(),
+  pageSize: wireField<number>(),
+  order: wireField<'asc' | 'desc'>(),
 }), (params): EventParse => {
   const { itemId } = params;
   if (typeof itemId !== 'string' || !UUID.test(itemId)) return fail('itemId must be a uuid string');
@@ -110,14 +114,20 @@ const eventParams = readParams(z.object({
   return { ok: true, value: { itemId, page, pageSize, order } };
 });
 
-export const { keys: LIST_PARAM_KEYS, parse: parseItemListParams } = listParams;
-export const { keys: DETAIL_PARAM_KEYS, parse: parseDetailParams } = detailParams;
-export const { keys: EVENT_PARAM_KEYS, parse: parseEventParams } = eventParams;
+export const { parse: parseItemListParams } = listParams;
+export const { parse: parseDetailParams } = detailParams;
+export const { parse: parseEventParams } = eventParams;
+
+// The transform judges unknown values in the existing refusal order. This describes the accepted
+// wire types without adding an earlier Zod field judgment.
+function wireField<Input>() {
+  return z.unknown() as z.ZodType<unknown, z.ZodTypeDef, Input | undefined>;
+}
 
 /** Keep the dispatch messages and first-failure order while deriving keys and parsed values from one schema. */
 function readParams<Shape extends z.ZodRawShape, Value>(
   shape: z.ZodObject<Shape>,
-  judge: (parsed: z.output<z.ZodObject<Shape>>) => { ok: true; value: Value } | Fail,
+  judge: (parsed: Partial<Record<keyof Shape, unknown>>) => { ok: true; value: Value } | Fail,
 ) {
   const schema = shape.transform((input, ctx) => {
     const result = judge(input);
@@ -126,6 +136,7 @@ function readParams<Shape extends z.ZodRawShape, Value>(
     return z.NEVER;
   });
   return {
+    schema,
     keys: shape.keyof().options,
     parse(input: Record<string, unknown>): { ok: true; value: z.output<typeof schema> } | Fail {
       const parsed = schema.safeParse(input);

@@ -6,8 +6,9 @@ import { getItemReference } from './repositories/item-read.js';
 // The dispatch outcome set has no `not_found`, so an unknown or other-workspace id answers `ok` with `data: null`.
 // The reads write nothing; the item writes are item-actions.ts (#1328 b). The Quest port is a later node.
 
+import type { z } from 'zod';
 import type { EndpointResult } from '../menu-dispatch/index.js';
-import type { MenuDispatchContribution, MenuEndpointDeclaration } from '../menu-dispatch/types.js';
+import { markTypedHandler, type MenuDispatchContribution, type MenuEndpointDeclaration } from '../menu-dispatch/types.js';
 import { tokenDenial } from '../permissions/check-service.js';
 import { maskItem, maskChanges } from './scope-mask.js';
 import { holdsPlatformPermission } from '../platform-port/permissions.js';
@@ -15,21 +16,12 @@ import type { ImprovementItemsDeps } from './deps.js';
 import { IMPROVEMENT_MENU_PERMISSION, IMPROVEMENT_PERMISSION, itemActions } from './item-actions.js';
 import type { Page } from '../../lib/list-params/types.js';
 import { ASSIGNEE_ME } from './domain/item-filters.js';
-import {
-  DETAIL_PARAM_KEYS,
-  EVENT_PARAM_KEYS,
-  LIST_PARAM_KEYS,
-  parseDetailParams,
-  parseEventParams,
-  parseItemListParams,
-  type DetailKey,
-  type EventQuery,
-  type ItemListQuery,
-} from './domain/item-params.js';
+import { detailParams, eventParams, listParams } from './domain/item-params.js';
 import { IMPROVEMENT_ITEMS_MENU_ID } from './menu.js';
 import { getItemDetail, listItemEvents, listItems, type ItemEventRow } from './repositories/item-read.js';
+import type { ClosedWire, WithWireInput } from './wire-shape.js';
 
-function spec(id: string, paramKeys: readonly string[]) {
+function spec<const Id extends string, Key extends string>(id: Id, paramKeys: readonly Key[]) {
   return {
     id,
     menuId: IMPROVEMENT_ITEMS_MENU_ID,
@@ -44,22 +36,26 @@ function spec(id: string, paramKeys: readonly string[]) {
 type Actor = { actor_id: string; workspace_id: string };
 type VisibleItem = ReturnType<typeof maskItem>;
 
-function declareRead<Params, Data>(
+function declareRead<const Id extends string, Key extends string, Input, Params, Data>(
   deps: ImprovementItemsDeps,
-  id: string,
-  paramKeys: readonly string[],
-  parse: (params: Record<string, unknown>) => { ok: true; value: Params } | { ok: false; message: string },
+  id: Id,
+  contract: {
+    keys: readonly Key[];
+    schema: z.ZodType<Params, z.ZodTypeDef, Input>;
+    parse: (params: Record<string, unknown>) => { ok: true; value: Params } | { ok: false; message: string };
+  },
   run: (actor: Actor, params: Params) => Promise<EndpointResult<Data, 'ok'>>,
 ) {
+  const declarationSpec = spec(id, contract.keys);
   return {
-    spec: spec(id, paramKeys),
+    spec: declarationSpec as WithWireInput<typeof declarationSpec, Input>,
     authorize: (actor, tx) => holdsPlatformPermission(deps.checkService, actor, 'platform:view', tx ? { tx } : {}),
     validate(params) {
-      const parsed = parse(params);
+      const parsed = contract.parse(params);
       return parsed.ok ? { ok: true } : parsed;
     },
     async handle({ actor, params }): Promise<EndpointResult<Data, 'ok'> | EndpointResult<null, 'error'>> {
-      const parsed = parse(params);
+      const parsed = contract.parse(params);
       if (!parsed.ok) return { outcome: 'error', data: null, message: parsed.message };
       return run(actor, parsed.value);
     },
@@ -74,7 +70,7 @@ export function itemEndpoints(deps: ImprovementItemsDeps) {
     catch { return []; } // Resolver failure hides values while keeping the scope-free rows readable.
   };
   return [
-    declareRead<ItemListQuery, Page<VisibleItem>>(deps, 'improvement.items', LIST_PARAM_KEYS, parseItemListParams, async (actor, query) => {
+    markTypedHandler(declareRead(deps, 'improvement.items', listParams, async (actor, query) => {
       const assignee = query.conditions.assignee;
       // `me` is the signed-in actor: resolved here so the query only ever sees ids.
       const conditions = assignee
@@ -85,22 +81,25 @@ export function itemEndpoints(deps: ImprovementItemsDeps) {
         : query.conditions;
       const page = await listItems(deps.db, { ...query, conditions, workspaceId: actor.workspace_id });
       const grants = await grantsFor(actor);
-      return { outcome: 'ok', data: { ...page, rows: page.rows.map(row => maskItem(row, grants)) } };
-    }),
-    declareRead<DetailKey, VisibleItem | null>(deps, 'improvement.itemDetail', DETAIL_PARAM_KEYS, parseDetailParams, async (actor, key) => {
+      const data = { ...page, rows: page.rows.map(row => maskItem(row, grants)) };
+      return { outcome: 'ok', data: data satisfies ClosedWire<Page<VisibleItem>, typeof data> };
+    })),
+    markTypedHandler(declareRead(deps, 'improvement.itemDetail', detailParams, async (actor, key) => {
       const row = await getItemDetail(deps.db, actor.workspace_id, key);
       const grants = await grantsFor(actor);
-      return { outcome: 'ok', data: row ? maskItem(row, grants) : null };
-    }),
-    declareRead<EventQuery, Page<ItemEventRow>>(deps, 'improvement.itemEvents', EVENT_PARAM_KEYS, parseEventParams, async (actor, query) => {
+      const data = row ? maskItem(row, grants) : null;
+      return { outcome: 'ok', data: data satisfies ClosedWire<VisibleItem | null, typeof data> };
+    })),
+    markTypedHandler(declareRead(deps, 'improvement.itemEvents', eventParams, async (actor, query) => {
       const page = await listItemEvents(deps.db, actor.workspace_id, query);
       const grants = await grantsFor(actor);
-      return { outcome: 'ok', data: { ...page, rows: page.rows.map(row => ({ ...row, changes: maskChanges(row.changes, grants) })) } };
-    }),
+      const data = { ...page, rows: page.rows.map(row => ({ ...row, changes: maskChanges(row.changes, grants) })) };
+      return { outcome: 'ok', data: data satisfies ClosedWire<Page<ItemEventRow>, typeof data> };
+    })),
   ] as const;
 }
 
-export function improvementItemsContribution(deps: ImprovementItemsDeps): MenuDispatchContribution {
+export function improvementItemsContribution(deps: ImprovementItemsDeps) {
   return {
     endpoints: itemEndpoints(deps),
     actions: itemActions(deps),
@@ -108,5 +107,5 @@ export function improvementItemsContribution(deps: ImprovementItemsDeps): MenuDi
       'improvement.item': async (tx, actor, id) => replayVisibility(!!await getItemReference(tx, actor.workspace_id, id)),
     },
     permissions: [{ permission: IMPROVEMENT_MENU_PERMISSION, capability: IMPROVEMENT_PERMISSION }],
-  };
+  } satisfies MenuDispatchContribution;
 }

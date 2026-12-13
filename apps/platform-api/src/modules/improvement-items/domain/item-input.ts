@@ -158,6 +158,7 @@ export const ITEM_INPUT_SCHEMAS = {
 } as const;
 
 export type ItemOp = keyof typeof ITEM_INPUT_SCHEMAS;
+export type ItemWireInput<Op extends ItemOp> = z.input<(typeof ITEM_INPUT_SCHEMAS)[Op]>;
 export type ItemInput<Op extends ItemOp> = z.infer<(typeof ITEM_INPUT_SCHEMAS)[Op]>;
 
 export const ITEM_INPUT_KEYS = {

@@ -250,3 +250,26 @@ export interface ActionAnswer {
   correlationId: string;
   message?: string;
 }
+
+type HandlerDeclaration = {
+  spec: { id: string };
+  handle: (...args: never[]) => Promise<{ data: unknown }>;
+};
+
+type HandlerData<D extends HandlerDeclaration> = Awaited<ReturnType<D['handle']>>['data'];
+
+const typedHandlers = new WeakMap<HandlerDeclaration['handle'], Set<string>>();
+
+/** Mark the actual handler for its registered ID, after TypeScript has resolved its return type. */
+export function markTypedHandler<D extends HandlerDeclaration>(
+  declaration: D & (unknown extends HandlerData<D> ? never : unknown),
+): D {
+  const ids = typedHandlers.get(declaration.handle) ?? new Set<string>();
+  ids.add(declaration.spec.id);
+  typedHandlers.set(declaration.handle, ids);
+  return declaration;
+}
+
+export function hasTypedHandler(declaration: HandlerDeclaration): boolean {
+  return typedHandlers.get(declaration.handle)?.has(declaration.spec.id) ?? false;
+}
