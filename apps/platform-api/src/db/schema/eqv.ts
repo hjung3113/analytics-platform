@@ -119,6 +119,7 @@ export const equipment = eqvSchema.table(
 // the Bindings of one equipment. Scope keys are Hub ids (maker = `knowledge.vendor.id`, model = `knowledge.equipment_model.id`), never free
 // strings; neither has an FK (Hub is another module). Wall-clock columns are Site Wall-clock text, compared as strings and never truncated.
 const WALL_CLOCK_PATTERN = "'^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}$'";
+const SAMPLE_WINDOW_STATES = ['active', 'staged', 'replaced', 'retired'] as const;
 
 export const aliasRules = eqvSchema.table(
   'alias_rules',
@@ -202,7 +203,7 @@ export const sampleWindows = eqvSchema.table(
     dataGeneration: text('data_generation').notNull(),
     timeDomain: text('time_domain').notNull(),
     occurrences: integer('occurrences').notNull(),
-    state: text('state').notNull(),
+    state: text('state', { enum: SAMPLE_WINDOW_STATES }).notNull(),
     counterpartHash: text('counterpart_hash'),
     batch: jsonb('batch').notNull(),
     inventory: jsonb('inventory').notNull(),

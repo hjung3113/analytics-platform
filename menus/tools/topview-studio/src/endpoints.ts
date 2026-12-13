@@ -89,6 +89,7 @@ export type JsonDocument = Record<string, unknown>;
 /** Scope level of an alias-rules file or a Type Dictionary. `vendorId` is the Hub vendor id (core «maker»), `modelId` the Hub model id. */
 export type ScopeLevel = 'global' | 'maker' | 'model' | 'equipment';
 export type ScopeParams = { level: ScopeLevel; vendorId?: string; modelId?: string; equipmentId?: string };
+export type DictionaryScopeParams = { level: Exclude<ScopeLevel, 'equipment'>; vendorId?: string; modelId?: string };
 export type VersionedDocument = { document: JsonDocument; version: string };
 export type EquipmentScope = { equipmentId: string; vendorId: string; modelId: string };
 export type MappingVersionRow = { hash: string; layoutId: string; layoutRevision: string | null; entryCount: number; publishedAt: string };
@@ -133,7 +134,7 @@ type EquipmentParams = { equipmentId: string };
 
 /** Answers `empty` when the scope has no file. */
 export const aliasRulesEndpoint = onboardingRead<ScopeParams, VersionedDocument | null>('eqv.aliasRules', SCOPE_KEYS);
-export const typeDictionaryEndpoint = onboardingRead<Omit<ScopeParams, 'equipmentId'>, VersionedDocument | null>('eqv.typeDictionary', { level: true, vendorId: true, modelId: true });
+export const typeDictionaryEndpoint = onboardingRead<DictionaryScopeParams, VersionedDocument | null>('eqv.typeDictionary', { level: true, vendorId: true, modelId: true });
 export const equipmentScopesEndpoint = onboardingRead<EquipmentParams, EquipmentScope | null>('eqv.equipmentScopes', { equipmentId: true });
 export const mappingVersionsEndpoint = onboardingRead<EquipmentParams, { rows: MappingVersionRow[] }>('eqv.mappingVersions', { equipmentId: true });
 export const mappingVersionEndpoint = onboardingRead<EquipmentParams & { hash: string }, MappingVersionRead | null>('eqv.mappingVersion', { equipmentId: true, hash: true });
