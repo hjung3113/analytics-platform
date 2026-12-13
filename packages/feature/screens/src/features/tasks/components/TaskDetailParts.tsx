@@ -415,10 +415,12 @@ export function useTaskDetailParts({
             <FieldRow label="우선순위">{TASK_PRIORITY_LABELS[task.priority]}</FieldRow>
             <FieldRow label="담당자">
               <ResponsibilityEditor
-                key={task.id}
+                key={`${task.workspace_id}:${task.primary_managed_system_id}:${task.id}`}
                 label="담당자"
                 actorId={task.assignee_actor_id}
                 teamId={task.assignee_team_id}
+                workspaceId={task.workspace_id}
+                managedSystemId={task.primary_managed_system_id}
                 canEdit={canManageAssignment}
                 teamCandidates={[
                   ...new Set(

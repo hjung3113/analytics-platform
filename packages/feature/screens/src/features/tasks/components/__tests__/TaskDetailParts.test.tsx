@@ -15,6 +15,8 @@ const api = vi.hoisted(() => ({
   getTask: vi.fn(),
   assignTaskResponsibility: vi.fn(),
   updateTaskStatus: vi.fn(),
+  listTaskAssigneeCandidates: vi.fn(),
+  workspaceActors: [] as Array<{ id: string; display_name: string; email: string; role_level: string; actor_type: string }>,
   roleLevel: 'admin',
   permissionState: 'denied',
 }));
@@ -39,10 +41,11 @@ vi.mock('../../../../lib/api/registry-reads', async (importOriginal) => ({
   fetchManagedSystems: vi.fn(async () => ({ items: [], total: 0 })),
 }));
 vi.mock('../../../../lib/api/actors', () => ({
+  listTaskAssigneeCandidates: api.listTaskAssigneeCandidates,
   resolveActors: vi.fn(async () => ({ actors: [], teams: [] })),
 }));
 vi.mock('../../../../lib/cross-system/useWorkspaceActors', () => ({
-  useWorkspaceActors: () => ({ actors: [] }),
+  useWorkspaceActors: () => ({ actors: api.workspaceActors }),
 }));
 vi.mock('../../../cross-system/progress-notes/ProgressNotesSection', () => ({
   ProgressNotesSection: () => null,
@@ -145,6 +148,8 @@ beforeEach(() => {
   api.roleLevel = 'admin';
   api.permissionState = 'denied';
   api.getTask.mockResolvedValue(task);
+  api.workspaceActors = [];
+  api.listTaskAssigneeCandidates.mockResolvedValue([]);
 });
 
 afterEach(() => {
@@ -155,6 +160,33 @@ afterEach(() => {
 });
 
 describe('Task detail parts through the host seam', () => {
+  it('offers only Developers the Task Managed System can assign', async () => {
+    const eligible = {
+      id: '70000000-0000-4000-8000-000000000007',
+      display_name: 'Assignable Developer',
+      email: 'eligible@example.test',
+      role_level: 'developer',
+      actor_type: 'internal_member',
+    };
+    const ineligible = {
+      ...eligible,
+      id: '80000000-0000-4000-8000-000000000008',
+      display_name: 'Developer without a grant',
+      email: 'ineligible@example.test',
+    };
+    api.workspaceActors = [eligible, ineligible];
+    api.listTaskAssigneeCandidates.mockImplementation(async (systemId) =>
+      systemId === task.primary_managed_system_id ? [eligible] : [],
+    );
+    renderParts(makeSeam().seam);
+    fireEvent.click(await screen.findByRole('button', { name: '배정 수정' }));
+    fireEvent.click(screen.getByRole('combobox', { name: '배정 방식' }));
+    fireEvent.click(await screen.findByRole('option', { name: '사용자 지정' }));
+    fireEvent.click(await screen.findByRole('combobox', { name: '담당 사용자' }));
+    expect(await screen.findByRole('option', { name: eligible.display_name })).toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: ineligible.display_name })).not.toBeInTheDocument();
+  });
+
   it('sends the source VOC to the inbox selection and the Finding to its path through the seam', async () => {
     const { seam, calls } = makeSeam();
     renderParts(seam);
