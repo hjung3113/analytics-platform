@@ -48,5 +48,10 @@ describe('DialogContent scrim (#310)', () => {
     expect(content).toHaveClass(contentClass);
     expect(content).not.toHaveClass(absentContentClass);
     expect(content).not.toHaveAttribute('scrim');
+    if ('scrim' in props && props.scrim === 'palette') {
+      expect(screen.queryByRole('button', { name: '닫기' })).toBeNull();
+    } else {
+      expect(screen.getByRole('button', { name: '닫기' })).toBeInTheDocument();
+    }
   });
 });
