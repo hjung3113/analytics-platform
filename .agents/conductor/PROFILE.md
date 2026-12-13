@@ -122,7 +122,7 @@ A PR's only extra paths are its changed consumer's menu or platform source and t
 
 ## Deferrals
 
-Finish reachable found work in the current release, with its own PR when it exceeds the task. An unreachable path is a note in the review report. This repo rule overrides the engine's cut line.
+Finish reachable found work in the current release, with its own PR when it exceeds the task. An unreachable path is a note in the review report. This repo rule overrides the engine's cut line. Record each item the owner or a release leaves out as one row in [backlog](../../.planning/backlog.md) with its reason and reopen condition, and link it from the PR body or release spec.
 
 ## Slice close
 
