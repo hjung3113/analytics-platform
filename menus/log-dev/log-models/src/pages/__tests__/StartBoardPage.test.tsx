@@ -1262,7 +1262,7 @@ it('keeps the empty project preview and count badge without flashing a skeleton 
   expect(projectRegion.getByRole('status')).toHaveTextContent('Total: 0');
 });
 
-it('keeps surviving review cell DOM nodes, formatted labels, and the review count badge steady across a decision refetch', async () => {
+it('keeps answered review cell DOM nodes across later renders and hides old rows, total, and labels during a held re-read', async () => {
   const firstRow = { ...queueRow, waitingReason: 'undecided' as const };
   const surviving = { ...NEXT, waitingReason: 'binding_changed' as const };
   let saved = false;
@@ -1313,30 +1313,45 @@ it('keeps surviving review cell DOM nodes, formatted labels, and the review coun
   expect(reviewRegion.getByRole('status')).toHaveTextContent('Total: 2');
   expect(reviewRegion.getByRole('table')).toHaveAttribute('aria-busy', 'false');
 
+  // Later renders of BoardLists and ReviewRead do not remount answered review cells.
+  const searchbox = screen.getByRole('searchbox');
+  fireEvent.change(searchbox, { target: { value: 'M' } });
   const dialog = await openItem(queueRow.itemId);
-  enterReason(dialog);
-  fireEvent.click(dialog.getByRole('button', { name: 'Record decision' }));
-  await waitFor(() => expect(queueReadCount).toBe(2));
-
-  // During the held refetch, the review count badge, formatted item label, and surviving cell DOM nodes stay mounted and steady.
-  expect(reviewRegion.getByRole('status')).toHaveTextContent('Total: 2');
-  expect(reviewRegion.getByRole('table')).toHaveAttribute('aria-busy', 'true');
   expect(reviewRegion.getByText('Evidence changed · Re-decide')).toBe(badgeBefore);
   expect(badgeBefore.isConnected).toBe(true);
   expect(reviewRegion.getByRole('link', { name: /label:VF-002/ })).toBe(linkBefore);
   expect(linkBefore.isConnected).toBe(true);
+
+  enterReason(dialog);
+  fireEvent.click(dialog.getByRole('button', { name: 'Record decision' }));
+  await waitFor(() => expect(queueReadCount).toBe(2));
+
+  // While the protected cursor list is re-reading, hide the previous rows, total, and formatted labels.
+  expect(reviewRegion.getByRole('table')).toHaveAttribute('aria-busy', 'true');
+  expect(reviewRegion.queryByRole('status')).toBeNull();
+  expect(reviewRegion.queryByText('Evidence changed · Re-decide')).toBeNull();
+  expect(reviewRegion.queryByRole('link', { name: /VF-001/ })).toBeNull();
+  expect(reviewRegion.queryByRole('link', { name: /VF-002/ })).toBeNull();
+  expect(reviewRegion.queryByText(/label:VF-001/)).toBeNull();
+  expect(reviewRegion.queryByText(/label:VF-002/)).toBeNull();
 
   await act(async () => heldQueueRefetch.resolve(answer({ rows: [surviving], total: 1 })));
   await waitFor(() => expect(reviewRegion.getByRole('status')).toHaveTextContent('Total: 1'));
   expect(reviewRegion.getByRole('table')).toHaveAttribute('aria-busy', 'false');
   expect(reviewRegion.queryByRole('link', { name: /VF-001/ })).toBeNull();
-  expect(reviewRegion.getByText('Evidence changed · Re-decide')).toBe(badgeBefore);
-  expect(badgeBefore.isConnected).toBe(true);
-  expect(reviewRegion.getByRole('link', { name: /label:VF-002/ })).toBe(linkBefore);
-  expect(linkBefore.isConnected).toBe(true);
+  const badgeAfter = reviewRegion.getByText('Evidence changed · Re-decide');
+  const linkAfter = reviewRegion.getByRole('link', { name: /label:VF-002/ });
+  expect(badgeAfter).toBeVisible();
+  expect(linkAfter).toBeVisible();
+
+  fireEvent.change(searchbox, { target: { value: '' } });
+  expect(reviewRegion.getByText('Evidence changed · Re-decide')).toBe(badgeAfter);
+  expect(badgeAfter.isConnected).toBe(true);
+  expect(reviewRegion.getByRole('link', { name: /label:VF-002/ })).toBe(linkAfter);
+  expect(linkAfter.isConnected).toBe(true);
 });
 
-it('keeps the empty review preview and count badge without flashing a skeleton on a held refetch', async () => {
+it('hides the old empty review preview and count badge while a re-read is held', async () => {
   let queueReadCount = 0;
   const heldQueueRefetch = pendingRead();
   let invalidateReview!: () => Promise<unknown>;
@@ -1370,11 +1385,12 @@ it('keeps the empty review preview and count badge without flashing a skeleton o
   await act(async () => { await invalidateReview(); });
   await waitFor(() => expect(queueReadCount).toBe(2));
 
-  expect(reviewRegion.getByText('No review items are ready for your decision.')).toBeVisible();
-  expect(reviewRegion.getByRole('status')).toHaveTextContent('Total: 0');
-  expect(reviewRegion.queryByRole('table')).toBeNull();
+  expect(reviewRegion.queryByText('No review items are ready for your decision.')).toBeNull();
+  expect(reviewRegion.queryByRole('status')).toBeNull();
+  expect(reviewRegion.getByRole('table')).toHaveAttribute('aria-busy', 'true');
 
   await act(async () => heldQueueRefetch.resolve(answer({ rows: [], total: 0 })));
-  expect(reviewRegion.getByText('No review items are ready for your decision.')).toBeVisible();
+  expect(await reviewRegion.findByText('No review items are ready for your decision.')).toBeVisible();
   expect(reviewRegion.getByRole('status')).toHaveTextContent('Total: 0');
+  expect(reviewRegion.queryByRole('table')).toBeNull();
 });

@@ -86,6 +86,7 @@ function PreviewTable<Row>({ id, title, read, columns, getRowId, controls, empty
     {read.status === 'unavailable' ? read.notice : read.status === 'answered' && !read.rows.length ? empty
       : <PlatformDataTable title={title} ariaLabel={title} preferenceKey={id} compact hideTitle pageOwnedToolbar={PAGE_OWNED_TOOLBAR}
           rows={read.status === 'answered' ? read.rows : []} rowsLoading={read.status === 'loading' || !!read.refreshing}
+          filterKey={read.status === 'loading' ? 'loading' : undefined}
           columns={columns} getRowId={getRowId} pageSize={PREVIEW_LIMIT} activeRowId={activeRowId ?? null} />}
   </section>;
 }
@@ -242,31 +243,13 @@ function ReviewRead({ source, children }: {
   const data = staleSubject ? null : answer?.data;
   const shown = useMemo(() => data?.rows.slice(0, PREVIEW_LIMIT), [data]);
   const loading = list.status === 'loading' || list.status === 'idle';
-  const activeWithdrawn = withdrawn && (!answer || staleSubject) ? withdrawn : null;
-  const [kept, setKept] = useState<{
-    rows: readonly StartBoardReviewRow[];
-    total: number | undefined;
-    confirmedEmpty: boolean;
-  } | null>(null);
-  if (answer && shown && !staleSubject) {
-    const nextConfirmedEmpty = confirmsEmpty(answer.response, answer.data.total);
-    if (!kept || kept.rows !== shown || kept.total !== answer.data.total || kept.confirmedEmpty !== nextConfirmedEmpty) {
-      setKept({ rows: shown, total: answer.data.total, confirmedEmpty: nextConfirmedEmpty });
-    }
-  } else if (kept && (list.status === 'idle' || activeWithdrawn !== null || (!loading && !answer))) {
-    setKept(null);
-  }
-  const retained = list.status === 'loading' && !activeWithdrawn ? kept : null;
-  const visibleRows = answer && !staleSubject ? shown : retained?.rows;
   const itemLabels = useMemo(
-    () => visibleRows && source.itemLabels?.(visibleRows, { lang }),
-    [lang, source, visibleRows],
+    () => shown && source.itemLabels?.(shown, { lang }),
+    [lang, source, shown],
   );
   const rows = useMemo(() => loading ? null : { [REVIEW_STACK]: shown?.map(reviewRowId) ?? [] }, [loading, shown]);
   let read: BoardRead<StartBoardReviewRow>;
-  if (retained) {
-    read = { status: 'answered', rows: retained.rows, total: retained.total, confirmedEmpty: retained.confirmedEmpty, refreshing: true };
-  } else if (loading) {
+  if (loading) {
     read = { status: 'loading' };
   } else if (staleSubject && withdrawn) {
     // Denied or lost detail can race the queue read. Withhold the stale preview and its total until the queue catches up.
