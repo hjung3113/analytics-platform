@@ -80,7 +80,11 @@ function heatmapRing(baseId: string, z: number, items: readonly { value: (number
   return {
     id: helperSeriesId(baseId, takenSeriesIds), type: 'custom', z, silent: true, animation: false, clip: true, tooltip: { show: false }, emphasis: { disabled: true },
     data: items.map((c, index) => [c.value[0], c.value[1], index]),
-    renderItem: (_params: unknown, api: { value: (dimension: number) => unknown; coord: (point: unknown[]) => number[]; size?: (size: number[]) => number[] }) => {
+    renderItem: (params: { coordSys?: { width: number; height: number } } | null,
+      api: { value: (dimension: number) => unknown; coord: (point: unknown[]) => number[]; size?: (size: number[]) => number[] }) => {
+      // The band size uses the absolute axis span even when margins leave a negative grid dimension.
+      const grid = params?.coordSys;
+      if (grid && (grid.width <= 0 || grid.height <= 0)) return;
       const [cx = 0, cy = 0] = api.coord([api.value(0), api.value(1)]);
       const live = unmeasured ? api.size?.([1, 1]) : undefined;
       const cellWidth = live ? Math.max(0, (live[0] ?? 0) - 2) : width;

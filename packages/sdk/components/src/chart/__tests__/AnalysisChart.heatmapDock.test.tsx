@@ -218,3 +218,40 @@ it('draws the latest shared mark when a hidden heatmap is revealed and gains roo
   expect(counts.lazySetOption).toBe(0);
   expect(onChange).not.toHaveBeenCalled();
 });
+
+it('hides status and selection rings when the margins exceed the plot height and restores them on growth', async () => {
+  // The full ECharts bundle registers legacy containLabel globally. Register it last
+  // so this SDK consumer configuration does not affect the existing core-only cases.
+  const { LegacyGridContainLabel } = await import('echarts/features');
+  echarts.use(LegacyGridContainLabel);
+  const cellHeight = (chart: ECharts) => (chart.getOption().series as { symbolSize?: number[] }[])[0]!.symbolSize![1]!;
+  const crampedHeight = 36;
+  observer.resize(1200, crampedHeight);
+  render(
+    <I18nProvider>
+      <AnalysisChart chartId="cramped-heatmap" title="Result Matrix" unit="s" spec={heatmapSpec}
+        markSelection={{ keys: [cellKey('PM2', 'EQ2')], onChange: vi.fn() }} />
+    </I18nProvider>,
+  );
+  await act(() => vi.dynamicImportSettled());
+  await waitFor(() => expect(state.charts).toHaveLength(1));
+  await flushFrames();
+  const chart = state.charts[0]!;
+  const outlines = () => (chart.getZr().storage.getDisplayList() as {
+    type: string; style: { fill?: string; stroke?: string; lineWidth?: number };
+  }[]).filter(mark => mark.type === 'rect' && mark.style.fill === 'none' && mark.style.stroke);
+  expect(chart.getHeight()).toBe(crampedHeight);
+  expect(cellHeight(chart)).toBe(0);
+  expect(outlines()).toHaveLength(0);
+
+  observer.resize(1200, 240);
+  await flushFrames();
+  expect(cellHeight(chart)).toBeGreaterThan(0);
+  expect(outlines().map(mark => mark.style.lineWidth))
+    .toEqual(expect.arrayContaining([2, CHART_MARKS.selectionRingWidth]));
+
+  observer.resize(1200, crampedHeight);
+  await flushFrames();
+  expect(cellHeight(chart)).toBe(0);
+  expect(outlines()).toHaveLength(0);
+});

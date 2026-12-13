@@ -28,7 +28,7 @@ import { useElementSize } from '../state/useElementSize';
 import { ChartStatusLegend } from './ChartStatusLegend';
 import { distinctStatuses, heatmapSelectionOutlines, heatmapStatusOutlines, statusMarker, statusText, type ChartStatus } from './chartStatus';
 import { AnalysisChartPart, ChartHeading, ChartTrustFooter, ChartLegendLabel, ChartLegendLayout } from './analysisChartFrameParts';
-import { DeclaredQueryPanelContext, useEmbeddedChrome, useInWorkspacePanel } from '../workspace/panelContext';
+import { DeclaredQueryPanelContext, useEmbeddedChrome, useInWorkspacePanel, WorkspacePanelVisibleContext } from '../workspace/panelContext';
 import { useHeldDrawing } from './chartDrawing';
 import type { ChartRowGroups } from './chartRowGroups';
 import { kindItemTooltip } from './kindItemTooltip';
@@ -220,6 +220,7 @@ export function AnalysisChart(p: AnalysisChartProps) {
   const embedded = useEmbeddedChrome();
   const panel = useInWorkspacePanel();
   const declaredPanel = useContext(DeclaredQueryPanelContext);
+  const panelVisible = useContext(WorkspacePanelVisibleContext);
   const chrome = p.chrome ?? (panel ? 'standard' : 'full');
   const compactChrome = chrome !== 'full';
   const size = resolveAnalysisChartSize(p.size, section);
@@ -480,7 +481,8 @@ export function AnalysisChart(p: AnalysisChartProps) {
   }, []);
   /** Reads the layout Top N and the heatmap fit to: the drawn grid rect. A Top N measurement taken at the width already stored is skipped. */
   const measureGrid = useCallback((instance: ECharts | null) => {
-    if (!instance || instance.isDisposed?.()) return;
+    // A hidden panel still has the grid from its last draw. Measure after the held option is drawn on reveal.
+    if (!panelVisible || !instance || instance.isDisposed?.()) return;
     if (topN) {
       const width = instance.getWidth();
       if (width <= 0 || width === topNTicks.width) return;
@@ -492,7 +494,7 @@ export function AnalysisChart(p: AnalysisChartProps) {
     const rect = spec.kind === 'heatmap' ? gridRect(instance) : undefined;
     if (!rect) return;
     setPlotSize(old => old.width === rect.width && old.height === rect.height ? old : { width: rect.width, height: rect.height });
-  }, [spec.kind, topN, topNTicks.width, gridRect]);
+  }, [panelVisible, spec.kind, topN, topNTicks.width, gridRect]);
   // New rows can change the drawn plot at the same width: the next `finished` must be allowed to measure again (the tick setting stays until it does).
   useEffect(() => {
     if (topN) setTopNTicks(old => old.width === 0 ? old : { width: 0, split: old.split });
