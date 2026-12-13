@@ -14,6 +14,7 @@
 
 import { createHash } from 'node:crypto';
 
+import type { ReporterFacingStatus } from '@ap/feature-shared/enums';
 import pg from 'pg';
 import { and, eq, sql } from 'drizzle-orm';
 
@@ -81,7 +82,7 @@ const RICH_EMPTY = { type: 'doc', content: [] } as const;
 // Natural predecessor for each status, used to seed realistic transitions.
 // 'received' maps to itself (no prior state). Sourced from
 // docs/design/history/feedbackops-prototype/data.js · REPORTER_STATUS_TRANSITIONS.
-const PRIOR_STATUS: Record<string, string> = {
+const PRIOR_STATUS: Partial<Record<ReporterFacingStatus, ReporterFacingStatus>> = {
   received: 'received',
   reviewing: 'received',
   assigned: 'reviewing',

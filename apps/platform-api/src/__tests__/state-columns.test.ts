@@ -4,7 +4,7 @@ import { expect, it } from 'vitest';
 
 import * as schema from '../db/schema/index.js';
 
-const missingCheckEnum = 'missing enumValues for a CHECK value list';
+const missingCheckEnum = 'missing enumValues for a bounded CHECK domain';
 const missingNamedEnum = 'missing enumValues for a state name';
 
 // Grandfathered at #4032 T0. Remove each entry when its column complies or is removed.
@@ -99,8 +99,6 @@ const existingViolations: Readonly<Record<string, string>> = {
   'recovery_history.outcome': missingCheckEnum,
   'recovery_identities.state': missingCheckEnum,
   'recovery_presentations.state': missingCheckEnum,
-  'reporter_facing_status_transitions.from_status': missingCheckEnum,
-  'reporter_facing_status_transitions.to_status': missingCheckEnum,
   'responsibility_default_failures.category': missingCheckEnum,
   'responsibility_default_failures.responsibility': missingCheckEnum,
   'responsibility_default_failures.rule': missingCheckEnum,
@@ -149,22 +147,6 @@ const existingViolations: Readonly<Record<string, string>> = {
   'vf_item_decision.choice': missingCheckEnum,
   'vf_review_item.review_kind': missingCheckEnum,
   'vf_review_item.review_state': missingCheckEnum,
-  'voc_attachments.comment_kind': missingCheckEnum,
-  'voc_attachments.intake_profile': missingCheckEnum,
-  'voc_attachments.parent_kind': missingCheckEnum,
-  'voc_cluster_suggestions.state': missingNamedEnum,
-  'voc_clusters.confidence': missingCheckEnum,
-  'voc_clusters.severity': missingCheckEnum,
-  'voc_clusters.status': missingCheckEnum,
-  'voc_public_updates.reporter_facing_status_after': missingCheckEnum,
-  'voc_public_updates.reporter_facing_status_before': missingCheckEnum,
-  'voc_recommendation_decisions.state': missingCheckEnum,
-  'voc_similarity_preview_budgets.period': missingCheckEnum,
-  'voc_similarity_preview_requests.outcome': missingCheckEnum,
-  'vocs.reporter_facing_status': missingCheckEnum,
-  'vocs.severity': missingCheckEnum,
-  'vocs.source_context': missingCheckEnum,
-  'vocs.triage_state': missingCheckEnum,
   'workspace_settings.permission_self_approval': missingCheckEnum,
 };
 
@@ -236,8 +218,8 @@ function hasMembership(tokens: SqlToken[]): boolean {
   return tokens.some(token => Array.isArray(token) ? hasMembership(token) : token === 'IN' || token === 'ANY');
 }
 
-function checkLists(sql: string, columnNames: ReadonlyMap<string, string>): Domains {
-  const listColumns = new Set<string>();
+function checkDomains(sql: string, columnNames: ReadonlyMap<string, string>): Domains {
+  const vocabularyColumns = new Set<string>();
 
   // A missing domain means the branch does not bound that column. AND intersects
   // bounds, OR unions them only when every branch bounds the column. An IS NULL
@@ -269,12 +251,15 @@ function checkLists(sql: string, columnNames: ReadonlyMap<string, string>): Doma
 
     const column = typeof first === 'string' ? columnNames.get(first) : undefined;
     if (column && operator === 'IN' && Array.isArray(operand) && tokens.length === 3) {
-      listColumns.add(column);
+      vocabularyColumns.add(column);
       return new Map([[column, literalList(operand)]]);
     }
     if (column && operator === '=' && tokens.length === 3) {
       const value = literal(operand);
-      if (value !== undefined) return new Map([[column, new Set([value])]]);
+      if (value !== undefined) {
+        if (stateName.test(column)) vocabularyColumns.add(column);
+        return new Map([[column, new Set([value])]]);
+      }
     }
     if (column && operator === 'IS' && operand === 'NULL' && tokens.length === 3) {
       return new Map([[column, new Set()]]);
@@ -308,7 +293,7 @@ function checkLists(sql: string, columnNames: ReadonlyMap<string, string>): Doma
   }
 
   const bounds = domains(tokenize(sql));
-  return new Map([...bounds].filter(([column]) => listColumns.has(column)));
+  return new Map([...bounds].filter(([column]) => vocabularyColumns.has(column)));
 }
 
 function quote(identifier: string): string {
@@ -337,26 +322,26 @@ function findViolations() {
     const domainsByCheck = checks.map(check => {
       const { sql } = dialect.sqlToQuery(check.value);
       try {
-        return { name: check.name, lists: checkLists(sql, columnNames) };
+        return { name: check.name, domains: checkDomains(sql, columnNames) };
       } catch (error) {
         throw new Error(`${tableName}.${check.name}: could not parse CHECK ${sql}. ${guidance}`, { cause: error });
       }
     });
 
     for (const column of columns) {
-      const lists = domainsByCheck.filter(check => check.lists.has(column.name));
-      if (!stateName.test(column.name) && lists.length === 0) continue;
+      const bounds = domainsByCheck.filter(check => check.domains.has(column.name));
+      if (!stateName.test(column.name) && bounds.length === 0) continue;
       stateColumns += 1;
 
       const key = `${tableName}.${column.name}`;
       const enumValues = new Set<string>(column.enumValues);
       if (enumValues.size === 0) {
-        violations.set(key, lists.length > 0 ? missingCheckEnum : missingNamedEnum);
+        violations.set(key, bounds.length > 0 ? missingCheckEnum : missingNamedEnum);
         continue;
       }
 
-      const mismatches = lists.flatMap(check => {
-        const values = check.lists.get(column.name) ?? new Set<string>();
+      const mismatches = bounds.flatMap(check => {
+        const values = check.domains.get(column.name) ?? new Set<string>();
         if (values.size === enumValues.size && [...values].every(value => enumValues.has(value))) return [];
         return [`${check.name} allows ${JSON.stringify([...values])}`];
       });
@@ -369,7 +354,7 @@ function findViolations() {
   return { violations, stateColumns };
 }
 
-it('requires state columns to expose enumValues matching their CHECK lists', () => {
+it('requires state columns to expose enumValues matching their bounded CHECK domains', () => {
   const { violations, stateColumns } = findViolations();
   const listed = Object.keys(existingViolations);
   const unexpected = [...violations].filter(([column]) => !Object.hasOwn(existingViolations, column));

@@ -7,7 +7,7 @@ import { sqlUuidArray } from '../../../db/sql-arrays.js';
 import type { Tx } from '../../../db/tx.js';
 import { managedSystemIsLiveSql } from '../../managed-systems/read-projections.js';
 import type { Scope } from '../authorization.js';
-import { type VocReadRow, mapVocRow } from './repository-shared.js';
+import { type RawVocReadRow, type VocReadRow, mapVocRow } from './repository-shared.js';
 
 // ── selectVocByIdForRead ─────────────────────────────────────────────────────
 
@@ -16,7 +16,7 @@ export async function selectVocByIdForRead(
   workspaceId: string,
   vocId: string,
 ): Promise<VocReadRow | null> {
-  const result = await (db as Db).execute<Record<string, unknown>>(sql`
+  const result = await (db as Db).execute<RawVocReadRow>(sql`
     SELECT
       id, display_id, title, workspace_id, primary_managed_system_id,
       analytics_area_id, reporter_id, owner_user_id, owner_team_id,
@@ -93,7 +93,7 @@ export async function selectPinnedVocListRow(
     );
   }
 
-  const result = await (db as Db).execute<Record<string, unknown>>(sql`
+  const result = await (db as Db).execute<RawVocReadRow>(sql`
     SELECT
       id, display_id, title, workspace_id, primary_managed_system_id,
       analytics_area_id, reporter_id, owner_user_id, owner_team_id,

@@ -4,7 +4,7 @@ import { entityLinkDtoSchema, entityLinkVocClusterSummarySchema } from '../entit
 import { LinkedAttachmentSchema } from './attachment.js';
 import { conversationEntrySchema } from './conversation.js';
 import { vocFollowUpStateSchema } from './follow-up-state.js';
-import { reporterFacingStatusEnumSchema, vocListItemSchema } from './list-item.js';
+import { reporterFacingStatusEnumSchema, severityEnumSchema, vocListItemSchema } from './list-item.js';
 
 // Postponement is a list-only projection; preserve the existing detail read surface.
 const vocDetailBaseSchema = vocListItemSchema.omit({ review_postponed_at: true });
@@ -34,7 +34,7 @@ export const vocDetailEnvelopeSchema = vocDetailBaseSchema.extend({
             display_id: z.string(),
             title: z.string(),
             reporter_facing_status: reporterFacingStatusEnumSchema,
-            severity: z.enum(['low', 'medium', 'high', 'critical']).nullable(),
+            severity: severityEnumSchema.nullable(),
           }),
         )
         .max(3),

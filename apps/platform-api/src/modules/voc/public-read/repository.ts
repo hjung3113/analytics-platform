@@ -3,6 +3,7 @@
 // SQL for the public VOC projection. Every query carries the workspace, `archived_at IS NULL` and
 // `publicVocVisibilityPredicate`; selected columns are the allowlist, nothing else is read from the
 // operator tables (no reporter_id value, owner, severity, triage, cluster, link or analytics area).
+import type { ReporterFacingStatus } from '@ap/feature-shared/enums';
 import { sql } from 'drizzle-orm';
 
 import type { Db } from '../../../db/client.js';
@@ -20,7 +21,7 @@ export type PublicVocRow = {
   id: string;
   display_id: string;
   title: string;
-  reporter_facing_status: string;
+  reporter_facing_status: ReporterFacingStatus;
   managed_system_id: string;
   managed_system_name: string;
   created_at: Date | string;

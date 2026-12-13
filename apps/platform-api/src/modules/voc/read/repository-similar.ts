@@ -1,4 +1,5 @@
 // Similar VOC count and peer read projections.
+import type { ReporterFacingStatus, VocSeverity } from '@ap/feature-shared/enums';
 import { sql } from 'drizzle-orm';
 
 import type { Db } from '../../../db/client.js';
@@ -18,8 +19,8 @@ export interface SimilarVocReadItem {
   id: string;
   displayId: string;
   title: string;
-  reporterFacingStatus: string;
-  severity: 'low' | 'medium' | 'high' | 'critical' | null;
+  reporterFacingStatus: ReporterFacingStatus;
+  severity: VocSeverity | null;
 }
 
 /** Bulk count for a list page. One query covers every returned source VOC. */
@@ -85,7 +86,13 @@ export async function selectSimilarVocItems(
 ): Promise<SimilarVocReadItem[]> {
   const { workspaceId, sourceVocId, primaryManagedSystemId, actorId, readScope } = args;
   const peerVisible = similarVocVisibilityPredicate(readScope, actorId, sql`p`);
-  const result = await (db as Db).execute<Record<string, unknown>>(sql`
+  const result = await (db as Db).execute<{
+    id: string;
+    display_id: string;
+    title: string;
+    reporter_facing_status: ReporterFacingStatus;
+    severity: VocSeverity | null;
+  }>(sql`
     SELECT p.id, p.display_id, p.title, p.reporter_facing_status, p.severity
       FROM ${vocs} p
      WHERE p.workspace_id = ${workspaceId}
@@ -97,10 +104,10 @@ export async function selectSimilarVocItems(
      LIMIT 3
   `);
   return result.rows.map((row) => ({
-    id: row.id as string,
-    displayId: row.display_id as string,
-    title: row.title as string,
-    reporterFacingStatus: row.reporter_facing_status as string,
-    severity: (row.severity as SimilarVocReadItem['severity']) ?? null,
+    id: row.id,
+    displayId: row.display_id,
+    title: row.title,
+    reporterFacingStatus: row.reporter_facing_status,
+    severity: row.severity ?? null,
   }));
 }

@@ -1,12 +1,10 @@
 import { z } from 'zod';
 
+import { VOC_CONVERSATION_KINDS } from '../enums/voc.js';
+
 import { LinkedAttachmentSchema } from './attachment.js';
 
-export const conversationKindSchema = z.enum([
-  'public_update',
-  'reporter_reply',
-  'internal_comment',
-]);
+export const conversationKindSchema = z.enum(VOC_CONVERSATION_KINDS);
 export type ConversationKind = z.infer<typeof conversationKindSchema>;
 
 // Conversation entries are a polymorphic union; public_update entries carry

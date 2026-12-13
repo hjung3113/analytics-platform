@@ -1,14 +1,11 @@
 import { z } from 'zod';
 
+import { VOC_SEVERITIES, VOC_TRIAGE_STATES } from '../enums/voc.js';
+
 import type { ErrorCode } from '../errors/codes.js';
 
-const severitySchema = z.enum(['low', 'medium', 'high', 'critical']);
-const triageStateSchema = z.enum([
-  'untriaged',
-  'triaged',
-  'needs_more_information',
-  'dismissed_not_actionable',
-]);
+const severitySchema = z.enum(VOC_SEVERITIES);
+const triageStateSchema = z.enum(VOC_TRIAGE_STATES);
 
 // Fields that are forbidden on PATCH /vocs/:id. Each maps to a specific error
 // code documented in the spec §8.4.

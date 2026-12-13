@@ -103,7 +103,7 @@ export function createVocDetailReaders(deps: VocReadServiceDeps) {
 
   async function buildSummaryEnvelope(args: {
     actor: ReadActorContext;
-    row: { id: string; displayId: string; reporterFacingStatus: string; createdAt: Date };
+    row: { id: string; displayId: string; reporterFacingStatus: ReporterFacingStatus; createdAt: Date };
     primaryMs: string;
     tx?: Tx;
   }): Promise<VocSummaryEnvelope> {
@@ -249,7 +249,7 @@ export function createVocDetailReaders(deps: VocReadServiceDeps) {
 
     // ── 6. Next reporter states ──────────────────────────────────────────────
     const nextStates = await nextReporterStates(
-      row.reporterFacingStatus as ReporterFacingStatus,
+      row.reporterFacingStatus,
       deps.db,
     );
 
@@ -420,7 +420,7 @@ export function createVocDetailReaders(deps: VocReadServiceDeps) {
 
     // Next reporter states.
     const nextStates = await nextReporterStates(
-      row.reporterFacingStatus as ReporterFacingStatus,
+      row.reporterFacingStatus,
       tx,
     );
 
