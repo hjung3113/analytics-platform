@@ -224,6 +224,8 @@ type TableBaseProps<T> = {
   isRowMuted?: (row: T) => boolean;
   preferenceKey: string;
   pageSize?: number;
+  /** Short, localized inline content after the SDK-owned count for the displayed offset result. */
+  resultSummaryText?: ReactNode;
   /** Optional keyset/externally paged surface: summary and previous/next controls are owned by the caller.
    * `loadPage` returns the current chunk; no result-wide total is claimed. Default keeps offset pagination. */
   externalPagination?: { summary: ReactNode; controls: ReactNode };
@@ -479,10 +481,11 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
   });
   const pinnedColumns = pinnedIds.flatMap(id => visibleDataColumns.filter(c => c.id === id));
   const selectionWidth = selectable ? renderedWidth(SELECT_COLUMN_SIZE) : 0;
+  const selectionPinned = selectable && pinnedColumns.length > 0;
   const actionMode = p.rowAction ? actionColumnMode({
     viewport: fit.width,
-    selection: selectionWidth,
-    leftPinned: displayedWidth(pinnedColumns, c => c.columnGroup, columnWidth, groupWidth),
+    selection: selectionPinned ? 0 : selectionWidth,
+    leftPinned: (selectionPinned ? selectionWidth : 0) + displayedWidth(pinnedColumns, c => c.columnGroup, columnWidth, groupWidth),
     data: selectionWidth + displayedWidth(visibleDataColumns, c => c.columnGroup, columnWidth, groupWidth),
     center: () => displayedUnits(visibleDataColumns.filter(c => !pinnedIds.includes(c.id)), c => inWidthGroup(c.id) ? c.columnGroup : undefined)
       .map(unit => ({ clipWidth: unit.kind === 'group' ? groupWidth(unit.id) : undefined, leafWidths: unit.leaves.map(columnWidth) })),
@@ -490,8 +493,8 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
   const actionCompact = actionMode?.compact ?? false;
   const actionPinned = actionMode?.pinned ?? false;
   const actionWidth = actionMode?.width ?? ACTION_COLUMN_WIDTH;
-  // #556a: `order` is the single order source; the pins only say which columns are pinned and are laid out by it.
-  const pinningState: ColumnPinningState = { left: pinnedIds, right: actionPinned ? ['_action'] : [] };
+  // Data pins follow the configured order. The checkbox leads only in the engine's rendered pin list.
+  const pinningState: ColumnPinningState = { left: selectionPinned ? ['_select', ...pinnedIds] : pinnedIds, right: actionPinned ? ['_action'] : [] };
   // The data and selection definitions do not depend on the action width: a band crossing must keep their cell functions (and the DOM they render).
   // Converted leaves depend on the declaration and the size scale only, never on the order (a reorder must not remount cells).
   // Group edits change paths/labels only; leaf renderers continue to depend on the source declaration, preserving cell state.
@@ -502,7 +505,7 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
   const treeOrder = p.columns.some(c => (c.columnGroup?.length ?? 0) > 0) ? orderedIds : null;
   const baseColumns = useMemo<ColumnDef<T>[]>(() => [
     ...(selectable ? [{
-      id: '_select', size: SELECT_COLUMN_SIZE, enableSorting: false, enableHiding: false, enableResizing: false,
+      id: '_select', size: SELECT_COLUMN_SIZE, enableSorting: false, enableHiding: false, enableResizing: false, enablePinning: false,
       // #556c: while a select-all-results selection is active the header speaks for the whole result; clicking it clears the selection.
       // The changing state arrives through `table.options.meta` so this renderer keeps its identity (a new component type would remount the focused checkbox).
       header: ({ table }) => {
@@ -539,6 +542,7 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
     onRowSelectionChange: selectionState.onRowSelectionChange,
     onColumnSizingChange, onColumnVisibilityChange, onColumnPinningChange: update => {
       const next = typeof update === 'function' ? update(pinningState) : update;
+      // Grouping resolves pins against the data declarations, excluding the synthetic checkbox.
       onColumnPinningChange(actionPinned)({ ...next, left: groupedPins(p.columns, next.left ?? [], orderedIds, visibility, preferences.order.length > 0) });
     },
   });
@@ -622,21 +626,35 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
   const filterLine = filterFields.length > 0 && <div className={cn('min-w-0 flex-1', mergeToolbar && hasLead ? 'basis-40' : (!mergeToolbar || hasLeftPageControls) && 'basis-80')}><FilterLine fields={filterFields} filters={columnFilters.filters} lang={lang} dropped={droppedNote.dropped} onChange={droppedNote.change} onClear={() => { columnFilters.clear(); droppedNote.reset(); }} limit={columnFilters.limit} check={p.urlState?.validate} /></div>;
   const pageControlsNode = p.pageControls && <div ref={pageControlsOnRight ? undefined : pageControls.ref} data-table-page-controls className="flex min-w-0 max-w-full flex-wrap items-center gap-2">{p.pageControls}</div>;
   let resultSummary: ReactNode = t('loading');
+  let resultSummaryText: ReactNode;
   if (shown && !(loading && outOfRange)) {
     if (!success) resultSummary = '—';
     else if (p.externalPagination) resultSummary = p.externalPagination.summary;
     else {
       const total = formatNumber(data.total, lang);
+      resultSummaryText = p.resultSummaryText;
       if (p.compact && pageCount === 1) resultSummary = m('tableSummaryCount', { total });
       else if (outOfRange) resultSummary = m('tableSummaryOutOfRange', { total, pages: pageCount });
       else resultSummary = m(data.total === 1 ? 'tableSummaryPageOne' : 'tableSummaryPage', { total, page: shownPage + 1, pages: pageCount });
     }
   }
-  const resultCount = <span ref={countSpan.ref} className={cn('tabular whitespace-nowrap', !mergeToolbar && 'ml-auto')}>{resultSummary}</span>;
+  const hasResultSummaryText = resultSummaryText != null && resultSummaryText !== '' && typeof resultSummaryText !== 'boolean';
+  const resultCount = (
+    <span ref={hasResultSummaryText ? undefined : countSpan.ref} className={cn('tabular whitespace-nowrap', hasResultSummaryText && 'inline-flex items-baseline gap-1', !mergeToolbar && !hasResultSummaryText && 'ml-auto')}>
+      {resultSummary}
+      {hasResultSummaryText && <>{' '}<span aria-hidden="true" className="whitespace-pre">{'· '}</span></>}
+    </span>
+  );
+  const resultCountGroup = hasResultSummaryText ? (
+    <span ref={countSpan.ref} className={cn('flex min-w-0 max-w-full flex-wrap items-baseline gap-y-1 tabular', !mergeToolbar && 'ml-auto')}>
+      {resultCount}
+      <span className="min-w-0 whitespace-normal wrap-anywhere break-keep">{resultSummaryText}</span>
+    </span>
+  ) : resultCount;
   const resultLine = (
     <div ref={statusLine.ref} data-table-status-line className={cn('relative flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-text-muted', p.fill && 'shrink-0', !mergeToolbar && 'min-h-9 border-t border-border-subtle px-3 py-1.5')} aria-live={groupedOutcome ? 'off' : 'polite'}>
       {!mergeToolbar && filterLine}
-      {descriptionByCount ? <span className="inline-flex items-center gap-2"><ToolbarDescription subtitle={p.subtitle} lang={lang} descriptionId={descriptionId} />{resultCount}</span> : resultCount}
+      {descriptionByCount ? <span className={cn('inline-flex items-center gap-2', hasResultSummaryText && 'min-w-0 max-w-full')}><ToolbarDescription subtitle={p.subtitle} lang={lang} descriptionId={descriptionId} />{resultCountGroup}</span> : resultCountGroup}
       <span className="relative flex min-w-0 flex-wrap items-center gap-2">
         {/* Keep the label measurable while idle without extending the page's scroll width. */}
         <span className={refreshing ? 'contents' : 'invisible pointer-events-none absolute w-0 overflow-hidden'}>
