@@ -73,6 +73,26 @@ it.each(['its saved tab slot', 'a slot that no longer matches'])(
     expect(locatePanel(reopened.layout, 'a')?.group.active).toBe('a');
   });
 
+it('keeps the tab the user put in front across reload, drill and restore while the primary is in the layout', () => {
+  const linked = context(branch('row', [1, 1, 1], a, b, c), ['a', 'b', 'c']);
+  const moved = applyCommand(readWorkspace(null, linked.spec, linked), { type: 'move', panelId: 'b', target: { panelId: 'a', position: 'center' } }, linked);
+  const reading = applyCommand(moved, { type: 'engineEdit', edit: { kind: 'activate', panelId: 'b' } }, linked);
+  const front = (state: WorkspaceState) => locatePanel(state.layout, 'a')?.group.active;
+  expect(front(reading)).toBe('b');
+  // Reload.
+  expect(front(readWorkspace(reading, linked.spec, linked))).toBe('b');
+  // Drill to a step whose primary is another panel, then back.
+  const drilled: Ctx = { viewport, spec: { ...linked.spec, primaryId: 'c' } };
+  const down = readWorkspace(reading, drilled.spec, drilled);
+  expect(front(down)).toBe('b');
+  expect(front(readWorkspace(down, linked.spec, linked))).toBe('b');
+  // A panel that left with its step is restored elsewhere without moving the front tab.
+  const without: Ctx = { viewport, spec: { ...linked.spec, panelIds: ['a', 'b'] } };
+  const restored = readWorkspace(readWorkspace(reading, without.spec, without), linked.spec, linked);
+  expect(front(restored)).toBe('b');
+  expect(locatePanel(restored.layout, 'c')).not.toBeNull();
+});
+
 it('preserves the edge when renderer read-back docks a floating panel', () => {
   const ctx = context(branch('row', [1, 1], a, b), ['a', 'b']);
   const root = branch('row', [1, 1], a, b);
