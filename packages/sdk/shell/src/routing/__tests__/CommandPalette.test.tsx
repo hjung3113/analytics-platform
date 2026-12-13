@@ -108,7 +108,7 @@ it('places the single close button inside the search field after the input witho
   expect(closeButton.parentElement).toBe(search.parentElement);
   expect(search.compareDocumentPosition(closeButton) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   expect(search).toHaveClass('pr-10');
-  expect(closeButton).toHaveClass('right-2', 'top-1/2', '-translate-y-1/2', 'size-7', 'rounded-inset-md', 'focus-visible:ring-2', 'focus-visible:ring-inset', 'focus-visible:ring-focus-ring');
+  expect(closeButton).toHaveClass('right-[calc(var(--popup-search-padding)+0.25rem)]', 'top-1/2', '-translate-y-1/2', 'size-7', 'rounded-inset-md', 'focus-visible:ring-2', 'focus-visible:ring-inset', 'focus-visible:ring-focus-ring');
   expect(closeButton).not.toHaveClass('focus:ring-offset-2');
 });
 
@@ -118,7 +118,8 @@ it('gives only the active option a forced-colors system outline following its ro
   expect(options[0]).toHaveAttribute('aria-selected', 'true');
   expect(options[0]).toHaveClass('rounded-md', 'bg-accent-primary-soft', 'forced-active-outline');
   expect(options[1]).toHaveAttribute('aria-selected', 'false');
-  expect(options[1]).not.toHaveClass('bg-accent-primary-soft', 'forced-active-outline');
+  expect(options[1]).not.toHaveClass('bg-accent-primary-soft');
+  expect(options[1]).not.toHaveClass('forced-active-outline');
 });
 
 describe('CommandPalette space bundles (06 §9.1)', () => {

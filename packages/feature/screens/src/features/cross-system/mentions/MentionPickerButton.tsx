@@ -118,7 +118,7 @@ export function MentionPickerButton({
                 aria-selected={false}
                 tabIndex={-1}
                 className={cn(
-                  'relative flex cursor-pointer select-none items-center gap-2 rounded-md px-2 py-1.5 text-sm text-text-primary outline-hidden',
+                  'relative flex cursor-pointer select-none items-center gap-2 rounded-md px-2 py-1.5 text-sm text-text-primary',
                   'popup-search-option',
                 )}
                 onClick={() => handleSelect(actor)}

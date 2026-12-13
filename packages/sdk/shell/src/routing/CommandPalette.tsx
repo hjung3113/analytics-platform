@@ -129,7 +129,7 @@ export function CommandPalette() {
         }}>
         <DialogTitle className="sr-only">{t('goTo')}</DialogTitle>
         <div className="popup-search-inset relative overflow-hidden border-b border-border-subtle py-1.5">
-          <Search className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-text-muted" aria-hidden />
+          <Search className="pointer-events-none absolute left-[calc(var(--popup-search-padding)+0.625rem)] top-1/2 size-4 -translate-y-1/2 text-text-muted" aria-hidden />
           <input value={q} onChange={e => { setQ(e.target.value); setActive(0); }} placeholder={t('palettePlaceholder')} aria-label={t('paletteName')}
             role="combobox" aria-expanded aria-controls="palette-list" aria-activedescendant={items[active] ? `palette-${items[active].id}` : undefined}
             className="popup-search-field rounded-md pl-8 pr-10"
@@ -141,7 +141,7 @@ export function CommandPalette() {
               if (e.key === 'Enter') { e.preventDefault(); go(active); }
             }} />
           <DialogClose asChild>
-            <button type="button" className="forced-focus-outline absolute right-2 top-1/2 flex size-7 -translate-y-1/2 items-center justify-center rounded-inset-md text-text-muted transition-colors hover:bg-surface-row-hover hover:text-text-primary focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring disabled:pointer-events-none">
+            <button type="button" className="forced-focus-outline absolute right-[calc(var(--popup-search-padding)+0.25rem)] top-1/2 flex size-7 -translate-y-1/2 items-center justify-center rounded-inset-md text-text-muted transition-colors hover:bg-surface-row-hover hover:text-text-primary focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-focus-ring disabled:pointer-events-none">
               <X className="size-4" aria-hidden="true" />
               <span className="sr-only">{t('close')}</span>
             </button>

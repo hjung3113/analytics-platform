@@ -47,7 +47,8 @@ describe('MultiCombobox', () => {
     const options = screen.getAllByRole('option');
     expect(search).toHaveFocus();
     expect(options[0]).toHaveClass('popup-search-option-active', 'forced-active-outline');
-    expect(options[0]).not.toHaveClass('ring-2', 'ring-focus-ring');
+    expect(options[0]).not.toHaveClass('ring-2');
+    expect(options[0]).not.toHaveClass('ring-focus-ring');
     expect(options[2]).toHaveAttribute('aria-selected', 'true');
     expect(options[2]!.querySelector('svg')).toHaveClass('opacity-100');
   });

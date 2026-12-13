@@ -35,7 +35,8 @@ describe('Combobox', () => {
     const options = screen.getAllByRole('option');
     expect(search).toHaveFocus();
     expect(options[0]).toHaveClass('popup-search-option-active', 'forced-active-outline');
-    expect(options[0]).not.toHaveClass('ring-2', 'ring-focus-ring');
+    expect(options[0]).not.toHaveClass('ring-2');
+    expect(options[0]).not.toHaveClass('ring-focus-ring');
     expect(options[1]).toHaveAttribute('aria-selected', 'true');
     expect(options[1]!.querySelector('svg')).toHaveClass('opacity-100');
   });

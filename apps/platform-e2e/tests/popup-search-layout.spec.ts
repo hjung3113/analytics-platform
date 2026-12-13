@@ -1,8 +1,9 @@
 import { type Locator, type Page } from '@playwright/test';
 import { expect, test } from './origin-guard';
-import { signInAs } from './support';
+import { evidence, signInAs } from './support';
 
-const GAP_TOLERANCE_PX = 1;
+const POPUP_GAP_PX = 16;
+const INSET_RING_SHADOW = '0px 0px 0px 2px inset';
 
 interface GapMeasurement {
   searchLeft: number;
@@ -10,11 +11,13 @@ interface GapMeasurement {
   rowLeft: number;
   rowRight: number;
   hasOverflow: boolean;
+  scrollbarGutter: number;
   scrollbarWidth: string;
 }
 
 async function measureGaps(popup: Locator, search: Locator, listbox: Locator, row: Locator): Promise<GapMeasurement> {
-  return popup.evaluate((popupEl, { searchEl, listboxEl, rowEl }) => {
+  return popup.evaluate(async (popupEl, { searchEl, listboxEl, rowEl }) => {
+    await Promise.allSettled(popupEl.getAnimations().map(animation => animation.finished));
     const p = popupEl.getBoundingClientRect();
     const s = searchEl.getBoundingClientRect();
     const r = rowEl.getBoundingClientRect();
@@ -24,6 +27,7 @@ async function measureGaps(popup: Locator, search: Locator, listbox: Locator, ro
       rowLeft: r.left - p.left,
       rowRight: p.right - r.right,
       hasOverflow: listboxEl.scrollHeight > listboxEl.clientHeight,
+      scrollbarGutter: (listboxEl as HTMLElement).offsetWidth - listboxEl.clientWidth,
       scrollbarWidth: getComputedStyle(listboxEl).scrollbarWidth,
     };
   }, {
@@ -33,13 +37,40 @@ async function measureGaps(popup: Locator, search: Locator, listbox: Locator, ro
   });
 }
 
-function assertEqualGaps(m: GapMeasurement, expectOverflow: boolean) {
+function assertGaps(m: GapMeasurement, expectOverflow: boolean, mode: 'classic' | 'overlay') {
   expect(m.hasOverflow).toBe(expectOverflow);
   expect(m.scrollbarWidth).toBe('thin');
-  expect(Math.abs(m.searchLeft - m.searchRight)).toBeLessThanOrEqual(GAP_TOLERANCE_PX);
-  expect(Math.abs(m.rowLeft - m.rowRight)).toBeLessThanOrEqual(GAP_TOLERANCE_PX);
-  expect(Math.abs(m.searchLeft - m.rowLeft)).toBeLessThanOrEqual(GAP_TOLERANCE_PX);
-  expect(Math.abs(m.searchRight - m.rowRight)).toBeLessThanOrEqual(GAP_TOLERANCE_PX);
+  if (mode === 'classic' && expectOverflow) expect(m.scrollbarGutter).toBeGreaterThan(0);
+  if (mode === 'overlay') expect(m.scrollbarGutter).toBe(0);
+  expect(m.searchLeft).toBe(POPUP_GAP_PX);
+  expect(m.searchRight).toBe(POPUP_GAP_PX);
+  expect(m.rowLeft).toBe(POPUP_GAP_PX);
+  expect(m.rowRight).toBe(POPUP_GAP_PX);
+}
+
+async function assertSearchRing(search: Locator) {
+  await expect(search).toBeFocused();
+  await expect.poll(async () => {
+    const shadow = await search.evaluate(el => getComputedStyle(el).boxShadow);
+    return shadow.match(/(?:-?[\d.]+px ){3}-?[\d.]+px(?: inset)?/g)
+      ?.filter(layer => layer !== '0px 0px 0px 0px');
+  }).toEqual([INSET_RING_SHADOW]);
+}
+
+async function assertActiveRowCue(row: Locator) {
+  const style = await row.evaluate(el => {
+    const { backgroundColor, boxShadow, outlineStyle } = getComputedStyle(el);
+    return { backgroundColor, boxShadow, outlineStyle };
+  });
+  expect(style.boxShadow).toBe('none');
+  expect(style.outlineStyle).toBe('none');
+  return style.backgroundColor;
+}
+
+async function activeOption(page: Page, search: Locator, listbox: Locator) {
+  await expect(search).toHaveAttribute('aria-activedescendant', /.+/);
+  const id = await search.getAttribute('aria-activedescendant');
+  return listbox.getByRole('option').and(page.locator(`[id="${id}"]`));
 }
 
 async function seedCatalogEntries(page: Page, count: number) {
@@ -63,9 +94,16 @@ async function seedCatalogEntries(page: Page, count: number) {
   await page.getByRole('button', { name: '카탈로그로 돌아가기', exact: true }).click();
 }
 
-test.describe('팝업 검색 칸·목록 행 좌우 여백 및 단일 포커스 링 (#4131)', () => {
-  test('팔레트·단일·다중 팝업은 스크롤바 유무와 관계없이 좌우 여백이 같고 검색 입력만 포커스 링을 가진다', async ({ page }) => {
-    await page.setViewportSize({ width: 1440, height: 900 });
+test.use({
+  reducedMotion: 'reduce',
+  launchOptions: { ignoreDefaultArgs: ['--hide-scrollbars'] },
+});
+
+(['classic', 'overlay'] as const).forEach(mode => test.describe(mode, () => {
+  // Chromium's mobile scrollbar emulation overlays the thumb at the runner's desktop viewport.
+  test.use({ isMobile: mode === 'overlay' });
+
+  test(`팔레트·단일·다중 팝업의 16px 여백과 검색 입력 포커스 링 (#4131, ${mode})`, async ({ page }, testInfo) => {
     await signInAs(page, 'admin');
     await page.goto('/log/knowledge/catalog?tab=model');
     await expect(page.getByRole('heading', { name: '카탈로그 관리', level: 1 })).toBeVisible();
@@ -75,15 +113,17 @@ test.describe('팝업 검색 칸·목록 행 좌우 여백 및 단일 포커스 
     const palette = page.getByRole('dialog');
     const paletteSearch = palette.getByRole('combobox', { name: '메뉴 검색' });
     const paletteListbox = palette.getByRole('listbox');
-    await expect(paletteSearch).toBeFocused();
-    const paletteActiveBg = await paletteListbox.getByRole('option').first().evaluate(el => getComputedStyle(el).backgroundColor);
+    await assertSearchRing(paletteSearch);
+    const paletteActiveBg = await assertActiveRowCue(paletteListbox.getByRole('option', { selected: true }));
 
     const paletteLong = await measureGaps(palette, paletteSearch, paletteListbox, paletteListbox.getByRole('option').first());
-    assertEqualGaps(paletteLong, true);
+    assertGaps(paletteLong, true, mode);
+    await evidence(page, testInfo, 'palette-overflow');
 
     await paletteSearch.fill('카탈로그 관리');
     const paletteShort = await measureGaps(palette, paletteSearch, paletteListbox, paletteListbox.getByRole('option').first());
-    assertEqualGaps(paletteShort, false);
+    assertGaps(paletteShort, false, mode);
+    await evidence(page, testInfo, 'palette-no-overflow');
     await page.keyboard.press('Escape');
     await expect(palette).toHaveCount(0);
 
@@ -96,37 +136,33 @@ test.describe('팝업 검색 칸·목록 행 좌우 여백 및 단일 포커스 
     const vendorSearch = page.getByPlaceholder('설비사 검색');
     const vendorPopup = vendorSearch.locator('xpath=../..');
     const vendorListbox = vendorPopup.getByRole('listbox');
-    await expect(vendorSearch).toBeFocused();
+    await assertSearchRing(vendorSearch);
     const vendorShort = await measureGaps(vendorPopup, vendorSearch, vendorListbox, vendorListbox.getByRole('option').first());
-    assertEqualGaps(vendorShort, false);
+    assertGaps(vendorShort, false, mode);
 
     // ArrowDown highlights the row by background only (no second navy ring).
     await page.keyboard.press('ArrowDown');
     await expect(vendorSearch).toBeFocused();
-    const vendorActiveStyle = await vendorListbox.getByRole('option').first().evaluate(el => ({
-      boxShadow: getComputedStyle(el).boxShadow,
-      backgroundColor: getComputedStyle(el).backgroundColor,
-    }));
-    expect(vendorActiveStyle.boxShadow).toBe('none');
-    expect(vendorActiveStyle.backgroundColor).toBe(paletteActiveBg);
+    const vendorActive = await activeOption(page, vendorSearch, vendorListbox);
+    await expect(vendorActive).toHaveCSS('background-color', paletteActiveBg);
+    await assertActiveRowCue(vendorActive);
+    await evidence(page, testInfo, 'combobox-no-overflow');
     await page.keyboard.press('Escape');
 
     await drawer.getByRole('button', { name: /^공정/ }).click();
     const processSearch = page.getByPlaceholder('공정 검색');
     const processPopup = processSearch.locator('xpath=../..');
     const processListbox = processPopup.getByRole('listbox');
-    await expect(processSearch).toBeFocused();
+    await assertSearchRing(processSearch);
     const processShort = await measureGaps(processPopup, processSearch, processListbox, processListbox.getByRole('option').first());
-    assertEqualGaps(processShort, false);
+    assertGaps(processShort, false, mode);
 
     await page.keyboard.press('ArrowDown');
     await expect(processSearch).toBeFocused();
-    const processActiveStyle = await processListbox.getByRole('option').first().evaluate(el => ({
-      boxShadow: getComputedStyle(el).boxShadow,
-      backgroundColor: getComputedStyle(el).backgroundColor,
-    }));
-    expect(processActiveStyle.boxShadow).toBe('none');
-    expect(processActiveStyle.backgroundColor).toBe(paletteActiveBg);
+    const processActive = await activeOption(page, processSearch, processListbox);
+    await expect(processActive).toHaveCSS('background-color', paletteActiveBg);
+    await assertActiveRowCue(processActive);
+    await evidence(page, testInfo, 'multi-combobox-no-overflow');
     await page.keyboard.press('Escape');
     await drawer.getByRole('button', { name: '취소', exact: true }).click();
 
@@ -138,13 +174,43 @@ test.describe('팝업 검색 칸·목록 행 좌우 여백 및 단일 포커스 
     await drawer.getByRole('combobox', { name: /^설비사/ }).click();
     await expect(vendorSearch).toBeFocused();
     const vendorLong = await measureGaps(vendorPopup, vendorSearch, vendorListbox, vendorListbox.getByRole('option').first());
-    assertEqualGaps(vendorLong, true);
+    assertGaps(vendorLong, true, mode);
+    await evidence(page, testInfo, 'combobox-overflow');
     await page.keyboard.press('Escape');
 
     await drawer.getByRole('button', { name: /^공정/ }).click();
     await expect(processSearch).toBeFocused();
     const processLong = await measureGaps(processPopup, processSearch, processListbox, processListbox.getByRole('option').first());
-    assertEqualGaps(processLong, true);
+    assertGaps(processLong, true, mode);
+    await evidence(page, testInfo, 'multi-combobox-overflow');
     await page.keyboard.press('Escape');
   });
+}));
+
+test('강제 색상에서 팔레트 닫기 초점이 보이고 닫으면 초점이 돌아온다 (#4131)', async ({ page }, testInfo) => {
+  await page.emulateMedia({ forcedColors: 'active' });
+  await signInAs(page, 'admin');
+  await page.goto('/log/knowledge/catalog?tab=model');
+  const opener = page.getByRole('button', { name: '모델 등록', exact: true });
+  await opener.focus();
+  await page.keyboard.press('ControlOrMeta+k');
+  const palette = page.getByRole('dialog', { name: '이동' });
+  await expect(palette.getByRole('combobox', { name: '메뉴 검색' })).toBeFocused();
+  await page.keyboard.press('Tab');
+  const close = palette.getByRole('button', { name: '닫기' });
+  await expect(close).toBeFocused();
+  const outline = await close.evaluate(el => {
+    const reference = document.createElement('span');
+    reference.style.outlineColor = 'Highlight';
+    document.body.append(reference);
+    const highlight = getComputedStyle(reference).outlineColor;
+    reference.remove();
+    const style = getComputedStyle(el);
+    return { color: style.outlineColor, highlight, width: style.outlineWidth, offset: style.outlineOffset, style: style.outlineStyle };
+  });
+  expect(outline).toEqual({ color: outline.highlight, highlight: outline.highlight, width: '2px', offset: '-2px', style: 'solid' });
+  await evidence(page, testInfo, 'palette-forced-colors-close');
+  await page.keyboard.press('Enter');
+  await expect(palette).toHaveCount(0);
+  await expect(opener).toBeFocused();
 });

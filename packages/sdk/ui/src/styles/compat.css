@@ -131,10 +131,26 @@
   border-radius: calc(var(--radius-md) - 2px);
 }
 
-/* Reserve equal thin scrollbar gutters on both edges so search and rows stay aligned with or without a scrollbar. */
+/* The popup border contributes 1px to the 16px inset. Measure rows against the
+ * popup's content width so a classic scrollbar uses part of the end gap. */
+@layer utilities {
+  :where(:has(> .popup-search-inset[role="listbox"])) {
+    container-type: inline-size;
+  }
+}
+
 @utility popup-search-inset {
-  @apply scrollbar-panel px-1;
-  scrollbar-gutter: stable both-edges;
+  --popup-search-padding: 15px;
+  @apply scrollbar-panel;
+  padding-inline: var(--popup-search-padding);
+
+  &[role="listbox"] {
+    padding-inline-end: 0;
+
+    & > * {
+      max-inline-size: calc(100cqi - 2 * var(--popup-search-padding));
+    }
+  }
 }
 
 /* Keep both focus indicators inside the field so the popup cannot clip them. */
@@ -157,9 +173,12 @@
 }
 
 @utility popup-search-option {
+  outline: none;
+
   &:hover,
   &:focus {
     background-color: rgb(var(--accent-primary-soft));
+    @apply forced-active-outline;
   }
 }
 
@@ -174,6 +193,8 @@
 /* Keep focus indicators visible in forced colors without changing normal-mode rings. */
 @utility forced-focus-outline {
   &:focus-visible {
+    outline: none;
+
     @media (forced-colors: active) {
       outline: 2px solid Highlight;
       outline-offset: -2px;
