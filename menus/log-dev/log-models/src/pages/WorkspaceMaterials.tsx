@@ -3,77 +3,179 @@ import { combineAdmissions, nextStepDecision, WriteError, type Admission, type W
 import type { RoundWorkspace } from '@ap/contracts';
 import { formatFileSize, useI18n, useMenuAction, usePlatform } from '@ap/kernel';
 import { Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, FormField, FormSurfaceSubmit, Textarea, useFormSurface } from '@ap/ui';
-import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { actionNamed, PROJECT_MATERIALS_PER_ATTACH, PROJECT_MATERIAL_UPLOAD_PROFILE, ROUND_MANAGE } from '../endpoints';
 import { WorkspaceUpload } from './WorkspaceUpload';
 import { workspaceFilesText as text } from './workspace-files.messages';
 
+const attachAction = actionNamed('projectMaterialAttach');
 const deleteAction = actionNamed('projectMaterialDelete');
 export const WORKSPACE_MATERIAL_EXTENSIONS = ['.doc', '.xls', '.ppt', '.json', '.xlsx', '.pptx', '.docx', '.pdf', '.txt', '.png', '.jpg', '.jpeg', '.gif', '.webp'] as const;
 type Material = RoundWorkspace['materials']['rows'][number];
 const missingReceipt: WriteResult = { outcome: 'unknown', data: null, fieldErrors: [], version: null };
-const forbiddenAttach: WriteResult = { outcome: 'forbidden', data: null, fieldErrors: [], version: null };
+
+type PendingMaterialBatch = { token: symbol; projectId: string; attachmentIds: string[] };
+type MaterialDiscardReason = 'permission' | 'access';
+type AttachSession = { generation: number; pendingBatch: PendingMaterialBatch | null; attachResult: WriteResult | null };
+
+function useProjectMaterialAttach() {
+  return useMenuAction(attachAction);
+}
+type AttachAction = ReturnType<typeof useProjectMaterialAttach>;
+
+function isAbortError(cause: unknown): boolean {
+  return typeof cause === 'object' && cause !== null && 'name' in cause && cause.name === 'AbortError';
+}
+
+function MaterialAttachSlot({ onAction }: { onAction(action: AttachAction): void }) {
+  const attach = useProjectMaterialAttach();
+  const latestRun = useRef(attach.run);
+  useLayoutEffect(() => { latestRun.current = attach.run; }, [attach.run]);
+  const run = useCallback<AttachAction['run']>((...args) => latestRun.current(...args), []);
+  useLayoutEffect(() => {
+    onAction({ ready: attach.ready, pending: attach.pending, run });
+  }, [onAction, attach.ready, attach.pending, run]);
+  return null;
+}
 
 export function WorkspaceMaterialUpload({ projectId, admission = 'held' }: { projectId: string; admission?: Admission }) {
   const { tx } = useI18n();
   const { can } = usePlatform();
   const canManage = can(ROUND_MANAGE);
-  const attach = useMenuAction(actionNamed('projectMaterialAttach'));
-  const [attachResult, setAttachResult] = useState<WriteResult | null>(null);
-  const [pendingBatch, setPendingBatch] = useState<{ projectId: string; attachmentIds: string[] } | null>(null);
-  const [uploadGeneration, setUploadGeneration] = useState(0);
+  const [grantGeneration, setGrantGeneration] = useState(0);
   const [hadManage, setHadManage] = useState(canManage);
-  // Changing manage permission starts a new upload generation to abort in-flight storage requests without
-  // remounting the owner, so a held batch discarded on permission loss can surface its refusal notice.
+  const [discardNotice, setDiscardNotice] = useState<MaterialDiscardReason | null>(null);
+  const [session, setSession] = useState<AttachSession>({ generation: 0, pendingBatch: null, attachResult: null });
+  const [attachSlot, setAttachSlot] = useState<{ generation: number; action: AttachAction } | null>(null);
+  // Changing manage permission retires all attach inputs, retries and in-flight results of the old
+  // generation without remounting the persistent project owner; only a read-only notice may outlive it.
   if (hadManage !== canManage) {
+    const nextGeneration = grantGeneration + 1;
+    if (!canManage && session.generation === grantGeneration && session.pendingBatch?.projectId === projectId) {
+      setDiscardNotice('permission');
+    }
     setHadManage(canManage);
-    setUploadGeneration(value => value + 1);
+    setGrantGeneration(nextGeneration);
+    setSession({ generation: nextGeneration, pendingBatch: null, attachResult: null });
+    setAttachSlot(null);
   }
+  const currentSession = session.generation === grantGeneration
+    ? session
+    : { generation: grantGeneration, pendingBatch: null, attachResult: null };
+  if (currentSession !== session) setSession(currentSession);
+  const { pendingBatch, attachResult } = currentSession;
+
+  const onAttachAction = useCallback((action: AttachAction) => {
+    setAttachSlot({ generation: grantGeneration, action });
+  }, [grantGeneration]);
+  const activeAttach = canManage && attachSlot?.generation === grantGeneration ? attachSlot.action : null;
+
   const writeAdmission = combineAdmissions(
     canManage ? 'held' : 'lost',
     admission,
-    attach.ready ? 'held' : 'proving',
+    activeAttach?.ready ? 'held' : 'proving',
   );
   const decision = nextStepDecision(writeAdmission);
-  const reportAttach = (result: WriteResult) => setAttachResult(result.outcome === 'ok' ? null : result);
-  const sendAttach = (targetProjectId: string, attachmentIds: string[]) => {
-    void attach.run({ projectId: targetProjectId, attachmentIds }).then(reportAttach, () => setAttachResult(missingReceipt));
-  };
-  const live = useRef({ writeAdmission, sendAttach, active: true });
+
+  const live = useRef({ generation: grantGeneration, writeAdmission, canManage, activeAttach, active: true });
   useLayoutEffect(() => {
-    live.current = { writeAdmission, sendAttach, active: true };
+    live.current = { generation: grantGeneration, writeAdmission, canManage, activeAttach, active: true };
     return () => { live.current.active = false; };
   });
-  const dispatched = useRef<object | null>(null);
+
+  const inFlight = useRef<{ generation: number; token: symbol } | null>(null);
+  // Single dispatch point for immediate attach, automatic release and same-request retry.
+  const dispatchAttach = (startedGeneration: number, start: () => Promise<WriteResult>) => {
+    if (!live.current.active || live.current.generation !== startedGeneration) return false;
+    if (nextStepDecision(live.current.writeAdmission, live.current.active) !== 'send') return false;
+    if (inFlight.current?.generation === startedGeneration) return false;
+    const token = Symbol('materialAttachRun');
+    inFlight.current = { generation: startedGeneration, token };
+    const finish = () => { if (inFlight.current?.token === token) inFlight.current = null; };
+    const report = (result: WriteResult) => {
+      finish();
+      if (!live.current.active || live.current.generation !== startedGeneration) return;
+      if (result.outcome === 'ok') {
+        setDiscardNotice(null);
+        setSession(old => old.generation === startedGeneration ? { ...old, attachResult: null } : old);
+      } else if (result.outcome === 'forbidden') {
+        setDiscardNotice('permission');
+        setSession(old => old.generation === startedGeneration ? { ...old, attachResult: null } : old);
+      } else {
+        setSession(old => old.generation === startedGeneration ? { ...old, attachResult: result } : old);
+      }
+    };
+    void start().then(report, cause => {
+      finish();
+      if (!live.current.active || live.current.generation !== startedGeneration || isAbortError(cause)) return;
+      setSession(old => old.generation === startedGeneration ? { ...old, attachResult: missingReceipt } : old);
+    });
+    return true;
+  };
+  const dispatchRef = useRef(dispatchAttach);
+  useLayoutEffect(() => { dispatchRef.current = dispatchAttach; });
+
+  const dispatchedToken = useRef<symbol | null>(null);
   useEffect(() => {
     if (!pendingBatch || decision === 'wait') return;
-    if (dispatched.current === pendingBatch) return;
-    dispatched.current = pendingBatch;
-    setPendingBatch(null);
+    if (dispatchedToken.current === pendingBatch.token) return;
+    dispatchedToken.current = pendingBatch.token;
+    setSession(old => old.generation === grantGeneration ? { ...old, pendingBatch: null } : old);
     if (pendingBatch.projectId !== projectId) return;
-    if (decision === 'send') live.current.sendAttach(pendingBatch.projectId, pendingBatch.attachmentIds);
-    else setAttachResult(forbiddenAttach);
-  }, [decision, pendingBatch, projectId]);
-  const busy = attach.pending || pendingBatch !== null;
+    if (decision === 'send') {
+      const attach = live.current.activeAttach;
+      if (attach) {
+        dispatchRef.current(grantGeneration, () => attach.run({ projectId: pendingBatch.projectId, attachmentIds: pendingBatch.attachmentIds }));
+      }
+    } else {
+      setDiscardNotice(canManage ? 'access' : 'permission');
+    }
+  }, [decision, pendingBatch, projectId, grantGeneration, canManage]);
+
+  const busy = activeAttach?.pending === true || pendingBatch !== null;
   const reset = () => {
-    setPendingBatch(null);
-    setAttachResult(null);
-    setUploadGeneration(value => value + 1);
+    const nextGeneration = grantGeneration + 1;
+    setDiscardNotice(null);
+    setGrantGeneration(nextGeneration);
+    setSession({ generation: nextGeneration, pendingBatch: null, attachResult: null });
+    setAttachSlot(null);
   };
-  return <WorkspaceUpload generation={uploadGeneration} profile={PROJECT_MATERIAL_UPLOAD_PROFILE} accept={WORKSPACE_MATERIAL_EXTENSIONS} limit={PROJECT_MATERIALS_PER_ATTACH} label={text.materialDrop}
-    hint={text.materialHint} reason={canManage ? undefined : tx(text.noPermission)} pending={busy}
-    notice={attachResult && <WriteError result={attachResult} retryDisabled={busy || decision !== 'send'}
+  const notice = attachResult ? (
+    <WriteError result={attachResult} retryDisabled={busy || decision !== 'send'}
       onRetry={() => {
-        if (nextStepDecision(live.current.writeAdmission, live.current.active) !== 'send') return;
-        void attachResult.retry?.().then(reportAttach, () => setAttachResult(missingReceipt));
-      }} />}
-    onReset={reset} onBatchUploaded={files => {
-      const attachmentIds = files.map(file => file.id);
-      const step = nextStepDecision(live.current.writeAdmission, live.current.active);
-      if (step === 'send') live.current.sendAttach(projectId, attachmentIds);
-      else if (step === 'wait') setPendingBatch({ projectId, attachmentIds });
-      else setAttachResult(forbiddenAttach);
-    }} />;
+        const retry = attachResult.retry;
+        if (retry) dispatchRef.current(grantGeneration, retry);
+      }} />
+  ) : discardNotice ? (
+    <div className="grid gap-1">
+      <p role="status" className="text-xs text-text-secondary">{tx(text.materialStored)}</p>
+      <p role="alert" className="text-sm text-text-danger-label">
+        {tx(discardNotice === 'permission' ? text.materialAttachSkippedPermission : text.materialAttachSkippedAccess)}
+      </p>
+    </div>
+  ) : null;
+
+  return <>
+    {canManage && <MaterialAttachSlot key={grantGeneration} onAction={onAttachAction} />}
+    <WorkspaceUpload generation={grantGeneration} profile={PROJECT_MATERIAL_UPLOAD_PROFILE} accept={WORKSPACE_MATERIAL_EXTENSIONS} limit={PROJECT_MATERIALS_PER_ATTACH} label={text.materialDrop}
+      hint={text.materialHint} reason={canManage ? undefined : tx(text.noPermission)} pending={busy}
+      notice={notice}
+      onReset={reset} onBatchUploaded={files => {
+        if (!live.current.active || live.current.generation !== grantGeneration) return;
+        const attachmentIds = files.map(file => file.id);
+        const step = nextStepDecision(live.current.writeAdmission, live.current.active);
+        if (step === 'send') {
+          const attach = live.current.activeAttach;
+          if (attach) dispatchRef.current(grantGeneration, () => attach.run({ projectId, attachmentIds }));
+        } else if (step === 'wait') {
+          setSession(old => old.generation === grantGeneration
+            ? { ...old, pendingBatch: { token: Symbol('materialAttach'), projectId, attachmentIds } }
+            : old);
+        } else {
+          setDiscardNotice(live.current.canManage ? 'access' : 'permission');
+        }
+      }} />
+  </>;
 }
 
 export function WorkspaceMaterials({ projectId, rows }: { projectId: string; rows: readonly Material[] | null }) {

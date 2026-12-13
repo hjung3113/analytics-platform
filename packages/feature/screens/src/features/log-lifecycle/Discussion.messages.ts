@@ -14,5 +14,9 @@ export const discussionText = {
   linkWithEvidence: (count: number): HostText => ({ ko: `근거 위치 ${count}개도 연결 (위치 참조만, 원문 복사 없음)`, en: `Also link ${count} evidence ${countedNoun(count, 'location')} (location reference only, no text copy)` }),
   linkWithoutEvidence: { ko: '이 규칙 결과에는 근거 위치가 없어 규칙 결과만 연결합니다.', en: 'This rule result has no evidence locations, so only the rule result will be linked.' },
   linkedAdded: { ko: '규칙 결과를 연결했습니다.', en: 'Rule result linked.' }, linkedExisting: { ko: '이미 연결된 규칙 결과입니다.', en: 'Rule result already linked.' },
-  linkedEvidenceCount: (count: number): HostText => ({ ko: ` 근거 위치 ${count}개 추가.`, en: ` Added ${count} evidence ${countedNoun(count, 'location')}.` }), openItem: { ko: '항목 열기', en: 'Open item' }, linking: { ko: '연결 중…', en: 'Linking…' }, linkRuleResult: { ko: '규칙 결과 연결', en: 'Link rule result' },
+  linkedEvidenceCount: (count: number): HostText => ({ ko: ` 근거 위치 ${count}개 추가.`, en: ` Added ${count} evidence ${countedNoun(count, 'location')}.` }),
+  linkedEvidenceSkipped: { ko: ' 근거 위치는 추가하지 않았습니다.', en: ' Evidence locations were not added.' },
+  evidenceSkippedRoundClosed: { ko: '차수가 종료되어 근거 위치 추가를 건너뛰었습니다.', en: 'Skipped adding evidence locations because the Round is closed.' },
+  evidenceSkippedPermission: { ko: '연결 권한이 없어 근거 위치 추가를 건너뛰었습니다.', en: 'Skipped adding evidence locations because you do not have permission to link items.' },
+  openItem: { ko: '항목 열기', en: 'Open item' }, linking: { ko: '연결 중…', en: 'Linking…' }, linkRuleResult: { ko: '규칙 결과 연결', en: 'Link rule result' },
 } as const;

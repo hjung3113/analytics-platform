@@ -116,7 +116,7 @@ function decisionResponse(reply: DecisionReply): ActionResponse<unknown> {
 
 type RecheckOptions = {
   decisionReply?: DecisionReply;
-  workspaceOutcome?: 'ok' | 'forbidden' | 'error';
+  workspaceOutcome?: 'ok' | 'forbidden' | 'error' | 'absent';
   initialWorkspace?: (workspace: RoundWorkspace) => RoundWorkspace;
   refreshedWorkspace?: (workspace: RoundWorkspace) => RoundWorkspace;
   onAction?: (request: Parameters<ReturnType<typeof mockAdapter>['menuAction']>[0]) => Promise<ActionResponse<unknown>> | undefined;
@@ -149,6 +149,9 @@ async function startWorkspaceRecheck(options: RecheckOptions = {}) {
       }
       if (workspaceOutcome === 'error') {
         return { outcome: 'error', data: null, assessments: [], trust: null, message: 'transient', recovery: { retryable: true }, correlationId: 'err' } as ApiResponse<unknown>;
+      }
+      if (workspaceOutcome === 'absent') {
+        return { outcome: 'ok', data: null, assessments: [], trust: null, correlationId: 'absent' } as ApiResponse<unknown>;
       }
     }
     const answer = await read(request, signal);
@@ -456,11 +459,11 @@ it('Item 4: allows closing the management drawer via drawer Close details while 
   await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Update project' })).toBeNull());
 }, 30_000);
 
-it.each(['forbidden', 'closed-round', 'permission-loss', 'round-change', 'project-change', 'session-change'] as const)(
+it.each(['forbidden', 'absent', 'closed-round', 'permission-loss', 'round-change', 'project-change', 'session-change', 'scope-change'] as const)(
   'Race 1 boundary: discards embedded Round History request draft on %s',
   async reason => {
     const recheck = await startWorkspaceRecheck({
-      workspaceOutcome: reason === 'forbidden' ? 'forbidden' : 'ok',
+      workspaceOutcome: reason === 'forbidden' ? 'forbidden' : reason === 'absent' ? 'absent' : 'ok',
       refreshedWorkspace: reason === 'closed-round'
         ? workspace => ({
           ...workspace,
@@ -494,6 +497,12 @@ it.each(['forbidden', 'closed-round', 'permission-loss', 'round-change', 'projec
       });
     } else if (reason === 'session-change') {
       act(() => { setRole('admin'); });
+    } else if (reason === 'scope-change') {
+      act(() => {
+        window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}&scopeId=MEM`);
+        window.dispatchEvent(new PopStateEvent('popstate'));
+      });
+      await recheck.releaseWorkspace();
     } else {
       await recheck.releaseWorkspace();
     }
@@ -501,18 +510,20 @@ it.each(['forbidden', 'closed-round', 'permission-loss', 'round-change', 'projec
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Register request' })).toBeNull());
     if (reason === 'forbidden') {
       expect(screen.getByText(/You do not have access to this scope/)).toBeVisible();
+    } else if (reason === 'absent') {
+      expect(screen.getByText(/Item not found or unreadable\./)).toBeVisible();
     }
     expect(recheck.action.mock.calls.filter(([req]) => req.action === 'logLifecycle.requestCreate')).toHaveLength(0);
   },
   30_000,
 );
 
-it.each(['forbidden', 'permission-loss', 'project-change', 'session-change'] as const)(
+it.each(['forbidden', 'absent', 'permission-loss', 'project-change', 'session-change', 'scope-change'] as const)(
   'Race 2 boundary: discards held material receipts on %s without sending projectMaterialAttach',
   async reason => {
     const uploadGate = deferred<void>();
     const recheck = await startWorkspaceRecheck({
-      workspaceOutcome: reason === 'forbidden' ? 'forbidden' : 'ok',
+      workspaceOutcome: reason === 'forbidden' ? 'forbidden' : reason === 'absent' ? 'absent' : 'ok',
       uploadFile: async file => {
         await uploadGate.promise;
         return {
@@ -539,7 +550,8 @@ it.each(['forbidden', 'permission-loss', 'project-change', 'session-change'] as 
     if (reason === 'permission-loss') {
       recheck.revokePermission('lifecycle:round-manage');
       await recheck.releaseWorkspace();
-      await waitFor(() => expect(screen.getByText(/You do not have permission for this action/)).toBeVisible());
+      await waitFor(() => expect(screen.getByText(/Uploaded files were stored\./)).toBeVisible());
+      expect(screen.getByText(/Skipped attaching files to the project because you do not have permission\./)).toBeVisible();
       // Restoring permission later must never send the discarded receipts.
       recheck.restorePermissions();
       await act(async () => { await Promise.resolve(); });
@@ -552,6 +564,15 @@ it.each(['forbidden', 'permission-loss', 'project-change', 'session-change'] as 
     } else if (reason === 'session-change') {
       act(() => { setRole('admin'); });
       await recheck.releaseWorkspace();
+    } else if (reason === 'scope-change') {
+      act(() => {
+        window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}&scopeId=MEM`);
+        window.dispatchEvent(new PopStateEvent('popstate'));
+      });
+      await recheck.releaseWorkspace();
+    } else if (reason === 'absent') {
+      await recheck.releaseWorkspace();
+      expect(await screen.findByText(/Item not found or unreadable\./)).toBeVisible();
     } else {
       await recheck.releaseWorkspace();
       expect(await screen.findByText(/You do not have access to this scope/)).toBeVisible();
@@ -562,12 +583,12 @@ it.each(['forbidden', 'permission-loss', 'project-change', 'session-change'] as 
   30_000,
 );
 
-it.each(['forbidden', 'closed-round', 'permission-loss', 'round-change', 'project-change', 'session-change'] as const)(
+it.each(['forbidden', 'absent', 'closed-round', 'permission-loss', 'round-change', 'project-change', 'session-change', 'scope-change'] as const)(
   'Race 3 boundary: discards held validationIssueLinkEvidence on %s and surfaces saved occurrence when screen stays visible',
   async reason => {
     const occurrenceGate = deferred<void>();
     const recheck = await startWorkspaceRecheck({
-      workspaceOutcome: reason === 'forbidden' ? 'forbidden' : 'ok',
+      workspaceOutcome: reason === 'forbidden' ? 'forbidden' : reason === 'absent' ? 'absent' : 'ok',
       refreshedWorkspace: reason === 'closed-round'
         ? workspace => ({
           ...workspace,
@@ -625,21 +646,470 @@ it.each(['forbidden', 'closed-round', 'permission-loss', 'round-change', 'projec
     } else if (reason === 'session-change') {
       act(() => { setRole('admin'); });
       await recheck.releaseWorkspace();
+    } else if (reason === 'scope-change') {
+      act(() => {
+        window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}&scopeId=MEM`);
+        window.dispatchEvent(new PopStateEvent('popstate'));
+      });
+      await recheck.releaseWorkspace();
     } else {
       await recheck.releaseWorkspace();
     }
 
     if (reason === 'closed-round' || reason === 'permission-loss') {
       const restored = await screen.findByRole('dialog', { name: 'Rule detail' });
-      expect(await within(restored).findByText(/Rule result linked\./)).toBeVisible();
+      expect(await within(restored).findByText(/Rule result linked\..*Evidence locations were not added\./)).toBeVisible();
       expect(within(restored).getByRole('button', { name: 'Open item' })).toBeVisible();
-      expect(within(restored).getByText(/You do not have permission for this action/)).toBeVisible();
+      if (reason === 'closed-round') {
+        expect(within(restored).getByText(/Skipped adding evidence locations because the Round is closed\./)).toBeVisible();
+        expect(within(restored).queryByText(/permission/i)).toBeNull();
+      } else {
+        expect(within(restored).getByText(/Skipped adding evidence locations because you do not have permission to link items\./)).toBeVisible();
+      }
       expect(within(restored).queryByText(/Added \d+ evidence/)).toBeNull();
     } else if (reason === 'forbidden') {
       expect(await screen.findByText(/You do not have access to this scope/)).toBeVisible();
+    } else if (reason === 'absent') {
+      expect(await screen.findByText(/Item not found or unreadable\./)).toBeVisible();
     }
 
     expect(evidenceCalls()).toHaveLength(0);
   },
   30_000,
 );
+
+it('C2: retires a failed material attach retry across permission loss and restoration', async () => {
+  const recheck = await startWorkspaceRecheck({
+    uploadFile: async file => ({
+      outcome: 'ok',
+      data: { id: '14470000-0000-4000-8000-000000009921', name: file.name, size: file.file.size, mimeType: 'application/pdf' },
+      fieldErrors: [],
+      version: null,
+      replayed: false,
+      correlationId: 'upload-ok',
+    }),
+    onAction: request => {
+      if (request.action === 'logLifecycle.projectMaterialAttach') {
+        return Promise.resolve({
+          outcome: 'unknown' as const,
+          data: null,
+          version: null,
+          fieldErrors: [],
+          replayed: false,
+          correlationId: 'attach-unknown',
+        });
+      }
+      return undefined;
+    },
+  });
+
+  fireEvent.click(await screen.findByRole('button', { name: /Equipment materials/ }));
+  const picker = document.querySelector<HTMLInputElement>('input[accept*=".pdf"]')!;
+  fireEvent.change(picker, { target: { files: [new File(['spec'], 'spec.pdf', { type: 'application/pdf' })] } });
+
+  const attachCalls = () => recheck.action.mock.calls.filter(([req]) => req.action === 'logLifecycle.projectMaterialAttach');
+  await waitFor(() => expect(attachCalls()).toHaveLength(1));
+  expect(await screen.findByRole('button', { name: 'Re-check same request' })).toBeVisible();
+
+  await recheck.releaseDecision();
+  recheck.revokePermission('lifecycle:round-manage');
+  await recheck.releaseWorkspace();
+  await waitFor(() => expect(screen.getByRole('button', { name: /Equipment materials/ })).toBeVisible());
+  recheck.restorePermissions();
+  await waitFor(() => expect(screen.queryByText(/You do not have permission to upload files/)).toBeNull());
+
+  expect(screen.queryByRole('button', { name: 'Re-check same request' })).toBeNull();
+  expect(attachCalls()).toHaveLength(1);
+}, 30_000);
+
+it('C2: ignores a late material attach result from an earlier permission generation', async () => {
+  const attachGate = deferred<void>();
+  const recheck = await startWorkspaceRecheck({
+    uploadFile: async file => ({
+      outcome: 'ok',
+      data: { id: '14470000-0000-4000-8000-000000009922', name: file.name, size: file.file.size, mimeType: 'application/pdf' },
+      fieldErrors: [],
+      version: null,
+      replayed: false,
+      correlationId: 'upload-ok',
+    }),
+    onAction: request => {
+      if (request.action === 'logLifecycle.projectMaterialAttach') {
+        return attachGate.promise.then(() => ({
+          outcome: 'unknown' as const,
+          data: null,
+          version: null,
+          fieldErrors: [],
+          replayed: false,
+          correlationId: 'attach-late-unknown',
+        }));
+      }
+      return undefined;
+    },
+  });
+
+  fireEvent.click(await screen.findByRole('button', { name: /Equipment materials/ }));
+  const picker = document.querySelector<HTMLInputElement>('input[accept*=".pdf"]')!;
+  fireEvent.change(picker, { target: { files: [new File(['spec'], 'spec.pdf', { type: 'application/pdf' })] } });
+
+  const attachCalls = () => recheck.action.mock.calls.filter(([req]) => req.action === 'logLifecycle.projectMaterialAttach');
+  await waitFor(() => expect(attachCalls()).toHaveLength(1));
+
+  recheck.revokePermission('lifecycle:round-manage');
+  recheck.restorePermissions();
+
+  await act(async () => { attachGate.resolve(); });
+  await act(async () => { await Promise.resolve(); });
+
+  expect(screen.queryByRole('button', { name: 'Re-check same request' })).toBeNull();
+  expect(screen.queryByText(/Could not confirm the outcome/)).toBeNull();
+}, 30_000);
+
+it.each(['closed-round', 'permission-loss'] as const)(
+  'C3: reports confirmed occurrence and skipped evidence when %s settles before the occurrence reply arrives',
+  async reason => {
+    const occurrenceGate = deferred<void>();
+    const recheck = await startWorkspaceRecheck({
+      refreshedWorkspace: reason === 'closed-round'
+        ? workspace => ({
+          ...workspace,
+          project: { ...workspace.project, openRound: null },
+          rounds: workspace.rounds.map(round => round.id === ROUND ? { ...round, status: 'closed' } : round),
+        })
+        : undefined,
+      onAction: request => {
+        if (request.action === 'logLifecycle.validationIssueLinkOccurrence') {
+          return occurrenceGate.promise.then(() => ({
+            outcome: 'ok' as const,
+            data: { id: '14470000-0000-4000-8000-000000009931', issueId: ISSUE, added: true },
+            version: null,
+            fieldErrors: [],
+            replayed: false,
+            correlationId: 'occ-late-ok',
+          }));
+        }
+        return undefined;
+      },
+    });
+
+    fireEvent.mouseDown(screen.getByRole('tab', { name: 'Results · Issues' }), { button: 0 });
+    fireEvent.click(await screen.findByRole('button', { name: /TIME-001/ }));
+    const ruleDrawer = await screen.findByRole('dialog', { name: 'Rule detail' });
+    const candidates = await within(ruleDrawer).findByRole('list', { name: 'Human-reported item to link' });
+    fireEvent.click(await within(candidates).findByRole('button', { name: /종료 이벤트 순서 확인 필요/ }));
+    fireEvent.click(within(ruleDrawer).getByRole('button', { name: 'Link rule result' }));
+    await waitFor(() => expect(recheck.action).toHaveBeenCalledWith(
+      expect.objectContaining({ action: 'logLifecycle.validationIssueLinkOccurrence' }),
+    ));
+
+    // Settle the recheck BEFORE the occurrence reply arrives.
+    await recheck.releaseDecision();
+    if (reason === 'permission-loss') recheck.revokePermission('lifecycle:issue-link');
+    await recheck.releaseWorkspace();
+    const settledDrawer = await screen.findByRole('dialog', { name: 'Rule detail' });
+    expect(within(settledDrawer).queryByRole('button', { name: 'Link rule result' })).toBeNull();
+
+    // Now deliver the confirmed occurrence reply.
+    await act(async () => { occurrenceGate.resolve(); });
+    await act(async () => { await Promise.resolve(); });
+
+    const evidenceCalls = () => recheck.action.mock.calls.filter(([req]) => req.action === 'logLifecycle.validationIssueLinkEvidence');
+    expect(evidenceCalls()).toHaveLength(0);
+    expect(await within(settledDrawer).findByText(/Rule result linked\..*Evidence locations were not added\./)).toBeVisible();
+    expect(within(settledDrawer).getByRole('button', { name: 'Open item' })).toBeVisible();
+    if (reason === 'closed-round') {
+      expect(within(settledDrawer).getByText(/Skipped adding evidence locations because the Round is closed\./)).toBeVisible();
+      expect(within(settledDrawer).queryByText(/permission/i)).toBeNull();
+    } else {
+      expect(within(settledDrawer).getByText(/Skipped adding evidence locations because you do not have permission to link items\./)).toBeVisible();
+    }
+    fireEvent.click(within(settledDrawer).getByRole('button', { name: 'Open item' }));
+    expect(await screen.findByRole('dialog', { name: /VI-\d+/ })).toBeVisible();
+  },
+  30_000,
+);
+
+it.each(['forbidden', 'absent', 'round-change', 'project-change', 'session-change', 'scope-change'] as const)(
+  'C3: drops late occurrence delivery and clears discarded status on %s',
+  async reason => {
+    const occurrenceGate = deferred<void>();
+    const recheck = await startWorkspaceRecheck({
+      workspaceOutcome: reason === 'forbidden' ? 'forbidden' : reason === 'absent' ? 'absent' : 'ok',
+      onAction: request => {
+        if (request.action === 'logLifecycle.validationIssueLinkOccurrence') {
+          return occurrenceGate.promise.then(() => ({
+            outcome: 'ok' as const,
+            data: { id: '14470000-0000-4000-8000-000000009932', issueId: ISSUE, added: true },
+            version: null,
+            fieldErrors: [],
+            replayed: false,
+            correlationId: 'occ-late-drop',
+          }));
+        }
+        return undefined;
+      },
+    });
+
+    fireEvent.mouseDown(screen.getByRole('tab', { name: 'Results · Issues' }), { button: 0 });
+    fireEvent.click(await screen.findByRole('button', { name: /TIME-001/ }));
+    const ruleDrawer = await screen.findByRole('dialog', { name: 'Rule detail' });
+    const candidates = await within(ruleDrawer).findByRole('list', { name: 'Human-reported item to link' });
+    fireEvent.click(await within(candidates).findByRole('button', { name: /종료 이벤트 순서 확인 필요/ }));
+    fireEvent.click(within(ruleDrawer).getByRole('button', { name: 'Link rule result' }));
+    await waitFor(() => expect(recheck.action).toHaveBeenCalledWith(
+      expect.objectContaining({ action: 'logLifecycle.validationIssueLinkOccurrence' }),
+    ));
+
+    await recheck.releaseDecision();
+    if (reason === 'round-change') {
+      act(() => {
+        window.history.pushState(null, '', `/log/models/${PROJECT}?v=1&round=${OTHER_ROUND}&stage=review&view=verify`);
+        window.dispatchEvent(new PopStateEvent('popstate'));
+      });
+      await recheck.releaseWorkspace();
+    } else if (reason === 'project-change') {
+      act(() => {
+        window.history.pushState(null, '', `/log/models/${OTHER_PROJECT}?v=1`);
+        window.dispatchEvent(new PopStateEvent('popstate'));
+      });
+      await recheck.releaseWorkspace();
+    } else if (reason === 'session-change') {
+      act(() => { setRole('admin'); });
+      await recheck.releaseWorkspace();
+    } else if (reason === 'scope-change') {
+      act(() => {
+        window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}&scopeId=MEM`);
+        window.dispatchEvent(new PopStateEvent('popstate'));
+      });
+      await recheck.releaseWorkspace();
+    } else {
+      await recheck.releaseWorkspace();
+    }
+
+    await act(async () => { occurrenceGate.resolve(); });
+    await act(async () => { await Promise.resolve(); });
+
+    expect(recheck.action.mock.calls.filter(([req]) => req.action === 'logLifecycle.validationIssueLinkEvidence')).toHaveLength(0);
+    expect(screen.queryByText(/Rule result linked\./)).toBeNull();
+  },
+  30_000,
+);
+
+it.each(['round-change', 'project-change', 'session-change', 'scope-change'] as const)(
+  'C3: clears an already-shown confirmed-occurrence status on %s',
+  async reason => {
+    const occurrenceGate = deferred<void>();
+    const recheck = await startWorkspaceRecheck({
+      onAction: request => {
+        if (request.action === 'logLifecycle.validationIssueLinkOccurrence') {
+          return occurrenceGate.promise.then(() => ({
+            outcome: 'ok' as const,
+            data: { id: '14470000-0000-4000-8000-000000009933', issueId: ISSUE, added: true },
+            version: null,
+            fieldErrors: [],
+            replayed: false,
+            correlationId: 'occ-clear-ok',
+          }));
+        }
+        return undefined;
+      },
+    });
+
+    fireEvent.mouseDown(screen.getByRole('tab', { name: 'Results · Issues' }), { button: 0 });
+    fireEvent.click(await screen.findByRole('button', { name: /TIME-001/ }));
+    const ruleDrawer = await screen.findByRole('dialog', { name: 'Rule detail' });
+    const candidates = await within(ruleDrawer).findByRole('list', { name: 'Human-reported item to link' });
+    fireEvent.click(await within(candidates).findByRole('button', { name: /종료 이벤트 순서 확인 필요/ }));
+    fireEvent.click(within(ruleDrawer).getByRole('button', { name: 'Link rule result' }));
+    await waitFor(() => expect(recheck.action).toHaveBeenCalledWith(
+      expect.objectContaining({ action: 'logLifecycle.validationIssueLinkOccurrence' }),
+    ));
+
+    await recheck.releaseDecision();
+    await act(async () => { occurrenceGate.resolve(); });
+    await act(async () => { await Promise.resolve(); });
+    recheck.revokePermission('lifecycle:issue-link');
+    await recheck.releaseWorkspace();
+
+    const restored = await screen.findByRole('dialog', { name: 'Rule detail' });
+    expect(await within(restored).findByText(/Rule result linked\..*Evidence locations were not added\./)).toBeVisible();
+
+    if (reason === 'round-change') {
+      act(() => {
+        window.history.pushState(null, '', `/log/models/${PROJECT}?v=1&round=${OTHER_ROUND}&stage=review&view=verify`);
+        window.dispatchEvent(new PopStateEvent('popstate'));
+      });
+    } else if (reason === 'project-change') {
+      act(() => {
+        window.history.pushState(null, '', `/log/models/${OTHER_PROJECT}?v=1`);
+        window.dispatchEvent(new PopStateEvent('popstate'));
+      });
+    } else if (reason === 'session-change') {
+      act(() => { setRole('admin'); });
+    } else {
+      act(() => {
+        window.history.replaceState(null, '', `${window.location.pathname}${window.location.search}&scopeId=MEM`);
+        window.dispatchEvent(new PopStateEvent('popstate'));
+      });
+    }
+
+    await waitFor(() => expect(screen.queryByText(/Rule result linked\./)).toBeNull());
+  },
+  30_000,
+);
+
+it('C4: displays Korean partial-save and skipped-step notices using GLOSSARY terms (차수, not Round)', async () => {
+  localStorage.setItem('platform:lang', 'ko');
+  const uploadGate = deferred<void>();
+  const occurrenceGate = deferred<void>();
+  const adapter = mockAdapter();
+  const read = adapter.menuQuery.bind(adapter);
+  const runAction = adapter.menuAction.bind(adapter);
+  const decisionGate = deferred<void>();
+  const workspaceGate = deferred<void>();
+  const rechecking = vi.fn();
+  let holdWorkspace = false;
+
+  vi.spyOn(adapter, 'menuQuery').mockImplementation(async (request, signal) => {
+    if (holdWorkspace && request.endpoint === WORKSPACE) {
+      rechecking();
+      await workspaceGate.promise;
+    }
+    const answer = await read(request, signal);
+    if (holdWorkspace && request.endpoint === WORKSPACE && answer.outcome === 'ok' && answer.data) {
+      const workspace = answer.data as RoundWorkspace;
+      return {
+        ...answer,
+        data: {
+          ...workspace,
+          project: { ...workspace.project, openRound: null },
+          rounds: workspace.rounds.map(round => round.id === ROUND ? { ...round, status: 'closed' } : round),
+        },
+      };
+    }
+    return answer;
+  });
+
+  vi.spyOn(adapter, 'menuAction').mockImplementation(async (request, signal) => {
+    if (request.action === 'logLifecycle.itemDecide') {
+      await decisionGate.promise;
+      holdWorkspace = true;
+      return decisionResponse('binding_stale');
+    }
+    if (request.action === 'logLifecycle.validationIssueLinkOccurrence') {
+      await occurrenceGate.promise;
+      return {
+        outcome: 'ok' as const,
+        data: { id: '14470000-0000-4000-8000-000000009941', issueId: ISSUE, added: true },
+        version: null,
+        fieldErrors: [],
+        replayed: false,
+        correlationId: 'occ-ko-ok',
+      };
+    }
+    return runAction(request, signal);
+  });
+
+  vi.spyOn(adapter, 'uploadFile').mockImplementation(async file => {
+    await uploadGate.promise;
+    return {
+      outcome: 'ok',
+      data: { id: '14470000-0000-4000-8000-000000009942', name: file.name, size: file.file.size, mimeType: 'application/pdf' },
+      fieldErrors: [],
+      version: null,
+      replayed: false,
+      correlationId: 'upload-ko-ok',
+    };
+  });
+
+  const baseSession = adapter.session.bind(adapter);
+  let cachedSession: ReturnType<typeof baseSession> | null = null;
+  vi.spyOn(adapter, 'session').mockImplementation(() => cachedSession ?? baseSession());
+
+  const view = mount(REVIEW_URL, adapter);
+  const drawer = await screen.findByRole('dialog', { name: 'VF-002' });
+  fireEvent.click(within(drawer).getByRole('radio', { name: '확인' }));
+  fireEvent.change(within(drawer).getByLabelText(/사유/), { target: { value: '한국어 문구 확인' } });
+  fireEvent.click(within(drawer).getByRole('button', { name: '결정 기록' }));
+  fireEvent.click(within(drawer).getByRole('button', { name: '상세 닫기' }));
+
+  fireEvent.click(await screen.findByRole('button', { name: /설비 자료/ }));
+  const picker = document.querySelector<HTMLInputElement>('input[accept*=".pdf"]')!;
+  fireEvent.change(picker, { target: { files: [new File(['spec'], 'spec.pdf', { type: 'application/pdf' })] } });
+
+  fireEvent.mouseDown(screen.getByRole('tab', { name: '결과·결함' }), { button: 0 });
+  fireEvent.click(await screen.findByRole('button', { name: /TIME-001/ }));
+  const ruleDrawer = await screen.findByRole('dialog', { name: '규칙 상세' });
+  const candidates = await within(ruleDrawer).findByRole('list', { name: '연결할 사람 등록 항목' });
+  fireEvent.click(await within(candidates).findByRole('button', { name: /종료 이벤트 순서 확인 필요/ }));
+  fireEvent.click(within(ruleDrawer).getByRole('button', { name: '규칙 결과 연결' }));
+
+  await act(async () => { decisionGate.resolve(); });
+  await waitFor(() => expect(rechecking).toHaveBeenCalled());
+  await act(async () => { uploadGate.resolve(); occurrenceGate.resolve(); });
+  await act(async () => { await Promise.resolve(); });
+
+  const current = baseSession();
+  cachedSession = {
+    ...current,
+    user: { ...current.user, permissions: current.user.permissions.filter(item => item !== 'lifecycle:round-manage') },
+  };
+  view.rerender(
+    <I18nProvider>
+      <PlatformProvider adapter={adapter} registry={registry} equipmentAxes={EQUIPMENT_AXES}>
+        <DetailPanelSlotProvider><RouteHost /><DetailHost /></DetailPanelSlotProvider>
+      </PlatformProvider>
+    </I18nProvider>,
+  );
+
+  await act(async () => { workspaceGate.resolve(); });
+
+  await waitFor(() => expect(screen.getByText(/파일은 저장되었습니다\./)).toBeVisible());
+  expect(screen.getByText(/권한이 없어 개발 건 자료 연결을 건너뛰었습니다\./)).toBeVisible();
+
+  const restored = await screen.findByRole('dialog', { name: '규칙 상세' });
+  expect(await within(restored).findByText(/규칙 결과를 연결했습니다\..*근거 위치는 추가하지 않았습니다\./)).toBeVisible();
+  expect(within(restored).getByText(/차수가 종료되어 근거 위치 추가를 건너뛰었습니다\./)).toBeVisible();
+  expect(within(restored).queryByText(/Round/)).toBeNull();
+}, 30_000);
+
+it('C5: keeps a held project material attach when switching to another Round in the same readable project', async () => {
+  const uploadGate = deferred<void>();
+  const recheck = await startWorkspaceRecheck({
+    uploadFile: async file => {
+      await uploadGate.promise;
+      return {
+        outcome: 'ok',
+        data: { id: '14470000-0000-4000-8000-000000009951', name: file.name, size: file.file.size, mimeType: 'application/pdf' },
+        fieldErrors: [],
+        version: null,
+        replayed: false,
+        correlationId: 'upload-c5-ok',
+      };
+    },
+  });
+
+  fireEvent.click(await screen.findByRole('button', { name: /Equipment materials/ }));
+  const picker = document.querySelector<HTMLInputElement>('input[accept*=".pdf"]')!;
+  fireEvent.change(picker, { target: { files: [new File(['spec'], 'spec.pdf', { type: 'application/pdf' })] } });
+
+  await recheck.releaseDecision();
+  await act(async () => { uploadGate.resolve(); });
+  await act(async () => { await Promise.resolve(); });
+
+  const attachCalls = () => recheck.action.mock.calls.filter(([req]) => req.action === 'logLifecycle.projectMaterialAttach');
+  expect(attachCalls()).toHaveLength(0);
+
+  // Switch to another Round in the same readable project while the attach is held.
+  act(() => {
+    window.history.pushState(null, '', `/log/models/${PROJECT}?v=1&round=${OTHER_ROUND}&stage=review`);
+    window.dispatchEvent(new PopStateEvent('popstate'));
+  });
+
+  await recheck.releaseWorkspace();
+  await waitFor(() => expect(attachCalls()).toHaveLength(1));
+  expect(attachCalls()[0]?.[0]).toMatchObject({
+    action: 'logLifecycle.projectMaterialAttach',
+    input: { projectId: PROJECT, attachmentIds: ['14470000-0000-4000-8000-000000009951'] },
+  });
+}, 30_000);

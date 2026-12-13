@@ -262,7 +262,8 @@ function RoundWorkbench(props: RoundWorkbenchProps & { show: boolean }) {
   const [discussionVisited, setDiscussionVisited] = useState(false);
   const visitDiscussion = useCallback(() => setDiscussionVisited(true), []);
   const identity = JSON.stringify([props.sessionGeneration ?? props.actorId, r.projectId, r.id]);
-  const discussion = useDiscussionController(api, r, identity, props.roundProof, props.projectQuery, props.canContribute, props.canLink, discussionVisited);
+  const roundClosed = r.status === 'closed' || props.roundProof.data?.status === 'closed' || workspace?.round.status === 'closed';
+  const discussion = useDiscussionController(api, r, identity, props.roundProof, props.projectQuery, props.canContribute, props.canLink, discussionVisited, roundClosed);
   // History forms are owned by the identity-keyed Round workbench so their open state and drafts survive access rechecks.
   const [historyForm, setHistoryForm] = useState<HistoryForm | null>(null);
   const canManageOpenRound = props.canRound === true && r.status === 'open'
