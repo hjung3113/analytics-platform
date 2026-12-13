@@ -7,6 +7,7 @@ export const YIELD_SLACK = 32;
 
 export const trustFoldOrder = ['problem', 'mixed', 'provisional'] as const;
 type TrustFold = typeof trustFoldOrder[number];
+// Release widths are relative to the space left after the fixed non-Trust chrome.
 type MeasuredStage = { stage: 'title' | TrustFold; releaseAt: number };
 type TrustMeasurement = { name: string; parts: readonly TrustFold[] };
 
@@ -38,6 +39,7 @@ export function nextHeaderYield(
   bandOverflow: number,
   lead?: TitleLeadMeasurement,
   trust?: TrustMeasurement,
+  stageWidth = width,
 ): HeaderYieldState {
   const previousBand = prev.leadForced?.bandYielded ?? prev.yielded;
   const previousLead = prev.leadForced?.key === lead?.key ? prev.leadForced : undefined;
@@ -53,6 +55,7 @@ export function nextHeaderYield(
   }
 
   const stages = prev.yielded.stages;
+  const releaseAt = Math.ceil(stageWidth) + bandOverflow + YIELD_SLACK;
   let nextStages = stages;
   let description = bandYielded.description || !!leadForced?.yielded.description;
   if (stages?.length) {
@@ -61,17 +64,17 @@ export function nextHeaderYield(
     description = true;
     const last = stages.at(-1)!;
     if (trustChanged) nextStages = undefined;
-    else if (bandOverflow === 0 && width >= last.releaseAt) {
+    else if (bandOverflow === 0 && stageWidth >= last.releaseAt) {
       nextStages = stages.length > 1 ? stages.slice(0, -1) : undefined;
     } else if (bandOverflow > 0) {
       const stage = trust?.parts[stages.length - 1];
-      if (stage) nextStages = [...stages, { stage, releaseAt: Math.ceil(width) + bandOverflow + YIELD_SLACK }];
+      if (stage) nextStages = [...stages, { stage, releaseAt }];
     }
   } else if (bandOverflow > 0 && prev.yielded.description) {
     // The flex title has already been allowed to shrink. Pin the floor so that
     // freeing Trust width restores the Trust text before the title expands.
     description = true;
-    nextStages = [{ stage: 'title', releaseAt: Math.ceil(width) + bandOverflow + YIELD_SLACK }];
+    nextStages = [{ stage: 'title', releaseAt }];
   } else {
     // When Scope changes, measure the reopened description before folding it again.
     const reopening = prev.leadForced && !previousLead && prev.yielded.description && !description;

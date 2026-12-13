@@ -170,7 +170,9 @@ export const PlatformPageBodyBoundary = createContext<((body: ReactNode) => Reac
 /** Host control drawn first in a main screen's title row, before the breadcrumb: the shell's analytics Scope chip (#2727). A pane has no title row. */
 export const PlatformPageTitleLead = createContext<ReactNode>(null);
 
-function PlatformPageFrame({ title, description, primaryAction, secondaryActions, contextExtension, contextNotes, notice, dataTrustSummary, queryBarExtension, queryResult, crumbs = [], layout = 'flow', density = 'compact', bodyInset = 'default', showReturnRow = true, arrivalTarget, children, conditionTrigger, conditionLayer }: PlatformPageProps & { conditionTrigger?: ReactNode; conditionLayer?: ReactNode }) {
+const emptyCrumbs: NonNullable<PlatformPageProps['crumbs']> = [];
+
+function PlatformPageFrame({ title, description, primaryAction, secondaryActions, contextExtension, contextNotes, notice, dataTrustSummary, queryBarExtension, queryResult, crumbs = emptyCrumbs, layout = 'flow', density = 'compact', bodyInset = 'default', showReturnRow = true, arrivalTarget, children, conditionTrigger, conditionLayer }: PlatformPageProps & { conditionTrigger?: ReactNode; conditionLayer?: ReactNode }) {
   const wrapBody = useContext(PlatformPageBodyBoundary);
   const titleLead = useContext(PlatformPageTitleLead);
   const { global, equipmentAxes, route, objectLinks, favorites, toggleFavorite, scope, retryScope, setGlobal, lastScope, linkTo, registry, slots, url, currentSpace, screenMode, arrivalNotice, canOpen, queryDraft, pageParams, scopeSelector } = useHostPlatform();
@@ -242,11 +244,7 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
       // Before reading overflow: a short title must not hold the unused part of its floor.
       if (heading.current) fitTitleFloor(heading.current);
       const crumbs = breadcrumb.current;
-      if (crumbs?.getClientRects().length) {
-        // When even the separators do not fit, expose neither orphaned chevrons nor clipped links.
-        const labelFits = Array.from(crumbs.querySelectorAll('.truncate')).some(label => label.clientWidth > 0);
-        crumbs.style.visibility = labelFits && crumbs.scrollWidth <= crumbs.clientWidth ? '' : 'hidden';
-      }
+      if (crumbs?.getClientRects().length) fitBreadcrumb(crumbs);
       const prev = yieldRef.current;
       // A truncated title lead can fit its wrapper and the band because `truncate` clips the label inside it.
       const lead = titleLeadElement.current;
@@ -259,7 +257,11 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
         name: trust.getAttribute('aria-label') ?? '',
         parts: trustFoldOrder.filter(part => trust.hasAttribute(`data-header-trust-${part}`)),
       } : undefined;
-      const next = nextHeaderYield(width, prev, band.scrollWidth - band.clientWidth, leadKey && { key: leadKey, overflows: leadOverflows }, trustMeasurement);
+      const overflow = band.scrollWidth - band.clientWidth;
+      const stageWidth = prev.yielded.stages || (prev.yielded.description && overflow > 0)
+        ? width - measureStageChrome(band, trust)
+        : width;
+      const next = nextHeaderYield(width, prev, overflow, leadKey && { key: leadKey, overflows: leadOverflows }, trustMeasurement, stageWidth);
       const descriptionChanged = next.yielded.description !== prev.yielded.description;
       if (!descriptionChanged && next.yielded.stages === prev.yielded.stages) {
         yieldRef.current = { ...next, yielded: prev.yielded };
@@ -301,7 +303,7 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
   useLayoutEffect(() => {
     measuredYield.current = headerYield;
     measureRef.current();
-  }, [headerYield, shareArrival, leadKey, global.scopeId, lang, title, dataTrustSummary, crumbs.length]);
+  }, [headerYield, shareArrival, leadKey, global.scopeId, lang, title, description, primaryAction, dataTrustSummary, crumbs, currentSpace, route?.menu]);
   const arrivalTargetRef = useRef(arrivalTarget);
   useLayoutEffect(() => { arrivalTargetRef.current = arrivalTarget; });
   function focusPageDestination(target: HTMLElement) {
@@ -461,11 +463,11 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
         <div style={{ '--header-left-min': leftGroupMinWidth } as CSSProperties} className="flex min-w-[var(--header-left-min)] flex-1 items-center gap-2">
           {titleLead !== null && <div ref={titleLeadElement} data-title-lead className="flex min-w-15.5 shrink items-center empty:hidden">{titleLead}</div>}
           {(currentSpace || parent || crumbs.length > 0) && <nav ref={breadcrumb} aria-label={t('breadcrumb')} className="flex min-w-0 items-center gap-1 overflow-hidden text-xs text-text-muted">
-            {currentSpace && <><span data-breadcrumb-system className="min-w-0 truncate" title={tx(currentSpace.label)}>{tx(currentSpace.label)}</span><ChevronRight className="size-3 shrink-0" aria-hidden /></>}
-            {sectionShown && <><span data-breadcrumb-section className="min-w-0 truncate" title={sectionName}>{sectionName}</span><ChevronRight className="size-3 shrink-0" aria-hidden /></>}
-            {parent && <><PlatformLink className="min-w-0 truncate hover:text-accent-primary" title={tx(parent.label)} href={linkTo(parent.id)}>{tx(parent.label)}</PlatformLink><ChevronRight className="size-3 shrink-0" aria-hidden /></>}
+            {currentSpace && <><span data-breadcrumb-label data-breadcrumb-system className="min-w-0 truncate" title={tx(currentSpace.label)}>{tx(currentSpace.label)}</span><ChevronRight className="size-3 shrink-0" aria-hidden /></>}
+            {sectionShown && <><span data-breadcrumb-label data-breadcrumb-section className="min-w-0 truncate" title={sectionName}>{sectionName}</span><ChevronRight className="size-3 shrink-0" aria-hidden /></>}
+            {parent && <><PlatformLink data-breadcrumb-label className="min-w-0 truncate hover:text-accent-primary" title={tx(parent.label)} href={linkTo(parent.id)}>{tx(parent.label)}</PlatformLink><ChevronRight className="size-3 shrink-0" aria-hidden /></>}
             {crumbs.map((crumb, index) => <span key={index} className="flex min-w-0 items-center gap-1">
-              {crumb.href ? <PlatformLink className="min-w-0 truncate hover:text-accent-primary" title={typeof crumb.label === 'string' ? crumb.label : undefined} href={crumb.href}>{crumb.label}</PlatformLink> : <span className="truncate">{crumb.label}</span>}
+              {crumb.href ? <PlatformLink data-breadcrumb-label className="min-w-0 truncate hover:text-accent-primary" title={typeof crumb.label === 'string' ? crumb.label : undefined} href={crumb.href}>{crumb.label}</PlatformLink> : <span data-breadcrumb-label className="truncate">{crumb.label}</span>}
               <ChevronRight className="size-3 shrink-0" aria-hidden />
             </span>)}
           </nav>}
@@ -536,6 +538,30 @@ function PlatformPageFrame({ title, description, primaryAction, secondaryActions
 
 /** h1 `min-w-28`, the same 7rem the left group's minimum counts. */
 const TITLE_FLOOR_REM = 7;
+
+function measureStageChrome(band: HTMLElement, trust: HTMLElement | null) {
+  const left = band.firstElementChild!;
+  const right = band.lastElementChild!;
+  // The left minimum includes the resolved title floor, lead reserve and breadcrumb gap.
+  // Subtract Trust from the right group's intrinsic width so its folds cannot move their own thresholds.
+  const leftMinimum = parseFloat(getComputedStyle(left).minWidth) || 0;
+  return leftMinimum + right.getBoundingClientRect().width - (trust?.getBoundingClientRect().width ?? 0);
+}
+
+function fitBreadcrumb(crumbs: HTMLElement) {
+  let readable = false;
+  for (const label of crumbs.querySelectorAll<HTMLElement>('[data-breadcrumb-label]')) {
+    // A clipped label needs room for a glyph and its ellipsis, including full-width glyphs.
+    const width = label.clientWidth;
+    const fits = width > 0 && (width >= label.scrollWidth || width >= 2 * parseFloat(getComputedStyle(label).fontSize));
+    const visibility = fits ? '' : 'hidden';
+    label.style.visibility = visibility;
+    const separator = label.nextElementSibling;
+    if (separator instanceof SVGElement) separator.style.visibility = visibility;
+    readable ||= fits;
+  }
+  crumbs.style.visibility = readable && crumbs.scrollWidth <= crumbs.clientWidth ? '' : 'hidden';
+}
 
 /** Lowers the title floor to the title's own text width when that is shorter (#4036), for the h1 and the group holding it. */
 function fitTitleFloor(heading: HTMLHeadingElement) {

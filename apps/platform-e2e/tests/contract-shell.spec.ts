@@ -186,6 +186,33 @@ test.describe('페이지 머리 신뢰 표시 양보 (#4036)', () => {
     { name: 'badges', confirmed: [], mixed: true },
   ] as const;
 
+  test('이동 경로에 화살표만 들어가면 경로 전체를 숨긴다', async ({ page }, testInfo) => {
+    await page.goto(PRODUCTIVITY);
+    await expectScopeValid(page, 'MEM · 메모리');
+    const header = page.locator('#platform-main header').filter({ has: page.getByRole('heading', { level: 1 }) });
+    const breadcrumb = header.getByRole('navigation', { name: '이동 경로', includeHidden: true });
+    await expect(breadcrumb).toBeVisible();
+    await page.evaluate(async () => { await document.fonts.ready; });
+    await breadcrumb.evaluate(nav => {
+      const children = Array.from(nav.children);
+      const separatorWidth = children.filter(child => child.matches('svg'))
+        .reduce((total, child) => total + child.getBoundingClientRect().width, 0);
+      const gaps = parseFloat(getComputedStyle(nav).columnGap) * (children.length - 1);
+      nav.style.maxInlineSize = `${separatorWidth + gaps + 2}px`;
+    });
+    const size = await breadcrumb.evaluate(nav => ({
+      width: nav.clientWidth,
+      overflow: nav.scrollWidth - nav.clientWidth,
+      widestLabel: Math.max(...Array.from(nav.querySelectorAll('.truncate'), label => label.clientWidth)),
+    }));
+    expect(size.width).toBeGreaterThan(2);
+    expect(size.overflow).toBe(0);
+    expect(size.widestLabel).toBeGreaterThan(0);
+    expect(size.widestLabel).toBeLessThanOrEqual(2);
+    await expect(breadcrumb).toBeHidden();
+    await evidence(page, testInfo, 'page-header-breadcrumb-without-readable-label');
+  });
+
   for (const width of [1280, 1440]) for (const lang of ['ko', 'en'] as const) for (const state of states) {
     test(`${width}px ${lang} ${state.name}: 상세 패널이 열려도 머리가 넘치지 않는다`, async ({ page }, testInfo) => {
       // The in-process mock has no response interception hook for assessments and logic versions.

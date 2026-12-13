@@ -63,6 +63,79 @@ function page(onSecondary: () => void, pageTrust: Trust = trust) {
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 describe('page header yield order (#303)', () => {
+  it('reopens a Trust badge only when a shorter primary action frees enough space at the same header width (#4036)', async () => {
+    const width = 650;
+    const widths = headerWidths();
+    widths.set(width);
+    window.history.replaceState(null, '', '/?v=1&scopeId=MEM');
+    const pageAdapter = adapter();
+    const summary = <DataTrustIndicator trust={{ ...trust, sourceLogicVersions: ['v1', 'v2'] }}
+      assessments={[{ kind: 'coverage', state: 'confirmed', statusSource: 'svc', observedAt: '2026-10-02T09:00:00+09:00' }]} />;
+    const actions = { '긴 주 동작': 300, '주 동작': 200, '동작': 150 };
+    function viewWith(action: keyof typeof actions) {
+      return <I18nProvider><PlatformProvider adapter={pageAdapter} registry={registry}>
+        <PlatformPage title="아주 긴 생산성 개요 제목" description="폭을 먼저 양보하는 설명"
+          dataTrustSummary={summary} primaryAction={<button type="button">{action}</button>}><p>page body</p></PlatformPage>
+      </PlatformProvider></I18nProvider>;
+    }
+    const view = render(viewWith('긴 주 동작'));
+    await screen.findByText('page body');
+    const header = view.container.querySelector('header')!;
+    const rightGroup = header.lastElementChild!;
+    const button = screen.getByRole('button', { name: '데이터 신뢰 · 일부 데이터 빠짐 · 잠정 · 로직 버전 혼재' });
+    const mixedLabel = () => within(button).queryByText('로직 버전 혼재');
+    const trustWidth = () => 50 + (within(button).queryByText('일부 데이터 빠짐') ? 80 : 0) + (mixedLabel() ? 120 : 0);
+    const actionWidth = () => actions[rightGroup.lastElementChild!.textContent as keyof typeof actions];
+    button.getBoundingClientRect = () => new DOMRect(0, 0, trustWidth(), 32);
+    rightGroup.getBoundingClientRect = () => new DOMRect(0, 0, trustWidth() + actionWidth() + 8, 32);
+    const requiredWidths: number[] = [];
+    Object.defineProperties(header, {
+      clientWidth: { get: () => header.getBoundingClientRect().width },
+      scrollWidth: { get: () => {
+        const required = 262 + rightGroup.getBoundingClientRect().width;
+        requiredWidths.push(required);
+        return Math.max(required, header.clientWidth);
+      } },
+    });
+
+    widths.set(width);
+    expect(mixedLabel()).toBeNull();
+
+    requiredWidths.length = 0;
+    view.rerender(viewWith('주 동작'));
+    for (const next of [width, width + 1, width - 1, width]) widths.set(next);
+    // An open badge would need 640px. It never opens while there is less than 32px of slack.
+    expect(mixedLabel()).toBeNull();
+    expect(new Set(requiredWidths)).toEqual(new Set([520]));
+
+    view.rerender(viewWith('동작'));
+    widths.set(width);
+    expect(mixedLabel()).toBeVisible();
+    expect(within(button).queryByText('일부 데이터 빠짐')).toBeNull();
+    expect(within(button).getByText('잠정')).toBeVisible();
+  });
+
+  it('hides the breadcrumb when only its separators fit (#4036)', async () => {
+    const widths = headerWidths();
+    window.history.replaceState(null, '', '/?v=1&scopeId=MEM');
+    const view = render(page(vi.fn()));
+    await screen.findByText('page body');
+    const breadcrumb = view.container.querySelector('header nav')!;
+    breadcrumb.getClientRects = () => [new DOMRect(0, 0, 18, 12)] as unknown as DOMRectList;
+    Object.defineProperties(breadcrumb, { clientWidth: { value: 18 }, scrollWidth: { value: 18 } });
+    const labels = breadcrumb.querySelectorAll<HTMLElement>('.truncate');
+    let labelWidth = 30;
+    for (const label of labels) {
+      label.style.fontSize = '12px';
+      Object.defineProperties(label, { clientWidth: { get: () => labelWidth }, scrollWidth: { value: 48 } });
+    }
+    widths.set(1200);
+    expect(breadcrumb).toBeVisible();
+    labelWidth = 2;
+    widths.set(1200);
+    expect(breadcrumb).not.toBeVisible();
+  });
+
   it.each([false, true])('keeps description focus when collapsed changes from %s without opening its tooltip', async collapsed => {
     const user = userEvent.setup();
     const widths = headerWidths();

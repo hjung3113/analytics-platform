@@ -73,7 +73,7 @@ function warningCountsFor(doc: Document): Map<string, number> {
 
 type DataTrustIndicatorProps = {
   className?: string;
-  /** @deprecated Clear/unconfirmed trust is always icon-only; confirmed problems and badges never yield (#4036). */
+  /** @deprecated Clear/unconfirmed status is always icon-only. In page headers, confirmed problem labels and badges can fold independently of this prop (#4036). */
   compact?: boolean;
   /** @deprecated Provisional and mixed-version badges never disappear silently (#4036). */
   hideProvisional?: boolean;
