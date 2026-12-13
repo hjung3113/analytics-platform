@@ -20,6 +20,7 @@ import { safeFileName } from '../table/download';
 import { chartData, chartColors as colors, cellKey as keyOf, chartDiagnostic as diagnostic } from './analysisChartData';
 import { KindLegend } from './analysisChartKinds';
 import { heatmapMinCanvasHeight, heatmapSymbolSize } from './analysisChartGeometry';
+import { HeatmapGridContext, isHeatmapSizedByEngine } from './heatmapGridContext';
 import { CHART_HEIGHTS, selectionRing } from './chartMarks';
 import { categoryOtherBlocked, categoryOtherWarning, validCategoryTopN, type CategoryTopN } from './categoryTopN';
 import { AnalysisSectionContext, resolveAnalysisChartSize, analysisChartHeight, fillChartHeight, FILL_CARD_CLASS, FILL_PLOT_CLASS, type ChartSize } from '../archetypes/AnalysisSectionContext';
@@ -238,6 +239,12 @@ export function AnalysisChart(p: AnalysisChartProps) {
   // Colours are resolved while building the option: a root `data-theme` change rebuilds it (#2723).
   const themeRevision = useThemeRevision();
   const [plotSize, setPlotSize] = useState({ width: 0, height: 0 });
+  const heatmapXCount = spec.kind === 'heatmap' ? spec.xLabels.length : 0;
+  const heatmapYCount = spec.kind === 'heatmap' ? spec.yLabels.length : 0;
+  const heatmapGrid = useMemo(
+    () => spec.kind === 'heatmap' ? { xCount: heatmapXCount, yCount: heatmapYCount } : null,
+    [spec.kind, heatmapXCount, heatmapYCount],
+  );
   const controlledCell = spec.kind === 'heatmap' ? spec.selectedCell : undefined;
   const controlledCellSupplied = controlledCell !== undefined;
   const canPreferTableSelection = spec.kind === 'heatmap' && controlledCellSupplied && !!spec.cellActivation;
@@ -440,6 +447,7 @@ export function AnalysisChart(p: AnalysisChartProps) {
       setTopNTicks({ width, split: rect ? fittedSplit(rect.width) : null });
       return;
     }
+    if (spec.kind === 'heatmap' && isHeatmapSizedByEngine(instance)) return;
     const rect = spec.kind === 'heatmap' ? gridRect(instance) : undefined;
     if (!rect) return;
     setPlotSize(old => old.width === rect.width && old.height === rect.height ? old : { width: rect.width, height: rect.height });
@@ -663,7 +671,7 @@ export function AnalysisChart(p: AnalysisChartProps) {
             lastSelected.drill();
           }
         } : undefined} className={cn('relative', size === 'fill' && (chrome === 'standard' ? 'min-h-0 grow basis-0 overflow-hidden' : FILL_PLOT_CLASS), rowFloor && 'overflow-y-auto', fittedDonut && 'min-h-28')}>
-        <ChartPlot key={spec.kind} markContinuity={spec.kind === 'histogram' && spec.markContinuity} onReady={instance => { chart.current = instance; setInstanceReady(generation => generation + 1); }} onResize={() => measureGrid(chart.current)} option={option} height={canvasHeight} ariaLabel={typeof p.title === 'string' ? p.title : p.chartId}
+        <HeatmapGridContext.Provider value={heatmapGrid}><ChartPlot key={spec.kind} markContinuity={spec.kind === 'histogram' && spec.markContinuity} onReady={instance => { chart.current = instance; setInstanceReady(generation => generation + 1); }} onResize={() => measureGrid(chart.current)} option={option} height={canvasHeight} ariaLabel={typeof p.title === 'string' ? p.title : p.chartId}
           brushCursor={brushable ? { brushType, brushMode: 'single', silent: true } : undefined}
           onEvents={{
           mousedown: ctrlPress.down,
@@ -690,7 +698,7 @@ export function AnalysisChart(p: AnalysisChartProps) {
             if (spec.kind === 'heatmap') setSelectionFromTable(false);
             setSelected(old => old !== null && old.length === next.length && old.every(key => nextSet.has(key)) ? old : next);
           },
-        }} />
+        }} /></HeatmapGridContext.Provider>
         {spec.kind === 'donut' && <div className="pointer-events-none absolute left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 text-center text-xs text-text-secondary">
           <p>{selectedRows[0]?.label ?? spec.centerLabel ?? m('chartTotal')}</p>
           <p className="t-card-title">{valueText(selectedRows[0]?.value ?? total)}</p>

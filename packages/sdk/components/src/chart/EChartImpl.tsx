@@ -12,6 +12,8 @@ import { isOptionObject, sameDrawing } from './chartDrawing';
 import { baseTextStyle, type BrushCursor, type EChartInternalProps } from './EChart';
 import { ChartUnavailable, reportChartUnavailable } from './ChartUnavailable';
 import { CHART_HEIGHTS, CHART_THEME_AXIS_KEYS, chartAxisTextStyle, chartEChartsTheme, chartMarkFontSize } from './chartMarks';
+import { heatmapSymbolSize } from './analysisChartGeometry';
+import { HeatmapGridContext, heatmapGridByDom } from './heatmapGridContext';
 import { useChartFontGeneration } from './chartTextMeasure';
 import { gatePaint, refreshReducedPaint } from './chartMotion';
 
@@ -48,6 +50,29 @@ echarts.registerProcessor(echarts.PRIORITY.PROCESSOR.FILTER - 1, {
     pending.restored = true;
   },
 });
+
+// Size AnalysisChart heatmap cells from the laid-out grid inside the same setOption/resize pass.
+// Guarded with `in` so Vitest partial module mocks without `registerVisual` do not throw on property access.
+if ('registerVisual' in echarts && typeof echarts.registerVisual === 'function' && echarts.PRIORITY?.VISUAL?.CHART_ITEM !== undefined) {
+  echarts.registerVisual(echarts.PRIORITY.VISUAL.CHART_ITEM + 1, (ecModel, api) => {
+    const dom = api.getDom();
+    const heatmap = dom ? heatmapGridByDom.get(dom) : undefined;
+    if (!heatmap) return;
+    const grid = ecModel.getComponent('grid') as {
+      coordinateSystem?: { getRect: () => { width: number; height: number } };
+    } | undefined;
+    const rect = grid?.coordinateSystem?.getRect();
+    if (!rect || rect.width <= 0 || rect.height <= 0) return;
+    const size = heatmapSymbolSize(rect.width, rect.height, heatmap.xCount, heatmap.yCount);
+    const series = ecModel.getSeriesByIndex(0);
+    if (!series || series.subType !== 'scatter') return;
+    const data = series.getData();
+    data.setVisual('symbolSize', size);
+    data.each(index => data.setItemVisual(index, 'symbolSize', size));
+    (series.option as { symbolSize?: [number, number] }).symbolSize = size;
+    heatmap.measured = true;
+  });
+}
 
 type AxisKey = 'xAxis' | 'yAxis';
 const AXIS_KEYS: readonly AxisKey[] = ['xAxis', 'yAxis'];
@@ -363,21 +388,34 @@ function keepsSeries(previous: unknown, next: unknown) {
   }) && !needsFreshComponent(previous, next);
 }
 
+function planOptionApplication(
+  previous: AppliedOption | null,
+  next: EChartsCoreOption,
+  { wasZoomed, defaultHost, markContinuity }: {
+    wasZoomed: boolean;
+    defaultHost: () => HTMLElement | null;
+    markContinuity?: boolean;
+  },
+) {
+  const { fresh, ...mode } = setOptionMode(previous?.resolved ?? null, next, { wasZoomed });
+  const movedTooltip = previous && tooltipDestinationChanged(previous.resolved, next, defaultHost);
+  const keepMarks = !!(markContinuity && previous && 'replaceMerge' in mode && !fresh && !movedTooltip
+    && zoomShape(next.dataZoom) === EMPTY_ZOOM_SHAPE && keepsSeries(previous.resolved.series, next.series));
+  return { fresh, mode, movedTooltip, keepMarks };
+}
+
 export function applyOption(
   instance: ECharts, previous: AppliedOption | null, next: EChartsCoreOption,
-  { zoomed, defaultHost, markContinuity, retained, resize, capture }: {
+  { zoomed, defaultHost, markContinuity, retained, resize, capture, eager }: {
     zoomed: { current: boolean }; defaultHost: () => HTMLElement | null; markContinuity?: boolean;
-    retained?: { current: boolean }; resize?: () => void; capture?: boolean;
+    retained?: { current: boolean }; resize?: () => void; capture?: boolean; eager?: boolean;
   },
 ): boolean {
   const wasZoomed = zoomed.current;
   const sameZoom = previous !== null && wasZoomed
     && sameDrawing(zoomDeclaration(previous.resolved), zoomDeclaration(next), { compareFunctions: true });
   const live = sameZoom ? readLiveZooms(instance) : [];
-  const { fresh, ...mode } = setOptionMode(previous?.resolved ?? null, next, { wasZoomed });
-  const movedTooltip = previous && tooltipDestinationChanged(previous.resolved, next, defaultHost);
-  const keepMarks = !!(markContinuity && previous && 'replaceMerge' in mode && !fresh && !movedTooltip
-    && zoomShape(next.dataZoom) === EMPTY_ZOOM_SHAPE && keepsSeries(previous.resolved.series, next.series));
+  const { fresh, mode, movedTooltip, keepMarks } = planOptionApplication(previous, next, { wasZoomed, defaultHost, markContinuity });
   if (retained) retained.current = keepMarks;
   // Matching ids still merge under replaceMerge. Empty series and any components that need a fresh model first.
   if ('replaceMerge' in mode && !keepMarks) {
@@ -395,7 +433,7 @@ export function applyOption(
     if (dom) pendingZoom.set(dom, pending);
     try {
       // Let the same zrender frame apply the option and paint the reused marks.
-      const lazyUpdate = !!resize || (keepMarks && !capture);
+      const lazyUpdate = !!resize || (keepMarks && !capture && !eager);
       instance.setOption(next, lazyUpdate ? { ...mode, lazyUpdate } : mode);
       // ECharts consumes its pending option in resize. Keep the zoom handoff registered until that update runs.
       resize?.();
@@ -416,7 +454,7 @@ export function applyOption(
 }
 
 /** ECharts-dependent implementation, loaded lazily from EChart (#48) so charts stay out of the main bundle. */
-export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onEvents, onInit, onReady, onResize, brushCursor, ariaLabel, className, markContinuity }: EChartInternalProps) {
+export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onEvents, onInit, onReady, onResize, onMeasureWidth, brushCursor, ariaLabel, className, markContinuity }: EChartInternalProps) {
   const el = useRef<HTMLDivElement>(null);
   const tooltipHost = useRef<HTMLDivElement>(null);
   const chart = useRef<{ instance: ECharts; paint: ReturnType<typeof gatePaint> } | null>(null);
@@ -427,7 +465,17 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
   const appliedBrushCursor = useRef<BrushCursor>(undefined);
   const themeRevision = useThemeRevision();
   const visible = useContext(WorkspacePanelVisibleContext);
+  const heatmapGrid = useContext(HeatmapGridContext);
   const pendingSize = useRef<{ width: number; height: number } | null>(null);
+  const pendingResizeNotify = useRef(false);
+  const pendingOption = useRef(false);
+  const optionFrameRef = useRef<number | null>(null);
+  const cancelOptionFrame = useCallback(() => {
+    if (optionFrameRef.current !== null) {
+      cancelAnimationFrame(optionFrameRef.current);
+      optionFrameRef.current = null;
+    }
+  }, []);
   const motionRefresh = useRef(false);
   // The root text family names the font generation (`chartFontFamily`, read at each option application). Subscribing counts a web
   // font that arrived before this chart's first draw, so that draw measures text in the arrived font (#3658). A drawn chart takes
@@ -454,11 +502,20 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
   // The engine cannot start where there is no canvas 2d context (jsdom): detected by the attempt, not by sniffing the environment (#1862).
   const [unavailable, setUnavailable] = useState(false);
 
-  const draw = useCallback(({ capture = false } = {}) => {
+  const draw = useCallback(({ capture = false, flush = false } = {}) => {
     const backend = chart.current;
     const element = el.current;
     if (!backend || !element || (!visible && !capture)) return;
     const { instance, paint } = backend;
+
+    if (heatmapGrid) {
+      const current = heatmapGridByDom.get(element);
+      if (!current || current.xCount !== heatmapGrid.xCount || current.yCount !== heatmapGrid.yCount) {
+        heatmapGridByDom.set(element, { ...heatmapGrid, measured: false });
+      }
+    } else {
+      heatmapGridByDom.delete(element);
+    }
 
     const size = pendingSize.current;
     pendingSize.current = null;
@@ -481,21 +538,52 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
       });
       changed = previous?.envKey !== envKey || !sameDrawing(previous.resolved, next, { compareFunctions: true });
       if (changed) {
-        if (!markContinuity || previous?.envKey !== envKey) refreshThemeAxisText(instance, axisText);
-        if (!applyOption(instance, previous, next, { zoomed, defaultHost: getTooltipHost, markContinuity, retained, resize, capture })) {
-          chart.current = null;
-          releaseFailed.current?.();
-          setUnavailable(true);
-          return;
+        const plan = planOptionApplication(previous, next, {
+          wasZoomed: zoomed.current,
+          defaultHost: getTooltipHost,
+          markContinuity,
+        });
+        if (plan.keepMarks && !resize && !capture && !flush) {
+          // Hold compatible continuity updates until a visible animation frame so hiding the tab skips engine work entirely.
+          pendingOption.current = true;
+          if (optionFrameRef.current === null) {
+            optionFrameRef.current = requestAnimationFrame(() => {
+              optionFrameRef.current = null;
+              if (latest.current.visible && pendingOption.current) {
+                latest.current.draw({ flush: true });
+              }
+            });
+          }
+          changed = false;
+        } else {
+          cancelOptionFrame();
+          pendingOption.current = false;
+          if (!markContinuity || previous?.envKey !== envKey) refreshThemeAxisText(instance, axisText);
+          if (!applyOption(instance, previous, next, { zoomed, defaultHost: getTooltipHost, markContinuity, retained, resize, capture, eager: flush })) {
+            chart.current = null;
+            releaseFailed.current?.();
+            setUnavailable(true);
+            return;
+          }
+          if (!previous) instance.on('datazoom', () => { zoomed.current = true; });
+          applied.current = { resolved: next, envKey, input: option, themeRevision };
         }
-        if (!previous) instance.on('datazoom', () => { zoomed.current = true; });
+      } else {
+        cancelOptionFrame();
+        pendingOption.current = false;
+        applied.current = { resolved: previous ? previous.resolved : next, envKey, input: option, themeRevision };
       }
-      applied.current = { resolved: changed || !previous ? next : previous.resolved, envKey, input: option, themeRevision };
+    } else {
+      cancelOptionFrame();
+      pendingOption.current = false;
     }
     if (!changed) {
       if (resize) resize();
       else if (capture && hasPendingOption(instance)) instance.resize({ width: instance.getWidth(), height: instance.getHeight() });
     }
+
+    // Bind events after the first draw succeeds and before the initial Brush cursor so synchronous cursor events are delivered (#3798).
+    if (!ready.current) syncEvents(instance);
 
     const armed = appliedBrushCursor.current;
     const rearm = changed && !retained.current && brushCursor?.brushType !== false;
@@ -514,22 +602,31 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
     }
     paint.resume();
     if (capture || resizing) instance.getZr?.().flush();
-    if (!ready.current) {
+    const wasReady = ready.current;
+    if (!wasReady) {
       ready.current = true;
-      syncEvents(instance);
+      // Initial mount reports its size through onReady, not onResize.
+      pendingResizeNotify.current = false;
       onReady?.(instance);
+    } else if (!capture && pendingResizeNotify.current && !pendingSize.current) {
+      pendingResizeNotify.current = false;
+      latest.current.onResize?.(instance.getWidth());
     }
-  }, [option, themeRevision, getTooltipHost, markContinuity, brushCursor, visible, onReady, syncEvents]);
+  }, [option, themeRevision, getTooltipHost, markContinuity, brushCursor, visible, heatmapGrid, onReady, syncEvents, cancelOptionFrame]);
 
-  const latest = useRef({ onInit, onResize, visible, draw });
+  const latest = useRef({ onInit, onResize, onMeasureWidth, visible, draw });
   // ResizeObserver and image capture can run before this commit's passive effects.
-  useLayoutEffect(() => { latest.current = { onInit, onResize, visible, draw }; }, [onInit, onResize, visible, draw]);
+  useLayoutEffect(() => {
+    latest.current = { onInit, onResize, onMeasureWidth, visible, draw };
+    if (!visible) cancelOptionFrame();
+  }, [onInit, onResize, onMeasureWidth, visible, draw, cancelOptionFrame]);
 
   useEffect(() => {
-    if (!el.current) return;
+    const node = el.current;
+    if (!node) return;
     let instance: ECharts;
     try {
-      instance = echarts.init(el.current, chartEChartsTheme(el.current), { renderer: 'canvas' });
+      instance = echarts.init(node, chartEChartsTheme(node), { renderer: 'canvas' });
     } catch (cause) {
       reportChartUnavailable(cause);
       setUnavailable(true);
@@ -554,16 +651,22 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
       const size = { width: Math.round(rect.width), height: Math.round(rect.height) };
       const resized = size.width !== instance.getWidth() || size.height !== instance.getHeight();
       pendingSize.current = resized ? size : null;
-      current.onResize?.(size.width);
-      if (current.visible && resized && resizeFrame === null) {
-        // Give consumers a commit to produce the option for this width. With a stable option, the frame applies size alone.
+      current.onMeasureWidth?.(size.width);
+      if (!resized) {
+        pendingResizeNotify.current = false;
+        if (current.visible) current.onResize?.(instance.getWidth());
+        return;
+      }
+      pendingResizeNotify.current = true;
+      if (current.visible && resizeFrame === null) {
+        // Give internal consumers a commit to produce the option for this width. With a stable option, the frame applies size alone.
         resizeFrame = requestAnimationFrame(() => {
           resizeFrame = null;
           if (pendingSize.current) latest.current.draw();
         });
       }
     }) : null;
-    observer?.observe(el.current);
+    observer?.observe(node);
     let failed = false;
     releaseFailed.current = () => {
       failed = true;
@@ -579,7 +682,7 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
     });
     const getDataURL = instance.getDataURL;
     if (getDataURL) instance.getDataURL = function (opts) {
-      if (catchingUp || (latest.current.visible && !pendingSize.current && !hasPendingOption(instance))) {
+      if (catchingUp || (latest.current.visible && !pendingSize.current && !pendingOption.current && !hasPendingOption(instance))) {
         return getDataURL.call(this, opts);
       }
       catchingUp = true;
@@ -596,15 +699,18 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
       installedEvents.current?.release();
       installedEvents.current = null;
       if (resizeFrame !== null) cancelAnimationFrame(resizeFrame);
+      cancelOptionFrame();
+      heatmapGridByDom.delete(node);
       releaseFailed.current = null;
       if (!failed) {
         observer?.disconnect();
         if (!instance.isDisposed?.()) instance.dispose();
       }
       chart.current = null; applied.current = null; zoomed.current = false; ready.current = false;
-      pendingSize.current = null; appliedBrushCursor.current = undefined; motionRefresh.current = false;
+      pendingSize.current = null; pendingResizeNotify.current = false; pendingOption.current = false;
+      appliedBrushCursor.current = undefined; motionRefresh.current = false;
     };
-  }, []);
+  }, [cancelOptionFrame]);
 
   const eventNames = onEvents ? Object.keys(onEvents).join(',') : '';
   useEffect(() => {
@@ -612,7 +718,12 @@ export default function EChartImpl({ option, height = CHART_HEIGHTS.regular, onE
     if (instance && ready.current) syncEvents(instance);
   }, [eventNames, syncEvents]);
 
-  useEffect(() => { draw(); }, [draw]);
+  const wasVisible = useRef(visible);
+  useEffect(() => {
+    const shown = visible && !wasVisible.current;
+    wasVisible.current = visible;
+    draw({ flush: shown });
+  }, [draw, visible]);
 
   if (unavailable) return <ChartUnavailable height={height} className={className} />;
   // The stage keeps the sibling host outside the named image and the size of the plot, so ECharts' confined coordinates and

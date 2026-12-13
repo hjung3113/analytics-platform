@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { I18nProvider } from '@ap/kernel';
 import { applyMotionPreference } from '@ap/ui';
 import EChartImpl from '../EChartImpl';
+import { EChart } from '../EChart';
 import { echartImageBlob } from '../chartImageCopy';
 import { AnalysisChartFrame } from '../AnalysisChartFrame';
 import { WorkspacePanelVisibleContext } from '../../workspace/panelContext';
@@ -160,7 +161,7 @@ describe('Item 1: one redraw per resize and no-op brush cursor skip', () => {
       const option = barOption([1, 2, 3, 4], {
         xAxis: { type: 'category', data: CATEGORIES, axisLabel: { width: Math.floor(width / 2) } },
       });
-      return <EChartImpl option={option} ariaLabel="resizing-chart" onResize={setWidth} brushCursor={{ brushType: false }} />;
+      return <EChartImpl option={option} ariaLabel="resizing-chart" onMeasureWidth={setWidth} brushCursor={{ brushType: false }} />;
     }
 
     render(<ResizingChart />);
@@ -221,8 +222,9 @@ describe('Item 1: one redraw per resize and no-op brush cursor skip', () => {
     resetCounts(chart);
 
     fireResize(537);
-    expect(onResize).toHaveBeenCalledWith(537);
+    expect(onResize).not.toHaveBeenCalled();
     await flushFrames();
+    expect(onResize).toHaveBeenCalledWith(537);
 
     const c = state.counts.get(chart)!;
     expect(c.resize).toBe(1);
@@ -259,6 +261,41 @@ describe('Item 1: one redraw per resize and no-op brush cursor skip', () => {
 
     rerender(<EChartImpl option={optC} ariaLabel="brush-chart" brushCursor={{ brushType: false }} />);
     expect(state.counts.get(chart)!.takeBrushCursor).toEqual([{ brushType: false, brushMode: undefined, silent: undefined }]);
+  });
+
+  it('calls public EChart onResize only after the engine has taken the new width and grid (C1)', async () => {
+    const readGridWidth = (instance: ECharts) => (instance as unknown as {
+      getModel: () => { getComponent: (name: string) => { coordinateSystem?: { getRect: () => { width: number; height: number } } } | undefined };
+    }).getModel().getComponent('grid')?.coordinateSystem?.getRect().width ?? 0;
+    const observed: { arg: number; engineWidth: number; gridWidth: number }[] = [];
+    let chart: ECharts | null = null;
+    const option = barOption([1, 2, 3, 4]);
+    render(
+      <I18nProvider>
+        <EChart
+          option={option}
+          ariaLabel="public-resize"
+          onReady={c => { chart = c; }}
+          onResize={width => {
+            if (!chart) return;
+            observed.push({ arg: width, engineWidth: chart.getWidth(), gridWidth: readGridWidth(chart) });
+          }}
+        />
+      </I18nProvider>,
+    );
+    await act(() => vi.dynamicImportSettled());
+    await waitFor(() => expect(chart).not.toBeNull());
+    const initialGridWidth = readGridWidth(chart!);
+    expect(initialGridWidth).toBeGreaterThan(0);
+
+    fireResize(537);
+    await flushFrames();
+
+    expect(observed).toHaveLength(1);
+    expect(observed[0]!.arg).toBe(537);
+    expect(observed[0]!.engineWidth).toBe(537);
+    expect(observed[0]!.gridWidth).toBeGreaterThan(initialGridWidth);
+    expect(observed[0]!.gridWidth).toBe(readGridWidth(chart!));
   });
 });
 
@@ -453,12 +490,126 @@ describe('Item 3: hidden tab deferral, catch-up, image export, first-mount hidde
     const next = option(456);
     resetCounts(chart);
     rerender(tree(true, next));
-    expect(state.counts.get(chart)!.lazySetOption).toBe(1);
+    expect(state.counts.get(chart)!.lazySetOption).toBe(0);
+    expect(state.counts.get(chart)!.eagerSetOption).toBe(0);
     rerender(tree(false, next));
 
     const url = chart.getDataURL({ type: 'svg' });
     const svg = decodeURIComponent(url.slice(url.indexOf(',') + 1));
     expect(svg).toMatch(/>456<\/text>/);
+  });
+
+  it('does not process a queued compatible markContinuity update on the scheduled frame after hiding, then draws latest on show (C2)', async () => {
+    const option = (value: number): EChartsCoreOption => barOption([value, 2, 3, 4], {
+      dataZoom: [],
+      series: [{ id: 's', type: 'bar', data: [value, 2, 3, 4], label: { show: true } }],
+    });
+    const tree = (visible: boolean, declaration: EChartsCoreOption) => (
+      <WorkspacePanelVisibleContext.Provider value={visible}>
+        <EChartImpl option={declaration} ariaLabel="queued-hide-show" markContinuity />
+      </WorkspacePanelVisibleContext.Provider>
+    );
+    const { rerender } = render(tree(true, option(123)));
+    const chart = state.charts[0]!;
+    expect(svgText(chart)).toContain('123');
+    let updatedEvents = 0;
+    chart.on('updated', () => { updatedEvents += 1; });
+    resetCounts(chart);
+
+    const next = option(456);
+    rerender(tree(true, next));
+    rerender(tree(false, next));
+    // Run the real scheduled animation frames while hidden: the engine must not process the update.
+    await flushFrames();
+
+    const c = state.counts.get(chart)!;
+    expect(updatedEvents).toBe(0);
+    expect(c.eagerSetOption).toBe(0);
+    expect(c.lazySetOption).toBe(0);
+    expect(c.paints).toBe(0);
+    expect(svgText(chart)).toContain('123');
+    expect(svgText(chart)).not.toContain('456');
+
+    // Showing the tab draws the latest option immediately.
+    rerender(tree(true, next));
+    await flushFrames();
+    expect(svgText(chart)).toContain('456');
+    expect(svgText(chart)).not.toContain('123');
+  });
+
+  it('captures the latest drawing after a queued markContinuity update was held across hidden frames (C2)', async () => {
+    const option = (value: number): EChartsCoreOption => barOption([value, 2, 3, 4], {
+      dataZoom: [],
+      series: [{ id: 's', type: 'bar', data: [value, 2, 3, 4], label: { show: true } }],
+    });
+    const tree = (visible: boolean, declaration: EChartsCoreOption) => (
+      <WorkspacePanelVisibleContext.Provider value={visible}>
+        <EChartImpl option={declaration} ariaLabel="queued-hide-capture" markContinuity />
+      </WorkspacePanelVisibleContext.Provider>
+    );
+    const { rerender } = render(tree(true, option(123)));
+    const chart = state.charts[0]!;
+    let updatedEvents = 0;
+    chart.on('updated', () => { updatedEvents += 1; });
+    resetCounts(chart);
+
+    const next = option(456);
+    rerender(tree(true, next));
+    rerender(tree(false, next));
+    await flushFrames();
+
+    expect(updatedEvents).toBe(0);
+    expect(state.counts.get(chart)!.paints).toBe(0);
+
+    const url = chart.getDataURL({ type: 'svg' });
+    const svg = decodeURIComponent(url.slice(url.indexOf(',') + 1));
+    expect(svg).toMatch(/>456<\/text>/);
+    expect(svg).not.toMatch(/>123<\/text>/);
+  });
+
+  it('keeps retained marks and an in-progress Brush across a visible deferred markContinuity update (C2 / #3644 #3669)', async () => {
+    const option = (values: number[]): EChartsCoreOption => barOption(values, {
+      dataZoom: [],
+      series: [{ id: 's', type: 'bar', data: values.map((value, i) => ({ id: CATEGORIES[i], value })), label: { show: true } }],
+    });
+    const { rerender } = render(
+      <EChartImpl option={option([10, 20, 30, 40])} ariaLabel="continuity-brush" markContinuity brushCursor={{ brushType: 'lineX', brushMode: 'single' }} />,
+    );
+    const chart = state.charts[0]!;
+    const brushModel = () => (chart as unknown as {
+      getModel: () => { getComponent: (name: string) => { areas?: unknown[] } | undefined };
+    }).getModel().getComponent('brush');
+    const beforeBrush = brushModel();
+    expect(beforeBrush).toBeDefined();
+    act(() => {
+      chart.dispatchAction({ type: 'brush', areas: [{ brushType: 'lineX', coordRange: [0, 2], xAxisIndex: 0 }] });
+    });
+    expect(brushModel()?.areas).toHaveLength(1);
+    const barElements = () => {
+      const data = (chart as unknown as {
+        getModel: () => { getSeriesByIndex: (index: number) => { getData: () => { count: () => number; getItemGraphicEl: (index: number) => unknown } } };
+      }).getModel().getSeriesByIndex(0).getData();
+      return Array.from({ length: data.count() }, (_, i) => data.getItemGraphicEl(i));
+    };
+    const beforeBars = barElements();
+    expect(beforeBars).toHaveLength(4);
+    expect(beforeBars.every(Boolean)).toBe(true);
+    resetCounts(chart);
+
+    rerender(
+      <EChartImpl option={option([40, 30, 20, 10])} ariaLabel="continuity-brush" markContinuity brushCursor={{ brushType: 'lineX', brushMode: 'single' }} />,
+    );
+    await flushFrames();
+
+    const c = state.counts.get(chart)!;
+    // One replaceMerge apply with no `series: []` emptying call and no brush cursor re-arm.
+    expect(c.eagerSetOption).toBe(1);
+    expect(c.lazySetOption).toBe(0);
+    expect(c.takeBrushCursor).toEqual([]);
+    expect(brushModel()).toBe(beforeBrush);
+    expect(brushModel()?.areas).toHaveLength(1);
+    expect(barElements()).toEqual(beforeBars);
+    expect(svgText(chart)).toContain('40');
   });
 
   it('skips applying the same drawing under a new object, but still applies when only a function changes', () => {

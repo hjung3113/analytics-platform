@@ -44,6 +44,9 @@ describe('Item 4: PanelWorkspace keeps panel render functions stable across dock
     await waitFor(() => expect(screen.getByText('Body A')).toBeInTheDocument());
     await flush();
     const afterMount = { ...counts };
+    expect(afterMount.a).toBeGreaterThan(0);
+    expect(afterMount.b).toBeGreaterThan(0);
+    expect(afterMount.c).toBeGreaterThan(0);
 
     // 1. Switch tab from B to C: Panel A's render function must NOT re-run.
     const tabC = screen.getByRole('tab', { name: '패널 C' });

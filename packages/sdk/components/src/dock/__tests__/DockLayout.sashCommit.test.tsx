@@ -94,7 +94,7 @@ describe('Item 2: sash resize commit skips fromJSON and preserves saved layout',
     fireEvent.keyDown(screen.getByRole('separator'), { key: 'ArrowRight' });
     await flush();
 
-    expect(saved).toHaveLength(1);
+    expect(saved).toEqual([row([45, 55], group(['a']), group(['b']))]);
     expect(fromJSON).toHaveBeenCalledTimes(1);
     expect(api.getPanel('a')!.group.width).toBeGreaterThan(beforeA);
   });

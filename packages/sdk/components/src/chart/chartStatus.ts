@@ -82,21 +82,34 @@ export function heatmapStatusOutlines(cells: readonly { value: (number | null)[]
   const [width = 0, height = 0] = symbolSize;
   // A 0px side (unmeasured plot or a very dense grid) draws no cell, so its ring is kept in the option but not drawn.
   const drawn = width > 0 && height > 0;
-  const { border, backing: backingWidth } = statusRing(drawn ? Math.min(width, height) : Infinity);
+  const unmeasured = width === 0 && height === 0;
+  const { backing: backingWidth } = statusRing(drawn ? Math.min(width, height) : Infinity);
   const data = cells.map(c => ({ ...c, effective: statusFill(c.fill, c.opacity ?? 0.8) }));
-  const ring = (baseId: string, z: number, items: readonly { value: (number | null)[]; stroke: string }[], lineWidth: number, inset: number) => ({
+  const ring = (baseId: string, z: number, items: readonly { value: (number | null)[]; stroke: string }[], role: 'backing' | 'outline') => ({
     id: helperSeriesId(baseId, takenSeriesIds), type: 'custom', z, silent: true, animation: false, clip: true, tooltip: { show: false }, emphasis: { disabled: true },
     data: items.map((c, index) => [c.value[0], c.value[1], index]),
-    renderItem: (_params: unknown, api: { value: (dimension: number) => unknown; coord: (point: unknown[]) => number[] }) => {
+    renderItem: (_params: unknown, api: { value: (dimension: number) => unknown; coord: (point: unknown[]) => number[]; size?: (size: number[]) => number[] }) => {
       const [cx = 0, cy = 0] = api.coord([api.value(0), api.value(1)]);
-      const shape = { x: cx - width / 2 + inset, y: cy - height / 2 + inset, width: Math.max(0, width - 2 * inset), height: Math.max(0, height - 2 * inset) };
-      return { type: 'rect', ignore: !drawn, shape, style: { fill: 'none', stroke: items[Number(api.value(2))]!.stroke, lineWidth }, blur: { style: { opacity: 1 } } };
+      const live = unmeasured ? api.size?.([1, 1]) : undefined;
+      const cellWidth = live ? Math.max(0, (live[0] ?? 0) - 2) : width;
+      const cellHeight = live ? Math.max(0, (live[1] ?? 0) - 2) : height;
+      const cellDrawn = cellWidth > 0 && cellHeight > 0;
+      const rings = statusRing(cellDrawn ? Math.min(cellWidth, cellHeight) : Infinity);
+      const lineWidth = role === 'backing' ? rings.backing : rings.border;
+      const inset = role === 'backing' ? rings.border + lineWidth / 2 : lineWidth / 2;
+      const shape = {
+        x: cx - cellWidth / 2 + inset,
+        y: cy - cellHeight / 2 + inset,
+        width: Math.max(0, cellWidth - 2 * inset),
+        height: Math.max(0, cellHeight - 2 * inset),
+      };
+      return { type: 'rect', ignore: !cellDrawn || lineWidth <= 0, shape, style: { fill: 'none', stroke: items[Number(api.value(2))]!.stroke, lineWidth }, blur: { style: { opacity: 1 } } };
     },
   });
   const backings = backingWidth ? data.flatMap(c => { const stroke = statusBacking(c.status, c.effective); return stroke ? [{ value: c.value, stroke }] : []; }) : [];
   return [
-    ...(backings.length ? [ring('__statusBacking', 3, backings, backingWidth, border + backingWidth / 2)] : []),
-    ring('__statusOutline', 4, data.map(c => ({ value: c.value, stroke: statusBorderColor(c.status, c.effective) })), border, border / 2),
+    ...(backings.length ? [ring('__statusBacking', 3, backings, 'backing')] : []),
+    ring('__statusOutline', 4, data.map(c => ({ value: c.value, stroke: statusBorderColor(c.status, c.effective) })), 'outline'),
   ];
 }
 export const statusKey = (status: ChartStatus) => JSON.stringify([status.tone, status.label]);
