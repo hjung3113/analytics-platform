@@ -5,6 +5,7 @@ import { stateLiteral } from '../../db/schema/check-values.js';
 import { vocNoFollowUpDecisions, vocs } from '../../db/schema/voc.js';
 import type { Tx } from '../../db/tx.js';
 import { managedSystemIsLiveSql } from '../managed-systems/read-projections.js';
+import { noFollowUpActions } from './domain/no-follow-up.js';
 import { vocFollowUpRootsSql } from './read-projections.js';
 
 /** VOC-owned state projection; reveals no linked target identities. */
@@ -35,7 +36,6 @@ export async function readVocFollowUpState(
         ),
       )
   )[0];
-  const state = result.rows[0];
   return {
     decision: current
       ? {
@@ -45,9 +45,7 @@ export async function readVocFollowUpState(
           decided_at: current.decidedAt.toISOString(),
         }
       : null,
-    can_record: canTriage && state?.eligible === true && !state.linked && !current,
-    // Withdrawal remains allowed after severity/link changes, but never on archived parents.
-    can_withdraw: canTriage && !!current && state?.writable === true,
+    ...noFollowUpActions(result.rows[0], { canTriage, hasDecision: current !== undefined }),
   };
 }
 

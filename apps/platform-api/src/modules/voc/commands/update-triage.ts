@@ -1,11 +1,9 @@
 // VOC triage update command and its idempotent entry point.
-import type { VocSeverity, VocTriageState } from '@ap/feature-shared/enums';
 import { randomUUID } from 'node:crypto';
 
-import { and, eq, sql } from 'drizzle-orm';
+import { sql } from 'drizzle-orm';
 
 import type { PatchVocRequest, VocSummaryEnvelope } from '@ap/feature-shared';
-import { vocs } from '../../../db/schema/voc.js';
 import type { Tx } from '../../../db/tx.js';
 import { HttpError } from '../../../lib/errors.js';
 import { assertActiveAnalyticsAreaForManagedSystem } from '../../analytics-areas/index.js';
@@ -14,7 +12,9 @@ import type { RoleLevel } from '../../auth/session-service.js';
 import { runIdempotentCommand } from '../../core/idempotency/idempotent-command.js';
 import { lockManagedSystem } from '../../managed-systems/index.js';
 import { assertVocTriage } from '../authorization.js';
-import { selectVocForUpdate } from '../repo.js';
+import { hasConflictingOwners, requestedOwners } from '../domain/owner.js';
+import { judgeReviewRequest, reviewPostponeOutcome } from '../domain/triage-review.js';
+import { selectVocForUpdate, updateVocTriage, type VocTriagePatch } from '../repo.js';
 import { validateOwner } from '../responsibility.js';
 import type { VocEnvelope, VocServiceDeps } from '../service.js';
 import { nextReporterStates } from '../transitions.js';
@@ -92,7 +92,7 @@ export function createVocUpdateTriageCommands(deps: VocServiceDeps) {
 
     // 6. Mutex: both owner fields non-null simultaneously (belt-and-suspenders;
     //    patchVocRequestSchema refine already catches this in the route layer).
-    if (input.owner_user_id != null && input.owner_team_id != null) {
+    if (hasConflictingOwners(input.owner_user_id, input.owner_team_id)) {
       throw new HttpError(
         'validation.failed',
         'owner_user_id and owner_team_id are mutually exclusive',
@@ -101,7 +101,8 @@ export function createVocUpdateTriageCommands(deps: VocServiceDeps) {
         },
       );
     }
-    if (input.postpone_review !== undefined && input.triage_state !== undefined) {
+    const reviewJudgement = judgeReviewRequest(row.triageState, input);
+    if (reviewJudgement === 'combined_postpone_and_triage') {
       throw new HttpError(
         'validation.failed',
         'postpone_review and triage_state cannot be set together',
@@ -111,25 +112,25 @@ export function createVocUpdateTriageCommands(deps: VocServiceDeps) {
       );
     }
 
+    if (reviewJudgement === 'restore_requires_untriaged') {
+      throw new HttpError(
+        'validation.failed',
+        'restore_review_postponed_at requires triage_state untriaged',
+        {
+          fields: [{ path: ['restore_review_postponed_at'], code: 'invalid' }],
+        },
+      );
+    }
+    if (reviewJudgement === 'restore_requires_previous_triage') {
+      throw new HttpError(
+        'validation.failed',
+        'restore_review_postponed_at requires a previously triaged VOC',
+        {
+          fields: [{ path: ['restore_review_postponed_at'], code: 'invalid_state' }],
+        },
+      );
+    }
     if (input.restore_review_postponed_at !== undefined) {
-      if (input.triage_state !== 'untriaged') {
-        throw new HttpError(
-          'validation.failed',
-          'restore_review_postponed_at requires triage_state untriaged',
-          {
-            fields: [{ path: ['restore_review_postponed_at'], code: 'invalid' }],
-          },
-        );
-      }
-      if (row.triageState === 'untriaged') {
-        throw new HttpError(
-          'validation.failed',
-          'restore_review_postponed_at requires a previously triaged VOC',
-          {
-            fields: [{ path: ['restore_review_postponed_at'], code: 'invalid_state' }],
-          },
-        );
-      }
       const future = await tx.execute<{ is_future: boolean }>(sql`
         SELECT ${input.restore_review_postponed_at}::timestamptz > NOW() AS is_future
       `);
@@ -146,22 +147,14 @@ export function createVocUpdateTriageCommands(deps: VocServiceDeps) {
 
     // Preserve validation precedence: invalid postpone state precedes the
     // resolved-owner mutex, just as it did in the separate postpone path.
-    if (input.postpone_review === true && row.triageState !== 'untriaged') {
+    if (reviewJudgement === 'cannot_postpone') {
       throw new HttpError('validation.failed', 'postpone_review only applies to untriaged VOCs', {
         fields: [{ path: ['postpone_review'], code: 'invalid_state' }],
       });
     }
 
     // 7. Compute one field diff for every request.
-    type VocPatch = {
-      severity?: VocSeverity | null;
-      ownerUserId?: string | null;
-      ownerTeamId?: string | null;
-      analyticsAreaId?: string | null;
-      triageState?: VocTriageState;
-      triageStateReviewPostponedAt?: ReturnType<typeof sql> | null;
-    };
-    const patch: VocPatch = {};
+    const patch: VocTriagePatch = {};
     let severityChanged = false;
     let ownerChanged = false;
     let aaChanged = false;
@@ -173,15 +166,12 @@ export function createVocUpdateTriageCommands(deps: VocServiceDeps) {
     }
 
     // Owner fields treated as a unit.
-    const newOwnerUser =
-      input.owner_user_id !== undefined ? (input.owner_user_id ?? null) : row.ownerUserId;
-    const newOwnerTeam =
-      input.owner_team_id !== undefined ? (input.owner_team_id ?? null) : row.ownerTeamId;
+    const { ownerUserId: newOwnerUser, ownerTeamId: newOwnerTeam } = requestedOwners(row, input);
     // C2: resolved-value mutex — catches the case where the row already has
     // one owner and the client sends only the other without clearing the first.
     // The input-level mutex (step 6) only fires when both fields appear in the
     // payload; this guard fires on the resolved (input ?? row) pair.
-    if (newOwnerUser != null && newOwnerTeam != null) {
+    if (hasConflictingOwners(newOwnerUser, newOwnerTeam)) {
       throw new HttpError(
         'validation.failed',
         'cannot have both owner_user_id and owner_team_id set; explicitly clear the other owner in the same PATCH',
@@ -212,27 +202,12 @@ export function createVocUpdateTriageCommands(deps: VocServiceDeps) {
       triageStateChanged = true;
     }
 
-    // Explicit clear only applies to a postponed, untriaged review (#921).
-    const clearingPostpone =
-      input.postpone_review === false &&
-      row.triageState === 'untriaged' &&
-      row.triageStateReviewPostponedAt !== null;
-    type PostponeOutcome =
-      | 'restore'
-      | 'set'
-      | 'explicit_clear'
-      | 'clear_on_transition'
-      | 'unchanged';
-    const postponeOutcome: PostponeOutcome =
-      input.restore_review_postponed_at !== undefined
-        ? 'restore'
-        : input.postpone_review === true
-          ? 'set'
-          : clearingPostpone
-            ? 'explicit_clear'
-            : triageStateChanged && input.triage_state !== 'untriaged'
-              ? 'clear_on_transition'
-              : 'unchanged';
+    const postponeOutcome = reviewPostponeOutcome(
+      row.triageState,
+      row.triageStateReviewPostponedAt,
+      input,
+    );
+    const clearingPostpone = postponeOutcome === 'explicit_clear';
 
     // Complete the shared UPDATE patch. Transition clears have no postpone
     // audit; explicit clears do. Every set is a fresh deferral event (F14).
@@ -261,12 +236,7 @@ export function createVocUpdateTriageCommands(deps: VocServiceDeps) {
     }
 
     // 9. UPDATE the voc row.
-    const updatedRows = await tx
-      .update(vocs)
-      .set({ ...patch, updatedAt: sql`NOW()` })
-      .where(and(eq(vocs.id, vocId), eq(vocs.workspaceId, workspaceId)))
-      .returning();
-    const updated = updatedRows[0];
+    const updated = await updateVocTriage(tx, workspaceId, vocId, patch);
     if (!updated) throw new HttpError('internal.unexpected', 'voc UPDATE returned no row');
 
     const newSev = updated.severity;

@@ -32,6 +32,11 @@ import type { PgBoss } from 'pg-boss';
 
 import { type JobLog, JOB_WORK_OPTIONS, errorFields, withJobLogging } from '../../../lib/job-log.js';
 import type { StorageBackend } from '../../../lib/storage/index.js';
+import {
+  claimUnlinkedAttachment,
+  deleteClaimedUnlinkedAttachment,
+  markAttachmentBytesErased,
+} from '../../attachments/repo.js';
 
 /** Queue name. Format: `<module>.<action>` per FO ADR-0009. */
 export const ATTACHMENTS_PURGE_QUEUE = 'core.attachments_purge';
@@ -116,10 +121,7 @@ export async function purgeUnlinkedAttachments(
         // Preserve an existing claim: failed storage deletes are retried.
         // Only unlinked rows are archived here, so active linked projections
         // retain their existing archive semantics.
-        await client.query(
-          'UPDATE voc.voc_attachments SET archived_at = coalesce(archived_at, now()) WHERE id = $1',
-          [row.id],
-        );
+        await claimUnlinkedAttachment(client, row.id);
       }
       await client.query('COMMIT');
     } catch (err) {
@@ -145,11 +147,7 @@ export async function purgeUnlinkedAttachments(
       continue;
     }
 
-    const del = await pool.query(
-      `DELETE FROM voc.voc_attachments WHERE id = $1
-        AND archived_at IS NOT NULL AND voc_id IS NULL AND comment_id IS NULL AND parent_id IS NULL`,
-      [row.id],
-    );
+    const del = await deleteClaimedUnlinkedAttachment(pool, row.id);
     if ((del.rowCount ?? 0) > 0) {
       count += 1;
       bytes_reclaimed += Number.isFinite(size) ? size : 0;
@@ -196,10 +194,7 @@ async function eraseRequestedObjects(
       });
       continue;
     }
-    const marked = await pool.query(
-      'UPDATE voc.voc_attachments SET bytes_erased_at = now() WHERE id = $1 AND bytes_erased_at IS NULL',
-      [row.id],
-    );
+    const marked = await markAttachmentBytesErased(pool, row.id);
     erased += marked.rowCount ?? 0;
   }
   return { erased, failures };
