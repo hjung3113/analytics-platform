@@ -72,3 +72,35 @@ test('development workspace records the recipient and refreshes the sent result'
   await expect(page.getByRole('heading', { name: '2차 결과 보내기' })).toBeVisible();
   await expect(receipt.getByText(/ · 합성 E2E 검증팀$/)).toBeVisible();
 });
+
+test('development work opens a review item from the old board address and returns to the lists', async ({ page }, testInfo) => {
+  await signInAs(page, 'admin');
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/log/start-board');
+  await expect(page.getByRole('heading', { name: '개발 작업', exact: true })).toBeVisible();
+  await expect(page.getByRole('link', { name: '기존 모델로 시작', exact: true })).toBeVisible();
+  await expect(page.getByRole('link', { name: '새 모델 등록', exact: true })).toBeVisible();
+
+  const projects = page.getByRole('table', { name: '진행 중인 개발 건' });
+  const review = page.getByRole('table', { name: '검수 대기', exact: true });
+  await expect(projects.getByRole('row').nth(1)).toBeVisible();
+  const item = review.getByRole('link', { name: /VF-002 · 결함 후보 · 검사/ });
+  await expect(item).toBeVisible();
+  const requestId = '14470000-0000-4000-8000-000000000301';
+  const attemptId = '14470000-0000-4000-8000-000000000401';
+  const href = new URL((await item.getAttribute('href'))!, page.url());
+  expect(Object.fromEntries(href.searchParams)).toMatchObject({ request: requestId, attempt: attemptId, vfItem: 'VF-002' });
+  await evidence(page, testInfo, 'development-work-lists');
+
+  await item.click();
+  await expect(page).toHaveURL(url =>
+    url.pathname.endsWith('/log-model-round/14470000-0000-4000-8000-000000000101/14470000-0000-4000-8000-000000000201')
+    && url.searchParams.get('request') === requestId
+    && url.searchParams.get('attempt') === attemptId
+    && url.searchParams.get('vfItem') === 'VF-002');
+  const selected = page.getByRole('dialog', { name: 'VF-002', exact: true });
+  await expect(selected.getByRole('region', { name: '로그 검증 근거' }).getByText('artifact:vf-review.VF-002')).toBeVisible();
+  await expect(selected.getByRole('region', { name: '속성' }).getByText('Round 3 · 시도 #1', { exact: true })).toBeVisible();
+  await page.goBack();
+  await expect(item).toBeVisible();
+});

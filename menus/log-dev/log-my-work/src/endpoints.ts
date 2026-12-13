@@ -33,6 +33,7 @@ export type VfMyQueueRow = {
   itemId: string;
   itemKind: string;
   reviewKind: VfReviewKind;
+  checkIds: string[];
   reviewState: VfReviewState;
   waitingSince: string;
   waitingReason: VfWaitingReason;

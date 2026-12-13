@@ -1654,7 +1654,7 @@ describe('F-1 lifecycle page head', () => {
     mount('', 1, route);
     await waitFor(() => expect(document.querySelectorAll('[data-platform-page]')).toHaveLength(1));
     const detailTitle = route === 'round' ? 'ETCH-300 · Round 3' : 'ETCH-300 · 개발 건';
-    await waitFor(() => expect(document.querySelector('h1')?.textContent).toContain(route === 'requests' ? '검증 실행 요청' : detailTitle));
+    await waitFor(() => expect(document.querySelector('h1')?.textContent).toContain(route === 'requests' ? '검증 요청' : detailTitle));
   });
   it('moves project editing into the management drawer and returns focus to its visible opener', async () => {
     mount('', 1, 'project');

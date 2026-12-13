@@ -1,11 +1,27 @@
 import type { EndpointSpec } from '@ap/contracts';
 import type { Text } from '@ap/kernel';
 
-type ReviewPage = { rows: { modelId: string; roundSeq: number; waitingReason: string }[]; total: number };
+export type StartBoardReviewRow = {
+  requestId: string;
+  projectId: string;
+  roundId: string;
+  attemptId: string;
+  itemId: string;
+  modelCode: string;
+  softwareLabel: string | null;
+  roundSeq: number;
+  reviewKind: string;
+  waitingReason: string;
+  waitingSince: string;
+  checkIds: string[];
+};
+
+type ReviewPage = { rows: StartBoardReviewRow[]; total?: number };
 
 export type StartBoardReviewSource = {
   endpoint: EndpointSpec<{ order?: string; limit?: number; cursor?: string }, ReviewPage>;
   alsoInvalidatedBy: readonly string[];
+  reviewKindText: (kind: string) => Text | undefined;
   waitingText: (reason: string) => Text | undefined;
 };
 

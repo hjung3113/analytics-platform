@@ -4,7 +4,7 @@ import type { VfMyQueueOrder, VfReviewKind, VfWaitingReason } from './endpoints'
 
 export const messages = {
   /** The screen name; the menu label reads this too, so the two cannot drift (#3690). */
-  title: { ko: '내 로그 검증 대기', en: 'My log validation queue' },
+  title: { ko: '검수 대기', en: 'Review queue' },
   scope: { ko: '내가 결정할 수 있는 로그 검증 항목', en: 'Log validation items you can decide on' },
   deniedTitle: { ko: '로그 검증 항목 결정 권한이 없습니다.', en: 'You do not have permission to decide log validation items.' },
   /** The permission refresh and the menu reopen are the two ways back: a read that was refused stays refused until one of them (no retry button, #3728). */

@@ -273,8 +273,8 @@ describe('DefectsPage', () => {
     mount(() => ok(makeResponse({ rows: [makeDefect({ itemId: 'VF-001' })], total: 1 })));
 
     await waitFor(() => expect(document.body.textContent).toContain('VF-001'));
-    expect(document.querySelector('h1')?.textContent).toBe('Log validation defects');
-    expect(document.querySelector('[role="group"][aria-label]')?.getAttribute('aria-label')).toBe('Log validation defects');
+    expect(document.querySelector('h1')?.textContent).toBe('Defects');
+    expect(document.querySelector('[role="group"][aria-label]')?.getAttribute('aria-label')).toBe('Defects');
   });
 
   it.each([
@@ -310,7 +310,7 @@ describe('DefectsPage', () => {
       makeResponse({ rows: [], total: 0, modelCounts: [], reconfirm: { rows: [], total: 0, nextCursor: null, closedTotal: 0 } }),
       'No confirmed defects.',
       () => {
-        expect(document.querySelector('h1')?.textContent).toBe('Log validation defects');
+        expect(document.querySelector('h1')?.textContent).toBe('Defects');
       },
     ],
   ] as const)('leaves no Hangul UI copy in English mode (%s) (#3722)', async (_case, response, marker, assertAccessible) => {
@@ -363,7 +363,7 @@ describe('DefectsPage', () => {
     mount(() => ok(makeResponse({ rows: [row1, row2, row3], total: 3 })));
 
     await waitFor(() => expect(document.body.textContent).toContain('VF-001'));
-    expect(document.body.textContent).toContain('로그 검증 결함 큐');
+    expect(document.body.textContent).toContain('결함 목록');
     expect(document.body.textContent).toContain('ETCH-300');
     expect(document.body.textContent).toContain('Round 3');
     expect(document.body.textContent).toContain('3.2.1');

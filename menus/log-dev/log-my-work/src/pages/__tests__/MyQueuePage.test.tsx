@@ -10,10 +10,12 @@ import {
   contextCapabilities,
   defineAction,
   groupId,
+  menuPermission,
   NO_FEATURES,
   spaceId,
   type ActionResponse,
   type ApiResponse,
+  type MenuPermission,
   type MenuQuery,
   type Permission,
 } from '@ap/contracts';
@@ -60,6 +62,7 @@ function makeRow(overrides: Partial<VfMyQueueRow> = {}): VfMyQueueRow {
     roundSeq: 3,
     itemId: 'VF-002',
     itemKind: 'single',
+    checkIds: ['sample-check'],
     reviewKind: 'defect_candidate',
     reviewState: 'decidable',
     waitingSince: '2026-12-01T00:05:00Z',
@@ -145,15 +148,17 @@ afterEach(() => {
 
 function createHarness(
   handler: (q: MenuQuery<Record<string, unknown>>) => Promise<ApiResponse<never>> | ApiResponse<never>,
-  options: { includeRoundMenu?: boolean; roundPermission?: Permission; permissions?: Permission[]; accessRequest?: AccessRequestSlot } = {},
+  options: { includeRoundMenu?: boolean; roundPermission?: Permission; permissions?: Permission[]; accessRequest?: AccessRequestSlot; queuePermission?: MenuPermission } = {},
 ) {
-  const { includeRoundMenu = true, roundPermission = 'platform:view', permissions = ['platform:view'], accessRequest } = options;
+  const { includeRoundMenu = true, roundPermission = 'platform:view', permissions = ['platform:view'], accessRequest, queuePermission } = options;
   const menus: MenuEntry[] = [
-    ...manifests,
+    ...manifests.map(menu => menu.id === 'log-my-queue' && menu.module === undefined && queuePermission !== undefined
+      ? { ...menu, permission: queuePermission, additionalPermissions: [menu.permission] }
+      : menu),
     ...(includeRoundMenu ? [modelsMenu, roundMenu(roundPermission)] : []),
   ];
   const registry = createRegistry({
-    permissions: [],
+    permissions: queuePermission === undefined ? [] : [queuePermission],
     spaces: [{ id: spaceId('log-dev'), label: { ko: '표준 로그 개발', en: 'Log dev' }, description: { ko: '표준 로그 개발', en: 'Log dev' }, homeMenuId: 'log-my-queue' }],
     groups: [
       { id: groupId('logMyWork'), label: { ko: '내 작업', en: 'My work' }, icon: Inbox, space: spaceId('log-dev') },
@@ -238,8 +243,8 @@ describe('MyQueuePage', () => {
     createHarness(() => ok(makeResponse({ rows: [makeRow({ itemId: 'VF-002' })], total: 1 })));
 
     await waitFor(() => expect(document.body.textContent).toContain('VF-002'));
-    expect(document.querySelector('h1')?.textContent).toBe('My log validation queue');
-    expect(document.querySelector('[role="group"][aria-label]')?.getAttribute('aria-label')).toBe('My log validation queue');
+    expect(document.querySelector('h1')?.textContent).toBe('Review queue');
+    expect(document.querySelector('[role="group"][aria-label]')?.getAttribute('aria-label')).toBe('Review queue');
   });
 
   it.each([
@@ -251,7 +256,7 @@ describe('MyQueuePage', () => {
         expect(document.querySelector('a[aria-label="Open log validation item VF-002"]')).not.toBeNull();
         expect(document.querySelector('a[aria-label="Open log validation item VF-004"]')).not.toBeNull();
         expect(document.querySelector('[role="combobox"][aria-label="Sort"]')).not.toBeNull();
-        expect(document.querySelector('[role="group"][aria-label="My log validation queue"]')).not.toBeNull();
+        expect(document.querySelector('[role="group"][aria-label="Review queue"]')).not.toBeNull();
       },
     ],
     [
@@ -259,7 +264,7 @@ describe('MyQueuePage', () => {
       ok(makeResponse({ rows: [], total: 0 })),
       'No log validation items to decide.',
       () => {
-        expect(document.querySelector('h1')?.textContent).toBe('My log validation queue');
+        expect(document.querySelector('h1')?.textContent).toBe('Review queue');
       },
     ],
     [
@@ -267,7 +272,7 @@ describe('MyQueuePage', () => {
       forbidden,
       'Decide log validation items',
       () => {
-        expect(document.querySelector('h1')?.textContent).toBe('My log validation queue');
+        expect(document.querySelector('h1')?.textContent).toBe('Review queue');
         expect(document.body.textContent).toContain('You do not have permission to decide log validation items.');
       },
     ],
@@ -313,7 +318,7 @@ describe('MyQueuePage', () => {
 
     await waitFor(() => expect(document.body.textContent).toContain('VF-002'));
     const text = document.body.textContent ?? '';
-    expect(text).toContain('내 로그 검증 대기');
+    expect(text).toContain('검수 대기');
     expect(text).toContain('ETCH-300');
     expect(text).toContain('Round 3');
     expect(text).toContain('3건');
@@ -508,6 +513,25 @@ describe('MyQueuePage', () => {
       expect(request?.getAttribute('href')).toBe(FORM);
       expect(document.querySelector('[role="status"]')?.textContent).toContain('‘로그 검증 항목 결정’ 권한을 요청하세요.');
       expect(document.querySelector('[role="status"]')?.textContent).not.toContain('관리자에게');
+    });
+
+    it('targets the assembled menu permission when an open queue is denied on refresh', async () => {
+      const decision = menuPermission('lifecycle:item-decide');
+      let revoked = false;
+      const host = createHarness(() => revoked ? forbidden : ok(makeResponse()), {
+        permissions: ['platform:view', decision],
+        queuePermission: decision,
+        accessRequest: slotWith({ pending: false, statusHref: null, requestHref: FORM }),
+      });
+      await waitFor(() => expect(document.body.textContent).toContain('VF-002'));
+
+      revoked = true;
+      await act(async () => { await host.triggerRefresh(); });
+      await waitFor(() => expect(document.body.textContent).toContain('로그 검증 항목 결정 권한이 없습니다.'));
+      expect(document.body.textContent).not.toContain('VF-002');
+      expect(targets.at(-1)).toEqual({ kind: 'permission', permission: decision });
+      const request = [...document.querySelectorAll<HTMLAnchorElement>('a')].find(link => link.textContent === '권한 요청');
+      expect(request?.getAttribute('href')).toBe(FORM);
     });
 
     // C4 (#3764): an administrator who may self-approve can still grant directly when no request form exists for this menu.

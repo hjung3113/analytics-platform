@@ -18,6 +18,6 @@ it('keeps the planned partner-reviews menu out of the navigation but routable by
 
 it('names the defect queue with one bilingual title the menu label and the screen share, and keeps the former name searchable (#3690, UX3-1)', () => {
   const menu = manifests.find(m => m.id === 'log-defects')!;
-  expect(menu.label).toEqual({ ko: '로그 검증 결함 큐', en: 'Log validation defects' });
-  expect(menu.keywords).toEqual({ ko: ['결함 큐'], en: ['Defect queue'] });
+  expect(menu.label).toEqual({ ko: '결함 목록', en: 'Defects' });
+  expect(menu.keywords).toEqual({ ko: ['결함 큐', '로그 검증 결함 큐'], en: ['Defect queue', 'Log validation defects'] });
 });
