@@ -44,6 +44,44 @@ function ColumnRows({ columns }: { columns?: boolean }) {
   );
 }
 
+function StackedRows({ columns }: { columns?: boolean }) {
+  return (
+    <FieldList columns={columns}>
+      <FieldRow label="대상">
+        <span className="flex flex-col gap-0.5">
+          <span data-testid="stack-name">김지민</span>
+          <span data-testid="stack-id" className="t-mono">22222222</span>
+        </span>
+      </FieldRow>
+      <FieldRow label="권한">
+        <span className="flex flex-col gap-0.5">
+          <span data-testid="stack-capability">제출된 요청과 상세 승인 이력을 조회할 수 있는 권한</span>
+          <span className="flex flex-wrap items-center gap-2">
+            <span className="t-mono">voc.read</span>
+            <StatusBadge tone="success">사용 중</StatusBadge>
+          </span>
+        </span>
+      </FieldRow>
+      <FieldRow label="승인 대상">
+        <div data-testid="stack-approval">요청 조회 · 전체</div>
+        <div>요청 분류 · 전체 시스템</div>
+      </FieldRow>
+      <FieldRow label="최근 검토">
+        <ul className="grid gap-1">
+          <li className="flex items-center gap-2"><span>요청 조회</span><StatusBadge tone="success">승인</StatusBadge></li>
+          <li className="flex items-center gap-2"><span>요청 분류 검토</span><StatusBadge tone="success">승인</StatusBadge></li>
+        </ul>
+      </FieldRow>
+      <FieldRow label="근거 VOC">
+        <div className="flex flex-col items-end gap-1.5">
+          <span data-testid="stack-evidence">VOC-4085</span>
+          <span>접근할 수 없는 항목</span>
+        </div>
+      </FieldRow>
+    </FieldList>
+  );
+}
+
 const root = document.getElementById('fixture');
 if (!root) throw new Error('Field rows fixture requires a mount point.');
 
@@ -59,6 +97,12 @@ createRoot(root).render(
     </section>
     <section aria-label="기본 배치" className="w-[58rem] rounded-md border border-border-subtle bg-surface-card p-3">
       <ColumnRows />
+    </section>
+    <section aria-label="기본 값 묶음" className="w-[19rem]">
+      <StackedRows />
+    </section>
+    <section aria-label="열 값 묶음" className="w-[58rem]">
+      <StackedRows columns />
     </section>
   </main>,
 );

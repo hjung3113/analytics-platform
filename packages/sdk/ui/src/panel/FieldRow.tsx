@@ -86,7 +86,12 @@ export function FieldRow({
       <Label className="text-text-muted shrink-0">{label}</Label>
       <Value className={cn(
         'text-text-primary',
-        layout === 'default' ? 'min-w-0 break-keep wrap-anywhere text-left' : 'text-right',
+        layout === 'default' ? [
+          'min-w-0 break-keep wrap-anywhere text-left',
+          // Short stack items hug the row end. Items that wrap fill the available width and keep their left alignment.
+          '[&>:is(div,span).flex-col>*,&>:is(ul,ol)>li,&>div:has(+div),&>div+div]:[margin-inline-start:var(--field-stack-margin,auto)]',
+          '[&>:is(ul,ol)>li,&>div:has(+div),&>div+div]:w-fit',
+        ] : 'text-right',
         mono && 't-mono',
         inList && 'm-0',
       )}>{children}</Value>

@@ -26,6 +26,8 @@ const LAYOUT_CLASSES = {
     '@min-[28rem]/fields:[&>:not([data-field-column=pair])]:col-span-full',
     '@min-[28rem]/fields:[&>[data-field-column]]:grid',
     '@min-[28rem]/fields:[&>[data-field-column]]:px-0',
+    '@min-[28rem]/fields:[&>[data-field-column]]:[--field-stack-margin:0px]',
+    '@min-[28rem]/fields:[&>[data-field-column]>dd>div.flex-col.items-end]:items-stretch',
     '@min-[28rem]/fields:[&>[data-field-column]>dt]:min-w-0',
     '@min-[28rem]/fields:[&>[data-field-column]>dt]:break-keep',
     '@min-[28rem]/fields:[&>[data-field-column]>dt]:wrap-anywhere',

@@ -135,3 +135,45 @@ test('a wide FieldList without the opt-in keeps one list of end-aligned rows (#4
   expect(Math.max(...gaps.map(gap => gap.width)), 'full-width rows').toBeLessThanOrEqual(PX_TOLERANCE);
   expect(Math.max(...gaps.map(gap => gap.right)), 'end-aligned values').toBeLessThanOrEqual(PX_TOLERANCE);
 });
+
+test('FieldRow aligns stacked short lines at the row end or column start (#4085)', async ({ page }) => {
+  const single = page.getByRole('region', { name: '기본 값 묶음' });
+  const columns = page.getByRole('region', { name: '열 값 묶음' });
+  for (const [region, edge] of [[single, 'right'], [columns, 'left']] as const) {
+    for (const line of [
+      region.getByTestId('stack-name'),
+      region.getByTestId('stack-id'),
+      region.getByText('voc.read'),
+      region.getByTestId('stack-approval'),
+      region.getByRole('listitem').first().getByText('요청 조회'),
+      region.getByTestId('stack-evidence'),
+    ]) {
+      const offset = await line.evaluate((el, edge) => {
+        const value = el.closest('dd')!;
+        const valueBox = value.getBoundingClientRect();
+        const row = value.parentElement!;
+        const start = edge === 'right'
+          ? row.getBoundingClientRect().right - parseFloat(getComputedStyle(row).paddingRight)
+          : valueBox.left;
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        // The last item on the key line is the status badge.
+        const badge = el.nextElementSibling?.matches('.t-badge') ? el.nextElementSibling : null;
+        const lineEdge = edge === 'right' && badge
+          ? badge.getBoundingClientRect().right
+          : range.getBoundingClientRect()[edge];
+        return Math.abs(lineEdge - start);
+      }, edge);
+      expect(offset, `${await line.textContent()} at the ${edge} edge`).toBeLessThanOrEqual(PX_TOLERANCE);
+    }
+  }
+
+  const foldedLineOffsets = await single.getByTestId('stack-capability').evaluate(el => {
+    const range = document.createRange();
+    range.selectNodeContents(el);
+    const valueLeft = el.closest('dd')!.getBoundingClientRect().left;
+    return Array.from(range.getClientRects(), line => Math.abs(line.left - valueLeft));
+  });
+  expect(foldedLineOffsets.length).toBeGreaterThan(1);
+  expect(Math.max(...foldedLineOffsets), 'wrapped stack item starts at the left').toBeLessThanOrEqual(PX_TOLERANCE);
+});
