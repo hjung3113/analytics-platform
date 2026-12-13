@@ -1,6 +1,6 @@
 import { formatListTime, useMessages, PlatformLink, useI18n, usePlatform, type Lang } from '@ap/kernel';
 import { ADMIN_MESSAGES } from '../messages';
-import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject, createContext, useContext } from 'react';
 import { isAnswered, isUuid, shortId, type AuditEvent, type ColumnFilter } from '@ap/contracts';
 import { Minus, ArrowRight, PanelRight } from 'lucide-react';
 import { DetailDrawer, useClearFiltersAction, useTableFilterDeclaration, type TableFilterDeclaration, ManagementLayout, RowAction, type PlatformColumn, type TableCell, PlatformDataTable, PlatformPage, TableUrlWarning, useTableUrlState } from '@ap/components';
@@ -63,13 +63,16 @@ function AuditOriginal({ event }: { event: AuditEvent }) {
   </Popover>;
 }
 
-function AuditChangesCell({ row, lang, open, onOpen }: {
+/** Read by the cells, so opening a record does not rebuild the columns and remount the button that opened it. */
+const OpenAuditRow = createContext<string | null>(null);
+
+function AuditChangesCell({ row, lang, onOpen }: {
   row: AuditRow;
   lang: Lang;
-  open: boolean;
   onOpen: (cell: TableCell, opener: HTMLButtonElement) => void;
 }) {
   const m = useMessages(ADMIN_MESSAGES);
+  const open = useContext(OpenAuditRow) === row.id;
   const fields = Object.keys(row.changes ?? {});
   const [first] = fields;
   if (!first) return <span className="text-text-muted">—</span>;
@@ -95,12 +98,13 @@ function AuditChangesCell({ row, lang, open, onOpen }: {
   </Button>;
 }
 
-function AuditChangesDrawer({ row, lang, timeZone, fullPageHref, returnFocusRef, onClose }: {
+function AuditChangesDrawer({ row, lang, timeZone, fullPageHref, returnFocusRef, returnFocus, onClose }: {
   row: AuditRow;
   lang: Lang;
   timeZone: string;
   fullPageHref?: string;
   returnFocusRef: RefObject<HTMLElement | null>;
+  returnFocus: () => boolean;
   onClose: () => void;
 }) {
   const m = useMessages(ADMIN_MESSAGES);
@@ -116,6 +120,7 @@ function AuditChangesDrawer({ row, lang, timeZone, fullPageHref, returnFocusRef,
     copyPage={null}
     closeOnSuperseded
     returnFocusRef={returnFocusRef}
+    returnFocus={returnFocus}
     onClose={onClose}
     context={<span className="flex flex-wrap items-center gap-2 break-keep">
       <span>{auditTypeLabel(row.target.type)[lang]}</span>
@@ -173,6 +178,15 @@ function AuditTrailView() {
   const rowsById = useRef(new Map<string, AuditRow>());
   const returnFocus = useRef<HTMLElement | null>(null);
   const close = useCallback(() => setOpenRow(null), []);
+  const tableBox = useRef<HTMLDivElement>(null);
+  // The panel follows the selected row, so closing returns to that record, not to the cell that first opened it.
+  const returnToRecord = useCallback((rowId: string) => {
+    const row = [...tableBox.current?.querySelectorAll<HTMLElement>('[data-row-id]') ?? []].find(node => node.dataset.rowId === rowId);
+    const stored = returnFocus.current;
+    const target = stored && row?.contains(stored) ? stored : (row ?? tableBox.current)?.querySelector<HTMLElement>('[data-table-focus-column][tabindex="0"]');
+    target?.focus({ preventScroll: true });
+    return !!target && document.activeElement === target;
+  }, []);
   const selectCell = useCallback((cell: TableCell) => {
     setSelectedCell(cell);
     const row = rowsById.current.get(cell.row);
@@ -207,6 +221,15 @@ function AuditTrailView() {
     }
   }, [close, invalid]);
   const conditions = urlState?.filters ?? NO_FILTERS;
+  // New conditions hide the rows on screen at once, so the open record cannot stay until they answer.
+  const conditionKey = JSON.stringify(conditions);
+  const shownConditions = useRef(conditionKey);
+  useEffect(() => {
+    if (shownConditions.current === conditionKey) return;
+    shownConditions.current = conditionKey;
+    setSelectedCell(null);
+    close();
+  }, [close, conditionKey]);
   const clearButton = useClearFiltersAction({ filterKey: urlFilters.key, hasFilters: conditions.length > 0 });
   const selectedType = conditions.find(condition => condition.id === 'targetType' && condition.op === 'equals');
   const targetType = selectedType?.op === 'equals' ? selectedType.value : undefined;
@@ -225,13 +248,13 @@ function AuditTrailView() {
       })),
       cell: row => row.target.label?.trim() || <span className="t-mono text-text-muted" title={row.target.id}>{row.targetDisplayId}</span> },
     { id: 'changes', header: m('auditTrailChangedFields'), sortable: false, size: 200,
-      cell: row => <AuditChangesCell row={row} lang={lang} open={row.id === openRow?.id} onOpen={activateCell} /> },
+      cell: row => <AuditChangesCell row={row} lang={lang} onOpen={activateCell} /> },
     { id: 'original', header: m('auditTrailOriginal'), sortable: false, size: 120, cell: row => <AuditOriginal event={row} /> },
     // Source follows the source values so those stay beside the pinned actions at 1440 with the wider change summary (#4039).
     { ...filterColumnProps('source'), size: 128, cellKind: 'badge', cell: row => <StatusBadge tone={row.source === 'system' ? 'neutral' : 'info'}>{SOURCE_LABEL[row.source][lang]}</StatusBadge> },
     { id: 'reason', header: m('auditTrailReason'), sortable: false, size: 88, cellKind: 'longText',
       isCellEmpty: row => !row.reason, value: row => row.reason, cell: () => '—' },
-  ], [m, lang, timeZone, filterColumnProps, targetType, openRow?.id, activateCell]);
+  ], [m, lang, timeZone, filterColumnProps, targetType, activateCell]);
   const destination = openRow && auditDestination(resolveLink, openRow.target);
   const drawer = !invalid && openRow && <AuditChangesDrawer
     row={openRow}
@@ -239,13 +262,14 @@ function AuditTrailView() {
     timeZone={timeZone}
     fullPageHref={destination?.ok ? destination.href : undefined}
     returnFocusRef={returnFocus}
+    returnFocus={() => returnToRecord(openRow.id)}
     onClose={close}
   />;
   return <PlatformPage description={m('auditTrailMasterChangeLogAcrossAllSitesRow')}>
     <ManagementLayout
       drawer={drawer}
       table={invalid ? <TableUrlWarning sentences={sentences} recoverKeys={recoverKeys} cause={cause} /> : (
-        <div className="contents" onFocusCapture={event => {
+        <OpenAuditRow.Provider value={openRow?.id ?? null}><div ref={tableBox} className="contents" onFocusCapture={event => {
           if (event.target instanceof HTMLElement && event.target.closest('[role="gridcell"]')) returnFocus.current = event.target;
         }}>
           <PlatformDataTable<AuditRow>
@@ -294,7 +318,7 @@ function AuditTrailView() {
               </span>;
             }}
           />
-        </div>
+        </div></OpenAuditRow.Provider>
       )}
     />
   </PlatformPage>;

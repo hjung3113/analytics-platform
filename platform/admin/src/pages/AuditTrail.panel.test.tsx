@@ -99,14 +99,14 @@ function AuditHarness() {
   </DetailPanelSlotProvider>;
 }
 
-function renderAudit(path: string, respond: (query: AuditTrailQuery) => AuditEvent[] | null = () => [SETTINGS_EVENT, SYSTEM_EVENT, NO_VALUE_EVENT]) {
+function renderAudit(path: string, respond: (query: AuditTrailQuery) => AuditEvent[] | null | Promise<never> = () => [SETTINGS_EVENT, SYSTEM_EVENT, NO_VALUE_EVENT]) {
   window.history.replaceState(null, '', path);
   const calls: AuditTrailQuery[] = [];
   const adapter = testAdapter({
     session: () => session,
     auditTrail: async (query: AuditTrailQuery): Promise<ApiResponse<AuditTrailPage>> => {
       calls.push(query);
-      const result = respond(query);
+      const result = await respond(query);
       if (result === null) return { outcome: 'forbidden', data: null, assessments: [], trust: null, correlationId: 'fixture' };
       return { outcome: 'ok', data: { items: result, total: 26 }, assessments: [], trust: null, correlationId: 'fixture' };
     },
@@ -198,6 +198,49 @@ describe('audit change panel', () => {
     await waitFor(() => expect(document.activeElement).toBe(third));
     fireEvent.keyDown(third, { key: 'Enter' });
     await screen.findByRole('dialog', { name: 'VOC-2041' });
+  });
+
+  it('returns focus to the record the panel shows after moving to another row from the keyboard', async () => {
+    renderAudit(auditPath);
+    const grid = await screen.findByRole('grid', { name: '변경 감사 목록' });
+    const first = await within(grid).findByRole('gridcell', { name: '운영 워크스페이스' });
+    first.focus();
+    fireEvent.keyDown(first, { key: 'Enter' });
+    await screen.findByRole('dialog', { name: '운영 워크스페이스' });
+    first.focus();
+    fireEvent.keyDown(first, { key: 'ArrowDown' });
+    const panel = await screen.findByRole('dialog', { name: '검증 설비' });
+    const second = await within(grid).findByRole('gridcell', { name: '검증 설비' });
+    const close = within(panel).getByRole('button', { name: /닫기/ });
+    close.focus();
+    fireEvent.click(close);
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(second));
+  });
+
+  it('returns focus to the summary button that opened the panel', async () => {
+    renderAudit(auditPath);
+    const trigger = await screen.findByRole('button', { name: /운영 워크스페이스.*권한 요청 직접 승인/ });
+    trigger.focus();
+    fireEvent.click(trigger);
+    const panel = await screen.findByRole('dialog', { name: '운영 워크스페이스' });
+    expect(trigger.isConnected).toBe(true);
+    const close = within(panel).getByRole('button', { name: /닫기/ });
+    close.focus();
+    fireEvent.click(close);
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    await waitFor(() => expect(document.activeElement).toBe(trigger));
+  });
+
+  it('closes the panel when the filter changes, before the new rows answer', async () => {
+    renderAudit(auditPath, query => (query.action ? new Promise<never>(() => {}) : [SETTINGS_EVENT]));
+    fireEvent.click(await screen.findByRole('button', { name: /운영 워크스페이스.*권한 요청 직접 승인/ }));
+    await screen.findByRole('dialog', { name: '운영 워크스페이스' });
+    fireEvent.click(document.querySelector('[data-filter-body="action"]')!);
+    const editor = await screen.findByRole('dialog', { name: '작업' });
+    fireEvent.click(within(editor).getByRole('radio', { name: '변경' }));
+    fireEvent.click(within(editor).getByRole('button', { name: '적용' }));
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: '운영 워크스페이스' })).toBeNull());
   });
 
   it.each(['filter', 'sort', 'page', 'refused'] as const)('closes the panel when the open record leaves the %s result', async (change) => {
