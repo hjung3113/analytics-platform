@@ -18,9 +18,13 @@ export type QueryBarStatus = {
   conditionEditorKeys?: readonly string[];
   /** The editor has a period and the applied address is still missing it. */
   periodAwaitingApply?: boolean;
-  /** The draft satisfies the equipment target requirement before it is applied. */
+  /** The draft satisfies the required target alternative. Readers use this only when the applied query still lists it as missing. */
   targetAwaitingApply?: boolean;
-  /** Whether the bar offers Apply, with the diagnostic to show when blocked. */
+  /**
+   * Available means an Apply for this draft is enabled on screen. A blocked reason explains why Apply cannot run.
+   * Use `reasonKey` for the equivalent missing condition so the body can show it once.
+   * When omitted, the reporter leaves readiness unspecified and the body only describes staged values.
+   */
   applyStatus?: { kind: 'available' } | { kind: 'blocked'; reason: string; reasonKey?: string };
 };
 

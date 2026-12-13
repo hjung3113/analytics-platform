@@ -186,23 +186,27 @@ export function QueryView<T>({ query, children, skeletonRows, skeletonHeight, em
   const barStatus = useQueryBarStatus();
   const m = useMessages(COMPONENTS_MESSAGES);
   const requestEditor = useRequestContextEditor();
-  const stagedGuidance = (key: string) => {
-    if (key === 'time' && barStatus?.periodAwaitingApply) return t('statePeriodAwaitingApply');
-    if (key === 'required.anyContext' && barStatus?.targetAwaitingApply) return m('targetAwaitingApply');
+  const stagedCondition = (key: string) => {
+    if (key === 'time' && barStatus?.periodAwaitingApply) return 'period';
+    if (key === 'required.anyContext' && barStatus?.targetAwaitingApply) return 'target';
   };
   const applyStatus = barStatus?.applyStatus;
-  const hasStaged = query.missing.some(item => stagedGuidance(item.key) !== undefined);
+  const hasStaged = query.missing.some(item => stagedCondition(item.key) !== undefined);
   const actionable = hasStaged || query.missing.some(item => barStatus?.conditionEditorKeys?.includes(item.key));
-  const blockerInList = applyStatus?.kind === 'blocked' && query.missing.some(item => item.key === applyStatus.reasonKey && stagedGuidance(item.key) === undefined);
+  const blockerInList = applyStatus?.kind === 'blocked' && query.missing.some(item => item.key === applyStatus.reasonKey && stagedCondition(item.key) === undefined);
   const idleReasons = (actionable || !barStatus || !query.missing.every(item => barStatus.reasonKeys.includes(item.key)))
     ? <ul>{query.missing.map(item => {
-      const guidance = stagedGuidance(item.key);
-      if (guidance !== undefined) return applyStatus?.kind === 'available' ? <li key={item.key}>{guidance}</li> : null;
+      const staged = stagedCondition(item.key);
+      if (staged !== undefined) {
+        if (applyStatus?.kind === 'blocked') return null;
+        if (applyStatus?.kind === 'available') return <li key={item.key}>{staged === 'period' ? t('statePeriodAwaitingApply') : m('targetAwaitingApply')}</li>;
+        return <li key={item.key}>{m(staged === 'period' ? 'periodStaged' : 'targetStaged')}</li>;
+      }
       const canOpenEditor = barStatus?.conditionEditorKeys?.includes(item.key);
       const text = queryMissingSentence(lang, item.label);
       if (canOpenEditor) return <li key={item.key}><Button type="button" variant="outline" size="toolbar" onClick={event => requestEditor({ key: item.key, opener: event.currentTarget })}>{text}</Button></li>;
       return <li key={item.key}>{text}</li>;
-    })}{hasStaged && !blockerInList && applyStatus?.kind !== 'available' && <li>{applyStatus?.reason ?? t('stateIdleSeeQueryBar')}</li>}</ul> : t('stateIdleSeeQueryBar');
+    })}{hasStaged && !blockerInList && applyStatus?.kind === 'blocked' && <li>{applyStatus.reason}</li>}</ul> : t('stateIdleSeeQueryBar');
   const idle = <StateMessage icon={<HelpCircle className="size-4" aria-hidden />} title={t('stateIdle')}
     body={query.missing.length ? idleReasons : undefined} compact={compact} />;
   if (panel) return <QueryPanel panel={panel} query={query} emptyAction={emptyAction} refreshNotice={refreshNotice} fallback={notice => {
