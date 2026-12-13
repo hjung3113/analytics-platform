@@ -2,7 +2,7 @@ import { browserPreferenceKey } from './support';
 import { type Page } from '@playwright/test';
 import { expect, test } from './origin-guard';
 import { PERIOD, PRODUCTIVITY, railSection, systemSwitcher, openSwitcher, chooseSystem, headerMore, periodPreset } from './contract-helpers';
-import { contextBar, evidence, expectScopeValid, mainHeading, query, setScenario, signInAs, storedUsageEvents, usageVisits } from './support';
+import { contextBar, evidence, expectScopeValid, mainHeading, query, setScenario, settledBox, signInAs, storedUsageEvents, usageVisits, waitForFiniteAnimations } from './support';
 
 /**
  * Platform contract checks (#44). Each `describe` is one contract area of docs/06; each test is one reported check.
@@ -105,6 +105,7 @@ test.describe('셸 sticky 계약 (06 §7)', () => {
     const description = header.getByRole('button', { name: /물리 점유율/ });
     const noOverlap = (a: { x: number; y: number; width: number; height: number }, b: { x: number; y: number; width: number; height: number }) =>
       a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y;
+    await waitForFiniteAnimations(page.getByRole('dialog', { name: /설비 요약/ }));
     const starBox = await star.boundingBox();
     const trustBox = await trust.boundingBox();
     const descriptionBox = await description.boundingBox();
@@ -160,6 +161,7 @@ test.describe('셸 sticky 계약 (06 §7)', () => {
       await expect.poll(() => query(page).get('drillEquipment')).toBe('CVD0149');
       await expect(page.getByText('설비 요약', { exact: true }).first()).toBeVisible();
       const header = page.locator('#platform-main header').filter({ has: page.getByRole('heading', { level: 1 }) });
+      await waitForFiniteAnimations(page.getByRole('dialog', { name: /설비 요약/ }));
       const metrics = await header.evaluate(el => {
         const h1 = el.querySelector('h1')!.getBoundingClientRect();
         // The right-hand group ends with the primary action.
@@ -283,7 +285,7 @@ test.describe('셸 고정 상세 슬롯 (06 §13, ADR-0013)', () => {
       await expect(dialog.getByRole('button', { name: '상세 닫기' })).toBeFocused();
       await expect(page.locator('#root')).not.toHaveAttribute('inert');
       await expect(page.getByTestId('drawer-scrim')).toHaveCount(0);
-      const panelBox = (await slot.boundingBox())!;
+      const panelBox = (await settledBox(slot))!;
       const mainBox = (await main.boundingBox())!;
       expect(panelBox.width).toBe(440);
       expect(panelBox.y).toBe(0);
@@ -924,7 +926,7 @@ test.describe('전역 기능 자리 (ADR-0070, 06 §9.1·§10)', () => {
     await page.getByRole('menuitem', { name: /^움직임/ }).click();
     const submenu = page.getByRole('menu').filter({ has: page.getByRole('menuitemradio') });
     await expect(submenu).toBeVisible();
-    await expect.poll(async () => { const box = await submenu.boundingBox(); return box && Math.round(box.y + box.height); }).toBeLessThanOrEqual(888);
+    await expect.poll(async () => { const box = await settledBox(submenu); return box && Math.round(box.y + box.height); }).toBeLessThanOrEqual(888);
     await evidence(page, testInfo, 'motion-submenu-1440');
   });
 

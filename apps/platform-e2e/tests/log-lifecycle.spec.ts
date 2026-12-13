@@ -1,5 +1,5 @@
 import { expect, test } from './origin-guard';
-import { evidence, signInAs } from './support';
+import { evidence, settledBox, signInAs } from './support';
 
 const PROJECT = '14470000-0000-4000-8000-000000000101';
 const ROUND = '14470000-0000-4000-8000-000000000201';
@@ -65,8 +65,8 @@ test.describe('log-lifecycle screens (06 §6·§12·§17·§22)', () => {
     const gate = page.getByRole('dialog', { name: 'Gate 결정' });
     for (const width of [1440, 1280]) {
       await page.setViewportSize({ width, height: 900 });
+      const gateBox = await settledBox(gate);
       const rulesBox = await page.getByRole('table', { name: '규칙 결과', exact: true }).boundingBox();
-      const gateBox = await gate.boundingBox();
       expect(rulesBox).not.toBeNull(); expect(gateBox).not.toBeNull();
       expect(gateBox!.x).toBeGreaterThan(rulesBox!.x);
       expect(gateBox!.x + gateBox!.width).toBeLessThanOrEqual(width);
