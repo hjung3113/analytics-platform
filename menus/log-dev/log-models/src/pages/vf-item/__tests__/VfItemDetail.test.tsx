@@ -143,6 +143,25 @@ describe('VF 검토 항목 detail in the item detail frame (#3809)', () => {
     expect(reason()).toHaveValue('');
   });
 
+  it('clears the Round item selection when the first detail answer has no selected item', () => {
+    const item = detail();
+    const round = mountVfRound({ review: params => ({
+      status: 'done', data: { ...review(item), selected: params.itemId ? null : item },
+    }) });
+    expect(round.state().vfItem).toBeUndefined();
+    expect(vfDialog()).toBeNull();
+    expect(screen.getByRole('button', { name: 'VF-002' })).toBeVisible();
+  });
+
+  it('clears the Round item selection when the first detail read is refused', () => {
+    const item = detail();
+    const round = mountVfRound({ review: params => params.itemId
+      ? { status: 'error', data: null, denied: true }
+      : { status: 'done', data: review(item) } });
+    expect(round.state().vfItem).toBeUndefined();
+    expect(vfDialog()).toBeNull();
+  });
+
   it('shows and copies each UUID locator exactly', () => {
     const content = 'artifact:af038e23-68bd-4da9-b2f3-43cbe63a256c';
     const members = 'artifact:c0b75f16-9f03-4344-97be-373b68c05522';
