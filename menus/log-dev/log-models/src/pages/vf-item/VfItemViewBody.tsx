@@ -48,7 +48,7 @@ export default function VfItemViewBody(props: VfItemViewProps) {
   </PeopleNamesScope></MenuQueryHost>;
 }
 
-function VfItemGeneration({ target, selection, sessionGeneration, onClose, returnFocusRef }:
+function VfItemGeneration({ target, selection, sessionGeneration, onClose, returnFocusRef, onPreviewWithdraw }:
   VfItemViewProps & { target: VfItemSelection; sessionGeneration: string }) {
   const { projectId, roundId, requestId, attemptId, itemId } = target;
   const { can, navigate, resolveLink, toast } = usePlatform();
@@ -58,11 +58,12 @@ function VfItemGeneration({ target, selection, sessionGeneration, onClose, retur
   const { withdraw } = access;
   const onWithdraw = useCallback((reason: VfBlock) => {
     withdraw(reason);
+    onPreviewWithdraw?.(target, reason);
     if (open) {
       toast(tx(reason === 'denied' ? sharedText.denied : vfText.notFound), { tone: 'warning' });
       onClose();
     }
-  }, [withdraw, open, toast, tx, onClose]);
+  }, [withdraw, open, onPreviewWithdraw, target, toast, tx, onClose]);
   const writes = useVfWriteController({
     api: lifecycleApi, target, sessionGeneration, workspaceId: WORKSPACE, epoch: access.epoch, onWithdraw, afterSave: 'settle',
   });
@@ -78,11 +79,16 @@ function VfItemGeneration({ target, selection, sessionGeneration, onClose, retur
     const href = roundLink({ [key]: id }, { returnTo: true });
     if (href) navigate(href);
   }
+  const fromReviewPreview = onPreviewWithdraw !== undefined;
+  const itemPage = { vfItem: itemId };
+  const itemAddress = roundLink(itemPage);
 
   return <>{writes.slot}{open && !access.withdrawn ? <VfItemDetail
     api={lifecycleApi} issueRights={{ create: can(ISSUE_CONTRIBUTE), link: can(ISSUE_LINK) }}
     target={{ roundId, requestId, attemptId }} itemId={itemId} writes={writes} onWithdraw={onWithdraw}
-    fullPageHref={roundLink({ vfItem: itemId })} ruleLabels={NO_LABELS} issueLabels={NO_LABELS}
+    fromReviewPreview={fromReviewPreview}
+    fullPageHref={fromReviewPreview ? roundLink(itemPage, { returnTo: true }) : itemAddress}
+    copyHref={itemAddress} ruleLabels={NO_LABELS} issueLabels={NO_LABELS}
     onOpenRule={id => openInRound('rule', id)} onOpenIssue={id => openInRound('issue', id)}
     onClose={onClose} returnFocusRef={returnFocusRef}
   /> : null}</>;

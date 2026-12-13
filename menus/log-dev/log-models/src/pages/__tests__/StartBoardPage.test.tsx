@@ -3,13 +3,15 @@ import '@testing-library/jest-dom/vitest';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { Cpu } from 'lucide-react';
-import { groupId, menuPermission, spaceId, type ApiResponse, type MenuQuery } from '@ap/contracts';
+import { groupId, menuPermission, spaceId, type ActionResponse, type ApiResponse, type MenuAction, type MenuQuery } from '@ap/contracts';
 import { createRegistry, I18nProvider, PlatformProvider } from '@ap/kernel';
 import { memoryStorage, testAdapter, testSession } from '@ap/kernel/testing';
-import { GATE_DECIDE, ITEM_DECIDE, PROJECT_MANAGE, ROUND_MANAGE, type Model } from '../../endpoints';
+import { DetailPanelSlotProvider, useDetailPanelSlotHost } from '@ap/ui';
+import { GATE_DECIDE, ITEM_DECIDE, PROJECT_MANAGE, ROUND_MANAGE, type Model, type VfDetail, type VfReview } from '../../endpoints';
 import { manifests } from '../../index';
 import { setStartBoardReviewSource } from '../../start-board-review-slot';
 import StartBoardPage, { RegistrationEntry } from '../StartBoardPage';
+import { VfItemView } from '../vf-item/VfItemView';
 
 const modelId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const projectId = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
@@ -78,13 +80,21 @@ beforeEach(() => {
 });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); setStartBoardReviewSource(null); });
 
-function mount({ upload = true, review = true, register = false, manage = true, catalog = manage, lang = 'ko', gate = false, restrictRound = false, destinations, respond }: {
+function DetailHost() {
+  const slot = useDetailPanelSlotHost();
+  return <aside ref={slot.ref} />;
+}
+
+function mount({ upload = true, review = true, register = false, manage = true, catalog = manage, lang = 'ko', gate = false, restrictRound = false, destinations, respond, drawer, onSessionSwitch }: {
   upload?: boolean; review?: boolean; register?: boolean; manage?: boolean; catalog?: boolean;
   lang?: 'ko' | 'en';
   gate?: boolean; restrictRound?: boolean;
   destinations?: Destinations;
   respond: (query: MenuQuery) => ApiResponse<never> | Promise<ApiResponse<never>>;
+  drawer?: (action: MenuAction) => Promise<ActionResponse<unknown>>;
+  onSessionSwitch?: (switchSession: () => void) => void;
 }) {
+  if (drawer) vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
   const storage = memoryStorage();
   storage.setItem('platform:lang', lang);
   vi.stubGlobal('localStorage', storage);
@@ -95,22 +105,34 @@ function mount({ upload = true, review = true, register = false, manage = true, 
       context: {}, kinds: [], mergeTimeDomain: false, paramKeys: { order: true, limit: true, cursor: true },
     },
     alsoInvalidatedBy: [],
+    ...(drawer ? { ItemView: VfItemView, alsoInvalidatedBy: ['logLifecycle.vfReviewItems'] } : {}),
     reviewKindText: () => ({ ko: '결함 후보', en: 'Defect candidate' }),
     waitingText: reason => reason === 'binding_changed'
       ? { ko: '근거 변경 · 다시 결정', en: 'Evidence changed · Re-decide' }
       : { ko: '결정 필요', en: 'Decision needed' },
   });
   const menuQuery = vi.fn(async (query: MenuQuery) => respond(query));
-  const session = testSession(['platform:view', ...(manage ? [PROJECT_MANAGE] : []), ...(catalog ? [catalogManage] : []), ...(upload ? [ROUND_MANAGE] : []),
+  let session = testSession(['platform:view', ...(manage ? [PROJECT_MANAGE] : []), ...(catalog ? [catalogManage] : []), ...(upload ? [ROUND_MANAGE] : []),
     ...(review ? [ITEM_DECIDE] : []), ...(gate ? [GATE_DECIDE] : [])]);
+  const listeners = new Set<() => void>();
+  onSessionSwitch?.(() => act(() => {
+    session = testSession(session.user.permissions, { user: { id: modelId } });
+    listeners.forEach(listener => listener());
+  }));
   const adapter = testAdapter({
     session: () => session,
     menuQuery,
+    ...(drawer ? { menuAction: drawer } : {}),
+    ...(onSessionSwitch ? { subscribe: (listener: () => void) => {
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    } } : {}),
   });
   window.history.replaceState(null, '', register ? '/logDev/log-models?v=1' : '/logDev/log-start-board?v=1');
   const mountedRegistry = destinations ? registryForDestinations(destinations) : restrictRound ? restrictedRegistry : registry;
+  const page = register ? <RegistrationEntry /> : <StartBoardPage />;
   render(<I18nProvider><PlatformProvider adapter={adapter} registry={mountedRegistry}>
-    {register ? <RegistrationEntry /> : <StartBoardPage />}
+    {drawer ? <DetailPanelSlotProvider>{page}<DetailHost /></DetailPanelSlotProvider> : page}
   </PlatformProvider></I18nProvider>);
   return menuQuery;
 }
@@ -476,4 +498,249 @@ it('T3d links to the registered catalog when the grant is held', async () => {
   mount({ register: true, catalog: true, destinations: { catalog: 'registered' }, respond: answerBoard });
   await screen.findByRole('link', { name: /합성 모델 A/ });
   expect(screen.getByRole('link', { name: '새 모델 추가' })).toBeVisible();
+});
+
+const NEXT = { ...queueRow, itemId: 'VF-002' };
+const DRAFT_REASON = 'My unsaved review reason';
+const SAVED_REASON = 'The other reviewer recorded this';
+const earlier = {
+  decisionId: 'earlier-decision', choice: 'reject' as const, actor: { id: modelId, displayName: 'Earlier reviewer' },
+  recordedAt: queueRow.waitingSince, version: 1, reason: SAVED_REASON,
+};
+
+function boardItem(row = queueRow): VfDetail {
+  return {
+    ...row, modelId, itemKind: 'single', reviewState: 'decidable', reviewKind: 'defect_candidate', stale: false,
+    pending: true, waitingReason: 'undecided', currentDecision: null, previousDecision: null, decisionVersion: 0,
+    validationIssueId: null, issueLink: 'none', confirmedDefect: false, staleReconfirmEligible: false,
+    applyState: 'unapplied', reasonReentryRequired: false,
+    binding: {
+      verdictRevision: 'rev-1', snapshotDigest: 'a'.repeat(64), claimDigest: 'b'.repeat(64),
+      membershipDigest: 'c'.repeat(64), evidenceDigest: 'd'.repeat(64), ruleDigest: 'e'.repeat(64),
+    },
+    reason: null, candidateReasonCode: 'end_event_missing', evidenceRefs: [], ruleResultIds: [],
+    memberCount: 1, decisions: [], hasMoreDecisions: false,
+  };
+}
+
+function boardReview(selected: VfDetail | null, canDecide = true): VfReview {
+  return {
+    selected, canDecide, canRequestFollowup: false, verdictRevision: selected ? 'rev-1' : null, decisionSetDigest: null,
+    rows: selected ? [selected] : [], nextCursor: null, counts: { all: 1, pending: 1, stale: 0, hold: 0, missing: 0 },
+    followups: { open: null, lastSuccessfulApply: null, history: [], hasMoreHistory: false, updateNeeded: false },
+    apply: { included: [], excluded: [], missingCount: 0 },
+  };
+}
+
+const writeEnvelope = { replayed: false, correlationId: 'fixture' };
+const invalidDecision = (code: string): ActionResponse<unknown> =>
+  ({ ...writeEnvelope, outcome: 'invalid', data: null, version: null, fieldErrors: [{ path: ['expectedVersion'], code }] });
+const unconfirmedDecision: ActionResponse<unknown> =
+  { ...writeEnvelope, outcome: 'unknown', message: 'timeout', data: null, version: null, fieldErrors: [] };
+const unexpectedWrite = async () => { throw new Error('Unexpected decision write'); };
+const queueLink = async (id: string) => within(await screen.findByRole('table', { name: /Review queue|검수 대기/ }))
+  .findByRole('link', { name: new RegExp(id) });
+const reasonLabel = /Reason \(one line\)/;
+
+async function openItem(id: string) {
+  const link = await queueLink(id);
+  link.focus();
+  fireEvent.click(link);
+  return within(await screen.findByRole('dialog'));
+}
+
+function enterReason(dialog: ReturnType<typeof within>) {
+  fireEvent.click(dialog.getByRole('radio', { name: 'Confirm' }));
+  fireEvent.change(dialog.getByLabelText(reasonLabel), { target: { value: DRAFT_REASON } });
+}
+
+function closeItem(dialog: ReturnType<typeof within>) {
+  fireEvent.click(dialog.getByRole('button', { name: 'Close details' }));
+}
+
+it('opens in place, copies the Round item link, and returns focus to the opener', async () => {
+  const writeText = vi.fn(async (_value: string) => {});
+  vi.stubGlobal('isSecureContext', true);
+  const clipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
+  Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true });
+  try {
+    const query = mount({ lang: 'en', drawer: unexpectedWrite, respond: request => {
+      if (request.endpoint === 'logLifecycle.vfReviewItems') return answer(boardReview(boardItem()));
+      if (request.endpoint === 'logLifecycle.vfMyQueue') return answer({ rows: [queueRow, NEXT] });
+      return answer({ rows: [model], total: 1 });
+    } });
+    const address = window.location.href;
+    const dialog = await openItem(queueRow.itemId);
+    expect(dialog.getByText('end_event_missing')).toBeVisible();
+    expect(window.location.href).toBe(address);
+    const headingLink = dialog.getByRole('link', { name: queueRow.itemId });
+    expect(new URL((headingLink as HTMLAnchorElement).href).searchParams.get('returnTo')).toBe('/logDev/log-start-board?v=1');
+    expect(query.mock.calls.find(([request]) => request.endpoint === 'logLifecycle.vfReviewItems')?.[0].params)
+      .toMatchObject({ roundId, requestId, attemptId, itemId: queueRow.itemId });
+    enterReason(dialog);
+    fireEvent.click(dialog.getByRole('button', { name: 'Copy link' }));
+    await waitFor(() => expect(writeText).toHaveBeenCalled());
+    const copy = new URL(writeText.mock.calls[0]![0]);
+    expect(copy.pathname).toContain(`/log-model-round/${projectId}/${roundId}`);
+    const itemParams = new URLSearchParams({ attempt: attemptId, request: requestId, vfItem: queueRow.itemId });
+    copy.searchParams.delete('v');
+    copy.searchParams.sort();
+    expect(copy.searchParams.toString()).toBe(itemParams.toString());
+    closeItem(dialog);
+    await waitFor(async () => expect(await queueLink(queueRow.itemId)).toHaveFocus());
+    const reopened = await openItem(queueRow.itemId);
+    expect(reopened.getByLabelText(reasonLabel)).toHaveValue(DRAFT_REASON);
+  } finally {
+    if (clipboard) Object.defineProperty(navigator, 'clipboard', clipboard);
+    else Reflect.deleteProperty(navigator, 'clipboard');
+  }
+});
+
+it('re-reads the queue on a confirmed decision and returns focus to the next row', async () => {
+  let saved = false;
+  const write = vi.fn(async (): Promise<ActionResponse<unknown>> => {
+    saved = true;
+    return { ...writeEnvelope, outcome: 'ok', version: '1', data: {}, fieldErrors: [] };
+  });
+  const query = mount({ lang: 'en', drawer: write, respond: request => {
+    if (request.endpoint === 'logLifecycle.vfMyQueue') return answer({ rows: saved ? [NEXT] : [queueRow, NEXT] });
+    if (request.endpoint === 'logLifecycle.vfReviewItems') return answer(boardReview(saved
+      ? { ...boardItem(), currentDecision: earlier, decisionVersion: 1, pending: false } : boardItem()));
+    return answer({ rows: [model], total: 1 });
+  } });
+  const dialog = await openItem(queueRow.itemId);
+  enterReason(dialog);
+  fireEvent.click(dialog.getByRole('button', { name: 'Record decision' }));
+  await waitFor(() => expect(write).toHaveBeenCalledOnce());
+  await waitFor(() => expect(query.mock.calls.filter(([request]) => request.endpoint === 'logLifecycle.vfMyQueue').length).toBeGreaterThan(1));
+  const queue = await screen.findByRole('table', { name: 'Review queue' });
+  expect(within(queue).queryByRole('link', { name: /VF-001/ })).toBeNull();
+  closeItem(dialog);
+  await waitFor(async () => expect(await queueLink(NEXT.itemId)).toHaveFocus());
+});
+
+it.each([
+  { name: 'another reviewer saved first', code: 'supersedes_mismatch', notice: /Latest decision:.*Earlier reviewer/ },
+  { name: 'write permission was revoked', code: 'forbidden', notice: /do not have permission/i },
+  { name: 'the Round closed', code: 'round_closed', notice: /Items in a closed Round cannot be decided/i },
+])('re-reads and retains the reason when $name', async ({ code, notice }) => {
+  let refused = false;
+  const action = vi.fn(async (): Promise<ActionResponse<unknown>> => {
+    refused = true;
+    return code === 'forbidden' ? { ...writeEnvelope, outcome: 'forbidden', data: null, version: null, fieldErrors: [] } : invalidDecision(code);
+  });
+  mount({ lang: 'en', drawer: action, respond: request => {
+    if (request.endpoint === 'logLifecycle.vfMyQueue') return answer({ rows: [queueRow] });
+    if (request.endpoint === 'logLifecycle.vfReviewItems') {
+      if (refused && code === 'supersedes_mismatch') return answer(boardReview({
+        ...boardItem(), currentDecision: earlier, decisionVersion: 1, pending: false, reason: SAVED_REASON, decisions: [earlier],
+      }));
+      return answer(boardReview(boardItem(), !refused));
+    }
+    return answer({ rows: [model], total: 1 });
+  } });
+  const dialog = await openItem(queueRow.itemId);
+  enterReason(dialog);
+  fireEvent.click(dialog.getByRole('button', { name: 'Record decision' }));
+  expect((await dialog.findAllByText(notice)).length).toBeGreaterThan(0);
+  expect(dialog.getByText(new RegExp(DRAFT_REASON))).toBeVisible();
+  expect(dialog.queryByRole('button', { name: 'Record decision' })).toBeNull();
+  expect(action).toHaveBeenCalledOnce();
+});
+
+it.each([
+  { name: 'detail read denied', detail: { ...answer(null), outcome: 'forbidden' } as const },
+  { name: 'hidden target', detail: answer(null) },
+  { name: 'baseline attempt replaced', detail: answer(boardReview(null)) },
+])('withdraws the preview and detail after $name', async ({ detail }) => {
+  const query = mount({ drawer: unexpectedWrite, respond: request => {
+    if (request.endpoint === 'logLifecycle.vfMyQueue') return answer({ rows: [queueRow], total: 1 });
+    if (request.endpoint === 'logLifecycle.vfReviewItems') return detail;
+    return answer({ rows: [model], total: 1 });
+  } });
+  fireEvent.click(await queueLink(queueRow.itemId));
+  await waitFor(() => expect(query.mock.calls.filter(([request]) => request.endpoint === 'logLifecycle.vfMyQueue')).toHaveLength(2));
+  await waitFor(() => expect(screen.queryByText(/VF-001 · 결함 후보/)).toBeNull());
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(listRegion(reviewTitle).queryByRole('status')).toBeNull();
+  expect(listRegion(reviewTitle).getByRole('link', { name: '전체 보기' })).toBeVisible();
+  expect(await screen.findByRole('table', { name: projectTitle })).toBeVisible();
+});
+
+it('drops the draft when the reviewer switches items', async () => {
+  mount({ lang: 'en', drawer: unexpectedWrite, respond: request => {
+    if (request.endpoint === 'logLifecycle.vfMyQueue') return answer({ rows: [queueRow, NEXT] });
+    if (request.endpoint === 'logLifecycle.vfReviewItems') {
+      return answer(boardReview(boardItem((request.params as { itemId: string }).itemId === NEXT.itemId ? NEXT : queueRow)));
+    }
+    return answer({ rows: [model], total: 1 });
+  } });
+  const first = await openItem(queueRow.itemId);
+  enterReason(first);
+  closeItem(first);
+  closeItem(await openItem(NEXT.itemId));
+  const reopened = await openItem(queueRow.itemId);
+  expect(reopened.getByLabelText(reasonLabel)).toHaveValue('');
+});
+
+it('retires the open drawer and its draft when the session changes', async () => {
+  let switchSession: (() => void) | undefined;
+  mount({ lang: 'en', drawer: unexpectedWrite, onSessionSwitch: change => { switchSession = change; }, respond: request => {
+    if (request.endpoint === 'logLifecycle.vfMyQueue') return answer({ rows: [queueRow] });
+    if (request.endpoint === 'logLifecycle.vfReviewItems') return answer(boardReview(boardItem()));
+    return answer({ rows: [model], total: 1 });
+  } });
+  enterReason(await openItem(queueRow.itemId));
+  switchSession?.();
+  expect(screen.queryByRole('dialog')).toBeNull();
+  expect((await openItem(queueRow.itemId)).getByLabelText(reasonLabel)).toHaveValue('');
+});
+
+it('keeps an unconfirmed write pending confirmation and rechecks the same request', async () => {
+  const action = vi.fn(async (_request: MenuAction) => unconfirmedDecision);
+  mount({ lang: 'en', drawer: action, respond: request => {
+    if (request.endpoint === 'logLifecycle.vfMyQueue') return answer({ rows: [queueRow] });
+    if (request.endpoint === 'logLifecycle.vfReviewItems') return answer(boardReview(boardItem()));
+    return answer({ rows: [model], total: 1 });
+  } });
+  const dialog = await openItem(queueRow.itemId);
+  enterReason(dialog);
+  fireEvent.click(dialog.getByRole('button', { name: 'Record decision' }));
+  const recheck = await dialog.findByRole('button', { name: 'Re-check same request' });
+  expect(await dialog.findByRole('button', { name: 'Record decision' })).toBeDisabled();
+  expect(dialog.queryByRole('button', { name: 'Change decision' })).toBeNull();
+  expect(await queueLink(queueRow.itemId)).toBeVisible();
+  fireEvent.click(recheck);
+  await waitFor(() => expect(action).toHaveBeenCalledTimes(2));
+  expect(action.mock.calls[1]![0]).toEqual(action.mock.calls[0]![0]);
+});
+
+it.each(['queue access denied', 'a new attempt for the same item'])('retires the open drawer when the queue re-read finds %s', async change => {
+  const replacement = { ...queueRow, attemptId: modelId };
+  let changed = false;
+  mount({ lang: 'en', drawer: async () => { changed = true; return unconfirmedDecision; }, respond: request => {
+    if (request.endpoint === 'logLifecycle.vfMyQueue') {
+      if (!changed) return answer({ rows: [queueRow], total: 1 });
+      if (change === 'queue access denied') return { ...answer(null), outcome: 'forbidden' };
+      return answer({ rows: [replacement], total: 1 });
+    }
+    if (request.endpoint === 'logLifecycle.vfReviewItems') {
+      const { attemptId: requestedAttempt } = request.params as { attemptId: string };
+      return answer(boardReview(boardItem(requestedAttempt === replacement.attemptId ? replacement : queueRow)));
+    }
+    return answer({ rows: [model], total: 1 });
+  } });
+  const dialog = await openItem(queueRow.itemId);
+  enterReason(dialog);
+  fireEvent.click(dialog.getByRole('button', { name: 'Record decision' }));
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+  if (change === 'queue access denied') {
+    const review = listRegion('Review queue');
+    expect(review.getByRole('status')).toHaveTextContent('You do not have access to this scope');
+    expect(review.queryByText(/Total:/)).toBeNull();
+    expect(review.queryByRole('link', { name: /VF-001/ })).toBeNull();
+  } else {
+    expect(await queueLink(queueRow.itemId)).toHaveAttribute('href', expect.stringContaining(`attempt=${replacement.attemptId}`));
+    expect((await openItem(queueRow.itemId)).getByLabelText(reasonLabel)).toHaveValue('');
+  }
 });

@@ -20,6 +20,8 @@ type Props = Omit<VfItemDetailParts, 'roundSeq' | 'onIssueChanged'> & {
   roundSeq?: number;
   onIssueChanged?: () => void;
   fullPageHref?: string | undefined;
+  copyHref?: string | undefined;
+  fromReviewPreview?: boolean;
 };
 
 type DetailRead = { reads: number; query: ReadState<VfReview>; blocked: VfBlock | null };
@@ -37,12 +39,16 @@ function sameDetailRead(old: DetailRead, query: ReadState<VfReview>, blocked: Vf
  * read instance (never the prior answer) while the drawer around it stays. It reports its state up and withdraws the target
  * on a refusal or hidden answer.
  */
-function VfDetailRead({ api, params, onWithdraw, onRead }: {
+function VfDetailRead({ api, params, withdrawMissingItem, onWithdraw, onRead }: {
+  withdrawMissingItem: boolean;
   api: LifecycleApi; params: Record<string, unknown>; onWithdraw(reason: VfBlock, notice?: ReactNode, label?: ReactNode): void;
   onRead(query: ReadState<VfReview>, blocked: VfBlock | null): void;
 }) {
   const query = api.useRead<VfReview>('vfReviewItems', params);
-  const blocked = withdrawal(query);
+  const selected = query.data?.selected;
+  const lostItem = withdrawMissingItem && query.status === 'done' &&
+    (selected?.itemId !== params.itemId || selected?.reviewState === 'missing');
+  const blocked = withdrawal(query) ?? (lostItem ? 'hidden' : null);
   useLayoutEffect(() => { if (blocked) onWithdraw(blocked, query.notice, query.noticeLabel); }, [blocked, onWithdraw, query.notice, query.noticeLabel]);
   const latestRetry = useRef(query.retry);
   useLayoutEffect(() => { latestRetry.current = query.retry; });
@@ -140,7 +146,7 @@ function VfItemProperties({ item, roundSeq, attemptNo, issueLink }: { item: VfDe
  * read retry inside it. An unconfirmed write or after-save receipt keeps it open above the detail, also while the detail
  * loads, fails or lost its item. Decide, conflict, unconfirmed retry, hold and missing keep README §14 behaviour.
  */
-export function VfItemDetail({ api, issueRights, target, itemId, roundSeq, attemptNo, writes, postSave, onWithdraw, ruleLabels, issueLabels, onOpenRule, onOpenIssue, onIssueChanged, returnFocusRef, onClose, fullPageHref }: Props) {
+export function VfItemDetail({ api, issueRights, target, itemId, roundSeq, attemptNo, writes, postSave, onWithdraw, ruleLabels, issueLabels, onOpenRule, onOpenIssue, onIssueChanged, returnFocusRef, onClose, fullPageHref, copyHref = fullPageHref, fromReviewPreview = false }: Props) {
   const { tx } = useI18n();
   const { absoluteUrl, route, toast } = usePlatform();
   const { reads, deleteDraft, observeRead } = writes;
@@ -166,7 +172,8 @@ export function VfItemDetail({ api, issueRights, target, itemId, roundSeq, attem
   useLayoutEffect(() => {
     if (missingWithoutConflict) deleteDraft(itemId);
   }, [missingWithoutConflict, deleteDraft, itemId]);
-  const reader = <VfDetailRead key={reads} api={api} params={{ ...target, itemId, limit: 1 }} onWithdraw={onWithdraw} onRead={onRead} />;
+  const reader = <VfDetailRead key={reads} api={api} params={{ ...target, itemId, limit: 1 }} withdrawMissingItem={fromReviewPreview}
+    onWithdraw={onWithdraw} onRead={onRead} />;
   const selected = !blocked && query.status === 'done' && query.data?.selected?.itemId === itemId ? query.data.selected : null;
   const opened = !blocked && (kept || unconfirmed || hasPostSave || !!selected || (query.status === 'done' && !!query.data && !!draft?.conflict));
   if (opened && !kept) setKept(true);
@@ -178,10 +185,13 @@ export function VfItemDetail({ api, issueRights, target, itemId, roundSeq, attem
   const decidable = query.status === 'done' && query.data?.canDecide === true;
   const rightDenied = query.status === 'done' && !!query.data && query.data.canDecide !== true;
   const refused = write?.refused && !decidable ? write.refused : null;
+  const submitted = fromReviewPreview ? write?.submitted : undefined;
+  const submittedReason = submitted && tx(vfText.conflictDraft(tx(vfText.choice[submitted.choice]), submitted.reason));
   const recheckBlocked = (!!write?.refused && !decidable) || rightDenied;
   const unconfirmedStatus = unconfirmed && write
     ? <div role="status" className="grid gap-2">
       {refused ? <WriteError result={refused} /> : null}
+      {refused && submittedReason ? <p>{submittedReason}</p> : null}
       {recheckBlocked ? <p className="text-xs text-text-secondary">{tx(vfText.recheckRefused)}</p> : null}
       <WriteError result={write.result} onRetry={() => { if (!recheckBlocked) writes.retry(itemId); }} retryDisabled={writes.pending || recheckBlocked} />
     </div>
@@ -195,6 +205,7 @@ export function VfItemDetail({ api, issueRights, target, itemId, roundSeq, attem
         {above}
         <VfItemBody item={selected} ruleLabels={ruleLabels} onOpenRule={onOpenRule} />
         <VfDecide item={selected} canDecide={query.data?.canDecide === true} draft={draft} pending={writes.pending} writeResult={write?.result ?? null}
+          submittedReason={submittedReason}
           unconfirmed={unconfirmed} onChangeDraft={next => writes.setDraft(itemId, next)} onDismissDraft={() => writes.deleteDraft(itemId)}
           onSubmit={(choice, reason, options) => writes.submit(itemId, choice, reason, options)} onRetryWrite={() => writes.retry(itemId)} />
       </div>,
@@ -222,8 +233,9 @@ export function VfItemDetail({ api, issueRights, target, itemId, roundSeq, attem
   return <>{reader}<DetailDrawer identity={itemId} title={<span className="break-all font-mono" title={itemId}>{shortId(itemId)}</span>} titleLines={2}
     subtitle={tx(vfText.item)} onClose={onClose} returnFocusRef={returnFocusRef}
     copyPage={route?.menu.id === 'log-model-round' ? {} : null}
-    {...(fullPageHref ? { fullPageHref, headerActions: <DetailPanelHeaderActions copyUrl={absoluteUrl(fullPageHref)}
+    {...(fullPageHref ? { fullPageHref } : {})}
+    headerActions={copyHref ? <DetailPanelHeaderActions copyUrl={absoluteUrl(copyHref)}
       messages={{ copy: tx(vfItemText.copyLink), success: tx(vfItemText.linkCopied), error: tx(vfItemText.copyFailed) }}
-      notify={{ success: message => toast(message), error: message => toast(message, { tone: 'warning' }) }} /> } : {})}
+      notify={{ success: message => toast(message), error: message => toast(message, { tone: 'warning' }) }} /> : null}
     tabs={[{ id: 'detail', label: tx(vfText.drawerTitle), regions }]} /></>;
 }
