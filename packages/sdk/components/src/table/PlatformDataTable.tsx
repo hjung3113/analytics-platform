@@ -227,7 +227,7 @@ type TableBaseProps<T> = {
   pageSize?: number;
   /** Short, localized inline content after the SDK-owned count for the displayed offset result. */
   resultSummaryText?: ReactNode;
-  /** Hide wrapping result text when it repeats the same value already shown in the applied page Context. */
+  /** Hide result text that wraps or adds a row to the result band when it repeats the applied page Context. */
   resultSummaryTextRepeatsPageContext?: boolean;
   /** Optional keyset/externally paged surface: summary and previous/next controls are owned by the caller.
    * `loadPage` returns the current chunk; no result-wide total is claimed. Default keeps offset pagination. */
@@ -639,7 +639,7 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
   const refreshStatus = refreshing && <><span className="whitespace-pre-wrap">{'  '}</span><span className="inline-flex w-max items-center gap-1 align-bottom">
     <Loader2 className="size-3 animate-spin" aria-hidden />{t('refreshing')}
   </span></>;
-  const resultCount = hasResultSummaryText ? (
+  const resultCount = hasResultSummaryText && typeof resultSummary === 'string' ? (
     <TableResultSummary count={resultSummary} caption={resultSummaryText} refresh={refreshStatus}
       live={groupedOutcome ? 'off' : 'polite'} separate={!mergeToolbar} repeatsPageContext={p.resultSummaryTextRepeatsPageContext === true} />
   ) : (
@@ -649,7 +649,7 @@ function DataTable<T>(props: PlatformDataTableProps<T>) {
     <div data-table-status-line className={cn('relative flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs text-text-muted', p.fill && 'shrink-0', !mergeToolbar && 'min-h-9 border-t border-border-subtle px-3 py-1.5')}>
       {!mergeToolbar && filterLine}
       {descriptionByCount ? <span className={cn('inline-flex min-w-0 items-center gap-2', hasResultSummaryText && 'max-w-full')}><ToolbarDescription subtitle={p.subtitle} lang={lang} descriptionId={descriptionId} />{resultCount}</span> : resultCount}
-      <span className="relative flex min-w-0 max-w-full flex-wrap items-center gap-2">
+      <span data-table-result-trust className="relative flex min-w-0 max-w-full flex-wrap items-center gap-2">
         {shown && <DataTrustIndicatorContent trust={shown.trust} assessments={shown.assessments} className="min-h-6" wrap />}
       </span>
     </div>
