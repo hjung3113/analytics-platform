@@ -21,12 +21,12 @@ import { chartData, chartColors as colors, cellKey as keyOf, chartDiagnostic as 
 import { KindLegend } from './analysisChartKinds';
 import { heatmapMinCanvasHeight, heatmapSymbolSize } from './analysisChartGeometry';
 import { HeatmapGridContext, isHeatmapSizedByEngine } from './heatmapGridContext';
-import { CHART_HEIGHTS, selectionRing } from './chartMarks';
+import { CHART_HEIGHTS, chartFontFamily, selectionRing } from './chartMarks';
 import { categoryOtherBlocked, categoryOtherWarning, validCategoryTopN, type CategoryTopN } from './categoryTopN';
 import { AnalysisSectionContext, resolveAnalysisChartSize, analysisChartHeight, fillChartHeight, FILL_CARD_CLASS, FILL_PLOT_CLASS, type ChartSize } from '../archetypes/AnalysisSectionContext';
 import { useElementSize } from '../state/useElementSize';
 import { ChartStatusLegend } from './ChartStatusLegend';
-import { distinctStatuses, heatmapSelectionBackings, heatmapSelectionOutlines, heatmapStatusOutlines, statusMarker, statusText, type ChartStatus } from './chartStatus';
+import { distinctStatuses, heatmapOutlineColors, heatmapSelectionOutlines, heatmapStatusLabelSize, heatmapStatusOutlines, statusColorToken, statusMarker, statusText, type ChartStatus } from './chartStatus';
 import { AnalysisChartPart, ChartHeading, ChartTrustFooter, ChartLegendLabel, ChartLegendLayout } from './analysisChartFrameParts';
 import { DeclaredQueryPanelContext, useEmbeddedChrome, useInWorkspacePanel, WorkspacePanelVisibleContext } from '../workspace/panelContext';
 import { useHeldDrawing } from './chartDrawing';
@@ -420,20 +420,67 @@ export function AnalysisChart(p: AnalysisChartProps) {
       return shade === undefined ? undefined : tone(shade);
     }
     const fillColor = (cell: HeatmapCell) => categories ? tone(categoryTokens(cell).fill) : cellColor(cell.value);
-    const cellLabel = (cell: HeatmapCell) => {
-      const marker = cell.status && !borderOnly ? statusMarker(cell.status) : undefined;
+    const cellLabel = (cell: HeatmapCell, valueLabel: string | undefined) => {
+      const marker = cell.status && !borderOnly ? statusMarker(cell.status, {
+        fontSize: theme.referenceLine.label.fontSize,
+        color: tone(statusColorToken(cell.status)),
+        surface: tone('surface-card'),
+      }) : undefined;
       if (!categories) return marker;
-      return { ...marker, show: true, color: tone(categoryTokens(cell).text), formatter: `${valueText(cell.value)}${marker ? `\n${marker.formatter}` : ''}` };
+      return { ...marker, show: true, color: tone(categoryTokens(cell).text), formatter: `${valueLabel}${marker ? `\n${marker.formatter}` : ''}` };
     };
-    const cellStyle = (cell: HeatmapCell) => ({
-        color: fillColor(cell), ...(categories ? { opacity: 1 } : {}),
-        borderColor: tone(colors.pattern),
-        borderWidth: !cell.status && cell.value === null ? 1 : 0,
-        borderType: 'dashed',
-    });
-    const cellValue = (c: HeatmapCell) => [xIndex.get(c.x) ?? -1, yIndex.get(c.y) ?? -1, c.value];
-    const symbolSize = spec.kind === 'heatmap' ? heatmapSymbolSize(plotSize.width, plotSize.height, spec.xLabels.length, spec.yLabels.length) : [0, 0];
-    const outlineIds = new Set<string>();
+    const heatmapSeries = () => {
+      if (spec.kind !== 'heatmap') return [];
+      const size = heatmapSymbolSize(plotSize.width, plotSize.height, spec.xLabels.length, spec.yLabels.length);
+      const takenIds = new Set<string>();
+      const selectionStroke = tone(colors.selection);
+      const paint = heatmapOutlineColors(selectionStroke, tone, theme.tooltip.textStyle.color);
+      let labelFontFamily: string | undefined;
+      const statusCells: Parameters<typeof heatmapStatusOutlines>[0][number][] = [];
+      const selectionItems: Parameters<typeof heatmapSelectionOutlines>[0][number][] = [];
+      const data = cells.map(cell => {
+        const key = keyOf(cell.x, cell.y);
+        const controlled = key === controlledKey;
+        const outlined = controlledCell === undefined ? activeSet.has(key) : controlled;
+        const x = xIndex.get(cell.x) ?? -1;
+        const y = yIndex.get(cell.y) ?? -1;
+        const value = [x, y, cell.value];
+        const fill = fillColor(cell);
+        const status = cell.status;
+        const valueLabel = categories ? valueText(cell.value) : undefined;
+        if (status) {
+          if (fill === undefined) throw new TypeError('Heatmap status requires a fill color');
+          statusCells.push({ value, status, fill, opacity: 1 });
+        }
+        if (outlined && fill !== undefined && x >= 0 && y >= 0) {
+          const statusSelection = status && {
+            hasBacking: paint.status(status, fill).backing !== undefined,
+            measureLabel: () => heatmapStatusLabelSize(valueLabel, borderOnly ? undefined : status, {
+              fontFamily: labelFontFamily ??= chartFontFamily(),
+              fontSize: theme.referenceLine.label.fontSize,
+              fontWeight: 400,
+            }),
+          };
+          selectionItems.push({ x, y, backing: status ? undefined : paint.selection(fill).backing, status: statusSelection, dashed: cell.value === null && !controlled });
+        }
+        const showPattern = !outlined && !cell.status && cell.value === null;
+        return {
+          value,
+          itemStyle: {
+            color: fill,
+            borderColor: tone(colors.pattern),
+            borderWidth: showPattern ? 1 : 0,
+            borderType: cell.value === null && !controlled ? 'dashed' : 'solid',
+          },
+          ...(categories || (status && !borderOnly) ? { label: { ...cellLabel(cell, valueLabel), position: 'inside' } } : {}),
+        };
+      });
+      return [
+        { type: 'scatter', symbol: 'rect', symbolSize: size, itemStyle: { opacity: 1 }, emphasis: { disabled: true, focus: 'none', scale: false, itemStyle: { color: 'inherit', opacity: 1 } }, ...referenceMarkOptions(theme, spec.referenceMarks), data },
+        ...heatmapStatusOutlines(statusCells, size, takenIds, paint.status),
+        ...heatmapSelectionOutlines(selectionItems, size, takenIds, selectionStroke, paint.gutter),
+      ];
+    };
     const option: EChartsCoreOption = extended ? extended.option(active, topN ? topNSplit : undefined) : spec.kind === 'heatmap' ? {
       tooltip: kindItemTooltip<{ dataIndex: number }>(params => {
         const c = cells[params.dataIndex];
@@ -443,26 +490,7 @@ export function AnalysisChart(p: AnalysisChartProps) {
       xAxis: { type: 'category', data: spec.xLabels, axisLine: theme.axisLine, axisLabel: { ...theme.axisLabel, interval: 'auto', hideOverlap: true }, splitLine: theme.splitLine },
       yAxis: { type: 'category', data: spec.yLabels, axisLine: theme.axisLine, axisLabel: { ...theme.axisLabel, interval: rowFloor ? 0 : 'auto', hideOverlap: !rowFloor }, splitLine: theme.splitLine },
       ...brushOptions(),
-      // Cells fill their slots. Selection uses the separate outline without scaling or recoloring the fill.
-      series: [{ type: 'scatter', symbol: 'rect', symbolSize, itemStyle: { opacity: 1 }, emphasis: { disabled: true, focus: 'none', scale: false, itemStyle: { color: 'inherit', opacity: 1 } }, ...referenceMarkOptions(theme, spec.referenceMarks), data: cells.map(c => ({
-        value: cellValue(c),
-        itemStyle: cellStyle(c),
-        ...(categories || (c.status && !borderOnly) ? { label: { ...cellLabel(c), position: 'inside' } } : {}),
-      })) }, ...heatmapStatusOutlines(cells.flatMap(c => {
-        if (!c.status) return [];
-        const fill = fillColor(c);
-        if (fill === undefined) throw new TypeError('Heatmap status requires a fill color');
-        return [{ value: cellValue(c), status: c.status, fill, opacity: 1 }];
-      }), symbolSize, outlineIds), ...heatmapSelectionBackings(cells.flatMap(c => {
-        const key = keyOf(c.x, c.y);
-        const outlined = controlledCell === undefined ? activeSet.has(key) : key === controlledKey;
-        const fill = fillColor(c);
-        return outlined && !c.status && fill !== undefined ? [{ value: cellValue(c), fill }] : [];
-      }), tone(colors.selection), symbolSize, outlineIds), ...heatmapSelectionOutlines(cells.flatMap(c => {
-        const key = keyOf(c.x, c.y);
-        const outlined = controlledCell === undefined ? activeSet.has(key) : key === controlledKey;
-        return outlined ? [cellValue(c)] : [];
-      }), symbolSize, outlineIds)],
+      series: heatmapSeries(),
     } : {
       tooltip: kindItemTooltip<{ dataIndex: number }>(params => {
         const row = rows[params.dataIndex];

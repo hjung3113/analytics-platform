@@ -24,9 +24,9 @@ type SymbolPath = {
   scaleX?: number;
   scaleY?: number;
   currentStates?: string[];
-  style?: { fill?: string; stroke?: string; lineWidth?: number; opacity?: number; shadowBlur?: number };
+  style?: { fill?: string; stroke?: string; lineWidth?: number; opacity?: number };
 };
-type SymbolGroup = {
+type SymbolGroup = SymbolPath & {
   childAt: (index: number) => SymbolPath | undefined;
 };
 type ChartLike = {
@@ -70,7 +70,7 @@ function readScatterCells(chart: ChartLike) {
   });
   const data = chart.getModel().getSeriesByIndex(0)?.getData();
   if (!data) return [];
-  const cells: { dataIndex: number; fill: string | undefined; opacity: number; scaleX: number; scaleY: number; stroke: string | undefined; lineWidth: number | undefined; shadowBlur: number | undefined; states: string[] }[] = [];
+  const cells: { dataIndex: number; fill: string | undefined; opacity: number; scaleX: number; scaleY: number; stroke: string | undefined; lineWidth: number | undefined; states: string[] }[] = [];
   for (let i = 0; i < data.count(); i++) {
     const path = data.getItemGraphicEl(i)?.childAt(0);
     if (!path) continue;
@@ -82,7 +82,6 @@ function readScatterCells(chart: ChartLike) {
       scaleY: path.scaleY ?? 1,
       stroke: path.style?.stroke,
       lineWidth: path.style?.lineWidth,
-      shadowBlur: path.style?.shadowBlur,
       states: path.currentStates ?? [],
     });
   }
@@ -234,12 +233,11 @@ describe('heatmap cells keep resting fill colour and size in hover, highlight an
     for (const c of afterClickLeave) expect(c.states).not.toContain('emphasis');
     expect(afterClickLeave.map(c => c.fill)).toEqual(expectedFills);
     expect(afterClickLeave.map(c => ({ scaleX: c.scaleX, scaleY: c.scaleY, opacity: c.opacity }))).toEqual(restingSizes);
-    // Selection outline is still drawn on the selected cell
-    if (spec.cells[0]?.status) {
-      expect(afterClickLeave[0]?.shadowBlur).toBe(6);
-    } else {
-      expect(afterClickLeave[0]?.stroke).toBe(readColorToken('chart-selection-outline'));
-      expect(afterClickLeave[0]?.lineWidth).toBe(1.5);
+    // The status selection is a separate custom ring covered by the live geometry tests.
+    if (!spec.cells[0]?.status) {
+      const mark = chart.getModel().getSeriesByIndex(1)?.getData().getItemGraphicEl(0);
+      expect(mark?.style?.stroke).toBe(readColorToken('chart-selection-outline'));
+      expect(mark?.style?.lineWidth).toBe(1.5);
     }
 
     // 4. Table selection on second cell also preserves fill and size
