@@ -17,6 +17,7 @@ import { ManagedSystemPill, SeverityBadge } from '../../../../ui/index';
 import {
   Button,
   DetailPanelSectionNav,
+  FieldList,
   FieldRow,
   PanelSectionTitle,
   PanelTitleBlock,
@@ -139,22 +140,24 @@ export function FullFindingDetail({
 
           {/* Metadata grid — Source Type / Severity / Confidence / Status */}
           <div data-anchor="metadata" className="flex flex-col gap-2">
-            <FieldRow label="소스 유형" inset="none">
-              <FitBadge>{FINDING_SOURCE_TYPE_LABELS[finding.source_type]}</FitBadge>
-            </FieldRow>
-            <FieldRow label="심각도" inset="none">
-              <SeverityBadge severity={finding.severity as SeverityEnum} />
-            </FieldRow>
-            <FieldRow label="신뢰도" inset="none">
-              {finding.confidence !== null ? (
-                FINDING_CONFIDENCE_LABELS[finding.confidence]
-              ) : (
-                <span className="text-text-muted">—</span>
-              )}
-            </FieldRow>
-            <FieldRow label="상태" inset="none">
-              <FitBadge>{FINDING_STATUS_LABELS[finding.status]}</FitBadge>
-            </FieldRow>
+            <FieldList columns>
+              <FieldRow label="소스 유형" inset="none">
+                <FitBadge>{FINDING_SOURCE_TYPE_LABELS[finding.source_type]}</FitBadge>
+              </FieldRow>
+              <FieldRow label="심각도" inset="none">
+                <SeverityBadge severity={finding.severity as SeverityEnum} />
+              </FieldRow>
+              <FieldRow label="신뢰도" inset="none">
+                {finding.confidence !== null ? (
+                  FINDING_CONFIDENCE_LABELS[finding.confidence]
+                ) : (
+                  <span className="text-text-muted">—</span>
+                )}
+              </FieldRow>
+              <FieldRow label="상태" inset="none">
+                <FitBadge>{FINDING_STATUS_LABELS[finding.status]}</FitBadge>
+              </FieldRow>
+            </FieldList>
             {notActionableHistory ? <p className="text-xs text-text-muted">{notActionableHistory}</p> : null}
             <FindingOwnerField
               key={finding.id}
@@ -164,14 +167,16 @@ export function FullFindingDetail({
               actorsError={actorsError}
               eligibleOwners={eligibleOwners}
             />
-            <FieldRow label="생성자" inset="none">
-              <UserChip
-                user={{
-                  display_name: actorsById.get(finding.created_by) ?? readErrorMessage(actorsError, GLOSSARY.unknownUser),
-                }}
-                size="sm"
-              />
-            </FieldRow>
+            <FieldList columns>
+              <FieldRow label="생성자" inset="none">
+                <UserChip
+                  user={{
+                    display_name: actorsById.get(finding.created_by) ?? readErrorMessage(actorsError, GLOSSARY.unknownUser),
+                  }}
+                  size="sm"
+                />
+              </FieldRow>
+            </FieldList>
           </div>
 
           <SectionDivider />
@@ -179,21 +184,23 @@ export function FullFindingDetail({
           {/* Execution — keep the next step visible before Evidence. */}
           <div data-anchor="execution" className="flex flex-col gap-2">
             <PanelSectionTitle>실행</PanelSectionTitle>
-            <FieldRow label={GLOSSARY.linkedTask} inset="none">
-              {finding.linked_task_id !== null ? (
-                canLink(linkedTaskTo) ? (
-                  <HostLink to={linkedTaskTo} className={LINKED_TASK_CHIP_CLASS}>
-                    {linkedTaskLabel}
-                    <span className="shrink-0 whitespace-nowrap text-xs text-text-muted">이동</span>
-                  </HostLink>
+            <FieldList columns>
+              <FieldRow label={GLOSSARY.linkedTask} inset="none">
+                {finding.linked_task_id !== null ? (
+                  canLink(linkedTaskTo) ? (
+                    <HostLink to={linkedTaskTo} className={LINKED_TASK_CHIP_CLASS}>
+                      {linkedTaskLabel}
+                      <span className="shrink-0 whitespace-nowrap text-xs text-text-muted">이동</span>
+                    </HostLink>
+                  ) : (
+                    <span className={LINKED_TASK_CHIP_CLASS}>{linkedTaskLabel}</span>
+                  )
                 ) : (
-                  <span className={LINKED_TASK_CHIP_CLASS}>{linkedTaskLabel}</span>
-                )
-              ) : (
-                <span className="text-text-muted">—</span>
-              )}
-            </FieldRow>
-            <FindingExecutionRequestRow controller={executionController} />
+                  <span className="text-text-muted">—</span>
+                )}
+              </FieldRow>
+              <FindingExecutionRequestRow controller={executionController} />
+            </FieldList>
           </div>
           <FindingExecutionRequestDraftSlot finding={finding} controller={executionController} />
 
@@ -214,24 +221,28 @@ export function FullFindingDetail({
 
           {/* Primary Managed System */}
           <div data-anchor="managed-system" className="flex flex-col gap-2">
-            <FieldRow label="시스템" inset="none">
-              <ManagedSystemPill
-                name={managedSystemsById.get(finding.primary_managed_system_id) ?? '시스템'}
-              />
-            </FieldRow>
+            <FieldList columns>
+              <FieldRow label="시스템" inset="none">
+                <ManagedSystemPill
+                  name={managedSystemsById.get(finding.primary_managed_system_id) ?? '시스템'}
+                />
+              </FieldRow>
+            </FieldList>
           </div>
 
           {/* Affected Analytics Area */}
           <div data-anchor="analytics-area" className="flex flex-col gap-2">
-            <FieldRow label="분석 영역" inset="none">
-              {finding.analytics_area_id !== null ? (
-                <FitBadge>
-                  {analyticsAreasById.get(finding.analytics_area_id) ?? '분석 영역'}
-                </FitBadge>
-              ) : (
-                <span className="text-text-muted">—</span>
-              )}
-            </FieldRow>
+            <FieldList columns>
+              <FieldRow label="분석 영역" inset="none">
+                {finding.analytics_area_id !== null ? (
+                  <FitBadge>
+                    {analyticsAreasById.get(finding.analytics_area_id) ?? '분석 영역'}
+                  </FitBadge>
+                ) : (
+                  <span className="text-text-muted">—</span>
+                )}
+              </FieldRow>
+            </FieldList>
           </div>
 
           <SectionDivider />
@@ -239,97 +250,99 @@ export function FullFindingDetail({
           {/* Linked VOC — why this Finding exists */}
           <div data-anchor="links" className="flex flex-col gap-2">
             <PanelSectionTitle>연결된 VOC</PanelSectionTitle>
-            <FieldRow
-              label={
-                finding.source_type === 'voc_cluster' ? GLOSSARY.linkedCluster : GLOSSARY.linkedVoc
-              }
-              inset="none"
-            >
-              {finding.source_type === 'voc' && linkedSourceTo !== null ? (
-                canLink(linkedSourceTo) ? (
-                  <HostLink to={linkedSourceTo} className={LINKED_SOURCE_CLASS}>
-                    {linkedVocLabel}
-                  </HostLink>
+            <FieldList columns>
+              <FieldRow
+                label={
+                  finding.source_type === 'voc_cluster' ? GLOSSARY.linkedCluster : GLOSSARY.linkedVoc
+                }
+                inset="none"
+              >
+                {finding.source_type === 'voc' && linkedSourceTo !== null ? (
+                  canLink(linkedSourceTo) ? (
+                    <HostLink to={linkedSourceTo} className={LINKED_SOURCE_CLASS}>
+                      {linkedVocLabel}
+                    </HostLink>
+                  ) : (
+                    <span className={LINKED_SOURCE_CLASS}>{linkedVocLabel}</span>
+                  )
+                ) : finding.source_type === 'voc_cluster' &&
+                  linkedSourceTo !== null &&
+                  linkedClusterDisplayId !== null ? (
+                  // #1174b U2-2: named only after an authorized Cluster read succeeds;
+                  // a denied or not-found read renders the safe placeholder below.
+                  canLink(linkedSourceTo) ? (
+                    <HostLink to={linkedSourceTo} className={LINKED_SOURCE_CLASS}>
+                      {linkedClusterLabel}
+                    </HostLink>
+                  ) : (
+                    <span className={LINKED_SOURCE_CLASS}>{linkedClusterLabel}</span>
+                  )
                 ) : (
-                  <span className={LINKED_SOURCE_CLASS}>{linkedVocLabel}</span>
-                )
-              ) : finding.source_type === 'voc_cluster' &&
-                linkedSourceTo !== null &&
-                linkedClusterDisplayId !== null ? (
-                // #1174b U2-2: named only after an authorized Cluster read succeeds;
-                // a denied or not-found read renders the safe placeholder below.
-                canLink(linkedSourceTo) ? (
-                  <HostLink to={linkedSourceTo} className={LINKED_SOURCE_CLASS}>
-                    {linkedClusterLabel}
-                  </HostLink>
+                  <span className="text-text-muted">—</span>
+                )}
+              </FieldRow>
+              <FieldRow label="근거 VOC" inset="none">
+                {evidenceVocs.status === 'loading' ? (
+                  <div className="w-40" aria-label="근거 VOC 불러오는 중">
+                    <SkeletonBlocks blocks={[{ kind: 'body', size: 'compact', width: 'full' }]} />
+                  </div>
+                ) : evidenceVocs.status === 'error' ? (
+                  <p className="text-sm text-text-danger">근거 VOC 목록을 불러오지 못했습니다.</p>
+                ) : evidenceVocs.items.length === 0 ? (
+                  <span className="text-text-muted">—</span>
                 ) : (
-                  <span className={LINKED_SOURCE_CLASS}>{linkedClusterLabel}</span>
-                )
-              ) : (
-                <span className="text-text-muted">—</span>
-              )}
-            </FieldRow>
-            <FieldRow label="근거 VOC" inset="none">
-              {evidenceVocs.status === 'loading' ? (
-                <div className="w-40" aria-label="근거 VOC 불러오는 중">
-                  <SkeletonBlocks blocks={[{ kind: 'body', size: 'compact', width: 'full' }]} />
-                </div>
-              ) : evidenceVocs.status === 'error' ? (
-                <p className="text-sm text-text-danger">근거 VOC 목록을 불러오지 못했습니다.</p>
-              ) : evidenceVocs.items.length === 0 ? (
-                <span className="text-text-muted">—</span>
-              ) : (
-                <div className="flex flex-col items-end gap-1.5" data-testid="linked-evidence-voc-list">
-                  {evidenceVocs.items.map((item) => {
-                    if (item.kind === 'loading') {
-                      return (
-                        <span key={item.linkId} className="text-sm text-text-muted">
-                          불러오는 중…
-                        </span>
-                      );
-                    }
-                    if (item.kind === 'error') {
-                      return (
-                        <span key={item.linkId} className="text-sm text-text-danger">
-                          근거 VOC를 불러오지 못했습니다.
-                        </span>
-                      );
-                    }
-                    if (item.kind === 'restricted') {
-                      return (
-                        <span
-                          key={item.linkId}
-                          className="inline-flex items-center gap-1.5 text-sm text-text-muted"
-                          data-testid="linked-evidence-voc-restricted"
-                        >
-                          <span className="inline-flex items-center gap-1 rounded border border-border-subtle bg-surface-blocked px-2 py-0.5 text-xs font-medium text-text-muted">
-                            <Lock className="h-3 w-3" aria-hidden="true" />
-                            권한 제한
+                  <div className="flex flex-col items-end gap-1.5" data-testid="linked-evidence-voc-list">
+                    {evidenceVocs.items.map((item) => {
+                      if (item.kind === 'loading') {
+                        return (
+                          <span key={item.linkId} className="text-sm text-text-muted">
+                            불러오는 중…
                           </span>
-                          <span>접근할 수 없는 항목</span>
+                        );
+                      }
+                      if (item.kind === 'error') {
+                        return (
+                          <span key={item.linkId} className="text-sm text-text-danger">
+                            근거 VOC를 불러오지 못했습니다.
+                          </span>
+                        );
+                      }
+                      if (item.kind === 'restricted') {
+                        return (
+                          <span
+                            key={item.linkId}
+                            className="inline-flex items-center gap-1.5 text-sm text-text-muted"
+                            data-testid="linked-evidence-voc-restricted"
+                          >
+                            <span className="inline-flex items-center gap-1 rounded border border-border-subtle bg-surface-blocked px-2 py-0.5 text-xs font-medium text-text-muted">
+                              <Lock className="h-3 w-3" aria-hidden="true" />
+                              권한 제한
+                            </span>
+                            <span>접근할 수 없는 항목</span>
+                          </span>
+                        );
+                      }
+                      const vocTo = searchHref('/vocs', { view: 'inbox', selected: item.vocId });
+                      const label = (
+                        <>
+                          <span>{item.title}</span>
+                          <span className="font-mono text-xs text-text-muted">{item.displayId}</span>
+                        </>
+                      );
+                      return canLink(vocTo) ? (
+                        <HostLink key={item.linkId} to={vocTo} className={LINKED_SOURCE_CLASS}>
+                          {label}
+                        </HostLink>
+                      ) : (
+                        <span key={item.linkId} className={LINKED_SOURCE_CLASS}>
+                          {label}
                         </span>
                       );
-                    }
-                    const vocTo = searchHref('/vocs', { view: 'inbox', selected: item.vocId });
-                    const label = (
-                      <>
-                        <span>{item.title}</span>
-                        <span className="font-mono text-xs text-text-muted">{item.displayId}</span>
-                      </>
-                    );
-                    return canLink(vocTo) ? (
-                      <HostLink key={item.linkId} to={vocTo} className={LINKED_SOURCE_CLASS}>
-                        {label}
-                      </HostLink>
-                    ) : (
-                      <span key={item.linkId} className={LINKED_SOURCE_CLASS}>
-                        {label}
-                      </span>
-                    );
-                  })}
-                </div>
-              )}
-            </FieldRow>
+                    })}
+                  </div>
+                )}
+              </FieldRow>
+            </FieldList>
           </div>
 
           <SectionDivider />

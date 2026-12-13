@@ -30,6 +30,7 @@ const LAYOUT_CLASSES = {
     '@min-[28rem]/fields:[&>[data-field-column]]:grid',
     '@min-[28rem]/fields:[&>[data-field-column]]:px-0',
     '@min-[28rem]/fields:[&>[data-field-column]]:[--field-stack-margin:0px]',
+    '@min-[28rem]/fields:[&>[data-field-column]]:[--field-stack-align:flex-start]',
     '@min-[28rem]/fields:[&>[data-field-column]>dd>div.flex-col.items-end]:items-stretch',
     '@min-[28rem]/fields:[&>[data-field-column]>dt]:min-w-0',
     '@min-[28rem]/fields:[&>[data-field-column]>dt]:break-keep',

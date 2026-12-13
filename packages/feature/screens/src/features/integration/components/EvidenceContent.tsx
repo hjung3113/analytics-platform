@@ -48,13 +48,13 @@ export function EvidenceContent({ item }: { item: EvidenceInventoryItem }) {
   const sentiments = lang === 'ko' ? EVIDENCE_SENTIMENT_LABELS : COPY.sentimentValue;
   const importance = lang === 'ko' ? EVIDENCE_IMPORTANCE_LABELS : COPY.importanceValue;
   return <>
-    <FieldList className="break-keep">
+    <FieldList columns className="break-keep">
       <FieldRow label={COPY.finding[lang]} inset="none">{item.finding.display_id} · {item.finding.title}</FieldRow>
       <FieldRow label={COPY.source[lang]} inset="none">
         {sourceTypes[item.source_type]}
         {available && item.source_type !== 'note' && item.source && <> · <EvidenceSource item={item} linked /></>}
       </FieldRow>
-      <FieldRow label={COPY.summary[lang]} inset="none">
+      <FieldRow label={COPY.summary[lang]} inset="none" wide>
         {available ? <span className="whitespace-pre-wrap break-words">{item.quote_or_summary}</span> : COPY.withheld[lang]}
       </FieldRow>
       <FieldRow label={COPY.sentiment[lang]} inset="none">{item.sentiment ? sentiments[item.sentiment] : '—'}</FieldRow>

@@ -213,6 +213,18 @@ test('FieldRow aligns stacked short lines at the row end or column start (#4085)
     }
   }
 
+  // A stacked item takes its content width in both layouts, so a pill or control is not drawn across the column.
+  for (const region of [single, columns]) {
+    for (const testId of ['stack-name', 'stack-id']) {
+      const slack = await region.getByTestId(testId).evaluate(el => {
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        return el.getBoundingClientRect().width - range.getBoundingClientRect().width;
+      });
+      expect(slack, `${testId} hugs its content`).toBeLessThanOrEqual(PX_TOLERANCE);
+    }
+  }
+
   const foldedLineOffsets = await single.getByTestId('stack-capability').evaluate(el => {
     const range = document.createRange();
     range.selectNodeContents(el);
@@ -223,7 +235,7 @@ test('FieldRow aligns stacked short lines at the row end or column start (#4085)
   expect(Math.max(...foldedLineOffsets), 'wrapped stack item starts at the left').toBeLessThanOrEqual(PX_TOLERANCE);
 });
 
-test('FieldRow keeps both lines of a UserChip on one edge (#4085)', async ({ page }) => {
+test('FieldRow aligns the decider name with a wrapped email and preserves short stacks (#4085)', async ({ page }) => {
   const single = page.getByRole('region', { name: '기본 사용자' });
   const columns = page.getByRole('region', { name: '열 사용자' });
   const edges = (name: Locator) => name.evaluate(el => {
@@ -240,6 +252,10 @@ test('FieldRow keeps both lines of a UserChip on one edge (#4085)', async ({ pag
       name: lines(el)[0]!,
       sub: lines(sub).map(line => ({ left: line.left, right: line.right })),
       subStart: sub.getBoundingClientRect().left,
+      nameLineHeight: parseFloat(getComputedStyle(el).lineHeight),
+      nameFontSize: parseFloat(getComputedStyle(el).fontSize),
+      subLineHeight: parseFloat(getComputedStyle(sub).lineHeight),
+      subFontSize: parseFloat(getComputedStyle(sub).fontSize),
     };
   });
 
@@ -250,10 +266,19 @@ test('FieldRow keeps both lines of a UserChip on one edge (#4085)', async ({ pag
 
   const long = await edges(single.getByText('이수현'));
   expect(long.sub.length).toBeGreaterThan(1);
-  expect(Math.abs(long.name.right - long.rowEnd), 'name stays at the row end over a wrapped line').toBeLessThanOrEqual(PX_TOLERANCE);
+  expect(Math.abs(long.name.left - long.subStart), 'name shares the wrapped second line’s left edge').toBeLessThanOrEqual(PX_TOLERANCE);
   expect(Math.max(...long.sub.map(line => Math.abs(line.left - long.subStart))), 'wrapped second line starts at the left')
     .toBeLessThanOrEqual(PX_TOLERANCE);
 
+  expect(long.nameLineHeight, 'name has normal line spacing').toBeGreaterThan(long.nameFontSize);
+  expect(long.subLineHeight, 'wrapped second line has normal line spacing').toBeGreaterThan(long.subFontSize);
+
   const inColumn = await edges(columns.getByText('김지민'));
   expect(Math.abs(inColumn.name.left - inColumn.sub[0]!.left), 'both lines share the column start').toBeLessThanOrEqual(PX_TOLERANCE);
+
+  await single.evaluate(el => { el.style.width = '60rem'; });
+  await expect.poll(async () => {
+    const widened = await edges(single.getByText('이수현'));
+    return widened.sub.length === 1 && Math.abs(widened.name.right - widened.rowEnd) <= PX_TOLERANCE;
+  }, { message: 'name returns to the row end once the email fits' }).toBe(true);
 });

@@ -13,6 +13,7 @@ import { type FindingDto, patchFindingResponseSchema } from '@ap/feature-shared'
 import {
   Button,
   Callout,
+  FieldList,
   FieldRow,
   Select,
   SelectContent,
@@ -112,32 +113,34 @@ export function FindingOwnerField({
   }
   return (
     <div data-testid="finding-owner-field">
-      <FieldRow label={GLOSSARY.owner} inset="none">
-        <span className="inline-flex items-center gap-2">
-          <span>{label}</span>
-          {canManage && !editing && (
-            <Button
-              ref={editButtonRef}
-              variant="secondary"
-              size="sm"
-              onClick={() => {
-                mutation.reset();
-                restoreFocusRef.current = false;
-                setValue(
-                  finding.owner_actor_id
-                    ? `actor:${finding.owner_actor_id}`
-                    : teamId
-                      ? `team:${teamId}`
-                      : 'none',
-                );
-                setEditing(true);
-              }}
-            >
-              {COPY.edit}
-            </Button>
-          )}
-        </span>
-      </FieldRow>
+      <FieldList columns>
+        <FieldRow label={GLOSSARY.owner} inset="none">
+          <span className="inline-flex items-center gap-2">
+            <span>{label}</span>
+            {canManage && !editing && (
+              <Button
+                ref={editButtonRef}
+                variant="secondary"
+                size="sm"
+                onClick={() => {
+                  mutation.reset();
+                  restoreFocusRef.current = false;
+                  setValue(
+                    finding.owner_actor_id
+                      ? `actor:${finding.owner_actor_id}`
+                      : teamId
+                        ? `team:${teamId}`
+                        : 'none',
+                  );
+                  setEditing(true);
+                }}
+              >
+                {COPY.edit}
+              </Button>
+            )}
+          </span>
+        </FieldRow>
+      </FieldList>
       {editing && (
         // eslint-disable-next-line jsx-a11y/no-static-element-interactions -- Escape bubbles from the focusable owner Select and buttons inside; the wrapper has no role because it is not itself interactive
         <div

@@ -5,7 +5,7 @@ import { useHostSeam } from '../../../lib/host/host-seam';
 import { PERMISSION_GROUP_COPY } from '../../../lib/copy/permission-groups';
 
 import { OutlineBadge } from '../../../ui/index';
-import { Button, DetailPanelFullscreenToggle, FieldRow, PanelSectionTitle, cn } from '@ap/ui';
+import { Button, DetailPanelFullscreenToggle, FieldList, FieldRow, PanelSectionTitle, cn } from '@ap/ui';
 import * as React from 'react';
 
 import { ADMIN_PERMISSIONS_COPY, PERMISSION_REVIEW_TEXT as COPY } from '../../../lib/copy/admin-permissions';
@@ -91,23 +91,25 @@ export function PermissionRequestDetail({
       {/* A batch shares requester, reason and expiry, so its review notes show once (#2408); held rows show in the checklist. */}
       <section className="flex flex-col gap-2 break-keep">
         <PanelSectionTitle>{COPY.requestInfo[lang]}</PanelSectionTitle>
-        <FieldRow label={COPY.requester[lang]} inset="none">{requester}</FieldRow>
-        <FieldRow label={COPY.capability[lang]} inset="none">
-          {batch ? <span>{batch.items.map((item, index) => <React.Fragment key={item.id}>
-            {index > 0 && ', '}<ReviewCapabilityName id={item.requested_capability} />
-          </React.Fragment>)}</span> :
-            <span className="flex flex-wrap items-center gap-2">
-              <ReviewCapabilityName id={request.requested_capability} />
-              {request.in_declarations === false ? <OutlineBadge>{UNDECLARED_CAPABILITY_LABEL}</OutlineBadge> : null}
-            </span>}
-        </FieldRow>
-        <FieldRow label={COPY.scope[lang]} inset="none">{scope}</FieldRow>
-        <FieldRow label={COPY.expiration[lang]} inset="none">
-          {request.requested_expiration ? formatDateOnly(request.requested_expiration.slice(0, 10)) : COPY.noExpiration[lang]}
-        </FieldRow>
-        <FieldRow label={COPY.submittedAt[lang]} inset="none">
-          <FeatureTimestamp at={request.created_at} notation="summary" className="tabular-nums break-keep" />
-        </FieldRow>
+        <FieldList columns>
+          <FieldRow label={COPY.requester[lang]} inset="none">{requester}</FieldRow>
+          <FieldRow label={COPY.capability[lang]} inset="none">
+            {batch ? <span>{batch.items.map((item, index) => <React.Fragment key={item.id}>
+              {index > 0 && ', '}<ReviewCapabilityName id={item.requested_capability} />
+            </React.Fragment>)}</span> :
+              <span className="flex flex-wrap items-center gap-2">
+                <ReviewCapabilityName id={request.requested_capability} />
+                {request.in_declarations === false ? <OutlineBadge>{UNDECLARED_CAPABILITY_LABEL}</OutlineBadge> : null}
+              </span>}
+          </FieldRow>
+          <FieldRow label={COPY.scope[lang]} inset="none">{scope}</FieldRow>
+          <FieldRow label={COPY.expiration[lang]} inset="none">
+            {request.requested_expiration ? formatDateOnly(request.requested_expiration.slice(0, 10)) : COPY.noExpiration[lang]}
+          </FieldRow>
+          <FieldRow label={COPY.submittedAt[lang]} inset="none">
+            <FeatureTimestamp at={request.created_at} notation="summary" className="tabular-nums break-keep" />
+          </FieldRow>
+        </FieldList>
         <OriginalDisclosure>
           <pre className="whitespace-pre-wrap break-all font-mono">{JSON.stringify({
             ...(batch ? { batch_id: batch.id } : {}),
@@ -237,14 +239,16 @@ function PermissionRequestRiskReview({
       // A one-permission group draws like a single request, so «요청 만료일 없음» has one look in every case (#2679).
       <PermissionMemberRiskReview request={request} managedSystemNames={managedSystemNames} />
     )}
-    <FieldRow label={copy.requesterRole} inset="none">{ROLE_LEVEL_DISPLAY_LABELS[request.requester.role_level]}</FieldRow>
-    <FieldRow label={copy.reviewAuthority} inset="none">
-      <ReviewCapabilityName id={request.administrative_authority.capability} /> · {request.administrative_authority.allowed ? copy.allowed : copy.forbidden}
-    </FieldRow>
-    {request.administrative_authority.is_requester ? <FieldRow label={copy.selfRequest} inset="none">
-      {request.administrative_authority.permission_self_approval === 'allowed' ? copy.selfApprovalAllowed : copy.selfApprovalForbidden}
-      {' · '}{request.administrative_authority.self_approval_required ? copy.selfApprovalReasonRequired : copy.selfApprovalReasonOptional}
-    </FieldRow> : null}
+    <FieldList columns>
+      <FieldRow label={copy.requesterRole} inset="none">{ROLE_LEVEL_DISPLAY_LABELS[request.requester.role_level]}</FieldRow>
+      <FieldRow label={copy.reviewAuthority} inset="none">
+        <ReviewCapabilityName id={request.administrative_authority.capability} /> · {request.administrative_authority.allowed ? copy.allowed : copy.forbidden}
+      </FieldRow>
+      {request.administrative_authority.is_requester ? <FieldRow label={copy.selfRequest} inset="none">
+        {request.administrative_authority.permission_self_approval === 'allowed' ? copy.selfApprovalAllowed : copy.selfApprovalForbidden}
+        {' · '}{request.administrative_authority.self_approval_required ? copy.selfApprovalReasonRequired : copy.selfApprovalReasonOptional}
+      </FieldRow> : null}
+    </FieldList>
   </section>;
 }
 
@@ -289,7 +293,7 @@ function PermissionMemberRiskReview({ request, managedSystemNames, borderedIndic
         </ul>
       ) : null}
       {roleRequired ? <p className="text-sm text-text-secondary">{copy.findingRoleRequired}</p> : null}
-      <div className="flex flex-col gap-1">
+      <FieldList columns>
         <FieldRow label={copy.effectiveDecision} inset="none">
           {effectiveDecision}
           {request.effective_access.scope.kind === 'all' ||
@@ -320,7 +324,7 @@ function PermissionMemberRiskReview({ request, managedSystemNames, borderedIndic
             </>
           ) : null}
         </FieldRow>
-      </div>
+      </FieldList>
     </div>
   );
 }

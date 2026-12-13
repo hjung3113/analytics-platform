@@ -1,5 +1,5 @@
 import { OutlineBadge } from '../../../ui/index';
-import { Button, DetailPanelFullscreenToggle, FieldRow, PanelSectionTitle } from '@ap/ui';
+import { Button, DetailPanelFullscreenToggle, FieldList, FieldRow, PanelSectionTitle } from '@ap/ui';
 import type { ReactNode } from 'react';
 
 import { ADMIN_PERMISSIONS_COPY } from '../../../lib/copy/admin-permissions';
@@ -61,48 +61,50 @@ export function PermissionGrantDetail({
         <PanelSectionTitle>
           {kind === 'grants' ? ADMIN_PERMISSIONS_COPY.grantInfo : ADMIN_PERMISSIONS_COPY.denyInfo}
         </PanelSectionTitle>
-        <FieldRow label={ADMIN_PERMISSIONS_COPY.target} inset="none">
-          <span className="flex flex-col gap-0.5">
-            <span>{actorName}</span>
-            <span className="font-mono text-xs text-text-muted">{shortId(item.actor_id)}</span>
-          </span>
-        </FieldRow>
-        <FieldRow label={ADMIN_PERMISSIONS_COPY.permission} inset="none">
-          <span className="flex flex-col gap-0.5">
-            {isDeclaredCapabilityId(item.capability) ? (
-              <DeclaredCapabilityName id={item.capability} />
+        <FieldList columns>
+          <FieldRow label={ADMIN_PERMISSIONS_COPY.target} inset="none">
+            <span className="flex flex-col gap-0.5">
+              <span>{actorName}</span>
+              <span className="font-mono text-xs text-text-muted">{shortId(item.actor_id)}</span>
+            </span>
+          </FieldRow>
+          <FieldRow label={ADMIN_PERMISSIONS_COPY.permission} inset="none">
+            <span className="flex flex-col gap-0.5">
+              {isDeclaredCapabilityId(item.capability) ? (
+                <DeclaredCapabilityName id={item.capability} />
+              ) : (
+                <span>{getCapabilityDisplayLabel(item.capability)}</span>
+              )}
+              <span className="flex flex-wrap items-center gap-2">
+                <span className="font-mono text-xs text-text-muted">{item.capability}</span>
+                {item.in_declarations === false ? <OutlineBadge>{UNDECLARED_CAPABILITY_LABEL}</OutlineBadge> : null}
+              </span>
+            </span>
+          </FieldRow>
+          <FieldRow label={ADMIN_PERMISSIONS_COPY.scope} inset="none">
+            {kind === 'grants' && scopeTarget !== null ? (
+              <span className="flex flex-wrap items-center gap-2">
+                <span>{scopeTarget}</span>
+                {item.in_catalog === false ? (
+                  <OutlineBadge>{PERMISSION_SCOPE_COPY.notInCatalog}</OutlineBadge>
+                ) : null}
+              </span>
             ) : (
-              <span>{getCapabilityDisplayLabel(item.capability)}</span>
+              <PermissionScope
+                id={item.managed_system_id}
+                name={systemName}
+              />
             )}
-            <span className="flex flex-wrap items-center gap-2">
-              <span className="font-mono text-xs text-text-muted">{item.capability}</span>
-              {item.in_declarations === false ? <OutlineBadge>{UNDECLARED_CAPABILITY_LABEL}</OutlineBadge> : null}
-            </span>
-          </span>
-        </FieldRow>
-        <FieldRow label={ADMIN_PERMISSIONS_COPY.scope} inset="none">
-          {kind === 'grants' && scopeTarget !== null ? (
-            <span className="flex flex-wrap items-center gap-2">
-              <span>{scopeTarget}</span>
-              {item.in_catalog === false ? (
-                <OutlineBadge>{PERMISSION_SCOPE_COPY.notInCatalog}</OutlineBadge>
-              ) : null}
-            </span>
+          </FieldRow>
+          {kind === 'grants' ? (
+            <GrantFields item={item} actorNames={actorNames} />
           ) : (
-            <PermissionScope
-              id={item.managed_system_id}
-              name={systemName}
-            />
+            <DenyFields item={item} actorNames={actorNames} />
           )}
-        </FieldRow>
-        {kind === 'grants' ? (
-          <GrantFields item={item} actorNames={actorNames} />
-        ) : (
-          <DenyFields item={item} actorNames={actorNames} />
-        )}
-        <FieldRow label={ADMIN_PERMISSIONS_COPY.id} inset="none">
-          <span className="font-mono text-xs text-text-muted">{shortId(item.id)}</span>
-        </FieldRow>
+          <FieldRow label={ADMIN_PERMISSIONS_COPY.id} inset="none">
+            <span className="font-mono text-xs text-text-muted">{shortId(item.id)}</span>
+          </FieldRow>
+        </FieldList>
       </section>
       {kind === 'grants' && onGrantReadFollowUp ? (
         <Button type="button" variant="secondary" onClick={onGrantReadFollowUp}>
@@ -210,7 +212,7 @@ function DenyFields({
       <FieldRow label={ADMIN_PERMISSIONS_COPY.deniedAt} inset="none">
         <FeatureTimestamp at={item.created_at} notation="summary" />
       </FieldRow>
-      <FieldRow label={ADMIN_PERMISSIONS_COPY.denyReason} inset="none">
+      <FieldRow label={ADMIN_PERMISSIONS_COPY.denyReason} inset="none" wide>
         <span className="whitespace-pre-wrap">{item.reason}</span>
       </FieldRow>
     </>

@@ -13,6 +13,7 @@ import {
   type FormFieldControl,
   type ValidationErrors,
   DatePicker,
+  FieldList,
   FieldRow,
   RequiredMark,
   FormField,
@@ -69,14 +70,16 @@ function serverFieldErrors(error: unknown, fallback: string): ValidationErrors<M
   return errors;
 }
 
-function MilestoneCreateField({ label, required = false, error, children }: {
+function MilestoneCreateField({ label, required = false, wide = false, error, children }: {
   label: string;
   required?: boolean;
+  wide?: boolean;
   error: string | undefined;
   children: (control: FormFieldControl) => React.ReactNode;
 }) {
   return (
     <FieldRow
+      wide={wide}
       className="grid grid-cols-[minmax(0,1fr)_minmax(0,14rem)]"
       label={required ? <>{label}<RequiredMark mark="text" /></> : label}
     >
@@ -295,139 +298,141 @@ export function useMilestoneCreateParts({
           </div>
           <div className="border-t border-border-subtle py-2">
             <MilestonePanelSectionTitle className="px-4">속성</MilestonePanelSectionTitle>
-            <MilestoneCreateField label="제목" required error={errors.title}>
-              {(control) => (
-                <Input
-                  {...control}
-                  disabled={createMutation.isPending}
-                  value={title}
-                  onChange={(event) => {
-                    setTitle(event.target.value);
-                    clearError('title');
-                  }}
-                />
-              )}
-            </MilestoneCreateField>
-            <MilestoneCreateField label={GLOSSARY.whyThisMilestoneExists} required error={errors.why}>
-              {(control) => (
-                <Textarea
-                  {...control}
-                  rows={3}
-                  disabled={createMutation.isPending}
-                  value={why}
-                  onChange={(event) => {
-                    setWhy(event.target.value);
-                    clearError('why');
-                  }}
-                />
-              )}
-            </MilestoneCreateField>
-            <MilestoneCreateField label="시스템" required error={errors.managedSystemId}>
-              {(control) => (
-                <Select
-                  value={managedSystemId || NO_SELECTION}
-                  disabled={createMutation.isPending}
-                  onValueChange={(value) => {
-                    handleManagedSystemChange(value === NO_SELECTION ? '' : value);
-                    clearError('managedSystemId');
-                    clearError('analyticsAreaId');
-                    clearError('ownerActorId');
-                  }}
-                >
-                  <SelectTrigger {...control} value={managedSystemId}>
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value={NO_SELECTION}>선택…</SelectItem>
-                    {managedSystems.map((system) => (
-                      <SelectItem key={system.id} value={system.id}>
-                        {system.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              )}
-            </MilestoneCreateField>
-            <MilestoneCreateField label="분석 영역" error={errors.analyticsAreaId}>
-              {(control) => (
-                <Select
-                  value={analyticsAreaId || NO_SELECTION}
-                  disabled={createMutation.isPending}
-                  onValueChange={(value) => {
-                    setAnalyticsAreaId(value === NO_SELECTION ? '' : value);
-                    clearError('analyticsAreaId');
-                  }}
-                >
-                  <SelectTrigger {...control} value={analyticsAreaId}>
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value={NO_SELECTION}>—</SelectItem>
-                    {creatableAreas.map((area) => (
-                      <SelectItem key={area.id} value={area.id}>
-                        {area.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              )}
-            </MilestoneCreateField>
-            <MilestoneCreateField label={GLOSSARY.owner} error={errors.ownerActorId}>
-              {(control) => (
-                <Select
-                  value={ownerActorId || NO_SELECTION}
-                  disabled={createMutation.isPending}
-                  onValueChange={(value) => {
-                    setOwnerActorId(value === NO_SELECTION ? '' : value);
-                    clearError('ownerActorId');
-                  }}
-                >
-                  <SelectTrigger {...control} value={ownerActorId}>
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value={NO_SELECTION}>—</SelectItem>
-                    {actors.map((actor) => (
-                      <SelectItem key={actor.id} value={actor.id}>
-                        {actor.display_name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              )}
-            </MilestoneCreateField>
-            <MilestoneCreateField label={GLOSSARY.start} required error={errors.startDate}>
-              {(control) => (
-                <DatePicker
-                  {...control}
-                  appearance="detail"
-                  disabled={createMutation.isPending}
-                  showValidation={errors.startDate !== undefined}
-                  onInput={() => clearError('startDate')}
-                  value={startDate}
-                  onChange={(value) => {
-                    setStartDate(value ?? '');
-                    clearError('startDate');
-                  }}
-                />
-              )}
-            </MilestoneCreateField>
-            <MilestoneCreateField label={GLOSSARY.target} required error={errors.targetDate}>
-              {(control) => (
-                <DatePicker
-                  {...control}
-                  appearance="detail"
-                  disabled={createMutation.isPending}
-                  showValidation={errors.targetDate !== undefined}
-                  onInput={() => clearError('targetDate')}
-                  value={targetDate}
-                  onChange={(value) => {
-                    setTargetDate(value ?? '');
-                    clearError('targetDate');
-                  }}
-                />
-              )}
-            </MilestoneCreateField>
+            <FieldList columns>
+              <MilestoneCreateField label="제목" required error={errors.title}>
+                {(control) => (
+                  <Input
+                    {...control}
+                    disabled={createMutation.isPending}
+                    value={title}
+                    onChange={(event) => {
+                      setTitle(event.target.value);
+                      clearError('title');
+                    }}
+                  />
+                )}
+              </MilestoneCreateField>
+              <MilestoneCreateField label={GLOSSARY.whyThisMilestoneExists} required wide error={errors.why}>
+                {(control) => (
+                  <Textarea
+                    {...control}
+                    rows={3}
+                    disabled={createMutation.isPending}
+                    value={why}
+                    onChange={(event) => {
+                      setWhy(event.target.value);
+                      clearError('why');
+                    }}
+                  />
+                )}
+              </MilestoneCreateField>
+              <MilestoneCreateField label="시스템" required error={errors.managedSystemId}>
+                {(control) => (
+                  <Select
+                    value={managedSystemId || NO_SELECTION}
+                    disabled={createMutation.isPending}
+                    onValueChange={(value) => {
+                      handleManagedSystemChange(value === NO_SELECTION ? '' : value);
+                      clearError('managedSystemId');
+                      clearError('analyticsAreaId');
+                      clearError('ownerActorId');
+                    }}
+                  >
+                    <SelectTrigger {...control} value={managedSystemId}>
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value={NO_SELECTION}>선택…</SelectItem>
+                      {managedSystems.map((system) => (
+                        <SelectItem key={system.id} value={system.id}>
+                          {system.name}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                )}
+              </MilestoneCreateField>
+              <MilestoneCreateField label="분석 영역" error={errors.analyticsAreaId}>
+                {(control) => (
+                  <Select
+                    value={analyticsAreaId || NO_SELECTION}
+                    disabled={createMutation.isPending}
+                    onValueChange={(value) => {
+                      setAnalyticsAreaId(value === NO_SELECTION ? '' : value);
+                      clearError('analyticsAreaId');
+                    }}
+                  >
+                    <SelectTrigger {...control} value={analyticsAreaId}>
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value={NO_SELECTION}>—</SelectItem>
+                      {creatableAreas.map((area) => (
+                        <SelectItem key={area.id} value={area.id}>
+                          {area.name}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                )}
+              </MilestoneCreateField>
+              <MilestoneCreateField label={GLOSSARY.owner} error={errors.ownerActorId}>
+                {(control) => (
+                  <Select
+                    value={ownerActorId || NO_SELECTION}
+                    disabled={createMutation.isPending}
+                    onValueChange={(value) => {
+                      setOwnerActorId(value === NO_SELECTION ? '' : value);
+                      clearError('ownerActorId');
+                    }}
+                  >
+                    <SelectTrigger {...control} value={ownerActorId}>
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value={NO_SELECTION}>—</SelectItem>
+                      {actors.map((actor) => (
+                        <SelectItem key={actor.id} value={actor.id}>
+                          {actor.display_name}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                )}
+              </MilestoneCreateField>
+              <MilestoneCreateField label={GLOSSARY.start} required error={errors.startDate}>
+                {(control) => (
+                  <DatePicker
+                    {...control}
+                    appearance="detail"
+                    disabled={createMutation.isPending}
+                    showValidation={errors.startDate !== undefined}
+                    onInput={() => clearError('startDate')}
+                    value={startDate}
+                    onChange={(value) => {
+                      setStartDate(value ?? '');
+                      clearError('startDate');
+                    }}
+                  />
+                )}
+              </MilestoneCreateField>
+              <MilestoneCreateField label={GLOSSARY.target} required error={errors.targetDate}>
+                {(control) => (
+                  <DatePicker
+                    {...control}
+                    appearance="detail"
+                    disabled={createMutation.isPending}
+                    showValidation={errors.targetDate !== undefined}
+                    onInput={() => clearError('targetDate')}
+                    value={targetDate}
+                    onChange={(value) => {
+                      setTargetDate(value ?? '');
+                      clearError('targetDate');
+                    }}
+                  />
+                )}
+              </MilestoneCreateField>
+            </FieldList>
           </div>
           <div className="flex items-center gap-2 border-t border-border-subtle px-4 py-3">
             <FormSurfaceSubmit {...surface.submitProps} variant="primary" size="sm">생성</FormSurfaceSubmit>

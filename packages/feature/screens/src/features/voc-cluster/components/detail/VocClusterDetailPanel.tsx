@@ -8,6 +8,7 @@ import {
   Button,
   DetailPanelHeader,
   DetailPanelSectionNav,
+  FieldList,
   FieldRow,
   type PanelSection,
   PanelSectionTitle,
@@ -428,54 +429,56 @@ export function useClusterDetailParts({
 
             <section className="flex flex-col gap-2" data-anchor="properties">
               <PanelSectionTitle>속성</PanelSectionTitle>
-              <FieldRow label="시스템" inset="none">
-                <span data-testid="cluster-detail-managed-system">
-                  <ManagedSystemPill
-                    name={managedSystem?.name ?? '시스템'}
-                    {...(managedSystem?.mark ? { mark: managedSystem.mark } : {})}
-                    {...(managedSystem ? { archived: managedSystem.archived } : {})}
-                  />
-                </span>
-              </FieldRow>
-              <FieldRow label="심각도" inset="none">
-                <span data-testid="cluster-detail-severity">
-                  {data.severity ? FINDING_SEVERITY_LABELS[data.severity] : '미지정'}
-                </span>
-              </FieldRow>
-              <FieldRow label="신뢰도" inset="none">
-                <span data-testid="cluster-detail-confidence">
-                  {data.confidence ? FINDING_CONFIDENCE_LABELS[data.confidence] : '미지정'}
-                </span>
-              </FieldRow>
-              <FieldRow label="담당자" inset="none">
-                <span className="flex flex-col gap-0.5" data-testid="cluster-detail-owner">
-                  <span>
-                    {data.owner_user_id ? (ownerName ?? GLOSSARY.unknownUser) : <UnassignedBadge />}
+              <FieldList columns>
+                <FieldRow label="시스템" inset="none">
+                  <span data-testid="cluster-detail-managed-system">
+                    <ManagedSystemPill
+                      name={managedSystem?.name ?? '시스템'}
+                      {...(managedSystem?.mark ? { mark: managedSystem.mark } : {})}
+                      {...(managedSystem ? { archived: managedSystem.archived } : {})}
+                    />
                   </span>
-                  {data.owner_user_id && !ownerName && (
-                    <span className="font-mono text-xs text-text-muted">
-                      {shortId(data.owner_user_id)}
-                    </span>
-                  )}
-                </span>
-              </FieldRow>
-              <FieldRow label="확정자" inset="none">
-                <span className="flex flex-col gap-0.5" data-testid="cluster-detail-confirmed-by">
-                  <span>
-                    {data.confirmed_by ? (confirmerName ?? GLOSSARY.unknownUser) : '대기 중'}
+                </FieldRow>
+                <FieldRow label="심각도" inset="none">
+                  <span data-testid="cluster-detail-severity">
+                    {data.severity ? FINDING_SEVERITY_LABELS[data.severity] : '미지정'}
                   </span>
-                  {data.confirmed_by && !confirmerName && (
-                    <span className="font-mono text-xs text-text-muted">
-                      {shortId(data.confirmed_by)}
+                </FieldRow>
+                <FieldRow label="신뢰도" inset="none">
+                  <span data-testid="cluster-detail-confidence">
+                    {data.confidence ? FINDING_CONFIDENCE_LABELS[data.confidence] : '미지정'}
+                  </span>
+                </FieldRow>
+                <FieldRow label="담당자" inset="none">
+                  <span className="flex flex-col gap-0.5" data-testid="cluster-detail-owner">
+                    <span>
+                      {data.owner_user_id ? (ownerName ?? GLOSSARY.unknownUser) : <UnassignedBadge />}
                     </span>
-                  )}
-                </span>
-              </FieldRow>
-              <FieldRow label="확정일" inset="none">
-                <span data-testid="cluster-detail-confirmed-at">
-                  {data.confirmed_at ? <FeatureTimestamp at={data.confirmed_at} notation="summary" /> : '대기 중'}
-                </span>
-              </FieldRow>
+                    {data.owner_user_id && !ownerName && (
+                      <span className="font-mono text-xs text-text-muted">
+                        {shortId(data.owner_user_id)}
+                      </span>
+                    )}
+                  </span>
+                </FieldRow>
+                <FieldRow label="확정자" inset="none">
+                  <span className="flex flex-col gap-0.5" data-testid="cluster-detail-confirmed-by">
+                    <span>
+                      {data.confirmed_by ? (confirmerName ?? GLOSSARY.unknownUser) : '대기 중'}
+                    </span>
+                    {data.confirmed_by && !confirmerName && (
+                      <span className="font-mono text-xs text-text-muted">
+                        {shortId(data.confirmed_by)}
+                      </span>
+                    )}
+                  </span>
+                </FieldRow>
+                <FieldRow label="확정일" inset="none">
+                  <span data-testid="cluster-detail-confirmed-at">
+                    {data.confirmed_at ? <FeatureTimestamp at={data.confirmed_at} notation="summary" /> : '대기 중'}
+                  </span>
+                </FieldRow>
+              </FieldList>
             </section>
           </div>
         </div>
