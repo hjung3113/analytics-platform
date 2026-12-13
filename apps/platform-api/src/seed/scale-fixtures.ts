@@ -14,11 +14,12 @@ import {
 } from '../modules/task-requests/index.js';
 import { insertTaskScaleFixture } from '../modules/tasks/index.js';
 
-const taskScaleFixtureWriters = new Map<string, typeof insertTaskScaleFixture>([
-  ['task.milestones', insertMilestoneScaleFixture],
-  ['task_request.task_requests', insertTaskRequestScaleFixture],
-  ['task.tasks', insertTaskScaleFixture],
-]);
+type GenericFixtureTable =
+  | 'core.actors'
+  | 'voc.vocs'
+  | 'finding.findings'
+  | 'finding.evidence_highlights'
+  | 'voc_cluster.voc_clusters';
 
 function stableUuid(workspace: string, label: string): string {
   const chars = createHash('sha1')
@@ -135,25 +136,26 @@ export async function seedPreviewScale(handle: DbHandle, workspaceId: string): P
       };
     };
     // Table/column names are fixed seed-owned constants, never user input.
-    const insert = async (table: string, rows: Record<string, unknown>[], entity?: string) => {
-      if (!rows.length) return;
+    const buildInsertBody = (table: string, rows: Record<string, unknown>[], entity?: string) => {
       const columns = Object.keys(rows[0] ?? {});
       const display = entity ? ', display_id' : '';
       const allocate =
         entity === 'voc'
           ? sql`voc.next_voc_display_id(${workspaceId}::uuid)`
           : sql`core.next_display_id(${workspaceId}::uuid, ${entity ?? ''})`;
-      const insertBody = sql`(${sql.raw(columns.join(','))}${sql.raw(display)})
+      return sql`(${sql.raw(columns.join(','))}${sql.raw(display)})
         select ${sql.raw(columns.map((c) => `r.${c}`).join(','))}${entity ? sql`, ${allocate}` : sql``}
         from jsonb_populate_recordset(null::${sql.raw(table)}, ${JSON.stringify(rows)}::jsonb) r
         where not exists (select 1 from ${sql.raw(table)} old where old.id=r.id)
         on conflict (id) do nothing`;
-      const taskWriter = taskScaleFixtureWriters.get(table);
-      if (taskWriter) {
-        await taskWriter(tx, insertBody);
-      } else {
-        await tx.execute(sql`insert into ${sql.raw(table)} ${insertBody}`);
-      }
+    };
+    const insert = async (
+      table: GenericFixtureTable,
+      rows: Record<string, unknown>[],
+      entity?: string,
+    ) => {
+      if (!rows.length) return;
+      await tx.execute(sql`insert into ${sql.raw(table)} ${buildInsertBody(table, rows, entity)}`);
     };
     const reporters = Array.from({ length: 40 }, (_, i) => ({
       id: stableUuid(workspaceId, `reporter-${i}`),
@@ -305,7 +307,7 @@ export async function seedPreviewScale(handle: DbHandle, workspaceId: string): P
         target_date: new Date(start.getTime() + 90 * 86400_000).toISOString().slice(0, 10),
       };
     });
-    await insert('task.milestones', milestones, 'milestone');
+    await insertMilestoneScaleFixture(tx, buildInsertBody('task.milestones', milestones, 'milestone'));
     const requests = Array.from({ length: 250 }, (_, n) => {
       const b = base('request', n, 249);
       const sourceType = ['voc', 'voc_cluster', 'finding'][n % 3] ?? 'voc';
@@ -329,7 +331,10 @@ export async function seedPreviewScale(handle: DbHandle, workspaceId: string): P
         decided_at: n % 4 ? b.created_at : null,
       };
     });
-    await insert('task_request.task_requests', requests, 'task_request');
+    await insertTaskRequestScaleFixture(
+      tx,
+      buildInsertBody('task_request.task_requests', requests, 'task_request'),
+    );
     const converted = requests.filter((r) => r.status === 'converted');
     // Spread conversions across the full Task history, including Done/Released.
     const taskRequests = new Map(
@@ -365,7 +370,7 @@ export async function seedPreviewScale(handle: DbHandle, workspaceId: string): P
         created_by: admin,
       };
     });
-    await insert('task.tasks', tasks, 'task');
+    await insertTaskScaleFixture(tx, buildInsertBody('task.tasks', tasks, 'task'));
     const members = clusters.flatMap((c, n) =>
       Array.from({ length: 3 + (n % 18) }, (_, k) => {
         const voc = sameSystem(vocs, c.primary_managed_system_id, n * 20 + k);

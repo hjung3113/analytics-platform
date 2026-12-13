@@ -86,6 +86,19 @@ describe('Task responsibility', () => {
     expect(hasTaskResponsibilityChanged({ actorId: null, teamId: null }, { actorId, teamId })).toBe(changed);
   });
 
+  const assignedResponsibilities = [
+    ['Actor', { actorId: 'actor', teamId: null }],
+    ['team', { actorId: null, teamId: 'team' }],
+  ] as const;
+
+  it.each(assignedResponsibilities)('detects clearing an assigned %s', (_kind, from) => {
+    expect(hasTaskResponsibilityChanged(from, { actorId: null, teamId: null })).toBe(true);
+  });
+
+  it.each(assignedResponsibilities)('treats resubmitting the same %s as unchanged', (_kind, from) => {
+    expect(hasTaskResponsibilityChanged(from, { ...from })).toBe(false);
+  });
+
   it.each([
     [null, 'next', 'next'],
     ['current', 'next', 'next'],

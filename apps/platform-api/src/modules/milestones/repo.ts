@@ -48,12 +48,12 @@ const MILESTONE_SELECT = sql`
   target_date::text AS target_date, created_by, created_at, updated_at
 `;
 
-// Omitted status leaves the column default ('planning'). FO ADR-0050.
 /** Set-based insert for the throwaway preview scale seed. */
 export async function insertMilestoneScaleFixture(tx: Tx, insertBody: SQL): Promise<void> {
   await tx.execute(sql`insert into task.milestones ${insertBody}`);
 }
 
+// Omitted status leaves the column default ('planning'). FO ADR-0050.
 export async function insertMilestone(
   tx: Tx,
   input: {
