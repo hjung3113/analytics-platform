@@ -211,13 +211,12 @@ function AuditTrailView() {
   const selectedType = conditions.find(condition => condition.id === 'targetType' && condition.op === 'equals');
   const targetType = selectedType?.op === 'equals' ? selectedType.value : undefined;
   const columns = useMemo<PlatformColumn<AuditRow>[]>(() => [
-    { ...filterColumnProps('at'), size: 150, cell: row => <time dateTime={row.at} className="tabular">{formatListTime(row.at, { timeZone })}</time> },
+    { ...filterColumnProps('at'), size: 160, cell: row => <time dateTime={row.at} className="tabular">{formatListTime(row.at, { timeZone })}</time> },
     { ...filterColumnProps('actor'), size: 110, isCellEmpty: row => !row.actorLabel?.trim(),
       filterChoices: rows => displayChoices(rows, row => ({ value: row.actor, label: row.actorLabel, context: SOURCE_LABEL[row.source][lang] })),
       cell: row => row.actorLabel?.trim() || m('auditTrailUnknownActor') },
-    { ...filterColumnProps('action'), size: 100, cell: row => auditActionLabel(row)[lang] },
-    { ...filterColumnProps('source'), size: 104, cellKind: 'badge', cell: row => <StatusBadge tone={row.source === 'system' ? 'neutral' : 'info'}>{SOURCE_LABEL[row.source][lang]}</StatusBadge> },
-    { ...filterColumnProps('targetType'), value: row => row.target.type, size: 130,
+    { ...filterColumnProps('action'), size: 118, cell: row => auditActionLabel(row)[lang] },
+    { ...filterColumnProps('targetType'), value: row => row.target.type, size: 148,
       filterChoices: () => ({ options: Object.entries(TYPE_LABEL).map(([value, label]) => ({ value, label: label[lang] })), fallbackLabel: m('auditTrailUnknownType') }),
       cell: row => auditTypeLabel(row.target.type)[lang] },
     { ...filterColumnProps('targetId'), sortable: false, value: row => row.target.id, size: 116,
@@ -227,7 +226,9 @@ function AuditTrailView() {
       cell: row => row.target.label?.trim() || <span className="t-mono text-text-muted" title={row.target.id}>{row.targetDisplayId}</span> },
     { id: 'changes', header: m('auditTrailChangedFields'), sortable: false, size: 200,
       cell: row => <AuditChangesCell row={row} lang={lang} open={row.id === openRow?.id} onOpen={activateCell} /> },
-    { id: 'original', header: m('auditTrailOriginal'), sortable: false, size: 100, cell: row => <AuditOriginal event={row} /> },
+    { id: 'original', header: m('auditTrailOriginal'), sortable: false, size: 120, cell: row => <AuditOriginal event={row} /> },
+    // Source follows the source values so those stay beside the pinned actions at 1440 with the wider change summary (#4039).
+    { ...filterColumnProps('source'), size: 128, cellKind: 'badge', cell: row => <StatusBadge tone={row.source === 'system' ? 'neutral' : 'info'}>{SOURCE_LABEL[row.source][lang]}</StatusBadge> },
     { id: 'reason', header: m('auditTrailReason'), sortable: false, size: 88, cellKind: 'longText',
       isCellEmpty: row => !row.reason, value: row => row.reason, cell: () => '—' },
   ], [m, lang, timeZone, filterColumnProps, targetType, openRow?.id, activateCell]);
