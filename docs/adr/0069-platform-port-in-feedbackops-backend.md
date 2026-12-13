@@ -5,6 +5,7 @@
 - Amended (2026-10-22, #651): 결정 3(O13)·결정 4(CSRF)의 FeedbackOps 경로 부분을 [ADR-0071](0071-feedbackops-screen-bridge-and-api-fo-edge-prefix.md) 결정 3·4가 바꿨다(경로는 옮기지 않고 플랫폼 앞단이 `/api/fo`를 뗀다).
 - Amended (2026-10-29, #1091): 전역 `auditTrail`의 `type` **필터** 문법은 [ADR-0101](0101-opaque-audit-target-filter.md)이 소유한다(형식 맞는 미지 유형은 `empty`). 결정 6·7의 SQL 투영(공개 18종·민감 제외)은 그대로이며 유일한 공개 경계다.
 - Amended (2026-11-10, #1690): 결정 6의 SQL 투영에 `api_token` 주체가 들어간다. `api_token.issue`·`api_token.revoke` 행만 공개하고(`auth_failed`·`session_required_denied`는 제외) 값·해시·`prefix`·`owner_actor_id`는 내보내지 않는다. 권한 묶음(scopes)은 기존 `AuditEvent.changes`(`scopes: [발급 전, 발급 후]`)로 실어 보내며 공개 계약은 바뀌지 않는다. 결정자: 소유자.
+- Amended (2026-12-13, #4039): 결정 6의 SQL 투영은 설정 변경 이벤트 세 가지(`workspace_settings_updated`, `managed_system_updated`, `analytics_area_updated`)의 허용된 항목에 한해 전후 값을 `AuditEvent.changes`로 낸다. 결정자: 소유자(2026-12-12 «설정류 기록만 전후 값»), 목록과 제외 규칙은 팀장 확인.
 - Scope: [#593](https://github.com/hjung3113/analytics-platform/issues/593)과 단위 이슈 [#620](https://github.com/hjung3113/analytics-platform/issues/620)–[#623](https://github.com/hjung3113/analytics-platform/issues/623). [합류 설계](../integration/history/feedbackops-merge-design.md) §4·§7의 O9·O10·O11·O13·O14·O16·O19·O20을 닫는다.
 - 바탕: [ADR-0066](0066-feedbackops-merges-into-platform.md) 결정 6(실서버는 FeedbackOps 백엔드에서 출발), [ADR-0068](0068-permission-scope-and-business-system-link.md)(부여 체계 하나, `console:access`는 승인 권한이 아님), [HTTP 어댑터 계약](../integration/http-adapter-contract.md)(Candidate).
 
@@ -48,6 +49,7 @@
 6. **감사 노출 범위(O16).**
    - 감사 읽기는 SECURITY DEFINER 투영 함수로만 한다. 앱 DB role에 `core.audit_log` SELECT를 주지 않는다(FO migration 0064 경계를 유지).
    - 투영은 `AuditEvent` 필드(시각, 행위자 표시, `AuditAction`, 대상 ref, 요약)만 낸다. 사유 원문, 개인 설문 응답, sensitive 상세는 내지 않는다.
+   - 설정 변경 전후 값의 허용 목록은 SQL에 둔다. 전역 `auditTrail`에서만 세 설정 변경 이벤트의 허용된 값을 공개한다. `includeLabels: true` 요청에서는 같은 작업 공간의 Actor·팀 ID를 현재 이름으로 바꾼다. `entityAudit`이 설정 유형을 지원하게 되면 공개 범위를 다시 판단한다. `queue_settings`는 전후 값 공개에서 제외한다. `external_key`는 연결 문자열을 담을 수 있는 최대 200자의 자유 입력이므로 제외한다. `external_key`만 바뀐 이벤트에는 `changes`가 없다. 항목별 규칙은 [코어 서버 포트](../architecture/platform-api/api/platform-port.md#감사-응답)를 따른다.
    - 전역 `auditTrail`은 `console:access`가 있어야 하고, 단건 `entityAudit`은 `getEntity`와 같은 게이트(결정 9: 소유 모듈의 상세 읽기 판정)를 통과해야 한다. provider `canRead`는 FeedbackOps 상세 엔드포인트보다 느슨해서(Finding·Task가 상위 역할을 요구하지 않고 Task는 `finding.read`만 본다) 포트가 상세 엔드포인트가 거절하는 것을 내주게 되기 때문이다.
    - `console:access`로 FeedbackOps 감사 상세가 열리지 않는다(ADR-0068 결정 3).
 7. **권한 이름 대응(O9).** FeedbackOps 판정 결과에서 플랫폼 `PERMISSIONS`를 계산한다. 표 하나로 두고, 계약 테스트로 `PERMISSIONS` 전체가 표에 있는지 확인한다(ADR-0068 결정 2의 "어휘 원천 하나"). (ADR-0072 이후: 표와 묶는 대상은 `KERNEL_PERMISSIONS`이고 앱이 선언한 메뉴 권한 네 개는 표에서 뺀다.)
